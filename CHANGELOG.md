@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.6.17-nav (2026-11-29 07:03)
+
+### 新增
+
+- **声明式非原地转向行进曲率契约（`UnitDefinition` / `CombatContentReader` / `AuthoredRoleContentReader` / `IniReader` / `Movement` / `UnitMovementOrchestrator`）**：在移动配置模型与 JSON、Hjson、INI 三格式读取器新增 `canTurnInPlace: Boolean`（默认 `true`）；设为 `false` 时，线速度为 `0` 或单步受阻位移微残差 `<= 1e-6` 期间航向角速度与转角严格为 `0`（同步对齐全介质 `rotateWithBody` 炮塔与机甲朝向回退，消除顶墙原地自转与炮塔空转漂移），仅在前进或倒退位移耦合下按最小转弯半径 $R_{\min}$ 逐拍受 $|\Delta\theta| \le \omega_{\max} \cdot (\Delta s / v_{\max})$ 约束边走边转。
+- **四阶段参数化线性油门与全路径剩余弧长预判停稳（`LinearThrottleAndKTurn` / `NavigationGuidance` / `UnitMovementOrchestrator`）**：落地 `linearThrottle` 推进契约（非原地转向单位及显式声明舰船默认启用，未声明的历史锁定陆军夹具保持原推进公式逐帧兼容），覆盖正向加速度线性软起步、多折段中间拐点平滑控速不断流、沿全路径真实剩余弧长 $s_{\text{rem}}$ 按离散制动包络 $\sqrt{2 a_{\text{dec}} s_{\text{rem}}}$ 单调收敛归零停稳（解除旧 `30px` / `20px` 末段门控截断），以及正倒换挡必先按减速度过零。
+- **全区间慢速直倒与局部有界反应式 K-Turn 脱困（`BodyMotion` / `LinearThrottleAndKTurn` / `UnitNavigationState` / `Pathfinding` / `OrdinaryWeapon` / `NamedWeaponRuntime`）**：解锁 `reverseSpeedPercentage \in (0.0, 1.0]` 全区间倒车与单/多武器 `idleDirReversing` 衔接；当目标位于身后 `<= 3` 倍机身长且玩家已授权知识网格下的直达后方走廊畅通时直接慢速倒车入位并保持原正面朝向（保留 `NATIVE_DROPSHIP` 短距倒车与停泊后反向炮塔待命姿态）；当非原地转向单位在窄死湾、船坞口或陆地峡谷前向转弯弧受阻时，由局部状态机触发最多 `2` 次换挡的短倒车甩尾掉头（寻路离港倒车严格收敛至起点 `<= 3x` 机身长邻域，零全局正倒挡多维搜索树膨胀）。
+
+### 调整
+
+- **七期沙盒代表舰船运动参数升级（`heavyBattleship.json` / `gunboat.json`）**：为重型战列舰启用 `canTurnInPlace: false`、`linearThrottle: true` 与 `reverseSpeedPercentage: 0.55`，为小型炮艇启用 `linearThrottle: true` 与 `reverseSpeedPercentage: 0.55` 并保留灵活原地转向。
+
+### 技术
+
+- **行进转向、四段油门与 K-Turn 契约单测及 R02 定向复核核验**：新增 `MovingTurnThrottleAndKTurnContractTest`（覆盖三格式与沙盒解析、海陆双介质零速零自转与逐拍 $R_{\min}$ 曲率下界、长制动距离跨折段零过冲停稳、正倒换挡过零、`0.55` 慢速直倒与隔礁石正向绕行防乒乓、窄死湾及峡谷 K-Turn 脱困与细长封死口袋 `<= 2` 次换挡封顶、顶崖随车炮塔零漂移），通过全量 `:core:test`（`1,640/1,640`）、`BatchScenarioWorkerParityTest`、`content-movement-knowledge` 机制套件与公开锁定短测（零轨迹漂移）、`dev-ab` 微基准及双根布局检查，经全新上下文独立非作者整审与 R02 定向复核 `APPROVE`（0 必修）。
+
+---
+
 ## v0.6.16-nav (2026-11-29 05:30)
 
 ### 新增

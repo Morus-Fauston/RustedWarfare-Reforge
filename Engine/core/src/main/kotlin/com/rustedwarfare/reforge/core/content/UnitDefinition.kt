@@ -232,7 +232,13 @@ data class MovementProfile(
     val verticalPose: CustomVerticalPoseProfile? = null,
     val shortReverseDistance: Double? = null,
     val sinksInWaterOnDeath: Boolean? = null,
-)
+    val canTurnInPlace: Boolean = true,
+    val linearThrottle: Boolean? = null,
+) {
+    /** Four-stage linear throttle & remaining-arc braking (SPEC §4.2.1): enabled for explicit flags and non-in-place turners. */
+    val effectiveLinearThrottle: Boolean
+        get() = linearThrottle ?: !canTurnInPlace
+}
 
 /** Physical dimensions in map coordinates, independent of selection and weapon targeting. */
 sealed interface MovementCollisionShape {

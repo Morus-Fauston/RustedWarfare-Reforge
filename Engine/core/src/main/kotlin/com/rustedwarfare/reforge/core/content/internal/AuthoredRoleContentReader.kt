@@ -8,7 +8,7 @@ internal object AuthoredRoleContentReader {
     private val graphics = setOf("image", "image_wreak")
     private val motion = setOf("movementType", "moveSpeed", "moveAccelerationSpeed", "moveDecelerationSpeed",
         "maxTurnSpeed", "turnAcceleration", "hoverHeight", "hoverDrift", "hoverStep", "hoverPeriod",
-        "targetHeight", "heightChangeRate")
+        "targetHeight", "heightChangeRate", "reverseSpeedPercentage", "canTurnInPlace", "linearThrottle")
     private val nanoNumbers = setOf("nanoRange", "nanoRepairSpeed", "nanoBuildSpeed", "nanoTurnSpeed")
     private val nanoFlags = setOf("canRepairUnits", "canRepairBuildings", "canReclaim", "autoRepair")
     private val nanoLists = setOf("constructionTypes", "nanoConstructionTypes")
@@ -20,7 +20,7 @@ internal object AuthoredRoleContentReader {
         booleanFields = base.booleanFields + nanoFlags, textFields = base.textFields + nanoLists + "productionTypes")
     private val actions = setOf("convertTo", "buildSpeed", "highPriorityQueue", "ignoreFactorySpeed", "cannotMove")
     private val strings = nanoLists + setOf("name", "image", "image_wreak", "movementType", "productionTypes", "convertTo")
-    private val flags = nanoFlags + setOf("highPriorityQueue", "ignoreFactorySpeed", "cannotMove")
+    private val flags = nanoFlags + setOf("highPriorityQueue", "ignoreFactorySpeed", "cannotMove", "canTurnInPlace", "linearThrottle")
     private val schema = UnitContentSchema(mapOf("core" to core, "graphics" to graphics, "movement" to motion,
         "roles" to roles, "action_1" to actions), (core + motion + roles + actions) - strings - flags, flags, strings,
         dynamicWeapons = false, dynamicActions = true, structuredAbilities = true, blinkAbility = true,
@@ -62,9 +62,23 @@ internal object AuthoredRoleContentReader {
                 move("heightChangeRate"), 0.0) else null
             val stopped = movement == MovementType.NONE
             val sliding = movement in setOf(MovementType.HOVER,MovementType.AIR)
+            val reversePct = finite("movement", "reverseSpeedPercentage", 0.0, 1.0, 0.0)
+            val canTurnInPlace = when (values["movement"]?.get("canTurnInPlace")) {
+                null, "true" -> true
+                "false" -> false
+                else -> bad("movement", "canTurnInPlace", "Expected boolean")
+            }
+            if ((stopped || sliding) && !canTurnInPlace) bad("movement", "canTurnInPlace", "canTurnInPlace=false requires a mobile non-sliding form")
+            val linearThrottle = when (values["movement"]?.get("linearThrottle")) {
+                null -> null
+                "true" -> true
+                "false" -> false
+                else -> bad("movement", "linearThrottle", "Expected boolean")
+            }
             val locomotion = MovementProfile(movement, move("moveSpeed",0.0), move("moveAccelerationSpeed",0.0),
                 move("moveDecelerationSpeed",0.0), move("maxTurnSpeed",0.0), move("turnAcceleration",0.0),
-                sliding, sliding, flight = flight, hover = hover)
+                sliding, sliding, reverseSpeedPercentage = reversePct, flight = flight, hover = hover,
+                canTurnInPlace = canTurnInPlace, linearThrottle = linearThrottle)
             if (stopped && locomotion != MovementProfile(MovementType.NONE,0.0,0.0,0.0,0.0,0.0,false,false))
                 bad("movement", "moveSpeed", "An immobile form requires zero locomotion")
             val nano = readRoles(loaded, ::bad, ::finite, ::bool)

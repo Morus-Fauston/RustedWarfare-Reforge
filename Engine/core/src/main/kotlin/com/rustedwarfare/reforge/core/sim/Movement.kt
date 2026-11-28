@@ -46,7 +46,41 @@ internal object AcceleratedSteering {
         faultHook?.invoke(unit)
         val movement = UnitLocomotion.movement(unit)
         val diff = ScreenPlane.difference(ScreenPlane.desired(unit.position, target), unit.heading)
-        if (abs(diff) < 0.01) return 0.0
+        if (abs(diff) < 0.01) {
+            if (!movement.canTurnInPlace && abs(unit.speed) <= 1e-9) unit.angularVelocity = 0.0
+            return 0.0
+        }
+        if (!movement.canTurnInPlace) {
+            val absSpeed = abs(unit.speed)
+            if (absSpeed <= 1e-9 || movement.moveSpeed <= 1e-9) {
+                unit.angularVelocity = 0.0
+                return diff
+            }
+            val maxSpeed = UnitLocomotion.effectiveMaximumSpeed(unit, movement).coerceAtLeast(1e-6)
+            val speedRatio = (absSpeed / maxSpeed).coerceIn(0.0, 1.0)
+            val maxTurnRate = movement.maxTurnSpeed * speedRatio
+            val direction = if (diff < 0.0) -1.0 else 1.0
+            val acceleration = movement.turnAcceleration
+            val turn = if (acceleration == 0.0) {
+                unit.angularVelocity = direction * maxTurnRate
+                direction * minOf(maxTurnRate * delta, abs(diff))
+            } else {
+                val scaledAccel = acceleration * maxOf(0.25, speedRatio)
+                val slowing = abs(diff) < abs(unit.angularVelocity) / maxOf(scaledAccel, 1e-6) &&
+                    (diff > 0.0) == (unit.angularVelocity > 0.0)
+                val targetVel = direction * if (slowing) minOf(maxTurnRate, scaledAccel) else maxTurnRate
+                val nextVel = approach(unit.angularVelocity, targetVel, scaledAccel * delta)
+                    .coerceIn(-maxTurnRate, maxTurnRate)
+                unit.angularVelocity = nextVel
+                val candidate = nextVel * delta
+                if (abs(candidate) > abs(diff)) {
+                    unit.angularVelocity = 0.0
+                    diff
+                } else candidate
+            }
+            unit.heading = ScreenPlane.normalize(unit.heading + turn)
+            return diff
+        }
         val direction = if (diff < 0.0) -1.0 else 1.0
         val acceleration = movement.turnAcceleration
         val turn = if (acceleration == 0.0) {

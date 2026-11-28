@@ -101,26 +101,46 @@ internal object WaypointRouteAdapter : NavigationGuidance {
         } else {
             unit.position
         }
-        val hull = HullRoute.forUnit(
-            unit = unit,
-            maneuver = unit.followsManeuverRoute,
-            tileWidth = terrain.tileWidth,
-            tileHeight = terrain.tileHeight,
-        )
+        val movement = UnitLocomotion.movement(unit)
+        val nonInPlaceTurn = !movement.canTurnInPlace
+        val hull = if (nonInPlaceTurn) {
+            null
+        } else {
+            HullRoute.forUnit(
+                unit = unit,
+                maneuver = unit.followsManeuverRoute,
+                tileWidth = terrain.tileWidth,
+                tileHeight = terrain.tileHeight,
+            )
+        }
         val routeR = host.routeRadius(unit)
         val occupancy = host.routeOccupancy(unit)
 
         var chosenIndex = 0
         var chosenAim = points.firstOrNull() ?: fallbackAim
         if (points.size >= 2) {
-            val firstClear = host.continuationFits(terrain, queryPos, points[0], unit.heading, hull, routeR, occupancy)
-            if (!firstClear) {
+            if (nonInPlaceTurn) {
+                val paddedR = routeR + min(terrain.tileWidth, terrain.tileHeight) * 0.35
                 for (i in points.lastIndex downTo 1) {
                     val cand = points[i]
-                    if (host.continuationFits(terrain, queryPos, cand, unit.heading, hull, routeR, occupancy)) {
+                    if (PlanningSegmentClearance.allows(terrain, queryPos, cand, maxOf(routeR, paddedR), paddedR) &&
+                        host.continuationFits(terrain, queryPos, cand, unit.heading, null, routeR, occupancy)
+                    ) {
                         chosenIndex = i
                         chosenAim = cand
                         break
+                    }
+                }
+            } else {
+                val firstClear = host.continuationFits(terrain, queryPos, points[0], unit.heading, hull, routeR, occupancy)
+                if (!firstClear) {
+                    for (i in points.lastIndex downTo 1) {
+                        val cand = points[i]
+                        if (host.continuationFits(terrain, queryPos, cand, unit.heading, hull, routeR, occupancy)) {
+                            chosenIndex = i
+                            chosenAim = cand
+                            break
+                        }
                     }
                 }
             }

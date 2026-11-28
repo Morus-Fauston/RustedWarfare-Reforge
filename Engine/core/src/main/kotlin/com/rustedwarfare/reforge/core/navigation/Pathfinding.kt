@@ -140,12 +140,12 @@ internal class PathClearanceCache(
     }
 
     internal data class DepartureSource(val map: PlanningTerrain, val shape: MovementCollisionShape.Rectangle,
-                                       val radius: Double, val reverse: Boolean, val origin: Position,
+                                       val radius: Double, val reverse: Boolean, val canReverseAtFrom: Boolean, val origin: Position,
                                        val from: Position, val heading: Double, val leverAtFrom: Boolean)
 
     fun departureNeighbors(map: PlanningTerrain, hull: RectangularDeparture, radius: Double, origin: Position,
                            from: Position, heading: Double): List<PathGridKey>? =
-        departureNeighbors[DepartureSource(map, hull.shape, radius, hull.reverse, origin, from, heading, hull.canLeverAt(from))]
+        departureNeighbors[DepartureSource(map, hull.shape, radius, hull.reverse, hull.canReverseDepartAt(from, heading), origin, from, heading, hull.canLeverAt(from))]
 
     fun rememberDepartureNeighbors(map: PlanningTerrain, hull: RectangularDeparture, radius: Double, origin: Position,
                                    from: Position, heading: Double, neighbors: List<PathGridKey>,
@@ -153,7 +153,7 @@ internal class PathClearanceCache(
         // This cache changes deterministic work cost, so candidate-step writes must be undone.
         // Saturate instead of evicting; a failed step must also preserve the admission order.
         if (departureNeighbors.size >= 32_768) return
-        val key = DepartureSource(map, hull.shape, radius, hull.reverse, origin, from, heading, hull.canLeverAt(from))
+        val key = DepartureSource(map, hull.shape, radius, hull.reverse, hull.canReverseDepartAt(from, heading), origin, from, heading, hull.canLeverAt(from))
         if (key in departureNeighbors) return
         departureNeighbors[key] = neighbors
         rollback?.record { departureNeighbors.remove(key) }
@@ -178,7 +178,7 @@ internal class PathClearanceCache(
         private data class Sweep(val map: PlanningTerrain, val shape: MovementCollisionShape.Rectangle,
                                  val from: Position, val target: Position, val heading: Double)
         private data class NeighborSource(val map: PlanningTerrain, val shape: MovementCollisionShape.Rectangle,
-                                          val radius: Double, val reverse: Boolean, val maneuver: Boolean,
+                                          val radius: Double, val reverse: Boolean, val canReverseAtFrom: Boolean, val maneuver: Boolean,
                                           val col: Int, val row: Int, val cornerMode: Int,
                                           val at: Position, val heading: Double, val leverAtFrom: Boolean)
         private val turns = BoundedChecks<Turn, Boolean>()
@@ -198,7 +198,7 @@ internal class PathClearanceCache(
                 }
                 if (turnsClear) return next
             }
-            if (hull.canLeverAt(from)) {
+            if (hull.canLeverAt(from) || (hull.canReverseDepartAt(from, heading) && from != target)) {
                 return hull.arrival(terrain, from, target, heading)
             }
             return null
@@ -208,7 +208,7 @@ internal class PathClearanceCache(
                       key: PathGridKey, from: Position, build: () -> List<PathGridKey>): List<PathGridKey> =
             local.getOrPut(
                 NeighborSource(
-                    map, hull.shape, radius, hull.reverse, hull.maneuver,
+                    map, hull.shape, radius, hull.reverse, hull.canReverseDepartAt(from, key.heading), hull.maneuver,
                     key.col, key.row, key.cornerMode, from, key.heading, hull.canLeverAt(from),
                 ),
                 build,
@@ -852,6 +852,18 @@ class ClearanceAStarPolicy internal constructor(
                 val dy = (end.y - start.y) * low
                 if (dx * dx + dy * dy > roundoff * roundoff) return true
             }
+            if (shape is MovementCollisionShape.Rectangle && (hull as? RectangularDeparture)?.canReverseDepartAt(start) == true) {
+                val backDrift = ScreenPlane.displacement(ScreenPlane.normalize(before + 180.0), travel)
+                val backAim = Position(start.x + backDrift.x, start.y + backDrift.y)
+                val backEnd = RectangularTerrain(shape, before).resolve(grid, start, backAim)
+                val bdx = backEnd.x - start.x
+                val bdy = backEnd.y - start.y
+                if (bdx * bdx + bdy * bdy > roundoff * roundoff && UnitContact.poseFits(shape, backEnd, before, grid) &&
+                    occupancy?.allows(start, backEnd, before, before) != false
+                ) {
+                    return true
+                }
+            }
             return false
         }
 
@@ -1485,6 +1497,7 @@ internal sealed interface HullRoute {
                     maneuver = useManeuver,
                     allowsFluidLever = hasMass && fluidMedium,
                     originStart = unit.position,
+                    canReverse = movement.reverseSpeedPercentage > 0.0 && !movement.canTurnInPlace,
                 )
             }
             is MovementCollisionShape.Circle -> Circle(
@@ -1507,10 +1520,24 @@ internal data class RectangularDeparture(
     val maneuver: Boolean = false,
     val allowsFluidLever: Boolean = false,
     val originStart: Position? = null,
+    val canReverse: Boolean = reverse,
 ) : HullRoute {
     fun canLeverAt(point: Position): Boolean =
         allowsFluidLever && shape.halfSegment > 0.0 && originStart != null &&
             ScreenPlane.distanceSquared(point, originStart) <= 1.0
+
+    /**
+     * Guardrail 2 (SPEC §4.2.2): Reverse departure during path planning is strictly restricted
+     * to backing out of the initial start pocket around [originStart] (`<= 3.0x` hull length and
+     * still aligned within `<= 50°` of initial [heading]), preventing global `(col, row, heading, reverse)`
+     * search-tree state explosion or mid-route reverse legs after forward travel.
+     */
+    fun canReverseDepartAt(point: Position, currentHeading: Double = heading): Boolean {
+        if (!canReverse || originStart == null) return false
+        val departRadius = maxOf(shape.length, shape.width) * 3.0
+        return ScreenPlane.distanceSquared(point, originStart) <= departRadius * departRadius &&
+            kotlin.math.abs(ScreenPlane.difference(currentHeading, heading)) <= 50.0
+    }
 
     fun headingTowards(start: Position, target: Position, current: Double): Double {
         if (start == target) return current
@@ -1544,6 +1571,18 @@ internal data class RectangularDeparture(
                 val leverHull = RectangularTerrain(shape, leverTo)
                 if (leverHull.contains(terrain, leverStart) && leverHull.resolve(terrain, leverStart, target) == target) {
                     return to
+                }
+            }
+        }
+        if (canReverseDepartAt(start, from) && start != target) {
+            val direct = ScreenPlane.desired(start, target)
+            if (kotlin.math.abs(ScreenPlane.difference(direct, from)) > 100.0) {
+                val revHeading = ScreenPlane.normalize(direct + 180.0)
+                val revHull = RectangularTerrain(shape, revHeading)
+                if (revHull.contains(terrain, start) && revHull.resolve(terrain, start, target) == target &&
+                    RectangularTurn.resolve(terrain, shape, start, from, revHeading) == revHeading
+                ) {
+                    return revHeading
                 }
             }
         }

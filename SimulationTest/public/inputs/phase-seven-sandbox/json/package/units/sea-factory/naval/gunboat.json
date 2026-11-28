@@ -53,6 +53,8 @@
     "turnAcceleration": 0.35,
     "moveSlidingMode": false,
     "moveIgnoringBody": false,
+    "reverseSpeedPercentage": 0.55,
+    "linearThrottle": true,
     "collisionShape": "rectangle",
     "collisionLength": 24,
     "collisionWidth": 13

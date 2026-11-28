@@ -8,7 +8,8 @@ internal object IniReader {
         "core" to setOf("name", "class", "radius", "displayRadius", "fogOfWarSightRange"),
         "graphics" to setOf("total_frames", "image", "imageScale"),
         "movement" to setOf("movementType", "moveSpeed", "moveAccelerationSpeed", "moveDecelerationSpeed",
-            "maxTurnSpeed", "turnAcceleration", "moveSlidingMode", "moveIgnoringBody"),
+            "maxTurnSpeed", "turnAcceleration", "moveSlidingMode", "moveIgnoringBody",
+            "reverseSpeedPercentage", "canTurnInPlace", "linearThrottle"),
     )
     private val retained = mapOf(
         "core" to setOf("displayLocaleKey", "price", "maxHp", "techLevel", "buildSpeed", "isBio", "softCollisionOnAll"),
@@ -53,10 +54,28 @@ internal object IniReader {
         only("movement", "movementType", "LAND")
         only("movement", "moveSlidingMode", "false")
         only("movement", "moveIgnoringBody", "false")
+        val movSec = sections["movement"].orEmpty()
+        val reverse = if ("reverseSpeedPercentage" in movSec) {
+            number("movement", "reverseSpeedPercentage").also {
+                if (it > 1.0) reject(ContentErrorCode.UNSUPPORTED_FEATURE, path, "movement", "reverseSpeedPercentage", it.toString(), "Expected reverseSpeedPercentage in 0..1")
+            }
+        } else 0.0
+        val canTurnInPlace = when (val raw = movSec["canTurnInPlace"]) {
+            null, "true" -> true
+            "false" -> false
+            else -> reject(ContentErrorCode.MALFORMED_SYNTAX, path, "movement", "canTurnInPlace", raw, "Expected boolean")
+        }
+        val linearThrottle = when (val raw = movSec["linearThrottle"]) {
+            null -> null
+            "true" -> true
+            "false" -> false
+            else -> reject(ContentErrorCode.MALFORMED_SYNTAX, path, "movement", "linearThrottle", raw, "Expected boolean")
+        }
         return UnitDefinition(id, className, number("core", "radius", true), number("core", "displayRadius", true),
             frames, image, scale, MovementProfile(MovementType.LAND, number("movement", "moveSpeed"),
                 number("movement", "moveAccelerationSpeed"), number("movement", "moveDecelerationSpeed"),
-                number("movement", "maxTurnSpeed"), number("movement", "turnAcceleration"), false, false),
+                number("movement", "maxTurnSpeed"), number("movement", "turnAcceleration"), false, false,
+                reverseSpeedPercentage = reverse, canTurnInPlace = canTurnInPlace, linearThrottle = linearThrottle),
             sections.flatMap { (section, fields) -> fields.keys.filter { it in retained[section].orEmpty() } }.toSet(), sight,
             mass = content.mass(path, movable = true))
     }

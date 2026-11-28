@@ -181,6 +181,7 @@ internal object ScenarioValidation {
                 if (fixed.height != -8.0 || m.type != MovementType.WATER ||
                     listOf(m.moveSpeed, m.moveAccelerationSpeed, m.moveDecelerationSpeed, m.maxTurnSpeed,
                         m.turnAcceleration, m.reverseSpeedPercentage).any { it != 0.0 } || m.slidingMode || m.ignoringBody ||
+                    !m.canTurnInPlace || m.linearThrottle != null ||
                     m.flight != null || definition.combat != null || definition.build != null || definition.building != null ||
                     definition.builder != null || definition.construction != null || definition.production != null ||
                     definition.upgrades != null || definition.income != null || definition.mech != null || definition.rotor != null ||
@@ -192,6 +193,8 @@ internal object ScenarioValidation {
                 !air && (m.flight != null || definition.rotor != null))
                 return SimulationError("unsupported-flight", "Expected a finite AIR profile and a single finite rotor")
             if (!m.reverseSpeedPercentage.isFinite() || m.reverseSpeedPercentage !in 0.0..1.0 ||
+                ((m.type == MovementType.NONE || m.slidingMode || m.ignoringBody) && !m.canTurnInPlace) ||
+                (m.type == MovementType.NONE && m.linearThrottle == true) ||
                 definition.mech?.let { !it.isValid() } == true)
                 return SimulationError("unsupported-mech", "Expected finite reverse speed in [0, 1] and valid mech locomotion")
             val authoredMaintenance = definition.maintenance == com.rustedwarfare.reforge.core.content.MaintenanceProfile.AUTHORED

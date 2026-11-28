@@ -312,7 +312,8 @@ internal object UnitMovementOrchestrator {
         val reportsStop = unit.nearestMoveTarget != null || unit.landingMember?.claimed != null
         val followsManeuver = (unit.followsManeuverRoute ||
             unit.landingMember?.claimed != null && unit.pathPoints.size == 1) &&
-            motionContract?.allowsManeuverFollow == true && !air && !sliding
+            motionContract?.allowsManeuverFollow == true && !air && !sliding &&
+            movement.canTurnInPlace
 
         fun maneuverAim(): Position {
             val first = unit.pathPoints.first()
@@ -407,7 +408,22 @@ internal object UnitMovementOrchestrator {
                 unit.birthRemaining == 0f && LocomotionModule.isAirRallyRingArrived(host, unit, target)
             val hasParallelBerth = !air && unit.landingMember != null && unit.nearestMoveTarget == null &&
                 host.landingSitesFor(unit.landingMember!!.group, map)?.slenderBerthPlan?.hasMultiMemberBerth(unit.unitId) == true
-            val captured = !hasParallelBerth && (air || unit.landingMember == null || unit.landingMember?.claimed != null ||
+            val linearBrakingGate = if (movement.effectiveLinearThrottle && !air &&
+                completionRadius > 0.5 && unit.nearTargetTime <= 240.0
+            ) {
+                val decelStep = maxOf(1e-5, movement.moveDecelerationSpeed) * maximumSpeed * maxOf(delta, 1.0)
+                val travelDir = ScreenPlane.displacement(
+                    if (unit.reversing) ScreenPlane.normalize(unit.heading + 180.0) else unit.heading,
+                    1.0,
+                )
+                val passedClosestApproach = !movement.canTurnInPlace &&
+                    ((target.x - unit.position.x) * travelDir.x + (target.y - unit.position.y) * travelDir.y) <= 0.0 &&
+                    abs(unit.speed) <= maxOf(0.18, decelStep * 4.0)
+                StrictCapture.inside(commandDistanceSquared, 0.0225) ||
+                    abs(unit.speed) <= maxOf(0.045, decelStep * 1.25) ||
+                    passedClosestApproach
+            } else true
+            val captured = !hasParallelBerth && linearBrakingGate && (air || unit.landingMember == null || unit.landingMember?.claimed != null ||
                 (unit.nearestMoveTarget != null && unit.definition.movementCollision is MovementCollisionShape.Circle)) &&
                 (StrictCapture.inside(commandDistanceSquared, completionRadius) || airRallyCaptured)
             if (!approachingBuilding && !approachingRangeBand && !unit.routeTranslationClipped &&
@@ -907,11 +923,42 @@ internal object UnitMovementOrchestrator {
             val fallbackAim = leg.target
             aimForSample = fallbackAim
             val wasAligned = leg.aligned(unit.heading)
+            val allowManeuverReverse = finalForSample && movement.effectiveLinearThrottle &&
+                movement.reverseSpeedPercentage > 0.0
             differenceForSample = BodyMotion.turnOrdinary(
-                unit, fallbackAim, delta, allowReverse = false,
+                unit, fallbackAim, delta, allowReverse = allowManeuverReverse,
                 alignHeading = true, faultHook = faultHook,
+                rearClear = if (allowManeuverReverse) {
+                    { LinearThrottleAndKTurn.isRearClearForDirectReverse(unit, map, unitTerrain(), movement, target) }
+                } else null,
             )
-            if (unit.definition.movementCollision is MovementCollisionShape.Circle) {
+            if (movement.effectiveLinearThrottle) {
+                val sRem = LinearThrottleAndKTurn.computeRemainingArcLength(
+                    unit, movement, maximumSpeed, leg.target, target, null, null, unit.reversing,
+                )
+                val travelHeading = if (unit.reversing) ScreenPlane.normalize(unit.heading + 180.0) else unit.heading
+                val errDeg = ScreenPlane.difference(ScreenPlane.desired(unit.position, leg.target), travelHeading)
+                val rectYield = if (unit.definition.movementCollision is MovementCollisionShape.Rectangle &&
+                    unit.landingMember != null
+                ) rectangularPeerYieldFactor(host, unit, target) else 1.0
+                val maneuverPointGoal = motionContract?.goal as? MotionGoalGeometry.Point
+                val linearApplyStop = !reentryAlignedManeuver &&
+                    (maneuverPointGoal?.brakesAtAnchor != false) &&
+                    (unit.landingMember == null || unit.landingMember?.claimed != null || terminalDecision?.inClusterZone == true)
+                val rawTarget = LinearThrottleAndKTurn.computeTargetSpeed(
+                    movement = movement,
+                    currentSpeed = unit.speed,
+                    maximumSpeed = maximumSpeed,
+                    remainingArcLength = sRem,
+                    headingErrorDeg = errDeg,
+                    applyFinalStop = linearApplyStop,
+                    reversing = unit.reversing,
+                    delta = delta,
+                ) * rectYield * convergenceAdvice.speedScale
+                speedTarget = if (abs(rawTarget) > escortPacing.speedCap) sign(rawTarget) * escortPacing.speedCap else rawTarget
+                if (maximumSpeed > 0.0) requestedFraction = speedTarget / maximumSpeed
+                if (!wasAligned || unit.reversing) maneuverLeg = null
+            } else if (unit.definition.movementCollision is MovementCollisionShape.Circle) {
                 val distanceSquared = ScreenPlane.distanceSquared(unit.position, leg.target)
                 val difference = ScreenPlane.difference(ScreenPlane.desired(unit.position, leg.target), unit.heading)
                 val maneuverStopRadius = if (reportsStop) 0.0 else contract.targetRadius
@@ -978,9 +1025,16 @@ internal object UnitMovementOrchestrator {
         unit.requestMovement(host.logicalRouteTarget(unit, target))
         val temporaryBirth = unit.birthRemaining > 0f
         val terrainForAvoid = unitTerrain()
-        val turnDistance = if (unit.routeContinuation?.ready == true && unit.landingMember?.claimed == null &&
-            unit.landingMember != null && unit.definition.movementCollision is MovementCollisionShape.Circle
-        ) maxOf(contract.pathPointRadius, minOf(map.tileWidth, map.tileHeight) * 2.0) else contract.pathPointRadius
+        val turnDistance = when {
+            !movement.canTurnInPlace -> maxOf(
+                contract.pathPointRadius,
+                minOf(52.0, UnitLocomotion.minimumTurnRadius(maximumSpeed, movement.maxTurnSpeed) * 0.55),
+            )
+            unit.routeContinuation?.ready == true && unit.landingMember?.claimed == null &&
+                unit.landingMember != null && unit.definition.movementCollision is MovementCollisionShape.Circle ->
+                maxOf(contract.pathPointRadius, minOf(map.tileWidth, map.tileHeight) * 2.0)
+            else -> contract.pathPointRadius
+        }
         val nearHandoff = !temporaryBirth && unit.pathPoints.size > 1 && StrictCapture.inside(
             ScreenPlane.distanceSquared(unit.position, unit.pathPoints.first()), turnDistance,
         )
@@ -989,7 +1043,7 @@ internal object UnitMovementOrchestrator {
             host.continuationFits(
                 terrainForAvoid, UnitLocomotion.queryPosition(unit, map),
                 unit.pathPoints[1], unit.heading,
-                if (usesPreparedJoin || approachingRangeBand) HullRoute.forUnit(unit, map) else null,
+                if ((usesPreparedJoin || approachingRangeBand) && movement.canTurnInPlace) HullRoute.forUnit(unit, map) else null,
                 host.routeRadius(unit), host.routeOccupancy(unit),
             )
         if (canHandOff && usesPreparedJoin) {
@@ -1126,7 +1180,7 @@ internal object UnitMovementOrchestrator {
             )
         } else null
         val useFlowAimFallback = guidanceSample?.fromFlowField == true && unit.landingMember?.claimed == null
-        val effectiveAim = if (locSolve != null && locSolve.applied) {
+        val rawEffectiveAim = if (locSolve != null && locSolve.applied) {
             val probeOffset = ScreenPlane.displacement(locSolve.targetHeadingDeg, maxOf(32.0, sqrt(d2)))
             Position(unit.position.x + probeOffset.x, unit.position.y + probeOffset.y)
         } else if (terminalDecision?.flankAim != null) {
@@ -1138,9 +1192,59 @@ internal object UnitMovementOrchestrator {
         } else {
             steeringTarget
         }
+        val hullLenForRev = maxOf(12.0, UnitLocomotion.hullLength(unit.definition))
+        val goalDiffForRev = abs(ScreenPlane.difference(ScreenPlane.desired(unit.position, target), unit.heading))
+        val maxRevDist = (if (unit.reversing) 3.25 else 3.0) * hullLenForRev
+        val directReverseSegment = unit.pathPoints.size <= 1 ||
+            ScreenPlane.distanceSquared(unit.pathPoints.first(), target) <= 9.0
+        val distSqForRev = ScreenPlane.distanceSquared(unit.position, target)
+        val minStartRevDistSq = if (unit.reversing) 0.0 else 64.0
+        val directReverseCandidate = movement.reverseSpeedPercentage > 0.0 &&
+            !temporaryBirth &&
+            unit.nav.kTurnState == null &&
+            !unit.nav.directReverseBlocked &&
+            (pointGoal == null || pointGoal.allowShortReverse) &&
+            directReverseSegment &&
+            distSqForRev >= minStartRevDistSq &&
+            distSqForRev <= maxRevDist * maxRevDist &&
+            goalDiffForRev > (if (unit.reversing) 85.0 else 110.0) &&
+            LinearThrottleAndKTurn.isRearClearForDirectReverse(unit, map, terrainForAvoid, movement, target)
+        val kTurnOverride = if (!movement.canTurnInPlace && movement.reverseSpeedPercentage > 0.0 && !temporaryBirth) {
+            LinearThrottleAndKTurn.stepReactiveKTurn(
+                unit = unit,
+                map = map,
+                terrain = terrainForAvoid,
+                movement = movement,
+                maximumSpeed = maximumSpeed,
+                desiredTarget = plannedAim,
+                directReverseEligible = directReverseCandidate,
+                executionStep = executionStep,
+            )
+        } else null
+        val effectiveAim = kTurnOverride?.steerTarget ?: rawEffectiveAim
+        val useOrdinaryBodyTurn = movement.type == MovementType.WATER ||
+            !movement.canTurnInPlace ||
+            (movement.reverseSpeedPercentage > 0.0 && !sliding && !movement.ignoringBody)
+        val rearClearCheck: () -> Boolean = {
+            LinearThrottleAndKTurn.isRearClearForDirectReverse(unit, map, terrainForAvoid, movement, target)
+        }
         val diff = when {
-            unit.mechState != null -> MechMotion.turn(unit, effectiveAim, delta, faultHook)
-            movement.type == MovementType.WATER -> BodyMotion.turnOrdinary(unit, effectiveAim, delta, faultHook = faultHook)
+            unit.mechState != null -> MechMotion.turn(
+                unit = unit,
+                target = effectiveAim,
+                delta = delta,
+                faultHook = faultHook,
+                forcedReverse = kTurnOverride?.forcedReverse,
+                rearClear = rearClearCheck,
+            )
+            useOrdinaryBodyTurn -> BodyMotion.turnOrdinary(
+                unit = unit,
+                target = effectiveAim,
+                delta = delta,
+                faultHook = faultHook,
+                forcedReverse = kTurnOverride?.forcedReverse,
+                rearClear = rearClearCheck,
+            )
             else -> AcceleratedSteering.turn(unit, effectiveAim, delta, faultHook)
         }
         var speedTarget: Double
@@ -1149,7 +1253,78 @@ internal object UnitMovementOrchestrator {
         val finalForSample: Boolean
         var avoidanceApplied = false
         val fraction: Double
-        if (locSolve != null && locSolve.applied) {
+        if (kTurnOverride != null) {
+            unit.recordAvoidHeading(null)
+            speedTarget = -kTurnOverride.speedCap
+            fraction = if (maximumSpeed > 1e-7) abs(speedTarget) / maximumSpeed else 0.0
+            requestedFraction = if (maximumSpeed > 1e-7) speedTarget / maximumSpeed else 0.0
+            aimForSample = effectiveAim
+            finalForSample = false
+        } else if (movement.effectiveLinearThrottle) {
+            val sRem = if (closingAnchor) {
+                hypot(steeringTarget.x - unit.position.x, steeringTarget.y - unit.position.y)
+            } else {
+                LinearThrottleAndKTurn.computeRemainingArcLength(
+                    unit = unit,
+                    movement = movement,
+                    maximumSpeed = maximumSpeed,
+                    currentAim = effectiveAim,
+                    finalTarget = target,
+                    guidanceSample = guidanceSample,
+                    rangeGoal = rangeGoal,
+                    reversing = unit.reversing,
+                )
+            }
+            val linearApplyFinalStop = terminalDecision?.flankAim == null && !temporaryBirth && (
+                closingAnchor || (
+                    !reentryAligned &&
+                        !approachingBuilding &&
+                        !approachingBoarding &&
+                        (rangeGoal?.zeroStopOnFinalLeg != true) &&
+                        (pointGoal?.brakesAtAnchor != false) &&
+                        (unit.landingMember == null || unit.landingMember?.claimed != null || terminalDecision?.inClusterZone == true)
+                    )
+                )
+            val travelHeading = if (unit.reversing) ScreenPlane.normalize(unit.heading + 180.0) else unit.heading
+            val errDeg = ScreenPlane.difference(ScreenPlane.desired(unit.position, effectiveAim), travelHeading)
+            val rawLinear = LinearThrottleAndKTurn.computeTargetSpeed(
+                movement = movement,
+                currentSpeed = unit.speed,
+                maximumSpeed = maximumSpeed,
+                remainingArcLength = sRem,
+                headingErrorDeg = errDeg,
+                applyFinalStop = linearApplyFinalStop,
+                reversing = unit.reversing,
+                delta = delta,
+            )
+            val avoidedSigned = if (locSolve != null && locSolve.applied) {
+                avoidanceApplied = true
+                unit.recordAvoidHeading(locSolve.nextAvoidHeadingDeg)
+                host.recordSeparationIntervention()
+                val avoidCap = minOf(maximumSpeed, locSolve.solvedVelocity.length())
+                val minStartFloor = if (!movement.canTurnInPlace && abs(unit.speed) <= 1e-5 && abs(rawLinear) > 1e-5) {
+                    minOf(abs(rawLinear), maximumSpeed * 0.35)
+                } else 0.0
+                val cappedMag = minOf(abs(rawLinear), maxOf(avoidCap, minStartFloor))
+                if (unit.reversing) -cappedMag else cappedMag
+            } else {
+                unit.recordAvoidHeading(null)
+                rawLinear
+            }
+            val rectYield = if (unit.definition.movementCollision is MovementCollisionShape.Rectangle &&
+                unit.landingMember != null
+            ) {
+                rectangularPeerYieldFactor(host, unit, target)
+            } else 1.0
+            val scaledSpeed = avoidedSigned * rectYield * convergenceAdvice.speedScale
+            speedTarget = if (escortPacing.active && abs(scaledSpeed) > escortPacing.speedCap) {
+                sign(scaledSpeed) * escortPacing.speedCap
+            } else scaledSpeed
+            fraction = if (maximumSpeed > 1e-7) abs(speedTarget) / maximumSpeed else 0.0
+            requestedFraction = if (maximumSpeed > 1e-7) speedTarget / maximumSpeed else 0.0
+            aimForSample = effectiveAim
+            finalForSample = finalPoint
+        } else if (locSolve != null && locSolve.applied) {
             avoidanceApplied = true
             unit.recordAvoidHeading(locSolve.nextAvoidHeadingDeg)
             val effectiveHeading = if (unit.reversing) ScreenPlane.normalize(unit.heading + 180.0) else unit.heading
@@ -1424,17 +1599,16 @@ internal object UnitMovementOrchestrator {
             requestedFraction = if (maximumSpeed > 0.0) 1.0 else 0.0
         }
         if (legalHeading != unit.heading) {
+            val adjustment = ScreenPlane.difference(legalHeading, requestedHeading)
             unit.heading = legalHeading
             unit.angularVelocity = 0.0
-            val adjustment = ScreenPlane.difference(legalHeading, requestedHeading)
-            if (boundedHeading != terrainHeading) unit.mechState = unit.mechState?.let { state ->
-                state.copy(motionAngle = MechMotion.angleDifference(state.motionAngle + adjustment, 0.0))
-            }
-            if (movement.type == MovementType.WATER && unit.definition.combat?.rotateWithBody == true) {
-                for (state in unit.namedWeapons?.values ?: listOfNotNull(unit.combat)) {
-                    state.turretHeading = ScreenPlane.normalize(state.turretHeading + adjustment)
-                }
-            }
+            syncTurretAndMechAdjustment(
+                unit = unit,
+                adjustmentDeg = adjustment,
+                adjustMech = boundedHeading != terrainHeading,
+                syncTurret = movement.type == MovementType.WATER || !movement.canTurnInPlace ||
+                    (movement.reverseSpeedPercentage > 0.0 && !movement.slidingMode && !movement.ignoringBody),
+            )
         }
         return HeadingResolution(
             requestedHeading = requestedHeading,
@@ -1537,8 +1711,42 @@ internal object UnitMovementOrchestrator {
                 Position(unit.flightVelocity.x * delta, unit.flightVelocity.y * delta)
             }
         } else {
-            val rate = if (unit.speed < speedTarget) movement.moveAccelerationSpeed else movement.moveDecelerationSpeed
-            unit.speed = host.approachSpeed(unit.speed, speedTarget, rate * maximumSpeed * delta)
+            if (movement.effectiveLinearThrottle) {
+                unit.speed = LinearThrottleAndKTurn.integrateSpeed(movement, unit.speed, speedTarget, maximumSpeed, delta)
+            } else {
+                val rate = if (unit.speed < speedTarget) movement.moveAccelerationSpeed else movement.moveDecelerationSpeed
+                unit.speed = host.approachSpeed(unit.speed, speedTarget, rate * maximumSpeed * delta)
+            }
+            // Pre-sweep curvature sync for `canTurnInPlace == false`: bind Phase 2 turn increment to the
+            // integrated step speed BEFORE RectangularTerrain.resolve so braking and zero-crossing ticks
+            // obey R_min without conflicting with bank-scraping translation sweeps.
+            if (!movement.canTurnInPlace && !heading.leverShifted && unit.heading != headingBefore) {
+                val syncTurret = movement.type == MovementType.WATER || !movement.canTurnInPlace ||
+                    (movement.reverseSpeedPercentage > 0.0 && !sliding && !movement.ignoringBody)
+                if (abs(unit.speed) <= 1e-9) {
+                    val revertDelta = ScreenPlane.difference(headingBefore, unit.heading)
+                    syncTurretAndMechAdjustment(unit, revertDelta, adjustMech = true, syncTurret = syncTurret)
+                    unit.heading = headingBefore
+                    unit.angularVelocity = 0.0
+                } else if (maximumSpeed > 1e-9 && delta > 0.0) {
+                    val maxStepTurn = movement.maxTurnSpeed * (abs(unit.speed) / maximumSpeed).coerceIn(0.0, 1.0) * delta
+                    val curTurn = ScreenPlane.difference(unit.heading, headingBefore)
+                    if (abs(curTurn) > maxStepTurn + 1e-9) {
+                        val preClamped = ScreenPlane.normalize(headingBefore + curTurn.coerceIn(-maxStepTurn, maxStepTurn))
+                        val preFits = heading.hull == null || heading.hullTerrain == null || (
+                            UnitContact.poseFits(heading.hull, unit.position, preClamped, heading.hullTerrain) &&
+                                UnitContact.turn(unit, heading.hull, unit.heading, preClamped, host.spatialIndex) == preClamped
+                            )
+                        if (preFits) {
+                            val adj = ScreenPlane.difference(preClamped, unit.heading)
+                            syncTurretAndMechAdjustment(unit, adj, adjustMech = true, syncTurret = syncTurret)
+                            unit.heading = preClamped
+                            val maxVel = maxStepTurn / delta
+                            unit.angularVelocity = unit.angularVelocity.coerceIn(-maxVel, maxVel)
+                        }
+                    }
+                }
+            }
             val baseDisp = if (unit.definition.attackMovement == AttackMovementProfile.BOMBER) {
                 unit.flightVelocity = ScreenPlane.displacement(unit.heading, unit.speed)
                 Position(unit.flightVelocity.x * delta, unit.flightVelocity.y * delta)
@@ -1674,7 +1882,91 @@ internal object UnitMovementOrchestrator {
         ) { blocker ->
             host.isVisibleTo(unit.ownerPlayerId, blocker.position, blocker.nativeTransportPlacement)
         }
-        val resolved = translation.position
+        var resolved = translation.position
+        val bodyTurnedTurret = movement.type == MovementType.WATER || !movement.canTurnInPlace ||
+            (movement.reverseSpeedPercentage > 0.0 && !sliding && !movement.ignoringBody)
+        var nonInPlaceClipped = false
+        if (translation.supported) {
+            val revertDelta = ScreenPlane.difference(headingBefore, unit.heading)
+            syncTurretAndMechAdjustment(unit, revertDelta, adjustMech = true, syncTurret = bodyTurnedTurret)
+            unit.heading = headingBefore
+            unit.speed = 0.0
+            unit.angularVelocity = 0.0
+            unit.flightVelocity = Position(0.0, 0.0)
+        } else if (!movement.canTurnInPlace && !heading.leverShifted) {
+            val rawMovedDist = hypot(resolved.x - positionBefore.x, resolved.y - positionBefore.y)
+            if (rawMovedDist <= 1e-6) {
+                if (resolved != positionBefore || candidate != positionBefore || unit.heading != headingBefore) {
+                    nonInPlaceClipped = candidate != positionBefore || heading.requestedHeading != headingBefore
+                    resolved = positionBefore
+                    val revertDelta = ScreenPlane.difference(headingBefore, unit.heading)
+                    syncTurretAndMechAdjustment(unit, revertDelta, adjustMech = true, syncTurret = bodyTurnedTurret)
+                    unit.heading = headingBefore
+                    unit.speed = 0.0
+                    unit.angularVelocity = 0.0
+                    unit.flightVelocity = Position(0.0, 0.0)
+                }
+            } else {
+                // Enforce exact step curvature bound |dTheta| <= maxTurnSpeed * (rawMovedDist / maximumSpeed)
+                // so braking, zero-crossing gear switches, and wall-clipped steps strictly obey ds / dTheta >= R_min.
+                val maxTurnDeg = if (maximumSpeed > 1e-9) movement.maxTurnSpeed * (rawMovedDist / maximumSpeed) else 0.0
+                val appliedTurnDeg = ScreenPlane.difference(unit.heading, headingBefore)
+                if (abs(appliedTurnDeg) > maxTurnDeg + 1e-9) {
+                    val clampedHeading = ScreenPlane.normalize(headingBefore + appliedTurnDeg.coerceIn(-maxTurnDeg, maxTurnDeg))
+                    val clampedFits = hull == null || (
+                        UnitContact.poseFits(hull, resolved, clampedHeading, checkNotNull(translationTerrain)) &&
+                            UnitContact.turn(unit, hull, unit.heading, clampedHeading, host.spatialIndex) == clampedHeading
+                        )
+                    if (clampedFits) {
+                        val clampAdj = ScreenPlane.difference(clampedHeading, unit.heading)
+                        syncTurretAndMechAdjustment(unit, clampAdj, adjustMech = true, syncTurret = bodyTurnedTurret)
+                        unit.heading = clampedHeading
+                        val maxVel = maxTurnDeg / maxOf(delta, 1e-3)
+                        unit.angularVelocity = unit.angularVelocity.coerceIn(-maxVel, maxVel)
+                    } else {
+                        // Bank-scrape clip: re-sweep from unit.position along clampedHeading rather than freezing speed
+                        val sweepTerrain = checkNotNull(translationTerrain)
+                        val reDisp = ScreenPlane.displacement(clampedHeading, unit.speed * delta)
+                        val reAim = Position(unit.position.x + reDisp.x, unit.position.y + reDisp.y)
+                        val reSwept = RectangularTerrain(hull, clampedHeading).resolve(sweepTerrain, unit.position, reAim)
+                        val reLegal = if (producerCells.isEmpty()) {
+                            UnitContact.lastLegalPoint(unit.position, reSwept) {
+                                UnitContact.poseFits(hull, it, clampedHeading, sweepTerrain)
+                            }
+                        } else reSwept
+                        val reMoved = hypot(reLegal.x - positionBefore.x, reLegal.y - positionBefore.y)
+                        if (reMoved > 1e-6 && UnitContact.turn(unit, hull, unit.heading, clampedHeading, host.spatialIndex) == clampedHeading) {
+                            val reMaxTurn = if (maximumSpeed > 1e-9) movement.maxTurnSpeed * (reMoved / maximumSpeed) else 0.0
+                            val reClamped = ScreenPlane.normalize(headingBefore + appliedTurnDeg.coerceIn(-reMaxTurn, reMaxTurn))
+                            if (UnitContact.poseFits(hull, reLegal, reClamped, sweepTerrain)) {
+                                resolved = reLegal
+                                val clampAdj = ScreenPlane.difference(reClamped, unit.heading)
+                                syncTurretAndMechAdjustment(unit, clampAdj, adjustMech = true, syncTurret = bodyTurnedTurret)
+                                unit.heading = reClamped
+                            } else {
+                                nonInPlaceClipped = true
+                                resolved = positionBefore
+                                val revertDelta = ScreenPlane.difference(headingBefore, unit.heading)
+                                syncTurretAndMechAdjustment(unit, revertDelta, adjustMech = true, syncTurret = bodyTurnedTurret)
+                                unit.heading = headingBefore
+                                unit.speed = 0.0
+                                unit.angularVelocity = 0.0
+                                unit.flightVelocity = Position(0.0, 0.0)
+                            }
+                        } else {
+                            nonInPlaceClipped = true
+                            resolved = positionBefore
+                            val revertDelta = ScreenPlane.difference(headingBefore, unit.heading)
+                            syncTurretAndMechAdjustment(unit, revertDelta, adjustMech = true, syncTurret = bodyTurnedTurret)
+                            unit.heading = headingBefore
+                            unit.speed = 0.0
+                            unit.angularVelocity = 0.0
+                            unit.flightVelocity = Position(0.0, 0.0)
+                        }
+                    }
+                }
+            }
+        }
         if (unit.moveTarget != null && insideMap(resolved)) {
             val anchor = unit.nav.progressAnchorPos
             if (anchor == null || ScreenPlane.distanceSquared(resolved, anchor) >= 100.0) {
@@ -1682,16 +1974,10 @@ internal object UnitMovementOrchestrator {
             }
         }
         translations.recordOwnMotion(
-            unit, positionBefore, resolved, heading.legalHeading != headingBefore,
+            unit, positionBefore, resolved, unit.heading != headingBefore,
             heading.legalHeading != heading.boundedHeading,
         )
-        if (translation.supported) {
-            unit.heading = headingBefore
-            unit.speed = 0.0
-            unit.angularVelocity = 0.0
-            unit.flightVelocity = Position(0.0, 0.0)
-        }
-        val unitContactLimited = translation.supported || heading.legalHeading != heading.boundedHeading || resolved != boundedPosition
+        val unitContactLimited = translation.supported || heading.legalHeading != heading.boundedHeading || resolved != boundedPosition || nonInPlaceClipped
         if (!insideMap(resolved)) {
             host.blockAtMapBoundary(unit)
             recordMotion(boundedPosition, MotionTerrainDisposition.RESOLVED_OUTSIDE_MAP, unitContactLimited)
@@ -1704,7 +1990,8 @@ internal object UnitMovementOrchestrator {
             host.synchronizeAttachmentChildren(shift.unit)
             for (cid in shift.unit.attachmentIds.values) host.units[cid]?.let(host.spatialIndex::relocate)
         }
-        val terrainCorrected = (!heading.leverShifted && heading.boundedHeading != heading.requestedHeading) || boundedPosition != candidate
+        val terrainCorrected = (!heading.leverShifted && heading.boundedHeading != heading.requestedHeading) || boundedPosition != candidate ||
+            (nonInPlaceClipped && boundedPosition != candidate)
         val activeEscortYield = steering.cohortEscortYielding && !terrainCorrected && !unitContactLimited
         if (unit.nav.cohortEscortYielding != activeEscortYield) {
             unit.updateNavigation { it.withCohortEscortYielding(activeEscortYield) }
@@ -1712,7 +1999,7 @@ internal object UnitMovementOrchestrator {
         if (unit.moveTarget != null && (nativeDeparture || tracksStall)) {
             val clipped = resolved != candidate
             val attemptedPoseChange = candidate != positionBefore || heading.requestedHeading != headingBefore
-            val heldAtPriorPose = resolved == positionBefore && heading.legalHeading == headingBefore
+            val heldAtPriorPose = resolved == positionBefore && unit.heading == headingBefore
             val nearStaticAvoidance = rangeApproach && steering.avoidanceApplied && unit.pathPoints.isNotEmpty() &&
                 ScreenPlane.distanceSquared(resolved, positionBefore) < 0.0025 &&
                 unit.nav.progressAnchorStep >= 0L && (executionStep - unit.nav.progressAnchorStep) >= 45L
@@ -1761,6 +2048,18 @@ internal object UnitMovementOrchestrator {
                 )
             }
         }
+        LinearThrottleAndKTurn.recordPostStepProgress(
+            unit = unit,
+            movement = movement,
+            positionBefore = positionBefore,
+            resolvedPosition = resolved,
+            headingBefore = headingBefore,
+            resolvedHeading = unit.heading,
+            terrainCorrected = terrainCorrected,
+            unitContactLimited = unitContactLimited,
+            attemptedForwardMotion = speedTarget > 1e-5 || unit.speed > 1e-5,
+            attemptedReverseMotion = speedTarget < -1e-5 || unit.speed < -1e-5,
+        )
         unit.position = resolved
         host.spatialIndex.relocate(unit)
         if (unit.attachmentOffsets.isNotEmpty()) {
@@ -1772,7 +2071,7 @@ internal object UnitMovementOrchestrator {
         if (unit.maneuverTurnWaypoint != null && resolved != unit.maneuverTurnWaypoint) {
             unit.updateNavigation { it.withManeuverTurnWaypoint(null) }
         }
-        if (maneuverLeg != null && !finalForSample && resolved == maneuverLeg.target) unit.speed = 0.0
+        if (maneuverLeg != null && !finalForSample && resolved == maneuverLeg.target && !movement.effectiveLinearThrottle) unit.speed = 0.0
         if ((movement.type == MovementType.OVER_CLIFF || movement.type == MovementType.OVER_CLIFF_WATER) && aimForSample != null) {
             val column = MapBounds.cell(unit.position.x, map.tileWidth, map.widthTiles)
             val row = MapBounds.cell(unit.position.y, map.tileHeight, map.heightTiles)
@@ -1834,5 +2133,28 @@ internal object UnitMovementOrchestrator {
             yieldFactor = minOf(yieldFactor, if (dist <= touchR + 1.5) 0.0 else 0.15)
         }
         return yieldFactor
+    }
+
+    private fun syncTurretAndMechAdjustment(
+        unit: MutableUnit,
+        adjustmentDeg: Double,
+        adjustMech: Boolean,
+        syncTurret: Boolean,
+    ) {
+        if (abs(adjustmentDeg) <= 0.0) return
+        if (adjustMech) {
+            unit.mechState = unit.mechState?.let { state ->
+                state.copy(motionAngle = MechMotion.angleDifference(state.motionAngle + adjustmentDeg, 0.0))
+            }
+        }
+        val shouldSyncTurret = syncTurret && (
+            unit.definition.combat?.rotateWithBody == true ||
+                (unit.amphibiousState != null && unit.primaryCombatTargetId == null)
+            )
+        if (shouldSyncTurret) {
+            for (state in unit.namedWeapons?.values ?: listOfNotNull(unit.combat)) {
+                state.turretHeading = ScreenPlane.normalize(state.turretHeading + adjustmentDeg)
+            }
+        }
     }
 }

@@ -47,6 +47,17 @@ internal object UnitLocomotion {
 
     fun shortReverseDistance(definition: UnitDefinition): Double? = definition.effectiveShortReverseDistance
 
+    fun hullLength(definition: UnitDefinition): Double = when (val shape = definition.movementCollision) {
+        is MovementCollisionShape.Rectangle -> maxOf(shape.length, shape.width)
+        is MovementCollisionShape.Circle -> maxOf(shape.radius, definition.radius) * 2.0
+    }
+
+    fun minimumTurnRadius(maxSpeed: Double, maxTurnSpeedDeg: Double): Double {
+        if (maxSpeed <= 1e-6 || maxTurnSpeedDeg <= 1e-6) return 0.0
+        val omegaRad = Math.toRadians(maxTurnSpeedDeg)
+        return if (omegaRad <= 1e-9) 0.0 else maxSpeed / omegaRad
+    }
+
     fun boundaryRadius(unit: MutableUnit): Double = if (unit.nativeTransportPlacement) 0.0 else unit.definition.radius
 
     fun queryPosition(position: Position, nativePlacement: Boolean, map: MapDefinition): Position =
@@ -186,6 +197,8 @@ internal object UnitLocomotion {
             submersible = def.effectiveSubmersible,
             verticalPose = def.effectiveVerticalPose,
             sinksInWaterOnDeath = def.sinksInWaterOnDeath,
+            canTurnInPlace = m.canTurnInPlace,
+            linearThrottle = m.effectiveLinearThrottle,
         )
     }
 }

@@ -235,7 +235,7 @@ internal object NamedWeaponRuntime {
             return
         }
         val base = weapon.attachedTo?.let { checkNotNull(unit.namedWeapons).getValue(it).turretHeading } ?: unit.heading
-        val idle = if (unit.reversing && unit.definition.movement.reverseSpeedPercentage > .95) reverseIdle else weapon.idleDirection
+        val idle = if (unit.reversing && unit.definition.movement.reverseSpeedPercentage > 0.0) reverseIdle else weapon.idleDirection
         val heading = ScreenPlane.normalize(base + idle)
         state.idleBaseHeading = heading
         OrdinaryWeapon.turnTo(unit, heading, delta, state, profile(unit, weapon),
