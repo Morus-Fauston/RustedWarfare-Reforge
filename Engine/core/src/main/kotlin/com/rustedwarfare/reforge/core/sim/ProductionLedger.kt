@@ -51,6 +51,7 @@ internal class ProductionLedger private constructor(
 ) {
     val balances: Map<String, Long> get() = integerBalances ?: Collections.unmodifiableMap(
         checkNotNull(preciseBalances).mapValuesTo(linkedMapOf()) { it.value.toLong() })
+    internal val rawPreciseBalances: Map<String, Double>? get() = preciseBalances
     init { require((integerBalances == null) != (preciseBalances == null)) }
 
     companion object {

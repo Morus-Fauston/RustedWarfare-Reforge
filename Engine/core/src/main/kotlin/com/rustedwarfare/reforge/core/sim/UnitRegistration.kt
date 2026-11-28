@@ -360,12 +360,23 @@ internal object UnitRegistration {
 
     private fun create(input: Scenario, spawn: UnitSpawn, objectId: Long?, updateKey: String = spawn.unitId,
                        origin: ProducedOrigin? = null, birthRemaining: Float = 0f,
-                       constructionProgress: Float = 1f, scoutOrigin: ScoutOrigin? = null): MutableUnit =
-        MutableUnit(spawn.unitId, spawn.ownerPlayerId, spawn.typeId,
-            input.unitDefinitions.getValue(spawn.typeId), spawn.position, spawn.heading,
-            height = spawn.height, objectId = objectId, updateKey = updateKey,
-            productionOrigin = origin, scoutOrigin = scoutOrigin,
-            birthRemaining = birthRemaining, constructionProgress = constructionProgress)
+                       constructionProgress: Float = 1f, scoutOrigin: ScoutOrigin? = null): MutableUnit {
+        val definition = input.unitDefinitions.getValue(spawn.typeId)
+        return MutableUnit(
+            unitId = spawn.unitId,
+            ownerPlayerId = spawn.ownerPlayerId,
+            typeId = spawn.typeId,
+            definition = definition,
+            position = spawn.position,
+            heading = spawn.heading,
+            height = spawn.height,
+            objectId = objectId,
+            updateKey = updateKey,
+            birthRemaining = birthRemaining,
+            builderRuntime = BuilderRuntime.initial(definition, constructionProgress),
+            specialRuntime = SpecialSystemsRuntime.initial(definition, spawn.position, spawn.heading, origin, scoutOrigin),
+        )
+    }
 
     private fun register(state: StepState, input: Scenario, spawn: UnitSpawn, objectId: Long?,
                          updateKey: String = spawn.unitId, origin: ProducedOrigin? = null, birthRemaining: Float = 0f,

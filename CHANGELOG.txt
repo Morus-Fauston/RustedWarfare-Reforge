@@ -1,3 +1,11 @@
+v0.6.15 (2026-11-29 02:46)
+  架构改进: 在零外部玩法语义变更下将 SimulationContext 物理拆分为宿主步进壳、战斗弹体模块 CombatSimulation、命令队列模块 CommandExecution、对局规则经济模块 MatchRuleEngine 与场景准入校验模块 ScenarioValidation，并预留索敌视野透传、击杀归属回调与战术攻击目标槽以隔离后续多线演进 / 将 MutableUnit 46 个低频特化字段收拢为 SubmersibleRuntime、FlightRuntime、BuilderRuntime、AttachmentRuntime 与 SpecialSystemsRuntime 五个按需组件槽（普通战斗单位全槽为 null，完整保留候选步失败原子回滚） / 将宿主 Observation 升级为按需惰性构建（延后全表单位排序、DTO 组装与武器几何三角函数计算，保障跨步、跨步间即时动作、跨多步追帧窗口及跨 close 快照隔离与事件声音不丢不重）
+  调整: 将 BuildingWork.validateEnvelope 帧内正则校验替换为零分配逐字符校验 StepState.isLowerHex32 / 将 ContentPackReader 开局单位席位准入由 p1..p2 放宽至 p1..p10
+  文档: 在 CONTEXT.md 增补胶囊船体轮廓、上浮排挤、倒航脱困与并排泊位领域术语并同步更新单位物理碰撞形状与终点落位定义
+  技术: 新增 CoreSeamAndLazyObservationTest 覆盖组件槽零分配克隆、嵌套点防回滚、无头惰性观测、步间与追帧窗口隔离及十席内容包校验，通过全量 :core:test、BatchScenarioWorkerParityTest、dev-ab 微基准、公开 6 套机制与 163 条锁定短测及双根布局检查，经全新上下文独立非作者整审与 R02 定向复核 APPROVE（0 必修）
+
+====
+
 v0.6.14 (2026-11-29 00:43)
   修复: 在 public_scenarios.py 新增 core_long_timeout_ms 为 kind == 'long' 的 Core 连续长测向 CLI（--timeout-ms）与常驻池载荷（timeoutMs）同步透传上限 600_000 ms 的协作超时预算（short 场景保持 120_000 ms 默认不变），修复云端 4-vCPU Runner 并发跑满 4 Worker 时 phase-five-*-core-chain 在 120s 默认阈值处误触发 RunTimedOut（exitCode=4）的问题
   技术: 在 test_public_check.py 新增双路径超时透传与 LPT 保序单测并通过 SimulationTest/ci 全集（79/79）及布局检查，经原独立非作者终审子代理定向复核 APPROVE（0 必修）

@@ -289,7 +289,7 @@ internal object ContentPackReader {
                 if (!seen.add(spawnId))
                     reject(ContentErrorCode.IDENTITY_CONFLICT, manifest, field = "$field.id", ref = spawnId, reason = "Duplicate spawn ID")
                 val owner = string(spawn.get("owner"), "$field.owner")
-                if (owner != "p1" && owner != "p2") fieldError("$field.owner", "Expected p1 or p2")
+                if (owner.removePrefix("p").toIntOrNull()?.let { it in 1..10 && owner == "p$it" } != true) fieldError("$field.owner", "Expected p1..p10")
                 val type = string(spawn.get("type"), "$field.type")
                 if (type !in units)
                     reject(ContentErrorCode.BAD_REFERENCE, manifest, field = "$field.type", ref = type,
@@ -306,7 +306,7 @@ internal object ContentPackReader {
                 if (heading < 0.0 || heading >= 360.0) fieldError("$field.heading", "Expected degrees in [0, 360)")
                 UnitSpawn(spawnId, owner, type, Position(x, y), heading)
             }
-            if (roster.none { it.ownerPlayerId == "p1" }) fieldError("opening.units", "Expected at least one local unit")
+            if (roster.isEmpty()) fieldError("opening.units", "Expected at least one starting unit")
             ContentPackOpening(map, credits("credits"), credits("opponentCredits"), roster)
         }
         val button = metadata.get("singleSelectionButton")?.let { declaration ->

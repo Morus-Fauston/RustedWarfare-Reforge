@@ -49,8 +49,9 @@ class WorldSpatialIndexTest {
             height = height,
             updateKey = updateKey,
             health = if (alive) def.maximumHealth else 0.0,
-            carriedBy = carriedBy,
-        )
+        ).apply {
+            this.carriedBy = carriedBy
+        }
     }
 
     @Test

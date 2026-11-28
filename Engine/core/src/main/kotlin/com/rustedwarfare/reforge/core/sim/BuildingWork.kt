@@ -91,7 +91,7 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
             if (action !is BuildAction) return null
             if (!action.target.x.isFinite() || !action.target.y.isFinite())
                 return SimulationError("invalid-target", "Target coordinates must be finite")
-            if (!Regex("[0-9a-f]{32}").matches(action.buildingNonce))
+            if (!StepState.isLowerHex32(action.buildingNonce))
                 return SimulationError("invalid-building-nonce", "Building nonce must be 32 lowercase hexadecimal characters")
             return null
         }

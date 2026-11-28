@@ -65,8 +65,10 @@ internal data class StepState(
     var deferredWindowEvents: MutableList<Event> = mutableListOf(),
     var deferredWindowProjectileEvents: MutableList<ProjectileEventObservation> = mutableListOf(),
     var deferredWindowActionResults: MutableList<ActionResult> = mutableListOf(),
+    var deferredWindowSoundTriggers: MutableList<Pair<Long, SoundTriggerObservation>> = mutableListOf(),
     var latestObservation: Observation? = null,
     var committedObservation: Observation? = null,
+    var unmaterializedObservations: MutableList<Observation> = mutableListOf(),
     var scheduledActions: MutableList<Action> = mutableListOf(),
     var movePlanning: MovePlanning = MovePlanning(),
     var flowFields: ChunkedFlowFieldAdapter = ChunkedFlowFieldAdapter(),
@@ -96,19 +98,7 @@ internal data class StepState(
     fun fork(planningRollback: PathSearchRollback): StepState {
         val forkedUnits = LinkedHashMap<String, MutableUnit>((units.size * 4) / 3 + 2)
         for ((unitId, unit) in units) {
-            val combat = unit.combat?.copy()
-            val named = unit.namedWeapons?.let { weapons ->
-                val copy = LinkedHashMap<String, MutableCombat>((weapons.size * 4) / 3 + 2)
-                for ((wName, state) in weapons) {
-                    copy[wName] = if (state === unit.combat) checkNotNull(combat) else state.copy()
-                }
-                copy
-            }
-            forkedUnits[unitId] = unit.copy(
-                combat = combat,
-                namedWeapons = named,
-                pointDefense = unit.pointDefense?.copy(),
-            )
+            forkedUnits[unitId] = unit.forkCopy()
         }
         return copy(
         units = forkedUnits,
@@ -122,6 +112,8 @@ internal data class StepState(
         deferredWindowEvents = if (deferredWindowEvents.isEmpty()) mutableListOf() else deferredWindowEvents.toMutableList(),
         deferredWindowProjectileEvents = if (deferredWindowProjectileEvents.isEmpty()) mutableListOf() else deferredWindowProjectileEvents.toMutableList(),
         deferredWindowActionResults = if (deferredWindowActionResults.isEmpty()) mutableListOf() else deferredWindowActionResults.toMutableList(),
+        deferredWindowSoundTriggers = if (deferredWindowSoundTriggers.isEmpty()) mutableListOf() else deferredWindowSoundTriggers.toMutableList(),
+        unmaterializedObservations = mutableListOf(),
         scheduledActions = scheduledActions.toMutableList(),
         movePlanning = movePlanning.fork(planningRollback),
         flowFields = flowFields.fork(planningRollback),
@@ -348,7 +340,7 @@ internal data class StepState(
     }
 
     companion object {
-        private fun isLowerHex32(value: String): Boolean {
+        internal fun isLowerHex32(value: String): Boolean {
             if (value.length != 32) return false
             for (i in 0 until 32) {
                 val c = value[i]
@@ -368,6 +360,10 @@ private data class StepCheckpoint(val state: StepState)
 internal class CandidateSteps {
     var current: StepState = StepState()
         private set
+
+    fun reset() {
+        current = StepState()
+    }
 
     fun advance(input: Scenario, step: Step, actions: List<Action>,
                 observe: (Long, Double, Long) -> Observation,
@@ -466,21 +462,39 @@ internal class CandidateStep(val state: StepState, private val step: Step) {
             if (state.pendingEvents.isNotEmpty()) state.deferredWindowEvents.addAll(state.pendingEvents)
             if (state.pendingProjectileEvents.isNotEmpty()) state.deferredWindowProjectileEvents.addAll(state.pendingProjectileEvents)
             if (state.pendingActionResults.isNotEmpty()) state.deferredWindowActionResults.addAll(state.pendingActionResults)
+            if (state.pendingSoundTriggers.isNotEmpty()) {
+                for (trigger in state.pendingSoundTriggers) {
+                    state.deferredWindowSoundTriggers += step.stepIndex to trigger
+                }
+            }
             owners = IdentityHashMap(state.deferredWindowActionResults.size)
             for (result in state.deferredWindowActionResults) state.actionResultOwners[result]?.let { owners[result] = it }
+            val timed = if (state.deferredWindowSoundTriggers.isEmpty()) null else immutable(state.deferredWindowSoundTriggers)
+            val allTriggers = timed?.map { it.second } ?: emptyList()
             observation = Observation(
                 sampleId = "${input.scenarioId}:deferred:step${step.stepIndex}:$nextRevision",
                 worldId = worldId,
                 scenarioId = input.scenarioId,
                 stepIndex = step.stepIndex,
                 simulationTime = nextTime,
-                units = emptyList(),
                 events = emptyList(),
                 actionResults = emptyList(),
-                projectiles = emptyList(),
                 projectileEvents = emptyList(),
-                soundTriggers = immutable(state.pendingSoundTriggers.toList()),
-            )
+                soundTriggers = allTriggers,
+                timedSoundTriggers = timed,
+            ) {
+                LazyObservationPayload(
+                    units = emptyList(),
+                    projectiles = emptyList(),
+                    combat = null,
+                    economy = null,
+                    production = null,
+                    upgrades = null,
+                    construction = null,
+                    incomeStates = emptyList(),
+                    reclaimedUnitIds = null,
+                )
+            }
         }
 
         state.pendingKnowledgeDiscoveries.clear()

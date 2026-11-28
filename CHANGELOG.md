@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.6.15 (2026-11-29 02:46)
+
+### 架构改进
+
+- **核心模拟巨型宿主类五模块物理切缝（`SimulationContext` / `CombatSimulation` / `CommandExecution` / `MatchRuleEngine` / `ScenarioValidation`）**：在零外部玩法数值、寻路行为与锁定轨迹变更的前提下，将原 5,400+ 行 `SimulationContext.kt` 拆分为宿主世界与步进调度壳、战斗武器/护盾/充能/光束/弹体/死亡结算模块 `CombatSimulation`、命令验权与任务队列执行模块 `CommandExecution`、经济生产升级与视野建筑投影模块 `MatchRuleEngine` 以及场景定义准入校验模块 `ScenarioValidation`；同步在 `CombatTargetQuery` 索敌入口透传视野快照、在死亡结算透传 `MatchRuleEngine.onUnitDestroyed` 击杀归属并在 `MutableUnit` 预留 `tacticalCombatTargetId`，解除后续对局规则与全单位扩展的跨模块修改耦合。
+- **`MutableUnit` 按需组件槽瘦身与步内回滚隔离（`Model` / `CandidateStep` / `UnitRegistration`）**：将潜航两栖、飞行悬浮旋翼、工兵施工集结、模块附着瞬移及运载核弹点防护盾充能机甲等 46 个低频特化可变属性收拢为 `SubmersibleRuntime`、`FlightRuntime`、`BuilderRuntime`、`AttachmentRuntime` 与 `SpecialSystemsRuntime` 五个可空按需组件槽，使 `MutableUnit` 非静态实例字段收敛至 31 个；普通地面战斗单位 5 槽全为 `null` 且默认值写入零分配短路，`MutableUnit.forkCopy()` 完整深拷贝非空组件槽、嵌套 `MutablePointDefense` 与多武器主槽别名关系以保持候选步异常原子回滚。
+- **宿主 `Observation` 按需惰性构建与多窗口快照隔离（`Model` / `SimulationContext` / `CandidateStep` / `CommandExecution` / `SoundAuthorization`）**：保持 `Observation` 可空子命名空间字段的跨模块智能类型收窄兼容，将全表单位排序、`UnitObservation` 组装、`ProjectileObservation` 映射与 `CombatObservation.weapons` 枢轴枪口三角函数计算延后至首次读取时执行；通过 `StepState.unmaterializedObservations` 步间原地修改前统一物化、`:deferred:` 追帧窗口与步间待发事件双阶段拆分结算及 `SoundAuthority.consume` 按来源步号去重，确保连续无头推进零冗余构建且跨步、跨步间拒绝/提交、跨追帧窗口与跨 `close()` 快照隔离严密。
+
+### 调整
+
+- **建造信封校验去正则化与十席开局准入解锁（`BuildingWork` / `ContentPackReader`）**：将 `BuildingWork.validateEnvelope` 每次调用重编译的 `Regex("[0-9a-f]{32}")` 替换为复用 `StepState.isLowerHex32` 零分配逐字符校验；将 `ContentPackReader` 对基础内容包 `opening.units` 的所属席位校验由仅允许 `p1`/`p2` 放宽至精确匹配 `p1..p10`。
+
+### 文档
+
+- **舰船几何与群移停泊领域术语同步（`CONTEXT.md`）**：新增“胶囊船体轮廓”“上浮排挤”“倒航脱困”“并排泊位”四条领域术语定义，并同步更新“单位物理碰撞形状”与“终点落位”说明。
+
+### 技术
+
+- **切缝回滚惰性观测单测与全套短测核验**：新增 `CoreSeamAndLazyObservationTest`（6 项测试覆盖 200 单位零特化槽克隆、五槽与嵌套点防失败回滚、无头连续步进零物化、前置拒绝后即时修改隔离、追帧窗口双次提交去重、跨 `close()` 首次物化及 `p1..p10` 正反例内容包加载），通过全量 `:core:test`（`1,626/1,626`）、`BatchScenarioWorkerParityTest`、`quick_test.py --dev-ab`（`12/12`）、`development_check.py` 6 套机制测试、`public_batch.py --kind short` 6 套公开短测（`163/163` 锁定轨迹零漂移）及双根 `workspace_layout.py` 检查，经全新上下文独立非作者代码整审与 R02 定向复核 `APPROVE`（0 必修）。
+
+---
+
 ## v0.6.14 (2026-11-29 00:43)
 
 ### 修复
