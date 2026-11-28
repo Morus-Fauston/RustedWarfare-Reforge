@@ -117,7 +117,7 @@ class NarrowPassageTest {
         val sternClear = frames.indexOfFirst {
             val pose = it.ship("long")
             val axis = ScreenPlane.displacement(pose.heading, 1.0)
-            pose.position.x - 51.0 * kotlin.math.abs(axis.x) - 10.0 * kotlin.math.abs(axis.y) >= 620.0
+            pose.position.x - 41.0 * kotlin.math.abs(axis.x) - 10.0 >= 620.0
         }
         val opposingEntry = frames.indexOfFirst { it.ship("circle").position.x < 626.0 }
         println("Rectangle: stern clear=$sternClear opposite entry=$opposingEntry arrivals=${arrivals(frames)}")

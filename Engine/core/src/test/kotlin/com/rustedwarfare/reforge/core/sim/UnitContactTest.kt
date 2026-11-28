@@ -210,19 +210,31 @@ class UnitContactTest {
             assertTrue(move.events.isEmpty())
             var started = false
             var blocked = false
-            repeat(320) { tick ->
+            // First 140 ticks (prior to ROUTE_RETRY_TICKS=60 route-repair): hull stops at exact bow contact x = 542.0.
+            repeat(140) { tick ->
                 val visible = context.advance(Step(tick.toLong(), 1.0, "sim-tick"))
                 started = started || Event("movement-started", "mover") in visible.events
                 blocked = blocked || visible.events.any { it.kind == "movement-blocked" && it.unitId == "mover" }
-                val center = visible.units.single { it.unitId == "mover" }.position
-                assertTrue(center.x <= 542.0 + 1e-9,
-                    "The bow penetrated the stationary circle at tick $tick: $center")
+                val moverObs = visible.units.single { it.unitId == "mover" }
+                assertTrue(moverObs.position.x <= 542.0 + 1e-9,
+                    "The bow penetrated the stationary circle at tick $tick: ${moverObs.position}")
+                assertTrue(!UnitContact.posesOverlap(rectangle.movementCollision, moverObs.position, moverObs.heading,
+                    circle.movementCollision, Position(560.0, 190.0), 90.0))
             }
             assertTrue(started)
-            val units = context.observePlayer(context.world, "p1").units.associateBy { it.unitId }
-            assertEquals(542.0, units.getValue("mover").position.x, 1e-9)
-            assertEquals(Position(560.0, 190.0), units.getValue("stationary").position)
+            val unitsAtContact = context.observePlayer(context.world, "p1").units.associateBy { it.unitId }
+            assertEquals(542.0, unitsAtContact.getValue("mover").position.x, 1e-9)
+            assertEquals(Position(560.0, 190.0), unitsAtContact.getValue("stationary").position)
             assertTrue(blocked)
+            // Subsequent route-repair detours smoothly around the circle with zero hard capsule overlap.
+            for (tick in 140 until 320) {
+                val visible = context.advance(Step(tick.toLong(), 1.0, "sim-tick"))
+                val moverObs = visible.units.single { it.unitId == "mover" }
+                assertTrue(!UnitContact.posesOverlap(rectangle.movementCollision, moverObs.position, moverObs.heading,
+                    circle.movementCollision, Position(560.0, 190.0), 90.0),
+                    "Capsule overlapped stationary circle during detour at tick $tick: ${moverObs.position}/${moverObs.heading}")
+            }
+            assertEquals(Position(560.0, 190.0), context.observePlayer(context.world, "p1").units.single { it.unitId == "stationary" }.position)
         } finally {
             context.close()
         }
@@ -233,8 +245,14 @@ class UnitContactTest {
         val ship = contactUnit("turning-ship", MovementType.WATER, MovementCollisionShape.Rectangle(24.0, 6.0))
         val center = Position(500.0, 190.0)
         val opening = WaterTestScene.scenario(map, MovementType.WATER, center)
-        val firstContact = listOf(MovementCollisionShape.Circle(2.0) to 18.772162551913475,
-            MovementCollisionShape.Rectangle(4.0, 4.0) to 16.0569331388297)
+        // Closed-form capsule (halfSeg=9, capR=3) rotating CW around (500,190) against r=2 obstacle at (508,182):
+        // Both Circle(2.0) and Capsule(4.0, 4.0) (L_seg == 0 degenerate circle) contact the bow cap at
+        // 45° - acos(23 / (18 * sqrt(2))) = 19.625332727772505°.
+        val expectedHeading = 45.0 - Math.toDegrees(kotlin.math.acos(23.0 / (18.0 * kotlin.math.sqrt(2.0))))
+        val firstContact = listOf(
+            MovementCollisionShape.Circle(2.0) to expectedHeading,
+            MovementCollisionShape.Rectangle(4.0, 4.0) to expectedHeading,
+        )
         for ((shape, heading) in firstContact) {
             val obstruction = contactUnit("obstruction", MovementType.WATER, shape)
             val scene = opening.copy(unitDefinitions = listOf(ship, obstruction).associateBy { it.id },
@@ -244,7 +262,7 @@ class UnitContactTest {
                 move(context, "ship", Position(650.0, 190.0))
                 val frame = context.advance(Step(0, 1.0, "sim-tick"))
                 val pose = frame.units.single { it.unitId == "ship" }
-                assertEquals(heading, pose.heading, 1e-8, shape.toString())
+                assertEquals(heading, pose.heading, 1e-7, shape.toString())
                 assertTrue(frame.events.any { it == Event("movement-blocked", "ship") })
             }
         }

@@ -200,16 +200,14 @@ object DiagnosticSceneProjector {
 
             fun corners(outline: MovementCollisionShape): List<Position> = when (outline) {
                 is MovementCollisionShape.Circle -> emptyList()
-                is MovementCollisionShape.Rectangle -> {
-                    val l = outline.length / 2.0
-                    val w = outline.width / 2.0
-                    listOf(worldOffset(l, w), worldOffset(l, -w), worldOffset(-l, -w), worldOffset(-l, w))
-                }
+                is MovementCollisionShape.Rectangle ->
+                    CapsuleGeometry.buildCapsuleOutlineVertices(unit.position, unit.heading, outline)
             }
 
             val nose = when (shape) {
                 is MovementCollisionShape.Circle -> shape.radius
-                is MovementCollisionShape.Rectangle -> shape.length / 2.0
+                is MovementCollisionShape.Rectangle ->
+                    if (shape.length >= shape.width) shape.length / 2.0 else shape.capRadius
             }
             val hasContact = hasContactLayerForView(unit, definitions)
             val buffer = if (hasContact) shape.contactBufferOutline() else null
@@ -777,7 +775,7 @@ object DiagnosticSceneProjector {
         val tolerance = 0.05
         fun inflate(s: MovementCollisionShape): MovementCollisionShape = when (s) {
             is MovementCollisionShape.Circle -> s.copy(radius = s.radius + tolerance * 0.5)
-            is MovementCollisionShape.Rectangle -> s.copy(length = s.length + tolerance, width = s.width + tolerance)
+            is MovementCollisionShape.Capsule -> s.copy(length = s.length + tolerance, width = s.width + tolerance)
         }
         return UnitContact.posesOverlap(inflate(first), at, heading, inflate(second), other, otherHeading)
     }

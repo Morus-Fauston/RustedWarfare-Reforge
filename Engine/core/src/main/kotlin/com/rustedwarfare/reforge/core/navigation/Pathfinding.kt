@@ -141,11 +141,11 @@ internal class PathClearanceCache(
 
     internal data class DepartureSource(val map: PlanningTerrain, val shape: MovementCollisionShape.Rectangle,
                                        val radius: Double, val reverse: Boolean, val origin: Position,
-                                       val from: Position, val heading: Double)
+                                       val from: Position, val heading: Double, val leverAtFrom: Boolean)
 
     fun departureNeighbors(map: PlanningTerrain, hull: RectangularDeparture, radius: Double, origin: Position,
                            from: Position, heading: Double): List<PathGridKey>? =
-        departureNeighbors[DepartureSource(map, hull.shape, radius, hull.reverse, origin, from, heading)]
+        departureNeighbors[DepartureSource(map, hull.shape, radius, hull.reverse, origin, from, heading, hull.canLeverAt(from))]
 
     fun rememberDepartureNeighbors(map: PlanningTerrain, hull: RectangularDeparture, radius: Double, origin: Position,
                                    from: Position, heading: Double, neighbors: List<PathGridKey>,
@@ -153,7 +153,7 @@ internal class PathClearanceCache(
         // This cache changes deterministic work cost, so candidate-step writes must be undone.
         // Saturate instead of evicting; a failed step must also preserve the admission order.
         if (departureNeighbors.size >= 32_768) return
-        val key = DepartureSource(map, hull.shape, radius, hull.reverse, origin, from, heading)
+        val key = DepartureSource(map, hull.shape, radius, hull.reverse, origin, from, heading, hull.canLeverAt(from))
         if (key in departureNeighbors) return
         departureNeighbors[key] = neighbors
         rollback?.record { departureNeighbors.remove(key) }
@@ -180,7 +180,7 @@ internal class PathClearanceCache(
         private data class NeighborSource(val map: PlanningTerrain, val shape: MovementCollisionShape.Rectangle,
                                           val radius: Double, val reverse: Boolean, val maneuver: Boolean,
                                           val col: Int, val row: Int, val cornerMode: Int,
-                                          val at: Position, val heading: Double)
+                                          val at: Position, val heading: Double, val leverAtFrom: Boolean)
         private val turns = BoundedChecks<Turn, Boolean>()
         private val sweeps = BoundedChecks<Sweep, Boolean>()
         private val local = BoundedChecks<NeighborSource, List<PathGridKey>>()
@@ -192,11 +192,16 @@ internal class PathClearanceCache(
                 val rectangle = RectangularTerrain(hull.shape, next)
                 rectangle.contains(terrain, from) && rectangle.resolve(terrain, from, target) == target
             }
-            if (!movesClear) return null
-            val turnsClear = turns.getOrPut(Turn(map, hull.shape, from, heading, next)) {
-                RectangularTurn.resolve(terrain, hull.shape, from, heading, next) == next
+            if (movesClear) {
+                val turnsClear = turns.getOrPut(Turn(map, hull.shape, from, heading, next)) {
+                    RectangularTurn.resolve(terrain, hull.shape, from, heading, next) == next
+                }
+                if (turnsClear) return next
             }
-            return next.takeIf { turnsClear }
+            if (hull.canLeverAt(from)) {
+                return hull.arrival(terrain, from, target, heading)
+            }
+            return null
         }
 
         fun neighbors(map: PlanningTerrain, hull: RectangularDeparture, radius: Double,
@@ -204,7 +209,7 @@ internal class PathClearanceCache(
             local.getOrPut(
                 NeighborSource(
                     map, hull.shape, radius, hull.reverse, hull.maneuver,
-                    key.col, key.row, key.cornerMode, from, key.heading,
+                    key.col, key.row, key.cornerMode, from, key.heading, hull.canLeverAt(from),
                 ),
                 build,
             )
@@ -1468,7 +1473,19 @@ internal sealed interface HullRoute {
             is MovementCollisionShape.Rectangle -> {
                 val movement = UnitLocomotion.movement(unit)
                 val useManeuver = maneuver && unit.mechState == null && !movement.slidingMode
-                RectangularDeparture(shape, unit.heading, !useManeuver && movement.reverseSpeedPercentage > 0.95, useManeuver)
+                val hasMass = unit.definition.mass?.let { it.isFinite() && it > 0.0 } == true
+                val fluidMedium = movement.type == com.rustedwarfare.reforge.core.content.MovementType.WATER ||
+                    movement.type == com.rustedwarfare.reforge.core.content.MovementType.HOVER ||
+                    movement.type == com.rustedwarfare.reforge.core.content.MovementType.OVER_CLIFF_WATER ||
+                    (unit.amphibiousState != null && unit.overLiquid)
+                RectangularDeparture(
+                    shape = shape,
+                    heading = unit.heading,
+                    reverse = !useManeuver && movement.reverseSpeedPercentage > 0.95,
+                    maneuver = useManeuver,
+                    allowsFluidLever = hasMass && fluidMedium,
+                    originStart = unit.position,
+                )
             }
             is MovementCollisionShape.Circle -> Circle(
                 radius = shape.radius,
@@ -1488,7 +1505,13 @@ internal data class RectangularDeparture(
     override val heading: Double,
     val reverse: Boolean,
     val maneuver: Boolean = false,
+    val allowsFluidLever: Boolean = false,
+    val originStart: Position? = null,
 ) : HullRoute {
+    fun canLeverAt(point: Position): Boolean =
+        allowsFluidLever && shape.halfSegment > 0.0 && originStart != null &&
+            ScreenPlane.distanceSquared(point, originStart) <= 1.0
+
     fun headingTowards(start: Position, target: Position, current: Double): Double {
         if (start == target) return current
         val direct = ScreenPlane.desired(start, target)
@@ -1499,8 +1522,32 @@ internal data class RectangularDeparture(
     override fun arrival(terrain: HullTerrainGrid, start: Position, target: Position, from: Double): Double? {
         val to = headingTowards(start, target, from)
         val hull = RectangularTerrain(shape, to)
-        return if (hull.contains(terrain, start) && hull.resolve(terrain, start, target) == target &&
-            RectangularTurn.resolve(terrain, shape, start, from, to) == to) to else null
+        if (hull.contains(terrain, start) && hull.resolve(terrain, start, target) == target &&
+            RectangularTurn.resolve(terrain, shape, start, from, to) == to
+        ) {
+            return to
+        }
+        if (canLeverAt(start) && UnitContact.poseFits(shape, start, from, terrain)) {
+            val ax = CapsuleGeometry.spineAxisX(shape, from)
+            val ay = CapsuleGeometry.spineAxisY(shape, from)
+            val rx = -ay
+            val ry = ax
+            val startHull = RectangularTerrain(shape, from)
+            val maxShift = shape.halfSegment + 2.0
+            for (sign in doubleArrayOf(1.0, -1.0)) {
+                val leverStart = Position(start.x + rx * sign * maxShift, start.y + ry * sign * maxShift)
+                if (!startHull.contains(terrain, start) || startHull.resolve(terrain, start, leverStart) != leverStart) continue
+                if (!UnitContact.poseFits(shape, leverStart, from, terrain)) continue
+                val leverTo = headingTowards(leverStart, target, from)
+                if (!UnitContact.poseFits(shape, leverStart, leverTo, terrain)) continue
+                if (RectangularTurn.resolve(terrain, shape, leverStart, from, leverTo) != leverTo) continue
+                val leverHull = RectangularTerrain(shape, leverTo)
+                if (leverHull.contains(terrain, leverStart) && leverHull.resolve(terrain, leverStart, target) == target) {
+                    return to
+                }
+            }
+        }
+        return null
     }
 }
 

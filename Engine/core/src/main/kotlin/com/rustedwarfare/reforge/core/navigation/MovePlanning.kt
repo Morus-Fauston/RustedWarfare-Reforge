@@ -741,8 +741,10 @@ internal class MovePlanning {
                 val previous = checkedPeers[id]
                 val obstructs = if (previous?.first == peer.pose) previous.second else {
                     if (!budget.take()) return null
+                    val arrivalHeading = (member.hull as? RectangularDeparture)
+                        ?.headingTowards(member.start, end, body.heading) ?: body.heading
                     val intersects = UnitContact.routeAround(body, listOf(peer.body))?.allows(member.start, end,
-                        body.heading, body.heading) == false
+                        body.heading, arrivalHeading) == false
                     checkedPeers[id] = peer.pose to intersects
                     intersects
                 }

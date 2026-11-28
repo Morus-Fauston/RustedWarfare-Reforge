@@ -545,10 +545,8 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
     private fun axialHalf(shape: MovementCollisionShape, heading: Double, horizontal: Boolean): Double = when (shape) {
         is MovementCollisionShape.Circle -> shape.radius
         is MovementCollisionShape.Rectangle -> {
-            val forward = ScreenPlane.displacement(heading, 1.0)
-            val along = if (horizontal) forward.x else forward.y
-            val across = if (horizontal) forward.y else forward.x
-            (abs(along) * shape.length + abs(across) * shape.width) / 2.0
+            val along = if (horizontal) CapsuleGeometry.spineAxisX(shape, heading) else CapsuleGeometry.spineAxisY(shape, heading)
+            abs(along) * shape.halfSegment + shape.capRadius
         }
     }
 }

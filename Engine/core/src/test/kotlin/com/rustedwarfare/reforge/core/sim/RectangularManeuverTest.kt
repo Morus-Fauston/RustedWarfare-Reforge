@@ -94,8 +94,8 @@ class RectangularManeuverTest {
         val boat = UnitDefinition("boat", base.className, 1.0, 1.0, base.totalFrames, base.imagePath,
             base.imageScale, base.movement, emptySet(), movementCollision = MovementCollisionShape.Circle(1.0), mass = 1000.0)
         fun vessel(id: String, player: String, pos: Position) = MutableUnit(id, player, boat.id, boat, pos, 90.0)
-        val known = vessel("known", "p1", Position(548.0, 211.1))
-        val hidden = vessel("hidden", "p2", Position(452.0, 187.0))
+        val known = vessel("known", "p1", Position(541.0, 211.2))
+        val hidden = vessel("hidden", "p2", Position(459.0, 187.8))
         fun turn(to: Double, vararg bodies: MutableUnit) = UnitContact.turn(ship, hull, 90.0, to, bodies.asList())
         assertTrue(turn(91.0, known) < 91.0)
         assertEquals(91.0, turn(91.0, hidden))
@@ -110,7 +110,7 @@ class RectangularManeuverTest {
 
     @Test
     fun a_free_side_push_charges_the_mover_for_the_mass_actually_shifted() = WaterTestScene.withMap { map ->
-        val (forward, lateral) = settleSlowBoat(map, Position(505.0, 202.0))
+        val (forward, lateral) = settleSlowBoat(map, Position(502.0, 202.0))
         assertEquals(.8, lateral, 1e-9)
         assertEquals(1.0 - .25 * lateral, forward, 1e-9)
         assertTrue(lateral <= maxOf(.1, forward) + 1e-9, "forward=$forward, lateral=$lateral")

@@ -4,12 +4,12 @@ import com.rustedwarfare.reforge.core.navigation.*
 
 /** Runs in each live unit's slot, before that step's projectile movement. */
 internal object PointDefense {
-    fun muzzle(unit: MutableUnit): Position = checkNotNull(unit.definition.pointDefense).muzzle(unit.position, unit.heading)
+    fun muzzle(unit: MutableUnit): Position = unit.definition.pointDefense?.muzzle(unit.position, unit.heading) ?: unit.position
 
     fun advance(unit: MutableUnit, delta: Double, projectiles: List<MutableProjectile>,
                 units: Map<String, MutableUnit>, teams: Map<String, String?>): MutableProjectile? {
-        val state = unit.pointDefense ?: return null
-        val profile = checkNotNull(unit.definition.pointDefense)
+        if (unit.pointDefense == null) return null
+        val profile = unit.definition.pointDefense ?: return null
         val module = profile.attachedBarrel != null
         if (!module) recharge(unit, delta)
         val deflected = deflect(unit, projectiles, units, teams, profile.range, profile.cost)

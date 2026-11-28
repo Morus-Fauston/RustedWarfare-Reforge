@@ -60,7 +60,8 @@ internal object UnitRegistration {
                     definition.energy != null
                 val useNoRallyFanCluster = rally == null && !hasQueuedExitTask && !customProducer &&
                     world != null &&
-                    definition.movementCollision is MovementCollisionShape.Circle &&
+                    factory.definition.production?.exitProfile != FactoryExitProfile.NATIVE_SEA &&
+                    definition.movementCollision.boundingRadius > 0.0 &&
                     definition.movement.type != com.rustedwarfare.reforge.core.content.MovementType.AIR &&
                     definition.movement.type != com.rustedwarfare.reforge.core.content.MovementType.NONE
                 if (useNoRallyFanCluster) {
@@ -92,10 +93,16 @@ internal object UnitRegistration {
                     }
                     unit.adoptRoute(fanPlan.waypoints, fanTarget, -1L)
                 } else {
+                    val seaBerthAfterExit = if (rally == null && !hasQueuedExitTask &&
+                        factory.definition.production?.exitProfile == FactoryExitProfile.NATIVE_SEA &&
+                        definition.movementCollision is MovementCollisionShape.Rectangle
+                    ) {
+                        selectSeaFactoryParallelBerth(state, factory, birth, definition, map)
+                    } else null
                     val exitContract = MotionContract.factoryExit(
                         target = birth.target,
-                        hasQueuedExitTask = hasQueuedExitTask,
-                        hasRally = rally != null,
+                        hasQueuedExitTask = hasQueuedExitTask || seaBerthAfterExit != null,
+                        hasRally = rally != null || seaBerthAfterExit != null,
                     )
                     unit.updateNavigation {
                         it.bindCommandTarget(
@@ -105,9 +112,14 @@ internal object UnitRegistration {
                             contract = exitContract,
                         )
                     }
-                    if (hasQueuedExitTask)
+                    if (hasQueuedExitTask || seaBerthAfterExit != null)
                         unit.taskQueue = UnitTaskQueue().append(UnitTask(UnitTaskKind.MOVE, exitId, birth.target,
-                            factoryExit = rally != null, motionContract = exitContract))
+                            factoryExit = rally != null || seaBerthAfterExit != null, motionContract = exitContract))
+                    if (seaBerthAfterExit != null) {
+                        unit.taskQueue = unit.taskQueue.append(
+                            UnitTask(UnitTaskKind.MOVE, "production-berth:$publicId", seaBerthAfterExit, startsAfterFactoryExit = true)
+                        )
+                    }
                     unit.adoptRoute(listOf(birth.target), birth.target, -1L)
                 }
             }
@@ -152,7 +164,6 @@ internal object UnitRegistration {
         map: MapDefinition,
     ): FactoryFanPlan {
         val defaultPlan = FactoryFanPlan(birth.target, listOf(birth.target))
-        if (product.movementCollision !is MovementCollisionShape.Circle) return defaultPlan
         if (factory.definition.production?.exitProfile == FactoryExitProfile.NATIVE_SEA) return defaultPlan
         val dx = birth.target.x - birth.position.x
         val dy = birth.target.y - birth.position.y
@@ -163,15 +174,69 @@ internal object UnitRegistration {
         val rightX = -dirY
         val rightY = dirX
 
-        val prodR = maxOf(4.0, product.movementCollision.radius)
-        // Permeable fan spacing (>= 4.3 * R leaves a > 2R navigable lane between staged units so
-        // trailing rings glide through inner rings without building a doorway dam).
-        val slotSpacing = maxOf(prodR * 4.3, 24.0)
-        val occupiedR2 = (slotSpacing * 0.72) * (slotSpacing * 0.72)
+        val shape = product.movementCollision
+        val prodR = maxOf(4.0, shape.boundingRadius)
         val collisionMap = state.buildingTerrain?.collisionMap ?: map
         val moveType = product.movement.type
         val terrainGrid = HullTerrainGrid.authoritative(collisionMap, moveType)
         val spatialLayer = if (UnitLocomotion.isUnderwater(product, 0.0)) SpatialLayer.SUBMERGED else SpatialLayer.SURFACE
+
+        if (shape is MovementCollisionShape.Rectangle) {
+            val width = shape.capRadius * 2.0
+            val length = shape.boundingRadius * 2.0
+            val latStep = width + maxOf(10.0, width * 0.45)
+            val rankStep = length + maxOf(14.0, width * 0.6)
+            val claimedTargets = state.units.values.mapNotNull { u ->
+                if (!u.alive || u.carriedBy != null || u.definition.building != null) null
+                else u.moveTarget?.takeIf { ScreenPlane.distanceSquared(it, birth.target) <= 420.0 * 420.0 }
+            }
+            fun berthOpen(cand: Position): Boolean {
+                if (!MapBounds.containsHull(map, cand, birth.heading, shape)) return false
+                if (!UnitContact.poseFits(shape, cand, birth.heading, terrainGrid)) return false
+                val q = prodR + 40.0
+                val nearby = state.spatialIndex.queryBounds(spatialLayer, cand.x - q, cand.x + q, cand.y - q, cand.y + q)
+                for (i in 0 until nearby.size) {
+                    val other = nearby[i]
+                    if (!other.alive || other.carriedBy != null || other.definition.building != null) continue
+                    if (UnitContact.poseClearance(shape, cand, birth.heading, other.definition.movementCollision, other.position, other.heading) < 3.0) {
+                        return false
+                    }
+                }
+                for (ct in claimedTargets) {
+                    if (ScreenPlane.distanceSquared(ct, cand) < (latStep * 0.8) * (latStep * 0.8)) return false
+                }
+                return true
+            }
+            if (berthOpen(birth.target)) return defaultPlan
+            val doorClear = minOf(dist * 0.65, factory.definition.radius + shape.capRadius + 8.0)
+            val doorExit = Position(birth.position.x + dirX * doorClear, birth.position.y + dirY * doorClear)
+            for (rank in 0..3) {
+                val along = rank * rankStep
+                for (col in 0..4) {
+                    val signs = if (col == 0) intArrayOf(0) else intArrayOf(1, -1)
+                    for (sign in signs) {
+                        if (rank == 0 && col == 0) continue
+                        val lat = col * latStep * sign
+                        val cand = Position(
+                            birth.target.x + dirX * along + rightX * lat,
+                            birth.target.y + dirY * along + rightY * lat,
+                        )
+                        if (!berthOpen(cand)) continue
+                        val wps = if (UnitContact.poseFits(shape, doorExit, birth.heading, terrainGrid) &&
+                            ScreenPlane.distanceSquared(doorExit, cand) > 16.0
+                        ) listOf(doorExit, cand) else listOf(cand)
+                        return FactoryFanPlan(cand, wps)
+                    }
+                }
+            }
+            return defaultPlan
+        }
+
+        if (shape !is MovementCollisionShape.Circle) return defaultPlan
+        // Permeable fan spacing (>= 4.3 * R leaves a > 2R navigable lane between staged units so
+        // trailing rings glide through inner rings without building a doorway dam).
+        val slotSpacing = maxOf(prodR * 4.3, 24.0)
+        val occupiedR2 = (slotSpacing * 0.72) * (slotSpacing * 0.72)
         val claimedTargets = state.units.values.mapNotNull { u ->
             if (!u.alive || u.carriedBy != null || u.definition.building != null) null
             else u.moveTarget?.takeIf { ScreenPlane.distanceSquared(it, birth.target) <= 320.0 * 320.0 }
@@ -230,6 +295,71 @@ internal object UnitRegistration {
             }
         }
         return defaultPlan
+    }
+
+    /**
+     * When a sea factory continuously produces slender ships without a rally point and an earlier
+     * sibling ship from the SAME factory has already completed departure and parked on [birth.target],
+     * selects an open side-by-side parallel berth aligned with [birth.heading] so ships fan out cleanly
+     * without clogging the slipway (preserving 100% of initial `birth.target` departure invariants).
+     */
+    private fun selectSeaFactoryParallelBerth(
+        state: StepState,
+        factory: MutableUnit,
+        birth: FactoryBirth,
+        product: com.rustedwarfare.reforge.core.content.UnitDefinition,
+        map: MapDefinition,
+    ): Position? {
+        val shape = product.movementCollision as? MovementCollisionShape.Rectangle ?: return null
+        val siblingParkedAtExit = state.units.values.any { u ->
+            u.alive && u.carriedBy == null &&
+                u.productionOrigin?.producerId == factory.unitId &&
+                u.moveTarget == null && u.moveArrival != null &&
+                ScreenPlane.distanceSquared(u.position, birth.target) <= (shape.boundingRadius * 1.35).let { it * it }
+        }
+        if (!siblingParkedAtExit) return null
+        val dx = birth.target.x - birth.position.x
+        val dy = birth.target.y - birth.position.y
+        val dist = kotlin.math.hypot(dx, dy)
+        val fwd = if (dist > 1e-4) Position(dx / dist, dy / dist) else ScreenPlane.displacement(birth.heading, 1.0)
+        val rightX = -fwd.y
+        val rightY = fwd.x
+        val width = shape.capRadius * 2.0
+        val length = shape.boundingRadius * 2.0
+        val latStep = width + maxOf(10.0, width * 0.45)
+        val rankStep = length + maxOf(14.0, width * 0.6)
+        val collisionMap = state.buildingTerrain?.collisionMap ?: map
+        val terrainGrid = HullTerrainGrid.authoritative(collisionMap, product.movement.type)
+        val spatialLayer = if (UnitLocomotion.isUnderwater(product, 0.0)) SpatialLayer.SUBMERGED else SpatialLayer.SURFACE
+        val claimedBerths = state.units.values.flatMap { u ->
+            if (!u.alive || u.productionOrigin?.producerId != factory.unitId) emptyList()
+            else u.tasks.mapNotNull { it.target }
+        }
+        for (rank in 0..3) {
+            val along = rank * rankStep
+            for (col in 0..4) {
+                val signs = if (col == 0) intArrayOf(0) else intArrayOf(1, -1)
+                for (sign in signs) {
+                    if (rank == 0 && col == 0) continue
+                    val cand = Position(
+                        birth.target.x + fwd.x * along + rightX * (col * latStep * sign),
+                        birth.target.y + fwd.y * along + rightY * (col * latStep * sign),
+                    )
+                    if (!MapBounds.containsHull(map, cand, birth.heading, shape)) continue
+                    if (!UnitContact.poseFits(shape, cand, birth.heading, terrainGrid)) continue
+                    val q = shape.boundingRadius + 40.0
+                    val near = state.spatialIndex.queryBounds(spatialLayer, cand.x - q, cand.x + q, cand.y - q, cand.y + q)
+                    val unitClear = near.none { other ->
+                        other.alive && other.carriedBy == null && other.definition.building == null &&
+                            UnitContact.poseClearance(shape, cand, birth.heading, other.definition.movementCollision, other.position, other.heading) < 4.0
+                    }
+                    if (!unitClear) continue
+                    if (claimedBerths.any { ScreenPlane.distanceSquared(it, cand) < (latStep * 0.8) * (latStep * 0.8) }) continue
+                    return cand
+                }
+            }
+        }
+        return null
     }
 
     private fun factoryStagingGroup(

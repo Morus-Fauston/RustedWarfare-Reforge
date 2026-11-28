@@ -191,7 +191,7 @@ object HudDebugProjection {
         val shapeLine = if (diagUnit != null) {
             val shapeDesc = when (val s = diagUnit.shape) {
                 is MovementCollisionShape.Circle -> String.format(Locale.ROOT, "circle r %.1f", s.radius)
-                is MovementCollisionShape.Rectangle -> String.format(Locale.ROOT, "rect %.0f×%.0f", s.length, s.width)
+                is MovementCollisionShape.Rectangle -> String.format(Locale.ROOT, "capsule %.0f×%.0f", s.length, s.width)
             }
             String.format(Locale.ROOT, "shape %s · coarse r %.1f · mass %.0f", shapeDesc, diagUnit.boundingRadius, mass)
         } else {

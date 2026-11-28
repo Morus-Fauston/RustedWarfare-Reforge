@@ -92,10 +92,10 @@ class DiagnosticSceneProjectorTest {
         assertFalse(c1.stalledHighlight)
 
         val r1 = scene.units.single { it.unitId == "r1" }
-        assertEquals(4, r1.hullCorners.size)
+        assertEquals(26, r1.hullCorners.size)
         assertEquals(102.0, r1.hullCorners.maxOf { it.x } - r1.hullCorners.minOf { it.x }, 1e-6)
         assertEquals(20.0, r1.hullCorners.maxOf { it.y } - r1.hullCorners.minOf { it.y }, 1e-6)
-        assertEquals(hypot(51.0, 10.0), r1.boundingRadius, 1e-6)
+        assertEquals(51.0, r1.boundingRadius, 1e-6)
         assertEquals(102.0 + 2 * UNIT_CONTACT_BUFFER_WIDTH, r1.bufferCorners.maxOf { it.x } - r1.bufferCorners.minOf { it.x }, 1e-6)
         // Reversing ship moves opposite to heading 90 -> (-0.5, 0.0)
         assertEquals(-0.5, r1.velocityVector.x, 1e-6)

@@ -461,6 +461,7 @@ internal class CandidateStep(val state: StepState, private val step: Step) {
         } else {
             if (state.pendingEvents.isNotEmpty()) state.deferredWindowEvents.addAll(state.pendingEvents)
             if (state.pendingProjectileEvents.isNotEmpty()) state.deferredWindowProjectileEvents.addAll(state.pendingProjectileEvents)
+            state.deferredWindowActionResults.clear()
             if (state.pendingActionResults.isNotEmpty()) state.deferredWindowActionResults.addAll(state.pendingActionResults)
             if (state.pendingSoundTriggers.isNotEmpty()) {
                 for (trigger in state.pendingSoundTriggers) {

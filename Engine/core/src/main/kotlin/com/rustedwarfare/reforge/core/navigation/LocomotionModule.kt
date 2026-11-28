@@ -232,7 +232,7 @@ internal object LocomotionModule {
             return passthrough(unit, desiredTarget, baseSpeedTarget, maximumSpeed)
         }
         val collision = unit.definition.movementCollision
-        if (collision !is MovementCollisionShape.Circle || collision.boundingRadius <= 0.0) {
+        if (collision.boundingRadius <= 0.0) {
             return passthrough(unit, desiredTarget, baseSpeedTarget, maximumSpeed)
         }
         val contactLayer = UnitContact.layer(unit)
@@ -277,6 +277,33 @@ internal object LocomotionModule {
 
         if (neighborCount == 0 && opposingCount == 0) {
             return passthrough(unit, desiredTarget, baseSpeedTarget, maximumSpeed)
+        }
+
+        if (collision is MovementCollisionShape.Rectangle && protectedClusterKey == null && opposingCount == 0) {
+            val ownCheckPos = host.spatialIndex.frozenUnit(unit.unitId)?.position ?: unit.position
+            val chkRight = Vec2(-desiredDir.y, desiredDir.x)
+            var activePeer = false
+            for (i in 0 until neighborCount) {
+                val p = scratch.neighbors[i] ?: continue
+                if (!p.anchored) {
+                    activePeer = true
+                    break
+                }
+                val clr = CapsuleGeometry.clearance(collision, ownCheckPos, unit.heading, p.collisionShape, p.position, p.heading)
+                val latAbs = abs((p.position.x - ownCheckPos.x) * chkRight.x + (p.position.y - ownCheckPos.y) * chkRight.y)
+                val pCapR = when (val ps = p.collisionShape) {
+                    is MovementCollisionShape.Circle -> ps.radius
+                    is MovementCollisionShape.Rectangle -> ps.capRadius
+                }
+                if (clr <= 6.0 && latAbs > collision.capRadius + pCapR * 0.5) {
+                    activePeer = true
+                    break
+                }
+            }
+            if (!activePeer) {
+                for (i in 0 until neighborCount) scratch.neighbors[i] = null
+                return passthrough(unit, desiredTarget, baseSpeedTarget, maximumSpeed)
+            }
         }
 
         val ownSnap = host.spatialIndex.frozenUnit(unit.unitId)
@@ -545,6 +572,13 @@ internal object LocomotionModule {
 
         val selfMass = unit.definition.mass
 
+        val selfCollision = unit.definition.movementCollision
+        val selfIsCircle = selfCollision is MovementCollisionShape.Circle
+        val selfCapR = when (selfCollision) {
+            is MovementCollisionShape.Circle -> selfCollision.radius
+            is MovementCollisionShape.Rectangle -> selfCollision.capRadius
+        }
+
         for (i in 0 until neighborCount) {
             val peer = checkNotNull(neighborsBuf[i])
 
@@ -554,14 +588,35 @@ internal object LocomotionModule {
             val relY = peer.position.y - ownPos.y
             val distSq = relX * relX + relY * relY
             val dist = sqrt(distSq)
-            val combinedHard = scale.hardRadius + peer.hardRadius
-            if (dist < combinedHard - 1e-4) {
-                hasExistingHardOverlap = true
+            val bothCircles = selfIsCircle && peer.collisionShape is MovementCollisionShape.Circle
+            val combinedHard: Double
+            val combinedComfort: Double
+            if (bothCircles) {
+                combinedHard = scale.hardRadius + peer.hardRadius
+                if (dist < combinedHard - 1e-4) {
+                    hasExistingHardOverlap = true
+                }
+                combinedComfort = max(
+                    scale.comfortSpacing + peer.hardRadius * 1.15,
+                    scale.bufferRadius + peer.bufferRadius + 0.15 * min(scale.hardRadius, peer.hardRadius),
+                )
+            } else {
+                val peerCapR = when (val ps = peer.collisionShape) {
+                    is MovementCollisionShape.Circle -> ps.radius
+                    is MovementCollisionShape.Rectangle -> ps.capRadius
+                }
+                val minCapSum = max(1.0, selfCapR + peerCapR)
+                val maxBoundSum = scale.hardRadius + peer.hardRadius
+                val capClear = CapsuleGeometry.clearance(
+                    selfCollision, ownPos, unit.heading,
+                    peer.collisionShape, peer.position, peer.heading,
+                )
+                if (capClear < -1e-4) {
+                    hasExistingHardOverlap = true
+                }
+                combinedHard = if (dist > 1e-4) (dist - capClear).coerceIn(minCapSum, maxBoundSum) else minCapSum
+                combinedComfort = combinedHard + max(6.0, 4.0 + 0.35 * minCapSum)
             }
-            val combinedComfort = max(
-                scale.comfortSpacing + peer.hardRadius * 1.15,
-                scale.bufferRadius + peer.bufferRadius + 0.15 * min(scale.hardRadius, peer.hardRadius),
-            )
             val peerAnchored = peer.anchored
             val peerMoving = !peerAnchored
             val maxInteractDist = if (peerAnchored) {
@@ -1215,11 +1270,19 @@ internal object LocomotionModule {
         val wallLines = scratch.wallLines
         wallLines.clear()
         val wallR = if (scale.terrainRadius > 0.0) scale.terrainRadius else 0.5
+        val ownShape = unit.definition.movementCollision
+        val borderR = when (ownShape) {
+            is MovementCollisionShape.Circle -> max(wallR, UnitLocomotion.boundaryRadius(unit))
+            is MovementCollisionShape.Rectangle -> max(
+                wallR,
+                max(CapsuleGeometry.extentX(ownShape, unit.heading), CapsuleGeometry.extentY(ownShape, unit.heading)),
+            )
+        }
         buildStaticWallHalfPlanesInto(
             terrain = terrain,
             pos = ownPos,
             wallRadius = wallR,
-            boundaryRadius = max(wallR, UnitLocomotion.boundaryRadius(unit)),
+            boundaryRadius = borderR,
             wallTimeHorizon = scale.wallTimeHorizon,
             delta = delta,
             maxSpeed = maximumSpeed,
@@ -1579,9 +1642,9 @@ internal object LocomotionModule {
         when (shape) {
             is MovementCollisionShape.Circle -> shape.radius
             is MovementCollisionShape.Rectangle -> {
-                val fwd = Vec2.fromHeading(headingDeg, 1.0)
-                val lat = Vec2(-fwd.y, fwd.x)
-                abs(fwd.dot(rightVec)) * (shape.length * 0.5) + abs(lat.dot(rightVec)) * (shape.width * 0.5)
+                val ax = CapsuleGeometry.spineAxisX(shape, headingDeg)
+                val ay = CapsuleGeometry.spineAxisY(shape, headingDeg)
+                abs(ax * rightVec.x + ay * rightVec.y) * shape.halfSegment + shape.capRadius
             }
         }
 

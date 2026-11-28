@@ -39,11 +39,11 @@ internal object MovementCollisionContent {
                 forbid(lengthField, widthField)
                 MovementCollisionShape.Circle(dimension(radiusField))
             }
-            "rectangle" -> {
+            "capsule", "rectangle" -> {
                 forbid(radiusField)
-                MovementCollisionShape.Rectangle(dimension(lengthField), dimension(widthField))
+                MovementCollisionShape.Capsule(dimension(lengthField), dimension(widthField))
             }
-            else -> invalid(shapeField, "Expected circle or rectangle")
+            else -> invalid(shapeField, "Expected circle, capsule, or rectangle")
         }
     }
 }

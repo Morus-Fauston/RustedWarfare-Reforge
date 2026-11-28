@@ -34,19 +34,15 @@ class NativeSeaDepartureTest {
             repeat(100) { frames.next() }
             val parked = context.observe().unit(ship)
             fun clearFactory(unit: UnitObservation): Boolean {
-                val radians = Math.toRadians(unit.heading)
-                val x = kotlin.math.abs(kotlin.math.sin(radians)) * 51.0 + kotlin.math.abs(kotlin.math.cos(radians)) * 10.0
-                val y = kotlin.math.abs(kotlin.math.cos(radians)) * 51.0 + kotlin.math.abs(kotlin.math.sin(radians)) * 10.0
-                if (unit.position.x + x <= 480.0 + 1e-8 || unit.position.x - x >= 540.0 - 1e-8 ||
-                    unit.position.y + y <= 120.0 + 1e-8 || unit.position.y - y >= 200.0 - 1e-8) return true
-                // A rotated hull's bounding box may touch a factory corner while the hull stays clear.
-                val forward = kotlin.math.sin(radians) to -kotlin.math.cos(radians)
-                val right = -forward.second to forward.first
-                return listOf(forward to 51.0, right to 10.0).any { (axis, half) ->
-                    val offset = kotlin.math.abs((unit.position.x - 510.0) * axis.first +
-                        (unit.position.y - 160.0) * axis.second)
-                    offset >= half + kotlin.math.abs(axis.first) * 30.0 + kotlin.math.abs(axis.second) * 40.0 - 1e-8
-                }
+                return !CapsuleGeometry.overlapsAxisAlignedRect(
+                    MovementCollisionShape.Capsule(102.0, 20.0),
+                    unit.position,
+                    unit.heading,
+                    480.0,
+                    540.0,
+                    120.0,
+                    200.0,
+                )
             }
             assertTrue(clearFactory(parked), "fixture has not cleared factory: $parked")
             assertIs<ActionResult.Accepted>(context.submit(MoveAction("diagonal-pressure", "p1", "pusher",

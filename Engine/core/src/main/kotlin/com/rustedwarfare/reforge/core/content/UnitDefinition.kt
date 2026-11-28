@@ -242,9 +242,26 @@ sealed interface MovementCollisionShape {
         override val boundingRadius: Double get() = radius
     }
 
-    data class Rectangle(val length: Double, val width: Double) : MovementCollisionShape {
-        override val boundingRadius: Double = hypot(length / 2.0, width / 2.0)
+    /**
+     * Closed-form capsule hull for all non-circular slender units across LAND, WATER, HOVER,
+     * and AMPHIBIOUS domains (ADR-018 / SPEC §4.1.1).
+     *
+     * Diameter is `min(length, width)` (`capRadius`), center spine segment length is `|length - width|`
+     * (`2 * halfSegment`), degenerating smoothly to a circle when `length == width`.
+     * Retains source/binary alias [Rectangle] so cross-module callers dispatch seamlessly with zero
+     * sharp-cornered OBB branches anywhere in the engine.
+     */
+    sealed class Rectangle(open val length: Double, open val width: Double) : MovementCollisionShape {
+        val capRadius: Double get() = minOf(length, width) * 0.5
+        val halfSegment: Double get() = kotlin.math.abs(length - width) * 0.5
+        override val boundingRadius: Double get() = maxOf(length, width) * 0.5
+
+        companion object {
+            operator fun invoke(length: Double, width: Double): Capsule = Capsule(length, width)
+        }
     }
+
+    data class Capsule(override val length: Double, override val width: Double) : Rectangle(length, width)
 }
 
 const val UNIT_CONTACT_BUFFER_WIDTH = 2.0
@@ -252,8 +269,10 @@ const val UNIT_CONTACT_BUFFER_WIDTH = 2.0
 /** Outline used for unit-to-unit buffer contact; terrain keeps the original hard shape. */
 fun MovementCollisionShape.contactBufferOutline(): MovementCollisionShape = when (this) {
     is MovementCollisionShape.Circle -> copy(radius = radius + UNIT_CONTACT_BUFFER_WIDTH)
-    is MovementCollisionShape.Rectangle -> copy(length = length + 2.0 * UNIT_CONTACT_BUFFER_WIDTH,
-        width = width + 2.0 * UNIT_CONTACT_BUFFER_WIDTH)
+    is MovementCollisionShape.Capsule -> copy(
+        length = length + 2.0 * UNIT_CONTACT_BUFFER_WIDTH,
+        width = width + 2.0 * UNIT_CONTACT_BUFFER_WIDTH,
+    )
 }
 
 enum class MovementType { LAND, NONE, AIR, WATER, HOVER, OVER_CLIFF, OVER_CLIFF_WATER }
