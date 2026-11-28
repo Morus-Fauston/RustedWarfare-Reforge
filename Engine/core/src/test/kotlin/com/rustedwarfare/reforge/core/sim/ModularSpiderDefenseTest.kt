@@ -123,8 +123,19 @@ class ModularSpiderDefenseTest {
             assertEquals(slotId, battle.slot(1).unitId)
         }
 
-    @Test fun an_offline_interceptor_can_build_rounds_and_reenable_on_the_same_moving_slot() =
-        withBattle(nukesEnabled = false) { battle ->
+    @Test fun an_offline_interceptor_can_build_rounds_and_reenable_on_the_same_moving_slot() {
+        withBattle(nukesEnabled = false) { noNukesBattle ->
+            noNukesBattle.click("selectSlot2")
+            noNukesBattle.click("buildAntinuke")
+            noNukesBattle.tick()
+            assertEquals("modularSpider_antinuke", noNukesBattle.slot(2).typeId)
+            noNukesBattle.click("buildAntiNuke")
+            val blockedSilo = noNukesBattle.context.submit(
+                UnitAction("blocked-nuke", "p2", "silo", "buildNuke", noNukesBattle.context.world),
+            )
+            assertEquals("nukes-disabled", assertIs<ActionResult.Rejected>(blockedSilo).error.code)
+        }
+        withBattle(nukesEnabled = true) { battle ->
             battle.click("selectSlot2")
             val slotId = battle.slot(2).unitId
             battle.click("buildAntinuke")
@@ -168,6 +179,7 @@ class ModularSpiderDefenseTest {
             assertNull(oldOwner.unitActions)
             assertNull(oldOwner.attachmentOverview)
         }
+    }
 
     @Test fun reclaim_runs_between_paid_rounds_and_refunds_only_the_round_that_cannot_finish() =
         withBattle { battle ->

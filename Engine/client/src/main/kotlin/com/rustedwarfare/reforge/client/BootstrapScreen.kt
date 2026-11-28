@@ -1909,8 +1909,12 @@ class BootstrapScreen(
                 shareAlliedVision = false,
                 deploymentEnabled = development && !touchControls,
                 nukesEnabled = true,
+                localPlayerId = null,
+                playerColorOverrides = emptyMap(),
+                matchRulesContract = null,
+                seatDisplayNames = emptyMap(),
             )
-            launch.configure(launch.configuration.copy(options = opts))
+            launch.configure(launch.configuration.copy(options = opts, skirmishLaunchConfig = null))
             if (::modeBox.isInitialized) modeBox.selectedIndex = opts.mode.ordinal
             if (::shareBox.isInitialized) shareBox.isChecked = opts.shareAlliedVision
             if (::noNukesBox.isInitialized) noNukesBox.isChecked = !opts.nukesEnabled
@@ -2121,6 +2125,7 @@ class BootstrapScreen(
                     skirmishMapPath = skirmish?.path,
                     skirmishMapName = skirmish?.displayName ?: catalog?.entry?.displayName,
                     catalogScenarioId = catalog?.entry?.id,
+                    skirmishLaunchConfig = if (scene != null) null else lastSkirmishLaunchConfig,
                 ))
                 launch.start()
             } else launch.reopen()
@@ -2165,7 +2170,15 @@ class BootstrapScreen(
             } else if (skirmishMapPath != null) {
                 val origDir = request.configuration.visuals.originalDirectory?.takeIf { Files.isDirectory(it) }
                     ?: currentOriginalDirectory()
-                loader.requestSkirmishMap(skirmishMapPath, activeRoot, contentPack, origDir, request.configuration.skirmishMapName, prepare)
+                loader.requestSkirmishMap(
+                    mapPath = skirmishMapPath,
+                    root = activeRoot,
+                    contentPack = contentPack,
+                    originalDirectory = origDir,
+                    displayName = request.configuration.skirmishMapName,
+                    skirmishLaunchConfig = request.configuration.skirmishLaunchConfig,
+                    prepareVisuals = prepare,
+                )
             } else if (testScenario != null) {
                 loader.requestTestScenario(testScenario, prepare)
             } else if (contentPack == null) {

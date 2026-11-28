@@ -1,3 +1,10 @@
+v0.6.18 (2026-11-29 07:21)
+  新增: 彻底清零 SandboxSession 全文件 "p1" 硬编码并打通 SkirmishLaunchConfig 2-10 席进局闭环（支持人类坐 p1..p10 任意席位与 10 色覆写、固定/随机出生点、地图默认/标准基地双开局模式、初始资金档位、零单位名硬编码的正向被动收入倍率与含预置核弹发射井禁造禁发的禁止核武规则，保留反核拦截运作） / 实装 Standard（已完工工厂/建造者/主基地或友方载具舱内建造者保活，孤立未完工建筑空壳不保活，单队开局不误触胜利）、Elimination、Sandbox 三档胜负裁决、SurrenderAction 主动投降、个人淘汰残余实体自毁清理（兼容已退场母厂子单位校验与 StepState 原子回滚）、每席位五维结算统计，并在核心与客户端双层物理阻断 2v2 局中提前淘汰解锁黑雾、仅在整局终局后开放全图复盘视角 / 扩充 PlayerControl.AI 自身队列观测与命令权限，新增 AiController、UnitSkillPolicy、纯连续 DirectorDirective 与零开销 NoOpAiController 窄接口，基于物理抹零未探索格的 PlayerAuthorizedTerrainMask 暴露安全识矿与水陆崖地形查询 API 及 2.0s 窗口 5 标量脱敏 MacroTelemetry 快照
+  修复: 补齐 TmxSkirmishScenarioBuilder.buildDefaultMaintenanceContract 对升级型建筑与核弹井的维护基准价映射消除遭遇战地图初始化拒绝 / 在挂载插槽偏移调整后即时同步自动视野快照使挂载武器当步完成索敌，并补齐禁核态预置核弹井提示文案
+  技术: 新增十席胜负淘汰、2v2 视野隔离、母厂退场兼容与九期 AI 识矿防反射透视全矩阵单测并同步关联禁核单测，通过全量 :core:test、:client:test、BatchScenarioWorkerParityTest、NavigationModuleArchitectureGuardTest、4 套关联机制套件、dev-ab 微基准、公开 6 套短测、Android 主代码与 androidTest 编译及双根布局检查，经全新上下文独立非作者代码与安全整审 APPROVE（0 必修）
+
+====
+
 v0.6.17 (2026-11-29 06:00)
   新增: 新增地形全明迷雾 Basic Fog（KnowledgeRules.initialTerrainKnown、PlayerTerrainKnowledge.createWithStaticTerrain、SandboxMode.BASIC_FOG 与 SkirmishFogMode.BASIC_TERRAIN 双向映射，拦截 HARDCORE_FORGET 非法组合），开局揭示全部初始静态地形而严格隐藏视野外敌军与后续新建/拆除动态建筑，与四档迷雾及独立盟友共享视野正交生效
   修复: 在 CombatTargetQuery 四处索敌与目标保持入口统一强制有效视野校验，彻底封堵非巡逻单/多武器、multiTargeting 与防空单位隔黑雾自动盲射及手动攻击目标入雾后继续锁死追击的漏洞（失视立即发出 attack-ended 脱锁） / 新增 isGroundTargetBlockedForPlayer 知识隔离选点预检并同步收口 Blink、AttachmentBlink、groundLaunch 与客户端 previewGroundAction，根除通过同步阻挡拒绝码探测黑雾内敌方新建建筑或未探索地形的雷达漏洞（已知格完整保留多层 .tmx 覆盖层语义，未知障碍延后至落地/到场阶段按权威碰撞安全结算）

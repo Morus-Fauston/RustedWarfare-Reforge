@@ -94,6 +94,7 @@ internal data class StepState(
     var motionDiagnostics: MutableList<MotionStepSample>? = null,
     var routeContinuationDiagnostics: MutableList<RouteContinuationSample>? = null,
     var pendingKnowledgeDiscoveries: MutableMap<String, MutableMap<Pair<Int, Int>, Long>> = mutableMapOf(),
+    var matchRuntime: MatchRuntimeState? = null,
 ) {
     fun fork(planningRollback: PathSearchRollback): StepState {
         val forkedUnits = LinkedHashMap<String, MutableUnit>((units.size * 4) / 3 + 2)
@@ -131,6 +132,7 @@ internal data class StepState(
         pathDiagnostics = pathDiagnostics?.toMutableList(),
         pendingKnowledgeDiscoveries = pendingKnowledgeDiscoveries.mapValuesTo(linkedMapOf()) {
             (_, cells) -> LinkedHashMap(cells) },
+        matchRuntime = matchRuntime?.fork(),
         // Motion samples are staged separately and appended only on successful publication.
         // Do not recopy the already committed, potentially long diagnostic history per step.
         // Vision source counts and knowledge blocks are immutable; sharing them is a fork.
@@ -208,30 +210,41 @@ internal data class StepState(
                 require(id > 0L && id < nextObjectId && unique) { "Invalid or duplicate unit object ID" }
             }
             origin?.let { birth ->
-                val producer = units.getValue(birth.producerId)
+                val producer = units[birth.producerId]
                 val bornDefinition = input.unitDefinitions.getValue(birth.unitTypeId)
                 val convertedProduct = CustomUnitActions.supports(bornDefinition) && CustomUnitActions.supports(unit.definition) &&
                     bornDefinition.customActions?.actions?.any { it.targetTypeId == unit.typeId } == true
                 val nonce = unit.unitId.removePrefix("produced:${unit.ownerPlayerId}:")
-                require(producer.ownerPlayerId == unit.ownerPlayerId &&
-                    birthDefinition?.production?.unitTypeIds?.contains(birth.unitTypeId) == true &&
-                    (unit.typeId == birth.unitTypeId || convertedProduct) &&
-                    (producer.typeId == birthDefinition.id || birthDefinition.upgrades?.actions?.any {
-                        it.targetTypeId == producer.typeId } == true ||
-                        com.rustedwarfare.reforge.core.content.NautilusRules.supports(birthDefinition) &&
-                        com.rustedwarfare.reforge.core.content.NautilusRules.supports(producer.definition)) &&
-                    isLowerHex32(nonce) &&
-                    unit.updateKey.startsWith("~produced/") &&
-                    unit.updateKey.removePrefix("~produced/").toLong() in 1L..lastBirthSerial) {
+                val producerValid = producer == null || (
+                    producer.ownerPlayerId == unit.ownerPlayerId &&
+                        birthDefinition != null &&
+                        (producer.typeId == birthDefinition.id || birthDefinition.upgrades?.actions?.any {
+                            it.targetTypeId == producer.typeId
+                        } == true ||
+                            com.rustedwarfare.reforge.core.content.NautilusRules.supports(birthDefinition) &&
+                            com.rustedwarfare.reforge.core.content.NautilusRules.supports(producer.definition))
+                    )
+                require(
+                    producerValid &&
+                        birthDefinition?.production?.unitTypeIds?.contains(birth.unitTypeId) == true &&
+                        (unit.typeId == birth.unitTypeId || convertedProduct) &&
+                        isLowerHex32(nonce) &&
+                        unit.updateKey.startsWith("~produced/") &&
+                        unit.updateKey.removePrefix("~produced/").toLong() in 1L..lastBirthSerial,
+                ) {
                     "Invalid produced unit identity"
                 }
             }
             unit.scoutOrigin?.let { birth ->
-                val source = units.getValue(birth.sourceUnitId)
-                require(unit.definition.id in ScoutBotRules.ids && NautilusRules.supports(source.definition) &&
-                    unit.productionOrigin == null && birth.projectileId in 1L..<checkNotNull(unit.objectId) &&
-                    unit.unitId == "scout:${unit.ownerPlayerId}:${birth.projectileId}" &&
-                    unit.updateKey.startsWith("~produced/")) { "Invalid scout bot birth identity" }
+                val source = units[birth.sourceUnitId]
+                require(
+                    unit.definition.id in ScoutBotRules.ids &&
+                        (source == null || NautilusRules.supports(source.definition)) &&
+                        unit.productionOrigin == null &&
+                        birth.projectileId in 1L..<checkNotNull(unit.objectId) &&
+                        unit.unitId == "scout:${unit.ownerPlayerId}:${birth.projectileId}" &&
+                        unit.updateKey.startsWith("~produced/"),
+                ) { "Invalid scout bot birth identity" }
             }
             require(UnitAttachments.containsChild(units, unit, input.map)) {
                 "Unit movement hull must remain within the map"
@@ -482,6 +495,7 @@ internal class CandidateStep(val state: StepState, private val step: Step) {
                 projectileEvents = emptyList(),
                 soundTriggers = allTriggers,
                 timedSoundTriggers = timed,
+                matchOutcome = state.matchRuntime?.observe(),
             ) {
                 LazyObservationPayload(
                     units = emptyList(),

@@ -1,6 +1,8 @@
 package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.content.MapDefinition
+import com.rustedwarfare.reforge.core.sim.MatchRulesContract
+import com.rustedwarfare.reforge.core.sim.MatchWinMode
 import java.nio.file.Path
 import java.util.Locale
 
@@ -12,6 +14,12 @@ enum class SkirmishWinMode(val labelKey: String) {
     ELIMINATION("lobby.win.elimination"),
     SANDBOX("lobby.win.sandbox"),
     ;
+
+    fun toCoreWinMode(): MatchWinMode = when (this) {
+        STANDARD -> MatchWinMode.STANDARD
+        ELIMINATION -> MatchWinMode.ELIMINATION
+        SANDBOX -> MatchWinMode.SANDBOX
+    }
 
     fun localizedLabel(language: UiLanguage = UiStrings.currentLanguage): String =
         UiStrings.get(labelKey, language)
@@ -281,6 +289,7 @@ class SkirmishLaunchConfig private constructor(
     val fastBuild: Boolean,
     val isFreeSandbox: Boolean,
     val seats: List<MatchSeatConfig>,
+    val randomSeed: Long,
 ) {
     val immutableSeats: List<MatchSeatConfig>
         get() = seats
@@ -297,13 +306,29 @@ class SkirmishLaunchConfig private constructor(
         }
     }
 
-    fun applyToSandboxOptions(base: SandboxOptions, allowSandboxDeployment: Boolean = false): SandboxOptions =
-        base.copy(
+    fun applyToSandboxOptions(base: SandboxOptions, allowSandboxDeployment: Boolean = false): SandboxOptions {
+        val fixedLocalId = seats.firstOrNull { it.kind == MatchSeatKind.LOCAL_HUMAN }
+            ?.let { "p${it.spawnPoint}" }
+        val fixedColors = seats.associate { seat ->
+            "p${seat.spawnPoint}" to MatchPlayerColors.PALETTE_RGB[seat.colorIndex]
+        }
+        val fixedNames = seats.associate { seat ->
+            "p${seat.spawnPoint}" to seat.displayName()
+        }
+        return base.copy(
             mode = fogMode.toCurrentSandboxMode(),
             shareAlliedVision = moreRules.sharedVision,
             nukesEnabled = !moreRules.noNukes,
             deploymentEnabled = allowSandboxDeployment,
+            localPlayerId = fixedLocalId ?: base.localPlayerId,
+            playerColorOverrides = fixedColors,
+            matchRulesContract = MatchRulesContract(
+                winMode = winMode.toCoreWinMode(),
+                incomeMultiplier = moreRules.incomeMultiplier.factor,
+            ),
+            seatDisplayNames = fixedNames,
         )
+    }
 
     fun copy(
         mapId: String = this.mapId,
@@ -320,6 +345,7 @@ class SkirmishLaunchConfig private constructor(
         fastBuild: Boolean = this.fastBuild,
         isFreeSandbox: Boolean = this.isFreeSandbox,
         seats: List<MatchSeatConfig> = this.seats,
+        randomSeed: Long = this.randomSeed,
     ): SkirmishLaunchConfig = invoke(
         mapId = mapId,
         mapSlug = mapSlug,
@@ -335,6 +361,7 @@ class SkirmishLaunchConfig private constructor(
         fastBuild = fastBuild,
         isFreeSandbox = isFreeSandbox,
         seats = seats,
+        randomSeed = randomSeed,
     )
 
     override fun equals(other: Any?): Boolean {
@@ -393,6 +420,7 @@ class SkirmishLaunchConfig private constructor(
             fastBuild: Boolean = false,
             isFreeSandbox: Boolean = false,
             seats: List<MatchSeatConfig>,
+            randomSeed: Long = 0L,
         ): SkirmishLaunchConfig = SkirmishLaunchConfig(
             mapId = mapId,
             mapSlug = mapSlug,
@@ -408,6 +436,7 @@ class SkirmishLaunchConfig private constructor(
             fastBuild = fastBuild,
             isFreeSandbox = isFreeSandbox,
             seats = java.util.List.copyOf(seats),
+            randomSeed = randomSeed,
         )
     }
 }
@@ -736,5 +765,6 @@ class SkirmishLobbyState(
         fastBuild = fastBuild,
         isFreeSandbox = freeSandboxMode,
         seats = mutableSeats.toList(),
+        randomSeed = System.nanoTime(),
     )
 }

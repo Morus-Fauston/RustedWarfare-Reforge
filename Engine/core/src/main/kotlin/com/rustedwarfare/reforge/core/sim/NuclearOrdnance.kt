@@ -42,10 +42,11 @@ internal object NuclearOrdnance {
     private fun OrdnanceState.hasQueueRoom(action: OrdnanceAction): Boolean =
         ammo.toLong() + queue.count { it.action == action } < action.queueLimit
 
-    fun observe(unit: MutableUnit): UnitActionsObservation? {
+    fun observe(unit: MutableUnit, nukesEnabled: Boolean = true): UnitActionsObservation? {
         val kind = unit.definition.nuclearSilo?.kind ?: return null
         val state = unit.ordnance
-        val ready = unit.alive && unit.carriedBy == null && BuildingWork.isReady(unit)
+        val launcherAllowed = nukesEnabled || kind != NuclearSiloKind.LAUNCHER
+        val ready = launcherAllowed && unit.alive && unit.carriedBy == null && BuildingWork.isReady(unit)
         val actions = actions(kind).map { action ->
             val index = state.queue.indexOfFirst { it.action == action }
             UnitActionObservation(action.key, index.takeIf { it >= 0 }, state.queue.getOrNull(index)?.progress, 0,
@@ -55,7 +56,14 @@ internal object NuclearOrdnance {
             immutable(state.queue.map { QueuedUnitActionObservation(it.action.key, it.progress, it.target) }))
     }
 
-    fun request(unit: MutableUnit, name: String, cancel: Boolean, ledger: ProductionLedger, target: Position?): OrdnanceChange {
+    fun request(
+        unit: MutableUnit,
+        name: String,
+        cancel: Boolean,
+        ledger: ProductionLedger,
+        target: Position?,
+        nukesEnabled: Boolean = true,
+    ): OrdnanceChange {
         fun reject(code: String) = OrdnanceChange(ledger, SimulationError(code, "Nuclear action rejected: $code"))
         val kind = checkNotNull(unit.definition.nuclearSilo).kind
         val action = actions(kind).firstOrNull { it.key == name } ?: return reject("unsupported-unit-action")
@@ -72,6 +80,7 @@ internal object NuclearOrdnance {
                 queue = state.queue.filterIndexed { i, _ -> i != index })
             return OrdnanceChange(refunded)
         }
+        if (!nukesEnabled && kind == NuclearSiloKind.LAUNCHER) return reject("nukes-disabled")
         if (!launch) {
             if (!state.hasQueueRoom(action)) return reject("ammo-queue-limit")
             val paid = ledger.charge(unit.ownerPlayerId, action.cost) ?: return reject("insufficient-funds")

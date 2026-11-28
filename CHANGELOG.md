@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.6.18 (2026-11-29 07:21)
+
+### 新增
+
+- **十席遭遇战开局闭环与客户端 `"p1"` 硬编码清零（`SandboxSession` / `TmxTilesetSupport` / `SkirmishLaunchConfig` / `SandboxLoader` / `SandboxRenderResources` / `BootstrapScreen` / `InGameMatchScreen`）**：彻底清除 `SandboxSession` 全文件 `"p1"` 硬编码，使本地人类可操控 `p1..p10` 任意合法席位并贯通 10 色玩家色板覆写与席位显示名；打通遭遇战大厅 `SkirmishLaunchConfig` 进局接线，完整落地 2–10 席参战、固定与按种子随机出生点分配、地图默认与标准基地双开局单位模式、初始资金档位（含自由沙盒无限资金上限兼容）、零单位名硬编码的正向被动收入经济倍率（`0.5× ~ 3×`）以及禁止核武规则（禁建核武建筑并禁用地图预置核弹发射井造弹与发射，同时保留反核弹拦截井与反核插槽正常运作）。
+- **三档胜负裁决、个人淘汰残余自毁与终局全图复盘视角物理分离（`Model` / `Commands` / `MatchRuleEngine` / `CommandExecution` / `CandidateStep` / `PlayerObservationProjector` / `SimulationContext` / `SandboxSession`）**：实装 `Standard`（已完工工厂、建造单位或主基地及存活友军运输载具舱内建造者计存活支点，孤立未完工建筑空壳不保活；单队开局自动跳过胜利裁决不误触结算）、`Elimination` 与 `Sandbox` 三档胜负模式及主动投降 `SurrenderAction`，累计每席位生产、建造、击毁、战损与总收入统计并在终局后冻结客户端自动步进；个人淘汰时自动自毁清理在场残余单位、慢死载具乘员与模块化蜘蛛子模块（同步使 `CandidateStep` 生产/侦察来源校验安全兼容已退场母厂并通过 `StepState.matchRuntime.fork()` 保持候选步异常原子回滚）；在核心 `observePostMatchFullMap` 与客户端 `enterPostMatchFullMapReplay` 双层强制校验整局终局状态，物理阻断 2v2 局中提前淘汰玩家解锁敌方黑雾的旁路。
+- **九期遭遇战 AI 核心宿主窄接口与零黑雾透视安全识矿基建（`AiHostContracts` / `Model` / `CommandExecution` / `PlayerObservationProjector` / `MatchRuleEngine` / `SimulationContext`）**：扩充 `PlayerControl.AI` 控制权，向 `AI` 席位开放其自身 `factoryQueues` 与 `upgradeQueues` 读取及合法命令提交；新增 `AiController`、`UnitSkillPolicy`、纯连续调制 `DirectorDirective` / `StrategyVector` 与默认零物化开销的 `NoOpAiController` 窄接口宿主槽（不向控制器暴露 `SimulationContext` 或全图 `MapDefinition`，非靶机难度在九期实装前优雅降级提示）；在 `PlayerObservation` 基于对未探索格物理写零的 `PlayerAuthorizedTerrainMask` 提供仅对 `known == true` 格开放的安全矿池与水/陆/崖地形只读查询 API，并按 2.0s（120 tick）窗口暴露仅含 5 个脱敏标量的 `MacroTelemetry` 快照。
+
+### 修复
+
+- **遭遇战地图升级型建筑维护契约与挂载插槽步内视野同步修复（`TmxTilesetSupport` / `CommandExecution` / `ActionPresentation`）**：补齐 `TmxSkirmishScenarioBuilder.buildDefaultMaintenanceContract` 对升级型建筑与核弹井的维护基准价映射，消除挂载完整内容包启动 `.tmx` 遭遇战地图时的 `unsupported-maintenance` 初始化拒绝；在 `UnitAttachments.adjustOffset` 改变挂载插槽偏移后即时刷新自动视野快照，使挂载武器在动作当步即可对新视野内的合法敌军完成索敌；同步为禁核状态下的预置核弹发射井动作补充 `"Nukes disabled"` 提示文案。
+
+### 技术
+
+- **十席胜负、2v2 视野防泄密与 AI 宿主契约全矩阵验证及独立安全整审**：新增核心与客户端十席胜负、淘汰自毁、母厂退场兼容、2v2 局中淘汰防透视、终局全图复盘、随机出生点、经济倍率、禁核禁发、AI 识矿防反射透视及 `MacroTelemetry` 5 标量契约单测并同步更新关联禁核单测；通过全量 `:core:test`（1,636 条）、`:client:test`（753 条）、`BatchScenarioWorkerParityTest`、`NavigationModuleArchitectureGuardTest`、4 套关联机制套件、`dev-ab` 微基准、公开 6 套短测、`:android` 主代码与 `androidTest` 编译及双根布局检查，经全新上下文独立非作者代码与安全整审 `APPROVE`（0 必修）。
+
+---
+
 ## v0.6.17 (2026-11-29 06:00)
 
 ### 新增

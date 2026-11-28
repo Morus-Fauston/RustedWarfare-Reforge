@@ -414,7 +414,7 @@ class SandboxGraphics private constructor(
                 }
             }
         }
-        val localPlayerRgb = resources.playerColorRgb("p1")
+        val localPlayerRgb = resources.playerColorRgb(resources.localPlayerId)
         for ((id, definition) in resources.units) {
             val layers = CompositeUnitIconBuilder.planLayers(definition, loader)
             val composed = CompositeUnitIconBuilder.compose(layers, localPlayerRgb, uiTheme.unitIconTuning) ?: continue

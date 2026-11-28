@@ -32,8 +32,9 @@ internal class CommandExecution(private val context: SimulationContext) {
         cohortEscort: Boolean = false,
     ): GroupMoveRequest? {
         val input = context.currentScenario ?: return null
+        if (context.matchRules.isMatchFinished || context.matchRules.isPlayerEliminated(actor)) return null
         if (!click.x.isFinite() || !click.y.isFinite() ||
-            input.players.none { it.playerId == actor && it.control == PlayerControl.LOCAL }
+            input.players.none { it.playerId == actor && it.control.isCommandCapable }
         ) return null
         val requested = unitIds.toHashSet()
         val members = context.orderedUnits().filter {
@@ -98,6 +99,29 @@ internal class CommandExecution(private val context: SimulationContext) {
         val currentScenario = checkNotNull(context.currentScenario)
         val actor = currentScenario.players.firstOrNull { it.playerId == action.actorPlayerId }
             ?: return reject(action, "unknown-actor", "Actor is not a declared player")
+        if (action !is SelectAction && context.matchRules.isMatchFinished) {
+            return reject(action, "match-finished", "Match has already finished")
+        }
+        if (action !is SelectAction && context.matchRules.isPlayerEliminated(actor.playerId)) {
+            return reject(action, "player-eliminated", "Player has been eliminated")
+        }
+        if (action is SurrenderAction) {
+            if (!actor.control.isCommandCapable) {
+                return reject(action, "actor-not-controlled", "Player has no active control")
+            }
+            if (!context.matchRules.canPlayerSurrender(actor.playerId)) {
+                return reject(action, "surrender-disabled", "Surrender is unavailable in Sandbox mode")
+            }
+            val scheduledStep = action.atStep
+            if (scheduledStep != null) {
+                if (scheduledStep < 0 || (context.hasAdvanced && scheduledStep <= context.stepIndex)) {
+                    return reject(action, "past-step", "Scheduled action must belong to a future step")
+                }
+                context.scheduledActions += action
+                return ActionResult.Accepted(action.actionId, queuedForStep = scheduledStep)
+            }
+            return applyAction(action, group = null)
+        }
         val unit = when (val access = resolveCommandActor(action, actor)) {
             is CommandActor.Available -> access.unit
             is CommandActor.Denied -> return reject(action, access.error.code, access.error.message)
@@ -175,14 +199,14 @@ internal class CommandExecution(private val context: SimulationContext) {
                 return CommandActor.Available(unit)
             }
             if (owner != actor.playerId) return unavailable()
-            if (actor.control != PlayerControl.LOCAL) return denied("actor-not-controlled", "Player has no local control")
+            if (!actor.control.isCommandCapable) return denied("actor-not-controlled", "Player has no local control")
             val unit = context.units[action.unitId]?.takeIf { it.ownerPlayerId == actor.playerId } ?: return unavailable()
             return CommandActor.Available(unit)
         }
         val unit = context.units[action.unitId] ?: return denied("unknown-unit", "Unknown unit '${action.unitId}'")
         if (action !is SelectAction && unit.ownerPlayerId != actor.playerId)
             return denied("not-owner", "Player '${action.actorPlayerId}' does not own '${action.unitId}'")
-        if (action !is SelectAction && actor.control != PlayerControl.LOCAL)
+        if (action !is SelectAction && !actor.control.isCommandCapable)
             return denied("actor-not-controlled", "Player has no local control")
         if (action is SelectAction && !context.matchRules.isVisibleTo(actor.playerId, unit.position, unit.nativeTransportPlacement))
             return denied("not-visible", "Unit is outside the player's current vision")
@@ -207,6 +231,35 @@ internal class CommandExecution(private val context: SimulationContext) {
         val currentScenario = checkNotNull(context.currentScenario)
         val actor = currentScenario.players.firstOrNull { it.playerId == action.actorPlayerId }
             ?: return reject(action, "unknown-actor", "Actor is not a declared player")
+        if (action !is SelectAction && context.matchRules.isMatchFinished) {
+            return reject(action, "match-finished", "Match has already finished")
+        }
+        if (action !is SelectAction && context.matchRules.isPlayerEliminated(actor.playerId)) {
+            return reject(action, "player-eliminated", "Player has been eliminated")
+        }
+        if (action is SurrenderAction) {
+            if (!actor.control.isCommandCapable) {
+                return reject(action, "actor-not-controlled", "Player has no active control")
+            }
+            if (!context.matchRules.canPlayerSurrender(actor.playerId)) {
+                return reject(action, "surrender-disabled", "Surrender is unavailable in Sandbox mode")
+            }
+            if (executionStep == null) {
+                context.materializeRetainedSnapshotsBeforeInPlaceMutation()
+            }
+            val surrenderEvents = context.matchRules.surrenderPlayer(
+                playerId = actor.playerId,
+                executionStep = executionStep ?: context.stepIndex,
+                executionTime = context.simulationTime,
+                immediateBetweenSteps = executionStep == null,
+            )
+            val publishedSurrender = ActionResult.Accepted(action.actionId, surrenderEvents)
+            context.pendingActionResults += publishedSurrender
+            recordActionOwner(action, publishedSurrender)
+            context.pendingEvents += publishedSurrender.events
+            context.invalidateObservation()
+            return publishedSurrender
+        }
         val unit = when (val access = resolveCommandActor(action, actor)) {
             is CommandActor.Available -> access.unit
             is CommandActor.Denied -> return reject(action, access.error.code, access.error.message)
@@ -237,11 +290,16 @@ internal class CommandExecution(private val context: SimulationContext) {
             return reject(action, "immobile-unit", "Unit cannot move")
         }
         val result = when (action) {
+            is SurrenderAction -> error("SurrenderAction is handled before unit resolution")
             is UnitAction -> {
                 val offset = unit.definition.attachmentLayout?.offsetActions?.get(action.actionName)
                 if (offset != null) {
                     UnitAttachments.adjustOffset(stepState, unit, action, offset, currentScenario.map)?.let {
                         return reject(action, it.code, it.message)
+                    }
+                    context.matchRules.prepareAutomaticKnowledge()?.let(context.matchRules::commitAutomaticKnowledge)
+                    if (executionStep == null) {
+                        context.matchRules.prepareBuildings(context.automaticVisionSnapshots)?.let(context.matchRules::commitBuildings)
                     }
                     ActionResult.Accepted(action.actionId, listOf(Event("unit-action-attachment-offset-changed", unit.unitId)))
                 } else if (action.actionName == "setRally" && unit.definition.production?.rallyEnabled == true) {
@@ -275,6 +333,7 @@ internal class CommandExecution(private val context: SimulationContext) {
                             action.cancelQueued,
                             checkNotNull(context.productionLedger),
                             action.target,
+                            nukesEnabled = currentScenario.nukesEnabled,
                         )
                         context.productionLedger = change.ledger
                         change.error

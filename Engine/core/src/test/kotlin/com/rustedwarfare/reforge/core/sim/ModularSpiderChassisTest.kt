@@ -235,7 +235,7 @@ class ModularSpiderChassisTest {
             val inert = UnitDefinition("deathWitness", "CustomUnitMetadata", 6.0, 6.0, 1,
                 base.imagePath, 1.0, base.movement, emptySet(), durability = DurabilityProfile(10000.0, null))
             val attacker = UnitDefinition("deathAttacker", "CustomUnitMetadata", 6.0, 6.0, 1,
-                base.imagePath, 1.0, base.movement, emptySet(), fogOfWarSightRange = if (fog) 0 else 15,
+                base.imagePath, 1.0, base.movement, emptySet(), fogOfWarSightRange = if (fog) 4 else 15,
                 combat = CombatProfile(10000.0, 100.0, 60.0, 0.0, 8.0, 2.0,
                     ProjectileProfile(8000.0, 80.0, 15.0, instant = true), null, null, 1.0))
             val spawns = buildList {

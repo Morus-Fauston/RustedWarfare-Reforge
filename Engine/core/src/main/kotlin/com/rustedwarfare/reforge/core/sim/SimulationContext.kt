@@ -1,5 +1,10 @@
 package com.rustedwarfare.reforge.core.sim
 
+import com.rustedwarfare.reforge.core.ai.AiCommandSink
+import com.rustedwarfare.reforge.core.ai.AiController
+import com.rustedwarfare.reforge.core.ai.DirectorDirective
+import com.rustedwarfare.reforge.core.ai.NoOpAiController
+import com.rustedwarfare.reforge.core.ai.UnitSkillPolicy
 import com.rustedwarfare.reforge.core.content.FactoryExitProfile
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MechKind
@@ -126,6 +131,9 @@ class SimulationContext internal constructor(
     internal val playerActionRevisions: MutableMap<String, Long>
         get() = steps.current.playerActionRevisions
     private val playerObservationProjectors = mutableMapOf<String, PlayerObservationProjector>()
+    private val aiControllers = linkedMapOf<String, AiController>()
+    private val unitSkillPolicies = linkedMapOf<Pair<String, String>, UnitSkillPolicy>()
+    private var aiActionSequence: Long = 0L
     private val noFogPlanning get() = steps.current.noFogPlanning
     private val playerPlanning get() = steps.current.playerPlanning
     internal var knowledgeStores: Map<String, PlayerTerrainKnowledge>?
@@ -353,7 +361,105 @@ class SimulationContext internal constructor(
         steps.reset()
         actionIds.clear()
         playerObservationProjectors.clear()
+        aiControllers.values.forEach { runCatching { it.onMatchEnd() } }
+        aiControllers.clear()
+        unitSkillPolicies.clear()
+        aiActionSequence = 0L
         return CloseResult.Closed
+    }
+
+    /**
+     * Registers or replaces the pluggable [AiController] for a declared [PlayerControl.AI] seat (`ENG-P018-004`).
+     * Never exposes [SimulationContext] or [MapDefinition] to the controller.
+     */
+    fun registerAiController(world: WorldHandle, playerId: String, controller: AiController) {
+        checkKnowledgeWorld(world)
+        val input = checkNotNull(scenario)
+        val player = input.players.firstOrNull { it.playerId == playerId }
+            ?: throw IllegalArgumentException("Unknown player '$playerId'")
+        require(player.control == PlayerControl.AI) {
+            "AiController can only be registered on a PlayerControl.AI seat ('$playerId' is ${player.control})"
+        }
+        aiControllers[playerId]?.takeIf { it !== controller }?.onMatchEnd()
+        aiControllers[playerId] = controller
+        controller.onMatchStart(playerId)
+    }
+
+    fun aiControllerFor(world: WorldHandle, playerId: String): AiController? {
+        checkKnowledgeWorld(world)
+        return aiControllers[playerId]
+    }
+
+    /** Registers a per-unit-type 1% escape-hatch [UnitSkillPolicy] for a declared [PlayerControl.AI] seat. */
+    fun registerUnitSkillPolicy(world: WorldHandle, playerId: String, unitTypeId: String, policy: UnitSkillPolicy) {
+        checkKnowledgeWorld(world)
+        val input = checkNotNull(scenario)
+        val player = input.players.firstOrNull { it.playerId == playerId }
+            ?: throw IllegalArgumentException("Unknown player '$playerId'")
+        require(player.control == PlayerControl.AI) {
+            "UnitSkillPolicy can only be registered on a PlayerControl.AI seat ('$playerId' is ${player.control})"
+        }
+        unitSkillPolicies[playerId to unitTypeId] = policy
+    }
+
+    /** Delivers a pure continuous [DirectorDirective] (`(P, M, N)` + `S` + `overtRatio`) to the seat's [AiController]. */
+    fun publishDirectorDirective(world: WorldHandle, playerId: String, directive: DirectorDirective) {
+        checkKnowledgeWorld(world)
+        val controller = aiControllers[playerId] ?: throw IllegalArgumentException("No AiController registered for '$playerId'")
+        controller.onDirective(directive)
+    }
+
+    /** Samples desensitized 5-scalar [MacroTelemetrySnapshot] (throttled to 2.0s / 120 sim-ticks). */
+    fun macroTelemetry(world: WorldHandle): MacroTelemetrySnapshot {
+        checkKnowledgeWorld(world)
+        return matchRules.macroTelemetrySnapshot()
+    }
+
+    private fun runRegisteredAiControllers() {
+        val input = scenario ?: return
+        if (matchRules.isMatchFinished) return
+        val handle = activeWorld ?: return
+        for (player in input.players) {
+            if (player.control != PlayerControl.AI) continue
+            val pid = player.playerId
+            if (matchRules.isPlayerEliminated(pid)) continue
+            val controller = aiControllers[pid] ?: NoOpAiController
+            val hasPolicies = unitSkillPolicies.keys.any { it.first == pid }
+            if (controller === NoOpAiController && !hasPolicies) continue
+            val obs = observePlayer(handle, pid)
+            val sink = object : AiCommandSink {
+                override val world: WorldHandle get() = handle
+                override val playerId: String get() = pid
+
+                override fun nextActionId(prefix: String): String {
+                    val sanitized = prefix.filter {
+                        (it in 'A'..'Z') || (it in 'a'..'z') || (it in '0'..'9') || it == '.' || it == '_' || it == ':' || it == '-'
+                    }.ifEmpty { "ai" }
+                    aiActionSequence = Math.incrementExact(aiActionSequence)
+                    return "$sanitized:$pid:$stepIndex:$aiActionSequence"
+                }
+
+                override fun submit(action: Action): ActionResult {
+                    if (action.actorPlayerId != pid) {
+                        return ActionResult.Rejected(
+                            action.actionId,
+                            SimulationError("actor-mismatch", "AiCommandSink for '$pid' cannot submit on behalf of '${action.actorPlayerId}'"),
+                        )
+                    }
+                    return this@SimulationContext.submit(action)
+                }
+            }
+            if (controller !== NoOpAiController) {
+                controller.onStep(obs, sink)
+            }
+            if (hasPolicies && !matchRules.isMatchFinished && !matchRules.isPlayerEliminated(pid)) {
+                for (unit in obs.units) {
+                    if (!unit.alive || unit.ownerPlayerId != pid) continue
+                    val policy = unitSkillPolicies[pid to unit.typeId] ?: continue
+                    policy.decideAction(obs, unit, sink)
+                }
+            }
+        }
     }
 
     fun requestGroupMove(
@@ -1402,6 +1508,7 @@ class SimulationContext internal constructor(
             "stepIndex must strictly increase from $stepIndex: ${step.stepIndex}"
         }
         FixedSimTick.validate(step, currentScenario.timeModel)
+        runRegisteredAiControllers()
         require(scheduledActions.none { checkNotNull(it.atStep) < step.stepIndex }) {
             "advance cannot skip a scheduled action step"
         }
@@ -1717,6 +1824,7 @@ class SimulationContext internal constructor(
                 }
                 UnitAttachments.settleLifecycle(steps.current, currentScenario)
                 missileTargets = missileTargets?.refresh(orderedUnits())
+                matchRules.evaluateStepRules(step.stepIndex, candidate.state.simulationTime + step.delta)
                 if (planningSlices != null) {
                     candidate.planningWorkSample = PlanningWorkSample(
                         step.stepIndex,
@@ -2082,6 +2190,7 @@ class SimulationContext internal constructor(
         (committedObservation?.actionResults.orEmpty() + observation.actionResults).forEach { result ->
             actionResultOwners[result]?.let { owners[result] = it }
         }
+        val bldKnow = buildingKnowledge[playerId]
         val frame = PlayerObservationFrame(
             observation,
             committedObservation,
@@ -2092,10 +2201,48 @@ class SimulationContext internal constructor(
             owners,
             units.values.filter { it.reclaimed }.associate { it.unitId to it.ownerPlayerId },
             units.values.filter { it.nativeTransportPlacement }.mapTo(mutableSetOf()) { it.unitId },
+            buildingRevision = bldKnow?.revision ?: -1L,
+            authorizedBuildingCells = bldKnow?.cells ?: emptySet(),
         )
         return playerObservationProjectors.getOrPut(playerId) {
             PlayerObservationProjector(world, input, playerId)
         }.observe(frame)
+    }
+
+    /**
+     * Read-only post-match full-map replay observation (`ENG-P018-004` / `ADR-015`).
+     * Strictly throws if the match has not reached a terminal outcome, physically preventing
+     * mid-match eliminated players (e.g. 2v2 eliminated teammate) from unlocking enemy fog.
+     */
+    fun observePostMatchFullMap(world: WorldHandle, viewerPlayerId: String): PlayerObservation {
+        checkKnowledgeWorld(world)
+        val input = checkNotNull(scenario)
+        if (input.players.none { it.playerId == viewerPlayerId }) {
+            throw KnowledgeException("unknown-player", "Player is not declared in the current scenario")
+        }
+        if (!matchRules.isMatchFinished) {
+            throw IllegalStateException("POST_MATCH_REPLAY_FORBIDDEN: Match is still ongoing (ADR-015)")
+        }
+        val observation = observe()
+        val owners = IdentityHashMap<ActionResult, String>()
+        (committedObservation?.actionResults.orEmpty() + observation.actionResults).forEach { result ->
+            actionResultOwners[result]?.let { owners[result] = it }
+        }
+        val allBuildingCells = buildingTerrain?.cells ?: emptySet()
+        val frame = PlayerObservationFrame(
+            current = observation,
+            committed = committedObservation,
+            vision = null,
+            knowledge = null,
+            actionRevision = playerActionRevisions[viewerPlayerId] ?: 0L,
+            hasAdvanced = hasAdvanced,
+            resultOwners = owners,
+            reclaimedOwners = units.values.filter { it.reclaimed }.associate { it.unitId to it.ownerPlayerId },
+            nativeTransportPlacements = units.values.filter { it.nativeTransportPlacement }.mapTo(mutableSetOf()) { it.unitId },
+            buildingRevision = allBuildingCells.hashCode().toLong(),
+            authorizedBuildingCells = allBuildingCells,
+        )
+        return PlayerObservationProjector(world, input, viewerPlayerId).observe(frame)
     }
 
     internal fun projectorCacheHitsForTest(playerId: String): Long =
@@ -2151,6 +2298,16 @@ class SimulationContext internal constructor(
         passageAdmission = PassageAdmission(nextScenario.unitDefinitions.values)
         steps.reset()
         matchRules.resetCaches()
+        matchRules.initializeMatchRuntime(nextScenario)
+        aiControllers.clear()
+        unitSkillPolicies.clear()
+        aiActionSequence = 0L
+        for (player in nextScenario.players) {
+            if (player.control == PlayerControl.AI) {
+                aiControllers[player.playerId] = NoOpAiController
+                NoOpAiController.onMatchStart(player.playerId)
+            }
+        }
         productionLedger = initialLedger
         ordinaryUpgrades = initialUpgrades
         buildingTerrain = initialBuildings
@@ -2842,6 +2999,7 @@ class SimulationContext internal constructor(
             upgrades = lazyUpgrades,
             construction = lazyConstruction,
             timedSoundTriggers = timedSounds,
+            matchOutcome = capturedState.matchRuntime?.observe(),
         ) {
             buildWorldObservationPayload(currentScenario, capturedState, observedTime)
         }
@@ -2881,7 +3039,7 @@ class SimulationContext internal constructor(
                 shield = unit.definition.shield?.let { ShieldObservation(unit.shield, it.maximum, unit.shieldDisplayDamage) },
                 energy = unit.definition.energy?.let { EnergyObservation(unit.energy, it.maximum, unit.energyRecharging) },
                 unitActions = attachments?.let { UnitAttachments.observe(capturedState, unit, it, observedTime) }
-                    ?: NuclearOrdnance.observe(unit)
+                    ?: NuclearOrdnance.observe(unit, nukesEnabled = currentScenario.nukesEnabled)
                     ?: CustomUnitActions.observe(unit, capturedState.actionClock, currentScenario, actionQueueFor(unit), observedTime),
                 nuclearDoors = unit.definition.nuclearSilo?.let { unit.ordnance.doors },
                 attachment = unit.attachment?.let {

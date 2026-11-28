@@ -196,3 +196,12 @@ data class SelectAction(
     override val world: WorldHandle,
     override val atStep: Long? = null,
 ) : Action
+
+/** Match-level voluntary surrender action for Standard / Elimination skirmish modes (ENG-P018-004). */
+data class SurrenderAction(
+    override val actionId: String,
+    override val actorPlayerId: String,
+    override val world: WorldHandle,
+    override val atStep: Long? = null,
+    override val unitId: String = "",
+) : Action

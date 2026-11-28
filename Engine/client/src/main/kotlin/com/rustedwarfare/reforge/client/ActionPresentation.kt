@@ -279,7 +279,8 @@ internal class ActionCatalogue(private val definitions: Map<String, UnitDefiniti
                 "$title\nAmmo $stockpile / Queued $ammoQueued\n$status\n\$${navalAmmo.price} / $duration\n$admission\nRight on card: cancel one queued"
             } else if (!nuclear) "$title\n$status\n$motion" else
                 "$title\nAmmo $stockpile\n$status\n" +
-                    (if (ammoPrice != null) "\$$ammoPrice / ${if (action.name == "buildNuke") "55.6" else "23.8"}s\n" +
+                    (if (!nukesEnabled && (action.name == "buildNuke" || action.name == "launchNuke")) "Nukes disabled"
+                    else if (ammoPrice != null) "\$$ammoPrice / ${if (action.name == "buildNuke") "55.6" else "23.8"}s\n" +
                         (if (affordable) "Left: produce" else "Insufficient funds")
                     else "3.5s\nRange 260 - 9999 / blast 250\nLeft: choose ground point\nEsc / right: cancel selection") +
                     "\nRight on card: cancel one queued"

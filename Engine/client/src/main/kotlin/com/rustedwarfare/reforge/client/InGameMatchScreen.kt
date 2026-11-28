@@ -743,8 +743,16 @@ internal class InGameMatchScreen(
             val generationEvidence = evidence.withGeneration(generation)
             val cameraCues = request.configuration.testScenario?.cameraCues.orEmpty()
             SimulationKernelWarmup.warmUpOnce(scenario)
+            val effectiveOptions = request.configuration.options.let { baseOpts ->
+                baseOpts.copy(
+                    localPlayerId = loaded.resolvedLocalPlayerId ?: baseOpts.localPlayerId,
+                    playerColorOverrides = if (loaded.playerColorOverrides.isNotEmpty()) loaded.playerColorOverrides else baseOpts.playerColorOverrides,
+                    seatDisplayNames = if (loaded.seatDisplayNames.isNotEmpty()) loaded.seatDisplayNames else baseOpts.seatDisplayNames,
+                    matchRulesContract = scenario.matchRulesContract ?: baseOpts.matchRulesContract,
+                )
+            }
             pendingSession = SandboxSession(
-                scenario, generationEvidence, request.configuration.options,
+                scenario, generationEvidence, effectiveOptions,
                 generation = generation, cameraCues = cameraCues,
                 singleSelectionButtons = loaded.contentPack?.singleSelectionButtons.orEmpty(),
             )
@@ -754,7 +762,7 @@ internal class InGameMatchScreen(
                 map.restoreCamera(map.camera.copy(zoom = FixedCameraJoystick.startingZoom))
             }
             if (request.configuration.skirmishMapPath != null) {
-                val focus = pendingSession.observation.units.firstOrNull { it.alive && it.ownerPlayerId == "p1" }
+                val focus = pendingSession.observation.units.firstOrNull { it.alive && it.ownerPlayerId == pendingSession.localPlayerId }
                 if (focus != null) {
                     pendingGraphics.projection.centerOn(focus.position)
                 }
@@ -870,26 +878,31 @@ internal class InGameMatchScreen(
             try {
                 val simFrameStartNanos = System.nanoTime()
                 var publishedInLoop = false
-                lastPacingFrame = stepClock.advanceWithLastFlag(
-                    realSeconds = elapsed,
-                    canRunExtraCatchup = { (System.nanoTime() - simFrameStartNanos) < 6_500_000L },
-                    canContinueFrame = { completed ->
-                        val simElapsed = System.nanoTime() - simFrameStartNanos
-                        val avgStepNs = simElapsed / completed
-                        (simElapsed + avgStepNs) < 9_500_000L
-                    },
-                ) { isLastSubstep ->
-                    val publishRender = isLastSubstep || current.requiresPerStepObservation(scriptedCamera != null)
-                    current.tick(publishRenderFrame = publishRender)
-                    if (publishRender) {
-                        publishedInLoop = true
-                        scriptedCamera?.let(current::updateCamera)
+                if (!current.isMatchFinished) {
+                    lastPacingFrame = stepClock.advanceWithLastFlag(
+                        realSeconds = elapsed,
+                        canRunExtraCatchup = { (System.nanoTime() - simFrameStartNanos) < 6_500_000L },
+                        canContinueFrame = { completed ->
+                            val simElapsed = System.nanoTime() - simFrameStartNanos
+                            val avgStepNs = simElapsed / completed
+                            (simElapsed + avgStepNs) < 9_500_000L
+                        },
+                    ) { isLastSubstep ->
+                        if (current.isMatchFinished) return@advanceWithLastFlag
+                        val publishRender = isLastSubstep || current.requiresPerStepObservation(scriptedCamera != null)
+                        current.tick(publishRenderFrame = publishRender)
+                        if (publishRender) {
+                            publishedInLoop = true
+                            scriptedCamera?.let(current::updateCamera)
+                        }
+                        sounds?.let { player ->
+                            val sndStart = if (profilingMatchFrame) System.nanoTime() else 0L
+                            player.consume(current.consumeSounds(checkNotNull(graphics).projection.soundListener()))
+                            if (profilingMatchFrame) hotspotProfiler.addClientStageNanos(HotspotStage.CLIENT_OBSERVE, System.nanoTime() - sndStart)
+                        }
                     }
-                    sounds?.let { player ->
-                        val sndStart = if (profilingMatchFrame) System.nanoTime() else 0L
-                        player.consume(current.consumeSounds(checkNotNull(graphics).projection.soundListener()))
-                        if (profilingMatchFrame) hotspotProfiler.addClientStageNanos(HotspotStage.CLIENT_OBSERVE, System.nanoTime() - sndStart)
-                    }
+                } else {
+                    lastPacingFrame = OfflinePacingFrame(0, 0.0)
                 }
                 if (lastPacingFrame.executedSteps > 0 && !publishedInLoop) {
                     current.flushPendingRenderFrame()
@@ -1274,7 +1287,7 @@ internal class InGameMatchScreen(
             val oy = worldToScreenMap.getValue("offsetY")
             val scX = worldToScreenMap.getValue("scaleX")
             val scY = worldToScreenMap.getValue("scaleY")
-            val aliveP1 = current.observation.units.filter { it.alive && it.ownerPlayerId == "p1" }
+            val aliveP1 = current.observation.units.filter { it.alive && it.ownerPlayerId == current.localPlayerId }
             val buildingsAndBuilders = aliveP1.filter {
                 current.isBuilding(it.typeId) || it.typeId == "builder"
             }
@@ -1301,7 +1314,7 @@ internal class InGameMatchScreen(
             "actualMultiplier" to stepClock.actualMultiplier,
             "pendingSteps" to lastPacingFrame.pendingSteps,
             "selectedCount" to (current?.selectedIds?.size ?: 0),
-            "p1AliveCount" to (current?.observation?.units?.count { it.alive && it.ownerPlayerId == "p1" } ?: 0),
+            "p1AliveCount" to (current?.observation?.units?.count { it.alive && it.ownerPlayerId == current.localPlayerId } ?: 0),
             "debugLayer" to mapOf(
                 "enabled" to debugLayerState.enabled,
                 "showBoxes" to debugLayerState.showBoxes,
@@ -1802,7 +1815,7 @@ internal class InGameMatchScreen(
                 }
                 return true
             }
-            val base = obs.units.firstOrNull { it.alive && it.ownerPlayerId == "p1" }?.position
+            val base = obs.units.firstOrNull { it.alive && it.ownerPlayerId == obs.playerId }?.position
                 ?: Position(w * map.tileWidth * 0.5, h * map.tileHeight * 0.5)
             val baseCol = (base.x / map.tileWidth).toInt().coerceIn(0, w - 1)
             val baseRow = (base.y / map.tileHeight).toInt().coerceIn(0, h - 1)

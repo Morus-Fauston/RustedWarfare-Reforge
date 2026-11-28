@@ -1,6 +1,7 @@
 package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.knowledge.*
+import com.rustedwarfare.reforge.core.sim.MatchRulesContract
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
 import java.util.Collections
 
@@ -17,6 +18,10 @@ data class SandboxOptions(
     val deploymentEnabled: Boolean = false,
     val nukesEnabled: Boolean = true,
     val cameraJoystickEnabled: Boolean = false,
+    val localPlayerId: String? = null,
+    val playerColorOverrides: Map<String, Int> = emptyMap(),
+    val matchRulesContract: MatchRulesContract? = null,
+    val seatDisplayNames: Map<String, String> = emptyMap(),
 ) {
     constructor(mode: SandboxMode, shareAlliedVision: Boolean) : this(mode, shareAlliedVision, false)
 

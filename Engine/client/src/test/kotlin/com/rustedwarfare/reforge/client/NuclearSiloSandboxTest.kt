@@ -274,7 +274,7 @@ class NuclearSiloSandboxTest {
         }
     }
 
-    @Test fun host_no_nukes_setting_hides_and_blocks_new_construction_but_keeps_existing_ammunition_actions() {
+    @Test fun host_no_nukes_setting_hides_and_blocks_new_construction_and_disables_preplaced_launcher() {
         for (enabled in listOf(false, true)) {
             SandboxSession(NuclearSandboxScene.scenario(), options = SandboxOptions(nukesEnabled = enabled)).use { s ->
                 s.select(Position(100.0, 180.0))
@@ -285,8 +285,17 @@ class NuclearSiloSandboxTest {
                     assertEquals(100000L, s.observation.balance)
                 }
                 s.select(Position(220.0, 180.0))
-                assertIs<ActionResult.Accepted>(s.unitAction("buildNuke"))
-                assertEquals(89000L, s.observation.balance)
+                val buildCard = s.actionMenu.unitActions.single { it.name == "buildNuke" }
+                assertEquals(enabled, buildCard.available)
+                if (enabled) {
+                    assertIs<ActionResult.Accepted>(s.unitAction("buildNuke"))
+                    assertEquals(89000L, s.observation.balance)
+                } else {
+                    assertTrue(buildCard.tooltip.contains("Nukes disabled"))
+                    val rejected = assertIs<ActionResult.Rejected>(s.unitAction("buildNuke"))
+                    assertEquals("nukes-disabled", rejected.error.code)
+                    assertEquals(100000L, s.observation.balance)
+                }
             }
         }
     }

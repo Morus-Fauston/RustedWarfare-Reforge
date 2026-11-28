@@ -18,6 +18,8 @@ internal class PlayerObservationFrame(
     resultOwners: Map<ActionResult, String>,
     reclaimedOwners: Map<String, String>,
     nativeTransportPlacements: Set<String> = emptySet(),
+    val buildingRevision: Long = -1L,
+    val authorizedBuildingCells: Set<Pair<Int, Int>> = emptySet(),
 ) {
     // Copy by reference identity: equal rejected results can belong to different actors.
     private val owners = IdentityHashMap<ActionResult, String>().also { it.putAll(resultOwners) }
@@ -31,7 +33,7 @@ internal class PlayerObservationFrame(
 internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario, private val playerId: String) {
     private val worldId = world.id
     private val scenarioId = scenario.scenarioId
-    private val localControl = scenario.players.first { it.playerId == playerId }.control == PlayerControl.LOCAL
+    private val commandControl = scenario.players.first { it.playerId == playerId }.control.isCommandCapable
     private val factoryTypes = scenario.unitDefinitions.filterValues { it.production != null }.keys.toSet()
     private val upgradeTypes = scenario.unitDefinitions.filterValues { it.upgrades != null }.keys.toSet()
     private val map = scenario.map
@@ -41,19 +43,82 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
     private val tileHeight = scenario.map.tileHeight
     private val projectileProjection = ProjectileProjection()
     private var cachedObservation: CachedPlayerObservation? = null
+    private var cachedTerrainMask: CachedTerrainMask? = null
     internal var cacheHits: Long = 0L
         private set
     internal var fullProjections: Long = 0L
         private set
 
+    private data class CachedTerrainMask(
+        val noFog: Boolean,
+        val terrainRevision: Long,
+        val buildingRevision: Long,
+        val mask: PlayerAuthorizedTerrainMask,
+    )
+
     private data class PlayerObservationKey(val step: Long, val time: Double, val epoch: Long?,
-        val knowledgeRevision: Long?, val actionRevision: Long, val units: List<UnitObservation>,
+        val knowledgeRevision: Long?, val buildingRevision: Long, val actionRevision: Long, val units: List<UnitObservation>,
         val events: List<Event>, val results: List<ActionResult>, val projectiles: List<VisibleProjectile>,
         val projectileEvents: List<VisibleProjectileEvent>, val balance: Long?, val factoryQueues: List<FactoryQueueObservation>,
-        val upgradeQueues: List<UpgradeQueueObservation>, val credits: Double?, val weapons: List<VisibleUnitWeapon>)
+        val upgradeQueues: List<UpgradeQueueObservation>, val credits: Double?, val weapons: List<VisibleUnitWeapon>,
+        val matchOutcome: MatchOutcomeObservation?)
 
     private data class CachedPlayerObservation(val key: PlayerObservationKey,
         val observation: PlayerObservation, val revision: Long, val source: Observation)
+
+    private fun resolveAuthorizedTerrainMask(
+        knowledge: KnowledgeSnapshot?,
+        buildingRevision: Long,
+        authorizedBuildings: Set<Pair<Int, Int>>,
+    ): PlayerAuthorizedTerrainMask {
+        val noFog = knowledge == null
+        val tRev = knowledge?.terrainRevision ?: -1L
+        val prev = cachedTerrainMask
+        if (prev != null && prev.noFog == noFog && prev.terrainRevision == tRev && prev.buildingRevision == buildingRevision) {
+            return prev.mask
+        }
+        val packed = IntArray(widthTiles * heightTiles)
+        val cells = knowledge?.cells
+        for (row in 0 until heightTiles) {
+            val rowBase = row * widthTiles
+            for (col in 0 until widthTiles) {
+                val idx = rowBase + col
+                val known = if (cells == null) {
+                    true
+                } else {
+                    val c = cells[idx]
+                    c.visible || c.lastKnownBlocked != null || c.lastKnownGroundGid != null
+                }
+                if (!known) {
+                    packed[idx] = 0
+                    continue
+                }
+                var bits = PlayerAuthorizedTerrainMask.BIT_KNOWN
+                if (map.isResourcePool(col, row)) {
+                    bits = bits or PlayerAuthorizedTerrainMask.BIT_RESOURCE_POOL
+                }
+                val kindCode = when {
+                    map.isLiquid(col, row) -> PlayerAuthorizedTerrainMask.KIND_WATER
+                    map.isCliff(col, row) -> PlayerAuthorizedTerrainMask.KIND_CLIFF
+                    map.blocking.isBlocked(col, row) -> PlayerAuthorizedTerrainMask.KIND_IMPASSABLE
+                    else -> PlayerAuthorizedTerrainMask.KIND_LAND
+                }
+                bits = bits or (kindCode shl PlayerAuthorizedTerrainMask.KIND_SHIFT)
+                val buildingBlocked = authorizedBuildings.isNotEmpty() && (col to row) in authorizedBuildings
+                if (!buildingBlocked) {
+                    if (!map.blocking.isBlocked(col, row)) bits = bits or PlayerAuthorizedTerrainMask.BIT_PASS_LAND
+                    if (!map.waterBlocking.isBlocked(col, row)) bits = bits or PlayerAuthorizedTerrainMask.BIT_PASS_WATER
+                    if (!map.hoverBlocking.isBlocked(col, row)) bits = bits or PlayerAuthorizedTerrainMask.BIT_PASS_HOVER
+                    if (!map.overCliffBlocking.isBlocked(col, row)) bits = bits or PlayerAuthorizedTerrainMask.BIT_PASS_OVER_CLIFF
+                    if (!map.overCliffWaterBlocking.isBlocked(col, row)) bits = bits or PlayerAuthorizedTerrainMask.BIT_PASS_OVER_CLIFF_WATER
+                }
+                packed[idx] = bits
+            }
+        }
+        val built = PlayerAuthorizedTerrainMask(widthTiles, heightTiles, packed)
+        cachedTerrainMask = CachedTerrainMask(noFog, tRev, buildingRevision, built)
+        return built
+    }
 
     private fun isVisible(vision: VisionSnapshot?, position: Position): Boolean {
         if (vision == null) return true
@@ -70,7 +135,9 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
         val cached = cachedObservation
         if (cached?.source === observation && cached.key.epoch == vision?.epoch &&
             cached.key.knowledgeRevision == knowledge?.revision &&
-            cached.key.actionRevision == frame.actionRevision) {
+            cached.key.buildingRevision == frame.buildingRevision &&
+            cached.key.actionRevision == frame.actionRevision &&
+            cached.key.matchOutcome == observation.matchOutcome) {
             cacheHits++
             return cached.observation
         }
@@ -109,7 +176,9 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
                 state.warmup.takeIf { own }, state.targetUnitId?.takeIf { own && it in ids })
         }.sortedBy { it.unitId }
         fun visibleEvents(events: List<Event>): List<Event> {
-            val allowed = events.filter { event -> if (event.kind == "building-reclaimed") {
+            val allowed = events.filter { event -> if (event.kind in GLOBAL_MATCH_EVENT_KINDS) {
+                true
+            } else if (event.kind == "building-reclaimed") {
                 frame.reclaimedOwner(event.unitId) == playerId
             } else event.unitId != null && event.unitId in ids &&
                 (!(event.kind.startsWith("production-") || event.kind.startsWith("upgrade-") || event.kind.startsWith("unit-action-") ||
@@ -165,20 +234,23 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
             })
         val balance = observation.economy?.balances?.getValue(playerId)
         val credits = observation.economy?.preciseBalances?.getValue(playerId)
-        val factoryQueues = if (localControl)
+        val factoryQueues = if (commandControl)
             visible.filter { it.ownerPlayerId == playerId && it.alive &&
                 it.typeId in factoryTypes }.sortedBy { it.unitId }.map { factory ->
                     FactoryQueueObservation(factory.unitId, observation.economy?.queuedProduction?.getValue(factory.unitId).orEmpty()
                         .map { ProductionQueueItem(it.typeId, it.progress) }, factory.factoryRally)
                 } else emptyList()
-        val playerUpgrades = if (localControl)
+        val playerUpgrades = if (commandControl)
             visible.filter { it.ownerPlayerId == playerId && it.alive && it.typeId in upgradeTypes }
                 .sortedBy { it.unitId }.map { unit -> UpgradeQueueObservation(unit.unitId,
                     observation.upgrades?.queues?.getValue(unit.unitId).orEmpty().map {
                         UpgradeQueueItem(it.actionKey, it.targetTypeId, it.progress) }) }
             else emptyList()
+        val matchOutcome = observation.matchOutcome
+        val terrainMask = resolveAuthorizedTerrainMask(knowledge, frame.buildingRevision, frame.authorizedBuildingCells)
         val key = PlayerObservationKey(observation.stepIndex, observation.simulationTime, vision?.epoch, knowledge?.revision,
-            frame.actionRevision, visible, events, results, projection.projectiles, projection.events, balance, factoryQueues, playerUpgrades, credits, weapons)
+            frame.buildingRevision, frame.actionRevision, visible, events, results, projection.projectiles, projection.events,
+            balance, factoryQueues, playerUpgrades, credits, weapons, matchOutcome)
         if (cached?.key == key) {
             cachedObservation = cached.copy(source = observation)
             return cached.observation
@@ -186,8 +258,13 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
         val playerRevision = (cached?.revision ?: -1L) + 1L
         val result = PlayerObservation("${worldId}:$playerId:${if (frame.hasAdvanced) "step${observation.stepIndex}" else "initial"}:${vision?.epoch ?: 0L}:$playerRevision",
             worldId, scenarioId, playerId, observation.stepIndex, observation.simulationTime, vision, knowledge,
-            visible, events, results, projection.projectiles, projection.events, balance, factoryQueues, playerUpgrades, credits, weapons)
+            visible, events, results, projection.projectiles, projection.events, balance, factoryQueues, playerUpgrades, credits, weapons,
+            matchOutcome = matchOutcome, authorizedTerrain = terrainMask)
         cachedObservation = CachedPlayerObservation(key, result, playerRevision, observation)
         return result
+    }
+
+    companion object {
+        private val GLOBAL_MATCH_EVENT_KINDS = setOf("player-surrendered", "player-eliminated", "match-ended")
     }
 }

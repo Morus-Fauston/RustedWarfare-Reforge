@@ -2,6 +2,8 @@ package com.rustedwarfare.reforge.core.sim
 
 import com.rustedwarfare.reforge.core.content.FactoryExitProfile
 import com.rustedwarfare.reforge.core.content.MovementType
+import com.rustedwarfare.reforge.core.content.UnitDefinition
+import com.rustedwarfare.reforge.core.content.siteConstruction
 import com.rustedwarfare.reforge.core.knowledge.AutomaticVision
 import com.rustedwarfare.reforge.core.knowledge.PlayerTerrainKnowledge
 import com.rustedwarfare.reforge.core.knowledge.VisionSnapshot
@@ -12,6 +14,106 @@ import com.rustedwarfare.reforge.core.navigation.TacticalRouteResolution
 import com.rustedwarfare.reforge.core.navigation.UnitLocomotion
 import com.rustedwarfare.reforge.core.navigation.movementBlocked
 import java.util.Collections
+
+internal data class CombatLossSample(
+    val stepIndex: Long,
+    val simTime: Double,
+    val victimPlayerId: String,
+    val killerPlayerId: String?,
+    val assetValue: Double,
+)
+
+internal class MutablePlayerMatchStats(
+    val playerId: String,
+    val teamId: String?,
+    val normalizedTeamKey: String,
+    var status: MatchPlayerStatus = MatchPlayerStatus.ACTIVE,
+    var eliminationReason: MatchEliminationReason? = null,
+    var eliminatedAtStep: Long? = null,
+    var unitsProduced: Int = 0,
+    var buildingsConstructed: Int = 0,
+    var unitsKilled: Int = 0,
+    var unitsLost: Int = 0,
+    var totalIncomeCredits: Double = 0.0,
+) {
+    fun copy(): MutablePlayerMatchStats = MutablePlayerMatchStats(
+        playerId = playerId,
+        teamId = teamId,
+        normalizedTeamKey = normalizedTeamKey,
+        status = status,
+        eliminationReason = eliminationReason,
+        eliminatedAtStep = eliminatedAtStep,
+        unitsProduced = unitsProduced,
+        buildingsConstructed = buildingsConstructed,
+        unitsKilled = unitsKilled,
+        unitsLost = unitsLost,
+        totalIncomeCredits = totalIncomeCredits,
+    )
+
+    fun toObservation(): PlayerMatchStats = PlayerMatchStats(
+        playerId = playerId,
+        teamId = teamId,
+        status = status,
+        eliminationReason = eliminationReason,
+        eliminatedAtStep = eliminatedAtStep,
+        unitsProduced = unitsProduced,
+        buildingsConstructed = buildingsConstructed,
+        unitsKilled = unitsKilled,
+        unitsLost = unitsLost,
+        totalIncomeCredits = totalIncomeCredits,
+    )
+}
+
+internal class MatchRuntimeState(
+    val publishMatchOutcome: Boolean,
+    val winMode: MatchWinMode,
+    val incomeMultiplier: Float,
+    val initialDistinctTeamCount: Int,
+    val participants: LinkedHashMap<String, MutablePlayerMatchStats>,
+    var outcomeKind: MatchOutcomeKind = MatchOutcomeKind.ONGOING,
+    var winningTeamId: String? = null,
+    var winningPlayerIds: Set<String> = emptySet(),
+    var finishedAtStep: Long? = null,
+    var finishedAtTime: Double? = null,
+    val recentLosses: ArrayDeque<CombatLossSample> = ArrayDeque(),
+    var lastCombatLossTime: Double = 0.0,
+    var cachedTelemetry: MacroTelemetrySnapshot? = null,
+    var cachedTelemetryStep: Long = Long.MIN_VALUE,
+) {
+    fun fork(): MatchRuntimeState {
+        val copiedParticipants = LinkedHashMap<String, MutablePlayerMatchStats>((participants.size * 4) / 3 + 2)
+        for ((k, v) in participants) copiedParticipants[k] = v.copy()
+        return MatchRuntimeState(
+            publishMatchOutcome = publishMatchOutcome,
+            winMode = winMode,
+            incomeMultiplier = incomeMultiplier,
+            initialDistinctTeamCount = initialDistinctTeamCount,
+            participants = copiedParticipants,
+            outcomeKind = outcomeKind,
+            winningTeamId = winningTeamId,
+            winningPlayerIds = winningPlayerIds,
+            finishedAtStep = finishedAtStep,
+            finishedAtTime = finishedAtTime,
+            recentLosses = ArrayDeque(recentLosses),
+            lastCombatLossTime = lastCombatLossTime,
+            cachedTelemetry = cachedTelemetry,
+            cachedTelemetryStep = cachedTelemetryStep,
+        )
+    }
+
+    fun observe(): MatchOutcomeObservation? {
+        if (!publishMatchOutcome) return null
+        return MatchOutcomeObservation(
+            winMode = winMode,
+            kind = outcomeKind,
+            winningTeamId = winningTeamId,
+            winningPlayerIds = winningPlayerIds,
+            finishedAtStep = finishedAtStep,
+            finishedAtTime = finishedAtTime,
+            playerStats = participants.values.map { it.toObservation() },
+        )
+    }
+}
 
 /**
  * Match rules, economy income, production/upgrade/construction coordination, and player vision/building
@@ -326,6 +428,21 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             context.missileTargets = context.missileTargets?.remove(id)
             context.buildingTerrain = BuildingTerrain.fromLive(input.map, context.units.values, checkNotNull(context.buildingTerrain))
         }
+        change.created?.let { created ->
+            if (BuildingWork.isReady(created)) {
+                if (created.definition.building != null) recordBuildingConstructed(created.ownerPlayerId)
+                else recordUnitProduced(created.ownerPlayerId)
+            }
+        }
+        for (ev in change.events) {
+            if (ev.kind == "construction-completed" && ev.unitId != null) {
+                val built = context.units[ev.unitId]
+                if (built != null) {
+                    if (built.definition.building != null) recordBuildingConstructed(built.ownerPlayerId)
+                    else recordUnitProduced(built.ownerPlayerId)
+                }
+            }
+        }
         context.pendingEvents += change.events
     }
 
@@ -351,7 +468,15 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
         require(unit.incomeElapsed.isFinite()) { "Income elapsed time must remain finite" }
         if (unit.incomeElapsed > income.period - .1f) {
             unit.incomeElapsed -= income.period
-            context.productionLedger = checkNotNull(context.productionLedger).creditIncome(unit.ownerPlayerId, income.credits)
+            val mult = context.currentStepState.matchRuntime?.incomeMultiplier
+                ?: context.currentScenario?.matchRulesContract?.incomeMultiplier
+                ?: 1.0f
+            val effectiveCredits = if (income.credits > 0f && mult != 1.0f) income.credits * mult else income.credits
+            require(effectiveCredits.isFinite() && effectiveCredits >= 0f) { "Effective income credits must remain finite" }
+            context.productionLedger = checkNotNull(context.productionLedger).creditIncome(unit.ownerPlayerId, effectiveCredits)
+            if (effectiveCredits > 0f) {
+                recordIncomeCredits(unit.ownerPlayerId, effectiveCredits.toDouble())
+            }
         }
     }
 
@@ -410,6 +535,7 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
         context.productionLedger = tick.ledger
         tick.completed?.let { completed ->
             UnitRegistration.produced(context.currentStepState, input, factory, completed, map, context.world)
+            recordUnitProduced(factory.ownerPlayerId)
         }
     }
 
@@ -438,16 +564,403 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
         return result
     }
 
-    /** Hook invoked on combat/environment death settlement; populated with match stats & elimination in ENG-P018-004. */
-    @Suppress("UNUSED_PARAMETER")
-    fun onUnitDestroyed(victim: MutableUnit, killerPlayerId: String?) = Unit
+    private var suppressStatsDuringEliminationSweep: Boolean = false
+
+    val isMatchFinished: Boolean
+        get() = context.currentStepState.matchRuntime?.let { it.publishMatchOutcome && it.outcomeKind != MatchOutcomeKind.ONGOING } == true
+
+    fun isPlayerEliminated(playerId: String): Boolean =
+        context.currentStepState.matchRuntime?.let {
+            it.publishMatchOutcome && it.participants[playerId]?.status == MatchPlayerStatus.ELIMINATED
+        } == true
+
+    fun canPlayerSurrender(playerId: String): Boolean {
+        val runtime = context.currentStepState.matchRuntime ?: return false
+        if (!runtime.publishMatchOutcome || runtime.winMode == MatchWinMode.SANDBOX) return false
+        if (runtime.outcomeKind != MatchOutcomeKind.ONGOING) return false
+        val stats = runtime.participants[playerId] ?: return false
+        return stats.status == MatchPlayerStatus.ACTIVE
+    }
+
+    fun initializeMatchRuntime(input: Scenario) {
+        val contract = input.matchRulesContract
+        val participants = LinkedHashMap<String, MutablePlayerMatchStats>()
+        val teamKeys = LinkedHashSet<String>()
+        for (player in input.players) {
+            if (!isParticipantPlayer(player)) continue
+            val tKey = normalizedTeamKey(player)
+            teamKeys += tKey
+            participants[player.playerId] = MutablePlayerMatchStats(
+                playerId = player.playerId,
+                teamId = player.teamId,
+                normalizedTeamKey = tKey,
+            )
+        }
+        context.currentStepState.matchRuntime = MatchRuntimeState(
+            publishMatchOutcome = contract != null,
+            winMode = contract?.winMode ?: MatchWinMode.SANDBOX,
+            incomeMultiplier = contract?.incomeMultiplier ?: 1.0f,
+            initialDistinctTeamCount = teamKeys.size,
+            participants = participants,
+        )
+    }
+
+    private fun recordUnitProduced(ownerPlayerId: String) {
+        val stats = context.currentStepState.matchRuntime?.participants?.get(ownerPlayerId) ?: return
+        stats.unitsProduced += 1
+    }
+
+    private fun recordBuildingConstructed(ownerPlayerId: String) {
+        val stats = context.currentStepState.matchRuntime?.participants?.get(ownerPlayerId) ?: return
+        stats.buildingsConstructed += 1
+    }
+
+    private fun recordIncomeCredits(ownerPlayerId: String, credits: Double) {
+        val stats = context.currentStepState.matchRuntime?.participants?.get(ownerPlayerId) ?: return
+        stats.totalIncomeCredits += credits
+    }
+
+    fun onUnitDestroyed(victim: MutableUnit, killerPlayerId: String?) {
+        if (suppressStatsDuringEliminationSweep || victim.attachment != null) return
+        val runtime = context.currentStepState.matchRuntime ?: return
+        val input = context.currentScenario ?: return
+        val victimStats = runtime.participants[victim.ownerPlayerId]
+        if (victimStats != null) {
+            victimStats.unitsLost += 1
+        }
+        if (killerPlayerId != null && killerPlayerId != victim.ownerPlayerId && !areAllies(input, victim.ownerPlayerId, killerPlayerId)) {
+            runtime.participants[killerPlayerId]?.let { it.unitsKilled += 1 }
+        }
+        val value = estimateUnitAssetValue(victim, input)
+        if (value > 0.0) {
+            val nowTime = context.simulationTime
+            runtime.recentLosses.addLast(
+                CombatLossSample(
+                    stepIndex = context.stepIndex,
+                    simTime = nowTime,
+                    victimPlayerId = victim.ownerPlayerId,
+                    killerPlayerId = killerPlayerId,
+                    assetValue = value,
+                ),
+            )
+            pruneLossWindow(runtime, nowTime)
+            runtime.lastCombatLossTime = nowTime
+        }
+    }
+
+    fun surrenderPlayer(
+        playerId: String,
+        executionStep: Long,
+        executionTime: Double,
+        immediateBetweenSteps: Boolean,
+    ): List<Event> {
+        val runtime = context.currentStepState.matchRuntime ?: return emptyList()
+        if (!runtime.publishMatchOutcome || runtime.winMode == MatchWinMode.SANDBOX || runtime.outcomeKind != MatchOutcomeKind.ONGOING) {
+            return emptyList()
+        }
+        val stats = runtime.participants[playerId] ?: return emptyList()
+        if (stats.status != MatchPlayerStatus.ACTIVE) return emptyList()
+        val events = mutableListOf<Event>()
+        eliminateSinglePlayer(runtime, stats, MatchEliminationReason.SURRENDERED, executionStep, immediateBetweenSteps, events)
+        settleOverallOutcome(runtime, executionStep, executionTime, events = events)
+        return events
+    }
+
+    fun evaluateStepRules(stepIndex: Long, nextTime: Double) {
+        val runtime = context.currentStepState.matchRuntime ?: return
+        pruneLossWindow(runtime, nextTime)
+        if (!runtime.publishMatchOutcome || runtime.winMode == MatchWinMode.SANDBOX || runtime.outcomeKind != MatchOutcomeKind.ONGOING) {
+            return
+        }
+        val input = checkNotNull(context.currentScenario)
+        val newlyEliminated = ArrayList<Pair<MutablePlayerMatchStats, MatchEliminationReason>>()
+        for (stats in runtime.participants.values) {
+            if (stats.status != MatchPlayerStatus.ACTIVE) continue
+            val survives = when (runtime.winMode) {
+                MatchWinMode.STANDARD -> hasStandardSurvivalPivot(stats.playerId, input)
+                MatchWinMode.ELIMINATION -> hasEliminationSurvival(stats.playerId)
+                MatchWinMode.SANDBOX -> true
+            }
+            if (!survives) {
+                val reason = if (runtime.winMode == MatchWinMode.STANDARD) {
+                    MatchEliminationReason.LOST_SURVIVAL_PIVOT
+                } else {
+                    MatchEliminationReason.ELIMINATED_ALL_UNITS
+                }
+                newlyEliminated += stats to reason
+            }
+        }
+        if (newlyEliminated.isEmpty() && runtime.initialDistinctTeamCount < 2) return
+        val events = mutableListOf<Event>()
+        for ((stats, reason) in newlyEliminated) {
+            eliminateSinglePlayer(runtime, stats, reason, stepIndex, immediateBetweenSteps = false, outEvents = events)
+        }
+        settleOverallOutcome(runtime, stepIndex, nextTime, events = events)
+        if (events.isNotEmpty()) {
+            context.pendingEvents += events
+        }
+    }
+
+    private fun eliminateSinglePlayer(
+        @Suppress("UNUSED_PARAMETER") runtime: MatchRuntimeState,
+        stats: MutablePlayerMatchStats,
+        reason: MatchEliminationReason,
+        stepIndex: Long,
+        immediateBetweenSteps: Boolean,
+        outEvents: MutableList<Event>,
+    ) {
+        val playerId = stats.playerId
+        stats.status = MatchPlayerStatus.ELIMINATED
+        stats.eliminationReason = reason
+        stats.eliminatedAtStep = stepIndex
+        context.scheduledActions.removeAll { it.actorPlayerId == playerId }
+
+        val input = checkNotNull(context.currentScenario)
+        val prevSuppress = suppressStatsDuringEliminationSweep
+        suppressStatsDuringEliminationSweep = true
+        try {
+            val fieldUnits = context.units.values.filter {
+                it.ownerPlayerId == playerId && it.alive && !it.reclaimed && it.attachment == null && it.carriedBy == null
+            }
+            for (unit in fieldUnits) {
+                if (!unit.alive) continue
+                if (unit.transportState != null && NautilusMotion.slowDeath(unit)) {
+                    Transport.onRemoved(unit, context.units, input.map)
+                }
+                unit.deathPending = false
+                if (unit.health != null) unit.health = 0.0 else unit.destroyedWithoutHealth = true
+                context.combat.processDeath(unit, killerPlayerId = null)
+            }
+            val residualCarriedOrPending = context.units.values.filter {
+                it.ownerPlayerId == playerId && it.alive && !it.reclaimed && it.attachment == null
+            }
+            for (unit in residualCarriedOrPending) {
+                if (unit.carriedBy != null) {
+                    Transport.onRemoved(unit, context.units, input.map)
+                }
+                unit.deathPending = false
+                if (unit.health != null) unit.health = 0.0 else unit.destroyedWithoutHealth = true
+                context.combat.processDeath(unit, killerPlayerId = null)
+            }
+            UnitAttachments.settleLifecycle(context.currentStepState, input)
+            context.missileTargets = context.missileTargets?.refresh(context.orderedUnits())
+        } finally {
+            suppressStatsDuringEliminationSweep = prevSuppress
+        }
+
+        if (immediateBetweenSteps) {
+            prepareAutomaticKnowledge()?.let(::commitAutomaticKnowledge)
+            val bld = prepareBuildings(context.automaticVisionSnapshots)
+            if (bld != null) {
+                commitBuildings(bld)
+            } else {
+                context.buildingTerrain?.let { prev ->
+                    context.buildingTerrain = BuildingTerrain.fromLive(input.map, context.units.values, prev)
+                }
+            }
+        }
+
+        if (reason == MatchEliminationReason.SURRENDERED) {
+            outEvents += Event("player-surrendered", playerId)
+        }
+        outEvents += Event("player-eliminated", playerId)
+    }
+
+    private fun settleOverallOutcome(
+        runtime: MatchRuntimeState,
+        stepIndex: Long,
+        simTime: Double,
+        events: MutableList<Event>,
+    ) {
+        if (runtime.outcomeKind != MatchOutcomeKind.ONGOING) return
+        val active = runtime.participants.values.filter { it.status == MatchPlayerStatus.ACTIVE }
+        if (active.isEmpty()) {
+            runtime.outcomeKind = MatchOutcomeKind.DRAW
+            runtime.winningTeamId = null
+            runtime.winningPlayerIds = emptySet()
+            runtime.finishedAtStep = stepIndex
+            runtime.finishedAtTime = simTime
+            context.scheduledActions.clear()
+            events += Event("match-ended", null)
+            return
+        }
+        // Single-team openings automatically act as no-auto-victory so 1-team setups never auto-win on tick 0.
+        if (runtime.initialDistinctTeamCount < 2) return
+        val activeTeams = active.mapTo(LinkedHashSet()) { it.normalizedTeamKey }
+        if (activeTeams.size == 1) {
+            val winnerKey = activeTeams.single()
+            val teamMembers = runtime.participants.values
+                .filter { it.normalizedTeamKey == winnerKey }
+                .mapTo(LinkedHashSet()) { it.playerId }
+            val displayTeam = active.first().teamId ?: active.first().playerId
+            runtime.outcomeKind = MatchOutcomeKind.TEAM_VICTORY
+            runtime.winningTeamId = displayTeam
+            runtime.winningPlayerIds = teamMembers
+            runtime.finishedAtStep = stepIndex
+            runtime.finishedAtTime = simTime
+            context.scheduledActions.clear()
+            events += Event("match-ended", displayTeam)
+        }
+    }
+
+    private fun hasStandardSurvivalPivot(playerId: String, input: Scenario): Boolean {
+        for (unit in context.units.values) {
+            if (unit.ownerPlayerId != playerId || !unit.alive || unit.reclaimed || unit.attachment != null) continue
+            val carrierId = unit.carriedBy
+            if (carrierId != null) {
+                val carrier = context.units[carrierId] ?: continue
+                if (!carrier.alive || carrier.reclaimed) continue
+                if (!areAllies(input, playerId, carrier.ownerPlayerId)) continue
+                if (BuildingWork.isReady(unit) && isStandardSurvivalDefinition(unit.definition)) {
+                    return true
+                }
+            } else {
+                // Isolated unfinished building shells (`constructionProgress < 1f`) never count as survival pivots.
+                if (BuildingWork.isReady(unit) && isStandardSurvivalDefinition(unit.definition)) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private fun hasEliminationSurvival(playerId: String): Boolean {
+        for (unit in context.units.values) {
+            if (unit.ownerPlayerId != playerId || !unit.alive || unit.reclaimed || unit.attachment != null) continue
+            val carrierId = unit.carriedBy
+            if (carrierId == null) return true
+            val carrier = context.units[carrierId]
+            if (carrier != null && carrier.alive && !carrier.reclaimed) return true
+        }
+        return false
+    }
+
+    fun macroTelemetrySnapshot(): MacroTelemetrySnapshot {
+        val input = checkNotNull(context.currentScenario)
+        val runtime = context.currentStepState.matchRuntime
+        val step = context.stepIndex
+        val simTime = context.simulationTime
+        if (runtime != null) {
+            val cached = runtime.cachedTelemetry
+            if (cached != null && runtime.cachedTelemetryStep != Long.MIN_VALUE && step - runtime.cachedTelemetryStep < MACRO_SAMPLE_INTERVAL_TICKS) {
+                return cached
+            }
+        }
+        if (runtime != null) pruneLossWindow(runtime, simTime)
+        val ledgerBalances = context.productionLedger?.rawPreciseBalances
+            ?: context.productionLedger?.balances?.mapValues { it.value.toDouble() }
+            ?: emptyMap()
+        val incomeMult = (runtime?.incomeMultiplier ?: input.matchRulesContract?.incomeMultiplier ?: 1.0f).toDouble()
+        val passiveRateByOwner = HashMap<String, Double>()
+        val assetValueByOwner = HashMap<String, Double>()
+        for (unit in context.units.values) {
+            if (!unit.alive || unit.reclaimed) continue
+            if (BuildingWork.isReady(unit)) {
+                val inc = unit.definition.income
+                if (inc != null && inc.period > 0f && inc.credits > 0f) {
+                    val perSec = (inc.credits.toDouble() * incomeMult) * (TICKS_PER_SECOND / inc.period.toDouble())
+                    passiveRateByOwner[unit.ownerPlayerId] = (passiveRateByOwner[unit.ownerPlayerId] ?: 0.0) + perSec
+                }
+            }
+            val valEq = estimateUnitAssetValue(unit, input)
+            if (valEq > 0.0) {
+                assetValueByOwner[unit.ownerPlayerId] = (assetValueByOwner[unit.ownerPlayerId] ?: 0.0) + valEq
+            }
+        }
+        val windowSeconds = minOf(LOSS_WINDOW_SECONDS, maxOf(1.0, simTime / TICKS_PER_SECOND))
+        val staleSec = if (runtime == null) {
+            simTime / TICKS_PER_SECOND
+        } else {
+            ((simTime - runtime.lastCombatLossTime).coerceAtLeast(0.0)) / TICKS_PER_SECOND
+        }
+        val byPlayer = LinkedHashMap<String, MacroTelemetry>()
+        for (player in input.players) {
+            if (!isParticipantPlayer(player)) continue
+            val pid = player.playerId
+            val balance = ledgerBalances[pid] ?: 0.0
+            val netIncomePerSec = passiveRateByOwner[pid] ?: 0.0
+            val economicPower = balance + netIncomePerSec * 30.0
+            val totalAssets = assetValueByOwner[pid] ?: 0.0
+            var takenLoss = 0.0
+            var dealtLoss = 0.0
+            if (runtime != null) {
+                for (sample in runtime.recentLosses) {
+                    if (sample.victimPlayerId == pid) takenLoss += sample.assetValue
+                    if (sample.killerPlayerId != null && areAllies(input, pid, sample.killerPlayerId) && !areAllies(input, pid, sample.victimPlayerId)) {
+                        dealtLoss += sample.assetValue
+                    }
+                }
+            }
+            val lossSlope = takenLoss / windowSeconds
+            val momentum = ((dealtLoss - takenLoss) / (dealtLoss + takenLoss + 1000.0)).coerceIn(-1.0, 1.0)
+            byPlayer[pid] = MacroTelemetry(
+                economicPower = economicPower,
+                totalAssetValue = totalAssets,
+                recentLossSlopePerSec = lossSlope,
+                combatMomentum = momentum,
+                stalemateSeconds = staleSec,
+            )
+        }
+        val snapshot = MacroTelemetrySnapshot(
+            sampledAtStep = step,
+            sampledAtTime = simTime / TICKS_PER_SECOND,
+            byPlayer = byPlayer,
+        )
+        if (runtime != null) {
+            runtime.cachedTelemetry = snapshot
+            runtime.cachedTelemetryStep = step
+        }
+        return snapshot
+    }
+
+    private fun pruneLossWindow(runtime: MatchRuntimeState, currentSimTime: Double) {
+        val cutoff = currentSimTime - LOSS_WINDOW_TICKS
+        while (runtime.recentLosses.isNotEmpty() && runtime.recentLosses.first().simTime < cutoff) {
+            runtime.recentLosses.removeFirst()
+        }
+    }
+
+    private fun estimateUnitAssetValue(unit: MutableUnit, input: Scenario): Double {
+        val def = unit.definition
+        val baseCost = def.build?.price
+            ?: def.siteConstruction?.price
+            ?: def.construction?.price
+            ?: input.maintenanceContract?.basePrices?.get(unit.typeId)
+            ?: 0L
+        if (baseCost <= 0L) return 0.0
+        val completionFactor = unit.constructionProgress.coerceIn(0f, 1f).toDouble()
+        return baseCost.toDouble() * completionFactor
+    }
 
     companion object {
+        private const val TICKS_PER_SECOND = 60.0
+        private const val MACRO_SAMPLE_INTERVAL_TICKS = 120L // 2.0s @ 60Hz
+        private const val LOSS_WINDOW_SECONDS = 15.0
+        private const val LOSS_WINDOW_TICKS = LOSS_WINDOW_SECONDS * TICKS_PER_SECOND
+
         /** Namespace is a fixed public content capability, never a query of live factories or queues. */
         fun productionNamespaceEnabled(input: Scenario): Boolean =
             input.unitDefinitions.values.any { it.production != null }
 
         fun constructionNamespaceEnabled(input: Scenario): Boolean =
             input.unitDefinitions.values.any { it.builder != null || it.maintenance != null }
+
+        internal fun isParticipantPlayer(player: Player): Boolean =
+            !player.playerId.equals("neutral", ignoreCase = true) &&
+                !player.teamId.equals("neutral", ignoreCase = true)
+
+        internal fun normalizedTeamKey(player: Player): String =
+            player.teamId?.takeIf { it.isNotBlank() }?.let { "team:$it" } ?: "solo:${player.playerId}"
+
+        internal fun areAllies(input: Scenario, playerA: String, playerB: String): Boolean {
+            if (playerA == playerB) return true
+            val pA = input.players.firstOrNull { it.playerId == playerA } ?: return false
+            val pB = input.players.firstOrNull { it.playerId == playerB } ?: return false
+            val tA = pA.teamId?.takeIf { it.isNotBlank() && !it.equals("neutral", ignoreCase = true) } ?: return false
+            return tA == pB.teamId
+        }
+
+        internal fun isStandardSurvivalDefinition(def: UnitDefinition): Boolean =
+            def.production != null || def.builder != null || def.id.equals("commandCenter", ignoreCase = true)
     }
 }
