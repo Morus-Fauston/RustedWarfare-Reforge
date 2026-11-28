@@ -1,3 +1,11 @@
+v0.6.17 (2026-11-29 06:00)
+  新增: 新增地形全明迷雾 Basic Fog（KnowledgeRules.initialTerrainKnown、PlayerTerrainKnowledge.createWithStaticTerrain、SandboxMode.BASIC_FOG 与 SkirmishFogMode.BASIC_TERRAIN 双向映射，拦截 HARDCORE_FORGET 非法组合），开局揭示全部初始静态地形而严格隐藏视野外敌军与后续新建/拆除动态建筑，与四档迷雾及独立盟友共享视野正交生效
+  修复: 在 CombatTargetQuery 四处索敌与目标保持入口统一强制有效视野校验，彻底封堵非巡逻单/多武器、multiTargeting 与防空单位隔黑雾自动盲射及手动攻击目标入雾后继续锁死追击的漏洞（失视立即发出 attack-ended 脱锁） / 新增 isGroundTargetBlockedForPlayer 知识隔离选点预检并同步收口 Blink、AttachmentBlink、groundLaunch 与客户端 previewGroundAction，根除通过同步阻挡拒绝码探测黑雾内敌方新建建筑或未探索地形的雷达漏洞（已知格完整保留多层 .tmx 覆盖层语义，未知障碍延后至落地/到场阶段按权威碰撞安全结算）
+  架构改进: 在 AutomaticVision 实装与双精度圆边界 100% 几何等价的扫描线行区间量化 QuantizedVisionSource 并在 PlayerTerrainKnowledge 引入原始 IntArray 零装箱投影与 forkUnchanged 快径，使单位未跨视野圆边界微移时复用 VisionSnapshot 且不伪增 epoch，消除多席位 PlayerObservationProjector 缓存每帧失效重扫
+  技术: 新增 EngP018003FogVisionAndSecurityTest 与 EngP018003ClientFogPreviewTest 并同步更新 SandboxSetupProbe 及关联单测，通过 BatchScenarioWorkerParityTest、4 套关联机制测试、dev-ab 微基准、公开 6 套 163 条短测、Android 主代码与 androidTest 编译及双根布局检查，经全新上下文独立非作者代码安全整审与 R02 定向复核 APPROVE（0 必修）
+
+====
+
 v0.6.16 (2026-11-29 04:36)
   架构改进: 将局内 60Hz 步进、世界多 Pass 渲染、现代 HUD 五组件编排、F3 调试层与沙盒控制台、触屏镜头摇杆及热点采样抽离为独立 InGameMatchScreen，使 BootstrapScreen 收敛为薄顶层协调壳并改为 dispose 确定性清理临时设置目录 / 物理删除 BootstrapScreen 中 nativePanel=false 旧 HUD 死分支与 OwnedActionInput 等 12 个废弃输入列表类（保留迁入 ActionPresentation 的 battleActions 辅助函数与全部 DrawnAction ID 契约，并在 HudActionPanel 补齐三类按键按压所有权令牌与取消守卫）
   修复: 将 TmxTilesetSupport 原版地图单位别名 heavymech / scoutbot 修正为 mechHeavyMissile / robotCrab 消除预置单位静默丢弃，并将内置地图与占位图集合并为单进程单次提取缓存、接入 BootstrapScreen.dispose 确定性清理与 OutGameMapCatalog 缓存失效及存活性联动校验（移除全部 deleteOnExit 依赖） / 为 HudActionPanel 顶部目标模式提示卡接入左上系统条实时边界避让，消除 960x640 紧凑视口下提示卡左端叠压 4x 倍速按钮的遮挡问题

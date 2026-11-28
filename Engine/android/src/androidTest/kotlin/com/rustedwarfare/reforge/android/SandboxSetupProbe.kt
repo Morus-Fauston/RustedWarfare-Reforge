@@ -36,7 +36,7 @@ internal class SandboxSetupProbe(private val app: AndroidLauncher) {
                     val mode=modes.single();val share=shares.single()
                     if(stageIdentity==null) { stageIdentity=stage;modeIdentity=mode;shareIdentity=share }
                     check(stage===stageIdentity && mode===modeIdentity && share===shareIdentity)
-                    check(!mode.isDisabled && !share.isDisabled && mode.items.toList()==listOf("NoFog","Memory","Hardcore"))
+                    check(!mode.isDisabled && !share.isDisabled && mode.items.toList()==listOf("NoFog","Memory","Hardcore","BasicFog"))
                     val pane=mode.scrollPane
                     ready.set(State(graphics.frameId,mode.selectedIndex,pane.parent!=null,share.isChecked,
                         pane.x,pane.y,pane.width,pane.height))

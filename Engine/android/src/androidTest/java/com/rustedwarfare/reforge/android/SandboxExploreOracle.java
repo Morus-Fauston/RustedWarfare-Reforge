@@ -60,7 +60,7 @@ public final class SandboxExploreOracle {
         require(found.has("moveTarget"), "SC07 missing goal"); return found;
     }
     public SandboxExploreOracle(JsonValue move, JsonValue commanded, String mode, double pixelHeight) {
-        require(java.util.List.of("NO_FOG","MEMORY","HARDCORE").contains(mode)
+        require(java.util.List.of("NO_FOG","BASIC_FOG","MEMORY","HARDCORE").contains(mode)
             && Double.isFinite(pixelHeight) && pixelHeight > 0, "Invalid SC07 configuration");
         SandboxFunctionalOracle.accepted(move,"MoveAction");
         generation = integer(move,"generation"); commandSequence = integer(move,"sequence");
@@ -75,7 +75,11 @@ public final class SandboxExploreOracle {
             && number(goal,"y") == targetY, "SC07 command goal changed");
         require(number(unit.get("position"),"x") == 110 && number(unit.get("position"),"y") == 110 && number(unit,"speed") == 0,
             "SC07 did not start at the original stationary spawn");
-        if (!mode.equals("NO_FOG")) {
+        if (mode.equals("BASIC_FOG")) {
+            JsonValue wallCell = SandboxKnowledgeView.sample(sample).get(164);
+            require(!wallCell.getBoolean("visible") && wallCell.get("blocked").isBoolean() && wallCell.getBoolean("blocked"),
+                "BASIC_FOG must expose static wall knowledge without marking out-of-sight cells visible");
+        } else if (!mode.equals("NO_FOG")) {
             JsonValue path = unit.get("pathPoints");
             require(path.size == 1 && number(path.get(0),"x") == number(goal,"x") && number(path.get(0),"y") == targetY,
                 "Unknown terrain did not begin with a direct goal");
@@ -113,7 +117,8 @@ public final class SandboxExploreOracle {
             require(nextStep <= 2499, "SC07 exhausted its 2500 world ticks without arrival");
             double dx=previousX-targetX,dy=previousY-targetY;
             if(dx*dx+dy*dy<1681)nearTime+=1;
-            if (!mode.equals("NO_FOG")) {
+            boolean staticKnownAtStart = mode.equals("NO_FOG") || mode.equals("BASIC_FOG");
+            if (!staticKnownAtStart) {
                 JsonValue wall = SandboxKnowledgeView.sample(sample).get(164);
                 if (discoveryStep < 0 && wall.getBoolean("visible") && wall.get("blocked").isBoolean() && wall.getBoolean("blocked"))
                     discoveryStep = nextStep;
@@ -126,7 +131,7 @@ public final class SandboxExploreOracle {
                 double capture=nearTime>340?36:nearTime>240?16:7;
                 require(dx*dx+dy*dy<capture*capture,"SC07 normal clear outside its strict 7/16/36 entry radius");
                 clearedMotion(unit,true);
-                require(mode.equals("NO_FOG") || (discoveryStep >= 0 && rerouted), "SC07 arrived without discovery then later reroute");
+                require(staticKnownAtStart || (discoveryStep >= 0 && rerouted), "SC07 arrived without discovery then later reroute");
                 arrival = row;
             }
             if(arrival==null) {

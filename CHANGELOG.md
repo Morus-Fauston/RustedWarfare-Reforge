@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.6.17 (2026-11-29 06:00)
+
+### 新增
+
+- **地形全明迷雾（`Basic Fog`）与四档迷雾契约收口（`KnowledgeRules` / `KnowledgeCells` / `PlayerTerrainKnowledge` / `SandboxFrame` / `SkirmishLaunchConfig`）**：新增 `KnowledgeRules.initialTerrainKnown`、`PlayerTerrainKnowledge.createWithStaticTerrain` 与 `SandboxMode.BASIC_FOG`（保持既有 `0..2` 枚举序数兼容并与大厅 `SkirmishFogMode.BASIC_TERRAIN` 建立 1:1 双向映射，显式拒绝 `HARDCORE_FORGET + initialTerrainKnown` 非法组合）；开局将全部初始静态地形预置为已知但未点亮（`known = true, visible = false`），与 `NoFog / Memory / Hardcore` 及独立盟友共享视野开关正交生效，且严格隐藏视野外敌方单位与开局后敌方在迷雾内新建或拆除的动态建筑。
+
+### 修复
+
+- **非巡逻态单位隔雾自动索敌盲射与失视死锁修复（`CombatTargetQuery`）**：修复非巡逻态作战单位在战争迷雾下绕过有效视野过滤、隔黑雾自动锁定射程内隐藏敌军盲射以及手动攻击目标驶入迷雾后继续追击锁死的问题；在 `CombatTargetQuery` 的 `canEngageTarget`、`filterWeaponCandidates`、`nearestEnemy` 与 `nearestEnemyInSpatialIndex` 四处统一强制校验操作方当前有效视野快照（仅保留点防拦截可见/飞入弹体豁免），确保单/多武器、`multiTargeting` 与防空单位对黑雾内敌军零锁定零开火，目标脱离视野时立即发出 `attack-ended` 脱锁。
+- **地面选点技能与建造提交阶段黑雾雷达信息泄露修复（`SimulationContext` / `CommandExecution` / `CustomUnitActions` / `Blink` / `AttachmentBlink` / `UnitRegistration` / `SandboxSession`）**：修复瞬移（`Blink` / 模块化蜘蛛 `AttachmentBlink`）与地面投放技能（`launchScoutBot`）在提交预检与客户端选点预览中直接读取全局权威碰撞图或未探索格静态地形、可通过 `"action-target-impassable"` 拒绝码免费探测黑雾内敌方新建建筑与未知悬崖的漏洞；新增 `isGroundTargetBlockedForPlayer` 知识隔离选点预检并同步收口 `SandboxSession.previewGroundAction`，未探索格与黑雾内未目击建筑在提交与预览阶段一律不返回阻挡拒绝，已探索格完整保留多层 `.tmx` `Items` / `PathingOverride` 静态覆盖层语义，未知隐藏障碍统一延后至瞬移落地拦截、侦察蟹邻近可通行格安全落位与建造者到场施工阶段按真实权威碰撞结算。
+
+### 架构改进
+
+- **视野源精确扫描线量化与 60Hz 观测缓存防雪崩优化（`AutomaticVision` / `PlayerTerrainKnowledge` / `MatchRuleEngine` / `PlayerObservationProjector`）**：将 `AutomaticVision` 视野源升级为按 IEEE-754 双精度圆边界精确扫描线行区间量化（`QuantizedVisionSource`，与 `VisionCoverage.circleCells` 边界 100% 几何等价）后再执行增量 diff，并为 `PlayerTerrainKnowledge` 新增基于原始 `IntArray` 的 `projectedFromVisionArea` 与 `forkUnchanged` 零装箱快径；当单位发生亚像素或格内微移而未跨越格圆边界时，原样复用 `VisionSnapshot` 与 `KnowledgeSnapshot` 引用且不自增 `epoch`，彻底消除大规模单位微移击穿多席位 `PlayerObservationProjector` 缓存的每帧重扫开销。
+
+### 技术
+
+- **四档迷雾、防探雷与微移零重算单测及全套短测核验**：新增 `EngP018003FogVisionAndSecurityTest` 与 `EngP018003ClientFogPreviewTest`（覆盖四档迷雾 × 盟友共享视野、200 单位 `0.001px` 亚像素微移 `epoch` 恒定与投影缓存命中、非巡逻单/多武器零盲射与失视脱锁、`Blink`/`AttachmentBlink`/`launchScoutBot`/`BuildAction` 提交零泄密与落地碰撞结算、以及多层 `.tmx` 静态覆盖层在 `Memory` 与 `BasicFog` 下的正反例），同步更新 `SandboxSetupProbe` 与既有静止 `epoch`/旧盲射假设单测；通过 `BatchScenarioWorkerParityTest`、4 套关联公开机制测试、`dev-ab` 微基准、公开 6 套短测（`163/163`）、`:android` 主代码及 `androidTest` 编译与双根 `workspace_layout.py` 检查，经全新上下文独立非作者代码与安全整审及 R02 定向复核 `APPROVE`（0 必修）。
+
+---
+
 ## v0.6.16 (2026-11-29 04:36)
 
 ### 架构改进

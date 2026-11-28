@@ -133,7 +133,7 @@ class AttackCommandTest {
     }
 
     @Test
-    fun existing_attack_survives_loss_of_vision_while_a_new_hidden_target_request_is_rejected() {
+    fun existing_attack_drops_lock_on_loss_of_vision_while_a_new_hidden_target_request_is_rejected() {
         val input = fogScenario().let { it.copy(
             players = it.players.map { player -> player.copy(control = PlayerControl.LOCAL) },
             units = it.units.map { unit -> if (unit.unitId == "b") unit.copy(position = Position(150.0, 210.0), heading = 90.0) else unit }) }
@@ -141,8 +141,13 @@ class AttackCommandTest {
         try {
             context.submit(AttackAction("legal", "p1", "a", "b", context.world))
             context.submit(MoveAction("enemy-moving", "p2", "b", Position(350.0, 210.0), context.world))
-            repeat(50) { context.advance(Step(it.toLong(), 1.0, "sim-tick")) }
-            assertEquals("b", context.observe().units.single { it.unitId == "a" }.attackTargetId)
+            var ended = false
+            repeat(80) {
+                val obs = context.advance(Step(it.toLong(), 1.0, "sim-tick"))
+                ended = ended || obs.events.any { e -> e.kind == "attack-ended" && e.unitId == "a" }
+            }
+            assertTrue(ended, "Manual attack must terminate once target leaves current vision")
+            assertNull(context.observe().units.single { it.unitId == "a" }.attackTargetId)
             val player = context.observePlayer(context.world, "p1")
             assertTrue(player.units.none { it.unitId == "b" })
             val mine = player.units.single { it.unitId == "a" }
@@ -151,20 +156,20 @@ class AttackCommandTest {
             assertTrue(mine.pathPoints.isEmpty())
             assertEquals("invalid-attack-target", assertIs<ActionResult.Rejected>(context.submit(
                 AttackAction("new-hidden", "p1", "a", "b", context.world))).error.code)
-            assertEquals("b", context.observe().units.single { it.unitId == "a" }.attackTargetId)
+            assertNull(context.observe().units.single { it.unitId == "a" }.attackTargetId)
             assertIs<ActionResult.Accepted>(context.submit(MoveAction("enemy-returning", "p2", "b", Position(150.0, 210.0), context.world)))
             var seenAgain = false
-            for (step in 50L..229L) {
-                val next = context.advance(Step(step, 1.0, "sim-tick"))
-                assertEquals("b", next.units.single { it.unitId == "a" }.attackTargetId)
+            for (step in 80L..280L) {
+                context.advance(Step(step, 1.0, "sim-tick"))
                 val returned = context.observePlayer(context.world, "p1")
                 if (returned.units.any { it.unitId == "b" }) {
-                    assertEquals("b", returned.units.single { it.unitId == "a" }.attackTargetId)
+                    assertIs<ActionResult.Accepted>(context.submit(AttackAction("reacquire", "p1", "a", "b", context.world)))
+                    assertEquals("b", context.observePlayer(context.world, "p1").units.single { it.unitId == "a" }.attackTargetId)
                     seenAgain = true
                     break
                 }
             }
-            assertTrue(seenAgain, "The same retained attack must regain its visible target when the enemy returns")
+            assertTrue(seenAgain, "Visible enemy can be re-targeted once returning into vision")
             assertTrue(player.units.none { it.unitId == "b" }, "Old hidden snapshots remain immutable")
         } finally { context.close() }
     }

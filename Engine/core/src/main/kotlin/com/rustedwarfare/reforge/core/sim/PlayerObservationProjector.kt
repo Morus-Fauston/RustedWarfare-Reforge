@@ -41,6 +41,10 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
     private val tileHeight = scenario.map.tileHeight
     private val projectileProjection = ProjectileProjection()
     private var cachedObservation: CachedPlayerObservation? = null
+    internal var cacheHits: Long = 0L
+        private set
+    internal var fullProjections: Long = 0L
+        private set
 
     private data class PlayerObservationKey(val step: Long, val time: Double, val epoch: Long?,
         val knowledgeRevision: Long?, val actionRevision: Long, val units: List<UnitObservation>,
@@ -66,9 +70,17 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
         val cached = cachedObservation
         if (cached?.source === observation && cached.key.epoch == vision?.epoch &&
             cached.key.knowledgeRevision == knowledge?.revision &&
-            cached.key.actionRevision == frame.actionRevision) return cached.observation
-        val visibleUnits = observation.units.filter { it.carriedBy == null && isVisible(vision,
-            Transport.queryPosition(it.position, it.unitId in frame.nativeTransportPlacements, map)) }
+            cached.key.actionRevision == frame.actionRevision) {
+            cacheHits++
+            return cached.observation
+        }
+        fullProjections++
+        val visibleUnits = if (vision != null && vision.effectiveCells.isEmpty()) {
+            emptyList()
+        } else {
+            observation.units.filter { it.carriedBy == null && isVisible(vision,
+                Transport.queryPosition(it.position, it.unitId in frame.nativeTransportPlacements, map)) }
+        }
         val visibleIds = visibleUnits.map { it.unitId }.toSet()
         val visible = visibleUnits.map {
             val ownerTasks = immutable(it.tasks.map { task ->

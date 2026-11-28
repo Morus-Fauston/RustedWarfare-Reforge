@@ -19,7 +19,8 @@ class PrivateKnowledgeScenarioIntegrationTest {
                 val reveal = mode == SandboxMode.NO_FOG || shared
                 assertEquals(if (reveal) setOf("u1", "u2", "u3") else setOf("u1"),
                     session.observation.units.map { it.unitId }.toSet(), "$mode shared=$shared")
-                assertEquals(reveal, session.frame.terrain[15 * 30 + 27].known)
+                assertEquals(reveal || mode == SandboxMode.BASIC_FOG, session.frame.terrain[15 * 30 + 27].known)
+                assertEquals(reveal, session.frame.terrain[15 * 30 + 27].visible)
                 session.select(Position(510.0, 310.0))
                 if (reveal) {
                     assertEquals("u2", session.selectedId)

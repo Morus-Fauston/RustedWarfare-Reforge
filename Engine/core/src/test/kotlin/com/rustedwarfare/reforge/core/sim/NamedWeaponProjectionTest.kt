@@ -90,7 +90,7 @@ class NamedWeaponProjectionTest {
         val context = open(fog = true)
         try {
             val host = context.advance(Step(0, 1.0, "sim-tick"))
-            assertEquals(listOf("b", "c"), assertNotNull(host.combat).weapons.filter { it.unitId == "a" }.map { it.targetUnitId })
+            assertEquals(listOf<String?>(null, null), assertNotNull(host.combat).weapons.filter { it.unitId == "a" }.map { it.targetUnitId })
             val owner = context.observePlayer(context.world, "p1")
             assertEquals(listOf("a"), owner.units.map { it.unitId })
             assertEquals(listOf("near", "far"), owner.weapons.map { it.weaponName })

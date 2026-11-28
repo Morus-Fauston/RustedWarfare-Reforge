@@ -131,59 +131,99 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
         if (input.automaticVision == null) return null
         val rules = checkNotNull(context.knowledgeRules)
         val oldStores = checkNotNull(context.knowledgeStores)
-        val groundGids = input.map.groundGids
-        val groundTypes = input.unitDefinitions.values.flatMap(UnitLocomotion::routeTypes)
-            .filter { it != MovementType.LAND && it != MovementType.AIR }.distinct()
+        val prevSnapshots = context.automaticVisionSnapshots
         val state = context.currentStepState
+        val prevVisionState = state.automaticVisionState
+        val sources = ArrayList<VisionSource>(context.units.size + state.temporaryVision.size)
+        for (unit in context.units.values) {
+            if (unit.alive && unit.carriedBy == null) {
+                sources.add(VisionSource(unit.ownerPlayerId, unit.position, unit.definition.fogOfWarSightRange))
+            }
+        }
+        for (temp in state.temporaryVision) {
+            sources.add(VisionSource(temp.owner, temp.position, 15))
+        }
         val vision = AutomaticVision.project(
-            state.automaticVisionState,
+            prevVisionState,
             context.world.id,
-            (context.automaticVisionSnapshots?.values?.firstOrNull()?.epoch ?: -1L) + 1,
+            0L,
             input.map.widthTiles,
             input.map.heightTiles,
             input.map.tileWidth,
             input.map.tileHeight,
             input.players,
-            context.units.values.filter { it.alive && it.carriedBy == null }.map {
-                VisionSource(it.ownerPlayerId, it.position, it.definition.fogOfWarSightRange)
-            } + state.temporaryVision.map { VisionSource(it.owner, it.position, 15) },
+            sources,
             rules.shareAlliedVision,
         )
-        val views = vision.views
+        // Fast path: when quantized vision footprints are 100% identical to the committed step,
+        // neither VisionSnapshot.epoch nor PlayerTerrainKnowledge changes for any seat.
+        if (prevSnapshots != null && vision.state === prevVisionState) {
+            val nextStores = linkedMapOf<String, PlayerTerrainKnowledge>()
+            try {
+                for (player in input.players) {
+                    val id = player.playerId
+                    nextStores[id] = oldStores.getValue(id).forkUnchanged(context.world).store
+                }
+                return AutomaticKnowledgeCommit(nextStores, prevSnapshots, emptyMap(), vision.state)
+            } catch (failure: Exception) {
+                nextStores.values.forEach { it.close() }
+                throw failure
+            }
+        }
+
+        val groundGids = input.map.groundGids
+        val blocking = input.map.blocking
+        var groundTypes: List<MovementType>? = null
+        val resolvedViews = linkedMapOf<String, VisionSnapshot>()
         val nextStores = linkedMapOf<String, PlayerTerrainKnowledge>()
         val discoveries = linkedMapOf<String, MutableMap<Pair<Int, Int>, Long>>()
         try {
-            for ((player, view) in views) {
+            for (playerObj in input.players) {
+                val player = playerObj.playerId
+                val rawView = vision.views.getValue(player)
+                val basicArea = checkNotNull(rawView.basicAreaRef)
+                val effectiveArea = checkNotNull(rawView.effectiveAreaRef)
+                val prevView = prevSnapshots?.get(player)
+                val areaUnchanged = prevView != null &&
+                    prevView.basicAreaRef === basicArea &&
+                    prevView.effectiveAreaRef === effectiveArea
+                val view = if (areaUnchanged) {
+                    checkNotNull(prevView)
+                } else {
+                    val nextEpoch = if (prevView == null) 0L else Math.incrementExact(prevView.epoch)
+                    if (rawView.epoch == nextEpoch) rawView
+                    else VisionSnapshot.owned(context.world.id, player, nextEpoch, basicArea, effectiveArea)
+                }
+                resolvedViews[player] = view
                 val old = oldStores.getValue(player)
-                val next = old.projected(
-                    context.world,
-                    view.effectiveCells.map {
-                        VisibleTerrainCell(
-                            it.column,
-                            it.row,
-                            input.map.blocking.isBlocked(it.column, it.row),
-                            groundGids[it.row * input.map.widthTiles + it.column],
-                        )
-                    },
-                )
+                val next = if (prevView != null && prevView.effectiveAreaRef === effectiveArea) {
+                    old.forkUnchanged(context.world)
+                } else {
+                    old.projectedFromVisionArea(context.world, effectiveArea, blocking, groundGids)
+                }
                 nextStores[player] = next.store
-                val after = next.store.snapshot(context.world)
-                for (change in next.changes) {
-                    if (change.after.visible && (
-                            (change.before.lastKnownBlocked != true && change.after.lastKnownBlocked == true) ||
-                                groundTypes.any { type ->
-                                    !change.before.movementBlocked(type, input.map.tileSets) &&
-                                        change.after.movementBlocked(type, input.map.tileSets)
-                                }
-                            )
-                    ) {
-                        discoveries.getOrPut(player) { linkedMapOf() }[
-                            change.index % input.map.widthTiles to change.index / input.map.widthTiles,
-                        ] = after.revision
+                if (next.changes.isNotEmpty()) {
+                    val after = next.store.snapshot(context.world)
+                    val gTypes = groundTypes ?: input.unitDefinitions.values.flatMap(UnitLocomotion::routeTypes)
+                        .filter { it != MovementType.LAND && it != MovementType.AIR }.distinct()
+                        .also { groundTypes = it }
+                    for (change in next.changes) {
+                        if (change.after.visible && (
+                                (change.before.lastKnownBlocked != true && change.after.lastKnownBlocked == true) ||
+                                    gTypes.any { type ->
+                                        !change.before.movementBlocked(type, input.map.tileSets) &&
+                                            change.after.movementBlocked(type, input.map.tileSets)
+                                    }
+                                )
+                        ) {
+                            discoveries.getOrPut(player) { linkedMapOf() }[
+                                change.index % input.map.widthTiles to change.index / input.map.widthTiles,
+                            ] = after.revision
+                        }
                     }
                 }
             }
-            return AutomaticKnowledgeCommit(nextStores, views, discoveries, vision.state)
+            return AutomaticKnowledgeCommit(nextStores, Collections.unmodifiableMap(resolvedViews), discoveries, vision.state)
         } catch (failure: Exception) {
             nextStores.values.forEach { it.close() }
             throw failure

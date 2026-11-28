@@ -419,7 +419,7 @@ class AutomaticVisionTest {
             val searches = context.drainPathDiagnostics(context.world)
             assertEquals(listOf("a"), searches.map { it.unitId })
             assertEquals(com.rustedwarfare.reforge.core.navigation.PathSearchReason.KNOWLEDGE_REPLAN, searches.single().reason)
-            assertEquals(vision.epoch + 1L, context.visionSnapshot(context.world, "p1").epoch)
+            assertEquals(vision.epoch, context.visionSnapshot(context.world, "p1").epoch)
         } finally { context.close() }
     }
 

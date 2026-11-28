@@ -100,8 +100,13 @@ class BuildingEvidenceTest {
         val results = mutableListOf<List<Pair<String, Map<String, Any?>>>>()
         for (lowHp in listOf(false, true)) {
             val base = scene(lowHp)
+            val tankDef = base.unitDefinitions.getValue("c_tank")
+            val hunter = UnitDefinition("hunter", tankDef.className, tankDef.radius, tankDef.displayRadius,
+                tankDef.totalFrames, tankDef.imagePath, tankDef.imageScale, tankDef.movement, tankDef.retainedUnconsumed, 8,
+                tankDef.combat, tankDef.durability, tankDef.building, tankDef.production, tankDef.build, tankDef.directHitTargetKind)
             val input = base.copy(players = base.players + Player("p3", PlayerControl.NONE, "three"),
-                units = base.units.map { if (it.unitId == "b") it.copy(ownerPlayerId = "p3", position = Position(430.0, 210.0)) else it },
+                unitDefinitions = base.unitDefinitions + ("hunter" to hunter),
+                units = base.units.map { if (it.unitId == "b") it.copy(ownerPlayerId = "p3", typeId = "hunter", position = Position(430.0, 210.0)) else it },
                 economyContract = EconomyContract(mapOf("p1" to 1750L, "p2" to 0L, "p3" to 0L)))
             val context = assertIs<InitResult.Accepted>(SimulationContext.initialize(input)).context
             val rows = mutableListOf<Pair<String, Map<String, Any?>>>()

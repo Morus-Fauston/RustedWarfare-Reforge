@@ -260,7 +260,14 @@ internal class CommandExecution(private val context: SimulationContext) {
                     ActionResult.Accepted(action.actionId, listOf(Event(if (point == null) "rally-cleared" else "rally-set", unit.unitId)))
                 } else {
                     val error = if (unit.definition.attachmentLayout != null) {
-                        UnitAttachments.request(stepState, unit, action, context.buildingTerrain?.collisionMap ?: currentScenario.map)
+                        UnitAttachments.request(
+                            stepState,
+                            unit,
+                            action,
+                            currentScenario.map,
+                        ) { col, row ->
+                            context.isGroundTargetBlockedForPlayer(unit.ownerPlayerId, MovementType.HOVER, col, row)
+                        }
                     } else if (unit.definition.nuclearSilo != null) {
                         val change = NuclearOrdnance.request(
                             unit,
@@ -277,7 +284,9 @@ internal class CommandExecution(private val context: SimulationContext) {
                             action,
                             stepState.actionClock,
                             currentScenario,
-                            context.buildingTerrain?.collisionMap ?: currentScenario.map,
+                            { movementType, col, row ->
+                                context.isGroundTargetBlockedForPlayer(unit.ownerPlayerId, movementType, col, row)
+                            },
                             context.productionLedger,
                             context.simulationTime,
                         )

@@ -94,7 +94,7 @@ class UpgradeTransactionTest {
             assertEquals(contexts[1].knowledgeSnapshot(contexts[1].world, "p1").cells,
                 failed.knowledgeSnapshot(failed.world, "p1").cells)
             assertEquals(knowledge.revision, failed.knowledgeSnapshot(failed.world, "p1").revision)
-            assertEquals(vision.epoch + 6, failed.visionSnapshot(failed.world, "p1").epoch)
+            assertEquals(vision.epoch, failed.visionSnapshot(failed.world, "p1").epoch)
             val samples = failed.drainMotionDiagnostics(failed.world)
             assertTrue(samples.isNotEmpty())
             assertEquals(contexts[1].drainMotionDiagnostics(contexts[1].world), samples)

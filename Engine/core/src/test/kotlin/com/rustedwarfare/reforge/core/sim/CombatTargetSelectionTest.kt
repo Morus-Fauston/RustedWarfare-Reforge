@@ -58,7 +58,7 @@ class CombatTargetSelectionTest {
     }
 
     @Test
-    fun patrol_visibility_filter_is_not_silently_added_to_ordinary_automatic_selection() {
+    fun both_ordinary_and_patrol_automatic_selection_require_current_vision_and_engage_once_revealed() {
         val base = CombatTestContent.scenario(sight = 1, rules = KnowledgeRules(
             TerrainRetention.MEMORY, PathInformationSource.PLAYER_KNOWLEDGE, false))
         val scene = base.copy(units = base.units.map { if (it.unitId == "b") it.copy(position = Position(210.0, 210.0)) else it })
@@ -68,8 +68,17 @@ class CombatTargetSelectionTest {
                 assertTrue(c.observePlayer(c.world, "p1").units.none { it.unitId == "b" })
                 if (patrol) assertIs<ActionResult.Accepted>(c.submit(
                     PatrolAction("patrol", "p1", "a", Position(410.0, 210.0), false, c.world)))
-                assertEquals(if (patrol) null else "b", selected(c.advance(Step(0, 1.0, "sim-tick"))))
+                assertNull(selected(c.advance(Step(0, 1.0, "sim-tick"))))
             } finally { c.close() }
         }
+        val revealedScene = CombatTestContent.scenario(sight = 8, rules = KnowledgeRules(
+            TerrainRetention.MEMORY, PathInformationSource.PLAYER_KNOWLEDGE, false)).let {
+            it.copy(units = it.units.map { u -> if (u.unitId == "b") u.copy(position = Position(210.0, 210.0)) else u })
+        }
+        val rc = assertIs<InitResult.Accepted>(SimulationContext.initialize(revealedScene)).context
+        try {
+            assertTrue(rc.observePlayer(rc.world, "p1").units.any { it.unitId == "b" })
+            assertEquals("b", selected(rc.advance(Step(0, 1.0, "sim-tick"))))
+        } finally { rc.close() }
     }
 }

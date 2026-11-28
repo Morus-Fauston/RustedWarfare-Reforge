@@ -12,23 +12,23 @@ class ProjectileEvidencePairingTest {
             ".scratch/开发票据/引擎重写/P005-生产战斗与指挥沙盒/evidence/ENG-P005-001/20261025-e-pc-representative-01/input"))
         val base = ControlledScenario.load(root)
         val original = base.unitDefinitions.getValue("c_tank")
-        fun variant(id: String, speed: Double = 5.0, life: Double = 60.0) = UnitDefinition(id, original.className,
+        fun variant(id: String, speed: Double = 5.0, life: Double = 60.0, sight: Int = 2) = UnitDefinition(id, original.className,
             original.radius, original.displayRadius, original.totalFrames, original.imagePath, original.imageScale,
-            original.movement, original.retainedUnconsumed, 2, checkNotNull(original.combat).let {
+            original.movement, original.retainedUnconsumed, sight, checkNotNull(original.combat).let {
                 it.copy(projectile = it.projectile.copy(speed = speed, life = life)) })
         val near = if (swapped) "y-hidden" else "x-hidden"
         val far = if (swapped) "x-hidden" else "y-hidden"
-        val common = base.copy(unitDefinitions = mapOf("c_tank" to variant("c_tank")),
+        val common = base.copy(unitDefinitions = mapOf("c_tank" to variant("c_tank", sight = 2), "shooter" to variant("shooter", sight = 8)),
             automaticVision = KnowledgeRules(TerrainRetention.MEMORY, PathInformationSource.PLAYER_KNOWLEDGE, false))
         if (kind == "rows") return common.copy(units = listOf(
             UnitSpawn("a", "p1", "c_tank", Position(220.0, 110.0), 0.0),
             UnitSpawn("c", "p1", "c_tank", Position(220.0, 310.0), 0.0),
-            UnitSpawn(near, "p2", "c_tank", Position(110.0, 110.0), 90.0),
-            UnitSpawn(far, "p2", "c_tank", Position(110.0, 310.0), 90.0)),
+            UnitSpawn(near, "p2", "shooter", Position(110.0, 110.0), 90.0),
+            UnitSpawn(far, "p2", "shooter", Position(110.0, 310.0), 90.0)),
             combatContract = CombatContract(12345, -1, mapOf("a" to 10L, "c" to 11L, near to 8L, far to 9L), 12L))
         val eventOnly = kind == "event-only"
-        val definitions = common.unitDefinitions + mapOf("near" to variant("near", if (eventOnly) 60.0 else 5.0, if (eventOnly) 1.0 else 60.0),
-            "far" to variant("far", if (eventOnly) 70.0 else 6.0, if (eventOnly) 1.0 else 60.0))
+        val definitions = common.unitDefinitions + mapOf("near" to variant("near", if (eventOnly) 60.0 else 5.0, if (eventOnly) 1.0 else 60.0, sight = 8),
+            "far" to variant("far", if (eventOnly) 70.0 else 6.0, if (eventOnly) 1.0 else 60.0, sight = 8))
         return common.copy(unitDefinitions = definitions, units = listOf(
             UnitSpawn("observer", "p1", "c_tank", Position(220.0, 210.0), if (eventOnly) 0.0 else 270.0),
             UnitSpawn(near, "p2", "near", Position(110.0, 210.0), 90.0),

@@ -345,7 +345,7 @@ class BootstrapScreen(
                 })
             }
             modeBox = SelectBox<String>(skin).also {
-                it.setItems("NoFog", "Memory", "Hardcore")
+                it.setItems("NoFog", "Memory", "Hardcore", "BasicFog")
                 it.selectedIndex = launch.configuration.options.mode.ordinal
                 it.setBounds(752f, 264f, 176f, 40f)
                 it.addListener(object : ChangeListener() {

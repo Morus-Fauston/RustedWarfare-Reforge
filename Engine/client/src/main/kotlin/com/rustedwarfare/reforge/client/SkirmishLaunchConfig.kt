@@ -73,17 +73,19 @@ enum class SkirmishFogMode(val labelKey: String) {
         UiStrings.get(labelKey, language)
 
     /**
-     * Safe Phase VIII pt1 launch bridge into existing [SandboxMode] (full `BASIC_TERRAIN` simulation lands in pt2).
+     * Maps 4-tier Skirmish fog mode into authoritative [SandboxMode] (`ENG-P018-003`).
      */
     fun toCurrentSandboxMode(): SandboxMode = when (this) {
         NONE -> SandboxMode.NO_FOG
-        BASIC_TERRAIN, MEMORY -> SandboxMode.MEMORY
+        BASIC_TERRAIN -> SandboxMode.BASIC_FOG
+        MEMORY -> SandboxMode.MEMORY
         HARDCORE -> SandboxMode.HARDCORE
     }
 
     companion object {
         fun fromSandboxMode(mode: SandboxMode): SkirmishFogMode = when (mode) {
             SandboxMode.NO_FOG -> NONE
+            SandboxMode.BASIC_FOG -> BASIC_TERRAIN
             SandboxMode.MEMORY -> MEMORY
             SandboxMode.HARDCORE -> HARDCORE
         }

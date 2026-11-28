@@ -240,7 +240,16 @@ internal object UnitAttachments {
         return UnitActionsObservation(immutable(actions), 0f, ammo, immutable(queue), online)
     }
 
-    fun request(state: StepState, parent: MutableUnit, action: UnitAction, collision: MapDefinition): SimulationError? {
+    fun request(state: StepState, parent: MutableUnit, action: UnitAction, collision: MapDefinition): SimulationError? =
+        request(state, parent, action, collision) { col, row -> collision.hoverBlocking.isBlocked(col, row) }
+
+    fun request(
+        state: StepState,
+        parent: MutableUnit,
+        action: UnitAction,
+        map: MapDefinition,
+        isHoverBlocked: (Int, Int) -> Boolean,
+    ): SimulationError? {
         val layout = checkNotNull(parent.definition.attachmentLayout)
         val name = action.actionName
         if (name == AttachmentBlink.QUEUED)
@@ -265,7 +274,7 @@ internal object UnitAttachments {
         val profile = checkNotNull(child.definition.attachmentModule)
         val order = child.attachmentOrder
         if (name == AttachmentBlink.REQUEST && child.definition.attachmentModule?.parentBlink != null)
-            return AttachmentBlink.request(state.simulationTime, child, action, collision)
+            return AttachmentBlink.request(state.simulationTime, child, action, map, isHoverBlocked)
         if (child.definition.attachmentModule?.interception != null && AttachmentInterceptor.handles(name)) {
             return AttachmentInterceptor.request(state, child, name, action.cancelQueued)
         }

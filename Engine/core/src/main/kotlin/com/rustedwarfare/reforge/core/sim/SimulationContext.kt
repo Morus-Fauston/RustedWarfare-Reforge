@@ -278,12 +278,14 @@ class SimulationContext internal constructor(
         var committed = false
         try {
             for (player in currentScenario.players) {
-                pending[player.playerId] = PlayerTerrainKnowledge.create(
+                pending[player.playerId] = PlayerTerrainKnowledge.createWithStaticTerrain(
                     world,
                     player.playerId,
                     currentScenario.map.widthTiles,
                     currentScenario.map.heightTiles,
                     rules,
+                    currentScenario.map.blocking,
+                    currentScenario.map.groundGids,
                 )
             }
             knowledgeStores = pending
@@ -822,6 +824,34 @@ class SimulationContext internal constructor(
         escaping = false,
         overlappedBuildingCells = emptySet(),
     )
+
+    /**
+     * Player-authorized ground-target precheck for `Blink`, `AttachmentBlink`, and `groundLaunch` (`ADR-015`).
+     * Never leaks unseen dynamic buildings or unexplored cells, while preserving full multi-layer `.tmx`
+     * static overrides (`Items` / `PathingOverride`) on cells already known to [playerId].
+     */
+    internal fun isGroundTargetBlockedForPlayer(
+        playerId: String,
+        movementType: MovementType,
+        column: Int,
+        row: Int,
+    ): Boolean {
+        val baseMap = checkNotNull(currentScenario).map
+        if (column !in 0 until baseMap.widthTiles || row !in 0 until baseMap.heightTiles) return true
+        val stores = knowledgeStores
+        if (stores == null || knowledgeRules?.pathSource != PathInformationSource.PLAYER_KNOWLEDGE) {
+            if (buildingTerrain?.isBuildingCell(column, row) == true) return true
+            if (movementType == MovementType.AIR || movementType == MovementType.NONE) return false
+            val authMap = buildingTerrain?.collisionMap ?: baseMap
+            return authMap.blockingFor(movementType).isBlocked(column, row)
+        }
+        if (buildingKnowledge[playerId]?.containsCell(column, row) == true) return true
+        val cell = stores.getValue(playerId).snapshot(checkNotNull(activeWorld)).cell(column, row)
+        val known = cell.visible || cell.lastKnownBlocked != null || cell.lastKnownGroundGid != null
+        if (!known) return false
+        if (movementType == MovementType.AIR || movementType == MovementType.NONE) return false
+        return baseMap.blockingFor(movementType).isBlocked(column, row)
+    }
 
     @JvmName("planningTerrainFor")
     internal fun planningTerrainFor(
@@ -1680,8 +1710,10 @@ class SimulationContext internal constructor(
                 combat.updateProjectiles(step.delta, candidate.existingProjectileIds)
                 for (parent in orderedUnits()) {
                     val pending = parent.spiderBlink ?: continue
-                    if (parent.alive && !parent.reclaimed && parent.carriedBy == null && pending.queuedAt < step.stepIndex)
-                        AttachmentBlink.advanceParent(steps.current, parent, pending, currentScenario.map)
+                    if (parent.alive && !parent.reclaimed && parent.carriedBy == null && pending.queuedAt < step.stepIndex) {
+                        val authMap = steps.current.buildingTerrain?.collisionMap ?: currentScenario.map
+                        AttachmentBlink.advanceParent(steps.current, parent, pending, authMap)
+                    }
                 }
                 UnitAttachments.settleLifecycle(steps.current, currentScenario)
                 missileTargets = missileTargets?.refresh(orderedUnits())
@@ -1934,6 +1966,7 @@ class SimulationContext internal constructor(
                         step.delta,
                         steps.current.actionClock,
                         steps.current,
+                        currentScenario.map,
                     ) { launch, target ->
                         combat.launchScoutPayload(unit, launch.turretName, target)
                     }
@@ -2064,6 +2097,12 @@ class SimulationContext internal constructor(
             PlayerObservationProjector(world, input, playerId)
         }.observe(frame)
     }
+
+    internal fun projectorCacheHitsForTest(playerId: String): Long =
+        playerObservationProjectors[playerId]?.cacheHits ?: 0L
+
+    internal fun projectorFullProjectionsForTest(playerId: String): Long =
+        playerObservationProjectors[playerId]?.fullProjections ?: 0L
 
     /** Current-step audio authorization; no historical or source-coordinate query is exposed. */
     fun consumeSounds(world: WorldHandle, playerId: String, listener: SoundListener): AuthorizedSoundBatch {

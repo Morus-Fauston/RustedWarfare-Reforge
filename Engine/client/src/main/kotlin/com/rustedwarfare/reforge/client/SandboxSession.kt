@@ -642,15 +642,37 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
             squared >= 260f * 260f && squared <= 9999f * 9999f)
         val blink = name == "blink"
         val sourceDefinition = scenario.unitDefinitions.getValue(source.typeId)
+        val launchProfile = if (blink) null else definition?.customActions?.actions?.singleOrNull { it.name == name }?.groundLaunch
         val range = if (blink) (sourceDefinition.attachmentModule?.parentBlink ?: sourceDefinition.blink)?.range
-            else definition?.customActions?.actions?.singleOrNull { it.name == name }?.groundLaunch?.range
+            else launchProfile?.range
         if (range == null) return null
         val map = scenario.map
         val (column, row) = if (blink) BlinkTarget.cell(target, map) else
             kotlin.math.floor(target.x / map.tileWidth).toInt() to kotlin.math.floor(target.y / map.tileHeight).toInt()
-        val blinkError = if (blink) BlinkTarget.check(origin, target, range, map) else null
-        val openGround = if (blink) blinkError == null else squared.isFinite() && squared <= range * range &&
-            column in 0 until map.widthTiles && row in 0 until map.heightTiles && !map.hoverBlocking.isBlocked(column, row)
+        val finite = target.x.toFloat().isFinite() && target.y.toFloat().isFinite() && squared.isFinite()
+        val inRange = finite && squared <= range * range
+        val inBounds = column in 0 until map.widthTiles && row in 0 until map.heightTiles
+        // ADR-015: Never consult authoritative static terrain on unexplored cells (`!cell.known`).
+        val knownCellBlocked = if (!inBounds) {
+            true
+        } else {
+            val cell = frame.terrain[row * map.widthTiles + column]
+            if (!cell.known) {
+                false
+            } else if (blink) {
+                map.hoverBlocking.isBlocked(column, row)
+            } else {
+                when (launchProfile?.movementType) {
+                    MovementType.OVER_CLIFF -> map.overCliffBlocking.isBlocked(column, row)
+                    MovementType.OVER_CLIFF_WATER -> map.overCliffWaterBlocking.isBlocked(column, row)
+                    MovementType.WATER -> map.waterBlocking.isBlocked(column, row)
+                    MovementType.HOVER, null -> map.hoverBlocking.isBlocked(column, row)
+                    MovementType.AIR, MovementType.NONE -> false
+                    MovementType.LAND -> map.blocking.isBlocked(column, row)
+                }
+            }
+        }
+        val openGround = finite && inRange && inBounds && !knownCellBlocked
         // Use the live collision footprint of observed buildings without revealing hidden units.
         val occupied = openGround && observation.units.any { unit ->
             unit.alive && scenario.unitDefinitions.getValue(unit.typeId).building?.let { building ->
@@ -659,8 +681,13 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
             } == true
         }
         val valid = openGround && !occupied
-        return GroundActionPreview(origin, target, valid, 0.0, range, 0.0,
-            if (valid || !blink) null else blinkError?.code ?: "action-target-impassable")
+        val rejectionCode = when {
+            valid || !blink -> null
+            !finite -> "invalid-action-target"
+            !inRange -> "action-target-out-of-range"
+            else -> "action-target-impassable"
+        }
+        return GroundActionPreview(origin, target, valid, 0.0, range, 0.0, rejectionCode)
     }
 
     internal fun groundTargetRejected(reason: String) {

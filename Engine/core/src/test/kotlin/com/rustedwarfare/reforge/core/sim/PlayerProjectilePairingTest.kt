@@ -75,7 +75,7 @@ class PlayerProjectilePairingTest {
 
     @Test
     fun an_undistinguished_two_member_class_keeps_its_token_when_the_viewer_leaves_and_returns() {
-        val base = CombatTestContent.scenario(sight = 2,
+        val base = CombatTestContent.scenario(sight = 8,
             rules = KnowledgeRules(TerrainRetention.MEMORY, PathInformationSource.PLAYER_KNOWLEDGE, false))
         val original = base.unitDefinitions.getValue("c_tank")
         val mobile = UnitDefinition("mobile", original.className, original.radius, original.displayRadius,
@@ -121,10 +121,10 @@ class PlayerProjectilePairingTest {
         } finally { context.close() }
     }
 
-    private fun variant(original: UnitDefinition, id: String, speed: Double, life: Double) =
+    private fun variant(original: UnitDefinition, id: String, speed: Double, life: Double, sight: Int = original.fogOfWarSightRange) =
         UnitDefinition(id, original.className, original.radius, original.displayRadius,
             original.totalFrames, original.imagePath, original.imageScale, original.movement,
-            original.retainedUnconsumed, original.fogOfWarSightRange, checkNotNull(original.combat).let {
+            original.retainedUnconsumed, sight, checkNotNull(original.combat).let {
                 it.copy(projectile = it.projectile.copy(speed = speed, life = life)) })
 
     @Test
@@ -156,7 +156,7 @@ class PlayerProjectilePairingTest {
             val near = if (swapped) "y" else "x"
             val far = if (swapped) "x" else "y"
             val scene = base.copy(unitDefinitions = base.unitDefinitions + mapOf(
-                "near" to variant(original, "near", 60.0, 1.0), "far" to variant(original, "far", 70.0, 1.0)),
+                "near" to variant(original, "near", 60.0, 1.0, sight = 8), "far" to variant(original, "far", 70.0, 1.0, sight = 8)),
                 units = listOf(UnitSpawn("observer", "p1", "c_tank", Position(220.0, 210.0), 0.0),
                     UnitSpawn(near, "p2", "near", Position(110.0, 210.0), 90.0),
                     UnitSpawn(far, "p2", "far", Position(100.0, 210.0), 90.0)),
@@ -180,21 +180,24 @@ class PlayerProjectilePairingTest {
     }
 
     private fun converging(swapped: Boolean, newcomer: Boolean, farX: Double = 100.0, farSpeed: Double = 6.0): Scenario {
-        val base = CombatTestContent.scenario(sight = 2,
+        val base = CombatTestContent.scenario(sight = 8,
             rules = KnowledgeRules(TerrainRetention.MEMORY, PathInformationSource.PLAYER_KNOWLEDGE, false))
         val original = base.unitDefinitions.getValue("c_tank")
+        val shortObserver = UnitDefinition("short_observer", original.className, original.radius, original.displayRadius,
+            original.totalFrames, original.imagePath, original.imageScale, original.movement,
+            original.retainedUnconsumed, 2, original.combat)
         val fast = UnitDefinition("fast", original.className, original.radius, original.displayRadius,
             original.totalFrames, original.imagePath, original.imageScale, original.movement,
-            original.retainedUnconsumed, 2, checkNotNull(original.combat).let {
+            original.retainedUnconsumed, 8, checkNotNull(original.combat).let {
                 it.copy(projectile = it.projectile.copy(speed = farSpeed)) })
         val near = if (swapped) "b-hidden" else "a-hidden"
         val far = if (swapped) "a-hidden" else "b-hidden"
-        val units = listOf(UnitSpawn("observer", "p1", "c_tank", Position(220.0, 210.0), 270.0),
+        val units = listOf(UnitSpawn("observer", "p1", "short_observer", Position(220.0, 210.0), 270.0),
             UnitSpawn(near, "p2", "c_tank", Position(110.0, 210.0), 90.0),
             UnitSpawn(far, "p2", "fast", Position(farX, 210.0), 90.0)) +
             if (newcomer) listOf(UnitSpawn("z-hidden", "p2", "fast", Position(99.0, 210.0), 90.0)) else emptyList()
         val ids = mapOf("observer" to 10L, near to 8L, far to 9L) + if (newcomer) mapOf("z-hidden" to 11L) else emptyMap()
-        return base.copy(unitDefinitions = base.unitDefinitions + ("fast" to fast), units = units,
+        return base.copy(unitDefinitions = base.unitDefinitions + mapOf("fast" to fast, "short_observer" to shortObserver), units = units,
             combatContract = CombatContract(12345, -1, ids, if (newcomer) 12L else 11L))
     }
 
@@ -318,14 +321,19 @@ class PlayerProjectilePairingTest {
         view.knowledge?.width, view.knowledge?.height, view.knowledge?.revision, view.knowledge?.cells)
 
     private fun twoRows(swapped: Boolean): Scenario {
-        val base = CombatTestContent.scenario(sight = 2,
+        val base = CombatTestContent.scenario(sight = 8,
             rules = KnowledgeRules(TerrainRetention.MEMORY, PathInformationSource.PLAYER_KNOWLEDGE, false))
+        val original = base.unitDefinitions.getValue("c_tank")
+        val shortObserver = UnitDefinition("short_observer", original.className, original.radius, original.displayRadius,
+            original.totalFrames, original.imagePath, original.imageScale, original.movement,
+            original.retainedUnconsumed, 2, original.combat)
         val upper = if (swapped) "y" else "x"
         val lower = if (swapped) "x" else "y"
-        return base.copy(units = listOf(UnitSpawn("a", "p1", "c_tank", Position(220.0, 110.0), 0.0),
-            UnitSpawn("c", "p1", "c_tank", Position(220.0, 310.0), 0.0),
-            UnitSpawn(upper, "p2", "c_tank", Position(110.0, 110.0), 90.0),
-            UnitSpawn(lower, "p2", "c_tank", Position(110.0, 310.0), 90.0)),
+        return base.copy(unitDefinitions = base.unitDefinitions + ("short_observer" to shortObserver),
+            units = listOf(UnitSpawn("a", "p1", "short_observer", Position(220.0, 110.0), 0.0),
+                UnitSpawn("c", "p1", "short_observer", Position(220.0, 310.0), 0.0),
+                UnitSpawn(upper, "p2", "c_tank", Position(110.0, 110.0), 90.0),
+                UnitSpawn(lower, "p2", "c_tank", Position(110.0, 310.0), 90.0)),
             combatContract = CombatContract(12345, -1, mapOf("a" to 10L, "c" to 11L, upper to 8L, lower to 9L), 12L))
     }
 
