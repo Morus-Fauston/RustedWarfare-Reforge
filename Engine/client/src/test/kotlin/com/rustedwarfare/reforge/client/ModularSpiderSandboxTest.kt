@@ -129,13 +129,9 @@ class ModularSpiderSandboxTest {
                 assertEquals(ids.distinct().size, ids.size, "Duplicate projected attachment keys")
                 assertTrue(session.actionMenu.unitActions.all { "unit-action:${it.name}" in ids })
             }
+            val hud = HeadlessHudActionHarness({ session })
             fun click(name: String) {
-                val bounds = com.badlogic.gdx.math.Rectangle(0f, 0f, 100f, 52f)
-                val actor = Actor().apply { setSize(bounds.width, bounds.height) }
-                val event = InputEvent().also { it.listenerActor = actor }
-                val input = CustomUnitActionButtonInput({ session }, { true }, name)
-                assertTrue(input.touchDown(event, bounds.width / 2, bounds.height / 2, 0, Input.Buttons.LEFT))
-                input.touchUp(event, bounds.width / 2, bounds.height / 2, 0, Input.Buttons.LEFT)
+                assertTrue(hud.clickKey("unit-action:$name", Input.Buttons.LEFT))
             }
             bounds()
             click("selectSlot1")
@@ -174,12 +170,10 @@ class ModularSpiderSandboxTest {
             session.select(session.observation.units.single { it.typeId == "modularSpider" }.position)
             assertIs<ActionResult.Accepted>(session.unitAction("selectSlot1"))
             val before = session.observation.balance
-            val actor = Actor().apply { setSize(84f, 28f) }
-            val event = InputEvent().also { it.listenerActor = actor }
-            val input = CustomUnitActionButtonInput({ session }, { true }, "buildSmallLaser")
-            assertTrue(input.touchDown(event, 12f, 12f, 0, Input.Buttons.LEFT))
+            val hud = HeadlessHudActionHarness({ session })
+            assertTrue(hud.fireKey("unit-action:buildSmallLaser", InputEvent.Type.touchDown, Input.Buttons.LEFT))
             assertIs<ActionResult.Accepted>(session.unitAction("selectSlot2"))
-            input.touchUp(event, 12f, 12f, 0, Input.Buttons.LEFT)
+            hud.fireKey("unit-action:buildSmallLaser", InputEvent.Type.touchUp, Input.Buttons.LEFT)
             assertEquals(before, session.observation.balance)
         }
     }

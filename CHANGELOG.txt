@@ -1,3 +1,11 @@
+v0.6.16 (2026-11-29 04:36)
+  架构改进: 将局内 60Hz 步进、世界多 Pass 渲染、现代 HUD 五组件编排、F3 调试层与沙盒控制台、触屏镜头摇杆及热点采样抽离为独立 InGameMatchScreen，使 BootstrapScreen 收敛为薄顶层协调壳并改为 dispose 确定性清理临时设置目录 / 物理删除 BootstrapScreen 中 nativePanel=false 旧 HUD 死分支与 OwnedActionInput 等 12 个废弃输入列表类（保留迁入 ActionPresentation 的 battleActions 辅助函数与全部 DrawnAction ID 契约，并在 HudActionPanel 补齐三类按键按压所有权令牌与取消守卫）
+  修复: 将 TmxTilesetSupport 原版地图单位别名 heavymech / scoutbot 修正为 mechHeavyMissile / robotCrab 消除预置单位静默丢弃，并将内置地图与占位图集合并为单进程单次提取缓存、接入 BootstrapScreen.dispose 确定性清理与 OutGameMapCatalog 缓存失效及存活性联动校验（移除全部 deleteOnExit 依赖） / 为 HudActionPanel 顶部目标模式提示卡接入左上系统条实时边界避让，消除 960x640 紧凑视口下提示卡左端叠压 4x 倍速按钮的遮挡问题
+  调整: 新增 DefaultBaseContentPack 统一收口 UserSettingsStore、WindowsLaunchOptions 与 AndroidLauncher 的默认基础内容包常量（保持指向 phase-seven.json）
+  技术: 新增 HeadlessHudActionHarness 无损迁移 23 个客户端单测至真实 HudActionPanel 并新增 EngP018002MatchScreenAndTmxTest，通过公开 6 套 163 条短测、4 套关联机制测试、PC 安装包与 Android Debug 编译及双根布局检查，完成 24 张三主题双分辨率后台真 GL 进退局截图采样，经独立非作者代码整审与独立视觉审查双审 R02 定向复核通过（双 0 必修）
+
+====
+
 v0.6.15 (2026-11-29 02:46)
   架构改进: 在零外部玩法语义变更下将 SimulationContext 物理拆分为宿主步进壳、战斗弹体模块 CombatSimulation、命令队列模块 CommandExecution、对局规则经济模块 MatchRuleEngine 与场景准入校验模块 ScenarioValidation，并预留索敌视野透传、击杀归属回调与战术攻击目标槽以隔离后续多线演进 / 将 MutableUnit 46 个低频特化字段收拢为 SubmersibleRuntime、FlightRuntime、BuilderRuntime、AttachmentRuntime 与 SpecialSystemsRuntime 五个按需组件槽（普通战斗单位全槽为 null，完整保留候选步失败原子回滚） / 将宿主 Observation 升级为按需惰性构建（延后全表单位排序、DTO 组装与武器几何三角函数计算，保障跨步、跨步间即时动作、跨多步追帧窗口及跨 close 快照隔离与事件声音不丢不重）
   调整: 将 BuildingWork.validateEnvelope 帧内正则校验替换为零分配逐字符校验 StepState.isLowerHex32 / 将 ContentPackReader 开局单位席位准入由 p1..p2 放宽至 p1..p10

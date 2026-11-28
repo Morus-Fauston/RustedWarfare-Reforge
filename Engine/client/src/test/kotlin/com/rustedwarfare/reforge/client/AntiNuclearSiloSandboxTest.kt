@@ -1,8 +1,6 @@
 package com.rustedwarfare.reforge.client
 
 import com.badlogic.gdx.Input
-import com.badlogic.gdx.scenes.scene2d.Actor
-import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.rustedwarfare.reforge.core.content.ContentLoader
 import com.rustedwarfare.reforge.core.content.ContentResult
 import com.rustedwarfare.reforge.core.content.LoadedContentPack
@@ -22,8 +20,8 @@ class AntiNuclearSiloSandboxTest {
             val result = ContentLoader.loadContentPack(root.resolve("interception-package"))
             val pack = assertIs<ContentResult.Success<LoadedContentPack>>(result, "$format $result").value
             val scene = contentPackScenario(root, ContentPackChoice(pack, "commandCenter"))
-            // Capability-driven HUD action list (UI-P001-005)
             SandboxSession(scene).use { session ->
+                val hud = HeadlessHudActionHarness({ session })
                 fun until(limit: Int, ready: () -> Boolean) {
                     repeat(limit) { if (!ready()) session.tick() }
                     assertTrue(ready(), "$format: ${session.feedback}")
@@ -42,20 +40,13 @@ class AntiNuclearSiloSandboxTest {
                 val card = session.actionMenu.unitActions.single()
                 assertEquals("Build interceptor", card.title)
                 assertTrue(card.tooltip.contains("4000"))
-                val bounds = com.badlogic.gdx.math.Rectangle(0f, 0f, 100f, 52f)
-                val actor = Actor().also { it.setSize(bounds.width, bounds.height) }
-                val listener = CustomUnitActionButtonInput({ session }, { true }, card.name)
-                fun click(button: Int) {
-                    val event = InputEvent().also { it.listenerActor = actor }
-                    assertTrue(listener.touchDown(event, 10f, 10f, 0, button))
-                    listener.touchUp(event, 10f, 10f, 0, button)
-                }
+                val actionId = "unit-action:${card.name}"
                 val balance = checkNotNull(session.observation.balance)
-                click(Input.Buttons.LEFT)
+                assertTrue(hud.clickKey(actionId, Input.Buttons.LEFT))
                 assertEquals(balance - 4000, session.observation.balance)
-                click(Input.Buttons.RIGHT)
+                assertTrue(hud.clickKey(actionId, Input.Buttons.RIGHT))
                 assertEquals(balance, session.observation.balance)
-                click(Input.Buttons.LEFT)
+                assertTrue(hud.clickKey(actionId, Input.Buttons.LEFT))
                 until(1430) { session.observation.units.single { it.typeId == type }.unitActions?.stockpile == 1 }
                 assertTrue(checkNotNull(session.actionMenu.selectedUnitInfo).contains("Ammo 1"))
             }

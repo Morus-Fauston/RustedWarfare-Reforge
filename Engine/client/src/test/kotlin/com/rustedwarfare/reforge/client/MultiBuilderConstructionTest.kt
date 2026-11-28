@@ -143,14 +143,14 @@ class MultiBuilderConstructionTest {
             val input = SandboxInput({ session }, { map }, { x, y -> Position(x.toDouble(), y.toDouble()) },
                 { true }, { false }, { false })
             var choices = 0
-            val card = ConstructionButtonInput({ session }, { true }, "landFactory", {
-                choices++; assertTrue(input.beginConstruction(it))
-            }, modeRevision = { input.modeRevision })
-            val actor = com.badlogic.gdx.scenes.scene2d.Actor().apply { setBounds(0f, 0f, 84f, 54f); addListener(card) }
-            fun fire(down: Boolean) = actor.fire(com.badlogic.gdx.scenes.scene2d.InputEvent().apply {
-                type = if (down) com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDown else com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchUp
-                button = com.badlogic.gdx.Input.Buttons.LEFT; pointer = 0; stageX = 10f; stageY = 10f; touchFocus = false
+            val hud = HeadlessHudActionHarness({ session }, { input }, onExclusiveOverride = { key, _ ->
+                if (key.id == "choose-construction:landFactory") {
+                    choices++
+                    assertTrue(input.beginConstruction("landFactory"))
+                }
             })
+            fun fire(down: Boolean) = hud.fireKey("choose-construction:landFactory",
+                if (down) com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDown else com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchUp)
             fire(true)
             assertTrue(input.keyDown(com.badlogic.gdx.Input.Keys.P))
             assertTrue(input.patrolMode)
@@ -170,12 +170,11 @@ class MultiBuilderConstructionTest {
         SandboxSession(scene()).use { session ->
             session.select(Position(120.0, 170.0))
             var choices = 0
-            val card = ConstructionButtonInput({ session }, { true }, "landFactory", { choices++ })
-            val actor = com.badlogic.gdx.scenes.scene2d.Actor().apply { setBounds(0f, 0f, 84f, 54f); addListener(card) }
-            fun fire(kind: com.badlogic.gdx.scenes.scene2d.InputEvent.Type, x: Float) = actor.fire(com.badlogic.gdx.scenes.scene2d.InputEvent().apply {
-                type = kind; button = com.badlogic.gdx.Input.Buttons.LEFT; pointer = 0
-                stageX = x; stageY = 10f; touchFocus = false
+            val hud = HeadlessHudActionHarness({ session }, onExclusiveOverride = { key, _ ->
+                if (key.id == "choose-construction:landFactory") choices++
             })
+            fun fire(kind: com.badlogic.gdx.scenes.scene2d.InputEvent.Type, x: Float) =
+                hud.fireKey("choose-construction:landFactory", kind, offsetX = x)
             fire(com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDown, 10f)
             fire(com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDragged, 100f)
             fire(com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDragged, 10f)
@@ -324,12 +323,11 @@ class MultiBuilderConstructionTest {
         }
         selectBoth()
         var choices = 0
-        val listener = ConstructionButtonInput({ current }, { true }, "landFactory", { choices++ })
-        val actor = com.badlogic.gdx.scenes.scene2d.Actor().apply { setBounds(0f, 0f, 84f, 54f); addListener(listener) }
-        fun fire(down: Boolean) = actor.fire(com.badlogic.gdx.scenes.scene2d.InputEvent().apply {
-            type = if (down) com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDown else com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchUp
-            button = com.badlogic.gdx.Input.Buttons.LEFT; pointer = 0; stageX = 10f; stageY = 10f; touchFocus = false
+        val hud = HeadlessHudActionHarness({ current }, onExclusiveOverride = { key, _ ->
+            if (key.id == "choose-construction:landFactory") choices++
         })
+        fun fire(down: Boolean) = hud.fireKey("choose-construction:landFactory",
+            if (down) com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDown else com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchUp)
         try {
             fire(true); selectBoth(); fire(false)
             assertEquals(0, choices, "Changing selection away and back invalidates the old card press")

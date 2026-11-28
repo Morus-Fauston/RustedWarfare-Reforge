@@ -6,6 +6,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 import com.rustedwarfare.reforge.client.BuiltInUiThemeId
+import com.rustedwarfare.reforge.client.DefaultBaseContentPack
 import com.rustedwarfare.reforge.client.UiLanguage
 import com.rustedwarfare.reforge.client.VisualAssetSource
 
@@ -141,7 +142,7 @@ data class WindowsLaunchOptions(
             val themePackDir = options["--theme-pack"]?.let { value -> require(value.isNotBlank()) { "--theme-pack requires a directory" }; resolve(value) }
             val seed = defaultScenarioSeed.toAbsolutePath().normalize()
             val defaultInputs = if (skirmishMap != null || !development)
-                seed.parent.resolve("../inputs/phase-seven-sandbox/json/package").normalize()
+                seed.parent.resolve("../inputs/${DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH}").normalize()
             else
                 seed.parent.resolve("../inputs/phase-six-a-sandbox/json").normalize()
             val resolvedEvidence = resolve(options["--evidence"] ?: "Engine/pc/build/sandbox-runs/$runId")

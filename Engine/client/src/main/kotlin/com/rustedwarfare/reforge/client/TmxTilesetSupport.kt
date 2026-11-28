@@ -18,7 +18,10 @@ import java.util.Collections
 object TilesetAtlasResolver {
     private val extractedPlaceholdersLock = Any()
     @Volatile
-    private var cachedPlaceholderDir: Path? = null
+    private var cachedPackagedRoot: Path? = null
+    @Volatile
+    internal var extractionCountForTest: Int = 0
+        private set
 
     private val placeholderFiles = listOf(
         "base_terrain.png",
@@ -43,54 +46,89 @@ object TilesetAtlasResolver {
         "volcanic_archipelago.tmx" to "Volcanic Archipelago (2p · Built-in)",
     )
 
-    @Volatile
-    private var cachedBuiltInMaps: List<BuiltInDemoMap>? = null
+    private val allPackagedSkirmishMapFiles = listOf(
+        "river_crossing.tmx",
+        "volcanic_archipelago.tmx",
+        "ring_atoll.tmx",
+    )
 
     data class BuiltInDemoMap(val id: String, val displayName: String, val path: Path)
 
-    fun builtInSkirmishMaps(): List<BuiltInDemoMap> {
-        cachedBuiltInMaps?.let { return it }
+    private fun isExtractedRootValid(root: Path?): Boolean {
+        if (root == null || !Files.isDirectory(root)) return false
+        return Files.isRegularFile(root.resolve("visuals/placeholder/tilesets/grass.png")) &&
+            Files.isRegularFile(root.resolve("maps/skirmish/river_crossing.tmx"))
+    }
+
+    private fun ensurePackagedRoot(): Path {
+        val current = cachedPackagedRoot
+        if (isExtractedRootValid(current)) return checkNotNull(current)
         synchronized(extractedPlaceholdersLock) {
-            cachedBuiltInMaps?.let { return it }
-            val root = extractPackagedRoot()
-            val mapsDir = root.resolve("maps/skirmish")
-            val result = builtInDemoMaps.map { (file, label) ->
-                BuiltInDemoMap(file.removeSuffix(".tmx"), label, mapsDir.resolve(file))
-            }
-            cachedBuiltInMaps = result
-            return result
+            val recheck = cachedPackagedRoot
+            if (isExtractedRootValid(recheck)) return checkNotNull(recheck)
+            val extracted = extractPackagedRoot()
+            cachedPackagedRoot = extracted
+            extractionCountForTest++
+            return extracted
         }
     }
 
-    fun placeholderTilesetDir(): Path {
-        cachedPlaceholderDir?.let { return it }
+    fun builtInSkirmishMaps(): List<BuiltInDemoMap> {
+        val mapsDir = packagedMapsDir()
+        return builtInDemoMaps.map { (file, label) ->
+            BuiltInDemoMap(file.removeSuffix(".tmx"), label, mapsDir.resolve(file))
+        }
+    }
+
+    fun packagedMapsDir(): Path = ensurePackagedRoot().resolve("maps/skirmish")
+
+    fun placeholderTilesetDir(): Path = ensurePackagedRoot().resolve("visuals/placeholder/tilesets")
+
+    /**
+     * Deterministically removes the extracted packaged map/tileset cache directory without relying
+     * on JVM shutdown file deletion hooks (which do not run on Android process termination and leak entries).
+     * Subsequent calls to [placeholderTilesetDir] or [builtInSkirmishMaps] lazily re-extract once.
+     */
+    fun clearExtractedCache() {
+        val rootToDelete: Path?
         synchronized(extractedPlaceholdersLock) {
-            cachedPlaceholderDir?.let { return it }
-            val root = extractPackagedRoot()
-            val dir = root.resolve("visuals/placeholder/tilesets")
-            cachedPlaceholderDir = dir
-            return dir
+            rootToDelete = cachedPackagedRoot
+            cachedPackagedRoot = null
+        }
+        if (rootToDelete != null && Files.exists(rootToDelete)) {
+            val normalizedRoot = rootToDelete.toAbsolutePath().normalize()
+            Files.walk(normalizedRoot).use { stream ->
+                stream.sorted(Comparator.reverseOrder()).forEach { entry ->
+                    val normalizedEntry = entry.toAbsolutePath().normalize()
+                    if (normalizedEntry.startsWith(normalizedRoot)) {
+                        Files.deleteIfExists(normalizedEntry)
+                    }
+                }
+            }
+        }
+        OutGameMapCatalog.invalidateCache()
+    }
+
+    internal fun resetExtractionCountForTest() {
+        synchronized(extractedPlaceholdersLock) {
+            extractionCountForTest = 0
         }
     }
 
     private fun extractPackagedRoot(): Path {
         val root = Files.createTempDirectory("reforge-maps-tilesets-").toAbsolutePath().normalize()
-        root.toFile().deleteOnExit()
         val tilesetsDir = Files.createDirectories(root.resolve("visuals/placeholder/tilesets"))
         for (name in placeholderFiles) {
             val stream = TilesetAtlasResolver::class.java.getResourceAsStream("/visuals/placeholder/tilesets/$name")
                 ?: error("Missing packaged placeholder tileset resource: /visuals/placeholder/tilesets/$name")
             val target = tilesetsDir.resolve(name)
             stream.use { Files.write(target, it.readBytes()) }
-            target.toFile().deleteOnExit()
         }
         val mapsDir = Files.createDirectories(root.resolve("maps/skirmish"))
-        for ((file, _) in builtInDemoMaps) {
-            val stream = TilesetAtlasResolver::class.java.getResourceAsStream("/maps/skirmish/$file")
-                ?: error("Missing packaged built-in skirmish map: /maps/skirmish/$file")
+        for (file in allPackagedSkirmishMapFiles) {
+            val stream = TilesetAtlasResolver::class.java.getResourceAsStream("/maps/skirmish/$file") ?: continue
             val target = mapsDir.resolve(file)
             stream.use { Files.write(target, it.readBytes()) }
-            target.toFile().deleteOnExit()
         }
         return root
     }
@@ -334,8 +372,8 @@ object TmxSkirmishScenarioBuilder {
         "mechbunker" to "mechBunker",
         "mechengineer" to "mechEngineer",
         "mechflame" to "mechFlame",
-        "heavymech" to "mechLarge",
-        "scoutbot" to "scoutBot",
+        "heavymech" to "mechHeavyMissile",
+        "scoutbot" to "robotCrab",
         "nautilussubmarine" to "nautilusSubmarine",
         "nukelauncher" to "nukeLauncherC",
         "antinukelauncher" to "antiNukeLauncherC",

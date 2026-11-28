@@ -392,7 +392,7 @@ internal class InGameHudOverlay(
         return list
     }
 
-    /** Draws only the sidebar and event notices (sits underneath Stage widgets such as BattleActionList). */
+    /** Draws the sidebar, event notices, and top-left system bar underneath floating action actors. */
     override fun draw(batch: Batch, parentAlpha: Float) {
         val snap = snapshot ?: return
         val white = skin.getRegion("white")

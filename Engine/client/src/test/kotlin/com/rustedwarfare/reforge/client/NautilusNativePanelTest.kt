@@ -28,20 +28,18 @@ class NautilusNativePanelTest {
             combatContract = CombatContract(12345, -1, mapOf("mother" to 8L), 9L))
         val name = "buildAntiNuke"
         SandboxSession(scene).use { session ->
+            val hud = HeadlessHudActionHarness({ session })
+            val actionId = "unit-action:$name"
             session.select(point)
             fun view() = session.actionMenu.unitActions.single { it.name == name }
             assertTrue(view().available)
             assertTrue(view().tooltip.contains("$6000"))
             assertTrue(view().tooltip.contains("33.3s"))
             assertTrue(view().tooltip.contains("Ammo 0"))
-            val actor = Actor().apply {
-                setBounds(0f, 0f, 176f, 44f)
-                addListener(CustomUnitActionButtonInput({ session }, { true }, name))
-            }
-            press(actor, true); press(actor, false)
+            hud.clickKey(actionId, Input.Buttons.LEFT)
             assertEquals(0L, session.observation.balance)
             assertTrue(view().cancellable)
-            press(actor, true, Input.Buttons.RIGHT); press(actor, false, Input.Buttons.RIGHT)
+            hud.clickKey(actionId, Input.Buttons.RIGHT)
             assertEquals(6000L, session.observation.balance)
             assertFalse(view().queued)
         }
@@ -87,15 +85,14 @@ class NautilusNativePanelTest {
             assertTrue(view.available)
             assertEquals("robotCrab", view.iconTypeId)
             var targeting: String? = null
-            val bounds = com.badlogic.gdx.math.Rectangle(0f, 0f, 100f, 52f)
-            val actor = Actor().apply {
-                setBounds(bounds.x, bounds.y, bounds.width, bounds.height)
-                addListener(CustomUnitActionButtonInput({ session }, { true }, name,
-                    beginTargeting = { targeting = it; true }))
-            }
-            press(actor, true)
+            val actionId = "unit-action:$name"
+            val hud = HeadlessHudActionHarness({ session }, onExclusiveOverride = { key, cancel ->
+                if (cancel) session.unitAction(name, cancelQueued = true)
+                else if (key.isTargetAction) targeting = name
+            })
+            hud.fireKey(actionId, InputEvent.Type.touchDown)
             assertNull(targeting)
-            press(actor, false)
+            hud.fireKey(actionId, InputEvent.Type.touchUp)
             assertEquals(name, targeting)
             assertEquals(250L, session.observation.balance)
             val point = Position(520.0, 300.0)
@@ -107,8 +104,8 @@ class NautilusNativePanelTest {
             assertIs<ActionResult.Accepted>(session.unitAction(name, target = point))
             assertEquals(0L, session.observation.balance)
             assertTrue(session.actionMenu.unitActions.single { it.name == name }.cancellable)
-            press(actor, true, Input.Buttons.RIGHT)
-            press(actor, false, Input.Buttons.RIGHT)
+            hud.fireKey(actionId, InputEvent.Type.touchDown, Input.Buttons.RIGHT)
+            hud.fireKey(actionId, InputEvent.Type.touchUp, Input.Buttons.RIGHT)
             assertEquals(250L, session.observation.balance)
             assertFalse(session.actionMenu.unitActions.single { it.name == name }.queued)
         }
@@ -175,24 +172,21 @@ class NautilusNativePanelTest {
         val scene = base.copy(units = listOf(UnitSpawn("mother", "p1", "nautilusSubmarineSurface", Position(500.0, 300.0), 90.0)),
             combatContract = CombatContract(12345, -1, mapOf("mother" to 8L), 9L))
         SandboxSession(scene).use { session ->
+            val hud = HeadlessHudActionHarness({ session })
+            val actionId = "unit-action:dive"
             session.select(Position(500.0, 300.0))
-            val bounds = com.badlogic.gdx.math.Rectangle(0f, 0f, 100f, 52f)
-            val actor = Actor().apply {
-                setBounds(bounds.x, bounds.y, bounds.width, bounds.height)
-                addListener(CustomUnitActionButtonInput({ session }, { true }, "dive"))
-            }
-            press(actor, true); press(actor, false)
+            hud.clickKey(actionId, Input.Buttons.LEFT)
             session.tick()
             assertTrue(session.actionMenu.unitActions.single { it.name == "dive" }.queued)
-            press(actor, false, Input.Buttons.RIGHT)
+            hud.fireKey(actionId, InputEvent.Type.touchUp, Input.Buttons.RIGHT)
             assertTrue(session.actionMenu.unitActions.single { it.name == "dive" }.queued)
-            press(actor, true, Input.Buttons.RIGHT)
+            hud.fireKey(actionId, InputEvent.Type.touchDown, Input.Buttons.RIGHT)
             session.select(Position(0.0, 0.0)); session.select(Position(500.0, 300.0))
-            press(actor, false, Input.Buttons.RIGHT)
+            hud.fireKey(actionId, InputEvent.Type.touchUp, Input.Buttons.RIGHT)
             assertTrue(session.actionMenu.unitActions.single { it.name == "dive" }.queued)
-            press(actor, true, Input.Buttons.RIGHT)
+            hud.fireKey(actionId, InputEvent.Type.touchDown, Input.Buttons.RIGHT)
             assertTrue(session.actionMenu.unitActions.single { it.name == "dive" }.queued)
-            press(actor, false, Input.Buttons.RIGHT)
+            hud.fireKey(actionId, InputEvent.Type.touchUp, Input.Buttons.RIGHT)
             assertFalse(session.actionMenu.unitActions.single { it.name == "dive" }.queued)
             repeat(135) { session.tick() }
             assertEquals("nautilusSubmarineSurface", session.observation.units.single().typeId)
@@ -204,34 +198,20 @@ class NautilusNativePanelTest {
         val scene = base.copy(units = listOf(UnitSpawn("mother", "p1", "nautilusSubmarine", Position(500.0, 300.0), 90.0)),
             combatContract = CombatContract(12345, -1, mapOf("mother" to 8L), 9L))
         SandboxSession(scene).use { session ->
+            val hud = HeadlessHudActionHarness({ session })
             session.select(Position(500.0, 300.0))
-            fun card(name: String): Actor {
-                val bounds = com.badlogic.gdx.math.Rectangle(0f, 0f, 100f, 52f)
-                // Action layout is now dynamically tiled in 2 columns by HudActionPanel
-                return Actor().apply {
-                    setBounds(bounds.x, bounds.y, bounds.width, bounds.height)
-                    addListener(CustomUnitActionButtonInput({ session }, { true }, name))
-                }
-            }
-            val surface = card("surface")
-            press(surface, false)
+            hud.fireKey("unit-action:surface", InputEvent.Type.touchUp)
             assertFalse(session.actionMenu.unitActions.single { it.name == "surface" }.queued)
-            press(surface, true)
+            hud.fireKey("unit-action:surface", InputEvent.Type.touchDown)
             assertFalse(session.actionMenu.unitActions.single { it.name == "surface" }.queued)
-            press(surface, false)
+            hud.fireKey("unit-action:surface", InputEvent.Type.touchUp)
             assertTrue(session.actionMenu.unitActions.single { it.name == "surface" }.queued)
             session.tick()
             assertEquals("nautilusSubmarineSurface", session.observation.units.single().typeId)
-            val dive = card("dive")
-            press(dive, true); press(dive, false)
+            hud.clickKey("unit-action:dive", Input.Buttons.LEFT)
             assertTrue(session.actionMenu.unitActions.single { it.name == "dive" }.queued)
             repeat(135) { session.tick() }
             assertEquals("nautilusSubmarine", session.observation.units.single().typeId)
         }
     }
-
-    private fun press(actor: Actor, down: Boolean, button: Int = Input.Buttons.LEFT) = actor.fire(InputEvent().apply {
-        type = if (down) InputEvent.Type.touchDown else InputEvent.Type.touchUp
-        this.button = button; pointer = 0; stageX = actor.x + 10f; stageY = actor.y + 10f; touchFocus = false
-    })
 }

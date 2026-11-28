@@ -1,7 +1,5 @@
 package com.rustedwarfare.reforge.client
 
-import com.badlogic.gdx.Input
-import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.rustedwarfare.reforge.core.content.ContentErrorCode
 import com.rustedwarfare.reforge.core.content.ContentLoader
@@ -34,34 +32,27 @@ class ModSelectionButtonTest {
             fun button() = session.actionMenu.unitActions.singleOrNull { it.title == "Boost flight" }
             fun select(id: String, mode: SelectionMode = SelectionMode.REPLACE) =
                 session.select(session.observation.units.single { it.unitId == id }.displayedBodyPosition(), mode)
-            val input = CustomUnitActionButtonInput({ session }, { true }, "afterBurn")
-            val actor = Actor().apply { setBounds(752f, 188f, 84f, 40f); addListener(input) }
-            fun event(typeValue: InputEvent.Type) = actor.fire(InputEvent().apply {
-                type = typeValue
-                button = Input.Buttons.LEFT
-                pointer = 0
-                stageX = 762f; stageY = 198f
-                touchFocus = false
-            })
+            val hud = HeadlessHudActionHarness({ session })
+            val actionId = "unit-action:afterBurn"
 
             assertNull(button())
             select("one")
             assertEquals("afterBurn", button()?.name)
-            event(InputEvent.Type.touchDown)
+            assertTrue(hud.fireKey(actionId, InputEvent.Type.touchDown))
             select("two", SelectionMode.ADD)
             assertEquals(setOf("one", "two"), session.selectedIds)
             assertNull(button())
             assertTrue(session.actionMenu.unitActions.none { it.name == "afterBurn" })
-            event(InputEvent.Type.touchUp)
+            hud.fireKey(actionId, InputEvent.Type.touchUp)
             assertTrue(session.observation.units.filter { it.ownerPlayerId == "p1" }
                 .all { it.unitActions?.queue.orEmpty().isEmpty() })
             select("enemy")
             assertEquals("enemy", session.selectedId)
             assertNull(button())
-            event(InputEvent.Type.touchDown)
-            assertFalse(input.pressed)
+            assertFalse(hud.fireKey(actionId, InputEvent.Type.touchDown))
             select("two")
-            event(InputEvent.Type.touchDown); event(InputEvent.Type.touchUp)
+            hud.fireKey(actionId, InputEvent.Type.touchDown)
+            hud.fireKey(actionId, InputEvent.Type.touchUp)
             session.tick()
             assertEquals("aaBeamGunship_afterburn", session.observation.units.single { it.unitId == "two" }.typeId)
             assertEquals("aaBeamGunship", session.observation.units.single { it.unitId == "one" }.typeId)

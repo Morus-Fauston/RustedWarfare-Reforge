@@ -13,14 +13,11 @@ class BuildingMaintenanceTest {
             val input = SandboxInput({ session }, { map }, { x, y -> Position(x.toDouble(), y.toDouble()) },
                 { true }, { false }, { false })
             var choices = 0
-            val card = ReclaimButtonInput({ session }, { true }, {
-                choices++; assertTrue(input.beginReclaim())
-            }, modeRevision = { input.modeRevision })
-            val actor = com.badlogic.gdx.scenes.scene2d.Actor().apply { setBounds(0f, 0f, 84f, 54f); addListener(card) }
-            fun fire(down: Boolean) = actor.fire(com.badlogic.gdx.scenes.scene2d.InputEvent().apply {
-                type = if (down) com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDown else com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchUp
-                button = com.badlogic.gdx.Input.Buttons.LEFT; pointer = 0; stageX = 10f; stageY = 10f; touchFocus = false
+            val hud = HeadlessHudActionHarness({ session }, { input }, onExclusiveOverride = { key, _ ->
+                if (key.id == "choose-reclaim") { choices++; assertTrue(input.beginReclaim()) }
             })
+            fun fire(down: Boolean) = hud.fireKey("choose-reclaim",
+                if (down) com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDown else com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchUp)
             fire(true)
             assertTrue(input.keyDown(com.badlogic.gdx.Input.Keys.P))
             assertTrue(input.patrolMode)
@@ -40,12 +37,11 @@ class BuildingMaintenanceTest {
         SandboxSession(reclaimCardScene()).use { session ->
             session.select(Position(120.0, 170.0))
             var choices = 0
-            val card = ReclaimButtonInput({ session }, { true }, { choices++ })
-            val actor = com.badlogic.gdx.scenes.scene2d.Actor().apply { setBounds(0f, 0f, 84f, 54f); addListener(card) }
-            fun fire(kind: com.badlogic.gdx.scenes.scene2d.InputEvent.Type, x: Float) = actor.fire(com.badlogic.gdx.scenes.scene2d.InputEvent().apply {
-                type = kind; button = com.badlogic.gdx.Input.Buttons.LEFT; pointer = 0
-                stageX = x; stageY = 10f; touchFocus = false
+            val hud = HeadlessHudActionHarness({ session }, onExclusiveOverride = { key, _ ->
+                if (key.id == "choose-reclaim") choices++
             })
+            fun fire(kind: com.badlogic.gdx.scenes.scene2d.InputEvent.Type, x: Float) =
+                hud.fireKey("choose-reclaim", kind, offsetX = x)
             fire(com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDown, 10f)
             fire(com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDragged, 100f)
             fire(com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDragged, 10f)
@@ -154,19 +150,17 @@ class BuildingMaintenanceTest {
         val map = MapProjection(600.0, 400.0)
         val input = SandboxInput({ current }, { map }, { x, y -> Position(x.toDouble(), y.toDouble()) },
             { active }, { false }, { false })
-        val card = ReclaimButtonInput({ current }, { active }, { input.beginReclaim() })
-        val actor = com.badlogic.gdx.scenes.scene2d.Actor().apply { setBounds(0f, 0f, 84f, 54f); addListener(card) }
-        fun fire(down: Boolean, x: Float = 10f) = actor.fire(com.badlogic.gdx.scenes.scene2d.InputEvent().apply {
-            type = if (down) com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDown else com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchUp
-            button = com.badlogic.gdx.Input.Buttons.LEFT; pointer = 0; stageX = x; stageY = 10f; touchFocus = false
-        })
+        val hud = HeadlessHudActionHarness({ current }, { input }, { active })
+        fun fire(down: Boolean, x: Float = 10f) = hud.fireKey("choose-reclaim",
+            if (down) com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDown else com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchUp,
+            offsetX = x)
         fun noTask() = assertTrue(current.observation.units.filter { it.typeId == "builder" }.all { it.tasks.isEmpty() })
         val x = map.x(190.0).toInt(); val y = map.y(170.0).toInt()
         try {
-            fire(true); fire(false, 100f); assertFalse(input.reclaimMode); noTask()
+            fire(true); fire(false, 120f); assertFalse(input.reclaimMode); noTask()
             fire(true); current.select(Position(120.0, 210.0)); current.select(Position(120.0, 170.0)); fire(false)
             assertFalse(input.reclaimMode); noTask()
-            fire(true); active = false; card.cancel(); input.cancel(); active = true; fire(false)
+            fire(true); active = false; hud.cancel(); input.cancel(); active = true; fire(false)
             assertFalse(input.reclaimMode); noTask()
             fire(true); fire(false); assertTrue(input.reclaimMode)
             assertTrue(input.keyDown(com.badlogic.gdx.Input.Keys.ESCAPE)); assertFalse(input.reclaimMode); noTask()

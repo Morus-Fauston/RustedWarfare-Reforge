@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.6.16 (2026-11-29 04:36)
+
+### 架构改进
+
+- **局内运行宿主抽离与 `BootstrapScreen` 薄协调壳收敛（`InGameMatchScreen` / `BootstrapScreen`）**：将局内 60Hz 固定步进时钟、战场多 Pass 渲染与裁剪、现代 HUD 五组件编排、`F3` 调试叠层与 `/` 沙盒控制台状态机、触屏镜头摇杆、`LiveHotspotProfiler` 采样归档及局内自动化状态快照独立抽离为 `InGameMatchScreen`，使 `BootstrapScreen` 收敛为协调局外 `AppShell` 各屏幕、异步沙盒准备与设置存储的薄顶层壳，并将临时设置目录清理从 `deleteOnExit()` 收口至 `dispose()` 确定性删除。
+- **旧版 `nativePanel` 死分支与 12 个废弃输入类物理清零（`BootstrapScreen` / `ActionPresentation` / `HudActionPanel`）**：连根移除 `BootstrapScreen` 中 `nativePanel = false` 下仍在每帧空转排版的 `syncProductionCards`、`syncConstructionCards`、`updatePacingHud`、`depthButton` 与旧面板挂载死代码，物理删除 `OwnedActionInput`、`UpgradeButtonInput`、`CustomUnitActionButtonInput`、`ProductionButtonInput`、`EconomyUpgradeInput`、`FactoryUpgradeInput`、`ConstructionButtonInput`、`ReclaimButtonInput`、`AmphibiousFlightButtonInput`、`SubmarineDepthButtonInput`、`TransportUnloadButtonInput` 及 `BattleActionList` 共 12 个废弃源码文件（将仍被复用的 `ActionMenuView.battleActions()` 无损迁至 `ActionPresentation`），100% 保持新 HUD 既有 `DrawnAction` ID 契约零回归；同步在 `HudActionPanel` 为共用命令键、模块槽键与专属动作键补齐按压所有权令牌与 `cancelActivePresses()` 清理，阻断跨选区、跨槽位、跨目标模式或同单位原地升级完成后的陈旧释放误触发。
+
+### 修复
+
+- **TMX 遭遇战地图单位别名错配与内置地图/图集重复解压修复（`TmxTilesetSupport` / `DynamicMapBackdrop` / `BootstrapScreen`）**：修复 `TmxTilesetSupport.originalUnitAliases` 将原版 `.tmx` 预置 `"heavymech"`、`"scoutbot"` 错误映射为不存在的 `"mechLarge"`、`"scoutBot"` 导致预置重型导弹机甲与机器蟹被静默跳过的问题（修正为 `"mechHeavyMissile"` 与 `"robotCrab"`）；将内置地图与占位图集合并为单进程单次解压缓存 `cachedPackagedRoot`，移除在 Android 进程销毁时失效的 `deleteOnExit()` 钩子并在 `BootstrapScreen.dispose()` 接入 `TilesetAtlasResolver.clearExtractedCache()` 确定性清理，同时联动 `OutGameMapCatalog.invalidateCache()` 与缓存 `.tmx` 存活性校验以根除清理后悬空死路径。
+- **紧凑视口顶部目标模式提示卡叠压左上系统条修复（`HudActionPanel` / `InGameMatchScreen`）**：修复在 `960×640` 等紧凑视口下进入建造放置或地面选点模式时，按战场水平居中定位的顶部目标模式提示卡左端叠压遮挡左上系统条 `4×` 倍速按钮的问题；改为消费左上系统条实时右/下边界做安全水平避让（超窄视口水平净空不足时自动下移至系统条下方）。
+
+### 调整
+
+- **三端默认基础内容包常量单点化收口（`DefaultBaseContentPack` / `UserSettingsStore` / `WindowsLaunchOptions` / `AndroidLauncher`）**：新增 `DefaultBaseContentPack` 单一共享常量统一承载默认基础内容包 ID 与相对路径（当前保持指向 `"phase-seven.json"` / `"phase-seven-sandbox/json/package"`），消除客户端设置、桌面启动选项与 Android 启动器的多处分散硬编码。
+
+### 技术
+
+- **现代 HUD 无头测试夹具迁移、真 GL 三主题实窗核验与独立双审**：新增零 GL 现代面板测试夹具 `HeadlessHudActionHarness`（在 `finally` 严格还原 `Gdx.app`/`Gdx.graphics` 不污染其他无头测试）并将原引用已删旧输入类的 23 个客户端单测无损迁移至真实 `HudActionPanel` 链路，新增 `EngP018002MatchScreenAndTmxTest` 覆盖 TMX 别名零跳过、单次解压与 `dispose()` 清理重建、死代码物理清零、`DrawnAction` ID 契约及 `960×640` 目标卡零叠压断言；通过公开 6 套短测（`163/163`）、`platform-basics` 等 4 套机制测试、`:pc:installDist`、`:android:compileDebugKotlin` 及双根 `workspace_layout.py` 检查，完成 `1920×1080`（`dark` / `white` / `bone`）与 `960×640`（`dark`）共 24 张后台真 GL 实窗进退局截图采样，经全新上下文独立非作者代码整审与独立视觉审查双审 R02 定向复核通过（双 0 必修）。
+
+---
+
 ## v0.6.15 (2026-11-29 02:46)
 
 ### 架构改进

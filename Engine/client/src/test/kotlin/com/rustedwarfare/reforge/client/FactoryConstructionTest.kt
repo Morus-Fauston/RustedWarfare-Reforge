@@ -502,21 +502,15 @@ class FactoryConstructionTest {
         val scene = base.copy(units = listOf(UnitSpawn("factory", "p1", "landFactory", Position(190.0, 290.0), 0.0)),
             combatContract = CombatContract(1, -1, mapOf("factory" to 1L), 2L))
         SandboxSession(scene).use { session ->
+            val hud = HeadlessHudActionHarness({ session })
             session.select(Position(190.0, 290.0))
             for (type in listOf("builder", "c_tank")) {
-                val actor = com.badlogic.gdx.scenes.scene2d.Actor().apply { setBounds(0f, 0f, 84f, 64f) }
-                actor.addListener(ProductionButtonInput({ session }, { true }, typeId = { type }))
-                fun fire(eventType: com.badlogic.gdx.scenes.scene2d.InputEvent.Type, button: Int) {
-                    actor.fire(com.badlogic.gdx.scenes.scene2d.InputEvent().apply {
-                        this.type = eventType; this.button = button; pointer = 0
-                        stageX = 10f; stageY = 10f; touchFocus = false
-                    })
-                }
-                fire(com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDown, com.badlogic.gdx.Input.Buttons.LEFT)
-                fire(com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchUp, com.badlogic.gdx.Input.Buttons.LEFT)
+                val actionId = "produce:$type"
+                hud.fireKey(actionId, com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDown, com.badlogic.gdx.Input.Buttons.LEFT)
+                hud.fireKey(actionId, com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchUp, com.badlogic.gdx.Input.Buttons.LEFT)
                 assertEquals(type, session.selectedFactoryQueue!!.items.last().typeId)
-                fire(com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDown, com.badlogic.gdx.Input.Buttons.RIGHT)
-                fire(com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchUp, com.badlogic.gdx.Input.Buttons.RIGHT)
+                hud.fireKey(actionId, com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDown, com.badlogic.gdx.Input.Buttons.RIGHT)
+                hud.fireKey(actionId, com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchUp, com.badlogic.gdx.Input.Buttons.RIGHT)
                 assertTrue(session.selectedFactoryQueue!!.items.isEmpty())
                 assertEquals(1750.0, session.observation.credits)
             }

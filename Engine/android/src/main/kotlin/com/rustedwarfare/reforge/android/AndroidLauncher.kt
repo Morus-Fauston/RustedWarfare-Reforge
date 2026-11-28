@@ -5,6 +5,8 @@ import android.os.Bundle
 import com.badlogic.gdx.backends.android.AndroidApplication
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration
 import com.rustedwarfare.reforge.client.BootstrapScreen
+import com.rustedwarfare.reforge.client.DefaultBaseContentPack
+import com.rustedwarfare.reforge.client.UserSettingsStore
 import java.io.File
 
 class AndroidLauncher : AndroidApplication() {
@@ -24,10 +26,18 @@ class AndroidLauncher : AndroidApplication() {
                 "abis" to android.os.Build.SUPPORTED_ABIS.toList(), "content" to content.absolutePath,
                 "restoredActivity" to (savedInstanceState != null), "lifecyclePolicy" to "pause-no-catchup-destroy-new-match",
                 "development" to development))
-            val userSettingsStore = com.rustedwarfare.reforge.client.UserSettingsStore(
+            val userSettingsStore = UserSettingsStore(
                 File(filesDir.canonicalFile, "settings.json").toPath(),
             )
-            val screen = BootstrapScreen(File(content, "TestLab/local/P002-知识沙盒输入").toPath(), run, touchControls = true,
+            val packagedBaseDir = File(content, DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH)
+            val initialRoot = if (File(packagedBaseDir, "pack.json").isFile &&
+                userSettingsStore.effective.enabledContentPacks.lastOrNull() == DefaultBaseContentPack.ID
+            ) {
+                packagedBaseDir.toPath()
+            } else {
+                File(content, DefaultBaseContentPack.LEGACY_ANDROID_ASSET_SUBPATH).toPath()
+            }
+            val screen = BootstrapScreen(initialRoot, run, touchControls = true,
                 development = development, userSettingsStore = userSettingsStore)
             sandbox = screen
             initialize(screen,

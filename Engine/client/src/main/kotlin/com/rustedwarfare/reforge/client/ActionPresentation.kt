@@ -453,3 +453,58 @@ internal fun nuclearLaunchMember(view: PlayerObservation, ids: Set<String>, canc
                 it.name == "launchNuke" && if (cancelling) it.queueIndex != null else it.available
             } == true } ?: members.firstOrNull()
         }
+
+internal data class BattleActionRow(
+    val id: String,
+    val title: String,
+    val enabled: Boolean,
+    val cancelId: String? = null,
+    val cancelEnabled: Boolean = false,
+    val target: Boolean = false,
+    val attachment: Pair<String, String>? = null,
+    val hint: String = "",
+    val iconType: String? = null,
+    val progress: Float? = null,
+)
+
+internal fun ActionMenuView.battleActions(): List<BattleActionRow> = buildList {
+    for (entry in production) add(BattleActionRow("produce:${entry.typeId}",
+        "${entry.title}\n$${entry.price}" + if (entry.count > 0) " · ${entry.count}" else "",
+        entry.affordable, "cancel-production:${entry.typeId}", entry.count > 0, hint = entry.tooltip,
+        iconType = entry.typeId, progress = entry.progress))
+    for (entry in upgrades) add(BattleActionRow("upgrade:${entry.actionKey}", entry.cardText.replace('\n', ' '),
+        entry.affordable && entry.progress == null, "cancel-upgrade:${entry.actionKey}", entry.progress != null, hint = entry.tooltip,
+        iconType = entry.targetTypeId, progress = entry.progress))
+    for (entry in unitActions) {
+        val status = entry.progress?.let { " · ${(it * 100).toInt()}%" }.orEmpty()
+        add(BattleActionRow("unit-action:${entry.name}", entry.title + status, entry.available,
+            "cancel-unit-action:${entry.name}".takeIf { entry.cancellable }, entry.cancellable,
+            target = entry.groundTargeted, attachment = entry.attachmentContext, hint = entry.tooltip,
+            iconType = entry.iconTypeId, progress = entry.progress))
+    }
+    for (entry in construction) add(BattleActionRow("choose-construction:${entry.typeId}",
+        "${entry.panelTitle}\n$${entry.price}", true, target = true, hint = entry.tooltip, iconType = entry.typeId))
+    depthAction?.let { add(BattleActionRow(if (it.surface) "submarine-surface" else "submarine-dive", it.title, true, hint = it.tooltip)) }
+    flightAction?.let { add(BattleActionRow(if (it.flying) "amphibious-fly" else "amphibious-dive", it.title, it.available, hint = it.tooltip)) }
+    transportAction?.let { add(BattleActionRow(if (it.unloading) "transport-unload" else "transport-cancel-unload",
+        "${it.title}\n${it.occupiedSlots}/${it.capacity} · ${it.passengerCount}", it.available,
+        hint = "${it.title}\nCargo ${it.occupiedSlots} / ${it.capacity}\nPassengers ${it.passengerCount}")) }
+    if (canMaintain) add(BattleActionRow("choose-reclaim", "Reclaim", true, target = true, hint = reclaimTooltip))
+    if (canRepair) add(BattleActionRow("choose-repair", "Repair", true, target = true, hint = repairTooltip))
+}
+
+internal fun desktopPrimaryHeading(
+    menu: ActionMenuView,
+    unit: UnitObservation?,
+    selectedIds: Set<String>,
+): String? = menu.selectedTitle?.let { title ->
+    val hp = unit?.health
+    val maximum = unit?.maxHealth
+    val owner = if (selectedIds.size > 1 && unit != null) {
+        val number = selectedIds.sorted().indexOf(unit.unitId) + 1
+        "$title · Primary #$number"
+    } else title
+    val health = if (hp != null && maximum != null) "\n${hp.toInt()} / ${maximum.toInt()} HP" else ""
+    val cargo = unit?.transport?.let { "\nCargo ${it.occupiedSlots}/${it.capacity} · ${it.passengerCount}" }.orEmpty()
+    owner + health + cargo
+}

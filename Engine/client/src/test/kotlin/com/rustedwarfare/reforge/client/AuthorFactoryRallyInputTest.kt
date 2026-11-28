@@ -97,12 +97,9 @@ class AuthorFactoryRallyInputTest {
             val action = session.actionMenu.unitActions.single { it.name == "setRally" }
             assertTrue(action.available && action.groundTargeted)
             assertFalse(action.cancellable)
-            val actor = Actor().apply { setSize(100f, 32f) }
-            val listener = CustomUnitActionButtonInput({ session }, { true }, action.name, beginTargeting = input::beginGroundAction)
+            val hud = HeadlessHudActionHarness({ session }, { input })
             fun press(button: Int) {
-                val event = InputEvent().also { it.listenerActor = actor }
-                assertTrue(listener.touchDown(event, 50f, 16f, 0, button))
-                listener.touchUp(event, 50f, 16f, 0, button)
+                assertTrue(hud.clickKey("unit-action:${action.name}", button))
             }
             press(Input.Buttons.LEFT)
             assertEquals("setRally", input.groundActionName)

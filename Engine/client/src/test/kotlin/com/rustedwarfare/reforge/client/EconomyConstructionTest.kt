@@ -376,31 +376,28 @@ class EconomyConstructionTest {
         val scene = base.copy(units = listOf(
             UnitSpawn("worker", "p1", "builder", Position(120.0, 290.0), 90.0),
             UnitSpawn("other", "p1", "builder", Position(120.0, 210.0), 90.0)),
+            economyContract = EconomyContract(mapOf("p1" to 5000L, "p2" to 0L)),
             combatContract = CombatContract(1, -1, mapOf("worker" to 1L, "other" to 2L), 3L))
         SandboxSession(scene).use { session ->
             var active = true
             session.select(Position(120.0, 290.0))
             val input = SandboxInput({ session }, { MapProjection(600.0, 400.0) }, { x, y -> Position(x.toDouble(), y.toDouble()) },
                 { true }, { false }, { false })
+            val hud = HeadlessHudActionHarness({ session }, { input }, { active })
             for (type in listOf("extractorT1", "landFactory", "fabricatorT1")) {
-                val actor = com.badlogic.gdx.scenes.scene2d.Actor().apply { setBounds(0f, 0f, 84f, 54f) }
-                val listener = ConstructionButtonInput({ session }, { active }, type, { input.beginConstruction(it) })
-                actor.addListener(listener)
+                val actionId = "choose-construction:$type"
                 fun fire(eventType: com.badlogic.gdx.scenes.scene2d.InputEvent.Type, x: Float = 10f) {
-                    actor.fire(com.badlogic.gdx.scenes.scene2d.InputEvent().apply {
-                        this.type = eventType; button = com.badlogic.gdx.Input.Buttons.LEFT; pointer = 0
-                        stageX = x; stageY = 10f; touchFocus = false
-                    })
+                    hud.fireKey(actionId, eventType, offsetX = x)
                 }
                 fire(com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDown)
                 fire(com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchUp)
                 assertEquals(type, input.constructionTypeId)
                 input.cancel()
                 fire(com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDown)
-                fire(com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchUp, 90f)
+                fire(com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchUp, 120f)
                 assertNull(input.constructionTypeId)
                 fire(com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDown)
-                listener.cancel()
+                hud.cancel()
                 fire(com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchUp)
                 assertNull(input.constructionTypeId)
                 fire(com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDown)
@@ -426,6 +423,7 @@ class EconomyConstructionTest {
         val scene = base.copy(units = listOf(
             UnitSpawn("worker", "p1", "builder", Position(120.0, 290.0), 90.0),
             UnitSpawn("other", "p1", "builder", Position(120.0, 210.0), 90.0)),
+            economyContract = EconomyContract(mapOf("p1" to 5000L, "p2" to 0L)),
             combatContract = CombatContract(1, -1, mapOf("worker" to 1L, "other" to 2L), 3L))
         SandboxSession(scene).use { session ->
             session.select(Position(120.0, 290.0)); session.saveGroup(1)

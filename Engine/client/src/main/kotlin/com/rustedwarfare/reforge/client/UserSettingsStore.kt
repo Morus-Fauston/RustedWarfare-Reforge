@@ -163,7 +163,7 @@ data class UserSettings(
         const val CURRENT_SCHEMA_VERSION: Int = 1
         const val BASE_RESOURCE_PACK_ID: String = "reforge:base"
         const val BASE_THEME_OPTION_ID: String = "theme"
-        const val DEFAULT_BASE_CONTENT_PACK_ID: String = "phase-seven.json"
+        const val DEFAULT_BASE_CONTENT_PACK_ID: String = DefaultBaseContentPack.ID
         const val MIN_UI_SCALE_MULTIPLIER: Float = 0.75f
         const val MAX_UI_SCALE_MULTIPLIER: Float = 1.50f
         const val MIN_SENSITIVITY: Float = 0.25f
