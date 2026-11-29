@@ -209,11 +209,29 @@ internal class HudActionPanel(
         }
     }
 
-    private val commonButtons: List<CommonButtonActor> = List(3) { idx ->
-        CommonButtonActor(idx, this) { id ->
-            touchPreview.clear()
-            onCommonCommand(id)
-        }.also { commonGroup.addActor(it) }
+    private val commonButtons = ArrayList<CommonButtonActor>(6)
+
+    private fun ensureCommonButtonPool(size: Int) {
+        while (commonButtons.size < size) {
+            val idx = commonButtons.size
+            val actor = CommonButtonActor(idx, this) { id ->
+                touchPreview.clear()
+                onCommonCommand(id)
+            }
+            commonGroup.addActor(actor)
+            commonButtons.add(actor)
+        }
+    }
+
+    private fun measureRequiredCommonButtonWidth(m: HudCommonCommandModel): Float {
+        val iconW = if (commandIconProvider(m.iconName) != null) 17f else 0f
+        glyphLayout.setText(commandFont(), m.label)
+        val labelW = glyphLayout.width
+        val hkW = if (m.hotkey.isNotEmpty()) {
+            glyphLayout.setText(smallMonoFont(), m.hotkey)
+            glyphLayout.width + 4f
+        } else 0f
+        return iconW + labelW + hkW + 8f
     }
 
     // --- 2. Scrollable 2-column exclusive keys ---
@@ -554,6 +572,14 @@ internal class HudActionPanel(
     internal fun exclusiveKeyActorForTest(actionId: String): Actor? = keyActors[actionId]
     internal fun isKeyPressedForTest(actionId: String): Boolean = keyActors[actionId]?.pressed == true
     internal fun slotActorForTest(slotNumber: Int): Actor? = slotActors[slotNumber]
+    internal fun commonCommandActorForTest(commandId: String): Actor? =
+        commonButtons.firstOrNull { it.isVisible && it.model?.id == commandId }
+    internal fun commonButtonBoundsForTest(): List<Pair<String, Rectangle>> =
+        commonButtons.mapNotNull { btn ->
+            val m = btn.model ?: return@mapNotNull null
+            if (!btn.isVisible) return@mapNotNull null
+            m.id to Rectangle(btn.x, btn.y, btn.width, btn.height)
+        }
 
     /** True if a touch preview tooltip card is currently open. */
     val hasTouchPreview: Boolean get() = touchControls && touchPreview.active
@@ -667,8 +693,19 @@ internal class HudActionPanel(
         val padV = UiTokens.SIDEBAR_PAD_V
         var cursorY = anchorTopY - padV
 
-        // 1. Pinned common command bar + optional owner subtitle
-        val commonH = if (actionSnapshot.showCommonBar) UiTokens.commonKeyHeight(touchControls) else 0f
+        // 1. Pinned dynamic 1..6-key common command bar + optional owner subtitle (Spec §5.4)
+        val commonCmds = if (actionSnapshot.showCommonBar) actionSnapshot.commonCommands else emptyList()
+        val commonGrid = if (commonCmds.isNotEmpty()) {
+            computeCommonCommandGrid(
+                commands = commonCmds,
+                availWidth = anchorWidth,
+                keyHeight = UiTokens.commonKeyHeight(touchControls),
+                gap = UiTokens.KEY_GAP,
+                touchControls = touchControls,
+                measureRequiredWidth = ::measureRequiredCommonButtonWidth,
+            )
+        } else null
+        val commonH = commonGrid?.totalHeight ?: 0f
         val ownerH = if (actionSnapshot.ownerSubtitle != null) OWNER_LINE_H else 0f
         val pinnedH = commonH + (if (commonH > 0f && ownerH > 0f) 4f else 0f) + ownerH
 
@@ -676,17 +713,17 @@ internal class HudActionPanel(
             val groupY = cursorY - pinnedH
             commonGroup.setBounds(anchorLeft, groupY, anchorWidth, pinnedH)
             commonGroup.isVisible = true
-            if (actionSnapshot.showCommonBar) {
-                val gap = UiTokens.KEY_GAP
-                val btnW = ((anchorWidth - gap * 2f) / 3f).coerceAtLeast(36f)
-                val btnY = pinnedH - commonH
+            if (commonGrid != null && commonCmds.isNotEmpty()) {
+                ensureCommonButtonPool(commonCmds.size)
+                val gridBottomY = pinnedH - commonH
                 for (i in commonButtons.indices) {
-                    val m = actionSnapshot.commonCommands.getOrNull(i)
                     val btn = commonButtons[i]
+                    val m = commonCmds.getOrNull(i)
+                    val cell = commonGrid.bounds.getOrNull(i)
                     btn.model = m
-                    btn.isVisible = m != null
-                    if (m != null) {
-                        btn.setBounds(i * (btnW + gap), btnY, btnW, commonH)
+                    btn.isVisible = m != null && cell != null
+                    if (m != null && cell != null) {
+                        btn.setBounds(cell.x, gridBottomY + cell.y, cell.width, cell.height)
                     }
                 }
             } else {
@@ -853,14 +890,17 @@ internal class HudActionPanel(
         val cy = y + h * 0.5f + 0.5f
         val iconRegion = commandIconProvider(m.iconName)
         val iconSz = 13f
-        glyphLayout.setText(commandFont(), m.label)
-        val labelW = glyphLayout.width
         val hasHk = m.hotkey.isNotEmpty()
         val hkW = if (hasHk) {
             glyphLayout.setText(smallMonoFont(), m.hotkey)
             glyphLayout.width + 4f
         } else 0f
-        val totalContentW = (if (iconRegion != null) iconSz + 4f else 0f) + labelW + hkW
+        val iconAndGapW = if (iconRegion != null) iconSz + 4f else 0f
+        val maxLabelW = (w - 8f - iconAndGapW - hkW).coerceAtLeast(16f)
+        val labelDraw = ellipsize(commandFont(), m.label, maxLabelW)
+        glyphLayout.setText(commandFont(), labelDraw)
+        val labelW = glyphLayout.width
+        val totalContentW = iconAndGapW + labelW + hkW
         var cx = x + ((w - totalContentW) * 0.5f).coerceAtLeast(4f)
 
         if (iconRegion != null) {
@@ -868,7 +908,7 @@ internal class HudActionPanel(
             batch.draw(iconRegion, cx, cy - iconSz * 0.5f, iconSz, iconSz)
             cx += iconSz + 4f
         }
-        drawTextLeft(batch, commandFont(), m.label, cx, cy, fg, alpha)
+        drawTextLeft(batch, commandFont(), labelDraw, cx, cy, fg, alpha)
         if (hasHk) {
             val hkColor = if (m.active) colors.ink else colors.dim
             drawTextLeft(batch, smallMonoFont(), m.hotkey, cx + labelW + 4f, cy - 0.5f, hkColor, alpha * 0.85f)
@@ -1247,5 +1287,77 @@ internal class HudActionPanel(
         const val SCROLLBAR_W: Float = 6f
         const val OWNER_LINE_H: Float = 16f
 
+        internal data class CommonCommandGridLayout(
+            val rowCount: Int,
+            val totalHeight: Float,
+            val rowSizes: List<Int>,
+            val bounds: List<Rectangle>,
+        )
+
+        /**
+         * Pure 1..6+ key adaptive grid layout per Phase VIII Spec §5.4:
+         * - 1 key: 1x1 (`availWidth`)
+         * - 2 keys: 1x2 (`(availWidth - gap) / 2`)
+         * - 3 keys: 1x3 (`(availWidth - 2*gap) / 3`), wrapping to `2 + 1` if any label exceeds 3-col width or narrow touch
+         * - 4 keys: 2x2 (`(availWidth - gap) / 2`)
+         * - 5 keys: `3 + 2` or `2 + 3` if a 3-key row fits comfortably, otherwise `2 + 2 + 1`
+         * - 6 keys: `2x3` if all 6 fit 3-col width comfortably, otherwise `3x2`
+         */
+        internal fun computeCommonCommandGrid(
+            commands: List<HudCommonCommandModel>,
+            availWidth: Float,
+            keyHeight: Float,
+            gap: Float = UiTokens.KEY_GAP,
+            touchControls: Boolean = false,
+            measureRequiredWidth: (HudCommonCommandModel) -> Float,
+        ): CommonCommandGridLayout {
+            if (commands.isEmpty()) {
+                return CommonCommandGridLayout(0, 0f, emptyList(), emptyList())
+            }
+            val col3W = (availWidth - gap * 2f) / 3f
+            val minComfort3Col = if (touchControls) 64f else 56f
+            fun fitsIn3Col(slice: List<HudCommonCommandModel>): Boolean =
+                col3W >= minComfort3Col && slice.all { measureRequiredWidth(it) <= col3W + 0.5f }
+
+            val rows: List<List<Int>> = when (val n = commands.size) {
+                1 -> listOf(listOf(0))
+                2 -> listOf(listOf(0, 1))
+                3 -> if (fitsIn3Col(commands)) {
+                    listOf(listOf(0, 1, 2))
+                } else {
+                    listOf(listOf(0, 1), listOf(2))
+                }
+                4 -> listOf(listOf(0, 1), listOf(2, 3))
+                5 -> when {
+                    fitsIn3Col(commands.subList(0, 3)) -> listOf(listOf(0, 1, 2), listOf(3, 4))
+                    fitsIn3Col(commands.subList(2, 5)) -> listOf(listOf(0, 1), listOf(2, 3, 4))
+                    else -> listOf(listOf(0, 1), listOf(2, 3), listOf(4))
+                }
+                6 -> if (fitsIn3Col(commands)) {
+                    listOf(listOf(0, 1, 2), listOf(3, 4, 5))
+                } else {
+                    listOf(listOf(0, 1), listOf(2, 3), listOf(4, 5))
+                }
+                else -> (0 until n).chunked(2)
+            }
+
+            val rowCount = rows.size
+            val totalH = rowCount * keyHeight + (rowCount - 1) * gap
+            val bounds = arrayOfNulls<Rectangle>(commands.size)
+            rows.forEachIndexed { rowIdx, indices ->
+                val cols = indices.size
+                val cellW = ((availWidth - (cols - 1) * gap) / cols.toFloat()).coerceAtLeast(36f)
+                val cellY = totalH - (rowIdx + 1) * keyHeight - rowIdx * gap
+                indices.forEachIndexed { colIdx, cmdIdx ->
+                    bounds[cmdIdx] = Rectangle(colIdx * (cellW + gap), cellY, cellW, keyHeight)
+                }
+            }
+            return CommonCommandGridLayout(
+                rowCount = rowCount,
+                totalHeight = totalH,
+                rowSizes = rows.map { it.size },
+                bounds = bounds.map { checkNotNull(it) },
+            )
+        }
     }
 }

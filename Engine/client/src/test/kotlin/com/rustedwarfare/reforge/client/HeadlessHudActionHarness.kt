@@ -45,6 +45,7 @@ internal class HeadlessHudActionHarness(
     private val mapInputProvider: () -> SandboxInput? = { null },
     private val activeProvider: () -> Boolean = { true },
     private val touchControls: Boolean = false,
+    private val languageProvider: () -> UiLanguage = { UiLanguage.EN },
     private val onExclusiveOverride: ((HudActionKeyModel, Boolean) -> Unit)? = null,
 ) {
     private val skin = object : Skin() {
@@ -139,6 +140,7 @@ internal class HeadlessHudActionHarness(
             withHeadlessGdx {
                 val current = sessionProvider()?.takeIf { it.isOpen }
                 val input = mapInputProvider()
+                val lang = languageProvider()
                 val actionSnap = if (current != null) {
                     HudActionProjection.projectActionList(
                         session = current,
@@ -148,6 +150,9 @@ internal class HeadlessHudActionHarness(
                         patrolMode = input?.patrolMode == true,
                         activeGroundActionName = input?.groundActionName,
                         touchControls = touchControls,
+                        language = lang,
+                        attackMoveMode = input?.attackMoveMode == true,
+                        guardMode = input?.guardMode == true,
                     )
                 } else null
                 panel.update(
@@ -160,7 +165,7 @@ internal class HeadlessHudActionHarness(
                     actionSnapshot = actionSnap,
                     targetModeCard = null,
                     primaryUnitId = current?.selectedId,
-                    language = UiLanguage.EN,
+                    language = lang,
                     selectionToken = computeSelectionToken(current),
                 )
             }
@@ -240,7 +245,7 @@ internal class HeadlessHudActionHarness(
     }
 }
 
-private inline fun <T> withHeadlessGdx(block: () -> T): T {
+internal inline fun <T> withHeadlessGdx(block: () -> T): T {
     val prevApp = Gdx.app
     val prevGraphics = Gdx.graphics
     if (prevApp == null) Gdx.app = HeadlessStubApplication

@@ -18,7 +18,8 @@ data class LoadedSandbox(val scenario: Scenario, val visuals: PreparedVisualAsse
                          val startupNotices: List<String> = emptyList(),
                          val resolvedLocalPlayerId: String? = null,
                          val playerColorOverrides: Map<String, Int> = emptyMap(),
-                         val seatDisplayNames: Map<String, String> = emptyMap())
+                         val seatDisplayNames: Map<String, String> = emptyMap(),
+                         val unitLocalizedTexts: Map<String, LocalizedUnitText> = LocalizedMetadata.readUnitTexts(contentSources, inputRoot))
 
 /** The render thread alone consumes results. Cancelled jobs never publish a world or own GL resources. */
 class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?) : AutoCloseable {

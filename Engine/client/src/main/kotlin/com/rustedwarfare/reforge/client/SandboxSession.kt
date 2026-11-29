@@ -12,13 +12,41 @@ import com.rustedwarfare.reforge.core.content.siteConstruction
 import java.util.UUID
 import java.nio.file.Path
 
-data class ProductionActionView(val typeId: String, val title: String, val imagePath: Path, val totalFrames: Int,
-    val price: Long, val rate: Float, val maximumHealth: Double?, val moveSpeed: Double,
-    val count: Int, val progress: Float?, val affordable: Boolean, val tooltip: String = "")
+data class ProductionActionView(
+    val typeId: String,
+    val title: String,
+    val imagePath: Path,
+    val totalFrames: Int,
+    val price: Long,
+    val rate: Float,
+    val maximumHealth: Double?,
+    val moveSpeed: Double,
+    val count: Int,
+    val progress: Float?,
+    val affordable: Boolean,
+    val tooltip: String = "",
+    val durationSeconds: Double? = null,
+    val shieldMax: Float? = null,
+    val energyMax: Float? = null,
+    val attackRange: Double? = null,
+)
 
 data class ProductionNotice(val text: String, val step: Long)
-data class ConstructionActionView(val typeId: String, val title: String, val imagePath: Path, val price: Long,
-    val maximumHealth: Double, val rate: Float, val panelTitle: String = title, val tooltip: String = "")
+data class ConstructionActionView(
+    val typeId: String,
+    val title: String,
+    val imagePath: Path,
+    val price: Long,
+    val maximumHealth: Double,
+    val rate: Float,
+    val panelTitle: String = title,
+    val tooltip: String = "",
+    val durationSeconds: Double? = null,
+    val nominalIncome: Float? = null,
+    val shieldMax: Float? = null,
+    val energyMax: Float? = null,
+    val attackRange: Double? = null,
+)
 enum class PlacementState { CLEAR, BLOCKED, UNEXPLORED }
 data class ConstructionPreview(val typeId: String, val position: Position, val state: PlacementState,
     val cells: List<Pair<Int, Int>>)
@@ -184,7 +212,13 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
 
     internal fun hasContactLayerForView(unit: UnitObservation): Boolean =
         DiagnosticSceneProjector.hasContactLayerForView(unit, scenario.unitDefinitions)
-    private val actionCatalogue = ActionCatalogue(this.scenario.unitDefinitions, this.scenario.nukesEnabled, singleSelectionButtons)
+    private val actionCatalogue = ActionCatalogue(
+        definitions = this.scenario.unitDefinitions,
+        nukesEnabled = this.scenario.nukesEnabled,
+        singleSelectionButtons = singleSelectionButtons,
+        incomeMultiplier = this.scenario.matchRulesContract?.incomeMultiplier ?: 1f,
+        unitLocalizedTexts = options.unitLocalizedTexts,
+    )
     private var menuObservation: PlayerObservation? = null
     private var menuSelectionRevision = -1L
     private var menu: ActionMenuView? = null
@@ -365,6 +399,29 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         }
 
     internal fun unitTitle(type: String) = actionCatalogue.title(type)
+    fun localizedUnitTitle(type: String, language: UiLanguage = UiStrings.currentLanguage, panel: Boolean = false): String =
+        actionCatalogue.localizedTitle(type, language, panel)
+    fun localizedUnitDescription(type: String, language: UiLanguage = UiStrings.currentLanguage): String =
+        actionCatalogue.localizedDescription(type, language)
+    fun isAlliedPlayer(otherPlayerId: String): Boolean {
+        if (otherPlayerId == localPlayerId) return true
+        val ownTeam = scenario.players.firstOrNull { it.playerId == localPlayerId }?.teamId ?: return false
+        val otherTeam = scenario.players.firstOrNull { it.playerId == otherPlayerId }?.teamId ?: return false
+        return ownTeam == otherTeam
+    }
+    fun playerDisplayName(playerId: String, language: UiLanguage = UiStrings.currentLanguage): String {
+        seatDisplayNames[playerId]?.takeIf(String::isNotBlank)?.let { return it }
+        val num = playerId.removePrefix("p").removePrefix("P").toIntOrNull()
+        return if (num != null) UiStrings.format("playerSlot", "N" to num, language = language) else playerId
+    }
+    fun friendlyGuardTargetAt(position: Position): String? {
+        val hitId = unitAt(position, selectionOnly = true) ?: return null
+        val singleSelected = selectedIds.singleOrNull()
+        if (singleSelected != null && hitId == singleSelected) return null
+        val candidate = observation.units.firstOrNull { it.unitId == hitId && it.alive && it.carriedBy == null && it.attachment == null }
+            ?: return null
+        return candidate.unitId.takeIf { isAlliedPlayer(candidate.ownerPlayerId) }
+    }
     internal fun isEmptyAttachmentModule(typeId: String): Boolean = scenario.unitDefinitions[typeId]?.attachmentModule?.empty == true
     val hasEconomicConstruction: Boolean get() = scenario.unitDefinitions.containsKey("extractorT1")
     val selectedUnitInfo: String? get() = actionMenu.selectedUnitInfo

@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.6.20 (2026-11-29 11:13)
+
+### 新增
+
+- **1–6 键自适应共用命令栏与战术指令按钮接线（`HudActionModels` / `HudActionPanel` / `ActionPresentation` / `SandboxSession` / `SandboxInput` / `InGameMatchScreen`）**：移除 `HudActionPanel` 固定 3 键上限与 `1/3` 等宽硬编码，按当前已选己方单位集合的真实能力动态取并集筛选适用共用命令（无武器建造/运输单位展示 `停止 S / 巡逻 P / 守卫 G` 3 键，带武器作战单位或混选展示 `停止 S / 攻击移动 A / 巡逻 P / 守卫 G` 4 键 `2×2` 网格），完整实装 `1 ~ 6` 键自适应网格排版（`212` 净宽、`5` 键距、PC 高 `28` / 触控高 `34`，长文案或窄幅自动折行防截断）；将 `choose-attack-move` 与 `choose-guard` 正式接入局内 HUD 共用命令栏与 `SandboxInput` 目标选点交互，支持激活态二次点击切换关闭、触控 `BACK` 键优先取消选点态防误退局，以及左键按压拖拽取消、按压期选区/模式变更拦截与护航友军漂移防静默降级守卫。
+- **零硬编码通用护盾与武器充能状态条投影（`ActionPresentation` / `HudSidebarModel` / `HudActionModels`）**：基于通用结构化 `ShieldObservation`、`EnergyObservation` 与 `PointDefenseObservation` 字段在右侧选中信息卡原生渲染 `护盾` 与 `能量` 状态条（对无底盘自带护盾但挂载多个独立护盾模块的槽位自动累加各槽护盾容量与当前值），并在不可用技能按键底部同步展示充能恢复进度条，全程零单位 ID 硬编码。
+
+### 架构改进
+
+- **清除 Tooltip 正则反扒与 `"Unit"` 硬编码并切换至结构化双语格式化（`ActionPresentation` / `HudActionModels` / `LocalizedMetadata` / `SandboxFrame` / `SandboxLoader` / `SandboxSession` / `UiStrings`）**：彻底移除 `HudActionModels` 从英文描述字符串正则反扒造价、充能与满仓状态的历史逻辑，清除 `ActionPresentation` 将高阶矿机、制造厂与火炮炮塔写死为 `"Unit"` 及按读秒表硬猜经济建筑的技术债；改为直接从 `UnitDefinition` 与动作契约传递结构化生命、护盾、能量、收入、造价与舰载弹药/核武禁用标记，按当前 `UiLanguage` 优先读取内容包 `displayText_zh` / `displayDescription_zh`（过滤未解析 `"i:..."` 国际化占位键，第三方模组缺失中文说明时保留包内原文描述回退）及 `UiStrings` 双语词条，消除中文模式下的英文穿模。
+
+### 技术
+
+- **动态命令栏、结构化双语提示与护盾充能投影验证及双审闭合**：新增 `EngP018006HudAdaptiveAndTooltipTest`（覆盖 1–6 键全分支网格与触控折行、工兵 3 键/战车 4 键/混选并集与二次点击切换关闭、触控 `BACK` 与选点按压守卫、零正则零 `"Unit"` 静态审计、中英文切换零英文穿模、第三方包描述回退及通用护盾/多槽累加/充能条绑定）；通过全量 `:client:test`、公开 `:pc:test`、`BatchScenarioWorkerParityTest`、`platform-basics`、公开 6 套 `163` 条短测、`:pc:installDist`、`:android:compileDebugKotlin` 及双根布局检查，采集 `960×640` 与 `1920×1080` 三主题共 24 张后台真 GL 实窗截图，经全新上下文独立非作者代码整审（含 R02 定向复核）与全新上下文独立视觉审查双审通过（双 0 必修）。
+
+---
+
 ## v0.6.19 (2026-11-29 09:30)
 
 ### 新增

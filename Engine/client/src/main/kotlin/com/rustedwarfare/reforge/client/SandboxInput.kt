@@ -26,12 +26,25 @@ class SandboxInput(
     private var gesture: MapGesture? = null
     private var ownerButton: Int? = null
     private var pointerPosition: Position? = null
-    private data class PatrolPress(val members: Set<String>, val append: Boolean)
+    private data class PatrolPress(val members: Set<String>, val append: Boolean, val cohortEscort: Boolean = false)
     private var patrolPress: PatrolPress? = null
+    private data class TacticalTargetPress(
+        val session: SandboxSession,
+        val revision: Long,
+        val members: Set<String>,
+        val modeRevision: Long,
+        val append: Boolean,
+        val cohortEscort: Boolean,
+        val isGuard: Boolean,
+        val wardIdAtPress: String?,
+    )
+    private var tacticalPress: TacticalTargetPress? = null
     private data class CommandPress(val session: SandboxSession, val revision: Long, val members: Set<String>,
         val modeRevision: Long, val targetId: String?, val append: Boolean, val cohortEscort: Boolean = false)
     private var commandPress: CommandPress? = null
     private var pHeld = false
+    private var aHeld = false
+    private var gHeld = false
     private var upgradeHeld = false
     private val constructionHeld = mutableSetOf<Int>()
     var modeRevision: Long = 0L
@@ -101,6 +114,19 @@ class SandboxInput(
         private set
     var patrolPointCount = 0
         private set
+    var attackMoveMode = false
+        private set
+        get() {
+            if (field && (session()?.canAttackMove != true || !active())) endAttackMove()
+            return field
+        }
+    var guardMode = false
+        private set
+        get() {
+            if (field && (session()?.canGuard != true || !active())) endGuard()
+            return field
+        }
+    internal val guardMoveModeForSync: Boolean get() = guardMode
     val box: Pair<Position, Position>? get() = gesture?.box.takeIf { sandboxPress == null }
     private class SandboxPickOwner(val session: SandboxSession, val mode: SandboxPick) {
         var submitted: SandboxCommandReceipt? = null
@@ -182,8 +208,12 @@ class SandboxInput(
         val groundActive = groundActionName != null
         if (ownerButton != null) return false
         val current = session() ?: return false
+        val attackMoveActive = attackMoveMode
+        val guardActive = guardMode
         if (reclaimActive && button == Input.Buttons.RIGHT) { endReclaim(); changed(); return true }
         if (constructionTypeId != null && button == Input.Buttons.RIGHT) { endConstruction(); changed(); return true }
+        if (attackMoveActive && button == Input.Buttons.RIGHT) { endAttackMove(); changed(); return true }
+        if (guardActive && button == Input.Buttons.RIGHT) { endGuard(); changed(); return true }
         if (patrolMode && button == Input.Buttons.RIGHT) { endPatrol(); changed(); return true }
         if (groundActive && button == Input.Buttons.RIGHT) { endGroundAction(); changed(); return true }
         val map = projection() ?: return false
@@ -228,6 +258,8 @@ class SandboxInput(
             "append" to append, "mode" to when {
                 reclaimActive -> if (reclaimOwner?.repair == true) "repair" else "reclaim"
                 constructionTypeId != null -> "construction"
+                attackMoveActive -> "attack-move"
+                guardActive -> "guard"
                 patrolMode -> "patrol"
                 kind == MapButton.COMMAND -> "command"
                 kind == MapButton.PAN -> "pan"
@@ -244,8 +276,38 @@ class SandboxInput(
             ownerButton = button
             changed(); return true
         }
+        if (attackMoveActive && button == Input.Buttons.LEFT) {
+            tacticalPress = TacticalTargetPress(
+                session = current,
+                revision = current.selectionRevision,
+                members = current.selectedIds.toSet(),
+                modeRevision = modeRevision,
+                append = append,
+                cohortEscort = alt(),
+                isGuard = false,
+                wardIdAtPress = null,
+            )
+            gesture = MapGesture(map).also { check(it.begin(ui.x, ui.y, MapButton.SELECT, SelectionMode.REPLACE, emptySet())) }
+            ownerButton = button
+            changed(); return true
+        }
+        if (guardActive && button == Input.Buttons.LEFT) {
+            tacticalPress = TacticalTargetPress(
+                session = current,
+                revision = current.selectionRevision,
+                members = current.selectedIds.toSet(),
+                modeRevision = modeRevision,
+                append = append,
+                cohortEscort = alt(),
+                isGuard = true,
+                wardIdAtPress = current.friendlyGuardTargetAt(world),
+            )
+            gesture = MapGesture(map).also { check(it.begin(ui.x, ui.y, MapButton.SELECT, SelectionMode.REPLACE, emptySet())) }
+            ownerButton = button
+            changed(); return true
+        }
         if (patrolMode && button == Input.Buttons.LEFT) {
-            patrolPress = PatrolPress(current.selectedIds.toSet(), patrolPointCount > 0 || append)
+            patrolPress = PatrolPress(current.selectedIds.toSet(), patrolPointCount > 0 || append, cohortEscort = alt())
             ownerButton = button
             changed(); return true
         }
@@ -264,7 +326,7 @@ class SandboxInput(
         if (pointer != 0 || ownerButton == null) return false
         if (!active() || (ownerButton == Input.Buttons.MIDDLE && editing())) { cancel(); return true }
         val ownsPoint = constructionPress != null || reclaimPress != null || commandPress != null ||
-            groundActionPress != null || sandboxPress != null
+            groundActionPress != null || sandboxPress != null || tacticalPress != null || patrolPress != null
         if (ownsPoint && !canTargetAt(screenX, screenY)) { cancelGesture(); changed(); return true }
         val ui = uiPoint(screenX, screenY) ?: run {
             if (ownsPoint) cancelGesture()
@@ -356,9 +418,40 @@ class SandboxInput(
             }
             changed(); return true
         }
+        tacticalPress?.let { press ->
+            val click = gesture?.release(ui.x, ui.y) as? MapIntent.Click
+            val point = click?.position?.takeIf {
+                canTargetAt(screenX, screenY) &&
+                    current === press.session &&
+                    current.isOpen &&
+                    current.selectionRevision == press.revision &&
+                    current.selectedIds == press.members &&
+                    modeRevision == press.modeRevision &&
+                    (if (press.isGuard) guardMode && current.canGuard else attackMoveMode && current.canAttackMove)
+            }
+            if (point != null) {
+                if (press.isGuard) {
+                    val wardNow = current.friendlyGuardTargetAt(point)
+                    if (wardNow == press.wardIdAtPress) {
+                        val res = if (wardNow != null) {
+                            current.guard(targetUnitId = wardNow, append = press.append, cohortEscort = press.cohortEscort, members = press.members)
+                        } else {
+                            current.guard(targetPosition = point, append = press.append, cohortEscort = press.cohortEscort, members = press.members)
+                        }
+                        val acceptedCount = current.lastCommandBatch?.accepted ?: if (res is com.rustedwarfare.reforge.core.sim.ActionResult.Accepted) 1 else 0
+                        if (acceptedCount > 0 && !press.append) endGuard()
+                    }
+                } else {
+                    val res = current.attackMove(point, append = press.append, cohortEscort = press.cohortEscort, members = press.members)
+                    val acceptedCount = current.lastCommandBatch?.accepted ?: if (res is com.rustedwarfare.reforge.core.sim.ActionResult.Accepted) 1 else 0
+                    if (acceptedCount > 0 && !press.append) endAttackMove()
+                }
+            }
+            cancelGesture(); changed(); return true
+        }
         patrolPress?.let { press ->
             val point = if (canTargetAt(screenX, screenY)) projection()?.toWorld(ui.x, ui.y) else null
-            if (point != null && current.patrol(point, press.append, press.members) != null) {
+            if (point != null && current.patrol(point, press.append, press.members, cohortEscort = press.cohortEscort) != null) {
                 patrolPointCount++
                 evidence.record("patrol-point", mapOf("point" to point.fields(), "append" to press.append,
                     "members" to press.members.sorted(), "pointCount" to patrolPointCount))
@@ -438,6 +531,13 @@ class SandboxInput(
         }
         if (keycode == Input.Keys.ESCAPE && maintenanceMode) { endReclaim(); changed(); return true }
         if (keycode == Input.Keys.ESCAPE && constructionTypeId != null) { endConstruction(); changed(); return true }
+        if (keycode == Input.Keys.ESCAPE && attackMoveMode) { endAttackMove(); changed(); return true }
+        if (keycode == Input.Keys.ESCAPE && guardMode) { endGuard(); changed(); return true }
+        if (keycode == Input.Keys.A && !control() && current.canAttackMove) {
+            if (aHeld) return true
+            aHeld = true
+            return beginAttackMove()
+        }
         if (keycode == Input.Keys.P) {
             if (pHeld) return true
             pHeld = true
@@ -451,7 +551,11 @@ class SandboxInput(
         }
         if (group != null) { group(group); return true }
         if (keycode == Input.Keys.S) { cancel(); current.stop(); changed(); return true }
-        if (keycode == Input.Keys.G && current.canPatrol) { onGuardUnsupported(); return true }
+        if (keycode == Input.Keys.G && !control() && current.canGuard) {
+            if (gHeld) return true
+            gHeld = true
+            return beginGuard()
+        }
         return false
     }
     override fun keyUp(keycode: Int): Boolean {
@@ -466,8 +570,42 @@ class SandboxInput(
         if (keycode == Input.Keys.U) {
             val held = upgradeHeld; upgradeHeld = false; return held
         }
+        if (keycode == Input.Keys.A) {
+            val held = aHeld; aHeld = false; return held
+        }
+        if (keycode == Input.Keys.G) {
+            val held = gHeld; gHeld = false; return held
+        }
         if (keycode != Input.Keys.P) return false
         val held = pHeld; pHeld = false; return held
+    }
+    fun beginAttackMove(): Boolean {
+        if (!active() || editing() || session()?.canAttackMove != true) return false
+        endSandboxPick()
+        endReclaim()
+        endGroundAction()
+        endConstruction()
+        endPatrol()
+        endGuard()
+        cancelGesture()
+        attackMoveMode = true
+        modeRevision++
+        evidence.record("attack-move-mode", mapOf("active" to true))
+        changed(); return true
+    }
+    fun beginGuard(): Boolean {
+        if (!active() || editing() || session()?.canGuard != true) return false
+        endSandboxPick()
+        endReclaim()
+        endGroundAction()
+        endConstruction()
+        endPatrol()
+        endAttackMove()
+        cancelGesture()
+        guardMode = true
+        modeRevision++
+        evidence.record("guard-mode", mapOf("active" to true))
+        changed(); return true
     }
     fun beginPatrol(): Boolean {
         if (!active() || editing() || session()?.canPatrol != true) return false
@@ -475,6 +613,8 @@ class SandboxInput(
         endReclaim()
         endGroundAction()
         endConstruction()
+        endAttackMove()
+        endGuard()
         cancelGesture(); patrolMode = true; patrolPointCount = 0
         modeRevision++
         evidence.record("patrol-mode", mapOf("active" to true, "pointCount" to 0))
@@ -487,6 +627,8 @@ class SandboxInput(
         endReclaim()
         endGroundAction()
         endPatrol()
+        endAttackMove()
+        endGuard()
         constructionTypeId = typeId
         modeRevision++
         constructionOwner = ConstructionOwner(current, current.selectionRevision, current.selectedIds.toSet())
@@ -502,7 +644,7 @@ class SandboxInput(
         if (!active() || editing() || !current.isOpen ||
             (if (repair) !current.canRepair else (!current.canMaintain && !current.hasMaintainerInSelection()))) return false
         endSandboxPick()
-        endReclaim(); endConstruction(); endPatrol(); endGroundAction(); cancelGesture()
+        endReclaim(); endConstruction(); endPatrol(); endAttackMove(); endGuard(); endGroundAction(); cancelGesture()
         reclaimOwner = ReclaimOwner(current, checkNotNull(current.selectedId), current.selectionRevision, repair)
         modeRevision++
         evidence.record(if (repair) "repair-mode" else "reclaim-mode", mapOf("active" to true))
@@ -547,6 +689,37 @@ class SandboxInput(
         cancelGesture()
         constructionTypeId = null; constructionOwner = null
     }
+    fun cancelAttackMove() {
+        if (!attackMoveMode) return
+        endAttackMove()
+        changed()
+    }
+    fun cancelGuard() {
+        if (!guardMode) return
+        endGuard()
+        changed()
+    }
+    fun cancelPatrol() {
+        if (!patrolMode) return
+        endPatrol()
+        changed()
+    }
+    private fun endAttackMove() {
+        if (attackMoveMode) {
+            modeRevision++
+            evidence.record("attack-move-mode", mapOf("active" to false))
+        }
+        cancelGesture()
+        attackMoveMode = false
+    }
+    private fun endGuard() {
+        if (guardMode) {
+            modeRevision++
+            evidence.record("guard-mode", mapOf("active" to false))
+        }
+        cancelGesture()
+        guardMode = false
+    }
     private fun endPatrol() {
         if (patrolMode) modeRevision++
         cancelGesture()
@@ -564,7 +737,7 @@ class SandboxInput(
                 recordCamera("group")
             }
         }
-        if (current.selectedIds != previousSelection) { endConstruction(); endReclaim(); endGroundAction() }
+        if (current.selectedIds != previousSelection) { endConstruction(); endReclaim(); endAttackMove(); endGuard(); endGroundAction() }
         changed()
     }
     private fun recordCamera(reason: String) {
@@ -572,7 +745,7 @@ class SandboxInput(
         evidence.record("camera", mapOf("reason" to reason, "center" to map.camera.center.fields(), "zoom" to map.camera.zoom))
     }
     private fun cancelGesture() {
-        gesture?.cancel(); gesture = null; patrolPress = null; commandPress = null; constructionPress = null; reclaimPress = null; groundActionPress = null; sandboxPress = null; ownerButton = null; pointerPosition = null
+        gesture?.cancel(); gesture = null; patrolPress = null; tacticalPress = null; commandPress = null; constructionPress = null; reclaimPress = null; groundActionPress = null; sandboxPress = null; ownerButton = null; pointerPosition = null
     }
-    fun cancel() { endConstruction(); endPatrol(); endReclaim(); endGroundAction(); endSandboxPick(); pHeld = false; upgradeHeld = false; constructionHeld.clear(); heldModifiers.clear() }
+    fun cancel() { endConstruction(); endAttackMove(); endGuard(); endPatrol(); endReclaim(); endGroundAction(); endSandboxPick(); pHeld = false; aHeld = false; gHeld = false; upgradeHeld = false; constructionHeld.clear(); heldModifiers.clear() }
 }

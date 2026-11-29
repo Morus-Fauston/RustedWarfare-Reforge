@@ -139,6 +139,8 @@ internal class InGameMatchScreen(
         val queue: com.rustedwarfare.reforge.core.sim.FactoryQueueObservation?,
         val patrolMode: Boolean,
         val patrolPoints: Int,
+        val attackMoveMode: Boolean = false,
+        val guardMode: Boolean = false,
         val reclaimMode: Boolean,
         val repairMode: Boolean,
         val workerQueueText: String?,
@@ -168,6 +170,8 @@ internal class InGameMatchScreen(
             queue = menu?.factoryQueue,
             patrolMode = if (actorsInitialized) mapInput.patrolMode else false,
             patrolPoints = if (actorsInitialized) mapInput.patrolPointCount else 0,
+            attackMoveMode = if (actorsInitialized) mapInput.attackMoveMode else false,
+            guardMode = if (actorsInitialized) mapInput.guardMoveModeForSync else false,
             reclaimMode = if (actorsInitialized) mapInput.reclaimMode else false,
             repairMode = if (actorsInitialized) mapInput.repairMode else false,
             workerQueueText = menu?.workerQueueText,
@@ -395,6 +399,7 @@ internal class InGameMatchScreen(
             },
             themeProvider = uiThemeProvider,
             activeGuard = { !isHostPaused() && !isHostLoading() && session?.isOpen == true && !hudMenuOpen && !inMatchSettingsOpen && !stepClock.isPaused },
+            onSyncBeforeRelease = { onHudDirty() },
         )
 
         hudGroupBar = HudControlGroupBar(
@@ -442,7 +447,8 @@ internal class InGameMatchScreen(
             allowTouchHold = {
                 !isHostPaused() && !hudMenuOpen && !inMatchSettingsOpen && !stepClock.isPaused &&
                     mapInput.constructionTypeId == null && !mapInput.reclaimMode &&
-                    !mapInput.repairMode && !mapInput.patrolMode && mapInput.groundActionName == null
+                    !mapInput.repairMode && !mapInput.patrolMode && !mapInput.attackMoveMode &&
+                    !mapInput.guardMode && mapInput.groundActionName == null
             },
             themeProvider = uiThemeProvider,
         ).also(stage::addActor)
@@ -640,7 +646,13 @@ internal class InGameMatchScreen(
                     }
                     val hasActiveTargetMode = mapInput.constructionTypeId != null ||
                         mapInput.reclaimMode || mapInput.repairMode || mapInput.patrolMode ||
+                        mapInput.attackMoveMode || mapInput.guardMode ||
                         mapInput.groundActionName != null || mapInput.sandboxPick != null
+                    if (hasActiveTargetMode && touchControls && keycode == Input.Keys.BACK) {
+                        mapInput.cancel()
+                        onHudDirty()
+                        return true
+                    }
                     if (!hasActiveTargetMode) {
                         hudMenuOpen = true
                         cancelInput()
@@ -749,6 +761,7 @@ internal class InGameMatchScreen(
                     playerColorOverrides = if (loaded.playerColorOverrides.isNotEmpty()) loaded.playerColorOverrides else baseOpts.playerColorOverrides,
                     seatDisplayNames = if (loaded.seatDisplayNames.isNotEmpty()) loaded.seatDisplayNames else baseOpts.seatDisplayNames,
                     matchRulesContract = scenario.matchRulesContract ?: baseOpts.matchRulesContract,
+                    unitLocalizedTexts = if (loaded.unitLocalizedTexts.isNotEmpty()) loaded.unitLocalizedTexts else baseOpts.unitLocalizedTexts,
                 )
             }
             pendingSession = SandboxSession(
@@ -817,6 +830,12 @@ internal class InGameMatchScreen(
                             add(action.name)
                             add(action.actionId)
                         }
+                    }
+                    loaded.unitLocalizedTexts.values.forEach { loc ->
+                        loc.titleZh?.let(::add)
+                        loc.titleEn?.let(::add)
+                        loc.descriptionZh?.let(::add)
+                        loc.descriptionEn?.let(::add)
                     }
                     loaded.contentPack?.pack?.name?.let(::add)
                     loaded.contentPack?.content?.openingPack?.name?.let(::add)
@@ -1124,6 +1143,8 @@ internal class InGameMatchScreen(
                 patrolMode = mapInput.patrolMode,
                 activeGroundActionName = mapInput.groundActionName,
                 touchControls = touchControls,
+                attackMoveMode = mapInput.attackMoveMode,
+                guardMode = mapInput.guardMode,
             )
         } else null
         val targetModeCard = if (current != null && !inMatchSettingsOpen && !paused && !hudMenuOpen && !stepClock.isPaused) {
@@ -1139,6 +1160,8 @@ internal class InGameMatchScreen(
                 groundActionPreview = mapInput.groundActionPreview,
                 sandboxPick = mapInput.sandboxPick,
                 touchControls = touchControls,
+                attackMoveMode = mapInput.attackMoveMode,
+                guardMode = mapInput.guardMode,
             )
         } else null
         val effectiveHudSnap = hudSnap?.copy(showActionsSection = actionListSnap != null && !actionListSnap.isEmpty)
@@ -1604,7 +1627,7 @@ internal class InGameMatchScreen(
                     "unit-produced" -> {
                         val unit = obs.units.firstOrNull { it.unitId == event.unitId && it.ownerPlayerId == obs.playerId }
                         if (unit != null) {
-                            val title = current.unitTitle(unit.typeId)
+                            val title = current.localizedUnitTitle(unit.typeId, UiStrings.currentLanguage)
                             hudEvents.pushInfo(UiStrings.format("done", "NAME" to title))
                         }
                     }
@@ -1744,7 +1767,7 @@ internal class InGameMatchScreen(
         internal fun dispatchCommonCommand(
             session: SandboxSession,
             mapInput: SandboxInput?,
-            hudEvents: HudEventStream?,
+            @Suppress("UNUSED_PARAMETER") hudEvents: HudEventStream?,
             cmdId: String,
         ) {
             when (cmdId) {
@@ -1752,8 +1775,9 @@ internal class InGameMatchScreen(
                     mapInput?.cancel()
                     session.stop()
                 }
-                "choose-patrol" -> mapInput?.beginPatrol()
-                "choose-guard" -> hudEvents?.pushWarning(UiStrings.get("unsupported.guard"))
+                "choose-attack-move" -> if (mapInput?.attackMoveMode == true) mapInput.cancelAttackMove() else mapInput?.beginAttackMove()
+                "choose-patrol" -> if (mapInput?.patrolMode == true) mapInput.cancelPatrol() else mapInput?.beginPatrol()
+                "choose-guard" -> if (mapInput?.guardMode == true) mapInput.cancelGuard() else mapInput?.beginGuard()
             }
         }
 

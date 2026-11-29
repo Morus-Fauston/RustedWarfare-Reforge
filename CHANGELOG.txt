@@ -1,3 +1,10 @@
+v0.6.20 (2026-11-29 11:13)
+  新增: 实装 1-6 键动态自适应共用命令栏（移除固定 3 键与 1/3 宽度硬编码，按所选单位真实能力并集动态呈现工兵 3 键与作战单位 4 键 2x2 网格及长文案折行），将 choose-attack-move 与 choose-guard 接入 HUD 共用栏与 SandboxInput 选点交互（支持二次点击关闭、触控 BACK 取消选点及拖拽/选区变更/友军漂移防误派发守卫） / 基于结构化 ShieldObservation、EnergyObservation 与 PointDefenseObservation 实装零单位 ID 硬编码的选中信息卡护盾条（含多槽独立护盾模块累加）、能量条与不可用技能充能进度条
+  架构改进: 彻底清零 HudActionModels 英文描述正则反扒与 ActionPresentation "Unit" 假名及读秒猜经济建筑硬编码，改为结构化字段直传并按 UiLanguage 优先读取内容包 displayText_zh / displayDescription_zh（过滤未解析 "i:..." 占位键，第三方模组无中文字段时回退包内原文）与 UiStrings 双语词条，根除中文界面英文穿模
+  技术: 新增 EngP018006HudAdaptiveAndTooltipTest 全矩阵单测，通过全量 :client:test、公开 :pc:test、BatchScenarioWorkerParityTest、platform-basics、公开 6 套 163 条短测、PC 安装包与 Android Debug 编译及双根布局检查，完成 24 张双分辨率三主题后台真 GL 实窗截图采样，经独立非作者代码整审（含 R02 定向复核）与独立视觉审查双审通过（双 0 必修）
+
+====
+
 v0.6.19 (2026-11-29 09:30)
   新增: 将单位任务队列升级为覆盖移动、攻击移动、攻击、巡逻、守卫、建造、维修、回收、续建与装卸的统一 Shift 命令队列（开放公开 UnitTask 与待建对齐坐标投影，append 与 Alt 编队同行正交，非追加或 Stop 即时清队，中间目标阵亡/满血/不可达自动跳过衔接下一项） / 实装共享流场 AttackMoveAction（途中仅接战有效视野内合法敌军、战后恢复最近可达或原群组目标并衔接排队任务）与零单位名硬编码的双目标 GuardAction（支持友军护航超 alertRadius 迟滞拉回、建造维修单位自动协修与协同施工、护航目标阵亡或入雾失视即刻脱锁防坐标泄露，以及地面固守超 leashRadius 防抖拉回与原地协修）
   调整: 移除 atStep 群组移动 stale-group-move 拒绝锁并通过 StepState.scheduledActionGroups 支持带步号群移与群组攻击移动原子回滚调度，同步扩展测试解码器支持新战术指令与通用排队参数

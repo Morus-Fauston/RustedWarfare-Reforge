@@ -114,13 +114,21 @@ object HudSidebarProjection {
         return "$" + nf.format(amount)
     }
 
-    /** Formats a player display title for enemy/neutral units (e.g. "玩家 2 · 敌方" / "Player 2 · Enemy"). */
-    fun formatForeignOwnerSubtitle(ownerPlayerId: String, localPlayerId: String, language: UiLanguage): String {
+    /** Formats a player display title for non-local units (e.g. "玩家 2 · 敌方" / "AI 2 · 盟友" / "Player 2 · Enemy"). */
+    fun formatForeignOwnerSubtitle(
+        ownerPlayerId: String,
+        localPlayerId: String,
+        language: UiLanguage,
+        seatDisplayNames: Map<String, String> = emptyMap(),
+        isAlly: Boolean = false,
+    ): String {
         val isNeutral = ownerPlayerId.equals("neutral", ignoreCase = true) || ownerPlayerId.equals("none", ignoreCase = true)
         if (isNeutral) return UiStrings.get("neutral", language)
+        val customName = seatDisplayNames[ownerPlayerId]?.takeIf(String::isNotBlank)
         val num = ownerPlayerId.removePrefix("p").removePrefix("P").toIntOrNull()
-        val playerLabel = if (num != null) UiStrings.format("playerSlot", "N" to num, language = language) else ownerPlayerId
-        return "$playerLabel · ${UiStrings.get("foe", language)}"
+        val playerLabel = customName ?: if (num != null) UiStrings.format("playerSlot", "N" to num, language = language) else ownerPlayerId
+        val relationKey = if (isAlly && ownerPlayerId != localPlayerId) "ally" else "foe"
+        return "$playerLabel · ${UiStrings.get(relationKey, language)}"
     }
 
     /** Builds a pure immutable HUD snapshot from the current authorized [SandboxSession] state. */
@@ -155,22 +163,38 @@ object HudSidebarProjection {
         }
 
         val isOwn = primary.ownerPlayerId == obs.playerId
-        val typeChips = buildTypeChips(selectedUnits, primary.typeId) { typeId -> session.unitTitle(typeId) }
+        val typeChips = buildTypeChips(selectedUnits, primary.typeId) { typeId ->
+            session.localizedUnitTitle(typeId, language, panel = true)
+        }
         val distinctTypes = selectedUnits.map { it.typeId }.distinct()
         val countText = when {
             selectedUnits.size <= 1 -> "×1"
             distinctTypes.size > 1 -> UiStrings.format("selected", "N" to selectedUnits.size, language = language)
             else -> "×${selectedUnits.size}"
         }
-        val displayName = menu.selectedTitle?.takeIf { it.isNotBlank() } ?: primary.typeId
+        val displayName = session.localizedUnitTitle(primary.typeId, language, panel = false)
+
+        // Resolve attached shield/energy states generically when chassis mounts modules (zero unit-ID hardcoding)
+        val attachedUnits = primary.attachmentOverview?.slots?.mapNotNull { slot ->
+            obs.units.firstOrNull { it.alive && it.unitId == slot.unitId }
+        }.orEmpty()
+        val effectiveShield = resolveEffectiveShield(primary.shield, attachedUnits)
+        val effectiveEnergy = primary.energy ?: attachedUnits.firstOrNull { it.energy != null }?.energy
+        val effectivePointDefense = primary.pointDefense ?: attachedUnits.firstOrNull { it.pointDefense != null }?.pointDefense
 
         // Subtitle priority: foreign owner -> energy recharging warning -> unit state -> nominal income
         var subtitle: String? = null
         var subWarn = false
         var subIncome = false
         if (!isOwn) {
-            subtitle = formatForeignOwnerSubtitle(primary.ownerPlayerId, obs.playerId, language)
-        } else if (primary.energy?.recharging == true || primary.pointDefense?.exhausted == true) {
+            subtitle = formatForeignOwnerSubtitle(
+                ownerPlayerId = primary.ownerPlayerId,
+                localPlayerId = obs.playerId,
+                language = language,
+                seatDisplayNames = session.seatDisplayNames,
+                isAlly = session.isAlliedPlayer(primary.ownerPlayerId),
+            )
+        } else if (effectiveEnergy?.recharging == true || effectivePointDefense?.exhausted == true) {
             subtitle = "▲ ${UiStrings.get("charging", language)}"
             subWarn = true
         } else {
@@ -208,7 +232,7 @@ object HudSidebarProjection {
                     style = HudStatStyle.PROGRESS_RUST,
                 ))
             }
-            primary.shield?.let { sh ->
+            effectiveShield?.let { sh ->
                 if (sh.maximum > 0.0) {
                     add(HudStatBar(
                         labelKey = "shield",
@@ -219,17 +243,24 @@ object HudSidebarProjection {
                     ))
                 }
             }
-            primary.energy?.let { en ->
+            effectiveEnergy?.let { en ->
                 if (en.maximum > 0.0) {
+                    val normalizedPool = en.maximum <= 2.0f
+                    val curStr = if (normalizedPool) {
+                        ((en.current / en.maximum).coerceIn(0f, 1f) * 100f).roundToInt().toString()
+                    } else {
+                        en.current.roundToInt().toString()
+                    }
+                    val maxStr = if (normalizedPool) "/100" else "/${en.maximum.roundToInt()}"
                     add(HudStatBar(
                         labelKey = "energy",
-                        currentText = en.current.roundToInt().toString(),
-                        maxText = "/${en.maximum.roundToInt()}",
+                        currentText = curStr,
+                        maxText = maxStr,
                         ratio = (en.current / en.maximum).coerceIn(0f, 1f),
                         style = if (en.recharging) HudStatStyle.WARNING_AMBER else HudStatStyle.NORMAL,
                     ))
                 }
-            } ?: primary.pointDefense?.let { pd ->
+            } ?: effectivePointDefense?.let { pd ->
                 val maxE = 1.0f
                 val pct = (pd.energy.coerceIn(0f, maxE) * 100f).roundToInt()
                 add(HudStatBar(
@@ -255,7 +286,9 @@ object HudSidebarProjection {
             statBars = bars,
         )
 
-        val cargoSection = if (isOwn) buildCargoSection(primary) { typeId -> session.unitTitle(typeId) } else null
+        val cargoSection = if (isOwn) {
+            buildCargoSection(primary) { typeId -> session.localizedUnitTitle(typeId, language, panel = true) }
+        } else null
         val stockpileSection = if (isOwn && primary.constructionProgress >= 1f) {
             buildStockpileSection(primary, session)
         } else null
@@ -299,6 +332,19 @@ object HudSidebarProjection {
      * - Max 6 type chips; excess types summarized in [HudTypeChipsSection.overflowCount] (+k)
      * - Primary unit's type is guaranteed to be included and highlighted
      */
+    internal fun resolveEffectiveShield(
+        primaryShield: com.rustedwarfare.reforge.core.sim.ShieldObservation?,
+        attachedUnits: List<UnitObservation>,
+    ): com.rustedwarfare.reforge.core.sim.ShieldObservation? {
+        if (primaryShield != null) return primaryShield
+        val attachedShields = attachedUnits.mapNotNull { it.shield }.filter { it.maximum > 0f }
+        if (attachedShields.isEmpty()) return null
+        return com.rustedwarfare.reforge.core.sim.ShieldObservation(
+            current = attachedShields.sumOf { it.current.toDouble() }.toFloat(),
+            maximum = attachedShields.sumOf { it.maximum.toDouble() }.toFloat(),
+        )
+    }
+
     internal fun resolveUnitStateSubtitle(
         primary: UnitObservation,
         session: SandboxSession,
