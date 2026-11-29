@@ -111,6 +111,28 @@ internal data class NavigationRequestAudit(
 }
 
 /**
+ * Bounded local reactive K-Turn state for `canTurnInPlace == false` units whose forward
+ * minimum-radius turn arc is blocked in a narrow bay, dock, or canyon (ADR-018 / SPEC §4.2.2).
+ *
+ * Strictly bounded to at most 2 gear reversals per trap region (`trapOrigin`) so units never
+ * oscillate infinitely in sealed cul-de-sacs, with zero global multi-dimensional A* state growth.
+ */
+internal data class ReactiveKTurnState(
+    val trapOrigin: Position,
+    val gearReversalsUsed: Int,
+    val reversingPhase: Boolean,
+    val phaseStartPos: Position,
+    val phaseStartHeading: Double,
+    val reverseDistanceGoal: Double,
+    val turnSign: Double,
+    val phaseTicks: Int = 0,
+    val stalledTicks: Int = 0,
+    val cooldownUntilStep: Long = 0L,
+    val terrainBlockedInPhase: Boolean = false,
+    val dynamicRefundsRemaining: Int = 2,
+)
+
+/**
  * Immutable navigation & movement-orchestration state for a [MutableUnit].
  *
  * Consolidates all route, maneuver, passage, unified terminal landing ([LandingMember]),
@@ -151,6 +173,10 @@ internal data class UnitNavigationState(
     val repairConsecutiveFailures: Int = 0,
     val progressAnchorPos: Position? = null,
     val progressAnchorStep: Long = -1L,
+    val kTurnState: ReactiveKTurnState? = null,
+    val forwardArcBlockedTicks: Int = 0,
+    val directReverseBlocked: Boolean = false,
+    val directReverseStallTicks: Int = 0,
     val requestAudit: NavigationRequestAudit = NavigationRequestAudit.EMPTY,
 ) {
     fun withPathPoints(points: List<Position>): UnitNavigationState =
@@ -218,18 +244,26 @@ internal data class UnitNavigationState(
         nearTargetTime: Double = this.nearTargetTime,
         lastManeuverContactRepair: Long? = this.lastManeuverContactRepair,
         landingMember: LandingMember? = this.landingMember,
-    ): UnitNavigationState = copy(
-        moveTarget = target,
-        motionContract = contract,
-        originMoveId = originMoveId,
-        originAtStep = originAtStep,
-        followsManeuverRoute = followsManeuverRoute,
-        nearestMoveTarget = nearestMoveTarget,
-        nearestMoveIsGroup = nearestMoveIsGroup,
-        nearTargetTime = nearTargetTime,
-        lastManeuverContactRepair = lastManeuverContactRepair,
-        landingMember = landingMember,
-    )
+    ): UnitNavigationState {
+        val freshOrigin = originMoveId != this.originMoveId
+        val nextKTurn = if (freshOrigin) null else kTurnState
+        return copy(
+            moveTarget = target,
+            motionContract = contract,
+            originMoveId = originMoveId,
+            originAtStep = originAtStep,
+            followsManeuverRoute = followsManeuverRoute,
+            nearestMoveTarget = nearestMoveTarget,
+            nearestMoveIsGroup = nearestMoveIsGroup,
+            nearTargetTime = nearTargetTime,
+            lastManeuverContactRepair = lastManeuverContactRepair,
+            landingMember = landingMember,
+            kTurnState = nextKTurn,
+            forwardArcBlockedTicks = if (freshOrigin) 0 else forwardArcBlockedTicks,
+            directReverseBlocked = if (freshOrigin) false else directReverseBlocked,
+            directReverseStallTicks = if (freshOrigin) 0 else directReverseStallTicks,
+        )
+    }
 
     /** Clears command origin, route-repair counters, motion contract, and unified landing membership atomically. */
     fun clearMoveOrigin(): UnitNavigationState = copy(
@@ -257,6 +291,10 @@ internal data class UnitNavigationState(
         repairConsecutiveFailures = 0,
         progressAnchorPos = null,
         progressAnchorStep = -1L,
+        kTurnState = null,
+        forwardArcBlockedTicks = 0,
+        directReverseBlocked = false,
+        directReverseStallTicks = 0,
     )
 
     /** Pauses the physical route while keeping arrival history, terrain correction state, and request audit. */

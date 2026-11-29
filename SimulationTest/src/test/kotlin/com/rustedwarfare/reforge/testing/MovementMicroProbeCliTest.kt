@@ -125,7 +125,7 @@ class MovementMicroProbeCliTest {
         assertEquals(2, payload["schemaVersion"]!!.jsonPrimitive.int)
         assertEquals(64, payload["parameterHash"]!!.jsonPrimitive.content.length)
         val scenes = payload["scenes"]!!.jsonArray
-        assertEquals(10, scenes.size)
+        assertEquals(com.rustedwarfare.reforge.core.sim.ScenarioCatalog.allIds().size, scenes.size)
         assertTrue(scenes.all { it.jsonObject["group"]!!.jsonPrimitive.content in setOf("A", "B") })
     }
 

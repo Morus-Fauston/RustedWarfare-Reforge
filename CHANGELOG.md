@@ -1,5 +1,136 @@
 # Changelog
 
+## v0.6.21-nav (2026-11-29 21:21)
+
+### 新增
+
+- **同图七工位导航与胶囊运动学试验场《寻路回廊》（`PathfindingCorridor` / `ScenarioCatalog` / `UnitExhibitionGallery`）**：在「测试与沙盒」注册内置场景 `pathfinding-corridor`，于单张 `128 × 98` 多生物群系地图中通过全介质阻挡隔墙划分为七个零串扰独立试验舱——三道不等宽城门 `32` 车动态分流、单格窄桥相向过桥与桥头让行、快慢异构陆军与气垫走廊超车及无种子向心收拢、小容量袋状死胡同百车最深优先填满与向外饱和外溢、`Alt` 重甲前导超车过峡谷护航配速、陆/机甲/海三厂连续无集结点扇形出厂与有集结点不断速并线，以及集成窄湾短倒车 K-Turn、质量比旋转扫开轻艇、潜艇船底上浮排挤与三艘 `84 × 20` 修长主力舰过 S 水道加 `180°` U 弯漏斗圆弧切弯并排靠泊的复杂海湾试航区；玩家常规进图时全部受测部队 `100%` 静止列队待命、零越界交火且全图迷雾点亮，自动化巡检与实窗编排模式支持一键激活全部七个工位并完成零停滞与零同层硬穿模断言。
+
+### 修复
+
+- **两栖跨崖涉水单位陆上态流体岸礁杠杆门控收敛（`UnitLocomotion` / `UnitMovementOrchestrator` / `Pathfinding` / `SimulationContext`）**：修复 `MovementType.OVER_CLIFF_WATER` 两栖单位处于干燥陆地时未校验脚下液体格状态，导致贴墙受阻转向与寻路离港探测误启用流体岸礁杠杆横向平移车心的问题；在 `SimulationContext` 每拍同步刷新两栖单位 `overLiquid` 状态并收敛至单一真值判据 `UnitLocomotion.isFluidOrHoverMedium`，确保陆上态严格遵循地面高横向摩擦车心零横滑，驶入水域后正常启用岸礁杠杆反作用脱困与切向滑移。
+
+### 技术
+
+- **《寻路回廊》双模单测、`350×350` 大地图 `4x` 热点复验与整期全矩阵门禁闭合**：新增 `PathfindingCorridorContractTest`（覆盖严格对齐客户端 `usedTypes` 过滤的默认待命模式及跨七期与六期 A 双内容包七工位巡检断言）与两栖陆水介质切换契约单测；实跑原版 `Many Islands Large`（`350 × 350`）真 OpenGL `4x` 实时热点压测达标（帧工作耗时 `P95 = 13.54 ms <= 16.7 ms`、`P99 = 18.70 ms <= 25.0 ms`），通过 `15/15` `dev-ab` 微基准、`BatchScenarioWorkerParityTest`、公开全量 PR 门禁与 `33/33` 条长测、桌面安装包构建、Android Debug APK 构建与 `14/14` 打包契约及宿主沙盒校验、双根布局检查；`25` 张 `1920x1080` 真 GL 实窗原图与整期代码架构边界分别通过全新上下文独立视觉终审（`APPROVED`）与独立代码终审 R02 复核（`APPROVE`，`0` 必修）。
+
+---
+
+## v0.6.20-nav (2026-11-29 19:22)
+
+### 新增
+
+- **数据驱动全量单位三联《展览长廊》（`UnitExhibitionGallery` / `ScenarioCatalog` / `Model` / `UnitRegistration` / `UnitAttachments` / `CombatSimulation` / `SimulationContext`）**：新增可从「测试与沙盒」一键进入的标准检视场景 `unit-exhibition-gallery`；完全依据当前加载内容包的 `UnitDefinition` 能力特征自动划分指挥与经济建筑、陆军与气垫、机甲、空军、海军与潜航、实验与复合六大展区并保持零单位 ID 硬编码（仅排除合成基准克隆，支持后续六期 B 切入 112 单位时自动扩容覆盖 `100%` 单位与独立挂载子模块展台），同排同步生成 A 列静态标准剪影（潜艇与两栖战机并列展示浮水/空中与水下双态，鹦鹉螺陆行伸腿、浮水收腿与水下深海滤镜三态连续相邻对照）、B 列往复巡航移动及圆弧转向列、C 列按武器交战域动态匹配不死靶机的实弹射击列，并在保留精确视野校验锁单位的前提下实现全馆无死角照明。
+- **六工位《复杂海湾与峡谷修长单位压测图》（`SlenderBayCanyonStress` / `ScenarioCatalog`）**：新增内置压测场景 `slender-bay-canyon-stress`，在单张海陆复合地图中集成窄湾海厂连续 `6` 艇出坞并排泊位、连续 S 型礁石水道加 `180°` U 型礁石半岛漏斗圆弧切弯与东锚地朝北并排靠泊、窄峡双长船对头分道交会、一字/二字/丁字初始紧贴船团屈曲解套、潜艇于紧凑水面船团正下方出水排挤分离，以及陆地非原地转向修长重车死胡同短倒车 K-Turn 掉头与峡谷 S 弯圆弧转向。
+
+### 修复
+
+- **窄湾海厂无集结点连续出坞并排泊位分配与终点进场朝向锁定（`UnitRegistration` / `SharedLandingSites` / `UnitMovementOrchestrator` / `LocomotionModule`）**：修复无集结点工厂出坞契约未写 `moveArrival` 导致后续下水舰艇漏判已停泊前船、滑道前向与横向间距不足的问题，并支持修长舰队绕过 `180°` U 弯后按实际进场航向重新锁定终点平行泊位朝向（完整纳入 `CandidateStep` / `PathSearchRollback` 逆序回滚）。
+- **反应式 K-Turn 倒车退还计数地形隔离与有界封顶（`UnitNavigationState` / `LinearThrottleAndKTurn`）**：在 `ReactiveKTurnState` 中单调锁存当前倒车阶段地形阻挡标志并引入有界动态退还配额，消除斜向地形死角微滑或车尾紧贴长期静止友军时反复退还换挡槽位引发的正倒乒乓风险。
+- **程序化水域迷雾可航性、原地转向漏斗兼容与巨型慢速单位停滞阈值封顶（`UnitExhibitionGallery` / `PaddedPortalFunnel` / `MovePlanning` / `DiagnosticSceneProjector`）**：修正程序化深浅水图块 `blockedTileIds` 配置以保证客户端迷雾知识模式下水面航行畅通且陆军阻挡；为 `canTurnInPlace` 单位隔离非原地转向内角外推与首段微推限制；对巨型慢速单位的 `2s` 停滞位移阈值施加物理满速行程上界封顶以消除匀速巡航误标红，并在 `DiagnosticUnitPrimitive` 补齐高度字段以支撑跨接触层契约校验。
+
+### 技术
+
+- **双场景无头契约单测与 19 张真 GL 实窗双审核验**：新增 `ExhibitionAndBayStressContractTest`（覆盖全包 `100%` 单位参展、`1,200` 拍巡航与不死靶实弹射击、迷雾全图照明、海湾压测全部 `6` 工位零超 `2s` 停滞与潜艇出水同层零硬穿透、高速巡航过零衔接 K-Turn 及地形/静止后车退还配额封顶）并同步对齐 `ScenarioCatalogTest` 与 `MovementMicroProbeCliTest`；通过全量 `:core:test`、`:client:test`、`:pc:test`、`BatchScenarioWorkerParityTest`、`14/14` `dev-ab` 微基准、PC 安装包编译与双根布局检查；`19` 张 `1920x1080` 真 GL 实窗截图（含原版与公开像素双轨及早/中/U 弯/终态 `F3+B` 胶囊图）经独立视觉审阅与独立代码整审 R02 定向复核双通过（`0` 必修）。
+
+---
+
+## v0.6.19-nav (2026-11-29 10:03)
+
+### 新增
+
+- **潜艇与两栖潜航单位统一上浮排挤（`BuoyantDepenetration` / `SubmarineMotion` / `NautilusMotion` / `CustomUnitActions` / `SimulationContext`）**：为原生与参数化潜艇出水及鹦鹉螺水下转浮水切层提供统一的 `BuoyantDepenetration` 排挤结算——切入水面碰撞层时沿胶囊脊线或圆外法线径向推开上方重叠的可移动水面单位（支持多船相邻链式外推及步足与挂载子模块同步重定位），上方为不可移动水上建筑时自身滑向建筑外缘最近合法水面点出水（防止两栖浮水转换误滑上旱地），全封闭无解死角下原子回滚全部位移并保持安全潜航，彻底消除“头顶有船永久禁浮”与硬胶囊穿模。
+- **水下潜航态深海暗蓝半透明滤镜与浮水收腿表现（`WaterPresentation` / `SandboxGraphics` / `MechPresentation`）**：为全部活跃水下态单位（潜艇、水下鹦鹉螺、水下两栖战机及自定义潜航体）在本体与炮塔/机翼精灵绘制层统一叠加深海暗蓝半透明滤镜并隐藏投影阴影，同时在鹦鹉螺浮水与水下形态完全收起隐藏机械步足投影与阴影（消除水面怪异拉伸灰杆并保留陆地态 6 足步态与水上侦察蟹步足）。
+
+### 修复
+
+- **随车炮塔底盘旋转实时同步与脱战平滑回正（`UnitDefinition` / `CombatContentReader` / `Movement` / `BodyMotion` / `UnitMovementOrchestrator` / `CombatSimulation` / `OrdinaryWeapon` / `NamedWeaponRuntime`）**：修复常规陆地、水面与悬浮载具因 `rotateWithBody` 仅对重型单位开启且 `AcceleratedSteering.turn` 及朝向截断回退路径未同步炮塔增量，导致坦克出厂炮塔钉死朝南及贴障受阻转向时炮塔空转漂移的问题；默认对非机甲、非固定建筑启用 `rotateWithBody`（支持 `turretRotateWithBody` 显式覆盖），并在单武器与命名多武器脱离目标度过 `idleHold` 保持窗口后按自身 `turnSpeed` 平滑回正至 `heading + idleDir`（倒车匹配 `idleDirReversing`）。
+- **原版 `small-rock` 装饰格放行与跨岸水上建筑占地外缘施工距离对齐（`TsxReader` / `BuildingWork`）**：从 `TsxReader` 硬阻挡与禁建属性集中移除 `"small-rock"` 以放行原版草丛/碎石通行与建房；修复 `BuildingWork` 对水上地基建筑（`seaFactory` 等）放地基（`BUILD`）与持续施工（`CONSTRUCT`）仅按中心点或单向静态偏移近似核验射程导致岸边造海厂手短或对角曲折海岬误判不可达的问题，统一按占地矩形外缘最近点叠加 `+110.0` 跨岸补偿并在受海域阻隔时按距离由近及远回退尝试占地外周锚点（同介质陆地建筑保持原中心距离与维修滞回契约不变）。
+- **目录场景异步沙盒加载测试超时对齐（`SkirmishMapCatalogUiTest`）**：将目录场景沙盒异步加载轮询上限统一对齐至 `30s`，消除双工作树并发磁盘扫描下的假超时。
+
+### 技术
+
+- **潜航排挤、水下滤镜、随车炮塔与跨岸施工契约单测及双审核验**：新增 `BuoyantPushTurretSyncAndCrossShoreBuildContractTest` 与 `SubmergedFilterAndAquaticLegHideTest`（覆盖潜艇与鹦鹉螺三舰底链式上浮排挤、紧贴海岸海厂合法水域滑出、封闭礁石水潭零重叠回滚、坦克机动与受阻胶囊转向炮塔同步、`idleHold` 保持与平滑回正、`small-rock` 通行建房及正轴与对角曲折海岬跨岸造海厂），同步对齐 `UnitContactTest`、`HoverTerrainTest` 与 `PatrolCommandTest`；通过全量 `:core:test`（`1,645/1,645`）、`:client:test`（`745/745`）、`dev-ab` 微基准、公开 6 套机制与 163 条锁定短测（零轨迹漂移）、`:pc:installDist` 及双根布局检查；6 张 `1920x1080` 真 GL 原版素材实窗截图经独立视觉审查 `APPROVED`（0 必修），代码经独立非作者整审与 R02 定向复核 `APPROVE`（0 必修）。
+
+---
+
+## v0.6.18-nav (2026-11-29 08:11)
+
+### 新增
+
+- **全域胶囊与非原地转向单位净空走廊及半宽内缩门户漏斗寻路（`PaddedPortalFunnel` / `Pathfinding`）**：解除修长出发态对池化原始数组搜索器的限制，统一通过 `TerrainClearanceField` 与零分配 `PrimitiveGridFrontier` 搜索满足机体横宽净空的可达格走廊（按双环净空分层赋权并保留受约束狭窄船坞姿态离散回退）；提取走廊门户序列并将障碍与边界端按半宽安全边距内缩（`90°` 凸角按 $\sqrt{2}$ 放大防斜弦刮角，窄于双倍边距的对称与非对称瓶颈按硬半宽夹紧安全坍缩且零装箱），运行单遍 $O(K)$ 漏斗算法与开阔域宽净空切弦收敛，消除水面海峡、群岛与陆地峡谷的 `45°/90°` 网格阶梯折线。
+- **最小转弯半径拐点圆弧切弯与非原地转向航点平顺交接（`PaddedPortalFunnel` / `NavigationGuidance` / `UnitMovementOrchestrator`）**：在漏斗折线各拐点沿外角平分线适度外推并按 $R_{\min} \tan(\alpha / 2)$ 生成提前入弯内切圆弧切点（校验弧上真实切向胶囊姿态以消除外侧凹墙甩尾擦碰，窄于 $2 R_{\min}$ 的瓶颈自动降级为横向管状净空以无缝衔接局部短倒车 K-Turn）；在航迹消费侧补齐拐点法平面越过判据、最小转弯圆死区防绕桩递进、大弧度外摆入开阔域后的前向宽净空切线直连及防双重航点弹出保护，使舰船与重型长车一气驶过 `180°` U 型海湾/峡谷与连续 S 弯而不断流绕圈。
+- **已知不可通行地形闭合孤岛对未探索黑雾的不可达封口（`AuthorizedNavigationTerrain` / `PlanningTerrain` / `TerrainClearanceField` / `MovePlanning` / `NavigationGuidance` / `UnitMovementOrchestrator`）**：在不触碰 `core.knowledge` 内部实现的前提下，以轻量不可变 `FogKnowledgeState` 与惰性单遍连通域未知邻接标记支持 $O(1)$ 闭合孤岛查询（平地揭开可通行格严格保持 `PlanningTerrain` 实例引用恒等，零全图数组拷贝与跨拍搜索重启）；当目标位于未知黑雾且起点连通域已被已知海洋或绝壁 `100%` 封闭隔离时，单车寻路、群体流场（含阴影重建原子切表归零）与在途编组均立即判定路径不可达并原地停稳，在海岸留有未知黑雾缺口时保持正常探索寻路。
+
+### 技术
+
+- **漏斗切弯与闭合孤岛迷雾契约单测及 R02 复核核验**：新增 `FunnelFilletAndClosedIslandFogContractTest`（覆盖海陆群岛斜向漏斗消锯齿与对称/非对称窄瓶颈硬半宽坍缩、海陆双介质 `180°` U 型湾与连续 S 弯无停顿过弯、`PrimitiveGridFrontier` 池化复用及入队数与耗时优势、闭合孤岛单车与 8 车流场正反例、平地揭雾引用恒等及动态暗湾闭合阴影重建归零急停），通过全量 `:core:test`（`1,644/1,644`）、`PlanningTerrainTest`、`NavigationModuleArchitectureGuardTest`、`content-movement-knowledge` 机制套件与公开锁定短测（零轨迹漂移）、`dev-ab` 微基准及双根布局检查，经全新上下文独立非作者整审与 R02 定向复核 `APPROVE`（0 必修）。
+
+---
+
+## v0.6.17-nav (2026-11-29 07:03)
+
+### 新增
+
+- **声明式非原地转向行进曲率契约（`UnitDefinition` / `CombatContentReader` / `AuthoredRoleContentReader` / `IniReader` / `Movement` / `UnitMovementOrchestrator`）**：在移动配置模型与 JSON、Hjson、INI 三格式读取器新增 `canTurnInPlace: Boolean`（默认 `true`）；设为 `false` 时，线速度为 `0` 或单步受阻位移微残差 `<= 1e-6` 期间航向角速度与转角严格为 `0`（同步对齐全介质 `rotateWithBody` 炮塔与机甲朝向回退，消除顶墙原地自转与炮塔空转漂移），仅在前进或倒退位移耦合下按最小转弯半径 $R_{\min}$ 逐拍受 $|\Delta\theta| \le \omega_{\max} \cdot (\Delta s / v_{\max})$ 约束边走边转。
+- **四阶段参数化线性油门与全路径剩余弧长预判停稳（`LinearThrottleAndKTurn` / `NavigationGuidance` / `UnitMovementOrchestrator`）**：落地 `linearThrottle` 推进契约（非原地转向单位及显式声明舰船默认启用，未声明的历史锁定陆军夹具保持原推进公式逐帧兼容），覆盖正向加速度线性软起步、多折段中间拐点平滑控速不断流、沿全路径真实剩余弧长 $s_{\text{rem}}$ 按离散制动包络 $\sqrt{2 a_{\text{dec}} s_{\text{rem}}}$ 单调收敛归零停稳（解除旧 `30px` / `20px` 末段门控截断），以及正倒换挡必先按减速度过零。
+- **全区间慢速直倒与局部有界反应式 K-Turn 脱困（`BodyMotion` / `LinearThrottleAndKTurn` / `UnitNavigationState` / `Pathfinding` / `OrdinaryWeapon` / `NamedWeaponRuntime`）**：解锁 `reverseSpeedPercentage \in (0.0, 1.0]` 全区间倒车与单/多武器 `idleDirReversing` 衔接；当目标位于身后 `<= 3` 倍机身长且玩家已授权知识网格下的直达后方走廊畅通时直接慢速倒车入位并保持原正面朝向（保留 `NATIVE_DROPSHIP` 短距倒车与停泊后反向炮塔待命姿态）；当非原地转向单位在窄死湾、船坞口或陆地峡谷前向转弯弧受阻时，由局部状态机触发最多 `2` 次换挡的短倒车甩尾掉头（寻路离港倒车严格收敛至起点 `<= 3x` 机身长邻域，零全局正倒挡多维搜索树膨胀）。
+
+### 调整
+
+- **七期沙盒代表舰船运动参数升级（`heavyBattleship.json` / `gunboat.json`）**：为重型战列舰启用 `canTurnInPlace: false`、`linearThrottle: true` 与 `reverseSpeedPercentage: 0.55`，为小型炮艇启用 `linearThrottle: true` 与 `reverseSpeedPercentage: 0.55` 并保留灵活原地转向。
+
+### 技术
+
+- **行进转向、四段油门与 K-Turn 契约单测及 R02 定向复核核验**：新增 `MovingTurnThrottleAndKTurnContractTest`（覆盖三格式与沙盒解析、海陆双介质零速零自转与逐拍 $R_{\min}$ 曲率下界、长制动距离跨折段零过冲停稳、正倒换挡过零、`0.55` 慢速直倒与隔礁石正向绕行防乒乓、窄死湾及峡谷 K-Turn 脱困与细长封死口袋 `<= 2` 次换挡封顶、顶崖随车炮塔零漂移），通过全量 `:core:test`（`1,640/1,640`）、`BatchScenarioWorkerParityTest`、`content-movement-knowledge` 机制套件与公开锁定短测（零轨迹漂移）、`dev-ab` 微基准及双根布局检查，经全新上下文独立非作者整审与 R02 定向复核 `APPROVE`（0 必修）。
+
+---
+
+## v0.6.16-nav (2026-11-29 05:30)
+
+### 新增
+
+- **全域闭合解析胶囊碰撞轮廓与单步旋转杠杆脱困（`CapsuleGeometry` / `UnitDefinition` / `MovementCollisionContent` / `RectangularTerrain` / `RectangularTurn` / `UnitContact` / `UnitMovementOrchestrator`）**：将陆地、水面、气垫悬浮与两栖全领域非正圆修长单位的运动碰撞统一收敛为头尾半圆闭合解析胶囊（兼容 `"capsule"` 与 `"rectangle"` 内容声明，长宽相等时严格退化为正圆），清退旧尖角矩形 4 轴分离轴检测与 52 次二分求根；新增按双方质量比单步向外法线拨开同层轻型可移动单位的连续弧段旋转扫掠推挤，以及仅对水面、气垫悬浮与水上两栖态生效的岸礁支点连续扫掠杠杆反作用微移脱困（地面履带/轮式载具受高横向静摩擦约束严格保持车心零横向滑移）。
+- **修长单位二维分道避让、切向滑移屈曲与同向并排落位（`LocomotionModule` / `SharedLandingSites` / `UnitRegistration` / `UnitContact`）**：向全体胶囊单位开放二维局部横向间距保持、接触面切向速度全保留的零横向摩擦擦肩滑移与首尾共线受压侧向屈曲解焊，并在群体移动终点及无集结点工厂/船坞连续下线时按行进主朝向分配带安全横距的同向并排泊位，消除锥形追尾与直角咬死。
+- **调试覆盖层平滑胶囊线框呈现（`DiagnosticSceneProjector` / `HudDebugOverlay`）**：将碰撞箱视图（`F3+B`）硬轮廓与接触缓冲带升级为 26 顶点头尾半圆胶囊闭合环路，并在调试面板同步显示胶囊尺寸标签。
+
+### 修复
+
+- **机动首段障碍复核朝向与寻路邻居缓存杠杆键隔离（`MovePlanning` / `Pathfinding`）**：修复群体移动首段障碍复核对机动路线误用起始静止朝向而非行进到达朝向导致斜向绕障反复重规划的问题，并将流体杠杆起点资格纳入矩形出发邻居缓存键且补齐跨薄堤连续扫掠校验。
+- **追帧窗口动作回执清理与无点防定义校验防护（`CandidateStep` / `PointDefense`）**：在非物化追帧步发布前按步清空上一帧残留动作回执列表以对齐单步模式窗口边界，并为未声明点防配置的单位提供空安全枪口回退坐标。
+
+### 文档
+
+- **全域修长单位胶囊与运动学术语同步（`CONTEXT.md`）**：将胶囊轮廓、杠杆脱困、行进间转向、倒车脱困、线性油门预判停稳、漏斗寻路、并排落位及双回廊场景术语统一扩展至陆、海、悬浮、两栖全领域。
+
+### 技术
+
+- **胶囊运动学契约单测与独立非作者整审核验**：新增 `CapsuleKinematicsAndBerthingContractTest` 覆盖三介质一字长蛇侧撞屈曲与抽身、紧贴并列及丁字转向滑移、重舰扫开轻艇、水面/悬浮杠杆脱困对陆地零横滑守卫、平行分道并排泊位及连续扫掠防隧穿与缓存隔离，同步更新胶囊几何单测基准；通过全量 `:core:test`、`:client:test`、`BatchScenarioWorkerParityTest`、公开移动与生产战斗机制套件、`content-movement-knowledge` 锁定短测、`dev-ab` 微基准及双根布局检查，经全新上下文独立非作者整审与 R02 定向复核 `APPROVE`（0 必修）。
+
+---
+
+## v0.6.15 (2026-11-29 02:46)
+
+### 架构改进
+
+- **核心模拟巨型宿主类五模块物理切缝（`SimulationContext` / `CombatSimulation` / `CommandExecution` / `MatchRuleEngine` / `ScenarioValidation`）**：在零外部玩法数值、寻路行为与锁定轨迹变更的前提下，将原 5,400+ 行 `SimulationContext.kt` 拆分为宿主世界与步进调度壳、战斗武器/护盾/充能/光束/弹体/死亡结算模块 `CombatSimulation`、命令验权与任务队列执行模块 `CommandExecution`、经济生产升级与视野建筑投影模块 `MatchRuleEngine` 以及场景定义准入校验模块 `ScenarioValidation`；同步在 `CombatTargetQuery` 索敌入口透传视野快照、在死亡结算透传 `MatchRuleEngine.onUnitDestroyed` 击杀归属并在 `MutableUnit` 预留 `tacticalCombatTargetId`，解除后续对局规则与全单位扩展的跨模块修改耦合。
+- **`MutableUnit` 按需组件槽瘦身与步内回滚隔离（`Model` / `CandidateStep` / `UnitRegistration`）**：将潜航两栖、飞行悬浮旋翼、工兵施工集结、模块附着瞬移及运载核弹点防护盾充能机甲等 46 个低频特化可变属性收拢为 `SubmersibleRuntime`、`FlightRuntime`、`BuilderRuntime`、`AttachmentRuntime` 与 `SpecialSystemsRuntime` 五个可空按需组件槽，使 `MutableUnit` 非静态实例字段收敛至 31 个；普通地面战斗单位 5 槽全为 `null` 且默认值写入零分配短路，`MutableUnit.forkCopy()` 完整深拷贝非空组件槽、嵌套 `MutablePointDefense` 与多武器主槽别名关系以保持候选步异常原子回滚。
+- **宿主 `Observation` 按需惰性构建与多窗口快照隔离（`Model` / `SimulationContext` / `CandidateStep` / `CommandExecution` / `SoundAuthorization`）**：保持 `Observation` 可空子命名空间字段的跨模块智能类型收窄兼容，将全表单位排序、`UnitObservation` 组装、`ProjectileObservation` 映射与 `CombatObservation.weapons` 枢轴枪口三角函数计算延后至首次读取时执行；通过 `StepState.unmaterializedObservations` 步间原地修改前统一物化、`:deferred:` 追帧窗口与步间待发事件双阶段拆分结算及 `SoundAuthority.consume` 按来源步号去重，确保连续无头推进零冗余构建且跨步、跨步间拒绝/提交、跨追帧窗口与跨 `close()` 快照隔离严密。
+
+### 调整
+
+- **建造信封校验去正则化与十席开局准入解锁（`BuildingWork` / `ContentPackReader`）**：将 `BuildingWork.validateEnvelope` 每次调用重编译的 `Regex("[0-9a-f]{32}")` 替换为复用 `StepState.isLowerHex32` 零分配逐字符校验；将 `ContentPackReader` 对基础内容包 `opening.units` 的所属席位校验由仅允许 `p1`/`p2` 放宽至精确匹配 `p1..p10`。
+
+### 文档
+
+- **舰船几何与群移停泊领域术语同步（`CONTEXT.md`）**：新增“胶囊船体轮廓”“上浮排挤”“倒航脱困”“并排泊位”四条领域术语定义，并同步更新“单位物理碰撞形状”与“终点落位”说明。
+
+### 技术
+
+- **切缝回滚惰性观测单测与全套短测核验**：新增 `CoreSeamAndLazyObservationTest`（6 项测试覆盖 200 单位零特化槽克隆、五槽与嵌套点防失败回滚、无头连续步进零物化、前置拒绝后即时修改隔离、追帧窗口双次提交去重、跨 `close()` 首次物化及 `p1..p10` 正反例内容包加载），通过全量 `:core:test`（`1,626/1,626`）、`BatchScenarioWorkerParityTest`、`quick_test.py --dev-ab`（`12/12`）、`development_check.py` 6 套机制测试、`public_batch.py --kind short` 6 套公开短测（`163/163` 锁定轨迹零漂移）及双根 `workspace_layout.py` 检查，经全新上下文独立非作者代码整审与 R02 定向复核 `APPROVE`（0 必修）。
+
+---
+
 ## v0.6.14 (2026-11-29 00:43)
 
 ### 修复

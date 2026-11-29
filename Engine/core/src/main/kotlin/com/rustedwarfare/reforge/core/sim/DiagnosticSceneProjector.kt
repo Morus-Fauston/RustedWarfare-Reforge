@@ -38,6 +38,7 @@ data class DiagnosticUnitPrimitive(
     val arrived: Boolean,
     val stalledHighlight: Boolean,
     val windowDisplacement: Double?,
+    val height: Double = 0.0,
 )
 
 data class DiagnosticGateLine(
@@ -200,16 +201,14 @@ object DiagnosticSceneProjector {
 
             fun corners(outline: MovementCollisionShape): List<Position> = when (outline) {
                 is MovementCollisionShape.Circle -> emptyList()
-                is MovementCollisionShape.Rectangle -> {
-                    val l = outline.length / 2.0
-                    val w = outline.width / 2.0
-                    listOf(worldOffset(l, w), worldOffset(l, -w), worldOffset(-l, -w), worldOffset(-l, w))
-                }
+                is MovementCollisionShape.Rectangle ->
+                    CapsuleGeometry.buildCapsuleOutlineVertices(unit.position, unit.heading, outline)
             }
 
             val nose = when (shape) {
                 is MovementCollisionShape.Circle -> shape.radius
-                is MovementCollisionShape.Rectangle -> shape.length / 2.0
+                is MovementCollisionShape.Rectangle ->
+                    if (shape.length >= shape.width) shape.length / 2.0 else shape.capRadius
             }
             val hasContact = hasContactLayerForView(unit, definitions)
             val buffer = if (hasContact) shape.contactBufferOutline() else null
@@ -238,6 +237,7 @@ object DiagnosticSceneProjector {
                 arrived = arrived,
                 stalledHighlight = stalled,
                 windowDisplacement = windowDisplacements[unit.unitId],
+                height = unit.height,
             )
         }
 
@@ -453,9 +453,19 @@ object DiagnosticSceneProjector {
         definition: UnitDefinition?,
         windowSteps: Int = DEFAULT_STALL_WINDOW_STEPS,
     ): Double {
-        val radius = definition?.movementCollision?.boundingRadius ?: 6.0
+        val shape = definition?.movementCollision
+        val radius = when {
+            shape is MovementCollisionShape.Rectangle && definition.movement.canTurnInPlace == false ->
+                shape.capRadius
+            else -> shape?.boundingRadius ?: 6.0
+        }
         val maxSpeed = definition?.movement?.moveSpeed ?: 0.0
-        val byRadius = max(DEFAULT_STALL_MIN_RADIUS_DISP, 1.5 * radius)
+        val rawByRadius = max(DEFAULT_STALL_MIN_RADIUS_DISP, 1.5 * radius)
+        val byRadius = if (maxSpeed > 0.0) {
+            kotlin.math.min(rawByRadius, max(DEFAULT_STALL_MIN_RADIUS_DISP, maxSpeed * windowSteps * 0.35))
+        } else {
+            rawByRadius
+        }
         val bySpeed = maxSpeed * windowSteps * DEFAULT_STALL_SPEED_FRACTION
         return max(byRadius, bySpeed)
     }
@@ -777,7 +787,7 @@ object DiagnosticSceneProjector {
         val tolerance = 0.05
         fun inflate(s: MovementCollisionShape): MovementCollisionShape = when (s) {
             is MovementCollisionShape.Circle -> s.copy(radius = s.radius + tolerance * 0.5)
-            is MovementCollisionShape.Rectangle -> s.copy(length = s.length + tolerance, width = s.width + tolerance)
+            is MovementCollisionShape.Capsule -> s.copy(length = s.length + tolerance, width = s.width + tolerance)
         }
         return UnitContact.posesOverlap(inflate(first), at, heading, inflate(second), other, otherHeading)
     }

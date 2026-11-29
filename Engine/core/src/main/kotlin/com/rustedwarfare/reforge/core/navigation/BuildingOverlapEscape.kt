@@ -53,16 +53,17 @@ internal object BuildingOverlapEscape {
         ownerBuildings: Set<Pair<Int, Int>>,
     ): Set<Pair<Int, Int>> {
         if (ownerBuildings.isEmpty() || buildingTerrain == null) return emptySet()
-        val circle = UnitLocomotion.terrainHull(unit, map) as? MovementCollisionShape.Circle ?: return emptySet()
-        if (circle.radius <= 0.0) return emptySet()
+        val shape = UnitLocomotion.terrainHull(unit, map) ?: return emptySet()
+        val reach = shape.boundingRadius
+        if (reach <= 0.0) return emptySet()
         val pos = unit.position
-        if (!touchesAnyBuildingTile(pos, circle.radius, map, buildingTerrain)) return emptySet()
+        if (!touchesAnyBuildingTile(pos, reach, map, buildingTerrain)) return emptySet()
 
         var excluded: HashSet<Pair<Int, Int>>? = null
-        forEachNearbyLiveBuilding(pos, circle.radius, map, buildingTerrain, spatialIndex, units) { buildingUnit ->
+        forEachNearbyLiveBuilding(pos, reach, map, buildingTerrain, spatialIndex, units) { buildingUnit ->
             val building = checkNotNull(buildingUnit.definition.building)
             val fp = buildingTerrain.footprintCells(map, buildingUnit.position, building.footprint, building.anchor)
-            if (fp.isNotEmpty() && circleOverlapsFootprint(pos, circle.radius, map, fp)) {
+            if (fp.isNotEmpty() && shapeOverlapsFootprint(shape, pos, unit.heading, map, fp)) {
                 for (cell in fp) {
                     if (cell in ownerBuildings) {
                         val set = excluded ?: HashSet<Pair<Int, Int>>().also { excluded = it }
@@ -99,15 +100,14 @@ internal object BuildingOverlapEscape {
             requireExitOrder = requireExitOrderForSea,
             buildingTerrain = buildingTerrain,
         )
-        if (buildingTerrain == null || shape !is MovementCollisionShape.Circle || shape.radius <= 0.0) {
+        val reach = shape.boundingRadius
+        if (buildingTerrain == null || reach <= 0.0) {
             return seaCells
         }
         val start = unit.position
-        if (!touchesAnyBuildingTile(start, shape.radius, map, buildingTerrain)) return seaCells
-        val dx = next.x - start.x
-        val dy = next.y - start.y
+        if (!touchesAnyBuildingTile(start, reach, map, buildingTerrain)) return seaCells
         var released: MutableSet<Pair<Int, Int>>? = if (seaCells.isEmpty()) null else seaCells.toMutableSet()
-        forEachNearbyLiveBuilding(start, shape.radius, map, buildingTerrain, spatialIndex, units) { other ->
+        forEachNearbyLiveBuilding(start, reach, map, buildingTerrain, spatialIndex, units) { other ->
             val building = checkNotNull(other.definition.building)
             val footprintCells = buildingTerrain.footprintCells(map, other.position, building.footprint, building.anchor)
             if (footprintCells.isNotEmpty()) {
@@ -115,10 +115,8 @@ internal object BuildingOverlapEscape {
                 val east = (footprintCells.maxOf { it.first } + 1.0) * map.tileWidth
                 val north = footprintCells.minOf { it.second }.toDouble() * map.tileHeight
                 val south = (footprintCells.maxOf { it.second } + 1.0) * map.tileHeight
-                val ox = start.x - start.x.coerceIn(west, east)
-                val oy = start.y - start.y.coerceIn(north, south)
-                val overlapsAtStart = (ox == 0.0 && oy == 0.0) || (ox * ox + oy * oy < shape.radius * shape.radius)
-                if (overlapsAtStart && CircularTerrain.separatesFrom(start, dx, dy, shape.radius, west, east, north, south)) {
+                val overlapsAtStart = CapsuleGeometry.overlapsAxisAlignedRect(shape, start, unit.heading, west, east, north, south)
+                if (overlapsAtStart && CapsuleGeometry.separatesFromAxisAlignedRect(shape, start, unit.heading, next, west, east, north, south)) {
                     val acc = released ?: HashSet<Pair<Int, Int>>().also { released = it }
                     acc.addAll(footprintCells)
                 }
@@ -129,7 +127,7 @@ internal object BuildingOverlapEscape {
 
     /**
      * Static geometric overlap test between [unit]'s authoritative collision hull at its current
-     * `(position, heading)` and [producer]'s building footprint (both circles and rotated rectangles).
+     * `(position, heading)` and [producer]'s building footprint (both circles and capsules).
      * Unlike [departingSeaFactoryCells], this does NOT require a non-zero separation vector `next`.
      */
     fun overlapsProducerFootprint(
@@ -147,27 +145,9 @@ internal object BuildingOverlapEscape {
         val west = producerCells.minOf { it.first }.toDouble() * map.tileWidth
         val east = (producerCells.maxOf { it.first } + 1.0) * map.tileWidth
         val south = (producerCells.maxOf { it.second } + 1.0) * map.tileHeight
-        val pos = unit.position
-        return when (val shape = unit.definition.movementCollision) {
-            is MovementCollisionShape.Circle -> {
-                val r = shape.radius
-                if (r <= 0.0) {
-                    pos.x in west..east && pos.y in north..south
-                } else {
-                    val ox = pos.x - pos.x.coerceIn(west, east)
-                    val oy = pos.y - pos.y.coerceIn(north, south)
-                    (ox == 0.0 && oy == 0.0) || (ox * ox + oy * oy < r * r)
-                }
-            }
-            is MovementCollisionShape.Rectangle -> UnitContact.posesOverlap(
-                shape,
-                pos,
-                unit.heading,
-                MovementCollisionShape.Rectangle(south - north, east - west),
-                Position((west + east) / 2.0, (north + south) / 2.0),
-                0.0,
-            )
-        }
+        return CapsuleGeometry.overlapsAxisAlignedRect(
+            unit.definition.movementCollision, unit.position, unit.heading, west, east, north, south,
+        )
     }
 
     fun departingSeaFactoryCells(
@@ -196,12 +176,9 @@ internal object BuildingOverlapEscape {
                 CircularTerrain.separatesFrom(start, next.x - start.x, next.y - start.y, shape.radius, west, east, north, south)
             is MovementCollisionShape.Rectangle ->
                 start.y >= producer.position.y && next.y > start.y &&
-                    start.y - hypot(shape.length / 2.0, shape.width / 2.0) < south &&
-                    (requireExitOrder || UnitContact.separatesExistingOverlap(
-                        shape, start, unit.heading, next,
-                        MovementCollisionShape.Rectangle(south - north, east - west),
-                        Position((west + east) / 2.0, (north + south) / 2.0), 0.0,
-                    ))
+                    start.y - shape.boundingRadius < south &&
+                    CapsuleGeometry.overlapsAxisAlignedRect(shape, start, unit.heading, west, east, north, south) &&
+                    (requireExitOrder || CapsuleGeometry.separatesFromAxisAlignedRect(shape, start, unit.heading, next, west, east, north, south))
         }
         return if (leaving) producerCells else emptySet()
     }
@@ -307,9 +284,10 @@ internal object BuildingOverlapEscape {
         return false
     }
 
-    private fun circleOverlapsFootprint(
+    private fun shapeOverlapsFootprint(
+        shape: MovementCollisionShape,
         pos: Position,
-        radius: Double,
+        heading: Double,
         map: MapDefinition,
         fp: Set<Pair<Int, Int>>,
     ): Boolean {
@@ -317,9 +295,7 @@ internal object BuildingOverlapEscape {
         val east = (fp.maxOf { it.first } + 1.0) * map.tileWidth
         val north = fp.minOf { it.second }.toDouble() * map.tileHeight
         val south = (fp.maxOf { it.second } + 1.0) * map.tileHeight
-        val dx = pos.x - pos.x.coerceIn(west, east)
-        val dy = pos.y - pos.y.coerceIn(north, south)
-        return (dx == 0.0 && dy == 0.0) || dx * dx + dy * dy < radius * radius
+        return CapsuleGeometry.overlapsAxisAlignedRect(shape, pos, heading, west, east, north, south)
     }
 
     private inline fun forEachNearbyLiveBuilding(

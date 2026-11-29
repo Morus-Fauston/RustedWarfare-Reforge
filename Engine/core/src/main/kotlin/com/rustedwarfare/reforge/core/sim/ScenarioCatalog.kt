@@ -491,7 +491,60 @@ object ScenarioCatalog {
                 errs
             },
         ),
+        ScenarioCatalogEntry(
+            id = UnitExhibitionGallery.SCENE_ID,
+            displayName = "展览长廊 · Unit Exhibition Gallery (All Units A/B/C)",
+            category = ScenarioCategory.SANDBOX_PRESET,
+            family = "exhibition-gallery",
+            group = "B",
+            seed = DEFAULT_WORLD_SEED,
+            description = "数据驱动全量单位三联检视场（A列静态多态陈列 / B列往复巡航步态与圆弧转向 / C列不死靶实弹射击与脱战回正，零硬编码自动适配全量单位包）。",
+            defaultSteps = 360,
+            playerCount = 2,
+            startingUnitCount = -1,
+            buildMap = UnitExhibitionGallery::buildDefaultMap,
+            buildScenario = UnitExhibitionGallery::buildScenario,
+        ),
+        ScenarioCatalogEntry(
+            id = SlenderBayCanyonStress.SCENE_ID,
+            displayName = "复杂海湾与峡谷压测图 · Slender Bay & Canyon Stress",
+            category = ScenarioCategory.BENCHMARK_P016,
+            family = "capsule-funnel-stress",
+            group = "B",
+            seed = DEFAULT_WORLD_SEED,
+            description = "集成窄湾海厂6船连续下水并排落位、连续S水道与180° U型急弯、窄峡双船对头交会、一/二/丁字紧贴解套、潜艇船底上浮排挤及陆地修长车死胡同K-Turn调头。",
+            defaultSteps = SlenderBayCanyonStress.DEFAULT_STEPS,
+            playerCount = 2,
+            startingUnitCount = -1,
+            buildMap = SlenderBayCanyonStress::buildMap,
+            buildScenario = SlenderBayCanyonStress::buildScenario,
+            issueOrders = SlenderBayCanyonStress::issueOrders,
+            assertOutcome = SlenderBayCanyonStress::assertOutcome,
+        ),
+        ScenarioCatalogEntry(
+            id = PathfindingCorridor.SCENE_ID,
+            displayName = "寻路回廊 · Pathfinding Corridor (7-Station Interactive & Tour)",
+            category = ScenarioCategory.SANDBOX_PRESET,
+            family = "pathfinding-corridor",
+            group = "B",
+            seed = DEFAULT_WORLD_SEED,
+            description = "同图7工位综合导航试验场（①三门拥堵分流 ②单车道窄桥错车 ③快慢超车与向心收拢 ④百车死胡同饱和外溢 ⑤重甲Alt编队护航 ⑥陆/机甲/海厂连续扇形出厂与并线 ⑦复杂海湾长船U弯切弯/K-Turn/旋转扫艇/潜艇上浮排挤；正常进图全员列队待命，巡检自动激活全工位）。",
+            defaultSteps = PathfindingCorridor.DEFAULT_STEPS,
+            playerCount = 2,
+            startingUnitCount = -1,
+            gates = PathfindingCorridor.GATES,
+            buildMap = PathfindingCorridor::buildMap,
+            buildScenario = PathfindingCorridor::buildScenario,
+            issueOrders = PathfindingCorridor::issueOrders,
+            assertOutcome = PathfindingCorridor::assertOutcome,
+        ),
     )
+
+    private val rawPackByDerived: MutableMap<Map<String, UnitDefinition>, Map<String, UnitDefinition>> =
+        java.util.Collections.synchronizedMap(java.util.WeakHashMap())
+
+    fun authenticPackDefinitions(definitions: Map<String, UnitDefinition>): Map<String, UnitDefinition> =
+        rawPackByDerived[definitions] ?: definitions
 
     private val byIdMap: Map<String, ScenarioCatalogEntry> = entriesList.associateBy { it.id }
 
@@ -613,6 +666,8 @@ object ScenarioCatalog {
             put("escort_battleship", escortBattleship)
             put("fast_ranged_light", fastRangedLight)
             put("heavy_vanguard", heavyVanguard)
+        }.also { derived ->
+            rawPackByDerived[derived] = baseDefs
         }
     }
 

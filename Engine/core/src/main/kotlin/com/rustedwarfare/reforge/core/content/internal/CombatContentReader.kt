@@ -15,7 +15,7 @@ internal object CombatContentReader {
             "image_shadow", "shadowOffsetX", "shadowOffsetY", "animation_moving_start", "animation_moving_end",
             "animation_moving_speed", "dustEffect"),
         "attack" to setOf("canAttack", "canAttackFlyingUnits", "canAttackLandUnits", "canAttackUnderwaterUnits",
-            "turretSize", "turretTurnSpeed", "maxAttackRange", "shootDelay", "turretMultiTargeting"),
+            "turretSize", "turretTurnSpeed", "maxAttackRange", "shootDelay", "turretMultiTargeting", "turretRotateWithBody"),
         "turret_1" to setOf("x", "y", "projectile", "delay", "limitingRange", "limitingMinRange",
             "canAttackLandUnits", "canAttackFlyingUnits", "canAttackUnderwaterUnits",
             "warmup", "warmupCallDownRate", "warmupNoReset", "warmupShootDelayTransfer",
@@ -24,11 +24,12 @@ internal object CombatContentReader {
             "limitingAngle", "idleDir", "canAttackCondition",
             "barrelY", "size", "barrelX", "barrelOffsetX_onOddShots", "recoilOutTime", "recoilReturnTime",
             "turnSpeedAcceleration", "shoot_sound", "shoot_sound_vol",
-            "shoot_flame", "shoot_light", "canShoot", "recoilOffset"),
+            "shoot_flame", "shoot_light", "canShoot", "recoilOffset", "idleDirReversing"),
         "projectile_1" to setOf("directDamage", "life", "speed", "frame", "drawSize", "ballistic",
             "ballistic_delaymove_height", "ballistic_height", "autoTargetingOnDeadTarget") + InstantWeaponContent.fields,
         "movement" to setOf("movementType", "moveSpeed", "moveAccelerationSpeed", "moveDecelerationSpeed",
-            "maxTurnSpeed", "turnAcceleration", "moveSlidingMode", "moveIgnoringBody") + MovementCollisionContent.fields,
+            "maxTurnSpeed", "turnAcceleration", "moveSlidingMode", "moveIgnoringBody",
+            "reverseSpeedPercentage", "canTurnInPlace", "linearThrottle") + MovementCollisionContent.fields,
     )
     private val retained = mapOf(
         "core" to setOf("isBio", "softCollisionOnAll", "displayLocaleKey"),
@@ -43,11 +44,12 @@ internal object CombatContentReader {
         "directDamage", "life", "speed", "moveSpeed", "moveAccelerationSpeed", "moveDecelerationSpeed",
         "maxTurnSpeed", "turnAcceleration", "delay", "limitingRange", "limitingMinRange",
         "warmup", "warmupCallDownRate", "warmupShootDelayTransfer", "canAttackMaxAngle", "turnSpeed",
-        "limitingAngle", "idleDir", "barrelY", "size", "barrelX", "barrelOffsetX_onOddShots",
+        "limitingAngle", "idleDir", "idleDirReversing", "barrelY", "size", "barrelX", "barrelOffsetX_onOddShots",
         "recoilOffset", "recoilOutTime", "recoilReturnTime", "ballistic_delaymove_height", "ballistic_height",
-        "shieldDamage", "shieldDefection", "buildingDamage") + MovementCollisionContent.dimensions
+        "shieldDamage", "shieldDefection", "buildingDamage", "reverseSpeedPercentage") + MovementCollisionContent.dimensions
     private val booleanFields = setOf("isBio", "canAttack", "canAttackFlyingUnits", "canAttackLandUnits",
-        "canAttackUnderwaterUnits", "canShoot", "moveSlidingMode", "moveIgnoringBody", "dont_load", "turretMultiTargeting",
+        "canAttackUnderwaterUnits", "canShoot", "moveSlidingMode", "moveIgnoringBody", "canTurnInPlace", "linearThrottle",
+        "dont_load", "turretMultiTargeting", "turretRotateWithBody",
         "warmupNoReset", "slave", "ballistic", "autoTargetingOnDeadTarget", "initialWeaponFlagZero") + InstantWeaponContent.booleans
     private val textFields = setOf("name", "overrideAndReplace", "class", "displayLocaleKey",
         "image", "image_wreak", "image_turret", "movementType", "projectile", "attachedTo", "linkDelayWithTurret", "canAttackCondition",
@@ -295,15 +297,27 @@ internal object CombatContentReader {
             mech -> MechContentFields.read(path, loaded, validatePath); else -> null }
         val flight = if (air) HelicopterContentFields.flight(path, loaded) else null
         val rotor = if (helicopter) HelicopterContentFields.rotor(path, loaded, validatePath) else null
-        val reverse = if ((authorWater || authoredAir) && "reverseSpeedPercentage" !in sections.getValue("movement")) 0.0
-            else if (mech || air || water) number("movement", "reverseSpeedPercentage") else 0.0
+        val movementSection = sections.getValue("movement")
+        val reverse = if ("reverseSpeedPercentage" in movementSection) {
+            number("movement", "reverseSpeedPercentage")
+        } else if (mech || helicopter || naval) {
+            number("movement", "reverseSpeedPercentage")
+        } else 0.0
         val validReverse = when {
-            authoredAir -> reverse in 0.0..1.0
+            stationary || deployedBlink -> reverse == 0.0
             helicopter -> reverse == .1
-            else -> reverse in setOf(0.0, 1.0)
+            else -> reverse in 0.0..1.0
         }
         if (!validReverse) invalid(ContentErrorCode.UNSUPPORTED_FEATURE, "movement", "reverseSpeedPercentage",
             reason = "Unsupported reverse speed for this movement profile")
+        val canTurnInPlace = optionalBoolean("movement", "canTurnInPlace", true)
+        if ((stationary || deployedBlink || sliding) && !canTurnInPlace)
+            invalid(ContentErrorCode.UNSUPPORTED_FEATURE, "movement", "canTurnInPlace",
+                reason = "canTurnInPlace=false requires a mobile non-sliding chassis")
+        val linearThrottle = if ("linearThrottle" in movementSection) optionalBoolean("movement", "linearThrottle", false) else null
+        if ((stationary || deployedBlink) && linearThrottle == true)
+            invalid(ContentErrorCode.UNSUPPORTED_FEATURE, "movement", "linearThrottle",
+                reason = "Stationary combat does not support linearThrottle")
         if (stationary) for (field in listOf("moveSpeed", "moveAccelerationSpeed", "moveDecelerationSpeed", "maxTurnSpeed", "turnAcceleration")) {
             if (number("movement", field) != 0.0)
                 invalid(ContentErrorCode.UNSUPPORTED_FEATURE, "movement", field, reason = "Stationary combat requires zero body movement")
@@ -406,6 +420,8 @@ internal object CombatContentReader {
                     if ("idleDirReversing" in sections.getValue(weapon)) signedNumber(weapon, "idleDirReversing")
                     else if (sections.getValue(weapon)["attachedTo"] != null) 0.0
                     else (if ("idleDir" in sections.getValue(weapon)) signedNumber(weapon, "idleDir") else 0.0) + 180.0
+                } else if ("idleDirReversing" in sections.getValue(weapon)) {
+                    signedNumber(weapon, "idleDirReversing")
                 } else null,
                 condition = when (val condition = sections.getValue(weapon)["canAttackCondition"]) {
                     null -> null
@@ -444,7 +460,7 @@ internal object CombatContentReader {
             idleSweep = if (heavy) null else gait?.body?.let { IdleSweepProfile(it.sweepAngle, it.sweepDelay.toFloat(), it.sweepTimeScale.toFloat(), it.sweepRandomDelay) },
             namedWeapons = catalog,
             multiTargeting = optionalBoolean("attack", "turretMultiTargeting", false),
-            rotateWithBody = heavy && optionalBoolean("attack", "turretRotateWithBody", true),
+            rotateWithBody = !mech && !stationary && optionalBoolean("attack", "turretRotateWithBody", true),
         )
         val nano = if (authorWater) AuthoredRoleContentReader.readWaterNano(path, loaded) else null
         val radius = number("core", "radius", true)
@@ -456,7 +472,9 @@ internal object CombatContentReader {
                 number("movement", "moveDecelerationSpeed"), number("movement", "maxTurnSpeed"),
                 number("movement", "turnAcceleration"), sliding, sliding, reverse,
                 if (air || heavy) integer("movement", "moveSlidingDir") else -1, flight,
-                if (hover && !deployedBlink) HoverProfile() else null),
+                if (hover && !deployedBlink) HoverProfile() else null,
+                canTurnInPlace = canTurnInPlace,
+                linearThrottle = linearThrottle),
             sections.flatMap { (s, values) -> values.keys.filter { it in retained[sectionKind(s)].orEmpty() } }.toSet(), sight, profile,
             build = BuildProfile(price, buildRate), mech = gait, rotor = rotor, reclaimPrice = reclaimPrice,
             building = if (stationary) BuildingProfile(BuildingFootprint(0, 0, 0, 0)) else null,

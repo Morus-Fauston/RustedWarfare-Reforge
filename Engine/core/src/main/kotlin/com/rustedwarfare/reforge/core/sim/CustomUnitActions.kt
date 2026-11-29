@@ -203,6 +203,8 @@ internal object CustomUnitActions {
     private fun convert(unit: MutableUnit, target: UnitDefinition) {
         check(supports(unit.definition) && supports(target))
         val old = unit.definition
+        val wasSubmergedForm = old.effectiveVerticalPose?.let { it.targetHeight < UnitLocomotion.SUBMERGED_DEPTH } == true ||
+            SubmarineMotion.isSubmersible(old)
         val health = (checkNotNull(unit.health).toFloat() / checkNotNull(unit.definition.maximumHealth).toFloat() *
             checkNotNull(target.maximumHealth).toFloat()).toDouble()
         val energy = target.energy?.let { unit.energy / checkNotNull(old.energy).maximum * it.maximum } ?: 0f
@@ -230,6 +232,12 @@ internal object CustomUnitActions {
         unit.customActionState = unit.customActionState.copy(queue = unit.customActionState.queue.mapNotNull { item ->
             if (item.action.blinkWork != null) item else retained[item.action.actionId]?.let { item.copy(action = it) }
         })
+        if (wasSubmergedForm && unit.height <= UnitLocomotion.SUBMERGED_DEPTH &&
+            !UnitLocomotion.isUnderwater(target, target.effectiveVerticalPose?.targetHeight ?: 0.0)
+        ) {
+            val surfaceBase = target.effectiveVerticalPose?.let { it.targetHeight - it.heightDrift } ?: 0.0
+            unit.height = maxOf(0.0, surfaceBase)
+        }
     }
 
     private fun overWater(unit: MutableUnit, map: MapDefinition): Boolean = map.isOverWater(

@@ -1,3 +1,53 @@
+v0.6.21-nav (2026-11-29 21:21)
+  新增: 新增同图七工位综合导航与胶囊运动学试验场《寻路回廊》（单张 128x98 硬隔墙零串扰地图集成三门分流、单格窄桥错车让行、混编走廊超车与向心收拢、袋状死胡同百车饱和外溢、Alt 重甲前导过峡谷护航、陆/机甲/海三厂扇形出厂与集结并线，以及海湾短倒车 K-Turn、旋转扫开轻艇、潜艇船底上浮排挤与三艘修长主力舰 S 水道加 180° U 弯漏斗切弯并排靠泊；默认进图全图点亮且全员静止待命零交火，巡检模式全自动校验七工位零停滞与零同层硬穿模）
+  修复: 在 SimulationContext 每拍动态刷新 OVER_CLIFF_WATER 与两栖单位 overLiquid 状态并统一收敛至 UnitLocomotion.isFluidOrHoverMedium，确保两栖单位在干燥陆地贴墙转向严格保持车心零横滑、驶入水域后正常启用流体岸礁杠杆微移脱困与切向滑移
+  技术: 新增 PathfindingCorridorContractTest 与两栖陆水杠杆门控单测，通过 350x350 大地图真 GL 4x 实时热点压测（P95 13.54 ms / P99 18.70 ms）、15/15 dev-ab 微基准、常驻 Worker 对拍、全量公开 PR 门禁与 33/33 长测、PC 安装包与 Android Debug APK 构建及 14/14 契约与宿主校验、双根布局检查，经独立视觉终审 APPROVED 与整期代码架构终审 R02 复核 APPROVE（0 必修）
+
+====
+
+v0.6.20-nav (2026-11-29 19:22)
+  新增: 新增零硬编码数据驱动三联检视场景《展览长廊》（按 UnitDefinition 能力自动划分六大展区覆盖全包 100% 单位与挂载子模块展台，同排并列静态多态剪影、往复巡航圆弧转向与动态匹配交战域不死靶实弹射击，实现鹦鹉螺陆/浮/潜三态紧邻同屏与全馆无死角照明） / 新增六工位《复杂海湾与峡谷修长单位压测图》（集成窄湾海厂 6 船连续出坞并排泊位、S 水道与 180° U 型半岛漏斗圆弧切弯、窄峡双长船对头交会、一/二/丁字紧贴解套、潜艇船底出水排挤与陆地长车死胡同短倒车 K-Turn 掉头）
+  修复: 修复无集结点海厂连续出坞未识别已停船只及滑道泊位间距问题，并支持修长舰队绕 U 弯后按进场航向锁定平行泊位且完整纳入候选步回滚 / 为反应式 K-Turn 补齐倒车阶段地形阻挡锁存与有界动态退还配额，杜绝斜墙微滑或静止后车引发的无限正倒乒乓 / 修正程序化水域图块在客户端迷雾模式下的水面可航性，隔离原地转向单位与圆弧切弯限制，并对巨型慢速单位 2s 停滞阈值施加物理行程封顶且在诊断图元补齐高度字段
+  技术: 新增 ExhibitionAndBayStressContractTest 并对齐目录场景单测，通过全量 :core:test、:client:test、:pc:test、BatchScenarioWorkerParityTest、14/14 dev-ab 微基准、PC 安装包编译及双根布局检查，19 张真 GL 实窗截图经独立视觉审阅与独立代码整审 R02 复核双通过（0 必修）
+
+====
+
+v0.6.19-nav (2026-11-29 10:03)
+  新增: 统一原生与参数化潜艇出水及鹦鹉螺水下转浮水的 BuoyantDepenetration 上浮排挤（沿脊线外法线链式推开上方重叠水面船团、海厂下方滑向最近合法水面点出水、全封闭无解死角原子回滚防穿模） / 为全部活跃水下态单位叠加深海暗蓝半透明精灵滤镜并隐藏阴影，在鹦鹉螺浮水与水下形态收起隐藏机械步足投影消除拉伸灰杆
+  修复: 默认为非机甲非建筑单位启用 rotateWithBody 并在 AcceleratedSteering、BodyMotion 与朝向截断回退全路径同步炮塔增量，补齐单多武器脱战 idleHold 后平滑回正至 heading+idleDir（倒车匹配 idleDirReversing），根除坦克出厂炮塔钉死朝南与受阻空转漂移 / 从 TsxReader 硬阻挡与禁建集移除 small-rock 装饰属性，并将水上建筑 BUILD 与 CONSTRUCT 统一对齐为占地外缘最近点 +110 跨岸距离及对角曲折海岬占地外周锚点回退寻路 / 对齐 SkirmishMapCatalogUiTest 异步沙盒加载等待上限至 30s
+  技术: 新增 BuoyantPushTurretSyncAndCrossShoreBuildContractTest 与 SubmergedFilterAndAquaticLegHideTest 并对齐潜航及碎石单测预期，通过全量 :core:test（1,645/1,645）、:client:test（745/745）、dev-ab 微基准、公开 6 套机制与 163 条锁定短测、PC 安装包编译及双根布局检查，6 张真 GL 实窗截图经独立视觉审查 APPROVED 且代码经独立非作者整审与 R02 复核 APPROVE（0 必修）
+
+====
+
+v0.6.18-nav (2026-11-29 08:11)
+  新增: 为全域胶囊与非原地转向单位打通 TerrainClearanceField + 零分配 PrimitiveGridFrontier 净空走廊与半宽内缩门户单遍 O(K) 漏斗寻路（含 90° 凸角根号二收缩、窄于双倍边距非对称瓶颈硬半宽夹紧坍缩、开阔域宽净空切弦与狭窄船坞姿态回退，消除海陆 45°/90° 网格阶梯折线） / 实装拐点 R_min*tan(alpha/2) 内切圆弧切弯（含弧上切向胶囊姿态校验与窄于 2*R_min 局部 K-Turn 降级衔接）及航点法平面越过、最小转弯圆防绕桩与外摆宽净空切线交接，使舰船与长车平顺驶过 180° U 型湾与连续 S 弯 / 补齐已知海域或绝壁 100% 闭合孤岛对跨海黑雾目标的不可达封口（平地揭雾保持 PlanningTerrain 引用恒等零重启，单车、群体流场阴影原子切表与在途编组均零贴岸盲冲，保留未知海岸缺口正常探索）
+  技术: 新增 FunnelFilletAndClosedIslandFogContractTest 覆盖海陆漏斗与非对称窄门户、180° U 湾与 S 弯不断流、PrimitiveGridFrontier 池化与耗时计数优势及静态与动态闭合孤岛迷雾正反例，通过全量 :core:test（1,644/1,644）、移动知识机制与公开锁定短测、dev-ab 微基准及双根布局检查，经独立非作者整审与 R02 定向复核 APPROVE（0 必修）
+
+====
+
+v0.6.17-nav (2026-11-29 07:03)
+  新增: 在移动配置与 JSON/Hjson/INI 读取器新增 canTurnInPlace 契约（设为 false 时零速与受阻微残差期间严格零原地自转、全介质随车炮塔零漂移，行进间逐拍受最小转弯半径 R_min 曲率包络约束边走边转） / 落地 linearThrottle 四阶段线性油门（起步线性建推力、多折段拐点平顺不断流、沿全路径真实剩余弧长按 sqrt(2*a_dec*s_rem) 预判制动归零停稳、正倒换挡必先减速过零，未声明的历史锁定夹具保持原推进公式兼容） / 解锁 (0.0, 1.0] 全区间慢速直倒（基于已授权知识网格核验 <= 3x 机身长直达后方走廊畅通并衔接单多武器 idleDirReversing）与窄湾死巷局部有界反应式 K-Turn 短倒车脱困（每个受困区最多 2 次换挡，寻路离港倒车严格收敛至起点 <= 3x 邻域，零全局多维状态膨胀）
+  调整: 为七期沙盒 heavyBattleship 启用非原地圆弧转向、线性油门与 0.55 慢速倒车，为 gunboat 启用线性油门与 0.55 慢速倒车并保留原地转向
+  技术: 新增 MovingTurnThrottleAndKTurnContractTest 覆盖海陆双介质圆弧转向、长制动包络零过冲、换挡过零、隔障防乒乓、窄湾 K-Turn 脱困及顶崖炮塔同步，通过全量 :core:test（1,640/1,640）、常驻 Worker 对拍、移动知识机制套件与公开锁定短测、dev-ab 微基准及双根布局检查，经独立非作者整审与 R02 定向复核 APPROVE（0 必修）
+
+====
+
+v0.6.16-nav (2026-11-29 05:30)
+  新增: 将陆海悬浮两栖全域非正圆修长单位统一收敛为闭合解析胶囊碰撞轮廓（兼容 capsule 与 rectangle 声明，清退 4 轴尖角矩形 SAT 与 52 次二分求根），实装连续弧段单步质量比旋转扫掠推挤及仅限水面与气垫悬浮介质的岸礁支点连续扫掠杠杆微移脱困（陆地载具保持车心零横滑） / 打通全体胶囊单位二维分道避让、零横向摩擦切向滑移、共线受压侧向屈曲及群移终点与无集结点连续出厂同向并排落位 / 升级 F3+B 碰撞箱视图与调试面板为平滑头尾半圆胶囊线框与缓冲带
+  修复: 修正群体移动首段障碍复核对机动路线未采用行进到达朝向引发的重复重规划，并将流体杠杆起点状态纳入寻路邻居缓存键且补齐跨薄堤连续扫掠校验 / 按步清理非物化追帧窗口动作回执列表并补齐点防枪口空安全回退
+  文档: 同步扩展 CONTEXT.md 中胶囊轮廓、杠杆与倒车脱困、行进间转向、线性油门、漏斗寻路、并排落位及双回廊术语至全领域单位
+  技术: 新增全介质胶囊运动学、并排落位与防隧穿缓存隔离契约单测并更新胶囊几何基准，通过全量核心与客户端单测、常驻 Worker 对拍、移动与生产战斗公开机制套件、移动知识锁定短测、dev-ab 微基准及双根布局检查，经独立非作者整审与 R02 复核 APPROVE（0 必修）
+
+====
+
+v0.6.15 (2026-11-29 02:46)
+  架构改进: 在零外部玩法语义变更下将 SimulationContext 物理拆分为宿主步进壳、战斗弹体模块 CombatSimulation、命令队列模块 CommandExecution、对局规则经济模块 MatchRuleEngine 与场景准入校验模块 ScenarioValidation，并预留索敌视野透传、击杀归属回调与战术攻击目标槽以隔离后续多线演进 / 将 MutableUnit 46 个低频特化字段收拢为 SubmersibleRuntime、FlightRuntime、BuilderRuntime、AttachmentRuntime 与 SpecialSystemsRuntime 五个按需组件槽（普通战斗单位全槽为 null，完整保留候选步失败原子回滚） / 将宿主 Observation 升级为按需惰性构建（延后全表单位排序、DTO 组装与武器几何三角函数计算，保障跨步、跨步间即时动作、跨多步追帧窗口及跨 close 快照隔离与事件声音不丢不重）
+  调整: 将 BuildingWork.validateEnvelope 帧内正则校验替换为零分配逐字符校验 StepState.isLowerHex32 / 将 ContentPackReader 开局单位席位准入由 p1..p2 放宽至 p1..p10
+  文档: 在 CONTEXT.md 增补胶囊船体轮廓、上浮排挤、倒航脱困与并排泊位领域术语并同步更新单位物理碰撞形状与终点落位定义
+  技术: 新增 CoreSeamAndLazyObservationTest 覆盖组件槽零分配克隆、嵌套点防回滚、无头惰性观测、步间与追帧窗口隔离及十席内容包校验，通过全量 :core:test、BatchScenarioWorkerParityTest、dev-ab 微基准、公开 6 套机制与 163 条锁定短测及双根布局检查，经全新上下文独立非作者整审与 R02 定向复核 APPROVE（0 必修）
+
+====
+
 v0.6.14 (2026-11-29 00:43)
   修复: 在 public_scenarios.py 新增 core_long_timeout_ms 为 kind == 'long' 的 Core 连续长测向 CLI（--timeout-ms）与常驻池载荷（timeoutMs）同步透传上限 600_000 ms 的协作超时预算（short 场景保持 120_000 ms 默认不变），修复云端 4-vCPU Runner 并发跑满 4 Worker 时 phase-five-*-core-chain 在 120s 默认阈值处误触发 RunTimedOut（exitCode=4）的问题
   技术: 在 test_public_check.py 新增双路径超时透传与 LPT 保序单测并通过 SimulationTest/ci 全集（79/79）及布局检查，经原独立非作者终审子代理定向复核 APPROVE（0 必修）

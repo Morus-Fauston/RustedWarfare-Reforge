@@ -18,7 +18,7 @@ internal object MechBody {
             unit.mechState = old.copy(hold = approach(old.hold, 0.0, delta))
             return
         }
-        val base = old.motionAngle + if (old.reversing && unit.definition.movement.reverseSpeedPercentage > 0.95)
+        val base = old.motionAngle + if (old.reversing && unit.definition.movement.reverseSpeedPercentage > 0.0)
             definition.reverseIdleDirection else definition.idleDirection
         val next = if (old.hadMotionAim || definition.sweepAngle == 0.0) {
             val difference = MechMotion.angleDifference(base, old.bodyAngle)

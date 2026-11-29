@@ -43,10 +43,13 @@ class WaterMovementTest {
             }
         }
 
-        // 0 and 90 degrees each fit 10.5 units from the bank. Intermediate corners do not.
-        val constrained = turnFrom(30.5)
-        assertEquals(43.3440035485, constrained.heading, 1e-6)
-        assertEquals(Position(30.5, 150.0), constrained.position)
+        // Capsule(20, 10) has halfSeg=5, capR=5: at x=28.0 (8.0 from bank x=20.0), 0° fits (5 <= 8) while 90°
+        // stops at exact asin((8 - 5) / 5) = asin(0.6); at x=30.5 (10.5 from bank), semicircular caps have zero
+        // sharp-corner diagonal bulge and rotate cleanly all the way to 90°.
+        val constrained = turnFrom(28.0)
+        assertEquals(Math.toDegrees(kotlin.math.asin(0.6)), constrained.heading, 1e-6)
+        assertEquals(Position(28.0, 150.0), constrained.position)
+        assertEquals(90.0, turnFrom(30.5).heading, 1e-6)
         assertEquals(90.0, turnFrom(50.0).heading)
     }
 
@@ -127,10 +130,12 @@ class WaterMovementTest {
     fun an_in_place_sweep_stops_on_the_legal_side_of_the_map_edge() = WaterTestScene.withMap { map ->
         val grid = HullTerrainGrid.authoritative(map, MovementType.AIR)
         val hull = MovementCollisionShape.Rectangle(20.0, 10.0)
-        val start = Position(10.5, 150.0)
-        val last = RectangularTurn.resolve(grid, hull, start, 0.0, 90.0)
-        assertEquals(43.3440035485, last, 1e-6)
-        assertTrue(RectangularTerrain(hull, last).contains(grid, start))
+        val constrainedStart = Position(8.0, 150.0)
+        val last = RectangularTurn.resolve(grid, hull, constrainedStart, 0.0, 90.0)
+        assertEquals(Math.toDegrees(kotlin.math.asin(0.6)), last, 1e-6)
+        assertTrue(RectangularTerrain(hull, last).contains(grid, constrainedStart))
+        // At x = 10.5 (> boundingRadius 10.0), semicircular capsule caps complete 90° with zero corner snag
+        assertEquals(90.0, RectangularTurn.resolve(grid, hull, Position(10.5, 150.0), 0.0, 90.0), 1e-6)
     }
 
     @Test
@@ -159,7 +164,9 @@ class WaterMovementTest {
                 }
                 val final = context.observe().units.single()
                 assertEquals(start.x, final.position.x)
-                if (clearance < 0.0) assertEquals(191.0, final.position.y, 1e-8)
+                // Capsule(102, 20) bow hemisphere (halfSeg=41, capR=10) at x=49.999999 contacts bank corner (40, 140)
+                val expectedBowCapStop = 140.0 + 41.0 + kotlin.math.sqrt(100.0 - (start.x - 40.0) * (start.x - 40.0))
+                if (clearance < 0.0) assertEquals(expectedBowCapStop, final.position.y, 1e-6)
                 else assertTrue(final.position.y < 73.0)
                 println("bank x=40; width=20; length=102; clearance=$clearance; end=${final.position}; heading=${final.heading}")
             } finally {

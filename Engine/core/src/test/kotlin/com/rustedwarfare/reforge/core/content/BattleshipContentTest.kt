@@ -7,16 +7,19 @@ import kotlin.test.*
 class BattleshipContentTest {
     @Test
     fun structured_battleship_can_declare_a_rectangular_movement_hull() {
-        val hull = """
-            "collisionShape": "rectangle",
-            "collisionLength": 76,
-            "collisionWidth": 18,
-        """.trimIndent()
-        for (format in listOf("json", "hjson")) withBattleshipMovementFields(format, hull) { file ->
-            val result = ContentLoader.loadBattleshipUnit(file)
-            val definition = assertIs<ContentResult.Success<UnitDefinition>>(result, "$format: $result").value
-            assertEquals(40.0, definition.radius)
-            assertEquals(MovementCollisionShape.Rectangle(76.0, 18.0), definition.movementCollision)
+        for (shapeKeyword in listOf("rectangle", "capsule")) {
+            val hull = """
+                "collisionShape": "$shapeKeyword",
+                "collisionLength": 76,
+                "collisionWidth": 18,
+            """.trimIndent()
+            for (format in listOf("json", "hjson")) withBattleshipMovementFields(format, hull) { file ->
+                val result = ContentLoader.loadBattleshipUnit(file)
+                val definition = assertIs<ContentResult.Success<UnitDefinition>>(result, "$format/$shapeKeyword: $result").value
+                assertEquals(40.0, definition.radius)
+                assertEquals(MovementCollisionShape.Capsule(76.0, 18.0), definition.movementCollision)
+                assertEquals(MovementCollisionShape.Rectangle(76.0, 18.0), definition.movementCollision)
+            }
         }
     }
 

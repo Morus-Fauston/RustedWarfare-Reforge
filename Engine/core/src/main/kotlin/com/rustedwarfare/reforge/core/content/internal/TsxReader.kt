@@ -9,7 +9,7 @@ import org.w3c.dom.Element
 
 internal object TsxReader {
     private val blockingProperties = setOf(
-        "trees", "tree", "large-rock", "small-rock", "cliff", "large-cliff",
+        "trees", "tree", "large-rock", "cliff", "large-cliff",
         "small-cliff", "cliff-soft", "lava", "lava-cliff", "block-land",
     )
     private val defaultWaterImageNames = setOf("shallowwater.png", "water.png", "deepwater.png")
@@ -194,7 +194,7 @@ internal object TsxReader {
                     }
                     "team" -> teamValue = propertyValue.trim().takeIf { it.isNotEmpty() }
                     "type" -> variantType = propertyValue.trim().takeIf { it.isNotEmpty() }
-                    "randomRotate", "showFog" -> Unit
+                    "randomRotate", "showFog", "small-rock" -> Unit
                     in blockingProperties -> {
                         if (propertyName == "trees" || propertyName == "tree") {
                             trees.add(id)

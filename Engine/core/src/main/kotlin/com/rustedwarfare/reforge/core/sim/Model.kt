@@ -51,6 +51,15 @@ data class UnitSpawn(
     val position: Position,
     val heading: Double,
     val height: Double = 0.0,
+    val initialPatrolWaypoints: List<Position> = emptyList(),
+    val initialAttackTargetId: String? = null,
+    val initialSubmarineSurfaced: Boolean? = null,
+    val initialAttachmentOverrides: Map<Int, String> = emptyMap(),
+    val immortalTarget: Boolean = false,
+    val exhibitionPedestal: Boolean = false,
+    val pacifistShowcase: Boolean = false,
+    val exhibitionHoldPosition: Boolean = false,
+    val exhibitionKeepAlive: Boolean = false,
 )
 
 data class Scenario(
@@ -86,14 +95,47 @@ class MaintenanceContract(basePrices: Map<String, Long>) {
 data class QueuedProductionObservation(val typeId: String, val unitNonce: String,
     val progress: Float, val cost: Long, val rate: Float)
 
-class EconomyObservation(balances: Map<String, Long>,
-    queuedProduction: Map<String, List<QueuedProductionObservation>> = emptyMap(),
-    preciseBalances: Map<String, Double>? = null) {
-    val preciseBalances: Map<String, Double>? = preciseBalances?.let {
-        Collections.unmodifiableMap(LinkedHashMap(it)) }
-    val balances: Map<String, Long> = Collections.unmodifiableMap(LinkedHashMap(balances))
-    val queuedProduction: Map<String, List<QueuedProductionObservation>> =
-        Collections.unmodifiableMap(queuedProduction.mapValuesTo(linkedMapOf()) { immutable(it.value) })
+class EconomyObservation private constructor(
+    val preciseBalances: Map<String, Double>?,
+    eagerBalances: Map<String, Long>?,
+    eagerQueued: Map<String, List<QueuedProductionObservation>>?,
+    private val lazyDelegate: (() -> EconomyObservation)?,
+) {
+    constructor(
+        balances: Map<String, Long>,
+        queuedProduction: Map<String, List<QueuedProductionObservation>> = emptyMap(),
+        preciseBalances: Map<String, Double>? = null,
+    ) : this(
+        preciseBalances = preciseBalances?.let { Collections.unmodifiableMap(LinkedHashMap(it)) },
+        eagerBalances = Collections.unmodifiableMap(LinkedHashMap(balances)),
+        eagerQueued = Collections.unmodifiableMap(queuedProduction.mapValuesTo(linkedMapOf()) { immutable(it.value) }),
+        lazyDelegate = null,
+    )
+
+    internal constructor(
+        preciseBalances: Map<String, Double>?,
+        lazyDelegate: () -> EconomyObservation,
+    ) : this(
+        preciseBalances = preciseBalances,
+        eagerBalances = null,
+        eagerQueued = null,
+        lazyDelegate = lazyDelegate,
+    )
+
+    private var resolvedBalances: Map<String, Long>? = eagerBalances
+    private var resolvedQueued: Map<String, List<QueuedProductionObservation>>? = eagerQueued
+
+    val balances: Map<String, Long>
+        get() = resolvedBalances ?: checkNotNull(lazyDelegate).invoke().also {
+            resolvedBalances = it.balances
+            resolvedQueued = it.queuedProduction
+        }.balances
+
+    val queuedProduction: Map<String, List<QueuedProductionObservation>>
+        get() = resolvedQueued ?: checkNotNull(lazyDelegate).invoke().also {
+            resolvedBalances = it.balances
+            resolvedQueued = it.queuedProduction
+        }.queuedProduction
 }
 
 data class ProductionQueueItem(val typeId: String, val progress: Float)
@@ -103,9 +145,24 @@ data class UpgradeQueueItem(val actionKey: String, val targetTypeId: String, val
 data class PendingUpgradeObservation(val actionKey: String, val targetTypeId: String, val progress: Float,
     val cost: Long, val rate: Float)
 
-class UpgradeObservation(queues: Map<String, List<PendingUpgradeObservation>>) {
-    val queues: Map<String, List<PendingUpgradeObservation>> = Collections.unmodifiableMap(
-        queues.mapValuesTo(linkedMapOf()) { immutable(it.value) })
+class UpgradeObservation private constructor(
+    eagerQueues: Map<String, List<PendingUpgradeObservation>>?,
+    private val lazyQueues: (() -> Map<String, List<PendingUpgradeObservation>>)?,
+) {
+    constructor(queues: Map<String, List<PendingUpgradeObservation>>) : this(
+        eagerQueues = Collections.unmodifiableMap(queues.mapValuesTo(linkedMapOf()) { immutable(it.value) }),
+        lazyQueues = null,
+    )
+
+    internal constructor(lazyQueues: () -> Map<String, List<PendingUpgradeObservation>>) : this(
+        eagerQueues = null,
+        lazyQueues = lazyQueues,
+    )
+
+    private var resolvedQueues: Map<String, List<PendingUpgradeObservation>>? = eagerQueues
+
+    val queues: Map<String, List<PendingUpgradeObservation>>
+        get() = resolvedQueues ?: checkNotNull(lazyQueues).invoke().also { resolvedQueues = it }
 }
 
 class UpgradeQueueObservation(val unitId: String, items: List<UpgradeQueueItem>) {
@@ -283,9 +340,36 @@ data class VisibleProjectileEvent(val token: String, val kind: String, val occur
     val lightning: LightningSegment? = null, val beam: BeamSegment? = null)
 
 /** Trusted-host state for deterministic replay/rollback verification, absent from player observations. */
-class CombatObservation(val frameCounter: Int, val nextObjectId: Long, weapons: List<UnitWeaponObservation>) {
+class CombatObservation private constructor(
+    val frameCounter: Int,
+    val nextObjectId: Long,
+    eagerWeapons: List<UnitWeaponObservation>?,
+    private val lazyWeapons: (() -> List<UnitWeaponObservation>)?,
+) {
+    constructor(frameCounter: Int, nextObjectId: Long, weapons: List<UnitWeaponObservation>) : this(
+        frameCounter = frameCounter,
+        nextObjectId = nextObjectId,
+        eagerWeapons = immutable(weapons),
+        lazyWeapons = null,
+    )
+
+    internal constructor(
+        frameCounter: Int,
+        nextObjectId: Long,
+        lazyWeapons: () -> List<UnitWeaponObservation>,
+    ) : this(
+        frameCounter = frameCounter,
+        nextObjectId = nextObjectId,
+        eagerWeapons = null,
+        lazyWeapons = lazyWeapons,
+    )
+
+    private var resolvedWeapons: List<UnitWeaponObservation>? = eagerWeapons
+
     val objectIdsExhausted: Boolean get() = nextObjectId == Long.MAX_VALUE
-    val weapons: List<UnitWeaponObservation> = immutable(weapons)
+    val weapons: List<UnitWeaponObservation>
+        get() = resolvedWeapons ?: checkNotNull(lazyWeapons).invoke().also { resolvedWeapons = it }
+
     override fun equals(other: Any?): Boolean = other is CombatObservation && frameCounter == other.frameCounter &&
         nextObjectId == other.nextObjectId && weapons == other.weapons
     override fun hashCode(): Int = 31 * (31 * frameCounter + nextObjectId.hashCode()) + weapons.hashCode()
@@ -306,8 +390,30 @@ data class Event(val kind: String, val unitId: String? = null)
 data class ProducedUnitObservation(val unitId: String, val objectId: Long, val updateKey: String,
     val producerId: String, val birthRemaining: Float)
 
-class ProductionObservation(val lastBirthSerial: Long, units: List<ProducedUnitObservation>) {
-    val units: List<ProducedUnitObservation> = immutable(units)
+class ProductionObservation private constructor(
+    val lastBirthSerial: Long,
+    eagerUnits: List<ProducedUnitObservation>?,
+    private val lazyUnits: (() -> List<ProducedUnitObservation>)?,
+) {
+    constructor(lastBirthSerial: Long, units: List<ProducedUnitObservation>) : this(
+        lastBirthSerial = lastBirthSerial,
+        eagerUnits = immutable(units),
+        lazyUnits = null,
+    )
+
+    internal constructor(
+        lastBirthSerial: Long,
+        lazyUnits: () -> List<ProducedUnitObservation>,
+    ) : this(
+        lastBirthSerial = lastBirthSerial,
+        eagerUnits = null,
+        lazyUnits = lazyUnits,
+    )
+
+    private var resolvedUnits: List<ProducedUnitObservation>? = eagerUnits
+
+    val units: List<ProducedUnitObservation>
+        get() = resolvedUnits ?: checkNotNull(lazyUnits).invoke().also { resolvedUnits = it }
 }
 
 data class ConstructedBuildingObservation(val unitId: String, val objectId: Long, val updateKey: String, val progress: Float)
@@ -320,43 +426,204 @@ data class ConstructionWorkerObservation(val unitId: String, val elapsed: Float,
     val movementRequested: Boolean = false, val pendingPathNodeCounts: List<Int> = emptyList(),
     val consumedPathNodeCounts: List<Int> = emptyList(), val qBeforeDispatch: Byte = 0)
 /** Trusted host diagnostics, excluded from player observations. */
-class ConstructionObservation(val clock: Int, buildings: List<ConstructedBuildingObservation>,
-                              workers: List<ConstructionWorkerObservation>, nonces: Map<String, Set<String>>) {
-    val buildings: List<ConstructedBuildingObservation> = immutable(buildings)
-    val workers: List<ConstructionWorkerObservation> = immutable(workers)
-    val nonces: Map<String, Set<String>> = Collections.unmodifiableMap(nonces.mapValues {
-        Collections.unmodifiableSet(LinkedHashSet(it.value)) })
+class ConstructionObservation private constructor(
+    val clock: Int,
+    eagerBuildings: List<ConstructedBuildingObservation>?,
+    eagerWorkers: List<ConstructionWorkerObservation>?,
+    eagerNonces: Map<String, Set<String>>?,
+    private val lazyDelegate: (() -> ConstructionObservation)?,
+) {
+    constructor(
+        clock: Int,
+        buildings: List<ConstructedBuildingObservation>,
+        workers: List<ConstructionWorkerObservation>,
+        nonces: Map<String, Set<String>>,
+    ) : this(
+        clock = clock,
+        eagerBuildings = immutable(buildings),
+        eagerWorkers = immutable(workers),
+        eagerNonces = Collections.unmodifiableMap(nonces.mapValues { Collections.unmodifiableSet(LinkedHashSet(it.value)) }),
+        lazyDelegate = null,
+    )
+
+    internal constructor(
+        clock: Int,
+        lazyDelegate: () -> ConstructionObservation,
+    ) : this(
+        clock = clock,
+        eagerBuildings = null,
+        eagerWorkers = null,
+        eagerNonces = null,
+        lazyDelegate = lazyDelegate,
+    )
+
+    private var resolvedBuildings: List<ConstructedBuildingObservation>? = eagerBuildings
+    private var resolvedWorkers: List<ConstructionWorkerObservation>? = eagerWorkers
+    private var resolvedNonces: Map<String, Set<String>>? = eagerNonces
+
+    private fun resolveDelegate(): ConstructionObservation = checkNotNull(lazyDelegate).invoke().also {
+        resolvedBuildings = it.buildings
+        resolvedWorkers = it.workers
+        resolvedNonces = it.nonces
+    }
+
+    val buildings: List<ConstructedBuildingObservation>
+        get() = resolvedBuildings ?: resolveDelegate().buildings
+    val workers: List<ConstructionWorkerObservation>
+        get() = resolvedWorkers ?: resolveDelegate().workers
+    val nonces: Map<String, Set<String>>
+        get() = resolvedNonces ?: resolveDelegate().nonces
 }
 
-class Observation(
+internal class LazyObservationPayload(
+    units: List<UnitObservation>,
+    projectiles: List<ProjectileObservation>,
+    val combat: CombatObservation?,
+    val economy: EconomyObservation?,
+    val production: ProductionObservation?,
+    val upgrades: UpgradeObservation?,
+    val construction: ConstructionObservation?,
+    incomeStates: List<IncomeStateObservation>,
+    reclaimedUnitIds: List<String>?,
+) {
+    val units: List<UnitObservation> = immutable(units)
+    val projectiles: List<ProjectileObservation> = immutable(projectiles)
+    val incomeStates: List<IncomeStateObservation> = immutable(incomeStates)
+    val reclaimedUnitIds: List<String>? = reclaimedUnitIds?.let { immutable(it) }
+}
+
+class Observation private constructor(
     val sampleId: String,
     val worldId: String,
     val scenarioId: String,
     val stepIndex: Long,
     val simulationTime: Double,
-    units: List<UnitObservation>,
     events: List<Event>,
     actionResults: List<ActionResult>,
-    projectiles: List<ProjectileObservation> = emptyList(),
-    val combat: CombatObservation? = null,
-    projectileEvents: List<ProjectileEventObservation> = emptyList(),
-    val economy: EconomyObservation? = null,
-    val production: ProductionObservation? = null,
-    val upgrades: UpgradeObservation? = null,
-    val construction: ConstructionObservation? = null,
-    incomeStates: List<IncomeStateObservation> = emptyList(),
-    reclaimedUnitIds: List<String>? = null,
-    soundTriggers: List<SoundTriggerObservation> = emptyList(),
+    projectileEvents: List<ProjectileEventObservation>,
+    soundTriggers: List<SoundTriggerObservation>,
+    val combat: CombatObservation?,
+    val economy: EconomyObservation?,
+    val production: ProductionObservation?,
+    val upgrades: UpgradeObservation?,
+    val construction: ConstructionObservation?,
+    eagerPayload: LazyObservationPayload?,
+    lazySupplier: (() -> LazyObservationPayload)?,
+    internal val timedSoundTriggers: List<Pair<Long, SoundTriggerObservation>>? = null,
 ) {
+    constructor(
+        sampleId: String,
+        worldId: String,
+        scenarioId: String,
+        stepIndex: Long,
+        simulationTime: Double,
+        units: List<UnitObservation>,
+        events: List<Event>,
+        actionResults: List<ActionResult>,
+        projectiles: List<ProjectileObservation> = emptyList(),
+        combat: CombatObservation? = null,
+        projectileEvents: List<ProjectileEventObservation> = emptyList(),
+        economy: EconomyObservation? = null,
+        production: ProductionObservation? = null,
+        upgrades: UpgradeObservation? = null,
+        construction: ConstructionObservation? = null,
+        incomeStates: List<IncomeStateObservation> = emptyList(),
+        reclaimedUnitIds: List<String>? = null,
+        soundTriggers: List<SoundTriggerObservation> = emptyList(),
+    ) : this(
+        sampleId = sampleId,
+        worldId = worldId,
+        scenarioId = scenarioId,
+        stepIndex = stepIndex,
+        simulationTime = simulationTime,
+        events = events,
+        actionResults = actionResults,
+        projectileEvents = projectileEvents,
+        soundTriggers = soundTriggers,
+        combat = combat,
+        economy = economy,
+        production = production,
+        upgrades = upgrades,
+        construction = construction,
+        eagerPayload = LazyObservationPayload(
+            units = units,
+            projectiles = projectiles,
+            combat = combat,
+            economy = economy,
+            production = production,
+            upgrades = upgrades,
+            construction = construction,
+            incomeStates = incomeStates,
+            reclaimedUnitIds = reclaimedUnitIds,
+        ),
+        lazySupplier = null,
+    )
+
+    internal constructor(
+        sampleId: String,
+        worldId: String,
+        scenarioId: String,
+        stepIndex: Long,
+        simulationTime: Double,
+        events: List<Event>,
+        actionResults: List<ActionResult>,
+        projectileEvents: List<ProjectileEventObservation>,
+        soundTriggers: List<SoundTriggerObservation>,
+        combat: CombatObservation? = null,
+        economy: EconomyObservation? = null,
+        production: ProductionObservation? = null,
+        upgrades: UpgradeObservation? = null,
+        construction: ConstructionObservation? = null,
+        timedSoundTriggers: List<Pair<Long, SoundTriggerObservation>>? = null,
+        payloadSupplier: () -> LazyObservationPayload,
+    ) : this(
+        sampleId = sampleId,
+        worldId = worldId,
+        scenarioId = scenarioId,
+        stepIndex = stepIndex,
+        simulationTime = simulationTime,
+        events = events,
+        actionResults = actionResults,
+        projectileEvents = projectileEvents,
+        soundTriggers = soundTriggers,
+        combat = combat,
+        economy = economy,
+        production = production,
+        upgrades = upgrades,
+        construction = construction,
+        eagerPayload = null,
+        lazySupplier = payloadSupplier,
+        timedSoundTriggers = timedSoundTriggers,
+    )
+
+    @Volatile
+    private var materializedPayload: LazyObservationPayload? = eagerPayload
+    private var payloadSupplier: (() -> LazyObservationPayload)? = lazySupplier
+
+    internal val isMaterialized: Boolean
+        get() = materializedPayload != null
+
+    internal fun ensureMaterialized(): LazyObservationPayload {
+        materializedPayload?.let { return it }
+        synchronized(this) {
+            materializedPayload?.let { return it }
+            val built = checkNotNull(payloadSupplier).invoke()
+            materializedPayload = built
+            payloadSupplier = null
+            return built
+        }
+    }
+
     /** Trusted host only; player audio receives authorized parameters, not this list. */
     val soundTriggers: List<SoundTriggerObservation> = immutable(soundTriggers)
-    val reclaimedUnitIds: List<String>? = reclaimedUnitIds?.let { immutable(it) }
-    val incomeStates: List<IncomeStateObservation> = immutable(incomeStates)
-    val units: List<UnitObservation> = immutable(units)
     val events: List<Event> = immutable(events)
     val actionResults: List<ActionResult> = immutable(actionResults)
-    val projectiles: List<ProjectileObservation> = immutable(projectiles)
     val projectileEvents: List<ProjectileEventObservation> = immutable(projectileEvents)
+
+    val units: List<UnitObservation> get() = ensureMaterialized().units
+    val projectiles: List<ProjectileObservation> get() = ensureMaterialized().projectiles
+    val incomeStates: List<IncomeStateObservation> get() = ensureMaterialized().incomeStates
+    val reclaimedUnitIds: List<String>? get() = ensureMaterialized().reclaimedUnitIds
 }
 
 data class VisibleUnitWeapon(val unitId: String, val weaponName: String, val turretHeading: Double,
@@ -426,46 +693,54 @@ sealed interface CloseResult {
 internal data class ProducedOrigin(val producerId: String, val factoryTypeId: String, val unitTypeId: String)
 internal data class ScoutOrigin(val sourceUnitId: String, val projectileId: Long)
 
-internal data class MutableUnit(
-    val unitId: String,
-    val ownerPlayerId: String,
-    var typeId: String,
-    var definition: UnitDefinition,
-    var position: Position,
-    var heading: Double,
-    var speed: Double = 0.0,
-    /** Retained steering-rate state; an idle unit does not integrate it into heading. */
-    var angularVelocity: Double = 0.0,
-    var nav: UnitNavigationState = UnitNavigationState.EMPTY,
-    var movementState: MovementState = MovementState.IDLE,
-    var health: Double? = definition.maximumHealth,
-    var shield: Float = definition.shield?.takeUnless { it.startAtZero }?.maximum ?: 0f,
-    var shieldDisplayDamage: Float = 0f,
-    var attackCommand: ManualAttackCommand? = null,
-    var taskQueue: UnitTaskQueue = UnitTaskQueue(),
-    var lastAttackPathAttemptStep: Long? = null,
-    var combat: MutableCombat? = definition.combat?.let { MutableCombat(heading) },
-    var height: Double = definition.movement.flight?.startingHeightOffset ?: 0.0,
-    var submarineSurfaceIntent: Boolean = false,
-    var submarineVerticalSpeed: Float = 0f,
-    var submarineSurfacePresentation: Boolean = !SubmarineMotion.isSubmersible(definition) || height >= UnitLocomotion.SUBMERGED_DEPTH,
-    var amphibiousState: AmphibiousJetState? = if (definition.amphibiousJet != null) AmphibiousJetState() else null,
+internal data class SubmersibleRuntime(
+    var surfaceIntent: Boolean = false,
+    var verticalSpeed: Float = 0f,
+    var surfacePresentation: Boolean = true,
+    var amphibiousState: AmphibiousJetState? = null,
+) {
+    companion object {
+        fun initial(definition: UnitDefinition, height: Double): SubmersibleRuntime? {
+            val sub = SubmarineMotion.isSubmersible(definition)
+            val amp = definition.amphibiousJet != null
+            if (!sub && !amp) return null
+            return SubmersibleRuntime(
+                surfacePresentation = !sub || height >= UnitLocomotion.SUBMERGED_DEPTH,
+                amphibiousState = if (amp) AmphibiousJetState() else null,
+            )
+        }
+    }
+}
+
+internal data class FlightRuntime(
     var heightPhase: Double = 0.0,
     var flightIdleTime: Float = 0f,
     var bomberApproach: BomberApproach? = null,
     var flightVelocity: Position = Position(0.0, 0.0),
     var rotorPhase: Double = 0.0,
-    var rotorHeightOffset: Double = if (definition.rotor == null) 0.0 else .1,
-    /** Host identity and deterministic traversal order, never player DTO fields. */
-    val objectId: Long? = null,
-    val updateKey: String = unitId,
-    val productionOrigin: ProducedOrigin? = null,
-    val scoutOrigin: ScoutOrigin? = null,
-    var birthRemaining: Float = 0f,
-    var customActionState: CustomActionState = CustomActionState(),
-    var ordnance: OrdnanceState = OrdnanceState(),
-    var incomeElapsed: Float = 0f,
-    var pointDefense: MutablePointDefense? = definition.pointDefense?.let { MutablePointDefense(it.initialEnergy) },
+    var rotorHeightOffset: Double = 0.0,
+    var flightLanded: Boolean = false,
+    var flightLandedInWater: Boolean = false,
+    var sinkSpeed: Float = 0f,
+    var waterSettled: Boolean = false,
+) {
+    companion object {
+        val ZERO_POS = Position(0.0, 0.0)
+
+        fun initial(definition: UnitDefinition): FlightRuntime? {
+            if (definition.movement.flight == null &&
+                definition.movement.hover == null &&
+                definition.rotor == null &&
+                definition.effectiveVerticalPose == null
+            ) return null
+            return FlightRuntime(
+                rotorHeightOffset = if (definition.rotor == null) 0.0 else 0.1,
+            )
+        }
+    }
+}
+
+internal data class BuilderRuntime(
     var constructionProgress: Float = 1f,
     var constructionElapsed: Float = 0f,
     var constructionRetryTime: Int = -9999,
@@ -476,28 +751,24 @@ internal data class MutableUnit(
     /** Native r.d is independent of the work preparation and Stop fields. */
     var repairScanElapsed: Float = 0f,
     var reclaimed: Boolean = false,
-    var namedWeapons: MutableMap<String, MutableCombat>? = NamedWeaponRuntime.initialStates(definition.combat, heading, combat),
-    var sharedWeaponTargetId: String? = null,
-    var mechState: MechState? = MechMotion.initial(definition, position, heading),
-    var bodyReversing: Boolean = false,
-    var sinkSpeed: Float = 0f,
-    var waterSettled: Boolean = false,
-    var flightLanded: Boolean = false,
-    var flightLandedInWater: Boolean = false,
+    var incomeElapsed: Float = 0f,
     var productionSide: Boolean = false,
     var factoryRally: Position? = null,
-    /** Custom instance j; retained when the normal locomotion-aim gate is closed. */
-    var terrainSpeedMultiplier: Double = 1.0,
-    var overLiquid: Boolean = false,
-    var carriedBy: String? = null,
-    var transportState: TransportState? = if (definition.transport != null) TransportState() else null,
-    var transportExit: TransportExitObservation? = null,
-    /** Native placement tests a terrain cell; retain its legal center until the body reenters the ordinary map inset. */
-    var nativeTransportPlacement: Boolean = false,
-    /** Native cj writes health first; the subsequent base health update dispatches death. */
-    var deathPending: Boolean = false,
-    var energy: Float = definition.energy?.maximum ?: 0f,
-    var energyRecharging: Boolean = false,
+) {
+    companion object {
+        fun initial(definition: UnitDefinition, constructionProgress: Float = 1f): BuilderRuntime? {
+            if (constructionProgress == 1f &&
+                definition.builder == null &&
+                definition.maintenance == null &&
+                definition.income == null &&
+                definition.production == null
+            ) return null
+            return BuilderRuntime(constructionProgress = constructionProgress)
+        }
+    }
+}
+
+internal data class AttachmentRuntime(
     var attachment: AttachmentBinding? = null,
     var sandboxPreservesPositiveAttachmentHealth: Boolean = false,
     var attachmentIds: Map<Int, String> = emptyMap(),
@@ -514,7 +785,135 @@ internal data class MutableUnit(
     var blinkCooldownUntil: Double = 0.0,
     var blinkUnlocked: Boolean = false,
     var spiderBlink: SpiderBlink? = null,
+) {
+    companion object {
+        val DEFAULT_INTERCEPTOR = AttachmentInterceptorState()
+
+        fun initial(definition: UnitDefinition): AttachmentRuntime? {
+            if (definition.attachmentLayout == null &&
+                definition.attachmentModule == null &&
+                definition.blink == null
+            ) return null
+            return AttachmentRuntime()
+        }
+    }
+}
+
+internal data class SpecialSystemsRuntime(
+    var productionOrigin: ProducedOrigin? = null,
+    var scoutOrigin: ScoutOrigin? = null,
+    var carriedBy: String? = null,
+    var transportState: TransportState? = null,
+    var transportExit: TransportExitObservation? = null,
+    /** Native placement tests a terrain cell; retain its legal center until the body reenters the ordinary map inset. */
+    var nativeTransportPlacement: Boolean = false,
+    var customActionState: CustomActionState = DEFAULT_CUSTOM_ACTION,
+    var ordnance: OrdnanceState = DEFAULT_ORDNANCE,
+    var pointDefense: MutablePointDefense? = null,
+    var shield: Float = 0f,
+    var shieldDisplayDamage: Float = 0f,
+    var energy: Float = 0f,
+    var energyRecharging: Boolean = false,
+    var mechState: MechState? = null,
     var destroyedWithoutHealth: Boolean = false,
+    var immortalTarget: Boolean = false,
+    var exhibitionPedestal: Boolean = false,
+    var pacifistShowcase: Boolean = false,
+    var exhibitionHoldPosition: Boolean = false,
+    var exhibitionKeepAlive: Boolean = false,
+) {
+    fun forkCopy(): SpecialSystemsRuntime = copy(pointDefense = pointDefense?.copy())
+
+    companion object {
+        val DEFAULT_CUSTOM_ACTION = CustomActionState()
+        val DEFAULT_ORDNANCE = OrdnanceState()
+
+        fun initial(
+            definition: UnitDefinition,
+            position: Position,
+            heading: Double,
+            productionOrigin: ProducedOrigin? = null,
+            scoutOrigin: ScoutOrigin? = null,
+            immortalTarget: Boolean = false,
+            exhibitionPedestal: Boolean = false,
+            pacifistShowcase: Boolean = false,
+            exhibitionHoldPosition: Boolean = false,
+            exhibitionKeepAlive: Boolean = false,
+        ): SpecialSystemsRuntime? {
+            val hasShield = definition.shield != null
+            val hasEnergy = definition.energy != null
+            val hasPd = definition.pointDefense != null
+            val hasMech = definition.mech != null
+            val hasTransport = definition.transport != null
+            val hasNuke = definition.nuclearSilo != null
+            val hasCustom = definition.customActions != null
+            val hasShowcaseFlags = immortalTarget || exhibitionPedestal || pacifistShowcase ||
+                exhibitionHoldPosition || exhibitionKeepAlive
+            if (productionOrigin == null &&
+                scoutOrigin == null &&
+                !hasShield &&
+                !hasEnergy &&
+                !hasPd &&
+                !hasMech &&
+                !hasTransport &&
+                !hasNuke &&
+                !hasCustom &&
+                !hasShowcaseFlags
+            ) return null
+            return SpecialSystemsRuntime(
+                productionOrigin = productionOrigin,
+                scoutOrigin = scoutOrigin,
+                transportState = if (hasTransport) TransportState() else null,
+                pointDefense = definition.pointDefense?.let { MutablePointDefense(it.initialEnergy) },
+                shield = definition.shield?.takeUnless { it.startAtZero }?.maximum ?: 0f,
+                energy = definition.energy?.maximum ?: 0f,
+                mechState = MechMotion.initial(definition, position, heading),
+                immortalTarget = immortalTarget,
+                exhibitionPedestal = exhibitionPedestal,
+                pacifistShowcase = pacifistShowcase,
+                exhibitionHoldPosition = exhibitionHoldPosition,
+                exhibitionKeepAlive = exhibitionKeepAlive,
+            )
+        }
+    }
+}
+
+internal data class MutableUnit(
+    val unitId: String,
+    val ownerPlayerId: String,
+    var typeId: String,
+    var definition: UnitDefinition,
+    var position: Position,
+    var heading: Double,
+    var speed: Double = 0.0,
+    /** Retained steering-rate state; an idle unit does not integrate it into heading. */
+    var angularVelocity: Double = 0.0,
+    var nav: UnitNavigationState = UnitNavigationState.EMPTY,
+    var movementState: MovementState = MovementState.IDLE,
+    var health: Double? = definition.maximumHealth,
+    var height: Double = definition.movement.flight?.startingHeightOffset ?: 0.0,
+    /** Host identity and deterministic traversal order, never player DTO fields. */
+    val objectId: Long? = null,
+    val updateKey: String = unitId,
+    var birthRemaining: Float = 0f,
+    var bodyReversing: Boolean = false,
+    /** Custom instance j; retained when the normal locomotion-aim gate is closed. */
+    var terrainSpeedMultiplier: Double = 1.0,
+    var overLiquid: Boolean = false,
+    var lastAttackPathAttemptStep: Long? = null,
+    /** Native cj writes health first; the subsequent base health update dispatches death. */
+    var deathPending: Boolean = false,
+    var taskQueue: UnitTaskQueue = UnitTaskQueue(),
+    var attackCommand: ManualAttackCommand? = null,
+    var combat: MutableCombat? = definition.combat?.let { MutableCombat(heading) },
+    var namedWeapons: MutableMap<String, MutableCombat>? = NamedWeaponRuntime.initialStates(definition.combat, heading, combat),
+    var sharedWeaponTargetId: String? = null,
+    var tacticalCombatTargetId: String? = null,
+    var submersibleRuntime: SubmersibleRuntime? = SubmersibleRuntime.initial(definition, height),
+    var flightRuntime: FlightRuntime? = FlightRuntime.initial(definition),
+    var builderRuntime: BuilderRuntime? = BuilderRuntime.initial(definition),
+    var attachmentRuntime: AttachmentRuntime? = AttachmentRuntime.initial(definition),
+    var specialRuntime: SpecialSystemsRuntime? = SpecialSystemsRuntime.initial(definition, position, heading),
     // Hot per-step navigation scalars stored as sealed private primitives on MutableUnit (copied once per step
     // in StepState.fork) so 60Hz steering avoids 3x per-unit per-substep UnitNavigationState copies while keeping
     // zero public navigation setters on MutableUnit (ENG-P017-005).
@@ -522,6 +921,439 @@ internal data class MutableUnit(
     private var _lastAvoidHeadingDeg: Double? = null,
     private var _movementRequested: Boolean = false,
 ) {
+    private fun ensureSubmersible(): SubmersibleRuntime = submersibleRuntime ?: SubmersibleRuntime(
+        surfacePresentation = !SubmarineMotion.isSubmersible(definition) || height >= UnitLocomotion.SUBMERGED_DEPTH,
+        amphibiousState = if (definition.amphibiousJet != null) AmphibiousJetState() else null,
+    ).also { submersibleRuntime = it }
+
+    private fun ensureFlight(): FlightRuntime = flightRuntime ?: FlightRuntime(
+        rotorHeightOffset = if (definition.rotor == null) 0.0 else 0.1,
+    ).also { flightRuntime = it }
+
+    private fun ensureBuilder(): BuilderRuntime = builderRuntime ?: BuilderRuntime().also { builderRuntime = it }
+
+    private fun ensureAttachment(): AttachmentRuntime = attachmentRuntime ?: AttachmentRuntime().also { attachmentRuntime = it }
+
+    private fun ensureSpecial(): SpecialSystemsRuntime = specialRuntime ?: SpecialSystemsRuntime().also { specialRuntime = it }
+
+    fun forkCopy(): MutableUnit {
+        val clonedCombat = combat?.copy()
+        val clonedNamed = namedWeapons?.let { weapons ->
+            val copy = LinkedHashMap<String, MutableCombat>((weapons.size * 4) / 3 + 2)
+            for ((wName, state) in weapons) {
+                copy[wName] = if (state === combat) checkNotNull(clonedCombat) else state.copy()
+            }
+            copy
+        }
+        return copy(
+            combat = clonedCombat,
+            namedWeapons = clonedNamed,
+            submersibleRuntime = submersibleRuntime?.copy(),
+            flightRuntime = flightRuntime?.copy(),
+            builderRuntime = builderRuntime?.copy(),
+            attachmentRuntime = attachmentRuntime?.copy(),
+            specialRuntime = specialRuntime?.forkCopy(),
+        )
+    }
+
+    var submarineSurfaceIntent: Boolean
+        get() = submersibleRuntime?.surfaceIntent ?: false
+        set(value) {
+            if (submersibleRuntime == null && !value) return
+            ensureSubmersible().surfaceIntent = value
+        }
+
+    var submarineVerticalSpeed: Float
+        get() = submersibleRuntime?.verticalSpeed ?: 0f
+        set(value) {
+            if (submersibleRuntime == null && value == 0f) return
+            ensureSubmersible().verticalSpeed = value
+        }
+
+    var submarineSurfacePresentation: Boolean
+        get() = submersibleRuntime?.surfacePresentation
+            ?: (!SubmarineMotion.isSubmersible(definition) || height >= UnitLocomotion.SUBMERGED_DEPTH)
+        set(value) {
+            val defaultVal = !SubmarineMotion.isSubmersible(definition) || height >= UnitLocomotion.SUBMERGED_DEPTH
+            if (submersibleRuntime == null && value == defaultVal) return
+            ensureSubmersible().surfacePresentation = value
+        }
+
+    var amphibiousState: AmphibiousJetState?
+        get() = submersibleRuntime?.amphibiousState
+        set(value) {
+            if (submersibleRuntime == null && value == null) return
+            ensureSubmersible().amphibiousState = value
+        }
+
+    var heightPhase: Double
+        get() = flightRuntime?.heightPhase ?: 0.0
+        set(value) {
+            if (flightRuntime == null && value == 0.0) return
+            ensureFlight().heightPhase = value
+        }
+
+    var flightIdleTime: Float
+        get() = flightRuntime?.flightIdleTime ?: 0f
+        set(value) {
+            if (flightRuntime == null && value == 0f) return
+            ensureFlight().flightIdleTime = value
+        }
+
+    var bomberApproach: BomberApproach?
+        get() = flightRuntime?.bomberApproach
+        set(value) {
+            if (flightRuntime == null && value == null) return
+            ensureFlight().bomberApproach = value
+        }
+
+    var flightVelocity: Position
+        get() = flightRuntime?.flightVelocity ?: FlightRuntime.ZERO_POS
+        set(value) {
+            if (flightRuntime == null && value == FlightRuntime.ZERO_POS) return
+            ensureFlight().flightVelocity = value
+        }
+
+    var rotorPhase: Double
+        get() = flightRuntime?.rotorPhase ?: 0.0
+        set(value) {
+            if (flightRuntime == null && value == 0.0) return
+            ensureFlight().rotorPhase = value
+        }
+
+    var rotorHeightOffset: Double
+        get() = flightRuntime?.rotorHeightOffset ?: if (definition.rotor == null) 0.0 else 0.1
+        set(value) {
+            val defaultVal = if (definition.rotor == null) 0.0 else 0.1
+            if (flightRuntime == null && value == defaultVal) return
+            ensureFlight().rotorHeightOffset = value
+        }
+
+    var flightLanded: Boolean
+        get() = flightRuntime?.flightLanded ?: false
+        set(value) {
+            if (flightRuntime == null && !value) return
+            ensureFlight().flightLanded = value
+        }
+
+    var flightLandedInWater: Boolean
+        get() = flightRuntime?.flightLandedInWater ?: false
+        set(value) {
+            if (flightRuntime == null && !value) return
+            ensureFlight().flightLandedInWater = value
+        }
+
+    var sinkSpeed: Float
+        get() = flightRuntime?.sinkSpeed ?: 0f
+        set(value) {
+            if (flightRuntime == null && value == 0f) return
+            ensureFlight().sinkSpeed = value
+        }
+
+    var waterSettled: Boolean
+        get() = flightRuntime?.waterSettled ?: false
+        set(value) {
+            if (flightRuntime == null && !value) return
+            ensureFlight().waterSettled = value
+        }
+
+    var constructionProgress: Float
+        get() = builderRuntime?.constructionProgress ?: 1f
+        set(value) {
+            if (builderRuntime == null && value == 1f) return
+            ensureBuilder().constructionProgress = value
+        }
+
+    var constructionElapsed: Float
+        get() = builderRuntime?.constructionElapsed ?: 0f
+        set(value) {
+            if (builderRuntime == null && value == 0f) return
+            ensureBuilder().constructionElapsed = value
+        }
+
+    var constructionRetryTime: Int
+        get() = builderRuntime?.constructionRetryTime ?: -9999
+        set(value) {
+            if (builderRuntime == null && value == -9999) return
+            ensureBuilder().constructionRetryTime = value
+        }
+
+    var constructionPreparation: Float
+        get() = builderRuntime?.constructionPreparation ?: 0f
+        set(value) {
+            if (builderRuntime == null && value == 0f) return
+            ensureBuilder().constructionPreparation = value
+        }
+
+    var constructionWorking: Boolean
+        get() = builderRuntime?.constructionWorking ?: false
+        set(value) {
+            if (builderRuntime == null && !value) return
+            ensureBuilder().constructionWorking = value
+        }
+
+    var nanoHeading: Double?
+        get() = builderRuntime?.nanoHeading
+        set(value) {
+            if (builderRuntime == null && value == null) return
+            ensureBuilder().nanoHeading = value
+        }
+
+    var previousWorkTargetActive: Boolean
+        get() = builderRuntime?.previousWorkTargetActive ?: false
+        set(value) {
+            if (builderRuntime == null && !value) return
+            ensureBuilder().previousWorkTargetActive = value
+        }
+
+    var repairScanElapsed: Float
+        get() = builderRuntime?.repairScanElapsed ?: 0f
+        set(value) {
+            if (builderRuntime == null && value == 0f) return
+            ensureBuilder().repairScanElapsed = value
+        }
+
+    var reclaimed: Boolean
+        get() = builderRuntime?.reclaimed ?: false
+        set(value) {
+            if (builderRuntime == null && !value) return
+            ensureBuilder().reclaimed = value
+        }
+
+    var incomeElapsed: Float
+        get() = builderRuntime?.incomeElapsed ?: 0f
+        set(value) {
+            if (builderRuntime == null && value == 0f) return
+            ensureBuilder().incomeElapsed = value
+        }
+
+    var productionSide: Boolean
+        get() = builderRuntime?.productionSide ?: false
+        set(value) {
+            if (builderRuntime == null && !value) return
+            ensureBuilder().productionSide = value
+        }
+
+    var factoryRally: Position?
+        get() = builderRuntime?.factoryRally
+        set(value) {
+            if (builderRuntime == null && value == null) return
+            ensureBuilder().factoryRally = value
+        }
+
+    var attachment: AttachmentBinding?
+        get() = attachmentRuntime?.attachment
+        set(value) {
+            if (attachmentRuntime == null && value == null) return
+            ensureAttachment().attachment = value
+        }
+
+    var sandboxPreservesPositiveAttachmentHealth: Boolean
+        get() = attachmentRuntime?.sandboxPreservesPositiveAttachmentHealth ?: false
+        set(value) {
+            if (attachmentRuntime == null && !value) return
+            ensureAttachment().sandboxPreservesPositiveAttachmentHealth = value
+        }
+
+    var attachmentIds: Map<Int, String>
+        get() = attachmentRuntime?.attachmentIds ?: emptyMap()
+        set(value) {
+            if (attachmentRuntime == null && value.isEmpty()) return
+            ensureAttachment().attachmentIds = value
+        }
+
+    var attachmentOffsets: Map<Int, Position>
+        get() = attachmentRuntime?.attachmentOffsets ?: emptyMap()
+        set(value) {
+            if (attachmentRuntime == null && value.isEmpty()) return
+            ensureAttachment().attachmentOffsets = value
+        }
+
+    var openingFallSpeed: Float
+        get() = attachmentRuntime?.openingFallSpeed ?: 0f
+        set(value) {
+            if (attachmentRuntime == null && value == 0f) return
+            ensureAttachment().openingFallSpeed = value
+        }
+
+    var selectedAttachmentSlot: Int?
+        get() = attachmentRuntime?.selectedAttachmentSlot
+        set(value) {
+            if (attachmentRuntime == null && value == null) return
+            ensureAttachment().selectedAttachmentSlot = value
+        }
+
+    var attachmentMoveSpeed: Double?
+        get() = attachmentRuntime?.attachmentMoveSpeed
+        set(value) {
+            if (attachmentRuntime == null && value == null) return
+            ensureAttachment().attachmentMoveSpeed = value
+        }
+
+    var attachmentOrder: AttachmentOrder?
+        get() = attachmentRuntime?.attachmentOrder
+        set(value) {
+            if (attachmentRuntime == null && value == null) return
+            ensureAttachment().attachmentOrder = value
+        }
+
+    var attachmentCooldown: Float
+        get() = attachmentRuntime?.attachmentCooldown ?: 0f
+        set(value) {
+            if (attachmentRuntime == null && value == 0f) return
+            ensureAttachment().attachmentCooldown = value
+        }
+
+    var attachmentAutomaticCooldown: Float
+        get() = attachmentRuntime?.attachmentAutomaticCooldown ?: 0f
+        set(value) {
+            if (attachmentRuntime == null && value == 0f) return
+            ensureAttachment().attachmentAutomaticCooldown = value
+        }
+
+    var attachmentLaserExhausted: Boolean
+        get() = attachmentRuntime?.attachmentLaserExhausted ?: false
+        set(value) {
+            if (attachmentRuntime == null && !value) return
+            ensureAttachment().attachmentLaserExhausted = value
+        }
+
+    var attachmentInterceptor: AttachmentInterceptorState
+        get() = attachmentRuntime?.attachmentInterceptor ?: AttachmentRuntime.DEFAULT_INTERCEPTOR
+        set(value) {
+            if (attachmentRuntime == null && value == AttachmentRuntime.DEFAULT_INTERCEPTOR) return
+            ensureAttachment().attachmentInterceptor = value
+        }
+
+    var blinkRequest: Position?
+        get() = attachmentRuntime?.blinkRequest
+        set(value) {
+            if (attachmentRuntime == null && value == null) return
+            ensureAttachment().blinkRequest = value
+        }
+
+    var blinkCooldownUntil: Double
+        get() = attachmentRuntime?.blinkCooldownUntil ?: 0.0
+        set(value) {
+            if (attachmentRuntime == null && value == 0.0) return
+            ensureAttachment().blinkCooldownUntil = value
+        }
+
+    var blinkUnlocked: Boolean
+        get() = attachmentRuntime?.blinkUnlocked ?: false
+        set(value) {
+            if (attachmentRuntime == null && !value) return
+            ensureAttachment().blinkUnlocked = value
+        }
+
+    var spiderBlink: SpiderBlink?
+        get() = attachmentRuntime?.spiderBlink
+        set(value) {
+            if (attachmentRuntime == null && value == null) return
+            ensureAttachment().spiderBlink = value
+        }
+
+    val productionOrigin: ProducedOrigin?
+        get() = specialRuntime?.productionOrigin
+
+    val scoutOrigin: ScoutOrigin?
+        get() = specialRuntime?.scoutOrigin
+
+    var carriedBy: String?
+        get() = specialRuntime?.carriedBy
+        set(value) {
+            if (specialRuntime == null && value == null) return
+            ensureSpecial().carriedBy = value
+        }
+
+    var transportState: TransportState?
+        get() = specialRuntime?.transportState
+        set(value) {
+            if (specialRuntime == null && value == null) return
+            ensureSpecial().transportState = value
+        }
+
+    var transportExit: TransportExitObservation?
+        get() = specialRuntime?.transportExit
+        set(value) {
+            if (specialRuntime == null && value == null) return
+            ensureSpecial().transportExit = value
+        }
+
+    var nativeTransportPlacement: Boolean
+        get() = specialRuntime?.nativeTransportPlacement ?: false
+        set(value) {
+            if (specialRuntime == null && !value) return
+            ensureSpecial().nativeTransportPlacement = value
+        }
+
+    var customActionState: CustomActionState
+        get() = specialRuntime?.customActionState ?: SpecialSystemsRuntime.DEFAULT_CUSTOM_ACTION
+        set(value) {
+            if (specialRuntime == null && value == SpecialSystemsRuntime.DEFAULT_CUSTOM_ACTION) return
+            ensureSpecial().customActionState = value
+        }
+
+    var ordnance: OrdnanceState
+        get() = specialRuntime?.ordnance ?: SpecialSystemsRuntime.DEFAULT_ORDNANCE
+        set(value) {
+            if (specialRuntime == null && value == SpecialSystemsRuntime.DEFAULT_ORDNANCE) return
+            ensureSpecial().ordnance = value
+        }
+
+    var pointDefense: MutablePointDefense?
+        get() = specialRuntime?.pointDefense
+        set(value) {
+            if (specialRuntime == null && value == null) return
+            ensureSpecial().pointDefense = value
+        }
+
+    var shield: Float
+        get() = specialRuntime?.shield ?: 0f
+        set(value) {
+            if (specialRuntime == null && value == 0f) return
+            ensureSpecial().shield = value
+        }
+
+    var shieldDisplayDamage: Float
+        get() = specialRuntime?.shieldDisplayDamage ?: 0f
+        set(value) {
+            if (specialRuntime == null && value == 0f) return
+            ensureSpecial().shieldDisplayDamage = value
+        }
+
+    var energy: Float
+        get() = specialRuntime?.energy ?: 0f
+        set(value) {
+            if (specialRuntime == null && value == 0f) return
+            ensureSpecial().energy = value
+        }
+
+    var energyRecharging: Boolean
+        get() = specialRuntime?.energyRecharging ?: false
+        set(value) {
+            if (specialRuntime == null && !value) return
+            ensureSpecial().energyRecharging = value
+        }
+
+    var mechState: MechState?
+        get() = specialRuntime?.mechState
+        set(value) {
+            if (specialRuntime == null && value == null) return
+            ensureSpecial().mechState = value
+        }
+
+    var destroyedWithoutHealth: Boolean
+        get() = specialRuntime?.destroyedWithoutHealth ?: false
+        set(value) {
+            if (specialRuntime == null && !value) return
+            ensureSpecial().destroyedWithoutHealth = value
+        }
+    val immortalTarget: Boolean get() = specialRuntime?.immortalTarget ?: false
+    val exhibitionPedestal: Boolean get() = specialRuntime?.exhibitionPedestal ?: false
+    val pacifistShowcase: Boolean get() = specialRuntime?.pacifistShowcase ?: false
+    val exhibitionHoldPosition: Boolean get() = specialRuntime?.exhibitionHoldPosition ?: false
+    val exhibitionKeepAlive: Boolean get() = specialRuntime?.exhibitionKeepAlive ?: false
     val moveTarget: Position? get() = nav.moveTarget
     val motionContract: MotionContract? get() = nav.motionContract
     val nearestMoveTarget: Position? get() = nav.nearestMoveTarget

@@ -23,8 +23,9 @@ class NautilusInterceptionTest {
         val last = inRange.copy(objectId = 2)
         for (definition in scene.unitDefinitions.values.filter { it.id.startsWith("nautilusSubmarine") }) {
             // Exercise exact geometry here and leave paid stock acquisition to the full match.
-            val mother = MutableUnit("mother", "p1", definition.id, definition, origin, 90.0,
-                ordnance = OrdnanceState(ammo = 1))
+            val mother = MutableUnit("mother", "p1", definition.id, definition, origin, 90.0).apply {
+                ordnance = OrdnanceState(ammo = 1)
+            }
             fun target(vararg shots: MutableProjectile) = ProjectileInterception.target(mother, shots.toList(), units, players)
             assertSame(last, target(inRange, last), definition.id)
             val reserved = inRange.copy(objectId = 3, nukeTagged = false,

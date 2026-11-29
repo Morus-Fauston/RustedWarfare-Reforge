@@ -8,6 +8,7 @@ import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.TransportProfile
 import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.content.WeaponCondition
+import com.rustedwarfare.reforge.core.knowledge.VisionSnapshot
 import com.rustedwarfare.reforge.core.navigation.UnitLocomotion
 
 /** Queries current candidate objects in gameplay order; no position or membership survives a call. */
@@ -82,12 +83,43 @@ internal object CombatTargetQuery {
         target.alive && target.carriedBy == null && target.health != null && target.ownerPlayerId != owner &&
             (team == null || players.single { it.playerId == target.ownerPlayerId }.teamId != team)
 
+    fun canEngageTarget(
+        actor: MutableUnit,
+        target: MutableUnit,
+        players: List<Player>,
+        map: MapDefinition,
+        vision: VisionSnapshot? = null,
+    ): Boolean = isEnemy(actor, target, players) && canAttackAirCategory(actor, target, map)
+
+    fun filterWeaponCandidates(
+        actor: MutableUnit,
+        candidates: List<MutableUnit>,
+        patrol: Boolean,
+        vision: VisionSnapshot?,
+        map: MapDefinition,
+    ): List<MutableUnit> {
+        if (!patrol) return candidates
+        if (actor.primaryCombatTargetId == null) return emptyList()
+        if (vision == null) return candidates
+        val width = map.widthTiles.toDouble() * map.tileWidth
+        val height = map.heightTiles.toDouble() * map.tileHeight
+        return candidates.filter { candidate ->
+            val pos = Transport.queryPosition(candidate.position, candidate.nativeTransportPlacement, map)
+            MapBounds.contains(width, height, pos, 0.0) &&
+                vision.contains(
+                    MapBounds.cell(pos.x, map.tileWidth, map.widthTiles),
+                    MapBounds.cell(pos.y, map.tileHeight, map.heightTiles),
+                )
+        }
+    }
+
     fun nearestEnemy(
         actor: MutableUnit,
         candidates: Collection<MutableUnit>,
         players: List<Player>,
         map: MapDefinition,
         distanceSquared: (Position, Position) -> Double = ScreenPlane::distanceSquared,
+        vision: VisionSnapshot? = null,
     ): MutableUnit? {
         actor.definition.combat ?: return null
         val team = players.single { it.playerId == actor.ownerPlayerId }.teamId
@@ -120,6 +152,7 @@ internal object CombatTargetQuery {
         spatialIndex: WorldSpatialIndex,
         players: List<Player>,
         map: MapDefinition,
+        vision: VisionSnapshot? = null,
     ): MutableUnit? {
         actor.definition.combat ?: return null
         val actorOwner = actor.ownerPlayerId

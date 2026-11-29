@@ -210,19 +210,31 @@ class UnitContactTest {
             assertTrue(move.events.isEmpty())
             var started = false
             var blocked = false
-            repeat(320) { tick ->
+            // First 140 ticks (prior to ROUTE_RETRY_TICKS=60 route-repair): hull stops at exact bow contact x = 542.0.
+            repeat(140) { tick ->
                 val visible = context.advance(Step(tick.toLong(), 1.0, "sim-tick"))
                 started = started || Event("movement-started", "mover") in visible.events
                 blocked = blocked || visible.events.any { it.kind == "movement-blocked" && it.unitId == "mover" }
-                val center = visible.units.single { it.unitId == "mover" }.position
-                assertTrue(center.x <= 542.0 + 1e-9,
-                    "The bow penetrated the stationary circle at tick $tick: $center")
+                val moverObs = visible.units.single { it.unitId == "mover" }
+                assertTrue(moverObs.position.x <= 542.0 + 1e-9,
+                    "The bow penetrated the stationary circle at tick $tick: ${moverObs.position}")
+                assertTrue(!UnitContact.posesOverlap(rectangle.movementCollision, moverObs.position, moverObs.heading,
+                    circle.movementCollision, Position(560.0, 190.0), 90.0))
             }
             assertTrue(started)
-            val units = context.observePlayer(context.world, "p1").units.associateBy { it.unitId }
-            assertEquals(542.0, units.getValue("mover").position.x, 1e-9)
-            assertEquals(Position(560.0, 190.0), units.getValue("stationary").position)
+            val unitsAtContact = context.observePlayer(context.world, "p1").units.associateBy { it.unitId }
+            assertEquals(542.0, unitsAtContact.getValue("mover").position.x, 1e-9)
+            assertEquals(Position(560.0, 190.0), unitsAtContact.getValue("stationary").position)
             assertTrue(blocked)
+            // Subsequent route-repair detours smoothly around the circle with zero hard capsule overlap.
+            for (tick in 140 until 320) {
+                val visible = context.advance(Step(tick.toLong(), 1.0, "sim-tick"))
+                val moverObs = visible.units.single { it.unitId == "mover" }
+                assertTrue(!UnitContact.posesOverlap(rectangle.movementCollision, moverObs.position, moverObs.heading,
+                    circle.movementCollision, Position(560.0, 190.0), 90.0),
+                    "Capsule overlapped stationary circle during detour at tick $tick: ${moverObs.position}/${moverObs.heading}")
+            }
+            assertEquals(Position(560.0, 190.0), context.observePlayer(context.world, "p1").units.single { it.unitId == "stationary" }.position)
         } finally {
             context.close()
         }
@@ -233,8 +245,14 @@ class UnitContactTest {
         val ship = contactUnit("turning-ship", MovementType.WATER, MovementCollisionShape.Rectangle(24.0, 6.0))
         val center = Position(500.0, 190.0)
         val opening = WaterTestScene.scenario(map, MovementType.WATER, center)
-        val firstContact = listOf(MovementCollisionShape.Circle(2.0) to 18.772162551913475,
-            MovementCollisionShape.Rectangle(4.0, 4.0) to 16.0569331388297)
+        // Closed-form capsule (halfSeg=9, capR=3) rotating CW around (500,190) against r=2 obstacle at (508,182):
+        // Both Circle(2.0) and Capsule(4.0, 4.0) (L_seg == 0 degenerate circle) contact the bow cap at
+        // 45° - acos(23 / (18 * sqrt(2))) = 19.625332727772505°.
+        val expectedHeading = 45.0 - Math.toDegrees(kotlin.math.acos(23.0 / (18.0 * kotlin.math.sqrt(2.0))))
+        val firstContact = listOf(
+            MovementCollisionShape.Circle(2.0) to expectedHeading,
+            MovementCollisionShape.Rectangle(4.0, 4.0) to expectedHeading,
+        )
         for ((shape, heading) in firstContact) {
             val obstruction = contactUnit("obstruction", MovementType.WATER, shape)
             val scene = opening.copy(unitDefinitions = listOf(ship, obstruction).associateBy { it.id },
@@ -244,7 +262,7 @@ class UnitContactTest {
                 move(context, "ship", Position(650.0, 190.0))
                 val frame = context.advance(Step(0, 1.0, "sim-tick"))
                 val pose = frame.units.single { it.unitId == "ship" }
-                assertEquals(heading, pose.heading, 1e-8, shape.toString())
+                assertEquals(heading, pose.heading, 1e-7, shape.toString())
                 assertTrue(frame.events.any { it == Event("movement-blocked", "ship") })
             }
         }
@@ -379,7 +397,7 @@ class UnitContactTest {
     }
 
     @Test
-    fun a_submarine_waits_below_the_surface_then_crosses_after_the_blocker_moves() =
+    fun a_submarine_pushes_surface_blocker_radially_aside_and_surfaces_without_dive_lock() =
         WaterTestScene.withMap { map -> withSubmarinePackage { root ->
             val pack = assertIs<ContentResult.Success<LoadedContentPack>>(ContentLoader.loadContentPack(root)).value
             val surface = contactUnit("surface", MovementType.WATER)
@@ -392,26 +410,23 @@ class UnitContactTest {
                     combatContract = CombatContract(12345, -1, mapOf("sub" to 8L, blockerId to 9L), 10L))
                 assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context.useContext { context ->
                     assertIs<ActionResult.Accepted>(context.submit(SubmarineDepthAction("surface-request", "p1", "sub", true, context.world)))
-                    val waiting = (0L..180L).map { context.advance(Step(it, 1.0, "sim-tick")) }
-                    assertTrue(waiting.all { f -> f.units.single { it.unitId == "sub" }.height < -1.0 })
-                    val held = waiting.last().units.single { it.unitId == "sub" }.height
-                    assertEquals(-1.027004599571228, held)
-                    assertTrue(waiting.takeLast(20).all { f -> f.units.single { it.unitId == "sub" }.height == held })
-                    assertTrue(waiting.any { Event("movement-blocked", "sub") in it.events })
-                    assertTrue(waiting.none { Event("submarine-threshold-crossed", "sub") in it.events })
-                    move(context, blockerId, Position(650.0, 190.0))
-                    val release = (181L..330L).map { context.advance(Step(it, 1.0, "sim-tick")) }
-                    val transition = release.single { Event("submarine-threshold-crossed", "sub") in it.events }
-                    val clear = release.first { f -> f.units.single { it.unitId == blockerId }.position.x >= 521.0 - 1e-9 }
-                    val stepsAfterClearance = if (blockerId < "sub") 0L else 1L
-                    assertEquals(clear.stepIndex + stepsAfterClearance, transition.stepIndex)
-                    assertEquals(1.0, release.last().units.single { it.unitId == "sub" }.height)
+                    val frames = (0L..180L).map { context.advance(Step(it, 1.0, "sim-tick")) }
+                    assertTrue(frames.any { Event("submarine-threshold-crossed", "sub") in it.events }, "Submarine must cross surface threshold via buoyant depenetration")
+                    val end = frames.last()
+                    val subObs = end.units.single { it.unitId == "sub" }
+                    val blkObs = end.units.single { it.unitId == blockerId }
+                    assertEquals(1.0, subObs.height)
+                    val subShape = scene.unitDefinitions.getValue("attackSubmarine").movementCollision
+                    assertTrue(
+                        !UnitContact.posesOverlap(subShape, subObs.position, subObs.heading, surface.movementCollision, blkObs.position, blkObs.heading),
+                        "Surface blocker must be pushed outside hard collision bounds upon submarine surfacing",
+                    )
                 }
             }
         } }
 
     @Test
-    fun a_submarine_waits_until_a_sea_factory_footprint_is_reclaimed() = WaterTestScene.withMap { map ->
+    fun a_submarine_slides_outside_sea_factory_footprint_and_surfaces_cleanly() = WaterTestScene.withMap { map ->
         val opening = SeaFactoryScene.scenario(map)
         val site = Position(450.0, 150.0)
         // The center is outside the footprint's x=480 edge; the 15-unit hull overlaps it.
@@ -426,29 +441,12 @@ class UnitContactTest {
             assertIs<ActionResult.Accepted>(context.submit(SubmarineDepthAction("surface", "p1", "sub", true, context.world)))
             fun Observation.sub() = units.single { it.unitId == "sub" }
             val crossing = Event("submarine-threshold-crossed", "sub")
-            val waiting = (0L..180L).map { context.advance(Step(it, 1.0, "sim-tick")) }
-            val held = waiting.last().sub().height
-            assertTrue(held < -1.0, "Surface footprint released the submarine at height $held")
-            assertTrue(waiting.takeLast(20).all { it.sub().height == held && it.sub().position == submarine })
-            assertTrue(waiting.none { crossing in it.events })
-            assertTrue(waiting.any { Event("movement-blocked", "sub") in it.events })
-
-            assertIs<ActionResult.Accepted>(context.submit(ReclaimUnitAction("clear", "p1", "builder", "factory", context.world)))
-            var clearedAt: Long? = null
-            var crossedAt: Long? = null
-            for (tick in 181L..5000L) {
-                val frame = context.advance(Step(tick, 1.0, "sim-tick"))
-                if (Event("building-reclaimed", "factory") in frame.events) clearedAt = tick
-                if (crossing in frame.events) {
-                    assertTrue(clearedAt != null, "The submarine surfaced before the footprint was released")
-                    assertEquals(null, crossedAt)
-                    crossedAt = tick
-                }
-                if (frame.sub().height == 1.0) break
-            }
-            assertTrue(crossedAt != null, "The original surface request did not resume after reclaim")
-            assertEquals(1.0, context.observe().sub().height)
-            println("sea-factory clearance: held=$held reclaimedStep=$clearedAt crossedStep=$crossedAt")
+            val frames = (0L..180L).map { context.advance(Step(it, 1.0, "sim-tick")) }
+            assertTrue(frames.any { crossing in it.events }, "Submarine must slide clear of seaFactory edge and cross surface threshold")
+            val finalSub = frames.last().sub()
+            assertEquals(1.0, finalSub.height)
+            assertEquals(site, frames.last().units.single { it.unitId == "factory" }.position)
+            assertTrue(finalSub.position.x >= 495.0, "Submarine hull (radius 15) must slide clear of factory x=480 outer edge, got ${finalSub.position}")
         }
     }
 

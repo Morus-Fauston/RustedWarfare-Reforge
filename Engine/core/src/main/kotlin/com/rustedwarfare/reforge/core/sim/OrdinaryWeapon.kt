@@ -167,7 +167,28 @@ internal object OrdinaryWeapon {
     fun idle(seed: Int, frame: Int, objectId: Long, unit: MutableUnit, delta: Double,
              state: MutableCombat = checkNotNull(unit.combat),
              weapon: CombatProfile = checkNotNull(unit.definition.combat)) {
-        val profile = weapon.idleSweep ?: return
+        val profile = weapon.idleSweep
+        if (profile == null) {
+            if (unit.namedWeapons != null) return
+            val singleNamed = weapon.namedWeapons?.ordered?.singleOrNull()
+            val shouldReturn = singleNamed?.idleDirectionReversing != null ||
+                (weapon.rotateWithBody && singleNamed?.resetTurret != false && unit.amphibiousState == null)
+            if (!shouldReturn) return
+            if (state.idleHold != 0f) {
+                state.idleHold = maxOf(0f, state.idleHold - delta.toFloat())
+                return
+            }
+            val baseIdle = singleNamed?.idleDirection ?: 0.0
+            val idle = if (unit.reversing && unit.definition.movement.reverseSpeedPercentage > 0.0) {
+                singleNamed?.idleDirectionReversing ?: baseIdle
+            } else {
+                baseIdle
+            }
+            val heading = ScreenPlane.normalize(unit.heading + idle)
+            state.idleBaseHeading = heading
+            turnTo(unit, heading, delta, state, weapon, MechMotion.angleDifference(heading, state.turretHeading))
+            return
+        }
         if (profile.angle == 0.0) return
         if (profile.onlyWhenStationary && moving(unit)) return
         val elapsed = delta.toFloat()
@@ -177,7 +198,7 @@ internal object OrdinaryWeapon {
         }
         unit.mechState?.takeIf { it.hadMotionAim && state === unit.combat }?.let { motion ->
             val body = checkNotNull(unit.definition.mech).body
-            val base = motion.motionAngle + if (motion.reversing && unit.definition.movement.reverseSpeedPercentage > .95)
+            val base = motion.motionAngle + if (motion.reversing && unit.definition.movement.reverseSpeedPercentage > 0.0)
                 body.reverseIdleDirection else body.idleDirection
             state.idleBaseHeading = ScreenPlane.normalize(base + 90.0)
             val difference = MechMotion.angleDifference(base, motion.bodyAngle)

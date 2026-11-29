@@ -39,10 +39,14 @@ internal class SoundAuthority {
         val step = committed?.stepIndex ?: -1L
         if (committed == null || consumed[player]?.let { it >= step } == true)
             return AuthorizedSoundBatch(currentWorld, step, serials[player] ?: 0L, emptyList())
+        val prevConsumed = consumed[player] ?: -1L
         consumed[player] = step
         val serial = Math.addExact(serials[player] ?: 0L, 1L).also { serials[player] = it }
+        val rawTriggers = committed.timedSoundTriggers?.mapNotNull { (originStep, trigger) ->
+            trigger.takeIf { originStep > prevConsumed }
+        } ?: committed.soundTriggers
         val sounds = if (!listener.enabled || listener.masterVolume * listener.gameVolume < .01f) emptyList() else
-            committed.soundTriggers.mapNotNull { trigger ->
+            rawTriggers.mapNotNull { trigger ->
                 var base = trigger.volume
                 if (listener.zoom < .5f) base *= 4f * listener.zoom * listener.zoom
                 val centerX = listener.center.x.toFloat().toInt().toFloat()
