@@ -473,6 +473,8 @@ class SimulationContext internal constructor(
 
     fun submitGroupMove(action: MoveAction, plan: GroupMoveRequest): ActionResult = commands.submit(action, plan)
 
+    fun submitGroupAttackMove(action: AttackMoveAction, plan: GroupMoveRequest): ActionResult = commands.submit(action, plan)
+
     private fun movePlanningInput(
         map: MapDefinition,
         action: MoveAction,
@@ -732,9 +734,11 @@ class SimulationContext internal constructor(
             }
             if (repair == ManeuverRepair.CONTACT) return
         }
+        val isActivePointMarch = task.kind == UnitTaskKind.MOVE ||
+            (task.kind == UnitTaskKind.ATTACK_MOVE && unit.tacticalCombatTargetId == null)
         if (route == null) {
-            val amphibiousPaused = repair == ManeuverRepair.CONNECTION && unit.amphibiousState != null && task.kind == UnitTaskKind.MOVE
-            if (!amphibiousPaused) {
+            val amphibiousPaused = repair == ManeuverRepair.CONNECTION && unit.amphibiousState != null && isActivePointMarch
+            if (!amphibiousPaused && isActivePointMarch) {
                 unit.taskQueue = unit.taskQueue.pop()
             }
             unit.cancelRoute()
@@ -749,7 +753,7 @@ class SimulationContext internal constructor(
             pendingEvents += Event("path-unreachable", unit.unitId)
             return
         }
-        if (task.target != route.position) unit.taskQueue = unit.taskQueue.replaceHead(task.copy(target = route.position))
+        if (isActivePointMarch && task.target != route.position) unit.taskQueue = unit.taskQueue.replaceHead(task.copy(target = route.position))
         val priorGroup = unit.landingMember?.group
         val keepSharedLandingOnNearest = planned.nearest && priorGroup != null
         val nextNearestTarget = if (planned.nearest) action.target else unit.nearestMoveTarget
@@ -799,7 +803,12 @@ class SimulationContext internal constructor(
     private fun landingSitesFor(group: GroupMoveRequest, map: MapDefinition): SharedLandingSites? {
         val pools = steps.current.landingSites
         pools[group]?.let { return it }
-        val members = group.trafficOrder.mapNotNull { id -> units[id]?.takeIf { it.alive && it.landingMember?.group === group } }
+        val queuedGroups = steps.current.queuedTaskGroups
+        val members = group.trafficOrder.mapNotNull { id ->
+            units[id]?.takeIf { u ->
+                u.alive && (u.landingMember?.group === group || u.tasks.any { t -> queuedGroups[t.actionId] === group })
+            }
+        }
         if (members.isEmpty()) return null
         return SharedLandingSites.forGroup(map, group, members).also { pools[group] = it }
     }
@@ -1225,7 +1234,10 @@ class SimulationContext internal constructor(
                         TacticalUnreachablePolicy.SILENT_IGNORE -> continue
                         TacticalUnreachablePolicy.STALL_MOVE_GUARDED -> {
                             if (unit.stalledRouteTicks < ROUTE_FAILURE_TICKS) continue
-                            if (unit.tasks.firstOrNull()?.kind == UnitTaskKind.MOVE) {
+                            val head = unit.tasks.firstOrNull()
+                            val hk = head?.kind
+                            if (hk == UnitTaskKind.MOVE || (hk == UnitTaskKind.ATTACK_MOVE && unit.tacticalCombatTargetId == null)) {
+                                steps.current.queuedTaskGroups.remove(head.actionId)
                                 unit.taskQueue = unit.taskQueue.pop()
                             }
                             unit.cancelRoute()
@@ -1233,10 +1245,23 @@ class SimulationContext internal constructor(
                             pendingEvents += Event("path-unreachable", unit.unitId)
                         }
                         TacticalUnreachablePolicy.CANCEL_ROUTE -> {
-                            if (unit.tasks.firstOrNull()?.kind == UnitTaskKind.BUILD) unit.pauseRoute()
-                            else unit.cancelRoute()
+                            val head = unit.tasks.firstOrNull()
+                            val hk = head?.kind
+                            val isActivePointMarch = hk?.isPointMarch == true && unit.tacticalCombatTargetId == null
+                            val pauseAmphibious = isActivePointMarch && unit.amphibiousState != null
+                            if (hk == UnitTaskKind.BUILD) {
+                                unit.pauseRoute()
+                            } else {
+                                unit.cancelRoute()
+                                if (isActivePointMarch && !pauseAmphibious && !head.factoryExit &&
+                                    (unit.tasks.size > 1 || hk == UnitTaskKind.ATTACK_MOVE)
+                                ) {
+                                    steps.current.queuedTaskGroups.remove(head.actionId)
+                                    unit.taskQueue = unit.taskQueue.pop()
+                                }
+                            }
                             unit.amphibiousState = unit.amphibiousState?.copy(
-                                terrainPausedMove = unit.tasks.firstOrNull()?.kind == UnitTaskKind.MOVE,
+                                terrainPausedMove = pauseAmphibious,
                             )
                             pendingEvents += Event("movement-cancelled", unit.unitId)
                             pendingEvents += Event("path-unreachable", unit.unitId)
@@ -1366,12 +1391,14 @@ class SimulationContext internal constructor(
         for (unit in orderedUnits()) {
             if (unit.carriedBy != null) continue
             if (unit.amphibiousState?.terrainPausedMove == true && UnitLocomotion.movement(unit).type == MovementType.AIR) {
-                val task = unit.tasks.firstOrNull()?.takeIf { it.kind == UnitTaskKind.MOVE }
+                val task = unit.tasks.firstOrNull()?.takeIf { it.kind.isPointMarch && unit.tacticalCombatTargetId == null }
                 if (unit.alive && unit.moveTarget == null && task?.target != null) {
+                    val resumeMode = if (task.cohortEscort) TraversalMode.COHORT_ESCORT else TraversalMode.INDEPENDENT
                     val resumeContract = task.motionContract ?: MotionContract.pointMove(
                         target = task.target,
                         allowShortReverse = !task.factoryExit,
                         gatheringTarget = if (task.factoryExit) null else task.target,
+                        traversalMode = resumeMode,
                     )
                     unit.updateNavigation {
                         it.bindCommandTarget(
@@ -1410,7 +1437,9 @@ class SimulationContext internal constructor(
                 !PlanningSegmentClearance.allows(terrain, start, unit.pathPoints[1], radius)
             if (firstConnectionClear && !nearCornerStall) continue
             val headTaskKind = unit.tasks.firstOrNull()?.kind
-            if (headTaskKind == UnitTaskKind.MOVE && unit.originMoveId != null) {
+            if ((headTaskKind == UnitTaskKind.MOVE || (headTaskKind == UnitTaskKind.ATTACK_MOVE && unit.tacticalCombatTargetId == null)) &&
+                unit.originMoveId != null
+            ) {
                 scheduleManeuverRepair(unit, target, ManeuverRepair.CONNECTION)
                 continue
             }
@@ -1456,10 +1485,23 @@ class SimulationContext internal constructor(
             when (finalRes) {
                 TacticalRouteResolution.Pending -> Unit
                 is TacticalRouteResolution.Unreachable -> {
-                    if (unit.tasks.firstOrNull()?.kind == UnitTaskKind.BUILD) unit.pauseRoute()
-                    else unit.cancelRoute()
+                    val head = unit.tasks.firstOrNull()
+                    val hk = head?.kind
+                    val isActivePointMarch = hk?.isPointMarch == true && unit.tacticalCombatTargetId == null
+                    val pauseAmphibious = isActivePointMarch && unit.amphibiousState != null
+                    if (hk == UnitTaskKind.BUILD) {
+                        unit.pauseRoute()
+                    } else {
+                        unit.cancelRoute()
+                        if (isActivePointMarch && !pauseAmphibious && !head.factoryExit &&
+                            (unit.tasks.size > 1 || hk == UnitTaskKind.ATTACK_MOVE)
+                        ) {
+                            steps.current.queuedTaskGroups.remove(head.actionId)
+                            unit.taskQueue = unit.taskQueue.pop()
+                        }
+                    }
                     unit.amphibiousState = unit.amphibiousState?.copy(
-                        terrainPausedMove = unit.tasks.firstOrNull()?.kind == UnitTaskKind.MOVE,
+                        terrainPausedMove = pauseAmphibious,
                     )
                     pendingEvents += Event("movement-cancelled", unit.unitId)
                     pendingEvents += Event("path-unreachable", unit.unitId)
@@ -1529,7 +1571,10 @@ class SimulationContext internal constructor(
             steps.current.actionClock = (steps.current.actionClock.toFloat() + step.delta.toFloat() * 16.666666f).toInt()
             deploy()
             buildingWork = buildingWork.advanceClock(step.delta)
-            actions.forEach { commands.applyAction(it, step.stepIndex) }
+            actions.forEach { act ->
+                val grp = steps.current.scheduledActionGroups.remove(act)
+                commands.applyAction(act, step.stepIndex, grp)
+            }
             if (prof != null) {
                 val now = System.nanoTime()
                 prof.addNanos(SimHotspotStage.SIM_COMBAT, now - phaseMark)
@@ -1602,10 +1647,13 @@ class SimulationContext internal constructor(
                 val hasUnitLoopTacticalDemand = orderedForStep.any { u ->
                     u.alive && u.carriedBy == null && (
                         u.attackCommand != null ||
+                            u.tacticalCombatTargetId != null ||
                             (u.birthRemaining > 0f && u.birthRemaining <= 1f && u.moveTarget != null) ||
                             (u.tasks.firstOrNull()?.kind.let { k ->
                                 k == UnitTaskKind.BUILD || k == UnitTaskKind.CONSTRUCT || k == UnitTaskKind.RECLAIM ||
-                                    k == UnitTaskKind.PATROL || k == UnitTaskKind.LOAD_INTO || k == UnitTaskKind.LOAD_UP
+                                    k == UnitTaskKind.PATROL || k == UnitTaskKind.ATTACK || k == UnitTaskKind.ATTACK_MOVE ||
+                                    k == UnitTaskKind.GUARD || k == UnitTaskKind.UNLOAD ||
+                                    k == UnitTaskKind.LOAD_INTO || k == UnitTaskKind.LOAD_UP
                             } && (u.moveTarget == null || u.pathPoints.isEmpty()))
                         )
                 }
@@ -1722,14 +1770,20 @@ class SimulationContext internal constructor(
                         val headTask = u.tasks.firstOrNull()
                         if (lm == null || lm.parked || lm.claimed != null ||
                             headTask == null ||
-                            (headTask.kind != UnitTaskKind.MOVE && headTask.motionContract?.isSharedCluster != true) ||
-                            headTask.target != lm.group.click
+                            (!headTask.kind.isPointMarch && headTask.motionContract?.isSharedCluster != true) ||
+                            (headTask.kind == UnitTaskKind.ATTACK_MOVE && u.tacticalCombatTargetId != null)
                         ) {
                             candidate.state.pendingFlowStart.remove(uid)
                             continue
                         }
                         val uTerrain = planningTerrainFor(u, currentScenario.map)
                         val field = candidate.state.flowFields.fieldForUnit(u, uTerrain)
+                        val matchesGroupGoal = headTask.target == lm.group.click ||
+                            (field != null && field.goalWasNearestFallback && headTask.target == field.effectiveGoalWorld)
+                        if (!matchesGroupGoal) {
+                            candidate.state.pendingFlowStart.remove(uid)
+                            continue
+                        }
                         if (field == null) {
                             candidate.state.pendingFlowStart.remove(uid)
                             candidate.state.movePlanning.enqueue(
@@ -1888,7 +1942,7 @@ class SimulationContext internal constructor(
                     AttachmentInterceptor.advance(steps.current, unit, step.delta.toFloat())
                 matchRules.advanceIncome(unit, step.delta.toFloat())
                 UnitAttachments.advanceAutomatic(steps.current, currentScenario, parent, unit, step.delta.toFloat())
-                val preferredTarget = units[parent.attackCommand?.targetUnitId ?: parent.primaryCombatTargetId]
+                val preferredTarget = units[parent.attackCommand?.targetUnitId ?: parent.tacticalCombatTargetId ?: parent.primaryCombatTargetId]
                 combat.updateWeapon(unit, step.delta, preferredTarget, hasAnyHostileOnMap = hasMultipleAliveOwners)
                 combat.advanceWeaponCooldown(unit, step.delta)
                 combat.regenerateHealth(unit, step.delta.toFloat())
@@ -1937,8 +1991,8 @@ class SimulationContext internal constructor(
         if (unit.birthRemaining > 0f) {
             unit.birthRemaining = maxOf(0f, unit.birthRemaining - 1f)
             if (unit.birthRemaining == 0f) {
-                if (headKind == UnitTaskKind.PATROL || headKind == UnitTaskKind.BUILD ||
-                    headKind == UnitTaskKind.CONSTRUCT || headKind == UnitTaskKind.RECLAIM
+                if (headKind == UnitTaskKind.PATROL || headKind == UnitTaskKind.GUARD || headKind == UnitTaskKind.UNLOAD ||
+                    headKind == UnitTaskKind.BUILD || headKind == UnitTaskKind.CONSTRUCT || headKind == UnitTaskKind.RECLAIM
                 ) unit.cancelRoute()
                 else commands.resumeProductionRoute(unit, currentScenario.map, step.stepIndex)
             }
@@ -2020,13 +2074,7 @@ class SimulationContext internal constructor(
         if (economicBuilding && BuildingWork.isReady(unit)) matchRules.advanceUpgrade(unit)
         if (BuildingWork.isReady(unit)) matchRules.advanceIncome(unit, step.delta.toFloat())
         if (!constructionActivity) {
-            val isPatrol = unit.headTask?.kind == UnitTaskKind.PATROL
-            val measureRoute = loopTimers != null && (isPatrol || unit.attackCommand != null)
-            val planT0 = if (measureRoute) System.nanoTime() else 0L
-            if (isPatrol)
-                commands.updatePatrolRoute(unit, currentScenario.map, step.stepIndex, previousRequest)
-            else commands.updateAttackRoute(unit, currentScenario.map, step.stepIndex)
-            if (planT0 != 0L && loopTimers != null) loopTimers[0] += (System.nanoTime() - planT0).coerceAtLeast(0L)
+            commands.advanceTacticalTasks(unit, currentScenario, step, candidate, previousRequest, loopTimers)
         }
         val fourLegged = unit.definition.mech?.kind == MechKind.FOUR_LEGGED
         commands.advanceUnitQueuedMoveHandoff(unit, currentScenario, step, candidate, loopTimers)
@@ -2130,7 +2178,16 @@ class SimulationContext internal constructor(
                 MapBounds.cell(unit.position.y, currentScenario.map.tileHeight, currentScenario.map.heightTiles),
             )
         }
+        val savedDropshipUnloadQueue = if (unit.headTask?.kind == UnitTaskKind.UNLOAD &&
+            unit.transportState?.unloading == true &&
+            unit.moveTarget == null
+        ) {
+            unit.taskQueue.also { unit.taskQueue = UnitTaskQueue() }
+        } else null
         pendingEvents += Transport.advance(unit, units, currentScenario.map, step.delta, acceptsHeight)
+        if (savedDropshipUnloadQueue != null) {
+            unit.taskQueue = if (unit.transportState?.unloading == true) savedDropshipUnloadQueue else savedDropshipUnloadQueue.pop()
+        }
         if (passengersBeforeUnload != null) {
             val remaining = unit.transportState?.passengerIds.orEmpty()
             if (remaining.size < passengersBeforeUnload.size) {
@@ -2430,7 +2487,9 @@ class SimulationContext internal constructor(
             if (!retry) continue
             val nativeDeparture = FactoryExit.isNativeSeaDeparture(unit)
             val headTask = unit.tasks.firstOrNull()
-            val move = headTask?.takeIf { it.kind == UnitTaskKind.MOVE }
+            val move = headTask?.takeIf {
+                it.kind == UnitTaskKind.MOVE || (it.kind == UnitTaskKind.ATTACK_MOVE && unit.tacticalCombatTargetId == null)
+            }
             val workTask = headTask?.takeIf {
                 it.kind == UnitTaskKind.BUILD || it.kind == UnitTaskKind.CONSTRUCT || it.kind == UnitTaskKind.RECLAIM
             }
@@ -3060,8 +3119,11 @@ class SimulationContext internal constructor(
                 transport = Transport.observe(unit, stateUnits),
                 transportExit = unit.transportExit,
                 alive = unit.alive,
-                attackTargetId = if (unit.tasks.firstOrNull()?.kind == UnitTaskKind.PATROL) unit.primaryCombatTargetId
-                else unit.attackCommand?.targetUnitId,
+                attackTargetId = when (unit.tasks.firstOrNull()?.kind) {
+                    UnitTaskKind.PATROL -> unit.primaryCombatTargetId
+                    UnitTaskKind.ATTACK_MOVE, UnitTaskKind.GUARD -> unit.tacticalCombatTargetId
+                    else -> unit.attackCommand?.targetUnitId
+                },
                 turretHeading = unit.combat?.turretHeading ?: unit.heading,
                 cooldown = unit.combat?.cooldown,
                 height = unit.height,

@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.6.19 (2026-11-29 09:30)
+
+### 新增
+
+- **统一单位命令队列与跨任务自动衔接（`Commands` / `UnitTaskQueue` / `Model` / `CommandExecution` / `CandidateStep` / `SimulationContext` / `SandboxSession`）**：将原建造者专用队列升级为覆盖 `Move`、`AttackMove`、`Attack`、`Patrol`、`Guard`、`Build`、`Repair`、`Reclaim`、`ResumeConstruction` 与 `Load/Unload` 的全单位通用命令队列（上限 30 项，开放公开 `UnitTask` 与 `snappedBuildPosition` 投影供后续待建虚影与路点线读取）；全指令支持通用 `append: Boolean`（`Shift` 追加队尾且与 `Alt` `cohortEscort` 编队同行保持正交，非追加新指令或 `Stop` 立即清空队列与群组映射）；中间任务完成或因目标阵亡、满血、不可达失效时在有界循环内自动弹出并衔接下一项，不清空后续排队任务。
+- **共享流场攻击移动与零硬编码双目标守卫机制（`Commands` / `CommandExecution` / `MatchRuleEngine` / `SimulationContext` / `SandboxSession`）**：实装 `AttackMoveAction` 与 `submitGroupAttackMove`，多单位群移直接复用共享流场与最近可达回退群组落点，途中仅对操作方当前有效视野内的合法敌军自动接战（黑雾内隐藏敌军零脱队追击），威胁消除后无损恢复原群组目标推进并衔接后续 `Shift` 队列；实装双目标 `GuardAction`（统一 `alertRadius = max(最大武器射程 + 120px, 视野半径)`、`leashRadius = alertRadius + 160px`），友军护航支持拦截、超 `alertRadius` 迟滞拉回、具备修理/施工能力单位自动协修与协同施工、护航目标阵亡或脱离视野（非共享盟友视野下防黑雾坐标泄露）立即脱锁，地面固守支持超 `leashRadius` 单次迟滞拉回防边界震荡与原地自动协修。
+
+### 调整
+
+- **解除带步号（`atStep`）群组移动调度锁（`CommandExecution` / `CandidateStep` / `SimulationContext` / `CoreAdapter`）**：移除 `atStep != null` 时以 `"stale-group-move"` 拒绝群组移动的旧限制，通过 `StepState.scheduledActionGroups` 保全跨候选步回滚安全的群组绑定并在目标步到期时正常派发群移与群组攻击移动，同步扩展场景动作解码支持 `AttackMoveAction`、`GuardAction` 与通用 `append` / `cohortEscort`。
+
+### 技术
+
+- **统一命令队列、流场攻击移动与双目标守卫全矩阵验证及独立整审**：新增核心与客户端专项单测覆盖跨类型混合排队、`Shift + Alt` 正交编队排队、中间不可达/阵亡/满血任务自动跳过、最近可达回退群组 `AttackMove` 途中交战与战后恢复衔接、定点非追加卸载覆写、非共享视野盟友入雾立即解除护卫防泄密、双目标 `Guard` 迟滞拉回与自动协修及 `atStep` 群移调度；通过全量 `:core:test`、`:client:test`、`BatchScenarioWorkerParityTest`、`NavigationModuleArchitectureGuardTest`、`dev-ab` 微基准、公开 6 套短测、Android 主代码编译及双根布局检查，经全新上下文独立非作者代码整审与 R02 定向复核 `APPROVE`（0 必修）。
+
+---
+
 ## v0.6.18 (2026-11-29 07:21)
 
 ### 新增

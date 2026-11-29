@@ -646,18 +646,65 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
     fun isEnergyLocked(unit: UnitObservation): Boolean =
         unit.energy?.recharging == true || unit.pointDefense?.exhausted == true
 
-    fun move(position: Position, cohortEscort: Boolean = false): ActionResult? {
+    fun move(position: Position, cohortEscort: Boolean = false, append: Boolean = false): ActionResult? {
         val selection = selectedIds
         val group = if (selection.size > 1) context.requestGroupMove(localPlayerId, selection, position, cohortEscort = cohortEscort) else null
         return dispatch(selection, ::canMove, group) { id ->
-            MoveAction("click-${++actionNumber}", localPlayerId, id, position, context.world, cohortEscort = cohortEscort)
+            MoveAction("click-${++actionNumber}", localPlayerId, id, position, context.world, cohortEscort = cohortEscort, append = append)
         }
     }
+
+    val canAttackMove: Boolean
+        get() = isOpen && observation.units.any { unit ->
+            unit.unitId in selectedIds && canMove(unit) && hasCombatWeapon(unit)
+        }
+
+    val canGuard: Boolean
+        get() = isOpen && observation.units.any { it.unitId in selectedIds && canMove(it) }
+
+    private fun hasCombatWeapon(unit: UnitObservation): Boolean {
+        val def = scenario.unitDefinitions.getValue(unit.typeId)
+        if (def.combat != null) return true
+        val slots = unit.attachmentOverview?.slots ?: return false
+        return slots.any { slot -> scenario.unitDefinitions[slot.typeId]?.combat != null }
+    }
+
+    fun attackMove(
+        position: Position,
+        append: Boolean = false,
+        cohortEscort: Boolean = false,
+        members: Set<String> = selectedIds,
+    ): ActionResult? {
+        val group = if (members.size > 1) context.requestGroupMove(localPlayerId, members, position, cohortEscort = cohortEscort) else null
+        return dispatch(members, ::canMove, group) { id ->
+            AttackMoveAction("click-${++actionNumber}", localPlayerId, id, position, context.world, cohortEscort = cohortEscort, append = append)
+        }
+    }
+
+    fun guard(
+        targetPosition: Position? = null,
+        targetUnitId: String? = null,
+        append: Boolean = false,
+        cohortEscort: Boolean = false,
+        members: Set<String> = selectedIds,
+    ): ActionResult? = dispatch(members, ::canMove) { id ->
+        GuardAction(
+            actionId = "click-${++actionNumber}",
+            actorPlayerId = localPlayerId,
+            unitId = id,
+            target = targetPosition,
+            targetUnitId = targetUnitId,
+            world = context.world,
+            cohortEscort = cohortEscort,
+            append = append,
+        )
+    }
+
     val canPatrol: Boolean get() = isOpen && observation.units.any { it.unitId in selectedIds && canMove(it) }
     private fun canMove(unit: UnitObservation): Boolean = controllable(unit) && unit.carriedBy == null &&
         scenario.unitDefinitions.getValue(unit.typeId).movement.type != com.rustedwarfare.reforge.core.content.MovementType.NONE
-    fun patrol(position: Position, append: Boolean, members: Set<String> = selectedIds): ActionResult? = dispatch(members, ::canMove) { id ->
-        PatrolAction("click-${++actionNumber}", localPlayerId, id, position, append, context.world)
+    fun patrol(position: Position, append: Boolean, members: Set<String> = selectedIds, cohortEscort: Boolean = false): ActionResult? = dispatch(members, ::canMove) { id ->
+        PatrolAction("click-${++actionNumber}", localPlayerId, id, position, append, context.world, cohortEscort = cohortEscort)
     }
     fun stop(): ActionResult? = dispatch { id ->
         StopAction("click-${++actionNumber}", localPlayerId, id, context.world)
@@ -771,11 +818,14 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
     }
 
     /** Moves the selected transport to [position] and triggers unload automatically upon arrival (or immediately if close and legal here). */
-    fun unloadAt(position: Position): ActionResult? {
+    fun unloadAt(position: Position, append: Boolean = false): ActionResult? {
         if (!canTargetUnload()) return null
         val unitId = selectedId ?: return null
         val unit = observation.units.firstOrNull { it.unitId == unitId && it.alive } ?: return null
         val tr = unit.transport ?: return null
+        if (append && unit.tasks.isNotEmpty()) {
+            return apply(UnloadAction("click-${++actionNumber}", localPlayerId, unitId, true, context.world, target = position, append = true))
+        }
         val dist = kotlin.math.hypot(position.x - unit.position.x, position.y - unit.position.y)
         if (dist <= 24.0 && tr.canUnload) {
             pendingUnloadTargets.remove(unitId)
@@ -842,9 +892,9 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         val target = observation.units.firstOrNull { it.unitId == targetId }
         if (target != null && target.ownerPlayerId == localPlayerId) {
             if (target.transport != null && selectedIds.any { it != target.unitId })
-                return dispatch { actor -> LoadAction("click-${++actionNumber}", localPlayerId, actor, target.unitId, LoadDirection.INTO, context.world) }
+                return dispatch { actor -> LoadAction("click-${++actionNumber}", localPlayerId, actor, target.unitId, LoadDirection.INTO, context.world, append = append) }
             if (observation.units.any { it.unitId in selectedIds && controllable(it) && it.transport != null })
-                return dispatch { actor -> LoadAction("click-${++actionNumber}", localPlayerId, actor, target.unitId, LoadDirection.UP, context.world) }
+                return dispatch { actor -> LoadAction("click-${++actionNumber}", localPlayerId, actor, target.unitId, LoadDirection.UP, context.world, append = append) }
         }
         if (hasSelectedMaintainer() && target != null && maintenanceTarget(target, reclaim = false) &&
             (target.constructionProgress < 1f || target.health!! < target.maxHealth!!))
@@ -855,8 +905,8 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
             hasSelectedConstructor(target.typeId))
             return dispatch { worker -> ResumeConstructionAction("click-${++actionNumber}", localPlayerId, worker, target.unitId, context.world, append = append) }
         return if (target != null && target.ownerPlayerId != localPlayerId)
-            dispatch { actor -> AttackAction("click-${++actionNumber}", localPlayerId, actor, target.unitId, context.world) }
-        else move(position, cohortEscort = cohortEscort)
+            dispatch { actor -> AttackAction("click-${++actionNumber}", localPlayerId, actor, target.unitId, context.world, append = append) }
+        else move(position, cohortEscort = cohortEscort, append = append)
     }
     /** Host-authorized sound parameters only; player truth is never read by a playback backend. */
     fun consumeSounds(listener: SoundListener): AuthorizedSoundBatch = context.consumeSounds(context.world, localPlayerId, listener)
@@ -1041,7 +1091,12 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
 
     private fun apply(action: Action, moveGroup: GroupMoveRequest? = null, deferPublish: Boolean = false): ActionResult {
         if (!deferPublish) capture("before-action")
-        val result = if (moveGroup == null) context.submit(action) else context.submitGroupMove(action as MoveAction, moveGroup)
+        val result = when {
+            moveGroup == null -> context.submit(action)
+            action is MoveAction -> context.submitGroupMove(action, moveGroup)
+            action is AttackMoveAction -> context.submitGroupAttackMove(action, moveGroup)
+            else -> context.submit(action)
+        }
         if (!deferPublish) publishFrame()
         feedback = when (result) {
             is ActionResult.Rejected -> result.error.code
@@ -1050,11 +1105,11 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         rejectedFeedback = result is ActionResult.Rejected
         evidence.recordWhenEnabled("action") { mapOf("type" to action.javaClass.simpleName,
             "actorPlayerId" to action.actorPlayerId, "unitId" to action.unitId,
-            "target" to when (action) { is MoveAction -> action.target.fields(); is PatrolAction -> action.target.fields(); is BuildAction -> action.target.fields(); is UnitAction -> action.target?.fields(); else -> null },
-            "append" to when (action) { is PatrolAction -> action.append; is BuildAction -> action.append;
+            "target" to when (action) { is MoveAction -> action.target.fields(); is AttackMoveAction -> action.target.fields(); is GuardAction -> action.target?.fields(); is PatrolAction -> action.target.fields(); is BuildAction -> action.target.fields(); is UnloadAction -> action.target?.fields(); is UnitAction -> action.target?.fields(); else -> null },
+            "append" to when (action) { is MoveAction -> action.append.takeIf { it }; is AttackMoveAction -> action.append; is GuardAction -> action.append; is AttackAction -> action.append.takeIf { it }; is PatrolAction -> action.append; is BuildAction -> action.append;
                 is ResumeConstructionAction -> action.append; is RepairUnitAction -> action.append;
-                is ReclaimUnitAction -> action.append; else -> null },
-            "targetUnitId" to when (action) { is AttackAction -> action.targetUnitId; is ResumeConstructionAction -> action.targetUnitId;
+                is ReclaimUnitAction -> action.append; is LoadAction -> action.append.takeIf { it }; is UnloadAction -> action.append.takeIf { it }; else -> null },
+            "targetUnitId" to when (action) { is AttackAction -> action.targetUnitId; is GuardAction -> action.targetUnitId; is ResumeConstructionAction -> action.targetUnitId;
                 is RepairUnitAction -> action.targetUnitId; is ReclaimUnitAction -> action.targetUnitId;
                 is LoadAction -> action.targetUnitId; else -> null },
             "upgradeId" to when (action) { is UpgradeAction -> action.upgradeId; is CancelUpgradeAction -> action.upgradeId; else -> null },
@@ -1064,7 +1119,7 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
             (if (action is UnitAction) mapOf("actionName" to action.actionName, "cancelQueued" to action.cancelQueued) else emptyMap()) +
             (if (action is LoadAction) mapOf("direction" to action.direction.name) else emptyMap()) +
             (if (action is UnloadAction) mapOf("unloading" to action.unloading) else emptyMap()) +
-            (if (action is MoveAction && action.cohortEscort) mapOf("cohortEscort" to true) else emptyMap()) }
+            (if ((action is MoveAction && action.cohortEscort) || (action is AttackMoveAction && action.cohortEscort) || (action is GuardAction && action.cohortEscort)) mapOf("cohortEscort" to true) else emptyMap()) }
         if (!deferPublish) capture("after-action")
         return result
     }

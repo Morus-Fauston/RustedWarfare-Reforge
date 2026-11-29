@@ -95,6 +95,8 @@ internal data class StepState(
     var routeContinuationDiagnostics: MutableList<RouteContinuationSample>? = null,
     var pendingKnowledgeDiscoveries: MutableMap<String, MutableMap<Pair<Int, Int>, Long>> = mutableMapOf(),
     var matchRuntime: MatchRuntimeState? = null,
+    var scheduledActionGroups: IdentityHashMap<Action, GroupMoveRequest> = IdentityHashMap(),
+    var queuedTaskGroups: HashMap<String, GroupMoveRequest> = HashMap(),
 ) {
     fun fork(planningRollback: PathSearchRollback): StepState {
         val forkedUnits = LinkedHashMap<String, MutableUnit>((units.size * 4) / 3 + 2)
@@ -116,6 +118,8 @@ internal data class StepState(
         deferredWindowSoundTriggers = if (deferredWindowSoundTriggers.isEmpty()) mutableListOf() else deferredWindowSoundTriggers.toMutableList(),
         unmaterializedObservations = mutableListOf(),
         scheduledActions = scheduledActions.toMutableList(),
+        scheduledActionGroups = IdentityHashMap(scheduledActionGroups),
+        queuedTaskGroups = HashMap(queuedTaskGroups),
         movePlanning = movePlanning.fork(planningRollback),
         flowFields = flowFields.fork(planningRollback),
         pendingFlowStart = LinkedHashSet(pendingFlowStart),
@@ -524,6 +528,15 @@ internal class CandidateStep(val state: StepState, private val step: Step) {
             state.pendingBuildingDiscoveries = it.discoveries
         }
         state.scheduledActions.removeAll(actions.toSet())
+        for (act in actions) state.scheduledActionGroups.remove(act)
+        if (state.queuedTaskGroups.isNotEmpty()) {
+            val liveTaskIds = HashSet<String>(state.queuedTaskGroups.size * 2)
+            for (u in state.units.values) {
+                if (!u.alive) continue
+                for (t in u.tasks) liveTaskIds.add(t.actionId)
+            }
+            state.queuedTaskGroups.keys.retainAll(liveTaskIds)
+        }
         state.stepIndex = step.stepIndex
         state.hasAdvanced = true
         state.simulationTime = nextTime

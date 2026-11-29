@@ -389,14 +389,53 @@ data class Step(val stepIndex: Long, val delta: Double, val deltaUnit: String)
 
 enum class MovementState { IDLE, MOVING, DECELERATING, BLOCKED }
 
-enum class UnitTaskKind { MOVE, ATTACK, PATROL, BUILD, CONSTRUCT, RECLAIM, LOAD_INTO, LOAD_UP }
+enum class UnitTaskKind {
+    MOVE,
+    ATTACK_MOVE,
+    ATTACK,
+    PATROL,
+    GUARD,
+    BUILD,
+    CONSTRUCT,
+    RECLAIM,
+    LOAD_INTO,
+    LOAD_UP,
+    UNLOAD,
+    ;
 
-/** Owner control intent; temporary combat targets never become stored patrol points. */
-data class UnitTask(val kind: UnitTaskKind, val actionId: String, val target: Position? = null,
-    val targetUnitId: String? = null, val atStep: Long? = null,
-    val buildingTypeId: String? = null, val buildingNonce: String? = null,
-    val automaticRepair: Boolean = false, val extraWorkRange: Float = 0f, internal val startsAfterFactoryExit: Boolean = false,
-    internal val factoryExit: Boolean = false, internal val motionContract: MotionContract? = null)
+    internal val isPointMarch: Boolean
+        get() = this == MOVE || this == ATTACK_MOVE
+}
+
+/** Owner control intent; temporary combat targets never become stored patrol or attack-move points. */
+data class UnitTask(
+    val kind: UnitTaskKind,
+    val actionId: String,
+    val target: Position? = null,
+    val targetUnitId: String? = null,
+    val atStep: Long? = null,
+    val buildingTypeId: String? = null,
+    val buildingNonce: String? = null,
+    val automaticRepair: Boolean = false,
+    val extraWorkRange: Float = 0f,
+    internal val startsAfterFactoryExit: Boolean = false,
+    internal val factoryExit: Boolean = false,
+    internal val motionContract: MotionContract? = null,
+    internal val cohortEscort: Boolean = false,
+    internal val guardReturningToAnchor: Boolean = false,
+    internal val queuedPendingStart: Boolean = false,
+) {
+    /**
+     * Returns the snapped placement center for a queued [UnitTaskKind.BUILD] order so client
+     * queued-ghost rendering and self-overlap checks (`ENG-P018-007`) match core construction snapping.
+     */
+    fun snappedBuildPosition(definitions: Map<String, UnitDefinition>): Position? {
+        if (kind != UnitTaskKind.BUILD) return null
+        val raw = target ?: return null
+        val anchor = buildingTypeId?.let { definitions[it]?.building?.anchor }
+        return ConstructionPlacement.snap(raw, anchor)
+    }
+}
 
 data class UnitObservation(
     val unitId: String,

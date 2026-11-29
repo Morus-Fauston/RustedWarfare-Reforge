@@ -1,3 +1,10 @@
+v0.6.19 (2026-11-29 09:30)
+  新增: 将单位任务队列升级为覆盖移动、攻击移动、攻击、巡逻、守卫、建造、维修、回收、续建与装卸的统一 Shift 命令队列（开放公开 UnitTask 与待建对齐坐标投影，append 与 Alt 编队同行正交，非追加或 Stop 即时清队，中间目标阵亡/满血/不可达自动跳过衔接下一项） / 实装共享流场 AttackMoveAction（途中仅接战有效视野内合法敌军、战后恢复最近可达或原群组目标并衔接排队任务）与零单位名硬编码的双目标 GuardAction（支持友军护航超 alertRadius 迟滞拉回、建造维修单位自动协修与协同施工、护航目标阵亡或入雾失视即刻脱锁防坐标泄露，以及地面固守超 leashRadius 防抖拉回与原地协修）
+  调整: 移除 atStep 群组移动 stale-group-move 拒绝锁并通过 StepState.scheduledActionGroups 支持带步号群移与群组攻击移动原子回滚调度，同步扩展测试解码器支持新战术指令与通用排队参数
+  技术: 新增核心与客户端统一队列及战术指令全矩阵单测（含最近可达回退战后恢复、定点非追加卸载覆写与非共享盟友入雾防泄密回归测试），通过全量 :core:test、:client:test、BatchScenarioWorkerParityTest、NavigationModuleArchitectureGuardTest、dev-ab 微基准、公开 6 套短测、Android 编译及双根布局检查，经独立非作者代码整审与 R02 定向复核 APPROVE（0 必修）
+
+====
+
 v0.6.18 (2026-11-29 07:21)
   新增: 彻底清零 SandboxSession 全文件 "p1" 硬编码并打通 SkirmishLaunchConfig 2-10 席进局闭环（支持人类坐 p1..p10 任意席位与 10 色覆写、固定/随机出生点、地图默认/标准基地双开局模式、初始资金档位、零单位名硬编码的正向被动收入倍率与含预置核弹发射井禁造禁发的禁止核武规则，保留反核拦截运作） / 实装 Standard（已完工工厂/建造者/主基地或友方载具舱内建造者保活，孤立未完工建筑空壳不保活，单队开局不误触胜利）、Elimination、Sandbox 三档胜负裁决、SurrenderAction 主动投降、个人淘汰残余实体自毁清理（兼容已退场母厂子单位校验与 StepState 原子回滚）、每席位五维结算统计，并在核心与客户端双层物理阻断 2v2 局中提前淘汰解锁黑雾、仅在整局终局后开放全图复盘视角 / 扩充 PlayerControl.AI 自身队列观测与命令权限，新增 AiController、UnitSkillPolicy、纯连续 DirectorDirective 与零开销 NoOpAiController 窄接口，基于物理抹零未探索格的 PlayerAuthorizedTerrainMask 暴露安全识矿与水陆崖地形查询 API 及 2.0s 窗口 5 标量脱敏 MacroTelemetry 快照
   修复: 补齐 TmxSkirmishScenarioBuilder.buildDefaultMaintenanceContract 对升级型建筑与核弹井的维护基准价映射消除遭遇战地图初始化拒绝 / 在挂载插槽偏移调整后即时同步自动视野快照使挂载武器当步完成索敌，并补齐禁核态预置核弹井提示文案

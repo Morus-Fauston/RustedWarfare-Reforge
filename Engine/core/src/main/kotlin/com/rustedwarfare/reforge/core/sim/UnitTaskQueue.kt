@@ -44,12 +44,20 @@ internal class UnitTaskQueue private constructor(private val slots: List<UnitTas
                 "Invalid task identity"
             }
             when (task.kind) {
-                UnitTaskKind.MOVE, UnitTaskKind.PATROL -> require(task.target?.let {
+                UnitTaskKind.MOVE, UnitTaskKind.ATTACK_MOVE, UnitTaskKind.PATROL -> require(task.target?.let {
                     it.x.isFinite() && it.y.isFinite()
                 } == true && task.targetUnitId == null) { "Invalid point task" }
+                UnitTaskKind.GUARD -> require(
+                    ((task.target != null) xor (!task.targetUnitId.isNullOrEmpty())) &&
+                        (task.target?.let { it.x.isFinite() && it.y.isFinite() } != false),
+                ) { "Invalid guard task" }
                 UnitTaskKind.ATTACK, UnitTaskKind.LOAD_INTO, UnitTaskKind.LOAD_UP -> require(task.target == null && !task.targetUnitId.isNullOrEmpty()) {
                     "Invalid attack task"
                 }
+                UnitTaskKind.UNLOAD -> require(
+                    task.targetUnitId == null &&
+                        (task.target?.let { it.x.isFinite() && it.y.isFinite() } != false),
+                ) { "Invalid unload task" }
                 UnitTaskKind.BUILD -> require(task.target?.let { it.x.isFinite() && it.y.isFinite() } == true &&
                     !task.buildingTypeId.isNullOrEmpty() && isLowerHex32(task.buildingNonce) &&
                     task.targetUnitId == null) { "Invalid construction intent" }

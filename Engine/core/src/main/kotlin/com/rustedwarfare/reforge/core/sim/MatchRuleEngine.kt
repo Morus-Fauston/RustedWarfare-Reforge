@@ -610,6 +610,10 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
         stats.unitsProduced += 1
     }
 
+    internal fun recordBuildingConstructedFromAssist(ownerPlayerId: String) {
+        recordBuildingConstructed(ownerPlayerId)
+    }
+
     private fun recordBuildingConstructed(ownerPlayerId: String) {
         val stats = context.currentStepState.matchRuntime?.participants?.get(ownerPlayerId) ?: return
         stats.buildingsConstructed += 1
@@ -713,6 +717,8 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
         stats.status = MatchPlayerStatus.ELIMINATED
         stats.eliminationReason = reason
         stats.eliminatedAtStep = stepIndex
+        val removedScheduled = context.scheduledActions.filter { it.actorPlayerId == playerId }
+        for (act in removedScheduled) context.currentStepState.scheduledActionGroups.remove(act)
         context.scheduledActions.removeAll { it.actorPlayerId == playerId }
 
         val input = checkNotNull(context.currentScenario)

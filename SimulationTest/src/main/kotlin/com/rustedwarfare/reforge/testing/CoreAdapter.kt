@@ -76,19 +76,49 @@ internal class CoreAdapter(private val input: LoadedScenario) : AutoCloseable {
         val action = when (value.text("kind")) {
             "unit-action" -> UnitAction(id, actor, unit, value.id("actionName"), context.world,
                 value.required("cancelQueued").jsonPrimitive.boolean, target = value["target"]?.let { position(it.jsonObject) })
-            "load" -> LoadAction(id, actor, unit, value.id("targetUnitId"), LoadDirection.valueOf(value.text("direction")), context.world)
-            "unload" -> UnloadAction(id, actor, unit, value.required("unloading").jsonPrimitive.boolean, context.world)
+            "load" -> LoadAction(
+                id, actor, unit, value.id("targetUnitId"), LoadDirection.valueOf(value.text("direction")), context.world,
+                append = value["append"]?.jsonPrimitive?.boolean ?: false,
+            )
+            "unload" -> UnloadAction(
+                id, actor, unit, value.required("unloading").jsonPrimitive.boolean, context.world,
+                target = value["target"]?.takeIf { it != JsonNull }?.let { position(it.jsonObject) },
+                append = value["append"]?.jsonPrimitive?.boolean ?: false,
+            )
             "submarine-depth" -> SubmarineDepthAction(id, actor, unit, value.required("surface").jsonPrimitive.boolean, context.world)
             "amphibious-flight" -> AmphibiousFlightAction(id, actor, unit, value.required("flying").jsonPrimitive.boolean, context.world)
-            "move" -> MoveAction(id, actor, unit, position(value.objectAt("target")), context.world)
+            "move" -> MoveAction(
+                id, actor, unit, position(value.objectAt("target")), context.world,
+                cohortEscort = value["cohortEscort"]?.jsonPrimitive?.boolean ?: false,
+                append = value["append"]?.jsonPrimitive?.boolean ?: false,
+            )
+            "attack-move" -> AttackMoveAction(
+                id, actor, unit, position(value.objectAt("target")), context.world,
+                cohortEscort = value["cohortEscort"]?.jsonPrimitive?.boolean ?: false,
+                append = value["append"]?.jsonPrimitive?.boolean ?: false,
+            )
+            "guard" -> GuardAction(
+                id, actor, unit,
+                target = value["target"]?.takeIf { it != JsonNull }?.let { position(it.jsonObject) },
+                targetUnitId = value["targetUnitId"]?.takeIf { it != JsonNull }?.let { value.id("targetUnitId") },
+                world = context.world,
+                cohortEscort = value["cohortEscort"]?.jsonPrimitive?.boolean ?: false,
+                append = value["append"]?.jsonPrimitive?.boolean ?: false,
+            )
             "build" -> BuildAction(id, actor, unit, value.id("buildingTypeId"), position(value.objectAt("target")),
                 value.id("buildingNonce"), context.world, append = value.required("append").jsonPrimitive.boolean)
             "stop" -> StopAction(id, actor, unit, context.world)
             "select" -> SelectAction(id, actor, unit, context.world)
             "produce" -> ProduceAction(id, actor, unit, value.id("productionTypeId"), value.id("unitNonce"), context.world)
             "cancel-production" -> CancelProductionAction(id, actor, unit, value.id("productionTypeId"), context.world)
-            "attack" -> AttackAction(id, actor, unit, value.id("targetUnitId"), context.world)
-            "patrol" -> PatrolAction(id, actor, unit, position(value.objectAt("target")), value.required("append").jsonPrimitive.boolean, context.world)
+            "attack" -> AttackAction(
+                id, actor, unit, value.id("targetUnitId"), context.world,
+                append = value["append"]?.jsonPrimitive?.boolean ?: false,
+            )
+            "patrol" -> PatrolAction(
+                id, actor, unit, position(value.objectAt("target")), value.required("append").jsonPrimitive.boolean, context.world,
+                cohortEscort = value["cohortEscort"]?.jsonPrimitive?.boolean ?: false,
+            )
             "upgrade" -> UpgradeAction(id, actor, unit, value.id("upgradeId"), context.world)
             "cancel-upgrade" -> CancelUpgradeAction(id, actor, unit, value.id("upgradeId"), context.world)
             "repair" -> RepairUnitAction(id, actor, unit, value.id("targetUnitId"), context.world,
