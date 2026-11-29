@@ -62,7 +62,8 @@
       "com.rustedwarfare.reforge.core.sim.RevisedMovementTest",
       "com.rustedwarfare.reforge.core.sim.SimulationBoundaryTest",
       "com.rustedwarfare.reforge.core.sim.SteeringRegressionTest",
-      "com.rustedwarfare.reforge.core.sim.UnitTaskQueueStateTest"
+      "com.rustedwarfare.reforge.core.sim.UnitTaskQueueStateTest",
+      "com.rustedwarfare.reforge.core.sim.CapsuleKinematicsAndBerthingContractTest"
     ],
     "client": [
       "com.rustedwarfare.reforge.client.CohortAltInputTest",

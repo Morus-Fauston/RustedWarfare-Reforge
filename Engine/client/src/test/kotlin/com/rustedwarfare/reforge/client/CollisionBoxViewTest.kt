@@ -53,7 +53,7 @@ class CollisionBoxViewTest {
             val totalBuffer = 2 * UNIT_CONTACT_BUFFER_WIDTH
             assertEquals(102.0 + totalBuffer, first.bufferCorners.maxOf { it.x } - first.bufferCorners.minOf { it.x }, .001)
             assertEquals(20.0 + totalBuffer, first.bufferCorners.maxOf { it.y } - first.bufferCorners.minOf { it.y }, .001)
-            assertEquals(hypot(51.0, 10.0), first.bound, .001)
+            assertEquals(51.0, first.bound, .001)
             assertTrue(first.headingTip.x > first.center.x)
             assertEquals(first.center.y, first.headingTip.y, .001)
             assertTrue(first.route.isEmpty())
@@ -74,8 +74,8 @@ class CollisionBoxViewTest {
             assertEquals(Position(projection.x(current.position.x).toDouble(), projection.y(current.position.y).toDouble()), next.center)
             assertEquals(Position(projection.x(secondGoal.x).toDouble(), projection.y(secondGoal.y).toDouble()), next.target)
             assertEquals(current.pathPoints.map { Position(projection.x(it.x).toDouble(), projection.y(it.y).toDouble()) }, next.route)
-            assertEquals(hypot(51.0, 10.0) * projection.scale, next.bound, .001)
-            assertEquals(hypot(51.0 + UNIT_CONTACT_BUFFER_WIDTH, 10.0 + UNIT_CONTACT_BUFFER_WIDTH) * projection.scale,
+            assertEquals(51.0 * projection.scale, next.bound, .001)
+            assertEquals((51.0 + UNIT_CONTACT_BUFFER_WIDTH) * projection.scale,
                 assertNotNull(next.bufferRadius), .001)
         }
     }

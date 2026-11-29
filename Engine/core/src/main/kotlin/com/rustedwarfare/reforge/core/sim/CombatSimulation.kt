@@ -57,14 +57,19 @@ internal class CombatSimulation(private val context: SimulationContext) {
     }
 
     fun regenerateHealth(unit: MutableUnit, delta: Float) {
-        val regeneration = unit.definition.selfRegenRate
+        val maximum = unit.definition.maximumHealth
+        val regeneration = if (unit.immortalTarget && maximum != null) {
+            maxOf(unit.definition.selfRegenRate, (maximum * 0.02).toFloat())
+        } else {
+            unit.definition.selfRegenRate
+        }
         if (regeneration == 0f) return
-        val maximum = checkNotNull(unit.definition.maximumHealth)
+        val checkedMax = checkNotNull(maximum)
         val health = checkNotNull(unit.health)
-        if (health >= maximum) return
+        if (health >= checkedMax) return
         val restored = health.toFloat() + regeneration * delta
         require(restored.isFinite()) { "HP regeneration must remain finite" }
-        unit.health = minOf(maximum.toFloat(), restored).toDouble()
+        unit.health = minOf(checkedMax.toFloat(), restored).toDouble()
     }
 
     fun updateWeapon(
@@ -73,6 +78,11 @@ internal class CombatSimulation(private val context: SimulationContext) {
         preferredTarget: MutableUnit? = unit.tacticalCombatTargetId?.let { context.units[it] },
         hasAnyHostileOnMap: Boolean = true,
     ) {
+        if (unit.immortalTarget || unit.exhibitionPedestal || unit.pacifistShowcase) return
+        val attachmentParent = unit.attachment?.let { context.units[it.parentId] }
+        if (attachmentParent != null && (attachmentParent.immortalTarget || attachmentParent.exhibitionPedestal || attachmentParent.pacifistShowcase)) {
+            return
+        }
         if (unit.namedWeapons != null) {
             updateNamedWeapons(unit, delta, preferredTarget)
             return
@@ -143,9 +153,9 @@ internal class CombatSimulation(private val context: SimulationContext) {
             state.targetId = target.unitId
             if (target === manualTarget) OrdinaryWeapon.refreshOffset(contract.worldSeed, context.combatFrame, actorId, unit, target)
         }
-        if (weapon.idleSweep != null) {
+        if (weapon.idleSweep != null || weapon.rotateWithBody) {
             state.idleHold = maxOf(state.idleHold, 70f)
-            state.idleBaseHeading = state.turretHeading
+            if (weapon.idleSweep != null) state.idleBaseHeading = state.turretHeading
         }
         val residual = OrdinaryWeapon.aim(unit, target, delta)
         if (state.cooldown > 0.0 || kotlin.math.abs(residual) >= 5.0) return
@@ -888,7 +898,7 @@ internal class CombatSimulation(private val context: SimulationContext) {
         modifiers: ProjectileDamageModifiers = ProjectileDamageModifiers(),
         killerPlayerId: String? = null,
     ): Double {
-        if (!target.alive || target.deathPending || target.health == null) return 0.0
+        if (!target.alive || target.deathPending || target.health == null || target.exhibitionPedestal) return 0.0
         require(damage.isFinite() && damage >= 0.0) { "Damage must remain finite and nonnegative" }
         val attachment = target.attachment
         val incoming = if (attachment != null) {
@@ -907,7 +917,12 @@ internal class CombatSimulation(private val context: SimulationContext) {
         val constructionDamage = if (target.constructionProgress < 1f) armoredDamage * 1.75 else armoredDamage
         require(constructionDamage.isFinite()) { "Construction damage must remain finite" }
         val applied = target.definition.durability?.maxDamagePerHit?.let { minOf(constructionDamage, it) } ?: constructionDamage
-        val after = maxOf(0.0, before - damageAfterShield(target, applied, modifiers))
+        val rawAfter = maxOf(0.0, before - damageAfterShield(target, applied, modifiers))
+        val after = if (target.immortalTarget) {
+            maxOf(maxOf(1.0, checkNotNull(target.definition.maximumHealth) * 0.35), rawAfter)
+        } else {
+            rawAfter
+        }
         target.health = after
         if (after < before) target.sandboxPreservesPositiveAttachmentHealth = false
         context.pendingEvents += Event("unit-damaged", target.unitId)

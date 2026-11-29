@@ -31,6 +31,8 @@ data class LocomotionDescriptor(
     val submersible: SubmersibleMotionProfile?,
     val verticalPose: CustomVerticalPoseProfile?,
     val sinksInWaterOnDeath: Boolean,
+    val canTurnInPlace: Boolean = true,
+    val linearThrottle: Boolean = false,
 )
 
 /**

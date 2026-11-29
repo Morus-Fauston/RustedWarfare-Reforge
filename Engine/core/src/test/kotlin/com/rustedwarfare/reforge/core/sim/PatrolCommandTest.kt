@@ -202,7 +202,7 @@ class PatrolCommandTest {
             durability = DurabilityProfile(210.0, checkNotNull(tank.combat).deadImagePath))
         val locked = UnitDefinition(tank.id, tank.className, tank.radius, tank.displayRadius, tank.totalFrames,
             tank.imagePath, tank.imageScale, tank.movement, tank.retainedUnconsumed, 3,
-            checkNotNull(tank.combat).copy(turretTurnSpeed = 0.0, turretTurnAcceleration = 0.0), build = tank.build)
+            checkNotNull(tank.combat).copy(turretTurnSpeed = 0.0, turretTurnAcceleration = 0.0, rotateWithBody = false), build = tank.build)
         val input = base.copy(unitDefinitions = base.unitDefinitions + (unarmed.id to unarmed) + (locked.id to locked),
             players = base.players.map { it.copy(control = PlayerControl.LOCAL) },
             units = listOf(UnitSpawn("a", "p1", "c_tank", Position(110.0, 210.0), 0.0),

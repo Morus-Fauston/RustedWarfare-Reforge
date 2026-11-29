@@ -47,6 +47,31 @@ internal object UnitLocomotion {
 
     fun shortReverseDistance(definition: UnitDefinition): Double? = definition.effectiveShortReverseDistance
 
+    fun hullLength(definition: UnitDefinition): Double = when (val shape = definition.movementCollision) {
+        is MovementCollisionShape.Rectangle -> maxOf(shape.length, shape.width)
+        is MovementCollisionShape.Circle -> maxOf(shape.radius, definition.radius) * 2.0
+    }
+
+    fun minimumTurnRadius(maxSpeed: Double, maxTurnSpeedDeg: Double): Double {
+        if (maxSpeed <= 1e-6 || maxTurnSpeedDeg <= 1e-6) return 0.0
+        val omegaRad = Math.toRadians(maxTurnSpeedDeg)
+        return if (omegaRad <= 1e-9) 0.0 else maxSpeed / omegaRad
+    }
+
+    /**
+     * Guardrail 1 (ADR-018 / SPEC §4.1.4): True ONLY when the unit is supported by a fluid or
+     * air-cushion medium (`WATER`, `HOVER`, or an amphibious unit currently over liquid cells).
+     * Ground-contacting units (`LAND`, `OVER_CLIFF`, and `OVER_CLIFF_WATER` / amphibious on dry land)
+     * strictly forbid lateral center translation and fluid capsule slide due to ground tire/track friction.
+     */
+    fun isFluidOrHoverMedium(unit: MutableUnit, movement: MovementProfile = movement(unit)): Boolean =
+        when (movement.type) {
+            MovementType.WATER, MovementType.HOVER -> true
+            MovementType.OVER_CLIFF_WATER -> unit.transportState?.liquid ?: unit.overLiquid
+            MovementType.AIR -> unit.amphibiousState != null && !isFlying(unit) && (unit.transportState?.liquid ?: unit.overLiquid)
+            else -> unit.amphibiousState != null && movement.type != MovementType.LAND && (unit.transportState?.liquid ?: unit.overLiquid)
+        }
+
     fun boundaryRadius(unit: MutableUnit): Double = if (unit.nativeTransportPlacement) 0.0 else unit.definition.radius
 
     fun queryPosition(position: Position, nativePlacement: Boolean, map: MapDefinition): Position =
@@ -186,6 +211,8 @@ internal object UnitLocomotion {
             submersible = def.effectiveSubmersible,
             verticalPose = def.effectiveVerticalPose,
             sinksInWaterOnDeath = def.sinksInWaterOnDeath,
+            canTurnInPlace = m.canTurnInPlace,
+            linearThrottle = m.effectiveLinearThrottle,
         )
     }
 }

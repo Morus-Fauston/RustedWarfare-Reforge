@@ -29,7 +29,12 @@ internal class TerrainClearanceField private constructor(
     private val componentCacheLock = Any()
     @Volatile
     private var baseComponents: IntArray? = precomputedBaseComponents
+    @Volatile
+    private var cachedFogStateRef: FogKnowledgeState? = null
+    @Volatile
+    private var baseComponentTouchesUnknown: BooleanArray? = null
     private var bandComponents: HashMap<Int, IntArray>? = null
+    private var bandToBaseComponent: HashMap<Int, IntArray>? = null
 
     /**
      * Exact Chebyshev clearance in tile rings to the nearest blocked obstacle cell (excluding map
@@ -73,8 +78,52 @@ internal class TerrainClearanceField private constructor(
         baseComponents?.let { return it }
         synchronized(componentCacheLock) {
             baseComponents?.let { return it }
-            return computeComponents(width, height, clearance, 1).also { baseComponents = it }
+            val (comp, _) = computeComponents(width, height, clearance, 1)
+            baseComponents = comp
+            return comp
         }
+    }
+
+    private fun ensureTouchesUnknownMask(fog: FogKnowledgeState): BooleanArray {
+        if (cachedFogStateRef === fog) {
+            baseComponentTouchesUnknown?.let { return it }
+        }
+        val comp = ensureBaseComponents()
+        synchronized(componentCacheLock) {
+            if (cachedFogStateRef === fog) {
+                baseComponentTouchesUnknown?.let { return it }
+            }
+            val mask = computeTouchesUnknownForFog(width, height, comp, fog)
+            baseComponentTouchesUnknown = mask
+            cachedFogStateRef = fog
+            return mask
+        }
+    }
+
+    /**
+     * O(1) query (after a single O(W*H) lazy linear pass per [FogKnowledgeState] revision)
+     * returning whether base 4-connected passable component [baseCompId] (`>= 1`) contains or
+     * orthogonally borders any unexplored fog cell.
+     */
+    fun componentTouchesUnknown(baseCompId: Int, fog: FogKnowledgeState?): Boolean {
+        if (fog == null || baseCompId <= 0) return false
+        val mask = ensureTouchesUnknownMask(fog)
+        return baseCompId < mask.size && mask[baseCompId]
+    }
+
+    /**
+     * O(1) query returning whether the underlying 1-ring passable island containing [compId] at
+     * [minRings] (`>= 1`) contains or borders any unexplored fog cell under [fog].
+     */
+    fun bandComponentTouchesUnknown(minRings: Int, compId: Int, fog: FogKnowledgeState?): Boolean {
+        if (fog == null || compId <= 0) return false
+        if (minRings <= 1) return componentTouchesUnknown(compId, fog)
+        val baseId = synchronized(componentCacheLock) {
+            componentsForRings(minRings)
+            val mapping = bandToBaseComponent?.get(minRings) ?: return false
+            if (compId < mapping.size) mapping[compId] else 0
+        }
+        return componentTouchesUnknown(baseId, fog)
     }
 
     /**
@@ -108,9 +157,18 @@ internal class TerrainClearanceField private constructor(
     }
 
     private fun componentsForRings(minRings: Int): IntArray {
+        val baseComp = ensureBaseComponents()
         synchronized(componentCacheLock) {
             val map = bandComponents ?: HashMap<Int, IntArray>().also { bandComponents = it }
-            return map.getOrPut(minRings) { computeComponents(width, height, clearance, minRings) }
+            val existing = map[minRings]
+            if (existing != null) return existing
+            val (table, toBase) = computeComponents(width, height, clearance, minRings, baseComp)
+            map[minRings] = table
+            if (toBase != null) {
+                val baseMap = bandToBaseComponent ?: HashMap<Int, IntArray>().also { bandToBaseComponent = it }
+                baseMap[minRings] = toBase
+            }
+            return table
         }
     }
 
@@ -119,7 +177,10 @@ internal class TerrainClearanceField private constructor(
      * blocked state in [newBlocked]. Duplicate indices in [changedIndices] are handled safely;
      * component tables remain lazy and are rebuilt only if connectivity is later queried.
      */
-    fun withChangedCells(newBlocked: BooleanArray, changedIndices: IntArray): TerrainClearanceField {
+    fun withChangedCells(
+        newBlocked: BooleanArray,
+        changedIndices: IntArray,
+    ): TerrainClearanceField {
         if (changedIndices.isEmpty()) return this
         val total = width * height
         if (changedIndices.size * 8 >= total) {
@@ -448,14 +509,25 @@ internal class TerrainClearanceField private constructor(
          * Iterative primitive-array BFS labeling 4-connected passable components (`clearance >= minRings`).
          * Zero per-cell object allocations.
          */
-        private fun computeComponents(width: Int, height: Int, clearance: ShortArray, minRings: Int): IntArray {
+        private fun computeComponents(
+            width: Int,
+            height: Int,
+            clearance: ShortArray,
+            minRings: Int,
+            baseComponents: IntArray? = null,
+        ): Pair<IntArray, IntArray?> {
             val n = width * height
             val comp = IntArray(n)
             val queue = IntArray(n)
+            var toBase = if (baseComponents != null) IntArray(16) else null
             var nextId = 0
             for (start in 0 until n) {
                 if (comp[start] != 0 || (clearance[start].toInt() and 0xFFFF) < minRings) continue
                 val id = ++nextId
+                if (toBase != null && baseComponents != null) {
+                    if (id >= toBase.size) toBase = toBase.copyOf(toBase.size shl 1)
+                    toBase[id] = baseComponents[start]
+                }
                 comp[start] = id
                 var head = 0
                 var tail = 0
@@ -490,7 +562,48 @@ internal class TerrainClearanceField private constructor(
                     }
                 }
             }
-            return comp
+            return comp to toBase?.copyOf(nextId + 1)
+        }
+
+        private fun computeTouchesUnknownForFog(
+            width: Int,
+            height: Int,
+            comp: IntArray,
+            fog: FogKnowledgeState,
+        ): BooleanArray {
+            val n = width * height
+            var maxId = 0
+            for (i in 0 until n) {
+                val id = comp[i]
+                if (id > maxId) maxId = id
+            }
+            val touches = BooleanArray(maxId + 1)
+            for (y in 0 until height) {
+                val rowOff = y * width
+                for (x in 0 until width) {
+                    if (!fog.isUnknownBaseCell(x, y)) continue
+                    val idx = rowOff + x
+                    val ownId = comp[idx]
+                    if (ownId > 0) touches[ownId] = true
+                    if (y > 0) {
+                        val upId = comp[idx - width]
+                        if (upId > 0) touches[upId] = true
+                    }
+                    if (x > 0) {
+                        val leftId = comp[idx - 1]
+                        if (leftId > 0) touches[leftId] = true
+                    }
+                    if (x + 1 < width) {
+                        val rightId = comp[idx + 1]
+                        if (rightId > 0) touches[rightId] = true
+                    }
+                    if (y + 1 < height) {
+                        val downId = comp[idx + width]
+                        if (downId > 0) touches[downId] = true
+                    }
+                }
+            }
+            return touches
         }
     }
 }

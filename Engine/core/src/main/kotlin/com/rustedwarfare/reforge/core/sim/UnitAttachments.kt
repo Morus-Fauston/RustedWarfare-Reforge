@@ -40,11 +40,20 @@ internal object UnitAttachments {
     private const val OPENING_FALL_SPEED = 1.5f
     private const val FALL_ACCELERATION = .03f
 
-    fun initialize(state: StepState, input: Scenario, parent: MutableUnit) {
+    fun initialize(
+        state: StepState,
+        input: Scenario,
+        parent: MutableUnit,
+        slotOverrides: Map<Int, String> = emptyMap(),
+    ) {
+        if (parent.exhibitionPedestal) return
         val layout = parent.definition.attachmentLayout ?: return
         parent.openingFallSpeed = OPENING_FALL_SPEED
         parent.attachmentIds = layout.slots.asReversed().associate { slot ->
-            slot.number to UnitRegistration.attached(state, input, parent, slot).unitId
+            val overrideId = slotOverrides[slot.number]?.takeIf {
+                input.unitDefinitions[it]?.attachmentModule != null
+            } ?: slot.initialTypeId
+            slot.number to UnitRegistration.attached(state, input, parent, slot, overrideId).unitId
         }
     }
 
@@ -465,13 +474,14 @@ internal object UnitAttachments {
             require(unit.blinkCooldownUntil.isFinite() && unit.blinkCooldownUntil >= 0.0 && unit.blinkRequest?.let {
                 unit.definition.attachmentModule?.parentBlink != null && it.x.isFinite() && it.y.isFinite()
             } != false)
-        } else require(unit.definition.attachmentModule == null)
+        } else require(unit.exhibitionPedestal || unit.definition.attachmentModule == null)
         unit.spiderBlink?.let { pending ->
             require(unit.definition.attachmentLayout != null && pending.target.x.isFinite() && pending.target.y.isFinite() &&
                 pending.duration in 1..36000 && pending.remaining in 1..pending.duration)
         }
-        if (unit.alive && !unit.reclaimed) unit.definition.attachmentLayout?.let { layout ->
-            require(layout.slots.all { slot -> state.units[childId(unit, slot.number)]?.attachment == AttachmentBinding(unit.unitId, slot) })
+        if (unit.alive && !unit.reclaimed && !unit.exhibitionPedestal) unit.definition.attachmentLayout?.let { layout ->
+            require(layout.slots.all { slot -> state.units[childId(unit, slot.number)]?.attachment?.slot?.number == slot.number &&
+                state.units[childId(unit, slot.number)]?.attachment?.parentId == unit.unitId })
         }
     }
 
@@ -489,8 +499,16 @@ internal object UnitAttachments {
                 return SimulationError("bad-reference", "The attachment graph requires its qualified slot definitions")
             }
         }
-        if (input.units.any { input.unitDefinitions.getValue(it.typeId).attachmentModule != null }) {
+        if (input.units.any { !it.exhibitionPedestal && input.unitDefinitions.getValue(it.typeId).attachmentModule != null }) {
             return SimulationError("invalid-spawn", "Attached modules are created only by their chassis")
+        }
+        if (input.units.any { spawn ->
+                spawn.initialAttachmentOverrides.any { (_, modId) ->
+                    input.unitDefinitions[modId]?.attachmentModule == null
+                }
+            }
+        ) {
+            return SimulationError("bad-reference", "Attachment slot override must reference a declared attachment module")
         }
         val births = input.units.sumOf { input.unitDefinitions.getValue(it.typeId).attachmentLayout?.slots?.size?.toLong() ?: 0L }
         val nextObjectId = input.combatContract?.nextObjectId ?: 1L

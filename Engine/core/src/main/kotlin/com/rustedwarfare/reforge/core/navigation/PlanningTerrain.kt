@@ -10,6 +10,26 @@ import com.rustedwarfare.reforge.core.knowledge.CellKnowledge
 
 class PlanningException(val code: String, message: String) : IllegalArgumentException(message)
 
+internal class FogKnowledgeState(
+    val snapshot: KnowledgeSnapshot,
+    val movementType: MovementType,
+    val fixedKnown: Set<Pair<Int, Int>> = emptySet(),
+) {
+    fun isUnknownBaseCell(baseCol: Int, baseRow: Int): Boolean {
+        if (baseCol !in 0 until snapshot.width || baseRow !in 0 until snapshot.height) return false
+        if (fixedKnown.isNotEmpty() && (baseCol to baseRow) in fixedKnown) return false
+        return snapshot.cell(baseCol, baseRow).isUnknownForMovement(movementType)
+    }
+
+    fun withFixedKnown(extraKnown: Set<Pair<Int, Int>>): FogKnowledgeState =
+        if (extraKnown.isEmpty()) this
+        else FogKnowledgeState(
+            snapshot = snapshot,
+            movementType = movementType,
+            fixedKnown = if (fixedKnown.isEmpty()) extraKnown else fixedKnown + extraKnown,
+        )
+}
+
 /** A self-contained planning value implementing [AuthorizedNavigationTerrain], retaining no truth reference. */
 class PlanningTerrain private constructor(
     override val widthTiles: Int,
@@ -23,9 +43,13 @@ class PlanningTerrain private constructor(
     prebuiltGateThroatMask: BooleanArray? = null,
     internal val lastDeltaFromId: Long = 0L,
     internal val lastDeltaCells: IntArray? = null,
+    initialFogState: FogKnowledgeState? = null,
 ) : AuthorizedNavigationTerrain {
     internal val terrainId: Long = nextTerrainId.incrementAndGet()
     internal val isSubdivided: Boolean get() = subdivision > 1
+    @Volatile
+    internal var fogState: FogKnowledgeState? = initialFogState
+        private set
     private val clearanceLock = Any()
     @Volatile
     private var lazyClearance: TerrainClearanceField? = prebuiltClearance
@@ -45,9 +69,10 @@ class PlanningTerrain private constructor(
         prebuiltGateThroatMask: BooleanArray? = null,
         lastDeltaFromId: Long = 0L,
         lastDeltaCells: IntArray? = null,
+        initialFogState: FogKnowledgeState? = null,
     ) : this(
         width, height, tileWidth, tileHeight, cells, BlockedCellIndex(width, cells), 1,
-        prebuiltClearance, prebuiltGateThroatMask, lastDeltaFromId, lastDeltaCells,
+        prebuiltClearance, prebuiltGateThroatMask, lastDeltaFromId, lastDeltaCells, initialFogState,
     )
 
     constructor(widthTiles: Int, heightTiles: Int, tileWidth: Int, tileHeight: Int, blocked: BooleanArray) :
@@ -182,12 +207,71 @@ class PlanningTerrain private constructor(
         boundaryRadius: Double,
     ): Boolean = PlanningSegmentClearance.allows(this, start, end, boundaryRadius, clearanceRadius)
 
+    override fun isUnknownCell(column: Int, row: Int): Boolean {
+        if (column !in 0 until widthTiles || row !in 0 until heightTiles) return false
+        val fog = fogState ?: return false
+        return fog.isUnknownBaseCell(column / subdivision, row / subdivision)
+    }
+
+    override fun isClosedKnownIslandToFogTarget(
+        startCol: Int,
+        startRow: Int,
+        goalCol: Int,
+        goalRow: Int,
+    ): Boolean {
+        val fog = fogState ?: return false
+        if (startCol !in 0 until widthTiles || startRow !in 0 until heightTiles ||
+            goalCol !in 0 until widthTiles || goalRow !in 0 until heightTiles
+        ) return false
+        if (!fog.isUnknownBaseCell(goalCol / subdivision, goalRow / subdivision)) return false
+        val field = clearanceField()
+        val baseGoalCol = goalCol / subdivision
+        val baseGoalRow = goalRow / subdivision
+        val goalComp = field.componentId(baseGoalCol, baseGoalRow, 1)
+        val baseStartCol = startCol / subdivision
+        val baseStartRow = startRow / subdivision
+        val baseW = widthTiles / subdivision
+        val baseH = heightTiles / subdivision
+        val directStartComp = field.componentId(baseStartCol, baseStartRow, 1)
+        if (directStartComp != 0) {
+            if (directStartComp == goalComp) return false
+            return !field.componentTouchesUnknown(directStartComp, fog)
+        }
+        var foundAnyPassable = false
+        for (dy in -1..1) {
+            val nr = baseStartRow + dy
+            if (nr !in 0 until baseH) continue
+            for (dx in -1..1) {
+                val nc = baseStartCol + dx
+                if (nc !in 0 until baseW) continue
+                val cId = field.componentId(nc, nr, 1)
+                if (cId != 0) {
+                    foundAnyPassable = true
+                    if (cId == goalComp || field.componentTouchesUnknown(cId, fog)) return false
+                }
+            }
+        }
+        return foundAnyPassable
+    }
+
+    internal fun isClosedKnownIslandToFogPosition(
+        start: com.rustedwarfare.reforge.core.sim.Position,
+        target: com.rustedwarfare.reforge.core.sim.Position,
+    ): Boolean {
+        if (fogState == null) return false
+        val sc = kotlin.math.floor(start.x / tileWidth).toInt().coerceIn(0, widthTiles - 1)
+        val sr = kotlin.math.floor(start.y / tileHeight).toInt().coerceIn(0, heightTiles - 1)
+        val gc = kotlin.math.floor(target.x / tileWidth).toInt().coerceIn(0, widthTiles - 1)
+        val gr = kotlin.math.floor(target.y / tileHeight).toInt().coerceIn(0, heightTiles - 1)
+        return isClosedKnownIslandToFogTarget(sc, sr, gc, gr)
+    }
+
     /** A finer graph over the same immutable authorized terrain. No second mask or index is built. */
     internal fun subdivided(factor: Int): PlanningTerrain {
         require(factor > 0 && tileWidth % factor == 0 && tileHeight % factor == 0)
         require(widthTiles.toLong() * heightTiles * factor <= Int.MAX_VALUE / factor)
         return PlanningTerrain(widthTiles * factor, heightTiles * factor, tileWidth / factor, tileHeight / factor,
-            cells, blockedIndex, subdivision * factor, lazyClearance)
+            cells, blockedIndex, subdivision * factor, lazyClearance, initialFogState = fogState)
     }
 
     internal fun anyBlocked(firstColumn: Int, lastColumn: Int, firstRow: Int, lastRow: Int,
@@ -253,13 +337,20 @@ class PlanningTerrain private constructor(
             val baseBlocked = ground.isBlocked(c, r)
             if (cells[idx] != baseBlocked) flipCell(idx, baseBlocked)
         }
-        val nextCells = updated ?: return this
+        val nextFog = ground.fogState?.let { baseFog ->
+            FogKnowledgeState(baseFog.snapshot, baseFog.movementType, newBuildings)
+        }
+        val nextCells = updated ?: run {
+            fogState = nextFog
+            return this
+        }
         val exactChanged = changed.copyOf(changedCount)
         val updatedClearance = lazyClearance?.withChangedCells(nextCells, exactChanged)
         val next = PlanningTerrain(
             widthTiles, heightTiles, tileWidth, tileHeight, nextCells, Unit,
             updatedClearance, prebuiltGateThroatMask = null,
             lastDeltaFromId = terrainId, lastDeltaCells = exactChanged,
+            initialFogState = nextFog,
         )
         val priorGate = lazyGateThroatMask
         if (priorGate != null) {
@@ -291,7 +382,11 @@ class PlanningTerrain private constructor(
                 changed[changedCount++] = idx
             }
         }
-        if (changedCount == 0) return this
+        val nextFog = if (subdivision == 1) fogState?.withFixedKnown(buildings) else null
+        if (changedCount == 0) {
+            if (nextFog != null) fogState = nextFog
+            return this
+        }
         val exactChanged = changed.copyOf(changedCount)
         val updatedClearance = if (subdivision == 1) {
             lazyClearance?.withChangedCells(combined, exactChanged)
@@ -300,6 +395,7 @@ class PlanningTerrain private constructor(
             widthTiles, heightTiles, tileWidth, tileHeight, combined, Unit,
             updatedClearance, prebuiltGateThroatMask = null,
             lastDeltaFromId = terrainId, lastDeltaCells = exactChanged,
+            initialFogState = nextFog,
         )
         val priorGate = lazyGateThroatMask
         if (subdivision == 1 && priorGate != null) {
@@ -358,7 +454,13 @@ class PlanningTerrain private constructor(
                 changed[changedCount++] = index
             }
         }
-        val nextCells = updated ?: return this
+        val nextFog = if (subdivision == 1) {
+            FogKnowledgeState(current, movementType, fixedBlocked ?: emptySet())
+        } else null
+        val nextCells = updated ?: run {
+            if (nextFog != null) fogState = nextFog
+            return this
+        }
         val exactChanged = changed.copyOf(changedCount)
         val updatedClearance = if (subdivision == 1) {
             lazyClearance?.withChangedCells(nextCells, exactChanged)
@@ -367,6 +469,7 @@ class PlanningTerrain private constructor(
             widthTiles, heightTiles, tileWidth, tileHeight, nextCells, Unit,
             updatedClearance, prebuiltGateThroatMask = null,
             lastDeltaFromId = terrainId, lastDeltaCells = exactChanged,
+            initialFogState = nextFog,
         )
         val priorGate = lazyGateThroatMask
         if (subdivision == 1 && priorGate != null) {
@@ -395,10 +498,14 @@ class PlanningTerrain private constructor(
                           movementType: MovementType = MovementType.LAND,
                           tileSets: List<TileSetDefinition> = emptyList()): PlanningTerrain {
             validateShape(snapshot.width,snapshot.height,tileWidth,tileHeight)
-            return PlanningTerrain(snapshot.width,snapshot.height,tileWidth,tileHeight,
-                BooleanArray(snapshot.width*snapshot.height) {
-                    snapshot.movementBlocked(it%snapshot.width, it/snapshot.width, movementType, tileSets)
-                })
+            val total = snapshot.width * snapshot.height
+            val blocked = BooleanArray(total) { idx ->
+                snapshot.cell(idx % snapshot.width, idx / snapshot.width).movementBlocked(movementType, tileSets)
+            }
+            return PlanningTerrain(
+                snapshot.width, snapshot.height, tileWidth, tileHeight, blocked, Unit,
+                initialFogState = FogKnowledgeState(snapshot, movementType),
+            )
         }
 
         /** Trusted no-fog host adapter. The result retains no reference to map or blocking grid. */
@@ -422,3 +529,8 @@ internal fun CellKnowledge.movementBlocked(type: MovementType, tileSets: List<Ti
     else if (type in setOf(MovementType.HOVER, MovementType.OVER_CLIFF, MovementType.OVER_CLIFF_WATER))
         lastKnownGroundGid?.let { GroundRules.blocked(tileSets, it, type) } ?: false
     else lastKnownBlocked ?: false
+
+internal fun CellKnowledge.isUnknownForMovement(type: MovementType): Boolean =
+    if (type == MovementType.WATER || type in setOf(MovementType.HOVER, MovementType.OVER_CLIFF, MovementType.OVER_CLIFF_WATER))
+        lastKnownGroundGid == null
+    else lastKnownBlocked == null

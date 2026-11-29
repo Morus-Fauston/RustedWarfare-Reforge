@@ -28,9 +28,14 @@ internal object MechMotion {
         target: Position,
         delta: Double,
         faultHook: ((MutableUnit) -> Unit)? = null,
+        forcedReverse: Boolean? = null,
+        rearClear: (() -> Boolean)? = null,
     ): Double {
         val previous = checkNotNull(unit.mechState)
-        val turn = BodyMotion.turn(unit, target, delta, previous.reversing, faultHook = faultHook)
+        val turn = BodyMotion.turn(
+            unit, target, delta, previous.reversing,
+            faultHook = faultHook, forcedReverse = forcedReverse, rearClear = rearClear,
+        )
         val reverse = turn.reversing
         val hold = if (unit.combat == null && reverse != previous.reversing && previous.hold >= 0.0)
             maxOf(25.0, previous.hold) else previous.hold

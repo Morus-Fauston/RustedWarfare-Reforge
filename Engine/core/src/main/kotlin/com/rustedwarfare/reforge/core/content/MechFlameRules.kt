@@ -17,7 +17,7 @@ internal object MechFlameRules {
         limitingAngle = 45.0, invisible = true)
     private val weapons = WeaponCatalog(listOf(control, right, right.copy(name = "3", mount = TurretMount(-15.0, 30.0), warmup = 1.0)))
     val combat = CombatProfile(4500.0, 170.0, 5.0, 20.0, 2.9, .17, projectile, null, null, 1.0,
-        recoil = WeaponRecoil(0.0), namedWeapons = weapons, turretTurnDeceleration = .35)
+        recoil = WeaponRecoil(0.0), namedWeapons = weapons, rotateWithBody = false, turretTurnDeceleration = .35)
 
     fun supports(unit: UnitDefinition): Boolean = unit.className == "CustomUnitMetadata" &&
         unit.radius == 25.0 && unit.displayRadius == 25.0 && unit.totalFrames == 1 && unit.maximumHealth == 4500.0 &&

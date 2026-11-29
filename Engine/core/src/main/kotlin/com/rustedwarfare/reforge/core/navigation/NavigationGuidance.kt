@@ -101,26 +101,100 @@ internal object WaypointRouteAdapter : NavigationGuidance {
         } else {
             unit.position
         }
-        val hull = HullRoute.forUnit(
-            unit = unit,
-            maneuver = unit.followsManeuverRoute,
-            tileWidth = terrain.tileWidth,
-            tileHeight = terrain.tileHeight,
-        )
+        val movement = UnitLocomotion.movement(unit)
+        val nonInPlaceTurn = !movement.canTurnInPlace
+        val hull = if (nonInPlaceTurn) {
+            null
+        } else {
+            HullRoute.forUnit(
+                unit = unit,
+                maneuver = unit.followsManeuverRoute,
+                tileWidth = terrain.tileWidth,
+                tileHeight = terrain.tileHeight,
+            )
+        }
         val routeR = host.routeRadius(unit)
         val occupancy = host.routeOccupancy(unit)
 
         var chosenIndex = 0
         var chosenAim = points.firstOrNull() ?: fallbackAim
         if (points.size >= 2) {
-            val firstClear = host.continuationFits(terrain, queryPos, points[0], unit.heading, hull, routeR, occupancy)
-            if (!firstClear) {
+            if (nonInPlaceTurn) {
+                val rMin = UnitLocomotion.minimumTurnRadius(movement.moveSpeed, movement.maxTurnSpeed)
+                val paddedR = routeR + 1.4
+                val wideTangentR = max(routeR + 4.5, routeR * 1.45)
+                val travelHeading = if (unit.reversing) {
+                    com.rustedwarfare.reforge.core.sim.ScreenPlane.normalize(unit.heading + 180.0)
+                } else unit.heading
+                val travelRad = Math.toRadians(travelHeading)
+                // ScreenPlane: 0 deg = (0, -1), 90 deg = (+1, 0), so starboard right-normal is (cos, sin)
+                val rx = cos(travelRad)
+                val ry = sin(travelRad)
+                val cRightX = queryPos.x + rx * rMin
+                val cRightY = queryPos.y + ry * rMin
+                val cLeftX = queryPos.x - rx * rMin
+                val cLeftY = queryPos.y - ry * rMin
+
+                var idx = 0
+                // If an initial wide turning arc carried the unit into open water/land with a forward-aligned
+                // wide-clearance tangent straight to a downstream leg, join it instead of diving back into an inner bank.
                 for (i in points.lastIndex downTo 1) {
                     val cand = points[i]
-                    if (host.continuationFits(terrain, queryPos, cand, unit.heading, hull, routeR, occupancy)) {
-                        chosenIndex = i
-                        chosenAim = cand
+                    val candHeading = com.rustedwarfare.reforge.core.sim.ScreenPlane.desired(queryPos, cand)
+                    if (abs(com.rustedwarfare.reforge.core.sim.ScreenPlane.difference(candHeading, travelHeading)) <= 50.0 &&
+                        PlanningSegmentClearance.allows(terrain, queryPos, cand, max(routeR, wideTangentR), wideTangentR) &&
+                        host.continuationFits(terrain, queryPos, cand, unit.heading, null, routeR, occupancy)
+                    ) {
+                        idx = i
                         break
+                    }
+                }
+                while (idx < points.lastIndex) {
+                    val w0 = points[idx]
+                    val w1 = points[idx + 1]
+                    val nextClear = PlanningSegmentClearance.allows(terrain, queryPos, w1, routeR, paddedR) &&
+                        host.continuationFits(terrain, queryPos, w1, unit.heading, null, routeR, occupancy)
+                    if (!nextClear) break
+                    val curClear = host.continuationFits(terrain, queryPos, w0, unit.heading, null, routeR, occupancy)
+                    val segDx = w1.x - w0.x
+                    val segDy = w1.y - w0.y
+                    val segLen = hypot(segDx, segDy)
+                    val passedTurnPlane = if (segLen > 1e-4) {
+                        val along = ((queryPos.x - w0.x) * segDx + (queryPos.y - w0.y) * segDy) / segLen
+                        val lateral = abs((queryPos.x - w0.x) * segDy - (queryPos.y - w0.y) * segDx) / segLen
+                        along >= -min(10.0, rMin * 0.20) && lateral <= max(rMin * 1.35, 36.0)
+                    } else true
+                    val insideMinTurnCircle = rMin > 4.0 && (
+                        hypot(w0.x - cRightX, w0.y - cRightY) < rMin - 2.0 ||
+                            hypot(w0.x - cLeftX, w0.y - cLeftY) < rMin - 2.0
+                        )
+                    if (!curClear || passedTurnPlane || insideMinTurnCircle) {
+                        idx++
+                    } else {
+                        break
+                    }
+                }
+                if (idx == 0 && !host.continuationFits(terrain, queryPos, points[0], unit.heading, null, routeR, occupancy)) {
+                    for (i in points.lastIndex downTo 1) {
+                        val cand = points[i]
+                        if (host.continuationFits(terrain, queryPos, cand, unit.heading, null, routeR, occupancy)) {
+                            idx = i
+                            break
+                        }
+                    }
+                }
+                chosenIndex = idx
+                chosenAim = points[idx]
+            } else {
+                val firstClear = host.continuationFits(terrain, queryPos, points[0], unit.heading, hull, routeR, occupancy)
+                if (!firstClear) {
+                    for (i in points.lastIndex downTo 1) {
+                        val cand = points[i]
+                        if (host.continuationFits(terrain, queryPos, cand, unit.heading, hull, routeR, occupancy)) {
+                            chosenIndex = i
+                            chosenAim = cand
+                            break
+                        }
                     }
                 }
             }
@@ -1534,6 +1608,10 @@ internal class ChunkedFlowFieldAdapter private constructor(
      * individual per-unit A* searches.
      */
     fun hasValidGuidanceFor(unit: MutableUnit, terrain: PlanningTerrain): Boolean {
+        val groupClick = unit.landingMember?.group?.click
+        if (groupClick != null && terrain.isClosedKnownIslandToFogPosition(unit.position, groupClick)) {
+            return false
+        }
         val field = fieldForUnit(unit, terrain) ?: return false
         val col = floor(unit.position.x / terrain.tileWidth).toInt().coerceIn(0, terrain.widthTiles - 1)
         val row = floor(unit.position.y / terrain.tileHeight).toInt().coerceIn(0, terrain.heightTiles - 1)
@@ -2107,6 +2185,15 @@ internal class ChunkedFlowFieldAdapter private constructor(
         if (goalPassable && (srcComp == 0 || cf.componentId(goalCol, goalRow, req) == srcComp)) {
             return goalCol to goalRow
         }
+        // Guardrail 3 (SPEC §4.3.3): When `srcComp != 0` lies inside a known-enclosed island with zero
+        // unexplored fog boundary gaps and the group click targets unexplored black fog, return `null`
+        // (unseeded completed field) so `pendingFlowStart` / `isUnreachableInCompletedField` immediately
+        // emits `path-unreachable` instead of coast-rushing toward the nearest shoreline.
+        if (srcComp != 0 && field.terrain.isUnknownCell(goalCol, goalRow) &&
+            !cf.bandComponentTouchesUnknown(req, srcComp, field.terrain.fogState)
+        ) {
+            return null
+        }
         var bestDistSq = Double.POSITIVE_INFINITY
         var bestCol = -1
         var bestRow = -1
@@ -2144,7 +2231,15 @@ internal class ChunkedFlowFieldAdapter private constructor(
             }
         }
 
-        val resolved = resolveSeedCell(field) ?: return
+        val resolved = resolveSeedCell(field) ?: run {
+            if (intoShadow) {
+                commitShadowSwap(field)
+            } else {
+                field.liveValid = true
+                field.completed = true
+            }
+            return
+        }
         val (seedCol, seedRow) = resolved
         if (seedCol == field.key.goalCol && seedRow == field.key.goalRow) {
             field.effectiveGoalWorld = field.goalWorld

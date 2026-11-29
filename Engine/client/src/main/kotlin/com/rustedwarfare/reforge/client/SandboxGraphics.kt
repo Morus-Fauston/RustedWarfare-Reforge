@@ -765,8 +765,12 @@ class SandboxGraphics private constructor(
             for (unit in unitDrawOrder(frame.observation.units)) {
                 val definition = resources.units.getValue(unit.typeId)
                 if (!definition.isDrawn(unit)) continue
-                val unitAlpha = if (unit.alive && unit.constructionProgress < 1f) .45f else 1f
-                batch.setColor(1f, 1f, 1f, unitAlpha)
+                val submerged = WaterPresentation.isSubmerged(unit)
+                val unitAlpha = (if (unit.alive && unit.constructionProgress < 1f) .45f else 1f) * (if (submerged) .62f else 1f)
+                val tintR = if (submerged) .36f else 1f
+                val tintG = if (submerged) .62f else 1f
+                val tintB = if (submerged) .92f else 1f
+                batch.setColor(tintR, tintG, tintB, unitAlpha)
                 val mech = mechFrames[unit.unitId]
                 val flight = flightFrames[unit.unitId]
                 val water = waterFrames[unit.unitId]
@@ -779,26 +783,26 @@ class SandboxGraphics private constructor(
                 if (unit.waterPose != null && water == null) continue
                 if (unit.hoverPose != null && hover == null) continue
 
-                val hasShadow = (flight?.drawShadow == true) || (hover?.drawShadow == true) ||
-                    (unit.amphibiousJet != null && unit.alive && unit.height > 0.0) || (mech?.drawShadow == true)
+                val hasShadow = !submerged && ((flight?.drawShadow == true) || (hover?.drawShadow == true) ||
+                    (unit.amphibiousJet != null && unit.alive && unit.height > 0.0) || (mech?.drawShadow == true))
                 if (hasShadow && shadows[unit.typeId] != null) {
                     disablePlayerColor()
                 }
-                if (flight?.drawShadow == true) shadows[unit.typeId]?.let { shadow ->
+                if (!submerged && flight?.drawShadow == true) shadows[unit.typeId]?.let { shadow ->
                     val size = definition.drawSize(UnitImageSlot.SHADOW, shadow.regionWidth, shadow.regionHeight)
                     val sw = (size.width * projection.scale).toFloat()
                     val sh = (size.height * projection.scale).toFloat()
                     batch.draw(shadow, projection.x(unit.position.x) - sw / 2, projection.y(unit.position.y) - sh / 2,
                         sw / 2, sh / 2, sw, sh, 1f, 1f, -unit.heading.toFloat())
                 }
-                if (hover?.drawShadow == true) shadows[unit.typeId]?.let { shadow ->
+                if (!submerged && hover?.drawShadow == true) shadows[unit.typeId]?.let { shadow ->
                     val size = definition.drawSize(UnitImageSlot.SHADOW, shadow.regionWidth, shadow.regionHeight)
                     val sw = (size.width * projection.scale).toFloat()
                     val sh = (size.height * projection.scale).toFloat()
                     batch.draw(shadow, hover.shadowX - sw / 2, hover.shadowY - sh / 2,
                         sw / 2, sh / 2, sw, sh, 1f, 1f, hover.rotation)
                 }
-                if (unit.amphibiousJet != null && unit.alive && unit.height > 0.0) shadows[unit.typeId]?.let { shadow ->
+                if (!submerged && unit.amphibiousJet != null && unit.alive && unit.height > 0.0) shadows[unit.typeId]?.let { shadow ->
                     val size = definition.drawSize(UnitImageSlot.SHADOW, shadow.regionWidth, shadow.regionHeight)
                     val sw = (size.width * projection.scale).toFloat()
                     val sh = (size.height * projection.scale).toFloat()
@@ -806,7 +810,7 @@ class SandboxGraphics private constructor(
                         sw / 2, sh / 2, sw, sh, 1f, 1f,
                         -definition.amphibiousImageHeading(UnitImageSlot.SHADOW, requireNotNull(jetHeading)).toFloat())
                 }
-                if (mech?.drawShadow == true) shadows[unit.typeId]?.let { shadow ->
+                if (!submerged && mech?.drawShadow == true) shadows[unit.typeId]?.let { shadow ->
                     val size = definition.drawSize(UnitImageSlot.SHADOW, shadow.regionWidth, shadow.regionHeight)
                     val sw = (size.width * projection.scale).toFloat()
                     val sh = (size.height * projection.scale).toFloat()
@@ -873,7 +877,7 @@ class SandboxGraphics private constructor(
                         batch.setColor(1f, 1f, 1f, .55f)
                         batch.draw(overlay, projection.x(center.x) - width / 2, projection.y(center.y) - height / 2,
                             width / 2, height / 2, width, height, 1f, 1f, -unit.heading.toFloat())
-                        batch.setColor(1f, 1f, 1f, unitAlpha)
+                        batch.setColor(tintR, tintG, tintB, unitAlpha)
                         enablePlayerColor(ownerRgb)
                     }
                 }

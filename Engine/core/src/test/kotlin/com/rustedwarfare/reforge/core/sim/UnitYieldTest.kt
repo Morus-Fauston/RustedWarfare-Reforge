@@ -248,9 +248,9 @@ class UnitYieldTest {
     @Test
     fun a_wide_ship_transfers_one_step_to_two_simultaneous_branches() =
         WaterTestScene.withCorridor(dryBarrier = false) { map ->
-            val wide = movable("wide", MovementType.WATER, MovementCollisionShape.Rectangle(20.0, 20.0))
+            val wide = movable("wide", MovementType.WATER, MovementCollisionShape.Rectangle(10.0, 20.0))
             val narrow = movable("narrow", MovementType.WATER, MovementCollisionShape.Rectangle(20.0, 10.0))
-            val start = Position(10.0, 100.0)
+            val start = Position(10.0, 95.0)
             val scene = pair(map, wide, narrow, start, Position(5.0, 80.0), 0.0)
             val side = UnitSpawn("right", "p1", narrow.id, Position(15.0, 80.0), 0.0)
             withContext(scene.copy(units = scene.units + side)) { context ->

@@ -107,7 +107,8 @@ internal object AmphibiousJetMotion : VerticalPoseController {
             d.radius == 12.0 && d.displayRadius == 13.0 && d.totalFrames == 1 && d.imageScale == 1.0 &&
             d.movement == MovementProfile(MovementType.AIR, 1.4, .03, .1, 3.8, .3, false, false, .6) &&
             d.build == BuildProfile(2000L, .001f) && combat == CombatProfile(530.0, 170.0, 110.0, 5.0, 4.0, .35,
-                projectile, null, dead, 1.0, recoil = WeaponRecoil(0.0), namedWeapons = WeaponCatalog(weapons), turretTurnDeceleration = .38) &&
+                projectile, null, dead, 1.0, recoil = WeaponRecoil(0.0), namedWeapons = WeaponCatalog(weapons),
+                rotateWithBody = false, turretTurnDeceleration = .38) &&
             d.shadowImagePath != null && d.submarine == null && d.rotor == null && d.mech == null &&
             d.durability == null && d.shield == null && d.shieldImagePath == null && d.building == null &&
             d.production == null && d.builder == null && d.construction == null && d.upgrades == null &&

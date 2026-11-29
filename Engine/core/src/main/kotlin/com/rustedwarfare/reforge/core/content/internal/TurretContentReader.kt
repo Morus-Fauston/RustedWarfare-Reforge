@@ -217,7 +217,8 @@ internal object TurretContentReader {
                 number("projectile_1", "life", positive = true), number("projectile_1", "speed", positive = true), ground = ground),
             top, dead, number("graphics", "turretImageScale", 1.0, positive = true),
             TurretMount(number("turret_1", "x", signed = true), number("turret_1", "y", signed = true)), recoil, idle,
-            number("turret_1", "barrelX", 0.0, signed = true), number("turret_1", "barrelOffsetX_onOddShots", 0.0, signed = true))
+            number("turret_1", "barrelX", 0.0, signed = true), number("turret_1", "barrelOffsetX_onOddShots", 0.0, signed = true),
+            rotateWithBody = false)
         val consumed = mutableSetOf<String>()
         val siteProfile = if (enableConstruction) {
             val rawPrice = required("core", "price")

@@ -262,6 +262,15 @@ data class UnitSpawn(
     val position: Position,
     val heading: Double,
     val height: Double = 0.0,
+    val initialPatrolWaypoints: List<Position> = emptyList(),
+    val initialAttackTargetId: String? = null,
+    val initialSubmarineSurfaced: Boolean? = null,
+    val initialAttachmentOverrides: Map<Int, String> = emptyMap(),
+    val immortalTarget: Boolean = false,
+    val exhibitionPedestal: Boolean = false,
+    val pacifistShowcase: Boolean = false,
+    val exhibitionHoldPosition: Boolean = false,
+    val exhibitionKeepAlive: Boolean = false,
 )
 
 data class Scenario(
@@ -1094,6 +1103,11 @@ internal data class SpecialSystemsRuntime(
     var energyRecharging: Boolean = false,
     var mechState: MechState? = null,
     var destroyedWithoutHealth: Boolean = false,
+    var immortalTarget: Boolean = false,
+    var exhibitionPedestal: Boolean = false,
+    var pacifistShowcase: Boolean = false,
+    var exhibitionHoldPosition: Boolean = false,
+    var exhibitionKeepAlive: Boolean = false,
 ) {
     fun forkCopy(): SpecialSystemsRuntime = copy(pointDefense = pointDefense?.copy())
 
@@ -1107,6 +1121,11 @@ internal data class SpecialSystemsRuntime(
             heading: Double,
             productionOrigin: ProducedOrigin? = null,
             scoutOrigin: ScoutOrigin? = null,
+            immortalTarget: Boolean = false,
+            exhibitionPedestal: Boolean = false,
+            pacifistShowcase: Boolean = false,
+            exhibitionHoldPosition: Boolean = false,
+            exhibitionKeepAlive: Boolean = false,
         ): SpecialSystemsRuntime? {
             val hasShield = definition.shield != null
             val hasEnergy = definition.energy != null
@@ -1115,6 +1134,8 @@ internal data class SpecialSystemsRuntime(
             val hasTransport = definition.transport != null
             val hasNuke = definition.nuclearSilo != null
             val hasCustom = definition.customActions != null
+            val hasShowcaseFlags = immortalTarget || exhibitionPedestal || pacifistShowcase ||
+                exhibitionHoldPosition || exhibitionKeepAlive
             if (productionOrigin == null &&
                 scoutOrigin == null &&
                 !hasShield &&
@@ -1123,7 +1144,8 @@ internal data class SpecialSystemsRuntime(
                 !hasMech &&
                 !hasTransport &&
                 !hasNuke &&
-                !hasCustom
+                !hasCustom &&
+                !hasShowcaseFlags
             ) return null
             return SpecialSystemsRuntime(
                 productionOrigin = productionOrigin,
@@ -1133,6 +1155,11 @@ internal data class SpecialSystemsRuntime(
                 shield = definition.shield?.takeUnless { it.startAtZero }?.maximum ?: 0f,
                 energy = definition.energy?.maximum ?: 0f,
                 mechState = MechMotion.initial(definition, position, heading),
+                immortalTarget = immortalTarget,
+                exhibitionPedestal = exhibitionPedestal,
+                pacifistShowcase = pacifistShowcase,
+                exhibitionHoldPosition = exhibitionHoldPosition,
+                exhibitionKeepAlive = exhibitionKeepAlive,
             )
         }
     }
@@ -1609,6 +1636,11 @@ internal data class MutableUnit(
             if (specialRuntime == null && !value) return
             ensureSpecial().destroyedWithoutHealth = value
         }
+    val immortalTarget: Boolean get() = specialRuntime?.immortalTarget ?: false
+    val exhibitionPedestal: Boolean get() = specialRuntime?.exhibitionPedestal ?: false
+    val pacifistShowcase: Boolean get() = specialRuntime?.pacifistShowcase ?: false
+    val exhibitionHoldPosition: Boolean get() = specialRuntime?.exhibitionHoldPosition ?: false
+    val exhibitionKeepAlive: Boolean get() = specialRuntime?.exhibitionKeepAlive ?: false
     val moveTarget: Position? get() = nav.moveTarget
     val motionContract: MotionContract? get() = nav.motionContract
     val nearestMoveTarget: Position? get() = nav.nearestMoveTarget

@@ -1971,7 +1971,7 @@ class SimulationContext internal constructor(
         val hBeforeFall = unit.height
         UnitAttachments.advanceOpeningFall(unit, step.delta.toFloat())
         if (unit.height != hBeforeFall) spatialIndex.relocate(unit)
-        if (unit.definition.energy?.dieOnZero == true && BuildingWork.isReady(unit)) {
+        if (unit.definition.energy?.dieOnZero == true && !unit.exhibitionKeepAlive && BuildingWork.isReady(unit)) {
             WeaponEnergy.advance(unit, step.delta)
             if (unit.energy <= 0f) {
                 unit.health = 0.0
@@ -2083,7 +2083,8 @@ class SimulationContext internal constructor(
                 unit.definition.movement.type == MovementType.AIR || unit.definition.movement.hover != null ||
                 unit.definition.groundHeight != null || unit.definition.amphibiousJet != null ||
                 unit.transportState != null)
-        if (fourLegged) {
+        val holdShowcasePose = unit.exhibitionPedestal || unit.immortalTarget || unit.exhibitionHoldPosition
+        if (fourLegged && !holdShowcasePose) {
             val avoidT0 = if (trackAvoid) System.nanoTime() else 0L
             updateUnit(
                 unit,
@@ -2098,6 +2099,8 @@ class SimulationContext internal constructor(
         }
         val blinkCooldown = unit.blinkCooldownUntil
         val actionForm = unit.definition
+        val actionLayerBefore = UnitContact.layer(unit)
+        val actionHeightBefore = unit.height
         if (BuildingWork.isReady(unit)) {
             combat.updateWeapon(unit, step.delta, hasAnyHostileOnMap = hasMultipleAliveOwners)
             if (unit.definition.nuclearSilo != null) NuclearOrdnance.advance(unit, step.delta)?.let { work ->
@@ -2128,7 +2131,17 @@ class SimulationContext internal constructor(
                     }
                 }
             ) pendingEvents += Event("unit-action-completed", unit.unitId)
-            if (actionForm !== unit.definition) spatialIndex.relocate(unit)
+            if (actionForm !== unit.definition) {
+                spatialIndex.relocate(unit)
+                if (actionLayerBefore == ContactLayer.SUBMERGED && UnitContact.layer(unit) == ContactLayer.SURFACE) {
+                    if (!BuoyantDepenetration.depenetrateOnSurface(unit, units, spatialIndex, currentScenario.map, buildingTerrain)) {
+                        unit.height = actionHeightBefore
+                        spatialIndex.relocate(unit)
+                        val blocked = Event("movement-blocked", unit.unitId)
+                        if (blocked !in pendingEvents) pendingEvents += blocked
+                    }
+                }
+            }
             if (actionForm !== unit.definition && (actionForm.blink != null || unit.definition.blink != null))
                 productionLedger = CustomUnitActions.reconcileBlinkConversion(unit, productionLedger)
             CustomUnitActions.constrain(unit, step.delta, matchRules.unitActionHead(unit))
@@ -2137,7 +2150,7 @@ class SimulationContext internal constructor(
         if (unit.definition.blink != null && unit.blinkCooldownUntil > blinkCooldown) {
             stepOwnerBounds = null
             commands.resumeProductionRoute(unit, currentScenario.map, step.stepIndex)
-        } else if (!fourLegged) {
+        } else if (!fourLegged && !holdShowcasePose) {
             updateUnit(
                 unit,
                 currentScenario.map,
@@ -2168,25 +2181,46 @@ class SimulationContext internal constructor(
             }
             allowed
         }
+        val acceptsSurfacingOrHeight = { height: Double ->
+            val allowed = BuoyantDepenetration.canSurfaceAndDepenetrate(
+                unit, height, units, spatialIndex, currentScenario.map, buildingTerrain,
+            )
+            if (!allowed) {
+                val blocked = Event("movement-blocked", unit.unitId)
+                if (blocked !in pendingEvents) pendingEvents += blocked
+            }
+            allowed
+        }
+        val freezeVerticalPose = unit.exhibitionPedestal || unit.immortalTarget
         val passengersBeforeUnload = unit.transportState?.passengerIds
-        FlightMotion.advancePose(unit, currentScenario.map, step.delta, acceptsHeight)
-        NautilusMotion.advance(unit, step.delta, acceptsHeight)
+        if (!unit.exhibitionPedestal && (!unit.immortalTarget || unit.definition.movement.type == MovementType.AIR)) {
+            FlightMotion.advancePose(unit, currentScenario.map, step.delta, acceptsHeight)
+        }
+        if (!freezeVerticalPose) {
+            NautilusMotion.advance(unit, step.delta, acceptsSurfacingOrHeight)
+        }
         Transport.refreshTerrain(unit, currentScenario.map)
-        if (unit.definition.effectiveWaterLandSpeed != null || unit.transportState != null) {
+        if (unit.definition.effectiveWaterLandSpeed != null ||
+            unit.transportState != null ||
+            unit.definition.movement.type == MovementType.OVER_CLIFF_WATER ||
+            unit.amphibiousState != null
+        ) {
             unit.overLiquid = currentScenario.map.isLiquid(
                 MapBounds.cell(unit.position.x, currentScenario.map.tileWidth, currentScenario.map.widthTiles),
                 MapBounds.cell(unit.position.y, currentScenario.map.tileHeight, currentScenario.map.heightTiles),
             )
         }
-        val savedDropshipUnloadQueue = if (unit.headTask?.kind == UnitTaskKind.UNLOAD &&
-            unit.transportState?.unloading == true &&
-            unit.moveTarget == null
-        ) {
-            unit.taskQueue.also { unit.taskQueue = UnitTaskQueue() }
-        } else null
-        pendingEvents += Transport.advance(unit, units, currentScenario.map, step.delta, acceptsHeight)
-        if (savedDropshipUnloadQueue != null) {
-            unit.taskQueue = if (unit.transportState?.unloading == true) savedDropshipUnloadQueue else savedDropshipUnloadQueue.pop()
+        if (!freezeVerticalPose) {
+            val savedDropshipUnloadQueue = if (unit.headTask?.kind == UnitTaskKind.UNLOAD &&
+                unit.transportState?.unloading == true &&
+                unit.moveTarget == null
+            ) {
+                unit.taskQueue.also { unit.taskQueue = UnitTaskQueue() }
+            } else null
+            pendingEvents += Transport.advance(unit, units, currentScenario.map, step.delta, acceptsHeight)
+            if (savedDropshipUnloadQueue != null) {
+                unit.taskQueue = if (unit.transportState?.unloading == true) savedDropshipUnloadQueue else savedDropshipUnloadQueue.pop()
+            }
         }
         if (passengersBeforeUnload != null) {
             val remaining = unit.transportState?.passengerIds.orEmpty()
@@ -2203,22 +2237,24 @@ class SimulationContext internal constructor(
                 }
             }
         }
-        if (unit.transportState == null || unit.definition.transport == TransportProfile.AUTHORED)
+        if (!unit.exhibitionPedestal && (unit.transportState == null || unit.definition.transport == TransportProfile.AUTHORED))
             HoverMotion.advancePose(unit, step.delta)
-        if (SubmarineMotion.advance(unit, step.delta, acceptsHeight, currentScenario.map))
+        if (!freezeVerticalPose && SubmarineMotion.advance(unit, step.delta, acceptsSurfacingOrHeight, currentScenario.map))
             pendingEvents += Event("submarine-threshold-crossed", unit.unitId)
-        if (AmphibiousJetMotion.advance(unit, currentScenario.map, step.delta, acceptsHeight))
+        if (!freezeVerticalPose && AmphibiousJetMotion.advance(unit, currentScenario.map, step.delta, acceptsHeight))
             pendingEvents += Event("amphibious-threshold-crossed", unit.unitId)
         spatialIndex.relocate(unit)
-        MechGait.advance(unit, step.delta)
-        MechMotion.requireFinitePose(unit)
+        if (!unit.exhibitionPedestal) {
+            MechGait.advance(unit, step.delta)
+            MechMotion.requireFinitePose(unit)
+        }
         unit.finishMovementRequest()
         if (avoidPoseT0 != 0L && loopTimers != null) loopTimers[1] += (System.nanoTime() - avoidPoseT0).coerceAtLeast(0L)
-        if (BuildingWork.isReady(unit)) {
+        if (BuildingWork.isReady(unit) && !unit.exhibitionPedestal) {
             combat.advanceWeaponCooldown(unit, step.delta)
-            if (!economicBuilding && !factoryWork) matchRules.advanceUpgrade(unit)
+            if (!economicBuilding && !factoryWork && !unit.immortalTarget) matchRules.advanceUpgrade(unit)
             val beforeAutomatic = unit.definition
-            if (matchRules.withUnitActionQueue(unit) {
+            if (!unit.exhibitionKeepAlive && !unit.immortalTarget && matchRules.withUnitActionQueue(unit) {
                     CustomUnitActions.advanceAutomatic(unit, currentScenario.unitDefinitions, currentScenario.map, step.delta)
                 }
             ) {
@@ -2373,10 +2409,13 @@ class SimulationContext internal constructor(
         nextObjectId = nextScenario.combatContract?.nextObjectId ?: 1L
         lastBirthSerial = 0L
         buildingWork = BuildingWork.initial()
+        val spawnById = nextScenario.units.associateBy { it.unitId }
         nextScenario.units.sortedBy { it.unitId }.forEach { spawn ->
             UnitRegistration.initial(steps.current, nextScenario, spawn)
         }
-        units.values.toList().forEach { UnitAttachments.initialize(steps.current, nextScenario, it) }
+        units.values.toList().forEach {
+            UnitAttachments.initialize(steps.current, nextScenario, it, spawnById[it.unitId]?.initialAttachmentOverrides.orEmpty())
+        }
         missileTargets = if (nextScenario.unitDefinitions.values.any { it.combat?.projectile?.missile != null || it.maintenance != null })
             MissileTargetIndex.initial(nextScenario.map, orderedUnits()) else null
         closed = false
