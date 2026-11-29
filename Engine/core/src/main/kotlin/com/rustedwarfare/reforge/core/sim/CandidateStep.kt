@@ -96,17 +96,34 @@ internal data class StepState(
     var matchRuntime: MatchRuntimeState? = null,
     var scheduledActionGroups: IdentityHashMap<Action, GroupMoveRequest> = IdentityHashMap(),
     var queuedTaskGroups: HashMap<String, GroupMoveRequest> = HashMap(),
+    var activeBeamsBySource: MutableMap<String, MutableMap<String, MutableProjectile>> = linkedMapOf(),
+    var interceptableDirty: Boolean = true,
+    var interceptableIndex: InterceptableProjectileIndex? = null,
 ) {
     fun fork(planningRollback: PathSearchRollback): StepState {
         val forkedUnits = LinkedHashMap<String, MutableUnit>((units.size * 4) / 3 + 2)
         for ((unitId, unit) in units) {
             forkedUnits[unitId] = unit.forkCopy()
         }
+        val forkedProjectiles = ArrayList<MutableProjectile>(projectiles.size)
+        val forkedBeams = linkedMapOf<String, MutableMap<String, MutableProjectile>>()
+        for (projectile in projectiles) {
+            val cloned = projectile.copy(
+                expansion = projectile.expansion?.let { area -> area.copy(hitUnitIds = LinkedHashSet(area.hitUnitIds)) },
+            )
+            forkedProjectiles.add(cloned)
+            if (cloned.beam && cloned.alive) {
+                val weaponKey = cloned.sourceWeaponName ?: ""
+                forkedBeams.getOrPut(cloned.sourceUnitId) { linkedMapOf() }[weaponKey] = cloned
+            }
+        }
         return copy(
         units = forkedUnits,
         spatialIndex = spatialIndex.fork(forkedUnits),
-        projectiles = projectiles.mapTo(mutableListOf()) {
-            it.copy(expansion = it.expansion?.let { area -> area.copy(hitUnitIds = LinkedHashSet(area.hitUnitIds)) }) },
+        projectiles = forkedProjectiles,
+        activeBeamsBySource = forkedBeams,
+        interceptableDirty = true,
+        interceptableIndex = null,
         pendingEvents = pendingEvents.toMutableList(),
         pendingProjectileEvents = pendingProjectileEvents.toMutableList(),
         pendingSoundTriggers = pendingSoundTriggers.toMutableList(),

@@ -118,14 +118,18 @@ internal object ScenarioValidation {
                 return SimulationError("unsupported-naval-interception", "Expected one qualified naval interception mount and stock action")
             if (definition.groundHeight != null && !bunker && !scout)
                 return SimulationError("unsupported-unit-actions", "Ground height requires a qualified custom form")
-            val beamGunship = !nautilus && !scout && !bomber && (definition.energy != null ||
-                definition.combat?.namedWeapons?.ordered?.any { it.energyUsage != 0f } == true)
-            if (definition.afterburn != null || beamGunship) {
+            val beamGunship = definition.afterburn != null
+            if (beamGunship) {
                 if (!AaBeamGunship.supports(definition))
                     return SimulationError("unsupported-aa-beam", "Expected a qualified afterburn profile with an energy beam")
                 val profile = checkNotNull(definition.afterburn)
                 if (listOf(profile.normalForm, profile.boostedForm).any { input.unitDefinitions[it]?.afterburn != profile })
                     return SimulationError("invalid-unit-action-target", "Afterburn conversion forms must share the same profile")
+            }
+            definition.energy?.let { profile ->
+                if (!profile.maximum.isFinite() || profile.maximum <= 0f ||
+                    !profile.regeneration.isFinite() || !profile.rechargingRegeneration.isFinite())
+                    return SimulationError("unsupported-energy", "Expected finite positive energy capacity and finite regeneration")
             }
             definition.blink?.let { profile ->
                 if (!profile.isValid() || definition.production?.let { it.speedMultiplier != profile.queueSpeed } == true ||
@@ -270,6 +274,8 @@ internal object ScenarioValidation {
                     !profile.range.isFinite() || profile.range <= 0.0 || !(profile.range * profile.range).isFinite() ||
                     !profile.muzzleOffsetX.isFinite() || !profile.muzzleOffsetY.isFinite() ||
                     !profile.recharge.isFinite() || profile.recharge < 0f || !profile.cost.isFinite() || profile.cost < 0f ||
+                    !profile.energyUsage.isFinite() || profile.energyUsage < 0f ||
+                    (profile.energyUsage > 0f && definition.energy == null) ||
                     !profile.initialEnergy.isFinite() || profile.initialEnergy !in 0f..1f)
                     return SimulationError("unsupported-point-defense", "Expected a qualified defense and valid energy profile")
             }
@@ -419,15 +425,19 @@ internal object ScenarioValidation {
                         combat.projectile.directDamage != 0.0 || combat.projectile.instant || combat.projectile.retargetOnDeath ||
                         combat.projectile.splash != null || combat.projectile.ballistic != null || combat.projectile.missile != null))
                     return SimulationError("unsupported-combat", "Expected a finite ground snapshot flame projectile")
-                val specialInstant = combat.projectile.instant && combat.projectile.missile == null &&
-                    combat.projectile.ground == null && combat.projectile.splash == null && combat.projectile.ballistic == null &&
-                    combat.projectile.acceleration == null &&
-                    (combat.projectile.beam == null || !combat.projectile.lightning) &&
-                    combat.projectile.damageModifiers.let { listOf(it.shieldDamage, it.shieldDeflection, it.building).all { n -> n in 0.0..10.0 } }
-                if ((combat.projectile.lightning || combat.projectile.beam != null ||
-                        combat.projectile.damageModifiers != com.rustedwarfare.reforge.core.content.ProjectileDamageModifiers()) &&
-                    !amphibious && !beamGunship && !spiderLightning && !specialInstant)
-                    return SimulationError("unsupported-combat", "Special projectile damage requires a qualified capability")
+                val validModifiers = combat.projectile.damageModifiers.let {
+                    listOf(it.shieldDamage, it.shieldDeflection, it.building).all { n -> n.isFinite() && n in 0.0..10.0 }
+                }
+                if (!validModifiers || (combat.projectile.laserEffect && !combat.projectile.instant && combat.projectile.beam == null))
+                    return SimulationError("unsupported-combat", "Special projectile damage requires finite modifiers and valid beam/laser setup")
+                if (!combat.energyUsage.isFinite() || combat.energyUsage < 0f ||
+                    (combat.energyUsage > 0f && definition.energy == null))
+                    return SimulationError("unsupported-combat", "Combat energy usage must be finite, nonnegative, and backed by an energy profile")
+                val invalidBeamShot = (combat.projectile.beam != null || (combat.projectile.instant && combat.projectile.laserEffect)) &&
+                    (combat.projectile.ground != null || combat.projectile.missile != null ||
+                        combat.projectile.ballistic != null || combat.projectile.splash != null || combat.projectile.acceleration != null)
+                if (invalidBeamShot)
+                    return SimulationError("unsupported-combat", "Beam projectiles cannot combine with ground, missile, splash, or ballistic paths")
                 combat.projectile.missile?.let { missile ->
                     if (listOf(missile.targetSpeed, missile.acceleration, missile.climbThreshold, missile.apex,
                             missile.verticalSpeed, missile.retargetForward).any { !it.isFinite() || it < 0f } ||
@@ -443,7 +453,7 @@ internal object ScenarioValidation {
                 val zeroRecoil = m.type == MovementType.AIR && combat.recoil.offset == 0.0
                 val positive = listOf(combat.maxHp, combat.attackRange, combat.shootDelay, combat.projectile.life) +
                     (if (zeroRecoil) emptyList() else listOf(combat.recoil.outTime, combat.recoil.returnTime)) +
-                    if (combat.projectile.acceleration == null && !spiderLightning) listOf(combat.projectile.speed) else emptyList()
+                    if (combat.projectile.acceleration == null && !spiderLightning && !combat.projectile.instant) listOf(combat.projectile.speed) else emptyList()
                 val nonnegative = listOf(combat.turretSize, combat.turretTurnSpeed, combat.turretTurnAcceleration,
                     combat.projectile.directDamage, combat.projectile.speed) +
                     (if (zeroRecoil) listOf(combat.recoil.outTime, combat.recoil.returnTime) else emptyList())
@@ -478,7 +488,7 @@ internal object ScenarioValidation {
                         combat.projectile.missile != null || combat.projectile.instant
                 } == true
                 val invalidIdle = combat.idleSweep?.let { !it.angle.isFinite() || it.angle < 0.0 ||
-                    it.angle == 0.0 && !(beamGunship && AaBeamGunship.supports(definition)) ||
+                    it.angle == 0.0 && !(definition.afterburn != null && AaBeamGunship.supports(definition)) ||
                     !it.delay.isFinite() || it.delay <= 0f || !it.speedFactor.isFinite() || it.speedFactor <= 0f ||
                     it.randomDelayExclusive <= 0 } == true
                 if (positive.any { !it.isFinite() || it <= 0.0 } || nonnegative.any { !it.isFinite() || it < 0.0 } ||

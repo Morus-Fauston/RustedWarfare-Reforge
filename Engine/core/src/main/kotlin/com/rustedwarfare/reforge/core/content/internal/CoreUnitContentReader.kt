@@ -20,7 +20,7 @@ internal object CoreUnitContentReader {
         "isBio", "isBuilding", "footprint", "constructionFootprint",
         "buildingSelectionOffset", "buildingToFootprintOffsetX", "buildingToFootprintOffsetY",
         "placeOnlyOnResPool", "softCollisionOnAll", "transportSlotsNeeded",
-        "selfRegenRate", "maxShield", "shieldRegen", "startShieldAtZero",
+        "selfRegenRate", "maxShield", "shieldRegen", "startShieldAtZero", "shieldDirectional", "directionalShield",
         "energyMax", "energyRegen", "energyRegenWhenRecharging", "energyNeedsToRechargeToFull", "dieOnZeroEnergy",
         "generation_resources", "generation_credits", "generation_delay",
         "nanoRange", "nanoRepairSpeed", "nanoBuildSpeed",
@@ -66,7 +66,7 @@ internal object CoreUnitContentReader {
         "initialUnguidedSpeedHeight", "gravity", "trueGravity",
         "instant", "instantReuseLast", "lightingEffect", "laserEffect",
         "beamImage", "beamStartImage", "beamEndImage",
-        "shieldDamage", "shieldDamageMultiplier", "shieldDefection", "buildingDamage", "buildingDamageMultiplier",
+        "shieldDamage", "shieldDamageMultiplier", "shieldDefection", "shieldDeflectionMultiplier", "buildingDamage", "buildingDamageMultiplier",
         "deflectionPower", "flameWeapon", "turnSpeed", "turnSpeedWhenNear",
         "spawnProjectilesOnEndOfLife", "largeHitEffect", "lightColor", "lightSize",
         "hit_sound", "hit_sound_vol", "hit_sound_event",
@@ -125,7 +125,7 @@ internal object CoreUnitContentReader {
         "frame", "drawType", "drawSize", "ballistic_delaymove_height", "ballistic_height",
         "targetGroundSpread", "areaDamage", "areaRadius", "areaExpandTime",
         "initialUnguidedSpeedHeight", "gravity", "trueGravity",
-        "shieldDamage", "shieldDamageMultiplier", "shieldDefection", "buildingDamage", "buildingDamageMultiplier",
+        "shieldDamage", "shieldDamageMultiplier", "shieldDefection", "shieldDeflectionMultiplier", "buildingDamage", "buildingDamageMultiplier",
         "deflectionPower", "turnSpeedWhenNear", "lightSize", "hit_sound_vol",
         "moveSpeed", "moveAccelerationSpeed", "moveDecelerationSpeed", "maxTurnSpeed", "turnAcceleration",
         "moveSlidingDir", "reverseSpeedPercentage", "targetHeight", "targetHeightDrift", "heightChangeRate",
@@ -135,7 +135,7 @@ internal object CoreUnitContentReader {
     ) + MovementCollisionContent.dimensions + AiHintContent.numericFields
 
     private val booleanFields = setOf(
-        "dont_load", "isBio", "isBuilding", "placeOnlyOnResPool", "startShieldAtZero",
+        "dont_load", "isBio", "isBuilding", "placeOnlyOnResPool", "startShieldAtZero", "shieldDirectional", "directionalShield",
         "energyNeedsToRechargeToFull", "dieOnZeroEnergy", "canRepairBuildings", "canRepairUnits",
         "autoRepair", "canReclaimResources", "isBuilder", "initialWeaponFlagZero",
         "showRangeUIGuide", "hideScorchMark", "image_back_always_use_full_image",
@@ -412,10 +412,13 @@ internal object CoreUnitContentReader {
                         ?: invalid(ContentErrorCode.MISSING_REQUIRED_FIELD, section, "beamEndImage", reason = "Required beamEndImage is missing"),
                 )
             } else null
-            val shieldMul = sections[section]?.get("shieldDamageMultiplier")?.toDoubleOrNull()
-                ?: sections[section]?.get("shieldDamage")?.toDoubleOrNull() ?: 1.0
-            val buildingMul = sections[section]?.get("buildingDamageMultiplier")?.toDoubleOrNull()
-                ?: sections[section]?.get("buildingDamage")?.toDoubleOrNull() ?: 1.0
+            fun multiplier(vararg keys: String): Double {
+                val chosen = keys.firstOrNull { sections[section]?.containsKey(it) == true } ?: return 1.0
+                return number(section, chosen)
+            }
+            val shieldMul = multiplier("shieldDamageMultiplier", "shieldDamage")
+            val shieldDeflMul = multiplier("shieldDefection", "shieldDeflectionMultiplier")
+            val buildingMul = multiplier("buildingDamageMultiplier", "buildingDamage")
             val hitSound = resolveSound(section, "hit_sound", "hit_sound_event", "hit_sound_vol")
             val visual = ProjectileVisualDescriptor(
                 key = section.removePrefix("projectile_"),
@@ -438,11 +441,17 @@ internal object CoreUnitContentReader {
                 retargetOnDeath = optionalBoolean(section, "autoTargetingOnDeadTarget", false),
                 ballistic = ballistic,
                 lightning = optionalBoolean(section, "lightingEffect", false),
-                damageModifiers = ProjectileDamageModifiers(shieldDamage = shieldMul, building = buildingMul),
+                damageModifiers = ProjectileDamageModifiers(
+                    shieldDamage = shieldMul,
+                    shieldDeflection = shieldDeflMul,
+                    building = buildingMul,
+                ),
                 beam = beam,
                 flame = optionalBoolean(section, "flameWeapon", false),
                 hitSound = hitSound,
                 appearance = visual,
+                laserEffect = optionalBoolean(section, "laserEffect", false),
+                instantReuseLast = optionalBoolean(section, "instantReuseLast", false),
             )
         }
 
@@ -526,6 +535,7 @@ internal object CoreUnitContentReader {
                 namedWeapons = WeaponCatalog(mounts),
                 multiTargeting = optionalBoolean("attack", "turretMultiTargeting", false),
                 rotateWithBody = optionalBoolean("attack", "turretRotateWithBody", true),
+                energyUsage = primary.energyUsage,
             )
         } else null
 
@@ -535,10 +545,16 @@ internal object CoreUnitContentReader {
             otherTypes = setOf("pointDefense", "blink", "transport", "navalInterception", "deathExplosion"),
         )
         val energy = sections["core"]?.get("energyMax")?.let {
+            val regen = number("core", "energyRegen", 0.0, signed = true)
+            val rechargeRegen = if (sections["core"]?.containsKey("energyRegenWhenRecharging") == true) {
+                number("core", "energyRegenWhenRecharging", 0.0)
+            } else {
+                maxOf(0.0, regen)
+            }
             EnergyProfile(
                 maximum = number("core", "energyMax", positive = true).toFloat(),
-                regeneration = number("core", "energyRegen", 0.0, signed = true).toFloat(),
-                rechargingRegeneration = number("core", "energyRegenWhenRecharging", 0.0).toFloat(),
+                regeneration = regen.toFloat(),
+                rechargingRegeneration = rechargeRegen.toFloat(),
                 needsFullRecharge = optionalBoolean("core", "energyNeedsToRechargeToFull", false),
                 dieOnZero = optionalBoolean("core", "dieOnZeroEnergy", false),
             )

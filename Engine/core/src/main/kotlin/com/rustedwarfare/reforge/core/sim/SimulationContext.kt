@@ -2109,7 +2109,7 @@ class SimulationContext internal constructor(
                     val id = nextObjectId
                     nextObjectId = Math.addExact(id, 1L)
                     val shot = NuclearOrdnance.projectile(unit, work, id)
-                    projectiles += shot
+                    combat.registerProjectile(shot)
                     pendingProjectileEvents += ProjectileEventObservation("born", combat.projectileObservation(shot))
                     pendingEvents += Event("projectile-fired", unit.unitId)
                     steps.current.pendingSoundTriggers += SoundTriggerObservation("reforge:events/nuke-launch", shot.position, .27f)
@@ -3182,7 +3182,7 @@ class SimulationContext internal constructor(
                     unit.rotorPhase,
                     ScreenPlane.normalize(unit.heading + unit.rotorPhase),
                     unit.rotorHeightOffset,
-                    if (unit.definition.energy != null) FlightFallPose(
+                    if (unit.definition.afterburn != null) FlightFallPose(
                         unit.sinkSpeed,
                         unit.flightLanded,
                         unit.flightLandedInWater,

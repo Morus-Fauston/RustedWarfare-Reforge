@@ -1,3 +1,10 @@
+v0.6.27 (2026-11-30 02:23)
+  性能优化: 引入按发射单位与武器名索引的 activeBeamsBySource 表（消除 updateNamedWeapons 每 tick projectiles.filter 全表扫描）、按引用身份复用的 teamsByPlayer 阵营缓存、步级 128 格桶空间索引 InterceptableProjectileIndex（含非空包围盒裁剪与大射程/极值坐标安全退化至确定性顺序扫描），并将弹体回收统一收口为单遍 compactProjectiles()（消除 ArrayList.remove 二次移位）及 StepState.fork 隔离重建
+  新增: 全面开放普通作战单位、防卫塔与升级经济建筑的 ShieldProfile（含 directional/shieldDirectional 与 OrdinaryUpgrades 通用护盾/能量重建），解锁 WeaponEnergy 与 WeaponAssembly/CombatProfile/PointDefenseProfile 共池扣能（保留 energyUsage>0 无池拒收并将非 afterburn 空军坠落与 FlightFallPose 解耦）；实装长预热 instant+laserEffect 瞬发光束、instantReuseLast 单实例驻留跟踪电弧（含目标阵亡/reclaimed/carriedBy 及发射源离场即时清理）与 lightning 对护盾/建筑/偏转倍率读取及结算
+  技术: 更新 AaBeamAdmissionTest 开放通用光束并锁定无效能耗与 beam+ground 混用，新增 EngP019003HotPathShieldEnergyBeamTest（热路径静态门禁、300 单位+>=200 在途弹体 fork/回滚一致、极大射程/极值坐标索引、通用护盾升级、共池能量、双类光束、闪电倍率与 CoreUnitContentReader 端到端加载），通过全量 :core:test（1689/1689，含 NavigationModuleArchitectureGuardTest 2/2）、BatchScenarioWorkerParityTest、production-combat / maintenance-defense 公开套件与双根 workspace_layout.py，经独立非作者代码整审及定向复核 APPROVE（0 必修/0 建议）
+
+====
+
 v0.6.26 (2026-11-30 01:26)
   架构改进: 清零 ScenarioValidation、MaintenanceRules、UpgradeRules 与 OrdinaryUpgrades 中的历史单位 ID 准入锁、20 建筑底价字典及海空机甲/经济/炮塔封闭升级分支，全面开放基于能力特征、DFS 防环、动态图续航与血量上限钳位的建造维护升级链；清除 BuildingWork、Transport（全面接通 transportSlots 多格运载）、FactoryExit（消费 ProducedOrigin.exitProfile 与 NativeSeaFactoryProducts）、CandidateStep（MaintenanceProfile.SCOUT_BOT）与 CombatTargetQuery L55（MovementType.WATER 且完整保留 P018 迷雾守卫）全部子系统硬编码单位 ID 锁
   新增: 开放 Model.ProjectileAppearance 与 CombatSimulation 开火/点防/命中/死亡爆炸全链路（含 spawnExpiryPayload 与结构化 ability_ 点防 shoot_sound），接通 #1-#21 开放世界声音事件（仅在声明音效时发射）及十六进制颜色/尺寸/贴图槽/largeHitEffect 数据驱动弹体外观，补齐 UnitDefinition.isBio 与 CoreUnitContentReader 对 PointDefenseContent 的结构化接线

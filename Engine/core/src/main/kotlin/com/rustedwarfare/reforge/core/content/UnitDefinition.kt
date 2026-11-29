@@ -513,7 +513,12 @@ data class ArmorProfile(val reduction: Double, val minimumDamage: Double = 1.0) 
 }
 
 /** Actual shield capacity and per-simulation-time regeneration, separate from hit display. */
-data class ShieldProfile(val maximum: Float, val regeneration: Float, val startAtZero: Boolean = false) {
+data class ShieldProfile(
+    val maximum: Float,
+    val regeneration: Float,
+    val startAtZero: Boolean = false,
+    val directional: Boolean = false,
+) {
     fun isValid(): Boolean = maximum.isFinite() && maximum > 0f && regeneration.isFinite() && regeneration >= 0f
 }
 
@@ -616,7 +621,7 @@ class UpgradeProfile(actions: List<UpgradeActionProfile>) {
 data class PointDefenseProfile(val range: Double = 160.0, val muzzleOffsetX: Double = 0.0,
     val muzzleOffsetY: Double = -13.0, val recharge: Float = .0004f, val cost: Float = .11f,
     val initialEnergy: Float = 1f, val attachedBarrel: Double? = null, val authored: Boolean = false,
-    val fireSound: FireSoundProfile? = null) {
+    val fireSound: FireSoundProfile? = null, val energyUsage: Float = 0f) {
     fun muzzle(position: Position, heading: Double): Position {
         val offset = attachedBarrel?.let { ScreenPlane.displacement(heading, it) } ?: Position(muzzleOffsetX, muzzleOffsetY)
         return Position(position.x + offset.x, position.y + offset.y)
@@ -645,6 +650,7 @@ data class CombatProfile(
     val multiTargeting: Boolean = false,
     val rotateWithBody: Boolean = true,
     val turretTurnDeceleration: Double? = null,
+    val energyUsage: Float = 0f,
 ) {
     /** Bound to this actual immutable definition; replacements never reuse an old unit ID's layout. */
     val weaponAssembly: WeaponAssembly by lazy(LazyThreadSafetyMode.PUBLICATION) { WeaponAssembly.compile(this) }
@@ -861,7 +867,9 @@ data class ProjectileProfile(val directDamage: Double, val life: Double, val spe
     val beam: BeamProfile? = null, val flame: Boolean = false,
     val steering: ProjectileSteering? = null, val endOfLife: ProjectileProfile? = null,
     val hitSound: FireSoundProfile? = null,
-    val appearance: ProjectileVisualDescriptor? = null)
+    val appearance: ProjectileVisualDescriptor? = null,
+    val laserEffect: Boolean = false,
+    val instantReuseLast: Boolean = false)
 
 data class ProjectileSteering(val turnRate: Double, val nearTurnRate: Double?) {
     internal fun isValid(): Boolean = (turnRate == -1.0 || turnRate in 0.0..360.0) &&

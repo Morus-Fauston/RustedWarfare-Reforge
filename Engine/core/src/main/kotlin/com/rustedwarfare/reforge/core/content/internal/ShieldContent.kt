@@ -17,17 +17,19 @@ internal object ShieldContent {
         if (abilities.size > 1) reject(ContentErrorCode.UNSUPPORTED_FEATURE, path, abilities[1], "type",
             reason = "Only one shield ability can manage a unit's shield")
         val core = loaded.values.getValue("core")
-        val hasIniShield = listOf("maxShield", "shieldRegen", "startShieldAtZero").any(core::containsKey)
+        val hasIniShield = listOf("maxShield", "shieldRegen", "startShieldAtZero", "shieldDirectional", "directionalShield")
+            .any(core::containsKey)
         if (section == null) {
             if (!required && !hasIniShield) return null
             if (loaded.structured && !hasIniShield)
                 reject(ContentErrorCode.MISSING_REQUIRED_FIELD, path, field = "abilities", reason = "Expected a shield ability")
             return ShieldProfile(number(path, loaded, "core", "maxShield", positive = true),
                 number(path, loaded, "core", "shieldRegen", positive = false),
-                core["startShieldAtZero"] == "true")
+                core["startShieldAtZero"] == "true",
+                core["shieldDirectional"] == "true" || core["directionalShield"] == "true")
         }
         for (field in loaded.values.getValue(section).keys) {
-            if (field !in setOf("type", "maximum", "regeneration", "startAtZero"))
+            if (field !in setOf("type", "maximum", "regeneration", "startAtZero", "directional"))
                 reject(ContentErrorCode.UNSUPPORTED_FIELD, path, section, field, reason = "Unsupported shield parameter")
         }
         if (hasIniShield)
@@ -39,7 +41,8 @@ internal object ShieldContent {
             "Unsupported ability type")
         return ShieldProfile(number(path, loaded, section, "maximum", positive = true),
             values["regeneration"]?.let { number(path, loaded, section, "regeneration", positive = false) } ?: 0f,
-            values["startAtZero"] == "true")
+            values["startAtZero"] == "true",
+            values["directional"] == "true")
     }
 
     fun validateQualified(path: Path, loaded: UnitSourceReader.EffectiveSections,
@@ -50,6 +53,7 @@ internal object ShieldContent {
             actual == null || expected == null -> "type"
             actual.maximum != expected.maximum -> if (section == "core") "maxShield" else "maximum"
             actual.regeneration != expected.regeneration -> if (section == "core") "shieldRegen" else "regeneration"
+            actual.directional != expected.directional -> if (section == "core") "shieldDirectional" else "directional"
             else -> if (section == "core") "startShieldAtZero" else "startAtZero"
         }
         val origin = loaded.origins[section to field] ?: loaded.origins[section to "type"]

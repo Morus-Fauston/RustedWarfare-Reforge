@@ -33,7 +33,8 @@ class WeaponAssembly private constructor(slots: List<AssembledWeapon>, val usesN
                     recoil = weapon.recoil, fireSound = weapon.fireSound, namedWeapons = null,
                     idleSweep = weapon.idleSweep ?: base.idleSweep,
                     barrelX = weapon.barrelX ?: if (index == 0) base.barrelX else 0.0,
-                    oddShotOffset = weapon.oddShotOffset ?: if (index == 0) base.oddShotOffset else 0.0))
+                    oddShotOffset = weapon.oddShotOffset ?: if (index == 0) base.oddShotOffset else 0.0,
+                    energyUsage = weapon.energyUsage))
             }, requiresNamedState(base))
 
         /** Preserve the existing scalar route for ordinary single-weapon content. */

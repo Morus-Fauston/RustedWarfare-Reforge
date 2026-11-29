@@ -60,7 +60,7 @@ internal class UnitSourceReader(
     private val numericFields = schema.numericFields + "mass"
     private val booleanFields = schema.booleanFields
     private val textFields = schema.textFields
-    private val abilityFields = setOf("type", "maximum", "regeneration", "startAtZero")
+    private val abilityFields = setOf("type", "maximum", "regeneration", "startAtZero", "directional")
 
     fun load(path: Path, retainedFields: Set<String> = emptySet(), build: (EffectiveSections) -> UnitDefinition): LoadedUnitContent {
         val sources = linkedMapOf<Path, ContentSourceIdentity>()
@@ -494,7 +494,7 @@ internal class UnitSourceReader(
                         value.isNumber || (value.isString && (value.asString().endsWith('s') || value.asString().contains("\${")))
                     section.startsWith("ability_") -> when (key) {
                         "type", "passengerMovement", "unloadTerrain", "weapon", "effect", "shoot_sound", "shoot_sound_event" -> value.isString
-                        "startAtZero", "locked" -> value.isBoolean
+                        "startAtZero", "locked", "directional" -> value.isBoolean
                         else -> value.isNumber
                     }
                     key == "canAttackLandUnits" && schema.landAttackCondition ->

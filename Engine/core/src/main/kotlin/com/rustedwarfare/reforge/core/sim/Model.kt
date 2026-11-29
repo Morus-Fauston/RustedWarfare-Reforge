@@ -1898,7 +1898,10 @@ internal data class MutableProjectile(val objectId: Long, val sourceUnitId: Stri
     val steering: com.rustedwarfare.reforge.core.content.ProjectileSteering? = null,
     val endOfLife: com.rustedwarfare.reforge.core.content.ProjectileProfile? = null,
     val derivedOnExpiry: Boolean = false,
-    val hitSound: com.rustedwarfare.reforge.core.content.FireSoundProfile? = null)
+    val hitSound: com.rustedwarfare.reforge.core.content.FireSoundProfile? = null,
+    val laserEffect: Boolean = false,
+    val instantReuseLast: Boolean = false,
+    var alive: Boolean = true)
 
 internal data class AttachmentRetargetMount(val index: Int,
     val weapon: com.rustedwarfare.reforge.core.content.NamedWeaponDefinition)

@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.6.27 (2026-11-30 02:23)
+
+### 性能优化
+
+- **战斗弹体 60Hz 热路径清债（`CombatSimulation` / `InterceptableProjectileIndex` / `CandidateStep` / `PointDefense`）**：在 `StepState` 引入按 `(sourceUnitId -> weaponKey)` 索引的 `activeBeamsBySource` 活跃光束表（彻底消灭 `updateNamedWeapons` 每次调用全表 `projectiles.filter { it.beam }` 线性扫描）；缓存 `teamsByPlayer`（按 `Scenario.players` 引用身份复用，零 per-tick 临时 `Map` 分配与 `players.single` 扫描）；新增步级空间桶索引 `InterceptableProjectileIndex`（`128` 单元分桶 + 非空桶包围盒裁剪 + 大射程/极值坐标自动无溢出退化至确定性顺序扫描），消除点防御拦截全表线性遍历；并将弹体销毁收口为 `retireProjectile` + 单遍 `compactProjectiles()`（清除循环内 `ArrayList.remove` $O(N^2)$ 移位），在 `StepState.fork` 同步深拷贝重建光束索引与复位空间索引脏标志。
+
+### 新增
+
+- **全品类通用护盾、共池武器充能与双类蓄能光束/闪电倍率（`CombatSimulation` / `OrdinaryUpgrades` / `WeaponEnergy` / `ShieldContent` / `CoreUnitContentReader`）**：
+  - **通用单位与建筑护盾**：向普通战斗单位、防卫炮塔、升级后经济建筑与陆地化单位全面开放 `ShieldProfile`（含 `directional` / `shieldDirectional` 方向性护盾标志与 `displayDamage` 独立衰减），并将 `OrdinaryUpgrades` 的 `UnitShield.afterConversion` 升级护盾重建与清零逻辑由专属经济分支推广至全部升级路径。
+  - **通用武器与点防共享能量池**：解锁 `ScenarioValidation` 对 `energy` / `energyUsage` / `beam` / `laserEffect` / `lightning` 的 `aaBeamGunship` 专属锁（保留 `energyUsage > 0 && energy == null` 拒收校验），打通 `WeaponAssembly` 命名武器 `energyUsage` 槽位透传、`CombatProfile.energyUsage` 单武器扣能、`PointDefenseProfile.energyUsage` 共池扣能，以及 `AaBeamGunship` 与 `SimulationContext.FlightFallPose` 对非 `afterburn` 含能量空军的坠落解耦。
+  - **双类光束与闪电倍率**：实装长预热蓄能瞬发激光（`instant + laserEffect`）、单实例驻留跟随持续电弧光束（`beam + instantReuseLast` 同目标复用、`target-ended` 含目标死亡/`reclaimed`/装载及发射源失效/`carriedBy != null` 立即清理、换标重发射），并开放 `lightning` 与 `shieldDamageMultiplier` / `shieldDeflectionMultiplier` / `buildingDamageMultiplier` 倍率读取及直接命中/溅射结算（同步收口 `instant` 弹体零初速豁免与 `instant + laserEffect + ground` 混用拦截）。
+
+### 技术
+
+- **契约与回归验证（`EngP019003HotPathShieldEnergyBeamTest` / `AaBeamAdmissionTest` / `:core:test` / 公开套件）**：更新 `AaBeamAdmissionTest` 开放通用 `beam` 并保留无效 `beam + ground` 及无池能耗拒收校验；新增 `EngP019003HotPathShieldEnergyBeamTest`（源码热路径静态扫描、300 多武器单位 + >= 200 在途弹体 `StepState.fork` 与溢出回滚确定性、极大射程 `1.0e150`/极值坐标点防御索引、`extractorT3` 升级护盾与防御塔护盾、共池 `needsFullRecharge = true/false`、非 `afterburn` 空军坠落与 `FlightFallPose`、蓄能瞬发激光、驻留跟随电弧、闪电差异倍率及 `CoreUnitContentReader` 端到端加载）；全量 `:core:test`（448 文件 `1689/1689`，含 `NavigationModuleArchitectureGuardTest` 2/2）、`BatchScenarioWorkerParityTest`、`production-combat` 与 `maintenance-defense` 公开套件及双根 `workspace_layout.py` 全绿，经独立非作者整审（`e27a0a02-2f15-45e8-a4aa-26f723763457`，首轮 `1` 必修/`5` 建议）定向复核以 `0` 必修/`0` 建议 `APPROVE`。
+
+---
+
 ## v0.6.26 (2026-11-30 01:26)
 
 ### 架构改进

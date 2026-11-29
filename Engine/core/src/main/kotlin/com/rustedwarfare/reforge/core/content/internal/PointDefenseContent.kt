@@ -6,7 +6,7 @@ import java.nio.file.Path
 internal object PointDefenseContent {
     val fields = setOf(
         "range", "muzzleOffsetX", "muzzleOffsetY", "recharge", "cost", "initialEnergy",
-        "shoot_sound", "shoot_sound_event", "shoot_sound_vol",
+        "energyUsage", "shoot_sound", "shoot_sound_event", "shoot_sound_vol",
     )
 
     fun read(path: Path, source: UnitSourceReader.EffectiveSections): PointDefenseProfile? {
@@ -43,11 +43,15 @@ internal object PointDefenseContent {
             }
             WorldSoundEvents.resolve(token, volume) ?: invalid("shoot_sound", "Unknown world sound event '$token'")
         }
+        val sharedEnergyUsage = declared["energyUsage"]?.let { raw ->
+            raw.toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f }
+                ?: invalid("energyUsage", "Expected a finite nonnegative float for energyUsage")
+        } ?: 0f
         return PointDefenseProfile(range = range,
             muzzleOffsetX = number("muzzleOffsetX", offsetBounds),
             muzzleOffsetY = number("muzzleOffsetY", offsetBounds),
             recharge = number("recharge", 0.0..1.0).toFloat(), cost = number("cost", 0.0..1.0).toFloat(),
             initialEnergy = number("initialEnergy", 0.0..1.0).toFloat(), authored = true,
-            fireSound = fireSound)
+            fireSound = fireSound, energyUsage = sharedEnergyUsage)
     }
 }

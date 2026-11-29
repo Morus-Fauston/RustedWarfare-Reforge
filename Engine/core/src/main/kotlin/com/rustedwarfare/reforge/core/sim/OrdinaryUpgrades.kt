@@ -117,8 +117,12 @@ internal class OrdinaryUpgrades private constructor(private val definitions: Map
         check(unit.alive)
         val action = checkNotNull(unit.definition.upgrades?.actions?.singleOrNull {
             it.actionKey == completed.actionKey && it.targetTypeId == definition.id })
-        val shield = if (unit.definition.className == "AuthoredEconomicBuilding")
-            UnitShield.afterConversion(unit, definition.shield) else unit.shield
+        val shield = UnitShield.afterConversion(unit, definition.shield)
+        val energy = definition.energy?.let { nextEnergy ->
+            unit.definition.energy?.let { oldEnergy ->
+                (unit.energy / oldEnergy.maximum * nextEnergy.maximum).coerceIn(0f, nextEnergy.maximum)
+            } ?: nextEnergy.maximum
+        } ?: 0f
         val oldMaximum = checkNotNull(unit.definition.maximumHealth).toFloat()
         val nextMaximum = checkNotNull(definition.maximumHealth).toFloat()
         // Native sea/air tier setters change their menu/appearance without scaling current HP.
@@ -130,6 +134,9 @@ internal class OrdinaryUpgrades private constructor(private val definitions: Map
         unit.definition = definition
         unit.health = health
         unit.shield = shield
+        if (definition.shield == null) unit.shieldDisplayDamage = 0f
+        unit.energy = energy
+        if (definition.energy == null) unit.energyRecharging = false
         unit.speed = 0.0
         unit.combat?.let { it.cooldown = minOf(it.cooldown, checkNotNull(definition.combat).shootDelay) }
         val convertedLedger = definition.production?.let { production -> workingLedger.replaceFactory(unit.unitId,
