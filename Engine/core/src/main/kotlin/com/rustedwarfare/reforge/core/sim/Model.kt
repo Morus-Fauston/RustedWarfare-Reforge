@@ -552,13 +552,78 @@ data class LightningSegment(val end: Position, val endHeight: Double)
 data class BeamSegment(val end: Position, val endHeight: Double, val textureOffset: Float = 0f,
     val resourceUnitType: String? = null, val visibleSourceUnitId: String? = null)
 
-/** Public launch appearance, independent of hidden source identity or its subsequent depth. */
-enum class ProjectileAppearance(val red: Int, val green: Int, val blue: Int, val drawSize: Float) {
-    STANDARD(255, 255, 0, 2f), SUBMARINE_MISSILE(230, 230, 50, 2f), SUBMARINE_TORPEDO(30, 30, 150, 1f),
-    AMPHIBIOUS_LIGHTNING(247, 212, 129, 2f), SPIDER_LIGHTNING(204, 238, 238, 2f),
-    AA_BEAM(255, 255, 255, 2f), NUCLEAR(255, 238, 160, 3f),
-    INTERCEPTOR(238, 238, 0, 2f), SCOUT_PAYLOAD(238, 238, 0, .9f),
-    BOMBER_BOMB(0, 0, 0, 1f), BOMBER_DEPTH_CHARGE(0, 0, 0, 1f), MECH_FLAME(255, 165, 69, .3f)
+/** Open data-driven launch appearance, independent of hidden source identity or closed unit enums. */
+data class ProjectileAppearance(
+    val name: String,
+    val red: Int,
+    val green: Int,
+    val blue: Int,
+    val drawSize: Float,
+    val colorHex: String? = null,
+    val imageKey: String? = null,
+    val drawType: Int? = null,
+    val frame: Int? = null,
+    val largeHitEffect: Boolean = false,
+) : Comparable<ProjectileAppearance> {
+    override fun compareTo(other: ProjectileAppearance): Int =
+        COMPARE_ORDER.compare(this, other)
+
+    companion object {
+        private val COMPARE_ORDER: Comparator<ProjectileAppearance> = compareBy<ProjectileAppearance> { it.name }
+            .thenBy { it.red }.thenBy { it.green }.thenBy { it.blue }.thenBy { it.drawSize }
+            .thenBy { it.colorHex }.thenBy { it.imageKey }.thenBy { it.drawType }
+            .thenBy { it.frame }.thenBy { it.largeHitEffect }
+        val STANDARD = ProjectileAppearance("STANDARD", 255, 255, 0, 2f)
+        val SUBMARINE_MISSILE = ProjectileAppearance("SUBMARINE_MISSILE", 230, 230, 50, 2f)
+        val SUBMARINE_TORPEDO = ProjectileAppearance("SUBMARINE_TORPEDO", 30, 30, 150, 1f)
+        val AMPHIBIOUS_LIGHTNING = ProjectileAppearance("AMPHIBIOUS_LIGHTNING", 247, 212, 129, 2f)
+        val SPIDER_LIGHTNING = ProjectileAppearance("SPIDER_LIGHTNING", 204, 238, 238, 2f)
+        val AA_BEAM = ProjectileAppearance("AA_BEAM", 255, 255, 255, 2f)
+        val NUCLEAR = ProjectileAppearance("NUCLEAR", 255, 238, 160, 3f)
+        val INTERCEPTOR = ProjectileAppearance("INTERCEPTOR", 238, 238, 0, 2f)
+        val SCOUT_PAYLOAD = ProjectileAppearance("SCOUT_PAYLOAD", 238, 238, 0, .9f)
+        val BOMBER_BOMB = ProjectileAppearance("BOMBER_BOMB", 0, 0, 0, 1f)
+        val BOMBER_DEPTH_CHARGE = ProjectileAppearance("BOMBER_DEPTH_CHARGE", 0, 0, 0, 1f)
+        val MECH_FLAME = ProjectileAppearance("MECH_FLAME", 255, 165, 69, .3f)
+
+        fun fromDescriptor(
+            descriptor: com.rustedwarfare.reforge.core.content.ProjectileVisualDescriptor?,
+            fallback: ProjectileAppearance = STANDARD,
+        ): ProjectileAppearance {
+            if (descriptor == null) return fallback
+            val hasCustom = descriptor.color != null || descriptor.drawSize != null ||
+                descriptor.imagePath != null || descriptor.drawType != null ||
+                descriptor.frame != null || descriptor.largeHitEffect
+            if (!hasCustom) return fallback
+            val rgb = parseRgb(descriptor.color) ?: Triple(fallback.red, fallback.green, fallback.blue)
+            val customName = descriptor.key?.takeIf { it.isNotBlank() }?.let { "CUSTOM:$it" } ?: fallback.name
+            return ProjectileAppearance(
+                name = customName,
+                red = rgb.first,
+                green = rgb.second,
+                blue = rgb.third,
+                drawSize = descriptor.drawSize ?: fallback.drawSize,
+                colorHex = descriptor.color,
+                imageKey = descriptor.imagePath?.fileName?.toString(),
+                drawType = descriptor.drawType,
+                frame = descriptor.frame,
+                largeHitEffect = descriptor.largeHitEffect,
+            )
+        }
+
+        private fun parseRgb(raw: String?): Triple<Int, Int, Int>? {
+            val cleaned = raw?.trim()?.removePrefix("#") ?: return null
+            val hex = when (cleaned.length) {
+                6 -> cleaned
+                8 -> cleaned.substring(2)
+                else -> return null
+            }
+            val r = hex.substring(0, 2).toIntOrNull(16) ?: return null
+            val g = hex.substring(2, 4).toIntOrNull(16) ?: return null
+            val b = hex.substring(4, 6).toIntOrNull(16) ?: return null
+            return Triple(r, g, b)
+        }
+    }
 }
 
 class AreaExpansionObservation(val remaining: Float, val radius: Float, hitUnitIds: Set<String>) {
@@ -977,7 +1042,12 @@ sealed interface CloseResult {
 }
 
 /** One immutable origin shared by candidate copies; never a player DTO. */
-internal data class ProducedOrigin(val producerId: String, val factoryTypeId: String, val unitTypeId: String)
+internal data class ProducedOrigin(
+    val producerId: String,
+    val factoryTypeId: String,
+    val unitTypeId: String,
+    val exitProfile: com.rustedwarfare.reforge.core.content.FactoryExitProfile? = null,
+)
 internal data class ScoutOrigin(val sourceUnitId: String, val projectileId: Long)
 
 internal data class SubmersibleRuntime(
@@ -1827,7 +1897,8 @@ internal data class MutableProjectile(val objectId: Long, val sourceUnitId: Stri
     val attachmentRetargetMount: AttachmentRetargetMount? = null,
     val steering: com.rustedwarfare.reforge.core.content.ProjectileSteering? = null,
     val endOfLife: com.rustedwarfare.reforge.core.content.ProjectileProfile? = null,
-    val derivedOnExpiry: Boolean = false)
+    val derivedOnExpiry: Boolean = false,
+    val hitSound: com.rustedwarfare.reforge.core.content.FireSoundProfile? = null)
 
 internal data class AttachmentRetargetMount(val index: Int,
     val weapon: com.rustedwarfare.reforge.core.content.NamedWeaponDefinition)

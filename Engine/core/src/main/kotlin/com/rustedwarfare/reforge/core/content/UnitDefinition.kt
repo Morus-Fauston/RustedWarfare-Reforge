@@ -71,6 +71,7 @@ class UnitDefinition(
     val displayTextZh: String? = null,
     val displayDescription: String? = null,
     val displayDescriptionZh: String? = null,
+    val isBio: Boolean = false,
 ) {
     val transportSlotsNeeded: Int get() = transportSlots
     val passiveIncomePerSecond: Double
@@ -614,7 +615,8 @@ class UpgradeProfile(actions: List<UpgradeActionProfile>) {
 /** Finite point defense; an attached barrel follows the current module heading. */
 data class PointDefenseProfile(val range: Double = 160.0, val muzzleOffsetX: Double = 0.0,
     val muzzleOffsetY: Double = -13.0, val recharge: Float = .0004f, val cost: Float = .11f,
-    val initialEnergy: Float = 1f, val attachedBarrel: Double? = null, val authored: Boolean = false) {
+    val initialEnergy: Float = 1f, val attachedBarrel: Double? = null, val authored: Boolean = false,
+    val fireSound: FireSoundProfile? = null) {
     fun muzzle(position: Position, heading: Double): Position {
         val offset = attachedBarrel?.let { ScreenPlane.displacement(heading, it) } ?: Position(muzzleOffsetX, muzzleOffsetY)
         return Position(position.x + offset.x, position.y + offset.y)

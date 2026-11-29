@@ -64,11 +64,11 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
                     target.typeId in checkNotNull(worker.definition.builder).buildingTypeIds
             }
             if (input.maintenanceContract?.basePrices?.containsKey(target.typeId) == true &&
-                worker.typeId == "builder" && target.definition.building != null) return true
+                worker.definition.builder != null && target.definition.building != null) return true
             val types = checkNotNull(worker.definition.builder).buildingTypeIds
             if (target.typeId in types) return true
-            val base = OrdinaryUpgrades.constructionBaseTypeId(target.typeId) ?: return false
-            return base in types && target.definition.construction != null
+            return target.definition.construction != null &&
+                OrdinaryUpgrades.canContinueTarget(types, target.typeId, input.unitDefinitions)
         }
 
         private fun canRepairAuthored(worker: MutableUnit, target: MutableUnit, input: Scenario): Boolean {
@@ -163,7 +163,7 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
     private fun validateMaintenance(worker: MutableUnit, target: MutableUnit?, input: Scenario,
                                     view: VisionSnapshot?, reclaim: Boolean = false): SimulationError? {
         val contract = input.maintenanceContract
-        if (!unitMaintenance(worker) && (contract == null || worker.typeId != "builder" || worker.definition.builder == null))
+        if (!unitMaintenance(worker) && (contract == null || worker.definition.builder == null))
             return SimulationError("cannot-maintain", "Unit cannot maintain buildings")
         val authored = worker.definition.authoredMaintenance
         if (authored != null && (if (reclaim) !authored.canReclaim else !authored.canRepairUnits && !authored.canRepairBuildings))

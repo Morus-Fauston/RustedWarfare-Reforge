@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.6.26 (2026-11-30 01:26)
+
+### 架构改进
+
+- **核心准入、维护与升级硬编码字典清零（`ScenarioValidation` / `MaintenanceRules` / `UpgradeRules` / `OrdinaryUpgrades`）**：彻底拔除 `ScenarioValidation` 对防御塔、火焰机甲、轰炸机、实验厂与重型战列舰及小写 ID 正则的准入锁；移除 `MaintenanceRules` 20 建筑硬编码底价表与 `"builder"` ID 锁（改读声明式 `nuclearSilo`/`construction`/`build` 成本与 `BuilderProfile`）；解除 `UpgradeRules` 与 `OrdinaryUpgrades` 对海厂/空厂/机甲厂/经济建筑/炮塔的封闭分支及静态升级字典，全面开放基于能力特征、防环路 DFS、动态图搜索续航与血量上限钳位的多分支/两级/T1→T2 工厂与经济/防御升级（仅对历史 `CustomEconomicBuilding` 夹具保留只读测试键校验，无任何运行期单位 ID 锁）。
+- **子系统残余单位 ID 字符串与潜艇视野守卫参数化（`BuildingWork` / `Transport` / `FactoryExit` / `CombatTargetQuery` / `CandidateStep`）**：清除 `BuildingWork`（`"builder"`）、`Transport`（`"hovercraft"`/`"dropship"`/`"nautilusSubmarineSurface"`，开放 `transportSlots` 多格占槽）、`FactoryExit`（海/空/机甲厂固定产物及工厂 ID 表，改为消费 `ProducedOrigin.exitProfile` 与 `NativeSeaFactoryProducts` 能力校验）与 `CandidateStep`（`ScoutBotRules.ids`）中的硬编码身份锁；`CombatTargetQuery` 仅将 `L55` 潜艇判定参数化为 `MovementType.WATER` 移动语义，完整保留 `P018-003` 迷雾有效视野守卫。
+
+### 新增
+
+- **开放式 `#1~#21` 世界声音事件与数据驱动弹体外观接线（`CombatSimulation` / `Model` / `PointDefenseContent` / `CoreUnitContentReader` / `UnitSourceReader`）**：将 `ProjectileAppearance` 从 12 代表封闭枚举改造为支持十六进制色彩、尺寸、贴图槽、帧号、`largeHitEffect` 解析及稳定全序排序的开放数据类；在 `CombatSimulation` 开火、点防拦截（同步支持结构化 `ability_*` 的 `shoot_sound`/`shoot_sound_event`/`shoot_sound_vol`）、弹体命中（含 `spawnExpiryPayload` 派生子体）、核弹与单位/建筑死亡爆炸链路全量接线开放 `FireSoundProfile` 与 `#1~#21` `WorldSoundEvents`（仅在声明音效时发射，严格不破坏既有静默单测），同步扩展 `UnitDefinition.isBio` 读取与 `CoreUnitContentReader` 结构化 `PointDefenseContent` 能力接线。
+
+### 技术
+
+- **契约与回归验证（`EngP019002OpenRulesAndSoundTest` / `:core:test` / 公开机制套件）**：新增静态源码扫描守卫（锁定 10 个已改造核心模块零代表单位 ID 硬编码）及端到端契约单测，覆盖非标准 ID 防御塔、多分支/两级经济建筑与高血量 T1→低血量 T2 工厂升级、多格 `transportSlotsNeeded` 载具超载拦截、非 `"builder"` 两栖建造者、`#1~#21` 世界声音全事件经 `SoundAuthority` 衰减过滤与 `CoreUnitContentReader` 加载；全量 `:core:test`（447 文件 `1684/1684`，含 `NavigationModuleArchitectureGuardTest` 2/2）、`BatchScenarioWorkerParityTest`、`build-economy` / `maintenance-defense` / `production-combat` 公开套件与双根 `workspace_layout.py` 全绿（严守边界未触碰 `Engine/client/**`、`CommandExecution` 与 `core/knowledge/**`），经独立非作者整审（首轮 `2` 必修/`3` 建议）定向复核以 `0` 必修/`0` 建议 `APPROVE`。
+
+---
+
 ## v0.6.25 (2026-11-29 23:47)
 
 ### 架构改进

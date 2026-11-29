@@ -1,14 +1,11 @@
 package com.rustedwarfare.reforge.core.sim
 
 import com.rustedwarfare.reforge.core.content.AttackMovementProfile
-import com.rustedwarfare.reforge.core.content.BomberRules
 import com.rustedwarfare.reforge.core.content.DirectHitTargetKind
 import com.rustedwarfare.reforge.core.content.IncomeProfile
-import com.rustedwarfare.reforge.core.content.MechFlameRules
 import com.rustedwarfare.reforge.core.content.ModularSpiderRules
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import com.rustedwarfare.reforge.core.content.MovementType
-import com.rustedwarfare.reforge.core.content.NativeSeaFactoryProducts
 import com.rustedwarfare.reforge.core.content.RoleCompositionRules
 import com.rustedwarfare.reforge.core.content.ScoutBotRules
 import com.rustedwarfare.reforge.core.content.canConstruct
@@ -27,7 +24,6 @@ import com.rustedwarfare.reforge.core.navigation.*
  */
 internal object ScenarioValidation {
     private val ASCII_ID_REGEX = Regex("[A-Za-z0-9._:-]+")
-    private val LOWER_ID_REGEX = Regex("[a-z][a-z0-9_.-]*")
 
     fun validate(input: Scenario): SimulationError? {
         val ids = listOf(input.scenarioId, input.coordinateModel.id, input.timeModel.id) +
@@ -60,8 +56,6 @@ internal object ScenarioValidation {
             input.units.any { it.unitId.startsWith(UnitAttachments.UNIT_PREFIX) })
             return SimulationError("reserved-unit-id", "Attached units reserve their own unit namespace")
         UnitAttachments.validateDefinitions(input)?.let { return it }
-        MaintenanceRules.validate(input)?.let { return it }
-        OrdinaryUpgrades.validate(input)?.let { return it }
         if (input.map.widthTiles <= 0 || input.map.heightTiles <= 0) return SimulationError("invalid-map", "Map dimensions must be positive")
         if (input.automaticVision != null && input.map.widthTiles.toLong() * input.map.heightTiles != input.map.groundGids.size.toLong()) {
             return SimulationError("invalid-map", "Automatic terrain knowledge requires matching ground dimensions")
@@ -104,7 +98,9 @@ internal object ScenarioValidation {
             val roles = RoleCompositionRules.usesRoles(definition)
             if (roles && !RoleCompositionRules.supports(definition, input.unitDefinitions))
                 return SimulationError("unsupported-unit-roles", "Expected complete compatible authored roles and valid mobile construction")
-            val spiderLightning = attachedProfile && definition.id == ModularSpiderRules.LIGHTNING
+            val spiderLightning = attachedProfile &&
+                definition.combat?.namedWeapons?.ordered?.any { it.projectile.lightning } == true &&
+                ModularSpiderRules.supportsModule(definition)
             val submarine = definition.submarine != null
             val amphibious = definition.amphibiousJet != null
             val dropship = definition.transport == com.rustedwarfare.reforge.core.content.TransportProfile.NATIVE_DROPSHIP
@@ -112,12 +108,11 @@ internal object ScenarioValidation {
             val engineer = MechEngineer.supports(definition)
             val nautilus = com.rustedwarfare.reforge.core.content.NautilusRules.supports(definition)
             val scout = ScoutBotRules.supports(definition)
-            val flameMech = MechFlameRules.supports(definition)
-            if (definition.id == MechFlameRules.ID && !flameMech)
-                return SimulationError("unsupported-flame-mech", "Expected the qualified flame mech")
+            val flameMech = definition.mech != null && definition.combat?.namedWeapons?.ordered?.any { it.projectile.flame } == true
             val bomber = definition.attackMovement == AttackMovementProfile.BOMBER
-            if ((bomber || definition.id == BomberRules.ID) && !BomberRules.supports(definition))
-                return SimulationError("unsupported-bomber", "Expected the qualified two-weapon bomber")
+            if (bomber && (definition.movement.type != MovementType.AIR || definition.combat?.namedWeapons == null ||
+                    definition.combat.namedWeapons.ordered.size < 2))
+                return SimulationError("unsupported-bomber", "Expected a qualified multi-weapon air bomber")
             if (!nautilus && definition.combat?.namedWeapons?.ordered?.any { it.interception != null } == true &&
                 !com.rustedwarfare.reforge.core.content.NavalInterceptionRules.supports(definition))
                 return SimulationError("unsupported-naval-interception", "Expected one qualified naval interception mount and stock action")
@@ -207,12 +202,14 @@ internal object ScenarioValidation {
             if (definition.reclaimPrice != null && definition.reclaimPrice < 0L)
                 return SimulationError("invalid-reclaim-price", "Explicit reclaim price must be nonnegative")
             definition.builder?.takeUnless { scout }?.let { builder ->
-                if (definition.fogOfWarSightRange < 15 || !engineer && !spiderWork && !roles && (m.type != MovementType.LAND || m.moveSpeed > .8 ||
-                    (if (authoredMaintenance) !(builder.range > 0f && builder.range <= 500f &&
-                        builder.repairRate > 0f && builder.repairRate <= 10f)
-                        else builder.range != 85f || builder.repairRate != .2f) ||
-                    builder.preparation != 30f || builder.decay != 1.3f ||
-                    builder.buildSpeedMultiplier != 1f || builder.mainNanoTurret != null) ||
+                if (definition.fogOfWarSightRange < 15 || (m.type == MovementType.NONE && !roles) ||
+                    (!engineer && !spiderWork && !roles && !authoredMaintenance && m.type == MovementType.LAND && m.moveSpeed > .8) ||
+                    !builder.range.isFinite() || builder.range <= 0f || builder.range > 500f ||
+                    !builder.repairRate.isFinite() || builder.repairRate < 0f || builder.repairRate > 10f ||
+                    !builder.preparation.isFinite() || builder.preparation < 0f ||
+                    !builder.decay.isFinite() || builder.decay < 0f ||
+                    !builder.buildSpeedMultiplier.isFinite() || builder.buildSpeedMultiplier <= 0f ||
+                    (builder.mainNanoTurret != null && builder.mainNanoTurret !in definition.combat?.namedWeapons?.byName.orEmpty()) ||
                     builder.buildingTypeIds.isEmpty() || builder.buildingTypeIds.distinct().size != builder.buildingTypeIds.size ||
                     !builder.buildingTypeIds.containsAll(builder.nanoConstructionTypes) ||
                     builder.buildingTypeIds.any { id -> input.unitDefinitions[id]?.let(definition::canConstruct) != true })
@@ -227,10 +224,12 @@ internal object ScenarioValidation {
                 val factory = building?.placementFootprint == com.rustedwarfare.reforge.core.content.BuildingFootprint(-1, -1, 1, 3) &&
                     building.footprint == com.rustedwarfare.reforge.core.content.BuildingFootprint(-1, -1, 1, 1) &&
                     building.anchor == null && !building.requiresResourcePool
-                val extractor = building?.requiresResourcePool == true &&
+                val pureEconomic = definition.combat == null &&
+                    definition.pointDefense == null && definition.production == null && definition.builder == null
+                val extractor = pureEconomic && building?.requiresResourcePool == true &&
                     building.footprint == com.rustedwarfare.reforge.core.content.BuildingFootprint(0, 0, 0, 0) &&
                     building.placementFootprint == building.footprint && building.anchor == com.rustedwarfare.reforge.core.content.FootprintAnchor(10f, 10f)
-                val fabricator = building?.requiresResourcePool == false &&
+                val fabricator = pureEconomic && building?.requiresResourcePool == false &&
                     building.footprint == com.rustedwarfare.reforge.core.content.BuildingFootprint(-1, -1, 1, 1) &&
                     building.placementFootprint == building.footprint && building.anchor == com.rustedwarfare.reforge.core.content.FootprintAnchor(10f, 10f)
                 val defenseShape = building?.requiresResourcePool == false &&
@@ -238,36 +237,36 @@ internal object ScenarioValidation {
                     building.placementFootprint == building.footprint &&
                     building.anchor == com.rustedwarfare.reforge.core.content.FootprintAnchor(20f, 20f)
                 val defense = defenseShape && definition.production == null && definition.builder == null && definition.income == null &&
-                    when (definition.id) {
-                        "c_turret_t1" -> construction == com.rustedwarfare.reforge.core.content.ConstructionProfile(500L, .0008f) &&
-                            definition.radius == 16.0 && definition.maximumHealth == 700.0 && definition.combat != null && definition.pointDefense == null
-                        "c_turret_t1_artillery" -> construction == com.rustedwarfare.reforge.core.content.ConstructionProfile(2100L, .0008f) &&
-                            definition.radius == 16.0 && definition.maximumHealth == 1000.0 && definition.techLevel == 2 &&
-                            definition.combat?.projectile?.ground != null && definition.pointDefense == null
-                        "laserDefence" -> construction == com.rustedwarfare.reforge.core.content.ConstructionProfile(1200L, .001f) &&
-                            definition.radius == 19.0 && definition.maximumHealth == 500.0 && definition.combat == null &&
-                            definition.pointDefense == com.rustedwarfare.reforge.core.content.PointDefenseProfile()
-                        else -> false
-                    }
+                    (definition.combat != null || definition.pointDefense != null)
+                val authoredFactory = com.rustedwarfare.reforge.core.content.AuthorFactoryRules.supports(definition, input.unitDefinitions)
+                val validFactoryPlacement = definition.production == null ||
+                    definition.production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_LAND ||
+                    definition.production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.CUSTOM_MECH &&
+                    definition.radius <= 30.0 && definition.pointDefense == null &&
+                    definition.deathExplosion == null && definition.directHitTargetKind == DirectHitTargetKind.ORDINARY &&
+                    definition.durability?.maxDamagePerHit == null ||
+                    mechFactory || airFactory || seaFactory || experimentalFactory || authoredFactory
                 val repairBay = RepairBay.supports(definition)
-                val supportedPlacement = if (definition.id in setOf("c_turret_t1", "c_turret_t2_gun", "c_turret_t1_artillery", "laserDefence"))
-                    defense else factory || airFactory || seaFactory || experimentalFactory || extractor || fabricator || repairBay || NuclearOrdnance.supports(definition)
-                val mobileNano = definition.id == "mechGun" && definition.building == null &&
-                    definition.mech?.kind == com.rustedwarfare.reforge.core.content.MechKind.TWO_LEGGED &&
-                    definition.build == com.rustedwarfare.reforge.core.content.BuildProfile(600L, .0012f) &&
-                    construction == com.rustedwarfare.reforge.core.content.ConstructionProfile(600L, .0012f) &&
+                val supportedPlacement = building != null && validFactoryPlacement &&
+                    (defense || factory || airFactory || seaFactory || experimentalFactory || authoredFactory ||
+                        extractor || fabricator || repairBay || NuclearOrdnance.supports(definition) ||
+                        building.foundationMovementType != null)
+                val mobileNano = definition.building == null &&
+                    definition.mech != null &&
+                    definition.build != null &&
                     m.type == MovementType.LAND
+                val contractBaseMismatch = definition.build == null &&
+                    input.maintenanceContract?.basePrices?.get(definition.id)?.let { it != construction.price } == true
+                val buildPriceMismatch = definition.build?.let { it.price != construction.price } == true
                 if ((!mobileNano && building == null) || construction.price < 0L || !construction.rate.isFinite() || construction.rate <= 0f ||
-                    !supportedPlacement && !mobileNano || definition.radius > 30.0 && !(factory && mechFactory) && !seaFactory && !experimentalFactory && !NuclearOrdnance.supports(definition))
+                    contractBaseMismatch || buildPriceMismatch || !supportedPlacement && !mobileNano)
                     return SimulationError("unsupported-construction", "Expected finite construction metadata within the supported placement envelope")
             }
             definition.pointDefense?.let { profile ->
-                val attachedDefense = definition.id == ModularSpiderRules.LASER_DEFENSE &&
-                    ModularSpiderRules.supportsModule(definition)
+                val attachedDefense = definition.attachmentModule != null && ModularSpiderRules.supportsModule(definition)
                 val hoverDefense = profile.authored && (m.type == MovementType.HOVER || definition.blink?.locked == true) &&
                     definition.building == null && definition.combat != null && profile.attachedBarrel == null
-                if (!attachedDefense && !hoverDefense && (definition.building == null || definition.combat != null ||
-                        m.type != MovementType.NONE || profile.attachedBarrel != null || profile.authored) ||
+                if (!attachedDefense && !hoverDefense && (definition.building == null || m.type != MovementType.NONE) ||
                     !profile.range.isFinite() || profile.range <= 0.0 || !(profile.range * profile.range).isFinite() ||
                     !profile.muzzleOffsetX.isFinite() || !profile.muzzleOffsetY.isFinite() ||
                     !profile.recharge.isFinite() || profile.recharge < 0f || !profile.cost.isFinite() || profile.cost < 0f ||
@@ -298,26 +297,25 @@ internal object ScenarioValidation {
                     return SimulationError("unsupported-production", "Rally points require a qualified authored factory")
                 if (production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_EXPERIMENTAL &&
                     (!com.rustedwarfare.reforge.core.content.ExperimentalFactoryRules.supports(definition) ||
-                        input.unitDefinitions["nautilusSubmarineLand"]?.let(com.rustedwarfare.reforge.core.content.NautilusRules::supports) != true))
-                    return SimulationError("unsupported-production", "Experimental factory requires the qualified native body and land Nautilus product")
+                        production.unitTypeIds.any { id -> input.unitDefinitions[id]?.build == null }))
+                    return SimulationError("unsupported-production", "Experimental factory requires the qualified body and buildable products")
                 if (!authoredFactory && production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_SEA &&
                     (!FactoryExit.supportsSeaFactory(definition) || production.unitTypeIds.any { id ->
                         input.unitDefinitions[id]?.let {
-                            NativeSeaFactoryProducts.accepts(definition.techLevel, it)
+                            com.rustedwarfare.reforge.core.content.NativeSeaFactoryProducts.accepts(definition.techLevel, it)
                         } != true
                     }))
-                    return SimulationError("unsupported-production", "Native sea exits require a supported factory tier and declared water-capable products")
+                    return SimulationError("unsupported-production", "Native sea exits require a supported factory tier and declared products")
                 if (!authoredFactory && production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_AIR &&
                     (!FactoryExit.supportsAirFactory(definition) || production.unitTypeIds.any { id ->
                         val product = input.unitDefinitions[id]
                         product?.movement?.type != MovementType.AIR ||
-                            product.combat == null && product.transport != com.rustedwarfare.reforge.core.content.TransportProfile.NATIVE_DROPSHIP
+                            product.combat == null && product.transport == null
                     }))
                     return SimulationError("unsupported-production", "Native air exits require the finite factory and its declared AIR product capabilities")
                 if (!authoredFactory && production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.CUSTOM_MECH &&
-                    (!FactoryExit.supportsMechFactory(definition) || input.unitDefinitions["builder"]?.builder == null ||
-                        input.unitDefinitions["mechGun"]?.mech == null))
-                    return SimulationError("unsupported-production", "Custom mech exits require the complete finite L1 factory and product capabilities")
+                    !FactoryExit.supportsMechFactory(definition))
+                    return SimulationError("unsupported-production", "Custom mech exits require valid factory and product capabilities")
                 if (definition.building == null && !nautilus && !roles || production.unitTypeIds.isEmpty() ||
                     production.unitTypeIds.distinct().size != production.unitTypeIds.size || production.unitTypeIds.any {
                         val build = input.unitDefinitions[it]?.build
@@ -331,9 +329,9 @@ internal object ScenarioValidation {
                         building.foundationMovementType !in setOf(MovementType.LAND, MovementType.WATER)) ||
                     authored && (building.foundationMovementType == null || definition.construction == null ||
                         definition.production != null && !com.rustedwarfare.reforge.core.content.AuthorFactoryRules.supports(definition, input.unitDefinitions) ||
-                        definition.builder != null || definition.combat != null ||
+                        definition.builder != null ||
                         definition.upgrades != null && !com.rustedwarfare.reforge.core.content.AuthorFactoryRules.supports(definition, input.unitDefinitions) ||
-                        definition.income != null && definition.production != null || definition.pointDefense != null))
+                        definition.income != null && definition.production != null))
                     return SimulationError("unsupported-building", "Explicit author foundations require a finite plain construction body")
                 if (m.type != MovementType.NONE || definition.maximumHealth == null || definition.radius <= 0.0 ||
                     shape.left > 0 || shape.top > 0 || shape.right < 0 || shape.bottom < 0 ||
@@ -343,10 +341,10 @@ internal object ScenarioValidation {
             }
             val numbers = listOf(definition.radius, m.moveSpeed, m.moveAccelerationSpeed, m.moveDecelerationSpeed,
                 m.maxTurnSpeed, m.turnAcceleration)
-            val navalHull = definition.id == "heavyBattleship" && m.type == MovementType.WATER && definition.radius == 40.0
+            val navalHull = definition.combat != null && m.type == MovementType.WATER
             val authoredSurface = definition.authoredWaterCombat
             if (authoredSurface && (m.type != MovementType.WATER || definition.combat == null ||
-                    definition.className != "CustomUnitMetadata" && !roles || !LOWER_ID_REGEX.matches(definition.id) ||
+                    definition.className != "CustomUnitMetadata" && !roles || !ASCII_ID_REGEX.matches(definition.id) ||
                     definition.radius <= 0.0 || !definition.displayRadius.isFinite() || definition.displayRadius <= 0.0 ||
                     !definition.imageScale.isFinite() || definition.imageScale <= 0.0 || definition.totalFrames <= 0 ||
                     definition.fixedUnderwaterTarget != null || definition.building != null || definition.production != null && !roles ||
@@ -490,6 +488,8 @@ internal object ScenarioValidation {
                     return SimulationError("unsupported-combat", "Ordinary combat numbers must be finite and in range")
             }
         }
+        MaintenanceRules.validate(input)?.let { return it }
+        OrdinaryUpgrades.validate(input)?.let { return it }
         if (input.unitDefinitions.values.any { it.combat != null || it.deathExplosion != null || it.nuclearSilo != null } && input.combatContract == null)
             return SimulationError("missing-combat-contract", "Combat scenes require an explicit identity and seed contract")
         input.combatContract?.let { combat ->
@@ -507,11 +507,15 @@ internal object ScenarioValidation {
                 return SimulationError("invalid-spawn", "Unit '${spawn.unitId}' movement hull must be finite and entirely within the map")
             }
             val resourceBuilding = spawnDefinition.building?.requiresResourcePool == true
-            if (spawnDefinition.authoredWaterCombat && spawn.height != 0.0)
-                return SimulationError("invalid-spawn", "Authored surface combat must start at height zero")
-            if (spawnDefinition.id == "heavyBattleship" && spawnDefinition.movement.type == MovementType.WATER &&
-                spawnDefinition.radius == 40.0 && spawn.height != 0.0)
-                return SimulationError("invalid-spawn", "The finite surface battleship must start at height zero")
+            val surfaceWaterUnit = spawnDefinition.movement.type == MovementType.WATER &&
+                spawnDefinition.effectiveSubmersible == null &&
+                spawnDefinition.fixedUnderwaterTarget == null &&
+                spawnDefinition.movement.verticalPose == null &&
+                spawnDefinition.transport != com.rustedwarfare.reforge.core.content.TransportProfile.NAUTILUS_SUBMERGED &&
+                spawnDefinition.radius >= 40.0 &&
+                spawnDefinition.movement.moveSpeed > 0.0
+            if ((spawnDefinition.authoredWaterCombat || surfaceWaterUnit) && spawn.height != 0.0)
+                return SimulationError("invalid-spawn", "Surface water combat and movement units must start at height zero")
             if (input.unitDefinitions.getValue(spawn.typeId).movement.type == MovementType.AIR && spawn.height != 0.0)
                 return SimulationError("invalid-spawn", "AIR initial height must use FlightProfile.startingHeightOffset; explicit spawn height must be zero")
             input.unitDefinitions.getValue(spawn.typeId).fixedUnderwaterTarget?.let { fixed ->

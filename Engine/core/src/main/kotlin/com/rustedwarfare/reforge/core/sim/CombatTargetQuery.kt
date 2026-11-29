@@ -52,7 +52,7 @@ internal object CombatTargetQuery {
             return isFlying(target)
         if (actor.definition.afterburn != null && actor.definition.combat?.projectile?.beam != null) return isFlying(target)
         if (actor.definition.transport == com.rustedwarfare.reforge.core.content.TransportProfile.NAUTILUS_SUBMERGED) {
-            val sub = actor.typeId == "nautilusSubmarine"
+            val sub = actor.definition.movement.type == MovementType.WATER
             if (isFlying(target)) return !sub
             if (isUnderwater(target)) return sub
             return !sub || target.height <= 2.0 && map.isOverWater(

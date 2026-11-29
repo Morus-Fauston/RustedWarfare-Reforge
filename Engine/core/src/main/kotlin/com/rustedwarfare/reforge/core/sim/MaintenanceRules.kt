@@ -4,26 +4,23 @@ import com.rustedwarfare.reforge.core.navigation.*
 
 import com.rustedwarfare.reforge.core.content.MovementType
 
-/** The supported ordinary building set, separate from the builder's new-construction menu. */
+/** Parameterized building maintenance validation over declared unit definitions (zero ID dictionaries). */
 internal object MaintenanceRules {
-    private val prices = mapOf("commandCenter" to 3000L, "landFactory" to 700L, "laserDefence" to 1200L,
-        "c_turret_t1" to 500L, "c_turret_t2_gun" to 1500L, "c_turret_t1_artillery" to 2100L,
-        "extractorT1" to 700L, "extractorT2" to 2100L, "extractorT3" to 6100L,
-        "fabricatorT1" to 2200L, "fabricatorT2" to 6600L, "fabricatorT3" to 14100L, "repairbay" to 1500L,
-        "seaFactory" to 1000L, "seaFactoryT2" to 3000L, "mechFactory" to 1000L, "mechFactoryT2" to 5000L,
-        "airFactory" to 1000L, "airFactoryT2" to 2500L, "experimentalLandFactory" to 11000L)
-
     fun validate(input: Scenario): SimulationError? {
         val contract = input.maintenanceContract ?: return null
         fun invalid() = SimulationError("unsupported-maintenance", "Expected a complete finite ordinary building maintenance registration")
         val buildingIds = MaintenanceContract.requiredBuildingTypeIds(input.unitDefinitions)
-        if (input.economyContract == null || input.unitDefinitions["builder"]?.builder == null ||
+        if (input.economyContract == null || input.unitDefinitions.values.none { it.builder != null } ||
             buildingIds.isEmpty() || contract.basePrices.keys != buildingIds) return invalid()
         for (key in buildingIds) {
             val definition = input.unitDefinitions.getValue(key)
             val hp = definition.maximumHealth
-            val price = definition.nuclearSilo?.kind?.constructionPrice ?: prices[key]
-            if (key != definition.id || price == null || contract.basePrices[key] != price ||
+            val declaredPrice = definition.nuclearSilo?.kind?.constructionPrice
+                ?: definition.construction?.price
+                ?: definition.build?.price
+            val contractPrice = contract.basePrices[key]
+            if (key != definition.id || contractPrice == null || contractPrice < 0L ||
+                (declaredPrice != null && contractPrice != declaredPrice) ||
                 definition.movement.type != MovementType.NONE || hp == null || !hp.isFinite() || hp <= 0.0 ||
                 !hp.toFloat().isFinite()) return invalid()
         }

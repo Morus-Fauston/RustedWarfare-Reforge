@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.core.sim
 
+import com.rustedwarfare.reforge.core.content.AfterburnProfile
 import com.rustedwarfare.reforge.core.content.AttackMovementProfile
 import com.rustedwarfare.reforge.core.content.CombatProfile
 import com.rustedwarfare.reforge.core.content.CustomBallisticProfile
@@ -7,7 +8,6 @@ import com.rustedwarfare.reforge.core.content.DeathExplosionProfile
 import com.rustedwarfare.reforge.core.content.DirectHitTargetKind
 import com.rustedwarfare.reforge.core.content.FireSoundProfile
 import com.rustedwarfare.reforge.core.content.LinearProjectileAcceleration
-import com.rustedwarfare.reforge.core.content.ModularSpiderRules
 import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.NamedWeaponDefinition
 import com.rustedwarfare.reforge.core.content.ProjectileDamageModifiers
@@ -233,6 +233,17 @@ internal class CombatSimulation(private val context: SimulationContext) {
         }
     }
 
+    private fun emitWorldSound(sound: FireSoundProfile?, position: Position) {
+        if (sound == null) return
+        context.currentStepState.pendingSoundTriggers +=
+            SoundTriggerObservation(sound.eventId, position, sound.volume, sound.pitch)
+    }
+
+    private fun emitWorldSound(eventId: String, position: Position, volume: Float, pitch: Float = 1f) {
+        context.currentStepState.pendingSoundTriggers +=
+            SoundTriggerObservation(eventId, position, volume, pitch)
+    }
+
     private fun fireWeapon(
         unit: MutableUnit,
         target: MutableUnit,
@@ -251,6 +262,7 @@ internal class CombatSimulation(private val context: SimulationContext) {
         weapon.projectile.missile?.let { missile ->
             val id = context.nextObjectId
             context.nextObjectId = Math.addExact(context.nextObjectId, 1L)
+            val missileAppearance = ProjectileAppearance.fromDescriptor(weapon.projectile.appearance, ProjectileAppearance.STANDARD)
             val projectile = MutableProjectile(
                 id,
                 unit.unitId,
@@ -266,12 +278,12 @@ internal class CombatSimulation(private val context: SimulationContext) {
                 nonDeflectable = weapon.projectile.nonDeflectable,
                 missile = missile,
                 sourceWeaponName = definition?.name,
+                appearance = missileAppearance,
+                hitSound = weapon.projectile.hitSound,
             )
             context.projectiles += projectile
             context.pendingProjectileEvents += ProjectileEventObservation("born", projectileObservation(projectile))
-            weapon.fireSound?.let {
-                context.currentStepState.pendingSoundTriggers += SoundTriggerObservation(it.eventId, projectile.position, it.volume, it.pitch)
-            }
+            emitWorldSound(weapon.fireSound, projectile.position)
             OrdinaryWeapon.refreshOffset(contract.worldSeed, context.combatFrame, actorId, unit, target, state)
             context.pendingEvents += Event("projectile-fired", unit.unitId)
             return
@@ -287,6 +299,7 @@ internal class CombatSimulation(private val context: SimulationContext) {
             val beamPhase = previous?.scatter ?: (
                 OrdinaryWeapon.sample(contract.worldSeed, context.combatFrame, actorId, unit, state.randomCounter, 0, 1000, state) * .001f
                 ).also { state.randomCounter++ }
+            val beamAppearance = ProjectileAppearance.fromDescriptor(weapon.projectile.appearance, ProjectileAppearance.AA_BEAM)
             val beam = previous ?: MutableProjectile(
                 context.nextObjectId,
                 unit.unitId,
@@ -303,7 +316,8 @@ internal class CombatSimulation(private val context: SimulationContext) {
                 sourceWeaponName = definition?.name,
                 damageModifiers = weapon.projectile.damageModifiers,
                 beam = true,
-                appearance = ProjectileAppearance.AA_BEAM,
+                appearance = beamAppearance,
+                hitSound = weapon.projectile.hitSound,
             ).also {
                 context.nextObjectId = Math.addExact(context.nextObjectId, 1L)
                 context.projectiles += it
@@ -317,8 +331,10 @@ internal class CombatSimulation(private val context: SimulationContext) {
             beam.beamSegment = BeamSegment(
                 target.position,
                 target.height,
-                resourceUnitType = (unit.definition.afterburn?.normalForm ?: unit.typeId).takeUnless { it == "aaBeamGunship" },
+                resourceUnitType = (unit.definition.afterburn?.normalForm ?: unit.typeId)
+                    .takeUnless { unit.definition.afterburn == AfterburnProfile.ORIGINAL },
             )
+            if (previous == null) emitWorldSound(weapon.fireSound, muzzle)
             context.pendingProjectileEvents += ProjectileEventObservation(if (previous == null) "born" else "rearmed", projectileObservation(beam))
             context.pendingEvents += Event("projectile-fired", unit.unitId)
             return
@@ -349,6 +365,15 @@ internal class CombatSimulation(private val context: SimulationContext) {
             val mounts = checkNotNull(unit.definition.combat?.namedWeapons).ordered
             AttachmentRetargetMount(mounts.indexOf(definition).also { check(it >= 0) }, definition)
         } else null
+        val fallbackAppearance = when {
+            flame -> ProjectileAppearance.MECH_FLAME
+            bomber -> if (ground == null) ProjectileAppearance.BOMBER_DEPTH_CHARGE else ProjectileAppearance.BOMBER_BOMB
+            unit.attachment != null && weapon.projectile.lightning -> ProjectileAppearance.SPIDER_LIGHTNING
+            weapon.projectile.lightning -> ProjectileAppearance.AMPHIBIOUS_LIGHTNING
+            unit.definition.submarine == null -> ProjectileAppearance.STANDARD
+            UnitLocomotion.isSubmerged(unit) -> ProjectileAppearance.SUBMARINE_TORPEDO
+            else -> ProjectileAppearance.SUBMARINE_MISSILE
+        }
         val projectile = MutableProjectile(
             id,
             unit.unitId,
@@ -378,20 +403,12 @@ internal class CombatSimulation(private val context: SimulationContext) {
             steering = weapon.projectile.steering,
             endOfLife = weapon.projectile.endOfLife,
             lightningSegment = if (weapon.projectile.lightning) LightningSegment(target.position, target.height) else null,
-            appearance = if (flame) ProjectileAppearance.MECH_FLAME
-            else if (bomber) {
-                if (ground == null) ProjectileAppearance.BOMBER_DEPTH_CHARGE else ProjectileAppearance.BOMBER_BOMB
-            } else if (unit.typeId == ModularSpiderRules.LIGHTNING) ProjectileAppearance.SPIDER_LIGHTNING
-            else if (weapon.projectile.lightning) ProjectileAppearance.AMPHIBIOUS_LIGHTNING
-            else if (unit.definition.submarine == null) ProjectileAppearance.STANDARD
-            else if (UnitLocomotion.isSubmerged(unit)) ProjectileAppearance.SUBMARINE_TORPEDO
-            else ProjectileAppearance.SUBMARINE_MISSILE,
+            appearance = ProjectileAppearance.fromDescriptor(weapon.projectile.appearance, fallbackAppearance),
+            hitSound = weapon.projectile.hitSound,
         )
         context.projectiles += projectile
         context.pendingProjectileEvents += ProjectileEventObservation("born", projectileObservation(projectile))
-        weapon.fireSound?.let {
-            context.currentStepState.pendingSoundTriggers += SoundTriggerObservation(it.eventId, position, it.volume, it.pitch)
-        }
+        emitWorldSound(weapon.fireSound, position)
         OrdinaryWeapon.refreshOffset(contract.worldSeed, context.combatFrame, actorId, unit, target, state)
         state.oddShot = !state.oddShot
         context.pendingEvents += Event("projectile-fired", unit.unitId)
@@ -495,6 +512,7 @@ internal class CombatSimulation(private val context: SimulationContext) {
         if (unit.pointDefense == null) return
         val teams = checkNotNull(context.currentScenario).players.associate { it.playerId to it.teamId }
         val shot = PointDefense.advance(unit, delta, context.projectiles, context.units, teams) ?: return
+        emitWorldSound(unit.definition.pointDefense?.fireSound, PointDefense.muzzle(unit))
         context.pendingProjectileEvents += ProjectileEventObservation(
             "deflected",
             projectileObservation(shot),
@@ -586,6 +604,9 @@ internal class CombatSimulation(private val context: SimulationContext) {
                 context.projectiles.remove(projectile)
                 continue
             }
+            if (projectile.nuclearTarget != null && projectile.age == 0f) {
+                emitWorldSound("reforge:events/nuke-launch", projectile.position, .27f, .8f)
+            }
             val hit = if (projectile.nuclearTarget != null) BallisticFlight.move(projectile, projectile.nuclearTarget, 0f, delta)
             else if (projectile.instant && projectile.ground == null) {
                 projectile.remainingLife = maxOf(0.0, projectile.remainingLife - delta)
@@ -615,8 +636,10 @@ internal class CombatSimulation(private val context: SimulationContext) {
                     applyDamage(checkNotNull(target), projectile.damage, projectile.damageModifiers, killerOwner)
                 } else null
                 if (projectile.splash != null) applyOrdinarySplash(projectile)
-                if (projectile.appearance == ProjectileAppearance.BOMBER_BOMB) {
-                    context.currentStepState.pendingSoundTriggers += SoundTriggerObservation("reforge:events/bomber-impact", projectile.position, .5f)
+                if (projectile.hitSound != null) {
+                    emitWorldSound(projectile.hitSound, projectile.position)
+                } else if (projectile.appearance == ProjectileAppearance.BOMBER_BOMB) {
+                    emitWorldSound("reforge:events/bomber-impact", projectile.position, .5f)
                 }
                 context.pendingProjectileEvents += ProjectileEventObservation("impact", projectileObservation(projectile), appliedDamage)
                 projectile.hitApplied = true
@@ -658,9 +681,10 @@ internal class CombatSimulation(private val context: SimulationContext) {
             acceleration = profile.acceleration,
             splash = profile.splash,
             damageModifiers = profile.damageModifiers,
-            appearance = parent.appearance,
+            appearance = ProjectileAppearance.fromDescriptor(profile.appearance, parent.appearance),
             sourceOwnerId = parent.sourceOwnerId,
             steering = profile.steering,
+            hitSound = profile.hitSound,
             derivedOnExpiry = true,
         )
         context.projectiles += child
@@ -980,6 +1004,7 @@ internal class CombatSimulation(private val context: SimulationContext) {
         target.angularVelocity = 0.0
         target.clearWeaponTargets()
         context.matchRules.onUnitDestroyed(target, killerPlayerId)
+        emitWorldSound(target.definition.deathSound, target.position)
         context.pendingEvents += Event("unit-died", target.unitId)
         target.definition.deathExplosion?.takeIf {
             target.constructionProgress >= 1f && (!it.nuclear || checkNotNull(context.currentScenario).nukesEnabled)

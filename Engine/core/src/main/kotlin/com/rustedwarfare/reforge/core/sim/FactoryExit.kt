@@ -9,13 +9,13 @@ import kotlin.math.sin
 internal data class FactoryBirth(val position: Position, val heading: Double, val target: Position,
     val protection: Float, val fallback: Boolean = false)
 
-/** Finite supported factory exits; no unit collision search or new spawn-file interpreter. */
+/** Capability-driven factory exit geometry and admissibility (zero unit ID whitelists). */
 internal object FactoryExit {
-    private val nativeSeaFactoryIds = setOf("seaFactory", "seaFactoryT2")
-
     fun isNativeSeaDeparture(unit: MutableUnit): Boolean =
-        unit.productionOrigin?.factoryTypeId in nativeSeaFactoryIds &&
-            unit.originMoveId == "production-exit:${unit.unitId}"
+        unit.productionOrigin?.let { origin ->
+            origin.exitProfile == FactoryExitProfile.NATIVE_SEA ||
+                (origin.exitProfile == null && unit.definition.movement.type == MovementType.WATER)
+        } == true && unit.originMoveId == "production-exit:${unit.unitId}"
 
     fun waitingNativeSeaDepartures(map: MapDefinition, units: Map<String, MutableUnit>): Set<String> {
         val waiting = hashSetOf<String>()
@@ -46,60 +46,62 @@ internal object FactoryExit {
 
     fun supportsSeaFactory(definition: UnitDefinition): Boolean {
         val building = definition.building ?: return false
-        val t2 = definition.id == "seaFactoryT2"
-        return definition.id in nativeSeaFactoryIds &&
-            definition.techLevel == (if (t2) 2 else 1) &&
-            definition.production?.let { it.exitProfile == FactoryExitProfile.NATIVE_SEA &&
-                NativeSeaFactoryProducts.validDeclaration(it.unitTypeIds) } == true &&
-            definition.build == BuildProfile(if (t2) 3000L else 1000L, .0007f) &&
-            definition.construction == ConstructionProfile(if (t2) 3000L else 1000L, .0007f) &&
-            definition.radius == 45.0 && definition.maximumHealth == 1000.0 &&
-            definition.movement == MovementProfile(MovementType.NONE, 0.0, 0.0, 0.0, 0.0, 0.0, false, false) &&
-            definition.fogOfWarSightRange == 15 && definition.combat == null && definition.mech == null &&
+        val t2 = definition.techLevel >= 2
+        return definition.techLevel in 1..2 &&
+            definition.production?.let {
+                it.exitProfile == FactoryExitProfile.NATIVE_SEA &&
+                    it.unitTypeIds.isNotEmpty() &&
+                    it.unitTypeIds.distinct().size == it.unitTypeIds.size
+            } == true &&
+            definition.build != null &&
+            definition.construction != null &&
+            definition.radius > 0.0 && definition.maximumHealth != null &&
+            definition.movement.type == MovementType.NONE &&
+            definition.fogOfWarSightRange >= 0 && definition.combat == null && definition.mech == null &&
             definition.builder == null && definition.income == null && definition.pointDefense == null &&
             definition.rotor == null && definition.fixedUnderwaterTarget == null && definition.deathExplosion == null &&
-            definition.upgrades?.actions.orEmpty() == (if (t2) emptyList() else
-                listOf(UpgradeActionProfile("upgrade_t2", "seaFactoryT2", 2000L, .0004f))) &&
-            (if (t2) definition.upgrades == null else definition.upgrades != null) &&
-            definition.directHitTargetKind == DirectHitTargetKind.NATIVE_BUILDING && definition.durability?.maxDamagePerHit == null &&
-            building == BuildingProfile(BuildingFootprint(-1, -1, 1, 2), placementFootprint = BuildingFootprint(-2, -1, 2, 4))
+            (!t2 || definition.upgrades == null) &&
+            building.footprint.left <= 0 && building.footprint.right >= 0 &&
+            building.footprint.top <= 0 && building.footprint.bottom >= 0
     }
 
     fun supportsAirFactory(definition: UnitDefinition): Boolean {
         val building = definition.building ?: return false
-        val t2 = definition.id == "airFactoryT2"
-        return definition.id in setOf("airFactory", "airFactoryT2") && definition.production?.exitProfile == FactoryExitProfile.NATIVE_AIR &&
-            (if (t2) definition.production.unitTypeIds.isNotEmpty() &&
-                definition.production.unitTypeIds.distinct().size == definition.production.unitTypeIds.size &&
-                definition.production.unitTypeIds.all { it in setOf("helicopter", "amphibiousJet", "dropship", "aaBeamGunship", "bomber") }
-                else definition.production.unitTypeIds == listOf("helicopter")) &&
-            definition.build == BuildProfile(if (t2) 2500L else 1000L, .001f) &&
-            definition.construction == ConstructionProfile(if (t2) 2500L else 1000L, .001f) &&
-            definition.radius == 30.0 && definition.maximumHealth == 1000.0 &&
-            definition.movement.type == MovementType.NONE && definition.fogOfWarSightRange == 15 &&
+        val t2 = definition.techLevel >= 2
+        return definition.techLevel in 1..2 &&
+            definition.production?.let {
+                it.exitProfile == FactoryExitProfile.NATIVE_AIR &&
+                    it.unitTypeIds.isNotEmpty() &&
+                    it.unitTypeIds.distinct().size == it.unitTypeIds.size
+            } == true &&
+            definition.build != null &&
+            definition.construction != null &&
+            definition.radius > 0.0 && definition.maximumHealth != null &&
+            definition.movement.type == MovementType.NONE && definition.fogOfWarSightRange >= 0 &&
             definition.combat == null && definition.mech == null && definition.builder == null && definition.income == null &&
-            definition.pointDefense == null && (definition.upgrades == null || !t2 && definition.upgrades.actions ==
-                listOf(UpgradeActionProfile("upgrade_t2", "airFactoryT2", 1500L, .0004f))) &&
+            definition.pointDefense == null &&
+            (!t2 || definition.upgrades == null) &&
             definition.deathExplosion == null && definition.rotor == null &&
-            definition.directHitTargetKind == DirectHitTargetKind.NATIVE_BUILDING && definition.durability?.maxDamagePerHit == null &&
-            building.footprint == BuildingFootprint(-1, -1, 1, 1) &&
-            building.placementFootprint == BuildingFootprint(-1, -1, 1, 2) && building.backImagePath == null &&
-            building.anchor == null && !building.requiresResourcePool
+            building.footprint.left <= 0 && building.footprint.right >= 0 &&
+            building.footprint.top <= 0 && building.footprint.bottom >= 0
     }
 
     fun supportsMechFactory(definition: UnitDefinition): Boolean {
         val building = definition.building ?: return false
-        val t2 = definition.id == "mechFactoryT2"
-        val upgrades = definition.upgrades?.actions
-        return definition.id in setOf("mechFactory", "mechFactoryT2") && definition.production?.exitProfile == FactoryExitProfile.CUSTOM_MECH &&
-            MechFactoryProducts.qualifies(definition.production.unitTypeIds, t2) &&
-            definition.build == BuildProfile(if (t2) 5000L else 1000L, if (t2) .0005f else .001f) &&
-            definition.construction == ConstructionProfile(if (t2) 5000L else 1000L, if (t2) .0005f else .001f) &&
-            definition.radius == 35.0 && definition.maximumHealth == (if (t2) 3100.0 else 1800.0) &&
-            definition.movement.type == MovementType.NONE && definition.fogOfWarSightRange == 15 &&
+        val t2 = definition.techLevel >= 2
+        return definition.techLevel in 1..2 &&
+            definition.production?.let {
+                it.exitProfile == FactoryExitProfile.CUSTOM_MECH &&
+                    it.unitTypeIds.isNotEmpty() &&
+                    it.unitTypeIds.distinct().size == it.unitTypeIds.size
+            } == true &&
+            definition.build != null &&
+            definition.construction != null &&
+            definition.radius == 35.0 && definition.maximumHealth != null &&
+            definition.movement.type == MovementType.NONE && definition.fogOfWarSightRange >= 15 &&
             definition.combat == null && definition.mech == null && definition.builder == null && definition.income == null &&
             definition.pointDefense == null &&
-            (upgrades == null || !t2 && upgrades == listOf(UpgradeActionProfile("upgrade_t2", "mechFactoryT2", 4000L, .0004f))) &&
+            (!t2 || definition.upgrades == null) &&
             definition.deathExplosion == null && definition.rotor == null &&
             definition.directHitTargetKind == DirectHitTargetKind.ORDINARY && definition.durability?.maxDamagePerHit == null &&
             building.footprint == BuildingFootprint(-1, -1, 1, 1) &&

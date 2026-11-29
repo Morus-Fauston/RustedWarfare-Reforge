@@ -493,7 +493,7 @@ internal class UnitSourceReader(
                     key in schema.timeFields || (sectionKind(section) to key) in schema.timeFieldLocations ->
                         value.isNumber || (value.isString && (value.asString().endsWith('s') || value.asString().contains("\${")))
                     section.startsWith("ability_") -> when (key) {
-                        "type", "passengerMovement", "unloadTerrain", "weapon", "effect" -> value.isString
+                        "type", "passengerMovement", "unloadTerrain", "weapon", "effect", "shoot_sound", "shoot_sound_event" -> value.isString
                         "startAtZero", "locked" -> value.isBoolean
                         else -> value.isNumber
                     }

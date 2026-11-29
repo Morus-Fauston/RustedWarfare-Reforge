@@ -6,11 +6,10 @@ import com.rustedwarfare.reforge.core.content.OrdinaryUpgradeContent
 import com.rustedwarfare.reforge.core.content.UnitDefinition
 import java.util.Collections
 
-/** Trusted finite registration, never a scenario, protocol or content-plugin option. */
+/** Open upgrade registration override; optional extra constraints for scenario harnesses. */
 internal class UpgradeRegistration(extraTurrets: Map<String, Map<String, OrdinaryUpgradeContent.TurretTarget>> = emptyMap()) {
     val turrets: Map<String, Map<String, OrdinaryUpgradeContent.TurretTarget>> = Collections.unmodifiableMap(
-        (mapOf("c_turret_t1" to OrdinaryUpgradeContent.turret) + extraTurrets).mapValues {
-            Collections.unmodifiableMap(LinkedHashMap(it.value)) })
+        extraTurrets.mapValues { Collections.unmodifiableMap(LinkedHashMap(it.value)) })
 }
 
 internal data class OrdinaryUpgradeChange(val upgrades: OrdinaryUpgrades, val ledger: ProductionLedger,
@@ -34,8 +33,23 @@ internal class OrdinaryUpgrades private constructor(private val definitions: Map
                 UpgradeQueues.initial(emptySet()))
         }
 
-        fun baseTypeId(typeId: String): String? = OrdinaryUpgradeContent.baseTypeId(typeId)
-        fun constructionBaseTypeId(typeId: String): String? = OrdinaryUpgradeContent.constructionBaseTypeId(typeId)
+        fun canContinueTarget(builderTypes: List<String>, targetTypeId: String, definitions: Map<String, UnitDefinition>): Boolean {
+            if (targetTypeId in builderTypes) return true
+            val queue = ArrayDeque<String>()
+            val visited = mutableSetOf<String>()
+            for (root in builderTypes) {
+                if (visited.add(root)) queue.addLast(root)
+            }
+            while (queue.isNotEmpty()) {
+                val currentId = queue.removeFirst()
+                val actions = definitions[currentId]?.upgrades?.actions.orEmpty()
+                for (action in actions) {
+                    if (action.targetTypeId == targetTypeId) return true
+                    if (visited.add(action.targetTypeId)) queue.addLast(action.targetTypeId)
+                }
+            }
+            return false
+        }
     }
 
     private fun withQueues(next: UpgradeQueues) = if (next === queues) this else OrdinaryUpgrades(definitions, next)
@@ -107,9 +121,9 @@ internal class OrdinaryUpgrades private constructor(private val definitions: Map
             UnitShield.afterConversion(unit, definition.shield) else unit.shield
         val oldMaximum = checkNotNull(unit.definition.maximumHealth).toFloat()
         val nextMaximum = checkNotNull(definition.maximumHealth).toFloat()
-        // Native sea/air tier setters change their menu/appearance without writing HP.
+        // Native sea/air tier setters change their menu/appearance without scaling current HP.
         val nativeTier = FactoryExit.supportsSeaFactory(unit.definition) || FactoryExit.supportsAirFactory(unit.definition)
-        val health = if (nativeTier) checkNotNull(unit.health)
+        val health = if (nativeTier) minOf(checkNotNull(unit.health), nextMaximum.toDouble())
             else (checkNotNull(unit.health).toFloat() / oldMaximum * nextMaximum).toDouble()
         require(health.isFinite() && health in 0.0..nextMaximum.toDouble()) { "Converted health must remain finite and bounded" }
         unit.typeId = definition.id

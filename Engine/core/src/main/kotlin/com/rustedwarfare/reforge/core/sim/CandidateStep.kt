@@ -5,7 +5,6 @@ import com.rustedwarfare.reforge.core.navigation.*
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.NautilusRules
-import com.rustedwarfare.reforge.core.content.ScoutBotRules
 import com.rustedwarfare.reforge.core.navigation.PlanningTerrain
 import com.rustedwarfare.reforge.core.navigation.PathSearchSample
 import com.rustedwarfare.reforge.core.navigation.PlanningWorkSample
@@ -242,7 +241,7 @@ internal data class StepState(
             unit.scoutOrigin?.let { birth ->
                 val source = units[birth.sourceUnitId]
                 require(
-                    unit.definition.id in ScoutBotRules.ids &&
+                    unit.definition.maintenance == com.rustedwarfare.reforge.core.content.MaintenanceProfile.SCOUT_BOT &&
                         (source == null || NautilusRules.supports(source.definition)) &&
                         unit.productionOrigin == null &&
                         birth.projectileId in 1L..<checkNotNull(unit.objectId) &&

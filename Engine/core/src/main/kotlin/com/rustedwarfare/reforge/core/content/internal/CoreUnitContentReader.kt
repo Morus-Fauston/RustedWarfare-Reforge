@@ -529,7 +529,11 @@ internal object CoreUnitContentReader {
             )
         } else null
 
-        val shield = ShieldContent.read(path, loaded)
+        val shield = ShieldContent.read(
+            path,
+            loaded,
+            otherTypes = setOf("pointDefense", "blink", "transport", "navalInterception", "deathExplosion"),
+        )
         val energy = sections["core"]?.get("energyMax")?.let {
             EnergyProfile(
                 maximum = number("core", "energyMax", positive = true).toFloat(),
@@ -599,6 +603,8 @@ internal object CoreUnitContentReader {
             builder = builder,
             construction = constructionProfile,
             income = income,
+            directHitTargetKind = if (isBuilding) DirectHitTargetKind.NATIVE_BUILDING else DirectHitTargetKind.ORDINARY,
+            pointDefense = PointDefenseContent.read(path, loaded),
             shield = shield,
             shieldImagePath = resolveImage("graphics", "image_shield", optional = true),
             shadowImagePath = resolveImage("graphics", "image_shadow", optional = true),
@@ -615,6 +621,7 @@ internal object CoreUnitContentReader {
             displayTextZh = sections["core"]?.get("displayText_zh"),
             displayDescription = sections["core"]?.get("displayDescription"),
             displayDescriptionZh = sections["core"]?.get("displayDescription_zh"),
+            isBio = optionalBoolean("core", "isBio", false),
         )
     }
 }

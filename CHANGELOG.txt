@@ -1,3 +1,10 @@
+v0.6.26 (2026-11-30 01:26)
+  架构改进: 清零 ScenarioValidation、MaintenanceRules、UpgradeRules 与 OrdinaryUpgrades 中的历史单位 ID 准入锁、20 建筑底价字典及海空机甲/经济/炮塔封闭升级分支，全面开放基于能力特征、DFS 防环、动态图续航与血量上限钳位的建造维护升级链；清除 BuildingWork、Transport（全面接通 transportSlots 多格运载）、FactoryExit（消费 ProducedOrigin.exitProfile 与 NativeSeaFactoryProducts）、CandidateStep（MaintenanceProfile.SCOUT_BOT）与 CombatTargetQuery L55（MovementType.WATER 且完整保留 P018 迷雾守卫）全部子系统硬编码单位 ID 锁
+  新增: 开放 Model.ProjectileAppearance 与 CombatSimulation 开火/点防/命中/死亡爆炸全链路（含 spawnExpiryPayload 与结构化 ability_ 点防 shoot_sound），接通 #1-#21 开放世界声音事件（仅在声明音效时发射）及十六进制颜色/尺寸/贴图槽/largeHitEffect 数据驱动弹体外观，补齐 UnitDefinition.isBio 与 CoreUnitContentReader 对 PointDefenseContent 的结构化接线
+  技术: 新增 EngP019002OpenRulesAndSoundTest（10 文件源码硬编码扫描守卫、多分支与降血量工厂升级、多格运载、非 builder 两栖建造、#1-#21 全声音事件及 CoreUnitContentReader 端到端加载），通过全量 :core:test（1684/1684，含 NavigationModuleArchitectureGuardTest 2/2）、BatchScenarioWorkerParityTest、build-economy / maintenance-defense / production-combat 公开套件及双根 workspace_layout.py 校验（未触碰 Engine/client 与 core/knowledge），经独立非作者代码整审及定向复核 APPROVE（0 必修/0 建议）
+
+====
+
 v0.6.25 (2026-11-29 23:47)
   架构改进: 归并 core/content 层 38 分支旧特判包能力路由为统一表驱动分派并新增通用声明式 CoreUnitContentReader（支持 camelCase 单位身份、ADR-007 原版 INI copyFrom 逗号倒序合并、段内 copyFrom 短名继承、@copyFrom_skipThisSection 跳过段清除及 ${...} 算术求值，并完整保留 P020 胶囊碰撞、canTurnInPlace、linearThrottle 与 reverseSpeedPercentage 字段）；清退 FactoryContentReader 固定 PNG 尺寸锁，提取预编译正则常量 ContentPatterns，并将 ContentPackReader 单张 PNG 校验合并为单次读盘；建成内置 reforge:core 骨架（CoreModCatalog 18 项原生 overrideAndReplace 映射与 experiementalCarrier/gunBoat/c_helicopter 规范化别名转发）
   新增: 公开 UnitDefinition 与 MapDefinition 九期 AI 零硬编码自省 API（单/多武器对空/对地/对潜布尔判定、有效最小最大射程、linkDelayWithTurret 链路去重持续 DPS、溅射半径、canConstruct、产出/能耗、核弹/反核造价与射程、潜航速度、运载槽及地图阻挡/水域/悬崖查询）与 9% ai_* 造价软上限标签；定义开放 #1-#21 世界声音事件（严格隔离 #22-#30 客户端音效）及数据驱动弹体外观模型

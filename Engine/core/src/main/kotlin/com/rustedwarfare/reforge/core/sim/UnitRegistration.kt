@@ -103,7 +103,7 @@ internal object UnitRegistration {
             if (customProducer) factory.height else definition.movement.flight?.startingHeightOffset ?: 0.0)
         val reachable = MapBounds.containsHull(input.map, birth.target, birth.heading, definition.movementCollision)
         val born = register(state, input, spawn, identity.objectId, identity.updateKey,
-            ProducedOrigin(factory.unitId, factory.typeId, completed.typeId), birth.protection, identity) { unit ->
+            ProducedOrigin(factory.unitId, factory.typeId, completed.typeId, factory.definition.production?.exitProfile), birth.protection, identity) { unit ->
             if (customProducer) unit.nativeTransportPlacement = true
             val rally = factory.factoryRally.takeIf { factory.definition.production?.rallyEnabled == true }
             if (reachable) {
