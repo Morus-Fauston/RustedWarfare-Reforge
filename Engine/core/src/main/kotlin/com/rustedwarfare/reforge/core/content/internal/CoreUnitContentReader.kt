@@ -1,0 +1,620 @@
+package com.rustedwarfare.reforge.core.content.internal
+
+import com.rustedwarfare.reforge.core.content.*
+import java.io.IOException
+import java.nio.file.InvalidPathException
+import java.nio.file.Path
+
+/**
+ * Unified declarative `v2` unit reader for `reforge:core` and general authored units across INI, JSON, and Hjson
+ * (ADR-007 / ADR-017). Contains zero unit-ID whitelists, zero fixed PNG dimension locks, and full support for
+ * camelCase identities, `overrideAndReplace`, `ADR-018` capsule/kinematics fields, `#1~#21` world sound events,
+ * data-driven projectile appearance, and 9% `ai_*` equivalent annotations.
+ */
+internal object CoreUnitContentReader {
+    private val coreFields = setOf(
+        "name", "overrideAndReplace", "class", "displayLocaleKey",
+        "displayText", "displayText_zh", "displayDescription", "displayDescription_zh",
+        "price", "reclaimPrice", "maxHp", "mass", "techLevel", "buildSpeed",
+        "radius", "displayRadius", "fogOfWarSightRange",
+        "isBio", "isBuilding", "footprint", "constructionFootprint",
+        "buildingSelectionOffset", "buildingToFootprintOffsetX", "buildingToFootprintOffsetY",
+        "placeOnlyOnResPool", "softCollisionOnAll", "transportSlotsNeeded",
+        "selfRegenRate", "maxShield", "shieldRegen", "startShieldAtZero",
+        "energyMax", "energyRegen", "energyRegenWhenRecharging", "energyNeedsToRechargeToFull", "dieOnZeroEnergy",
+        "generation_resources", "generation_credits", "generation_delay",
+        "nanoRange", "nanoRepairSpeed", "nanoBuildSpeed",
+        "canRepairBuildings", "canRepairUnits", "autoRepair", "canReclaimResources", "isBuilder",
+        "nanoFactorySpeed", "productionUnits", "constructionTypes", "initialWeaponFlagZero",
+        "showRangeUIGuide", "explodeTypeOnDeath", "effectOnDeath", "hideScorchMark", "numBitsOnDeath",
+        "death_sound", "death_sound_vol", "death_sound_event",
+    ) + AiHintContent.allFields
+
+    private val graphicsFields = setOf(
+        "total_frames", "image", "image_wreak", "image_turret", "image_back",
+        "image_back_always_use_full_image", "image_shadow", "image_shield",
+        "imageScale", "turretImageScale", "shadowOffsetX", "shadowOffsetY",
+        "animation_moving_start", "animation_moving_end", "animation_moving_speed", "dustEffect",
+        "lock_body_rotation_with_main_turret", "lock_leg_rotation_with_main_turret",
+    )
+
+    private val attackFields = setOf(
+        "canAttack", "canAttackFlyingUnits", "canAttackLandUnits", "canAttackUnderwaterUnits",
+        "turretSize", "turretTurnSpeed", "maxAttackRange", "shootDelay",
+        "turretMultiTargeting", "turretRotateWithBody", "attackMovement",
+    )
+
+    private val turretFields = setOf(
+        "x", "y", "projectile", "delay", "limitingRange", "limitingMinRange",
+        "canAttackLandUnits", "canAttackFlyingUnits", "canAttackUnderwaterUnits",
+        "warmup", "warmupCallDownRate", "warmupNoReset", "warmupShootDelayTransfer",
+        "canShoot", "canAttack", "canAttackMaxAngle", "turnSpeed", "turnSpeedAcceleration", "turnSpeedDeceleration",
+        "attachedTo", "slave", "linkDelayWithTurret", "limitingAngle", "idleDir", "idleDirReversing",
+        "canAttackCondition", "barrelY", "size", "barrelX", "barrelOffsetX_onOddShots",
+        "recoilOffset", "recoilOutTime", "recoilReturnTime",
+        "shoot_sound", "shoot_sound_vol", "shoot_sound_pitch_min", "shoot_sound_pitch_max", "shoot_sound_event",
+        "shoot_flame", "shoot_light", "invisible", "image", "image_drawOffsetX", "image_drawOffsetY",
+        "energyUsage", "idleSweepAngle", "idleSweepDelay", "idleSweepSpeed", "shouldResetTurret",
+        "chargeEffectImage",
+    )
+
+    private val projectileFields = setOf(
+        "directDamage", "life", "speed", "targetSpeed", "targetSpeedAcceleration",
+        "frame", "drawType", "drawSize", "color", "image",
+        "ballistic", "ballistic_delaymove_height", "ballistic_height", "autoTargetingOnDeadTarget",
+        "targetGround", "targetGroundSpread", "areaDamage", "areaRadius", "areaExpandTime",
+        "initialUnguidedSpeedHeight", "gravity", "trueGravity",
+        "instant", "instantReuseLast", "lightingEffect", "laserEffect",
+        "beamImage", "beamStartImage", "beamEndImage",
+        "shieldDamage", "shieldDamageMultiplier", "shieldDefection", "buildingDamage", "buildingDamageMultiplier",
+        "deflectionPower", "flameWeapon", "turnSpeed", "turnSpeedWhenNear",
+        "spawnProjectilesOnEndOfLife", "largeHitEffect", "lightColor", "lightSize",
+        "hit_sound", "hit_sound_vol", "hit_sound_event",
+    )
+
+    private val movementFields = setOf(
+        "movementType", "moveSpeed", "moveAccelerationSpeed", "moveDecelerationSpeed",
+        "maxTurnSpeed", "turnAcceleration", "moveSlidingMode", "moveIgnoringBody", "moveSlidingDir",
+        "reverseSpeedPercentage", "canTurnInPlace", "linearThrottle",
+        "targetHeight", "targetHeightDrift", "heightChangeRate", "slowDeathFall", "landOnGround",
+        "hoverHeight", "hoverDrift", "hoverStep", "hoverPeriod",
+    ) + MovementCollisionContent.fields
+
+    private val aiSectionFields = setOf(
+        "buildPriority", "upgradedFrom", "maxEachBase", "maxGlobal",
+        "noneInBaseExtraPriority", "noneGlobalExtraPriority",
+        "recommendedInEachBasePriorityIfUnmet", "recommendedInEachBaseNum",
+    ) + AiHintContent.allFields
+
+    private val actionFields = setOf(
+        "convertTo", "price", "buildSpeed", "addCredits", "text", "description", "descriptionAddUnitStats",
+        "displayType", "iconExtraImage", "iconExtraColor", "canPlayerCancel", "allowMultipleInQueue",
+        "cannotMove", "highPriorityQueue", "ignoreFactorySpeed", "isVisible", "autoTrigger",
+        "resourceAmount", "resourceAmount_setValue", "addActionCooldownTime",
+    )
+
+    private val fields = mapOf(
+        "core" to coreFields,
+        "graphics" to graphicsFields,
+        "attack" to attackFields,
+        "turret_1" to turretFields,
+        "projectile_1" to projectileFields,
+        "movement" to movementFields,
+        "ai" to aiSectionFields,
+        "action_1" to actionFields,
+    )
+
+    private val numericFields = setOf(
+        "price", "reclaimPrice", "maxHp", "mass", "techLevel", "buildSpeed",
+        "radius", "displayRadius", "fogOfWarSightRange", "buildingSelectionOffset",
+        "buildingToFootprintOffsetX", "buildingToFootprintOffsetY", "softCollisionOnAll",
+        "transportSlotsNeeded", "selfRegenRate", "maxShield", "shieldRegen",
+        "energyMax", "energyRegen", "energyRegenWhenRecharging",
+        "generation_credits", "generation_delay", "nanoRange", "nanoRepairSpeed", "nanoBuildSpeed",
+        "nanoFactorySpeed", "numBitsOnDeath", "death_sound_vol",
+        "total_frames", "imageScale", "turretImageScale", "shadowOffsetX", "shadowOffsetY",
+        "turretSize", "turretTurnSpeed", "maxAttackRange", "shootDelay",
+        "x", "y", "delay", "limitingRange", "limitingMinRange",
+        "warmup", "warmupCallDownRate", "warmupShootDelayTransfer", "canAttackMaxAngle",
+        "turnSpeed", "turnSpeedAcceleration", "turnSpeedDeceleration", "limitingAngle",
+        "idleDir", "idleDirReversing", "barrelY", "size", "barrelX", "barrelOffsetX_onOddShots",
+        "recoilOffset", "recoilOutTime", "recoilReturnTime", "shoot_sound_vol",
+        "shoot_sound_pitch_min", "shoot_sound_pitch_max", "image_drawOffsetX", "image_drawOffsetY",
+        "energyUsage", "idleSweepAngle", "idleSweepDelay", "idleSweepSpeed",
+        "directDamage", "life", "speed", "targetSpeed", "targetSpeedAcceleration",
+        "frame", "drawType", "drawSize", "ballistic_delaymove_height", "ballistic_height",
+        "targetGroundSpread", "areaDamage", "areaRadius", "areaExpandTime",
+        "initialUnguidedSpeedHeight", "gravity", "trueGravity",
+        "shieldDamage", "shieldDamageMultiplier", "shieldDefection", "buildingDamage", "buildingDamageMultiplier",
+        "deflectionPower", "turnSpeedWhenNear", "lightSize", "hit_sound_vol",
+        "moveSpeed", "moveAccelerationSpeed", "moveDecelerationSpeed", "maxTurnSpeed", "turnAcceleration",
+        "moveSlidingDir", "reverseSpeedPercentage", "targetHeight", "targetHeightDrift", "heightChangeRate",
+        "hoverHeight", "hoverDrift", "hoverStep", "hoverPeriod",
+        "buildPriority", "maxEachBase", "maxGlobal", "noneInBaseExtraPriority", "noneGlobalExtraPriority",
+        "recommendedInEachBasePriorityIfUnmet", "recommendedInEachBaseNum", "addCredits",
+    ) + MovementCollisionContent.dimensions + AiHintContent.numericFields
+
+    private val booleanFields = setOf(
+        "dont_load", "isBio", "isBuilding", "placeOnlyOnResPool", "startShieldAtZero",
+        "energyNeedsToRechargeToFull", "dieOnZeroEnergy", "canRepairBuildings", "canRepairUnits",
+        "autoRepair", "canReclaimResources", "isBuilder", "initialWeaponFlagZero",
+        "showRangeUIGuide", "hideScorchMark", "image_back_always_use_full_image",
+        "lock_body_rotation_with_main_turret", "lock_leg_rotation_with_main_turret",
+        "canAttack", "canAttackFlyingUnits", "canAttackLandUnits", "canAttackUnderwaterUnits",
+        "turretMultiTargeting", "turretRotateWithBody", "warmupNoReset", "canShoot", "slave",
+        "invisible", "shouldResetTurret", "ballistic", "autoTargetingOnDeadTarget", "targetGround",
+        "instant", "instantReuseLast", "lightingEffect", "laserEffect", "flameWeapon", "largeHitEffect",
+        "moveSlidingMode", "moveIgnoringBody", "canTurnInPlace", "linearThrottle", "slowDeathFall",
+        "canPlayerCancel", "allowMultipleInQueue", "cannotMove", "highPriorityQueue", "ignoreFactorySpeed", "isVisible",
+    )
+
+    private val textFields = (fields.values.flatten().toSet() - numericFields - booleanFields)
+
+    private val schema = UnitContentSchema(
+        fields = fields,
+        numericFields = numericFields,
+        booleanFields = booleanFields,
+        textFields = textFields,
+        dynamicWeapons = true,
+        dynamicActions = true,
+        timeFields = setOf("buildSpeed", "shootDelay", "delay"),
+        timeFieldLocations = setOf("action_1" to "buildSpeed"),
+        landAttackCondition = true,
+        structuredAbilities = true,
+        blinkAbility = true,
+        transportAbility = true,
+        pointDefenseAbility = true,
+        navalInterceptionAbility = true,
+        deathExplosionAbility = true,
+        allowIniCollisionShape = true,
+    )
+
+    fun readWithSources(path: Path, validatePath: (Path) -> Unit = {}): LoadedUnitContent =
+        UnitSourceReader(schema, preRead = validatePath).load(path) { loaded ->
+            definition(path, loaded, validatePath)
+        }
+
+    private fun definition(
+        path: Path,
+        loaded: UnitSourceReader.EffectiveSections,
+        validatePath: (Path) -> Unit,
+    ): UnitDefinition {
+        val sections = loaded.values
+        fun invalid(code: ContentErrorCode, s: String, key: String, ref: String? = null, reason: String): Nothing {
+            val origin = loaded.origins[s to key] ?: UnitSourceReader.Origin(path, s, key)
+            val context = if (origin.chain.size > 1 || origin.section != s) {
+                "; inheritance=${origin.chain.joinToString(" -> ")}; consumer=[$s].$key"
+            } else ""
+            reject(code, origin.path, origin.section, origin.field, ref, reason + context)
+        }
+
+        fun required(s: String, key: String): String = sections[s]?.get(key)?.takeIf { it.isNotBlank() }
+            ?: invalid(ContentErrorCode.MISSING_REQUIRED_FIELD, s, key, reason = "Required unit field is absent or empty")
+
+        fun number(s: String, key: String, default: Double? = null, positive: Boolean = false, signed: Boolean = false): Double {
+            val raw = sections[s]?.get(key) ?: return default ?: required(s, key).toDouble()
+            val value = raw.toDoubleOrNull()
+            if (value == null || !value.isFinite() || (!signed && value < 0.0) || (positive && value <= 0.0)) {
+                invalid(ContentErrorCode.MALFORMED_SYNTAX, s, key, raw, "Expected finite number")
+            }
+            return value
+        }
+
+        fun integer(s: String, key: String, default: Int? = null, positive: Boolean = false): Int {
+            val raw = sections[s]?.get(key) ?: return default ?: required(s, key).toInt()
+            val value = raw.toIntOrNull()
+            if (value == null || value < 0 || (positive && value == 0)) {
+                invalid(ContentErrorCode.MALFORMED_SYNTAX, s, key, raw, "Expected integer")
+            }
+            return value
+        }
+
+        fun optionalBoolean(s: String, key: String, default: Boolean): Boolean = when (val value = sections[s]?.get(key)) {
+            null -> default
+            "true" -> true
+            "false" -> false
+            else -> invalid(ContentErrorCode.MALFORMED_SYNTAX, s, key, value, "Expected boolean")
+        }
+
+        fun parseBuildRate(s: String, key: String): Float {
+            val raw = required(s, key)
+            val seconds = raw.endsWith('s')
+            val parsed = (if (seconds) raw.dropLast(1) else raw).toDoubleOrNull()
+            val rate = parsed?.let { if (seconds) 1.0 / (it * 60.0) else it }?.toFloat()
+            if (rate == null || !rate.isFinite() || rate <= 0f) {
+                invalid(ContentErrorCode.MALFORMED_SYNTAX, s, key, raw, "Expected finite positive buildSpeed")
+            }
+            return rate
+        }
+
+        fun parseTimeTicks(s: String, key: String, default: Double? = null): Double {
+            val raw = sections[s]?.get(key) ?: return default ?: required(s, key).toDouble()
+            val seconds = raw.endsWith('s')
+            val parsed = (if (seconds) raw.dropLast(1) else raw).toDoubleOrNull()
+            val ticks = parsed?.let { if (seconds) it * 60.0 else it }
+            if (ticks == null || !ticks.isFinite() || ticks <= 0.0) {
+                invalid(ContentErrorCode.MALFORMED_SYNTAX, s, key, raw, "Expected finite positive time")
+            }
+            return ticks
+        }
+
+        fun resolveImage(s: String, key: String, optional: Boolean = false): Path? {
+            val raw = sections[s]?.get(key) ?: if (optional) return null else required(s, key)
+            if (raw.equals("NONE", ignoreCase = true)) {
+                if (optional) return null
+                invalid(ContentErrorCode.BAD_REFERENCE, s, key, raw, "Required image field cannot be NONE")
+            }
+            val originPath = loaded.origins[s to key]?.path ?: path
+            return try {
+                val resolved = resolveReference(originPath, raw, s, key)
+                validatePath(resolved)
+                readPngMetadata(resolved, allowIndexed = true, allowGrayAlpha = true)
+                resolved
+            } catch (failure: ContentReadException) {
+                invalid(failure.error.code, s, key, failure.error.objectRef, failure.error.reason)
+            } catch (failure: InvalidPathException) {
+                invalid(ContentErrorCode.BAD_REFERENCE, s, key, raw, "Invalid image path")
+            } catch (failure: IOException) {
+                invalid(ContentErrorCode.BAD_REFERENCE, s, key, raw, failure.message ?: "Cannot read image")
+            } catch (failure: IllegalArgumentException) {
+                invalid(ContentErrorCode.BAD_REFERENCE, s, key, raw, "Invalid PNG: ${failure.message}")
+            }
+        }
+
+        fun resolveSound(s: String, soundKey: String, eventKey: String, volKey: String, pitchMinKey: String? = null, pitchMaxKey: String? = null): FireSoundProfile? {
+            val token = sections[s]?.get(eventKey) ?: sections[s]?.get(soundKey) ?: return null
+            if (token.equals("NONE", ignoreCase = true)) return null
+            if (WorldSoundEvents.isClientOnlySound(token)) {
+                invalid(ContentErrorCode.UNSUPPORTED_FEATURE, s, eventKey, token, "Client-only UI/alert sound cannot be used in world simulation")
+            }
+            val vol = sections[s]?.get(volKey)?.let { raw ->
+                raw.toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f }
+                    ?: invalid(ContentErrorCode.MALFORMED_SYNTAX, s, volKey, raw, "Expected finite nonnegative sound volume")
+            }
+            val pMin = pitchMinKey?.let { sections[s]?.get(it) }?.let { raw ->
+                raw.toFloatOrNull()?.takeIf { it.isFinite() && it > 0f }
+                    ?: invalid(ContentErrorCode.MALFORMED_SYNTAX, s, pitchMinKey, raw, "Expected finite positive min pitch")
+            }
+            val pMax = pitchMaxKey?.let { sections[s]?.get(it) }?.let { raw ->
+                raw.toFloatOrNull()?.takeIf { it.isFinite() && it > 0f }
+                    ?: invalid(ContentErrorCode.MALFORMED_SYNTAX, s, pitchMaxKey, raw, "Expected finite positive max pitch")
+            }
+            val pitchRange = if (pMin != null || pMax != null) {
+                val lo = pMin ?: pMax!!
+                val hi = pMax ?: pMin!!
+                if (hi < lo) invalid(ContentErrorCode.MALFORMED_SYNTAX, s, pitchMaxKey ?: pitchMinKey!!, "$hi", "pitchMax must be >= pitchMin")
+                SoundPitchRange(lo, hi)
+            } else null
+            return WorldSoundEvents.resolve(token, vol, pitchRange)
+                ?: invalid(ContentErrorCode.BAD_REFERENCE, s, eventKey, token, "Unknown world sound event '$token'")
+        }
+
+        val id = required("core", "name")
+        if (!ContentPatterns.UNIT_ID_REGEX.matches(id)) {
+            invalid(ContentErrorCode.MALFORMED_SYNTAX, "core", "name", id, "Expected a valid unit identity")
+        }
+        val overrides = sections["core"]?.get("overrideAndReplace")
+            ?.split(',')
+            ?.map(String::trim)
+            ?.filter { it.isNotEmpty() && !it.equals("NONE", ignoreCase = true) }
+            .orEmpty()
+
+        val radius = number("core", "radius", positive = true)
+        val displayRadius = number("core", "displayRadius", radius, positive = true)
+        val totalFrames = integer("graphics", "total_frames", 1, positive = true)
+        val bodyImage = resolveImage("graphics", "image")
+            ?: invalid(ContentErrorCode.MISSING_REQUIRED_FIELD, "graphics", "image", reason = "Required unit image is missing")
+        val imageScale = number("graphics", "imageScale", 1.0, positive = true)
+        val sight = integer("core", "fogOfWarSightRange", 15)
+        val maxHp = number("core", "maxHp", positive = true)
+        val techLevel = integer("core", "techLevel", 1).also {
+            if (it !in 1..3) invalid(ContentErrorCode.MALFORMED_SYNTAX, "core", "techLevel", it.toString(), "Expected techLevel in 1..3")
+        }
+
+        val movSec = sections["movement"]
+        val moveTypeName = movSec?.get("movementType") ?: "NONE"
+        val movementType = MovementType.entries.singleOrNull { it.name == moveTypeName }
+            ?: invalid(ContentErrorCode.UNSUPPORTED_FEATURE, "movement", "movementType", moveTypeName, "Unknown movementType")
+        val reversePct = if (movSec?.containsKey("reverseSpeedPercentage") == true) {
+            number("movement", "reverseSpeedPercentage").also {
+                if (it !in 0.0..1.0) invalid(ContentErrorCode.UNSUPPORTED_FEATURE, "movement", "reverseSpeedPercentage", it.toString(), "Expected reverseSpeedPercentage in [0.0, 1.0]")
+            }
+        } else 0.0
+        val canTurnInPlace = optionalBoolean("movement", "canTurnInPlace", true)
+        val linearThrottle = if (movSec?.containsKey("linearThrottle") == true) {
+            optionalBoolean("movement", "linearThrottle", false)
+        } else null
+        val movement = MovementProfile(
+            type = movementType,
+            moveSpeed = number("movement", "moveSpeed", 0.0),
+            moveAccelerationSpeed = number("movement", "moveAccelerationSpeed", 0.0),
+            moveDecelerationSpeed = number("movement", "moveDecelerationSpeed", 0.0),
+            maxTurnSpeed = number("movement", "maxTurnSpeed", 0.0),
+            turnAcceleration = number("movement", "turnAcceleration", 0.0),
+            slidingMode = optionalBoolean("movement", "moveSlidingMode", false),
+            ignoringBody = optionalBoolean("movement", "moveIgnoringBody", false),
+            reverseSpeedPercentage = reversePct,
+            slidingDirection = integer("movement", "moveSlidingDir", 0).takeIf { movSec?.containsKey("moveSlidingDir") == true } ?: -1,
+            hover = if (movementType == MovementType.HOVER) HoverProfile() else null,
+            canTurnInPlace = canTurnInPlace,
+            linearThrottle = linearThrottle,
+        )
+
+        val isBuilding = optionalBoolean("core", "isBuilding", false)
+        val building = if (isBuilding) {
+            fun footprint(k: String, fallback: BuildingFootprint): BuildingFootprint {
+                val raw = sections["core"]?.get(k) ?: return fallback
+                val parts = raw.split(',').map { it.trim().toIntOrNull() }
+                if (parts.size != 4 || parts.any { it == null }) {
+                    invalid(ContentErrorCode.MALFORMED_SYNTAX, "core", k, raw, "Expected 4 footprint integers")
+                }
+                val (l, t, r, b) = parts.map { checkNotNull(it) }
+                return BuildingFootprint(l, t, r, b)
+            }
+            val fp = footprint("footprint", BuildingFootprint(0, 0, 0, 0))
+            val placementFp = footprint("constructionFootprint", fp)
+            val ax = sections["core"]?.get("buildingToFootprintOffsetX")?.toFloatOrNull()
+            val ay = sections["core"]?.get("buildingToFootprintOffsetY")?.toFloatOrNull()
+            val anchor = if (ax != null || ay != null) FootprintAnchor(ax ?: 0f, ay ?: 0f) else null
+            BuildingProfile(
+                footprint = fp,
+                backImagePath = resolveImage("graphics", "image_back", optional = true),
+                anchor = anchor,
+                placementFootprint = placementFp,
+                requiresResourcePool = optionalBoolean("core", "placeOnlyOnResPool", false),
+            )
+        } else null
+
+        val price = sections["core"]?.get("price")?.let { raw ->
+            raw.toLongOrNull()?.takeIf { it >= 0L }
+                ?: invalid(ContentErrorCode.MALFORMED_SYNTAX, "core", "price", raw, "Expected nonnegative integer price")
+        }
+        val buildRate = if (sections["core"]?.containsKey("buildSpeed") == true) parseBuildRate("core", "buildSpeed") else null
+        val buildProfile = if (price != null && buildRate != null && !isBuilding) BuildProfile(price, buildRate) else null
+        val constructionProfile = if (price != null && buildRate != null && isBuilding) ConstructionProfile(price, buildRate) else null
+
+        val projectiles = sections.keys.filter { it.startsWith("projectile_") }.associateWith { section ->
+            val targetGround = optionalBoolean(section, "targetGround", false)
+            val areaDamage = sections[section]?.get("areaDamage")?.let { number(section, "areaDamage").toFloat() }
+            val areaRadius = sections[section]?.get("areaRadius")?.let { number(section, "areaRadius", positive = true).toFloat() }
+            val ground = if (targetGround && areaDamage != null && areaRadius != null) {
+                GroundProjectileProfile(
+                    areaDamage = areaDamage,
+                    areaRadius = areaRadius,
+                    spread = number(section, "targetGroundSpread", 0.0).toFloat(),
+                    initialVerticalSpeed = number(section, "initialUnguidedSpeedHeight", 0.0).toFloat(),
+                    gravity = number(section, "gravity", 0.0).toFloat(),
+                    trueGravity = number(section, "trueGravity", 0.0).toFloat(),
+                )
+            } else null
+            val splash = if (!targetGround && areaDamage != null && areaRadius != null) {
+                OrdinarySplashProfile(areaDamage, areaRadius)
+            } else null
+            val accel = sections[section]?.get("targetSpeed")?.let {
+                LinearProjectileAcceleration(
+                    number(section, "targetSpeed", positive = true),
+                    number(section, "targetSpeedAcceleration", 0.1, positive = true),
+                )
+            }
+            val ballistic = if (optionalBoolean(section, "ballistic", false)) {
+                CustomBallisticProfile(
+                    number(section, "ballistic_delaymove_height", 0.0).toFloat(),
+                    number(section, "ballistic_height", 0.0).toFloat(),
+                )
+            } else null
+            val beam = if (listOf("beamImage", "beamStartImage", "beamEndImage").any { sections[section]?.containsKey(it) == true }) {
+                BeamProfile(
+                    resolveImage(section, "beamImage")
+                        ?: invalid(ContentErrorCode.MISSING_REQUIRED_FIELD, section, "beamImage", reason = "Required beamImage is missing"),
+                    resolveImage(section, "beamStartImage")
+                        ?: invalid(ContentErrorCode.MISSING_REQUIRED_FIELD, section, "beamStartImage", reason = "Required beamStartImage is missing"),
+                    resolveImage(section, "beamEndImage")
+                        ?: invalid(ContentErrorCode.MISSING_REQUIRED_FIELD, section, "beamEndImage", reason = "Required beamEndImage is missing"),
+                )
+            } else null
+            val shieldMul = sections[section]?.get("shieldDamageMultiplier")?.toDoubleOrNull()
+                ?: sections[section]?.get("shieldDamage")?.toDoubleOrNull() ?: 1.0
+            val buildingMul = sections[section]?.get("buildingDamageMultiplier")?.toDoubleOrNull()
+                ?: sections[section]?.get("buildingDamage")?.toDoubleOrNull() ?: 1.0
+            val hitSound = resolveSound(section, "hit_sound", "hit_sound_event", "hit_sound_vol")
+            val visual = ProjectileVisualDescriptor(
+                key = section.removePrefix("projectile_"),
+                imagePath = resolveImage(section, "image", optional = true),
+                drawType = sections[section]?.get("drawType")?.toIntOrNull(),
+                drawSize = sections[section]?.get("drawSize")?.toFloatOrNull(),
+                color = sections[section]?.get("color"),
+                frame = sections[section]?.get("frame")?.toIntOrNull(),
+                largeHitEffect = optionalBoolean(section, "largeHitEffect", false),
+            )
+            ProjectileProfile(
+                directDamage = number(section, "directDamage", 0.0),
+                life = number(section, "life", 60.0, positive = true),
+                speed = number(section, "speed", 1.0),
+                instant = optionalBoolean(section, "instant", false),
+                nonDeflectable = (sections[section]?.get("deflectionPower")?.toDoubleOrNull() ?: 1.0) < 0.0,
+                ground = ground,
+                acceleration = accel,
+                splash = splash,
+                retargetOnDeath = optionalBoolean(section, "autoTargetingOnDeadTarget", false),
+                ballistic = ballistic,
+                lightning = optionalBoolean(section, "lightingEffect", false),
+                damageModifiers = ProjectileDamageModifiers(shieldDamage = shieldMul, building = buildingMul),
+                beam = beam,
+                flame = optionalBoolean(section, "flameWeapon", false),
+                hitSound = hitSound,
+                appearance = visual,
+            )
+        }
+
+        val weaponSections = sections.keys.filter { it.startsWith("turret_") }
+        val turretImage = resolveImage("graphics", "image_turret", optional = true)
+        val deadImage = resolveImage("graphics", "image_wreak", optional = true)
+        val turretScale = number("graphics", "turretImageScale", 1.0, positive = true)
+        val canAttack = optionalBoolean("attack", "canAttack", weaponSections.isNotEmpty())
+        val combat = if (canAttack && weaponSections.isNotEmpty()) {
+            val attackDefaultLand = optionalBoolean("attack", "canAttackLandUnits", true)
+            val attackDefaultAir = optionalBoolean("attack", "canAttackFlyingUnits", false)
+            val attackDefaultSub = optionalBoolean("attack", "canAttackUnderwaterUnits", false)
+            val defaultTurretSize = number("attack", "turretSize", 0.0)
+            val defaultTurnSpeed = number("attack", "turretTurnSpeed", 5.0)
+            val defaultRange = number("attack", "maxAttackRange", 140.0, positive = true)
+            val defaultDelay = parseTimeTicks("attack", "shootDelay", 60.0)
+            val mounts = weaponSections.map { w ->
+                val projName = sections[w]?.get("projectile") ?: projectiles.keys.firstOrNull()?.removePrefix("projectile_")
+                    ?: invalid(ContentErrorCode.MISSING_REQUIRED_FIELD, w, "projectile", reason = "Weapon missing projectile")
+                val proj = projectiles["projectile_$projName"]
+                    ?: invalid(ContentErrorCode.BAD_REFERENCE, w, "projectile", projName, "Unknown projectile '$projName'")
+                val delay = if (sections[w]?.containsKey("delay") == true) parseTimeTicks(w, "delay") else defaultDelay
+                val fireSound = resolveSound(w, "shoot_sound", "shoot_sound_event", "shoot_sound_vol", "shoot_sound_pitch_min", "shoot_sound_pitch_max")
+                NamedWeaponDefinition(
+                    name = w.removePrefix("turret_"),
+                    projectileName = projName,
+                    projectile = proj,
+                    mount = TurretMount(number(w, "x", 0.0, signed = true), number(w, "y", 0.0, signed = true)),
+                    shootDelay = delay,
+                    turretSize = number(w, "size", number(w, "barrelY", defaultTurretSize)),
+                    turnSpeed = number(w, "turnSpeed", defaultTurnSpeed),
+                    turnAcceleration = number(w, "turnSpeedAcceleration", 0.0),
+                    imagePath = resolveImage(w, "image", optional = true) ?: turretImage,
+                    imageScale = turretScale,
+                    recoil = WeaponRecoil(
+                        number(w, "recoilOffset", -2.0, signed = true),
+                        number(w, "recoilOutTime", 4.0, positive = true),
+                        number(w, "recoilReturnTime", 7.0, positive = true),
+                    ),
+                    fireSound = fireSound,
+                    minimumRange = number(w, "limitingMinRange", 0.0),
+                    maximumRange = sections[w]?.get("limitingRange")?.let { number(w, "limitingRange", positive = true) },
+                    canAttackLandUnits = optionalBoolean(w, "canAttackLandUnits", attackDefaultLand),
+                    canAttackFlyingUnits = optionalBoolean(w, "canAttackFlyingUnits", attackDefaultAir),
+                    canAttackUnderwaterUnits = optionalBoolean(w, "canAttackUnderwaterUnits", attackDefaultSub),
+                    warmup = number(w, "warmup", 0.0),
+                    warmupCallDownRate = number(w, "warmupCallDownRate", 4.0),
+                    warmupNoReset = optionalBoolean(w, "warmupNoReset", false),
+                    warmupShootDelayTransfer = number(w, "warmupShootDelayTransfer", 0.0),
+                    canShoot = optionalBoolean(w, "canShoot", optionalBoolean(w, "canAttack", true)),
+                    aimMaxAngle = number(w, "canAttackMaxAngle", 5.0),
+                    attachedTo = sections[w]?.get("attachedTo"),
+                    slave = optionalBoolean(w, "slave", false),
+                    linkDelayWithTurret = sections[w]?.get("linkDelayWithTurret"),
+                    limitingAngle = sections[w]?.get("limitingAngle")?.let { number(w, "limitingAngle", signed = true).takeIf { v -> v >= 0.0 } },
+                    idleDirection = number(w, "idleDir", 0.0, signed = true),
+                    barrelX = sections[w]?.get("barrelX")?.let { number(w, "barrelX", signed = true) },
+                    oddShotOffset = sections[w]?.get("barrelOffsetX_onOddShots")?.let { number(w, "barrelOffsetX_onOddShots", signed = true) },
+                    invisible = optionalBoolean(w, "invisible", false),
+                    imageOffsetX = number(w, "image_drawOffsetX", 0.0, signed = true),
+                    imageOffsetY = number(w, "image_drawOffsetY", 0.0, signed = true),
+                    idleDirectionReversing = sections[w]?.get("idleDirReversing")?.let { number(w, "idleDirReversing", signed = true) },
+                    energyUsage = number(w, "energyUsage", 0.0).toFloat(),
+                )
+            }
+            val primary = mounts.first()
+            CombatProfile(
+                maxHp = maxHp,
+                attackRange = defaultRange,
+                shootDelay = primary.shootDelay,
+                turretSize = primary.turretSize,
+                turretTurnSpeed = primary.turnSpeed,
+                turretTurnAcceleration = primary.turnAcceleration,
+                projectile = primary.projectile,
+                turretImagePath = turretImage,
+                deadImagePath = deadImage,
+                turretImageScale = turretScale,
+                mount = primary.mount,
+                recoil = primary.recoil,
+                fireSound = primary.fireSound,
+                namedWeapons = WeaponCatalog(mounts),
+                multiTargeting = optionalBoolean("attack", "turretMultiTargeting", false),
+                rotateWithBody = optionalBoolean("attack", "turretRotateWithBody", true),
+            )
+        } else null
+
+        val shield = ShieldContent.read(path, loaded)
+        val energy = sections["core"]?.get("energyMax")?.let {
+            EnergyProfile(
+                maximum = number("core", "energyMax", positive = true).toFloat(),
+                regeneration = number("core", "energyRegen", 0.0, signed = true).toFloat(),
+                rechargingRegeneration = number("core", "energyRegenWhenRecharging", 0.0).toFloat(),
+                needsFullRecharge = optionalBoolean("core", "energyNeedsToRechargeToFull", false),
+                dieOnZero = optionalBoolean("core", "dieOnZeroEnergy", false),
+            )
+        }
+        val income = sections["core"]?.get("generation_credits")?.let {
+            IncomeProfile(
+                period = number("core", "generation_delay", 40.0, positive = true).toFloat(),
+                credits = number("core", "generation_credits", 0.0).toFloat(),
+            )
+        } ?: sections["core"]?.get("generation_resources")?.removePrefix("credits=")?.toFloatOrNull()?.let { credits ->
+            IncomeProfile(40f, credits)
+        }
+
+        val unitCost = price ?: 0L
+        val aiHints = AiHintContent.read(path, loaded, unitCost)
+        val deathSound = resolveSound("core", "death_sound", "death_sound_event", "death_sound_vol")
+        val producedIds = sections["core"]?.get("productionUnits")
+            ?.split(',')
+            ?.map(String::trim)
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+        val constructIds = sections["core"]?.get("constructionTypes")
+            ?.split(',')
+            ?.map(String::trim)
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+        val production = if (producedIds.isNotEmpty()) {
+            ProductionProfile(
+                unitTypeIds = producedIds,
+                exitProfile = if (isBuilding) {
+                    if (movementType == MovementType.WATER) FactoryExitProfile.NATIVE_SEA else FactoryExitProfile.NATIVE_LAND
+                } else FactoryExitProfile.AUTHORED_MOBILE,
+                speedMultiplier = number("core", "nanoFactorySpeed", 1.0, positive = true).toFloat(),
+            )
+        } else null
+        val isBuilder = optionalBoolean("core", "isBuilder", false) || sections["core"]?.containsKey("nanoRange") == true || constructIds.isNotEmpty()
+        val builder = if (isBuilder) {
+            BuilderProfile(
+                buildingTypeIds = constructIds,
+                range = number("core", "nanoRange", 85.0, positive = true).toFloat(),
+                repairRate = number("core", "nanoRepairSpeed", 0.2).toFloat(),
+                buildSpeedMultiplier = number("core", "nanoBuildSpeed", 1.0, positive = true).toFloat(),
+            )
+        } else null
+
+        return UnitDefinition(
+            id = id,
+            className = sections["core"]?.get("class") ?: "CustomUnitMetadata",
+            radius = radius,
+            displayRadius = displayRadius,
+            totalFrames = totalFrames,
+            imagePath = bodyImage,
+            imageScale = imageScale,
+            movement = movement,
+            retainedUnconsumed = emptySet(),
+            fogOfWarSightRange = sight,
+            combat = combat,
+            durability = DurabilityProfile(maxHp, deadImage),
+            building = building,
+            production = production,
+            build = buildProfile,
+            builder = builder,
+            construction = constructionProfile,
+            income = income,
+            shield = shield,
+            shieldImagePath = resolveImage("graphics", "image_shield", optional = true),
+            shadowImagePath = resolveImage("graphics", "image_shadow", optional = true),
+            energy = energy,
+            selfRegenRate = number("core", "selfRegenRate", 0.0).toFloat(),
+            techLevel = techLevel,
+            transportSlots = integer("core", "transportSlotsNeeded", 1),
+            movementCollision = MovementCollisionContent.readDeclared(path, loaded),
+            mass = loaded.mass(path, movable = movementType != MovementType.NONE && !isBuilding),
+            overrideAndReplace = overrides,
+            aiHints = aiHints,
+            deathSound = deathSound,
+            displayText = sections["core"]?.get("displayText"),
+            displayTextZh = sections["core"]?.get("displayText_zh"),
+            displayDescription = sections["core"]?.get("displayDescription"),
+            displayDescriptionZh = sections["core"]?.get("displayDescription_zh"),
+        )
+    }
+}

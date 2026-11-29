@@ -36,6 +36,9 @@ internal data class UnitContentSchema(
     val landAttackCondition: Boolean = false,
     val dynamicActions: Boolean = false,
     val weaponlessIni: Boolean = false,
+    val dynamicLegs: Boolean = false,
+    val dynamicAttachments: Boolean = false,
+    val allowIniCollisionShape: Boolean = false,
 ) {
     companion object {
         fun native(fields: Set<String>, formats: Set<String>): UnitContentSchema {
@@ -117,6 +120,9 @@ internal class UnitSourceReader(
         schema.dynamicWeapons && section.startsWith("turret_") -> "turret_1"
         schema.dynamicWeapons && section.startsWith("projectile_") -> "projectile_1"
         schema.dynamicActions && section.startsWith("action_") -> "action_1"
+        schema.dynamicLegs && section.startsWith("leg_") -> "leg_1"
+        schema.dynamicLegs && section.startsWith("arm_") -> "arm_1"
+        schema.dynamicAttachments && section.startsWith("attachment_") -> "attachment_1"
         else -> section
     }
 
@@ -225,16 +231,18 @@ internal class UnitSourceReader(
                     val key = line.substring(0, colon).trim()
                     if (!massTemplate && schema.weaponlessIni && key == "overrideAndReplace")
                         reject(ContentErrorCode.IDENTITY_CONFLICT, path, current, key, reason = "Global replacement is forbidden")
-                    if (!massTemplate && key in MovementCollisionContent.fields && (current == "movement" || current.startsWith("template_")))
+                    if (!massTemplate && !schema.allowIniCollisionShape && key in MovementCollisionContent.fields && (current == "movement" || current.startsWith("template_")))
                         reject(ContentErrorCode.UNSUPPORTED_FIELD, path, current, key,
                             reason = "Declare movement collision dimensions in structured content")
-                    if (!massTemplate && key !in allowedFields(current).orEmpty() && key !in setOf("@copyFromSection", "@copyFrom_skipThisSection") && !(current == "core" && key in setOf("copyFrom", "dont_load"))) {
+                    if (!massTemplate && key !in allowedFields(current).orEmpty() && key !in setOf("@copyFromSection", "@copyFrom_skipThisSection") &&
+                        !(current == "core" && key in setOf("copyFrom", "dont_load")) && !(current != "core" && key == "copyFrom")) {
                         reject(ContentErrorCode.UNSUPPORTED_FIELD, path, current, key, reason = "Unsupported unit field")
                     }
+                    val targetKey = if (current != "core" && key == "copyFrom") "@copyFromSection" else key
                     val value = line.substring(colon + 1).trim()
                     if (key == "@copyFrom_skipThisSection" && value !in setOf("true", "false"))
                         reject(ContentErrorCode.MALFORMED_SYNTAX, path, current, key, value, "Expected a boolean inheritance flag")
-                    if (sections.getValue(current).putIfAbsent(key, value) != null) {
+                    if (sections.getValue(current).putIfAbsent(targetKey, value) != null) {
                         reject(ContentErrorCode.MALFORMED_SYNTAX, path, current, key, reason = "Duplicate field at line ${index + 1}")
                     }
                 }
@@ -368,10 +376,17 @@ internal class UnitSourceReader(
             val parents = declared.getValue(source)["@copyFromSection"]?.takeIf { it.isNotBlank() } ?: return
             val onlyMass = massOnly || (source to "@copyFromSection") in templateFields
             if (onlyMass && consumer != "core") return
-            for (name in parents.split(',').map(String::trim).asReversed()) {
+            for (rawName in parents.split(',').map(String::trim).asReversed()) {
+                val prefix = source.substringBefore('_', "")
+                val name = when {
+                    rawName.isBlank() -> rawName
+                    rawName in declared -> rawName
+                    prefix.isNotEmpty() && "${prefix}_$rawName" in declared -> "${prefix}_$rawName"
+                    else -> rawName
+                }
                 val values = declared[name]
-                if (name.isBlank() || values.isNullOrEmpty()) sectionFailure(source, name, "Unknown or empty source section")
-                if (name in active) sectionFailure(source, name, "Cyclic section inheritance: ${active.joinToString(" -> ")} -> $name")
+                if (name.isBlank() || values.isNullOrEmpty()) sectionFailure(source, rawName, "Unknown or empty source section")
+                if (name in active) sectionFailure(source, rawName, "Cyclic section inheritance: ${active.joinToString(" -> ")} -> $name")
                 for ((key, value) in values) {
                     if (key in setOf("@copyFromSection", "@copyFrom_skipThisSection")) continue
                     val field = name to key
@@ -396,14 +411,24 @@ internal class UnitSourceReader(
             it.removePrefix("projectile_") !in activeProjectiles }.toSet()
         target.keys.removeAll(unusedInline)
         origins.keys.removeIf { it.first in unusedInline }
+        val skippedEmpty = mutableSetOf<String>()
         for ((section, values) in target) {
             values.remove("@copyFromSection")
-            values.remove("@copyFrom_skipThisSection")
-            for (key in values.keys) if (key !in allowedFields(section).orEmpty()) {
-                val origin = origins.getValue(section to key)
-                reject(ContentErrorCode.UNSUPPORTED_FIELD, origin.path, origin.section, origin.field, reason = "Field is unsupported in consuming section $section")
+            val skipped = values.remove("@copyFrom_skipThisSection") == "true"
+            if (skipped && values.isEmpty()) {
+                skippedEmpty += section
+            } else {
+                for (key in values.keys) if (key !in allowedFields(section).orEmpty()) {
+                    val origin = origins.getValue(section to key)
+                    reject(ContentErrorCode.UNSUPPORTED_FIELD, origin.path, origin.section, origin.field, reason = "Field is unsupported in consuming section $section")
+                }
             }
         }
+        if (skippedEmpty.isNotEmpty()) {
+            target.keys.removeAll(skippedEmpty)
+            origins.keys.removeIf { it.first in skippedEmpty }
+        }
+        IniExpressionEvaluator.expandAll(path, target, origins)
         return EffectiveSections(target, origins, root.structured, originalIni)
     }
 
@@ -466,7 +491,7 @@ internal class UnitSourceReader(
                 val value = member.value
                 val correctType = when {
                     key in schema.timeFields || (sectionKind(section) to key) in schema.timeFieldLocations ->
-                        value.isNumber || value.isString && value.asString().endsWith('s')
+                        value.isNumber || (value.isString && (value.asString().endsWith('s') || value.asString().contains("\${")))
                     section.startsWith("ability_") -> when (key) {
                         "type", "passengerMovement", "unloadTerrain", "weapon", "effect" -> value.isString
                         "startAtZero", "locked" -> value.isBoolean
@@ -475,7 +500,7 @@ internal class UnitSourceReader(
                     key == "canAttackLandUnits" && schema.landAttackCondition ->
                         value.isBoolean || section == "attack" && value.isString &&
                             value.asString() in setOf("notFlying", "if not self.flying")
-                    key in numericFields -> value.isNumber
+                    key in numericFields -> value.isNumber || (value.isString && value.asString().contains("\${"))
                     key in booleanFields -> value.isBoolean
                     key in textFields -> value.isString
                     else -> value.isString || value.isNumber || value.isBoolean

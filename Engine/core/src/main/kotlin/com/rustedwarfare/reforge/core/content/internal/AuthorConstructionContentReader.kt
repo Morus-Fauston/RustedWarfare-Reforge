@@ -87,9 +87,9 @@ internal object AuthorConstructionContentReader {
         fun only(key: String, expected: String) {
             if (required(key) != expected) reject(ContentErrorCode.UNSUPPORTED_FEATURE, path, field = key, reason = "Expected $expected")
         }
-        fun id(): String = required("name").also { if (!it.matches(Regex("[a-z][a-z0-9_.-]*"))) bad("name", "Expected a stable lowercase content ID") }
+        fun id(): String = required("name").also { if (!it.matches(ContentPatterns.UNIT_ID_REGEX)) bad("name", "Expected a stable content ID") }
         fun ids(key: String): List<String> = required(key).split(',').map(String::trim).also { ids ->
-            if (ids.isEmpty() || ids.distinct().size != ids.size || ids.any { !it.matches(Regex("[a-z][a-z0-9_.-]*")) })
+            if (ids.isEmpty() || ids.distinct().size != ids.size || ids.any { !it.matches(ContentPatterns.UNIT_ID_REGEX) })
                 bad(key, "Expected a nonempty unique list of stable lowercase content IDs")
         }
         fun maintenance(): AuthoredMaintenance? {

@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.6.25 (2026-11-29 23:47)
+
+### 架构改进
+
+- **内容读取管道归并与清债（`ContentPackReader` / `CoreUnitContentReader` / `UnitSourceReader`）**：将 `core/content` 包加载器 38 分支旧特判路由收编为 `capabilityReaders` 表驱动分派并新增通用声明式 `v2` 读取器 `CoreUnitContentReader`（放行 `gunShip`、`battleShip` 等驼峰命名，保留 `ADR-007` 对原版 INI `copyFrom` 逗号倒序合并、段内继承与短名解析、`@copyFrom_skipThisSection` 跳过段移除、`IniExpressionEvaluator` `${...}` 算术求值，以及 `P020` `collisionShape` 胶囊、`canTurnInPlace`、`linearThrottle` 与 `reverseSpeedPercentage` 支持）；移除 `FactoryContentReader` 固定 PNG 像素尺寸锁，提取 `ContentPatterns` 预编译正则常量清除函数内重复编译，并将 `ContentPackReader` 单张 PNG 校验收敛为单次读盘并纳入弹体贴图清单校验。
+- **内置 `Core Mod` 包骨架与别名转发（`CoreModCatalog` / `LoadedContentSet`）**：在 `Engine/core` 资源目录建立 `rw-reforge.content-pack.v2` 规格的 `reforge:core` 基础骨架包并新增 `ContentLoader.loadBuiltInCorePack()`（含 `JAR` 资源并发安全暂存与路径穿越防护），同步落地 18 项原生 `overrideAndReplace` 一对一映射及 `experiementalCarrier`/`experimentalCarrier`、`gunBoat`/`gunboat`、`c_helicopter`/`helicopter` 规范化别名解析。
+
+### 新增
+
+- **九期 AI 零硬编码单位/地图自省与 `9%` 等效标签（`UnitDefinition` / `MapDefinition` / `AiHintContent`）**：在 `UnitDefinition` 与 `MapDefinition` 公开地形连通/水域/悬崖查询及单位能力自省 API（单/多武器对空/对地/对潜布尔判定、全禁用武器零泄漏保护、`linkDelayWithTurret` 去重持续 DPS、溅射半径、`canConstruct`、被动产出与能耗、核弹/反核造价射程、潜航速度及 `transportSlotsNeeded`），并在 INI/JSON/Hjson 读取管道接通按造价软上限夹紧的可选 `ai_effectiveDps`、`ai_effectiveValue`、`ai_targetRole`、`ai_microDemand` 标签。
+- **开放世界声音与弹体外观定义模型（`WorldSoundEvents` / `ProjectileVisualDescriptor`）**：在定义层实装 `#1~#21` 开放式世界声音事件目录（支持音高范围 `SoundPitchRange` 并在解析阶段硬拦截 `#22~#30` 客户端专属音效）及数据驱动弹体视觉描述模型（供后续核心模拟接线消费）。
+
+### 技术
+
+- **内容基建回归测试与全量核心校验（`EngP019001ContentFoundationTest` / `:core:test`）**：新增 8 组回归单测覆盖内置 `reforge:core` 骨架、三格式驼峰读写、18 项替换与别名转发、INI 继承与表达式边界、AI 自省与造价夹紧正反例、`NONE` 必填图失败契约及地形公开查询，全量 `:core:test`、`content-three-formats` 套件与双根 `workspace_layout.py` 全绿（严格未触碰 `core/sim` 与 `Engine/client`），经独立全新上下文非作者审阅首轮提出 `3` 项必修与 `4` 项建议并在返修复核后以 `0` 必修 `APPROVE`。
+
+---
+
 ## v0.6.24 (2026-11-29 22:34)
 
 ### 调整

@@ -35,7 +35,7 @@ internal object AuthorEconomicContentReader {
                     ?: bad(section, key, "Expected bounded nonnegative integer credits")
             }
             fun id(section: String, key: String) = read(section, key).also { value ->
-                if (!value.matches(Regex("[a-z][a-z0-9_.-]*"))) bad(section, key, "Expected a stable content identity")
+                if (!value.matches(ContentPatterns.UNIT_ID_REGEX)) bad(section, key, "Expected a stable content identity")
             }
             fun image(key: String): Path {
                 val origin = loaded.origins["graphics" to key]?.path ?: path
@@ -54,7 +54,7 @@ internal object AuthorEconomicContentReader {
             if (read("core", "placeOnlyOnResPool") != "true") bad("core", "placeOnlyOnResPool", "Resource pool is required")
             val actions = sections.keys.filter { it.startsWith("action_") }.map { section ->
                 val key = section.removePrefix("action_")
-                if (!key.matches(Regex("[a-z][a-z0-9_.-]*"))) bad(section, "name", "Expected a stable action identity")
+                if (!key.matches(ContentPatterns.UNIT_ID_REGEX)) bad(section, "name", "Expected a stable action identity")
                 val value = read(section, "buildSpeed")
                 val seconds = value.endsWith('s')
                 val raw = value.removeSuffix("s").toFloatOrNull()?.takeIf { it.isFinite() && it > 0f }

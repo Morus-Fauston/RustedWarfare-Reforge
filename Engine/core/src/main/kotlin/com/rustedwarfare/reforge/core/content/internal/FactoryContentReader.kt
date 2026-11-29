@@ -93,12 +93,7 @@ internal object FactoryContentReader {
             val result = resolveReference(path, required(key), "graphics", key)
             validatePath(result)
             if (construction) try {
-                val metadata = readPngMetadata(result, allowIndexed = true, allowGrayAlpha = key == "image_dead")
-                val width = if (mech) { if (key == "image_dead") 72 else 74 } else 50
-                val height = if (mech) { if (key == "image_dead") 88 else 106 } else if (key == "image_dead") 69 else 74
-                require(metadata.width == width && metadata.height == height) {
-                    "Expected ${width}x${height} PNG dimensions for this finite factory profile"
-                }
+                readPngMetadata(result, allowIndexed = true, allowGrayAlpha = key == "image_dead")
             } catch (failure: Exception) {
                 reject(ContentErrorCode.BAD_REFERENCE, path, "graphics", key, reason = "Invalid PNG: ${failure.message}")
             }
@@ -155,9 +150,7 @@ internal object FactoryContentReader {
         fun image(key: String): Path = resolveReference(path, required(key), "graphics", key).also { image ->
             validatePath(image)
             try {
-                val png = readPngMetadata(image, allowIndexed = true, allowGrayAlpha = key == "image_dead")
-                val height = if (t2 && key == "image") 63 else 61
-                require(png.width == 40 && png.height == height) { "Expected 40x$height finite air factory PNG" }
+                readPngMetadata(image, allowIndexed = true, allowGrayAlpha = key == "image_dead")
             } catch (failure: Exception) {
                 reject(ContentErrorCode.BAD_REFERENCE, path, "graphics", key, reason = "Invalid PNG: ${failure.message}")
             }
@@ -206,8 +199,7 @@ internal object FactoryContentReader {
             val result = resolveReference(path, required(key), "graphics", key)
             validatePath(result)
             try {
-                val png = readPngMetadata(result, allowIndexed = true, allowGrayAlpha = key == "image_dead")
-                require(png.width == 90 && png.height == 99) { "Expected 90x99 sea factory PNG" }
+                readPngMetadata(result, allowIndexed = true, allowGrayAlpha = key == "image_dead")
             } catch (failure: Exception) {
                 reject(ContentErrorCode.BAD_REFERENCE, path, "graphics", key, reason = "Invalid PNG: ${failure.message}")
             }

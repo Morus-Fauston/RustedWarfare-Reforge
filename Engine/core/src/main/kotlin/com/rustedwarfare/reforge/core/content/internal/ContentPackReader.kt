@@ -22,6 +22,61 @@ internal class ContentPackPathGuard(val root: Path) : (Path) -> Unit {
 /** Explicit entry discovery around the shared unit coordinator; no second unit parser. */
 internal object ContentPackReader {
     private val manifestNames = listOf("pack.json", "pack.hjson")
+    private val supportedPackFormats = setOf("rw-reforge.content-pack.v1", "rw-reforge.content-pack.v2")
+    private val supportedUnitExtensions = setOf("ini", "json", "hjson")
+
+    private fun factoryProfileReader(expectedProfile: FactoryExitProfile): (Path, (Path) -> Unit) -> LoadedUnitContent =
+        { input, validate ->
+            FactoryContentReader.readWithSources(input, validate).also {
+                if (it.definition.production?.exitProfile != expectedProfile) {
+                    reject(ContentErrorCode.UNSUPPORTED_FEATURE, input, field = "format",
+                        reason = "Expected the finite factory profile $expectedProfile")
+                }
+            }
+        }
+
+    private val capabilityReaders: Map<String, (Path, (Path) -> Unit) -> LoadedUnitContent> = mapOf(
+        "unit" to CoreUnitContentReader::readWithSources,
+        "v2" to CoreUnitContentReader::readWithSources,
+        "modular-spider" to ModularSpiderContentReader::readWithSources,
+        "nuclear-silo" to NuclearSiloContentReader::readWithSources,
+        "nautilus" to NautilusContentReader::readWithSources,
+        "scout-bot" to ScoutBotContentReader::readWithSources,
+        "mech-engineer" to MechEngineerContentReader::readWithSources,
+        "repair-bay" to RepairBayContentReader::readWithSources,
+        "mech-bunker" to BunkerContentReader::readWithSources,
+        "bomber" to BomberContentReader::readWithSources,
+        "aa-beam-gunship" to AaBeamContentReader::readWithSources,
+        "hovercraft" to HovercraftContentReader::readWithSources,
+        "dropship" to DropshipContentReader::readWithSources,
+        "amphibious-jet" to AmphibiousJetContentReader::readWithSources,
+        "submarine" to SubmarineContentReader::readWithSources,
+        "hover-tank" to CombatContentReader::readHoverTankWithSources,
+        "command-center" to CommandCenterContentReader::readWithSources,
+        "land-factory" to factoryProfileReader(FactoryExitProfile.NATIVE_LAND),
+        "underwater-target" to UnderwaterTargetContentReader::readWithSources,
+        "battleship" to CombatContentReader::readBattleshipWithSources,
+        "water-combat" to CombatContentReader::readAuthorWaterWithSources,
+        "sea-factory" to factoryProfileReader(FactoryExitProfile.NATIVE_SEA),
+        "air-combat" to CombatContentReader::readAirWithSources,
+        "static-combat" to CombatContentReader::readStaticWithSources,
+        "helicopter" to CombatContentReader::readHelicopterWithSources,
+        "air-factory" to factoryProfileReader(FactoryExitProfile.NATIVE_AIR),
+        "mech" to CombatContentReader::readMechWithSources,
+        "mech-flame" to MechFlameContentReader::readWithSources,
+        "mech-heavy" to CombatContentReader::readHeavyMechWithSources,
+        "mech-factory" to factoryProfileReader(FactoryExitProfile.CUSTOM_MECH),
+        "experimental-factory" to ExperimentalFactoryContentReader::readWithSources,
+        "builder" to BuilderContentReader::readWithSources,
+        "economic-building" to { input, validate -> EconomyContentReader.readWithSources(input, enableUpgrades = true, validatePath = validate) },
+        "author-economic-building" to AuthorEconomicContentReader::readWithSources,
+        "authored-role" to AuthoredRoleContentReader::readWithSources,
+        "ground-turret" to { input, validate -> TurretContentReader.readWithSources(input, enableUpgrades = true, enableConstruction = true, validatePath = validate) },
+        "point-defense" to { input, validate -> PointDefenseContentReader.readWithSources(input, enableConstruction = true, validatePath = validate) },
+        "constructor" to AuthorConstructionContentReader::readConstructorWithSources,
+        "factory" to AuthorConstructionContentReader::readBuildingWithSources,
+        "tank" to CombatContentReader::readDeclaredWithSources,
+    )
 
     fun read(path: Path): LoadedContentPack {
         val manifest = if (Files.isDirectory(path, NOFOLLOW_LINKS)) {
@@ -62,16 +117,24 @@ internal object ContentPackReader {
                 reject(ContentErrorCode.MALFORMED_SYNTAX, manifest, field = field, reason = "Expected nonblank text without control characters")
             return value.asString()
         }
-        if (string(metadata.get("format"), "format") != "rw-reforge.content-pack.v1")
-            reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "format", reason = "Expected rw-reforge.content-pack.v1")
+        val format = string(metadata.get("format"), "format")
+        if (format !in supportedPackFormats)
+            reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "format", reason = "Expected rw-reforge.content-pack.v1 or v2")
+        val isV2Pack = format == "rw-reforge.content-pack.v2"
         val id = string(metadata.get("id"), "id")
-        if (!id.matches(Regex("[a-z][a-z0-9_.-]*")))
+        if (!ContentPatterns.PACKAGE_ID_REGEX.matches(id))
             reject(ContentErrorCode.MALFORMED_SYNTAX, manifest, field = "id", reason = "Expected a stable lowercase package ID")
         val name = string(metadata.get("name"), "name")
-        fun referenceId(value: JsonValue?, field: String): String {
+        fun packageReferenceId(value: JsonValue?, field: String): String {
             val result = string(value, field)
-            if (!result.matches(Regex("[a-z][a-z0-9_.-]*")))
+            if (!ContentPatterns.PACKAGE_ID_REGEX.matches(result))
                 reject(ContentErrorCode.MALFORMED_SYNTAX, manifest, field = field, ref = result, reason = "Expected a stable lowercase ID")
+            return result
+        }
+        fun unitReferenceId(value: JsonValue?, field: String): String {
+            val result = string(value, field)
+            if (!ContentPatterns.UNIT_ID_REGEX.matches(result))
+                reject(ContentErrorCode.MALFORMED_SYNTAX, manifest, field = field, ref = result, reason = "Expected a stable unit ID")
             return result
         }
         fun packagePath(reference: String, field: String): Path {
@@ -94,7 +157,7 @@ internal object ContentPackReader {
         }
         val dependencies = mutableListOf<String>()
         for ((index, value) in optionalArray("dependencies").withIndex()) {
-            val dependency = referenceId(value, "dependencies[$index]")
+            val dependency = packageReferenceId(value, "dependencies[$index]")
             if (dependency in dependencies) reject(ContentErrorCode.IDENTITY_CONFLICT, manifest, field = "dependencies[$index]",
                 ref = dependency, reason = "Duplicate dependency")
             dependencies += dependency
@@ -103,9 +166,9 @@ internal object ContentPackReader {
         for ((index, value) in optionalArray("replacements").withIndex()) {
             val field = "replacements[$index]"
             val entry = objectFields(value, setOf("contentId", "targetPackId", "targetContentId"), manifest, field)
-            val contentId = referenceId(entry.get("contentId"), "$field.contentId")
-            val targetPack = referenceId(entry.get("targetPackId"), "$field.targetPackId")
-            val targetContent = referenceId(entry.get("targetContentId"), "$field.targetContentId")
+            val contentId = unitReferenceId(entry.get("contentId"), "$field.contentId")
+            val targetPack = packageReferenceId(entry.get("targetPackId"), "$field.targetPackId")
+            val targetContent = unitReferenceId(entry.get("targetContentId"), "$field.targetContentId")
             if (targetPack == id || targetPack !in dependencies)
                 reject(ContentErrorCode.BAD_REFERENCE, manifest, field = "$field.targetPackId", ref = targetPack,
                     reason = "A replacement target must be a declared direct dependency other than this package")
@@ -118,7 +181,7 @@ internal object ContentPackReader {
         }
         val entries = metadata.get("units")
             ?: reject(ContentErrorCode.MISSING_REQUIRED_FIELD, manifest, field = "units", reason = "Required package entries")
-        if (!entries.isArray || entries.asArray().isEmpty)
+        if (!entries.isArray || (!isV2Pack && entries.asArray().isEmpty))
             reject(ContentErrorCode.MALFORMED_SYNTAX, manifest, field = "units", reason = "Expected a nonempty entry array")
         val files = mutableSetOf<Path>()
         val units = linkedMapOf<String, UnitDefinition>()
@@ -128,69 +191,17 @@ internal object ContentPackReader {
             if (Thread.currentThread().isInterrupted) throw CancellationException("Package validation cancelled")
             val field = "units[$index]"
             val spec = objectFields(entry, setOf("type", "file"), manifest, field)
-            val capability = string(spec.get("type"), "$field.type")
-            if (capability !in setOf("modular-spider", "nuclear-silo", "experimental-factory", "nautilus", "scout-bot", "mech-engineer", "repair-bay", "tank", "hover-tank", "hovercraft", "dropship", "aa-beam-gunship", "bomber", "mech-bunker", "mech-flame", "mech", "mech-heavy", "mech-factory", "builder", "constructor", "factory", "helicopter", "air-combat", "static-combat", "amphibious-jet", "air-factory", "battleship", "water-combat", "sea-factory", "underwater-target", "submarine", "command-center", "land-factory",
-                    "economic-building", "author-economic-building", "authored-role", "ground-turret", "point-defense"))
-                reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "$field.type", reason = "Expected an implemented finite combat, mech, factory or builder capability")
+            val capability = if (isV2Pack && spec.get("type") == null) "unit" else string(spec.get("type"), "$field.type")
+            val reader = capabilityReaders[capability]
+                ?: reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "$field.type",
+                    reason = "Expected an implemented unit capability")
             val reference = string(spec.get("file"), "$field.file")
             val input = packagePath(reference, "$field.file")
-            if (input.fileName.toString().substringAfterLast('.') !in setOf("ini", "json", "hjson"))
+            if (input.fileName.toString().substringAfterLast('.') !in supportedUnitExtensions)
                 reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "$field.file", ref = reference, reason = "Expected INI, JSON or Hjson unit content")
             if (!files.add(input)) reject(ContentErrorCode.IDENTITY_CONFLICT, manifest, field = "$field.file", ref = reference,
                 reason = "Duplicate package entry")
-            val loaded = when (capability) {
-                "modular-spider" -> ModularSpiderContentReader.readWithSources(input, validateUnitPath)
-                "nuclear-silo" -> NuclearSiloContentReader.readWithSources(input, validateUnitPath)
-                "nautilus" -> NautilusContentReader.readWithSources(input, validateUnitPath)
-                "scout-bot" -> ScoutBotContentReader.readWithSources(input, validateUnitPath)
-                "mech-engineer" -> MechEngineerContentReader.readWithSources(input, validateUnitPath)
-                "repair-bay" -> RepairBayContentReader.readWithSources(input, validateUnitPath)
-                "mech-bunker" -> BunkerContentReader.readWithSources(input, validateUnitPath)
-                "bomber" -> BomberContentReader.readWithSources(input, validateUnitPath)
-                "aa-beam-gunship" -> AaBeamContentReader.readWithSources(input, validateUnitPath)
-                "hovercraft" -> HovercraftContentReader.readWithSources(input, validateUnitPath)
-                "dropship" -> DropshipContentReader.readWithSources(input, validateUnitPath)
-                "amphibious-jet" -> AmphibiousJetContentReader.readWithSources(input, validateUnitPath)
-                "submarine" -> SubmarineContentReader.readWithSources(input, validateUnitPath)
-                "hover-tank" -> CombatContentReader.readHoverTankWithSources(input, validateUnitPath)
-                "command-center" -> CommandCenterContentReader.readWithSources(input, validateUnitPath)
-                "land-factory" -> FactoryContentReader.readWithSources(input, validateUnitPath).also {
-                    if (it.definition.production?.exitProfile != FactoryExitProfile.NATIVE_LAND)
-                        reject(ContentErrorCode.UNSUPPORTED_FEATURE, input, field = "format", reason = "Expected the finite native land factory profile")
-                }
-                "underwater-target" -> UnderwaterTargetContentReader.readWithSources(input, validateUnitPath)
-                "battleship" -> CombatContentReader.readBattleshipWithSources(input, validateUnitPath)
-                "water-combat" -> CombatContentReader.readAuthorWaterWithSources(input, validateUnitPath)
-                "sea-factory" -> FactoryContentReader.readWithSources(input, validateUnitPath).also {
-                    if (it.definition.production?.exitProfile != FactoryExitProfile.NATIVE_SEA)
-                        reject(ContentErrorCode.UNSUPPORTED_FEATURE, input, field = "format", reason = "Expected the finite native sea factory profile")
-                }
-                "air-combat" -> CombatContentReader.readAirWithSources(input, validateUnitPath)
-                "static-combat" -> CombatContentReader.readStaticWithSources(input, validateUnitPath)
-                "helicopter" -> CombatContentReader.readHelicopterWithSources(input, validateUnitPath)
-                "air-factory" -> FactoryContentReader.readWithSources(input, validateUnitPath).also {
-                    if (it.definition.production?.exitProfile != FactoryExitProfile.NATIVE_AIR)
-                        reject(ContentErrorCode.UNSUPPORTED_FEATURE, input, field = "format", reason = "Expected the finite native air factory profile")
-                }
-                "mech" -> CombatContentReader.readMechWithSources(input, validateUnitPath)
-                "mech-flame" -> MechFlameContentReader.readWithSources(input, validateUnitPath)
-                "mech-heavy" -> CombatContentReader.readHeavyMechWithSources(input, validateUnitPath)
-                "mech-factory" -> FactoryContentReader.readWithSources(input, validateUnitPath).also {
-                    if (it.definition.production?.exitProfile != FactoryExitProfile.CUSTOM_MECH)
-                        reject(ContentErrorCode.UNSUPPORTED_FEATURE, input, field = "format", reason = "Expected the finite mech factory profile")
-                }
-                "experimental-factory" -> ExperimentalFactoryContentReader.readWithSources(input, validateUnitPath)
-                "builder" -> BuilderContentReader.readWithSources(input, validateUnitPath)
-                "economic-building" -> EconomyContentReader.readWithSources(input, enableUpgrades = true, validatePath = validateUnitPath)
-                "author-economic-building" -> AuthorEconomicContentReader.readWithSources(input, validateUnitPath)
-                "authored-role" -> AuthoredRoleContentReader.readWithSources(input, validateUnitPath)
-                "ground-turret" -> TurretContentReader.readWithSources(input, enableUpgrades = true,
-                    enableConstruction = true, validatePath = validateUnitPath)
-                "point-defense" -> PointDefenseContentReader.readWithSources(input, enableConstruction = true, validatePath = validateUnitPath)
-                "constructor" -> AuthorConstructionContentReader.readConstructorWithSources(input, validateUnitPath)
-                "factory" -> AuthorConstructionContentReader.readBuildingWithSources(input, validateUnitPath)
-                else -> CombatContentReader.readDeclaredWithSources(input, validateUnitPath)
-            }
+            val loaded = reader(input, validateUnitPath)
             val definition = loaded.definition
             for (source in loaded.sources) requireOrdinary(root, source.path)
             if (units.putIfAbsent(definition.id, definition) != null)
@@ -216,23 +227,29 @@ internal object ContentPackReader {
                 "afterburn_trail_image" to definition.afterburnTrailImagePath,
                 "image_arm1" to definition.nuclearSilo?.arm1ImagePath,
                 "image_arm2" to definition.nuclearSilo?.arm2ImagePath,
-                "image_slotUi" to definition.attachmentLayout?.slotImagePath) + definition.mech?.legs.orEmpty().flatMap {
+                "image_slotUi" to definition.attachmentLayout?.slotImagePath,
+                "projectile.image" to combat?.projectile?.appearance?.imagePath) + definition.mech?.legs.orEmpty().flatMap {
                     listOf("image_leg" to it.legImage, "image_foot" to it.footImage) } +
-                combat?.namedWeapons?.ordered.orEmpty().map { "turret_${it.name}.image" to it.imagePath }
+                combat?.namedWeapons?.ordered.orEmpty().flatMap {
+                    listOfNotNull(
+                        it.imagePath?.let { img -> "turret_${it.name}.image" to img },
+                        it.projectile.appearance?.imagePath?.let { img -> "turret_${it.name}.projectile.image" to img },
+                    )
+                }
             for ((slot, image) in images) {
                 if (image == null) continue
                 requireOrdinary(root, image)
                 if (Files.size(image) > 16L * 1024 * 1024)
                     reject(ContentErrorCode.MALFORMED_SYNTAX, image, "graphics", slot, reason = "PNG exceeds existing read bound")
-                capture(image, Files.readAllBytes(image))
-                val dimensions = try { readPngMetadata(image, allowIndexed = true, allowGrayAlpha = true) }
+                val imageBytes = Files.readAllBytes(image)
+                capture(image, imageBytes)
+                val dimensions = try { readPngMetadata(imageBytes, allowIndexed = true, allowGrayAlpha = true) }
                 catch (failure: CancellationException) { throw failure }
                 catch (failure: Exception) {
                     reject(ContentErrorCode.MALFORMED_SYNTAX, image, "graphics", slot, reason = "Invalid package PNG: ${failure.message}")
                 }
                 if (slot == "image" && dimensions.width % definition.totalFrames != 0)
                     reject(ContentErrorCode.UNSUPPORTED_FEATURE, image, "graphics", "total_frames", reason = "Body frame count must divide the image width")
-                capture(image, Files.readAllBytes(image))
             }
         }
         for (contentId in replacements.keys) if (contentId !in units)
@@ -285,7 +302,7 @@ internal object ContentPackReader {
             val roster = spawns.asArray().mapIndexed { index, value ->
                 val field = "opening.units[$index]"
                 val spawn = objectFields(value, setOf("id", "owner", "type", "x", "y", "heading"), manifest, field)
-                val spawnId = referenceId(spawn.get("id"), "$field.id")
+                val spawnId = unitReferenceId(spawn.get("id"), "$field.id")
                 if (!seen.add(spawnId))
                     reject(ContentErrorCode.IDENTITY_CONFLICT, manifest, field = "$field.id", ref = spawnId, reason = "Duplicate spawn ID")
                 val owner = string(spawn.get("owner"), "$field.owner")

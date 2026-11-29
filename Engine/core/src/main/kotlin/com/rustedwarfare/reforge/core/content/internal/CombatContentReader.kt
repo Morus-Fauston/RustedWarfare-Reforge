@@ -10,7 +10,8 @@ internal object CombatContentReader {
     private val fields = mapOf(
         "core" to setOf("name", "overrideAndReplace", "class", "price", "reclaimPrice", "maxHp", "mass", "techLevel",
             "buildSpeed", "radius", "displayRadius", "isBio", "softCollisionOnAll", "displayLocaleKey", "fogOfWarSightRange", "transportSlotsNeeded",
-            "initialWeaponFlagZero"),
+            "initialWeaponFlagZero") + AiHintContent.allFields,
+        "ai" to AiHintContent.allFields,
         "graphics" to setOf("total_frames", "image", "image_wreak", "image_turret", "imageScale", "turretImageScale",
             "image_shadow", "shadowOffsetX", "shadowOffsetY", "animation_moving_start", "animation_moving_end",
             "animation_moving_speed", "dustEffect"),
@@ -46,14 +47,14 @@ internal object CombatContentReader {
         "warmup", "warmupCallDownRate", "warmupShootDelayTransfer", "canAttackMaxAngle", "turnSpeed",
         "limitingAngle", "idleDir", "idleDirReversing", "barrelY", "size", "barrelX", "barrelOffsetX_onOddShots",
         "recoilOffset", "recoilOutTime", "recoilReturnTime", "ballistic_delaymove_height", "ballistic_height",
-        "shieldDamage", "shieldDefection", "buildingDamage", "reverseSpeedPercentage") + MovementCollisionContent.dimensions
+        "shieldDamage", "shieldDefection", "buildingDamage", "reverseSpeedPercentage") + MovementCollisionContent.dimensions + AiHintContent.numericFields
     private val booleanFields = setOf("isBio", "canAttack", "canAttackFlyingUnits", "canAttackLandUnits",
         "canAttackUnderwaterUnits", "canShoot", "moveSlidingMode", "moveIgnoringBody", "canTurnInPlace", "linearThrottle",
         "dont_load", "turretMultiTargeting", "turretRotateWithBody",
         "warmupNoReset", "slave", "ballistic", "autoTargetingOnDeadTarget", "initialWeaponFlagZero") + InstantWeaponContent.booleans
     private val textFields = setOf("name", "overrideAndReplace", "class", "displayLocaleKey",
         "image", "image_wreak", "image_turret", "movementType", "projectile", "attachedTo", "linkDelayWithTurret", "canAttackCondition",
-        "beamImage", "beamStartImage", "beamEndImage", MovementCollisionContent.shapeField)
+        "beamImage", "beamStartImage", "beamEndImage", MovementCollisionContent.shapeField) + AiHintContent.textFields
 
     private fun sectionKind(section: String): String = when {
         section.startsWith("turret_") -> "turret_1"
@@ -235,11 +236,11 @@ internal object CombatContentReader {
         } ?: 1
         if (declared) {
             if (when { hover -> identity != "hoverTank" &&
-                (if (blink != null) !identity.matches(Regex("[A-Za-z][A-Za-z0-9_.-]*"))
-                else !loaded.structured || !identity.matches(Regex("[a-z][a-z0-9_.-]*")))
+                (if (blink != null) !identity.matches(ContentPatterns.UNIT_ID_REGEX)
+                else !loaded.structured || !identity.matches(ContentPatterns.UNIT_ID_REGEX))
                 naval -> identity != "heavyBattleship"; mech -> identity != "mechGun"; heavy -> identity != "mechHeavyMissile"
-                    else -> !identity.matches(Regex("[a-z][a-z0-9_.-]*")) })
-                invalid(ContentErrorCode.MALFORMED_SYNTAX, "core", "name", identity, "Expected a stable lowercase content ID")
+                    else -> !identity.matches(ContentPatterns.UNIT_ID_REGEX) })
+                invalid(ContentErrorCode.MALFORMED_SYNTAX, "core", "name", identity, "Expected a stable content ID")
             if ("overrideAndReplace" in sections["core"].orEmpty())
                 invalid(ContentErrorCode.UNSUPPORTED_FEATURE, "core", "overrideAndReplace",
                     reason = "Content-pack replacement requires an explicit package target; not supported by a single pack")
@@ -491,7 +492,8 @@ internal object CombatContentReader {
             production = nano?.production, builder = nano?.builder,
             maintenance = nano?.maintenance?.let { MaintenanceProfile.AUTHORED },
             authoredMaintenance = nano?.maintenance,
-            transportSlots = if ("transportSlotsNeeded" in sections.getValue("core")) integer("core", "transportSlotsNeeded") else 1)
+            transportSlots = if ("transportSlotsNeeded" in sections.getValue("core")) integer("core", "transportSlotsNeeded") else 1,
+            aiHints = AiHintContent.read(path, loaded, price))
         definition
     }
 }

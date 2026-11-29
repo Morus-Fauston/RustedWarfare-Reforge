@@ -1,3 +1,10 @@
+v0.6.25 (2026-11-29 23:47)
+  架构改进: 归并 core/content 层 38 分支旧特判包能力路由为统一表驱动分派并新增通用声明式 CoreUnitContentReader（支持 camelCase 单位身份、ADR-007 原版 INI copyFrom 逗号倒序合并、段内 copyFrom 短名继承、@copyFrom_skipThisSection 跳过段清除及 ${...} 算术求值，并完整保留 P020 胶囊碰撞、canTurnInPlace、linearThrottle 与 reverseSpeedPercentage 字段）；清退 FactoryContentReader 固定 PNG 尺寸锁，提取预编译正则常量 ContentPatterns，并将 ContentPackReader 单张 PNG 校验合并为单次读盘；建成内置 reforge:core 骨架（CoreModCatalog 18 项原生 overrideAndReplace 映射与 experiementalCarrier/gunBoat/c_helicopter 规范化别名转发）
+  新增: 公开 UnitDefinition 与 MapDefinition 九期 AI 零硬编码自省 API（单/多武器对空/对地/对潜布尔判定、有效最小最大射程、linkDelayWithTurret 链路去重持续 DPS、溅射半径、canConstruct、产出/能耗、核弹/反核造价与射程、潜航速度、运载槽及地图阻挡/水域/悬崖查询）与 9% ai_* 造价软上限标签；定义开放 #1-#21 世界声音事件（严格隔离 #22-#30 客户端音效）及数据驱动弹体外观模型
+  技术: 新增 EngP019001ContentFoundationTest 覆盖内容读取、别名转发、INI 继承表达式、AI 自省与声音边界，通过全量 :core:test、content-three-formats 套件及双根 workspace_layout.py 校验，经独立非作者代码整审及定向复核 APPROVE（0 必修）
+
+====
+
 v0.6.24 (2026-11-29 22:34)
   调整: 合流全域胶囊运动学、漏斗寻路、潜航排挤与《展览长廊》《寻路回廊》支线（v0.6.16-nav ~ v0.6.21-nav）及对局核心规则、四档迷雾、十席胜负、统一 Shift 命令队列、自适应 HUD、热键线框结算消息流与 Android 生产态拉齐主线（v0.6.16 ~ v0.6.23）——在 SimulationContext 将运输载具定点卸载统一队列保护嵌入 !freezeVerticalPose 展台姿态守卫内无损保全双线语义，整块并留双日志并将 ReforgeVersion.DISPLAY_VERSION 恢复为无后缀连续版本号 v0.6.24
   技术: 通过跨线合流全模块编译、统一队列装卸与《展览长廊》《寻路回廊》及胶囊运动学联合契约单测、BatchScenarioWorkerParityTest、NavigationModuleArchitectureGuardTest、PC 安装包与 Android Debug APK 构建（verify_apk 14/14）及双根布局检查，经非作者终审子代理定向复核 APPROVE（0 必修）
