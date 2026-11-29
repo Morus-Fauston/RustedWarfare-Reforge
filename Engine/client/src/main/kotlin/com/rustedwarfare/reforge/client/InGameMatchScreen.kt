@@ -55,6 +55,7 @@ internal class InGameMatchScreen(
     private val fallbackFontProvider: () -> BitmapFont,
     private val commandIconProvider: (String) -> TextureRegion?,
     private val effectiveAudioVolumeProvider: () -> Float,
+    private val userSettingsProvider: () -> UserSettings = { UserSettings() },
     private val touchCameraJoystickEnabledProvider: (SandboxSession?) -> Boolean,
     private val onRequestRestartMatch: () -> Unit,
     private val onRequestLeaveMatch: () -> Unit,
@@ -71,6 +72,12 @@ internal class InGameMatchScreen(
         private set
     var activeVisuals: PreparedVisualAssets? = null
     private var sounds: SoundPlayback? = null
+    internal val uiAudio: ClientUiAudioRouter = ClientUiAudioRouter(
+        soundFactory = soundFactory,
+        effectiveVolumeProvider = effectiveAudioVolumeProvider,
+        evidence = evidence,
+    )
+    internal val messageStreamState: MatchMessageStreamState = MatchMessageStreamState()
     private var scriptedCamera: OfflineCameraController? = null
     private var suspendedCamera: MapCamera? = null
     private val cameraJoystick = FixedCameraJoystick()
@@ -98,6 +105,8 @@ internal class InGameMatchScreen(
     private var maxFrameMsWindow: Float = 0f
     private var maxFrameMsResetTimer: Float = 0f
     private var lastCursorWorld: Position? = null
+    private var lastMouseMovedScreenX: Int = -1
+    private var lastMouseMovedScreenY: Int = -1
     private var activeMapId: String = "sandbox"
     private var cachedPassableLandAnchors: List<Map<String, Double>> = emptyList()
     private var matchStartupNotices: List<String> = emptyList()
@@ -117,6 +126,10 @@ internal class InGameMatchScreen(
     lateinit var hudDebugOverlay: HudDebugOverlay
         private set
     lateinit var hudConsole: HudSandboxConsole
+        private set
+    lateinit var messageFeedOverlay: MatchMessageFeedOverlay
+        private set
+    lateinit var settlementOverlay: MatchSettlementOverlay
         private set
     lateinit var minimapActor: Actor
         private set
@@ -154,6 +167,12 @@ internal class InGameMatchScreen(
         val sandboxPick: SandboxPick?,
         val debugLayerState: HudDebugLayerState,
         val inMatchSettingsOpen: Boolean,
+        val settlementPhase: SettlementOverlayPhase = SettlementOverlayPhase.HIDDEN,
+        val surrenderConfirmOpen: Boolean = false,
+        val messageHistoryOpen: Boolean = false,
+        val canSurrender: Boolean = false,
+        val isMatchFinished: Boolean = false,
+        val isLocalEliminated: Boolean = false,
     )
 
     fun buildHudSyncSlice(): HudSyncSlice {
@@ -185,6 +204,12 @@ internal class InGameMatchScreen(
             sandboxPick = if (actorsInitialized) mapInput.sandboxPick else null,
             debugLayerState = debugLayerState,
             inMatchSettingsOpen = inMatchSettingsOpen,
+            settlementPhase = if (actorsInitialized) settlementOverlay.phase else SettlementOverlayPhase.HIDDEN,
+            surrenderConfirmOpen = if (actorsInitialized) settlementOverlay.surrenderConfirmOpen else false,
+            messageHistoryOpen = messageStreamState.historyOpen,
+            canSurrender = current?.canSurrender == true,
+            isMatchFinished = current?.isMatchFinished == true,
+            isLocalEliminated = current?.isLocalPlayerEliminated == true,
         )
     }
 
@@ -204,6 +229,19 @@ internal class InGameMatchScreen(
         )
     }
 
+    private fun togglePauseInternal(generation: Long) {
+        if (session?.isOpen != true || session?.isMatchFinished == true) return
+        hudMenuOpen = false
+        stepClock.setPaused(!stepClock.isPaused)
+        if (stepClock.isPaused) {
+            closeCommandConsole(generation)
+            cancelInput()
+        }
+        uiAudio.play(ClientUiSoundCue.UI_CLICK)
+        recordSimulationControl(if (stepClock.isPaused) "pause" else "resume", generation)
+        onHudDirty()
+    }
+
     fun createActors(
         skin: Skin,
         stage: Stage,
@@ -215,6 +253,46 @@ internal class InGameMatchScreen(
         activeGenerationProvider: () -> Long,
     ) {
         this.stage = stage
+        settlementOverlay = MatchSettlementOverlay(
+            skin = skin,
+            fontsProvider = fontsProvider,
+            fallbackFontProvider = fallbackFontProvider,
+            onSpectateChosen = {
+                val cur = session
+                if (cur != null && cur.isMatchFinished) {
+                    cur.enterPostMatchFullMapReplay()
+                }
+                onHudDirty()
+            },
+            onRestartMatch = {
+                settlementOverlay.reset()
+                onRequestRestartMatch()
+            },
+            onReturnToLobby = {
+                settlementOverlay.reset()
+                onRequestLeaveMatch()
+            },
+            onConfirmSurrender = {
+                val cur = session
+                if (cur != null && cur.canSurrender) {
+                    closeCommandConsole(activeGenerationProvider())
+                    cancelInput(activeGenerationProvider())
+                    cur.surrender()
+                    settlementOverlay.stepAndObserve(cur, 0f) { tone ->
+                        uiAudio.play(
+                            if (tone == SettlementBannerTone.VICTORY || tone == SettlementBannerTone.DRAW) {
+                                ClientUiSoundCue.UI_MESSAGE
+                            } else {
+                                ClientUiSoundCue.ALERT_WARNING
+                            },
+                        )
+                    }
+                    onHudDirty()
+                }
+            },
+            onUiClickSound = { uiAudio.play(ClientUiSoundCue.UI_CLICK) },
+            themeProvider = uiThemeProvider,
+        )
         mapInput = SandboxInput(
             { session },
             { graphics?.projection },
@@ -225,7 +303,10 @@ internal class InGameMatchScreen(
                     battlefieldWidthProvider().toDouble(), battlefieldHeightProvider().toDouble(),
                 )
             },
-            { !isHostPaused() && session != null && !hudMenuOpen && !inMatchSettingsOpen && !stepClock.isPaused },
+            {
+                !isHostPaused() && session != null && !hudMenuOpen && !inMatchSettingsOpen &&
+                    !stepClock.isPaused && !settlementOverlay.blocksBattlefieldInput
+            },
             { stage.keyboardFocus is TextField },
             { Gdx.input.isKeyPressed(it) },
             onHudDirty,
@@ -241,8 +322,30 @@ internal class InGameMatchScreen(
             cameraFollowsUnit = { scriptedCamera?.followsUnit == true },
             onGuardUnsupported = {
                 hudEvents.pushWarning(UiStrings.get("unsupported.guard"))
+                uiAudio.play(ClientUiSoundCue.UI_ERROR)
                 onHudDirty()
             },
+            zoomSensitivityProvider = { userSettingsProvider().cameraZoomSensitivity },
+            onTogglePause = {
+                if (isHostPaused() || isHostLoading() || session?.isOpen != true || session?.isMatchFinished == true) {
+                    false
+                } else {
+                    togglePauseInternal(activeGenerationProvider())
+                    true
+                }
+            },
+            onOpenMessageHistory = {
+                if (!messageStreamState.historyOpen) {
+                    messageStreamState.openHistory()
+                    uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                    onHudDirty()
+                    true
+                } else {
+                    false
+                }
+            },
+            onAudioCue = { cue -> uiAudio.play(cue) },
+            onOrderAttackCue = { uiAudio.playOrderAttackAlternating() },
         )
         hudOverlay = InGameHudOverlay(
             skin = skin,
@@ -253,56 +356,63 @@ internal class InGameMatchScreen(
             themeProvider = uiThemeProvider,
             callbacks = object : InGameHudCallbacks {
                 override fun onToggleMenu() {
-                    if (isHostPaused() || isHostLoading() || session?.isOpen != true) return
+                    if (isHostPaused() || isHostLoading() || session?.isOpen != true || settlementOverlay.blocksBattlefieldInput) return
                     hudMenuOpen = !hudMenuOpen
                     if (hudMenuOpen) {
                         closeCommandConsole(activeGenerationProvider())
                         cancelInput()
                     }
+                    uiAudio.play(ClientUiSoundCue.UI_CLICK)
                     onHudDirty()
                 }
 
                 override fun onTogglePause() {
-                    if (isHostPaused() || isHostLoading() || session?.isOpen != true) return
-                    hudMenuOpen = false
-                    stepClock.setPaused(!stepClock.isPaused)
-                    if (stepClock.isPaused) {
-                        closeCommandConsole(activeGenerationProvider())
-                        cancelInput()
-                    }
-                    recordSimulationControl(if (stepClock.isPaused) "pause" else "resume", activeGenerationProvider())
-                    onHudDirty()
+                    if (isHostPaused() || isHostLoading() || session?.isOpen != true || settlementOverlay.blocksBattlefieldInput) return
+                    togglePauseInternal(activeGenerationProvider())
                 }
 
                 override fun onSelectRate(rate: OfflineRate) {
                     if (isHostPaused() || isHostLoading() || session?.isOpen != true) return
                     stepClock.setRate(rate)
+                    uiAudio.play(ClientUiSoundCue.UI_CLICK)
                     recordSimulationControl("speed", activeGenerationProvider())
                     onHudDirty()
                 }
 
                 override fun onMenuResume() {
                     hudMenuOpen = false
+                    uiAudio.play(ClientUiSoundCue.UI_CLICK)
                     onHudDirty()
                 }
 
                 override fun onMenuRestart() {
                     hudMenuOpen = false
+                    uiAudio.play(ClientUiSoundCue.UI_CLICK)
                     onRequestRestartMatch()
+                }
+
+                override fun onMenuSurrender() {
+                    hudMenuOpen = false
+                    uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                    settlementOverlay.openSurrenderConfirm()
+                    onHudDirty()
                 }
 
                 override fun onMenuBackToStart() {
                     hudMenuOpen = false
+                    uiAudio.play(ClientUiSoundCue.UI_CLICK)
                     onRequestLeaveMatch()
                 }
 
                 override fun onMenuSettings() {
                     hudMenuOpen = false
+                    uiAudio.play(ClientUiSoundCue.UI_CLICK)
                     onOpenInMatchSettings()
                 }
 
                 override fun onToggleDebug() {
                     if (development && touchControls && session?.isOpen == true && !isHostLoading() && !isHostPaused() && !hudMenuOpen && !stepClock.isPaused) {
+                        uiAudio.play(ClientUiSoundCue.UI_CLICK)
                         toggleDebugLayer(activeGenerationProvider())
                     }
                 }
@@ -311,6 +421,7 @@ internal class InGameMatchScreen(
                     val active = session ?: return
                     if (active.selectPrimaryByType(typeId)) {
                         mapInput.cancel()
+                        uiAudio.play(ClientUiSoundCue.UI_CLICK)
                         onHudDirty()
                     }
                 }
@@ -321,17 +432,20 @@ internal class InGameMatchScreen(
                     when (kind) {
                         HudQueueKind.PRODUCTION -> {
                             active.cancelProduction(typeId)
+                            uiAudio.play(ClientUiSoundCue.UI_QUEUE_REMOVE)
                             onHudDirty()
                         }
                         HudQueueKind.UPGRADE -> {
                             val key = slot.upgradeActionKey
                             if (key != null) {
                                 active.cancelUpgrade(key)
+                                uiAudio.play(ClientUiSoundCue.UI_QUEUE_REMOVE)
                                 onHudDirty()
                             }
                         }
                         HudQueueKind.BUILD -> {
                             hudEvents.pushWarning(UiStrings.get("unsupported.cancelBuildQueue"))
+                            uiAudio.play(ClientUiSoundCue.UI_ERROR)
                             hudOverlay.syncEventStream(hudEvents)
                         }
                     }
@@ -345,7 +459,7 @@ internal class InGameMatchScreen(
             addListener(object : InputListener() {
                 private var owned = false
                 private fun locate(x: Float, y: Float, dragging: Boolean) {
-                    if (isHostPaused() || stage.keyboardFocus is TextField) return
+                    if (isHostPaused() || stage.keyboardFocus is TextField || settlementOverlay.blocksBattlefieldInput) return
                     val g = graphics ?: return
                     val areaRect = g.minimap.area
                     val target = g.minimap.locate(areaRect.left + x, areaRect.bottom + y, dragging) ?: return
@@ -356,7 +470,18 @@ internal class InGameMatchScreen(
                 }
                 override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
                     if (pointer != 0 || session == null || isHostPaused()) return false
-                    if (button == Input.Buttons.LEFT) { owned = true; locate(x, y, false) }
+                    if (button == Input.Buttons.LEFT) {
+                        owned = true
+                        locate(x, y, false)
+                    } else if (button == Input.Buttons.RIGHT && !touchControls) {
+                        val g = graphics ?: return true
+                        val areaRect = g.minimap.area
+                        val target = g.minimap.locate(areaRect.left + x, areaRect.bottom + y, false)
+                        if (target != null && !hudMenuOpen && !inMatchSettingsOpen && !stepClock.isPaused && !settlementOverlay.blocksBattlefieldInput) {
+                            mapInput.dispatchMinimapRightClick(target)
+                            onHudDirty()
+                        }
+                    }
                     return true
                 }
                 override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
@@ -377,15 +502,16 @@ internal class InGameMatchScreen(
             commandIconProvider = commandIconProvider,
             onCommonCommand = { cmdId ->
                 val active = session ?: return@HudActionPanel
-                dispatchCommonCommand(active, mapInput, hudEvents, cmdId)
+                dispatchCommonCommand(active, mapInput, hudEvents, cmdId, uiAudio)
                 onHudDirty()
             },
             onExclusiveAction = { key, cancel ->
                 val owner = session ?: return@HudActionPanel
-                dispatchExclusiveAction(owner, mapInput, hudEvents, key, cancel)
+                dispatchExclusiveAction(owner, mapInput, hudEvents, key, cancel, uiAudio)
                 onHudDirty()
             },
             onDisabledFlash = { key ->
+                uiAudio.play(ClientUiSoundCue.UI_ERROR)
                 when (key.state) {
                     HudActionKeyState.SHORT_FUNDS -> hudEvents.pushWarning(UiStrings.get("noFunds"))
                     HudActionKeyState.DISABLED -> key.noteText?.let { hudEvents.pushWarning(it) }
@@ -395,10 +521,14 @@ internal class InGameMatchScreen(
             onSelectSlot = { slotNum ->
                 val owner = session ?: return@HudActionPanel
                 dispatchSelectSlot(owner, mapInput, slotNum)
+                uiAudio.play(ClientUiSoundCue.UI_CLICK)
                 onHudDirty()
             },
             themeProvider = uiThemeProvider,
-            activeGuard = { !isHostPaused() && !isHostLoading() && session?.isOpen == true && !hudMenuOpen && !inMatchSettingsOpen && !stepClock.isPaused },
+            activeGuard = {
+                !isHostPaused() && !isHostLoading() && session?.isOpen == true &&
+                    !hudMenuOpen && !inMatchSettingsOpen && !stepClock.isPaused && !settlementOverlay.blocksBattlefieldInput
+            },
             onSyncBeforeRelease = { onHudDirty() },
         )
 
@@ -519,6 +649,27 @@ internal class InGameMatchScreen(
             themeProvider = uiThemeProvider,
         ).also(stage::addActor)
 
+        messageFeedOverlay = MatchMessageFeedOverlay(
+            skin = skin,
+            state = messageStreamState,
+            fontsProvider = fontsProvider,
+            fallbackFontProvider = fallbackFontProvider,
+            tileSizeProvider = { session?.mapTileSizeForView ?: (20 to 20) },
+            onJumpToWorld = { worldPos ->
+                graphics?.projection?.let { map ->
+                    takeOverCamera("message-feed-jump")
+                    map.centerBattlefieldOn(worldPos)
+                    evidence.record("camera", mapOf("reason" to "message-feed-jump",
+                        "center" to map.camera.center.fields(), "zoom" to map.camera.zoom))
+                }
+                uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                onHudDirty()
+            },
+            themeProvider = uiThemeProvider,
+        ).also(stage::addActor)
+
+        stage.addActor(settlementOverlay)
+
         commandConsoleOpen = false
         actorsInitialized = true
     }
@@ -548,6 +699,13 @@ internal class InGameMatchScreen(
                     hudActionPanel.clearTouchPreview()
                 }
             }
+            if (messageStreamState.historyOpen && pointer == 0 && button == Input.Buttons.LEFT && actorsInitialized) {
+                val pt = stage.screenToStageCoordinates(Vector2(screenX.toFloat(), screenY.toFloat()))
+                if (messageFeedOverlay.hit(pt.x, pt.y, true) == null) {
+                    messageStreamState.closeHistory()
+                    onHudDirty()
+                }
+            }
             if (!touchControls && session != null && pointer == 0) {
                 graphics?.projection?.let { proj ->
                     val bfPt = battlefieldPoint(
@@ -558,12 +716,14 @@ internal class InGameMatchScreen(
                     if (bfPt != null) lastCursorWorld = proj.toWorld(bfPt.x, bfPt.y)
                 }
             }
-            return !hudMenuOpen && !inMatchSettingsOpen && !stepClock.isPaused &&
+            return !hudMenuOpen && !inMatchSettingsOpen && !stepClock.isPaused && !settlementOverlay.blocksBattlefieldInput &&
                 pointer == 0 && button == Input.Buttons.RIGHT && mapInput.cancelSandboxPick()
         }
 
         override fun mouseMoved(screenX: Int, screenY: Int): Boolean {
             if (!touchControls && session != null && !inMatchSettingsOpen) {
+                lastMouseMovedScreenX = screenX
+                lastMouseMovedScreenY = screenY
                 graphics?.projection?.let { proj ->
                     val bfPt = battlefieldPoint(
                         screenX, screenY, Gdx.graphics.height,
@@ -575,7 +735,10 @@ internal class InGameMatchScreen(
                 if (!commandConsoleOpen) {
                     val point = stage.screenToStageCoordinates(Vector2(screenX.toFloat(), screenY.toFloat()))
                     val hit = stage.hit(point.x, point.y, true)
-                    stage.scrollFocus = hudActionPanel.scrollTarget(hit) ?: minimapActor.takeIf { hit === it }
+                    stage.scrollFocus = settlementOverlay.scrollTarget(hit)
+                        ?: messageFeedOverlay.scrollTarget(hit)
+                        ?: hudActionPanel.scrollTarget(hit)
+                        ?: minimapActor.takeIf { hit === it }
                 }
             }
             return false
@@ -616,6 +779,24 @@ internal class InGameMatchScreen(
                 return true
             }
             if (!commandConsoleOpen) {
+                if (!touchControls && session?.isOpen == true && !isHostLoading() && !isHostPaused() &&
+                    !hudMenuOpen && !inMatchSettingsOpen && !settlementOverlay.blocksBattlefieldInput &&
+                    stage.keyboardFocus !is TextField
+                ) {
+                    if (keycode == Input.Keys.SPACE && session?.isMatchFinished != true) {
+                        togglePauseInternal(gen)
+                        return true
+                    }
+                    if ((keycode == Input.Keys.T || keycode == Input.Keys.ENTER) && !messageStreamState.historyOpen) {
+                        messageStreamState.openHistory()
+                        if (actorsInitialized) {
+                            stage.scrollFocus = messageFeedOverlay.defaultScrollActor
+                        }
+                        uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        onHudDirty()
+                        return true
+                    }
+                }
                 if (keycode == Input.Keys.ESCAPE || touchControls && keycode == Input.Keys.BACK) {
                     if (session == null) {
                         return onOutGameEscapeOrBack()
@@ -633,29 +814,53 @@ internal class InGameMatchScreen(
                         onHudDirty()
                         return true
                     }
+                    if (actorsInitialized && settlementOverlay.surrenderConfirmOpen) {
+                        settlementOverlay.closeSurrenderConfirm()
+                        uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        onHudDirty()
+                        return true
+                    }
+                    if (actorsInitialized && settlementOverlay.phase == SettlementOverlayPhase.EXPANDED) {
+                        settlementOverlay.collapseToSpectate()
+                        if (stage.scrollFocus === settlementOverlay.defaultScrollActor) {
+                            stage.scrollFocus = null
+                        }
+                        uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        onHudDirty()
+                        return true
+                    }
+                    if (messageStreamState.historyOpen) {
+                        messageStreamState.closeHistory()
+                        if (actorsInitialized && stage.scrollFocus === messageFeedOverlay.defaultScrollActor) {
+                            stage.scrollFocus = null
+                        }
+                        uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        onHudDirty()
+                        return true
+                    }
                     if (hudMenuOpen) {
                         hudMenuOpen = false
+                        uiAudio.play(ClientUiSoundCue.UI_CLICK)
                         onHudDirty()
                         return true
                     }
                     if (stepClock.isPaused) {
                         stepClock.setPaused(false)
+                        uiAudio.play(ClientUiSoundCue.UI_CLICK)
                         recordSimulationControl("resume", gen)
                         onHudDirty()
                         return true
                     }
-                    val hasActiveTargetMode = mapInput.constructionTypeId != null ||
-                        mapInput.reclaimMode || mapInput.repairMode || mapInput.patrolMode ||
-                        mapInput.attackMoveMode || mapInput.guardMode ||
-                        mapInput.groundActionName != null || mapInput.sandboxPick != null
+                    val hasActiveTargetMode = mapInput.hasActiveTargetState
                     if (hasActiveTargetMode && touchControls && keycode == Input.Keys.BACK) {
                         mapInput.cancel()
                         onHudDirty()
                         return true
                     }
-                    if (!hasActiveTargetMode) {
+                    if (!hasActiveTargetMode && (!actorsInitialized || settlementOverlay.phase != SettlementOverlayPhase.BANNER)) {
                         hudMenuOpen = true
                         cancelInput()
+                        uiAudio.play(ClientUiSoundCue.UI_CLICK)
                         onHudDirty()
                         return true
                     }
@@ -745,7 +950,7 @@ internal class InGameMatchScreen(
             }
             val graphicsStartedNanos = System.nanoTime()
             pendingGraphics = SandboxGraphics.load(loaded, activeRoot, fullBattlefield = true, uiTheme = resolvedMatchTheme)
-            pendingGraphics.projection.resizeBattlefield(battlefieldWidth.toDouble(), battlefieldHeight.toDouble())
+            applyProjectionViewportMetrics(pendingGraphics.projection, viewport, battlefieldWidth, battlefieldHeight)
             evidence.record("load-graphics-ready", mapOf(
                 "generation" to generation,
                 "startedNanos" to graphicsStartedNanos, "completedNanos" to System.nanoTime(),
@@ -799,6 +1004,8 @@ internal class InGameMatchScreen(
             }
             matchStartupNotices = loaded.startupNotices
             hudEvents.clear()
+            messageStreamState.clear()
+            if (actorsInitialized) settlementOverlay.reset()
             inMatchSettingsOpen = false
             hudMenuOpen = false
             lastObservedEventSampleId = null
@@ -821,6 +1028,8 @@ internal class InGameMatchScreen(
             scriptedCamera = camera
             if (touchControls) recordCameraJoystick("opened", null, generation)
             sounds = pendingSounds
+            uiAudio.bindResolvedSounds(loaded.visuals?.resolvedSounds)
+            messageStreamState.ingestSessionObservation(pendingSession, computeVisibleWorldRect(pendingGraphics.projection), null)
             loaded.visuals?.let { visuals -> evidence.recordVisualAssetsReady(visuals, generation) }
             fontsProvider()?.let { fs ->
                 val extras = buildList<String> {
@@ -840,6 +1049,22 @@ internal class InGameMatchScreen(
                     loaded.contentPack?.pack?.name?.let(::add)
                     loaded.contentPack?.content?.openingPack?.name?.let(::add)
                     loaded.startupNotices.forEach(::add)
+                    // Preload settlement, surrender & feed strings so dynamic glyphs are warm
+                    for (k in listOf(
+                        "menu.surrender", "surrender.title", "surrender.desc", "surrender.confirm", "surrender.cancel",
+                        "settlement.victory", "settlement.defeat", "settlement.draw", "settlement.eliminated",
+                        "settlement.col.player", "settlement.col.team", "settlement.col.status",
+                        "settlement.col.produced", "settlement.col.built", "settlement.col.killed",
+                        "settlement.col.lost", "settlement.col.income", "settlement.total", "settlement.ffa",
+                        "settlement.status.active", "settlement.status.eliminated", "settlement.status.surrendered",
+                        "settlement.spectate", "settlement.restart", "settlement.backToLobby", "settlement.reopen",
+                        "feed.tag.system", "feed.hint.history", "feed.baseAttacked", "feed.unitAttacked",
+                        "feed.nukeDetected", "feed.nukeReady",
+                    )) {
+                        add(UiStrings.get(k, UiLanguage.ZH))
+                        add(UiStrings.get(k, UiLanguage.EN))
+                    }
+                    pendingSession.seatDisplayNames.values.forEach(::add)
                 }
                 if (extras.isNotEmpty()) {
                     val uniqueChars = LinkedHashSet<Char>()
@@ -869,6 +1094,8 @@ internal class InGameMatchScreen(
             debugLayerState = debugLayerState.reset()
             f3Held = false
             f3ComboUsed = false
+            lastMouseMovedScreenX = -1
+            lastMouseMovedScreenY = -1
             stepClock.reset()
             lastPacingFrame = OfflinePacingFrame(0, 0.0)
             ignoreNextHostFrame = true
@@ -936,14 +1163,65 @@ internal class InGameMatchScreen(
                         recordCameraJoystick("panned", cameraJoystick.pointer, generation)
                     }
                 }
+                if (!touchControls && !commandConsoleOpen && !hudMenuOpen && !inMatchSettingsOpen &&
+                    (!actorsInitialized || !settlementOverlay.blocksBattlefieldInput) &&
+                    (!actorsInitialized || stage.keyboardFocus !is TextField)
+                ) {
+                    graphics?.projection?.let { map ->
+                        val us = userSettingsProvider()
+                        val (uiDx, uiDy) = InGameHotkeyRegistry.computeCameraPanDeltaUi(
+                            deltaSeconds = elapsed.toFloat(),
+                            panSensitivity = us.cameraPanSensitivity,
+                            isKeyPressed = { Gdx.input.isKeyPressed(it) },
+                            windowEdgeScrollEnabled = us.windowEdgeScroll,
+                            pointerScreenX = lastMouseMovedScreenX,
+                            pointerScreenY = lastMouseMovedScreenY,
+                            windowWidth = Gdx.graphics.width,
+                            windowHeight = Gdx.graphics.height,
+                            allowEdgeScroll = !messageStreamState.historyOpen,
+                        )
+                        if (uiDx != 0.0 || uiDy != 0.0) {
+                            takeOverCamera("keyboard-or-edge-pan")
+                            map.panBy(uiDx, uiDy)
+                            evidence.recordWhenEnabled("camera") {
+                                mapOf("reason" to "keyboard-or-edge-pan", "center" to map.camera.center.fields(), "zoom" to map.camera.zoom)
+                            }
+                        }
+                    }
+                }
                 recordSimulationPacing(generation)
             } catch (failure: Exception) {
                 preserveFailure(failure) { releaseSounds() }
                 throw failure
             }
             val evtStart = if (profilingMatchFrame) System.nanoTime() else 0L
-            hudEvents.update(Gdx.graphics.deltaTime)
-            if (actorsInitialized) hudActionPanel.tickEffects(Gdx.graphics.deltaTime)
+            val dt = Gdx.graphics.deltaTime.coerceAtLeast(0f)
+            hudEvents.update(dt)
+            messageStreamState.update(dt)
+            if (actorsInitialized) {
+                hudActionPanel.tickEffects(dt)
+                val prevPhase = settlementOverlay.phase
+                settlementOverlay.stepAndObserve(current, dt) { tone ->
+                    hudMenuOpen = false
+                    closeCommandConsole(generation)
+                    cancelInput(generation)
+                    uiAudio.play(
+                        if (tone == SettlementBannerTone.VICTORY || tone == SettlementBannerTone.DRAW) {
+                            ClientUiSoundCue.UI_MESSAGE
+                        } else {
+                            ClientUiSoundCue.ALERT_WARNING
+                        },
+                    )
+                }
+                if (settlementOverlay.phase != prevPhase) {
+                    if (settlementOverlay.phase == SettlementOverlayPhase.EXPANDED) {
+                        stage.scrollFocus = settlementOverlay.defaultScrollActor
+                    } else if (stage.scrollFocus === settlementOverlay.defaultScrollActor) {
+                        stage.scrollFocus = null
+                    }
+                    onHudDirty()
+                }
+            }
             syncHudEventsFromSession(current)
             if (profilingMatchFrame) hotspotProfiler.addClientStageNanos(HotspotStage.CLIENT_OBSERVE, System.nanoTime() - evtStart)
         }
@@ -988,6 +1266,7 @@ internal class InGameMatchScreen(
         shapes.projectionMatrix = battlefieldCamera.combined
         if (ScissorStack.pushScissors(clip)) try {
             val terStart = if (profilingMatchFrame) System.nanoTime() else 0L
+            TacticalBattlefieldOverlay.drawOutOfBoundsVoidAndMapFogBase(shapes, g.projection)
             batch.begin()
             g.drawTerrain(batch, current.frame)
             if (profilingMatchFrame) {
@@ -996,6 +1275,9 @@ internal class InGameMatchScreen(
             }
             val entStart = if (profilingMatchFrame) System.nanoTime() else 0L
             g.drawEntities(batch, current.frame, mapInput.constructionPreview, current.selectedIds)
+            TacticalBattlefieldOverlay.drawConstructionGhosts(batch, current, g.projection, mapInput.constructionPreview) {
+                g.unitBodyRegion(it)
+            }
             batch.end()
             mapInput.groundActionPreview?.takeIf { it.areaRadius > 0.0 }?.let { preview ->
                 g.drawGroundActionAreaFill(shapes, preview)
@@ -1005,6 +1287,14 @@ internal class InGameMatchScreen(
                 shapes, current.frame, current.selectedIds, mapInput.box,
                 mapInput.constructionPreview, mapInput.groundActionPreview,
                 current.selectedId.takeUnless { touchControls },
+                drawLegacyRallyAndPatrol = false,
+            )
+            TacticalBattlefieldOverlay.drawTacticalWireframes(
+                shapes = shapes,
+                session = current,
+                projection = g.projection,
+                constructionPreview = mapInput.constructionPreview,
+                theme = uiThemeProvider.currentTheme(),
             )
             mapInput.sandboxPickPreview?.let { g.drawSandboxPick(shapes, current.frame, it) }
             if (development && debugLayerState.enabled) {
@@ -1055,10 +1345,17 @@ internal class InGameMatchScreen(
         hudDrawStartNanos: Long,
     ) {
         val current = session
-        if (current != null && !inMatchSettingsOpen && actorsInitialized && (hudMenuOpen || stepClock.isPaused)) {
+        val showHudModal = current != null && !inMatchSettingsOpen && actorsInitialized && (hudMenuOpen || stepClock.isPaused)
+        val showSettlementModal = current != null && !inMatchSettingsOpen && actorsInitialized && settlementOverlay.blocksBattlefieldInput
+        if (showHudModal || showSettlementModal) {
             batch.projectionMatrix = viewport.camera.combined
             batch.begin()
-            hudOverlay.drawModalLayer(batch, 1f)
+            if (showHudModal && !showSettlementModal) {
+                hudOverlay.drawModalLayer(batch, 1f)
+            }
+            if (showSettlementModal) {
+                settlementOverlay.drawHighestModalLayer(batch, 1f)
+            }
             batch.end()
         }
         if (profilingMatchFrame && current != null) {
@@ -1083,7 +1380,11 @@ internal class InGameMatchScreen(
         if (!actorsInitialized) return
         refreshDebugOverlay(current, stageWidth, stageHeight, paused)
         val dbgOpen = development && debugLayerState.enabled
-        val belowY = if (dbgOpen) hudDebugOverlay.leftColumnBottomY else null
+        val collapsedBottom = settlementOverlay.collapsedBarBottomY
+        val belowY = listOfNotNull(
+            if (dbgOpen) hudDebugOverlay.leftColumnBottomY else null,
+            collapsedBottom,
+        ).minOrNull()
         hudOverlay.syncEventStream(hudEvents, noticesStartBelowY = belowY)
     }
 
@@ -1181,14 +1482,38 @@ internal class InGameMatchScreen(
             systemBarBottomY = if (hudChromeVisible) railLayout.systemBarRect.y else 0f,
         )
         hudGroupBar.update(
-            visible = hudChromeVisible && !paused && !hudMenuOpen && !stepClock.isPaused,
+            visible = hudChromeVisible && !paused && !hudMenuOpen && !stepClock.isPaused && !settlementOverlay.blocksBattlefieldInput,
             joystickVisible = !inMatchSettingsOpen && cameraJoystickActive(paused),
             countOf = { idx -> current?.groupCount(idx) ?: 0 },
             lang = UiStrings.currentLanguage,
         )
+        settlementOverlay.updateLayout(
+            stageWidth = stageWidth,
+            stageHeight = stageHeight,
+            sysBarBottomY = railLayout.systemBarRect.y,
+            mapName = activeMapId,
+            session = if (hudChromeVisible) current else null,
+            lang = UiStrings.currentLanguage,
+        )
+        val bottomFeedClearance = when {
+            cameraJoystickActive(paused) -> 196f
+            hudGroupBar.isVisible -> 56f
+            else -> 12f
+        }
+        messageFeedOverlay.updateLayout(
+            stageWidth = stageWidth,
+            stageHeight = stageHeight,
+            bottomClearanceY = bottomFeedClearance,
+            sidebarLeftX = railLayout.sidebarLeft,
+            visible = hudChromeVisible && !paused && !hudMenuOpen && !settlementOverlay.blocksBattlefieldInput,
+            lang = UiStrings.currentLanguage,
+        )
         val debugOpen = development && debugLayerState.enabled && hudChromeVisible
         refreshDebugOverlay(current, stageWidth, stageHeight, paused)
-        val noticesBelowY = if (debugOpen) hudDebugOverlay.leftColumnBottomY else null
+        val noticesBelowY = listOfNotNull(
+            if (debugOpen) hudDebugOverlay.leftColumnBottomY else null,
+            settlementOverlay.collapsedBarBottomY,
+        ).minOrNull()
         hudOverlay.update(
             stageWidth = stageWidth,
             stageHeight = stageHeight,
@@ -1202,12 +1527,16 @@ internal class InGameMatchScreen(
             noticesStartBelowY = noticesBelowY,
         )
         if (current != null) {
-            if (hudMenuOpen || stepClock.isPaused) {
+            if (settlementOverlay.blocksBattlefieldInput) {
+                settlementOverlay.toFront()
+            } else if (hudMenuOpen || stepClock.isPaused) {
                 hudOverlay.toFront()
             } else {
                 minimapActor.toFront()
                 if (debugOpen) hudDebugOverlay.toFront()
                 hudGroupBar.toFront()
+                messageFeedOverlay.toFront()
+                if (settlementOverlay.isVisible) settlementOverlay.toFront()
                 hudActionPanel.toFront()
                 if (showConsole) {
                     hudConsole.toFront()
@@ -1263,6 +1592,7 @@ internal class InGameMatchScreen(
         if (current != null) {
             entries += hudActionPanel.drawnActions()
             entries += hudGroupBar.drawnActions()
+            entries += settlementOverlay.drawnActions()
         }
         return entries
     }
@@ -1273,6 +1603,9 @@ internal class InGameMatchScreen(
             if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         }
         for (da in hudActionPanel.drawnActions()) {
+            if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
+        }
+        for (da in settlementOverlay.drawnActions()) {
             if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         }
     }
@@ -1352,9 +1685,13 @@ internal class InGameMatchScreen(
             "camera" to g?.projection?.let { map ->
                 mapOf(
                     "centerX" to map.camera.center.x, "centerY" to map.camera.center.y, "zoom" to map.camera.zoom,
+                    "minZoom" to map.minZoom, "maxZoom" to map.maxZoom,
                     "worldWidth" to map.worldWidth, "worldHeight" to map.worldHeight,
                 )
             },
+            "settlementPhase" to (if (actorsInitialized) settlementOverlay.phase.name else "HIDDEN"),
+            "surrenderConfirmOpen" to (if (actorsInitialized) settlementOverlay.surrenderConfirmOpen else false),
+            "messageFeedCount" to messageStreamState.allEntries.size,
             "worldToScreen" to worldToScreenMap,
             "p1Entities" to p1Entities,
             "passableLandAnchors" to cachedPassableLandAnchors,
@@ -1365,11 +1702,17 @@ internal class InGameMatchScreen(
         val proj = checkNotNull(graphics?.projection) { "No active map projection" }
         takeOverCamera("automation")
         if (zoom != null && zoom.isFinite() && zoom > 0.0) {
-            proj.restoreCamera(proj.camera.copy(center = Position(centerX, centerY), zoom = zoom.coerceIn(0.2, 4.0)))
+            proj.restoreCamera(proj.camera.copy(center = Position(centerX, centerY), zoom = zoom.coerceIn(proj.minZoom, proj.maxZoom)))
         } else {
             proj.centerOn(Position(centerX, centerY))
         }
-        return mapOf("centerX" to proj.camera.center.x, "centerY" to proj.camera.center.y, "zoom" to proj.camera.zoom)
+        return mapOf(
+            "centerX" to proj.camera.center.x,
+            "centerY" to proj.camera.center.y,
+            "zoom" to proj.camera.zoom,
+            "minZoom" to proj.minZoom,
+            "maxZoom" to proj.maxZoom,
+        )
     }
 
     fun deployProjectiles(requestId: String, batch: SandboxCommand.ProjectileBatch): SandboxCommandReceipt {
@@ -1381,9 +1724,41 @@ internal class InGameMatchScreen(
     fun deploymentReceipt(sequence: Long): SandboxCommandReceipt? =
         session?.takeIf { development && it.canDeploy }?.sandboxReceipt(sequence)
 
+    private fun applyProjectionViewportMetrics(
+        projection: MapProjection,
+        viewport: ScreenViewport,
+        battlefieldWidth: Float,
+        battlefieldHeight: Float,
+    ) {
+        val sideW = UiTokens.SIDEBAR_WIDTH.coerceAtMost((viewport.worldWidth - UiTokens.SCREEN_MARGIN * 2f).coerceAtLeast(160f)).toDouble()
+        val pxPerUi = if (battlefieldWidth > 0f && viewport.screenWidth > 0) {
+            viewport.screenWidth.toDouble() / battlefieldWidth.toDouble()
+        } else {
+            1.0
+        }
+        projection.updateViewportMetrics(
+            width = battlefieldWidth.toDouble(),
+            height = battlefieldHeight.toDouble(),
+            rightInset = sideW,
+            pixelsPerUiUnit = pxPerUi,
+        )
+    }
+
+    private fun computeVisibleWorldRect(projection: MapProjection?): Rectangle? {
+        val map = projection ?: return null
+        val bfRight = map.mapArea.left + (map.mapArea.width - map.sidebarRightInset.coerceAtLeast(0.0)).coerceAtLeast(1.0)
+        val tl = map.clippedWorld(map.mapArea.left, map.mapArea.bottom + map.mapArea.height) ?: return null
+        val br = map.clippedWorld(bfRight, map.mapArea.bottom) ?: return null
+        val minX = minOf(tl.x, br.x).toFloat()
+        val maxX = maxOf(tl.x, br.x).toFloat()
+        val minY = minOf(tl.y, br.y).toFloat()
+        val maxY = maxOf(tl.y, br.y).toFloat()
+        return Rectangle(minX, minY, (maxX - minX).coerceAtLeast(1f), (maxY - minY).coerceAtLeast(1f))
+    }
+
     fun onResize(viewport: ScreenViewport, battlefieldWidth: Float, battlefieldHeight: Float) {
-        graphics?.projection?.resizeBattlefield(battlefieldWidth.toDouble(), battlefieldHeight.toDouble())
         graphics?.let { g ->
+            applyProjectionViewportMetrics(g.projection, viewport, battlefieldWidth, battlefieldHeight)
             g.updateMinimapAspect(viewport.screenWidth, viewport.screenHeight, viewport.worldWidth, viewport.worldHeight)
             syncMinimapActorBounds(g)
         }
@@ -1392,6 +1767,8 @@ internal class InGameMatchScreen(
     fun onPause(generation: Long) {
         stepClock.discardCatchup()
         ignoreNextHostFrame = true
+        lastMouseMovedScreenX = -1
+        lastMouseMovedScreenY = -1
         cancelInput(generation)
         releaseSounds()
         if (touchControls) {
@@ -1417,7 +1794,7 @@ internal class InGameMatchScreen(
             g.updateMinimapAspect(viewport.screenWidth, viewport.screenHeight, viewport.worldWidth, viewport.worldHeight)
             syncMinimapActorBounds(g)
             val map = g.projection
-            map.resizeBattlefield(battlefieldWidth.toDouble(), battlefieldHeight.toDouble())
+            applyProjectionViewportMetrics(map, viewport, battlefieldWidth, battlefieldHeight)
             suspendedCamera?.let(map::restoreCamera)
             scriptedCamera?.rebind(map)
         }
@@ -1426,6 +1803,7 @@ internal class InGameMatchScreen(
 
     fun ensureSoundsAfterResume(generation: Long) {
         val current = session ?: return
+        uiAudio.bindResolvedSounds(activeVisuals?.resolvedSounds)
         if (sounds == null) {
             sounds = activeVisuals?.resolvedSounds?.let { resources ->
                 SoundPlayback(
@@ -1458,6 +1836,11 @@ internal class InGameMatchScreen(
         val closing = sounds
         sounds = null
         closing?.close()
+        uiAudio.releaseLoadedSounds()
+    }
+
+    fun closeUiAudioFinal() {
+        uiAudio.close()
     }
 
     fun flushHotspotSummaryIfReady() {
@@ -1475,9 +1858,13 @@ internal class InGameMatchScreen(
         f3Held = false
         f3ComboUsed = false
         lastCursorWorld = null
+        lastMouseMovedScreenX = -1
+        lastMouseMovedScreenY = -1
         inMatchSettingsOpen = false
         hudMenuOpen = false
         hudEvents.clear()
+        messageStreamState.clear()
+        if (actorsInitialized) settlementOverlay.reset()
         lastObservedEventSampleId = null
         lastObservedActionResultIds.clear()
         lastArrivalNoticeKey = null
@@ -1495,7 +1882,7 @@ internal class InGameMatchScreen(
         suspendedCamera = null
         activeVisuals = null
         matchStartupNotices = emptyList()
-        listOf<() -> Unit>({ closingSounds?.close() }, { closingSession?.close() }, { closingGraphics?.close() }).forEach { cleanup ->
+        listOf<() -> Unit>({ closingSounds?.close() }, { uiAudio.releaseLoadedSounds() }, { closingSession?.close() }, { closingGraphics?.close() }).forEach { cleanup ->
             try {
                 cleanup()
             } catch (failure: Exception) {
@@ -1603,6 +1990,11 @@ internal class InGameMatchScreen(
     private fun syncHudEventsFromSession(current: SandboxSession) {
         val obs = current.observation
         hudEvents.setCameraFollowing(scriptedCamera?.followsUnit == true)
+        messageStreamState.ingestSessionObservation(
+            session = current,
+            viewportWorldBounds = computeVisibleWorldRect(graphics?.projection),
+            audioRouter = uiAudio,
+        )
         if (obs.sampleId != lastObservedEventSampleId) {
             lastObservedEventSampleId = obs.sampleId
             for (result in obs.actionResults) {
@@ -1610,6 +2002,7 @@ internal class InGameMatchScreen(
                     val key = "${result.actionId}:${result.error.code}"
                     if (lastObservedActionResultIds.add(key)) {
                         hudEvents.pushRejectionCode(result.error.code, showRawCode = development || debugLayerState.enabled)
+                        uiAudio.play(ClientUiSoundCue.UI_ERROR)
                     }
                 }
             }
@@ -1620,23 +2013,6 @@ internal class InGameMatchScreen(
                     iter.remove()
                 } else {
                     break
-                }
-            }
-            for (event in obs.events) {
-                when (event.kind) {
-                    "unit-produced" -> {
-                        val unit = obs.units.firstOrNull { it.unitId == event.unitId && it.ownerPlayerId == obs.playerId }
-                        if (unit != null) {
-                            val title = current.localizedUnitTitle(unit.typeId, UiStrings.currentLanguage)
-                            hudEvents.pushInfo(UiStrings.format("done", "NAME" to title))
-                        }
-                    }
-                    "unit-damaged" -> {
-                        val unit = obs.units.firstOrNull { it.unitId == event.unitId && it.ownerPlayerId == obs.playerId }
-                        if (unit != null) {
-                            hudEvents.pushInfo(UiStrings.get("damage"))
-                        }
-                    }
                 }
             }
             val arrivals = current.selectedMoveArrivals
@@ -1754,11 +2130,14 @@ internal class InGameMatchScreen(
 
     private fun battlefieldAt(screenX: Int, screenY: Int): Boolean {
         if (!actorsInitialized) return true
+        if (settlementOverlay.blocksBattlefieldInput) return false
         val point = stage.screenToStageCoordinates(Vector2(screenX.toFloat(), screenY.toFloat()))
         if (hudOverlay.containsHudPoint(point.x, point.y)) return false
         if (hudActionPanel.containsPoint(point.x, point.y) || hudActionPanel.isPointInTouchPreviewCard(point.x, point.y)) return false
         if (hudGroupBar.containsPoint(point.x, point.y)) return false
         if (hudConsole.containsPoint(point.x, point.y)) return false
+        if (messageFeedOverlay.hit(point.x, point.y, true) != null) return false
+        if (settlementOverlay.hit(point.x, point.y, true) != null) return false
         val hit = stage.hit(point.x, point.y, true)
         return hit == null || hit === stage.root
     }
@@ -1769,7 +2148,9 @@ internal class InGameMatchScreen(
             mapInput: SandboxInput?,
             @Suppress("UNUSED_PARAMETER") hudEvents: HudEventStream?,
             cmdId: String,
+            uiAudio: ClientUiAudioRouter? = null,
         ) {
+            uiAudio?.play(ClientUiSoundCue.UI_CLICK)
             when (cmdId) {
                 "stop" -> {
                     mapInput?.cancel()
@@ -1787,25 +2168,67 @@ internal class InGameMatchScreen(
             hudEvents: HudEventStream?,
             key: HudActionKeyModel,
             cancel: Boolean,
+            uiAudio: ClientUiAudioRouter? = null,
         ) {
             val arg = key.id.substringAfter(':')
             when (key.id.substringBefore(':')) {
-                "produce" -> if (cancel) session.cancelProduction(arg) else session.produce(arg)
-                "upgrade" -> if (cancel) session.cancelUpgrade(arg) else session.upgrade(arg)
-                "choose-construction" -> mapInput?.beginConstruction(arg)
-                "unit-action" -> if (key.isTargetAction && !cancel) mapInput?.beginGroundAction(arg)
-                    else session.unitAction(arg, cancelQueued = cancel)
-                "submarine-surface", "submarine-dive" -> session.submarineDepth(key.id == "submarine-surface")
-                "amphibious-fly", "amphibious-dive" -> session.amphibiousFlight(key.id == "amphibious-fly")
-                "transport-unload-target" -> mapInput?.beginGroundAction("transport-unload-target")
-                "transport-unload", "transport-cancel-unload" -> session.unload(key.id == "transport-unload")
+                "produce" -> {
+                    val res = if (cancel) session.cancelProduction(arg) else session.produce(arg)
+                    if (res is ActionResult.Accepted) {
+                        uiAudio?.play(if (cancel) ClientUiSoundCue.UI_QUEUE_REMOVE else ClientUiSoundCue.UI_QUEUE_ADD)
+                    } else {
+                        uiAudio?.play(ClientUiSoundCue.UI_ERROR)
+                    }
+                }
+                "upgrade" -> {
+                    val res = if (cancel) session.cancelUpgrade(arg) else session.upgrade(arg)
+                    if (res is ActionResult.Accepted) {
+                        uiAudio?.play(if (cancel) ClientUiSoundCue.UI_QUEUE_REMOVE else ClientUiSoundCue.UI_QUEUE_ADD)
+                    } else {
+                        uiAudio?.play(ClientUiSoundCue.UI_ERROR)
+                    }
+                }
+                "choose-construction" -> {
+                    if (mapInput?.beginConstruction(arg) == true) uiAudio?.play(ClientUiSoundCue.UI_CLICK)
+                }
+                "unit-action" -> {
+                    if (key.isTargetAction && !cancel) {
+                        if (mapInput?.beginGroundAction(arg) == true) uiAudio?.play(ClientUiSoundCue.UI_CLICK)
+                    } else {
+                        val res = session.unitAction(arg, cancelQueued = cancel)
+                        if (res is ActionResult.Accepted) {
+                            uiAudio?.play(if (cancel) ClientUiSoundCue.UI_QUEUE_REMOVE else ClientUiSoundCue.UI_CLICK)
+                        } else {
+                            uiAudio?.play(ClientUiSoundCue.UI_ERROR)
+                        }
+                    }
+                }
+                "submarine-surface", "submarine-dive" -> {
+                    session.submarineDepth(key.id == "submarine-surface")
+                    uiAudio?.play(ClientUiSoundCue.UI_CLICK)
+                }
+                "amphibious-fly", "amphibious-dive" -> {
+                    session.amphibiousFlight(key.id == "amphibious-fly")
+                    uiAudio?.play(ClientUiSoundCue.UI_CLICK)
+                }
+                "transport-unload-target" -> {
+                    if (mapInput?.beginGroundAction("transport-unload-target") == true) uiAudio?.play(ClientUiSoundCue.UI_CLICK)
+                }
+                "transport-unload", "transport-cancel-unload" -> {
+                    session.unload(key.id == "transport-unload")
+                    uiAudio?.play(ClientUiSoundCue.UI_CLICK)
+                }
                 "cancel-construction" -> {
                     mapInput?.cancel()
-                    session.cancelConstruction()
+                    val res = session.cancelConstruction()
+                    if (res is ActionResult.Accepted) uiAudio?.play(ClientUiSoundCue.UI_QUEUE_REMOVE)
                 }
-                "choose-reclaim" -> mapInput?.beginReclaim()
-                "choose-repair" -> mapInput?.beginRepair()
-                else -> hudEvents?.pushWarning(UiStrings.get("unsupported.generic"))
+                "choose-reclaim" -> if (mapInput?.beginReclaim() == true) uiAudio?.play(ClientUiSoundCue.UI_CLICK)
+                "choose-repair" -> if (mapInput?.beginRepair() == true) uiAudio?.play(ClientUiSoundCue.UI_CLICK)
+                else -> {
+                    uiAudio?.play(ClientUiSoundCue.UI_ERROR)
+                    hudEvents?.pushWarning(UiStrings.get("unsupported.generic"))
+                }
             }
         }
 

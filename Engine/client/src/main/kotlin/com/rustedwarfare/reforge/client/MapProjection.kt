@@ -10,68 +10,188 @@ data class MapArea(val left: Double, val bottom: Double, val width: Double, val 
 data class MapCamera(val center: Position, val zoom: Double = 1.0)
 
 /** Invert the axis-aligned UI viewport in double precision before projecting onto the map. */
-internal fun battlefieldPoint(screenX: Int, screenY: Int, windowHeight: Int,
-                              viewportLeft: Int, viewportBottom: Int, viewportWidth: Int, viewportHeight: Int,
-                              battlefieldWidth: Double, battlefieldHeight: Double): Position? {
+internal fun battlefieldPoint(
+    screenX: Int,
+    screenY: Int,
+    windowHeight: Int,
+    viewportLeft: Int,
+    viewportBottom: Int,
+    viewportWidth: Int,
+    viewportHeight: Int,
+    battlefieldWidth: Double,
+    battlefieldHeight: Double,
+): Position? {
     if (viewportWidth <= 0 || viewportHeight <= 0) return null
-    return Position((screenX.toDouble() - viewportLeft) * battlefieldWidth / viewportWidth,
-        (windowHeight.toDouble() - screenY - viewportBottom) * battlefieldHeight / viewportHeight)
+    return Position(
+        (screenX.toDouble() - viewportLeft) * battlefieldWidth / viewportWidth,
+        (windowHeight.toDouble() - screenY - viewportBottom) * battlefieldHeight / viewportHeight,
+    )
 }
 
-class MapProjection(val worldWidth: Double, val worldHeight: Double,
-                    mapArea: MapArea = MapArea(24.0, 100.0, 600.0, 400.0),
-                    private val fillViewport: Boolean = false) {
+/**
+ * Battlefield world-to-UI projection (`ENG-P018-007` Camera Overscroll Fence & physical pixel-ratio zoom).
+ *
+ * When [fillViewport] is `true` (live battlefield projection):
+ * - [overscrollFenceEnabled] is active: camera center can pan all the way to the 4 physical map edges
+ *   (compensating for [sidebarRightInset] so ANY map edge tile can sit at the exact center of the
+ *   main battlefield viewport `(mapArea.width - sidebarRightInset) * 0.5, mapArea.height * 0.5`);
+ * - Maximum zoom is governed by physical pixel ratio (`1` world pixel `= 4.5` screen pixels) rather
+ *   than a fixed `4.0` multiplier, so even `350×350` (`7000×7000`) maps zoom in to full crispness;
+ * - Minimum zoom fits the entire map inside the main battlefield area with `~8%` outer fence margin.
+ *
+ * Legacy callers with `fillViewport = false` preserve exact `[1.0..4.0]` zoom and inner edge clamping.
+ */
+class MapProjection(
+    val worldWidth: Double,
+    val worldHeight: Double,
+    mapArea: MapArea = MapArea(24.0, 100.0, 600.0, 400.0),
+    private val fillViewport: Boolean = false,
+    overscrollFence: Boolean = false,
+) {
     var mapArea = mapArea
         private set
     var camera = MapCamera(Position(worldWidth / 2, worldHeight / 2))
         private set
+    var overscrollFenceEnabled: Boolean = fillViewport && overscrollFence
+        private set
+
+    var sidebarRightInset: Double = 0.0
+        private set
+    var screenPixelsPerUiUnit: Double = 1.0
+        private set
+
     init {
         require(listOf(worldWidth, worldHeight, mapArea.width, mapArea.height).all { it.isFinite() && it > 0 })
         require(mapArea.left.isFinite() && mapArea.bottom.isFinite())
     }
+
     private var fitScale = baseScale()
     private fun baseScale(): Double = if (fillViewport) max(mapArea.width / worldWidth, mapArea.height / worldHeight)
-        else min(mapArea.width / worldWidth, mapArea.height / worldHeight)
+    else min(mapArea.width / worldWidth, mapArea.height / worldHeight)
 
-    internal fun resizeBattlefield(width: Double, height: Double = mapArea.height) {
+    val minZoom: Double
+        get() {
+            if (!overscrollFenceEnabled) return 1.0
+            val bfW = (mapArea.width - sidebarRightInset.coerceAtLeast(0.0)).coerceAtLeast(64.0)
+            val bfH = mapArea.height.coerceAtLeast(64.0)
+            val minUiScale = min(bfW / worldWidth, bfH / worldHeight) * MIN_FIT_MARGIN_RATIO
+            return (minUiScale / fitScale).coerceIn(0.02, 1.0)
+        }
+
+    val maxZoom: Double
+        get() {
+            if (!overscrollFenceEnabled) return 4.0
+            val pxPerUi = screenPixelsPerUiUnit.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+            val maxUiScale = MAX_SCREEN_PIXELS_PER_WORLD_PIXEL / pxPerUi
+            return max(1.0, maxUiScale / fitScale)
+        }
+
+    internal fun updateViewportMetrics(
+        width: Double,
+        height: Double = mapArea.height,
+        rightInset: Double = sidebarRightInset,
+        pixelsPerUiUnit: Double = screenPixelsPerUiUnit,
+    ) {
         if (!fillViewport || !width.isFinite() || width <= 0 || !height.isFinite() || height <= 0) return
-        if (width == mapArea.width && height == mapArea.height) return
+        val cleanInset = rightInset.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        val cleanPx = pixelsPerUiUnit.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+        if (width == mapArea.width && height == mapArea.height &&
+            cleanInset == sidebarRightInset && cleanPx == screenPixelsPerUiUnit &&
+            overscrollFenceEnabled
+        ) {
+            return
+        }
+        overscrollFenceEnabled = true
+        sidebarRightInset = cleanInset
+        screenPixelsPerUiUnit = cleanPx
         mapArea = mapArea.copy(width = width, height = height)
         fitScale = baseScale()
-        centerOn(camera.center)
+        val nextZoom = camera.zoom.coerceIn(minZoom, maxZoom)
+        camera = MapCamera(clamp(camera.center, nextZoom), nextZoom)
     }
+
+    internal fun resizeBattlefield(width: Double, height: Double = mapArea.height) {
+        updateViewportMetrics(width, height, sidebarRightInset, screenPixelsPerUiUnit)
+    }
+
     val scale: Double get() = fitScale * camera.zoom
     val width: Double get() = worldWidth * scale
     val height: Double get() = worldHeight * scale
     val left: Double get() = mapArea.left + mapArea.width / 2 - camera.center.x * scale
     val bottom: Double get() = mapArea.bottom + mapArea.height / 2 - (worldHeight - camera.center.y) * scale
-    fun zoomAt(uiX: Double, uiY: Double, scroll: Double, keepCenter: Boolean = false) {
-        if (!scroll.isFinite()) return
-        val anchor = toWorld(uiX, uiY) ?: return
-        val zoom = (camera.zoom * 1.2.pow(-scroll)).coerceIn(1.0, 4.0)
+
+    /** UI-space center of the main visible battlefield excluding the right HUD sidebar. */
+    val mainBattlefieldCenterUi: Position
+        get() {
+            val bfW = (mapArea.width - sidebarRightInset.coerceAtLeast(0.0)).coerceAtLeast(1.0)
+            return Position(mapArea.left + bfW * 0.5, mapArea.bottom + mapArea.height * 0.5)
+        }
+
+    fun zoomAt(
+        uiX: Double,
+        uiY: Double,
+        scroll: Double,
+        keepCenter: Boolean = false,
+        sensitivity: Double = 1.0,
+    ) {
+        if (!scroll.isFinite() || !sensitivity.isFinite() || sensitivity <= 0.0) return
+        val anchor = (if (overscrollFenceEnabled) groundPoint(uiX, uiY) else toWorld(uiX, uiY)) ?: return
+        val zoom = (camera.zoom * 1.2.pow(-scroll * sensitivity)).coerceIn(minZoom, maxZoom)
         val nextScale = fitScale * zoom
         val center = if (keepCenter) camera.center else Position(
             anchor.x - (uiX - mapArea.left - mapArea.width / 2) / nextScale,
-            anchor.y + (uiY - mapArea.bottom - mapArea.height / 2) / nextScale)
+            anchor.y + (uiY - mapArea.bottom - mapArea.height / 2) / nextScale,
+        )
         camera = MapCamera(clamp(center, zoom), zoom)
     }
+
     fun panBy(uiDx: Double, uiDy: Double) {
         if (!uiDx.isFinite() || !uiDy.isFinite()) return
         centerOn(Position(camera.center.x - uiDx / scale, camera.center.y + uiDy / scale))
     }
+
     fun centerOn(position: Position) {
         if (!position.x.isFinite() || !position.y.isFinite()) return
         camera = camera.copy(center = clamp(position, camera.zoom))
     }
-    internal fun restoreCamera(state: MapCamera) {
-        camera = MapCamera(clamp(state.center, state.zoom), state.zoom)
+
+    /**
+     * Centers [worldPos] at the exact middle of the main visible battlefield area
+     * `(mapArea.width - sidebarRightInset) * 0.5, mapArea.height * 0.5`.
+     */
+    fun centerBattlefieldOn(worldPos: Position) {
+        if (!worldPos.x.isFinite() || !worldPos.y.isFinite()) return
+        if (!overscrollFenceEnabled || sidebarRightInset <= 0.0) {
+            centerOn(worldPos)
+            return
+        }
+        val clampedX = worldPos.x.coerceIn(0.0, worldWidth)
+        val clampedY = worldPos.y.coerceIn(0.0, worldHeight)
+        centerOn(Position(clampedX + (sidebarRightInset * 0.5) / scale, clampedY))
     }
+
+    internal fun restoreCamera(state: MapCamera) {
+        val z = state.zoom.coerceIn(minZoom, maxZoom)
+        camera = MapCamera(clamp(state.center, z), z)
+    }
+
     private fun clamp(position: Position, zoom: Double): Position {
+        if (overscrollFenceEnabled) {
+            val nextScale = (fitScale * zoom).coerceAtLeast(1e-6)
+            val halfInsetWorld = (sidebarRightInset.coerceAtLeast(0.0) * 0.5) / nextScale
+            return Position(
+                position.x.coerceIn(0.0, worldWidth + halfInsetWorld),
+                position.y.coerceIn(0.0, worldHeight),
+            )
+        }
         val halfWidth = min(worldWidth / 2, mapArea.width / (fitScale * zoom) / 2)
         val halfHeight = min(worldHeight / 2, mapArea.height / (fitScale * zoom) / 2)
-        return Position(position.x.coerceIn(halfWidth, worldWidth - halfWidth),
-            position.y.coerceIn(halfHeight, worldHeight - halfHeight))
+        return Position(
+            position.x.coerceIn(halfWidth, worldWidth - halfWidth),
+            position.y.coerceIn(halfHeight, worldHeight - halfHeight),
+        )
     }
+
     fun toWorld(uiX: Double, uiY: Double): Position? {
         val point = groundPoint(uiX, uiY) ?: return null
         return point.takeIf { it.x >= 0 && it.x < worldWidth && it.y >= 0 && it.y < worldHeight }
@@ -79,19 +199,32 @@ class MapProjection(val worldWidth: Double, val worldHeight: Double,
 
     internal fun groundPoint(uiX: Double, uiY: Double): Position? {
         if (uiX < mapArea.left || uiX >= mapArea.left + mapArea.width ||
-            uiY <= mapArea.bottom || uiY > mapArea.bottom + mapArea.height) return null
+            uiY <= mapArea.bottom || uiY > mapArea.bottom + mapArea.height
+        ) {
+            return null
+        }
         val x = (uiX - left) / scale
         val y = worldHeight - (uiY - bottom) / scale
         return if (x.isFinite() && y.isFinite()) Position(x, y) else null
     }
+
     /** A map-owned drag may end outside its viewport; clip only that endpoint. */
     fun clippedWorld(uiX: Double, uiY: Double): Position? {
         if (!uiX.isFinite() || !uiY.isFinite()) return null
         val x = uiX.coerceIn(mapArea.left, mapArea.left + mapArea.width)
         val y = uiY.coerceIn(mapArea.bottom, mapArea.bottom + mapArea.height)
-        return Position(((x - left) / scale).coerceIn(0.0, worldWidth),
-            (worldHeight - (y - bottom) / scale).coerceIn(0.0, worldHeight))
+        return Position(
+            ((x - left) / scale).coerceIn(0.0, worldWidth),
+            (worldHeight - (y - bottom) / scale).coerceIn(0.0, worldHeight),
+        )
     }
+
     fun x(worldX: Double): Float = (left + worldX * scale).toFloat()
     fun y(worldY: Double): Float = (bottom + (worldHeight - worldY) * scale).toFloat()
+
+    companion object {
+        const val MAX_SCREEN_PIXELS_PER_WORLD_PIXEL: Double = 4.5
+        /** Fits the entire map inside the main battlefield area with ~8% outer fence margin. */
+        const val MIN_FIT_MARGIN_RATIO: Double = 0.86
+    }
 }

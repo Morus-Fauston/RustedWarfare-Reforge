@@ -113,6 +113,7 @@ class BootstrapScreen(
         fallbackFontProvider = { fallbackFont ?: skin.getFont("default") },
         commandIconProvider = { name -> commandIcons?.icon(name) },
         effectiveAudioVolumeProvider = ::effectiveAudioVolumeMultiplier,
+        userSettingsProvider = { effectiveSettingsStore.effective },
         touchCameraJoystickEnabledProvider = { activeSession ->
             if (userSettingsStore != null) {
                 effectiveSettingsStore.effective.touchCameraJoystick
@@ -2695,6 +2696,9 @@ class BootstrapScreen(
             "debugLayer" to inGameSnap["debugLayer"],
             "visualAssets" to inGameSnap["visualAssets"],
             "camera" to inGameSnap["camera"],
+            "settlementPhase" to inGameSnap["settlementPhase"],
+            "surrenderConfirmOpen" to inGameSnap["surrenderConfirmOpen"],
+            "messageFeedCount" to inGameSnap["messageFeedCount"],
             "worldToScreen" to inGameSnap["worldToScreen"],
             "uiButtons" to uiButtons,
             "p1Entities" to inGameSnap["p1Entities"],
@@ -2882,8 +2886,10 @@ class BootstrapScreen(
             { visualState?.close() },
             { packState.close() },
             { releasePresentation() },
+            { inGameScreen.closeUiAudioFinal() },
             { cleanupEphemeralSettingsDir() },
             { TilesetAtlasResolver.clearExtractedCache() },
+            { ClientUiAudioRouter.BundledUiSoundCache.clearCache() },
         ).forEach { cleanup ->
             try {
                 cleanup()

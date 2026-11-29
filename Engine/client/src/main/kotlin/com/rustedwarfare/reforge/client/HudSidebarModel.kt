@@ -95,6 +95,7 @@ data class HudSnapshot(
     val simPaused: Boolean,
     val activeRate: OfflineRate,
     val language: UiLanguage,
+    val canSurrender: Boolean = false,
 )
 
 object HudSidebarProjection {
@@ -159,6 +160,7 @@ object HudSidebarProjection {
                 simPaused = simPaused,
                 activeRate = activeRate,
                 language = language,
+                canSurrender = session.canSurrender,
             )
         }
 
@@ -323,6 +325,7 @@ object HudSidebarProjection {
             simPaused = simPaused,
             activeRate = activeRate,
             language = language,
+            canSurrender = session.canSurrender,
         )
     }
 

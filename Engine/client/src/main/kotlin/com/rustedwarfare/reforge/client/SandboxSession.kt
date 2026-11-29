@@ -499,10 +499,21 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         }
     }
 
-    fun build(typeId: String, position: Position, append: Boolean = false): ActionResult? {
+    fun build(
+        typeId: String,
+        position: Position,
+        append: Boolean = false,
+        checkQueuedSelfOverlap: Boolean = false,
+    ): ActionResult? {
         lastCommandBatch = null
         if (!hasSelectedConstructor(typeId)) return null
-        if (previewConstruction(typeId, position)?.state == PlacementState.BLOCKED) {
+        if (previewConstruction(
+                typeId = typeId,
+                order = position,
+                checkQueuedSelfOverlap = checkQueuedSelfOverlap,
+                replacingSelectedQueue = !append,
+            )?.state == PlacementState.BLOCKED
+        ) {
             feedback = "construction-unavailable"
             rejectedFeedback = false
             return null
@@ -551,7 +562,13 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
     }
 
     /** Uses only the player's published terrain and visible units, never placement truth. */
-    fun previewConstruction(typeId: String, order: Position): ConstructionPreview? {
+    @JvmOverloads
+    fun previewConstruction(
+        typeId: String,
+        order: Position,
+        checkQueuedSelfOverlap: Boolean = true,
+        replacingSelectedQueue: Boolean = false,
+    ): ConstructionPreview? {
         if (constructionActions.none { it.typeId == typeId } || !order.x.isFinite() || !order.y.isFinite()) return null
         val map = scenario.map
         val definition = scenario.unitDefinitions.getValue(typeId)
@@ -592,6 +609,22 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         if (observation.units.any { unit -> unit.alive && scenario.unitDefinitions.getValue(unit.typeId).building?.let {
                 cells(unit.position, it).any { cell -> cell in candidate }
             } == true }) blocked = true
+        // ENG-P018-007: Mark cells overlapping any own alive builder's Shift-queued Build footprint as BLOCKED (anti-self-overlap)
+        if (!blocked && checkQueuedSelfOverlap && candidate.isNotEmpty()) {
+            val candidateSet = candidate.toHashSet()
+            val overlapsOwnQueuedBuild = observation.units.any { unit ->
+                unit.alive && unit.ownerPlayerId == localPlayerId &&
+                    (!replacingSelectedQueue || unit.unitId !in selectedIds) &&
+                    unit.tasks.any { task ->
+                        if (task.kind != UnitTaskKind.BUILD) return@any false
+                        val qType = task.buildingTypeId ?: return@any false
+                        val qBuilding = scenario.unitDefinitions[qType]?.building ?: return@any false
+                        val qPos = task.snappedBuildPosition(scenario.unitDefinitions) ?: task.target ?: return@any false
+                        cells(qPos, qBuilding).any { it in candidateSet }
+                    }
+            }
+            if (overlapsOwnQueuedBuild) blocked = true
+        }
         if (definition.building == null) {
             val constructors = observation.units.filter { it.unitId in selectedIds && controllable(it) &&
                 typeId in scenario.unitDefinitions.getValue(it.typeId).builder?.buildingTypeIds.orEmpty() }
@@ -1071,6 +1104,173 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         if (!isOpen) return false
         val candidate = observation.units.firstOrNull { it.alive && it.unitId in selectedIds && it.typeId == typeId } ?: return false
         return selectPrimary(candidate.unitId)
+    }
+
+    /** Cycles the primary selected unit (`Tab` hotkey): cycles across distinct types first, or across individual members if single-type. */
+    fun cyclePrimarySelection(): Boolean {
+        if (!isOpen || selectedIds.size < 2) return false
+        val selectedUnits = observation.units.filter { it.alive && it.unitId in selectedIds }
+        if (selectedUnits.size < 2) return false
+        val curPrimaryId = selectedId
+        val curPrimary = selectedUnits.firstOrNull { it.unitId == curPrimaryId } ?: selectedUnits.first()
+        val distinctTypes = selectedUnits.map { it.typeId }.distinct()
+        return if (distinctTypes.size >= 2) {
+            val idx = distinctTypes.indexOf(curPrimary.typeId).coerceAtLeast(0)
+            val nextType = distinctTypes[(idx + 1) % distinctTypes.size]
+            selectPrimaryByType(nextType)
+        } else {
+            val idx = selectedUnits.indexOfFirst { it.unitId == curPrimary.unitId }.coerceAtLeast(0)
+            val nextUnit = selectedUnits[(idx + 1) % selectedUnits.size]
+            selectPrimary(nextUnit.unitId)
+        }
+    }
+
+    /** Resolves local player's home/key base position (`H` hotkey): commandCenter -> production building -> builder -> any own unit. */
+    fun findHomeFocusPosition(): Position? {
+        if (!isOpen) return null
+        val ownAlive = observation.units.filter { it.alive && it.ownerPlayerId == localPlayerId && it.carriedBy == null && it.attachment == null }
+        if (ownAlive.isEmpty()) return null
+        ownAlive.firstOrNull { it.typeId == "commandCenter" || it.typeId.contains("commandCenter", ignoreCase = true) }?.let { return it.position }
+        ownAlive.firstOrNull { scenario.unitDefinitions[it.typeId]?.production != null && isBuilding(it.typeId) }?.let { return it.position }
+        ownAlive.firstOrNull { scenario.unitDefinitions[it.typeId]?.builder != null && !isBuilding(it.typeId) }?.let { return it.position }
+        ownAlive.firstOrNull { isBuilding(it.typeId) }?.let { return it.position }
+        return ownAlive.first().position
+    }
+
+    /** Double-click selection: selects all controllable own units of [typeId] inside the visible world rectangle `[minX..maxX, minY..maxY]`. */
+    fun selectVisibleSameTypeInBounds(
+        typeId: String,
+        minX: Double,
+        maxX: Double,
+        minY: Double,
+        maxY: Double,
+        mode: SelectionMode = SelectionMode.REPLACE,
+    ): Int {
+        if (!isOpen) return 0
+        val left = minOf(minX, maxX)
+        val right = maxOf(minX, maxX)
+        val top = minOf(minY, maxY)
+        val bottom = maxOf(minY, maxY)
+        val candidates = observation.units.filter { u ->
+            controllable(u) && u.typeId == typeId &&
+                u.displayedBodyPosition().let { p -> p.x in left..right && p.y in top..bottom }
+        }.sortedBy { it.unitId }
+        if (candidates.isEmpty()) return 0
+        val batchSelect = candidates.size > 1 && !evidence.capturesObservations
+        val accepted = candidates.mapNotNull { unit ->
+            unit.unitId.takeIf {
+                apply(SelectAction("click-${++actionNumber}", localPlayerId, it, context.world), deferPublish = batchSelect) is ActionResult.Accepted
+            }
+        }
+        if (batchSelect && candidates.isNotEmpty()) {
+            publishFrame()
+        }
+        selection.select(accepted, mode)
+        rejectedFeedback = false
+        feedback = selectedId?.let { "Selected ${selectedIds.size}: $it" } ?: "No selection"
+        evidence.recordWhenEnabled("selection-same-type") {
+            mapOf("typeId" to typeId, "selectedIds" to selectedIds.toList(), "mode" to mode.name)
+        }
+        return accepted.size
+    }
+
+    fun hasSelectedQueuedBuildTasks(): Boolean {
+        if (!isOpen || selectedIds.isEmpty()) return false
+        return observation.units.any { u ->
+            u.alive && u.ownerPlayerId == localPlayerId && u.unitId in selectedIds &&
+                u.tasks.any { it.kind == UnitTaskKind.BUILD }
+        }
+    }
+
+    fun queuedBuildGhostViews(): List<QueuedBuildGhostView> {
+        if (!isOpen) return emptyList()
+        val out = ArrayList<QueuedBuildGhostView>()
+        for (u in observation.units) {
+            if (!u.alive || u.ownerPlayerId != localPlayerId) continue
+            var qIdx = 0
+            for (task in u.tasks) {
+                if (task.kind != UnitTaskKind.BUILD) continue
+                val bType = task.buildingTypeId ?: continue
+                val pos = task.snappedBuildPosition(scenario.unitDefinitions) ?: task.target ?: continue
+                out += QueuedBuildGhostView(
+                    builderUnitId = u.unitId,
+                    builderPosition = u.position,
+                    queueIndex = qIdx++,
+                    buildingTypeId = bType,
+                    position = pos,
+                    displayRadius = displayRadiusForView(bType),
+                )
+            }
+        }
+        return out
+    }
+
+    internal fun displayRadiusForView(typeId: String): Double =
+        renderResources.units[typeId]?.displayRadius ?: (scenario.unitDefinitions[typeId]?.radius ?: 16.0)
+
+    internal val mapTileSizeForView: Pair<Int, Int>
+        get() = scenario.map.tileWidth to scenario.map.tileHeight
+
+    internal fun typeAttackOrRepairRange(typeId: String): Pair<Double, Double>? {
+        val def = scenario.unitDefinitions[typeId] ?: return null
+        val combat = def.combat
+        if (combat != null) {
+            var maxR = combat.attackRange
+            var minR = 0.0
+            combat.namedWeapons?.byName?.values?.forEach { w ->
+                val wMax = w.maximumRange ?: combat.attackRange
+                if (w.canShoot && wMax > maxR) maxR = wMax
+                if (w.canShoot && w.minimumRange > minR) minR = w.minimumRange
+            }
+            def.customActions?.actions?.forEach { a ->
+                val gl = a.groundLaunch
+                if (gl != null && gl.range > maxR) maxR = gl.range
+            }
+            if (def.nuclearSilo?.kind == com.rustedwarfare.reforge.core.content.NuclearSiloKind.LAUNCHER) {
+                minR = 260.0
+                if (maxR < 9999.0) maxR = 9999.0
+            }
+            if (maxR > 0.0) return minR to maxR
+        }
+        val repair = def.builder?.range?.toDouble()
+        if (repair != null && repair > 0.0 && def.building != null) {
+            return 0.0 to repair
+        }
+        def.pointDefense?.takeIf { it.authored && it.range > 0.0 }?.let { pd ->
+            return 0.0 to pd.range
+        }
+        return null
+    }
+
+    internal fun unitAttackRange(unit: UnitObservation): Pair<Double, Double>? {
+        var best: Pair<Double, Double>? = typeAttackOrRepairRange(unit.typeId)
+        unit.attachmentOverview?.slots?.forEach { slot ->
+            val slotRange = typeAttackOrRepairRange(slot.typeId)
+            val curBest = best
+            if (slotRange != null && (curBest == null || slotRange.second > curBest.second)) {
+                best = slotRange
+            }
+        }
+        return best
+    }
+
+    internal fun resolveTaskTargetPosition(
+        task: UnitTask,
+        visibleById: Map<String, UnitObservation>,
+    ): Position? = when (task.kind) {
+        UnitTaskKind.BUILD -> task.snappedBuildPosition(scenario.unitDefinitions) ?: task.target
+        UnitTaskKind.ATTACK,
+        UnitTaskKind.CONSTRUCT,
+        UnitTaskKind.RECLAIM,
+        UnitTaskKind.LOAD_INTO,
+        UnitTaskKind.LOAD_UP,
+        -> task.targetUnitId?.let { visibleById[it]?.position } ?: task.target
+        UnitTaskKind.GUARD -> task.targetUnitId?.let { visibleById[it]?.position } ?: task.target
+        UnitTaskKind.MOVE,
+        UnitTaskKind.ATTACK_MOVE,
+        UnitTaskKind.PATROL,
+        UnitTaskKind.UNLOAD,
+        -> task.target
     }
     fun selectDeployedUnit(unitId: String): Boolean {
         if (!canDeploy || observation.units.none { it.unitId == unitId && controllable(it) }) return false

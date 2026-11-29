@@ -10,22 +10,39 @@ sealed interface MapIntent {
     data class Box(val start: Position, val end: Position, val mode: SelectionMode, val selectionAtStart: Set<String>) : MapIntent
     data class Command(val position: Position) : MapIntent
 }
+
 class MapGesture(private val map: MapProjection) {
-    private data class Press(val x: Double, val y: Double, val world: Position,
-        val button: MapButton, val mode: SelectionMode, val selected: Set<String>)
+    private data class Press(
+        val x: Double,
+        val y: Double,
+        val world: Position,
+        val button: MapButton,
+        val mode: SelectionMode,
+        val selected: Set<String>,
+    )
+
     private var press: Press? = null
     private var lastX = 0.0
     private var lastY = 0.0
     private var dragging = false
     var box: Pair<Position, Position>? = null
         private set
+
     fun begin(x: Double, y: Double, button: MapButton, mode: SelectionMode, selected: Set<String>): Boolean {
         cancel()
-        val world = map.toWorld(x, y) ?: return false
+        val world = map.toWorld(x, y)
+            ?: if (map.overscrollFenceEnabled && button != MapButton.COMMAND && map.groundPoint(x, y) != null) {
+                map.clippedWorld(x, y)
+            } else {
+                null
+            }
+            ?: return false
         press = Press(x, y, world, button, mode, Collections.unmodifiableSet(LinkedHashSet(selected)))
-        lastX = x; lastY = y
+        lastX = x
+        lastY = y
         return true
     }
+
     fun drag(x: Double, y: Double): Boolean {
         val start = press ?: return false
         val end = map.clippedWorld(x, y) ?: return true
@@ -37,9 +54,11 @@ class MapGesture(private val map: MapProjection) {
             }
             MapButton.COMMAND -> Unit
         }
-        lastX = x; lastY = y
+        lastX = x
+        lastY = y
         return true
     }
+
     fun release(x: Double, y: Double): MapIntent? {
         val start = press ?: return null
         drag(x, y)
@@ -53,5 +72,10 @@ class MapGesture(private val map: MapProjection) {
         cancel()
         return result
     }
-    fun cancel() { press = null; dragging = false; box = null }
+
+    fun cancel() {
+        press = null
+        dragging = false
+        box = null
+    }
 }

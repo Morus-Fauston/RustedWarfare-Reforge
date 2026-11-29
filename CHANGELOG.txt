@@ -1,3 +1,11 @@
+v0.6.21 (2026-11-29 18:00)
+  新增: 建立零冲突 PC 热键表（方向键、中键与窗口边缘滚屏平移，释放 WASD 绑定 A/S/P/G/U/H/Tab/空格/T 与双击选同类，保留 Shift 与 Alt 正交修饰）、类 Mindustry 摄像机越界围栏与 4.5x 世界像素级缩放上限及小地图右键寻路 / 实装 Shift 连续建造待建虚影与防自重叠选点标红、建筑与选中单位射程圈（>6 仅画主选防糊屏）、按指令分色路点线及工厂虚线集结线 / 实装带二次确认的主动投降、最高模态层 2 秒不透明终局横幅与支持滚轮翻页及收起顶栏的 8 列三出口结算面板（2v2 局中淘汰严锁合法视野、整局终局解锁全图复盘、返厅 100% 保留上次大厅配置） / 实装左下角无底框对局消息流（3 秒同型生产合并、T 无底框历史滚轮回看与坐标点击跳镜头）并接通客户端 #22-#30 共 9 个本地音效路由（含冷却节流与暂停恢复重入，零核心模拟侵入）
+  修复: 将 SandboxGraphics 建造预览硬编码 20.0 改为读取 tileWidth/tileHeight、补齐巡逻首段连线并消除集结巡逻双层重影 / 修复桌面窗口未触发 mouseMoved 时初始 (0, 0) 坐标误触左上角边缘滚屏的问题，并打通 T 消息历史与多席结算表的 Stage 滚轮焦点路由
+  架构改进: 将 SandboxInput 散装选点布尔与引用收拢为单一密封 TargetSelectionState 状态机（Esc 与右键一致退出，建造放置右键仅退选址态并保留已入队待建任务）
+  技术: 新增 EngP018007HotkeysWireframesSettlementAndFeedTest 全矩阵单测，通过全量 :client:test、公开 platform-basics 全套、BatchScenarioWorkerParityTest、PC 安装包与 Android Debug 编译及双根布局检查，完成 30 张双分辨率三主题后台真 GL 实窗截图采样，经独立非作者代码整审与独立视觉审查双审 R02 定向复核通过（双 0 必修）
+
+====
+
 v0.6.20 (2026-11-29 11:13)
   新增: 实装 1-6 键动态自适应共用命令栏（移除固定 3 键与 1/3 宽度硬编码，按所选单位真实能力并集动态呈现工兵 3 键与作战单位 4 键 2x2 网格及长文案折行），将 choose-attack-move 与 choose-guard 接入 HUD 共用栏与 SandboxInput 选点交互（支持二次点击关闭、触控 BACK 取消选点及拖拽/选区变更/友军漂移防误派发守卫） / 基于结构化 ShieldObservation、EnergyObservation 与 PointDefenseObservation 实装零单位 ID 硬编码的选中信息卡护盾条（含多槽独立护盾模块累加）、能量条与不可用技能充能进度条
   架构改进: 彻底清零 HudActionModels 英文描述正则反扒与 ActionPresentation "Unit" 假名及读秒猜经济建筑硬编码，改为结构化字段直传并按 UiLanguage 优先读取内容包 displayText_zh / displayDescription_zh（过滤未解析 "i:..." 占位键，第三方模组无中文字段时回退包内原文）与 UiStrings 双语词条，根除中文界面英文穿模
