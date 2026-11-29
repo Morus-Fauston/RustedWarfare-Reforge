@@ -23,9 +23,9 @@ internal object CoreUnitContentReader {
         "selfRegenRate", "maxShield", "shieldRegen", "startShieldAtZero", "shieldDirectional", "directionalShield",
         "energyMax", "energyRegen", "energyRegenWhenRecharging", "energyNeedsToRechargeToFull", "dieOnZeroEnergy",
         "generation_resources", "generation_credits", "generation_delay",
-        "nanoRange", "nanoRepairSpeed", "nanoBuildSpeed",
+        "nanoRange", "nanoRepairSpeed", "nanoBuildSpeed", "buildingRangeBonus", "nanoTurnSpeed",
         "canRepairBuildings", "canRepairUnits", "autoRepair", "canReclaimResources", "isBuilder",
-        "nanoFactorySpeed", "productionUnits", "constructionTypes", "initialWeaponFlagZero",
+        "nanoFactorySpeed", "productionUnits", "constructionTypes", "exitProfile", "initialWeaponFlagZero",
         "showRangeUIGuide", "explodeTypeOnDeath", "effectOnDeath", "hideScorchMark", "numBitsOnDeath",
         "death_sound", "death_sound_vol", "death_sound_event",
     ) + AiHintContent.allFields
@@ -76,8 +76,10 @@ internal object CoreUnitContentReader {
         "movementType", "moveSpeed", "moveAccelerationSpeed", "moveDecelerationSpeed",
         "maxTurnSpeed", "turnAcceleration", "moveSlidingMode", "moveIgnoringBody", "moveSlidingDir",
         "reverseSpeedPercentage", "canTurnInPlace", "linearThrottle",
-        "targetHeight", "targetHeightDrift", "heightChangeRate", "slowDeathFall", "landOnGround",
+        "targetHeight", "targetHeightDrift", "heightChangeRate", "startingHeightOffset", "slowDeathFall", "landOnGround",
         "hoverHeight", "hoverDrift", "hoverStep", "hoverPeriod",
+        "canDive", "submergedHeight", "surfaceHeight", "submergedSpeed", "submergedTurnSpeed",
+        "fastVerticalRate", "fineVerticalRate", "verticalAcceleration", "divingChangesRoute", "diveRequiresOverWater",
     ) + MovementCollisionContent.fields
 
     private val aiSectionFields = setOf(
@@ -87,7 +89,7 @@ internal object CoreUnitContentReader {
     ) + AiHintContent.allFields
 
     private val actionFields = setOf(
-        "convertTo", "price", "buildSpeed", "addCredits", "text", "description", "descriptionAddUnitStats",
+        "convertTo", "price", "buildSpeed", "addCredits", "addResources", "text", "description", "descriptionAddUnitStats",
         "displayType", "iconExtraImage", "iconExtraColor", "canPlayerCancel", "allowMultipleInQueue",
         "cannotMove", "highPriorityQueue", "ignoreFactorySpeed", "isVisible", "autoTrigger",
         "resourceAmount", "resourceAmount_setValue", "addActionCooldownTime",
@@ -110,7 +112,7 @@ internal object CoreUnitContentReader {
         "buildingToFootprintOffsetX", "buildingToFootprintOffsetY", "softCollisionOnAll",
         "transportSlotsNeeded", "selfRegenRate", "maxShield", "shieldRegen",
         "energyMax", "energyRegen", "energyRegenWhenRecharging",
-        "generation_credits", "generation_delay", "nanoRange", "nanoRepairSpeed", "nanoBuildSpeed",
+        "generation_credits", "generation_delay", "nanoRange", "nanoRepairSpeed", "nanoBuildSpeed", "buildingRangeBonus", "nanoTurnSpeed",
         "nanoFactorySpeed", "numBitsOnDeath", "death_sound_vol",
         "total_frames", "imageScale", "turretImageScale", "shadowOffsetX", "shadowOffsetY",
         "turretSize", "turretTurnSpeed", "maxAttackRange", "shootDelay",
@@ -128,8 +130,10 @@ internal object CoreUnitContentReader {
         "shieldDamage", "shieldDamageMultiplier", "shieldDefection", "shieldDeflectionMultiplier", "buildingDamage", "buildingDamageMultiplier",
         "deflectionPower", "turnSpeedWhenNear", "lightSize", "hit_sound_vol",
         "moveSpeed", "moveAccelerationSpeed", "moveDecelerationSpeed", "maxTurnSpeed", "turnAcceleration",
-        "moveSlidingDir", "reverseSpeedPercentage", "targetHeight", "targetHeightDrift", "heightChangeRate",
+        "moveSlidingDir", "reverseSpeedPercentage", "targetHeight", "targetHeightDrift", "heightChangeRate", "startingHeightOffset",
         "hoverHeight", "hoverDrift", "hoverStep", "hoverPeriod",
+        "submergedHeight", "surfaceHeight", "submergedSpeed", "submergedTurnSpeed",
+        "fastVerticalRate", "fineVerticalRate", "verticalAcceleration",
         "buildPriority", "maxEachBase", "maxGlobal", "noneInBaseExtraPriority", "noneGlobalExtraPriority",
         "recommendedInEachBasePriorityIfUnmet", "recommendedInEachBaseNum", "addCredits",
     ) + MovementCollisionContent.dimensions + AiHintContent.numericFields
@@ -145,6 +149,7 @@ internal object CoreUnitContentReader {
         "invisible", "shouldResetTurret", "ballistic", "autoTargetingOnDeadTarget", "targetGround",
         "instant", "instantReuseLast", "lightingEffect", "laserEffect", "flameWeapon", "largeHitEffect",
         "moveSlidingMode", "moveIgnoringBody", "canTurnInPlace", "linearThrottle", "slowDeathFall",
+        "canDive", "divingChangesRoute", "diveRequiresOverWater",
         "canPlayerCancel", "allowMultipleInQueue", "cannotMove", "highPriorityQueue", "ignoreFactorySpeed", "isVisible",
     )
 
@@ -324,9 +329,50 @@ internal object CoreUnitContentReader {
         val linearThrottle = if (movSec?.containsKey("linearThrottle") == true) {
             optionalBoolean("movement", "linearThrottle", false)
         } else null
+        val moveSpeed = number("movement", "moveSpeed", 0.0)
+        val flightProfile = if (movementType == MovementType.AIR) {
+            FlightProfile(
+                targetHeight = number("movement", "targetHeight", 30.0),
+                heightDrift = number("movement", "targetHeightDrift", 0.0),
+                heightChangeRate = number("movement", "heightChangeRate", -1.0, signed = true),
+                startingHeightOffset = number("movement", "startingHeightOffset", 0.0),
+            )
+        } else null
+        val declaredTargetHeight = movSec?.get("targetHeight")?.let { number("movement", "targetHeight", signed = true) }
+        val explicitCanDive = if (movSec?.containsKey("canDive") == true) optionalBoolean("movement", "canDive", false) else null
+        val wantsSubmersible = movementType != MovementType.AIR && movementType != MovementType.NONE &&
+            movementType != MovementType.HOVER && (
+            explicitCanDive ?: (
+                movSec?.containsKey("submergedHeight") == true ||
+                    (movementType == MovementType.WATER && declaredTargetHeight != null && declaredTargetHeight < -1.0)
+                )
+            )
+        val submersibleProfile = if (wantsSubmersible) {
+            SubmersibleMotionProfile(
+                surfaceHeight = number("movement", "surfaceHeight", 1.0, signed = true),
+                submergedHeight = movSec?.get("submergedHeight")?.let { number("movement", "submergedHeight", signed = true) }
+                    ?: declaredTargetHeight?.takeIf { it < -1.0 }
+                    ?: -8.0,
+                fastVerticalRate = number("movement", "fastVerticalRate", 0.08, positive = true),
+                fineVerticalRate = number("movement", "fineVerticalRate", 0.02, positive = true),
+                verticalAcceleration = number("movement", "verticalAcceleration", 0.003, positive = true),
+                submergedSpeed = number("movement", "submergedSpeed", moveSpeed),
+                submergedTurnSpeed = movSec?.get("submergedTurnSpeed")?.let { number("movement", "submergedTurnSpeed", positive = true) },
+                divingChangesRoute = optionalBoolean("movement", "divingChangesRoute", false),
+                diveRequiresOverWater = optionalBoolean("movement", "diveRequiresOverWater", false),
+            )
+        } else null
+        val hoverProfile = if (movementType == MovementType.HOVER) {
+            HoverProfile(
+                targetHeight = number("movement", "hoverHeight", 4.0),
+                heightDrift = number("movement", "hoverDrift", 1.5),
+                phaseSpeed = number("movement", "hoverStep", 3.0),
+                heightChangeRate = number("movement", "hoverPeriod", 0.1),
+            )
+        } else null
         val movement = MovementProfile(
             type = movementType,
-            moveSpeed = number("movement", "moveSpeed", 0.0),
+            moveSpeed = moveSpeed,
             moveAccelerationSpeed = number("movement", "moveAccelerationSpeed", 0.0),
             moveDecelerationSpeed = number("movement", "moveDecelerationSpeed", 0.0),
             maxTurnSpeed = number("movement", "maxTurnSpeed", 0.0),
@@ -335,7 +381,9 @@ internal object CoreUnitContentReader {
             ignoringBody = optionalBoolean("movement", "moveIgnoringBody", false),
             reverseSpeedPercentage = reversePct,
             slidingDirection = integer("movement", "moveSlidingDir", 0).takeIf { movSec?.containsKey("moveSlidingDir") == true } ?: -1,
-            hover = if (movementType == MovementType.HOVER) HoverProfile() else null,
+            flight = flightProfile,
+            hover = hoverProfile,
+            submersible = submersibleProfile,
             canTurnInPlace = canTurnInPlace,
             linearThrottle = linearThrottle,
         )
@@ -473,7 +521,21 @@ internal object CoreUnitContentReader {
                     ?: invalid(ContentErrorCode.MISSING_REQUIRED_FIELD, w, "projectile", reason = "Weapon missing projectile")
                 val proj = projectiles["projectile_$projName"]
                     ?: invalid(ContentErrorCode.BAD_REFERENCE, w, "projectile", projName, "Unknown projectile '$projName'")
-                val delay = if (sections[w]?.containsKey("delay") == true) parseTimeTicks(w, "delay") else defaultDelay
+                val delay = when {
+                    sections[w]?.containsKey("delay") == true -> parseTimeTicks(w, "delay")
+                    sections[w]?.containsKey("linkDelayWithTurret") == true -> 9000.0
+                    else -> defaultDelay
+                }
+                val condition = sections[w]?.get("canAttackCondition")?.trim()?.let { rawCond ->
+                    when (rawCond) {
+                        "NOT_FLYING", "if not self.flying", "not self.flying" -> WeaponCondition.NOT_FLYING
+                        "OVER_WATER", "if self.overWater", "self.overWater" -> WeaponCondition.OVER_WATER
+                        "SOURCE_FLAG_ZERO_CLEAR" -> WeaponCondition.SOURCE_FLAG_ZERO_CLEAR
+                        "SUBMERGED", "if self.isUnderwater", "self.isUnderwater" -> WeaponCondition.SUBMERGED
+                        "NOT_SUBMERGED", "if not self.isUnderwater", "not self.isUnderwater" -> WeaponCondition.NOT_SUBMERGED
+                        else -> invalid(ContentErrorCode.UNSUPPORTED_FEATURE, w, "canAttackCondition", rawCond, "Unsupported weapon condition")
+                    }
+                }
                 val fireSound = resolveSound(w, "shoot_sound", "shoot_sound_event", "shoot_sound_vol", "shoot_sound_pitch_min", "shoot_sound_pitch_max")
                 NamedWeaponDefinition(
                     name = w.removePrefix("turret_"),
@@ -515,7 +577,22 @@ internal object CoreUnitContentReader {
                     imageOffsetY = number(w, "image_drawOffsetY", 0.0, signed = true),
                     idleDirectionReversing = sections[w]?.get("idleDirReversing")?.let { number(w, "idleDirReversing", signed = true) },
                     energyUsage = number(w, "energyUsage", 0.0).toFloat(),
+                    condition = condition,
                 )
+            }
+            val mountByName = mounts.associateBy { it.name }
+            for (mount in mounts) {
+                val visited = mutableSetOf(mount.name)
+                var next = mount.linkDelayWithTurret
+                while (next != null) {
+                    if (next !in mountByName) {
+                        invalid(ContentErrorCode.BAD_REFERENCE, "turret_${mount.name}", "linkDelayWithTurret", next, "Unknown linked weapon '$next'")
+                    }
+                    if (!visited.add(next)) {
+                        invalid(ContentErrorCode.UNSUPPORTED_FEATURE, "turret_${mount.name}", "linkDelayWithTurret", mount.linkDelayWithTurret, "Cyclic linkDelayWithTurret reference")
+                    }
+                    next = mountByName.getValue(next).linkDelayWithTurret
+                }
             }
             val primary = mounts.first()
             CombatProfile(
@@ -582,11 +659,16 @@ internal object CoreUnitContentReader {
             ?.filter { it.isNotEmpty() }
             .orEmpty()
         val production = if (producedIds.isNotEmpty()) {
+            val defaultExit = if (isBuilding) {
+                if (movementType == MovementType.WATER) FactoryExitProfile.NATIVE_SEA else FactoryExitProfile.NATIVE_LAND
+            } else FactoryExitProfile.AUTHORED_MOBILE
+            val explicitExit = sections["core"]?.get("exitProfile")?.let { rawExit ->
+                FactoryExitProfile.entries.singleOrNull { it.name == rawExit }
+                    ?: invalid(ContentErrorCode.UNSUPPORTED_FEATURE, "core", "exitProfile", rawExit, "Unknown factory exitProfile")
+            }
             ProductionProfile(
                 unitTypeIds = producedIds,
-                exitProfile = if (isBuilding) {
-                    if (movementType == MovementType.WATER) FactoryExitProfile.NATIVE_SEA else FactoryExitProfile.NATIVE_LAND
-                } else FactoryExitProfile.AUTHORED_MOBILE,
+                exitProfile = explicitExit ?: defaultExit,
                 speedMultiplier = number("core", "nanoFactorySpeed", 1.0, positive = true).toFloat(),
             )
         } else null
@@ -597,8 +679,31 @@ internal object CoreUnitContentReader {
                 range = number("core", "nanoRange", 85.0, positive = true).toFloat(),
                 repairRate = number("core", "nanoRepairSpeed", 0.2).toFloat(),
                 buildSpeedMultiplier = number("core", "nanoBuildSpeed", 1.0, positive = true).toFloat(),
+                independentNanoTurnSpeed = sections["core"]?.get("nanoTurnSpeed")?.let { number("core", "nanoTurnSpeed", positive = true).toFloat() },
+                buildingRangeBonus = number("core", "buildingRangeBonus", 0.0).toFloat(),
             )
         } else null
+
+        val upgradeActions = sections.keys.filter { it.startsWith("action_") }.mapNotNull { sec ->
+            val targetId = sections[sec]?.get("convertTo")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            if (!ContentPatterns.UNIT_ID_REGEX.matches(targetId)) {
+                invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "convertTo", targetId, "Expected a valid upgrade target identity")
+            }
+            val key = sec.removePrefix("action_")
+            val actionPrice = sections[sec]?.get("price")?.let { rawPrice ->
+                rawPrice.toLongOrNull()?.takeIf { it in 0..999_999_999L }
+                    ?: invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "price", rawPrice, "Expected bounded nonnegative action price")
+            } ?: 0L
+            val rate = parseBuildRate(sec, "buildSpeed")
+            val addCreditsRaw = sections[sec]?.get("addCredits")
+                ?: sections[sec]?.get("addResources")?.removePrefix("credits=")?.trim()
+            val completionCredits = addCreditsRaw?.let { rawCredits ->
+                rawCredits.toLongOrNull()?.takeIf { it in 0..999_999_999L }
+                    ?: invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "addCredits", rawCredits, "Expected bounded nonnegative completionCredits")
+            } ?: 0L
+            UpgradeActionProfile(key, targetId, actionPrice, rate, completionCredits)
+        }
+        val upgrades = if (upgradeActions.isNotEmpty()) UpgradeProfile(upgradeActions) else null
 
         return UnitDefinition(
             id = id,
@@ -618,6 +723,7 @@ internal object CoreUnitContentReader {
             build = buildProfile,
             builder = builder,
             construction = constructionProfile,
+            upgrades = upgrades,
             income = income,
             directHitTargetKind = if (isBuilding) DirectHitTargetKind.NATIVE_BUILDING else DirectHitTargetKind.ORDINARY,
             pointDefense = PointDefenseContent.read(path, loaded),
@@ -638,6 +744,7 @@ internal object CoreUnitContentReader {
             displayDescription = sections["core"]?.get("displayDescription"),
             displayDescriptionZh = sections["core"]?.get("displayDescription_zh"),
             isBio = optionalBoolean("core", "isBio", false),
+            showRangeUIGuide = optionalBoolean("core", "showRangeUIGuide", false),
         )
     }
 }

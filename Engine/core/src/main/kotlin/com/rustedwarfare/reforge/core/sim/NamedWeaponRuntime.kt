@@ -124,17 +124,36 @@ internal object NamedWeaponRuntime {
         }
     }
 
+    private fun shareExclusiveDomainCooldown(a: NamedWeaponDefinition, b: NamedWeaponDefinition): Boolean {
+        if (!a.canShoot || !b.canShoot || a.shootDelay >= 9000.0 || b.shootDelay >= 9000.0) return false
+        return !(a.canAttackLandUnits && b.canAttackLandUnits) &&
+            !(a.canAttackFlyingUnits && b.canAttackFlyingUnits) &&
+            !(a.canAttackUnderwaterUnits && b.canAttackUnderwaterUnits)
+    }
+
     /** Called at the old fire boundary after its own cooldown is set, before projectile allocation. */
     fun fired(unit: MutableUnit, definition: NamedWeaponDefinition) {
         val assembly = checkNotNull(unit.definition.combat).weaponAssembly
         val states = checkNotNull(unit.namedWeapons)
+        val firedCooldown = states.getValue(definition.name).cooldown
         for (slot in assembly.followers(definition.name)) {
             val other = slot.definition
             if (other.name == definition.name) continue
             val otherState = states.getValue(other.name)
-            // Literal 9000 excludes the separate warmup transfer used by effectiveDelay.
-            if (otherState.cooldown < 9000.0 - (definition.shootDelay * 0.5 - other.warmup))
+            if (other.shootDelay >= 9000.0 &&
+                otherState.cooldown < 9000.0 - (definition.shootDelay * 0.5 - other.warmup)) {
+                // Literal 9000 excludes the separate warmup transfer used by effectiveDelay.
                 otherState.cooldown = 0.0
+            }
+        }
+        if (definition.canShoot && definition.shootDelay < 9000.0) {
+            for (slot in assembly.delayComponent(definition.name)) {
+                val other = slot.definition
+                if (other.name != definition.name && shareExclusiveDomainCooldown(definition, other)) {
+                    val otherState = states.getValue(other.name)
+                    otherState.cooldown = maxOf(otherState.cooldown, firedCooldown)
+                }
+            }
         }
         assembly.parent(definition.name)?.definition?.let { parent ->
             if (!parent.canShoot && parent.recoil.offset != 0.0) {
@@ -147,7 +166,7 @@ internal object NamedWeaponRuntime {
     fun qualifies(unit: MutableUnit, target: MutableUnit, weapon: NamedWeaponDefinition,
                   players: List<Player>, map: MapDefinition, checkRange: Boolean = true): Boolean {
         if (!CombatTargetQuery.isEnemy(unit, target, players) || !CombatTargetQuery.conditionAllows(unit, target, weapon, map)) return false
-        if ((unit.amphibiousState != null || unit.definition.submarine != null ||
+        if ((unit.amphibiousState != null || SubmarineMotion.isSubmersible(unit.definition) ||
                 unit.definition.transport == com.rustedwarfare.reforge.core.content.TransportProfile.NAUTILUS_SUBMERGED) &&
             !CombatTargetQuery.canAttackAirCategory(unit, target, map)) return false
         val categoryAllowed = CombatTargetQuery.weaponAllows(target, weapon)

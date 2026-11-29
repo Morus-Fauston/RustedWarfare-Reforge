@@ -18,9 +18,34 @@ class WeaponAssembly private constructor(slots: List<AssembledWeapon>, val usesN
             it.definition.linkDelayWithTurret == leader.definition.name
         })
     }
+    private val delayComponents: Map<String, List<AssembledWeapon>> = run {
+        val result = HashMap<String, List<AssembledWeapon>>(this.slots.size)
+        for (start in this.slots) {
+            val startName = start.definition.name
+            if (startName in result) continue
+            val visited = LinkedHashSet<String>()
+            val queue = ArrayDeque<String>()
+            visited.add(startName)
+            queue.add(startName)
+            while (queue.isNotEmpty()) {
+                val curName = queue.removeFirst()
+                val cur = byName.getValue(curName)
+                cur.definition.linkDelayWithTurret?.let { leaderName ->
+                    if (leaderName in byName && visited.add(leaderName)) queue.add(leaderName)
+                }
+                for (follower in delayFollowers.getValue(curName)) {
+                    if (visited.add(follower.definition.name)) queue.add(follower.definition.name)
+                }
+            }
+            val component = Collections.unmodifiableList(this.slots.filter { it.definition.name in visited })
+            for (name in visited) result[name] = component
+        }
+        result
+    }
 
     fun parent(name: String): AssembledWeapon? = parents.getValue(name)
     fun followers(name: String): List<AssembledWeapon> = delayFollowers.getValue(name)
+    fun delayComponent(name: String): List<AssembledWeapon> = delayComponents.getValue(name)
 
     companion object {
         fun compile(base: CombatProfile): WeaponAssembly = WeaponAssembly(

@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.6.28 (2026-11-30 03:14)
+
+### 新增
+
+- **参数化潜艇、无武器侦察与多分支升级退款体系（`CoreUnitContentReader` / `CombatTargetQuery` / `UpgradeRules` / `ScenarioValidation`）**：
+  - **参数化潜艇运动与反潜索敌**：在 `CoreUnitContentReader` 打通 `SubmersibleMotionProfile`（`canDive` 显式优先判定、`submergedHeight` / `surfaceHeight` / `submergedSpeed` / `submergedTurnSpeed` / `fastVerticalRate` / `fineVerticalRate` / `verticalAcceleration` / `divingChangesRoute` / `diveRequiresOverWater`）与 `FlightProfile.startingHeightOffset` 解析；`CombatTargetQuery` 与 `NamedWeaponRuntime` 统一切换至 `SubmarineMotion.isSubmersible(...)` 判定并补充自定义潜艇 `namedWeapons` 单体可射击性校验，直接复用 `P020` `BuoyantDepenetration` 上浮排挤与 `WaterPresentation` 深海滤镜而不影响 `P018-003` 迷雾视野守卫。
+  - **无武器高视野侦察体与前哨扩视**：`ScenarioValidation` 开放无武器/无旋翼自定义 `AIR` 单位（如 `spyDrone`）与纯非资源池前哨建筑（如 `outpostT1`/`outpostT2`，强制有序含中心 `footprint` 与 `placementFootprint`）并接入 `UnitDefinition.showRangeUIGuide`，支持前哨升级即时扩大 `KnowledgeRules` 自动战争迷雾视野环。
+  - **多分支工厂/防御塔与降级退款防套利校验**：在 `CoreUnitContentReader` 补齐 `BuilderProfile.independentNanoTurnSpeed`（`nanoTurnSpeed`）与 `action_*` 升级读取（`convertTo` / `price` / `buildSpeed` / `addCredits` / `addResources`），在 `UpgradeRules` 开放 `NATIVE_LAND` / `NATIVE_EXPERIMENTAL` 工厂升级及无武器前哨升级链，允许 `completionCredits > 0L` 可逆降级退款并在经济与普通升级路径统一校验防套利不变量（零退款环路三色 DFS + 全图 Tarjan SCC & `BigInteger` 缩放权重多源 Bellman-Ford 负权环检测 + `sourcePrice - completionCredits >= targetPrice / targetReclaimValue` + 全入边与多边遍历，阻断直接建造回收与多路径刷钱套利）。
+- **同挂点条件弹种分流与跨岸建造范围加成（`UnitDefinition` / `WeaponAssembly` / `NamedWeaponRuntime` / `BuildingWork` / `ScenarioValidation`）**：
+  - **条件弹种分流与全连通冷却共享**：在 `UnitDefinition` 新增 `WeaponCondition.SUBMERGED` / `NOT_SUBMERGED` 并在 `CoreUnitContentReader` 接通 `canAttackCondition` 与 `linkDelayWithTurret`（省略 `delay` 默认 `9000.0`）；在 `WeaponAssembly` 预计算 `delayComponent`，`NamedWeaponRuntime.fired` 保留 `other.shootDelay >= 9000.0` 触发语义同时对 `< 9000.0` 严格互斥域武器跨全连通分量同步共享装填冷却（`ScenarioValidation` 拦截同一连通分量内混合部分域重叠的 `< 9000.0` 武器组）。
+  - **显式跨岸建造范围加成**：新增 `BuilderProfile.buildingRangeBonus`（上限 `500f`）并在 `BuildingWork.workRangeBonus`（覆盖 `prepareTarget` 建造/修理/回收与 `dispatch` 寻路 `targetRange`）对建筑目标取水上建筑 `+110px` 与显式加成的最大值（不叠加双倍），支持水栖工程船对近岸陆地炮台跨岸建造而不外溢至机动单位维修。
+
+### 技术
+
+- **契约与回归验证（`EngP019004MechanismsTest` / `:core:test` / 公开套件 / 双根布局）**：新增 `EngP019004MechanismsTest` 7 个端到端单测覆盖自定义潜艇潜浮上浮排挤隐身反潜、无武器 `spyDrone` 与 `outpostT1→outpostT2` 扩视、`heavyTank`/`missileShip` `linkDelayWithTurret` 互斥冷却与 3 跳 `w1←w2←w3` 全连通传播及部分重叠拦截、`antiAirTurretFlak` 空爆溅射、`builderShip` 跨岸 `+110px` 建造、`landFactoryT2` / `c_antiAirTurret` 多分支与 `extractorT3` 降级退款（含中途取消不发退款、7 节点正收益 SCC 环、非循环直造回收套利与双边绕过拦截），以及显式 `canDive=false` 优先级；全量 `:core:test`（449 文件 `1696/1696`，含 `NavigationModuleArchitectureGuardTest` 2/2）、`BatchScenarioWorkerParityTest`、`build-economy` / `maintenance-defense` / `production-combat` 公开套件与双根 `workspace_layout.py` 全绿，经独立非作者整审（`f83e6667-80e9-42a1-8bfe-387ba3b38f90`，首轮 `3` 必修/`3` 建议）定向复核以 `0` 必修/`0` 建议 `APPROVE`。
+
+---
+
 ## v0.6.27 (2026-11-30 02:23)
 
 ### 性能优化

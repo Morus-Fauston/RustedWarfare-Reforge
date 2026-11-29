@@ -187,7 +187,12 @@ internal object ScenarioValidation {
                     definition.deathExplosion != null || definition.pointDefense != null || definition.maximumHealth == null)
                     return SimulationError("unsupported-underwater-target", "Expected the finite fixed-depth unarmed WATER target")
             }
-            if (air && !amphibious && !dropship && !beamGunship && !bomber && !authoredAir && !roles && (m.flight?.isValid() != true || definition.rotor?.spinRate?.isFinite() != true ||
+            val customUnarmedAir = air && definition.className == "CustomUnitMetadata" && definition.combat == null &&
+                definition.rotor == null && m.flight?.isValid() == true &&
+                m.reverseSpeedPercentage in 0.0..1.0 && definition.mech == null &&
+                definition.building == null && definition.amphibiousJet == null
+            if (air && !amphibious && !dropship && !beamGunship && !bomber && !authoredAir && !customUnarmedAir && !roles &&
+                (m.flight?.isValid() != true || definition.rotor?.spinRate?.isFinite() != true ||
                     !m.slidingMode || !m.ignoringBody || m.reverseSpeedPercentage != .1 || definition.mech != null) ||
                 !air && (m.flight != null || definition.rotor != null))
                 return SimulationError("unsupported-flight", "Expected a finite AIR profile and a single finite rotor")
@@ -213,6 +218,8 @@ internal object ScenarioValidation {
                     !builder.preparation.isFinite() || builder.preparation < 0f ||
                     !builder.decay.isFinite() || builder.decay < 0f ||
                     !builder.buildSpeedMultiplier.isFinite() || builder.buildSpeedMultiplier <= 0f ||
+                    !builder.buildingRangeBonus.isFinite() || builder.buildingRangeBonus < 0f || builder.buildingRangeBonus > 500f ||
+                    builder.independentNanoTurnSpeed?.let { !it.isFinite() || it <= 0f } == true ||
                     (builder.mainNanoTurret != null && builder.mainNanoTurret !in definition.combat?.namedWeapons?.byName.orEmpty()) ||
                     builder.buildingTypeIds.isEmpty() || builder.buildingTypeIds.distinct().size != builder.buildingTypeIds.size ||
                     !builder.buildingTypeIds.containsAll(builder.nanoConstructionTypes) ||
@@ -242,6 +249,13 @@ internal object ScenarioValidation {
                     building.anchor == com.rustedwarfare.reforge.core.content.FootprintAnchor(20f, 20f)
                 val defense = defenseShape && definition.production == null && definition.builder == null && definition.income == null &&
                     (definition.combat != null || definition.pointDefense != null)
+                val outpost = pureEconomic && building != null && !building.requiresResourcePool && definition.income == null &&
+                    building.footprint.left <= 0 && building.footprint.top <= 0 &&
+                    building.footprint.right >= 0 && building.footprint.bottom >= 0 &&
+                    building.placementFootprint.left <= 0 && building.placementFootprint.top <= 0 &&
+                    building.placementFootprint.right >= 0 && building.placementFootprint.bottom >= 0 &&
+                    building.placementFootprint.left <= building.placementFootprint.right &&
+                    building.placementFootprint.top <= building.placementFootprint.bottom
                 val authoredFactory = com.rustedwarfare.reforge.core.content.AuthorFactoryRules.supports(definition, input.unitDefinitions)
                 val validFactoryPlacement = definition.production == null ||
                     definition.production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_LAND ||
@@ -252,7 +266,7 @@ internal object ScenarioValidation {
                     mechFactory || airFactory || seaFactory || experimentalFactory || authoredFactory
                 val repairBay = RepairBay.supports(definition)
                 val supportedPlacement = building != null && validFactoryPlacement &&
-                    (defense || factory || airFactory || seaFactory || experimentalFactory || authoredFactory ||
+                    (defense || outpost || factory || airFactory || seaFactory || experimentalFactory || authoredFactory ||
                         extractor || fabricator || repairBay || NuclearOrdnance.supports(definition) ||
                         building.foundationMovementType != null)
                 val mobileNano = definition.building == null &&
@@ -342,6 +356,8 @@ internal object ScenarioValidation {
                 if (m.type != MovementType.NONE || definition.maximumHealth == null || definition.radius <= 0.0 ||
                     shape.left > 0 || shape.top > 0 || shape.right < 0 || shape.bottom < 0 ||
                     shape.left > shape.right || shape.top > shape.bottom ||
+                    building.placementFootprint.left > building.placementFootprint.right ||
+                    building.placementFootprint.top > building.placementFootprint.bottom ||
                     building.anchor?.let { !it.offsetX.isFinite() || !it.offsetY.isFinite() } == true)
                     return SimulationError("unsupported-building", "Expected an immobile live building with an ordered footprint containing its center")
             }
@@ -392,6 +408,28 @@ internal object ScenarioValidation {
                             val target = catalog.byName[next]
                                 ?: return SimulationError("unsupported-combat", "Unknown named weapon link")
                             next = target.linkDelayWithTurret
+                        }
+                    }
+                    val checkedComponents = HashSet<String>()
+                    for (weapon in catalog.ordered) {
+                        if (!checkedComponents.add(weapon.name)) continue
+                        val component = base.weaponAssembly.delayComponent(weapon.name)
+                        component.forEach { checkedComponents.add(it.definition.name) }
+                        val shortTimed = component.map { it.definition }.filter { it.canShoot && it.shootDelay < 9000.0 }
+                        if (shortTimed.size > 1) {
+                            fun mask(w: com.rustedwarfare.reforge.core.content.NamedWeaponDefinition): Int =
+                                (if (w.canAttackLandUnits) 1 else 0) or
+                                    (if (w.canAttackFlyingUnits) 2 else 0) or
+                                    (if (w.canAttackUnderwaterUnits) 4 else 0)
+                            val firstMask = mask(shortTimed.first())
+                            val allSame = shortTimed.all { mask(it) == firstMask }
+                            val allDisjoint = (0 until shortTimed.size).all { i ->
+                                val a = mask(shortTimed[i])
+                                (i + 1 until shortTimed.size).all { j -> (a and mask(shortTimed[j])) == 0 }
+                            }
+                            if (!allSame && !allDisjoint) {
+                                return SimulationError("unsupported-combat", "Linked short-delay weapons must share exact domains or be pairwise domain-disjoint")
+                            }
                         }
                     }
                 }

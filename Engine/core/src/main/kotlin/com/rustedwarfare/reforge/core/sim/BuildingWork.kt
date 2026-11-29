@@ -215,8 +215,15 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
         targetDefinition.production?.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_SEA ||
             (targetDefinition.building != null && targetDefinition.foundationMovementType == com.rustedwarfare.reforge.core.content.MovementType.WATER)
 
-    private fun workRangeBonus(targetDefinition: UnitDefinition, task: UnitTask?): Double =
-        (if (isWaterFoundationBuilding(targetDefinition)) 110.0 else 0.0) + (task?.extraWorkRange?.toDouble() ?: 0.0)
+    private fun workRangeBonus(worker: MutableUnit, targetDefinition: UnitDefinition, task: UnitTask?): Double {
+        val explicitBuildingBonus = if (targetDefinition.building != null) {
+            worker.definition.builder?.buildingRangeBonus?.toDouble() ?: 0.0
+        } else {
+            0.0
+        }
+        val waterBonus = if (isWaterFoundationBuilding(targetDefinition)) 110.0 else 0.0
+        return maxOf(waterBonus, explicitBuildingBonus) + (task?.extraWorkRange?.toDouble() ?: 0.0)
+    }
 
     private fun waterFootprintBounds(
         map: com.rustedwarfare.reforge.core.content.MapDefinition,
@@ -263,7 +270,7 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
         // Native sea-factory a(worker) returns 110 for mobile and fixed workers alike;
         // cross-shore water buildings additionally measure work reach to their outer footprint edge (SPEC §4.4.4).
         val activeTask = worker.tasks.firstOrNull()
-        val bonus = workRangeBonus(target.definition, activeTask)
+        val bonus = workRangeBonus(worker, target.definition, activeTask)
         val edgePoint = effectiveWorkTargetPoint(frame.input.map, target.definition, target.position, target.position, worker.position)
         if (nativeBay(worker)) {
             val range = 230.0 + bonus + if (wasWorking) 5.0 else 0.0
@@ -520,7 +527,7 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
         val preBuilding = preDefinition?.building ?: com.rustedwarfare.reforge.core.content.BuildingProfile(
             com.rustedwarfare.reforge.core.content.BuildingFootprint(0, 0, 0, 0))
         val snappedOrder = ConstructionPlacement.snap(order, preBuilding.anchor)
-        val bonus = if (preDefinition != null) workRangeBonus(preDefinition, task) else task.extraWorkRange.toDouble()
+        val bonus = if (preDefinition != null) workRangeBonus(worker, preDefinition, task) else task.extraWorkRange.toDouble()
         val edgePoint = if (preDefinition != null) {
             effectiveWorkTargetPoint(input.map, preDefinition, snappedOrder, order, worker.position)
         } else {

@@ -72,6 +72,7 @@ class UnitDefinition(
     val displayDescription: String? = null,
     val displayDescriptionZh: String? = null,
     val isBio: Boolean = false,
+    val showRangeUIGuide: Boolean = false,
 ) {
     val transportSlotsNeeded: Int get() = transportSlots
     val passiveIncomePerSecond: Double
@@ -562,7 +563,8 @@ data class BuildingProfile(val footprint: BuildingFootprint, val backImagePath: 
 class BuilderProfile(buildingTypeIds: List<String>, val range: Float = 85f,
     val preparation: Float = 30f, val decay: Float = 1.3f, val repairRate: Float = .2f,
     val buildSpeedMultiplier: Float = 1f, val mainNanoTurret: String? = null,
-    nanoConstructionTypes: Set<String> = emptySet(), val independentNanoTurnSpeed: Float? = null) {
+    nanoConstructionTypes: Set<String> = emptySet(), val independentNanoTurnSpeed: Float? = null,
+    val buildingRangeBonus: Float = 0f) {
     val buildingTypeIds: List<String> = Collections.unmodifiableList(ArrayList(buildingTypeIds))
     val nanoConstructionTypes: Set<String> = Collections.unmodifiableSet(LinkedHashSet(nanoConstructionTypes))
 }
@@ -691,7 +693,7 @@ data class NamedWeaponDefinition(val name: String, val projectileName: String,
     val condition: WeaponCondition? = null,
     val landCondition: WeaponCondition? = null)
 
-enum class WeaponCondition { NOT_FLYING, OVER_WATER, SOURCE_FLAG_ZERO_CLEAR }
+enum class WeaponCondition { NOT_FLYING, OVER_WATER, SOURCE_FLAG_ZERO_CLEAR, SUBMERGED, NOT_SUBMERGED }
 
 enum class AttackMovementProfile { BOMBER }
 
