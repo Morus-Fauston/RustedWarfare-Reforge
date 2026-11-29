@@ -1,0 +1,697 @@
+package com.rustedwarfare.reforge.client
+
+import com.badlogic.gdx.Input
+import com.badlogic.gdx.graphics.Color
+import com.badlogic.gdx.graphics.g2d.Batch
+import com.badlogic.gdx.graphics.g2d.BitmapFont
+import com.badlogic.gdx.graphics.g2d.GlyphLayout
+import com.badlogic.gdx.graphics.g2d.TextureRegion
+import com.badlogic.gdx.math.Rectangle
+import com.badlogic.gdx.scenes.scene2d.Actor
+import com.badlogic.gdx.scenes.scene2d.Group
+import com.badlogic.gdx.scenes.scene2d.InputEvent
+import com.badlogic.gdx.scenes.scene2d.InputListener
+import com.badlogic.gdx.scenes.scene2d.Touchable
+import com.badlogic.gdx.scenes.scene2d.ui.Skin
+import com.rustedwarfare.reforge.core.sim.MatchEliminationReason
+import com.rustedwarfare.reforge.core.sim.MatchPlayerStatus
+import com.rustedwarfare.reforge.core.sim.PlayerObservation
+import com.rustedwarfare.reforge.core.sim.Position
+import com.rustedwarfare.reforge.core.sim.ProjectileAppearance
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+
+/**
+ * Message origin channel; `CHAT` is structurally reserved for `2.0` multiplayer text chat
+ * without altering the single-stream layout (UI Supplement §11).
+ */
+enum class MatchMessageSource {
+    SYSTEM,
+    CHAT,
+}
+
+enum class MatchFeedCategory {
+    SEAT_STATUS,
+    ALERT_BASE_UNDER_ATTACK,
+    ALERT_UNIT_UNDER_ATTACK,
+    ALERT_NUKE_DETECTED,
+    MILESTONE_BUILDING_DONE,
+    MILESTONE_UNIT_PRODUCED,
+    MILESTONE_UPGRADE_DONE,
+    MILESTONE_NUKE_READY,
+    CHAT,
+}
+
+data class MatchFeedEntry(
+    val id: Long,
+    val stepIndex: Long,
+    val source: MatchMessageSource,
+    val senderLabel: String,
+    val bodyText: String,
+    val worldJump: Position? = null,
+    val category: MatchFeedCategory,
+    val unitTypeIdForMerge: String? = null,
+    val mergeCount: Int = 1,
+    val ageSeconds: Float = 0f,
+    val isAlert: Boolean = false,
+) {
+    fun coordinateLabel(tileWidth: Int = 20, tileHeight: Int = 20): String? {
+        val pos = worldJump ?: return null
+        val col = (pos.x / tileWidth.coerceAtLeast(1)).roundToInt()
+        val row = (pos.y / tileHeight.coerceAtLeast(1)).roundToInt()
+        return "[$col, $row]"
+    }
+}
+
+/**
+ * Pure stateful ingestor & anti-spam coalescer for the bottom-left MC-style match message stream
+ * (`ENG-P018-007`, Phase VIII Spec §3.3 & UI Supplement §11).
+ */
+class MatchMessageStreamState(
+    private val maxHistoryEntries: Int = MAX_HISTORY_ENTRIES,
+) {
+    private val entries = ArrayList<MatchFeedEntry>(maxHistoryEntries)
+    private var nextId: Long = 1L
+    var historyOpen: Boolean = false
+        private set
+    var historyScrollOffset: Int = 0
+        private set
+
+    private var lastSampleId: String? = null
+    private val knownSeatStatuses = HashMap<String, MatchPlayerStatus>()
+    private val knownCompletedOwnBuildings = HashSet<String>()
+    private val seenNuclearProjectileTokens = HashSet<String>()
+    private val ownLauncherStockpiles = HashMap<String, Int>()
+    private var initializedFromFirstFrame = false
+
+    private data class RegionalAlertStamp(val position: Position, val elapsedSec: Float, val isBuilding: Boolean)
+    private val recentDamageAlerts = ArrayList<RegionalAlertStamp>()
+    private var totalElapsedSec: Float = 0f
+
+    val allEntries: List<MatchFeedEntry> get() = entries
+
+    fun clear() {
+        entries.clear()
+        historyOpen = false
+        historyScrollOffset = 0
+        lastSampleId = null
+        knownSeatStatuses.clear()
+        knownCompletedOwnBuildings.clear()
+        seenNuclearProjectileTokens.clear()
+        ownLauncherStockpiles.clear()
+        recentDamageAlerts.clear()
+        initializedFromFirstFrame = false
+        totalElapsedSec = 0f
+    }
+
+    fun openHistory() {
+        historyOpen = true
+        historyScrollOffset = 0
+    }
+
+    fun closeHistory(): Boolean {
+        if (!historyOpen) return false
+        historyOpen = false
+        historyScrollOffset = 0
+        return true
+    }
+
+    fun scrollHistory(deltaLines: Int) {
+        if (!historyOpen) return
+        val maxOffset = (entries.size - HISTORY_VISIBLE_ROWS).coerceAtLeast(0)
+        historyScrollOffset = (historyScrollOffset + deltaLines).coerceIn(0, maxOffset)
+    }
+
+    fun update(deltaSeconds: Float) {
+        val dt = deltaSeconds.takeIf { it.isFinite() && it > 0f } ?: return
+        totalElapsedSec += dt
+        for (i in entries.indices) {
+            val e = entries[i]
+            entries[i] = e.copy(ageSeconds = e.ageSeconds + dt)
+        }
+        recentDamageAlerts.removeAll { totalElapsedSec - it.elapsedSec > DAMAGE_ALERT_COOLDOWN_SEC }
+    }
+
+    fun visibleEntries(): List<MatchFeedEntry> {
+        if (entries.isEmpty()) return emptyList()
+        if (historyOpen) {
+            val maxOffset = (entries.size - HISTORY_VISIBLE_ROWS).coerceAtLeast(0)
+            val clamped = historyScrollOffset.coerceIn(0, maxOffset)
+            val endExclusive = (entries.size - clamped).coerceIn(0, entries.size)
+            val startInclusive = (endExclusive - HISTORY_VISIBLE_ROWS).coerceAtLeast(0)
+            return entries.subList(startInclusive, endExclusive).toList()
+        }
+        return entries
+            .filter { it.ageSeconds < LIVE_TOTAL_DURATION_SEC }
+            .takeLast(LIVE_MAX_ROWS)
+    }
+
+    fun pushEntry(
+        stepIndex: Long,
+        bodyText: String,
+        category: MatchFeedCategory,
+        worldJump: Position? = null,
+        isAlert: Boolean = false,
+        source: MatchMessageSource = MatchMessageSource.SYSTEM,
+        senderLabel: String = UiStrings.get("feed.tag.system"),
+        unitTypeIdForMerge: String? = null,
+        unitBaseTitle: String? = null,
+        language: UiLanguage = UiStrings.currentLanguage,
+    ): MatchFeedEntry {
+        // 3.0s same-type unit production coalescing (e.g. "轻型坦克 ×3 生产完成")
+        if (category == MatchFeedCategory.MILESTONE_UNIT_PRODUCED && unitTypeIdForMerge != null && unitBaseTitle != null) {
+            val existingIdx = entries.indexOfLast {
+                it.category == MatchFeedCategory.MILESTONE_UNIT_PRODUCED &&
+                    it.unitTypeIdForMerge == unitTypeIdForMerge &&
+                    it.ageSeconds <= PRODUCTION_MERGE_WINDOW_SEC
+            }
+            if (existingIdx >= 0) {
+                val prev = entries[existingIdx]
+                val nextCount = prev.mergeCount + 1
+                val mergedBody = UiStrings.format(
+                    "feed.unitProducedMulti",
+                    "NAME" to unitBaseTitle,
+                    "N" to nextCount,
+                    language = language,
+                )
+                val updated = prev.copy(
+                    stepIndex = stepIndex,
+                    bodyText = mergedBody,
+                    worldJump = worldJump ?: prev.worldJump,
+                    mergeCount = nextCount,
+                    ageSeconds = 0f,
+                )
+                entries.removeAt(existingIdx)
+                entries.add(updated)
+                return updated
+            }
+        }
+
+        val entry = MatchFeedEntry(
+            id = nextId++,
+            stepIndex = stepIndex,
+            source = source,
+            senderLabel = senderLabel,
+            bodyText = bodyText,
+            worldJump = worldJump,
+            category = category,
+            unitTypeIdForMerge = unitTypeIdForMerge,
+            mergeCount = 1,
+            ageSeconds = 0f,
+            isAlert = isAlert,
+        )
+        entries.add(entry)
+        while (entries.size > maxHistoryEntries) {
+            entries.removeAt(0)
+        }
+        return entry
+    }
+
+    /**
+     * Ingests authorized [PlayerObservation] deltas into the feed and triggers local `#29` / `#30` audio cues.
+     * Strictly uses ONLY [session.observation] — zero authoritative world/fog leaks (`ADR-015`).
+     */
+    internal fun ingestSessionObservation(
+        session: SandboxSession,
+        viewportWorldBounds: Rectangle?,
+        audioRouter: ClientUiAudioRouter?,
+        language: UiLanguage = UiStrings.currentLanguage,
+    ) {
+        val obs = session.observation
+        if (obs.sampleId == lastSampleId) return
+        lastSampleId = obs.sampleId
+        val sysTag = UiStrings.get("feed.tag.system", language)
+
+        if (!initializedFromFirstFrame) {
+            initializedFromFirstFrame = true
+            obs.matchOutcome?.playerStats?.forEach { st ->
+                knownSeatStatuses[st.playerId] = st.status
+            }
+            for (u in obs.units) {
+                if (u.alive && u.ownerPlayerId == obs.playerId) {
+                    if (session.isBuilding(u.typeId) && u.constructionProgress >= 1f) {
+                        knownCompletedOwnBuildings.add(u.unitId)
+                    }
+                    val cap = session.stockpileCapacity(u.typeId)
+                    if (cap == 4 && u.unitActions?.stockpile != null) {
+                        ownLauncherStockpiles[u.unitId] = u.unitActions?.stockpile ?: 0
+                    }
+                }
+            }
+            for (proj in obs.projectiles) {
+                if (proj.appearance == ProjectileAppearance.NUCLEAR) {
+                    seenNuclearProjectileTokens.add(proj.token)
+                }
+            }
+            return
+        }
+
+        // 1. Seat elimination / surrender transitions
+        obs.matchOutcome?.playerStats?.forEach { st ->
+            val prev = knownSeatStatuses.put(st.playerId, st.status)
+            if (prev != MatchPlayerStatus.ELIMINATED && st.status == MatchPlayerStatus.ELIMINATED) {
+                val pName = session.playerDisplayName(st.playerId, language)
+                val key = if (st.eliminationReason == MatchEliminationReason.SURRENDERED) {
+                    "feed.seatSurrendered"
+                } else {
+                    "feed.seatEliminated"
+                }
+                pushEntry(
+                    stepIndex = obs.stepIndex,
+                    bodyText = UiStrings.format(key, "PLAYER" to pName, language = language),
+                    category = MatchFeedCategory.SEAT_STATUS,
+                    isAlert = st.playerId == session.localPlayerId,
+                    senderLabel = sysTag,
+                    language = language,
+                )
+                audioRouter?.play(
+                    if (st.playerId == session.localPlayerId) ClientUiSoundCue.ALERT_WARNING else ClientUiSoundCue.UI_MESSAGE,
+                )
+            }
+        }
+
+        // 2. Visible nuclear launch detection (strictly from authorized obs.projectileEvents / obs.projectiles)
+        for (pe in obs.projectileEvents) {
+            if (pe.appearance == ProjectileAppearance.NUCLEAR && pe.kind == "born" && seenNuclearProjectileTokens.add(pe.token)) {
+                val sourceUnit = pe.sourceUnitId?.let { sid -> obs.units.firstOrNull { it.unitId == sid } }
+                val isFriendlyLaunch = sourceUnit != null && session.isAlliedPlayer(sourceUnit.ownerPlayerId)
+                if (!isFriendlyLaunch) {
+                    pushEntry(
+                        stepIndex = obs.stepIndex,
+                        bodyText = UiStrings.get("feed.nukeDetected", language),
+                        category = MatchFeedCategory.ALERT_NUKE_DETECTED,
+                        worldJump = pe.position,
+                        isAlert = true,
+                        senderLabel = sysTag,
+                        language = language,
+                    )
+                    audioRouter?.play(ClientUiSoundCue.ALERT_WARNING)
+                }
+            }
+        }
+        for (proj in obs.projectiles) {
+            if (proj.appearance == ProjectileAppearance.NUCLEAR && seenNuclearProjectileTokens.add(proj.token)) {
+                pushEntry(
+                    stepIndex = obs.stepIndex,
+                    bodyText = UiStrings.get("feed.nukeDetected", language),
+                    category = MatchFeedCategory.ALERT_NUKE_DETECTED,
+                    worldJump = proj.position,
+                    isAlert = true,
+                    senderLabel = sysTag,
+                    language = language,
+                )
+                audioRouter?.play(ClientUiSoundCue.ALERT_WARNING)
+            }
+        }
+
+        val ownUnitsById = obs.units.asSequence()
+            .filter { it.ownerPlayerId == obs.playerId }
+            .associateBy { it.unitId }
+
+        // 3. Own building completion & own nuclear warhead ready
+        for (u in ownUnitsById.values) {
+            if (!u.alive) continue
+            if (session.isBuilding(u.typeId) && u.constructionProgress >= 1f && knownCompletedOwnBuildings.add(u.unitId)) {
+                val title = session.localizedUnitTitle(u.typeId, language)
+                pushEntry(
+                    stepIndex = obs.stepIndex,
+                    bodyText = UiStrings.format("feed.buildingDone", "NAME" to title, language = language),
+                    category = MatchFeedCategory.MILESTONE_BUILDING_DONE,
+                    worldJump = u.position,
+                    senderLabel = sysTag,
+                    language = language,
+                )
+                audioRouter?.play(ClientUiSoundCue.UI_MESSAGE)
+            }
+            val cap = session.stockpileCapacity(u.typeId)
+            val curStock = u.unitActions?.stockpile
+            if (cap == 4 && curStock != null) {
+                val prevStock = ownLauncherStockpiles.put(u.unitId, curStock) ?: 0
+                if (curStock > prevStock) {
+                    pushEntry(
+                        stepIndex = obs.stepIndex,
+                        bodyText = UiStrings.get("feed.nukeReady", language),
+                        category = MatchFeedCategory.MILESTONE_NUKE_READY,
+                        worldJump = u.position,
+                        senderLabel = sysTag,
+                        language = language,
+                    )
+                    audioRouter?.play(ClientUiSoundCue.UI_MESSAGE)
+                }
+            }
+        }
+
+        // 4. Combat alerts & production/upgrade events
+        for (event in obs.events) {
+            when (event.kind) {
+                "unit-damaged", "shield-damaged" -> {
+                    val victim = event.unitId?.let { ownUnitsById[it] } ?: continue
+                    val isBuilding = session.isBuilding(victim.typeId)
+                    if (!isBuilding && viewportWorldBounds != null &&
+                        viewportWorldBounds.contains(victim.position.x.toFloat(), victim.position.y.toFloat())
+                    ) {
+                        // In-viewport mobile skirmish already visible to player -> avoid noisy alert spam
+                        continue
+                    }
+                    val recentlyAlertedNearby = recentDamageAlerts.any { stamp ->
+                        stamp.isBuilding == isBuilding &&
+                            hypot(stamp.position.x - victim.position.x, stamp.position.y - victim.position.y) <= DAMAGE_ALERT_RADIUS_WORLD
+                    }
+                    if (!recentlyAlertedNearby) {
+                        recentDamageAlerts.add(RegionalAlertStamp(victim.position, totalElapsedSec, isBuilding))
+                        val key = if (isBuilding) "feed.baseAttacked" else "feed.unitAttacked"
+                        pushEntry(
+                            stepIndex = obs.stepIndex,
+                            bodyText = UiStrings.get(key, language),
+                            category = if (isBuilding) MatchFeedCategory.ALERT_BASE_UNDER_ATTACK else MatchFeedCategory.ALERT_UNIT_UNDER_ATTACK,
+                            worldJump = victim.position,
+                            isAlert = true,
+                            senderLabel = sysTag,
+                            language = language,
+                        )
+                        audioRouter?.play(ClientUiSoundCue.ALERT_WARNING)
+                    }
+                }
+                "unit-produced" -> {
+                    val produced = event.unitId?.let { ownUnitsById[it] } ?: continue
+                    val title = session.localizedUnitTitle(produced.typeId, language)
+                    if (session.isBuilding(produced.typeId)) {
+                        if (knownCompletedOwnBuildings.add(produced.unitId)) {
+                            pushEntry(
+                                stepIndex = obs.stepIndex,
+                                bodyText = UiStrings.format("feed.buildingDone", "NAME" to title, language = language),
+                                category = MatchFeedCategory.MILESTONE_BUILDING_DONE,
+                                worldJump = produced.position,
+                                senderLabel = sysTag,
+                                language = language,
+                            )
+                            audioRouter?.play(ClientUiSoundCue.UI_MESSAGE)
+                        }
+                    } else {
+                        pushEntry(
+                            stepIndex = obs.stepIndex,
+                            bodyText = UiStrings.format("feed.unitProduced", "NAME" to title, language = language),
+                            category = MatchFeedCategory.MILESTONE_UNIT_PRODUCED,
+                            worldJump = produced.position,
+                            senderLabel = sysTag,
+                            unitTypeIdForMerge = produced.typeId,
+                            unitBaseTitle = title,
+                            language = language,
+                        )
+                    }
+                }
+                "upgrade-completed" -> {
+                    val upgraded = event.unitId?.let { ownUnitsById[it] } ?: continue
+                    val title = session.localizedUnitTitle(upgraded.typeId, language)
+                    pushEntry(
+                        stepIndex = obs.stepIndex,
+                        bodyText = UiStrings.format("feed.upgradeDone", "NAME" to title, language = language),
+                        category = MatchFeedCategory.MILESTONE_UPGRADE_DONE,
+                        worldJump = upgraded.position,
+                        senderLabel = sysTag,
+                        language = language,
+                    )
+                    audioRouter?.play(ClientUiSoundCue.UI_MESSAGE)
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val MAX_HISTORY_ENTRIES: Int = 40
+        const val LIVE_MAX_ROWS: Int = 6
+        const val HISTORY_VISIBLE_ROWS: Int = 10
+        const val LIVE_HOLD_SEC: Float = 4.5f
+        const val LIVE_FADE_SEC: Float = 1.5f
+        const val LIVE_TOTAL_DURATION_SEC: Float = LIVE_HOLD_SEC + LIVE_FADE_SEC
+        const val PRODUCTION_MERGE_WINDOW_SEC: Float = 3.0f
+        const val DAMAGE_ALERT_COOLDOWN_SEC: Float = 20.0f
+        const val DAMAGE_ALERT_RADIUS_WORLD: Double = 360.0
+
+        fun alphaForAge(ageSeconds: Float, historyOpen: Boolean): Float {
+            if (historyOpen) return 1f
+            if (ageSeconds <= LIVE_HOLD_SEC) return 1f
+            if (ageSeconds >= LIVE_TOTAL_DURATION_SEC) return 0f
+            return ((LIVE_TOTAL_DURATION_SEC - ageSeconds) / LIVE_FADE_SEC).coerceIn(0f, 1f)
+        }
+    }
+}
+
+/**
+ * Bottom-left borderless MC-style message overlay (`ENG-P018-007` & UI Supplement §11, Demo §7).
+ *
+ * Floats directly over battlefield terrain with crisp dark drop-shadow text (zero background card in
+ * normal play) and clickable underlined `[col, row]` coordinate links that jump the camera.
+ */
+internal class MatchMessageFeedOverlay(
+    private val skin: Skin,
+    private val state: MatchMessageStreamState,
+    private val fontsProvider: () -> UiFontSet?,
+    private val fallbackFontProvider: () -> BitmapFont,
+    private val tileSizeProvider: () -> Pair<Int, Int>,
+    private val onJumpToWorld: (Position) -> Unit,
+    private val themeProvider: UiThemeProvider = UiThemeProvider { UiTheme.DEFAULT },
+) : Group() {
+    private val colors: UiThemeColors get() = themeProvider.currentTheme().colors
+    private val outGame: UiThemeOutGameColors get() = themeProvider.currentTheme().outGame
+    private val glyphLayout = GlyphLayout()
+
+    private data class RenderedLinkHit(val rect: Rectangle, val entryId: Long, val worldTarget: Position)
+    private val linkHits = ArrayList<RenderedLinkHit>(12)
+    private var hoveredEntryId: Long? = null
+    private var feedLeft: Float = 12f
+    private var feedBottom: Float = 12f
+    private var feedWidth: Float = 440f
+    private var language: UiLanguage = UiLanguage.ZH
+
+    private val hitOverlay = Actor().apply {
+        touchable = Touchable.disabled
+        addListener(object : InputListener() {
+            override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
+                if (pointer != 0 || button != Input.Buttons.LEFT) return false
+                val stagePtX = this@MatchMessageFeedOverlay.x + x
+                val stagePtY = this@MatchMessageFeedOverlay.y + y
+                val link = findLinkAtStage(stagePtX, stagePtY)
+                if (link != null) {
+                    onJumpToWorld(link.worldTarget)
+                    return true
+                }
+                return state.historyOpen && containsHistoryPanelPoint(stagePtX, stagePtY)
+            }
+
+            override fun mouseMoved(event: InputEvent, x: Float, y: Float): Boolean {
+                val stagePtX = this@MatchMessageFeedOverlay.x + x
+                val stagePtY = this@MatchMessageFeedOverlay.y + y
+                hoveredEntryId = findLinkAtStage(stagePtX, stagePtY)?.entryId
+                return false
+            }
+
+            override fun scrolled(event: InputEvent, x: Float, y: Float, amountX: Float, amountY: Float): Boolean {
+                if (!state.historyOpen) return false
+                val delta = if (amountY > 0f) -1 else if (amountY < 0f) 1 else 0
+                if (delta != 0) state.scrollHistory(delta)
+                return true
+            }
+        })
+    }
+
+    init {
+        isTransform = false
+        touchable = Touchable.childrenOnly
+        addActor(hitOverlay)
+    }
+
+    private fun bodyFont(): BitmapFont = fontsProvider()?.body ?: fallbackFontProvider()
+    private fun monoFont(): BitmapFont = fontsProvider()?.smallMono ?: fallbackFontProvider()
+
+    fun updateLayout(
+        stageWidth: Float,
+        stageHeight: Float,
+        bottomClearanceY: Float,
+        sidebarLeftX: Float,
+        visible: Boolean,
+        lang: UiLanguage = UiStrings.currentLanguage,
+    ) {
+        language = lang
+        isVisible = visible
+        if (!visible) {
+            hitOverlay.touchable = Touchable.disabled
+            linkHits.clear()
+            return
+        }
+        setBounds(0f, 0f, stageWidth, stageHeight)
+        feedLeft = 12f
+        feedBottom = bottomClearanceY.coerceAtLeast(12f)
+        feedWidth = 440f.coerceAtMost((sidebarLeftX - feedLeft - 12f).coerceAtLeast(180f))
+        rebuildLinkGeometries()
+
+        val hasInteractive = state.historyOpen || linkHits.isNotEmpty()
+        if (hasInteractive) {
+            hitOverlay.setBounds(0f, 0f, stageWidth, stageHeight)
+            hitOverlay.touchable = Touchable.enabled
+        } else {
+            hitOverlay.touchable = Touchable.disabled
+        }
+    }
+
+    override fun hit(x: Float, y: Float, touchable: Boolean): Actor? {
+        if (!isVisible) return null
+        if (findLinkAtStage(x, y) != null) return hitOverlay
+        if (state.historyOpen && containsHistoryPanelPoint(x, y)) return hitOverlay
+        return null
+    }
+
+    val defaultScrollActor: Actor get() = hitOverlay
+
+    fun scrollTarget(hit: Actor?): Actor? =
+        if (isVisible && state.historyOpen && hit === hitOverlay) hitOverlay else null
+
+    /** Programmatic coordinate-link click helper for deterministic unit testing. */
+    fun clickCoordinateLinkForTest(stageX: Float, stageY: Float): Boolean {
+        val hit = findLinkAtStage(stageX, stageY) ?: return false
+        onJumpToWorld(hit.worldTarget)
+        return true
+    }
+
+    fun latestLinkCenterForTest(): Pair<Float, Float>? {
+        rebuildLinkGeometries()
+        val last = linkHits.lastOrNull() ?: return null
+        return (last.rect.x + last.rect.width * 0.5f) to (last.rect.y + last.rect.height * 0.5f)
+    }
+
+    private fun findLinkAtStage(stageX: Float, stageY: Float): RenderedLinkHit? =
+        linkHits.firstOrNull { it.rect.contains(stageX, stageY) }
+
+    private fun containsHistoryPanelPoint(stageX: Float, stageY: Float): Boolean {
+        if (!state.historyOpen) return false
+        val rows = state.visibleEntries().size.coerceAtLeast(1)
+        val totalH = rows * ROW_HEIGHT + 8f
+        return stageX in feedLeft..(feedLeft + feedWidth) && stageY in feedBottom..(feedBottom + totalH)
+    }
+
+    private fun rebuildLinkGeometries() {
+        linkHits.clear()
+        val visibleRows = state.visibleEntries()
+        if (visibleRows.isEmpty() && !state.historyOpen) return
+        val font = bodyFont()
+        val mFont = monoFont()
+        val (tw, th) = tileSizeProvider()
+        var rowY = feedBottom
+        // Render oldest at top, newest at bottom (classic MC chat/feed flow)
+        for (idx in visibleRows.indices.reversed()) {
+            val item = visibleRows[idx]
+            val alpha = MatchMessageStreamState.alphaForAge(item.ageSeconds, state.historyOpen)
+            if (alpha > 0.05f && item.worldJump != null) {
+                val prefix = "<${item.senderLabel}> "
+                glyphLayout.setText(font, prefix)
+                val prefixW = glyphLayout.width
+                val coordStr = item.coordinateLabel(tw, th).orEmpty()
+                glyphLayout.setText(mFont, coordStr)
+                val linkW = glyphLayout.width
+                val maxBodyW = (feedWidth - prefixW - linkW - 14f).coerceAtLeast(40f)
+                val body = ellipsize(font, item.bodyText, maxBodyW)
+                glyphLayout.setText(font, body)
+                val linkX = feedLeft + prefixW + glyphLayout.width + 6f
+                linkHits += RenderedLinkHit(
+                    rect = Rectangle(linkX - 2f, rowY, linkW + 6f, ROW_HEIGHT),
+                    entryId = item.id,
+                    worldTarget = item.worldJump,
+                )
+            }
+            rowY += ROW_HEIGHT
+        }
+    }
+
+    override fun draw(batch: Batch, parentAlpha: Float) {
+        val visibleRows = state.visibleEntries()
+        if (visibleRows.isEmpty()) return
+        rebuildLinkGeometries()
+        val white = skin.getRegion("white")
+        val origColor = batch.packedColor
+        val font = bodyFont()
+        val mFont = monoFont()
+        val (tw, th) = tileSizeProvider()
+
+        var rowY = feedBottom
+        // Pure borderless shadowed lines in BOTH live pop-up and T history view (UI Supplement §10.2 & §11)
+        for (idx in visibleRows.indices.reversed()) {
+            val item = visibleRows[idx]
+            val itemAlpha = parentAlpha * MatchMessageStreamState.alphaForAge(item.ageSeconds, state.historyOpen)
+            if (itemAlpha <= 0.02f) {
+                rowY += ROW_HEIGHT
+                continue
+            }
+            val cy = rowY + ROW_HEIGHT * 0.5f
+            val prefix = "<${item.senderLabel}> "
+            val tagColor = when {
+                item.isAlert -> colors.debugLegendHard
+                item.source == MatchMessageSource.CHAT -> outGame.ally
+                else -> colors.disabledText
+            }
+            val prefixW = drawShadowedText(batch, font, prefix, feedLeft, cy, tagColor, itemAlpha)
+
+            val coordStr = item.coordinateLabel(tw, th)
+            val linkW = if (coordStr != null) {
+                glyphLayout.setText(mFont, coordStr)
+                glyphLayout.width
+            } else 0f
+            val maxBodyW = (feedWidth - prefixW - (if (coordStr != null) linkW + 10f else 0f)).coerceAtLeast(40f)
+            val bodyDraw = ellipsize(font, item.bodyText, maxBodyW)
+            val bodyColor = if (item.isAlert) colors.debugLegendHard else colors.debugText
+            val bodyW = drawShadowedText(batch, font, bodyDraw, feedLeft + prefixW, cy, bodyColor, itemAlpha)
+
+            if (coordStr != null) {
+                val lx = feedLeft + prefixW + bodyW + 6f
+                val isHovered = hoveredEntryId == item.id
+                // Theme-bound engineering amber gold for coordinate hyperlinks, debugText on hover (UI Supplement §2.1)
+                val linkColor = if (isHovered) colors.debugText else colors.debugLegendHard
+                val drawnLinkW = drawShadowedText(batch, mFont, coordStr, lx, cy, linkColor, itemAlpha)
+                // Crisp 1px underline with dark shadow
+                batch.setColor(0f, 0f, 0f, 0.85f * itemAlpha)
+                batch.draw(white, lx + 1f, rowY + 2f, drawnLinkW, 1f)
+                batch.setColor(linkColor.r, linkColor.g, linkColor.b, itemAlpha)
+                batch.draw(white, lx, rowY + 3f, drawnLinkW, 1f)
+            }
+            rowY += ROW_HEIGHT
+        }
+
+        batch.packedColor = origColor
+    }
+
+    private fun drawShadowedText(
+        batch: Batch,
+        font: BitmapFont,
+        text: String,
+        x: Float,
+        centerY: Float,
+        color: Color,
+        alpha: Float,
+    ): Float {
+        glyphLayout.setText(font, text)
+        val drawY = centerY + glyphLayout.height * 0.5f
+        font.setColor(0f, 0f, 0f, 0.94f * alpha)
+        font.draw(batch, text, x + 1.2f, drawY - 1.2f)
+        font.setColor(color.r, color.g, color.b, color.a * alpha)
+        font.draw(batch, text, x, drawY)
+        font.setColor(1f, 1f, 1f, 1f)
+        return glyphLayout.width
+    }
+
+    private fun ellipsize(font: BitmapFont, text: String, maxWidth: Float): String {
+        glyphLayout.setText(font, text)
+        if (glyphLayout.width <= maxWidth || text.length <= 2) return text
+        var end = text.length - 1
+        while (end > 1) {
+            val cand = text.substring(0, end) + "…"
+            glyphLayout.setText(font, cand)
+            if (glyphLayout.width <= maxWidth) return cand
+            end--
+        }
+        return text.take(1) + "…"
+    }
+
+    companion object {
+        const val ROW_HEIGHT: Float = 22f
+        const val HINT_BAR_HEIGHT: Float = 26f
+    }
+}

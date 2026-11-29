@@ -31,7 +31,10 @@ internal object DevelopmentAutomaticKnowledgeOracle {
         }
         var retained=Array(2) { arrayOfNulls<Boolean>(width*height) }
         var previousExpectedCells=Array<List<JsonElement>?>(2) { null }
+        var previousOwnBasic=Array<Set<Int>?>(2) { null }
+        var previousEffective=Array<Set<Int>?>(2) { null }
         var expectedRevision=LongArray(2)
+        var expectedEpoch=LongArray(2)
         val unknownCells=(0 until width*height).map {
             obj("visible" to b(false),"lastKnownBlocked" to JsonNull,"lastKnownGroundGid" to JsonNull)
         }
@@ -47,7 +50,8 @@ internal object DevelopmentAutomaticKnowledgeOracle {
             if(operation in setOf("initialize","reopen")) {
                 check(row.integer("generation")==generation+1,"invalid generation reset")
                 generation=row.integer("generation");advances=0;retained=Array(2) { arrayOfNulls<Boolean>(width*height) }
-                previousExpectedCells=Array(2) { null };expectedRevision=LongArray(2)
+                previousExpectedCells=Array(2) { null };previousOwnBasic=Array(2) { null };previousEffective=Array(2) { null }
+                expectedRevision=LongArray(2);expectedEpoch=LongArray(2)
                 committed=null;declaredTarget=JsonNull
                 pendingEvents=emptyList();pendingResults=emptyList()
                 acceptedMoves=0;normalClears=0;clearQ=null
@@ -177,8 +181,13 @@ internal object DevelopmentAutomaticKnowledgeOracle {
                         val baseline=previousExpectedCells[playerIndex] ?: unknownCells
                         if(expected!=baseline)expectedRevision[playerIndex]++
                         previousExpectedCells[playerIndex]=expected
+                        if(operation=="advance" && (ownBasic!=previousOwnBasic[playerIndex] || effective!=previousEffective[playerIndex])) {
+                            expectedEpoch[playerIndex]++
+                        }
+                        previousOwnBasic[playerIndex]=ownBasic
+                        previousEffective[playerIndex]=effective
                     }
-                    check(vision.integer("epoch")==advances && store.integer("revision")==expectedRevision[playerIndex],"$player epoch/revision differs")
+                    check(vision.integer("epoch")==expectedEpoch[playerIndex] && store.integer("revision")==expectedRevision[playerIndex],"$player epoch/revision differs")
                     check(store.arrayAt("cells")==array(expected),"$player independent full knowledge cells differ")
                     check(store==row.objectAt("knowledge").objectAt(player),"$player host/player knowledge differs")
                     if(playerIndex==0)for(wall in wallIds) {

@@ -94,7 +94,14 @@ class XmlSecurityInstrumentation : Instrumentation() {
             }
             val activities = mutableListOf<Activity>()
             try {
-                val activity = startActivitySync(Intent(targetContext, AndroidLauncher::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                val activity = startActivitySync(
+                    Intent(targetContext, AndroidLauncher::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        .putExtra(AndroidLauncher.EXTRA_DIAGNOSTICS, true)
+                        .putExtra(AndroidLauncher.EXTRA_FLUSH_EACH_OBSERVATION, true)
+                        .putExtra(AndroidLauncher.EXTRA_OPEN_SETUP, true)
+                        .putExtra(AndroidLauncher.EXTRA_USE_LEGACY_SANDBOX_ROOT, true),
+                )
                     .also { activities += it }
                 await { runs.listFiles().orEmpty().any { it !in before && trace(it).contains("\"resize\"") } }
                 val original = runs.listFiles().orEmpty().single { it !in before }

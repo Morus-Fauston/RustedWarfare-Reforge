@@ -101,7 +101,7 @@ object HudActionProjection {
         return "$" + nf.format(price)
     }
 
-    /** Maps custom/built-in action names to our 65 self-owned `rw-*` command icons (HUD Spec §8A). */
+    /** Maps custom/built-in action names to localized UI labels (zero English leak in ZH). */
     fun localizeUnitActionTitle(actionName: String, fallback: String, language: UiLanguage): String = when (actionName) {
         "buildNuke" -> UiStrings.get("buildNuke", language)
         "launchNuke" -> UiStrings.get("launchNuke", language)
@@ -114,8 +114,29 @@ object HudActionProjection {
         "isDisabled" -> UiStrings.get("enable", language)
         "afterBurn" -> UiStrings.get("afterburn", language)
         "cancelBurn" -> UiStrings.get("cancelBurn", language)
-        else -> fallback
+        "launchScoutBot" -> UiStrings.get("launchScoutBot", language)
+        "addBlink" -> UiStrings.get("addBlink", language)
+        "blink" -> UiStrings.get("blink", language)
+        "blinkQueued" -> UiStrings.get("blinkQueued", language)
+        "selectSlotBuild" -> UiStrings.get("selectSlotBuild", language)
+        "cancel" -> UiStrings.get("cancelBtn", language)
+        "reclaim" -> UiStrings.get("reclaimModule", language)
+        else -> UiStrings.getOrNull("action.$actionName", language) ?: fallback
     }
+
+    private fun formatSeconds(seconds: Double, language: UiLanguage): String {
+        val formatted = String.format(Locale.ROOT, "%.1f", seconds)
+        return UiStrings.format("secUnit", "S" to formatted, language = language)
+    }
+
+    private fun formatOffsetNum(value: Float?): String {
+        if (value == null) return "0"
+        val iv = value.roundToInt()
+        return if (kotlin.math.abs(value - iv) < 0.005f) iv.toString() else String.format(Locale.ROOT, "%.1f", value)
+    }
+
+    private fun formatStatCap(value: Float): String =
+        if (value <= 2.0f) (value * 100f).roundToInt().toString() else value.roundToInt().toString()
 
     fun commandIconForAction(actionName: String): String = when (actionName) {
         "setRally" -> "rw-rally"
@@ -125,7 +146,7 @@ object HudActionProjection {
         "afterBurn", "cancelBurn" -> "rw-afterburn"
         "deploy" -> "rw-deploy"
         "undeploy" -> "rw-undeploy"
-        "blink", "blinkQueued" -> "rw-blink"
+        "blink", "blinkQueued", "addBlink" -> "rw-blink"
         "buildNuke" -> "rw-nuke-build"
         "launchNuke" -> "rw-nuke"
         "buildAntiNuke" -> "rw-anti-nuke"
@@ -154,6 +175,8 @@ object HudActionProjection {
         activeGroundActionName: String?,
         touchControls: Boolean,
         language: UiLanguage = UiStrings.currentLanguage,
+        attackMoveMode: Boolean = false,
+        guardMode: Boolean = false,
     ): HudActionListSnapshot {
         val obs = session.observation
         val menu = session.actionMenu
@@ -170,49 +193,71 @@ object HudActionProjection {
         }
 
         val balance = menu.balance ?: menu.credits?.toLong() ?: obs.balance ?: obs.credits?.toLong() ?: 0L
-        val showCommon = session.canPatrol
-        val commonCommands = if (showCommon) {
-            listOf(
-                HudCommonCommandModel(
-                    id = "stop",
-                    iconName = "rw-stop",
-                    label = UiStrings.get("stop", language),
-                    hotkey = if (touchControls) "" else "S",
-                    active = false,
-                    enabled = true,
-                ),
-                HudCommonCommandModel(
-                    id = "choose-patrol",
-                    iconName = "rw-patrol",
-                    label = UiStrings.get("patrol", language),
-                    hotkey = if (touchControls) "" else "P",
-                    active = patrolMode,
-                    enabled = true,
-                ),
-                HudCommonCommandModel(
-                    id = "choose-guard",
-                    iconName = "rw-guard",
-                    label = UiStrings.get("guard", language),
-                    hotkey = if (touchControls) "" else "G",
-                    active = false,
-                    enabled = true,
-                ),
-            )
+        val canMoveAny = session.canPatrol
+        val canAttackMoveAny = session.canAttackMove
+        val commonCommands = if (canMoveAny) {
+            buildList {
+                add(
+                    HudCommonCommandModel(
+                        id = "stop",
+                        iconName = "rw-stop",
+                        label = UiStrings.get("stop", language),
+                        hotkey = if (touchControls) "" else "S",
+                        active = false,
+                        enabled = true,
+                    ),
+                )
+                if (canAttackMoveAny) {
+                    add(
+                        HudCommonCommandModel(
+                            id = "choose-attack-move",
+                            iconName = "rw-attack-move",
+                            label = UiStrings.get("attackMove", language),
+                            hotkey = if (touchControls) "" else "A",
+                            active = attackMoveMode,
+                            enabled = true,
+                        ),
+                    )
+                }
+                add(
+                    HudCommonCommandModel(
+                        id = "choose-patrol",
+                        iconName = "rw-patrol",
+                        label = UiStrings.get("patrol", language),
+                        hotkey = if (touchControls) "" else "P",
+                        active = patrolMode,
+                        enabled = true,
+                    ),
+                )
+                if (session.canGuard) {
+                    add(
+                        HudCommonCommandModel(
+                            id = "choose-guard",
+                            iconName = "rw-guard",
+                            label = UiStrings.get("guard", language),
+                            hotkey = if (touchControls) "" else "G",
+                            active = guardMode,
+                            enabled = true,
+                        ),
+                    )
+                }
+            }
         } else {
             emptyList()
         }
+        val showCommon = commonCommands.isNotEmpty()
 
         val distinctTypes = selectedUnits.map { it.typeId }.distinct()
-        val primaryName = menu.selectedTitle?.takeIf { it.isNotBlank() } ?: primary.typeId
+        val primaryName = session.localizedUnitTitle(primary.typeId, language, panel = true)
 
         val attachmentOverview = primary.attachmentOverview
         val attachmentSlots = attachmentOverview?.slots?.map { slot ->
             val isEmpty = session.isEmptyAttachmentModule(slot.typeId)
-            val title = if (isEmpty) UiStrings.get("empty", language) else session.unitTitle(slot.typeId)
+            val title = if (isEmpty) UiStrings.get("empty", language) else session.localizedUnitTitle(slot.typeId, language, panel = false)
             val statusLine = when {
-                isEmpty -> UiStrings.get("empty", language)
+                isEmpty -> UiStrings.get("slotEmpty", language)
                 slot.progress < 0.999f -> "${(slot.progress * 100f).roundToInt().coerceIn(0, 100)}%"
-                else -> title
+                else -> session.localizedUnitDescription(slot.typeId, language)
             }
             HudAttachmentSlotModel(
                 slotNumber = slot.number,
@@ -238,7 +283,7 @@ object HudActionProjection {
         if (primary.constructionProgress < 1f && session.isBuilding(primary.typeId)) {
             val refundPrice = session.siteConstructionPrice(primary.typeId)
             val refundRows = if (refundPrice != null && refundPrice > 0L) {
-                listOf(HudTooltipRow(UiStrings.get("cost", language), formatPrice(refundPrice)))
+                listOf(HudTooltipRow(UiStrings.get("refund", language), formatPrice(refundPrice)))
             } else emptyList()
             val cancelTitle = UiStrings.get("cancelBuild", language)
             keys += HudActionKeyModel(
@@ -311,6 +356,7 @@ object HudActionProjection {
         val rallyAction = menu.unitActions.firstOrNull { it.name == "setRally" }
         if (rallyAction != null) {
             val active = activeGroundActionName == "setRally"
+            val rallyDesc = UiStrings.get(if (rallyAction.hasExistingRally) "rallyDescSet" else "rallyDescChoose", language)
             keys += HudActionKeyModel(
                 id = "unit-action:setRally",
                 cancelId = if (rallyAction.cancellable) "cancel-unit-action:setRally" else null,
@@ -330,15 +376,16 @@ object HudActionProjection {
                 tooltip = HudActionTooltipModel(
                     title = UiStrings.get("rally", language),
                     priceText = null,
-                    description = cleanDescription(rallyAction.tooltip),
+                    description = rallyDesc,
                     rows = emptyList(),
-                    footnote = UiStrings.get("leftTarget", language),
+                    footnote = UiStrings.get(if (rallyAction.cancellable) "leftQueue" else "leftTarget", language),
                 ),
             )
         }
 
         val slotPageActive = attachmentOverview?.selectedSlot != null
         if (menu.canMaintain && !slotPageActive) {
+            val reclaimDesc = UiStrings.get(if (menu.canRepair) "reclaimUnitDesc" else "reclaimBldgDesc", language)
             keys += HudActionKeyModel(
                 id = "choose-reclaim",
                 cancelId = null,
@@ -358,7 +405,7 @@ object HudActionProjection {
                 tooltip = HudActionTooltipModel(
                     title = UiStrings.get("reclaim", language),
                     priceText = null,
-                    description = cleanDescription(menu.reclaimTooltip),
+                    description = reclaimDesc,
                     rows = emptyList(),
                     footnote = UiStrings.get("leftTarget", language),
                 ),
@@ -366,6 +413,9 @@ object HudActionProjection {
         }
 
         if (menu.canRepair && !slotPageActive) {
+            val repairRows = listOf(
+                HudTooltipRow(UiStrings.get("range", language), (menu.repairRange ?: 230.0).roundToInt().toString()),
+            )
             keys += HudActionKeyModel(
                 id = "choose-repair",
                 cancelId = null,
@@ -385,14 +435,14 @@ object HudActionProjection {
                 tooltip = HudActionTooltipModel(
                     title = UiStrings.get("repair", language),
                     priceText = null,
-                    description = cleanDescription(menu.repairTooltip),
-                    rows = emptyList(),
+                    description = UiStrings.get("repairUnitDesc", language),
+                    rows = repairRows,
                     footnote = UiStrings.get("leftTarget", language),
                 ),
             )
         }
 
-        // 2. Production actions (unit artwork + price + queue badge + bottom rust progress bar)
+        // 2. Production actions (structured fields + localized title/description + generic shield/energy rows)
         for (prod in menu.production) {
             val lack = (prod.price - balance).coerceAtLeast(0L)
             val shortFunds = !prod.affordable && lack > 0L
@@ -401,8 +451,28 @@ object HudActionProjection {
                 prod.affordable -> HudActionKeyState.READY
                 else -> HudActionKeyState.DISABLED
             }
+            val keyTitle = session.localizedUnitTitle(prod.typeId, language, panel = true)
+            val fullTitle = session.localizedUnitTitle(prod.typeId, language, panel = false)
+            val desc = session.localizedUnitDescription(prod.typeId, language)
+            val durSec = prod.durationSeconds ?: (1.0 / prod.rate / 60.0)
             val rows = buildList {
                 add(HudTooltipRow(UiStrings.get("cost", language), formatPrice(prod.price)))
+                add(HudTooltipRow(UiStrings.get("time", language), formatSeconds(durSec, language)))
+                prod.maximumHealth?.let { hp ->
+                    add(HudTooltipRow(UiStrings.get("hp", language), hp.roundToInt().toString()))
+                }
+                prod.shieldMax?.let { sh ->
+                    add(HudTooltipRow(UiStrings.get("shield", language), formatStatCap(sh)))
+                }
+                prod.energyMax?.let { en ->
+                    add(HudTooltipRow(UiStrings.get("energy", language), formatStatCap(en)))
+                }
+                if (prod.moveSpeed > 0.0) {
+                    add(HudTooltipRow(UiStrings.get("speed", language), String.format(Locale.ROOT, "%.2f", prod.moveSpeed)))
+                }
+                prod.attackRange?.let { rng ->
+                    add(HudTooltipRow(UiStrings.get("range", language), rng.roundToInt().toString()))
+                }
                 add(HudTooltipRow(UiStrings.get("queued", language), prod.count.toString()))
                 if (shortFunds) {
                     add(HudTooltipRow(UiStrings.get("noFunds", language), UiStrings.format("short", "N" to lack, language = language), isWarning = true))
@@ -411,7 +481,7 @@ object HudActionProjection {
             keys += HudActionKeyModel(
                 id = "produce:${prod.typeId}",
                 cancelId = "cancel-production:${prod.typeId}",
-                title = prod.title,
+                title = keyTitle,
                 unitIconTypeId = prod.typeId,
                 commandIconName = null,
                 priceText = formatPrice(prod.price),
@@ -425,16 +495,16 @@ object HudActionProjection {
                 isTargetAction = false,
                 attachmentContext = null,
                 tooltip = HudActionTooltipModel(
-                    title = prod.title,
+                    title = fullTitle,
                     priceText = formatPrice(prod.price),
-                    description = cleanDescription(prod.tooltip),
+                    description = desc,
                     rows = rows,
                     footnote = UiStrings.get("leftQueue", language),
                 ),
             )
         }
 
-        // 3. Construction actions (unit artwork + price + active mode highlight + existing hotkeys X/J only)
+        // 3. Construction actions (structured fields + localized title/description + generic shield/energy/income rows)
         for (build in menu.construction) {
             val active = activeConstructionTypeId == build.typeId
             val lack = (build.price - balance).coerceAtLeast(0L)
@@ -449,8 +519,26 @@ object HudActionProjection {
                 "laserDefence" -> "J"
                 else -> null
             }
+            val keyTitle = session.localizedUnitTitle(build.typeId, language, panel = true)
+            val fullTitle = session.localizedUnitTitle(build.typeId, language, panel = false)
+            val desc = session.localizedUnitDescription(build.typeId, language)
+            val durSec = build.durationSeconds ?: (1.0 / build.rate / 60.0)
             val rows = buildList {
                 add(HudTooltipRow(UiStrings.get("cost", language), formatPrice(build.price)))
+                add(HudTooltipRow(UiStrings.get("time", language), formatSeconds(durSec, language)))
+                add(HudTooltipRow(UiStrings.get("hp", language), build.maximumHealth.roundToInt().toString()))
+                build.shieldMax?.let { sh ->
+                    add(HudTooltipRow(UiStrings.get("shield", language), formatStatCap(sh)))
+                }
+                build.energyMax?.let { en ->
+                    add(HudTooltipRow(UiStrings.get("energy", language), formatStatCap(en)))
+                }
+                build.attackRange?.let { rng ->
+                    add(HudTooltipRow(UiStrings.get("range", language), rng.roundToInt().toString()))
+                }
+                build.nominalIncome?.takeIf { it > 0.01f }?.let { inc ->
+                    add(HudTooltipRow(UiStrings.get("income", language), UiStrings.format("incomePlusFormat", "N" to inc.roundToInt(), language = language)))
+                }
                 if (shortFunds) {
                     add(HudTooltipRow(UiStrings.get("noFunds", language), UiStrings.format("short", "N" to lack, language = language), isWarning = true))
                 }
@@ -458,7 +546,7 @@ object HudActionProjection {
             keys += HudActionKeyModel(
                 id = "choose-construction:${build.typeId}",
                 cancelId = null,
-                title = build.title,
+                title = keyTitle,
                 unitIconTypeId = build.typeId,
                 commandIconName = null,
                 priceText = formatPrice(build.price),
@@ -472,16 +560,16 @@ object HudActionProjection {
                 isTargetAction = true,
                 attachmentContext = null,
                 tooltip = HudActionTooltipModel(
-                    title = build.title,
+                    title = fullTitle,
                     priceText = formatPrice(build.price),
-                    description = cleanDescription(build.tooltip),
+                    description = desc,
                     rows = rows,
                     footnote = UiStrings.get("leftTarget", language),
                 ),
             )
         }
 
-        // 4. Upgrades (target unit artwork for branching turret upgrades, rw-upgrade otherwise; branch-locked state per Spec §7.2 Q5)
+        // 4. Upgrades (structured fields + localized title/description, zero regex/scraping)
         val activeUpgradeKeys = menu.upgradeQueue?.items?.map { it.actionKey }?.toSet().orEmpty()
         val hasMultiBranchUpgrade = menu.upgrades.size > 1
         for (upg in menu.upgrades) {
@@ -497,8 +585,46 @@ object HudActionProjection {
                 else -> HudActionKeyState.DISABLED
             }
             val hotkey = if (!touchControls && upg.kind == UpgradePresentationKind.ECONOMIC) "U" else null
+            val targetFullName = session.localizedUnitTitle(upg.targetTypeId, language, panel = false)
+            val targetPanelName = session.localizedUnitTitle(upg.targetTypeId, language, panel = true)
+            val localizedKeyTitle = when (upg.kind) {
+                UpgradePresentationKind.ECONOMIC -> UiStrings.format("upgradeTierFormat", "N" to upg.targetTypeId.last(), language = language)
+                UpgradePresentationKind.ECONOMIC_BRANCH -> targetPanelName
+                else -> targetPanelName
+            }
+            val localizedTipTitle = when (upg.kind) {
+                UpgradePresentationKind.ECONOMIC -> localizedKeyTitle
+                else -> UiStrings.format("upgradeToFormat", "NAME" to targetFullName, language = language)
+            }
+            val upgDesc = session.localizedUnitDescription(upg.targetTypeId, language)
+            val durSec = upg.durationSeconds ?: (1.0 / upg.profile.rate / 60.0)
             val rows = buildList {
                 add(HudTooltipRow(UiStrings.get("cost", language), formatPrice(upg.price)))
+                add(HudTooltipRow(UiStrings.get("time", language), formatSeconds(durSec, language)))
+                if (upg.completionCredits > 0L) {
+                    add(HudTooltipRow(UiStrings.get("refund", language), UiStrings.format("refundBonusFormat", "N" to upg.completionCredits, language = language)))
+                } else if (upg.incomeBefore != null && upg.incomeAfter != null) {
+                    add(
+                        HudTooltipRow(
+                            UiStrings.get("income", language),
+                            UiStrings.format(
+                                "incomeArrowFormat",
+                                "A" to upg.incomeBefore.roundToInt(),
+                                "B" to upg.incomeAfter.roundToInt(),
+                                language = language,
+                            ),
+                        ),
+                    )
+                }
+                upg.shieldMax?.let { sh ->
+                    add(HudTooltipRow(UiStrings.get("shield", language), formatStatCap(sh)))
+                }
+                upg.energyMax?.let { en ->
+                    add(HudTooltipRow(UiStrings.get("energy", language), formatStatCap(en)))
+                }
+                upg.attackRange?.let { rng ->
+                    add(HudTooltipRow(UiStrings.get("range", language), rng.roundToInt().toString()))
+                }
                 if (shortFunds) {
                     add(HudTooltipRow(UiStrings.get("noFunds", language), UiStrings.format("short", "N" to lack, language = language), isWarning = true))
                 }
@@ -507,7 +633,7 @@ object HudActionProjection {
             keys += HudActionKeyModel(
                 id = "upgrade:${upg.actionKey}",
                 cancelId = "cancel-upgrade:${upg.actionKey}",
-                title = upg.title,
+                title = localizedKeyTitle,
                 unitIconTypeId = if (useTargetUnitIcon) upg.targetTypeId else null,
                 commandIconName = if (useTargetUnitIcon) null else "rw-upgrade",
                 priceText = if (branchLocked) null else formatPrice(upg.price),
@@ -521,16 +647,16 @@ object HudActionProjection {
                 isTargetAction = false,
                 attachmentContext = null,
                 tooltip = HudActionTooltipModel(
-                    title = upg.title,
+                    title = localizedTipTitle,
                     priceText = formatPrice(upg.price),
-                    description = cleanDescription(upg.tooltip),
+                    description = upgDesc,
                     rows = rows,
                     footnote = if (branchLocked) UiStrings.get("branchFull", language) else UiStrings.get("leftQueue", language),
                 ),
             )
         }
 
-        // 5. Depth / Flight / Transport toggles (single next-step verb + transition progress guard per Spec §7.2 Q3)
+        // 5. Depth / Flight / Transport toggles (structured localized copy, zero English scraping)
         menu.depthAction?.let { depth ->
             val sub = primary.submarine
             val transitioning = sub != null && sub.surfaceIntent != null && sub.surfaceIntent == sub.underwater
@@ -539,10 +665,10 @@ object HudActionProjection {
                 if (sub.surfaceIntent == true) ((h + 8f) / 9f).coerceIn(0.05f, 0.95f)
                 else ((1f - h) / 9f).coerceIn(0.05f, 0.95f)
             } else null
-            // While transitioning, show the target action verb being executed and disable duplicate clicks
             val showSurface = if (transitioning) (sub.surfaceIntent == true) else depth.surface
             val icon = if (showSurface) "rw-surface" else "rw-dive"
             val label = UiStrings.get(if (showSurface) "surface" else "dive", language)
+            val desc = UiStrings.get(if (showSurface) "surfaceDesc" else "diveDesc", language)
             keys += HudActionKeyModel(
                 id = if (depth.surface) "submarine-surface" else "submarine-dive",
                 cancelId = null,
@@ -559,7 +685,7 @@ object HudActionProjection {
                 cancelEnabled = false,
                 isTargetAction = false,
                 attachmentContext = null,
-                tooltip = HudActionTooltipModel(label, null, cleanDescription(depth.tooltip), emptyList(), UiStrings.get("leftUse", language)),
+                tooltip = HudActionTooltipModel(label, null, desc, emptyList(), UiStrings.get("leftUse", language)),
             )
         }
 
@@ -575,6 +701,11 @@ object HudActionProjection {
             val icon = if (showTakeoff) "rw-takeoff" else "rw-land"
             val label = UiStrings.get(if (showTakeoff) "takeoff" else "land", language)
             val canClick = flight.available && !transitioning
+            val desc = when {
+                showTakeoff -> UiStrings.get("takeoffDesc", language)
+                flight.available -> UiStrings.get("landDesc", language)
+                else -> UiStrings.get("landNeedWaterDesc", language)
+            }
             keys += HudActionKeyModel(
                 id = if (flight.flying) "amphibious-fly" else "amphibious-dive",
                 cancelId = null,
@@ -591,7 +722,7 @@ object HudActionProjection {
                 cancelEnabled = false,
                 isTargetAction = false,
                 attachmentContext = null,
-                tooltip = HudActionTooltipModel(label, null, cleanDescription(flight.tooltip), emptyList(), UiStrings.get("leftUse", language)),
+                tooltip = HudActionTooltipModel(label, null, desc, emptyList(), UiStrings.get("leftUse", language)),
             )
         }
 
@@ -625,7 +756,7 @@ object HudActionProjection {
                     cancelEnabled = false,
                     isTargetAction = true,
                     attachmentContext = null,
-                    tooltip = HudActionTooltipModel(unloadLabel, null, tr.title, rows, UiStrings.get("leftTarget", language)),
+                    tooltip = HudActionTooltipModel(unloadLabel, null, UiStrings.get("unloadTargetDesc", language), rows, UiStrings.get("leftTarget", language)),
                 )
                 val hereLabel = UiStrings.get("unloadHere", language)
                 keys += HudActionKeyModel(
@@ -644,7 +775,7 @@ object HudActionProjection {
                     cancelEnabled = false,
                     isTargetAction = false,
                     attachmentContext = null,
-                    tooltip = HudActionTooltipModel(hereLabel, null, tr.title, rows, UiStrings.get("leftUse", language)),
+                    tooltip = HudActionTooltipModel(hereLabel, null, UiStrings.get("unloadHereDesc", language), rows, UiStrings.get("leftUse", language)),
                 )
             } else {
                 val cancelLabel = UiStrings.get("cancelBtn", language)
@@ -665,12 +796,12 @@ object HudActionProjection {
                     cancelEnabled = false,
                     isTargetAction = false,
                     attachmentContext = null,
-                    tooltip = HudActionTooltipModel(cancelLabel, null, tr.title, rows, UiStrings.get("leftUse", language)),
+                    tooltip = HudActionTooltipModel(cancelLabel, null, UiStrings.get("cancelUnloadDesc", language), rows, UiStrings.get("leftUse", language)),
                 )
             }
         }
 
-        // 6. Remaining custom unit actions (excluding setRally promoted to front & selectSlotN rendered in 3x2 slot grid)
+        // 6. Remaining custom unit actions (100% structured fields, zero regex or tooltip string scraping!)
         val slotActionNames = attachmentSlots.map { "selectSlot${it.slotNumber}" }.toSet()
         val orderedUnitActions = menu.unitActions
             .filter { it.name != "setRally" && it.name !in slotActionNames }
@@ -681,62 +812,168 @@ object HudActionProjection {
                     else -> 2
                 }
             }
-        val selectedSlotTypeId = attachmentOverview?.selectedSlot?.let { num ->
-            attachmentOverview.slots.firstOrNull { it.number == num }?.typeId
+        val selectedSlotEntry = attachmentOverview?.selectedSlot?.let { num ->
+            attachmentOverview.slots.firstOrNull { it.number == num }
         }
-        val stockCurrent = primary.unitActions?.stockpile
+        val selectedSlotTypeId = selectedSlotEntry?.typeId
+        val selectedSlotUnit = selectedSlotEntry?.unitId?.let { uid ->
+            obs.units.firstOrNull { it.alive && it.unitId == uid }
+        }
+        val stockCurrent = (selectedSlotUnit ?: primary).unitActions?.stockpile ?: primary.unitActions?.stockpile
         val stockCap = session.stockpileCapacity(selectedSlotTypeId ?: primary.typeId)
-        val unitActionQueue = primary.unitActions?.queue.orEmpty()
-        val energyLocked = session.isEnergyLocked(primary)
+        val unitActionQueue = (selectedSlotUnit ?: primary).unitActions?.queue ?: primary.unitActions?.queue.orEmpty()
+        val energyCarrier = selectedSlotUnit ?: primary
+        val energyLocked = session.isEnergyLocked(energyCarrier) || session.isEnergyLocked(primary)
+        val energyRechargeRatio = energyCarrier.energy?.takeIf { it.recharging && it.maximum > 0f }
+            ?.let { (it.current / it.maximum).coerceIn(0f, 1f) }
+            ?: energyCarrier.pointDefense?.takeIf { it.exhausted }?.let { it.energy.coerceIn(0f, 1f) }
+            ?: primary.energy?.takeIf { it.recharging && it.maximum > 0f }
+                ?.let { (it.current / it.maximum).coerceIn(0f, 1f) }
+            ?: primary.pointDefense?.takeIf { it.exhausted }?.let { it.energy.coerceIn(0f, 1f) }
 
         for (act in orderedUnitActions) {
             val active = activeGroundActionName == act.name
             val coolSec = ceil(act.cooldownRemaining / 1000.0).toInt()
-            val parsedCost = parseActionCost(act.tooltip)
-            val lack = if (parsedCost != null) (parsedCost - balance).coerceAtLeast(0L) else 0L
-            val queuedCount = unitActionQueue.count { it.name == act.name }.let { c ->
-                if (c > 0) c else if (act.queued) 1 else 0
+            val actionCost = act.price
+            val lack = if (actionCost != null) (actionCost - balance).coerceAtLeast(0L) else 0L
+            val queuedCount = when {
+                act.queuedCount > 0 -> act.queuedCount
+                unitActionQueue.any { it.name == act.name } -> unitActionQueue.count { it.name == act.name }
+                act.queued -> 1
+                else -> 0
             }
-            val isStockBuild = act.name == "buildNuke" || act.name == "buildAntiNuke"
-            val isStockFull = isStockBuild && stockCurrent != null && stockCap != null &&
-                (stockCurrent + queuedCount >= stockCap)
+            val effStockCur = act.stockpileCount ?: stockCurrent
+            val effStockCap = act.stockpileLimit ?: stockCap
+            val isStockBuild = act.name == "buildNuke" || act.name == "buildAntiNuke" || (act.stockpileLimit != null && act.price != null)
+            val isStockFull = act.stockpileFull ||
+                (isStockBuild && effStockCur != null && effStockCap != null && (effStockCur + queuedCount >= effStockCap))
             val isLaunchNuke = act.name == "launchNuke"
-            val isToggleAction = act.name in setOf("deploy", "undeploy", "surface", "dive", "isEnabled", "isDisabled", "afterBurn", "cancelBurn")
-            val isEnergyAction = act.name == "afterBurn" || act.name == "blink"
-            val blockedByEnergy = energyLocked && isEnergyAction && !act.queued
+            val isToggleAction = act.isInterceptorToggle ||
+                act.name in setOf("deploy", "undeploy", "surface", "dive", "isEnabled", "isDisabled", "afterBurn", "cancelBurn")
+            val blockedByEnergy = act.chargingBlocked || (energyLocked && act.requiresEnergy && !act.queued)
             val blockedByTransition = isToggleAction && act.queued
-            val shortFunds = !isStockFull && !blockedByEnergy && !blockedByTransition &&
-                !act.available && !act.queued && parsedCost != null && lack > 0L
+            val shortFunds = !isStockFull && !blockedByEnergy && !blockedByTransition && !act.nukesDisabled &&
+                !act.available && !act.queued && actionCost != null && lack > 0L
 
-            val localizedTitle = localizeUnitActionTitle(act.name, act.title, language)
-            val effectiveAvailable = act.available && !isStockFull && !blockedByEnergy && !blockedByTransition
+            val installId = act.installTargetTypeId
+            val upgradeId = act.upgradeTargetTypeId
+            val localizedTitle = when {
+                installId != null -> UiStrings.format(
+                    "addModuleFormat",
+                    "NAME" to session.localizedUnitTitle(installId, language, panel = true),
+                    language = language,
+                )
+                upgradeId != null -> session.localizedUnitTitle(upgradeId, language, panel = true)
+                act.attachmentContext != null && act.name == "buildAntiNuke" ->
+                    UiStrings.format("ammoCountFormat", "N" to (effStockCur ?: 0), language = language)
+                act.isInterceptorToggle -> UiStrings.get(if (act.interceptorOnline == true) "disable" else "enable", language)
+                act.isModuleCancel -> UiStrings.get("cancelBtn", language)
+                act.isModuleReclaim -> UiStrings.get("reclaimModule", language)
+                else -> localizeUnitActionTitle(act.name, act.title, language)
+            }
+            val localizedTipTitle = when {
+                upgradeId != null -> UiStrings.format(
+                    "upgradeToFormat",
+                    "NAME" to session.localizedUnitTitle(upgradeId, language, panel = false),
+                    language = language,
+                )
+                else -> localizedTitle
+            }
+            val structuredDesc = when {
+                act.nukesDisabled -> UiStrings.get("nukesDisabled", language)
+                act.lockedMustUndeploy -> UiStrings.get("blinkLockedDesc", language)
+                installId != null -> UiStrings.format(
+                    "installModuleDesc",
+                    "N" to (act.slotNumber ?: 1),
+                    "NAME" to session.localizedUnitTitle(installId, language, panel = false),
+                    language = language,
+                )
+                upgradeId != null -> UiStrings.format(
+                    "upgradeModuleDesc",
+                    "N" to (act.slotNumber ?: 1),
+                    "NAME" to session.localizedUnitTitle(upgradeId, language, panel = false),
+                    language = language,
+                )
+                act.isModuleCancel -> UiStrings.format("cancelModuleDesc", "N" to (act.slotNumber ?: 1), language = language)
+                act.isModuleReclaim -> UiStrings.format("reclaimModuleDesc", "N" to (act.slotNumber ?: 1), language = language)
+                act.isInterceptorToggle -> UiStrings.get(
+                    if (act.interceptorOnline == true) "antiNukeModuleOnlineDesc" else "antiNukeModuleOfflineDesc",
+                    language,
+                )
+                act.offsetSlot != null -> UiStrings.format(
+                    "offsetSlotDesc",
+                    "N" to act.offsetSlot,
+                    "X" to formatOffsetNum(act.offsetX),
+                    "Y" to formatOffsetNum(act.offsetY),
+                    language = language,
+                )
+                act.name == "selectSlotBuild" -> UiStrings.get("returnChassisDesc", language)
+                act.name == "blinkQueued" -> UiStrings.get("blinkChargingDesc", language)
+                act.name == "blink" -> UiStrings.get("blinkSlotDesc", language)
+                act.name == "addBlink" -> UiStrings.get("unlockBlinkDesc", language)
+                act.name == "launchScoutBot" -> UiStrings.get("scoutBotDesc", language)
+                act.isNavalAmmo -> UiStrings.get("navalAmmoDesc", language)
+                act.name == "buildNuke" -> UiStrings.get("buildNukeDesc", language)
+                act.name == "buildAntiNuke" -> UiStrings.get("buildAntiNukeDesc", language)
+                act.name == "launchNuke" -> UiStrings.get("launchNukeDesc", language)
+                act.name == "deploy" -> UiStrings.get("deployDesc", language)
+                act.name == "undeploy" -> UiStrings.get("undeployDesc", language)
+                act.name == "surface" -> UiStrings.get("surfaceDesc", language)
+                act.name == "dive" -> UiStrings.get("diveDesc", language)
+                act.name == "afterBurn" -> UiStrings.get("afterburnDesc", language)
+                act.name == "cancelBurn" -> UiStrings.get("cancelBurnDesc", language)
+                act.stockpileLimit != null && act.price != null -> UiStrings.get("navalAmmoDesc", language)
+                act.targetTypeId != null -> session.localizedUnitDescription(act.targetTypeId, language)
+                else -> UiStrings.get(if (act.cannotMoveWhileConverting) "convertLockedDesc" else "convertMobileDesc", language)
+            }
 
+            val effectiveAvailable = act.available && !isStockFull && !blockedByEnergy && !blockedByTransition && !act.nukesDisabled
             val launchAmmo = if (isLaunchNuke) {
-                session.selectedNuclearLauncher()?.unitActions?.stockpile ?: (stockCurrent ?: 0)
-            } else (stockCurrent ?: 0)
+                session.selectedNuclearLauncher()?.unitActions?.stockpile ?: (effStockCur ?: 0)
+            } else (effStockCur ?: 0)
             val note = when {
+                act.nukesDisabled -> UiStrings.get("disabled", language)
                 isLaunchNuke -> UiStrings.format("avail", "N" to launchAmmo, language = language)
                 isStockFull -> UiStrings.get("stockFull", language)
                 blockedByEnergy -> UiStrings.get("charging", language)
                 shortFunds -> null
                 coolSec > 0 -> UiStrings.format("cool", "N" to coolSec, language = language)
-                !effectiveAvailable && act.tooltip.contains("charging", ignoreCase = true) -> UiStrings.get("charging", language)
-                !effectiveAvailable && (act.tooltip.contains("full", ignoreCase = true) ||
-                    act.tooltip.contains("limit reached", ignoreCase = true)) -> UiStrings.get("stockFull", language)
                 else -> null
             }
             val state = when {
                 active -> HudActionKeyState.ACTIVE_MODE
-                isStockFull || blockedByEnergy || blockedByTransition -> HudActionKeyState.DISABLED
+                act.nukesDisabled || isStockFull || blockedByEnergy || blockedByTransition -> HudActionKeyState.DISABLED
                 shortFunds -> HudActionKeyState.SHORT_FUNDS
                 effectiveAvailable -> HudActionKeyState.READY
                 else -> HudActionKeyState.DISABLED
             }
-            val priceText = if (state == HudActionKeyState.DISABLED && note != null) null else parsedCost?.let(::formatPrice)
+            val priceText = if (state == HudActionKeyState.DISABLED && note != null) null else actionCost?.let(::formatPrice)
             val rows = buildList {
-                if (parsedCost != null) add(HudTooltipRow(UiStrings.get("cost", language), formatPrice(parsedCost)))
-                if ((isStockBuild || isLaunchNuke) && stockCurrent != null && stockCap != null) {
-                    add(HudTooltipRow(UiStrings.get("stock", language), "$stockCurrent / $stockCap"))
+                if (actionCost != null) add(HudTooltipRow(UiStrings.get("cost", language), formatPrice(actionCost)))
+                act.refundCredits?.let { ref ->
+                    add(HudTooltipRow(UiStrings.get("refund", language), formatPrice(ref)))
+                }
+                act.durationSeconds?.let { dur ->
+                    add(HudTooltipRow(UiStrings.get("time", language), formatSeconds(dur, language)))
+                }
+                if (act.minRange != null && act.range != null) {
+                    add(HudTooltipRow(UiStrings.get("range", language), "${act.minRange.roundToInt()} - ${act.range.roundToInt()}"))
+                } else if (act.range != null) {
+                    add(HudTooltipRow(UiStrings.get("range", language), act.range.roundToInt().toString()))
+                } else if (act.attackRange != null) {
+                    add(HudTooltipRow(UiStrings.get("range", language), act.attackRange.roundToInt().toString()))
+                }
+                act.blastRadius?.let { blast ->
+                    add(HudTooltipRow(UiStrings.get("blastRadius", language), blast.roundToInt().toString()))
+                }
+                act.shieldMax?.let { sh ->
+                    add(HudTooltipRow(UiStrings.get("shield", language), formatStatCap(sh)))
+                }
+                act.energyMax?.let { en ->
+                    add(HudTooltipRow(UiStrings.get("energy", language), formatStatCap(en)))
+                }
+                if ((isStockBuild || isLaunchNuke) && effStockCur != null && effStockCap != null) {
+                    add(HudTooltipRow(UiStrings.get("stock", language), "$effStockCur / $effStockCap"))
                 }
                 if (isStockBuild && queuedCount > 0) {
                     add(HudTooltipRow(UiStrings.get("queued", language), queuedCount.toString()))
@@ -744,8 +981,10 @@ object HudActionProjection {
                 if (shortFunds) add(HudTooltipRow(UiStrings.get("noFunds", language), UiStrings.format("short", "N" to lack, language = language), isWarning = true))
                 if (blockedByEnergy) add(HudTooltipRow(UiStrings.get("energy", language), UiStrings.get("charging", language), isWarning = true))
                 if (isStockFull) add(HudTooltipRow(UiStrings.get("stock", language), UiStrings.get("stockFull", language), isWarning = true))
+                if (act.nukesDisabled) add(HudTooltipRow(UiStrings.get("lobby.noNukes", language), UiStrings.get("nukesDisabled", language), isWarning = true))
             }
             val useCmdIcon = act.iconTypeId == null || act.name in setOf("reclaim", "cancel", "isEnabled", "isDisabled", "blink", "blinkQueued", "buildNuke", "buildAntiNuke", "launchNuke")
+            val effectiveProgress = act.progress ?: if (blockedByEnergy) energyRechargeRatio else null
             keys += HudActionKeyModel(
                 id = "unit-action:${act.name}",
                 cancelId = if (act.cancellable) "cancel-unit-action:${act.name}" else null,
@@ -756,16 +995,16 @@ object HudActionProjection {
                 noteText = note,
                 hotkeyLabel = null,
                 queueBadgeCount = if (isToggleAction) 0 else queuedCount,
-                progress = act.progress,
+                progress = effectiveProgress,
                 state = state,
                 enabled = effectiveAvailable,
                 cancelEnabled = act.cancellable,
                 isTargetAction = act.groundTargeted,
                 attachmentContext = act.attachmentContext,
                 tooltip = HudActionTooltipModel(
-                    title = localizedTitle,
-                    priceText = parsedCost?.let(::formatPrice),
-                    description = cleanDescription(act.tooltip),
+                    title = localizedTipTitle,
+                    priceText = actionCost?.let(::formatPrice),
+                    description = structuredDesc,
                     rows = rows,
                     footnote = UiStrings.get(if (act.groundTargeted) "leftTarget" else if (act.cancellable) "leftQueue" else "leftUse", language),
                 ),
@@ -801,19 +1040,21 @@ object HudActionProjection {
         sandboxPick: SandboxPick?,
         touchControls: Boolean,
         language: UiLanguage = UiStrings.currentLanguage,
+        attackMoveMode: Boolean = false,
+        guardMode: Boolean = false,
     ): HudTargetModeCardModel? {
         val cancelHint = UiStrings.get("cancelHint", language)
         val pickActionHint = UiStrings.get(if (touchControls) "pickTargetTouch" else "pickTarget", language)
 
         if (constructionTypeId != null) {
             val action = session.actionMenu.construction.firstOrNull { it.typeId == constructionTypeId }
-            val title = action?.title ?: session.unitTitle(constructionTypeId)
+            val title = session.localizedUnitTitle(constructionTypeId, language, panel = false)
             val priceText = action?.let { formatPrice(it.price) }
-            val desc = cleanDescription(action?.tooltip.orEmpty()).ifBlank { title }
+            val desc = session.localizedUnitDescription(constructionTypeId, language)
             val (status, warn) = when (constructionPreview?.state) {
                 PlacementState.CLEAR -> UiStrings.get("placeOk", language) to false
                 PlacementState.BLOCKED -> "▲ " + UiStrings.get("placeBlocked", language) to true
-                PlacementState.UNEXPLORED -> "▲ " + (if (language == UiLanguage.ZH) "未探索区域" else "Unexplored area") to true
+                PlacementState.UNEXPLORED -> "▲ " + UiStrings.get("unexploredArea", language) to true
                 null -> pickActionHint to false
             }
             return HudTargetModeCardModel(
@@ -827,10 +1068,11 @@ object HudActionProjection {
         }
 
         if (reclaimMode) {
+            val desc = UiStrings.get(if (session.actionMenu.canRepair) "reclaimUnitDesc" else "reclaimBldgDesc", language)
             return HudTargetModeCardModel(
                 title = UiStrings.get("reclaim", language),
                 rightValue = null,
-                description = cleanDescription(session.actionMenu.reclaimTooltip).ifBlank { UiStrings.get("reclaim", language) },
+                description = desc,
                 statusText = pickActionHint,
                 statusIsWarning = false,
                 cancelHint = cancelHint,
@@ -841,7 +1083,29 @@ object HudActionProjection {
             return HudTargetModeCardModel(
                 title = UiStrings.get("repair", language),
                 rightValue = null,
-                description = cleanDescription(session.actionMenu.repairTooltip).ifBlank { UiStrings.get("repair", language) },
+                description = UiStrings.get("repairUnitDesc", language),
+                statusText = pickActionHint,
+                statusIsWarning = false,
+                cancelHint = cancelHint,
+            )
+        }
+
+        if (attackMoveMode) {
+            return HudTargetModeCardModel(
+                title = UiStrings.get("attackMove", language),
+                rightValue = null,
+                description = UiStrings.get("attackMoveDesc", language),
+                statusText = pickActionHint,
+                statusIsWarning = false,
+                cancelHint = cancelHint,
+            )
+        }
+
+        if (guardMode) {
+            return HudTargetModeCardModel(
+                title = UiStrings.get("guard", language),
+                rightValue = null,
+                description = UiStrings.get("guardDesc", language),
                 statusText = pickActionHint,
                 statusIsWarning = false,
                 cancelHint = cancelHint,
@@ -850,14 +1114,14 @@ object HudActionProjection {
 
         if (patrolMode) {
             val countText = if (patrolPointCount > 0) {
-                if (language == UiLanguage.ZH) "已选 $patrolPointCount 点" else "$patrolPointCount pts"
+                UiStrings.format("patrolPts", "N" to patrolPointCount, language = language)
             } else {
                 null
             }
             return HudTargetModeCardModel(
                 title = UiStrings.get("patrol", language),
                 rightValue = countText,
-                description = if (language == UiLanguage.ZH) "依次点选地图路径点进行巡逻" else "Click map waypoints to patrol",
+                description = UiStrings.get("patrolDesc", language),
                 statusText = pickActionHint,
                 statusIsWarning = false,
                 cancelHint = cancelHint,
@@ -868,11 +1132,10 @@ object HudActionProjection {
             val tr = session.actionMenu.transportAction
             val title = UiStrings.get("unload", language)
             val rightVal = tr?.let { "${it.occupiedSlots}/${it.capacity}" }
-            val desc = if (language == UiLanguage.ZH) "移动至目标位置并卸载全部乘员" else "Move to target location and unload all passengers"
             return HudTargetModeCardModel(
                 title = title,
                 rightValue = rightVal,
-                description = desc,
+                description = UiStrings.get("unloadTargetDesc", language),
                 statusText = pickActionHint,
                 statusIsWarning = false,
                 cancelHint = cancelHint,
@@ -884,9 +1147,8 @@ object HudActionProjection {
             val title = when (groundActionName) {
                 "setRally" -> UiStrings.get("rally", language)
                 "launchNuke" -> UiStrings.get("launchNuke", language)
-                else -> action?.title ?: groundActionName
+                else -> localizeUnitActionTitle(groundActionName, action?.title ?: groundActionName, language)
             }
-            val primary = session.observation.units.firstOrNull { it.unitId == session.selectedId }
             val rightVal = if (groundActionName == "launchNuke") {
                 val ammo = session.selectedNuclearLauncher()?.unitActions?.stockpile ?: 0
                 UiStrings.format("nukeLeft", "N" to ammo, language = language)
@@ -901,14 +1163,17 @@ object HudActionProjection {
                 }
                 else -> pickActionHint to false
             }
+            val desc = when (groundActionName) {
+                "launchNuke" -> UiStrings.get("launchNukeDesc", language)
+                "setRally" -> UiStrings.get(if (action?.hasExistingRally == true) "rallyDescSet" else "rallyDescChoose", language)
+                "blink" -> UiStrings.get("blinkSlotDesc", language)
+                "launchScoutBot" -> UiStrings.get("scoutBotDesc", language)
+                else -> action?.targetTypeId?.let { session.localizedUnitDescription(it, language) } ?: title
+            }
             return HudTargetModeCardModel(
                 title = title,
                 rightValue = rightVal,
-                description = if (groundActionName == "launchNuke") {
-                    UiStrings.get("launchNukeDesc", language)
-                } else {
-                    cleanDescription(action?.tooltip.orEmpty()).ifBlank { title }
-                },
+                description = desc,
                 statusText = status,
                 statusIsWarning = warn,
                 cancelHint = cancelHint,
@@ -917,8 +1182,11 @@ object HudActionProjection {
 
         if (sandboxPick != null) {
             val (title, desc) = when (sandboxPick) {
-                is SandboxPick.Spawn -> UiStrings.get("pick.spawn", language) to "${sandboxPick.setup.typeId} (${sandboxPick.setup.ownerPlayerId})"
-                SandboxPick.Destroy -> UiStrings.get("pick.destroy", language) to (if (language == UiLanguage.ZH) "点选单位将其摧毁" else "Click a unit to destroy")
+                is SandboxPick.Spawn -> {
+                    val unitName = session.localizedUnitTitle(sandboxPick.setup.typeId, language, panel = false)
+                    UiStrings.get("pick.spawn", language) to "$unitName (${sandboxPick.setup.ownerPlayerId})"
+                }
+                SandboxPick.Destroy -> UiStrings.get("pick.destroy", language) to UiStrings.get("pickDestroyDesc", language)
                 is SandboxPick.Health -> UiStrings.get("pick.health", language) to "${if (sandboxPick.amount >= 0) "+" else ""}${sandboxPick.amount}"
             }
             return HudTargetModeCardModel(
@@ -932,23 +1200,5 @@ object HudActionProjection {
         }
 
         return null
-    }
-
-    private val costPattern = Regex("""(?:Cost\s+|\$)(\d+)""", RegexOption.IGNORE_CASE)
-    private fun parseActionCost(tooltip: String): Long? = costPattern.find(tooltip)?.groupValues?.getOrNull(1)?.toLongOrNull()
-
-    private fun cleanDescription(raw: String): String {
-        if (raw.isBlank()) return ""
-        return raw.lines()
-            .map { it.trim() }
-            .filter {
-                it.isNotEmpty() &&
-                    !it.startsWith("Left:", ignoreCase = true) &&
-                    !it.startsWith("Right:", ignoreCase = true) &&
-                    !it.startsWith("Esc", ignoreCase = true) &&
-                    !it.startsWith("Insufficient", ignoreCase = true)
-            }
-            .take(2)
-            .joinToString(" · ")
     }
 }

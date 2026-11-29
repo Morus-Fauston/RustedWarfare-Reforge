@@ -55,6 +55,26 @@ internal class KnowledgeCells private constructor(
         private val EMPTY = KnowledgeCells(0, emptyArray())
         fun unknown(size: Int): KnowledgeCells = if (size == 0) EMPTY else
             KnowledgeCells(size, arrayOfNulls((size.toLong() + BLOCK_SIZE - 1).div(BLOCK_SIZE).toInt()))
+        fun initialKnown(
+            width: Int,
+            height: Int,
+            isBlocked: (Int, Int) -> Boolean,
+            groundGid: (Int) -> Int?,
+        ): KnowledgeCells {
+            val size = width * height
+            if (size == 0) return EMPTY
+            val blockCount = (size.toLong() + BLOCK_SIZE - 1).div(BLOCK_SIZE).toInt()
+            val owned = Array<Array<CellKnowledge>?>(blockCount) { block ->
+                val start = block * BLOCK_SIZE
+                Array(minOf(BLOCK_SIZE, size - start)) { offset ->
+                    val index = start + offset
+                    val col = index % width
+                    val row = index / width
+                    CellKnowledge(false, isBlocked(col, row), groundGid(index))
+                }
+            }
+            return KnowledgeCells(size, owned)
+        }
         fun copied(cells: List<CellKnowledge>): KnowledgeCells {
             val owned = Array<Array<CellKnowledge>?>((cells.size.toLong() + BLOCK_SIZE - 1).div(BLOCK_SIZE).toInt()) { block ->
                 Array(minOf(BLOCK_SIZE, cells.size - block * BLOCK_SIZE)) { offset -> cells[block * BLOCK_SIZE + offset] }

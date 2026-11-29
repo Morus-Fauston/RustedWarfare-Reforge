@@ -283,13 +283,17 @@ class EconomyUpgradeTest {
         fun open() = SandboxSession(scene).also { it.select(Position(190.0, 290.0)); sessions += it }
         var current = open()
         var active = true
-        val input = EconomyUpgradeInput({ current }, { active })
-        val actor = com.badlogic.gdx.scenes.scene2d.Actor().apply { setBounds(0f, 0f, 84f, 64f); addListener(input) }
+        val hud = HeadlessHudActionHarness({ current }, activeProvider = { active })
+        fun currentActionId(): String {
+            hud.sync()
+            return hud.panel.drawnActions().firstOrNull { it.actionId.startsWith("upgrade:") }?.actionId ?: "upgrade:upgrade_t2"
+        }
+        var activeActionId = "upgrade:upgrade_t2"
         fun fire(down: Boolean, button: Int = com.badlogic.gdx.Input.Buttons.LEFT, x: Float = 10f) {
-            actor.fire(com.badlogic.gdx.scenes.scene2d.InputEvent().apply {
-                type = if (down) com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDown else com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchUp
-                this.button = button; pointer = 0; stageX = x; stageY = 10f; touchFocus = false
-            })
+            if (down) activeActionId = currentActionId()
+            hud.fireKey(activeActionId,
+                if (down) com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchDown else com.badlogic.gdx.scenes.scene2d.InputEvent.Type.touchUp,
+                button = button, offsetX = x)
         }
         fun noProject() = assertTrue(current.selectedUpgradeQueue!!.items.isEmpty())
         try {
@@ -298,8 +302,8 @@ class EconomyUpgradeTest {
             assertEquals("upgrade_t2", current.selectedUpgradeQueue!!.items.single().actionKey)
             fire(true, com.badlogic.gdx.Input.Buttons.RIGHT); fire(false, com.badlogic.gdx.Input.Buttons.RIGHT)
             assertEquals(10000.0, current.observation.credits); noProject()
-            fire(true); fire(false, x = 100f); noProject()
-            fire(true); active = false; input.cancel(); active = true; fire(false); noProject()
+            fire(true); fire(false, x = 120f); noProject()
+            fire(true); active = false; hud.cancel(); active = true; fire(false); noProject()
             fire(true); current.select(Position(550.0, 350.0)); current.select(Position(190.0, 290.0)); fire(false); noProject()
             fire(true); current.close(); current = open(); fire(false); noProject()
             assertIs<ActionResult.Accepted>(current.upgrade("upgrade_t2"))

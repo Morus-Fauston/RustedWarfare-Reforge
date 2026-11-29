@@ -63,12 +63,9 @@ class NuclearSiloSandboxTest {
             val silos = s.observation.units.filter { it.typeId == "nukeLauncherC" }.sortedBy { it.unitId }
             assertEquals(listOf(0,2),silos.map { it.unitActions!!.stockpile })
             assertEquals(listOf(2,0),silos.map { it.unitActions!!.queue.size })
+            val hud = HeadlessHudActionHarness({ s })
             fun rightClickLaunch() {
-                val actor = com.badlogic.gdx.scenes.scene2d.Actor().also { it.setSize(84f, 52f) }
-                val listener = CustomUnitActionButtonInput({ s }, { true }, "launchNuke")
-                val event = com.badlogic.gdx.scenes.scene2d.InputEvent().also { it.listenerActor = actor }
-                assertTrue(listener.touchDown(event, 10f, 10f, 0, com.badlogic.gdx.Input.Buttons.RIGHT))
-                listener.touchUp(event, 10f, 10f, 0, com.badlogic.gdx.Input.Buttons.RIGHT)
+                hud.clickKey("unit-action:launchNuke", com.badlogic.gdx.Input.Buttons.RIGHT)
             }
             fun stocks() = s.observation.units.filter { it.typeId == "nukeLauncherC" }.sortedBy { it.unitId }
                 .map { it.unitActions!!.stockpile }
@@ -184,12 +181,9 @@ class NuclearSiloSandboxTest {
             val projection = MapProjection(scene.map.widthTiles * 20.0, scene.map.heightTiles * 20.0)
             val input = SandboxInput({ s }, { projection }, { x, y -> Position(x.toDouble(), y.toDouble()) },
                 { true }, { false }, { false })
+            val hud = HeadlessHudActionHarness({ s }, { input })
             fun click(name: String) {
-                val actor = com.badlogic.gdx.scenes.scene2d.Actor().also { it.setSize(84f, 40f) }
-                val listener = CustomUnitActionButtonInput({ s }, { true }, name, beginTargeting = input::beginGroundAction)
-                val event = com.badlogic.gdx.scenes.scene2d.InputEvent().also { it.listenerActor = actor }
-                assertTrue(listener.touchDown(event, 10f, 10f, 0, com.badlogic.gdx.Input.Buttons.LEFT))
-                listener.touchUp(event, 10f, 10f, 0, com.badlogic.gdx.Input.Buttons.LEFT)
+                assertTrue(hud.clickKey("unit-action:$name", com.badlogic.gdx.Input.Buttons.LEFT))
             }
             assertTrue(s.actionMenu.unitActions.single { it.name == "buildNuke" }.available)
             val balance = checkNotNull(s.observation.balance)
@@ -222,16 +216,11 @@ class NuclearSiloSandboxTest {
             val card = s.actionMenu.unitActions.single { it.name == "buildNuke" }
             assertEquals("Build nuke", card.title)
             assertTrue(card.tooltip.contains("11000"))
-            val actor = com.badlogic.gdx.scenes.scene2d.Actor().also { it.setSize(84f, 40f) }
             val map = MapProjection(600.0, 400.0)
             val input = SandboxInput({ s }, { map }, { x, y -> Position(x.toDouble(), y.toDouble()) }, { true }, { false }, { false })
+            val hud = HeadlessHudActionHarness({ s }, { input })
             fun click(name: String, button: Int) {
-                val listener = CustomUnitActionButtonInput({ s }, { true }, name, beginTargeting = input::beginGroundAction)
-                actor.addListener(listener)
-                val event = com.badlogic.gdx.scenes.scene2d.InputEvent().also { it.listenerActor = actor }
-                assertTrue(listener.touchDown(event, 10f, 10f, 0, button))
-                listener.touchUp(event, 10f, 10f, 0, button)
-                actor.removeListener(listener)
+                assertTrue(hud.clickKey("unit-action:$name", button))
             }
             click("buildNuke", com.badlogic.gdx.Input.Buttons.LEFT)
             assertEquals(89000L, s.observation.balance)
@@ -285,7 +274,7 @@ class NuclearSiloSandboxTest {
         }
     }
 
-    @Test fun host_no_nukes_setting_hides_and_blocks_new_construction_but_keeps_existing_ammunition_actions() {
+    @Test fun host_no_nukes_setting_hides_and_blocks_new_construction_and_disables_preplaced_launcher() {
         for (enabled in listOf(false, true)) {
             SandboxSession(NuclearSandboxScene.scenario(), options = SandboxOptions(nukesEnabled = enabled)).use { s ->
                 s.select(Position(100.0, 180.0))
@@ -296,8 +285,17 @@ class NuclearSiloSandboxTest {
                     assertEquals(100000L, s.observation.balance)
                 }
                 s.select(Position(220.0, 180.0))
-                assertIs<ActionResult.Accepted>(s.unitAction("buildNuke"))
-                assertEquals(89000L, s.observation.balance)
+                val buildCard = s.actionMenu.unitActions.single { it.name == "buildNuke" }
+                assertEquals(enabled, buildCard.available)
+                if (enabled) {
+                    assertIs<ActionResult.Accepted>(s.unitAction("buildNuke"))
+                    assertEquals(89000L, s.observation.balance)
+                } else {
+                    assertTrue(buildCard.tooltip.contains("Nukes disabled"))
+                    val rejected = assertIs<ActionResult.Rejected>(s.unitAction("buildNuke"))
+                    assertEquals("nukes-disabled", rejected.error.code)
+                    assertEquals(100000L, s.observation.balance)
+                }
             }
         }
     }

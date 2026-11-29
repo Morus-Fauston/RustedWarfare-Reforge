@@ -8,7 +8,9 @@ import kotlin.test.*
 class ProductionIdentityTest {
     @Test fun hidden_real_projectiles_take_shared_ids_before_birth_without_changing_the_player_product() {
         val base = BuildingTestContent.scenario()
-        val scene = base.copy(unitDefinitions = base.unitDefinitions.mapValues { (_, u) -> BuildingTestContent.variant(u, sight = 1) },
+        val scene = base.copy(unitDefinitions = base.unitDefinitions.mapValues { (id, u) ->
+            BuildingTestContent.variant(u, sight = if (id == "landFactory") 1 else 8)
+        },
             players = listOf(Player("p1", PlayerControl.LOCAL, "one"), Player("p2", PlayerControl.NONE, "two"),
                 Player("p3", PlayerControl.NONE, "three")),
             units = listOf(UnitSpawn("f", "p1", "landFactory", Position(110.0, 210.0), 0.0),

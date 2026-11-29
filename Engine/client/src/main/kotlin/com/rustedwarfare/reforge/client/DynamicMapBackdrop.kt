@@ -107,6 +107,13 @@ object OutGameMapCatalog {
         }
     }
 
+    fun invalidateCache() {
+        synchronized(lock) {
+            cachedKey = null
+            cachedEntries = null
+        }
+    }
+
     fun entries(
         filter: MapPickerFilter = MapPickerFilter.SKIRMISH,
         originalDirectory: Path? = defaultOriginalDirectory,
@@ -303,17 +310,20 @@ object OutGameMapCatalog {
         return out
     }
 
+    private fun areCachedEntriesLive(entries: List<MapPickerEntry>): Boolean =
+        entries.all { entry -> entry.tmxPath == null || Files.isRegularFile(entry.tmxPath) }
+
     private fun ensureEntries(originalDirectory: Path?, userMapsDirectory: Path?): List<MapPickerEntry> {
         val key = CatalogCacheKey(
             originalDir = originalDirectory?.toAbsolutePath()?.normalize(),
             userMapsDir = userMapsDirectory?.toAbsolutePath()?.normalize(),
         )
         if (cachedKey == key) {
-            cachedEntries?.let { return it }
+            cachedEntries?.takeIf(::areCachedEntriesLive)?.let { return it }
         }
         synchronized(lock) {
             if (cachedKey == key) {
-                cachedEntries?.let { return it }
+                cachedEntries?.takeIf(::areCachedEntriesLive)?.let { return it }
             }
             val fallbackRoots = TmxSkirmishScenarioBuilder.tilesetFallbackRoots(key.originalDir)
             val discovered = ArrayList<MapPickerEntry>()
@@ -327,14 +337,12 @@ object OutGameMapCatalog {
 
             if (discovered.isEmpty()) {
                 val tilesetDir = TilesetAtlasResolver.placeholderTilesetDir()
-                val extractedRoot = tilesetDir.parent.parent
-                val mapsDir = Files.createDirectories(extractedRoot.resolve("maps/skirmish"))
+                val mapsDir = TilesetAtlasResolver.packagedMapsDir()
                 for ((fileName, fallbackSpawns) in packagedFallbackFiles) {
                     val targetTmx = mapsDir.resolve(fileName)
                     if (!Files.isRegularFile(targetTmx)) {
                         val stream = OutGameMapCatalog::class.java.getResourceAsStream("/maps/skirmish/$fileName") ?: continue
                         stream.use { Files.write(targetTmx, it.readBytes()) }
-                        targetTmx.toFile().deleteOnExit()
                     }
                     val loaded = when (val res = ContentLoader.loadMap(targetTmx, listOf(tilesetDir))) {
                         is ContentResult.Success -> res.value

@@ -4,8 +4,9 @@ package com.rustedwarfare.reforge.core.knowledge
 enum class TerrainRetention { MEMORY, HARDCORE_FORGET }
 enum class PathInformationSource { PLAYER_KNOWLEDGE, ORIGINAL_COMPATIBILITY }
 
-data class KnowledgeRules(
+data class KnowledgeRules @JvmOverloads constructor(
     val retention: TerrainRetention,
     val pathSource: PathInformationSource,
     val shareAlliedVision: Boolean,
+    val initialTerrainKnown: Boolean = false,
 )

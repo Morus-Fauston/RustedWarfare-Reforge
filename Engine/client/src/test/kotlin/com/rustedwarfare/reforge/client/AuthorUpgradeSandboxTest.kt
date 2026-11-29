@@ -76,6 +76,8 @@ class AuthorUpgradeSandboxTest {
 
     @Test fun normal_author_upgrade_action_reports_its_real_duration_and_pays_cancels_then_exposes_new_products() {
         for (format in listOf("ini", "json", "hjson")) SandboxSession(load(format)).use { session ->
+            val hud = HeadlessHudActionHarness({ session })
+            val actionId = "upgrade:spfactoryt2"
             session.select(Position(110.0, 210.0))
             assertEquals(listOf("builder"), session.productionActions.map { it.typeId })
             val action = session.actionMenu.upgrades.single()
@@ -83,19 +85,15 @@ class AuthorUpgradeSandboxTest {
             assertEquals("spfactoryt2", action.title)
             assertEquals(2100L, action.price)
             assertTrue(action.tooltip.contains("4.2s"), action.tooltip)
-            val buy = Actor().apply {
-                setBounds(0f, 0f, 84f, 64f)
-                addListener(FactoryUpgradeInput({ session }, { true }, "spfactoryt2"))
-            }
-            press(buy, true); assertEquals(3000L, session.observation.balance)
-            press(buy, false); assertEquals(900L, session.observation.balance)
+            press(hud, actionId, true); assertEquals(3000L, session.observation.balance)
+            press(hud, actionId, false); assertEquals(900L, session.observation.balance)
             session.tick()
             assertTrue(session.selectedUpgradeQueue!!.items.single().progress > 0f)
             assertTrue(session.actionMenu.upgradeQueueText.contains("spfactoryt2"), session.actionMenu.upgradeQueueText)
-            press(buy, true, Input.Buttons.RIGHT); press(buy, false, Input.Buttons.RIGHT)
+            press(hud, actionId, true, Input.Buttons.RIGHT); press(hud, actionId, false, Input.Buttons.RIGHT)
             assertEquals(3000L, session.observation.balance)
             assertTrue(session.selectedUpgradeQueue!!.items.isEmpty())
-            press(buy, true); press(buy, false)
+            press(hud, actionId, true); press(hud, actionId, false)
             repeat(300) { session.tick() }
             assertEquals("spfactoryt2", session.observation.units.single { it.unitId == "a" }.typeId)
             assertTrue(session.selectedUpgrades.isEmpty())
@@ -109,21 +107,19 @@ class AuthorUpgradeSandboxTest {
 
     @Test fun an_author_upgrade_press_cannot_survive_selection_round_trips_or_a_completed_conversion() {
         SandboxSession(load("json")).use { session ->
+            val hud = HeadlessHudActionHarness({ session })
+            val actionId = "upgrade:spfactoryt2"
             session.select(Position(110.0, 210.0))
-            val card = Actor().apply {
-                setBounds(0f, 0f, 84f, 64f)
-                addListener(FactoryUpgradeInput({ session }, { true }, "spfactoryt2"))
-            }
-            press(card, true)
+            press(hud, actionId, true)
             session.select(Position(350.0, 210.0))
             session.select(Position(110.0, 210.0))
-            press(card, false)
+            press(hud, actionId, false)
             assertEquals(3000L, session.observation.balance)
             assertTrue(session.selectedUpgradeQueue!!.items.isEmpty())
-            press(card, true)
+            press(hud, actionId, true)
             assertIs<ActionResult.Accepted>(session.upgrade("spfactoryt2"))
             repeat(300) { session.tick() }
-            press(card, false)
+            press(hud, actionId, false)
             assertEquals(900L, session.observation.balance)
             assertEquals("spfactoryt2", session.observation.units.single { it.unitId == "a" }.typeId)
             assertTrue(session.selectedUpgrades.isEmpty())
@@ -132,41 +128,30 @@ class AuthorUpgradeSandboxTest {
 
     @Test fun a_content_only_long_product_list_can_upgrade_and_unlock_an_eighth_product_without_card_registration() {
         SandboxSession(load("extended")).use { session ->
+            val hud = HeadlessHudActionHarness({ session })
             session.select(Position(110.0, 210.0))
             assertEquals(7, session.productionActions.size)
             assertEquals("spfactoryt2", session.actionMenu.upgrades.single().actionKey)
-            val upgrade = Actor().apply {
-                setBounds(0f, 0f, 84f, 64f)
-                addListener(FactoryUpgradeInput({ session }, { true }, "spfactoryt2"))
-            }
-            press(upgrade, true); press(upgrade, false)
+            press(hud, "upgrade:spfactoryt2", true); press(hud, "upgrade:spfactoryt2", false)
             assertEquals(900L, session.observation.balance)
             repeat(300) { session.tick() }
             assertEquals(8, session.productionActions.size)
             assertTrue(session.selectedUpgrades.isEmpty())
             val type = "sp_tank_8_after_upgrade"
             assertEquals(type, session.productionActions.last().typeId)
-            val product = Actor().apply {
-                setBounds(0f, 0f, 84f, 64f)
-                addListener(ProductionButtonInput({ session }, { true }, typeId = { type }))
-            }
-            press(product, true); press(product, false)
+            val productId = "produce:$type"
+            press(hud, productId, true); press(hud, productId, false)
             assertEquals(550L, session.observation.balance)
-            press(product, true, Input.Buttons.RIGHT); press(product, false, Input.Buttons.RIGHT)
+            press(hud, productId, true, Input.Buttons.RIGHT); press(hud, productId, false, Input.Buttons.RIGHT)
             assertEquals(900L, session.observation.balance)
-            press(product, true); press(product, false)
+            press(hud, productId, true); press(hud, productId, false)
             repeat(600) { session.tick() }
             assertEquals(type, session.observation.units.single { it.unitId.startsWith("produced:") }.typeId)
             assertEquals(550L, session.observation.balance)
         }
     }
 
-    private fun press(actor: Actor, down: Boolean, mouseButton: Int = Input.Buttons.LEFT) {
-        val event = InputEvent().apply {
-            type = if (down) InputEvent.Type.touchDown else InputEvent.Type.touchUp
-            stageX = 8f; stageY = 8f; pointer = 0; button = mouseButton
-            touchFocus = false
-        }
-        actor.fire(event)
+    private fun press(hud: HeadlessHudActionHarness, actionId: String, down: Boolean, mouseButton: Int = Input.Buttons.LEFT) {
+        hud.fireKey(actionId, if (down) InputEvent.Type.touchDown else InputEvent.Type.touchUp, button = mouseButton)
     }
 }

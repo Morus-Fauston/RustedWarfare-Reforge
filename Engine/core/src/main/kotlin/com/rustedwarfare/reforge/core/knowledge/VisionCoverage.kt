@@ -62,18 +62,19 @@ internal data class CoverageUpdate(val coverage: VisionCoverage, val visibilityC
 
 /** Only this audience's visible cells. No sources, other players' knowledge or world capabilities. */
 internal class VisionArea private constructor(private val width: Int, private val height: Int,
-    private val coverage: VisionCoverage, private val indices: IntArray, cells: List<VisionCell>) {
+    private val coverage: VisionCoverage, internal val cellIndices: IntArray, cells: List<VisionCell>) {
     val cells: List<VisionCell> = Collections.unmodifiableList(cells)
     fun contains(column: Int, row: Int): Boolean = column in 0 until width && row in 0 until height && coverage[row * width + column] > 0
+    fun containsIndex(index: Int): Boolean = index in 0 until coverage.size && coverage[index] > 0
 
     fun updated(update: CoverageUpdate): VisionArea {
         if (update.visibilityChanges.isEmpty()) return this
         val dirty = update.visibilityChanges.sorted()
-        val buffer = IntArray(minOf(coverage.size.toLong(), indices.size.toLong() + dirty.size).toInt())
+        val buffer = IntArray(minOf(coverage.size.toLong(), cellIndices.size.toLong() + dirty.size).toInt())
         val values = ArrayList<VisionCell>(buffer.size)
         var old = 0; var changed = 0; var count = 0
-        while (old < indices.size || changed < dirty.size) {
-            val oldIndex = if (old < indices.size) indices[old] else Int.MAX_VALUE
+        while (old < cellIndices.size || changed < dirty.size) {
+            val oldIndex = if (old < cellIndices.size) cellIndices[old] else Int.MAX_VALUE
             val dirtyIndex = if (changed < dirty.size) dirty[changed] else Int.MAX_VALUE
             val index = minOf(oldIndex, dirtyIndex)
             if (update.coverage[index] > 0) {

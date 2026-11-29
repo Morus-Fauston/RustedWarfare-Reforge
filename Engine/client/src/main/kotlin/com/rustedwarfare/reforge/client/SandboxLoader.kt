@@ -15,7 +15,11 @@ data class SandboxPreparationTiming(val startedNanos: Long, val scenarioPrepared
 data class LoadedSandbox(val scenario: Scenario, val visuals: PreparedVisualAssets?, val renderResources: SandboxRenderResources,
                          val contentSources: List<ContentSourceIdentity> = emptyList(), val inputRoot: Path? = null,
                          val contentPack: ContentPackChoice? = null, val preparationTiming: SandboxPreparationTiming? = null,
-                         val startupNotices: List<String> = emptyList())
+                         val startupNotices: List<String> = emptyList(),
+                         val resolvedLocalPlayerId: String? = null,
+                         val playerColorOverrides: Map<String, Int> = emptyMap(),
+                         val seatDisplayNames: Map<String, String> = emptyMap(),
+                         val unitLocalizedTexts: Map<String, LocalizedUnitText> = LocalizedMetadata.readUnitTexts(contentSources, inputRoot))
 
 /** The render thread alone consumes results. Cancelled jobs never publish a world or own GL resources. */
 class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?) : AutoCloseable {
@@ -120,6 +124,7 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
         contentPack: ContentPackChoice?,
         originalDirectory: Path? = null,
         displayName: String? = null,
+        skirmishLaunchConfig: SkirmishLaunchConfig? = null,
         prepareVisuals: (() -> PreparedVisualAssets)? = null,
     ) {
         cancel()
@@ -151,12 +156,13 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
             } else null
             val effectivePack = checked ?: autoPack ?: if (controlledDefs == null) fallbackCatalogPack(root) else null
             val definitions = effectivePack?.content?.units ?: controlledDefs ?: ControlledScenario.prepare(root).scenario.unitDefinitions
-            val built = TmxSkirmishScenarioBuilder.build(mapPath, definitions, originalDirectory, displayName)
+            val built = TmxSkirmishScenarioBuilder.build(mapPath, definitions, originalDirectory, displayName, skirmishLaunchConfig)
             val scene = built.scenario
             val scenarioPreparedNanos = System.nanoTime()
             val visuals = prepareVisuals?.invoke()?.let { before -> effectivePack?.let { contentPackVisuals(before, it) } ?: before }
             val visualsPreparedNanos = System.nanoTime()
             val resources = SandboxRenderResources.from(scene)
+                .withPlayerColorOverrides(built.playerColorOverrides, built.localPlayerId)
             val originalTilesetRoot = TmxSkirmishScenarioBuilder.tilesetFallbackRoots(originalDirectory).firstOrNull()
             val renderResources = visuals?.let { resources.bindVisuals(it, useScenarioTerrain = false, originalTilesetRoot = originalTilesetRoot) }
                 ?: resources.resolveTileAtlases(null, originalTilesetRoot)
@@ -173,6 +179,9 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
                 contentPack = effectivePack,
                 preparationTiming = SandboxPreparationTiming(startedNanos, scenarioPreparedNanos, visualsPreparedNanos, System.nanoTime()),
                 startupNotices = built.startupNotices,
+                resolvedLocalPlayerId = built.localPlayerId,
+                playerColorOverrides = built.playerColorOverrides,
+                seatDisplayNames = built.seatDisplayNames,
             )
         } }
     }

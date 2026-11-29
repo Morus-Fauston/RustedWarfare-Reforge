@@ -510,10 +510,46 @@ internal object UnitRegistration {
         val identity = nextIdentity(state)
         val id = "scout:$owner:${impact.objectId}"
         val origin = ScoutOrigin(source.unitId, impact.objectId)
-        val unit = create(input, UnitSpawn(id, owner, ScoutBotRules.LAND, impact.position,
+        val scoutDefinition = input.unitDefinitions.getValue(ScoutBotRules.LAND)
+        val authMap = state.buildingTerrain?.collisionMap ?: input.map
+        val landingBlocking = authMap.hoverBlocking
+        val mapW = input.map.widthTiles.toDouble() * input.map.tileWidth
+        val mapH = input.map.heightTiles.toDouble() * input.map.tileHeight
+        val rawCol = MapBounds.cell(impact.position.x, input.map.tileWidth, input.map.widthTiles)
+        val rawRow = MapBounds.cell(impact.position.y, input.map.tileHeight, input.map.heightTiles)
+        val resolvedLanding: Position? = if (!landingBlocking.isBlocked(rawCol, rawRow)) {
+            impact.position
+        } else {
+            var best: Position? = null
+            var bestDist2 = Double.POSITIVE_INFINITY
+            for (ring in 1..4) {
+                for (dr in -ring..ring) {
+                    for (dc in -ring..ring) {
+                        if (kotlin.math.abs(dc) != ring && kotlin.math.abs(dr) != ring) continue
+                        val c = rawCol + dc
+                        val r = rawRow + dr
+                        if (c !in 0 until input.map.widthTiles || r !in 0 until input.map.heightTiles) continue
+                        if (landingBlocking.isBlocked(c, r)) continue
+                        val cand = Position((c + 0.5) * input.map.tileWidth, (r + 0.5) * input.map.tileHeight)
+                        if (!MapBounds.contains(mapW, mapH, cand, scoutDefinition.radius)) continue
+                        val d2 = ScreenPlane.distanceSquared(impact.position, cand)
+                        if (d2 < bestDist2) {
+                            bestDist2 = d2
+                            best = cand
+                        }
+                    }
+                }
+                if (best != null) break
+            }
+            best
+        }
+        if (resolvedLanding == null) {
+            state.pendingEvents += Event("unit-action-launch-blocked", source.unitId)
+            return
+        }
+        val unit = create(input, UnitSpawn(id, owner, ScoutBotRules.LAND, resolvedLanding,
             ScreenPlane.normalize(impact.heading), 0.0), identity.objectId, identity.updateKey, scoutOrigin = origin)
-        unit.nativeTransportPlacement = !MapBounds.contains(input.map.widthTiles.toDouble() * input.map.tileWidth,
-            input.map.heightTiles.toDouble() * input.map.tileHeight, unit.position, unit.definition.radius)
+        unit.nativeTransportPlacement = !MapBounds.contains(mapW, mapH, unit.position, unit.definition.radius)
         registerUnit(state, input, unit, identity)
         state.pendingEvents += Event("scout-bot-spawned", id)
     }

@@ -18,7 +18,10 @@ import java.util.Collections
 object TilesetAtlasResolver {
     private val extractedPlaceholdersLock = Any()
     @Volatile
-    private var cachedPlaceholderDir: Path? = null
+    private var cachedPackagedRoot: Path? = null
+    @Volatile
+    internal var extractionCountForTest: Int = 0
+        private set
 
     private val placeholderFiles = listOf(
         "base_terrain.png",
@@ -43,54 +46,89 @@ object TilesetAtlasResolver {
         "volcanic_archipelago.tmx" to "Volcanic Archipelago (2p · Built-in)",
     )
 
-    @Volatile
-    private var cachedBuiltInMaps: List<BuiltInDemoMap>? = null
+    private val allPackagedSkirmishMapFiles = listOf(
+        "river_crossing.tmx",
+        "volcanic_archipelago.tmx",
+        "ring_atoll.tmx",
+    )
 
     data class BuiltInDemoMap(val id: String, val displayName: String, val path: Path)
 
-    fun builtInSkirmishMaps(): List<BuiltInDemoMap> {
-        cachedBuiltInMaps?.let { return it }
+    private fun isExtractedRootValid(root: Path?): Boolean {
+        if (root == null || !Files.isDirectory(root)) return false
+        return Files.isRegularFile(root.resolve("visuals/placeholder/tilesets/grass.png")) &&
+            Files.isRegularFile(root.resolve("maps/skirmish/river_crossing.tmx"))
+    }
+
+    private fun ensurePackagedRoot(): Path {
+        val current = cachedPackagedRoot
+        if (isExtractedRootValid(current)) return checkNotNull(current)
         synchronized(extractedPlaceholdersLock) {
-            cachedBuiltInMaps?.let { return it }
-            val root = extractPackagedRoot()
-            val mapsDir = root.resolve("maps/skirmish")
-            val result = builtInDemoMaps.map { (file, label) ->
-                BuiltInDemoMap(file.removeSuffix(".tmx"), label, mapsDir.resolve(file))
-            }
-            cachedBuiltInMaps = result
-            return result
+            val recheck = cachedPackagedRoot
+            if (isExtractedRootValid(recheck)) return checkNotNull(recheck)
+            val extracted = extractPackagedRoot()
+            cachedPackagedRoot = extracted
+            extractionCountForTest++
+            return extracted
         }
     }
 
-    fun placeholderTilesetDir(): Path {
-        cachedPlaceholderDir?.let { return it }
+    fun builtInSkirmishMaps(): List<BuiltInDemoMap> {
+        val mapsDir = packagedMapsDir()
+        return builtInDemoMaps.map { (file, label) ->
+            BuiltInDemoMap(file.removeSuffix(".tmx"), label, mapsDir.resolve(file))
+        }
+    }
+
+    fun packagedMapsDir(): Path = ensurePackagedRoot().resolve("maps/skirmish")
+
+    fun placeholderTilesetDir(): Path = ensurePackagedRoot().resolve("visuals/placeholder/tilesets")
+
+    /**
+     * Deterministically removes the extracted packaged map/tileset cache directory without relying
+     * on JVM shutdown file deletion hooks (which do not run on Android process termination and leak entries).
+     * Subsequent calls to [placeholderTilesetDir] or [builtInSkirmishMaps] lazily re-extract once.
+     */
+    fun clearExtractedCache() {
+        val rootToDelete: Path?
         synchronized(extractedPlaceholdersLock) {
-            cachedPlaceholderDir?.let { return it }
-            val root = extractPackagedRoot()
-            val dir = root.resolve("visuals/placeholder/tilesets")
-            cachedPlaceholderDir = dir
-            return dir
+            rootToDelete = cachedPackagedRoot
+            cachedPackagedRoot = null
+        }
+        if (rootToDelete != null && Files.exists(rootToDelete)) {
+            val normalizedRoot = rootToDelete.toAbsolutePath().normalize()
+            Files.walk(normalizedRoot).use { stream ->
+                stream.sorted(Comparator.reverseOrder()).forEach { entry ->
+                    val normalizedEntry = entry.toAbsolutePath().normalize()
+                    if (normalizedEntry.startsWith(normalizedRoot)) {
+                        Files.deleteIfExists(normalizedEntry)
+                    }
+                }
+            }
+        }
+        OutGameMapCatalog.invalidateCache()
+    }
+
+    internal fun resetExtractionCountForTest() {
+        synchronized(extractedPlaceholdersLock) {
+            extractionCountForTest = 0
         }
     }
 
     private fun extractPackagedRoot(): Path {
         val root = Files.createTempDirectory("reforge-maps-tilesets-").toAbsolutePath().normalize()
-        root.toFile().deleteOnExit()
         val tilesetsDir = Files.createDirectories(root.resolve("visuals/placeholder/tilesets"))
         for (name in placeholderFiles) {
             val stream = TilesetAtlasResolver::class.java.getResourceAsStream("/visuals/placeholder/tilesets/$name")
                 ?: error("Missing packaged placeholder tileset resource: /visuals/placeholder/tilesets/$name")
             val target = tilesetsDir.resolve(name)
             stream.use { Files.write(target, it.readBytes()) }
-            target.toFile().deleteOnExit()
         }
         val mapsDir = Files.createDirectories(root.resolve("maps/skirmish"))
-        for ((file, _) in builtInDemoMaps) {
-            val stream = TilesetAtlasResolver::class.java.getResourceAsStream("/maps/skirmish/$file")
-                ?: error("Missing packaged built-in skirmish map: /maps/skirmish/$file")
+        for (file in allPackagedSkirmishMapFiles) {
+            val stream = TilesetAtlasResolver::class.java.getResourceAsStream("/maps/skirmish/$file") ?: continue
             val target = mapsDir.resolve(file)
             stream.use { Files.write(target, it.readBytes()) }
-            target.toFile().deleteOnExit()
         }
         return root
     }
@@ -279,6 +317,7 @@ object TilesetAtlasResolver {
  */
 object TmxSkirmishScenarioBuilder {
     const val DEFAULT_STARTING_CREDITS: Long = 4000L
+    private const val INFINITE_SANDBOX_CREDITS: Long = 999_999_999L
 
     data class BuiltSkirmishScenario(
         val scenario: Scenario,
@@ -287,6 +326,9 @@ object TmxSkirmishScenarioBuilder {
         val skippedUnitTypes: Map<String, Int>,
         val ignoredTriggerCount: Int,
         val startupNotices: List<String>,
+        val localPlayerId: String = "p1",
+        val playerColorOverrides: Map<String, Int> = emptyMap(),
+        val seatDisplayNames: Map<String, String> = emptyMap(),
     )
 
     private val originalUnitAliases: Map<String, String> = mapOf(
@@ -334,8 +376,8 @@ object TmxSkirmishScenarioBuilder {
         "mechbunker" to "mechBunker",
         "mechengineer" to "mechEngineer",
         "mechflame" to "mechFlame",
-        "heavymech" to "mechLarge",
-        "scoutbot" to "scoutBot",
+        "heavymech" to "mechHeavyMissile",
+        "scoutbot" to "robotCrab",
         "nautilussubmarine" to "nautilusSubmarine",
         "nukelauncher" to "nukeLauncherC",
         "antinukelauncher" to "antiNukeLauncherC",
@@ -367,13 +409,53 @@ object TmxSkirmishScenarioBuilder {
         definitions: Map<String, UnitDefinition>,
         originalDirectory: Path? = null,
         displayNameOverride: String? = null,
+        launchConfig: SkirmishLaunchConfig? = null,
     ): BuiltSkirmishScenario {
         val absolutePath = mapPath.toAbsolutePath().normalize()
         val loadedMap = when (val result = ContentLoader.loadMap(absolutePath, tilesetFallbackRoots(originalDirectory))) {
             is ContentResult.Success -> result.value
             is ContentResult.Failure -> error(result.error.describe())
         }
-        return buildFromMap(absolutePath, loadedMap, definitions, displayNameOverride)
+        return buildFromMap(absolutePath, loadedMap, definitions, displayNameOverride, launchConfig)
+    }
+
+    private val standardBuildingMaintenancePrices: Map<String, Long> = mapOf(
+        "commandCenter" to 3000L,
+        "landFactory" to 700L,
+        "laserDefence" to 1200L,
+        "c_turret_t1" to 500L,
+        "c_turret_t2_gun" to 1500L,
+        "c_turret_t1_artillery" to 2100L,
+        "extractorT1" to 700L,
+        "extractorT2" to 2100L,
+        "extractorT3" to 6100L,
+        "fabricatorT1" to 2200L,
+        "fabricatorT2" to 6600L,
+        "fabricatorT3" to 14100L,
+        "repairbay" to 1500L,
+        "seaFactory" to 1000L,
+        "seaFactoryT2" to 3000L,
+        "mechFactory" to 1000L,
+        "mechFactoryT2" to 5000L,
+        "airFactory" to 1000L,
+        "airFactoryT2" to 2500L,
+        "experimentalLandFactory" to 11000L,
+    )
+
+    fun buildDefaultMaintenanceContract(definitions: Map<String, UnitDefinition>): MaintenanceContract? {
+        if (definitions["builder"]?.builder == null) return null
+        val required = MaintenanceContract.requiredBuildingTypeIds(definitions)
+        if (required.isEmpty()) return null
+        val prices = required.associateWith { id ->
+            val def = definitions.getValue(id)
+            def.nuclearSilo?.kind?.constructionPrice
+                ?: standardBuildingMaintenancePrices[id]
+                ?: def.siteConstruction?.price
+                ?: def.construction?.price
+                ?: def.build?.price
+                ?: 500L
+        }
+        return MaintenanceContract(prices)
     }
 
     fun buildFromMap(
@@ -381,7 +463,11 @@ object TmxSkirmishScenarioBuilder {
         map: MapDefinition,
         definitions: Map<String, UnitDefinition>,
         displayNameOverride: String? = null,
+        launchConfig: SkirmishLaunchConfig? = null,
     ): BuiltSkirmishScenario {
+        if (launchConfig != null) {
+            return buildConfiguredSkirmishFromMap(mapPath, map, definitions, displayNameOverride, launchConfig)
+        }
         val displayName = displayNameOverride ?: mapPath.fileName.toString().removeSuffix(".tmx")
         val skippedCounts = linkedMapOf<String, Int>()
         val spawns = mutableListOf<UnitSpawn>()
@@ -450,10 +536,10 @@ object TmxSkirmishScenarioBuilder {
 
         // Ensure p1 has at least one unit (fallback commandCenter + builder if map had none for p1 or none at all)
         if (spawns.none { it.ownerPlayerId == "p1" }) {
-            spawnFallbackBase(map, definitions, "p1", preferTopLeft = true, occupiedBuildingCells, spawns) { "map-u${nextIndex++}" }
+            spawnFallbackBase(map, definitions, "p1", fallbackAnchorForSeat(map, 0, 2), occupiedBuildingCells, spawns, includeBuilder = true) { "map-u${nextIndex++}" }
         }
         if (spawns.none { it.ownerPlayerId != "p1" && it.ownerPlayerId != "neutral" }) {
-            spawnFallbackBase(map, definitions, "p2", preferTopLeft = false, occupiedBuildingCells, spawns) { "map-u${nextIndex++}" }
+            spawnFallbackBase(map, definitions, "p2", fallbackAnchorForSeat(map, 1, 2), occupiedBuildingCells, spawns, includeBuilder = true) { "map-u${nextIndex++}" }
         }
 
         val players = playersByTeamKey.values.toList()
@@ -472,6 +558,7 @@ object TmxSkirmishScenarioBuilder {
             movementContract = MovementContract(16.0, 4.0),
             combatContract = CombatContract(12345, -1, objectIds, 8L + spawns.size),
             economyContract = EconomyContract(credits),
+            maintenanceContract = buildDefaultMaintenanceContract(definitions),
         )
 
         val notices = mutableListOf<String>()
@@ -491,25 +578,253 @@ object TmxSkirmishScenarioBuilder {
             skippedUnitTypes = Collections.unmodifiableMap(LinkedHashMap(skippedCounts)),
             ignoredTriggerCount = ignoredTriggers,
             startupNotices = Collections.unmodifiableList(notices),
+            localPlayerId = "p1",
         )
+    }
+
+    private fun buildConfiguredSkirmishFromMap(
+        mapPath: Path,
+        map: MapDefinition,
+        definitions: Map<String, UnitDefinition>,
+        displayNameOverride: String?,
+        config: SkirmishLaunchConfig,
+    ): BuiltSkirmishScenario {
+        val displayName = displayNameOverride ?: config.mapDisplayName.ifBlank { mapPath.fileName.toString().removeSuffix(".tmx") }
+        val seats = config.immutableSeats
+        val poolSize = maxOf(config.maxSpawns, seats.maxOf { it.spawnPoint }).coerceIn(seats.size, MatchSeatConfig.MAX_SEATS)
+        val assignedSpawns: List<Int> = when (config.moreRules.spawnAssignment) {
+            SkirmishSpawnAssignment.FIXED -> seats.map { it.spawnPoint }
+            SkirmishSpawnAssignment.RANDOM -> {
+                val pool = (1..poolSize).toMutableList()
+                Collections.shuffle(pool, java.util.Random(config.randomSeed))
+                pool.take(seats.size)
+            }
+        }
+
+        data class ResolvedSeat(
+            val seat: MatchSeatConfig,
+            val spawnNumber: Int,
+            val playerId: String,
+            val control: PlayerControl,
+            val teamId: String,
+            val colorRgb: Int,
+            val displayName: String,
+        )
+
+        val resolvedSeats = seats.mapIndexed { idx, seat ->
+            val spawnNum = assignedSpawns[idx]
+            val pid = "p$spawnNum"
+            val control = when (seat.kind) {
+                MatchSeatKind.LOCAL_HUMAN -> PlayerControl.LOCAL
+                MatchSeatKind.AI -> PlayerControl.AI
+                MatchSeatKind.REMOTE_HUMAN -> PlayerControl.NONE
+            }
+            ResolvedSeat(
+                seat = seat,
+                spawnNumber = spawnNum,
+                playerId = pid,
+                control = control,
+                teamId = "team-${seat.teamLabel}",
+                colorRgb = MatchPlayerColors.PALETTE_RGB[seat.colorIndex],
+                displayName = seat.displayName(),
+            )
+        }.sortedBy { it.spawnNumber }
+
+        val activeSeatsByPlayerId = resolvedSeats.associateBy { it.playerId }
+        val localPlayerId = resolvedSeats.firstOrNull { it.seat.kind == MatchSeatKind.LOCAL_HUMAN }?.playerId
+            ?: resolvedSeats.first().playerId
+        val colorOverrides = LinkedHashMap<String, Int>().apply {
+            for (rs in resolvedSeats) put(rs.playerId, rs.colorRgb)
+        }
+        val seatNames = LinkedHashMap<String, String>().apply {
+            for (rs in resolvedSeats) put(rs.playerId, rs.displayName)
+        }
+
+        val skippedCounts = linkedMapOf<String, Int>()
+        val spawns = mutableListOf<UnitSpawn>()
+        val occupiedBuildingCells = linkedSetOf<Pair<Int, Int>>()
+        var hasNeutralUnits = false
+        val searchRadius = maxOf(16, maxOf(map.widthTiles, map.heightTiles) / 3)
+        var nextIndex = 1
+
+        fun mapOwnerForTeamRaw(teamRaw: String?): String? {
+            val trimmed = teamRaw?.trim()?.lowercase()
+            if (trimmed == null || trimmed.isEmpty() || trimmed == "none" || trimmed == "-1") return "neutral"
+            val parsedNum = trimmed.toIntOrNull()
+            return if (parsedNum != null && parsedNum >= 0) "p${parsedNum + 1}" else "neutral"
+        }
+
+        val orderedDeclared = map.startingUnits.sortedBy { declared ->
+            val resolved = resolveUnitTypeId(declared.unitType, definitions)
+            if (resolved != null && definitions[resolved]?.building != null) 0 else 1
+        }
+
+        if (config.moreRules.startingUnits == SkirmishStartingUnits.MAP_DEFAULT) {
+            for (declared in orderedDeclared) {
+                val ownerId = mapOwnerForTeamRaw(declared.team) ?: continue
+                if (ownerId != "neutral" && ownerId !in activeSeatsByPlayerId) continue
+                val resolvedType = resolveUnitTypeId(declared.unitType, definitions)
+                if (resolvedType == null) {
+                    skippedCounts[declared.unitType] = (skippedCounts[declared.unitType] ?: 0) + 1
+                    continue
+                }
+                val def = definitions.getValue(resolvedType)
+                val position = findValidSpawnPosition(
+                    map = map,
+                    def = def,
+                    desired = Position(declared.worldX, declared.worldY),
+                    occupied = occupiedBuildingCells,
+                    maxRadiusTiles = searchRadius,
+                )
+                if (position == null) {
+                    skippedCounts[declared.unitType] = (skippedCounts[declared.unitType] ?: 0) + 1
+                    continue
+                }
+                if (ownerId == "neutral") hasNeutralUnits = true
+                def.building?.let { building ->
+                    val geom = ConstructionPlacement.footprint(map.widthTiles, map.heightTiles, map.tileWidth, map.tileHeight, position, building.footprint, building.anchor)
+                    if (geom.withinMap) occupiedBuildingCells.addAll(geom.cells)
+                }
+                spawns.add(UnitSpawn("map-u${nextIndex++}", ownerId, resolvedType, position, 0.0))
+            }
+            for ((idx, rs) in resolvedSeats.withIndex()) {
+                if (spawns.none { it.ownerPlayerId == rs.playerId }) {
+                    val anchor = fallbackAnchorForSeat(map, rs.spawnNumber - 1, maxOf(poolSize, resolvedSeats.size).coerceAtLeast(2))
+                    spawnFallbackBase(map, definitions, rs.playerId, anchor, occupiedBuildingCells, spawns, includeBuilder = true) {
+                        "map-u${nextIndex++}"
+                    }
+                }
+            }
+        } else {
+            // STANDARD_BASE: keep neutral map props if any; spawn exactly 1 Command Center per active seat at its map base/first-unit anchor.
+            val declaredAnchorsByPlayer = LinkedHashMap<String, Position>()
+            for (declared in map.startingUnits) {
+                val ownerId = mapOwnerForTeamRaw(declared.team) ?: continue
+                if (ownerId == "neutral") {
+                    val resolvedType = resolveUnitTypeId(declared.unitType, definitions) ?: continue
+                    val def = definitions.getValue(resolvedType)
+                    val position = findValidSpawnPosition(map, def, Position(declared.worldX, declared.worldY), occupiedBuildingCells, searchRadius)
+                        ?: continue
+                    hasNeutralUnits = true
+                    def.building?.let { building ->
+                        val geom = ConstructionPlacement.footprint(map.widthTiles, map.heightTiles, map.tileWidth, map.tileHeight, position, building.footprint, building.anchor)
+                        if (geom.withinMap) occupiedBuildingCells.addAll(geom.cells)
+                    }
+                    spawns.add(UnitSpawn("map-u${nextIndex++}", "neutral", resolvedType, position, 0.0))
+                } else if (ownerId in activeSeatsByPlayerId) {
+                    val resolvedType = resolveUnitTypeId(declared.unitType, definitions)
+                    val isCommandCenter = resolvedType?.equals("commandCenter", ignoreCase = true) == true ||
+                        declared.unitType.trim().equals("commandCenter", ignoreCase = true)
+                    if (isCommandCenter || ownerId !in declaredAnchorsByPlayer) {
+                        declaredAnchorsByPlayer[ownerId] = Position(declared.worldX, declared.worldY)
+                    }
+                }
+            }
+            for (rs in resolvedSeats) {
+                val anchor = declaredAnchorsByPlayer[rs.playerId]
+                    ?: fallbackAnchorForSeat(map, rs.spawnNumber - 1, maxOf(poolSize, resolvedSeats.size).coerceAtLeast(2))
+                spawnFallbackBase(map, definitions, rs.playerId, anchor, occupiedBuildingCells, spawns, includeBuilder = false) {
+                    "map-u${nextIndex++}"
+                }
+            }
+        }
+
+        val players = buildList {
+            for (rs in resolvedSeats) {
+                add(Player(rs.playerId, rs.control, rs.teamId))
+            }
+            if (hasNeutralUnits) {
+                add(Player("neutral", PlayerControl.NONE, "neutral"))
+            }
+        }
+        val startingCreditAmount = if (config.startingCredits == SkirmishStartingCredits.INFINITE) {
+            INFINITE_SANDBOX_CREDITS
+        } else {
+            config.startingCredits.amount.coerceAtLeast(0L)
+        }
+        val credits = players.associate { p ->
+            p.playerId to if (p.playerId == "neutral") 0L else startingCreditAmount
+        }
+        val objectIds = spawns.mapIndexed { idx, spawn -> spawn.unitId to (8L + idx) }.toMap()
+        val scenario = Scenario(
+            scenarioId = "tmx-skirmish:${VisualTileAtlas.normalizeAtlasKey(displayName)}",
+            map = map,
+            unitDefinitions = definitions,
+            players = players,
+            units = spawns,
+            coordinateModel = CoordinateModel("p001.coordinate.v1", "2d", "x-right", "y-down", "top-left", "world-unit", "double", "ieee754-binary64"),
+            timeModel = TimeModel("p001.time.v1", "sim-tick", "ieee754-binary64", "fixed-explicit-delta"),
+            movementContract = MovementContract(16.0, 4.0),
+            automaticVision = config.fogMode.toCurrentSandboxMode().let { sbMode ->
+                SandboxOptions(mode = sbMode, shareAlliedVision = config.moreRules.sharedVision).knowledgeRules()
+            },
+            combatContract = CombatContract(12345, -1, objectIds, 8L + spawns.size),
+            economyContract = EconomyContract(credits),
+            maintenanceContract = buildDefaultMaintenanceContract(definitions),
+            nukesEnabled = !config.moreRules.noNukes,
+            matchRulesContract = MatchRulesContract(
+                winMode = config.winMode.toCoreWinMode(),
+                incomeMultiplier = config.moreRules.incomeMultiplier.factor,
+            ),
+        )
+
+        val notices = mutableListOf<String>()
+        config.winConditionFallbackNoticeKey?.let { key ->
+            notices += UiStrings.get(key)
+        }
+        if (seats.any { it.kind == MatchSeatKind.AI && it.aiDifficulty != SkirmishAiDifficulty.IDLE }) {
+            notices += UiStrings.get("lobby.ai.pendingPhase9")
+        }
+        val skippedUnitTotal = skippedCounts.values.sum()
+        val ignoredTriggers = map.triggerInfo.ignoredObjectCount
+        if (skippedUnitTotal > 0 || ignoredTriggers > 0) {
+            val parts = mutableListOf<String>()
+            if (skippedUnitTotal > 0) parts.add("$skippedUnitTotal 个暂未支持的地图单位")
+            if (ignoredTriggers > 0) parts.add("$ignoredTriggers 个触发器对象")
+            notices.add("已跳过 " + parts.joinToString("与"))
+        }
+
+        return BuiltSkirmishScenario(
+            scenario = scenario,
+            mapPath = mapPath,
+            displayName = displayName,
+            skippedUnitTypes = Collections.unmodifiableMap(LinkedHashMap(skippedCounts)),
+            ignoredTriggerCount = ignoredTriggers,
+            startupNotices = Collections.unmodifiableList(notices),
+            localPlayerId = localPlayerId,
+            playerColorOverrides = Collections.unmodifiableMap(colorOverrides),
+            seatDisplayNames = Collections.unmodifiableMap(seatNames),
+        )
+    }
+
+    private fun fallbackAnchorForSeat(map: MapDefinition, indexZeroBased: Int, totalSpawns: Int): Position {
+        val worldW = map.widthTiles.toDouble() * map.tileWidth
+        val worldH = map.heightTiles.toDouble() * map.tileHeight
+        if (totalSpawns <= 2) {
+            return if (indexZeroBased % 2 == 0) {
+                Position(worldW * 0.2, worldH * 0.25)
+            } else {
+                Position(worldW * 0.8, worldH * 0.75)
+            }
+        }
+        val angle = -Math.PI * 0.75 + (2.0 * Math.PI * (indexZeroBased % totalSpawns).toDouble() / totalSpawns.toDouble())
+        val cx = worldW * 0.5 + kotlin.math.cos(angle) * (worldW * 0.34)
+        val cy = worldH * 0.5 + kotlin.math.sin(angle) * (worldH * 0.34)
+        return Position(cx.coerceIn(map.tileWidth * 3.0, worldW - map.tileWidth * 3.0), cy.coerceIn(map.tileHeight * 3.0, worldH - map.tileHeight * 3.0))
     }
 
     private fun spawnFallbackBase(
         map: MapDefinition,
         definitions: Map<String, UnitDefinition>,
         ownerId: String,
-        preferTopLeft: Boolean,
+        anchor: Position,
         occupied: MutableSet<Pair<Int, Int>>,
         out: MutableList<UnitSpawn>,
+        includeBuilder: Boolean = true,
         nextId: () -> String,
     ) {
         val primaryType = definitions["commandCenter"]?.id ?: definitions.values.firstOrNull { it.building != null }?.id ?: definitions.keys.firstOrNull() ?: return
         val primaryDef = definitions.getValue(primaryType)
-        val anchor = if (preferTopLeft) {
-            Position(map.widthTiles * map.tileWidth * 0.2, map.heightTiles * map.tileHeight * 0.25)
-        } else {
-            Position(map.widthTiles * map.tileWidth * 0.8, map.heightTiles * map.tileHeight * 0.75)
-        }
         val basePos = findValidSpawnPosition(map, primaryDef, anchor, occupied, maxRadiusTiles = maxOf(map.widthTiles, map.heightTiles))
             ?: return
         primaryDef.building?.let { building ->
@@ -518,13 +833,15 @@ object TmxSkirmishScenarioBuilder {
         }
         out.add(UnitSpawn(nextId(), ownerId, primaryType, basePos, 0.0))
 
-        val builderDef = definitions["builder"] ?: definitions.values.firstOrNull { it.builder != null && it.building == null }
-        if (builderDef != null) {
-            val builderPos = findValidSpawnPosition(
-                map, builderDef, Position(basePos.x + map.tileWidth * 3.0, basePos.y), occupied, maxRadiusTiles = 10,
-            )
-            if (builderPos != null) {
-                out.add(UnitSpawn(nextId(), ownerId, builderDef.id, builderPos, 0.0))
+        if (includeBuilder) {
+            val builderDef = definitions["builder"] ?: definitions.values.firstOrNull { it.builder != null && it.building == null }
+            if (builderDef != null) {
+                val builderPos = findValidSpawnPosition(
+                    map, builderDef, Position(basePos.x + map.tileWidth * 3.0, basePos.y), occupied, maxRadiusTiles = 10,
+                )
+                if (builderPos != null) {
+                    out.add(UnitSpawn(nextId(), ownerId, builderDef.id, builderPos, 0.0))
+                }
             }
         }
     }

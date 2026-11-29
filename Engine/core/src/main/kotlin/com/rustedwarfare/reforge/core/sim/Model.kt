@@ -29,7 +29,218 @@ data class CoordinateModel(
 
 data class TimeModel(val id: String, val deltaUnit: String, val precision: String, val stepRule: String)
 
-enum class PlayerControl { LOCAL, NONE }
+enum class PlayerControl {
+    LOCAL,
+    NONE,
+    AI,
+    ;
+
+    val isCommandCapable: Boolean
+        get() = this == LOCAL || this == AI
+}
+
+enum class MatchWinMode {
+    STANDARD,
+    ELIMINATION,
+    SANDBOX,
+}
+
+enum class MatchPlayerStatus {
+    ACTIVE,
+    ELIMINATED,
+}
+
+enum class MatchEliminationReason {
+    LOST_SURVIVAL_PIVOT,
+    ELIMINATED_ALL_UNITS,
+    SURRENDERED,
+}
+
+enum class MatchOutcomeKind {
+    ONGOING,
+    TEAM_VICTORY,
+    DRAW,
+}
+
+data class MatchRulesContract(
+    val winMode: MatchWinMode = MatchWinMode.SANDBOX,
+    val incomeMultiplier: Float = 1.0f,
+) {
+    init {
+        require(incomeMultiplier.isFinite() && incomeMultiplier >= 0f) {
+            "incomeMultiplier must be finite and nonnegative: $incomeMultiplier"
+        }
+    }
+}
+
+data class PlayerMatchStats(
+    val playerId: String,
+    val teamId: String?,
+    val status: MatchPlayerStatus,
+    val eliminationReason: MatchEliminationReason? = null,
+    val eliminatedAtStep: Long? = null,
+    val unitsProduced: Int = 0,
+    val buildingsConstructed: Int = 0,
+    val unitsKilled: Int = 0,
+    val unitsLost: Int = 0,
+    val totalIncomeCredits: Double = 0.0,
+)
+
+class MatchOutcomeObservation(
+    val winMode: MatchWinMode,
+    val kind: MatchOutcomeKind,
+    val winningTeamId: String?,
+    winningPlayerIds: Set<String> = emptySet(),
+    val finishedAtStep: Long? = null,
+    val finishedAtTime: Double? = null,
+    playerStats: List<PlayerMatchStats> = emptyList(),
+) {
+    val winningPlayerIds: Set<String> = Collections.unmodifiableSet(LinkedHashSet(winningPlayerIds))
+    val playerStats: List<PlayerMatchStats> = immutable(playerStats)
+    val isFinished: Boolean get() = kind != MatchOutcomeKind.ONGOING
+
+    fun statusOf(playerId: String): MatchPlayerStatus? =
+        playerStats.firstOrNull { it.playerId == playerId }?.status
+
+    override fun equals(other: Any?): Boolean =
+        other is MatchOutcomeObservation &&
+            winMode == other.winMode &&
+            kind == other.kind &&
+            winningTeamId == other.winningTeamId &&
+            winningPlayerIds == other.winningPlayerIds &&
+            finishedAtStep == other.finishedAtStep &&
+            finishedAtTime == other.finishedAtTime &&
+            playerStats == other.playerStats
+
+    override fun hashCode(): Int {
+        var result = winMode.hashCode()
+        result = 31 * result + kind.hashCode()
+        result = 31 * result + (winningTeamId?.hashCode() ?: 0)
+        result = 31 * result + winningPlayerIds.hashCode()
+        result = 31 * result + (finishedAtStep?.hashCode() ?: 0)
+        result = 31 * result + (finishedAtTime?.hashCode() ?: 0)
+        result = 31 * result + playerStats.hashCode()
+        return result
+    }
+}
+
+enum class KnownTerrainKind {
+    UNKNOWN,
+    LAND,
+    WATER,
+    CLIFF,
+    IMPASSABLE,
+}
+
+/**
+ * Desensitized per-player 5-scalar macro telemetry sampled every 2.0s for the omniscient Director
+ * (ENG-P018-004 & AI Architecture Plan §1.1).
+ *
+ * Strictly limited to 5 coordinate-free, unit-type-free scalar `Double` values.
+ */
+data class MacroTelemetry(
+    val economicPower: Double,
+    val totalAssetValue: Double,
+    val recentLossSlopePerSec: Double,
+    val combatMomentum: Double,
+    val stalemateSeconds: Double,
+) {
+    init {
+        require(
+            economicPower.isFinite() &&
+                totalAssetValue.isFinite() &&
+                recentLossSlopePerSec.isFinite() &&
+                combatMomentum.isFinite() &&
+                stalemateSeconds.isFinite(),
+        ) { "MacroTelemetry scalars must remain finite" }
+    }
+}
+
+class MacroTelemetrySnapshot(
+    val sampledAtStep: Long,
+    val sampledAtTime: Double,
+    byPlayer: Map<String, MacroTelemetry>,
+) {
+    val byPlayer: Map<String, MacroTelemetry> = Collections.unmodifiableMap(LinkedHashMap(byPlayer))
+}
+
+/**
+ * Fog-filtered static & player-known terrain mask backing [PlayerObservation]'s safe resource-pool
+ * and terrain queries. Unexplored cells (`!known`) physically store `0` so unseen `MapDefinition`
+ * truth is never retained inside a player observation object graph.
+ */
+internal class PlayerAuthorizedTerrainMask(
+    val widthTiles: Int,
+    val heightTiles: Int,
+    private val packedCells: IntArray,
+) {
+    fun isCellKnown(column: Int, row: Int): Boolean {
+        if (column !in 0 until widthTiles || row !in 0 until heightTiles) return false
+        return (packedCells[row * widthTiles + column] and BIT_KNOWN) != 0
+    }
+
+    fun hasKnownResourcePool(column: Int, row: Int): Boolean {
+        if (column !in 0 until widthTiles || row !in 0 until heightTiles) return false
+        val bits = packedCells[row * widthTiles + column]
+        return (bits and BIT_KNOWN) != 0 && (bits and BIT_RESOURCE_POOL) != 0
+    }
+
+    fun knownResourcePoolCells(): List<Pair<Int, Int>> {
+        val out = ArrayList<Pair<Int, Int>>()
+        for (idx in packedCells.indices) {
+            val bits = packedCells[idx]
+            if ((bits and BIT_KNOWN) != 0 && (bits and BIT_RESOURCE_POOL) != 0) {
+                out += (idx % widthTiles) to (idx / widthTiles)
+            }
+        }
+        return Collections.unmodifiableList(out)
+    }
+
+    fun knownTerrainKind(column: Int, row: Int): KnownTerrainKind {
+        if (column !in 0 until widthTiles || row !in 0 until heightTiles) return KnownTerrainKind.UNKNOWN
+        val bits = packedCells[row * widthTiles + column]
+        if ((bits and BIT_KNOWN) == 0) return KnownTerrainKind.UNKNOWN
+        return when ((bits ushr KIND_SHIFT) and KIND_MASK) {
+            KIND_LAND -> KnownTerrainKind.LAND
+            KIND_WATER -> KnownTerrainKind.WATER
+            KIND_CLIFF -> KnownTerrainKind.CLIFF
+            KIND_IMPASSABLE -> KnownTerrainKind.IMPASSABLE
+            else -> KnownTerrainKind.UNKNOWN
+        }
+    }
+
+    fun isKnownTerrainPassable(column: Int, row: Int, movementType: com.rustedwarfare.reforge.core.content.MovementType): Boolean {
+        if (column !in 0 until widthTiles || row !in 0 until heightTiles) return false
+        val bits = packedCells[row * widthTiles + column]
+        if ((bits and BIT_KNOWN) == 0) return false
+        return when (movementType) {
+            com.rustedwarfare.reforge.core.content.MovementType.NONE -> false
+            com.rustedwarfare.reforge.core.content.MovementType.AIR -> true
+            com.rustedwarfare.reforge.core.content.MovementType.LAND -> (bits and BIT_PASS_LAND) != 0
+            com.rustedwarfare.reforge.core.content.MovementType.WATER -> (bits and BIT_PASS_WATER) != 0
+            com.rustedwarfare.reforge.core.content.MovementType.HOVER -> (bits and BIT_PASS_HOVER) != 0
+            com.rustedwarfare.reforge.core.content.MovementType.OVER_CLIFF -> (bits and BIT_PASS_OVER_CLIFF) != 0
+            com.rustedwarfare.reforge.core.content.MovementType.OVER_CLIFF_WATER -> (bits and BIT_PASS_OVER_CLIFF_WATER) != 0
+        }
+    }
+
+    companion object {
+        const val BIT_KNOWN = 1 shl 0
+        const val BIT_RESOURCE_POOL = 1 shl 1
+        const val BIT_PASS_LAND = 1 shl 2
+        const val BIT_PASS_WATER = 1 shl 3
+        const val BIT_PASS_HOVER = 1 shl 4
+        const val BIT_PASS_OVER_CLIFF = 1 shl 5
+        const val BIT_PASS_OVER_CLIFF_WATER = 1 shl 6
+        const val KIND_SHIFT = 8
+        const val KIND_MASK = 0x7
+        const val KIND_UNKNOWN = 0
+        const val KIND_LAND = 1
+        const val KIND_WATER = 2
+        const val KIND_CLIFF = 3
+        const val KIND_IMPASSABLE = 4
+    }
+}
 
 data class Player(val playerId: String, val control: PlayerControl, val teamId: String? = null)
 
@@ -76,6 +287,7 @@ data class Scenario(
     val economyContract: EconomyContract? = null,
     val maintenanceContract: MaintenanceContract? = null,
     val nukesEnabled: Boolean = true,
+    val matchRulesContract: MatchRulesContract? = null,
 )
 
 data class EconomyContract(val initialBalances: Map<String, Long>)
@@ -186,14 +398,53 @@ data class Step(val stepIndex: Long, val delta: Double, val deltaUnit: String)
 
 enum class MovementState { IDLE, MOVING, DECELERATING, BLOCKED }
 
-enum class UnitTaskKind { MOVE, ATTACK, PATROL, BUILD, CONSTRUCT, RECLAIM, LOAD_INTO, LOAD_UP }
+enum class UnitTaskKind {
+    MOVE,
+    ATTACK_MOVE,
+    ATTACK,
+    PATROL,
+    GUARD,
+    BUILD,
+    CONSTRUCT,
+    RECLAIM,
+    LOAD_INTO,
+    LOAD_UP,
+    UNLOAD,
+    ;
 
-/** Owner control intent; temporary combat targets never become stored patrol points. */
-data class UnitTask(val kind: UnitTaskKind, val actionId: String, val target: Position? = null,
-    val targetUnitId: String? = null, val atStep: Long? = null,
-    val buildingTypeId: String? = null, val buildingNonce: String? = null,
-    val automaticRepair: Boolean = false, val extraWorkRange: Float = 0f, internal val startsAfterFactoryExit: Boolean = false,
-    internal val factoryExit: Boolean = false, internal val motionContract: MotionContract? = null)
+    internal val isPointMarch: Boolean
+        get() = this == MOVE || this == ATTACK_MOVE
+}
+
+/** Owner control intent; temporary combat targets never become stored patrol or attack-move points. */
+data class UnitTask(
+    val kind: UnitTaskKind,
+    val actionId: String,
+    val target: Position? = null,
+    val targetUnitId: String? = null,
+    val atStep: Long? = null,
+    val buildingTypeId: String? = null,
+    val buildingNonce: String? = null,
+    val automaticRepair: Boolean = false,
+    val extraWorkRange: Float = 0f,
+    internal val startsAfterFactoryExit: Boolean = false,
+    internal val factoryExit: Boolean = false,
+    internal val motionContract: MotionContract? = null,
+    internal val cohortEscort: Boolean = false,
+    internal val guardReturningToAnchor: Boolean = false,
+    internal val queuedPendingStart: Boolean = false,
+) {
+    /**
+     * Returns the snapped placement center for a queued [UnitTaskKind.BUILD] order so client
+     * queued-ghost rendering and self-overlap checks (`ENG-P018-007`) match core construction snapping.
+     */
+    fun snappedBuildPosition(definitions: Map<String, UnitDefinition>): Position? {
+        if (kind != UnitTaskKind.BUILD) return null
+        val raw = target ?: return null
+        val anchor = buildingTypeId?.let { definitions[it]?.building?.anchor }
+        return ConstructionPlacement.snap(raw, anchor)
+    }
+}
 
 data class UnitObservation(
     val unitId: String,
@@ -510,6 +761,7 @@ class Observation private constructor(
     eagerPayload: LazyObservationPayload?,
     lazySupplier: (() -> LazyObservationPayload)?,
     internal val timedSoundTriggers: List<Pair<Long, SoundTriggerObservation>>? = null,
+    val matchOutcome: MatchOutcomeObservation? = null,
 ) {
     constructor(
         sampleId: String,
@@ -530,6 +782,7 @@ class Observation private constructor(
         incomeStates: List<IncomeStateObservation> = emptyList(),
         reclaimedUnitIds: List<String>? = null,
         soundTriggers: List<SoundTriggerObservation> = emptyList(),
+        matchOutcome: MatchOutcomeObservation? = null,
     ) : this(
         sampleId = sampleId,
         worldId = worldId,
@@ -557,6 +810,7 @@ class Observation private constructor(
             reclaimedUnitIds = reclaimedUnitIds,
         ),
         lazySupplier = null,
+        matchOutcome = matchOutcome,
     )
 
     internal constructor(
@@ -575,6 +829,7 @@ class Observation private constructor(
         upgrades: UpgradeObservation? = null,
         construction: ConstructionObservation? = null,
         timedSoundTriggers: List<Pair<Long, SoundTriggerObservation>>? = null,
+        matchOutcome: MatchOutcomeObservation? = null,
         payloadSupplier: () -> LazyObservationPayload,
     ) : this(
         sampleId = sampleId,
@@ -594,6 +849,7 @@ class Observation private constructor(
         eagerPayload = null,
         lazySupplier = payloadSupplier,
         timedSoundTriggers = timedSoundTriggers,
+        matchOutcome = matchOutcome,
     )
 
     @Volatile
@@ -649,6 +905,8 @@ class PlayerObservation internal constructor(
     upgradeQueues: List<UpgradeQueueObservation> = emptyList(),
     val credits: Double? = null,
     weapons: List<VisibleUnitWeapon> = emptyList(),
+    val matchOutcome: MatchOutcomeObservation? = null,
+    private val authorizedTerrain: PlayerAuthorizedTerrainMask? = null,
 ) {
     val weapons: List<VisibleUnitWeapon> = immutable(weapons)
     val upgradeQueues: List<UpgradeQueueObservation> = immutable(upgradeQueues)
@@ -658,6 +916,35 @@ class PlayerObservation internal constructor(
     val actionResults: List<ActionResult> = immutable(actionResults)
     val projectiles: List<VisibleProjectile> = immutable(projectiles)
     val projectileEvents: List<VisibleProjectileEvent> = immutable(projectileEvents)
+
+    val mapWidthTiles: Int get() = authorizedTerrain?.widthTiles ?: (knowledge?.width ?: 0)
+    val mapHeightTiles: Int get() = authorizedTerrain?.heightTiles ?: (knowledge?.height ?: 0)
+
+    /** True only when `(column, row)` is in bounds and already explored (`known == true`) by [playerId]. */
+    fun isCellKnown(column: Int, row: Int): Boolean =
+        authorizedTerrain?.isCellKnown(column, row) ?: false
+
+    /**
+     * Fog-safe resource-pool query for Phase IX AI expansion (`ENG-P018-004` / `ADR-015`).
+     * Unexplored fog cells (`!isCellKnown`) strictly return `false` without consulting `MapDefinition`.
+     */
+    fun hasKnownResourcePool(column: Int, row: Int): Boolean =
+        authorizedTerrain?.hasKnownResourcePool(column, row) ?: false
+
+    /** Returns `(column, row)` coordinates of all currently known (`known == true`) resource-pool tiles. */
+    fun knownResourcePoolCells(): List<Pair<Int, Int>> =
+        authorizedTerrain?.knownResourcePoolCells() ?: emptyList()
+
+    /** Returns the semantic terrain kind on explored cells, or [KnownTerrainKind.UNKNOWN] on unexplored/out-of-bounds cells. */
+    fun knownTerrainKind(column: Int, row: Int): KnownTerrainKind =
+        authorizedTerrain?.knownTerrainKind(column, row) ?: KnownTerrainKind.UNKNOWN
+
+    /** Returns whether `(column, row)` is known and passable for [movementType] based solely on player-authorized knowledge. */
+    fun isKnownTerrainPassable(
+        column: Int,
+        row: Int,
+        movementType: com.rustedwarfare.reforge.core.content.MovementType = com.rustedwarfare.reforge.core.content.MovementType.LAND,
+    ): Boolean = authorizedTerrain?.isKnownTerrainPassable(column, row, movementType) ?: false
 }
 
 data class SimulationError(val code: String, val message: String)

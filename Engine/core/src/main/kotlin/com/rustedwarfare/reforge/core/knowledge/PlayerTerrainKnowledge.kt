@@ -1,6 +1,8 @@
 package com.rustedwarfare.reforge.core.knowledge
 
+import com.rustedwarfare.reforge.core.content.BlockingGrid
 import com.rustedwarfare.reforge.core.sim.WorldHandle
+import java.util.Arrays
 import java.util.Collections
 
 class KnowledgeException(val code: String, message: String) : IllegalArgumentException(message)
@@ -54,23 +56,60 @@ class PlayerTerrainKnowledge private constructor(
     val rules: KnowledgeRules,
     initialCells: KnowledgeCells,
     initialRevision: Long = 0L,
-    initialVisible: Set<Int> = emptySet(),
+    initialVisibleIndices: IntArray = EMPTY_INDICES,
     initialTerrainRevision: Long = initialRevision,
 ) {
     private var cells = initialCells
-    private var visible = initialVisible
+    private var visibleIndices = initialVisibleIndices
     private var revision = initialRevision
     private var terrainRevision = initialTerrainRevision
     private var cachedSnapshot: KnowledgeSnapshot? = null
     private var closed = false
 
     companion object {
+        private val EMPTY_INDICES = IntArray(0)
+
+        private fun validateCreateParameters(playerId: String, width: Int, height: Int, rules: KnowledgeRules) {
+            if (width <= 0 || height <= 0 || width.toLong() * height > Int.MAX_VALUE)
+                throw KnowledgeException("invalid-dimensions", "Positive dimensions with product within Int are required")
+            if (playerId.isBlank()) throw KnowledgeException("invalid-player", "Player ID must not be blank")
+            if (rules.retention == TerrainRetention.HARDCORE_FORGET && rules.pathSource != PathInformationSource.PLAYER_KNOWLEDGE)
+                throw KnowledgeException("incompatible-rules", "Hardcore forgetting requires player knowledge path information")
+            if (rules.initialTerrainKnown && rules.retention == TerrainRetention.HARDCORE_FORGET)
+                throw KnowledgeException("incompatible-rules", "Initial terrain reveal requires memory retention")
+        }
+
         fun create(world: WorldHandle, playerId: String, width: Int, height: Int, rules: KnowledgeRules): PlayerTerrainKnowledge {
-            if(width<=0 || height<=0 || width.toLong()*height>Int.MAX_VALUE) throw KnowledgeException("invalid-dimensions", "Positive dimensions with product within Int are required")
-            if(playerId.isBlank()) throw KnowledgeException("invalid-player", "Player ID must not be blank")
-            if(rules.retention==TerrainRetention.HARDCORE_FORGET && rules.pathSource!=PathInformationSource.PLAYER_KNOWLEDGE) throw KnowledgeException("incompatible-rules", "Hardcore forgetting requires player knowledge path information")
-            return PlayerTerrainKnowledge(world,playerId,width,height,rules,
-                KnowledgeCells.unknown(width * height))
+            validateCreateParameters(playerId, width, height, rules)
+            val initial = if (rules.initialTerrainKnown) {
+                KnowledgeCells.initialKnown(width, height, { _, _ -> false }, { null })
+            } else {
+                KnowledgeCells.unknown(width * height)
+            }
+            return PlayerTerrainKnowledge(world, playerId, width, height, rules, initial)
+        }
+
+        internal fun createWithStaticTerrain(
+            world: WorldHandle,
+            playerId: String,
+            width: Int,
+            height: Int,
+            rules: KnowledgeRules,
+            blocking: BlockingGrid,
+            groundGids: IntArray,
+        ): PlayerTerrainKnowledge {
+            validateCreateParameters(playerId, width, height, rules)
+            val initial = if (rules.initialTerrainKnown) {
+                KnowledgeCells.initialKnown(
+                    width = width,
+                    height = height,
+                    isBlocked = { col, row -> blocking.isBlocked(col, row) },
+                    groundGid = { index -> groundGids[index] },
+                )
+            } else {
+                KnowledgeCells.unknown(width * height)
+            }
+            return PlayerTerrainKnowledge(world, playerId, width, height, rules, initial)
         }
     }
 
@@ -81,21 +120,30 @@ class PlayerTerrainKnowledge private constructor(
 
     private fun update(visibleTerrain: List<VisibleTerrainCell>): List<KnowledgeCellChange> {
         val projection = visibleTerrain.toList()
-        val seen = HashSet<Int>(projection.size * 2)
-        for (cell in projection) {
-            if (cell.column !in 0 until width || cell.row !in 0 until height) throw KnowledgeException("out-of-bounds", "Visible terrain cell is outside the map")
-            if (!seen.add(cell.row * width + cell.column)) throw KnowledgeException("duplicate-cell", "Visible terrain projection contains a repeated cell")
+        val seen = HashSet<Int>((projection.size * 4) / 3 + 2)
+        val nextVisible = IntArray(projection.size)
+        for (i in projection.indices) {
+            val cell = projection[i]
+            if (cell.column !in 0 until width || cell.row !in 0 until height)
+                throw KnowledgeException("out-of-bounds", "Visible terrain cell is outside the map")
+            val index = cell.row * width + cell.column
+            if (!seen.add(index))
+                throw KnowledgeException("duplicate-cell", "Visible terrain projection contains a repeated cell")
+            nextVisible[i] = index
         }
+        Arrays.sort(nextVisible)
         val changes = ArrayList<KnowledgeCellChange>()
         var terrainChanged = false
-        for (index in visible) if (index !in seen) {
-            val before = cells[index]
-            val after = if (rules.retention == TerrainRetention.MEMORY)
-                CellKnowledge(false, before.lastKnownBlocked, before.lastKnownGroundGid) else KnowledgeCells.UNKNOWN
-            if (before != after) {
-                changes.add(KnowledgeCellChange(index, before, after))
-                if (before.lastKnownBlocked != after.lastKnownBlocked || before.lastKnownGroundGid != after.lastKnownGroundGid) {
-                    terrainChanged = true
+        for (index in visibleIndices) {
+            if (Arrays.binarySearch(nextVisible, index) < 0) {
+                val before = cells[index]
+                val after = if (rules.retention == TerrainRetention.MEMORY)
+                    CellKnowledge(false, before.lastKnownBlocked, before.lastKnownGroundGid) else KnowledgeCells.UNKNOWN
+                if (before != after) {
+                    changes.add(KnowledgeCellChange(index, before, after))
+                    if (before.lastKnownBlocked != after.lastKnownBlocked || before.lastKnownGroundGid != after.lastKnownGroundGid) {
+                        terrainChanged = true
+                    }
                 }
             }
         }
@@ -110,7 +158,7 @@ class PlayerTerrainKnowledge private constructor(
                 }
             }
         }
-        visible = seen // owned by this update; later updates only read this set
+        visibleIndices = nextVisible
         if (changes.isNotEmpty()) {
             cells = cells.replacing(changes)
             revision++
@@ -122,18 +170,92 @@ class PlayerTerrainKnowledge private constructor(
         return Collections.unmodifiableList(changes)
     }
 
+    /** Zero-boxing fast path consuming an immutable [VisionArea] and static map arrays directly. */
+    private fun updateFromVisionArea(
+        area: VisionArea,
+        blocking: BlockingGrid,
+        groundGids: IntArray,
+    ): List<KnowledgeCellChange> {
+        val nextVisible = area.cellIndices
+        var changes: ArrayList<KnowledgeCellChange>? = null
+        var terrainChanged = false
+        val prevVisible = visibleIndices
+        for (i in prevVisible.indices) {
+            val index = prevVisible[i]
+            if (!area.containsIndex(index)) {
+                val before = cells[index]
+                val after = if (rules.retention == TerrainRetention.MEMORY)
+                    CellKnowledge(false, before.lastKnownBlocked, before.lastKnownGroundGid) else KnowledgeCells.UNKNOWN
+                if (before != after) {
+                    if (changes == null) changes = ArrayList()
+                    changes.add(KnowledgeCellChange(index, before, after))
+                    if (before.lastKnownBlocked != after.lastKnownBlocked || before.lastKnownGroundGid != after.lastKnownGroundGid) {
+                        terrainChanged = true
+                    }
+                }
+            }
+        }
+        for (i in nextVisible.indices) {
+            val index = nextVisible[i]
+            val col = index % width
+            val row = index / width
+            val blocked = blocking.isBlocked(col, row)
+            val gid = groundGids[index]
+            val before = cells[index]
+            if (!before.visible || before.lastKnownBlocked != blocked || before.lastKnownGroundGid != gid) {
+                val after = CellKnowledge(true, blocked, gid)
+                if (changes == null) changes = ArrayList()
+                changes.add(KnowledgeCellChange(index, before, after))
+                if (before.lastKnownBlocked != after.lastKnownBlocked || before.lastKnownGroundGid != after.lastKnownGroundGid) {
+                    terrainChanged = true
+                }
+            }
+        }
+        visibleIndices = nextVisible
+        if (changes != null && changes.isNotEmpty()) {
+            cells = cells.replacing(changes)
+            revision++
+            if (terrainChanged) {
+                terrainRevision++
+            }
+            cachedSnapshot = null
+            return Collections.unmodifiableList(changes)
+        }
+        return emptyList()
+    }
+
     fun snapshot(world: WorldHandle): KnowledgeSnapshot {
         checkAccess(world)
         return cachedSnapshot ?: KnowledgeSnapshot.owned(this.world.id, playerId, width, height, revision, cells, terrainRevision)
             .also { cachedSnapshot = it }
     }
 
+    internal fun forkUnchanged(world: WorldHandle): KnowledgeProjection {
+        checkAccess(world)
+        val next = PlayerTerrainKnowledge(this.world, playerId, width, height, rules, cells, revision, visibleIndices, terrainRevision)
+            .also { it.cachedSnapshot = this.cachedSnapshot }
+        return KnowledgeProjection(next, emptyList())
+    }
+
     internal fun projected(world: WorldHandle, visibleTerrain: List<VisibleTerrainCell>): KnowledgeProjection {
         checkAccess(world)
         // accept replaces the list atomically; neither this store nor the projection mutates it.
-        val next = PlayerTerrainKnowledge(this.world, playerId, width, height, rules, cells, revision, visible, terrainRevision)
+        val next = PlayerTerrainKnowledge(this.world, playerId, width, height, rules, cells, revision, visibleIndices, terrainRevision)
             .also { it.cachedSnapshot = this.cachedSnapshot }
         val changes = next.update(visibleTerrain)
+        return KnowledgeProjection(next, changes)
+    }
+
+    internal fun projectedFromVisionArea(
+        world: WorldHandle,
+        area: VisionArea,
+        blocking: BlockingGrid,
+        groundGids: IntArray,
+    ): KnowledgeProjection {
+        checkAccess(world)
+        val next = PlayerTerrainKnowledge(this.world, playerId, width, height, rules, cells, revision, visibleIndices, terrainRevision)
+            .also { it.cachedSnapshot = this.cachedSnapshot }
+        val changes = next.updateFromVisionArea(area, blocking, groundGids)
         return KnowledgeProjection(next, changes)
     }
 
@@ -141,7 +263,7 @@ class PlayerTerrainKnowledge private constructor(
         if(closed) return
         closed=true
         cells=KnowledgeCells.unknown(0)
-        visible=emptySet()
+        visibleIndices=EMPTY_INDICES
         cachedSnapshot=null
     }
 

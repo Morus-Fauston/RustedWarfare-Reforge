@@ -1,7 +1,6 @@
 package com.rustedwarfare.reforge.client
 
 import com.badlogic.gdx.Input
-import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
@@ -45,17 +44,12 @@ class DefensePanelInputTest {
             val projection = MapProjection(600.0, 400.0)
             val input = SandboxInput({ session }, { projection }, { x, y -> Position(x.toDouble(), y.toDouble()) },
                 { true }, { false }, { false })
+            val hud = HeadlessHudActionHarness({ session }, { input })
             for (choice in choices) {
-                val listener = ConstructionButtonInput({ session }, { true }, choice.typeId,
-                    { assertTrue(input.beginConstruction(it)) }, modeRevision = { input.modeRevision })
-                val card = Actor().apply { setBounds(0f, 0f, 84f, 54f); addListener(listener) }
-                fun fire(down: Boolean) = card.fire(InputEvent().apply {
-                    type = if (down) InputEvent.Type.touchDown else InputEvent.Type.touchUp
-                    button = Input.Buttons.LEFT; pointer = 0; stageX = 10f; stageY = 10f; touchFocus = false
-                })
-                fire(true)
+                val actionId = "choose-construction:${choice.typeId}"
+                hud.fireKey(actionId, InputEvent.Type.touchDown)
                 assertNull(input.constructionTypeId, "Press alone must not choose a site mode")
-                fire(false)
+                hud.fireKey(actionId, InputEvent.Type.touchUp)
                 assertEquals(choice.typeId, input.constructionTypeId)
                 assertEquals(1750.0, session.observation.credits, "Choosing a card must not create or pay for a building")
                 assertTrue(session.observation.units.single().tasks.isEmpty())

@@ -31,6 +31,8 @@ data class UnloadAction(
     val unloading: Boolean,
     override val world: WorldHandle,
     override val atStep: Long? = null,
+    val target: Position? = null,
+    val append: Boolean = false,
 ) : Action
 
 /** INTO orders the passenger; UP orders the carrier. Both use ordinary owner permissions. */
@@ -42,6 +44,7 @@ data class LoadAction(
     val direction: LoadDirection,
     override val world: WorldHandle,
     override val atStep: Long? = null,
+    val append: Boolean = false,
 ) : Action
 
 /** Native Fly/Dive intent; physical altitude and passage category change independently. */
@@ -159,6 +162,7 @@ data class AttackAction(
     val targetUnitId: String,
     override val world: WorldHandle,
     override val atStep: Long? = null,
+    val append: Boolean = false,
 ) : Action
 
 data class MoveAction(
@@ -169,6 +173,39 @@ data class MoveAction(
     override val world: WorldHandle,
     override val atStep: Long? = null,
     val cohortEscort: Boolean = false,
+    val append: Boolean = false,
+) : Action
+
+/**
+ * Advances toward [target] (sharing group flow-fields and cluster landings on multi-select),
+ * automatically engaging visible legal hostiles en route and resuming to [target] once clear (`ENG-P018-005`).
+ */
+data class AttackMoveAction(
+    override val actionId: String,
+    override val actorPlayerId: String,
+    override val unitId: String,
+    val target: Position,
+    override val world: WorldHandle,
+    override val atStep: Long? = null,
+    val cohortEscort: Boolean = false,
+    val append: Boolean = false,
+) : Action
+
+/**
+ * Dual-target guard command (`ENG-P018-005`):
+ * - Friendly unit escort when [targetUnitId] is non-null and [target] is null;
+ * - Ground anchor defense when [target] is non-null and [targetUnitId] is null.
+ */
+data class GuardAction(
+    override val actionId: String,
+    override val actorPlayerId: String,
+    override val unitId: String,
+    val target: Position? = null,
+    val targetUnitId: String? = null,
+    override val world: WorldHandle,
+    override val atStep: Long? = null,
+    val cohortEscort: Boolean = false,
+    val append: Boolean = false,
 ) : Action
 
 data class StopAction(
@@ -187,6 +224,7 @@ data class PatrolAction(
     val append: Boolean,
     override val world: WorldHandle,
     override val atStep: Long? = null,
+    val cohortEscort: Boolean = false,
 ) : Action
 
 data class SelectAction(
@@ -195,4 +233,13 @@ data class SelectAction(
     override val unitId: String,
     override val world: WorldHandle,
     override val atStep: Long? = null,
+) : Action
+
+/** Match-level voluntary surrender action for Standard / Elimination skirmish modes (ENG-P018-004). */
+data class SurrenderAction(
+    override val actionId: String,
+    override val actorPlayerId: String,
+    override val world: WorldHandle,
+    override val atStep: Long? = null,
+    override val unitId: String = "",
 ) : Action

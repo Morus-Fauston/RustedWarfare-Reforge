@@ -83,13 +83,31 @@ internal object CombatTargetQuery {
         target.alive && target.carriedBy == null && target.health != null && target.ownerPlayerId != owner &&
             (team == null || players.single { it.playerId == target.ownerPlayerId }.teamId != team)
 
+    fun isVisibleInVision(
+        target: MutableUnit,
+        map: MapDefinition,
+        vision: VisionSnapshot?,
+    ): Boolean {
+        if (vision == null) return true
+        val pos = Transport.queryPosition(target.position, target.nativeTransportPlacement, map)
+        val width = map.widthTiles.toDouble() * map.tileWidth
+        val height = map.heightTiles.toDouble() * map.tileHeight
+        if (!MapBounds.contains(width, height, pos, 0.0)) return false
+        return vision.contains(
+            MapBounds.cell(pos.x, map.tileWidth, map.widthTiles),
+            MapBounds.cell(pos.y, map.tileHeight, map.heightTiles),
+        )
+    }
+
     fun canEngageTarget(
         actor: MutableUnit,
         target: MutableUnit,
         players: List<Player>,
         map: MapDefinition,
         vision: VisionSnapshot? = null,
-    ): Boolean = isEnemy(actor, target, players) && canAttackAirCategory(actor, target, map)
+    ): Boolean = isEnemy(actor, target, players) &&
+        isVisibleInVision(target, map, vision) &&
+        canAttackAirCategory(actor, target, map)
 
     fun filterWeaponCandidates(
         actor: MutableUnit,
@@ -98,19 +116,9 @@ internal object CombatTargetQuery {
         vision: VisionSnapshot?,
         map: MapDefinition,
     ): List<MutableUnit> {
-        if (!patrol) return candidates
-        if (actor.primaryCombatTargetId == null) return emptyList()
+        if (patrol && actor.primaryCombatTargetId == null) return emptyList()
         if (vision == null) return candidates
-        val width = map.widthTiles.toDouble() * map.tileWidth
-        val height = map.heightTiles.toDouble() * map.tileHeight
-        return candidates.filter { candidate ->
-            val pos = Transport.queryPosition(candidate.position, candidate.nativeTransportPlacement, map)
-            MapBounds.contains(width, height, pos, 0.0) &&
-                vision.contains(
-                    MapBounds.cell(pos.x, map.tileWidth, map.widthTiles),
-                    MapBounds.cell(pos.y, map.tileHeight, map.heightTiles),
-                )
-        }
+        return candidates.filter { candidate -> isVisibleInVision(candidate, map, vision) }
     }
 
     fun nearestEnemy(
@@ -129,7 +137,10 @@ internal object CombatTargetQuery {
         var chosenDistance = 0.0
         var chosenArmed = false
         for (candidate in candidates) {
-            if (!isEnemy(actor.ownerPlayerId, team, candidate, players) || !canAttackAirCategory(actor, candidate, map)) continue
+            if (!isEnemy(actor.ownerPlayerId, team, candidate, players) ||
+                !isVisibleInVision(candidate, map, vision) ||
+                !canAttackAirCategory(actor, candidate, map)
+            ) continue
             val distance = distanceSquared(actor.position, candidate.position)
             if (!(distance < rangeSquared)) continue
             val armed = candidate.definition.combat != null
@@ -184,6 +195,7 @@ internal object CombatTargetQuery {
                 }
                 if (candTeam == actorTeam) return@forEachInAllLayersCenterBoxUnordered
             }
+            if (!isVisibleInVision(candidate, map, vision)) return@forEachInAllLayersCenterBoxUnordered
             if (!canAttackAirCategory(actor, candidate, map)) return@forEachInAllLayersCenterBoxUnordered
             val distance = ScreenPlane.distanceSquared(actor.position, candidate.position)
             if (!(distance < rangeSquared)) return@forEachInAllLayersCenterBoxUnordered

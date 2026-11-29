@@ -1,5 +1,163 @@
 # Changelog
 
+## v0.6.24 (2026-11-29 22:34)
+
+### 调整
+
+- **对局核心闭环主线与胶囊运动学及双回廊支线合流（`SimulationContext` / `ReforgeVersion`）**：将已合入主干的全域修长单位胶囊碰撞、非原地转向与四阶段线性油门、半宽内缩门户漏斗寻路、潜航上浮排挤及《展览长廊》《寻路回廊》内置目视试验场支线（`v0.6.16-nav ~ v0.6.21-nav`）与对局核心规则、四档迷雾、十席胜负、统一 `Shift` 命令队列、自适应局内 HUD、零冲突热键线框结算消息流及 Android 生产态拉齐主线（`v0.6.16 ~ v0.6.23`）合流收口；在 `SimulationContext` 将运输载具定点卸载期间的统一命令队列保护逻辑完整嵌入展台与不死靶机垂直姿态冻结守卫（`!freezeVerticalPose`）内以同时保全双线语义，整块并留双日志并将界面显示版本号恢复为无后缀连续版本号 `v0.6.24`。
+
+### 技术
+
+- **跨线合流编译、核心与客户端联合单测及双端打包核验**：完成合流后全模块编译、统一命令队列装卸与《展览长廊》《寻路回廊》及胶囊运动学联合契约单测、`BatchScenarioWorkerParityTest`、`NavigationModuleArchitectureGuardTest`、桌面安装包构建、Android Debug APK 构建与 `verify_apk.py`（14/14）及双根布局检查，经非作者终审子代理定向复核 `APPROVE`（0 必修）。
+
+---
+
+## v0.6.23 (2026-11-29 21:42)
+
+### 修复
+
+- **越界围栏右边缘平移与大图像素级放大下的声音监听器越界崩溃修复（`SoundPlayback`）**：修复实机对局中将摄像机推至地图右边缘（`camera.center.x > worldWidth`）或在大尺寸地图滚轮放大至像素级上限（`camera.zoom > 4.0`）时触发 `SOUND_LISTENER_INVALID` 未捕获异常导致客户端退出的问题——根因是 `MapProjection` 启用越界围栏与世界像素比例缩放后，全窗口中心含右侧栏半宽补偿且大图相对 `fitScale` 的缩放倍数可超过旧 `4.0` 上限，而 `MapProjection.soundListener()` 仍原样透传未扣减侧栏偏移的坐标与原始缩放值；现改为在启用越界围栏时先扣回右侧栏半宽还原主战场视口中心并夹紧至地图合法边界 `[0..worldWidth, 0..worldHeight]`，同时在保留真实视口半宽衰减半径的前提下将传入 `SoundListener` 的缩放参数夹紧至 `[0.01f..4f]`（`>= 0.5f` 段与核心音量衰减公式完全等价；未启用越界围栏的旧投影分支保持原语义不变）。
+
+### 技术
+
+- **界面版本号同步与越界缩放听音回归单测（`ReforgeVersion` / `SoundPlaybackTest`）**：将 `ReforgeVersion.DISPLAY_VERSION` 更新至 `v0.6.23`，在 `SoundPlaybackTest` 新增地图右边缘侧栏补偿越界与 `camera.zoom > 4.0` 像素级放大下的 `consumeSounds` 回归单测，重新构建桌面安装包与 Android Debug APK（`verify_apk.py` 14/14）并通过双根布局检查及非作者终审子代理定向复核（0 必修）。
+
+---
+
+## v0.6.22 (2026-11-29 19:50)
+
+### 新增
+
+- **Android 生产态视觉音频资产管线与默认基础内容包分装（`AndroidVisualAssetSettings` / `AndroidLaunchPlan` / `Engine/android/build.gradle.kts`）**：实装面向 Android 生产环境的 `AndroidVisualAssetSettings`，按 SHA-256 清单校验解包内置占位精灵（`/visuals/placeholder/manifest.json`）与全部 `#1 ~ #30` PCM16 WAV 音效（含 `#22 ~ #30` 局内指令与界面提示音），通过 `ResourceImageComposer`、`ResourceSoundComposer` 与 `UiThemeComposer` 完整支持内容包贴图合成及暗黑、白色、骨白三套内置主题切换持久化；新增 `StageDefaultBaseContentAssets` 构建任务与 `AndroidDefaultBasePackAssets` 安装器，在与既有 `owned-sandbox-v1` 隔离的独立私有目录按哈希清单部署共享默认基础内容包（`phase-seven.json`），使移动端遭遇战大厅内置 `.tmx` 地图具备完整的 65 单位内容定义，并在启动解包入口自动清理中断残留的 `.tmp-*` 临时文件。
+
+### 调整
+
+- **Android 启动器生产态拉齐与诊断刷盘门控（`AndroidLauncher` / `AndroidLaunchPlan` / `AndroidEvidence` / `SandboxFunctionalInstrumentation` / `XmlSecurityInstrumentation`）**：重构 `AndroidLauncher` 生产默认配置——解除 `disableAudio = true` 正式开启移动端音频播放，挂载统一 `UserSettingsStore` 与 `AppShell`（`initialContent = false`、`openSetup = false`），正常启动直入主菜单与遭遇战大厅，支持恢复已保存资源包栈并直接以默认预选内置 `.tmx` 地图开局；生产态默认采用 `ClientEvidence.NONE` 彻底关闭每 tick 同步序列化 `PlayerObservation` JSONL 刷盘与 `runs/run-*` 目录创建，仅在显式诊断 Intent 参数下启用 `AndroidEvidence` 并默认改用 `64 KiB` 缓冲写出（生命周期事件与 `close()` 保底刷盘，同时以纯 Kotlin RFC-8259 JSON 编码替代 `org.json.JSONObject` 以兼容纯 JVM 宿主单测），既有设备插桩测试通过显式 Intent 开关完整保留原沙盒验证行为。
+
+### 技术
+
+- **界面显示版本号同步与整期全矩阵终验闭合（`ReforgeVersion` / `AndroidLauncherProductionConfigTest`）**：将 `ReforgeVersion.DISPLAY_VERSION` 更新至 `v0.6.22`；新增 `AndroidLauncherProductionConfigTest` 宿主单测覆盖 Android 生产默认音频开启、零观测刷盘、默认基础包与 `#1 ~ #30` 音效解析、主题持久化、遭遇战大厅默认 `.tmx` 地图直开及显式诊断缓冲刷盘契约；完成 `960×640 / 1920×1080 / 2560×1440` × 三主题共 45 张局内外全流程后台真 GL 实窗截图采样，通过全量 `public_batch.py --kind pr`（7 套公开机制与 163 条锁定短测）、`public_batch.py --kind long`（33/33 条连续长测）、`dev-ab` 微基准（10/10）、`BatchScenarioWorkerParityTest`、`NavigationModuleArchitectureGuardTest`、PC 安装包构建、Android Debug APK 构建与 `verify_apk.py`（14/14）、`:android:verifySandboxHostChecks`、`android_host_check.py --kind storage` 及双根布局检查，经全新上下文独立视觉终审与全新上下文独立非作者整期代码收据终审（含 R02 定向复核）双审通过（双 0 必修）。
+
+---
+
+## v0.6.21 (2026-11-29 18:00)
+
+### 新增
+
+- **零冲突 PC 热键表、摄像机越界围栏与小地图右键寻路（`InGameHotkeys` / `SandboxInput` / `MapProjection` / `TacticalBattlefieldOverlay` / `InGameMatchScreen` / `SandboxSession`）**：建立统一零冲突局内热键注册表，镜头平移统一使用方向键 `↑↓←→`、鼠标中键拖拽与可选窗口边缘滚屏（不占 `WASD`，完整保留 `Shift` 排队与 `Alt` 编队同行正交修饰），集中绑定 `A` 攻击移动、`S` 停止、`P` 巡逻、`G` 守卫、`U` 升级、`H` 聚焦主基地、`Tab` 切换多选主选单位、双击选中同屏同类己方单位、空格暂停与 `T` / `Enter` 打开消息历史；实装类 Mindustry 摄像机越界围栏与像素级缩放上限，允许将地图四条真实边界任意格推至扣除右侧侧栏后的主视口正中央，界外填深冷炭黑底并沿真实边界绘制刻度围栏与铁锈橙 L 角标，缩放上限解绑固定 `4.0×` 改为按世界像素比例封顶（`1` 世界像素最高 `4.5` 屏幕像素，最小留约 `8%` 围栏外边距）；新增小地图右键寻路，完整联动 `Shift` 追加、`Alt` 编队同行及激活中的 `Attack-Move` / `Patrol` / `Guard` 选点态。
+- **排队待建虚影、防自重叠选点与战场战术线框层（`TacticalBattlefieldOverlay` / `SandboxSession` / `SandboxInput`）**：在独立战术覆盖层实装 `Shift` 连续建造待建虚影（约 `0.38` 不透明度青绿色调建筑贴图 + 黄色施工串联折线），建造选点预览自动将己方已入队未落地虚影占地判为已占用标红防自重叠；补齐防御与攻击建筑放置射程预览圈（含最小射程虚线盲区）、选中单位射程圈（`<= 6` 全画、`> 6` 仅画主选防糊屏）、按指令分色命令队列路点线及己方工厂虚线集结线。
+- **最高模态层终局横幅、三出口结算面板与主动投降（`MatchSettlementOverlay` / `InGameHudOverlay` / `InGameMatchScreen` / `BootstrapScreen` / `UiStrings`）**：在局内 `≡ 菜单` 为非无胜负且未淘汰对局提供带二次确认的「投降」；整局终局或本地玩家个人淘汰时在最高模态层展示 2 秒完全不透明终局横幅（含上下刻度尺与锈橙进度条）并切入支持 7–10 席滚轮翻页的 8 列结算面板（按行取整精确汇总累计收入，支持收起为左上紧凑顶栏），提供留场观战（仅整局终局解锁全图复盘，2v2 局中淘汰严格锁死合法视野）、重开本局及 100% 保留上次选图/席位/规则配置的返回大厅三出口。
+- **左下角无底框对局消息流与客户端 `#22 ~ #30` 本地音效路由（`MatchMessageFeed` / `ClientUiAudioRouter` / `InGameMatchScreen`）**：实装左下角无底框带暗描边悬浮消息流（播报淘汰/投降、区分建筑与机动单位 20 秒区域冷却的受袭警报、非友军核弹发射警报及 3 秒同型合并生产/完工里程碑，支持 6 秒自动淡出、`T` 无底框展开历史滚轮回看与可点击 `[col, row]` 坐标跳镜头）；在纯客户端层完整接通 `#22 ~ #30` 共 9 个界面与提示音效，内置同类警报冷却节流与可重入生命周期释放（兼容 Android 暂停恢复），严守双域声音边界零核心模拟侵入。
+
+### 修复
+
+- **建造预览网格尺寸、集结巡逻实线重影与桌面初始光标边缘滚屏误触修复（`SandboxGraphics` / `InGameMatchScreen` / `MatchSettlementOverlay`）**：将 `SandboxGraphics` 建造预览硬编码 `20.0` 网格改为读取 `resources.tileWidth / tileHeight`，补齐巡逻首段连线并在接入独立战术虚线层时关闭旧实线重绘消除重影；修复桌面或后台窗口尚未收到真实 `mouseMoved` 时 `Gdx.input` 初始 `(0, 0)` 坐标误触发左上角边缘滚屏的问题，并在 `MatchSettlementOverlay.syncHitActors` 与 `InGameMatchScreen.mouseMoved` 同步维护可见性与滚轮焦点路由。
+
+### 架构改进
+
+- **显式目标选点状态机收口（`SandboxInput`）**：将 `SandboxInput` 原分散的布尔与引用选点标志收拢为单一密封 `TargetSelectionState` 状态机（统一覆盖普通、建造放置、攻击、攻击移动、守卫、巡逻、维修/回收、地面技能与沙盒选点，`Esc` 与右键一致退出，建造选址右键仅退选点态而完整保留已入队 `Shift` 待建队列）。
+
+### 技术
+
+- **热键线框、结算消息流与本地音效全矩阵验证及双审闭合**：新增 `EngP018007HotkeysWireframesSettlementAndFeedTest`（覆盖零冲突热键表、双击同类、越界围栏与 `350×350` 大图 `4.5×` 缩放上限、小地图右键联动、待建虚影防自叠、`> 6` 射程圈裁剪、2 秒横幅与 10 席结算滚轮及 2v2 迷雾隔离、返厅保配置、`T` 历史滚轮与坐标跳镜头、9 个客户端音效节流与暂停恢复重入）；通过全量 `:client:test`（764 条）、公开 `platform-basics` 全套、`BatchScenarioWorkerParityTest`、`:pc:installDist`、`:android:compileDebugKotlin` 及双根布局检查，采集 `960×640` 与 `1920×1080` 三主题共 30 张后台真 GL 实窗截图，经全新上下文独立非作者代码整审与独立视觉审查双审 R02 定向复核通过（双 0 必修）。
+
+---
+
+## v0.6.20 (2026-11-29 11:13)
+
+### 新增
+
+- **1–6 键自适应共用命令栏与战术指令按钮接线（`HudActionModels` / `HudActionPanel` / `ActionPresentation` / `SandboxSession` / `SandboxInput` / `InGameMatchScreen`）**：移除 `HudActionPanel` 固定 3 键上限与 `1/3` 等宽硬编码，按当前已选己方单位集合的真实能力动态取并集筛选适用共用命令（无武器建造/运输单位展示 `停止 S / 巡逻 P / 守卫 G` 3 键，带武器作战单位或混选展示 `停止 S / 攻击移动 A / 巡逻 P / 守卫 G` 4 键 `2×2` 网格），完整实装 `1 ~ 6` 键自适应网格排版（`212` 净宽、`5` 键距、PC 高 `28` / 触控高 `34`，长文案或窄幅自动折行防截断）；将 `choose-attack-move` 与 `choose-guard` 正式接入局内 HUD 共用命令栏与 `SandboxInput` 目标选点交互，支持激活态二次点击切换关闭、触控 `BACK` 键优先取消选点态防误退局，以及左键按压拖拽取消、按压期选区/模式变更拦截与护航友军漂移防静默降级守卫。
+- **零硬编码通用护盾与武器充能状态条投影（`ActionPresentation` / `HudSidebarModel` / `HudActionModels`）**：基于通用结构化 `ShieldObservation`、`EnergyObservation` 与 `PointDefenseObservation` 字段在右侧选中信息卡原生渲染 `护盾` 与 `能量` 状态条（对无底盘自带护盾但挂载多个独立护盾模块的槽位自动累加各槽护盾容量与当前值），并在不可用技能按键底部同步展示充能恢复进度条，全程零单位 ID 硬编码。
+
+### 架构改进
+
+- **清除 Tooltip 正则反扒与 `"Unit"` 硬编码并切换至结构化双语格式化（`ActionPresentation` / `HudActionModels` / `LocalizedMetadata` / `SandboxFrame` / `SandboxLoader` / `SandboxSession` / `UiStrings`）**：彻底移除 `HudActionModels` 从英文描述字符串正则反扒造价、充能与满仓状态的历史逻辑，清除 `ActionPresentation` 将高阶矿机、制造厂与火炮炮塔写死为 `"Unit"` 及按读秒表硬猜经济建筑的技术债；改为直接从 `UnitDefinition` 与动作契约传递结构化生命、护盾、能量、收入、造价与舰载弹药/核武禁用标记，按当前 `UiLanguage` 优先读取内容包 `displayText_zh` / `displayDescription_zh`（过滤未解析 `"i:..."` 国际化占位键，第三方模组缺失中文说明时保留包内原文描述回退）及 `UiStrings` 双语词条，消除中文模式下的英文穿模。
+
+### 技术
+
+- **动态命令栏、结构化双语提示与护盾充能投影验证及双审闭合**：新增 `EngP018006HudAdaptiveAndTooltipTest`（覆盖 1–6 键全分支网格与触控折行、工兵 3 键/战车 4 键/混选并集与二次点击切换关闭、触控 `BACK` 与选点按压守卫、零正则零 `"Unit"` 静态审计、中英文切换零英文穿模、第三方包描述回退及通用护盾/多槽累加/充能条绑定）；通过全量 `:client:test`、公开 `:pc:test`、`BatchScenarioWorkerParityTest`、`platform-basics`、公开 6 套 `163` 条短测、`:pc:installDist`、`:android:compileDebugKotlin` 及双根布局检查，采集 `960×640` 与 `1920×1080` 三主题共 24 张后台真 GL 实窗截图，经全新上下文独立非作者代码整审（含 R02 定向复核）与全新上下文独立视觉审查双审通过（双 0 必修）。
+
+---
+
+## v0.6.19 (2026-11-29 09:30)
+
+### 新增
+
+- **统一单位命令队列与跨任务自动衔接（`Commands` / `UnitTaskQueue` / `Model` / `CommandExecution` / `CandidateStep` / `SimulationContext` / `SandboxSession`）**：将原建造者专用队列升级为覆盖 `Move`、`AttackMove`、`Attack`、`Patrol`、`Guard`、`Build`、`Repair`、`Reclaim`、`ResumeConstruction` 与 `Load/Unload` 的全单位通用命令队列（上限 30 项，开放公开 `UnitTask` 与 `snappedBuildPosition` 投影供后续待建虚影与路点线读取）；全指令支持通用 `append: Boolean`（`Shift` 追加队尾且与 `Alt` `cohortEscort` 编队同行保持正交，非追加新指令或 `Stop` 立即清空队列与群组映射）；中间任务完成或因目标阵亡、满血、不可达失效时在有界循环内自动弹出并衔接下一项，不清空后续排队任务。
+- **共享流场攻击移动与零硬编码双目标守卫机制（`Commands` / `CommandExecution` / `MatchRuleEngine` / `SimulationContext` / `SandboxSession`）**：实装 `AttackMoveAction` 与 `submitGroupAttackMove`，多单位群移直接复用共享流场与最近可达回退群组落点，途中仅对操作方当前有效视野内的合法敌军自动接战（黑雾内隐藏敌军零脱队追击），威胁消除后无损恢复原群组目标推进并衔接后续 `Shift` 队列；实装双目标 `GuardAction`（统一 `alertRadius = max(最大武器射程 + 120px, 视野半径)`、`leashRadius = alertRadius + 160px`），友军护航支持拦截、超 `alertRadius` 迟滞拉回、具备修理/施工能力单位自动协修与协同施工、护航目标阵亡或脱离视野（非共享盟友视野下防黑雾坐标泄露）立即脱锁，地面固守支持超 `leashRadius` 单次迟滞拉回防边界震荡与原地自动协修。
+
+### 调整
+
+- **解除带步号（`atStep`）群组移动调度锁（`CommandExecution` / `CandidateStep` / `SimulationContext` / `CoreAdapter`）**：移除 `atStep != null` 时以 `"stale-group-move"` 拒绝群组移动的旧限制，通过 `StepState.scheduledActionGroups` 保全跨候选步回滚安全的群组绑定并在目标步到期时正常派发群移与群组攻击移动，同步扩展场景动作解码支持 `AttackMoveAction`、`GuardAction` 与通用 `append` / `cohortEscort`。
+
+### 技术
+
+- **统一命令队列、流场攻击移动与双目标守卫全矩阵验证及独立整审**：新增核心与客户端专项单测覆盖跨类型混合排队、`Shift + Alt` 正交编队排队、中间不可达/阵亡/满血任务自动跳过、最近可达回退群组 `AttackMove` 途中交战与战后恢复衔接、定点非追加卸载覆写、非共享视野盟友入雾立即解除护卫防泄密、双目标 `Guard` 迟滞拉回与自动协修及 `atStep` 群移调度；通过全量 `:core:test`、`:client:test`、`BatchScenarioWorkerParityTest`、`NavigationModuleArchitectureGuardTest`、`dev-ab` 微基准、公开 6 套短测、Android 主代码编译及双根布局检查，经全新上下文独立非作者代码整审与 R02 定向复核 `APPROVE`（0 必修）。
+
+---
+
+## v0.6.18 (2026-11-29 07:21)
+
+### 新增
+
+- **十席遭遇战开局闭环与客户端 `"p1"` 硬编码清零（`SandboxSession` / `TmxTilesetSupport` / `SkirmishLaunchConfig` / `SandboxLoader` / `SandboxRenderResources` / `BootstrapScreen` / `InGameMatchScreen`）**：彻底清除 `SandboxSession` 全文件 `"p1"` 硬编码，使本地人类可操控 `p1..p10` 任意合法席位并贯通 10 色玩家色板覆写与席位显示名；打通遭遇战大厅 `SkirmishLaunchConfig` 进局接线，完整落地 2–10 席参战、固定与按种子随机出生点分配、地图默认与标准基地双开局单位模式、初始资金档位（含自由沙盒无限资金上限兼容）、零单位名硬编码的正向被动收入经济倍率（`0.5× ~ 3×`）以及禁止核武规则（禁建核武建筑并禁用地图预置核弹发射井造弹与发射，同时保留反核弹拦截井与反核插槽正常运作）。
+- **三档胜负裁决、个人淘汰残余自毁与终局全图复盘视角物理分离（`Model` / `Commands` / `MatchRuleEngine` / `CommandExecution` / `CandidateStep` / `PlayerObservationProjector` / `SimulationContext` / `SandboxSession`）**：实装 `Standard`（已完工工厂、建造单位或主基地及存活友军运输载具舱内建造者计存活支点，孤立未完工建筑空壳不保活；单队开局自动跳过胜利裁决不误触结算）、`Elimination` 与 `Sandbox` 三档胜负模式及主动投降 `SurrenderAction`，累计每席位生产、建造、击毁、战损与总收入统计并在终局后冻结客户端自动步进；个人淘汰时自动自毁清理在场残余单位、慢死载具乘员与模块化蜘蛛子模块（同步使 `CandidateStep` 生产/侦察来源校验安全兼容已退场母厂并通过 `StepState.matchRuntime.fork()` 保持候选步异常原子回滚）；在核心 `observePostMatchFullMap` 与客户端 `enterPostMatchFullMapReplay` 双层强制校验整局终局状态，物理阻断 2v2 局中提前淘汰玩家解锁敌方黑雾的旁路。
+- **九期遭遇战 AI 核心宿主窄接口与零黑雾透视安全识矿基建（`AiHostContracts` / `Model` / `CommandExecution` / `PlayerObservationProjector` / `MatchRuleEngine` / `SimulationContext`）**：扩充 `PlayerControl.AI` 控制权，向 `AI` 席位开放其自身 `factoryQueues` 与 `upgradeQueues` 读取及合法命令提交；新增 `AiController`、`UnitSkillPolicy`、纯连续调制 `DirectorDirective` / `StrategyVector` 与默认零物化开销的 `NoOpAiController` 窄接口宿主槽（不向控制器暴露 `SimulationContext` 或全图 `MapDefinition`，非靶机难度在九期实装前优雅降级提示）；在 `PlayerObservation` 基于对未探索格物理写零的 `PlayerAuthorizedTerrainMask` 提供仅对 `known == true` 格开放的安全矿池与水/陆/崖地形只读查询 API，并按 2.0s（120 tick）窗口暴露仅含 5 个脱敏标量的 `MacroTelemetry` 快照。
+
+### 修复
+
+- **遭遇战地图升级型建筑维护契约与挂载插槽步内视野同步修复（`TmxTilesetSupport` / `CommandExecution` / `ActionPresentation`）**：补齐 `TmxSkirmishScenarioBuilder.buildDefaultMaintenanceContract` 对升级型建筑与核弹井的维护基准价映射，消除挂载完整内容包启动 `.tmx` 遭遇战地图时的 `unsupported-maintenance` 初始化拒绝；在 `UnitAttachments.adjustOffset` 改变挂载插槽偏移后即时刷新自动视野快照，使挂载武器在动作当步即可对新视野内的合法敌军完成索敌；同步为禁核状态下的预置核弹发射井动作补充 `"Nukes disabled"` 提示文案。
+
+### 技术
+
+- **十席胜负、2v2 视野防泄密与 AI 宿主契约全矩阵验证及独立安全整审**：新增核心与客户端十席胜负、淘汰自毁、母厂退场兼容、2v2 局中淘汰防透视、终局全图复盘、随机出生点、经济倍率、禁核禁发、AI 识矿防反射透视及 `MacroTelemetry` 5 标量契约单测并同步更新关联禁核单测；通过全量 `:core:test`（1,636 条）、`:client:test`（753 条）、`BatchScenarioWorkerParityTest`、`NavigationModuleArchitectureGuardTest`、4 套关联机制套件、`dev-ab` 微基准、公开 6 套短测、`:android` 主代码与 `androidTest` 编译及双根布局检查，经全新上下文独立非作者代码与安全整审 `APPROVE`（0 必修）。
+
+---
+
+## v0.6.17 (2026-11-29 06:00)
+
+### 新增
+
+- **地形全明迷雾（`Basic Fog`）与四档迷雾契约收口（`KnowledgeRules` / `KnowledgeCells` / `PlayerTerrainKnowledge` / `SandboxFrame` / `SkirmishLaunchConfig`）**：新增 `KnowledgeRules.initialTerrainKnown`、`PlayerTerrainKnowledge.createWithStaticTerrain` 与 `SandboxMode.BASIC_FOG`（保持既有 `0..2` 枚举序数兼容并与大厅 `SkirmishFogMode.BASIC_TERRAIN` 建立 1:1 双向映射，显式拒绝 `HARDCORE_FORGET + initialTerrainKnown` 非法组合）；开局将全部初始静态地形预置为已知但未点亮（`known = true, visible = false`），与 `NoFog / Memory / Hardcore` 及独立盟友共享视野开关正交生效，且严格隐藏视野外敌方单位与开局后敌方在迷雾内新建或拆除的动态建筑。
+
+### 修复
+
+- **非巡逻态单位隔雾自动索敌盲射与失视死锁修复（`CombatTargetQuery`）**：修复非巡逻态作战单位在战争迷雾下绕过有效视野过滤、隔黑雾自动锁定射程内隐藏敌军盲射以及手动攻击目标驶入迷雾后继续追击锁死的问题；在 `CombatTargetQuery` 的 `canEngageTarget`、`filterWeaponCandidates`、`nearestEnemy` 与 `nearestEnemyInSpatialIndex` 四处统一强制校验操作方当前有效视野快照（仅保留点防拦截可见/飞入弹体豁免），确保单/多武器、`multiTargeting` 与防空单位对黑雾内敌军零锁定零开火，目标脱离视野时立即发出 `attack-ended` 脱锁。
+- **地面选点技能与建造提交阶段黑雾雷达信息泄露修复（`SimulationContext` / `CommandExecution` / `CustomUnitActions` / `Blink` / `AttachmentBlink` / `UnitRegistration` / `SandboxSession`）**：修复瞬移（`Blink` / 模块化蜘蛛 `AttachmentBlink`）与地面投放技能（`launchScoutBot`）在提交预检与客户端选点预览中直接读取全局权威碰撞图或未探索格静态地形、可通过 `"action-target-impassable"` 拒绝码免费探测黑雾内敌方新建建筑与未知悬崖的漏洞；新增 `isGroundTargetBlockedForPlayer` 知识隔离选点预检并同步收口 `SandboxSession.previewGroundAction`，未探索格与黑雾内未目击建筑在提交与预览阶段一律不返回阻挡拒绝，已探索格完整保留多层 `.tmx` `Items` / `PathingOverride` 静态覆盖层语义，未知隐藏障碍统一延后至瞬移落地拦截、侦察蟹邻近可通行格安全落位与建造者到场施工阶段按真实权威碰撞结算。
+
+### 架构改进
+
+- **视野源精确扫描线量化与 60Hz 观测缓存防雪崩优化（`AutomaticVision` / `PlayerTerrainKnowledge` / `MatchRuleEngine` / `PlayerObservationProjector`）**：将 `AutomaticVision` 视野源升级为按 IEEE-754 双精度圆边界精确扫描线行区间量化（`QuantizedVisionSource`，与 `VisionCoverage.circleCells` 边界 100% 几何等价）后再执行增量 diff，并为 `PlayerTerrainKnowledge` 新增基于原始 `IntArray` 的 `projectedFromVisionArea` 与 `forkUnchanged` 零装箱快径；当单位发生亚像素或格内微移而未跨越格圆边界时，原样复用 `VisionSnapshot` 与 `KnowledgeSnapshot` 引用且不自增 `epoch`，彻底消除大规模单位微移击穿多席位 `PlayerObservationProjector` 缓存的每帧重扫开销。
+
+### 技术
+
+- **四档迷雾、防探雷与微移零重算单测及全套短测核验**：新增 `EngP018003FogVisionAndSecurityTest` 与 `EngP018003ClientFogPreviewTest`（覆盖四档迷雾 × 盟友共享视野、200 单位 `0.001px` 亚像素微移 `epoch` 恒定与投影缓存命中、非巡逻单/多武器零盲射与失视脱锁、`Blink`/`AttachmentBlink`/`launchScoutBot`/`BuildAction` 提交零泄密与落地碰撞结算、以及多层 `.tmx` 静态覆盖层在 `Memory` 与 `BasicFog` 下的正反例），同步更新 `SandboxSetupProbe` 与既有静止 `epoch`/旧盲射假设单测；通过 `BatchScenarioWorkerParityTest`、4 套关联公开机制测试、`dev-ab` 微基准、公开 6 套短测（`163/163`）、`:android` 主代码及 `androidTest` 编译与双根 `workspace_layout.py` 检查，经全新上下文独立非作者代码与安全整审及 R02 定向复核 `APPROVE`（0 必修）。
+
+---
+
+## v0.6.16 (2026-11-29 04:36)
+
+### 架构改进
+
+- **局内运行宿主抽离与 `BootstrapScreen` 薄协调壳收敛（`InGameMatchScreen` / `BootstrapScreen`）**：将局内 60Hz 固定步进时钟、战场多 Pass 渲染与裁剪、现代 HUD 五组件编排、`F3` 调试叠层与 `/` 沙盒控制台状态机、触屏镜头摇杆、`LiveHotspotProfiler` 采样归档及局内自动化状态快照独立抽离为 `InGameMatchScreen`，使 `BootstrapScreen` 收敛为协调局外 `AppShell` 各屏幕、异步沙盒准备与设置存储的薄顶层壳，并将临时设置目录清理从 `deleteOnExit()` 收口至 `dispose()` 确定性删除。
+- **旧版 `nativePanel` 死分支与 12 个废弃输入类物理清零（`BootstrapScreen` / `ActionPresentation` / `HudActionPanel`）**：连根移除 `BootstrapScreen` 中 `nativePanel = false` 下仍在每帧空转排版的 `syncProductionCards`、`syncConstructionCards`、`updatePacingHud`、`depthButton` 与旧面板挂载死代码，物理删除 `OwnedActionInput`、`UpgradeButtonInput`、`CustomUnitActionButtonInput`、`ProductionButtonInput`、`EconomyUpgradeInput`、`FactoryUpgradeInput`、`ConstructionButtonInput`、`ReclaimButtonInput`、`AmphibiousFlightButtonInput`、`SubmarineDepthButtonInput`、`TransportUnloadButtonInput` 及 `BattleActionList` 共 12 个废弃源码文件（将仍被复用的 `ActionMenuView.battleActions()` 无损迁至 `ActionPresentation`），100% 保持新 HUD 既有 `DrawnAction` ID 契约零回归；同步在 `HudActionPanel` 为共用命令键、模块槽键与专属动作键补齐按压所有权令牌与 `cancelActivePresses()` 清理，阻断跨选区、跨槽位、跨目标模式或同单位原地升级完成后的陈旧释放误触发。
+
+### 修复
+
+- **TMX 遭遇战地图单位别名错配与内置地图/图集重复解压修复（`TmxTilesetSupport` / `DynamicMapBackdrop` / `BootstrapScreen`）**：修复 `TmxTilesetSupport.originalUnitAliases` 将原版 `.tmx` 预置 `"heavymech"`、`"scoutbot"` 错误映射为不存在的 `"mechLarge"`、`"scoutBot"` 导致预置重型导弹机甲与机器蟹被静默跳过的问题（修正为 `"mechHeavyMissile"` 与 `"robotCrab"`）；将内置地图与占位图集合并为单进程单次解压缓存 `cachedPackagedRoot`，移除在 Android 进程销毁时失效的 `deleteOnExit()` 钩子并在 `BootstrapScreen.dispose()` 接入 `TilesetAtlasResolver.clearExtractedCache()` 确定性清理，同时联动 `OutGameMapCatalog.invalidateCache()` 与缓存 `.tmx` 存活性校验以根除清理后悬空死路径。
+- **紧凑视口顶部目标模式提示卡叠压左上系统条修复（`HudActionPanel` / `InGameMatchScreen`）**：修复在 `960×640` 等紧凑视口下进入建造放置或地面选点模式时，按战场水平居中定位的顶部目标模式提示卡左端叠压遮挡左上系统条 `4×` 倍速按钮的问题；改为消费左上系统条实时右/下边界做安全水平避让（超窄视口水平净空不足时自动下移至系统条下方）。
+
+### 调整
+
+- **三端默认基础内容包常量单点化收口（`DefaultBaseContentPack` / `UserSettingsStore` / `WindowsLaunchOptions` / `AndroidLauncher`）**：新增 `DefaultBaseContentPack` 单一共享常量统一承载默认基础内容包 ID 与相对路径（当前保持指向 `"phase-seven.json"` / `"phase-seven-sandbox/json/package"`），消除客户端设置、桌面启动选项与 Android 启动器的多处分散硬编码。
+
+### 技术
+
+- **现代 HUD 无头测试夹具迁移、真 GL 三主题实窗核验与独立双审**：新增零 GL 现代面板测试夹具 `HeadlessHudActionHarness`（在 `finally` 严格还原 `Gdx.app`/`Gdx.graphics` 不污染其他无头测试）并将原引用已删旧输入类的 23 个客户端单测无损迁移至真实 `HudActionPanel` 链路，新增 `EngP018002MatchScreenAndTmxTest` 覆盖 TMX 别名零跳过、单次解压与 `dispose()` 清理重建、死代码物理清零、`DrawnAction` ID 契约及 `960×640` 目标卡零叠压断言；通过公开 6 套短测（`163/163`）、`platform-basics` 等 4 套机制测试、`:pc:installDist`、`:android:compileDebugKotlin` 及双根 `workspace_layout.py` 检查，完成 `1920×1080`（`dark` / `white` / `bone`）与 `960×640`（`dark`）共 24 张后台真 GL 实窗进退局截图采样，经全新上下文独立非作者代码整审与独立视觉审查双审 R02 定向复核通过（双 0 必修）。
+
+---
+
 ## v0.6.21-nav (2026-11-29 21:21)
 
 ### 新增

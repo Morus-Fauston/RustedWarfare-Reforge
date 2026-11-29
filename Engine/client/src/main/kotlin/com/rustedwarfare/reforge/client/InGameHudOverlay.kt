@@ -50,6 +50,7 @@ interface InGameHudCallbacks {
     fun onMenuRestart()
     fun onMenuBackToStart()
     fun onMenuSettings()
+    fun onMenuSurrender() {}
     fun onSelectPrimaryType(typeId: String) {}
     fun onToggleDebug() {}
     fun onCancelQueueSlot(kind: HudQueueKind, slot: HudQueueSlot, slotIndex: Int) {}
@@ -119,6 +120,7 @@ internal class InGameHudOverlay(
 
     private val btnMenuResume = HitActor(onClick = { callbacks.onMenuResume() })
     private val btnMenuRestart = HitActor(onClick = { callbacks.onMenuRestart() })
+    private val btnMenuSurrender = HitActor(onClick = { callbacks.onMenuSurrender() })
     private val btnMenuBack = HitActor(onClick = { callbacks.onMenuBackToStart() })
     private val btnMenuSettings = HitActor(onClick = { callbacks.onMenuSettings() })
 
@@ -164,6 +166,7 @@ internal class InGameHudOverlay(
         addActor(btnDebug)
         addActor(btnMenuResume)
         addActor(btnMenuRestart)
+        addActor(btnMenuSurrender)
         addActor(btnMenuBack)
         addActor(btnMenuSettings)
         addActor(btnPauseResume)
@@ -301,11 +304,17 @@ internal class InGameHudOverlay(
             var ry = menuTop - MENU_PAD - MENU_ROW_H
             btnMenuResume.setActiveBounds(rowX, ry, rowW, MENU_ROW_H); ry -= (MENU_ROW_H + MENU_ROW_GAP)
             btnMenuRestart.setActiveBounds(rowX, ry, rowW, MENU_ROW_H); ry -= (MENU_ROW_H + MENU_ROW_GAP)
+            if (hudSnapshot.canSurrender) {
+                btnMenuSurrender.setActiveBounds(rowX, ry, rowW, MENU_ROW_H); ry -= (MENU_ROW_H + MENU_ROW_GAP)
+            } else {
+                btnMenuSurrender.disable()
+            }
             btnMenuBack.setActiveBounds(rowX, ry, rowW, MENU_ROW_H); ry -= (MENU_ROW_H + MENU_ROW_GAP)
             btnMenuSettings.setActiveBounds(rowX, ry, rowW, MENU_ROW_H)
         } else {
             btnMenuResume.disable()
             btnMenuRestart.disable()
+            btnMenuSurrender.disable()
             btnMenuBack.disable()
             btnMenuSettings.disable()
         }
@@ -328,7 +337,7 @@ internal class InGameHudOverlay(
         scrimActor.touchable = Touchable.disabled
         btnMenu.disable(); btnPause.disable()
         btnRate1.disable(); btnRate2.disable(); btnRate4.disable(); btnDebug.disable()
-        btnMenuResume.disable(); btnMenuRestart.disable(); btnMenuBack.disable(); btnMenuSettings.disable()
+        btnMenuResume.disable(); btnMenuRestart.disable(); btnMenuSurrender.disable(); btnMenuBack.disable(); btnMenuSettings.disable()
         btnPauseResume.disable()
         typeChipActors.forEach { it.disable() }
         queueSlotActors.forEach { it.disable() }
@@ -366,6 +375,9 @@ internal class InGameHudOverlay(
             list += DrawnAction("menu-resume", btnMenuResume, UiStrings.get("menu.resume", lang), enabled = true)
             list += DrawnAction("menu-restart", btnMenuRestart, UiStrings.get("menu.restart", lang), enabled = true)
             list += DrawnAction("start-match", btnMenuRestart, UiStrings.get("menu.restart", lang), enabled = true)
+            if (snap.canSurrender) {
+                list += DrawnAction("menu-surrender", btnMenuSurrender, UiStrings.get("menu.surrender", lang), enabled = true)
+            }
             list += DrawnAction("menu-exit", btnMenuBack, UiStrings.get("menu.backToStart", lang), enabled = true)
             list += DrawnAction("exit-match", btnMenuBack, UiStrings.get("menu.backToStart", lang), enabled = true)
             list += DrawnAction("menu-settings", btnMenuSettings, UiStrings.get("menu.settings", lang), enabled = true)
@@ -392,7 +404,7 @@ internal class InGameHudOverlay(
         return list
     }
 
-    /** Draws only the sidebar and event notices (sits underneath Stage widgets such as BattleActionList). */
+    /** Draws the sidebar, event notices, and top-left system bar underneath floating action actors. */
     override fun draw(batch: Batch, parentAlpha: Float) {
         val snap = snapshot ?: return
         val white = skin.getRegion("white")
@@ -927,8 +939,9 @@ internal class InGameHudOverlay(
     }
 
     private fun drawMenuPanel(batch: Batch, white: TextureRegion, snap: HudSnapshot, alpha: Float) {
+        val rows = if (snap.canSurrender) 5f else 4f
         val panelW = UiTokens.MENU_PANEL_WIDTH
-        val panelH = MENU_PAD * 2f + MENU_ROW_H * 4f + MENU_ROW_GAP * 3f
+        val panelH = MENU_PAD * 2f + MENU_ROW_H * rows + MENU_ROW_GAP * (rows - 1f)
         val panelX = UiTokens.SCREEN_MARGIN
         val panelY = layout.systemBarRect.y - 6f - panelH
 
@@ -936,10 +949,13 @@ internal class InGameHudOverlay(
         strokeRect(batch, white, panelX, panelY, panelW, panelH, colors.popupBorder, alpha)
 
         val lang = snap.language
-        drawMenuRow(batch, white, btnMenuResume, "▶", UiStrings.get("menu.resume", lang), "Esc", dimmed = false, alpha = alpha)
-        drawMenuRow(batch, white, btnMenuRestart, "↺", UiStrings.get("menu.restart", lang), null, dimmed = false, alpha = alpha)
-        drawMenuRow(batch, white, btnMenuBack, "←", UiStrings.get("menu.backToStart", lang), null, dimmed = false, alpha = alpha)
-        drawMenuRow(batch, white, btnMenuSettings, "⚙", UiStrings.get("menu.settings", lang), null, dimmed = true, alpha = alpha)
+        drawMenuRow(batch, white, btnMenuResume, "▶", UiStrings.get("menu.resume", lang), "Esc", dimmed = false, danger = false, alpha = alpha)
+        drawMenuRow(batch, white, btnMenuRestart, "↺", UiStrings.get("menu.restart", lang), null, dimmed = false, danger = false, alpha = alpha)
+        if (snap.canSurrender) {
+            drawMenuRow(batch, white, btnMenuSurrender, "!", UiStrings.get("menu.surrender", lang), null, dimmed = false, danger = true, alpha = alpha)
+        }
+        drawMenuRow(batch, white, btnMenuBack, "←", UiStrings.get("menu.backToStart", lang), null, dimmed = false, danger = false, alpha = alpha)
+        drawMenuRow(batch, white, btnMenuSettings, "⚙", UiStrings.get("menu.settings", lang), null, dimmed = false, danger = false, alpha = alpha)
     }
 
     private fun drawMenuRow(
@@ -950,11 +966,22 @@ internal class InGameHudOverlay(
         label: String,
         shortcut: String?,
         dimmed: Boolean,
+        danger: Boolean,
         alpha: Float,
     ) {
-        val bg = if (actor.hovered && !dimmed) colors.cellHover else colors.cell
+        val bg = when {
+            danger && actor.hovered -> theme.outGame.dangerHoverBg
+            danger -> theme.outGame.dangerBg
+            actor.hovered && !dimmed -> colors.cellHover
+            else -> colors.cell
+        }
         fillRect(batch, white, actor.x, actor.y, actor.width, actor.height, bg, alpha)
-        val fg = if (dimmed) colors.dim else colors.text
+        val fg = when {
+            danger && actor.hovered -> theme.outGame.dangerHoverFg
+            danger -> theme.outGame.dangerFg
+            dimmed -> colors.dim
+            else -> colors.text
+        }
         val cy = actor.y + actor.height * 0.5f
         drawMenuIcon(batch, white, glyph, actor.x + 12f, cy, fg, alpha)
         drawTextLeft(batch, bodyFont(), label, actor.x + 30f, cy, fg, alpha)
@@ -976,6 +1003,10 @@ internal class InGameHudOverlay(
                 fillRect(batch, white, cx - 4f, cy - 2f, 2f, 4f, color, alpha)
                 fillRect(batch, white, cx - 2.5f, cy - 3.5f, 1.5f, 2f, color, alpha)
                 fillRect(batch, white, cx - 2.5f, cy + 1.5f, 1.5f, 2f, color, alpha)
+            }
+            "!" -> {
+                fillRect(batch, white, cx - 1f, cy - 0.5f, 2f, 5.5f, color, alpha)
+                fillRect(batch, white, cx - 1f, cy - 4.5f, 2f, 2f, color, alpha)
             }
             else -> {
                 strokeRect(batch, white, cx - 3.5f, cy - 3.5f, 7f, 7f, color, alpha)

@@ -8,6 +8,7 @@ import com.rustedwarfare.reforge.core.content.MapVisualLayer
 import com.rustedwarfare.reforge.core.content.NuclearSiloKind
 import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.UnitObservation
+import com.rustedwarfare.reforge.core.sim.PlayerControl
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
 import com.rustedwarfare.reforge.core.sim.VisibleUnitWeapon
 import java.nio.file.Path
@@ -133,10 +134,22 @@ class SandboxRenderResources private constructor(
     private val playerTeams: Map<String, String?>,
     val visualLayers: List<MapVisualLayer> = emptyList(),
     val playerOrder: List<String> = playerTeams.keys.toList(),
+    val localPlayerId: String = playerOrder.firstOrNull() ?: "p1",
+    private val playerColorOverrides: Map<String, Int> = emptyMap(),
 ) {
     fun withVisuals(visuals: PreparedVisualAssets): SandboxRenderResources {
         visuals.verify()
         return bindVisuals(visuals)
+    }
+
+    fun withPlayerColorOverrides(overrides: Map<String, Int>, localPlayerOverride: String? = null): SandboxRenderResources {
+        val nextLocal = localPlayerOverride?.takeIf { it in playerTeams } ?: localPlayerId
+        if (overrides == playerColorOverrides && nextLocal == localPlayerId) return this
+        return SandboxRenderResources(
+            widthTiles, heightTiles, tileWidth, tileHeight, tileSets, units, playerTeams, visualLayers, playerOrder,
+            localPlayerId = nextLocal,
+            playerColorOverrides = Collections.unmodifiableMap(LinkedHashMap(overrides)),
+        )
     }
 
     /** Pure worker binding. The loader verifies the complete descriptor after binding, before publishing it. */
@@ -174,13 +187,15 @@ class SandboxRenderResources private constructor(
         }
         val mappedTiles = if (useScenarioTerrain) tileSets else resolveTiles(visuals, originalTilesetRoot)
         return SandboxRenderResources(widthTiles, heightTiles, tileWidth, tileHeight,
-            Collections.unmodifiableList(mappedTiles), Collections.unmodifiableMap(mappedUnits), playerTeams, visualLayers, playerOrder)
+            Collections.unmodifiableList(mappedTiles), Collections.unmodifiableMap(mappedUnits), playerTeams, visualLayers, playerOrder,
+            localPlayerId = localPlayerId, playerColorOverrides = playerColorOverrides)
     }
 
     /** Resolves terrain tilesets through ADR-013 four-tier priority even when PreparedVisualAssets is absent. */
     internal fun resolveTileAtlases(visuals: PreparedVisualAssets? = null, originalTilesetRoot: Path? = null): SandboxRenderResources {
         return SandboxRenderResources(widthTiles, heightTiles, tileWidth, tileHeight,
-            Collections.unmodifiableList(resolveTiles(visuals, originalTilesetRoot)), units, playerTeams, visualLayers, playerOrder)
+            Collections.unmodifiableList(resolveTiles(visuals, originalTilesetRoot)), units, playerTeams, visualLayers, playerOrder,
+            localPlayerId = localPlayerId, playerColorOverrides = playerColorOverrides)
     }
 
     private fun resolveTiles(visuals: PreparedVisualAssets?, originalTilesetRoot: Path?): List<VisualTileAtlas> = tileSets.map { atlas ->
@@ -226,9 +241,9 @@ class SandboxRenderResources private constructor(
         }
     }
 
-    /** 8 色对局玩家色（中立灰 #9AA3A8），用于战场着色、小地图与敌方卡片色条。 */
+    /** 10 色对局玩家色（支持大厅选色覆写，中立灰 #9AA3A8），用于战场着色、小地图与敌方卡片色条。 */
     fun playerColorRgb(ownerPlayerId: String): Int =
-        MatchPlayerColors.rgbForPlayer(ownerPlayerId, playerOrder)
+        playerColorOverrides[ownerPlayerId] ?: MatchPlayerColors.rgbForPlayer(ownerPlayerId, playerOrder)
 
     fun playerColor(ownerPlayerId: String, alpha: Float = 1f): Color =
         MatchPlayerColors.rgbToColor(playerColorRgb(ownerPlayerId), alpha)
@@ -289,6 +304,8 @@ class SandboxRenderResources private constructor(
                     })
             }), Collections.unmodifiableMap(scenario.players.associate { it.playerId to it.teamId }),
             Collections.unmodifiableList(scenario.map.visualLayers),
-            Collections.unmodifiableList(scenario.players.map { it.playerId }))
+            Collections.unmodifiableList(scenario.players.map { it.playerId }),
+            localPlayerId = scenario.players.firstOrNull { it.control == PlayerControl.LOCAL }?.playerId
+                ?: scenario.players.firstOrNull()?.playerId ?: "p1")
     }
 }

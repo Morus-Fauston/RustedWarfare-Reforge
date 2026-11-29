@@ -126,6 +126,7 @@ object AutomaticVisionDevelopment {
         val remembered = Array(2) { Array<Pair<Boolean?, Int?>>(600) { null to null } }
         val previousVisible = Array(2) { emptySet<Int>() }
         val expectedRevision = IntArray(2)
+        val expectedEpoch = IntArray(2)
         val wall = (1..15).map { 14 to it }
         var previousPosition = Position(50.0, 70.0)
         var previousPath = emptyList<Position>()
@@ -214,12 +215,16 @@ object AutomaticVisionDevelopment {
                 val player = players.getValue(id).jsonObject
                 require(player.text("playerId") == id && player.text("worldId") == world)
                 require(player.integer("width") == 30 && player.integer("height") == 20)
-                require(player.integer("epoch") == maxOf(step + 1, 0))
                 val visible = if (id == "p2") emptyList() else (0 until 600).filter { cell ->
                     val dx = cell % 30 + 0.5 - position.x / 20.0
                     val dy = cell / 30 + 0.5 - position.y / 20.0
                     dx * dx + dy * dy <= 9.0
                 }
+                val visibleSet = visible.toSet()
+                if (index >= 2 && visibleSet != previousVisible[playerIndex]) {
+                    expectedEpoch[playerIndex]++
+                }
+                require(player.integer("epoch") == expectedEpoch[playerIndex])
                 require(player.getValue("basicCells").jsonArray.map { it.jsonPrimitive.int } == visible)
                 require(player.getValue("effectiveCells").jsonArray.map { it.jsonPrimitive.int } == visible)
                 val actualCells = player.getValue("cells").jsonArray

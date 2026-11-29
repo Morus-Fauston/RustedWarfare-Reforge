@@ -44,12 +44,9 @@ class AuthoredBlinkInputTest {
                 scene.map.heightTiles.toDouble() * scene.map.tileHeight)
             val input = SandboxInput({ session }, { projection }, { sx, sy -> Position(sx.toDouble(), sy.toDouble()) },
                 { true }, { false }, { false }, battlefieldAt = { _, _ -> true })
+            val hud = HeadlessHudActionHarness({ session }, { input })
             fun pressCard(name: String, button: Int = Input.Buttons.LEFT) {
-                val actor = Actor().apply { setSize(100f, 32f) }
-                val event = InputEvent().also { it.listenerActor = actor }
-                val listener = CustomUnitActionButtonInput({ session }, { true }, name, beginTargeting = input::beginGroundAction)
-                assertTrue(listener.touchDown(event, 50f, 16f, 0, button))
-                listener.touchUp(event, 50f, 16f, 0, button)
+                assertTrue(hud.clickKey("unit-action:$name", button))
             }
             assertEquals("Add blink", session.actionMenu.unitActions.single().title)
             pressCard("addBlink")

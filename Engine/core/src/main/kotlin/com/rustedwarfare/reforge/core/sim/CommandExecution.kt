@@ -1,6 +1,7 @@
 package com.rustedwarfare.reforge.core.sim
 
 import com.rustedwarfare.reforge.core.content.AttackMovementProfile
+import com.rustedwarfare.reforge.core.content.MaintenanceProfile
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MechKind
 import com.rustedwarfare.reforge.core.content.ModularSpiderUtilityForms.ANTI_NUKE_AMMO_COST
@@ -10,6 +11,7 @@ import com.rustedwarfare.reforge.core.content.NautilusRules
 import com.rustedwarfare.reforge.core.content.NuclearSiloKind
 import com.rustedwarfare.reforge.core.content.TransportProfile
 import com.rustedwarfare.reforge.core.content.foundationMovementType
+import com.rustedwarfare.reforge.core.content.siteConstruction
 import com.rustedwarfare.reforge.core.knowledge.PathInformationSource
 import com.rustedwarfare.reforge.core.navigation.*
 import java.util.Collections
@@ -32,8 +34,9 @@ internal class CommandExecution(private val context: SimulationContext) {
         cohortEscort: Boolean = false,
     ): GroupMoveRequest? {
         val input = context.currentScenario ?: return null
+        if (context.matchRules.isMatchFinished || context.matchRules.isPlayerEliminated(actor)) return null
         if (!click.x.isFinite() || !click.y.isFinite() ||
-            input.players.none { it.playerId == actor && it.control == PlayerControl.LOCAL }
+            input.players.none { it.playerId == actor && it.control.isCommandCapable }
         ) return null
         val requested = unitIds.toHashSet()
         val members = context.orderedUnits().filter {
@@ -98,6 +101,29 @@ internal class CommandExecution(private val context: SimulationContext) {
         val currentScenario = checkNotNull(context.currentScenario)
         val actor = currentScenario.players.firstOrNull { it.playerId == action.actorPlayerId }
             ?: return reject(action, "unknown-actor", "Actor is not a declared player")
+        if (action !is SelectAction && context.matchRules.isMatchFinished) {
+            return reject(action, "match-finished", "Match has already finished")
+        }
+        if (action !is SelectAction && context.matchRules.isPlayerEliminated(actor.playerId)) {
+            return reject(action, "player-eliminated", "Player has been eliminated")
+        }
+        if (action is SurrenderAction) {
+            if (!actor.control.isCommandCapable) {
+                return reject(action, "actor-not-controlled", "Player has no active control")
+            }
+            if (!context.matchRules.canPlayerSurrender(actor.playerId)) {
+                return reject(action, "surrender-disabled", "Surrender is unavailable in Sandbox mode")
+            }
+            val scheduledStep = action.atStep
+            if (scheduledStep != null) {
+                if (scheduledStep < 0 || (context.hasAdvanced && scheduledStep <= context.stepIndex)) {
+                    return reject(action, "past-step", "Scheduled action must belong to a future step")
+                }
+                context.scheduledActions += action
+                return ActionResult.Accepted(action.actionId, queuedForStep = scheduledStep)
+            }
+            return applyAction(action, group = null)
+        }
         val unit = when (val access = resolveCommandActor(action, actor)) {
             is CommandActor.Available -> access.unit
             is CommandActor.Denied -> return reject(action, access.error.code, access.error.message)
@@ -105,34 +131,58 @@ internal class CommandExecution(private val context: SimulationContext) {
         if (!unit.alive) return reject(action, "inactive-unit", "Unit is not active")
         if (unit.carriedBy != null) return reject(action, "unit-unavailable", "Unit is not available")
         if (unit.attachment != null) return reject(action, "attached-unit", "Use the chassis to control its slot")
-        if ((action is MoveAction || action is PatrolAction) && unit.definition.movement.type == MovementType.NONE) {
+        if ((action is MoveAction || action is AttackMoveAction || action is PatrolAction || action is GuardAction) &&
+            unit.definition.movement.type == MovementType.NONE
+        ) {
             return reject(action, "immobile-unit", "Unit cannot move")
         }
-        if (action is MoveAction && (!action.target.x.isFinite() || !action.target.y.isFinite())) {
-            return reject(action, "invalid-target", "Target coordinates must be finite")
+        val mapWidth = currentScenario.map.widthTiles.toDouble() * currentScenario.map.tileWidth
+        val mapHeight = currentScenario.map.heightTiles.toDouble() * currentScenario.map.tileHeight
+        if (action is MoveAction || action is AttackMoveAction) {
+            val pt = if (action is MoveAction) action.target else (action as AttackMoveAction).target
+            if (!pt.x.isFinite() || !pt.y.isFinite()) {
+                return reject(action, "invalid-target", "Target coordinates must be finite")
+            }
+            if (!MapBounds.contains(mapWidth, mapHeight, pt, 0.0)) {
+                return reject(action, "invalid-target", "Target is outside the map")
+            }
+            if (UnitLocomotion.movement(unit).moveSpeed <= 0.0) {
+                return reject(action, "immobile-unit", "Unit cannot move")
+            }
         }
-        if (action is MoveAction && !MapBounds.contains(
-                currentScenario.map.widthTiles.toDouble() * currentScenario.map.tileWidth,
-                currentScenario.map.heightTiles.toDouble() * currentScenario.map.tileHeight,
-                action.target,
-                0.0,
-            )
-        ) return reject(action, "invalid-target", "Target is outside the map")
-        if (action is MoveAction && UnitLocomotion.movement(unit).moveSpeed <= 0.0)
-            return reject(action, "immobile-unit", "Unit cannot move")
+        val groupClick = when (action) {
+            is MoveAction -> action.target
+            is AttackMoveAction -> action.target
+            else -> null
+        }
         if (group != null && (
-                group.world !== context.world ||
+                groupClick == null ||
+                    group.world !== context.world ||
                     group.completedStep != context.stepIndex.takeIf { context.hasAdvanced } ||
                     group.actor != action.actorPlayerId ||
-                    group.click != (action as MoveAction).target ||
-                    action.unitId !in group.members ||
-                    action.atStep != null
+                    group.click != groupClick ||
+                    action.unitId !in group.members
                 )
         ) {
             return reject(action, "stale-group-move", "Selection move no longer belongs to this action")
         }
         if (action is PatrolAction && (!action.target.x.isFinite() || !action.target.y.isFinite())) {
             return reject(action, "invalid-target", "Target coordinates must be finite")
+        }
+        if (action is GuardAction) {
+            validateGuard(action, unit, currentScenario, mapWidth, mapHeight)?.let {
+                return reject(action, it.code, it.message)
+            }
+        }
+        if (action is UnloadAction && action.target != null) {
+            if (!action.unloading || !action.target.x.isFinite() || !action.target.y.isFinite() ||
+                !MapBounds.contains(mapWidth, mapHeight, action.target, 0.0)
+            ) {
+                return reject(action, "invalid-target", "Unload target must be finite and within the map")
+            }
+            if (unit.definition.movement.type == MovementType.NONE || UnitLocomotion.movement(unit).moveSpeed <= 0.0) {
+                return reject(action, "immobile-unit", "Unit cannot move")
+            }
         }
         if (action is AttackAction) validateAttack(action, unit)?.let {
             return reject(action, it.code, it.message)
@@ -144,6 +194,9 @@ internal class CommandExecution(private val context: SimulationContext) {
                 return reject(action, "past-step", "Scheduled action must belong to a future step")
             }
             context.scheduledActions += action
+            if (group != null) {
+                context.currentStepState.scheduledActionGroups[action] = group
+            }
             return ActionResult.Accepted(action.actionId, queuedForStep = scheduledStep)
         }
         return applyAction(action, group = group)
@@ -175,22 +228,88 @@ internal class CommandExecution(private val context: SimulationContext) {
                 return CommandActor.Available(unit)
             }
             if (owner != actor.playerId) return unavailable()
-            if (actor.control != PlayerControl.LOCAL) return denied("actor-not-controlled", "Player has no local control")
+            if (!actor.control.isCommandCapable) return denied("actor-not-controlled", "Player has no local control")
             val unit = context.units[action.unitId]?.takeIf { it.ownerPlayerId == actor.playerId } ?: return unavailable()
             return CommandActor.Available(unit)
         }
         val unit = context.units[action.unitId] ?: return denied("unknown-unit", "Unknown unit '${action.unitId}'")
         if (action !is SelectAction && unit.ownerPlayerId != actor.playerId)
             return denied("not-owner", "Player '${action.actorPlayerId}' does not own '${action.unitId}'")
-        if (action !is SelectAction && actor.control != PlayerControl.LOCAL)
+        if (action !is SelectAction && !actor.control.isCommandCapable)
             return denied("actor-not-controlled", "Player has no local control")
         if (action is SelectAction && !context.matchRules.isVisibleTo(actor.playerId, unit.position, unit.nativeTransportPlacement))
             return denied("not-visible", "Unit is outside the player's current vision")
         return CommandActor.Available(unit)
     }
 
+    private fun isFriendly(firstOwner: String, secondOwner: String, players: List<Player>): Boolean {
+        if (firstOwner == secondOwner) return true
+        val teamA = players.firstOrNull { it.playerId == firstOwner }?.teamId
+        val teamB = players.firstOrNull { it.playerId == secondOwner }?.teamId
+        return teamA != null && teamA == teamB
+    }
+
+    private fun validateGuard(
+        action: GuardAction,
+        actor: MutableUnit,
+        input: Scenario,
+        mapWidth: Double,
+        mapHeight: Double,
+    ): SimulationError? {
+        if (UnitLocomotion.movement(actor).moveSpeed <= 0.0 || actor.definition.movement.type == MovementType.NONE) {
+            return SimulationError("immobile-unit", "Unit cannot move")
+        }
+        if ((action.target != null) == (action.targetUnitId != null)) {
+            return SimulationError("invalid-guard-target", "Guard requires either a friendly unit or a ground point")
+        }
+        val pt = action.target
+        if (pt != null) {
+            if (!pt.x.isFinite() || !pt.y.isFinite() || !MapBounds.contains(mapWidth, mapHeight, pt, 0.0)) {
+                return SimulationError("invalid-target", "Guard target must be finite and within the map")
+            }
+            return null
+        }
+        val wardId = checkNotNull(action.targetUnitId)
+        if (wardId.isBlank() || wardId == actor.unitId) {
+            return SimulationError("invalid-guard-target", "Unit cannot guard itself")
+        }
+        val ward = context.units[wardId]?.takeIf {
+            it.alive && !it.reclaimed && it.carriedBy == null && it.attachment == null &&
+                context.matchRules.isVisibleTo(action.actorPlayerId, it.position, it.nativeTransportPlacement)
+        }
+        if (ward == null || !isFriendly(actor.ownerPlayerId, ward.ownerPlayerId, input.players)) {
+            return SimulationError("invalid-guard-target", "Guard target must be a visible friendly unit")
+        }
+        return null
+    }
+
+    private fun validateQueuedLoad(action: LoadAction, actor: MutableUnit, target: MutableUnit): SimulationError? {
+        val carrier = if (action.direction == LoadDirection.INTO) target else actor
+        val passenger = if (action.direction == LoadDirection.INTO) actor else target
+        if (carrier.transportState == null) return SimulationError("not-carrier", "Target has no transport capability")
+        val nautilus = carrier.definition.transport == TransportProfile.NAUTILUS_SUBMERGED
+        val requiredMovement = carrier.definition.transportSettings?.passengerMovement
+        if (nautilus && carrier.typeId != "nautilusSubmarineSurface") {
+            return SimulationError("invalid-passenger", "Passenger does not meet this form's ordinary load requirements")
+        }
+        if (!carrier.alive || !passenger.alive || carrier.constructionProgress < 1f || passenger.constructionProgress < 1f ||
+            carrier.carriedBy != null || passenger.carriedBy != null || carrier === passenger ||
+            carrier.ownerPlayerId != passenger.ownerPlayerId || passenger.transportState != null ||
+            passenger.definition.building != null ||
+            (if (requiredMovement != null) UnitLocomotion.movement(passenger).type != requiredMovement
+                else if (nautilus) passenger.definition.movement.type !in setOf(MovementType.WATER, MovementType.HOVER, MovementType.OVER_CLIFF_WATER)
+                else passenger.definition.movement.type in setOf(MovementType.AIR, MovementType.WATER, MovementType.NONE))
+        ) {
+            return SimulationError("invalid-passenger", "Unit cannot board this carrier")
+        }
+        return null
+    }
+
     private fun validateAttack(action: AttackAction, attacker: MutableUnit): SimulationError? {
-        if (attacker.definition.combat == null) return SimulationError("cannot-attack", "Unit cannot attack")
+        if (attacker.definition.combat == null && attacker.attachmentIds.values.none { cid ->
+                context.units[cid]?.let { it.alive && it.definition.combat != null && BuildingWork.isReady(it) } == true
+            }
+        ) return SimulationError("cannot-attack", "Unit cannot attack")
         val input = checkNotNull(context.currentScenario)
         val team = input.players.single { it.playerId == attacker.ownerPlayerId }.teamId
         val target = context.units[action.targetUnitId]?.takeIf {
@@ -207,6 +326,35 @@ internal class CommandExecution(private val context: SimulationContext) {
         val currentScenario = checkNotNull(context.currentScenario)
         val actor = currentScenario.players.firstOrNull { it.playerId == action.actorPlayerId }
             ?: return reject(action, "unknown-actor", "Actor is not a declared player")
+        if (action !is SelectAction && context.matchRules.isMatchFinished) {
+            return reject(action, "match-finished", "Match has already finished")
+        }
+        if (action !is SelectAction && context.matchRules.isPlayerEliminated(actor.playerId)) {
+            return reject(action, "player-eliminated", "Player has been eliminated")
+        }
+        if (action is SurrenderAction) {
+            if (!actor.control.isCommandCapable) {
+                return reject(action, "actor-not-controlled", "Player has no active control")
+            }
+            if (!context.matchRules.canPlayerSurrender(actor.playerId)) {
+                return reject(action, "surrender-disabled", "Surrender is unavailable in Sandbox mode")
+            }
+            if (executionStep == null) {
+                context.materializeRetainedSnapshotsBeforeInPlaceMutation()
+            }
+            val surrenderEvents = context.matchRules.surrenderPlayer(
+                playerId = actor.playerId,
+                executionStep = executionStep ?: context.stepIndex,
+                executionTime = context.simulationTime,
+                immediateBetweenSteps = executionStep == null,
+            )
+            val publishedSurrender = ActionResult.Accepted(action.actionId, surrenderEvents)
+            context.pendingActionResults += publishedSurrender
+            recordActionOwner(action, publishedSurrender)
+            context.pendingEvents += publishedSurrender.events
+            context.invalidateObservation()
+            return publishedSurrender
+        }
         val unit = when (val access = resolveCommandActor(action, actor)) {
             is CommandActor.Available -> access.unit
             is CommandActor.Denied -> return reject(action, access.error.code, access.error.message)
@@ -222,26 +370,35 @@ internal class CommandExecution(private val context: SimulationContext) {
         val stepState = context.currentStepState
         val constructionQueueFull = constructionAppend(action) == true && unit.taskQueue.size == 29
         if (constructionAppend(action) == false) {
-            // A safe, authorized ordinary order clears first, even when its later capability check rejects it.
+            // A safe, authorized ordinary construction/maintenance order clears first, even when its later capability check rejects it.
             // Scheduled orders arrive here only at execution; reservation never clears the current activity.
             stepState.movePlanning.cancel(unit.unitId)
             stepState.pendingFlowStart.remove(unit.unitId)
+            clearQueuedTaskGroupsForUnit(unit, stepState)
             unit.taskQueue = UnitTaskQueue()
             unit.attackCommand = null
+            unit.tacticalCombatTargetId = null
             unit.bomberApproach = null
             unit.cancelRoute(clearRequested = true)
             unit.constructionElapsed = 0f
             unit.constructionWorking = false
         }
-        if ((action is MoveAction || action is PatrolAction) && unit.definition.movement.type == MovementType.NONE) {
+        if ((action is MoveAction || action is AttackMoveAction || action is PatrolAction || action is GuardAction) &&
+            unit.definition.movement.type == MovementType.NONE
+        ) {
             return reject(action, "immobile-unit", "Unit cannot move")
         }
         val result = when (action) {
+            is SurrenderAction -> error("SurrenderAction is handled before unit resolution")
             is UnitAction -> {
                 val offset = unit.definition.attachmentLayout?.offsetActions?.get(action.actionName)
                 if (offset != null) {
                     UnitAttachments.adjustOffset(stepState, unit, action, offset, currentScenario.map)?.let {
                         return reject(action, it.code, it.message)
+                    }
+                    context.matchRules.prepareAutomaticKnowledge()?.let(context.matchRules::commitAutomaticKnowledge)
+                    if (executionStep == null) {
+                        context.matchRules.prepareBuildings(context.automaticVisionSnapshots)?.let(context.matchRules::commitBuildings)
                     }
                     ActionResult.Accepted(action.actionId, listOf(Event("unit-action-attachment-offset-changed", unit.unitId)))
                 } else if (action.actionName == "setRally" && unit.definition.production?.rallyEnabled == true) {
@@ -260,7 +417,14 @@ internal class CommandExecution(private val context: SimulationContext) {
                     ActionResult.Accepted(action.actionId, listOf(Event(if (point == null) "rally-cleared" else "rally-set", unit.unitId)))
                 } else {
                     val error = if (unit.definition.attachmentLayout != null) {
-                        UnitAttachments.request(stepState, unit, action, context.buildingTerrain?.collisionMap ?: currentScenario.map)
+                        UnitAttachments.request(
+                            stepState,
+                            unit,
+                            action,
+                            currentScenario.map,
+                        ) { col, row ->
+                            context.isGroundTargetBlockedForPlayer(unit.ownerPlayerId, MovementType.HOVER, col, row)
+                        }
                     } else if (unit.definition.nuclearSilo != null) {
                         val change = NuclearOrdnance.request(
                             unit,
@@ -268,6 +432,7 @@ internal class CommandExecution(private val context: SimulationContext) {
                             action.cancelQueued,
                             checkNotNull(context.productionLedger),
                             action.target,
+                            nukesEnabled = currentScenario.nukesEnabled,
                         )
                         context.productionLedger = change.ledger
                         change.error
@@ -277,7 +442,9 @@ internal class CommandExecution(private val context: SimulationContext) {
                             action,
                             stepState.actionClock,
                             currentScenario,
-                            context.buildingTerrain?.collisionMap ?: currentScenario.map,
+                            { movementType, col, row ->
+                                context.isGroundTargetBlockedForPlayer(unit.ownerPlayerId, movementType, col, row)
+                            },
                             context.productionLedger,
                             context.simulationTime,
                         )
@@ -295,23 +462,96 @@ internal class CommandExecution(private val context: SimulationContext) {
             }
             is UnloadAction -> {
                 if (!BuildingWork.isReady(unit)) return reject(action, "inactive-unit", "Unfinished units cannot unload")
-                Transport.requestUnload(unit, action.unloading, currentScenario.map)?.let { return reject(action, it.code, it.message) }
-                ActionResult.Accepted(action.actionId, listOf(Event(if (action.unloading) "unload-started" else "unload-cancelled", unit.unitId)))
+                val trState = unit.transportState ?: return reject(action, "not-carrier", "Unit has no transport capability")
+                if (!action.unloading) {
+                    val hadQueuedUnload = unit.tasks.any { it.kind == UnitTaskKind.UNLOAD }
+                    if (hadQueuedUnload) {
+                        val wasHeadUnload = unit.headTask?.kind == UnitTaskKind.UNLOAD
+                        val filtered = unit.tasks.filterNot { it.kind == UnitTaskKind.UNLOAD }
+                        var rebuilt = UnitTaskQueue()
+                        for (t in filtered) rebuilt = rebuilt.append(t)
+                        unit.taskQueue = rebuilt
+                        if (wasHeadUnload) {
+                            stepState.movePlanning.cancel(unit.unitId)
+                            unit.cancelRoute(clearRequested = true)
+                        }
+                    }
+                    if (trState.unloading) {
+                        Transport.requestUnload(unit, false, currentScenario.map)?.let { return reject(action, it.code, it.message) }
+                    } else if (!hadQueuedUnload) {
+                        return reject(action, "not-unloading", "Carrier is not unloading")
+                    }
+                    ActionResult.Accepted(action.actionId, listOf(Event("unload-cancelled", unit.unitId)))
+                } else if (action.target == null && (!action.append || unit.tasks.isEmpty())) {
+                    Transport.requestUnload(unit, true, currentScenario.map)?.let { return reject(action, it.code, it.message) }
+                    ActionResult.Accepted(action.actionId, listOf(Event("unload-started", unit.unitId)))
+                } else {
+                    val mapWidth = currentScenario.map.widthTiles.toDouble() * currentScenario.map.tileWidth
+                    val mapHeight = currentScenario.map.heightTiles.toDouble() * currentScenario.map.tileHeight
+                    if (action.target != null) {
+                        if (!action.target.x.isFinite() || !action.target.y.isFinite() ||
+                            !MapBounds.contains(mapWidth, mapHeight, action.target, 0.0)
+                        ) return reject(action, "invalid-target", "Unload target must be finite and within the map")
+                        if (unit.definition.movement.type == MovementType.NONE || UnitLocomotion.movement(unit).moveSpeed <= 0.0)
+                            return reject(action, "immobile-unit", "Unit cannot move")
+                    }
+                    if (trState.passengerIds.isEmpty() && unit.tasks.none { it.kind == UnitTaskKind.LOAD_UP }) {
+                        return reject(action, "cannot-unload", "Carrier has no passengers to unload")
+                    }
+                    if (unit.definition.transport == TransportProfile.NAUTILUS_SUBMERGED && unit.typeId != "nautilusSubmarineSurface") {
+                        return reject(action, "cannot-unload", "This form retains its produced units")
+                    }
+                    if (!action.append || unit.tasks.isEmpty()) {
+                        stepState.movePlanning.cancel(unit.unitId)
+                        stepState.pendingFlowStart.remove(unit.unitId)
+                        unit.attackCommand = null
+                        unit.tacticalCombatTargetId = null
+                        unit.bomberApproach = null
+                        unit.cancelRoute()
+                    }
+                    if (!action.append) {
+                        clearQueuedTaskGroupsForUnit(unit, stepState)
+                        unit.taskQueue = UnitTaskQueue()
+                    }
+                    val unloadTask = UnitTask(UnitTaskKind.UNLOAD, action.actionId, target = action.target, atStep = action.atStep)
+                    val startedNow = if (action.target != null && unit.tasks.isEmpty() &&
+                        ScreenPlane.distanceSquared(unit.position, action.target) <= 24.0 * 24.0 &&
+                        Transport.requestUnload(unit, true, currentScenario.map) == null
+                    ) {
+                        true
+                    } else {
+                        unit.taskQueue = unit.taskQueue.append(unloadTask)
+                        false
+                    }
+                    ActionResult.Accepted(action.actionId, if (startedNow) listOf(Event("unload-started", unit.unitId)) else emptyList())
+                }
             }
             is LoadAction -> {
                 val target = context.units[action.targetUnitId]?.takeIf {
                     it.carriedBy == null && it.attachment == null && !it.reclaimed &&
                         context.matchRules.isVisibleTo(action.actorPlayerId, it.position, it.nativeTransportPlacement)
                 } ?: return reject(action, "target-unavailable", "Loading target is not available")
-                val change = Transport.request(action, unit, target, context.units)
-                change.error?.let { return reject(action, it.code, it.message) }
-                stepState.movePlanning.cancel(unit.unitId)
-                stepState.pendingFlowStart.remove(unit.unitId)
-                change.boardedUnitId?.let { id ->
-                    cancelBoardedMove(id)
-                    context.units[id]?.let(context.spatialIndex::relocate)
+                if (action.append && unit.tasks.isNotEmpty()) {
+                    validateQueuedLoad(action, unit, target)?.let { return reject(action, it.code, it.message) }
+                    val loadKind = if (action.direction == LoadDirection.INTO) UnitTaskKind.LOAD_INTO else UnitTaskKind.LOAD_UP
+                    unit.taskQueue = unit.taskQueue.append(
+                        UnitTask(loadKind, action.actionId, targetUnitId = target.unitId, atStep = action.atStep),
+                    )
+                    ActionResult.Accepted(action.actionId)
+                } else {
+                    clearQueuedTaskGroupsForUnit(unit, stepState)
+                    val change = Transport.request(action, unit, target, context.units)
+                    change.error?.let { return reject(action, it.code, it.message) }
+                    unit.tacticalCombatTargetId = null
+                    unit.bomberApproach = null
+                    stepState.movePlanning.cancel(unit.unitId)
+                    stepState.pendingFlowStart.remove(unit.unitId)
+                    change.boardedUnitId?.let { id ->
+                        cancelBoardedMove(id)
+                        context.units[id]?.let(context.spatialIndex::relocate)
+                    }
+                    ActionResult.Accepted(action.actionId, listOfNotNull(change.event))
                 }
-                ActionResult.Accepted(action.actionId, listOfNotNull(change.event))
             }
             is AmphibiousFlightAction -> {
                 val state = unit.amphibiousState
@@ -387,11 +627,43 @@ internal class CommandExecution(private val context: SimulationContext) {
             is PatrolAction -> {
                 if (!action.target.x.isFinite() || !action.target.y.isFinite())
                     return reject(action, "invalid-target", "Target coordinates must be finite")
-                val task = UnitTask(UnitTaskKind.PATROL, action.actionId, action.target, atStep = action.atStep)
+                val task = UnitTask(
+                    UnitTaskKind.PATROL,
+                    action.actionId,
+                    action.target,
+                    atStep = action.atStep,
+                    cohortEscort = action.cohortEscort,
+                )
                 if (!action.append || unit.tasks.isEmpty()) {
+                    if (!action.append) clearQueuedTaskGroupsForUnit(unit, stepState)
                     stepState.movePlanning.cancel(unit.unitId)
                     stepState.pendingFlowStart.remove(unit.unitId)
                     unit.attackCommand = null
+                    unit.tacticalCombatTargetId = null
+                    unit.bomberApproach = null
+                    unit.cancelRoute()
+                }
+                unit.taskQueue = (if (action.append) unit.taskQueue else UnitTaskQueue()).append(task)
+                ActionResult.Accepted(action.actionId)
+            }
+            is GuardAction -> {
+                val mapW = currentScenario.map.widthTiles.toDouble() * currentScenario.map.tileWidth
+                val mapH = currentScenario.map.heightTiles.toDouble() * currentScenario.map.tileHeight
+                validateGuard(action, unit, currentScenario, mapW, mapH)?.let { return reject(action, it.code, it.message) }
+                val task = UnitTask(
+                    kind = UnitTaskKind.GUARD,
+                    actionId = action.actionId,
+                    target = action.target,
+                    targetUnitId = action.targetUnitId,
+                    atStep = action.atStep,
+                    cohortEscort = action.cohortEscort,
+                )
+                if (!action.append || unit.tasks.isEmpty()) {
+                    if (!action.append) clearQueuedTaskGroupsForUnit(unit, stepState)
+                    stepState.movePlanning.cancel(unit.unitId)
+                    stepState.pendingFlowStart.remove(unit.unitId)
+                    unit.attackCommand = null
+                    unit.tacticalCombatTargetId = null
                     unit.bomberApproach = null
                     unit.cancelRoute()
                 }
@@ -416,16 +688,29 @@ internal class CommandExecution(private val context: SimulationContext) {
             }
             is AttackAction -> {
                 validateAttack(action, unit)?.let { return reject(action, it.code, it.message) }
-                stepState.movePlanning.cancel(unit.unitId)
-                stepState.pendingFlowStart.remove(unit.unitId)
-                unit.cancelRoute()
-                unit.taskQueue = UnitTaskQueue().append(
-                    UnitTask(UnitTaskKind.ATTACK, action.actionId, targetUnitId = action.targetUnitId, atStep = action.atStep),
-                )
-                unit.attackCommand = ManualAttackCommand(action.targetUnitId, action.actionId, action.atStep)
-                unit.bomberApproach = null
-                unit.lastAttackPathAttemptStep = null
-                ActionResult.Accepted(action.actionId, listOf(Event("attack-started", unit.unitId)))
+                if (action.append && unit.tasks.isNotEmpty()) {
+                    val task = UnitTask(
+                        UnitTaskKind.ATTACK,
+                        action.actionId,
+                        targetUnitId = action.targetUnitId,
+                        atStep = action.atStep,
+                        queuedPendingStart = true,
+                    )
+                    unit.taskQueue = unit.taskQueue.append(task)
+                    ActionResult.Accepted(action.actionId)
+                } else {
+                    clearQueuedTaskGroupsForUnit(unit, stepState)
+                    val task = UnitTask(UnitTaskKind.ATTACK, action.actionId, targetUnitId = action.targetUnitId, atStep = action.atStep)
+                    stepState.movePlanning.cancel(unit.unitId)
+                    stepState.pendingFlowStart.remove(unit.unitId)
+                    unit.cancelRoute()
+                    unit.taskQueue = UnitTaskQueue().append(task)
+                    unit.attackCommand = ManualAttackCommand(action.targetUnitId, action.actionId, action.atStep)
+                    unit.tacticalCombatTargetId = null
+                    unit.bomberApproach = null
+                    unit.lastAttackPathAttemptStep = null
+                    ActionResult.Accepted(action.actionId, listOf(Event("attack-started", unit.unitId)))
+                }
             }
             is SelectAction -> {
                 if (!context.matchRules.isVisibleTo(action.actorPlayerId, unit.position, unit.nativeTransportPlacement))
@@ -435,161 +720,59 @@ internal class CommandExecution(private val context: SimulationContext) {
             is StopAction -> {
                 stepState.movePlanning.cancel(unit.unitId)
                 stepState.pendingFlowStart.remove(unit.unitId)
+                clearQueuedTaskGroupsForUnit(unit, stepState)
                 unit.attackCommand = null
+                unit.tacticalCombatTargetId = null
                 unit.bomberApproach = null
                 unit.taskQueue = UnitTaskQueue()
                 unit.clearWeaponTargets()
                 unit.cancelRoute(clearRequested = true)
                 ActionResult.Accepted(action.actionId, listOf(Event("movement-cancelled", unit.unitId)))
             }
-            is MoveAction -> {
-                if (!action.target.x.isFinite() || !action.target.y.isFinite()) {
+            is MoveAction, is AttackMoveAction -> {
+                val target = if (action is MoveAction) action.target else (action as AttackMoveAction).target
+                val append = if (action is MoveAction) action.append else (action as AttackMoveAction).append
+                val cohortEscort = if (action is MoveAction) action.cohortEscort else (action as AttackMoveAction).cohortEscort
+                val kind = if (action is MoveAction) UnitTaskKind.MOVE else UnitTaskKind.ATTACK_MOVE
+                if (!target.x.isFinite() || !target.y.isFinite()) {
                     return reject(action, "invalid-target", "Target coordinates must be finite")
                 }
                 if (!MapBounds.contains(
                         currentScenario.map.widthTiles.toDouble() * currentScenario.map.tileWidth,
                         currentScenario.map.heightTiles.toDouble() * currentScenario.map.tileHeight,
-                        action.target,
+                        target,
                         0.0,
                     )
                 ) return reject(action, "invalid-target", "Target is outside the map")
                 if (UnitLocomotion.movement(unit).moveSpeed <= 0.0)
                     return reject(action, "immobile-unit", "Unit cannot move")
-                unit.attackCommand = null
-                unit.bomberApproach = null
-                unit.amphibiousState?.takeIf { it.terrainPausedMove }?.let {
-                    unit.amphibiousState = it.copy(terrainPausedMove = false)
-                }
-                unit.pauseRoute()
-                unit.updateNavigation { it.withMoveArrival(null) }
-                unit.taskQueue = UnitTaskQueue().append(
-                    UnitTask(UnitTaskKind.MOVE, action.actionId, action.target, atStep = action.atStep),
+                val isQueuedAppend = append && unit.tasks.isNotEmpty()
+                val task = UnitTask(
+                    kind = kind,
+                    actionId = action.actionId,
+                    target = target,
+                    atStep = action.atStep,
+                    cohortEscort = cohortEscort,
+                    queuedPendingStart = isQueuedAppend,
                 )
-                val optMovement = UnitLocomotion.movement(unit)
-                val optShape = unit.definition.movementCollision
-                if (optMovement.type != MovementType.NONE && unit.birthRemaining <= 0f &&
-                    optShape is MovementCollisionShape.Circle
-                ) {
-                    val dx = action.target.x - unit.position.x
-                    val dy = action.target.y - unit.position.y
-                    val dist = kotlin.math.hypot(dx, dy)
-                    if (dist > 1e-4) {
-                        val optMap = currentScenario.map
-                        val startCol = MapBounds.cell(unit.position.x, optMap.tileWidth, optMap.widthTiles)
-                        val startRow = MapBounds.cell(unit.position.y, optMap.tileHeight, optMap.heightTiles)
-                        val goalCol = MapBounds.cell(action.target.x, optMap.tileWidth, optMap.widthTiles)
-                        val goalRow = MapBounds.cell(action.target.y, optMap.tileHeight, optMap.heightTiles)
-                        val sharedOptTerrain = if (optMovement.type == MovementType.AIR) null
-                        else context.sharedFlowTerrainFor(unit.ownerPlayerId, optMap, optMovement.type)
-                        val targetReachable = if (sharedOptTerrain == null) true
-                        else if (sharedOptTerrain.isCellConnected(startCol, startRow, goalCol, goalRow)) true
-                        else if (context.buildingKnowledge[unit.ownerPlayerId]?.cells?.isNotEmpty() == true) {
-                            val unitOptTerrain = context.planningTerrainFor(unit, optMap)
-                            unitOptTerrain !== sharedOptTerrain && unitOptTerrain.isCellConnected(startCol, startRow, goalCol, goalRow)
-                        } else false
-                        if (targetReachable) {
-                            val probeDist = minOf(dist, minOf(optMap.tileWidth, optMap.tileHeight).toDouble())
-                            val probe = Position(unit.position.x + dx / dist * probeDist, unit.position.y + dy / dist * probeDist)
-                            if (sharedOptTerrain == null ||
-                                PlanningSegmentClearance.allows(context.planningTerrainFor(unit, optMap), unit.position, probe, context.routeRadius(unit))
-                            ) {
-                                unit.updateNavigation { it.withOptimisticSteerTarget(action.target) }
-                            }
-                        }
-                    }
-                }
-                stepState.pendingFlowStart.remove(unit.unitId)
-                val effectiveMode = when {
-                    group != null && group.traversalMode == TraversalMode.COHORT_ESCORT -> TraversalMode.COHORT_ESCORT
-                    action.cohortEscort -> TraversalMode.COHORT_ESCORT
-                    else -> TraversalMode.INDEPENDENT
-                }
-                val flowDirectEligible = context.trafficSeparationEnabled &&
-                    group != null &&
-                    group.flowFieldEligible &&
-                    unit.birthRemaining <= 0f &&
-                    optMovement.type != MovementType.AIR &&
-                    optMovement.type != MovementType.NONE
-                if (flowDirectEligible) {
-                    val mType = optMovement.type
-                    val ownTerrainR = maxOf(1.0, ChunkedFlowFieldAdapter.flowPassabilityRadius(unit, currentScenario.map.tileWidth, currentScenario.map.tileHeight))
-                    val sharedEscortR = if (effectiveMode == TraversalMode.COHORT_ESCORT) {
-                        group.sharedCorridorRadiusByMovement[mType]
-                    } else null
-                    val terrainR = if (sharedEscortR != null) maxOf(ownTerrainR, sharedEscortR) else ownTerrainR
-                    val maxGroupR = maxOf(
-                        terrainR,
-                        group.maxRadiusByMovement[mType] ?: terrainR,
-                    )
-                    val terrain = context.sharedFlowTerrainFor(unit.ownerPlayerId, currentScenario.map, mType)
-                    val uCol = MapBounds.cell(unit.position.x, currentScenario.map.tileWidth, currentScenario.map.widthTiles)
-                    val uRow = MapBounds.cell(unit.position.y, currentScenario.map.tileHeight, currentScenario.map.heightTiles)
-                    val gCol = MapBounds.cell(group.click.x, currentScenario.map.tileWidth, currentScenario.map.widthTiles)
-                    val gRow = MapBounds.cell(group.click.y, currentScenario.map.tileHeight, currentScenario.map.heightTiles)
-                    val isRectUnit = unit.definition.movementCollision is MovementCollisionShape.Rectangle
-                    val rectInOpenWater = !isRectUnit ||
-                        terrain.clearanceField().clearanceRings(uCol, uRow) >= ChunkedFlowFieldAdapter.clearanceBandFor(terrain, terrainR)
-                    val srcComp = stepState.flowFields.resolveSourceComponent(terrain, terrainR, gCol, gRow, uCol, uRow)
-                    val flowField = if (rectInOpenWater) stepState.flowFields.ensureFieldForGroup(
-                        ownerId = unit.ownerPlayerId,
-                        movementType = mType,
-                        unitRadius = terrainR,
-                        maxGroupRadius = maxGroupR,
-                        terrain = terrain,
-                        goalWorld = group.click,
-                        stepIndex = context.stepIndex,
-                        sourceComponentId = srcComp,
-                    ) else null
-                    if (flowField != null && context.pathDiagnostics != null && stepState.flowFields.consumeInitialDiagnostic(flowField)) {
-                        context.pathDiagnostics?.add(
-                            PathSearchSample(
-                                action.actionId,
-                                unit.unitId,
-                                action.atStep,
-                                context.knowledgeStores != null && context.knowledgeRules?.pathSource == PathInformationSource.PLAYER_KNOWLEDGE,
-                                PathSearchOutcome.FOUND,
-                                0L, 0L, 1L, 0L, 0L, 0L, 0L, 0L, 0L, 1,
-                                reason = PathSearchReason.USER_MOVE,
-                                executionStep = context.stepIndex,
-                                searchTarget = flowField.effectiveGoalWorld,
-                                searchStart = unit.position,
-                            ),
-                        )
-                    }
-                    unit.updateNavigation {
-                        it.withLandingMember(LandingMember(group))
-                            .withMotionContract(MotionContract.sharedCluster(group.click, traversalMode = effectiveMode))
-                    }
-                    val goalBlocked = terrain.isBlocked(gCol, gRow)
-                    val immobilePocket = srcComp != 0 &&
-                        stepState.flowFields.isSingleCellImmobilePocket(terrain, terrainR, uCol, uRow)
-                    if (flowField == null || (goalBlocked && srcComp == 0) || immobilePocket) {
-                        stepState.movePlanning.enqueue(action, selectionSize = group.members.size)
-                    } else {
-                        stepState.movePlanning.cancel(unit.unitId)
-                        stepState.pendingFlowStart.add(unit.unitId)
-                    }
-                } else if (group != null && unit.birthRemaining <= 0f && optMovement.type != MovementType.AIR) {
-                    unit.updateNavigation {
-                        it.withLandingMember(LandingMember(group))
-                            .withMotionContract(MotionContract.sharedCluster(group.click, traversalMode = effectiveMode))
-                    }
-                    stepState.movePlanning.enqueue(action, selectionSize = group.members.size)
-                } else if (group != null && effectiveMode == TraversalMode.COHORT_ESCORT && unit.birthRemaining <= 0f && optMovement.type == MovementType.AIR) {
-                    unit.updateNavigation {
-                        it.withLandingMember(LandingMember(group))
-                            .withMotionContract(MotionContract.pointMove(action.target, traversalMode = TraversalMode.COHORT_ESCORT))
-                    }
-                    stepState.movePlanning.enqueue(action, selectionSize = 1)
+                if (isQueuedAppend) {
+                    if (group != null) stepState.queuedTaskGroups[task.actionId] = group
+                    unit.taskQueue = unit.taskQueue.append(task)
                 } else {
-                    unit.updateNavigation { it.withMotionContract(MotionContract.pointMove(action.target, traversalMode = effectiveMode)) }
-                    stepState.movePlanning.enqueue(action, selectionSize = 1)
+                    clearQueuedTaskGroupsForUnit(unit, stepState)
+                    if (group != null && kind == UnitTaskKind.ATTACK_MOVE) {
+                        stepState.queuedTaskGroups[task.actionId] = group
+                    }
+                    unit.taskQueue = UnitTaskQueue().append(task)
+                    activatePointMarchTask(unit, task, currentScenario, stepState, groupOverride = group, emitOptimisticSteer = true)
                 }
                 ActionResult.Accepted(action.actionId)
             }
         }
-        if (action is StopAction || action is MoveAction || action is AttackAction ||
-            action is PatrolAction && !action.append
+        if (action is StopAction || action is MoveAction || action is AttackMoveAction || action is AttackAction ||
+            action is GuardAction && !action.append ||
+            action is PatrolAction && !action.append ||
+            (action is UnloadAction && action.unloading && action.target != null && !action.append)
         ) {
             unit.constructionElapsed = 0f
             unit.constructionWorking = false
@@ -603,6 +786,165 @@ internal class CommandExecution(private val context: SimulationContext) {
         context.pendingEvents += publishedResult.events
         context.invalidateObservation()
         return publishedResult
+    }
+
+    private fun activatePointMarchTask(
+        unit: MutableUnit,
+        task: UnitTask,
+        currentScenario: Scenario,
+        stepState: StepState,
+        groupOverride: GroupMoveRequest? = stepState.queuedTaskGroups[task.actionId],
+        emitOptimisticSteer: Boolean = true,
+    ) {
+        val target = checkNotNull(task.target)
+        unit.attackCommand = null
+        unit.tacticalCombatTargetId = null
+        unit.bomberApproach = null
+        unit.amphibiousState?.takeIf { it.terrainPausedMove }?.let {
+            unit.amphibiousState = it.copy(terrainPausedMove = false)
+        }
+        unit.pauseRoute()
+        unit.updateNavigation { it.withMoveArrival(null) }
+        val optMovement = UnitLocomotion.movement(unit)
+        val optShape = unit.definition.movementCollision
+        if (emitOptimisticSteer && optMovement.type != MovementType.NONE && unit.birthRemaining <= 0f &&
+            optShape is MovementCollisionShape.Circle
+        ) {
+            val dx = target.x - unit.position.x
+            val dy = target.y - unit.position.y
+            val dist = kotlin.math.hypot(dx, dy)
+            if (dist > 1e-4) {
+                val optMap = currentScenario.map
+                val startCol = MapBounds.cell(unit.position.x, optMap.tileWidth, optMap.widthTiles)
+                val startRow = MapBounds.cell(unit.position.y, optMap.tileHeight, optMap.heightTiles)
+                val goalCol = MapBounds.cell(target.x, optMap.tileWidth, optMap.widthTiles)
+                val goalRow = MapBounds.cell(target.y, optMap.tileHeight, optMap.heightTiles)
+                val sharedOptTerrain = if (optMovement.type == MovementType.AIR) null
+                else context.sharedFlowTerrainFor(unit.ownerPlayerId, optMap, optMovement.type)
+                val targetReachable = if (sharedOptTerrain == null) true
+                else if (sharedOptTerrain.isCellConnected(startCol, startRow, goalCol, goalRow)) true
+                else if (context.buildingKnowledge[unit.ownerPlayerId]?.cells?.isNotEmpty() == true) {
+                    val unitOptTerrain = context.planningTerrainFor(unit, optMap)
+                    unitOptTerrain !== sharedOptTerrain && unitOptTerrain.isCellConnected(startCol, startRow, goalCol, goalRow)
+                } else false
+                if (targetReachable) {
+                    val probeDist = minOf(dist, minOf(optMap.tileWidth, optMap.tileHeight).toDouble())
+                    val probe = Position(unit.position.x + dx / dist * probeDist, unit.position.y + dy / dist * probeDist)
+                    if (sharedOptTerrain == null ||
+                        PlanningSegmentClearance.allows(context.planningTerrainFor(unit, optMap), unit.position, probe, context.routeRadius(unit))
+                    ) {
+                        unit.updateNavigation { it.withOptimisticSteerTarget(target) }
+                    }
+                }
+            }
+        }
+        stepState.pendingFlowStart.remove(unit.unitId)
+        val group = groupOverride
+        val effectiveMode = when {
+            group != null && group.traversalMode == TraversalMode.COHORT_ESCORT -> TraversalMode.COHORT_ESCORT
+            task.cohortEscort -> TraversalMode.COHORT_ESCORT
+            else -> TraversalMode.INDEPENDENT
+        }
+        val syntheticMove = MoveAction(
+            actionId = task.actionId,
+            actorPlayerId = unit.ownerPlayerId,
+            unitId = unit.unitId,
+            target = target,
+            world = context.world,
+            atStep = task.atStep,
+            cohortEscort = effectiveMode == TraversalMode.COHORT_ESCORT,
+        )
+        val flowDirectEligible = context.trafficSeparationEnabled &&
+            group != null &&
+            group.flowFieldEligible &&
+            unit.birthRemaining <= 0f &&
+            optMovement.type != MovementType.AIR &&
+            optMovement.type != MovementType.NONE
+        if (flowDirectEligible) {
+            val mType = optMovement.type
+            val ownTerrainR = maxOf(1.0, ChunkedFlowFieldAdapter.flowPassabilityRadius(unit, currentScenario.map.tileWidth, currentScenario.map.tileHeight))
+            val sharedEscortR = if (effectiveMode == TraversalMode.COHORT_ESCORT) {
+                group.sharedCorridorRadiusByMovement[mType]
+            } else null
+            val terrainR = if (sharedEscortR != null) maxOf(ownTerrainR, sharedEscortR) else ownTerrainR
+            val maxGroupR = maxOf(
+                terrainR,
+                group.maxRadiusByMovement[mType] ?: terrainR,
+            )
+            val terrain = context.sharedFlowTerrainFor(unit.ownerPlayerId, currentScenario.map, mType)
+            val uCol = MapBounds.cell(unit.position.x, currentScenario.map.tileWidth, currentScenario.map.widthTiles)
+            val uRow = MapBounds.cell(unit.position.y, currentScenario.map.tileHeight, currentScenario.map.heightTiles)
+            val gCol = MapBounds.cell(group.click.x, currentScenario.map.tileWidth, currentScenario.map.widthTiles)
+            val gRow = MapBounds.cell(group.click.y, currentScenario.map.tileHeight, currentScenario.map.heightTiles)
+            val isRectUnit = unit.definition.movementCollision is MovementCollisionShape.Rectangle
+            val rectInOpenWater = !isRectUnit ||
+                terrain.clearanceField().clearanceRings(uCol, uRow) >= ChunkedFlowFieldAdapter.clearanceBandFor(terrain, terrainR)
+            val srcComp = stepState.flowFields.resolveSourceComponent(terrain, terrainR, gCol, gRow, uCol, uRow)
+            val flowField = if (rectInOpenWater) stepState.flowFields.ensureFieldForGroup(
+                ownerId = unit.ownerPlayerId,
+                movementType = mType,
+                unitRadius = terrainR,
+                maxGroupRadius = maxGroupR,
+                terrain = terrain,
+                goalWorld = group.click,
+                stepIndex = context.stepIndex,
+                sourceComponentId = srcComp,
+            ) else null
+            if (flowField != null && context.pathDiagnostics != null && stepState.flowFields.consumeInitialDiagnostic(flowField)) {
+                context.pathDiagnostics?.add(
+                    PathSearchSample(
+                        task.actionId,
+                        unit.unitId,
+                        task.atStep,
+                        context.knowledgeStores != null && context.knowledgeRules?.pathSource == PathInformationSource.PLAYER_KNOWLEDGE,
+                        PathSearchOutcome.FOUND,
+                        0L, 0L, 1L, 0L, 0L, 0L, 0L, 0L, 0L, 1,
+                        reason = PathSearchReason.USER_MOVE,
+                        executionStep = context.stepIndex,
+                        searchTarget = flowField.effectiveGoalWorld,
+                        searchStart = unit.position,
+                    ),
+                )
+            }
+            val existingLanding = unit.landingMember?.takeIf { it.group === group && !it.parked }
+            unit.updateNavigation {
+                it.withLandingMember(existingLanding ?: LandingMember(group))
+                    .withMotionContract(MotionContract.sharedCluster(group.click, traversalMode = effectiveMode))
+            }
+            val goalBlocked = terrain.isBlocked(gCol, gRow)
+            val immobilePocket = srcComp != 0 &&
+                stepState.flowFields.isSingleCellImmobilePocket(terrain, terrainR, uCol, uRow)
+            if (flowField == null || (goalBlocked && srcComp == 0) || immobilePocket) {
+                stepState.movePlanning.enqueue(syntheticMove, selectionSize = group.members.size)
+            } else {
+                stepState.movePlanning.cancel(unit.unitId)
+                stepState.pendingFlowStart.add(unit.unitId)
+            }
+        } else if (group != null && unit.birthRemaining <= 0f && optMovement.type != MovementType.AIR) {
+            val existingLanding = unit.landingMember?.takeIf { it.group === group && !it.parked }
+            unit.updateNavigation {
+                it.withLandingMember(existingLanding ?: LandingMember(group))
+                    .withMotionContract(MotionContract.sharedCluster(group.click, traversalMode = effectiveMode))
+            }
+            stepState.movePlanning.enqueue(syntheticMove, selectionSize = group.members.size)
+        } else if (group != null && effectiveMode == TraversalMode.COHORT_ESCORT && unit.birthRemaining <= 0f && optMovement.type == MovementType.AIR) {
+            val existingLanding = unit.landingMember?.takeIf { it.group === group && !it.parked }
+            unit.updateNavigation {
+                it.withLandingMember(existingLanding ?: LandingMember(group))
+                    .withMotionContract(MotionContract.pointMove(target, traversalMode = TraversalMode.COHORT_ESCORT))
+            }
+            stepState.movePlanning.enqueue(syntheticMove, selectionSize = 1)
+        } else {
+            unit.updateNavigation { it.withMotionContract(MotionContract.pointMove(target, traversalMode = effectiveMode)) }
+            stepState.movePlanning.enqueue(syntheticMove, selectionSize = 1)
+        }
+    }
+
+    private fun clearQueuedTaskGroupsForUnit(unit: MutableUnit, stepState: StepState) {
+        if (stepState.queuedTaskGroups.isEmpty() || unit.tasks.isEmpty()) return
+        for (t in unit.tasks) {
+            stepState.queuedTaskGroups.remove(t.actionId)
+        }
     }
 
     private fun constructionAppend(action: Action): Boolean? = when (action) {
@@ -632,7 +974,13 @@ internal class CommandExecution(private val context: SimulationContext) {
             UnitTaskKind.BUILD -> task.target ?: fallback
             UnitTaskKind.CONSTRUCT, UnitTaskKind.RECLAIM -> context.units[task.targetUnitId]?.position ?: fallback
             UnitTaskKind.ATTACK -> unit.attackCommand?.targetUnitId?.let { context.units[it]?.position } ?: fallback
+            UnitTaskKind.ATTACK_MOVE -> unit.tacticalCombatTargetId?.let { context.units[it]?.position } ?: task.target ?: fallback
+            UnitTaskKind.GUARD -> unit.tacticalCombatTargetId?.let { context.units[it]?.position }
+                ?: task.targetUnitId?.let { context.units[it]?.position }
+                ?: task.target
+                ?: fallback
             UnitTaskKind.PATROL -> unit.primaryCombatTargetId?.let { context.units[it]?.position } ?: task.target ?: fallback
+            UnitTaskKind.UNLOAD -> task.target ?: fallback
             else -> fallback
         }
     }
@@ -640,8 +988,11 @@ internal class CommandExecution(private val context: SimulationContext) {
     fun onMotionArrivalCompleted(unit: MutableUnit, completedMoveId: String?) {
         val head = unit.tasks.firstOrNull() ?: return
         if (head.kind == UnitTaskKind.MOVE ||
+            (head.kind == UnitTaskKind.ATTACK_MOVE && unit.tacticalCombatTargetId == null &&
+                (completedMoveId == null || completedMoveId == head.actionId)) ||
             (completedMoveId != null && head.actionId == completedMoveId && head.motionContract?.goal?.completesOnCapture == true)
         ) {
+            context.currentStepState.queuedTaskGroups.remove(head.actionId)
             unit.taskQueue = unit.taskQueue.pop()
         }
     }
@@ -653,7 +1004,7 @@ internal class CommandExecution(private val context: SimulationContext) {
         if (!planning.pending(unitId) && !removedFlow) return
         planning.cancel(unitId)
         val passenger = context.units.getValue(unitId)
-        if (passenger.tasks.firstOrNull()?.kind == UnitTaskKind.MOVE) passenger.taskQueue = passenger.taskQueue.pop()
+        if (passenger.tasks.firstOrNull()?.kind?.isPointMarch == true) passenger.taskQueue = passenger.taskQueue.pop()
     }
 
     fun advanceUnitQueuedMoveHandoff(
@@ -666,7 +1017,7 @@ internal class CommandExecution(private val context: SimulationContext) {
         val head = unit.headTask
         val nextTask = unit.secondTask
         if (head?.factoryExit == true &&
-            nextTask != null && nextTask.kind == UnitTaskKind.MOVE && nextTask.startsAfterFactoryExit &&
+            nextTask != null && nextTask.kind.isPointMarch && nextTask.startsAfterFactoryExit &&
             unit.definition.movement.type != MovementType.NONE &&
             unit.birthRemaining == 0f &&
             hasClearedProducerFootprint(unit, currentScenario.map)
@@ -675,44 +1026,70 @@ internal class CommandExecution(private val context: SimulationContext) {
             val planT0 = if (loopTimers != null) System.nanoTime() else 0L
             startFactoryRallyHandoff(unit, nextTask, currentScenario.map, step.stepIndex, candidate)
             if (loopTimers != null) loopTimers[0] += (System.nanoTime() - planT0).coerceAtLeast(0L)
-            if (unit.moveTarget == null && !candidate.state.movePlanning.hasPendingTactical(unit.unitId)) {
+            if (unit.headTask === nextTask && unit.moveTarget == null && !candidate.state.movePlanning.hasPendingTactical(unit.unitId)) {
+                candidate.state.queuedTaskGroups.remove(nextTask.actionId)
                 unit.taskQueue = unit.taskQueue.pop()
             }
         } else {
             if (unit.moveTarget == null && head?.factoryExit == true && unit.birthRemaining == 0f)
                 unit.taskQueue = unit.taskQueue.pop()
-            val queuedMove = unit.headTask?.takeIf { it.kind == UnitTaskKind.MOVE }
-            if (queuedMove != null && (
-                    queuedMove.startsAfterFactoryExit && unit.birthRemaining == 0f ||
-                        unit.definition.groundHeight != null || NautilusRules.supports(unit.definition)
-                    ) &&
-                unit.definition.movement.type != MovementType.NONE && unit.moveTarget == null &&
+            val queuedMove = unit.headTask?.takeIf {
+                it.kind.isPointMarch && (it.kind != UnitTaskKind.ATTACK_MOVE || unit.tacticalCombatTargetId == null)
+            }
+            if (queuedMove != null &&
+                unit.definition.movement.type != MovementType.NONE &&
+                unit.moveTarget == null &&
                 !candidate.state.movePlanning.pending(unit.unitId) &&
                 unit.unitId !in candidate.state.pendingFlowStart
             ) {
-                val planT0 = if (loopTimers != null) System.nanoTime() else 0L
-                if (queuedMove.startsAfterFactoryExit) {
-                    startFactoryRallyHandoff(unit, queuedMove, currentScenario.map, step.stepIndex, candidate)
-                } else {
-                    val qTarget = checkNotNull(queuedMove.target)
-                    val qContract = queuedMove.motionContract ?: MotionContract.pointMove(
-                        target = qTarget,
-                        allowShortReverse = !queuedMove.factoryExit,
-                        gatheringTarget = if (queuedMove.factoryExit) null else qTarget,
-                    )
-                    unit.updateNavigation {
-                        it.bindCommandTarget(
-                            target = qTarget,
-                            originMoveId = queuedMove.actionId,
-                            originAtStep = queuedMove.atStep,
-                            contract = qContract,
-                        )
+                if (queuedMove.queuedPendingStart) {
+                    val activated = queuedMove.copy(queuedPendingStart = false)
+                    unit.taskQueue = unit.taskQueue.replaceHead(activated)
+                    val savedGroup = if (activated.kind == UnitTaskKind.MOVE) {
+                        candidate.state.queuedTaskGroups.remove(activated.actionId)
+                    } else {
+                        candidate.state.queuedTaskGroups[activated.actionId]
                     }
-                    resumeProductionRoute(unit, currentScenario.map, step.stepIndex)
-                }
-                if (loopTimers != null) loopTimers[0] += (System.nanoTime() - planT0).coerceAtLeast(0L)
-                if (unit.moveTarget == null && !candidate.state.movePlanning.hasPendingTactical(unit.unitId) && queuedMove.startsAfterFactoryExit) {
-                    unit.taskQueue = unit.taskQueue.pop()
+                    activatePointMarchTask(
+                        unit,
+                        activated,
+                        currentScenario,
+                        candidate.state,
+                        groupOverride = savedGroup,
+                        emitOptimisticSteer = true,
+                    )
+                } else if (
+                    queuedMove.startsAfterFactoryExit && unit.birthRemaining == 0f ||
+                    unit.definition.groundHeight != null ||
+                    NautilusRules.supports(unit.definition)
+                ) {
+                    val planT0 = if (loopTimers != null) System.nanoTime() else 0L
+                    if (queuedMove.startsAfterFactoryExit) {
+                        startFactoryRallyHandoff(unit, queuedMove, currentScenario.map, step.stepIndex, candidate)
+                    } else {
+                        val qTarget = checkNotNull(queuedMove.target)
+                        val qMode = if (queuedMove.cohortEscort) TraversalMode.COHORT_ESCORT else TraversalMode.INDEPENDENT
+                        val qContract = queuedMove.motionContract ?: MotionContract.pointMove(
+                            target = qTarget,
+                            allowShortReverse = !queuedMove.factoryExit,
+                            gatheringTarget = if (queuedMove.factoryExit) null else qTarget,
+                            traversalMode = qMode,
+                        )
+                        unit.updateNavigation {
+                            it.bindCommandTarget(
+                                target = qTarget,
+                                originMoveId = queuedMove.actionId,
+                                originAtStep = queuedMove.atStep,
+                                contract = qContract,
+                            )
+                        }
+                        resumeProductionRoute(unit, currentScenario.map, step.stepIndex)
+                    }
+                    if (loopTimers != null) loopTimers[0] += (System.nanoTime() - planT0).coerceAtLeast(0L)
+                    if (unit.headTask === queuedMove && unit.moveTarget == null && !candidate.state.movePlanning.hasPendingTactical(unit.unitId) && queuedMove.startsAfterFactoryExit) {
+                        candidate.state.queuedTaskGroups.remove(queuedMove.actionId)
+                        unit.taskQueue = unit.taskQueue.pop()
+                    }
                 }
             }
         }
@@ -886,7 +1263,17 @@ internal class CommandExecution(private val context: SimulationContext) {
             }
             is TacticalRouteResolution.Unreachable -> {
                 if (FactoryExit.isNativeSeaDeparture(unit)) return
+                val head = unit.tasks.firstOrNull()
+                val hk = head?.kind
+                val isActivePointMarch = hk?.isPointMarch == true && unit.tacticalCombatTargetId == null
+                val pauseAmphibious = isActivePointMarch && unit.amphibiousState != null
                 unit.cancelRoute()
+                if (isActivePointMarch && !pauseAmphibious && !head.factoryExit &&
+                    (unit.tasks.size > 1 || hk == UnitTaskKind.ATTACK_MOVE)
+                ) {
+                    context.currentStepState.queuedTaskGroups.remove(head.actionId)
+                    unit.taskQueue = unit.taskQueue.pop()
+                }
                 context.pendingEvents += Event("movement-cancelled", unit.unitId)
                 context.pendingEvents += Event("path-unreachable", unit.unitId)
             }
@@ -938,8 +1325,9 @@ internal class CommandExecution(private val context: SimulationContext) {
             if (!fits) {
                 unit.cancelRoute()
             } else {
-                val contract = task.motionContract
+                val baseContract = task.motionContract
                     ?: if (enemy == null) MotionContract.patrolLeg(target) else MotionContract.pursuitPoint(target)
+                val contract = if (task.cohortEscort) baseContract.copy(traversalMode = TraversalMode.COHORT_ESCORT) else baseContract
                 unit.updateNavigation {
                     it.bindCommandTarget(target = target, originMoveId = task.actionId, originAtStep = task.atStep, contract = contract)
                 }
@@ -966,8 +1354,9 @@ internal class CommandExecution(private val context: SimulationContext) {
             TacticalRouteResolution.Pending -> Unit
             is TacticalRouteResolution.Unreachable -> unit.cancelRoute()
             is TacticalRouteResolution.Ready -> {
-                val contract = task.motionContract
+                val baseContract = task.motionContract
                     ?: if (enemy == null) MotionContract.patrolLeg(target) else MotionContract.pursuitPoint(target)
+                val contract = if (task.cohortEscort) baseContract.copy(traversalMode = TraversalMode.COHORT_ESCORT) else baseContract
                 unit.updateNavigation {
                     it.bindCommandTarget(
                         target = target,
@@ -1165,6 +1554,10 @@ internal class CommandExecution(private val context: SimulationContext) {
             is TacticalRouteResolution.Unreachable -> {
                 unit.lastAttackPathAttemptStep = executionStep
                 unit.cancelRoute()
+                if (unit.tasks.size > 1 && unit.tasks.firstOrNull()?.kind == UnitTaskKind.ATTACK) {
+                    unit.attackCommand = null
+                    unit.taskQueue = unit.taskQueue.pop()
+                }
                 context.pendingEvents += Event("path-unreachable", unit.unitId)
             }
             is TacticalRouteResolution.Ready -> {
@@ -1190,6 +1583,785 @@ internal class CommandExecution(private val context: SimulationContext) {
                     context.plannedKnowledgeRevision(unit),
                     context.plannedBuildingRevision(unit),
                 )
+            }
+        }
+    }
+
+    /**
+     * Bounded per-step tactical task dispatcher (`ENG-P018-005`):
+     * - Automatically skips dead/completed/invalid intermediate tasks (`ATTACK`, `UNLOAD`, `GUARD` with dead ward)
+     *   in O(1) with strict queue-shrink termination (`<= 30` pops);
+     * - Executes `PATROL`, `ATTACK`, `ATTACK_MOVE`, `GUARD`, and `UNLOAD` active head tasks cleanly.
+     */
+    fun advanceTacticalTasks(
+        unit: MutableUnit,
+        currentScenario: Scenario,
+        step: Step,
+        @Suppress("UNUSED_PARAMETER") candidate: CandidateStep,
+        previousRequest: Boolean,
+        loopTimers: LongArray?,
+    ) {
+        val map = currentScenario.map
+        for (iteration in 0 until 32) {
+            val head = unit.headTask
+            if (head == null) {
+                if (unit.attackCommand != null) {
+                    val planT0 = if (loopTimers != null) System.nanoTime() else 0L
+                    updateAttackRoute(unit, map, step.stepIndex)
+                    if (loopTimers != null) loopTimers[0] += (System.nanoTime() - planT0).coerceAtLeast(0L)
+                } else {
+                    unit.tacticalCombatTargetId = null
+                }
+                return
+            }
+            if (head.kind != UnitTaskKind.ATTACK && unit.attackCommand != null) {
+                unit.attackCommand = null
+            }
+            if (head.kind != UnitTaskKind.ATTACK_MOVE && head.kind != UnitTaskKind.GUARD && unit.tacticalCombatTargetId != null) {
+                unit.tacticalCombatTargetId = null
+            }
+            when (head.kind) {
+                UnitTaskKind.BUILD, UnitTaskKind.CONSTRUCT, UnitTaskKind.RECLAIM -> {
+                    // If a queued construction task popped into head after an earlier tactical task finished in the same tick,
+                    // updateConstruction will service it on the next step (or already serviced it earlier in this step).
+                    return
+                }
+                UnitTaskKind.LOAD_INTO, UnitTaskKind.LOAD_UP -> return
+                UnitTaskKind.MOVE -> return
+                UnitTaskKind.PATROL -> {
+                    val planT0 = if (loopTimers != null) System.nanoTime() else 0L
+                    updatePatrolRoute(unit, map, step.stepIndex, previousRequest)
+                    if (loopTimers != null) loopTimers[0] += (System.nanoTime() - planT0).coerceAtLeast(0L)
+                    return
+                }
+                UnitTaskKind.ATTACK -> {
+                    if (head.queuedPendingStart) {
+                        val targetId = head.targetUnitId
+                        val vision = context.matchRules.visionFor(unit.ownerPlayerId)
+                        val target = targetId?.let { context.units[it] }?.takeIf {
+                            canUnitEngageTarget(unit, it, currentScenario, vision)
+                        }
+                        if (target == null) {
+                            unit.attackCommand = null
+                            unit.taskQueue = unit.taskQueue.pop()
+                            continue
+                        }
+                        unit.taskQueue = unit.taskQueue.replaceHead(head.copy(queuedPendingStart = false))
+                        unit.attackCommand = ManualAttackCommand(target.unitId, head.actionId, head.atStep)
+                        unit.lastAttackPathAttemptStep = null
+                        context.pendingEvents += Event("attack-started", unit.unitId)
+                    }
+                    if (unit.attackCommand == null) return
+                    val beforeSize = unit.taskQueue.size
+                    val planT0 = if (loopTimers != null) System.nanoTime() else 0L
+                    updateAttackRoute(unit, map, step.stepIndex)
+                    if (loopTimers != null) loopTimers[0] += (System.nanoTime() - planT0).coerceAtLeast(0L)
+                    if (unit.taskQueue.size < beforeSize) continue
+                    return
+                }
+                UnitTaskKind.ATTACK_MOVE -> {
+                    val beforeSize = unit.taskQueue.size
+                    val planT0 = if (loopTimers != null) System.nanoTime() else 0L
+                    updateAttackMoveRoute(unit, currentScenario, step)
+                    if (loopTimers != null) loopTimers[0] += (System.nanoTime() - planT0).coerceAtLeast(0L)
+                    if (unit.taskQueue.size < beforeSize) continue
+                    return
+                }
+                UnitTaskKind.GUARD -> {
+                    val beforeSize = unit.taskQueue.size
+                    val planT0 = if (loopTimers != null) System.nanoTime() else 0L
+                    updateGuardRoute(unit, currentScenario, step)
+                    if (loopTimers != null) loopTimers[0] += (System.nanoTime() - planT0).coerceAtLeast(0L)
+                    if (unit.taskQueue.size < beforeSize) continue
+                    return
+                }
+                UnitTaskKind.UNLOAD -> {
+                    val beforeSize = unit.taskQueue.size
+                    val planT0 = if (loopTimers != null) System.nanoTime() else 0L
+                    advanceUnloadTask(unit, currentScenario, step.stepIndex)
+                    if (loopTimers != null) loopTimers[0] += (System.nanoTime() - planT0).coerceAtLeast(0L)
+                    if (unit.taskQueue.size < beforeSize) continue
+                    return
+                }
+            }
+        }
+    }
+
+    private fun maxDirectWeaponRange(unit: MutableUnit): Double {
+        val ownRange = if (unit.definition.combat != null) UnitCombat.range(unit) else 0.0
+        if (unit.attachmentIds.isEmpty()) return ownRange
+        var best = ownRange
+        for (cid in unit.attachmentIds.values) {
+            val child = context.units[cid] ?: continue
+            if (child.alive && child.definition.combat != null && BuildingWork.isReady(child)) {
+                val r = UnitCombat.range(child)
+                if (r > best) best = r
+            }
+        }
+        return best
+    }
+
+    private fun canUnitEngageTarget(
+        attacker: MutableUnit,
+        candidate: MutableUnit,
+        input: Scenario,
+        vision: com.rustedwarfare.reforge.core.knowledge.VisionSnapshot?,
+    ): Boolean {
+        if (attacker.definition.combat != null &&
+            CombatTargetQuery.canEngageTarget(attacker, candidate, input.players, input.map, vision)
+        ) return true
+        if (attacker.attachmentIds.isNotEmpty()) {
+            for (cid in attacker.attachmentIds.values) {
+                val child = context.units[cid] ?: continue
+                if (child.alive && child.definition.combat != null && BuildingWork.isReady(child) &&
+                    CombatTargetQuery.canEngageTarget(child, candidate, input.players, input.map, vision)
+                ) return true
+            }
+        }
+        return false
+    }
+
+    private fun sightRadiusPx(unit: MutableUnit, map: MapDefinition): Double =
+        (unit.definition.fogOfWarSightRange.coerceAtLeast(0) * map.tileWidth).toDouble()
+
+    fun guardAlertRadius(unit: MutableUnit, map: MapDefinition): Double =
+        maxOf(maxDirectWeaponRange(unit) + 120.0, sightRadiusPx(unit, map))
+
+    fun guardLeashRadius(unit: MutableUnit, map: MapDefinition): Double =
+        guardAlertRadius(unit, map) + 160.0
+
+    private fun steerTacticalApproach(
+        unit: MutableUnit,
+        originMoveId: String,
+        atStep: Long?,
+        destination: Position,
+        targetRange: Double,
+        map: MapDefinition,
+        executionStep: Long,
+        reason: PathSearchReason,
+        cohortEscort: Boolean = false,
+    ): Boolean {
+        if (unit.definition.movement.type == MovementType.NONE || UnitLocomotion.movement(unit).moveSpeed <= 0.0) return true
+        unit.requestMovement(destination)
+        val routeEnd = unit.moveTarget
+        val reusable = if (routeEnd != null && unit.pathPoints.isNotEmpty()) {
+            if (unit.birthRemaining > 0f) {
+                routeEnd == destination
+            } else if (targetRange > 0.0) {
+                ScreenPlane.distanceSquared(routeEnd, destination) <= (targetRange + 12.0) * (targetRange + 12.0) &&
+                    !PlanningCenterTerrain.intersects(context.planningTerrainFor(unit, map), routeEnd, context.routeRadius(unit))
+            } else {
+                trySpliceMovingTargetTail(
+                    unit = unit,
+                    map = map,
+                    destination = destination,
+                    executionStep = executionStep,
+                    allowDetourHysteresis = true,
+                    attackRange = targetRange,
+                )
+            }
+        } else false
+        if (reusable) return true
+        if (unit.lastAttackPathAttemptStep == executionStep && !context.currentStepState.movePlanning.hasPendingTactical(unit.unitId)) {
+            return true
+        }
+        val mode = if (cohortEscort) TraversalMode.COHORT_ESCORT else TraversalMode.INDEPENDENT
+        if (unit.birthRemaining > 0f) {
+            unit.lastAttackPathAttemptStep = executionStep
+            val baseContract = if (targetRange > 0.0) {
+                MotionContract.rangeApproach(destination, targetRange, tracksRouteStall = false, enableLocalAvoidance = true)
+            } else {
+                MotionContract.pursuitPoint(destination)
+            }
+            val contract = if (mode == TraversalMode.INDEPENDENT) baseContract else baseContract.copy(traversalMode = mode)
+            val hadLanding = unit.landingMember != null
+            unit.updateNavigation {
+                it.bindCommandTarget(
+                    target = destination,
+                    originMoveId = originMoveId,
+                    originAtStep = atStep,
+                    contract = contract,
+                    followsManeuverRoute = false,
+                    nearestMoveTarget = null,
+                    nearestMoveIsGroup = false,
+                    nearTargetTime = 0.0,
+                    landingMember = null,
+                )
+            }
+            if (hadLanding) context.currentStepState.landingOccupancy.update(unit)
+            unit.adoptRoute(listOf(destination), logicalRouteTarget(unit, destination), context.plannedKnowledgeRevision(unit), context.plannedBuildingRevision(unit))
+            return true
+        }
+        val res = context.resolveBudgetedTacticalRoute(
+            unit = unit,
+            map = map,
+            actionId = originMoveId,
+            atStep = atStep,
+            target = destination,
+            reason = reason,
+            executionStep = executionStep,
+            targetRange = targetRange,
+            isRepair = false,
+        )
+        return when (res) {
+            TacticalRouteResolution.Pending -> true
+            is TacticalRouteResolution.Unreachable -> {
+                unit.lastAttackPathAttemptStep = executionStep
+                unit.cancelRoute()
+                false
+            }
+            is TacticalRouteResolution.Ready -> {
+                unit.lastAttackPathAttemptStep = executionStep
+                val endPos = res.points.last()
+                val baseContract = if (targetRange > 0.0) {
+                    MotionContract.rangeApproach(destination, targetRange, tracksRouteStall = false, enableLocalAvoidance = true)
+                } else {
+                    MotionContract.pursuitPoint(endPos)
+                }
+                val contract = if (mode == TraversalMode.INDEPENDENT) baseContract else baseContract.copy(traversalMode = mode)
+                val hadLanding = unit.landingMember != null
+                unit.updateNavigation {
+                    it.bindCommandTarget(
+                        target = endPos,
+                        originMoveId = originMoveId,
+                        originAtStep = atStep,
+                        contract = contract,
+                        followsManeuverRoute = false,
+                        nearestMoveTarget = null,
+                        nearestMoveIsGroup = false,
+                        nearTargetTime = 0.0,
+                        landingMember = null,
+                    )
+                }
+                if (hadLanding) context.currentStepState.landingOccupancy.update(unit)
+                unit.adoptRoute(
+                    res.points,
+                    logicalRouteTarget(unit, endPos),
+                    context.plannedKnowledgeRevision(unit),
+                    context.plannedBuildingRevision(unit),
+                )
+                true
+            }
+        }
+    }
+
+    private fun updateAttackMoveRoute(unit: MutableUnit, input: Scenario, step: Step) {
+        var task = unit.headTask ?: return
+        val stepState = context.currentStepState
+        val startedFromQueue = task.queuedPendingStart
+        if (startedFromQueue) {
+            task = task.copy(queuedPendingStart = false)
+            unit.taskQueue = unit.taskQueue.replaceHead(task)
+        }
+        val goal = checkNotNull(task.target)
+        val map = input.map
+        val weaponRange = maxDirectWeaponRange(unit)
+
+        if (weaponRange > 0.0) {
+            val vision = context.matchRules.visionFor(unit.ownerPlayerId)
+            val scanRadius = maxOf(weaponRange + 120.0, sightRadiusPx(unit, map))
+            val retained = unit.tacticalCombatTargetId?.let { context.units[it] }?.takeIf {
+                canUnitEngageTarget(unit, it, input, vision) &&
+                    ScreenPlane.distanceSquared(unit.position, it.position) <= (scanRadius + 32.0) * (scanRadius + 32.0)
+            }
+            val enemy = retained ?: context.spatialIndex.queryAllLayersCenterBox(unit.position, scanRadius)
+                .asSequence()
+                .filter {
+                    canUnitEngageTarget(unit, it, input, vision) &&
+                        ScreenPlane.distanceSquared(unit.position, it.position) <= scanRadius * scanRadius
+                }
+                .minWithOrNull(
+                    compareBy<MutableUnit> { ScreenPlane.distanceSquared(unit.position, it.position) }
+                        .thenBy { it.unitId },
+                )
+            if (enemy != null) {
+                unit.tacticalCombatTargetId = enemy.unitId
+                stepState.movePlanning.cancel(unit.unitId)
+                stepState.pendingFlowStart.remove(unit.unitId)
+                val bomber = unit.definition.attackMovement == AttackMovementProfile.BOMBER
+                val compositeRange = unit.definition.mech?.kind == MechKind.FOUR_LEGGED
+                val stopRange = maxOf(12.0, weaponRange - 4.0)
+                if (!bomber && ScreenPlane.distanceSquared(unit.position, enemy.position) <= stopRange * stopRange &&
+                    (!compositeRange || NamedWeaponRuntime.inRange(unit, enemy, input.players, map))
+                ) {
+                    val hadLanding = unit.landingMember != null
+                    if (unit.moveTarget != null) {
+                        unit.cancelRoute()
+                    } else if (hadLanding) {
+                        unit.updateNavigation { it.withLandingMember(null) }
+                    }
+                    if (hadLanding) stepState.landingOccupancy.update(unit)
+                    if (unit.definition.combat?.rotateWithBody == true) {
+                        AcceleratedSteering.turn(unit, enemy.position, step.delta, context.steeringFaultHook)
+                    }
+                    return
+                }
+                val dest = if (bomber) FlightMotion.bomberAttackDestination(unit, enemy.position, map) else enemy.position
+                val approachRange = if (bomber || enemy.definition.building == null) 0.0 else maxOf(0.0, weaponRange - 8.0)
+                steerTacticalApproach(
+                    unit = unit,
+                    originMoveId = "${task.actionId}:engage",
+                    atStep = task.atStep,
+                    destination = dest,
+                    targetRange = approachRange,
+                    map = map,
+                    executionStep = step.stepIndex,
+                    reason = PathSearchReason.ATTACK_PURSUIT,
+                    cohortEscort = task.cohortEscort,
+                )
+                return
+            }
+        }
+
+        val wasEngaging = unit.tacticalCombatTargetId != null
+        if (wasEngaging) {
+            unit.tacticalCombatTargetId = null
+            unit.lastAttackPathAttemptStep = null
+            unit.cancelRoute()
+        }
+        if (unit.moveTarget == null && !stepState.movePlanning.pending(unit.unitId) && unit.unitId !in stepState.pendingFlowStart) {
+            if (ScreenPlane.distanceSquared(unit.position, goal) <= 256.0) {
+                stepState.queuedTaskGroups.remove(task.actionId)
+                unit.taskQueue = unit.taskQueue.pop()
+                return
+            }
+            if (wasEngaging || startedFromQueue) {
+                val savedGroup = stepState.queuedTaskGroups[task.actionId]
+                val resumeTask = if (savedGroup != null && task.target != savedGroup.click) {
+                    task.copy(target = savedGroup.click).also { unit.taskQueue = unit.taskQueue.replaceHead(it) }
+                } else {
+                    task
+                }
+                activatePointMarchTask(
+                    unit,
+                    resumeTask,
+                    input,
+                    stepState,
+                    groupOverride = savedGroup,
+                    emitOptimisticSteer = startedFromQueue,
+                )
+            } else {
+                stepState.queuedTaskGroups.remove(task.actionId)
+                unit.taskQueue = unit.taskQueue.pop()
+            }
+        }
+    }
+
+    private fun hasGuardRepairOrBuild(unit: MutableUnit): Boolean =
+        BuildingWork.isReady(unit) &&
+            unit.definition.maintenance != MaintenanceProfile.SCOUT_BOT &&
+            (unit.definition.builder != null || unit.definition.maintenance == MaintenanceProfile.NATIVE_REPAIR_BAY)
+
+    private fun guardWorkRange(unit: MutableUnit): Double {
+        if (unit.definition.maintenance == MaintenanceProfile.NATIVE_REPAIR_BAY) return 230.0
+        unit.definition.builder?.let { return it.range.toDouble() }
+        return 0.0
+    }
+
+    private fun canGuardAssistUnit(worker: MutableUnit, target: MutableUnit, input: Scenario): Boolean {
+        if (target === worker || !target.alive || target.reclaimed || target.carriedBy != null || target.attachment != null) return false
+        if (target.health == null || target.definition.maximumHealth == null) return false
+        if (!isFriendly(worker.ownerPlayerId, target.ownerPlayerId, input.players)) return false
+        val unfinished = !BuildingWork.isReady(target)
+        val damaged = target.health!! < target.definition.maximumHealth!!
+        if (!unfinished && !damaged) return false
+        val builder = worker.definition.builder
+        val authored = worker.definition.authoredMaintenance
+        if (unfinished) {
+            if (builder == null) return false
+            return target.typeId in builder.buildingTypeIds || target.definition.building != null
+        }
+        if (authored != null) {
+            return authored.canRepair(target.definition)
+        }
+        return builder != null
+    }
+
+    private fun findGuardAssistTarget(
+        worker: MutableUnit,
+        anchorPos: Position,
+        preferredWard: MutableUnit?,
+        searchRadius: Double,
+        input: Scenario,
+    ): MutableUnit? {
+        if (preferredWard != null && canGuardAssistUnit(worker, preferredWard, input)) {
+            return preferredWard
+        }
+        return context.spatialIndex.queryAllLayersCenterBox(anchorPos, searchRadius)
+            .asSequence()
+            .filter {
+                canGuardAssistUnit(worker, it, input) &&
+                    ScreenPlane.distanceSquared(anchorPos, it.position) <= searchRadius * searchRadius
+            }
+            .minWithOrNull(
+                compareBy<MutableUnit> { if (!BuildingWork.isReady(it)) 0 else 1 }
+                    .thenBy { ScreenPlane.distanceSquared(worker.position, it.position) }
+                    .thenBy { it.unitId },
+            )
+    }
+
+    private fun performGuardAssistTick(worker: MutableUnit, target: MutableUnit, input: Scenario, delta: Double) {
+        val profile = worker.definition.builder
+        val headingDiff = if (profile != null) {
+            val independentTurn = profile.independentNanoTurnSpeed
+            if (independentTurn != null) {
+                val cur = worker.nanoHeading ?: worker.heading
+                val desired = ScreenPlane.desired(worker.position, target.position)
+                val lim = independentTurn * delta
+                val diff = ScreenPlane.difference(desired, cur)
+                val next = ScreenPlane.normalize(cur + diff.coerceIn(-lim, lim))
+                worker.nanoHeading = next
+                ScreenPlane.difference(desired, next)
+            } else {
+                val turretName = profile.mainNanoTurret
+                if (turretName != null && worker.namedWeapons != null && worker.definition.combat?.namedWeapons != null) {
+                    val def = checkNotNull(worker.definition.combat?.namedWeapons).byName.getValue(turretName)
+                    val st = checkNotNull(worker.namedWeapons).getValue(turretName)
+                    st.idleHold = 70f
+                    val origin = NamedWeaponRuntime.pivot(worker, def, st)
+                    OrdinaryWeapon.turnTo(worker, ScreenPlane.desired(origin, target.position), delta, st, NamedWeaponRuntime.profile(worker, def))
+                } else {
+                    AcceleratedSteering.turn(worker, target.position, delta, context.steeringFaultHook)
+                }
+            }
+        } else 0.0
+        if (kotlin.math.abs(headingDiff) >= 30.0) return
+
+        worker.constructionWorking = true
+        if (!BuildingWork.isReady(target)) {
+            val site = target.definition.siteConstruction ?: return
+            val techMult = when (target.definition.techLevel) {
+                2 -> 0.5f
+                3 -> 0.25f
+                else -> 1f
+            }
+            val speedMult = profile?.buildSpeedMultiplier ?: 1f
+            target.constructionProgress = minOf(1f, target.constructionProgress + site.rate * techMult * speedMult * delta.toFloat())
+            if (BuildingWork.isReady(target)) {
+                if (target.definition.building != null) {
+                    context.matchRules.recordBuildingConstructedFromAssist(target.ownerPlayerId)
+                }
+                context.pendingEvents += Event("construction-completed", target.unitId)
+            }
+            return
+        }
+        val curHp = target.health ?: return
+        val maxHp = target.definition.maximumHealth ?: return
+        if (curHp >= maxHp) return
+        val rate = if (worker.definition.maintenance == MaintenanceProfile.NATIVE_REPAIR_BAY) {
+            0.2f
+        } else {
+            profile?.repairRate ?: 0.5f
+        }
+        val authored = worker.definition.authoredMaintenance != null
+        val nextHp = if (authored) curHp + rate.toDouble() * delta else (curHp.toFloat() + rate * delta.toFloat()).toDouble()
+        val capHp = if (authored) maxHp else maxHp.toFloat().toDouble()
+        target.health = minOf(capHp, nextHp)
+    }
+
+    private fun updateGuardRoute(unit: MutableUnit, input: Scenario, step: Step) {
+        var task = unit.headTask ?: return
+        val map = input.map
+        val stepState = context.currentStepState
+        val alertRadius = guardAlertRadius(unit, map)
+        val leashRadius = alertRadius + 160.0
+        val weaponRange = maxDirectWeaponRange(unit)
+        val vision = context.matchRules.visionFor(unit.ownerPlayerId)
+
+        if (task.targetUnitId != null) {
+            val rawWard = context.units[task.targetUnitId]
+            val effectiveWard = rawWard?.let { rw -> rw.carriedBy?.let { context.units[it]?.takeIf { c -> c.alive } } ?: rw }
+            if (rawWard == null || !rawWard.alive || rawWard.reclaimed ||
+                effectiveWard == null ||
+                !isFriendly(unit.ownerPlayerId, rawWard.ownerPlayerId, input.players) ||
+                !context.matchRules.isVisibleTo(unit.ownerPlayerId, effectiveWard.position, effectiveWard.nativeTransportPlacement)
+            ) {
+                unit.tacticalCombatTargetId = null
+                stepState.movePlanning.cancel(unit.unitId)
+                stepState.pendingFlowStart.remove(unit.unitId)
+                unit.cancelRoute()
+                unit.taskQueue = unit.taskQueue.pop()
+                return
+            }
+            val wardPos = Transport.queryPosition(effectiveWard, map)
+            val escortRadius = maxOf(52.0, unit.definition.radius + effectiveWard.definition.radius + 26.0)
+            val distToWard = kotlin.math.hypot(unit.position.x - wardPos.x, unit.position.y - wardPos.y)
+
+            var returning = task.guardReturningToAnchor
+            if (!returning && distToWard > alertRadius) {
+                returning = true
+                unit.tacticalCombatTargetId = null
+                task = task.copy(guardReturningToAnchor = true)
+                unit.taskQueue = unit.taskQueue.replaceHead(task)
+            } else if (returning && distToWard <= escortRadius + 24.0) {
+                returning = false
+                task = task.copy(guardReturningToAnchor = false)
+                unit.taskQueue = unit.taskQueue.replaceHead(task)
+            }
+
+            if (returning) {
+                stepState.movePlanning.cancel(unit.unitId)
+                stepState.pendingFlowStart.remove(unit.unitId)
+                steerTacticalApproach(
+                    unit = unit,
+                    originMoveId = "${task.actionId}:pullback",
+                    atStep = task.atStep,
+                    destination = wardPos,
+                    targetRange = escortRadius,
+                    map = map,
+                    executionStep = step.stepIndex,
+                    reason = PathSearchReason.USER_MOVE,
+                    cohortEscort = task.cohortEscort,
+                )
+                return
+            }
+
+            if (weaponRange > 0.0) {
+                val retained = unit.tacticalCombatTargetId?.let { context.units[it] }?.takeIf {
+                    canUnitEngageTarget(unit, it, input, vision) &&
+                        distToWard <= alertRadius
+                }
+                val enemy = retained ?: context.spatialIndex.queryAllLayersCenterBox(wardPos, alertRadius)
+                    .asSequence()
+                    .filter {
+                        canUnitEngageTarget(unit, it, input, vision) &&
+                            ScreenPlane.distanceSquared(wardPos, it.position) <= alertRadius * alertRadius
+                    }
+                    .minWithOrNull(
+                        compareBy<MutableUnit> { ScreenPlane.distanceSquared(wardPos, it.position) }
+                            .thenBy { it.unitId },
+                    )
+                if (enemy != null) {
+                    unit.tacticalCombatTargetId = enemy.unitId
+                    stepState.movePlanning.cancel(unit.unitId)
+                    stepState.pendingFlowStart.remove(unit.unitId)
+                    val bomber = unit.definition.attackMovement == AttackMovementProfile.BOMBER
+                    val stopRange = maxOf(12.0, weaponRange - 4.0)
+                    if (!bomber && ScreenPlane.distanceSquared(unit.position, enemy.position) <= stopRange * stopRange) {
+                        if (unit.moveTarget != null) unit.cancelRoute()
+                        if (unit.definition.combat?.rotateWithBody == true) {
+                            AcceleratedSteering.turn(unit, enemy.position, step.delta, context.steeringFaultHook)
+                        }
+                        return
+                    }
+                    val dest = if (bomber) FlightMotion.bomberAttackDestination(unit, enemy.position, map) else enemy.position
+                    steerTacticalApproach(
+                        unit = unit,
+                        originMoveId = "${task.actionId}:intercept",
+                        atStep = task.atStep,
+                        destination = dest,
+                        targetRange = if (bomber || enemy.definition.building == null) 0.0 else maxOf(0.0, weaponRange - 8.0),
+                        map = map,
+                        executionStep = step.stepIndex,
+                        reason = PathSearchReason.ATTACK_PURSUIT,
+                        cohortEscort = task.cohortEscort,
+                    )
+                    return
+                } else if (unit.tacticalCombatTargetId != null) {
+                    unit.tacticalCombatTargetId = null
+                    unit.cancelRoute()
+                }
+            }
+
+            if (hasGuardRepairOrBuild(unit)) {
+                val workRange = guardWorkRange(unit)
+                val assistScan = minOf(alertRadius, maxOf(workRange + 48.0, escortRadius + workRange))
+                val assist = findGuardAssistTarget(unit, wardPos, effectiveWard, assistScan, input)
+                if (assist != null) {
+                    val seaBonus = if (assist.definition.production?.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_SEA) 110.0 else 0.0
+                    val effRange = workRange + seaBonus
+                    if (ScreenPlane.distanceSquared(unit.position, assist.position) <= effRange * effRange) {
+                        stepState.movePlanning.cancel(unit.unitId)
+                        stepState.pendingFlowStart.remove(unit.unitId)
+                        if (unit.moveTarget != null) unit.cancelRoute()
+                        performGuardAssistTick(unit, assist, input, step.delta)
+                        return
+                    } else if (ScreenPlane.distanceSquared(wardPos, assist.position) <= alertRadius * alertRadius) {
+                        steerTacticalApproach(
+                            unit = unit,
+                            originMoveId = "${task.actionId}:assist",
+                            atStep = task.atStep,
+                            destination = assist.position,
+                            targetRange = maxOf(24.0, effRange * 0.85),
+                            map = map,
+                            executionStep = step.stepIndex,
+                            reason = PathSearchReason.CONSTRUCTION_APPROACH,
+                            cohortEscort = task.cohortEscort,
+                        )
+                        return
+                    }
+                }
+            }
+
+            if (distToWard > escortRadius + 16.0) {
+                steerTacticalApproach(
+                    unit = unit,
+                    originMoveId = "${task.actionId}:escort",
+                    atStep = task.atStep,
+                    destination = wardPos,
+                    targetRange = escortRadius,
+                    map = map,
+                    executionStep = step.stepIndex,
+                    reason = PathSearchReason.USER_MOVE,
+                    cohortEscort = task.cohortEscort,
+                )
+            } else {
+                stepState.movePlanning.cancel(unit.unitId)
+                stepState.pendingFlowStart.remove(unit.unitId)
+                if (unit.moveTarget != null) unit.cancelRoute()
+            }
+            return
+        }
+
+        // Ground point guard (`task.target != null`)
+        val anchor = checkNotNull(task.target)
+        val distToAnchor = kotlin.math.hypot(unit.position.x - anchor.x, unit.position.y - anchor.y)
+        val settleRadius = 28.0
+        val hysteresisResetRadius = maxOf(48.0, minOf(100.0, alertRadius * 0.4))
+
+        var returning = task.guardReturningToAnchor
+        if (!returning && distToAnchor > leashRadius) {
+            returning = true
+            unit.tacticalCombatTargetId = null
+            task = task.copy(guardReturningToAnchor = true)
+            unit.taskQueue = unit.taskQueue.replaceHead(task)
+        } else if (returning && distToAnchor <= hysteresisResetRadius) {
+            returning = false
+            task = task.copy(guardReturningToAnchor = false)
+            unit.taskQueue = unit.taskQueue.replaceHead(task)
+        }
+
+        if (returning) {
+            stepState.movePlanning.cancel(unit.unitId)
+            stepState.pendingFlowStart.remove(unit.unitId)
+            steerTacticalApproach(
+                unit = unit,
+                originMoveId = "${task.actionId}:leash",
+                atStep = task.atStep,
+                destination = anchor,
+                targetRange = settleRadius * 0.5,
+                map = map,
+                executionStep = step.stepIndex,
+                reason = PathSearchReason.USER_MOVE,
+                cohortEscort = task.cohortEscort,
+            )
+            return
+        }
+
+        if (weaponRange > 0.0) {
+            val retained = unit.tacticalCombatTargetId?.let { context.units[it] }?.takeIf {
+                canUnitEngageTarget(unit, it, input, vision) &&
+                    distToAnchor <= leashRadius
+            }
+            val enemy = retained ?: context.spatialIndex.queryAllLayersCenterBox(anchor, alertRadius)
+                .asSequence()
+                .filter {
+                    canUnitEngageTarget(unit, it, input, vision) &&
+                        ScreenPlane.distanceSquared(anchor, it.position) <= alertRadius * alertRadius
+                }
+                .minWithOrNull(
+                    compareBy<MutableUnit> { ScreenPlane.distanceSquared(unit.position, it.position) }
+                        .thenBy { it.unitId },
+                )
+            if (enemy != null) {
+                unit.tacticalCombatTargetId = enemy.unitId
+                stepState.movePlanning.cancel(unit.unitId)
+                stepState.pendingFlowStart.remove(unit.unitId)
+                val bomber = unit.definition.attackMovement == AttackMovementProfile.BOMBER
+                val stopRange = maxOf(12.0, weaponRange - 4.0)
+                if (!bomber && ScreenPlane.distanceSquared(unit.position, enemy.position) <= stopRange * stopRange) {
+                    if (unit.moveTarget != null) unit.cancelRoute()
+                    if (unit.definition.combat?.rotateWithBody == true) {
+                        AcceleratedSteering.turn(unit, enemy.position, step.delta, context.steeringFaultHook)
+                    }
+                    return
+                }
+                val dest = if (bomber) FlightMotion.bomberAttackDestination(unit, enemy.position, map) else enemy.position
+                steerTacticalApproach(
+                    unit = unit,
+                    originMoveId = "${task.actionId}:intercept",
+                    atStep = task.atStep,
+                    destination = dest,
+                    targetRange = if (bomber || enemy.definition.building == null) 0.0 else maxOf(0.0, weaponRange - 8.0),
+                    map = map,
+                    executionStep = step.stepIndex,
+                    reason = PathSearchReason.ATTACK_PURSUIT,
+                    cohortEscort = task.cohortEscort,
+                )
+                return
+            } else if (unit.tacticalCombatTargetId != null) {
+                unit.tacticalCombatTargetId = null
+                unit.cancelRoute()
+            }
+        }
+
+        if (distToAnchor > settleRadius + 8.0) {
+            steerTacticalApproach(
+                unit = unit,
+                originMoveId = "${task.actionId}:anchor",
+                atStep = task.atStep,
+                destination = anchor,
+                targetRange = settleRadius * 0.5,
+                map = map,
+                executionStep = step.stepIndex,
+                reason = PathSearchReason.USER_MOVE,
+                cohortEscort = task.cohortEscort,
+            )
+            return
+        }
+
+        stepState.movePlanning.cancel(unit.unitId)
+        stepState.pendingFlowStart.remove(unit.unitId)
+        if (unit.moveTarget != null) unit.cancelRoute()
+        if (hasGuardRepairOrBuild(unit)) {
+            val workRange = guardWorkRange(unit)
+            val assist = findGuardAssistTarget(unit, unit.position, null, workRange + 110.0, input)
+            if (assist != null) {
+                val seaBonus = if (assist.definition.production?.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_SEA) 110.0 else 0.0
+                val effRange = workRange + seaBonus
+                if (ScreenPlane.distanceSquared(unit.position, assist.position) <= effRange * effRange) {
+                    performGuardAssistTick(unit, assist, input, step.delta)
+                }
+            }
+        }
+    }
+
+    private fun advanceUnloadTask(unit: MutableUnit, input: Scenario, executionStep: Long) {
+        val task = unit.headTask ?: return
+        val trState = unit.transportState
+        if (trState == null || trState.passengerIds.isEmpty()) {
+            context.currentStepState.movePlanning.cancel(unit.unitId)
+            unit.cancelRoute()
+            unit.taskQueue = unit.taskQueue.pop()
+            return
+        }
+        val target = task.target
+        if (target != null && !trState.unloading && ScreenPlane.distanceSquared(unit.position, target) > 24.0 * 24.0) {
+            val reachable = steerTacticalApproach(
+                unit = unit,
+                originMoveId = "${task.actionId}:unload-approach",
+                atStep = task.atStep,
+                destination = target,
+                targetRange = 16.0,
+                map = input.map,
+                executionStep = executionStep,
+                reason = PathSearchReason.USER_MOVE,
+            )
+            if (!reachable) {
+                unit.taskQueue = unit.taskQueue.pop()
+                context.pendingEvents += Event("path-unreachable", unit.unitId)
+            }
+            return
+        }
+        context.currentStepState.movePlanning.cancel(unit.unitId)
+        if (unit.moveTarget != null) unit.cancelRoute()
+        if (!trState.unloading) {
+            val err = Transport.requestUnload(unit, true, input.map)
+            if (err != null) {
+                unit.taskQueue = unit.taskQueue.pop()
+                context.pendingEvents += Event("unload-blocked", unit.unitId)
+            } else {
+                context.pendingEvents += Event("unload-started", unit.unitId)
             }
         }
     }

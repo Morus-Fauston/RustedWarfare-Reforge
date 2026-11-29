@@ -127,6 +127,8 @@ class SandboxGraphics private constructor(
         ?: resources.units[typeId]?.iconWeaponName?.let { namedTurrets[typeId to it] }
         ?: units[typeId]
 
+    internal fun unitBodyRegion(typeId: String): TextureRegion? = units[typeId]
+
     companion object {
         private const val TERRAIN_CACHE_CHUNK_TILES = 32
         internal val DESKTOP_MINIMAP_AREA = MapArea(752.0, 464.0, 184.0, 160.0)
@@ -414,7 +416,7 @@ class SandboxGraphics private constructor(
                 }
             }
         }
-        val localPlayerRgb = resources.playerColorRgb("p1")
+        val localPlayerRgb = resources.playerColorRgb(resources.localPlayerId)
         for ((id, definition) in resources.units) {
             val layers = CompositeUnitIconBuilder.planLayers(definition, loader)
             val composed = CompositeUnitIconBuilder.compose(layers, localPlayerRgb, uiTheme.unitIconTuning) ?: continue
@@ -1006,18 +1008,20 @@ class SandboxGraphics private constructor(
 
     fun drawOverlay(shapes: ShapeRenderer, frame: SandboxFrame, selectedIds: Set<String>, box: Pair<Position, Position>? = null,
                     construction: ConstructionPreview? = null, groundAction: GroundActionPreview? = null,
-                    primaryId: String? = null) {
+                    primaryId: String? = null, drawLegacyRallyAndPatrol: Boolean = true) {
         shapes.color = Color(0.45f, 0.5f, 0.47f, 1f)
         shapes.rect(projection.left.toFloat(), projection.bottom.toFloat(), projection.width.toFloat(), projection.height.toFloat())
-        for (factory in frame.observation.factoryQueues.filter { it.factoryId in selectedIds }) {
-            val target = factory.rally ?: continue
-            val unit = frame.observation.units.firstOrNull { it.unitId == factory.factoryId } ?: continue
-            val x = projection.x(target.x); val y = projection.y(target.y)
-            shapes.color = Color.CYAN
-            shapes.line(projection.x(unit.position.x), projection.y(unit.position.y), x, y)
-            shapes.line(x, y - 6f, x, y + 8f)
-            shapes.line(x, y + 8f, x + 9f, y + 4f)
-            shapes.line(x + 9f, y + 4f, x, y + 1f)
+        if (drawLegacyRallyAndPatrol) {
+            for (factory in frame.observation.factoryQueues.filter { it.factoryId in selectedIds }) {
+                val target = factory.rally ?: continue
+                val unit = frame.observation.units.firstOrNull { it.unitId == factory.factoryId } ?: continue
+                val x = projection.x(target.x); val y = projection.y(target.y)
+                shapes.color = Color.CYAN
+                shapes.line(projection.x(unit.position.x), projection.y(unit.position.y), x, y)
+                shapes.line(x, y - 6f, x, y + 8f)
+                shapes.line(x, y + 8f, x + 9f, y + 4f)
+                shapes.line(x + 9f, y + 4f, x, y + 1f)
+            }
         }
         val selectedSlots = frame.observation.units.asSequence().filter { it.unitId in selectedIds }
             .associate { it.unitId to it.attachmentOverview?.selectedSlot }
@@ -1105,9 +1109,9 @@ class SandboxGraphics private constructor(
                         shapes.circle(projection.x(unit.position.x), projection.y(unit.position.y),
                             (range * projection.scale).toFloat(), 96)
                     }
-                if (unit.ownerPlayerId == frame.observation.playerId) {
+                if (drawLegacyRallyAndPatrol && unit.ownerPlayerId == frame.observation.playerId) {
                     shapes.color = Color.CYAN
-                    var stored: Position? = null
+                    var stored: Position? = unit.position
                     for (task in unit.tasks) if (task.kind == com.rustedwarfare.reforge.core.sim.UnitTaskKind.PATROL) {
                         val point = checkNotNull(task.target)
                         val px = projection.x(point.x); val py = projection.y(point.y)
@@ -1135,8 +1139,16 @@ class SandboxGraphics private constructor(
                 PlacementState.BLOCKED -> Color.RED
                 PlacementState.UNEXPLORED -> Color.GRAY
             }
-            for ((col, row) in preview.cells) shapes.rect(projection.x(col * 20.0), projection.y((row + 1) * 20.0),
-                (20 * projection.scale).toFloat(), (20 * projection.scale).toFloat())
+            val tw = resources.tileWidth.toDouble()
+            val th = resources.tileHeight.toDouble()
+            val cellDrawW = (tw * projection.scale).toFloat()
+            val cellDrawH = (th * projection.scale).toFloat()
+            for ((col, row) in preview.cells) shapes.rect(
+                projection.x(col * tw),
+                projection.y((row + 1) * th),
+                cellDrawW,
+                cellDrawH,
+            )
         }
         groundAction?.let { preview ->
             val blastColor = if (preview.valid) UiTokens.RUST else UiTokens.FOE
@@ -1413,8 +1425,9 @@ class SandboxGraphics private constructor(
         }
         shapes.end()
         shapes.begin(ShapeRenderer.ShapeType.Line)
+        val bfRight = projection.mapArea.left + (projection.mapArea.width - projection.sidebarRightInset.coerceAtLeast(0.0)).coerceAtLeast(1.0)
         val topLeft = checkNotNull(projection.clippedWorld(projection.mapArea.left, projection.mapArea.bottom + projection.mapArea.height))
-        val bottomRight = checkNotNull(projection.clippedWorld(projection.mapArea.left + projection.mapArea.width, projection.mapArea.bottom))
+        val bottomRight = checkNotNull(projection.clippedWorld(bfRight, projection.mapArea.bottom))
         val vx1 = minimap.x(topLeft.x).coerceIn(area.left.toFloat() + 1f, (area.left + area.width).toFloat() - 2f)
         val vx2 = minimap.x(bottomRight.x).coerceIn(vx1 + 1f, (area.left + area.width).toFloat() - 1f)
         val vy1 = minimap.y(bottomRight.y).coerceIn(area.bottom.toFloat() + 1f, (area.bottom + area.height).toFloat() - 2f)

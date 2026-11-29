@@ -197,7 +197,7 @@ class NuclearSiloTest {
         } finally { c.close() }
     }
 
-    @Test fun no_nukes_locks_new_construction_without_erasing_existing_silo_actions_or_stock() = WaterTestScene.withMap { map ->
+    @Test fun no_nukes_locks_new_construction_and_blocks_preplaced_launcher_ordnance() = WaterTestScene.withMap { map ->
         val root = Path.of(checkNotNull(System.getProperty("public.fixtures.dir")))
         val pack = assertIs<ContentResult.Success<LoadedContentPack>>(ContentLoader.loadContentPack(
             root.resolve("nuclear-silo/ini/production-package"))).value
@@ -211,16 +211,13 @@ class NuclearSiloTest {
             assertEquals("nukes-disabled", assertIs<ActionResult.Rejected>(build).error.code)
             assertEquals(100000L, c.observePlayer(c.world, "p1").balance)
             assertTrue(c.observe().units.single { it.unitId == "builder" }.tasks.isEmpty())
-            assertIs<ActionResult.Accepted>(c.submit(UnitAction("existing-build", "p1", "silo", "buildNuke", c.world)))
-            for (step in 0L..3333L) c.advance(Step(step, 1.0, "sim-tick"))
-            assertEquals(1, c.observePlayer(c.world, "p1").units.single { it.unitId == "silo" }.unitActions!!.stockpile)
-            assertIs<ActionResult.Accepted>(c.submit(UnitAction("existing-launch", "p1", "silo", "launchNuke", c.world, target = Position(440.0, 180.0))))
-            var born = false
-            for (step in 3334L..3550L) {
-                c.advance(Step(step, 1.0, "sim-tick"))
-                if (c.observe().projectileEvents.any { it.kind == "born" }) born = true
-            }
-            assertTrue(born)
+            val siloActions = c.observePlayer(c.world, "p1").units.single { it.unitId == "silo" }.unitActions!!
+            assertTrue(siloActions.actions.all { !it.available }, "Pre-placed nuclear launcher actions must be unavailable under No Nukes")
+            val existingBuild = c.submit(UnitAction("existing-build", "p1", "silo", "buildNuke", c.world))
+            assertEquals("nukes-disabled", assertIs<ActionResult.Rejected>(existingBuild).error.code)
+            val existingLaunch = c.submit(UnitAction("existing-launch", "p1", "silo", "launchNuke", c.world, target = Position(440.0, 180.0)))
+            assertEquals("nukes-disabled", assertIs<ActionResult.Rejected>(existingLaunch).error.code)
+            assertEquals(100000L, c.observePlayer(c.world, "p1").balance)
         } finally { c.close() }
     }
 

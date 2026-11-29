@@ -1,7 +1,5 @@
 package com.rustedwarfare.reforge.client
 
-import com.badlogic.gdx.Input
-import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.rustedwarfare.reforge.core.sim.*
 import kotlin.test.*
@@ -14,35 +12,30 @@ class AmphibiousFlightInputTest {
             UnitSpawn("dry", "p1", "amphibiousJet", Position(300.0, 300.0), 90.0)),
             combatContract = CombatContract(12345, -1, mapOf("wet" to 8L, "dry" to 9L), 10L))
         SandboxSession(scene).use { session ->
-            val input = AmphibiousFlightButtonInput({ session }, { true })
-            val actor = Actor().apply { setBounds(752f, 188f, 176f, 40f); addListener(input) }
+            val hud = HeadlessHudActionHarness({ session })
             fun intent(id: String = "wet") = session.observation.units.single { it.unitId == id }.amphibiousJet!!.flyingIntent
-            fun event(down: Boolean) = actor.fire(InputEvent().apply {
-                type = if (down) InputEvent.Type.touchDown else InputEvent.Type.touchUp
-                button = Input.Buttons.LEFT; pointer = 0; stageX = 762f; stageY = 198f; touchFocus = false
-            })
             session.select(Position(500.0, 300.0))
-            event(false)
+            hud.fireKey("amphibious-dive", InputEvent.Type.touchUp)
             assertEquals(true, intent())
-            event(true)
+            hud.fireKey("amphibious-dive", InputEvent.Type.touchDown)
             assertEquals(true, intent())
-            event(false)
+            hud.fireKey("amphibious-dive", InputEvent.Type.touchUp)
             assertEquals(false, intent(), "Owned Dive release changes only the requested intent")
-            event(true)
+            hud.fireKey("amphibious-fly", InputEvent.Type.touchDown)
             assertIs<ActionResult.Accepted>(session.amphibiousFlight(true))
-            event(false)
+            hud.fireKey("amphibious-fly", InputEvent.Type.touchUp)
             assertEquals(true, intent(), "Stale Fly release must not become a Dive")
-            event(true)
+            hud.fireKey("amphibious-dive", InputEvent.Type.touchDown)
             session.select(Position(300.0, 300.0))
-            event(false)
+            hud.fireKey("amphibious-dive", InputEvent.Type.touchUp)
             assertEquals(true, intent("dry"))
-            event(true)
-            assertFalse(input.pressed, "Dive on land is disabled at press time")
-            event(false)
+            hud.clickKey("amphibious-dive")
+            assertEquals(true, intent("dry"), "Dive on land is disabled and must not change intent")
             session.select(Position(500.0, 300.0))
-            event(true); input.cancel(); event(false)
+            hud.fireKey("amphibious-dive", InputEvent.Type.touchDown)
+            hud.cancel()
+            hud.fireKey("amphibious-dive", InputEvent.Type.touchUp)
             assertEquals(true, intent())
-            // Capability-driven HUD action list (UI-P001-005); scenario whitelist removed
         }
     }
 }

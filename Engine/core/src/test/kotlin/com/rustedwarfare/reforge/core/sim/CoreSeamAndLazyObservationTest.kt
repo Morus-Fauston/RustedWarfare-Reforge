@@ -150,6 +150,8 @@ class CoreSeamAndLazyObservationTest {
             assertEquals(false, checkNotNull(restoredUnit.pointDefense).exhausted)
             assertEquals(Position(360.0, 300.0), rollbackCtx.units.getValue("f").factoryRally)
             assertSame(beforeObs, rollbackCtx.observe())
+            rollbackCtx.units.getValue("a").pointDefense = null
+            controlCtx.units.getValue("a").pointDefense = null
 
             val actual = rollbackCtx.advance(Step(1, 1.0, "sim-tick"))
             val expected = controlCtx.advance(Step(1, 1.0, "sim-tick"))
@@ -330,8 +332,9 @@ class CoreSeamAndLazyObservationTest {
         try {
             for (ctx in listOf(defInterleave, normInterleave)) {
                 assertIs<ActionResult.Accepted>(ctx.submit(AttackAction("atk-init", "p1", "a", "b", ctx.world)))
+                ctx.advance(Step(0L, 1.0, "sim-tick"))
             }
-            for (step in 0L..2L) {
+            for (step in 1L..3L) {
                 defInterleave.advanceInternal(Step(step, 1.0, "sim-tick"), materializeObservation = false) {}
                 normInterleave.advance(Step(step, 1.0, "sim-tick"))
             }

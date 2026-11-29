@@ -99,6 +99,8 @@ internal class HudActionPanel(
     private val onDisabledFlash: (HudActionKeyModel) -> Unit,
     private val onSelectSlot: (Int) -> Unit = {},
     private val themeProvider: UiThemeProvider = UiThemeProvider { UiTheme.DEFAULT },
+    private val activeGuard: () -> Boolean = { true },
+    private val onSyncBeforeRelease: () -> Unit = {},
 ) {
     private val theme: UiTheme get() = themeProvider.currentTheme()
     private val colors: UiThemeColors get() = theme.colors
@@ -111,12 +113,15 @@ internal class HudActionPanel(
     private var anchorMaxHeight = 320f
     private var stageW = 960f
     private var stageH = 640f
+    private var systemBarRightX = 0f
+    private var systemBarBottomY = 0f
 
     private var hoveredKeyId: String? = null
     private var hoveredKeyTopY: Float = 0f
     private val flashTimers = LinkedHashMap<String, Float>()
     internal val touchPreview = TouchActionPreviewState()
     private var activePrimaryUnitId: String? = null
+    private var activeSelectionToken: Any? = null
     private var lastPopupRect: Rectangle? = null
     private var activeLanguage: UiLanguage = UiLanguage.ZH
 
@@ -153,21 +158,44 @@ internal class HudActionPanel(
 
     private var ownerTextY: Float = 0f
 
-    private class CommonButtonActor(val index: Int, private val onClick: (String) -> Unit) : Actor() {
+    private class CommonButtonActor(
+        val index: Int,
+        private val panel: HudActionPanel,
+        private val onClick: (String) -> Unit,
+    ) : Actor() {
         var model: HudCommonCommandModel? = null
         var hovered: Boolean = false
             private set
+        private var pressActive = false
+        private var pressOwnerToken: Any? = null
+
+        fun cancelPress() {
+            pressActive = false
+            pressOwnerToken = null
+        }
 
         init {
             addListener(object : InputListener() {
-                override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean =
-                    pointer == 0 && button == Input.Buttons.LEFT && model != null
+                override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
+                    if (pointer != 0 || button != Input.Buttons.LEFT || model == null) return false
+                    panel.onSyncBeforeRelease()
+                    if (!panel.activeGuard() || model == null) return false
+                    pressActive = true
+                    pressOwnerToken = panel.activeSelectionToken
+                    return true
+                }
 
                 override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
+                    val wasPressed = pressActive
+                    val ownerToken = pressOwnerToken
+                    cancelPress()
+                    if (!wasPressed || event.isTouchFocusCancel) return
+                    if (pointer != 0 || button != Input.Buttons.LEFT) return
+                    if (x !in 0f..width || y !in 0f..height) return
+                    panel.onSyncBeforeRelease()
                     val m = model ?: return
-                    if (pointer == 0 && button == Input.Buttons.LEFT && x in 0f..width && y in 0f..height) {
-                        onClick(m.id)
-                    }
+                    if (!panel.activeGuard() || panel.activeSelectionToken != ownerToken) return
+                    onClick(m.id)
                 }
 
                 override fun enter(event: InputEvent, x: Float, y: Float, pointer: Int, fromActor: Actor?) {
@@ -181,11 +209,29 @@ internal class HudActionPanel(
         }
     }
 
-    private val commonButtons: List<CommonButtonActor> = List(3) { idx ->
-        CommonButtonActor(idx) { id ->
-            touchPreview.clear()
-            onCommonCommand(id)
-        }.also { commonGroup.addActor(it) }
+    private val commonButtons = ArrayList<CommonButtonActor>(6)
+
+    private fun ensureCommonButtonPool(size: Int) {
+        while (commonButtons.size < size) {
+            val idx = commonButtons.size
+            val actor = CommonButtonActor(idx, this) { id ->
+                touchPreview.clear()
+                onCommonCommand(id)
+            }
+            commonGroup.addActor(actor)
+            commonButtons.add(actor)
+        }
+    }
+
+    private fun measureRequiredCommonButtonWidth(m: HudCommonCommandModel): Float {
+        val iconW = if (commandIconProvider(m.iconName) != null) 17f else 0f
+        glyphLayout.setText(commandFont(), m.label)
+        val labelW = glyphLayout.width
+        val hkW = if (m.hotkey.isNotEmpty()) {
+            glyphLayout.setText(smallMonoFont(), m.hotkey)
+            glyphLayout.width + 4f
+        } else 0f
+        return iconW + labelW + hkW + 8f
     }
 
     // --- 2. Scrollable 2-column exclusive keys ---
@@ -200,16 +246,33 @@ internal class HudActionPanel(
         private var pressStageX = 0f
         private var pressStageY = 0f
         private var pressButton = -1
+        private var pressOwnerToken: Any? = null
+        private var pressModelId: String? = null
+
+        fun cancelPress() {
+            pressed = false
+            pressButton = -1
+            pressOwnerToken = null
+            pressModelId = null
+        }
 
         init {
             addListener(object : InputListener() {
                 override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
                     if (pointer != 0) return false
                     if (button != Input.Buttons.LEFT && button != Input.Buttons.RIGHT) return false
+                    panel.onSyncBeforeRelease()
+                    if (!panel.activeGuard()) return false
                     if (!panel.hitsInsideScroll(event.stageX, event.stageY)) return false
+                    if (button == Input.Buttons.RIGHT && !model.cancelEnabled) return false
+                    if (button == Input.Buttons.LEFT && !panel.touchControls && !model.enabled && model.state != HudActionKeyState.SHORT_FUNDS && model.state != HudActionKeyState.DISABLED) {
+                        return false
+                    }
                     pressStageX = event.stageX
                     pressStageY = event.stageY
                     pressButton = button
+                    pressOwnerToken = panel.activeSelectionToken
+                    pressModelId = model.id
                     pressed = true
                     return true
                 }
@@ -219,21 +282,25 @@ internal class HudActionPanel(
                     val dx = event.stageX - pressStageX
                     val dy = event.stageY - pressStageY
                     if (dx * dx + dy * dy > 144f) {
-                        pressed = false
+                        cancelPress()
                     }
                 }
 
                 override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
                     if (pointer != 0 || button != pressButton) return
                     val wasPressed = pressed
-                    pressButton = -1
-                    pressed = false
+                    val ownerToken = pressOwnerToken
+                    val modelId = pressModelId
+                    cancelPress()
                     if (!wasPressed || event.isTouchFocusCancel) return
                     val dx = event.stageX - pressStageX
                     val dy = event.stageY - pressStageY
                     if (dx * dx + dy * dy > 144f) return // scrolled past drag threshold
                     if (!panel.hitsInsideScroll(event.stageX, event.stageY)) return
                     if (x < 0f || y < 0f || x > width || y > height) return
+                    panel.onSyncBeforeRelease()
+                    if (!panel.activeGuard()) return
+                    if (panel.activeSelectionToken != ownerToken || model.id != modelId) return
                     val cancel = button == Input.Buttons.RIGHT
                     if (cancel) {
                         if (model.cancelEnabled) panel.onExclusiveAction(model, true)
@@ -290,14 +357,23 @@ internal class HudActionPanel(
         private var pressStageX = 0f
         private var pressStageY = 0f
         private var pressActive = false
+        private var pressOwnerToken: Any? = null
+
+        fun cancelPress() {
+            pressActive = false
+            pressOwnerToken = null
+        }
 
         init {
             addListener(object : InputListener() {
                 override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
                     if (pointer != 0 || button != Input.Buttons.LEFT) return false
+                    panel.onSyncBeforeRelease()
+                    if (!panel.activeGuard()) return false
                     if (!panel.hitsInsideScroll(event.stageX, event.stageY)) return false
                     pressStageX = event.stageX
                     pressStageY = event.stageY
+                    pressOwnerToken = panel.activeSelectionToken
                     pressActive = true
                     return true
                 }
@@ -307,19 +383,22 @@ internal class HudActionPanel(
                     val dx = event.stageX - pressStageX
                     val dy = event.stageY - pressStageY
                     if (dx * dx + dy * dy > 144f) {
-                        pressActive = false
+                        cancelPress()
                     }
                 }
 
                 override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
-                    if (pointer != 0 || !pressActive) return
-                    pressActive = false
+                    if (pointer != 0 || button != Input.Buttons.LEFT || !pressActive) return
+                    val ownerToken = pressOwnerToken
+                    cancelPress()
                     if (event.isTouchFocusCancel) return
                     val dx = event.stageX - pressStageX
                     val dy = event.stageY - pressStageY
                     if (dx * dx + dy * dy > 144f) return
                     if (!panel.hitsInsideScroll(event.stageX, event.stageY)) return
                     if (x < 0f || y < 0f || x > width || y > height) return
+                    panel.onSyncBeforeRelease()
+                    if (!panel.activeGuard() || panel.activeSelectionToken != ownerToken) return
                     panel.touchPreview.clear()
                     panel.onSelectSlot(model.slotNumber)
                 }
@@ -474,6 +553,34 @@ internal class HudActionPanel(
         touchPreview.clear()
     }
 
+    /** Cancels any in-flight mouse/touch presses on common, slot, and exclusive keys. */
+    fun cancelActivePresses(clearPreview: Boolean = true) {
+        for (btn in commonButtons) {
+            btn.cancelPress()
+        }
+        for (slot in slotActors.values) {
+            slot.cancelPress()
+        }
+        for (actor in keyActors.values) {
+            actor.cancelPress()
+        }
+        if (clearPreview) {
+            touchPreview.clear()
+        }
+    }
+
+    internal fun exclusiveKeyActorForTest(actionId: String): Actor? = keyActors[actionId]
+    internal fun isKeyPressedForTest(actionId: String): Boolean = keyActors[actionId]?.pressed == true
+    internal fun slotActorForTest(slotNumber: Int): Actor? = slotActors[slotNumber]
+    internal fun commonCommandActorForTest(commandId: String): Actor? =
+        commonButtons.firstOrNull { it.isVisible && it.model?.id == commandId }
+    internal fun commonButtonBoundsForTest(): List<Pair<String, Rectangle>> =
+        commonButtons.mapNotNull { btn ->
+            val m = btn.model ?: return@mapNotNull null
+            if (!btn.isVisible) return@mapNotNull null
+            m.id to Rectangle(btn.x, btn.y, btn.width, btn.height)
+        }
+
     /** True if a touch preview tooltip card is currently open. */
     val hasTouchPreview: Boolean get() = touchControls && touchPreview.active
 
@@ -531,9 +638,18 @@ internal class HudActionPanel(
         targetModeCard: HudTargetModeCardModel?,
         primaryUnitId: String? = null,
         language: UiLanguage = UiStrings.currentLanguage,
+        selectionToken: Any? = primaryUnitId,
+        systemBarRightX: Float = 0f,
+        systemBarBottomY: Float = 0f,
     ) {
+        if (activeSelectionToken != selectionToken) {
+            activeSelectionToken = selectionToken
+            cancelActivePresses(clearPreview = false)
+        }
         activePrimaryUnitId = primaryUnitId
         activeLanguage = language
+        this.systemBarRightX = systemBarRightX.coerceAtLeast(0f)
+        this.systemBarBottomY = systemBarBottomY.coerceAtLeast(0f)
         val activeTheme = theme
         if (appliedScrollTheme != activeTheme) {
             appliedScrollTheme = activeTheme
@@ -577,8 +693,19 @@ internal class HudActionPanel(
         val padV = UiTokens.SIDEBAR_PAD_V
         var cursorY = anchorTopY - padV
 
-        // 1. Pinned common command bar + optional owner subtitle
-        val commonH = if (actionSnapshot.showCommonBar) UiTokens.commonKeyHeight(touchControls) else 0f
+        // 1. Pinned dynamic 1..6-key common command bar + optional owner subtitle (Spec §5.4)
+        val commonCmds = if (actionSnapshot.showCommonBar) actionSnapshot.commonCommands else emptyList()
+        val commonGrid = if (commonCmds.isNotEmpty()) {
+            computeCommonCommandGrid(
+                commands = commonCmds,
+                availWidth = anchorWidth,
+                keyHeight = UiTokens.commonKeyHeight(touchControls),
+                gap = UiTokens.KEY_GAP,
+                touchControls = touchControls,
+                measureRequiredWidth = ::measureRequiredCommonButtonWidth,
+            )
+        } else null
+        val commonH = commonGrid?.totalHeight ?: 0f
         val ownerH = if (actionSnapshot.ownerSubtitle != null) OWNER_LINE_H else 0f
         val pinnedH = commonH + (if (commonH > 0f && ownerH > 0f) 4f else 0f) + ownerH
 
@@ -586,17 +713,17 @@ internal class HudActionPanel(
             val groupY = cursorY - pinnedH
             commonGroup.setBounds(anchorLeft, groupY, anchorWidth, pinnedH)
             commonGroup.isVisible = true
-            if (actionSnapshot.showCommonBar) {
-                val gap = UiTokens.KEY_GAP
-                val btnW = ((anchorWidth - gap * 2f) / 3f).coerceAtLeast(36f)
-                val btnY = pinnedH - commonH
+            if (commonGrid != null && commonCmds.isNotEmpty()) {
+                ensureCommonButtonPool(commonCmds.size)
+                val gridBottomY = pinnedH - commonH
                 for (i in commonButtons.indices) {
-                    val m = actionSnapshot.commonCommands.getOrNull(i)
                     val btn = commonButtons[i]
+                    val m = commonCmds.getOrNull(i)
+                    val cell = commonGrid.bounds.getOrNull(i)
                     btn.model = m
-                    btn.isVisible = m != null
-                    if (m != null) {
-                        btn.setBounds(i * (btnW + gap), btnY, btnW, commonH)
+                    btn.isVisible = m != null && cell != null
+                    if (m != null && cell != null) {
+                        btn.setBounds(cell.x, gridBottomY + cell.y, cell.width, cell.height)
                     }
                 }
             } else {
@@ -763,14 +890,17 @@ internal class HudActionPanel(
         val cy = y + h * 0.5f + 0.5f
         val iconRegion = commandIconProvider(m.iconName)
         val iconSz = 13f
-        glyphLayout.setText(commandFont(), m.label)
-        val labelW = glyphLayout.width
         val hasHk = m.hotkey.isNotEmpty()
         val hkW = if (hasHk) {
             glyphLayout.setText(smallMonoFont(), m.hotkey)
             glyphLayout.width + 4f
         } else 0f
-        val totalContentW = (if (iconRegion != null) iconSz + 4f else 0f) + labelW + hkW
+        val iconAndGapW = if (iconRegion != null) iconSz + 4f else 0f
+        val maxLabelW = (w - 8f - iconAndGapW - hkW).coerceAtLeast(16f)
+        val labelDraw = ellipsize(commandFont(), m.label, maxLabelW)
+        glyphLayout.setText(commandFont(), labelDraw)
+        val labelW = glyphLayout.width
+        val totalContentW = iconAndGapW + labelW + hkW
         var cx = x + ((w - totalContentW) * 0.5f).coerceAtLeast(4f)
 
         if (iconRegion != null) {
@@ -778,7 +908,7 @@ internal class HudActionPanel(
             batch.draw(iconRegion, cx, cy - iconSz * 0.5f, iconSz, iconSz)
             cx += iconSz + 4f
         }
-        drawTextLeft(batch, commandFont(), m.label, cx, cy, fg, alpha)
+        drawTextLeft(batch, commandFont(), labelDraw, cx, cy, fg, alpha)
         if (hasHk) {
             val hkColor = if (m.active) colors.ink else colors.dim
             drawTextLeft(batch, smallMonoFont(), m.hotkey, cx + labelW + 4f, cy - 0.5f, hkColor, alpha * 0.85f)
@@ -1008,21 +1138,42 @@ internal class HudActionPanel(
         return Rectangle(tipX, tipY, tipW, tipH)
     }
 
-    private fun drawTargetModeCard(batch: Batch, white: TextureRegion, card: HudTargetModeCardModel, alpha: Float) {
+    internal fun computeTargetModeCardBounds(card: HudTargetModeCardModel): Rectangle {
         val cardW = UiTokens.PLACEMENT_CARD_WIDTH
         val padH = 12f
         val padV = 9f
         val innerW = cardW - padH * 2f
-
         val descLines = if (card.description.isNotBlank()) wrapText(smallFont(), card.description, innerW, 2) else emptyList()
         val cardH = padV * 2f + 20f + (if (descLines.isNotEmpty()) 4f + descLines.size * 16f + 6f else 6f) + 22f
 
-        // Centered over battlefield area (left of 232px sidebar) per Spec §8.2
         val battlefieldW = (stageW - UiTokens.SIDEBAR_WIDTH).coerceAtLeast(cardW + 16f)
         val centeredX = (battlefieldW - cardW) * 0.5f
+        val minSafeX = if (systemBarRightX > 0f) maxOf(UiTokens.SCREEN_MARGIN, systemBarRightX + 12f) else UiTokens.SCREEN_MARGIN
         val maxSafeX = (battlefieldW - cardW - UiTokens.SCREEN_MARGIN).coerceAtLeast(UiTokens.SCREEN_MARGIN)
-        val cardX = centeredX.coerceIn(UiTokens.SCREEN_MARGIN, maxSafeX)
-        val cardY = stageH - UiTokens.SCREEN_MARGIN - cardH
+        val fitsBesideSystemBar = minSafeX <= maxSafeX
+        val cardX = if (fitsBesideSystemBar) {
+            centeredX.coerceIn(minSafeX, maxSafeX)
+        } else {
+            centeredX.coerceIn(UiTokens.SCREEN_MARGIN, maxSafeX)
+        }
+        val cardY = if (fitsBesideSystemBar || systemBarBottomY <= 0f) {
+            stageH - UiTokens.SCREEN_MARGIN - cardH
+        } else {
+            (systemBarBottomY - 8f - cardH).coerceAtLeast(UiTokens.SCREEN_MARGIN)
+        }
+        return Rectangle(cardX, cardY, cardW, cardH)
+    }
+
+    private fun drawTargetModeCard(batch: Batch, white: TextureRegion, card: HudTargetModeCardModel, alpha: Float) {
+        val padH = 12f
+        val padV = 9f
+        val bounds = computeTargetModeCardBounds(card)
+        val cardX = bounds.x
+        val cardY = bounds.y
+        val cardW = bounds.width
+        val cardH = bounds.height
+        val innerW = cardW - padH * 2f
+        val descLines = if (card.description.isNotBlank()) wrapText(smallFont(), card.description, innerW, 2) else emptyList()
 
         fillRect(batch, white, cardX, cardY, cardW, cardH, colors.solid, alpha)
         strokeRect(batch, white, cardX, cardY, cardW, cardH, colors.popupBorder, alpha)
@@ -1136,5 +1287,77 @@ internal class HudActionPanel(
         const val SCROLLBAR_W: Float = 6f
         const val OWNER_LINE_H: Float = 16f
 
+        internal data class CommonCommandGridLayout(
+            val rowCount: Int,
+            val totalHeight: Float,
+            val rowSizes: List<Int>,
+            val bounds: List<Rectangle>,
+        )
+
+        /**
+         * Pure 1..6+ key adaptive grid layout per Phase VIII Spec §5.4:
+         * - 1 key: 1x1 (`availWidth`)
+         * - 2 keys: 1x2 (`(availWidth - gap) / 2`)
+         * - 3 keys: 1x3 (`(availWidth - 2*gap) / 3`), wrapping to `2 + 1` if any label exceeds 3-col width or narrow touch
+         * - 4 keys: 2x2 (`(availWidth - gap) / 2`)
+         * - 5 keys: `3 + 2` or `2 + 3` if a 3-key row fits comfortably, otherwise `2 + 2 + 1`
+         * - 6 keys: `2x3` if all 6 fit 3-col width comfortably, otherwise `3x2`
+         */
+        internal fun computeCommonCommandGrid(
+            commands: List<HudCommonCommandModel>,
+            availWidth: Float,
+            keyHeight: Float,
+            gap: Float = UiTokens.KEY_GAP,
+            touchControls: Boolean = false,
+            measureRequiredWidth: (HudCommonCommandModel) -> Float,
+        ): CommonCommandGridLayout {
+            if (commands.isEmpty()) {
+                return CommonCommandGridLayout(0, 0f, emptyList(), emptyList())
+            }
+            val col3W = (availWidth - gap * 2f) / 3f
+            val minComfort3Col = if (touchControls) 64f else 56f
+            fun fitsIn3Col(slice: List<HudCommonCommandModel>): Boolean =
+                col3W >= minComfort3Col && slice.all { measureRequiredWidth(it) <= col3W + 0.5f }
+
+            val rows: List<List<Int>> = when (val n = commands.size) {
+                1 -> listOf(listOf(0))
+                2 -> listOf(listOf(0, 1))
+                3 -> if (fitsIn3Col(commands)) {
+                    listOf(listOf(0, 1, 2))
+                } else {
+                    listOf(listOf(0, 1), listOf(2))
+                }
+                4 -> listOf(listOf(0, 1), listOf(2, 3))
+                5 -> when {
+                    fitsIn3Col(commands.subList(0, 3)) -> listOf(listOf(0, 1, 2), listOf(3, 4))
+                    fitsIn3Col(commands.subList(2, 5)) -> listOf(listOf(0, 1), listOf(2, 3, 4))
+                    else -> listOf(listOf(0, 1), listOf(2, 3), listOf(4))
+                }
+                6 -> if (fitsIn3Col(commands)) {
+                    listOf(listOf(0, 1, 2), listOf(3, 4, 5))
+                } else {
+                    listOf(listOf(0, 1), listOf(2, 3), listOf(4, 5))
+                }
+                else -> (0 until n).chunked(2)
+            }
+
+            val rowCount = rows.size
+            val totalH = rowCount * keyHeight + (rowCount - 1) * gap
+            val bounds = arrayOfNulls<Rectangle>(commands.size)
+            rows.forEachIndexed { rowIdx, indices ->
+                val cols = indices.size
+                val cellW = ((availWidth - (cols - 1) * gap) / cols.toFloat()).coerceAtLeast(36f)
+                val cellY = totalH - (rowIdx + 1) * keyHeight - rowIdx * gap
+                indices.forEachIndexed { colIdx, cmdIdx ->
+                    bounds[cmdIdx] = Rectangle(colIdx * (cellW + gap), cellY, cellW, keyHeight)
+                }
+            }
+            return CommonCommandGridLayout(
+                rowCount = rowCount,
+                totalHeight = totalH,
+                rowSizes = rows.map { it.size },
+                bounds = bounds.map { checkNotNull(it) },
+            )
+        }
     }
 }

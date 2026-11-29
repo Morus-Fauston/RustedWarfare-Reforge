@@ -92,8 +92,36 @@ internal object CustomUnitActions {
         unit.ordnance.ammo.toLong() + queue.count { it.action.actionId == action.actionId } <
             checkNotNull(action.ammoProduction).queueLimit
 
-    fun request(unit: MutableUnit, command: UnitAction, now: Int, input: Scenario, collisionMap: MapDefinition,
-                ledger: ProductionLedger?, simulationTime: Double): CustomActionChange {
+    fun request(
+        unit: MutableUnit,
+        command: UnitAction,
+        now: Int,
+        input: Scenario,
+        collisionMap: MapDefinition,
+        ledger: ProductionLedger?,
+        simulationTime: Double,
+    ): CustomActionChange = request(
+        unit,
+        command,
+        now,
+        input,
+        { mt, col, row ->
+            if (mt == MovementType.AIR || mt == MovementType.NONE) false
+            else collisionMap.blockingFor(mt).isBlocked(col, row)
+        },
+        ledger,
+        simulationTime,
+    )
+
+    fun request(
+        unit: MutableUnit,
+        command: UnitAction,
+        now: Int,
+        input: Scenario,
+        isTargetBlocked: (MovementType, Int, Int) -> Boolean,
+        ledger: ProductionLedger?,
+        simulationTime: Double,
+    ): CustomActionChange {
         fun reject(code: String, message: String) = CustomActionChange(ledger, SimulationError(code, message))
         val action = unit.definition.customActions?.actions?.singleOrNull {
             it.name == command.actionName && it.automatic == null && it.visible
@@ -142,12 +170,18 @@ internal object CustomUnitActions {
             val x = kotlin.math.floor(target.x / input.map.tileWidth).toInt()
             val y = kotlin.math.floor(target.y / input.map.tileHeight).toInt()
             if (x !in 0 until input.map.widthTiles || y !in 0 until input.map.heightTiles ||
-                collisionMap.blockingFor(launch.movementType).isBlocked(x, y))
+                isTargetBlocked(launch.movementType, x, y)
+            )
                 return reject("action-target-impassable", "Ground target is blocked for this launch")
         }
         if (work is BlinkWork.Teleport) {
             val point = target ?: return reject("missing-action-target", "Select a ground point")
-            Blink.validateTarget(unit.position, point, checkNotNull(profile), collisionMap)?.let {
+            Blink.validateAuthorizedTarget(
+                unit.position,
+                point,
+                checkNotNull(profile),
+                input.map,
+            ) { col, row -> isTargetBlocked(MovementType.HOVER, col, row) }?.let {
                 return CustomActionChange(ledger, it)
             }
         }
@@ -166,8 +200,24 @@ internal object CustomUnitActions {
         return CustomActionChange(paid)
     }
 
-    fun advanceQueue(unit: MutableUnit, definitions: Map<String, UnitDefinition>, delta: Double, now: Int,
-                     stateAtStep: StepState, fireAtGround: (GroundLaunchProfile, Position) -> Unit): Boolean {
+    fun advanceQueue(
+        unit: MutableUnit,
+        definitions: Map<String, UnitDefinition>,
+        delta: Double,
+        now: Int,
+        stateAtStep: StepState,
+        fireAtGround: (GroundLaunchProfile, Position) -> Unit,
+    ): Boolean = advanceQueue(unit, definitions, delta, now, stateAtStep, null, fireAtGround)
+
+    fun advanceQueue(
+        unit: MutableUnit,
+        definitions: Map<String, UnitDefinition>,
+        delta: Double,
+        now: Int,
+        stateAtStep: StepState,
+        baseMap: MapDefinition? = null,
+        fireAtGround: (GroundLaunchProfile, Position) -> Unit,
+    ): Boolean {
         val state = unit.customActionState
         val head = state.queue.firstOrNull() ?: return false
         val action = checkNotNull(unit.definition.customActions?.actions?.singleOrNull {
@@ -189,7 +239,8 @@ internal object CustomUnitActions {
             work is BlinkWork.Unlock -> unit.blinkUnlocked = true
             work is BlinkWork.Teleport -> {
                 unit.blinkCooldownUntil = stateAtStep.simulationTime + delta + checkNotNull(unit.definition.blink).cooldownTicks
-                Blink.teleport(stateAtStep, unit, checkNotNull(head.target))
+                val authMap = stateAtStep.buildingTerrain?.collisionMap ?: baseMap
+                Blink.teleport(stateAtStep, unit, checkNotNull(head.target), authMap)
             }
             launch != null -> fireAtGround(launch, checkNotNull(head.target))
             action.ammoProduction != null -> unit.ordnance = unit.ordnance.copy(ammo = Math.addExact(unit.ordnance.ammo, 1))
