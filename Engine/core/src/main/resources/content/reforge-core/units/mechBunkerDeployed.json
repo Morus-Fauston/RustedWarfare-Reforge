@@ -1,0 +1,192 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "abilities": [
+    {
+      "name": "shield",
+      "type": "shield",
+      "maximum": 500,
+      "regeneration": 0.15,
+      "startAtZero": true
+    }
+  ],
+  "core": {
+    "name": "mechBunkerDeployed",
+    "class": "CustomUnitMetadata",
+    "displayText": "Mobile Turret",
+    "displayText_zh": "移动炮塔",
+    "displayDescription": "[[Ground attack]] [[Deploys for extra range and a shield]]",
+    "displayDescription_zh": "[[能攻击地面]] [[部署以获得护盾与额外射程]]",
+    "mass": 6000,
+    "reclaimPrice": 4500,
+    "maxHp": 800,
+    "radius": 23,
+    "displayRadius": 23,
+    "isBuilding": true,
+    "footprint": "-1,-1,1,1",
+    "constructionFootprint": "-1,-1,1,1",
+    "fogOfWarSightRange": 20,
+    "techLevel": 1,
+    "death_sound_event": "unit_explode"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/mechBunker/body.png",
+    "image_shadow": "../assets/mechBunker/shadow.png",
+    "image_shield": "../assets/mechBunker/shield.png",
+    "lock_body_rotation_with_main_turret": false,
+    "lock_leg_rotation_with_main_turret": false
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": false,
+    "canAttackLandUnits": true,
+    "canAttackUnderwaterUnits": false,
+    "turretSize": 20,
+    "turretTurnSpeed": 2.9,
+    "maxAttackRange": 240,
+    "shootDelay": 50,
+    "turretRotateWithBody": true
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": 0,
+      "y": 0,
+      "idleDir": 0,
+      "turnSpeed": 2.9,
+      "turnSpeedAcceleration": 0.07,
+      "recoilOffset": 0,
+      "canShoot": false,
+      "projectile": "1"
+    },
+    {
+      "name": "2",
+      "x": 0,
+      "y": 0,
+      "image": "../assets/mechBunker/turret.png",
+      "projectile": "1",
+      "turnSpeed": 3.9,
+      "turnSpeedAcceleration": 0.2,
+      "canShoot": true,
+      "size": 25,
+      "shoot_sound_event": "large_gun_fire2",
+      "shoot_sound_vol": 0.3,
+      "recoilOffset": -3,
+      "recoilOutTime": 6,
+      "recoilReturnTime": 7,
+      "idleSweepAngle": 20,
+      "idleSweepSpeed": 0.2,
+      "idleSweepDelay": 210,
+      "idleSweepAddRandomDelay": 50,
+      "idleSweepCondition": "if not self.isMoving()",
+      "shouldResetTurret": false
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "1",
+      "directDamage": 0,
+      "life": 150,
+      "speed": 4,
+      "targetGround": true,
+      "areaDamage": 110,
+      "areaRadius": 45
+    }
+  ],
+  "movement": {
+    "movementType": "NONE",
+    "moveSpeed": 0,
+    "moveAccelerationSpeed": 0,
+    "moveDecelerationSpeed": 0,
+    "maxTurnSpeed": 0,
+    "turnAcceleration": 0,
+    "targetHeight": 0
+  },
+  "actions": [
+    {
+      "name": "deploy",
+      "isVisible": false,
+      "convertTo": "mechBunkerDeployed",
+      "buildSpeed": 0.006
+    },
+    {
+      "name": "undeploy",
+      "isVisible": true,
+      "convertTo": "mechBunker",
+      "price": 0,
+      "buildSpeed": 0.01,
+      "canPlayerCancel": false,
+      "allowMultipleInQueue": false
+    }
+  ],
+  "legs": [
+    {
+      "name": "1",
+      "x": -3,
+      "y": 3,
+      "attach_x": -5,
+      "attach_y": 10,
+      "moveSpeed": 1.0,
+      "rotateSpeed": 7,
+      "heightSpeed": 0.4,
+      "resetAngle": 25,
+      "holdDisMin": 5,
+      "holdDisMax": 15,
+      "estimatingPositionMultiplier": 0.7,
+      "favourOppositeSideNeighbours": true,
+      "image_leg": "../assets/mechBunker/leg.png",
+      "image_foot": "../assets/mechBunker/foot.png"
+    },
+    {
+      "name": "2",
+      "x": 3,
+      "y": 3,
+      "attach_x": 5,
+      "attach_y": 10,
+      "moveSpeed": 1.0,
+      "rotateSpeed": 7,
+      "heightSpeed": 0.4,
+      "resetAngle": 25,
+      "holdDisMin": 5,
+      "holdDisMax": 15,
+      "estimatingPositionMultiplier": 0.7,
+      "favourOppositeSideNeighbours": true,
+      "image_leg": "../assets/mechBunker/leg.png",
+      "image_foot": "../assets/mechBunker/foot.png"
+    },
+    {
+      "name": "3",
+      "x": -3,
+      "y": -3,
+      "attach_x": -5,
+      "attach_y": -10,
+      "moveSpeed": 1.0,
+      "rotateSpeed": 7,
+      "heightSpeed": 0.4,
+      "resetAngle": 25,
+      "holdDisMin": 5,
+      "holdDisMax": 15,
+      "estimatingPositionMultiplier": 0.7,
+      "favourOppositeSideNeighbours": true,
+      "image_leg": "../assets/mechBunker/leg.png",
+      "image_foot": "../assets/mechBunker/foot.png"
+    },
+    {
+      "name": "4",
+      "x": 3,
+      "y": -3,
+      "attach_x": 5,
+      "attach_y": -10,
+      "moveSpeed": 1.0,
+      "rotateSpeed": 7,
+      "heightSpeed": 0.4,
+      "resetAngle": 25,
+      "holdDisMin": 5,
+      "holdDisMax": 15,
+      "estimatingPositionMultiplier": 0.7,
+      "favourOppositeSideNeighbours": true,
+      "image_leg": "../assets/mechBunker/leg.png",
+      "image_foot": "../assets/mechBunker/foot.png"
+    }
+  ]
+}

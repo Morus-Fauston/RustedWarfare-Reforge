@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.6.30 (2026-11-30 07:13)
+
+### 新增
+
+- **Built-in `reforge:core` 第一批 29 单位全量收编（陆军、机甲、两栖战斗工程师与核心建筑；`reforge-core/units/*.json`）**：
+  - 按 `DEC-UI004-001` 结构化真值与原版 INI/字节码基线完成 `commandCenter`、`builder`、`landFactory`/`landFactoryT2`、`mechFactory`/`mechFactoryT2`、陆军系 11 单位（`c_tank`、`hoverTank`、`heavyTank`、`heavyHoverTank`、`c_laserTank`、`c_mammothTank`、`missileTank`、`plasmaTank`、`scout`、`c_artillery`、`heavyArtillery`）、机甲系 11 单位（`mechGun`、`mechFlame`、`mechHeavyMissile`、`mechEngineer`、`mechBunker`、`mechBunkerDeployed`、`mechMissile`、`mechArtillery`、`mechLaser`、`mechLightning`、`mechMinigun`）与两栖 `combatEngineer` 共 29 个身份 `rw-reforge.unit.v2` 声明式收编及 `reforge:core` 包注册，配齐 88 张自有占位 PNG 素材（SHA-256 零命中原版资产）与 18 项 `overrideAndReplace` 映射。
+  - 为 `heavyTank`、`c_artillery`、`heavyArtillery` 与 `c_mammothTank` 重型长车全面配置 `ADR-018` 胶囊碰撞、`canTurnInPlace=false`、`linearThrottle=true` 与 `0.55~0.6` 慢速倒车；接通 `heavyTank` `linkDelayWithTurret` 对地/对空分流、`heavyArtillery` 内置 80px 共享能池激光点防（`energyUsage: 1.1`）、`mechBunker -> mechBunkerDeployed` 部署变形（持护盾与重型炮台）、`mechLaser` 全充能、`c_mammothTank`/`mechLightning` 闪电倍率、`mechMinigun` `warmupShootDelayTransfer=19` 预热及 `combatEngineer` `if self.overWater` 两栖反潜与 `#1~#21` 世界声音事件。
+- **数据驱动 `v2` 字段与可部署建筑支持扩展（`CoreUnitContentReader` / `UnitDefinition` / `CustomUnitActions` / `ScenarioValidation` / `FactoryExit` / `Model`）**：
+  - 在 `CoreUnitContentReader` 补齐 `nanoConstructionTypes`、`mainNanoTurret`、`idleSweep*`、`whenBuilding_*`、`animation_moving_*`、`dustEffect`、`speedSpread`、`reclaimPrice`、`groundHeight` 及 `HOVER` `targetHeight` 回退读取；新增 `UnitDefinition.isDeployableBuildingForm`，令 `CustomUnitActions`、`MaintenanceContract`、`FactoryExit` 与 `ScenarioValidation` 统一以能力而非 `Bunker` 硬编码特判驱动可部署建筑形态、机械工厂出厂及机甲火焰弹体。
+
+### 技术
+
+- **数值全对账、全产线闭环与回归验证（`EngP019006LandMechCoreModTest` / `BunkerValidationTest` / `:core:test`）**：新增 `EngP019006LandMechCoreModTest` 严格核验 29 单位 100% 属性/名称/热力学运动参数/声音/别名对账，并从 `commandCenter` + `builder` 出发跑通造厂升 T2、逐一生产散开全部 22 个陆军/机甲机动单位 + `scout` + `mechBunker` 部署、激光点防实扣能量池（`deflected` + `< 1.9f` + `point-defense-intercept`）、`combatEngineer` 岸边建厂与涉水鱼雷反潜及世界爆炸声；同步更新 `BunkerValidationTest` 与 `EngP019001ContentFoundationTest`；通过最终全量 `:core:test`（451 套件 / `1702/1702` 全绿）、`quick_test.py`（`EngP019001ContentFoundationTest` / `EngP019006LandMechCoreModTest` / `NavigationModuleArchitectureGuardTest` / `BatchScenarioWorkerParityTest` 29.8s 全绿）与双根 `workspace_layout.py`（此前已核 `:client:test` 769/770 仅既有 `CollisionBoxViewTest#2` 及 `:pc:test` 5 套件 40/41/1 跳过），经独立非作者审查（`08707413-1847-47eb-b420-cd463df8aa77`）定向复核获 **`APPROVE（0 Blocking）`**。
+
+---
+
 ## v0.6.29 (2026-11-30 05:48)
 
 ### 新增

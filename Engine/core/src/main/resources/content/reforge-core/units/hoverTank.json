@@ -1,0 +1,73 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "hoverTank",
+    "class": "CustomUnitMetadata",
+    "displayText": "Hovertank",
+    "displayText_zh": "悬浮坦克",
+    "displayDescription": "[[Light armour]] [[Able to move over water]] [[Can attack air and ground]]",
+    "displayDescription_zh": "[[轻装甲]] [[能够在水上前进]] [[可以攻击空中和地面单位]]",
+    "price": 450,
+    "buildSpeed": 0.002,
+    "maxHp": 150,
+    "mass": 3000,
+    "radius": 7,
+    "displayRadius": 9,
+    "techLevel": 1,
+    "isBio": false,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "unit_explode_old"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/hoverTank/tank.png",
+    "image_wreak": "../assets/hoverTank/tank_dead.png",
+    "image_shadow": "../assets/hoverTank/shadow.png"
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": true,
+    "canAttackLandUnits": true,
+    "canAttackUnderwaterUnits": false,
+    "turretSize": 2,
+    "turretTurnSpeed": 4,
+    "maxAttackRange": 140,
+    "shootDelay": 90
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": 0,
+      "y": 0,
+      "canShoot": true,
+      "projectile": "1",
+      "turnSpeedAcceleration": 0.2,
+      "recoilOffset": 0,
+      "shoot_sound_event": "plasma_fire",
+      "shoot_sound_vol": 0.3
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "1",
+      "directDamage": 23,
+      "life": 85,
+      "speed": 2,
+      "targetSpeed": 6,
+      "targetSpeedAcceleration": 0.2,
+      "frame": 6,
+      "drawSize": 1
+    }
+  ],
+  "movement": {
+    "movementType": "HOVER",
+    "moveSpeed": 1.0,
+    "moveAccelerationSpeed": 0.04,
+    "moveDecelerationSpeed": 0.09,
+    "maxTurnSpeed": 180,
+    "turnAcceleration": 1.0,
+    "moveSlidingMode": false,
+    "moveIgnoringBody": false,
+    "reverseSpeedPercentage": 0.5
+  }
+}

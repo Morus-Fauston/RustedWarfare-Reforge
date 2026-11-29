@@ -10,6 +10,7 @@ import com.rustedwarfare.reforge.core.content.RoleCompositionRules
 import com.rustedwarfare.reforge.core.content.ScoutBotRules
 import com.rustedwarfare.reforge.core.content.canConstruct
 import com.rustedwarfare.reforge.core.content.foundationMovementType
+import com.rustedwarfare.reforge.core.content.isDeployableBuildingForm
 import com.rustedwarfare.reforge.core.content.isTerminalExpiryPayload
 import com.rustedwarfare.reforge.core.content.supportsExpirySteering
 import com.rustedwarfare.reforge.core.knowledge.PathInformationSource
@@ -116,7 +117,8 @@ internal object ScenarioValidation {
             if (!nautilus && definition.combat?.namedWeapons?.ordered?.any { it.interception != null } == true &&
                 !com.rustedwarfare.reforge.core.content.NavalInterceptionRules.supports(definition))
                 return SimulationError("unsupported-naval-interception", "Expected one qualified naval interception mount and stock action")
-            if (definition.groundHeight != null && !bunker && !scout)
+            if (definition.groundHeight != null && !bunker && !scout &&
+                !(definition.className == "CustomUnitMetadata" && definition.groundHeight.target.isFinite()))
                 return SimulationError("unsupported-unit-actions", "Ground height requires a qualified custom form")
             val beamGunship = definition.afterburn != null
             if (beamGunship) {
@@ -147,7 +149,7 @@ internal object ScenarioValidation {
                         val target = input.unitDefinitions[targetId]
                         target == null || !CustomUnitActions.supports(target) ||
                             (CustomUnitActions.supportsCustomUnit(definition) &&
-                                (target.building != null || (definition.production != null) != (target.production != null)))
+                                ((target.building != null && !target.isDeployableBuildingForm) || (definition.production != null) != (target.production != null)))
                     } == true ||
                     action.groundLaunch?.let { launch ->
                         input.unitDefinitions[launch.payloadUnitTypeId]?.let(ScoutBotRules::supports) != true

@@ -53,7 +53,7 @@ internal object FactoryExit {
                     it.unitTypeIds.isNotEmpty() &&
                     it.unitTypeIds.distinct().size == it.unitTypeIds.size
             } == true &&
-            definition.build != null &&
+            (definition.build != null || (definition.className == "CustomUnitMetadata" && definition.construction != null)) &&
             definition.construction != null &&
             definition.radius > 0.0 && definition.maximumHealth != null &&
             definition.movement.type == MovementType.NONE &&
@@ -74,7 +74,7 @@ internal object FactoryExit {
                     it.unitTypeIds.isNotEmpty() &&
                     it.unitTypeIds.distinct().size == it.unitTypeIds.size
             } == true &&
-            definition.build != null &&
+            (definition.build != null || (definition.className == "CustomUnitMetadata" && definition.construction != null)) &&
             definition.construction != null &&
             definition.radius > 0.0 && definition.maximumHealth != null &&
             definition.movement.type == MovementType.NONE && definition.fogOfWarSightRange >= 0 &&
@@ -89,13 +89,14 @@ internal object FactoryExit {
     fun supportsMechFactory(definition: UnitDefinition): Boolean {
         val building = definition.building ?: return false
         val t2 = definition.techLevel >= 2
+        val coreV2Building = definition.className == "CustomUnitMetadata" && definition.construction != null
         return definition.techLevel in 1..2 &&
             definition.production?.let {
                 it.exitProfile == FactoryExitProfile.CUSTOM_MECH &&
                     it.unitTypeIds.isNotEmpty() &&
                     it.unitTypeIds.distinct().size == it.unitTypeIds.size
             } == true &&
-            definition.build != null &&
+            (definition.build != null || coreV2Building) &&
             definition.construction != null &&
             definition.radius == 35.0 && definition.maximumHealth != null &&
             definition.movement.type == MovementType.NONE && definition.fogOfWarSightRange >= 15 &&
@@ -103,7 +104,9 @@ internal object FactoryExit {
             definition.pointDefense == null &&
             (!t2 || definition.upgrades == null) &&
             definition.deathExplosion == null && definition.rotor == null &&
-            definition.directHitTargetKind == DirectHitTargetKind.ORDINARY && definition.durability?.maxDamagePerHit == null &&
+            (definition.directHitTargetKind == DirectHitTargetKind.ORDINARY ||
+                (coreV2Building && definition.directHitTargetKind == DirectHitTargetKind.NATIVE_BUILDING)) &&
+            definition.durability?.maxDamagePerHit == null &&
             building.footprint == BuildingFootprint(-1, -1, 1, 1) &&
             building.placementFootprint == BuildingFootprint(-1, -1, 1, 3) && building.anchor == null && !building.requiresResourcePool
     }

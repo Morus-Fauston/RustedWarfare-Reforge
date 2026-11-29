@@ -1,0 +1,131 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "mechLaser",
+    "class": "CustomUnitMetadata",
+    "displayText": "Plasma Mech",
+    "displayText_zh": "等离子机甲",
+    "displayDescription": "[[Attacks land & air]] [[Needs to recharge after firing]] [[Long range]]",
+    "displayDescription_zh": "[[可以对空与对地]] [[开火后需要装填]] [[射程较远]]",
+    "price": 7000,
+    "buildSpeed": 0.0006,
+    "maxHp": 1200,
+    "mass": 6000,
+    "radius": 25,
+    "displayRadius": 25,
+    "techLevel": 2,
+    "isBio": false,
+    "fogOfWarSightRange": 20,
+    "transportSlotsNeeded": 2,
+    "energyMax": 3,
+    "energyRegen": 0.011,
+    "energyNeedsToRechargeToFull": true,
+    "death_sound_event": "unit_explode"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/mechLaser/mechs-large-toplaser.png",
+    "shadowOffsetX": 2,
+    "shadowOffsetY": 2,
+    "lock_body_rotation_with_main_turret": true
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": true,
+    "canAttackLandUnits": true,
+    "canAttackUnderwaterUnits": false,
+    "turretSize": 20,
+    "turretTurnSpeed": 3,
+    "maxAttackRange": 310,
+    "shootDelay": 5,
+    "turretRotateWithBody": false
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": 0,
+      "y": 0,
+      "idleDir": 0,
+      "turnSpeed": 2.9,
+      "turnSpeedAcceleration": 0.07,
+      "canShoot": false,
+      "recoilOffset": -1,
+      "recoilOutTime": 2,
+      "recoilReturnTime": 3,
+      "projectile": "1"
+    },
+    {
+      "name": "2",
+      "x": 13,
+      "y": 49,
+      "attachedTo": "1",
+      "slave": true,
+      "invisible": true,
+      "projectile": "1",
+      "turnSpeed": 4.0,
+      "turnSpeedAcceleration": 1.0,
+      "shoot_sound_event": "plasma_fire",
+      "shoot_sound_vol": 0.07,
+      "canShoot": true,
+      "size": 0,
+      "energyUsage": 1,
+      "warmup": 15,
+      "chargeEffectImage": "../assets/shared/lighting_charge.png"
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "1",
+      "directDamage": 90,
+      "life": 70,
+      "speed": 15,
+      "frame": 11,
+      "drawSize": 1.2
+    }
+  ],
+  "movement": {
+    "movementType": "OVER_CLIFF",
+    "moveSpeed": 0.6,
+    "moveAccelerationSpeed": 0.07,
+    "moveDecelerationSpeed": 0.17,
+    "maxTurnSpeed": 5.0,
+    "turnAcceleration": 0.5,
+    "moveSlidingMode": false,
+    "moveIgnoringBody": false,
+    "reverseSpeedPercentage": 1.0
+  },
+  "legs": [
+    {
+      "name": "1",
+      "x": -20,
+      "y": 0,
+      "attach_x": -13,
+      "attach_y": 0,
+      "moveSpeed": 1.9,
+      "moveWarmUp": "0.1s",
+      "rotateSpeed": 7,
+      "heightSpeed": 0.7,
+      "resetAngle": 25,
+      "holdDisMin": 22,
+      "holdDisMax": 42,
+      "image_leg": "../assets/shared/mech_large_leg.png",
+      "image_foot": "../assets/shared/mech_large_foot.png"
+    },
+    {
+      "name": "2",
+      "x": 20,
+      "y": 0,
+      "attach_x": 13,
+      "attach_y": 0,
+      "moveSpeed": 1.9,
+      "moveWarmUp": "0.1s",
+      "rotateSpeed": 7,
+      "heightSpeed": 0.7,
+      "resetAngle": 25,
+      "holdDisMin": 22,
+      "holdDisMax": 42,
+      "image_leg": "../assets/shared/mech_large_leg.png",
+      "image_foot": "../assets/shared/mech_large_foot.png"
+    }
+  ]
+}

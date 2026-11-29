@@ -13,6 +13,7 @@ import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.RoleCompositionRules
 import com.rustedwarfare.reforge.core.content.GroundLaunchProfile
 import com.rustedwarfare.reforge.core.content.ScoutBotRules
+import com.rustedwarfare.reforge.core.content.isDeployableBuildingForm
 
 /** Immutable queue values participate in the same candidate transaction as the unit. */
 internal data class PendingUnitAction(val action: CustomActionDefinition, val orderId: String, override val progress: Float = 0f,
@@ -32,8 +33,7 @@ internal data class CustomActionState(val queue: List<PendingUnitAction> = empty
 internal object CustomUnitActions {
     internal fun supportsCustomUnit(definition: UnitDefinition): Boolean =
         definition.className == "CustomUnitMetadata" &&
-            definition.building == null &&
-            definition.groundHeight == null &&
+            (definition.building == null || definition.isDeployableBuildingForm) &&
             definition.afterburn == null &&
             definition.customActions?.let { profile ->
                 profile.actions.isNotEmpty() &&

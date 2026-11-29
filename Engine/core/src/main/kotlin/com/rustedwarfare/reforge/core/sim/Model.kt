@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.navigation.*
 
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.UnitDefinition
+import com.rustedwarfare.reforge.core.content.isDeployableBuildingForm
 import com.rustedwarfare.reforge.core.content.GroundProjectileProfile
 import com.rustedwarfare.reforge.core.content.NativeMissileProfile
 import com.rustedwarfare.reforge.core.content.CustomBallisticProfile
@@ -299,7 +300,7 @@ class MaintenanceContract(basePrices: Map<String, Long>) {
     companion object {
         /** A deployed mobile bunker occupies a footprint but is still a combat unit. */
         fun requiredBuildingTypeIds(definitions: Map<String, UnitDefinition>): Set<String> =
-            definitions.filterValues { it.building != null && !Bunker.supports(it) }.keys
+            definitions.filterValues { it.building != null && !Bunker.supports(it) && !it.isDeployableBuildingForm }.keys
     }
 }
 

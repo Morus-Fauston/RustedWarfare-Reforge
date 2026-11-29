@@ -1,0 +1,44 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "builder",
+    "class": "CustomUnitMetadata",
+    "displayText": "Builder",
+    "displayText_zh": "建造者",
+    "displayDescription": "[[Constructs and repairs buildings.]]  [[Can not attack.]]",
+    "displayDescription_zh": "[[建造和维修建筑物]] [[不能攻击]]",
+    "maxHp": 170,
+    "mass": 3000,
+    "radius": 10,
+    "displayRadius": 12,
+    "price": 500,
+    "buildSpeed": 0.002,
+    "techLevel": 1,
+    "fogOfWarSightRange": 15,
+    "isBuilder": true,
+    "canRepairBuildings": true,
+    "canRepairUnits": true,
+    "canReclaimResources": true,
+    "autoRepair": false,
+    "nanoRange": 85,
+    "nanoRepairSpeed": 0.2,
+    "nanoBuildSpeed": 1.0,
+    "constructionTypes": "landFactory,mechFactory",
+    "death_sound_event": "unit_explode_old"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/builder/builder.png",
+    "image_wreak": "../assets/builder/builder-dead.png"
+  },
+  "movement": {
+    "movementType": "LAND",
+    "moveSpeed": 0.8,
+    "moveAccelerationSpeed": 0.04,
+    "moveDecelerationSpeed": 0.1,
+    "maxTurnSpeed": 3.8,
+    "turnAcceleration": 0.35,
+    "moveSlidingMode": false,
+    "moveIgnoringBody": false
+  }
+}

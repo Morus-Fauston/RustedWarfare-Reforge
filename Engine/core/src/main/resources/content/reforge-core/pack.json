@@ -2,5 +2,122 @@
   "format": "rw-reforge.content-pack.v2",
   "id": "reforge:core",
   "name": "Rusted Warfare Reforge Core",
-  "units": []
+  "units": [
+    {
+      "type": "unit",
+      "file": "units/commandCenter.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/builder.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/landFactory.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/landFactoryT2.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechFactory.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechFactoryT2.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_tank.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/hoverTank.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/heavyTank.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/heavyHoverTank.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_laserTank.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_mammothTank.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/missileTank.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/plasmaTank.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/scout.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_artillery.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/heavyArtillery.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechGun.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechFlame.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechHeavyMissile.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechEngineer.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechBunker.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechBunkerDeployed.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechMissile.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechArtillery.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechLaser.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechLightning.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechMinigun.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/combatEngineer.json"
+    }
+  ]
 }

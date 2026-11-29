@@ -1,0 +1,132 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "abilities": [
+    {
+      "name": "shield",
+      "type": "shield",
+      "maximum": 800,
+      "regeneration": 0.08
+    }
+  ],
+  "core": {
+    "name": "mechMinigun",
+    "class": "CustomUnitMetadata",
+    "displayText": "Minigun Mech",
+    "displayText_zh": "机枪机甲",
+    "displayDescription": "[[Ground attack]] [[Fast firing]] [[Speeds up as it fires]] [[Has shield (weak vs lightning)]]",
+    "displayDescription_zh": "[[能攻击地面]] [[高射速]] [[开火速度逐渐加快]] [[有防护盾(能被电击绕过)]]",
+    "price": 5000,
+    "buildSpeed": 0.0006,
+    "maxHp": 600,
+    "mass": 6000,
+    "radius": 23,
+    "displayRadius": 23,
+    "techLevel": 2,
+    "isBio": false,
+    "fogOfWarSightRange": 20,
+    "death_sound_event": "unit_explode"
+  },
+  "graphics": {
+    "total_frames": 2,
+    "image": "../assets/mechMinigun/mechs-large-topminigun.png",
+    "shadowOffsetX": 2,
+    "shadowOffsetY": 2,
+    "lock_body_rotation_with_main_turret": true
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": false,
+    "canAttackLandUnits": true,
+    "canAttackUnderwaterUnits": false,
+    "turretSize": 20,
+    "turretTurnSpeed": 3,
+    "maxAttackRange": 210,
+    "shootDelay": 34,
+    "turretRotateWithBody": false
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": 0,
+      "y": 0,
+      "idleDir": 0,
+      "turnSpeed": 2.9,
+      "turnSpeedAcceleration": 0.3,
+      "canShoot": false,
+      "projectile": "1"
+    },
+    {
+      "name": "2",
+      "x": 6,
+      "y": 26,
+      "attachedTo": "1",
+      "slave": true,
+      "invisible": true,
+      "projectile": "1",
+      "turnSpeed": 4.0,
+      "turnSpeedAcceleration": 1.0,
+      "shoot_sound_event": "gun_fire",
+      "shoot_sound_vol": 0.15,
+      "canShoot": true,
+      "size": 0,
+      "warmup": 200,
+      "warmupCallDownRate": 1,
+      "warmupNoReset": true,
+      "warmupShootDelayTransfer": 19
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "1",
+      "directDamage": 55,
+      "life": 160,
+      "speed": 11,
+      "drawType": 2,
+      "frame": 4,
+      "color": "#BB99DD"
+    }
+  ],
+  "movement": {
+    "movementType": "OVER_CLIFF",
+    "moveSpeed": 0.6,
+    "moveAccelerationSpeed": 0.07,
+    "moveDecelerationSpeed": 0.17,
+    "maxTurnSpeed": 5.0,
+    "turnAcceleration": 0.5,
+    "moveSlidingMode": false,
+    "moveIgnoringBody": false,
+    "reverseSpeedPercentage": 1.0
+  },
+  "legs": [
+    {
+      "name": "1",
+      "x": -15,
+      "y": 0,
+      "attach_x": -8,
+      "attach_y": 0,
+      "moveSpeed": 2.1,
+      "rotateSpeed": 7,
+      "heightSpeed": 0.8,
+      "resetAngle": 25,
+      "holdDisMin": 21,
+      "holdDisMax": 36,
+      "image_leg": "../assets/shared/mech_large_leg.png",
+      "image_foot": "../assets/shared/mech_large_foot_med.png"
+    },
+    {
+      "name": "2",
+      "x": 15,
+      "y": 0,
+      "attach_x": 8,
+      "attach_y": 0,
+      "moveSpeed": 2.1,
+      "rotateSpeed": 7,
+      "heightSpeed": 0.8,
+      "resetAngle": 25,
+      "holdDisMin": 21,
+      "holdDisMax": 36,
+      "image_leg": "../assets/shared/mech_large_leg.png",
+      "image_foot": "../assets/shared/mech_large_foot_med.png"
+    }
+  ]
+}

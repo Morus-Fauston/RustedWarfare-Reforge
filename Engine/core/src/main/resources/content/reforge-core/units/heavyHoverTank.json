@@ -1,0 +1,76 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "heavyHoverTank",
+    "class": "CustomUnitMetadata",
+    "displayText": "Heavy Hovertank",
+    "displayText_zh": "重型气垫坦克",
+    "displayDescription": "[[Heavy armour but not cost-effective]] [[Able to move over water]]  [[Can attack air and ground]]",
+    "displayDescription_zh": "[[全副武装]] [[能在水上移动]] [[可以攻击空中和地面单位]]",
+    "price": 1000,
+    "buildSpeed": 0.001,
+    "maxHp": 450,
+    "mass": 3000,
+    "radius": 11,
+    "displayRadius": 13,
+    "techLevel": 2,
+    "isBio": false,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "unit_explode_old"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/heavyHoverTank/heavy-hover-tank.png",
+    "image_wreak": "../assets/heavyHoverTank/heavy-hover-tank-dead.png",
+    "image_shadow": "../assets/heavyHoverTank/heavy-hover-tank-shadow.png",
+    "lock_body_rotation_with_main_turret": true
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": true,
+    "canAttackLandUnits": true,
+    "canAttackUnderwaterUnits": false,
+    "turretSize": 10,
+    "turretTurnSpeed": 2.4,
+    "maxAttackRange": 160,
+    "shootDelay": 75
+  },
+  "weapons": [
+    {
+      "name": "0_plasma",
+      "x": 0,
+      "y": 0,
+      "turnSpeed": 2.4,
+      "projectile": "plasma",
+      "canAttackLandUnits": true,
+      "canAttackFlyingUnits": true,
+      "shoot_sound_event": "plasma_fire2",
+      "shoot_sound_vol": 0.3
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "plasma",
+      "directDamage": 40,
+      "life": 95,
+      "speed": 1.0,
+      "targetSpeed": 7.0,
+      "targetSpeedAcceleration": 0.2,
+      "autoTargetingOnDeadTarget": true,
+      "frame": 6,
+      "drawSize": 1
+    }
+  ],
+  "movement": {
+    "movementType": "HOVER",
+    "moveSpeed": 0.7,
+    "moveAccelerationSpeed": 0.06,
+    "moveDecelerationSpeed": 0.09,
+    "maxTurnSpeed": 20.0,
+    "turnAcceleration": 1.0,
+    "hoverHeight": 4.0,
+    "hoverDrift": 1.5,
+    "moveSlidingMode": false,
+    "moveIgnoringBody": false
+  }
+}

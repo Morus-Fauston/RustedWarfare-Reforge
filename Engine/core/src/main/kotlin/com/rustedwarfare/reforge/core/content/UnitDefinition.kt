@@ -573,6 +573,10 @@ class BuilderProfile(buildingTypeIds: List<String>, val range: Float = 85f,
 }
 data class ConstructionProfile(val price: Long, val rate: Float)
 
+/** Non-constructible deployed building form toggled from a mobile unit via custom actions (zero unit ID hardcodes). */
+val UnitDefinition.isDeployableBuildingForm: Boolean
+    get() = building != null && construction == null && customActions != null
+
 /** Cost and rate after an authorized construction action has selected the target. */
 val UnitDefinition.siteConstruction: ConstructionProfile?
     get() = construction ?: build?.takeIf { building == null && movement.type != MovementType.NONE }

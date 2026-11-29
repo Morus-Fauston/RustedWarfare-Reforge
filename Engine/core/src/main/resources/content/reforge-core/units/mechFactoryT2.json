@@ -1,0 +1,33 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "mechFactoryT2",
+    "class": "CustomUnitMetadata",
+    "displayText": "Mech Factory T2",
+    "displayText_zh": "T2 - 机械工厂",
+    "displayDescription": "[[Builds T1 & T2 mech units]]",
+    "displayDescription_zh": "[[制造T2等级的机甲单位]]",
+    "maxHp": 3100,
+    "radius": 35,
+    "displayRadius": 35,
+    "price": 5000,
+    "buildSpeed": 0.0005,
+    "techLevel": 2,
+    "fogOfWarSightRange": 15,
+    "isBuilding": true,
+    "footprint": "-1,-1,1,1",
+    "constructionFootprint": "-1,-1,1,3",
+    "exitProfile": "CUSTOM_MECH",
+    "productionUnits": "builder,mechGun,mechMissile,mechBunker,mechArtillery,mechEngineer,mechMinigun,mechHeavyMissile,mechLightning,mechLaser,mechFlame",
+    "death_sound_event": "building_explode"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/mechFactory/factory_t2.png",
+    "image_back": "../assets/mechFactory/factory_back.png",
+    "image_wreak": "../assets/mechFactory/factory_dead.png"
+  },
+  "movement": {
+    "movementType": "NONE"
+  }
+}

@@ -25,7 +25,8 @@ internal object CoreUnitContentReader {
         "generation_resources", "generation_credits", "generation_delay",
         "nanoRange", "nanoRepairSpeed", "nanoBuildSpeed", "buildingRangeBonus", "nanoTurnSpeed",
         "canRepairBuildings", "canRepairUnits", "autoRepair", "canReclaimResources", "isBuilder",
-        "nanoFactorySpeed", "productionUnits", "constructionTypes", "exitProfile", "initialWeaponFlagZero",
+        "nanoFactorySpeed", "productionUnits", "constructionTypes", "nanoConstructionTypes", "mainNanoTurret",
+        "exitProfile", "initialWeaponFlagZero",
         "showRangeUIGuide", "explodeTypeOnDeath", "effectOnDeath", "hideScorchMark", "numBitsOnDeath",
         "death_sound", "death_sound_vol", "death_sound_event",
     ) + AiHintContent.allFields
@@ -55,14 +56,14 @@ internal object CoreUnitContentReader {
         "recoilOffset", "recoilOutTime", "recoilReturnTime",
         "shoot_sound", "shoot_sound_vol", "shoot_sound_pitch_min", "shoot_sound_pitch_max", "shoot_sound_event",
         "shoot_flame", "shoot_light", "invisible", "image", "image_drawOffsetX", "image_drawOffsetY",
-        "energyUsage", "idleSweepAngle", "idleSweepDelay", "idleSweepSpeed", "shouldResetTurret",
+        "energyUsage", "idleSweepAngle", "idleSweepDelay", "idleSweepSpeed", "idleSweepAddRandomDelay", "idleSweepCondition", "shouldResetTurret",
         "chargeEffectImage", "interceptProjectiles_withTags",
         "interceptProjectiles_andTargetingGroundUnderDistance", "interceptProjectiles_andUnderDistance",
         "interceptProjectiles_andOverHeight", "resourceUsage", "laserDefenceEnergyUse",
     )
 
     private val projectileFields = setOf(
-        "directDamage", "life", "speed", "targetSpeed", "targetSpeedAcceleration",
+        "directDamage", "life", "speed", "speedSpread", "targetSpeed", "targetSpeedAcceleration",
         "frame", "drawType", "drawSize", "color", "image",
         "ballistic", "ballistic_delaymove_height", "ballistic_height", "autoTargetingOnDeadTarget",
         "targetGround", "targetGroundSpread", "areaDamage", "areaRadius", "areaExpandTime",
@@ -95,6 +96,7 @@ internal object CoreUnitContentReader {
         "convertTo", "price", "buildSpeed", "addCredits", "addResources", "text", "description", "descriptionAddUnitStats",
         "displayType", "iconExtraImage", "iconExtraColor", "canPlayerCancel", "allowMultipleInQueue",
         "cannotMove", "highPriorityQueue", "ignoreFactorySpeed", "isVisible", "requiresOverWater", "autoTrigger",
+        "whenBuilding_cannotMove", "whenBuilding_rotateTo", "whenBuilding_rotateTo_orBackwards",
         "resourceAmount", "resourceAmount_setValue", "addActionCooldownTime",
     )
 
@@ -131,6 +133,7 @@ internal object CoreUnitContentReader {
         "generation_credits", "generation_delay", "nanoRange", "nanoRepairSpeed", "nanoBuildSpeed", "buildingRangeBonus", "nanoTurnSpeed",
         "nanoFactorySpeed", "numBitsOnDeath", "death_sound_vol",
         "total_frames", "imageScale", "turretImageScale", "shadowOffsetX", "shadowOffsetY", "rotorSpinRate",
+        "animation_moving_start", "animation_moving_end", "animation_moving_speed",
         "turretSize", "turretTurnSpeed", "maxAttackRange", "shootDelay",
         "x", "y", "delay", "limitingRange", "limitingMinRange",
         "warmup", "warmupCallDownRate", "warmupShootDelayTransfer", "canAttackMaxAngle",
@@ -138,13 +141,14 @@ internal object CoreUnitContentReader {
         "idleDir", "idleDirReversing", "barrelY", "size", "barrelX", "barrelOffsetX_onOddShots",
         "recoilOffset", "recoilOutTime", "recoilReturnTime", "shoot_sound_vol",
         "shoot_sound_pitch_min", "shoot_sound_pitch_max", "image_drawOffsetX", "image_drawOffsetY",
-        "energyUsage", "idleSweepAngle", "idleSweepDelay", "idleSweepSpeed",
+        "energyUsage", "idleSweepAngle", "idleSweepDelay", "idleSweepSpeed", "idleSweepAddRandomDelay",
+        "whenBuilding_rotateTo",
         "interceptProjectiles_andTargetingGroundUnderDistance", "interceptProjectiles_andUnderDistance",
         "interceptProjectiles_andOverHeight", "laserDefenceEnergyUse",
         "attach_x", "attach_y", "moveWarmUp", "rotateSpeed", "heightSpeed", "holdDisMin", "holdDisMax",
         "estimatingPositionMultiplier", "resetAngle", "liftOffset", "hardLimit", "maxLegsMoving",
         "endDirOffset", "leg_height", "leg_targetHeight", "spinRate", "drawDirOffset",
-        "directDamage", "life", "speed", "targetSpeed", "targetSpeedAcceleration",
+        "directDamage", "life", "speed", "speedSpread", "targetSpeed", "targetSpeedAcceleration",
         "frame", "drawType", "drawSize", "ballistic_delaymove_height", "ballistic_height",
         "targetGroundSpread", "areaDamage", "areaRadius", "areaExpandTime",
         "initialUnguidedSpeedHeight", "gravity", "trueGravity",
@@ -171,9 +175,9 @@ internal object CoreUnitContentReader {
         "instant", "instantReuseLast", "lightingEffect", "laserEffect", "flameWeapon", "largeHitEffect",
         "moveSlidingMode", "moveIgnoringBody", "canTurnInPlace", "linearThrottle", "slowDeathFall",
         "canDive", "divingChangesRoute", "diveRequiresOverWater",
-        "favourOppositeSideNeighbours", "dust_effect", "lockMovement", "drawUnderUnits", "hidden",
+        "favourOppositeSideNeighbours", "dust_effect", "dustEffect", "lockMovement", "drawUnderUnits", "hidden",
         "canPlayerCancel", "allowMultipleInQueue", "cannotMove", "highPriorityQueue", "ignoreFactorySpeed", "isVisible",
-        "requiresOverWater",
+        "requiresOverWater", "whenBuilding_cannotMove", "whenBuilding_rotateTo_orBackwards",
     )
 
     private val textFields = (fields.values.flatten().toSet() - numericFields - booleanFields)
@@ -387,9 +391,13 @@ internal object CoreUnitContentReader {
             )
         } else null
         val hoverProfile = if (movementType == MovementType.HOVER) {
+            val hTarget = if (movSec?.containsKey("hoverHeight") == true) number("movement", "hoverHeight", 4.0)
+            else number("movement", "targetHeight", 4.0)
+            val hDrift = if (movSec?.containsKey("hoverDrift") == true) number("movement", "hoverDrift", 1.5)
+            else number("movement", "targetHeightDrift", 1.5)
             HoverProfile(
-                targetHeight = number("movement", "hoverHeight", 4.0),
-                heightDrift = number("movement", "hoverDrift", 1.5),
+                targetHeight = hTarget,
+                heightDrift = hDrift,
                 phaseSpeed = number("movement", "hoverStep", 3.0),
                 heightChangeRate = number("movement", "hoverPeriod", 0.1),
             )
@@ -447,6 +455,7 @@ internal object CoreUnitContentReader {
 
         val projectiles = sections.keys.filter { it.startsWith("projectile_") }.associateWith { section ->
             val targetGround = optionalBoolean(section, "targetGround", false)
+            val isFlame = optionalBoolean(section, "flameWeapon", false)
             val areaDamage = sections[section]?.get("areaDamage")?.let { number(section, "areaDamage").toFloat() }
             val areaRadius = sections[section]?.get("areaRadius")?.let { number(section, "areaRadius", positive = true).toFloat() }
             val ground = if (targetGround && areaDamage != null && areaRadius != null) {
@@ -457,6 +466,8 @@ internal object CoreUnitContentReader {
                     initialVerticalSpeed = number(section, "initialUnguidedSpeedHeight", 0.0).toFloat(),
                     gravity = number(section, "gravity", 0.0).toFloat(),
                     trueGravity = number(section, "trueGravity", 0.0).toFloat(),
+                    speedSpread = number(section, "speedSpread", 0.0).toFloat(),
+                    resolveAtSnapshot = isFlame,
                 )
             } else null
             val splash = if (!targetGround && areaDamage != null && areaRadius != null) {
@@ -614,6 +625,15 @@ internal object CoreUnitContentReader {
                     imageOffsetY = number(w, "image_drawOffsetY", 0.0, signed = true),
                     idleDirectionReversing = sections[w]?.get("idleDirReversing")?.let { number(w, "idleDirReversing", signed = true) },
                     energyUsage = number(w, "energyUsage", 0.0).toFloat(),
+                    idleSweep = sections[w]?.get("idleSweepAngle")?.let {
+                        IdleSweepProfile(
+                            angle = number(w, "idleSweepAngle", 0.0),
+                            delay = number(w, "idleSweepDelay", 0.0).toFloat(),
+                            speedFactor = number(w, "idleSweepSpeed", 0.0).toFloat(),
+                            randomDelayExclusive = integer(w, "idleSweepAddRandomDelay", 0),
+                            onlyWhenStationary = sections[w]?.get("idleSweepCondition")?.trim() == "if not self.isMoving()",
+                        )
+                    },
                     interception = interception,
                     condition = condition,
                     chargeEffectImagePath = resolveImage(w, "chargeEffectImage", optional = true),
@@ -647,6 +667,7 @@ internal object CoreUnitContentReader {
                 turretImageScale = turretScale,
                 mount = primary.mount,
                 recoil = primary.recoil,
+                idleSweep = primary.idleSweep,
                 fireSound = primary.fireSound,
                 namedWeapons = WeaponCatalog(mounts),
                 multiTargeting = optionalBoolean("attack", "turretMultiTargeting", false),
@@ -711,6 +732,21 @@ internal object CoreUnitContentReader {
                 speedMultiplier = number("core", "nanoFactorySpeed", 1.0, positive = true).toFloat(),
             )
         } else null
+        val nanoConstructIds = sections["core"]?.get("nanoConstructionTypes")
+            ?.split(',')
+            ?.map(String::trim)
+            ?.filter { it.isNotEmpty() }
+            ?.toSet()
+            .orEmpty()
+        for (nanoId in nanoConstructIds) {
+            if (nanoId !in constructIds) {
+                invalid(ContentErrorCode.BAD_REFERENCE, "core", "nanoConstructionTypes", nanoId, "Forced nano target must also appear in constructionTypes")
+            }
+        }
+        val mainNanoTurret = sections["core"]?.get("mainNanoTurret")?.trim()?.takeIf { it.isNotEmpty() }
+        if (mainNanoTurret != null && mainNanoTurret !in combat?.namedWeapons?.byName.orEmpty()) {
+            invalid(ContentErrorCode.BAD_REFERENCE, "core", "mainNanoTurret", mainNanoTurret, "Unknown mainNanoTurret weapon '$mainNanoTurret'")
+        }
         val isBuilder = optionalBoolean("core", "isBuilder", false) || sections["core"]?.containsKey("nanoRange") == true || constructIds.isNotEmpty()
         val builder = if (isBuilder) {
             BuilderProfile(
@@ -718,12 +754,14 @@ internal object CoreUnitContentReader {
                 range = number("core", "nanoRange", 85.0, positive = true).toFloat(),
                 repairRate = number("core", "nanoRepairSpeed", 0.2).toFloat(),
                 buildSpeedMultiplier = number("core", "nanoBuildSpeed", 1.0, positive = true).toFloat(),
+                mainNanoTurret = mainNanoTurret,
+                nanoConstructionTypes = nanoConstructIds,
                 independentNanoTurnSpeed = sections["core"]?.get("nanoTurnSpeed")?.let { number("core", "nanoTurnSpeed", positive = true).toFloat() },
                 buildingRangeBonus = number("core", "buildingRangeBonus", 0.0).toFloat(),
             )
         } else null
 
-        val upgradeActions = if (isBuilding) {
+        val upgradeActions = if (isBuilding && constructionProfile != null) {
             sections.keys.filter { it.startsWith("action_") }.mapNotNull { sec ->
                 val targetId = sections[sec]?.get("convertTo")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 if (!ContentPatterns.UNIT_ID_REGEX.matches(targetId)) {
@@ -746,7 +784,7 @@ internal object CoreUnitContentReader {
         } else emptyList()
         val upgrades = if (upgradeActions.isNotEmpty()) UpgradeProfile(upgradeActions) else null
 
-        val customActionDefs = if (!isBuilding) {
+        val customActionDefs = if (!isBuilding || constructionProfile == null) {
             sections.keys.filter { it.startsWith("action_") }.mapNotNull { sec ->
                 val mapSec = sections.getValue(sec)
                 val key = sec.removePrefix("action_")
@@ -781,7 +819,9 @@ internal object CoreUnitContentReader {
                         allowMultipleInQueue = optionalBoolean(sec, "allowMultipleInQueue", false),
                         automatic = autoCond,
                         visible = optionalBoolean(sec, "isVisible", autoCond == null),
-                        cannotMove = optionalBoolean(sec, "cannotMove", false),
+                        cannotMove = optionalBoolean(sec, "whenBuilding_cannotMove", optionalBoolean(sec, "cannotMove", false)),
+                        rotateTo = mapSec["whenBuilding_rotateTo"]?.let { number(sec, "whenBuilding_rotateTo", signed = true) },
+                        rotateToOrBackwards = optionalBoolean(sec, "whenBuilding_rotateTo_orBackwards", false),
                         highPriority = optionalBoolean(sec, "highPriorityQueue", false),
                         requiresOverWater = optionalBoolean(sec, "requiresOverWater", false),
                         ignoreFactorySpeed = optionalBoolean(sec, "ignoreFactorySpeed", false),
@@ -974,6 +1014,11 @@ internal object CoreUnitContentReader {
             customActions = customActions,
             maintenance = maintenance,
             authoredMaintenance = authoredMaintenance,
+            reclaimPrice = sections["core"]?.get("reclaimPrice")?.let { number("core", "reclaimPrice").toLong() },
+            groundHeight = if (movementType != MovementType.AIR && movementType != MovementType.HOVER &&
+                !wantsSubmersible && movSec?.containsKey("targetHeight") == true) {
+                GroundHeightProfile(number("movement", "targetHeight", 0.0, signed = true).toFloat())
+            } else null,
             selfRegenRate = number("core", "selfRegenRate", 0.0).toFloat(),
             techLevel = techLevel,
             transportSlots = integer("core", "transportSlotsNeeded", 1),

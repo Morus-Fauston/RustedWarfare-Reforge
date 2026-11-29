@@ -1,0 +1,109 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "c_mammothTank",
+    "overrideAndReplace": "mammothTank",
+    "class": "CustomUnitMetadata",
+    "displayText": "Mammoth Tank",
+    "displayText_zh": "猛犸坦克",
+    "displayDescription": "[[Heavily armed]] [[Attacks ground with lightning]] [[Lightning weak vs grounded buildings, strong vs shields]]",
+    "displayDescription_zh": "[[重型装甲]] [[能电击地面单位]] [[对接地的建筑物伤害稍低，但攻击护盾效果拔群]]",
+    "price": 3900,
+    "buildSpeed": 0.0006,
+    "maxHp": 2600,
+    "mass": 14000,
+    "radius": 22,
+    "displayRadius": 20,
+    "techLevel": 2,
+    "isBio": false,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "unit_explode",
+    "ai_targetRole": "antiExperimental"
+  },
+  "graphics": {
+    "total_frames": 3,
+    "image": "../assets/c_mammothTank/mammoth-tank-mammoth-tank.png",
+    "image_wreak": "../assets/c_mammothTank/mammoth-tank-mammoth-tank-dead.png",
+    "image_turret": "../assets/c_mammothTank/mammoth-tank-mammoth-tank-turret.png",
+    "shadowOffsetX": 2,
+    "shadowOffsetY": 2,
+    "animation_moving_start": 0,
+    "animation_moving_end": 2,
+    "animation_moving_speed": 2.85,
+    "dustEffect": true
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": false,
+    "canAttackLandUnits": true,
+    "canAttackUnderwaterUnits": false,
+    "turretSize": 20,
+    "turretTurnSpeed": 4,
+    "maxAttackRange": 190,
+    "shootDelay": 50
+  },
+  "weapons": [
+    {
+      "name": "2",
+      "x": 0,
+      "y": 0,
+      "canShoot": false,
+      "turnSpeed": 2.5,
+      "turnSpeedAcceleration": 0.18,
+      "turnSpeedDeceleration": 0.35,
+      "recoilOffset": -0.75,
+      "recoilOutTime": 3,
+      "recoilReturnTime": 17,
+      "projectile": "1"
+    },
+    {
+      "name": "1",
+      "x": 0,
+      "y": 0,
+      "attachedTo": "2",
+      "slave": true,
+      "projectile": "1",
+      "turnSpeed": 0,
+      "turnSpeedAcceleration": 0,
+      "shoot_sound_event": "lighting_burst",
+      "shoot_sound_vol": 0.3,
+      "canShoot": true,
+      "warmup": 30,
+      "image": "../assets/c_mammothTank/mammoth-tank-mammoth-tank-coil.png",
+      "chargeEffectImage": "../assets/shared/lighting_charge.png",
+      "recoilOffset": -1.5,
+      "recoilOutTime": 3,
+      "recoilReturnTime": 17
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "1",
+      "directDamage": 130,
+      "life": 25,
+      "speed": 5,
+      "instant": true,
+      "lightingEffect": true,
+      "largeHitEffect": true,
+      "shieldDamageMultiplier": 1.0,
+      "shieldDeflectionMultiplier": 0.1,
+      "buildingDamageMultiplier": 0.5
+    }
+  ],
+  "movement": {
+    "movementType": "LAND",
+    "moveSpeed": 0.6,
+    "moveAccelerationSpeed": 0.04,
+    "moveDecelerationSpeed": 0.06,
+    "maxTurnSpeed": 1.4,
+    "turnAcceleration": 0.15,
+    "moveSlidingMode": false,
+    "moveIgnoringBody": false,
+    "canTurnInPlace": false,
+    "linearThrottle": true,
+    "reverseSpeedPercentage": 0.55,
+    "collisionShape": "capsule",
+    "collisionLength": 50.0,
+    "collisionWidth": 36.0
+  }
+}

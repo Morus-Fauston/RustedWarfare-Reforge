@@ -31,7 +31,7 @@ class EngP019001ContentFoundationTest {
             is ContentResult.Failure -> error("Expected built-in reforge:core pack to load: ${result.error}")
         }
         assertEquals(CoreModCatalog.CORE_PACK_ID, corePack.id)
-        assertTrue(corePack.units.isEmpty())
+        assertTrue(corePack.units.containsKey("commandCenter") && corePack.units.containsKey("c_tank"))
         assertEquals(18, CoreModCatalog.NATIVE_OVERRIDE_REPLACEMENTS.size)
         assertEquals("extractorT1", CoreModCatalog.NATIVE_OVERRIDE_REPLACEMENTS["extractor"])
         assertEquals("nukeLauncherC", CoreModCatalog.NATIVE_OVERRIDE_REPLACEMENTS["NukeLaucher"])

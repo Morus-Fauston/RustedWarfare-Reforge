@@ -1,0 +1,71 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "c_tank",
+    "overrideAndReplace": "tank",
+    "class": "CustomUnitMetadata",
+    "displayText": "Tank",
+    "displayText_zh": "坦克",
+    "displayDescription": "[[Can attack ground only]] [[Fast but low health]]",
+    "displayDescription_zh": "[[只能攻击地面单位]] [[移速较快但生命值较低]]",
+    "price": 350,
+    "buildSpeed": 0.002,
+    "maxHp": 210,
+    "mass": 3000,
+    "radius": 11,
+    "displayRadius": 11,
+    "techLevel": 1,
+    "isBio": false,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "unit_explode_old"
+  },
+  "graphics": {
+    "total_frames": 3,
+    "image": "../assets/c_tank/tank.png",
+    "image_wreak": "../assets/c_tank/tank-dead.png",
+    "image_turret": "../assets/c_tank/tank-turret.png"
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": false,
+    "canAttackLandUnits": true,
+    "canAttackUnderwaterUnits": false,
+    "turretSize": 20,
+    "turretTurnSpeed": 4,
+    "maxAttackRange": 130,
+    "shootDelay": 75
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": 0,
+      "y": 0,
+      "canShoot": true,
+      "projectile": "1",
+      "turnSpeedAcceleration": 1.0,
+      "recoilOffset": -2,
+      "shoot_sound_event": "tank_firing",
+      "shoot_sound_vol": 0.3
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "1",
+      "directDamage": 25,
+      "life": 60,
+      "speed": 5,
+      "frame": 1,
+      "drawSize": 1
+    }
+  ],
+  "movement": {
+    "movementType": "LAND",
+    "moveSpeed": 1.1,
+    "moveAccelerationSpeed": 0.07,
+    "moveDecelerationSpeed": 0.17,
+    "maxTurnSpeed": 4.1,
+    "turnAcceleration": 0.25,
+    "moveSlidingMode": false,
+    "moveIgnoringBody": false
+  }
+}

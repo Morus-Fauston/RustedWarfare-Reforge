@@ -1,0 +1,121 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "mechGun",
+    "class": "CustomUnitMetadata",
+    "displayText": "Basic Mech",
+    "displayText_zh": "基础机甲",
+    "displayDescription": "[[Attacks land only]] [[Has more HP but slower than T1 tanks]]",
+    "displayDescription_zh": "[[只能攻击陆上单位]] [[相比普通坦克生命值更高,但移动也更缓慢]]",
+    "price": 600,
+    "maxHp": 500,
+    "mass": 3000,
+    "techLevel": 1,
+    "buildSpeed": 0.0012,
+    "radius": 13,
+    "displayRadius": 11,
+    "isBio": false,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "unit_explode"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/mechGun/body.png",
+    "lock_body_rotation_with_main_turret": true,
+    "lock_leg_rotation_with_main_turret": false
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": false,
+    "canAttackLandUnits": true,
+    "canAttackUnderwaterUnits": false,
+    "turretSize": 20,
+    "turretTurnSpeed": 3,
+    "maxAttackRange": 130,
+    "shootDelay": 30,
+    "turretRotateWithBody": false
+  },
+  "weapons": [
+    {
+      "name": "mainBody",
+      "x": 0,
+      "y": 0,
+      "idleDir": 0,
+      "barrelX": 5,
+      "barrelY": 16,
+      "turnSpeed": 2.9,
+      "turnSpeedAcceleration": 0.3,
+      "recoilOffset": -1,
+      "recoilOutTime": 2,
+      "recoilReturnTime": 14,
+      "projectile": "1",
+      "canShoot": true,
+      "warmup": 7,
+      "chargeEffectImage": "../assets/shared/lighting_charge.png",
+      "idleSweepAngle": 20,
+      "idleSweepSpeed": 0.3,
+      "idleSweepDelay": 100,
+      "idleSweepAddRandomDelay": 50,
+      "idleSweepCondition": "if not self.isMoving()",
+      "shoot_sound_event": "plasma_fire",
+      "shoot_sound_vol": 0.03
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "1",
+      "directDamage": 23,
+      "life": 70,
+      "speed": 0,
+      "targetSpeed": 8,
+      "targetSpeedAcceleration": 1.5
+    }
+  ],
+  "movement": {
+    "movementType": "LAND",
+    "moveSpeed": 0.8,
+    "moveAccelerationSpeed": 0.07,
+    "moveDecelerationSpeed": 0.07,
+    "maxTurnSpeed": 7,
+    "turnAcceleration": 0.5,
+    "moveSlidingMode": false,
+    "moveIgnoringBody": false,
+    "reverseSpeedPercentage": 1.0
+  },
+  "legs": [
+    {
+      "name": "1",
+      "x": -8,
+      "y": 0,
+      "attach_x": -3,
+      "attach_y": 0,
+      "moveSpeed": 2.8,
+      "moveWarmUp": "0.1s",
+      "rotateSpeed": 7,
+      "heightSpeed": 0.65,
+      "resetAngle": 25,
+      "holdDisMin": 5,
+      "holdDisMax": 20,
+      "estimatingPositionMultiplier": 0.8,
+      "image_leg": "../assets/mechGun/leg.png",
+      "image_foot": "../assets/mechGun/foot.png"
+    },
+    {
+      "name": "2",
+      "x": 8,
+      "y": 0,
+      "attach_x": 3,
+      "attach_y": 0,
+      "moveSpeed": 2.8,
+      "moveWarmUp": "0.1s",
+      "rotateSpeed": 7,
+      "heightSpeed": 0.65,
+      "resetAngle": 25,
+      "holdDisMin": 5,
+      "holdDisMax": 20,
+      "estimatingPositionMultiplier": 0.8,
+      "image_leg": "../assets/mechGun/leg.png",
+      "image_foot": "../assets/mechGun/foot.png"
+    }
+  ]
+}
