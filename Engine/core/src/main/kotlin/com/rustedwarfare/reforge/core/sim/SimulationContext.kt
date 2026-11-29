@@ -2011,7 +2011,11 @@ class SimulationContext internal constructor(
             NautilusMotion.advance(unit, step.delta, acceptsSurfacingOrHeight)
         }
         Transport.refreshTerrain(unit, currentScenario.map)
-        if (unit.definition.effectiveWaterLandSpeed != null || unit.transportState != null) {
+        if (unit.definition.effectiveWaterLandSpeed != null ||
+            unit.transportState != null ||
+            unit.definition.movement.type == MovementType.OVER_CLIFF_WATER ||
+            unit.amphibiousState != null
+        ) {
             unit.overLiquid = currentScenario.map.isLiquid(
                 MapBounds.cell(unit.position.x, currentScenario.map.tileWidth, currentScenario.map.widthTiles),
                 MapBounds.cell(unit.position.y, currentScenario.map.tileHeight, currentScenario.map.heightTiles),

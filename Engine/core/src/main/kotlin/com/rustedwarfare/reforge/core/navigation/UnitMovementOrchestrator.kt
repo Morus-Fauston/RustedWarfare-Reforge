@@ -1552,14 +1552,10 @@ internal object UnitMovementOrchestrator {
         } else boundedHeading
 
         // Guardrail 1 (SPEC §4.1.4): Single-step mass-ratio rotational sweep push + fluid/hover-ONLY shore lever escape.
-        // LAND (and land-mode OVER_CLIFF / AMPHIBIOUS) strictly forbid lateral center translation due to ground tire/track friction!
+        // LAND (and dry-land OVER_CLIFF / OVER_CLIFF_WATER / AMPHIBIOUS) strictly forbid lateral center translation due to ground tire/track friction!
         val allowsFluidLeverEscape = unit.nearestMoveTarget == null &&
-            host.canDisplaceInContact(unit) && (
-                movement.type == MovementType.WATER ||
-                    movement.type == MovementType.HOVER ||
-                    movement.type == MovementType.OVER_CLIFF_WATER ||
-                    (unit.amphibiousState != null && unit.overLiquid)
-                )
+            host.canDisplaceInContact(unit) &&
+            UnitLocomotion.isFluidOrHoverMedium(unit, movement)
         val rotCanPush: ((MutableUnit, MutableUnit) -> Boolean)? = if (unit.birthRemaining == 0f) {
             { pusher, blocker ->
                 host.canDisplaceInContact(blocker) && !(unit.landingMember != null &&
@@ -1840,10 +1836,7 @@ internal object UnitMovementOrchestrator {
         val translationTerrain = BuildingOverlapEscape.leavingGrid(
             heading.collisionMap, map, movement.type, producerCells, hullTerrain,
         )
-        val useFluidCapsuleSlide = movement.type == MovementType.WATER ||
-            movement.type == MovementType.HOVER ||
-            movement.type == MovementType.OVER_CLIFF_WATER ||
-            (unit.amphibiousState != null && unit.overLiquid)
+        val useFluidCapsuleSlide = UnitLocomotion.isFluidOrHoverMedium(unit, movement)
         val terrainResolved = when {
             rectangle != null -> if (useFluidCapsuleSlide) {
                 rectangle.resolveWithSlide(checkNotNull(translationTerrain), unit.position, candidate)

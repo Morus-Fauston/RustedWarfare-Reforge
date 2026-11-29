@@ -1633,10 +1633,7 @@ internal sealed interface HullRoute {
                 val movement = UnitLocomotion.movement(unit)
                 val useManeuver = maneuver && unit.mechState == null && !movement.slidingMode
                 val hasMass = unit.definition.mass?.let { it.isFinite() && it > 0.0 } == true
-                val fluidMedium = movement.type == com.rustedwarfare.reforge.core.content.MovementType.WATER ||
-                    movement.type == com.rustedwarfare.reforge.core.content.MovementType.HOVER ||
-                    movement.type == com.rustedwarfare.reforge.core.content.MovementType.OVER_CLIFF_WATER ||
-                    (unit.amphibiousState != null && unit.overLiquid)
+                val fluidMedium = UnitLocomotion.isFluidOrHoverMedium(unit, movement)
                 RectangularDeparture(
                     shape = shape,
                     heading = unit.heading,

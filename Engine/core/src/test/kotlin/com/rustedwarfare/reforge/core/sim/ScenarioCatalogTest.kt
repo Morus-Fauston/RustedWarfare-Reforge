@@ -27,6 +27,7 @@ class ScenarioCatalogTest {
             "culdesac-overflow-100",
             "unit-exhibition-gallery",
             "slender-bay-canyon-stress",
+            "pathfinding-corridor",
         )
         for (id in required) {
             assertNotNull(ScenarioCatalog.byId(id), "Missing required catalog scenario: $id")

@@ -205,7 +205,7 @@ object UnitExhibitionGallery {
             def.transport == TransportProfile.NATIVE_HOVERCRAFT ||
             def.pointDefense != null
 
-    private fun withGallerySightRange(def: UnitDefinition, minSightTiles: Int = 320): UnitDefinition {
+    internal fun withGallerySightRange(def: UnitDefinition, minSightTiles: Int = 320): UnitDefinition {
         if (def.fogOfWarSightRange >= minSightTiles || hasExactSightValidationLock(def)) return def
         return UnitDefinition(
             id = def.id,

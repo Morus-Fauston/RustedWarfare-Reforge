@@ -623,4 +623,144 @@ class CapsuleKinematicsAndBerthingContractTest {
             pinnedCtx.close()
         }
     }
+
+    @Test
+    fun amphibious_over_cliff_water_capsule_forbids_lever_slip_on_dry_land_and_enables_lever_escape_on_water() {
+        val w = 48
+        val h = 36
+        val total = w * h
+        val wallMask = BooleanArray(total) { (it / w) in 0..4 }
+        val startPos = Position(400.0, 110.02)
+
+        // 1. Dry-land OVER_CLIFF_WATER (`waterCells = false`): high ground friction strictly forbids lateral center slip!
+        val dryMap = MapDefinition(
+            widthTiles = w,
+            heightTiles = h,
+            tileWidth = 20,
+            tileHeight = 20,
+            tileSets = emptyList(),
+            groundGids = IntArray(total) { 1 },
+            blocking = BlockingGrid(w, h, wallMask),
+            overCliffWaterBlockingOverride = BlockingGrid(w, h, wallMask),
+            waterCellsOverride = BooleanArray(total) { false },
+            nativeLiquidCellsOverride = BooleanArray(total) { false },
+        )
+        val dryAmphib = slenderUnit(
+            id = "amphib-dry",
+            medium = MovementType.OVER_CLIFF_WATER,
+            length = 84.0,
+            width = 20.0,
+            mass = 40_000.0,
+            moveSpeed = 0.0001,
+            turnSpeed = 4.0,
+        )
+        val dryScene = WaterTestScene.scenario(dryMap, MovementType.OVER_CLIFF_WATER, startPos).copy(
+            unitDefinitions = mapOf(dryAmphib.id to dryAmphib),
+            units = listOf(UnitSpawn("u", "p1", dryAmphib.id, startPos, 90.0)),
+        )
+        val dryCtx = assertIs<InitResult.Accepted>(SimulationContext.initialize(dryScene)).context
+        try {
+            assertIs<ActionResult.Accepted>(dryCtx.submit(MoveAction("turn-dry", "p1", "u", Position(520.0, 280.0), dryCtx.world)))
+            for (s in 0L until 12L) {
+                val f = dryCtx.advance(Step(s, 1.0, "sim-tick"))
+                assertZeroHardOverlaps(f, dryScene.unitDefinitions, dryMap, MovementType.OVER_CLIFF_WATER)
+            }
+            val du = dryCtx.observe().units.single()
+            assertEquals(startPos.y, du.position.y, 1e-3, "Dry-land OVER_CLIFF_WATER capsule must keep strictly zero lateral center slip")
+        } finally {
+            dryCtx.close()
+        }
+
+        // 2. Liquid-water OVER_CLIFF_WATER (`waterCells = true` outside reef wall): fluid lever escape shifts center away from reef!
+        val wetCells = BooleanArray(total) { !wallMask[it] }
+        val wetMap = MapDefinition(
+            widthTiles = w,
+            heightTiles = h,
+            tileWidth = 20,
+            tileHeight = 20,
+            tileSets = emptyList(),
+            groundGids = IntArray(total) { if (wallMask[it]) 1 else 2 },
+            blocking = BlockingGrid(w, h, BooleanArray(total) { true }),
+            waterBlockingOverride = BlockingGrid(w, h, wallMask),
+            overCliffWaterBlockingOverride = BlockingGrid(w, h, wallMask),
+            waterCellsOverride = wetCells,
+            nativeLiquidCellsOverride = wetCells,
+        )
+        val wetAmphib = slenderUnit(
+            id = "amphib-wet",
+            medium = MovementType.OVER_CLIFF_WATER,
+            length = 84.0,
+            width = 20.0,
+            mass = 40_000.0,
+            moveSpeed = 1.0,
+            turnSpeed = 3.5,
+        )
+        val wetScene = WaterTestScene.scenario(wetMap, MovementType.OVER_CLIFF_WATER, startPos).copy(
+            unitDefinitions = mapOf(wetAmphib.id to wetAmphib),
+            units = listOf(UnitSpawn("u", "p1", wetAmphib.id, startPos, 90.0)),
+        )
+        val wetCtx = assertIs<InitResult.Accepted>(SimulationContext.initialize(wetScene)).context
+        try {
+            assertIs<ActionResult.Accepted>(wetCtx.submit(MoveAction("turn-wet", "p1", "u", Position(520.0, 280.0), wetCtx.world)))
+            var maxEarlyY = startPos.y
+            for (s in 0L until 12L) {
+                val f = wetCtx.advance(Step(s, 1.0, "sim-tick"))
+                assertZeroHardOverlaps(f, wetScene.unitDefinitions, wetMap, MovementType.OVER_CLIFF_WATER)
+                val u = f.units.single()
+                if (u.position.y > maxEarlyY) maxEarlyY = u.position.y
+            }
+            assertTrue(maxEarlyY > startPos.y + 0.25, "Water-borne OVER_CLIFF_WATER capsule must lever-shift center away from reef (maxEarlyY=$maxEarlyY)")
+            var arrived = false
+            for (s in 12L until 900L) {
+                val f = wetCtx.advance(Step(s, 1.0, "sim-tick"))
+                assertZeroHardOverlaps(f, wetScene.unitDefinitions, wetMap, MovementType.OVER_CLIFF_WATER)
+                if (Event("movement-arrived", "u") in f.events) { arrived = true; break }
+            }
+            assertTrue(arrived, "Water-borne OVER_CLIFF_WATER capsule must escape reef and arrive cleanly")
+        } finally {
+            wetCtx.close()
+        }
+
+        // 3. Dynamic shoreline crossing (`cols 0..19` dry land -> `cols 20..47` water): `overLiquid` refreshes live!
+        val halfWaterCells = BooleanArray(total) { idx -> !wallMask[idx] && (idx % w) >= 20 }
+        val shoreCrossMap = MapDefinition(
+            widthTiles = w,
+            heightTiles = h,
+            tileWidth = 20,
+            tileHeight = 20,
+            tileSets = emptyList(),
+            groundGids = IntArray(total) { if (halfWaterCells[it]) 2 else 1 },
+            blocking = BlockingGrid(w, h, BooleanArray(total) { wallMask[it] || halfWaterCells[it] }),
+            waterBlockingOverride = BlockingGrid(w, h, BooleanArray(total) { !halfWaterCells[it] }),
+            overCliffWaterBlockingOverride = BlockingGrid(w, h, wallMask),
+            waterCellsOverride = halfWaterCells,
+            nativeLiquidCellsOverride = halfWaterCells,
+        )
+        val crossScene = WaterTestScene.scenario(shoreCrossMap, MovementType.OVER_CLIFF_WATER, Position(300.0, 110.05)).copy(
+            unitDefinitions = mapOf(wetAmphib.id to wetAmphib),
+            units = listOf(UnitSpawn("u", "p1", wetAmphib.id, Position(300.0, 110.05), 90.0)),
+        )
+        val crossCtx = assertIs<InitResult.Accepted>(SimulationContext.initialize(crossScene)).context
+        try {
+            // Slide straight East along the wall from dry land (x=300, col 15) into water (x=460, col 23), then lever-turn away!
+            assertIs<ActionResult.Accepted>(crossCtx.submit(MoveAction("enter-water", "p1", "u", Position(460.0, 110.05), crossCtx.world)))
+            for (s in 0L until 420L) {
+                val f = crossCtx.advance(Step(s, 1.0, "sim-tick"))
+                assertZeroHardOverlaps(f, crossScene.unitDefinitions, shoreCrossMap, MovementType.OVER_CLIFF_WATER)
+                if (Event("movement-arrived", "u") in f.events) break
+            }
+            val atReef = crossCtx.observe().units.single().position
+            assertTrue(atReef.x >= 440.0, "OVER_CLIFF_WATER unit must cross from dry land into water (pos=$atReef)")
+            assertIs<ActionResult.Accepted>(crossCtx.submit(MoveAction("turn-after-cross", "p1", "u", Position(580.0, 280.0), crossCtx.world)))
+            var arrivedAfterCross = false
+            for (s in 420L until 1300L) {
+                val f = crossCtx.advance(Step(s, 1.0, "sim-tick"))
+                assertZeroHardOverlaps(f, crossScene.unitDefinitions, shoreCrossMap, MovementType.OVER_CLIFF_WATER)
+                if (Event("movement-arrived", "u") in f.events) { arrivedAfterCross = true; break }
+            }
+            assertTrue(arrivedAfterCross, "After crossing from dry land into water, OVER_CLIFF_WATER unit must refresh overLiquid=true and complete turn")
+        } finally {
+            crossCtx.close()
+        }
+    }
 }

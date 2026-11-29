@@ -521,6 +521,23 @@ object ScenarioCatalog {
             issueOrders = SlenderBayCanyonStress::issueOrders,
             assertOutcome = SlenderBayCanyonStress::assertOutcome,
         ),
+        ScenarioCatalogEntry(
+            id = PathfindingCorridor.SCENE_ID,
+            displayName = "寻路回廊 · Pathfinding Corridor (7-Station Interactive & Tour)",
+            category = ScenarioCategory.SANDBOX_PRESET,
+            family = "pathfinding-corridor",
+            group = "B",
+            seed = DEFAULT_WORLD_SEED,
+            description = "同图7工位综合导航试验场（①三门拥堵分流 ②单车道窄桥错车 ③快慢超车与向心收拢 ④百车死胡同饱和外溢 ⑤重甲Alt编队护航 ⑥陆/机甲/海厂连续扇形出厂与并线 ⑦复杂海湾长船U弯切弯/K-Turn/旋转扫艇/潜艇上浮排挤；正常进图全员列队待命，巡检自动激活全工位）。",
+            defaultSteps = PathfindingCorridor.DEFAULT_STEPS,
+            playerCount = 2,
+            startingUnitCount = -1,
+            gates = PathfindingCorridor.GATES,
+            buildMap = PathfindingCorridor::buildMap,
+            buildScenario = PathfindingCorridor::buildScenario,
+            issueOrders = PathfindingCorridor::issueOrders,
+            assertOutcome = PathfindingCorridor::assertOutcome,
+        ),
     )
 
     private val rawPackByDerived: MutableMap<Map<String, UnitDefinition>, Map<String, UnitDefinition>> =
