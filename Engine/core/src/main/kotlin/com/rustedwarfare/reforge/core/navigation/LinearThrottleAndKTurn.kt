@@ -29,6 +29,7 @@ import kotlin.math.sqrt
  */
 internal object LinearThrottleAndKTurn {
     const val MAX_K_TURN_REVERSALS = 2
+    const val MAX_K_TURN_DYNAMIC_REFUNDS = 2
     private const val TRAP_RESET_HULL_MULTIPLIER = 3.6
     private const val MIN_FORWARD_ESCAPE_HULL_MULTIPLIER = 1.15
     private const val K_TURN_REVERSE_HULL_MULTIPLIER = 1.45
@@ -275,13 +276,21 @@ internal object LinearThrottleAndKTurn {
             val reverseExhausted = state.stalledTicks >= 2 || state.phaseTicks >= 300
 
             if (forwardReady || goalReached || reverseExhausted) {
+                val blockedBeforeMoving = backedDist < 4.0 && state.stalledTicks >= 2
+                val canRefundDynamic = blockedBeforeMoving && !state.terrainBlockedInPhase && state.dynamicRefundsRemaining > 0
+                val refundedReversals = if (canRefundDynamic) (state.gearReversalsUsed - 1).coerceAtLeast(0) else state.gearReversalsUsed
+                val nextRefunds = if (canRefundDynamic) state.dynamicRefundsRemaining - 1 else state.dynamicRefundsRemaining
+                val cooldown = if (canRefundDynamic) executionStep + 36L else executionStep + 16L
                 val exited = state.copy(
+                    gearReversalsUsed = refundedReversals,
                     reversingPhase = false,
                     phaseStartPos = unit.position,
                     phaseStartHeading = unit.heading,
                     phaseTicks = 0,
                     stalledTicks = 0,
-                    cooldownUntilStep = executionStep + 16L,
+                    cooldownUntilStep = cooldown,
+                    terrainBlockedInPhase = false,
+                    dynamicRefundsRemaining = nextRefunds,
                 )
                 unit.nav = unit.nav.copy(kTurnState = exited, forwardArcBlockedTicks = 0)
                 return null
@@ -322,10 +331,12 @@ internal object LinearThrottleAndKTurn {
         }
 
         val blockedTicks = unit.nav.forwardArcBlockedTicks
-        val needsTurn = abs(desiredDiff) > 24.0 || (blockedTicks >= 3 && abs(desiredDiff) > 8.0)
+        val straightClearDist = measureStepClearance(shape, grid, unit.position, unit.heading, maxOf(18.0, hullLen * 0.60))
+        val needsTurn = abs(desiredDiff) > 24.0 ||
+            (blockedTicks >= 3 && abs(desiredDiff) > 8.0) ||
+            (blockedTicks >= 5 && straightClearDist < 2.5)
         if (!needsTurn) return null
 
-        val straightClearDist = measureStepClearance(shape, grid, unit.position, unit.heading, maxOf(18.0, hullLen * 0.60))
         val forwardArcClear = isForwardArcClear(shape, grid, unit.position, unit.heading, desiredHeading, rMin, maxOf(22.0, hullLen * 0.65))
         val forwardBlocked = straightClearDist < maxOf(16.0, hullLen * 0.45) && (blockedTicks >= 3 || !forwardArcClear)
         if (!forwardBlocked) return null
@@ -350,6 +361,8 @@ internal object LinearThrottleAndKTurn {
             phaseTicks = 0,
             stalledTicks = 0,
             cooldownUntilStep = 0L,
+            terrainBlockedInPhase = false,
+            dynamicRefundsRemaining = state?.dynamicRefundsRemaining ?: MAX_K_TURN_DYNAMIC_REFUNDS,
         )
         unit.nav = unit.nav.copy(kTurnState = nextState, forwardArcBlockedTicks = 0)
         val swingAngle = if (canRotateSlightlyAstern(shape, grid, unit.position, unit.heading, chosenSign)) 68.0 else 0.0
@@ -376,12 +389,13 @@ internal object LinearThrottleAndKTurn {
         unitContactLimited: Boolean,
         attemptedForwardMotion: Boolean,
         attemptedReverseMotion: Boolean = false,
+        executionStep: Long = 0L,
     ) {
         val movedDist = hypot(resolvedPosition.x - positionBefore.x, resolvedPosition.y - positionBefore.y)
         val turnedDeg = abs(ScreenPlane.difference(resolvedHeading, headingBefore))
         val active = unit.nav.kTurnState
         if (unit.reversing && active == null && !unit.nav.directReverseBlocked) {
-            val nextRevStall = if ((attemptedReverseMotion || unit.speed <= -1e-4) && (terrainCorrected || unitContactLimited) && movedDist < 0.03) {
+            val nextRevStall = if (attemptedReverseMotion && (terrainCorrected || unitContactLimited) && movedDist < 0.03) {
                 unit.nav.directReverseStallTicks + 1
             } else if (movedDist >= 0.08) {
                 0
@@ -398,22 +412,30 @@ internal object LinearThrottleAndKTurn {
         }
         if (movement.canTurnInPlace || movement.reverseSpeedPercentage <= 0.0) return
         if (active != null && active.reversingPhase) {
+            val latchedTerrainBlocked = active.terrainBlockedInPhase || (attemptedReverseMotion && terrainCorrected)
             if (attemptedReverseMotion && movedDist <= 1e-6 && turnedDeg < 0.02 && (terrainCorrected || unitContactLimited)) {
-                // Hard astern wall contact: exit reversingPhase immediately so next tick does not re-pulse -a_acc into the wall
+                // Hard astern contact after integrated velocity actually stepped astern:
+                // only refund when blocked purely by a dynamic unit (never terrain) AND bounded refund quota remains.
+                val canRefundDynamic = unitContactLimited && !latchedTerrainBlocked && active.dynamicRefundsRemaining > 0
+                val nextUsed = if (canRefundDynamic) (active.gearReversalsUsed - 1).coerceAtLeast(0) else active.gearReversalsUsed
+                val nextRefunds = if (canRefundDynamic) active.dynamicRefundsRemaining - 1 else active.dynamicRefundsRemaining
                 unit.nav = unit.nav.copy(
                     kTurnState = active.copy(
+                        gearReversalsUsed = nextUsed,
                         reversingPhase = false,
                         phaseStartPos = resolvedPosition,
                         phaseStartHeading = resolvedHeading,
                         phaseTicks = 0,
                         stalledTicks = 0,
-                        cooldownUntilStep = -1L,
+                        cooldownUntilStep = if (canRefundDynamic) executionStep + 36L else executionStep + 16L,
+                        terrainBlockedInPhase = false,
+                        dynamicRefundsRemaining = nextRefunds,
                     ),
                     forwardArcBlockedTicks = 0,
                 )
                 return
             }
-            val stalled = if ((attemptedReverseMotion || unit.speed <= -1e-4) && movedDist < 0.02 && turnedDeg < 0.05) {
+            val stalled = if (attemptedReverseMotion && movedDist < 0.02 && turnedDeg < 0.05) {
                 active.stalledTicks + 1
             } else if (movedDist >= 0.05) {
                 0
@@ -424,6 +446,7 @@ internal object LinearThrottleAndKTurn {
                 kTurnState = active.copy(
                     phaseTicks = active.phaseTicks + 1,
                     stalledTicks = stalled,
+                    terrainBlockedInPhase = latchedTerrainBlocked,
                 ),
             )
             return
@@ -453,7 +476,10 @@ internal object LinearThrottleAndKTurn {
         val backPos = RectangularTerrain(shape, heading).resolve(grid, pos, Position(pos.x + back.x, pos.y + back.y))
         val probeHeading = ScreenPlane.normalize(heading + turnSign * 6.0)
         val resolved = RectangularTurn.resolve(grid, shape, backPos, heading, probeHeading)
-        return abs(ScreenPlane.difference(resolved, heading)) >= 1.5
+        if (abs(ScreenPlane.difference(resolved, heading)) < 1.5) return false
+        val deepProbe = ScreenPlane.normalize(heading + turnSign * 22.0)
+        val deepResolved = RectangularTurn.resolve(grid, shape, backPos, heading, deepProbe)
+        return abs(ScreenPlane.difference(deepResolved, heading)) >= 14.0
     }
 
     private fun chooseBestKTurnSign(

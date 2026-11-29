@@ -38,6 +38,7 @@ data class DiagnosticUnitPrimitive(
     val arrived: Boolean,
     val stalledHighlight: Boolean,
     val windowDisplacement: Double?,
+    val height: Double = 0.0,
 )
 
 data class DiagnosticGateLine(
@@ -236,6 +237,7 @@ object DiagnosticSceneProjector {
                 arrived = arrived,
                 stalledHighlight = stalled,
                 windowDisplacement = windowDisplacements[unit.unitId],
+                height = unit.height,
             )
         }
 
@@ -451,9 +453,19 @@ object DiagnosticSceneProjector {
         definition: UnitDefinition?,
         windowSteps: Int = DEFAULT_STALL_WINDOW_STEPS,
     ): Double {
-        val radius = definition?.movementCollision?.boundingRadius ?: 6.0
+        val shape = definition?.movementCollision
+        val radius = when {
+            shape is MovementCollisionShape.Rectangle && definition.movement.canTurnInPlace == false ->
+                shape.capRadius
+            else -> shape?.boundingRadius ?: 6.0
+        }
         val maxSpeed = definition?.movement?.moveSpeed ?: 0.0
-        val byRadius = max(DEFAULT_STALL_MIN_RADIUS_DISP, 1.5 * radius)
+        val rawByRadius = max(DEFAULT_STALL_MIN_RADIUS_DISP, 1.5 * radius)
+        val byRadius = if (maxSpeed > 0.0) {
+            kotlin.math.min(rawByRadius, max(DEFAULT_STALL_MIN_RADIUS_DISP, maxSpeed * windowSteps * 0.35))
+        } else {
+            rawByRadius
+        }
         val bySpeed = maxSpeed * windowSteps * DEFAULT_STALL_SPEED_FRACTION
         return max(byRadius, bySpeed)
     }

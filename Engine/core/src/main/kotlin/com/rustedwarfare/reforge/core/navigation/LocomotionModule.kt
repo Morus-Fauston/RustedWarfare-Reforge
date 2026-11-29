@@ -263,7 +263,7 @@ internal object LocomotionModule {
 
         val scratch = scratchPool.get()
         val queryRadius = scale.perceptionRadius + scale.hardRadius * 2.0
-        val neighborCount = queryVisibleNeighbors(host, unit, spatialLayer, queryRadius, scratch)
+        val neighborCount = queryVisibleNeighbors(host, unit, terrain, spatialLayer, queryRadius, scratch)
 
         // Bounded closing-time opposing-flow lookahead query (fog-of-war isolated, capped to avoid map-wide scans).
         val opposingLookahead = clamp(
@@ -272,7 +272,7 @@ internal object LocomotionModule {
             max(185.0, scale.hardRadius * 24.0),
         )
         val opposingCount = if (distToTarget > scale.hardRadius * 4.0 && dockingFade > 0.25) {
-            queryOpposingLookahead(host, unit, spatialLayer, opposingLookahead, maximumSpeed, desiredDir, scale.hardRadius, scratch)
+            queryOpposingLookahead(host, unit, terrain, spatialLayer, opposingLookahead, maximumSpeed, desiredDir, scale.hardRadius, scratch)
         } else 0
 
         if (neighborCount == 0 && opposingCount == 0) {
@@ -404,9 +404,21 @@ internal object LocomotionModule {
         )
     }
 
+    private fun samePassableComponent(terrain: PlanningTerrain, a: Position, b: Position): Boolean {
+        val w = terrain.widthTiles
+        val h = terrain.heightTiles
+        val ac = floor(a.x / terrain.tileWidth).toInt().coerceIn(0, w - 1)
+        val ar = floor(a.y / terrain.tileHeight).toInt().coerceIn(0, h - 1)
+        val bc = floor(b.x / terrain.tileWidth).toInt().coerceIn(0, w - 1)
+        val br = floor(b.y / terrain.tileHeight).toInt().coerceIn(0, h - 1)
+        if (terrain.isBlocked(ac, ar) || terrain.isBlocked(bc, br)) return true
+        return terrain.isCellConnected(ac, ar, bc, br)
+    }
+
     private fun queryVisibleNeighbors(
         host: UnitMovementHost,
         unit: MutableUnit,
+        terrain: PlanningTerrain,
         spatialLayer: SpatialLayer,
         queryRadius: Double,
         scratch: Scratch,
@@ -420,13 +432,15 @@ internal object LocomotionModule {
         outDistSq = scratch.neighborsDistSq,
     ) { candidate ->
         if (candidate.hardRadius <= 0.0) return@queryFrozenTopKInto false
-        candidate.ownerPlayerId == unit.ownerPlayerId ||
+        val visible = candidate.ownerPlayerId == unit.ownerPlayerId ||
             host.isVisibleTo(unit.ownerPlayerId, candidate.position, candidate.nativeTransportPlacement)
+        visible && samePassableComponent(terrain, unit.position, candidate.position)
     }
 
     private fun queryOpposingLookahead(
         host: UnitMovementHost,
         unit: MutableUnit,
+        terrain: PlanningTerrain,
         spatialLayer: SpatialLayer,
         opposingLookahead: Double,
         maximumSpeed: Double,
@@ -457,8 +471,9 @@ internal object LocomotionModule {
             val ry = candidate.position.y - unit.position.y
             val fwd = rx * desiredDir.x + ry * desiredDir.y
             if (fwd < -hardRadius * 2.0) return@queryFrozenTopKInto false
-            candidate.ownerPlayerId == unit.ownerPlayerId ||
+            val visible = candidate.ownerPlayerId == unit.ownerPlayerId ||
                 host.isVisibleTo(unit.ownerPlayerId, candidate.position, candidate.nativeTransportPlacement)
+            visible && samePassableComponent(terrain, unit.position, candidate.position)
         }
     }
 

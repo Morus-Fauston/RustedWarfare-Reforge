@@ -529,7 +529,7 @@ internal class SharedLandingSites(
     private var searchCredit = 0
 
     fun fork(rollback: PathSearchRollback) = SharedLandingSites(
-        group, spacing, mixedBays?.fork(rollback), slenderBerthPlan, cachedTopologies,
+        group, spacing, mixedBays?.fork(rollback), slenderBerthPlan?.fork(rollback), cachedTopologies,
     ).also {
         it.searchCredit = searchCredit
     }
@@ -713,7 +713,10 @@ internal class SharedLandingSites(
  * en route and members settle side-by-side along a consistent travel heading at the destination.
  */
 internal class SlenderParallelBerthPlan private constructor(
-    private val entries: Map<String, BerthSlot>,
+    private val entries: MutableMap<String, BerthSlot>,
+    private val domainMembers: Map<MovementType, List<String>>,
+    private val lockedDomains: MutableSet<MovementType> = hashSetOf(),
+    private val undo: PathSearchRollback? = null,
 ) {
     internal data class BerthSlot(
         val lateralOffset: Double,
@@ -727,9 +730,76 @@ internal class SlenderParallelBerthPlan private constructor(
         val rankStep: Double,
     )
 
+    fun fork(rollback: PathSearchRollback): SlenderParallelBerthPlan =
+        SlenderParallelBerthPlan(entries, domainMembers, lockedDomains, rollback)
+
     fun hasMultiMemberBerth(unitId: String): Boolean = unitId in entries
 
     fun slotFor(unitId: String): BerthSlot? = entries[unitId]
+
+    /**
+     * Locks the terminal parallel berth frame to the fleet's actual arrival direction into [goal]
+     * (e.g. entering a 180-degree U-bend harbor from its mouth rather than the blocked t=0 crow-flies vector).
+     */
+    fun lockTerminalApproachIfNeeded(
+        leadUnit: MutableUnit,
+        goal: Position,
+        topology: PocketTopology?,
+        unitsById: Map<String, MutableUnit>,
+    ) {
+        val curSlot = entries[leadUnit.unitId] ?: return
+        val movType = UnitLocomotion.movement(leadUnit).type
+        if (!lockedDomains.add(movType)) return
+        undo?.record { lockedDomains.remove(movType) }
+
+        val preferredHeading = when {
+            topology != null && topology.hasPocket &&
+                hypot(goal.x - topology.mouthCenter.x, goal.y - topology.mouthCenter.y) > 12.0 ->
+                ScreenPlane.desired(topology.mouthCenter, goal)
+            hypot(goal.x - leadUnit.position.x, goal.y - leadUnit.position.y) > 20.0 ->
+                ScreenPlane.desired(leadUnit.position, goal)
+            else -> curSlot.headingDeg
+        }
+        if (abs(ScreenPlane.difference(preferredHeading, curSlot.headingDeg)) <= 38.0) return
+
+        val memberIds = domainMembers[movType] ?: return
+        val liveUnits = memberIds.mapNotNull { unitsById[it]?.takeIf { u -> u.alive } }
+        if (liveUnits.size < 2) return
+
+        val fwd = ScreenPlane.displacement(preferredHeading, 1.0)
+        val rightX = -fwd.y
+        val rightY = fwd.x
+        val cx = liveUnits.sumOf { it.position.x } / liveUnits.size
+        val cy = liveUnits.sumOf { it.position.y } / liveUnits.size
+        val maxPerRow = min(4, liveUnits.size)
+        val sorted = liveUnits.sortedWith(
+            compareBy<MutableUnit> { (it.position.x - cx) * rightX + (it.position.y - cy) * rightY }
+                .thenBy { it.unitId }
+        )
+        for (idx in sorted.indices) {
+            val uid = sorted[idx].unitId
+            val old = entries[uid] ?: continue
+            val rankIdx = idx / maxPerRow
+            val rowStart = rankIdx * maxPerRow
+            val rowCount = min(maxPerRow, sorted.size - rowStart)
+            val colInRow = idx - rowStart
+            val latOffset = (colInRow - (rowCount - 1) * 0.5) * old.lateralStep
+            val alongOffset = -rankIdx * old.rankStep
+            val updated = BerthSlot(
+                lateralOffset = latOffset,
+                rankOffset = alongOffset,
+                headingDeg = preferredHeading,
+                fwdX = fwd.x,
+                fwdY = fwd.y,
+                rightX = rightX,
+                rightY = rightY,
+                lateralStep = old.lateralStep,
+                rankStep = old.rankStep,
+            )
+            entries[uid] = updated
+            undo?.record { entries[uid] = old }
+        }
+    }
 
     /**
      * Computes a parallel lane offset aim around [plannedAim] while en route so slender units travel
@@ -801,7 +871,8 @@ internal class SlenderParallelBerthPlan private constructor(
             }.groupBy { UnitLocomotion.movement(it).type }
 
             val map = HashMap<String, BerthSlot>()
-            for ((_, groupUnits) in byType) {
+            val domainMap = HashMap<MovementType, List<String>>()
+            for ((movType, groupUnits) in byType) {
                 if (groupUnits.size < 2) continue
                 val cx = groupUnits.sumOf { it.position.x } / groupUnits.size
                 val cy = groupUnits.sumOf { it.position.y } / groupUnits.size
@@ -826,6 +897,7 @@ internal class SlenderParallelBerthPlan private constructor(
                     compareBy<MutableUnit> { (it.position.x - cx) * rightX + (it.position.y - cy) * rightY }
                         .thenBy { it.unitId }
                 )
+                domainMap[movType] = sorted.map { it.unitId }
                 for (idx in sorted.indices) {
                     val rankIdx = idx / maxPerRow
                     val rowStart = rankIdx * maxPerRow
@@ -846,7 +918,7 @@ internal class SlenderParallelBerthPlan private constructor(
                     )
                 }
             }
-            return if (map.isEmpty()) null else SlenderParallelBerthPlan(map)
+            return if (map.isEmpty()) null else SlenderParallelBerthPlan(map, domainMap)
         }
     }
 }
@@ -1054,6 +1126,7 @@ internal object TerminalLanding {
         // Guide >= 2 slender capsules in open group moves into side-by-side parallel berths aligned with
         // the group approach heading instead of converging onto a single point.
         if (!isCircle && unit.nearestMoveTarget == null && !isFactoryFan && hasTerrainLosToGoal) {
+            pool?.slenderBerthPlan?.lockTerminalApproachIfNeeded(unit, goal, topology, host.units)
             val berthPose = pool?.slenderBerthPlan?.resolveBerthPose(
                 unit.unitId, goal, hullGrid, unit.definition.movementCollision,
             )

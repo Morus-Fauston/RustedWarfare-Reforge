@@ -16,18 +16,71 @@ internal data class ConstructionRegistration(val unit: MutableUnit, val ledger: 
 internal object UnitRegistration {
     fun initial(state: StepState, input: Scenario, spawn: UnitSpawn): MutableUnit {
         val definition = input.unitDefinitions.getValue(spawn.typeId)
-        val chassis = definition.attachmentLayout != null
-        return register(state, input, spawn.copy(heading = if (chassis) 90.0 else ScreenPlane.normalize(spawn.heading),
-            height = if (chassis) UnitAttachments.OPENING_HEIGHT else definition.movement.flight?.startingHeightOffset ?: spawn.height),
-            input.combatContract?.unitObjectIds?.getValue(spawn.unitId))
+        val chassis = definition.attachmentLayout != null && !spawn.exhibitionPedestal
+        val resolvedHeight = when {
+            chassis -> UnitAttachments.OPENING_HEIGHT
+            spawn.initialSubmarineSurfaced == true ->
+                definition.movement.flight?.startingHeightOffset
+                    ?: definition.effectiveSubmersible?.surfaceHeight
+                    ?: 0.0
+            spawn.initialSubmarineSurfaced == false -> when {
+                definition.amphibiousJet != null -> -8.0
+                com.rustedwarfare.reforge.core.content.NautilusRules.supports(definition) -> -10.0
+                SubmarineMotion.effectiveProfile(definition) != null ->
+                    checkNotNull(SubmarineMotion.effectiveProfile(definition)).submergedHeight
+                else -> -8.0
+            }
+            else -> definition.movement.flight?.startingHeightOffset ?: spawn.height
+        }
+        return register(
+            state,
+            input,
+            spawn.copy(
+                heading = if (chassis) 90.0 else ScreenPlane.normalize(spawn.heading),
+                height = resolvedHeight,
+            ),
+            input.combatContract?.unitObjectIds?.getValue(spawn.unitId),
+        ) { unit ->
+            if (spawn.initialSubmarineSurfaced != null) {
+                if (definition.amphibiousJet != null) {
+                    val flying = spawn.initialSubmarineSurfaced
+                    unit.amphibiousState = AmphibiousJetState(
+                        flyingIntent = flying,
+                        wingFold = if (flying) 0f else 1f,
+                        surfacePresentation = flying,
+                    )
+                } else if (SubmarineMotion.isSubmersible(definition)) {
+                    unit.submarineSurfaceIntent = spawn.initialSubmarineSurfaced
+                    unit.submarineSurfacePresentation = spawn.initialSubmarineSurfaced
+                }
+            }
+            if (spawn.initialPatrolWaypoints.size >= 2) {
+                var queue = UnitTaskQueue()
+                spawn.initialPatrolWaypoints.forEachIndexed { idx, wp ->
+                    queue = queue.append(UnitTask(UnitTaskKind.PATROL, "init-patrol:${spawn.unitId}:$idx", target = wp))
+                }
+                unit.taskQueue = queue
+            }
+            spawn.initialAttackTargetId?.let { tid ->
+                unit.attackCommand = ManualAttackCommand(tid, "init-attack:${spawn.unitId}", null)
+                unit.sharedWeaponTargetId = tid
+                unit.combat?.targetId = tid
+            }
+        }
     }
 
-    fun attached(state: StepState, input: Scenario, parent: MutableUnit, slot: AttachmentSlotDefinition): MutableUnit {
+    fun attached(
+        state: StepState,
+        input: Scenario,
+        parent: MutableUnit,
+        slot: AttachmentSlotDefinition,
+        initialTypeIdOverride: String = slot.initialTypeId,
+    ): MutableUnit {
         val identity = nextIdentity(state)
         // The public handle stays stable through conversion without encoding the chassis or slot.
         val token = UUID.nameUUIDFromBytes("reforge:attachment:${input.combatContract?.worldSeed}:${identity.objectId}".encodeToByteArray())
         val spawn = UnitSpawn(UnitAttachments.UNIT_PREFIX + token, parent.ownerPlayerId,
-            slot.initialTypeId, UnitAttachments.position(parent, slot), UnitAttachments.heading(parent, slot), parent.height)
+            initialTypeIdOverride, UnitAttachments.position(parent, slot), UnitAttachments.heading(parent, slot), parent.height)
         return register(state, input, spawn, identity.objectId, identity.updateKey, identity = identity) { child ->
             child.attachment = AttachmentBinding(parent.unitId, slot)
         }
@@ -311,11 +364,14 @@ internal object UnitRegistration {
         map: MapDefinition,
     ): Position? {
         val shape = product.movementCollision as? MovementCollisionShape.Rectangle ?: return null
+        val bTerrain = state.buildingTerrain
         val siblingParkedAtExit = state.units.values.any { u ->
             u.alive && u.carriedBy == null &&
                 u.productionOrigin?.producerId == factory.unitId &&
-                u.moveTarget == null && u.moveArrival != null &&
-                ScreenPlane.distanceSquared(u.position, birth.target) <= (shape.boundingRadius * 1.35).let { it * it }
+                u.birthRemaining == 0f &&
+                u.moveTarget == null && u.tasks.isEmpty() &&
+                (bTerrain == null || !BuildingOverlapEscape.overlapsProducerFootprint(map, bTerrain, u, factory)) &&
+                ScreenPlane.distanceSquared(u.position, birth.target) <= maxOf(shape.boundingRadius * 1.35, 68.0).let { it * it }
         }
         if (!siblingParkedAtExit) return null
         val dx = birth.target.x - birth.position.x
@@ -326,19 +382,32 @@ internal object UnitRegistration {
         val rightY = fwd.x
         val width = shape.capRadius * 2.0
         val length = shape.boundingRadius * 2.0
-        val latStep = width + maxOf(10.0, width * 0.45)
+        val latStep = maxOf(width * 2.2 + 12.0, width + 22.0)
         val rankStep = length + maxOf(14.0, width * 0.6)
+        val factorySouth = factory.definition.building?.let { b ->
+            val cells = BuildingTerrain.footprint(map, factory.position, b.footprint, b.anchor)
+            (cells.maxOfOrNull { it.second }?.plus(1)?.times(map.tileHeight))?.toDouble()
+        } ?: (factory.position.y + factory.definition.radius)
+        val baseAlong = maxOf(0.0, (factorySouth + length + 24.0) - birth.target.y)
         val collisionMap = state.buildingTerrain?.collisionMap ?: map
         val terrainGrid = HullTerrainGrid.authoritative(collisionMap, product.movement.type)
         val spatialLayer = if (UnitLocomotion.isUnderwater(product, 0.0)) SpatialLayer.SUBMERGED else SpatialLayer.SURFACE
         val claimedBerths = state.units.values.flatMap { u ->
-            if (!u.alive || u.productionOrigin?.producerId != factory.unitId) emptyList()
-            else u.tasks.mapNotNull { it.target }
+            if (!u.alive || u.carriedBy != null || u.productionOrigin?.producerId != factory.unitId) {
+                emptyList()
+            } else {
+                buildList {
+                    for (t in u.tasks) t.target?.let(::add)
+                    u.moveTarget?.let(::add)
+                    u.landingMember?.group?.click?.let(::add)
+                    if (u.moveTarget == null && u.moveArrival != null) add(u.position)
+                }
+            }
         }
-        for (rank in 0..3) {
-            val along = rank * rankStep
+        for (rank in 0..4) {
+            val along = baseAlong + rank * rankStep
             for (col in 0..4) {
-                val signs = if (col == 0) intArrayOf(0) else intArrayOf(1, -1)
+                val signs = if (col == 0) intArrayOf(0) else intArrayOf(-1, 1)
                 for (sign in signs) {
                     if (rank == 0 && col == 0) continue
                     val cand = Position(
@@ -504,7 +573,18 @@ internal object UnitRegistration {
             updateKey = updateKey,
             birthRemaining = birthRemaining,
             builderRuntime = BuilderRuntime.initial(definition, constructionProgress),
-            specialRuntime = SpecialSystemsRuntime.initial(definition, spawn.position, spawn.heading, origin, scoutOrigin),
+            specialRuntime = SpecialSystemsRuntime.initial(
+                definition = definition,
+                position = spawn.position,
+                heading = spawn.heading,
+                productionOrigin = origin,
+                scoutOrigin = scoutOrigin,
+                immortalTarget = spawn.immortalTarget,
+                exhibitionPedestal = spawn.exhibitionPedestal,
+                pacifistShowcase = spawn.pacifistShowcase,
+                exhibitionHoldPosition = spawn.exhibitionHoldPosition,
+                exhibitionKeepAlive = spawn.exhibitionKeepAlive,
+            ),
         )
     }
 

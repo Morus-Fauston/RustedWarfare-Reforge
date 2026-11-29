@@ -363,10 +363,13 @@ internal object PaddedPortalFunnel {
         // obstacles by full `rPad`, then push tight inner corners into available outer channel clearance
         // and apply `d_lead = R_min * tan(alpha / 2)` circular arc filleting for `!canTurnInPlace`.
         if (fCount >= 3) {
-            fCount = tightenVisibleChords(map, halfWidth, rPad, scratch, fCount)
+            fCount = tightenVisibleChords(map, hullGrid, halfWidth, rPad, !canTurnInPlace, scratch, fCount)
         }
-        if (!canTurnInPlace && minTurnRadius > 1.0 && fCount >= 3) {
-            relaxInnerCornersForTurning(map, hullGrid, hull, halfWidth, minTurnRadius, scratch, fCount)
+        if (fCount >= 3 && halfWidth > 0.5) {
+            relaxInnerCornersForTurning(map, hullGrid, hull, halfWidth, rPad, if (!canTurnInPlace) minTurnRadius else 0.0, scratch, fCount)
+        }
+        if (!canTurnInPlace && fCount >= 2 && halfWidth > 0.5) {
+            fCount = repairCornerGrazingSegments(map, hullGrid, hull, halfWidth, scratch, fCount)
         }
 
         var outCount = 0
@@ -574,8 +577,10 @@ internal object PaddedPortalFunnel {
 
     private fun tightenVisibleChords(
         map: PlanningTerrain,
+        hullGrid: HullTerrainGrid,
         halfWidth: Double,
         rPad: Double,
+        requireContinuousTube: Boolean,
         scratch: Scratch,
         fCount: Int,
     ): Int {
@@ -588,7 +593,9 @@ internal object PaddedPortalFunnel {
             for (probe in fCount - 1 downTo anchorIdx + 2) {
                 val px = scratch.fx[probe]
                 val py = scratch.fy[probe]
-                if (PlanningSegmentClearance.allows(map, Position(ax, ay), Position(px, py), halfWidth, rPad)) {
+                if (PlanningSegmentClearance.allows(map, Position(ax, ay), Position(px, py), halfWidth, rPad) &&
+                    (!requireContinuousTube || tubeClear(map, hullGrid, halfWidth, ax, ay, px, py))
+                ) {
                     best = probe
                     break
                 }
@@ -601,15 +608,194 @@ internal object PaddedPortalFunnel {
         return write
     }
 
+    private fun repairCornerGrazingSegments(
+        map: PlanningTerrain,
+        hullGrid: HullTerrainGrid,
+        hull: HullRoute?,
+        halfWidth: Double,
+        scratch: Scratch,
+        fCount: Int,
+    ): Int {
+        var anyGrazing = false
+        for (k in 0 until fCount - 1) {
+            if (!tubeClear(map, hullGrid, halfWidth, scratch.fx[k], scratch.fy[k], scratch.fx[k + 1], scratch.fy[k + 1])) {
+                anyGrazing = true
+                break
+            }
+        }
+        if (!anyGrazing) return fCount
+        scratch.ensureOut(fCount * 2 + 2)
+        var wCount = 0
+        scratch.outX[wCount] = scratch.fx[0]
+        scratch.outY[wCount] = scratch.fy[0]
+        wCount++
+        for (k in 0 until fCount - 1) {
+            val ax = scratch.outX[wCount - 1]
+            val ay = scratch.outY[wCount - 1]
+            val bx = scratch.fx[k + 1]
+            val by = scratch.fy[k + 1]
+            if (!tubeClear(map, hullGrid, halfWidth, ax, ay, bx, by)) {
+                val m1Ok = poseClearAt(map, hullGrid, hull, halfWidth, bx, ay) &&
+                    tubeClear(map, hullGrid, halfWidth, ax, ay, bx, ay) &&
+                    tubeClear(map, hullGrid, halfWidth, bx, ay, bx, by)
+                if (m1Ok) {
+                    scratch.ensureOut(wCount + 2)
+                    scratch.outX[wCount] = bx; scratch.outY[wCount] = ay; wCount++
+                } else {
+                    val m2Ok = poseClearAt(map, hullGrid, hull, halfWidth, ax, by) &&
+                        tubeClear(map, hullGrid, halfWidth, ax, ay, ax, by) &&
+                        tubeClear(map, hullGrid, halfWidth, ax, by, bx, by)
+                    if (m2Ok) {
+                        scratch.ensureOut(wCount + 2)
+                        scratch.outX[wCount] = ax; scratch.outY[wCount] = by; wCount++
+                    }
+                }
+            }
+            scratch.ensureOut(wCount + 1)
+            scratch.outX[wCount] = bx
+            scratch.outY[wCount] = by
+            wCount++
+        }
+        scratch.ensureFunnel(wCount)
+        for (i in 0 until wCount) {
+            scratch.fx[i] = scratch.outX[i]
+            scratch.fy[i] = scratch.outY[i]
+        }
+        return wCount
+    }
+
     private fun relaxInnerCornersForTurning(
         map: PlanningTerrain,
         hullGrid: HullTerrainGrid,
         hull: HullRoute?,
         halfWidth: Double,
+        rPad: Double,
         minTurnRadius: Double,
         scratch: Scratch,
         fCount: Int,
     ) {
+        if (minTurnRadius <= 1.0) return
+        // Simultaneous outward-bisector corner unpin pass for steep (> 45°) multi-corner S/U channels:
+        // pushing every tight corner away from its 90° reef vertex first prevents corner B from rejecting
+        // relaxation solely because adjacent corner C has not been relaxed yet.
+        val unpinPush = max(rPad * 1.15, halfWidth + 2.5)
+        scratch.ensureOut(fCount)
+        for (k in 0 until fCount) {
+            scratch.outX[k] = scratch.fx[k]
+            scratch.outY[k] = scratch.fy[k]
+        }
+        var anyUnpinned = false
+        for (k in 1 until fCount - 1) {
+            val ax = scratch.fx[k - 1]; val ay = scratch.fy[k - 1]
+            val bx = scratch.fx[k]; val by = scratch.fy[k]
+            val cx = scratch.fx[k + 1]; val cy = scratch.fy[k + 1]
+            if (tubeClear(map, hullGrid, halfWidth, ax, ay, bx, by) &&
+                tubeClear(map, hullGrid, halfWidth, bx, by, cx, cy)
+            ) continue
+            val l1 = hypot(bx - ax, by - ay)
+            val l2 = hypot(cx - bx, cy - by)
+            if (l1 <= 4.0 || l2 <= 4.0) continue
+            val u1x = (bx - ax) / l1; val u1y = (by - ay) / l1
+            val u2x = (cx - bx) / l2; val u2y = (cy - by) / l2
+            val outBx = u1x - u2x
+            val outBy = u1y - u2y
+            val outLen = hypot(outBx, outBy)
+            var nudged = false
+            if (outLen > 0.08) {
+                val ox = outBx / outLen
+                val oy = outBy / outLen
+                for (step in UNPIN_FRACTIONS) {
+                    val candX = bx + ox * unpinPush * step
+                    val candY = by + oy * unpinPush * step
+                    if (poseClearAt(map, hullGrid, hull, halfWidth, candX, candY)) {
+                        scratch.outX[k] = candX
+                        scratch.outY[k] = candY
+                        anyUnpinned = true
+                        nudged = true
+                        break
+                    }
+                }
+            }
+            if (!nudged) {
+                val diagStep = halfWidth + 2.5
+                for (dir in DIAG_NUDGE_DIRS) {
+                    val candX = bx + dir[0] * diagStep
+                    val candY = by + dir[1] * diagStep
+                    if (poseClearAt(map, hullGrid, hull, halfWidth, candX, candY) &&
+                        tubeClear(map, hullGrid, halfWidth, scratch.outX[k - 1], scratch.outY[k - 1], candX, candY)
+                    ) {
+                        scratch.outX[k] = candX
+                        scratch.outY[k] = candY
+                        anyUnpinned = true
+                        break
+                    }
+                }
+            }
+        }
+        // Second pass: if any segment [out[k] -> out[k+1]] still grazes a 90° tile corner at > 45° slope,
+        // nudge endpoint(s) into full 2D quadrant clearance `(±(halfWidth+2.5), ±(halfWidth+2.5))`
+        for (k in 0 until fCount - 1) {
+            if (tubeClear(map, hullGrid, halfWidth, scratch.outX[k], scratch.outY[k], scratch.outX[k + 1], scratch.outY[k + 1])) {
+                continue
+            }
+            val diagStep = halfWidth + 3.0
+            if (k in 1 until fCount - 1) {
+                val bx = scratch.outX[k]; val by = scratch.outY[k]
+                for (dir in DIAG_NUDGE_DIRS) {
+                    val cx = bx + dir[0] * diagStep
+                    val cy = by + dir[1] * diagStep
+                    if (poseClearAt(map, hullGrid, hull, halfWidth, cx, cy) &&
+                        tubeClear(map, hullGrid, halfWidth, scratch.outX[k - 1], scratch.outY[k - 1], cx, cy) &&
+                        tubeClear(map, hullGrid, halfWidth, cx, cy, scratch.outX[k + 1], scratch.outY[k + 1])
+                    ) {
+                        scratch.outX[k] = cx; scratch.outY[k] = cy; anyUnpinned = true; break
+                    }
+                }
+            }
+            if (!tubeClear(map, hullGrid, halfWidth, scratch.outX[k], scratch.outY[k], scratch.outX[k + 1], scratch.outY[k + 1]) &&
+                (k + 1) in 1 until fCount - 1
+            ) {
+                val bx = scratch.outX[k + 1]; val by = scratch.outY[k + 1]
+                for (dir in DIAG_NUDGE_DIRS) {
+                    val cx = bx + dir[0] * diagStep
+                    val cy = by + dir[1] * diagStep
+                    if (poseClearAt(map, hullGrid, hull, halfWidth, cx, cy) &&
+                        tubeClear(map, hullGrid, halfWidth, scratch.outX[k], scratch.outY[k], cx, cy)
+                    ) {
+                        scratch.outX[k + 1] = cx; scratch.outY[k + 1] = cy; anyUnpinned = true; break
+                    }
+                }
+            }
+        }
+        if (anyUnpinned) {
+            // Commit simultaneously unpinned corners if they clear all chords (or commit per-corner improvements)
+            var allClear = true
+            for (k in 0 until fCount - 1) {
+                if (!tubeClear(map, hullGrid, halfWidth, scratch.outX[k], scratch.outY[k], scratch.outX[k + 1], scratch.outY[k + 1])) {
+                    allClear = false
+                    break
+                }
+            }
+            if (allClear) {
+                for (k in 1 until fCount - 1) {
+                    scratch.fx[k] = scratch.outX[k]
+                    scratch.fy[k] = scratch.outY[k]
+                }
+            } else {
+                for (k in 1 until fCount - 1) {
+                    val candX = scratch.outX[k]; val candY = scratch.outY[k]
+                    if (candX == scratch.fx[k] && candY == scratch.fy[k]) continue
+                    val prevOk = tubeClear(map, hullGrid, halfWidth, scratch.fx[k - 1], scratch.fy[k - 1], candX, candY)
+                    val nextOk = tubeClear(map, hullGrid, halfWidth, candX, candY, scratch.outX[k + 1], scratch.outY[k + 1]) ||
+                        tubeClear(map, hullGrid, halfWidth, candX, candY, scratch.fx[k + 1], scratch.fy[k + 1])
+                    if (prevOk && nextOk) {
+                        scratch.fx[k] = candX
+                        scratch.fy[k] = candY
+                    }
+                }
+            }
+        }
+
         val maxPush = min(minTurnRadius * 0.55, max(map.tileWidth, map.tileHeight) * 2.2)
         if (maxPush <= 2.0) return
         for (k in 1 until fCount - 1) {
@@ -643,6 +829,13 @@ internal object PaddedPortalFunnel {
         }
     }
 
+    private val DIAG_NUDGE_DIRS = arrayOf(
+        doubleArrayOf(-1.0, 1.0), doubleArrayOf(1.0, 1.0),
+        doubleArrayOf(-1.0, -1.0), doubleArrayOf(1.0, -1.0),
+        doubleArrayOf(-1.0, 0.0), doubleArrayOf(1.0, 0.0),
+        doubleArrayOf(0.0, 1.0), doubleArrayOf(0.0, -1.0),
+    )
+    private val UNPIN_FRACTIONS = doubleArrayOf(1.2, 0.85, 0.55, 0.3)
     private val RELAX_FRACTIONS = doubleArrayOf(1.0, 0.6, 0.3)
 
     private fun poseClearAt(

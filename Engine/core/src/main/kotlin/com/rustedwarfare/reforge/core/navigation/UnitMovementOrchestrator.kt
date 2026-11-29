@@ -1840,8 +1840,16 @@ internal object UnitMovementOrchestrator {
         val translationTerrain = BuildingOverlapEscape.leavingGrid(
             heading.collisionMap, map, movement.type, producerCells, hullTerrain,
         )
+        val useFluidCapsuleSlide = movement.type == MovementType.WATER ||
+            movement.type == MovementType.HOVER ||
+            movement.type == MovementType.OVER_CLIFF_WATER ||
+            (unit.amphibiousState != null && unit.overLiquid)
         val terrainResolved = when {
-            rectangle != null -> rectangle.resolve(checkNotNull(translationTerrain), unit.position, candidate)
+            rectangle != null -> if (useFluidCapsuleSlide) {
+                rectangle.resolveWithSlide(checkNotNull(translationTerrain), unit.position, candidate)
+            } else {
+                rectangle.resolve(checkNotNull(translationTerrain), unit.position, candidate)
+            }
             circle != null -> BuildingOverlapEscape.resolveCircleTranslation(
                 circle = circle,
                 collisionMap = heading.collisionMap,
@@ -1940,7 +1948,11 @@ internal object UnitMovementOrchestrator {
                         val sweepTerrain = checkNotNull(translationTerrain)
                         val reDisp = ScreenPlane.displacement(clampedHeading, unit.speed * delta)
                         val reAim = Position(unit.position.x + reDisp.x, unit.position.y + reDisp.y)
-                        val reSwept = RectangularTerrain(hull, clampedHeading).resolve(sweepTerrain, unit.position, reAim)
+                        val reSwept = if (useFluidCapsuleSlide) {
+                            RectangularTerrain(hull, clampedHeading).resolveWithSlide(sweepTerrain, unit.position, reAim)
+                        } else {
+                            RectangularTerrain(hull, clampedHeading).resolve(sweepTerrain, unit.position, reAim)
+                        }
                         val reLegal = if (producerCells.isEmpty()) {
                             UnitContact.lastLegalPoint(unit.position, reSwept) {
                                 UnitContact.poseFits(hull, it, clampedHeading, sweepTerrain)
@@ -2069,8 +2081,9 @@ internal object UnitMovementOrchestrator {
             resolvedHeading = unit.heading,
             terrainCorrected = terrainCorrected,
             unitContactLimited = unitContactLimited,
-            attemptedForwardMotion = speedTarget > 1e-5 || unit.speed > 1e-5,
-            attemptedReverseMotion = speedTarget < -1e-5 || unit.speed < -1e-5,
+            attemptedForwardMotion = integratedSpeed > 1e-5,
+            attemptedReverseMotion = integratedSpeed < -1e-5,
+            executionStep = executionStep,
         )
         unit.position = resolved
         host.spatialIndex.relocate(unit)
@@ -2103,9 +2116,10 @@ internal object UnitMovementOrchestrator {
     }
 
     /**
-     * Geometric right-of-way yielding for non-circular (rectangular) group hulls converging on a
-     * shared landing goal: prevents equal-speed parallel hulls from wedging bows together before
-     * any hull reaches the target core.
+     * Geometric right-of-way yielding for non-circular (capsule) group hulls converging on a
+     * shared terminal goal: uses exact closed-form [CapsuleGeometry.clearance] (never `boundingRadius`
+     * spheres that falsely freeze side-by-side parallel squadrons!) and engages only within the
+     * terminal approach when a higher-priority teammate is genuinely cutting across the forward bow.
      */
     private fun rectangularPeerYieldFactor(
         host: UnitMovementHost,
@@ -2114,10 +2128,30 @@ internal object UnitMovementOrchestrator {
     ): Double {
         val group = unit.landingMember?.group ?: return 1.0
         val layer = UnitContact.layer(unit) ?: return 1.0
-        val ownR = maxOf(1.0, unit.definition.movementCollision.boundingRadius)
+        val ownShape = unit.definition.movementCollision
+        val ownR = maxOf(1.0, ownShape.boundingRadius)
         val ownDistSq = ScreenPlane.distanceSquared(unit.position, goal)
+        return rectangularPeerYieldCapsule(host, unit, group, layer, ownShape, ownR, ownDistSq, goal)
+    }
+
+    private fun rectangularPeerYieldCapsule(
+        host: UnitMovementHost,
+        unit: MutableUnit,
+        group: GroupMoveRequest,
+        layer: ContactLayer,
+        ownShape: MovementCollisionShape,
+        ownR: Double,
+        ownDistSq: Double,
+        goal: Position,
+    ): Double {
+        val terminalHorizon = maxOf(96.0, ownR * 4.5)
+        val enRouteFar = ownDistSq > terminalHorizon * terminalHorizon
         val fwd = ScreenPlane.displacement(unit.heading, 1.0)
-        val queryR = ownR * 2.8
+        val ownCapR = when (ownShape) {
+            is MovementCollisionShape.Circle -> ownShape.radius
+            is MovementCollisionShape.Rectangle -> ownShape.capRadius
+        }
+        val queryR = ownR * 2.4 + 12.0
         val nearby = host.spatialIndex.queryBounds(
             SpatialLayer.fromContact(layer),
             unit.position.x - queryR, unit.position.x + queryR,
@@ -2130,19 +2164,23 @@ internal object UnitMovementOrchestrator {
             if (other === unit || !other.alive || other.moveTarget == null) continue
             val ol = other.landingMember ?: continue
             if (ol.group !== group || ol.parked) continue
-            val otherR = maxOf(1.0, other.definition.movementCollision.boundingRadius)
             val dx = other.position.x - unit.position.x
             val dy = other.position.y - unit.position.y
-            val dist = hypot(dx, dy)
-            val touchR = ownR + otherR
-            if (dist > touchR + 8.0) continue
             val ahead = dx * fwd.x + dy * fwd.y
-            if (ahead < -ownR * 0.35) continue
+            // Side-by-side parallel lanes (`ahead <= ownCapR * 0.6`) sail abreast freely without yielding
+            if (ahead <= ownCapR * 0.6) continue
+            val capClear = CapsuleGeometry.clearance(
+                ownShape, unit.position, unit.heading,
+                other.definition.movementCollision, other.position, other.heading,
+            )
+            val maxClear = if (enRouteFar) 3.5 else 8.0
+            if (capClear > maxClear) continue
             val otherDistSq = ScreenPlane.distanceSquared(other.position, goal)
             val otherHasPriority = otherDistSq < ownDistSq - 4.0 ||
                 (abs(otherDistSq - ownDistSq) <= 4.0 && other.unitId < unit.unitId)
             if (!otherHasPriority) continue
-            yieldFactor = minOf(yieldFactor, if (dist <= touchR + 1.5) 0.0 else 0.15)
+            val floorYield = if (!UnitLocomotion.movement(unit).canTurnInPlace) 0.22 else 0.0
+            yieldFactor = minOf(yieldFactor, if (capClear <= 1.5) floorYield else maxOf(0.25, floorYield))
         }
         return yieldFactor
     }

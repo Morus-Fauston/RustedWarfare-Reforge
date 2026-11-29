@@ -128,6 +128,8 @@ internal data class ReactiveKTurnState(
     val phaseTicks: Int = 0,
     val stalledTicks: Int = 0,
     val cooldownUntilStep: Long = 0L,
+    val terrainBlockedInPhase: Boolean = false,
+    val dynamicRefundsRemaining: Int = 2,
 )
 
 /**

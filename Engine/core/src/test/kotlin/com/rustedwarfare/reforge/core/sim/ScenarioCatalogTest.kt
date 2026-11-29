@@ -25,6 +25,8 @@ class ScenarioCatalogTest {
             "air-flock-rally",
             "open-50-217-166",
             "culdesac-overflow-100",
+            "unit-exhibition-gallery",
+            "slender-bay-canyon-stress",
         )
         for (id in required) {
             assertNotNull(ScenarioCatalog.byId(id), "Missing required catalog scenario: $id")
@@ -32,7 +34,10 @@ class ScenarioCatalogTest {
         // Strictly A/B dev groups only in default catalog (no C-F holdouts leaked into dev default)
         for (entry in entries) {
             assertTrue(entry.group in setOf("A", "B"), "Default dev catalog must only contain A/B groups, got ${entry.id}:${entry.group}")
-            assertEquals(ScenarioCategory.BENCHMARK_P016, entry.category)
+            assertTrue(
+                entry.category in setOf(ScenarioCategory.BENCHMARK_P016, ScenarioCategory.SANDBOX_PRESET),
+                "Unexpected catalog category ${entry.category} on ${entry.id}",
+            )
         }
         assertNull(ScenarioCatalog.byId("culdesac-overflow-100")?.knownLimitation)
         assertNull(ScenarioCatalog.byId("rocks-small-100")?.knownLimitation)
@@ -48,7 +53,11 @@ class ScenarioCatalogTest {
             assertEquals(64, hash1.length)
             assertEquals(hash1, hash2, "mapHash must be deterministic for ${entry.id}")
             val scenario = entry.buildScenario(derived)
-            assertEquals(entry.startingUnitCount, scenario.units.size, "Unit count mismatch for ${entry.id}")
+            if (entry.startingUnitCount >= 0) {
+                assertEquals(entry.startingUnitCount, scenario.units.size, "Unit count mismatch for ${entry.id}")
+            } else {
+                assertTrue(scenario.units.isNotEmpty(), "Dynamic catalog scenario ${entry.id} must spawn at least one unit")
+            }
             val init = SimulationContext.initialize(scenario)
             assertTrue(init is InitResult.Accepted, "Scenario ${entry.id} failed to initialize: $init")
             (init as InitResult.Accepted).context.close()

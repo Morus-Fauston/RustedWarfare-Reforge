@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.6.20-nav (2026-11-29 19:22)
+
+### 新增
+
+- **数据驱动全量单位三联《展览长廊》（`UnitExhibitionGallery` / `ScenarioCatalog` / `Model` / `UnitRegistration` / `UnitAttachments` / `CombatSimulation` / `SimulationContext`）**：新增可从「测试与沙盒」一键进入的标准检视场景 `unit-exhibition-gallery`；完全依据当前加载内容包的 `UnitDefinition` 能力特征自动划分指挥与经济建筑、陆军与气垫、机甲、空军、海军与潜航、实验与复合六大展区并保持零单位 ID 硬编码（仅排除合成基准克隆，支持后续六期 B 切入 112 单位时自动扩容覆盖 `100%` 单位与独立挂载子模块展台），同排同步生成 A 列静态标准剪影（潜艇与两栖战机并列展示浮水/空中与水下双态，鹦鹉螺陆行伸腿、浮水收腿与水下深海滤镜三态连续相邻对照）、B 列往复巡航移动及圆弧转向列、C 列按武器交战域动态匹配不死靶机的实弹射击列，并在保留精确视野校验锁单位的前提下实现全馆无死角照明。
+- **六工位《复杂海湾与峡谷修长单位压测图》（`SlenderBayCanyonStress` / `ScenarioCatalog`）**：新增内置压测场景 `slender-bay-canyon-stress`，在单张海陆复合地图中集成窄湾海厂连续 `6` 艇出坞并排泊位、连续 S 型礁石水道加 `180°` U 型礁石半岛漏斗圆弧切弯与东锚地朝北并排靠泊、窄峡双长船对头分道交会、一字/二字/丁字初始紧贴船团屈曲解套、潜艇于紧凑水面船团正下方出水排挤分离，以及陆地非原地转向修长重车死胡同短倒车 K-Turn 掉头与峡谷 S 弯圆弧转向。
+
+### 修复
+
+- **窄湾海厂无集结点连续出坞并排泊位分配与终点进场朝向锁定（`UnitRegistration` / `SharedLandingSites` / `UnitMovementOrchestrator` / `LocomotionModule`）**：修复无集结点工厂出坞契约未写 `moveArrival` 导致后续下水舰艇漏判已停泊前船、滑道前向与横向间距不足的问题，并支持修长舰队绕过 `180°` U 弯后按实际进场航向重新锁定终点平行泊位朝向（完整纳入 `CandidateStep` / `PathSearchRollback` 逆序回滚）。
+- **反应式 K-Turn 倒车退还计数地形隔离与有界封顶（`UnitNavigationState` / `LinearThrottleAndKTurn`）**：在 `ReactiveKTurnState` 中单调锁存当前倒车阶段地形阻挡标志并引入有界动态退还配额，消除斜向地形死角微滑或车尾紧贴长期静止友军时反复退还换挡槽位引发的正倒乒乓风险。
+- **程序化水域迷雾可航性、原地转向漏斗兼容与巨型慢速单位停滞阈值封顶（`UnitExhibitionGallery` / `PaddedPortalFunnel` / `MovePlanning` / `DiagnosticSceneProjector`）**：修正程序化深浅水图块 `blockedTileIds` 配置以保证客户端迷雾知识模式下水面航行畅通且陆军阻挡；为 `canTurnInPlace` 单位隔离非原地转向内角外推与首段微推限制；对巨型慢速单位的 `2s` 停滞位移阈值施加物理满速行程上界封顶以消除匀速巡航误标红，并在 `DiagnosticUnitPrimitive` 补齐高度字段以支撑跨接触层契约校验。
+
+### 技术
+
+- **双场景无头契约单测与 19 张真 GL 实窗双审核验**：新增 `ExhibitionAndBayStressContractTest`（覆盖全包 `100%` 单位参展、`1,200` 拍巡航与不死靶实弹射击、迷雾全图照明、海湾压测全部 `6` 工位零超 `2s` 停滞与潜艇出水同层零硬穿透、高速巡航过零衔接 K-Turn 及地形/静止后车退还配额封顶）并同步对齐 `ScenarioCatalogTest` 与 `MovementMicroProbeCliTest`；通过全量 `:core:test`、`:client:test`、`:pc:test`、`BatchScenarioWorkerParityTest`、`14/14` `dev-ab` 微基准、PC 安装包编译与双根布局检查；`19` 张 `1920x1080` 真 GL 实窗截图（含原版与公开像素双轨及早/中/U 弯/终态 `F3+B` 胶囊图）经独立视觉审阅与独立代码整审 R02 定向复核双通过（`0` 必修）。
+
+---
+
 ## v0.6.19-nav (2026-11-29 10:03)
 
 ### 新增

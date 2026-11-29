@@ -732,10 +732,13 @@ internal class MovePlanning {
         fun checkFirstSegment(member: MovePlanningMember, end: Position, peers: List<MovePlanningOccupant>,
                               budget: PathWorkBudget): List<MovePlanningOccupant>? {
             val body = checkNotNull(member.body)
+            val bodyMovement = UnitLocomotion.movement(body)
             val blocked = mutableListOf<MovePlanningOccupant>()
             for (peer in peers) {
                 val peerActiveGroup = peer.body.landingMember?.group
-                if (!peer.idle && !peer.fixed && peerActiveGroup != null && peerActiveGroup !== body.landingMember?.group) continue
+                if (!peer.idle && !peer.fixed && peerActiveGroup != null) {
+                    if (peerActiveGroup !== body.landingMember?.group || !bodyMovement.canTurnInPlace) continue
+                }
                 val id = peer.body.unitId
                 if (!UnitContact.withinSweptBounds(body, member.start, end, peer.body)) continue
                 val previous = checkedPeers[id]
@@ -794,16 +797,19 @@ internal class MovePlanning {
             val saved = input.members[0]
             val live = current.members[0]
             if (saved.action != live.action || saved.terrain !== live.terrain ||
-                saved.radius != live.radius || saved.hull != live.hull || saved.hasBirthDelay != live.hasBirthDelay) return null
-            if (live.pose.shape !is MovementCollisionShape.Circle) return null
+                saved.radius != live.radius || saved.hasBirthDelay != live.hasBirthDelay) return null
+            if (saved.pose.shape != live.pose.shape || saved.pose.layer != live.pose.layer) return null
+            val liveCanTurnInPlace = live.body?.let(UnitLocomotion::movement)?.canTurnInPlace != false
+            if (live.pose.shape !is MovementCollisionShape.Circle && liveCanTurnInPlace) return null
+            if (live.pose.shape is MovementCollisionShape.Circle && saved.hull != live.hull) return null
             val nudgeDistSq = ScreenPlane.distanceSquared(saved.start, live.start)
             val maxNudge = minOf(input.map.tileWidth, input.map.tileHeight).toDouble() * 1.5
             if (nudgeDistSq > maxNudge * maxNudge) return null
             if (input.repair == ManeuverRepair.CONTACT) return null
-            val savedBlockers = input.occupants.filter { it.obstructsRoute }.map { it.body.unitId }
-            val liveBlockers = current.occupants.filter { it.obstructsRoute }.map { it.body.unitId }
-            if (savedBlockers != liveBlockers) return null
             if (nudgeDistSq == 0.0) {
+                if (live.pose.shape !is MovementCollisionShape.Circle) {
+                    return if (saved.pose == live.pose && input.matchesRouteBlockers(current)) result else null
+                }
                 return if (saved.pose.layer == live.pose.layer &&
                     saved.pose.shape == live.pose.shape &&
                     input.occupants.size == current.occupants.size &&
@@ -816,6 +822,9 @@ internal class MovePlanning {
                     }
                 ) result else null
             }
+            val savedBlockers = input.occupants.filter { it.obstructsRoute }.map { it.body.unitId }
+            val liveBlockers = current.occupants.filter { it.obstructsRoute }.map { it.body.unitId }
+            if (savedBlockers != liveBlockers) return null
             val planned = result[live.action.unitId] ?: return null
             val route = planned.route ?: return null
             if (route.path.isEmpty()) return null
@@ -824,10 +833,15 @@ internal class MovePlanning {
                 UnitContact.routeAround(body, current.occupants.filter { it.obstructsRoute }.map { it.body })
             }
             fun legClear(from: Position, to: Position): Boolean {
+                val hull = live.hull
+                if (hull is RectangularDeparture && !hull.canTurnInPlace) {
+                    val halfW = minOf(hull.shape.length, hull.shape.width) * 0.5
+                    if (!PlanningSegmentClearance.allows(live.terrain, from, to, halfW, halfW + 1.2)) return false
+                    return liveOccupancy?.allows(from, to, live.pose.heading, live.pose.heading) != false
+                }
                 if (!PlanningSegmentClearance.allows(live.terrain, from, to, live.radius)) {
                     return false
                 }
-                val hull = live.hull
                 if (hull != null && hull.arrival(HullTerrainGrid.authorized(live.terrain), from, to, live.pose.heading) == null) {
                     return false
                 }
