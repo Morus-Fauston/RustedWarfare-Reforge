@@ -1,3 +1,9 @@
+v0.6.23 (2026-11-29 21:42)
+  修复: 修复局内开启摄像机越界围栏推至地图右边缘（camera.center.x > worldWidth）或大尺寸地图滚轮放大至像素级上限（camera.zoom > 4.0）时触发 SOUND_LISTENER_INVALID 导致客户端崩溃退出的问题——在 MapProjection.soundListener() 中扣回右侧栏半宽补偿还原主视口真实听音中心并夹紧至地图边界，同时在保留真实视口半宽衰减半径的前提下将 SoundListener 缩放参数夹紧至 [0.01f..4f]（旧非围栏投影保持不变）
+  技术: 同步 ReforgeVersion.DISPLAY_VERSION 至 v0.6.23，在 SoundPlaybackTest 新增右边界越界补偿与超 4.0x 像素缩放 consumeSounds 回归单测，通过客户端单测、BatchScenarioWorkerParityTest、PC 安装包与 Android Debug APK 构建（verify_apk 14/14）及双根布局检查，经非作者终审子代理定向复核 APPROVE（0 必修）
+
+====
+
 v0.6.22 (2026-11-29 19:50)
   新增: 实装 AndroidVisualAssetSettings（按 SHA-256 校验解包内置占位图集与 #1-#30 全量 WAV 音效，打通贴图音频合成及暗黑/白色/骨白三套主题持久化）与 StageDefaultBaseContentAssets / AndroidDefaultBasePackAssets 独立默认基础包分装器（对齐 phase-seven.json 65 单位内容包支撑内置 .tmx 遭遇战地图，启动自动清理残留 .tmp-* 临时文件）
   调整: 重构 AndroidLauncher 与 AndroidLaunchPlan 生产默认配置——解除 disableAudio = true 开启移动端音频，挂载 UserSettingsStore 与统一 AppShell（initialContent = false 直入主菜单并支持遭遇战大厅默认预选 .tmx 地图直开与包栈恢复），生产态默认采用 ClientEvidence.NONE 彻底关闭每 tick 同步序列化 PlayerObservation JSONL 刷盘，仅在显式诊断 Intent 参数下启用 64 KiB 缓冲 AndroidEvidence（纯 Kotlin JSON 编码兼容宿主单测，既有插桩通过显式参数保留原行为）

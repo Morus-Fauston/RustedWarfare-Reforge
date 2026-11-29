@@ -1,6 +1,7 @@
 package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.sim.AuthorizedSoundBatch
+import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.SoundListener
 import java.nio.file.Path
 import kotlin.random.Random
@@ -12,7 +13,22 @@ interface PlaybackSound : AutoCloseable {
 
 fun interface PlaybackSoundFactory { fun load(sound: PreparedResourceSound): PlaybackSound }
 
-fun MapProjection.soundListener() = SoundListener(camera.center, (mapArea.width / scale / 2).toFloat(), camera.zoom.toFloat())
+fun MapProjection.soundListener(): SoundListener {
+    if (!overscrollFenceEnabled) {
+        return SoundListener(camera.center, (mapArea.width / scale / 2).toFloat(), camera.zoom.toFloat())
+    }
+    val safeScale = scale.coerceAtLeast(1e-6)
+    val halfInsetWorld = (sidebarRightInset.coerceAtLeast(0.0) * 0.5) / safeScale
+    val inMapCenter = Position(
+        (camera.center.x - halfInsetWorld).coerceIn(0.0, worldWidth),
+        camera.center.y.coerceIn(0.0, worldHeight),
+    )
+    return SoundListener(
+        center = inMapCenter,
+        halfWidth = (mapArea.width / safeScale / 2.0).toFloat().coerceAtLeast(1e-3f),
+        zoom = camera.zoom.toFloat().coerceIn(0.01f, 4f),
+    )
+}
 
 /** One accepted world and one set of fixed sound objects, owned by the presentation thread. */
 class SoundPlayback internal constructor(initial: AuthorizedSoundBatch, private val resources: ResolvedResourceSounds,

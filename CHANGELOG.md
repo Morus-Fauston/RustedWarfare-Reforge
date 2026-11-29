@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.6.23 (2026-11-29 21:42)
+
+### 修复
+
+- **越界围栏右边缘平移与大图像素级放大下的声音监听器越界崩溃修复（`SoundPlayback`）**：修复实机对局中将摄像机推至地图右边缘（`camera.center.x > worldWidth`）或在大尺寸地图滚轮放大至像素级上限（`camera.zoom > 4.0`）时触发 `SOUND_LISTENER_INVALID` 未捕获异常导致客户端退出的问题——根因是 `MapProjection` 启用越界围栏与世界像素比例缩放后，全窗口中心含右侧栏半宽补偿且大图相对 `fitScale` 的缩放倍数可超过旧 `4.0` 上限，而 `MapProjection.soundListener()` 仍原样透传未扣减侧栏偏移的坐标与原始缩放值；现改为在启用越界围栏时先扣回右侧栏半宽还原主战场视口中心并夹紧至地图合法边界 `[0..worldWidth, 0..worldHeight]`，同时在保留真实视口半宽衰减半径的前提下将传入 `SoundListener` 的缩放参数夹紧至 `[0.01f..4f]`（`>= 0.5f` 段与核心音量衰减公式完全等价；未启用越界围栏的旧投影分支保持原语义不变）。
+
+### 技术
+
+- **界面版本号同步与越界缩放听音回归单测（`ReforgeVersion` / `SoundPlaybackTest`）**：将 `ReforgeVersion.DISPLAY_VERSION` 更新至 `v0.6.23`，在 `SoundPlaybackTest` 新增地图右边缘侧栏补偿越界与 `camera.zoom > 4.0` 像素级放大下的 `consumeSounds` 回归单测，重新构建桌面安装包与 Android Debug APK（`verify_apk.py` 14/14）并通过双根布局检查及非作者终审子代理定向复核（0 必修）。
+
+---
+
 ## v0.6.22 (2026-11-29 19:50)
 
 ### 新增

@@ -270,4 +270,35 @@ class SoundPlaybackTest {
             assertEquals(1, sink.closed); assertEquals(1, sink.stopped)
         }
     }
+
+    @Test fun overscroll_fence_right_edge_and_pixel_cap_zoom_produce_valid_in_map_sound_listener() {
+        val sc = scene()
+        SandboxSession(sc).use { session ->
+            val w = sc.map.widthTiles.toDouble() * sc.map.tileWidth
+            val h = sc.map.heightTiles.toDouble() * sc.map.tileHeight
+            val proj = MapProjection(
+                worldWidth = w,
+                worldHeight = h,
+                mapArea = MapArea(0.0, 0.0, 1920.0, 1080.0),
+                fillViewport = true,
+                overscrollFence = true,
+            )
+            proj.updateViewportMetrics(width = 1920.0, height = 1080.0, rightInset = 232.0, pixelsPerUiUnit = 1.0)
+            // Push right map edge to the center of the main battlefield (camera.center.x > worldWidth)
+            proj.centerBattlefieldOn(Position(w, h))
+            assertTrue(proj.camera.center.x > w, "Expected overscroll fence right compensation beyond worldWidth")
+            val edgeListener = proj.soundListener()
+            assertEquals(w, edgeListener.center.x, 1e-4)
+            session.consumeSounds(edgeListener)
+
+            // Zoom all the way in to pixel cap where camera.zoom > 4.0 and verify consumeSounds accepts it
+            proj.updateViewportMetrics(width = 1920.0, height = 1080.0, rightInset = 232.0, pixelsPerUiUnit = 0.25)
+            proj.zoomAt(800.0, 540.0, -40.0, keepCenter = true)
+            assertTrue(proj.camera.zoom > 4.0, "Expected pixel-cap zoom > 4.0")
+            val zoomedIn = proj.soundListener()
+            assertEquals(4f, zoomedIn.zoom)
+            assertTrue(zoomedIn.halfWidth > 0f)
+            session.consumeSounds(zoomedIn)
+        }
+    }
 }
