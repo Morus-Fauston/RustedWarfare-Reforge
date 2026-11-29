@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.6.18-nav (2026-11-29 08:11)
+
+### 新增
+
+- **全域胶囊与非原地转向单位净空走廊及半宽内缩门户漏斗寻路（`PaddedPortalFunnel` / `Pathfinding`）**：解除修长出发态对池化原始数组搜索器的限制，统一通过 `TerrainClearanceField` 与零分配 `PrimitiveGridFrontier` 搜索满足机体横宽净空的可达格走廊（按双环净空分层赋权并保留受约束狭窄船坞姿态离散回退）；提取走廊门户序列并将障碍与边界端按半宽安全边距内缩（`90°` 凸角按 $\sqrt{2}$ 放大防斜弦刮角，窄于双倍边距的对称与非对称瓶颈按硬半宽夹紧安全坍缩且零装箱），运行单遍 $O(K)$ 漏斗算法与开阔域宽净空切弦收敛，消除水面海峡、群岛与陆地峡谷的 `45°/90°` 网格阶梯折线。
+- **最小转弯半径拐点圆弧切弯与非原地转向航点平顺交接（`PaddedPortalFunnel` / `NavigationGuidance` / `UnitMovementOrchestrator`）**：在漏斗折线各拐点沿外角平分线适度外推并按 $R_{\min} \tan(\alpha / 2)$ 生成提前入弯内切圆弧切点（校验弧上真实切向胶囊姿态以消除外侧凹墙甩尾擦碰，窄于 $2 R_{\min}$ 的瓶颈自动降级为横向管状净空以无缝衔接局部短倒车 K-Turn）；在航迹消费侧补齐拐点法平面越过判据、最小转弯圆死区防绕桩递进、大弧度外摆入开阔域后的前向宽净空切线直连及防双重航点弹出保护，使舰船与重型长车一气驶过 `180°` U 型海湾/峡谷与连续 S 弯而不断流绕圈。
+- **已知不可通行地形闭合孤岛对未探索黑雾的不可达封口（`AuthorizedNavigationTerrain` / `PlanningTerrain` / `TerrainClearanceField` / `MovePlanning` / `NavigationGuidance` / `UnitMovementOrchestrator`）**：在不触碰 `core.knowledge` 内部实现的前提下，以轻量不可变 `FogKnowledgeState` 与惰性单遍连通域未知邻接标记支持 $O(1)$ 闭合孤岛查询（平地揭开可通行格严格保持 `PlanningTerrain` 实例引用恒等，零全图数组拷贝与跨拍搜索重启）；当目标位于未知黑雾且起点连通域已被已知海洋或绝壁 `100%` 封闭隔离时，单车寻路、群体流场（含阴影重建原子切表归零）与在途编组均立即判定路径不可达并原地停稳，在海岸留有未知黑雾缺口时保持正常探索寻路。
+
+### 技术
+
+- **漏斗切弯与闭合孤岛迷雾契约单测及 R02 复核核验**：新增 `FunnelFilletAndClosedIslandFogContractTest`（覆盖海陆群岛斜向漏斗消锯齿与对称/非对称窄瓶颈硬半宽坍缩、海陆双介质 `180°` U 型湾与连续 S 弯无停顿过弯、`PrimitiveGridFrontier` 池化复用及入队数与耗时优势、闭合孤岛单车与 8 车流场正反例、平地揭雾引用恒等及动态暗湾闭合阴影重建归零急停），通过全量 `:core:test`（`1,644/1,644`）、`PlanningTerrainTest`、`NavigationModuleArchitectureGuardTest`、`content-movement-knowledge` 机制套件与公开锁定短测（零轨迹漂移）、`dev-ab` 微基准及双根布局检查，经全新上下文独立非作者整审与 R02 定向复核 `APPROVE`（0 必修）。
+
+---
+
 ## v0.6.17-nav (2026-11-29 07:03)
 
 ### 新增

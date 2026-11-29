@@ -64,6 +64,25 @@ interface AuthorizedNavigationTerrain {
         clearanceRadius: Double,
         boundaryRadius: Double = clearanceRadius,
     ): Boolean
+
+    /**
+     * True iff `(column, row)` is an unexplored fog cell under player-knowledge isolation
+     * (`false` in no-fog mode or once terrain at `(column, row)` has been observed).
+     */
+    fun isUnknownCell(column: Int, row: Int): Boolean = false
+
+    /**
+     * Guardrail 3 (SPEC §4.3.3): True when `(goalCol, goalRow)` lies in unexplored black fog,
+     * `(startCol, startRow)` is disconnected from `(goalCol, goalRow)`, AND `(startCol, startRow)`'s
+     * reachable passable component is 100% enclosed by known impassable terrain (zero unknown fog
+     * boundary gaps).
+     */
+    fun isClosedKnownIslandToFogTarget(
+        startCol: Int,
+        startRow: Int,
+        goalCol: Int,
+        goalRow: Int,
+    ): Boolean = false
 }
 
 internal object NavigationTopologyMasks {

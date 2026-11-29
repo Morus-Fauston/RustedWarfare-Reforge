@@ -919,7 +919,10 @@ internal class MovePlanning {
             val ordinaryRepairWithoutManeuver = (input.repair == ManeuverRepair.KNOWLEDGE || input.repair == ManeuverRepair.CONNECTION) &&
                 member.body != null && !member.body.followsManeuverRoute &&
                 member.body.landingMember == null
+            val closedIslandFogUnreachable = active.path == null &&
+                member.terrain.isClosedKnownIslandToFogPosition(member.start, point)
             if ((active.path == null || stationaryPath) && !searchingNearest &&
+                !closedIslandFogUnreachable &&
                 !ordinaryRepairWithoutManeuver &&
                 input.repair != ManeuverRepair.CONTACT) {
                 searchingNearest = true

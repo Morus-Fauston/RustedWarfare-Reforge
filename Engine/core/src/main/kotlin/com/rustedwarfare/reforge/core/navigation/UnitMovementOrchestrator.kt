@@ -390,6 +390,21 @@ internal object UnitMovementOrchestrator {
         }
 
         val approachingBoarding = motionContract?.isBoardingApproach == true
+        if (target != null && !air && unit.birthRemaining == 0f && !approachingBuilding && !approachingRangeBand && !approachingBoarding) {
+            val fogLogicalGoal = unit.nearestMoveTarget ?: unit.landingMember?.group?.click
+            if (fogLogicalGoal != null && unitTerrain().isClosedKnownIslandToFogPosition(unit.position, fogLogicalGoal)) {
+                val completedMoveId = unit.originMoveId
+                unit.cancelRoute()
+                host.onMotionArrivalCompleted(unit, completedMoveId)
+                host.pendingEvents += Event("movement-cancelled", unit.unitId)
+                host.pendingEvents += Event("path-unreachable", unit.unitId)
+                unit.speed = 0.0
+                unit.angularVelocity = 0.0
+                unit.flightVelocity = Position(0.0, 0.0)
+                unit.movementState = MovementState.IDLE
+                return SteeringIntent(null, 0.0, 0.0, null, null, false, 0.0, false)
+            }
+        }
         val allowsArrivalCapture = !approachingBoarding && (goalGeometry == null || goalGeometry.completesOnCapture || rangeGoal != null)
         if (target != null && allowsArrivalCapture) {
             val commandDistanceSquared = ScreenPlane.distanceSquared(unit.position, target)
@@ -1028,7 +1043,7 @@ internal object UnitMovementOrchestrator {
         val turnDistance = when {
             !movement.canTurnInPlace -> maxOf(
                 contract.pathPointRadius,
-                minOf(52.0, UnitLocomotion.minimumTurnRadius(maximumSpeed, movement.maxTurnSpeed) * 0.55),
+                minOf(22.0, UnitLocomotion.minimumTurnRadius(maximumSpeed, movement.maxTurnSpeed) * 0.30),
             )
             unit.routeContinuation?.ready == true && unit.landingMember?.claimed == null &&
                 unit.landingMember != null && unit.definition.movementCollision is MovementCollisionShape.Circle ->
@@ -1402,7 +1417,7 @@ internal object UnitMovementOrchestrator {
         }
         if (temporaryBirth) {
             // cn supplies the command aim directly, without normal route-node lookahead.
-        } else if (canHandOff) {
+        } else if (canHandOff && (usesPreparedJoin || (guidanceSample?.waypointIndex ?: 0) == 0)) {
             unit.nav = unit.nav.popFrontWaypoint(clearLocalSegment = true)
             unit.resetLocalProgress()
         } else if (fraction > 0.0) {
