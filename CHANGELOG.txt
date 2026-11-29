@@ -1,3 +1,10 @@
+v0.6.22 (2026-11-29 19:50)
+  新增: 实装 AndroidVisualAssetSettings（按 SHA-256 校验解包内置占位图集与 #1-#30 全量 WAV 音效，打通贴图音频合成及暗黑/白色/骨白三套主题持久化）与 StageDefaultBaseContentAssets / AndroidDefaultBasePackAssets 独立默认基础包分装器（对齐 phase-seven.json 65 单位内容包支撑内置 .tmx 遭遇战地图，启动自动清理残留 .tmp-* 临时文件）
+  调整: 重构 AndroidLauncher 与 AndroidLaunchPlan 生产默认配置——解除 disableAudio = true 开启移动端音频，挂载 UserSettingsStore 与统一 AppShell（initialContent = false 直入主菜单并支持遭遇战大厅默认预选 .tmx 地图直开与包栈恢复），生产态默认采用 ClientEvidence.NONE 彻底关闭每 tick 同步序列化 PlayerObservation JSONL 刷盘，仅在显式诊断 Intent 参数下启用 64 KiB 缓冲 AndroidEvidence（纯 Kotlin JSON 编码兼容宿主单测，既有插桩通过显式参数保留原行为）
+  技术: 同步 ReforgeVersion.DISPLAY_VERSION 至 v0.6.22 并新增 AndroidLauncherProductionConfigTest 宿主单测，完成三分辨率三主题 45 张全流程后台真 GL 实窗截图采样，通过全量 public-pr、public-long（33/33）、dev-ab（10/10）、BatchScenarioWorkerParityTest、NavigationModuleArchitectureGuardTest、PC 安装包与 Android Debug APK 构建（verify_apk 14/14）、verifySandboxHostChecks、android_host_check 及双根布局检查，经独立视觉终审与独立非作者整期代码收据终审（含 R02 定向复核）双审通过（双 0 必修）
+
+====
+
 v0.6.21 (2026-11-29 18:00)
   新增: 建立零冲突 PC 热键表（方向键、中键与窗口边缘滚屏平移，释放 WASD 绑定 A/S/P/G/U/H/Tab/空格/T 与双击选同类，保留 Shift 与 Alt 正交修饰）、类 Mindustry 摄像机越界围栏与 4.5x 世界像素级缩放上限及小地图右键寻路 / 实装 Shift 连续建造待建虚影与防自重叠选点标红、建筑与选中单位射程圈（>6 仅画主选防糊屏）、按指令分色路点线及工厂虚线集结线 / 实装带二次确认的主动投降、最高模态层 2 秒不透明终局横幅与支持滚轮翻页及收起顶栏的 8 列三出口结算面板（2v2 局中淘汰严锁合法视野、整局终局解锁全图复盘、返厅 100% 保留上次大厅配置） / 实装左下角无底框对局消息流（3 秒同型生产合并、T 无底框历史滚轮回看与坐标点击跳镜头）并接通客户端 #22-#30 共 9 个本地音效路由（含冷却节流与暂停恢复重入，零核心模拟侵入）
   修复: 将 SandboxGraphics 建造预览硬编码 20.0 改为读取 tileWidth/tileHeight、补齐巡逻首段连线并消除集结巡逻双层重影 / 修复桌面窗口未触发 mouseMoved 时初始 (0, 0) 坐标误触左上角边缘滚屏的问题，并打通 T 消息历史与多席结算表的 Stage 滚轮焦点路由

@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.6.22 (2026-11-29 19:50)
+
+### 新增
+
+- **Android 生产态视觉音频资产管线与默认基础内容包分装（`AndroidVisualAssetSettings` / `AndroidLaunchPlan` / `Engine/android/build.gradle.kts`）**：实装面向 Android 生产环境的 `AndroidVisualAssetSettings`，按 SHA-256 清单校验解包内置占位精灵（`/visuals/placeholder/manifest.json`）与全部 `#1 ~ #30` PCM16 WAV 音效（含 `#22 ~ #30` 局内指令与界面提示音），通过 `ResourceImageComposer`、`ResourceSoundComposer` 与 `UiThemeComposer` 完整支持内容包贴图合成及暗黑、白色、骨白三套内置主题切换持久化；新增 `StageDefaultBaseContentAssets` 构建任务与 `AndroidDefaultBasePackAssets` 安装器，在与既有 `owned-sandbox-v1` 隔离的独立私有目录按哈希清单部署共享默认基础内容包（`phase-seven.json`），使移动端遭遇战大厅内置 `.tmx` 地图具备完整的 65 单位内容定义，并在启动解包入口自动清理中断残留的 `.tmp-*` 临时文件。
+
+### 调整
+
+- **Android 启动器生产态拉齐与诊断刷盘门控（`AndroidLauncher` / `AndroidLaunchPlan` / `AndroidEvidence` / `SandboxFunctionalInstrumentation` / `XmlSecurityInstrumentation`）**：重构 `AndroidLauncher` 生产默认配置——解除 `disableAudio = true` 正式开启移动端音频播放，挂载统一 `UserSettingsStore` 与 `AppShell`（`initialContent = false`、`openSetup = false`），正常启动直入主菜单与遭遇战大厅，支持恢复已保存资源包栈并直接以默认预选内置 `.tmx` 地图开局；生产态默认采用 `ClientEvidence.NONE` 彻底关闭每 tick 同步序列化 `PlayerObservation` JSONL 刷盘与 `runs/run-*` 目录创建，仅在显式诊断 Intent 参数下启用 `AndroidEvidence` 并默认改用 `64 KiB` 缓冲写出（生命周期事件与 `close()` 保底刷盘，同时以纯 Kotlin RFC-8259 JSON 编码替代 `org.json.JSONObject` 以兼容纯 JVM 宿主单测），既有设备插桩测试通过显式 Intent 开关完整保留原沙盒验证行为。
+
+### 技术
+
+- **界面显示版本号同步与整期全矩阵终验闭合（`ReforgeVersion` / `AndroidLauncherProductionConfigTest`）**：将 `ReforgeVersion.DISPLAY_VERSION` 更新至 `v0.6.22`；新增 `AndroidLauncherProductionConfigTest` 宿主单测覆盖 Android 生产默认音频开启、零观测刷盘、默认基础包与 `#1 ~ #30` 音效解析、主题持久化、遭遇战大厅默认 `.tmx` 地图直开及显式诊断缓冲刷盘契约；完成 `960×640 / 1920×1080 / 2560×1440` × 三主题共 45 张局内外全流程后台真 GL 实窗截图采样，通过全量 `public_batch.py --kind pr`（7 套公开机制与 163 条锁定短测）、`public_batch.py --kind long`（33/33 条连续长测）、`dev-ab` 微基准（10/10）、`BatchScenarioWorkerParityTest`、`NavigationModuleArchitectureGuardTest`、PC 安装包构建、Android Debug APK 构建与 `verify_apk.py`（14/14）、`:android:verifySandboxHostChecks`、`android_host_check.py --kind storage` 及双根布局检查，经全新上下文独立视觉终审与全新上下文独立非作者整期代码收据终审（含 R02 定向复核）双审通过（双 0 必修）。
+
+---
+
 ## v0.6.21 (2026-11-29 18:00)
 
 ### 新增

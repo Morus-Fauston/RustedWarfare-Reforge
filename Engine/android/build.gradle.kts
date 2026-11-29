@@ -16,6 +16,7 @@ import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.api.tasks.JavaExec
 import org.gradle.jvm.toolchain.JavaLanguageVersion
 import org.gradle.jvm.toolchain.JavaToolchainService
+import java.security.MessageDigest
 
 plugins {
     id("com.android.application")
@@ -134,6 +135,59 @@ abstract class StageSandboxAssets : DefaultTask() {
     }
 }
 
+abstract class StageDefaultBaseContentAssets : DefaultTask() {
+    private val packRelativeRoot = "SimulationTest/public/inputs/phase-seven-sandbox/json/package"
+
+    @get:InputFiles
+    abstract val inputFiles: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun stage() {
+        val repository = project.rootProject.projectDir.parentFile.toPath().toRealPath()
+        val sourceRoot = repository.resolve(packRelativeRoot)
+        require(Files.isDirectory(sourceRoot, LinkOption.NOFOLLOW_LINKS)) {
+            "Missing default base content pack directory: $sourceRoot"
+        }
+        val outRoot = outputDirectory.get().asFile.toPath().toAbsolutePath().normalize()
+        if (Files.exists(outRoot, LinkOption.NOFOLLOW_LINKS)) {
+            Files.walk(outRoot).use { stream ->
+                stream.sorted(Comparator.reverseOrder()).forEach { p ->
+                    if (p != outRoot) Files.deleteIfExists(p)
+                }
+            }
+        }
+        Files.createDirectories(outRoot)
+        val assetPackRoot = outRoot.resolve("default-base-pack/phase-seven-sandbox/json/package")
+        val manifestLines = mutableListOf<String>()
+        val sourceFiles = Files.walk(sourceRoot).use { stream ->
+            stream.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
+                .sorted()
+                .toList()
+        }
+        require(sourceFiles.isNotEmpty()) { "Expected non-empty default base content pack at $sourceRoot" }
+        for (src in sourceFiles) {
+            val rel = sourceRoot.relativize(src).toString().replace('\\', '/')
+            require(!rel.contains("..") && !rel.contains("/Rusted Warfare/") && !rel.endsWith("/game-lib.jar")) {
+                "Illegal default base pack path: $rel"
+            }
+            val bytes = Files.readAllBytes(src)
+            val sha256 = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            val dest = assetPackRoot.resolve(rel).normalize()
+            require(dest.startsWith(assetPackRoot)) { "Escaped default base asset path: $dest" }
+            Files.createDirectories(dest.parent)
+            Files.write(dest, bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+            manifestLines += "phase-seven-sandbox/json/package/$rel\t${bytes.size}\t$sha256"
+        }
+        manifestLines.sort()
+        val manifestFile = outRoot.resolve("default-base-pack/asset-manifest.txt")
+        Files.createDirectories(manifestFile.parent)
+        Files.writeString(manifestFile, manifestLines.joinToString("\n", postfix = "\n"), Charsets.UTF_8)
+    }
+}
+
 android {
     namespace = "com.rustedwarfare.reforge.android"
     compileSdk = 34
@@ -142,6 +196,13 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        getByName("test") {
+            java.setSrcDirs(emptyList<File>())
+            kotlin.setSrcDirs(listOf("src/test/kotlin"))
+        }
     }
 
     defaultConfig {
@@ -162,6 +223,8 @@ dependencies {
         add(gdxAndroidNatives.name, "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-$abi")
         add(gdxAndroidNatives.name, "com.badlogicgames.gdx:gdx-freetype-platform:$gdxVersion:natives-$abi")
     }
+    testImplementation(kotlin("test-junit"))
+    testImplementation("junit:junit:4.13.2")
 }
 
 val extractGdxAndroidNatives by tasks.registering(ExtractGdxAndroidNatives::class) {
@@ -176,9 +239,24 @@ val stageSandboxAssets by tasks.registering(StageSandboxAssets::class) {
     outputs.upToDateWhen { false }
 }
 
+val stageDefaultBaseContentAssets by tasks.registering(StageDefaultBaseContentAssets::class) {
+    inputFiles.from(
+        fileTree(
+            rootProject.projectDir.parentFile.resolve(
+                "SimulationTest/public/inputs/phase-seven-sandbox/json/package",
+            ),
+        ),
+    )
+    outputDirectory.set(layout.buildDirectory.dir("default-base-content-assets"))
+}
+
 androidComponents {
     onVariants(selector().all()) { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(stageSandboxAssets, StageSandboxAssets::outputDirectory)
+        variant.sources.assets?.addGeneratedSourceDirectory(
+            stageDefaultBaseContentAssets,
+            StageDefaultBaseContentAssets::outputDirectory,
+        )
         variant.sources.jniLibs?.addGeneratedSourceDirectory(
             extractGdxAndroidNatives,
             ExtractGdxAndroidNatives::outputDirectory,

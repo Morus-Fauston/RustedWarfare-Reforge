@@ -1,0 +1,252 @@
+package com.rustedwarfare.reforge.android
+
+import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration
+import com.rustedwarfare.reforge.client.BootstrapScreen
+import com.rustedwarfare.reforge.client.BuiltInUiThemeId
+import com.rustedwarfare.reforge.client.ClientEvidence
+import com.rustedwarfare.reforge.client.DefaultBaseContentPack
+import com.rustedwarfare.reforge.client.OutGameRoute
+import com.rustedwarfare.reforge.client.PlaybackSound
+import com.rustedwarfare.reforge.client.PlaybackSoundFactory
+import com.rustedwarfare.reforge.client.ResourceId
+import com.rustedwarfare.reforge.client.SkirmishMapSelectionState
+import com.rustedwarfare.reforge.client.TilesetAtlasResolver
+import com.rustedwarfare.reforge.client.UserSettings
+import com.rustedwarfare.reforge.client.ControlledScenario
+import com.rustedwarfare.reforge.client.SandboxSession
+import com.rustedwarfare.reforge.core.content.ContentLoader
+import com.rustedwarfare.reforge.core.content.ContentResult
+import java.io.ByteArrayInputStream
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.Paths
+import java.security.MessageDigest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+class AndroidLauncherProductionConfigTest {
+
+    private fun locateRepoRoot(): Path {
+        val candidates = listOf(
+            Paths.get("..", ".."),
+            Paths.get(".."),
+            Paths.get("."),
+        ).map { it.toAbsolutePath().normalize() }
+        return candidates.first { Files.isDirectory(it.resolve("SimulationTest/public/inputs/phase-seven-sandbox/json/package")) }
+    }
+
+    private fun stageDefaultBasePackFromRepo(tempRoot: Path): Path {
+        val repo = locateRepoRoot()
+        val srcRoot = repo.resolve("SimulationTest/public/inputs/phase-seven-sandbox/json/package")
+        val assetBlobs = LinkedHashMap<String, ByteArray>()
+        val manifestLines = ArrayList<String>()
+        Files.walk(srcRoot).use { stream ->
+            stream.filter { Files.isRegularFile(it) }.sorted().forEach { src ->
+                val rel = "phase-seven-sandbox/json/package/" + srcRoot.relativize(src).toString().replace('\\', '/')
+                val bytes = Files.readAllBytes(src)
+                val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+                assetBlobs["default-base-pack/$rel"] = bytes
+                manifestLines += "$rel\t${bytes.size}\t$sha"
+            }
+        }
+        manifestLines.sort()
+        assetBlobs["default-base-pack/asset-manifest.txt"] =
+            manifestLines.joinToString("\n", postfix = "\n").toByteArray(Charsets.UTF_8)
+
+        return AndroidDefaultBasePackAssets.installFromStreams(
+            destinationRoot = tempRoot.resolve("default-base-pack"),
+            openAsset = { assetPath ->
+                val bytes = checkNotNull(assetBlobs[assetPath]) { "Missing test asset: $assetPath" }
+                ByteArrayInputStream(bytes)
+            },
+        )
+    }
+
+    @Test
+    fun productionDefaultEnablesAudioDisablesEvidenceFlushAndMountsUnifiedAppShellWithDefaultBasePack() {
+        val tempRoot = Files.createTempDirectory("android-launcher-prod-test-").toAbsolutePath().normalize()
+        try {
+            val filesDir = tempRoot.resolve("files")
+            val cacheDir = tempRoot.resolve("cache")
+            val runsDir = tempRoot.resolve("external/runs")
+            val legacyRoot = filesDir.resolve("owned-sandbox-v1/${DefaultBaseContentPack.LEGACY_ANDROID_ASSET_SUBPATH}")
+            Files.createDirectories(legacyRoot)
+
+            val stagedBaseRoot = stageDefaultBasePackFromRepo(filesDir)
+            val plan = AndroidLaunchPlan.resolve(
+                filesDir = filesDir,
+                cacheDir = cacheDir,
+                runsParentDir = runsDir,
+                packagedBasePackRoot = stagedBaseRoot,
+                legacySandboxRoot = legacyRoot,
+                debuggable = false,
+            )
+
+            // 1. Audio enabled in production (disableAudio = false) + immersive mode enabled
+            assertFalse(plan.disableAudio, "Production AndroidLauncher must enable audio (disableAudio = false)")
+            assertTrue(plan.useImmersiveMode, "Production AndroidLauncher must keep useImmersiveMode = true")
+            val gdxCfg = plan.applyGdxConfig(AndroidApplicationConfiguration())
+            assertFalse(gdxCfg.disableAudio)
+            assertTrue(gdxCfg.useImmersiveMode)
+
+            // 2. Production default completely disables AndroidEvidence per-tick observation JSONL disk flushing
+            assertSame(ClientEvidence.NONE, plan.evidence, "Production default must use ClientEvidence.NONE")
+            assertNull(plan.androidEvidence)
+            assertFalse(plan.evidence.capturesObservations)
+            assertFalse(Files.exists(runsDir), "Production launch must not create runs/run-* diagnostic directories")
+
+            // 3. Default base content pack aligned to shared DefaultBaseContentPack ("phase-seven.json") + playable .tmx maps
+            assertEquals(stagedBaseRoot, plan.initialRoot)
+            assertTrue(Files.isRegularFile(plan.initialRoot.resolve("pack.json")))
+            val packResult = ContentLoader.loadContentPack(plan.initialRoot)
+            assertTrue(packResult is ContentResult.Success, "Expected DefaultBaseContentPack to load cleanly: $packResult")
+            assertEquals(DefaultBaseContentPack.ID, plan.userSettingsStore.effective.enabledContentPacks.last())
+            assertTrue(TilesetAtlasResolver.builtInSkirmishMaps().isNotEmpty(), "Expected bundled playable .tmx skirmish maps")
+
+            // 4. VisualAssetSettings prepares both placeholder unit/terrain sprites AND all #1..#30 bundled sounds (incl. #22..#30 UI sounds)
+            val preparedVisuals = plan.visualSettings.prepare(plan.visualSettings.initialSelection)
+            assertTrue(preparedVisuals.units.containsKey("c_tank"))
+            val sounds = assertNotNull(preparedVisuals.resolvedSounds)
+            for (cueEvent in listOf(
+                "reforge:events/tank-fire",
+                "reforge:events/order-move",
+                "reforge:events/order-attack",
+                "reforge:events/order-attack-alt",
+                "reforge:events/ui-click",
+                "reforge:events/ui-queue-add",
+                "reforge:events/ui-queue-remove",
+                "reforge:events/ui-error",
+                "reforge:events/alert-warning",
+                "reforge:events/ui-message",
+            )) {
+                assertNotNull(sounds.resolve(ResourceId.parse(cueEvent)), "Expected Android bundled sound event $cueEvent")
+            }
+
+            // Applying a theme selection persists into UserSettingsStore
+            val boneSelection = plan.visualSettings.initialSelection.withPackOption(
+                UserSettings.BASE_RESOURCE_PACK_ID,
+                UserSettings.BASE_THEME_OPTION_ID,
+                BuiltInUiThemeId.BONE.code,
+            )
+            val preparedBone = plan.visualSettings.prepare(boneSelection)
+            plan.visualSettings.applyPrepared(preparedBone)
+            assertEquals(BuiltInUiThemeId.BONE, plan.userSettingsStore.effective.themeId)
+
+            // 5. Unified AppShell starts on MAIN_MENU (initialContent = false, openSetup = false) and default skirmish map launches cleanly
+            assertFalse(plan.initialContent, "Production AndroidLauncher must set initialContent = false so default SkirmishLobby map selection & saved pack stacks activate")
+            assertFalse(plan.openSetup)
+            val noOpSoundFactory = PlaybackSoundFactory {
+                object : PlaybackSound {
+                    override fun play(volume: Float, pitch: Float): Long = 1L
+                    override fun stop() = Unit
+                    override fun close() = Unit
+                }
+            }
+            val screen = plan.createBootstrapScreen(soundFactory = noOpSoundFactory)
+            try {
+                assertEquals(OutGameRoute.MAIN_MENU, screen.appShell.currentRoute)
+                assertSame(plan.userSettingsStore, screen.userSettingsStore)
+                assertEquals(BuiltInUiThemeId.BONE, screen.currentBuiltInThemeId)
+                screen.appShell.push(OutGameRoute.SKIRMISH_LOBBY)
+                assertEquals(OutGameRoute.SKIRMISH_LOBBY, screen.appShell.currentRoute)
+
+                // Verify tapping Start in SkirmishLobby without manually opening MapPicker selects the default built-in .tmx map!
+                val defaultLobbyCfg = screen.skirmishLobbyState.buildLaunchConfig()
+                assertNotNull(defaultLobbyCfg.tmxPath, "Default SkirmishLobbyState must pre-select a built-in .tmx map")
+                val prepMethod = BootstrapScreen::class.java.declaredMethods.first {
+                    it.name.startsWith("prepareSkirmishLobbyLaunchOptionsForTest") && it.parameterCount == 1
+                }.apply { isAccessible = true }
+                prepMethod.invoke(screen, defaultLobbyCfg)
+                val mapStateField = BootstrapScreen::class.java.getDeclaredField("skirmishMapState").apply { isAccessible = true }
+                val mapState = mapStateField.get(screen) as SkirmishMapSelectionState
+                val selectedTmx = assertNotNull(
+                    mapState.selected,
+                    "initialContent=false must bind default SkirmishLobby .tmx map on Start without requiring manual map picker change",
+                )
+                assertTrue(Files.isRegularFile(selectedTmx.path))
+                assertEquals(65, packResult.value.units.size, "Default base pack must provide all 65 Phase VII units for .tmx skirmish")
+
+                screen.appShell.push(OutGameRoute.SETTINGS)
+                assertEquals(OutGameRoute.SETTINGS, screen.appShell.currentRoute)
+            } finally {
+                screen.dispose()
+            }
+        } finally {
+            Files.walk(tempRoot).use { s ->
+                s.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+            }
+        }
+    }
+
+    @Test
+    fun explicitDiagnosticLaunchEnablesBufferedAndroidEvidenceAndFlushesCleanlyOnClose() {
+        val tempRoot = Files.createTempDirectory("android-launcher-diag-test-").toAbsolutePath().normalize()
+        try {
+            val filesDir = tempRoot.resolve("files")
+            val cacheDir = tempRoot.resolve("cache")
+            val runsDir = tempRoot.resolve("external/runs")
+            val legacyRoot = filesDir.resolve("owned-sandbox-v1/${DefaultBaseContentPack.LEGACY_ANDROID_ASSET_SUBPATH}")
+            Files.createDirectories(legacyRoot)
+            val stagedBaseRoot = stageDefaultBasePackFromRepo(filesDir)
+
+            val plan = AndroidLaunchPlan.resolve(
+                filesDir = filesDir,
+                cacheDir = cacheDir,
+                runsParentDir = runsDir,
+                packagedBasePackRoot = stagedBaseRoot,
+                legacySandboxRoot = legacyRoot,
+                debuggable = true,
+                developmentExtra = true,
+                diagnosticsExtra = true,
+            )
+
+            val diag = assertNotNull(plan.androidEvidence, "diagnosticsExtra=true must create AndroidEvidence")
+            assertFalse(diag.flushEachObservation, "Diagnostic AndroidEvidence must buffer per-tick observations by default")
+            assertTrue(plan.evidence.capturesObservations)
+            assertFalse(plan.initialContent)
+
+            val legacyInstrumentationPlan = AndroidLaunchPlan.resolve(
+                filesDir = filesDir,
+                cacheDir = cacheDir,
+                runsParentDir = runsDir,
+                packagedBasePackRoot = stagedBaseRoot,
+                legacySandboxRoot = legacyRoot,
+                debuggable = true,
+                diagnosticsExtra = true,
+                flushEachObservationExtra = true,
+                openSetupExtra = true,
+                useLegacySandboxRootExtra = true,
+            )
+            try {
+                assertTrue(legacyInstrumentationPlan.initialContent, "Legacy instrumentation extras must preserve initialContent = true")
+                assertTrue(legacyInstrumentationPlan.openSetup)
+                assertEquals(legacyRoot, legacyInstrumentationPlan.initialRoot)
+            } finally {
+                legacyInstrumentationPlan.androidEvidence?.close()
+            }
+
+            val scenario = ControlledScenario.load(
+                locateRepoRoot().resolve("SimulationTest/public/inputs/production-combat/combat"),
+            )
+            SandboxSession(scenario).use { session ->
+                // Single observation stays in the 64 KiB BufferedWriter until explicit flush/close!
+                diag.recordObservation("step", session.observation, generation = 1L)
+                assertEquals(0L, diag.logFile.length(), "Buffered observation must not force synchronous disk flush per tick")
+            }
+
+            diag.close()
+            val written = diag.logFile.readText(Charsets.UTF_8)
+            assertTrue(written.contains("\"kind\":\"observation\""), "Closing AndroidEvidence must flush buffered observations")
+            assertTrue(written.contains("\"kind\":\"evidence-completed\""), "Closing AndroidEvidence must write evidence-completed")
+        } finally {
+            Files.walk(tempRoot).use { s ->
+                s.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+            }
+        }
+    }
+}

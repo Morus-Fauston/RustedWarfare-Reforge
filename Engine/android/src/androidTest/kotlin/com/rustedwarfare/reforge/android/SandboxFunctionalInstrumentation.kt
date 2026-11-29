@@ -487,7 +487,14 @@ class SandboxFunctionalInstrumentation : Instrumentation() {
             monitor = addMonitor(AndroidLauncher::class.java.name, null, false)
             starts = 1
             businessStart = SystemClock.elapsedRealtime()
-            activity = startActivitySync(Intent(targetContext, AndroidLauncher::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            activity = startActivitySync(
+                Intent(targetContext, AndroidLauncher::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra(AndroidLauncher.EXTRA_DIAGNOSTICS, true)
+                    .putExtra(AndroidLauncher.EXTRA_FLUSH_EACH_OBSERVATION, true)
+                    .putExtra(AndroidLauncher.EXTRA_OPEN_SETUP, true)
+                    .putExtra(AndroidLauncher.EXTRA_USE_LEGACY_SANDBOX_ROOT, true),
+            )
             await("one fresh run") {
                 val added = runs.listFiles().orEmpty().filter { it.name !in before }
                 check(added.size <= 1) { "More than one new run" }
