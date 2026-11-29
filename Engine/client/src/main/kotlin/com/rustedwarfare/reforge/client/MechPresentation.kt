@@ -29,7 +29,9 @@ object MechPresentation {
             val bodyX = projection.x(origin.x); val bodyY = projection.y(origin.y - unit.height)
             val shadowOffset = appearance?.shadowOffset
             require(bodyX.isFinite() && bodyY.isFinite()) { "Non-finite projected mech body" }
-            MechUnitFrame(unit.unitId, finite(-(weapon?.turretHeading ?: pose.forwardHeading)), frozen(pose.legs.map { leg ->
+            val hideAquaticLegs = unit.typeId == "nautilusSubmarineSurface" || unit.typeId == "nautilusSubmarine" ||
+                WaterPresentation.isSubmerged(unit) || unit.waterPose != null || (unit.hoverPose != null && unit.transport != null)
+            MechUnitFrame(unit.unitId, finite(-(weapon?.turretHeading ?: pose.forwardHeading)), if (hideAquaticLegs) emptyList() else frozen(pose.legs.map { leg ->
                 val ax = projection.x(leg.anchor.x); val ay = projection.y(leg.anchor.y - unit.height)
                 val fx = projection.x(leg.foot.x); val fy = projection.y(leg.foot.y - unit.height - leg.height)
                 require(listOf(ax, ay, fx, fy).all { it.isFinite() }) { "Non-finite projected mech geometry" }
@@ -50,7 +52,7 @@ object MechPresentation {
                 }
                 MechLegFrame(leg.index, ax, ay, fx, fy, finite(hypot(dx, dy)),
                     finite(Math.toDegrees(atan2(dy, dx))), finite(-leg.heading), shaft)
-            }), bodyX, bodyY, unit.height > 0.0 || shadowOffset != null,
+            }), bodyX, bodyY, !hideAquaticLegs && (unit.height > 0.0 || shadowOffset != null),
                 projection.x(unit.position.x + (shadowOffset?.x ?: 0.0)),
                 projection.y(unit.position.y + (shadowOffset?.y ?: 0.0)))
         } })

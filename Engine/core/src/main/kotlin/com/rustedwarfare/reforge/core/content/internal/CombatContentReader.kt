@@ -15,7 +15,7 @@ internal object CombatContentReader {
             "image_shadow", "shadowOffsetX", "shadowOffsetY", "animation_moving_start", "animation_moving_end",
             "animation_moving_speed", "dustEffect"),
         "attack" to setOf("canAttack", "canAttackFlyingUnits", "canAttackLandUnits", "canAttackUnderwaterUnits",
-            "turretSize", "turretTurnSpeed", "maxAttackRange", "shootDelay", "turretMultiTargeting"),
+            "turretSize", "turretTurnSpeed", "maxAttackRange", "shootDelay", "turretMultiTargeting", "turretRotateWithBody"),
         "turret_1" to setOf("x", "y", "projectile", "delay", "limitingRange", "limitingMinRange",
             "canAttackLandUnits", "canAttackFlyingUnits", "canAttackUnderwaterUnits",
             "warmup", "warmupCallDownRate", "warmupNoReset", "warmupShootDelayTransfer",
@@ -49,7 +49,7 @@ internal object CombatContentReader {
         "shieldDamage", "shieldDefection", "buildingDamage", "reverseSpeedPercentage") + MovementCollisionContent.dimensions
     private val booleanFields = setOf("isBio", "canAttack", "canAttackFlyingUnits", "canAttackLandUnits",
         "canAttackUnderwaterUnits", "canShoot", "moveSlidingMode", "moveIgnoringBody", "canTurnInPlace", "linearThrottle",
-        "dont_load", "turretMultiTargeting",
+        "dont_load", "turretMultiTargeting", "turretRotateWithBody",
         "warmupNoReset", "slave", "ballistic", "autoTargetingOnDeadTarget", "initialWeaponFlagZero") + InstantWeaponContent.booleans
     private val textFields = setOf("name", "overrideAndReplace", "class", "displayLocaleKey",
         "image", "image_wreak", "image_turret", "movementType", "projectile", "attachedTo", "linkDelayWithTurret", "canAttackCondition",
@@ -460,7 +460,7 @@ internal object CombatContentReader {
             idleSweep = if (heavy) null else gait?.body?.let { IdleSweepProfile(it.sweepAngle, it.sweepDelay.toFloat(), it.sweepTimeScale.toFloat(), it.sweepRandomDelay) },
             namedWeapons = catalog,
             multiTargeting = optionalBoolean("attack", "turretMultiTargeting", false),
-            rotateWithBody = heavy && optionalBoolean("attack", "turretRotateWithBody", true),
+            rotateWithBody = !mech && !stationary && optionalBoolean("attack", "turretRotateWithBody", true),
         )
         val nano = if (authorWater) AuthoredRoleContentReader.readWaterNano(path, loaded) else null
         val radius = number("core", "radius", true)

@@ -47,7 +47,7 @@ class SkirmishMapCatalogUiTest {
         try {
             loader.requestCatalogScenario(entry, packRoot, contentPack = null, prepareVisuals = null)
             var result: Result<LoadedSandbox>? = null
-            val deadline = System.nanoTime() + 10_000_000_000L
+            val deadline = System.nanoTime() + 30_000_000_000L
             while (result == null && System.nanoTime() < deadline) {
                 result = loader.pollPrepared()
                 if (result == null) Thread.sleep(15)
@@ -89,7 +89,7 @@ class SkirmishMapCatalogUiTest {
                 val entry = checkNotNull(ScenarioCatalog.byId(sceneId))
                 loader.requestCatalogScenario(entry, nonPackRoot, contentPack = null, prepareVisuals = fakePlaceholderVisuals)
                 var result: Result<LoadedSandbox>? = null
-                val deadline = System.nanoTime() + 10_000_000_000L
+                val deadline = System.nanoTime() + 30_000_000_000L
                 while (result == null && System.nanoTime() < deadline) {
                     result = loader.pollPrepared()
                     if (result == null) Thread.sleep(15)

@@ -169,16 +169,20 @@ internal object OrdinaryWeapon {
              weapon: CombatProfile = checkNotNull(unit.definition.combat)) {
         val profile = weapon.idleSweep
         if (profile == null) {
+            if (unit.namedWeapons != null) return
             val singleNamed = weapon.namedWeapons?.ordered?.singleOrNull()
-            val reverseIdle = singleNamed?.idleDirectionReversing ?: return
+            val shouldReturn = singleNamed?.idleDirectionReversing != null ||
+                (weapon.rotateWithBody && singleNamed?.resetTurret != false && unit.amphibiousState == null)
+            if (!shouldReturn) return
             if (state.idleHold != 0f) {
                 state.idleHold = maxOf(0f, state.idleHold - delta.toFloat())
                 return
             }
+            val baseIdle = singleNamed?.idleDirection ?: 0.0
             val idle = if (unit.reversing && unit.definition.movement.reverseSpeedPercentage > 0.0) {
-                reverseIdle
+                singleNamed?.idleDirectionReversing ?: baseIdle
             } else {
-                singleNamed.idleDirection
+                baseIdle
             }
             val heading = ScreenPlane.normalize(unit.heading + idle)
             state.idleBaseHeading = heading

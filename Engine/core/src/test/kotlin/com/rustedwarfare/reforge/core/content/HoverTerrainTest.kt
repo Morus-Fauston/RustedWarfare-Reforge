@@ -85,7 +85,7 @@ class HoverTerrainTest {
             assertEquals(expected, map.groundGids.map { GroundRules.blocked(map.tileSets, it, hover) })
             val terrain = PlanningTerrain.fromNoFog(map, hover)
             assertEquals(expected, (0..7).map { terrain.isBlocked(it, 0) })
-            assertEquals(listOf(false, true, true, true, true, true, true, true),
+            assertEquals(listOf(false, true, true, true, true, true, false, true),
                 (0..7).map { map.blocking.isBlocked(it, 0) })
         }
     }

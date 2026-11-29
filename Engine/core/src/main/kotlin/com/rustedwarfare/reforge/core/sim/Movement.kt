@@ -37,6 +37,17 @@ internal object ScreenPlane {
 }
 
 internal object AcceleratedSteering {
+    fun syncRotateWithBodyTurrets(unit: MutableUnit, appliedTurn: Double) {
+        if (appliedTurn == 0.0) return
+        // Independent-aim amphibious bodies hold their turret aim only while tracking a combat target.
+        val idleAmphibious = unit.amphibiousState != null && unit.primaryCombatTargetId == null
+        if (unit.definition.combat?.rotateWithBody == true || idleAmphibious) {
+            for (state in unit.namedWeapons?.values ?: listOfNotNull(unit.combat)) {
+                state.turretHeading = ScreenPlane.normalize(state.turretHeading + appliedTurn)
+            }
+        }
+    }
+
     fun turn(
         unit: MutableUnit,
         target: Position,
@@ -45,7 +56,8 @@ internal object AcceleratedSteering {
     ): Double {
         faultHook?.invoke(unit)
         val movement = UnitLocomotion.movement(unit)
-        val diff = ScreenPlane.difference(ScreenPlane.desired(unit.position, target), unit.heading)
+        val prevHeading = unit.heading
+        val diff = ScreenPlane.difference(ScreenPlane.desired(unit.position, target), prevHeading)
         if (abs(diff) < 0.01) {
             if (!movement.canTurnInPlace && abs(unit.speed) <= 1e-9) unit.angularVelocity = 0.0
             return 0.0
@@ -78,7 +90,8 @@ internal object AcceleratedSteering {
                     diff
                 } else candidate
             }
-            unit.heading = ScreenPlane.normalize(unit.heading + turn)
+            unit.heading = ScreenPlane.normalize(prevHeading + turn)
+            syncRotateWithBodyTurrets(unit, ScreenPlane.difference(unit.heading, prevHeading))
             return diff
         }
         val direction = if (diff < 0.0) -1.0 else 1.0
@@ -94,7 +107,8 @@ internal object AcceleratedSteering {
                 diff
             } else candidate
         }
-        unit.heading = ScreenPlane.normalize(unit.heading + turn)
+        unit.heading = ScreenPlane.normalize(prevHeading + turn)
+        syncRotateWithBodyTurrets(unit, ScreenPlane.difference(unit.heading, prevHeading))
         return diff
     }
 }

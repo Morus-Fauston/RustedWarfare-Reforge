@@ -466,7 +466,7 @@ data class CombatProfile(
     val fireSound: FireSoundProfile? = null,
     val namedWeapons: WeaponCatalog? = null,
     val multiTargeting: Boolean = false,
-    val rotateWithBody: Boolean = false,
+    val rotateWithBody: Boolean = true,
     val turretTurnDeceleration: Double? = null,
 ) {
     /** Bound to this actual immutable definition; replacements never reuse an old unit ID's layout. */

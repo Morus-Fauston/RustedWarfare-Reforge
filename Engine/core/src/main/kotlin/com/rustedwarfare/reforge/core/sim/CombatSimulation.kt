@@ -143,9 +143,9 @@ internal class CombatSimulation(private val context: SimulationContext) {
             state.targetId = target.unitId
             if (target === manualTarget) OrdinaryWeapon.refreshOffset(contract.worldSeed, context.combatFrame, actorId, unit, target)
         }
-        if (weapon.idleSweep != null) {
+        if (weapon.idleSweep != null || weapon.rotateWithBody) {
             state.idleHold = maxOf(state.idleHold, 70f)
-            state.idleBaseHeading = state.turretHeading
+            if (weapon.idleSweep != null) state.idleBaseHeading = state.turretHeading
         }
         val residual = OrdinaryWeapon.aim(unit, target, delta)
         if (state.cooldown > 0.0 || kotlin.math.abs(residual) >= 5.0) return

@@ -1910,6 +1910,8 @@ class SimulationContext internal constructor(
         }
         val blinkCooldown = unit.blinkCooldownUntil
         val actionForm = unit.definition
+        val actionLayerBefore = UnitContact.layer(unit)
+        val actionHeightBefore = unit.height
         if (BuildingWork.isReady(unit)) {
             combat.updateWeapon(unit, step.delta, hasAnyHostileOnMap = hasMultipleAliveOwners)
             if (unit.definition.nuclearSilo != null) NuclearOrdnance.advance(unit, step.delta)?.let { work ->
@@ -1939,7 +1941,17 @@ class SimulationContext internal constructor(
                     }
                 }
             ) pendingEvents += Event("unit-action-completed", unit.unitId)
-            if (actionForm !== unit.definition) spatialIndex.relocate(unit)
+            if (actionForm !== unit.definition) {
+                spatialIndex.relocate(unit)
+                if (actionLayerBefore == ContactLayer.SUBMERGED && UnitContact.layer(unit) == ContactLayer.SURFACE) {
+                    if (!BuoyantDepenetration.depenetrateOnSurface(unit, units, spatialIndex, currentScenario.map, buildingTerrain)) {
+                        unit.height = actionHeightBefore
+                        spatialIndex.relocate(unit)
+                        val blocked = Event("movement-blocked", unit.unitId)
+                        if (blocked !in pendingEvents) pendingEvents += blocked
+                    }
+                }
+            }
             if (actionForm !== unit.definition && (actionForm.blink != null || unit.definition.blink != null))
                 productionLedger = CustomUnitActions.reconcileBlinkConversion(unit, productionLedger)
             CustomUnitActions.constrain(unit, step.delta, matchRules.unitActionHead(unit))
@@ -1979,9 +1991,19 @@ class SimulationContext internal constructor(
             }
             allowed
         }
+        val acceptsSurfacingOrHeight = { height: Double ->
+            val allowed = BuoyantDepenetration.canSurfaceAndDepenetrate(
+                unit, height, units, spatialIndex, currentScenario.map, buildingTerrain,
+            )
+            if (!allowed) {
+                val blocked = Event("movement-blocked", unit.unitId)
+                if (blocked !in pendingEvents) pendingEvents += blocked
+            }
+            allowed
+        }
         val passengersBeforeUnload = unit.transportState?.passengerIds
         FlightMotion.advancePose(unit, currentScenario.map, step.delta, acceptsHeight)
-        NautilusMotion.advance(unit, step.delta, acceptsHeight)
+        NautilusMotion.advance(unit, step.delta, acceptsSurfacingOrHeight)
         Transport.refreshTerrain(unit, currentScenario.map)
         if (unit.definition.effectiveWaterLandSpeed != null || unit.transportState != null) {
             unit.overLiquid = currentScenario.map.isLiquid(
@@ -2007,7 +2029,7 @@ class SimulationContext internal constructor(
         }
         if (unit.transportState == null || unit.definition.transport == TransportProfile.AUTHORED)
             HoverMotion.advancePose(unit, step.delta)
-        if (SubmarineMotion.advance(unit, step.delta, acceptsHeight, currentScenario.map))
+        if (SubmarineMotion.advance(unit, step.delta, acceptsSurfacingOrHeight, currentScenario.map))
             pendingEvents += Event("submarine-threshold-crossed", unit.unitId)
         if (AmphibiousJetMotion.advance(unit, currentScenario.map, step.delta, acceptsHeight))
             pendingEvents += Event("amphibious-threshold-crossed", unit.unitId)

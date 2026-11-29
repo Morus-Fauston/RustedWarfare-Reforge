@@ -74,9 +74,9 @@ internal object NamedWeaponRuntime {
             val weapon = slot.profile
             val target = frame.units[state.targetId] ?: continue
             if (weapon.projectile.beam != null) state.offset = frame.beamOffsets[definition.name] ?: Position(0.0, 0.0)
-            if (weapon.idleSweep != null) {
+            if (weapon.idleSweep != null || (definition.resetTurret && unit.amphibiousState == null && checkNotNull(unit.definition.combat).rotateWithBody)) {
                 state.idleHold = maxOf(state.idleHold, 70f)
-                state.idleBaseHeading = state.turretHeading
+                if (weapon.idleSweep != null) state.idleBaseHeading = state.turretHeading
             }
             val residual = OrdinaryWeapon.aim(unit, target, frame.delta, state, weapon) {
                 NamedWeaponRuntime.pivot(unit, definition, state)
@@ -229,13 +229,19 @@ internal object NamedWeaponRuntime {
                 OrdinaryWeapon.turnTo(unit, state.idleBaseHeading, delta, state, profile(unit, weapon))
             return
         }
-        val reverseIdle = weapon.idleDirectionReversing ?: return
+        val shouldReturn = weapon.idleDirectionReversing != null ||
+            (weapon.resetTurret && unit.amphibiousState == null && checkNotNull(unit.definition.combat).rotateWithBody)
+        if (!shouldReturn) return
         if (state.idleHold != 0f) {
             state.idleHold = maxOf(0f, state.idleHold - delta.toFloat())
             return
         }
         val base = weapon.attachedTo?.let { checkNotNull(unit.namedWeapons).getValue(it).turretHeading } ?: unit.heading
-        val idle = if (unit.reversing && unit.definition.movement.reverseSpeedPercentage > 0.0) reverseIdle else weapon.idleDirection
+        val idle = if (unit.reversing && unit.definition.movement.reverseSpeedPercentage > 0.0) {
+            weapon.idleDirectionReversing ?: weapon.idleDirection
+        } else {
+            weapon.idleDirection
+        }
         val heading = ScreenPlane.normalize(base + idle)
         state.idleBaseHeading = heading
         OrdinaryWeapon.turnTo(unit, heading, delta, state, profile(unit, weapon),

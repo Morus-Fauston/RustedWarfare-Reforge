@@ -1621,8 +1621,7 @@ internal object UnitMovementOrchestrator {
                 unit = unit,
                 adjustmentDeg = adjustment,
                 adjustMech = boundedHeading != terrainHeading,
-                syncTurret = movement.type == MovementType.WATER || !movement.canTurnInPlace ||
-                    (movement.reverseSpeedPercentage > 0.0 && !movement.slidingMode && !movement.ignoringBody),
+                syncTurret = true,
             )
         }
         return HeadingResolution(
@@ -1736,8 +1735,7 @@ internal object UnitMovementOrchestrator {
             // integrated step speed BEFORE RectangularTerrain.resolve so braking and zero-crossing ticks
             // obey R_min without conflicting with bank-scraping translation sweeps.
             if (!movement.canTurnInPlace && !heading.leverShifted && unit.heading != headingBefore) {
-                val syncTurret = movement.type == MovementType.WATER || !movement.canTurnInPlace ||
-                    (movement.reverseSpeedPercentage > 0.0 && !sliding && !movement.ignoringBody)
+                val syncTurret = true
                 if (abs(unit.speed) <= 1e-9) {
                     val revertDelta = ScreenPlane.difference(headingBefore, unit.heading)
                     syncTurretAndMechAdjustment(unit, revertDelta, adjustMech = true, syncTurret = syncTurret)
@@ -1898,8 +1896,7 @@ internal object UnitMovementOrchestrator {
             host.isVisibleTo(unit.ownerPlayerId, blocker.position, blocker.nativeTransportPlacement)
         }
         var resolved = translation.position
-        val bodyTurnedTurret = movement.type == MovementType.WATER || !movement.canTurnInPlace ||
-            (movement.reverseSpeedPercentage > 0.0 && !sliding && !movement.ignoringBody)
+        val bodyTurnedTurret = true
         var nonInPlaceClipped = false
         if (translation.supported) {
             val revertDelta = ScreenPlane.difference(headingBefore, unit.heading)

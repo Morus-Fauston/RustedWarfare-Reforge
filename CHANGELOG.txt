@@ -1,3 +1,10 @@
+v0.6.19-nav (2026-11-29 10:03)
+  新增: 统一原生与参数化潜艇出水及鹦鹉螺水下转浮水的 BuoyantDepenetration 上浮排挤（沿脊线外法线链式推开上方重叠水面船团、海厂下方滑向最近合法水面点出水、全封闭无解死角原子回滚防穿模） / 为全部活跃水下态单位叠加深海暗蓝半透明精灵滤镜并隐藏阴影，在鹦鹉螺浮水与水下形态收起隐藏机械步足投影消除拉伸灰杆
+  修复: 默认为非机甲非建筑单位启用 rotateWithBody 并在 AcceleratedSteering、BodyMotion 与朝向截断回退全路径同步炮塔增量，补齐单多武器脱战 idleHold 后平滑回正至 heading+idleDir（倒车匹配 idleDirReversing），根除坦克出厂炮塔钉死朝南与受阻空转漂移 / 从 TsxReader 硬阻挡与禁建集移除 small-rock 装饰属性，并将水上建筑 BUILD 与 CONSTRUCT 统一对齐为占地外缘最近点 +110 跨岸距离及对角曲折海岬占地外周锚点回退寻路 / 对齐 SkirmishMapCatalogUiTest 异步沙盒加载等待上限至 30s
+  技术: 新增 BuoyantPushTurretSyncAndCrossShoreBuildContractTest 与 SubmergedFilterAndAquaticLegHideTest 并对齐潜航及碎石单测预期，通过全量 :core:test（1,645/1,645）、:client:test（745/745）、dev-ab 微基准、公开 6 套机制与 163 条锁定短测、PC 安装包编译及双根布局检查，6 张真 GL 实窗截图经独立视觉审查 APPROVED 且代码经独立非作者整审与 R02 复核 APPROVE（0 必修）
+
+====
+
 v0.6.18-nav (2026-11-29 08:11)
   新增: 为全域胶囊与非原地转向单位打通 TerrainClearanceField + 零分配 PrimitiveGridFrontier 净空走廊与半宽内缩门户单遍 O(K) 漏斗寻路（含 90° 凸角根号二收缩、窄于双倍边距非对称瓶颈硬半宽夹紧坍缩、开阔域宽净空切弦与狭窄船坞姿态回退，消除海陆 45°/90° 网格阶梯折线） / 实装拐点 R_min*tan(alpha/2) 内切圆弧切弯（含弧上切向胶囊姿态校验与窄于 2*R_min 局部 K-Turn 降级衔接）及航点法平面越过、最小转弯圆防绕桩与外摆宽净空切线交接，使舰船与长车平顺驶过 180° U 型湾与连续 S 弯 / 补齐已知海域或绝壁 100% 闭合孤岛对跨海黑雾目标的不可达封口（平地揭雾保持 PlanningTerrain 引用恒等零重启，单车、群体流场阴影原子切表与在途编组均零贴岸盲冲，保留未知海岸缺口正常探索）
   技术: 新增 FunnelFilletAndClosedIslandFogContractTest 覆盖海陆漏斗与非对称窄门户、180° U 湾与 S 弯不断流、PrimitiveGridFrontier 池化与耗时计数优势及静态与动态闭合孤岛迷雾正反例，通过全量 :core:test（1,644/1,644）、移动知识机制与公开锁定短测、dev-ab 微基准及双根布局检查，经独立非作者整审与 R02 定向复核 APPROVE（0 必修）

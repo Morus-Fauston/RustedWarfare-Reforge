@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.6.19-nav (2026-11-29 10:03)
+
+### 新增
+
+- **潜艇与两栖潜航单位统一上浮排挤（`BuoyantDepenetration` / `SubmarineMotion` / `NautilusMotion` / `CustomUnitActions` / `SimulationContext`）**：为原生与参数化潜艇出水及鹦鹉螺水下转浮水切层提供统一的 `BuoyantDepenetration` 排挤结算——切入水面碰撞层时沿胶囊脊线或圆外法线径向推开上方重叠的可移动水面单位（支持多船相邻链式外推及步足与挂载子模块同步重定位），上方为不可移动水上建筑时自身滑向建筑外缘最近合法水面点出水（防止两栖浮水转换误滑上旱地），全封闭无解死角下原子回滚全部位移并保持安全潜航，彻底消除“头顶有船永久禁浮”与硬胶囊穿模。
+- **水下潜航态深海暗蓝半透明滤镜与浮水收腿表现（`WaterPresentation` / `SandboxGraphics` / `MechPresentation`）**：为全部活跃水下态单位（潜艇、水下鹦鹉螺、水下两栖战机及自定义潜航体）在本体与炮塔/机翼精灵绘制层统一叠加深海暗蓝半透明滤镜并隐藏投影阴影，同时在鹦鹉螺浮水与水下形态完全收起隐藏机械步足投影与阴影（消除水面怪异拉伸灰杆并保留陆地态 6 足步态与水上侦察蟹步足）。
+
+### 修复
+
+- **随车炮塔底盘旋转实时同步与脱战平滑回正（`UnitDefinition` / `CombatContentReader` / `Movement` / `BodyMotion` / `UnitMovementOrchestrator` / `CombatSimulation` / `OrdinaryWeapon` / `NamedWeaponRuntime`）**：修复常规陆地、水面与悬浮载具因 `rotateWithBody` 仅对重型单位开启且 `AcceleratedSteering.turn` 及朝向截断回退路径未同步炮塔增量，导致坦克出厂炮塔钉死朝南及贴障受阻转向时炮塔空转漂移的问题；默认对非机甲、非固定建筑启用 `rotateWithBody`（支持 `turretRotateWithBody` 显式覆盖），并在单武器与命名多武器脱离目标度过 `idleHold` 保持窗口后按自身 `turnSpeed` 平滑回正至 `heading + idleDir`（倒车匹配 `idleDirReversing`）。
+- **原版 `small-rock` 装饰格放行与跨岸水上建筑占地外缘施工距离对齐（`TsxReader` / `BuildingWork`）**：从 `TsxReader` 硬阻挡与禁建属性集中移除 `"small-rock"` 以放行原版草丛/碎石通行与建房；修复 `BuildingWork` 对水上地基建筑（`seaFactory` 等）放地基（`BUILD`）与持续施工（`CONSTRUCT`）仅按中心点或单向静态偏移近似核验射程导致岸边造海厂手短或对角曲折海岬误判不可达的问题，统一按占地矩形外缘最近点叠加 `+110.0` 跨岸补偿并在受海域阻隔时按距离由近及远回退尝试占地外周锚点（同介质陆地建筑保持原中心距离与维修滞回契约不变）。
+- **目录场景异步沙盒加载测试超时对齐（`SkirmishMapCatalogUiTest`）**：将目录场景沙盒异步加载轮询上限统一对齐至 `30s`，消除双工作树并发磁盘扫描下的假超时。
+
+### 技术
+
+- **潜航排挤、水下滤镜、随车炮塔与跨岸施工契约单测及双审核验**：新增 `BuoyantPushTurretSyncAndCrossShoreBuildContractTest` 与 `SubmergedFilterAndAquaticLegHideTest`（覆盖潜艇与鹦鹉螺三舰底链式上浮排挤、紧贴海岸海厂合法水域滑出、封闭礁石水潭零重叠回滚、坦克机动与受阻胶囊转向炮塔同步、`idleHold` 保持与平滑回正、`small-rock` 通行建房及正轴与对角曲折海岬跨岸造海厂），同步对齐 `UnitContactTest`、`HoverTerrainTest` 与 `PatrolCommandTest`；通过全量 `:core:test`（`1,645/1,645`）、`:client:test`（`745/745`）、`dev-ab` 微基准、公开 6 套机制与 163 条锁定短测（零轨迹漂移）、`:pc:installDist` 及双根布局检查；6 张 `1920x1080` 真 GL 原版素材实窗截图经独立视觉审查 `APPROVED`（0 必修），代码经独立非作者整审与 R02 定向复核 `APPROVE`（0 必修）。
+
+---
+
 ## v0.6.18-nav (2026-11-29 08:11)
 
 ### 新增

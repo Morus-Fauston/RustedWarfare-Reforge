@@ -67,18 +67,13 @@ internal object BodyMotion {
         val aim = if (reverse) Position(2.0 * unit.position.x - target.x, 2.0 * unit.position.y - target.y) else target
         val headingBefore = unit.heading
         val difference = AcceleratedSteering.turn(unit, aim, delta, faultHook)
-        if (alignHeading && abs(ScreenPlane.difference(desired, unit.heading)) < 0.01) {
+        val afterSteering = unit.heading
+        if (alignHeading && abs(ScreenPlane.difference(desired, afterSteering)) < 0.01) {
             unit.heading = desired
             unit.angularVelocity = 0.0
+            AcceleratedSteering.syncRotateWithBodyTurrets(unit, ScreenPlane.difference(desired, afterSteering))
         }
         val applied = ScreenPlane.difference(unit.heading, headingBefore)
-        // Independent-aim amphibious bodies hold their turret aim only while tracking a combat target.
-        val idleAmphibious = unit.amphibiousState != null && unit.primaryCombatTargetId == null
-        if (unit.definition.combat?.rotateWithBody == true || idleAmphibious) {
-            for (state in unit.namedWeapons?.values ?: listOfNotNull(unit.combat)) {
-                state.turretHeading = ScreenPlane.normalize(state.turretHeading + applied)
-            }
-        }
         return BodyTurn(difference, applied, reverse)
     }
 
