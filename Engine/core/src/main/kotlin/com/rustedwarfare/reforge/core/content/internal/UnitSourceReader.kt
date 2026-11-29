@@ -583,13 +583,18 @@ internal class UnitSourceReader(
                             malformed(field = key, reason = "Expected distinct stable ability names")
                     }
                 }
-                in fields.keys.filter { !it.startsWith("turret_") && !it.startsWith("projectile_") && !it.startsWith("action_") } -> {
+                in fields.keys.filter {
+                    !it.startsWith("turret_") && !it.startsWith("projectile_") && !it.startsWith("action_")
+                } -> {
+                    if (key in result)
+                        reject(ContentErrorCode.IDENTITY_CONFLICT, path, key, "name", key.substringAfter('_'), "Duplicate name")
                     if (!member.value.isObject) malformed(key, reason = "Expected a field object")
                     result[key] = fields(key, member.value.asObject())
                 }
-                "weapons", "projectiles", "actions", "abilities" -> {
+                "weapons", "projectiles", "actions", "abilities", "legs", "arms" -> {
                     if ((key == "actions" && fields.keys.none { it.startsWith("action_") }) ||
-                        (key == "abilities" && !schema.structuredAbilities))
+                        (key == "abilities" && !schema.structuredAbilities) ||
+                        ((key == "legs" || key == "arms") && !schema.dynamicLegs))
                         reject(ContentErrorCode.UNSUPPORTED_FIELD, path, field = key, reason = "Unsupported unit member")
                     if (!member.value.isArray) malformed(key, reason = "Expected a named array")
                     for (entry in member.value.asArray()) {
@@ -602,6 +607,8 @@ internal class UnitSourceReader(
                             "weapons" -> "turret_"
                             "projectiles" -> "projectile_"
                             "abilities" -> "ability_"
+                            "legs" -> "leg_"
+                            "arms" -> "arm_"
                             else -> "action_"
                         }
                         val section = prefix + name.asString()

@@ -183,6 +183,7 @@ class AndroidVisualAssetSettings(
             )
         }
         val terrain = manifest.get("terrain").associate { it.name to extracted.filesById.getValue(it.asString()) }
+        val sharedEffects = com.rustedwarfare.reforge.client.SpecialVisualEffects.extractFromOutputs(extracted.filesById)
         return PreparedVisualAssets(
             selection = selection,
             profileId = manifest.getString("profileId"),
@@ -194,6 +195,7 @@ class AndroidVisualAssetSettings(
                     check(Files.isRegularFile(file)) { "Missing extracted placeholder visual: $file" }
                 }
             },
+            sharedEffects = sharedEffects,
         )
     }
 

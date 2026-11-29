@@ -73,6 +73,9 @@ class UnitDefinition(
     val displayDescriptionZh: String? = null,
     val isBio: Boolean = false,
     val showRangeUIGuide: Boolean = false,
+    val arm1ImagePath: Path? = null,
+    val arm2ImagePath: Path? = null,
+    val arms: List<ArmAttachment> = emptyList(),
 ) {
     val transportSlotsNeeded: Int get() = transportSlots
     val passiveIncomePerSecond: Double
@@ -691,11 +694,23 @@ data class NamedWeaponDefinition(val name: String, val projectileName: String,
     val energyUsage: Float = 0f, val idleSweep: IdleSweepProfile? = null, val resetTurret: Boolean = true,
     val interception: ProjectileInterceptionProfile? = null,
     val condition: WeaponCondition? = null,
-    val landCondition: WeaponCondition? = null)
+    val landCondition: WeaponCondition? = null,
+    val chargeEffectImagePath: Path? = null)
 
 enum class WeaponCondition { NOT_FLYING, OVER_WATER, SOURCE_FLAG_ZERO_CLEAR, SUBMERGED, NOT_SUBMERGED }
 
 enum class AttackMovementProfile { BOMBER }
+
+data class ArmAttachment(
+    val name: String,
+    val x: Double,
+    val y: Double,
+    val imagePath: Path? = null,
+    val drawDirOffset: Double = 0.0,
+    val spinRate: Double = 0.0,
+    val drawUnderUnits: Boolean = false,
+    val hidden: Boolean = false,
+)
 
 data class ProjectileInterceptionProfile(val landingRange: Float, val trackingRange: Float, val minimumHeight: Float) {
     internal fun isValid(): Boolean =

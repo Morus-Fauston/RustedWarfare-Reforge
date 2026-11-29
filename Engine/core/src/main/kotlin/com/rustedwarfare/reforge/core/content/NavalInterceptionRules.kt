@@ -19,13 +19,25 @@ internal object NavalInterceptionRules {
     }
 
     fun supports(unit: UnitDefinition): Boolean {
-        if (!unit.authoredWaterCombat || unit.movement.type != MovementType.WATER) return false
-        val mount = unit.combat?.namedWeapons?.ordered?.filter { it.interception != null }?.singleOrNull() ?: return false
-        val action = unit.customActions?.actions?.singleOrNull() ?: return false
-        val stock = action.ammoProduction ?: return false
-        return mount.interception?.isValid() == true && validMount(mount) &&
+        if (unit.authoredWaterCombat) {
+            if (unit.movement.type != MovementType.WATER) return false
+            val mount = unit.combat?.namedWeapons?.ordered?.filter { it.interception != null }?.singleOrNull() ?: return false
+            val action = unit.customActions?.actions?.singleOrNull() ?: return false
+            val stock = action.ammoProduction ?: return false
+            return mount.interception?.isValid() == true && validMount(mount) &&
+                stock.price in 0L..Int.MAX_VALUE.toLong() && stock.queueLimit in 1..100 &&
+                action.rate.isFinite() && action.rate in Float.MIN_VALUE..1f &&
+                action == ammunition(stock.price, action.rate, stock.queueLimit)
+        }
+        if (unit.building != null || unit.maximumHealth == null) return false
+        val mounts = unit.combat?.namedWeapons?.ordered?.filter { it.interception != null }.orEmpty()
+        if (mounts.size != 1 || mounts.any { it.interception?.isValid() != true || !validMount(it) }) return false
+        val ammoActions = unit.customActions?.actions?.filter { it.ammoProduction != null }.orEmpty()
+        return ammoActions.all { action ->
+            val stock = action.ammoProduction ?: return@all false
             stock.price in 0L..Int.MAX_VALUE.toLong() && stock.queueLimit in 1..100 &&
-            action.rate.isFinite() && action.rate in Float.MIN_VALUE..1f &&
-            action == ammunition(stock.price, action.rate, stock.queueLimit)
+                action.rate.isFinite() && action.rate in Float.MIN_VALUE..1f &&
+                action.canPlayerCancel && action.allowMultipleInQueue
+        }
     }
 }

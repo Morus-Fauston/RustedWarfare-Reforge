@@ -19,10 +19,16 @@ class PreparedVisualAssets private constructor(val selection: VisualAssetSelecti
     private val boundContent: ContentPackChoice? = null,
     val uiTheme: UiTheme = UiTheme.DEFAULT,
     val uiThemeAssetResolver: UiThemeAssetResolver = UiThemeAssetResolver(),
-    val uiThemePatches: List<UiThemePatch> = emptyList()) {
+    val uiThemePatches: List<UiThemePatch> = emptyList(),
+    val sharedEffects: Map<String, Path> = emptyMap()) {
     constructor(selection: VisualAssetSelection, profileId: String, identity: String,
         units: Map<String, VisualUnitImages>, terrain: Map<String, Path>, validate: () -> Unit = {}) :
-        this(selection, profileId, identity, units, terrain, validate, null, null, null, UiTheme.DEFAULT, UiThemeAssetResolver(), emptyList())
+        this(selection, profileId, identity, units, terrain, validate, null, null, null, UiTheme.DEFAULT, UiThemeAssetResolver(), emptyList(), emptyMap())
+
+    constructor(selection: VisualAssetSelection, profileId: String, identity: String,
+        units: Map<String, VisualUnitImages>, terrain: Map<String, Path>, validate: () -> Unit,
+        sharedEffects: Map<String, Path>) :
+        this(selection, profileId, identity, units, terrain, validate, null, null, null, UiTheme.DEFAULT, UiThemeAssetResolver(), emptyList(), sharedEffects)
 
     val resourcePack: PreparedResourcePack = PreparedResourcePack.fromBindings(BuiltInResourcePacks.forSource(selection.source), units, terrain)
     val units: Map<String, VisualUnitImages> = Collections.unmodifiableMap(resourcePack.unitBindings.mapValues { (_, binding) ->
@@ -36,20 +42,20 @@ class PreparedVisualAssets private constructor(val selection: VisualAssetSelecti
     fun verifyForPublication() { verify(); resolvedImages?.layers?.forEach { it.verifyInputs() } }
 
     fun withConfiguration(selection: VisualAssetSelection, profileId: String = this.profileId, identity: String = this.identity) =
-        PreparedVisualAssets(selection, profileId, identity, units, terrain, validate, resolvedImages, resolvedSounds, boundContent, uiTheme, uiThemeAssetResolver, uiThemePatches)
+        PreparedVisualAssets(selection, profileId, identity, units, terrain, validate, resolvedImages, resolvedSounds, boundContent, uiTheme, uiThemeAssetResolver, uiThemePatches, sharedEffects)
 
     fun withResourceSounds(resolved: ResolvedResourceSounds) =
-        PreparedVisualAssets(selection, profileId, identity, units, terrain, validate, resolvedImages, resolved, boundContent, uiTheme, uiThemeAssetResolver, uiThemePatches)
+        PreparedVisualAssets(selection, profileId, identity, units, terrain, validate, resolvedImages, resolved, boundContent, uiTheme, uiThemeAssetResolver, uiThemePatches, sharedEffects)
 
     internal fun isBoundTo(choice: ContentPackChoice): Boolean = boundContent?.unitId == choice.unitId &&
         boundContent.content.sources == choice.content.sources
 
     internal fun withContentBinding(choice: ContentPackChoice) = PreparedVisualAssets(selection, profileId, identity,
-        units, terrain, validate, resolvedImages, resolvedSounds, choice, uiTheme, uiThemeAssetResolver, uiThemePatches)
+        units, terrain, validate, resolvedImages, resolvedSounds, choice, uiTheme, uiThemeAssetResolver, uiThemePatches, sharedEffects)
 
     fun withUiTheme(theme: UiTheme, assetResolver: UiThemeAssetResolver = this.uiThemeAssetResolver, patches: List<UiThemePatch> = this.uiThemePatches) =
         PreparedVisualAssets(selection, profileId, identity, units, terrain, validate, resolvedImages, resolvedSounds,
-            boundContent, theme, assetResolver, patches)
+            boundContent, theme, assetResolver, patches, sharedEffects)
 
     /** Re-composes resource-pack theme patches on top of any built-in base theme (DARK / WHITE / BONE). */
     fun composeUiTheme(base: UiTheme): UiTheme =
@@ -70,7 +76,7 @@ class PreparedVisualAssets private constructor(val selection: VisualAssetSelecti
         val tiles = resourcePack.terrainBindings.mapValues { (_, id) -> image(id).path }
         return PreparedVisualAssets(selection, profileId, identity, mapped, tiles,
             { this.verify(); verifyAdditional() }, resolved, resolvedSounds?.let { ResourceSoundComposer.compose(resolved) },
-            boundContent, uiTheme, uiThemeAssetResolver, uiThemePatches)
+            boundContent, uiTheme, uiThemeAssetResolver, uiThemePatches, sharedEffects)
     }
 }
 

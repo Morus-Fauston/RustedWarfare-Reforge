@@ -36,18 +36,21 @@ object MechPresentation {
                 val fx = projection.x(leg.foot.x); val fy = projection.y(leg.foot.y - unit.height - leg.height)
                 require(listOf(ax, ay, fx, fy).all { it.isFinite() }) { "Non-finite projected mech geometry" }
                 val dx = (fx - ax).toDouble(); val dy = (fy - ay).toDouble()
-                val shaft = appearance?.nativeLegSize?.let { nativeSize ->
+                val shaft = appearance?.let { unitAppearance ->
+                    val nativeSize = unitAppearance.nativeLegSize
+                        ?: unitAppearance.logicalImages?.leg?.takeIf { it.height > it.width }
+                        ?: return@let null
                     // Crop uses world shoulder/foot separation; visual foot height only offsets the draw center.
                     val sx = leg.anchor.x - leg.foot.x
                     val sy = leg.anchor.y - leg.foot.y
                     val squared = sx * sx + sy * sy
                     require(squared.isFinite()) { "Non-finite native shaft separation" }
-                    val size = appearance.logicalImages?.leg ?: nativeSize
+                    val size = unitAppearance.logicalImages?.leg ?: nativeSize
                     val halfHeight = size.height / 2f
                     val threshold = (halfHeight - 2f) * (halfHeight - 2f)
                     val half = if (squared < threshold) Math.round(sqrt(squared.toInt().toDouble())).toInt() else halfHeight.toInt()
-                    MechShaftFrame((halfHeight - half).toInt(), half * 2, finite((size.width / 2 * 2.0) * appearance.imageScale * projection.scale),
-                        finite(half * 2.0 * appearance.imageScale * projection.scale), fx, fy,
+                    MechShaftFrame((halfHeight - half).toInt(), half * 2, finite((size.width / 2 * 2.0) * unitAppearance.imageScale * projection.scale),
+                        finite(half * 2.0 * unitAppearance.imageScale * projection.scale), fx, fy,
                         finite(Math.toDegrees(atan2(-sy, sx)) - 90.0), size.height)
                 }
                 MechLegFrame(leg.index, ax, ay, fx, fy, finite(hypot(dx, dy)),

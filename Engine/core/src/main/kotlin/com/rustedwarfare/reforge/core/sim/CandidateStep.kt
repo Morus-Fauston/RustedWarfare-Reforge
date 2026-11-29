@@ -241,6 +241,12 @@ internal data class StepState(
                         (producer.typeId == birthDefinition.id || birthDefinition.upgrades?.actions?.any {
                             it.targetTypeId == producer.typeId
                         } == true ||
+                            birthDefinition.customActions?.actions?.any {
+                                it.targetTypeId == producer.typeId
+                            } == true ||
+                            producer.definition.customActions?.actions?.any {
+                                it.targetTypeId == birthDefinition.id
+                            } == true ||
                             com.rustedwarfare.reforge.core.content.NautilusRules.supports(birthDefinition) &&
                             com.rustedwarfare.reforge.core.content.NautilusRules.supports(producer.definition))
                     )

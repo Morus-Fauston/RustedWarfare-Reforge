@@ -262,6 +262,17 @@ object UnitExhibitionGallery {
             movementCollision = if (def.explicitMovementCollision) def.movementCollision else null,
             mass = def.mass,
             explicitMovementCollision = def.explicitMovementCollision,
+            overrideAndReplace = def.overrideAndReplace,
+            aiHints = def.aiHints,
+            deathSound = def.deathSound,
+            displayText = def.displayText,
+            displayTextZh = def.displayTextZh,
+            displayDescription = def.displayDescription,
+            displayDescriptionZh = def.displayDescriptionZh,
+            isBio = def.isBio,
+            showRangeUIGuide = def.showRangeUIGuide,
+            arm1ImagePath = def.arm1ImagePath,
+            arm2ImagePath = def.arm2ImagePath,
         )
     }
 

@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.6.29 (2026-11-30 05:48)
+
+### 新增
+
+- **实验级复合能力自由拼装与双态转换核心闭合（`CoreUnitContentReader` / `CustomUnitActions` / `ScenarioValidation` / `NavalInterceptionRules` / `SimulationContext` / `NuclearOrdnance`）**：
+  - **实验级移动工厂、内置点防与内置反核一体化**：解锁 `CustomUnitMetadata` 同时装配移动生产菜单（`AUTHORED_MOBILE` / 陆海空降生产与高优先队列衔接）、`laserDefenceEnergyUse` 内置点防御炮塔（校验互斥与无能量池拒收）与单门 `interceptProjectiles_*` 内置反核拦截及 `action_buildAntiNuke`（`addResources: "ammo=1"`，`CustomUnitActions.observe` 对挂载拦截炮塔的形态持续暴露 `stockpile` 存量）；`CoreUnitContentReader` 与 `UnitSourceReader` 全面打通 6 足/多腿数组（`legs`、`moveWarmUp`、`SIX_LEGGED`）、结构化手臂/舱门挂点数组（`arms` / `ArmAttachment`，支持 `copyFrom` 链式继承防环、`x`/`y` 坐标、`drawDirOffset`、`spinRate`、`drawUnderUnits`、`hidden`）、`requiresOverWater` 及自定义炮塔 `chargeEffectImage` 解析（对 `convertTo != null` 非零价格、非 `ammo=1` 与点防混用 `canAttackCondition` 显式报错）。
+  - **实验级起降/部署转换与异构状态防崩溃隔离**：`CustomUnitActions.convert` 打通异构能力形态无损转换（保留血量比、按有/无能量池平滑初始化或按比例缩放能量、安全同步护盾/点防/建造器、按目标武器序重建独立 `MutableCombat` 映射消除槽位换序别名与 0 号炮塔朝向重置、仅在 `groundHeight == null` 时清零高度并保留 `RoleCompositionRules` 队列可见性），`reconcilePostConversion` 在 `highPriorityQueue` 等场景触发状态转换时自动退还被丢弃的非折跃付费队列动作费用并重建工厂生产表；`ScenarioValidation` 统一拒绝自定义形态跨 `production != null`/`== null` 边界互转。
+- **独立单位与弹体图元辅助类与六足纵向裁剪扩展（`UnitSpecialVisualRenderer` / `SandboxRenderResources` / `MechPresentation`）**：
+  - 严守 `BootstrapScreen`、`InGameMatchScreen`、`Hud*`、`ActionPresentation`、`SandboxSession`、`SandboxInput` 与 `AndroidLauncher` 零触碰边界，新增 `SpecialVisualEffects` 与 `UnitSpecialVisualRenderer`（并在 `SandboxGraphics` 挂接最小委托与清理）：统一归一化 `SHARED:` 资源前缀并打通 `lighting_charge.png`、`lighting_charge2.png`、`laser_tank_charge.png`、`light_25.png` 蓄能光球与自定义弹体贴图（按贴图自身像素尺寸缩放不借用 `TURRET` 尺寸拉伸，`resolveProjectileRegion` 兼容原始文件名与规范化 ID 双键查找），支持方向性护盾旋转（`ShieldProfile.directional` -> `UnitAppearance.directionalShield`）及优先消费作者声明 `arms`（`ArmAttachmentAppearance`）坐标与旋转偏置的悬停副部件绘制；同步扩展 `PreparedVisualAssets.sharedEffects` 与 Android/PC 双轨资源提取映射。
+  - 在 `SandboxRenderResources` 与 `MechPresentation` 补齐 `SIX_LEGGED` 纵向腿杆逻辑尺寸与通用 `logicalImages.leg` 高度优先裁剪兜底，彻底消除六足蜘蛛机甲腿贴图横向拉伸成粗板的问题。
+
+### 技术
+
+- **契约测试、双轨真 GL 视觉审阅与全量验证（`EngP019005ExperimentalCompositeTest` / `EngP019005SpecialVisualsTest` / `EngP019005DualTrackVisualAssetsTest`）**：新增 4 个核心复合测试、2 个客户端图元/六足测试与双轨（占位包与本地 Steam 原版包）资源校验及条件真 GL 特写渲染用例（实机验证 `experimentalHoverTank` 方向性护盾与 `lighting_charge2`、`experimentalGunship` 四角 `turbine` + `(0, -17)` `door` 封盖与蓄能、`experimentalSpider` 六足纵向裁剪与 `lighting_charge`、`c_laserTank` `laser_tank_charge` 与飞行中 `light_25.png` 光弹）；通过最终全量 `:core:test`（450 文件 `1700/1700`）、`:client:test`（769/770，仅既有上游 `v0.6.20-nav` `CollisionBoxViewTest#2` 失速阈值项失败）、PC 定向 suites（10/10，1 条件跳过；含 `P019_GL_OUT_DIR` 3/3 通过）、`:pc:installDist`、`quick_test.py`（`NavigationModuleArchitectureGuardTest`、`BatchScenarioWorkerParityTest`、`UnitExhibitionGalleryTest`）与双根 `workspace_layout.py`，经独立全新上下文视觉审查（`04a204d9-4ea8-4353-9df5-81f488d9be7d`）与非作者代码审查（`8ad22886-ebf0-48e9-b757-f046b48f5d97`）定向复核均获 `APPROVE`。
+
+---
+
 ## v0.6.28 (2026-11-30 03:14)
 
 ### 新增

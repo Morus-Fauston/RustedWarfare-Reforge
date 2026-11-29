@@ -39,8 +39,10 @@ internal class PcVisualAssetService(private val cacheRoot: Path,
                 arm1 = slot("arm1"), arm2 = slot("arm2"), slotOverlay = slot("slotOverlay"))
         }
         val terrain = profile.json.get("terrainOutputs").associate { it.name to prepared.outputs.getValue(it.name) }
+        val sharedEffects = com.rustedwarfare.reforge.client.SpecialVisualEffects.extractFromOutputs(prepared.outputs)
         return PreparedVisualAssets(selection.copy(originalDirectory = root), profile.id,
-            profile.key + "/" + prepared.generation.fileName, units, terrain, prepared::verify)
+            profile.key + "/" + prepared.generation.fileName, units, terrain, prepared::verify,
+            sharedEffects = sharedEffects)
     }
 
     fun prepare(sourceRoot: Path): PcPreparedVisualAssets = prepare(sourceRoot, null)

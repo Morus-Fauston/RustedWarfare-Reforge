@@ -33,6 +33,7 @@ internal object CoreUnitContentReader {
     private val graphicsFields = setOf(
         "total_frames", "image", "image_wreak", "image_turret", "image_back",
         "image_back_always_use_full_image", "image_shadow", "image_shield",
+        "image_rotor", "rotorSpinRate", "image_arm1", "image_arm2",
         "imageScale", "turretImageScale", "shadowOffsetX", "shadowOffsetY",
         "animation_moving_start", "animation_moving_end", "animation_moving_speed", "dustEffect",
         "lock_body_rotation_with_main_turret", "lock_leg_rotation_with_main_turret",
@@ -55,7 +56,9 @@ internal object CoreUnitContentReader {
         "shoot_sound", "shoot_sound_vol", "shoot_sound_pitch_min", "shoot_sound_pitch_max", "shoot_sound_event",
         "shoot_flame", "shoot_light", "invisible", "image", "image_drawOffsetX", "image_drawOffsetY",
         "energyUsage", "idleSweepAngle", "idleSweepDelay", "idleSweepSpeed", "shouldResetTurret",
-        "chargeEffectImage",
+        "chargeEffectImage", "interceptProjectiles_withTags",
+        "interceptProjectiles_andTargetingGroundUnderDistance", "interceptProjectiles_andUnderDistance",
+        "interceptProjectiles_andOverHeight", "resourceUsage", "laserDefenceEnergyUse",
     )
 
     private val projectileFields = setOf(
@@ -91,8 +94,19 @@ internal object CoreUnitContentReader {
     private val actionFields = setOf(
         "convertTo", "price", "buildSpeed", "addCredits", "addResources", "text", "description", "descriptionAddUnitStats",
         "displayType", "iconExtraImage", "iconExtraColor", "canPlayerCancel", "allowMultipleInQueue",
-        "cannotMove", "highPriorityQueue", "ignoreFactorySpeed", "isVisible", "autoTrigger",
+        "cannotMove", "highPriorityQueue", "ignoreFactorySpeed", "isVisible", "requiresOverWater", "autoTrigger",
         "resourceAmount", "resourceAmount_setValue", "addActionCooldownTime",
+    )
+
+    private val legFields = setOf(
+        "x", "y", "attach_x", "attach_y", "moveSpeed", "moveWarmUp", "rotateSpeed", "heightSpeed",
+        "holdDisMin", "holdDisMax", "estimatingPositionMultiplier", "image_leg", "image_foot",
+        "resetAngle", "favourOppositeSideNeighbours", "dust_effect", "liftOffset", "hardLimit",
+        "lockMovement", "maxLegsMoving", "endDirOffset", "leg_height", "leg_targetHeight",
+    )
+
+    private val armFields = setOf(
+        "x", "y", "image_end", "drawDirOffset", "spinRate", "moveSpeed", "drawUnderUnits", "hidden", "copyFrom",
     )
 
     private val fields = mapOf(
@@ -104,6 +118,8 @@ internal object CoreUnitContentReader {
         "movement" to movementFields,
         "ai" to aiSectionFields,
         "action_1" to actionFields,
+        "leg_1" to legFields,
+        "arm_1" to armFields,
     )
 
     private val numericFields = setOf(
@@ -114,7 +130,7 @@ internal object CoreUnitContentReader {
         "energyMax", "energyRegen", "energyRegenWhenRecharging",
         "generation_credits", "generation_delay", "nanoRange", "nanoRepairSpeed", "nanoBuildSpeed", "buildingRangeBonus", "nanoTurnSpeed",
         "nanoFactorySpeed", "numBitsOnDeath", "death_sound_vol",
-        "total_frames", "imageScale", "turretImageScale", "shadowOffsetX", "shadowOffsetY",
+        "total_frames", "imageScale", "turretImageScale", "shadowOffsetX", "shadowOffsetY", "rotorSpinRate",
         "turretSize", "turretTurnSpeed", "maxAttackRange", "shootDelay",
         "x", "y", "delay", "limitingRange", "limitingMinRange",
         "warmup", "warmupCallDownRate", "warmupShootDelayTransfer", "canAttackMaxAngle",
@@ -123,6 +139,11 @@ internal object CoreUnitContentReader {
         "recoilOffset", "recoilOutTime", "recoilReturnTime", "shoot_sound_vol",
         "shoot_sound_pitch_min", "shoot_sound_pitch_max", "image_drawOffsetX", "image_drawOffsetY",
         "energyUsage", "idleSweepAngle", "idleSweepDelay", "idleSweepSpeed",
+        "interceptProjectiles_andTargetingGroundUnderDistance", "interceptProjectiles_andUnderDistance",
+        "interceptProjectiles_andOverHeight", "laserDefenceEnergyUse",
+        "attach_x", "attach_y", "moveWarmUp", "rotateSpeed", "heightSpeed", "holdDisMin", "holdDisMax",
+        "estimatingPositionMultiplier", "resetAngle", "liftOffset", "hardLimit", "maxLegsMoving",
+        "endDirOffset", "leg_height", "leg_targetHeight", "spinRate", "drawDirOffset",
         "directDamage", "life", "speed", "targetSpeed", "targetSpeedAcceleration",
         "frame", "drawType", "drawSize", "ballistic_delaymove_height", "ballistic_height",
         "targetGroundSpread", "areaDamage", "areaRadius", "areaExpandTime",
@@ -150,7 +171,9 @@ internal object CoreUnitContentReader {
         "instant", "instantReuseLast", "lightingEffect", "laserEffect", "flameWeapon", "largeHitEffect",
         "moveSlidingMode", "moveIgnoringBody", "canTurnInPlace", "linearThrottle", "slowDeathFall",
         "canDive", "divingChangesRoute", "diveRequiresOverWater",
+        "favourOppositeSideNeighbours", "dust_effect", "lockMovement", "drawUnderUnits", "hidden",
         "canPlayerCancel", "allowMultipleInQueue", "cannotMove", "highPriorityQueue", "ignoreFactorySpeed", "isVisible",
+        "requiresOverWater",
     )
 
     private val textFields = (fields.values.flatten().toSet() - numericFields - booleanFields)
@@ -162,8 +185,9 @@ internal object CoreUnitContentReader {
         textFields = textFields,
         dynamicWeapons = true,
         dynamicActions = true,
+        dynamicLegs = true,
         timeFields = setOf("buildSpeed", "shootDelay", "delay"),
-        timeFieldLocations = setOf("action_1" to "buildSpeed"),
+        timeFieldLocations = setOf("action_1" to "buildSpeed", "leg_1" to "moveWarmUp"),
         landAttackCondition = true,
         structuredAbilities = true,
         blinkAbility = true,
@@ -537,6 +561,19 @@ internal object CoreUnitContentReader {
                     }
                 }
                 val fireSound = resolveSound(w, "shoot_sound", "shoot_sound_event", "shoot_sound_vol", "shoot_sound_pitch_min", "shoot_sound_pitch_max")
+                val interception = if (sections[w]?.containsKey("interceptProjectiles_withTags") == true ||
+                    sections[w]?.containsKey("interceptProjectiles_andUnderDistance") == true) {
+                    val tag = sections[w]?.get("interceptProjectiles_withTags")?.trim()
+                    if (tag != null && tag != "nuke") {
+                        invalid(ContentErrorCode.UNSUPPORTED_FEATURE, w, "interceptProjectiles_withTags", tag, "Unsupported interception tag '$tag'")
+                    }
+                    ProjectileInterceptionProfile(
+                        landingRange = number(w, "interceptProjectiles_andTargetingGroundUnderDistance", 500.0, positive = true).toFloat(),
+                        trackingRange = number(w, "interceptProjectiles_andUnderDistance", 1100.0, positive = true).toFloat(),
+                        minimumHeight = number(w, "interceptProjectiles_andOverHeight", 50.0).toFloat(),
+                    )
+                } else null
+                val hasLaserPd = sections[w]?.containsKey("laserDefenceEnergyUse") == true
                 NamedWeaponDefinition(
                     name = w.removePrefix("turret_"),
                     projectileName = projName,
@@ -563,7 +600,7 @@ internal object CoreUnitContentReader {
                     warmupCallDownRate = number(w, "warmupCallDownRate", 4.0),
                     warmupNoReset = optionalBoolean(w, "warmupNoReset", false),
                     warmupShootDelayTransfer = number(w, "warmupShootDelayTransfer", 0.0),
-                    canShoot = optionalBoolean(w, "canShoot", optionalBoolean(w, "canAttack", true)),
+                    canShoot = optionalBoolean(w, "canShoot", optionalBoolean(w, "canAttack", interception == null && !hasLaserPd)),
                     aimMaxAngle = number(w, "canAttackMaxAngle", 5.0),
                     attachedTo = sections[w]?.get("attachedTo"),
                     slave = optionalBoolean(w, "slave", false),
@@ -577,7 +614,9 @@ internal object CoreUnitContentReader {
                     imageOffsetY = number(w, "image_drawOffsetY", 0.0, signed = true),
                     idleDirectionReversing = sections[w]?.get("idleDirReversing")?.let { number(w, "idleDirReversing", signed = true) },
                     energyUsage = number(w, "energyUsage", 0.0).toFloat(),
+                    interception = interception,
                     condition = condition,
+                    chargeEffectImagePath = resolveImage(w, "chargeEffectImage", optional = true),
                 )
             }
             val mountByName = mounts.associateBy { it.name }
@@ -684,26 +723,225 @@ internal object CoreUnitContentReader {
             )
         } else null
 
-        val upgradeActions = sections.keys.filter { it.startsWith("action_") }.mapNotNull { sec ->
-            val targetId = sections[sec]?.get("convertTo")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            if (!ContentPatterns.UNIT_ID_REGEX.matches(targetId)) {
-                invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "convertTo", targetId, "Expected a valid upgrade target identity")
+        val upgradeActions = if (isBuilding) {
+            sections.keys.filter { it.startsWith("action_") }.mapNotNull { sec ->
+                val targetId = sections[sec]?.get("convertTo")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                if (!ContentPatterns.UNIT_ID_REGEX.matches(targetId)) {
+                    invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "convertTo", targetId, "Expected a valid upgrade target identity")
+                }
+                val key = sec.removePrefix("action_")
+                val actionPrice = sections[sec]?.get("price")?.let { rawPrice ->
+                    rawPrice.toLongOrNull()?.takeIf { it in 0..999_999_999L }
+                        ?: invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "price", rawPrice, "Expected bounded nonnegative action price")
+                } ?: 0L
+                val rate = parseBuildRate(sec, "buildSpeed")
+                val addCreditsRaw = sections[sec]?.get("addCredits")
+                    ?: sections[sec]?.get("addResources")?.removePrefix("credits=")?.trim()
+                val completionCredits = addCreditsRaw?.let { rawCredits ->
+                    rawCredits.toLongOrNull()?.takeIf { it in 0..999_999_999L }
+                        ?: invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "addCredits", rawCredits, "Expected bounded nonnegative completionCredits")
+                } ?: 0L
+                UpgradeActionProfile(key, targetId, actionPrice, rate, completionCredits)
             }
-            val key = sec.removePrefix("action_")
-            val actionPrice = sections[sec]?.get("price")?.let { rawPrice ->
-                rawPrice.toLongOrNull()?.takeIf { it in 0..999_999_999L }
-                    ?: invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "price", rawPrice, "Expected bounded nonnegative action price")
-            } ?: 0L
-            val rate = parseBuildRate(sec, "buildSpeed")
-            val addCreditsRaw = sections[sec]?.get("addCredits")
-                ?: sections[sec]?.get("addResources")?.removePrefix("credits=")?.trim()
-            val completionCredits = addCreditsRaw?.let { rawCredits ->
-                rawCredits.toLongOrNull()?.takeIf { it in 0..999_999_999L }
-                    ?: invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "addCredits", rawCredits, "Expected bounded nonnegative completionCredits")
-            } ?: 0L
-            UpgradeActionProfile(key, targetId, actionPrice, rate, completionCredits)
-        }
+        } else emptyList()
         val upgrades = if (upgradeActions.isNotEmpty()) UpgradeProfile(upgradeActions) else null
+
+        val customActionDefs = if (!isBuilding) {
+            sections.keys.filter { it.startsWith("action_") }.mapNotNull { sec ->
+                val mapSec = sections.getValue(sec)
+                val key = sec.removePrefix("action_")
+                val convertTo = mapSec["convertTo"]?.takeIf { it.isNotBlank() }
+                val ammoCount = mapSec["addResources"]?.trim()
+                    ?.takeIf { it.startsWith("ammo=") }
+                    ?.removePrefix("ammo=")?.trim()?.toIntOrNull()
+                if (convertTo == null && ammoCount == null) return@mapNotNull null
+                val actionPrice = mapSec["price"]?.let { rawPrice ->
+                    rawPrice.toLongOrNull()?.takeIf { it in 0..999_999_999L }
+                        ?: invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "price", rawPrice, "Expected bounded nonnegative action price")
+                } ?: 0L
+                val rate = if (mapSec.containsKey("buildSpeed")) parseBuildRate(sec, "buildSpeed") else 1000f
+                val autoCond = mapSec["autoTrigger"]?.trim()?.let { rawCond ->
+                    AutomaticActionCondition.entries.singleOrNull { it.name == rawCond }
+                        ?: invalid(ContentErrorCode.UNSUPPORTED_FEATURE, sec, "autoTrigger", rawCond, "Unknown automatic action condition")
+                }
+                if (convertTo != null) {
+                    if (!ContentPatterns.UNIT_ID_REGEX.matches(convertTo)) {
+                        invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "convertTo", convertTo, "Expected a valid conversion target identity")
+                    }
+                    if (actionPrice != 0L) {
+                        invalid(ContentErrorCode.UNSUPPORTED_FEATURE, sec, "price", actionPrice.toString(), "Conversion unit action does not support nonzero price")
+                    }
+                    CustomActionDefinition(
+                        name = key,
+                        actionId = key,
+                        targetTypeId = convertTo,
+                        rate = rate,
+                        energySet = mapSec["resourceAmount_setValue"]?.let { number(sec, "resourceAmount_setValue").toFloat() },
+                        canPlayerCancel = optionalBoolean(sec, "canPlayerCancel", true),
+                        allowMultipleInQueue = optionalBoolean(sec, "allowMultipleInQueue", false),
+                        automatic = autoCond,
+                        visible = optionalBoolean(sec, "isVisible", autoCond == null),
+                        cannotMove = optionalBoolean(sec, "cannotMove", false),
+                        highPriority = optionalBoolean(sec, "highPriorityQueue", false),
+                        requiresOverWater = optionalBoolean(sec, "requiresOverWater", false),
+                        ignoreFactorySpeed = optionalBoolean(sec, "ignoreFactorySpeed", false),
+                    )
+                } else {
+                    if (ammoCount != 1) invalid(ContentErrorCode.UNSUPPORTED_FEATURE, sec, "addResources", mapSec["addResources"], "Only ammo=1 increment is currently supported")
+                    CustomActionDefinition(
+                        name = key,
+                        actionId = key,
+                        targetTypeId = null,
+                        rate = rate,
+                        energySet = null,
+                        canPlayerCancel = optionalBoolean(sec, "canPlayerCancel", true),
+                        allowMultipleInQueue = optionalBoolean(sec, "allowMultipleInQueue", true),
+                        ammoProduction = AmmoProductionProfile(actionPrice, queueLimit = 12),
+                    )
+                }
+            }
+        } else emptyList()
+        val customActions = if (customActionDefs.isNotEmpty()) CustomActionsProfile(customActionDefs) else null
+
+        val turretLaserPd = weaponSections.mapNotNull { w ->
+            val sec = sections[w] ?: return@mapNotNull null
+            if (!sec.containsKey("laserDefenceEnergyUse")) return@mapNotNull null
+            if (sec.containsKey("canAttackCondition")) {
+                invalid(ContentErrorCode.UNSUPPORTED_FEATURE, w, "canAttackCondition", sec["canAttackCondition"], "Point defense turret does not support canAttackCondition")
+            }
+            val pdEnergyUsage = number(w, "energyUsage", 0.0).toFloat()
+            if (pdEnergyUsage > 0f && energy == null) {
+                invalid(ContentErrorCode.UNSUPPORTED_FEATURE, w, "energyUsage", sec["energyUsage"], "Point defense turret with energyUsage requires unit energy storage")
+            }
+            val defaultRange = sections["attack"]?.get("maxAttackRange")?.let { number("attack", "maxAttackRange", positive = true) } ?: 140.0
+            PointDefenseProfile(
+                range = number(w, "limitingRange", defaultRange, positive = true),
+                muzzleOffsetX = number(w, "x", 0.0, signed = true),
+                muzzleOffsetY = number(w, "y", 0.0, signed = true),
+                recharge = 0.01f,
+                cost = number(w, "laserDefenceEnergyUse", 0.05).toFloat(),
+                initialEnergy = 1f,
+                authored = true,
+                fireSound = resolveSound(w, "shoot_sound", "shoot_sound_event", "shoot_sound_vol"),
+                energyUsage = pdEnergyUsage,
+            )
+        }
+        val abilityPointDefense = PointDefenseContent.read(path, loaded)
+        if (abilityPointDefense != null && turretLaserPd.isNotEmpty()) {
+            invalid(ContentErrorCode.IDENTITY_CONFLICT, weaponSections.first(), "laserDefenceEnergyUse", reason = "Declare point defense either via abilities or a laserDefenceEnergyUse turret")
+        }
+        if (turretLaserPd.size > 1) {
+            invalid(ContentErrorCode.UNSUPPORTED_FEATURE, weaponSections.last(), "laserDefenceEnergyUse", reason = "At most one built-in point defense turret is supported")
+        }
+        val pointDefense = abilityPointDefense ?: turretLaserPd.singleOrNull()
+
+        val legSections = sections.keys.filter { it.startsWith("leg_") }
+            .sortedBy { it.removePrefix("leg_").toIntOrNull() ?: Int.MAX_VALUE }
+        val mech = if (legSections.isNotEmpty()) {
+            val kind = MechKind.entries.singleOrNull { it.legCount == legSections.size }
+                ?: invalid(ContentErrorCode.UNSUPPORTED_FEATURE, legSections.first(), "x", reason = "Unsupported leg count ${legSections.size}")
+            var firstLegImage: Path? = null
+            var firstFootImage: Path? = null
+            val legs = legSections.map { sec ->
+                val legImg = resolveImage(sec, "image_leg", optional = firstLegImage != null) ?: checkNotNull(firstLegImage)
+                val footImg = resolveImage(sec, "image_foot", optional = firstFootImage != null) ?: checkNotNull(firstFootImage)
+                if (firstLegImage == null) firstLegImage = legImg
+                if (firstFootImage == null) firstFootImage = footImg
+                val warmRaw = sections[sec]?.get("moveWarmUp")
+                val warm = if (warmRaw != null) {
+                    (if (warmRaw.endsWith('s')) warmRaw.dropLast(1).toDoubleOrNull()?.times(60.0) else warmRaw.toDoubleOrNull())
+                        ?.takeIf { it.isFinite() && it >= 0.0 }
+                        ?: invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "moveWarmUp", warmRaw, "Expected nonnegative moveWarmUp")
+                } else 0.0
+                MechLegDefinition(
+                    x = number(sec, "x", signed = true),
+                    y = number(sec, "y", signed = true),
+                    attachX = number(sec, "attach_x", 0.0, signed = true),
+                    attachY = number(sec, "attach_y", 0.0, signed = true),
+                    moveSpeed = number(sec, "moveSpeed", 1.5, positive = true),
+                    warmUp = warm,
+                    rotateSpeed = number(sec, "rotateSpeed", 3.0),
+                    heightSpeed = number(sec, "heightSpeed", 0.4, positive = true),
+                    holdMinimum = number(sec, "holdDisMin", 10.0),
+                    holdWithMovingNeighbour = number(sec, "holdDisMax", 25.0),
+                    predictionMultiplier = number(sec, "estimatingPositionMultiplier", 1.0),
+                    legImage = legImg,
+                    footImage = footImg,
+                    resetAngle = number(sec, "resetAngle", 20.0, signed = true),
+                    liftOffset = number(sec, "liftOffset", 2.0),
+                    targetHeight = number(sec, "leg_targetHeight", 0.0, signed = true),
+                    hardLimit = number(sec, "hardLimit", 50.0, positive = true),
+                    favourOppositeSideNeighbours = optionalBoolean(sec, "favourOppositeSideNeighbours", true),
+                    maximumMovingLegs = integer(sec, "maxLegsMoving", minOf(3, kind.movingLegLimit), positive = true),
+                    endDirectionOffset = number(sec, "endDirOffset", 0.0, signed = true),
+                    lockMovement = optionalBoolean(sec, "lockMovement", false),
+                )
+            }
+            MechDefinition(MechBodyDefinition(0.0, 1.0, 0.0, 180.0, 0.0, 0.0, 0.0, 0), legs, kind)
+        } else null
+
+        val rotor = resolveImage("graphics", "image_rotor", optional = true)?.let {
+            RotorDefinition(it, number("graphics", "rotorSpinRate", 12.0, signed = true))
+        }
+        val armSections = sections.keys.filter { it.startsWith("arm_") }
+            .sortedBy { it.removePrefix("arm_").toIntOrNull() ?: Int.MAX_VALUE }
+        val armImageCache = mutableMapOf<String, Path?>()
+        fun resolveArmFields(sec: String, visited: MutableSet<String>): Pair<Map<String, String>, Path?> {
+            if (!visited.add(sec)) {
+                invalid(ContentErrorCode.BAD_REFERENCE, sec, "copyFrom", sections[sec]?.get("copyFrom"), "Cyclic arm copyFrom reference")
+            }
+            val own = sections[sec]
+                ?: invalid(ContentErrorCode.BAD_REFERENCE, sec, "copyFrom", sec, "Unknown arm section '$sec'")
+            val ownImage = if (own.containsKey("image_end")) {
+                armImageCache.getOrPut(sec) { resolveImage(sec, "image_end", optional = true) }
+            } else null
+            val copyRaw = own["copyFrom"]?.trim()?.takeIf { it.isNotEmpty() } ?: return own to ownImage
+            val targetSec = if (copyRaw.startsWith("arm_")) copyRaw else "arm_$copyRaw"
+            val (baseFields, baseImage) = resolveArmFields(targetSec, visited)
+            return (baseFields + own) to (if (own.containsKey("image_end")) ownImage else baseImage)
+        }
+        val arms = armSections.map { sec ->
+            val (merged, armImage) = resolveArmFields(sec, linkedSetOf())
+            fun armNumber(key: String, default: Double): Double = merged[key]?.let { raw ->
+                raw.toDoubleOrNull()?.takeIf { it.isFinite() }
+                    ?: invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, key, raw, "Expected finite number")
+            } ?: default
+            fun armBoolean(key: String, default: Boolean): Boolean = when (val raw = merged[key]) {
+                null -> default
+                "true" -> true
+                "false" -> false
+                else -> invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, key, raw, "Expected boolean")
+            }
+            ArmAttachment(
+                name = sec.removePrefix("arm_"),
+                x = armNumber("x", 0.0),
+                y = armNumber("y", 0.0),
+                imagePath = armImage,
+                drawDirOffset = armNumber("drawDirOffset", 0.0),
+                spinRate = armNumber("spinRate", 0.0),
+                drawUnderUnits = armBoolean("drawUnderUnits", false),
+                hidden = armBoolean("hidden", false),
+            )
+        }
+        val distinctArmImages = arms.mapNotNull { it.imagePath }.distinct()
+        val arm1Image = resolveImage("graphics", "image_arm1", optional = true)
+            ?: distinctArmImages.getOrNull(0)
+        val arm2Image = resolveImage("graphics", "image_arm2", optional = true)
+            ?: distinctArmImages.getOrNull(1)
+
+        val coreSec = sections["core"]
+        val hasMaintenanceFlags = coreSec != null && listOf("canRepairBuildings", "canRepairUnits", "autoRepair", "canReclaimResources").any { coreSec.containsKey(it) }
+        val maintenance = if (builder != null && !isBuilding && (hasMaintenanceFlags || constructIds.isEmpty())) {
+            MaintenanceProfile.AUTHORED
+        } else null
+        val authoredMaintenance = if (maintenance == MaintenanceProfile.AUTHORED) {
+            AuthoredMaintenance(
+                canRepairUnits = optionalBoolean("core", "canRepairUnits", constructIds.isEmpty()),
+                canRepairBuildings = optionalBoolean("core", "canRepairBuildings", true),
+                canReclaim = optionalBoolean("core", "canReclaimResources", constructIds.isNotEmpty()),
+                autoRepair = optionalBoolean("core", "autoRepair", constructIds.isEmpty()),
+            )
+        } else null
 
         return UnitDefinition(
             id = id,
@@ -726,11 +964,16 @@ internal object CoreUnitContentReader {
             upgrades = upgrades,
             income = income,
             directHitTargetKind = if (isBuilding) DirectHitTargetKind.NATIVE_BUILDING else DirectHitTargetKind.ORDINARY,
-            pointDefense = PointDefenseContent.read(path, loaded),
+            pointDefense = pointDefense,
+            mech = mech,
+            rotor = rotor,
             shield = shield,
             shieldImagePath = resolveImage("graphics", "image_shield", optional = true),
             shadowImagePath = resolveImage("graphics", "image_shadow", optional = true),
             energy = energy,
+            customActions = customActions,
+            maintenance = maintenance,
+            authoredMaintenance = authoredMaintenance,
             selfRegenRate = number("core", "selfRegenRate", 0.0).toFloat(),
             techLevel = techLevel,
             transportSlots = integer("core", "transportSlotsNeeded", 1),
@@ -745,6 +988,9 @@ internal object CoreUnitContentReader {
             displayDescriptionZh = sections["core"]?.get("displayDescription_zh"),
             isBio = optionalBoolean("core", "isBio", false),
             showRangeUIGuide = optionalBoolean("core", "showRangeUIGuide", false),
+            arm1ImagePath = arm1Image,
+            arm2ImagePath = arm2Image,
+            arms = arms,
         )
     }
 }

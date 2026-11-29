@@ -143,7 +143,12 @@ internal object ScenarioValidation {
                     return SimulationError("unsupported-unit-actions", "Expected qualified custom unit actions")
                 if (definition.customActions.actions.any { action ->
                     action.blinkWork != null && definition.blink == null ||
-                    action.targetTypeId?.let { input.unitDefinitions[it]?.let(CustomUnitActions::supports) != true } == true ||
+                    action.targetTypeId?.let { targetId ->
+                        val target = input.unitDefinitions[targetId]
+                        target == null || !CustomUnitActions.supports(target) ||
+                            (CustomUnitActions.supportsCustomUnit(definition) &&
+                                (target.building != null || (definition.production != null) != (target.production != null)))
+                    } == true ||
                     action.groundLaunch?.let { launch ->
                         input.unitDefinitions[launch.payloadUnitTypeId]?.let(ScoutBotRules::supports) != true
                     } == true })
@@ -202,16 +207,22 @@ internal object ScenarioValidation {
                 definition.mech?.let { !it.isValid() } == true)
                 return SimulationError("unsupported-mech", "Expected finite reverse speed in [0, 1] and valid mech locomotion")
             val authoredMaintenance = definition.maintenance == com.rustedwarfare.reforge.core.content.MaintenanceProfile.AUTHORED
+            val customRepairUnit = authoredMaintenance && definition.className == "CustomUnitMetadata" &&
+                definition.building == null && definition.builder != null
             if (authoredMaintenance != (definition.authoredMaintenance != null) || authoredMaintenance &&
-                    (definition.authoredMaintenance?.isValid() != true || definition.className != "AuthoredConstructor" && !roles ||
-                        definition.builder == null || definition.building != null || definition.combat != null && !roles))
+                    (definition.authoredMaintenance?.isValid() != true ||
+                        (!customRepairUnit && definition.className != "AuthoredConstructor" && !roles) ||
+                        definition.builder == null || definition.building != null ||
+                        definition.combat != null && !roles && !customRepairUnit))
                 return SimulationError("unsupported-maintenance", "Expected a finite authored constructor maintenance profile")
             if (definition.maintenance != null && !authoredMaintenance && !RepairBay.supports(definition) && !engineer && !scout && !spiderWork)
                 return SimulationError("unsupported-repair-bay", "Expected the complete finite native repair bay capability")
             if (definition.reclaimPrice != null && definition.reclaimPrice < 0L)
                 return SimulationError("invalid-reclaim-price", "Explicit reclaim price must be nonnegative")
             definition.builder?.takeUnless { scout }?.let { builder ->
-                if (definition.fogOfWarSightRange < 15 || (m.type == MovementType.NONE && !roles) ||
+                val repairOnly = customRepairUnit && builder.buildingTypeIds.isEmpty() && builder.repairRate > 0f
+                val deployedCustomBuilder = m.type == MovementType.NONE && definition.building == null && definition.customActions != null
+                if (definition.fogOfWarSightRange < 15 || (m.type == MovementType.NONE && !roles && !deployedCustomBuilder) ||
                     (!engineer && !spiderWork && !roles && !authoredMaintenance && m.type == MovementType.LAND && m.moveSpeed > .8) ||
                     !builder.range.isFinite() || builder.range <= 0f || builder.range > 500f ||
                     !builder.repairRate.isFinite() || builder.repairRate < 0f || builder.repairRate > 10f ||
@@ -221,7 +232,8 @@ internal object ScenarioValidation {
                     !builder.buildingRangeBonus.isFinite() || builder.buildingRangeBonus < 0f || builder.buildingRangeBonus > 500f ||
                     builder.independentNanoTurnSpeed?.let { !it.isFinite() || it <= 0f } == true ||
                     (builder.mainNanoTurret != null && builder.mainNanoTurret !in definition.combat?.namedWeapons?.byName.orEmpty()) ||
-                    builder.buildingTypeIds.isEmpty() || builder.buildingTypeIds.distinct().size != builder.buildingTypeIds.size ||
+                    (!repairOnly && builder.buildingTypeIds.isEmpty()) ||
+                    builder.buildingTypeIds.distinct().size != builder.buildingTypeIds.size ||
                     !builder.buildingTypeIds.containsAll(builder.nanoConstructionTypes) ||
                     builder.buildingTypeIds.any { id -> input.unitDefinitions[id]?.let(definition::canConstruct) != true })
                     return SimulationError("unsupported-construction", "Finite construction requires supported sight, movement and building targets")
@@ -284,7 +296,9 @@ internal object ScenarioValidation {
                 val attachedDefense = definition.attachmentModule != null && ModularSpiderRules.supportsModule(definition)
                 val hoverDefense = profile.authored && (m.type == MovementType.HOVER || definition.blink?.locked == true) &&
                     definition.building == null && definition.combat != null && profile.attachedBarrel == null
-                if (!attachedDefense && !hoverDefense && (definition.building == null || m.type != MovementType.NONE) ||
+                val customDefense = profile.authored && definition.className == "CustomUnitMetadata" &&
+                    definition.maximumHealth != null && profile.attachedBarrel == null
+                if (!attachedDefense && !hoverDefense && !customDefense && (definition.building == null || m.type != MovementType.NONE) ||
                     !profile.range.isFinite() || profile.range <= 0.0 || !(profile.range * profile.range).isFinite() ||
                     !profile.muzzleOffsetX.isFinite() || !profile.muzzleOffsetY.isFinite() ||
                     !profile.recharge.isFinite() || profile.recharge < 0f || !profile.cost.isFinite() || profile.cost < 0f ||
@@ -308,8 +322,18 @@ internal object ScenarioValidation {
                 if (nautilus && production.unitTypeIds.any { id ->
                         input.unitDefinitions[id]?.let(com.rustedwarfare.reforge.core.content.NautilusRules::acceptsProduct) != true })
                     return SimulationError("unsupported-production", "Nautilus requires the qualified product price, rate and capability")
-                if (production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.AUTHORED_MOBILE && !roles ||
-                    !roles && production.speedMultiplier != (if (nautilus) 2f else 1f) ||
+                val customMobileFactory = definition.className == "CustomUnitMetadata" && definition.building == null &&
+                    production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.AUTHORED_MOBILE
+                if (customMobileFactory && (production.speedMultiplier !in .01f..20f ||
+                        production.unitTypeIds.any { id ->
+                            val product = input.unitDefinitions[id] ?: return@any true
+                            val media = if (m.type == MovementType.WATER) setOf(MovementType.AIR, MovementType.WATER)
+                            else setOf(MovementType.LAND, MovementType.HOVER, MovementType.OVER_CLIFF, MovementType.AIR)
+                            product.movement.type !in media
+                        }))
+                    return SimulationError("unsupported-production", "Expected valid speed and compatible unit products for mobile factory")
+                if (production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.AUTHORED_MOBILE && !roles && !customMobileFactory ||
+                    !roles && !customMobileFactory && production.speedMultiplier != (if (nautilus) 2f else 1f) ||
                     production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.CUSTOM_NAUTILUS && !nautilus)
                     return SimulationError("unsupported-production", "Expected qualified current factory speed and exit")
                 val authoredFactory = com.rustedwarfare.reforge.core.content.AuthorFactoryRules.supports(definition, input.unitDefinitions)
@@ -336,7 +360,7 @@ internal object ScenarioValidation {
                 if (!authoredFactory && production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.CUSTOM_MECH &&
                     !FactoryExit.supportsMechFactory(definition))
                     return SimulationError("unsupported-production", "Custom mech exits require valid factory and product capabilities")
-                if (definition.building == null && !nautilus && !roles || production.unitTypeIds.isEmpty() ||
+                if (definition.building == null && !nautilus && !roles && !customMobileFactory || production.unitTypeIds.isEmpty() ||
                     production.unitTypeIds.distinct().size != production.unitTypeIds.size || production.unitTypeIds.any {
                         val build = input.unitDefinitions[it]?.build
                         build == null || build.price < 0L || !build.rate.isFinite() || build.rate <= 0f })

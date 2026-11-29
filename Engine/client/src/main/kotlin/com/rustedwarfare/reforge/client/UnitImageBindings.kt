@@ -101,7 +101,7 @@ internal fun UnitDefinition.imageBindings(): UnitImageBindings<Path> = unitImage
         .associate { it.name to requireNotNull(it.imagePath) }, shadowImagePath, shieldImagePath,
     amphibiousJet?.leftWingImagePath, amphibiousJet?.rightWingImagePath,
     combat?.projectile?.beam?.image, combat?.projectile?.beam?.startImage, combat?.projectile?.beam?.endImage, afterburnTrailImagePath,
-    nuclearSilo?.arm1ImagePath, nuclearSilo?.arm2ImagePath, attachmentLayout?.slotImagePath)
+    arm1ImagePath ?: nuclearSilo?.arm1ImagePath, arm2ImagePath ?: nuclearSilo?.arm2ImagePath, attachmentLayout?.slotImagePath)
 
 internal fun UnitAppearance.imageBindings(): UnitImageBindings<Path> = unitImageBindings(imagePath,
     backImagePath, turretImagePath, deadImagePath, totalFrames, logicalImages, legImagePath, footImagePath, rotorImagePath,

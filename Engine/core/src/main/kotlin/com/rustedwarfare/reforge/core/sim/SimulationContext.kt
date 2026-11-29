@@ -2118,19 +2118,20 @@ class SimulationContext internal constructor(
             combat.updatePointDefense(unit, step.delta)
             combat.updateProjectileInterception(unit, currentScenario)
             if (unit.definition.energy?.dieOnZero != true) WeaponEnergy.advance(unit, step.delta)
-            if ((!factoryWork || factoryActionAtHead) && matchRules.withUnitActionQueue(unit) {
-                    CustomUnitActions.advanceQueue(
-                        unit,
-                        currentScenario.unitDefinitions,
-                        step.delta,
-                        steps.current.actionClock,
-                        steps.current,
-                        currentScenario.map,
-                    ) { launch, target ->
-                        combat.launchScoutPayload(unit, launch.turretName, target)
-                    }
+            val queueBeforeAction = if (actionForm.customActions != null) matchRules.unitActionQueue(unit) else emptyList()
+            val actionCompleted = (!factoryWork || factoryActionAtHead) && matchRules.withUnitActionQueue(unit) {
+                CustomUnitActions.advanceQueue(
+                    unit,
+                    currentScenario.unitDefinitions,
+                    step.delta,
+                    steps.current.actionClock,
+                    steps.current,
+                    currentScenario.map,
+                ) { launch, target ->
+                    combat.launchScoutPayload(unit, launch.turretName, target)
                 }
-            ) pendingEvents += Event("unit-action-completed", unit.unitId)
+            }
+            if (actionCompleted) pendingEvents += Event("unit-action-completed", unit.unitId)
             if (actionForm !== unit.definition) {
                 spatialIndex.relocate(unit)
                 if (actionLayerBefore == ContactLayer.SUBMERGED && UnitContact.layer(unit) == ContactLayer.SURFACE) {
@@ -2141,9 +2142,9 @@ class SimulationContext internal constructor(
                         if (blocked !in pendingEvents) pendingEvents += blocked
                     }
                 }
+                productionLedger = CustomUnitActions.reconcilePostConversion(
+                    unit, actionForm, currentScenario.unitDefinitions, queueBeforeAction, actionCompleted, productionLedger)
             }
-            if (actionForm !== unit.definition && (actionForm.blink != null || unit.definition.blink != null))
-                productionLedger = CustomUnitActions.reconcileBlinkConversion(unit, productionLedger)
             CustomUnitActions.constrain(unit, step.delta, matchRules.unitActionHead(unit))
         }
         val avoidPoseT0 = if (trackAvoid) System.nanoTime() else 0L
@@ -2254,13 +2255,16 @@ class SimulationContext internal constructor(
             combat.advanceWeaponCooldown(unit, step.delta)
             if (!economicBuilding && !factoryWork && !unit.immortalTarget) matchRules.advanceUpgrade(unit)
             val beforeAutomatic = unit.definition
+            val autoQueueBefore = if (beforeAutomatic.customActions != null) matchRules.unitActionQueue(unit) else emptyList()
             if (!unit.exhibitionKeepAlive && !unit.immortalTarget && matchRules.withUnitActionQueue(unit) {
                     CustomUnitActions.advanceAutomatic(unit, currentScenario.unitDefinitions, currentScenario.map, step.delta)
                 }
             ) {
-                if (beforeAutomatic !== unit.definition) spatialIndex.relocate(unit)
-                if (beforeAutomatic.blink != null || unit.definition.blink != null)
-                    productionLedger = CustomUnitActions.reconcileBlinkConversion(unit, productionLedger)
+                if (beforeAutomatic !== unit.definition) {
+                    spatialIndex.relocate(unit)
+                    productionLedger = CustomUnitActions.reconcilePostConversion(
+                        unit, beforeAutomatic, currentScenario.unitDefinitions, autoQueueBefore, false, productionLedger)
+                }
                 pendingEvents += Event("unit-action-automatic", unit.unitId)
             }
             combat.regenerateHealth(unit, step.delta.toFloat())

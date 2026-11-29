@@ -118,6 +118,7 @@ class SandboxGraphics private constructor(
     private val trailImages = mutableMapOf<Path, TextureRegion>()
     private val afterburnTrails = AfterburnTrailPresentation()
     private val nuclearPresentation = NuclearPresentation()
+    private val specialVisuals = UnitSpecialVisualRenderer(projection)
     private data class BlinkFlash(val from: Position, val to: Position, val step: Long)
     private val blinkOrigins = mutableMapOf<String, Position>()
     private val blinkFlashes = mutableMapOf<String, BlinkFlash>()
@@ -399,6 +400,7 @@ class SandboxGraphics private constructor(
             definition.beamImagePath?.let { beamImages.getValue(it).texture.setWrap(Texture.TextureWrap.ClampToEdge, Texture.TextureWrap.Repeat) }
             definition.afterburnTrailImagePath?.let { trailImages.getOrPut(it) { TextureRegion(texture(it)) } }
         }
+        specialVisuals.loadResources(resources, ::texture)
         buildCompositeUnitIcons()
     }
 
@@ -889,6 +891,7 @@ class SandboxGraphics private constructor(
                     batch.draw(wing, projection.x(drawing.center.x) - ww / 2, projection.y(drawing.center.y) - wh / 2,
                         ww / 2, wh / 2, ww, wh, 1f, 1f, -drawing.heading.toFloat())
                 }
+                specialVisuals.drawHoverArms(batch, unit, definition, wings)
                 flight?.let { pose ->
                     rotors[unit.typeId]?.let { rotor ->
                         val rotorSize = definition.drawSize(UnitImageSlot.ROTOR, rotor.regionWidth, rotor.regionHeight)
@@ -907,22 +910,17 @@ class SandboxGraphics private constructor(
                     batch.draw(turret, projection.x(pivot.x) - tw / 2, projection.y(pivot.y) - th / 2,
                         tw / 2, th / 2, tw, th, 1f, 1f, -drawing.heading.toFloat())
                 }
-                ShieldPresentation.image(unit, shields)?.let { drawing ->
-                    disablePlayerColor()
-                    val shield = drawing.resource
-                    val shieldSize = definition.drawSize(UnitImageSlot.SHIELD, shield.regionWidth, shield.regionHeight)
-                    val sw = (shieldSize.width * projection.scale).toFloat()
-                    val sh = (shieldSize.height * projection.scale).toFloat()
-                    val center = unit.displayedBodyPosition()
-                    batch.setColor(1f, 1f, 1f, drawing.opacity)
-                    batch.draw(shield, projection.x(center.x) - sw / 2, projection.y(center.y) - sh / 2, sw, sh)
-                    batch.color = Color.WHITE
-                }
+                specialVisuals.drawWeaponChargeEffects(
+                    batch, unit, definition, visibleWeapons[unit.unitId].orEmpty(), resources,
+                    tintR, tintG, tintB, unitAlpha, ::disablePlayerColor,
+                )
+                specialVisuals.drawShield(batch, unit, definition, shields, ::disablePlayerColor)
             }
         } finally {
             disablePlayerColor()
             batch.color = Color.WHITE
         }
+        specialVisuals.drawProjectileSprites(batch, frame)
         for (drawing in BeamPresentation.project(frame.observation, resources)) {
             val x = projection.x(drawing.start.x)
             val y = projection.y(drawing.start.y)
@@ -1210,7 +1208,7 @@ class SandboxGraphics private constructor(
         }
         shapes.color = Color.YELLOW
         for (projectile in frame.observation.projectiles) {
-            if (projectile.beam != null) continue
+            if (projectile.beam != null || specialVisuals.hasProjectileSprite(projectile)) continue
             val x = projection.x(projectile.position.x)
             val y = projection.y(projectile.position.y) + (projectile.height * projection.scale).toFloat()
             val areaRadius = projectile.areaRadius
@@ -1514,7 +1512,7 @@ class SandboxGraphics private constructor(
         minimapPixmap = null; minimapTexture = null; minimapVisibilityState = null; minimapGroundSnapshot = null
         owned.clear(); tiles.clear(); tileAverageColors.clear(); loadedTerrainTextureCount = 0
         units.clear(); compositeUnitIcons.clear(); turrets.clear(); namedTurrets.clear(); corpses.clear(); backs.clear()
-        legs.clear(); feet.clear(); impacts.clear()
+        legs.clear(); feet.clear(); impacts.clear(); specialVisuals.clear()
         failure?.let { throw it }
     }
 }
