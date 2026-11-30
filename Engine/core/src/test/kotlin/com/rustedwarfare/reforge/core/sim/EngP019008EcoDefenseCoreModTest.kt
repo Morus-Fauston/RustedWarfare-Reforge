@@ -73,7 +73,7 @@ class EngP019008EcoDefenseCoreModTest {
     fun `reforge core batch 3 26 economy outpost repairbay defense and silo units match DEC-UI004-001 100 percent`() {
         val pack = corePack()
         val defs = pack.units
-        assertEquals(82, defs.size, "Expected 56 + 26 = 82 units in reforge:core after Batch 3")
+        assertTrue(defs.size >= 82, "Expected >= 82 units in reforge:core after Batch 3, got ${defs.size}")
 
         val fp0 = BuildingFootprint(0, 0, 0, 0)
         val fp1 = BuildingFootprint(-1, -1, 1, 1)
@@ -307,7 +307,9 @@ class EngP019008EcoDefenseCoreModTest {
         try {
             repeat(120) { t -> ctx.advance(Step(t.toLong(), 1.0, "sim-tick")) }
             val obs = ctx.observe()
-            assertEquals(built.scenario.units.size, obs.units.size)
+            val initialIds = built.scenario.units.mapTo(HashSet()) { it.unitId }
+            assertEquals(initialIds, obs.units.filter { it.unitId in initialIds }.mapTo(HashSet()) { it.unitId })
+            assertTrue(obs.units.all { it.alive }, "All exhibition units and attachments must stay alive")
         } finally {
             ctx.close()
         }

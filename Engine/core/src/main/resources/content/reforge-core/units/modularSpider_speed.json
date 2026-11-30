@@ -1,0 +1,38 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "mass": 10000,
+    "name": "modularSpider_speed",
+    "class": "CustomUnitMetadata",
+    "price": 6000,
+    "maxHp": 3000,
+    "radius": 15,
+    "displayRadius": 12,
+    "isUnselectable": true,
+    "canNotBeDirectlyAttacked": false,
+    "selfBuildRate": 0.001,
+    "selfRegenRate": 0.2,
+    "displayText": "Speed",
+    "displayText_zh": "速度模块",
+    "displayDescription": "[[Speed core]] [[Increases movement speed]] [[Does not stack]] [[Removes speed penalty from having turrets]]",
+    "displayDescription_zh": "[[速度核心]] [[增加移动速度]] [[无法叠加]] [[可消除拥有炮塔的速度惩罚]]"
+  },
+  "graphics": {
+    "image": "../assets/modularSpider/speed.png",
+    "total_frames": 1
+  },
+  "actions": [
+    {
+      "name": "cancel",
+      "convertTo": "modularSpider_emptySlot",
+      "refundCredits": 6000,
+      "addAllActionCooldownsTime": 120
+    },
+    {
+      "name": "reclaim",
+      "convertTo": "modularSpider_emptySlot",
+      "refundCredits": 3000,
+      "buildSpeed": 180
+    }
+  ]
+}

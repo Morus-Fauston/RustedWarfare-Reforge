@@ -1,0 +1,103 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "abilities": [
+    {
+      "name": "transport",
+      "type": "transport",
+      "capacity": 12,
+      "passengerMovement": "LAND",
+      "unloadTerrain": "land",
+      "unloadTicks": 30
+    }
+  ],
+  "core": {
+    "name": "experimentalDropship",
+    "class": "CustomUnitMetadata",
+    "displayText": "Flying Fortress",
+    "displayText_zh": "飞行堡垒",
+    "displayDescription": "[[Transports units]] [[Builds units]] [[Anti-air]] [[Ground attack while landed]] [[Self repair with built-in Fabricator]]",
+    "displayDescription_zh": "[[有运输能力]] [[能制造单位]] [[可以对空]] [[降落后可以对地攻击]] [[能自我修复并内置资源制造仪]]",
+    "price": 30000,
+    "maxHp": 8000,
+    "mass": 90000,
+    "techLevel": 1,
+    "buildSpeed": 0.0002,
+    "radius": 25,
+    "displayRadius": 25,
+    "isBio": false,
+    "fogOfWarSightRange": 15,
+    "nanoFactorySpeed": 3,
+    "generation_credits": 4,
+    "generation_delay": 40,
+    "selfRegenRate": 0.4,
+    "exitProfile": "AUTHORED_MOBILE",
+    "productionUnits": "builder,scout,combatEngineer,c_tank,hoverTank,heavyTank,plasmaTank,c_mammothTank,missileTank,c_laserTank",
+    "death_sound_event": "unit_explode"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/experimentalDropship/experimental-dropship.png",
+    "image_wreak": "../assets/experimentalDropship/experimental-dropship-dead.png",
+    "image_turret": "../assets/shared/small_laser_turret.png"
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": true,
+    "canAttackLandUnits": "if not self.flying",
+    "canAttackUnderwaterUnits": false,
+    "turretSize": 18,
+    "turretTurnSpeed": 4,
+    "maxAttackRange": 210,
+    "shootDelay": 25,
+    "turretMultiTargeting": true
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": -20,
+      "y": -17,
+      "shoot_sound_event": "plasma_fire",
+      "shoot_sound_vol": 0.05,
+      "recoilOffset": -1,
+      "recoilOutTime": 4,
+      "recoilReturnTime": 6,
+      "projectile": "1"
+    },
+    {
+      "name": "2",
+      "x": 20,
+      "y": -17,
+      "warmup": 7,
+      "linkDelayWithTurret": "1",
+      "shoot_sound_event": "plasma_fire",
+      "shoot_sound_vol": 0.05,
+      "recoilOffset": -1,
+      "recoilOutTime": 4,
+      "recoilReturnTime": 6,
+      "projectile": "1"
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "1",
+      "directDamage": 35,
+      "life": 70,
+      "speed": 7,
+      "frame": 11,
+      "color": "#FFCCCCEE"
+    }
+  ],
+  "movement": {
+    "movementType": "AIR",
+    "moveSpeed": 1.1,
+    "moveAccelerationSpeed": 0.01,
+    "moveDecelerationSpeed": 0.01,
+    "landOnGround": "true",
+    "maxTurnSpeed": 1.3,
+    "turnAcceleration": 0.05,
+    "moveSlidingMode": true,
+    "moveIgnoringBody": true,
+    "moveSlidingDir": 45,
+    "slowDeathFall": true
+  }
+}

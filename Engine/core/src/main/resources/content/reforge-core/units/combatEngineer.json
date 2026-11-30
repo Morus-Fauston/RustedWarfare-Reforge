@@ -27,7 +27,7 @@
     "nanoRange": 95,
     "nanoBuildSpeed": 2,
     "nanoRepairSpeed": 0.2,
-    "constructionTypes": "builder,heavyTank,amphibiousJet,extractorT1,extractorT2,landFactory,airFactory,mechFactoryT2,seaFactory,fabricatorT1,repairbay,c_turret_t1,c_turret_t2_gun,c_turret_t1_lightning,c_antiAirTurret,laserDefence,outpostT1,antiNukeLauncherC,nukeLauncherC",
+    "constructionTypes": "builder,heavyTank,amphibiousJet,extractorT1,extractorT2,landFactory,airFactory,mechFactoryT2,seaFactory,fabricatorT1,repairbay,c_turret_t1,c_turret_t2_gun,c_turret_t1_lightning,c_antiAirTurret,laserDefence,outpostT1,antiNukeLauncherC,nukeLauncherC,experimentalLandFactory",
     "nanoConstructionTypes": "builder,heavyTank,amphibiousJet",
     "fogOfWarSightRange": 15,
     "death_sound_event": "unit_explode"

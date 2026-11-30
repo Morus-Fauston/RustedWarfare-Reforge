@@ -5,6 +5,7 @@ import com.rustedwarfare.reforge.core.ai.AiController
 import com.rustedwarfare.reforge.core.ai.DirectorDirective
 import com.rustedwarfare.reforge.core.ai.NoOpAiController
 import com.rustedwarfare.reforge.core.ai.UnitSkillPolicy
+import com.rustedwarfare.reforge.core.content.BomberRules
 import com.rustedwarfare.reforge.core.content.FactoryExitProfile
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MechKind
@@ -3186,7 +3187,7 @@ class SimulationContext internal constructor(
                     unit.rotorPhase,
                     ScreenPlane.normalize(unit.heading + unit.rotorPhase),
                     unit.rotorHeightOffset,
-                    if (unit.definition.afterburn != null) FlightFallPose(
+                    if (unit.definition.afterburn != null || BomberRules.supports(unit.definition)) FlightFallPose(
                         unit.sinkSpeed,
                         unit.flightLanded,
                         unit.flightLandedInWater,

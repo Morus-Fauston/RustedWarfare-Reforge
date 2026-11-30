@@ -85,7 +85,7 @@ class PcOriginalDirectLaunchTest {
             )
             val prepared = backend.prepare(backend.initialSelection)
             prepared.verifyForPublication()
-            assertEquals(92, prepared.units.size)
+            assertEquals(117, prepared.units.size)
         }
     }
 

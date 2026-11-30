@@ -330,6 +330,138 @@
     {
       "type": "unit",
       "file": "units/antiAirTurretFlak.json"
+    },
+    {
+      "type": "nautilus",
+      "file": "units/nautilusSubmarine.json"
+    },
+    {
+      "type": "nautilus",
+      "file": "units/nautilusSubmarineSurface.json"
+    },
+    {
+      "type": "nautilus",
+      "file": "units/nautilusSubmarineLand.json"
+    },
+    {
+      "type": "scout-bot",
+      "file": "units/robotCrab.json"
+    },
+    {
+      "type": "scout-bot",
+      "file": "units/robotCrabWater.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_antiairT2.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_antiair.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_antinuke.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_artillery.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_blink.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_emptySlot.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_fabricatorT2.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_fabricator.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_antiairFlak.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_gunturretT2.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_gunturret.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_laserdefense.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_lightning.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_shieldGen.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_smallgunturretT2.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_smallgunturret.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_speedIncomplete.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_speed.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/experimentalLandFactory.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/experimentalHoverTank.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/experiementalCarrier.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/experimentalDropship.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/experimentalGunship.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/experimentalGunshipLanded.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/experimentalSpider.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_experimentalTank.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/fireBee.json"
     }
   ]
 }

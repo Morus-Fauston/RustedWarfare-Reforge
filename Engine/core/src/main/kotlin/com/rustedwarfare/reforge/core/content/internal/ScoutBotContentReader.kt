@@ -19,8 +19,9 @@ internal object ScoutBotContentReader {
         "image_leg" to (24 to 102), "image_foot" to (8 to 8))
     private val flags = setOf("dieOnZeroEnergy", "canRepairBuildings", "canRepairUnits", "canReclaimResources",
         "canAttackLandUnits", "canAttackFlyingUnits", "canAttackUnderwaterUnits")
-    private val text = images.keys + setOf("name", "movementType", "autoTrigger", "convertTo")
-    private val sections = mapOf("core" to (core.keys + images.keys + "name"),
+    private val localization = setOf("displayText", "displayText_zh", "displayDescription", "displayDescription_zh")
+    private val text = images.keys + localization + setOf("name", "movementType", "autoTrigger", "convertTo")
+    private val sections = mapOf("core" to (core.keys + images.keys + localization + "name"),
         "movement" to (movement.keys + setOf("moveSpeed", "turnAcceleration", "moveSlidingDir")),
         "attack" to attack.keys, "projectile_1" to projectile.keys,
         "hiddenAction_overWater" to setOf("autoTrigger", "convertTo"), "hiddenAction_notOverWater" to setOf("autoTrigger", "convertTo"))
@@ -65,6 +66,10 @@ internal object ScoutBotContentReader {
                 customActions = ScoutBotRules.actions(water), groundHeight = ScoutBotRules.height,
                 mech = ScoutBotRules.mech(water, image("image_leg"), image("image_foot")),
                 maintenance = MaintenanceProfile.SCOUT_BOT, reclaimPrice = 0L,
-                mass = loaded.mass(path, movable = true))
+                mass = loaded.mass(path, movable = true),
+                displayText = loaded.values["core"]?.get("displayText"),
+                displayTextZh = loaded.values["core"]?.get("displayText_zh"),
+                displayDescription = loaded.values["core"]?.get("displayDescription"),
+                displayDescriptionZh = loaded.values["core"]?.get("displayDescription_zh"))
         }
 }

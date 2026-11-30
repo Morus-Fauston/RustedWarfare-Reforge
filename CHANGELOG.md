@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.6.33 (2026-11-30 17:43)
+
+### 新增
+
+- **Built-in `reforge:core` 第四批 33 单位封板与 112 遭遇战身份全量收编（`reforge-core/units/*.json`、`pack.json`）**：
+  - 将原 `phase-seven-sandbox` 既有 24 份高阶单位状态（`nautilusSubmarine` / `Surface` / `Land`、`modularSpider` 底盘与空槽及 18 项模块/未完状态、`robotCrab` 双态）与剩余 9 份实验级巨兽/建筑声明（`experimentalLandFactory`、`experimentalHoverTank`、`experiementalCarrier`、`experimentalDropship`、`experimentalGunship`、`experimentalGunshipLanded`、`experimentalSpider`、`c_experimentalTank`、`fireBee`）全部声明式收编入 `reforge:core`，全包累计 `115` 份单位声明（精确覆盖标准遭遇战 `63 + 49 = 112` 个有效身份与 3 个 T2 升级工厂态），同步在 `builder` / `combatEngineer` / `mechEngineer` 接入 `experimentalLandFactory`、在 `seaFactoryT2` 接入 `experiementalCarrier`；
+  - 严格执行四项原版边缘规则与 `ADR-018` 运动学约束：保留航母主 ID `experiementalCarrier`（双向映射 `experimentalCarrier` 别名）、阻断 `experimentalGunship` / `experimentalGunshipLanded` 进入任何工厂生产菜单、`experimentalHoverTank`（62x40 胶囊）/ `experiementalCarrier`（148x40 胶囊）/ `c_experimentalTank`（70x46 胶囊）均配置胶囊碰撞、`canTurnInPlace=false`、`linearThrottle=true` 与 `0.55` 慢速倒车；全资产目录补齐自有 PNG（零原版二进制混入）。
+- **实验巨兽读取/规则扩展与双轨视觉闭合（`ExperimentalFactoryRules` / `CoreUnitContentReader` / `ScenarioValidation` / `Transport` / `SandboxGraphics`）**：
+  - `ExperimentalFactoryRules` 扩展接纳声明式 `CustomUnitMetadata` 实验工厂并硬阻断双态炮艇入厂单；`CoreUnitContentReader` 接通 `BlinkContent`（联动 `experimentalGunship` / `Landed` 折跃隐藏/解锁与退费）及 `canAttackLandUnits: NOT_FLYING / if not self.flying` 条件武器门控（`experimentalDropship` 仅降落时对地开火）；`ModularSpiderContentReader` / `NautilusContentReader` / `ScoutBotContentReader` 统一补齐中英文双语显示字段并放行 `nautilus` 自有腿/足贴图路径（保留尺寸校验）；
+  - `AttachmentLayout`（`ModularSpiderRules.mobileConstruction`）扩展接纳声明式 `builder` 与 `hovercraft`；`ScenarioValidation` 开放 `WATER` / `OVER_CLIFF_WATER` 死亡爆炸及 `AUTHORED_MOBILE` 移动海军载具复合能力；`Transport` 解除 `CustomUnitMetadata` 空军运输体无武器限制；`SandboxGraphics` 抽取 `computeShadowAlpha` 与 `drawShadowAt`，对不透明阴影纹理在绘制时施加 `0.45f` 半透明混合；`placeholder/manifest.json` 扩展至 `276` 文件 / `117` 单位绑定，`pc-original-images-profile.json` 与 `pc-original-resources-profile.json` 补齐 `experimentalHoverTank` 光束绑定并同步校验摘要。
+
+### 修复
+
+- **回归与展台对齐修复（`SimulationContext` / `ScenarioValidation` / `NavalInterceptionRules` / `UnitRegistration`）**：
+  - 补回 `SimulationContext` 对 `BomberRules.supports` 的 `FlightFallPose` 输出，修复 `public-long` `bomber-ini-production-chain` 因仅判定 `afterburn != null` 导致的轰炸机缺失 `fall` 姿态回归，同时保持普通非加力能量空军 `fall == null` 约定；
+  - 撤销 `ScenarioValidation` `deathExplosion` `HOVER/WATER/OVER_CLIFF_WATER` 分支多余的 `durability != null` 约束（修复 `AuthoredDeathEffectTest` 悬浮 unit 死亡爆炸退回），并恢复 `NavalInterceptionRules` 非水军拦截体允许空 `ammoActions`（修复双态起降炮艇反核弹药置入降落态时的校验退回）；
+  - `UnitRegistration` 对展台/挂载覆写的模块化蜘蛛底盘保留 `spawn.height`，修正《展览长廊》静态/活体蜘蛛初始悬浮偏移。
+
+### 技术
+
+- **全员自省、声音总检、双轨真 GL 视觉终审与全矩阵回归**：
+  - 新增 `EngP019009FullRosterAndAiAuditTest`（校验 115 单位/112 标准身份 `0` 差额、18 项别名与双语闭合、AI `Tech Tree DAG` 自省全图可达、`#1~#21` 非生物世界声音 `19/19` 覆盖与 9 种实验单位端到端生产/转换/反核/着陆开火）与 `EngP019009FinalDualTrackGalleryTest`（115 单位双轨绑定及《展览长廊》96 张真 GL 静/动/打靶原图）；同步更新 `EngP019008EcoDefenseCoreModTest`、`UiP004Phase6BAssetsAndSoundsTest`、`VisualAssetPlaceholderTest` 与 `PcOriginalDirectLaunchTest`。
+  - 经独立全新视觉终审审查（30 张核心原图逐张核阅 `APPROVE`）与独立非作者代码/合规终审（`APPROVE`，`0 Blocking / 0 Minor`）；终改定稿后重跑 `public_batch.py --kind long`（33 场景 `249.51s` 全通过）、`public_batch.py --kind pr`（7 套件 163 场景 `771.62s` 全通过）、`quick_test.py --dev-ab`（10 场景 `41.10s` 全通过）、全量 `:core:test`（454 套件 `1713/1713` 全通过）、`:client:test`（769/770，仅既有上游 `CollisionBoxViewTest#2`）、`:pc:test`（263 项中 248 通过、3 跳过、12 项 `JsonlEvidenceTest` 因独立工作树不含仓外 `.scratch` 私有夹具未通过）、`:pc:installDist`、`:android:assembleDebug`、`verify_apk.py`（14/14）、`:android:verifySandboxHostChecks`（81+263+59+11 全绿）与双根 `workspace_layout.py`（`ok=true`）；保持 `phase-seven-sandbox`、`core/navigation`、三端默认包常量 `"phase-seven.json"`、`Commands`/`CommandExecution`/`MatchRuleEngine`/`core/knowledge` 与 `#22~#30` 客户端音效零触碰。
+
+---
+
 ## v0.6.32 (2026-11-30 12:41)
 
 ### 新增

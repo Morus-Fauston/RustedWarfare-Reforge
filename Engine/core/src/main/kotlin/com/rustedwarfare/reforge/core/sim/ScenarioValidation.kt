@@ -311,7 +311,8 @@ internal object ScenarioValidation {
             }
             definition.deathExplosion?.let { profile ->
                 val qualified = when {
-                    profile.authored -> (m.type == MovementType.HOVER && definition.combat != null && !attachedProfile) ||
+                    profile.authored -> (m.type in setOf(MovementType.HOVER, MovementType.WATER, MovementType.OVER_CLIFF_WATER) &&
+                        definition.combat != null && !attachedProfile) ||
                         (definition.building != null && m.type == MovementType.NONE && definition.durability != null && !profile.nuclear)
                     profile.nuclear -> spiderWork && definition.durability != null
                     else -> definition.building != null && m.type == MovementType.NONE && definition.durability != null
@@ -393,16 +394,20 @@ internal object ScenarioValidation {
                 m.maxTurnSpeed, m.turnAcceleration)
             val navalHull = definition.combat != null && m.type == MovementType.WATER
             val authoredSurface = definition.authoredWaterCombat
+            val customMobileNaval = definition.className == "CustomUnitMetadata" &&
+                definition.production?.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.AUTHORED_MOBILE
             if (authoredSurface && (m.type != MovementType.WATER || definition.combat == null ||
                     definition.className != "CustomUnitMetadata" && !roles || !ASCII_ID_REGEX.matches(definition.id) ||
                     definition.radius <= 0.0 || !definition.displayRadius.isFinite() || definition.displayRadius <= 0.0 ||
                     !definition.imageScale.isFinite() || definition.imageScale <= 0.0 || definition.totalFrames <= 0 ||
                     definition.fixedUnderwaterTarget != null || definition.building != null ||
-                    (definition.production != null && !roles &&
-                        !(definition.className == "CustomUnitMetadata" &&
-                            definition.production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.AUTHORED_MOBILE)) ||
-                    definition.builder != null && !roles || definition.construction != null || definition.income != null ||
-                    definition.upgrades != null || definition.deathExplosion != null || definition.pointDefense != null ||
+                    (definition.production != null && !roles && !customMobileNaval) ||
+                    definition.builder != null && !roles && !customMobileNaval ||
+                    definition.construction != null ||
+                    definition.income != null && !customMobileNaval ||
+                    definition.upgrades != null ||
+                    definition.deathExplosion != null && !customMobileNaval ||
+                    definition.pointDefense != null && !customMobileNaval ||
                     definition.mech != null || definition.rotor != null || m.flight != null ||
                     definition.directHitTargetKind != DirectHitTargetKind.ORDINARY))
                 return SimulationError("unsupported-unit", "Expected finite authored surface combat without unsupported capability combinations")

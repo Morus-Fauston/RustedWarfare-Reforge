@@ -1,0 +1,90 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "abilities": [
+    {
+      "name": "shield",
+      "type": "shield",
+      "maximum": 5000,
+      "regeneration": 0.25,
+      "directional": true
+    }
+  ],
+  "core": {
+    "name": "experimentalHoverTank",
+    "class": "CustomUnitMetadata",
+    "displayText": "Shielded Hovertank",
+    "displayText_zh": "概念型悬浮坦克",
+    "displayDescription": "[[Very heavily armed with shield]] [[Can attack ground and air]]  [[Able to move over water]]",
+    "displayDescription_zh": "[[高度全副武装并带有护盾]] [[可以攻击地面和空中单位]] [[能在水上移动]]",
+    "price": 21000,
+    "maxHp": 3500,
+    "mass": 80000,
+    "techLevel": 3,
+    "buildSpeed": 0.0002,
+    "radius": 30,
+    "displayRadius": 31,
+    "transportSlotsNeeded": 5,
+    "isBio": false,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "unit_explode"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/experimentalHoverTank/experimental-hovertank.png",
+    "image_turret": "../assets/experimentalHoverTank/experimental-hovertank-turret.png",
+    "image_shield": "../assets/experimentalHoverTank/experimental-hovertank-shield.png",
+    "image_wreak": "../assets/experimentalHoverTank/experimental-hovertank-dead.png"
+  },
+  "movement": {
+    "movementType": "HOVER",
+    "moveSpeed": 0.6,
+    "moveAccelerationSpeed": 0.02,
+    "moveDecelerationSpeed": 0.02,
+    "maxTurnSpeed": 1.1,
+    "turnAcceleration": 0.03,
+    "targetHeight": 4,
+    "targetHeightDrift": 1.5,
+    "canTurnInPlace": false,
+    "linearThrottle": true,
+    "reverseSpeedPercentage": 0.55,
+    "collisionShape": "capsule",
+    "collisionLength": 62,
+    "collisionWidth": 40
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackLandUnits": true,
+    "canAttackFlyingUnits": true,
+    "canAttackUnderwaterUnits": false,
+    "maxAttackRange": 180,
+    "shootDelay": 8,
+    "turretSize": 18,
+    "turretTurnSpeed": 1.5
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": 0,
+      "y": 0,
+      "projectile": "arc",
+      "warmup": 8,
+      "recoilOffset": 0,
+      "recoilOutTime": 1,
+      "recoilReturnTime": 1
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "arc",
+      "directDamage": 380,
+      "life": 21,
+      "speed": 0,
+      "instant": true,
+      "instantReuseLast": true,
+      "lightingEffect": true,
+      "beamImage": "../assets/aaBeamGunship/aa_beam.png",
+      "beamStartImage": "../assets/aaBeamGunship/aa_beam_start.png",
+      "beamEndImage": "../assets/aaBeamGunship/aa_beam_end.png"
+    }
+  ]
+}

@@ -104,8 +104,12 @@ internal object ModularSpiderRules {
     fun mobileConstruction(unit: UnitDefinition): ConstructionProfile? {
         val build = unit.build ?: return null
         val qualified = when (unit.id) {
-            "builder" -> unit.className == "NativeBuilderFixture" && build == BuildProfile(500L, .002f)
-            "hovercraft" -> unit.transport == TransportProfile.NATIVE_HOVERCRAFT && build == BuildProfile(600L, .003f)
+            "builder" -> (unit.className == "NativeBuilderFixture" ||
+                (unit.className == "CustomUnitMetadata" && unit.builder != null && unit.building == null)) &&
+                build == BuildProfile(500L, .002f)
+            "hovercraft" -> (unit.transport == TransportProfile.NATIVE_HOVERCRAFT ||
+                (unit.transport == TransportProfile.AUTHORED && unit.movement.type == MovementType.HOVER)) &&
+                build == BuildProfile(600L, .003f)
             "bomber" -> BomberRules.supports(unit)
             else -> false
         }

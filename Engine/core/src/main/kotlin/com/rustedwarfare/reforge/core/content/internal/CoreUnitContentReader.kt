@@ -643,7 +643,16 @@ internal object CoreUnitContentReader {
         val turretScale = number("graphics", "turretImageScale", 1.0, positive = true)
         val canAttack = optionalBoolean("attack", "canAttack", weaponSections.isNotEmpty())
         val combat = if (canAttack && weaponSections.isNotEmpty()) {
-            val attackDefaultLand = optionalBoolean("attack", "canAttackLandUnits", true)
+            fun parseLandAttack(section: String, defaultFlag: Boolean, defaultCond: WeaponCondition?): Pair<Boolean, WeaponCondition?> {
+                val raw = sections[section]?.get("canAttackLandUnits")?.trim() ?: return defaultFlag to defaultCond
+                return when (raw) {
+                    "true" -> true to null
+                    "false" -> false to null
+                    "NOT_FLYING", "if not self.flying", "not self.flying" -> true to WeaponCondition.NOT_FLYING
+                    else -> invalid(ContentErrorCode.UNSUPPORTED_FEATURE, section, "canAttackLandUnits", raw, "Expected boolean or flying condition")
+                }
+            }
+            val (attackDefaultLand, attackDefaultLandCondition) = parseLandAttack("attack", true, null)
             val attackDefaultAir = optionalBoolean("attack", "canAttackFlyingUnits", false)
             val attackDefaultSub = optionalBoolean("attack", "canAttackUnderwaterUnits", false)
             val defaultTurretSize = number("attack", "turretSize", 0.0)
@@ -684,6 +693,7 @@ internal object CoreUnitContentReader {
                     )
                 } else null
                 val hasLaserPd = sections[w]?.containsKey("laserDefenceEnergyUse") == true
+                val (weaponLandAttack, landCondition) = parseLandAttack(w, attackDefaultLand, attackDefaultLandCondition)
                 NamedWeaponDefinition(
                     name = w.removePrefix("turret_"),
                     projectileName = projName,
@@ -703,7 +713,7 @@ internal object CoreUnitContentReader {
                     fireSound = fireSound,
                     minimumRange = number(w, "limitingMinRange", 0.0),
                     maximumRange = sections[w]?.get("limitingRange")?.let { number(w, "limitingRange", positive = true) },
-                    canAttackLandUnits = optionalBoolean(w, "canAttackLandUnits", attackDefaultLand),
+                    canAttackLandUnits = weaponLandAttack,
                     canAttackFlyingUnits = optionalBoolean(w, "canAttackFlyingUnits", attackDefaultAir),
                     canAttackUnderwaterUnits = optionalBoolean(w, "canAttackUnderwaterUnits", attackDefaultSub),
                     warmup = number(w, "warmup", 0.0),
@@ -735,6 +745,7 @@ internal object CoreUnitContentReader {
                     },
                     interception = interception,
                     condition = condition,
+                    landCondition = landCondition,
                     chargeEffectImagePath = resolveImage(w, "chargeEffectImage", optional = true),
                 )
             }
@@ -780,6 +791,7 @@ internal object CoreUnitContentReader {
             loaded,
             otherTypes = setOf("pointDefense", "blink", "transport", "navalInterception", "deathExplosion", "repairBay", "nuclearSilo"),
         )
+        val blink = BlinkContent.read(path, loaded)
         val deathExplosion = DeathExplosionContent.read(path, loaded)
         val repairBayAbility = sections.entries.filter { (sec, vals) -> sec.startsWith("ability_") && vals["type"] == "repairBay" }
         if (repairBayAbility.size > 1) {
@@ -962,7 +974,8 @@ internal object CoreUnitContentReader {
                 }
             }
         } else emptyList()
-        val customActions = if (customActionDefs.isNotEmpty()) CustomActionsProfile(customActionDefs) else null
+        val allCustomActionDefs = customActionDefs + blink?.actions()?.actions.orEmpty()
+        val customActions = if (allCustomActionDefs.isNotEmpty()) CustomActionsProfile(allCustomActionDefs) else null
 
         val turretLaserPd = weaponSections.mapNotNull { w ->
             val sec = sections[w] ?: return@mapNotNull null
@@ -1154,6 +1167,7 @@ internal object CoreUnitContentReader {
             mech = mech,
             rotor = rotor,
             shield = shield,
+            blink = blink,
             shieldImagePath = resolveImage("graphics", "image_shield", optional = true),
             shadowImagePath = resolveImage("graphics", "image_shadow", optional = true),
             transport = transport,

@@ -18,7 +18,8 @@ internal object UnitRegistration {
         val definition = input.unitDefinitions.getValue(spawn.typeId)
         val chassis = definition.attachmentLayout != null && !spawn.exhibitionPedestal
         val resolvedHeight = when {
-            chassis -> UnitAttachments.OPENING_HEIGHT
+            chassis -> if (spawn.exhibitionKeepAlive || spawn.initialAttachmentOverrides.isNotEmpty()) spawn.height
+                else UnitAttachments.OPENING_HEIGHT
             spawn.initialSubmarineSurfaced == true ->
                 definition.movement.flight?.startingHeightOffset
                     ?: definition.effectiveSubmersible?.surfaceHeight

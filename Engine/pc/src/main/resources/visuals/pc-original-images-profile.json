@@ -11768,7 +11768,10 @@
       "body": "p6b-experimental-hovertank",
       "turret": "p6b-experimental-hovertank-turret",
       "shield": "p6b-experimental-hovertank-shield",
-      "dead": "p6b-experimental-hovertank-dead"
+      "dead": "p6b-experimental-hovertank-dead",
+      "beam": "aa-beam-beam",
+      "beamStart": "aa-beam-beamStart",
+      "beamEnd": "aa-beam-beamEnd"
     },
     "combatEngineer": {
       "body": "p6b-combat-engineer-base",

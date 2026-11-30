@@ -1,0 +1,270 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "abilities": [
+    {
+      "name": "transport",
+      "type": "transport",
+      "capacity": 5,
+      "passengerMovement": "LAND",
+      "unloadTerrain": "land",
+      "unloadTicks": 30
+    },
+    {
+      "name": "blink",
+      "type": "blink",
+      "range": 700,
+      "chargeTicks": 210,
+      "cooldownTicks": 1500,
+      "unlockCredits": 10000,
+      "unlockTicks": 3000,
+      "locked": false,
+      "queueSpeed": 3.0
+    }
+  ],
+  "core": {
+    "name": "experimentalGunship",
+    "class": "CustomUnitMetadata",
+    "displayText": "Support Hovertank",
+    "displayText_zh": "实验悬浮型气垫船",
+    "displayDescription": "[[Builds units]] [[Land and air attack]] [[Anti-nuke defence]] [[Can add blink module]] [[Can transport units]] [[Built-in fabricator]] [[Deploy for extra range, shield and nano]]",
+    "displayDescription_zh": "[[可建造单位]] [[对地与对陆攻击]] [[反核防御]] [[可添加瞬移模块]] [[可运输单位]] [[部署可获得额外的射程、火力和护盾]]",
+    "price": 140000,
+    "maxHp": 8000,
+    "mass": 90000,
+    "techLevel": 1,
+    "buildSpeed": 0.0002,
+    "radius": 45,
+    "displayRadius": 45,
+    "isBio": false,
+    "fogOfWarSightRange": 20,
+    "generation_credits": 30,
+    "generation_delay": 40,
+    "isBuilder": true,
+    "autoRepair": true,
+    "canRepairBuildings": true,
+    "canRepairUnits": true,
+    "canReclaimResources": false,
+    "nanoRange": 205,
+    "nanoRepairSpeed": 0.2,
+    "nanoBuildSpeed": 4,
+    "nanoFactorySpeed": 3,
+    "mainNanoTurret": "nano",
+    "constructionTypes": "builder,scout,hoverTank,heavyHoverTank,combatEngineer,extractorT1,landFactory,seaFactory,laserDefence,outpostT1,c_turret_t1,c_turret_t2_gun,c_turret_t1_artillery,c_antiAirTurret,c_antiAirTurretT2",
+    "nanoConstructionTypes": "builder,scout,hoverTank,heavyHoverTank,combatEngineer",
+    "exitProfile": "AUTHORED_MOBILE",
+    "productionUnits": "builder,scout,hoverTank,heavyHoverTank,combatEngineer",
+    "death_sound_event": "unit_explode"
+  },
+  "actions": [
+    {
+      "name": "deploy",
+      "text": "Deploy",
+      "convertTo": "experimentalGunshipLanded",
+      "buildSpeed": "3s",
+      "whenBuilding_cannotMove": true,
+      "highPriorityQueue": true
+    },
+    {
+      "name": "buildAntiNuke",
+      "text": "Build Anti-Nuke",
+      "price": 5000,
+      "buildSpeed": 0.00023333333,
+      "addResources": "ammo=1",
+      "allowMultipleInQueue": true
+    }
+  ],
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/experimentalGunship/body.png",
+    "image_wreak": "../assets/experimentalGunship/body-dead.png",
+    "image_turret": "../assets/shared/mega_tank_turret2.png"
+  },
+  "arms": [
+    {
+      "name": "1",
+      "x": -29,
+      "y": -22,
+      "image_end": "../assets/experimentalGunship/turbine.png",
+      "spinRate": 14
+    },
+    {
+      "name": "2",
+      "x": -34,
+      "y": 19,
+      "image_end": "../assets/experimentalGunship/turbine.png",
+      "spinRate": 14
+    },
+    {
+      "name": "3",
+      "x": 29,
+      "y": -22,
+      "image_end": "../assets/experimentalGunship/turbine.png",
+      "spinRate": -14
+    },
+    {
+      "name": "4",
+      "x": 34,
+      "y": 19,
+      "image_end": "../assets/experimentalGunship/turbine.png",
+      "spinRate": -14
+    },
+    {
+      "name": "7",
+      "x": 0,
+      "y": -17,
+      "image_end": "../assets/experimentalGunship/door.png",
+      "drawUnderUnits": true
+    }
+  ],
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": true,
+    "canAttackLandUnits": true,
+    "canAttackUnderwaterUnits": false,
+    "turretSize": 15,
+    "turretTurnSpeed": 4,
+    "maxAttackRange": 320,
+    "shootDelay": 25,
+    "turretMultiTargeting": true
+  },
+  "weapons": [
+    {
+      "name": "nano",
+      "x": 18,
+      "y": -4,
+      "warmup": 30,
+      "turnSpeed": 4,
+      "size": 8,
+      "image": "../assets/shared/nano_turret.png",
+      "canShoot": false,
+      "projectile": "1"
+    },
+    {
+      "name": "2",
+      "x": -13,
+      "y": 30,
+      "idleDir": -22,
+      "canAttackFlyingUnits": true,
+      "canAttackLandUnits": true,
+      "canAttackUnderwaterUnits": false,
+      "image_drawOffsetY": 6,
+      "size": 20,
+      "shoot_sound_event": "plasma_fire",
+      "shoot_sound_vol": 0.05,
+      "turnSpeed": 2,
+      "limitingRange": 260,
+      "projectile": "1"
+    },
+    {
+      "name": "3",
+      "x": 13,
+      "y": 30,
+      "idleDir": 22,
+      "canAttackFlyingUnits": true,
+      "canAttackLandUnits": true,
+      "canAttackUnderwaterUnits": false,
+      "image_drawOffsetY": 6,
+      "size": 20,
+      "shoot_sound_event": "plasma_fire",
+      "shoot_sound_vol": 0.05,
+      "turnSpeed": 2,
+      "limitingRange": 260,
+      "warmup": 7,
+      "linkDelayWithTurret": "2",
+      "projectile": "1"
+    },
+    {
+      "name": "main",
+      "x": 0,
+      "y": 6,
+      "projectile": "main",
+      "image": "../assets/shared/experimental_tank_turret3.png",
+      "image_drawOffsetY": 12,
+      "canAttackFlyingUnits": false,
+      "canAttackLandUnits": true,
+      "canAttackUnderwaterUnits": false,
+      "delay": 110,
+      "warmup": 20,
+      "idleDir": 0,
+      "shoot_sound_event": "large_gun_fire2",
+      "shoot_sound_vol": 0.3,
+      "chargeEffectImage": "../assets/shared/lighting_charge.png",
+      "size": 32,
+      "turnSpeedAcceleration": 0.1,
+      "turnSpeed": 3,
+      "recoilOffset": -2,
+      "recoilOutTime": 3,
+      "recoilReturnTime": 38
+    },
+    {
+      "name": "antiNuke",
+      "x": 0,
+      "y": -20,
+      "canShoot": false,
+      "idleDir": 0,
+      "invisible": true,
+      "projectile": "antiNukeMissile",
+      "interceptProjectiles_withTags": "nuke",
+      "interceptProjectiles_andTargetingGroundUnderDistance": 500,
+      "interceptProjectiles_andUnderDistance": 1600,
+      "interceptProjectiles_andOverHeight": 50,
+      "shoot_sound_event": "nuke_launch",
+      "shoot_sound_vol": 0.15,
+      "size": 1,
+      "turnSpeed": 40
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "1",
+      "directDamage": 35,
+      "life": 70,
+      "speed": 7,
+      "frame": 11
+    },
+    {
+      "name": "main",
+      "directDamage": 190,
+      "areaDamage": 160,
+      "areaRadius": 75,
+      "life": 80,
+      "speed": 10,
+      "targetSpeed": 16,
+      "targetSpeedAcceleration": 0.7,
+      "drawType": 2,
+      "frame": 4,
+      "drawSize": 1.5
+    },
+    {
+      "name": "antiNukeMissile",
+      "directDamage": 600,
+      "life": 99999,
+      "speed": 0.2,
+      "targetSpeed": 6.5,
+      "targetSpeedAcceleration": 0.05,
+      "ballistic": true,
+      "ballistic_delaymove_height": 80,
+      "ballistic_height": 110,
+      "frame": 10,
+      "drawType": 0,
+      "deflectionPower": -1,
+      "color": "#FFEEEE00"
+    }
+  ],
+  "movement": {
+    "movementType": "HOVER",
+    "moveSpeed": 0.4,
+    "targetHeight": 5,
+    "targetHeightDrift": 1.0,
+    "heightChangeRate": 0.02,
+    "moveAccelerationSpeed": 0.01,
+    "moveDecelerationSpeed": 0.01,
+    "landOnGround": "false",
+    "maxTurnSpeed": 0.8,
+    "turnAcceleration": 0.01,
+    "moveSlidingMode": true,
+    "moveIgnoringBody": true,
+    "moveSlidingDir": 180,
+    "slowDeathFall": true
+  }
+}

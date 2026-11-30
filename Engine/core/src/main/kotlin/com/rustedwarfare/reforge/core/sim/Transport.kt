@@ -36,7 +36,7 @@ internal object Transport {
                 (definition.movement.type in setOf(MovementType.HOVER, MovementType.NONE) ||
                     definition.movement.type == MovementType.AIR &&
                     (RoleCompositionRules.usesRoles(definition) ||
-                        (definition.className == "CustomUnitMetadata" && definition.combat == null &&
+                        (definition.className == "CustomUnitMetadata" &&
                             definition.rotor == null && definition.amphibiousJet == null)) &&
                     definition.movement.flight?.isValid() == true) &&
                 definition.attachmentModule == null && definition.attachmentLayout == null
