@@ -1,0 +1,72 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "gunShip",
+    "class": "CustomUnitMetadata",
+    "displayText": "Gun Ship",
+    "displayText_zh": "武装直升机",
+    "displayDescription": "[[Can attack ground only]]  [[Strong attack]]  [[Heavily armored]]",
+    "displayDescription_zh": "[[只能攻击地面单位]] [[攻击力强]] [[全副武装]]",
+    "price": 800,
+    "maxHp": 260,
+    "mass": 3000,
+    "techLevel": 2,
+    "buildSpeed": 0.001,
+    "radius": 15,
+    "displayRadius": 15,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "unit_explode"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/gunShip/gunship.png",
+    "image_wreak": "../assets/gunShip/gunship-dead.png",
+    "image_shadow": "../assets/gunShip/gunship-shadow.png"
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackLandUnits": true,
+    "canAttackFlyingUnits": false,
+    "canAttackUnderwaterUnits": false,
+    "turretSize": 15,
+    "turretTurnSpeed": 99,
+    "maxAttackRange": 140,
+    "shootDelay": 40
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": 0,
+      "y": 0,
+      "projectile": "1",
+      "size": 15,
+      "turnSpeed": 99,
+      "recoilOffset": 0,
+      "shoot_sound_event": "firing4",
+      "shoot_sound_vol": 0.3
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "1",
+      "directDamage": 35,
+      "life": 80,
+      "speed": 4,
+      "color": "#ff96e6",
+      "drawSize": 1
+    }
+  ],
+  "movement": {
+    "movementType": "AIR",
+    "moveSpeed": 1.4,
+    "moveAccelerationSpeed": 0.2,
+    "moveDecelerationSpeed": 0.1,
+    "maxTurnSpeed": 4.0,
+    "turnAcceleration": 0.4,
+    "moveSlidingMode": true,
+    "moveIgnoringBody": true,
+    "reverseSpeedPercentage": 0.1,
+    "targetHeight": 20,
+    "targetHeightDrift": 1
+  }
+}

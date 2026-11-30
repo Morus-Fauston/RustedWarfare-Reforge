@@ -1099,6 +1099,7 @@ internal class CombatSimulation(private val context: SimulationContext) {
         }
         if (target.definition.movement.type == MovementType.AIR && target.amphibiousState == null &&
             target.definition.transport != TransportProfile.NATIVE_DROPSHIP &&
+            target.definition.movement.flight?.slowDeathFall != true &&
             target.definition.afterburn == null
         ) target.height = 0.0
         target.angularVelocity = 0.0

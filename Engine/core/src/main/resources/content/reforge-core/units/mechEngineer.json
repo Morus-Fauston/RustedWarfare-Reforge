@@ -28,7 +28,7 @@
     "mainNanoTurret": "nanoTurret",
     "generation_credits": 1,
     "generation_delay": 40,
-    "constructionTypes": "mechFactory,mechFactoryT2,mechGun",
+    "constructionTypes": "mechFactory,mechFactoryT2,airFactory,seaFactory,mechGun",
     "nanoConstructionTypes": "mechGun",
     "death_sound_event": "unit_explode"
   },

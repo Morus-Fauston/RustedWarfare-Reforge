@@ -1,0 +1,102 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "missileShip",
+    "class": "CustomUnitMetadata",
+    "displayText": "Missile Ship",
+    "displayText_zh": "导弹舰",
+    "displayDescription": "[[Can attack ground and air]] [[Light anti-sub torpedos]]",
+    "displayDescription_zh": "[[可以攻击地面和空中单位]] [[带有轻型反潜艇鱼雷]]",
+    "price": 900,
+    "maxHp": 350,
+    "mass": 3000,
+    "techLevel": 1,
+    "buildSpeed": 0.001,
+    "radius": 15,
+    "displayRadius": 13,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "unit_explode"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/missileShip/scout-ship.png",
+    "image_wreak": "../assets/missileShip/scout-ship-dead.png"
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackLandUnits": true,
+    "canAttackFlyingUnits": true,
+    "canAttackUnderwaterUnits": true,
+    "turretSize": 6,
+    "turretTurnSpeed": 99,
+    "maxAttackRange": 200,
+    "shootDelay": 170
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": 0,
+      "y": 6,
+      "projectile": "missile",
+      "size": 6,
+      "delay": 170,
+      "turnSpeed": 99,
+      "turnSpeedAcceleration": 0.1,
+      "invisible": true,
+      "canAttackLandUnits": true,
+      "canAttackFlyingUnits": true,
+      "canAttackUnderwaterUnits": false,
+      "shoot_sound_event": "missile_fire",
+      "shoot_sound_vol": 0.8
+    },
+    {
+      "name": "2",
+      "x": 0,
+      "y": 6,
+      "projectile": "torpedo",
+      "linkDelayWithTurret": "1",
+      "size": 6,
+      "turnSpeed": 99,
+      "turnSpeedAcceleration": 0.1,
+      "invisible": true,
+      "canAttackLandUnits": false,
+      "canAttackFlyingUnits": false,
+      "canAttackUnderwaterUnits": true,
+      "shoot_sound_event": "missile_fire",
+      "shoot_sound_vol": 0.8
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "missile",
+      "directDamage": 62,
+      "life": 190,
+      "speed": 2,
+      "color": "#ffe6e6",
+      "drawSize": 1
+    },
+    {
+      "name": "torpedo",
+      "directDamage": 42,
+      "life": 220,
+      "speed": 1.9,
+      "deflectionPower": -1,
+      "color": "#ff9632",
+      "drawSize": 1
+    }
+  ],
+  "movement": {
+    "movementType": "WATER",
+    "moveSpeed": 1.2,
+    "moveAccelerationSpeed": 0.05,
+    "moveDecelerationSpeed": 0.1,
+    "maxTurnSpeed": 1.9,
+    "turnAcceleration": 0.2,
+    "canTurnInPlace": false,
+    "linearThrottle": true,
+    "reverseSpeedPercentage": 0.55,
+    "collisionShape": "capsule",
+    "collisionLength": 42,
+    "collisionWidth": 14
+  }
+}

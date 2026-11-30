@@ -1,0 +1,90 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "lightSub",
+    "class": "CustomUnitMetadata",
+    "displayText": "Underwater Probe",
+    "displayText_zh": "水下探测器",
+    "displayDescription": "[[Very weak]] [[Light torpedo attack only]]",
+    "displayDescription_zh": "[[非常弱]] [[只能使用轻型鱼雷攻击]]",
+    "price": 450,
+    "maxHp": 80,
+    "mass": 1000,
+    "techLevel": 1,
+    "buildSpeed": 0.005,
+    "radius": 7,
+    "displayRadius": 7,
+    "isBio": false,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "unit_explode_old"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/lightSub/light-sub-base.png",
+    "image_wreak": "../assets/lightSub/light-sub-base-dead.png",
+    "imageScale": 0.6
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": false,
+    "canAttackLandUnits": true,
+    "canAttackUnderwaterUnits": true,
+    "turretSize": 20,
+    "turretTurnSpeed": 1.5,
+    "maxAttackRange": 100,
+    "shootDelay": 100
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": 0,
+      "y": 0,
+      "projectile": "torpedo",
+      "canShoot": false,
+      "invisible": true
+    },
+    {
+      "name": "2",
+      "x": 0,
+      "y": 4,
+      "attachedTo": "1",
+      "slave": true,
+      "idleDir": 0,
+      "projectile": "torpedo",
+      "size": 1.1,
+      "turnSpeed": 15,
+      "invisible": true,
+      "canAttackFlyingUnits": false,
+      "canAttackLandUnits": true,
+      "canAttackUnderwaterUnits": true,
+      "shoot_sound_event": "missile_fire",
+      "shoot_sound_vol": 0.15
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "torpedo",
+      "directDamage": 10,
+      "life": 250,
+      "speed": 0.2,
+      "targetSpeed": 1.6,
+      "targetSpeedAcceleration": 0.03,
+      "drawSize": 0.9,
+      "color": "#1E1E96",
+      "deflectionPower": -1,
+      "largeHitEffect": true
+    }
+  ],
+  "movement": {
+    "movementType": "WATER",
+    "moveSpeed": 0.7,
+    "moveAccelerationSpeed": 0.02,
+    "moveDecelerationSpeed": 0.03,
+    "maxTurnSpeed": 2.5,
+    "turnAcceleration": 0.05,
+    "canDive": true,
+    "surfaceHeight": 1.0,
+    "submergedHeight": -8.0,
+    "submergedSpeed": 0.7
+  }
+}

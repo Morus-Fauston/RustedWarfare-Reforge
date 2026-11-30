@@ -1,0 +1,130 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "abilities": [
+    {
+      "name": "shield",
+      "type": "shield",
+      "maximum": 450,
+      "regeneration": 0.15
+    }
+  ],
+  "core": {
+    "name": "heavyInterceptor",
+    "class": "CustomUnitMetadata",
+    "displayText": "Heavy Interceptor",
+    "displayText_zh": "重型拦截机",
+    "displayDescription": "[[Very Fast]] [[Can attack air only]] [[Heavily armed with shield]] [[Shield weak vs lightning]]",
+    "displayDescription_zh": "[[移动速度快]] [[只能攻击空中单位]] [[全副武装并带有护盾]] [[电击可绕过防护盾]]",
+    "price": 1200,
+    "maxHp": 150,
+    "mass": 6000,
+    "techLevel": 2,
+    "buildSpeed": 0.001,
+    "radius": 14,
+    "displayRadius": 14,
+    "isBio": false,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "unit_explode"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/heavyInterceptor/heavy-interceptor-base2.png",
+    "image_wreak": "../assets/heavyInterceptor/heavy-interceptor-base-dead.png",
+    "image_turret": "../assets/heavyInterceptor/heavy-interceptor-turret.png",
+    "image_shadow": "../assets/heavyInterceptor/heavy-interceptor-base2.png",
+    "shadowOffsetX": 1,
+    "shadowOffsetY": 1,
+    "lock_body_rotation_with_main_turret": true
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": true,
+    "canAttackLandUnits": false,
+    "canAttackUnderwaterUnits": false,
+    "maxAttackRange": 170,
+    "shootDelay": 20,
+    "turretRotateWithBody": true
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": 0,
+      "y": 0,
+      "idleDir": 0,
+      "projectile": "1",
+      "size": 10,
+      "turnSpeed": 3.7,
+      "turnSpeedAcceleration": 0.5,
+      "canShoot": false,
+      "invisible": true
+    },
+    {
+      "name": "2",
+      "x": 6,
+      "y": 13,
+      "attachedTo": "1",
+      "slave": true,
+      "projectile": "1",
+      "size": 1,
+      "turnSpeed": 0,
+      "turnSpeedAcceleration": 1,
+      "recoilOffset": -1,
+      "recoilOutTime": 3,
+      "recoilReturnTime": 10,
+      "warmup": 200,
+      "warmupCallDownRate": 1,
+      "warmupNoReset": true,
+      "warmupShootDelayTransfer": 10,
+      "shoot_sound_event": "plasma_fire",
+      "shoot_sound_vol": 0.06
+    },
+    {
+      "name": "3",
+      "x": -7,
+      "y": 13,
+      "attachedTo": "1",
+      "slave": true,
+      "projectile": "1",
+      "size": 1,
+      "turnSpeed": 0,
+      "turnSpeedAcceleration": 1,
+      "linkDelayWithTurret": "2",
+      "recoilOffset": -1,
+      "recoilOutTime": 3,
+      "recoilReturnTime": 10,
+      "warmup": 200,
+      "warmupCallDownRate": 1,
+      "warmupNoReset": true,
+      "warmupShootDelayTransfer": 10,
+      "shoot_sound_event": "plasma_fire",
+      "shoot_sound_vol": 0.06
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "1",
+      "directDamage": 12,
+      "life": 100,
+      "speed": 7,
+      "frame": 11,
+      "drawSize": 1,
+      "lightColor": "#eefbff",
+      "lightSize": 0.4
+    }
+  ],
+  "movement": {
+    "movementType": "AIR",
+    "moveSpeed": 2.5,
+    "moveAccelerationSpeed": 0.07,
+    "moveDecelerationSpeed": 0.1,
+    "maxTurnSpeed": 5.0,
+    "turnAcceleration": 0.3,
+    "reverseSpeedPercentage": 0.75,
+    "targetHeight": 20,
+    "targetHeightDrift": 1,
+    "moveSlidingMode": true,
+    "moveIgnoringBody": true,
+    "moveSlidingDir": 181,
+    "slowDeathFall": true
+  }
+}

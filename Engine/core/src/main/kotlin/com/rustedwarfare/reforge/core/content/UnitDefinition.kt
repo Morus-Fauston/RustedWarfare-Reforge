@@ -481,7 +481,8 @@ data class HoverProfile(val targetHeight: Double = 4.0, val heightDrift: Double 
 }
 
 data class FlightProfile(val targetHeight: Double, val heightDrift: Double,
-    val heightChangeRate: Double, val startingHeightOffset: Double, val landWhenStationary: Boolean = false) {
+    val heightChangeRate: Double, val startingHeightOffset: Double, val landWhenStationary: Boolean = false,
+    val slowDeathFall: Boolean = false) {
     fun isValid(): Boolean = listOf(targetHeight, heightDrift, heightChangeRate, startingHeightOffset).all { it.isFinite() } &&
         targetHeight >= 0.0 && heightDrift >= 0.0 && startingHeightOffset >= 0.0 &&
         (targetHeight + heightDrift).isFinite() && (heightChangeRate == -1.0 || heightChangeRate >= 0.0)
@@ -593,6 +594,19 @@ fun UnitDefinition.canConstruct(target: UnitDefinition): Boolean {
         construction.price >= 0L && construction.rate.isFinite() && construction.rate > 0f
 }
 enum class FactoryExitProfile { NATIVE_LAND, CUSTOM_MECH, NATIVE_AIR, NATIVE_SEA, CUSTOM_NAUTILUS, NATIVE_EXPERIMENTAL, AUTHORED_MOBILE }
+
+/** Orthogonal air-factory product admission across authored and native flight/transport/recon capabilities. */
+internal fun acceptsNativeAirProduct(product: UnitDefinition): Boolean {
+    if (BomberRules.supports(product)) return true
+    if (product.movement.type != MovementType.AIR) return false
+    return product.transport == TransportProfile.NATIVE_DROPSHIP ||
+        (product.transport == TransportProfile.AUTHORED && product.transportSettings?.isValid() == true) ||
+        product.authoredAirCombat ||
+        (product.combat != null && (product.rotor != null || product.amphibiousJet != null ||
+            (product.afterburn != null && product.combat.projectile.beam != null))) ||
+        (product.combat == null && product.transport == null && product.className == "CustomUnitMetadata" &&
+            product.fogOfWarSightRange >= 15)
+}
 
 /** Author buildings declare their terrain class; native sea factories retain their existing water fallback. */
 val UnitDefinition.foundationMovementType: MovementType

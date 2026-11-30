@@ -1,0 +1,43 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "seaFactory",
+    "class": "CustomUnitMetadata",
+    "displayText": "Sea Factory",
+    "displayText_zh": "海军基地",
+    "displayDescription": "[[Builds sea units.]]  [[Can only be built on water.]]",
+    "displayDescription_zh": "[[生产海上部队]] [[只能建在水面上]]",
+    "maxHp": 1000,
+    "radius": 45,
+    "displayRadius": 45,
+    "isBuilding": true,
+    "footprint": "-1,-1,1,2",
+    "constructionFootprint": "-2,-1,2,4",
+    "foundationMovementType": "WATER",
+    "price": 1000,
+    "buildSpeed": 0.0007,
+    "techLevel": 1,
+    "fogOfWarSightRange": 15,
+    "productionUnits": "builderShip,lightSub,gunBoat,missileShip,hovercraft,battleShip,attackSubmarine",
+    "exitProfile": "NATIVE_SEA",
+    "death_sound_event": "building_explode"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/seaFactory/sea_factory.png",
+    "image_wreak": "../assets/seaFactory/sea_factory_dead.png"
+  },
+  "movement": {
+    "movementType": "NONE"
+  },
+  "actions": [
+    {
+      "name": "upgrade_t2",
+      "convertTo": "seaFactoryT2",
+      "price": 2000,
+      "buildSpeed": 0.0004,
+      "text": "Upgrade T2",
+      "description": "-Allows factory to build Tech 2 sea units"
+    }
+  ]
+}

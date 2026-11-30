@@ -1,0 +1,72 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "gunBoat",
+    "class": "CustomUnitMetadata",
+    "displayText": "Gun Boat",
+    "displayText_zh": "机枪艇",
+    "displayDescription": "[[Fast]] [[Can attack ground]]",
+    "displayDescription_zh": "[[移动速度快]] [[能攻击地面单位]]",
+    "mass": 1500,
+    "price": 300,
+    "maxHp": 170,
+    "buildSpeed": 0.005,
+    "techLevel": 1,
+    "radius": 12,
+    "displayRadius": 10,
+    "isBio": false,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "unit_explode_old"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/gunBoat/gunboat.png",
+    "image_wreak": "../assets/gunBoat/gunboat-wreck.png"
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": false,
+    "canAttackLandUnits": true,
+    "canAttackUnderwaterUnits": false,
+    "turretSize": 8,
+    "turretTurnSpeed": 99,
+    "maxAttackRange": 120,
+    "shootDelay": 60
+  },
+  "weapons": [
+    {
+      "name": "cannon",
+      "x": 0,
+      "y": 0,
+      "projectile": "shell",
+      "shoot_sound_event": "gun_fire",
+      "shoot_sound_vol": 0.15
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "shell",
+      "directDamage": 12,
+      "life": 30,
+      "speed": 8,
+      "color": "#ffb4b4",
+      "drawSize": 1
+    }
+  ],
+  "movement": {
+    "movementType": "WATER",
+    "moveSpeed": 1.5,
+    "moveAccelerationSpeed": 0.06,
+    "moveDecelerationSpeed": 0.2,
+    "maxTurnSpeed": 2.8,
+    "turnAcceleration": 0.35,
+    "moveSlidingMode": false,
+    "moveIgnoringBody": false,
+    "canTurnInPlace": true,
+    "linearThrottle": true,
+    "reverseSpeedPercentage": 0.55,
+    "collisionShape": "capsule",
+    "collisionLength": 24,
+    "collisionWidth": 13
+  }
+}

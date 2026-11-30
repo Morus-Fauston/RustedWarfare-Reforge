@@ -105,8 +105,8 @@ class EngP019006LandMechCoreModTest {
             "mechMinigun" to ExpectedUnitStats(600.0, 800f, 0.08f, 0.0, 5000L, 0.0006f, 23.0, 23.0, 6000.0, MovementType.OVER_CLIFF, 0.6, 20, "机枪机甲", 210.0, 34.0, 55.0, 0f, true, false, false),
             "combatEngineer" to ExpectedUnitStats(1000.0, null, null, 0.0, 3500L, 0.0005f, 17.0, 18.0, 4000.0, MovementType.HOVER, 1.0, 15, "战斗工程师", 170.0, 50.0, 30.0, 0f, true, false, true),
         )
-        assertEquals(29, defs.size)
-        assertEquals(expected.keys, defs.keys)
+        assertTrue(defs.size >= expected.size, "Expected at least ${expected.size} units, got ${defs.size}")
+        assertTrue(defs.keys.containsAll(expected.keys), "Missing batch 1 keys: ${expected.keys - defs.keys}")
 
         for ((id, spec) in expected) {
             val def = defs.getValue(id)

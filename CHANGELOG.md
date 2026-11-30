@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.6.31 (2026-11-30 11:35)
+
+### 新增
+
+- **Built-in `reforge:core` 第二批 27 单位全量收编（空军与海军全产线；`reforge-core/units/*.json`）**：
+  - 按 `DEC-UI004-001` 真值清单与原版 INI/字节码完成空军系 14 份声明（`airFactory`、`airFactoryT2`、`c_helicopter`、`lightGunship`、`c_interceptor`、`dropship`、`gunShip`、`amphibiousJet`、`heavyInterceptor`、`spyDrone`、`missileAirship`、`bomber`、`aaBeamGunship` 及 `aaBeamGunship_afterburn` 双态）与海军系 13 份声明（`seaFactory`、`seaFactoryT2`、`gunBoat`、`hovercraft`、`builderShip`、`battleShip`、`missileShip`、`attackSubmarine`、`lightSub`、`heavySub`、`heavyAAShip`、`heavyBattleship`、`heavyMissileShip`）收编入包（全包累计 56 份单位声明，配齐 24 目录 70 张自有占位 PNG，SHA-256 100% 源自自有占位/测试资产库，同步扩展 `builder`/`combatEngineer`/`mechEngineer` 的 `airFactory`/`seaFactory` 建造菜单）。
+  - 为 `battleShip`、`heavyBattleship`、`missileShip`、`heavyAAShip`、`heavyMissileShip` 与 `builderShip` 全面配置 `ADR-018` 胶囊轮廓、`canTurnInPlace=false`、`linearThrottle=true` 与 `0.55~0.6` 慢速倒车；打通 `builderShip` 跨岸 `+110px` 施工（配独立 `nanoTurnSpeed` 吊臂转向）、`attackSubmarine`/`heavySub`/`lightSub` 潜浮与 `BuoyantDepenetration` 排挤、`heavySub` 二段分裂鱼雷（`torpedo -> torpedoLocked`）、`heavyMissileShip` 移动建造 `lightSub`、`aaBeamGunship` 25 秒加力冷却（`25000ms`）与空能自动回切、`bomber` 地潜双武器与充能折返、`dropship` 高空锁定卸载（须空闲降落 `height < 4f`）及击毁慢速坠落、以及 `hovercraft` 水陆双速（`1.2/1.8` vs `0.9/1.4`）。
+- **空海能力读取、数据化运输与正交产线准入扩展（`UnitDefinition` / `CoreUnitContentReader` / `Transport` / `CombatSimulation` / `ContentPackComposer` / `ScenarioValidation` / `UnitExhibitionGallery`）**：
+  - 在 `CoreUnitContentReader` 接通 `foundationMovementType`、`image_wing_left`/`image_wing_right`、`afterburn` 与 `afterburn_trail_image`、`landOnGround`/`slowDeathFall`、`attackMovement`、`deflectionPower`（支持正数盾破阈值与负数不可偏转）、弹体 `turnSpeed`/`turnSpeedWhenNear` 与 `spawnProjectilesOnEndOfLife`、`waterMoveSpeed`/`waterTurnSpeed`、`shortReverseDistance`、`TransportContent` 及 `parseTimeMillis` 动作毫秒冷却解析（`"25s" -> 25000`）；新增 `UnitDefinition.acceptsNativeAirProduct` 替代工厂 `className` 短路，使 `ContentPackComposer` 与 `ScenarioValidation` 按产品能力正交校验 `NATIVE_AIR`；将空中可着陆运输机卸货门控与击毁慢速坠落扩展至 `Transport`/`CombatSimulation` 通用能力标识，并细化 `UnitExhibitionGallery` 两栖登陆艇展区判定。
+
+### 技术
+
+- **数值全对账、空海全机制闭环与回归验证（`EngP019007AirSeaCoreModTest` / `:core:test`）**：新增 `EngP019007AirSeaCoreModTest` 3 组静态与实时仿真测试，全面验证 27 空海单位 100% 数值/本地化/别名/胶囊/倒车/声音对账，端到端 `airFactory->T2` + `seaFactory->T2` 全部 22 单位产线散开、`builderShip` 跨岸建厂、狭水道穿越、三域交战与 `#1~#21` 世界音效，以及 `aaBeamGunship` `25000ms` 冷却/`cancelBurn`/`ENERGY_EMPTY` 回切、`dropship` 着陆卸载与慢速坠落入水、`hovercraft` 水陆双速和 `heavySub` 上浮活体 `BuoyantDepenetration` + 分裂鱼雷沉底；修复审阅发现后重跑全量 `:core:test`（452 套件 `1705/1705` 全绿，零跳过零失败）、快速闭环套件（`15/15` 全绿）及双根 `workspace_layout.py`（`ok=true`），前置未触碰模块 `:client:test` 769/770（仅既有 `CollisionBoxViewTest#2`）与 `:pc:test` 定向 5 套件 40/41（1 跳过）通过，经原独立非作者审查（`60f4f8c0-8535-499c-9e2c-fe61b0a53f60`）复跑 21 套件 51 项获 **`APPROVE（0 Blocking / 0 Major / 0 Minor）`**。
+
+---
+
 ## v0.6.30 (2026-11-30 07:13)
 
 ### 新增

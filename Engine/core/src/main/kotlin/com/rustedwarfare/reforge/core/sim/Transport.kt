@@ -34,7 +34,10 @@ internal object Transport {
         if (definition.transport == TransportProfile.AUTHORED)
             return definition.transportSettings?.isValid() == true && definition.maximumHealth != null &&
                 (definition.movement.type in setOf(MovementType.HOVER, MovementType.NONE) ||
-                    definition.movement.type == MovementType.AIR && RoleCompositionRules.usesRoles(definition) &&
+                    definition.movement.type == MovementType.AIR &&
+                    (RoleCompositionRules.usesRoles(definition) ||
+                        (definition.className == "CustomUnitMetadata" && definition.combat == null &&
+                            definition.rotor == null && definition.amphibiousJet == null)) &&
                     definition.movement.flight?.isValid() == true) &&
                 definition.attachmentModule == null && definition.attachmentLayout == null
         if (definition.transportSettings != null) return false
@@ -115,9 +118,19 @@ internal object Transport {
         unit.transportState = unit.transportState?.copy(liquid = liquid(unit, map))
     }
 
-    /** Native air-base death update; live transport height never runs on a corpse. */
+    private fun isSlowDeathFallAirTransport(unit: MutableUnit): Boolean =
+        unit.definition.transport == TransportProfile.NATIVE_DROPSHIP ||
+            (unit.definition.transport != null && unit.definition.movement.type == MovementType.AIR &&
+                unit.definition.movement.flight?.slowDeathFall == true)
+
+    private fun requiresLandingHeightToUnload(unit: MutableUnit): Boolean =
+        unit.definition.transport == TransportProfile.NATIVE_DROPSHIP ||
+            (unit.definition.transport != null && unit.definition.movement.type == MovementType.AIR &&
+                unit.definition.movement.flight?.landWhenStationary == true)
+
+    /** Shared air-transport death update; live transport height never runs on a corpse. */
     fun advanceCorpse(unit: MutableUnit, map: MapDefinition, delta: Double) {
-        if (unit.definition.transport != TransportProfile.NATIVE_DROPSHIP || unit.waterSettled) return
+        if (!isSlowDeathFallAirTransport(unit) || unit.waterSettled) return
         val state = checkNotNull(unit.transportState)
         val elapsed = delta.toFloat()
         if (unit.height > 0.0) {
@@ -205,7 +218,7 @@ internal object Transport {
             UnitLocomotion.movement(unit).type == MovementType.NONE
         val canProgress = mayUnload(unit, liquid(unit, map)) && (nautilus || stationary || !state.motionGate)
         if (state.unloading && canProgress &&
-            (unit.definition.transport != TransportProfile.NATIVE_DROPSHIP || unit.height.toFloat() < 4f)) {
+            (!requiresLandingHeightToUnload(unit) || unit.height.toFloat() < 4f)) {
             state = state.copy(unloadRemaining = maxOf(0f, state.unloadRemaining - delta.toFloat()))
             if (state.unloadRemaining == 0f) {
                 state = state.copy(unloadRemaining = unloadTicks(unit))

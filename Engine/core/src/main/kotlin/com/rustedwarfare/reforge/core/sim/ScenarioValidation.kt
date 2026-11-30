@@ -354,9 +354,9 @@ internal object ScenarioValidation {
                     return SimulationError("unsupported-production", "Native sea exits require a supported factory tier and declared products")
                 if (!authoredFactory && production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_AIR &&
                     (!FactoryExit.supportsAirFactory(definition) || production.unitTypeIds.any { id ->
-                        val product = input.unitDefinitions[id]
-                        product?.movement?.type != MovementType.AIR ||
-                            product.combat == null && product.transport == null
+                        input.unitDefinitions[id]?.let { product ->
+                            com.rustedwarfare.reforge.core.content.acceptsNativeAirProduct(product)
+                        } != true
                     }))
                     return SimulationError("unsupported-production", "Native air exits require the finite factory and its declared AIR product capabilities")
                 if (!authoredFactory && production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.CUSTOM_MECH &&
@@ -371,7 +371,8 @@ internal object ScenarioValidation {
             definition.building?.let { building ->
                 val shape = building.footprint
                 val authored = definition.className == "AuthoredBuilding"
-                if (building.foundationMovementType != null && (!authored ||
+                val coreWaterFactory = definition.className == "CustomUnitMetadata" && FactoryExit.supportsSeaFactory(definition)
+                if (building.foundationMovementType != null && (!(authored || coreWaterFactory) ||
                         building.foundationMovementType !in setOf(MovementType.LAND, MovementType.WATER)) ||
                     authored && (building.foundationMovementType == null || definition.construction == null ||
                         definition.production != null && !com.rustedwarfare.reforge.core.content.AuthorFactoryRules.supports(definition, input.unitDefinitions) ||
@@ -395,7 +396,10 @@ internal object ScenarioValidation {
                     definition.className != "CustomUnitMetadata" && !roles || !ASCII_ID_REGEX.matches(definition.id) ||
                     definition.radius <= 0.0 || !definition.displayRadius.isFinite() || definition.displayRadius <= 0.0 ||
                     !definition.imageScale.isFinite() || definition.imageScale <= 0.0 || definition.totalFrames <= 0 ||
-                    definition.fixedUnderwaterTarget != null || definition.building != null || definition.production != null && !roles ||
+                    definition.fixedUnderwaterTarget != null || definition.building != null ||
+                    (definition.production != null && !roles &&
+                        !(definition.className == "CustomUnitMetadata" &&
+                            definition.production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.AUTHORED_MOBILE)) ||
                     definition.builder != null && !roles || definition.construction != null || definition.income != null ||
                     definition.upgrades != null || definition.deathExplosion != null || definition.pointDefense != null ||
                     definition.mech != null || definition.rotor != null || m.flight != null ||

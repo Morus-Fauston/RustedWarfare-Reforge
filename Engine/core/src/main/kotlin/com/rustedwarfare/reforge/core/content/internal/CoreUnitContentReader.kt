@@ -17,7 +17,7 @@ internal object CoreUnitContentReader {
         "displayText", "displayText_zh", "displayDescription", "displayDescription_zh",
         "price", "reclaimPrice", "maxHp", "mass", "techLevel", "buildSpeed",
         "radius", "displayRadius", "fogOfWarSightRange",
-        "isBio", "isBuilding", "footprint", "constructionFootprint",
+        "isBio", "isBuilding", "footprint", "constructionFootprint", "foundationMovementType",
         "buildingSelectionOffset", "buildingToFootprintOffsetX", "buildingToFootprintOffsetY",
         "placeOnlyOnResPool", "softCollisionOnAll", "transportSlotsNeeded",
         "selfRegenRate", "maxShield", "shieldRegen", "startShieldAtZero", "shieldDirectional", "directionalShield",
@@ -35,6 +35,7 @@ internal object CoreUnitContentReader {
         "total_frames", "image", "image_wreak", "image_turret", "image_back",
         "image_back_always_use_full_image", "image_shadow", "image_shield",
         "image_rotor", "rotorSpinRate", "image_arm1", "image_arm2",
+        "image_wing_left", "image_wing_right", "afterburn_trail_image",
         "imageScale", "turretImageScale", "shadowOffsetX", "shadowOffsetY",
         "animation_moving_start", "animation_moving_end", "animation_moving_speed", "dustEffect",
         "lock_body_rotation_with_main_turret", "lock_leg_rotation_with_main_turret",
@@ -77,9 +78,9 @@ internal object CoreUnitContentReader {
     )
 
     private val movementFields = setOf(
-        "movementType", "moveSpeed", "moveAccelerationSpeed", "moveDecelerationSpeed",
-        "maxTurnSpeed", "turnAcceleration", "moveSlidingMode", "moveIgnoringBody", "moveSlidingDir",
-        "reverseSpeedPercentage", "canTurnInPlace", "linearThrottle",
+        "movementType", "moveSpeed", "waterMoveSpeed", "moveAccelerationSpeed", "moveDecelerationSpeed",
+        "maxTurnSpeed", "waterTurnSpeed", "turnAcceleration", "moveSlidingMode", "moveIgnoringBody", "moveSlidingDir",
+        "reverseSpeedPercentage", "shortReverseDistance", "canTurnInPlace", "linearThrottle",
         "targetHeight", "targetHeightDrift", "heightChangeRate", "startingHeightOffset", "slowDeathFall", "landOnGround",
         "hoverHeight", "hoverDrift", "hoverStep", "hoverPeriod",
         "canDive", "submergedHeight", "surfaceHeight", "submergedSpeed", "submergedTurnSpeed",
@@ -111,6 +112,8 @@ internal object CoreUnitContentReader {
         "x", "y", "image_end", "drawDirOffset", "spinRate", "moveSpeed", "drawUnderUnits", "hidden", "copyFrom",
     )
 
+    private val afterburnFields = setOf("normalForm", "boostedForm")
+
     private val fields = mapOf(
         "core" to coreFields,
         "graphics" to graphicsFields,
@@ -122,6 +125,7 @@ internal object CoreUnitContentReader {
         "action_1" to actionFields,
         "leg_1" to legFields,
         "arm_1" to armFields,
+        "afterburn" to afterburnFields,
     )
 
     private val numericFields = setOf(
@@ -154,13 +158,14 @@ internal object CoreUnitContentReader {
         "initialUnguidedSpeedHeight", "gravity", "trueGravity",
         "shieldDamage", "shieldDamageMultiplier", "shieldDefection", "shieldDeflectionMultiplier", "buildingDamage", "buildingDamageMultiplier",
         "deflectionPower", "turnSpeedWhenNear", "lightSize", "hit_sound_vol",
-        "moveSpeed", "moveAccelerationSpeed", "moveDecelerationSpeed", "maxTurnSpeed", "turnAcceleration",
-        "moveSlidingDir", "reverseSpeedPercentage", "targetHeight", "targetHeightDrift", "heightChangeRate", "startingHeightOffset",
+        "moveSpeed", "waterMoveSpeed", "moveAccelerationSpeed", "moveDecelerationSpeed", "maxTurnSpeed", "waterTurnSpeed", "turnAcceleration",
+        "moveSlidingDir", "reverseSpeedPercentage", "shortReverseDistance", "targetHeight", "targetHeightDrift", "heightChangeRate", "startingHeightOffset",
         "hoverHeight", "hoverDrift", "hoverStep", "hoverPeriod",
         "submergedHeight", "surfaceHeight", "submergedSpeed", "submergedTurnSpeed",
         "fastVerticalRate", "fineVerticalRate", "verticalAcceleration",
         "buildPriority", "maxEachBase", "maxGlobal", "noneInBaseExtraPriority", "noneGlobalExtraPriority",
         "recommendedInEachBasePriorityIfUnmet", "recommendedInEachBaseNum", "addCredits",
+        "resourceAmount", "resourceAmount_setValue",
     ) + MovementCollisionContent.dimensions + AiHintContent.numericFields
 
     private val booleanFields = setOf(
@@ -271,6 +276,19 @@ internal object CoreUnitContentReader {
             return ticks
         }
 
+        fun parseTimeMillis(s: String, key: String, default: Double? = null): Double {
+            val raw = sections[s]?.get(key) ?: return default ?: required(s, key).toDouble()
+            val millis = when {
+                raw.endsWith("ms") -> raw.dropLast(2).toDoubleOrNull()
+                raw.endsWith('s') -> raw.dropLast(1).toDoubleOrNull()?.let { it * 1000.0 }
+                else -> raw.toDoubleOrNull()
+            }
+            if (millis == null || !millis.isFinite() || millis < 0.0) {
+                invalid(ContentErrorCode.MALFORMED_SYNTAX, s, key, raw, "Expected finite nonnegative millisecond time")
+            }
+            return millis
+        }
+
         fun resolveImage(s: String, key: String, optional: Boolean = false): Path? {
             val raw = sections[s]?.get(key) ?: if (optional) return null else required(s, key)
             if (raw.equals("NONE", ignoreCase = true)) {
@@ -357,13 +375,39 @@ internal object CoreUnitContentReader {
         val linearThrottle = if (movSec?.containsKey("linearThrottle") == true) {
             optionalBoolean("movement", "linearThrottle", false)
         } else null
+        val wingLeftImage = resolveImage("graphics", "image_wing_left", optional = true)
+        val wingRightImage = resolveImage("graphics", "image_wing_right", optional = true)
+        if ((wingLeftImage == null) != (wingRightImage == null)) {
+            invalid(ContentErrorCode.MISSING_REQUIRED_FIELD, "graphics", if (wingLeftImage == null) "image_wing_left" else "image_wing_right",
+                reason = "Amphibious wings require both image_wing_left and image_wing_right")
+        }
+        val amphibiousJet = if (wingLeftImage != null && wingRightImage != null) {
+            AmphibiousJetProfile(wingLeftImage, wingRightImage)
+        } else null
+        val afterburn = sections["afterburn"]?.let { abSec ->
+            val normal = abSec["normalForm"]?.takeIf { it.isNotBlank() }
+                ?: invalid(ContentErrorCode.MISSING_REQUIRED_FIELD, "afterburn", "normalForm", reason = "Required afterburn normalForm")
+            val boosted = abSec["boostedForm"]?.takeIf { it.isNotBlank() }
+                ?: invalid(ContentErrorCode.MISSING_REQUIRED_FIELD, "afterburn", "boostedForm", reason = "Required afterburn boostedForm")
+            AfterburnProfile(normal, boosted)
+        }
+        val afterburnTrailImage = resolveImage("graphics", "afterburn_trail_image", optional = true)
+
         val moveSpeed = number("movement", "moveSpeed", 0.0)
-        val flightProfile = if (movementType == MovementType.AIR) {
+        val landWhenStationary = when (val rawLand = movSec?.get("landOnGround")) {
+            null, "false" -> false
+            "true", "onlyIdle" -> true
+            else -> invalid(ContentErrorCode.MALFORMED_SYNTAX, "movement", "landOnGround", rawLand, "Expected boolean or onlyIdle")
+        }
+        val slowDeathFall = optionalBoolean("movement", "slowDeathFall", false)
+        val flightProfile = if (movementType == MovementType.AIR && amphibiousJet == null) {
             FlightProfile(
                 targetHeight = number("movement", "targetHeight", 30.0),
                 heightDrift = number("movement", "targetHeightDrift", 0.0),
                 heightChangeRate = number("movement", "heightChangeRate", -1.0, signed = true),
                 startingHeightOffset = number("movement", "startingHeightOffset", 0.0),
+                landWhenStationary = landWhenStationary,
+                slowDeathFall = slowDeathFall,
             )
         } else null
         val declaredTargetHeight = movSec?.get("targetHeight")?.let { number("movement", "targetHeight", signed = true) }
@@ -402,12 +446,24 @@ internal object CoreUnitContentReader {
                 heightChangeRate = number("movement", "hoverPeriod", 0.1),
             )
         } else null
+        val maxTurnSpeed = number("movement", "maxTurnSpeed", 0.0)
+        val waterLandSpeed = if (movSec?.containsKey("waterMoveSpeed") == true || movSec?.containsKey("waterTurnSpeed") == true) {
+            WaterLandSpeedProfile(
+                waterMoveSpeed = number("movement", "waterMoveSpeed", moveSpeed, positive = true),
+                landMoveSpeed = moveSpeed,
+                waterTurnSpeed = number("movement", "waterTurnSpeed", maxTurnSpeed, positive = true),
+                landTurnSpeed = maxTurnSpeed,
+            )
+        } else null
+        val shortReverseDistance = movSec?.get("shortReverseDistance")?.let {
+            number("movement", "shortReverseDistance", positive = true)
+        }
         val movement = MovementProfile(
             type = movementType,
             moveSpeed = moveSpeed,
             moveAccelerationSpeed = number("movement", "moveAccelerationSpeed", 0.0),
             moveDecelerationSpeed = number("movement", "moveDecelerationSpeed", 0.0),
-            maxTurnSpeed = number("movement", "maxTurnSpeed", 0.0),
+            maxTurnSpeed = maxTurnSpeed,
             turnAcceleration = number("movement", "turnAcceleration", 0.0),
             slidingMode = optionalBoolean("movement", "moveSlidingMode", false),
             ignoringBody = optionalBoolean("movement", "moveIgnoringBody", false),
@@ -415,7 +471,9 @@ internal object CoreUnitContentReader {
             slidingDirection = integer("movement", "moveSlidingDir", 0).takeIf { movSec?.containsKey("moveSlidingDir") == true } ?: -1,
             flight = flightProfile,
             hover = hoverProfile,
+            waterLandSpeed = waterLandSpeed,
             submersible = submersibleProfile,
+            shortReverseDistance = shortReverseDistance,
             canTurnInPlace = canTurnInPlace,
             linearThrottle = linearThrottle,
         )
@@ -436,12 +494,17 @@ internal object CoreUnitContentReader {
             val ax = sections["core"]?.get("buildingToFootprintOffsetX")?.toFloatOrNull()
             val ay = sections["core"]?.get("buildingToFootprintOffsetY")?.toFloatOrNull()
             val anchor = if (ax != null || ay != null) FootprintAnchor(ax ?: 0f, ay ?: 0f) else null
+            val foundation = sections["core"]?.get("foundationMovementType")?.trim()?.takeIf { it.isNotEmpty() }?.let { rawFoundation ->
+                MovementType.entries.singleOrNull { it.name == rawFoundation }
+                    ?: invalid(ContentErrorCode.UNSUPPORTED_FEATURE, "core", "foundationMovementType", rawFoundation, "Unknown foundationMovementType")
+            }
             BuildingProfile(
                 footprint = fp,
                 backImagePath = resolveImage("graphics", "image_back", optional = true),
                 anchor = anchor,
                 placementFootprint = placementFp,
                 requiresResourcePool = optionalBoolean("core", "placeOnlyOnResPool", false),
+                foundationMovementType = foundation,
             )
         } else null
 
@@ -453,7 +516,7 @@ internal object CoreUnitContentReader {
         val buildProfile = if (price != null && buildRate != null && !isBuilding) BuildProfile(price, buildRate) else null
         val constructionProfile = if (price != null && buildRate != null && isBuilding) ConstructionProfile(price, buildRate) else null
 
-        val projectiles = sections.keys.filter { it.startsWith("projectile_") }.associateWith { section ->
+        val rawProjectiles = sections.keys.filter { it.startsWith("projectile_") }.associateWith { section ->
             val targetGround = optionalBoolean(section, "targetGround", false)
             val isFlame = optionalBoolean(section, "flameWeapon", false)
             val areaDamage = sections[section]?.get("areaDamage")?.let { number(section, "areaDamage").toFloat() }
@@ -512,12 +575,29 @@ internal object CoreUnitContentReader {
                 frame = sections[section]?.get("frame")?.toIntOrNull(),
                 largeHitEffect = optionalBoolean(section, "largeHitEffect", false),
             )
+            val dpRaw = sections[section]?.get("deflectionPower")?.let {
+                number(section, "deflectionPower", signed = true)
+            }
+            val nonDeflectable = dpRaw != null && dpRaw < 0.0
+            val deflectionHealth = if (dpRaw != null && dpRaw > 0.0) dpRaw.toFloat() else 1f
+            val turnRate = sections[section]?.get("turnSpeed")?.let {
+                number(section, "turnSpeed").also { v ->
+                    if (v > 360.0) invalid(ContentErrorCode.MALFORMED_SYNTAX, section, "turnSpeed", v.toString(), "Expected turn rate in 0..360")
+                }
+            }
+            val nearTurnRate = sections[section]?.get("turnSpeedWhenNear")?.let {
+                number(section, "turnSpeedWhenNear").also { v ->
+                    if (v > 360.0) invalid(ContentErrorCode.MALFORMED_SYNTAX, section, "turnSpeedWhenNear", v.toString(), "Expected turn rate in 0..360")
+                }
+            }
+            val steering = if (turnRate == null && nearTurnRate == null) null else ProjectileSteering(turnRate ?: -1.0, nearTurnRate)
             ProjectileProfile(
                 directDamage = number(section, "directDamage", 0.0),
                 life = number(section, "life", 60.0, positive = true),
                 speed = number(section, "speed", 1.0),
                 instant = optionalBoolean(section, "instant", false),
-                nonDeflectable = (sections[section]?.get("deflectionPower")?.toDoubleOrNull() ?: 1.0) < 0.0,
+                nonDeflectable = nonDeflectable,
+                deflectionHealth = deflectionHealth,
                 ground = ground,
                 acceleration = accel,
                 splash = splash,
@@ -535,7 +615,25 @@ internal object CoreUnitContentReader {
                 appearance = visual,
                 laserEffect = optionalBoolean(section, "laserEffect", false),
                 instantReuseLast = optionalBoolean(section, "instantReuseLast", false),
+                steering = steering,
             )
+        }
+        val projectiles = rawProjectiles.mapValues { (section, profile) ->
+            val next = sections[section]?.get("spawnProjectilesOnEndOfLife")
+            if (profile.steering != null && !profile.supportsExpirySteering()) {
+                invalid(ContentErrorCode.UNSUPPORTED_FEATURE, section, "turnSpeed", reason = "Projectile steering requires an ordinary direct projectile")
+            }
+            if (next == null || next.equals("NONE", ignoreCase = true)) profile else {
+                val target = "projectile_$next"
+                val resolved = rawProjectiles[target]
+                if (target == section || resolved == null ||
+                    sections[target]?.get("spawnProjectilesOnEndOfLife")?.let { !it.equals("NONE", ignoreCase = true) } == true ||
+                    !profile.supportsExpirySteering() || !resolved.isTerminalExpiryPayload()
+                ) {
+                    invalid(ContentErrorCode.BAD_REFERENCE, section, "spawnProjectilesOnEndOfLife", next, "Expected a terminal payload projectile in the same unit")
+                }
+                profile.copy(endOfLife = resolved)
+            }
         }
 
         val weaponSections = sections.keys.filter { it.startsWith("turret_") }
@@ -630,7 +728,7 @@ internal object CoreUnitContentReader {
                             angle = number(w, "idleSweepAngle", 0.0),
                             delay = number(w, "idleSweepDelay", 0.0).toFloat(),
                             speedFactor = number(w, "idleSweepSpeed", 0.0).toFloat(),
-                            randomDelayExclusive = integer(w, "idleSweepAddRandomDelay", 0),
+                            randomDelayExclusive = integer(w, "idleSweepAddRandomDelay", 1),
                             onlyWhenStationary = sections[w]?.get("idleSweepCondition")?.trim() == "if not self.isMoving()",
                         )
                     },
@@ -815,6 +913,7 @@ internal object CoreUnitContentReader {
                         targetTypeId = convertTo,
                         rate = rate,
                         energySet = mapSec["resourceAmount_setValue"]?.let { number(sec, "resourceAmount_setValue").toFloat() },
+                        cooldown = if (mapSec.containsKey("addActionCooldownTime")) parseTimeMillis(sec, "addActionCooldownTime").toInt() else 0,
                         canPlayerCancel = optionalBoolean(sec, "canPlayerCancel", true),
                         allowMultipleInQueue = optionalBoolean(sec, "allowMultipleInQueue", false),
                         automatic = autoCond,
@@ -983,6 +1082,17 @@ internal object CoreUnitContentReader {
             )
         } else null
 
+        val attackMovement = sections["attack"]?.get("attackMovement")?.trim()?.takeIf { it.isNotEmpty() }?.let { rawMode ->
+            AttackMovementProfile.entries.singleOrNull { it.name.equals(rawMode, ignoreCase = true) }
+                ?: invalid(ContentErrorCode.UNSUPPORTED_FEATURE, "attack", "attackMovement", rawMode, "Unknown attackMovement '$rawMode'")
+        }
+        val transportSettings = TransportContent.read(path, loaded)
+        val transport = if (transportSettings != null) TransportProfile.AUTHORED else null
+
+        val authoredWaterCombat = movementType == MovementType.WATER && combat != null && !wantsSubmersible
+        val authoredAirCombat = movementType == MovementType.AIR && combat != null && rotor == null &&
+            amphibiousJet == null && afterburn == null && attackMovement != AttackMovementProfile.BOMBER
+
         return UnitDefinition(
             id = id,
             className = sections["core"]?.get("class") ?: "CustomUnitMetadata",
@@ -995,7 +1105,7 @@ internal object CoreUnitContentReader {
             retainedUnconsumed = emptySet(),
             fogOfWarSightRange = sight,
             combat = combat,
-            durability = DurabilityProfile(maxHp, deadImage),
+            durability = if (amphibiousJet != null) null else DurabilityProfile(maxHp, deadImage),
             building = building,
             production = production,
             build = buildProfile,
@@ -1005,13 +1115,18 @@ internal object CoreUnitContentReader {
             income = income,
             directHitTargetKind = if (isBuilding) DirectHitTargetKind.NATIVE_BUILDING else DirectHitTargetKind.ORDINARY,
             pointDefense = pointDefense,
+            authoredWaterCombat = authoredWaterCombat,
+            amphibiousJet = amphibiousJet,
             mech = mech,
             rotor = rotor,
             shield = shield,
             shieldImagePath = resolveImage("graphics", "image_shield", optional = true),
             shadowImagePath = resolveImage("graphics", "image_shadow", optional = true),
+            transport = transport,
+            transportSettings = transportSettings,
             energy = energy,
             customActions = customActions,
+            afterburnTrailImagePath = afterburnTrailImage,
             maintenance = maintenance,
             authoredMaintenance = authoredMaintenance,
             reclaimPrice = sections["core"]?.get("reclaimPrice")?.let { number("core", "reclaimPrice").toLong() },
@@ -1027,6 +1142,9 @@ internal object CoreUnitContentReader {
             overrideAndReplace = overrides,
             aiHints = aiHints,
             deathSound = deathSound,
+            afterburn = afterburn,
+            attackMovement = attackMovement,
+            authoredAirCombat = authoredAirCombat,
             displayText = sections["core"]?.get("displayText"),
             displayTextZh = sections["core"]?.get("displayText_zh"),
             displayDescription = sections["core"]?.get("displayDescription"),

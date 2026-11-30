@@ -1,0 +1,116 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "abilities": [
+    {
+      "name": "shield",
+      "type": "shield",
+      "maximum": 2200,
+      "regeneration": 0.1
+    }
+  ],
+  "core": {
+    "name": "heavyAAShip",
+    "class": "CustomUnitMetadata",
+    "displayText": "Heavy AA Ship",
+    "displayText_zh": "重型防空舰",
+    "displayDescription": "[[Can attack air only]] [[Long range and splash damage]] [[Heavily armored with shield]]",
+    "displayDescription_zh": "[[仅能攻击空中单位]] [[拥有大的攻击范围并有溅射伤害]] [[重型装甲与护盾]]",
+    "price": 3500,
+    "maxHp": 1800,
+    "mass": 40000,
+    "techLevel": 2,
+    "buildSpeed": 0.0004,
+    "radius": 30,
+    "displayRadius": 30,
+    "transportSlotsNeeded": 3,
+    "isBio": false,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "unit_explode"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/heavyAAShip/heavy-aa-ship-heavy-aa-ship.png",
+    "image_wreak": "../assets/heavyAAShip/heavy-aa-ship-heavy-aa-ship-dead.png",
+    "image_turret": "../assets/heavyAAShip/heavy-aa-ship-anti-air-top-flakgun.png",
+    "shadowOffsetX": 3,
+    "shadowOffsetY": 3
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": true,
+    "canAttackLandUnits": false,
+    "canAttackUnderwaterUnits": false,
+    "turretSize": 7,
+    "turretTurnSpeed": 1.8,
+    "maxAttackRange": 320,
+    "shootDelay": 140
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": 0,
+      "y": 10,
+      "projectile": "1",
+      "canShoot": false,
+      "turnSpeed": 2.8,
+      "turnSpeedAcceleration": 0.3,
+      "recoilOffset": -2.5,
+      "recoilOutTime": 2,
+      "recoilReturnTime": 40
+    },
+    {
+      "name": "2",
+      "x": 6,
+      "y": 6,
+      "attachedTo": "1",
+      "slave": true,
+      "invisible": true,
+      "projectile": "1",
+      "warmup": 0,
+      "shoot_sound_event": "large_gun_fire2",
+      "shoot_sound_vol": 0.3
+    },
+    {
+      "name": "3",
+      "x": -6,
+      "y": 6,
+      "attachedTo": "1",
+      "slave": true,
+      "invisible": true,
+      "projectile": "1",
+      "linkDelayWithTurret": "2",
+      "warmup": 25,
+      "shoot_sound_event": "large_gun_fire2",
+      "shoot_sound_vol": 0.3
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "1",
+      "directDamage": 0,
+      "life": 240,
+      "speed": 20,
+      "areaDamage": 70,
+      "areaRadius": 60,
+      "autoTargetingOnDeadTarget": true,
+      "largeHitEffect": true,
+      "frame": 0,
+      "lightColor": "#ffff00",
+      "lightSize": 0.4
+    }
+  ],
+  "movement": {
+    "movementType": "WATER",
+    "moveSpeed": 0.7,
+    "moveAccelerationSpeed": 0.02,
+    "moveDecelerationSpeed": 0.03,
+    "maxTurnSpeed": 1.5,
+    "turnAcceleration": 0.05,
+    "canTurnInPlace": false,
+    "linearThrottle": true,
+    "reverseSpeedPercentage": 0.6,
+    "collisionShape": "capsule",
+    "collisionLength": 78,
+    "collisionWidth": 20
+  }
+}

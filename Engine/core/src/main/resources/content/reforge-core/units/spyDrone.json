@@ -1,0 +1,50 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "spyDrone",
+    "class": "CustomUnitMetadata",
+    "displayText": "Spy Drone",
+    "displayText_zh": "间谍无人机",
+    "displayDescription": "[[Can not attack]] [[Can see further through fog]] [[Decent health and speed]] [[Self repair]]",
+    "displayDescription_zh": "[[无法攻击]] [[可以透过迷雾看的更广]] [[厚重的生命值和渐加速的速度]] [[可以自我修复]]",
+    "price": 1500,
+    "maxHp": 1500,
+    "mass": 5000,
+    "techLevel": 2,
+    "buildSpeed": "8s",
+    "radius": 16,
+    "displayRadius": 14,
+    "isBio": false,
+    "selfRegenRate": 0.1,
+    "fogOfWarSightRange": 20,
+    "death_sound_event": "unit_explode"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/spyDrone/spy-drone-base.png",
+    "image_wreak": "../assets/spyDrone/spy-drone-base-dead.png",
+    "image_shadow": "../assets/spyDrone/spy-drone-base.png",
+    "shadowOffsetX": 1,
+    "shadowOffsetY": 1
+  },
+  "attack": {
+    "canAttack": false,
+    "canAttackFlyingUnits": false,
+    "canAttackLandUnits": false,
+    "canAttackUnderwaterUnits": false
+  },
+  "movement": {
+    "movementType": "AIR",
+    "moveSpeed": 2.4,
+    "moveAccelerationSpeed": 0.008,
+    "moveDecelerationSpeed": 0.015,
+    "maxTurnSpeed": 2.3,
+    "turnAcceleration": 0.08,
+    "targetHeight": 30,
+    "targetHeightDrift": 1,
+    "moveSlidingMode": false,
+    "moveIgnoringBody": false,
+    "moveSlidingDir": 35,
+    "slowDeathFall": true
+  }
+}

@@ -118,6 +118,114 @@
     {
       "type": "unit",
       "file": "units/combatEngineer.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/airFactory.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/airFactoryT2.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_helicopter.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/lightGunship.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_interceptor.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/dropship.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/gunShip.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/amphibiousJet.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/heavyInterceptor.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/spyDrone.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/missileAirship.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/bomber.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/aaBeamGunship.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/aaBeamGunship_afterburn.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/seaFactory.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/seaFactoryT2.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/gunBoat.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/hovercraft.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/builderShip.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/battleShip.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/missileShip.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/attackSubmarine.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/lightSub.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/heavySub.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/heavyAAShip.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/heavyBattleship.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/heavyMissileShip.json"
     }
   ]
 }

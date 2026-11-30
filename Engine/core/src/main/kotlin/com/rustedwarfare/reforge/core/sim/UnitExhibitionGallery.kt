@@ -173,7 +173,9 @@ object UnitExhibitionGallery {
         }
         if (def.movement.type == MovementType.WATER ||
             SubmarineMotion.isSubmersible(def) || def.fixedUnderwaterTarget != null ||
-            def.transport == TransportProfile.NATIVE_HOVERCRAFT
+            def.transport == TransportProfile.NATIVE_HOVERCRAFT ||
+            (def.transport == TransportProfile.AUTHORED && def.movement.type == MovementType.HOVER &&
+                def.transportSettings?.unloadTerrain == TransportUnloadTerrain.LAND)
         ) {
             return Zone.NAVAL_AND_SUBMERSIBLE
         }

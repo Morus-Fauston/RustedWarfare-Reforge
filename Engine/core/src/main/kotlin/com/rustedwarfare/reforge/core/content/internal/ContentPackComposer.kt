@@ -121,11 +121,7 @@ internal object ContentPackComposer {
                 if (unit.className == "AuthoredBuilding" && (!AuthorFactoryRules.body(unit) ||
                         !AuthorFactoryRules.accepts(production.exitProfile, product)))
                     bad(target, "productionUnits", "Author factory foundation and product capabilities must match the selected existing exit")
-                if (production.exitProfile == FactoryExitProfile.NATIVE_AIR &&
-                    !BomberRules.supports(product) &&
-                    (product.movement.type != MovementType.AIR ||
-                        product.transport != TransportProfile.NATIVE_DROPSHIP &&
-                        (product.rotor == null && product.amphibiousJet == null && product.combat?.projectile?.beam == null || product.combat == null)))
+                if (production.exitProfile == FactoryExitProfile.NATIVE_AIR && !acceptsNativeAirProduct(product))
                     bad(target, "productionUnits", "Air factory targets require a supported native flight or air transport capability")
                 if (production.exitProfile == FactoryExitProfile.CUSTOM_MECH &&
                     (target == "builder" && product.builder == null || target == "mechGun" && product.mech == null))

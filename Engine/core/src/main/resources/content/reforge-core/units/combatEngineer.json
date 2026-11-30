@@ -27,7 +27,7 @@
     "nanoRange": 95,
     "nanoBuildSpeed": 2,
     "nanoRepairSpeed": 0.2,
-    "constructionTypes": "landFactory,mechFactoryT2,builder,heavyTank",
+    "constructionTypes": "landFactory,mechFactoryT2,airFactory,seaFactory,builder,heavyTank",
     "nanoConstructionTypes": "builder,heavyTank",
     "fogOfWarSightRange": 15,
     "death_sound_event": "unit_explode"

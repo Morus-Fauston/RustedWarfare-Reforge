@@ -1,0 +1,87 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "lightGunship",
+    "class": "CustomUnitMetadata",
+    "displayText": "Light Gun Ship",
+    "displayText_zh": "轻型武装直升机",
+    "displayDescription": "[[Very weak]] [[Light ground attack only]] [[Slow]]",
+    "displayDescription_zh": "[[非常弱]] [[只能攻击地面单位]] [[飞行速度慢]]",
+    "price": 250,
+    "maxHp": 50,
+    "mass": 250,
+    "techLevel": 1,
+    "buildSpeed": 0.003,
+    "radius": 7,
+    "displayRadius": 7,
+    "isBio": false,
+    "fogOfWarSightRange": 10,
+    "death_sound_event": "unit_explode_old"
+  },
+  "graphics": {
+    "total_frames": 2,
+    "image": "../assets/lightGunship/light-gunship-base.png",
+    "image_wreak": "../assets/lightGunship/light-gunship-base-dead.png",
+    "image_shadow": "../assets/lightGunship/light-gunship-base.png",
+    "imageScale": 0.7,
+    "turretImageScale": 0.7,
+    "shadowOffsetX": 1,
+    "shadowOffsetY": 1,
+    "lock_body_rotation_with_main_turret": true,
+    "animation_moving_start": 0,
+    "animation_moving_end": 1,
+    "animation_moving_speed": 6
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": false,
+    "canAttackLandUnits": true,
+    "canAttackUnderwaterUnits": false,
+    "turretRotateWithBody": false,
+    "turretSize": 9,
+    "maxAttackRange": 120,
+    "shootDelay": 40
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": 0,
+      "y": 0,
+      "idleDir": 0,
+      "projectile": "1",
+      "turnSpeed": 6.4,
+      "turnSpeedAcceleration": 0.4,
+      "invisible": true,
+      "recoilOffset": -1,
+      "recoilOutTime": 10,
+      "recoilReturnTime": 14,
+      "shoot_sound_event": "firing3",
+      "shoot_sound_vol": 0.08
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "1",
+      "directDamage": 10,
+      "life": 70,
+      "speed": 6,
+      "frame": 5,
+      "drawSize": 0.7
+    }
+  ],
+  "movement": {
+    "movementType": "AIR",
+    "moveSpeed": 1.1,
+    "moveAccelerationSpeed": 0.02,
+    "moveDecelerationSpeed": 0.06,
+    "maxTurnSpeed": 99,
+    "turnAcceleration": 99,
+    "moveSlidingMode": true,
+    "moveIgnoringBody": true,
+    "moveSlidingDir": 181,
+    "reverseSpeedPercentage": 0.6,
+    "targetHeight": 17,
+    "targetHeightDrift": 1,
+    "slowDeathFall": true
+  }
+}

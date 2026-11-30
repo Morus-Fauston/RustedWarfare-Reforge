@@ -1,0 +1,51 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "builderShip",
+    "class": "CustomUnitMetadata",
+    "displayText": "Builder Ship",
+    "displayText_zh": "海上建造者",
+    "displayDescription": "[[Builds a subset of buildings around coastlines]] [[Cannot attack]]",
+    "displayDescription_zh": "[[在海岸线周围建造部分建筑物]] [[不能攻击]]",
+    "price": 500,
+    "maxHp": 500,
+    "mass": 6000,
+    "techLevel": 1,
+    "buildSpeed": 0.001,
+    "radius": 13,
+    "displayRadius": 13,
+    "fogOfWarSightRange": 15,
+    "isBuilder": true,
+    "canRepairBuildings": true,
+    "canRepairUnits": false,
+    "canReclaimResources": true,
+    "autoRepair": false,
+    "nanoRange": 145,
+    "buildingRangeBonus": 110,
+    "nanoRepairSpeed": 0.2,
+    "nanoBuildSpeed": 1.0,
+    "nanoTurnSpeed": 1.9,
+    "constructionTypes": "landFactory,airFactory,seaFactory",
+    "death_sound_event": "unit_explode"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/builderShip/builder-ship.png",
+    "image_wreak": "../assets/builderShip/builder-ship-dead.png",
+    "image_turret": "../assets/builderShip/builder-ship-turret.png"
+  },
+  "movement": {
+    "movementType": "WATER",
+    "moveSpeed": 0.8,
+    "moveAccelerationSpeed": 0.03,
+    "moveDecelerationSpeed": 0.1,
+    "maxTurnSpeed": 1.9,
+    "turnAcceleration": 0.12,
+    "canTurnInPlace": false,
+    "linearThrottle": true,
+    "reverseSpeedPercentage": 0.55,
+    "collisionShape": "capsule",
+    "collisionLength": 36,
+    "collisionWidth": 14
+  }
+}
