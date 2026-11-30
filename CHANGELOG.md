@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.6.32 (2026-11-30 12:41)
+
+### 新增
+
+- **Built-in `reforge:core` 第三批 26 单位全量收编（经济、前哨、全系防御塔、核井与维修湾；`reforge-core/units/*.json`）**：
+  - 按 `DEC-UI004-001` 与原版 INI/字节码完成经济建筑 8 份（`extractorT1`、`extractorT2`、`extractorT3`、`extractorT3_overclocked`、`extractorT3_reinforced`、`fabricatorT1`、`fabricatorT2`、`fabricatorT3`）、前哨与工程支援 4 份（`outpostT1`、`outpostT2` 终端无自升级闭环、`repairbay`、`laserDefence`）、核威慑双井 2 份（`nukeLauncherC` / `antiNukeLauncherC`，保留原版拼写 `overrideAndReplace` `NukeLaucher` / `AntiNukeLaucher`）及全系防御炮塔 T1–T3/防空分支 12 份（`c_turret_t1`、`c_turret_t2_gun`、`c_turret_t3_gun`、`c_turret_t1_artillery`、`c_turret_t2_artillery`、`c_turret_t1_lightning`、`c_turret_t2_lightning`、`c_turret_t2_flame`、`c_antiAirTurret`、`c_antiAirTurretT2`、`c_antiAirTurretT3`、`antiAirTurretFlak`）收编入包（全包累计 `82` 份单位声明），同步补齐 `builder` / `combatEngineer` / `mechEngineer` / `builderShip` 完整施工建造清单，并新绘自有 `landFactory/factory_t2.png`（纯绿阵营徽标与警戒带）及收齐全部 44 张 Batch 3 自有贴图（与双闭门臂画布精准对齐，无任何原版受保护二进制写入仓库）。
+- **核心架构支持、双轨全单位贴图闭合与渲染高度偏移修复（`UnitSourceReader` / `CoreUnitContentReader` / `OrdinaryUpgrades` / `FlightPresentation` / `SandboxRenderResources` / `PcOriginalImageProfile`）**：
+  - 在 `UnitSourceReader` 与 `CoreUnitContentReader` 打通 `nuclearSilo`（`ordnanceRole` 与 `image_arm1`/`arm2` 校验）、`repairBay`、`deathExplosion`、静止建筑 `BuildProfile` 及 `idleSpin` 炮塔字段解析；扩展 `RepairBay.supports`、`ScenarioValidation`（非核静态建筑死亡爆炸）并在 `OrdinaryUpgrades` 中按 `NamedWeaponRuntime::usesNamedState` 重建与截断冷却/更新 `pointDefense`，修复建筑升级武器槽数量变化时的状态一致性。
+  - 在 `FlightPresentation` 抽取共享 `displayedVerticalShift(includeEnergy)` 统一修正 `SandboxRenderResources.turretDrawings`/`turretPosition` 与 `UnitSpecialVisualRenderer.drawWeaponChargeEffects`，消除无能量槽多武器飞行/悬浮单位（`heavyInterceptor`、`c_interceptor`）炮塔落于地面阴影处的错位；补齐 `placeholder/manifest.json`（239 文件 / `92` 单位绑定）与 `pc-original-images-profile.json`（118 项原版绑定及 `imageQualificationSha256` 同步）并修复 `PcOriginalImageProfile` `JsonValue.remove` 大小写碰撞避免 `gunBoat` 丢失；顺手清理既有机种重复武器贴图/阴影与槽位一致性。
+
+### 技术
+
+- **全量回归、`UnitExhibitionGallery` 82 单位双轨真 GL 目视审查与独立代码整审（`EngP019008EcoDefenseCoreModTest` / `EngP019008DualTrackGalleryTest`）**：新增 `EngP019008EcoDefenseCoreModTest` 与 `EngP019008DualTrackGalleryTest`，核验 26 单位 100% 数值/别名、多分支建造升级 DAG 无环及 `outpostT2` 无自循环、`extractorT3` 超频(`-8000`)/退款(`+4000`)、维修湾治疗、激光点防拦截、核/反核双井与 `#1~#21` 音效以及 `UnitExhibitionGallery` 100% 覆盖 82 单位；在 `P019_GL_OUT_DIR` 下抓取 Placeholder 与 Steam Original 双轨 38 张《展览长廊》真 GL 截图，经独立全新视觉审阅官（`f9be89cc`，复核 `APPROVE`）与独立代码审阅官（`aa0f4182`，复核 `APPROVE` 0 Blocking / 0 Minor）双过审；收尾清理后重跑定向 `quick_test.py` 全绿（60.22s）与双根 `workspace_layout.py`（`ok=true`），前置全量 `:core:test`（453 套件 1709/1709）、`:client:test`（769/770，仅既有上游 `CollisionBoxViewTest#2`）与 `:pc:test` 视觉/资源/启动 32 套件 131/131（2 条件真 GL 已单跑全绿）均通过。
+
+---
+
 ## v0.6.31 (2026-11-30 11:35)
 
 ### 新增

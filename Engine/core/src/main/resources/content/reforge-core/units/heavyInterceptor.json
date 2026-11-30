@@ -31,7 +31,6 @@
     "image": "../assets/heavyInterceptor/heavy-interceptor-base2.png",
     "image_wreak": "../assets/heavyInterceptor/heavy-interceptor-base-dead.png",
     "image_turret": "../assets/heavyInterceptor/heavy-interceptor-turret.png",
-    "image_shadow": "../assets/heavyInterceptor/heavy-interceptor-base2.png",
     "shadowOffsetX": 1,
     "shadowOffsetY": 1,
     "lock_body_rotation_with_main_turret": true

@@ -226,6 +226,110 @@
     {
       "type": "unit",
       "file": "units/heavyMissileShip.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/extractorT1.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/extractorT2.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/extractorT3.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/extractorT3_overclocked.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/extractorT3_reinforced.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/fabricatorT1.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/fabricatorT2.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/fabricatorT3.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/outpostT1.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/outpostT2.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/repairbay.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/laserDefence.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/nukeLauncherC.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/antiNukeLauncherC.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_turret_t1.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_turret_t2_gun.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_turret_t3_gun.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_turret_t1_artillery.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_turret_t2_artillery.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_turret_t1_lightning.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_turret_t2_lightning.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_turret_t2_flame.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_antiAirTurret.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_antiAirTurretT2.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_antiAirTurretT3.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/antiAirTurretFlak.json"
     }
   ]
 }

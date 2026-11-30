@@ -192,7 +192,7 @@ internal class UnitSpecialVisualRenderer(private val projection: MapProjection) 
         disablePlayerColor: () -> Unit,
     ) {
         if (!unit.alive || weapons.isEmpty()) return
-        val verticalShift = if (unit.energy != null || unit.mechPose != null || unit.attachment != null) unit.height else 0.0
+        val verticalShift = unit.displayedVerticalShift(includeEnergy = true)
         var shaderDisabled = false
         for (weaponState in weapons) {
             val warmup = weaponState.warmup ?: continue

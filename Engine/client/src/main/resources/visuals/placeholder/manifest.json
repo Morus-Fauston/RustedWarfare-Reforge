@@ -1612,6 +1612,786 @@
       "width": 16,
       "height": 46,
       "frames": 1
+    },
+    {
+      "id": "core-landFactoryT2-body",
+      "resource": "core/landFactoryT2-body.png",
+      "bytes": 908,
+      "sha256": "b2af27b1787b6cd48857c1770096f0072fed0dadefc54fac54c2be8b185a1ea4",
+      "width": 50,
+      "height": 74,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/landFactory/factory_t2.png"
+    },
+    {
+      "id": "core-mechFactory-body",
+      "resource": "core/mechFactory-body.png",
+      "bytes": 746,
+      "sha256": "682bee6658847396a0b1d2c18fb402c499b0b615a6f47fa74d1a14ae770dfc41",
+      "width": 74,
+      "height": 106,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechFactory/factory.png"
+    },
+    {
+      "id": "core-mechFactory-back",
+      "resource": "core/mechFactory-back.png",
+      "bytes": 527,
+      "sha256": "710f296ded366d2c824fc63b17394adcce0dc46b34476fbc0b60ef6571b94562",
+      "width": 74,
+      "height": 106,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechFactory/factory_back.png"
+    },
+    {
+      "id": "core-mechFactory-dead",
+      "resource": "core/mechFactory-dead.png",
+      "bytes": 2922,
+      "sha256": "2a3b1886b3c762ccde09ee1592fc8e88bf1b8c08065b29e3d377a09e9fc26d3c",
+      "width": 72,
+      "height": 88,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechFactory/factory_dead.png"
+    },
+    {
+      "id": "core-mechFactoryT2-body",
+      "resource": "core/mechFactoryT2-body.png",
+      "bytes": 913,
+      "sha256": "aa2fc74f65bee8077a4bd4ba4f79b80df322cb1dd6d5933db803a7424e72e947",
+      "width": 74,
+      "height": 106,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechFactory/factory_t2.png"
+    },
+    {
+      "id": "core-hoverTank-body",
+      "resource": "core/hoverTank-body.png",
+      "bytes": 311,
+      "sha256": "739cff2e1b1331d3c11a4aa406994e8276528b8e77792b01f9ff409b4bacda71",
+      "width": 17,
+      "height": 24,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/hoverTank/tank.png"
+    },
+    {
+      "id": "core-hoverTank-dead",
+      "resource": "core/hoverTank-dead.png",
+      "bytes": 429,
+      "sha256": "ce37e63540fab4a3c24b853bb7a5e1ebc009a78df5c3b2256bde212161991565",
+      "width": 17,
+      "height": 24,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/hoverTank/tank_dead.png"
+    },
+    {
+      "id": "core-hoverTank-shadow",
+      "resource": "core/hoverTank-shadow.png",
+      "bytes": 138,
+      "sha256": "83c1ccb15bb85f79d99423ca96d9e82e25f09406efdd50d03925fb2eba381b0e",
+      "width": 17,
+      "height": 24,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/hoverTank/shadow.png"
+    },
+    {
+      "id": "core-mechGun-body",
+      "resource": "core/mechGun-body.png",
+      "bytes": 311,
+      "sha256": "a4684e45d53e050c3d6c7f2a90a0afbef4361deb8514275ea86c5ee4f712210c",
+      "width": 18,
+      "height": 31,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechGun/body.png"
+    },
+    {
+      "id": "core-mechGun-leg",
+      "resource": "core/mechGun-leg.png",
+      "bytes": 183,
+      "sha256": "5693e8476f14b373d44e5a2de5f2e9b949cb2971eee46db4e9d60459db50513e",
+      "width": 47,
+      "height": 7,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechGun/leg.png"
+    },
+    {
+      "id": "core-mechGun-foot",
+      "resource": "core/mechGun-foot.png",
+      "bytes": 112,
+      "sha256": "b177e5e391901f07c0c1b26ced172ce0e16d4625fa9671d0952eb2de1bf73d52",
+      "width": 6,
+      "height": 18,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechGun/foot.png"
+    },
+    {
+      "id": "core-mechFlame-body",
+      "resource": "core/mechFlame-body.png",
+      "bytes": 540,
+      "sha256": "6ab7689e1b732aed1847e52ee4eea2b26ae2643c8ec05d9442872da81c4b97f8",
+      "width": 45,
+      "height": 87,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechFlame/body.png"
+    },
+    {
+      "id": "core-mechFlame-shadow",
+      "resource": "core/mechFlame-shadow.png",
+      "bytes": 209,
+      "sha256": "3b7f9c986e13fa3f1ecc4f51b45764e99c441383695d32a2a0f8fa43897bfdd9",
+      "width": 45,
+      "height": 87,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechFlame/shadow.png"
+    },
+    {
+      "id": "core-mechFlame-leg",
+      "resource": "core/mechFlame-leg.png",
+      "bytes": 227,
+      "sha256": "c979c2e973c9355382f52474ae66d7c9b77329007346f57a22a3af94457e277f",
+      "width": 16,
+      "height": 68,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechFlame/leg.png"
+    },
+    {
+      "id": "core-mechFlame-foot",
+      "resource": "core/mechFlame-foot.png",
+      "bytes": 255,
+      "sha256": "0efe68d7aef93558b59c1ccc22ce3634058b4ca880ba311f9406df8d5f9ae72b",
+      "width": 17,
+      "height": 36,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechFlame/foot.png"
+    },
+    {
+      "id": "core-mechHeavyMissile-body",
+      "resource": "core/mechHeavyMissile-body.png",
+      "bytes": 473,
+      "sha256": "ce6a13311fae943ca2766be3deab6f51aec02dd289755de2eab1e5331d220190",
+      "width": 25,
+      "height": 39,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechHeavyMissile/body.png"
+    },
+    {
+      "id": "core-mechHeavyMissile-turret",
+      "resource": "core/mechHeavyMissile-turret.png",
+      "bytes": 280,
+      "sha256": "bd7e4be7f9ec7357af9b885744090f653967fd717cded8cffb7499fcd82d79de",
+      "width": 35,
+      "height": 28,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechHeavyMissile/turret.png"
+    },
+    {
+      "id": "core-mechHeavyMissile-shield",
+      "resource": "core/mechHeavyMissile-shield.png",
+      "bytes": 554,
+      "sha256": "78f7f5c331d0235c56db25d364ae43bf01f8deb021bfceadf60353a9e6384179",
+      "width": 92,
+      "height": 92,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechHeavyMissile/shield.png"
+    },
+    {
+      "id": "core-mechHeavyMissile-foot",
+      "resource": "core/mechHeavyMissile-foot.png",
+      "bytes": 112,
+      "sha256": "2eafe1010847957f3de8670d893e6ca18d2ee8ba9a458ca5d5ddc63886f77205",
+      "width": 11,
+      "height": 18,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechHeavyMissile/foot.png"
+    },
+    {
+      "id": "core-mechHeavyMissile-wt-smallLaser",
+      "resource": "core/mechHeavyMissile-wt-smallLaser.png",
+      "bytes": 153,
+      "sha256": "7095f9227403344b93459878302ffef74d0952e31154e609b73042aeb11c6a47",
+      "width": 11,
+      "height": 24,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechHeavyMissile/small_turret.png"
+    },
+    {
+      "id": "core-mechEngineer-body",
+      "resource": "core/mechEngineer-body.png",
+      "bytes": 68,
+      "sha256": "43739c566e26fd7cb88f69d3864ea34740372f5ee99acac169e090beffbce5c6",
+      "width": 1,
+      "height": 1,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechEngineer/blank.png"
+    },
+    {
+      "id": "core-mechEngineer-turret",
+      "resource": "core/mechEngineer-turret.png",
+      "bytes": 553,
+      "sha256": "8688ca015a41d24d9ae7af8503ee6291480fa0a6055d26c807d4e1aab3d1f68a",
+      "width": 40,
+      "height": 44,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechEngineer/body.png"
+    },
+    {
+      "id": "core-mechEngineer-dead",
+      "resource": "core/mechEngineer-dead.png",
+      "bytes": 1097,
+      "sha256": "a62305cf26bf568c11210589f6022ceee527c97be669c632db35fd105158d61e",
+      "width": 38,
+      "height": 44,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechEngineer/dead.png"
+    },
+    {
+      "id": "core-mechEngineer-leg",
+      "resource": "core/mechEngineer-leg.png",
+      "bytes": 239,
+      "sha256": "dc83295b8fd6bfae7837962bce7ff8abb51d85199bd441c55b7966adc8af9f07",
+      "width": 19,
+      "height": 82,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechEngineer/leg.png"
+    },
+    {
+      "id": "core-mechEngineer-foot",
+      "resource": "core/mechEngineer-foot.png",
+      "bytes": 304,
+      "sha256": "8f3862eb726fc8313d656993d1e2288cf3d89a4bc95c90017e5ad2099e934241",
+      "width": 26,
+      "height": 33,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechEngineer/foot.png"
+    },
+    {
+      "id": "core-mechEngineer-wt-nanoTurret",
+      "resource": "core/mechEngineer-wt-nanoTurret.png",
+      "bytes": 279,
+      "sha256": "72bfb942b76c0a30a3353cff291aefb38cd5c2f3f9dd59cc218f3716873df6c5",
+      "width": 28,
+      "height": 35,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechEngineer/cannon.png"
+    },
+    {
+      "id": "core-mechBunker-body",
+      "resource": "core/mechBunker-body.png",
+      "bytes": 566,
+      "sha256": "fcdff204f93d2e9b4583761d2369f04f1c281958506060691a777afd3e4a2380",
+      "width": 39,
+      "height": 49,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechBunker/body.png"
+    },
+    {
+      "id": "core-mechBunker-shadow",
+      "resource": "core/mechBunker-shadow.png",
+      "bytes": 211,
+      "sha256": "d7c0ddc9c4e711a8de983b4ecd1f3ccaf379bea1610dfe7c3e34c52f170900c1",
+      "width": 39,
+      "height": 49,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechBunker/shadow.png"
+    },
+    {
+      "id": "core-mechBunker-wt-2",
+      "resource": "core/mechBunker-wt-2.png",
+      "bytes": 241,
+      "sha256": "1388754c400fcaed6235417e0af4352c0a9539ba3a45e9e0792200b0e32b1263",
+      "width": 14,
+      "height": 57,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechBunker/turret.png"
+    },
+    {
+      "id": "core-mechBunkerDeployed-shield",
+      "resource": "core/mechBunkerDeployed-shield.png",
+      "bytes": 282,
+      "sha256": "25b7eb6677411f4343bc96dc5ffb20906ce8ac3334c85e10b72999522ffd91db",
+      "width": 92,
+      "height": 92,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/mechBunker/shield.png"
+    },
+    {
+      "id": "core-airFactory-body",
+      "resource": "core/airFactory-body.png",
+      "bytes": 606,
+      "sha256": "ee50a99995cfcb6600b9d9a99857c98ba0dea2b9b2589a57a601aa2006714cee",
+      "width": 40,
+      "height": 61,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/airFactory/air_factory.png"
+    },
+    {
+      "id": "core-airFactory-dead",
+      "resource": "core/airFactory-dead.png",
+      "bytes": 1475,
+      "sha256": "74eab198e4d3e96a02208ab10ea2df153f76a995ba5a204c8685c4aa00de85b1",
+      "width": 40,
+      "height": 61,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/airFactory/air_factory_dead.png"
+    },
+    {
+      "id": "core-airFactoryT2-body",
+      "resource": "core/airFactoryT2-body.png",
+      "bytes": 723,
+      "sha256": "08af541498666f4afe88778f9641469f882816b6de16e2aa695eb8a2f33f5c27",
+      "width": 40,
+      "height": 63,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/airFactory/air_factory_t2.png"
+    },
+    {
+      "id": "core-c_helicopter-body",
+      "resource": "core/c_helicopter-body.png",
+      "bytes": 417,
+      "sha256": "8087c0fe1dd4d9a4680b35618238d28a9d2c4cc098185851314f88afb995ef28",
+      "width": 26,
+      "height": 46,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/c_helicopter/body.png"
+    },
+    {
+      "id": "core-c_helicopter-dead",
+      "resource": "core/c_helicopter-dead.png",
+      "bytes": 872,
+      "sha256": "8ea08abcf90df90d4a465610bb364b9c4ca01fdfaf1a775c28671183d412b698",
+      "width": 26,
+      "height": 46,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/c_helicopter/dead.png"
+    },
+    {
+      "id": "core-c_helicopter-rotor",
+      "resource": "core/c_helicopter-rotor.png",
+      "bytes": 267,
+      "sha256": "021f28ddb21939f502fe3808ec95798e71782ee2a697ff57d8f16f245b9b835c",
+      "width": 46,
+      "height": 20,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/c_helicopter/rotor.png"
+    },
+    {
+      "id": "core-dropship-body",
+      "resource": "core/dropship-body.png",
+      "bytes": 503,
+      "sha256": "430de6e5bec8fe27bd1eb7ee6a8dc15d28a1db7782542102cdb5dbd70ad89860",
+      "width": 45,
+      "height": 47,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/dropship/dropship.png"
+    },
+    {
+      "id": "core-dropship-dead",
+      "resource": "core/dropship-dead.png",
+      "bytes": 1380,
+      "sha256": "4f75b4426b1717dc9788bebcaa5ba4bbc4c8cb3a116cf110f8f0e79a6ac90bfb",
+      "width": 45,
+      "height": 47,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/dropship/dropship_dead.png"
+    },
+    {
+      "id": "core-dropship-shadow",
+      "resource": "core/dropship-shadow.png",
+      "bytes": 217,
+      "sha256": "8d3937b5e069db252f0a57c3e3d465d1c4b4bc4fe87993fbc1056ba005b6ead6",
+      "width": 45,
+      "height": 47,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/dropship/dropship_shadow.png"
+    },
+    {
+      "id": "core-amphibiousJet-body",
+      "resource": "core/amphibiousJet-body.png",
+      "bytes": 237,
+      "sha256": "4847c92902c8959cf2d88350ac1b3e9429b7fe737f19a0f20d6d3fcfbe1ed9b1",
+      "width": 15,
+      "height": 26,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/amphibiousJet/jet.png"
+    },
+    {
+      "id": "core-amphibiousJet-dead",
+      "resource": "core/amphibiousJet-dead.png",
+      "bytes": 435,
+      "sha256": "093a4240278cfb821ab6d6fb3df838c95333d2b2238ed35b1f9928f6dbe6cee1",
+      "width": 15,
+      "height": 26,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/amphibiousJet/jet_dead.png"
+    },
+    {
+      "id": "core-amphibiousJet-shadow",
+      "resource": "core/amphibiousJet-shadow.png",
+      "bytes": 132,
+      "sha256": "8c606449eb80a482e661d6cc50bf4fdd85d4b4d775f6775d40dcc3a7cadd1730",
+      "width": 15,
+      "height": 26,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/amphibiousJet/jet_shadow.png"
+    },
+    {
+      "id": "core-amphibiousJet-leftWing",
+      "resource": "core/amphibiousJet-leftWing.png",
+      "bytes": 196,
+      "sha256": "45c4d94fd31636287506c3a0bf03138a812d167889b052ac9d58f75eacd3bca7",
+      "width": 30,
+      "height": 14,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/amphibiousJet/jet_left.png"
+    },
+    {
+      "id": "core-amphibiousJet-rightWing",
+      "resource": "core/amphibiousJet-rightWing.png",
+      "bytes": 215,
+      "sha256": "37b620602615bd368962b5ffcbdbecfdd1a7a6744c53f1a9181b2a9fdf97b734",
+      "width": 30,
+      "height": 14,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/amphibiousJet/jet_right.png"
+    },
+    {
+      "id": "core-bomber-body",
+      "resource": "core/bomber-body.png",
+      "bytes": 628,
+      "sha256": "9b70be3f9f2b99d5913cd0de9acaad79282eb159454682317fcc56959b282c6f",
+      "width": 45,
+      "height": 47,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/bomber/bomber_body.png"
+    },
+    {
+      "id": "core-bomber-dead",
+      "resource": "core/bomber-dead.png",
+      "bytes": 1167,
+      "sha256": "8fd1fe75c9b731ae5a4e6edebc99c87307007f09f2d027fb60db25b16e8ae956",
+      "width": 45,
+      "height": 47,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/bomber/bomber_dead.png"
+    },
+    {
+      "id": "core-bomber-shadow",
+      "resource": "core/bomber-shadow.png",
+      "bytes": 272,
+      "sha256": "9e2bf003cb42c90beec2d40b58f01044f9ea8cdb9d4d20d16c6abc20ade214cf",
+      "width": 45,
+      "height": 47,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/bomber/bomber_shadow.png"
+    },
+    {
+      "id": "core-aaBeamGunship-body",
+      "resource": "core/aaBeamGunship-body.png",
+      "bytes": 453,
+      "sha256": "87131eac6603022188154cf4fbb1aa0e0e66275b650ad0a194fa9de0454d57c9",
+      "width": 33,
+      "height": 52,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/aaBeamGunship/aa.png"
+    },
+    {
+      "id": "core-aaBeamGunship-turret",
+      "resource": "core/aaBeamGunship-turret.png",
+      "bytes": 236,
+      "sha256": "e1e8f30702046d19cd37ec05257d4166b555f0401b99bf2f87a2baf61530f963",
+      "width": 16,
+      "height": 26,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/aaBeamGunship/aa_turret.png"
+    },
+    {
+      "id": "core-aaBeamGunship-dead",
+      "resource": "core/aaBeamGunship-dead.png",
+      "bytes": 1026,
+      "sha256": "be55b1e21e3274fd484d43d317766c4772d2bb4d06ec74b6ae4a399f49530412",
+      "width": 33,
+      "height": 52,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/aaBeamGunship/aa_dead.png"
+    },
+    {
+      "id": "core-aaBeamGunship-shadow",
+      "resource": "core/aaBeamGunship-shadow.png",
+      "bytes": 224,
+      "sha256": "c172a0b447828772564e2b149effeaed8335592da41c7bbcfffccca52964c0fc",
+      "width": 33,
+      "height": 52,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/aaBeamGunship/aa_shadow.png"
+    },
+    {
+      "id": "core-aaBeamGunship-beam",
+      "resource": "core/aaBeamGunship-beam.png",
+      "bytes": 93,
+      "sha256": "a7524383a4317023e464935457c63495d96af7eb4a8527aa736c8b5af24186f1",
+      "width": 13,
+      "height": 20,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/aaBeamGunship/aa_beam.png"
+    },
+    {
+      "id": "core-aaBeamGunship-beamStart",
+      "resource": "core/aaBeamGunship-beamStart.png",
+      "bytes": 99,
+      "sha256": "bd154d7e34621f51bdfcc68d69cc122271f0a58f22af401e569f84db47623d03",
+      "width": 20,
+      "height": 20,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/aaBeamGunship/aa_beam_start.png"
+    },
+    {
+      "id": "core-aaBeamGunship_afterburn-afterburnTrail",
+      "resource": "core/aaBeamGunship_afterburn-afterburnTrail.png",
+      "bytes": 240,
+      "sha256": "81584313c94d76a4a1f0a8288810ba75c07bd57ae4959dced652b8648955a00e",
+      "width": 32,
+      "height": 32,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/aaBeamGunship/aa_trail.png"
+    },
+    {
+      "id": "core-seaFactory-body",
+      "resource": "core/seaFactory-body.png",
+      "bytes": 659,
+      "sha256": "4d57a281df1ac364f28277296c4f575e1c55453c3799b835cefe49e504e4d8b4",
+      "width": 90,
+      "height": 99,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/seaFactory/sea_factory.png"
+    },
+    {
+      "id": "core-seaFactory-dead",
+      "resource": "core/seaFactory-dead.png",
+      "bytes": 3574,
+      "sha256": "b3174adcd2501dae0f3594c5435bedac042ab32d70bbd158243cddbffa375ff8",
+      "width": 90,
+      "height": 99,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/seaFactory/sea_factory_dead.png"
+    },
+    {
+      "id": "core-seaFactoryT2-body",
+      "resource": "core/seaFactoryT2-body.png",
+      "bytes": 896,
+      "sha256": "7f6897632150f67a21cce42db47b12658449ca9f4368dc381d3ab5604dc7b10c",
+      "width": 90,
+      "height": 99,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/seaFactory/sea_factory_t2.png"
+    },
+    {
+      "id": "core-gunBoat-body",
+      "resource": "core/gunBoat-body.png",
+      "bytes": 306,
+      "sha256": "31d97c87edfef6ad781208245008c71f7df97aeb9ec388882ab009fedf5dc0e1",
+      "width": 15,
+      "height": 27,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/gunBoat/gunboat.png"
+    },
+    {
+      "id": "core-gunBoat-dead",
+      "resource": "core/gunBoat-dead.png",
+      "bytes": 437,
+      "sha256": "f8f9c184a8ac82d8400edb8b43eab62862900b03d0e39eaa878bce03ad31ff3a",
+      "width": 15,
+      "height": 27,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/gunBoat/gunboat-wreck.png"
+    },
+    {
+      "id": "core-hovercraft-body",
+      "resource": "core/hovercraft-body.png",
+      "bytes": 319,
+      "sha256": "9a0c0443945baca90c5bc422f1d6781b101355313a4e14c1d2c0bd54a47ba977",
+      "width": 20,
+      "height": 32,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/hovercraft/hovercraft.png"
+    },
+    {
+      "id": "core-hovercraft-dead",
+      "resource": "core/hovercraft-dead.png",
+      "bytes": 636,
+      "sha256": "b161c33fd1d8809903af701f732be95e966eecc5f839bdec7895f59763c4c8d6",
+      "width": 20,
+      "height": 32,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/hovercraft/hovercraft_dead.png"
+    },
+    {
+      "id": "core-attackSubmarine-body",
+      "resource": "core/attackSubmarine-body.png",
+      "bytes": 326,
+      "sha256": "d0fbcf4bb7cef4b4aa80cbc3660f7b68c04cf46721e00ca21c7e851050c51da8",
+      "width": 12,
+      "height": 40,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/attackSubmarine/body.png"
+    },
+    {
+      "id": "core-attackSubmarine-dead",
+      "resource": "core/attackSubmarine-dead.png",
+      "bytes": 478,
+      "sha256": "2b4637a2e1b922a28b0cd57a62e047367c45d7055cabb5a62cacfaf497a82eb5",
+      "width": 12,
+      "height": 40,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/attackSubmarine/dead.png"
+    },
+    {
+      "id": "core-heavyBattleship-body",
+      "resource": "core/heavyBattleship-body.png",
+      "bytes": 702,
+      "sha256": "a494256cba20e3cf06725973823f90baf11b8e91f87f71ad5ecb8ddf381f3aa6",
+      "width": 20,
+      "height": 102,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/heavyBattleship/heavy_battleship.png"
+    },
+    {
+      "id": "core-heavyBattleship-turret",
+      "resource": "core/heavyBattleship-turret.png",
+      "bytes": 178,
+      "sha256": "efc57e53e4a0249a217e0f556cc311fd64acc297cb598c9eaa4dcc456f775b0d",
+      "width": 12,
+      "height": 34,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/heavyBattleship/large_turret.png"
+    },
+    {
+      "id": "core-heavyBattleship-dead",
+      "resource": "core/heavyBattleship-dead.png",
+      "bytes": 1293,
+      "sha256": "20403285e77c445142fd1f041fcd6f78fd2f17cab8e6da41b9f2e9976831a750",
+      "width": 20,
+      "height": 102,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/heavyBattleship/heavy_battleship_dead.png"
+    },
+    {
+      "id": "core-repairbay-body",
+      "resource": "core/repairbay-body.png",
+      "bytes": 677,
+      "sha256": "422ef11f2f8aa0db8d3507308acadb9215b5c65294b18261d0c003fb3ed6c262",
+      "width": 62,
+      "height": 76,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/repairbay/body.png"
+    },
+    {
+      "id": "core-repairbay-dead",
+      "resource": "core/repairbay-dead.png",
+      "bytes": 2394,
+      "sha256": "98a5fb2cee915a823403dd460d05ec882277c5414fa6f09e33e0d3999908b6d5",
+      "width": 60,
+      "height": 76,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/repairbay/dead.png"
+    },
+    {
+      "id": "core-nukeLauncherC-body",
+      "resource": "core/nukeLauncherC-body.png",
+      "bytes": 524,
+      "sha256": "7d50bf6278b92004a224b89c423b99e4c264f93ba0139a233d4ec9ba3e330a9d",
+      "width": 84,
+      "height": 70,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/silos/body.png"
+    },
+    {
+      "id": "core-nukeLauncherC-back",
+      "resource": "core/nukeLauncherC-back.png",
+      "bytes": 847,
+      "sha256": "66c29f34ef39e0e183a34f5bc299f23d0dc6ca521f2d6a3afa6c36d604ed70ec",
+      "width": 84,
+      "height": 70,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/silos/back.png"
+    },
+    {
+      "id": "core-nukeLauncherC-dead",
+      "resource": "core/nukeLauncherC-dead.png",
+      "bytes": 1891,
+      "sha256": "757f099086e6cd5cf40e42e0e62a474eef36566041607f5173baafceeaab37d5",
+      "width": 84,
+      "height": 70,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/silos/dead.png"
+    },
+    {
+      "id": "core-nukeLauncherC-arm1",
+      "resource": "core/nukeLauncherC-arm1.png",
+      "bytes": 304,
+      "sha256": "e12b45f98a7b6fbfdbfcd67d4a0ace55edb92d12dacfa037f71fe04eda959538",
+      "width": 50,
+      "height": 42,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/silos/arm1.png"
+    },
+    {
+      "id": "core-nukeLauncherC-arm2",
+      "resource": "core/nukeLauncherC-arm2.png",
+      "bytes": 284,
+      "sha256": "2c7ec937da2e727cd24cea5ad4c18f07777c3971b509269c8bf7e5b35b826e89",
+      "width": 52,
+      "height": 28,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/silos/arm2.png"
+    },
+    {
+      "id": "core-antiNukeLauncherC-body",
+      "resource": "core/antiNukeLauncherC-body.png",
+      "bytes": 351,
+      "sha256": "b4ae1e94d1489c5a8abdcf165fe9fd3767dd61b8720dc460c8552871b7240cb3",
+      "width": 40,
+      "height": 48,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/silos/anti-body.png"
+    },
+    {
+      "id": "core-antiNukeLauncherC-back",
+      "resource": "core/antiNukeLauncherC-back.png",
+      "bytes": 573,
+      "sha256": "b7d1e75f4ec82375c2b454a8b6dba9ea23e2e9fbc2c4181e81e685f995c2240b",
+      "width": 40,
+      "height": 48,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/silos/anti-back.png"
+    },
+    {
+      "id": "core-antiNukeLauncherC-dead",
+      "resource": "core/antiNukeLauncherC-dead.png",
+      "bytes": 1036,
+      "sha256": "5675654f2bc6b38929b45aae86aa37226e9e83333234c9fa9b32477a707c3220",
+      "width": 40,
+      "height": 48,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/silos/anti-dead.png"
+    },
+    {
+      "id": "core-antiNukeLauncherC-arm1",
+      "resource": "core/antiNukeLauncherC-arm1.png",
+      "bytes": 158,
+      "sha256": "cf44576b38db4f86eefd247af8f09db817d2dc2040630cd33a8d79d812f3caf9",
+      "width": 14,
+      "height": 46,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/silos/anti-arm1.png"
+    },
+    {
+      "id": "core-antiNukeLauncherC-arm2",
+      "resource": "core/antiNukeLauncherC-arm2.png",
+      "bytes": 166,
+      "sha256": "7941d8888f550d6a3e943483ca0be9e807377235cbd4284394336dfba3daf787",
+      "width": 14,
+      "height": 44,
+      "frames": 1,
+      "source": "Engine/core/src/main/resources/content/reforge-core/assets/silos/anti-arm2.png"
     }
   ],
   "unitBindings": {
@@ -1646,7 +2426,7 @@
     },
     "extractorT1": {
       "body": "extractor1",
-      "back": "extractor-back"
+      "back": "p6b-extractor-extractor-back"
     },
     "fabricatorT1": {
       "body": "fabricator1",
@@ -1654,7 +2434,7 @@
     },
     "extractorT2": {
       "body": "extractor2",
-      "back": "extractor-back"
+      "back": "p6b-extractor-extractor-back"
     },
     "fabricatorT2": {
       "body": "fabricator2",
@@ -1662,7 +2442,7 @@
     },
     "extractorT3": {
       "body": "extractor3",
-      "back": "extractor-back"
+      "back": "p6b-extractor-extractor-back"
     },
     "fabricatorT3": {
       "body": "fabricator3",
@@ -1950,6 +2730,168 @@
       "body": "p6b-turrets-turret-base2b",
       "turret": "p6b-turrets-turret-top-l3",
       "dead": "p6b-turrets-turret-base-dead"
+    },
+    "landFactoryT2": {
+      "body": "core-landFactoryT2-body",
+      "back": "factory-back",
+      "dead": "factory-dead"
+    },
+    "mechFactory": {
+      "body": "core-mechFactory-body",
+      "back": "core-mechFactory-back",
+      "dead": "core-mechFactory-dead"
+    },
+    "mechFactoryT2": {
+      "body": "core-mechFactoryT2-body",
+      "back": "core-mechFactory-back",
+      "dead": "core-mechFactory-dead"
+    },
+    "hoverTank": {
+      "body": "core-hoverTank-body",
+      "dead": "core-hoverTank-dead",
+      "shadow": "core-hoverTank-shadow"
+    },
+    "mechGun": {
+      "body": "core-mechGun-body",
+      "leg": "core-mechGun-leg",
+      "foot": "core-mechGun-foot"
+    },
+    "mechFlame": {
+      "body": "core-mechFlame-body",
+      "shadow": "core-mechFlame-shadow",
+      "leg": "core-mechFlame-leg",
+      "foot": "core-mechFlame-foot"
+    },
+    "mechHeavyMissile": {
+      "body": "core-mechHeavyMissile-body",
+      "turret": "core-mechHeavyMissile-turret",
+      "shield": "core-mechHeavyMissile-shield",
+      "leg": "core-mechFlame-leg",
+      "foot": "core-mechHeavyMissile-foot",
+      "weaponTurrets": {
+        "smallLaser": "core-mechHeavyMissile-wt-smallLaser"
+      }
+    },
+    "mechEngineer": {
+      "body": "core-mechEngineer-body",
+      "turret": "core-mechEngineer-turret",
+      "dead": "core-mechEngineer-dead",
+      "leg": "core-mechEngineer-leg",
+      "foot": "core-mechEngineer-foot",
+      "weaponTurrets": {
+        "nanoTurret": "core-mechEngineer-wt-nanoTurret"
+      }
+    },
+    "mechBunker": {
+      "body": "core-mechBunker-body",
+      "shadow": "core-mechBunker-shadow",
+      "leg": "core-mechFlame-leg",
+      "foot": "core-mechFlame-foot",
+      "weaponTurrets": {
+        "2": "core-mechBunker-wt-2"
+      }
+    },
+    "mechBunkerDeployed": {
+      "body": "core-mechBunker-body",
+      "shadow": "core-mechBunker-shadow",
+      "shield": "core-mechBunkerDeployed-shield",
+      "leg": "core-mechFlame-leg",
+      "foot": "core-mechFlame-foot",
+      "weaponTurrets": {
+        "2": "core-mechBunker-wt-2"
+      }
+    },
+    "airFactory": {
+      "body": "core-airFactory-body",
+      "dead": "core-airFactory-dead"
+    },
+    "airFactoryT2": {
+      "body": "core-airFactoryT2-body",
+      "dead": "core-airFactory-dead"
+    },
+    "c_helicopter": {
+      "body": "core-c_helicopter-body",
+      "dead": "core-c_helicopter-dead",
+      "rotor": "core-c_helicopter-rotor"
+    },
+    "dropship": {
+      "body": "core-dropship-body",
+      "dead": "core-dropship-dead",
+      "shadow": "core-dropship-shadow"
+    },
+    "amphibiousJet": {
+      "body": "core-amphibiousJet-body",
+      "dead": "core-amphibiousJet-dead",
+      "shadow": "core-amphibiousJet-shadow",
+      "leftWing": "core-amphibiousJet-leftWing",
+      "rightWing": "core-amphibiousJet-rightWing"
+    },
+    "bomber": {
+      "body": "core-bomber-body",
+      "dead": "core-bomber-dead",
+      "shadow": "core-bomber-shadow"
+    },
+    "aaBeamGunship": {
+      "body": "core-aaBeamGunship-body",
+      "turret": "core-aaBeamGunship-turret",
+      "dead": "core-aaBeamGunship-dead",
+      "shadow": "core-aaBeamGunship-shadow",
+      "beam": "core-aaBeamGunship-beam",
+      "beamStart": "core-aaBeamGunship-beamStart",
+      "beamEnd": "core-aaBeamGunship-beamStart"
+    },
+    "aaBeamGunship_afterburn": {
+      "body": "core-aaBeamGunship-body",
+      "turret": "core-aaBeamGunship-turret",
+      "dead": "core-aaBeamGunship-dead",
+      "shadow": "core-aaBeamGunship-shadow",
+      "afterburnTrail": "core-aaBeamGunship_afterburn-afterburnTrail",
+      "beam": "core-aaBeamGunship-beam",
+      "beamStart": "core-aaBeamGunship-beamStart",
+      "beamEnd": "core-aaBeamGunship-beamStart"
+    },
+    "seaFactory": {
+      "body": "core-seaFactory-body",
+      "dead": "core-seaFactory-dead"
+    },
+    "seaFactoryT2": {
+      "body": "core-seaFactoryT2-body",
+      "dead": "core-seaFactory-dead"
+    },
+    "gunBoat": {
+      "body": "core-gunBoat-body",
+      "dead": "core-gunBoat-dead"
+    },
+    "hovercraft": {
+      "body": "core-hovercraft-body",
+      "dead": "core-hovercraft-dead"
+    },
+    "attackSubmarine": {
+      "body": "core-attackSubmarine-body",
+      "dead": "core-attackSubmarine-dead"
+    },
+    "heavyBattleship": {
+      "body": "core-heavyBattleship-body",
+      "turret": "core-heavyBattleship-turret",
+      "dead": "core-heavyBattleship-dead"
+    },
+    "repairbay": {
+      "body": "core-repairbay-body",
+      "dead": "core-repairbay-dead"
+    },
+    "nukeLauncherC": {
+      "body": "core-nukeLauncherC-body",
+      "back": "core-nukeLauncherC-back",
+      "dead": "core-nukeLauncherC-dead",
+      "arm1": "core-nukeLauncherC-arm1",
+      "arm2": "core-nukeLauncherC-arm2"
+    },
+    "antiNukeLauncherC": {
+      "body": "core-antiNukeLauncherC-body",
+      "back": "core-antiNukeLauncherC-back",
+      "dead": "core-antiNukeLauncherC-dead",
+      "arm1": "core-antiNukeLauncherC-arm1",
+      "arm2": "core-antiNukeLauncherC-arm2"
     }
   },
   "terrain": {

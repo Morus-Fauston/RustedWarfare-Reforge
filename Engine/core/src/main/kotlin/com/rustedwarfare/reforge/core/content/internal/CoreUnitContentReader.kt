@@ -57,7 +57,7 @@ internal object CoreUnitContentReader {
         "recoilOffset", "recoilOutTime", "recoilReturnTime",
         "shoot_sound", "shoot_sound_vol", "shoot_sound_pitch_min", "shoot_sound_pitch_max", "shoot_sound_event",
         "shoot_flame", "shoot_light", "invisible", "image", "image_drawOffsetX", "image_drawOffsetY",
-        "energyUsage", "idleSweepAngle", "idleSweepDelay", "idleSweepSpeed", "idleSweepAddRandomDelay", "idleSweepCondition", "shouldResetTurret",
+        "energyUsage", "idleSweepAngle", "idleSweepDelay", "idleSweepSpeed", "idleSweepAddRandomDelay", "idleSweepCondition", "idleSpin", "shouldResetTurret",
         "chargeEffectImage", "interceptProjectiles_withTags",
         "interceptProjectiles_andTargetingGroundUnderDistance", "interceptProjectiles_andUnderDistance",
         "interceptProjectiles_andOverHeight", "resourceUsage", "laserDefenceEnergyUse",
@@ -145,7 +145,7 @@ internal object CoreUnitContentReader {
         "idleDir", "idleDirReversing", "barrelY", "size", "barrelX", "barrelOffsetX_onOddShots",
         "recoilOffset", "recoilOutTime", "recoilReturnTime", "shoot_sound_vol",
         "shoot_sound_pitch_min", "shoot_sound_pitch_max", "image_drawOffsetX", "image_drawOffsetY",
-        "energyUsage", "idleSweepAngle", "idleSweepDelay", "idleSweepSpeed", "idleSweepAddRandomDelay",
+        "energyUsage", "idleSweepAngle", "idleSweepDelay", "idleSweepSpeed", "idleSweepAddRandomDelay", "idleSpin",
         "whenBuilding_rotateTo",
         "interceptProjectiles_andTargetingGroundUnderDistance", "interceptProjectiles_andUnderDistance",
         "interceptProjectiles_andOverHeight", "laserDefenceEnergyUse",
@@ -204,6 +204,8 @@ internal object CoreUnitContentReader {
         pointDefenseAbility = true,
         navalInterceptionAbility = true,
         deathExplosionAbility = true,
+        nuclearSiloAbility = true,
+        repairBayAbility = true,
         allowIniCollisionShape = true,
     )
 
@@ -513,7 +515,6 @@ internal object CoreUnitContentReader {
                 ?: invalid(ContentErrorCode.MALFORMED_SYNTAX, "core", "price", raw, "Expected nonnegative integer price")
         }
         val buildRate = if (sections["core"]?.containsKey("buildSpeed") == true) parseBuildRate("core", "buildSpeed") else null
-        val buildProfile = if (price != null && buildRate != null && !isBuilding) BuildProfile(price, buildRate) else null
         val constructionProfile = if (price != null && buildRate != null && isBuilding) ConstructionProfile(price, buildRate) else null
 
         val rawProjectiles = sections.keys.filter { it.startsWith("projectile_") }.associateWith { section ->
@@ -777,8 +778,29 @@ internal object CoreUnitContentReader {
         val shield = ShieldContent.read(
             path,
             loaded,
-            otherTypes = setOf("pointDefense", "blink", "transport", "navalInterception", "deathExplosion"),
+            otherTypes = setOf("pointDefense", "blink", "transport", "navalInterception", "deathExplosion", "repairBay", "nuclearSilo"),
         )
+        val deathExplosion = DeathExplosionContent.read(path, loaded)
+        val repairBayAbility = sections.entries.filter { (sec, vals) -> sec.startsWith("ability_") && vals["type"] == "repairBay" }
+        if (repairBayAbility.size > 1) {
+            invalid(ContentErrorCode.UNSUPPORTED_FEATURE, repairBayAbility.last().key, "type", "repairBay", "Expected at most one repairBay ability")
+        }
+        val isRepairBayAbility = repairBayAbility.singleOrNull()?.let { (sec, vals) ->
+            val extra = vals.keys - setOf("type")
+            if (extra.isNotEmpty()) invalid(ContentErrorCode.UNSUPPORTED_FIELD, sec, extra.first(), vals[extra.first()], "Unsupported repairBay parameter")
+            true
+        } ?: false
+        val siloAbilities = sections.entries.filter { (sec, vals) -> sec.startsWith("ability_") && vals["type"] == "nuclearSilo" }
+        if (siloAbilities.size > 1) {
+            invalid(ContentErrorCode.UNSUPPORTED_FEATURE, siloAbilities.last().key, "type", "nuclearSilo", "Expected at most one nuclearSilo ability")
+        }
+        val nuclearSiloKind = siloAbilities.singleOrNull()?.let { (sec, vals) ->
+            val extra = vals.keys - setOf("type", "ordnanceRole")
+            if (extra.isNotEmpty()) invalid(ContentErrorCode.UNSUPPORTED_FIELD, sec, extra.first(), vals[extra.first()], "Unsupported nuclearSilo parameter")
+            val rawRole = vals["ordnanceRole"]?.trim()
+            NuclearSiloKind.entries.firstOrNull { it.name.equals(rawRole, ignoreCase = true) }
+                ?: invalid(ContentErrorCode.UNSUPPORTED_FEATURE, sec, "ordnanceRole", rawRole, "Expected nuclearSilo ordnanceRole launcher or interceptor")
+        }
         val energy = sections["core"]?.get("energyMax")?.let {
             val regen = number("core", "energyRegen", 0.0, signed = true)
             val rechargeRegen = if (sections["core"]?.containsKey("energyRegenWhenRecharging") == true) {
@@ -1070,9 +1092,11 @@ internal object CoreUnitContentReader {
 
         val coreSec = sections["core"]
         val hasMaintenanceFlags = coreSec != null && listOf("canRepairBuildings", "canRepairUnits", "autoRepair", "canReclaimResources").any { coreSec.containsKey(it) }
-        val maintenance = if (builder != null && !isBuilding && (hasMaintenanceFlags || constructIds.isEmpty())) {
-            MaintenanceProfile.AUTHORED
-        } else null
+        val maintenance = when {
+            isRepairBayAbility -> MaintenanceProfile.NATIVE_REPAIR_BAY
+            builder != null && !isBuilding && (hasMaintenanceFlags || constructIds.isEmpty()) -> MaintenanceProfile.AUTHORED
+            else -> null
+        }
         val authoredMaintenance = if (maintenance == MaintenanceProfile.AUTHORED) {
             AuthoredMaintenance(
                 canRepairUnits = optionalBoolean("core", "canRepairUnits", constructIds.isEmpty()),
@@ -1080,6 +1104,14 @@ internal object CoreUnitContentReader {
                 canReclaim = optionalBoolean("core", "canReclaimResources", constructIds.isNotEmpty()),
                 autoRepair = optionalBoolean("core", "autoRepair", constructIds.isEmpty()),
             )
+        } else null
+        val nuclearSilo = nuclearSiloKind?.let { kind ->
+            val d1 = arm1Image ?: invalid(ContentErrorCode.MISSING_REQUIRED_FIELD, "graphics", "image_arm1", reason = "Nuclear silo requires graphics.image_arm1")
+            val d2 = arm2Image ?: invalid(ContentErrorCode.MISSING_REQUIRED_FIELD, "graphics", "image_arm2", reason = "Nuclear silo requires graphics.image_arm2")
+            NuclearSiloProfile(d1, d2, kind)
+        }
+        val buildProfile = if (price != null && buildRate != null && (!isBuilding || isRepairBayAbility || nuclearSilo != null)) {
+            BuildProfile(price, buildRate)
         } else null
 
         val attackMovement = sections["attack"]?.get("attackMovement")?.trim()?.takeIf { it.isNotEmpty() }?.let { rawMode ->
@@ -1113,6 +1145,8 @@ internal object CoreUnitContentReader {
             construction = constructionProfile,
             upgrades = upgrades,
             income = income,
+            deathExplosion = deathExplosion,
+            nuclearSilo = nuclearSilo,
             directHitTargetKind = if (isBuilding) DirectHitTargetKind.NATIVE_BUILDING else DirectHitTargetKind.ORDINARY,
             pointDefense = pointDefense,
             authoredWaterCombat = authoredWaterCombat,

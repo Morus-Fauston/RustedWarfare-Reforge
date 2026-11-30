@@ -102,7 +102,7 @@ data class UnitAppearance(val displayRadius: Double, val imagePath: Path, val im
                 val side = Math.toRadians(pose.turretHeading + 90.0)
                 val pivot = Position(pose.pivot.x + sin(forward) * image.offsetY + sin(side) * image.offsetX,
                     pose.pivot.y - cos(forward) * image.offsetY - cos(side) * image.offsetX -
-                        if (unit.energy != null || unit.mechPose != null || unit.attachment != null) unit.height else 0.0)
+                        unit.displayedVerticalShift(includeEnergy = true))
                 TurretDrawing(name, path, image.imageScale, pivot, pose.turretHeading,
                     image.logicalSize ?: logicalImages?.turret?.takeIf { path == turretImagePath })
             } }
@@ -135,7 +135,8 @@ data class UnitAppearance(val displayRadius: Double, val imagePath: Path, val im
         } } ?: 0.0
         val turret = Math.toRadians(unit.turretHeading)
         return Position(unit.position.x + sin(forward) * turretMount.localY + sin(side) * turretMount.localX + sin(turret) * distance,
-            unit.position.y - cos(forward) * turretMount.localY - cos(side) * turretMount.localX - cos(turret) * distance)
+            unit.position.y - cos(forward) * turretMount.localY - cos(side) * turretMount.localX - cos(turret) * distance -
+                unit.displayedVerticalShift(includeEnergy = true))
     }
 }
 

@@ -33,6 +33,8 @@ internal data class UnitContentSchema(
     val pointDefenseAbility: Boolean = false,
     val navalInterceptionAbility: Boolean = false,
     val deathExplosionAbility: Boolean = false,
+    val nuclearSiloAbility: Boolean = false,
+    val repairBayAbility: Boolean = false,
     val landAttackCondition: Boolean = false,
     val dynamicActions: Boolean = false,
     val weaponlessIni: Boolean = false,
@@ -139,7 +141,8 @@ internal class UnitSourceReader(
                 val defense = if (schema.pointDefenseAbility) PointDefenseContent.fields else emptySet()
                 val interception = if (schema.navalInterceptionAbility) NavalInterceptionContent.fields else emptySet()
                 val death = if (schema.deathExplosionAbility) DeathExplosionContent.fields else emptySet()
-                it + blink + transport + defense + interception + death
+                val silo = if (schema.nuclearSiloAbility) setOf("ordnanceRole") else emptySet()
+                it + blink + transport + defense + interception + death + silo
             }
             section.startsWith("template_") -> fields.values.flatten().toSet()
             else -> fields[sectionKind(section)]
@@ -493,7 +496,7 @@ internal class UnitSourceReader(
                     key in schema.timeFields || (sectionKind(section) to key) in schema.timeFieldLocations ->
                         value.isNumber || (value.isString && (value.asString().endsWith('s') || value.asString().contains("\${")))
                     section.startsWith("ability_") -> when (key) {
-                        "type", "passengerMovement", "unloadTerrain", "weapon", "effect", "shoot_sound", "shoot_sound_event" -> value.isString
+                        "type", "passengerMovement", "unloadTerrain", "weapon", "effect", "shoot_sound", "shoot_sound_event", "ordnanceRole" -> value.isString
                         "startAtZero", "locked", "directional" -> value.isBoolean
                         else -> value.isNumber
                     }

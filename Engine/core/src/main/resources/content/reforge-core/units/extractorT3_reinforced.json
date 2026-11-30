@@ -1,0 +1,84 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "extractorT3_reinforced",
+    "class": "CustomUnitMetadata",
+    "displayLocaleKey": "extractor",
+    "displayText": "Extractor",
+    "displayText_zh": "资源抽取器",
+    "displayDescription": "[[Generates credits.]]  [[Can only be built on resource pools.]] [[Upgradable to T3]]",
+    "displayDescription_zh": "[[生成资金]] [[只能建造在资源池上]] [[可升级至T3]]",
+    "isBuilding": true,
+    "placeOnlyOnResPool": true,
+    "radius": 18,
+    "displayRadius": 20,
+    "footprint": "0,0,0,0",
+    "constructionFootprint": "0,0,0,0",
+    "buildingToFootprintOffsetX": 10,
+    "buildingToFootprintOffsetY": 10,
+    "buildingSelectionOffset": 4,
+    "numBitsOnDeath": 16,
+    "hideScorchMark": true,
+    "effectOnDeath": "resourcePoolSmoke",
+    "explodeTypeOnDeath": "buildingNoShockwaveOrSmoke",
+    "mass": 9000,
+    "techLevel": 3,
+    "maxHp": 4700,
+    "price": 10100,
+    "buildSpeed": 0.001,
+    "fogOfWarSightRange": 15,
+    "generation_credits": 20,
+    "generation_delay": 40,
+    "death_sound_event": "building_explode",
+    "selfRegenRate": 0.1
+  },
+  "abilities": [
+    {
+      "name": "shield",
+      "type": "shield",
+      "maximum": 800,
+      "regeneration": 0.15
+    }
+  ],
+  "graphics": {
+    "total_frames": 4,
+    "image": "../assets/extractor/extractor_t3_reinforced.png",
+    "image_back": "../assets/extractor/extractor_back.png",
+    "image_back_always_use_full_image": true
+  },
+  "movement": {
+    "movementType": "NONE",
+    "moveSpeed": 0,
+    "maxTurnSpeed": 0,
+    "moveAccelerationSpeed": 0,
+    "moveDecelerationSpeed": 0,
+    "turnAcceleration": 0
+  },
+  "attack": {
+    "canAttack": false,
+    "canAttackFlyingUnits": false,
+    "canAttackLandUnits": false,
+    "canAttackUnderwaterUnits": false,
+    "maxAttackRange": 0
+  },
+  "ai": {
+    "buildPriority": 0.4,
+    "recommendedInEachBasePriorityIfUnmet": 0.55,
+    "recommendedInEachBaseNum": 2,
+    "noneInBaseExtraPriority": 0.43,
+    "maxEachBase": 99,
+    "upgradedFrom": "extractorT1"
+  },
+  "actions": [
+    {
+      "name": "refund",
+      "convertTo": "extractorT3",
+      "price": 0,
+      "addResources": "2000",
+      "buildSpeed": 0.003,
+      "text": "Downgrade",
+      "description": "[[Refunds Reinforcement]] [[Returns 50% of upgrade cost]]",
+      "displayType": "action"
+    }
+  ]
+}

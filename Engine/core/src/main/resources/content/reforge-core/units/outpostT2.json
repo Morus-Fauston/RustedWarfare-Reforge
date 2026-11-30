@@ -1,0 +1,43 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "outpostT2",
+    "class": "CustomUnitMetadata",
+    "displayText": "Watch Tower T2",
+    "displayText_zh": "瞭望塔 T2",
+    "displayDescription": "[[Can see through fog in a large range]] [[Can not attack]]",
+    "displayDescription_zh": "[[可以看透较广范围内的迷雾]] [[不能攻击]]",
+    "isBuilding": true,
+    "radius": 20,
+    "displayRadius": 20,
+    "footprint": "-1,-1,1,1",
+    "constructionFootprint": "-1,-1,1,1",
+    "mass": 9000,
+    "techLevel": 2,
+    "maxHp": 1500,
+    "price": 3500,
+    "buildSpeed": 0.0003,
+    "fogOfWarSightRange": 44,
+    "showRangeUIGuide": true,
+    "death_sound_event": "building_explode"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/outpost/outpost.png"
+  },
+  "movement": {
+    "movementType": "NONE",
+    "moveSpeed": 0,
+    "maxTurnSpeed": 0
+  },
+  "attack": {
+    "canAttack": false,
+    "canAttackFlyingUnits": false,
+    "canAttackLandUnits": false,
+    "canAttackUnderwaterUnits": false,
+    "maxAttackRange": 840
+  },
+  "ai": {
+    "upgradedFrom": "outpostT1"
+  }
+}

@@ -1,0 +1,125 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "antiAirTurretFlak",
+    "class": "CustomUnitMetadata",
+    "displayText": "Anti-air Flak",
+    "displayText_zh": "T2 - 高射炮",
+    "displayDescription": "[[Attacks air units with area affect]] [[Short range]]",
+    "displayDescription_zh": "[[攻击空中单位，溅射伤害]] [[距离较短]]",
+    "isBuilding": true,
+    "isBio": false,
+    "radius": 16,
+    "displayRadius": 16,
+    "footprint": "0,0,1,1",
+    "constructionFootprint": "0,0,1,1",
+    "buildingToFootprintOffsetX": 20,
+    "buildingToFootprintOffsetY": 20,
+    "buildingSelectionOffset": -8,
+    "mass": 9000,
+    "techLevel": 1,
+    "maxHp": 2200,
+    "price": 4600,
+    "buildSpeed": 0.0008,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "building_explode"
+  },
+  "abilities": [
+    {
+      "name": "shield",
+      "type": "shield",
+      "maximum": 800,
+      "regeneration": 0.0
+    }
+  ],
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/turrets/turret_base2.png",
+    "image_turret": "../assets/turrets/anti_air_top_flakgun.png",
+    "image_wreak": "../assets/turrets/turret_base_dead.png"
+  },
+  "movement": {
+    "movementType": "NONE",
+    "moveSpeed": 0,
+    "moveAccelerationSpeed": 0,
+    "moveDecelerationSpeed": 0,
+    "maxTurnSpeed": 0,
+    "turnAcceleration": 0
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": true,
+    "canAttackLandUnits": false,
+    "canAttackUnderwaterUnits": false,
+    "turretSize": 27,
+    "turretTurnSpeed": 6,
+    "maxAttackRange": 200,
+    "shootDelay": 160
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": 0,
+      "y": 6,
+      "canShoot": false,
+      "shouldResetTurret": false,
+      "idleSpin": 0.5,
+      "recoilOffset": -3,
+      "recoilOutTime": 6,
+      "recoilReturnTime": 12,
+      "projectile": "1"
+    },
+    {
+      "name": "2",
+      "x": 7,
+      "y": 14,
+      "size": 0,
+      "attachedTo": "1",
+      "slave": true,
+      "invisible": true,
+      "warmup": 0,
+      "shoot_sound_event": "large_gun_fire2",
+      "shoot_sound_vol": 0.3,
+      "shoot_flame": "small",
+      "shoot_light": "#FFEECCCC",
+      "projectile": "1"
+    },
+    {
+      "name": "3",
+      "x": -7,
+      "y": 14,
+      "size": 0,
+      "attachedTo": "1",
+      "slave": true,
+      "invisible": true,
+      "linkDelayWithTurret": "2",
+      "warmup": 55,
+      "shoot_sound_event": "large_gun_fire2",
+      "shoot_sound_vol": 0.3,
+      "shoot_flame": "small",
+      "shoot_light": "#FFEECCCC",
+      "projectile": "1"
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "1",
+      "directDamage": 0,
+      "areaDamage": 80,
+      "areaRadius": 70,
+      "life": 240,
+      "speed": 20,
+      "largeHitEffect": true,
+      "frame": 0,
+      "autoTargetingOnDeadTarget": true,
+      "lightColor": "#ffff00",
+      "lightSize": 0.4
+    }
+  ],
+  "ai": {
+    "upgradedFrom": "c_antiAirTurret",
+    "buildPriority": 0.2,
+    "noneInBaseExtraPriority": 0.15,
+    "maxEachBase": 5
+  }
+}

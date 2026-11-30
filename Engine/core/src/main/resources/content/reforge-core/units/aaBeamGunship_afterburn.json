@@ -48,7 +48,6 @@
       "name": "1",
       "x": 0,
       "y": 2,
-      "image": "../assets/aaBeamGunship/aa_turret.png",
       "image_drawOffsetY": 5,
       "size": 16,
       "turnSpeed": 4.2,

@@ -137,8 +137,37 @@ internal class OrdinaryUpgrades private constructor(private val definitions: Map
         if (definition.shield == null) unit.shieldDisplayDamage = 0f
         unit.energy = energy
         if (definition.energy == null) unit.energyRecharging = false
+        unit.pointDefense = definition.pointDefense?.let { nextPd ->
+            unit.pointDefense ?: MutablePointDefense(nextPd.initialEnergy, nextPd.initialEnergy <= 0f)
+        }
         unit.speed = 0.0
-        unit.combat?.let { it.cooldown = minOf(it.cooldown, checkNotNull(definition.combat).shootDelay) }
+        val prevNamed = unit.namedWeapons
+        val nextNamed = definition.combat
+            ?.takeIf(NamedWeaponRuntime::usesNamedState)
+            ?.namedWeapons
+            ?.let { catalog ->
+                val map = LinkedHashMap<String, MutableCombat>(catalog.ordered.size)
+                for (weapon in catalog.ordered) {
+                    val state = (prevNamed?.get(weapon.name) ?: MutableCombat(unit.heading)).also {
+                        it.cooldown = minOf(it.cooldown, weapon.shootDelay)
+                    }
+                    map[weapon.name] = state
+                }
+                map
+            }
+        unit.combat = when {
+            definition.combat == null -> null
+            nextNamed != null -> nextNamed.values.first()
+            else -> (unit.combat ?: MutableCombat(unit.heading)).also {
+                it.cooldown = minOf(it.cooldown, definition.combat.shootDelay)
+            }
+        }
+        unit.namedWeapons = nextNamed
+        if (definition.combat == null) {
+            unit.attackCommand = null
+            unit.sharedWeaponTargetId = null
+            unit.tacticalCombatTargetId = null
+        }
         val convertedLedger = definition.production?.let { production -> workingLedger.replaceFactory(unit.unitId,
             FactoryProductionSpec(unit.ownerPlayerId, production.unitTypeIds.associateWith { definitions.getValue(it).build!! },
                 definition.upgrades?.actions.orEmpty())) } ?: workingLedger

@@ -23,7 +23,6 @@
     "total_frames": 1,
     "image": "../assets/c_helicopter/body.png",
     "image_wreak": "../assets/c_helicopter/dead.png",
-    "image_shadow": "../assets/c_helicopter/body.png",
     "image_rotor": "../assets/c_helicopter/rotor.png",
     "rotorSpinRate": 30,
     "shadowOffsetX": 1,

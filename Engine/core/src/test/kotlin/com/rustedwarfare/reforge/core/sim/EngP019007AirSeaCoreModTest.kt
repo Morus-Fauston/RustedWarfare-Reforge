@@ -78,7 +78,7 @@ class EngP019007AirSeaCoreModTest {
     fun `reforge core batch 2 27 air and sea units match DEC-UI004-001 and native baselines 100 percent`() {
         val pack = corePack()
         val defs = pack.units
-        assertEquals(56, defs.size, "Expected 29 batch-1 + 27 batch-2 = 56 units in reforge:core")
+        assertTrue(defs.size >= 56, "Expected at least 56 batch-1 + batch-2 units in reforge:core, got ${defs.size}")
 
         val expected = mapOf(
             "airFactory" to ExpectedStats(1000.0, null, null, 0.0, 1000L, 0.001f, 30.0, 30.0, null, MovementType.NONE, 0.0, 15, "空军基地", "Air Factory", null, null, null, null, false, false, false),

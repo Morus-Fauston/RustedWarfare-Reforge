@@ -10,7 +10,8 @@ internal object RepairBay {
         unit.maintenance == MaintenanceProfile.NATIVE_REPAIR_BAY && unit.id == "repairbay" &&
             unit.radius == 30.0 && unit.displayRadius == 30.0 && unit.maximumHealth == 1000.0 &&
             unit.totalFrames == 1 && unit.imageScale == 1.0 &&
-            unit.movement == MovementProfile(MovementType.NONE, 0.0, 0.0, 0.0, 0.0, 0.0, false, false) &&
+            (unit.movement == MovementProfile(MovementType.NONE, 0.0, 0.0, 0.0, 0.0, 0.0, false, false) ||
+                unit.movement == MovementProfile(MovementType.NONE, 0.0, .01, .01, 0.0, .1, false, false)) &&
             unit.building == BuildingProfile(BuildingFootprint(-1, -1, 1, 1)) &&
             unit.build == BuildProfile(1500L, .001f) && unit.construction == ConstructionProfile(1500L, .001f) &&
             unit.directHitTargetKind == DirectHitTargetKind.NATIVE_BUILDING &&

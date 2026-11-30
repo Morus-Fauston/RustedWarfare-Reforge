@@ -23,7 +23,7 @@
   },
   "graphics": {
     "total_frames": 1,
-    "image": "../assets/landFactory/factory.png",
+    "image": "../assets/landFactory/factory_t2.png",
     "image_back": "../assets/landFactory/factory-back.png",
     "image_wreak": "../assets/landFactory/factory-dead.png"
   },

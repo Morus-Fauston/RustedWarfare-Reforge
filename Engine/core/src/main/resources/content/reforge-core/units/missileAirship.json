@@ -25,7 +25,6 @@
     "total_frames": 1,
     "image": "../assets/missileAirship/missile-airship-body.png",
     "image_wreak": "../assets/missileAirship/missile-airship-body-dead.png",
-    "image_shadow": "../assets/missileAirship/missile-airship-body.png",
     "shadowOffsetX": 1,
     "shadowOffsetY": 1,
     "lock_body_rotation_with_main_turret": true

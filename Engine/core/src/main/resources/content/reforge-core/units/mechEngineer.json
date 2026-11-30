@@ -28,8 +28,8 @@
     "mainNanoTurret": "nanoTurret",
     "generation_credits": 1,
     "generation_delay": 40,
-    "constructionTypes": "mechFactory,mechFactoryT2,airFactory,seaFactory,mechGun",
-    "nanoConstructionTypes": "mechGun",
+    "constructionTypes": "mechGun,mechMissile,mechBunker,builderShip,mechFactory,mechFactoryT2,airFactory,seaFactory,repairbay,c_turret_t1,c_antiAirTurret,laserDefence,outpostT1,extractorT1,extractorT2,fabricatorT1,antiNukeLauncherC,nukeLauncherC",
+    "nanoConstructionTypes": "mechGun,mechMissile,mechBunker,builderShip",
     "death_sound_event": "unit_explode"
   },
   "graphics": {
@@ -55,7 +55,6 @@
       "x": 0,
       "y": 0,
       "projectile": "missile",
-      "image": "../assets/mechEngineer/body.png",
       "barrelX": -14,
       "size": 7,
       "turnSpeed": 3,

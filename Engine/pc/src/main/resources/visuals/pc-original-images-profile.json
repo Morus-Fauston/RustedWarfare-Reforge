@@ -6403,7 +6403,10 @@
     "p6b-turrets-turret-top-artillery-l2": "assets/units/turrets/turret_top_artillery_l2.png",
     "p6b-turrets-turret-top-flame": "assets/units/turrets/turret_top_flame.png",
     "p6b-shared-light-25": "assets/units/shared/light_25.png",
-    "p6b-turrets-turret-top-lightning-l2": "assets/units/turrets/turret_top_lightning_l2.png"
+    "p6b-turrets-turret-top-lightning-l2": "assets/units/turrets/turret_top_lightning_l2.png",
+    "land-factory-t2-body": "res/drawable/land_factory_front_t2.png",
+    "gun-boat-body": "res/drawable/gun_boat.png",
+    "gun-boat-dead": "res/drawable/gun_boat_dead.png"
   },
   "mappingBasis": {
     "androidProfileSha256": "e273280ab37b1a24714e6b15d8e1cb14fdd395e228ea7c71a62dd2f24d334780",
@@ -7953,6 +7956,30 @@
       "sha256": "9bd219b623ed5dffc5e82719794846a9a1b72fccb5c873d2a57caa4e338c43b9",
       "width": 26,
       "height": 28
+    },
+    {
+      "id": "land-factory-t2-body",
+      "path": "res/drawable/land_factory_front_t2.png",
+      "bytes": 3150,
+      "sha256": "d9d9e27ef6dfe67a81d0b8c737e260c7396207e8a1063b98706c331c04f48cce",
+      "width": 50,
+      "height": 74
+    },
+    {
+      "id": "gun-boat-body",
+      "path": "res/drawable/gun_boat.png",
+      "bytes": 455,
+      "sha256": "d42429eb50cb81fe7a9a28bc7c01b90f84795b84e61b43c5010f082267f12026",
+      "width": 15,
+      "height": 27
+    },
+    {
+      "id": "gun-boat-dead",
+      "path": "res/drawable/gun_boat_dead.png",
+      "bytes": 454,
+      "sha256": "dba6480513b91b0eea05c9b25f0328bc4b452bac366d4d99742afba60f929c28",
+      "width": 15,
+      "height": 27
     }
   ],
   "mappingUnitOutputs": {
@@ -11432,6 +11459,54 @@
         46
       ],
       "frames": 1
+    },
+    "land-factory-t2-body": {
+      "file": "units/land-factory-t2-body.png",
+      "operation": "crop",
+      "source": "land-factory-t2-body",
+      "rect": [
+        0,
+        0,
+        50,
+        74
+      ],
+      "target": [
+        50,
+        74
+      ],
+      "frames": 1
+    },
+    "gun-boat-body": {
+      "file": "units/gun-boat-body.png",
+      "operation": "crop",
+      "source": "gun-boat-body",
+      "rect": [
+        0,
+        0,
+        15,
+        27
+      ],
+      "target": [
+        15,
+        27
+      ],
+      "frames": 1
+    },
+    "gun-boat-dead": {
+      "file": "units/gun-boat-dead.png",
+      "operation": "crop",
+      "source": "gun-boat-dead",
+      "rect": [
+        0,
+        0,
+        15,
+        27
+      ],
+      "target": [
+        15,
+        27
+      ],
+      "frames": 1
     }
   },
   "mappingUnitBindings": {
@@ -11927,6 +12002,20 @@
       "body": "p6b-turrets-turret-base2b",
       "turret": "p6b-turrets-turret-top-l3",
       "dead": "p6b-turrets-turret-base-dead"
+    },
+    "landFactoryT2": {
+      "body": "land-factory-t2-body",
+      "back": "factory-back",
+      "dead": "factory-dead"
+    },
+    "gunBoat": {
+      "body": "gun-boat-body",
+      "dead": "gun-boat-dead"
+    },
+    "c_helicopter": {
+      "body": "helicopter",
+      "rotor": "helicopter-rotor",
+      "dead": "helicopter-dead"
     }
   }
 }

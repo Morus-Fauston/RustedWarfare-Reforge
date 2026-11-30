@@ -23,7 +23,6 @@
     "total_frames": 1,
     "image": "../assets/spyDrone/spy-drone-base.png",
     "image_wreak": "../assets/spyDrone/spy-drone-base-dead.png",
-    "image_shadow": "../assets/spyDrone/spy-drone-base.png",
     "shadowOffsetX": 1,
     "shadowOffsetY": 1
   },

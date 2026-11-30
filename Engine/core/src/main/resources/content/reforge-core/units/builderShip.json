@@ -25,7 +25,7 @@
     "nanoRepairSpeed": 0.2,
     "nanoBuildSpeed": 1.0,
     "nanoTurnSpeed": 1.9,
-    "constructionTypes": "landFactory,airFactory,seaFactory",
+    "constructionTypes": "landFactory,airFactory,seaFactory,repairbay,extractorT1,fabricatorT1,c_turret_t1,c_antiAirTurret,laserDefence,nukeLauncherC,antiNukeLauncherC",
     "death_sound_event": "unit_explode"
   },
   "graphics": {

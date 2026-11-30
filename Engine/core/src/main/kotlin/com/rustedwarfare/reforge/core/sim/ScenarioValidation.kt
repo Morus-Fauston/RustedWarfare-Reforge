@@ -311,7 +311,8 @@ internal object ScenarioValidation {
             }
             definition.deathExplosion?.let { profile ->
                 val qualified = when {
-                    profile.authored -> m.type == MovementType.HOVER && definition.combat != null && !attachedProfile
+                    profile.authored -> (m.type == MovementType.HOVER && definition.combat != null && !attachedProfile) ||
+                        (definition.building != null && m.type == MovementType.NONE && definition.durability != null && !profile.nuclear)
                     profile.nuclear -> spiderWork && definition.durability != null
                     else -> definition.building != null && m.type == MovementType.NONE && definition.durability != null
                 }

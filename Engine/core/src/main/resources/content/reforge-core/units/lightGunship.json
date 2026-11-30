@@ -22,7 +22,6 @@
     "total_frames": 2,
     "image": "../assets/lightGunship/light-gunship-base.png",
     "image_wreak": "../assets/lightGunship/light-gunship-base-dead.png",
-    "image_shadow": "../assets/lightGunship/light-gunship-base.png",
     "imageScale": 0.7,
     "turretImageScale": 0.7,
     "shadowOffsetX": 1,
