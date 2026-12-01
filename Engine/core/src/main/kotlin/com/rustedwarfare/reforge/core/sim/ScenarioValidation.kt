@@ -1,6 +1,7 @@
 package com.rustedwarfare.reforge.core.sim
 
 import com.rustedwarfare.reforge.core.content.AttackMovementProfile
+import com.rustedwarfare.reforge.core.content.ContentSetValidator
 import com.rustedwarfare.reforge.core.content.DirectHitTargetKind
 import com.rustedwarfare.reforge.core.content.IncomeProfile
 import com.rustedwarfare.reforge.core.content.ModularSpiderRules
@@ -8,6 +9,7 @@ import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.RoleCompositionRules
 import com.rustedwarfare.reforge.core.content.ScoutBotRules
+import com.rustedwarfare.reforge.core.content.WeaponDelayLinkIssue
 import com.rustedwarfare.reforge.core.content.canConstruct
 import com.rustedwarfare.reforge.core.content.foundationMovementType
 import com.rustedwarfare.reforge.core.content.isDeployableBuildingForm
@@ -27,6 +29,9 @@ internal object ScenarioValidation {
     private val ASCII_ID_REGEX = Regex("[A-Za-z0-9._:-]+")
 
     fun validate(input: Scenario): SimulationError? {
+        val seal = ContentSetValidator.sealOf(input.unitDefinitions)
+        val isSealed = seal != null
+        if (isSealed) ContentSetValidator.recordSealedFastPathHit()
         val ids = listOf(input.scenarioId, input.coordinateModel.id, input.timeModel.id) +
             input.players.map { it.playerId } + input.players.mapNotNull { it.teamId } +
             input.units.map { it.unitId } + input.unitDefinitions.keys
@@ -56,7 +61,7 @@ internal object ScenarioValidation {
         if (input.unitDefinitions.values.any { it.attachmentLayout != null } &&
             input.units.any { it.unitId.startsWith(UnitAttachments.UNIT_PREFIX) })
             return SimulationError("reserved-unit-id", "Attached units reserve their own unit namespace")
-        UnitAttachments.validateDefinitions(input)?.let { return it }
+        UnitAttachments.validateDefinitions(input, skipCrossUnitGraph = isSealed)?.let { return it }
         if (input.map.widthTiles <= 0 || input.map.heightTiles <= 0) return SimulationError("invalid-map", "Map dimensions must be positive")
         if (input.automaticVision != null && input.map.widthTiles.toLong() * input.map.heightTiles != input.map.groundGids.size.toLong()) {
             return SimulationError("invalid-map", "Automatic terrain knowledge requires matching ground dimensions")
@@ -97,7 +102,7 @@ internal object ScenarioValidation {
             val attachedProfile = definition.attachmentLayout != null || definition.attachmentModule != null
             val spiderWork = ModularSpiderRules.supportsWork(definition)
             val roles = RoleCompositionRules.usesRoles(definition)
-            if (roles && !RoleCompositionRules.supports(definition, input.unitDefinitions))
+            if (!isSealed && roles && !RoleCompositionRules.supports(definition, input.unitDefinitions))
                 return SimulationError("unsupported-unit-roles", "Expected complete compatible authored roles and valid mobile construction")
             val spiderLightning = attachedProfile &&
                 definition.combat?.namedWeapons?.ordered?.any { it.projectile.lightning } == true &&
@@ -114,7 +119,7 @@ internal object ScenarioValidation {
             if (bomber && (definition.movement.type != MovementType.AIR || definition.combat?.namedWeapons == null ||
                     definition.combat.namedWeapons.ordered.size < 2))
                 return SimulationError("unsupported-bomber", "Expected a qualified multi-weapon air bomber")
-            if (!nautilus && definition.combat?.namedWeapons?.ordered?.any { it.interception != null } == true &&
+            if (definition.combat?.namedWeapons?.ordered?.any { it.interception != null } == true &&
                 !com.rustedwarfare.reforge.core.content.NavalInterceptionRules.supports(definition))
                 return SimulationError("unsupported-naval-interception", "Expected one qualified naval interception mount and stock action")
             if (definition.groundHeight != null && !bunker && !scout &&
@@ -124,9 +129,11 @@ internal object ScenarioValidation {
             if (beamGunship) {
                 if (!AaBeamGunship.supports(definition))
                     return SimulationError("unsupported-aa-beam", "Expected a qualified afterburn profile with an energy beam")
-                val profile = checkNotNull(definition.afterburn)
-                if (listOf(profile.normalForm, profile.boostedForm).any { input.unitDefinitions[it]?.afterburn != profile })
-                    return SimulationError("invalid-unit-action-target", "Afterburn conversion forms must share the same profile")
+                if (!isSealed) {
+                    val profile = checkNotNull(definition.afterburn)
+                    if (listOf(profile.normalForm, profile.boostedForm).any { input.unitDefinitions[it]?.afterburn != profile })
+                        return SimulationError("invalid-unit-action-target", "Afterburn conversion forms must share the same profile")
+                }
             }
             definition.energy?.let { profile ->
                 if (!profile.maximum.isFinite() || profile.maximum <= 0f ||
@@ -145,15 +152,17 @@ internal object ScenarioValidation {
                     return SimulationError("unsupported-unit-actions", "Expected qualified custom unit actions")
                 if (definition.customActions.actions.any { action ->
                     action.blinkWork != null && definition.blink == null ||
-                    action.targetTypeId?.let { targetId ->
-                        val target = input.unitDefinitions[targetId]
-                        target == null || !CustomUnitActions.supports(target) ||
-                            (CustomUnitActions.supportsCustomUnit(definition) &&
-                                ((target.building != null && !target.isDeployableBuildingForm) || (definition.production != null) != (target.production != null)))
-                    } == true ||
-                    action.groundLaunch?.let { launch ->
-                        input.unitDefinitions[launch.payloadUnitTypeId]?.let(ScoutBotRules::supports) != true
-                    } == true })
+                    (!isSealed && (
+                        action.targetTypeId?.let { targetId ->
+                            val target = input.unitDefinitions[targetId]
+                            target == null || !CustomUnitActions.supports(target) ||
+                                (CustomUnitActions.supportsCustomUnit(definition) &&
+                                    ((target.building != null && !target.isDeployableBuildingForm) || (definition.production != null) != (target.production != null)))
+                        } == true ||
+                        action.groundLaunch?.let { launch ->
+                            input.unitDefinitions[launch.payloadUnitTypeId]?.let(ScoutBotRules::supportsPayload) != true
+                        } == true
+                    )) })
                     return SimulationError("invalid-unit-action-target", "Custom action target must be registered and qualified")
             }
             if (amphibious && !AmphibiousJetMotion.supports(definition))
@@ -237,7 +246,7 @@ internal object ScenarioValidation {
                     (!repairOnly && builder.buildingTypeIds.isEmpty()) ||
                     builder.buildingTypeIds.distinct().size != builder.buildingTypeIds.size ||
                     !builder.buildingTypeIds.containsAll(builder.nanoConstructionTypes) ||
-                    builder.buildingTypeIds.any { id -> input.unitDefinitions[id]?.let(definition::canConstruct) != true })
+                    (!isSealed && builder.buildingTypeIds.any { id -> input.unitDefinitions[id]?.let(definition::canConstruct) != true }))
                     return SimulationError("unsupported-construction", "Finite construction requires supported sight, movement and building targets")
             }
             definition.construction?.let { construction ->
@@ -270,7 +279,8 @@ internal object ScenarioValidation {
                     building.placementFootprint.right >= 0 && building.placementFootprint.bottom >= 0 &&
                     building.placementFootprint.left <= building.placementFootprint.right &&
                     building.placementFootprint.top <= building.placementFootprint.bottom
-                val authoredFactory = com.rustedwarfare.reforge.core.content.AuthorFactoryRules.supports(definition, input.unitDefinitions)
+                val authoredFactory = definition.className == "AuthoredBuilding" &&
+                    com.rustedwarfare.reforge.core.content.AuthorFactoryRules.supports(definition, input.unitDefinitions)
                 val validFactoryPlacement = definition.production == null ||
                     definition.production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_LAND ||
                     definition.production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.CUSTOM_MECH &&
@@ -323,51 +333,53 @@ internal object ScenarioValidation {
                     return SimulationError("unsupported-death-explosion", "Expected a qualified unit and a finite death area")
             }
             definition.production?.let { production ->
-                if (nautilus && production.unitTypeIds.any { id ->
+                if (!isSealed && nautilus && production.unitTypeIds.any { id ->
                         input.unitDefinitions[id]?.let(com.rustedwarfare.reforge.core.content.NautilusRules::acceptsProduct) != true })
                     return SimulationError("unsupported-production", "Nautilus requires the qualified product price, rate and capability")
                 val customMobileFactory = definition.className == "CustomUnitMetadata" && definition.building == null &&
                     production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.AUTHORED_MOBILE
                 if (customMobileFactory && (production.speedMultiplier !in .01f..20f ||
-                        production.unitTypeIds.any { id ->
+                        (!isSealed && production.unitTypeIds.any { id ->
                             val product = input.unitDefinitions[id] ?: return@any true
                             val media = if (m.type == MovementType.WATER) setOf(MovementType.AIR, MovementType.WATER)
                             else setOf(MovementType.LAND, MovementType.HOVER, MovementType.OVER_CLIFF, MovementType.AIR)
                             product.movement.type !in media
-                        }))
+                        })))
                     return SimulationError("unsupported-production", "Expected valid speed and compatible unit products for mobile factory")
                 if (production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.AUTHORED_MOBILE && !roles && !customMobileFactory ||
                     !roles && !customMobileFactory && production.speedMultiplier != (if (nautilus) 2f else 1f) ||
                     production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.CUSTOM_NAUTILUS && !nautilus)
                     return SimulationError("unsupported-production", "Expected qualified current factory speed and exit")
-                val authoredFactory = com.rustedwarfare.reforge.core.content.AuthorFactoryRules.supports(definition, input.unitDefinitions)
+                val authoredFactory = definition.className == "AuthoredBuilding" &&
+                    com.rustedwarfare.reforge.core.content.AuthorFactoryRules.supports(definition, input.unitDefinitions)
                 if (production.rallyEnabled && !authoredFactory)
                     return SimulationError("unsupported-production", "Rally points require a qualified authored factory")
                 if (production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_EXPERIMENTAL &&
                     (!com.rustedwarfare.reforge.core.content.ExperimentalFactoryRules.supports(definition) ||
-                        production.unitTypeIds.any { id -> input.unitDefinitions[id]?.build == null }))
+                        (!isSealed && production.unitTypeIds.any { id -> input.unitDefinitions[id]?.build == null })))
                     return SimulationError("unsupported-production", "Experimental factory requires the qualified body and buildable products")
                 if (!authoredFactory && production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_SEA &&
-                    (!FactoryExit.supportsSeaFactory(definition) || production.unitTypeIds.any { id ->
+                    (!FactoryExit.supportsSeaFactory(definition) || (!isSealed && production.unitTypeIds.any { id ->
                         input.unitDefinitions[id]?.let {
                             com.rustedwarfare.reforge.core.content.NativeSeaFactoryProducts.accepts(definition.techLevel, it)
                         } != true
-                    }))
+                    })))
                     return SimulationError("unsupported-production", "Native sea exits require a supported factory tier and declared products")
                 if (!authoredFactory && production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_AIR &&
-                    (!FactoryExit.supportsAirFactory(definition) || production.unitTypeIds.any { id ->
+                    (!FactoryExit.supportsAirFactory(definition) || (!isSealed && production.unitTypeIds.any { id ->
                         input.unitDefinitions[id]?.let { product ->
                             com.rustedwarfare.reforge.core.content.acceptsNativeAirProduct(product)
                         } != true
-                    }))
+                    })))
                     return SimulationError("unsupported-production", "Native air exits require the finite factory and its declared AIR product capabilities")
                 if (!authoredFactory && production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.CUSTOM_MECH &&
                     !FactoryExit.supportsMechFactory(definition))
                     return SimulationError("unsupported-production", "Custom mech exits require valid factory and product capabilities")
                 if (definition.building == null && !nautilus && !roles && !customMobileFactory || production.unitTypeIds.isEmpty() ||
-                    production.unitTypeIds.distinct().size != production.unitTypeIds.size || production.unitTypeIds.any {
+                    production.unitTypeIds.distinct().size != production.unitTypeIds.size ||
+                    (!isSealed && production.unitTypeIds.any {
                         val build = input.unitDefinitions[it]?.build
-                        build == null || build.price < 0L || !build.rate.isFinite() || build.rate <= 0f })
+                        build == null || build.price < 0L || !build.rate.isFinite() || build.rate <= 0f }))
                     return SimulationError("unsupported-production", "Producer requires a fixed building and valid target build metadata")
             }
             definition.building?.let { building ->
@@ -436,14 +448,13 @@ internal object ScenarioValidation {
                             name == named.name || catalog.byName[name] == null || catalog.byName[name]?.attachedTo != null
                         } == true || named.slave && named.attachedTo == null
                     }) return SimulationError("unsupported-combat", "Invalid named weapon attachment or slave reference")
-                    for (weapon in catalog.ordered) {
-                        val visited = mutableSetOf(weapon.name)
-                        var next = weapon.linkDelayWithTurret
-                        while (next != null) {
-                            if (!visited.add(next)) return SimulationError("unsupported-combat", "Cyclic named weapon links are unsupported")
-                            val target = catalog.byName[next]
-                                ?: return SimulationError("unsupported-combat", "Unknown named weapon link")
-                            next = target.linkDelayWithTurret
+                    if (!isSealed) {
+                        when (ContentSetValidator.validateWeaponDelayLinks(catalog.ordered, catalog.byName)) {
+                            is WeaponDelayLinkIssue.UnknownTarget ->
+                                return SimulationError("unsupported-combat", "Unknown named weapon link")
+                            is WeaponDelayLinkIssue.CyclicLink ->
+                                return SimulationError("unsupported-combat", "Cyclic named weapon links are unsupported")
+                            null -> Unit
                         }
                     }
                     val checkedComponents = HashSet<String>()

@@ -31,19 +31,44 @@ internal data class CustomActionState(val queue: List<PendingUnitAction> = empty
 
 /** Finite custom conversion actions; movement orders and same-name weapon state stay on the object. */
 internal object CustomUnitActions {
+    /** Shared orthogonal action-table invariants enforced across every custom-action host. */
+    private fun hasValidActionTable(definition: UnitDefinition): Boolean {
+        val profile = definition.customActions ?: return false
+        if (profile.actions.isEmpty()) return false
+        if (!profile.automaticCooldown.isFinite() || profile.automaticCooldown !in 0f..60f) return false
+        if (profile.actions.map { it.actionId }.distinct().size != profile.actions.size) return false
+        val weaponNames = definition.combat?.namedWeapons?.byName.orEmpty()
+        return profile.actions.all { action ->
+            action.name.isNotBlank() &&
+                action.actionId.isNotBlank() &&
+                action.rate.isFinite() && action.rate >= 0f &&
+                action.cooldown >= 0 &&
+                action.energySet?.let { it.isFinite() && it >= 0f } != false &&
+                action.rotateTo?.isFinite() != false &&
+                action.groundLaunch?.let { launch ->
+                    launch.price >= 0L &&
+                        launch.range.isFinite() && launch.range > 0.0 && (launch.range * launch.range).isFinite() &&
+                        launch.turretName in weaponNames &&
+                        launch.payloadUnitTypeId.isNotBlank()
+                } != false &&
+                action.ammoProduction?.let { stock ->
+                    stock.price in 0L..Int.MAX_VALUE.toLong() && stock.queueLimit in 1..100
+                } != false
+        }
+    }
+
     internal fun supportsCustomUnit(definition: UnitDefinition): Boolean =
         definition.className == "CustomUnitMetadata" &&
             (definition.building == null || definition.isDeployableBuildingForm) &&
             definition.afterburn == null &&
-            definition.customActions?.let { profile ->
-                profile.actions.isNotEmpty() &&
-                    profile.actions.map { it.actionId }.distinct().size == profile.actions.size
-            } == true
+            hasValidActionTable(definition)
 
-    fun supports(definition: UnitDefinition): Boolean = AaBeamGunship.supports(definition) || Bunker.supports(definition) ||
-        NautilusRules.supports(definition) || NavalInterceptionRules.supports(definition) ||
-        ScoutBotRules.supports(definition) || definition.blink != null || RoleCompositionRules.usesRoles(definition) ||
-        supportsCustomUnit(definition)
+    fun supports(definition: UnitDefinition): Boolean =
+        hasValidActionTable(definition) &&
+            (AaBeamGunship.supports(definition) || Bunker.supports(definition) ||
+                NautilusRules.supports(definition) || NavalInterceptionRules.supports(definition) ||
+                ScoutBotRules.supports(definition) || definition.blink != null || RoleCompositionRules.usesRoles(definition) ||
+                supportsCustomUnit(definition))
 
     fun movementLocked(unit: MutableUnit, head: PendingUnitAction? = unit.customActionState.queue.firstOrNull()): Boolean = head?.let {
         it.progress > 0f && it.action.cannotMove
@@ -321,9 +346,12 @@ internal object CustomUnitActions {
             }
         }
         val retained = target.customActions?.actions.orEmpty().filter { it.automatic == null }.associateBy { it.actionId }
-        unit.customActionState = unit.customActionState.copy(queue = unit.customActionState.queue.mapNotNull { item ->
-            if (item.action.blinkWork != null) item else retained[item.action.actionId]?.let { item.copy(action = it) }
-        })
+        unit.customActionState = unit.customActionState.copy(
+            queue = unit.customActionState.queue.mapNotNull { item ->
+                if (item.action.blinkWork != null) item else retained[item.action.actionId]?.let { item.copy(action = it) }
+            },
+            cooldownEnds = unit.customActionState.cooldownEnds.filterKeys { (retained[it]?.cooldown ?: 0) > 0 },
+        )
         if (wasSubmergedForm && unit.height <= UnitLocomotion.SUBMERGED_DEPTH &&
             !UnitLocomotion.isUnderwater(target, target.effectiveVerticalPose?.targetHeight ?: 0.0)
         ) {

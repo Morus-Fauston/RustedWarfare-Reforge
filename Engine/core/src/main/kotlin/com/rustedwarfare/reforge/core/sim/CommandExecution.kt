@@ -289,7 +289,7 @@ internal class CommandExecution(private val context: SimulationContext) {
         if (carrier.transportState == null) return SimulationError("not-carrier", "Target has no transport capability")
         val nautilus = carrier.definition.transport == TransportProfile.NAUTILUS_SUBMERGED
         val requiredMovement = carrier.definition.transportSettings?.passengerMovement
-        if (nautilus && carrier.typeId != "nautilusSubmarineSurface") {
+        if (nautilus && carrier.definition.movement.type != MovementType.HOVER) {
             return SimulationError("invalid-passenger", "Passenger does not meet this form's ordinary load requirements")
         }
         if (!carrier.alive || !passenger.alive || carrier.constructionProgress < 1f || passenger.constructionProgress < 1f ||
@@ -498,7 +498,9 @@ internal class CommandExecution(private val context: SimulationContext) {
                     if (trState.passengerIds.isEmpty() && unit.tasks.none { it.kind == UnitTaskKind.LOAD_UP }) {
                         return reject(action, "cannot-unload", "Carrier has no passengers to unload")
                     }
-                    if (unit.definition.transport == TransportProfile.NAUTILUS_SUBMERGED && unit.typeId != "nautilusSubmarineSurface") {
+                    if (unit.definition.transport == TransportProfile.NAUTILUS_SUBMERGED &&
+                        unit.definition.movement.type != MovementType.HOVER
+                    ) {
                         return reject(action, "cannot-unload", "This form retains its produced units")
                     }
                     if (!action.append || unit.tasks.isEmpty()) {

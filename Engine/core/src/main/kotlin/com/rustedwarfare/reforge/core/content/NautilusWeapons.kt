@@ -88,6 +88,4 @@ internal object NautilusWeapons {
         return CombatProfile(4000.0, 240.0, 300.0, 20.0, 1.8, 0.0, projectile, null, dead, 1.0,
             recoil = WeaponRecoil(0.0), namedWeapons = WeaponCatalog(weapons))
     }
-
-    fun supports(d: UnitDefinition): Boolean = d.combat == combat(d.id, d.durability?.deadImagePath)
 }

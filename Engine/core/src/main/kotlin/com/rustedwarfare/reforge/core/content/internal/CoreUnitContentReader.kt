@@ -909,18 +909,12 @@ internal object CoreUnitContentReader {
                 )
             }
             val mountByName = mounts.associateBy { it.name }
-            for (mount in mounts) {
-                val visited = mutableSetOf(mount.name)
-                var next = mount.linkDelayWithTurret
-                while (next != null) {
-                    if (next !in mountByName) {
-                        invalid(ContentErrorCode.BAD_REFERENCE, "turret_${mount.name}", "linkDelayWithTurret", next, "Unknown linked weapon '$next'")
-                    }
-                    if (!visited.add(next)) {
-                        invalid(ContentErrorCode.UNSUPPORTED_FEATURE, "turret_${mount.name}", "linkDelayWithTurret", mount.linkDelayWithTurret, "Cyclic linkDelayWithTurret reference")
-                    }
-                    next = mountByName.getValue(next).linkDelayWithTurret
-                }
+            when (val issue = ContentSetValidator.validateWeaponDelayLinks(mounts, mountByName)) {
+                is WeaponDelayLinkIssue.UnknownTarget ->
+                    invalid(ContentErrorCode.BAD_REFERENCE, "turret_${issue.weaponName}", "linkDelayWithTurret", issue.targetName, "Unknown linked weapon '${issue.targetName}'")
+                is WeaponDelayLinkIssue.CyclicLink ->
+                    invalid(ContentErrorCode.UNSUPPORTED_FEATURE, "turret_${issue.weaponName}", "linkDelayWithTurret", issue.firstLink, "Cyclic linkDelayWithTurret reference")
+                null -> Unit
             }
             val primary = mounts.first()
             val primaryActive = if (!primary.canShoot) mounts.firstOrNull { it.canShoot } ?: primary else primary

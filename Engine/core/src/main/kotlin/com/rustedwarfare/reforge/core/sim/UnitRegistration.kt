@@ -185,7 +185,7 @@ internal object UnitRegistration {
         }
         if (customProducer) {
             factory.productionSide = !factory.productionSide
-            if (factory.typeId != "nautilusSubmarineSurface" || birth.fallback) {
+            if (factory.definition.movement.type != com.rustedwarfare.reforge.core.content.MovementType.HOVER || birth.fallback) {
                 Transport.retainProduced(factory, born)
                 state.spatialIndex.relocate(born)
                 state.pendingEvents += Event("unit-loaded", factory.unitId)
@@ -511,7 +511,10 @@ internal object UnitRegistration {
         val identity = nextIdentity(state)
         val id = "scout:$owner:${impact.objectId}"
         val origin = ScoutOrigin(source.unitId, impact.objectId)
-        val scoutDefinition = input.unitDefinitions.getValue(ScoutBotRules.LAND)
+        val payloadTypeId = checkNotNull(impact.scoutPayload) {
+            "Ground-launch impact projectile must carry its explicit payloadUnitTypeId"
+        }.payloadUnitTypeId
+        val scoutDefinition = input.unitDefinitions.getValue(payloadTypeId)
         val authMap = state.buildingTerrain?.collisionMap ?: input.map
         val landingBlocking = authMap.hoverBlocking
         val mapW = input.map.widthTiles.toDouble() * input.map.tileWidth
@@ -548,7 +551,7 @@ internal object UnitRegistration {
             state.pendingEvents += Event("unit-action-launch-blocked", source.unitId)
             return
         }
-        val unit = create(input, UnitSpawn(id, owner, ScoutBotRules.LAND, resolvedLanding,
+        val unit = create(input, UnitSpawn(id, owner, payloadTypeId, resolvedLanding,
             ScreenPlane.normalize(impact.heading), 0.0), identity.objectId, identity.updateKey, scoutOrigin = origin)
         unit.nativeTransportPlacement = !MapBounds.contains(mapW, mapH, unit.position, unit.definition.radius)
         registerUnit(state, input, unit, identity)

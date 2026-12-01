@@ -10,7 +10,6 @@ import com.rustedwarfare.reforge.core.content.AttachmentRemoval
 import com.rustedwarfare.reforge.core.content.AttachmentUpgrade
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.ModularSpiderRules
-import com.rustedwarfare.reforge.core.content.ModularSpiderWeaponForms
 
 internal data class AttachmentBinding(val parentId: String, val slot: AttachmentSlotDefinition)
 
@@ -93,7 +92,8 @@ internal object UnitAttachments {
     private fun childId(parent: MutableUnit, number: Int): String = parent.attachmentIds.getValue(number)
 
     private fun radius(child: MutableUnit): Double =
-        if (child.definition.attachmentModule?.empty == true) ModularSpiderRules.MOUNTED_RADIUS else child.definition.radius
+        if (child.definition.attachmentModule?.empty == true) minOf(child.definition.radius, ModularSpiderRules.MOUNTED_RADIUS)
+        else child.definition.radius
 
     private fun fits(map: MapDefinition, position: Position, radius: Double): Boolean =
         MapBounds.contains(map.widthTiles.toDouble() * map.tileWidth, map.heightTiles.toDouble() * map.tileHeight,
@@ -485,18 +485,18 @@ internal object UnitAttachments {
         }
     }
 
-    fun validateDefinitions(input: Scenario): SimulationError? {
-        if (input.unitDefinitions.values.any { definition ->
-                (definition.attachmentLayout != null || definition.id == ModularSpiderRules.ID) &&
-                    !ModularSpiderRules.supportsChassis(definition)
-            }) return SimulationError("unsupported-attachment-layout", "Expected the qualified Modular Spider chassis")
-        for (definition in input.unitDefinitions.values) {
-            if ((definition.attachmentModule != null || ModularSpiderRules.isModuleId(definition.id)) &&
-                !ModularSpiderRules.supportsModule(definition)) {
-                return SimulationError("unsupported-attachment-module", "Expected a qualified attachment module")
-            }
-            if (ModularSpiderRules.missingReference(definition, input.unitDefinitions) != null) {
-                return SimulationError("bad-reference", "The attachment graph requires its qualified slot definitions")
+    fun validateDefinitions(input: Scenario, skipCrossUnitGraph: Boolean = false): SimulationError? {
+        if (!skipCrossUnitGraph) {
+            if (input.unitDefinitions.values.any { definition ->
+                    definition.attachmentLayout != null && !ModularSpiderRules.supportsChassis(definition)
+                }) return SimulationError("unsupported-attachment-layout", "Expected a qualified attachment chassis")
+            for (definition in input.unitDefinitions.values) {
+                if (definition.attachmentModule != null && !ModularSpiderRules.supportsModule(definition)) {
+                    return SimulationError("unsupported-attachment-module", "Expected a qualified attachment module")
+                }
+                if (ModularSpiderRules.missingReference(definition, input.unitDefinitions) != null) {
+                    return SimulationError("bad-reference", "The attachment graph requires its qualified slot definitions")
+                }
             }
         }
         if (input.units.any { !it.exhibitionPedestal && input.unitDefinitions.getValue(it.typeId).attachmentModule != null }) {

@@ -1907,7 +1907,11 @@ internal data class MutableProjectile(val objectId: Long, val sourceUnitId: Stri
 internal data class AttachmentRetargetMount(val index: Int,
     val weapon: com.rustedwarfare.reforge.core.content.NamedWeaponDefinition)
 
-internal data class ScoutPayload(val target: Position, val stage: ScoutPayloadStage)
+internal data class ScoutPayload(
+    val target: Position,
+    val stage: ScoutPayloadStage,
+    val payloadUnitTypeId: String = com.rustedwarfare.reforge.core.content.ScoutBotRules.LAND,
+)
 
 internal data class AreaExpansion(val profile: DeathExplosionProfile, var remaining: Float,
     var radius: Float = 0f, val hitUnitIds: MutableSet<String> = linkedSetOf())

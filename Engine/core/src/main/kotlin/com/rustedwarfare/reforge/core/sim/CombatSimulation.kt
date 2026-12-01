@@ -498,7 +498,12 @@ internal class CombatSimulation(private val context: SimulationContext) {
         context.pendingEvents += Event("projectile-fired", unit.unitId)
     }
 
-    fun launchScoutPayload(unit: MutableUnit, turretName: String, target: Position) {
+    fun launchScoutPayload(
+        unit: MutableUnit,
+        turretName: String,
+        target: Position,
+        payloadUnitTypeId: String = com.rustedwarfare.reforge.core.content.ScoutBotRules.LAND,
+    ) {
         val turret = checkNotNull(unit.definition.combat?.namedWeapons).byName.getValue(turretName)
         val weapon = checkNotNull(unit.namedWeapons).getValue(turretName)
         val muzzle = NamedWeaponRuntime.muzzle(unit, turret, weapon).let { Position(it.x.toFloat().toDouble(), it.y.toFloat().toDouble()) }
@@ -510,6 +515,7 @@ internal class CombatSimulation(private val context: SimulationContext) {
             weapon.turretHeading,
             Position(target.x.toFloat().toDouble(), target.y.toFloat().toDouble()),
             ScoutPayloadStage.MOTHER,
+            payloadUnitTypeId,
         )
         context.pendingEvents += Event("projectile-fired", unit.unitId)
         val sound = FireSoundProfile.NAVAL_MISSILE
@@ -524,6 +530,7 @@ internal class CombatSimulation(private val context: SimulationContext) {
         heading: Double,
         target: Position,
         stage: ScoutPayloadStage,
+        payloadUnitTypeId: String,
     ) {
         val state = checkNotNull(source.namedWeapons).getValue(weaponName)
         val contract = checkNotNull(context.currentScenario?.combatContract)
@@ -556,7 +563,7 @@ internal class CombatSimulation(private val context: SimulationContext) {
             acceleration = if (guided) LinearProjectileAcceleration(6.0, .05) else null,
             ballistic = if (guided) CustomBallisticProfile(20f, 50f) else null,
             appearance = ProjectileAppearance.SCOUT_PAYLOAD,
-            scoutPayload = ScoutPayload(destination, stage),
+            scoutPayload = ScoutPayload(destination, stage, payloadUnitTypeId),
         )
         registerProjectile(shot)
         context.pendingProjectileEvents += ProjectileEventObservation("born", projectileObservation(shot))
@@ -581,10 +588,10 @@ internal class CombatSimulation(private val context: SimulationContext) {
                 val weapon = checkNotNull(shot.sourceWeaponName)
                 when (payload.stage) {
                     ScoutPayloadStage.MOTHER -> for (offset in listOf(15.0, -180.0)) {
-                        addScoutPayload(source, weapon, shot.position, shot.height, shot.heading + offset, payload.target, ScoutPayloadStage.SPLIT)
+                        addScoutPayload(source, weapon, shot.position, shot.height, shot.heading + offset, payload.target, ScoutPayloadStage.SPLIT, payload.payloadUnitTypeId)
                     }
                     ScoutPayloadStage.SPLIT ->
-                        addScoutPayload(source, weapon, shot.position, shot.height, shot.heading, payload.target, ScoutPayloadStage.FAST_TURN)
+                        addScoutPayload(source, weapon, shot.position, shot.height, shot.heading, payload.target, ScoutPayloadStage.FAST_TURN, payload.payloadUnitTypeId)
                     ScoutPayloadStage.FAST_TURN -> Unit
                 }
             }

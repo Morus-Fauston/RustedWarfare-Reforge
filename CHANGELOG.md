@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.6.36 (2026-12-01 21:14)
+
+### 体验优化
+
+- **代表单位 ID 与固定数值指纹锁清退（`ExperimentalFactoryRules`、`NativeFactoryRules`、`RepairBay`、`NautilusRules`、`NautilusWeapons`、`ScoutBotRules`、`AttachmentLayout`、`Bunker`、`MechEngineer`、`NavalInterceptionRules`、`FactoryExit`、`UnitAttachments`、`CustomUnitActions`）**：
+  - 彻底拔除上述能力准入路径中所有原版单位 ID 与固定 HP/造价/半径/武器/腿部字面相等锁，改为基于各自运行时能力档案（附着槽布局与模块、维修湾、潜航与起降母舰、投射载荷、可部署机甲堡垒、重型工程机甲与工厂出口）的正交数学与结构不变量，同时保留 `ADR-017` 明确的 `experimentalGunship` / `experimentalGunshipLanded` 禁入实验工厂生产菜单语义约束；
+  - 在 `CustomUnitActions.supports` 前置统一强校验动作表共享不变量（非空、`automaticCooldown in 0..60`、`actionId` 唯一、有限 `rate/cooldown/energySet/rotateTo` 及 `groundLaunch/ammoProduction` 合法性），移除 `ScenarioValidation` 对 `nautilus` 的 `!nautilus` 拦截校验豁免，并在 `CustomUnitActions.convert` 同步清理目标形态不再具备的冷却键；
+  - 将地面投射载荷目标 ID 显式存入 `ScoutPayload.payloadUnitTypeId` 并全链路透传至 `UnitRegistration.scout` 与 `CandidateStep`（移除运行期反查与 `"robotCrab"` 静默回退），并清除 `UnitRegistration` / `CommandExecution` 中残留的 `"nautilusSubmarineSurface"` 硬编码改用 `movement.type != MovementType.HOVER`。
+- **单一内容集闭合校验深模块与不可伪造封签快径（`ContentSetValidator`、`LoadedContentSet`、`ContentPackComposer`、`CoreUnitContentReader`、`ScenarioValidation`、`UpgradeRules`）**：
+  - 新建单一权威深模块 `ContentSetValidator`，集中收口原分散于 `CoreUnitContentReader`、`ContentPackComposer`、`ScenarioValidation` 与 `UpgradeRules` 的跨单位有向图闭合规则（`linkDelayWithTurret` 目标存在与无环、附着槽引用闭合与最短累积成本防退款刷钱校验、`afterburn`/`customActions`/`roles`/`builder`/`production`/`AuthoredBuilding` 升级闭合、以及 3 色零退款 DFS + Tarjan SCC + `BigInteger` 缩放 Bellman-Ford 防刷钱升级环检测与真实环节点归因）；
+  - 通过 `ContentSetValidator` 私有构造嵌套类 `ValidatedContentSeal` 与 `SealedUnitDefinitionMap`（构造期防御拷贝、覆写全部 Java 8 `Map` 默认写方法抛 `UnsupportedOperationException`）为组合生成的不可变 `LoadedContentSet` 颁发不可伪造封签；`ScenarioValidation` 与 `UpgradeRules` 命中有效封签时 `O(1)` 跳过跨单位图重扫，任何派生拷贝或裸构造定义表自动回退全量校验。
+
+### 技术
+
+- **测试与审阅验证**：新增 `EngP021002CapabilityInvariantsAndValidatorTest`（6 项端到端用例，覆盖自定义 ID/数值的维修湾自动修理、2 槽附着载具装模块、重型实验工厂产线、炮塔升级、自定义潜航母舰水下入舱与 `HOVER` 水面直释、发射自定义载荷后立即变形下潜精准生成自定义单位、ADR-017 禁入约束、坏引用/循环 `linkDelayWithTurret`/负净值与零退款升级环及精准节点归因、附着槽高额退款防刷钱、封签 `O(1)` 快径与 Java 8 `Map` 默认写方法不可变性、派生拷贝回退全量校验及全部审阅安全回归）；按 *Replace, don't layer* 将 3 份旧代表单位指纹锁单测（`NautilusAdmissionTest`、`MechEngineerAdmissionTest`、`MechFactoryProfileTest`）更新为校验真实数学与能力不变量；通过全量 `:core:test`（456 套件 1723/1723）、公开机制套件 `production-combat` + `maintenance-defense`（228.2s）与 `content-three-formats`（含前置三套件 265.3s）及双根 `workspace_layout.py`；经独立非作者代码整审（`e6744467`）返修 5 项 Blocking 与 3 项 Advisory 后第二轮定向复核 `APPROVE`（0 Blocking / 0 Advisory）。
+
+---
+
 ## v0.6.35 (2026-12-01 20:08)
 
 ### 体验优化

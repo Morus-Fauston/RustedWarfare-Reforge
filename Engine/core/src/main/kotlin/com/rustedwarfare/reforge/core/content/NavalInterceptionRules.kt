@@ -29,11 +29,9 @@ internal object NavalInterceptionRules {
         if (unit.authoredWaterCombat) {
             if (unit.movement.type != MovementType.WATER) return false
             val mount = unit.combat?.namedWeapons?.ordered?.filter { it.interception != null }?.singleOrNull() ?: return false
-            val action = unit.customActions?.actions?.singleOrNull() ?: return false
-            val stock = action.ammoProduction ?: return false
-            val expected = ammunition(stock.price, action.rate, stock.queueLimit)
-            return mount.interception?.isValid() == true && validMount(mount) && validStockAction(action) &&
-                (action == expected || (action.name == expected.name && action == expected.copy(actionId = action.name)))
+            val ammoActions = unit.customActions?.actions?.filter { it.ammoProduction != null }.orEmpty()
+            return mount.interception?.isValid() == true && validMount(mount) &&
+                ammoActions.size == 1 && validStockAction(ammoActions.single())
         }
         if (unit.building != null || unit.maximumHealth == null) return false
         val mounts = unit.combat?.namedWeapons?.ordered?.filter { it.interception != null }.orEmpty()

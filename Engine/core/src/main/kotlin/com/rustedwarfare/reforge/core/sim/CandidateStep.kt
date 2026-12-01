@@ -264,7 +264,7 @@ internal data class StepState(
             unit.scoutOrigin?.let { birth ->
                 val source = units[birth.sourceUnitId]
                 require(
-                    unit.definition.maintenance == com.rustedwarfare.reforge.core.content.MaintenanceProfile.SCOUT_BOT &&
+                    com.rustedwarfare.reforge.core.content.ScoutBotRules.supportsPayload(unit.definition) &&
                         (source == null || NautilusRules.supports(source.definition)) &&
                         unit.productionOrigin == null &&
                         birth.projectileId in 1L..<checkNotNull(unit.objectId) &&

@@ -2129,7 +2129,7 @@ class SimulationContext internal constructor(
                     steps.current,
                     currentScenario.map,
                 ) { launch, target ->
-                    combat.launchScoutPayload(unit, launch.turretName, target)
+                    combat.launchScoutPayload(unit, launch.turretName, target, launch.payloadUnitTypeId)
                 }
             }
             if (actionCompleted) pendingEvents += Event("unit-action-completed", unit.unitId)
