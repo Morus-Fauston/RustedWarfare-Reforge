@@ -254,7 +254,7 @@ def new_temp_dir(prefix, base_dir=None):
 
 def build_plan(repo, *, core=(), client=(), pc=(), tools=(), suites=(), dev_ab=False,
                forks=None, gradle_workers=None, rerun=False, temp_root=None, is_windows=None, cloud=None,
-               memory_gib=None):
+               memory_gib=None, cpu_count=None):
     repo = Path(repo).resolve()
     sim_dir = repo / 'SimulationTest'
     public_p001 = repo / PUBLIC_P001_RELATIVE
@@ -265,9 +265,9 @@ def build_plan(repo, *, core=(), client=(), pc=(), tools=(), suites=(), dev_ab=F
 
     is_cloud = (os.environ.get('GITHUB_ACTIONS') == 'true') if cloud is None else bool(cloud)
     limits = memory_concurrency_limits(memory_gib, cloud=is_cloud)
-    effective_forks = default_test_forks(memory_gib=limits['memoryGiB'], cloud=is_cloud) if forks is None else parse_test_forks(forks)
+    effective_forks = default_test_forks(cpu_count=cpu_count, memory_gib=limits['memoryGiB'], cloud=is_cloud) if forks is None else parse_test_forks(forks)
     effective_gradle_workers = (
-        default_gradle_workers(effective_forks, cloud=is_cloud, memory_gib=limits['memoryGiB'])
+        default_gradle_workers(effective_forks, cloud=is_cloud, cpu_count=cpu_count, memory_gib=limits['memoryGiB'])
         if gradle_workers is None else parse_gradle_workers(gradle_workers)
     )
     wrapper = gradle_wrapper(sim_dir, is_windows=is_windows)

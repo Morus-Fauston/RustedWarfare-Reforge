@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.6.41 (2026-12-02 00:56)
+
+### 修复
+
+- **修复低核数云端 CI 运行器下 `test_quick_test.py` 的 `gradleWorkers` 期望耦合主机核心数的问题（`SimulationTest/tools/quick_test.py`、`SimulationTest/tools/test_quick_test.py`）**：
+  - 为 `quick_test.build_plan` 新增可选 `cpu_count` 参数并向下透传至 `default_test_forks` 与 `default_gradle_workers`，消除测试计划对当前宿主机 `os.cpu_count()` 的隐式依赖；
+  - 更新 `test_quick_test.py` 显式传入 `cpu_count=16` 验证 16 GiB / 16 核档位（`gradleWorkers=3`），并补充 `cpu_count=4` 回归用例验证 4 核运行器下自动钳制（`gradleWorkers=2`），本地全量 82 项 Python 工具与 CI 门禁测试全绿通过。
+
+---
+
 ## v0.6.40 (2026-12-02 00:33)
 
 ### 新增功能

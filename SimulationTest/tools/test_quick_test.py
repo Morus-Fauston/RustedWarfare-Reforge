@@ -49,13 +49,19 @@ class QuickTestRunnerTest(unittest.TestCase):
             repo = self.make_repo(Path(tmp) / 'wt-low-ram')
             low_plan = quick_test.build_plan(
                 repo, core=['OpenGroundPlanningTest'], client=['ConstructionQTest'],
-                is_windows=True, cloud=False, memory_gib=16.0,
+                is_windows=True, cloud=False, memory_gib=16.0, cpu_count=16,
             )
             self.assertEqual(2, low_plan['testForks'])
             self.assertEqual(3, low_plan['gradleWorkers'])
             argv = low_plan['steps'][0]['argv']
             self.assertIn('-Pcore.test.maxParallelForks=2', argv)
             self.assertIn('-Pclient.test.maxParallelForks=1', argv)
+            low_4core = quick_test.build_plan(
+                repo, core=['OpenGroundPlanningTest'], client=['ConstructionQTest'],
+                is_windows=False, cloud=False, memory_gib=16.0, cpu_count=4,
+            )
+            self.assertEqual(2, low_4core['testForks'])
+            self.assertEqual(2, low_4core['gradleWorkers'])
         for allowed in (1, 2, 3, 4, 8):
             self.assertEqual(allowed, quick_test.parse_test_forks(str(allowed)))
         for gw in (1, 4, 8, 12, 16):

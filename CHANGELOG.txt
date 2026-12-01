@@ -1,3 +1,8 @@
+v0.6.41 (2026-12-02 00:56)
+  修复: 为 quick_test.build_plan 新增可选 cpu_count 参数并透传至 default_test_forks 与 default_gradle_workers，修复 test_quick_test.py 在 4 核 GitHub Actions 云端运行器上因耦合宿主核心数导致的 gradleWorkers 断言失败；补充 16 核（gradleWorkers=3）与 4 核（gradleWorkers=2）双档位确定性单测，本地 82 项 Python 工具与 CI 测试全绿通过
+
+====
+
 v0.6.40 (2026-12-02 00:33)
   新增功能: 将三端唯一默认基础内容包常量 DefaultBaseContentPack.ID 切换至 reforge:core（reforge-core，112 标准遭遇战身份 / 115 份全量声明），更新 ReforgeVersion.DISPLAY_VERSION 为 v0.6.40 并补齐中英双语包元数据；更新 SandboxLoader 优先命中内置不可变缓存与目录视觉别名、WindowsLaunchOptions 与 Engine/pc 分装双路径解析、以及 Android StageDefaultBaseContentAssets 将 115 份自有声明与占位资产打入 APK 默认包（零原版受保护二进制、保留 phase-seven-sandbox 65 单位历史公开夹具原封不动）
   体验优化: 为 LocalizedMetadata 增加 [[bullet]] 描述清洗，在 ActionCatalogue 直读 UnitDefinition 双语标题描述并过滤 Unit/i: 占位，在 4 类 HUD 动作视图与 HudActionProjection 接入方向护盾与多武器持续秒伤（DPS）结构化 Tooltip 行；修复 PathfindingCorridor 兼容 reforge:core 的 gunBoat 与清空 hovercraft 回退多武器槽
