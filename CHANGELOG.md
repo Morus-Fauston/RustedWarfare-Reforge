@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.7.1 (2026-12-02 03:52)
+
+### 体验优化
+
+- **多席 AI 惰性步频门控、同拍共享基线观测与 `4x` 延迟窗口守恒（`AiHostContracts`、`SimulationContext`）**：
+  - 为 `AiController` 新增默认 `shouldRun(stepIndex: Long)` 钩子（`NoOpAiController` 恒返回 `false`），当拍无活跃决策席位与技能策略时 `runRegisteredAiControllers` 直接零观测开销早退，保住 `4x` 跳帧渲染 `materializeObservation = false` 的全部跳过物化收益；
+  - 同拍多席 AI 同时决策时，在执行任何席位回调前先以非排空模式（`drainDeferredWindow = false`）冻结单份共享世界基线并一次性完成各活跃席位的步初 `PlayerObservation` 投影，批次内抑制重复 `invalidateObservation` 清空与快照重复物化，既将 9 席同拍提单的世界载荷物化压降至最多 1 次，又确保 `4x` 非渲染子步累积的事件、弹体特效与音效触发零吞没、同拍跨席动作零泄漏零快照撕裂。
+- **十席超 64 栋建筑变长位集快径与 `350×350` 动态障碍零深拷贝（`MatchRuleEngine`、`CandidateStep`、`MapDefinition`、`BuildingTerrain`）**：
+  - 将 `MatchRuleEngine.prepareBuildings` 的可见性位掩码由单 `Long`（64 栋硬上限）升级为按玩家分片的变长 `LongArray(playerCount * wordsPerPlayer)` 位集并随 `BuildingCommit` 原子提交，消除十席建筑超过 64 栋后每步全量重建 `BuildingKnowledge` 的性能悬崖；
+  - 为 `MapVisualLayer` 新增无拷贝 `cellCount` 修复 `MapDefinition` 构造期因校验长度触发的 `rawGids.copyOf()` 多层阵列深拷贝，为 `MapDefinition.withDynamicObstacles` 与 `BuildingTerrain` 引入静态底图引用共享及紧凑 `LongArray` 建筑/落建位集掩码（`350×350` 三图层地图单次建筑增减堆分配实测降至 `< 300 KB`）。
+- **装船碰撞 `O(1)` 反向索引与十席全扫消除（`SimulationContext`、`Transport`、`CombatSimulation`、`MatchRuleEngine`、`BuildingWork`）**：
+  - 在步初单遍扫描全任务队列建立装船目标反向索引 `stepLoadActorsByTargetId`，使 `canDisplaceInContact` 在任意单位装船或排队装船弹出时保持严格 `O(1)` 判定，移除 `WorldSpatialIndex.beginStep` 中的 `O(U²)` 全图扫描；
+  - 在 `CombatSimulation` 的 `stepOwnerBounds` AABB 剪枝中排除同队友军（含 `hasHostileOwnerPair` 全图无敌早退），将 `MatchRuleEngine.evaluateStepRules` 胜负存活判定收敛为单遍 `O(U)` 按玩家聚合，并在 `BuildingWork` 落建校验中直接复用 `BuildingTerrain.isPlacementCellOccupied` 位集与 `WorldSpatialIndex` 局部查询。
+
+### 技术
+
+- **十席热点基准单测与独立代码审阅**：新增 `EngP023001TenSeatCoreHotspotFixesTest`（7 项契约与分配测试，覆盖 9 席 AI 非决策拍零物化与同拍单次物化、`4x` 延迟窗口事件/弹体/音效守恒、同拍前序席位取消工地防快照撕裂、10 席 130 栋建筑快径命中、`350×350` 视觉层零拷贝与动态障碍低分配、500 单位装船与排队装船等价、5v5 同盟剪枝及十席淘汰/工厂出厂口防叠）；通过全量 `:core:test`（460 套件 1742/1742）、`NavigationModuleArchitectureGuardTest`、`BatchScenarioWorkerParityTest`、`quick_test.py --dev-ab --suite production-combat`（含 15/15 `dev-ab` 零漂移）及双根 `workspace_layout.py`（`core/navigation/**` 与 `phase-seven-sandbox/**` 零改动），经全新上下文独立非作者代码整审（`e84b52dc`）返修 2 项 `Blocking` 与 4 项 `Advisory` 后定向复核 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.7.0 (2026-12-02 02:27)
 
 ### 架构改进

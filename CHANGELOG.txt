@@ -1,3 +1,9 @@
+v0.7.1 (2026-12-02 03:52)
+  体验优化: 为 AiController 新增 shouldRun(stepIndex) 步频早退钩子，并在 SimulationContext.runRegisteredAiControllers 引入非排空（drainDeferredWindow=false）单次共享基线观测、全活跃席位前置步初投影与批次提交合并，将 9 席同拍提单世界物化压降至最多 1 次且完整保全 4x 跳帧延迟窗口事件/弹体/音效与同拍跨席快照隔离；将 MatchRuleEngine.prepareBuildings 升级为变长 LongArray 位集突破 64 栋建筑快径上限；为 MapVisualLayer 新增 cellCount 消除构造期 rawGids 深拷贝，并在 MapDefinition.withDynamicObstacles 与 BuildingTerrain 共享静态底图与紧凑 LongArray 落建位集；在步初构建装船反向索引使 canDisplaceInContact 降为 O(1)，同步补齐 CombatSimulation 同盟 AABB 剪枝、MatchRuleEngine 单遍 O(U) 胜负判定与 BuildingWork 位集/空间索引复用
+  技术: 新增 EngP023001TenSeatCoreHotspotFixesTest（7 项契约与分配测试）；通过全量 :core:test（460 套件 1742/1742）、NavigationModuleArchitectureGuardTest、BatchScenarioWorkerParityTest、quick_test --dev-ab --suite production-combat（含 15/15 dev-ab）与双根 workspace_layout.py（core/navigation 与 phase-seven-sandbox 零改动），经独立全新上下文非作者代码整审（e84b52dc）返修后定向复核 APPROVE（0 Blocking）
+
+====
+
 v0.7.0 (2026-12-02 02:27)
   架构改进: 收敛公开 AI 宿主契约（AiHostContracts/SimulationContext/MatchRuleEngine/Model/UnitDefinition/AiHintContent），清退实验性策略与宏观遥测接口并中性化单位自省注释；新增只读开局上下文 AiMatchContext 注入 AiController.onMatchStart，在屏蔽 SimulationContext 与 MapDefinition 前提下提供席位盟敌关系、静态出生点聚类锚点、只读 UnitDefinition/AiUnitIntrospection、绑定种子与席位的独立确定性 Random 及迷雾隔离 AuthorizedNavigationTerrain 连通域与咽喉查询
   新增: 为 AiCommandSink 新增单席鉴权的 submitGroupMove 与 submitGroupAttackMove 直接复用共享流场与并排落位；在 PlayerAuthorizedTerrainMask 与 PlayerObservation 下沉迷雾安全可建造预检单一真源 previewConstruction（覆盖 blockBuildings、资源池专属吸附、地基通行回退、可见活体建筑、己方待建虚影防自叠与机动纳米工程碰撞，未探黑雾物理置零），由 SandboxSession.previewConstruction 全量委托复用；在 MapDefinition 与 SimulationContext 接入 triggerInfo/mapProperties 的 disableAi（兼容 disable_ai）开关，跳过战略 AI 步回调并保留既有命令队列、生产与底层自动还击

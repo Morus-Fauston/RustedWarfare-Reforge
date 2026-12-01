@@ -148,6 +148,12 @@ interface AiController {
 
     fun onMatchStart(context: AiMatchContext) = Unit
 
+    /**
+     * Fast zero-observation step gate consulted before materializing [PlayerObservation] for [stepIndex].
+     * Returning `false` skips observation construction and [onStep] on non-decision simulation steps.
+     */
+    fun shouldRun(stepIndex: Long): Boolean = true
+
     fun onStep(observation: PlayerObservation, sink: AiCommandSink)
 
     fun onMatchEnd() = Unit
@@ -158,6 +164,8 @@ interface AiController {
  */
 object NoOpAiController : AiController {
     override val id: String = "noop"
+
+    override fun shouldRun(stepIndex: Long): Boolean = false
 
     override fun onStep(observation: PlayerObservation, sink: AiCommandSink) = Unit
 }

@@ -18,6 +18,7 @@ class MapVisualLayer(
     rawGids: IntArray,
 ) {
     private val gids = rawGids.copyOf()
+    val cellCount: Int get() = gids.size
     val rawGids: IntArray get() = gids.copyOf()
 
     fun rawGidAt(index: Int): Int = gids[index]
@@ -58,36 +59,94 @@ class MapTriggerInfo(
     val ignoredObjectCount: Int = ignoredObjectCount.coerceAtLeast(0)
 }
 
-class MapDefinition(
+class MapDefinition private constructor(
     val widthTiles: Int,
     val heightTiles: Int,
     val tileWidth: Int,
     val tileHeight: Int,
-    tileSets: List<TileSetDefinition>,
-    groundGids: IntArray,
+    val tileSets: List<TileSetDefinition>,
+    private val gids: IntArray,
     val blocking: BlockingGrid,
-    waterObstacles: Set<Pair<Int, Int>> = emptySet(),
-    visualLayers: List<MapVisualLayer> = emptyList(),
-    waterBlockingOverride: BlockingGrid? = null,
-    hoverBlockingOverride: BlockingGrid? = null,
-    overCliffBlockingOverride: BlockingGrid? = null,
-    overCliffWaterBlockingOverride: BlockingGrid? = null,
-    resourcePoolsOverride: BooleanArray? = null,
-    buildingBlockedOverride: BooleanArray? = null,
-    waterCellsOverride: BooleanArray? = null,
-    nativeLiquidCellsOverride: BooleanArray? = null,
-    cliffCellsOverride: BooleanArray? = null,
-    startingUnits: List<MapStartingUnit> = emptyList(),
-    val triggerInfo: MapTriggerInfo = MapTriggerInfo(),
-    ignoredDiagnostics: List<String> = emptyList(),
-    mapProperties: Map<String, String> = emptyMap(),
-    val backgroundColor: String? = null,
+    internal val waterObstacles: Set<Pair<Int, Int>>,
+    val visualLayers: List<MapVisualLayer>,
+    private val staticWaterOverride: BlockingGrid?,
+    private val staticHoverOverride: BlockingGrid?,
+    private val staticOverCliffOverride: BlockingGrid?,
+    private val staticOverCliffWaterOverride: BlockingGrid?,
+    private val resourcePools: BooleanArray?,
+    private val buildingBlockedCells: BooleanArray?,
+    private val waterCells: BooleanArray?,
+    private val nativeLiquidCells: BooleanArray?,
+    private val cliffCells: BooleanArray?,
+    val startingUnits: List<MapStartingUnit>,
+    val triggerInfo: MapTriggerInfo,
+    val ignoredDiagnostics: List<String>,
+    val mapProperties: Map<String, String>,
+    val backgroundColor: String?,
+    val isStrategicAiDisabled: Boolean,
+    @Suppress("UNUSED_PARAMETER") sharedStaticMarker: Boolean,
 ) {
     private val cellCount: Long = widthTiles.toLong() * heightTiles.toLong()
 
-    init {
-        for (layer in visualLayers) {
-            require(layer.rawGids.size.toLong() == cellCount) {
+    constructor(
+        widthTiles: Int,
+        heightTiles: Int,
+        tileWidth: Int,
+        tileHeight: Int,
+        tileSets: List<TileSetDefinition>,
+        groundGids: IntArray,
+        blocking: BlockingGrid,
+        waterObstacles: Set<Pair<Int, Int>> = emptySet(),
+        visualLayers: List<MapVisualLayer> = emptyList(),
+        waterBlockingOverride: BlockingGrid? = null,
+        hoverBlockingOverride: BlockingGrid? = null,
+        overCliffBlockingOverride: BlockingGrid? = null,
+        overCliffWaterBlockingOverride: BlockingGrid? = null,
+        resourcePoolsOverride: BooleanArray? = null,
+        buildingBlockedOverride: BooleanArray? = null,
+        waterCellsOverride: BooleanArray? = null,
+        nativeLiquidCellsOverride: BooleanArray? = null,
+        cliffCellsOverride: BooleanArray? = null,
+        startingUnits: List<MapStartingUnit> = emptyList(),
+        triggerInfo: MapTriggerInfo = MapTriggerInfo(),
+        ignoredDiagnostics: List<String> = emptyList(),
+        mapProperties: Map<String, String> = emptyMap(),
+        backgroundColor: String? = null,
+    ) : this(
+        widthTiles = widthTiles,
+        heightTiles = heightTiles,
+        tileWidth = tileWidth,
+        tileHeight = tileHeight,
+        tileSets = Collections.unmodifiableList(ArrayList(tileSets)),
+        gids = IntArray(groundGids.size) { GroundRules.stripFlipFlags(groundGids[it]) },
+        blocking = blocking,
+        waterObstacles = if (waterObstacles.isEmpty()) emptySet() else Collections.unmodifiableSet(LinkedHashSet(waterObstacles)),
+        visualLayers = Collections.unmodifiableList(
+            if (visualLayers.isNotEmpty()) ArrayList(visualLayers)
+            else listOf(MapVisualLayer("Ground", MapVisualLayerKind.GROUND, groundGids)),
+        ),
+        staticWaterOverride = waterBlockingOverride,
+        staticHoverOverride = hoverBlockingOverride,
+        staticOverCliffOverride = overCliffBlockingOverride,
+        staticOverCliffWaterOverride = overCliffWaterBlockingOverride,
+        resourcePools = resourcePoolsOverride?.copyOf(),
+        buildingBlockedCells = buildingBlockedOverride?.copyOf(),
+        waterCells = waterCellsOverride?.copyOf(),
+        nativeLiquidCells = nativeLiquidCellsOverride?.copyOf(),
+        cliffCells = cliffCellsOverride?.copyOf(),
+        startingUnits = Collections.unmodifiableList(ArrayList(startingUnits)),
+        triggerInfo = triggerInfo,
+        ignoredDiagnostics = Collections.unmodifiableList(ArrayList(ignoredDiagnostics)),
+        mapProperties = Collections.unmodifiableMap(LinkedHashMap(mapProperties)),
+        backgroundColor = backgroundColor,
+        isStrategicAiDisabled = parseStrategicAiDisabled(triggerInfo.properties, mapProperties),
+        sharedStaticMarker = true,
+    ) {
+        // Validate only caller-supplied visualLayers here so empty visualLayers keeps delegating
+        // groundGids dimension mismatches to ScenarioValidation ("invalid-map").
+        val explicitLayers = visualLayers
+        for (layer in explicitLayers) {
+            require(layer.cellCount.toLong() == cellCount) {
                 "Visual layer '${layer.name}' cell count does not match map"
             }
         }
@@ -96,100 +155,79 @@ class MapDefinition(
                 "Override BlockingGrid dimensions must match map"
             }
         }
+        resourcePools?.let { require(it.size.toLong() == cellCount) { "resourcePoolsOverride size must match map" } }
+        buildingBlockedCells?.let { require(it.size.toLong() == cellCount) { "buildingBlockedOverride size must match map" } }
+        waterCells?.let { require(it.size.toLong() == cellCount) { "waterCellsOverride size must match map" } }
+        nativeLiquidCells?.let { require(it.size.toLong() == cellCount) { "nativeLiquidCellsOverride size must match map" } }
+        cliffCells?.let { require(it.size.toLong() == cellCount) { "cliffCellsOverride size must match map" } }
     }
 
-    val tileSets: List<TileSetDefinition> = Collections.unmodifiableList(ArrayList(tileSets))
-    private val gids = IntArray(groundGids.size) { GroundRules.stripFlipFlags(groundGids[it]) }
     val groundGids: IntArray get() = gids.copyOf()
-    val visualLayers: List<MapVisualLayer> = Collections.unmodifiableList(
-        if (visualLayers.isNotEmpty()) ArrayList(visualLayers)
-        else listOf(MapVisualLayer("Ground", MapVisualLayerKind.GROUND, groundGids))
-    )
-    val startingUnits: List<MapStartingUnit> = Collections.unmodifiableList(ArrayList(startingUnits))
-    val ignoredDiagnostics: List<String> = Collections.unmodifiableList(ArrayList(ignoredDiagnostics))
-    val mapProperties: Map<String, String> = Collections.unmodifiableMap(LinkedHashMap(mapProperties))
-
-    /**
-     * True when map trigger metadata (`map_info`) or top-level `<map><properties>` sets
-     * `disableAi` or `disable_ai` to a truthy boolean flag.
-     */
-    val isStrategicAiDisabled: Boolean = run {
-        fun findDisableAi(props: Map<String, String>): String? =
-            props.entries.firstOrNull { (k, _) ->
-                val trimmed = k.trim()
-                trimmed.equals("disableAi", ignoreCase = true) || trimmed.equals("disable_ai", ignoreCase = true)
-            }?.value
-
-        val raw = findDisableAi(triggerInfo.properties) ?: findDisableAi(this.mapProperties)
-        when (raw?.trim()?.lowercase()) {
-            "true", "1", "yes", "on" -> true
-            else -> false
-        }
-    }
-
-    private val resourcePools: BooleanArray? = resourcePoolsOverride?.copyOf()?.also {
-        require(it.size.toLong() == cellCount) { "resourcePoolsOverride size must match map" }
-    }
-    private val buildingBlockedCells: BooleanArray? = buildingBlockedOverride?.copyOf()?.also {
-        require(it.size.toLong() == cellCount) { "buildingBlockedOverride size must match map" }
-    }
-    private val waterCells: BooleanArray? = waterCellsOverride?.copyOf()?.also {
-        require(it.size.toLong() == cellCount) { "waterCellsOverride size must match map" }
-    }
-    private val nativeLiquidCells: BooleanArray? = nativeLiquidCellsOverride?.copyOf()?.also {
-        require(it.size.toLong() == cellCount) { "nativeLiquidCellsOverride size must match map" }
-    }
-    private val cliffCells: BooleanArray? = cliffCellsOverride?.copyOf()?.also {
-        require(it.size.toLong() == cellCount) { "cliffCellsOverride size must match map" }
-    }
-
-    private val staticWaterOverride: BlockingGrid? = waterBlockingOverride
-    private val staticHoverOverride: BlockingGrid? = hoverBlockingOverride
-    private val staticOverCliffOverride: BlockingGrid? = overCliffBlockingOverride
-    private val staticOverCliffWaterOverride: BlockingGrid? = overCliffWaterBlockingOverride
 
     private var dynamicBaseMap: MapDefinition? = null
     private var dynamicAddedCells: Set<Pair<Int, Int>> = emptySet()
 
-    /** Immutable dynamic cost already composed into LAND's [blocking] by the host adapter. */
-    internal val waterObstacles: Set<Pair<Int, Int>> = Collections.unmodifiableSet(LinkedHashSet(waterObstacles))
-
     /**
-     * Returns an immutable copy adding live building / dynamic obstacles while preserving all multilayer
-     * overrides and delegating lazy movement grids to O(changed-cells) array updates instead of rescanning
-     * all tiles and boxing `(col to row)` pairs.
+     * Returns an immutable copy adding live building / dynamic obstacles while sharing all immutable
+     * static terrain arrays, visual layers, and overrides by reference (`ENG-P023-001` H-03).
      */
     fun withDynamicObstacles(extraObstacles: Set<Pair<Int, Int>>): MapDefinition {
         if (extraObstacles.isEmpty()) return this
-        val combinedLand = blocking.withExtraBlocked(extraObstacles)
-        val combinedWaterObs = if (this.waterObstacles.isEmpty()) extraObstacles else (this.waterObstacles + extraObstacles)
+        val immutableExtra = Collections.unmodifiableSet(LinkedHashSet(extraObstacles))
+        val combinedLand = blocking.withExtraBlocked(immutableExtra)
+        val combinedWaterObs = if (this.waterObstacles.isEmpty()) {
+            immutableExtra
+        } else {
+            Collections.unmodifiableSet(LinkedHashSet<Pair<Int, Int>>(this.waterObstacles.size + immutableExtra.size).apply {
+                addAll(this@MapDefinition.waterObstacles)
+                addAll(immutableExtra)
+            })
+        }
         return MapDefinition(
             widthTiles = widthTiles,
             heightTiles = heightTiles,
             tileWidth = tileWidth,
             tileHeight = tileHeight,
             tileSets = tileSets,
-            groundGids = gids,
+            gids = gids,
             blocking = combinedLand,
             waterObstacles = combinedWaterObs,
             visualLayers = visualLayers,
-            waterBlockingOverride = staticWaterOverride,
-            hoverBlockingOverride = staticHoverOverride,
-            overCliffBlockingOverride = staticOverCliffOverride,
-            overCliffWaterBlockingOverride = staticOverCliffWaterOverride,
-            resourcePoolsOverride = resourcePools,
-            buildingBlockedOverride = buildingBlockedCells,
-            waterCellsOverride = waterCells,
-            nativeLiquidCellsOverride = nativeLiquidCells,
-            cliffCellsOverride = cliffCells,
+            staticWaterOverride = staticWaterOverride,
+            staticHoverOverride = staticHoverOverride,
+            staticOverCliffOverride = staticOverCliffOverride,
+            staticOverCliffWaterOverride = staticOverCliffWaterOverride,
+            resourcePools = resourcePools,
+            buildingBlockedCells = buildingBlockedCells,
+            waterCells = waterCells,
+            nativeLiquidCells = nativeLiquidCells,
+            cliffCells = cliffCells,
             startingUnits = startingUnits,
             triggerInfo = triggerInfo,
             ignoredDiagnostics = ignoredDiagnostics,
             mapProperties = mapProperties,
             backgroundColor = backgroundColor,
+            isStrategicAiDisabled = isStrategicAiDisabled,
+            sharedStaticMarker = true,
         ).also { derived ->
             derived.dynamicBaseMap = this
-            derived.dynamicAddedCells = extraObstacles
+            derived.dynamicAddedCells = immutableExtra
+        }
+    }
+
+    companion object {
+        private fun parseStrategicAiDisabled(triggerProps: Map<String, String>, mapProps: Map<String, String>): Boolean {
+            fun findDisableAi(props: Map<String, String>): String? =
+                props.entries.firstOrNull { (k, _) ->
+                    val trimmed = k.trim()
+                    trimmed.equals("disableAi", ignoreCase = true) || trimmed.equals("disable_ai", ignoreCase = true)
+                }?.value
+
+            val raw = findDisableAi(triggerProps) ?: findDisableAi(mapProps)
+            return when (raw?.trim()?.lowercase()) {
+                "true", "1", "yes", "on" -> true
+                else -> false
+            }
         }
     }
 
@@ -366,11 +404,26 @@ class TileSetDefinition internal constructor(
         Int.MAX_VALUE, 0, 0, 0, null)
 }
 
-class BlockingGrid(val widthTiles: Int, val heightTiles: Int, blocked: BooleanArray) {
-    init {
-        require(widthTiles > 0 && heightTiles > 0 && widthTiles.toLong() * heightTiles == blocked.size.toLong())
+class BlockingGrid private constructor(
+    val widthTiles: Int,
+    val heightTiles: Int,
+    private val cells: BooleanArray,
+    @Suppress("UNUSED_PARAMETER") trustedOwned: Boolean,
+) {
+    constructor(widthTiles: Int, heightTiles: Int, blocked: BooleanArray) : this(
+        widthTiles = widthTiles,
+        heightTiles = heightTiles,
+        cells = validateAndCopyBlocked(widthTiles, heightTiles, blocked),
+        trustedOwned = true,
+    )
+
+    companion object {
+        private fun validateAndCopyBlocked(widthTiles: Int, heightTiles: Int, blocked: BooleanArray): BooleanArray {
+            require(widthTiles > 0 && heightTiles > 0 && widthTiles.toLong() * heightTiles == blocked.size.toLong())
+            return blocked.copyOf()
+        }
     }
-    private val cells = blocked.copyOf()
+
     private val blockedIndex = com.rustedwarfare.reforge.core.navigation.BlockedCellIndex(widthTiles, cells)
     val blockedCount: Int = blockedIndex.count
 
@@ -398,7 +451,7 @@ class BlockingGrid(val widthTiles: Int, val heightTiles: Int, blocked: BooleanAr
                 next[r * widthTiles + c] = true
             }
         }
-        return BlockingGrid(widthTiles, heightTiles, next)
+        return BlockingGrid(widthTiles, heightTiles, next, trustedOwned = true)
     }
 
     fun isBlocked(col: Int, row: Int): Boolean {

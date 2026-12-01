@@ -31,6 +31,7 @@ internal class BuildingCommit(
     val owners: Map<String, BuildingKnowledge>,
     val discoveries: Map<String, Map<Pair<Int, Int>, Long>>,
     val visibilityMasks: LongArray? = null,
+    val maskWordsPerPlayer: Int = 0,
 )
 
 /** Mutable ownership for one working step; immutable gameplay values are shared until replaced.

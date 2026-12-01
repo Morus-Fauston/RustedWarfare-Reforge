@@ -385,6 +385,9 @@ internal object Transport {
         return TransportChange(event = Event("unit-loaded", carrier.unitId), boardedUnitId = passenger.unitId)
     }
 
+    internal fun canBoardNow(actor: MutableUnit, target: MutableUnit, units: Map<String, MutableUnit>): Boolean =
+        canBoard(actor, target, units, hullContactReached = false)
+
     fun isBoarding(unit: MutableUnit, units: Map<String, MutableUnit>): Boolean {
         for (actor in units.values) {
             val task = actor.tasks.firstOrNull() ?: continue

@@ -107,11 +107,13 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
     private var cachedBuildingTruthForMasks: BuildingTerrain? = null
     private var cachedBuildingKnowledgeMap: Map<String, BuildingKnowledge>? = null
     private var cachedBuildingVisibilityMasks: LongArray? = null
+    private var cachedBuildingMaskWordsPerPlayer: Int = 0
 
     fun resetCaches() {
         cachedBuildingTruthForMasks = null
         cachedBuildingKnowledgeMap = null
         cachedBuildingVisibilityMasks = null
+        cachedBuildingMaskWordsPerPlayer = 0
     }
 
     fun updateBuildingCachesAfterCommit(committed: BuildingCommit?) {
@@ -120,6 +122,7 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             cachedBuildingTruthForMasks = committed.truth
             cachedBuildingKnowledgeMap = committed.owners
             cachedBuildingVisibilityMasks = committed.visibilityMasks
+            cachedBuildingMaskWordsPerPlayer = committed.maskWordsPerPlayer
         } else if (committed.truth !== cachedBuildingTruthForMasks || committed.owners !== cachedBuildingKnowledgeMap) {
             resetCaches()
         }
@@ -144,28 +147,35 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             }
         }
         val playerCount = input.players.size
+        val wordsPerPlayer = (liveEntries.size + 63) ushr 6
         if (truth === old && context.buildingKnowledge.size == playerCount) {
             if (views == null && cachedBuildingTruthForMasks === truth && cachedBuildingKnowledgeMap === context.buildingKnowledge) {
                 return BuildingCommit(truth, context.buildingKnowledge, emptyMap())
             }
-            if (liveEntries.size <= 64 && cachedBuildingTruthForMasks === truth &&
+            val prevMasks = cachedBuildingVisibilityMasks
+            if (wordsPerPlayer > 0 && cachedBuildingTruthForMasks === truth &&
                 cachedBuildingKnowledgeMap === context.buildingKnowledge &&
-                cachedBuildingVisibilityMasks?.size == playerCount
+                cachedBuildingMaskWordsPerPlayer == wordsPerPlayer &&
+                prevMasks != null && prevMasks.size == playerCount * wordsPerPlayer
             ) {
-                val prevMasks = checkNotNull(cachedBuildingVisibilityMasks)
                 var allMatched = true
-                for (pi in 0 until playerCount) {
+                outer@ for (pi in 0 until playerCount) {
                     val view = views?.getValue(input.players[pi].playerId)
-                    var curMask = 0L
-                    for (i in liveEntries.indices) {
-                        val entry = liveEntries[i]
-                        if (view == null || view.contains(entry.anchorCol, entry.anchorRow)) {
-                            curMask = curMask or (1L shl i)
+                    val baseWord = pi * wordsPerPlayer
+                    for (wordIdx in 0 until wordsPerPlayer) {
+                        val entryStart = wordIdx shl 6
+                        val entryEnd = minOf(liveEntries.size, entryStart + 64)
+                        var curWord = 0L
+                        for (i in entryStart until entryEnd) {
+                            val entry = liveEntries[i]
+                            if (view == null || view.contains(entry.anchorCol, entry.anchorRow)) {
+                                curWord = curWord or (1L shl (i - entryStart))
+                            }
                         }
-                    }
-                    if (curMask != prevMasks[pi]) {
-                        allMatched = false
-                        break
+                        if (curWord != prevMasks[baseWord + wordIdx]) {
+                            allMatched = false
+                            break@outer
+                        }
                     }
                 }
                 if (allMatched) {
@@ -175,20 +185,22 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
         }
         val owners = linkedMapOf<String, BuildingKnowledge>()
         val discoveries = linkedMapOf<String, Map<Pair<Int, Int>, Long>>()
-        val nextMasks = if (liveEntries.size <= 64) LongArray(playerCount) else null
+        val nextMasks = if (wordsPerPlayer > 0) LongArray(playerCount * wordsPerPlayer) else null
         for (pi in 0 until playerCount) {
             val player = input.players[pi]
             val view = views?.getValue(player.playerId)
             val authorized = LinkedHashSet<Pair<Int, Int>>(liveEntries.size * 9 + 4)
-            var mask = 0L
+            val baseWord = pi * wordsPerPlayer
             for (i in liveEntries.indices) {
                 val entry = liveEntries[i]
                 if (view == null || view.contains(entry.anchorCol, entry.anchorRow)) {
                     authorized.addAll(entry.footprint)
-                    if (nextMasks != null) mask = mask or (1L shl i)
+                    if (nextMasks != null) {
+                        val wordIdx = baseWord + (i ushr 6)
+                        nextMasks[wordIdx] = nextMasks[wordIdx] or (1L shl (i and 63))
+                    }
                 }
             }
-            if (nextMasks != null) nextMasks[pi] = mask
             val previous = context.buildingKnowledge[player.playerId]
             val next = BuildingKnowledge.projected(previous, authorized)
             owners[player.playerId] = next
@@ -201,7 +213,7 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             }
         }
         val frozenOwners = Collections.unmodifiableMap(owners)
-        return BuildingCommit(truth, frozenOwners, Collections.unmodifiableMap(discoveries), nextMasks)
+        return BuildingCommit(truth, frozenOwners, Collections.unmodifiableMap(discoveries), nextMasks, wordsPerPlayer)
     }
 
     fun commitBuildings(next: BuildingCommit) {
@@ -388,6 +400,9 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
     }
 
     fun updateConstruction(worker: MutableUnit, input: Scenario, step: Step) {
+        val currentBuildingTerrain = context.buildingTerrain?.let { prev ->
+            BuildingTerrain.fromLive(input.map, context.units.values, prev).also { context.buildingTerrain = it }
+        }
         val frame = BuildingWorkFrame(
             input,
             context.units,
@@ -395,6 +410,8 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             visionFor(worker.ownerPlayerId),
             buildingWorkAccess,
             context.steeringFaultHook,
+            buildingTerrain = currentBuildingTerrain,
+            spatialIndex = context.spatialIndex,
         )
         val change = context.buildingWork.advanceActivity(worker, frame, checkNotNull(context.productionLedger), context.ordinaryUpgrades)
         context.buildingWork = change.work
@@ -412,6 +429,9 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             context.buildingTerrain = BuildingTerrain.fromLive(input.map, context.units.values, checkNotNull(context.buildingTerrain))
         }
         change.created?.let { created ->
+            if (created.definition.building != null && context.buildingTerrain != null) {
+                context.buildingTerrain = BuildingTerrain.fromLive(input.map, context.units.values, checkNotNull(context.buildingTerrain))
+            }
             if (BuildingWork.isReady(created)) {
                 if (created.definition.building != null) recordBuildingConstructed(created.ownerPlayerId)
                 else recordUnitProduced(created.ownerPlayerId)
@@ -639,15 +659,49 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             return
         }
         val input = checkNotNull(context.currentScenario)
+        var activeParticipantCount = 0
+        for (stats in runtime.participants.values) {
+            if (stats.status == MatchPlayerStatus.ACTIVE) activeParticipantCount++
+        }
+        val survivingPlayers = HashSet<String>(activeParticipantCount * 2 + 2)
+        if (activeParticipantCount > 0) {
+            for (unit in context.units.values) {
+                if (!unit.alive || unit.reclaimed || unit.attachment != null) continue
+                val ownerId = unit.ownerPlayerId
+                if (ownerId in survivingPlayers) continue
+                val ownerStats = runtime.participants[ownerId]
+                if (ownerStats == null || ownerStats.status != MatchPlayerStatus.ACTIVE) continue
+                val qualifies = when (runtime.winMode) {
+                    MatchWinMode.STANDARD -> {
+                        if (!BuildingWork.isReady(unit) || !isStandardSurvivalDefinition(unit.definition)) {
+                            false
+                        } else {
+                            val carrierId = unit.carriedBy
+                            if (carrierId == null) {
+                                true
+                            } else {
+                                val carrier = context.units[carrierId]
+                                carrier != null && carrier.alive && !carrier.reclaimed && areAllies(input, ownerId, carrier.ownerPlayerId)
+                            }
+                        }
+                    }
+                    MatchWinMode.ELIMINATION -> {
+                        val carrierId = unit.carriedBy
+                        if (carrierId == null) true
+                        else context.units[carrierId]?.let { it.alive && !it.reclaimed } == true
+                    }
+                    MatchWinMode.SANDBOX -> true
+                }
+                if (qualifies) {
+                    survivingPlayers.add(ownerId)
+                    if (survivingPlayers.size >= activeParticipantCount) break
+                }
+            }
+        }
         val newlyEliminated = ArrayList<Pair<MutablePlayerMatchStats, MatchEliminationReason>>()
         for (stats in runtime.participants.values) {
             if (stats.status != MatchPlayerStatus.ACTIVE) continue
-            val survives = when (runtime.winMode) {
-                MatchWinMode.STANDARD -> hasStandardSurvivalPivot(stats.playerId, input)
-                MatchWinMode.ELIMINATION -> hasEliminationSurvival(stats.playerId)
-                MatchWinMode.SANDBOX -> true
-            }
-            if (!survives) {
+            if (stats.playerId !in survivingPlayers) {
                 val reason = if (runtime.winMode == MatchWinMode.STANDARD) {
                     MatchEliminationReason.LOST_SURVIVAL_PIVOT
                 } else {
@@ -769,38 +823,6 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             context.scheduledActions.clear()
             events += Event("match-ended", displayTeam)
         }
-    }
-
-    private fun hasStandardSurvivalPivot(playerId: String, input: Scenario): Boolean {
-        for (unit in context.units.values) {
-            if (unit.ownerPlayerId != playerId || !unit.alive || unit.reclaimed || unit.attachment != null) continue
-            val carrierId = unit.carriedBy
-            if (carrierId != null) {
-                val carrier = context.units[carrierId] ?: continue
-                if (!carrier.alive || carrier.reclaimed) continue
-                if (!areAllies(input, playerId, carrier.ownerPlayerId)) continue
-                if (BuildingWork.isReady(unit) && isStandardSurvivalDefinition(unit.definition)) {
-                    return true
-                }
-            } else {
-                // Isolated unfinished building shells (`constructionProgress < 1f`) never count as survival pivots.
-                if (BuildingWork.isReady(unit) && isStandardSurvivalDefinition(unit.definition)) {
-                    return true
-                }
-            }
-        }
-        return false
-    }
-
-    private fun hasEliminationSurvival(playerId: String): Boolean {
-        for (unit in context.units.values) {
-            if (unit.ownerPlayerId != playerId || !unit.alive || unit.reclaimed || unit.attachment != null) continue
-            val carrierId = unit.carriedBy
-            if (carrierId == null) return true
-            val carrier = context.units[carrierId]
-            if (carrier != null && carrier.alive && !carrier.reclaimed) return true
-        }
-        return false
     }
 
     companion object {
