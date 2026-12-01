@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.content.internal.IniReader
 import com.rustedwarfare.reforge.core.content.internal.BuilderContentReader
 import com.rustedwarfare.reforge.core.content.internal.CommandCenterContentReader
 import com.rustedwarfare.reforge.core.content.internal.CombatContentReader
+import com.rustedwarfare.reforge.core.content.internal.CoreUnitContentReader
 import com.rustedwarfare.reforge.core.content.internal.FactoryContentReader
 import com.rustedwarfare.reforge.core.content.internal.PointDefenseContentReader
 import com.rustedwarfare.reforge.core.content.internal.TurretContentReader
@@ -141,6 +142,82 @@ object ContentLoader {
 
     fun loadDeclaredTankWithSources(path: Path): ContentResult<LoadedUnitContent> =
         load(path) { CombatContentReader.readDeclaredWithSources(it) }
+
+    fun loadCoreUnit(path: Path): ContentResult<UnitDefinition> =
+        load(path) { CoreUnitContentReader.readWithSources(it).definition }
+
+    fun loadCoreUnitWithSources(path: Path): ContentResult<LoadedUnitContent> =
+        load(path, CoreUnitContentReader::readWithSources)
+
+    /** Loads the built-in `reforge:core` pack manifest bundled in `Engine/core` classpath resources. */
+    fun loadBuiltInCorePack(): ContentResult<LoadedContentPack> {
+        val url = ContentLoader::class.java.classLoader.getResource(CoreModCatalog.CORE_PACK_RESOURCE_PATH)
+            ?: return ContentResult.Failure(
+                ContentError(
+                    ContentErrorCode.BAD_REFERENCE,
+                    CoreModCatalog.CORE_PACK_RESOURCE_PATH,
+                    reason = "Missing built-in reforge:core pack resource",
+                ),
+            )
+        val uri = url.toURI()
+        return if (uri.scheme.equals("file", ignoreCase = true)) {
+            loadContentPack(Path.of(uri))
+        } else {
+            loadFromJarResource(uri)
+        }
+    }
+
+    private val stagedCorePackLock = Any()
+
+    private fun loadFromJarResource(manifestUri: java.net.URI): ContentResult<LoadedContentPack> = synchronized(stagedCorePackLock) {
+        try {
+            val raw = manifestUri.toString()
+            val sep = raw.indexOf("!/")
+            if (sep < 0) {
+                return ContentResult.Failure(
+                    ContentError(ContentErrorCode.BAD_REFERENCE, raw, reason = "Unsupported resource URI scheme: ${manifestUri.scheme}"),
+                )
+            }
+            val jarUri = java.net.URI(raw.substring(0, sep + 2))
+            val stagedDir = java.nio.file.Files.createTempDirectory("reforge-core-pack-").normalize()
+            stagedDir.toFile().deleteOnExit()
+            val fs = try {
+                java.nio.file.FileSystems.getFileSystem(jarUri)
+            } catch (_: java.nio.file.FileSystemNotFoundException) {
+                try {
+                    java.nio.file.FileSystems.newFileSystem(jarUri, emptyMap<String, Any>())
+                } catch (_: java.nio.file.FileSystemAlreadyExistsException) {
+                    java.nio.file.FileSystems.getFileSystem(jarUri)
+                }
+            }
+            val packDir = CoreModCatalog.CORE_PACK_RESOURCE_PATH.substringBeforeLast('/')
+            val resourceRoot = fs.getPath("/$packDir")
+            java.nio.file.Files.walk(resourceRoot).use { stream ->
+                stream.forEach { source ->
+                    val rel = resourceRoot.relativize(source).toString().trimStart('/')
+                    if (rel.isEmpty()) return@forEach
+                    val target = stagedDir.resolve(rel).normalize()
+                    require(target.startsWith(stagedDir)) { "Refusing path traversal outside staged pack directory: $rel" }
+                    if (java.nio.file.Files.isDirectory(source)) {
+                        java.nio.file.Files.createDirectories(target)
+                    } else {
+                        target.parent?.let { java.nio.file.Files.createDirectories(it) }
+                        java.nio.file.Files.copy(source, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                        target.toFile().deleteOnExit()
+                    }
+                }
+            }
+            loadContentPack(stagedDir.resolve(CoreModCatalog.CORE_PACK_RESOURCE_PATH.substringAfterLast('/')))
+        } catch (failure: Exception) {
+            ContentResult.Failure(
+                ContentError(
+                    ContentErrorCode.BAD_REFERENCE,
+                    CoreModCatalog.CORE_PACK_RESOURCE_PATH,
+                    reason = failure.message ?: "Cannot stage built-in reforge:core pack",
+                ),
+            )
+        }
+    }
 
     fun loadUnitVariant(iniPath: Path): ContentResult<UnitDefinition> = load(iniPath) { IniReader.readWithSources(it).definition }
 

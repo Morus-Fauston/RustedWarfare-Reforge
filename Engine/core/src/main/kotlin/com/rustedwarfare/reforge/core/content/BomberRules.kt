@@ -24,12 +24,14 @@ internal object BomberRules {
 
     fun supports(unit: UnitDefinition): Boolean {
         val profile = unit.combat ?: return false
+        val weapons = profile.namedWeapons?.ordered ?: return false
         return unit.attackMovement == AttackMovementProfile.BOMBER && unit.className == "CustomUnitMetadata" &&
-            unit.radius == 16.0 && unit.displayRadius == 19.0 &&
-            unit.totalFrames == 1 && unit.maximumHealth == 3000.0 && unit.techLevel == 2 && unit.selfRegenRate == .1f &&
-            unit.movement == movement && unit.build == build && unit.energy == energy &&
+            unit.radius > 0.0 && unit.displayRadius > 0.0 && unit.maximumHealth != null &&
+            unit.movement.type == MovementType.AIR && unit.movement.flight?.isValid() == true &&
+            unit.movement.moveSpeed > 0.0 && unit.energy != null &&
             unit.rotor == null && unit.mech == null && unit.customActions == null && unit.transport == null &&
-            unit.builder == null && unit.building == null && unit.shadowImagePath != null && profile.deadImagePath != null &&
-            profile.namedWeapons?.ordered == weapons.ordered && profile.copy(namedWeapons = weapons) == combat(profile.deadImagePath)
+            unit.builder == null && unit.building == null && unit.shadowImagePath != null &&
+            (profile.deadImagePath != null || unit.durability?.deadImagePath != null) &&
+            weapons.size >= 2 && weapons.all { it.energyUsage > 0f && it.projectile.deflectionHealth > 0f }
     }
 }

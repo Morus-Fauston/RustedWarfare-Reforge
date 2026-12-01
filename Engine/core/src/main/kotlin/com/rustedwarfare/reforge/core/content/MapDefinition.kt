@@ -231,7 +231,7 @@ class MapDefinition(
         })
     }
 
-    internal fun blockingFor(type: MovementType): BlockingGrid = when (type) {
+    fun blockingFor(type: MovementType): BlockingGrid = when (type) {
         MovementType.OVER_CLIFF -> overCliffBlocking
         MovementType.OVER_CLIFF_WATER -> overCliffWaterBlocking
         MovementType.WATER -> waterBlocking
@@ -251,7 +251,7 @@ class MapDefinition(
     }
 
     /** Current liquid truth for the finite water content; bridge presence alone is not liquid. */
-    internal fun isWater(col: Int, row: Int): Boolean {
+    fun isWater(col: Int, row: Int): Boolean {
         require(col in 0 until widthTiles && row in 0 until heightTiles)
         val index = row * widthTiles + col
         waterCells?.let { return it[index] }
@@ -259,7 +259,7 @@ class MapDefinition(
     }
 
     /** Native cK includes water/lava properties and the static cJ passability difference. */
-    internal fun isLiquid(col: Int, row: Int): Boolean {
+    fun isLiquid(col: Int, row: Int): Boolean {
         if (col !in 0 until widthTiles || row !in 0 until heightTiles) return false
         val index = row * widthTiles + col
         val baseNativeLiquid = nativeLiquidCells?.get(index) ?: GroundRules.nativeLiquid(tileSets, gids[index])
@@ -267,7 +267,7 @@ class MapDefinition(
     }
 
     /** Native cJ: static OVER_CLIFF blocked minus WATER blocked; excludes dynamic obstacles. */
-    internal fun isOverWater(col: Int, row: Int): Boolean {
+    fun isOverWater(col: Int, row: Int): Boolean {
         if (col !in 0 until widthTiles || row !in 0 until heightTiles) return true
         val index = row * widthTiles + col
         val staticOverCliff = staticOverCliffOverride?.isBlocked(col, row)
@@ -277,7 +277,7 @@ class MapDefinition(
         return staticOverCliff && !staticWater
     }
 
-    internal fun isCliff(col: Int, row: Int): Boolean {
+    fun isCliff(col: Int, row: Int): Boolean {
         if (col !in 0 until widthTiles || row !in 0 until heightTiles) return true
         val index = row * widthTiles + col
         cliffCells?.let { return it[index] }

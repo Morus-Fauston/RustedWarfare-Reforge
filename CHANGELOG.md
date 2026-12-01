@@ -1,5 +1,168 @@
 # Changelog
 
+## v0.6.33 (2026-11-30 17:43)
+
+### 新增
+
+- **Built-in `reforge:core` 第四批 33 单位封板与 112 遭遇战身份全量收编（`reforge-core/units/*.json`、`pack.json`）**：
+  - 将原 `phase-seven-sandbox` 既有 24 份高阶单位状态（`nautilusSubmarine` / `Surface` / `Land`、`modularSpider` 底盘与空槽及 18 项模块/未完状态、`robotCrab` 双态）与剩余 9 份实验级巨兽/建筑声明（`experimentalLandFactory`、`experimentalHoverTank`、`experiementalCarrier`、`experimentalDropship`、`experimentalGunship`、`experimentalGunshipLanded`、`experimentalSpider`、`c_experimentalTank`、`fireBee`）全部声明式收编入 `reforge:core`，全包累计 `115` 份单位声明（精确覆盖标准遭遇战 `63 + 49 = 112` 个有效身份与 3 个 T2 升级工厂态），同步在 `builder` / `combatEngineer` / `mechEngineer` 接入 `experimentalLandFactory`、在 `seaFactoryT2` 接入 `experiementalCarrier`；
+  - 严格执行四项原版边缘规则与 `ADR-018` 运动学约束：保留航母主 ID `experiementalCarrier`（双向映射 `experimentalCarrier` 别名）、阻断 `experimentalGunship` / `experimentalGunshipLanded` 进入任何工厂生产菜单、`experimentalHoverTank`（62x40 胶囊）/ `experiementalCarrier`（148x40 胶囊）/ `c_experimentalTank`（70x46 胶囊）均配置胶囊碰撞、`canTurnInPlace=false`、`linearThrottle=true` 与 `0.55` 慢速倒车；全资产目录补齐自有 PNG（零原版二进制混入）。
+- **实验巨兽读取/规则扩展与双轨视觉闭合（`ExperimentalFactoryRules` / `CoreUnitContentReader` / `ScenarioValidation` / `Transport` / `SandboxGraphics`）**：
+  - `ExperimentalFactoryRules` 扩展接纳声明式 `CustomUnitMetadata` 实验工厂并硬阻断双态炮艇入厂单；`CoreUnitContentReader` 接通 `BlinkContent`（联动 `experimentalGunship` / `Landed` 折跃隐藏/解锁与退费）及 `canAttackLandUnits: NOT_FLYING / if not self.flying` 条件武器门控（`experimentalDropship` 仅降落时对地开火）；`ModularSpiderContentReader` / `NautilusContentReader` / `ScoutBotContentReader` 统一补齐中英文双语显示字段并放行 `nautilus` 自有腿/足贴图路径（保留尺寸校验）；
+  - `AttachmentLayout`（`ModularSpiderRules.mobileConstruction`）扩展接纳声明式 `builder` 与 `hovercraft`；`ScenarioValidation` 开放 `WATER` / `OVER_CLIFF_WATER` 死亡爆炸及 `AUTHORED_MOBILE` 移动海军载具复合能力；`Transport` 解除 `CustomUnitMetadata` 空军运输体无武器限制；`SandboxGraphics` 抽取 `computeShadowAlpha` 与 `drawShadowAt`，对不透明阴影纹理在绘制时施加 `0.45f` 半透明混合；`placeholder/manifest.json` 扩展至 `276` 文件 / `117` 单位绑定，`pc-original-images-profile.json` 与 `pc-original-resources-profile.json` 补齐 `experimentalHoverTank` 光束绑定并同步校验摘要。
+
+### 修复
+
+- **回归与展台对齐修复（`SimulationContext` / `ScenarioValidation` / `NavalInterceptionRules` / `UnitRegistration`）**：
+  - 补回 `SimulationContext` 对 `BomberRules.supports` 的 `FlightFallPose` 输出，修复 `public-long` `bomber-ini-production-chain` 因仅判定 `afterburn != null` 导致的轰炸机缺失 `fall` 姿态回归，同时保持普通非加力能量空军 `fall == null` 约定；
+  - 撤销 `ScenarioValidation` `deathExplosion` `HOVER/WATER/OVER_CLIFF_WATER` 分支多余的 `durability != null` 约束（修复 `AuthoredDeathEffectTest` 悬浮 unit 死亡爆炸退回），并恢复 `NavalInterceptionRules` 非水军拦截体允许空 `ammoActions`（修复双态起降炮艇反核弹药置入降落态时的校验退回）；
+  - `UnitRegistration` 对展台/挂载覆写的模块化蜘蛛底盘保留 `spawn.height`，修正《展览长廊》静态/活体蜘蛛初始悬浮偏移。
+
+### 技术
+
+- **全员自省、声音总检、双轨真 GL 视觉终审与全矩阵回归**：
+  - 新增 `EngP019009FullRosterAndAiAuditTest`（校验 115 单位/112 标准身份 `0` 差额、18 项别名与双语闭合、AI `Tech Tree DAG` 自省全图可达、`#1~#21` 非生物世界声音 `19/19` 覆盖与 9 种实验单位端到端生产/转换/反核/着陆开火）与 `EngP019009FinalDualTrackGalleryTest`（115 单位双轨绑定及《展览长廊》96 张真 GL 静/动/打靶原图）；同步更新 `EngP019008EcoDefenseCoreModTest`、`UiP004Phase6BAssetsAndSoundsTest`、`VisualAssetPlaceholderTest` 与 `PcOriginalDirectLaunchTest`。
+  - 经独立全新视觉终审审查（30 张核心原图逐张核阅 `APPROVE`）与独立非作者代码/合规终审（`APPROVE`，`0 Blocking / 0 Minor`）；终改定稿后重跑 `public_batch.py --kind long`（33 场景 `249.51s` 全通过）、`public_batch.py --kind pr`（7 套件 163 场景 `771.62s` 全通过）、`quick_test.py --dev-ab`（10 场景 `41.10s` 全通过）、全量 `:core:test`（454 套件 `1713/1713` 全通过）、`:client:test`（769/770，仅既有上游 `CollisionBoxViewTest#2`）、`:pc:test`（263 项中 248 通过、3 跳过、12 项 `JsonlEvidenceTest` 因独立工作树不含仓外 `.scratch` 私有夹具未通过）、`:pc:installDist`、`:android:assembleDebug`、`verify_apk.py`（14/14）、`:android:verifySandboxHostChecks`（81+263+59+11 全绿）与双根 `workspace_layout.py`（`ok=true`）；保持 `phase-seven-sandbox`、`core/navigation`、三端默认包常量 `"phase-seven.json"`、`Commands`/`CommandExecution`/`MatchRuleEngine`/`core/knowledge` 与 `#22~#30` 客户端音效零触碰。
+
+---
+
+## v0.6.32 (2026-11-30 12:41)
+
+### 新增
+
+- **Built-in `reforge:core` 第三批 26 单位全量收编（经济、前哨、全系防御塔、核井与维修湾；`reforge-core/units/*.json`）**：
+  - 按 `DEC-UI004-001` 与原版 INI/字节码完成经济建筑 8 份（`extractorT1`、`extractorT2`、`extractorT3`、`extractorT3_overclocked`、`extractorT3_reinforced`、`fabricatorT1`、`fabricatorT2`、`fabricatorT3`）、前哨与工程支援 4 份（`outpostT1`、`outpostT2` 终端无自升级闭环、`repairbay`、`laserDefence`）、核威慑双井 2 份（`nukeLauncherC` / `antiNukeLauncherC`，保留原版拼写 `overrideAndReplace` `NukeLaucher` / `AntiNukeLaucher`）及全系防御炮塔 T1–T3/防空分支 12 份（`c_turret_t1`、`c_turret_t2_gun`、`c_turret_t3_gun`、`c_turret_t1_artillery`、`c_turret_t2_artillery`、`c_turret_t1_lightning`、`c_turret_t2_lightning`、`c_turret_t2_flame`、`c_antiAirTurret`、`c_antiAirTurretT2`、`c_antiAirTurretT3`、`antiAirTurretFlak`）收编入包（全包累计 `82` 份单位声明），同步补齐 `builder` / `combatEngineer` / `mechEngineer` / `builderShip` 完整施工建造清单，并新绘自有 `landFactory/factory_t2.png`（纯绿阵营徽标与警戒带）及收齐全部 44 张 Batch 3 自有贴图（与双闭门臂画布精准对齐，无任何原版受保护二进制写入仓库）。
+- **核心架构支持、双轨全单位贴图闭合与渲染高度偏移修复（`UnitSourceReader` / `CoreUnitContentReader` / `OrdinaryUpgrades` / `FlightPresentation` / `SandboxRenderResources` / `PcOriginalImageProfile`）**：
+  - 在 `UnitSourceReader` 与 `CoreUnitContentReader` 打通 `nuclearSilo`（`ordnanceRole` 与 `image_arm1`/`arm2` 校验）、`repairBay`、`deathExplosion`、静止建筑 `BuildProfile` 及 `idleSpin` 炮塔字段解析；扩展 `RepairBay.supports`、`ScenarioValidation`（非核静态建筑死亡爆炸）并在 `OrdinaryUpgrades` 中按 `NamedWeaponRuntime::usesNamedState` 重建与截断冷却/更新 `pointDefense`，修复建筑升级武器槽数量变化时的状态一致性。
+  - 在 `FlightPresentation` 抽取共享 `displayedVerticalShift(includeEnergy)` 统一修正 `SandboxRenderResources.turretDrawings`/`turretPosition` 与 `UnitSpecialVisualRenderer.drawWeaponChargeEffects`，消除无能量槽多武器飞行/悬浮单位（`heavyInterceptor`、`c_interceptor`）炮塔落于地面阴影处的错位；补齐 `placeholder/manifest.json`（239 文件 / `92` 单位绑定）与 `pc-original-images-profile.json`（118 项原版绑定及 `imageQualificationSha256` 同步）并修复 `PcOriginalImageProfile` `JsonValue.remove` 大小写碰撞避免 `gunBoat` 丢失；顺手清理既有机种重复武器贴图/阴影与槽位一致性。
+
+### 技术
+
+- **全量回归、`UnitExhibitionGallery` 82 单位双轨真 GL 目视审查与独立代码整审（`EngP019008EcoDefenseCoreModTest` / `EngP019008DualTrackGalleryTest`）**：新增 `EngP019008EcoDefenseCoreModTest` 与 `EngP019008DualTrackGalleryTest`，核验 26 单位 100% 数值/别名、多分支建造升级 DAG 无环及 `outpostT2` 无自循环、`extractorT3` 超频(`-8000`)/退款(`+4000`)、维修湾治疗、激光点防拦截、核/反核双井与 `#1~#21` 音效以及 `UnitExhibitionGallery` 100% 覆盖 82 单位；在 `P019_GL_OUT_DIR` 下抓取 Placeholder 与 Steam Original 双轨 38 张《展览长廊》真 GL 截图，经独立全新视觉审阅官（`f9be89cc`，复核 `APPROVE`）与独立代码审阅官（`aa0f4182`，复核 `APPROVE` 0 Blocking / 0 Minor）双过审；收尾清理后重跑定向 `quick_test.py` 全绿（60.22s）与双根 `workspace_layout.py`（`ok=true`），前置全量 `:core:test`（453 套件 1709/1709）、`:client:test`（769/770，仅既有上游 `CollisionBoxViewTest#2`）与 `:pc:test` 视觉/资源/启动 32 套件 131/131（2 条件真 GL 已单跑全绿）均通过。
+
+---
+
+## v0.6.31 (2026-11-30 11:35)
+
+### 新增
+
+- **Built-in `reforge:core` 第二批 27 单位全量收编（空军与海军全产线；`reforge-core/units/*.json`）**：
+  - 按 `DEC-UI004-001` 真值清单与原版 INI/字节码完成空军系 14 份声明（`airFactory`、`airFactoryT2`、`c_helicopter`、`lightGunship`、`c_interceptor`、`dropship`、`gunShip`、`amphibiousJet`、`heavyInterceptor`、`spyDrone`、`missileAirship`、`bomber`、`aaBeamGunship` 及 `aaBeamGunship_afterburn` 双态）与海军系 13 份声明（`seaFactory`、`seaFactoryT2`、`gunBoat`、`hovercraft`、`builderShip`、`battleShip`、`missileShip`、`attackSubmarine`、`lightSub`、`heavySub`、`heavyAAShip`、`heavyBattleship`、`heavyMissileShip`）收编入包（全包累计 56 份单位声明，配齐 24 目录 70 张自有占位 PNG，SHA-256 100% 源自自有占位/测试资产库，同步扩展 `builder`/`combatEngineer`/`mechEngineer` 的 `airFactory`/`seaFactory` 建造菜单）。
+  - 为 `battleShip`、`heavyBattleship`、`missileShip`、`heavyAAShip`、`heavyMissileShip` 与 `builderShip` 全面配置 `ADR-018` 胶囊轮廓、`canTurnInPlace=false`、`linearThrottle=true` 与 `0.55~0.6` 慢速倒车；打通 `builderShip` 跨岸 `+110px` 施工（配独立 `nanoTurnSpeed` 吊臂转向）、`attackSubmarine`/`heavySub`/`lightSub` 潜浮与 `BuoyantDepenetration` 排挤、`heavySub` 二段分裂鱼雷（`torpedo -> torpedoLocked`）、`heavyMissileShip` 移动建造 `lightSub`、`aaBeamGunship` 25 秒加力冷却（`25000ms`）与空能自动回切、`bomber` 地潜双武器与充能折返、`dropship` 高空锁定卸载（须空闲降落 `height < 4f`）及击毁慢速坠落、以及 `hovercraft` 水陆双速（`1.2/1.8` vs `0.9/1.4`）。
+- **空海能力读取、数据化运输与正交产线准入扩展（`UnitDefinition` / `CoreUnitContentReader` / `Transport` / `CombatSimulation` / `ContentPackComposer` / `ScenarioValidation` / `UnitExhibitionGallery`）**：
+  - 在 `CoreUnitContentReader` 接通 `foundationMovementType`、`image_wing_left`/`image_wing_right`、`afterburn` 与 `afterburn_trail_image`、`landOnGround`/`slowDeathFall`、`attackMovement`、`deflectionPower`（支持正数盾破阈值与负数不可偏转）、弹体 `turnSpeed`/`turnSpeedWhenNear` 与 `spawnProjectilesOnEndOfLife`、`waterMoveSpeed`/`waterTurnSpeed`、`shortReverseDistance`、`TransportContent` 及 `parseTimeMillis` 动作毫秒冷却解析（`"25s" -> 25000`）；新增 `UnitDefinition.acceptsNativeAirProduct` 替代工厂 `className` 短路，使 `ContentPackComposer` 与 `ScenarioValidation` 按产品能力正交校验 `NATIVE_AIR`；将空中可着陆运输机卸货门控与击毁慢速坠落扩展至 `Transport`/`CombatSimulation` 通用能力标识，并细化 `UnitExhibitionGallery` 两栖登陆艇展区判定。
+
+### 技术
+
+- **数值全对账、空海全机制闭环与回归验证（`EngP019007AirSeaCoreModTest` / `:core:test`）**：新增 `EngP019007AirSeaCoreModTest` 3 组静态与实时仿真测试，全面验证 27 空海单位 100% 数值/本地化/别名/胶囊/倒车/声音对账，端到端 `airFactory->T2` + `seaFactory->T2` 全部 22 单位产线散开、`builderShip` 跨岸建厂、狭水道穿越、三域交战与 `#1~#21` 世界音效，以及 `aaBeamGunship` `25000ms` 冷却/`cancelBurn`/`ENERGY_EMPTY` 回切、`dropship` 着陆卸载与慢速坠落入水、`hovercraft` 水陆双速和 `heavySub` 上浮活体 `BuoyantDepenetration` + 分裂鱼雷沉底；修复审阅发现后重跑全量 `:core:test`（452 套件 `1705/1705` 全绿，零跳过零失败）、快速闭环套件（`15/15` 全绿）及双根 `workspace_layout.py`（`ok=true`），前置未触碰模块 `:client:test` 769/770（仅既有 `CollisionBoxViewTest#2`）与 `:pc:test` 定向 5 套件 40/41（1 跳过）通过，经原独立非作者审查（`60f4f8c0-8535-499c-9e2c-fe61b0a53f60`）复跑 21 套件 51 项获 **`APPROVE（0 Blocking / 0 Major / 0 Minor）`**。
+
+---
+
+## v0.6.30 (2026-11-30 07:13)
+
+### 新增
+
+- **Built-in `reforge:core` 第一批 29 单位全量收编（陆军、机甲、两栖战斗工程师与核心建筑；`reforge-core/units/*.json`）**：
+  - 按 `DEC-UI004-001` 结构化真值与原版 INI/字节码基线完成 `commandCenter`、`builder`、`landFactory`/`landFactoryT2`、`mechFactory`/`mechFactoryT2`、陆军系 11 单位（`c_tank`、`hoverTank`、`heavyTank`、`heavyHoverTank`、`c_laserTank`、`c_mammothTank`、`missileTank`、`plasmaTank`、`scout`、`c_artillery`、`heavyArtillery`）、机甲系 11 单位（`mechGun`、`mechFlame`、`mechHeavyMissile`、`mechEngineer`、`mechBunker`、`mechBunkerDeployed`、`mechMissile`、`mechArtillery`、`mechLaser`、`mechLightning`、`mechMinigun`）与两栖 `combatEngineer` 共 29 个身份 `rw-reforge.unit.v2` 声明式收编及 `reforge:core` 包注册，配齐 88 张自有占位 PNG 素材（SHA-256 零命中原版资产）与 18 项 `overrideAndReplace` 映射。
+  - 为 `heavyTank`、`c_artillery`、`heavyArtillery` 与 `c_mammothTank` 重型长车全面配置 `ADR-018` 胶囊碰撞、`canTurnInPlace=false`、`linearThrottle=true` 与 `0.55~0.6` 慢速倒车；接通 `heavyTank` `linkDelayWithTurret` 对地/对空分流、`heavyArtillery` 内置 80px 共享能池激光点防（`energyUsage: 1.1`）、`mechBunker -> mechBunkerDeployed` 部署变形（持护盾与重型炮台）、`mechLaser` 全充能、`c_mammothTank`/`mechLightning` 闪电倍率、`mechMinigun` `warmupShootDelayTransfer=19` 预热及 `combatEngineer` `if self.overWater` 两栖反潜与 `#1~#21` 世界声音事件。
+- **数据驱动 `v2` 字段与可部署建筑支持扩展（`CoreUnitContentReader` / `UnitDefinition` / `CustomUnitActions` / `ScenarioValidation` / `FactoryExit` / `Model`）**：
+  - 在 `CoreUnitContentReader` 补齐 `nanoConstructionTypes`、`mainNanoTurret`、`idleSweep*`、`whenBuilding_*`、`animation_moving_*`、`dustEffect`、`speedSpread`、`reclaimPrice`、`groundHeight` 及 `HOVER` `targetHeight` 回退读取；新增 `UnitDefinition.isDeployableBuildingForm`，令 `CustomUnitActions`、`MaintenanceContract`、`FactoryExit` 与 `ScenarioValidation` 统一以能力而非 `Bunker` 硬编码特判驱动可部署建筑形态、机械工厂出厂及机甲火焰弹体。
+
+### 技术
+
+- **数值全对账、全产线闭环与回归验证（`EngP019006LandMechCoreModTest` / `BunkerValidationTest` / `:core:test`）**：新增 `EngP019006LandMechCoreModTest` 严格核验 29 单位 100% 属性/名称/热力学运动参数/声音/别名对账，并从 `commandCenter` + `builder` 出发跑通造厂升 T2、逐一生产散开全部 22 个陆军/机甲机动单位 + `scout` + `mechBunker` 部署、激光点防实扣能量池（`deflected` + `< 1.9f` + `point-defense-intercept`）、`combatEngineer` 岸边建厂与涉水鱼雷反潜及世界爆炸声；同步更新 `BunkerValidationTest` 与 `EngP019001ContentFoundationTest`；通过最终全量 `:core:test`（451 套件 / `1702/1702` 全绿）、`quick_test.py`（`EngP019001ContentFoundationTest` / `EngP019006LandMechCoreModTest` / `NavigationModuleArchitectureGuardTest` / `BatchScenarioWorkerParityTest` 29.8s 全绿）与双根 `workspace_layout.py`（此前已核 `:client:test` 769/770 仅既有 `CollisionBoxViewTest#2` 及 `:pc:test` 5 套件 40/41/1 跳过），经独立非作者审查（`08707413-1847-47eb-b420-cd463df8aa77`）定向复核获 **`APPROVE（0 Blocking）`**。
+
+---
+
+## v0.6.29 (2026-11-30 05:48)
+
+### 新增
+
+- **实验级复合能力自由拼装与双态转换核心闭合（`CoreUnitContentReader` / `CustomUnitActions` / `ScenarioValidation` / `NavalInterceptionRules` / `SimulationContext` / `NuclearOrdnance`）**：
+  - **实验级移动工厂、内置点防与内置反核一体化**：解锁 `CustomUnitMetadata` 同时装配移动生产菜单（`AUTHORED_MOBILE` / 陆海空降生产与高优先队列衔接）、`laserDefenceEnergyUse` 内置点防御炮塔（校验互斥与无能量池拒收）与单门 `interceptProjectiles_*` 内置反核拦截及 `action_buildAntiNuke`（`addResources: "ammo=1"`，`CustomUnitActions.observe` 对挂载拦截炮塔的形态持续暴露 `stockpile` 存量）；`CoreUnitContentReader` 与 `UnitSourceReader` 全面打通 6 足/多腿数组（`legs`、`moveWarmUp`、`SIX_LEGGED`）、结构化手臂/舱门挂点数组（`arms` / `ArmAttachment`，支持 `copyFrom` 链式继承防环、`x`/`y` 坐标、`drawDirOffset`、`spinRate`、`drawUnderUnits`、`hidden`）、`requiresOverWater` 及自定义炮塔 `chargeEffectImage` 解析（对 `convertTo != null` 非零价格、非 `ammo=1` 与点防混用 `canAttackCondition` 显式报错）。
+  - **实验级起降/部署转换与异构状态防崩溃隔离**：`CustomUnitActions.convert` 打通异构能力形态无损转换（保留血量比、按有/无能量池平滑初始化或按比例缩放能量、安全同步护盾/点防/建造器、按目标武器序重建独立 `MutableCombat` 映射消除槽位换序别名与 0 号炮塔朝向重置、仅在 `groundHeight == null` 时清零高度并保留 `RoleCompositionRules` 队列可见性），`reconcilePostConversion` 在 `highPriorityQueue` 等场景触发状态转换时自动退还被丢弃的非折跃付费队列动作费用并重建工厂生产表；`ScenarioValidation` 统一拒绝自定义形态跨 `production != null`/`== null` 边界互转。
+- **独立单位与弹体图元辅助类与六足纵向裁剪扩展（`UnitSpecialVisualRenderer` / `SandboxRenderResources` / `MechPresentation`）**：
+  - 严守 `BootstrapScreen`、`InGameMatchScreen`、`Hud*`、`ActionPresentation`、`SandboxSession`、`SandboxInput` 与 `AndroidLauncher` 零触碰边界，新增 `SpecialVisualEffects` 与 `UnitSpecialVisualRenderer`（并在 `SandboxGraphics` 挂接最小委托与清理）：统一归一化 `SHARED:` 资源前缀并打通 `lighting_charge.png`、`lighting_charge2.png`、`laser_tank_charge.png`、`light_25.png` 蓄能光球与自定义弹体贴图（按贴图自身像素尺寸缩放不借用 `TURRET` 尺寸拉伸，`resolveProjectileRegion` 兼容原始文件名与规范化 ID 双键查找），支持方向性护盾旋转（`ShieldProfile.directional` -> `UnitAppearance.directionalShield`）及优先消费作者声明 `arms`（`ArmAttachmentAppearance`）坐标与旋转偏置的悬停副部件绘制；同步扩展 `PreparedVisualAssets.sharedEffects` 与 Android/PC 双轨资源提取映射。
+  - 在 `SandboxRenderResources` 与 `MechPresentation` 补齐 `SIX_LEGGED` 纵向腿杆逻辑尺寸与通用 `logicalImages.leg` 高度优先裁剪兜底，彻底消除六足蜘蛛机甲腿贴图横向拉伸成粗板的问题。
+
+### 技术
+
+- **契约测试、双轨真 GL 视觉审阅与全量验证（`EngP019005ExperimentalCompositeTest` / `EngP019005SpecialVisualsTest` / `EngP019005DualTrackVisualAssetsTest`）**：新增 4 个核心复合测试、2 个客户端图元/六足测试与双轨（占位包与本地 Steam 原版包）资源校验及条件真 GL 特写渲染用例（实机验证 `experimentalHoverTank` 方向性护盾与 `lighting_charge2`、`experimentalGunship` 四角 `turbine` + `(0, -17)` `door` 封盖与蓄能、`experimentalSpider` 六足纵向裁剪与 `lighting_charge`、`c_laserTank` `laser_tank_charge` 与飞行中 `light_25.png` 光弹）；通过最终全量 `:core:test`（450 文件 `1700/1700`）、`:client:test`（769/770，仅既有上游 `v0.6.20-nav` `CollisionBoxViewTest#2` 失速阈值项失败）、PC 定向 suites（10/10，1 条件跳过；含 `P019_GL_OUT_DIR` 3/3 通过）、`:pc:installDist`、`quick_test.py`（`NavigationModuleArchitectureGuardTest`、`BatchScenarioWorkerParityTest`、`UnitExhibitionGalleryTest`）与双根 `workspace_layout.py`，经独立全新上下文视觉审查（`04a204d9-4ea8-4353-9df5-81f488d9be7d`）与非作者代码审查（`8ad22886-ebf0-48e9-b757-f046b48f5d97`）定向复核均获 `APPROVE`。
+
+---
+
+## v0.6.28 (2026-11-30 03:14)
+
+### 新增
+
+- **参数化潜艇、无武器侦察与多分支升级退款体系（`CoreUnitContentReader` / `CombatTargetQuery` / `UpgradeRules` / `ScenarioValidation`）**：
+  - **参数化潜艇运动与反潜索敌**：在 `CoreUnitContentReader` 打通 `SubmersibleMotionProfile`（`canDive` 显式优先判定、`submergedHeight` / `surfaceHeight` / `submergedSpeed` / `submergedTurnSpeed` / `fastVerticalRate` / `fineVerticalRate` / `verticalAcceleration` / `divingChangesRoute` / `diveRequiresOverWater`）与 `FlightProfile.startingHeightOffset` 解析；`CombatTargetQuery` 与 `NamedWeaponRuntime` 统一切换至 `SubmarineMotion.isSubmersible(...)` 判定并补充自定义潜艇 `namedWeapons` 单体可射击性校验，直接复用 `P020` `BuoyantDepenetration` 上浮排挤与 `WaterPresentation` 深海滤镜而不影响 `P018-003` 迷雾视野守卫。
+  - **无武器高视野侦察体与前哨扩视**：`ScenarioValidation` 开放无武器/无旋翼自定义 `AIR` 单位（如 `spyDrone`）与纯非资源池前哨建筑（如 `outpostT1`/`outpostT2`，强制有序含中心 `footprint` 与 `placementFootprint`）并接入 `UnitDefinition.showRangeUIGuide`，支持前哨升级即时扩大 `KnowledgeRules` 自动战争迷雾视野环。
+  - **多分支工厂/防御塔与降级退款防套利校验**：在 `CoreUnitContentReader` 补齐 `BuilderProfile.independentNanoTurnSpeed`（`nanoTurnSpeed`）与 `action_*` 升级读取（`convertTo` / `price` / `buildSpeed` / `addCredits` / `addResources`），在 `UpgradeRules` 开放 `NATIVE_LAND` / `NATIVE_EXPERIMENTAL` 工厂升级及无武器前哨升级链，允许 `completionCredits > 0L` 可逆降级退款并在经济与普通升级路径统一校验防套利不变量（零退款环路三色 DFS + 全图 Tarjan SCC & `BigInteger` 缩放权重多源 Bellman-Ford 负权环检测 + `sourcePrice - completionCredits >= targetPrice / targetReclaimValue` + 全入边与多边遍历，阻断直接建造回收与多路径刷钱套利）。
+- **同挂点条件弹种分流与跨岸建造范围加成（`UnitDefinition` / `WeaponAssembly` / `NamedWeaponRuntime` / `BuildingWork` / `ScenarioValidation`）**：
+  - **条件弹种分流与全连通冷却共享**：在 `UnitDefinition` 新增 `WeaponCondition.SUBMERGED` / `NOT_SUBMERGED` 并在 `CoreUnitContentReader` 接通 `canAttackCondition` 与 `linkDelayWithTurret`（省略 `delay` 默认 `9000.0`）；在 `WeaponAssembly` 预计算 `delayComponent`，`NamedWeaponRuntime.fired` 保留 `other.shootDelay >= 9000.0` 触发语义同时对 `< 9000.0` 严格互斥域武器跨全连通分量同步共享装填冷却（`ScenarioValidation` 拦截同一连通分量内混合部分域重叠的 `< 9000.0` 武器组）。
+  - **显式跨岸建造范围加成**：新增 `BuilderProfile.buildingRangeBonus`（上限 `500f`）并在 `BuildingWork.workRangeBonus`（覆盖 `prepareTarget` 建造/修理/回收与 `dispatch` 寻路 `targetRange`）对建筑目标取水上建筑 `+110px` 与显式加成的最大值（不叠加双倍），支持水栖工程船对近岸陆地炮台跨岸建造而不外溢至机动单位维修。
+
+### 技术
+
+- **契约与回归验证（`EngP019004MechanismsTest` / `:core:test` / 公开套件 / 双根布局）**：新增 `EngP019004MechanismsTest` 7 个端到端单测覆盖自定义潜艇潜浮上浮排挤隐身反潜、无武器 `spyDrone` 与 `outpostT1→outpostT2` 扩视、`heavyTank`/`missileShip` `linkDelayWithTurret` 互斥冷却与 3 跳 `w1←w2←w3` 全连通传播及部分重叠拦截、`antiAirTurretFlak` 空爆溅射、`builderShip` 跨岸 `+110px` 建造、`landFactoryT2` / `c_antiAirTurret` 多分支与 `extractorT3` 降级退款（含中途取消不发退款、7 节点正收益 SCC 环、非循环直造回收套利与双边绕过拦截），以及显式 `canDive=false` 优先级；全量 `:core:test`（449 文件 `1696/1696`，含 `NavigationModuleArchitectureGuardTest` 2/2）、`BatchScenarioWorkerParityTest`、`build-economy` / `maintenance-defense` / `production-combat` 公开套件与双根 `workspace_layout.py` 全绿，经独立非作者整审（`f83e6667-80e9-42a1-8bfe-387ba3b38f90`，首轮 `3` 必修/`3` 建议）定向复核以 `0` 必修/`0` 建议 `APPROVE`。
+
+---
+
+## v0.6.27 (2026-11-30 02:23)
+
+### 性能优化
+
+- **战斗弹体 60Hz 热路径清债（`CombatSimulation` / `InterceptableProjectileIndex` / `CandidateStep` / `PointDefense`）**：在 `StepState` 引入按 `(sourceUnitId -> weaponKey)` 索引的 `activeBeamsBySource` 活跃光束表（彻底消灭 `updateNamedWeapons` 每次调用全表 `projectiles.filter { it.beam }` 线性扫描）；缓存 `teamsByPlayer`（按 `Scenario.players` 引用身份复用，零 per-tick 临时 `Map` 分配与 `players.single` 扫描）；新增步级空间桶索引 `InterceptableProjectileIndex`（`128` 单元分桶 + 非空桶包围盒裁剪 + 大射程/极值坐标自动无溢出退化至确定性顺序扫描），消除点防御拦截全表线性遍历；并将弹体销毁收口为 `retireProjectile` + 单遍 `compactProjectiles()`（清除循环内 `ArrayList.remove` $O(N^2)$ 移位），在 `StepState.fork` 同步深拷贝重建光束索引与复位空间索引脏标志。
+
+### 新增
+
+- **全品类通用护盾、共池武器充能与双类蓄能光束/闪电倍率（`CombatSimulation` / `OrdinaryUpgrades` / `WeaponEnergy` / `ShieldContent` / `CoreUnitContentReader`）**：
+  - **通用单位与建筑护盾**：向普通战斗单位、防卫炮塔、升级后经济建筑与陆地化单位全面开放 `ShieldProfile`（含 `directional` / `shieldDirectional` 方向性护盾标志与 `displayDamage` 独立衰减），并将 `OrdinaryUpgrades` 的 `UnitShield.afterConversion` 升级护盾重建与清零逻辑由专属经济分支推广至全部升级路径。
+  - **通用武器与点防共享能量池**：解锁 `ScenarioValidation` 对 `energy` / `energyUsage` / `beam` / `laserEffect` / `lightning` 的 `aaBeamGunship` 专属锁（保留 `energyUsage > 0 && energy == null` 拒收校验），打通 `WeaponAssembly` 命名武器 `energyUsage` 槽位透传、`CombatProfile.energyUsage` 单武器扣能、`PointDefenseProfile.energyUsage` 共池扣能，以及 `AaBeamGunship` 与 `SimulationContext.FlightFallPose` 对非 `afterburn` 含能量空军的坠落解耦。
+  - **双类光束与闪电倍率**：实装长预热蓄能瞬发激光（`instant + laserEffect`）、单实例驻留跟随持续电弧光束（`beam + instantReuseLast` 同目标复用、`target-ended` 含目标死亡/`reclaimed`/装载及发射源失效/`carriedBy != null` 立即清理、换标重发射），并开放 `lightning` 与 `shieldDamageMultiplier` / `shieldDeflectionMultiplier` / `buildingDamageMultiplier` 倍率读取及直接命中/溅射结算（同步收口 `instant` 弹体零初速豁免与 `instant + laserEffect + ground` 混用拦截）。
+
+### 技术
+
+- **契约与回归验证（`EngP019003HotPathShieldEnergyBeamTest` / `AaBeamAdmissionTest` / `:core:test` / 公开套件）**：更新 `AaBeamAdmissionTest` 开放通用 `beam` 并保留无效 `beam + ground` 及无池能耗拒收校验；新增 `EngP019003HotPathShieldEnergyBeamTest`（源码热路径静态扫描、300 多武器单位 + >= 200 在途弹体 `StepState.fork` 与溢出回滚确定性、极大射程 `1.0e150`/极值坐标点防御索引、`extractorT3` 升级护盾与防御塔护盾、共池 `needsFullRecharge = true/false`、非 `afterburn` 空军坠落与 `FlightFallPose`、蓄能瞬发激光、驻留跟随电弧、闪电差异倍率及 `CoreUnitContentReader` 端到端加载）；全量 `:core:test`（448 文件 `1689/1689`，含 `NavigationModuleArchitectureGuardTest` 2/2）、`BatchScenarioWorkerParityTest`、`production-combat` 与 `maintenance-defense` 公开套件及双根 `workspace_layout.py` 全绿，经独立非作者整审（`e27a0a02-2f15-45e8-a4aa-26f723763457`，首轮 `1` 必修/`5` 建议）定向复核以 `0` 必修/`0` 建议 `APPROVE`。
+
+---
+
+## v0.6.26 (2026-11-30 01:26)
+
+### 架构改进
+
+- **核心准入、维护与升级硬编码字典清零（`ScenarioValidation` / `MaintenanceRules` / `UpgradeRules` / `OrdinaryUpgrades`）**：彻底拔除 `ScenarioValidation` 对防御塔、火焰机甲、轰炸机、实验厂与重型战列舰及小写 ID 正则的准入锁；移除 `MaintenanceRules` 20 建筑硬编码底价表与 `"builder"` ID 锁（改读声明式 `nuclearSilo`/`construction`/`build` 成本与 `BuilderProfile`）；解除 `UpgradeRules` 与 `OrdinaryUpgrades` 对海厂/空厂/机甲厂/经济建筑/炮塔的封闭分支及静态升级字典，全面开放基于能力特征、防环路 DFS、动态图搜索续航与血量上限钳位的多分支/两级/T1→T2 工厂与经济/防御升级（仅对历史 `CustomEconomicBuilding` 夹具保留只读测试键校验，无任何运行期单位 ID 锁）。
+- **子系统残余单位 ID 字符串与潜艇视野守卫参数化（`BuildingWork` / `Transport` / `FactoryExit` / `CombatTargetQuery` / `CandidateStep`）**：清除 `BuildingWork`（`"builder"`）、`Transport`（`"hovercraft"`/`"dropship"`/`"nautilusSubmarineSurface"`，开放 `transportSlots` 多格占槽）、`FactoryExit`（海/空/机甲厂固定产物及工厂 ID 表，改为消费 `ProducedOrigin.exitProfile` 与 `NativeSeaFactoryProducts` 能力校验）与 `CandidateStep`（`ScoutBotRules.ids`）中的硬编码身份锁；`CombatTargetQuery` 仅将 `L55` 潜艇判定参数化为 `MovementType.WATER` 移动语义，完整保留 `P018-003` 迷雾有效视野守卫。
+
+### 新增
+
+- **开放式 `#1~#21` 世界声音事件与数据驱动弹体外观接线（`CombatSimulation` / `Model` / `PointDefenseContent` / `CoreUnitContentReader` / `UnitSourceReader`）**：将 `ProjectileAppearance` 从 12 代表封闭枚举改造为支持十六进制色彩、尺寸、贴图槽、帧号、`largeHitEffect` 解析及稳定全序排序的开放数据类；在 `CombatSimulation` 开火、点防拦截（同步支持结构化 `ability_*` 的 `shoot_sound`/`shoot_sound_event`/`shoot_sound_vol`）、弹体命中（含 `spawnExpiryPayload` 派生子体）、核弹与单位/建筑死亡爆炸链路全量接线开放 `FireSoundProfile` 与 `#1~#21` `WorldSoundEvents`（仅在声明音效时发射，严格不破坏既有静默单测），同步扩展 `UnitDefinition.isBio` 读取与 `CoreUnitContentReader` 结构化 `PointDefenseContent` 能力接线。
+
+### 技术
+
+- **契约与回归验证（`EngP019002OpenRulesAndSoundTest` / `:core:test` / 公开机制套件）**：新增静态源码扫描守卫（锁定 10 个已改造核心模块零代表单位 ID 硬编码）及端到端契约单测，覆盖非标准 ID 防御塔、多分支/两级经济建筑与高血量 T1→低血量 T2 工厂升级、多格 `transportSlotsNeeded` 载具超载拦截、非 `"builder"` 两栖建造者、`#1~#21` 世界声音全事件经 `SoundAuthority` 衰减过滤与 `CoreUnitContentReader` 加载；全量 `:core:test`（447 文件 `1684/1684`，含 `NavigationModuleArchitectureGuardTest` 2/2）、`BatchScenarioWorkerParityTest`、`build-economy` / `maintenance-defense` / `production-combat` 公开套件与双根 `workspace_layout.py` 全绿（严守边界未触碰 `Engine/client/**`、`CommandExecution` 与 `core/knowledge/**`），经独立非作者整审（首轮 `2` 必修/`3` 建议）定向复核以 `0` 必修/`0` 建议 `APPROVE`。
+
+---
+
+## v0.6.25 (2026-11-29 23:47)
+
+### 架构改进
+
+- **内容读取管道归并与清债（`ContentPackReader` / `CoreUnitContentReader` / `UnitSourceReader`）**：将 `core/content` 包加载器 38 分支旧特判路由收编为 `capabilityReaders` 表驱动分派并新增通用声明式 `v2` 读取器 `CoreUnitContentReader`（放行 `gunShip`、`battleShip` 等驼峰命名，保留 `ADR-007` 对原版 INI `copyFrom` 逗号倒序合并、段内继承与短名解析、`@copyFrom_skipThisSection` 跳过段移除、`IniExpressionEvaluator` `${...}` 算术求值，以及 `P020` `collisionShape` 胶囊、`canTurnInPlace`、`linearThrottle` 与 `reverseSpeedPercentage` 支持）；移除 `FactoryContentReader` 固定 PNG 像素尺寸锁，提取 `ContentPatterns` 预编译正则常量清除函数内重复编译，并将 `ContentPackReader` 单张 PNG 校验收敛为单次读盘并纳入弹体贴图清单校验。
+- **内置 `Core Mod` 包骨架与别名转发（`CoreModCatalog` / `LoadedContentSet`）**：在 `Engine/core` 资源目录建立 `rw-reforge.content-pack.v2` 规格的 `reforge:core` 基础骨架包并新增 `ContentLoader.loadBuiltInCorePack()`（含 `JAR` 资源并发安全暂存与路径穿越防护），同步落地 18 项原生 `overrideAndReplace` 一对一映射及 `experiementalCarrier`/`experimentalCarrier`、`gunBoat`/`gunboat`、`c_helicopter`/`helicopter` 规范化别名解析。
+
+### 新增
+
+- **九期 AI 零硬编码单位/地图自省与 `9%` 等效标签（`UnitDefinition` / `MapDefinition` / `AiHintContent`）**：在 `UnitDefinition` 与 `MapDefinition` 公开地形连通/水域/悬崖查询及单位能力自省 API（单/多武器对空/对地/对潜布尔判定、全禁用武器零泄漏保护、`linkDelayWithTurret` 去重持续 DPS、溅射半径、`canConstruct`、被动产出与能耗、核弹/反核造价射程、潜航速度及 `transportSlotsNeeded`），并在 INI/JSON/Hjson 读取管道接通按造价软上限夹紧的可选 `ai_effectiveDps`、`ai_effectiveValue`、`ai_targetRole`、`ai_microDemand` 标签。
+- **开放世界声音与弹体外观定义模型（`WorldSoundEvents` / `ProjectileVisualDescriptor`）**：在定义层实装 `#1~#21` 开放式世界声音事件目录（支持音高范围 `SoundPitchRange` 并在解析阶段硬拦截 `#22~#30` 客户端专属音效）及数据驱动弹体视觉描述模型（供后续核心模拟接线消费）。
+
+### 技术
+
+- **内容基建回归测试与全量核心校验（`EngP019001ContentFoundationTest` / `:core:test`）**：新增 8 组回归单测覆盖内置 `reforge:core` 骨架、三格式驼峰读写、18 项替换与别名转发、INI 继承与表达式边界、AI 自省与造价夹紧正反例、`NONE` 必填图失败契约及地形公开查询，全量 `:core:test`、`content-three-formats` 套件与双根 `workspace_layout.py` 全绿（严格未触碰 `core/sim` 与 `Engine/client`），经独立全新上下文非作者审阅首轮提出 `3` 项必修与 `4` 项建议并在返修复核后以 `0` 必修 `APPROVE`。
+
+---
+
 ## v0.6.24 (2026-11-29 22:34)
 
 ### 调整

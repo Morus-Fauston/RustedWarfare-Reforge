@@ -25,7 +25,7 @@ class AaBeamAdmissionTest {
         val inputs = listOf(
             variant(helicopter, hc.copy(namedWeapons = WeaponCatalog(listOf(hNamed.copy(energyUsage = .5f))))),
             variant(helicopter, hc.copy(namedWeapons = WeaponCatalog(listOf(hNamed.copy(projectile =
-                hc.projectile.copy(beam = combat.projectile.beam)))))),
+                hc.projectile.copy(beam = combat.projectile.beam, ground = GroundProjectileProfile(10f, 30f, 10f, 0f, 0f))))))),
             variant(aa, combat.copy(namedWeapons = WeaponCatalog(listOf(named.copy(shootDelay = 0.0))))),
             variant(aa, combat.copy(namedWeapons = WeaponCatalog(listOf(named.copy(energyUsage = Float.NaN))))),
             variant(aa, combat.copy(namedWeapons = WeaponCatalog(listOf(named.copy(mount = TurretMount(999.0, 2.0)))))),

@@ -1,0 +1,107 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "c_antiAirTurret",
+    "class": "CustomUnitMetadata",
+    "displayText": "Anti-air Turret",
+    "displayText_zh": "防空炮塔",
+    "displayDescription": "[[Attacks air units.]] [[Upgradable]]",
+    "displayDescription_zh": "[[攻击空中单位]] [[可升级]]",
+    "isBuilding": true,
+    "isBio": false,
+    "radius": 16,
+    "displayRadius": 16,
+    "footprint": "0,0,1,1",
+    "constructionFootprint": "0,0,1,1",
+    "buildingToFootprintOffsetX": 20,
+    "buildingToFootprintOffsetY": 20,
+    "buildingSelectionOffset": -8,
+    "mass": 9000,
+    "techLevel": 1,
+    "maxHp": 800,
+    "price": 600,
+    "buildSpeed": 0.0008,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "building_explode",
+    "overrideAndReplace": "antiAirTurret"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/turrets/turret_base.png",
+    "image_turret": "../assets/turrets/anti_air_top.png",
+    "image_wreak": "../assets/turrets/turret_base_dead.png"
+  },
+  "movement": {
+    "movementType": "NONE",
+    "moveSpeed": 0,
+    "moveAccelerationSpeed": 0,
+    "moveDecelerationSpeed": 0,
+    "maxTurnSpeed": 0,
+    "turnAcceleration": 0
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": true,
+    "canAttackLandUnits": false,
+    "canAttackUnderwaterUnits": false,
+    "turretSize": 12,
+    "turretTurnSpeed": 6,
+    "maxAttackRange": 250,
+    "shootDelay": 80
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": 0,
+      "y": 6,
+      "shouldResetTurret": false,
+      "idleSpin": 0.8,
+      "recoilOffset": -3,
+      "recoilOutTime": 6,
+      "recoilReturnTime": 12,
+      "shoot_sound_event": "missile_fire",
+      "shoot_sound_vol": 0.3,
+      "shoot_flame": "small",
+      "shoot_light": "#FFEECCCC",
+      "projectile": "1"
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "1",
+      "directDamage": 60,
+      "life": 240,
+      "speed": 0.3,
+      "targetSpeed": 6,
+      "targetSpeedAcceleration": 0.1,
+      "largeHitEffect": true,
+      "frame": 4,
+      "autoTargetingOnDeadTarget": true
+    }
+  ],
+  "ai": {
+    "buildPriority": 0.22,
+    "noneInBaseExtraPriority": 0.17,
+    "maxEachBase": 3
+  },
+  "actions": [
+    {
+      "name": "upgradeT2",
+      "convertTo": "c_antiAirTurretT2",
+      "price": 1200,
+      "buildSpeed": 0.001,
+      "text": "Upgrade to AA T2",
+      "description": "Dual AA missile turret",
+      "displayType": "upgrade"
+    },
+    {
+      "name": "upgradeFlak",
+      "convertTo": "antiAirTurretFlak",
+      "price": 4000,
+      "buildSpeed": 0.0005,
+      "text": "Upgrade to AA Flak",
+      "description": "Area flak cannon with shield",
+      "displayType": "upgrade"
+    }
+  ]
+}

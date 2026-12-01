@@ -1,0 +1,110 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "heavyArtillery",
+    "class": "CustomUnitMetadata",
+    "displayText": "Heavy Artillery",
+    "displayText_zh": "重型火炮",
+    "displayDescription": "[[Can attack ground only]]  [[Long range]] [[Limited Laser defence]]",
+    "displayDescription_zh": "[[只能对地攻击]] [[较远射程]] [[自带较有限的激光防御]]",
+    "price": 3100,
+    "buildSpeed": 0.0005,
+    "maxHp": 600,
+    "mass": 21000,
+    "radius": 19,
+    "displayRadius": 19,
+    "techLevel": 2,
+    "isBio": false,
+    "fogOfWarSightRange": 15,
+    "energyMax": 2,
+    "energyRegen": 0.001,
+    "death_sound_event": "unit_explode"
+  },
+  "graphics": {
+    "total_frames": 2,
+    "image": "../assets/heavyArtillery/tanks-heavy-artillery.png",
+    "image_wreak": "../assets/heavyArtillery/tanks-heavy-artillery-dead.png",
+    "image_turret": "../assets/heavyArtillery/tanks-heavy-artillery-turret.png",
+    "shadowOffsetX": 2,
+    "shadowOffsetY": 2,
+    "animation_moving_start": 0,
+    "animation_moving_end": 1,
+    "animation_moving_speed": 1,
+    "dustEffect": true
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": false,
+    "canAttackLandUnits": true,
+    "canAttackUnderwaterUnits": false,
+    "turretSize": 32,
+    "turretTurnSpeed": 2,
+    "maxAttackRange": 310,
+    "shootDelay": 150
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": -7,
+      "y": 14,
+      "canShoot": false,
+      "invisible": true,
+      "projectile": "main",
+      "laserDefenceEnergyUse": 1.1,
+      "energyUsage": 1.1,
+      "limitingRange": 80,
+      "size": 1,
+      "shoot_sound_event": "laser_deflect2",
+      "shoot_sound_vol": 0.2
+    },
+    {
+      "name": "2",
+      "x": 0,
+      "y": 0,
+      "projectile": "main",
+      "turnSpeedAcceleration": 0.9,
+      "shoot_sound_event": "cannon_firing",
+      "shoot_sound_vol": 0.3,
+      "canShoot": true,
+      "recoilOffset": -4,
+      "recoilOutTime": 9,
+      "recoilReturnTime": 18
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "main",
+      "directDamage": 1,
+      "life": 360,
+      "speed": 4,
+      "frame": 2,
+      "color": "#bebe50",
+      "drawSize": 0.9,
+      "areaDamage": 110,
+      "areaRadius": 55,
+      "largeHitEffect": true,
+      "targetGround": true,
+      "lightColor": "#ffe92b",
+      "lightSize": 0.4,
+      "targetGroundSpread": 30,
+      "initialUnguidedSpeedHeight": 1.2,
+      "gravity": 0.1
+    }
+  ],
+  "movement": {
+    "movementType": "LAND",
+    "moveSpeed": 0.6,
+    "moveAccelerationSpeed": 0.03,
+    "moveDecelerationSpeed": 0.03,
+    "maxTurnSpeed": 1.5,
+    "turnAcceleration": 0.03,
+    "moveSlidingMode": false,
+    "moveIgnoringBody": false,
+    "canTurnInPlace": false,
+    "linearThrottle": true,
+    "reverseSpeedPercentage": 0.55,
+    "collisionShape": "capsule",
+    "collisionLength": 44.0,
+    "collisionWidth": 32.0
+  }
+}

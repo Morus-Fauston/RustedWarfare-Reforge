@@ -40,8 +40,14 @@ class OrdinaryUpgradesTest {
         val relations = linkedMapOf("practice_gun" to OrdinaryUpgradeContent.TurretTarget("c_turret_t2_gun", false),
             "practice_artillery" to OrdinaryUpgradeContent.TurretTarget("c_turret_t1_artillery", true))
         val registration = UpgradeRegistration(extraTurrets = mapOf("practice" to relations))
-        assertEquals("unsupported-upgrade", OrdinaryUpgrades.validate(scene)?.code)
+        // Open capability-based validation permits declarative custom turrets without an explicit ID whitelist,
+        // while an explicit registration constraint remains enforced when provided.
+        assertNull(OrdinaryUpgrades.validate(scene))
         assertNull(OrdinaryUpgrades.validate(scene, registration))
+        val mismatchedRegistration = UpgradeRegistration(
+            extraTurrets = mapOf("practice" to mapOf("only_gun" to OrdinaryUpgradeContent.TurretTarget("c_turret_t2_gun", false))),
+        )
+        assertEquals("unsupported-upgrade", OrdinaryUpgrades.validate(scene, mismatchedRegistration)?.code)
         relations.clear() // The running registration must own its input.
         var state = OrdinaryUpgrades.prepare(scene, registration)!!.register("t", tower)
         var ledger = ProductionLedger.initial(mapOf("p1" to 30L), emptyMap())

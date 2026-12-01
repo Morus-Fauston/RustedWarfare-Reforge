@@ -1,0 +1,134 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "mechMissile",
+    "class": "CustomUnitMetadata",
+    "displayText": "Anti-Air Mech",
+    "displayText_zh": "防空机甲",
+    "displayDescription": "[[Attacks air only]] [[Area affect]] [[Can not attack land]]",
+    "displayDescription_zh": "[[只能攻击空中单位]] [[范围伤害]] [[不能对地攻击]]",
+    "price": 900,
+    "buildSpeed": 0.0017,
+    "maxHp": 500,
+    "mass": 3000,
+    "radius": 13,
+    "displayRadius": 13,
+    "techLevel": 1,
+    "isBio": false,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "unit_explode"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/mechMissile/mechs-small-topmissile.png",
+    "shadowOffsetX": 2,
+    "shadowOffsetY": 2,
+    "lock_body_rotation_with_main_turret": true
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": true,
+    "canAttackLandUnits": false,
+    "canAttackUnderwaterUnits": false,
+    "turretSize": 20,
+    "turretTurnSpeed": 3,
+    "maxAttackRange": 190,
+    "shootDelay": 130,
+    "turretRotateWithBody": false
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": 0,
+      "y": 0,
+      "idleDir": 0,
+      "turnSpeed": 4.5,
+      "turnSpeedAcceleration": 0.3,
+      "canShoot": false,
+      "recoilOffset": -3,
+      "recoilOutTime": 6,
+      "recoilReturnTime": 12,
+      "projectile": "1"
+    },
+    {
+      "name": "2",
+      "x": 6,
+      "y": 10,
+      "attachedTo": "1",
+      "slave": true,
+      "invisible": true,
+      "projectile": "1",
+      "turnSpeed": 4.0,
+      "turnSpeedAcceleration": 1.0,
+      "warmup": 2,
+      "shoot_sound_event": "missile_fire",
+      "shoot_sound_vol": 0.2,
+      "canShoot": true,
+      "size": 0
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "1",
+      "directDamage": 70,
+      "life": 240,
+      "speed": 1,
+      "targetSpeed": 6,
+      "targetSpeedAcceleration": 0.1,
+      "largeHitEffect": true,
+      "frame": 4,
+      "areaDamage": 45,
+      "areaRadius": 65,
+      "autoTargetingOnDeadTarget": true,
+      "hit_sound_event": "missile_hit",
+      "hit_sound_vol": 0.5
+    }
+  ],
+  "movement": {
+    "movementType": "LAND",
+    "moveSpeed": 0.8,
+    "moveAccelerationSpeed": 0.07,
+    "moveDecelerationSpeed": 0.17,
+    "maxTurnSpeed": 7.0,
+    "turnAcceleration": 0.5,
+    "moveSlidingMode": false,
+    "moveIgnoringBody": false,
+    "reverseSpeedPercentage": 1.0
+  },
+  "legs": [
+    {
+      "name": "1",
+      "x": -8,
+      "y": 0,
+      "attach_x": -3,
+      "attach_y": 0,
+      "moveSpeed": 2.8,
+      "moveWarmUp": "0.1s",
+      "rotateSpeed": 7,
+      "heightSpeed": 0.65,
+      "resetAngle": 25,
+      "holdDisMin": 5,
+      "holdDisMax": 20,
+      "estimatingPositionMultiplier": 0.8,
+      "image_leg": "../assets/shared/mech_small_leg.png",
+      "image_foot": "../assets/shared/mech_small_foot.png"
+    },
+    {
+      "name": "2",
+      "x": 8,
+      "y": 0,
+      "attach_x": 3,
+      "attach_y": 0,
+      "moveSpeed": 2.8,
+      "moveWarmUp": "0.1s",
+      "rotateSpeed": 7,
+      "heightSpeed": 0.65,
+      "resetAngle": 25,
+      "holdDisMin": 5,
+      "holdDisMax": 20,
+      "estimatingPositionMultiplier": 0.8,
+      "image_leg": "../assets/shared/mech_small_leg.png",
+      "image_foot": "../assets/shared/mech_small_foot.png"
+    }
+  ]
+}

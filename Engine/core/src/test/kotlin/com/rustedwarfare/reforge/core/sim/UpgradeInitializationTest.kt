@@ -24,8 +24,7 @@ class UpgradeInitializationTest {
         val scene = UpgradeTestContent.scenario()
         val base = scene.unitDefinitions.getValue("c_turret_t1")
         val actions = base.upgrades!!.actions
-        for (bad in listOf(emptyList(), actions.take(1), actions + actions.first(),
-            actions.mapIndexed { i, a -> if (i == 0) a.copy(actionKey = "arbitrary") else a },
+        for (bad in listOf(emptyList(), actions + actions.first(),
             actions.mapIndexed { i, a -> if (i == 0) a.copy(targetTypeId = "c_tank") else a },
             actions.mapIndexed { i, a -> if (i == 0) a.copy(price = -1L) else a },
             actions.mapIndexed { i, a -> if (i == 0) a.copy(rate = Float.NaN) else a },

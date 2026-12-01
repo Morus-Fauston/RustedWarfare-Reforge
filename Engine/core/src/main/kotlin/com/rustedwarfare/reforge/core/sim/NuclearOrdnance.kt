@@ -151,7 +151,10 @@ internal object NuclearOrdnance {
     fun validate(unit: MutableUnit) {
         val state = unit.ordnance
         val kind = unit.definition.nuclearSilo?.kind
-        val mobileAmmo = state.ammo.takeIf { unit.definition.customActions?.actions?.any { it.ammoProduction != null } == true } ?: 0
+        val mobileAmmo = state.ammo.takeIf {
+            unit.definition.customActions?.actions?.any { it.ammoProduction != null } == true ||
+                unit.definition.combat?.namedWeapons?.ordered?.any { it.interception != null } == true
+        } ?: 0
         require(state.ammo >= 0 && state.turretHeading?.isFinite() != false && (kind != null || state == OrdnanceState(ammo = mobileAmmo)) &&
             state.doors.isFinite() && state.doors in 0f..1f && state.doorBlendBase.isFinite() &&
             state.doorBlendBase in 0f..1f && state.doorBlendWeight.isFinite() && state.doorBlendWeight <= 1f &&

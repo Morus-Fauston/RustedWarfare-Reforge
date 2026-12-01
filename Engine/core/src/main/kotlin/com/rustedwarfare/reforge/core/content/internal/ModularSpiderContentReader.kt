@@ -61,6 +61,7 @@ internal object ModularSpiderContentReader {
         legs.keys.associateWith { setOf("image_leg", "image_foot") } +
         ModularSpiderWeaponForms.byId.values.flatMap { it.additionalTurretDimensions.keys }
             .associate { "turret_$it" to setOf("image") }
+    private val localizationFields = setOf("displayText", "displayText_zh", "displayDescription", "displayDescription_zh")
     private val fields = profiles.flatMap { it.entries }.groupBy({ it.key }, { it.value.keys })
         .mapValues { (section, declared) -> declared.flatten().toSet() + images[section].orEmpty() }
     private val references = setOf("onCreateSpawnUnitOf", "convertTo", "projectile", "attachedTo", "linkDelayWithTurret")
@@ -68,12 +69,13 @@ internal object ModularSpiderContentReader {
         "addResources", "interceptProjectiles_withTags", "resourceUsage", "tags", "sendMessageTo",
         "sendMessageWithTags", "sendMessageWithData", "fireTurretXAtGround_onlyOverPassableTileOf",
         "fireTurretXAtGround", "fireTurretXAtGround_withProjectile", "constructionTypes") +
-        references + images.values.flatten()
+        references + images.values.flatten() + localizationFields
     private val flags = profiles.flatMap { it.values }.flatMap { it.entries }
         .filter { it.key !in text && (it.value == "true" || it.value == "false") }.map { it.key }.toSet()
     private val offsetFields = setOf("attachmentSlot", "attachmentX", "attachmentY")
     private val actionFields = fields.filterKeys { it.startsWith("action_") }.values.flatten().toSet()
-    private val schema = UnitContentSchema(fields + ("action_1" to (actionFields + offsetFields)),
+    private val schema = UnitContentSchema(fields + ("core" to (fields.getValue("core") + localizationFields)) +
+        ("action_1" to (actionFields + offsetFields)),
         (fields.values.flatten().toSet() - text - flags) + offsetFields,
         flags, text, dynamicWeapons = false, dynamicActions = true,
         timeFieldLocations = setOf("attack" to "shootDelay"), structuredAbilities = true)
@@ -123,7 +125,7 @@ internal object ModularSpiderContentReader {
                 }
                 val permitted = expected[section]?.keys.orEmpty() +
                     if (section == "graphics") graphicFields else images[section].orEmpty().takeIf { section in expected }.orEmpty()
-                for (field in values.keys) if (field !in permitted && !(section == "core" && field == "mass"))
+                for (field in values.keys) if (field !in permitted && !(section == "core" && (field == "mass" || field in localizationFields)))
                     reject(ContentErrorCode.UNSUPPORTED_FIELD, path, section, field, reason = "Field is unavailable for $name")
             }
             for ((section, fields) in expected) for ((field, required) in fields) {
@@ -188,7 +190,11 @@ internal object ModularSpiderContentReader {
                         transportSlots = 14, shadowImagePath = image("graphics", "image_shadow", 81, 113),
                         attachmentLayout = AttachmentLayout(ModularSpiderRules.slots,
                             image("graphics", "image_slotUi", 82, 114), offsets),
-                        mass = content.mass(path, movable = true))
+                        mass = content.mass(path, movable = true),
+                        displayText = content.values["core"]?.get("displayText"),
+                        displayTextZh = content.values["core"]?.get("displayText_zh"),
+                        displayDescription = content.values["core"]?.get("displayDescription"),
+                        displayDescriptionZh = content.values["core"]?.get("displayDescription_zh"))
                 }
                 name == empty -> UnitDefinition(name, "CustomUnitMetadata", 20.0, 20.0, 1, image("graphics", "image", 1, 1),
                     1.0, ModularSpiderRules.slotMovement, emptySet(), fogOfWarSightRange = 5,
@@ -196,14 +202,22 @@ internal object ModularSpiderContentReader {
                     attachmentModule = AttachmentModuleProfile(empty = true, installs = ModularSpiderRules.installs.map {
                         it.copy(targetTypeId = value("action_${it.action}", "convertTo"))
                     }),
-                    mass = content.mass(path, movable = false))
+                    mass = content.mass(path, movable = false),
+                    displayText = content.values["core"]?.get("displayText"),
+                    displayTextZh = content.values["core"]?.get("displayText_zh"),
+                    displayDescription = content.values["core"]?.get("displayDescription"),
+                    displayDescriptionZh = content.values["core"]?.get("displayDescription_zh"))
                 utility != null -> UnitDefinition(name, "CustomUnitMetadata", 15.0, 12.0, 1,
                     image("graphics", "image", utility.width, utility.height), 1.0, ModularSpiderRules.slotMovement,
                     emptySet(), fogOfWarSightRange = 5, durability = DurabilityProfile(3000.0, null),
                     selfRegenRate = .2f, income = utility.income,
                     attachmentModule = if (authoredInterceptor) utility.moduleWithInterception(interception(path, content)) else utility.module,
                     pointDefense = ModularSpiderUtilityForms.laserDefense.takeIf { name == ModularSpiderRules.LASER_DEFENSE },
-                    mass = content.mass(path, movable = false))
+                    mass = content.mass(path, movable = false),
+                    displayText = content.values["core"]?.get("displayText"),
+                    displayTextZh = content.values["core"]?.get("displayText_zh"),
+                    displayDescription = content.values["core"]?.get("displayDescription"),
+                    displayDescriptionZh = content.values["core"]?.get("displayDescription_zh"))
                 else -> {
                     checkNotNull(form)
                     val turret = image("graphics", "image_turret", form.width, form.height)
@@ -214,7 +228,11 @@ internal object ModularSpiderContentReader {
                         1.0, ModularSpiderRules.slotMovement, emptySet(), fogOfWarSightRange = 5,
                         combat = form.combat(turret, additionalTurrets),
                         selfRegenRate = .2f, attachmentModule = form.module,
-                        mass = content.mass(path, movable = false))
+                        mass = content.mass(path, movable = false),
+                        displayText = content.values["core"]?.get("displayText"),
+                        displayTextZh = content.values["core"]?.get("displayText_zh"),
+                        displayDescription = content.values["core"]?.get("displayDescription"),
+                        displayDescriptionZh = content.values["core"]?.get("displayDescription_zh"))
                 }
             }
         }

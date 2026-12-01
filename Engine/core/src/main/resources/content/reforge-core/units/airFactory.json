@@ -1,0 +1,42 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "airFactory",
+    "class": "CustomUnitMetadata",
+    "displayText": "Air Factory",
+    "displayText_zh": "空军基地",
+    "displayDescription": "[[Builds air units.]] [[Upgradable]]",
+    "displayDescription_zh": "[[生产空军单位]] [[可升级]]",
+    "maxHp": 1000,
+    "radius": 30,
+    "displayRadius": 30,
+    "isBuilding": true,
+    "footprint": "-1,-1,1,1",
+    "constructionFootprint": "-1,-1,1,2",
+    "price": 1000,
+    "buildSpeed": 0.001,
+    "techLevel": 1,
+    "fogOfWarSightRange": 15,
+    "productionUnits": "c_helicopter,lightGunship,c_interceptor",
+    "exitProfile": "NATIVE_AIR",
+    "death_sound_event": "building_explode"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/airFactory/air_factory.png",
+    "image_wreak": "../assets/airFactory/air_factory_dead.png"
+  },
+  "movement": {
+    "movementType": "NONE"
+  },
+  "actions": [
+    {
+      "name": "upgrade_t2",
+      "convertTo": "airFactoryT2",
+      "price": 1500,
+      "buildSpeed": 0.0004,
+      "text": "Upgrade T2",
+      "description": "-Allows factory to build Tech 2 air units"
+    }
+  ]
+}

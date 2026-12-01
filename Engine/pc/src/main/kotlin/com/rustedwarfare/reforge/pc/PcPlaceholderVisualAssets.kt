@@ -27,8 +27,9 @@ internal class PcPlaceholderVisualAssets {
                 arm1 = slot("arm1"), arm2 = slot("arm2"), slotOverlay = slot("slotOverlay"))
         }
         val terrain = manifest.get("terrain").associate { it.name to paths.outputs.getValue(it.asString()) }
+        val sharedEffects = com.rustedwarfare.reforge.client.SpecialVisualEffects.extractFromOutputs(paths.outputs)
         return PreparedVisualAssets(selection, manifest.getString("profileId"), visualHash(bytes) + "/" + paths.generation.fileName,
-            units, terrain, paths::verify)
+            units, terrain, paths::verify, sharedEffects = sharedEffects)
     }
 
     companion object {

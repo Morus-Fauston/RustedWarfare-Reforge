@@ -1,0 +1,102 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "c_interceptor",
+    "overrideAndReplace": "airShip",
+    "class": "CustomUnitMetadata",
+    "displayText": "Interceptor",
+    "displayText_zh": "拦截机",
+    "displayDescription": "",
+    "displayDescription_zh": "",
+    "price": 600,
+    "maxHp": 250,
+    "mass": 3000,
+    "techLevel": 1,
+    "buildSpeed": 0.002,
+    "radius": 11,
+    "displayRadius": 11,
+    "isBio": false,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "unit_explode"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/c_interceptor/interceptor-interceptor.png",
+    "image_wreak": "../assets/c_interceptor/interceptor-interceptor-dead.png",
+    "image_turret": "../assets/c_interceptor/interceptor-interceptor-turret.png",
+    "image_shadow": "../assets/c_interceptor/interceptor-interceptor-shadow.png",
+    "shadowOffsetX": 1,
+    "shadowOffsetY": 1,
+    "lock_body_rotation_with_main_turret": true
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": true,
+    "canAttackLandUnits": false,
+    "canAttackUnderwaterUnits": false,
+    "maxAttackRange": 170,
+    "shootDelay": 40,
+    "turretRotateWithBody": true
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": 0,
+      "y": 0,
+      "idleDir": 0,
+      "projectile": "1",
+      "size": 10,
+      "turnSpeed": 5.7,
+      "turnSpeedAcceleration": 0.5,
+      "canShoot": false,
+      "invisible": true,
+      "recoilOffset": -2,
+      "recoilOutTime": 3,
+      "recoilReturnTime": 10
+    },
+    {
+      "name": "2",
+      "x": 9,
+      "y": 0,
+      "attachedTo": "1",
+      "slave": true,
+      "projectile": "1",
+      "size": 5,
+      "turnSpeed": 0,
+      "turnSpeedAcceleration": 1,
+      "canShoot": true,
+      "recoilOffset": -1,
+      "recoilOutTime": 3,
+      "recoilReturnTime": 10,
+      "shoot_sound_event": "plasma_fire",
+      "shoot_sound_vol": 0.2
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "1",
+      "directDamage": 25,
+      "life": 100,
+      "speed": 7,
+      "drawSize": 1.8,
+      "color": "#46ebff",
+      "lightColor": "#46ebff",
+      "lightSize": 0.4
+    }
+  ],
+  "movement": {
+    "movementType": "AIR",
+    "moveSpeed": 2.4,
+    "moveAccelerationSpeed": 0.1,
+    "moveDecelerationSpeed": 0.1,
+    "maxTurnSpeed": 5.7,
+    "turnAcceleration": 0.5,
+    "reverseSpeedPercentage": 0.75,
+    "targetHeight": 20,
+    "targetHeightDrift": 1,
+    "moveSlidingMode": true,
+    "moveIgnoringBody": true,
+    "moveSlidingDir": 181,
+    "slowDeathFall": true
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "antiNukeLauncherC",
+    "class": "CustomUnitMetadata",
+    "overrideAndReplace": "AntiNukeLaucher",
+    "displayText": "Anti-Nuke Defence",
+    "displayText_zh": "反核防御",
+    "displayDescription": "[[Intercepts nuclear missiles fired from Nuke Launcher.]] [[Requires missiles to be built]]",
+    "displayDescription_zh": "[[拦截核导弹]] [[需要建造反核导弹]] [[最多建造12枚]]",
+    "isBuilding": true,
+    "radius": 35,
+    "displayRadius": 35,
+    "footprint": "-1,-1,1,1",
+    "constructionFootprint": "-1,-1,1,1",
+    "mass": 9000,
+    "techLevel": 1,
+    "maxHp": 2800,
+    "price": 15000,
+    "buildSpeed": 0.001,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "building_explode"
+  },
+  "abilities": [
+    {
+      "name": "nuclearSilo",
+      "type": "nuclearSilo",
+      "ordnanceRole": "interceptor"
+    }
+  ],
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/silos/anti-body.png",
+    "image_back": "../assets/silos/anti-back.png",
+    "image_wreak": "../assets/silos/anti-dead.png",
+    "image_arm1": "../assets/silos/anti-arm1.png",
+    "image_arm2": "../assets/silos/anti-arm2.png"
+  },
+  "movement": {
+    "movementType": "NONE",
+    "moveSpeed": 0,
+    "maxTurnSpeed": 0,
+    "moveAccelerationSpeed": 0.01,
+    "moveDecelerationSpeed": 0.01,
+    "turnAcceleration": 0.1
+  }
+}

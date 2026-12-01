@@ -112,12 +112,14 @@ class SandboxGraphics private constructor(
     private val feet = mutableMapOf<String, TextureRegion>()
     private val rotors = mutableMapOf<String, TextureRegion>()
     private val shadows = mutableMapOf<String, TextureRegion>()
+    private val shadowAlphas = mutableMapOf<String, Float>()
     private val shields = mutableMapOf<String, TextureRegion>()
     private val wings = mutableMapOf<Pair<String, UnitImageSlot>, TextureRegion>()
     private val beamImages = mutableMapOf<Path, TextureRegion>()
     private val trailImages = mutableMapOf<Path, TextureRegion>()
     private val afterburnTrails = AfterburnTrailPresentation()
     private val nuclearPresentation = NuclearPresentation()
+    private val specialVisuals = UnitSpecialVisualRenderer(projection)
     private data class BlinkFlash(val from: Position, val to: Position, val step: Long)
     private val blinkOrigins = mutableMapOf<String, Position>()
     private val blinkFlashes = mutableMapOf<String, BlinkFlash>()
@@ -386,7 +388,10 @@ class SandboxGraphics private constructor(
             definition.legImagePath?.let { legs[id] = TextureRegion(texture(it)) }
             definition.footImagePath?.let { feet[id] = TextureRegion(texture(it)) }
             definition.rotorImagePath?.let { rotors[id] = TextureRegion(texture(it)) }
-            definition.shadowImagePath?.let { shadows[id] = TextureRegion(texture(it)) }
+            definition.shadowImagePath?.let { path ->
+                shadows[id] = TextureRegion(texture(path))
+                shadowAlphas[id] = computeShadowAlpha(path)
+            }
             definition.shieldImagePath?.let { shields[id] = TextureRegion(texture(it)) }
             definition.leftWingImagePath?.let { wings[id to UnitImageSlot.LEFT_WING] = TextureRegion(texture(it)) }
             definition.rightWingImagePath?.let { wings[id to UnitImageSlot.RIGHT_WING] = TextureRegion(texture(it)) }
@@ -399,7 +404,25 @@ class SandboxGraphics private constructor(
             definition.beamImagePath?.let { beamImages.getValue(it).texture.setWrap(Texture.TextureWrap.ClampToEdge, Texture.TextureWrap.Repeat) }
             definition.afterburnTrailImagePath?.let { trailImages.getOrPut(it) { TextureRegion(texture(it)) } }
         }
+        specialVisuals.loadResources(resources, ::texture)
         buildCompositeUnitIcons()
+    }
+
+    private fun computeShadowAlpha(path: Path): Float {
+        val pm = Pixmap(Gdx.files.absolute(path.toString()))
+        return try {
+            var maxAlpha = 0
+            for (y in 0 until pm.height) {
+                for (x in 0 until pm.width) {
+                    val a = pm.getPixel(x, y) and 0xFF
+                    if (a > maxAlpha) maxAlpha = a
+                    if (maxAlpha >= 200) return 0.45f
+                }
+            }
+            1f
+        } finally {
+            pm.dispose()
+        }
     }
 
     private fun buildCompositeUnitIcons() {
@@ -785,37 +808,24 @@ class SandboxGraphics private constructor(
 
                 val hasShadow = !submerged && ((flight?.drawShadow == true) || (hover?.drawShadow == true) ||
                     (unit.amphibiousJet != null && unit.alive && unit.height > 0.0) || (mech?.drawShadow == true))
-                if (hasShadow && shadows[unit.typeId] != null) {
+                if (hasShadow) shadows[unit.typeId]?.let { shadow ->
                     disablePlayerColor()
-                }
-                if (!submerged && flight?.drawShadow == true) shadows[unit.typeId]?.let { shadow ->
+                    val shadowTint = shadowAlphas[unit.typeId] ?: 1f
+                    if (shadowTint < 1f) batch.setColor(1f, 1f, 1f, unitAlpha * shadowTint)
                     val size = definition.drawSize(UnitImageSlot.SHADOW, shadow.regionWidth, shadow.regionHeight)
                     val sw = (size.width * projection.scale).toFloat()
                     val sh = (size.height * projection.scale).toFloat()
-                    batch.draw(shadow, projection.x(unit.position.x) - sw / 2, projection.y(unit.position.y) - sh / 2,
-                        sw / 2, sh / 2, sw, sh, 1f, 1f, -unit.heading.toFloat())
-                }
-                if (!submerged && hover?.drawShadow == true) shadows[unit.typeId]?.let { shadow ->
-                    val size = definition.drawSize(UnitImageSlot.SHADOW, shadow.regionWidth, shadow.regionHeight)
-                    val sw = (size.width * projection.scale).toFloat()
-                    val sh = (size.height * projection.scale).toFloat()
-                    batch.draw(shadow, hover.shadowX - sw / 2, hover.shadowY - sh / 2,
-                        sw / 2, sh / 2, sw, sh, 1f, 1f, hover.rotation)
-                }
-                if (!submerged && unit.amphibiousJet != null && unit.alive && unit.height > 0.0) shadows[unit.typeId]?.let { shadow ->
-                    val size = definition.drawSize(UnitImageSlot.SHADOW, shadow.regionWidth, shadow.regionHeight)
-                    val sw = (size.width * projection.scale).toFloat()
-                    val sh = (size.height * projection.scale).toFloat()
-                    batch.draw(shadow, projection.x(unit.position.x) - sw / 2, projection.y(unit.position.y) - sh / 2,
-                        sw / 2, sh / 2, sw, sh, 1f, 1f,
-                        -definition.amphibiousImageHeading(UnitImageSlot.SHADOW, requireNotNull(jetHeading)).toFloat())
-                }
-                if (!submerged && mech?.drawShadow == true) shadows[unit.typeId]?.let { shadow ->
-                    val size = definition.drawSize(UnitImageSlot.SHADOW, shadow.regionWidth, shadow.regionHeight)
-                    val sw = (size.width * projection.scale).toFloat()
-                    val sh = (size.height * projection.scale).toFloat()
-                    batch.draw(shadow, mech.shadowX - sw / 2, mech.shadowY - sh / 2,
-                        sw / 2, sh / 2, sw, sh, 1f, 1f, mech.rotation)
+                    fun drawShadowAt(cx: Float, cy: Float, rotation: Float) {
+                        batch.draw(shadow, cx - sw / 2, cy - sh / 2, sw / 2, sh / 2, sw, sh, 1f, 1f, rotation)
+                    }
+                    if (flight?.drawShadow == true) drawShadowAt(projection.x(unit.position.x), projection.y(unit.position.y), -unit.heading.toFloat())
+                    if (hover?.drawShadow == true) drawShadowAt(hover.shadowX, hover.shadowY, hover.rotation)
+                    if (unit.amphibiousJet != null && unit.alive && unit.height > 0.0) {
+                        drawShadowAt(projection.x(unit.position.x), projection.y(unit.position.y),
+                            -definition.amphibiousImageHeading(UnitImageSlot.SHADOW, requireNotNull(jetHeading)).toFloat())
+                    }
+                    if (mech?.drawShadow == true) drawShadowAt(mech.shadowX, mech.shadowY, mech.rotation)
+                    if (shadowTint < 1f) batch.setColor(tintR, tintG, tintB, unitAlpha)
                 }
 
                 val ownerRgb = resources.playerColorRgb(unit.ownerPlayerId)
@@ -889,6 +899,7 @@ class SandboxGraphics private constructor(
                     batch.draw(wing, projection.x(drawing.center.x) - ww / 2, projection.y(drawing.center.y) - wh / 2,
                         ww / 2, wh / 2, ww, wh, 1f, 1f, -drawing.heading.toFloat())
                 }
+                specialVisuals.drawHoverArms(batch, unit, definition, wings)
                 flight?.let { pose ->
                     rotors[unit.typeId]?.let { rotor ->
                         val rotorSize = definition.drawSize(UnitImageSlot.ROTOR, rotor.regionWidth, rotor.regionHeight)
@@ -907,22 +918,17 @@ class SandboxGraphics private constructor(
                     batch.draw(turret, projection.x(pivot.x) - tw / 2, projection.y(pivot.y) - th / 2,
                         tw / 2, th / 2, tw, th, 1f, 1f, -drawing.heading.toFloat())
                 }
-                ShieldPresentation.image(unit, shields)?.let { drawing ->
-                    disablePlayerColor()
-                    val shield = drawing.resource
-                    val shieldSize = definition.drawSize(UnitImageSlot.SHIELD, shield.regionWidth, shield.regionHeight)
-                    val sw = (shieldSize.width * projection.scale).toFloat()
-                    val sh = (shieldSize.height * projection.scale).toFloat()
-                    val center = unit.displayedBodyPosition()
-                    batch.setColor(1f, 1f, 1f, drawing.opacity)
-                    batch.draw(shield, projection.x(center.x) - sw / 2, projection.y(center.y) - sh / 2, sw, sh)
-                    batch.color = Color.WHITE
-                }
+                specialVisuals.drawWeaponChargeEffects(
+                    batch, unit, definition, visibleWeapons[unit.unitId].orEmpty(), resources,
+                    tintR, tintG, tintB, unitAlpha, ::disablePlayerColor,
+                )
+                specialVisuals.drawShield(batch, unit, definition, shields, ::disablePlayerColor)
             }
         } finally {
             disablePlayerColor()
             batch.color = Color.WHITE
         }
+        specialVisuals.drawProjectileSprites(batch, frame)
         for (drawing in BeamPresentation.project(frame.observation, resources)) {
             val x = projection.x(drawing.start.x)
             val y = projection.y(drawing.start.y)
@@ -1210,7 +1216,7 @@ class SandboxGraphics private constructor(
         }
         shapes.color = Color.YELLOW
         for (projectile in frame.observation.projectiles) {
-            if (projectile.beam != null) continue
+            if (projectile.beam != null || specialVisuals.hasProjectileSprite(projectile)) continue
             val x = projection.x(projectile.position.x)
             val y = projection.y(projectile.position.y) + (projectile.height * projection.scale).toFloat()
             val areaRadius = projectile.areaRadius
@@ -1514,7 +1520,7 @@ class SandboxGraphics private constructor(
         minimapPixmap = null; minimapTexture = null; minimapVisibilityState = null; minimapGroundSnapshot = null
         owned.clear(); tiles.clear(); tileAverageColors.clear(); loadedTerrainTextureCount = 0
         units.clear(); compositeUnitIcons.clear(); turrets.clear(); namedTurrets.clear(); corpses.clear(); backs.clear()
-        legs.clear(); feet.clear(); impacts.clear()
+        legs.clear(); feet.clear(); impacts.clear(); specialVisuals.clear()
         failure?.let { throw it }
     }
 }

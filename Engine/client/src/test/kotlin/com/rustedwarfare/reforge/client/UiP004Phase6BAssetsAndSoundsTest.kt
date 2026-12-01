@@ -306,7 +306,7 @@ class UiP004Phase6BAssetsAndSoundsTest {
         for (u in expected49Phase6BUnits) {
             assertTrue(u in boundUnitNames, "Missing Phase 6B unit binding in placeholder/manifest.json: $u")
         }
-        assertEquals(65, boundUnitNames.size, "Expected 16 existing + 49 Phase 6B = 65 unitBindings in placeholder/manifest.json")
+        assertEquals(117, boundUnitNames.size, "Expected 65 existing + 27 Phase 6B Batch 1-3 + 25 Batch 4 reforge:core = 117 unitBindings in placeholder/manifest.json")
     }
 
     @Test

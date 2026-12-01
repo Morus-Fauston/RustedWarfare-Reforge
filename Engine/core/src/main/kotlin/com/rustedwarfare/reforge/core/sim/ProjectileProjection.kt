@@ -30,7 +30,7 @@ internal class ProjectileProjection {
             beam?.let { BeamSegment(Position(canonical(it.end.x), canonical(it.end.y)), canonical(it.endHeight),
                 if (it.textureOffset == 0f) 0f else it.textureOffset, it.resourceUnitType, it.visibleSourceUnitId) })
     private val appearanceOrder = compareBy<Appearance> { it.position.x }.thenBy { it.position.y }
-        .thenBy { it.heading }.thenBy { it.height }.thenBy { it.areaRadius }.thenBy { it.style.ordinal }
+        .thenBy { it.heading }.thenBy { it.height }.thenBy { it.areaRadius }.thenBy { it.style }
         .thenBy { it.lightning?.end?.x }.thenBy { it.lightning?.end?.y }.thenBy { it.lightning?.endHeight }
         .thenBy { it.beam?.end?.x }.thenBy { it.beam?.end?.y }.thenBy { it.beam?.endHeight }.thenBy { it.beam?.textureOffset }.thenBy { it.beam?.resourceUnitType }
         .thenBy { it.beam?.visibleSourceUnitId }

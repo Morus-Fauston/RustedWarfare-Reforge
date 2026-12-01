@@ -1,0 +1,40 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "experimentalLandFactory",
+    "class": "CustomUnitMetadata",
+    "displayText": "Experimental Factory",
+    "displayText_zh": "实验工厂",
+    "displayDescription": "[[Builds pricey but powerful experimental units]]",
+    "displayDescription_zh": "[[制造昂贵但强大的实验单位]]",
+    "isBuilding": true,
+    "isBio": false,
+    "techLevel": 2,
+    "radius": 55,
+    "displayRadius": 55,
+    "footprint": "-2,-2,2,2",
+    "constructionFootprint": "-2,-2,2,4",
+    "maxHp": 3200,
+    "mass": 100000,
+    "price": 11000,
+    "buildSpeed": 0.00035,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "building_explode",
+    "exitProfile": "NATIVE_EXPERIMENTAL",
+    "productionUnits": "c_experimentalTank,experimentalHoverTank,fireBee,experimentalDropship,experimentalSpider,modularSpider,nautilusSubmarineLand"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/experimentalLandFactory/experimental_front.png",
+    "image_back": "../assets/experimentalLandFactory/experimental_back.png",
+    "image_wreak": "../assets/experimentalLandFactory/experimental_dead.png"
+  },
+  "movement": {
+    "movementType": "NONE",
+    "moveSpeed": 0,
+    "moveAccelerationSpeed": 0,
+    "moveDecelerationSpeed": 0,
+    "maxTurnSpeed": 0,
+    "turnAcceleration": 0
+  }
+}

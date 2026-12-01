@@ -1,0 +1,69 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "commandCenter",
+    "class": "CustomUnitMetadata",
+    "displayText": "Command",
+    "displayText_zh": "指挥中心",
+    "displayDescription": "[[Builds builders and scouts]]  [[Attacks land and air]] [[Generates credits]]",
+    "displayDescription_zh": "[[生产建造者]] [[攻击地面、空中单位]] [[生成资金]]",
+    "maxHp": 4000,
+    "radius": 30,
+    "displayRadius": 30,
+    "isBuilding": true,
+    "footprint": "-1,-1,1,1",
+    "constructionFootprint": "-1,-1,1,1",
+    "fogOfWarSightRange": 20,
+    "generation_credits": 4.5,
+    "generation_delay": 10,
+    "productionUnits": "builder,scout",
+    "exitProfile": "NATIVE_LAND",
+    "death_sound_event": "building_explode",
+    "ai_targetRole": "structure"
+  },
+  "graphics": {
+    "total_frames": 4,
+    "image": "../assets/commandCenter/center.png",
+    "image_back": "../assets/commandCenter/center-back.png",
+    "image_wreak": "../assets/commandCenter/center-dead.png"
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackLandUnits": true,
+    "canAttackFlyingUnits": true,
+    "canAttackUnderwaterUnits": false,
+    "turretSize": 0,
+    "turretTurnSpeed": 999,
+    "maxAttackRange": 280,
+    "shootDelay": 70
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": 0,
+      "y": 0,
+      "projectile": "1",
+      "turnSpeed": 999,
+      "recoilOffset": 0,
+      "canAttackLandUnits": true,
+      "canAttackFlyingUnits": true,
+      "shoot_sound_event": "missile_fire",
+      "shoot_sound_vol": 0.3
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "1",
+      "directDamage": 70,
+      "life": 180,
+      "speed": 2,
+      "targetSpeed": 5,
+      "targetSpeedAcceleration": 0.2,
+      "hit_sound_event": "missile_hit",
+      "hit_sound_vol": 0.5
+    }
+  ],
+  "movement": {
+    "movementType": "NONE"
+  }
+}

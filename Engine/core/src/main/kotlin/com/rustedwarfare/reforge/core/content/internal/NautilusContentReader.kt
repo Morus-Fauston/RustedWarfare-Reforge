@@ -22,11 +22,12 @@ internal object NautilusContentReader {
         "whenBuilding_cannotMove", "highPriorityQueue", "isVisible", "lockMovement", "canAttack", "canShoot", "invisible",
         "canAttackFlyingUnits", "canAttackLandUnits", "canAttackUnderwaterUnits", "canAttackNotTouchingWaterUnits",
         "ballistic", "autoTargetingOnDeadTarget", "allowMultipleInQueue", "targetGround")
+    private val localizationKeys = setOf("displayText", "displayText_zh", "displayDescription", "displayDescription_zh")
     private val texts = setOf("name", "productionUnits", "transportUnitsRequireMovementType", "transportUnitsRequireTag",
         "movementType", "image", "image_dead", "image_leg", "image_foot", "convertTo", "autoTrigger", "isActive", "projectile",
         "linkDelayWithTurret", "id", "fireTurretXAtGround", "fireTurretXAtGround_onlyOverPassableTileOf",
         "spawnProjectilesOnEndOfLife", "spawnUnit", "addResources", "isLocked", "interceptProjectiles_withTags",
-        "resourceUsage", "shoot_sound")
+        "resourceUsage", "shoot_sound") + localizationKeys
     private val cores = mapOf("nautilusSubmarine" to core,
         "nautilusSubmarineSurface" to (core + mapOf("name" to "nautilusSubmarineSurface",
             "transportUnitsCanUnloadUnits" to "if self.isOverLiquid()", "transportUnitsRequireTag" to "",
@@ -68,7 +69,7 @@ internal object NautilusContentReader {
     }
     private val legSchema = legFields("nautilusSubmarineLand").mapValues { it.value.keys }
     private val weaponSchema = NautilusWeapons.fields("nautilusSubmarine").mapValues { it.value.keys }
-    private val schema = UnitContentSchema(mapOf("core" to (core.keys + setOf("image", "image_dead")),
+    private val schema = UnitContentSchema(mapOf("core" to (core.keys + setOf("image", "image_dead") + localizationKeys),
         "movement" to movementKeys) + actionSchema + legSchema + weaponSchema,
         numericFields = (core.keys + movementKeys + actionSchema.values.flatten() + legSchema.values.flatten() + weaponSchema.values.flatten()) - flags - texts - "transportUnitsCanUnloadUnits",
         booleanFields = flags, textFields = texts, dynamicWeapons = false,
@@ -89,6 +90,10 @@ internal object NautilusContentReader {
             for (section in loaded.values.keys) if (section !in expectedSections)
                 reject(ContentErrorCode.UNSUPPORTED_FEATURE, path, section, reason = "Section is not used by this Nautilus form")
             for ((section, fields) in expectedSections) for ((field, expected) in fields) {
+                if (section.startsWith("leg_") && field in setOf("image_leg", "image_foot")) {
+                    value(section, field)
+                    continue
+                }
                 val actual = if (expected.isEmpty()) loaded.values[section]?.get(field)
                     ?: reject(ContentErrorCode.MISSING_REQUIRED_FIELD, path, section, field, reason = "Explicit empty tag required")
                     else value(section, field)
@@ -130,6 +135,10 @@ internal object NautilusContentReader {
                 customActions = NautilusRules.actions(id),
                 mech = if (id == "nautilusSubmarine") null else NautilusRules.legs(id,
                     legImage("image_leg", 16, 68), legImage("image_foot", 17, 36)),
-                mass = loaded.mass(path, movable = true))
+                mass = loaded.mass(path, movable = true),
+                displayText = loaded.values["core"]?.get("displayText"),
+                displayTextZh = loaded.values["core"]?.get("displayText_zh"),
+                displayDescription = loaded.values["core"]?.get("displayDescription"),
+                displayDescriptionZh = loaded.values["core"]?.get("displayDescription_zh"))
         }
 }

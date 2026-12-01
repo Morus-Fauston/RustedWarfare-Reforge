@@ -34,18 +34,21 @@ internal object Transport {
         if (definition.transport == TransportProfile.AUTHORED)
             return definition.transportSettings?.isValid() == true && definition.maximumHealth != null &&
                 (definition.movement.type in setOf(MovementType.HOVER, MovementType.NONE) ||
-                    definition.movement.type == MovementType.AIR && RoleCompositionRules.usesRoles(definition) &&
+                    definition.movement.type == MovementType.AIR &&
+                    (RoleCompositionRules.usesRoles(definition) ||
+                        (definition.className == "CustomUnitMetadata" &&
+                            definition.rotor == null && definition.amphibiousJet == null)) &&
                     definition.movement.flight?.isValid() == true) &&
                 definition.attachmentModule == null && definition.attachmentLayout == null
         if (definition.transportSettings != null) return false
         if (definition.transport == TransportProfile.NAUTILUS_SUBMERGED) return NautilusRules.supports(definition)
         return when (definition.transport) {
-        TransportProfile.NATIVE_HOVERCRAFT -> definition.id == "hovercraft" && definition.className == "NativeHovercraft" &&
+        TransportProfile.NATIVE_HOVERCRAFT -> definition.className == "NativeHovercraft" &&
             definition.radius == 15.0 && definition.displayRadius == 15.0 &&
             definition.movement == MovementProfile(MovementType.HOVER, .9, .03, .05, 1.4, .1, false, false,
                 hover = HoverProfile(3.0, 1.5, 4.0, .1)) && definition.maximumHealth == 450.0 &&
             definition.build == BuildProfile(600L, .003f)
-        TransportProfile.NATIVE_DROPSHIP -> definition.id == "dropship" && definition.className == "NativeDropship" &&
+        TransportProfile.NATIVE_DROPSHIP -> definition.className == "NativeDropship" &&
             definition.radius == 20.0 && definition.displayRadius == 20.0 &&
             definition.movement == MovementProfile(MovementType.AIR, 2.3, .03, .05, 1.4, 0.0, false, false, .6) &&
             definition.maximumHealth == 500.0 && definition.build == BuildProfile(800L, .001f) && definition.shadowImagePath != null
@@ -72,7 +75,7 @@ internal object Transport {
         TransportUnloadTerrain.EITHER -> true
         TransportUnloadTerrain.NEVER -> false
         null -> if (unit.definition.transport == TransportProfile.NAUTILUS_SUBMERGED)
-            unit.typeId == "nautilusSubmarineSurface" && liquid else !liquid
+            unit.definition.movement.type == MovementType.HOVER && liquid else !liquid
     }
 
     /** Internal creation bypasses ordinary load admission, while sharing the one owned manifest. */
@@ -115,9 +118,19 @@ internal object Transport {
         unit.transportState = unit.transportState?.copy(liquid = liquid(unit, map))
     }
 
-    /** Native air-base death update; live transport height never runs on a corpse. */
+    private fun isSlowDeathFallAirTransport(unit: MutableUnit): Boolean =
+        unit.definition.transport == TransportProfile.NATIVE_DROPSHIP ||
+            (unit.definition.transport != null && unit.definition.movement.type == MovementType.AIR &&
+                unit.definition.movement.flight?.slowDeathFall == true)
+
+    private fun requiresLandingHeightToUnload(unit: MutableUnit): Boolean =
+        unit.definition.transport == TransportProfile.NATIVE_DROPSHIP ||
+            (unit.definition.transport != null && unit.definition.movement.type == MovementType.AIR &&
+                unit.definition.movement.flight?.landWhenStationary == true)
+
+    /** Shared air-transport death update; live transport height never runs on a corpse. */
     fun advanceCorpse(unit: MutableUnit, map: MapDefinition, delta: Double) {
-        if (unit.definition.transport != TransportProfile.NATIVE_DROPSHIP || unit.waterSettled) return
+        if (!isSlowDeathFallAirTransport(unit) || unit.waterSettled) return
         val state = checkNotNull(unit.transportState)
         val elapsed = delta.toFloat()
         if (unit.height > 0.0) {
@@ -173,7 +186,7 @@ internal object Transport {
     fun requestUnload(carrier: MutableUnit, unloading: Boolean, map: MapDefinition): SimulationError? {
         val state = carrier.transportState ?: return SimulationError("not-carrier", "Unit has no transport capability")
         if (unloading) {
-            if (carrier.definition.transport == TransportProfile.NAUTILUS_SUBMERGED && carrier.typeId != "nautilusSubmarineSurface")
+            if (carrier.definition.transport == TransportProfile.NAUTILUS_SUBMERGED && carrier.definition.movement.type != MovementType.HOVER)
                 return SimulationError("cannot-unload", "This form retains its produced units")
             if (state.unloading || state.passengerIds.isEmpty() || !mayUnload(carrier, liquid(carrier, map)))
                 return SimulationError("cannot-unload", "Carrier cannot start unloading here")
@@ -205,7 +218,7 @@ internal object Transport {
             UnitLocomotion.movement(unit).type == MovementType.NONE
         val canProgress = mayUnload(unit, liquid(unit, map)) && (nautilus || stationary || !state.motionGate)
         if (state.unloading && canProgress &&
-            (unit.definition.transport != TransportProfile.NATIVE_DROPSHIP || unit.height.toFloat() < 4f)) {
+            (!requiresLandingHeightToUnload(unit) || unit.height.toFloat() < 4f)) {
             state = state.copy(unloadRemaining = maxOf(0f, state.unloadRemaining - delta.toFloat()))
             if (state.unloadRemaining == 0f) {
                 state = state.copy(unloadRemaining = unloadTicks(unit))
@@ -400,7 +413,7 @@ internal object Transport {
             ?: return SimulationError("not-carrier", "Target has no transport capability")
         val nautilus = carrier.definition.transport == TransportProfile.NAUTILUS_SUBMERGED
         val requiredMovement = carrier.definition.transportSettings?.passengerMovement
-        if (nautilus && carrier.typeId != "nautilusSubmarineSurface")
+        if (nautilus && carrier.definition.movement.type != MovementType.HOVER)
             return SimulationError("invalid-passenger", "Passenger does not meet this form's ordinary load requirements")
         if (!carrier.alive || !passenger.alive || carrier.constructionProgress < 1f || passenger.constructionProgress < 1f ||
             carrier.carriedBy != null || passenger.carriedBy != null || carrier === passenger ||

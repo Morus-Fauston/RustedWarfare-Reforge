@@ -1,0 +1,89 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "missileAirship",
+    "class": "CustomUnitMetadata",
+    "displayText": "Missile Airship",
+    "displayText_zh": "导弹飞艇",
+    "displayDescription": "[[Land/air missiles with area affect]] [[Needs to reload after firing]] [[Self repair]]",
+    "displayDescription_zh": "[[有范围伤害的对地对空导弹]] [[开火后需要装填]] [[自我修复]]",
+    "price": 3900,
+    "maxHp": 1000,
+    "mass": 10000,
+    "techLevel": 2,
+    "buildSpeed": 0.0007,
+    "radius": 16,
+    "displayRadius": 16,
+    "isBio": false,
+    "selfRegenRate": 0.03,
+    "energyMax": 6,
+    "energyRegen": 0.003,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "unit_explode"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/missileAirship/missile-airship-body.png",
+    "image_wreak": "../assets/missileAirship/missile-airship-body-dead.png",
+    "shadowOffsetX": 1,
+    "shadowOffsetY": 1,
+    "lock_body_rotation_with_main_turret": true
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": true,
+    "canAttackLandUnits": true,
+    "canAttackUnderwaterUnits": false,
+    "turretRotateWithBody": false,
+    "turretSize": 10,
+    "turretTurnSpeed": 4,
+    "maxAttackRange": 180,
+    "shootDelay": 25
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": 0,
+      "y": 0,
+      "idleDir": 0,
+      "projectile": "1",
+      "size": 17,
+      "delay": 110,
+      "energyUsage": 1,
+      "turnSpeed": 3.9,
+      "turnSpeedAcceleration": 0.2,
+      "invisible": true,
+      "shoot_sound_event": "missile_fire",
+      "shoot_sound_vol": 0.1
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "1",
+      "directDamage": 50,
+      "areaDamage": 30,
+      "areaRadius": 55,
+      "life": 240,
+      "speed": 0.3,
+      "targetSpeed": 3,
+      "frame": 4,
+      "largeHitEffect": true,
+      "autoTargetingOnDeadTarget": true
+    }
+  ],
+  "movement": {
+    "movementType": "AIR",
+    "moveSpeed": 1.4,
+    "moveAccelerationSpeed": 0.03,
+    "moveDecelerationSpeed": 0.03,
+    "maxTurnSpeed": 3.6,
+    "turnAcceleration": 0.2,
+    "reverseSpeedPercentage": 0,
+    "targetHeight": 30,
+    "targetHeightDrift": 1,
+    "moveSlidingMode": true,
+    "moveIgnoringBody": true,
+    "moveSlidingDir": 181,
+    "slowDeathFall": true
+  }
+}

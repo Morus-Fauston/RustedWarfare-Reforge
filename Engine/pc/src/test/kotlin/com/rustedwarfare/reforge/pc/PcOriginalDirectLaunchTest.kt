@@ -25,7 +25,7 @@ class PcOriginalDirectLaunchTest {
             node.name?.let(names::add)
             node = node.next
         }
-        assertEquals(115, names.size, "Expected 115 mapped units in PC original profile")
+        assertEquals(118, names.size, "Expected 118 mapped units in PC original profile")
         for (required in listOf(
             "repairbay",
             "experimentalLandFactory",
@@ -35,6 +35,9 @@ class PcOriginalDirectLaunchTest {
             "modularSpider",
             "nautilusSubmarine",
             "heavyBattleship",
+            "gunBoat",
+            "landFactoryT2",
+            "c_helicopter",
         )) {
             assertTrue(required in names, "Missing expected PC original unit mapping: $required")
         }
@@ -82,7 +85,7 @@ class PcOriginalDirectLaunchTest {
             )
             val prepared = backend.prepare(backend.initialSelection)
             prepared.verifyForPublication()
-            assertEquals(65, prepared.units.size)
+            assertEquals(117, prepared.units.size)
         }
     }
 

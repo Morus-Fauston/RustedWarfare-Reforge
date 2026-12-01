@@ -48,7 +48,7 @@ internal object MechFlameContentReader {
             fun value(section: String, field: String) = requiredContentField(loaded.values[section]?.get(field),
                 path, section, field, "Required flame-mech field")
             val identity = value("core", "name")
-            val authored = loaded.structured && identity.matches(Regex("[a-z][a-z0-9_.-]*"))
+            val authored = loaded.structured && identity.matches(ContentPatterns.UNIT_ID_REGEX)
             for ((section, entries) in expected) for ((field, wanted) in entries) {
                 val actual = value(section, field)
                 val matches = when (field) {

@@ -1,0 +1,104 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "heavyTank",
+    "class": "CustomUnitMetadata",
+    "displayText": "Heavy Tank",
+    "displayText_zh": "重型坦克",
+    "displayDescription": "[[Heavily armed]]  [[Can attack ground]]  [[Light air attack]]",
+    "displayDescription_zh": "[[全副武装]] [[能攻击地面单位]] [[一定对空能力]]",
+    "price": 800,
+    "buildSpeed": 0.0011,
+    "maxHp": 600,
+    "mass": 7000,
+    "radius": 15,
+    "displayRadius": 16,
+    "techLevel": 2,
+    "isBio": false,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "unit_explode"
+  },
+  "graphics": {
+    "total_frames": 3,
+    "image": "../assets/heavyTank/heavy-tank.png",
+    "image_wreak": "../assets/heavyTank/heavy-tank-dead.png",
+    "image_turret": "../assets/heavyTank/heavy-tank-turret.png"
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": true,
+    "canAttackLandUnits": true,
+    "canAttackUnderwaterUnits": false,
+    "turretSize": 20,
+    "turretTurnSpeed": 3,
+    "maxAttackRange": 160,
+    "shootDelay": 70,
+    "turretMultiTargeting": true
+  },
+  "weapons": [
+    {
+      "name": "ground_cannon",
+      "x": 0,
+      "y": 0,
+      "delay": 70,
+      "turnSpeed": 3,
+      "projectile": "ground_shell",
+      "canAttackLandUnits": true,
+      "canAttackFlyingUnits": false,
+      "canAttackUnderwaterUnits": false,
+      "shoot_sound_event": "firing4",
+      "shoot_sound_vol": 0.3
+    },
+    {
+      "name": "aa_missile",
+      "x": 0,
+      "y": 0,
+      "delay": 70,
+      "linkDelayWithTurret": "ground_cannon",
+      "invisible": true,
+      "turnSpeed": 3,
+      "projectile": "aa_missile",
+      "canAttackLandUnits": false,
+      "canAttackFlyingUnits": true,
+      "canAttackUnderwaterUnits": false,
+      "shoot_sound_event": "missile_fire",
+      "shoot_sound_vol": 0.2
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "ground_shell",
+      "directDamage": 50,
+      "life": 60,
+      "speed": 4.0
+    },
+    {
+      "name": "aa_missile",
+      "directDamage": 50,
+      "life": 190,
+      "speed": 0.5,
+      "targetSpeed": 5.0,
+      "targetSpeedAcceleration": 0.1,
+      "ballistic": true,
+      "ballistic_height": 15,
+      "ballistic_delaymove_height": 10,
+      "autoTargetingOnDeadTarget": true
+    }
+  ],
+  "movement": {
+    "movementType": "LAND",
+    "moveSpeed": 0.8,
+    "moveAccelerationSpeed": 0.05,
+    "moveDecelerationSpeed": 0.1,
+    "maxTurnSpeed": 1.9,
+    "turnAcceleration": 0.2,
+    "moveSlidingMode": false,
+    "moveIgnoringBody": false,
+    "canTurnInPlace": false,
+    "linearThrottle": true,
+    "reverseSpeedPercentage": 0.6,
+    "collisionShape": "capsule",
+    "collisionLength": 36.0,
+    "collisionWidth": 26.0
+  }
+}

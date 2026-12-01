@@ -1,0 +1,79 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "scout",
+    "class": "CustomUnitMetadata",
+    "displayText": "Scout",
+    "displayText_zh": "侦察者",
+    "displayDescription": "[[Mid armour - Not cost-effective for combat]] [[Can see further through fog]] [[Able to move over water]]  [[Can attack air and ground]]",
+    "displayDescription_zh": "[[中型装甲-低性价比单位]] [[能够透过迷雾看得更远]] [[能够在水面上移动]] [[能攻击空中和地面单位]]",
+    "price": 700,
+    "buildSpeed": 0.0015,
+    "maxHp": 350,
+    "mass": 500,
+    "radius": 11,
+    "displayRadius": 13,
+    "techLevel": 1,
+    "isBio": false,
+    "fogOfWarSightRange": 22,
+    "death_sound_event": "unit_explode_old"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/scout/scout-base.png",
+    "image_wreak": "../assets/scout/scout-base-dead.png",
+    "lock_body_rotation_with_main_turret": true,
+    "shadowOffsetX": 1,
+    "shadowOffsetY": 1
+  },
+  "attack": {
+    "turretRotateWithBody": false,
+    "canAttack": true,
+    "canAttackFlyingUnits": true,
+    "canAttackLandUnits": true,
+    "canAttackUnderwaterUnits": false,
+    "turretSize": 7,
+    "turretTurnSpeed": 4,
+    "maxAttackRange": 110,
+    "shootDelay": 50
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "invisible": true,
+      "x": 0,
+      "y": 0,
+      "idleDir": 0,
+      "projectile": "1",
+      "size": 7,
+      "turnSpeed": 2.4,
+      "shoot_sound_event": "plasma_fire",
+      "shoot_sound_vol": 0.05,
+      "recoilOffset": -1,
+      "recoilOutTime": 5,
+      "recoilReturnTime": 15
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "1",
+      "directDamage": 17,
+      "life": 70,
+      "speed": 6,
+      "frame": 5
+    }
+  ],
+  "movement": {
+    "movementType": "HOVER",
+    "moveSpeed": 1.0,
+    "moveAccelerationSpeed": 0.03,
+    "moveDecelerationSpeed": 0.06,
+    "targetHeight": 1.5,
+    "targetHeightDrift": 0.8,
+    "maxTurnSpeed": 2.4,
+    "turnAcceleration": 0.2,
+    "moveSlidingMode": true,
+    "moveIgnoringBody": true,
+    "moveSlidingDir": 181
+  }
+}

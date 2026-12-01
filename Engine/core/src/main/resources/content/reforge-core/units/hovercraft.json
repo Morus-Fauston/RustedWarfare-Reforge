@@ -1,0 +1,49 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "abilities": [
+    {
+      "name": "transport",
+      "type": "transport",
+      "capacity": 4,
+      "passengerMovement": "LAND",
+      "unloadTerrain": "land",
+      "unloadTicks": 30
+    }
+  ],
+  "core": {
+    "name": "hovercraft",
+    "class": "CustomUnitMetadata",
+    "displayText": "Landing Craft",
+    "displayText_zh": "登陆艇",
+    "displayDescription": "[[Transports units]]  [[Able to move over land and water.]]  [[Can not attack]]",
+    "displayDescription_zh": "[[运输单位]] [[能够在地面和水上移动]] [[不能攻击]]",
+    "mass": 12000,
+    "price": 600,
+    "maxHp": 450,
+    "buildSpeed": 0.003,
+    "techLevel": 1,
+    "radius": 15,
+    "displayRadius": 15,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "unit_explode"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/hovercraft/hovercraft.png",
+    "image_wreak": "../assets/hovercraft/hovercraft_dead.png"
+  },
+  "movement": {
+    "movementType": "HOVER",
+    "moveSpeed": 0.9,
+    "waterMoveSpeed": 1.2,
+    "moveAccelerationSpeed": 0.03,
+    "moveDecelerationSpeed": 0.05,
+    "maxTurnSpeed": 1.4,
+    "waterTurnSpeed": 1.8,
+    "turnAcceleration": 0.1,
+    "hoverHeight": 3.0,
+    "hoverDrift": 1.5,
+    "hoverStep": 4.0,
+    "hoverPeriod": 0.1
+  }
+}

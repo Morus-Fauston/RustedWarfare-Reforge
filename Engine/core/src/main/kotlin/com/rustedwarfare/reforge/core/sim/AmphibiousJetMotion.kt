@@ -93,6 +93,18 @@ internal object AmphibiousJetMotion : VerticalPoseController {
     fun supports(d: UnitDefinition): Boolean {
         val combat = d.combat ?: return false
         val dead = combat.deadImagePath ?: return false
+        if (d.className == "CustomUnitMetadata") {
+            val weapons = combat.namedWeapons?.ordered ?: return false
+            return d.amphibiousJet != null && d.radius > 0.0 && d.displayRadius > 0.0 && d.maximumHealth != null &&
+                d.movement.type == MovementType.AIR && d.movement.flight == null && d.movement.moveSpeed > 0.0 &&
+                d.movement.reverseSpeedPercentage in 0.0..1.0 &&
+                weapons.isNotEmpty() && weapons.any { it.canShoot && it.projectile.lightning } &&
+                d.shadowImagePath != null && d.submarine == null && d.rotor == null && d.mech == null &&
+                d.durability == null && d.building == null && d.production == null && d.builder == null &&
+                d.construction == null && d.upgrades == null && d.income == null && d.deathExplosion == null &&
+                d.pointDefense == null && d.fixedUnderwaterTarget == null && !d.authoredWaterCombat &&
+                d.directHitTargetKind == DirectHitTargetKind.ORDINARY
+        }
         val projectile = ProjectileProfile(45.0, 10.0, 4.0, instant = true, lightning = true,
                 damageModifiers = ProjectileDamageModifiers(shieldDeflection = .1, building = .5))
         val weapons = listOf("left", "right", "body").mapIndexed { index, name ->

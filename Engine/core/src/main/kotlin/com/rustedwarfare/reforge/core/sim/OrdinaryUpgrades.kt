@@ -6,11 +6,10 @@ import com.rustedwarfare.reforge.core.content.OrdinaryUpgradeContent
 import com.rustedwarfare.reforge.core.content.UnitDefinition
 import java.util.Collections
 
-/** Trusted finite registration, never a scenario, protocol or content-plugin option. */
+/** Open upgrade registration override; optional extra constraints for scenario harnesses. */
 internal class UpgradeRegistration(extraTurrets: Map<String, Map<String, OrdinaryUpgradeContent.TurretTarget>> = emptyMap()) {
     val turrets: Map<String, Map<String, OrdinaryUpgradeContent.TurretTarget>> = Collections.unmodifiableMap(
-        (mapOf("c_turret_t1" to OrdinaryUpgradeContent.turret) + extraTurrets).mapValues {
-            Collections.unmodifiableMap(LinkedHashMap(it.value)) })
+        extraTurrets.mapValues { Collections.unmodifiableMap(LinkedHashMap(it.value)) })
 }
 
 internal data class OrdinaryUpgradeChange(val upgrades: OrdinaryUpgrades, val ledger: ProductionLedger,
@@ -34,8 +33,23 @@ internal class OrdinaryUpgrades private constructor(private val definitions: Map
                 UpgradeQueues.initial(emptySet()))
         }
 
-        fun baseTypeId(typeId: String): String? = OrdinaryUpgradeContent.baseTypeId(typeId)
-        fun constructionBaseTypeId(typeId: String): String? = OrdinaryUpgradeContent.constructionBaseTypeId(typeId)
+        fun canContinueTarget(builderTypes: List<String>, targetTypeId: String, definitions: Map<String, UnitDefinition>): Boolean {
+            if (targetTypeId in builderTypes) return true
+            val queue = ArrayDeque<String>()
+            val visited = mutableSetOf<String>()
+            for (root in builderTypes) {
+                if (visited.add(root)) queue.addLast(root)
+            }
+            while (queue.isNotEmpty()) {
+                val currentId = queue.removeFirst()
+                val actions = definitions[currentId]?.upgrades?.actions.orEmpty()
+                for (action in actions) {
+                    if (action.targetTypeId == targetTypeId) return true
+                    if (visited.add(action.targetTypeId)) queue.addLast(action.targetTypeId)
+                }
+            }
+            return false
+        }
     }
 
     private fun withQueues(next: UpgradeQueues) = if (next === queues) this else OrdinaryUpgrades(definitions, next)
@@ -103,21 +117,57 @@ internal class OrdinaryUpgrades private constructor(private val definitions: Map
         check(unit.alive)
         val action = checkNotNull(unit.definition.upgrades?.actions?.singleOrNull {
             it.actionKey == completed.actionKey && it.targetTypeId == definition.id })
-        val shield = if (unit.definition.className == "AuthoredEconomicBuilding")
-            UnitShield.afterConversion(unit, definition.shield) else unit.shield
+        val shield = UnitShield.afterConversion(unit, definition.shield)
+        val energy = definition.energy?.let { nextEnergy ->
+            unit.definition.energy?.let { oldEnergy ->
+                (unit.energy / oldEnergy.maximum * nextEnergy.maximum).coerceIn(0f, nextEnergy.maximum)
+            } ?: nextEnergy.maximum
+        } ?: 0f
         val oldMaximum = checkNotNull(unit.definition.maximumHealth).toFloat()
         val nextMaximum = checkNotNull(definition.maximumHealth).toFloat()
-        // Native sea/air tier setters change their menu/appearance without writing HP.
+        // Native sea/air tier setters change their menu/appearance without scaling current HP.
         val nativeTier = FactoryExit.supportsSeaFactory(unit.definition) || FactoryExit.supportsAirFactory(unit.definition)
-        val health = if (nativeTier) checkNotNull(unit.health)
+        val health = if (nativeTier) minOf(checkNotNull(unit.health), nextMaximum.toDouble())
             else (checkNotNull(unit.health).toFloat() / oldMaximum * nextMaximum).toDouble()
         require(health.isFinite() && health in 0.0..nextMaximum.toDouble()) { "Converted health must remain finite and bounded" }
         unit.typeId = definition.id
         unit.definition = definition
         unit.health = health
         unit.shield = shield
+        if (definition.shield == null) unit.shieldDisplayDamage = 0f
+        unit.energy = energy
+        if (definition.energy == null) unit.energyRecharging = false
+        unit.pointDefense = definition.pointDefense?.let { nextPd ->
+            unit.pointDefense ?: MutablePointDefense(nextPd.initialEnergy, nextPd.initialEnergy <= 0f)
+        }
         unit.speed = 0.0
-        unit.combat?.let { it.cooldown = minOf(it.cooldown, checkNotNull(definition.combat).shootDelay) }
+        val prevNamed = unit.namedWeapons
+        val nextNamed = definition.combat
+            ?.takeIf(NamedWeaponRuntime::usesNamedState)
+            ?.namedWeapons
+            ?.let { catalog ->
+                val map = LinkedHashMap<String, MutableCombat>(catalog.ordered.size)
+                for (weapon in catalog.ordered) {
+                    val state = (prevNamed?.get(weapon.name) ?: MutableCombat(unit.heading)).also {
+                        it.cooldown = minOf(it.cooldown, weapon.shootDelay)
+                    }
+                    map[weapon.name] = state
+                }
+                map
+            }
+        unit.combat = when {
+            definition.combat == null -> null
+            nextNamed != null -> nextNamed.values.first()
+            else -> (unit.combat ?: MutableCombat(unit.heading)).also {
+                it.cooldown = minOf(it.cooldown, definition.combat.shootDelay)
+            }
+        }
+        unit.namedWeapons = nextNamed
+        if (definition.combat == null) {
+            unit.attackCommand = null
+            unit.sharedWeaponTargetId = null
+            unit.tacticalCombatTargetId = null
+        }
         val convertedLedger = definition.production?.let { production -> workingLedger.replaceFactory(unit.unitId,
             FactoryProductionSpec(unit.ownerPlayerId, production.unitTypeIds.associateWith { definitions.getValue(it).build!! },
                 definition.upgrades?.actions.orEmpty())) } ?: workingLedger

@@ -1,0 +1,99 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "c_turret_t2_gun",
+    "class": "CustomUnitMetadata",
+    "displayText": "Turret T2",
+    "displayText_zh": "机枪 T2",
+    "displayDescription": "[[Attacks ground units.]]",
+    "displayDescription_zh": "[[攻击地面单位]]",
+    "isBuilding": true,
+    "isBio": false,
+    "radius": 16,
+    "displayRadius": 16,
+    "footprint": "0,0,1,1",
+    "constructionFootprint": "0,0,1,1",
+    "buildingToFootprintOffsetX": 20,
+    "buildingToFootprintOffsetY": 20,
+    "buildingSelectionOffset": -8,
+    "mass": 9000,
+    "techLevel": 2,
+    "maxHp": 1100,
+    "price": 1500,
+    "buildSpeed": 0.0008,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "building_explode",
+    "overrideAndReplace": "turretT2"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/turrets/turret2.png",
+    "image_turret": "../assets/turrets/turret-gun.png",
+    "image_wreak": "../assets/turrets/turret-dead.png"
+  },
+  "movement": {
+    "movementType": "NONE",
+    "moveSpeed": 0,
+    "moveAccelerationSpeed": 0,
+    "moveDecelerationSpeed": 0,
+    "maxTurnSpeed": 0,
+    "turnAcceleration": 0
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": false,
+    "canAttackLandUnits": true,
+    "canAttackUnderwaterUnits": false,
+    "turretSize": 22,
+    "turretTurnSpeed": 6,
+    "maxAttackRange": 185,
+    "shootDelay": 20
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": 0,
+      "y": 6,
+      "barrelX": -3,
+      "barrelOffsetX_onOddShots": 6,
+      "shouldResetTurret": false,
+      "idleSweepAngle": 20,
+      "idleSweepDelay": 120,
+      "idleSweepSpeed": 0.2,
+      "recoilOffset": -0.5,
+      "recoilOutTime": 6,
+      "recoilReturnTime": 12,
+      "shoot_sound_event": "firing3",
+      "shoot_sound_vol": 0.3,
+      "shoot_flame": "small",
+      "shoot_light": "#FFEECCCC",
+      "projectile": "1"
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "1",
+      "directDamage": 44,
+      "life": 60,
+      "speed": 6,
+      "frame": 1
+    }
+  ],
+  "ai": {
+    "upgradedFrom": "c_turret_t1",
+    "buildPriority": 0.22,
+    "noneInBaseExtraPriority": 0.17,
+    "maxEachBase": 3
+  },
+  "actions": [
+    {
+      "name": "upgrade_gunT3",
+      "convertTo": "c_turret_t3_gun",
+      "price": 11000,
+      "buildSpeed": 0.0003,
+      "text": "Upgrade to Gun T3",
+      "description": "Extra damage, range, HP, and self repair",
+      "displayType": "upgrade"
+    }
+  ]
+}

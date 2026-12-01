@@ -1,0 +1,115 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "heavySub",
+    "class": "CustomUnitMetadata",
+    "displayText": "Heavy Sub",
+    "displayText_zh": "重型潜艇",
+    "displayDescription": "[[Heavily armored with torpedos]] [[Can not attack units out of water]]",
+    "displayDescription_zh": "[[重型装甲,可发射鱼雷]] [[不能攻击水面以外的单位]]",
+    "price": 5500,
+    "maxHp": 1000,
+    "mass": 40000,
+    "techLevel": 2,
+    "buildSpeed": 0.0004,
+    "radius": 25,
+    "displayRadius": 25,
+    "transportSlotsNeeded": 3,
+    "isBio": false,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "unit_explode"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/heavySub/heavy-sub-base.png",
+    "image_wreak": "../assets/heavySub/heavy-sub-base-dead.png"
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": false,
+    "canAttackLandUnits": true,
+    "canAttackUnderwaterUnits": true,
+    "turretSize": 20,
+    "turretTurnSpeed": 1.5,
+    "maxAttackRange": 210,
+    "shootDelay": 100
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": 10,
+      "y": 0,
+      "idleDir": 0,
+      "projectile": "torpedo",
+      "size": 1.1,
+      "turnSpeed": 0,
+      "canAttackMaxAngle": 181,
+      "invisible": true,
+      "canAttackFlyingUnits": false,
+      "canAttackLandUnits": true,
+      "canAttackUnderwaterUnits": true,
+      "shoot_sound_event": "missile_fire",
+      "shoot_sound_vol": 0.3
+    },
+    {
+      "name": "2",
+      "x": -10,
+      "y": 0,
+      "idleDir": 0,
+      "warmup": 30,
+      "projectile": "torpedo",
+      "linkDelayWithTurret": "1",
+      "size": 1.1,
+      "turnSpeed": 0,
+      "canAttackMaxAngle": 181,
+      "invisible": true,
+      "canAttackFlyingUnits": false,
+      "canAttackLandUnits": true,
+      "canAttackUnderwaterUnits": true,
+      "shoot_sound_event": "missile_fire",
+      "shoot_sound_vol": 0.3
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "torpedo",
+      "directDamage": 95,
+      "life": 30,
+      "speed": 1.2,
+      "targetSpeed": 2.0,
+      "targetSpeedAcceleration": 0.05,
+      "drawSize": 1,
+      "color": "#1E1E96",
+      "deflectionPower": -1,
+      "largeHitEffect": true,
+      "turnSpeed": 2,
+      "spawnProjectilesOnEndOfLife": "torpedoLocked"
+    },
+    {
+      "name": "torpedoLocked",
+      "directDamage": 95,
+      "life": 300,
+      "speed": 1.2,
+      "targetSpeed": 2.0,
+      "targetSpeedAcceleration": 0.05,
+      "drawSize": 1,
+      "color": "#1E1E96",
+      "deflectionPower": -1,
+      "largeHitEffect": true,
+      "turnSpeed": 6,
+      "spawnProjectilesOnEndOfLife": "NONE"
+    }
+  ],
+  "movement": {
+    "movementType": "WATER",
+    "moveSpeed": 0.85,
+    "moveAccelerationSpeed": 0.015,
+    "moveDecelerationSpeed": 0.05,
+    "maxTurnSpeed": 1.5,
+    "turnAcceleration": 0.05,
+    "canDive": true,
+    "surfaceHeight": 1.0,
+    "submergedHeight": -8.0,
+    "submergedSpeed": 0.85
+  }
+}

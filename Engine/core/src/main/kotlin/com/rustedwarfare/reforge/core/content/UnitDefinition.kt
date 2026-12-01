@@ -64,7 +64,187 @@ class UnitDefinition(
     movementCollision: MovementCollisionShape? = null,
     val mass: Double? = null,
     val explicitMovementCollision: Boolean = movementCollision != null,
+    val overrideAndReplace: List<String> = emptyList(),
+    val aiHints: AiHintProfile? = null,
+    val deathSound: FireSoundProfile? = null,
+    val displayText: String? = null,
+    val displayTextZh: String? = null,
+    val displayDescription: String? = null,
+    val displayDescriptionZh: String? = null,
+    val isBio: Boolean = false,
+    val showRangeUIGuide: Boolean = false,
+    val arm1ImagePath: Path? = null,
+    val arm2ImagePath: Path? = null,
+    val arms: List<ArmAttachment> = emptyList(),
 ) {
+    val transportSlotsNeeded: Int get() = transportSlots
+    val passiveIncomePerSecond: Double
+        get() = income?.let { if (it.period > 0f) it.credits * 60.0 / it.period else 0.0 } ?: 0.0
+    val energyCapacity: Float get() = energy?.maximum ?: 0f
+    val energyNetRegenPerSecond: Double get() = energy?.let { it.regeneration * 60.0 } ?: 0.0
+    val submergedMoveSpeed: Double? get() = effectiveSubmersible?.submergedSpeed
+
+    val canAttackUnits: Boolean
+        get() {
+            val profile = combat ?: return false
+            val named = profile.namedWeapons?.ordered ?: return true
+            return named.any { it.canShoot && (it.canAttackLandUnits || it.canAttackFlyingUnits || it.canAttackUnderwaterUnits) }
+        }
+
+    val canAttackLandUnits: Boolean
+        get() {
+            val profile = combat ?: return false
+            val named = profile.namedWeapons?.ordered ?: return true
+            return named.any { it.canShoot && it.canAttackLandUnits }
+        }
+
+    val canAttackFlyingUnits: Boolean
+        get() {
+            val profile = combat ?: return false
+            val named = profile.namedWeapons?.ordered ?: return false
+            return named.any { it.canShoot && it.canAttackFlyingUnits }
+        }
+
+    val canAttackUnderwaterUnits: Boolean
+        get() {
+            val profile = combat ?: return false
+            val named = profile.namedWeapons?.ordered ?: return (submarine != null || amphibiousJet != null)
+            return named.any { it.canShoot && it.canAttackUnderwaterUnits }
+        }
+
+    val effectiveMaxAttackRange: Double
+        get() {
+            val profile = combat ?: return pointDefense?.range ?: 0.0
+            val catalog = profile.namedWeapons ?: return profile.attackRange
+            val active = catalog.ordered.filter { it.canShoot }
+            return if (active.isEmpty()) 0.0 else active.maxOf { it.maximumRange ?: profile.attackRange }
+        }
+
+    val effectiveMinAttackRange: Double
+        get() {
+            val profile = combat ?: return 0.0
+            val catalog = profile.namedWeapons ?: return 0.0
+            val active = catalog.ordered.filter { it.canShoot }
+            return if (active.isEmpty()) 0.0 else active.minOf { it.minimumRange }
+        }
+
+    val maxSplashRadius: Double
+        get() {
+            val profile = combat ?: return 0.0
+            val catalog = profile.namedWeapons ?: return projectileSplashRadius(profile.projectile)
+            val active = catalog.ordered.filter { it.canShoot }
+            return if (active.isEmpty()) 0.0 else active.maxOf { projectileSplashRadius(it.projectile) }
+        }
+
+    val theoreticalSingleShotDamage: Double
+        get() {
+            val profile = combat ?: return 0.0
+            val catalog = profile.namedWeapons ?: return projectileShotDamage(profile.projectile)
+            val active = catalog.ordered.filter { it.canShoot }
+            if (active.isEmpty()) return 0.0
+            return primarySharedCooldownGroups(active).sumOf { group ->
+                group.maxOf { projectileShotDamage(it.projectile) }
+            }
+        }
+
+    val theoreticalSustainedDps: Double
+        get() {
+            val profile = combat ?: return 0.0
+            val catalog = profile.namedWeapons
+            if (catalog == null) {
+                val delay = profile.shootDelay
+                return if (delay > 0.0) projectileShotDamage(profile.projectile) * (60.0 / delay) else 0.0
+            }
+            val active = catalog.ordered.filter { it.canShoot }
+            if (active.isEmpty()) return 0.0
+            return primarySharedCooldownGroups(active).sumOf { group ->
+                group.maxOf { weapon ->
+                    val delay = weapon.shootDelay
+                    if (delay > 0.0) projectileShotDamage(weapon.projectile) * (60.0 / delay) else 0.0
+                }
+            }
+        }
+
+    val nuclearOrdnanceCost: Long?
+        get() = nuclearSilo?.let {
+            when (it.kind) {
+                NuclearSiloKind.LAUNCHER -> 11000L
+                NuclearSiloKind.INTERCEPTOR -> 4000L
+            }
+        } ?: customActions?.actions?.firstOrNull { it.ammoProduction != null }?.ammoProduction?.price
+
+    val nuclearOrdnanceRange: ClosedRange<Double>?
+        get() = when {
+            nuclearSilo?.kind == NuclearSiloKind.LAUNCHER -> 260.0..9999.0
+            nuclearSilo?.kind == NuclearSiloKind.INTERCEPTOR -> 0.0..1600.0
+            else -> combat?.namedWeapons?.ordered?.firstNotNullOfOrNull { it.interception?.trackingRange }
+                ?.let { 0.0..it.toDouble() }
+        }
+
+    fun aiIntrospection(): AiUnitIntrospection {
+        val unitCost = (construction?.price ?: build?.price ?: 0L)
+        val rawDps = theoreticalSustainedDps
+        val effectiveDps = aiHints?.effectiveDps ?: rawDps
+        val derivedMicro = if (movement.type == MovementType.NONE) 0.0 else {
+            val speedFactor = (movement.moveSpeed / 2.5).coerceIn(0.0, 1.0)
+            val fragility = 1.0 / (1.0 + (maximumHealth ?: 500.0) / 1000.0)
+            (0.2 + 0.5 * speedFactor + 0.3 * fragility).coerceIn(0.0, 1.0)
+        }
+        return AiUnitIntrospection(
+            unitId = id,
+            cost = unitCost,
+            maxHp = maximumHealth ?: 0.0,
+            shieldCapacity = shield?.maximum?.toDouble() ?: 0.0,
+            movementType = movement.type,
+            moveSpeed = movement.moveSpeed,
+            submergedMoveSpeed = submergedMoveSpeed,
+            fogOfWarSightRange = fogOfWarSightRange,
+            transportSlotsNeeded = transportSlotsNeeded,
+            canConstructUnitsOrBuildings = builder != null,
+            canAttackUnits = canAttackUnits,
+            canAttackLandUnits = canAttackLandUnits,
+            canAttackFlyingUnits = canAttackFlyingUnits,
+            canAttackUnderwaterUnits = canAttackUnderwaterUnits,
+            effectiveMinAttackRange = effectiveMinAttackRange,
+            effectiveMaxAttackRange = effectiveMaxAttackRange,
+            theoreticalSingleShotDamage = theoreticalSingleShotDamage,
+            theoreticalSustainedDps = rawDps,
+            effectiveDps = effectiveDps,
+            effectiveValue = aiHints?.effectiveValue ?: unitCost.toDouble(),
+            targetRole = aiHints?.targetRole,
+            microDemand = aiHints?.microDemand ?: derivedMicro,
+            maxSplashRadius = maxSplashRadius,
+            passiveIncomePerSecond = passiveIncomePerSecond,
+            energyCapacity = energyCapacity,
+            energyNetRegenPerSecond = energyNetRegenPerSecond,
+            nuclearOrdnanceCost = nuclearOrdnanceCost,
+            nuclearOrdnanceRange = nuclearOrdnanceRange,
+        )
+    }
+
+    private fun projectileShotDamage(p: ProjectileProfile): Double {
+        val direct = p.directDamage
+        val area = p.ground?.areaDamage?.toDouble() ?: p.splash?.damage?.toDouble() ?: 0.0
+        return if (p.splash != null) direct + area else maxOf(direct, area)
+    }
+
+    private fun projectileSplashRadius(p: ProjectileProfile): Double =
+        (p.ground?.areaRadius ?: p.splash?.radius ?: 0f).toDouble()
+
+    private fun primarySharedCooldownGroups(weapons: List<NamedWeaponDefinition>): List<List<NamedWeaponDefinition>> {
+        val byName = weapons.associateBy { it.name }
+        fun rootOf(name: String): String {
+            var cur = name
+            val seen = mutableSetOf(cur)
+            while (true) {
+                val next = byName[cur]?.linkDelayWithTurret ?: break
+                if (!seen.add(next)) break
+                cur = next
+            }
+            return cur
+        }
+        return weapons.groupBy { rootOf(it.name) }.values.toList()
+    }
     val movementCollision: MovementCollisionShape = movementCollision ?: MovementCollisionShape.Circle(radius)
     internal val contactBufferCollision = this.movementCollision.contactBufferOutline()
     internal val locomotionStates: SubmersibleLocomotion?
@@ -301,7 +481,8 @@ data class HoverProfile(val targetHeight: Double = 4.0, val heightDrift: Double 
 }
 
 data class FlightProfile(val targetHeight: Double, val heightDrift: Double,
-    val heightChangeRate: Double, val startingHeightOffset: Double, val landWhenStationary: Boolean = false) {
+    val heightChangeRate: Double, val startingHeightOffset: Double, val landWhenStationary: Boolean = false,
+    val slowDeathFall: Boolean = false) {
     fun isValid(): Boolean = listOf(targetHeight, heightDrift, heightChangeRate, startingHeightOffset).all { it.isFinite() } &&
         targetHeight >= 0.0 && heightDrift >= 0.0 && startingHeightOffset >= 0.0 &&
         (targetHeight + heightDrift).isFinite() && (heightChangeRate == -1.0 || heightChangeRate >= 0.0)
@@ -337,7 +518,12 @@ data class ArmorProfile(val reduction: Double, val minimumDamage: Double = 1.0) 
 }
 
 /** Actual shield capacity and per-simulation-time regeneration, separate from hit display. */
-data class ShieldProfile(val maximum: Float, val regeneration: Float, val startAtZero: Boolean = false) {
+data class ShieldProfile(
+    val maximum: Float,
+    val regeneration: Float,
+    val startAtZero: Boolean = false,
+    val directional: Boolean = false,
+) {
     fun isValid(): Boolean = maximum.isFinite() && maximum > 0f && regeneration.isFinite() && regeneration >= 0f
 }
 
@@ -381,18 +567,23 @@ data class BuildingProfile(val footprint: BuildingFootprint, val backImagePath: 
 class BuilderProfile(buildingTypeIds: List<String>, val range: Float = 85f,
     val preparation: Float = 30f, val decay: Float = 1.3f, val repairRate: Float = .2f,
     val buildSpeedMultiplier: Float = 1f, val mainNanoTurret: String? = null,
-    nanoConstructionTypes: Set<String> = emptySet(), val independentNanoTurnSpeed: Float? = null) {
+    nanoConstructionTypes: Set<String> = emptySet(), val independentNanoTurnSpeed: Float? = null,
+    val buildingRangeBonus: Float = 0f) {
     val buildingTypeIds: List<String> = Collections.unmodifiableList(ArrayList(buildingTypeIds))
     val nanoConstructionTypes: Set<String> = Collections.unmodifiableSet(LinkedHashSet(nanoConstructionTypes))
 }
 data class ConstructionProfile(val price: Long, val rate: Float)
+
+/** Non-constructible deployed building form toggled from a mobile unit via custom actions (zero unit ID hardcodes). */
+val UnitDefinition.isDeployableBuildingForm: Boolean
+    get() = building != null && construction == null && customActions != null
 
 /** Cost and rate after an authorized construction action has selected the target. */
 val UnitDefinition.siteConstruction: ConstructionProfile?
     get() = construction ?: build?.takeIf { building == null && movement.type != MovementType.NONE }
         ?.let { ConstructionProfile(it.price, it.rate) }
 
-internal fun UnitDefinition.canConstruct(target: UnitDefinition): Boolean {
+fun UnitDefinition.canConstruct(target: UnitDefinition): Boolean {
     val profile = builder ?: return false
     val construction = when {
         target.id in profile.nanoConstructionTypes -> target.siteConstruction
@@ -403,6 +594,19 @@ internal fun UnitDefinition.canConstruct(target: UnitDefinition): Boolean {
         construction.price >= 0L && construction.rate.isFinite() && construction.rate > 0f
 }
 enum class FactoryExitProfile { NATIVE_LAND, CUSTOM_MECH, NATIVE_AIR, NATIVE_SEA, CUSTOM_NAUTILUS, NATIVE_EXPERIMENTAL, AUTHORED_MOBILE }
+
+/** Orthogonal air-factory product admission across authored and native flight/transport/recon capabilities. */
+internal fun acceptsNativeAirProduct(product: UnitDefinition): Boolean {
+    if (BomberRules.supports(product)) return true
+    if (product.movement.type != MovementType.AIR) return false
+    return product.transport == TransportProfile.NATIVE_DROPSHIP ||
+        (product.transport == TransportProfile.AUTHORED && product.transportSettings?.isValid() == true) ||
+        product.authoredAirCombat ||
+        (product.combat != null && (product.rotor != null || product.amphibiousJet != null ||
+            (product.afterburn != null && product.combat.projectile.beam != null))) ||
+        (product.combat == null && product.transport == null && product.className == "CustomUnitMetadata" &&
+            product.fogOfWarSightRange >= 15)
+}
 
 /** Author buildings declare their terrain class; native sea factories retain their existing water fallback. */
 val UnitDefinition.foundationMovementType: MovementType
@@ -439,7 +643,8 @@ class UpgradeProfile(actions: List<UpgradeActionProfile>) {
 /** Finite point defense; an attached barrel follows the current module heading. */
 data class PointDefenseProfile(val range: Double = 160.0, val muzzleOffsetX: Double = 0.0,
     val muzzleOffsetY: Double = -13.0, val recharge: Float = .0004f, val cost: Float = .11f,
-    val initialEnergy: Float = 1f, val attachedBarrel: Double? = null, val authored: Boolean = false) {
+    val initialEnergy: Float = 1f, val attachedBarrel: Double? = null, val authored: Boolean = false,
+    val fireSound: FireSoundProfile? = null, val energyUsage: Float = 0f) {
     fun muzzle(position: Position, heading: Double): Position {
         val offset = attachedBarrel?.let { ScreenPlane.displacement(heading, it) } ?: Position(muzzleOffsetX, muzzleOffsetY)
         return Position(position.x + offset.x, position.y + offset.y)
@@ -468,6 +673,7 @@ data class CombatProfile(
     val multiTargeting: Boolean = false,
     val rotateWithBody: Boolean = true,
     val turretTurnDeceleration: Double? = null,
+    val energyUsage: Float = 0f,
 ) {
     /** Bound to this actual immutable definition; replacements never reuse an old unit ID's layout. */
     val weaponAssembly: WeaponAssembly by lazy(LazyThreadSafetyMode.PUBLICATION) { WeaponAssembly.compile(this) }
@@ -506,11 +712,23 @@ data class NamedWeaponDefinition(val name: String, val projectileName: String,
     val energyUsage: Float = 0f, val idleSweep: IdleSweepProfile? = null, val resetTurret: Boolean = true,
     val interception: ProjectileInterceptionProfile? = null,
     val condition: WeaponCondition? = null,
-    val landCondition: WeaponCondition? = null)
+    val landCondition: WeaponCondition? = null,
+    val chargeEffectImagePath: Path? = null)
 
-enum class WeaponCondition { NOT_FLYING, OVER_WATER, SOURCE_FLAG_ZERO_CLEAR }
+enum class WeaponCondition { NOT_FLYING, OVER_WATER, SOURCE_FLAG_ZERO_CLEAR, SUBMERGED, NOT_SUBMERGED }
 
 enum class AttackMovementProfile { BOMBER }
+
+data class ArmAttachment(
+    val name: String,
+    val x: Double,
+    val y: Double,
+    val imagePath: Path? = null,
+    val drawDirOffset: Double = 0.0,
+    val spinRate: Double = 0.0,
+    val drawUnderUnits: Boolean = false,
+    val hidden: Boolean = false,
+)
 
 data class ProjectileInterceptionProfile(val landingRange: Float, val trackingRange: Float, val minimumHeight: Float) {
     internal fun isValid(): Boolean =
@@ -518,21 +736,156 @@ data class ProjectileInterceptionProfile(val landingRange: Float, val trackingRa
             minimumHeight.isFinite() && minimumHeight >= 0f
 }
 
-/** Gameplay trigger identity, never an audio filename or resource-pack decision. */
-enum class FireSoundProfile(val eventId: String, val volume: Float, val pitch: Float = 1f) {
-    TANK("reforge:events/tank-fire", .3f),
-    HOVER("reforge:events/hover-fire", .3f, 1.3f),
-    NAVAL_MAIN("reforge:events/naval-main-fire", .3f),
-    NAVAL_MISSILE("reforge:events/naval-missile-fire", .1f),
-    SCOUT_PLASMA("reforge:events/scout-plasma-fire", .05f),
-    SPIDER_GUN("reforge:events/spider-gun-fire", .3f),
-    SPIDER_GUN_T2("reforge:events/spider-gun-fire", .15f),
-    SPIDER_AA_MISSILE("reforge:events/naval-missile-fire", .3f),
-    SUBMARINE_MISSILE("reforge:events/naval-missile-fire", .8f),
-    ENGINEER_MISSILE("reforge:events/naval-missile-fire", .2f),
-    AMPHIBIOUS_LIGHTNING("reforge:events/amphibious-lightning-fire", .2f),
-    SPIDER_LIGHTNING("reforge:events/spider-lightning-fire", .3f),
+/** Semantic target role tag for the 9% special-unit AI generalization tier (AI Architecture Plan §2.1). */
+enum class AiTargetRole {
+    SINGLE,
+    CROWD,
+    STRUCTURE,
+    ANTI_EXPERIMENTAL;
+
+    companion object {
+        fun parse(raw: String): AiTargetRole? = when (raw.trim()) {
+            "single" -> SINGLE
+            "crowd" -> CROWD
+            "structure" -> STRUCTURE
+            "antiExperimental", "anti_experimental" -> ANTI_EXPERIMENTAL
+            else -> null
+        }
+    }
 }
+
+/** Optional 9% AI equivalent annotations with cost-bounded soft-cap clamping. */
+data class AiHintProfile(
+    val effectiveDps: Double? = null,
+    val effectiveValue: Double? = null,
+    val targetRole: AiTargetRole? = null,
+    val microDemand: Double? = null,
+    val rawEffectiveDps: Double? = null,
+    val rawEffectiveValue: Double? = null,
+    val dpsClamped: Boolean = false,
+    val valueClamped: Boolean = false,
+)
+
+object AiHintClamping {
+    const val MIN_COST_BASIS: Double = 100.0
+    const val MAX_DPS_PER_CREDIT: Double = 0.25
+    const val MIN_DPS_CAP: Double = 25.0
+    const val MAX_VALUE_COST_MULTIPLIER: Double = 2.5
+    const val MIN_VALUE_CAP: Double = 100.0
+
+    fun maxEffectiveDpsForCost(cost: Long): Double =
+        maxOf(MIN_DPS_CAP, maxOf(MIN_COST_BASIS, cost.toDouble()) * MAX_DPS_PER_CREDIT)
+
+    fun maxEffectiveValueForCost(cost: Long): Double =
+        maxOf(MIN_VALUE_CAP, maxOf(MIN_COST_BASIS, cost.toDouble()) * MAX_VALUE_COST_MULTIPLIER)
+
+    fun clamp(
+        unitCost: Long,
+        rawEffectiveDps: Double?,
+        rawEffectiveValue: Double?,
+        targetRole: AiTargetRole?,
+        rawMicroDemand: Double?,
+    ): AiHintProfile? {
+        if (rawEffectiveDps == null && rawEffectiveValue == null && targetRole == null && rawMicroDemand == null) {
+            return null
+        }
+        val dpsCap = maxEffectiveDpsForCost(unitCost)
+        val valueCap = maxEffectiveValueForCost(unitCost)
+        val clampedDps = rawEffectiveDps?.coerceIn(0.0, dpsCap)
+        val clampedValue = rawEffectiveValue?.coerceIn(0.0, valueCap)
+        val clampedMicro = rawMicroDemand?.coerceIn(0.0, 1.0)
+        return AiHintProfile(
+            effectiveDps = clampedDps,
+            effectiveValue = clampedValue,
+            targetRole = targetRole,
+            microDemand = clampedMicro,
+            rawEffectiveDps = rawEffectiveDps,
+            rawEffectiveValue = rawEffectiveValue,
+            dpsClamped = rawEffectiveDps != null && clampedDps != rawEffectiveDps,
+            valueClamped = rawEffectiveValue != null && clampedValue != rawEffectiveValue,
+        )
+    }
+}
+
+/** Public zero-hardcoding Phase IX AI introspection snapshot derived purely from [UnitDefinition]. */
+data class AiUnitIntrospection(
+    val unitId: String,
+    val cost: Long,
+    val maxHp: Double,
+    val shieldCapacity: Double,
+    val movementType: MovementType,
+    val moveSpeed: Double,
+    val submergedMoveSpeed: Double?,
+    val fogOfWarSightRange: Int,
+    val transportSlotsNeeded: Int,
+    val canConstructUnitsOrBuildings: Boolean,
+    val canAttackUnits: Boolean,
+    val canAttackLandUnits: Boolean,
+    val canAttackFlyingUnits: Boolean,
+    val canAttackUnderwaterUnits: Boolean,
+    val effectiveMinAttackRange: Double,
+    val effectiveMaxAttackRange: Double,
+    val theoreticalSingleShotDamage: Double,
+    val theoreticalSustainedDps: Double,
+    val effectiveDps: Double,
+    val effectiveValue: Double,
+    val targetRole: AiTargetRole?,
+    val microDemand: Double,
+    val maxSplashRadius: Double,
+    val passiveIncomePerSecond: Double,
+    val energyCapacity: Float,
+    val energyNetRegenPerSecond: Double,
+    val nuclearOrdnanceCost: Long?,
+    val nuclearOrdnanceRange: ClosedRange<Double>?,
+)
+
+data class SoundPitchRange(val min: Float = 1f, val max: Float = 1f) {
+    init {
+        require(min.isFinite() && max.isFinite() && min > 0f && max >= min) {
+            "Pitch range must be finite positive with max >= min"
+        }
+    }
+}
+
+/** Open data-driven world sound event reference; never an audio filename or client UI sound. */
+data class FireSoundProfile(
+    val eventId: String,
+    val volume: Float,
+    val pitch: Float = 1f,
+    val pitchRange: SoundPitchRange = SoundPitchRange(pitch, pitch),
+) {
+    init {
+        require(eventId.isNotBlank()) { "Sound eventId must not be blank" }
+        require(volume.isFinite() && volume >= 0f) { "Sound volume must be finite nonnegative" }
+        require(pitch.isFinite() && pitch > 0f) { "Sound pitch must be finite positive" }
+    }
+
+    companion object {
+        val TANK = FireSoundProfile("reforge:events/tank-fire", .3f)
+        val HOVER = FireSoundProfile("reforge:events/hover-fire", .3f, 1.3f)
+        val NAVAL_MAIN = FireSoundProfile("reforge:events/naval-main-fire", .3f)
+        val NAVAL_MISSILE = FireSoundProfile("reforge:events/naval-missile-fire", .1f)
+        val SCOUT_PLASMA = FireSoundProfile("reforge:events/scout-plasma-fire", .05f)
+        val SPIDER_GUN = FireSoundProfile("reforge:events/spider-gun-fire", .3f)
+        val SPIDER_GUN_T2 = FireSoundProfile("reforge:events/spider-gun-fire", .15f)
+        val SPIDER_AA_MISSILE = FireSoundProfile("reforge:events/naval-missile-fire", .3f)
+        val SUBMARINE_MISSILE = FireSoundProfile("reforge:events/naval-missile-fire", .8f)
+        val ENGINEER_MISSILE = FireSoundProfile("reforge:events/naval-missile-fire", .2f)
+        val AMPHIBIOUS_LIGHTNING = FireSoundProfile("reforge:events/amphibious-lightning-fire", .2f)
+        val SPIDER_LIGHTNING = FireSoundProfile("reforge:events/spider-lightning-fire", .3f)
+    }
+}
+
+/** Data-driven projectile appearance descriptor for runtime rendering (consumed in ENG-P019-002+). */
+data class ProjectileVisualDescriptor(
+    val key: String? = null,
+    val imagePath: Path? = null,
+    val drawType: Int? = null,
+    val drawSize: Float? = null,
+    val color: String? = null,
+    val frame: Int? = null,
+    val largeHitEffect: Boolean = false,
+)
 
 data class TurretMount(val localX: Double = 0.0, val localY: Double = 0.0)
 data class WeaponRecoil(val offset: Double = -2.0, val outTime: Double = 4.0, val returnTime: Double = 7.0)
@@ -547,7 +900,11 @@ data class ProjectileProfile(val directDamage: Double, val life: Double, val spe
     val ballistic: CustomBallisticProfile? = null, val lightning: Boolean = false,
     val damageModifiers: ProjectileDamageModifiers = ProjectileDamageModifiers(),
     val beam: BeamProfile? = null, val flame: Boolean = false,
-    val steering: ProjectileSteering? = null, val endOfLife: ProjectileProfile? = null)
+    val steering: ProjectileSteering? = null, val endOfLife: ProjectileProfile? = null,
+    val hitSound: FireSoundProfile? = null,
+    val appearance: ProjectileVisualDescriptor? = null,
+    val laserEffect: Boolean = false,
+    val instantReuseLast: Boolean = false)
 
 data class ProjectileSteering(val turnRate: Double, val nearTurnRate: Double?) {
     internal fun isValid(): Boolean = (turnRate == -1.0 || turnRate in 0.0..360.0) &&

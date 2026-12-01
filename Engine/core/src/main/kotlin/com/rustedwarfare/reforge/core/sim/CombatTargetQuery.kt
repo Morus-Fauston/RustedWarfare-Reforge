@@ -39,6 +39,8 @@ internal object CombatTargetQuery {
             WeaponCondition.OVER_WATER -> map.isOverWater(
                 (actor.position.x.toFloat() / map.tileWidth).toInt(), (actor.position.y.toFloat() / map.tileHeight).toInt())
             WeaponCondition.SOURCE_FLAG_ZERO_CLEAR -> !actor.definition.initialWeaponFlagZero
+            WeaponCondition.SUBMERGED -> UnitLocomotion.isSubmerged(actor)
+            WeaponCondition.NOT_SUBMERGED -> !UnitLocomotion.isSubmerged(actor)
         }
 
     /** Common target category envelope for manual intent and gameplay candidate selection. */
@@ -52,18 +54,26 @@ internal object CombatTargetQuery {
             return isFlying(target)
         if (actor.definition.afterburn != null && actor.definition.combat?.projectile?.beam != null) return isFlying(target)
         if (actor.definition.transport == com.rustedwarfare.reforge.core.content.TransportProfile.NAUTILUS_SUBMERGED) {
-            val sub = actor.typeId == "nautilusSubmarine"
+            val sub = actor.definition.movement.type == MovementType.WATER
             if (isFlying(target)) return !sub
             if (isUnderwater(target)) return sub
             return !sub || target.height <= 2.0 && map.isOverWater(
                 (target.position.x.toFloat() / map.tileWidth).toInt(), (target.position.y.toFloat() / map.tileHeight).toInt())
         }
-        if (actor.definition.submarine != null || actor.amphibiousState != null) {
+        if (SubmarineMotion.isSubmersible(actor.definition) || actor.amphibiousState != null) {
             val submerged = UnitLocomotion.isSubmerged(actor)
-            if (isFlying(target)) return !submerged
-            if (isUnderwater(target)) return submerged
-            return !submerged || target.height <= 2.0 && map.isOverWater(
-                (target.position.x / map.tileWidth).toInt(), (target.position.y / map.tileHeight).toInt())
+            val categoryAllowed = when {
+                isFlying(target) -> !submerged
+                isUnderwater(target) -> submerged || (actor.definition.submarine == null && actor.amphibiousState == null)
+                else -> !submerged || target.height <= 2.0 && map.isOverWater(
+                    (target.position.x / map.tileWidth).toInt(), (target.position.y / map.tileHeight).toInt())
+            }
+            if (!categoryAllowed) return false
+            val catalog = actor.definition.combat?.namedWeapons
+            if (actor.definition.submarine == null && actor.amphibiousState == null && catalog != null) {
+                return catalog.ordered.any { it.canShoot && weaponAllows(target, it) && conditionAllows(actor, target, it, map) }
+            }
+            return true
         }
         // Preserve surface intent and non-shooting parent tracking; only the explicit special
         // categories require an actor-wide shooting capability before per-weapon qualification.

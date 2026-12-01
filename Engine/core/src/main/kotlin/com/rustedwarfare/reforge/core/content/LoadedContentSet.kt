@@ -8,13 +8,25 @@ class ContentProvenance internal constructor(val packageId: String, val entryPat
 }
 
 /** A unique final gameplay table; presentation ordering cannot select a winner. */
-class LoadedContentSet internal constructor(packages: List<LoadedContentPack>, units: Map<String, UnitDefinition>,
-    provenance: Map<String, ContentProvenance>, sources: List<ContentSourceIdentity>) {
+class LoadedContentSet internal constructor(
+    packages: List<LoadedContentPack>,
+    units: Map<String, UnitDefinition>,
+    provenance: Map<String, ContentProvenance>,
+    sources: List<ContentSourceIdentity>,
+    unitAliases: Map<String, String> = emptyMap(),
+) {
     val packages: List<LoadedContentPack> = Collections.unmodifiableList(ArrayList(packages))
     val units: Map<String, UnitDefinition> = Collections.unmodifiableMap(LinkedHashMap(units))
     val provenance: Map<String, ContentProvenance> = Collections.unmodifiableMap(LinkedHashMap(provenance))
     val sources: List<ContentSourceIdentity> = Collections.unmodifiableList(ArrayList(sources))
+    val unitAliases: Map<String, String> = Collections.unmodifiableMap(LinkedHashMap(unitAliases))
     val openingPack: LoadedContentPack? = this.packages.singleOrNull { it.opening != null }
+
+    fun resolveUnitId(rawId: String): String? =
+        CoreModCatalog.resolveUnitId(rawId, units, unitAliases)
+
+    fun resolveUnit(rawId: String): UnitDefinition? =
+        resolveUnitId(rawId)?.let { units[it] }
 
     fun verifyStable(): ContentResult<Unit> {
         for (pack in packages) when (val result = pack.verifyStable()) {

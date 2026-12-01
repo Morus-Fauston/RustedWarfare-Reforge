@@ -1,0 +1,126 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "afterburn": {
+    "normalForm": "aaBeamGunship",
+    "boostedForm": "aaBeamGunship_afterburn"
+  },
+  "core": {
+    "name": "aaBeamGunship_afterburn",
+    "class": "CustomUnitMetadata",
+    "displayText": "AA Beam Gunship",
+    "displayText_zh": "AA激光射束战机",
+    "displayDescription": "[[Anti-air particle-beam weapon]] [[Beam weak vs shields]] [[Can not attack land]] [[Slow speed unless using afterburner]]",
+    "displayDescription_zh": "[[拥有对空的激光粒子束武器]] [[激光粒子束可直接破盾破甲]] [[但是不能攻击陆地]] [[速度慢，但可以使用加速装置获得一段时间的加速]]",
+    "price": 6000,
+    "maxHp": 2500,
+    "mass": 20000,
+    "techLevel": 2,
+    "buildSpeed": "35s",
+    "radius": 22,
+    "displayRadius": 22,
+    "energyMax": 6,
+    "energyRegen": -0.02,
+    "energyRegenWhenRecharging": 0.05,
+    "energyNeedsToRechargeToFull": true,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "unit_explode"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/aaBeamGunship/aa.png",
+    "image_wreak": "../assets/aaBeamGunship/aa_dead.png",
+    "image_shadow": "../assets/aaBeamGunship/aa_shadow.png",
+    "image_turret": "../assets/aaBeamGunship/aa_turret.png",
+    "afterburn_trail_image": "../assets/aaBeamGunship/aa_trail.png"
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackFlyingUnits": true,
+    "canAttackLandUnits": false,
+    "canAttackUnderwaterUnits": false,
+    "turretSize": 16,
+    "turretTurnSpeed": 4.2,
+    "maxAttackRange": 280,
+    "shootDelay": 5
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": 0,
+      "y": 2,
+      "image_drawOffsetY": 5,
+      "size": 16,
+      "turnSpeed": 4.2,
+      "turnSpeedAcceleration": 0.3,
+      "delay": 5,
+      "recoilOffset": 0,
+      "energyUsage": 99,
+      "canAttackFlyingUnits": true,
+      "canAttackLandUnits": false,
+      "canAttackUnderwaterUnits": false,
+      "projectile": "beam",
+      "shouldResetTurret": true,
+      "idleSweepAngle": 0,
+      "idleSweepDelay": 100,
+      "idleSweepSpeed": 0.4,
+      "shoot_sound_event": "laser_deflect",
+      "shoot_sound_vol": 0.25
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "beam",
+      "directDamage": 22,
+      "life": 15,
+      "speed": 5,
+      "instant": true,
+      "instantReuseLast": true,
+      "shieldDamageMultiplier": 0.75,
+      "beamImage": "../assets/aaBeamGunship/aa_beam.png",
+      "beamStartImage": "../assets/aaBeamGunship/aa_beam_start.png",
+      "beamEndImage": "../assets/aaBeamGunship/aa_beam_end.png"
+    }
+  ],
+  "movement": {
+    "movementType": "AIR",
+    "moveSpeed": 2.3,
+    "moveAccelerationSpeed": 0.13,
+    "moveDecelerationSpeed": 0.13,
+    "maxTurnSpeed": 1.5,
+    "turnAcceleration": 0.1,
+    "moveSlidingMode": true,
+    "moveIgnoringBody": true,
+    "moveSlidingDir": 50,
+    "reverseSpeedPercentage": 0.1,
+    "targetHeight": 35,
+    "targetHeightDrift": 1,
+    "slowDeathFall": true
+  },
+  "actions": [
+    {
+      "name": "afterBurn",
+      "convertTo": "aaBeamGunship_afterburn",
+      "addActionCooldownTime": "25s",
+      "canPlayerCancel": false,
+      "allowMultipleInQueue": false,
+      "text": "Afterburn"
+    },
+    {
+      "name": "cancelBurn",
+      "convertTo": "aaBeamGunship",
+      "resourceAmount_setValue": 6,
+      "canPlayerCancel": false,
+      "allowMultipleInQueue": false,
+      "text": "Cancel"
+    },
+    {
+      "name": "autoSwitchBack",
+      "convertTo": "aaBeamGunship",
+      "resourceAmount_setValue": 6,
+      "autoTrigger": "ENERGY_EMPTY",
+      "isVisible": false,
+      "canPlayerCancel": false,
+      "allowMultipleInQueue": false
+    }
+  ]
+}

@@ -18,7 +18,8 @@ import kotlin.math.sin
 
 data class WeaponAppearance(val imagePath: Path?, val imageScale: Double,
     val invisible: Boolean = false, val offsetX: Double = 0.0, val offsetY: Double = 0.0,
-    val logicalSize: ImageLogicalSize? = null, val mountX: Double = 0.0, val mountY: Double = 0.0)
+    val logicalSize: ImageLogicalSize? = null, val mountX: Double = 0.0, val mountY: Double = 0.0,
+    val chargeEffectImagePath: Path? = null, val maxWarmup: Double = 0.0)
 internal data class TurretDrawing(val weaponName: String?, val imagePath: Path, val imageScale: Double,
     val pivot: Position, val heading: Double, val logicalSize: ImageLogicalSize? = null) {
     fun drawSize(pixelWidth: Int, pixelHeight: Int) = ImageDrawSize(
@@ -47,7 +48,19 @@ data class UnitAppearance(val displayRadius: Double, val imagePath: Path, val im
     val nuclearSiloKind: NuclearSiloKind? = null, val shadowOffset: Position? = null,
     val slotOverlayImagePath: Path? = null,
     val pointDefense: com.rustedwarfare.reforge.core.content.PointDefenseProfile? = null,
-    val rotatedAmphibiousImages: Set<UnitImageSlot> = emptySet()) {
+    val rotatedAmphibiousImages: Set<UnitImageSlot> = emptySet(),
+    val directionalShield: Boolean = false,
+    val projectileImages: Map<String, Path> = emptyMap(),
+    val arms: List<ArmAttachmentAppearance> = emptyList()) {
+
+    data class ArmAttachmentAppearance(
+        val x: Double,
+        val y: Double,
+        val slot: UnitImageSlot,
+        val drawDirOffset: Double = 0.0,
+        val drawUnderUnits: Boolean = false,
+        val hidden: Boolean = false,
+    )
     internal fun amphibiousImageHeading(slot: UnitImageSlot, heading: Double): Double =
         if (slot in rotatedAmphibiousImages) heading - 90.0 else heading
 
@@ -89,7 +102,7 @@ data class UnitAppearance(val displayRadius: Double, val imagePath: Path, val im
                 val side = Math.toRadians(pose.turretHeading + 90.0)
                 val pivot = Position(pose.pivot.x + sin(forward) * image.offsetY + sin(side) * image.offsetX,
                     pose.pivot.y - cos(forward) * image.offsetY - cos(side) * image.offsetX -
-                        if (unit.energy != null || unit.mechPose != null || unit.attachment != null) unit.height else 0.0)
+                        unit.displayedVerticalShift(includeEnergy = true))
                 TurretDrawing(name, path, image.imageScale, pivot, pose.turretHeading,
                     image.logicalSize ?: logicalImages?.turret?.takeIf { path == turretImagePath })
             } }
@@ -122,7 +135,8 @@ data class UnitAppearance(val displayRadius: Double, val imagePath: Path, val im
         } } ?: 0.0
         val turret = Math.toRadians(unit.turretHeading)
         return Position(unit.position.x + sin(forward) * turretMount.localY + sin(side) * turretMount.localX + sin(turret) * distance,
-            unit.position.y - cos(forward) * turretMount.localY - cos(side) * turretMount.localX - cos(turret) * distance)
+            unit.position.y - cos(forward) * turretMount.localY - cos(side) * turretMount.localX - cos(turret) * distance -
+                unit.displayedVerticalShift(includeEnergy = true))
     }
 }
 
@@ -136,6 +150,7 @@ class SandboxRenderResources private constructor(
     val playerOrder: List<String> = playerTeams.keys.toList(),
     val localPlayerId: String = playerOrder.firstOrNull() ?: "p1",
     private val playerColorOverrides: Map<String, Int> = emptyMap(),
+    val sharedEffects: Map<String, Path> = emptyMap(),
 ) {
     fun withVisuals(visuals: PreparedVisualAssets): SandboxRenderResources {
         visuals.verify()
@@ -149,6 +164,7 @@ class SandboxRenderResources private constructor(
             widthTiles, heightTiles, tileWidth, tileHeight, tileSets, units, playerTeams, visualLayers, playerOrder,
             localPlayerId = nextLocal,
             playerColorOverrides = Collections.unmodifiableMap(LinkedHashMap(overrides)),
+            sharedEffects = sharedEffects,
         )
     }
 
@@ -173,7 +189,16 @@ class SandboxRenderResources private constructor(
             val replacements = image.bindings()
             val mapped = before.withImages(before.imageBindings().map { part, _ ->
                 requireNotNull(replacements.images[part]) { "VISUAL_MAPPING_UNSUPPORTED: unit $id ${part.suffix}" }
-            })
+            }).let { baseMapped ->
+                if (visuals.sharedEffects.isEmpty()) baseMapped else baseMapped.copy(
+                    weaponImages = Collections.unmodifiableMap(baseMapped.weaponImages.mapValues { (_, w) ->
+                        w.copy(chargeEffectImagePath = SpecialVisualEffects.resolveEffectPath(w.chargeEffectImagePath, visuals.sharedEffects))
+                    }),
+                    projectileImages = Collections.unmodifiableMap(baseMapped.projectileImages.mapValues { (_, path) ->
+                        SpecialVisualEffects.resolveEffectPath(path, visuals.sharedEffects) ?: path
+                    }),
+                )
+            }
             if (before.leftWingImagePath == null || before.rightWingImagePath == null) mapped else {
                 val addresses = visuals.resourcePack.unitBindings.getValue(resolvedId).bindings()
                 // Certified PC imports already turned the native sprites clockwise. The native
@@ -188,14 +213,16 @@ class SandboxRenderResources private constructor(
         val mappedTiles = if (useScenarioTerrain) tileSets else resolveTiles(visuals, originalTilesetRoot)
         return SandboxRenderResources(widthTiles, heightTiles, tileWidth, tileHeight,
             Collections.unmodifiableList(mappedTiles), Collections.unmodifiableMap(mappedUnits), playerTeams, visualLayers, playerOrder,
-            localPlayerId = localPlayerId, playerColorOverrides = playerColorOverrides)
+            localPlayerId = localPlayerId, playerColorOverrides = playerColorOverrides,
+            sharedEffects = Collections.unmodifiableMap(LinkedHashMap(visuals.sharedEffects)))
     }
 
     /** Resolves terrain tilesets through ADR-013 four-tier priority even when PreparedVisualAssets is absent. */
     internal fun resolveTileAtlases(visuals: PreparedVisualAssets? = null, originalTilesetRoot: Path? = null): SandboxRenderResources {
         return SandboxRenderResources(widthTiles, heightTiles, tileWidth, tileHeight,
             Collections.unmodifiableList(resolveTiles(visuals, originalTilesetRoot)), units, playerTeams, visualLayers, playerOrder,
-            localPlayerId = localPlayerId, playerColorOverrides = playerColorOverrides)
+            localPlayerId = localPlayerId, playerColorOverrides = playerColorOverrides,
+            sharedEffects = visuals?.sharedEffects ?: sharedEffects)
     }
 
     private fun resolveTiles(visuals: PreparedVisualAssets?, originalTilesetRoot: Path?): List<VisualTileAtlas> = tileSets.map { atlas ->
@@ -276,14 +303,47 @@ class SandboxRenderResources private constructor(
                     unit.combat?.recoil, unit.combat?.shootDelay ?: 0.0,
                     economicBuilding = unit.income != null && unit.construction != null,
                     weaponImages = Collections.unmodifiableMap(drawingOrder
-                        .associate { it.name to WeaponAppearance(it.imagePath, it.imageScale, it.invisible, it.imageOffsetX, it.imageOffsetY, mountX = it.mount.localX, mountY = it.mount.localY) }),
+                        .associate {
+                            it.name to WeaponAppearance(
+                                it.imagePath, it.imageScale, it.invisible, it.imageOffsetX, it.imageOffsetY,
+                                mountX = it.mount.localX, mountY = it.mount.localY,
+                                chargeEffectImagePath = it.chargeEffectImagePath, maxWarmup = it.warmup,
+                            )
+                        }),
                     legImagePath = images.leg, footImagePath = images.foot,
                     rotorImagePath = images.rotor, mechKind = unit.mech?.kind, shadowImagePath = images.shadow,
                     shieldImagePath = images.shield, shieldRadius = unit.radius,
+                    directionalShield = unit.shield?.directional == true,
+                    projectileImages = Collections.unmodifiableMap(buildMap {
+                        unit.combat?.projectile?.appearance?.let { desc ->
+                            desc.imagePath?.let { p -> put(desc.key ?: "1", p) }
+                        }
+                        for (m in mounts) {
+                            m.projectile.appearance?.let { mDesc ->
+                                mDesc.imagePath?.let { p -> put(mDesc.key ?: m.projectileName, p) }
+                            }
+                        }
+                    }),
                     leftWingImagePath = images.leftWing, rightWingImagePath = images.rightWing,
                     beamImagePath = images.beam, beamStartImagePath = images.beamStart, beamEndImagePath = images.beamEnd,
                     afterburnTrailImagePath = images.afterburnTrail,
                     arm1ImagePath = images.arm1, arm2ImagePath = images.arm2, nuclearSiloKind = unit.nuclearSilo?.kind,
+                    arms = Collections.unmodifiableList(unit.arms.mapNotNull { arm ->
+                        val slot = when (arm.imagePath) {
+                            null -> null
+                            unit.arm1ImagePath ?: images.arm1 -> UnitImageSlot.ARM1
+                            unit.arm2ImagePath ?: images.arm2 -> UnitImageSlot.ARM2
+                            else -> null
+                        } ?: return@mapNotNull null
+                        UnitAppearance.ArmAttachmentAppearance(
+                            x = arm.x,
+                            y = arm.y,
+                            slot = slot,
+                            drawDirOffset = arm.drawDirOffset,
+                            drawUnderUnits = arm.drawUnderUnits,
+                            hidden = arm.hidden,
+                        )
+                    }),
                     slotOverlayImagePath = images.slotOverlay,
                     pointDefense = unit.pointDefense,
                     repairRange = if (unit.maintenance != null) unit.builder?.range?.toDouble() ?: 230.0 else null,
@@ -300,6 +360,7 @@ class SandboxRenderResources private constructor(
                         unit.maintenance == com.rustedwarfare.reforge.core.content.MaintenanceProfile.MECH_ENGINEER -> ImageLogicalSize(19, 82)
                         unit.id == "mechFlame" || unit.id == "nautilusSubmarineLand" ||
                             unit.mech?.kind == com.rustedwarfare.reforge.core.content.MechKind.FOUR_LEGGED -> ImageLogicalSize(16, 68)
+                        unit.mech?.kind == com.rustedwarfare.reforge.core.content.MechKind.SIX_LEGGED -> ImageLogicalSize(10, 68)
                         else -> null
                     })
             }), Collections.unmodifiableMap(scenario.players.associate { it.playerId to it.teamId }),

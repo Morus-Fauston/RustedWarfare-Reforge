@@ -1,0 +1,101 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "attackSubmarine",
+    "class": "CustomUnitMetadata",
+    "displayText": "Attack Submarine",
+    "displayText_zh": "潜水艇",
+    "displayDescription": "[[When underwater cannot be attacked by most units]] [[Attacks in-water units]] [[Can surface to also attack land and air units]]",
+    "displayDescription_zh": "[[下潜时可以防止被大多数单位攻击]] [[攻击水面上的单位]] [[可以浮出水面以攻击地面和空中单位]]",
+    "price": 800,
+    "maxHp": 260,
+    "mass": 3000,
+    "techLevel": 1,
+    "buildSpeed": 0.001,
+    "radius": 15,
+    "displayRadius": 13,
+    "fogOfWarSightRange": 15,
+    "death_sound_event": "unit_explode"
+  },
+  "graphics": {
+    "total_frames": 1,
+    "image": "../assets/attackSubmarine/body.png",
+    "image_wreak": "../assets/attackSubmarine/dead.png"
+  },
+  "attack": {
+    "canAttack": true,
+    "canAttackLandUnits": true,
+    "canAttackFlyingUnits": true,
+    "canAttackUnderwaterUnits": true,
+    "maxAttackRange": 250,
+    "shootDelay": 170
+  },
+  "weapons": [
+    {
+      "name": "1",
+      "x": 0,
+      "y": 0,
+      "projectile": "1",
+      "size": 10,
+      "turnSpeed": 2.5,
+      "turnSpeedAcceleration": 0.08,
+      "recoilOffset": 0,
+      "invisible": true,
+      "canAttackCondition": "if not self.isUnderwater",
+      "canAttackLandUnits": true,
+      "canAttackFlyingUnits": true,
+      "canAttackUnderwaterUnits": true,
+      "shoot_sound_event": "missile_fire",
+      "shoot_sound_vol": 0.3
+    },
+    {
+      "name": "2",
+      "x": 0,
+      "y": 0,
+      "projectile": "torpedo",
+      "linkDelayWithTurret": "1",
+      "size": 10,
+      "turnSpeed": 2.5,
+      "turnSpeedAcceleration": 0.08,
+      "recoilOffset": 0,
+      "invisible": true,
+      "canAttackCondition": "if self.isUnderwater",
+      "canAttackLandUnits": true,
+      "canAttackFlyingUnits": false,
+      "canAttackUnderwaterUnits": true,
+      "shoot_sound_event": "missile_fire",
+      "shoot_sound_vol": 0.2
+    }
+  ],
+  "projectiles": [
+    {
+      "name": "1",
+      "directDamage": 42,
+      "life": 190,
+      "speed": 2,
+      "ballistic": true,
+      "ballistic_delaymove_height": 40,
+      "ballistic_height": 60
+    },
+    {
+      "name": "torpedo",
+      "directDamage": 42,
+      "life": 190,
+      "speed": 2,
+      "deflectionPower": -1
+    }
+  ],
+  "movement": {
+    "movementType": "WATER",
+    "moveSpeed": 0.8,
+    "moveAccelerationSpeed": 0.018,
+    "moveDecelerationSpeed": 0.1,
+    "maxTurnSpeed": 1.2,
+    "turnAcceleration": 0.06,
+    "reverseSpeedPercentage": 0.6,
+    "canDive": true,
+    "surfaceHeight": 1.0,
+    "submergedHeight": -8.0,
+    "submergedSpeed": 0.45
+  }
+}

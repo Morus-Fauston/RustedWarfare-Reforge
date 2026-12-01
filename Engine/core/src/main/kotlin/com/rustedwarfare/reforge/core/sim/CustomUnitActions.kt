@@ -13,6 +13,7 @@ import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.RoleCompositionRules
 import com.rustedwarfare.reforge.core.content.GroundLaunchProfile
 import com.rustedwarfare.reforge.core.content.ScoutBotRules
+import com.rustedwarfare.reforge.core.content.isDeployableBuildingForm
 
 /** Immutable queue values participate in the same candidate transaction as the unit. */
 internal data class PendingUnitAction(val action: CustomActionDefinition, val orderId: String, override val progress: Float = 0f,
@@ -30,9 +31,19 @@ internal data class CustomActionState(val queue: List<PendingUnitAction> = empty
 
 /** Finite custom conversion actions; movement orders and same-name weapon state stay on the object. */
 internal object CustomUnitActions {
+    internal fun supportsCustomUnit(definition: UnitDefinition): Boolean =
+        definition.className == "CustomUnitMetadata" &&
+            (definition.building == null || definition.isDeployableBuildingForm) &&
+            definition.afterburn == null &&
+            definition.customActions?.let { profile ->
+                profile.actions.isNotEmpty() &&
+                    profile.actions.map { it.actionId }.distinct().size == profile.actions.size
+            } == true
+
     fun supports(definition: UnitDefinition): Boolean = AaBeamGunship.supports(definition) || Bunker.supports(definition) ||
         NautilusRules.supports(definition) || NavalInterceptionRules.supports(definition) ||
-        ScoutBotRules.supports(definition) || definition.blink != null || RoleCompositionRules.usesRoles(definition)
+        ScoutBotRules.supports(definition) || definition.blink != null || RoleCompositionRules.usesRoles(definition) ||
+        supportsCustomUnit(definition)
 
     fun movementLocked(unit: MutableUnit, head: PendingUnitAction? = unit.customActionState.queue.firstOrNull()): Boolean = head?.let {
         it.progress > 0f && it.action.cannotMove
@@ -73,7 +84,9 @@ internal object CustomUnitActions {
                     !(action.blinkWork is BlinkWork.Teleport && unit.definition.blink?.locked == true) &&
                     (action.ammoProduction == null || input.nukesEnabled && hasAmmoQueueRoom(unit, action, queue)))
         }
-        val stockpile = unit.ordnance.ammo.takeIf { profile.actions.any { it.ammoProduction != null } }
+        val exposesAmmo = profile.actions.any { it.ammoProduction != null } ||
+            unit.definition.combat?.namedWeapons?.ordered?.any { it.interception != null } == true
+        val stockpile = unit.ordnance.ammo.takeIf { exposesAmmo }
         return UnitActionsObservation(immutable(actions), unit.customActionState.automaticCooldown, stockpile,
             immutable(queue.filter { it.target != null || it.action.ammoProduction != null || it.action.blinkWork != null ||
                 RoleCompositionRules.usesRoles(unit.definition) && it.action.targetTypeId != null }
@@ -258,7 +271,9 @@ internal object CustomUnitActions {
             SubmarineMotion.isSubmersible(old)
         val health = (checkNotNull(unit.health).toFloat() / checkNotNull(unit.definition.maximumHealth).toFloat() *
             checkNotNull(target.maximumHealth).toFloat()).toDouble()
-        val energy = target.energy?.let { unit.energy / checkNotNull(old.energy).maximum * it.maximum } ?: 0f
+        val energy = target.energy?.let { next ->
+            old.energy?.let { prev -> unit.energy / prev.maximum * next.maximum } ?: next.maximum
+        } ?: 0f
         val shield = UnitShield.afterConversion(unit, target.shield)
         require(health.isFinite() && energy.isFinite() && shield.isFinite()) { "Converted resources must remain finite" }
         unit.typeId = target.id
@@ -266,6 +281,30 @@ internal object CustomUnitActions {
         unit.health = health
         unit.energy = energy
         unit.shield = shield
+        unit.pointDefense = target.pointDefense?.let { nextPd ->
+            unit.pointDefense ?: MutablePointDefense(nextPd.initialEnergy, nextPd.initialEnergy <= 0f)
+        }
+        val prevNamed = unit.namedWeapons
+        val nextNamed = target.combat?.namedWeapons?.let { catalog ->
+            val map = LinkedHashMap<String, MutableCombat>(catalog.ordered.size)
+            for (weapon in catalog.ordered) {
+                // Distinct MutableCombat instances prevent slot aliasing when weapon order changes across conversions.
+                map[weapon.name] = prevNamed?.get(weapon.name) ?: MutableCombat(unit.heading)
+            }
+            map
+        }
+        unit.combat = when {
+            target.combat == null -> null
+            nextNamed != null -> nextNamed.values.first()
+            else -> unit.combat ?: MutableCombat(unit.heading)
+        }
+        unit.namedWeapons = nextNamed
+        if (target.combat == null) {
+            unit.attackCommand = null
+            unit.sharedWeaponTargetId = null
+            unit.tacticalCombatTargetId = null
+        }
+        unit.builderRuntime = target.builder?.let { unit.builderRuntime ?: BuilderRuntime.initial(target) }
         unit.mechState = when {
             target.mech == null -> null
             unit.mechState?.feet?.size == target.mech.legs.size -> unit.mechState
@@ -273,9 +312,11 @@ internal object CustomUnitActions {
         }
         if (old.movement.type != target.movement.type) {
             unit.cancelRoute()
-            if (RoleCompositionRules.usesRoles(target) && target.movement.type == MovementType.NONE) {
+            if (target.movement.type == MovementType.NONE) {
                 unit.speed = 0.0
-                unit.height = 0.0
+                if (target.groundHeight == null) {
+                    unit.height = 0.0
+                }
                 unit.flightVelocity = Position(0.0, 0.0)
             }
         }
@@ -341,6 +382,43 @@ internal object CustomUnitActions {
         return removed.filter { it.cost > 0L }.fold(next) { balance, item ->
             checkNotNull(balance).refund(unit.ownerPlayerId, item.cost)
         }
+    }
+
+    /** Reconciles production ledger specs and refunds any non-blink queued actions dropped after conversion. */
+    fun reconcilePostConversion(
+        unit: MutableUnit,
+        before: UnitDefinition,
+        definitions: Map<String, UnitDefinition>,
+        queueBefore: List<PendingUnitAction>,
+        completedAction: Boolean,
+        ledger: ProductionLedger?,
+    ): ProductionLedger? {
+        var next = if (before.blink != null || unit.definition.blink != null) {
+            reconcileBlinkConversion(unit, ledger)
+        } else ledger
+        val afterQueue = if (unit.definition.production != null) next?.actionQueue(unit.unitId).orEmpty()
+            else unit.customActionState.queue
+        val retainedOrderIds = afterQueue.mapTo(HashSet()) { it.orderId }
+        val completedOrderId = if (completedAction) queueBefore.firstOrNull()?.orderId else null
+        for (item in queueBefore) {
+            if (item.action.blinkWork == null && item.cost > 0L &&
+                item.orderId != completedOrderId && item.orderId !in retainedOrderIds
+            ) {
+                next = checkNotNull(next).refund(unit.ownerPlayerId, item.cost)
+            }
+        }
+        val nextProd = unit.definition.production
+        if (next != null && before.production != nextProd && nextProd != null) {
+            next = next.replaceFactory(
+                unit.unitId,
+                FactoryProductionSpec(
+                    unit.ownerPlayerId,
+                    nextProd.unitTypeIds.associateWith { checkNotNull(definitions.getValue(it).build) },
+                    unit.definition.upgrades?.actions.orEmpty(),
+                ),
+            )
+        }
+        return next
     }
 
     fun dropBlinkOnDeath(unit: MutableUnit, ledger: ProductionLedger?): ProductionLedger? {

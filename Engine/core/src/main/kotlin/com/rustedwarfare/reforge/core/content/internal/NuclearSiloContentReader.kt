@@ -31,7 +31,7 @@ internal object NuclearSiloContentReader {
             if (role != null && (!loaded.structured || kind == null || original != null && original != kind))
                 reject(ContentErrorCode.UNSUPPORTED_FEATURE, path, "core", "ordnanceRole", role,
                     reason = "Expected a structured launcher or interceptor role consistent with the reserved ID")
-            if (kind == null || original == null && !id.matches(Regex("[a-z][a-z0-9_.-]*")))
+            if (kind == null || original == null && !id.matches(ContentPatterns.UNIT_ID_REGEX))
                 reject(ContentErrorCode.UNSUPPORTED_FEATURE, path, "core", "name", id,
                     reason = "Expected a qualified native ID or a stable authored ID with a declared ordnance role")
             only("movementType", "NONE")

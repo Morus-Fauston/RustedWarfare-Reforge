@@ -48,6 +48,7 @@ internal object ContentPackComposer {
         val units = linkedMapOf<String, UnitDefinition>()
         val provenance = linkedMapOf<String, ContentProvenance>()
         val sources = linkedMapOf<Path, ContentSourceIdentity>()
+        val unitAliases = linkedMapOf<String, String>()
         for (pack in ordered) {
             for ((id, unit) in pack.units) {
                 val previous = provenance[id]
@@ -60,6 +61,13 @@ internal object ContentPackComposer {
                 units[id] = unit
                 provenance[id] = ContentProvenance(pack.id, pack.unitFiles[id] ?: pack.manifest,
                     previous?.let { it.replacedPackageIds + it.packageId }.orEmpty())
+                for (alias in unit.overrideAndReplace) {
+                    val trimmed = alias.trim()
+                    if (trimmed.isNotEmpty()) {
+                        unitAliases[trimmed] = id
+                        unitAliases.putIfAbsent(trimmed.lowercase(), id)
+                    }
+                }
             }
             for (source in pack.sources) {
                 val previous = sources.putIfAbsent(source.path, source)
@@ -113,11 +121,7 @@ internal object ContentPackComposer {
                 if (unit.className == "AuthoredBuilding" && (!AuthorFactoryRules.body(unit) ||
                         !AuthorFactoryRules.accepts(production.exitProfile, product)))
                     bad(target, "productionUnits", "Author factory foundation and product capabilities must match the selected existing exit")
-                if (production.exitProfile == FactoryExitProfile.NATIVE_AIR &&
-                    !BomberRules.supports(product) &&
-                    (product.movement.type != MovementType.AIR ||
-                        product.transport != TransportProfile.NATIVE_DROPSHIP &&
-                        (product.rotor == null && product.amphibiousJet == null && product.combat?.projectile?.beam == null || product.combat == null)))
+                if (production.exitProfile == FactoryExitProfile.NATIVE_AIR && !acceptsNativeAirProduct(product))
                     bad(target, "productionUnits", "Air factory targets require a supported native flight or air transport capability")
                 if (production.exitProfile == FactoryExitProfile.CUSTOM_MECH &&
                     (target == "builder" && product.builder == null || target == "mechGun" && product.mech == null))
@@ -135,6 +139,6 @@ internal object ContentPackComposer {
                 invalid.field, invalid.targetId, "Expected compatible resource-pool forms with valid paired conversion actions")
             throw ContentReadException(origin?.locate(error, "[$section].${invalid.field}") ?: error)
         }
-        return LoadedContentSet(ordered, units, provenance, sources.values.toList())
+        return LoadedContentSet(ordered, units, provenance, sources.values.toList(), unitAliases)
     }
 }

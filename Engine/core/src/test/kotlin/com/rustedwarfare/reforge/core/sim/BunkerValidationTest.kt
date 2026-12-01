@@ -6,7 +6,7 @@ import com.rustedwarfare.reforge.core.content.*
 import kotlin.test.*
 
 class BunkerValidationTest {
-    @Test fun a_finite_but_unqualified_bunker_weapon_cannot_enter_the_simulation() = WaterTestScene.withMap { map ->
+    @Test fun a_data_driven_bunker_weapon_is_admitted_while_unqualified_height_or_actions_are_rejected() = WaterTestScene.withMap { map ->
         val scene = BunkerScene.scenario(map)
         val source = scene.unitDefinitions.getValue("mechBunker")
         val weapon = source.combat!!
@@ -14,13 +14,21 @@ class BunkerValidationTest {
         val changed = weapon.copy(projectile = projectile, namedWeapons = WeaponCatalog(weapon.namedWeapons!!.ordered.map {
             it.copy(projectile = projectile)
         }))
-        val modified = UnitDefinition(source.id, source.className, source.radius, source.displayRadius, source.totalFrames,
+        val dataDriven = UnitDefinition(source.id, source.className, source.radius, source.displayRadius, source.totalFrames,
             source.imagePath, source.imageScale, source.movement, source.retainedUnconsumed, source.fogOfWarSightRange,
             combat = changed, building = source.building, build = source.build, mech = source.mech,
             shadowImagePath = source.shadowImagePath, shield = source.shield, shieldImagePath = source.shieldImagePath,
             customActions = source.customActions, groundHeight = source.groundHeight)
-        val result = SimulationContext.initialize(scene.copy(unitDefinitions = scene.unitDefinitions + (source.id to modified)))
-        if (result is InitResult.Accepted) result.context.close()
-        assertEquals("unsupported-unit-actions", assertIs<InitResult.Rejected>(result).error.code)
+        val admitted = SimulationContext.initialize(scene.copy(unitDefinitions = scene.unitDefinitions + (source.id to dataDriven)))
+        assertIs<InitResult.Accepted>(admitted).context.close()
+
+        val badHeight = UnitDefinition(source.id, source.className, source.radius, source.displayRadius, source.totalFrames,
+            source.imagePath, source.imageScale, source.movement, source.retainedUnconsumed, source.fogOfWarSightRange,
+            combat = source.combat, building = source.building, build = source.build, mech = source.mech,
+            shadowImagePath = source.shadowImagePath, shield = source.shield, shieldImagePath = source.shieldImagePath,
+            customActions = source.customActions, groundHeight = GroundHeightProfile(Float.NaN))
+        val rejected = SimulationContext.initialize(scene.copy(unitDefinitions = scene.unitDefinitions + (source.id to badHeight)))
+        if (rejected is InitResult.Accepted) rejected.context.close()
+        assertEquals("unsupported-unit-actions", assertIs<InitResult.Rejected>(rejected).error.code)
     }
 }

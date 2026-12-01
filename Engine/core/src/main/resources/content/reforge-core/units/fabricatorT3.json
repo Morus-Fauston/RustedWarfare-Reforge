@@ -1,0 +1,66 @@
+{
+  "format": "rw-reforge.unit.v2",
+  "core": {
+    "name": "fabricatorT3",
+    "class": "CustomUnitMetadata",
+    "displayLocaleKey": "fabricator",
+    "displayText": "Fabricator",
+    "displayText_zh": "资源制造仪",
+    "displayDescription": "[[Generates credits 4 times slower than extractors.]] [[Upgradable]]",
+    "displayDescription_zh": "[[生成资源比资源抽取器慢4倍]] [[可升级]]",
+    "isBuilding": true,
+    "radius": 20,
+    "displayRadius": 20,
+    "footprint": "-1,-1,1,1",
+    "constructionFootprint": "-1,-1,1,1",
+    "buildingToFootprintOffsetX": 10,
+    "buildingToFootprintOffsetY": 10,
+    "mass": 9000,
+    "techLevel": 2,
+    "maxHp": 2200,
+    "price": 14100,
+    "buildSpeed": 0.0003,
+    "fogOfWarSightRange": 15,
+    "generation_credits": 14,
+    "generation_delay": 40,
+    "death_sound_event": "building_explode"
+  },
+  "abilities": [
+    {
+      "name": "deathExplosion",
+      "type": "deathExplosion",
+      "effect": "ordinary",
+      "damage": 850,
+      "radius": 90,
+      "expandTicks": 35
+    }
+  ],
+  "graphics": {
+    "total_frames": 3,
+    "image": "../assets/fabricator/fabricator3.png",
+    "image_wreak": "../assets/fabricator/fabricator-dead.png"
+  },
+  "movement": {
+    "movementType": "NONE",
+    "moveSpeed": 0,
+    "maxTurnSpeed": 0,
+    "moveAccelerationSpeed": 0,
+    "moveDecelerationSpeed": 0,
+    "turnAcceleration": 0
+  },
+  "attack": {
+    "canAttack": false,
+    "canAttackFlyingUnits": false,
+    "canAttackLandUnits": false,
+    "canAttackUnderwaterUnits": false,
+    "maxAttackRange": 0
+  },
+  "ai": {
+    "buildPriority": 0.03,
+    "noneInBaseExtraPriority": 0.04,
+    "noneGlobalExtraPriority": 0.1,
+    "maxEachBase": 1,
+    "maxGlobal": 5,
+    "upgradedFrom": "fabricatorT1"
+  }
+}

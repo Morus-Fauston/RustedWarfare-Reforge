@@ -38,7 +38,7 @@ internal object BomberContentReader {
             fun value(section: String, field: String) = requiredContentField(loaded.values[section]?.get(field),
                 path, section, field, "Required bomber field")
             val identity = value("core", "name")
-            val authored = loaded.structured && identity.matches(Regex("[a-z][a-z0-9_.-]*"))
+            val authored = loaded.structured && identity.matches(ContentPatterns.UNIT_ID_REGEX)
             for ((section, values) in expected) for ((field, wanted) in values) {
                 val actual = value(section, field)
                 val number = wanted.toDoubleOrNull()

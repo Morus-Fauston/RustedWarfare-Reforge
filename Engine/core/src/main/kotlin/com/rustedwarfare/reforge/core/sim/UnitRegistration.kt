@@ -18,7 +18,8 @@ internal object UnitRegistration {
         val definition = input.unitDefinitions.getValue(spawn.typeId)
         val chassis = definition.attachmentLayout != null && !spawn.exhibitionPedestal
         val resolvedHeight = when {
-            chassis -> UnitAttachments.OPENING_HEIGHT
+            chassis -> if (spawn.exhibitionKeepAlive || spawn.initialAttachmentOverrides.isNotEmpty()) spawn.height
+                else UnitAttachments.OPENING_HEIGHT
             spawn.initialSubmarineSurfaced == true ->
                 definition.movement.flight?.startingHeightOffset
                     ?: definition.effectiveSubmersible?.surfaceHeight
@@ -103,7 +104,7 @@ internal object UnitRegistration {
             if (customProducer) factory.height else definition.movement.flight?.startingHeightOffset ?: 0.0)
         val reachable = MapBounds.containsHull(input.map, birth.target, birth.heading, definition.movementCollision)
         val born = register(state, input, spawn, identity.objectId, identity.updateKey,
-            ProducedOrigin(factory.unitId, factory.typeId, completed.typeId), birth.protection, identity) { unit ->
+            ProducedOrigin(factory.unitId, factory.typeId, completed.typeId, factory.definition.production?.exitProfile), birth.protection, identity) { unit ->
             if (customProducer) unit.nativeTransportPlacement = true
             val rally = factory.factoryRally.takeIf { factory.definition.production?.rallyEnabled == true }
             if (reachable) {

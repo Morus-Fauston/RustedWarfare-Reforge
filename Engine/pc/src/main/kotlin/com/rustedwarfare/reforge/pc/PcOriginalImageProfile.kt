@@ -42,9 +42,19 @@ internal class PcOriginalImageProfile(val id: String, val jarBytes: Int, val jar
             fun clone(value: JsonValue) = JsonReader().parse(value.toJson(OutputType.json))
             root.get("mappingSources")?.forEach { mapped.get("sources").addChild(clone(it)) }
             root.get("mappingUnitOutputs")?.forEach { mapped.get("unitOutputs").addChild(it.name, clone(it)) }
-            root.get("mappingUnitBindings")?.forEach {
-                mapped.get("unitBindings").remove(it.name)
-                mapped.get("unitBindings").addChild(it.name, clone(it))
+            val unitBindings = mapped.get("unitBindings")
+            root.get("mappingUnitBindings")?.forEach { entry ->
+                var index = 0
+                var child = unitBindings.child
+                while (child != null) {
+                    if (child.name == entry.name) {
+                        unitBindings.remove(index)
+                        break
+                    }
+                    index += 1
+                    child = child.next
+                }
+                unitBindings.addChild(entry.name, clone(entry))
             }
             for (source in mapped.get("sources")) {
                 val pathName = root.get("mappedSourceIds").getString(source.getString("id"))

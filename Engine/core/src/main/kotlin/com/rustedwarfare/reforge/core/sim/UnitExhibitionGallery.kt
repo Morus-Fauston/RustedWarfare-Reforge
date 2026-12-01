@@ -173,7 +173,9 @@ object UnitExhibitionGallery {
         }
         if (def.movement.type == MovementType.WATER ||
             SubmarineMotion.isSubmersible(def) || def.fixedUnderwaterTarget != null ||
-            def.transport == TransportProfile.NATIVE_HOVERCRAFT
+            def.transport == TransportProfile.NATIVE_HOVERCRAFT ||
+            (def.transport == TransportProfile.AUTHORED && def.movement.type == MovementType.HOVER &&
+                def.transportSettings?.unloadTerrain == TransportUnloadTerrain.LAND)
         ) {
             return Zone.NAVAL_AND_SUBMERSIBLE
         }
@@ -262,6 +264,17 @@ object UnitExhibitionGallery {
             movementCollision = if (def.explicitMovementCollision) def.movementCollision else null,
             mass = def.mass,
             explicitMovementCollision = def.explicitMovementCollision,
+            overrideAndReplace = def.overrideAndReplace,
+            aiHints = def.aiHints,
+            deathSound = def.deathSound,
+            displayText = def.displayText,
+            displayTextZh = def.displayTextZh,
+            displayDescription = def.displayDescription,
+            displayDescriptionZh = def.displayDescriptionZh,
+            isBio = def.isBio,
+            showRangeUIGuide = def.showRangeUIGuide,
+            arm1ImagePath = def.arm1ImagePath,
+            arm2ImagePath = def.arm2ImagePath,
         )
     }
 

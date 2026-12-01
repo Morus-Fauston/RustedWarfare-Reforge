@@ -6,9 +6,15 @@ import com.rustedwarfare.reforge.core.sim.UnitObservation
 import java.util.Collections
 
 /** Caller supplies an authorized visible unit; this is also the click and box-selection center. */
-internal fun UnitObservation.displayedBodyPosition(): Position =
-    if (flightPose != null || waterPose != null || hoverPose != null || amphibiousJet != null || mechPose != null || attachment != null)
-        Position(position.x, position.y - height) else position
+internal fun UnitObservation.displayedVerticalShift(includeEnergy: Boolean = false): Double =
+    if (flightPose != null || waterPose != null || hoverPose != null || amphibiousJet != null ||
+        mechPose != null || attachment != null || (includeEnergy && energy != null)
+    ) height else 0.0
+
+internal fun UnitObservation.displayedBodyPosition(): Position {
+    val shift = displayedVerticalShift()
+    return if (shift != 0.0) Position(position.x, position.y - shift) else position
+}
 
 data class FlightUnitFrame(val unitId: String, val bodyX: Float, val bodyY: Float, val bodyRotation: Float,
     val rotorX: Float, val rotorY: Float, val rotorRotation: Float, val drawShadow: Boolean)

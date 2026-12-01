@@ -1,0 +1,467 @@
+{
+  "format": "rw-reforge.content-pack.v2",
+  "id": "reforge:core",
+  "name": "Rusted Warfare Reforge Core",
+  "units": [
+    {
+      "type": "unit",
+      "file": "units/commandCenter.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/builder.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/landFactory.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/landFactoryT2.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechFactory.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechFactoryT2.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_tank.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/hoverTank.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/heavyTank.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/heavyHoverTank.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_laserTank.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_mammothTank.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/missileTank.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/plasmaTank.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/scout.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_artillery.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/heavyArtillery.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechGun.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechFlame.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechHeavyMissile.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechEngineer.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechBunker.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechBunkerDeployed.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechMissile.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechArtillery.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechLaser.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechLightning.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/mechMinigun.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/combatEngineer.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/airFactory.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/airFactoryT2.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_helicopter.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/lightGunship.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_interceptor.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/dropship.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/gunShip.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/amphibiousJet.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/heavyInterceptor.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/spyDrone.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/missileAirship.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/bomber.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/aaBeamGunship.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/aaBeamGunship_afterburn.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/seaFactory.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/seaFactoryT2.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/gunBoat.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/hovercraft.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/builderShip.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/battleShip.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/missileShip.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/attackSubmarine.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/lightSub.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/heavySub.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/heavyAAShip.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/heavyBattleship.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/heavyMissileShip.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/extractorT1.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/extractorT2.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/extractorT3.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/extractorT3_overclocked.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/extractorT3_reinforced.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/fabricatorT1.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/fabricatorT2.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/fabricatorT3.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/outpostT1.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/outpostT2.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/repairbay.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/laserDefence.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/nukeLauncherC.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/antiNukeLauncherC.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_turret_t1.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_turret_t2_gun.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_turret_t3_gun.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_turret_t1_artillery.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_turret_t2_artillery.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_turret_t1_lightning.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_turret_t2_lightning.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_turret_t2_flame.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_antiAirTurret.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_antiAirTurretT2.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_antiAirTurretT3.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/antiAirTurretFlak.json"
+    },
+    {
+      "type": "nautilus",
+      "file": "units/nautilusSubmarine.json"
+    },
+    {
+      "type": "nautilus",
+      "file": "units/nautilusSubmarineSurface.json"
+    },
+    {
+      "type": "nautilus",
+      "file": "units/nautilusSubmarineLand.json"
+    },
+    {
+      "type": "scout-bot",
+      "file": "units/robotCrab.json"
+    },
+    {
+      "type": "scout-bot",
+      "file": "units/robotCrabWater.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_antiairT2.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_antiair.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_antinuke.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_artillery.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_blink.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_emptySlot.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_fabricatorT2.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_fabricator.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_antiairFlak.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_gunturretT2.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_gunturret.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_laserdefense.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_lightning.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_shieldGen.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_smallgunturretT2.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_smallgunturret.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_speedIncomplete.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider_speed.json"
+    },
+    {
+      "type": "modular-spider",
+      "file": "units/modularSpider.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/experimentalLandFactory.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/experimentalHoverTank.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/experiementalCarrier.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/experimentalDropship.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/experimentalGunship.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/experimentalGunshipLanded.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/experimentalSpider.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/c_experimentalTank.json"
+    },
+    {
+      "type": "unit",
+      "file": "units/fireBee.json"
+    }
+  ]
+}
