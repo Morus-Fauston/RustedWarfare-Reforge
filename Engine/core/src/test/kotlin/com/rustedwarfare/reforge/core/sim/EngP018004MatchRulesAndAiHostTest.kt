@@ -2,9 +2,8 @@ package com.rustedwarfare.reforge.core.sim
 
 import com.rustedwarfare.reforge.core.ai.AiCommandSink
 import com.rustedwarfare.reforge.core.ai.AiController
-import com.rustedwarfare.reforge.core.ai.DirectorDirective
+import com.rustedwarfare.reforge.core.ai.AiMatchContext
 import com.rustedwarfare.reforge.core.ai.NoOpAiController
-import com.rustedwarfare.reforge.core.ai.StrategyVector
 import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.knowledge.*
 import kotlin.test.*
@@ -397,15 +396,7 @@ class EngP018004MatchRulesAndAiHostTest {
     }
 
     @Test
-    fun `Phase IX AI host contracts expose AI queues, submit orders, enforce fog-safe resource queries, and emit 5-scalar MacroTelemetry`() {
-        // 1. Structural reflection assertion: MacroTelemetry contains ONLY 5 scalar Double properties (zero coordinates or unit IDs).
-        val nonSyntheticFields = MacroTelemetry::class.java.declaredFields.filter { !it.isSynthetic }
-        assertEquals(5, nonSyntheticFields.size, "MacroTelemetry must have strictly 5 fields: ${nonSyntheticFields.map { it.name }}")
-        assertTrue(
-            nonSyntheticFields.all { it.type == Double::class.javaPrimitiveType },
-            "All 5 MacroTelemetry fields must be primitive Double scalars: ${nonSyntheticFields.map { "${it.name}:${it.type}" }}",
-        )
-
+    fun `AI host contracts expose AI queues, submit orders, inject AiMatchContext, and enforce fog-safe resource queries`() {
         val (defs, maint) = loadPhaseSevenPack()
         val nearPool = 6 to 6       // Inside p2's initial base sight at (160, 160) -> (8, 8)
         val hiddenFogPool = 45 to 45 // Deep in unexplored fog at (910, 910)
@@ -456,17 +447,17 @@ class EngP018004MatchRulesAndAiHostTest {
             assertTrue(initialAiObs.factoryQueues.any { it.factoryId == "p2-fac" }, "PlayerControl.AI must read its own factoryQueues")
             assertTrue(initialAiObs.upgradeQueues.any { it.unitId == "p2-fab" }, "PlayerControl.AI must read its own upgradeQueues")
 
-            // Register a test AiController that queues production, upgrades, sends p2-scout to explore (45, 45), and tests cross-actor rejection
-            var receivedDirective: DirectorDirective? = null
+            // Register a test AiController that captures AiMatchContext, queues production, upgrades, scouts (45, 45), and tests cross-actor rejection
+            var startContext: AiMatchContext? = null
             var observedQueuedItems = 0
             var observedUpgradeItems = 0
             var crossActorRejectedCode: String? = null
             val testController = object : AiController {
-                override val id: String = "test-phase9-probe"
+                override val id: String = "test-ai-probe"
                 private var issuedOpeningOrders = false
 
-                override fun onDirective(directive: DirectorDirective) {
-                    receivedDirective = directive
+                override fun onMatchStart(context: AiMatchContext) {
+                    startContext = context
                 }
 
                 override fun onStep(observation: PlayerObservation, sink: AiCommandSink) {
@@ -500,27 +491,16 @@ class EngP018004MatchRulesAndAiHostTest {
                 }
             }
             ctx.registerAiController(ctx.world, "p2", testController)
-            val directive = DirectorDirective(
-                planning = 0.9,
-                micro = 0.8,
-                noise = 0.15,
-                strategy = StrategyVector(econ = 1.2, tempo = 1.4),
-                overtRatio = 0.25,
-            )
-            ctx.publishDirectorDirective(ctx.world, "p2", directive)
-            assertEquals(directive, receivedDirective)
-
-            val snap0 = ctx.macroTelemetry(ctx.world)
-            assertEquals(0L, snap0.sampledAtStep)
-            assertEquals(setOf("p1", "p2"), snap0.byPlayer.keys)
+            val capturedStart = assertNotNull(startContext)
+            assertEquals("p2", capturedStart.playerId)
+            assertEquals("team-B", capturedStart.teamId)
+            assertTrue(capturedStart.isHostile("p1"))
+            assertFalse(capturedStart.areAllies("p1"))
+            assertEquals(defs.keys, capturedStart.unitIntrospections.keys)
 
             var step = 0L
             while (step < 650L) {
                 ctx.advance(Step(step++, 1.0, "sim-tick"))
-                if (step == 60L) {
-                    // Within 2.0s (120 ticks), macroTelemetry returns cached sample at step 0
-                    assertEquals(0L, ctx.macroTelemetry(ctx.world).sampledAtStep)
-                }
                 if (ctx.observePlayer(ctx.world, "p2").hasKnownResourcePool(hiddenFogPool.first, hiddenFogPool.second)) {
                     break
                 }
@@ -533,17 +513,6 @@ class EngP018004MatchRulesAndAiHostTest {
             assertTrue(postScoutObs.isCellKnown(hiddenFogPool.first, hiddenFogPool.second), "Scout must reveal tile (45, 45)")
             assertTrue(postScoutObs.hasKnownResourcePool(hiddenFogPool.first, hiddenFogPool.second), "Revealed resource pool must now be visible to AI")
             assertEquals(setOf(nearPool, hiddenFogPool), postScoutObs.knownResourcePoolCells().toSet())
-
-            // Ensure >= 120 ticks have passed so MacroTelemetry refreshes at 2.0s cadence
-            while (step <= 125L) {
-                ctx.advance(Step(step++, 1.0, "sim-tick"))
-            }
-            val snapAfter = ctx.macroTelemetry(ctx.world)
-            assertTrue(snapAfter.sampledAtStep >= 120L)
-            val p2Macro = snapAfter.byPlayer.getValue("p2")
-            assertTrue(p2Macro.economicPower > 0.0)
-            assertTrue(p2Macro.totalAssetValue > 0.0)
-            assertTrue(p2Macro.combatMomentum in -1.0..1.0)
         } finally {
             ctx.close()
         }

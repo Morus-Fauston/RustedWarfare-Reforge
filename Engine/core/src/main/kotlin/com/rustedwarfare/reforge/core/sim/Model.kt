@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.navigation.*
 
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.UnitDefinition
+import com.rustedwarfare.reforge.core.content.foundationMovementType
 import com.rustedwarfare.reforge.core.content.isDeployableBuildingForm
 import com.rustedwarfare.reforge.core.content.GroundProjectileProfile
 import com.rustedwarfare.reforge.core.content.NativeMissileProfile
@@ -133,47 +134,30 @@ enum class KnownTerrainKind {
     IMPASSABLE,
 }
 
-/**
- * Desensitized per-player 5-scalar macro telemetry sampled every 2.0s for the omniscient Director
- * (ENG-P018-004 & AI Architecture Plan §1.1).
- *
- * Strictly limited to 5 coordinate-free, unit-type-free scalar `Double` values.
- */
-data class MacroTelemetry(
-    val economicPower: Double,
-    val totalAssetValue: Double,
-    val recentLossSlopePerSec: Double,
-    val combatMomentum: Double,
-    val stalemateSeconds: Double,
-) {
-    init {
-        require(
-            economicPower.isFinite() &&
-                totalAssetValue.isFinite() &&
-                recentLossSlopePerSec.isFinite() &&
-                combatMomentum.isFinite() &&
-                stalemateSeconds.isFinite(),
-        ) { "MacroTelemetry scalars must remain finite" }
-    }
+enum class ConstructionPreviewState {
+    CLEAR,
+    BLOCKED,
+    UNEXPLORED,
 }
 
-class MacroTelemetrySnapshot(
-    val sampledAtStep: Long,
-    val sampledAtTime: Double,
-    byPlayer: Map<String, MacroTelemetry>,
-) {
-    val byPlayer: Map<String, MacroTelemetry> = Collections.unmodifiableMap(LinkedHashMap(byPlayer))
-}
+data class CoreConstructionPreview(
+    val typeId: String,
+    val position: Position,
+    val state: ConstructionPreviewState,
+    val cells: List<Pair<Int, Int>>,
+)
 
 /**
- * Fog-filtered static & player-known terrain mask backing [PlayerObservation]'s safe resource-pool
- * and terrain queries. Unexplored cells (`!known`) physically store `0` so unseen `MapDefinition`
- * truth is never retained inside a player observation object graph.
+ * Fog-filtered static & player-known terrain mask backing [PlayerObservation]'s safe resource-pool,
+ * terrain, and construction-preview queries. Unexplored cells (`!known`) physically store `0` so
+ * unseen `MapDefinition` truth is never retained inside a player observation object graph.
  */
 internal class PlayerAuthorizedTerrainMask(
     val widthTiles: Int,
     val heightTiles: Int,
     private val packedCells: IntArray,
+    val tileWidth: Int = 20,
+    val tileHeight: Int = 20,
 ) {
     fun isCellKnown(column: Int, row: Int): Boolean {
         if (column !in 0 until widthTiles || row !in 0 until heightTiles) return false
@@ -184,6 +168,48 @@ internal class PlayerAuthorizedTerrainMask(
         if (column !in 0 until widthTiles || row !in 0 until heightTiles) return false
         val bits = packedCells[row * widthTiles + column]
         return (bits and BIT_KNOWN) != 0 && (bits and BIT_RESOURCE_POOL) != 0
+    }
+
+    fun isKnownBuildingBlocked(column: Int, row: Int): Boolean {
+        if (column !in 0 until widthTiles || row !in 0 until heightTiles) return false
+        val bits = packedCells[row * widthTiles + column]
+        return (bits and BIT_KNOWN) != 0 && (bits and BIT_BLOCK_BUILDINGS) != 0
+    }
+
+    fun hasKnownAuthorizedBuildingCell(column: Int, row: Int): Boolean {
+        if (column !in 0 until widthTiles || row !in 0 until heightTiles) return false
+        val bits = packedCells[row * widthTiles + column]
+        return (bits and BIT_KNOWN) != 0 && (bits and BIT_AUTHORIZED_BUILDING_CELL) != 0
+    }
+
+    fun isKnownStaticTerrainPassable(column: Int, row: Int, movementType: com.rustedwarfare.reforge.core.content.MovementType): Boolean {
+        if (column !in 0 until widthTiles || row !in 0 until heightTiles) return false
+        val bits = packedCells[row * widthTiles + column]
+        if ((bits and BIT_KNOWN) == 0) return false
+        return when (movementType) {
+            com.rustedwarfare.reforge.core.content.MovementType.NONE -> false
+            com.rustedwarfare.reforge.core.content.MovementType.AIR -> true
+            com.rustedwarfare.reforge.core.content.MovementType.LAND -> (bits and BIT_STATIC_PASS_LAND) != 0
+            com.rustedwarfare.reforge.core.content.MovementType.WATER -> (bits and BIT_STATIC_PASS_WATER) != 0
+            com.rustedwarfare.reforge.core.content.MovementType.HOVER -> (bits and BIT_STATIC_PASS_HOVER) != 0
+            com.rustedwarfare.reforge.core.content.MovementType.OVER_CLIFF -> (bits and BIT_STATIC_PASS_OVER_CLIFF) != 0
+            com.rustedwarfare.reforge.core.content.MovementType.OVER_CLIFF_WATER -> (bits and BIT_STATIC_PASS_OVER_CLIFF_WATER) != 0
+        }
+    }
+
+    fun isKnownFoundationBlocked(column: Int, row: Int, movementType: com.rustedwarfare.reforge.core.content.MovementType): Boolean {
+        if (column !in 0 until widthTiles || row !in 0 until heightTiles) return true
+        val bits = packedCells[row * widthTiles + column]
+        if ((bits and BIT_KNOWN) == 0) return false
+        if ((bits and BIT_BLOCK_BUILDINGS) != 0) return true
+        if ((bits and BIT_RESOURCE_POOL) != 0) return true
+        if (movementType == com.rustedwarfare.reforge.core.content.MovementType.AIR) return false
+        val effectiveType = if (movementType == com.rustedwarfare.reforge.core.content.MovementType.NONE) {
+            com.rustedwarfare.reforge.core.content.MovementType.LAND
+        } else {
+            movementType
+        }
+        return !isKnownStaticTerrainPassable(column, row, effectiveType)
     }
 
     fun knownResourcePoolCells(): List<Pair<Int, Int>> {
@@ -233,6 +259,7 @@ internal class PlayerAuthorizedTerrainMask(
         const val BIT_PASS_HOVER = 1 shl 4
         const val BIT_PASS_OVER_CLIFF = 1 shl 5
         const val BIT_PASS_OVER_CLIFF_WATER = 1 shl 6
+        const val BIT_BLOCK_BUILDINGS = 1 shl 7
         const val KIND_SHIFT = 8
         const val KIND_MASK = 0x7
         const val KIND_UNKNOWN = 0
@@ -240,6 +267,12 @@ internal class PlayerAuthorizedTerrainMask(
         const val KIND_WATER = 2
         const val KIND_CLIFF = 3
         const val KIND_IMPASSABLE = 4
+        const val BIT_STATIC_PASS_LAND = 1 shl 11
+        const val BIT_STATIC_PASS_WATER = 1 shl 12
+        const val BIT_STATIC_PASS_HOVER = 1 shl 13
+        const val BIT_STATIC_PASS_OVER_CLIFF = 1 shl 14
+        const val BIT_STATIC_PASS_OVER_CLIFF_WATER = 1 shl 15
+        const val BIT_AUTHORIZED_BUILDING_CELL = 1 shl 16
     }
 }
 
@@ -985,13 +1018,15 @@ class PlayerObservation internal constructor(
 
     val mapWidthTiles: Int get() = authorizedTerrain?.widthTiles ?: (knowledge?.width ?: 0)
     val mapHeightTiles: Int get() = authorizedTerrain?.heightTiles ?: (knowledge?.height ?: 0)
+    val tileWidth: Int get() = authorizedTerrain?.tileWidth ?: 20
+    val tileHeight: Int get() = authorizedTerrain?.tileHeight ?: 20
 
     /** True only when `(column, row)` is in bounds and already explored (`known == true`) by [playerId]. */
     fun isCellKnown(column: Int, row: Int): Boolean =
         authorizedTerrain?.isCellKnown(column, row) ?: false
 
     /**
-     * Fog-safe resource-pool query for Phase IX AI expansion (`ENG-P018-004` / `ADR-015`).
+     * Fog-safe resource-pool query (`ADR-015`).
      * Unexplored fog cells (`!isCellKnown`) strictly return `false` without consulting `MapDefinition`.
      */
     fun hasKnownResourcePool(column: Int, row: Int): Boolean =
@@ -1011,6 +1046,149 @@ class PlayerObservation internal constructor(
         row: Int,
         movementType: com.rustedwarfare.reforge.core.content.MovementType = com.rustedwarfare.reforge.core.content.MovementType.LAND,
     ): Boolean = authorizedTerrain?.isKnownTerrainPassable(column, row, movementType) ?: false
+
+    /** True when `(column, row)` is explored and carries the map `blockBuildings` tile flag. */
+    fun isKnownBuildingBlocked(column: Int, row: Int): Boolean =
+        authorizedTerrain?.isKnownBuildingBlocked(column, row) ?: false
+
+    /** True when `(column, row)` is explored and blocked for ordinary foundation placement of [movementType]. */
+    fun isKnownFoundationBlocked(
+        column: Int,
+        row: Int,
+        movementType: com.rustedwarfare.reforge.core.content.MovementType = com.rustedwarfare.reforge.core.content.MovementType.LAND,
+    ): Boolean = authorizedTerrain?.isKnownFoundationBlocked(column, row, movementType) ?: false
+
+    /** True when `(column, row)` is explored and occupied by a player-authorized visible or remembered building cell. */
+    fun hasKnownAuthorizedBuildingCell(column: Int, row: Int): Boolean =
+        authorizedTerrain?.hasKnownAuthorizedBuildingCell(column, row) ?: false
+
+    /**
+     * Single-source fog-safe construction placement preview shared by the client HUD and seat AI controllers.
+     *
+     * Validates map bounds, resource-pool requirement, `blockBuildings` and static terrain foundation passability
+     * on explored cells, visible live building footprints, optional own queued build ghosts, and mobile nano-project
+     * body clearance without ever consulting unseen `MapDefinition` or hidden enemy units.
+     */
+    @JvmOverloads
+    fun previewConstruction(
+        typeId: String,
+        order: Position,
+        unitDefinitions: Map<String, com.rustedwarfare.reforge.core.content.UnitDefinition>,
+        constructorUnitIds: Set<String> = emptySet(),
+        checkQueuedSelfOverlap: Boolean = true,
+        replacingConstructorQueue: Boolean = false,
+    ): CoreConstructionPreview? {
+        if (!order.x.isFinite() || !order.y.isFinite()) return null
+        val definition = unitDefinitions[typeId] ?: return null
+        val wTiles = mapWidthTiles
+        val hTiles = mapHeightTiles
+        val tw = tileWidth
+        val th = tileHeight
+        if (wTiles <= 0 || hTiles <= 0 || tw <= 0 || th <= 0) return null
+        val position = ConstructionPlacement.snap(order, definition.building?.anchor)
+        fun cells(point: Position, building: com.rustedwarfare.reforge.core.content.BuildingProfile): List<Pair<Int, Int>> =
+            try {
+                ConstructionPlacement.footprint(
+                    wTiles, hTiles, tw, th,
+                    point, building.placementFootprint, building.anchor,
+                ).cells
+            } catch (_: IllegalArgumentException) {
+                emptyList()
+            }
+        val building = definition.building ?: com.rustedwarfare.reforge.core.content.BuildingProfile(
+            com.rustedwarfare.reforge.core.content.BuildingFootprint(0, 0, 0, 0),
+        )
+        val candidate = cells(position, building)
+        var blocked = candidate.isEmpty() || !ConstructionPlacement.contains(
+            wTiles, hTiles, tw, th, position, definition.radius,
+        )
+        var unknown = false
+        if (building.requiresResourcePool) {
+            val centerCol = if (position.x == wTiles.toDouble() * tw) wTiles - 1
+            else kotlin.math.floor(position.x / tw).toInt()
+            val centerRow = if (position.y == hTiles.toDouble() * th) hTiles - 1
+            else kotlin.math.floor(position.y / th).toInt()
+            if (centerCol !in 0 until wTiles || centerRow !in 0 until hTiles) {
+                blocked = true
+            } else if (!isCellKnown(centerCol, centerRow)) {
+                unknown = true
+            } else if (!hasKnownResourcePool(centerCol, centerRow)) {
+                blocked = true
+            }
+        }
+        for ((col, row) in candidate) {
+            if (col !in 0 until wTiles || row !in 0 until hTiles) {
+                blocked = true
+                continue
+            }
+            if (!isCellKnown(col, row)) {
+                unknown = true
+                continue
+            }
+            if (!building.requiresResourcePool && isKnownFoundationBlocked(col, row, definition.foundationMovementType)) {
+                blocked = true
+            }
+        }
+        val candidateSet = if (candidate.size > 4) candidate.toHashSet() else null
+        fun inCandidate(cell: Pair<Int, Int>): Boolean =
+            if (candidateSet != null) cell in candidateSet else cell in candidate
+
+        if (!blocked && candidate.isNotEmpty()) {
+            val overlapsVisibleBuilding = units.any { unit ->
+                unit.alive && unitDefinitions[unit.typeId]?.building?.let { bld ->
+                    cells(unit.position, bld).any(::inCandidate)
+                } == true
+            }
+            if (overlapsVisibleBuilding) blocked = true
+        }
+        if (!blocked && checkQueuedSelfOverlap && candidate.isNotEmpty()) {
+            val overlapsOwnQueuedBuild = units.any { unit ->
+                unit.alive && unit.ownerPlayerId == playerId &&
+                    (!replacingConstructorQueue || unit.unitId !in constructorUnitIds) &&
+                    unit.tasks.any { task ->
+                        if (task.kind != UnitTaskKind.BUILD) return@any false
+                        val qType = task.buildingTypeId ?: return@any false
+                        val qBuilding = unitDefinitions[qType]?.building ?: return@any false
+                        val qPos = task.snappedBuildPosition(unitDefinitions) ?: task.target ?: return@any false
+                        cells(qPos, qBuilding).any(::inCandidate)
+                    }
+            }
+            if (overlapsOwnQueuedBuild) blocked = true
+        }
+        if (definition.building == null) {
+            val constructors = units.filter { unit ->
+                (constructorUnitIds.isEmpty() || unit.unitId in constructorUnitIds) &&
+                    unit.alive && unit.ownerPlayerId == playerId && unit.carriedBy == null && unit.attachment == null &&
+                    typeId in unitDefinitions[unit.typeId]?.builder?.buildingTypeIds.orEmpty()
+            }
+            if (constructors.all { creator ->
+                    units.any { other ->
+                        val shape = unitDefinitions[other.typeId] ?: return@any false
+                        other.unitId != creator.unitId && other.alive && other.carriedBy == null && other.attachment == null &&
+                            ConstructionPlacement.mobileOverlaps(
+                                position,
+                                definition.radius,
+                                other.position,
+                                shape.radius,
+                                shape.building != null,
+                            )
+                    }
+                }
+            ) {
+                blocked = true
+            }
+        }
+        return CoreConstructionPreview(
+            typeId = typeId,
+            position = position,
+            state = when {
+                blocked -> ConstructionPreviewState.BLOCKED
+                unknown -> ConstructionPreviewState.UNEXPLORED
+                else -> ConstructionPreviewState.CLEAR
+            },
+            cells = Collections.unmodifiableList(candidate),
+        )
+    }
 }
 
 data class SimulationError(val code: String, val message: String)

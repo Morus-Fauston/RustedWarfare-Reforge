@@ -131,6 +131,9 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
                 if (map.isResourcePool(col, row)) {
                     bits = bits or PlayerAuthorizedTerrainMask.BIT_RESOURCE_POOL
                 }
+                if (map.isBuildingBlocked(col, row)) {
+                    bits = bits or PlayerAuthorizedTerrainMask.BIT_BLOCK_BUILDINGS
+                }
                 val kindCode = when {
                     map.isLiquid(col, row) -> PlayerAuthorizedTerrainMask.KIND_WATER
                     map.isCliff(col, row) -> PlayerAuthorizedTerrainMask.KIND_CLIFF
@@ -138,18 +141,30 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
                     else -> PlayerAuthorizedTerrainMask.KIND_LAND
                 }
                 bits = bits or (kindCode shl PlayerAuthorizedTerrainMask.KIND_SHIFT)
+                val staticLandPass = !map.blocking.isBlocked(col, row)
+                val staticWaterPass = !map.waterBlocking.isBlocked(col, row)
+                val staticHoverPass = !map.hoverBlocking.isBlocked(col, row)
+                val staticOverCliffPass = !map.overCliffBlocking.isBlocked(col, row)
+                val staticOverCliffWaterPass = !map.overCliffWaterBlocking.isBlocked(col, row)
+                if (staticLandPass) bits = bits or PlayerAuthorizedTerrainMask.BIT_STATIC_PASS_LAND
+                if (staticWaterPass) bits = bits or PlayerAuthorizedTerrainMask.BIT_STATIC_PASS_WATER
+                if (staticHoverPass) bits = bits or PlayerAuthorizedTerrainMask.BIT_STATIC_PASS_HOVER
+                if (staticOverCliffPass) bits = bits or PlayerAuthorizedTerrainMask.BIT_STATIC_PASS_OVER_CLIFF
+                if (staticOverCliffWaterPass) bits = bits or PlayerAuthorizedTerrainMask.BIT_STATIC_PASS_OVER_CLIFF_WATER
                 val buildingBlocked = authorizedBuildings.isNotEmpty() && (col to row) in authorizedBuildings
-                if (!buildingBlocked) {
-                    if (!map.blocking.isBlocked(col, row)) bits = bits or PlayerAuthorizedTerrainMask.BIT_PASS_LAND
-                    if (!map.waterBlocking.isBlocked(col, row)) bits = bits or PlayerAuthorizedTerrainMask.BIT_PASS_WATER
-                    if (!map.hoverBlocking.isBlocked(col, row)) bits = bits or PlayerAuthorizedTerrainMask.BIT_PASS_HOVER
-                    if (!map.overCliffBlocking.isBlocked(col, row)) bits = bits or PlayerAuthorizedTerrainMask.BIT_PASS_OVER_CLIFF
-                    if (!map.overCliffWaterBlocking.isBlocked(col, row)) bits = bits or PlayerAuthorizedTerrainMask.BIT_PASS_OVER_CLIFF_WATER
+                if (buildingBlocked) {
+                    bits = bits or PlayerAuthorizedTerrainMask.BIT_AUTHORIZED_BUILDING_CELL
+                } else {
+                    if (staticLandPass) bits = bits or PlayerAuthorizedTerrainMask.BIT_PASS_LAND
+                    if (staticWaterPass) bits = bits or PlayerAuthorizedTerrainMask.BIT_PASS_WATER
+                    if (staticHoverPass) bits = bits or PlayerAuthorizedTerrainMask.BIT_PASS_HOVER
+                    if (staticOverCliffPass) bits = bits or PlayerAuthorizedTerrainMask.BIT_PASS_OVER_CLIFF
+                    if (staticOverCliffWaterPass) bits = bits or PlayerAuthorizedTerrainMask.BIT_PASS_OVER_CLIFF_WATER
                 }
                 packed[idx] = bits
             }
         }
-        val built = PlayerAuthorizedTerrainMask(widthTiles, heightTiles, packed)
+        val built = PlayerAuthorizedTerrainMask(widthTiles, heightTiles, packed, tileWidth, tileHeight)
         cachedTerrainMask = CachedTerrainMask(noFog, tRev, buildingRevision, built)
         return built
     }

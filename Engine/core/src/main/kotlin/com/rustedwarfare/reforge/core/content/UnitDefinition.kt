@@ -746,7 +746,7 @@ data class ProjectileInterceptionProfile(val landingRange: Float, val trackingRa
             minimumHeight.isFinite() && minimumHeight >= 0f
 }
 
-/** Semantic target role tag for the 9% special-unit AI generalization tier (AI Architecture Plan §2.1). */
+/** Semantic target role tag for optional unit combat annotations (`ai_targetRole`). */
 enum class AiTargetRole {
     SINGLE,
     CROWD,
@@ -764,7 +764,7 @@ enum class AiTargetRole {
     }
 }
 
-/** Optional 9% AI equivalent annotations with cost-bounded soft-cap clamping. */
+/** Optional unit combat/value hint annotations with cost-bounded soft-cap clamping. */
 data class AiHintProfile(
     val effectiveDps: Double? = null,
     val effectiveValue: Double? = null,
@@ -817,7 +817,7 @@ object AiHintClamping {
     }
 }
 
-/** Public zero-hardcoding Phase IX AI introspection snapshot derived purely from [UnitDefinition]. */
+/** Public read-only unit capability and stat introspection snapshot derived purely from [UnitDefinition]. */
 data class AiUnitIntrospection(
     val unitId: String,
     val cost: Long,

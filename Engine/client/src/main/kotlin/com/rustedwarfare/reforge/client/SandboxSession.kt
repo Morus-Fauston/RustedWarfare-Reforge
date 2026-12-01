@@ -565,7 +565,7 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         return authored?.let { friendly && it.canRepair(targetType) } ?: (explicit || friendly)
     }
 
-    /** Uses only the player's published terrain and visible units, never placement truth. */
+    /** Uses only the player's published terrain and visible units via [PlayerObservation.previewConstruction], never placement truth. */
     @JvmOverloads
     fun previewConstruction(
         typeId: String,
@@ -574,75 +574,24 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         replacingSelectedQueue: Boolean = false,
     ): ConstructionPreview? {
         if (constructionActions.none { it.typeId == typeId } || !order.x.isFinite() || !order.y.isFinite()) return null
-        val map = scenario.map
-        val definition = scenario.unitDefinitions.getValue(typeId)
-        val position = ConstructionPlacement.snap(order, definition.building?.anchor)
-        fun cells(point: Position, building: com.rustedwarfare.reforge.core.content.BuildingProfile): List<Pair<Int, Int>> {
-            return try {
-                ConstructionPlacement.footprint(map.widthTiles, map.heightTiles, map.tileWidth, map.tileHeight,
-                    point, building.placementFootprint, building.anchor).cells
-            } catch (_: IllegalArgumentException) { emptyList() }
-        }
-        val building = definition.building ?: com.rustedwarfare.reforge.core.content.BuildingProfile(
-            com.rustedwarfare.reforge.core.content.BuildingFootprint(0, 0, 0, 0))
-        val candidate = cells(position, building)
-        var blocked = candidate.isEmpty() || !ConstructionPlacement.contains(map.widthTiles, map.heightTiles,
-            map.tileWidth, map.tileHeight, position, definition.radius)
-        var unknown = false
-        if (building.requiresResourcePool) {
-            val centerCol = if (position.x == map.widthTiles.toDouble() * map.tileWidth) map.widthTiles - 1
-                else kotlin.math.floor(position.x / map.tileWidth).toInt()
-            val centerRow = if (position.y == map.heightTiles.toDouble() * map.tileHeight) map.heightTiles - 1
-                else kotlin.math.floor(position.y / map.tileHeight).toInt()
-            if (centerCol !in 0 until map.widthTiles || centerRow !in 0 until map.heightTiles) {
-                blocked = true
-            } else {
-                val centerCell = frame.terrain[centerRow * map.widthTiles + centerCol]
-                if (!centerCell.known) unknown = true
-                else if (!map.isResourcePool(centerCol, centerRow)) blocked = true
-            }
-        }
-        for ((col, row) in candidate) {
-            if (col !in 0 until map.widthTiles || row !in 0 until map.heightTiles) { blocked = true; continue }
-            val cell = frame.terrain[row * map.widthTiles + col]
-            if (!cell.known) { unknown = true; continue }
-            if (!building.requiresResourcePool && map.isFoundationBlocked(col, row, definition.foundationMovementType)) {
-                blocked = true
-            }
-        }
-        if (observation.units.any { unit -> unit.alive && scenario.unitDefinitions.getValue(unit.typeId).building?.let {
-                cells(unit.position, it).any { cell -> cell in candidate }
-            } == true }) blocked = true
-        // ENG-P018-007: Mark cells overlapping any own alive builder's Shift-queued Build footprint as BLOCKED (anti-self-overlap)
-        if (!blocked && checkQueuedSelfOverlap && candidate.isNotEmpty()) {
-            val candidateSet = candidate.toHashSet()
-            val overlapsOwnQueuedBuild = observation.units.any { unit ->
-                unit.alive && unit.ownerPlayerId == localPlayerId &&
-                    (!replacingSelectedQueue || unit.unitId !in selectedIds) &&
-                    unit.tasks.any { task ->
-                        if (task.kind != UnitTaskKind.BUILD) return@any false
-                        val qType = task.buildingTypeId ?: return@any false
-                        val qBuilding = scenario.unitDefinitions[qType]?.building ?: return@any false
-                        val qPos = task.snappedBuildPosition(scenario.unitDefinitions) ?: task.target ?: return@any false
-                        cells(qPos, qBuilding).any { it in candidateSet }
-                    }
-            }
-            if (overlapsOwnQueuedBuild) blocked = true
-        }
-        if (definition.building == null) {
-            val constructors = observation.units.filter { it.unitId in selectedIds && controllable(it) &&
-                typeId in scenario.unitDefinitions.getValue(it.typeId).builder?.buildingTypeIds.orEmpty() }
-            if (constructors.all { creator -> observation.units.any { other ->
-                val shape = scenario.unitDefinitions.getValue(other.typeId)
-                other.unitId != creator.unitId && other.alive && other.carriedBy == null && other.attachment == null &&
-                    ConstructionPlacement.mobileOverlaps(position, definition.radius, other.position, shape.radius, shape.building != null)
-            } }) blocked = true
-        }
-        return ConstructionPreview(typeId, position, when {
-            blocked -> PlacementState.BLOCKED
-            unknown -> PlacementState.UNEXPLORED
-            else -> PlacementState.CLEAR
-        }, java.util.Collections.unmodifiableList(candidate))
+        val corePreview = observation.previewConstruction(
+            typeId = typeId,
+            order = order,
+            unitDefinitions = scenario.unitDefinitions,
+            constructorUnitIds = selectedIds,
+            checkQueuedSelfOverlap = checkQueuedSelfOverlap,
+            replacingConstructorQueue = replacingSelectedQueue,
+        ) ?: return null
+        return ConstructionPreview(
+            typeId = corePreview.typeId,
+            position = corePreview.position,
+            state = when (corePreview.state) {
+                ConstructionPreviewState.CLEAR -> PlacementState.CLEAR
+                ConstructionPreviewState.BLOCKED -> PlacementState.BLOCKED
+                ConstructionPreviewState.UNEXPLORED -> PlacementState.UNEXPLORED
+            },
+            cells = corePreview.cells,
+        )
     }
 
     val selectedUpgrades: List<com.rustedwarfare.reforge.core.content.UpgradeActionProfile>

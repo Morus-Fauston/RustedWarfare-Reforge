@@ -109,6 +109,24 @@ class MapDefinition(
     val ignoredDiagnostics: List<String> = Collections.unmodifiableList(ArrayList(ignoredDiagnostics))
     val mapProperties: Map<String, String> = Collections.unmodifiableMap(LinkedHashMap(mapProperties))
 
+    /**
+     * True when map trigger metadata (`map_info`) or top-level `<map><properties>` sets
+     * `disableAi` or `disable_ai` to a truthy boolean flag.
+     */
+    val isStrategicAiDisabled: Boolean = run {
+        fun findDisableAi(props: Map<String, String>): String? =
+            props.entries.firstOrNull { (k, _) ->
+                val trimmed = k.trim()
+                trimmed.equals("disableAi", ignoreCase = true) || trimmed.equals("disable_ai", ignoreCase = true)
+            }?.value
+
+        val raw = findDisableAi(triggerInfo.properties) ?: findDisableAi(this.mapProperties)
+        when (raw?.trim()?.lowercase()) {
+            "true", "1", "yes", "on" -> true
+            else -> false
+        }
+    }
+
     private val resourcePools: BooleanArray? = resourcePoolsOverride?.copyOf()?.also {
         require(it.size.toLong() == cellCount) { "resourcePoolsOverride size must match map" }
     }
@@ -239,13 +257,18 @@ class MapDefinition(
         else -> blocking
     }
 
+    /** True when cell `(col, row)` explicitly blocks building placement (`blockBuildings` tile property). */
+    fun isBuildingBlocked(col: Int, row: Int): Boolean {
+        if (col !in 0 until widthTiles || row !in 0 until heightTiles) return true
+        val index = row * widthTiles + col
+        return buildingBlockedCells?.get(index)
+            ?: GroundRules.buildingBlocked(tileSets, gids.getOrNull(index) ?: 0)
+    }
+
     /** Authoritative ordinary foundation cell; resource-required buildings check their center separately. */
     fun isFoundationBlocked(col: Int, row: Int, type: MovementType): Boolean {
         if (col !in 0 until widthTiles || row !in 0 until heightTiles) return true
-        val index = row * widthTiles + col
-        val blockBuildings = buildingBlockedCells?.get(index)
-            ?: GroundRules.buildingBlocked(tileSets, gids.getOrNull(index) ?: 0)
-        return blockBuildings ||
+        return isBuildingBlocked(col, row) ||
             (if (type == MovementType.AIR) false else blockingFor(type).isBlocked(col, row)) ||
             isResourcePool(col, row)
     }

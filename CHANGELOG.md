@@ -1,5 +1,44 @@
 # Changelog
 
+## v0.7.0 (2026-12-02 02:27)
+
+### 架构改进
+
+- **AI 公开宿主契约中性化收敛与开局只读上下文注入（`AiHostContracts`、`SimulationContext`、`MatchRuleEngine`、`Model`、`UnitDefinition`、`AiHintContent`）**：
+  - 从公开核心代码与测试中移除实验性策略向量、全局指挥指令与宏观遥测采样接口及注释，保留中性通用的席位级 `AiController`、`AiCommandSink`、`UnitSkillPolicy`、`NoOpAiController` 与基于物理/数值声明派生的 `AiUnitIntrospection` / `AiHintContent`；
+  - 新增只读开局上下文 `AiMatchContext`（含 `AiSeatSummary`、`AiMatchRulesSummary`）并注入 `AiController.onMatchStart`，在严格屏蔽 `SimulationContext` 与 `MapDefinition` 的前提下提供席位身份与盟敌关系、开局静态出生点聚类锚点、只读 `UnitDefinition` 与 `AiUnitIntrospection` 映射、绑定对局种子与席位 ID 的独立确定性 `Random`、以及迷雾隔离的 `AuthorizedNavigationTerrain` 连通域与咽喉拓扑查询。
+
+### 新增
+
+- **`AiCommandSink` 群体共享流场移动入口（`AiHostContracts`、`SimulationContext`）**：
+  - 为 `AiCommandSink` 新增 `submitGroupMove` 与 `submitGroupAttackMove`（支持 `cohortEscort` 同行与 `append` 追加），自动保序去重并强制绑定当前 AI 席位鉴权，对 `>= 2` 个合法本方机动单位直接复用共享流场与并排落位协调。
+- **迷雾安全可建造预检核心单一真源与地图 `disableAi` 开关（`Model`、`PlayerObservationProjector`、`MapDefinition`、`SandboxSession`）**：
+  - 在 `PlayerAuthorizedTerrainMask` 补齐已探索格 `blockBuildings`、各移动域静态可通行位（含建筑 `MovementType.NONE -> LAND` 地基回退）与授权建筑占位标志，并在 `PlayerObservation` 提供单一真源 `previewConstruction`（统一校验地图边界、资源池专属吸附、`blockBuildings` 与地基阻挡、视野内活体建筑重叠、己方待建队列虚影防自叠及机动纳米工程碰撞，未探索黑雾格物理置零绝不泄密），客户端 `SandboxSession.previewConstruction` 全量委托复用该真源；
+  - 在 `MapDefinition` 同时解析 `triggerInfo.properties` 与 `mapProperties` 中的 `disableAi` / `disable_ai` 开关，启用时 `SimulationContext` 跳过战略 AI 控制器与技能策略回调，保留既有命令队列、工厂生产与底层自动还击。
+
+### 技术
+
+- **契约测试与独立代码审阅**：新增核心契约单测 `EngP022001AiHostAndPlacementPreviewTest`（覆盖全 `Engine/` 脱敏静态扫描、群体流场移动与跨席位拒绝、双世界未探黑雾与记忆迷雾新建敌塔零泄密、`AiMatchContext` 确定性随机与咽喉连通域查询、`disableAi` 双入口语义）与客户端单源等价单测 `EngP022001ClientConstructionPreviewParityTest`，同步更新 `EngP018004MatchRulesAndAiHostTest`；通过全量 `:core:test`（459 套件 1735/1735）、`:client:test`（221 套件 776/776）、`NavigationModuleArchitectureGuardTest`、`BatchScenarioWorkerParityTest` 及双根 `workspace_layout.py`（`core/navigation/**` 与 `phase-seven-sandbox/**` 零改动），经全新上下文独立非作者代码整审（`2b6ee1fa`）一次 `APPROVE`（0 Blocking）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiHostContracts.kt` | 收敛公开 AI 宿主契约，新增 `AiMatchContext`、`AiSeatSummary`、`AiMatchRulesSummary` 及 `AiCommandSink` 群体流场移动接口 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/SimulationContext.kt` | 接入 `AiMatchContext` 构造、确定性种子派生、群体流场提交转发与地图 `disableAi` 门控 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MatchRuleEngine.kt` | 移除宏观遥测采样缓存与战损滑窗状态，轻量化 `MatchRuntimeState.fork` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/Model.kt` | 移除遥测 DTO，扩充 `PlayerAuthorizedTerrainMask` 并在 `PlayerObservation` 下沉单源迷雾安全 `previewConstruction` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/PlayerObservationProjector.kt` | 在已探索格投影 `blockBuildings`、静态地基可通行位与授权建筑占位掩码 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/content/MapDefinition.kt` | 新增 `isBuildingBlocked` 与 `isStrategicAiDisabled`（解析 `disableAi` / `disable_ai`） |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/content/UnitDefinition.kt` | 中性化 `AiTargetRole`、`AiHintProfile`、`AiUnitIntrospection` 工程注释 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/content/internal/AiHintContent.kt` | 中性化 `ai_*` 单位提示解析器工程注释 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxSession.kt` | `previewConstruction` 对齐并直接委托 `PlayerObservation.previewConstruction` 核心单一真源 |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/EngP022001AiHostAndPlacementPreviewTest.kt` | **新增** — 核心 AI 宿主脱敏守卫、群体流场、迷雾安全建造预检、`AiMatchContext` 与 `disableAi` 契约测试 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP022001ClientConstructionPreviewParityTest.kt` | **新增** — 客户端与核心建造预检单一真源等价回归测试 |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/EngP018004MatchRulesAndAiHostTest.kt` | 移除旧遥测/指令断言并补充 `AiMatchContext` 契约核验 |
+
+---
+
 ## v0.6.41 (2026-12-02 00:56)
 
 ### 修复

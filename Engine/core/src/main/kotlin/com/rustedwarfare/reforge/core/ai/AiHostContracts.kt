@@ -1,91 +1,99 @@
 package com.rustedwarfare.reforge.core.ai
 
+import com.rustedwarfare.reforge.core.content.AiUnitIntrospection
+import com.rustedwarfare.reforge.core.content.MovementType
+import com.rustedwarfare.reforge.core.content.UnitDefinition
+import com.rustedwarfare.reforge.core.navigation.AuthorizedNavigationTerrain
 import com.rustedwarfare.reforge.core.sim.Action
 import com.rustedwarfare.reforge.core.sim.ActionResult
+import com.rustedwarfare.reforge.core.sim.MatchWinMode
+import com.rustedwarfare.reforge.core.sim.PlayerControl
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
+import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.UnitObservation
 import com.rustedwarfare.reforge.core.sim.WorldHandle
 import java.util.Collections
+import kotlin.random.Random
 
 /**
- * 7-dimensional continuous strategic preference vector S (Phase IX / 3.0 AI Architecture Plan §4).
- * Uses 1.0 as neutral baseline and contains zero unit-ID or coordinate fields.
+ * Read-only summary of a participant seat's team relation and control mode.
  */
-data class StrategyVector(
-    val econ: Double = 1.0,
-    val tech: Double = 1.0,
-    val fortify: Double = 1.0,
-    val tempo: Double = 1.0,
-    val flank: Double = 1.0,
-    val standoff: Double = 1.0,
-    val domainWeights: Map<String, Double> = emptyMap(),
+data class AiSeatSummary(
+    val playerId: String,
+    val teamId: String?,
+    val control: PlayerControl,
+)
+
+/**
+ * Read-only match rule and static grid summary supplied once at match start.
+ */
+data class AiMatchRulesSummary(
+    val winMode: MatchWinMode,
+    val noNukes: Boolean,
+    val incomeMultiplier: Float,
+    val startingCredits: Long,
+    val mapWidthTiles: Int,
+    val mapHeightTiles: Int,
+    val tileWidth: Int,
+    val tileHeight: Int,
 ) {
-    init {
-        require(
-            econ.isFinite() && econ >= 0.0 &&
-                tech.isFinite() && tech >= 0.0 &&
-                fortify.isFinite() && fortify >= 0.0 &&
-                tempo.isFinite() && tempo >= 0.0 &&
-                flank.isFinite() && flank >= 0.0 &&
-                standoff.isFinite() && standoff >= 0.0 &&
-                domainWeights.values.all { it.isFinite() && it >= 0.0 },
-        ) { "StrategyVector components must be finite and nonnegative" }
-    }
-
-    val normalizedDomainWeights: Map<String, Double> =
-        if (domainWeights.isEmpty()) emptyMap() else Collections.unmodifiableMap(LinkedHashMap(domainWeights))
-
-    fun lerp(target: StrategyVector, t: Double): StrategyVector {
-        val alpha = t.coerceIn(0.0, 1.0)
-        val keys = if (normalizedDomainWeights.isEmpty() && target.normalizedDomainWeights.isEmpty()) {
-            emptySet()
-        } else {
-            normalizedDomainWeights.keys + target.normalizedDomainWeights.keys
-        }
-        val mergedDomains = if (keys.isEmpty()) emptyMap() else keys.associateWith { key ->
-            val a = normalizedDomainWeights[key] ?: 1.0
-            val b = target.normalizedDomainWeights[key] ?: 1.0
-            a + (b - a) * alpha
-        }
-        return StrategyVector(
-            econ = econ + (target.econ - econ) * alpha,
-            tech = tech + (target.tech - tech) * alpha,
-            fortify = fortify + (target.fortify - fortify) * alpha,
-            tempo = tempo + (target.tempo - tempo) * alpha,
-            flank = flank + (target.flank - flank) * alpha,
-            standoff = standoff + (target.standoff - standoff) * alpha,
-            domainWeights = mergedDomains,
-        )
-    }
-
-    companion object {
-        val NEUTRAL = StrategyVector()
-    }
+    val nukesEnabled: Boolean get() = !noNukes
 }
 
 /**
- * Pure continuous one-way narrow channel from the omniscient Director to the fog-isolated
- * tactical AI brain (AI Architecture Plan §1.1).
+ * Read-only match-scoped context injected into [AiController.onMatchStart].
  *
- * Intentionally omits discrete wave enums (`HOLD`/`POKE`/`ALL_IN`), coordinates, and unit IDs.
+ * Exposes static content definitions, unit introspections, deterministic per-seat [Random],
+ * static initial spawn anchor coordinates, seat team relations, match rule parameters, and
+ * fog-filtered [AuthorizedNavigationTerrain] topology queries without ever exposing
+ * `SimulationContext` or `MapDefinition`.
  */
-data class DirectorDirective(
-    val planning: Double = 0.7,
-    val micro: Double = 0.6,
-    val noise: Double = 0.2,
-    val strategy: StrategyVector = StrategyVector.NEUTRAL,
-    val overtRatio: Double = 1.0,
+class AiMatchContext internal constructor(
+    val playerId: String,
+    val teamId: String?,
+    seats: List<AiSeatSummary>,
+    initialSpawnPointsByPlayer: Map<String, List<Position>>,
+    unitDefinitions: Map<String, UnitDefinition>,
+    unitIntrospections: Map<String, AiUnitIntrospection>,
+    val random: Random,
+    val rules: AiMatchRulesSummary,
+    private val navigationTerrainLookup: (MovementType) -> AuthorizedNavigationTerrain,
 ) {
-    init {
-        require(planning.isFinite() && planning in 0.0..1.0) { "planning P must be in [0, 1]" }
-        require(micro.isFinite() && micro in 0.0..1.0) { "micro M must be in [0, 1]" }
-        require(noise.isFinite() && noise in 0.0..1.0) { "noise N must be in [0, 1]" }
-        require(overtRatio.isFinite() && overtRatio in 0.0..1.0) { "overtRatio alpha must be in [0, 1]" }
+    val seats: List<AiSeatSummary> = Collections.unmodifiableList(ArrayList(seats))
+    val initialSpawnPointsByPlayer: Map<String, List<Position>> = Collections.unmodifiableMap(
+        LinkedHashMap<String, List<Position>>(initialSpawnPointsByPlayer.size).apply {
+            for ((pid, anchors) in initialSpawnPointsByPlayer) {
+                put(pid, Collections.unmodifiableList(ArrayList(anchors)))
+            }
+        },
+    )
+    val unitDefinitions: Map<String, UnitDefinition> = Collections.unmodifiableMap(LinkedHashMap(unitDefinitions))
+    val unitIntrospections: Map<String, AiUnitIntrospection> = Collections.unmodifiableMap(LinkedHashMap(unitIntrospections))
+
+    private val seatsByPlayerId: Map<String, AiSeatSummary> = this.seats.associateBy { it.playerId }
+
+    /** True when [otherPlayerId] is [playerId] or shares a non-blank, non-neutral team with [playerId]. */
+    fun areAllies(otherPlayerId: String): Boolean {
+        if (otherPlayerId == playerId) return true
+        val selfTeam = teamId?.takeIf { it.isNotBlank() && !it.equals("neutral", ignoreCase = true) } ?: return false
+        val otherSeat = seatsByPlayerId[otherPlayerId] ?: return false
+        return selfTeam == otherSeat.teamId
     }
 
-    companion object {
-        val DEFAULT = DirectorDirective()
+    /** True when [otherPlayerId] is an active non-neutral participant seat hostile to [playerId]. */
+    fun isHostile(otherPlayerId: String): Boolean {
+        if (otherPlayerId == playerId) return false
+        if (otherPlayerId !in seatsByPlayerId) return false
+        return !areAllies(otherPlayerId)
     }
+
+    /**
+     * Returns the fog-isolated [AuthorizedNavigationTerrain] view for [playerId] and [movementType],
+     * providing O(1) connected-component (`componentId`, `isConnected`), clearance-ring, and
+     * choke-point (`isGateThroat`) topology queries without leaking unseen map truth.
+     */
+    fun navigationTerrain(movementType: MovementType = MovementType.LAND): AuthorizedNavigationTerrain =
+        navigationTerrainLookup(movementType)
 }
 
 /**
@@ -99,26 +107,46 @@ interface AiCommandSink {
     fun nextActionId(prefix: String = "ai"): String
 
     fun submit(action: Action): ActionResult
+
+    /**
+     * Submits a coordinated group move for [unitIds] owned by [playerId], reusing shared flow-field
+     * routing and side-by-side landing claims when 2 or more eligible mobile units participate.
+     */
+    fun submitGroupMove(
+        unitIds: Collection<String>,
+        target: Position,
+        cohortEscort: Boolean = false,
+        append: Boolean = false,
+    ): List<ActionResult>
+
+    /**
+     * Submits a coordinated group attack-move for [unitIds] owned by [playerId], reusing shared
+     * flow-field routing and side-by-side landing claims when 2 or more eligible mobile units participate.
+     */
+    fun submitGroupAttackMove(
+        unitIds: Collection<String>,
+        target: Position,
+        cohortEscort: Boolean = false,
+        append: Boolean = false,
+    ): List<ActionResult>
 }
 
 /**
- * Fine-grained escape hatch (1% custom-mod micro hook, AI Architecture Plan §2.1) for deciding
- * when an individual unit triggers custom unit actions without exposing global truth.
+ * Optional per-unit-type skill hook for deciding when an individual unit triggers custom unit
+ * actions using strictly fog-filtered [PlayerObservation].
  */
 fun interface UnitSkillPolicy {
     fun decideAction(observation: PlayerObservation, unit: UnitObservation, sink: AiCommandSink)
 }
 
 /**
- * Pluggable seat-level AI brain consuming strictly fog-filtered [PlayerObservation] and
- * submitting ordinary authorized commands through [AiCommandSink] (ENG-P018-004 / ADR-015).
+ * Pluggable seat-level AI controller consuming strictly fog-filtered [PlayerObservation] and
+ * submitting ordinary authorized commands through [AiCommandSink].
  */
 interface AiController {
     val id: String
 
-    fun onMatchStart(playerId: String) = Unit
-
-    fun onDirective(directive: DirectorDirective) = Unit
+    fun onMatchStart(context: AiMatchContext) = Unit
 
     fun onStep(observation: PlayerObservation, sink: AiCommandSink)
 
@@ -126,8 +154,7 @@ interface AiController {
 }
 
 /**
- * Zero-logic dummy controller backing `IDLE` sandbox dummy seats and Phase VIII AI placeholders
- * before Phase IX tactical AI arrives.
+ * Zero-logic passive controller backing `IDLE` sandbox dummy seats and unconfigured AI slots.
  */
 object NoOpAiController : AiController {
     override val id: String = "noop"

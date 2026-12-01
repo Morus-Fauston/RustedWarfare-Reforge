@@ -4,7 +4,7 @@ import com.rustedwarfare.reforge.core.content.*
 import java.nio.file.Path
 
 /**
- * Shared parser & cost-based soft-cap clamping for the 9% special-unit AI equivalent tags
+ * Shared parser and cost-bounded soft-cap clamping for optional unit hint fields
  * (`ai_effectiveDps`, `ai_effectiveValue`, `ai_targetRole`, `ai_microDemand`) across INI/JSON/Hjson.
  */
 internal object AiHintContent {

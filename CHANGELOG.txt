@@ -1,3 +1,10 @@
+v0.7.0 (2026-12-02 02:27)
+  架构改进: 收敛公开 AI 宿主契约（AiHostContracts/SimulationContext/MatchRuleEngine/Model/UnitDefinition/AiHintContent），清退实验性策略与宏观遥测接口并中性化单位自省注释；新增只读开局上下文 AiMatchContext 注入 AiController.onMatchStart，在屏蔽 SimulationContext 与 MapDefinition 前提下提供席位盟敌关系、静态出生点聚类锚点、只读 UnitDefinition/AiUnitIntrospection、绑定种子与席位的独立确定性 Random 及迷雾隔离 AuthorizedNavigationTerrain 连通域与咽喉查询
+  新增: 为 AiCommandSink 新增单席鉴权的 submitGroupMove 与 submitGroupAttackMove 直接复用共享流场与并排落位；在 PlayerAuthorizedTerrainMask 与 PlayerObservation 下沉迷雾安全可建造预检单一真源 previewConstruction（覆盖 blockBuildings、资源池专属吸附、地基通行回退、可见活体建筑、己方待建虚影防自叠与机动纳米工程碰撞，未探黑雾物理置零），由 SandboxSession.previewConstruction 全量委托复用；在 MapDefinition 与 SimulationContext 接入 triggerInfo/mapProperties 的 disableAi（兼容 disable_ai）开关，跳过战略 AI 步回调并保留既有命令队列、生产与底层自动还击
+  技术: 新增 EngP022001AiHostAndPlacementPreviewTest 与 EngP022001ClientConstructionPreviewParityTest 并更新 EngP018004MatchRulesAndAiHostTest；通过全量 :core:test（459 套件 1735/1735）、:client:test（221 套件 776/776）、NavigationModuleArchitectureGuardTest、BatchScenarioWorkerParityTest 与双根 workspace_layout.py（core/navigation 与 phase-seven-sandbox 零改动），经独立全新上下文非作者代码整审（2b6ee1fa）一次 APPROVE（0 Blocking）
+
+====
+
 v0.6.41 (2026-12-02 00:56)
   修复: 为 quick_test.build_plan 新增可选 cpu_count 参数并透传至 default_test_forks 与 default_gradle_workers，修复 test_quick_test.py 在 4 核 GitHub Actions 云端运行器上因耦合宿主核心数导致的 gradleWorkers 断言失败；补充 16 核（gradleWorkers=3）与 4 核（gradleWorkers=2）双档位确定性单测，本地 82 项 Python 工具与 CI 测试全绿通过
 

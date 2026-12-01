@@ -3,7 +3,6 @@ package com.rustedwarfare.reforge.core.sim
 import com.rustedwarfare.reforge.core.content.FactoryExitProfile
 import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.UnitDefinition
-import com.rustedwarfare.reforge.core.content.siteConstruction
 import com.rustedwarfare.reforge.core.knowledge.AutomaticVision
 import com.rustedwarfare.reforge.core.knowledge.PlayerTerrainKnowledge
 import com.rustedwarfare.reforge.core.knowledge.VisionSnapshot
@@ -14,14 +13,6 @@ import com.rustedwarfare.reforge.core.navigation.TacticalRouteResolution
 import com.rustedwarfare.reforge.core.navigation.UnitLocomotion
 import com.rustedwarfare.reforge.core.navigation.movementBlocked
 import java.util.Collections
-
-internal data class CombatLossSample(
-    val stepIndex: Long,
-    val simTime: Double,
-    val victimPlayerId: String,
-    val killerPlayerId: String?,
-    val assetValue: Double,
-)
 
 internal class MutablePlayerMatchStats(
     val playerId: String,
@@ -75,10 +66,6 @@ internal class MatchRuntimeState(
     var winningPlayerIds: Set<String> = emptySet(),
     var finishedAtStep: Long? = null,
     var finishedAtTime: Double? = null,
-    val recentLosses: ArrayDeque<CombatLossSample> = ArrayDeque(),
-    var lastCombatLossTime: Double = 0.0,
-    var cachedTelemetry: MacroTelemetrySnapshot? = null,
-    var cachedTelemetryStep: Long = Long.MIN_VALUE,
 ) {
     fun fork(): MatchRuntimeState {
         val copiedParticipants = LinkedHashMap<String, MutablePlayerMatchStats>((participants.size * 4) / 3 + 2)
@@ -94,10 +81,6 @@ internal class MatchRuntimeState(
             winningPlayerIds = winningPlayerIds,
             finishedAtStep = finishedAtStep,
             finishedAtTime = finishedAtTime,
-            recentLosses = ArrayDeque(recentLosses),
-            lastCombatLossTime = lastCombatLossTime,
-            cachedTelemetry = cachedTelemetry,
-            cachedTelemetryStep = cachedTelemetryStep,
         )
     }
 
@@ -630,21 +613,6 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
         if (killerPlayerId != null && killerPlayerId != victim.ownerPlayerId && !areAllies(input, victim.ownerPlayerId, killerPlayerId)) {
             runtime.participants[killerPlayerId]?.let { it.unitsKilled += 1 }
         }
-        val value = estimateUnitAssetValue(victim, input)
-        if (value > 0.0) {
-            val nowTime = context.simulationTime
-            runtime.recentLosses.addLast(
-                CombatLossSample(
-                    stepIndex = context.stepIndex,
-                    simTime = nowTime,
-                    victimPlayerId = victim.ownerPlayerId,
-                    killerPlayerId = killerPlayerId,
-                    assetValue = value,
-                ),
-            )
-            pruneLossWindow(runtime, nowTime)
-            runtime.lastCombatLossTime = nowTime
-        }
     }
 
     fun surrenderPlayer(
@@ -667,7 +635,6 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
 
     fun evaluateStepRules(stepIndex: Long, nextTime: Double) {
         val runtime = context.currentStepState.matchRuntime ?: return
-        pruneLossWindow(runtime, nextTime)
         if (!runtime.publishMatchOutcome || runtime.winMode == MatchWinMode.SANDBOX || runtime.outcomeKind != MatchOutcomeKind.ONGOING) {
             return
         }
@@ -836,109 +803,7 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
         return false
     }
 
-    fun macroTelemetrySnapshot(): MacroTelemetrySnapshot {
-        val input = checkNotNull(context.currentScenario)
-        val runtime = context.currentStepState.matchRuntime
-        val step = context.stepIndex
-        val simTime = context.simulationTime
-        if (runtime != null) {
-            val cached = runtime.cachedTelemetry
-            if (cached != null && runtime.cachedTelemetryStep != Long.MIN_VALUE && step - runtime.cachedTelemetryStep < MACRO_SAMPLE_INTERVAL_TICKS) {
-                return cached
-            }
-        }
-        if (runtime != null) pruneLossWindow(runtime, simTime)
-        val ledgerBalances = context.productionLedger?.rawPreciseBalances
-            ?: context.productionLedger?.balances?.mapValues { it.value.toDouble() }
-            ?: emptyMap()
-        val incomeMult = (runtime?.incomeMultiplier ?: input.matchRulesContract?.incomeMultiplier ?: 1.0f).toDouble()
-        val passiveRateByOwner = HashMap<String, Double>()
-        val assetValueByOwner = HashMap<String, Double>()
-        for (unit in context.units.values) {
-            if (!unit.alive || unit.reclaimed) continue
-            if (BuildingWork.isReady(unit)) {
-                val inc = unit.definition.income
-                if (inc != null && inc.period > 0f && inc.credits > 0f) {
-                    val perSec = (inc.credits.toDouble() * incomeMult) * (TICKS_PER_SECOND / inc.period.toDouble())
-                    passiveRateByOwner[unit.ownerPlayerId] = (passiveRateByOwner[unit.ownerPlayerId] ?: 0.0) + perSec
-                }
-            }
-            val valEq = estimateUnitAssetValue(unit, input)
-            if (valEq > 0.0) {
-                assetValueByOwner[unit.ownerPlayerId] = (assetValueByOwner[unit.ownerPlayerId] ?: 0.0) + valEq
-            }
-        }
-        val windowSeconds = minOf(LOSS_WINDOW_SECONDS, maxOf(1.0, simTime / TICKS_PER_SECOND))
-        val staleSec = if (runtime == null) {
-            simTime / TICKS_PER_SECOND
-        } else {
-            ((simTime - runtime.lastCombatLossTime).coerceAtLeast(0.0)) / TICKS_PER_SECOND
-        }
-        val byPlayer = LinkedHashMap<String, MacroTelemetry>()
-        for (player in input.players) {
-            if (!isParticipantPlayer(player)) continue
-            val pid = player.playerId
-            val balance = ledgerBalances[pid] ?: 0.0
-            val netIncomePerSec = passiveRateByOwner[pid] ?: 0.0
-            val economicPower = balance + netIncomePerSec * 30.0
-            val totalAssets = assetValueByOwner[pid] ?: 0.0
-            var takenLoss = 0.0
-            var dealtLoss = 0.0
-            if (runtime != null) {
-                for (sample in runtime.recentLosses) {
-                    if (sample.victimPlayerId == pid) takenLoss += sample.assetValue
-                    if (sample.killerPlayerId != null && areAllies(input, pid, sample.killerPlayerId) && !areAllies(input, pid, sample.victimPlayerId)) {
-                        dealtLoss += sample.assetValue
-                    }
-                }
-            }
-            val lossSlope = takenLoss / windowSeconds
-            val momentum = ((dealtLoss - takenLoss) / (dealtLoss + takenLoss + 1000.0)).coerceIn(-1.0, 1.0)
-            byPlayer[pid] = MacroTelemetry(
-                economicPower = economicPower,
-                totalAssetValue = totalAssets,
-                recentLossSlopePerSec = lossSlope,
-                combatMomentum = momentum,
-                stalemateSeconds = staleSec,
-            )
-        }
-        val snapshot = MacroTelemetrySnapshot(
-            sampledAtStep = step,
-            sampledAtTime = simTime / TICKS_PER_SECOND,
-            byPlayer = byPlayer,
-        )
-        if (runtime != null) {
-            runtime.cachedTelemetry = snapshot
-            runtime.cachedTelemetryStep = step
-        }
-        return snapshot
-    }
-
-    private fun pruneLossWindow(runtime: MatchRuntimeState, currentSimTime: Double) {
-        val cutoff = currentSimTime - LOSS_WINDOW_TICKS
-        while (runtime.recentLosses.isNotEmpty() && runtime.recentLosses.first().simTime < cutoff) {
-            runtime.recentLosses.removeFirst()
-        }
-    }
-
-    private fun estimateUnitAssetValue(unit: MutableUnit, input: Scenario): Double {
-        val def = unit.definition
-        val baseCost = def.build?.price
-            ?: def.siteConstruction?.price
-            ?: def.construction?.price
-            ?: input.maintenanceContract?.basePrices?.get(unit.typeId)
-            ?: 0L
-        if (baseCost <= 0L) return 0.0
-        val completionFactor = unit.constructionProgress.coerceIn(0f, 1f).toDouble()
-        return baseCost.toDouble() * completionFactor
-    }
-
     companion object {
-        private const val TICKS_PER_SECOND = 60.0
-        private const val MACRO_SAMPLE_INTERVAL_TICKS = 120L // 2.0s @ 60Hz
-        private const val LOSS_WINDOW_SECONDS = 15.0
-        private const val LOSS_WINDOW_TICKS = LOSS_WINDOW_SECONDS * TICKS_PER_SECOND
-
         /** Namespace is a fixed public content capability, never a query of live factories or queues. */
         fun productionNamespaceEnabled(input: Scenario): Boolean =
             input.unitDefinitions.values.any { it.production != null }
