@@ -251,6 +251,8 @@ internal class PlayerAuthorizedTerrainMask(
         }
     }
 
+    internal fun copyPackedCells(): IntArray = packedCells.copyOf()
+
     companion object {
         const val BIT_KNOWN = 1 shl 0
         const val BIT_RESOURCE_POOL = 1 shl 1
@@ -273,6 +275,8 @@ internal class PlayerAuthorizedTerrainMask(
         const val BIT_STATIC_PASS_OVER_CLIFF = 1 shl 14
         const val BIT_STATIC_PASS_OVER_CLIFF_WATER = 1 shl 15
         const val BIT_AUTHORIZED_BUILDING_CELL = 1 shl 16
+        const val ALL_DYNAMIC_PASS_BITS =
+            BIT_PASS_LAND or BIT_PASS_WATER or BIT_PASS_HOVER or BIT_PASS_OVER_CLIFF or BIT_PASS_OVER_CLIFF_WATER
     }
 }
 

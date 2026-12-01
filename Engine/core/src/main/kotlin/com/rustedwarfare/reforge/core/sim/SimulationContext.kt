@@ -142,8 +142,32 @@ class SimulationContext internal constructor(
     private var stepBoardingIndexActive: Boolean = false
     private var stepHasAnyLoadTask: Boolean = false
     private val stepLoadActorsByTargetId = HashMap<String, MutableList<MutableUnit>>()
-    private val noFogPlanning get() = steps.current.noFogPlanning
-    private val playerPlanning get() = steps.current.playerPlanning
+    private val stepUnitIterationScratch = ArrayList<MutableUnit>(256)
+    private var stepUnitIterationScratchInUse: Boolean = false
+    private var activePoseUnit: MutableUnit? = null
+    private var activePoseScenario: Scenario? = null
+    private val sharedAcceptsHeight: (Double) -> Boolean = { height ->
+        val u = checkNotNull(activePoseUnit)
+        val sc = checkNotNull(activePoseScenario)
+        val allowed = UnitContact.canChangeHeight(u, height, spatialIndex, sc.map, buildingTerrain)
+        if (!allowed) {
+            val blocked = Event("movement-blocked", u.unitId)
+            if (blocked !in pendingEvents) pendingEvents += blocked
+        }
+        allowed
+    }
+    private val sharedAcceptsSurfacingOrHeight: (Double) -> Boolean = { height ->
+        val u = checkNotNull(activePoseUnit)
+        val sc = checkNotNull(activePoseScenario)
+        val allowed = BuoyantDepenetration.canSurfaceAndDepenetrate(
+            u, height, units, spatialIndex, sc.map, buildingTerrain,
+        )
+        if (!allowed) {
+            val blocked = Event("movement-blocked", u.unitId)
+            if (blocked !in pendingEvents) pendingEvents += blocked
+        }
+        allowed
+    }
     internal var knowledgeStores: Map<String, PlayerTerrainKnowledge>?
         get() = steps.current.knowledgeStores
         set(value) { steps.current.knowledgeStores = value }
@@ -378,6 +402,10 @@ class SimulationContext internal constructor(
         inAiBatchSubmission = false
         aiBatchDirtiedObservation = false
         clearStepBoardingIndex()
+        stepUnitIterationScratch.clear()
+        stepUnitIterationScratchInUse = false
+        activePoseUnit = null
+        activePoseScenario = null
         return CloseResult.Closed
     }
 
@@ -1093,6 +1121,31 @@ class SimulationContext internal constructor(
             steps.current.landingsShortOfBudget = true
             return
         }
+        var anyLandingMember = false
+        var anyDrivingUnclaimed = false
+        for (u in orderedUnits()) {
+            if (!u.alive) continue
+            val lm = u.landingMember ?: continue
+            anyLandingMember = true
+            if (u.moveTarget != null && lm.claimed == null && !lm.parked) {
+                anyDrivingUnclaimed = true
+                break
+            }
+        }
+        if (!anyLandingMember) {
+            if (pools.isNotEmpty()) pools.clear()
+            return
+        }
+        if (!anyDrivingUnclaimed) {
+            if (pools.isNotEmpty()) {
+                val activeGroups = HashSet<GroupMoveRequest>(pools.size * 2 + 2)
+                for (u in orderedUnits()) {
+                    if (u.alive) u.landingMember?.group?.let(activeGroups::add)
+                }
+                pools.keys.retainAll(activeGroups)
+            }
+            return
+        }
         val world = orderedUnits().toList()
         val groups = world.filter { it.alive && it.landingMember != null }.groupBy { it.landingMember!!.group }
         pools.keys.retainAll(groups.keys)
@@ -1268,83 +1321,19 @@ class SimulationContext internal constructor(
         movementType: MovementType,
         escaping: Boolean,
         overlappedBuildingCells: Set<Pair<Int, Int>>,
-    ): PlanningTerrain {
-        if (movementType == MovementType.AIR) {
-            val cached = noFogPlanning[MovementType.AIR]
-            if (cached != null && cached.world === activeWorld && cached.map === map) {
-                planningTerrainCacheHits++
-                return cached.terrain
-            }
-            planningTerrainCacheMisses++
-            return PlanningTerrain(
-                map.widthTiles, map.heightTiles, map.tileWidth, map.tileHeight,
-                BooleanArray(map.widthTiles * map.heightTiles),
-            ).also {
-                noFogPlanning[MovementType.AIR] = CachedPlanningTerrain(world, map, null, it, movementType = movementType)
-            }
-        }
-        val ownerBuildings = buildingKnowledge[ownerPlayerId]?.cells
-        val stores = knowledgeStores
-        val usesKnowledge = stores != null &&
-            checkNotNull(knowledgeRules).pathSource == PathInformationSource.PLAYER_KNOWLEDGE
-        // Preserve the shared legacy ground-only adapter when no building subsystem is active.
-        if (!usesKnowledge && ownerBuildings == null) {
-            val cached = noFogPlanning[movementType]
-            if (cached != null && cached.world === activeWorld && cached.map === map && cached.movementType == movementType) {
-                planningTerrainCacheHits++
-                return cached.terrain
-            }
-            planningTerrainCacheMisses++
-            return PlanningTerrain.fromNoFog(map, movementType).also {
-                noFogPlanning[movementType] = CachedPlanningTerrain(world, map, null, it, movementType = movementType)
-            }
-        }
-        val snapshot = if (usesKnowledge) checkNotNull(stores[ownerPlayerId]).snapshot(world) else null
-        val cacheKey = PlayerPlanningKey(ownerPlayerId, movementType, escaping)
-        val cached = playerPlanning[cacheKey]?.takeIf { it.world === activeWorld && it.map === map }
-        val sameTerrainKnowledge = if (snapshot == null && cached?.knowledge == null) {
-            true
-        } else if (snapshot != null && cached?.knowledge != null) {
-            snapshot === cached.knowledge || snapshot.terrainRevision == cached.knowledge.terrainRevision
-        } else {
-            false
-        }
-        val sameBuildings = cached != null && (cached.buildings === ownerBuildings || cached.buildings == ownerBuildings)
-        if (cached != null && sameTerrainKnowledge && sameBuildings) {
-            if (cached.knowledge !== snapshot) {
-                playerPlanning[cacheKey] = cached.copy(knowledge = snapshot)
-            }
-            planningTerrainCacheHits++
-            return if (overlappedBuildingCells.isEmpty()) {
-                cached.terrain
-            } else {
-                cached.ground.withBuildingsCached((ownerBuildings ?: emptySet()) - overlappedBuildingCells)
-            }
-        }
-        planningTerrainCacheMisses++
-        val previous = cached?.knowledge
-        val ground = when {
-            sameTerrainKnowledge && cached != null -> cached.ground
-            snapshot != null && previous != null -> cached.ground.withUpdatedKnowledge(previous, snapshot, movementType, map.tileSets)
-            snapshot != null -> PlanningTerrain.fromKnowledge(snapshot, map.tileWidth, map.tileHeight, movementType, map.tileSets)
-            else -> PlanningTerrain.fromNoFog(map, movementType)
-        }
-        val terrain = when {
-            escaping -> ground
-            cached != null && ground === cached.ground && sameBuildings -> cached.terrain
-            cached != null && ground === cached.ground && !cached.escapingBuildings && !sameBuildings ->
-                cached.terrain.withUpdatedBuildings(ground, cached.buildings ?: emptySet(), ownerBuildings ?: emptySet())
-            cached != null && sameBuildings && snapshot != null && previous != null && !cached.escapingBuildings ->
-                cached.terrain.withUpdatedKnowledge(previous, snapshot, movementType, map.tileSets, ownerBuildings)
-            else -> ground.withBuildings(ownerBuildings ?: emptySet())
-        }
-        playerPlanning[cacheKey] = CachedPlanningTerrain(world, map, snapshot, terrain, ownerBuildings, escaping, movementType, ground)
-        return if (overlappedBuildingCells.isEmpty()) {
-            terrain
-        } else {
-            ground.withBuildingsCached((ownerBuildings ?: emptySet()) - overlappedBuildingCells)
-        }
-    }
+    ): PlanningTerrain = steps.current.terrainSpace.resolve(
+        activeWorld = world,
+        ownerPlayerId = ownerPlayerId,
+        map = map,
+        movementType = movementType,
+        escaping = escaping,
+        overlappedBuildingCells = overlappedBuildingCells,
+        ownerBuildings = buildingKnowledge[ownerPlayerId]?.cells,
+        knowledgeStores = knowledgeStores,
+        knowledgeRules = knowledgeRules,
+        onCacheHit = { planningTerrainCacheHits++ },
+        onCacheMiss = { planningTerrainCacheMisses++ },
+    )
 
     internal fun resolveBudgetedTacticalRoute(
         unit: MutableUnit,
@@ -2122,17 +2111,33 @@ class SimulationContext internal constructor(
                 }
                 val loopTimers = if (prof != null) LongArray(2) else null
                 val hasMultipleAliveOwners = hasHostileOwnerPair(ownerBounds.keys, currentScenario.players)
-                for (unit in orderedUnits().toList()) {
-                    advanceSingleUnitInStep(
-                        unit = unit,
-                        currentScenario = currentScenario,
-                        step = step,
-                        candidate = candidate,
-                        passageWaiting = passageWaiting,
-                        seaDepartureWaiting = seaDepartureWaiting,
-                        hasMultipleAliveOwners = hasMultipleAliveOwners,
-                        loopTimers = loopTimers,
-                    )
+                val reuseIterScratch = !stepUnitIterationScratchInUse
+                val stepUnitsSnapshot: List<MutableUnit> = if (reuseIterScratch) {
+                    stepUnitIterationScratchInUse = true
+                    stepUnitIterationScratch.clear()
+                    stepUnitIterationScratch.addAll(orderedUnits())
+                    stepUnitIterationScratch
+                } else {
+                    orderedUnits().toList()
+                }
+                try {
+                    for (ui in 0 until stepUnitsSnapshot.size) {
+                        advanceSingleUnitInStep(
+                            unit = stepUnitsSnapshot[ui],
+                            currentScenario = currentScenario,
+                            step = step,
+                            candidate = candidate,
+                            passageWaiting = passageWaiting,
+                            seaDepartureWaiting = seaDepartureWaiting,
+                            hasMultipleAliveOwners = hasMultipleAliveOwners,
+                            loopTimers = loopTimers,
+                        )
+                    }
+                } finally {
+                    if (reuseIterScratch) {
+                        stepUnitIterationScratch.clear()
+                        stepUnitIterationScratchInUse = false
+                    }
                 }
                 val unitPlanNanos = loopTimers?.get(0) ?: 0L
                 val unitAvoidNanos = loopTimers?.get(1) ?: 0L
@@ -2441,67 +2446,58 @@ class SimulationContext internal constructor(
         avoidPoseT0: Long,
         loopTimers: LongArray?,
     ) {
-        val acceptsHeight = { height: Double ->
-            val allowed = UnitContact.canChangeHeight(unit, height, spatialIndex, currentScenario.map, buildingTerrain)
-            if (!allowed) {
-                val blocked = Event("movement-blocked", unit.unitId)
-                if (blocked !in pendingEvents) pendingEvents += blocked
+        val prevPoseUnit = activePoseUnit
+        val prevPoseScenario = activePoseScenario
+        activePoseUnit = unit
+        activePoseScenario = currentScenario
+        try {
+            val freezeVerticalPose = unit.exhibitionPedestal || unit.immortalTarget
+            val passengersBeforeUnload = unit.transportState?.passengerIds
+            if (!unit.exhibitionPedestal && (!unit.immortalTarget || unit.definition.movement.type == MovementType.AIR)) {
+                FlightMotion.advancePose(unit, currentScenario.map, step.delta, sharedAcceptsHeight)
             }
-            allowed
-        }
-        val acceptsSurfacingOrHeight = { height: Double ->
-            val allowed = BuoyantDepenetration.canSurfaceAndDepenetrate(
-                unit, height, units, spatialIndex, currentScenario.map, buildingTerrain,
-            )
-            if (!allowed) {
-                val blocked = Event("movement-blocked", unit.unitId)
-                if (blocked !in pendingEvents) pendingEvents += blocked
+            if (!freezeVerticalPose) {
+                NautilusMotion.advance(unit, step.delta, sharedAcceptsSurfacingOrHeight)
             }
-            allowed
-        }
-        val freezeVerticalPose = unit.exhibitionPedestal || unit.immortalTarget
-        val passengersBeforeUnload = unit.transportState?.passengerIds
-        if (!unit.exhibitionPedestal && (!unit.immortalTarget || unit.definition.movement.type == MovementType.AIR)) {
-            FlightMotion.advancePose(unit, currentScenario.map, step.delta, acceptsHeight)
-        }
-        if (!freezeVerticalPose) {
-            NautilusMotion.advance(unit, step.delta, acceptsSurfacingOrHeight)
-        }
-        Transport.refreshTerrain(unit, currentScenario.map)
-        if (unit.definition.effectiveWaterLandSpeed != null ||
-            unit.transportState != null ||
-            unit.definition.movement.type == MovementType.OVER_CLIFF_WATER ||
-            unit.amphibiousState != null
-        ) {
-            unit.overLiquid = currentScenario.map.isLiquid(
-                MapBounds.cell(unit.position.x, currentScenario.map.tileWidth, currentScenario.map.widthTiles),
-                MapBounds.cell(unit.position.y, currentScenario.map.tileHeight, currentScenario.map.heightTiles),
-            )
-        }
-        if (!freezeVerticalPose) {
-            pendingEvents += Transport.advance(unit, units, currentScenario.map, step.delta, acceptsHeight)
-        }
-        if (passengersBeforeUnload != null) {
-            val remaining = unit.transportState?.passengerIds.orEmpty()
-            if (remaining.size < passengersBeforeUnload.size) {
-                combat.notifyUnitDisplacedOutsideBounds()
-                for (pid in passengersBeforeUnload) {
-                    if (pid !in remaining) {
-                        val unloaded = units[pid]
-                        if (unloaded != null) {
-                            spatialIndex.relocate(unloaded)
-                            for (cid in unloaded.attachmentIds.values) units[cid]?.let(spatialIndex::relocate)
+            Transport.refreshTerrain(unit, currentScenario.map)
+            if (unit.definition.effectiveWaterLandSpeed != null ||
+                unit.transportState != null ||
+                unit.definition.movement.type == MovementType.OVER_CLIFF_WATER ||
+                unit.amphibiousState != null
+            ) {
+                unit.overLiquid = currentScenario.map.isLiquid(
+                    MapBounds.cell(unit.position.x, currentScenario.map.tileWidth, currentScenario.map.widthTiles),
+                    MapBounds.cell(unit.position.y, currentScenario.map.tileHeight, currentScenario.map.heightTiles),
+                )
+            }
+            if (!freezeVerticalPose) {
+                pendingEvents += Transport.advance(unit, units, currentScenario.map, step.delta, sharedAcceptsHeight)
+            }
+            if (passengersBeforeUnload != null) {
+                val remaining = unit.transportState?.passengerIds.orEmpty()
+                if (remaining.size < passengersBeforeUnload.size) {
+                    combat.notifyUnitDisplacedOutsideBounds()
+                    for (pid in passengersBeforeUnload) {
+                        if (pid !in remaining) {
+                            val unloaded = units[pid]
+                            if (unloaded != null) {
+                                spatialIndex.relocate(unloaded)
+                                for (cid in unloaded.attachmentIds.values) units[cid]?.let(spatialIndex::relocate)
+                            }
                         }
                     }
                 }
             }
+            if (!unit.exhibitionPedestal && (unit.transportState == null || unit.definition.transport == TransportProfile.AUTHORED))
+                HoverMotion.advancePose(unit, step.delta)
+            if (!freezeVerticalPose && SubmarineMotion.advance(unit, step.delta, sharedAcceptsSurfacingOrHeight, currentScenario.map))
+                pendingEvents += Event("submarine-threshold-crossed", unit.unitId)
+            if (!freezeVerticalPose && AmphibiousJetMotion.advance(unit, currentScenario.map, step.delta, sharedAcceptsHeight))
+                pendingEvents += Event("amphibious-threshold-crossed", unit.unitId)
+        } finally {
+            activePoseUnit = prevPoseUnit
+            activePoseScenario = prevPoseScenario
         }
-        if (!unit.exhibitionPedestal && (unit.transportState == null || unit.definition.transport == TransportProfile.AUTHORED))
-            HoverMotion.advancePose(unit, step.delta)
-        if (!freezeVerticalPose && SubmarineMotion.advance(unit, step.delta, acceptsSurfacingOrHeight, currentScenario.map))
-            pendingEvents += Event("submarine-threshold-crossed", unit.unitId)
-        if (!freezeVerticalPose && AmphibiousJetMotion.advance(unit, currentScenario.map, step.delta, acceptsHeight))
-            pendingEvents += Event("amphibious-threshold-crossed", unit.unitId)
         spatialIndex.relocate(unit)
         if (!unit.exhibitionPedestal) {
             MechGait.advance(unit, step.delta)
@@ -2643,7 +2639,7 @@ class SimulationContext internal constructor(
             resolvedMeta.first,
             resolvedMeta.second,
             buildingRevision = buildingRevision,
-            authorizedBuildingCells = bldKnow?.cells ?: emptySet(),
+            authorizedBuildings = bldKnow,
         )
         return projector.observe(frame)
     }
@@ -2668,6 +2664,8 @@ class SimulationContext internal constructor(
             actionResultOwners[result]?.let { owners[result] = it }
         }
         val allBuildingCells = buildingTerrain?.cells ?: emptySet()
+        val fullMapBuildingRev = allBuildingCells.hashCode().toLong()
+        val fullMapBuildings = if (allBuildingCells.isEmpty()) null else BuildingKnowledge.projected(null, allBuildingCells)
         val frame = PlayerObservationFrame(
             current = observation,
             committed = committedObservation,
@@ -2678,8 +2676,8 @@ class SimulationContext internal constructor(
             resultOwners = owners,
             reclaimedOwners = units.values.filter { it.reclaimed }.associate { it.unitId to it.ownerPlayerId },
             nativeTransportPlacements = units.values.filter { it.nativeTransportPlacement }.mapTo(mutableSetOf()) { it.unitId },
-            buildingRevision = allBuildingCells.hashCode().toLong(),
-            authorizedBuildingCells = allBuildingCells,
+            buildingRevision = fullMapBuildingRev,
+            authorizedBuildings = fullMapBuildings,
         )
         return PlayerObservationProjector(world, input, viewerPlayerId).observe(frame)
     }

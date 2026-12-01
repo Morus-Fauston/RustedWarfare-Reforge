@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.7.2 (2026-12-02 05:06)
+
+### 架构改进
+
+- **视野与迷雾知识 `O(Δ)` 原始 `IntArray` 增量切缝（`VisionCoverage`、`AutomaticVision`、`PlayerTerrainKnowledge`、`MatchRuleEngine`）**：
+  - 将 `VisionCoverage.Editor.finish()` 的有序可见性变动升级为免装箱 `IntArray` 并在 `VisionArea.updated` 维护与上一版区域的精确增量引用链，使 `PlayerTerrainKnowledge.updateFromVisionArea` 在记忆迷雾与硬核遗忘模式下仅增量更新进出视野的边缘格，同时将 `VisionArea.cells` 改为基于有序索引数组的零分配只读视图；
+  - 在 `AutomaticVision` 与 `MatchRuleEngine` 引入静止源 `QuantizedVisionSource` 纯函数缓存与静态底图 `groundGids` 数组缓存，消除十席数百栋静止建筑每步重复开方量化及大地图每步拷贝整张底图数组（`350×350` 十席 157 移动单位单步视野推进中位耗时降至 `0.049ms`、中位分配降至 `2.7 KB`）。
+- **`AuthorizedTerrainSpace` 深模块收拢规划地形缓存与同拍增量链（`AuthorizedTerrainSpace`、`SimulationContext`、`CandidateStep`）**：
+  - 从 `SimulationContext` 抽出 `AuthorizedTerrainSpace` 独立管理无迷雾与按席位隔离的规划地形缓存，消除普通揭雾时对底图与复合地形的双重 `withUpdatedKnowledge` 调用（底图按需惰性追平）；
+  - 在同拍同时发生迷雾揭开与建筑增减时改为沿已有规划地形顺序做知识与建筑双阶段增量推进，保留已计算的净空场与门洞/宽廊拓扑掩码并支持 `StepState.fork` 候选步回滚隔离。
+
+### 体验优化
+
+- **玩家观测授权掩码零 `Pair` 装箱与脏块增量修补（`PlayerObservationProjector`、`KnowledgeCells`、`PlayerTerrainKnowledge`、`Model`）**：
+  - 在 `PlayerObservationFrame` 直接透传只读 `BuildingKnowledge` 复用二分坐标查询，移除全图 122,500 次 `(col to row)` 装箱；在 `KnowledgeCells` 与 `KnowledgeSnapshot` 提供公开只读 `cellAt`、`terrainRevision` 与 64 格分块增量遍历接口，使 `resolveAuthorizedTerrainMask` 复用地图共享静态开敞底板并仅按变化块与建筑差异格增量修补。
+- **核心每拍固定校验分级与高频集合分配削峰（`CandidateStep`、`ProductionLedger`、`MissileTargetIndex`、`Transport`、`UnitAttachments`、`SimulationContext`）**：
+  - 按 `reforge.validate.strict` 将 `StepState.validate` 拆分为默认常驻的生产有限性/越界/身份安全门禁与开发期全量队列结构重算，零削弱任何 `isFinite` 与边界不变式；
+  - 消除 `ProductionLedger` 产钱扣费与进度推进时的多重 `LinkedHashMap`/队列列表拷贝，将 `MissileTargetIndex` 改为 1024 桶定长数组克隆与零装箱坐标判别，以 `attachedUnitIds` 实现无模块化挂件母体时 `UnitAttachments.settleLifecycle` `O(1)` 短路，并在 `SimulationContext` 复用重入安全的步内单位迭代缓冲与高度校验闭包。
+
+### 技术
+
+- **增量位级等价单测与独立代码审阅**：新增核心回归测试覆盖十席同盟共享/记忆/硬核迷雾/临时视野/回滚下增量视野与全量重算 100% 逐格等价、有迷雾与无迷雾下授权掩码增量修补逐比特等价、同拍揭雾加建筑变动零全量门洞重算及生产/严格校验双模式一致性；通过全量 `:core:test`（461 套件 1747/1747）、`:client:compileKotlin`、`NavigationModuleArchitectureGuardTest`、`BatchScenarioWorkerParityTest`、`quick_test.py --dev-ab --suite content-movement-knowledge`（含 15/15 `dev-ab` 零漂移）及双根 `workspace_layout.py`（`core/navigation/**` 与 `phase-seven-sandbox/**` 零改动），经全新上下文独立非作者代码整审与定向复核 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.7.1 (2026-12-02 03:52)
 
 ### 体验优化

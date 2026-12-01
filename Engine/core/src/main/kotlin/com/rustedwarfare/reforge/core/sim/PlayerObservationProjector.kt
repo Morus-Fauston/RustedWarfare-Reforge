@@ -1,11 +1,13 @@
 package com.rustedwarfare.reforge.core.sim
 
-import com.rustedwarfare.reforge.core.navigation.*
-
+import com.rustedwarfare.reforge.core.content.MapDefinition
+import com.rustedwarfare.reforge.core.knowledge.CellKnowledge
 import com.rustedwarfare.reforge.core.knowledge.KnowledgeSnapshot
 import com.rustedwarfare.reforge.core.knowledge.VisionSnapshot
+import com.rustedwarfare.reforge.core.navigation.*
 import java.util.Collections
 import java.util.IdentityHashMap
+import java.util.WeakHashMap
 
 /** Captured on the simulation owner thread; no mutable world objects or live callbacks escape. */
 internal class PlayerObservationFrame(
@@ -19,7 +21,7 @@ internal class PlayerObservationFrame(
     reclaimedOwners: Map<String, String>,
     nativeTransportPlacements: Set<String> = emptySet(),
     val buildingRevision: Long = -1L,
-    val authorizedBuildingCells: Set<Pair<Int, Int>> = emptySet(),
+    val authorizedBuildings: BuildingKnowledge? = null,
 ) {
     // Copy by reference identity: equal rejected results can belong to different actors.
     private val owners = IdentityHashMap<ActionResult, String>().also { it.putAll(resultOwners) }
@@ -41,6 +43,7 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
     private val heightTiles = scenario.map.heightTiles
     private val tileWidth = scenario.map.tileWidth
     private val tileHeight = scenario.map.tileHeight
+    private val staticKnownOpenMask: IntArray = sharedStaticKnownOpenMask(scenario.map)
     private val projectileProjection = ProjectileProjection()
     private var cachedObservation: CachedPlayerObservation? = null
     private var cachedTerrainMask: CachedTerrainMask? = null
@@ -51,17 +54,33 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
 
     private data class CachedTerrainMask(
         val noFog: Boolean,
+        val knowledge: KnowledgeSnapshot?,
+        val knowledgeRevision: Long,
         val terrainRevision: Long,
+        val buildings: BuildingKnowledge?,
         val buildingRevision: Long,
         val mask: PlayerAuthorizedTerrainMask,
     )
 
-    private data class PlayerObservationKey(val step: Long, val time: Double, val epoch: Long?,
-        val knowledgeRevision: Long?, val buildingRevision: Long, val actionRevision: Long, val units: List<UnitObservation>,
-        val events: List<Event>, val results: List<ActionResult>, val projectiles: List<VisibleProjectile>,
-        val projectileEvents: List<VisibleProjectileEvent>, val balance: Long?, val factoryQueues: List<FactoryQueueObservation>,
-        val upgradeQueues: List<UpgradeQueueObservation>, val credits: Double?, val weapons: List<VisibleUnitWeapon>,
-        val matchOutcome: MatchOutcomeObservation?)
+    private data class PlayerObservationKey(
+        val step: Long,
+        val time: Double,
+        val epoch: Long?,
+        val knowledgeRevision: Long?,
+        val buildingRevision: Long,
+        val actionRevision: Long,
+        val units: List<UnitObservation>,
+        val events: List<Event>,
+        val results: List<ActionResult>,
+        val projectiles: List<VisibleProjectile>,
+        val projectileEvents: List<VisibleProjectileEvent>,
+        val balance: Long?,
+        val factoryQueues: List<FactoryQueueObservation>,
+        val upgradeQueues: List<UpgradeQueueObservation>,
+        val credits: Double?,
+        val weapons: List<VisibleUnitWeapon>,
+        val matchOutcome: MatchOutcomeObservation?,
+    )
 
     private data class CachedPlayerObservation(
         val key: PlayerObservationKey,
@@ -100,81 +119,176 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
         return null
     }
 
+    private fun isKnownCell(c: CellKnowledge): Boolean =
+        c.visible || c.lastKnownBlocked != null || c.lastKnownGroundGid != null
+
+    private fun packKnownCell(idx: Int, col: Int, row: Int, authorizedBuildings: BuildingKnowledge?): Int {
+        val openBits = staticKnownOpenMask[idx]
+        return if (authorizedBuildings != null && authorizedBuildings.containsCell(col, row)) {
+            (openBits and PlayerAuthorizedTerrainMask.ALL_DYNAMIC_PASS_BITS.inv()) or
+                PlayerAuthorizedTerrainMask.BIT_AUTHORIZED_BUILDING_CELL
+        } else {
+            openBits
+        }
+    }
+
+    /**
+     * Zero-boxing, dirty-chunk incremental terrain mask builder (`ENG-P023-002` H-05):
+     * - Reuses `prev.mask` verbatim when neither `known` terrain facts nor `buildingRevision` changed;
+     * - Patches only dirty 64-cell `KnowledgeCells` blocks and changed `BuildingKnowledge` cells on a cloned
+     *   `IntArray`, eliminating 122,500 `Pair` allocations and 8x full-map static queries per revealed cell.
+     */
     private fun resolveAuthorizedTerrainMask(
         knowledge: KnowledgeSnapshot?,
         buildingRevision: Long,
-        authorizedBuildings: Set<Pair<Int, Int>>,
+        authorizedBuildings: BuildingKnowledge?,
     ): PlayerAuthorizedTerrainMask {
         val noFog = knowledge == null
+        val kRev = knowledge?.revision ?: -1L
         val tRev = knowledge?.terrainRevision ?: -1L
         val prev = cachedTerrainMask
-        if (prev != null && prev.noFog == noFog && prev.terrainRevision == tRev && prev.buildingRevision == buildingRevision) {
-            return prev.mask
-        }
-        val packed = IntArray(widthTiles * heightTiles)
-        val cells = knowledge?.cells
-        for (row in 0 until heightTiles) {
-            val rowBase = row * widthTiles
-            for (col in 0 until widthTiles) {
-                val idx = rowBase + col
-                val known = if (cells == null) {
-                    true
-                } else {
-                    val c = cells[idx]
-                    c.visible || c.lastKnownBlocked != null || c.lastKnownGroundGid != null
-                }
-                if (!known) {
-                    packed[idx] = 0
-                    continue
-                }
-                var bits = PlayerAuthorizedTerrainMask.BIT_KNOWN
-                if (map.isResourcePool(col, row)) {
-                    bits = bits or PlayerAuthorizedTerrainMask.BIT_RESOURCE_POOL
-                }
-                if (map.isBuildingBlocked(col, row)) {
-                    bits = bits or PlayerAuthorizedTerrainMask.BIT_BLOCK_BUILDINGS
-                }
-                val kindCode = when {
-                    map.isLiquid(col, row) -> PlayerAuthorizedTerrainMask.KIND_WATER
-                    map.isCliff(col, row) -> PlayerAuthorizedTerrainMask.KIND_CLIFF
-                    map.blocking.isBlocked(col, row) -> PlayerAuthorizedTerrainMask.KIND_IMPASSABLE
-                    else -> PlayerAuthorizedTerrainMask.KIND_LAND
-                }
-                bits = bits or (kindCode shl PlayerAuthorizedTerrainMask.KIND_SHIFT)
-                val staticLandPass = !map.blocking.isBlocked(col, row)
-                val staticWaterPass = !map.waterBlocking.isBlocked(col, row)
-                val staticHoverPass = !map.hoverBlocking.isBlocked(col, row)
-                val staticOverCliffPass = !map.overCliffBlocking.isBlocked(col, row)
-                val staticOverCliffWaterPass = !map.overCliffWaterBlocking.isBlocked(col, row)
-                if (staticLandPass) bits = bits or PlayerAuthorizedTerrainMask.BIT_STATIC_PASS_LAND
-                if (staticWaterPass) bits = bits or PlayerAuthorizedTerrainMask.BIT_STATIC_PASS_WATER
-                if (staticHoverPass) bits = bits or PlayerAuthorizedTerrainMask.BIT_STATIC_PASS_HOVER
-                if (staticOverCliffPass) bits = bits or PlayerAuthorizedTerrainMask.BIT_STATIC_PASS_OVER_CLIFF
-                if (staticOverCliffWaterPass) bits = bits or PlayerAuthorizedTerrainMask.BIT_STATIC_PASS_OVER_CLIFF_WATER
-                val buildingBlocked = authorizedBuildings.isNotEmpty() && (col to row) in authorizedBuildings
-                if (buildingBlocked) {
-                    bits = bits or PlayerAuthorizedTerrainMask.BIT_AUTHORIZED_BUILDING_CELL
-                } else {
-                    if (staticLandPass) bits = bits or PlayerAuthorizedTerrainMask.BIT_PASS_LAND
-                    if (staticWaterPass) bits = bits or PlayerAuthorizedTerrainMask.BIT_PASS_WATER
-                    if (staticHoverPass) bits = bits or PlayerAuthorizedTerrainMask.BIT_PASS_HOVER
-                    if (staticOverCliffPass) bits = bits or PlayerAuthorizedTerrainMask.BIT_PASS_OVER_CLIFF
-                    if (staticOverCliffWaterPass) bits = bits or PlayerAuthorizedTerrainMask.BIT_PASS_OVER_CLIFF_WATER
-                }
-                packed[idx] = bits
+        if (prev != null && prev.noFog == noFog && prev.buildingRevision == buildingRevision) {
+            if (noFog || prev.knowledgeRevision == kRev || prev.terrainRevision == tRev) {
+                return prev.mask
             }
         }
+
+        if (prev != null && prev.noFog == noFog) {
+            if (noFog) {
+                // Only `authorizedBuildings` changed under no-fog: clone and patch old/new building cells.
+                val packed = prev.mask.copyPackedCells()
+                patchBuildingCellsNoFog(packed, prev.buildings, authorizedBuildings)
+                val built = PlayerAuthorizedTerrainMask(widthTiles, heightTiles, packed, tileWidth, tileHeight)
+                cachedTerrainMask = CachedTerrainMask(true, null, -1L, -1L, authorizedBuildings, buildingRevision, built)
+                return built
+            }
+            val prevKnowledge = prev.knowledge
+            val curKnowledge = checkNotNull(knowledge)
+            if (prevKnowledge != null &&
+                prevKnowledge.worldId == curKnowledge.worldId &&
+                prevKnowledge.playerId == curKnowledge.playerId &&
+                prevKnowledge.width == curKnowledge.width &&
+                prevKnowledge.height == curKnowledge.height
+            ) {
+                val packed = prev.mask.copyPackedCells()
+                if (prevKnowledge !== curKnowledge && prev.knowledgeRevision != kRev) {
+                    curKnowledge.forEachCellChangeFrom(prevKnowledge) { idx, cell ->
+                        if (!isKnownCell(cell)) {
+                            packed[idx] = 0
+                        } else {
+                            val col = idx % widthTiles
+                            val row = idx / widthTiles
+                            packed[idx] = packKnownCell(idx, col, row, authorizedBuildings)
+                        }
+                    }
+                }
+                if (prev.buildingRevision != buildingRevision) {
+                    patchBuildingCellsWithFog(packed, curKnowledge, prev.buildings, authorizedBuildings)
+                }
+                val built = PlayerAuthorizedTerrainMask(widthTiles, heightTiles, packed, tileWidth, tileHeight)
+                cachedTerrainMask = CachedTerrainMask(false, curKnowledge, kRev, tRev, authorizedBuildings, buildingRevision, built)
+                return built
+            }
+        }
+
+        // Initial full build (once per seat at match start, zero Pair allocations via containsCell).
+        val total = widthTiles * heightTiles
+        val packed = if (noFog) {
+            val base = staticKnownOpenMask.copyOf()
+            if (authorizedBuildings != null && authorizedBuildings.cells.isNotEmpty()) {
+                for ((col, row) in authorizedBuildings.cells) {
+                    if (col in 0 until widthTiles && row in 0 until heightTiles) {
+                        val idx = row * widthTiles + col
+                        base[idx] = (base[idx] and PlayerAuthorizedTerrainMask.ALL_DYNAMIC_PASS_BITS.inv()) or
+                            PlayerAuthorizedTerrainMask.BIT_AUTHORIZED_BUILDING_CELL
+                    }
+                }
+            }
+            base
+        } else {
+            val arr = IntArray(total)
+            val cells = checkNotNull(knowledge).cells
+            for (row in 0 until heightTiles) {
+                val rowBase = row * widthTiles
+                for (col in 0 until widthTiles) {
+                    val idx = rowBase + col
+                    if (!isKnownCell(cells[idx])) continue
+                    arr[idx] = packKnownCell(idx, col, row, authorizedBuildings)
+                }
+            }
+            arr
+        }
         val built = PlayerAuthorizedTerrainMask(widthTiles, heightTiles, packed, tileWidth, tileHeight)
-        cachedTerrainMask = CachedTerrainMask(noFog, tRev, buildingRevision, built)
+        cachedTerrainMask = CachedTerrainMask(noFog, knowledge, kRev, tRev, authorizedBuildings, buildingRevision, built)
         return built
+    }
+
+    private fun patchBuildingCellsNoFog(
+        packed: IntArray,
+        oldBuildings: BuildingKnowledge?,
+        newBuildings: BuildingKnowledge?,
+    ) {
+        if (oldBuildings != null) {
+            for ((col, row) in oldBuildings.cells) {
+                if (col in 0 until widthTiles && row in 0 until heightTiles) {
+                    if (newBuildings == null || !newBuildings.containsCell(col, row)) {
+                        val idx = row * widthTiles + col
+                        packed[idx] = staticKnownOpenMask[idx]
+                    }
+                }
+            }
+        }
+        if (newBuildings != null) {
+            for ((col, row) in newBuildings.cells) {
+                if (col in 0 until widthTiles && row in 0 until heightTiles) {
+                    if (oldBuildings == null || !oldBuildings.containsCell(col, row)) {
+                        val idx = row * widthTiles + col
+                        packed[idx] = (staticKnownOpenMask[idx] and PlayerAuthorizedTerrainMask.ALL_DYNAMIC_PASS_BITS.inv()) or
+                            PlayerAuthorizedTerrainMask.BIT_AUTHORIZED_BUILDING_CELL
+                    }
+                }
+            }
+        }
+    }
+
+    private fun patchBuildingCellsWithFog(
+        packed: IntArray,
+        knowledge: KnowledgeSnapshot,
+        oldBuildings: BuildingKnowledge?,
+        newBuildings: BuildingKnowledge?,
+    ) {
+        val cells = knowledge.cells
+        if (oldBuildings != null) {
+            for ((col, row) in oldBuildings.cells) {
+                if (col in 0 until widthTiles && row in 0 until heightTiles) {
+                    if (newBuildings == null || !newBuildings.containsCell(col, row)) {
+                        val idx = row * widthTiles + col
+                        packed[idx] = if (isKnownCell(cells[idx])) staticKnownOpenMask[idx] else 0
+                    }
+                }
+            }
+        }
+        if (newBuildings != null) {
+            for ((col, row) in newBuildings.cells) {
+                if (col in 0 until widthTiles && row in 0 until heightTiles) {
+                    if (oldBuildings == null || !oldBuildings.containsCell(col, row)) {
+                        val idx = row * widthTiles + col
+                        packed[idx] = if (isKnownCell(cells[idx])) {
+                            (staticKnownOpenMask[idx] and PlayerAuthorizedTerrainMask.ALL_DYNAMIC_PASS_BITS.inv()) or
+                                PlayerAuthorizedTerrainMask.BIT_AUTHORIZED_BUILDING_CELL
+                        } else {
+                            0
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun isVisible(vision: VisionSnapshot?, position: Position): Boolean {
         if (vision == null) return true
-        if (!MapBounds.contains(widthTiles.toDouble() * tileWidth,
-                heightTiles.toDouble() * tileHeight, position, 0.0)) return false
-        return vision.contains(MapBounds.cell(position.x, tileWidth, widthTiles),
-            MapBounds.cell(position.y, tileHeight, heightTiles))
+        if (!MapBounds.contains(widthTiles.toDouble() * tileWidth, heightTiles.toDouble() * tileHeight, position, 0.0)) return false
+        return vision.contains(MapBounds.cell(position.x, tileWidth, widthTiles), MapBounds.cell(position.y, tileHeight, heightTiles))
     }
 
     fun observe(frame: PlayerObservationFrame): PlayerObservation {
@@ -197,8 +311,12 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
         val visibleUnits = if (vision != null && vision.effectiveCells.isEmpty()) {
             emptyList()
         } else {
-            observation.units.filter { it.carriedBy == null && isVisible(vision,
-                Transport.queryPosition(it.position, it.unitId in frame.nativeTransportPlacements, map)) }
+            observation.units.filter {
+                it.carriedBy == null && isVisible(
+                    vision,
+                    Transport.queryPosition(it.position, it.unitId in frame.nativeTransportPlacements, map),
+                )
+            }
         }
         val visibleIds = HashSet<String>((visibleUnits.size * 4) / 3 + 2).also { set ->
             for (i in 0 until visibleUnits.size) set.add(visibleUnits[i].unitId)
@@ -208,16 +326,23 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
                 if (task.targetUnitId != null && task.targetUnitId !in visibleIds) task.copy(targetUnitId = null) else task
             })
             if (it.ownerPlayerId != playerId) {
-                it.copy(moveTarget = null, moveArrival = null, cohortEscortYielding = false, pathPoints = emptyList(), attackTargetId = null, cooldown = null, pointDefense = null,
-                    tasks = emptyList(), constructionTargetId = null, transportExit = null,
-                    transport = null, unitActions = null, attachmentOverview = null, factoryRally = null,
+                it.copy(
+                    moveTarget = null, moveArrival = null, cohortEscortYielding = false, pathPoints = emptyList(),
+                    attackTargetId = null, cooldown = null, pointDefense = null, tasks = emptyList(),
+                    constructionTargetId = null, transportExit = null, transport = null, unitActions = null,
+                    attachmentOverview = null, factoryRally = null,
                     attachment = it.attachment?.takeIf { relation -> relation.parentUnitId in visibleIds },
                     submarine = it.submarine?.copy(surfaceIntent = null, verticalSpeed = null),
-                    amphibiousJet = it.amphibiousJet?.copy(flyingIntent = null, verticalSpeed = null, canDive = null))
+                    amphibiousJet = it.amphibiousJet?.copy(flyingIntent = null, verticalSpeed = null, canDive = null),
+                )
             } else if (it.attackTargetId != null && it.attackTargetId !in visibleIds) {
-                it.copy(moveTarget = null, pathPoints = emptyList(), attackTargetId = null, tasks = ownerTasks,
-                    constructionTargetId = it.constructionTargetId?.takeIf { target -> target in visibleIds })
-            } else it.copy(tasks = ownerTasks, constructionTargetId = it.constructionTargetId?.takeIf { target -> target in visibleIds })
+                it.copy(
+                    moveTarget = null, pathPoints = emptyList(), attackTargetId = null, tasks = ownerTasks,
+                    constructionTargetId = it.constructionTargetId?.takeIf { target -> target in visibleIds },
+                )
+            } else {
+                it.copy(tasks = ownerTasks, constructionTargetId = it.constructionTargetId?.takeIf { target -> target in visibleIds })
+            }
         }
         val visibleById = HashMap<String, UnitObservation>((visible.size * 4) / 3 + 2).also { map ->
             for (i in 0 until visible.size) {
@@ -230,20 +355,27 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
             it.weaponName != null && visibleById[it.unitId]?.alive == true
         }.map { state ->
             val own = visibleById.getValue(state.unitId).ownerPlayerId == playerId
-            VisibleUnitWeapon(state.unitId, checkNotNull(state.weaponName), checkNotNull(state.turretHeading),
+            VisibleUnitWeapon(
+                state.unitId, checkNotNull(state.weaponName), checkNotNull(state.turretHeading),
                 checkNotNull(state.pivot), checkNotNull(state.muzzle), state.cooldown.takeIf { own },
-                state.warmup.takeIf { own }, state.targetUnitId?.takeIf { own && it in ids })
+                state.warmup.takeIf { own }, state.targetUnitId?.takeIf { own && it in ids },
+            )
         }.sortedBy { it.unitId }
+
         fun visibleEvents(events: List<Event>): List<Event> {
-            val allowed = events.filter { event -> if (event.kind in GLOBAL_MATCH_EVENT_KINDS) {
-                true
-            } else if (event.kind == "building-reclaimed") {
-                frame.reclaimedOwner(event.unitId) == playerId
-            } else event.unitId != null && event.unitId in ids &&
-                (!(event.kind.startsWith("production-") || event.kind.startsWith("upgrade-") || event.kind.startsWith("unit-action-") ||
-                    event.kind == "rally-set" || event.kind == "rally-cleared" ||
-                    event.kind in OWNER_ONLY_EVENT_KINDS) ||
-                    visibleById[event.unitId]?.ownerPlayerId == playerId) }
+            val allowed = events.filter { event ->
+                if (event.kind in GLOBAL_MATCH_EVENT_KINDS) {
+                    true
+                } else if (event.kind == "building-reclaimed") {
+                    frame.reclaimedOwner(event.unitId) == playerId
+                } else {
+                    event.unitId != null && event.unitId in ids &&
+                        (!(event.kind.startsWith("production-") || event.kind.startsWith("upgrade-") || event.kind.startsWith("unit-action-") ||
+                            event.kind == "rally-set" || event.kind == "rally-cleared" ||
+                            event.kind in OWNER_ONLY_EVENT_KINDS) ||
+                            visibleById[event.unitId]?.ownerPlayerId == playerId)
+                }
+            }
             // S1 command events retain submission order. Combat order is public-value canonical,
             // never the hidden source/host projectile allocation order used by the simulator.
             return allowed.filter { it.kind !in COMBAT_CANONICAL_EVENT_KINDS } + allowed.filter { it.kind in COMBAT_CANONICAL_EVENT_KINDS }
@@ -261,7 +393,8 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
             val value = event.projectile
             if ((!value.alwaysVisibleInFog && !isVisible(vision, value.position)) ||
                 value.lightning?.let { !isVisible(vision, it.end) } == true ||
-                value.beam?.let { !isVisible(vision, it.end) } == true) return@mapNotNull null
+                value.beam?.let { !isVisible(vision, it.end) } == true
+            ) return@mapNotNull null
             val interceptor = event.interceptorUnitId.takeIf { it in ids }
             val publicInterception = event.kind == "intercepted" &&
                 value.appearance == ProjectileAppearance.NUCLEAR && value.alwaysVisibleInFog
@@ -269,55 +402,137 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
             val target = value.targetUnitId.takeIf { it in ids }
             val source = value.sourceUnitId.takeIf { it in ids }
             val beam = if (source == null) value.beam?.copy(resourceUnitType = null) else value.beam
-            ProjectedProjectileEvent(value.objectId, event.kind, value.position, value.heading, value.height,
+            ProjectedProjectileEvent(
+                value.objectId, event.kind, value.position, value.heading, value.height,
                 source, target, event.damage.takeIf { target != null }, interceptor,
-                value.areaExpansion?.radius, value.sourceWeaponName?.takeIf { source != null }, value.appearance, value.lightning, beam)
+                value.areaExpansion?.radius, value.sourceWeaponName?.takeIf { source != null }, value.appearance, value.lightning, beam,
+            )
         }
         val projection = projectileProjection.project(
-            observation.projectiles.filter { (it.alwaysVisibleInFog || isVisible(vision, it.position)) &&
-                (it.lightning?.let { line -> isVisible(vision, line.end) } ?: true) &&
-                (it.beam?.let { line -> isVisible(vision, line.end) } ?: true) }.map { shot ->
+            observation.projectiles.filter {
+                (it.alwaysVisibleInFog || isVisible(vision, it.position)) &&
+                    (it.lightning?.let { line -> isVisible(vision, line.end) } ?: true) &&
+                    (it.beam?.let { line -> isVisible(vision, line.end) } ?: true)
+            }.map { shot ->
                 val beam = shot.beam
                 if (beam?.resourceUnitType == null) shot
                 else if (shot.sourceUnitId in ids) shot.copy(beam = beam.copy(visibleSourceUnitId = shot.sourceUnitId))
                 else shot.copy(beam = beam.copy(resourceUnitType = null))
-            }, projectedEvents,
+            },
+            projectedEvents,
             observation.projectiles.mapTo(mutableSetOf()) { it.objectId }.also { retained ->
                 rawProjectileEvents.forEach { retained += it.projectile.objectId }
-            })
+            },
+        )
         val balance = observation.economy?.balances?.getValue(playerId)
         val credits = observation.economy?.preciseBalances?.getValue(playerId)
-        val factoryQueues = if (commandControl)
-            visible.filter { it.ownerPlayerId == playerId && it.alive &&
-                it.typeId in factoryTypes }.sortedBy { it.unitId }.map { factory ->
-                    FactoryQueueObservation(factory.unitId, observation.economy?.queuedProduction?.getValue(factory.unitId).orEmpty()
-                        .map { ProductionQueueItem(it.typeId, it.progress) }, factory.factoryRally)
-                } else emptyList()
-        val playerUpgrades = if (commandControl)
+        val factoryQueues = if (commandControl) {
+            visible.filter {
+                it.ownerPlayerId == playerId && it.alive && it.typeId in factoryTypes
+            }.sortedBy { it.unitId }.map { factory ->
+                FactoryQueueObservation(
+                    factory.unitId,
+                    observation.economy?.queuedProduction?.getValue(factory.unitId).orEmpty()
+                        .map { ProductionQueueItem(it.typeId, it.progress) },
+                    factory.factoryRally,
+                )
+            }
+        } else emptyList()
+        val playerUpgrades = if (commandControl) {
             visible.filter { it.ownerPlayerId == playerId && it.alive && it.typeId in upgradeTypes }
-                .sortedBy { it.unitId }.map { unit -> UpgradeQueueObservation(unit.unitId,
-                    observation.upgrades?.queues?.getValue(unit.unitId).orEmpty().map {
-                        UpgradeQueueItem(it.actionKey, it.targetTypeId, it.progress) }) }
-            else emptyList()
+                .sortedBy { it.unitId }.map { unit ->
+                    UpgradeQueueObservation(
+                        unit.unitId,
+                        observation.upgrades?.queues?.getValue(unit.unitId).orEmpty().map {
+                            UpgradeQueueItem(it.actionKey, it.targetTypeId, it.progress)
+                        },
+                    )
+                }
+        } else emptyList()
         val matchOutcome = observation.matchOutcome
-        val terrainMask = resolveAuthorizedTerrainMask(knowledge, frame.buildingRevision, frame.authorizedBuildingCells)
-        val key = PlayerObservationKey(observation.stepIndex, observation.simulationTime, vision?.epoch, knowledge?.revision,
+        val terrainMask = resolveAuthorizedTerrainMask(knowledge, frame.buildingRevision, frame.authorizedBuildings)
+        val key = PlayerObservationKey(
+            observation.stepIndex, observation.simulationTime, vision?.epoch, knowledge?.revision,
             frame.buildingRevision, frame.actionRevision, visible, events, results, projection.projectiles, projection.events,
-            balance, factoryQueues, playerUpgrades, credits, weapons, matchOutcome)
+            balance, factoryQueues, playerUpgrades, credits, weapons, matchOutcome,
+        )
         if (cached?.key == key) {
             cachedObservation = cached.copy(source = observation, committed = frame.committed)
             return cached.observation
         }
         val playerRevision = (cached?.revision ?: -1L) + 1L
-        val result = PlayerObservation("${worldId}:$playerId:${if (frame.hasAdvanced) "step${observation.stepIndex}" else "initial"}:${vision?.epoch ?: 0L}:$playerRevision",
+        val result = PlayerObservation(
+            "${worldId}:$playerId:${if (frame.hasAdvanced) "step${observation.stepIndex}" else "initial"}:${vision?.epoch ?: 0L}:$playerRevision",
             worldId, scenarioId, playerId, observation.stepIndex, observation.simulationTime, vision, knowledge,
             visible, events, results, projection.projectiles, projection.events, balance, factoryQueues, playerUpgrades, credits, weapons,
-            matchOutcome = matchOutcome, authorizedTerrain = terrainMask)
+            matchOutcome = matchOutcome, authorizedTerrain = terrainMask,
+        )
         cachedObservation = CachedPlayerObservation(key, result, playerRevision, observation, frame.committed)
         return result
     }
 
     companion object {
+        private val staticMaskCache = WeakHashMap<MapDefinition, IntArray>()
+
+        private fun sharedStaticKnownOpenMask(map: MapDefinition): IntArray {
+            synchronized(staticMaskCache) {
+                staticMaskCache[map]?.let { return it }
+            }
+            val w = map.widthTiles
+            val h = map.heightTiles
+            val out = IntArray(w * h)
+            val landBlocking = map.blocking
+            val waterBlocking = map.waterBlocking
+            val hoverBlocking = map.hoverBlocking
+            val overCliffBlocking = map.overCliffBlocking
+            val overCliffWaterBlocking = map.overCliffWaterBlocking
+            for (row in 0 until h) {
+                val rowBase = row * w
+                for (col in 0 until w) {
+                    var bits = PlayerAuthorizedTerrainMask.BIT_KNOWN
+                    if (map.isResourcePool(col, row)) {
+                        bits = bits or PlayerAuthorizedTerrainMask.BIT_RESOURCE_POOL
+                    }
+                    if (map.isBuildingBlocked(col, row)) {
+                        bits = bits or PlayerAuthorizedTerrainMask.BIT_BLOCK_BUILDINGS
+                    }
+                    val staticLandPass = !landBlocking.isBlocked(col, row)
+                    val staticWaterPass = !waterBlocking.isBlocked(col, row)
+                    val staticHoverPass = !hoverBlocking.isBlocked(col, row)
+                    val staticOverCliffPass = !overCliffBlocking.isBlocked(col, row)
+                    val staticOverCliffWaterPass = !overCliffWaterBlocking.isBlocked(col, row)
+                    val kindCode = when {
+                        map.isLiquid(col, row) -> PlayerAuthorizedTerrainMask.KIND_WATER
+                        map.isCliff(col, row) -> PlayerAuthorizedTerrainMask.KIND_CLIFF
+                        !staticLandPass -> PlayerAuthorizedTerrainMask.KIND_IMPASSABLE
+                        else -> PlayerAuthorizedTerrainMask.KIND_LAND
+                    }
+                    bits = bits or (kindCode shl PlayerAuthorizedTerrainMask.KIND_SHIFT)
+                    if (staticLandPass) {
+                        bits = bits or PlayerAuthorizedTerrainMask.BIT_STATIC_PASS_LAND or PlayerAuthorizedTerrainMask.BIT_PASS_LAND
+                    }
+                    if (staticWaterPass) {
+                        bits = bits or PlayerAuthorizedTerrainMask.BIT_STATIC_PASS_WATER or PlayerAuthorizedTerrainMask.BIT_PASS_WATER
+                    }
+                    if (staticHoverPass) {
+                        bits = bits or PlayerAuthorizedTerrainMask.BIT_STATIC_PASS_HOVER or PlayerAuthorizedTerrainMask.BIT_PASS_HOVER
+                    }
+                    if (staticOverCliffPass) {
+                        bits = bits or PlayerAuthorizedTerrainMask.BIT_STATIC_PASS_OVER_CLIFF or PlayerAuthorizedTerrainMask.BIT_PASS_OVER_CLIFF
+                    }
+                    if (staticOverCliffWaterPass) {
+                        bits = bits or PlayerAuthorizedTerrainMask.BIT_STATIC_PASS_OVER_CLIFF_WATER or PlayerAuthorizedTerrainMask.BIT_PASS_OVER_CLIFF_WATER
+                    }
+                    out[rowBase + col] = bits
+                }
+            }
+            synchronized(staticMaskCache) {
+                staticMaskCache[map]?.let { return it }
+                staticMaskCache[map] = out
+                return out
+            }
+        }
+
         private val GLOBAL_MATCH_EVENT_KINDS = setOf("player-surrendered", "player-eliminated", "match-ended")
         private val OWNER_ONLY_EVENT_KINDS = setOf(
             "construction-unavailable",

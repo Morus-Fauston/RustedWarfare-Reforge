@@ -1,12 +1,14 @@
 package com.rustedwarfare.reforge.core.sim
 
 import com.rustedwarfare.reforge.core.content.FactoryExitProfile
+import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.knowledge.AutomaticVision
 import com.rustedwarfare.reforge.core.knowledge.PlayerTerrainKnowledge
+import com.rustedwarfare.reforge.core.knowledge.QuantizedVisionSource
+import com.rustedwarfare.reforge.core.knowledge.VisionGeometry
 import com.rustedwarfare.reforge.core.knowledge.VisionSnapshot
-import com.rustedwarfare.reforge.core.knowledge.VisionSource
 import com.rustedwarfare.reforge.core.knowledge.VisibleTerrainCell
 import com.rustedwarfare.reforge.core.navigation.PathSearchReason
 import com.rustedwarfare.reforge.core.navigation.TacticalRouteResolution
@@ -105,15 +107,30 @@ internal class MatchRuntimeState(
  */
 internal class MatchRuleEngine(private val context: SimulationContext) {
     private var cachedBuildingTruthForMasks: BuildingTerrain? = null
+    private class CachedUnitVision(
+        var owner: String,
+        var xBits: Long,
+        var yBits: Long,
+        var radius: Int,
+        var geometry: VisionGeometry,
+        var quantized: QuantizedVisionSource?,
+    )
+
     private var cachedBuildingKnowledgeMap: Map<String, BuildingKnowledge>? = null
     private var cachedBuildingVisibilityMasks: LongArray? = null
     private var cachedBuildingMaskWordsPerPlayer: Int = 0
+    private var cachedStaticGroundMap: MapDefinition? = null
+    private var cachedStaticGroundGids: IntArray? = null
+    private val unitVisionCache = HashMap<String, CachedUnitVision>()
 
     fun resetCaches() {
         cachedBuildingTruthForMasks = null
         cachedBuildingKnowledgeMap = null
         cachedBuildingVisibilityMasks = null
         cachedBuildingMaskWordsPerPlayer = 0
+        cachedStaticGroundMap = null
+        cachedStaticGroundGids = null
+        unitVisionCache.clear()
     }
 
     fun updateBuildingCachesAfterCommit(committed: BuildingCommit?) {
@@ -231,26 +248,74 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
         val prevSnapshots = context.automaticVisionSnapshots
         val state = context.currentStepState
         val prevVisionState = state.automaticVisionState
-        val sources = ArrayList<VisionSource>(context.units.size + state.temporaryVision.size)
+        val geometry = VisionGeometry(
+            worldId = context.world.id,
+            width = input.map.widthTiles,
+            height = input.map.heightTiles,
+            tileWidth = input.map.tileWidth,
+            tileHeight = input.map.tileHeight,
+        )
+        if (unitVisionCache.size > context.units.size * 2 + 64) {
+            unitVisionCache.keys.retainAll(context.units.keys)
+        }
+        val quantized = ArrayList<QuantizedVisionSource>(context.units.size + state.temporaryVision.size)
         for (unit in context.units.values) {
-            if (unit.alive && unit.carriedBy == null) {
-                sources.add(VisionSource(unit.ownerPlayerId, unit.position, unit.definition.fogOfWarSightRange))
+            if (!unit.alive || unit.carriedBy != null) continue
+            val radius = unit.definition.fogOfWarSightRange
+            if (radius <= 0) continue
+            val xBits = unit.position.x.toRawBits()
+            val yBits = unit.position.y.toRawBits()
+            val cached = unitVisionCache[unit.unitId]
+            val qs = if (cached != null &&
+                cached.geometry == geometry &&
+                cached.xBits == xBits &&
+                cached.yBits == yBits &&
+                cached.radius == radius &&
+                cached.owner == unit.ownerPlayerId
+            ) {
+                cached.quantized
+            } else {
+                val computed = QuantizedVisionSource.fromCoordinates(
+                    owner = unit.ownerPlayerId,
+                    worldX = unit.position.x,
+                    worldY = unit.position.y,
+                    radiusTiles = radius,
+                    geometry = geometry,
+                )
+                if (cached != null) {
+                    cached.owner = unit.ownerPlayerId
+                    cached.xBits = xBits
+                    cached.yBits = yBits
+                    cached.radius = radius
+                    cached.geometry = geometry
+                    cached.quantized = computed
+                } else {
+                    unitVisionCache[unit.unitId] = CachedUnitVision(
+                        owner = unit.ownerPlayerId,
+                        xBits = xBits,
+                        yBits = yBits,
+                        radius = radius,
+                        geometry = geometry,
+                        quantized = computed,
+                    )
+                }
+                computed
             }
+            if (qs != null) quantized.add(qs)
         }
-        for (temp in state.temporaryVision) {
-            sources.add(VisionSource(temp.owner, temp.position, 15))
+        val tempVision = state.temporaryVision
+        for (ti in 0 until tempVision.size) {
+            val temp = tempVision[ti]
+            QuantizedVisionSource.fromCoordinates(temp.owner, temp.position.x, temp.position.y, 15, geometry)
+                ?.let(quantized::add)
         }
-        val vision = AutomaticVision.project(
-            prevVisionState,
-            context.world.id,
-            0L,
-            input.map.widthTiles,
-            input.map.heightTiles,
-            input.map.tileWidth,
-            input.map.tileHeight,
-            input.players,
-            sources,
-            rules.shareAlliedVision,
+        val vision = AutomaticVision.projectPreQuantized(
+            previous = prevVisionState,
+            geometry = geometry,
+            epoch = 0L,
+            players = input.players,
+            quantized = quantized,
+            sharing = rules.shareAlliedVision,
         )
         // Fast path: when quantized vision footprints are 100% identical to the committed step,
         // neither VisionSnapshot.epoch nor PlayerTerrainKnowledge changes for any seat.
@@ -268,7 +333,14 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             }
         }
 
-        val groundGids = input.map.groundGids
+        val groundGids = if (cachedStaticGroundMap === input.map && cachedStaticGroundGids != null) {
+            checkNotNull(cachedStaticGroundGids)
+        } else {
+            input.map.groundGids.also {
+                cachedStaticGroundMap = input.map
+                cachedStaticGroundGids = it
+            }
+        }
         val blocking = input.map.blocking
         var groundTypes: List<MovementType>? = null
         val resolvedViews = linkedMapOf<String, VisionSnapshot>()

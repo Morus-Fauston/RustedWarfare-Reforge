@@ -101,13 +101,22 @@ internal class QuantizedVisionSource(
         fun packSpan(colMin: Int, colMax: Int): Long =
             (colMin.toLong() shl 32) or (colMax.toLong() and 0xffffffffL)
 
-        fun fromSource(source: VisionSource, geometry: VisionGeometry): QuantizedVisionSource? {
+        fun fromSource(source: VisionSource, geometry: VisionGeometry): QuantizedVisionSource? =
+            fromCoordinates(source.owner, source.position.x, source.position.y, source.radius, geometry)
+
+        fun fromCoordinates(
+            owner: String,
+            worldX: Double,
+            worldY: Double,
+            radiusTiles: Int,
+            geometry: VisionGeometry,
+        ): QuantizedVisionSource? {
             val width = geometry.width
             val height = geometry.height
-            if (width <= 0 || height <= 0 || source.radius <= 0) return null
-            val x = source.position.x / geometry.tileWidth
-            val y = source.position.y / geometry.tileHeight
-            val radius = source.radius.toDouble()
+            if (width <= 0 || height <= 0 || radiusTiles <= 0) return null
+            val x = worldX / geometry.tileWidth
+            val y = worldY / geometry.tileHeight
+            val radius = radiusTiles.toDouble()
             val r2 = radius * radius
             val boundLeft = floor(x - radius - 0.5).coerceIn(0.0, (width - 1).toDouble()).toInt()
             val boundRight = ceil(x + radius - 0.5).coerceIn(0.0, (width - 1).toDouble()).toInt()
@@ -150,10 +159,18 @@ internal class QuantizedVisionSource(
             } else {
                 rawSpans.copyOfRange(firstNonEmpty, lastNonEmpty + 1)
             }
-            return QuantizedVisionSource(source.owner, top + firstNonEmpty, trimmed)
+            return QuantizedVisionSource(owner, top + firstNonEmpty, trimmed)
         }
     }
 }
+
+/** Exact IEEE-754 bit-pattern key so stationary sources in `AutomaticVision.project` skip `sqrt` & `LongArray` allocations. */
+internal data class ExactVisionSourceKey(
+    val owner: String,
+    val xBits: Long,
+    val yBits: Long,
+    val radius: Int,
+)
 
 internal class AutomaticVisionState(
     val geometry: VisionGeometry,
@@ -163,6 +180,7 @@ internal class AutomaticVisionState(
     val empty: VisionOwner,
     basic: Map<String, VisionOwner>,
     effective: Map<List<String>, VisionOwner>,
+    internal val exactSourceCache: Map<ExactVisionSourceKey, QuantizedVisionSource?> = emptyMap(),
 ) {
     val players: List<Player> = Collections.unmodifiableList(ArrayList(players))
     val quantizedSources: List<QuantizedVisionSource> = Collections.unmodifiableList(ArrayList(quantizedSources))
@@ -173,6 +191,8 @@ internal class AutomaticVisionState(
     val audiences: Map<String, VisionOwner> = Collections.unmodifiableMap(linkedMapOf<String, VisionOwner>().also { result ->
         for ((members, value) in this.effective) for (member in members) result[member] = value
     })
+    @Volatile
+    internal var cachedEpochZeroProjection: VisionProjection? = null
 }
 
 internal data class VisionProjection(val state: AutomaticVisionState, val views: Map<String, VisionSnapshot>)
@@ -206,16 +226,62 @@ internal object AutomaticVision {
         val geometry = VisionGeometry(worldId, width, height, tileWidth, tileHeight)
         val ids = HashSet<String>(players.size * 2)
         for (i in players.indices) ids.add(players[i].playerId)
+        val priorSameGeom = previous?.takeIf { it.geometry == geometry }
+        val prevExactCache = priorSameGeom?.exactSourceCache
+        val nextExactCache = HashMap<ExactVisionSourceKey, QuantizedVisionSource?>(sources.size * 2 + 4)
         val quantized = ArrayList<QuantizedVisionSource>(sources.size)
         for (i in sources.indices) {
             val source = sources[i]
             if (source.radius <= 0) continue
             if (source.owner !in ids) throw NoSuchElementException("Key ${source.owner} is missing in the map.")
-            QuantizedVisionSource.fromSource(source, geometry)?.let(quantized::add)
+            val key = ExactVisionSourceKey(
+                owner = source.owner,
+                xBits = source.position.x.toRawBits(),
+                yBits = source.position.y.toRawBits(),
+                radius = source.radius,
+            )
+            val qs = if (prevExactCache != null && prevExactCache.containsKey(key)) {
+                prevExactCache[key]
+            } else if (nextExactCache.containsKey(key)) {
+                nextExactCache[key]
+            } else {
+                QuantizedVisionSource.fromSource(source, geometry)
+            }
+            nextExactCache[key] = qs
+            if (qs != null) quantized.add(qs)
         }
+        return projectPreQuantized(
+            previous = previous,
+            geometry = geometry,
+            epoch = epoch,
+            players = players,
+            quantized = quantized,
+            sharing = sharing,
+            exactSourceCache = nextExactCache,
+        )
+    }
+
+    /**
+     * Fast path for [com.rustedwarfare.reforge.core.sim.MatchRuleEngine] where stationary units already cache
+     * their [QuantizedVisionSource] in `MatchRuleEngine.unitVisionCache`, avoiding `VisionSource` allocations,
+     * `HashMap` lookups, `sqrt`, and `LongArray` span allocations on stationary buildings/units (`ENG-P023-002` H-08).
+     */
+    internal fun projectPreQuantized(
+        previous: AutomaticVisionState?,
+        geometry: VisionGeometry,
+        epoch: Long,
+        players: List<Player>,
+        quantized: List<QuantizedVisionSource>,
+        sharing: Boolean,
+        exactSourceCache: Map<ExactVisionSourceKey, QuantizedVisionSource?> = emptyMap(),
+    ): VisionProjection {
+        val width = geometry.width
+        val height = geometry.height
         if (previous != null && previous.geometry == geometry && previous.players == players &&
-            previous.quantizedSources == quantized && previous.sharing == sharing
-        ) return expose(previous, epoch)
+            previous.sharing == sharing && previous.quantizedSources == quantized
+        ) {
+            return expose(previous, epoch)
+        }
         val prior = previous?.takeIf { it.geometry == geometry }
         val empty = prior?.empty ?: VisionCoverage.empty(width * height).let {
             VisionOwner(it, VisionArea.empty(width, height, it))
@@ -279,7 +345,8 @@ internal object AutomaticVision {
                 }
             }
         }
-        return expose(AutomaticVisionState(geometry, players, quantized, sharing, empty, basic, effective), epoch)
+        val nextState = AutomaticVisionState(geometry, players, quantized, sharing, empty, basic, effective, exactSourceCache)
+        return expose(nextState, epoch)
     }
 
     private fun groups(players: List<Player>, sharing: Boolean): List<List<String>> = players.groupBy {
@@ -287,6 +354,9 @@ internal object AutomaticVision {
     }.values.map { group -> group.map { it.playerId }.sorted() }
 
     private fun expose(state: AutomaticVisionState, epoch: Long): VisionProjection {
+        if (epoch == 0L) {
+            state.cachedEpochZeroProjection?.let { return it }
+        }
         val views = state.players.associate { player ->
             player.playerId to VisionSnapshot.owned(
                 state.geometry.worldId,
@@ -296,6 +366,10 @@ internal object AutomaticVision {
                 state.audiences.getValue(player.playerId).area,
             )
         }
-        return VisionProjection(state, Collections.unmodifiableMap(views))
+        val projection = VisionProjection(state, Collections.unmodifiableMap(views))
+        if (epoch == 0L) {
+            state.cachedEpochZeroProjection = projection
+        }
+        return projection
     }
 }

@@ -11,14 +11,6 @@ import com.rustedwarfare.reforge.core.navigation.PlanningWorkSample
 import com.rustedwarfare.reforge.core.knowledge.*
 import java.util.IdentityHashMap
 
-internal data class CachedPlanningTerrain(val world: WorldHandle, val map: MapDefinition,
-    val knowledge: KnowledgeSnapshot?, val terrain: PlanningTerrain, val buildings: Set<Pair<Int, Int>>? = null,
-    val escapingBuildings: Boolean = false,
-    val movementType: com.rustedwarfare.reforge.core.content.MovementType = com.rustedwarfare.reforge.core.content.MovementType.LAND,
-    val ground: PlanningTerrain = terrain)
-
-internal data class PlayerPlanningKey(val owner: String, val movementType: MovementType, val escaping: Boolean)
-
 internal data class AutomaticKnowledgeCommit(
     val stores: Map<String, PlayerTerrainKnowledge>,
     val views: Map<String, VisionSnapshot>,
@@ -84,8 +76,8 @@ internal data class StepState(
     var factoryRallyGroups: MutableMap<String, GroupMoveRequest> = HashMap(),
     var actionResultOwners: IdentityHashMap<ActionResult, String> = IdentityHashMap(),
     var playerActionRevisions: MutableMap<String, Long> = mutableMapOf(),
-    var noFogPlanning: MutableMap<MovementType, CachedPlanningTerrain> = mutableMapOf(),
-    var playerPlanning: MutableMap<PlayerPlanningKey, CachedPlanningTerrain> = mutableMapOf(),
+    var terrainSpace: AuthorizedTerrainSpace = AuthorizedTerrainSpace(),
+    var attachedUnitIds: MutableSet<String> = linkedSetOf(),
     var knowledgeStores: Map<String, PlayerTerrainKnowledge>? = null,
     var automaticVisionSnapshots: Map<String, VisionSnapshot>? = null,
     var automaticVisionState: AutomaticVisionState? = null,
@@ -154,8 +146,8 @@ internal data class StepState(
         factoryRallyGroups = HashMap(factoryRallyGroups),
         actionResultOwners = IdentityHashMap(actionResultOwners),
         playerActionRevisions = HashMap(playerActionRevisions),
-        noFogPlanning = HashMap(noFogPlanning),
-        playerPlanning = HashMap(playerPlanning),
+        terrainSpace = terrainSpace.fork(),
+        attachedUnitIds = if (attachedUnitIds.isEmpty()) linkedSetOf() else LinkedHashSet(attachedUnitIds),
         pathDiagnostics = pathDiagnostics?.toMutableList(),
         pendingKnowledgeDiscoveries = pendingKnowledgeDiscoveries.mapValuesTo(linkedMapOf()) {
             (_, cells) -> LinkedHashMap(cells) },
@@ -167,10 +159,21 @@ internal data class StepState(
     }
 
     fun validate(input: Scenario) {
+        val strict = strictCandidateValidation
         if (temporaryVision.isNotEmpty()) {
-            val playerIds = input.players.mapTo(HashSet(input.players.size)) { it.playerId }
-            require(temporaryVision.all { it.owner in playerIds &&
-                it.position.x.isFinite() && it.position.y.isFinite() && it.remaining.isFinite() && it.remaining >= 0f })
+            val players = input.players
+            for (ti in 0 until temporaryVision.size) {
+                val tv = temporaryVision[ti]
+                var knownOwner = false
+                for (pi in 0 until players.size) {
+                    if (players[pi].playerId == tv.owner) {
+                        knownOwner = true
+                        break
+                    }
+                }
+                require(knownOwner && tv.position.x.isFinite() && tv.position.y.isFinite() &&
+                    tv.remaining.isFinite() && tv.remaining >= 0f)
+            }
         }
         Transport.validate(units)
         val needsObjectIds = input.combatContract != null || projectiles.isNotEmpty()
@@ -237,47 +240,58 @@ internal data class StepState(
                 require(id > 0L && id < nextObjectId && unique) { "Invalid or duplicate unit object ID" }
             }
             origin?.let { birth ->
-                val producer = units[birth.producerId]
-                val bornDefinition = input.unitDefinitions.getValue(birth.unitTypeId)
-                val convertedProduct = CustomUnitActions.supports(bornDefinition) && CustomUnitActions.supports(unit.definition) &&
-                    bornDefinition.customActions?.actions?.any { it.targetTypeId == unit.typeId } == true
-                val nonce = unit.unitId.removePrefix("produced:${unit.ownerPlayerId}:")
-                val producerValid = producer == null || (
-                    producer.ownerPlayerId == unit.ownerPlayerId &&
-                        birthDefinition != null &&
-                        (producer.typeId == birthDefinition.id || birthDefinition.upgrades?.actions?.any {
-                            it.targetTypeId == producer.typeId
-                        } == true ||
-                            birthDefinition.customActions?.actions?.any {
+                if (strict || unit.birthRemaining > 0f) {
+                    val producer = units[birth.producerId]
+                    val bornDefinition = input.unitDefinitions.getValue(birth.unitTypeId)
+                    val convertedProduct = CustomUnitActions.supports(bornDefinition) && CustomUnitActions.supports(unit.definition) &&
+                        bornDefinition.customActions?.actions?.any { it.targetTypeId == unit.typeId } == true
+                    val producerValid = producer == null || (
+                        producer.ownerPlayerId == unit.ownerPlayerId &&
+                            birthDefinition != null &&
+                            (producer.typeId == birthDefinition.id || birthDefinition.upgrades?.actions?.any {
                                 it.targetTypeId == producer.typeId
                             } == true ||
-                            producer.definition.customActions?.actions?.any {
-                                it.targetTypeId == birthDefinition.id
-                            } == true ||
-                            com.rustedwarfare.reforge.core.content.NautilusRules.supports(birthDefinition) &&
-                            com.rustedwarfare.reforge.core.content.NautilusRules.supports(producer.definition))
-                    )
-                require(
-                    producerValid &&
-                        birthDefinition?.production?.unitTypeIds?.contains(birth.unitTypeId) == true &&
-                        (unit.typeId == birth.unitTypeId || convertedProduct) &&
-                        isLowerHex32(nonce) &&
-                        unit.updateKey.startsWith("~produced/") &&
-                        unit.updateKey.removePrefix("~produced/").toLong() in 1L..lastBirthSerial,
-                ) {
-                    "Invalid produced unit identity"
+                                birthDefinition.customActions?.actions?.any {
+                                    it.targetTypeId == producer.typeId
+                                } == true ||
+                                producer.definition.customActions?.actions?.any {
+                                    it.targetTypeId == birthDefinition.id
+                                } == true ||
+                                com.rustedwarfare.reforge.core.content.NautilusRules.supports(birthDefinition) &&
+                                com.rustedwarfare.reforge.core.content.NautilusRules.supports(producer.definition))
+                        )
+                    val serial = parsePositiveLongAfterPrefix(unit.updateKey, "~produced/")
+                    require(
+                        producerValid &&
+                            birthDefinition?.production?.unitTypeIds?.contains(birth.unitTypeId) == true &&
+                            (unit.typeId == birth.unitTypeId || convertedProduct) &&
+                            hasValidProducedUnitId(unit.unitId, unit.ownerPlayerId) &&
+                            serial in 1L..lastBirthSerial,
+                    ) {
+                        "Invalid produced unit identity"
+                    }
+                } else {
+                    require(birthDefinition != null && birth.unitTypeId in input.unitDefinitions) {
+                        "Invalid produced unit identity"
+                    }
                 }
             }
             unit.scoutOrigin?.let { birth ->
-                val source = units[birth.sourceUnitId]
-                require(
-                    com.rustedwarfare.reforge.core.content.ScoutBotRules.supportsPayload(unit.definition) &&
-                        (source == null || NautilusRules.supports(source.definition)) &&
-                        unit.productionOrigin == null &&
-                        birth.projectileId in 1L..<checkNotNull(unit.objectId) &&
-                        unit.unitId == "scout:${unit.ownerPlayerId}:${birth.projectileId}" &&
-                        unit.updateKey.startsWith("~produced/"),
-                ) { "Invalid scout bot birth identity" }
+                if (strict) {
+                    val source = units[birth.sourceUnitId]
+                    require(
+                        com.rustedwarfare.reforge.core.content.ScoutBotRules.supportsPayload(unit.definition) &&
+                            (source == null || NautilusRules.supports(source.definition)) &&
+                            unit.productionOrigin == null &&
+                            birth.projectileId in 1L..<checkNotNull(unit.objectId) &&
+                            unit.unitId == "scout:${unit.ownerPlayerId}:${birth.projectileId}" &&
+                            unit.updateKey.startsWith("~produced/"),
+                    ) { "Invalid scout bot birth identity" }
+                } else {
+                    require(unit.productionOrigin == null && birth.projectileId >= 1L) {
+                        "Invalid scout bot birth identity"
+                    }
+                }
             }
             require(UnitAttachments.containsChild(units, unit, input.map)) {
                 "Unit movement hull must remain within the map"
@@ -378,10 +392,12 @@ internal data class StepState(
         require(actualInFlightNukes == inFlightNuclearCount) {
             "In-flight nuclear count mismatch: tracked=$inFlightNuclearCount actual=$actualInFlightNukes"
         }
-        productionLedger?.validateCandidate()
-        productionLedger?.validateUpgrades(units)
-        missileTargets?.validate(units)
-        if (strictSpatialIndexValidation) {
+        productionLedger?.validateCandidate(strict = strict)
+        if (strict) {
+            productionLedger?.validateUpgrades(units)
+            missileTargets?.validate(units)
+        }
+        if (strict || strictSpatialIndexValidation) {
             spatialIndex.validate(units)
         }
         // Ended/event-only objects also enter the public window; removing them from the active
@@ -411,8 +427,38 @@ internal data class StepState(
 
     companion object {
         @Volatile
+        internal var strictCandidateValidation: Boolean =
+            java.lang.Boolean.getBoolean("reforge.validate.strict")
+
+        @Volatile
         internal var strictSpatialIndexValidation: Boolean =
             java.lang.Boolean.getBoolean("reforge.validate.spatialIndex")
+
+        internal fun hasValidProducedUnitId(unitId: String, ownerPlayerId: String): Boolean {
+            val prefixLen = 9 + ownerPlayerId.length + 1 // "produced:" + owner + ":"
+            if (unitId.length != prefixLen + 32) return false
+            if (!unitId.startsWith(SimulationContext.PRODUCED_UNIT_PREFIX)) return false
+            if (!unitId.regionMatches(9, ownerPlayerId, 0, ownerPlayerId.length)) return false
+            if (unitId[9 + ownerPlayerId.length] != ':') return false
+            for (i in prefixLen until prefixLen + 32) {
+                val c = unitId[i]
+                if ((c < '0' || c > '9') && (c < 'a' || c > 'f')) return false
+            }
+            return true
+        }
+
+        internal fun parsePositiveLongAfterPrefix(value: String, prefix: String): Long {
+            if (!value.startsWith(prefix) || value.length <= prefix.length) return -1L
+            var acc = 0L
+            for (i in prefix.length until value.length) {
+                val c = value[i]
+                if (c < '0' || c > '9') return -1L
+                val digit = (c - '0').toLong()
+                if (acc > (Long.MAX_VALUE - digit) / 10L) return -1L
+                acc = acc * 10L + digit
+            }
+            return acc
+        }
 
         internal fun isLowerHex32(value: String): Boolean {
             if (value.length != 32) return false
