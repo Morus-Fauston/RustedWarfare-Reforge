@@ -25,8 +25,9 @@ class LoadedContentPack internal constructor(
         Collections.unmodifiableMap(LinkedHashMap(unitFieldOrigins))
 
     fun verifyStable(): ContentResult<Unit> {
+        val verifiedDirs = HashSet<Path>()
         for (source in sources) {
-            try { ContentPackReader.requireOrdinary(root, source.path) }
+            try { ContentPackReader.requireOrdinary(root, source.path, verifiedDirs) }
             catch (failure: ContentReadException) { return ContentResult.Failure(failure.error) }
             catch (failure: IOException) { return inaccessible(source.path, failure.message) }
             catch (failure: SecurityException) { return inaccessible(source.path, failure.message) }

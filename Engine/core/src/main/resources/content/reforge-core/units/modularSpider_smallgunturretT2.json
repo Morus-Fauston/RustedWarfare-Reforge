@@ -15,7 +15,11 @@
     "displayText": "Plasma T2",
     "displayText_zh": "等离子装置T2",
     "displayDescription": "[[Can attack air and land]]",
-    "displayDescription_zh": "[[可以攻击空中和地面]]"
+    "displayDescription_zh": "[[可以攻击空中和地面]]",
+    "attachmentParentSpeed": 0.4,
+    "attachmentParentSpeedPriority": 1,
+    "attachmentParentSpeedReadyOnly": false,
+    "fogOfWarSightRange": 5
   },
   "graphics": {
     "image": "../assets/modularSpider/empty.png",
@@ -62,7 +66,10 @@
       "recoilReturnTime": 4,
       "barrelX": -3,
       "barrelOffsetX_onOddShots": 6,
-      "image_drawOffsetY": 5
+      "image_drawOffsetY": 5,
+      "shoot_sound_event": "reforge:events/scout-plasma-fire",
+      "shoot_sound_pitch_min": 1.0,
+      "shoot_sound_pitch_max": 1.0
     }
   ],
   "projectiles": [

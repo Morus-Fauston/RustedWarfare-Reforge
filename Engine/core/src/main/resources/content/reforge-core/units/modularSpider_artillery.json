@@ -15,7 +15,11 @@
     "displayText": "Artillery T1",
     "displayText_zh": "火炮装置T1",
     "displayDescription": "[[Long range]] [[Slow firing speed]]",
-    "displayDescription_zh": "[[远距离对地攻击]] [[射击速度慢]]"
+    "displayDescription_zh": "[[远距离对地攻击]] [[射击速度慢]]",
+    "attachmentParentSpeed": 0.4,
+    "attachmentParentSpeedPriority": 1,
+    "attachmentParentSpeedReadyOnly": false,
+    "fogOfWarSightRange": 5
   },
   "graphics": {
     "image": "../assets/modularSpider/empty.png",
@@ -62,7 +66,10 @@
       "slave": true,
       "shoot_sound": "large_gun_fire2",
       "shoot_sound_vol": 0.3,
-      "recoilOffset": -5
+      "recoilOffset": -5,
+      "shoot_sound_event": "reforge:events/naval-main-fire",
+      "shoot_sound_pitch_min": 1.0,
+      "shoot_sound_pitch_max": 1.0
     },
     {
       "name": "mainCannonBase",

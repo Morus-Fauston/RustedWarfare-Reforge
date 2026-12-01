@@ -56,8 +56,9 @@ internal class UnitSourceReader(
     private val schema: UnitContentSchema,
     private val preRead: (Path) -> Unit = {},
     private val inputGuard: (Path, Input, Boolean) -> Unit = { _, _, _ -> },
-    private val packageRoot: Path? = (preRead as? ContentPackPathGuard)?.root,
+    private val packageRoot: Path? = (preRead as? ContentPackReadSession)?.root ?: ContentPackReadSession.current()?.root,
 ) {
+    private val readSession: ContentPackReadSession? = (preRead as? ContentPackReadSession) ?: ContentPackReadSession.current()
     private val fields = schema.fields + ("core" to (schema.fields.getValue("core") + "mass"))
     private val numericFields = schema.numericFields + "mass"
     private val booleanFields = schema.booleanFields
@@ -68,6 +69,15 @@ internal class UnitSourceReader(
         val sources = linkedMapOf<Path, ContentSourceIdentity>()
         fun text(source: Path): String {
             if (Thread.currentThread().isInterrupted) throw CancellationException("Content load cancelled")
+            val session = readSession
+            if (session != null) {
+                val cached = session.readUtf8(source)
+                val previous = sources.putIfAbsent(cached.identity.path, cached.identity)
+                if (previous != null && previous != cached.identity) {
+                    reject(ContentErrorCode.BAD_REFERENCE, source, reason = "Content source bytes changed during loading")
+                }
+                return cached.text
+            }
             val bytes = Files.readAllBytes(source)
             val identity = contentSourceIdentity(source, bytes)
             val previous = sources.putIfAbsent(identity.path, identity)
@@ -91,9 +101,11 @@ internal class UnitSourceReader(
         }
         val origins = if (retainedFields.isEmpty()) emptyMap() else loaded.origins.filterKeys { it.second in retainedFields }
         val result = LoadedUnitContent(definition, sources.values.toList(), origins)
-        when (val stable = result.verifyStable()) {
-            is ContentResult.Failure -> throw ContentReadException(stable.error)
-            is ContentResult.Success -> Unit
+        if (readSession == null) {
+            when (val stable = result.verifyStable()) {
+                is ContentResult.Failure -> throw ContentReadException(stable.error)
+                is ContentResult.Success -> Unit
+            }
         }
         return result
     }
@@ -119,14 +131,22 @@ internal class UnitSourceReader(
     }
 
     private fun sectionKind(section: String): String = when {
+        section in fields -> section
         schema.dynamicWeapons && section.startsWith("turret_") -> "turret_1"
         schema.dynamicWeapons && section.startsWith("projectile_") -> "projectile_1"
         schema.dynamicActions && section.startsWith("action_") -> "action_1"
+        schema.dynamicActions && section.startsWith("hiddenAction_") && "hiddenAction_1" in fields -> "hiddenAction_1"
         schema.dynamicLegs && section.startsWith("leg_") -> "leg_1"
         schema.dynamicLegs && section.startsWith("arm_") -> "arm_1"
         schema.dynamicAttachments && section.startsWith("attachment_") -> "attachment_1"
         else -> section
     }
+
+    private fun isTopLevelDynamicObjectSection(section: String): Boolean =
+        (schema.dynamicActions && section.startsWith("hiddenAction_") && "hiddenAction_1" in fields && validName(section.substringAfter('_'))) ||
+            (schema.dynamicLegs && section.startsWith("leg_") && "leg_1" in fields && validName(section.substringAfter('_'))) ||
+            (schema.dynamicLegs && section.startsWith("arm_") && "arm_1" in fields && validName(section.substringAfter('_'))) ||
+            (schema.dynamicAttachments && section.startsWith("attachment_") && "attachment_1" in fields && validName(section.substringAfter('_')))
 
     private fun validName(name: String): Boolean = name.isNotBlank() && name == name.trim() &&
         name.none { it.isISOControl() || it in ",[]" }
@@ -503,6 +523,8 @@ internal class UnitSourceReader(
                     key == "canAttackLandUnits" && schema.landAttackCondition ->
                         value.isBoolean || section == "attack" && value.isString &&
                             value.asString() in setOf("notFlying", "if not self.flying")
+                    key in setOf("transportUnitsCanUnloadUnits", "isActive", "isLocked") ->
+                        value.isBoolean || value.isString
                     key in numericFields -> value.isNumber || (value.isString && value.asString().contains("\${"))
                     key in booleanFields -> value.isBoolean
                     key in textFields -> value.isString
@@ -587,17 +609,21 @@ internal class UnitSourceReader(
                     }
                 }
                 in fields.keys.filter {
-                    !it.startsWith("turret_") && !it.startsWith("projectile_") && !it.startsWith("action_")
+                    !it.startsWith("turret_") && !it.startsWith("projectile_") && !it.startsWith("action_") &&
+                        !(schema.dynamicActions && it == "hiddenAction_1") &&
+                        !(schema.dynamicLegs && (it == "leg_1" || it == "arm_1")) &&
+                        !(schema.dynamicAttachments && it == "attachment_1")
                 } -> {
                     if (key in result)
                         reject(ContentErrorCode.IDENTITY_CONFLICT, path, key, "name", key.substringAfter('_'), "Duplicate name")
                     if (!member.value.isObject) malformed(key, reason = "Expected a field object")
                     result[key] = fields(key, member.value.asObject())
                 }
-                "weapons", "projectiles", "actions", "abilities", "legs", "arms" -> {
+                "weapons", "projectiles", "actions", "abilities", "legs", "arms", "attachments" -> {
                     if ((key == "actions" && fields.keys.none { it.startsWith("action_") }) ||
                         (key == "abilities" && !schema.structuredAbilities) ||
-                        ((key == "legs" || key == "arms") && !schema.dynamicLegs))
+                        ((key == "legs" || key == "arms") && !schema.dynamicLegs) ||
+                        (key == "attachments" && !schema.dynamicAttachments))
                         reject(ContentErrorCode.UNSUPPORTED_FIELD, path, field = key, reason = "Unsupported unit member")
                     if (!member.value.isArray) malformed(key, reason = "Expected a named array")
                     for (entry in member.value.asArray()) {
@@ -612,6 +638,7 @@ internal class UnitSourceReader(
                             "abilities" -> "ability_"
                             "legs" -> "leg_"
                             "arms" -> "arm_"
+                            "attachments" -> "attachment_"
                             else -> "action_"
                         }
                         val section = prefix + name.asString()
@@ -656,7 +683,14 @@ internal class UnitSourceReader(
                         result[section] = fields(section, entry.value.asObject())
                     }
                 }
-                else -> reject(ContentErrorCode.UNSUPPORTED_FIELD, path, field = key, reason = "Unsupported unit member")
+                else -> if (isTopLevelDynamicObjectSection(key)) {
+                    if (key in result)
+                        reject(ContentErrorCode.IDENTITY_CONFLICT, path, key, "name", key.substringAfter('_'), "Duplicate name")
+                    if (!member.value.isObject) malformed(key, reason = "Expected a field object")
+                    result[key] = fields(key, member.value.asObject())
+                } else {
+                    reject(ContentErrorCode.UNSUPPORTED_FIELD, path, field = key, reason = "Unsupported unit member")
+                }
             }
         }
         val controls = result["core"]?.keys.orEmpty().intersect(setOf("copyFrom", "dont_load")) +

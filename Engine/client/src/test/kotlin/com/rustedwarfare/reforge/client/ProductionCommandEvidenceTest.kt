@@ -80,8 +80,8 @@ class ProductionCommandEvidenceTest {
         fun sight(unit: UnitDefinition) = UnitDefinition(unit.id, unit.className, unit.radius, unit.displayRadius,
             unit.totalFrames, unit.imagePath, unit.imageScale, unit.movement, unit.retainedUnconsumed, 1,
             unit.combat, unit.durability, unit.building, unit.production, unit.build, unit.directHitTargetKind)
-        val tank = sight(assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(input.resolve("units/tank.ini"))).value)
-        val factory = sight(assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadFactory(input.resolve("units/landFactory.properties"))).value)
+        val tank = sight(assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", input.resolve("units/tank.ini"))).value)
+        val factory = sight(assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("factory", input.resolve("units/landFactory.properties"))).value)
         return base.copy(unitDefinitions = mapOf(tank.id to tank, factory.id to factory),
             units = listOf(UnitSpawn("a", "p1", tank.id, Position(110.0,210.0),90.0),
                 UnitSpawn("f", "p2", factory.id, Position(310.0,210.0),0.0),

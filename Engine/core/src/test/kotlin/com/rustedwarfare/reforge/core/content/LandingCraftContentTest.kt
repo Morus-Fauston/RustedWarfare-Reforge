@@ -25,7 +25,7 @@ class LandingCraftContentTest {
                 Files.writeString(file, altered)
                 if (case == "bad-image") Files.write(root.resolve("hovercraft.png"), byteArrayOf(1, 2, 3))
                 if (case == "missing-image") Files.writeString(file, altered.replace("hovercraft.png", "absent.png"))
-                val error = assertIs<ContentResult.Failure>(ContentLoader.loadHovercraftWithSources(file), "$format/$case").error
+                val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnitWithSources("hovercraft", file), "$format/$case").error
                 assertNotNull(error.field, "$format/$case: $error")
                 assertTrue(error.toString().contains(file.fileName.toString()), "$format/$case: $error")
             }

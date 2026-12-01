@@ -31,7 +31,7 @@ class AuthoredDeathEffectTest {
                 else base.set("abilities", JsonValue.readJSON("""[{"name":"lastFlare","type":"deathExplosion",
                     "effect":"$kind","damage":500,"radius":70,"expandTicks":10}]"""))
                 Files.writeString(path, base.toString())
-                val definition = ContentLoader.loadHoverTankWithSources(path)
+                val definition = ContentLoader.loadLegacyUnitWithSources("hover-tank", path)
                 val flare = assertIs<ContentResult.Success<LoadedUnitContent>>(definition, definition.toString()).value.definition
                 val gunner = combatant(flare, "gunner", hit = 500.0, range = 110.0)
                 val witness = combatant(flare, "witness", hit = 0.0, range = 0.0)
@@ -97,7 +97,7 @@ class AuthoredDeathEffectTest {
             val original = ability.get(field)
             ability.set(field, invalid)
             Files.writeString(parent, base.toString())
-            val error = assertIs<ContentResult.Failure>(ContentLoader.loadHoverTankWithSources(child)).error
+            val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnitWithSources("hover-tank", child)).error
             assertEquals(parent.toString(), error.file)
             assertEquals("ability_onDeath", error.section)
             assertEquals(field, error.field)
@@ -111,7 +111,7 @@ class AuthoredDeathEffectTest {
             "cooldownTicks":1500,"locked":true,"queueSpeed":3}]"""))
         Files.writeString(child, form.toString())
         Files.writeString(parent, base.toString())
-        val locked = assertIs<ContentResult.Failure>(ContentLoader.loadHoverTankWithSources(child)).error
+        val locked = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnitWithSources("hover-tank", child)).error
         assertEquals(ContentErrorCode.UNSUPPORTED_FEATURE, locked.code)
         assertEquals(parent.toString(), locked.file)
         assertEquals("ability_onDeath", locked.section)
@@ -121,7 +121,7 @@ class AuthoredDeathEffectTest {
     @Test fun a_lethally_hit_unfinished_fabricator_has_no_death_explosion() = WaterTestScene.withMap { map ->
         val fixture = Path.of(checkNotNull(System.getProperty("public.fixtures.dir")))
             .resolve("build-economy/upgrades/units/fabricatorT1.ini")
-        val result = ContentLoader.loadEconomyUnit(fixture)
+        val result = ContentLoader.loadLegacyUnit("economy", fixture)
         val fabricator = assertIs<ContentResult.Success<UnitDefinition>>(result, result.toString()).value
         assertNotNull(fabricator.deathExplosion)
         val worker = UnitDefinition("worker", "CustomUnitMetadata", 6.0, 6.0, 1, fabricator.imagePath, 1.0,

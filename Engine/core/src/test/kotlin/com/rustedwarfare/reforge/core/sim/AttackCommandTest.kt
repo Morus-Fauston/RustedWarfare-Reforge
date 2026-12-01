@@ -21,7 +21,7 @@ class AttackCommandTest {
             ?: Path.of(checkNotNull(System.getProperty("p001.inputs.dir"))).parent.parent.parent.resolve(
             ".scratch/开发票据/引擎重写/P005-生产战斗与指挥沙盒/evidence/ENG-P005-001/20261025-e-input-01/input",
         )
-        val tank = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(root.resolve("units/tank.ini"))).value
+        val tank = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", root.resolve("units/tank.ini"))).value
         val map = assertIs<ContentResult.Success<*>>(ContentLoader.loadMap(root.resolve("maps/$mapName"))).value
             as com.rustedwarfare.reforge.core.content.MapDefinition
         return Scenario("p005-attack-command", map, mapOf("c_tank" to tank),

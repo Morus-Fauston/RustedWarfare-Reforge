@@ -19,7 +19,7 @@ class EconomyUpgradeContentTest {
             val input = content.resolve("extractorT2.ini")
             val rootRelative = outside.toString().substring(2)
             Files.writeString(input, Files.readString(input).replace("extractor_t2.png", rootRelative))
-            val result = ContentLoader.loadEconomyUnit(input, true)
+            val result = ContentLoader.loadLegacyUnit("economy-upgrades", input)
             assertEquals(ContentErrorCode.BAD_REFERENCE, assertIs<ContentResult.Failure>(result).error.code)
         } finally {
             Files.walk(temporary).use { files -> files.sorted(Comparator.reverseOrder()).forEach { Files.delete(it) } }
@@ -54,29 +54,29 @@ class EconomyUpgradeContentTest {
                 val after = change.second(before)
                 assertNotEquals(before, after, "Mutation $index must affect its input")
                 Files.writeString(input, after)
-                assertIs<ContentResult.Failure>(ContentLoader.loadEconomyUnit(input, true), "Mutation $index")
+                assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("economy-upgrades", input), "Mutation $index")
             }
             val dimensions = fixture("wrong-dimensions")
             Files.copy(source().resolve("fabricatorT2.png"), dimensions.resolve("extractor_t2.png"),
                 java.nio.file.StandardCopyOption.REPLACE_EXISTING)
             assertEquals(ContentErrorCode.BAD_REFERENCE, assertIs<ContentResult.Failure>(
-                ContentLoader.loadEconomyUnit(dimensions.resolve("extractorT2.ini"), true)).error.code)
+                ContentLoader.loadLegacyUnit("economy-upgrades", dimensions.resolve("extractorT2.ini"))).error.code)
             val linked = fixture("linked-image")
             Files.delete(linked.resolve("extractor_t2.png"))
             Files.createSymbolicLink(linked.resolve("extractor_t2.png"), source().resolve("extractor_t2.png"))
             assertEquals(ContentErrorCode.BAD_REFERENCE, assertIs<ContentResult.Failure>(
-                ContentLoader.loadEconomyUnit(linked.resolve("extractorT2.ini"), true)).error.code)
+                ContentLoader.loadLegacyUnit("economy-upgrades", linked.resolve("extractorT2.ini"))).error.code)
             for ((index, file) in listOf("extractorT2.ini", "extractorT3.ini", "fabricatorT2.ini", "fabricatorT3.ini").withIndex()) {
                 val dir = fixture("image-$index")
                 val image = if (index < 2) "extractor_t${index + 2}.png" else "fabricatorT${index}.png"
                 Files.write(dir.resolve(image), byteArrayOf(1, 2, 3))
                 assertEquals(ContentErrorCode.BAD_REFERENCE,
-                    assertIs<ContentResult.Failure>(ContentLoader.loadEconomyUnit(dir.resolve(file), true)).error.code)
+                    assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("economy-upgrades", dir.resolve(file))).error.code)
             }
             val missing = fixture("missing-parent")
             Files.delete(missing.resolve("fabricatorT1.ini"))
             assertEquals(ContentErrorCode.BAD_REFERENCE,
-                assertIs<ContentResult.Failure>(ContentLoader.loadEconomyUnit(missing.resolve("fabricatorT3.ini"), true)).error.code)
+                assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("economy-upgrades", missing.resolve("fabricatorT3.ini"))).error.code)
         } finally {
             Files.walk(temporary).use { files -> files.sorted(Comparator.reverseOrder()).forEach { Files.delete(it) } }
         }
@@ -99,7 +99,7 @@ class EconomyUpgradeContentTest {
         )
         for (row in rows) {
             val unit = assertIs<ContentResult.Success<UnitDefinition>>(
-                ContentLoader.loadEconomyUnit(source().resolve("${row.file}.ini"), true), row.id).value
+                ContentLoader.loadLegacyUnit("economy-upgrades", source().resolve("${row.file}.ini")), row.id).value
             assertEquals(row.id, unit.id)
             assertEquals(row.hp, unit.maximumHealth)
             assertEquals(row.price, unit.construction?.price)
@@ -109,11 +109,11 @@ class EconomyUpgradeContentTest {
             assertTrue(unit.upgrades?.actions.orEmpty().none { it.targetTypeId.contains("overclock") || it.targetTypeId.contains("reinforce") })
         }
         val legacy = assertIs<ContentResult.Success<UnitDefinition>>(
-            ContentLoader.loadEconomyUnit(source().resolve("extractor.ini"))).value
+            ContentLoader.loadLegacyUnit("economy", source().resolve("extractor.ini"))).value
         assertNull(legacy.upgrades)
-        assertIs<ContentResult.Failure>(ContentLoader.loadEconomyUnit(source().resolve("extractorT2.ini")))
+        assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("economy", source().resolve("extractorT2.ini")))
         assertNull(assertIs<ContentResult.Success<UnitDefinition>>(
-            ContentLoader.loadEconomyUnit(source().resolve("fabricatorT1.ini"))).value.upgrades)
-        assertIs<ContentResult.Failure>(ContentLoader.loadEconomyUnit(source().resolve("fabricatorT2.ini")))
+            ContentLoader.loadLegacyUnit("economy", source().resolve("fabricatorT1.ini"))).value.upgrades)
+        assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("economy", source().resolve("fabricatorT2.ini")))
     }
 }

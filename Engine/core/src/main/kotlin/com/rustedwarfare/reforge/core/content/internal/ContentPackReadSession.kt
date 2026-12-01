@@ -1,0 +1,157 @@
+package com.rustedwarfare.reforge.core.content.internal
+
+import com.rustedwarfare.reforge.core.content.*
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
+
+/**
+ * Single-pack read-scoped deduplication session (ENG-P021-001).
+ *
+ * Memoizes ordinary-path checks, PNG decode/pixel verification, and UTF-8 source identities
+ * strictly within a single package load. Security invariants remain intact:
+ * - Every directory segment and regular file under [root] is checked against symlinks and
+ *   canonical path redirection before admission.
+ * - Top-level exit still performs one fresh, uncached [LoadedContentPack.verifyStable] /
+ *   [LoadedContentSet.verifyStable] TOCTOU pass over all captured sources.
+ */
+internal class ContentPackReadSession(val root: Path) : (Path) -> Unit {
+    data class CachedPng(
+        val identity: ContentSourceIdentity,
+        val decoded: DecodedPngMetadata,
+    )
+
+    data class CachedUtf8(
+        val identity: ContentSourceIdentity,
+        val text: String,
+    )
+
+    private val verifiedDirs = HashSet<Path>()
+    private val verifiedFiles = HashSet<Path>()
+    private val pngCache = HashMap<Path, CachedPng>()
+    private val utf8Cache = HashMap<Path, CachedUtf8>()
+
+    var pngDecodeCount: Int = 0
+        private set
+    var pathRealPathCalls: Int = 0
+        private set
+
+    init {
+        val normalizedRoot = root.toAbsolutePath().normalize()
+        if (normalizedRoot != root || !Files.isDirectory(root, NOFOLLOW_LINKS) || Files.isSymbolicLink(root) || root.toRealPath() != root) {
+            reject(ContentErrorCode.BAD_REFERENCE, root, reason = "Package path escapes an ordinary package root: $root")
+        }
+        pathRealPathCalls++
+        verifiedDirs.add(root)
+    }
+
+    override fun invoke(file: Path) {
+        requireOrdinary(file)
+    }
+
+    fun requireOrdinary(file: Path): Path {
+        val normalized = file.toAbsolutePath().normalize()
+        if (normalized in verifiedFiles) return normalized
+        if (!normalized.startsWith(root)) {
+            reject(ContentErrorCode.BAD_REFERENCE, file, reason = "Package path escapes an ordinary package root: $root")
+        }
+        val relative = root.relativize(normalized)
+        val count = relative.nameCount
+        var segment = root
+        for (i in 0 until count) {
+            segment = segment.resolve(relative.getName(i))
+            val isFinal = i == count - 1
+            if (!isFinal && segment in verifiedDirs) continue
+            if (Files.isSymbolicLink(segment)) {
+                reject(ContentErrorCode.BAD_REFERENCE, file, reason = "Package path contains a link or redirected directory: $segment")
+            }
+            pathRealPathCalls++
+            if (segment.toRealPath() != segment) {
+                reject(ContentErrorCode.BAD_REFERENCE, file, reason = "Package path contains a link or redirected directory: $segment")
+            }
+            if (!isFinal) {
+                verifiedDirs.add(segment)
+            }
+        }
+        if (!Files.isRegularFile(normalized, NOFOLLOW_LINKS) || !Files.isReadable(normalized)) {
+            reject(ContentErrorCode.BAD_REFERENCE, file, reason = "Expected a readable ordinary package file")
+        }
+        verifiedFiles.add(normalized)
+        return normalized
+    }
+
+    fun readPng(
+        file: Path,
+        allowIndexed: Boolean = true,
+        allowGrayAlpha: Boolean = true,
+        allowRgb: Boolean = false,
+    ): CachedPng {
+        val normalized = requireOrdinary(file)
+        pngCache[normalized]?.let { cached ->
+            cached.decoded.requireColorSupport(allowIndexed, allowGrayAlpha, allowRgb)
+            return cached
+        }
+        val bytes = Files.newInputStream(normalized).use { it.readNBytes(16 * 1024 * 1024 + 1) }
+        require(bytes.size <= 16 * 1024 * 1024) { "PNG read bound" }
+        val identity = contentSourceIdentity(normalized, bytes)
+        val decoded = readDecodedPngMetadata(bytes, allowIndexed = true, allowGrayAlpha = true, allowRgb = true)
+        pngDecodeCount++
+        val cached = CachedPng(identity, decoded)
+        pngCache[normalized] = cached
+        decoded.requireColorSupport(allowIndexed, allowGrayAlpha, allowRgb)
+        return cached
+    }
+
+    fun readUtf8(file: Path): CachedUtf8 {
+        val normalized = requireOrdinary(file)
+        utf8Cache[normalized]?.let { return it }
+        val bytes = Files.readAllBytes(normalized)
+        val identity = contentSourceIdentity(normalized, bytes)
+        val text = try {
+            Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
+        } catch (_: CharacterCodingException) {
+            reject(ContentErrorCode.UNSUPPORTED_ENCODING, normalized, reason = "Expected UTF-8 content")
+        }
+        val cached = CachedUtf8(identity, text)
+        utf8Cache[normalized] = cached
+        return cached
+    }
+
+    fun capturedPngIdentities(): Collection<ContentSourceIdentity> =
+        pngCache.values.map { it.identity }
+
+    companion object {
+        private val activeSession = ThreadLocal<ContentPackReadSession?>()
+
+        fun current(): ContentPackReadSession? = activeSession.get()
+
+        inline fun <T> withSession(session: ContentPackReadSession, block: () -> T): T {
+            val previous = activeSession.get()
+            activeSession.set(session)
+            return try {
+                block()
+            } finally {
+                if (previous == null) activeSession.remove() else activeSession.set(previous)
+            }
+        }
+    }
+}
+
+internal fun readPngMetadataInSession(
+    path: Path,
+    validatePath: (Path) -> Unit,
+    allowIndexed: Boolean = false,
+    allowGrayAlpha: Boolean = false,
+    allowRgb: Boolean = false,
+): PngMetadata {
+    val session = (validatePath as? ContentPackReadSession) ?: ContentPackReadSession.current()
+    return if (session != null) {
+        session.readPng(path, allowIndexed = allowIndexed, allowGrayAlpha = allowGrayAlpha, allowRgb = allowRgb)
+            .decoded.toMetadata()
+    } else {
+        validatePath(path)
+        readPngMetadata(path, allowIndexed = allowIndexed, allowGrayAlpha = allowGrayAlpha)
+    }
+}

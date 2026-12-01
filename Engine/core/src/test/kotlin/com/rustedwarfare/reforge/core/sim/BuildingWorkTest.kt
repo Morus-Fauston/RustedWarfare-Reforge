@@ -233,8 +233,8 @@ class BuildingWorkTest {
             ?: generateSequence(Path.of("").toAbsolutePath()) { it.parent }
                 .first { Files.isDirectory(it.resolve("SimulationTest/public")) }
                 .resolve("SimulationTest/public/inputs/build-economy/factory/units")
-        val builder = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadBuilder(root.resolve("builder.properties"))).value
-        val factory = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadFactory(root.resolve("landFactory.properties"))).value
+        val builder = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("builder", root.resolve("builder.properties"))).value
+        val factory = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("factory", root.resolve("landFactory.properties"))).value
         val base = BuildingTestContent.scenario()
         return base.copy(unitDefinitions = base.unitDefinitions + mapOf(builder.id to builder, factory.id to factory),
             units = listOf(UnitSpawn("worker", "p1", "builder", Position(120.0, 170.0), 90.0)),

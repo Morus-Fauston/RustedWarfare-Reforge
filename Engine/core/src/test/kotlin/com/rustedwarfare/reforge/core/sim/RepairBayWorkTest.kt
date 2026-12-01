@@ -363,8 +363,7 @@ class RepairBayWorkTest {
         val pack = assertIs<ContentResult.Success<LoadedContentPack>>(ContentLoader.loadContentPack(
             root.resolve("repairbay-production/ini/production-package"))).value
         val base = CombatTestContent.scenario()
-        val tank = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(
-            root.resolve("production-combat/combat/units/tank.ini"))).value
+        val tank = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", root.resolve("production-combat/combat/units/tank.ini"))).value
         return base.copy(unitDefinitions = mapOf(tank.id to tank) + pack.units,
             players = base.players.map { it.copy(control = PlayerControl.LOCAL) },
             units = listOf(UnitSpawn("bay", "p1", "repairbay", Position(110.0, 210.0), 270.0),

@@ -49,7 +49,7 @@ internal object EconomyContentReader {
     fun readWithSources(path: Path, enableUpgrades: Boolean, validatePath: (Path) -> Unit = {}): LoadedUnitContent {
         var rootId = ""
         val reader = UnitSourceReader(schema, preRead = { validatePath(it); ordinary(it, it) },
-            packageRoot = (validatePath as? ContentPackPathGuard)?.root, inputGuard = { file, input, root ->
+            packageRoot = (validatePath as? ContentPackReadSession)?.root, inputGuard = { file, input, root ->
             val core = input.sections["core"].orEmpty()
             if (root) {
                 rootId = core["name"] ?: reject(ContentErrorCode.MISSING_REQUIRED_FIELD, file, "core", "name",

@@ -36,7 +36,7 @@ class ShieldCombatTest {
                 Files.copy(source.resolve(name), dir.resolve(name))
             val path = Files.writeString(dir.resolve("shield.json"), model.toString())
             val shieldScout = assertIs<ContentResult.Success<LoadedUnitContent>>(
-                ContentLoader.loadDeclaredTankWithSources(path)).value.definition
+                ContentLoader.loadLegacyUnitWithSources("declared-tank", path)).value.definition
             withShieldDuel(40.0, transform = { scene ->
                 scene.copy(unitDefinitions = scene.unitDefinitions - "mechHeavyMissile" + (shieldScout.id to shieldScout),
                     units = scene.units.map { if (it.unitId == "heavy") it.copy(typeId = shieldScout.id) else it })

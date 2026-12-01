@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.6.35 (2026-12-01 20:08)
+
+### 体验优化
+
+- **单包读取期去重会话与内置 `reforge:core` 进程级不可变缓存（`ContentPackReadSession`、`ContentPackReader`、`ContentLoader`、`LoadedContentPack`、`PngContent`）**：
+  - 引入线程作用域隔离的单包读取去重会话 `ContentPackReadSession`，在单次内容包加载内记忆化普通路径/目录防符号链接校验（`requireOrdinary`）、流式定长 PNG 读取与 pixel 校验（每张唯一 PNG 仅解码与哈希 1 次，`reforge:core` 由 ~900+ 次降至唯一 272 次）及 UTF-8 源文本，移除包内单单位与多包加载的中间重复 `verifyStable()` 并在顶层出口（`loadContentPack` / `loadContentPacks`）保留唯一一次终态 `verifyStable()`（逐文件真实验证防符号链接与 TOCTOU 并发篡改）；
+  - 在 `ContentLoader` 对深不可变的内置 `reforge:core` `LoadedContentPack` 与单包 `LoadedContentSet` 建立线程安全进程级缓存；JAR 模式改为先在局部临时目录 staging 并验证成功后再原子发布，通过单一带锁 JVM shutdown hook 清理临时目录并及时关闭新建 `ZipFileSystem` 句柄，彻底根治重复复制 ~392 个文件、逐文件 `File.deleteOnExit()` 泄漏与 Windows 文件锁问题。
+- **`reforge:core` 全量 115 单位统一迁入 `CoreUnitContentReader` 与窄接口收敛（`CoreUnitContentReader`、`UnitSourceReader`、`ContentLoader`、`reforge-core/pack.json`）**：
+  - 在 `CoreUnitContentReader` 与 `UnitSourceReader` 原生补齐附着槽位/偏移动作/附着模块、地面投射载荷链（按可达 `spawnUnit` 判定，零括号启发式）、潜航多态、`hiddenAction_*`、`canBuild_chassis`、`defenseEnergy` 与 `nukeOnDeath` 声明式解析（零单位 ID 硬编码、零固定 PNG 像素尺寸锁）；将 `reforge:core/pack.json` 中最后 24 份蜘蛛/鹦鹉螺/侦察蟹单位声明全部切换为 `"type": "unit"`（实现 115/115 全统一且逐字段语义与 `fogOfWarSightRange` 100% 等价）；
+  - 将 `ContentLoader` 公开 API 收敛为核心窄入口，31 个历史代表单位专属方法统一收口至 `loadLegacyUnit` / `loadLegacyUnitWithSources`（保留冻结 `phase-seven-sandbox` 等历史 `v1` 夹具兼容转发零破坏），同步更新 `ControlledScenario`、`ScenarioReader` 与 58 份测试调用点并移除冗余 `ContentPackPathGuard`。
+- **AI 自省惰性缓存与静态表达式零分配短路（`UnitDefinition`、`WeaponAssembly`、`IniExpressionEvaluator`）**：
+  - 将 `UnitDefinition.aiIntrospection()` 升级为 `@Volatile` 零包装对象惰性缓存并直接复用 `WeaponAssembly.distinctDelayComponents` 预编译共享冷却分量；在 `IniExpressionEvaluator.expandAll` 顶部增加无 `${` 零分配短路返回。
+
+### 技术
+
+- **测试与审阅验证**：新增 `EngP021001ContentDeepeningTest`（覆盖 115/115 `"type": "unit"` 与 24 份高阶单位全字段/视野/AI 自省等价、自定义非原版 PNG 尺寸附着/潜航/无括号两段式投射链、单包共享 PNG 仅解码 1 次、符号链接与 TOCTOU 篡改拒绝、目录与 JAR 双模式缓存复用及坏 JAR 不污染缓存/释放文件句柄），并在 `ThreeFormatScenarioEquivalenceTest` 补充 `ClosedRange<*>` 投影支持；通过全量 `:core:test`（455 套件 1717/1717）、`:client:test`（218 套件 770/770）、`:pc:test`（70 套件 260/263，3 条件跳过，0 失败）、`BatchScenarioWorkerParityTest`、`content-three-formats` 公开短测套件（39.57s）与双根 `workspace_layout.py`；经独立非作者代码整审（`ba6f323f`）返修 3 项 Blocking 与 4 项 Advisory 后定向复核 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.6.34 (2026-12-01 17:51)
 
 ### 体验优化

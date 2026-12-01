@@ -15,7 +15,8 @@
     "displayText": "Shield Gen",
     "displayText_zh": "护盾核心",
     "displayDescription": "[[Shield generation core]] [[Increases shield regen rate]]",
-    "displayDescription_zh": "[[护盾恢复核心]] [[-增加护盾恢复效率]]"
+    "displayDescription_zh": "[[护盾恢复核心]] [[-增加护盾恢复效率]]",
+    "fogOfWarSightRange": 5
   },
   "graphics": {
     "image": "../assets/modularSpider/shield.png",

@@ -108,8 +108,7 @@ class UnitContactTest {
     private val fixtures get() =
         System.getProperty("public.fixtures.dir")?.let(Path::of) ?: Path.of("../../SimulationTest/public/inputs")
 
-    private fun gunboat() = assertIs<ContentResult.Success<LoadedUnitContent>>(ContentLoader.loadAuthorWaterUnitWithSources(
-        fixtures.resolve("phase-seven-gunboat/units/gunboat.json"))).value.definition
+    private fun gunboat() = assertIs<ContentResult.Success<LoadedUnitContent>>(ContentLoader.loadLegacyUnitWithSources("water-combat", fixtures.resolve("phase-seven-gunboat/units/gunboat.json"))).value.definition
 
     private fun foreReach(unit: UnitDefinition) = when (val shape = unit.movementCollision) {
         is MovementCollisionShape.Circle -> shape.radius

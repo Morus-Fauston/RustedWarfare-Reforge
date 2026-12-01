@@ -11,9 +11,9 @@ internal object UpgradeTestContent {
         ?: Path.of(checkNotNull(System.getProperty("p001.inputs.dir"))).parent.parent.parent.resolve(
         ".scratch/开发票据/引擎重写/P005-生产战斗与指挥沙盒/evidence/ENG-P005-004/20261026-e-upgrade-input-01/input")
     fun tower(enabled: Boolean = true): UnitDefinition = assertIs<ContentResult.Success<UnitDefinition>>(
-        ContentLoader.loadTurretUnit(root().resolve("units/turret_t1.ini"), enabled)).value
+        ContentLoader.loadLegacyUnit(if (enabled) "turret-upgrades" else "turret", root().resolve("units/turret_t1.ini"))).value
     fun target(name: String): UnitDefinition = assertIs<ContentResult.Success<UnitDefinition>>(
-        ContentLoader.loadTurretUnit(root().resolve("units/$name.ini"))).value
+        ContentLoader.loadLegacyUnit("turret", root().resolve("units/$name.ini"))).value
     fun scenario(): Scenario {
         val base = BuildingTestContent.scenario()
         val tower = tower()

@@ -30,7 +30,9 @@
     "displayText": "Nautilus",
     "displayText_zh": "鹦鹉螺号",
     "displayDescription": "[[Heavily armed and armored]] [[Can attack ships]] [[Can surface and walk on land]] [[Can attack land and air when surfaced]] [[Can build anti-nuke missiles]]",
-    "displayDescription_zh": "[[重型武器和装甲]] [[可以攻击舰艇]] [[可以副处水面并在陆地上行动]] [[浮出水面后可以攻击陆上和空中单位]]"
+    "displayDescription_zh": "[[重型武器和装甲]] [[可以攻击舰艇]] [[可以副处水面并在陆地上行动]] [[浮出水面后可以攻击陆上和空中单位]]",
+    "exitProfile": "CUSTOM_NAUTILUS",
+    "transportProfile": "NAUTILUS_SUBMERGED"
   },
   "movement": {
     "movementType": "OVER_CLIFF_WATER",
@@ -51,10 +53,11 @@
       "name": "surface",
       "convertTo": "nautilusSubmarineSurface",
       "price": 0,
-      "buildSpeed": 1,
+      "buildSpeed": 1000,
       "whenBuilding_cannotMove": true,
       "highPriorityQueue": true,
-      "isVisible": false
+      "isVisible": false,
+      "actionId": "nautilusSubmarineSurface_6"
     },
     {
       "name": "dive",
@@ -64,7 +67,8 @@
       "whenBuilding_cannotMove": true,
       "highPriorityQueue": true,
       "isVisible": false,
-      "isActive": "if self.isOverwater"
+      "isActive": "if self.isOverwater",
+      "actionId": "nautilusSubmarine_7"
     },
     {
       "name": "launchScoutBot",
@@ -73,10 +77,11 @@
       "buildSpeed": "3.5s",
       "fireTurretXAtGround": "botTurret",
       "fireTurretXAtGround_onlyOverPassableTileOf": "HOVER",
-      "addActionCooldownTime": "30s",
+      "addActionCooldownTime": 29999,
       "allowMultipleInQueue": false,
       "whenBuilding_cannotMove": true,
-      "isVisible": true
+      "isVisible": true,
+      "actionId": "claunchScoutBot"
     },
     {
       "name": "buildAntiNuke",
@@ -85,19 +90,22 @@
       "buildSpeed": 0.00025,
       "isActive": "if self.ammoIncludingQueued(lessThan=4)",
       "addResources": "ammo=1",
-      "isLocked": "if not game.nukesEnabled()"
+      "isLocked": "if not game.nukesEnabled()",
+      "actionId": "cbuildAntiNuke"
     },
     {
       "name": "trigger_onWater",
       "autoTrigger": "if self.overWater()",
       "convertTo": "nautilusSubmarineSurface",
-      "buildSpeed": 0,
-      "isVisible": false
+      "buildSpeed": 1000,
+      "isVisible": false,
+      "actionId": "nautilusSubmarineSurface_8"
     }
   ],
   "hiddenAction_trigger_onLand": {
     "autoTrigger": "if not self.overWater()",
-    "convertTo": "nautilusSubmarineLand"
+    "convertTo": "nautilusSubmarineLand",
+    "actionId": "nautilusSubmarineLand_12"
   },
   "leg_1": {
     "x": -20,
@@ -110,7 +118,10 @@
     "holdDisMax": 20,
     "image_leg": "../assets/nautilus/leg.png",
     "image_foot": "../assets/nautilus/foot.png",
-    "lockMovement": false
+    "lockMovement": false,
+    "heightSpeed": 0.3,
+    "favourOppositeSideNeighbours": false,
+    "maxLegsMoving": 3
   },
   "leg_2": {
     "x": 20,
@@ -123,7 +134,10 @@
     "holdDisMax": 20,
     "image_leg": "../assets/nautilus/leg.png",
     "image_foot": "../assets/nautilus/foot.png",
-    "lockMovement": false
+    "lockMovement": false,
+    "heightSpeed": 0.3,
+    "favourOppositeSideNeighbours": false,
+    "maxLegsMoving": 3
   },
   "leg_3": {
     "x": -20,
@@ -136,7 +150,10 @@
     "holdDisMax": 20,
     "image_leg": "../assets/nautilus/leg.png",
     "image_foot": "../assets/nautilus/foot.png",
-    "lockMovement": false
+    "lockMovement": false,
+    "heightSpeed": 0.3,
+    "favourOppositeSideNeighbours": false,
+    "maxLegsMoving": 3
   },
   "leg_4": {
     "x": 20,
@@ -149,7 +166,10 @@
     "holdDisMax": 20,
     "image_leg": "../assets/nautilus/leg.png",
     "image_foot": "../assets/nautilus/foot.png",
-    "lockMovement": false
+    "lockMovement": false,
+    "heightSpeed": 0.3,
+    "favourOppositeSideNeighbours": false,
+    "maxLegsMoving": 3
   },
   "leg_5": {
     "x": -14,
@@ -162,7 +182,10 @@
     "holdDisMax": 20,
     "image_leg": "../assets/nautilus/leg.png",
     "image_foot": "../assets/nautilus/foot.png",
-    "lockMovement": false
+    "lockMovement": false,
+    "heightSpeed": 0.3,
+    "favourOppositeSideNeighbours": false,
+    "maxLegsMoving": 3
   },
   "leg_6": {
     "x": 14,
@@ -175,7 +198,10 @@
     "holdDisMax": 20,
     "image_leg": "../assets/nautilus/leg.png",
     "image_foot": "../assets/nautilus/foot.png",
-    "lockMovement": false
+    "lockMovement": false,
+    "heightSpeed": 0.3,
+    "favourOppositeSideNeighbours": false,
+    "maxLegsMoving": 3
   },
   "attack": {
     "canAttack": true,
@@ -195,7 +221,12 @@
       "y": 27,
       "idleDir": 0,
       "invisible": true,
-      "canShoot": false
+      "canShoot": false,
+      "recoilOffset": 0,
+      "projectile": "scoutBotProjectile",
+      "canAttackLandUnits": true,
+      "canAttackFlyingUnits": false,
+      "canAttackUnderwaterUnits": false
     },
     {
       "name": "2",
@@ -211,7 +242,13 @@
       "size": 1,
       "turnSpeed": 40,
       "energyUsage": 1,
-      "warmup": 0
+      "warmup": 0,
+      "recoilOffset": 0,
+      "delay": 300,
+      "shoot_sound_event": "reforge:events/naval-missile-fire",
+      "shoot_sound_vol": 0.1,
+      "shoot_sound_pitch_min": 1.0,
+      "shoot_sound_pitch_max": 1.0
     },
     {
       "name": "3",
@@ -228,7 +265,13 @@
       "turnSpeed": 40,
       "energyUsage": 1,
       "warmup": 20,
-      "linkDelayWithTurret": "2"
+      "linkDelayWithTurret": "2",
+      "recoilOffset": 0,
+      "delay": 300,
+      "shoot_sound_event": "reforge:events/naval-missile-fire",
+      "shoot_sound_vol": 0.1,
+      "shoot_sound_pitch_min": 1.0,
+      "shoot_sound_pitch_max": 1.0
     },
     {
       "name": "4",
@@ -245,7 +288,13 @@
       "turnSpeed": 40,
       "energyUsage": 1,
       "warmup": 40,
-      "linkDelayWithTurret": "2"
+      "linkDelayWithTurret": "2",
+      "recoilOffset": 0,
+      "delay": 300,
+      "shoot_sound_event": "reforge:events/naval-missile-fire",
+      "shoot_sound_vol": 0.1,
+      "shoot_sound_pitch_min": 1.0,
+      "shoot_sound_pitch_max": 1.0
     },
     {
       "name": "5",
@@ -262,7 +311,13 @@
       "turnSpeed": 40,
       "energyUsage": 1,
       "warmup": 60,
-      "linkDelayWithTurret": "2"
+      "linkDelayWithTurret": "2",
+      "recoilOffset": 0,
+      "delay": 300,
+      "shoot_sound_event": "reforge:events/naval-missile-fire",
+      "shoot_sound_vol": 0.1,
+      "shoot_sound_pitch_min": 1.0,
+      "shoot_sound_pitch_max": 1.0
     },
     {
       "name": "6",
@@ -279,7 +334,13 @@
       "turnSpeed": 40,
       "energyUsage": 1,
       "warmup": 80,
-      "linkDelayWithTurret": "2"
+      "linkDelayWithTurret": "2",
+      "recoilOffset": 0,
+      "delay": 300,
+      "shoot_sound_event": "reforge:events/naval-missile-fire",
+      "shoot_sound_vol": 0.1,
+      "shoot_sound_pitch_min": 1.0,
+      "shoot_sound_pitch_max": 1.0
     },
     {
       "name": "7",
@@ -296,7 +357,13 @@
       "turnSpeed": 40,
       "energyUsage": 1,
       "warmup": 100,
-      "linkDelayWithTurret": "2"
+      "linkDelayWithTurret": "2",
+      "recoilOffset": 0,
+      "delay": 300,
+      "shoot_sound_event": "reforge:events/naval-missile-fire",
+      "shoot_sound_vol": 0.1,
+      "shoot_sound_pitch_min": 1.0,
+      "shoot_sound_pitch_max": 1.0
     },
     {
       "name": "botTurret",
@@ -308,7 +375,11 @@
       "projectile": "scoutBotProjectile",
       "size": 1,
       "turnSpeed": 40,
-      "limitingRange": 500
+      "limitingRange": 500,
+      "recoilOffset": 0,
+      "canAttackLandUnits": true,
+      "canAttackFlyingUnits": false,
+      "canAttackUnderwaterUnits": false
     },
     {
       "name": "antiNuke",
@@ -326,7 +397,11 @@
       "interceptProjectiles_andOverHeight": 50,
       "resourceUsage": "ammo=1",
       "shoot_sound": "nuke_launch",
-      "shoot_sound_vol": 0.15
+      "shoot_sound_vol": 0.15,
+      "recoilOffset": 0,
+      "canAttackLandUnits": true,
+      "canAttackFlyingUnits": false,
+      "canAttackUnderwaterUnits": false
     }
   ],
   "projectiles": [

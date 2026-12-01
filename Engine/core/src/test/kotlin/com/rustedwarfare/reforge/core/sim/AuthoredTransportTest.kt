@@ -38,14 +38,14 @@ class AuthoredTransportTest {
         }
         writeInputs()
         for (path in listOf(json, hjson)) {
-            val loaded = assertIs<ContentResult.Success<LoadedUnitContent>>(ContentLoader.loadHoverTankWithSources(path))
+            val loaded = assertIs<ContentResult.Success<LoadedUnitContent>>(ContentLoader.loadLegacyUnitWithSources("hover-tank", path))
             assertEquals(TransportSettings(5, MovementType.LAND, TransportUnloadTerrain.EITHER, 12),
                 loaded.value.definition.transportSettings)
         }
         base.get("abilities").asArray().get(0).asObject().set("capacity", 0)
         writeInputs()
         for (path in listOf(json, hjson)) {
-            val rejected = assertIs<ContentResult.Failure>(ContentLoader.loadHoverTankWithSources(path))
+            val rejected = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnitWithSources("hover-tank", path))
             assertEquals("ability_waterBay", rejected.error.section)
             assertEquals("capacity", rejected.error.field)
         }
@@ -70,7 +70,7 @@ class AuthoredTransportTest {
             }
             val file = temporary.resolve("tender.json")
             Files.writeString(file, source.toString())
-            val loaded = ContentLoader.loadHoverTankWithSources(file)
+            val loaded = ContentLoader.loadLegacyUnitWithSources("hover-tank", file)
             val carrier = assertIs<ContentResult.Success<LoadedUnitContent>>(loaded, loaded.toString()).value.definition
             val hover = WaterTestScene.unit(MovementType.HOVER)
             val landBody = WaterTestScene.unit(MovementType.LAND)

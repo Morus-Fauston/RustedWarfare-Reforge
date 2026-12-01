@@ -45,7 +45,7 @@ class SandboxSessionTest {
     @Test fun command_panel_replays_foreign_unit_health_and_destruction_with_host_receipts() {
         val root = Path.of(checkNotNull(System.getProperty("public.fixtures.dir")))
         val tank = assertIs<ContentResult.Success<com.rustedwarfare.reforge.core.content.UnitDefinition>>(
-            ContentLoader.loadCombatUnit(root.resolve("production-combat/production/units/tank.ini"))).value
+            ContentLoader.loadLegacyUnit("combat", root.resolve("production-combat/production/units/tank.ini"))).value
         val base = scenario()
         val scene = base.copy(unitDefinitions = base.unitDefinitions + (tank.id to tank),
             units = base.units.map { if (it.unitId == "u2") it.copy(typeId = tank.id) else it },

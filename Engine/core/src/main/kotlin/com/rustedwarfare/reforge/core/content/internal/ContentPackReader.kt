@@ -15,10 +15,6 @@ import org.hjson.JsonObject
 import org.hjson.JsonValue
 import org.hjson.ParseException
 
-internal class ContentPackPathGuard(val root: Path) : (Path) -> Unit {
-    override fun invoke(file: Path) = ContentPackReader.requireOrdinary(root, file)
-}
-
 /** Explicit entry discovery around the shared unit coordinator; no second unit parser. */
 internal object ContentPackReader {
     private val manifestNames = listOf("pack.json", "pack.hjson")
@@ -78,7 +74,11 @@ internal object ContentPackReader {
         "tank" to CombatContentReader::readDeclaredWithSources,
     )
 
-    fun read(path: Path): LoadedContentPack {
+    fun read(
+        path: Path,
+        verifyFinalStability: Boolean = true,
+        onSessionStats: ((pngDecodes: Int, realPathCalls: Int) -> Unit)? = null,
+    ): LoadedContentPack {
         val manifest = if (Files.isDirectory(path, NOFOLLOW_LINKS)) {
             val found = manifestNames.map(path::resolve).filter { Files.exists(it, NOFOLLOW_LINKS) }
             if (found.size != 1) reject(if (found.isEmpty()) ContentErrorCode.BAD_REFERENCE else ContentErrorCode.IDENTITY_CONFLICT,
@@ -88,21 +88,20 @@ internal object ContentPackReader {
         if (manifest.fileName?.toString() !in manifestNames)
             reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "pack", reason = "Expected pack.json or pack.hjson")
         val root = manifest.parent
-        requireOrdinary(root, manifest)
-        val validateUnitPath = ContentPackPathGuard(root)
+        val session = ContentPackReadSession(root)
+        session.requireOrdinary(manifest)
         val sources = linkedMapOf<Path, ContentSourceIdentity>()
+        fun recordIdentity(identity: ContentSourceIdentity) {
+            val previous = sources.putIfAbsent(identity.path, identity)
+            if (previous != null && previous != identity)
+                reject(ContentErrorCode.BAD_REFERENCE, identity.path, reason = "Package source changed during validation")
+        }
         fun capture(file: Path, bytes: ByteArray) {
-            val next = contentSourceIdentity(file, bytes)
-            val previous = sources.putIfAbsent(next.path, next)
-            if (previous != null && previous != next)
-                reject(ContentErrorCode.BAD_REFERENCE, file, reason = "Package source changed during validation")
+            recordIdentity(contentSourceIdentity(file, bytes))
         }
-        val bytes = Files.readAllBytes(manifest)
-        capture(manifest, bytes)
-        val text = try { Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString() }
-        catch (failure: CharacterCodingException) {
-            reject(ContentErrorCode.UNSUPPORTED_ENCODING, manifest, reason = "Expected UTF-8 package metadata")
-        }
+        val manifestCached = session.readUtf8(manifest)
+        recordIdentity(manifestCached.identity)
+        val text = manifestCached.text
         val parsed = try {
             if (manifest.fileName.toString().endsWith(".hjson")) JsonValue.readHjson(text) else JsonValue.readJSON(text)
         } catch (failure: ParseException) {
@@ -146,7 +145,7 @@ internal object ContentPackReader {
             catch (failure: InvalidPathException) {
                 reject(ContentErrorCode.BAD_REFERENCE, manifest, field = field, ref = reference, reason = "Invalid package path")
             }
-            requireOrdinary(root, input)
+            session.requireOrdinary(input)
             return input
         }
 
@@ -201,9 +200,9 @@ internal object ContentPackReader {
                 reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "$field.file", ref = reference, reason = "Expected INI, JSON or Hjson unit content")
             if (!files.add(input)) reject(ContentErrorCode.IDENTITY_CONFLICT, manifest, field = "$field.file", ref = reference,
                 reason = "Duplicate package entry")
-            val loaded = reader(input, validateUnitPath)
+            val loaded = ContentPackReadSession.withSession(session) { reader(input, session) }
             val definition = loaded.definition
-            for (source in loaded.sources) requireOrdinary(root, source.path)
+            for (source in loaded.sources) session.requireOrdinary(source.path)
             if (units.putIfAbsent(definition.id, definition) != null)
                 reject(ContentErrorCode.IDENTITY_CONFLICT, input, "core", "name", definition.id, "Duplicate logical content ID inside package $id")
             unitFiles[definition.id] = input
@@ -225,32 +224,38 @@ internal object ContentPackReader {
                 "beam_image_start" to combat?.projectile?.beam?.startImage,
                 "beam_image_end" to combat?.projectile?.beam?.endImage,
                 "afterburn_trail_image" to definition.afterburnTrailImagePath,
-                "image_arm1" to definition.nuclearSilo?.arm1ImagePath,
-                "image_arm2" to definition.nuclearSilo?.arm2ImagePath,
+                "image_arm1" to (definition.nuclearSilo?.arm1ImagePath ?: definition.arm1ImagePath),
+                "image_arm2" to (definition.nuclearSilo?.arm2ImagePath ?: definition.arm2ImagePath),
                 "image_slotUi" to definition.attachmentLayout?.slotImagePath,
-                "projectile.image" to combat?.projectile?.appearance?.imagePath) + definition.mech?.legs.orEmpty().flatMap {
+                "projectile.image" to combat?.projectile?.appearance?.imagePath) +
+                definition.arms.mapNotNull { arm -> arm.imagePath?.let { "arm_${arm.name}.image_end" to it } } +
+                definition.mech?.legs.orEmpty().flatMap {
                     listOf("image_leg" to it.legImage, "image_foot" to it.footImage) } +
                 combat?.namedWeapons?.ordered.orEmpty().flatMap {
                     listOfNotNull(
                         it.imagePath?.let { img -> "turret_${it.name}.image" to img },
+                        it.chargeEffectImagePath?.let { img -> "turret_${it.name}.chargeEffectImage" to img },
                         it.projectile.appearance?.imagePath?.let { img -> "turret_${it.name}.projectile.image" to img },
                     )
                 }
             for ((slot, image) in images) {
                 if (image == null) continue
-                requireOrdinary(root, image)
-                if (Files.size(image) > 16L * 1024 * 1024)
-                    reject(ContentErrorCode.MALFORMED_SYNTAX, image, "graphics", slot, reason = "PNG exceeds existing read bound")
-                val imageBytes = Files.readAllBytes(image)
-                capture(image, imageBytes)
-                val dimensions = try { readPngMetadata(imageBytes, allowIndexed = true, allowGrayAlpha = true) }
-                catch (failure: CancellationException) { throw failure }
-                catch (failure: Exception) {
+                val cachedPng = try {
+                    session.readPng(image, allowIndexed = true, allowGrayAlpha = true)
+                } catch (failure: CancellationException) {
+                    throw failure
+                } catch (failure: ContentReadException) {
+                    throw failure
+                } catch (failure: Exception) {
                     reject(ContentErrorCode.MALFORMED_SYNTAX, image, "graphics", slot, reason = "Invalid package PNG: ${failure.message}")
                 }
-                if (slot == "image" && dimensions.width % definition.totalFrames != 0)
+                recordIdentity(cachedPng.identity)
+                if (slot == "image" && cachedPng.decoded.width % definition.totalFrames != 0)
                     reject(ContentErrorCode.UNSUPPORTED_FEATURE, image, "graphics", "total_frames", reason = "Body frame count must divide the image width")
             }
+        }
+        for (pngIdentity in session.capturedPngIdentities()) {
+            recordIdentity(pngIdentity)
         }
         for (contentId in replacements.keys) if (contentId !in units)
             reject(ContentErrorCode.BAD_REFERENCE, manifest, field = "replacements", ref = contentId,
@@ -278,7 +283,7 @@ internal object ContentPackReader {
                     reason = "Expected a TMX map")
             val mapPath = packagePath(mapReference, "opening.map")
             val map = TmxReader.readPackage(mapPath) { source ->
-                requireOrdinary(root, source)
+                session.requireOrdinary(source)
                 val limit = 16 * 1024 * 1024
                 val bytes = Files.newInputStream(source).use { input ->
                     val output = ByteArrayOutputStream()
@@ -344,9 +349,12 @@ internal object ContentPackReader {
         }
         val loaded = LoadedContentPack(root, manifest, id, name, units, sources.values.toList(), dependencies, replacements,
             unitFiles, unitFieldOrigins, opening, button)
-        when (val stable = loaded.verifyStable()) {
-            is ContentResult.Failure -> throw ContentReadException(stable.error)
-            is ContentResult.Success -> Unit
+        onSessionStats?.invoke(session.pngDecodeCount, session.pathRealPathCalls)
+        if (verifyFinalStability) {
+            when (val stable = loaded.verifyStable()) {
+                is ContentResult.Failure -> throw ContentReadException(stable.error)
+                is ContentResult.Success -> Unit
+            }
         }
         return loaded
     }
@@ -372,15 +380,25 @@ internal object ContentPackReader {
         return result
     }
 
-    internal fun requireOrdinary(root: Path, file: Path) {
+    internal fun requireOrdinary(root: Path, file: Path, verifiedDirs: MutableSet<Path>? = null) {
         val normalized = file.toAbsolutePath().normalize()
-        if (!normalized.startsWith(root) || !Files.isDirectory(root, NOFOLLOW_LINKS) || Files.isSymbolicLink(root) || root.toRealPath() != root)
+        if (!normalized.startsWith(root))
             reject(ContentErrorCode.BAD_REFERENCE, file, reason = "Package path escapes an ordinary package root: $root")
+        if (verifiedDirs == null || root !in verifiedDirs) {
+            if (!Files.isDirectory(root, NOFOLLOW_LINKS) || Files.isSymbolicLink(root) || root.toRealPath() != root)
+                reject(ContentErrorCode.BAD_REFERENCE, file, reason = "Package path escapes an ordinary package root: $root")
+            verifiedDirs?.add(root)
+        }
+        val relative = root.relativize(normalized)
+        val count = relative.nameCount
         var segment = root
-        for (part in root.relativize(normalized)) {
-            segment = segment.resolve(part)
+        for (i in 0 until count) {
+            segment = segment.resolve(relative.getName(i))
+            val isFinal = i == count - 1
+            if (!isFinal && verifiedDirs != null && segment in verifiedDirs) continue
             if (Files.isSymbolicLink(segment) || segment.toRealPath() != segment)
                 reject(ContentErrorCode.BAD_REFERENCE, file, reason = "Package path contains a link or redirected directory: $segment")
+            if (!isFinal) verifiedDirs?.add(segment)
         }
         if (!Files.isRegularFile(normalized, NOFOLLOW_LINKS) || !Files.isReadable(normalized))
             reject(ContentErrorCode.BAD_REFERENCE, file, reason = "Expected a readable ordinary package file")

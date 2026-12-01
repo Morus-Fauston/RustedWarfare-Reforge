@@ -219,9 +219,9 @@ class SandboxCreditsTest {
                 .resolve("SimulationTest/public/inputs")
         val units = inputs.resolve("build-economy/factory/units")
         val builder = assertIs<ContentResult.Success<UnitDefinition>>(
-            ContentLoader.loadBuilder(units.resolve("builder.properties"))).value
+            ContentLoader.loadLegacyUnit("builder", units.resolve("builder.properties"))).value
         val factory = assertIs<ContentResult.Success<UnitDefinition>>(
-            ContentLoader.loadFactory(units.resolve("landFactory.properties"))).value
+            ContentLoader.loadLegacyUnit("factory", units.resolve("landFactory.properties"))).value
         val base = BuildingTestContent.scenario()
         return base.copy(unitDefinitions = base.unitDefinitions + mapOf(builder.id to builder, factory.id to factory),
             units = listOf(UnitSpawn("worker", "p1", "builder", Position(120.0, 170.0), 90.0),

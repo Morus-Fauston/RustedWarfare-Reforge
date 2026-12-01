@@ -17,7 +17,7 @@ internal object TurretTestContent {
         ?: Path.of(checkNotNull(System.getProperty("p001.inputs.dir"))).parent.parent.parent.resolve(
         ".scratch/开发票据/引擎重写/P005-生产战斗与指挥沙盒/evidence/ENG-P005-003/20261026-e-turret-contract-01/input")
     fun tower(): UnitDefinition = assertIs<ContentResult.Success<UnitDefinition>>(
-        ContentLoader.loadTurretUnit(root().resolve("units/turret_t1.ini"))).value
+        ContentLoader.loadLegacyUnit("turret", root().resolve("units/turret_t1.ini"))).value
     fun variant(unit: UnitDefinition, id: String = unit.id, radius: Double = unit.radius,
                 combat: CombatProfile? = unit.combat, durability: DurabilityProfile? = unit.durability,
                 building: BuildingProfile? = unit.building, sight: Int = unit.fogOfWarSightRange,

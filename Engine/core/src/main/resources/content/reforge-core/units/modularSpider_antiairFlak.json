@@ -15,7 +15,11 @@
     "displayText": "Flak T2",
     "displayText_zh": "高射炮T2",
     "displayDescription": "[[Can attack air only]] [[Strong vs groups of units]]",
-    "displayDescription_zh": "[[只能攻击空中]] [[大范围集群伤害]]"
+    "displayDescription_zh": "[[只能攻击空中]] [[大范围集群伤害]]",
+    "attachmentParentSpeed": 0.4,
+    "attachmentParentSpeedPriority": 1,
+    "attachmentParentSpeedReadyOnly": false,
+    "fogOfWarSightRange": 5
   },
   "graphics": {
     "image": "../assets/modularSpider/empty.png",
@@ -57,7 +61,9 @@
       "recoilReturnTime": 12,
       "idleSweepAngle": 45,
       "idleSweepDelay": 90,
-      "idleSweepSpeed": 0.3
+      "idleSweepSpeed": 0.3,
+      "turnSpeedAcceleration": 0.0,
+      "idleSweepAddRandomDelay": 5
     },
     {
       "name": "2",
@@ -70,7 +76,12 @@
       "warmup": 0,
       "shoot_sound": "large_gun_fire2",
       "shoot_sound_vol": 0.3,
-      "size": 0
+      "size": 0,
+      "recoilOffset": 0,
+      "turnSpeedAcceleration": 0.0,
+      "shoot_sound_event": "reforge:events/naval-main-fire",
+      "shoot_sound_pitch_min": 1.0,
+      "shoot_sound_pitch_max": 1.0
     },
     {
       "name": "3",
@@ -84,7 +95,13 @@
       "shoot_sound": "large_gun_fire2",
       "shoot_sound_vol": 0.3,
       "size": 0,
-      "linkDelayWithTurret": "2"
+      "linkDelayWithTurret": "2",
+      "recoilOffset": 0,
+      "turnSpeedAcceleration": 0.0,
+      "delay": 160,
+      "shoot_sound_event": "reforge:events/naval-main-fire",
+      "shoot_sound_pitch_min": 1.0,
+      "shoot_sound_pitch_max": 1.0
     }
   ],
   "projectiles": [

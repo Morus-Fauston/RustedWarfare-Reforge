@@ -40,7 +40,7 @@ class AuthoredWeaponTest {
             for (flying in listOf(false, true)) {
                 original.get("movement").asObject().set("startingHeightOffset", if (flying) 20 else 0)
                 Files.writeString(file, original.toString())
-                val loaded = ContentLoader.loadHelicopterUnit(file)
+                val loaded = ContentLoader.loadLegacyUnit("helicopter", file)
                 val source = assertIs<ContentResult.Success<UnitDefinition>>(loaded, loaded.toString()).value
                 val arc = source.combat!!.namedWeapons!!.byName.getValue("auxiliary")
                 assertEquals(CustomBallisticProfile(8f, 16f), arc.projectile.ballistic)
@@ -68,7 +68,7 @@ class AuthoredWeaponTest {
             }
             it.set("linkDelayWithTurret", "absent")
             Files.writeString(file, original.toString())
-            val missing = assertIs<ContentResult.Failure>(ContentLoader.loadHelicopterUnit(file))
+            val missing = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("helicopter", file))
             assertEquals(ContentErrorCode.BAD_REFERENCE, missing.error.code)
         }
 
@@ -363,7 +363,7 @@ class AuthoredWeaponTest {
                 body.remove("projectiles")
                 val file = temporary.resolve("$type.json")
                 Files.writeString(file, body.toString())
-                val loaded = ContentLoader.loadHoverTankWithSources(file)
+                val loaded = ContentLoader.loadLegacyUnitWithSources("hover-tank", file)
                 val unit = assertIs<ContentResult.Success<LoadedUnitContent>>(loaded, loaded.toString()).value.definition
                 val target = UnitDefinition("shielded", "CustomUnitMetadata", 6.0, 6.0, 1, unit.imagePath, 1.0,
                     WaterTestScene.unit(MovementType.LAND).movement, emptySet(), durability = DurabilityProfile(1000.0, null),
@@ -403,7 +403,7 @@ class AuthoredWeaponTest {
                 } finally { context.close() }
                 payload.set("instant", false)
                 Files.writeString(file, body.toString())
-                assertIs<ContentResult.Failure>(ContentLoader.loadHoverTankWithSources(file))
+                assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnitWithSources("hover-tank", file))
             }
         }
 

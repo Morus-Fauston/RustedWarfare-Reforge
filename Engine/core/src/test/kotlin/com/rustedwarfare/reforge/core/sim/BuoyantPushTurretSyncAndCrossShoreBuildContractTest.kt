@@ -476,8 +476,8 @@ class BuoyantPushTurretSyncAndCrossShoreBuildContractTest {
         }
 
         val root = ReadOnlyTestContentPacks.publicFixturesRoot().resolve("build-economy/factory/units")
-        val rawBuilder = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadBuilder(root.resolve("builder.properties"))).value
-        val landFactory = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadFactory(root.resolve("landFactory.properties"))).value
+        val rawBuilder = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("builder", root.resolve("builder.properties"))).value
+        val landFactory = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("factory", root.resolve("landFactory.properties"))).value
         val seaBase = SeaFactoryScene.scenario(map)
         val seaFactory = seaBase.unitDefinitions.getValue("seaFactory")
         val builder = UnitDefinition(

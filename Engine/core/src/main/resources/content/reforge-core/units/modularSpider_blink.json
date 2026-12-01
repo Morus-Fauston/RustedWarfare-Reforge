@@ -15,7 +15,8 @@
     "displayText": "Blink",
     "displayText_zh": "瞬移模块",
     "displayDescription": "[[Blink core]] [[Has short range blink]]",
-    "displayDescription_zh": "[[瞬移核心]] [[可短距离使用瞬移]]"
+    "displayDescription_zh": "[[瞬移核心]] [[可短距离使用瞬移]]",
+    "fogOfWarSightRange": 5
   },
   "graphics": {
     "image": "../assets/modularSpider/blink.png",

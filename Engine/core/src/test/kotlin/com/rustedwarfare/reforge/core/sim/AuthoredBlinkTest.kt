@@ -28,7 +28,7 @@ class AuthoredBlinkTest {
                 raw.set("abilities", ability)
                 val path = temporary.resolve("$name.json")
                 Files.writeString(path, raw.toString())
-                val loaded = ContentLoader.loadHoverTankWithSources(path)
+                val loaded = ContentLoader.loadLegacyUnitWithSources("hover-tank", path)
                 return assertIs<ContentResult.Success<LoadedUnitContent>>(loaded, loaded.toString()).value.definition
             }
             val active = read("experimentalGunship", false)

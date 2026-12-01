@@ -56,8 +56,8 @@ class BuildingEvidenceTest {
             unit.totalFrames, unit.imagePath, unit.imageScale, unit.movement, unit.retainedUnconsumed, 1,
             unit.combat, unit.durability?.let { if (lowFactoryHp) it.copy(maxHp = 25.0) else it },
             unit.building, unit.production, unit.build, unit.directHitTargetKind)
-        val tank = smallSight(assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(root.resolve("units/tank.ini"))).value)
-        val factory = smallSight(assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadFactory(root.resolve("units/landFactory.properties"))).value)
+        val tank = smallSight(assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", root.resolve("units/tank.ini"))).value)
+        val factory = smallSight(assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("factory", root.resolve("units/landFactory.properties"))).value)
         return base.copy(unitDefinitions = mapOf(tank.id to tank, factory.id to factory),
             units = listOf(UnitSpawn("a", "p1", tank.id, Position(110.0, 210.0), 90.0),
                 UnitSpawn("f", "p2", factory.id, Position(310.0, 210.0), 0.0),

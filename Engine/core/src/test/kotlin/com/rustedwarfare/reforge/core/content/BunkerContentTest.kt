@@ -24,7 +24,7 @@ class BunkerContentTest {
         val root = copy("json", "mixed")
         val child = root.resolve("deployed.ini")
         Files.writeString(child, "[core]\ncopyFrom: deployed.json\n")
-        val result = ContentLoader.loadBunkerWithSources(child)
+        val result = ContentLoader.loadLegacyUnitWithSources("mech-bunker", child)
         val loaded = assertIs<ContentResult.Success<LoadedUnitContent>>(result, result.toString()).value
         assertEquals(ShieldProfile(500f, .15f, true), loaded.definition.shield)
         assertTrue(loaded.sources.any { it.path == root.resolve("deployed.json") })
@@ -37,7 +37,7 @@ class BunkerContentTest {
             "abilities":[{"name":"shield","maximum":499}]}""")
         val child = root.resolve("child.hjson")
         Files.writeString(child, """{"format":"rw-reforge.unit.v2","copyFrom":["invalid.json"]}""")
-        val error = assertIs<ContentResult.Failure>(ContentLoader.loadBunkerWithSources(child)).error
+        val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnitWithSources("mech-bunker", child)).error
         assertEquals(ContentErrorCode.UNSUPPORTED_FEATURE, error.code)
         assertEquals("ability_shield", error.section)
         assertEquals("maximum", error.field)

@@ -27,7 +27,7 @@ class AuthoredBlinkInputTest {
         }
         val path = temporary.resolve("experimentalGunship.json")
         Files.writeString(path, declaration)
-        val unit = assertIs<ContentResult.Success<LoadedUnitContent>>(ContentLoader.loadHoverTankWithSources(path)).value.definition
+        val unit = assertIs<ContentResult.Success<LoadedUnitContent>>(ContentLoader.loadLegacyUnitWithSources("hover-tank", path)).value.definition
         val origin = Position(180.0, 160.0)
         val map = loaded.scenario.map
         val blockedColumn = 420 / map.tileWidth

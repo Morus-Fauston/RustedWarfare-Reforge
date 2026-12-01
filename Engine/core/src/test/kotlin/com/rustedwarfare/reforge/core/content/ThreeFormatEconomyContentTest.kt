@@ -20,8 +20,8 @@ class ThreeFormatEconomyContentTest {
                         original.replaceFirst("[core]", "[core]\ndont_load: $flag")
                     else original.replace("\"core\":{", "\"core\":{\"dont_load\":$flag,")
                     Files.writeString(path, author)
-                    val legacy = ContentLoader.loadEconomyUnit(path, enabled)
-                    val tracked = ContentLoader.loadEconomyUnitWithSources(path, enabled)
+                    val legacy = ContentLoader.loadLegacyUnit(if (enabled) "economy-upgrades" else "economy", path)
+                    val tracked = ContentLoader.loadLegacyUnitWithSources(if (enabled) "economy-upgrades" else "economy", path)
                     if (flag == null) {
                         assertIs<ContentResult.Success<UnitDefinition>>(legacy)
                         assertIs<ContentResult.Success<LoadedUnitContent>>(tracked)
@@ -46,17 +46,17 @@ class ThreeFormatEconomyContentTest {
         Files.writeString(parent, economicJson(root.resolve("extractor_common.ini"), "hjson"))
         val child = root.resolve("extractor.ini")
         Files.writeString(child, Files.readString(child).replace("extractor_common.ini", "extractor_common.hjson"))
-        val loaded = assertIs<ContentResult.Success<LoadedUnitContent>>(ContentLoader.loadEconomyUnitWithSources(child)).value
+        val loaded = assertIs<ContentResult.Success<LoadedUnitContent>>(ContentLoader.loadLegacyUnitWithSources("economy", child)).value
         assertEquals(setOf(child, parent), loaded.sources.map { it.path }.toSet())
         assertIs<ContentResult.Success<Unit>>(loaded.verifyStable())
         assertNull(loaded.definition.upgrades)
         assertEquals(1400L, assertIs<ContentResult.Success<LoadedUnitContent>>(
-            ContentLoader.loadEconomyUnitWithSources(child, true)).value.definition.upgrades!!.actions.single().price)
+            ContentLoader.loadLegacyUnitWithSources("economy-upgrades", child)).value.definition.upgrades!!.actions.single().price)
         for (row in loaded.sources) assertEquals(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(row.path))
             .joinToString("") { "%02x".format(it) }, row.sha256)
         Files.writeString(parent, Files.readString(parent).replace("\"mass\":9000", "\"mass\":\"bad\""))
         assertIs<ContentResult.Failure>(loaded.verifyStable())
-        val failure = assertIs<ContentResult.Failure>(ContentLoader.loadEconomyUnitWithSources(child)).error
+        val failure = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnitWithSources("economy", child)).error
         assertEquals(parent.toString(), failure.file)
         assertEquals("core", failure.section)
         assertEquals("mass", failure.field)
@@ -69,7 +69,7 @@ class ThreeFormatEconomyContentTest {
         val structuredDefinition = org.hjson.JsonValue.readJSON(economicJson(child, "json")).asObject()
         structuredDefinition.set("copyFrom", org.hjson.JsonArray().add(parent.fileName.toString()))
         Files.writeString(structuredChild, structuredDefinition.toString())
-        val result = ContentLoader.loadEconomyUnitWithSources(structuredChild)
+        val result = ContentLoader.loadLegacyUnitWithSources("economy", structuredChild)
         val missing = assertIs<ContentResult.Failure>(result, result.toString()).error
         assertEquals(ContentErrorCode.MISSING_REQUIRED_FIELD, missing.code, missing.toString())
         assertEquals("mass", missing.field)
@@ -78,28 +78,28 @@ class ThreeFormatEconomyContentTest {
     @Test
     fun economic_six_forms_keep_all_semantics_and_existing_upgrade_switches_in_three_formats() = withEconomy { root ->
         val stems = listOf("extractor", "extractorT2", "extractorT3", "fabricatorT1", "fabricatorT2", "fabricatorT3")
-        val legacy = stems.associateWith { assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadEconomyUnit(root.resolve("$it.ini"), true)).value }
+        val legacy = stems.associateWith { assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("economy-upgrades", root.resolve("$it.ini"))).value }
         for (format in listOf("ini", "json", "hjson")) {
             if (format != "ini") for (stem in stems + "extractor_common")
                 Files.writeString(root.resolve("$stem.$format"), economicJson(root.resolve("$stem.ini"), format))
             for ((index, stem) in stems.withIndex()) {
                 val path = root.resolve("$stem.$format")
-                val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadEconomyUnit(path, true)).value
+                val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("economy-upgrades", path)).value
                 assertEquals(semanticValues(legacy.getValue(stem)), semanticValues(unit), "$stem/$format")
                 assertEquals(listOf(800.0, 1000.0, 2000.0, 500.0, 1000.0, 2200.0)[index], unit.maximumHealth)
                 assertEquals(listOf(8f, 12f, 20f, 2f, 7f, 14f)[index], unit.income!!.credits)
                 assertEquals(listOf(700L, 2100L, 6100L, 2200L, 6600L, 14100L)[index], unit.construction!!.price)
                 if (index == 0 || index == 3) {
-                    val disabled = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadEconomyUnit(path)).value
+                    val disabled = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("economy", path)).value
                     assertNull(disabled.upgrades)
                 } else assertEquals(ContentErrorCode.UNSUPPORTED_FEATURE,
-                    assertIs<ContentResult.Failure>(ContentLoader.loadEconomyUnit(path)).error.code)
+                    assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("economy", path)).error.code)
             }
-            val extractor = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadEconomyUnit(root.resolve("extractor.$format"), true)).value
+            val extractor = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("economy-upgrades", root.resolve("extractor.$format"))).value
             assertEquals(UpgradeActionProfile("upgrade_t2", "extractorT2", 1400L, .0006f), extractor.upgrades!!.actions.single())
-            val fabricator = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadEconomyUnit(root.resolve("fabricatorT1.$format"), true)).value
+            val fabricator = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("economy-upgrades", root.resolve("fabricatorT1.$format"))).value
             assertEquals(UpgradeActionProfile("upgrade_t2", "fabricatorT2", 4400L, 1f / (65.6f * 60f)), fabricator.upgrades!!.actions.single())
-            assertNull(assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadEconomyUnit(root.resolve("extractorT3.$format"), true)).value.upgrades)
+            assertNull(assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("economy-upgrades", root.resolve("extractorT3.$format"))).value.upgrades)
         }
     }
 
@@ -115,24 +115,24 @@ class ThreeFormatEconomyContentTest {
             "dont_load" to original.replace("\"core\":{", "\"core\":{\"dont_load\":false,"))) {
             assertNotEquals(original, bad)
             Files.writeString(path, bad)
-            assertEquals(field, assertIs<ContentResult.Failure>(ContentLoader.loadEconomyUnit(path)).error.field)
+            assertEquals(field, assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("economy", path)).error.field)
         }
         Files.writeString(path, original)
         val parent = root.resolve("extractor_common.json")
         Files.writeString(parent, Files.readString(parent).replace("\"dont_load\":true", "\"dont_load\":false"))
-        assertIs<ContentResult.Failure>(ContentLoader.loadEconomyUnit(path))
+        assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("economy", path))
         val fabricator = root.resolve("fabricatorT1.json")
         Files.writeString(fabricator, Files.readString(fabricator).replaceFirst("{", "{\"copyFrom\":[],"))
-        assertIs<ContentResult.Failure>(ContentLoader.loadEconomyUnit(fabricator))
-        assertIs<ContentResult.Failure>(ContentLoader.loadEconomyUnit(root.resolve("fabricatorT2.json"), true))
+        assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("economy", fabricator))
+        assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("economy-upgrades", root.resolve("fabricatorT2.json")))
     }
 
     @Test
     fun json_extractor_reaches_the_existing_income_and_construction_definition() = withEconomy { root ->
-        val legacy = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadEconomyUnit(root.resolve("extractor.ini"))).value
+        val legacy = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("economy", root.resolve("extractor.ini"))).value
         for (stem in listOf("extractor", "extractor_common"))
             Files.writeString(root.resolve("$stem.json"), economicJson(root.resolve("$stem.ini"), "json"))
-        val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadEconomyUnit(root.resolve("extractor.json"))).value
+        val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("economy", root.resolve("extractor.json"))).value
         assertEquals(legacy.durability, unit.durability)
         assertEquals(legacy.income, unit.income)
         assertEquals(legacy.construction, unit.construction)
@@ -152,7 +152,7 @@ class ThreeFormatEconomyContentTest {
             "build-economy/economy/units" to listOf("extractorT1", "landFactory", "fabricatorT1"),
             "maintenance-defense/construction/units" to listOf("extractorT1", "landFactory", "fabricatorT1", "c_turret_t1", "laserDefence"))
         for ((fixture, targets) in profiles) withBuilder(fixture) { root ->
-            val old = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadBuilder(root.resolve("builder.properties"))).value
+            val old = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("builder", root.resolve("builder.properties"))).value
             val raw = Files.readString(root.resolve("builder.properties"))
             val stringFields = setOf("format", "name", "movementType", "image", "image_dead", "constructionTypes")
             val json = raw.lineSequence().filter { '=' in it && !it.trim().startsWith('#') }.joinToString(",", "{", "}") {
@@ -162,7 +162,7 @@ class ThreeFormatEconomyContentTest {
             for (format in listOf("ini", "json", "hjson")) {
                 val path = root.resolve("builder.$format")
                 Files.writeString(path, if (format == "ini") raw else if (format == "hjson") json.replaceFirst("{", "{\n# Actual Hjson syntax\n") else json)
-                val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadBuilder(path)).value
+                val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("builder", path)).value
                 assertEquals(listOf(old.id, old.className, old.radius, old.displayRadius, old.totalFrames, old.imagePath,
                     old.imageScale, old.movement, old.retainedUnconsumed, old.fogOfWarSightRange, old.durability, old.build),
                     listOf(unit.id, unit.className, unit.radius, unit.displayRadius, unit.totalFrames, unit.imagePath,
@@ -173,7 +173,7 @@ class ThreeFormatEconomyContentTest {
             }
             val path = root.resolve("builder.json")
             Files.writeString(path, json.replace("\"moveSpeed\":0.8", "\"moveSpeed\":\"0.8\""))
-            val failure = assertIs<ContentResult.Failure>(ContentLoader.loadBuilder(path)).error
+            val failure = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("builder", path)).error
             assertEquals(ContentErrorCode.MALFORMED_SYNTAX, failure.code)
             assertEquals("moveSpeed", failure.field)
             assertNull(failure.section)
@@ -186,7 +186,7 @@ class ThreeFormatEconomyContentTest {
         Files.writeString(parent, builderJson.replaceFirst("{", "{\n# Shared partial native definition\n\"dont_load\":true,"))
         val child = root.resolve("builder.ini")
         Files.writeString(child, "format=rw-reforge.native-builder.v1\nname=builder\ncopyFrom=base.hjson\n")
-        val loaded = assertIs<ContentResult.Success<LoadedUnitContent>>(ContentLoader.loadBuilderWithSources(child)).value
+        val loaded = assertIs<ContentResult.Success<LoadedUnitContent>>(ContentLoader.loadLegacyUnitWithSources("builder", child)).value
         assertEquals(setOf(child, parent), loaded.sources.map { it.path }.toSet())
         for (row in loaded.sources) {
             val bytes = Files.readAllBytes(row.path)
@@ -196,7 +196,7 @@ class ThreeFormatEconomyContentTest {
         assertIs<ContentResult.Success<Unit>>(loaded.verifyStable())
         Files.writeString(parent, Files.readString(parent).replace("\"maxHp\":170", "\"maxHp\":\"170\""))
         assertIs<ContentResult.Failure>(loaded.verifyStable())
-        val failure = assertIs<ContentResult.Failure>(ContentLoader.loadBuilderWithSources(child)).error
+        val failure = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnitWithSources("builder", child)).error
         assertEquals(parent.toString(), failure.file)
         assertNull(failure.section)
         assertEquals("maxHp", failure.field)
@@ -206,10 +206,10 @@ class ThreeFormatEconomyContentTest {
     @Test
     fun json_builder_uses_the_existing_public_native_definition() = withBuilder { root ->
         val old = assertIs<ContentResult.Success<UnitDefinition>>(
-            ContentLoader.loadBuilder(root.resolve("builder.properties"))).value
+            ContentLoader.loadLegacyUnit("builder", root.resolve("builder.properties"))).value
         val path = root.resolve("builder.json")
         Files.writeString(path, builderJson)
-        val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadBuilder(path)).value
+        val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("builder", path)).value
         assertEquals("builder", unit.id)
         assertEquals(old.movement, unit.movement)
         assertEquals(old.durability, unit.durability)

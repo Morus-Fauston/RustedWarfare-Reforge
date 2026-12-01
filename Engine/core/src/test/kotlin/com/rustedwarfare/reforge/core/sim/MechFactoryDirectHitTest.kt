@@ -13,8 +13,7 @@ class MechFactoryDirectHitTest {
         for (format in listOf("ini", "json", "hjson")) {
             val root = fixtures.resolve("mech-production/$format")
             val definitions = assertIs<ContentResult.Success<LoadedContentSet>>(ContentLoader.loadContentPacks(listOf(root.resolve("production-package")))).value.units
-            val tank = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(
-                fixtures.resolve("production-combat/production/units/tank.ini"))).value
+            val tank = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", fixtures.resolve("production-combat/production/units/tank.ini"))).value
             val map = assertIs<ContentResult.Success<MapDefinition>>(ContentLoader.loadMap(root.resolve("maps/p001-controlled.tmx"))).value
             val scene = Scenario("p008-mech-factory-hit", map, definitions + (tank.id to tank),
                 listOf(Player("p1", PlayerControl.LOCAL), Player("p2", PlayerControl.NONE)),

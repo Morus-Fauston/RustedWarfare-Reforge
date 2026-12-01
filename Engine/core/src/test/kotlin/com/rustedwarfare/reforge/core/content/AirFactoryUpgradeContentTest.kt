@@ -31,7 +31,7 @@ class AirFactoryUpgradeContentTest {
                         "\"${it.key}\":" + if (it.key in setOf("techLevel", "maxHp", "radius", "price", "buildSpeed",
                                 "fogOfWarSightRange", "upgradePrice", "upgradeBuildSpeed")) it.value else "\"${it.value}\""
                     })
-                val loaded = ContentLoader.loadFactory(file)
+                val loaded = ContentLoader.loadLegacyUnit("factory", file)
                 val factory = assertIs<ContentResult.Success<UnitDefinition>>(loaded, "$format/$tier: $loaded").value
                 assertEquals(if (tier == 1) "airFactory" else "airFactoryT2", factory.id)
                 assertEquals(1000.0, factory.maximumHealth)

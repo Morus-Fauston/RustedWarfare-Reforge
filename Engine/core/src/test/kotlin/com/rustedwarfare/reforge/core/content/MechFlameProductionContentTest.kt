@@ -24,7 +24,7 @@ class MechFlameProductionContentTest {
             val source = Files.readString(existing.resolve(name))
             assertContains(source, products)
             Files.writeString(path, source.replace(products, "$products,mechFlame"))
-            val result = ContentLoader.loadFactoryWithSources(path)
+            val result = ContentLoader.loadLegacyUnitWithSources("factory", path)
             if (name == "mechFactory.ini") {
                 val error = assertIs<ContentResult.Failure>(result).error
                 assertEquals(ContentErrorCode.UNSUPPORTED_FEATURE, error.code)

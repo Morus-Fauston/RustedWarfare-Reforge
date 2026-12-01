@@ -15,7 +15,8 @@
     "displayText": "Speed (Incomplete)",
     "displayText_zh": "速度模块(未完)",
     "displayDescription": "[[Speed core]] [[Increases movement speed]] [[Does not stack]] [[Removes speed penalty from having turrets]]",
-    "displayDescription_zh": "[[速度核心]] [[增加移动速度]] [[无法叠加]] [[可消除拥有炮塔的速度惩罚]]"
+    "displayDescription_zh": "[[速度核心]] [[增加移动速度]] [[无法叠加]] [[可消除拥有炮塔的速度惩罚]]",
+    "fogOfWarSightRange": 5
   },
   "graphics": {
     "image": "../assets/modularSpider/speed.png",

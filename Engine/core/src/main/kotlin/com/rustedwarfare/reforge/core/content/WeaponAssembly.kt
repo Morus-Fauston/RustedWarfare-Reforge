@@ -43,6 +43,18 @@ class WeaponAssembly private constructor(slots: List<AssembledWeapon>, val usesN
         result
     }
 
+    internal val distinctDelayComponents: List<List<AssembledWeapon>> = run {
+        val seen = java.util.IdentityHashMap<List<AssembledWeapon>, Boolean>()
+        val result = ArrayList<List<AssembledWeapon>>()
+        for (slot in this.slots) {
+            val component = delayComponents.getValue(slot.definition.name)
+            if (seen.put(component, true) == null) {
+                result += component
+            }
+        }
+        Collections.unmodifiableList(result)
+    }
+
     fun parent(name: String): AssembledWeapon? = parents.getValue(name)
     fun followers(name: String): List<AssembledWeapon> = delayFollowers.getValue(name)
     fun delayComponent(name: String): List<AssembledWeapon> = delayComponents.getValue(name)

@@ -15,7 +15,11 @@
     "displayText": "Sam T2",
     "displayText_zh": "萨姆防空炮T2",
     "displayDescription": "[[Can attack air only]]",
-    "displayDescription_zh": "[[只能对空！]]"
+    "displayDescription_zh": "[[只能对空！]]",
+    "attachmentParentSpeed": 0.4,
+    "attachmentParentSpeedPriority": 1,
+    "attachmentParentSpeedReadyOnly": false,
+    "fogOfWarSightRange": 5
   },
   "graphics": {
     "image": "../assets/modularSpider/empty.png",
@@ -57,7 +61,9 @@
       "recoilReturnTime": 12,
       "idleSweepAngle": 45,
       "idleSweepDelay": 110,
-      "idleSweepSpeed": 0.2
+      "idleSweepSpeed": 0.2,
+      "turnSpeedAcceleration": 0.0,
+      "idleSweepAddRandomDelay": 5
     },
     {
       "name": "2",
@@ -69,7 +75,12 @@
       "invisible": true,
       "warmup": 0,
       "shoot_sound": "missile_fire",
-      "shoot_sound_vol": 0.3
+      "shoot_sound_vol": 0.3,
+      "recoilOffset": 0,
+      "turnSpeedAcceleration": 0.0,
+      "shoot_sound_event": "reforge:events/naval-missile-fire",
+      "shoot_sound_pitch_min": 1.0,
+      "shoot_sound_pitch_max": 1.0
     },
     {
       "name": "3",
@@ -82,7 +93,13 @@
       "warmup": 25,
       "shoot_sound": "missile_fire",
       "shoot_sound_vol": 0.3,
-      "linkDelayWithTurret": "2"
+      "linkDelayWithTurret": "2",
+      "recoilOffset": 0,
+      "turnSpeedAcceleration": 0.0,
+      "delay": 70,
+      "shoot_sound_event": "reforge:events/naval-missile-fire",
+      "shoot_sound_pitch_min": 1.0,
+      "shoot_sound_pitch_max": 1.0
     }
   ],
   "projectiles": [

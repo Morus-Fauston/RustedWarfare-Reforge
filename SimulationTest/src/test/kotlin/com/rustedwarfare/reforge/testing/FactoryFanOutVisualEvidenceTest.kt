@@ -38,10 +38,10 @@ class FactoryFanOutVisualEvidenceTest {
     private fun buildNoRallyScenario(factoryPos: Position): Scenario {
         val prodRoot = fixturesDir().resolve("production-combat/production/units")
         val rawTank = assertIs<ContentResult.Success<UnitDefinition>>(
-            ContentLoader.loadCombatUnit(prodRoot.resolve("tank.ini")),
+            ContentLoader.loadLegacyUnit("combat", prodRoot.resolve("tank.ini")),
         ).value
         val rawFactory = assertIs<ContentResult.Success<UnitDefinition>>(
-            ContentLoader.loadFactory(prodRoot.resolve("landFactory.properties")),
+            ContentLoader.loadLegacyUnit("factory", prodRoot.resolve("landFactory.properties")),
         ).value
         val tank = UnitDefinition(
             id = "c_tank",

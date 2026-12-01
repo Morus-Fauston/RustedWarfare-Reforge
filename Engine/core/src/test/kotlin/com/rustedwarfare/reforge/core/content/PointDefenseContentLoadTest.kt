@@ -10,7 +10,7 @@ class PointDefenseContentLoadTest {
         ".scratch/开发票据/引擎重写/P005-生产战斗与指挥沙盒/evidence/ENG-P005-005/20261026-e-defense-input-01/input/units/laserDefence.properties"))
 
     @Test fun native_two_frame_sheet_and_fixed_profile_are_consumed_without_an_offensive_weapon() {
-        val defense = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadPointDefense(file())).value
+        val defense = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("point-defense", file())).value
         assertEquals(2, defense.totalFrames, "The fixed constructor divides the 72px native sheet into two 36px frames")
         assertEquals(500.0, defense.maximumHealth)
         assertEquals(19.0, defense.radius)
@@ -31,7 +31,7 @@ class PointDefenseContentLoadTest {
             "fogOfWarSightRange=15" to "fogOfWarSightRange=16", "name=laserDefence" to "name=other",
             "maxHp=500" to "maxHp=500\nmaxHp=500", "maxHp=500" to "", "maxHp=500" to "maxHp=500\nupgrade=2")
         for ((from, to) in changes) withText({ it.replace(from, to) }) { path ->
-            val error = assertIs<ContentResult.Failure>(ContentLoader.loadPointDefense(path)).error
+            val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("point-defense", path)).error
             assertTrue(error.code in setOf(ContentErrorCode.MALFORMED_SYNTAX, ContentErrorCode.MISSING_REQUIRED_FIELD,
                 ContentErrorCode.UNSUPPORTED_FEATURE, ContentErrorCode.UNSUPPORTED_FIELD), "$from -> $to: $error")
             assertEquals(path.toAbsolutePath().normalize().toString(), error.file)
@@ -41,7 +41,7 @@ class PointDefenseContentLoadTest {
 
     @Test fun missing_or_corrupt_indexed_png_is_rejected_instead_of_publishing_partial_content() {
         withText({ it.replace(Regex("(?m)^image_dead=.*$"), "image_dead=missing-pd-dead.png") }) {
-            assertEquals(ContentErrorCode.BAD_REFERENCE, assertIs<ContentResult.Failure>(ContentLoader.loadPointDefense(it)).error.code)
+            assertEquals(ContentErrorCode.BAD_REFERENCE, assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("point-defense", it)).error.code)
         }
         val png = Files.createTempFile("p005-indexed-png-", ".png")
         try {
@@ -49,7 +49,7 @@ class PointDefenseContentLoadTest {
             for (bytes in listOf(byteArrayOf(1, 2, 3), original.copyOf().also { it[it.lastIndex] = (it.last() + 1).toByte() })) {
                 Files.write(png, bytes)
                 withText({ it.replace(Regex("(?m)^image=.*$"), "image=$png") }) {
-                    val error = assertIs<ContentResult.Failure>(ContentLoader.loadPointDefense(it)).error
+                    val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("point-defense", it)).error
                     assertEquals(ContentErrorCode.BAD_REFERENCE, error.code)
                     assertEquals("image", error.field)
                 }

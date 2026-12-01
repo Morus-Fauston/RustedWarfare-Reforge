@@ -22,7 +22,7 @@ class AuthoredInterceptionTest {
             document.set("name", id).set("ordnanceRole", role)
             val file = temporary.resolve("$id.json")
             Files.writeString(file, document.toString())
-            return assertIs<ContentResult.Success<LoadedUnitContent>>(ContentLoader.loadNuclearSiloWithSources(file)).value.definition
+            return assertIs<ContentResult.Success<LoadedUnitContent>>(ContentLoader.loadLegacyUnitWithSources("nuclear-silo", file)).value.definition
         }
         val launcher = load("training_launcher", "launcher")
         document.set("maxHp", 2800).set("price", 15000).set("constructionFootprint", "-1,-1,1,1")
@@ -141,7 +141,7 @@ class AuthoredInterceptionTest {
         ]"""))
         val declaration = temporary.resolve("shore-guard.json")
         Files.writeString(declaration, source.toString())
-        val unit = assertIs<ContentResult.Success<LoadedUnitContent>>(ContentLoader.loadHoverTankWithSources(declaration)).value.definition
+        val unit = assertIs<ContentResult.Success<LoadedUnitContent>>(ContentLoader.loadLegacyUnitWithSources("hover-tank", declaration)).value.definition
         assertEquals(PointDefenseProfile(180.0, 100.0, 160.0, 0f, .25f, .75f, authored = true), unit.pointDefense)
 
         for (eligible in listOf(true, false)) {

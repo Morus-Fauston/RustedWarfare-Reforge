@@ -14,7 +14,7 @@ class BattleshipContentTest {
                 "collisionWidth": 18,
             """.trimIndent()
             for (format in listOf("json", "hjson")) withBattleshipMovementFields(format, hull) { file ->
-                val result = ContentLoader.loadBattleshipUnit(file)
+                val result = ContentLoader.loadLegacyUnit("battleship", file)
                 val definition = assertIs<ContentResult.Success<UnitDefinition>>(result, "$format/$shapeKeyword: $result").value
                 assertEquals(40.0, definition.radius)
                 assertEquals(MovementCollisionShape.Capsule(76.0, 18.0), definition.movementCollision)
@@ -34,11 +34,11 @@ class BattleshipContentTest {
             Files.writeString(template, input)
             val child = template.resolveSibling("ship.ini")
             Files.writeString(child, "[core]\ncopyFrom: heavyBattleship.json\n")
-            val inherited = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadBattleshipUnit(child)).value
+            val inherited = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("battleship", child)).value
             assertEquals(MovementCollisionShape.Rectangle(76.0, 18.0), inherited.movementCollision)
 
             Files.writeString(template, input.replace("\"collisionWidth\": 18", "\"collisionWidth\": -1"))
-            val invalid = assertIs<ContentResult.Failure>(ContentLoader.loadBattleshipUnit(child)).error
+            val invalid = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("battleship", child)).error
             assertEquals(ContentErrorCode.MALFORMED_SYNTAX, invalid.code)
             assertEquals(template.toString(), invalid.file)
             assertEquals("collisionWidth", invalid.field)
@@ -52,13 +52,13 @@ class BattleshipContentTest {
             "collisionRadius": 23,
         """.trimIndent()
         for (format in listOf("json", "hjson")) withBattleshipMovementFields(format, circle) { file ->
-            val ship = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadBattleshipUnit(file)).value
+            val ship = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("battleship", file)).value
             assertEquals(MovementCollisionShape.Circle(23.0), ship.movementCollision)
             assertEquals(40.0, ship.radius)
 
             val input = Files.readString(file)
             Files.writeString(file, input.replace("\"collisionRadius\": 23,", "\"collisionRadius\": 23, \"collisionLength\": 76,"))
-            val invalid = assertIs<ContentResult.Failure>(ContentLoader.loadBattleshipUnit(file)).error
+            val invalid = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("battleship", file)).error
             assertEquals(ContentErrorCode.MALFORMED_SYNTAX, invalid.code)
             assertEquals("collisionLength", invalid.field)
         }

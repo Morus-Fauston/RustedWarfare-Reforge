@@ -18,7 +18,7 @@ class FactoryContentLoadTest {
 
     @Test
     fun reads_explicit_native_factory_definition_without_a_dummy_weapon() {
-        val factory = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadFactory(factoryPath())).value
+        val factory = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("factory", factoryPath())).value
         assertEquals("landFactory", factory.id)
         assertEquals(30.0, factory.radius)
         assertEquals(1200.0, factory.maximumHealth)
@@ -36,7 +36,7 @@ class FactoryContentLoadTest {
     @Test
     fun tank_cost_and_rate_are_consumed_from_real_content_but_legacy_variant_stays_weaponless() {
         val tank = assertIs<ContentResult.Success<UnitDefinition>>(
-            ContentLoader.loadCombatUnit(factoryPath().resolveSibling("tank.ini"))).value
+            ContentLoader.loadLegacyUnit("combat", factoryPath().resolveSibling("tank.ini"))).value
         assertEquals(BuildProfile(350L, 0.002f), assertNotNull(tank.build))
         assertTrue("price" !in tank.retainedUnconsumed && "buildSpeed" !in tank.retainedUnconsumed)
         assertEquals(210.0, tank.maximumHealth)
@@ -63,7 +63,7 @@ class FactoryContentLoadTest {
             BadFactoryValue("maxHp=1200", "", "maxHp", ContentErrorCode.MISSING_REQUIRED_FIELD),
         )) {
             withFactoryText({ it.replace(from, to) }) { path ->
-                val failure = assertIs<ContentResult.Failure>(ContentLoader.loadFactory(path)).error
+                val failure = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("factory", path)).error
                 assertEquals(code, failure.code)
                 assertEquals(field, failure.field)
                 assertEquals(path.toAbsolutePath().normalize().toString(), failure.file)
@@ -74,7 +74,7 @@ class FactoryContentLoadTest {
     @Test
     fun factory_missing_graphic_fails_instead_of_publishing_a_partial_definition() {
         withFactoryText({ it.replace(Regex("(?m)^image_dead=.*$"), "image_dead=p005-missing-factory-dead.png") }) { path ->
-            val failure = assertIs<ContentResult.Failure>(ContentLoader.loadFactory(path)).error
+            val failure = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("factory", path)).error
             assertEquals(ContentErrorCode.BAD_REFERENCE, failure.code)
             assertEquals("image_dead", failure.field)
         }
@@ -85,7 +85,7 @@ class FactoryContentLoadTest {
         for ((field, value) in listOf("price" to "-1", "price" to "350.5", "price" to "9223372036854775808",
                 "buildSpeed" to "0", "buildSpeed" to "NaN", "buildSpeed" to "1e-50")) {
             withTankText({ it.replace(Regex("(?m)^$field:.*$"), "$field: $value") }) { path ->
-                val failure = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+                val failure = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
                 assertEquals(ContentErrorCode.MALFORMED_SYNTAX, failure.code)
                 assertEquals("core", failure.section)
                 assertEquals(field, failure.field)

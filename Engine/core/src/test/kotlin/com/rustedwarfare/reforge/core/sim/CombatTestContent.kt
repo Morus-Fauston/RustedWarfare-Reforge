@@ -17,7 +17,7 @@ internal object CombatTestContent {
         ".scratch/开发票据/引擎重写/P005-生产战斗与指挥沙盒/evidence/ENG-P005-001/20261025-e-input-01/input")
 
     fun scenario(mapName: String = "p001-controlled.tmx", sight: Int = 15, rules: KnowledgeRules? = null): Scenario {
-        val original = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(root().resolve("units/tank.ini"))).value
+        val original = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", root().resolve("units/tank.ini"))).value
         val tank = UnitDefinition(original.id, original.className, original.radius, original.displayRadius,
             original.totalFrames, original.imagePath, original.imageScale, original.movement,
             original.retainedUnconsumed, sight, original.combat)

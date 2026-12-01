@@ -315,7 +315,7 @@ class EconomyConstructionTest {
                 original.replace("fireTurretXAtSelfOnDeath: explode", "fireTurretXAtSelfOnDeath: explode\neffectOnDeath: unknownEffect"),
             )) {
                 Files.writeString(file, changed)
-                assertIs<ContentResult.Failure>(ContentLoader.loadEconomyUnit(file))
+                assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("economy", file))
             }
         } finally {
             for (name in names) Files.deleteIfExists(root.resolve(name))
@@ -479,7 +479,7 @@ class EconomyConstructionTest {
     @Test fun a_completed_fabricator_death_expands_once_and_spares_other_owners_on_its_team() {
         val base = extractorScene()
         val fabricator = assertIs<ContentResult.Success<UnitDefinition>>(
-            ContentLoader.loadEconomyUnit(inputRoot().resolve("units/fabricatorT1.ini"))).value
+            ContentLoader.loadLegacyUnit("economy", inputRoot().resolve("units/fabricatorT1.ini"))).value
         val tank = base.unitDefinitions.getValue("c_tank")
         val gun = UnitDefinition("gun", tank.className, tank.radius, tank.displayRadius, tank.totalFrames,
             tank.imagePath, tank.imageScale, tank.movement, emptySet(), combat = checkNotNull(tank.combat).copy(
@@ -556,7 +556,7 @@ class EconomyConstructionTest {
             for (name in names) Files.copy(inputRoot().resolve("units/$name"), root.resolve(name))
             val ini = root.resolve("extractor.ini")
             val original = Files.readString(ini)
-            assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadEconomyUnit(ini))
+            assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("economy", ini))
             val invalid = listOf(
                 original.replace("price: 700", "price: 700\nisBio: true"),
                 original.replace("price: 700", "price: NaN"),
@@ -567,7 +567,7 @@ class EconomyConstructionTest {
             )
             for ((index, text) in invalid.withIndex()) {
                 Files.writeString(ini, text)
-                assertIs<ContentResult.Failure>(ContentLoader.loadEconomyUnit(ini), "invalid economic input $index")
+                assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("economy", ini), "invalid economic input $index")
             }
         } finally {
             for (name in names) Files.deleteIfExists(root.resolve(name))
@@ -683,7 +683,7 @@ class EconomyConstructionTest {
         val base = ControlledScenario.load((System.getProperty("public.fixtures.dir")?.let { Path.of(it).resolve("build-economy/factory") } ?: inputRoot().parent.parent.parent.resolve(
             "ENG-P006-002/20261027-contract-01/candidate-input-01")))
         val extractor = assertIs<ContentResult.Success<UnitDefinition>>(
-            ContentLoader.loadEconomyUnit(inputRoot().resolve("units/extractor.ini"))).value
+            ContentLoader.loadLegacyUnit("economy", inputRoot().resolve("units/extractor.ini"))).value
         val oldWorker = base.unitDefinitions.getValue("builder")
         val worker = UnitDefinition(oldWorker.id, oldWorker.className, oldWorker.radius, oldWorker.displayRadius,
             oldWorker.totalFrames, oldWorker.imagePath, oldWorker.imageScale, oldWorker.movement, oldWorker.retainedUnconsumed,

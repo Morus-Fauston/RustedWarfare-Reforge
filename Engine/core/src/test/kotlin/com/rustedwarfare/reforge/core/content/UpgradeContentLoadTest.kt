@@ -10,7 +10,7 @@ class UpgradeContentLoadTest {
 
     @Test fun reads_both_real_first_branch_definitions_and_float_seconds_through_the_public_loader() {
         val gun = assertIs<ContentResult.Success<UnitDefinition>>(
-            ContentLoader.loadTurretUnit(source().resolve("turret_t2_gun.ini"))).value
+            ContentLoader.loadLegacyUnit("turret", source().resolve("turret_t2_gun.ini"))).value
         assertEquals("c_turret_t2_gun", gun.id)
         assertEquals(1100.0, gun.maximumHealth)
         assertEquals(185.0, gun.combat!!.attackRange)
@@ -21,7 +21,7 @@ class UpgradeContentLoadTest {
         assertNull(gun.combat.projectile.ground)
         assertNull(gun.upgrades)
         val artillery = assertIs<ContentResult.Success<UnitDefinition>>(
-            ContentLoader.loadTurretUnit(source().resolve("turret_t1_artillery.ini"))).value
+            ContentLoader.loadLegacyUnit("turret", source().resolve("turret_t1_artillery.ini"))).value
         assertEquals("c_turret_t1_artillery", artillery.id)
         assertEquals(1000.0, artillery.maximumHealth)
         assertEquals(350.0, artillery.combat!!.attackRange)
@@ -35,12 +35,12 @@ class UpgradeContentLoadTest {
 
     @Test fun activation_is_explicit_local_immutable_and_consumes_only_six_gameplay_fields() {
         val path = source().resolve("turret_t1.ini")
-        val implicit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadTurretUnit(path)).value
-        val disabled = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadTurretUnit(path, false)).value
+        val implicit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("turret", path)).value
+        val disabled = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("turret", path)).value
         assertNull(implicit.upgrades); assertNull(disabled.upgrades)
         assertEquals(implicit.combat, disabled.combat)
         assertEquals(implicit.retainedUnconsumed, disabled.retainedUnconsumed)
-        val enabled = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadTurretUnit(path, true)).value
+        val enabled = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("turret-upgrades", path)).value
         assertEquals(listOf(UpgradeActionProfile("upgrade_gun", "c_turret_t2_gun", 1000L, .001f),
             UpgradeActionProfile("upgrade_artillery", "c_turret_t1_artillery", 1600L, .0004f)), enabled.upgrades!!.actions)
         assertEquals(implicit.combat, enabled.combat)
@@ -48,14 +48,14 @@ class UpgradeContentLoadTest {
             listOf("convertTo", "price", "buildSpeed").map { "action_upgrade_$action.$it" } }.toSet()
         assertEquals(implicit.retainedUnconsumed - consumed, enabled.retainedUnconsumed)
         assertFailsWith<UnsupportedOperationException> { (enabled.upgrades.actions as MutableList).clear() }
-        assertNull(assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadTurretUnit(path)).value.upgrades)
+        assertNull(assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("turret", path)).value.upgrades)
         for (name in listOf("turret_t2_gun.ini", "turret_t1_artillery.ini", "turret_common_land.ini"))
-            assertIs<ContentResult.Failure>(ContentLoader.loadTurretUnit(source().resolve(name), true))
+            assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("turret-upgrades", source().resolve(name)))
         withCopy { root ->
             Files.delete(root.resolve("turret_t2_gun.ini")); Files.delete(root.resolve("turret_t1_artillery.ini"))
-            assertNull(assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadTurretUnit(root.resolve("turret_t1.ini"))).value.upgrades)
+            assertNull(assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("turret", root.resolve("turret_t1.ini"))).value.upgrades)
             assertEquals(enabled.upgrades.actions, assertIs<ContentResult.Success<UnitDefinition>>(
-                ContentLoader.loadTurretUnit(root.resolve("turret_t1.ini"), true)).value.upgrades!!.actions)
+                ContentLoader.loadLegacyUnit("turret-upgrades", root.resolve("turret_t1.ini"))).value.upgrades!!.actions)
         }
     }
 
@@ -79,7 +79,7 @@ class UpgradeContentLoadTest {
             val path = root.resolve(case.file)
             val text = Files.readString(path); assertTrue(text.contains(case.from))
             Files.writeString(path, text.replace(case.from, case.to))
-            assertIs<ContentResult.Failure>(ContentLoader.loadTurretUnit(path, case.enabled), case.to)
+            assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit(if (case.enabled) "turret-upgrades" else "turret", path), case.to)
         }
     }
 

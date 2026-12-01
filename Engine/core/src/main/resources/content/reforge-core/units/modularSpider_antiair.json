@@ -15,7 +15,11 @@
     "displayText": "Sam T1",
     "displayText_zh": "萨姆防空炮T1",
     "displayDescription": "[[Can attack air only]]",
-    "displayDescription_zh": "[[只能对空！]]"
+    "displayDescription_zh": "[[只能对空！]]",
+    "attachmentParentSpeed": 0.4,
+    "attachmentParentSpeedPriority": 1,
+    "attachmentParentSpeedReadyOnly": false,
+    "fogOfWarSightRange": 5
   },
   "graphics": {
     "image": "../assets/modularSpider/empty.png",
@@ -70,7 +74,12 @@
       "recoilReturnTime": 12,
       "idleSweepAngle": 45,
       "idleSweepDelay": 110,
-      "idleSweepSpeed": 0.6
+      "idleSweepSpeed": 0.6,
+      "turnSpeedAcceleration": 0.0,
+      "idleSweepAddRandomDelay": 5,
+      "shoot_sound_event": "reforge:events/naval-missile-fire",
+      "shoot_sound_pitch_min": 1.0,
+      "shoot_sound_pitch_max": 1.0
     }
   ],
   "projectiles": [

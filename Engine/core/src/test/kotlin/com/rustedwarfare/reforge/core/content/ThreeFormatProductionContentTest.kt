@@ -12,10 +12,10 @@ class ThreeFormatProductionContentTest {
     @Test
     fun json_factory_reaches_the_existing_native_definition() = withFactory { root ->
         val legacy = assertIs<ContentResult.Success<UnitDefinition>>(
-            ContentLoader.loadFactory(root.resolve("landFactory.properties"))).value
+            ContentLoader.loadLegacyUnit("factory", root.resolve("landFactory.properties"))).value
         val path = root.resolve("landFactory.json")
         Files.writeString(path, factoryJson)
-        val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadFactory(path)).value
+        val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("factory", path)).value
         assertEquals(semanticValues(legacy), semanticValues(unit))
         assertEquals(1200.0, unit.maximumHealth)
         assertEquals(30.0, unit.radius)
@@ -29,14 +29,14 @@ class ThreeFormatProductionContentTest {
         val hjson = factoryJson.replaceFirst("{", "{\n# Native metadata, same semantics\n")
         val path = root.resolve("landFactory.hjson")
         Files.writeString(path, hjson)
-        val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadFactory(path)).value
+        val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("factory", path)).value
         val legacy = assertIs<ContentResult.Success<UnitDefinition>>(
-            ContentLoader.loadFactory(root.resolve("landFactory.properties"))).value
+            ContentLoader.loadLegacyUnit("factory", root.resolve("landFactory.properties"))).value
         assertEquals(semanticValues(legacy), semanticValues(unit))
         val strict = root.resolve("landFactory.json")
         Files.writeString(strict, hjson)
         assertEquals(ContentErrorCode.MALFORMED_SYNTAX,
-            assertIs<ContentResult.Failure>(ContentLoader.loadFactory(strict)).error.code)
+            assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("factory", strict)).error.code)
     }
 
     @Test
@@ -49,7 +49,7 @@ class ThreeFormatProductionContentTest {
             val needle = "\"$field\":$original"
             kotlin.test.assertTrue(factoryJson.contains(needle))
             Files.writeString(path, factoryJson.replace(needle, "\"$field\":$invalid"))
-            val failure = assertIs<ContentResult.Failure>(ContentLoader.loadFactory(path)).error
+            val failure = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("factory", path)).error
             assertEquals(ContentErrorCode.MALFORMED_SYNTAX, failure.code, field)
             assertEquals(field, failure.field)
             assertNull(failure.section)
@@ -62,9 +62,9 @@ class ThreeFormatProductionContentTest {
         Files.writeString(parent, factoryJson.replaceFirst("{", "{\n\"dont_load\":true,"))
         val child = root.resolve("landFactory.ini")
         Files.writeString(child, "format=rw-reforge.native-land-factory.v1\nname=landFactory\ncopyFrom=base.hjson\n")
-        assertEquals(1200.0, assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadFactory(child)).value.maximumHealth)
+        assertEquals(1200.0, assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("factory", child)).value.maximumHealth)
         Files.writeString(parent, Files.readString(parent).replace("\"maxHp\":1200", "\"maxHp\":\"bad\""))
-        val failure = assertIs<ContentResult.Failure>(ContentLoader.loadFactory(child)).error
+        val failure = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("factory", child)).error
         assertEquals(parent.toString(), failure.file)
         assertEquals("maxHp", failure.field)
         assertNull(failure.section)
@@ -80,7 +80,7 @@ class ThreeFormatProductionContentTest {
             if (!Files.exists(root.resolve(name))) Files.copy(source.resolve(name), root.resolve(name))
         val path = root.resolve("tank.json")
         Files.writeString(path, Files.readString(source.resolve("tank.json")).replaceFirst("{", "{\"actions\":[],"))
-        val failure = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+        val failure = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
         assertEquals(ContentErrorCode.UNSUPPORTED_FIELD, failure.code)
         assertEquals("actions", failure.field)
     }
@@ -88,11 +88,11 @@ class ThreeFormatProductionContentTest {
     @Test
     fun center_formats_keep_income_missiles_and_builder_production() = withUnits("production-combat/center/units") { root ->
         val legacy = assertIs<ContentResult.Success<UnitDefinition>>(
-            ContentLoader.loadCommandCenter(root.resolve("commandCenter.properties"))).value
+            ContentLoader.loadLegacyUnit("command-center", root.resolve("commandCenter.properties"))).value
         for (format in listOf("json", "hjson")) {
             val path = root.resolve("commandCenter.$format")
             Files.writeString(path, nativeJson(root.resolve("commandCenter.properties"), format))
-            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCommandCenter(path)).value
+            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("command-center", path)).value
             assertEquals(semanticValues(legacy), semanticValues(unit))
             assertEquals(4000.0, unit.maximumHealth)
             assertEquals(IncomeProfile(10f, 4.5f), unit.income)
@@ -105,12 +105,12 @@ class ThreeFormatProductionContentTest {
     fun laser_formats_keep_interception_and_the_existing_construction_switch() = withUnits("production-combat/defense/units") { root ->
         for (construction in listOf(false, true)) {
             val legacy = assertIs<ContentResult.Success<UnitDefinition>>(
-                ContentLoader.loadPointDefense(root.resolve("laserDefence.properties"), construction)).value
+                ContentLoader.loadLegacyUnit(if (construction) "point-defense-construction" else "point-defense", root.resolve("laserDefence.properties"))).value
             for (format in listOf("json", "hjson")) {
                 val path = root.resolve("laserDefence.$format")
                 Files.writeString(path, nativeJson(root.resolve("laserDefence.properties"), format))
                 val unit = assertIs<ContentResult.Success<UnitDefinition>>(
-                    ContentLoader.loadPointDefense(path, construction)).value
+                    ContentLoader.loadLegacyUnit(if (construction) "point-defense-construction" else "point-defense", path)).value
                 assertEquals(semanticValues(legacy), semanticValues(unit))
                 assertEquals(500.0, unit.maximumHealth)
                 assertEquals(160.0, assertNotNull(unit.pointDefense).range)
@@ -123,11 +123,11 @@ class ThreeFormatProductionContentTest {
     @Test
     fun factory_v2_keeps_long_price_float_rate_and_ordered_production() = withUnits("build-economy/factory/units") { root ->
         val legacy = assertIs<ContentResult.Success<UnitDefinition>>(
-            ContentLoader.loadFactory(root.resolve("landFactory.properties"))).value
+            ContentLoader.loadLegacyUnit("factory", root.resolve("landFactory.properties"))).value
         for (format in listOf("json", "hjson")) {
             val path = root.resolve("landFactory.$format")
             Files.writeString(path, nativeJson(root.resolve("landFactory.properties"), format))
-            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadFactory(path)).value
+            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("factory", path)).value
             assertEquals(semanticValues(legacy), semanticValues(unit))
             assertEquals(BuildProfile(700L, .001f), unit.build)
             assertEquals(ConstructionProfile(700L, .001f), unit.construction)
@@ -145,11 +145,11 @@ class ThreeFormatProductionContentTest {
                 Triple("turret_t1_artillery", false, false),
             )) {
                 val legacy = assertIs<ContentResult.Success<UnitDefinition>>(
-                    ContentLoader.loadTurretUnit(root.resolve("$stem.ini"), upgrade, construction)).value
+                    ContentLoader.loadLegacyUnit(when { (upgrade) && (construction) -> "turret-construction"; (construction) -> "turret-construction-only"; (upgrade) -> "turret-upgrades"; else -> "turret" }, root.resolve("$stem.ini"))).value
                 val path = root.resolve("$stem.$format")
                 Files.writeString(path, unitJson(root.resolve("$stem.ini"), format))
                 val unit = assertIs<ContentResult.Success<UnitDefinition>>(
-                    ContentLoader.loadTurretUnit(path, upgrade, construction)).value
+                    ContentLoader.loadLegacyUnit(when { (upgrade) && (construction) -> "turret-construction"; (construction) -> "turret-construction-only"; (upgrade) -> "turret-upgrades"; else -> "turret" }, path)).value
                 assertEquals(semanticValues(legacy), semanticValues(unit), "$stem / $format / $upgrade / $construction")
                 assertEquals(MovementType.NONE, unit.movement.type)
                 if (stem == "turret_t1") assertEquals(700.0, unit.maximumHealth)
@@ -164,10 +164,10 @@ class ThreeFormatProductionContentTest {
     fun public_source_receipts_cover_each_migrated_family_and_reject_late_byte_changes() {
         data class Case(val directory: String, val file: String, val load: (Path) -> ContentResult<LoadedUnitContent>)
         val cases = listOf(
-            Case("production-combat/production/units", "landFactory.properties", ContentLoader::loadFactoryWithSources),
-            Case("production-combat/center/units", "commandCenter.properties", ContentLoader::loadCommandCenterWithSources),
-            Case("production-combat/defense/units", "laserDefence.properties", { ContentLoader.loadPointDefenseWithSources(it, true) }),
-            Case("maintenance-defense/construction/units", "turret_t1.ini", { ContentLoader.loadTurretUnitWithSources(it, true, true) }),
+            Case("production-combat/production/units", "landFactory.properties", { ContentLoader.loadLegacyUnitWithSources("factory", it) }),
+            Case("production-combat/center/units", "commandCenter.properties", { ContentLoader.loadLegacyUnitWithSources("command-center", it) }),
+            Case("production-combat/defense/units", "laserDefence.properties", { ContentLoader.loadLegacyUnitWithSources("point-defense-construction", it) }),
+            Case("maintenance-defense/construction/units", "turret_t1.ini", { ContentLoader.loadLegacyUnitWithSources("turret-construction", it) }),
         )
         for (case in cases) withUnits(case.directory) { root ->
             val path = root.resolve(case.file)
