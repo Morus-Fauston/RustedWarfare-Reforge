@@ -27,8 +27,10 @@ data class ProductionActionView(
     val tooltip: String = "",
     val durationSeconds: Double? = null,
     val shieldMax: Float? = null,
+    val shieldDirectional: Boolean = false,
     val energyMax: Float? = null,
     val attackRange: Double? = null,
+    val dps: Double? = null,
 )
 
 data class ProductionNotice(val text: String, val step: Long)
@@ -44,8 +46,10 @@ data class ConstructionActionView(
     val durationSeconds: Double? = null,
     val nominalIncome: Float? = null,
     val shieldMax: Float? = null,
+    val shieldDirectional: Boolean = false,
     val energyMax: Float? = null,
     val attackRange: Double? = null,
+    val dps: Double? = null,
 )
 enum class PlacementState { CLEAR, BLOCKED, UNEXPLORED }
 data class ConstructionPreview(val typeId: String, val position: Position, val state: PlacementState,

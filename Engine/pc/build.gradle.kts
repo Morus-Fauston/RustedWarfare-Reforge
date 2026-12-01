@@ -91,6 +91,9 @@ distributions {
             from(rootProject.projectDir.parentFile.resolve("SimulationTest/public/inputs/phase-six-a-sandbox")) {
                 into("test-scenarios/inputs/phase-six-a-sandbox")
             }
+            from(rootProject.projectDir.parentFile.resolve("Engine/core/src/main/resources/content/reforge-core")) {
+                into("test-scenarios/inputs/reforge-core")
+            }
             from(rootProject.projectDir.parentFile.resolve("SimulationTest/public/inputs/phase-seven-sandbox")) {
                 into("test-scenarios/inputs/phase-seven-sandbox")
             }

@@ -236,14 +236,14 @@ class PcPackVariantOptionsTest {
     }
 
     @Test
-    fun `ordinary non-development launch defaults to 65-unit phase-seven-sandbox package and loads real tmx skirmish map into SandboxSession`() {
+    fun `ordinary non-development launch defaults to 115-declaration reforge-core package and loads real tmx skirmish map into SandboxSession`() {
         val repository = System.getProperty("public.fixtures.dir")?.let { Path.of(it).parent.parent.parent }
             ?: sequenceOf(Path.of("../.."), Path.of(".."), Path.of("."))
                 .map { it.toAbsolutePath().normalize() }
-                .first { Files.isDirectory(it.resolve("SimulationTest/public/inputs/phase-seven-sandbox/json/package")) }
+                .first { Files.isDirectory(it.resolve("Engine/core/src/main/resources/content/reforge-core")) }
         val options = WindowsLaunchOptions.parse(emptyArray(), repository)
-        val expectedSevenRoot = repository.resolve("SimulationTest/public/inputs/phase-seven-sandbox/json/package").toAbsolutePath().normalize()
-        assertEquals(expectedSevenRoot, options.inputs, "Ordinary Main Menu launch must default to 65-unit phase-seven-sandbox package")
+        val expectedCoreRoot = repository.resolve("Engine/core/src/main/resources/content/reforge-core").toAbsolutePath().normalize()
+        assertEquals(expectedCoreRoot, options.inputs, "Ordinary Main Menu launch must default to 115-declaration reforge:core package")
 
         // Load a real `.tmx` skirmish map (`ring_atoll.tmx`) with ordinary launch inputs and open a live SandboxSession!
         val ringEntry = requireNotNull(OutGameMapCatalog.findByIdOrPath("ring_atoll", originalDirectory = null, userMapsDirectory = null))
@@ -263,7 +263,7 @@ class PcPackVariantOptionsTest {
                 prepared = loader.pollPrepared()
             }
             val loaded = checkNotNull(prepared) { "Timed out loading real skirmish .tmx map" }.getOrThrow()
-            assertTrue(loaded.scenario.unitDefinitions.size >= 60, "Expected 65-unit Phase VII roster in ordinary skirmish match, got ${loaded.scenario.unitDefinitions.size}")
+            assertEquals(115, loaded.scenario.unitDefinitions.size, "Expected 115-declaration reforge:core roster in ordinary skirmish match, got ${loaded.scenario.unitDefinitions.size}")
             SandboxSession(loaded.scenario).use { session ->
                 assertTrue(session.isOpen)
                 session.tick()

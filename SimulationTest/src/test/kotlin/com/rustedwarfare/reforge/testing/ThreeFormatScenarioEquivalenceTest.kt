@@ -110,6 +110,7 @@ class ThreeFormatScenarioEquivalenceTest {
         is ClosedRange<*> -> listOf(project(value.start), project(value.endInclusive))
         is IntArray -> value.toList()
         is BooleanArray -> value.toList()
+        is Array<*> -> value.map(::project)
         else -> {
             require(value.javaClass.name.startsWith("com.rustedwarfare.reforge.core.")) {
                 "Unknown runtime field projection: ${value.javaClass.name}"

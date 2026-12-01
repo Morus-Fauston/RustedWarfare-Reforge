@@ -141,10 +141,19 @@ data class WindowsLaunchOptions(
             require(skirmishMap == null || catalogSceneId == null) { "--map and --scene are mutually exclusive" }
             val themePackDir = options["--theme-pack"]?.let { value -> require(value.isNotBlank()) { "--theme-pack requires a directory" }; resolve(value) }
             val seed = defaultScenarioSeed.toAbsolutePath().normalize()
-            val defaultInputs = if (skirmishMap != null || !development)
-                seed.parent.resolve("../inputs/${DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH}").normalize()
-            else
+            val packagedCoreDir = seed.parent.resolve("../inputs/${DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH}").normalize()
+            val repoCoreDir = repoRoot.toAbsolutePath().normalize()
+                .resolve("Engine/core/src/main/resources/content/${DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH}")
+                .normalize()
+            val defaultInputs = if (skirmishMap != null || !development) {
+                when {
+                    java.nio.file.Files.isRegularFile(packagedCoreDir.resolve("pack.json")) -> packagedCoreDir
+                    java.nio.file.Files.isRegularFile(repoCoreDir.resolve("pack.json")) -> repoCoreDir
+                    else -> packagedCoreDir
+                }
+            } else {
                 seed.parent.resolve("../inputs/phase-six-a-sandbox/json").normalize()
+            }
             val resolvedEvidence = resolve(options["--evidence"] ?: "Engine/pc/build/sandbox-runs/$runId")
             val resolvedHotspotSummary = explicitHotspotSummary
                 ?: if ("--evidence" in options) resolvedEvidence.resolve("hotspot-summary.json") else null

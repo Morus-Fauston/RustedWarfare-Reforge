@@ -24,11 +24,8 @@ class EngP018002MatchScreenAndTmxTest {
         generateSequence(Path.of("").toAbsolutePath().normalize()) { it.parent }
             .first { Files.isRegularFile(it.resolve("AGENTS.md")) || Files.isDirectory(it.resolve("Engine")) }
 
-    private fun loadPhaseSevenDefinitions(): Map<String, com.rustedwarfare.reforge.core.content.UnitDefinition> {
-        val fixturesDir = System.getProperty("public.fixtures.dir")?.let(Path::of)
-            ?: findRepoRoot().resolve("SimulationTest/public/inputs")
-        val packDir = fixturesDir.resolve(DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH)
-        val loaded = ContentLoader.loadContentPack(packDir)
+    private fun loadDefaultBaseDefinitions(): Map<String, com.rustedwarfare.reforge.core.content.UnitDefinition> {
+        val loaded = ContentLoader.loadBuiltInCorePack()
         return assertIs<ContentResult.Success<LoadedContentPack>>(loaded, loaded.toString()).value.units
     }
 
@@ -40,7 +37,7 @@ class EngP018002MatchScreenAndTmxTest {
 
     @Test
     fun `original TMX heavyMech and scoutBot unit aliases resolve to mechHeavyMissile and robotCrab without skips`() {
-        val definitions = loadPhaseSevenDefinitions()
+        val definitions = loadDefaultBaseDefinitions()
         assertEquals("mechHeavyMissile", TmxSkirmishScenarioBuilder.resolveUnitTypeId("heavyMech", definitions))
         assertEquals("mechHeavyMissile", TmxSkirmishScenarioBuilder.resolveUnitTypeId("HEAVYMECH", definitions))
         assertEquals("robotCrab", TmxSkirmishScenarioBuilder.resolveUnitTypeId("scoutBot", definitions))
@@ -122,10 +119,10 @@ class EngP018002MatchScreenAndTmxTest {
 
     @Test
     fun `legacy nativePanel dead branches and 12 deprecated input classes are physically absent and DefaultBaseContentPack is unified`() {
-        assertEquals("phase-seven.json", DefaultBaseContentPack.ID)
+        assertEquals("reforge:core", DefaultBaseContentPack.ID)
         assertEquals(DefaultBaseContentPack.ID, UserSettings.DEFAULT_BASE_CONTENT_PACK_ID)
         assertEquals(listOf(DefaultBaseContentPack.ID), UserSettings().enabledContentPacks)
-        assertEquals("phase-seven-sandbox/json/package", DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH)
+        assertEquals("reforge-core", DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH)
 
         val clientMainDir = findRepoRoot().resolve("Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client")
         val deletedFiles = listOf(
@@ -163,7 +160,7 @@ class EngP018002MatchScreenAndTmxTest {
 
     @Test
     fun `modern HudActionPanel preserves DrawnAction ID contract across production upgrades construction and unit actions`() {
-        val definitions = loadPhaseSevenDefinitions()
+        val definitions = loadDefaultBaseDefinitions()
         val baseMap = loadDemoBaseMap()
         val map = MapDefinition(
             widthTiles = 30,

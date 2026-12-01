@@ -74,6 +74,7 @@ class SkirmishMapCatalogUiTest {
                     "c_tank" to VisualUnitImages(
                         body = Path.of("visuals/c_tank_body.png").toAbsolutePath(),
                         turret = Path.of("visuals/c_tank_turret.png").toAbsolutePath(),
+                        dead = Path.of("visuals/c_tank_dead.png").toAbsolutePath(),
                     ),
                     // Intentionally omit turret on heavyTank to verify slot-complete alias fallback to c_tank
                     "heavyTank" to VisualUnitImages(
@@ -109,12 +110,24 @@ class SkirmishMapCatalogUiTest {
             assertEquals(100, mixedLoaded.scenario.units.size)
             val cTankVisual = checkNotNull(mixedLoaded.renderResources.units["c_tank"])
             val heavyVisual = checkNotNull(mixedLoaded.renderResources.units["slow_heavy"])
+            assertNotNull(heavyVisual.turretImagePath, "slow_heavy must resolve a slot-complete visual binding with turret")
+            assertTrue(
+                heavyVisual.imagePath.fileName.toString() == "heavy-tank.png" || heavyVisual.imagePath == cTankVisual.imagePath,
+                "slow_heavy should bind to reforge:core heavyTank or c_tank fallback, got ${heavyVisual.imagePath}",
+            )
+            // Directly verify slot-completeness guard skips an incomplete heavyTank lacking turret
+            val reboundIncomplete = SandboxRenderResources.from(mixedLoaded.scenario).bindVisuals(
+                fakePlaceholderVisuals(),
+                unitVisualAliases = mapOf(
+                    "fast_scout" to listOf("c_tank"),
+                    "slow_heavy" to listOf("heavyTank", "c_tank"),
+                ),
+            )
             assertEquals(
-                cTankVisual.imagePath,
-                heavyVisual.imagePath,
+                reboundIncomplete.units.getValue("c_tank").imagePath,
+                reboundIncomplete.units.getValue("slow_heavy").imagePath,
                 "slow_heavy must skip incomplete heavyTank alias lacking turret and fall back to slot-complete c_tank",
             )
-            assertNotNull(heavyVisual.turretImagePath)
         } finally {
             loader.close()
         }

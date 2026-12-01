@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.6.40 (2026-12-02 00:33)
+
+### 新增功能
+
+- **八期 pt3 跨期会师：三端默认基础内容包正式切换至 `reforge:core`（`DefaultBaseContentPack`、`ReforgeVersion`、`LocalizedMetadata`、`SandboxLoader`、`WindowsLaunchOptions`、`Engine/pc/build.gradle.kts`、`AndroidLaunchPlan`、`Engine/android/build.gradle.kts`）**：
+  - 将客户端、PC 与 Android 三端共享唯一常量 `DefaultBaseContentPack.ID` 切换至 `"reforge:core"`（`SANDBOX_PACKAGE_RELATIVE_PATH = "reforge-core"`，112 标准遭遇战身份 / 115 份全量声明），同步更新 `ReforgeVersion.DISPLAY_VERSION = "v0.6.40"` 并补齐 `"reforge:core"` 中英双语展示元数据（`核心基础内容包` / `Reforge Core Content Pack`）；
+  - 更新 `SandboxLoader` 优先命中内置进程级缓存 `ContentLoader.loadBuiltInCorePack()` 并补齐目录场景 `helicopter -> c_helicopter` 与 `slow_heavy -> c_mammothTank` 视觉别名；更新 `WindowsLaunchOptions` 与 `Engine/pc/build.gradle.kts` 支持源码与 `installDist` 双路径自动挂载 `reforge-core`；更新 `Engine/android/build.gradle.kts`（`StageDefaultBaseContentAssets`）将全部 115 份 `reforge:core` 声明与自有占位资产打包进 APK 默认基础包（零原版受版权保护二进制混入），同时保持 `SimulationTest/public/inputs/phase-seven-sandbox` 65 单位公开夹具原封不动供历史锁定场景继续使用。
+
+### 体验优化
+
+- **112 单位双语 HUD Tooltip 增强与会师适配（`ActionPresentation`、`SandboxSession`、`HudActionModels`、`UiStrings`、`LocalizedMetadata`、`PathfindingCorridor`）**：
+  - 在 `LocalizedMetadata` 新增 `cleanUnitDescription` 将 Rusted Warfare `[[bullet]]` 标记清洗为 `" · "` 分隔文本，在 `ActionCatalogue` 直读 `UnitDefinition` 中英双语标题与描述并过滤 `"Unit"` 与 `i:` 占位符，确保全部 115 份声明在无外部侧车文件下仍零残缺、零英文穿模；
+  - 在 `ProductionActionView`、`ConstructionActionView`、`UpgradeActionView`、`CustomUnitActionView` 与 `HudActionProjection` 接入 `shieldDirectional`（`方向护盾` / `Dir. Shield`）与基于 `UnitDefinition.aiIntrospection().theoreticalSustainedDps` 的多武器 `dps`（`秒伤` / `DPS`）结构化行；
+  - 在 `PathfindingCorridor` 同步兼容 `reforge:core` 的 `gunBoat` 与历史包的 `gunboat`，并清空 `hovercraft` 回退路径上的 `namedWeapons = null` 防止无炮塔载具残留多武器贴图槽。
+
+### 技术
+
+- **测试迁移、全矩阵验收、量化压测对比与双独立终审**：
+  - 新增 `EngP021006PhaseEightPt3RendezvousTest`（3 项端到端用例，覆盖三端默认包切换与全内置 `.tmx` 开局零跳单位、115 单位双语 HUD/方向护盾/能量条/秒伤/6 附着槽、全 30 音效 `#1~#21` 世界与 `#22~#30` 客户端双域互斥路由及围栏/`4.5x` 放大听音中心钳制），迁移 7 份默认包绑定单测，并为 `ThreeFormatScenarioEquivalenceTest` 补齐 `is Array<*>` 反射投影；
+  - 全量验证矩阵 100% 通过：`:core:test`（458 套件 1730/1730）、`:client:test`（220 套件 775/775）、`:pc:test`（71 套件 265 项，0 失败）、`:android:testDebugUnitTest`（1 套件 2/2）、`BatchScenarioWorkerParityTest`、`NavigationModuleArchitectureGuardTest`、`quick_test.py --dev-ab`（15/15，`25.23s`，较 `v0.6.33` `41.10s` 提速 `38.6%`）、`public_batch.py --kind pr`（7 套件 163 场景，`492.38s`，较 `v0.6.33` `771.62s` 提速 `36.2%`）、`public_batch.py --kind long`（33/33，`101.31s`，较 `v0.6.33` `249.51s` 提速 `59.4%`）、`:pc:installDist`、`:android:assembleDebug` + `verify_apk.py`（14/14，APK 内 115 份 `reforge:core` JSON 且 368 份唯一媒体与原版 784 份资产哈希碰撞 `0`）+ `:android:verifySandboxHostChecks`（414 项全绿）及双根 `workspace_layout.py`；
+  - 真 GL `350×350` 大地图 `4x` 实时压测（`Many Islands Large (10p)`，115 声明 `reforge:core` + Steam 原版 `v8`）实测 `frameWorkMs` P95 **`2.76 ms`**（较 `v0.6.33` `13.54 ms` 降 `79.6%`）、P99 **`3.48 ms`**（较 `v0.6.33` `18.70 ms` 降 `81.4%`）、`slowFrameCount = 0`；
+  - 经全新上下文独立视觉终审（`c6ce9092`，亲读全部 11 张期末真 GL 原图 + 4 张《展览长廊》抽检图，R02 补拍复核 `APPROVE`）与全新上下文独立整期代码与版权合规终审（`ba873876`，通审 `ENG-P021-006` 改动及 `origin/main..HEAD` 全 211 路径，确认 `core/navigation/**` 与 `phase-seven-sandbox/**` 严格零改动、零原版二进制混入、零孤星主题与零 `.html` 报告）双双 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.6.39 (2026-12-01 23:19)
 
 ### 体验优化

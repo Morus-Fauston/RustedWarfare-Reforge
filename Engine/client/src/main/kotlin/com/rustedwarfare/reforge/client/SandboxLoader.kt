@@ -71,8 +71,8 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
             val catalogVisualAliases = mapOf(
                 "c_tank" to listOf("c_tank", "tank"),
                 "fast_scout" to listOf("c_tank", "tank"),
-                "slow_heavy" to listOf("heavyTank", "megaTank", "mammothTank", "c_tank", "tank"),
-                "helicopter" to listOf("helicopter"),
+                "slow_heavy" to listOf("heavyTank", "c_mammothTank", "megaTank", "mammothTank", "c_tank", "tank"),
+                "helicopter" to listOf("helicopter", "c_helicopter"),
             )
             val renderResources = visuals?.let {
                 resources.bindVisuals(it, useScenarioTerrain = false, unitVisualAliases = catalogVisualAliases)
@@ -96,7 +96,14 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
     }
 
     private fun fallbackCatalogPack(root: Path): ContentPackChoice? {
+        val builtIn = com.rustedwarfare.reforge.core.content.ContentLoader.loadBuiltInCorePack()
+        if (builtIn is ContentResult.Success && builtIn.value.units.isNotEmpty()) {
+            return ContentPackChoice(builtIn.value, builtIn.value.units.keys.first())
+        }
         val candidates = listOf(
+            root.resolve("../reforge-core"),
+            Path.of("test-scenarios/inputs/reforge-core"),
+            Path.of("Engine/core/src/main/resources/content/reforge-core"),
             root.resolve("../phase-seven-sandbox/json/package"),
             Path.of("test-scenarios/inputs/phase-seven-sandbox/json/package"),
             Path.of("SimulationTest/public/inputs/phase-seven-sandbox/json/package"),
@@ -131,26 +138,29 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
         pending = executor.submit<Result<LoadedSandbox>> { runCatching {
             val startedNanos = System.nanoTime()
             val checked = contentPack?.revalidate()
-            val preferSevenRoot = if (checked == null && root.toString().replace('\\', '/').endsWith("phase-six-a-sandbox/json")) {
-                listOf(
-                    root.resolve("../../phase-seven-sandbox/json/package"),
-                    Path.of("test-scenarios/inputs/phase-seven-sandbox/json/package"),
-                    Path.of("SimulationTest/public/inputs/phase-seven-sandbox/json/package"),
-                ).map { it.toAbsolutePath().normalize() }.firstOrNull { java.nio.file.Files.isRegularFile(it.resolve("pack.json")) }
-            } else null
+            val preferCoreBuiltin = checked == null &&
+                root.toString().replace('\\', '/').endsWith("phase-six-a-sandbox/json")
             val directPackDir = when {
-                checked != null -> null
-                preferSevenRoot != null -> preferSevenRoot
+                checked != null || preferCoreBuiltin -> null
                 java.nio.file.Files.isRegularFile(root.resolve("pack.json")) -> root
                 java.nio.file.Files.isRegularFile(root.resolve("package/pack.json")) -> root.resolve("package")
                 else -> null
             }
-            val autoPack = if (directPackDir != null) {
-                when (val loadedPack = com.rustedwarfare.reforge.core.content.ContentLoader.loadContentPack(directPackDir)) {
-                    is ContentResult.Success -> ContentPackChoice(loadedPack.value, loadedPack.value.units.keys.first())
-                    is ContentResult.Failure -> null
+            val autoPack = when {
+                preferCoreBuiltin -> {
+                    when (val builtIn = com.rustedwarfare.reforge.core.content.ContentLoader.loadBuiltInCorePack()) {
+                        is ContentResult.Success -> ContentPackChoice(builtIn.value, builtIn.value.units.keys.first())
+                        is ContentResult.Failure -> null
+                    }
                 }
-            } else null
+                directPackDir != null -> {
+                    when (val loadedPack = com.rustedwarfare.reforge.core.content.ContentLoader.loadContentPack(directPackDir)) {
+                        is ContentResult.Success -> ContentPackChoice(loadedPack.value, loadedPack.value.units.keys.first())
+                        is ContentResult.Failure -> null
+                    }
+                }
+                else -> null
+            }
             val controlledDefs = if (checked == null && autoPack == null && java.nio.file.Files.isDirectory(root)) {
                 runCatching { ControlledScenario.prepare(root).scenario.unitDefinitions }.getOrNull()
             } else null

@@ -412,11 +412,12 @@ object PathfindingCorridor {
         }
 
         // Light boat for Station 6 sea factory & Station 7 sweep/buoyant trials:
-        // Prefer authentic gunboat (phase-seven-sandbox), else hovercraft/battleship in phase-six-a-sandbox, else escort_gunboat in unit tests.
+        // Prefer authentic gunBoat (reforge:core) / gunboat (phase-seven-sandbox), else hovercraft, else escort_gunboat.
+        val gunboatKey = listOf("gunBoat", "gunboat").firstOrNull { it in rawPack && it in tunedDefs }
         val lightBoatId = when {
-            "gunboat" in rawPack && "gunboat" in tunedDefs -> {
-                val gb = tunedDefs.getValue("gunboat")
-                tunedDefs["gunboat"] = UnitDefinition(
+            gunboatKey != null -> {
+                val gb = tunedDefs.getValue(gunboatKey)
+                tunedDefs[gunboatKey] = UnitDefinition(
                     id = gb.id,
                     className = gb.className,
                     radius = gb.radius,
@@ -446,7 +447,7 @@ object PathfindingCorridor {
                     movementCollision = MovementCollisionShape.Rectangle(length = 28.0, width = 13.0),
                     mass = 1_800.0,
                 )
-                "gunboat"
+                gunboatKey
             }
             "hovercraft" in rawPack && "hovercraft" in tunedDefs -> {
                 val hc = tunedDefs.getValue("hovercraft")
@@ -476,6 +477,7 @@ object PathfindingCorridor {
                     combat = baseTank.combat?.copy(
                         maxHp = 320.0,
                         turretImagePath = null,
+                        namedWeapons = null,
                         deadImagePath = hc.durability?.deadImagePath,
                     ),
                     durability = DurabilityProfile(320.0, hc.durability?.deadImagePath),
