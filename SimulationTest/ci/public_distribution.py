@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import shutil
+import time
+import uuid
 
 
 def digest(path):
@@ -218,3 +220,143 @@ def verify_fast(receipt, expected_sha256, pinned_source, toolchain, *, kind='lon
         if [(row[0], row[1]) for row in current_package_meta] != expected_pairs:
             raise ValueError('Fixed distribution members or dependency bytes changed')
     return distribution.resolve()
+
+
+def _remove_tree_safe(path):
+    path = Path(path)
+    if _is_link(path):
+        path.unlink()
+    elif path.is_dir():
+        shutil.rmtree(path)
+    elif path.exists():
+        path.unlink()
+
+
+def publish_sealed_cache(cache_dir, distribution, source, toolchain=None, *, kind='long', preparation=None):
+    """Persist a cryptographically sealed copy of a verified shared distribution for same-SHA reuse."""
+    cache_root = Path(cache_dir).resolve()
+    cache_root.mkdir(parents=True, exist_ok=True)
+    stage = cache_root / ('stage-' + uuid.uuid4().hex)
+    current = cache_root / 'current'
+    previous = cache_root / ('prev-' + uuid.uuid4().hex)
+    stage.mkdir(parents=True, exist_ok=False)
+    try:
+        cached_pkg = stage / 'package'
+        shutil.copytree(Path(distribution), cached_pkg)
+        receipt = stage / 'distribution.json'
+        pin = seal(cached_pkg, receipt, source, toolchain, kind=kind, preparation=preparation)
+        (stage / 'receipt.sha256').write_text(pin + '\n', encoding='utf8', newline='\n')
+        if current.exists() or _is_link(current):
+            current.rename(previous)
+        stage.rename(current)
+        if previous.exists() or _is_link(previous):
+            _remove_tree_safe(previous)
+        return dict(receipt=str(current / 'distribution.json'), sha256=pin, kind=kind)
+    except Exception:
+        if (previous.exists() or _is_link(previous)) and not (current.exists() or _is_link(current)):
+            try:
+                previous.rename(current)
+            except OSError:
+                pass
+        _remove_tree_safe(stage)
+        raise
+
+
+def try_reuse_sealed_cache(cache_dir, output_dir, source, toolchain=None, *, kind='long',
+                           preparation_plan=None, repo=None):
+    """Reuse a sealed cached distribution only if source, toolchain, and every artifact byte match 100%."""
+    started = time.monotonic()
+    current = Path(cache_dir).resolve() / 'current'
+    receipt = current / 'distribution.json'
+    pin_file = current / 'receipt.sha256'
+    cached_pkg = current / 'package'
+    if _is_link(current) or not current.is_dir():
+        return None, 'cache-missing'
+    if _is_link(receipt) or not receipt.is_file() or _is_link(pin_file) or not pin_file.is_file():
+        return None, 'cache-incomplete'
+    if _is_link(cached_pkg) or not cached_pkg.is_dir():
+        return None, 'cache-package-missing'
+    if receipt.stat().st_size > 8 * 1024 * 1024:
+        return None, 'cache-receipt-oversized'
+    try:
+        expected_pin = pin_file.read_text(encoding='utf8').strip()
+        captured = receipt.read_bytes()
+        if hashlib.sha256(captured).hexdigest() != expected_pin:
+            return None, 'cache-receipt-digest-mismatch'
+        record = json.loads(captured)
+    except (OSError, ValueError):
+        return None, 'cache-receipt-corrupt'
+
+    if record.get('schemaVersion') != 2:
+        return None, 'cache-schema-mismatch'
+    if record.get('source') != source:
+        return None, 'source-changed'
+    effective_toolchain = toolchain if toolchain is not None else toolchain_identity()
+    if record.get('toolchain') != effective_toolchain:
+        return None, 'toolchain-changed'
+    try:
+        if package_files(cached_pkg) != record.get('files'):
+            return None, 'package-bytes-changed'
+    except (OSError, ValueError):
+        return None, 'package-invalid'
+
+    reused_preparation = None
+    if kind == 'pr':
+        if preparation_plan is None or repo is None:
+            return None, 'pr-plan-missing'
+        prep = record.get('preparation')
+        if not prep or record.get('kind') != 'pr':
+            return None, 'pr-preparation-missing'
+        modules = sorted({m for row in preparation_plan['suites'] for m in row['plan']['tests']})
+        expected_tasks = [(':testClasses' if m == 'tools' else ':' + m + ':testClasses') for m in modules] + [':installDist']
+        expected_selection = [r['plan'] for r in preparation_plan['suites']]
+        if (prep.get('repo') != str(Path(repo).resolve())
+                or prep.get('tasks') != expected_tasks
+                or prep.get('selection') != expected_selection
+                or not prep.get('executions')
+                or any(r.get('failure') for r in prep['executions'])
+                or not prep.get('artifacts')):
+            return None, 'pr-preparation-mismatch'
+        try:
+            if artifact_identities(r['path'] for r in prep['artifacts']) != prep['artifacts']:
+                return None, 'pr-artifacts-changed'
+        except (OSError, ValueError):
+            return None, 'pr-artifacts-invalid'
+        reused_preparation = prep
+    elif kind not in ('short', 'long'):
+        return None, 'unsupported-kind'
+
+    output = Path(output_dir)
+    output.mkdir(parents=True, exist_ok=False)
+    package = output / 'package'
+    shutil.copytree(cached_pkg, package)
+    out_receipt = output / 'distribution.json'
+    pin = seal(package, out_receipt, source, effective_toolchain, kind=kind, preparation=reused_preparation)
+    artifact_meta = (
+        artifact_metadata_snapshot(r['path'] for r in reused_preparation['artifacts'])
+        if reused_preparation else None
+    )
+    pkg_meta = package_metadata_snapshot(package)
+    verify_fast(
+        out_receipt, pin, source, effective_toolchain, kind=kind,
+        plan=reused_preparation['selection'][0] if reused_preparation else None,
+        repo=repo, expected_artifact_meta=artifact_meta, expected_package_meta=pkg_meta,
+    )
+    result = dict(
+        status='passed',
+        reused=True,
+        reusedFrom=str(receipt),
+        reusedSourceKind=record.get('kind'),
+        reusedCacheSha256=expected_pin,
+        argv=[],
+        exitCode=0,
+        toolchainBefore=effective_toolchain,
+        toolchainAfter=effective_toolchain,
+        receipt=str(out_receipt),
+        sha256=pin,
+        kind=kind,
+        preparation=reused_preparation,
+        elapsedSeconds=time.monotonic() - started,
+    )
+    (output / 'result.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n', encoding='utf8')
+    return result, 'reused'

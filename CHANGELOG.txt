@@ -1,3 +1,10 @@
+v0.6.34 (2026-12-01 17:51)
+  体验优化: 引入物理内存感知并发分级钳制（<=12/<=18/<28/>=28 GiB，Gradle 与 Python 统一保护低内存机防 Swap 并在 32 GiB 机按模块权重安全释放并发）；支持 public_batch 同源码 SHA 封签包全字节校验复用免二次重编及 pr/short 经共享 Worker 池跨套件并发保序；重构《展览长廊》双轨真 GL 抓图为单次无头模拟+并行资产准备+单窗口后台高速写盘提速核心管线 50%+
+  修复: 修复 CollisionBoxViewTest 停滞围堵用例受 ADR-018 推挤影响导致的遗留失败，使 :client:test 恢复全绿；为 JsonlEvidenceTest 补齐独立工作树主仓 .scratch 回退与临时副本格式对齐（零改历史原件/零产品兼容后门）
+  技术: 补齐四档内存钳制、封签缓存单字节防篡改与跨套件并发单测；通过 12/16/24/32 GiB 四档全量 Python CI 与 quick_test 自测、全量 :client:test（770/770）、:pc:test（含 JsonlEvidenceTest 18/18 与双轨真 GL 抓图）、public_batch short 复用对比及双根 workspace_layout.py，经独立非作者代码整审复核 APPROVE
+
+====
+
 v0.6.33 (2026-11-30 17:43)
   新增: 在 Built-in reforge:core 全量完成第四批 33 单位收编封板（移植 24 份高阶蜘蛛/鹦鹉螺/侦察蟹状态并补齐 experimentalLandFactory、experimentalHoverTank、experiementalCarrier、experimentalDropship、experimentalGunship 双态、experimentalSpider、c_experimentalTank 与 fireBee；全包累计 115 份单位声明精准闭合 112 标准遭遇战身份与 3 个 T2 升级工厂态，补齐 builder 系建厂与 seaFactoryT2 造航母清单及自有 PNG，严格落实 experiementalCarrier 主 ID、experimentalGunship 不入工厂菜单、修长重型载具 0.55 倒车/胶囊/linearThrottle 与 linkDelayWithTurret 等四项边缘规则）；扩展 ExperimentalFactoryRules、CoreUnitContentReader（BlinkContent 与 NOT_FLYING 武器条件）、三款旧 reader 双语显示与腿贴图放行、ModularSpiderRules、ScenarioValidation、Transport 与 SandboxGraphics 阴影半透明混合（computeShadowAlpha/drawShadowAt），同步闭合 placeholder/manifest.json（276 文件 117 绑定）与 pc-original-images-profile.json 光束绑定及校验摘要
   修复: 补回 SimulationContext 对 BomberRules.supports 的 FlightFallPose 输出修复 bomber-ini-production-chain 缺失 fall 姿态回归，撤销 ScenarioValidation deathExplosion 多余 durability 约束修复 AuthoredDeathEffectTest，恢复 NavalInterceptionRules 允许双态炮艇反核挂点与生产动作跨态分离，并在 UnitRegistration 修正展台/覆写蜘蛛高度偏移

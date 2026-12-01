@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.6.34 (2026-12-01 17:51)
+
+### 体验优化
+
+- **物理内存感知并发自动钳制与高配算力机释放（`Engine/core`、`Engine/client`、`SimulationTest` 构建脚本与 CI/快筛工具）**：
+  - 在 Gradle 测试任务与 Python 验证入口（`public_check.py`、`public_batch.py`、`quick_test.py`）统一引入物理内存检测（Windows `GlobalMemoryStatusEx` / Linux `/proc/meminfo` / JVM `OperatingSystemMXBean`，支持 `REFORGE_HOST_MEMORY_GIB` 与 `-Dreforge.host.memory.gib` 覆写），对 `<= 12 GiB`、`<= 18 GiB`、`< 28 GiB` 与 `>= 28 GiB` 四档自动分级钳制 `maxParallelForks`、`gradleWorkers`、`maxResidentJvms` 与 `scenarioWorkers`，防止低内存轻薄本爆 Swap 卡死，同时在 32 GiB 主机守住测试进程组净内存 `<= 9.5 GB` 红线并按模块测试类权重优先分配 `:core:test` 至 4 Fork。
+- **公开门禁同候选封签包安全复用与 `pr/short` 跨套件并发（`public_distribution.py`、`public_batch.py`）**：
+  - 在严守全量源码闭包、工具链与分发包全成员逐字节 SHA-256 校验（以及 `pr` 编译产物逐字节校验和 `Test` 任务 `upToDateWhen { false }`）的前提下，新增 `SimulationTest/build/public-sealed-distribution` 封签缓存；同候选 SHA 背靠背运行公开批次时免除二次 `--rerun-tasks` 重编译（`--isolated` 与 `--no-reuse-distribution` 强制全量重编），并开放 `pr` / `short` 模式经共享 `batch_worker_pool` 跨套件并发派发且保持输出确定性顺序。
+- **《展览长廊》双轨真 GL 抓图单窗口并发化（`DualTrackGalleryCaptureHarness`）**：
+  - 抽取单次无头模拟采集不可变 `SandboxFrame`、并行准备双轨视觉资产、在单个隐式 LWJGL3 窗口内切换轨道并用有界线程池 `Deflater.BEST_SPEED` 写盘的统一抓图辅助，重构 82/115 单位双轨画廊测试，核心模拟与抓图管线耗时压降超过 50%。
+
+### 修复
+
+- **上游遗留客户端单测与独立工作树私有证据测试对齐（`CollisionBoxViewTest`、`JsonlEvidenceTest`）**：
+  - 修复 `CollisionBoxViewTest` 围堵停滞用例因 `ADR-018` 友军实体推挤拨开同质量阻挡船导致的失败（改为百万质量围栏船保持开阔水域路由与真实 120 拍停滞），`:client:test` 恢复 100% 全绿；
+  - 为 `JsonlEvidenceTest` 补齐经 linked worktree `.git` 回退主仓 `.scratch/` 定位及无私有目录时 JUnit `Assumptions` 跳过，并在临时副本中对齐历史保全证据格式（零修改历史原件、零产品旧版后门）与 `ADR-010` 步内寻路计数。
+
+### 技术
+
+- **测试与审阅验证**：新增四档物理内存钳制、封签缓存单字节防篡改拒绝及 `short` 跨套件并发保序单测；通过 `REFORGE_HOST_MEMORY_GIB=12/16/24/32` 四档全量 Python CI（82 用例）与 `test_quick_test`（9 用例）、Gradle 四档内存钳制核验、全量 `:client:test`（770/770 全通过）、全量 `:pc:test`（260/263 通过、3 条件跳过、0 失败，含 `JsonlEvidenceTest` 18/18 与双轨真 GL 144 张 PNG 实跑复核）、`public_batch --kind short` 冷构建与同 SHA 复用对比及双根 `workspace_layout.py`；经独立非作者代码整审返修复核 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.6.33 (2026-11-30 17:43)
 
 ### 新增

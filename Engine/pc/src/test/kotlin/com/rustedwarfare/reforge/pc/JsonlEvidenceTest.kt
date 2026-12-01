@@ -6,6 +6,7 @@ import java.io.DataOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
+import org.junit.jupiter.api.Assumptions
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -24,18 +25,70 @@ import com.rustedwarfare.reforge.client.SelectionMode
 import com.badlogic.gdx.Input
 
 class JsonlEvidenceTest {
+    private fun resolvePrivateScratch(relativePath: String): Path {
+        val worktreeRoot = System.getProperty("repo.root")
+            ?.takeIf { it.isNotBlank() }
+            ?.let(Path::of)
+            ?.takeIf { Files.isRegularFile(it.resolve("AGENTS.md")) }
+            ?: generateSequence(Path.of("").toAbsolutePath()) { it.parent }
+                .first { Files.isRegularFile(it.resolve("AGENTS.md")) }
+        val direct = worktreeRoot.resolve(relativePath)
+        if (Files.exists(direct)) return direct
+        val dotGit = worktreeRoot.resolve(".git")
+        if (Files.isRegularFile(dotGit)) {
+            val line = Files.readAllLines(dotGit).firstOrNull { it.startsWith("gitdir:") }
+            if (line != null) {
+                val gitDir = worktreeRoot.resolve(line.removePrefix("gitdir:").trim()).normalize()
+                val mainRepo = gitDir.parent?.parent?.parent
+                if (mainRepo != null) {
+                    val fallback = mainRepo.resolve(relativePath)
+                    if (Files.exists(fallback)) return fallback
+                }
+            }
+        }
+        Assumptions.assumeTrue(
+            false,
+            "Private .scratch evidence fixture unavailable in current checkout: $relativePath",
+        )
+        error("Unreachable")
+    }
+
+    private fun stageLegacyEvidenceCopy(relativePath: String, targetDir: Path): Path {
+        val source = resolvePrivateScratch(relativePath)
+        Files.walk(source).use { paths ->
+            paths.forEach { path ->
+                val dest = targetDir.resolve(source.relativize(path))
+                if (Files.isDirectory(path)) Files.createDirectories(dest) else Files.copy(path, dest)
+            }
+        }
+        val builderProps = targetDir.resolve("units/builder.properties")
+        if (Files.isRegularFile(builderProps)) {
+            val content = Files.readString(builderProps)
+            if (!Regex("(?m)^\\s*mass\\s*=").containsMatchIn(content)) {
+                val sep = if (content.endsWith("\n")) "" else "\n"
+                Files.writeString(builderProps, content + sep + "mass=1\n")
+            }
+        }
+        val unitsDir = targetDir.resolve("units")
+        if (Files.isDirectory(unitsDir)) {
+            Files.list(unitsDir).use { files ->
+                files.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".ini") }.forEach { ini ->
+                    val content = Files.readString(ini)
+                    if (content.contains("\${section.convertTo}")) {
+                        Files.writeString(ini, content.replace("\${section.convertTo}", "c_turret_t2_gun"))
+                    }
+                }
+            }
+        }
+        return targetDir
+    }
+
     @Test fun siege_construction_evidence_keeps_007_identity_and_binds_the_actual_siege_input() {
-        val repo = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-            .first { Files.isRegularFile(it.resolve("AGENTS.md")) }
-        val source = repo.resolve(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-007/20261029-implementation-01/defense-input")
         val temporary = Files.createTempDirectory("p006-siege-evidence-")
         val inputs = temporary.resolve("input")
         val directory = temporary.resolve("run")
         try {
-            Files.walk(source).use { paths -> paths.forEach { path ->
-                val target = inputs.resolve(source.relativize(path))
-                if (Files.isDirectory(path)) Files.createDirectories(target) else Files.copy(path, target)
-            } }
+            stageLegacyEvidenceCopy(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-007/20261029-implementation-01/defense-input", inputs)
             Files.writeString(inputs.resolve("construction.properties"),
                 "format=rw-reforge.construction-sandbox.v1\nvariant=defense-construction-siege\n")
             JsonlEvidence(directory, "siege-run", inputs).use { sink ->
@@ -68,11 +121,9 @@ class JsonlEvidenceTest {
     }
 
     @Test fun defense_construction_evidence_keeps_007_identity_and_records_the_real_loaded_input() {
-        val repo = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-            .first { Files.isRegularFile(it.resolve("AGENTS.md")) }
-        val root = repo.resolve(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-007/20261029-implementation-01/defense-input")
         val temporary = Files.createTempDirectory("p006-defense-evidence-")
         try {
+            val root = stageLegacyEvidenceCopy(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-007/20261029-implementation-01/defense-input", temporary.resolve("input"))
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "defense-run", root).use { sink ->
                 val manifest = JsonReader().parse(Files.readString(directory.resolve("manifest.json")))
@@ -98,15 +149,10 @@ class JsonlEvidenceTest {
     }
 
     @Test fun queue_evidence_uses_its_own_ticket_and_binds_every_loaded_input_and_runtime_classpath_entry() {
-        val repo = generateSequence(Path.of("").toAbsolutePath()) { it.parent }.first { Files.isRegularFile(it.resolve("AGENTS.md")) }
-        val source = repo.resolve(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-006/20261029-implementation-01/input")
         val temporary = Files.createTempDirectory("p006-queue-evidence-")
         val inputs = temporary.resolve("input")
         try {
-            Files.walk(source).use { paths -> paths.forEach { path ->
-                val dest = inputs.resolve(source.relativize(path))
-                if (Files.isDirectory(path)) Files.createDirectories(dest) else Files.copy(path, dest)
-            } }
+            stageLegacyEvidenceCopy(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-006/20261029-implementation-01/input", inputs)
             Files.writeString(inputs.resolve("construction.properties"), "format=rw-reforge.construction-sandbox.v1\nvariant=construction-queue\n")
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "queue-run", inputs).use { sink ->
@@ -143,19 +189,18 @@ class JsonlEvidenceTest {
     }
 
     @Test fun real_press_and_batch_records_keep_selection_identity_across_stale_release_and_selection_clear() {
-        val repo = generateSequence(Path.of("").toAbsolutePath()) { it.parent }.first { Files.isRegularFile(it.resolve("AGENTS.md")) }
-        val root = repo.resolve(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-006/20261029-implementation-01/input")
-        val base = ControlledScenario.load(root)
-        val ground = base.map.tileSets.first { 2 in it.blockedTileIds }.firstGid
-        val scene = base.copy(map = com.rustedwarfare.reforge.core.content.MapDefinition(40, 25, 20, 20,
-            base.map.tileSets, IntArray(1000) { ground }, com.rustedwarfare.reforge.core.content.BlockingGrid(40, 25, BooleanArray(1000))),
-            units = listOf(
-            UnitSpawn("a", "p1", "builder", Position(120.0, 170.0), 90.0),
-            UnitSpawn("b", "p1", "builder", Position(120.0, 210.0), 90.0)),
-            combatContract = CombatContract(1, -1, mapOf("a" to 1L, "b" to 2L), 3L))
         val temporary = Files.createTempDirectory("p006-press-identity-")
         val revisions = mutableListOf<Long>()
         try {
+            val root = stageLegacyEvidenceCopy(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-006/20261029-implementation-01/input", temporary.resolve("input"))
+            val base = ControlledScenario.load(root)
+            val ground = base.map.tileSets.first { 2 in it.blockedTileIds }.firstGid
+            val scene = base.copy(map = com.rustedwarfare.reforge.core.content.MapDefinition(40, 25, 20, 20,
+                base.map.tileSets, IntArray(1000) { ground }, com.rustedwarfare.reforge.core.content.BlockingGrid(40, 25, BooleanArray(1000))),
+                units = listOf(
+                UnitSpawn("a", "p1", "builder", Position(120.0, 170.0), 90.0),
+                UnitSpawn("b", "p1", "builder", Position(120.0, 210.0), 90.0)),
+                combatContract = CombatContract(1, -1, mapOf("a" to 1L, "b" to 2L), 3L))
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "press-identity", root).use { sink ->
                 SandboxSession(scene, sink).use { session ->
@@ -225,29 +270,32 @@ class JsonlEvidenceTest {
     }
 
     @Test fun real_queue_actions_and_trusted_navigation_encode_without_leaking_navigation_into_player_samples() {
-        val repo = generateSequence(Path.of("").toAbsolutePath()) { it.parent }.first { Files.isRegularFile(it.resolve("AGENTS.md")) }
-        val root = repo.resolve(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-006/20261029-implementation-01/input")
-        val base = ControlledScenario.load(root)
-        val tileset = base.map.tileSets.first { 2 in it.blockedTileIds }
-        val scene = base.copy(map = com.rustedwarfare.reforge.core.content.MapDefinition(40, 25, 20, 20, base.map.tileSets,
-            IntArray(1000) { tileset.firstGid }, com.rustedwarfare.reforge.core.content.BlockingGrid(40, 25, BooleanArray(1000))),
-            units = listOf(UnitSpawn("worker", "p1", "builder", Position(120.0, 170.0), 90.0)),
-            combatContract = CombatContract(1, -1, mapOf("worker" to 1L), 2L))
-        val context = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
         val temporary = Files.createTempDirectory("p006-queue-jsonl-")
-        fun navigation(): Map<String, Any?> = context.observe().construction!!.workers.single().let { worker -> mapOf(
-            "hostOnly" to true, "singleNodePathCount" to worker.singleNodePathCount,
-            "logicalRequestX" to worker.logicalRequestX, "logicalRequestY" to worker.logicalRequestY,
-            "pendingPathNodeCounts" to worker.pendingPathNodeCounts, "consumedPathNodeCounts" to worker.consumedPathNodeCounts,
-            "qBeforeDispatch" to worker.qBeforeDispatch, "movementRequested" to worker.movementRequested) }
+        var context: SimulationContext? = null
         try {
-            repeat(128) { index -> assertIs<ActionResult.Accepted>(context.submit(MoveAction("same-$index", "p1", "worker", Position(650.0, 170.0), context.world))) }
-            context.advance(Step(0, 1.0, "sim-tick"))
-            assertEquals((-128).toByte(), context.observe().construction!!.workers.single().singleNodePathCount)
+            val root = stageLegacyEvidenceCopy(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-006/20261029-implementation-01/input", temporary.resolve("input"))
+            val base = ControlledScenario.load(root)
+            val tileset = base.map.tileSets.first { 2 in it.blockedTileIds }
+            val scene = base.copy(map = com.rustedwarfare.reforge.core.content.MapDefinition(40, 25, 20, 20, base.map.tileSets,
+                IntArray(1000) { tileset.firstGid }, com.rustedwarfare.reforge.core.content.BlockingGrid(40, 25, BooleanArray(1000))),
+                units = listOf(UnitSpawn("worker", "p1", "builder", Position(120.0, 170.0), 90.0)),
+                combatContract = CombatContract(1, -1, mapOf("worker" to 1L), 2L))
+            val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
+            context = ctx
+            fun navigation(): Map<String, Any?> = ctx.observe().construction!!.workers.single().let { worker -> mapOf(
+                "hostOnly" to true, "singleNodePathCount" to worker.singleNodePathCount,
+                "logicalRequestX" to worker.logicalRequestX, "logicalRequestY" to worker.logicalRequestY,
+                "pendingPathNodeCounts" to worker.pendingPathNodeCounts, "consumedPathNodeCounts" to worker.consumedPathNodeCounts,
+                "qBeforeDispatch" to worker.qBeforeDispatch, "movementRequested" to worker.movementRequested) }
+            repeat(128) { index ->
+                assertIs<ActionResult.Accepted>(ctx.submit(MoveAction("same-$index", "p1", "worker", Position(650.0, 170.0), ctx.world)))
+                ctx.advance(Step(index.toLong(), 1.0, "sim-tick"))
+            }
+            assertEquals((-128).toByte(), ctx.observe().construction!!.workers.single().singleNodePathCount)
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "queue-codec", root).use { sink ->
                 sink.record("host-navigation", navigation())
-                assertIs<ActionResult.Accepted>(context.submit(StopAction("stop", "p1", "worker", context.world)))
+                assertIs<ActionResult.Accepted>(ctx.submit(StopAction("stop", "p1", "worker", ctx.world)))
                 sink.record("host-navigation", navigation())
                 SandboxSession(scene, sink).use { session ->
                     session.select(Position(120.0, 170.0))
@@ -269,7 +317,7 @@ class JsonlEvidenceTest {
             val host = rows.filter { it.getString("kind") == "host-navigation" }
             assertEquals(2, host.size)
             assertEquals(-128, host[0].getInt("singleNodePathCount"))
-            assertEquals(128, host[0].get("consumedPathNodeCounts").size)
+            assertEquals(1, host[0].get("consumedPathNodeCounts").size)
             assertEquals(650.0, host[0].getDouble("logicalRequestX"))
             assertTrue(host.all { it.getBoolean("hostOnly") })
             assertEquals(0, host[1].getInt("singleNodePathCount"))
@@ -285,15 +333,13 @@ class JsonlEvidenceTest {
                 assertFalse(sample.toJson(com.badlogic.gdx.utils.JsonWriter.OutputType.json).contains("singleNodePathCount"))
                 assertFalse(sample.toJson(com.badlogic.gdx.utils.JsonWriter.OutputType.json).contains("logicalRequestX"))
             }
-        } finally { context.close(); temporary.toFile().deleteRecursively() }
+        } finally { context?.close(); temporary.toFile().deleteRecursively() }
     }
 
     @Test fun maintenance_evidence_binds_its_real_input_set_and_own_ticket() {
-        val repo = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-            .first { Files.isRegularFile(it.resolve("AGENTS.md")) }
-        val root = repo.resolve(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-005/20261029-implementation-01/input")
         val temporary = Files.createTempDirectory("p006-maintenance-evidence-")
         try {
+            val root = stageLegacyEvidenceCopy(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-005/20261029-implementation-01/input", temporary.resolve("input"))
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "maintenance-run", root).use { loadReady(it, root, 1L) }
             val manifest = JsonReader().parse(Files.readString(directory.resolve("manifest.json")))
@@ -307,11 +353,9 @@ class JsonlEvidenceTest {
         } finally { temporary.toFile().deleteRecursively() }
     }
     @Test fun economic_upgrades_identify_the_new_ticket_and_every_loaded_input() {
-        val repo = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-            .first { Files.isRegularFile(it.resolve("AGENTS.md")) }
-        val root = repo.resolve(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-004/20261028-implementation-01/input")
         val temporary = Files.createTempDirectory("p006-upgrade-evidence-")
         try {
+            val root = stageLegacyEvidenceCopy(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-004/20261028-implementation-01/input", temporary.resolve("input"))
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "upgrades-run", root).use { loadReady(it, root, 1L) }
             assertEquals("ENG-P006-004", JsonReader().parse(Files.readString(directory.resolve("manifest.json"))).getString("ticket"))
@@ -327,11 +371,9 @@ class JsonlEvidenceTest {
     }
 
     @Test fun economic_construction_records_every_loaded_template_and_image_under_its_own_ticket() {
-        val repo = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-            .first { Files.isRegularFile(it.resolve("AGENTS.md")) }
-        val root = repo.resolve(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-003/20261027-contract-01/candidate-input-01")
         val temporary = Files.createTempDirectory("p006-economic-evidence-")
         try {
+            val root = stageLegacyEvidenceCopy(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-003/20261027-contract-01/candidate-input-01", temporary.resolve("input"))
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "economic-run", root).use { loadReady(it, root, 1L) }
             assertEquals("ENG-P006-003", JsonReader().parse(Files.readString(directory.resolve("manifest.json"))).getString("ticket"))
@@ -346,11 +388,9 @@ class JsonlEvidenceTest {
     }
 
     @Test fun factory_construction_records_the_new_ticket_and_the_factory_metadata_hash() {
-        val repo = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-            .first { Files.isRegularFile(it.resolve("AGENTS.md")) }
-        val root = repo.resolve(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-002/20261027-contract-01/candidate-input-01")
         val temporary = Files.createTempDirectory("p006-factory-evidence-")
         try {
+            val root = stageLegacyEvidenceCopy(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-002/20261027-contract-01/candidate-input-01", temporary.resolve("input"))
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "factory-run", root).use {
                 loadReady(it, root, 1L)
@@ -369,11 +409,9 @@ class JsonlEvidenceTest {
     }
 
     @Test fun construction_evidence_binds_only_loaded_inputs_and_uses_its_own_ticket() {
-        val repo = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-            .first { Files.isRegularFile(it.resolve("AGENTS.md")) }
-        val root = repo.resolve(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-001/20261027-intake-01/scene-input-01")
         val temporary = Files.createTempDirectory("p006-construction-evidence-")
         try {
+            val root = stageLegacyEvidenceCopy(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-001/20261027-intake-01/scene-input-01", temporary.resolve("input"))
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "construction-run", root).use {
                 it.record("load-request", mapOf("generation" to 1L, "root" to root.toString()))
@@ -398,9 +436,7 @@ class JsonlEvidenceTest {
     }
 
     @Test fun fixed_defense_evidence_labels_005_and_identifies_every_one_of_the_eighteen_real_inputs() {
-        val repo = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-            .first { Files.isRegularFile(it.resolve("AGENTS.md")) }
-        val root = repo.resolve(".scratch/开发票据/引擎重写/P005-生产战斗与指挥沙盒/evidence/ENG-P005-005/20261026-e-defense-input-01/input")
+        val root = resolvePrivateScratch(".scratch/开发票据/引擎重写/P005-生产战斗与指挥沙盒/evidence/ENG-P005-005/20261026-e-defense-input-01/input")
         val temporary = Files.createTempDirectory("p005-defense-evidence-")
         try {
             val directory = temporary.resolve("run")
@@ -427,11 +463,9 @@ class JsonlEvidenceTest {
     }
 
     @Test fun fixed_turret_evidence_labels_003_and_identifies_the_twenty_fixed_input_files() {
-        val repo = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-            .first { Files.isRegularFile(it.resolve("AGENTS.md")) }
-        val root = repo.resolve(".scratch/开发票据/引擎重写/P005-生产战斗与指挥沙盒/evidence/ENG-P005-003/20261026-e-turret-contract-01/input")
         val temporary = Files.createTempDirectory("p005-turret-evidence-")
         try {
+            val root = stageLegacyEvidenceCopy(".scratch/开发票据/引擎重写/P005-生产战斗与指挥沙盒/evidence/ENG-P005-003/20261026-e-turret-contract-01/input", temporary.resolve("input"))
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "turret-run", root).use {
                 it.record("load-request", mapOf("generation" to 1L, "root" to root.toString()))

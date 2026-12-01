@@ -189,6 +189,81 @@ class PublicBatchTest(unittest.TestCase):
             self.assertEqual(9, short_batch['sharedBuild']['exitCode'])
             self.assertEqual([], short_batch['suites'], 'Short shared build failure must precede all 6 suites')
 
+    def test_short_cross_suite_dispatch_overlaps_suites_and_preserves_deterministic_order(self):
+        import threading
+        import time
+        from unittest import mock
+        import public_batch
+        import public_check
+        from public_distribution import publish_sealed_cache, toolchain_identity
+
+        with tempfile.TemporaryDirectory(prefix='reforge-cross-suite-short-') as tmp:
+            repo = Path(tmp).resolve()
+            _populate_minimal_batch_repo(repo)
+            public = repo / 'SimulationTest/public'
+            (public / 'suites').mkdir(parents=True)
+            (public / 's.json').write_text('{}', encoding='utf8')
+            (public / 'c.json').write_text('{}', encoding='utf8')
+            suite_names = list(public_batch.LAYERS['short'])
+            for name in suite_names:
+                (public / 'suites' / f'{name}.json').write_text(json.dumps(dict(
+                    schemaVersion=1, suiteId=name, inputScope='public',
+                    short=[dict(id=name + '-s1', scenario='s.json', contract='c.json')],
+                )), encoding='utf8')
+
+            package = repo / 'seed-pkg'
+            (package / 'bin').mkdir(parents=True)
+            (package / 'lib').mkdir(parents=True)
+            (package / 'lib/simulation-test.jar').write_bytes(b'owned-pkg-bytes')
+            source = public_check.identities(repo)
+            tc = toolchain_identity()
+            publish_sealed_cache(repo / 'SimulationTest/build/public-sealed-distribution',
+                                 package, source, tc, kind='short')
+
+            lock = threading.Lock()
+            active = [0]
+            peak = [0]
+            barrier_reached = threading.Event()
+
+            def fake_run_suite(repo_arg, child, suite_plan, prepared, timeout, forks, workers,
+                               *, scenarios_only=False, lock_wait=1800, workers_gradle=None,
+                               pinned_source=None, shared_worker_pool=None, lock_held=False, log_stream=None):
+                child.mkdir(parents=True, exist_ok=False)
+                with lock:
+                    active[0] += 1
+                    peak[0] = max(peak[0], active[0])
+                    if active[0] >= 2:
+                        barrier_reached.set()
+                try:
+                    barrier_reached.wait(timeout=1.5)
+                    time.sleep(0.02)
+                finally:
+                    with lock:
+                        active[0] -= 1
+                case = suite_plan['scenarios'][0]
+                archive = dict(id=case['id'], kind='short', path=str(child / case['id']))
+                scen_exec = dict(
+                    status='passed', requestedWorkers=workers, peakRunning=1,
+                    items=[dict(id=case['id'], status='passed', startedUnix=10.0, commands=[], archive=archive)],
+                )
+                (child / 'scenario-execution.json').write_text(json.dumps(scen_exec), encoding='utf8')
+                (child / 'result.json').write_text(json.dumps(dict(
+                    status='passed', selection=suite_plan, source=pinned_source[0],
+                    commands=[], scenarioExecution=scen_exec, archives=[archive], elapsedSeconds=0.02,
+                )), encoding='utf8')
+                return 0
+
+            plan = public_batch.plan_layer(repo, 'short')
+            out = repo / 'short-batch-out'
+            with mock.patch.object(public_check, 'run', side_effect=fake_run_suite):
+                code = public_batch.run_layer(repo, out, plan, False, 30, forks=2, workers=4, lock_wait=30)
+            self.assertEqual(0, code)
+            self.assertGreaterEqual(peak[0], 2, 'Short suites must execute concurrently across suites')
+            batch = json.loads((out / 'result.json').read_text(encoding='utf8'))
+            self.assertEqual('passed', batch['status'])
+            self.assertTrue(batch['sharedBuild']['reused'])
+            self.assertEqual(suite_names, [row['name'] for row in batch['suites']])
+
 
 if __name__ == '__main__':
     unittest.main()

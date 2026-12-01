@@ -285,11 +285,127 @@ def gradle_workers(value):
 
 
 MAX_LOCAL_TEST_JVMS = 8
+LOW_MEMORY_THRESHOLD_GIB = 18.0
+HIGH_MEMORY_THRESHOLD_GIB = 28.0
 _MODULE_FORK_PRIORITY = ('core', 'client', 'tools')
 
 
-def allocate_module_test_forks(modules, per_module_cap, *, is_cloud=False, max_resident_jvms=MAX_LOCAL_TEST_JVMS):
-    """Bound per-module test JVMs and, on local hosts, total resident JVMs across modules (<= 8)."""
+def detect_total_memory_gib():
+    """Detect physical host RAM in GiB via stdlib only; return None if unavailable."""
+    override = os.environ.get('REFORGE_HOST_MEMORY_GIB')
+    if override is not None:
+        try:
+            parsed = float(override)
+            if math.isfinite(parsed) and parsed > 0:
+                return round(parsed, 2)
+        except ValueError:
+            pass
+    if os.name == 'nt':
+        try:
+            import ctypes
+
+            class MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [
+                    ('dwLength', ctypes.c_ulong),
+                    ('dwMemoryLoad', ctypes.c_ulong),
+                    ('ullTotalPhys', ctypes.c_ulonglong),
+                    ('ullAvailPhys', ctypes.c_ulonglong),
+                    ('ullTotalPageFile', ctypes.c_ulonglong),
+                    ('ullAvailPageFile', ctypes.c_ulonglong),
+                    ('ullTotalVirtual', ctypes.c_ulonglong),
+                    ('ullAvailVirtual', ctypes.c_ulonglong),
+                    ('ullAvailExtendedVirtual', ctypes.c_ulonglong),
+                ]
+
+            stat = MEMORYSTATUSEX()
+            stat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)) and stat.ullTotalPhys > 0:
+                return round(stat.ullTotalPhys / (1024.0 ** 3), 2)
+        except Exception:
+            pass
+    else:
+        try:
+            meminfo = Path('/proc/meminfo')
+            if meminfo.is_file():
+                for line in meminfo.read_text(encoding='ascii', errors='ignore').splitlines():
+                    if line.startswith('MemTotal:'):
+                        kb = int(line.split()[1])
+                        if kb > 0:
+                            return round(kb / (1024.0 ** 2), 2)
+        except Exception:
+            pass
+        try:
+            pages = os.sysconf('SC_PHYS_PAGES')
+            page_size = os.sysconf('SC_PAGE_SIZE')
+            if pages > 0 and page_size > 0:
+                return round((pages * page_size) / (1024.0 ** 3), 2)
+        except Exception:
+            pass
+    return None
+
+
+def memory_concurrency_limits(memory_gib=None, *, cloud=None):
+    """Map host physical RAM to safe JVM/worker caps keeping net memory <= 9.5 GB."""
+    is_cloud = (os.environ.get('GITHUB_ACTIONS') == 'true') if cloud is None else bool(cloud)
+    mem = detect_total_memory_gib() if memory_gib is None else float(memory_gib)
+    if is_cloud:
+        return dict(
+            memoryGiB=mem,
+            tier='cloud',
+            maxResidentJvms=MAX_LOCAL_TEST_JVMS,
+            maxTestForks=1,
+            maxBuildWorkers=4,
+            maxTestWorkers=4,
+            maxScenarioWorkers=2,
+        )
+    if mem is not None and mem <= 12.0:
+        return dict(
+            memoryGiB=mem,
+            tier='low-ram',
+            maxResidentJvms=2,
+            maxTestForks=1,
+            maxBuildWorkers=2,
+            maxTestWorkers=2,
+            maxScenarioWorkers=2,
+        )
+    if mem is not None and mem <= LOW_MEMORY_THRESHOLD_GIB:
+        return dict(
+            memoryGiB=mem,
+            tier='low-ram',
+            maxResidentJvms=3,
+            maxTestForks=2,
+            maxBuildWorkers=4,
+            maxTestWorkers=3,
+            maxScenarioWorkers=2,
+        )
+    if mem is not None and mem < HIGH_MEMORY_THRESHOLD_GIB:
+        return dict(
+            memoryGiB=mem,
+            tier='mid-ram',
+            maxResidentJvms=6,
+            maxTestForks=3,
+            maxBuildWorkers=8,
+            maxTestWorkers=6,
+            maxScenarioWorkers=4,
+        )
+    return dict(
+        memoryGiB=mem,
+        tier='high-ram',
+        maxResidentJvms=MAX_LOCAL_TEST_JVMS,
+        maxTestForks=4,
+        maxBuildWorkers=12,
+        maxTestWorkers=8,
+        maxScenarioWorkers=8,
+    )
+
+
+def allocate_module_test_forks(modules, per_module_cap, *, is_cloud=False, max_resident_jvms=MAX_LOCAL_TEST_JVMS,
+                               module_weights=None):
+    """Bound per-module test JVMs and, on local hosts, total resident JVMs across modules."""
+    if isinstance(modules, dict) and module_weights is None:
+        inferred = {m: len(classes) for m, classes in modules.items() if isinstance(classes, (list, tuple, set))}
+        if any(inferred.values()):
+            module_weights = inferred
     active = list(modules)
     if not active:
         return {}
@@ -306,10 +422,19 @@ def allocate_module_test_forks(modules, per_module_cap, *, is_cloud=False, max_r
         for mod in non_pc:
             alloc[mod] = per_cap
         return alloc
-    budget = max(len(non_pc), max_resident_jvms - alloc.get('pc', 0))
+    budget = max(len(non_pc), int(max_resident_jvms) - alloc.get('pc', 0))
     for mod in non_pc:
         alloc[mod] = 1
     remaining = budget - len(non_pc)
+    if module_weights and any(module_weights.get(mod, 0) > 0 for mod in non_pc):
+        while remaining > 0:
+            eligible = [mod for mod in non_pc if alloc[mod] < per_cap]
+            if not eligible:
+                break
+            best = max(eligible, key=lambda m: (module_weights.get(m, 0) / alloc[m], -non_pc.index(m)))
+            alloc[best] += 1
+            remaining -= 1
+        return alloc
     while remaining > 0:
         progressed = False
         for mod in non_pc:
@@ -324,40 +449,52 @@ def allocate_module_test_forks(modules, per_module_cap, *, is_cloud=False, max_r
     return alloc
 
 
-def default_test_forks(*, cloud=None, cpu_count=None):
+def default_test_forks(*, cloud=None, cpu_count=None, memory_gib=None):
     is_cloud = (os.environ.get('GITHUB_ACTIONS') == 'true') if cloud is None else bool(cloud)
     cores = (os.cpu_count() or 2) if cpu_count is None else cpu_count
     if is_cloud or cores <= 4:
         return 1
-    if cores >= 12:
-        return 3
-    if cores >= 6:
-        return 2
-    return 1
+    limits = memory_concurrency_limits(memory_gib, cloud=is_cloud)
+    if cores >= 16:
+        cpu_forks = 4
+    elif cores >= 12:
+        cpu_forks = 3
+    elif cores >= 6:
+        cpu_forks = 2
+    else:
+        cpu_forks = 1
+    return min(cpu_forks, limits['maxTestForks'])
 
 
-def default_build_workers(explicit_workers=None, *, cloud=None, cpu_count=None):
+def default_build_workers(explicit_workers=None, *, cloud=None, cpu_count=None, memory_gib=None):
     if explicit_workers is not None:
         return gradle_workers(explicit_workers)
     is_cloud = (os.environ.get('GITHUB_ACTIONS') == 'true') if cloud is None else bool(cloud)
     cores = (os.cpu_count() or 2) if cpu_count is None else cpu_count
-    cap = 4 if is_cloud else 12
-    return min(cap, max(1, cores // 2))
+    limits = memory_concurrency_limits(memory_gib, cloud=is_cloud)
+    return min(limits['maxBuildWorkers'], max(1, cores // 2))
 
 
-def test_concurrency(tests, forks=None, workers=None, *, cloud=None, cpu_count=None):
+def test_concurrency(tests, forks=None, workers=None, *, cloud=None, cpu_count=None, memory_gib=None):
     is_cloud = (os.environ.get('GITHUB_ACTIONS') == 'true') if cloud is None else bool(cloud)
     cores = (os.cpu_count() or 2) if cpu_count is None else cpu_count
-    effective_forks = default_test_forks(cloud=is_cloud, cpu_count=cores) if forks is None else test_forks(forks)
+    limits = memory_concurrency_limits(memory_gib, cloud=is_cloud)
+    effective_forks = (
+        default_test_forks(cloud=is_cloud, cpu_count=cores, memory_gib=limits['memoryGiB'])
+        if forks is None else test_forks(forks)
+    )
     if workers is not None:
         max_workers = gradle_workers(workers)
     elif is_cloud or cores <= 4 or effective_forks == 1:
         max_workers = effective_forks
     else:
-        max_workers = max(effective_forks, min(8, cores // 2))
+        max_workers = max(effective_forks, min(limits['maxTestWorkers'], cores // 2))
 
+    max_resident = limits['maxResidentJvms']
     per_module_cap = max(1, min(effective_forks, max_workers))
-    allocated = allocate_module_test_forks(tests, per_module_cap, is_cloud=is_cloud)
+    allocated = allocate_module_test_forks(
+        tests, per_module_cap, is_cloud=is_cloud, max_resident_jvms=max_resident,
+    )
     non_pc = [m for m in tests if m != 'pc']
     module_entries = {}
     for module in tests:
@@ -373,7 +510,15 @@ def test_concurrency(tests, forks=None, workers=None, *, cloud=None, cpu_count=N
                 maxParallelForks=allocated[module],
                 reason='Independent class JVMs' if len(non_pc) <= 1 or is_cloud else 'Bounded cross-module JVM pool',
             )
-    return dict(requested=effective_forks, gradleWorkers=max_workers, maxWorkers=max_workers, modules=module_entries)
+    return dict(
+        requested=effective_forks,
+        gradleWorkers=max_workers,
+        maxWorkers=max_workers,
+        memoryTier=limits['tier'],
+        hostMemoryGiB=limits['memoryGiB'],
+        maxResidentJvms=max_resident,
+        modules=module_entries,
+    )
 
 
 def scenario_workers(value):

@@ -30,15 +30,32 @@ class QuickTestRunnerTest(unittest.TestCase):
 
     def test_default_test_forks_maps_to_allowed_ci_values(self):
         with mock.patch.object(quick_test.os, 'cpu_count', return_value=None):
-            self.assertEqual(1, quick_test.default_test_forks(None))
-        self.assertEqual(1, quick_test.default_test_forks(0))
-        self.assertEqual(1, quick_test.default_test_forks(1))
-        self.assertEqual(1, quick_test.default_test_forks(2))
-        self.assertEqual(1, quick_test.default_test_forks(3))
-        self.assertEqual(2, quick_test.default_test_forks(4))
-        self.assertEqual(2, quick_test.default_test_forks(6))
-        self.assertEqual(4, quick_test.default_test_forks(8))
-        self.assertEqual(4, quick_test.default_test_forks(16))
+            self.assertEqual(1, quick_test.default_test_forks(None, memory_gib=32.0))
+        self.assertEqual(1, quick_test.default_test_forks(0, memory_gib=32.0))
+        self.assertEqual(1, quick_test.default_test_forks(1, memory_gib=32.0))
+        self.assertEqual(1, quick_test.default_test_forks(2, memory_gib=32.0))
+        self.assertEqual(1, quick_test.default_test_forks(3, memory_gib=32.0))
+        self.assertEqual(2, quick_test.default_test_forks(4, memory_gib=32.0))
+        self.assertEqual(2, quick_test.default_test_forks(6, memory_gib=32.0))
+        self.assertEqual(4, quick_test.default_test_forks(8, memory_gib=32.0))
+        self.assertEqual(4, quick_test.default_test_forks(16, memory_gib=32.0))
+        # Physical memory clamping for <= 12 GiB, <= 18 GiB, and 24 GiB hosts
+        self.assertEqual(1, quick_test.default_test_forks(16, memory_gib=12.0, cloud=False))
+        self.assertEqual(2, quick_test.default_test_forks(16, memory_gib=16.0, cloud=False))
+        self.assertEqual(2, quick_test.default_test_forks(16, memory_gib=18.0, cloud=False))
+        self.assertEqual(3, quick_test.default_test_forks(16, memory_gib=24.0, cloud=False))
+        self.assertEqual(4, quick_test.default_test_forks(24, memory_gib=32.0, cloud=False))
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.make_repo(Path(tmp) / 'wt-low-ram')
+            low_plan = quick_test.build_plan(
+                repo, core=['OpenGroundPlanningTest'], client=['ConstructionQTest'],
+                is_windows=True, cloud=False, memory_gib=16.0,
+            )
+            self.assertEqual(2, low_plan['testForks'])
+            self.assertEqual(3, low_plan['gradleWorkers'])
+            argv = low_plan['steps'][0]['argv']
+            self.assertIn('-Pcore.test.maxParallelForks=2', argv)
+            self.assertIn('-Pclient.test.maxParallelForks=1', argv)
         for allowed in (1, 2, 3, 4, 8):
             self.assertEqual(allowed, quick_test.parse_test_forks(str(allowed)))
         for gw in (1, 4, 8, 12, 16):
@@ -60,6 +77,7 @@ class QuickTestRunnerTest(unittest.TestCase):
                 gradle_workers=10,
                 is_windows=True,
                 cloud=False,
+                memory_gib=32.0,
             )
             self.assertEqual(8, plan['testForks'])
             self.assertEqual(10, plan['gradleWorkers'])
@@ -81,11 +99,12 @@ class QuickTestRunnerTest(unittest.TestCase):
                 gradle_workers=10,
                 is_windows=True,
                 cloud=True,
+                memory_gib=32.0,
             )
             self.assertIn('-Pcore.test.maxParallelForks=8', cloud_plan['steps'][0]['argv'])
 
             single_mod = quick_test.build_plan(
-                repo, core=['OpenGroundPlanningTest'], forks=8, gradle_workers=10, is_windows=True, cloud=False)
+                repo, core=['OpenGroundPlanningTest'], forks=8, gradle_workers=10, is_windows=True, cloud=False, memory_gib=32.0)
             self.assertIn('-Pcore.test.maxParallelForks=8', single_mod['steps'][0]['argv'])
 
             all_four = quick_test.build_plan(
@@ -98,6 +117,7 @@ class QuickTestRunnerTest(unittest.TestCase):
                 gradle_workers=12,
                 is_windows=True,
                 cloud=False,
+                memory_gib=32.0,
             )
             all_argv = all_four['steps'][0]['argv']
             self.assertIn('-Pcore.test.maxParallelForks=3', all_argv)
@@ -126,6 +146,7 @@ class QuickTestRunnerTest(unittest.TestCase):
                 rerun=True,
                 is_windows=True,
                 cloud=False,
+                memory_gib=32.0,
             )
             self.assertEqual(4, plan['testForks'])
             self.assertEqual(1, len(plan['steps']))

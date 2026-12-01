@@ -84,20 +84,35 @@ class CollisionBoxViewTest {
         val base = NavalSandboxScene.load("json").scenario
         val pack = ContentLoader.loadContentPack(Path.of("../../SimulationTest/public/inputs/phase-seven-single-ship/json/package"))
         val hull = assertIs<ContentResult.Success<LoadedContentPack>>(pack).value.units.getValue("heavyBattleship")
+        val blockerHull = UnitDefinition(
+            id = "heavyBattleshipBlocker",
+            className = hull.className,
+            radius = hull.radius,
+            displayRadius = hull.displayRadius,
+            totalFrames = hull.totalFrames,
+            imagePath = hull.imagePath,
+            imageScale = hull.imageScale,
+            movement = hull.movement,
+            retainedUnconsumed = hull.retainedUnconsumed,
+            fogOfWarSightRange = hull.fogOfWarSightRange,
+            movementCollision = hull.movementCollision,
+            mass = 1_000_000.0,
+        )
         val start = Position(500.0, 300.0)
-        // Place two allied groups opposing each other in a tight formation so "ship" stays stalled < threshold over 120+ steps
+        // Pin "ship" inside a four-sided high-mass allied box so ADR-018 entity pushing cannot clear the cage
+        // while the static water route remains open and "ship" stays stalled < threshold over 120+ steps.
         val input = base.copy(
-            unitDefinitions = base.unitDefinitions + ("heavyBattleship" to hull),
+            unitDefinitions = base.unitDefinitions + ("heavyBattleship" to hull) + ("heavyBattleshipBlocker" to blockerHull),
             players = listOf(
                 com.rustedwarfare.reforge.core.sim.Player("p1", com.rustedwarfare.reforge.core.sim.PlayerControl.LOCAL, "allies"),
                 com.rustedwarfare.reforge.core.sim.Player("p2", com.rustedwarfare.reforge.core.sim.PlayerControl.NONE, "allies"),
             ),
             units = listOf(
                 UnitSpawn("ship", "p1", "heavyBattleship", start, 90.0),
-                UnitSpawn("bNorth", "p2", "heavyBattleship", Position(500.0, 276.0), 90.0),
-                UnitSpawn("bSouth", "p2", "heavyBattleship", Position(500.0, 324.0), 90.0),
-                UnitSpawn("bFront1", "p2", "heavyBattleship", Position(565.0, 300.0), 0.0),
-                UnitSpawn("bBack1", "p2", "heavyBattleship", Position(435.0, 300.0), 0.0),
+                UnitSpawn("bNorth", "p2", "heavyBattleshipBlocker", Position(500.0, 276.0), 90.0),
+                UnitSpawn("bSouth", "p2", "heavyBattleshipBlocker", Position(500.0, 324.0), 90.0),
+                UnitSpawn("bFront1", "p2", "heavyBattleshipBlocker", Position(565.0, 300.0), 0.0),
+                UnitSpawn("bBack1", "p2", "heavyBattleshipBlocker", Position(435.0, 300.0), 0.0),
             ),
             combatContract = CombatContract(
                 12345, -1,

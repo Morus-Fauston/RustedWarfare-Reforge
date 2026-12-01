@@ -543,12 +543,12 @@ class PublicSelectionTest(unittest.TestCase):
                 public_batch.default_scenario_workers('pr', None),
                 json.loads(proc.stdout)['scenarioConcurrency']['requested'],
             )
-            self.assertEqual(2, public_batch.default_scenario_workers('pr', None, cloud=True, cpu_count=16))
-            self.assertEqual(8, public_batch.default_scenario_workers('pr', None, cloud=False, cpu_count=16))
-            self.assertEqual(6, public_batch.default_scenario_workers('long', None, cloud=False, cpu_count=16))
-            self.assertEqual(6, public_batch.default_scenario_workers('pr', None, cloud=False, cpu_count=12))
-            self.assertEqual(4, public_batch.default_scenario_workers('pr', None, cloud=False, cpu_count=8))
-            self.assertEqual(2, public_batch.default_scenario_workers('pr', None, cloud=False, cpu_count=4))
+            self.assertEqual(2, public_batch.default_scenario_workers('pr', None, cloud=True, cpu_count=16, memory_gib=32.0))
+            self.assertEqual(8, public_batch.default_scenario_workers('pr', None, cloud=False, cpu_count=16, memory_gib=32.0))
+            self.assertEqual(6, public_batch.default_scenario_workers('long', None, cloud=False, cpu_count=16, memory_gib=32.0))
+            self.assertEqual(6, public_batch.default_scenario_workers('pr', None, cloud=False, cpu_count=12, memory_gib=32.0))
+            self.assertEqual(4, public_batch.default_scenario_workers('pr', None, cloud=False, cpu_count=8, memory_gib=32.0))
+            self.assertEqual(2, public_batch.default_scenario_workers('pr', None, cloud=False, cpu_count=4, memory_gib=32.0))
             for filename, mod, scope in scopes:
                 for workers in (1,2,4,6,8):
                     code, stdout_text, stderr_text = invoke_inproc(
