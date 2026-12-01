@@ -402,21 +402,27 @@ internal object CustomUnitActions {
         unit.pointDefense = target.pointDefense?.let { nextPd ->
             unit.pointDefense ?: MutablePointDefense(nextPd.initialEnergy, nextPd.initialEnergy <= 0f)
         }
-        val prevNamed = unit.namedWeapons
-        val nextNamed = target.combat?.namedWeapons?.let { catalog ->
-            val map = LinkedHashMap<String, MutableCombat>(catalog.ordered.size)
-            for (weapon in catalog.ordered) {
-                // Distinct MutableCombat instances prevent slot aliasing when weapon order changes across conversions.
-                map[weapon.name] = prevNamed?.get(weapon.name) ?: MutableCombat(unit.heading)
+        val prevNamed = unit.namedWeaponSlots
+        val prevIndexByName = old.combat?.weaponAssembly?.indexByName
+        val nextNamed = target.combat?.namedWeapons?.let {
+            val nextAssembly = target.combat.weaponAssembly
+            val nextSlots = nextAssembly.slots
+            Array(nextSlots.size) { i ->
+                val name = nextSlots[i].definition.name
+                val prevIdx = if (prevNamed != null && prevIndexByName != null) prevIndexByName[name] ?: -1 else -1
+                if (prevIdx in (prevNamed?.indices ?: IntRange.EMPTY)) {
+                    prevNamed!![prevIdx]
+                } else {
+                    MutableCombat(unit.heading)
+                }
             }
-            map
         }
         unit.combat = when {
             target.combat == null -> null
-            nextNamed != null -> nextNamed.values.first()
+            nextNamed != null -> nextNamed[0]
             else -> unit.combat ?: MutableCombat(unit.heading)
         }
-        unit.namedWeapons = nextNamed
+        unit.namedWeaponSlots = nextNamed
         if (target.combat == null) {
             unit.attackCommand = null
             unit.sharedWeaponTargetId = null

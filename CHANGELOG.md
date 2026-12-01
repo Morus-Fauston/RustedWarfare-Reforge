@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.6.38 (2026-12-01 22:34)
+
+### 体验优化
+
+- **60Hz 阵营 `O(1)` 直读与无核弹 `O(1)` 拦截短路（`Model`、`UnitRegistration`、`CombatTargetQuery`、`ProjectileInterception`、`BuildingWork`、`CommandExecution`、`CandidateStep`、`CombatSimulation`）**：
+  - 在 `MutableUnit` 预存 `ownerTeamId` / `ownerTeamResolved`（单位诞生时写入、手动构造单测自动懒解析），彻底清零 `Engine/core/src/main` 全量 `players.single` 线性扫描；
+  - 在 `StepState` 维护实时 `inFlightNuclearCount`（随弹体注册、命中转化、拦截、退役、`StepState.fork` 与 `StepState.validate` 全链路精确同步自检），场上无在飞战略核弹时 `CombatSimulation.updateProjectileInterception` 与 `ProjectileInterception.target` `O(1)` 零分配短路返回，并在核弹在飞时以零分配 `isReserved` 循环替代每拍 `HashSet<Long>` 分配。
+- **弹体步进零 `HashSet`/零重排与多武器邻域缓冲复用（`CandidateStep`、`CombatSimulation`）**：
+  - 利用 `nextObjectId` 严格递增与 `compactProjectiles` 保序不变量，以标量 `CandidateStep.stepStartNextObjectId` 替代每步装箱全量弹体的 `existingProjectileIds: HashSet<Long>`，将 `CombatSimulation.updateProjectiles` 改为 `[0, firstBatchEnd)` 与 `[firstBatchEnd, secondBatchEnd)` 两段零分配零排序遍历（严格等价保留同帧死亡爆炸推进与 `scoutPayload`/`derivedOnExpiry` 延迟规则，并补充 `temporaryVision.isNotEmpty()` 快径）；
+  - 在 `CombatSimulation.updateNamedWeapons` 复用单步草稿缓冲 `namedWeaponCandidateScratch`，结合 `forEachInAllLayersCenterBoxUnordered` 内联敌我与视野粗筛并按 `updateKey` 稳定保序，消除每单位每拍多列表分配与无效排序。
+- **多武器运行时定长数组化与轻量化 `StepState.validate`（`WeaponAssembly`、`Model`、`NamedWeaponRuntime`、`OrdinaryWeapon`、`MechState`、`CustomUnitActions`、`OrdinaryUpgrades`、`UnitAttachments`、`Movement`、`CandidateStep`、`SimulationContext`）**：
+  - 在 `WeaponAssembly` 编译期预构建槽位下标 `index`、`hasSafeOffsets`、`parentIndices`、`followerIndices`、`exclusiveCooldownIndices`、`bodySlotIndex` 与 `interceptionSlotIndex`，并将 `MutableUnit.namedWeaponSlots` 升级为定长 `Array<MutableCombat>?`（`forkCopy` 直接原生数组克隆，同时仅保留只读 `NamedWeaponSlotView` 零侵入兼容冻结包 `core.navigation`）；
+  - 将 `MechMotion.requireFinitePose` 改造为零分配原生循环，并在 `StepState.validate` 中改为纯标量有限性检查 `MechMotion.requireFiniteStateScalars`、消除弹体校验 `listOf(...).all` 装箱、利用编译期 `hasSafeOffsets` 跳过常规武器重复三角重算，并将全图 `spatialIndex.validate(units)` 纳入可开关断言 `StepState.strictSpatialIndexValidation`（`-Dreforge.validate.spatialIndex`），完整保留全部生产 `isFinite` 门禁。
+- **`observePlayer` 缓存前置短路、事件 `O(1)` 过滤与策略预分组（`PlayerObservationProjector`、`SimulationContext`）**：
+  - 在 `PlayerObservationProjector` 新增无装箱标量缓存快径 `cachedIfUnchanged` 并前移至 `SimulationContext.observePlayer` 构造辅助集合之前（仅缓存未命中时单遍收集 `reclaimedOwners`/`nativeTransportPlacements`/`actionResultOwners`），将 `visibleEvents` 线性 `visible.any` 替换为 `visibleById` `O(1)` 查表并静态化事件常量集，同时将 `unitSkillPolicies` 重构为按 `playerId` 预分组的 `unitSkillPoliciesByPlayer`。
+
+### 技术
+
+- **测试、微基准与审阅验证**：新增 `EngP021004CombatHotPathBenchmarkAndDeterminismTest`（3 项用例：10 阵营 / 5 队 470 单位海陆多炮塔混战 517 峰值活跃弹体 140 步全量状态 SHA-256 与重构前 `v0.6.37` 黄金哈希 `fca52cb2...` **100% 逐比特一致**，实测单步堆分配自 `3675.5 KB` 压降至 `1393.5 KB`（`-62.1%`）、单步均值耗时自 `7.635 ms` 降至 `5.933 ms`（`-22.3%`）、`observePlayer` 缓存命中耗时自 `5.64 μs` 降至 `0.86 μs`（`-84.8%`，分配 `-90.1%`）；核弹在飞与多炮塔交战候选步异常原子回滚与反核拦截归零；以及 `ReclaimUnitAction`/`SurrenderAction` 缓存即时刷新与 `UnitSkillPolicy` 预分组触发）；通过全量 `:core:test`（458 套件 1730/1730）、`BatchScenarioWorkerParityTest`、`quick_test.py --dev-ab --suite production-combat`（10/10 AB 与公开机制对拍零漂移）及双根 `workspace_layout.py`；经全新上下文独立非作者代码整审（`766baa84`）一次 `APPROVE`（0 Blocking / 4 Advisory）。
+
+---
+
 ## v0.6.37 (2026-12-01 21:51)
 
 ### 体验优化

@@ -83,15 +83,39 @@ internal object CombatTargetQuery {
         return catalog.ordered.any { it.canShoot && weaponAllows(target, it) && conditionAllows(actor, target, it, map) }
     }
 
-    fun isEnemy(actor: MutableUnit, target: MutableUnit, players: List<Player>): Boolean =
-        isEnemy(actor.ownerPlayerId, target, players)
+    fun teamId(ownerPlayerId: String, players: List<Player>): String? {
+        for (i in 0 until players.size) {
+            val p = players[i]
+            if (p.playerId == ownerPlayerId) return p.teamId
+        }
+        throw NoSuchElementException("Unknown player '$ownerPlayerId'")
+    }
 
-    fun isEnemy(owner: String, target: MutableUnit, players: List<Player>): Boolean =
-        isEnemy(owner, players.single { it.playerId == owner }.teamId, target, players)
+    fun teamId(unit: MutableUnit, players: List<Player>): String? {
+        if (unit.ownerTeamResolved) return unit.ownerTeamId
+        val resolved = teamId(unit.ownerPlayerId, players)
+        unit.ownerTeamId = resolved
+        unit.ownerTeamResolved = true
+        return resolved
+    }
 
-    private fun isEnemy(owner: String, team: String?, target: MutableUnit, players: List<Player>) =
+    fun isEnemy(actor: MutableUnit, target: MutableUnit, players: List<Player>): Boolean {
+        if (!target.alive || target.carriedBy != null || target.health == null) return false
+        if (target.ownerPlayerId == actor.ownerPlayerId) return false
+        val actorTeam = teamId(actor, players) ?: return true
+        return teamId(target, players) != actorTeam
+    }
+
+    fun isEnemy(owner: String, target: MutableUnit, players: List<Player>): Boolean {
+        if (!target.alive || target.carriedBy != null || target.health == null) return false
+        if (target.ownerPlayerId == owner) return false
+        val team = teamId(owner, players) ?: return true
+        return teamId(target, players) != team
+    }
+
+    private fun isEnemy(owner: String, team: String?, target: MutableUnit, players: List<Player>): Boolean =
         target.alive && target.carriedBy == null && target.health != null && target.ownerPlayerId != owner &&
-            (team == null || players.single { it.playerId == target.ownerPlayerId }.teamId != team)
+            (team == null || teamId(target, players) != team)
 
     fun isVisibleInVision(
         target: MutableUnit,
@@ -140,7 +164,7 @@ internal object CombatTargetQuery {
         vision: VisionSnapshot? = null,
     ): MutableUnit? {
         actor.definition.combat ?: return null
-        val team = players.single { it.playerId == actor.ownerPlayerId }.teamId
+        val team = teamId(actor, players)
         val range = UnitCombat.range(actor)
         val rangeSquared = range * range
         var chosen: MutableUnit? = null
@@ -177,14 +201,7 @@ internal object CombatTargetQuery {
     ): MutableUnit? {
         actor.definition.combat ?: return null
         val actorOwner = actor.ownerPlayerId
-        var actorTeam: String? = null
-        for (i in 0 until players.size) {
-            val p = players[i]
-            if (p.playerId == actorOwner) {
-                actorTeam = p.teamId
-                break
-            }
-        }
+        val actorTeam = teamId(actor, players)
         val range = UnitCombat.range(actor)
         val rangeSquared = range * range
         var chosen: MutableUnit? = null
@@ -192,19 +209,8 @@ internal object CombatTargetQuery {
         var chosenArmed = false
         spatialIndex.forEachInAllLayersCenterBoxUnordered(actor.position, range + 1e-6) { candidate ->
             if (!candidate.alive || candidate.carriedBy != null || candidate.health == null) return@forEachInAllLayersCenterBoxUnordered
-            val candOwner = candidate.ownerPlayerId
-            if (candOwner == actorOwner) return@forEachInAllLayersCenterBoxUnordered
-            if (actorTeam != null) {
-                var candTeam: String? = null
-                for (i in 0 until players.size) {
-                    val p = players[i]
-                    if (p.playerId == candOwner) {
-                        candTeam = p.teamId
-                        break
-                    }
-                }
-                if (candTeam == actorTeam) return@forEachInAllLayersCenterBoxUnordered
-            }
+            if (candidate.ownerPlayerId == actorOwner) return@forEachInAllLayersCenterBoxUnordered
+            if (actorTeam != null && teamId(candidate, players) == actorTeam) return@forEachInAllLayersCenterBoxUnordered
             if (!isVisibleInVision(candidate, map, vision)) return@forEachInAllLayersCenterBoxUnordered
             if (!canAttackAirCategory(actor, candidate, map)) return@forEachInAllLayersCenterBoxUnordered
             val distance = ScreenPlane.distanceSquared(actor.position, candidate.position)
@@ -231,7 +237,7 @@ internal object CombatTargetQuery {
     fun patrolEnemy(actor: MutableUnit, candidates: Collection<MutableUnit>, players: List<Player>,
                     visible: (String, Position) -> Boolean, map: MapDefinition): MutableUnit? {
         val weapon = actor.definition.combat ?: return null
-        val team = players.single { it.playerId == actor.ownerPlayerId }.teamId
+        val team = teamId(actor, players)
         val range = maxOf(UnitCombat.range(actor).toFloat() + 110f, 190f)
         var anyDistance = range * range + 1f
         var armedDistance = anyDistance

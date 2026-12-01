@@ -107,6 +107,7 @@ internal class OrdinaryUpgrades private constructor(private val definitions: Map
         val health = if (nativeTier) minOf(checkNotNull(unit.health), nextMaximum.toDouble())
             else (checkNotNull(unit.health).toFloat() / oldMaximum * nextMaximum).toDouble()
         require(health.isFinite() && health in 0.0..nextMaximum.toDouble()) { "Converted health must remain finite and bounded" }
+        val oldDefinition = unit.definition
         unit.typeId = definition.id
         unit.definition = definition
         unit.health = health
@@ -118,28 +119,33 @@ internal class OrdinaryUpgrades private constructor(private val definitions: Map
             unit.pointDefense ?: MutablePointDefense(nextPd.initialEnergy, nextPd.initialEnergy <= 0f)
         }
         unit.speed = 0.0
-        val prevNamed = unit.namedWeapons
+        val prevNamed = unit.namedWeaponSlots
+        val prevIndexByName = oldDefinition.combat?.weaponAssembly?.indexByName
         val nextNamed = definition.combat
             ?.takeIf(NamedWeaponRuntime::usesNamedState)
-            ?.namedWeapons
-            ?.let { catalog ->
-                val map = LinkedHashMap<String, MutableCombat>(catalog.ordered.size)
-                for (weapon in catalog.ordered) {
-                    val state = (prevNamed?.get(weapon.name) ?: MutableCombat(unit.heading)).also {
-                        it.cooldown = minOf(it.cooldown, weapon.shootDelay)
+            ?.weaponAssembly
+            ?.let { assembly ->
+                val slots = assembly.slots
+                Array(slots.size) { i ->
+                    val weapon = slots[i].definition
+                    val prevIdx = if (prevNamed != null && prevIndexByName != null) prevIndexByName[weapon.name] ?: -1 else -1
+                    val state = if (prevIdx in (prevNamed?.indices ?: IntRange.EMPTY)) {
+                        prevNamed!![prevIdx]
+                    } else {
+                        MutableCombat(unit.heading)
                     }
-                    map[weapon.name] = state
+                    state.cooldown = minOf(state.cooldown, weapon.shootDelay)
+                    state
                 }
-                map
             }
         unit.combat = when {
             definition.combat == null -> null
-            nextNamed != null -> nextNamed.values.first()
+            nextNamed != null -> nextNamed[0]
             else -> (unit.combat ?: MutableCombat(unit.heading)).also {
                 it.cooldown = minOf(it.cooldown, definition.combat.shootDelay)
             }
         }
-        unit.namedWeapons = nextNamed
+        unit.namedWeaponSlots = nextNamed
         if (definition.combat == null) {
             unit.attackCommand = null
             unit.sharedWeaponTargetId = null

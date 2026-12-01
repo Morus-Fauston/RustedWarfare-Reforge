@@ -2,106 +2,151 @@ package com.rustedwarfare.reforge.core.sim
 
 import com.rustedwarfare.reforge.core.navigation.*
 
+import com.rustedwarfare.reforge.core.content.AssembledWeapon
 import com.rustedwarfare.reforge.core.content.NamedWeaponDefinition
 import com.rustedwarfare.reforge.core.content.CombatProfile
-import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.WeaponAssembly
 import com.rustedwarfare.reforge.core.content.MapDefinition
 
 /** Stack-scoped world inputs. Candidates are selected by the host; lookup never grants visibility. */
-internal class NamedWeaponFrame(val worldSeed: Int, val counter: Int, val delta: Double,
-    val players: List<Player>, val units: Map<String, MutableUnit>,
-    val candidates: Collection<MutableUnit>, val primary: MutableUnit?, val manual: MutableUnit?, val map: MapDefinition,
-    val beamOffsets: Map<String, Position> = emptyMap())
+internal class NamedWeaponFrame(
+    val worldSeed: Int,
+    val counter: Int,
+    val delta: Double,
+    val players: List<Player>,
+    val units: Map<String, MutableUnit>,
+    val candidates: List<MutableUnit>,
+    val primary: MutableUnit?,
+    val manual: MutableUnit?,
+    val map: MapDefinition,
+    val beamOffsets: Map<String, Position> = emptyMap(),
+)
 
 /** Per-weapon geometry reads the real named state without switching the unit's definition. */
 internal object NamedWeaponRuntime {
     // cg.ab constructor default in the fixed original turret evidence.
     private const val DEFAULT_LIMITING_RANGE = 99999.0
+
     fun inRange(unit: MutableUnit, target: MutableUnit, players: List<Player>, map: MapDefinition): Boolean {
-        val catalog = checkNotNull(unit.definition.combat?.namedWeapons)
-        return catalog.ordered.any { weapon ->
-            weapon.canShoot && qualifies(unit, target, weapon, players, map) &&
-                (weapon.attachedTo?.let { parent ->
-                    qualifies(unit, target, catalog.byName.getValue(parent), players, map)
-                } ?: true)
+        val assembly = checkNotNull(unit.definition.combat).weaponAssembly
+        val slots = assembly.slots
+        val parentIndices = assembly.parentIndices
+        for (i in 0 until slots.size) {
+            val weapon = slots[i].definition
+            if (!weapon.canShoot) continue
+            if (!qualifies(unit, target, weapon, players, map, slotIndex = i)) continue
+            val parentIdx = parentIndices[i]
+            if (parentIdx < 0 || qualifies(unit, target, slots[parentIdx].definition, players, map, slotIndex = parentIdx)) {
+                return true
+            }
         }
+        return false
     }
+
     fun usesNamedState(combat: CombatProfile): Boolean = combat.weaponAssembly.usesNamedState
 
-    fun initialStates(combat: CombatProfile?, heading: Double, primary: MutableCombat?): MutableMap<String, MutableCombat>? =
-        combat?.takeIf(::usesNamedState)?.weaponAssembly?.slots?.mapIndexed { index, slot ->
+    fun initialStates(combat: CombatProfile?, heading: Double, primary: MutableCombat?): Array<MutableCombat>? {
+        val assembly = combat?.takeIf(::usesNamedState)?.weaponAssembly ?: return null
+        val slots = assembly.slots
+        return Array(slots.size) { index ->
+            val slot = slots[index]
             val initialHeading = ScreenPlane.normalize(heading + slot.definition.idleDirection)
-            slot.definition.name to if (index == 0) checkNotNull(primary).also {
-                it.turretHeading = initialHeading
-                it.idleBaseHeading = initialHeading
-            } else MutableCombat(initialHeading)
-        }?.toMap(linkedMapOf())
+            if (index == 0) {
+                checkNotNull(primary).also {
+                    it.turretHeading = initialHeading
+                    it.idleBaseHeading = initialHeading
+                }
+            } else {
+                MutableCombat(initialHeading)
+            }
+        }
+    }
 
     /** All independent aim passes finish before slaves and the declaration-ordered fire pass. */
-    fun advance(unit: MutableUnit, frame: NamedWeaponFrame,
-                fire: (MutableUnit, MutableCombat, CombatProfile, Double, NamedWeaponDefinition) -> Unit) {
-        val assembly = checkNotNull(unit.definition.combat).weaponAssembly
+    fun advance(
+        unit: MutableUnit,
+        frame: NamedWeaponFrame,
+        fire: (MutableUnit, MutableCombat, CombatProfile, Double, NamedWeaponDefinition, Int) -> Unit,
+    ) {
+        val combatProfile = checkNotNull(unit.definition.combat)
+        val assembly = combatProfile.weaponAssembly
+        val slots = assembly.slots
+        val parentIndices = assembly.parentIndices
+        val slotCount = slots.size
         val actorId = checkNotNull(unit.objectId)
-        val states = checkNotNull(unit.namedWeapons)
-        for (slot in assembly.slots) {
+        val states = checkNotNull(unit.namedWeaponSlots)
+        val mainNanoTurret = unit.definition.builder?.mainNanoTurret
+        for (i in 0 until slotCount) {
+            val slot = slots[i]
             val definition = slot.definition
-            val state = states.getValue(definition.name)
+            val state = states[i]
             state.aimReady = false
             val weapon = slot.profile
             if (definition.idleSweep != null && definition.resetTurret) {
-                val base = definition.attachedTo?.let { states.getValue(it).turretHeading } ?: unit.heading
+                val parentIdx = parentIndices[i]
+                val base = if (parentIdx >= 0) states[parentIdx].turretHeading else unit.heading
                 state.idleBaseHeading = ScreenPlane.normalize(base + definition.idleDirection)
             }
             OrdinaryWeapon.idle(frame.worldSeed, frame.counter, actorId, unit, frame.delta, state, weapon)
-            if (definition.name == unit.definition.builder?.mainNanoTurret) {
+            if (mainNanoTurret != null && definition.name == mainNanoTurret) {
                 state.targetId = null
-                idle(unit, definition, state, frame.delta)
+                idleSlot(unit, assembly, slot, state, frame.delta)
                 continue
             }
             if (definition.slave) continue
-            val target = NamedWeaponRuntime.target(unit, definition, state, frame.primary, frame.candidates, frame.players, frame.map)
+            val target = targetSlot(unit, i, definition, state, frame.primary, frame.candidates, frame.players, frame.map)
             if (state.targetId != target?.unitId) {
                 state.targetId = target?.unitId
-                if (target != null && target === frame.manual) OrdinaryWeapon.refreshOffset(frame.worldSeed, frame.counter, actorId, unit, target, state)
+                if (target != null && target === frame.manual) {
+                    OrdinaryWeapon.refreshOffset(frame.worldSeed, frame.counter, actorId, unit, target, state)
+                }
             }
-            if (target == null) NamedWeaponRuntime.idle(unit, definition, state, frame.delta)
+            if (target == null) idleSlot(unit, assembly, slot, state, frame.delta)
         }
-        for (slot in assembly.slots) {
+        val rotateWithBody = combatProfile.rotateWithBody
+        val hasBeamOffsets = frame.beamOffsets.isNotEmpty()
+        for (i in 0 until slotCount) {
+            val slot = slots[i]
             val definition = slot.definition
             if (definition.slave) continue
-            val state = states.getValue(definition.name)
+            val state = states[i]
+            val targetId = state.targetId ?: continue
+            val target = frame.units[targetId] ?: continue
             val weapon = slot.profile
-            val target = frame.units[state.targetId] ?: continue
-            if (weapon.projectile.beam != null) state.offset = frame.beamOffsets[definition.name] ?: Position(0.0, 0.0)
-            if (weapon.idleSweep != null || (definition.resetTurret && unit.amphibiousState == null && checkNotNull(unit.definition.combat).rotateWithBody)) {
+            if (weapon.projectile.beam != null) {
+                state.offset = if (hasBeamOffsets) frame.beamOffsets[definition.name] ?: Position(0.0, 0.0) else Position(0.0, 0.0)
+            }
+            if (weapon.idleSweep != null || (definition.resetTurret && unit.amphibiousState == null && rotateWithBody)) {
                 state.idleHold = maxOf(state.idleHold, 70f)
                 if (weapon.idleSweep != null) state.idleBaseHeading = state.turretHeading
             }
             val residual = OrdinaryWeapon.aim(unit, target, frame.delta, state, weapon) {
-                NamedWeaponRuntime.pivot(unit, definition, state)
+                pivotSlot(unit, assembly, slot, state)
             }
             state.aimReady = kotlin.math.abs(residual) < definition.aimMaxAngle
         }
         // The aim pass completes for every independent weapon before any slave reads its parent.
-        for (slot in assembly.slots) {
-            val definition = slot.definition
+        for (i in 0 until slotCount) {
+            val definition = slots[i].definition
             if (!definition.slave) continue
-            val state = states.getValue(definition.name)
-            val parent = states.getValue(checkNotNull(assembly.parent(definition.name)).definition.name)
-            val target = frame.units[parent.targetId]?.takeIf {
-                NamedWeaponRuntime.qualifies(unit, it, definition, frame.players, frame.map)
+            val state = states[i]
+            val parentIdx = parentIndices[i]
+            val parent = states[parentIdx]
+            val target = parent.targetId?.let { frame.units[it] }?.takeIf {
+                qualifies(unit, it, definition, frame.players, frame.map, slotIndex = i)
             }
             state.targetId = target?.unitId
             state.turretHeading = parent.turretHeading
             state.aimReady = target != null && parent.aimReady
         }
         var active = false
-        for (slot in assembly.slots) {
+        for (i in 0 until slotCount) {
+            val slot = slots[i]
             val definition = slot.definition
-            val state = states.getValue(definition.name)
-            val target = frame.units[state.targetId] ?: continue
-            if (!state.aimReady || !NamedWeaponRuntime.qualifies(unit, target, definition, frame.players, frame.map)) continue
+            val state = states[i]
+            val targetId = state.targetId ?: continue
+            val target = frame.units[targetId] ?: continue
+            if (!state.aimReady || !qualifies(unit, target, definition, frame.players, frame.map, slotIndex = i)) continue
             if (!WeaponEnergy.canFire(unit, definition.energyUsage)) continue
             val weapon = slot.profile
             if (state.cooldown == 0.0) active = true
@@ -113,67 +158,78 @@ internal object NamedWeaponRuntime {
                 state.warmup += frame.delta
                 continue
             }
-            val delay = NamedWeaponRuntime.effectiveDelay(definition, state)
+            val delay = effectiveDelay(definition, state)
             if (!definition.warmupNoReset) state.warmup = 0.0
-            fire(target, state, weapon, delay, definition)
+            fire(target, state, weapon, delay, definition, i)
         }
-        if (!active) for (slot in assembly.slots) {
-            val definition = slot.definition
-            val state = checkNotNull(unit.namedWeapons).getValue(definition.name)
-            state.warmup = maxOf(0.0, state.warmup - definition.warmupCallDownRate * frame.delta)
+        if (!active) {
+            val currentStates = checkNotNull(unit.namedWeaponSlots)
+            for (i in 0 until slotCount) {
+                val definition = slots[i].definition
+                val state = currentStates[i]
+                state.warmup = maxOf(0.0, state.warmup - definition.warmupCallDownRate * frame.delta)
+            }
         }
-    }
-
-    private fun shareExclusiveDomainCooldown(a: NamedWeaponDefinition, b: NamedWeaponDefinition): Boolean {
-        if (!a.canShoot || !b.canShoot || a.shootDelay >= 9000.0 || b.shootDelay >= 9000.0) return false
-        return !(a.canAttackLandUnits && b.canAttackLandUnits) &&
-            !(a.canAttackFlyingUnits && b.canAttackFlyingUnits) &&
-            !(a.canAttackUnderwaterUnits && b.canAttackUnderwaterUnits)
     }
 
     /** Called at the old fire boundary after its own cooldown is set, before projectile allocation. */
-    fun fired(unit: MutableUnit, definition: NamedWeaponDefinition) {
+    fun fired(unit: MutableUnit, definition: NamedWeaponDefinition, slotIndex: Int = -1) {
         val assembly = checkNotNull(unit.definition.combat).weaponAssembly
-        val states = checkNotNull(unit.namedWeapons)
-        val firedCooldown = states.getValue(definition.name).cooldown
-        for (slot in assembly.followers(definition.name)) {
-            val other = slot.definition
-            if (other.name == definition.name) continue
-            val otherState = states.getValue(other.name)
+        val slots = assembly.slots
+        val idx = if (slotIndex >= 0) slotIndex else assembly.indexOf(definition.name)
+        val states = checkNotNull(unit.namedWeaponSlots)
+        val firedCooldown = states[idx].cooldown
+        val followers = assembly.followerIndices[idx]
+        for (fi in followers.indices) {
+            val otherIdx = followers[fi]
+            val other = slots[otherIdx].definition
+            val otherState = states[otherIdx]
             if (other.shootDelay >= 9000.0 &&
-                otherState.cooldown < 9000.0 - (definition.shootDelay * 0.5 - other.warmup)) {
+                otherState.cooldown < 9000.0 - (definition.shootDelay * 0.5 - other.warmup)
+            ) {
                 // Literal 9000 excludes the separate warmup transfer used by effectiveDelay.
                 otherState.cooldown = 0.0
             }
         }
-        if (definition.canShoot && definition.shootDelay < 9000.0) {
-            for (slot in assembly.delayComponent(definition.name)) {
-                val other = slot.definition
-                if (other.name != definition.name && shareExclusiveDomainCooldown(definition, other)) {
-                    val otherState = states.getValue(other.name)
-                    otherState.cooldown = maxOf(otherState.cooldown, firedCooldown)
-                }
-            }
+        val exclusive = assembly.exclusiveCooldownIndices[idx]
+        for (ei in exclusive.indices) {
+            val otherState = states[exclusive[ei]]
+            if (firedCooldown > otherState.cooldown) otherState.cooldown = firedCooldown
         }
-        assembly.parent(definition.name)?.definition?.let { parent ->
+        val parentIdx = assembly.parentIndices[idx]
+        if (parentIdx >= 0) {
+            val parent = slots[parentIdx].definition
             if (!parent.canShoot && parent.recoil.offset != 0.0) {
-                val parentState = states.getValue(parent.name)
+                val parentState = states[parentIdx]
                 parentState.cooldown = effectiveDelay(parent, parentState)
             }
         }
     }
 
-    fun qualifies(unit: MutableUnit, target: MutableUnit, weapon: NamedWeaponDefinition,
-                  players: List<Player>, map: MapDefinition, checkRange: Boolean = true): Boolean {
+    fun qualifies(
+        unit: MutableUnit,
+        target: MutableUnit,
+        weapon: NamedWeaponDefinition,
+        players: List<Player>,
+        map: MapDefinition,
+        checkRange: Boolean = true,
+        slotIndex: Int = -1,
+    ): Boolean {
         if (!CombatTargetQuery.isEnemy(unit, target, players) || !CombatTargetQuery.conditionAllows(unit, target, weapon, map)) return false
         if ((unit.amphibiousState != null || SubmarineMotion.isSubmersible(unit.definition) ||
                 unit.definition.transport == com.rustedwarfare.reforge.core.content.TransportProfile.NAUTILUS_SUBMERGED) &&
-            !CombatTargetQuery.canAttackAirCategory(unit, target, map)) return false
-        val categoryAllowed = CombatTargetQuery.weaponAllows(target, weapon)
-        if (!categoryAllowed) return false
-        weapon.limitingAngle?.takeIf { it != -1.0 }?.let { limit ->
-            val heading = weapon.attachedTo?.let { checkNotNull(unit.namedWeapons).getValue(it).turretHeading }
-                ?: unit.heading
+            !CombatTargetQuery.canAttackAirCategory(unit, target, map)
+        ) return false
+        if (!CombatTargetQuery.weaponAllows(target, weapon)) return false
+        val limit = weapon.limitingAngle
+        if (limit != null && limit != -1.0) {
+            val heading = if (weapon.attachedTo != null) {
+                val assembly = checkNotNull(unit.definition.combat).weaponAssembly
+                val parentIdx = if (slotIndex >= 0) assembly.parentIndices[slotIndex] else assembly.indexOf(weapon.attachedTo)
+                checkNotNull(unit.namedWeaponSlots)[parentIdx].turretHeading
+            } else {
+                unit.heading
+            }
             val bearing = ScreenPlane.desired(unit.position, target.position)
             if (kotlin.math.abs(ScreenPlane.difference(bearing, heading + weapon.idleDirection)) > limit) return false
         }
@@ -185,21 +241,36 @@ internal object NamedWeaponRuntime {
             (weapon.minimumRange <= 0.0 || distance >= weapon.minimumRange * weapon.minimumRange)
     }
 
-    fun target(unit: MutableUnit, weapon: NamedWeaponDefinition, state: MutableCombat,
-               primary: MutableUnit?, candidates: Collection<MutableUnit>, players: List<Player>,
-               map: MapDefinition): MutableUnit? {
-        if (primary != null && qualifies(unit, primary, weapon, players, map)) return primary
-        if (unit.definition.combat?.multiTargeting != true ||
-            (unit.definition.combat?.namedWeapons?.ordered?.size ?: 0) <= 1) return null
-        candidates.firstOrNull { it.unitId == state.targetId && qualifies(unit, it, weapon, players, map) }
-            ?.let { return it }
+    private fun targetSlot(
+        unit: MutableUnit,
+        slotIndex: Int,
+        weapon: NamedWeaponDefinition,
+        state: MutableCombat,
+        primary: MutableUnit?,
+        candidates: List<MutableUnit>,
+        players: List<Player>,
+        map: MapDefinition,
+    ): MutableUnit? {
+        if (primary != null && qualifies(unit, primary, weapon, players, map, slotIndex = slotIndex)) return primary
+        val combat = unit.definition.combat
+        if (combat?.multiTargeting != true || (combat.namedWeapons?.ordered?.size ?: 0) <= 1) return null
+        val prevId = state.targetId
+        if (prevId != null) {
+            for (i in 0 until candidates.size) {
+                val candidate = candidates[i]
+                if (candidate.unitId == prevId && qualifies(unit, candidate, weapon, players, map, slotIndex = slotIndex)) {
+                    return candidate
+                }
+            }
+        }
         val globalRange = UnitCombat.range(unit)
         val maximum = minOf(globalRange, weapon.maximumRange ?: DEFAULT_LIMITING_RANGE)
         var best = maximum * maximum + 1.0
         val minimum = if (weapon.minimumRange > 0.0) weapon.minimumRange * weapon.minimumRange else -1.0
         var chosen: MutableUnit? = null
-        for (candidate in candidates) {
-            if (!qualifies(unit, candidate, weapon, players, map)) continue
+        for (i in 0 until candidates.size) {
+            val candidate = candidates[i]
+            if (!qualifies(unit, candidate, weapon, players, map, slotIndex = slotIndex)) continue
             val distance = ScreenPlane.distanceSquared(unit.position, candidate.position)
             if (distance < best && distance > minimum) {
                 chosen = candidate
@@ -215,10 +286,17 @@ internal object NamedWeaponRuntime {
         base.weaponAssembly.byName.getValue(weapon.name).profile
 
     fun pivot(unit: MutableUnit, weapon: NamedWeaponDefinition, state: MutableCombat): Position {
+        val assembly = checkNotNull(unit.definition.combat).weaponAssembly
+        val slot = assembly.byName.getValue(weapon.name)
+        return pivotSlot(unit, assembly, slot, state)
+    }
+
+    internal fun pivotSlot(unit: MutableUnit, assembly: WeaponAssembly, slot: AssembledWeapon, state: MutableCombat): Position {
+        val weapon = slot.definition
         unit.amphibiousState?.let { form ->
-            if (weapon.name == "body") return unit.position
+            if (slot.index == assembly.bodySlotIndex) return unit.position
             val fold = form.wingFold.toDouble()
-            val heading = checkNotNull(unit.namedWeapons).getValue("body").turretHeading
+            val heading = checkNotNull(unit.namedWeaponSlots)[assembly.bodySlotIndex].turretHeading
             val forward = ScreenPlane.displacement(heading, 7.0 - 5.0 * (fold * 4.0).coerceIn(0.0, 1.0))
             val lateral = (12.0 - 5.0 * (fold * 2.0 - 1.0).coerceIn(0.0, 1.0)) *
                 if (weapon.name == "left") -1.0 else 1.0
@@ -227,14 +305,15 @@ internal object NamedWeaponRuntime {
         }
         var origin = unit.position
         var heading = unit.heading
-        checkNotNull(unit.definition.combat).weaponAssembly.parent(weapon.name)?.definition?.let { parent ->
-            val name = parent.name
-            require(parent.name != weapon.name && parent.attachedTo == null) { "Invalid nested weapon mount" }
-            val parentState = checkNotNull(unit.namedWeapons).getValue(name)
-            origin = pivot(unit, parent, parentState)
+        val parentIdx = assembly.parentIndices[slot.index]
+        if (parentIdx >= 0) {
+            val parentSlot = assembly.slots[parentIdx]
+            require(parentIdx != slot.index && parentSlot.definition.attachedTo == null) { "Invalid nested weapon mount" }
+            val parentState = checkNotNull(unit.namedWeaponSlots)[parentIdx]
+            origin = pivotSlot(unit, assembly, parentSlot, parentState)
             heading = parentState.turretHeading
         }
-        return OrdinaryWeapon.pivot(unit, state, profile(unit, weapon), origin, heading, effectiveDelay(weapon, state))
+        return OrdinaryWeapon.pivot(unit, state, slot.profile, origin, heading, effectiveDelay(weapon, state))
     }
 
     fun effectiveDelay(weapon: NamedWeaponDefinition, state: MutableCombat): Double = weapon.shootDelay +
@@ -242,10 +321,12 @@ internal object NamedWeaponRuntime {
         else -weapon.warmupShootDelayTransfer * (state.warmup / weapon.warmup)
 
     /** Finite ordinary idle direction, separate from the legacy mech sweep/body animation. */
-    fun idle(unit: MutableUnit, weapon: NamedWeaponDefinition, state: MutableCombat, delta: Double) {
+    private fun idleSlot(unit: MutableUnit, assembly: WeaponAssembly, slot: AssembledWeapon, state: MutableCombat, delta: Double) {
+        val weapon = slot.definition
         weapon.idleSweep?.let { sweep ->
-            if (sweep.onlyWhenStationary && OrdinaryWeapon.moving(unit) && weapon.resetTurret)
-                OrdinaryWeapon.turnTo(unit, state.idleBaseHeading, delta, state, profile(unit, weapon))
+            if (sweep.onlyWhenStationary && OrdinaryWeapon.moving(unit) && weapon.resetTurret) {
+                OrdinaryWeapon.turnTo(unit, state.idleBaseHeading, delta, state, slot.profile)
+            }
             return
         }
         val shouldReturn = weapon.idleDirectionReversing != null ||
@@ -255,7 +336,8 @@ internal object NamedWeaponRuntime {
             state.idleHold = maxOf(0f, state.idleHold - delta.toFloat())
             return
         }
-        val base = weapon.attachedTo?.let { checkNotNull(unit.namedWeapons).getValue(it).turretHeading } ?: unit.heading
+        val parentIdx = assembly.parentIndices[slot.index]
+        val base = if (parentIdx >= 0) checkNotNull(unit.namedWeaponSlots)[parentIdx].turretHeading else unit.heading
         val idle = if (unit.reversing && unit.definition.movement.reverseSpeedPercentage > 0.0) {
             weapon.idleDirectionReversing ?: weapon.idleDirection
         } else {
@@ -263,23 +345,57 @@ internal object NamedWeaponRuntime {
         }
         val heading = ScreenPlane.normalize(base + idle)
         state.idleBaseHeading = heading
-        OrdinaryWeapon.turnTo(unit, heading, delta, state, profile(unit, weapon),
-            MechMotion.angleDifference(heading, state.turretHeading))
+        OrdinaryWeapon.turnTo(
+            unit,
+            heading,
+            delta,
+            state,
+            slot.profile,
+            MechMotion.angleDifference(heading, state.turretHeading),
+        )
     }
 
     fun muzzle(unit: MutableUnit, weapon: NamedWeaponDefinition, state: MutableCombat): Position {
-        if (unit.amphibiousState != null && weapon.name != "body") {
-            val base = pivot(unit, weapon, state)
-            val forward = ScreenPlane.displacement(checkNotNull(unit.namedWeapons).getValue("body").turretHeading, 5.0)
-            return Position(base.x + forward.x, base.y + forward.y)
-        }
-        return OrdinaryWeapon.muzzle(unit, state, profile(unit, weapon), pivot(unit, weapon, state))
+        val assembly = checkNotNull(unit.definition.combat).weaponAssembly
+        return muzzleSlot(unit, assembly, assembly.byName.getValue(weapon.name), state)
     }
 
-    fun observation(unit: MutableUnit, weapon: NamedWeaponDefinition, state: MutableCombat) =
-        UnitWeaponObservation(unit.unitId, checkNotNull(unit.objectId), state.randomCounter,
-            state.offset, state.targetId, state.angularVelocity, pivot(unit, weapon, state),
-            muzzle(unit, weapon, state), state.cooldown, state.oddShot,
-            WeaponIdleObservation(state.idleBaseHeading, state.idleTimer, state.idleOffset,
-                state.idleDirection, state.idleReached, state.idleHold), weapon.name, state.warmup, state.turretHeading)
+    internal fun muzzleSlot(unit: MutableUnit, assembly: WeaponAssembly, slot: AssembledWeapon, state: MutableCombat): Position {
+        if (unit.amphibiousState != null && slot.index != assembly.bodySlotIndex) {
+            val base = pivotSlot(unit, assembly, slot, state)
+            val forward = ScreenPlane.displacement(checkNotNull(unit.namedWeaponSlots)[assembly.bodySlotIndex].turretHeading, 5.0)
+            return Position(base.x + forward.x, base.y + forward.y)
+        }
+        return OrdinaryWeapon.muzzle(unit, state, slot.profile, pivotSlot(unit, assembly, slot, state))
+    }
+
+    fun observation(unit: MutableUnit, weapon: NamedWeaponDefinition, state: MutableCombat): UnitWeaponObservation {
+        val assembly = checkNotNull(unit.definition.combat).weaponAssembly
+        return observationSlot(unit, assembly, assembly.byName.getValue(weapon.name), state)
+    }
+
+    internal fun observationSlot(unit: MutableUnit, assembly: WeaponAssembly, slot: AssembledWeapon, state: MutableCombat) =
+        UnitWeaponObservation(
+            unit.unitId,
+            checkNotNull(unit.objectId),
+            state.randomCounter,
+            state.offset,
+            state.targetId,
+            state.angularVelocity,
+            pivotSlot(unit, assembly, slot, state),
+            muzzleSlot(unit, assembly, slot, state),
+            state.cooldown,
+            state.oddShot,
+            WeaponIdleObservation(
+                state.idleBaseHeading,
+                state.idleTimer,
+                state.idleOffset,
+                state.idleDirection,
+                state.idleReached,
+                state.idleHold,
+            ),
+            slot.definition.name,
+            state.warmup,
+            state.turretHeading,
+        )
 }

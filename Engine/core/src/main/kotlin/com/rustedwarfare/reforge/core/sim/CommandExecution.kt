@@ -289,12 +289,12 @@ internal class CommandExecution(private val context: SimulationContext) {
             }
         ) return SimulationError("cannot-attack", "Unit cannot attack")
         val input = checkNotNull(context.currentScenario)
-        val team = input.players.single { it.playerId == attacker.ownerPlayerId }.teamId
+        val team = CombatTargetQuery.teamId(attacker, input.players)
         val target = context.units[action.targetUnitId]?.takeIf {
             it.alive && context.matchRules.isVisibleTo(action.actorPlayerId, it.position, it.nativeTransportPlacement)
         }
         val enemy = target != null && target.ownerPlayerId != attacker.ownerPlayerId &&
-            (team == null || input.players.single { it.playerId == target.ownerPlayerId }.teamId != team)
+            (team == null || CombatTargetQuery.teamId(target, input.players) != team)
         return if (target == null || !enemy || target.health == null || !CombatTargetQuery.canAttackAirCategory(attacker, target, input.map)) {
             SimulationError("invalid-attack-target", "Attack target is not available")
         } else null
@@ -1995,12 +1995,15 @@ internal class CommandExecution(private val context: SimulationContext) {
                 ScreenPlane.difference(desired, next)
             } else {
                 val turretName = profile.mainNanoTurret
-                if (turretName != null && worker.namedWeapons != null && worker.definition.combat?.namedWeapons != null) {
-                    val def = checkNotNull(worker.definition.combat?.namedWeapons).byName.getValue(turretName)
-                    val st = checkNotNull(worker.namedWeapons).getValue(turretName)
+                val slots = worker.namedWeaponSlots
+                val combat = worker.definition.combat
+                if (turretName != null && slots != null && combat?.namedWeapons != null) {
+                    val assembly = combat.weaponAssembly
+                    val slot = assembly.byName.getValue(turretName)
+                    val st = slots[slot.index]
                     st.idleHold = 70f
-                    val origin = NamedWeaponRuntime.pivot(worker, def, st)
-                    OrdinaryWeapon.turnTo(worker, ScreenPlane.desired(origin, target.position), delta, st, NamedWeaponRuntime.profile(worker, def))
+                    val origin = NamedWeaponRuntime.pivotSlot(worker, assembly, slot, st)
+                    OrdinaryWeapon.turnTo(worker, ScreenPlane.desired(origin, target.position), delta, st, slot.profile)
                 } else {
                     AcceleratedSteering.turn(worker, target.position, delta, context.steeringFaultHook)
                 }
@@ -2653,7 +2656,7 @@ internal class CommandExecution(private val context: SimulationContext) {
                     profile.retargetOnDeath
                 ) return reject("unsupported-deployment-projectile")
                 val heading = ScreenPlane.desired(source.position, target.position)
-                val pose = definition?.let { source.namedWeapons?.get(it.name) } ?: source.combat
+                val pose = definition?.let { source.namedWeaponSlot(it.name) } ?: source.combat
                     ?: return reject("unknown-projectile-weapon")
                 val aimed = pose.copy(turretHeading = heading)
                 val muzzle = if (definition == null || !catalog.usesNamedState) OrdinaryWeapon.muzzle(source, aimed, effective)

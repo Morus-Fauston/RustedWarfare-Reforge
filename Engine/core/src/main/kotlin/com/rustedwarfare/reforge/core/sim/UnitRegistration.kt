@@ -597,6 +597,14 @@ internal object UnitRegistration {
         return Identity(objectId, updateKey, nextObjectId, serial)
     }
 
+    private fun resolveTeamId(players: List<Player>, ownerPlayerId: String): String? {
+        for (i in 0 until players.size) {
+            val p = players[i]
+            if (p.playerId == ownerPlayerId) return p.teamId
+        }
+        return null
+    }
+
     private fun create(input: Scenario, spawn: UnitSpawn, objectId: Long?, updateKey: String = spawn.unitId,
                        origin: ProducedOrigin? = null, birthRemaining: Float = 0f,
                        constructionProgress: Float = 1f, scoutOrigin: ScoutOrigin? = null): MutableUnit {
@@ -625,6 +633,8 @@ internal object UnitRegistration {
                 exhibitionHoldPosition = spawn.exhibitionHoldPosition,
                 exhibitionKeepAlive = spawn.exhibitionKeepAlive,
             ),
+            ownerTeamId = resolveTeamId(input.players, spawn.ownerPlayerId),
+            ownerTeamResolved = true,
         )
     }
 

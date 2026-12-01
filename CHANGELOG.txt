@@ -1,3 +1,9 @@
+v0.6.38 (2026-12-01 22:34)
+  体验优化: 在 MutableUnit 预存 ownerTeamId 清零核心全量 players.single 线性扫描，在 StepState 维护实时 inFlightNuclearCount 实现无核弹 O(1) 零分配拦截短路；以标量 stepStartNextObjectId 替代 CandidateStep.existingProjectileIds HashSet，将 CombatSimulation.updateProjectiles 改为两段零分配零重排有序遍历并在 updateNamedWeapons 复用内联敌我/视野粗筛草稿缓冲；在 WeaponAssembly 预编译槽位索引与关联数组，将 MutableUnit 多武器运行时升级为定长 Array<MutableCombat>（零侵入兼容冻结 core.navigation）并轻量化 StepState.validate（零分配 MechMotion 标量检查、预计算安全偏移免重复三角重算、可开关全图空间桶校验，完整保留全部 isFinite 生产门禁）；在 SimulationContext.observePlayer 前移无装箱缓存短路并按 playerId 预分组 unitSkillPolicies，将 PlayerObservationProjector 事件过滤替换为 visibleById O(1) 查表
+  技术: 新增 EngP021004CombatHotPathBenchmarkAndDeterminismTest（10 阵营 517 峰值弹体 140 步 SHA-256 与 v0.6.37 黄金基线 100% 位级一致，实测单步堆分配 -62.1%、均值步耗时 -22.3%、observePlayer 缓存命中耗时 -84.8%/分配 -90.1%，并覆盖定长武器槽与在飞核弹计数原子回滚、反核拦截归零及回收/投降缓存失效）；通过全量 :core:test（458 套件 1730/1730）、BatchScenarioWorkerParityTest、quick_test --dev-ab --suite production-combat 与双根 workspace_layout.py，经独立非作者代码整审（766baa84）一次 APPROVE（0 Blocking）
+
+====
+
 v0.6.37 (2026-12-01 21:51)
   体验优化: 将 CommandExecution.validateQueuedLoad 复制的运载准入校验统一收归 Transport.validateLoadAdmission(..., queued)，并在 Transport.advance 原生实现队列头 UNLOAD 降落与放空后 pop 续行，拆除 SimulationContext 临时掏空 taskQueue 的补丁；删除 UpgradeQueues.kt，将 PendingUpgrade 与所有工厂/非工厂建筑升级统一合流至单一权威账本 ProductionLedger 与无状态 OrdinaryUpgrades（保留纯升级建筑终态观测键且不泄露入 queuedProduction）；将 stepOwnerBounds/stepInitialUnitCount 下沉为 CombatSimulation 私有状态，收窄 SimulationContext 透传可见性并以 allocateObjectId() 统一对象 ID 分配；在 CustomUnitActions 提炼共享 AmmoQueueEffect 与 BlinkEffect 原语收敛核弹井、附着反核与本体/附着瞬移重复实现
   技术: 新增 EngP021003CoreSeamTighteningTest 覆盖立即与 Shift 排队装卸同源校验、运输机与两栖悬浮艇排队 UNLOAD 续行、单升级账本 FIFO 互斥与候选步回滚及共享弹药/瞬移效果契约，同步更新 OrdinaryUpgradesTest；通过全量 :core:test（457 套件 1727/1727）、BatchScenarioWorkerParityTest、公开套件 production-combat/build-economy/maintenance-defense 与双根 workspace_layout.py，经独立非作者代码整审（110b62f4）APPROVE 且采纳 Advisory 微调定向复核维持 APPROVE（0 Blocking）

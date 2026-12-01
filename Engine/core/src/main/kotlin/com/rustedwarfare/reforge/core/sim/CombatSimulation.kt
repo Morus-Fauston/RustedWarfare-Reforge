@@ -25,6 +25,18 @@ internal class CombatSimulation(private val context: SimulationContext) {
     private var cachedTeamsByPlayer: Map<String, String?> = emptyMap()
     private var stepOwnerBounds: Map<String, DoubleArray>? = null
     private var stepInitialUnitCount: Int = -1
+    private val namedWeaponCandidateScratch = ArrayList<MutableUnit>(32)
+
+    private companion object {
+        val UNIT_KEY_COMPARATOR: Comparator<MutableUnit> = Comparator { a, b -> a.updateKey.compareTo(b.updateKey) }
+    }
+
+    private fun untrackInFlightNuke(projectile: MutableProjectile) {
+        if (projectile.countedAsInFlightNuke) {
+            projectile.countedAsInFlightNuke = false
+            context.currentStepState.inFlightNuclearCount--
+        }
+    }
 
     internal fun beginStepOwnerBounds(ownerBounds: Map<String, DoubleArray>, initialUnitCount: Int) {
         stepOwnerBounds = ownerBounds
@@ -54,6 +66,12 @@ internal class CombatSimulation(private val context: SimulationContext) {
         projectile.alive = true
         val step = context.currentStepState
         step.projectiles.add(projectile)
+        if (projectile.nuclearTarget != null && ProjectileInterception.isInFlight(projectile)) {
+            if (!projectile.countedAsInFlightNuke) {
+                projectile.countedAsInFlightNuke = true
+                step.inFlightNuclearCount++
+            }
+        }
         if (projectile.beam) {
             step.activeBeamsBySource.getOrPut(projectile.sourceUnitId) { linkedMapOf() }[projectile.sourceWeaponName ?: ""] = projectile
         }
@@ -65,6 +83,7 @@ internal class CombatSimulation(private val context: SimulationContext) {
     private fun retireProjectile(projectile: MutableProjectile): Boolean {
         if (!projectile.alive) return false
         projectile.alive = false
+        untrackInFlightNuke(projectile)
         val step = context.currentStepState
         if (projectile.beam) {
             val map = step.activeBeamsBySource[projectile.sourceUnitId]
@@ -133,10 +152,17 @@ internal class CombatSimulation(private val context: SimulationContext) {
     }
 
     fun advanceWeaponCooldown(unit: MutableUnit, delta: Double) {
-        unit.namedWeapons?.values?.forEach {
-            it.cooldown = if (it.cooldown >= 0.0) maxOf(0.0, it.cooldown - delta)
-            else minOf(0.0, it.cooldown + delta)
-        } ?: unit.combat?.let { it.cooldown = maxOf(0.0, it.cooldown - delta) }
+        val slots = unit.namedWeaponSlots
+        if (slots != null) {
+            for (i in slots.indices) {
+                val state = slots[i]
+                state.cooldown = if (state.cooldown >= 0.0) maxOf(0.0, state.cooldown - delta)
+                else minOf(0.0, state.cooldown + delta)
+            }
+        } else {
+            val state = unit.combat
+            if (state != null) state.cooldown = maxOf(0.0, state.cooldown - delta)
+        }
     }
 
     fun regenerateHealth(unit: MutableUnit, delta: Float) {
@@ -166,7 +192,7 @@ internal class CombatSimulation(private val context: SimulationContext) {
         if (attachmentParent != null && (attachmentParent.immortalTarget || attachmentParent.exhibitionPedestal || attachmentParent.pacifistShowcase)) {
             return
         }
-        if (unit.namedWeapons != null) {
+        if (unit.namedWeaponSlots != null) {
             updateNamedWeapons(unit, delta, preferredTarget)
             return
         }
@@ -267,58 +293,77 @@ internal class CombatSimulation(private val context: SimulationContext) {
                 }
                 !anyHostileBoxInRange
             }
-        val candidates = if (skipSpatialScan) emptyList() else context.spatialIndex.queryAllLayersCenterBox(unit.position, globalRange + 1e-6)
         val vision = context.matchRules.visionFor(unit.ownerPlayerId)
-        fun globalEligible(target: MutableUnit) =
-            CombatTargetQuery.canEngageTarget(unit, target, input.players, input.map, vision) &&
-                ScreenPlane.distanceSquared(unit.position, target.position) < globalRange * globalRange
-        val manual = unit.attackCommand?.let { context.units[it.targetUnitId]?.takeIf(::globalEligible) }
-            ?: preferredTarget?.takeIf(::globalEligible)
-        val primary = if (patrol) {
-            val clock = checkNotNull(unit.combat)
-            clock.patrolSearchTimer = maxOf(0f, clock.patrolSearchTimer - delta.toFloat())
-            clock.patrolDispatchTimer = maxOf(0f, clock.patrolDispatchTimer - delta.toFloat())
-            var retained = retainedPatrolTarget(unit)
-            val range = globalRange.toFloat()
-            val interval = 20f + unit.position.x.toFloat() % 5f + unit.position.y.toFloat() % 5f
-            if ((retained == null || CombatTargetQuery.patrolDistanceSquared(unit, retained) >= range * range) && clock.patrolSearchTimer == 0f) {
-                clock.patrolSearchTimer = interval
-                retained = acquirePatrolTarget(unit) ?: retained
-                unit.primaryCombatTargetId = retained?.unitId
-                if (retained != null) clock.patrolDispatchTimer = 0f
+        val scratch = namedWeaponCandidateScratch
+        scratch.clear()
+        try {
+            if (!skipSpatialScan) {
+                val actorOwner = unit.ownerPlayerId
+                val actorTeam = CombatTargetQuery.teamId(unit, input.players)
+                context.spatialIndex.forEachInAllLayersCenterBoxUnordered(unit.position, globalRange + 1e-6) { candidate ->
+                    if (!candidate.alive || candidate.carriedBy != null || candidate.health == null) return@forEachInAllLayersCenterBoxUnordered
+                    if (candidate.ownerPlayerId == actorOwner) return@forEachInAllLayersCenterBoxUnordered
+                    if (actorTeam != null && CombatTargetQuery.teamId(candidate, input.players) == actorTeam) return@forEachInAllLayersCenterBoxUnordered
+                    if (!CombatTargetQuery.isVisibleInVision(candidate, input.map, vision)) return@forEachInAllLayersCenterBoxUnordered
+                    scratch.add(candidate)
+                }
+                if (scratch.size > 1) {
+                    scratch.sortWith(UNIT_KEY_COMPARATOR)
+                }
             }
-            if (retained != null && clock.patrolDispatchTimer == 0f) clock.patrolDispatchTimer = interval
-            retained?.takeIf(::globalEligible)
-        } else {
-            (manual ?: context.units[unit.sharedWeaponTargetId]?.takeIf(::globalEligible)
-                ?: CombatTargetQuery.nearestEnemy(unit, candidates, input.players, input.map, vision = vision)).also {
-                unit.sharedWeaponTargetId = it?.unitId
+            fun globalEligible(target: MutableUnit) =
+                CombatTargetQuery.canEngageTarget(unit, target, input.players, input.map, vision) &&
+                    ScreenPlane.distanceSquared(unit.position, target.position) < globalRange * globalRange
+            val manual = unit.attackCommand?.let { context.units[it.targetUnitId]?.takeIf(::globalEligible) }
+                ?: preferredTarget?.takeIf(::globalEligible)
+            val primary = if (patrol) {
+                val clock = checkNotNull(unit.combat)
+                clock.patrolSearchTimer = maxOf(0f, clock.patrolSearchTimer - delta.toFloat())
+                clock.patrolDispatchTimer = maxOf(0f, clock.patrolDispatchTimer - delta.toFloat())
+                var retained = retainedPatrolTarget(unit)
+                val range = globalRange.toFloat()
+                val interval = 20f + unit.position.x.toFloat() % 5f + unit.position.y.toFloat() % 5f
+                if ((retained == null || CombatTargetQuery.patrolDistanceSquared(unit, retained) >= range * range) && clock.patrolSearchTimer == 0f) {
+                    clock.patrolSearchTimer = interval
+                    retained = acquirePatrolTarget(unit) ?: retained
+                    unit.primaryCombatTargetId = retained?.unitId
+                    if (retained != null) clock.patrolDispatchTimer = 0f
+                }
+                if (retained != null && clock.patrolDispatchTimer == 0f) clock.patrolDispatchTimer = interval
+                retained?.takeIf(::globalEligible)
+            } else {
+                (manual ?: context.units[unit.sharedWeaponTargetId]?.takeIf(::globalEligible)
+                    ?: if (scratch.isEmpty()) null else CombatTargetQuery.nearestEnemy(unit, scratch, input.players, input.map, vision = null)).also {
+                    unit.sharedWeaponTargetId = it?.unitId
+                }
             }
-        }
-        val weaponCandidates = CombatTargetQuery.filterWeaponCandidates(unit, candidates, patrol, vision, input.map)
-        val unitBeams = context.currentStepState.activeBeamsBySource[unit.unitId]
-        val beamOffsets = if (unitBeams.isNullOrEmpty()) emptyMap()
-        else HashMap<String, Position>(unitBeams.size * 2).apply {
-            for ((name, beam) in unitBeams) {
-                if (beam.alive && name.isNotEmpty()) put(name, beam.offset)
+            val weaponCandidates: List<MutableUnit> = if (patrol && unit.primaryCombatTargetId == null) emptyList() else scratch
+            val unitBeams = context.currentStepState.activeBeamsBySource[unit.unitId]
+            val beamOffsets = if (unitBeams.isNullOrEmpty()) emptyMap()
+            else HashMap<String, Position>(unitBeams.size * 2).apply {
+                for ((name, beam) in unitBeams) {
+                    if (beam.alive && name.isNotEmpty()) put(name, beam.offset)
+                }
             }
-        }
-        NamedWeaponRuntime.advance(
-            unit,
-            NamedWeaponFrame(
-                contract.worldSeed,
-                context.combatFrame,
-                delta,
-                input.players,
-                context.units,
-                weaponCandidates,
-                primary,
-                manual,
-                input.map,
-                beamOffsets,
-            ),
-        ) { target, state, weapon, delay, definition ->
-            fireWeapon(unit, target, state, weapon, delay, definition)
+            NamedWeaponRuntime.advance(
+                unit,
+                NamedWeaponFrame(
+                    contract.worldSeed,
+                    context.combatFrame,
+                    delta,
+                    input.players,
+                    context.units,
+                    weaponCandidates,
+                    primary,
+                    manual,
+                    input.map,
+                    beamOffsets,
+                ),
+            ) { target, state, weapon, delay, definition, slotIndex ->
+                fireWeapon(unit, target, state, weapon, delay, definition, slotIndex)
+            }
+        } finally {
+            scratch.clear()
         }
     }
 
@@ -340,12 +385,13 @@ internal class CombatSimulation(private val context: SimulationContext) {
         weapon: CombatProfile,
         effectiveDelay: Double = weapon.shootDelay,
         definition: NamedWeaponDefinition? = null,
+        slotIndex: Int = -1,
     ) {
         val contract = checkNotNull(context.currentScenario?.combatContract)
         val actorId = checkNotNull(unit.objectId)
         WeaponEnergy.consume(unit, definition?.energyUsage ?: weapon.energyUsage)
         state.cooldown = effectiveDelay
-        definition?.let { NamedWeaponRuntime.fired(unit, it) }
+        definition?.let { NamedWeaponRuntime.fired(unit, it, slotIndex) }
         val bomber = unit.definition.attackMovement == AttackMovementProfile.BOMBER
         val capturedOffset = if (bomber) Position(0.0, 0.0) else state.offset
         weapon.projectile.missile?.let { missile ->
@@ -517,9 +563,10 @@ internal class CombatSimulation(private val context: SimulationContext) {
         target: Position,
         payloadUnitTypeId: String = com.rustedwarfare.reforge.core.content.ScoutBotRules.LAND,
     ) {
-        val turret = checkNotNull(unit.definition.combat?.namedWeapons).byName.getValue(turretName)
-        val weapon = checkNotNull(unit.namedWeapons).getValue(turretName)
-        val muzzle = NamedWeaponRuntime.muzzle(unit, turret, weapon).let { Position(it.x.toFloat().toDouble(), it.y.toFloat().toDouble()) }
+        val assembly = checkNotNull(unit.definition.combat).weaponAssembly
+        val slot = assembly.byName.getValue(turretName)
+        val weapon = checkNotNull(unit.namedWeaponSlots)[slot.index]
+        val muzzle = NamedWeaponRuntime.muzzleSlot(unit, assembly, slot, weapon).let { Position(it.x.toFloat().toDouble(), it.y.toFloat().toDouble()) }
         addScoutPayload(
             unit,
             turretName,
@@ -545,7 +592,7 @@ internal class CombatSimulation(private val context: SimulationContext) {
         stage: ScoutPayloadStage,
         payloadUnitTypeId: String,
     ) {
-        val state = checkNotNull(source.namedWeapons).getValue(weaponName)
+        val state = source.requireNamedWeaponSlot(weaponName)
         val contract = checkNotNull(context.currentScenario?.combatContract)
         val objectId = checkNotNull(source.objectId)
         val phase = OrdinaryWeapon.sample(contract.worldSeed, context.combatFrame, objectId, source, state.randomCounter, 0, 1000, state) * .001f
@@ -625,7 +672,9 @@ internal class CombatSimulation(private val context: SimulationContext) {
     }
 
     fun updateProjectileInterception(unit: MutableUnit, input: Scenario) {
-        val target = ProjectileInterception.target(unit, context.projectiles, context.units, input.players) ?: return
+        val inFlightNukes = context.currentStepState.inFlightNuclearCount
+        if (inFlightNukes <= 0) return
+        val target = ProjectileInterception.target(unit, context.projectiles, context.units, input.players, inFlightNukes) ?: return
         val id = context.allocateObjectId()
         val shot = ProjectileInterception.launch(unit, target, id)
         registerProjectile(shot)
@@ -634,145 +683,174 @@ internal class CombatSimulation(private val context: SimulationContext) {
         context.currentStepState.pendingSoundTriggers += SoundTriggerObservation("reforge:events/nuke-launch", shot.position, .15f)
     }
 
-    fun updateProjectiles(delta: Double, existingIds: Set<Long>) {
-        context.currentStepState.temporaryVision = context.currentStepState.temporaryVision
-            .map { it.copy(remaining = it.remaining - delta.toFloat()) }
-            .filter { it.remaining >= 0f }
-        if (context.projectiles.isEmpty()) return
+    fun updateProjectiles(delta: Double, stepStartNextObjectId: Long) {
+        val stepState = context.currentStepState
+        val tempVision = stepState.temporaryVision
+        if (tempVision.isNotEmpty()) {
+            val updated = ArrayList<TemporaryVision>(tempVision.size)
+            val dFloat = delta.toFloat()
+            for (i in 0 until tempVision.size) {
+                val tv = tempVision[i]
+                val rem = tv.remaining - dFloat
+                if (rem >= 0f) updated.add(tv.copy(remaining = rem))
+            }
+            stepState.temporaryVision = if (updated.isEmpty()) emptyList() else updated
+        }
+        val projectiles = context.projectiles
+        if (projectiles.isEmpty()) return
         // Retain targets through this step so that a removed target's final pose remains available.
-        val trackedTargets = if (context.projectiles.any { it.interception != null }) {
-            context.projectiles.associateBy { it.objectId }
+        var hasInterceptor = false
+        for (i in 0 until projectiles.size) {
+            if (projectiles[i].interception != null) {
+                hasInterceptor = true
+                break
+            }
+        }
+        val trackedTargets: Map<Long, MutableProjectile> = if (hasInterceptor) {
+            HashMap<Long, MutableProjectile>((projectiles.size * 4) / 3 + 2).also { map ->
+                for (i in 0 until projectiles.size) {
+                    val p = projectiles[i]
+                    map[p.objectId] = p
+                }
+            }
         } else emptyMap()
+        // Invariant: projectiles are appended with strictly ascending objectId and compacted in place,
+        // so [0, firstBatchEnd) are pre-step projectiles and [firstBatchEnd, secondBatchEnd) are newly
+        // spawned projectiles (already strictly sorted by objectId). Zero HashSet, zero sort, zero copy.
         val projectileUpdateLimit = context.nextObjectId
-        updateProjectileBatch(delta, context.projectiles.filter { it.objectId in existingIds }.sortedBy { it.objectId }, trackedTargets)
-        updateProjectileBatch(
-            delta,
-            context.projectiles.filter {
-                it.objectId !in existingIds &&
-                    (it.scoutPayload == null && !it.derivedOnExpiry || it.objectId < projectileUpdateLimit)
-            }.sortedBy { it.objectId },
-            trackedTargets,
-        )
+        var firstBatchEnd = 0
+        while (firstBatchEnd < projectiles.size && projectiles[firstBatchEnd].objectId < stepStartNextObjectId) {
+            firstBatchEnd++
+        }
+        for (i in 0 until firstBatchEnd) {
+            updateSingleProjectile(projectiles[i], delta, trackedTargets)
+        }
+        val secondBatchEnd = projectiles.size
+        for (i in firstBatchEnd until secondBatchEnd) {
+            val p = projectiles[i]
+            if (p.objectId >= projectileUpdateLimit && (p.scoutPayload != null || p.derivedOnExpiry)) continue
+            updateSingleProjectile(p, delta, trackedTargets)
+        }
         compactProjectiles()
     }
 
-    private fun updateProjectileBatch(delta: Double, batch: List<MutableProjectile>, trackedTargets: Map<Long, MutableProjectile>) {
-        for (projectile in batch) {
-            if (!projectile.alive) continue
-            val scout = projectile.scoutPayload
-            if (scout != null) {
-                updateScoutPayload(projectile, scout, delta)
-                continue
-            }
-            val course = projectile.interception
-            if (course != null) {
-                updateInterceptor(projectile, course, trackedTargets[course.targetId], delta)
-                continue
-            }
-            if (projectile.beam) {
-                val sourceUnit = context.units[projectile.sourceUnitId]?.takeIf { it.alive && !it.reclaimed && it.carriedBy == null }
-                val targetUnit = context.units[projectile.targetUnitId]
-                if (projectile.instantReuseLast && (sourceUnit == null || targetUnit == null || !targetUnit.alive || targetUnit.reclaimed || targetUnit.carriedBy != null)) {
-                    projectile.age += delta.toFloat()
-                    context.pendingProjectileEvents += ProjectileEventObservation("target-ended", projectileObservation(projectile))
-                    retireProjectile(projectile)
-                    continue
-                }
-                sourceUnit?.let { source ->
-                    val name = projectile.sourceWeaponName
-                    val weapon = name?.let { source.definition.combat?.namedWeapons?.byName?.get(it) }
-                    projectile.position = if (weapon != null) {
-                        NamedWeaponRuntime.muzzle(source, weapon, checkNotNull(source.namedWeapons).getValue(weapon.name))
-                    } else {
-                        OrdinaryWeapon.muzzle(source, checkNotNull(source.combat), checkNotNull(source.definition.combat))
-                    }
-                    projectile.height = source.height
-                }
-                targetUnit?.let { target ->
-                    val radius = target.definition.radius.toFloat() * .4f
-                    val x = GroundMath.sin((360f * projectile.scatter + projectile.age) % 360f) * radius
-                    val y = GroundMath.sin((360f * projectile.scatter + projectile.age * 1.5f) % 360f) * radius
-                    projectile.offset = Position(x.toDouble(), y.toDouble())
-                    projectile.beamSegment = BeamSegment(
-                        Position(target.position.x + x, target.position.y + y),
-                        target.height,
-                        resourceUnitType = projectile.beamSegment?.resourceUnitType,
-                    )
-                }
-            }
-            if ((projectile.lightning || projectile.beam) && projectile.hitApplied) {
-                projectile.age += delta.toFloat()
-                projectile.remainingLife = maxOf(0.0, projectile.remainingLife - delta)
-                if (projectile.remainingLife == 0.0) {
-                    context.pendingProjectileEvents += ProjectileEventObservation("expired", projectileObservation(projectile))
-                    retireProjectile(projectile)
-                }
-                continue
-            }
-            if (projectile.expansion != null) {
-                updateDeathExplosion(projectile, delta)
-                continue
-            }
-            if (projectile.missile != null && context.units[projectile.targetUnitId]?.alive == false) retargetMissile(projectile)
-            if (projectile.retargetOnDeath && context.units[projectile.targetUnitId]?.alive == false) retargetOrdinaryMissile(projectile)
-            val target = context.units[projectile.targetUnitId]
-            if (target == null && projectile.ground == null && projectile.nuclearTarget == null) {
+    private fun updateSingleProjectile(projectile: MutableProjectile, delta: Double, trackedTargets: Map<Long, MutableProjectile>) {
+        if (!projectile.alive) return
+        val scout = projectile.scoutPayload
+        if (scout != null) {
+            updateScoutPayload(projectile, scout, delta)
+            return
+        }
+        val course = projectile.interception
+        if (course != null) {
+            updateInterceptor(projectile, course, trackedTargets[course.targetId], delta)
+            return
+        }
+        if (projectile.beam) {
+            val sourceUnit = context.units[projectile.sourceUnitId]?.takeIf { it.alive && !it.reclaimed && it.carriedBy == null }
+            val targetUnit = context.units[projectile.targetUnitId]
+            if (projectile.instantReuseLast && (sourceUnit == null || targetUnit == null || !targetUnit.alive || targetUnit.reclaimed || targetUnit.carriedBy != null)) {
                 projectile.age += delta.toFloat()
                 context.pendingProjectileEvents += ProjectileEventObservation("target-ended", projectileObservation(projectile))
                 retireProjectile(projectile)
-                continue
+                return
             }
-            if (projectile.nuclearTarget != null && projectile.age == 0f) {
-                emitWorldSound("reforge:events/nuke-launch", projectile.position, .27f, .8f)
+            sourceUnit?.let { source ->
+                val name = projectile.sourceWeaponName
+                val assembly = source.definition.combat?.weaponAssembly
+                val slot = if (name != null && assembly != null) assembly.byName[name] else null
+                projectile.position = if (slot != null && assembly != null) {
+                    NamedWeaponRuntime.muzzleSlot(source, assembly, slot, checkNotNull(source.namedWeaponSlots)[slot.index])
+                } else {
+                    OrdinaryWeapon.muzzle(source, checkNotNull(source.combat), checkNotNull(source.definition.combat))
+                }
+                projectile.height = source.height
             }
-            val hit = if (projectile.nuclearTarget != null) BallisticFlight.move(projectile, projectile.nuclearTarget, 0f, delta)
-            else if (projectile.instant && projectile.ground == null) {
-                projectile.remainingLife = maxOf(0.0, projectile.remainingLife - delta)
-                true
-            } else if (projectile.ground != null) GroundWeapon.move(projectile, delta)
-            else if (projectile.missile != null) NativeMissile.move(projectile, checkNotNull(target), delta)
-            else if (projectile.ballistic != null) BallisticFlight.move(projectile, checkNotNull(target), delta)
-            else OrdinaryWeapon.move(projectile, checkNotNull(target), delta)
+            targetUnit?.let { target ->
+                val radius = target.definition.radius.toFloat() * .4f
+                val x = GroundMath.sin((360f * projectile.scatter + projectile.age) % 360f) * radius
+                val y = GroundMath.sin((360f * projectile.scatter + projectile.age * 1.5f) % 360f) * radius
+                projectile.offset = Position(x.toDouble(), y.toDouble())
+                projectile.beamSegment = BeamSegment(
+                    Position(target.position.x + x, target.position.y + y),
+                    target.height,
+                    resourceUnitType = projectile.beamSegment?.resourceUnitType,
+                )
+            }
+        }
+        if ((projectile.lightning || projectile.beam) && projectile.hitApplied) {
             projectile.age += delta.toFloat()
-            if (projectile.revealFogPending && (hit || projectile.ballisticReachedApex && projectile.height < 30.0)) {
-                revealNuclearFog(projectile)
-            }
-            if (hit) {
-                if (projectile.nuclearTarget != null) {
-                    projectile.position = projectile.nuclearTarget
-                    projectile.height = 0.0
-                    projectile.expansion = AreaExpansion(DeathExplosionProfile(5400f, 250f, 75f, nuclear = true), 75f)
-                    projectile.hitApplied = true
-                    context.pendingProjectileEvents += ProjectileEventObservation("impact", projectileObservation(projectile))
-                    context.currentStepState.pendingSoundTriggers += SoundTriggerObservation("reforge:events/nuke-explode", projectile.position, 1f)
-                    updateDeathExplosion(projectile, delta)
-                    continue
-                }
-                if (projectile.ground != null) applyAreaDamage(projectile)
-                val killerOwner = projectile.sourceOwnerId ?: context.units[projectile.sourceUnitId]?.ownerPlayerId
-                val appliedDamage = if (projectile.ground == null) {
-                    applyDamage(checkNotNull(target), projectile.damage, projectile.damageModifiers, killerOwner)
-                } else null
-                if (projectile.splash != null) applyOrdinarySplash(projectile)
-                if (projectile.hitSound != null) {
-                    emitWorldSound(projectile.hitSound, projectile.position)
-                } else if (projectile.appearance == ProjectileAppearance.BOMBER_BOMB) {
-                    emitWorldSound("reforge:events/bomber-impact", projectile.position, .5f)
-                }
-                context.pendingProjectileEvents += ProjectileEventObservation("impact", projectileObservation(projectile), appliedDamage)
-                projectile.hitApplied = true
-                if (!projectile.lightning && !projectile.beam) {
-                    retireProjectile(projectile)
-                    if (projectile.remainingLife == 0.0) spawnExpiryPayload(projectile)
-                }
-            } else if (projectile.remainingLife == 0.0) {
+            projectile.remainingLife = maxOf(0.0, projectile.remainingLife - delta)
+            if (projectile.remainingLife == 0.0) {
                 context.pendingProjectileEvents += ProjectileEventObservation("expired", projectileObservation(projectile))
                 retireProjectile(projectile)
-                spawnExpiryPayload(projectile)
-            } else if (projectile.intercepted) {
-                context.pendingProjectileEvents += ProjectileEventObservation("intercepted", projectileObservation(projectile))
-                retireProjectile(projectile)
             }
+            return
+        }
+        if (projectile.expansion != null) {
+            updateDeathExplosion(projectile, delta)
+            return
+        }
+        if (projectile.missile != null && context.units[projectile.targetUnitId]?.alive == false) retargetMissile(projectile)
+        if (projectile.retargetOnDeath && context.units[projectile.targetUnitId]?.alive == false) retargetOrdinaryMissile(projectile)
+        val target = context.units[projectile.targetUnitId]
+        if (target == null && projectile.ground == null && projectile.nuclearTarget == null) {
+            projectile.age += delta.toFloat()
+            context.pendingProjectileEvents += ProjectileEventObservation("target-ended", projectileObservation(projectile))
+            retireProjectile(projectile)
+            return
+        }
+        if (projectile.nuclearTarget != null && projectile.age == 0f) {
+            emitWorldSound("reforge:events/nuke-launch", projectile.position, .27f, .8f)
+        }
+        val hit = if (projectile.nuclearTarget != null) BallisticFlight.move(projectile, projectile.nuclearTarget, 0f, delta)
+        else if (projectile.instant && projectile.ground == null) {
+            projectile.remainingLife = maxOf(0.0, projectile.remainingLife - delta)
+            true
+        } else if (projectile.ground != null) GroundWeapon.move(projectile, delta)
+        else if (projectile.missile != null) NativeMissile.move(projectile, checkNotNull(target), delta)
+        else if (projectile.ballistic != null) BallisticFlight.move(projectile, checkNotNull(target), delta)
+        else OrdinaryWeapon.move(projectile, checkNotNull(target), delta)
+        projectile.age += delta.toFloat()
+        if (projectile.revealFogPending && (hit || projectile.ballisticReachedApex && projectile.height < 30.0)) {
+            revealNuclearFog(projectile)
+        }
+        if (hit) {
+            if (projectile.nuclearTarget != null) {
+                projectile.position = projectile.nuclearTarget
+                projectile.height = 0.0
+                projectile.expansion = AreaExpansion(DeathExplosionProfile(5400f, 250f, 75f, nuclear = true), 75f)
+                projectile.hitApplied = true
+                untrackInFlightNuke(projectile)
+                context.pendingProjectileEvents += ProjectileEventObservation("impact", projectileObservation(projectile))
+                context.currentStepState.pendingSoundTriggers += SoundTriggerObservation("reforge:events/nuke-explode", projectile.position, 1f)
+                updateDeathExplosion(projectile, delta)
+                return
+            }
+            if (projectile.ground != null) applyAreaDamage(projectile)
+            val killerOwner = projectile.sourceOwnerId ?: context.units[projectile.sourceUnitId]?.ownerPlayerId
+            val appliedDamage = if (projectile.ground == null) {
+                applyDamage(checkNotNull(target), projectile.damage, projectile.damageModifiers, killerOwner)
+            } else null
+            if (projectile.splash != null) applyOrdinarySplash(projectile)
+            if (projectile.hitSound != null) {
+                emitWorldSound(projectile.hitSound, projectile.position)
+            } else if (projectile.appearance == ProjectileAppearance.BOMBER_BOMB) {
+                emitWorldSound("reforge:events/bomber-impact", projectile.position, .5f)
+            }
+            context.pendingProjectileEvents += ProjectileEventObservation("impact", projectileObservation(projectile), appliedDamage)
+            projectile.hitApplied = true
+            if (!projectile.lightning && !projectile.beam) {
+                retireProjectile(projectile)
+                if (projectile.remainingLife == 0.0) spawnExpiryPayload(projectile)
+            }
+        } else if (projectile.remainingLife == 0.0) {
+            context.pendingProjectileEvents += ProjectileEventObservation("expired", projectileObservation(projectile))
+            retireProjectile(projectile)
+            spawnExpiryPayload(projectile)
+        } else if (projectile.intercepted) {
+            context.pendingProjectileEvents += ProjectileEventObservation("intercepted", projectileObservation(projectile))
+            retireProjectile(projectile)
         }
     }
 

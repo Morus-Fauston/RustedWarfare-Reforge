@@ -1236,6 +1236,11 @@ internal data class SpecialSystemsRuntime(
     }
 }
 
+/** Read-only view retained solely for frozen `core.navigation` (`UnitMovementOrchestrator`); `core.sim` uses `namedWeaponSlots` directly. */
+internal class NamedWeaponSlotView(private val slots: Array<MutableCombat>) {
+    val values: List<MutableCombat> get() = slots.asList()
+}
+
 internal data class MutableUnit(
     val unitId: String,
     val ownerPlayerId: String,
@@ -1264,7 +1269,7 @@ internal data class MutableUnit(
     var taskQueue: UnitTaskQueue = UnitTaskQueue(),
     var attackCommand: ManualAttackCommand? = null,
     var combat: MutableCombat? = definition.combat?.let { MutableCombat(heading) },
-    var namedWeapons: MutableMap<String, MutableCombat>? = NamedWeaponRuntime.initialStates(definition.combat, heading, combat),
+    var namedWeaponSlots: Array<MutableCombat>? = NamedWeaponRuntime.initialStates(definition.combat, heading, combat),
     var sharedWeaponTargetId: String? = null,
     var tacticalCombatTargetId: String? = null,
     var submersibleRuntime: SubmersibleRuntime? = SubmersibleRuntime.initial(definition, height),
@@ -1278,7 +1283,25 @@ internal data class MutableUnit(
     private var _localProgressTime: Double = 0.0,
     private var _lastAvoidHeadingDeg: Double? = null,
     private var _movementRequested: Boolean = false,
+    var ownerTeamId: String? = null,
+    var ownerTeamResolved: Boolean = false,
 ) {
+    /** Read-only view solely for frozen `core.navigation`; `core.sim` uses [namedWeaponSlots] directly. */
+    internal val namedWeapons: NamedWeaponSlotView?
+        get() = namedWeaponSlots?.let(::NamedWeaponSlotView)
+
+    internal fun namedWeaponSlot(name: String): MutableCombat? {
+        val slots = namedWeaponSlots ?: return null
+        val index = definition.combat?.weaponAssembly?.indexOf(name) ?: -1
+        return if (index in slots.indices) slots[index] else null
+    }
+
+    internal fun requireNamedWeaponSlot(name: String): MutableCombat {
+        val slots = checkNotNull(namedWeaponSlots)
+        val index = checkNotNull(definition.combat).weaponAssembly.indexOf(name)
+        check(index in slots.indices) { "Unknown named weapon slot '$name' for ${definition.id}" }
+        return slots[index]
+    }
     private fun ensureSubmersible(): SubmersibleRuntime = submersibleRuntime ?: SubmersibleRuntime(
         surfacePresentation = !SubmarineMotion.isSubmersible(definition) || height >= UnitLocomotion.SUBMERGED_DEPTH,
         amphibiousState = if (definition.amphibiousJet != null) AmphibiousJetState() else null,
@@ -1296,16 +1319,15 @@ internal data class MutableUnit(
 
     fun forkCopy(): MutableUnit {
         val clonedCombat = combat?.copy()
-        val clonedNamed = namedWeapons?.let { weapons ->
-            val copy = LinkedHashMap<String, MutableCombat>((weapons.size * 4) / 3 + 2)
-            for ((wName, state) in weapons) {
-                copy[wName] = if (state === combat) checkNotNull(clonedCombat) else state.copy()
+        val clonedNamed = namedWeaponSlots?.let { weapons ->
+            Array(weapons.size) { i ->
+                val state = weapons[i]
+                if (state === combat) checkNotNull(clonedCombat) else state.copy()
             }
-            copy
         }
         return copy(
             combat = clonedCombat,
-            namedWeapons = clonedNamed,
+            namedWeaponSlots = clonedNamed,
             submersibleRuntime = submersibleRuntime?.copy(),
             flightRuntime = flightRuntime?.copy(),
             builderRuntime = builderRuntime?.copy(),
@@ -1758,15 +1780,25 @@ internal data class MutableUnit(
     val headTask: UnitTask? get() = taskQueue.head
     val secondTask: UnitTask? get() = taskQueue.second
     var primaryCombatTargetId: String?
-        get() = if (namedWeapons != null) sharedWeaponTargetId else combat?.targetId
+        get() = if (namedWeaponSlots != null) sharedWeaponTargetId else combat?.targetId
         set(value) {
-            if (namedWeapons != null) sharedWeaponTargetId = value else combat?.targetId = value
+            if (namedWeaponSlots != null) sharedWeaponTargetId = value else combat?.targetId = value
         }
     fun clearWeaponTargets() {
         sharedWeaponTargetId = null
-        for (state in namedWeapons?.values ?: listOfNotNull(combat)) {
-            state.targetId = null
-            state.aimReady = false
+        val slots = namedWeaponSlots
+        if (slots != null) {
+            for (i in slots.indices) {
+                val state = slots[i]
+                state.targetId = null
+                state.aimReady = false
+            }
+        } else {
+            val state = combat
+            if (state != null) {
+                state.targetId = null
+                state.aimReady = false
+            }
         }
     }
 
@@ -1902,7 +1934,8 @@ internal data class MutableProjectile(val objectId: Long, val sourceUnitId: Stri
     val hitSound: com.rustedwarfare.reforge.core.content.FireSoundProfile? = null,
     val laserEffect: Boolean = false,
     val instantReuseLast: Boolean = false,
-    var alive: Boolean = true)
+    var alive: Boolean = true,
+    var countedAsInFlightNuke: Boolean = false)
 
 internal data class AttachmentRetargetMount(val index: Int,
     val weapon: com.rustedwarfare.reforge.core.content.NamedWeaponDefinition)
