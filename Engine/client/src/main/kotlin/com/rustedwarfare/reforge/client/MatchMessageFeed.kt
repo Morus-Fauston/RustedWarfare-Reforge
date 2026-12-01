@@ -270,10 +270,12 @@ class MatchMessageStreamState(
             }
         }
 
+        val unitsById = session.frame.unitsById
+
         // 2. Visible nuclear launch detection (strictly from authorized obs.projectileEvents / obs.projectiles)
         for (pe in obs.projectileEvents) {
             if (pe.appearance == ProjectileAppearance.NUCLEAR && pe.kind == "born" && seenNuclearProjectileTokens.add(pe.token)) {
-                val sourceUnit = pe.sourceUnitId?.let { sid -> obs.units.firstOrNull { it.unitId == sid } }
+                val sourceUnit = pe.sourceUnitId?.let { sid -> unitsById[sid] }
                 val isFriendlyLaunch = sourceUnit != null && session.isAlliedPlayer(sourceUnit.ownerPlayerId)
                 if (!isFriendlyLaunch) {
                     pushEntry(
@@ -304,13 +306,9 @@ class MatchMessageStreamState(
             }
         }
 
-        val ownUnitsById = obs.units.asSequence()
-            .filter { it.ownerPlayerId == obs.playerId }
-            .associateBy { it.unitId }
-
         // 3. Own building completion & own nuclear warhead ready
-        for (u in ownUnitsById.values) {
-            if (!u.alive) continue
+        for (u in obs.units) {
+            if (!u.alive || u.ownerPlayerId != obs.playerId) continue
             if (session.isBuilding(u.typeId) && u.constructionProgress >= 1f && knownCompletedOwnBuildings.add(u.unitId)) {
                 val title = session.localizedUnitTitle(u.typeId, language)
                 pushEntry(
@@ -345,7 +343,7 @@ class MatchMessageStreamState(
         for (event in obs.events) {
             when (event.kind) {
                 "unit-damaged", "shield-damaged" -> {
-                    val victim = event.unitId?.let { ownUnitsById[it] } ?: continue
+                    val victim = event.unitId?.let { unitsById[it] }?.takeIf { it.ownerPlayerId == obs.playerId } ?: continue
                     val isBuilding = session.isBuilding(victim.typeId)
                     if (!isBuilding && viewportWorldBounds != null &&
                         viewportWorldBounds.contains(victim.position.x.toFloat(), victim.position.y.toFloat())
@@ -373,7 +371,7 @@ class MatchMessageStreamState(
                     }
                 }
                 "unit-produced" -> {
-                    val produced = event.unitId?.let { ownUnitsById[it] } ?: continue
+                    val produced = event.unitId?.let { unitsById[it] }?.takeIf { it.ownerPlayerId == obs.playerId } ?: continue
                     val title = session.localizedUnitTitle(produced.typeId, language)
                     if (session.isBuilding(produced.typeId)) {
                         if (knownCompletedOwnBuildings.add(produced.unitId)) {
@@ -401,7 +399,7 @@ class MatchMessageStreamState(
                     }
                 }
                 "upgrade-completed" -> {
-                    val upgraded = event.unitId?.let { ownUnitsById[it] } ?: continue
+                    val upgraded = event.unitId?.let { unitsById[it] }?.takeIf { it.ownerPlayerId == obs.playerId } ?: continue
                     val title = session.localizedUnitTitle(upgraded.typeId, language)
                     pushEntry(
                         stepIndex = obs.stepIndex,

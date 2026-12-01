@@ -181,7 +181,7 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
 
     internal fun sandboxReceipt(sequence: Long): SandboxCommandReceipt? = commandHost.receipt(sequence)
 
-    private var terrainKnowledge: List<com.rustedwarfare.reforge.core.knowledge.CellKnowledge>? = null
+    private val staticGroundGids: IntArray = this.scenario.map.groundGids
     private var latestFrame: SandboxFrame? = null
     internal var publishedFrameCount: Long = 0L
         private set
@@ -257,7 +257,6 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         if (!isOpen || !isMatchFinished) return false
         if (!isPostMatchFullMapReplay) {
             isPostMatchFullMapReplay = true
-            terrainKnowledge = null
             menuObservation = null
             publishFrame()
         }
@@ -800,8 +799,8 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         val knownCellBlocked = if (!inBounds) {
             true
         } else {
-            val cell = frame.terrain[row * map.widthTiles + column]
-            if (!cell.known) {
+            val cellIndex = row * map.widthTiles + column
+            if (!frame.isCellKnownAt(cellIndex)) {
                 false
             } else if (blink) {
                 map.hoverBlocking.isBlocked(column, row)
@@ -1346,21 +1345,12 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         }
         val map = scenario.map
         val knowledge = view.knowledge
+        val ground = if (knowledge == null) staticGroundGids else null
         val previous = latestFrame
-        if (previous != null && !isPostMatchFullMapReplay && (knowledge?.cells === terrainKnowledge || knowledge?.cells == terrainKnowledge)) {
+        if (previous != null && previous.hasSameTerrainBacking(map.widthTiles, map.heightTiles, knowledge, ground)) {
             return previous.withObservation(view)
         }
-        // NoFog and post-match full-map replay explicitly authorize the local host's entire ground layout.
-        val ground = if (knowledge == null) map.groundGids else null
-        val terrain = List(map.widthTiles * map.heightTiles) { index ->
-            val column = index % map.widthTiles
-            val row = index / map.widthTiles
-            val cell = knowledge?.cell(column, row)
-            TerrainFrameCell(column, row, if (cell == null) checkNotNull(ground)[index] else cell.lastKnownGroundGid,
-                cell?.visible ?: true)
-        }
-        terrainKnowledge = knowledge?.cells
-        return SandboxFrame(view, terrain)
+        return SandboxFrame.fromAuthorized(view, map.widthTiles, map.heightTiles, knowledge, ground)
     }
 
     private fun publishFrame() {
@@ -1399,7 +1389,6 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
             diagnosticTracker.reset()
             menuObservation = null
             menu = null
-            terrainKnowledge = null
             productionNotice = null
             feedback = "Match closed"
         }

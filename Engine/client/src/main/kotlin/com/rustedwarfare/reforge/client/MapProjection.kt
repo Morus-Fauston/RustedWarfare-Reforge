@@ -86,7 +86,7 @@ class MapProjection(
             return max(1.0, maxUiScale / fitScale)
         }
 
-    internal fun updateViewportMetrics(
+    fun updateViewportMetrics(
         width: Double,
         height: Double = mapArea.height,
         rightInset: Double = sidebarRightInset,
@@ -170,7 +170,7 @@ class MapProjection(
         centerOn(Position(clampedX + (sidebarRightInset * 0.5) / scale, clampedY))
     }
 
-    internal fun restoreCamera(state: MapCamera) {
+    fun restoreCamera(state: MapCamera) {
         val z = state.zoom.coerceIn(minZoom, maxZoom)
         camera = MapCamera(clamp(state.center, z), z)
     }

@@ -94,16 +94,25 @@ class SandboxGraphics private constructor(
         private set
     private var minimapPixmap: Pixmap? = null
     private var minimapTexture: Texture? = null
-    private var minimapVisibilityState: ByteArray? = null
-    private var minimapGroundSnapshot: IntArray? = null
-    private var minimapLastTerrainRef: Any? = null
-    private var terrainCacheSourceRef: Any? = null
-    private var terrainCacheAllKnownVisible: Boolean = false
+    private var minimapSync: MinimapTextureSync? = null
+    private val fogMaskSync = TerrainFogMaskSync(resources.widthTiles, resources.heightTiles, TERRAIN_CACHE_CHUNK_TILES)
+    private var fogMaskPixmap: Pixmap? = null
+    private var fogMaskTexture: Texture? = null
+    private var terrainCacheBuilt: Boolean = false
     private var terrainSpriteCache: SpriteCache? = null
     private var terrainChunkIds: IntArray = IntArray(0)
     private var terrainChunksX: Int = 0
     private var terrainChunksY: Int = 0
     private val terrainCacheTransform = com.badlogic.gdx.math.Matrix4()
+    var terrainSpriteCacheBuildCount: Int = 0
+        private set
+    val isStaticTerrainCacheActive: Boolean
+        get() = terrainSpriteCache != null
+    val fogMaskLastScanCellVisits: Int
+        get() = fogMaskSync.lastScanCellVisits
+    val minimapLastScanCellVisits: Int
+        get() = minimapSync?.lastScanCellVisits ?: 0
+    private var cachedFrameContext: BattlefieldFrameContext? = null
     private val resourcePoolFlags: BooleanArray = run {
         val count = resources.widthTiles * resources.heightTiles
         BooleanArray(count) { index ->
@@ -119,11 +128,6 @@ class SandboxGraphics private constructor(
     private val compositeUnitIcons = mutableMapOf<String, TextureRegion>()
     private val turrets = mutableMapOf<String, TextureRegion>()
     private val namedTurrets = mutableMapOf<Pair<String, String>, TextureRegion>()
-    private data class Impact(val position: Position, val height: Double, val started: Long, val large: Boolean)
-    private val impacts = mutableMapOf<String, Impact>()
-    private data class FlameParticle(val position: Position, val height: Double, val started: Long, val smoke: Boolean)
-    private val flameParticles = mutableMapOf<String, FlameParticle>()
-    private var impactSample: String? = null
     private val corpses = mutableMapOf<String, TextureRegion>()
     private val backs = mutableMapOf<String, TextureRegion>()
     private val legs = mutableMapOf<String, TextureRegion>()
@@ -138,11 +142,17 @@ class SandboxGraphics private constructor(
     private val afterburnTrails = AfterburnTrailPresentation()
     private val nuclearPresentation = NuclearPresentation()
     private val specialVisuals = UnitSpecialVisualRenderer(projection)
-    private data class BlinkFlash(val from: Position, val to: Position, val step: Long)
-    private val blinkOrigins = mutableMapOf<String, Position>()
-    private val blinkFlashes = mutableMapOf<String, BlinkFlash>()
-    private var blinkSample: String? = null
+    private val overlayRenderer = BattlefieldOverlayRenderer(resources, projection, specialVisuals, nuclearPresentation)
     private var playerColorShader: ShaderProgram? = null
+
+    internal fun frameContext(frame: SandboxFrame): BattlefieldFrameContext {
+        val bounds = ViewportWorldBounds.fromProjection(projection)
+        val prev = cachedFrameContext
+        if (prev != null && prev.frame === frame && prev.viewportBounds == bounds) {
+            return prev
+        }
+        return BattlefieldFrameContext(frame, bounds).also { cachedFrameContext = it }
+    }
     fun unitIcon(typeId: String): TextureRegion? = compositeUnitIcons[typeId]
         ?: resources.units[typeId]?.iconWeaponName?.let { namedTurrets[typeId to it] }
         ?: units[typeId]
@@ -672,8 +682,8 @@ class SandboxGraphics private constructor(
             projection, resources.widthTiles, resources.heightTiles, resources.tileWidth, resources.tileHeight, padTiles = 1,
         )
         val layers = resources.visualLayers
-        val hasVisualLayers = layers.isNotEmpty() && frame.terrain.size == resources.widthTiles * resources.heightTiles
-        if (hasVisualLayers && Gdx.gl != null && tryDrawCachedStaticTerrain(
+        val hasVisualLayers = layers.isNotEmpty() && frame.cellCount == resources.widthTiles * resources.heightTiles
+        if (hasVisualLayers && !frame.isExplicitSyntheticTerrain && Gdx.gl != null && tryDrawCachedStaticTerrain(
                 batch, frame, bounds.minCol, bounds.maxCol, bounds.minRow, bounds.maxRow, layers,
             )
         ) {
@@ -685,7 +695,6 @@ class SandboxGraphics private constructor(
         val tileArrSize = tileArr.size
         var lastShade = -1f
         if (hasVisualLayers) {
-            val terrainCells = frame.terrain
             val widthTiles = resources.widthTiles
             val tileW = resources.tileWidth.toDouble()
             val tileH = resources.tileHeight.toDouble()
@@ -707,17 +716,16 @@ class SandboxGraphics private constructor(
                         val rawGid: Int
                         val visibleCell: Boolean
                         if (isGround) {
-                            val cell = terrainCells[index]
-                            if (!cell.known) {
+                            if (!frame.isCellKnownAt(index)) {
                                 x += drawW
                                 continue
                             }
-                            val cellGid = cell.gid
+                            val cellGid = frame.cellGroundGidAt(index)
                             if (cellGid == null) {
                                 x += drawW
                                 continue
                             }
-                            visibleCell = cell.visible
+                            visibleCell = frame.isCellVisibleAt(index)
                             val layerRaw = layer.rawGidAt(index)
                             rawGid = if (layerRaw == cellGid || GroundRules.stripFlipFlags(layerRaw) == GroundRules.stripFlipFlags(cellGid)) {
                                 layerRaw
@@ -730,12 +738,11 @@ class SandboxGraphics private constructor(
                                 x += drawW
                                 continue
                             }
-                            val cell = terrainCells[index]
-                            if (!cell.known) {
+                            if (!frame.isCellKnownAt(index)) {
                                 x += drawW
                                 continue
                             }
-                            visibleCell = cell.visible
+                            visibleCell = frame.isCellVisibleAt(index)
                             rawGid = layerRaw
                         }
                         val flags = GroundRules.flipFlags(rawGid)
@@ -765,29 +772,89 @@ class SandboxGraphics private constructor(
                 }
             }
         } else {
-            for (cell in frame.terrain) {
-                if (cell.column !in bounds.minCol..bounds.maxCol || cell.row !in bounds.minRow..bounds.maxRow) continue
-                val rawGid = cell.gid ?: continue
-                val flags = GroundRules.flipFlags(rawGid)
-                val cleanGid = if (flags == 0) rawGid else GroundRules.stripFlipFlags(rawGid)
-                if (cleanGid == 0) continue
-                val region = (if (cleanGid in 0 until tileArrSize) tileArr[cleanGid] else tiles[cleanGid]) ?: continue
-                val shade = if (cell.visible) 1f else 0.3f
-                if (shade != lastShade) {
-                    batch.setColor(shade, shade, shade, 1f)
-                    lastShade = shade
+            val widthTiles = resources.widthTiles
+            if (widthTiles > 0 && frame.cellCount == widthTiles * resources.heightTiles && !frame.isExplicitSyntheticTerrain) {
+                for (row in bounds.minRow..bounds.maxRow) {
+                    val rowOff = row * widthTiles
+                    val y = projection.y((row + 1.0) * resources.tileHeight)
+                    for (col in bounds.minCol..bounds.maxCol) {
+                        val idx = rowOff + col
+                        val rawGid = frame.cellGroundGidAt(idx) ?: continue
+                        val flags = GroundRules.flipFlags(rawGid)
+                        val cleanGid = if (flags == 0) rawGid else GroundRules.stripFlipFlags(rawGid)
+                        if (cleanGid == 0) continue
+                        val region = (if (cleanGid in 0 until tileArrSize) tileArr[cleanGid] else tiles[cleanGid]) ?: continue
+                        val shade = if (frame.isCellVisibleAt(idx)) 1f else 0.3f
+                        if (shade != lastShade) {
+                            batch.setColor(shade, shade, shade, 1f)
+                            lastShade = shade
+                        }
+                        val x = projection.x(col.toDouble() * resources.tileWidth)
+                        if (flags == 0) {
+                            batch.draw(region, x, y, drawW, drawH)
+                        } else {
+                            val (rot, sx, sy) = TerrainTileColorSampler.decodeTiledTransform(flags)
+                            batch.draw(region, x, y, drawW * 0.5f, drawH * 0.5f, drawW, drawH, sx, sy, rot)
+                        }
+                    }
                 }
-                val x = projection.x(cell.column.toDouble() * resources.tileWidth)
-                val y = projection.y((cell.row + 1.0) * resources.tileHeight)
-                if (flags == 0) {
-                    batch.draw(region, x, y, drawW, drawH)
-                } else {
-                    val (rot, sx, sy) = TerrainTileColorSampler.decodeTiledTransform(flags)
-                    batch.draw(region, x, y, drawW * 0.5f, drawH * 0.5f, drawW, drawH, sx, sy, rot)
+            } else {
+                for (cell in frame.terrain) {
+                    if (cell.column !in bounds.minCol..bounds.maxCol || cell.row !in bounds.minRow..bounds.maxRow) continue
+                    val rawGid = cell.gid ?: continue
+                    val flags = GroundRules.flipFlags(rawGid)
+                    val cleanGid = if (flags == 0) rawGid else GroundRules.stripFlipFlags(rawGid)
+                    if (cleanGid == 0) continue
+                    val region = (if (cleanGid in 0 until tileArrSize) tileArr[cleanGid] else tiles[cleanGid]) ?: continue
+                    val shade = if (cell.visible) 1f else 0.3f
+                    if (shade != lastShade) {
+                        batch.setColor(shade, shade, shade, 1f)
+                        lastShade = shade
+                    }
+                    val x = projection.x(cell.column.toDouble() * resources.tileWidth)
+                    val y = projection.y((cell.row + 1.0) * resources.tileHeight)
+                    if (flags == 0) {
+                        batch.draw(region, x, y, drawW, drawH)
+                    } else {
+                        val (rot, sx, sy) = TerrainTileColorSampler.decodeTiledTransform(flags)
+                        batch.draw(region, x, y, drawW * 0.5f, drawH * 0.5f, drawW, drawH, sx, sy, rot)
+                    }
                 }
             }
         }
         batch.color = Color.WHITE
+    }
+
+    private fun syncFogMaskTexture(frame: SandboxFrame): Texture? {
+        val w = resources.widthTiles
+        val h = resources.heightTiles
+        if (w <= 0 || h <= 0) return null
+        // Pure NO_FOG / post-match full-map replay: zero fog mask allocation or draw call!
+        if (frame.knowledge == null && !frame.isExplicitSyntheticTerrain && frame.isCellKnownAt(0) && frame.isCellVisibleAt(0)) {
+            return null
+        }
+        val pixmap = fogMaskPixmap ?: Pixmap(w, h, Pixmap.Format.RGBA8888).also {
+            it.blending = Pixmap.Blending.None
+            it.setColor(7f / 255f, 9f / 255f, 11f / 255f, 1f)
+            it.fill()
+            fogMaskPixmap = it
+        }
+        val dirty = fogMaskSync.sync(frame) { col, row, rgba ->
+            pixmap.drawPixel(col, row, rgba)
+        }
+        val existing = fogMaskTexture
+        if (existing == null) {
+            return Texture(pixmap).also {
+                it.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest)
+                it.setWrap(Texture.TextureWrap.ClampToEdge, Texture.TextureWrap.ClampToEdge)
+                owned += it
+                fogMaskTexture = it
+            }
+        }
+        if (dirty) {
+            existing.draw(pixmap, 0, 0)
+        }
+        return existing
     }
 
     private fun tryDrawCachedStaticTerrain(
@@ -799,52 +866,64 @@ class SandboxGraphics private constructor(
         maxRow: Int,
         layers: List<com.rustedwarfare.reforge.core.content.MapVisualLayer>,
     ): Boolean {
-        val terrainCells = frame.terrain
-        if (terrainCacheSourceRef !== terrainCells) {
-            terrainCacheSourceRef = terrainCells
-            var allVisible = true
-            for (i in 0 until terrainCells.size) {
-                val c = terrainCells[i]
-                if (!c.known || !c.visible) {
-                    allVisible = false
-                    break
-                }
-            }
-            terrainCacheAllKnownVisible = allVisible
-            if (!allVisible) {
-                terrainSpriteCache?.dispose()
-                terrainSpriteCache = null
-                terrainChunkIds = IntArray(0)
-                return false
-            }
+        if (!terrainCacheBuilt) {
             rebuildStaticTerrainSpriteCache(frame, layers)
+            terrainCacheBuilt = true
         }
         val cache = terrainSpriteCache ?: return false
-        if (!terrainCacheAllKnownVisible) return false
+        val fogTex = syncFogMaskTexture(frame)
+        val hasFog = fogTex != null && !fogMaskSync.allKnownAndVisible
         val chunkTiles = TERRAIN_CACHE_CHUNK_TILES
         val cMinX = (minCol / chunkTiles).coerceIn(0, terrainChunksX - 1)
         val cMaxX = (maxCol / chunkTiles).coerceIn(0, terrainChunksX - 1)
         val cMinY = (minRow / chunkTiles).coerceIn(0, terrainChunksY - 1)
         val cMaxY = (maxRow / chunkTiles).coerceIn(0, terrainChunksY - 1)
-        val scale = projection.scale.toFloat()
-        terrainCacheTransform
-            .setToTranslation(projection.x(0.0), projection.y(projection.worldHeight), 0f)
-            .scale(scale, scale, 1f)
-        batch.end()
-        Gdx.gl.glEnable(GL20.GL_BLEND)
-        Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
-        cache.projectionMatrix = batch.projectionMatrix
-        cache.transformMatrix = terrainCacheTransform
-        cache.begin()
-        for (cy in cMinY..cMaxY) {
-            val rowOff = cy * terrainChunksX
-            for (cx in cMinX..cMaxX) {
-                val id = terrainChunkIds[rowOff + cx]
-                if (id >= 0) cache.draw(id)
+
+        var anyVisibleChunkHasKnownTerrain = !hasFog
+        if (hasFog) {
+            for (cy in cMinY..cMaxY) {
+                for (cx in cMinX..cMaxX) {
+                    if (fogMaskSync.chunkHasAnyKnownCell(cx, cy)) {
+                        anyVisibleChunkHasKnownTerrain = true
+                        break
+                    }
+                }
+                if (anyVisibleChunkHasKnownTerrain) break
             }
         }
-        cache.end()
-        batch.begin()
+
+        if (anyVisibleChunkHasKnownTerrain) {
+            val scale = projection.scale.toFloat()
+            terrainCacheTransform
+                .setToTranslation(projection.x(0.0), projection.y(projection.worldHeight), 0f)
+                .scale(scale, scale, 1f)
+            batch.end()
+            Gdx.gl.glEnable(GL20.GL_BLEND)
+            Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
+            cache.projectionMatrix = batch.projectionMatrix
+            cache.transformMatrix = terrainCacheTransform
+            cache.begin()
+            for (cy in cMinY..cMaxY) {
+                val rowOff = cy * terrainChunksX
+                for (cx in cMinX..cMaxX) {
+                    if (hasFog && !fogMaskSync.chunkHasAnyKnownCell(cx, cy)) continue
+                    val id = terrainChunkIds[rowOff + cx]
+                    if (id >= 0) cache.draw(id)
+                }
+            }
+            cache.end()
+            batch.begin()
+            batch.color = Color.WHITE
+            if (hasFog && fogMaskSync.viewportNeedsFogOverlay(cMinX, cMaxX, cMinY, cMaxY)) {
+                batch.draw(
+                    fogTex,
+                    projection.x(0.0),
+                    projection.y(projection.worldHeight),
+                    (projection.worldWidth * projection.scale).toFloat(),
+                    (projection.worldHeight * projection.scale).toFloat(),
+                )
+            }
+        }
         batch.color = Color.WHITE
         return true
     }
@@ -853,7 +932,6 @@ class SandboxGraphics private constructor(
         frame: SandboxFrame,
         layers: List<com.rustedwarfare.reforge.core.content.MapVisualLayer>,
     ) {
-        val terrainCells = frame.terrain
         terrainSpriteCache?.dispose()
         terrainSpriteCache = null
         val w = resources.widthTiles
@@ -864,15 +942,21 @@ class SandboxGraphics private constructor(
         val tileArr = tileByGid
         val tileArrSize = tileArr.size
         val groundLayer = layers.firstOrNull { it.kind == MapVisualLayerKind.GROUND }
+        if (groundLayer == null && frame.knowledge != null) {
+            // Cannot build full static ground without a GROUND visual layer while cells are unexplored.
+            terrainChunkIds = IntArray(0)
+            terrainChunksX = 0
+            terrainChunksY = 0
+            return
+        }
         var totalSprites = 0
         for (layerIdx in 0 until layers.size) {
             val layer = layers[layerIdx]
             val isGround = layer === groundLayer
             for (idx in 0 until w * h) {
                 val rawGid = if (isGround) {
-                    val cellGid = terrainCells[idx].gid ?: continue
                     val layerRaw = layer.rawGidAt(idx)
-                    if (layerRaw == cellGid || GroundRules.stripFlipFlags(layerRaw) == GroundRules.stripFlipFlags(cellGid)) layerRaw else cellGid
+                    if (layerRaw != 0) layerRaw else (frame.cellGroundGidAt(idx) ?: continue)
                 } else {
                     val layerRaw = layer.rawGidAt(idx)
                     if (layerRaw == 0) continue
@@ -913,9 +997,8 @@ class SandboxGraphics private constructor(
                         for (col in c0..c1) {
                             val index = rowOffset + col
                             val rawGid = if (isGround) {
-                                val cellGid = terrainCells[index].gid ?: continue
                                 val layerRaw = layer.rawGidAt(index)
-                                if (layerRaw == cellGid || GroundRules.stripFlipFlags(layerRaw) == GroundRules.stripFlipFlags(cellGid)) layerRaw else cellGid
+                                if (layerRaw != 0) layerRaw else (frame.cellGroundGidAt(index) ?: continue)
                             } else {
                                 val layerRaw = layer.rawGidAt(index)
                                 if (layerRaw == 0) continue
@@ -944,12 +1027,17 @@ class SandboxGraphics private constructor(
         terrainChunkIds = ids
         terrainChunksX = cxCount
         terrainChunksY = cyCount
+        terrainSpriteCacheBuildCount++
     }
 
     fun drawEntities(batch: SpriteBatch, frame: SandboxFrame, construction: ConstructionPreview? = null,
         selectedIds: Set<String> = emptySet()) {
+        val ctx = frameContext(frame)
         batch.color = Color.WHITE
-        for (drawing in afterburnTrails.project(frame.observation, resources)) {
+        val trails = afterburnTrails.project(frame.observation, resources, ctx.unitsById)
+        for (ti in 0 until trails.size) {
+            val drawing = trails[ti]
+            if (!ctx.viewportBounds.containsPoint(drawing.center.x, drawing.center.y, 96.0)) continue
             val region = trailImages.getValue(requireNotNull(drawing.images.afterburnTrailImagePath))
             val size = drawing.images.drawSize(UnitImageSlot.AFTERBURN_TRAIL, region.regionWidth, region.regionHeight)
             val width = (size.width * projection.scale * drawing.scale).toFloat()
@@ -959,7 +1047,7 @@ class SandboxGraphics private constructor(
                 width / 2, height / 2, width, height, 1f, 1f, -drawing.heading.toFloat())
         }
         batch.color = Color.WHITE
-        val scene = UnitSceneProjector.projectScene(frame.observation, resources, projection, selectedIds)
+        val scene = UnitSceneProjector.projectScene(ctx, resources, projection, selectedIds, cullOffscreen = true)
         val shader = playerColorShader
         var activePlayerRgb: Int? = null
         fun enablePlayerColor(rgb: Int) {
@@ -1263,8 +1351,9 @@ class SandboxGraphics private constructor(
             disablePlayerColor()
             batch.color = Color.WHITE
         }
-        specialVisuals.drawProjectileSprites(batch, frame)
+        specialVisuals.drawProjectileSprites(batch, frame, ctx.viewportBounds)
         for (drawing in BeamPresentation.project(frame.observation, resources)) {
+            if (!ctx.viewportBounds.intersectsSegment(drawing.start.x, drawing.start.y, drawing.end.x, drawing.end.y, 128.0)) continue
             val x = projection.x(drawing.start.x)
             val y = projection.y(drawing.start.y)
             val endX = projection.x(drawing.end.x)
@@ -1327,7 +1416,7 @@ class SandboxGraphics private constructor(
         shapes.line(x + 2f, y, x + 7f, y)
         shapes.line(x, y - 7f, x, y - 2f)
         shapes.line(x, y + 2f, x, y + 7f)
-        val target = frame.observation.units.firstOrNull { it.unitId == preview.targetId } ?: return
+        val target = preview.targetId?.let { frame.unitsById[it] } ?: return
         val center = target.displayedBodyPosition()
         val radius = (resources.units.getValue(target.typeId).displayRadius * projection.scale).toFloat() + 4f
         shapes.circle(projection.x(center.x), projection.y(center.y), radius, 32)
@@ -1355,364 +1444,51 @@ class SandboxGraphics private constructor(
     fun drawOverlay(shapes: ShapeRenderer, frame: SandboxFrame, selectedIds: Set<String>, box: Pair<Position, Position>? = null,
                     construction: ConstructionPreview? = null, groundAction: GroundActionPreview? = null,
                     primaryId: String? = null, drawLegacyRallyAndPatrol: Boolean = true) {
-        shapes.color = Color(0.45f, 0.5f, 0.47f, 1f)
-        shapes.rect(projection.left.toFloat(), projection.bottom.toFloat(), projection.width.toFloat(), projection.height.toFloat())
-        if (drawLegacyRallyAndPatrol) {
-            for (factory in frame.observation.factoryQueues.filter { it.factoryId in selectedIds }) {
-                val target = factory.rally ?: continue
-                val unit = frame.observation.units.firstOrNull { it.unitId == factory.factoryId } ?: continue
-                val x = projection.x(target.x); val y = projection.y(target.y)
-                shapes.color = Color.CYAN
-                shapes.line(projection.x(unit.position.x), projection.y(unit.position.y), x, y)
-                shapes.line(x, y - 6f, x, y + 8f)
-                shapes.line(x, y + 8f, x + 9f, y + 4f)
-                shapes.line(x + 9f, y + 4f, x, y + 1f)
-            }
-        }
-        val selectedSlots = frame.observation.units.asSequence().filter { it.unitId in selectedIds }
-            .associate { it.unitId to it.attachmentOverview?.selectedSlot }
-        for (unit in frame.observation.units) {
-            if (!resources.units.getValue(unit.typeId).isDrawn(unit)) continue
-            val attachment = unit.attachment
-            val showSlot = attachment != null && attachment.parentUnitId in selectedSlots
-            if (attachment?.empty == true && !showSlot) continue
-            val isSelected = MatchPlayerColors.shouldDrawSelectionRing(unit.unitId, selectedIds)
-            val ringColor = if (unit.alive) resources.selectionRingColor(frame.observation.playerId, unit.ownerPlayerId) else Color.DARK_GRAY
-            shapes.color = ringColor
-            val radius = (resources.units.getValue(unit.typeId).displayRadius * projection.scale).toFloat()
-            val center = unit.displayedBodyPosition()
-            val x = projection.x(center.x)
-            val y = projection.y(center.y)
-            if (!x.isFinite() || !y.isFinite()) continue
-            unit.constructionTargetId?.let { targetId ->
-                frame.observation.units.firstOrNull { it.unitId == targetId && it.alive }?.let { target ->
-                    shapes.color = if (unit.tasks.firstOrNull()?.kind ==
-                        com.rustedwarfare.reforge.core.sim.UnitTaskKind.RECLAIM) Color.RED else Color.BLUE
-                    shapes.line(x, y, projection.x(target.position.x), projection.y(target.position.y))
-                    shapes.color = ringColor
-                }
-            }
-            if (showSlot) {
-                val active = selectedSlots[attachment.parentUnitId] == attachment.slot
-                shapes.color = if (active) Color.CYAN else Color.WHITE
-                shapes.circle(x, y, (if (active) 8f else 6f) * projection.scale.toFloat(), 16)
-            } else if (attachment == null && isSelected) {
-                val ringRadius = radius + 3.5f
-                shapes.color = ringColor
-                shapes.circle(x, y, ringRadius, 36)
-                if (unit.unitId == primaryId && selectedIds.size > 1) {
-                    shapes.color = Color(0.95f, 0.98f, 0.96f, 0.9f)
-                    shapes.circle(x, y, ringRadius + 1.5f, 36)
-                    shapes.color = ringColor
-                }
-            }
-            val health = unit.health
-            val maximum = unit.maxHealth
-            if (MatchPlayerColors.shouldDrawHealthBar(unit.alive, attachment?.empty == true, health, maximum, isSelected)) {
-                val ratio = (health!! / maximum!!).toFloat().coerceIn(0f, 1f)
-                shapes.color = ringColor
-                shapes.line(x - radius, y + radius + 4f, x - radius + 2f * radius * ratio, y + radius + 4f)
-            }
-            if (unit.alive) unit.shield?.let { shield ->
-                if (MatchPlayerColors.shouldDrawShieldBar(unit.alive, shield.current, shield.maximum, isSelected)) {
-                    shapes.color = Color.CYAN
-                    shapes.line(x - radius, y + radius + 8f,
-                        x - radius + 2f * radius * (shield.current / shield.maximum).coerceIn(0f, 1f), y + radius + 8f)
-                    shapes.color = ringColor
-                }
-            }
-            if (MatchPlayerColors.shouldDrawConstructionBar(unit.alive, unit.constructionProgress)) {
-                shapes.color = Color.CYAN
-                shapes.line(x - radius, y - radius - 9f, x - radius + 2f * radius * unit.constructionProgress.coerceIn(0f, 1f), y - radius - 9f)
-                shapes.color = ringColor
-            }
-            if (unit.alive) unit.pointDefense?.let { defense ->
-                if (MatchPlayerColors.shouldDrawPointDefenseBar(unit.alive, defense.energy, defense.exhausted, isSelected)) {
-                    shapes.color = if (defense.exhausted) Color.ORANGE else Color.CYAN
-                    shapes.line(x - radius, y + radius + 8f, x - radius + 2f * radius * defense.energy.coerceIn(0f, 1f), y + radius + 8f)
-                    shapes.color = ringColor
-                }
-            }
-            if (unit.alive) unit.energy?.let { energy ->
-                if (MatchPlayerColors.shouldDrawEnergyBar(unit.alive, energy.current, energy.maximum, energy.recharging, isSelected)) {
-                    shapes.color = if (energy.recharging) Color.ORANGE else Color.CYAN
-                    shapes.line(x - radius, y + radius + 8f,
-                        x - radius + 2f * radius * (energy.current / energy.maximum).coerceIn(0f, 1f), y + radius + 8f)
-                    shapes.color = ringColor
-                }
-            }
-            if (unit.alive && frame.observation.scenarioId == "p006-construction") {
-                frame.observation.factoryQueues.firstOrNull { it.factoryId == unit.unitId }?.items?.firstOrNull()?.let { head ->
-                    shapes.color = Color(.68f, .3f, .82f, 1f)
-                    shapes.line(x - radius, y - radius - 5f, x - radius + 2f * radius * head.progress, y - radius - 5f)
-                    shapes.color = ringColor
-                }
-            }
-            if (isSelected) {
-                if (unit.alive && unit.constructionProgress >= 1f && unit.ownerPlayerId == frame.observation.playerId)
-                    resources.units.getValue(unit.typeId).repairRange?.let { range ->
-                        shapes.color = Color(.25f, .65f, .45f, 1f)
-                        shapes.circle(projection.x(unit.position.x), projection.y(unit.position.y),
-                            (range * projection.scale).toFloat(), 96)
-                    }
-                if (drawLegacyRallyAndPatrol && unit.ownerPlayerId == frame.observation.playerId) {
-                    shapes.color = Color.CYAN
-                    var stored: Position? = unit.position
-                    for (task in unit.tasks) if (task.kind == com.rustedwarfare.reforge.core.sim.UnitTaskKind.PATROL) {
-                        val point = checkNotNull(task.target)
-                        val px = projection.x(point.x); val py = projection.y(point.y)
-                        shapes.circle(px, py, 4f, 16)
-                        stored?.let { shapes.line(projection.x(it.x), projection.y(it.y), px, py) }
-                        stored = point
-                    }
-                    shapes.color = ringColor
-                }
-                shapes.color = ringColor
-                var previous = unit.position
-                for (point in unit.pathPoints) {
-                    shapes.line(projection.x(previous.x), projection.y(previous.y), projection.x(point.x), projection.y(point.y))
-                    previous = point
-                }
-                unit.moveTarget?.let { target ->
-                    val tx = projection.x(target.x); val ty = projection.y(target.y)
-                    shapes.line(tx - 5, ty, tx + 5, ty); shapes.line(tx, ty - 5, tx, ty + 5)
-                }
-            }
-        }
-        construction?.let { preview ->
-            shapes.color = when (preview.state) {
-                PlacementState.CLEAR -> Color.GREEN
-                PlacementState.BLOCKED -> Color.RED
-                PlacementState.UNEXPLORED -> Color.GRAY
-            }
-            val tw = resources.tileWidth.toDouble()
-            val th = resources.tileHeight.toDouble()
-            val cellDrawW = (tw * projection.scale).toFloat()
-            val cellDrawH = (th * projection.scale).toFloat()
-            for ((col, row) in preview.cells) shapes.rect(
-                projection.x(col * tw),
-                projection.y((row + 1) * th),
-                cellDrawW,
-                cellDrawH,
-            )
-        }
-        groundAction?.let { preview ->
-            val blastColor = if (preview.valid) UiTokens.RUST else UiTokens.FOE
-            shapes.color = blastColor
-            val sourceX = projection.x(preview.source.x); val sourceY = projection.y(preview.source.y)
-            if (preview.minimumRange > 0.0) {
-                shapes.setColor(blastColor.r, blastColor.g, blastColor.b, 0.35f)
-                shapes.circle(sourceX, sourceY, (preview.minimumRange * projection.scale).toFloat(), 96)
-                shapes.color = blastColor
-            }
-            if (preview.maximumRange > 0.0)
-                shapes.circle(sourceX, sourceY, (preview.maximumRange * projection.scale).toFloat(), 192)
-            val x = projection.x(preview.position.x); val y = projection.y(preview.position.y)
-            if (preview.areaRadius > 0.0) {
-                val outerR = (preview.areaRadius * projection.scale).toFloat()
-                drawDashedCircle(shapes, x, y, outerR, dashArcPx = 9f, gapArcPx = 6f)
-                drawDashedCircle(shapes, x, y, outerR + 1f, dashArcPx = 9f, gapArcPx = 6f)
-                val innerR = ((preview.areaRadius - 30.0) * projection.scale).toFloat()
-                if (innerR > 4f) {
-                    shapes.setColor(blastColor.r, blastColor.g, blastColor.b, 0.35f)
-                    drawDashedCircle(shapes, x, y, innerR, dashArcPx = 6f, gapArcPx = 6f)
-                    shapes.color = blastColor
-                }
-            }
-            val cross = if (preview.areaRadius > 0.0) 14f else 7f
-            shapes.line(x - cross, y, x + cross, y); shapes.line(x, y - cross, x, y + cross)
-        }
-        drawBlink(shapes, frame.observation)
-        for (effect in nuclearPresentation.project(frame.observation)) {
-            val x=projection.x(effect.center.x)
-            val y=projection.y(effect.center.y)+(effect.height*projection.scale).toFloat()
-            val radius=(effect.radius*projection.scale).toFloat()
-            when (effect.kind) {
-                NuclearEffectKind.TRAIL -> {
-                    shapes.setColor(.55f,.52f,.44f,effect.alpha)
-                    shapes.circle(x,y,radius,12)
-                }
-                NuclearEffectKind.LAUNCH -> {
-                    shapes.setColor(1f,.72f,.2f,effect.alpha)
-                    shapes.circle(x,y,radius,32)
-                    shapes.line(x-radius,y,x+radius,y);shapes.line(x,y-radius,x,y+radius)
-                }
-                NuclearEffectKind.INTERCEPTION -> {
-                    shapes.setColor(1f, .94f, .7f, effect.alpha)
-                    shapes.circle(x, y, radius, 24)
-                    shapes.circle(x, y, radius * .5f, 16)
-                }
-                NuclearEffectKind.EXPLOSION -> {
-                    shapes.setColor(1f,.88f,.48f,effect.alpha)
-                    shapes.circle(x,y,radius,64)
-                    shapes.circle(x,y,radius*.65f,48)
-                    for (i in 0..7) {
-                        val a=i*Math.PI/4
-                        val dx=(kotlin.math.cos(a)*radius).toFloat();val dy=(kotlin.math.sin(a)*radius).toFloat()
-                        shapes.line(x+dx*.25f,y+dy*.25f,x+dx,y+dy)
-                    }
-                }
-            }
-        }
-        shapes.color = Color.YELLOW
-        for (projectile in frame.observation.projectiles) {
-            if (projectile.beam != null || specialVisuals.hasProjectileSprite(projectile)) continue
-            val x = projection.x(projectile.position.x)
-            val y = projection.y(projectile.position.y) + (projectile.height * projection.scale).toFloat()
-            val areaRadius = projectile.areaRadius
-            val appearance = projectile.appearance
-            if (appearance == ProjectileAppearance.MECH_FLAME) continue
-            if (appearance == ProjectileAppearance.NUCLEAR && areaRadius == null) {
-                shapes.color = Color.DARK_GRAY
-                shapes.ellipse(x - 5f, projection.y(projectile.position.y) - 2f, 10f, 4f, 16)
-                shapes.color = Color.LIGHT_GRAY
-                shapes.line(x, y - 4f, x, y + 5f)
-            }
-            shapes.setColor(appearance.red / 255f, appearance.green / 255f, appearance.blue / 255f, 1f)
-            val lightning = projectile.lightning
-            if (lightning != null) shapes.line(x, y, projection.x(lightning.end.x),
-                projection.y(lightning.end.y) + (lightning.endHeight * projection.scale).toFloat())
-            else if (areaRadius == null) shapes.circle(x, y, appearance.drawSize, 8)
-            else if (areaRadius > 0f) shapes.circle(x, y, (areaRadius * projection.scale).toFloat(), 48)
-        }
-        val now = System.nanoTime()
-        if (impactSample != frame.observation.sampleId) {
-            impactSample = frame.observation.sampleId
-            for (event in frame.observation.projectileEvents) {
-                if (event.appearance == ProjectileAppearance.MECH_FLAME) {
-                    val smoke = event.kind == "born" && (event.token.hashCode() and Int.MAX_VALUE) % 10 < 3
-                    if (smoke || event.kind == "impact")
-                        flameParticles[event.token + event.kind] = FlameParticle(event.position, event.height, now, smoke)
-                    continue
-                }
-                if (event.kind != "impact" || event.beam != null) continue
-                val large = event.appearance == ProjectileAppearance.BOMBER_BOMB
-                val height = if (large || event.appearance == ProjectileAppearance.BOMBER_DEPTH_CHARGE) event.height else 0.0
-                impacts[event.token] = Impact(event.position, height, now, large)
-            }
-        }
-        fun duration(impact: Impact) = if (impact.large) 400_000_000L else 180_000_000L
-        impacts.entries.removeAll { now - it.value.started > duration(it.value) }
-        shapes.color = Color.ORANGE
-        for (impact in impacts.values) {
-            val fraction = (now - impact.started).toDouble() / duration(impact)
-            val radius = (3.0 + 9.0 * fraction) * if (impact.large) 2.6 * projection.scale else 1.0
-            shapes.circle(projection.x(impact.position.x), projection.y(impact.position.y) + (impact.height * projection.scale).toFloat(),
-                radius.toFloat(), 16)
-        }
-        shapes.color = Color.CYAN
-        for (beam in resources.defenseBeams(frame.observation)) {
-            shapes.line(projection.x(beam.start.x), projection.y(beam.start.y), projection.x(beam.end.x), projection.y(beam.end.y))
-        }
-        shapes.color = Color.GREEN
-        for (beam in resources.nanoBeams(frame.observation)) {
-            shapes.line(projection.x(beam.start.x), projection.y(beam.start.y), projection.x(beam.end.x), projection.y(beam.end.y))
-        }
-        box?.let { (start, end) ->
-            val x1 = projection.x(start.x); val x2 = projection.x(end.x)
-            val y1 = projection.y(start.y); val y2 = projection.y(end.y)
-            shapes.color = Color(0.45f, 0.91f, 0.65f, 1f)
-            shapes.rect(minOf(x1, x2), minOf(y1, y2), abs(x1 - x2), abs(y1 - y2))
-        }
+        overlayRenderer.drawOverlay(
+            shapes = shapes,
+            context = frameContext(frame),
+            selectedIds = selectedIds,
+            box = box,
+            construction = construction,
+            groundAction = groundAction,
+            primaryId = primaryId,
+            drawLegacyRallyAndPatrol = drawLegacyRallyAndPatrol,
+        )
     }
 
     fun drawFlameEffects(shapes: ShapeRenderer, frame: SandboxFrame) {
-        val now = System.nanoTime()
-        flameParticles.values.removeAll { now - it.started > 350_000_000L }
-        val shots = frame.observation.projectiles.filter { it.appearance == ProjectileAppearance.MECH_FLAME }
-        if (shots.isEmpty() && flameParticles.isEmpty()) return
-        val scale = projection.scale.toFloat()
-        val gl = Gdx.gl
-        val wasBlending = gl.glIsEnabled(GL20.GL_BLEND)
-        gl.glEnable(GL20.GL_BLEND)
-        gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
-        shapes.begin(ShapeRenderer.ShapeType.Filled)
-        try {
-            for (shot in shots) {
-                val x = projection.x(shot.position.x)
-                val y = projection.y(shot.position.y) + shot.height.toFloat() * scale
-                shapes.setColor(.92f, .25f, .035f, .64f)
-                shapes.circle(x, y, 4.1f * scale, 12)
-                shapes.setColor(1f, .67f, .18f, .94f)
-                shapes.circle(x, y, 2.5f * scale, 10)
-                shapes.setColor(1f, .94f, .64f, 1f)
-                shapes.circle(x, y, 1.1f * scale, 8)
-            }
-            for (particle in flameParticles.values) {
-                val age = ((now - particle.started).toDouble() / 350_000_000L).toFloat()
-                val x = projection.x(particle.position.x)
-                val y = projection.y(particle.position.y) + (particle.height.toFloat() + 6f * age) * scale
-                if (particle.smoke) shapes.setColor(.36f, .29f, .24f, .65f * (1f - age))
-                else shapes.setColor(1f, .44f + .25f * (1f - age), .1f, 1f - age)
-                shapes.circle(x, y, (3f + age * 6f) * scale, 12)
-            }
-        } finally {
-            shapes.end()
-            if (!wasBlending) gl.glDisable(GL20.GL_BLEND)
-        }
+        overlayRenderer.drawFlameEffects(shapes, frameContext(frame))
     }
+
+    private fun ensureMinimapSync(): MinimapTextureSync = minimapSync ?: MinimapTextureSync(
+        widthTiles = resources.widthTiles,
+        heightTiles = resources.heightTiles,
+        visualLayers = resources.visualLayers,
+        tileColors = tileAverageColors,
+        resourcePoolFlags = resourcePoolFlags,
+    ).also { minimapSync = it }
 
     private fun syncMinimapTexture(frame: SandboxFrame): Texture? {
         val w = resources.widthTiles
         val h = resources.heightTiles
         if (w <= 0 || h <= 0) return null
-        val existingTex = minimapTexture
-        val terrainList = frame.terrain
-        if (existingTex != null && minimapLastTerrainRef === terrainList) {
-            return existingTex
-        }
-        val cellCount = w * h
         val pixmap = minimapPixmap ?: Pixmap(w, h, Pixmap.Format.RGBA8888).also {
             it.blending = Pixmap.Blending.None
             it.setColor(0f, 0f, 0f, 1f)
             it.fill()
             minimapPixmap = it
         }
-        val stateCache = minimapVisibilityState ?: ByteArray(cellCount) { -1 }.also { minimapVisibilityState = it }
-        val gidCache = minimapGroundSnapshot ?: IntArray(cellCount) { -1 }.also { minimapGroundSnapshot = it }
-        var dirty = existingTex == null
-
-        for (i in 0 until terrainList.size) {
-            val cell = terrainList[i]
-            val col = cell.column
-            val row = cell.row
-            if (col !in 0 until w || row !in 0 until h) continue
-            val index = row * w + col
-            val stateByte: Byte = when {
-                !cell.known -> 0
-                cell.visible -> 2
-                else -> 1
-            }
-            val cleanGid = cell.gid?.let { GroundRules.stripFlipFlags(it) } ?: 0
-            if (stateCache[index] == stateByte && gidCache[index] == cleanGid) continue
-            stateCache[index] = stateByte
-            gidCache[index] = cleanGid
-            val rgba = when (stateByte.toInt()) {
-                0 -> 0x000000FF // Unexplored -> solid black
-                else -> {
-                    val full = TerrainTileColorSampler.compositeCellRgb(
-                        cellIndex = index,
-                        groundGid = cleanGid,
-                        visualLayers = resources.visualLayers,
-                        tileColors = tileAverageColors,
-                        isResourcePool = index < resourcePoolFlags.size && resourcePoolFlags[index],
-                    )
-                    if (stateByte.toInt() == 2) full else TerrainTileColorSampler.darkenRgba(full, 0.45f)
-                }
-            }
+        val syncer = ensureMinimapSync()
+        val dirty = syncer.sync(frame) { col, row, rgba ->
             pixmap.drawPixel(col, row, rgba)
-            dirty = true
         }
-        minimapLastTerrainRef = terrainList
-
-        val tex = existingTex
+        val tex = minimapTexture
         if (tex == null) {
-            val created = Texture(pixmap).also {
+            return Texture(pixmap).also {
                 it.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest)
                 owned += it
                 minimapTexture = it
             }
-            return created
         }
         if (dirty) {
             tex.draw(pixmap, 0, 0)
@@ -1721,7 +1497,6 @@ class SandboxGraphics private constructor(
     }
 
     fun drawMinimap(shapes: ShapeRenderer, frame: SandboxFrame, batch: SpriteBatch? = null) {
-        val view = minimap.frame(frame)
         val area = minimap.area
         val well = minimapWellArea
         if (batch != null) {
@@ -1738,7 +1513,25 @@ class SandboxGraphics private constructor(
                 batch.end()
             }
             shapes.begin(ShapeRenderer.ShapeType.Filled)
+            val units = frame.observation.units
+            var lastRgb = Int.MIN_VALUE
+            for (i in 0 until units.size) {
+                val unit = units[i]
+                if (!unit.alive || unit.attachment != null) continue
+                val rgb = resources.playerColorRgb(unit.ownerPlayerId)
+                if (rgb != lastRgb) {
+                    shapes.setColor(
+                        ((rgb ushr 16) and 0xFF) / 255f,
+                        ((rgb ushr 8) and 0xFF) / 255f,
+                        (rgb and 0xFF) / 255f,
+                        1f,
+                    )
+                    lastRgb = rgb
+                }
+                shapes.rect(minimap.x(unit.position.x) - 2f, minimap.y(unit.position.y) - 2f, 4f, 4f)
+            }
         } else {
+            val view = minimap.frame(frame)
             shapes.begin(ShapeRenderer.ShapeType.Filled)
             shapes.color = Color.BLACK
             shapes.rect(area.left.toFloat(), area.bottom.toFloat(), area.width.toFloat(), area.height.toFloat())
@@ -1764,10 +1557,16 @@ class SandboxGraphics private constructor(
                 shapes.rect(minimap.x(cell.column.toDouble() * resources.tileWidth),
                     minimap.y((cell.row + 1.0) * resources.tileHeight), width, height)
             }
-        }
-        for (unit in view.units) {
-            shapes.color = resources.playerColor(unit.owner)
-            shapes.rect(minimap.x(unit.position.x) - 2f, minimap.y(unit.position.y) - 2f, 4f, 4f)
+            for (unit in view.units) {
+                val rgb = resources.playerColorRgb(unit.owner)
+                shapes.setColor(
+                    ((rgb ushr 16) and 0xFF) / 255f,
+                    ((rgb ushr 8) and 0xFF) / 255f,
+                    (rgb and 0xFF) / 255f,
+                    1f,
+                )
+                shapes.rect(minimap.x(unit.position.x) - 2f, minimap.y(unit.position.y) - 2f, 4f, 4f)
+            }
         }
         shapes.end()
         shapes.begin(ShapeRenderer.ShapeType.Line)
@@ -1781,64 +1580,6 @@ class SandboxGraphics private constructor(
         shapes.setColor(0.95f, 0.98f, 0.96f, 1f)
         shapes.rect(vx1, vy1, vx2 - vx1, vy2 - vy1)
         shapes.end()
-    }
-
-    private fun drawDashedCircle(shapes: ShapeRenderer, cx: Float, cy: Float, radius: Float, dashArcPx: Float, gapArcPx: Float) {
-        if (radius <= 1f) return
-        val circumference = (2.0 * kotlin.math.PI * radius).toFloat()
-        val stepPx = (dashArcPx + gapArcPx).coerceAtLeast(2f)
-        val count = (circumference / stepPx).toInt().coerceIn(16, 180)
-        val period = (2.0 * kotlin.math.PI / count).toFloat()
-        val dashAngle = period * (dashArcPx / stepPx)
-        for (i in 0 until count) {
-            val a0 = i * period
-            val a1 = a0 + dashAngle
-            val mid = (a0 + a1) * 0.5f
-            val x0 = cx + kotlin.math.cos(a0.toDouble()).toFloat() * radius
-            val y0 = cy + kotlin.math.sin(a0.toDouble()).toFloat() * radius
-            val xm = cx + kotlin.math.cos(mid.toDouble()).toFloat() * radius
-            val ym = cy + kotlin.math.sin(mid.toDouble()).toFloat() * radius
-            val x1 = cx + kotlin.math.cos(a1.toDouble()).toFloat() * radius
-            val y1 = cy + kotlin.math.sin(a1.toDouble()).toFloat() * radius
-            shapes.line(x0, y0, xm, ym)
-            shapes.line(xm, ym, x1, y1)
-        }
-    }
-
-    private fun drawBlink(shapes: ShapeRenderer, observation: PlayerObservation) {
-        val step = observation.stepIndex
-        fun charge(unit: UnitObservation) = unit.unitActions?.queue?.firstOrNull { it.name == "blinkQueued" ||
-            it.name == "blink" && unit.attachmentOverview == null }
-        if (observation.sampleId != blinkSample) {
-            blinkSample = observation.sampleId
-            for (unit in observation.units) {
-                if (charge(unit) != null) blinkOrigins[unit.unitId] = unit.position
-                if (observation.events.any { it.kind == "teleported" && it.unitId == unit.unitId } &&
-                    blinkFlashes[unit.unitId]?.step != step) {
-                    val origin = blinkOrigins.remove(unit.unitId) ?: unit.position
-                    blinkFlashes[unit.unitId] = BlinkFlash(origin, unit.position, step)
-                }
-            }
-            val charging = observation.units.filter { it.alive && charge(it) != null }.mapTo(hashSetOf()) { it.unitId }
-            blinkOrigins.keys.retainAll(charging)
-            blinkFlashes.values.removeAll { step - it.step >= 36 }
-        }
-        shapes.setColor(.07f, .93f, .95f, 1f)
-        for (unit in observation.units) {
-            val charge = charge(unit) ?: continue
-            val radius = (24 + charge.progress * 25) * projection.scale.toFloat()
-            val x = projection.x(unit.position.x)
-            val y = projection.y(unit.position.y)
-            shapes.circle(x, y, radius, 40)
-            shapes.circle(x, y, radius * .78f, 32)
-        }
-        for (flash in blinkFlashes.values) {
-            val progress = (step - flash.step) / 36f
-            shapes.setColor(.07f, .93f, .95f, 1f - progress)
-            val radius = (20 + 38 * progress) * projection.scale.toFloat()
-            for (point in listOf(flash.from, flash.to))
-                shapes.circle(projection.x(point.x), projection.y(point.y), radius, 40)
-        }
     }
 
     override fun close() {
@@ -1857,18 +1598,23 @@ class SandboxGraphics private constructor(
         minimapPixmap?.let { pm ->
             try { pm.dispose() } catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
         }
+        fogMaskPixmap?.let { pm ->
+            try { pm.dispose() } catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
+        }
         playerColorShader?.let { sp ->
             try { sp.dispose() } catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
         }
         terrainSpriteCache?.let { sc ->
             try { sc.dispose() } catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
         }
-        terrainSpriteCache = null; terrainCacheSourceRef = null; terrainChunkIds = IntArray(0)
+        terrainSpriteCache = null; terrainCacheBuilt = false; terrainChunkIds = IntArray(0); terrainSpriteCacheBuildCount = 0
         playerColorShader = null
-        minimapPixmap = null; minimapTexture = null; minimapVisibilityState = null; minimapGroundSnapshot = null
+        minimapPixmap = null; minimapTexture = null; minimapSync = null
+        fogMaskPixmap = null; fogMaskTexture = null
+        cachedFrameContext = null
         owned.clear(); tiles.clear(); tileAverageColors.clear(); loadedTerrainTextureCount = 0
         units.clear(); compositeUnitIcons.clear(); turrets.clear(); namedTurrets.clear(); corpses.clear(); backs.clear()
-        legs.clear(); feet.clear(); impacts.clear(); specialVisuals.clear()
+        legs.clear(); feet.clear(); overlayRenderer.clear(); specialVisuals.clear()
         failure?.let { throw it }
     }
 }

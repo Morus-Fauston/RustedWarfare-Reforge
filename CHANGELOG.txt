@@ -1,3 +1,10 @@
+v0.7.3 (2026-12-02 06:15)
+  架构改进: 重构 SandboxFrame 与 SandboxSession.makeFrame 直接持有分块 COW KnowledgeSnapshot（或静态底图数组）彻底消除每帧全图 List.equals 与 TerrainFrameCell 重建；新增单帧 BattlefieldFrameContext 共享唯一 unitsById/weaponsByUnitId 并接入保守视口 AABB 剔除；抽取 TerrainFogMaskSync 与 MinimapTextureSync 消费分块知识增量，使战争迷雾下常驻保留分块静态地形 SpriteCache 叠加三态遮罩并按脏块增量更新小地图像素
+  体验优化: 合流 SandboxGraphics.drawOverlay 与 TacticalBattlefieldOverlay 为 BattlefieldOverlayRenderer，消除集结点/建造连线 O(U²)、瞬移 O(U×E)、循环内 Color 分配与 glIsEnabled(GL_BLEND) 同步回读；实现加力尾迹与核弹特效空闲帧零分配快径，并预注册充能光效原始路径消除每帧 Path.normalize
+  技术: 新增客户端无 GL 增量/视口剔除单测与 350x350 真 GL 迷雾缓存及实拍验证；通过全量 :client:test（222 套件 778/778）、:pc:test（72 套件 266/266）、:android:testDebugUnitTest（1 套件 2/2）与双根 workspace_layout.py（:core 与 phase-seven-sandbox 零改动），经独立全新上下文真 GL 视觉审阅与非作者代码整审双 APPROVE（0 Blocking）
+
+====
+
 v0.7.2 (2026-12-02 05:06)
   架构改进: 打通 VisionCoverage/AutomaticVision/PlayerTerrainKnowledge 原始 IntArray 视野增量通道与静止单位量化缓存及底图数组复用，使迷雾知识按边缘变动格 O(Δ) 更新；抽出 AuthorizedTerrainSpace 深模块收拢无迷雾与席位规划地形缓存，消除普通揭雾双重更新并在同拍揭雾加建筑变动时保留净空与门洞拓扑缓存
   体验优化: PlayerObservationFrame 直传只读 BuildingKnowledge 消除全图 Pair 装箱，开放 KnowledgeSnapshot 分块只读增量接口使授权地形掩码按脏块与建筑差异增量修补；按 reforge.validate.strict 分级 StepState.validate 保留全部生产有限性/越界门禁，消除 ProductionLedger 多重 Map/队列拷贝、MissileTargetIndex 桶表装箱、无挂件母体全图扫描及 SimulationContext 步内迭代列表与高度闭包分配

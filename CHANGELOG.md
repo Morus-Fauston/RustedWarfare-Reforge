@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.7.3 (2026-12-02 06:15)
+
+### 架构改进
+
+- **零全图重建 `SandboxFrame` 与单帧共享 `BattlefieldFrameContext`（`SandboxFrame`、`SandboxSession`、`BattlefieldFrameContext`、`UnitSceneProjector`、`MatchMessageFeed`）**：
+  - 重构 `SandboxFrame` 与 `SandboxSession.makeFrame()` 直接持有分块 COW `KnowledgeSnapshot`（或无迷雾/局后全图回放下的共享静态 `groundGids`），通过标量版本号比对彻底移除每帧 `122,500` 格 `List.equals` 与 `TerrainFrameCell` 列表重建，对外保留零急切分配的只读 `RandomAccess` 视图兼容测试与诊断；
+  - 新增单帧 `BattlefieldFrameContext` 与 `SandboxFrame` 惰性共享 `unitsById` / `weaponsByUnitId`，在 `UnitSceneProjector`、`BattlefieldOverlayRenderer`、点防御/纳米光束、`SandboxGraphics` 与 `MatchMessageFeed` 之间复用唯一单位索引（消除同帧 5 次 `HashMap` 重建），并为屏外单位（含母体锚定的模块化挂件与飞机高度外延）及贴图/几何弹体接入保守视口 AABB 裁剪。
+- **迷雾下常驻静态地形 `SpriteCache`、`TerrainFogMaskSync` 与 `MinimapTextureSync` 深模块（`TerrainFogMaskSync`、`MinimapTextureSync`、`SandboxGraphics`）**：
+  - 抽取无 GL 依赖的 `TerrainFogMaskSync` 与 `MinimapTextureSync` 深模块直接消费 `KnowledgeSnapshot.forEachCellChangeFrom` 脏块增量通道：遭遇战开启战争迷雾时常驻保留分块静态地形 `SpriteCache`（零销毁重建），全黑未探索区块直接跳过 `SpriteCache.draw`，混合区块叠加三态迷雾遮罩纹理（未探黑雾不透底、已探暗雾 ~30% 亮度、可见全亮）；
+  - 小地图仅增量更新变化块像素并缓存每格全亮合成色免重复多层叠色，纹理绘制路径移除冗余的 `MinimapFrame` 列表与 `Color` 新建。
+
+### 体验优化
+
+- **战场覆盖层合流为 `BattlefieldOverlayRenderer` 与特效空闲帧零分配（`BattlefieldOverlayRenderer`、`TacticalBattlefieldOverlay`、`AfterburnTrailPresentation`、`NuclearPresentation`、`UnitSpecialVisualRenderer`、`SandboxRenderResources`）**：
+  - 将 `SandboxGraphics.drawOverlay` 与 `TacticalBattlefieldOverlay` 合流至 `BattlefieldOverlayRenderer`，将集结点与建造/回收目标连线降为 `O(1)` 查表，将瞬移闪现改为单遍事件归集与空闲早退，新增 `selectionRingColorRgb` 清除热循环 `Color` 分配，并移除同步阻塞驱动的 `glIsEnabled(GL_BLEND)` 回读；
+  - 为 `AfterburnTrailPresentation` 与 `NuclearPresentation` 增加空闲帧 `emptyList()` 零分配快径，并在 `UnitSpecialVisualRenderer` 加载期预建原始路径映射消除每帧 `Path.toAbsolutePath().normalize()`。
+
+### 技术
+
+- **客户端增量基准、真 GL 实拍与双独立审阅**：新增无 GL 单测与 `350×350` 原版大地图真 GL 验证套件（验证迷雾边缘推进仅扫描脏块、静态地形 `SpriteCache` 常驻构建次数恒为 1、《展览长廊》合批不变量守恒）；通过全量 `:client:test`（222 套件 778/778）、`:pc:test`（72 套件 266/266）、`:android:testDebugUnitTest`（1 套件 2/2）及双根 `workspace_layout.py`（`:core` 与 `phase-seven-sandbox/**` 零改动），经全新上下文独立真 GL 视觉目视审阅与全新上下文非作者代码整审及定向复核双 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.7.2 (2026-12-02 05:06)
 
 ### 架构改进

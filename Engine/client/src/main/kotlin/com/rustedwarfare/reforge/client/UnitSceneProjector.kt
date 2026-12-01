@@ -354,10 +354,42 @@ object UnitSceneProjector {
         resources: SandboxRenderResources,
         projection: MapProjection,
         selectedIds: Set<String> = emptySet(),
+    ): ProjectedScene = projectSceneInternal(
+        observation = observation,
+        unitsById = indexUnitsById(observation),
+        weaponsByUnitId = indexWeaponsByUnitId(observation),
+        resources = resources,
+        projection = projection,
+        selectedIds = selectedIds,
+        cullContext = null,
+    )
+
+    internal fun projectScene(
+        context: BattlefieldFrameContext,
+        resources: SandboxRenderResources,
+        projection: MapProjection,
+        selectedIds: Set<String> = emptySet(),
+        cullOffscreen: Boolean = true,
+    ): ProjectedScene = projectSceneInternal(
+        observation = context.observation,
+        unitsById = context.unitsById,
+        weaponsByUnitId = context.weaponsByUnitId,
+        resources = resources,
+        projection = projection,
+        selectedIds = selectedIds,
+        cullContext = if (cullOffscreen) context else null,
+    )
+
+    private fun projectSceneInternal(
+        observation: PlayerObservation,
+        unitsById: Map<String, UnitObservation>,
+        weaponsByUnitId: Map<String, List<VisibleUnitWeapon>>,
+        resources: SandboxRenderResources,
+        projection: MapProjection,
+        selectedIds: Set<String>,
+        cullContext: BattlefieldFrameContext?,
     ): ProjectedScene {
         val units = observation.units
-        val unitsById = indexUnitsById(observation)
-        val weaponsByUnitId = indexWeaponsByUnitId(observation)
         val layerBuckets = Array(LAYER_COUNT) { ArrayList<ProjectedUnit>() }
         val allProjected = ArrayList<ProjectedUnit>(units.size)
 
@@ -365,6 +397,11 @@ object UnitSceneProjector {
             val unit = units[i]
             val definition = resources.units.getValue(unit.typeId)
             if (!definition.isDrawn(unit)) continue
+            if (cullContext != null) {
+                val anchorUnit = unit.attachment?.let { unitsById[it.parentUnitId] } ?: unit
+                val anchorDef = if (anchorUnit === unit) definition else resources.units.getValue(anchorUnit.typeId)
+                if (!cullContext.isUnitInViewport(anchorUnit, anchorDef)) continue
+            }
             val unitWeapons = weaponsByUnitId[unit.unitId].orEmpty()
             var mainBodyWeapon: VisibleUnitWeapon? = null
             var amphBodyWeapon: VisibleUnitWeapon? = null
