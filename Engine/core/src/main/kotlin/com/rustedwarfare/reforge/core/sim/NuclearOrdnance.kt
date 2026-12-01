@@ -40,7 +40,7 @@ internal object NuclearOrdnance {
     }
 
     private fun OrdnanceState.hasQueueRoom(action: OrdnanceAction): Boolean =
-        ammo.toLong() + queue.count { it.action == action } < action.queueLimit
+        CustomUnitActions.AmmoQueueEffect.hasRoom(ammo, queue.count { it.action == action }, action.queueLimit)
 
     fun observe(unit: MutableUnit, nukesEnabled: Boolean = true): UnitActionsObservation? {
         val kind = unit.definition.nuclearSilo?.kind ?: return null
@@ -75,15 +75,16 @@ internal object NuclearOrdnance {
             val index = state.queue.indexOfLast { it.action == action }
             if (index < 0) return reject("unit-action-not-queued")
             val paid = state.queue[index]
-            val refunded = ledger.refund(unit.ownerPlayerId, paid.action.cost)
-            unit.ordnance = state.copy(ammo = if (launch) Math.addExact(state.ammo, 1) else state.ammo,
+            val refunded = CustomUnitActions.AmmoQueueEffect.refund(ledger, unit.ownerPlayerId, paid.action.cost)
+            unit.ordnance = state.copy(ammo = if (launch) CustomUnitActions.AmmoQueueEffect.incrementAmmo(state.ammo) else state.ammo,
                 queue = state.queue.filterIndexed { i, _ -> i != index })
             return OrdnanceChange(refunded)
         }
         if (!nukesEnabled && kind == NuclearSiloKind.LAUNCHER) return reject("nukes-disabled")
         if (!launch) {
             if (!state.hasQueueRoom(action)) return reject("ammo-queue-limit")
-            val paid = ledger.charge(unit.ownerPlayerId, action.cost) ?: return reject("insufficient-funds")
+            val paid = CustomUnitActions.AmmoQueueEffect.charge(ledger, unit.ownerPlayerId, action.cost)
+                ?: return reject("insufficient-funds")
             unit.ordnance = state.copy(queue = state.queue + PendingOrdnance(action))
             return OrdnanceChange(paid)
         }
@@ -130,20 +131,28 @@ internal object NuclearOrdnance {
             val difference = ScreenPlane.difference(ScreenPlane.desired(unit.position, checkNotNull(head.target)), heading)
             state = state.copy(turretHeading = ScreenPlane.normalize(heading + difference.coerceIn(-40.0 * delta, 40.0 * delta)))
         }
-        val progress = head.progress + head.action.rate * delta.toFloat()
-        require(progress.isFinite()) { "Ordnance progress must remain finite" }
-        if (progress < 1f) {
-            unit.ordnance = state.copy(queue = listOf(head.copy(progress = progress)) + state.queue.drop(1))
+        val nextProgress = CustomUnitActions.AmmoQueueEffect.advanceHead(
+            head.progress,
+            head.action.rate,
+            delta.toFloat(),
+            "Ordnance progress",
+        )
+        if (nextProgress != null) {
+            unit.ordnance = state.copy(queue = listOf(head.copy(progress = nextProgress)) + state.queue.drop(1))
             return null
         }
-        unit.ordnance = state.copy(ammo = if (open) state.ammo else Math.addExact(state.ammo, 1),
-            queue = state.queue.drop(1))
+        unit.ordnance = state.copy(
+            ammo = if (open) state.ammo else CustomUnitActions.AmmoQueueEffect.incrementAmmo(state.ammo),
+            queue = state.queue.drop(1),
+        )
         return head
     }
 
     fun discard(unit: MutableUnit, ledger: ProductionLedger): ProductionLedger {
         var refunded = ledger
-        for (item in unit.ordnance.queue) refunded = refunded.refund(unit.ownerPlayerId, item.action.cost)
+        for (item in unit.ordnance.queue) {
+            refunded = CustomUnitActions.AmmoQueueEffect.refund(refunded, unit.ownerPlayerId, item.action.cost)
+        }
         unit.ordnance = OrdnanceState()
         return refunded
     }

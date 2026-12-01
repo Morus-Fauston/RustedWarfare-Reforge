@@ -23,6 +23,22 @@ import com.rustedwarfare.reforge.core.navigation.*
 internal class CombatSimulation(private val context: SimulationContext) {
     private var cachedTeamsPlayers: List<Player>? = null
     private var cachedTeamsByPlayer: Map<String, String?> = emptyMap()
+    private var stepOwnerBounds: Map<String, DoubleArray>? = null
+    private var stepInitialUnitCount: Int = -1
+
+    internal fun beginStepOwnerBounds(ownerBounds: Map<String, DoubleArray>, initialUnitCount: Int) {
+        stepOwnerBounds = ownerBounds
+        stepInitialUnitCount = initialUnitCount
+    }
+
+    internal fun notifyUnitDisplacedOutsideBounds() {
+        stepOwnerBounds = null
+    }
+
+    internal fun endStepOwnerBounds() {
+        stepOwnerBounds = null
+        stepInitialUnitCount = -1
+    }
 
     private fun teamsByPlayer(players: List<Player>): Map<String, String?> {
         if (cachedTeamsPlayers !== players) {
@@ -160,13 +176,13 @@ internal class CombatSimulation(private val context: SimulationContext) {
         val contract = checkNotNull(input.combatContract)
         val actorId = checkNotNull(unit.objectId)
         OrdinaryWeapon.idle(contract.worldSeed, context.combatFrame, actorId, unit, delta)
-        val ownerBoxes = context.stepOwnerBounds
+        val ownerBoxes = stepOwnerBounds
         if (ownerBoxes != null && !hasAnyHostileOnMap && unit.headTask?.kind != UnitTaskKind.PATROL &&
             unit.attackCommand == null && preferredTarget == null && state.targetId == null
         ) {
             return
         }
-        if (ownerBoxes != null && context.units.size == context.stepInitialUnitCount &&
+        if (ownerBoxes != null && context.units.size == stepInitialUnitCount &&
             unit.headTask?.kind != UnitTaskKind.PATROL && unit.attackCommand == null &&
             preferredTarget == null && state.targetId == null
         ) {
@@ -234,9 +250,9 @@ internal class CombatSimulation(private val context: SimulationContext) {
         val contract = checkNotNull(input.combatContract)
         val globalRange = UnitCombat.range(unit)
         val patrol = unit.tasks.firstOrNull()?.kind == UnitTaskKind.PATROL
-        val ownerBoxes = context.stepOwnerBounds
+        val ownerBoxes = stepOwnerBounds
         val skipSpatialScan = !patrol && preferredTarget == null && unit.attackCommand == null &&
-            ownerBoxes != null && context.units.size == context.stepInitialUnitCount && run {
+            ownerBoxes != null && context.units.size == stepInitialUnitCount && run {
                 val range = globalRange + 64.0
                 val ux = unit.position.x
                 val uy = unit.position.y
@@ -333,8 +349,7 @@ internal class CombatSimulation(private val context: SimulationContext) {
         val bomber = unit.definition.attackMovement == AttackMovementProfile.BOMBER
         val capturedOffset = if (bomber) Position(0.0, 0.0) else state.offset
         weapon.projectile.missile?.let { missile ->
-            val id = context.nextObjectId
-            context.nextObjectId = Math.addExact(context.nextObjectId, 1L)
+            val id = context.allocateObjectId()
             val missileAppearance = ProjectileAppearance.fromDescriptor(weapon.projectile.appearance, ProjectileAppearance.STANDARD)
             val projectile = MutableProjectile(
                 id,
@@ -380,7 +395,7 @@ internal class CombatSimulation(private val context: SimulationContext) {
                 ).also { state.randomCounter++ }
             val beamAppearance = ProjectileAppearance.fromDescriptor(weapon.projectile.appearance, ProjectileAppearance.AA_BEAM)
             val beam = previous ?: MutableProjectile(
-                context.nextObjectId,
+                context.allocateObjectId(),
                 unit.unitId,
                 target.unitId,
                 muzzle,
@@ -401,7 +416,6 @@ internal class CombatSimulation(private val context: SimulationContext) {
                 instantReuseLast = weapon.projectile.instantReuseLast,
                 lightning = weapon.projectile.lightning,
             ).also {
-                context.nextObjectId = Math.addExact(context.nextObjectId, 1L)
                 registerProjectile(it)
             }
             beam.targetUnitId = target.unitId
@@ -425,8 +439,7 @@ internal class CombatSimulation(private val context: SimulationContext) {
         // Flame emitters advance the shared source counter before release.
         val randomState = if (flame) checkNotNull(unit.combat) else state
         randomState.randomCounter = (randomState.randomCounter.toLong() + 1L + actorId).toInt()
-        val id = context.nextObjectId
-        context.nextObjectId = Math.addExact(context.nextObjectId, 1L)
+        val id = context.allocateObjectId()
         val scatter = if (flame) 0f else OrdinaryWeapon.sample(
             contract.worldSeed,
             context.combatFrame,
@@ -544,8 +557,7 @@ internal class CombatSimulation(private val context: SimulationContext) {
         }
         val guided = stage.guided
         val destination = if (guided) Position(spread(target.x, 2), spread(target.y, 3)) else target
-        val id = context.nextObjectId
-        context.nextObjectId = Math.addExact(id, 1L)
+        val id = context.allocateObjectId()
         val shot = MutableProjectile(
             id,
             source.unitId,
@@ -614,8 +626,7 @@ internal class CombatSimulation(private val context: SimulationContext) {
 
     fun updateProjectileInterception(unit: MutableUnit, input: Scenario) {
         val target = ProjectileInterception.target(unit, context.projectiles, context.units, input.players) ?: return
-        val id = context.nextObjectId
-        context.nextObjectId = Math.addExact(id, 1L)
+        val id = context.allocateObjectId()
         val shot = ProjectileInterception.launch(unit, target, id)
         registerProjectile(shot)
         context.pendingProjectileEvents += ProjectileEventObservation("born", projectileObservation(shot))
@@ -768,8 +779,7 @@ internal class CombatSimulation(private val context: SimulationContext) {
     private fun spawnExpiryPayload(parent: MutableProjectile) {
         val profile = parent.endOfLife ?: return
         if (parent.intercepted || parent.sourceUnitId !in context.units) return
-        val id = context.nextObjectId
-        context.nextObjectId = Math.addExact(id, 1L)
+        val id = context.allocateObjectId()
         val child = MutableProjectile(
             id,
             parent.sourceUnitId,
@@ -1084,16 +1094,16 @@ internal class CombatSimulation(private val context: SimulationContext) {
             for (cid in cargoIds) context.units[cid]?.let(context.spatialIndex::relocate)
         }
         context.missileTargets = context.missileTargets?.remove(target.unitId)
-        if (target.definition.production != null) {
-            if (checkNotNull(context.productionLedger).upgradeQueue(target.unitId).isNotEmpty())
+        val activeLedger = context.productionLedger
+        if (activeLedger != null && activeLedger.isActive(target.unitId)) {
+            if (activeLedger.upgradeQueue(target.unitId).isNotEmpty())
                 context.pendingEvents += Event("upgrade-refunded", target.unitId)
-            if (checkNotNull(context.productionLedger).queue(target.unitId).isNotEmpty())
+            if (activeLedger.queue(target.unitId).isNotEmpty())
                 context.pendingEvents += Event("production-refunded", target.unitId)
-            if (checkNotNull(context.productionLedger).actionQueue(target.unitId).any { it.cost > 0 })
+            if (activeLedger.actionQueue(target.unitId).any { it.cost > 0 })
                 context.pendingEvents += Event("unit-action-refunded", target.unitId)
-            context.productionLedger = checkNotNull(context.productionLedger).destroyFactory(target.unitId)
+            context.productionLedger = activeLedger.destroyFactory(target.unitId)
         }
-        context.matchRules.refundUpgrades(target)
         target.attackCommand = null
         target.bomberApproach = null
         target.taskQueue = UnitTaskQueue()
@@ -1117,8 +1127,7 @@ internal class CombatSimulation(private val context: SimulationContext) {
         target.definition.deathExplosion?.takeIf {
             target.constructionProgress >= 1f && (!it.nuclear || checkNotNull(context.currentScenario).nukesEnabled)
         }?.let { profile ->
-            val id = context.nextObjectId
-            context.nextObjectId = Math.addExact(id, 1L)
+            val id = context.allocateObjectId()
             val explosion = MutableProjectile(
                 id,
                 target.unitId,

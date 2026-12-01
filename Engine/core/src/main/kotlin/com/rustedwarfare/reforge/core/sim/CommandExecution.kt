@@ -283,28 +283,6 @@ internal class CommandExecution(private val context: SimulationContext) {
         return null
     }
 
-    private fun validateQueuedLoad(action: LoadAction, actor: MutableUnit, target: MutableUnit): SimulationError? {
-        val carrier = if (action.direction == LoadDirection.INTO) target else actor
-        val passenger = if (action.direction == LoadDirection.INTO) actor else target
-        if (carrier.transportState == null) return SimulationError("not-carrier", "Target has no transport capability")
-        val nautilus = carrier.definition.transport == TransportProfile.NAUTILUS_SUBMERGED
-        val requiredMovement = carrier.definition.transportSettings?.passengerMovement
-        if (nautilus && carrier.definition.movement.type != MovementType.HOVER) {
-            return SimulationError("invalid-passenger", "Passenger does not meet this form's ordinary load requirements")
-        }
-        if (!carrier.alive || !passenger.alive || carrier.constructionProgress < 1f || passenger.constructionProgress < 1f ||
-            carrier.carriedBy != null || passenger.carriedBy != null || carrier === passenger ||
-            carrier.ownerPlayerId != passenger.ownerPlayerId || passenger.transportState != null ||
-            passenger.definition.building != null ||
-            (if (requiredMovement != null) UnitLocomotion.movement(passenger).type != requiredMovement
-                else if (nautilus) passenger.definition.movement.type !in setOf(MovementType.WATER, MovementType.HOVER, MovementType.OVER_CLIFF_WATER)
-                else passenger.definition.movement.type in setOf(MovementType.AIR, MovementType.WATER, MovementType.NONE))
-        ) {
-            return SimulationError("invalid-passenger", "Unit cannot board this carrier")
-        }
-        return null
-    }
-
     private fun validateAttack(action: AttackAction, attacker: MutableUnit): SimulationError? {
         if (attacker.definition.combat == null && attacker.attachmentIds.values.none { cid ->
                 context.units[cid]?.let { it.alive && it.definition.combat != null && BuildingWork.isReady(it) } == true
@@ -534,7 +512,8 @@ internal class CommandExecution(private val context: SimulationContext) {
                         context.matchRules.isVisibleTo(action.actorPlayerId, it.position, it.nativeTransportPlacement)
                 } ?: return reject(action, "target-unavailable", "Loading target is not available")
                 if (action.append && unit.tasks.isNotEmpty()) {
-                    validateQueuedLoad(action, unit, target)?.let { return reject(action, it.code, it.message) }
+                    Transport.validateLoadAdmission(action, unit, target, context.units, queued = true)
+                        ?.let { return reject(action, it.code, it.message) }
                     val loadKind = if (action.direction == LoadDirection.INTO) UnitTaskKind.LOAD_INTO else UnitTaskKind.LOAD_UP
                     unit.taskQueue = unit.taskQueue.append(
                         UnitTask(loadKind, action.actionId, targetUnitId = target.unitId, atStep = action.atStep),
@@ -2510,7 +2489,6 @@ internal class CommandExecution(private val context: SimulationContext) {
                 val siteRefund = context.buildingWork.siteCancellationRefund(unit, input)
                 if (siteRefund > 0L) yield(siteRefund)
             }
-            context.ordinaryUpgrades?.pendingRefunds(unit.unitId)?.let { yieldAll(it) }
             for (item in unit.customActionState.queue) yield(item.cost)
             for (item in unit.ordnance.queue) yield(item.action.cost)
             yield(unit.attachmentInterceptor.rounds.size * ANTI_NUKE_AMMO_COST)

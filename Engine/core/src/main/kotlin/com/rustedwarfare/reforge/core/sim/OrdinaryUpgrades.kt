@@ -1,7 +1,5 @@
 package com.rustedwarfare.reforge.core.sim
 
-import com.rustedwarfare.reforge.core.navigation.*
-
 import com.rustedwarfare.reforge.core.content.OrdinaryUpgradeContent
 import com.rustedwarfare.reforge.core.content.UnitDefinition
 import java.util.Collections
@@ -19,9 +17,15 @@ internal sealed interface OrdinaryUpgradeRequest {
     data class Rejected(val error: SimulationError) : OrdinaryUpgradeRequest
 }
 
-/** Complete ordinary-upgrade lifecycle over loaded definitions and immutable candidate queues. */
-internal class OrdinaryUpgrades private constructor(private val definitions: Map<String, UnitDefinition>,
-    private val queues: UpgradeQueues) {
+/**
+ * Single-ledger ordinary & factory building upgrade coordinator (ENG-P021-003).
+ *
+ * All upgradeable buildings (factories and non-factory towers/extractors/outposts) share
+ * [ProductionLedger] as the single authoritative work ledger—preserving exact FIFO mutual
+ * exclusion between production and upgrade on factories while eliminating dual-ledger splits
+ * and observation map merging.
+ */
+internal class OrdinaryUpgrades private constructor(private val definitions: Map<String, UnitDefinition>) {
     companion object {
         fun validate(input: Scenario, registration: UpgradeRegistration = UpgradeRegistration()): SimulationError? =
             UpgradeRules.validate(input, registration)
@@ -29,8 +33,7 @@ internal class OrdinaryUpgrades private constructor(private val definitions: Map
         fun prepare(input: Scenario, registration: UpgradeRegistration = UpgradeRegistration()): OrdinaryUpgrades? {
             check(validate(input, registration) == null) { "Invalid ordinary upgrade registration" }
             if (input.unitDefinitions.values.none { it.upgrades != null }) return null
-            return OrdinaryUpgrades(Collections.unmodifiableMap(LinkedHashMap(input.unitDefinitions)),
-                UpgradeQueues.initial(emptySet()))
+            return OrdinaryUpgrades(Collections.unmodifiableMap(LinkedHashMap(input.unitDefinitions)))
         }
 
         fun canContinueTarget(builderTypes: List<String>, targetTypeId: String, definitions: Map<String, UnitDefinition>): Boolean {
@@ -52,67 +55,41 @@ internal class OrdinaryUpgrades private constructor(private val definitions: Map
         }
     }
 
-    private fun withQueues(next: UpgradeQueues) = if (next === queues) this else OrdinaryUpgrades(definitions, next)
-
-    fun register(unitId: String, definition: UnitDefinition): OrdinaryUpgrades =
-        if (definition.upgrades == null || definition.production != null) this else withQueues(queues.register(unitId))
+    /** Registers a non-factory upgradeable building into the single [ProductionLedger]. */
+    fun register(unitId: String, ownerPlayerId: String, definition: UnitDefinition, ledger: ProductionLedger): ProductionLedger {
+        val upgradeActions = definition.upgrades?.actions ?: return ledger
+        if (definition.production != null || ledger.isActive(unitId)) return ledger
+        return ledger.register(
+            unitId,
+            FactoryProductionSpec(ownerPlayerId, emptyMap(), upgradeActions, retainsUpgradeObservation = true),
+        )
+    }
 
     fun request(unit: MutableUnit, actionKey: String, cancel: Boolean, ledger: ProductionLedger): OrdinaryUpgradeRequest {
         fun rejected(code: String, message: String) = OrdinaryUpgradeRequest.Rejected(SimulationError(code, message))
         val profile = unit.definition.upgrades ?: return rejected("cannot-upgrade", "Unit cannot upgrade")
         val action = profile.actions.singleOrNull { it.actionKey == actionKey }
             ?: return rejected("unsupported-upgrade", "Unit cannot perform this upgrade")
-        if (unit.definition.production != null) {
-            val paid = if (cancel) {
-                val removal = ledger.cancelUpgrade(unit.unitId, actionKey)
-                val removed = removal.removed.singleOrNull()
-                    ?: return rejected("empty-upgrade-queue", "No matching upgrade is queued")
-                removal.ledger.refund(unit.ownerPlayerId, removed.cost)
-            } else {
-                if (ledger.upgradeQueue(unit.unitId).any { it.actionKey == actionKey })
-                    return rejected("duplicate-upgrade", "This upgrade is already queued")
-                val charged = ledger.charge(unit.ownerPlayerId, action.price)
-                    ?: return rejected("insufficient-funds", "Insufficient funds")
-                charged.enqueueUpgrade(unit.unitId, action)
-            }
-            return OrdinaryUpgradeRequest.Accepted(OrdinaryUpgradeChange(this, paid,
-                listOf(Event(if (cancel) "upgrade-cancelled" else "upgrade-queued", unit.unitId))))
-        }
-        val next: UpgradeQueues
-        val paid: ProductionLedger
-        if (cancel) {
-            val removal = queues.cancel(unit.unitId, actionKey)
+        val paid = if (cancel) {
+            val removal = ledger.cancelUpgrade(unit.unitId, actionKey)
             val removed = removal.removed.singleOrNull()
                 ?: return rejected("empty-upgrade-queue", "No matching upgrade is queued")
-            next = removal.queues
-            paid = ledger.refund(unit.ownerPlayerId, removed.cost)
+            removal.ledger.refund(unit.ownerPlayerId, removed.cost)
         } else {
-            if (queues.queue(unit.unitId).any { it.actionKey == actionKey })
+            if (ledger.upgradeQueue(unit.unitId).any { it.actionKey == actionKey })
                 return rejected("duplicate-upgrade", "This upgrade is already queued")
-            paid = ledger.charge(unit.ownerPlayerId, action.price)
+            val charged = ledger.charge(unit.ownerPlayerId, action.price)
                 ?: return rejected("insufficient-funds", "Insufficient funds")
-            next = queues.enqueue(unit.unitId, action)
+            charged.enqueueUpgrade(unit.unitId, action)
         }
-        return OrdinaryUpgradeRequest.Accepted(OrdinaryUpgradeChange(withQueues(next), paid,
-            listOf(Event(if (cancel) "upgrade-cancelled" else "upgrade-queued", unit.unitId))))
+        return OrdinaryUpgradeRequest.Accepted(
+            OrdinaryUpgradeChange(this, paid, listOf(Event(if (cancel) "upgrade-cancelled" else "upgrade-queued", unit.unitId))),
+        )
     }
 
     fun advance(unit: MutableUnit, ledger: ProductionLedger): OrdinaryUpgradeChange {
-        val advanced: OrdinaryUpgrades
-        val workingLedger: ProductionLedger
-        val completed: PendingUpgrade?
-        if (unit.definition.production != null) {
-            val tick = ledger.advanceUpgrade(unit.unitId)
-            advanced = this
-            workingLedger = tick.ledger
-            completed = tick.completed
-        } else {
-            val tick = queues.advance(unit.unitId)
-            advanced = withQueues(tick.queues)
-            workingLedger = ledger
-            completed = tick.completed
-        }
-        if (completed == null) return OrdinaryUpgradeChange(advanced, workingLedger)
+        val tick = ledger.advanceUpgrade(unit.unitId)
+        val completed = tick.completed ?: return OrdinaryUpgradeChange(this, tick.ledger)
         val definition = definitions.getValue(completed.targetTypeId)
         check(unit.alive)
         val action = checkNotNull(unit.definition.upgrades?.actions?.singleOrNull {
@@ -168,39 +145,45 @@ internal class OrdinaryUpgrades private constructor(private val definitions: Map
             unit.sharedWeaponTargetId = null
             unit.tacticalCombatTargetId = null
         }
-        val convertedLedger = definition.production?.let { production -> workingLedger.replaceFactory(unit.unitId,
-            FactoryProductionSpec(unit.ownerPlayerId, production.unitTypeIds.associateWith { definitions.getValue(it).build!! },
-                definition.upgrades?.actions.orEmpty())) } ?: workingLedger
+        val nextProducts = definition.production?.unitTypeIds
+            ?.associateWith { definitions.getValue(it).build!! }
+            .orEmpty()
+        val convertedLedger = tick.ledger.replaceFactory(
+            unit.unitId,
+            FactoryProductionSpec(
+                unit.ownerPlayerId,
+                nextProducts,
+                definition.upgrades?.actions.orEmpty(),
+                retainsUpgradeObservation = definition.production == null,
+            ),
+        )
         val credited = if (action.completionCredits == 0L) convertedLedger
             else convertedLedger.refund(unit.ownerPlayerId, action.completionCredits)
-        val retained = advanced.retain(unit, credited,
-            definition.upgrades?.actions?.mapTo(mutableSetOf()) { it.actionKey }.orEmpty())
+        val allowed = definition.upgrades?.actions?.mapTo(mutableSetOf()) { it.actionKey }.orEmpty()
+        val retained = retain(unit, credited, allowed)
         return retained.copy(events = listOf(Event("upgrade-completed", unit.unitId)) + retained.events)
     }
 
     fun discard(unit: MutableUnit, ledger: ProductionLedger): OrdinaryUpgradeChange = retain(unit, ledger, emptySet())
 
     private fun retain(unit: MutableUnit, ledger: ProductionLedger, allowed: Set<String>): OrdinaryUpgradeChange {
-        if (unit.definition.production != null) {
-            val removal = ledger.retainUpgrades(unit.unitId, allowed)
-            var refunded = removal.ledger
-            for (item in removal.removed) refunded = refunded.refund(unit.ownerPlayerId, item.cost)
-            return OrdinaryUpgradeChange(this, refunded,
-                if (removal.removed.isEmpty()) emptyList() else listOf(Event("upgrade-refunded", unit.unitId)))
+        val validAllowed = if (allowed.isEmpty()) emptySet() else {
+            val actionsByKey = unit.definition.upgrades?.actions.orEmpty().associateBy { it.actionKey }
+            ledger.upgradeQueue(unit.unitId).filter { item ->
+                item.actionKey in allowed && actionsByKey[item.actionKey]?.let {
+                    it.targetTypeId == item.targetTypeId && it.price == item.cost && it.rate == item.rate
+                } == true
+            }.mapTo(mutableSetOf()) { it.actionKey }
         }
-        val removal = queues.retain(unit.unitId) { item ->
-            item.actionKey in allowed && unit.definition.upgrades?.actions?.any {
-                it.actionKey == item.actionKey && it.targetTypeId == item.targetTypeId &&
-                    it.price == item.cost && it.rate == item.rate
-            } == true
-        }
-        var refunded = ledger
+        val removal = ledger.retainUpgrades(unit.unitId, validAllowed)
+        var refunded = removal.ledger
         for (item in removal.removed) refunded = refunded.refund(unit.ownerPlayerId, item.cost)
-        return OrdinaryUpgradeChange(withQueues(removal.queues), refunded,
-            if (removal.removed.isEmpty()) emptyList() else listOf(Event("upgrade-refunded", unit.unitId)))
+        return OrdinaryUpgradeChange(
+            this,
+            refunded,
+            if (removal.removed.isEmpty()) emptyList() else listOf(Event("upgrade-refunded", unit.unitId)),
+        )
     }
 
-    fun observe(ledger: ProductionLedger): UpgradeObservation = UpgradeObservation(queues.observe().queues + ledger.upgradeObservation())
-    fun pendingRefunds(unitId: String): Sequence<Long> = queues.queue(unitId).asSequence().map { it.cost }
-    fun validateCandidate(units: Map<String, MutableUnit>) = queues.validateCandidate(units)
+    fun observe(ledger: ProductionLedger): UpgradeObservation = UpgradeObservation(ledger.upgradeObservation())
 }

@@ -1,33 +1,37 @@
 package com.rustedwarfare.reforge.core.sim
 
-import com.rustedwarfare.reforge.core.navigation.*
-
 import com.rustedwarfare.reforge.core.content.*
 import kotlin.test.*
 
 class OrdinaryUpgradesTest {
-    @Test fun independent_upgrade_work_keeps_old_heads_and_removed_values_frozen() {
-        val ids = mutableSetOf("a", "b")
-        val initial = UpgradeQueues.initial(ids)
-        ids.clear()
+    @Test fun single_ledger_upgrade_work_keeps_old_heads_and_removed_values_frozen() {
         val action = UpgradeActionProfile("up", "next", 7L, 0.25f)
-        val first = initial.enqueue("a", action)
-        val both = first.enqueue("b", action)
-        val published = both.observe()
-        val advanced = both.advance("a").queues
-        val removed = advanced.cancel("b", "up")
-        assertEquals(0.25f, removed.queues.queue("a").single().progress)
-        assertTrue(removed.queues.queue("b").isEmpty())
+        val initial = ProductionLedger.initial(
+            mapOf("p1" to 100L),
+            mapOf(
+                "a" to FactoryProductionSpec("p1", emptyMap(), listOf(action), retainsUpgradeObservation = true),
+                "b" to FactoryProductionSpec("p1", emptyMap(), listOf(action), retainsUpgradeObservation = true),
+            ),
+        )
+        val first = initial.enqueueUpgrade("a", action)
+        val both = first.enqueueUpgrade("b", action)
+        val published = both.upgradeObservation()
+        val advanced = both.advanceUpgrade("a").ledger
+        val removed = advanced.cancelUpgrade("b", "up")
+        assertEquals(0.25f, removed.ledger.upgradeQueue("a").single().progress)
+        assertTrue(removed.ledger.upgradeQueue("b").isEmpty())
         assertEquals(0f, removed.removed.single().progress)
-        assertEquals(0f, both.queue("a").single().progress)
-        assertEquals(0f, advanced.queue("b").single().progress)
-        assertTrue(initial.queue("a").isEmpty())
-        assertTrue(first.queue("b").isEmpty())
-        assertEquals(0f, published.queues.getValue("a").single().progress)
-        assertFailsWith<UnsupportedOperationException> { (both.queue("b") as MutableList<PendingUpgrade>).clear() }
-        val finished = (0 until 3).fold(removed.queues) { queues, _ -> queues.advance("a").queues }
-        assertTrue(finished.queue("a").isEmpty())
-        assertEquals(0.25f, removed.queues.queue("a").single().progress)
+        assertEquals(0f, both.upgradeQueue("a").single().progress)
+        assertEquals(0f, advanced.upgradeQueue("b").single().progress)
+        assertTrue(initial.upgradeQueue("a").isEmpty())
+        assertTrue(first.upgradeQueue("b").isEmpty())
+        assertEquals(0f, published.getValue("a").single().progress)
+        assertFailsWith<UnsupportedOperationException> { (both.upgradeQueue("b") as MutableList<PendingUpgrade>).clear() }
+        // Pure upgrade buildings must not leak into EconomyObservation.queuedProduction.
+        assertTrue(both.observe().queuedProduction.isEmpty())
+        val finished = (0 until 3).fold(removed.ledger) { ledger, _ -> ledger.advanceUpgrade("a").ledger }
+        assertTrue(finished.upgradeQueue("a").isEmpty())
+        assertEquals(0.25f, removed.ledger.upgradeQueue("a").single().progress)
     }
 
     @Test fun trusted_same_semantics_registration_owns_payment_conversion_pruning_and_single_refund() {
@@ -49,8 +53,8 @@ class OrdinaryUpgradesTest {
         )
         assertEquals("unsupported-upgrade", OrdinaryUpgrades.validate(scene, mismatchedRegistration)?.code)
         relations.clear() // The running registration must own its input.
-        var state = OrdinaryUpgrades.prepare(scene, registration)!!.register("t", tower)
-        var ledger = ProductionLedger.initial(mapOf("p1" to 30L), emptyMap())
+        var state = OrdinaryUpgrades.prepare(scene, registration)!!
+        var ledger = state.register("t", "p1", tower, ProductionLedger.initial(mapOf("p1" to 30L), emptyMap()))
         val unit = MutableUnit("t", "p1", "practice", tower, Position(230.0, 150.0), 90.0,
             health = 350.0, objectId = 11L)
         unit.combat!!.cooldown = 99.0

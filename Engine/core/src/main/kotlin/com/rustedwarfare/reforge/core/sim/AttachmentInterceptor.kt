@@ -14,7 +14,7 @@ internal data class AttachmentInterceptorState(
     val roundsAheadOfReclaim: Int = 0,
 ) {
     val switchAction: String get() = if (offline) "isDisabled" else "isEnabled"
-    val canQueue: Boolean get() = ammo + rounds.size < ANTI_NUKE_AMMO_LIMIT
+    val canQueue: Boolean get() = CustomUnitActions.AmmoQueueEffect.hasRoom(ammo, rounds.size, ANTI_NUKE_AMMO_LIMIT)
 }
 
 /** The module's paid rounds and high-priority, noncancellable switch belong to its stable slot. */
@@ -58,13 +58,13 @@ internal object AttachmentInterceptor {
         val ledger = checkNotNull(state.productionLedger)
         if (cancel) {
             if (orders.rounds.isEmpty()) return SimulationError("attachment-order-absent", "No ammunition order to cancel")
-            state.productionLedger = ledger.refund(child.ownerPlayerId, ANTI_NUKE_AMMO_COST)
+            state.productionLedger = CustomUnitActions.AmmoQueueEffect.refund(ledger, child.ownerPlayerId, ANTI_NUKE_AMMO_COST)
             child.attachmentInterceptor = orders.copy(rounds = orders.rounds.dropLast(1),
                 roundsAheadOfReclaim = minOf(orders.roundsAheadOfReclaim, orders.rounds.size - 1))
             return null
         }
         if (!orders.canQueue) return SimulationError("ammo-queue-limit", "The ammunition queue is full")
-        state.productionLedger = ledger.charge(child.ownerPlayerId, ANTI_NUKE_AMMO_COST)
+        state.productionLedger = CustomUnitActions.AmmoQueueEffect.charge(ledger, child.ownerPlayerId, ANTI_NUKE_AMMO_COST)
             ?: return SimulationError("insufficient-funds", "The round requires 3000 credits")
         child.attachmentInterceptor = orders.copy(rounds = orders.rounds + 0f)
         return null
@@ -78,14 +78,22 @@ internal object AttachmentInterceptor {
         } else if (child.attachmentOrder is AttachmentOrder.Reclaim && orders.roundsAheadOfReclaim == 0) {
             return
         } else {
-            val progress = (orders.rounds.firstOrNull() ?: return) + ANTI_NUKE_AMMO_RATE * delta
-            require(progress.isFinite()) { "Module ammunition progress must remain finite" }
-            if (progress < 1f) {
-                child.attachmentInterceptor = orders.copy(rounds = listOf(progress) + orders.rounds.drop(1))
+            val headProgress = orders.rounds.firstOrNull() ?: return
+            val nextProgress = CustomUnitActions.AmmoQueueEffect.advanceHead(
+                headProgress,
+                ANTI_NUKE_AMMO_RATE,
+                delta,
+                "Module ammunition progress",
+            )
+            if (nextProgress != null) {
+                child.attachmentInterceptor = orders.copy(rounds = listOf(nextProgress) + orders.rounds.drop(1))
                 return
             }
-            child.attachmentInterceptor = orders.copy(ammo = Math.addExact(orders.ammo, 1), rounds = orders.rounds.drop(1),
-                roundsAheadOfReclaim = maxOf(0, orders.roundsAheadOfReclaim - 1))
+            child.attachmentInterceptor = orders.copy(
+                ammo = CustomUnitActions.AmmoQueueEffect.incrementAmmo(orders.ammo),
+                rounds = orders.rounds.drop(1),
+                roundsAheadOfReclaim = maxOf(0, orders.roundsAheadOfReclaim - 1),
+            )
         }
         state.pendingEvents += Event("unit-action-completed", child.unitId)
     }
@@ -93,8 +101,11 @@ internal object AttachmentInterceptor {
     fun discardQueue(state: StepState, child: MutableUnit) {
         val orders = child.attachmentInterceptor
         if (orders.rounds.isNotEmpty()) {
-            state.productionLedger = checkNotNull(state.productionLedger)
-                .refund(child.ownerPlayerId, orders.rounds.size * ANTI_NUKE_AMMO_COST)
+            state.productionLedger = CustomUnitActions.AmmoQueueEffect.refund(
+                checkNotNull(state.productionLedger),
+                child.ownerPlayerId,
+                orders.rounds.size * ANTI_NUKE_AMMO_COST,
+            )
         }
         child.attachmentInterceptor = orders.copy(rounds = emptyList(), switchPending = false, roundsAheadOfReclaim = 0)
     }

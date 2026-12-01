@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.6.37 (2026-12-01 21:51)
+
+### 体验优化
+
+- **运载装卸准入与排队着陆卸载切缝收口（`Transport`、`CommandExecution`、`SimulationContext`）**：
+  - 将 `CommandExecution.validateQueuedLoad` 复制的乘客准入规则彻底删除并统一收归 `Transport.validateLoadAdmission(..., queued)`，消除即时装载与 Shift 排队装载之间的双份门禁漂移；
+  - 在 `Transport.advance` 原生实现队列头 `UNLOAD` 任务的着陆降高与放空后 `taskQueue.pop()` 续行（统一覆盖 `NATIVE_DROPSHIP`、`NATIVE_HOVERCRAFT`、`AUTHORED` 与 `NAUTILUS_SUBMERGED` 四类运载），彻底拆除 `SimulationContext` 中临时掏空再恢复 `taskQueue` 的补丁与 `savedDropshipUnloadQueue` 中转状态（同时完整保留 `!freezeVerticalPose` 语义）。
+- **单升级账本收敛（`ProductionLedger`、`OrdinaryUpgrades`、`UnitRegistration`、`BuildingWork`、`CombatSimulation`、`CandidateStep`、`CommandExecution`、`MatchRuleEngine`；删除 `UpgradeQueues.kt`）**：
+  - 删除 `UpgradeQueues.kt`，将 `PendingUpgrade` 迁入 `ProductionLedger.kt` 并为 `FactoryProductionSpec` 增加 `retainsUpgradeObservation`（无产物纯升级建筑在抵达终态后仍保留升级观测键位），使所有工厂与非工厂建筑升级的注册、排单、推进、取消、击毁、回收与观测全部统一在 `ProductionLedger` 单一权威账本及无状态 `OrdinaryUpgrades` 中运行；
+  - `ProductionLedger.observe()` 按 `products.isNotEmpty()` 过滤确保纯升级建筑不泄露入 `queuedProduction`，并消除 `MatchRuleEngine`/`CommandExecution` 的双账本合并与重复沙盒退款路径。
+- **`CombatSimulation` 步进状态切缝收窄与对象 ID 分配收口（`CombatSimulation`、`SimulationContext`、`CandidateStep`）**：
+  - 将原由 `SimulationContext` 暴露给 `CombatSimulation` 的可变步进边界状态 `stepOwnerBounds` 与 `stepInitialUnitCount` 下沉为 `CombatSimulation` 私有状态，仅通过 `beginStepOwnerBounds`、`notifyUnitDisplacedOutsideBounds`（覆盖瞬移、卸载及水面浮出排挤位移）与 `endStepOwnerBounds` 三个窄入口同步；
+  - 在 `SimulationContext` 中收窄透传属性可见性（容器类收为只读 `val`，帧/步/序列/观测状态收为 `private set`，`stepHasActiveBoarding` 收为 `private var`），并新增 `allocateObjectId()` 统一收口 `CombatSimulation` 与核弹发射全部对象 ID 溢出安全分配。
+- **共享反核弹药队列与瞬移效果引擎收敛（`CustomUnitActions`、`NuclearOrdnance`、`AttachmentInterceptor`、`Blink`、`AttachmentBlink`）**：
+  - 在 `CustomUnitActions` 提炼通用 `AmmoQueueEffect` 与 `BlinkEffect` 共享原语，将核弹井、附着槽反核模块、本体瞬移与附着槽瞬移四处平行重复逻辑收敛到统一实现，同时完整保留核弹井门动画标量、`roundsAheadOfReclaim` 排单上限、迷雾知识隔离与既有事件/音效契约。
+
+### 技术
+
+- **测试与审阅验证**：新增 `EngP021003CoreSeamTighteningTest`（覆盖立即/Shift 排队 `LoadAction(append = true)` 同源校验、运输机与两栖悬浮艇 Shift 排队 `UNLOAD` 原生降落续行、`ProductionLedger` 单升级账本下普通建筑升级推进/取消/终态观测/无泄露/异常回滚与工厂生产-升级 FIFO 互斥、`CombatSimulation` 窄接口边界与候选步异常回滚，以及 `AmmoQueueEffect`/`BlinkEffect` 共享路径与 `AttachmentBlink` 瞬移事件闭合），同步精简 `OrdinaryUpgradesTest` 接入单一账本；通过全量 `:core:test`（457 套件 1727/1727）、`BatchScenarioWorkerParityTest`、公开套件 `production-combat` + `build-economy` + `maintenance-defense`（229.37s）及双根 `workspace_layout.py`；经独立全新上下文非作者代码整审（`110b62f4`）一次 `APPROVE`（0 Blocking），并采纳其 Advisory-1/2/3 微调复跑测试后定向复核维持 `APPROVE`。
+
+---
+
 ## v0.6.36 (2026-12-01 21:14)
 
 ### 体验优化

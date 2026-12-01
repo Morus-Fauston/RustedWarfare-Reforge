@@ -27,20 +27,31 @@ internal object AttachmentBlink {
             return SimulationError("unit-action-cooldown", "Blink is cooling down")
         val point = action.target ?: return SimulationError("missing-action-target", "Select a ground point")
         val profile = checkNotNull(child.definition.attachmentModule?.parentBlink)
-        Blink.validateAuthorizedTarget(child.position, point, profile, map, isHoverBlocked)?.let { return it }
-        child.blinkRequest = Position(point.x.toFloat().toDouble(), point.y.toFloat().toDouble())
+        val (quantized, err) = CustomUnitActions.BlinkEffect.validateAndQuantizeTarget(
+            child.position,
+            point,
+            profile,
+            map,
+            isHoverBlocked,
+        )
+        if (err != null) return err
+        child.blinkRequest = checkNotNull(quantized)
         return null
     }
 
     fun cooldown(time: Double, child: MutableUnit): Int =
-        Blink.uiCooldown(child.blinkCooldownUntil - time)
+        CustomUnitActions.BlinkEffect.uiCooldown(child.blinkCooldownUntil - time)
 
     fun finishSlot(state: StepState, step: Step, parent: MutableUnit, child: MutableUnit) {
         val target = child.blinkRequest ?: return
         if (!BuildingWork.isReady(child)) return
         child.blinkRequest = null
         val profile = checkNotNull(child.definition.attachmentModule?.parentBlink)
-        child.blinkCooldownUntil = state.simulationTime + step.delta + profile.cooldownTicks
+        child.blinkCooldownUntil = CustomUnitActions.BlinkEffect.nextCooldownUntil(
+            state.simulationTime,
+            step.delta,
+            profile.cooldownTicks,
+        )
         state.pendingEvents += Event("unit-action-completed", child.unitId)
         if (parent.spiderBlink == null) {
             parent.spiderBlink = SpiderBlink(target, step.stepIndex, profile.chargeTicks)
@@ -54,16 +65,15 @@ internal object AttachmentBlink {
             return
         }
         parent.spiderBlink = null
-        val (column, row) = BlinkTarget.cell(pending.target, authoritativeCollisionMap)
-        if (column !in 0 until authoritativeCollisionMap.widthTiles ||
-            row !in 0 until authoritativeCollisionMap.heightTiles ||
-            authoritativeCollisionMap.hoverBlocking.isBlocked(column, row) ||
-            !UnitAttachments.containsAdjustedSlots(state.units, parent, authoritativeCollisionMap, pending.target)
-        ) {
-            state.pendingEvents += Event("unit-action-blink-blocked", parent.unitId)
-            return
-        }
-        Blink.teleport(state, parent, pending.target)
+        CustomUnitActions.BlinkEffect.executeTeleport(
+            state = state,
+            unit = parent,
+            target = pending.target,
+            authoritativeCollisionMap = authoritativeCollisionMap,
+            extraPlacementAllowed = { dest ->
+                UnitAttachments.containsAdjustedSlots(state.units, parent, authoritativeCollisionMap, dest)
+            },
+        )
     }
 
     fun progress(pending: SpiderBlink): Float = 1f - pending.remaining.toFloat() / pending.duration

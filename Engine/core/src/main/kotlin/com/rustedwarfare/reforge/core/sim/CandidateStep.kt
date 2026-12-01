@@ -358,7 +358,6 @@ internal data class StepState(
         productionLedger?.validateUpgrades(units)
         missileTargets?.validate(units)
         spatialIndex.validate(units)
-        ordinaryUpgrades?.validateCandidate(units)
         // Ended/event-only objects also enter the public window; removing them from the active
         // container must not let an invalid numeric candidate bypass the S4 publication gate.
         for (event in pendingProjectileEvents) {

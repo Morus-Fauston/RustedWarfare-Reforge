@@ -654,9 +654,9 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
         }
         var paid = ledger.creditReclaim(worker.ownerPlayerId, terminalPrice)
         if (target.definition.nuclearSilo != null) paid = NuclearOrdnance.discard(target, paid)
-        if (target.definition.production != null) paid = paid.destroyFactory(target.unitId)
-        val discarded = upgrades?.discard(target, paid)
+        val discarded = if (target.definition.production == null) upgrades?.discard(target, paid) else null
         paid = discarded?.ledger ?: paid
+        if (paid.isActive(target.unitId)) paid = paid.destroyFactory(target.unitId)
         target.health = 0.0
         target.reclaimed = true
         target.attackCommand = null
@@ -703,15 +703,8 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
                     return null
                 }
             }
-            if (target.definition.production != null) {
-                paid = try {
-                    paid.destroyFactory(target.unitId)
-                } catch (_: ArithmeticException) {
-                    return null
-                }
-            }
         }
-        val discarded = if (paid != null) {
+        val discarded = if (paid != null && target.definition.production == null) {
             try {
                 upgrades?.discard(target, paid)
             } catch (_: ArithmeticException) {
@@ -719,6 +712,13 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
             }
         } else null
         paid = discarded?.ledger ?: paid
+        if (paid != null && paid.isActive(target.unitId)) {
+            paid = try {
+                paid.destroyFactory(target.unitId)
+            } catch (_: ArithmeticException) {
+                return null
+            }
+        }
         if (paid != null && target.definition.nuclearSilo != null) {
             paid = try {
                 NuclearOrdnance.discard(target, paid)

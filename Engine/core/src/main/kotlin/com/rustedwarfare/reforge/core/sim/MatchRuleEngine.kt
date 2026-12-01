@@ -486,11 +486,6 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
         context.spatialIndex.relocate(unit)
     }
 
-    fun refundUpgrades(unit: MutableUnit) {
-        val upgrades = context.ordinaryUpgrades ?: return
-        context.pendingEvents += applyUpgradeChange(upgrades.discard(unit, checkNotNull(context.productionLedger)))
-    }
-
     fun applyProduction(action: Action, unit: MutableUnit, typeId: String, nonce: String?): ActionResult {
         if (unit.definition.production == null) return context.commands.reject(action, "cannot-produce", "Unit cannot produce")
         val exitProfile = unit.definition.production?.exitProfile
