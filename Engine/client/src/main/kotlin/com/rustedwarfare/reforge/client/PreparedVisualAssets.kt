@@ -10,7 +10,59 @@ data class VisualUnitImages(val body: Path, val back: Path? = null, val turret: 
     val weaponTurrets: Map<String, Path> = emptyMap(), val shadow: Path? = null, val shield: Path? = null,
     val leftWing: Path? = null, val rightWing: Path? = null,
     val beam: Path? = null, val beamStart: Path? = null, val beamEnd: Path? = null, val afterburnTrail: Path? = null,
-    val arm1: Path? = null, val arm2: Path? = null, val slotOverlay: Path? = null)
+    val arm1: Path? = null, val arm2: Path? = null, val slotOverlay: Path? = null) {
+    fun pathFor(slot: UnitImageSlot): Path? = when (slot) {
+        UnitImageSlot.BODY -> body
+        UnitImageSlot.BACK -> back
+        UnitImageSlot.TURRET -> turret
+        UnitImageSlot.DEAD -> dead
+        UnitImageSlot.LEG -> leg
+        UnitImageSlot.FOOT -> foot
+        UnitImageSlot.ROTOR -> rotor
+        UnitImageSlot.SHADOW -> shadow
+        UnitImageSlot.SHIELD -> shield
+        UnitImageSlot.LEFT_WING -> leftWing
+        UnitImageSlot.RIGHT_WING -> rightWing
+        UnitImageSlot.BEAM -> beam
+        UnitImageSlot.BEAM_START -> beamStart
+        UnitImageSlot.BEAM_END -> beamEnd
+        UnitImageSlot.AFTERBURN_TRAIL -> afterburnTrail
+        UnitImageSlot.ARM1 -> arm1
+        UnitImageSlot.ARM2 -> arm2
+        UnitImageSlot.SLOT_OVERLAY -> slotOverlay
+    }
+
+    companion object {
+        fun fromSlotMap(
+            slots: Map<UnitImageSlot, Path>,
+            totalFrames: Int = 1,
+            logicalImages: UnitImageLogicalSizes? = null,
+            weaponTurrets: Map<String, Path> = emptyMap(),
+        ): VisualUnitImages = VisualUnitImages(
+            body = requireNotNull(slots[UnitImageSlot.BODY]) { "A unit requires a body image" },
+            back = slots[UnitImageSlot.BACK],
+            turret = slots[UnitImageSlot.TURRET],
+            dead = slots[UnitImageSlot.DEAD],
+            totalFrames = totalFrames,
+            logicalImages = logicalImages,
+            leg = slots[UnitImageSlot.LEG],
+            foot = slots[UnitImageSlot.FOOT],
+            rotor = slots[UnitImageSlot.ROTOR],
+            weaponTurrets = Collections.unmodifiableMap(LinkedHashMap(weaponTurrets)),
+            shadow = slots[UnitImageSlot.SHADOW],
+            shield = slots[UnitImageSlot.SHIELD],
+            leftWing = slots[UnitImageSlot.LEFT_WING],
+            rightWing = slots[UnitImageSlot.RIGHT_WING],
+            beam = slots[UnitImageSlot.BEAM],
+            beamStart = slots[UnitImageSlot.BEAM_START],
+            beamEnd = slots[UnitImageSlot.BEAM_END],
+            afterburnTrail = slots[UnitImageSlot.AFTERBURN_TRAIL],
+            arm1 = slots[UnitImageSlot.ARM1],
+            arm2 = slots[UnitImageSlot.ARM2],
+            slotOverlay = slots[UnitImageSlot.SLOT_OVERLAY],
+        )
+    }
+}
 
 /** Immutable paths and generation identity, with no core or GL ownership. */
 class PreparedVisualAssets private constructor(val selection: VisualAssetSelection, val profileId: String, val identity: String,

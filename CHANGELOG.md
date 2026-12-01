@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.6.39 (2026-12-01 23:19)
+
+### 体验优化
+
+- **客户端表现资源槽位统一与双端公共管线下沉（`VisualSlotKey`、`UnitImageLayout`、`PreparedVisualAssets`、`PreparedResourcePack`、`UnitImageBindings`、`CanonicalPcm16Wav`、`BundledVisualPipeline`、`PcmAudioDecoder`、`PcPlaceholderVisualAssets`、`PcVisualAssetSettings`、`AndroidVisualAssetSettings`）**：
+  - 新增密封槽位键 `VisualSlotKey`（统一 `UnitPart`、`NamedTurret`、`SharedEffect`、`ProjectileSprite`）并为 `UnitImageSlot` 增加规范化清单键 `manifestKey` 与 `fromManifestKey`，用 `UnitImageSlot.entries` 表驱动 `pathFor`/`fromSlotMap`/`resourceFor`/`fromSlotLookup`/`slotResources` 消除 6 套 21 参数重复手工字段透传；
+  - 将严格规范化 PCM16 WAV 解析/校验/序列化器 `CanonicalPcm16Wav` 与 `O(1)` 清单索引及占位资源/30 音效/基底层拼装管线 `BundledVisualPipeline`（无 `java.awt`/`javax.sound` 桌面依赖）下沉至 `Engine/client`，由 PC 与 Android 双端直接复用（`AndroidVisualAssetSettings` 同步瘦身并升级至严格 WAV 校验）。
+- **`PcVisualAssetService` 受信任缓存前置短路（`PcVisualAssetService`、`VisualAssetCache`）**：
+  - 新增 `VisualAssetCache.tryHit` 与进程级 `profile.key` 隔离的已核验输出摘要表 `trustedOutputDigestsByProfileKey`，在源目录路径/软链/SHA-256 与输出摘要均校验通过时直接命中磁盘缓存并跳过全部 PNG 解码、`BufferedImage` 裁剪与重新编码（`renderPassCount == 0`），同时严格保留伪造磁盘缓存拒绝回退重裁不变式。
+- **纯计算无 GL 依赖 `UnitSceneProjector` 深模块（`UnitSceneProjector`、`FlightPresentation`、`HoverPresentation`、`WaterPresentation`、`MechPresentation`、`SandboxRenderResources`）**：
+  - 新建纯计算 `UnitSceneProjector` 收拢 7 处分散的高度偏移、深海浮潜着色与阴影抑制、水栖/鹦鹉螺收腿与原生垂直腿杆裁剪、双栖机翼与核井舱门、悬浮臂挂件、多/单炮塔位置与后坐、蓄能光晕与方向性/各向同性护盾投影，并将点防与纳米光束升级为基于预建单位/武器索引表的 `O(U + E)` / `O(U + W)` 投影；消除热路径 `listOf(...).any` 装箱分配，原有表现辅助类全部委托至单一权威实现。
+- **`SandboxGraphics` 动态图集、单遍阴影 Alpha 与三子 Pass 合批（`SandboxGraphics`、`UnitSpecialVisualRenderer`）**：
+  - 接入 `PixmapPacker(2048×2048, padding=2, duplicateBorder=true)` 将所有非 `Repeat` 单位/炮塔/阴影/护盾/机翼/挂件/共享光效/弹体贴图动态打入 `unitAtlas`（`Nearest`），仅保留重复拉伸的激光/纳米光束 `beamImagePath` 独立绑定，同时将 `compositeUnitIcons` 打入 `iconAtlas(1024×1024, Linear)` 并在 `close()` 完整释放；
+  - 阴影贴图在首次打包解码 `Pixmap` 时单遍计算 `computeShadowAlpha` 并缓存，彻底消除每张阴影二次解码，并以可复用 `scratchRegion` 取代每帧 `TextureRegion` 分配；
+  - 重构 `drawEntities` 为按层（`0..3`）内 **Sub-pass A（无 Shader：全层阴影）→ Sub-pass B（非挂件残骸无 Shader + 活体按 `ownerRgb` 分桶开 Shader + 选中槽位覆层无 Shader → 挂件同序）→ Sub-pass C（无 Shader：全层蓄能光效与护盾）** 三子 Pass 合批。实测 115 单位（378 绘制实例）《展览长廊》实体 GL 纹理数自旧版 `270` 压降至 `2`（`-99.3%`），`SpriteBatch.renderCalls` 自保守旧版 `>=756` 压降至 `8`（`-98.9%`），阴影解码与唯一阴影数 1:1（`11 / 11`，零二次解码）。
+
+### 技术
+
+- **测试与双独立审阅验证**：新增无 GL 单元测试 `EngP021005UnitSceneProjectorAndPipelineTest`（2 项，覆盖真实无头仿真驱动的全态场景投影及内存适配器双端资源/30 音效/WAV 管线）与真 GL 合批及缓存测试 `EngP021005AtlasBatchingAndCacheTest`（2 项，实测纹理 `-99.3%`、Draw Call `-98.9%`、零阴影二次解码及冷启/缓存命中/防伪造回退三阶段）；通过全量 `:client:test`（219 套件 772/772）、`:pc:test`（71 套件 265 项，0 失败）、`:android:testDebugUnitTest`（1 套件 2/2）、双轨《展览长廊》96 张真 GL 实拍（`EngP019009FinalDualTrackGalleryTest`）及双根 `workspace_layout.py`；经全新上下文独立视觉审阅（`b1651c19`，亲读 34 张双轨 6 展区原图与 4 张源贴图）与独立非作者代码整审（`67af61b9`）双双一次 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.6.38 (2026-12-01 22:34)
 
 ### 体验优化

@@ -12,20 +12,17 @@ data class WaterUnitFrame(
     val submerged: Boolean = false,
 )
 
-/** Current authorized ordinary water-body geometry, including its sinking corpse and submerged tint state. */
+/** Current authorized ordinary water-body geometry; delegates to [UnitSceneProjector]. */
 object WaterPresentation {
     /** True when an alive unit is actively submerged underwater (deep-sea translucent tint + shadow suppression). */
-    fun isSubmerged(unit: UnitObservation): Boolean =
-        unit.alive && (unit.submarine?.underwater == true || unit.amphibiousJet?.underwater == true || unit.height < -1.0)
+    fun isSubmerged(unit: UnitObservation): Boolean = UnitSceneProjector.isSubmerged(unit)
 
-    fun project(observation: PlayerObservation, projection: MapProjection): List<WaterUnitFrame> =
-        Collections.unmodifiableList(observation.units.mapNotNull { unit ->
-            if (unit.waterPose == null) return@mapNotNull null
-            val center = unit.displayedBodyPosition()
-            val x = projection.x(center.x)
-            val y = projection.y(center.y)
-            val rotation = -unit.heading.toFloat()
-            if (listOf(x, y, rotation).any { !it.isFinite() }) null
-            else WaterUnitFrame(unit.unitId, x, y, rotation, isSubmerged(unit))
-        })
+    fun project(observation: PlayerObservation, projection: MapProjection): List<WaterUnitFrame> {
+        val units = observation.units
+        val out = ArrayList<WaterUnitFrame>(units.size)
+        for (i in 0 until units.size) {
+            UnitSceneProjector.projectWaterUnit(units[i], projection)?.let(out::add)
+        }
+        return Collections.unmodifiableList(out)
+    }
 }

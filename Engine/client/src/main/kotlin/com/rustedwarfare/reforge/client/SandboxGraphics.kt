@@ -5,8 +5,10 @@ import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.GL20
 import com.badlogic.gdx.graphics.Pixmap
 import com.badlogic.gdx.graphics.Texture
+import com.badlogic.gdx.graphics.g2d.PixmapPacker
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
 import com.badlogic.gdx.graphics.g2d.SpriteCache
+import com.badlogic.gdx.graphics.g2d.TextureAtlas
 import com.badlogic.gdx.graphics.g2d.TextureRegion
 import com.badlogic.gdx.graphics.glutils.ShaderProgram
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer
@@ -69,6 +71,22 @@ class SandboxGraphics private constructor(
         minimap.updateArea(Minimap.fitCentered(wellBounds, projection.worldWidth, projection.worldHeight, pxPerUnitX, pxPerUnitY))
     }
     private val owned = mutableListOf<Texture>()
+    private var unitAtlas: TextureAtlas? = null
+    private var iconAtlas: TextureAtlas? = null
+    private val scratchRegion = TextureRegion()
+    private val batchByOwnerScratch = LinkedHashMap<Int, ArrayList<UnitSceneProjector.ProjectedUnit>>(8)
+    private val batchDeadScratch = ArrayList<UnitSceneProjector.ProjectedUnit>(16)
+    private val batchOverlayScratch = ArrayList<UnitSceneProjector.ProjectedUnit>(4)
+    var unitAtlasPageCount: Int = 0
+        private set
+    var iconAtlasPageCount: Int = 0
+        private set
+    var standaloneEntityTextureCount: Int = 0
+        private set
+    var shadowPixmapDecodeCount: Int = 0
+        private set
+    val entityGlTextureCount: Int
+        get() = unitAtlasPageCount + standaloneEntityTextureCount
     private val tiles = mutableMapOf<Int, TextureRegion>()
     private var tileByGid: Array<TextureRegion?> = emptyArray()
     private val tileAverageColors = mutableMapOf<Int, TileAverageColor>()
@@ -133,6 +151,10 @@ class SandboxGraphics private constructor(
 
     companion object {
         private const val TERRAIN_CACHE_CHUNK_TILES = 32
+        private const val ATLAS_PAGE_SIZE = 2048
+        private const val ICON_ATLAS_PAGE_SIZE = 1024
+        private const val ATLAS_PADDING = 2
+        private const val ATLAS_MAX_ITEM_SIZE = ATLAS_PAGE_SIZE - ATLAS_PADDING * 4
         internal val DESKTOP_MINIMAP_AREA = MapArea(752.0, 464.0, 184.0, 160.0)
 
         fun load(
@@ -374,62 +396,226 @@ class SandboxGraphics private constructor(
         // Retain the legacy constructor's unspecified-layout behavior for existing callers.
         if (resources.tileSets.all { it.columns > 0 && it.tileCount != Int.MAX_VALUE }) loadParsedTiles(activeGids)
         else loadLegacyTiles(root)
-        val turretImages = mutableMapOf<Path, TextureRegion>()
-        fun turretRegion(path: Path) = turretImages.getOrPut(path) { TextureRegion(texture(path)) }
-        for ((id, definition) in resources.units) {
-            val texture = texture(definition.imagePath)
-            require(texture.width % definition.totalFrames == 0) { "Invalid unit image frames: ${definition.imagePath}" }
-            units[id] = TextureRegion(texture, 0, 0, texture.width / definition.totalFrames, texture.height)
-            definition.turretImagePath?.let { turrets[id] = turretRegion(it) }
-            for ((name, weapon) in definition.weaponImages)
-                if (!weapon.invisible) weapon.imagePath?.let { namedTurrets[id to name] = turretRegion(it) }
-            definition.deadImagePath?.let { corpses[id] = TextureRegion(texture(it)) }
-            definition.backImagePath?.let { backs[id] = TextureRegion(texture(it)) }
-            definition.legImagePath?.let { legs[id] = TextureRegion(texture(it)) }
-            definition.footImagePath?.let { feet[id] = TextureRegion(texture(it)) }
-            definition.rotorImagePath?.let { rotors[id] = TextureRegion(texture(it)) }
-            definition.shadowImagePath?.let { path ->
-                shadows[id] = TextureRegion(texture(path))
-                shadowAlphas[id] = computeShadowAlpha(path)
+
+        val packer = PixmapPacker(ATLAS_PAGE_SIZE, ATLAS_PAGE_SIZE, Pixmap.Format.RGBA8888, ATLAS_PADDING, true)
+        val packedKeys = LinkedHashMap<Pair<Path, Int>, String>()
+        val standaloneFallback = LinkedHashMap<Pair<Path, Int>, TextureRegion>()
+        val shadowAlphaByPath = LinkedHashMap<Path, Float>()
+        val repeatBeamByPath = LinkedHashMap<Path, TextureRegion>()
+        val pendingRegionBindings = ArrayList<() -> Unit>(resources.units.size * 4)
+        var nextKeySeq = 0
+
+        fun norm(path: Path): Path = path.toAbsolutePath().normalize()
+
+        fun ensurePackedKey(path: Path, totalFrames: Int = 1, computeShadow: Boolean = false): Pair<Path, Int> {
+            val np = norm(path)
+            val key = np to totalFrames
+            if (key in packedKeys || key in standaloneFallback) {
+                if (computeShadow && np !in shadowAlphaByPath) {
+                    val pm = Pixmap(Gdx.files.absolute(np.toString()))
+                    try {
+                        shadowPixmapDecodeCount++
+                        shadowAlphaByPath[np] = computeShadowAlpha(pm)
+                    } finally {
+                        pm.dispose()
+                    }
+                }
+                return key
             }
-            definition.shieldImagePath?.let { shields[id] = TextureRegion(texture(it)) }
-            definition.leftWingImagePath?.let { wings[id to UnitImageSlot.LEFT_WING] = TextureRegion(texture(it)) }
-            definition.rightWingImagePath?.let { wings[id to UnitImageSlot.RIGHT_WING] = TextureRegion(texture(it)) }
-            definition.arm1ImagePath?.let { wings[id to UnitImageSlot.ARM1] = TextureRegion(texture(it)) }
-            definition.arm2ImagePath?.let { wings[id to UnitImageSlot.ARM2] = TextureRegion(texture(it)) }
-            definition.slotOverlayImagePath?.let { wings[id to UnitImageSlot.SLOT_OVERLAY] = TextureRegion(texture(it)) }
-            for (path in listOfNotNull(definition.beamImagePath, definition.beamStartImagePath, definition.beamEndImagePath)) {
-                beamImages[path] = TextureRegion(texture(path))
+            val pm = Pixmap(Gdx.files.absolute(np.toString()))
+            try {
+                require(pm.width % totalFrames == 0) { "Invalid unit image frames: $path" }
+                if (computeShadow && np !in shadowAlphaByPath) {
+                    shadowPixmapDecodeCount++
+                    shadowAlphaByPath[np] = computeShadowAlpha(pm)
+                }
+                val frameW = pm.width / totalFrames
+                val frameH = pm.height
+                val packPm: Pixmap
+                var ownsPackPm = false
+                if (totalFrames > 1) {
+                    packPm = Pixmap(frameW, frameH, Pixmap.Format.RGBA8888)
+                    packPm.blending = Pixmap.Blending.None
+                    packPm.drawPixmap(pm, 0, 0, 0, 0, frameW, frameH)
+                    ownsPackPm = true
+                } else {
+                    packPm = pm
+                }
+                try {
+                    if (frameW <= ATLAS_MAX_ITEM_SIZE && frameH <= ATLAS_MAX_ITEM_SIZE) {
+                        val regionName = "r${nextKeySeq++}"
+                        packer.pack(regionName, packPm)
+                        packedKeys[key] = regionName
+                    } else {
+                        val tex = Texture(packPm).also {
+                            it.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest)
+                            owned += it
+                            standaloneEntityTextureCount++
+                        }
+                        standaloneFallback[key] = TextureRegion(tex)
+                    }
+                } finally {
+                    if (ownsPackPm) packPm.dispose()
+                }
+            } finally {
+                pm.dispose()
             }
-            definition.beamImagePath?.let { beamImages.getValue(it).texture.setWrap(Texture.TextureWrap.ClampToEdge, Texture.TextureWrap.Repeat) }
-            definition.afterburnTrailImagePath?.let { trailImages.getOrPut(it) { TextureRegion(texture(it)) } }
+            return key
         }
-        specialVisuals.loadResources(resources, ::texture)
+
+        fun loadRepeatBeam(path: Path): TextureRegion {
+            val np = norm(path)
+            return repeatBeamByPath.getOrPut(np) {
+                val tex = texture(np)
+                tex.setWrap(Texture.TextureWrap.ClampToEdge, Texture.TextureWrap.Repeat)
+                standaloneEntityTextureCount++
+                TextureRegion(tex)
+            }
+        }
+
+        try {
+            val specialKeys = LinkedHashMap<Path, Pair<Path, Int>>()
+            for ((id, definition) in resources.units) {
+                val bodyKey = ensurePackedKey(definition.imagePath, definition.totalFrames)
+                pendingRegionBindings.add { units[id] = resolvePacked(bodyKey, packedKeys, standaloneFallback) }
+
+                definition.turretImagePath?.let { path ->
+                    val k = ensurePackedKey(path)
+                    pendingRegionBindings.add { turrets[id] = resolvePacked(k, packedKeys, standaloneFallback) }
+                }
+                for ((name, weapon) in definition.weaponImages) {
+                    if (!weapon.invisible) {
+                        weapon.imagePath?.let { path ->
+                            val k = ensurePackedKey(path)
+                            pendingRegionBindings.add { namedTurrets[id to name] = resolvePacked(k, packedKeys, standaloneFallback) }
+                        }
+                    }
+                    SpecialVisualEffects.resolveEffectPath(weapon.chargeEffectImagePath, resources.sharedEffects)?.let { path ->
+                        val np = norm(path)
+                        specialKeys.getOrPut(np) { ensurePackedKey(np) }
+                    }
+                }
+                for ((_, rawPath) in definition.projectileImages) {
+                    SpecialVisualEffects.resolveEffectPath(rawPath, resources.sharedEffects)?.let { path ->
+                        val np = norm(path)
+                        specialKeys.getOrPut(np) { ensurePackedKey(np) }
+                    }
+                }
+                definition.deadImagePath?.let { path ->
+                    val k = ensurePackedKey(path)
+                    pendingRegionBindings.add { corpses[id] = resolvePacked(k, packedKeys, standaloneFallback) }
+                }
+                definition.backImagePath?.let { path ->
+                    val k = ensurePackedKey(path)
+                    pendingRegionBindings.add { backs[id] = resolvePacked(k, packedKeys, standaloneFallback) }
+                }
+                definition.legImagePath?.let { path ->
+                    val k = ensurePackedKey(path)
+                    pendingRegionBindings.add { legs[id] = resolvePacked(k, packedKeys, standaloneFallback) }
+                }
+                definition.footImagePath?.let { path ->
+                    val k = ensurePackedKey(path)
+                    pendingRegionBindings.add { feet[id] = resolvePacked(k, packedKeys, standaloneFallback) }
+                }
+                definition.rotorImagePath?.let { path ->
+                    val k = ensurePackedKey(path)
+                    pendingRegionBindings.add { rotors[id] = resolvePacked(k, packedKeys, standaloneFallback) }
+                }
+                definition.shadowImagePath?.let { path ->
+                    val k = ensurePackedKey(path, computeShadow = true)
+                    val np = k.first
+                    shadowAlphas[id] = shadowAlphaByPath.getValue(np)
+                    pendingRegionBindings.add { shadows[id] = resolvePacked(k, packedKeys, standaloneFallback) }
+                }
+                definition.shieldImagePath?.let { path ->
+                    val k = ensurePackedKey(path)
+                    pendingRegionBindings.add { shields[id] = resolvePacked(k, packedKeys, standaloneFallback) }
+                }
+                definition.leftWingImagePath?.let { path ->
+                    val k = ensurePackedKey(path)
+                    pendingRegionBindings.add { wings[id to UnitImageSlot.LEFT_WING] = resolvePacked(k, packedKeys, standaloneFallback) }
+                }
+                definition.rightWingImagePath?.let { path ->
+                    val k = ensurePackedKey(path)
+                    pendingRegionBindings.add { wings[id to UnitImageSlot.RIGHT_WING] = resolvePacked(k, packedKeys, standaloneFallback) }
+                }
+                definition.arm1ImagePath?.let { path ->
+                    val k = ensurePackedKey(path)
+                    pendingRegionBindings.add { wings[id to UnitImageSlot.ARM1] = resolvePacked(k, packedKeys, standaloneFallback) }
+                }
+                definition.arm2ImagePath?.let { path ->
+                    val k = ensurePackedKey(path)
+                    pendingRegionBindings.add { wings[id to UnitImageSlot.ARM2] = resolvePacked(k, packedKeys, standaloneFallback) }
+                }
+                definition.slotOverlayImagePath?.let { path ->
+                    val k = ensurePackedKey(path)
+                    pendingRegionBindings.add { wings[id to UnitImageSlot.SLOT_OVERLAY] = resolvePacked(k, packedKeys, standaloneFallback) }
+                }
+                // Repeating beams MUST keep standalone ClampToEdge/Repeat textures to avoid UV tiling artifacts.
+                definition.beamImagePath?.let { path -> beamImages[path] = loadRepeatBeam(path) }
+                definition.beamStartImagePath?.let { path ->
+                    val k = ensurePackedKey(path)
+                    pendingRegionBindings.add { beamImages[path] = resolvePacked(k, packedKeys, standaloneFallback) }
+                }
+                definition.beamEndImagePath?.let { path ->
+                    val k = ensurePackedKey(path)
+                    pendingRegionBindings.add { beamImages[path] = resolvePacked(k, packedKeys, standaloneFallback) }
+                }
+                definition.afterburnTrailImagePath?.let { path ->
+                    val k = ensurePackedKey(path)
+                    pendingRegionBindings.add { trailImages[path] = resolvePacked(k, packedKeys, standaloneFallback) }
+                }
+            }
+            for ((_, path) in resources.sharedEffects) {
+                val np = norm(path)
+                specialKeys.getOrPut(np) { ensurePackedKey(np) }
+            }
+
+            if (packedKeys.isNotEmpty()) {
+                val atlas = packer.generateTextureAtlas(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest, false)
+                unitAtlas = atlas
+                unitAtlasPageCount = atlas.textures.size
+            }
+            for (bind in pendingRegionBindings) bind()
+            specialVisuals.loadResources(resources) { path ->
+                val np = norm(path)
+                val key = specialKeys[np] ?: (np to 1)
+                resolvePacked(key, packedKeys, standaloneFallback)
+            }
+        } finally {
+            packer.dispose()
+        }
         buildCompositeUnitIcons()
     }
 
-    private fun computeShadowAlpha(path: Path): Float {
-        val pm = Pixmap(Gdx.files.absolute(path.toString()))
-        return try {
-            var maxAlpha = 0
-            for (y in 0 until pm.height) {
-                for (x in 0 until pm.width) {
-                    val a = pm.getPixel(x, y) and 0xFF
-                    if (a > maxAlpha) maxAlpha = a
-                    if (maxAlpha >= 200) return 0.45f
-                }
+    private fun resolvePacked(
+        key: Pair<Path, Int>,
+        packedKeys: Map<Pair<Path, Int>, String>,
+        standaloneFallback: Map<Pair<Path, Int>, TextureRegion>,
+    ): TextureRegion {
+        standaloneFallback[key]?.let { return it }
+        val regionName = requireNotNull(packedKeys[key]) { "Missing packed region for $key" }
+        return requireNotNull(unitAtlas?.findRegion(regionName)) { "Missing TextureAtlas region $regionName" }
+    }
+
+    private fun computeShadowAlpha(pm: Pixmap): Float {
+        var maxAlpha = 0
+        for (y in 0 until pm.height) {
+            for (x in 0 until pm.width) {
+                val a = pm.getPixel(x, y) and 0xFF
+                if (a > maxAlpha) maxAlpha = a
+                if (maxAlpha >= 200) return 0.45f
             }
-            1f
-        } finally {
-            pm.dispose()
         }
+        return 1f
     }
 
     private fun buildCompositeUnitIcons() {
         val rawCache = mutableMapOf<Pair<Path, Int>, CompositeUnitIconBuilder.RgbaBuffer?>()
         val loader: (Path, Int) -> CompositeUnitIconBuilder.RgbaBuffer? = { path, totalFrames ->
-            rawCache.getOrPut(path to totalFrames) {
-                val pm = Pixmap(Gdx.files.absolute(path.toString()))
+            val normPath = path.toAbsolutePath().normalize()
+            rawCache.getOrPut(normPath to totalFrames) {
+                val pm = Pixmap(Gdx.files.absolute(normPath.toString()))
                 try {
                     val frames = totalFrames.coerceAtLeast(1)
                     val frameW = if (pm.width % frames == 0) pm.width / frames else pm.width
@@ -440,19 +626,38 @@ class SandboxGraphics private constructor(
             }
         }
         val localPlayerRgb = resources.playerColorRgb(resources.localPlayerId)
-        for ((id, definition) in resources.units) {
-            val layers = CompositeUnitIconBuilder.planLayers(definition, loader)
-            val composed = CompositeUnitIconBuilder.compose(layers, localPlayerRgb, uiTheme.unitIconTuning) ?: continue
-            val pixmap = CompositeUnitIconBuilder.toPixmap(composed)
-            val tex = try {
-                Texture(pixmap).also {
-                    it.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear)
-                    owned.add(it)
+        val iconPacker = PixmapPacker(ICON_ATLAS_PAGE_SIZE, ICON_ATLAS_PAGE_SIZE, Pixmap.Format.RGBA8888, ATLAS_PADDING, true)
+        val packedIconIds = ArrayList<String>(resources.units.size)
+        try {
+            for ((id, definition) in resources.units) {
+                val layers = CompositeUnitIconBuilder.planLayers(definition, loader)
+                val composed = CompositeUnitIconBuilder.compose(layers, localPlayerRgb, uiTheme.unitIconTuning) ?: continue
+                val pixmap = CompositeUnitIconBuilder.toPixmap(composed)
+                try {
+                    if (pixmap.width <= ICON_ATLAS_PAGE_SIZE - 8 && pixmap.height <= ICON_ATLAS_PAGE_SIZE - 8) {
+                        iconPacker.pack(id, pixmap)
+                        packedIconIds.add(id)
+                    } else {
+                        val tex = Texture(pixmap).also {
+                            it.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear)
+                            owned.add(it)
+                        }
+                        compositeUnitIcons[id] = TextureRegion(tex)
+                    }
+                } finally {
+                    pixmap.dispose()
                 }
-            } finally {
-                pixmap.dispose()
             }
-            compositeUnitIcons[id] = TextureRegion(tex)
+            if (packedIconIds.isNotEmpty()) {
+                val atlas = iconPacker.generateTextureAtlas(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear, false)
+                iconAtlas = atlas
+                iconAtlasPageCount = atlas.textures.size
+                for (id in packedIconIds) {
+                    atlas.findRegion(id)?.let { compositeUnitIcons[id] = it }
+                }
+            }
+        } finally {
+            iconPacker.dispose()
         }
     }
 
@@ -754,10 +959,7 @@ class SandboxGraphics private constructor(
                 width / 2, height / 2, width, height, 1f, 1f, -drawing.heading.toFloat())
         }
         batch.color = Color.WHITE
-        val visibleWeapons = frame.observation.weapons.groupBy { it.unitId }
-        val mechFrames = MechPresentation.project(frame.observation, projection, resources).associateBy { it.unitId }
-        val flightFrames = FlightPresentation.project(frame.observation, projection).associateBy { it.unitId }
-        val waterFrames = WaterPresentation.project(frame.observation, projection).associateBy { it.unitId }
+        val scene = UnitSceneProjector.projectScene(frame.observation, resources, projection, selectedIds)
         val shader = playerColorShader
         var activePlayerRgb: Int? = null
         fun enablePlayerColor(rgb: Int) {
@@ -784,147 +986,280 @@ class SandboxGraphics private constructor(
                 activePlayerRgb = null
             }
         }
-        try {
-            for (unit in unitDrawOrder(frame.observation.units)) {
-                val definition = resources.units.getValue(unit.typeId)
-                if (!definition.isDrawn(unit)) continue
-                val submerged = WaterPresentation.isSubmerged(unit)
-                val unitAlpha = (if (unit.alive && unit.constructionProgress < 1f) .45f else 1f) * (if (submerged) .62f else 1f)
-                val tintR = if (submerged) .36f else 1f
-                val tintG = if (submerged) .62f else 1f
-                val tintB = if (submerged) .92f else 1f
-                batch.setColor(tintR, tintG, tintB, unitAlpha)
-                val mech = mechFrames[unit.unitId]
-                val flight = flightFrames[unit.unitId]
-                val water = waterFrames[unit.unitId]
-                val hover = HoverPresentation.project(unit, projection)
-                val heightAdjustedCenter = unit.takeIf { it.amphibiousJet != null || it.attachment != null }?.displayedBodyPosition()
-                val jetHeading = unit.amphibiousJet?.let {
-                    visibleWeapons[unit.unitId]?.singleOrNull { it.weaponName == "body" }?.turretHeading ?: unit.heading
-                }
-                if (unit.alive && unit.flightPose != null && flight == null) continue
-                if (unit.waterPose != null && water == null) continue
-                if (unit.hoverPose != null && hover == null) continue
 
-                val hasShadow = !submerged && ((flight?.drawShadow == true) || (hover?.drawShadow == true) ||
-                    (unit.amphibiousJet != null && unit.alive && unit.height > 0.0) || (mech?.drawShadow == true))
-                if (hasShadow) shadows[unit.typeId]?.let { shadow ->
-                    disablePlayerColor()
-                    val shadowTint = shadowAlphas[unit.typeId] ?: 1f
-                    if (shadowTint < 1f) batch.setColor(1f, 1f, 1f, unitAlpha * shadowTint)
-                    val size = definition.drawSize(UnitImageSlot.SHADOW, shadow.regionWidth, shadow.regionHeight)
-                    val sw = (size.width * projection.scale).toFloat()
-                    val sh = (size.height * projection.scale).toFloat()
-                    fun drawShadowAt(cx: Float, cy: Float, rotation: Float) {
-                        batch.draw(shadow, cx - sw / 2, cy - sh / 2, sw / 2, sh / 2, sw, sh, 1f, 1f, rotation)
-                    }
-                    if (flight?.drawShadow == true) drawShadowAt(projection.x(unit.position.x), projection.y(unit.position.y), -unit.heading.toFloat())
-                    if (hover?.drawShadow == true) drawShadowAt(hover.shadowX, hover.shadowY, hover.rotation)
-                    if (unit.amphibiousJet != null && unit.alive && unit.height > 0.0) {
-                        drawShadowAt(projection.x(unit.position.x), projection.y(unit.position.y),
-                            -definition.amphibiousImageHeading(UnitImageSlot.SHADOW, requireNotNull(jetHeading)).toFloat())
-                    }
-                    if (mech?.drawShadow == true) drawShadowAt(mech.shadowX, mech.shadowY, mech.rotation)
-                    if (shadowTint < 1f) batch.setColor(tintR, tintG, tintB, unitAlpha)
-                }
-
-                val ownerRgb = resources.playerColorRgb(unit.ownerPlayerId)
-                val corpse = if (!unit.alive) corpses[unit.typeId] else null
-                val region = corpse ?: units.getValue(unit.typeId)
-                val slot = if (corpse != null) UnitImageSlot.DEAD else UnitImageSlot.BODY
-                if (unit.alive) {
-                    enablePlayerColor(ownerRgb)
-                } else {
-                    disablePlayerColor()
-                }
-
-                mech?.legs?.forEach { leg ->
-                    val shaft = legs.getValue(unit.typeId)
-                    val foot = feet.getValue(unit.typeId)
+        fun drawUnitBodyParts(projected: UnitSceneProjector.ProjectedUnit) {
+            val unit = projected.unit
+            val definition = projected.definition
+            batch.setColor(projected.tintR, projected.tintG, projected.tintB, projected.unitAlpha)
+            val mechLegs = projected.mechLegs
+            if (mechLegs.isNotEmpty()) {
+                val shaft = legs.getValue(unit.typeId)
+                val foot = feet.getValue(unit.typeId)
+                val span = shaft.v2 - shaft.v
+                val footSize = definition.drawSize(UnitImageSlot.FOOT, foot.regionWidth, foot.regionHeight)
+                val fw = (footSize.width * projection.scale).toFloat()
+                val fh = (footSize.height * projection.scale).toFloat()
+                for (li in 0 until mechLegs.size) {
+                    val leg = mechLegs[li]
                     val vertical = leg.shaft
                     if (vertical != null) {
                         if (vertical.sourceHeight > 0) {
-                            val crop = TextureRegion(shaft)
-                            val span = shaft.v2 - shaft.v
-                            crop.setRegion(shaft.u, shaft.v + span * vertical.sourceY / vertical.sourceImageHeight,
-                                shaft.u2, shaft.v + span * (vertical.sourceY + vertical.sourceHeight) / vertical.sourceImageHeight)
-                            batch.draw(crop, vertical.x - vertical.width / 2, vertical.y - vertical.height / 2,
-                                vertical.width / 2, vertical.height / 2, vertical.width, vertical.height, 1f, 1f, vertical.rotation)
+                            scratchRegion.setRegion(shaft)
+                            scratchRegion.setRegion(
+                                shaft.u,
+                                shaft.v + span * vertical.sourceY / vertical.sourceImageHeight,
+                                shaft.u2,
+                                shaft.v + span * (vertical.sourceY + vertical.sourceHeight) / vertical.sourceImageHeight,
+                            )
+                            batch.draw(
+                                scratchRegion,
+                                vertical.x - vertical.width / 2f,
+                                vertical.y - vertical.height / 2f,
+                                vertical.width / 2f,
+                                vertical.height / 2f,
+                                vertical.width,
+                                vertical.height,
+                                1f,
+                                1f,
+                                vertical.rotation,
+                            )
                         }
                     } else {
                         val shaftSize = definition.drawSize(UnitImageSlot.LEG, shaft.regionWidth, shaft.regionHeight)
                         val thickness = (shaftSize.height * projection.scale).toFloat()
-                        batch.draw(shaft, leg.anchorX, leg.anchorY - thickness / 2, 0f, thickness / 2,
-                            leg.length, thickness, 1f, 1f, leg.rotation)
+                        batch.draw(
+                            shaft,
+                            leg.anchorX,
+                            leg.anchorY - thickness / 2f,
+                            0f,
+                            thickness / 2f,
+                            leg.length,
+                            thickness,
+                            1f,
+                            1f,
+                            leg.rotation,
+                        )
                     }
-                    val footSize = definition.drawSize(UnitImageSlot.FOOT, foot.regionWidth, foot.regionHeight)
-                    val fw = (footSize.width * projection.scale).toFloat()
-                    val fh = (footSize.height * projection.scale).toFloat()
-                    batch.draw(foot, leg.footX - fw / 2, leg.footY - fh / 2, fw / 2, fh / 2,
-                        fw, fh, 1f, 1f, leg.footRotation)
+                    batch.draw(foot, leg.footX - fw / 2f, leg.footY - fh / 2f, fw / 2f, fh / 2f, fw, fh, 1f, 1f, leg.footRotation)
                 }
-                if (unit.alive) backs[unit.typeId]?.let { back ->
+            }
+            if (projected.hasBack) {
+                backs[unit.typeId]?.let { back ->
                     val size = definition.drawSize(UnitImageSlot.BACK, back.regionWidth, back.regionHeight)
                     val bw = (size.width * projection.scale).toFloat()
                     val bh = (size.height * projection.scale).toFloat()
-                    batch.draw(back, projection.x(unit.position.x) - bw / 2, projection.y(unit.position.y) - bh / 2,
-                        bw / 2, bh / 2, bw, bh, 1f, 1f, -unit.heading.toFloat())
+                    batch.draw(
+                        back,
+                        projected.backX - bw / 2f,
+                        projected.backY - bh / 2f,
+                        bw / 2f,
+                        bh / 2f,
+                        bw,
+                        bh,
+                        1f,
+                        1f,
+                        projected.backRotation,
+                    )
                 }
-                val size = definition.drawSize(slot, region.regionWidth, region.regionHeight)
-                val w = (size.width * projection.scale).toFloat()
-                val h = (size.height * projection.scale).toFloat()
-                val imageHeading = jetHeading?.let { definition.amphibiousImageHeading(slot, it) } ?: unit.heading
-                batch.draw(region, (flight?.bodyX ?: mech?.bodyX ?: water?.bodyX ?: hover?.bodyX ?: projection.x(heightAdjustedCenter?.x ?: unit.position.x)) - w / 2,
-                    (flight?.bodyY ?: mech?.bodyY ?: water?.bodyY ?: hover?.bodyY ?: projection.y(heightAdjustedCenter?.y ?: unit.position.y)) - h / 2,
-                    w / 2, h / 2, w, h, 1f, 1f, flight?.bodyRotation ?: mech?.rotation ?: water?.bodyRotation ?: hover?.rotation ?: -imageHeading.toFloat())
-                if (unit.alive && unit.unitId in selectedIds) {
-                    wings[unit.typeId to UnitImageSlot.SLOT_OVERLAY]?.let { overlay ->
-                        disablePlayerColor()
-                        val overlaySize = definition.drawSize(UnitImageSlot.SLOT_OVERLAY, overlay.regionWidth, overlay.regionHeight)
-                        val width = (overlaySize.width * projection.scale).toFloat()
-                        val height = (overlaySize.height * projection.scale).toFloat()
-                        val center = unit.displayedBodyPosition()
-                        batch.setColor(1f, 1f, 1f, .55f)
-                        batch.draw(overlay, projection.x(center.x) - width / 2, projection.y(center.y) - height / 2,
-                            width / 2, height / 2, width, height, 1f, 1f, -unit.heading.toFloat())
-                        batch.setColor(tintR, tintG, tintB, unitAlpha)
-                        enablePlayerColor(ownerRgb)
-                    }
+            }
+            val corpse = if (!unit.alive) corpses[unit.typeId] else null
+            val region = corpse ?: units.getValue(unit.typeId)
+            val slot = if (corpse != null) UnitImageSlot.DEAD else UnitImageSlot.BODY
+            val size = definition.drawSize(slot, region.regionWidth, region.regionHeight)
+            val w = (size.width * projection.scale).toFloat()
+            val h = (size.height * projection.scale).toFloat()
+            batch.draw(
+                region,
+                projected.bodyX - w / 2f,
+                projected.bodyY - h / 2f,
+                w / 2f,
+                h / 2f,
+                w,
+                h,
+                1f,
+                1f,
+                projected.bodyRotation,
+            )
+            val wingsAndDoors = projected.wingsAndDoors
+            for (wi in 0 until wingsAndDoors.size) {
+                val part = wingsAndDoors[wi]
+                val wing = wings.getValue(unit.typeId to part.slot)
+                val wingSize = definition.drawSize(part.slot, wing.regionWidth, wing.regionHeight)
+                val ww = (wingSize.width * projection.scale).toFloat()
+                val wh = (wingSize.height * projection.scale).toFloat()
+                batch.draw(wing, part.x - ww / 2f, part.y - wh / 2f, ww / 2f, wh / 2f, ww, wh, 1f, 1f, part.rotation)
+            }
+            val hoverArms = projected.hoverArms
+            for (ai in 0 until hoverArms.size) {
+                val arm = hoverArms[ai]
+                val regionArm = wings[unit.typeId to arm.slot] ?: continue
+                val armSize = definition.drawSize(arm.slot, regionArm.regionWidth, regionArm.regionHeight)
+                val aw = (armSize.width * projection.scale).toFloat()
+                val ah = (armSize.height * projection.scale).toFloat()
+                batch.draw(regionArm, arm.x - aw / 2f, arm.y - ah / 2f, aw / 2f, ah / 2f, aw, ah, 1f, 1f, arm.rotation)
+            }
+            projected.rotor?.let { rotorPose ->
+                rotors[unit.typeId]?.let { rotor ->
+                    val rotorSize = definition.drawSize(UnitImageSlot.ROTOR, rotor.regionWidth, rotor.regionHeight)
+                    val rw = (rotorSize.width * projection.scale).toFloat()
+                    val rh = (rotorSize.height * projection.scale).toFloat()
+                    batch.draw(
+                        rotor,
+                        rotorPose.x - rw / 2f,
+                        rotorPose.y - rh / 2f,
+                        rw / 2f,
+                        rh / 2f,
+                        rw,
+                        rh,
+                        1f,
+                        1f,
+                        rotorPose.rotation,
+                    )
                 }
-                for (drawing in definition.amphibiousWings(unit, visibleWeapons[unit.unitId].orEmpty()) + definition.nuclearDoors(unit)) {
-                    val wing = wings.getValue(unit.typeId to drawing.slot)
-                    val wingSize = definition.drawSize(drawing.slot, wing.regionWidth, wing.regionHeight)
-                    val ww = (wingSize.width * projection.scale).toFloat()
-                    val wh = (wingSize.height * projection.scale).toFloat()
-                    batch.draw(wing, projection.x(drawing.center.x) - ww / 2, projection.y(drawing.center.y) - wh / 2,
-                        ww / 2, wh / 2, ww, wh, 1f, 1f, -drawing.heading.toFloat())
-                }
-                specialVisuals.drawHoverArms(batch, unit, definition, wings)
-                flight?.let { pose ->
-                    rotors[unit.typeId]?.let { rotor ->
-                        val rotorSize = definition.drawSize(UnitImageSlot.ROTOR, rotor.regionWidth, rotor.regionHeight)
-                        val rw = (rotorSize.width * projection.scale).toFloat()
-                        val rh = (rotorSize.height * projection.scale).toFloat()
-                        batch.draw(rotor, pose.rotorX - rw / 2, pose.rotorY - rh / 2, rw / 2, rh / 2,
-                            rw, rh, 1f, 1f, pose.rotorRotation)
-                    }
-                }
-                for (drawing in definition.turretDrawings(unit, visibleWeapons[unit.unitId].orEmpty())) {
-                    val turret = drawing.weaponName?.let { namedTurrets.getValue(unit.typeId to it) } ?: turrets.getValue(unit.typeId)
-                    val pivot = drawing.pivot
-                    val turretSize = drawing.drawSize(turret.regionWidth, turret.regionHeight)
-                    val tw = (turretSize.width * projection.scale).toFloat()
-                    val th = (turretSize.height * projection.scale).toFloat()
-                    batch.draw(turret, projection.x(pivot.x) - tw / 2, projection.y(pivot.y) - th / 2,
-                        tw / 2, th / 2, tw, th, 1f, 1f, -drawing.heading.toFloat())
-                }
-                specialVisuals.drawWeaponChargeEffects(
-                    batch, unit, definition, visibleWeapons[unit.unitId].orEmpty(), resources,
-                    tintR, tintG, tintB, unitAlpha, ::disablePlayerColor,
+            }
+            val turretsList = projected.turrets
+            for (ti in 0 until turretsList.size) {
+                val drawing = turretsList[ti]
+                val turret = drawing.weaponName?.let { namedTurrets.getValue(unit.typeId to it) } ?: turrets.getValue(unit.typeId)
+                val turretSize = drawing.drawSize(turret.regionWidth, turret.regionHeight)
+                val tw = (turretSize.width * projection.scale).toFloat()
+                val th = (turretSize.height * projection.scale).toFloat()
+                batch.draw(
+                    turret,
+                    drawing.x - tw / 2f,
+                    drawing.y - th / 2f,
+                    tw / 2f,
+                    th / 2f,
+                    tw,
+                    th,
+                    1f,
+                    1f,
+                    drawing.rotation,
                 )
-                specialVisuals.drawShield(batch, unit, definition, shields, ::disablePlayerColor)
+            }
+        }
+
+        fun drawSubPassBGroup(layerUnits: List<UnitSceneProjector.ProjectedUnit>, attachmentsOnly: Boolean) {
+            batchDeadScratch.clear()
+            batchOverlayScratch.clear()
+            for (bucket in batchByOwnerScratch.values) bucket.clear()
+            var hasAlive = false
+            for (i in 0 until layerUnits.size) {
+                val p = layerUnits[i]
+                if (p.isAttachment != attachmentsOnly) continue
+                if (!p.unit.alive) {
+                    batchDeadScratch.add(p)
+                } else {
+                    hasAlive = true
+                    batchByOwnerScratch.getOrPut(p.ownerRgb) { ArrayList(16) }.add(p)
+                    if (!attachmentsOnly && p.slotOverlay != null) batchOverlayScratch.add(p)
+                }
+            }
+            if (batchDeadScratch.isNotEmpty()) {
+                disablePlayerColor()
+                for (i in 0 until batchDeadScratch.size) drawUnitBodyParts(batchDeadScratch[i])
+            }
+            if (hasAlive) {
+                for ((ownerRgb, bucket) in batchByOwnerScratch) {
+                    if (bucket.isEmpty()) continue
+                    enablePlayerColor(ownerRgb)
+                    for (i in 0 until bucket.size) drawUnitBodyParts(bucket[i])
+                }
+            }
+            if (batchOverlayScratch.isNotEmpty()) {
+                disablePlayerColor()
+                batch.setColor(1f, 1f, 1f, 0.55f)
+                for (i in 0 until batchOverlayScratch.size) {
+                    val p = batchOverlayScratch[i]
+                    val overlayPose = p.slotOverlay ?: continue
+                    val overlay = wings[p.unit.typeId to UnitImageSlot.SLOT_OVERLAY] ?: continue
+                    val overlaySize = p.definition.drawSize(UnitImageSlot.SLOT_OVERLAY, overlay.regionWidth, overlay.regionHeight)
+                    val ow = (overlaySize.width * projection.scale).toFloat()
+                    val oh = (overlaySize.height * projection.scale).toFloat()
+                    batch.draw(
+                        overlay,
+                        overlayPose.x - ow / 2f,
+                        overlayPose.y - oh / 2f,
+                        ow / 2f,
+                        oh / 2f,
+                        ow,
+                        oh,
+                        1f,
+                        1f,
+                        overlayPose.rotation,
+                    )
+                }
+            }
+        }
+
+        try {
+            for (layer in 0 until UnitSceneProjector.LAYER_COUNT) {
+                val layerUnits = scene.unitsByLayer[layer]
+                if (layerUnits.isEmpty()) continue
+
+                // Sub-pass A (no shader): all shadows in this visual layer batched together.
+                var hasShadows = false
+                for (i in 0 until layerUnits.size) {
+                    if (layerUnits[i].shadows.isNotEmpty()) {
+                        hasShadows = true
+                        break
+                    }
+                }
+                if (hasShadows) {
+                    disablePlayerColor()
+                    for (i in 0 until layerUnits.size) {
+                        val p = layerUnits[i]
+                        val shadowList = p.shadows
+                        if (shadowList.isEmpty()) continue
+                        val shadow = shadows[p.unit.typeId] ?: continue
+                        val shadowTint = shadowAlphas[p.unit.typeId] ?: 1f
+                        if (shadowTint < 1f) {
+                            batch.setColor(1f, 1f, 1f, p.unitAlpha * shadowTint)
+                        } else {
+                            batch.setColor(p.tintR, p.tintG, p.tintB, p.unitAlpha)
+                        }
+                        val size = p.definition.drawSize(UnitImageSlot.SHADOW, shadow.regionWidth, shadow.regionHeight)
+                        val sw = (size.width * projection.scale).toFloat()
+                        val sh = (size.height * projection.scale).toFloat()
+                        for (si in 0 until shadowList.size) {
+                            val sp = shadowList[si]
+                            batch.draw(shadow, sp.x - sw / 2f, sp.y - sh / 2f, sw / 2f, sh / 2f, sw, sh, 1f, 1f, sp.rotation)
+                        }
+                    }
+                }
+
+                // Sub-pass B (team-colored shader): non-attachment bodies/parts batched by ownerRgb,
+                // then selected chassis slot overlays, then attachment modules batched by ownerRgb.
+                drawSubPassBGroup(layerUnits, attachmentsOnly = false)
+                drawSubPassBGroup(layerUnits, attachmentsOnly = true)
+
+                // Sub-pass C (no shader): all weapon charge glows and directional/isotropic shields in this layer.
+                var hasOverlays = false
+                for (i in 0 until layerUnits.size) {
+                    val p = layerUnits[i]
+                    if (p.chargeEffects.isNotEmpty() || p.shield != null) {
+                        hasOverlays = true
+                        break
+                    }
+                }
+                if (hasOverlays) {
+                    disablePlayerColor()
+                    for (i in 0 until layerUnits.size) {
+                        val p = layerUnits[i]
+                        val charges = p.chargeEffects
+                        for (ci in 0 until charges.size) {
+                            specialVisuals.drawProjectedChargeEffect(batch, charges[ci])
+                        }
+                        p.shield?.let { shieldProj ->
+                            specialVisuals.drawProjectedShield(batch, p.unit.typeId, p.definition, shieldProj, shields)
+                        }
+                    }
+                }
             }
         } finally {
+            batchDeadScratch.clear()
+            batchOverlayScratch.clear()
+            for (bucket in batchByOwnerScratch.values) bucket.clear()
             disablePlayerColor()
             batch.color = Color.WHITE
         }
@@ -935,26 +1270,27 @@ class SandboxGraphics private constructor(
             val endX = projection.x(drawing.end.x)
             val endY = projection.y(drawing.end.y)
             val length = kotlin.math.hypot(endX - x, endY - y)
-            if (!listOf(x, y, endX, endY, length).all { it.isFinite() } || length == 0f) continue
+            if (!x.isFinite() || !y.isFinite() || !endX.isFinite() || !endY.isFinite() || !length.isFinite() || length == 0f) continue
             val images = drawing.images
             val body = beamImages.getValue(requireNotNull(images.beamImagePath))
             val size = images.drawSize(UnitImageSlot.BEAM, body.regionWidth, body.regionHeight)
             val width = (size.width * projection.scale).toFloat()
             val tileHeight = (size.height * projection.scale).toFloat()
-            val repeated = TextureRegion(body)
+            scratchRegion.setRegion(body)
             val phase = drawing.textureOffset / size.height.toFloat()
-            repeated.setRegion(body.u, body.v + phase, body.u2, body.v + phase + length / tileHeight)
+            scratchRegion.setRegion(body.u, body.v + phase, body.u2, body.v + phase + length / tileHeight)
             val angle = Math.toDegrees(kotlin.math.atan2((endY - y).toDouble(), (endX - x).toDouble())).toFloat() - 90f
-            batch.draw(repeated, x - width / 2, y, width / 2, 0f, width, length, 1f, 1f, angle)
-            for ((path, slot, point) in listOf(
-                Triple(requireNotNull(images.beamStartImagePath), UnitImageSlot.BEAM_START, x to y),
-                Triple(requireNotNull(images.beamEndImagePath), UnitImageSlot.BEAM_END, endX to endY))) {
-                val cap = beamImages.getValue(path)
-                val capSize = images.drawSize(slot, cap.regionWidth, cap.regionHeight)
-                val cw = (capSize.width * projection.scale).toFloat()
-                val ch = (capSize.height * projection.scale).toFloat()
-                batch.draw(cap, point.first - cw / 2, point.second - ch / 2, cw, ch)
-            }
+            batch.draw(scratchRegion, x - width / 2, y, width / 2, 0f, width, length, 1f, 1f, angle)
+            val startCap = beamImages.getValue(requireNotNull(images.beamStartImagePath))
+            val startSize = images.drawSize(UnitImageSlot.BEAM_START, startCap.regionWidth, startCap.regionHeight)
+            val scw = (startSize.width * projection.scale).toFloat()
+            val sch = (startSize.height * projection.scale).toFloat()
+            batch.draw(startCap, x - scw / 2, y - sch / 2, scw, sch)
+            val endCap = beamImages.getValue(requireNotNull(images.beamEndImagePath))
+            val endSize = images.drawSize(UnitImageSlot.BEAM_END, endCap.regionWidth, endCap.regionHeight)
+            val ecw = (endSize.width * projection.scale).toFloat()
+            val ech = (endSize.height * projection.scale).toFloat()
+            batch.draw(endCap, endX - ecw / 2, endY - ech / 2, ecw, ech)
         }
         construction?.let { preview ->
             val definition = resources.units.getValue(preview.typeId)
@@ -963,13 +1299,17 @@ class SandboxGraphics private constructor(
                 PlacementState.BLOCKED -> batch.setColor(1f, .4f, .4f, .5f)
                 PlacementState.UNEXPLORED -> batch.setColor(1f, .85f, .4f, .5f)
             }
-            for ((slot, region) in listOf(UnitImageSlot.BACK to backs[preview.typeId], UnitImageSlot.BODY to units[preview.typeId])) {
-                if (region == null) continue
-                val size = definition.drawSize(slot, region.regionWidth, region.regionHeight)
+            backs[preview.typeId]?.let { region ->
+                val size = definition.drawSize(UnitImageSlot.BACK, region.regionWidth, region.regionHeight)
                 val w = (size.width * projection.scale).toFloat()
                 val h = (size.height * projection.scale).toFloat()
-                batch.draw(region, projection.x(preview.position.x) - w / 2f,
-                    projection.y(preview.position.y) - h / 2f, w, h)
+                batch.draw(region, projection.x(preview.position.x) - w / 2f, projection.y(preview.position.y) - h / 2f, w, h)
+            }
+            units[preview.typeId]?.let { region ->
+                val size = definition.drawSize(UnitImageSlot.BODY, region.regionWidth, region.regionHeight)
+                val w = (size.width * projection.scale).toFloat()
+                val h = (size.height * projection.scale).toFloat()
+                batch.draw(region, projection.x(preview.position.x) - w / 2f, projection.y(preview.position.y) - h / 2f, w, h)
             }
         }
         batch.color = Color.WHITE
@@ -1506,6 +1846,14 @@ class SandboxGraphics private constructor(
         owned.forEach { texture ->
             try { texture.dispose() } catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
         }
+        unitAtlas?.let { atlas ->
+            try { atlas.dispose() } catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
+        }
+        iconAtlas?.let { atlas ->
+            try { atlas.dispose() } catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
+        }
+        unitAtlas = null; iconAtlas = null
+        unitAtlasPageCount = 0; iconAtlasPageCount = 0; standaloneEntityTextureCount = 0; shadowPixmapDecodeCount = 0
         minimapPixmap?.let { pm ->
             try { pm.dispose() } catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
         }

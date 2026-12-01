@@ -100,20 +100,10 @@ internal class PcVisualAssetSettings @JvmOverloads constructor(private val store
             preparationPath = PcResourcePreparationPath.FULL_AUDIT
             preparationStatus = "Preparing built-in pictures..."
             val placeholderBase = placeholders.prepare(resolved.copy(source = VisualAssetSource.PLACEHOLDER))
-            val base = checked?.let { contentPackVisuals(placeholderBase, it) } ?: placeholderBase
-            val metadata = BuiltInResourcePacks.forSource(VisualAssetSource.PLACEHOLDER)
-            val builtinImages = ResourceImagePreparation.baseLayer(placeholderBase, metadata)
-            val baseImages = if (checked == null) builtinImages else {
-                // Inspect the checked built-in generation once. Only authored images need
-                // another adapter pass; filter by the final bindings so removed slots stay absent.
-                val contentOnly = contentPackVisuals(PreparedVisualAssets(VisualAssetSelection(),
-                    "content-image-base", "content-image-base", emptyMap(), emptyMap()), checked)
-                val authored = ResourceImagePreparation.baseLayer(contentOnly, metadata)
-                val available = builtinImages.images + authored.images
-                ResourceImageLayer(metadata, base.resourcePack.resources.mapValues { (id, path) ->
-                    requireNotNull(available[id]).also { require(it.path == path) { "RESOURCE_PACK_BINDING_INVALID: $id" } }
-                }, base.identity)
-            }
+            val composedBase = com.rustedwarfare.reforge.client.BundledVisualPipeline.composeBaseLayer(placeholderBase, checked)
+            val base = composedBase.base
+            val builtinImages = composedBase.builtinImages
+            val baseImages = composedBase.baseImages
             val original = if (resolved.source == VisualAssetSource.ORIGINAL) prepareOriginalVisuals(resolved) else null
             preparationStatus = "Preparing built-in sounds..."
             val baseSounds = baseSoundResources.prepare()
