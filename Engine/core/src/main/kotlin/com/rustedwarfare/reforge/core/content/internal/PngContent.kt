@@ -10,14 +10,33 @@ import java.util.zip.InflaterInputStream
 
 internal data class PngMetadata(val width: Int, val height: Int)
 
+internal data class DecodedPngMetadata(val width: Int, val height: Int, val colorType: Int) {
+    fun toMetadata(): PngMetadata = PngMetadata(width, height)
+
+    fun requireColorSupport(allowIndexed: Boolean, allowGrayAlpha: Boolean, allowRgb: Boolean) {
+        val supported = colorType == 6 ||
+            (allowIndexed && colorType == 3) ||
+            (allowGrayAlpha && colorType == 4) ||
+            (allowRgb && colorType == 2)
+        require(supported) { "Expected noninterlaced RGBA8" }
+    }
+}
+
 /** Native fixtures opt into their source encoding; turret inputs remain RGBA8. */
 internal fun readPngMetadata(path: Path, allowIndexed: Boolean = false, allowGrayAlpha: Boolean = false): PngMetadata {
+    ContentPackReadSession.current()?.let { session ->
+        return session.readPng(path, allowIndexed = allowIndexed, allowGrayAlpha = allowGrayAlpha).decoded.toMetadata()
+    }
     require(Files.size(path) <= 16L * 1024 * 1024) { "PNG read bound" }
     return readPngMetadata(Files.newInputStream(path).use { it.readNBytes(16 * 1024 * 1024 + 1) }, allowIndexed, allowGrayAlpha)
 }
 
 internal fun readPngMetadata(bytes: ByteArray, allowIndexed: Boolean = false, allowGrayAlpha: Boolean = false,
-    allowRgb: Boolean = false): PngMetadata {
+    allowRgb: Boolean = false): PngMetadata =
+    readDecodedPngMetadata(bytes, allowIndexed, allowGrayAlpha, allowRgb).toMetadata()
+
+internal fun readDecodedPngMetadata(bytes: ByteArray, allowIndexed: Boolean = false, allowGrayAlpha: Boolean = false,
+    allowRgb: Boolean = false): DecodedPngMetadata {
     require(bytes.size <= 16 * 1024 * 1024) { "PNG read bound" }
     return DataInputStream(ByteArrayInputStream(bytes)).use { input ->
         require(input.readLong() == -8552249625308161526L) { "PNG signature" }
@@ -99,6 +118,6 @@ internal fun readPngMetadata(bytes: ByteArray, allowIndexed: Boolean = false, al
             }
             require(count == expected) { "PNG truncated" }
         }
-        PngMetadata(width, height)
+        DecodedPngMetadata(width, height, colorType)
     }
 }

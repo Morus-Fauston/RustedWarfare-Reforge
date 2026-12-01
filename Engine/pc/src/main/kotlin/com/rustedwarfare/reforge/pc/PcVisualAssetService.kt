@@ -13,15 +13,19 @@ import com.badlogic.gdx.utils.JsonValue
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
+import com.rustedwarfare.reforge.client.BundledVisualPipeline
 import com.rustedwarfare.reforge.client.PreparedVisualAssets
 import com.rustedwarfare.reforge.client.VisualAssetSelection
 import com.rustedwarfare.reforge.client.VisualAssetSource
-import com.rustedwarfare.reforge.client.VisualUnitImages
+import java.util.concurrent.ConcurrentHashMap
 
 /** Desktop-only preparation. Never imports original gameplay or touches the source directory. */
 internal class PcVisualAssetService(private val cacheRoot: Path,
     private val profile: VisualAssetProfile = VisualAssetProfile.bundled(),
     private val atomicMove: (Path, Path, Boolean) -> Unit = ::moveVisualAtomically) {
+    internal var renderPassCount: Int = 0
+        private set
+
     fun prepareVisuals(selection: VisualAssetSelection): PreparedVisualAssets = prepareVisuals(selection, null)
 
     fun prepareVisuals(selection: VisualAssetSelection, inputs: PcFrozenResourceInputs?): PreparedVisualAssets {
@@ -29,15 +33,11 @@ internal class PcVisualAssetService(private val cacheRoot: Path,
         val root = requireNotNull(selection.originalDirectory) { "SOURCE_ROOT_INVALID: original directory required" }
             .toAbsolutePath().normalize()
         val prepared = prepare(root, inputs)
-        val units = profile.json.get("unitBindings").associate { binding ->
-            fun slot(name: String): Path? = binding.getString(name, null)?.let { prepared.outputs.getValue(it) }
-            binding.name to VisualUnitImages(requireNotNull(slot("body")), slot("back"), slot("turret"), slot("dead"),
-                profile.recipes.getValue(binding.getString("body")).getInt("frames", 1), leg = slot("leg"), foot = slot("foot"), rotor = slot("rotor"),
-                weaponTurrets = binding.get("weaponTurrets")?.associate { it.name to prepared.outputs.getValue(it.asString()) }.orEmpty(),
-                shadow = slot("shadow"), shield = slot("shield"), leftWing = slot("leftWing"), rightWing = slot("rightWing"),
-                beam = slot("beam"), beamStart = slot("beamStart"), beamEnd = slot("beamEnd"), afterburnTrail = slot("afterburnTrail"),
-                arm1 = slot("arm1"), arm2 = slot("arm2"), slotOverlay = slot("slotOverlay"))
-        }
+        val units = BundledVisualPipeline.buildUnitImagesFromBindings(
+            unitBindingsNode = profile.json.get("unitBindings"),
+            outputsById = prepared.outputs,
+            framesByBodyId = { bodyId -> profile.recipes.getValue(bodyId).getInt("frames", 1) },
+        )
         val terrain = profile.json.get("terrainOutputs").associate { it.name to prepared.outputs.getValue(it.name) }
         val sharedEffects = com.rustedwarfare.reforge.client.SpecialVisualEffects.extractFromOutputs(prepared.outputs)
         return PreparedVisualAssets(selection.copy(originalDirectory = root), profile.id,
@@ -103,24 +103,12 @@ internal class PcVisualAssetService(private val cacheRoot: Path,
             }
         }
         member(identity.getString("manifestPath"), identity.getInt("manifestBytes"), identity.getString("manifestSha256"), true)
-        val images = profile.json.get("sources").mapNotNull { source ->
+        val verifiedSourceBytes = LinkedHashMap<String, Pair<JsonValue, ByteArray>>()
+        for (source in profile.json.get("sources")) {
             val path = source.getString("path")
-            val bytes = member(path, source.getInt("bytes"), source.getString("sha256")) ?: return@mapNotNull null
-            try {
-            val image = MemoryCacheImageInputStream(ByteArrayInputStream(bytes)).use { stream ->
-                val reader = ImageIO.getImageReadersByFormatName("png").next()
-                try {
-                    reader.input = stream
-                    require(reader.getWidth(0) == source.getInt("width") && reader.getHeight(0) == source.getInt("height")) { "dimensions" }
-                    reader.read(0)
-                } finally { reader.dispose() }
-            }
-            require(image.width == source.getInt("width") && image.height == source.getInt("height")) {
-                "SOURCE_ASSET_MISMATCH: dimensions ${source.getString("path")}"
-            }
-            source.getString("id") to image
-            } catch (error: Exception) { errors += "SOURCE_ASSET_MISMATCH: $path: ${error.message}"; null }
-        }.toMap()
+            val bytes = member(path, source.getInt("bytes"), source.getString("sha256")) ?: continue
+            verifiedSourceBytes[source.getString("id")] = source to bytes
+        }
         require(errors.isEmpty()) { errors.joinToString("\n") }
         fun revalidate() {
             checkVisualCancellation()
@@ -128,8 +116,40 @@ internal class PcVisualAssetService(private val cacheRoot: Path,
             for (source in profile.json.get("sources")) member(source.getString("path"), source.getInt("bytes"), source.getString("sha256"), frozen = false)
             require(errors.isEmpty()) { errors.joinToString("\n") }
         }
+        // Cache-first fast path: if this process (or profile recipe digests) already established an independent
+        // trusted output digest basis for this exact profile key & verified source files, probe the disk cache
+        // before decoding or re-encoding any BufferedImage. Any forged or mutated disk output fails digest verification
+        // and transparently falls back to full crop/encode below.
+        val profileRecipeDigests = profile.recipes.mapNotNull { (id, recipe) ->
+            if (recipe.getString("kind", "image") == "image") recipe.getString("sha256", null)?.let { id to it } else null
+        }.toMap()
+        val trustedDigests = trustedOutputDigestsByProfileKey[profile.key]
+            ?: profileRecipeDigests.takeIf { it.size == profile.recipes.size }
+        if (trustedDigests != null) {
+            cache.tryHit(trustedDigests, beforePublish = ::revalidate)?.let { return it }
+        }
+        val images = verifiedSourceBytes.mapNotNull { (id, pair) ->
+            val (source, bytes) = pair
+            val path = source.getString("path")
+            try {
+                val image = MemoryCacheImageInputStream(ByteArrayInputStream(bytes)).use { stream ->
+                    val reader = ImageIO.getImageReadersByFormatName("png").next()
+                    try {
+                        reader.input = stream
+                        require(reader.getWidth(0) == source.getInt("width") && reader.getHeight(0) == source.getInt("height")) { "dimensions" }
+                        reader.read(0)
+                    } finally { reader.dispose() }
+                }
+                require(image.width == source.getInt("width") && image.height == source.getInt("height")) {
+                    "SOURCE_ASSET_MISMATCH: dimensions ${source.getString("path")}"
+                }
+                id to image
+            } catch (error: Exception) { errors += "SOURCE_ASSET_MISMATCH: $path: ${error.message}"; null }
+        }.toMap()
+        require(errors.isEmpty()) { errors.joinToString("\n") }
         // Derive output identities from the checked source and trusted recipes before
         // considering a disk hit. A self-consistent local reference is not a trust anchor.
+        renderPassCount++
         val rendered = profile.recipes.mapValues { (_, recipe) ->
             checkVisualCancellation()
             val target = recipe.get("target").asIntArray()
@@ -157,8 +177,8 @@ internal class PcVisualAssetService(private val cacheRoot: Path,
                 MemoryCacheImageOutputStream(buffer).use { require(ImageIO.write(result, "png", it)) }
             }.toByteArray()
         }
-        return cache.prepare(beforePublish = ::revalidate,
-            expectedImageDigests = rendered.mapValues { (_, bytes) -> visualHash(bytes) }) { staging ->
+        val expectedDigests = rendered.mapValues { (_, bytes) -> visualHash(bytes) }
+        val result = cache.prepare(beforePublish = ::revalidate, expectedImageDigests = expectedDigests) { staging ->
             for ((id, bytes) in rendered) {
                 checkVisualCancellation()
                 val output = staging.resolve(profile.recipes.getValue(id).getString("file"))
@@ -166,6 +186,12 @@ internal class PcVisualAssetService(private val cacheRoot: Path,
                 Files.write(output, bytes)
             }
         }
+        trustedOutputDigestsByProfileKey[profile.key] = expectedDigests
+        return result
+    }
+
+    companion object {
+        private val trustedOutputDigestsByProfileKey = ConcurrentHashMap<String, Map<String, String>>()
     }
 
     private fun paint(output: BufferedImage, images: Map<String, BufferedImage>, recipe: JsonValue, offset: Int, blend: Boolean) {

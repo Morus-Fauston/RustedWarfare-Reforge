@@ -138,8 +138,8 @@ class WindowsLaunchOptionsTest {
         try {
             val parsed = WindowsLaunchOptions.parse(arrayOf("--map", "maps/river_crossing.tmx"), repository)
             assertEquals(repository.resolve("maps/river_crossing.tmx").toAbsolutePath().normalize(), parsed.skirmishMap)
-            assertTrue(parsed.inputs.toString().replace('\\', '/').endsWith("phase-seven-sandbox/json/package"),
-                "Skirmish map launch without --inputs should default to phase-seven-sandbox/json/package, got: ${parsed.inputs}")
+            assertTrue(parsed.inputs.toString().replace('\\', '/').endsWith("reforge-core"),
+                "Skirmish map launch without --inputs should default to reforge-core, got: ${parsed.inputs}")
             assertFailsWith<IllegalArgumentException> {
                 WindowsLaunchOptions.parse(arrayOf("--map", "   "), repository)
             }

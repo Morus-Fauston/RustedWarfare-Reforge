@@ -15,7 +15,8 @@
     "displayText": "Anti-Nuke",
     "displayText_zh": "反核装置",
     "displayDescription": "[[Intercepts nuclear missiles fired from Nuke Launcher.]] [[Requires missiles to be built]] [[1500 range]] [[Can be turned off]]",
-    "displayDescription_zh": "[[可以拦截从核弹发射井发射的核导弹。]] [[-若要拦截，需要建造反核导弹]] [[-反核范围1500]] [[可以关闭此模块，关闭后此模块将不会拦截核弹]]"
+    "displayDescription_zh": "[[可以拦截从核弹发射井发射的核导弹。]] [[-若要拦截，需要建造反核导弹]] [[-反核范围1500]] [[可以关闭此模块，关闭后此模块将不会拦截核弹]]",
+    "fogOfWarSightRange": 5
   },
   "graphics": {
     "image": "../assets/modularSpider/anti-nuke.png",

@@ -1,24 +1,40 @@
 package com.rustedwarfare.reforge.core.sim
 
-import com.rustedwarfare.reforge.core.navigation.*
-
 import com.rustedwarfare.reforge.core.content.*
 
-/** Qualification of the explicit native capability; class names and idle flags confer no work ability. */
+/**
+ * Capability-driven qualification for stationary repair bay buildings (ENG-P021-002 / ADR-017).
+ * Replaces fixed unit ID / HP / price / radius / footprint locks with orthogonal invariants.
+ */
 internal object RepairBay {
-    fun supports(unit: UnitDefinition): Boolean =
-        unit.maintenance == MaintenanceProfile.NATIVE_REPAIR_BAY && unit.id == "repairbay" &&
-            unit.radius == 30.0 && unit.displayRadius == 30.0 && unit.maximumHealth == 1000.0 &&
-            unit.totalFrames == 1 && unit.imageScale == 1.0 &&
-            (unit.movement == MovementProfile(MovementType.NONE, 0.0, 0.0, 0.0, 0.0, 0.0, false, false) ||
-                unit.movement == MovementProfile(MovementType.NONE, 0.0, .01, .01, 0.0, .1, false, false)) &&
-            unit.building == BuildingProfile(BuildingFootprint(-1, -1, 1, 1)) &&
-            unit.build == BuildProfile(1500L, .001f) && unit.construction == ConstructionProfile(1500L, .001f) &&
-            unit.directHitTargetKind == DirectHitTargetKind.NATIVE_BUILDING &&
-            unit.combat == null && unit.production == null && unit.builder == null && unit.income == null &&
-            unit.upgrades == null && unit.pointDefense == null && unit.deathExplosion == null &&
+    fun supports(unit: UnitDefinition): Boolean {
+        if (unit.maintenance != MaintenanceProfile.NATIVE_REPAIR_BAY) return false
+        val building = unit.building ?: return false
+        val maxHp = unit.maximumHealth ?: return false
+        val validFootprint = building.footprint.left <= 0 && building.footprint.top <= 0 &&
+            building.footprint.right >= 0 && building.footprint.bottom >= 0 &&
+            building.footprint.left <= building.footprint.right &&
+            building.footprint.top <= building.footprint.bottom &&
+            building.placementFootprint.left <= building.placementFootprint.right &&
+            building.placementFootprint.top <= building.placementFootprint.bottom
+        val validConstruction = unit.construction?.let {
+            it.price >= 0L && it.rate.isFinite() && it.rate > 0f
+        } ?: true
+        val validBuild = unit.build?.let {
+            it.price >= 0L && it.rate.isFinite() && it.rate > 0f &&
+                (unit.construction == null || unit.construction.price == it.price)
+        } ?: true
+        return unit.movement.type == MovementType.NONE &&
+            unit.radius.isFinite() && unit.radius > 0.0 &&
+            unit.displayRadius.isFinite() && unit.displayRadius > 0.0 &&
+            unit.totalFrames > 0 && unit.imageScale.isFinite() && unit.imageScale > 0.0 &&
+            maxHp.isFinite() && maxHp > 0.0 &&
+            validFootprint && validConstruction && validBuild &&
+            unit.combat == null && unit.production == null && unit.builder == null &&
+            unit.income == null && unit.pointDefense == null &&
             unit.mech == null && unit.rotor == null && unit.fixedUnderwaterTarget == null &&
-            !unit.authoredWaterCombat && unit.shield == null && unit.submarine == null && unit.amphibiousJet == null &&
-            unit.transport == null && unit.energy == null && unit.customActions == null && unit.groundHeight == null &&
-            unit.reclaimPrice == null
+            !unit.authoredWaterCombat && unit.submarine == null && unit.amphibiousJet == null &&
+            unit.transport == null && unit.attachmentLayout == null && unit.attachmentModule == null &&
+            unit.nuclearSilo == null
+    }
 }

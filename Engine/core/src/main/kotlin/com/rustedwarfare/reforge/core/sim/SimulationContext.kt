@@ -51,22 +51,24 @@ class SimulationContext internal constructor(
     internal val currentScenario: Scenario? get() = scenario
     private var passageAdmission: PassageAdmission? = null
     @get:JvmName("getUnits")
-    @set:JvmName("setUnits")
-    internal var units: MutableMap<String, MutableUnit>
+    internal val units: MutableMap<String, MutableUnit>
         get() = steps.current.units
-        set(value) { steps.current.units = value }
-    internal var projectiles: MutableList<MutableProjectile>
+    internal val projectiles: MutableList<MutableProjectile>
         get() = steps.current.projectiles
-        set(value) { steps.current.projectiles = value }
     internal var combatFrame: Int
         get() = steps.current.combatFrame
-        set(value) { steps.current.combatFrame = value }
+        private set(value) { steps.current.combatFrame = value }
     internal var nextObjectId: Long
         get() = steps.current.nextObjectId
         set(value) { steps.current.nextObjectId = value }
+    internal fun allocateObjectId(): Long {
+        val id = steps.current.nextObjectId
+        steps.current.nextObjectId = Math.addExact(id, 1L)
+        return id
+    }
     internal var lastBirthSerial: Long
         get() = steps.current.lastBirthSerial
-        set(value) { steps.current.lastBirthSerial = value }
+        private set(value) { steps.current.lastBirthSerial = value }
     internal var buildingWork: BuildingWork
         get() = steps.current.buildingWork
         set(value) { steps.current.buildingWork = value }
@@ -79,9 +81,8 @@ class SimulationContext internal constructor(
     internal var missileTargets: MissileTargetIndex?
         get() = steps.current.missileTargets
         set(value) { steps.current.missileTargets = value }
-    internal var spatialIndex: WorldSpatialIndex
+    internal val spatialIndex: WorldSpatialIndex
         get() = steps.current.spatialIndex
-        set(value) { steps.current.spatialIndex = value }
     internal val flowFields: ChunkedFlowFieldAdapter
         get() = steps.current.flowFields
     internal var buildingTerrain: BuildingTerrain?
@@ -98,42 +99,38 @@ class SimulationContext internal constructor(
     internal val isClosed: Boolean get() = closed
     internal var stepIndex: Long
         get() = steps.current.stepIndex
-        set(value) { steps.current.stepIndex = value }
+        private set(value) { steps.current.stepIndex = value }
     internal var simulationTime: Double
         get() = steps.current.simulationTime
-        set(value) { steps.current.simulationTime = value }
+        private set(value) { steps.current.simulationTime = value }
     internal var hasAdvanced: Boolean
         get() = steps.current.hasAdvanced
-        set(value) { steps.current.hasAdvanced = value }
+        private set(value) { steps.current.hasAdvanced = value }
     internal var revision: Long
         get() = steps.current.revision
-        set(value) { steps.current.revision = value }
-    internal var pendingEvents: MutableList<Event>
+        private set(value) { steps.current.revision = value }
+    internal val pendingEvents: MutableList<Event>
         get() = steps.current.pendingEvents
-        set(value) { steps.current.pendingEvents = value }
-    internal var pendingProjectileEvents: MutableList<ProjectileEventObservation>
+    internal val pendingProjectileEvents: MutableList<ProjectileEventObservation>
         get() = steps.current.pendingProjectileEvents
-        set(value) { steps.current.pendingProjectileEvents = value }
-    internal var pendingActionResults: MutableList<ActionResult>
+    internal val pendingActionResults: MutableList<ActionResult>
         get() = steps.current.pendingActionResults
-        set(value) { steps.current.pendingActionResults = value }
     internal var latestObservation: Observation?
         get() = steps.current.latestObservation
-        set(value) { steps.current.latestObservation = value }
+        private set(value) { steps.current.latestObservation = value }
     internal var committedObservation: Observation?
         get() = steps.current.committedObservation
-        set(value) { steps.current.committedObservation = value }
+        private set(value) { steps.current.committedObservation = value }
     internal val scheduledActions: MutableList<Action>
         get() = steps.current.scheduledActions
     internal val actionIds = mutableSetOf<String>()
-    internal var actionResultOwners: IdentityHashMap<ActionResult, String>
+    internal val actionResultOwners: IdentityHashMap<ActionResult, String>
         get() = steps.current.actionResultOwners
-        set(value) { steps.current.actionResultOwners = value }
     internal val playerActionRevisions: MutableMap<String, Long>
         get() = steps.current.playerActionRevisions
     private val playerObservationProjectors = mutableMapOf<String, PlayerObservationProjector>()
     private val aiControllers = linkedMapOf<String, AiController>()
-    private val unitSkillPolicies = linkedMapOf<Pair<String, String>, UnitSkillPolicy>()
+    private val unitSkillPoliciesByPlayer = linkedMapOf<String, LinkedHashMap<String, UnitSkillPolicy>>()
     private var aiActionSequence: Long = 0L
     private val noFogPlanning get() = steps.current.noFogPlanning
     private val playerPlanning get() = steps.current.playerPlanning
@@ -364,7 +361,7 @@ class SimulationContext internal constructor(
         playerObservationProjectors.clear()
         aiControllers.values.forEach { runCatching { it.onMatchEnd() } }
         aiControllers.clear()
-        unitSkillPolicies.clear()
+        unitSkillPoliciesByPlayer.clear()
         aiActionSequence = 0L
         return CloseResult.Closed
     }
@@ -400,7 +397,7 @@ class SimulationContext internal constructor(
         require(player.control == PlayerControl.AI) {
             "UnitSkillPolicy can only be registered on a PlayerControl.AI seat ('$playerId' is ${player.control})"
         }
-        unitSkillPolicies[playerId to unitTypeId] = policy
+        unitSkillPoliciesByPlayer.getOrPut(playerId) { linkedMapOf() }[unitTypeId] = policy
     }
 
     /** Delivers a pure continuous [DirectorDirective] (`(P, M, N)` + `S` + `overtRatio`) to the seat's [AiController]. */
@@ -425,7 +422,8 @@ class SimulationContext internal constructor(
             val pid = player.playerId
             if (matchRules.isPlayerEliminated(pid)) continue
             val controller = aiControllers[pid] ?: NoOpAiController
-            val hasPolicies = unitSkillPolicies.keys.any { it.first == pid }
+            val playerPolicies = unitSkillPoliciesByPlayer[pid]
+            val hasPolicies = !playerPolicies.isNullOrEmpty()
             if (controller === NoOpAiController && !hasPolicies) continue
             val obs = observePlayer(handle, pid)
             val sink = object : AiCommandSink {
@@ -453,10 +451,10 @@ class SimulationContext internal constructor(
             if (controller !== NoOpAiController) {
                 controller.onStep(obs, sink)
             }
-            if (hasPolicies && !matchRules.isMatchFinished && !matchRules.isPlayerEliminated(pid)) {
+            if (playerPolicies != null && playerPolicies.isNotEmpty() && !matchRules.isMatchFinished && !matchRules.isPlayerEliminated(pid)) {
                 for (unit in obs.units) {
                     if (!unit.alive || unit.ownerPlayerId != pid) continue
-                    val policy = unitSkillPolicies[pid to unit.typeId] ?: continue
+                    val policy = playerPolicies[unit.typeId] ?: continue
                     policy.decideAction(obs, unit, sink)
                 }
             }
@@ -1721,8 +1719,7 @@ class SimulationContext internal constructor(
                     if (uy > box[3]) box[3] = uy
                 }
                 stepHasActiveBoarding = anyBoarding
-                stepOwnerBounds = ownerBounds
-                stepInitialUnitCount = units.size
+                combat.beginStepOwnerBounds(ownerBounds, units.size)
                 spatialIndex.beginStep(canDisplace = ::canDisplaceInContact)
                 if (prof != null) {
                     val now = System.nanoTime()
@@ -1869,7 +1866,7 @@ class SimulationContext internal constructor(
                 }
                 val unitPlanNanos = loopTimers?.get(0) ?: 0L
                 val unitAvoidNanos = loopTimers?.get(1) ?: 0L
-                combat.updateProjectiles(step.delta, candidate.existingProjectileIds)
+                combat.updateProjectiles(step.delta, candidate.stepStartNextObjectId)
                 for (parent in orderedUnits()) {
                     val pending = parent.spiderBlink ?: continue
                     if (parent.alive && !parent.reclaimed && parent.carriedBy == null && pending.queuedAt < step.stepIndex) {
@@ -1906,7 +1903,7 @@ class SimulationContext internal constructor(
                 if (injectFailureAfterUpdate) throw IllegalStateException("Injected candidate step failure")
             } finally {
                 stepHasActiveBoarding = true
-                stepOwnerBounds = null
+                combat.endStepOwnerBounds()
                 activeStepPlanningBudget = null
                 activeStepPlanningSlices = null
             }
@@ -1962,7 +1959,7 @@ class SimulationContext internal constructor(
             val corpseCargo = unit.transportState?.passengerIds
             NautilusMotion.advanceCorpse(unit, units, currentScenario.map, step.delta)
             if (corpseCargo != null && unit.transportState?.passengerIds.isNullOrEmpty()) {
-                stepOwnerBounds = null
+                combat.notifyUnitDisplacedOutsideBounds()
                 for (cid in corpseCargo) units[cid]?.let(spatialIndex::relocate)
             }
             AaBeamGunship.advanceCorpse(unit, currentScenario.map, step.delta)
@@ -2107,8 +2104,7 @@ class SimulationContext internal constructor(
             if (unit.definition.nuclearSilo != null) NuclearOrdnance.advance(unit, step.delta)?.let { work ->
                 pendingEvents += Event("unit-action-completed", unit.unitId)
                 if (work.action == OrdnanceAction.LAUNCH) {
-                    val id = nextObjectId
-                    nextObjectId = Math.addExact(id, 1L)
+                    val id = allocateObjectId()
                     val shot = NuclearOrdnance.projectile(unit, work, id)
                     combat.registerProjectile(shot)
                     pendingProjectileEvents += ProjectileEventObservation("born", combat.projectileObservation(shot))
@@ -2129,18 +2125,21 @@ class SimulationContext internal constructor(
                     steps.current,
                     currentScenario.map,
                 ) { launch, target ->
-                    combat.launchScoutPayload(unit, launch.turretName, target)
+                    combat.launchScoutPayload(unit, launch.turretName, target, launch.payloadUnitTypeId)
                 }
             }
             if (actionCompleted) pendingEvents += Event("unit-action-completed", unit.unitId)
             if (actionForm !== unit.definition) {
                 spatialIndex.relocate(unit)
                 if (actionLayerBefore == ContactLayer.SUBMERGED && UnitContact.layer(unit) == ContactLayer.SURFACE) {
+                    val posBeforeDepen = unit.position
                     if (!BuoyantDepenetration.depenetrateOnSurface(unit, units, spatialIndex, currentScenario.map, buildingTerrain)) {
                         unit.height = actionHeightBefore
                         spatialIndex.relocate(unit)
                         val blocked = Event("movement-blocked", unit.unitId)
                         if (blocked !in pendingEvents) pendingEvents += blocked
+                    } else if (unit.position != posBeforeDepen) {
+                        combat.notifyUnitDisplacedOutsideBounds()
                     }
                 }
                 productionLedger = CustomUnitActions.reconcilePostConversion(
@@ -2150,7 +2149,7 @@ class SimulationContext internal constructor(
         }
         val avoidPoseT0 = if (trackAvoid) System.nanoTime() else 0L
         if (unit.definition.blink != null && unit.blinkCooldownUntil > blinkCooldown) {
-            stepOwnerBounds = null
+            combat.notifyUnitDisplacedOutsideBounds()
             commands.resumeProductionRoute(unit, currentScenario.map, step.stepIndex)
         } else if (!fourLegged && !holdShowcasePose) {
             updateUnit(
@@ -2213,21 +2212,12 @@ class SimulationContext internal constructor(
             )
         }
         if (!freezeVerticalPose) {
-            val savedDropshipUnloadQueue = if (unit.headTask?.kind == UnitTaskKind.UNLOAD &&
-                unit.transportState?.unloading == true &&
-                unit.moveTarget == null
-            ) {
-                unit.taskQueue.also { unit.taskQueue = UnitTaskQueue() }
-            } else null
             pendingEvents += Transport.advance(unit, units, currentScenario.map, step.delta, acceptsHeight)
-            if (savedDropshipUnloadQueue != null) {
-                unit.taskQueue = if (unit.transportState?.unloading == true) savedDropshipUnloadQueue else savedDropshipUnloadQueue.pop()
-            }
         }
         if (passengersBeforeUnload != null) {
             val remaining = unit.transportState?.passengerIds.orEmpty()
             if (remaining.size < passengersBeforeUnload.size) {
-                stepOwnerBounds = null
+                combat.notifyUnitDisplacedOutsideBounds()
                 for (pid in passengersBeforeUnload) {
                     if (pid !in remaining) {
                         val unloaded = units[pid]
@@ -2280,31 +2270,77 @@ class SimulationContext internal constructor(
     fun observePlayer(world: WorldHandle, playerId: String): PlayerObservation {
         checkKnowledgeWorld(world)
         val input = checkNotNull(scenario)
-        if (input.players.none { it.playerId == playerId }) {
+        var declared = false
+        for (i in 0 until input.players.size) {
+            if (input.players[i].playerId == playerId) {
+                declared = true
+                break
+            }
+        }
+        if (!declared) {
             throw KnowledgeException("unknown-player", "Player is not declared in the current scenario")
         }
         val observation = observe()
+        val vision = automaticVisionSnapshots?.getValue(playerId)
+        val knowledge = knowledgeStores?.getValue(playerId)?.snapshot(world)
+        val bldKnow = buildingKnowledge[playerId]
+        val buildingRevision = bldKnow?.revision ?: -1L
+        val actionRevision = playerActionRevisions[playerId] ?: 0L
+        val existingProjector = playerObservationProjectors[playerId]
+        if (existingProjector != null) {
+            existingProjector.cachedIfUnchanged(
+                observation = observation,
+                committed = committedObservation,
+                hasVision = vision != null,
+                visionEpoch = vision?.epoch ?: 0L,
+                hasKnowledge = knowledge != null,
+                knowledgeRevision = knowledge?.revision ?: 0L,
+                buildingRevision = buildingRevision,
+                actionRevision = actionRevision,
+            )?.let { return it }
+        }
+        val projector = existingProjector ?: PlayerObservationProjector(world, input, playerId).also {
+            playerObservationProjectors[playerId] = it
+        }
+
         val owners = IdentityHashMap<ActionResult, String>()
-        (committedObservation?.actionResults.orEmpty() + observation.actionResults).forEach { result ->
+        committedObservation?.actionResults?.let { committedResults ->
+            for (i in 0 until committedResults.size) {
+                val result = committedResults[i]
+                actionResultOwners[result]?.let { owners[result] = it }
+            }
+        }
+        val obsResults = observation.actionResults
+        for (i in 0 until obsResults.size) {
+            val result = obsResults[i]
             actionResultOwners[result]?.let { owners[result] = it }
         }
-        val bldKnow = buildingKnowledge[playerId]
+        var reclaimedOwners: LinkedHashMap<String, String>? = null
+        var nativeTransportPlacements: HashSet<String>? = null
+        for (unit in units.values) {
+            if (unit.reclaimed) {
+                val map = reclaimedOwners ?: LinkedHashMap<String, String>().also { reclaimedOwners = it }
+                map[unit.unitId] = unit.ownerPlayerId
+            }
+            if (unit.nativeTransportPlacement) {
+                val set = nativeTransportPlacements ?: HashSet<String>().also { nativeTransportPlacements = it }
+                set.add(unit.unitId)
+            }
+        }
         val frame = PlayerObservationFrame(
             observation,
             committedObservation,
-            automaticVisionSnapshots?.getValue(playerId),
-            knowledgeStores?.getValue(playerId)?.snapshot(world),
-            playerActionRevisions[playerId] ?: 0L,
+            vision,
+            knowledge,
+            actionRevision,
             hasAdvanced,
             owners,
-            units.values.filter { it.reclaimed }.associate { it.unitId to it.ownerPlayerId },
-            units.values.filter { it.nativeTransportPlacement }.mapTo(mutableSetOf()) { it.unitId },
-            buildingRevision = bldKnow?.revision ?: -1L,
+            reclaimedOwners ?: emptyMap(),
+            nativeTransportPlacements ?: emptySet(),
+            buildingRevision = buildingRevision,
             authorizedBuildingCells = bldKnow?.cells ?: emptySet(),
         )
-        return playerObservationProjectors.getOrPut(playerId) {
-            PlayerObservationProjector(world, input, playerId)
-        }.observe(frame)
+        return projector.observe(frame)
     }
 
     /**
@@ -2398,7 +2434,7 @@ class SimulationContext internal constructor(
         matchRules.resetCaches()
         matchRules.initializeMatchRuntime(nextScenario)
         aiControllers.clear()
-        unitSkillPolicies.clear()
+        unitSkillPoliciesByPlayer.clear()
         aiActionSequence = 0L
         for (player in nextScenario.players) {
             if (player.control == PlayerControl.AI) {
@@ -2920,9 +2956,7 @@ class SimulationContext internal constructor(
     private fun isParkedPeer(mover: MutableUnit, other: MutableUnit): Boolean =
         other.landingMember?.let { it.parked && it.group === mover.landingMember?.group } == true
 
-    internal var stepHasActiveBoarding: Boolean = true
-    internal var stepOwnerBounds: Map<String, DoubleArray>? = null
-    internal var stepInitialUnitCount: Int = -1
+    private var stepHasActiveBoarding: Boolean = true
 
     private fun canDisplaceInContact(unit: MutableUnit): Boolean {
         val movement = UnitLocomotion.movement(unit)
@@ -3252,13 +3286,14 @@ class SimulationContext internal constructor(
                 capturedState.combatFrame,
                 capturedState.nextObjectId,
                 ordered.flatMap { unit ->
-                    unit.namedWeapons?.map { (name, state) ->
-                        NamedWeaponRuntime.observation(
-                            unit,
-                            checkNotNull(unit.definition.combat?.namedWeapons).byName.getValue(name),
-                            state,
-                        )
-                    } ?: listOfNotNull(
+                    val slots = unit.namedWeaponSlots
+                    if (slots != null) {
+                        val assembly = checkNotNull(unit.definition.combat).weaponAssembly
+                        val assembled = assembly.slots
+                        List(slots.size) { i ->
+                            NamedWeaponRuntime.observationSlot(unit, assembly, assembled[i], slots[i])
+                        }
+                    } else listOfNotNull(
                         unit.combat?.let {
                             UnitWeaponObservation(
                                 unit.unitId,

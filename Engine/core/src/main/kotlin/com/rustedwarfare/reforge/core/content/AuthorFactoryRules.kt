@@ -45,6 +45,7 @@ internal object AuthorFactoryRules {
         val action = source.upgrades?.actions?.singleOrNull() ?: return false
         return body(source) && body(target) && source.id != target.id && target.upgrades == null &&
             action.actionKey == target.id && action.targetTypeId == target.id && action.price >= 0L &&
+            action.completionCredits == 0L &&
             action.rate.isFinite() && action.rate > 0f &&
             source.maximumHealth?.toFloat()?.let { it.isFinite() && it > 0f } == true &&
             target.maximumHealth?.toFloat()?.let { it.isFinite() && it > 0f } == true &&

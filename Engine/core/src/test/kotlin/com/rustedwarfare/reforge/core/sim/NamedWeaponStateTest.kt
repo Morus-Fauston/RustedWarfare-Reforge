@@ -58,7 +58,7 @@ class NamedWeaponStateTest {
                     "{\"format\":\"rw-reforge.unit.v2\",\"copyFrom\":[\"base.ini\"],\"core\":{\"name\":\"named_tank\"},\"weapons\":[$weapons]}"
                 }
                 val file = root.resolve("named.$format"); Files.writeString(file, text)
-                val loaded = ContentLoader.loadDeclaredTankWithSources(file)
+                val loaded = ContentLoader.loadLegacyUnitWithSources("declared-tank", file)
                 val definition = assertIs<ContentResult.Success<LoadedUnitContent>>(loaded, "$format/$case: $loaded").value.definition
                 val scene = CombatTestContent.scenario()
                 val context = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene.copy(

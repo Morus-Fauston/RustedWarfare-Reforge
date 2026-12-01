@@ -1,6 +1,10 @@
 package com.rustedwarfare.reforge.core.content
 
-/** Qualified forms share direct-world admission and the ordinary mobile production capability. */
+/**
+ * Capability-driven qualification for submersible amphibious carrier units (ENG-P021-002 / ADR-017).
+ * Retains geometry/action helpers exclusively for frozen legacy `v1` fixtures while removing all
+ * unit-ID and fixed-stat fingerprint locks from runtime admission (`supports` / `acceptsProduct`).
+ */
 internal object NautilusRules {
     val attachments = listOf(-6.0 to 6.0, 6.0 to 6.0, -6.0 to 26.0, 6.0 to 26.0, -2.0 to -20.0, 2.0 to -20.0)
     fun feet(land: Boolean): List<Pair<Double, Double>> = if (land)
@@ -18,12 +22,6 @@ internal object NautilusRules {
             }, MechKind.SIX_LEGGED)
     }
 
-    private fun qualifiedLegs(d: UnitDefinition): Boolean {
-        val mech = d.mech ?: return d.id == "nautilusSubmarine"
-        if (d.id == "nautilusSubmarine" || mech.legs.isEmpty()) return false
-        val expected = legs(d.id, mech.legs.first().legImage, mech.legs.first().footImage)
-        return mech.kind == expected.kind && mech.body == expected.body && mech.legs == expected.legs
-    }
     fun actions(id: String): CustomActionsProfile {
         val sub = id == "nautilusSubmarine"
         val land = id == "nautilusSubmarineLand"
@@ -42,28 +40,43 @@ internal object NautilusRules {
             CustomActionDefinition("trigger_onLand", "nautilusSubmarineLand_${if (land) 12 else 11}", "nautilusSubmarineLand",
                 1000f, null, automatic = AutomaticActionCondition.NOT_OVER_WATER, visible = false))
     }
-    fun acceptsProduct(d: UnitDefinition): Boolean = d.id == "hoverTank" && d.build == BuildProfile(450L, .002f) &&
-        d.movement.type == MovementType.HOVER && d.movement.hover != null && d.radius == 7.0 &&
-        d.displayRadius == 9.0 && d.maximumHealth == 150.0 && d.combat != null && d.transportSlots == 1 &&
-        d.building == null && d.transport == null
 
-    fun supports(d: UnitDefinition): Boolean = (d.id == "nautilusSubmarine" || d.id == "nautilusSubmarineSurface" || d.id == "nautilusSubmarineLand") &&
-        d.className == "CustomUnitMetadata" &&
-        d.radius == 36.0 && d.displayRadius == 36.0 && d.totalFrames == 1 && d.imageScale == 1.0 &&
-        d.movement == when (d.id) {
-            "nautilusSubmarine" -> MovementProfile(MovementType.WATER, .45, .015, .05, .8, .05, false, false, .6)
-            "nautilusSubmarineSurface" -> MovementProfile(MovementType.HOVER, .6, .015, .05, .8, .05, false, false, .6)
-            else -> MovementProfile(MovementType.OVER_CLIFF_WATER, .35, .05, .05, .5, .2, false, false, .6, 45)
-        } &&
-        d.durability?.let { it.maxHp == 4000.0 && it.deadImagePath != null && it.maxDamagePerHit == null } == true &&
-        d.production == ProductionProfile(listOf("hoverTank"), FactoryExitProfile.CUSTOM_NAUTILUS, 2f) &&
-        d.build == BuildProfile(18000L, .0003f) && d.energy == EnergyProfile(6f, .01f, .01f, true) &&
-        d.transport == TransportProfile.NAUTILUS_SUBMERGED && d.transportSlots == 1 && d.selfRegenRate == .1f &&
-        d.fogOfWarSightRange == 24 && d.techLevel == 2 && NautilusWeapons.supports(d) && d.building == null &&
-        d.builder == null && d.construction == null && d.upgrades == null && d.income == null &&
-        d.pointDefense == null && d.deathExplosion == null && qualifiedLegs(d) && d.rotor == null &&
-        d.fixedUnderwaterTarget == null && d.submarine == null && d.amphibiousJet == null && d.shield == null &&
-        d.customActions?.let { it.actions == actions(d.id).actions && it.automaticCooldown == 60f } == true &&
-        d.groundHeight == null && d.maintenance == null && d.reclaimPrice == null &&
-        !d.authoredWaterCombat && d.directHitTargetKind == DirectHitTargetKind.ORDINARY
+    fun acceptsProduct(d: UnitDefinition): Boolean {
+        val build = d.build ?: return false
+        val maxHp = d.maximumHealth ?: return false
+        return build.price >= 0L && build.rate.isFinite() && build.rate > 0f &&
+            d.movement.type in setOf(MovementType.WATER, MovementType.HOVER, MovementType.OVER_CLIFF_WATER) &&
+            d.radius.isFinite() && d.radius > 0.0 &&
+            d.displayRadius.isFinite() && d.displayRadius > 0.0 &&
+            maxHp.isFinite() && maxHp > 0.0 &&
+            d.transportSlots > 0 &&
+            d.building == null && d.transport == null &&
+            d.attachmentLayout == null && d.attachmentModule == null
+    }
+
+    fun supports(d: UnitDefinition): Boolean {
+        if (d.transport != TransportProfile.NAUTILUS_SUBMERGED || d.transportSettings != null) return false
+        val maxHp = d.maximumHealth ?: return false
+        val validProduction = d.production?.let {
+            it.exitProfile == FactoryExitProfile.CUSTOM_NAUTILUS &&
+                it.unitTypeIds.isNotEmpty() &&
+                it.unitTypeIds.distinct().size == it.unitTypeIds.size &&
+                it.speedMultiplier.isFinite() && it.speedMultiplier > 0f
+        } ?: true
+        return d.radius.isFinite() && d.radius > 0.0 &&
+            d.displayRadius.isFinite() && d.displayRadius > 0.0 &&
+            d.totalFrames > 0 && d.imageScale.isFinite() && d.imageScale > 0.0 &&
+            maxHp.isFinite() && maxHp > 0.0 &&
+            d.durability?.maxDamagePerHit == null &&
+            d.movement.type in setOf(MovementType.WATER, MovementType.HOVER, MovementType.OVER_CLIFF_WATER) &&
+            d.movement.moveSpeed.isFinite() && d.movement.moveSpeed > 0.0 &&
+            d.techLevel in 1..3 && d.fogOfWarSightRange >= 0 &&
+            d.transportSlots >= 0 && validProduction &&
+            d.mech?.isValid() != false &&
+            d.building == null && d.builder == null && d.construction == null &&
+            d.upgrades == null && d.rotor == null && d.fixedUnderwaterTarget == null &&
+            d.submarine == null && d.amphibiousJet == null &&
+            d.attachmentLayout == null && d.attachmentModule == null &&
+            !d.authoredWaterCombat && d.nuclearSilo == null
+    }
 }

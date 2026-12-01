@@ -6,13 +6,17 @@ import com.rustedwarfare.reforge.core.content.BuildProfile
 import java.math.BigDecimal
 import java.util.Collections
 
-/** Trusted factory registration; command authority remains the simulation's responsibility. */
-internal class FactoryProductionSpec(val ownerPlayerId: String, products: Map<String, BuildProfile>,
-    upgradeActions: List<com.rustedwarfare.reforge.core.content.UpgradeActionProfile> = emptyList()) {
+/** Trusted factory or upgrade-capable building registration; command authority remains the simulation's responsibility. */
+internal class FactoryProductionSpec(
+    val ownerPlayerId: String,
+    products: Map<String, BuildProfile>,
+    upgradeActions: List<com.rustedwarfare.reforge.core.content.UpgradeActionProfile> = emptyList(),
+    val retainsUpgradeObservation: Boolean = products.isEmpty() && upgradeActions.isNotEmpty(),
+) {
     constructor(ownerPlayerId: String, typeId: String, build: BuildProfile) : this(ownerPlayerId, mapOf(typeId to build))
     val products: Map<String, BuildProfile> = Collections.unmodifiableMap(LinkedHashMap(products))
     val upgradeActions = immutable(upgradeActions)
-    fun valid(): Boolean = (products.isNotEmpty() || upgradeActions.isNotEmpty()) && products.all { (id, build) ->
+    fun valid(): Boolean = (products.isNotEmpty() || upgradeActions.isNotEmpty() || retainsUpgradeObservation) && products.all { (id, build) ->
         id.isNotBlank() && build.price >= 0L && build.rate.isFinite() && build.rate > 0f } &&
         upgradeActions.all { it.actionKey.isNotBlank() && it.targetTypeId.isNotBlank() &&
             it.price >= 0L && it.rate.isFinite() && it.rate > 0f }
@@ -22,6 +26,8 @@ internal sealed interface PendingFactoryWork {
     val cost: Long
     val rate: Float
 }
+internal data class PendingUpgrade(val actionKey: String, val targetTypeId: String, override val progress: Float,
+    override val cost: Long, override val rate: Float) : PendingFactoryWork
 internal data class PendingProduction(val typeId: String, val unitNonce: String, override val progress: Float,
     override val cost: Long, override val rate: Float) : PendingFactoryWork
 internal data class FactoryUpgradeTick(val ledger: ProductionLedger, val completed: PendingUpgrade? = null)
@@ -155,14 +161,16 @@ internal class ProductionLedger private constructor(
         else FactoryUpgradeTick(copy(queues = changedQueue(factoryId, listOf(head.copy(progress = progress)) + items.drop(1))))
     }
     fun upgradeObservation(): Map<String, List<PendingUpgradeObservation>> = factories.filter { (id, spec) ->
-        spec.upgradeActions.isNotEmpty() || upgradeQueue(id).isNotEmpty()
+        spec.retainsUpgradeObservation || spec.upgradeActions.isNotEmpty() || upgradeQueue(id).isNotEmpty()
     }.mapValues { (id, _) -> upgradeQueue(id).map {
         PendingUpgradeObservation(it.actionKey, it.targetTypeId, it.progress, it.cost, it.rate) } }
     fun validateUpgrades(units: Map<String, MutableUnit>) {
         for ((id, _) in queues) for (item in upgradeQueue(id)) {
             val unit = units.getValue(id)
             val action = unit.definition.upgrades?.actions?.singleOrNull { it.actionKey == item.actionKey }
-            require(unit.alive && action != null && item.targetTypeId == action.targetTypeId && item.cost == action.price && item.rate == action.rate)
+            require(unit.alive && action != null && item.targetTypeId == action.targetTypeId &&
+                item.cost == action.price && item.rate == action.rate &&
+                item.progress.isFinite() && item.progress in 0f..<1f) { "Invalid upgrade candidate" }
         }
         for ((id, _) in queues) for (item in actionQueue(id)) {
             val unit = units.getValue(id)
@@ -177,9 +185,13 @@ internal class ProductionLedger private constructor(
         return refunded.copy(factories = Collections.unmodifiableMap(factories + (factoryId to spec)),
             queues = changedQueue(factoryId, work(factoryId).filter { it !is PendingProduction || it.typeId in spec.products }))
     }
-    fun observe(): EconomyObservation = EconomyObservation(balances, factories.keys.sorted().associateWith { factoryId ->
-        queue(factoryId).map { QueuedProductionObservation(it.typeId, it.unitNonce, it.progress, it.cost, it.rate) }
-    }, preciseBalances)
+    fun observe(): EconomyObservation = EconomyObservation(
+        balances,
+        factories.entries.filter { it.value.products.isNotEmpty() }.map { it.key }.sorted().associateWith { factoryId ->
+            queue(factoryId).map { QueuedProductionObservation(it.typeId, it.unitNonce, it.progress, it.cost, it.rate) }
+        },
+        preciseBalances,
+    )
     fun isActive(factoryId: String): Boolean = factoryId in factories && factoryId !in inactive
 
     fun charge(owner: String, credits: Long): ProductionLedger? {

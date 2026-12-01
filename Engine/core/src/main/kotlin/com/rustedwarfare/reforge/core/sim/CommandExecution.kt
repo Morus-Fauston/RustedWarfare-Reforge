@@ -283,40 +283,18 @@ internal class CommandExecution(private val context: SimulationContext) {
         return null
     }
 
-    private fun validateQueuedLoad(action: LoadAction, actor: MutableUnit, target: MutableUnit): SimulationError? {
-        val carrier = if (action.direction == LoadDirection.INTO) target else actor
-        val passenger = if (action.direction == LoadDirection.INTO) actor else target
-        if (carrier.transportState == null) return SimulationError("not-carrier", "Target has no transport capability")
-        val nautilus = carrier.definition.transport == TransportProfile.NAUTILUS_SUBMERGED
-        val requiredMovement = carrier.definition.transportSettings?.passengerMovement
-        if (nautilus && carrier.typeId != "nautilusSubmarineSurface") {
-            return SimulationError("invalid-passenger", "Passenger does not meet this form's ordinary load requirements")
-        }
-        if (!carrier.alive || !passenger.alive || carrier.constructionProgress < 1f || passenger.constructionProgress < 1f ||
-            carrier.carriedBy != null || passenger.carriedBy != null || carrier === passenger ||
-            carrier.ownerPlayerId != passenger.ownerPlayerId || passenger.transportState != null ||
-            passenger.definition.building != null ||
-            (if (requiredMovement != null) UnitLocomotion.movement(passenger).type != requiredMovement
-                else if (nautilus) passenger.definition.movement.type !in setOf(MovementType.WATER, MovementType.HOVER, MovementType.OVER_CLIFF_WATER)
-                else passenger.definition.movement.type in setOf(MovementType.AIR, MovementType.WATER, MovementType.NONE))
-        ) {
-            return SimulationError("invalid-passenger", "Unit cannot board this carrier")
-        }
-        return null
-    }
-
     private fun validateAttack(action: AttackAction, attacker: MutableUnit): SimulationError? {
         if (attacker.definition.combat == null && attacker.attachmentIds.values.none { cid ->
                 context.units[cid]?.let { it.alive && it.definition.combat != null && BuildingWork.isReady(it) } == true
             }
         ) return SimulationError("cannot-attack", "Unit cannot attack")
         val input = checkNotNull(context.currentScenario)
-        val team = input.players.single { it.playerId == attacker.ownerPlayerId }.teamId
+        val team = CombatTargetQuery.teamId(attacker, input.players)
         val target = context.units[action.targetUnitId]?.takeIf {
             it.alive && context.matchRules.isVisibleTo(action.actorPlayerId, it.position, it.nativeTransportPlacement)
         }
         val enemy = target != null && target.ownerPlayerId != attacker.ownerPlayerId &&
-            (team == null || input.players.single { it.playerId == target.ownerPlayerId }.teamId != team)
+            (team == null || CombatTargetQuery.teamId(target, input.players) != team)
         return if (target == null || !enemy || target.health == null || !CombatTargetQuery.canAttackAirCategory(attacker, target, input.map)) {
             SimulationError("invalid-attack-target", "Attack target is not available")
         } else null
@@ -498,7 +476,9 @@ internal class CommandExecution(private val context: SimulationContext) {
                     if (trState.passengerIds.isEmpty() && unit.tasks.none { it.kind == UnitTaskKind.LOAD_UP }) {
                         return reject(action, "cannot-unload", "Carrier has no passengers to unload")
                     }
-                    if (unit.definition.transport == TransportProfile.NAUTILUS_SUBMERGED && unit.typeId != "nautilusSubmarineSurface") {
+                    if (unit.definition.transport == TransportProfile.NAUTILUS_SUBMERGED &&
+                        unit.definition.movement.type != MovementType.HOVER
+                    ) {
                         return reject(action, "cannot-unload", "This form retains its produced units")
                     }
                     if (!action.append || unit.tasks.isEmpty()) {
@@ -532,7 +512,8 @@ internal class CommandExecution(private val context: SimulationContext) {
                         context.matchRules.isVisibleTo(action.actorPlayerId, it.position, it.nativeTransportPlacement)
                 } ?: return reject(action, "target-unavailable", "Loading target is not available")
                 if (action.append && unit.tasks.isNotEmpty()) {
-                    validateQueuedLoad(action, unit, target)?.let { return reject(action, it.code, it.message) }
+                    Transport.validateLoadAdmission(action, unit, target, context.units, queued = true)
+                        ?.let { return reject(action, it.code, it.message) }
                     val loadKind = if (action.direction == LoadDirection.INTO) UnitTaskKind.LOAD_INTO else UnitTaskKind.LOAD_UP
                     unit.taskQueue = unit.taskQueue.append(
                         UnitTask(loadKind, action.actionId, targetUnitId = target.unitId, atStep = action.atStep),
@@ -2014,12 +1995,15 @@ internal class CommandExecution(private val context: SimulationContext) {
                 ScreenPlane.difference(desired, next)
             } else {
                 val turretName = profile.mainNanoTurret
-                if (turretName != null && worker.namedWeapons != null && worker.definition.combat?.namedWeapons != null) {
-                    val def = checkNotNull(worker.definition.combat?.namedWeapons).byName.getValue(turretName)
-                    val st = checkNotNull(worker.namedWeapons).getValue(turretName)
+                val slots = worker.namedWeaponSlots
+                val combat = worker.definition.combat
+                if (turretName != null && slots != null && combat?.namedWeapons != null) {
+                    val assembly = combat.weaponAssembly
+                    val slot = assembly.byName.getValue(turretName)
+                    val st = slots[slot.index]
                     st.idleHold = 70f
-                    val origin = NamedWeaponRuntime.pivot(worker, def, st)
-                    OrdinaryWeapon.turnTo(worker, ScreenPlane.desired(origin, target.position), delta, st, NamedWeaponRuntime.profile(worker, def))
+                    val origin = NamedWeaponRuntime.pivotSlot(worker, assembly, slot, st)
+                    OrdinaryWeapon.turnTo(worker, ScreenPlane.desired(origin, target.position), delta, st, slot.profile)
                 } else {
                     AcceleratedSteering.turn(worker, target.position, delta, context.steeringFaultHook)
                 }
@@ -2508,7 +2492,6 @@ internal class CommandExecution(private val context: SimulationContext) {
                 val siteRefund = context.buildingWork.siteCancellationRefund(unit, input)
                 if (siteRefund > 0L) yield(siteRefund)
             }
-            context.ordinaryUpgrades?.pendingRefunds(unit.unitId)?.let { yieldAll(it) }
             for (item in unit.customActionState.queue) yield(item.cost)
             for (item in unit.ordnance.queue) yield(item.action.cost)
             yield(unit.attachmentInterceptor.rounds.size * ANTI_NUKE_AMMO_COST)
@@ -2673,7 +2656,7 @@ internal class CommandExecution(private val context: SimulationContext) {
                     profile.retargetOnDeath
                 ) return reject("unsupported-deployment-projectile")
                 val heading = ScreenPlane.desired(source.position, target.position)
-                val pose = definition?.let { source.namedWeapons?.get(it.name) } ?: source.combat
+                val pose = definition?.let { source.namedWeaponSlot(it.name) } ?: source.combat
                     ?: return reject("unknown-projectile-weapon")
                 val aimed = pose.copy(turretHeading = heading)
                 val muzzle = if (definition == null || !catalog.usesNamedState) OrdinaryWeapon.muzzle(source, aimed, effective)

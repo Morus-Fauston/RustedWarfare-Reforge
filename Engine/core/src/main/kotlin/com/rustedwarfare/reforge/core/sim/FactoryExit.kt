@@ -44,72 +44,14 @@ internal object FactoryExit {
         return waiting
     }
 
-    fun supportsSeaFactory(definition: UnitDefinition): Boolean {
-        val building = definition.building ?: return false
-        val t2 = definition.techLevel >= 2
-        return definition.techLevel in 1..2 &&
-            definition.production?.let {
-                it.exitProfile == FactoryExitProfile.NATIVE_SEA &&
-                    it.unitTypeIds.isNotEmpty() &&
-                    it.unitTypeIds.distinct().size == it.unitTypeIds.size
-            } == true &&
-            (definition.build != null || (definition.className == "CustomUnitMetadata" && definition.construction != null)) &&
-            definition.construction != null &&
-            definition.radius > 0.0 && definition.maximumHealth != null &&
-            definition.movement.type == MovementType.NONE &&
-            definition.fogOfWarSightRange >= 0 && definition.combat == null && definition.mech == null &&
-            definition.builder == null && definition.income == null && definition.pointDefense == null &&
-            definition.rotor == null && definition.fixedUnderwaterTarget == null && definition.deathExplosion == null &&
-            (!t2 || definition.upgrades == null) &&
-            building.footprint.left <= 0 && building.footprint.right >= 0 &&
-            building.footprint.top <= 0 && building.footprint.bottom >= 0
-    }
+    fun supportsSeaFactory(definition: UnitDefinition): Boolean =
+        NativeFactoryRules.supportsSeaFactory(definition)
 
-    fun supportsAirFactory(definition: UnitDefinition): Boolean {
-        val building = definition.building ?: return false
-        val t2 = definition.techLevel >= 2
-        return definition.techLevel in 1..2 &&
-            definition.production?.let {
-                it.exitProfile == FactoryExitProfile.NATIVE_AIR &&
-                    it.unitTypeIds.isNotEmpty() &&
-                    it.unitTypeIds.distinct().size == it.unitTypeIds.size
-            } == true &&
-            (definition.build != null || (definition.className == "CustomUnitMetadata" && definition.construction != null)) &&
-            definition.construction != null &&
-            definition.radius > 0.0 && definition.maximumHealth != null &&
-            definition.movement.type == MovementType.NONE && definition.fogOfWarSightRange >= 0 &&
-            definition.combat == null && definition.mech == null && definition.builder == null && definition.income == null &&
-            definition.pointDefense == null &&
-            (!t2 || definition.upgrades == null) &&
-            definition.deathExplosion == null && definition.rotor == null &&
-            building.footprint.left <= 0 && building.footprint.right >= 0 &&
-            building.footprint.top <= 0 && building.footprint.bottom >= 0
-    }
+    fun supportsAirFactory(definition: UnitDefinition): Boolean =
+        NativeFactoryRules.supportsAirFactory(definition)
 
-    fun supportsMechFactory(definition: UnitDefinition): Boolean {
-        val building = definition.building ?: return false
-        val t2 = definition.techLevel >= 2
-        val coreV2Building = definition.className == "CustomUnitMetadata" && definition.construction != null
-        return definition.techLevel in 1..2 &&
-            definition.production?.let {
-                it.exitProfile == FactoryExitProfile.CUSTOM_MECH &&
-                    it.unitTypeIds.isNotEmpty() &&
-                    it.unitTypeIds.distinct().size == it.unitTypeIds.size
-            } == true &&
-            (definition.build != null || coreV2Building) &&
-            definition.construction != null &&
-            definition.radius == 35.0 && definition.maximumHealth != null &&
-            definition.movement.type == MovementType.NONE && definition.fogOfWarSightRange >= 15 &&
-            definition.combat == null && definition.mech == null && definition.builder == null && definition.income == null &&
-            definition.pointDefense == null &&
-            (!t2 || definition.upgrades == null) &&
-            definition.deathExplosion == null && definition.rotor == null &&
-            (definition.directHitTargetKind == DirectHitTargetKind.ORDINARY ||
-                (coreV2Building && definition.directHitTargetKind == DirectHitTargetKind.NATIVE_BUILDING)) &&
-            definition.durability?.maxDamagePerHit == null &&
-            building.footprint == BuildingFootprint(-1, -1, 1, 1) &&
-            building.placementFootprint == BuildingFootprint(-1, -1, 1, 3) && building.anchor == null && !building.requiresResourcePool
-    }
+    fun supportsMechFactory(definition: UnitDefinition): Boolean =
+        NativeFactoryRules.supportsMechFactory(definition)
 
     fun mobileBirth(factory: MutableUnit, product: UnitDefinition, map: MapDefinition): FactoryBirth? {
         val width = map.widthTiles.toDouble() * map.tileWidth

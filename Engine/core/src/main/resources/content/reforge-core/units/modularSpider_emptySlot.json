@@ -13,7 +13,8 @@
     "displayText": "Empty",
     "displayText_zh": "闲置中...",
     "displayDescription": "Select a turret to build here",
-    "displayDescription_zh": "选择一个炮塔在这里建造"
+    "displayDescription_zh": "选择一个炮塔在这里建造",
+    "fogOfWarSightRange": 5
   },
   "graphics": {
     "image": "../assets/modularSpider/empty.png",

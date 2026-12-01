@@ -15,7 +15,8 @@
     "displayText": "Laser Defense",
     "displayText_zh": "激光防御装置",
     "displayDescription": "[[Disintegrates incoming projectiles before they hit nearby units]] [[Requires time to recharge if overwhelmed]]",
-    "displayDescription_zh": "[[拦截一切靠近的导弹，使之分解]] [[拦截需要消耗能量！]] [[如果能量耗尽需要重新等待充能完毕才可继续使用]]"
+    "displayDescription_zh": "[[拦截一切靠近的导弹，使之分解]] [[拦截需要消耗能量！]] [[如果能量耗尽需要重新等待充能完毕才可继续使用]]",
+    "fogOfWarSightRange": 5
   },
   "graphics": {
     "image": "../assets/modularSpider/laser-defense.png",

@@ -20,40 +20,97 @@ class DevelopmentSelectionTest(unittest.TestCase):
         self.assertEqual(4, cloud['maxWorkers'])
         self.assertEqual({'core': 4, 'client': 4, 'tools': 4, 'pc': 1},
                          {k: v['maxParallelForks'] for k, v in cloud['modules'].items()})
-        self.assertEqual(4, default_build_workers(None, cloud=True, cpu_count=24))
-        self.assertEqual(12, default_build_workers(None, cloud=False, cpu_count=24))
+        self.assertEqual(4, default_build_workers(None, cloud=True, cpu_count=24, memory_gib=32.0))
+        self.assertEqual(12, default_build_workers(None, cloud=False, cpu_count=24, memory_gib=32.0))
 
-        local_pool = test_concurrency(mods, forks=None, workers=None, cloud=False, cpu_count=24)
-        self.assertEqual(3, local_pool['requested'])
+        local_pool = test_concurrency(mods, forks=None, workers=None, cloud=False, cpu_count=24, memory_gib=32.0)
+        self.assertEqual(4, local_pool['requested'])
         self.assertEqual(8, local_pool['maxWorkers'])
+        self.assertEqual('high-ram', local_pool['memoryTier'])
         self.assertEqual({'core': 3, 'client': 2, 'tools': 2, 'pc': 1},
                          {k: v['maxParallelForks'] for k, v in local_pool['modules'].items()})
         self.assertLessEqual(sum(v['maxParallelForks'] for v in local_pool['modules'].values()), 8)
 
-        local_three = test_concurrency(mods, forks=3, workers=None, cloud=False, cpu_count=12)
+        weighted_mods = {'core': ['C'] * 300, 'client': ['L'] * 80, 'tools': ['T'] * 50, 'pc': ['P'] * 20}
+        weighted = test_concurrency(weighted_mods, forks=None, workers=None, cloud=False, cpu_count=24, memory_gib=32.0)
+        self.assertEqual(4, weighted['requested'])
+        self.assertEqual({'core': 4, 'client': 2, 'tools': 1, 'pc': 1},
+                         {k: v['maxParallelForks'] for k, v in weighted['modules'].items()})
+        self.assertEqual(8, sum(v['maxParallelForks'] for v in weighted['modules'].values()))
+
+        local_three = test_concurrency(mods, forks=3, workers=None, cloud=False, cpu_count=12, memory_gib=32.0)
         self.assertEqual(3, local_three['requested'])
         self.assertEqual(6, local_three['maxWorkers'])
         self.assertEqual({'core': 3, 'client': 2, 'tools': 2, 'pc': 1},
                          {k: v['maxParallelForks'] for k, v in local_three['modules'].items()})
         self.assertLessEqual(sum(v['maxParallelForks'] for v in local_three['modules'].values()), 8)
 
-        explicit = test_concurrency(mods, forks=4, workers=12, cloud=False, cpu_count=24)
+        explicit = test_concurrency(mods, forks=4, workers=12, cloud=False, cpu_count=24, memory_gib=32.0)
         self.assertEqual(4, explicit['requested'])
         self.assertEqual(12, explicit['maxWorkers'])
         self.assertEqual({'core': 3, 'client': 2, 'tools': 2, 'pc': 1},
                          {k: v['maxParallelForks'] for k, v in explicit['modules'].items()})
         self.assertEqual(8, sum(v['maxParallelForks'] for v in explicit['modules'].values()))
 
-        high_explicit = test_concurrency(mods, forks=8, workers=16, cloud=False, cpu_count=24)
+        high_explicit = test_concurrency(mods, forks=8, workers=16, cloud=False, cpu_count=24, memory_gib=32.0)
         self.assertEqual(8, high_explicit['requested'])
         self.assertEqual(16, high_explicit['maxWorkers'])
         self.assertEqual({'core': 3, 'client': 2, 'tools': 2, 'pc': 1},
                          {k: v['maxParallelForks'] for k, v in high_explicit['modules'].items()})
         self.assertEqual(8, sum(v['maxParallelForks'] for v in high_explicit['modules'].values()))
 
-        two_mods = test_concurrency({'core': [], 'client': []}, forks=4, workers=12, cloud=False, cpu_count=24)
+        two_mods = test_concurrency({'core': [], 'client': []}, forks=4, workers=12, cloud=False, cpu_count=24, memory_gib=32.0)
         self.assertEqual({'core': 4, 'client': 4},
                          {k: v['maxParallelForks'] for k, v in two_mods['modules'].items()})
+
+    def test_physical_memory_tiers_clamp_low_ram_and_release_high_ram_concurrency(self):
+        from public_batch import default_scenario_workers
+        from public_check import default_test_forks, memory_concurrency_limits
+
+        mods = {'core': ['A'] * 100, 'client': ['B'] * 40, 'tools': ['C'] * 20, 'pc': ['D'] * 5}
+        # <= 12 GiB: strict 1-2 JVM clamp
+        low12 = test_concurrency(mods, forks=None, workers=None, cloud=False, cpu_count=16, memory_gib=12.0)
+        self.assertEqual('low-ram', low12['memoryTier'])
+        self.assertEqual(1, low12['requested'])
+        self.assertEqual(1, low12['maxWorkers'])
+        self.assertEqual(2, low12['maxResidentJvms'])
+        self.assertEqual(2, default_build_workers(None, cloud=False, cpu_count=16, memory_gib=12.0))
+        self.assertEqual(2, default_scenario_workers('pr', None, cloud=False, cpu_count=16, memory_gib=12.0))
+
+        # 16 GiB & 18 GiB (<= 18 GiB laptop tier): resident JVMs clamped to 3, scenario workers <= 2
+        for mem in (16.0, 18.0):
+            low = test_concurrency(mods, forks=None, workers=None, cloud=False, cpu_count=16, memory_gib=mem)
+            self.assertEqual('low-ram', low['memoryTier'])
+            self.assertEqual(2, low['requested'])
+            self.assertEqual(3, low['maxWorkers'])
+            self.assertEqual(3, low['maxResidentJvms'])
+            self.assertEqual(4, default_build_workers(None, cloud=False, cpu_count=16, memory_gib=mem))
+            self.assertEqual(2, default_scenario_workers('pr', None, cloud=False, cpu_count=16, memory_gib=mem))
+            self.assertEqual(2, default_scenario_workers('long', None, cloud=False, cpu_count=16, memory_gib=mem))
+            two_mod_low = test_concurrency({'core': ['A'] * 100, 'client': ['B'] * 40},
+                                           forks=None, workers=None, cloud=False, cpu_count=16, memory_gib=mem)
+            self.assertLessEqual(sum(v['maxParallelForks'] for v in two_mod_low['modules'].values()), 3)
+
+        # 24 GiB mid-tier
+        mid = test_concurrency(mods, forks=None, workers=None, cloud=False, cpu_count=16, memory_gib=24.0)
+        self.assertEqual('mid-ram', mid['memoryTier'])
+        self.assertEqual(3, mid['requested'])
+        self.assertEqual(6, mid['maxWorkers'])
+        self.assertEqual(6, mid['maxResidentJvms'])
+        self.assertLessEqual(sum(v['maxParallelForks'] for v in mid['modules'].values()), 6)
+        self.assertEqual(4, default_scenario_workers('pr', None, cloud=False, cpu_count=16, memory_gib=24.0))
+
+        # 32 GiB workstation tier: releases safe concurrency while capping resident JVMs <= 8
+        high = test_concurrency(mods, forks=None, workers=None, cloud=False, cpu_count=24, memory_gib=32.0)
+        self.assertEqual('high-ram', high['memoryTier'])
+        self.assertEqual(4, high['requested'])
+        self.assertEqual(8, high['maxWorkers'])
+        self.assertEqual(8, high['maxResidentJvms'])
+        self.assertEqual(12, default_build_workers(None, cloud=False, cpu_count=24, memory_gib=32.0))
+        self.assertEqual(8, default_scenario_workers('pr', None, cloud=False, cpu_count=24, memory_gib=32.0))
+        self.assertEqual(6, default_scenario_workers('long', None, cloud=False, cpu_count=24, memory_gib=32.0))
+        self.assertEqual(4, default_test_forks(cloud=False, cpu_count=24, memory_gib=32.0))
+        self.assertEqual('cloud', memory_concurrency_limits(32.0, cloud=True)['tier'])
 
     def test_cli_fork_budget_is_bounded_explicit_and_listing_is_read_only(self):
         from contextlib import redirect_stderr, redirect_stdout
@@ -80,11 +137,12 @@ class DevelopmentSelectionTest(unittest.TestCase):
                 ('public_check.py', public_check, ['--suite', 'production-combat', '--kind', 'pr']),
                 ('public_batch.py', public_batch, ['--kind', 'pr']),
             ]:
-                # Real subprocess CLI smoke for valid decoupled flags and invalid rejection
+                # Real subprocess CLI smoke for valid decoupled flags and invalid rejection (pin high-ram tier)
+                high_ram_env = dict(os.environ, REFORGE_HOST_MEMORY_GIB='32')
                 ok_proc = subprocess.run(
                     [sys.executable, '-B', str(ci/entry), *selection,
                      '--test-forks', '2', '--gradle-workers', '6', '--list', '--output', str(output)],
-                    capture_output=True, text=True, encoding='utf8',
+                    capture_output=True, text=True, encoding='utf8', env=high_ram_env,
                 )
                 self.assertEqual(0, ok_proc.returncode, entry + ok_proc.stderr)
                 budget = json.loads(ok_proc.stdout)['testConcurrency']

@@ -52,6 +52,12 @@ object LocalizedMetadata {
     )
 
     private val builtInContentPackTexts: Map<String, PackTextOverride> = mapOf(
+        "reforge:core" to PackTextOverride(
+            zhName = "核心基础内容包",
+            enName = "Reforge Core Content Pack",
+            zhDescription = "112 单位内置基础玩法包 · 底层必选",
+            enDescription = "Built-in 112-unit base gameplay pack · Required",
+        ),
         "phase-seven.json" to PackTextOverride(
             zhName = "现行综合试玩包",
             enName = "Phase VII Sandbox Pack",
@@ -213,6 +219,20 @@ object LocalizedMetadata {
         return emptyMap()
     }
 
+    private val rwBulletRegex = Regex("""\[\[\s*(.*?)\s*]]""")
+
+    /** Formats Rusted Warfare `[[bullet]]` description markup cleanly into `" · "`-separated prose. */
+    fun cleanUnitDescription(raw: String): String {
+        val trimmed = raw.trim().replace("\\n", " ")
+        if (!trimmed.contains("[[")) return trimmed
+        val matches = rwBulletRegex.findAll(trimmed)
+            .map { it.groupValues[1].trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
+        if (matches.isNotEmpty()) return matches.joinToString(" · ")
+        return trimmed.replace("[[", "").replace("]]", "").trim()
+    }
+
     /** Extracts localized unit display titles & descriptions from a generic field map (e.g. unit `[core]` INI or JSON). */
     fun extractUnitLocalization(fields: Map<String, String?>): LocalizedUnitText? {
         val norm = HashMap<String, String>(fields.size)
@@ -224,8 +244,10 @@ object LocalizedMetadata {
         val zhTitle = norm["displaytext_zh"] ?: norm["displaytext_zh_cn"] ?: norm["title_zh"] ?: norm["name_zh"]
         val enTitle = norm["displaytext_en"] ?: norm["title_en"] ?: baseTitle
         val baseDesc = norm["displaydescription"] ?: norm["description"] ?: norm["desc"]
-        val zhDesc = norm["displaydescription_zh"] ?: norm["displaydescription_zh_cn"] ?: norm["description_zh"] ?: norm["desc_zh"]
-        val enDesc = norm["displaydescription_en"] ?: norm["description_en"] ?: baseDesc
+        val zhDesc = (norm["displaydescription_zh"] ?: norm["displaydescription_zh_cn"] ?: norm["description_zh"] ?: norm["desc_zh"])
+            ?.let(::cleanUnitDescription)?.takeIf(String::isNotBlank)
+        val enDesc = (norm["displaydescription_en"] ?: norm["description_en"] ?: baseDesc)
+            ?.let(::cleanUnitDescription)?.takeIf(String::isNotBlank)
         if (zhTitle == null && enTitle == null && zhDesc == null && enDesc == null) return null
         return LocalizedUnitText(
             titleZh = zhTitle,

@@ -73,10 +73,10 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
 
         private fun canRepairAuthored(worker: MutableUnit, target: MutableUnit, input: Scenario): Boolean {
             val settings = worker.definition.authoredMaintenance ?: return true
-            val team = input.players.single { it.playerId == worker.ownerPlayerId }.teamId
+            val team = CombatTargetQuery.teamId(worker, input.players)
             return settings.canRepair(target.definition) &&
                 (worker.ownerPlayerId == target.ownerPlayerId ||
-                    team != null && input.players.single { it.playerId == target.ownerPlayerId }.teamId == team)
+                    team != null && CombatTargetQuery.teamId(target, input.players) == team)
         }
 
         private fun authoredHealthCanChange(worker: MutableUnit, target: MutableUnit, reclaim: Boolean): Boolean {
@@ -108,7 +108,7 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
         require(worker.repairScanElapsed.isFinite()) { "Repair scan timer must remain finite" }
         if (worker.repairScanElapsed <= 40f || worker.tasks.isNotEmpty()) return
         worker.repairScanElapsed = 0f
-        val team = input.players.single { it.playerId == worker.ownerPlayerId }.teamId
+        val team = CombatTargetQuery.teamId(worker, input.players)
         var chosen: MutableUnit? = null
         var bestHealth = -1f
         for (target in candidates()) {
@@ -116,7 +116,7 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
                 isReady(target) && target.health!! >= checkNotNull(target.definition.maximumHealth) ||
                 !authoredHealthCanChange(worker, target, reclaim = false)) continue
             if (target.ownerPlayerId != worker.ownerPlayerId &&
-                (team == null || input.players.single { it.playerId == target.ownerPlayerId }.teamId != team)) continue
+                (team == null || CombatTargetQuery.teamId(target, input.players) != team)) continue
             val dx = worker.position.x.toFloat() - target.position.x.toFloat()
             val dy = worker.position.y.toFloat() - target.position.y.toFloat()
             val range = automaticRange(worker)
@@ -328,12 +328,12 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
         }
         val name = profile.mainNanoTurret
             ?: return AcceleratedSteering.turn(worker, target, frame.step.delta, frame.faultHook)
-        val definition = checkNotNull(worker.definition.combat?.namedWeapons).byName.getValue(name)
-        val state = checkNotNull(worker.namedWeapons).getValue(name)
+        val assembly = checkNotNull(worker.definition.combat).weaponAssembly
+        val slot = assembly.byName.getValue(name)
+        val state = checkNotNull(worker.namedWeaponSlots)[slot.index]
         state.idleHold = 70f
-        val origin = NamedWeaponRuntime.pivot(worker, definition, state)
-        return OrdinaryWeapon.turnTo(worker, ScreenPlane.desired(origin, target), frame.step.delta,
-            state, NamedWeaponRuntime.profile(worker, definition))
+        val origin = NamedWeaponRuntime.pivotSlot(worker, assembly, slot, state)
+        return OrdinaryWeapon.turnTo(worker, ScreenPlane.desired(origin, target), frame.step.delta, state, slot.profile)
     }
 
     private fun routeWaterBuildingApproach(
@@ -654,9 +654,9 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
         }
         var paid = ledger.creditReclaim(worker.ownerPlayerId, terminalPrice)
         if (target.definition.nuclearSilo != null) paid = NuclearOrdnance.discard(target, paid)
-        if (target.definition.production != null) paid = paid.destroyFactory(target.unitId)
-        val discarded = upgrades?.discard(target, paid)
+        val discarded = if (target.definition.production == null) upgrades?.discard(target, paid) else null
         paid = discarded?.ledger ?: paid
+        if (paid.isActive(target.unitId)) paid = paid.destroyFactory(target.unitId)
         target.health = 0.0
         target.reclaimed = true
         target.attackCommand = null
@@ -703,15 +703,8 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
                     return null
                 }
             }
-            if (target.definition.production != null) {
-                paid = try {
-                    paid.destroyFactory(target.unitId)
-                } catch (_: ArithmeticException) {
-                    return null
-                }
-            }
         }
-        val discarded = if (paid != null) {
+        val discarded = if (paid != null && target.definition.production == null) {
             try {
                 upgrades?.discard(target, paid)
             } catch (_: ArithmeticException) {
@@ -719,6 +712,13 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
             }
         } else null
         paid = discarded?.ledger ?: paid
+        if (paid != null && paid.isActive(target.unitId)) {
+            paid = try {
+                paid.destroyFactory(target.unitId)
+            } catch (_: ArithmeticException) {
+                return null
+            }
+        }
         if (paid != null && target.definition.nuclearSilo != null) {
             paid = try {
                 NuclearOrdnance.discard(target, paid)

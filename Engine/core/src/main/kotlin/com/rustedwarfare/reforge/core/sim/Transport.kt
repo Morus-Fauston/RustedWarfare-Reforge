@@ -212,6 +212,9 @@ internal object Transport {
             unit.transportExit = if (remaining == 0f) null else it.copy(remaining = remaining)
         }
         var state = unit.transportState ?: return emptyList()
+        val queuedUnloadAtHead = unit.headTask?.kind == UnitTaskKind.UNLOAD &&
+            state.unloading &&
+            unit.moveTarget == null
         val nautilus = unit.definition.transport == TransportProfile.NAUTILUS_SUBMERGED
         val events = mutableListOf<Event>()
         val stationary = unit.definition.transport == TransportProfile.AUTHORED &&
@@ -276,12 +279,15 @@ internal object Transport {
             }
         }
         unit.transportState = state
+        if (queuedUnloadAtHead && !state.unloading) {
+            unit.taskQueue = unit.taskQueue.pop()
+        }
         if (nautilus || unit.definition.transport == TransportProfile.AUTHORED) return events
         if (unit.definition.transport == TransportProfile.NATIVE_DROPSHIP) {
             var phase = unit.heightPhase.toFloat() + 2f * delta.toFloat()
             if (phase > 360f) phase -= 360f
             unit.heightPhase = phase.toDouble()
-            val landing = unit.tasks.isEmpty() && !liquid(unit, map)
+            val landing = (unit.tasks.isEmpty() || queuedUnloadAtHead) && !liquid(unit, map)
             val target = if (landing) 2f else 35f + GroundMath.sin(phase) * 1.5f
             val limit = (if (landing) .4f else .35f) * delta.toFloat()
             val height = unit.height.toFloat()
@@ -332,11 +338,22 @@ internal object Transport {
         }
     }
 
-    fun request(action: LoadAction, actor: MutableUnit, target: MutableUnit,
-                units: Map<String, MutableUnit>): TransportChange {
+    /** Single authoritative load admission for both immediate and Shift-queued load orders. */
+    fun validateLoadAdmission(
+        action: LoadAction,
+        actor: MutableUnit,
+        target: MutableUnit,
+        units: Map<String, MutableUnit>,
+        queued: Boolean = false,
+    ): SimulationError? {
         val carrier = if (action.direction == LoadDirection.INTO) target else actor
         val passenger = if (action.direction == LoadDirection.INTO) actor else target
-        admission(carrier, passenger, units)?.let { return TransportChange(error = it) }
+        return admission(carrier, passenger, units, checkRuntimeState = !queued)
+    }
+
+    fun request(action: LoadAction, actor: MutableUnit, target: MutableUnit,
+                units: Map<String, MutableUnit>): TransportChange {
+        validateLoadAdmission(action, actor, target, units, queued = false)?.let { return TransportChange(error = it) }
         actor.taskQueue = UnitTaskQueue().append(UnitTask(
             if (action.direction == LoadDirection.INTO) UnitTaskKind.LOAD_INTO else UnitTaskKind.LOAD_UP,
             action.actionId, targetUnitId = target.unitId, atStep = action.atStep))
@@ -408,7 +425,12 @@ internal object Transport {
         actor.cancelRoute(clearRequested = true)
     }
 
-    private fun admission(carrier: MutableUnit, passenger: MutableUnit, units: Map<String, MutableUnit>): SimulationError? {
+    private fun admission(
+        carrier: MutableUnit,
+        passenger: MutableUnit,
+        units: Map<String, MutableUnit>,
+        checkRuntimeState: Boolean = true,
+    ): SimulationError? {
         val state = carrier.transportState
             ?: return SimulationError("not-carrier", "Target has no transport capability")
         val nautilus = carrier.definition.transport == TransportProfile.NAUTILUS_SUBMERGED
@@ -423,6 +445,7 @@ internal object Transport {
                 else if (nautilus) passenger.definition.movement.type !in setOf(MovementType.WATER, MovementType.HOVER, MovementType.OVER_CLIFF_WATER)
                 else passenger.definition.movement.type in setOf(MovementType.AIR, MovementType.WATER, MovementType.NONE)))
             return SimulationError("invalid-passenger", "Unit cannot board this carrier")
+        if (!checkRuntimeState) return null
         if (state.unloading) return SimulationError("transport-unloading", "Carrier is unloading")
         if (state.passengerIds.sumOf { units.getValue(it).definition.transportSlots.toLong() } +
                 passenger.definition.transportSlots.toLong() > capacity(carrier).toLong())

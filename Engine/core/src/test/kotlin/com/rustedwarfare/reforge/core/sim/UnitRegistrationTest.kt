@@ -161,9 +161,9 @@ class UnitRegistrationTest {
         val base = BuildingTestContent.scenario()
         val root = Path.of(checkNotNull(System.getProperty("public.fixtures.dir"))).resolve("build-economy/factory/units")
         val definition = assertIs<ContentResult.Success<UnitDefinition>>(
-            ContentLoader.loadFactory(root.resolve("landFactory.properties"))).value
+            ContentLoader.loadLegacyUnit("factory", root.resolve("landFactory.properties"))).value
         val builder = assertIs<ContentResult.Success<UnitDefinition>>(
-            ContentLoader.loadBuilder(root.resolve("builder.properties"))).value
+            ContentLoader.loadLegacyUnit("builder", root.resolve("builder.properties"))).value
         val input = base.copy(unitDefinitions = base.unitDefinitions + mapOf(definition.id to definition, builder.id to builder))
         val ledger = ProductionLedger.initial(mapOf("p1" to 1750L, "p2" to 0L), emptyMap())
         val state = StepState(nextObjectId = 11L, productionLedger = ledger)

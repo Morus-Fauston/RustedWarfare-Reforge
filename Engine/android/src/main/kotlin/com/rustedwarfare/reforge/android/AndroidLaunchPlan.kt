@@ -17,9 +17,9 @@ import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 /**
- * Installs the staged public default base content pack (`DefaultBaseContentPack`: `phase-seven.json`)
+ * Installs the staged public default base content pack (`DefaultBaseContentPack`: `reforge:core`)
  * into an app-private directory separate from `owned-sandbox-v1` so existing `SandboxAssetFiles`
- * checks remain untouched (`ENG-P018-008`).
+ * checks remain untouched (`ENG-P018-008`, `ENG-P021-006`).
  */
 internal object AndroidDefaultBasePackAssets {
     private const val ASSET_ROOT = "default-base-pack"
@@ -89,7 +89,7 @@ internal object AndroidDefaultBasePackAssets {
  * - `initialContent = false`, `openSetup = false` (unified `AppShell` `OutGameRoute.MAIN_MENU` -> `SKIRMISH_LOBBY` -> `SETTINGS`, restoring saved pack stacks and allowing default skirmish map launch)
  * - `evidence = ClientEvidence.NONE` (`androidEvidence == null`, zero per-tick `PlayerObservation` JSONL serialization or `flush()`)
  * - `userSettingsStore` + `visualSettings` (`AndroidVisualAssetSettings`) wired
- * - `initialRoot` aligned to [DefaultBaseContentPack] (`phase-seven-sandbox/json/package`)
+ * - `initialRoot` aligned to [DefaultBaseContentPack] (`reforge-core`, 112 standard skirmish units / 115 declarations)
  */
 internal class ResolvedAndroidLaunch(
     val initialRoot: Path,

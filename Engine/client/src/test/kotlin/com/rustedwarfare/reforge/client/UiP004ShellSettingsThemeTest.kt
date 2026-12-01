@@ -156,7 +156,7 @@ class UiP004ShellSettingsThemeTest {
             assertEquals(UiLanguage.ZH, store.effective.language)
             assertEquals(BuiltInUiThemeId.DARK, store.effective.themeId)
             assertEquals(listOf("reforge:base"), store.effective.enabledResourcePacks)
-            assertEquals(listOf("phase-seven.json"), store.effective.enabledContentPacks)
+            assertEquals(listOf("reforge:core"), store.effective.enabledContentPacks)
             assertNull(store.lastLoadWarning)
 
             // Save custom settings & ensure base packs remain pinned at the bottom
@@ -173,7 +173,7 @@ class UiP004ShellSettingsThemeTest {
                     windowEdgeScroll = false,
                     themeId = BuiltInUiThemeId.BONE,
                     enabledResourcePacks = listOf("reforge:base", "user:hd-terrain", "user:cobalt"),
-                    enabledContentPacks = listOf("phase-seven.json", "mod:mech-expansion"),
+                    enabledContentPacks = listOf("reforge:core", "mod:mech-expansion"),
                 )
             }
             assertTrue(Files.isRegularFile(file))
@@ -183,7 +183,7 @@ class UiP004ShellSettingsThemeTest {
             assertEquals(0.75f, reloaded.effective.masterVolume, 1e-4f)
             assertEquals(1.25f, reloaded.effective.uiScaleMultiplier, 1e-4f)
             assertEquals(listOf("user:hd-terrain", "user:cobalt", "reforge:base"), reloaded.effective.enabledResourcePacks)
-            assertEquals(listOf("mod:mech-expansion", "phase-seven.json"), reloaded.effective.enabledContentPacks)
+            assertEquals(listOf("mod:mech-expansion", "reforge:core"), reloaded.effective.enabledContentPacks)
 
             // CLI overrides take precedence in effective view WITHOUT polluting persisted settings on disk!
             val withCli = UserSettingsStore(
@@ -315,8 +315,9 @@ class UiP004ShellSettingsThemeTest {
             assertEquals("Heavy Artillery Expansion", LocalizedMetadata.contentPackName("mod:artillery", "Heavy Artillery Expansion", iniModDir, UiLanguage.EN))
             assertEquals("新增远程攻城火炮与弹药补给单位。", LocalizedMetadata.contentPackDescription("mod:artillery", "", iniModDir, UiLanguage.ZH))
 
-            // Built-in phase-seven.json localized fallback without modifying Engine/core pack.json schema
+            // Built-in reforge:core & legacy phase-seven.json localized fallback
             val emptyDir = Files.createDirectories(dir.resolve("phase-seven"))
+            assertEquals("核心基础内容包", LocalizedMetadata.contentPackName("reforge:core", "Rusted Warfare Reforge Core", emptyDir, UiLanguage.ZH))
             assertEquals("现行综合试玩包", LocalizedMetadata.contentPackName("phase-seven.json", "Phase Seven Sandbox", emptyDir, UiLanguage.ZH))
         } finally {
             dir.toFile().deleteRecursively()
@@ -335,7 +336,7 @@ class UiP004ShellSettingsThemeTest {
                 add(LocalizedMetadata.resourcePackName(meta, UiLanguage.ZH))
                 add(LocalizedMetadata.resourcePackDescription(meta, UiLanguage.ZH))
             }
-            for (packId in listOf("phase-seven.json", "phase-six-a.json")) {
+            for (packId in listOf("reforge:core", "phase-seven.json", "phase-six-a.json")) {
                 add(LocalizedMetadata.contentPackName(packId, packId, null, UiLanguage.ZH))
                 add(LocalizedMetadata.contentPackDescription(packId, "", null, UiLanguage.ZH))
                 add(LocalizedMetadata.contentPackName(packId, packId, null, UiLanguage.EN))

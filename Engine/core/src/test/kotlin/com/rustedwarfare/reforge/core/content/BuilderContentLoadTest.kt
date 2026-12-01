@@ -10,7 +10,7 @@ class BuilderContentLoadTest {
         ".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-001/20261027-intake-01/builder-input-01/units/builder.properties"))
 
     @Test fun loaded_native_builder_is_paid_born_selected_and_moved_through_the_real_world() {
-        val builder = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadBuilder(file())).value
+        val builder = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("builder", file())).value
         assertEquals("builder", builder.id)
         assertEquals(170.0, builder.maximumHealth)
         assertEquals(10.0, builder.radius)
@@ -69,7 +69,7 @@ class BuilderContentLoadTest {
                 Triple(text.replace(Regex("(?m)^image_dead=.*$"), "image_dead=missing-builder-dead.png"), "image_dead", ContentErrorCode.BAD_REFERENCE))
             for ((input, field, code) in cases) {
                 Files.writeString(path, input)
-                val error = assertIs<ContentResult.Failure>(ContentLoader.loadBuilder(path)).error
+                val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("builder", path)).error
                 assertEquals(code, error.code)
                 assertEquals(field, error.field)
                 assertEquals(path.toAbsolutePath().normalize().toString(), error.file)

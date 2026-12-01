@@ -63,8 +63,42 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
         val upgradeQueues: List<UpgradeQueueObservation>, val credits: Double?, val weapons: List<VisibleUnitWeapon>,
         val matchOutcome: MatchOutcomeObservation?)
 
-    private data class CachedPlayerObservation(val key: PlayerObservationKey,
-        val observation: PlayerObservation, val revision: Long, val source: Observation)
+    private data class CachedPlayerObservation(
+        val key: PlayerObservationKey,
+        val observation: PlayerObservation,
+        val revision: Long,
+        val source: Observation,
+        val committed: Observation?,
+    )
+
+    fun cachedIfUnchanged(
+        observation: Observation,
+        committed: Observation?,
+        hasVision: Boolean,
+        visionEpoch: Long,
+        hasKnowledge: Boolean,
+        knowledgeRevision: Long,
+        buildingRevision: Long,
+        actionRevision: Long,
+    ): PlayerObservation? {
+        val cached = cachedObservation ?: return null
+        val keyEpoch = cached.key.epoch
+        val keyKnowledgeRev = cached.key.knowledgeRevision
+        val epochMatches = if (hasVision) (keyEpoch != null && keyEpoch == visionEpoch) else (keyEpoch == null)
+        val knowledgeMatches = if (hasKnowledge) (keyKnowledgeRev != null && keyKnowledgeRev == knowledgeRevision) else (keyKnowledgeRev == null)
+        if (cached.source === observation &&
+            cached.committed === committed &&
+            epochMatches &&
+            knowledgeMatches &&
+            cached.key.buildingRevision == buildingRevision &&
+            cached.key.actionRevision == actionRevision &&
+            cached.key.matchOutcome == observation.matchOutcome
+        ) {
+            cacheHits++
+            return cached.observation
+        }
+        return null
+    }
 
     private fun resolveAuthorizedTerrainMask(
         knowledge: KnowledgeSnapshot?,
@@ -133,11 +167,14 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
         val vision = frame.vision
         val knowledge = frame.knowledge
         val cached = cachedObservation
-        if (cached?.source === observation && cached.key.epoch == vision?.epoch &&
+        if (cached?.source === observation &&
+            cached.committed === frame.committed &&
+            cached.key.epoch == vision?.epoch &&
             cached.key.knowledgeRevision == knowledge?.revision &&
             cached.key.buildingRevision == frame.buildingRevision &&
             cached.key.actionRevision == frame.actionRevision &&
-            cached.key.matchOutcome == observation.matchOutcome) {
+            cached.key.matchOutcome == observation.matchOutcome
+        ) {
             cacheHits++
             return cached.observation
         }
@@ -148,7 +185,9 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
             observation.units.filter { it.carriedBy == null && isVisible(vision,
                 Transport.queryPosition(it.position, it.unitId in frame.nativeTransportPlacements, map)) }
         }
-        val visibleIds = visibleUnits.map { it.unitId }.toSet()
+        val visibleIds = HashSet<String>((visibleUnits.size * 4) / 3 + 2).also { set ->
+            for (i in 0 until visibleUnits.size) set.add(visibleUnits[i].unitId)
+        }
         val visible = visibleUnits.map {
             val ownerTasks = immutable(it.tasks.map { task ->
                 if (task.targetUnitId != null && task.targetUnitId !in visibleIds) task.copy(targetUnitId = null) else task
@@ -165,8 +204,13 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
                     constructionTargetId = it.constructionTargetId?.takeIf { target -> target in visibleIds })
             } else it.copy(tasks = ownerTasks, constructionTargetId = it.constructionTargetId?.takeIf { target -> target in visibleIds })
         }
-        val ids = visible.map { it.unitId }.toSet()
-        val visibleById = visible.associateBy { it.unitId }
+        val visibleById = HashMap<String, UnitObservation>((visible.size * 4) / 3 + 2).also { map ->
+            for (i in 0 until visible.size) {
+                val u = visible[i]
+                map[u.unitId] = u
+            }
+        }
+        val ids = visibleById.keys
         val weapons = observation.combat?.weapons.orEmpty().filter {
             it.weaponName != null && visibleById[it.unitId]?.alive == true
         }.map { state ->
@@ -183,17 +227,11 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
             } else event.unitId != null && event.unitId in ids &&
                 (!(event.kind.startsWith("production-") || event.kind.startsWith("upgrade-") || event.kind.startsWith("unit-action-") ||
                     event.kind == "rally-set" || event.kind == "rally-cleared" ||
-                    event.kind in setOf("construction-unavailable", "construction-insufficient-funds", "construction-queue-full", "maintenance-completed",
-                        "movement-nearest-reached", "submarine-surface-requested", "submarine-dive-requested",
-                        "amphibious-fly-requested", "amphibious-dive-requested",
-                        "unit-loaded", "unload-started", "unload-cancelled", "loading-cancelled", "unload-blocked")) ||
-                    visible.any { it.unitId == event.unitId && it.ownerPlayerId == playerId }) }
-            val combatKinds = setOf("projectile-fired", "unit-damaged", "shield-damaged", "unit-died",
-                "production-queued", "production-cancelled", "production-refunded", "unit-produced",
-                "upgrade-queued", "upgrade-cancelled", "upgrade-completed", "upgrade-refunded")
+                    event.kind in OWNER_ONLY_EVENT_KINDS) ||
+                    visibleById[event.unitId]?.ownerPlayerId == playerId) }
             // S1 command events retain submission order. Combat order is public-value canonical,
             // never the hidden source/host projectile allocation order used by the simulator.
-            return allowed.filter { it.kind !in combatKinds } + allowed.filter { it.kind in combatKinds }
+            return allowed.filter { it.kind !in COMBAT_CANONICAL_EVENT_KINDS } + allowed.filter { it.kind in COMBAT_CANONICAL_EVENT_KINDS }
                 .sortedWith(compareBy<Event> { it.kind }.thenBy { it.unitId })
         }
         // Keep the committed step's events when immediate actions replace the host observation.
@@ -252,7 +290,7 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
             frame.buildingRevision, frame.actionRevision, visible, events, results, projection.projectiles, projection.events,
             balance, factoryQueues, playerUpgrades, credits, weapons, matchOutcome)
         if (cached?.key == key) {
-            cachedObservation = cached.copy(source = observation)
+            cachedObservation = cached.copy(source = observation, committed = frame.committed)
             return cached.observation
         }
         val playerRevision = (cached?.revision ?: -1L) + 1L
@@ -260,11 +298,41 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
             worldId, scenarioId, playerId, observation.stepIndex, observation.simulationTime, vision, knowledge,
             visible, events, results, projection.projectiles, projection.events, balance, factoryQueues, playerUpgrades, credits, weapons,
             matchOutcome = matchOutcome, authorizedTerrain = terrainMask)
-        cachedObservation = CachedPlayerObservation(key, result, playerRevision, observation)
+        cachedObservation = CachedPlayerObservation(key, result, playerRevision, observation, frame.committed)
         return result
     }
 
     companion object {
         private val GLOBAL_MATCH_EVENT_KINDS = setOf("player-surrendered", "player-eliminated", "match-ended")
+        private val OWNER_ONLY_EVENT_KINDS = setOf(
+            "construction-unavailable",
+            "construction-insufficient-funds",
+            "construction-queue-full",
+            "maintenance-completed",
+            "movement-nearest-reached",
+            "submarine-surface-requested",
+            "submarine-dive-requested",
+            "amphibious-fly-requested",
+            "amphibious-dive-requested",
+            "unit-loaded",
+            "unload-started",
+            "unload-cancelled",
+            "loading-cancelled",
+            "unload-blocked",
+        )
+        private val COMBAT_CANONICAL_EVENT_KINDS = setOf(
+            "projectile-fired",
+            "unit-damaged",
+            "shield-damaged",
+            "unit-died",
+            "production-queued",
+            "production-cancelled",
+            "production-refunded",
+            "unit-produced",
+            "upgrade-queued",
+            "upgrade-cancelled",
+            "upgrade-completed",
+            "upgrade-refunded",
+        )
     }
 }

@@ -89,7 +89,7 @@ object ControlledScenario {
         }
         val map = read(ContentLoader.loadMap(root.resolve("maps/p001-controlled.tmx")))
         val tank = loadTank(root, content)
-        val builder = tracked(ContentLoader.loadBuilderWithSources(unitPath(root, "builder", "properties")), content)
+        val builder = tracked(ContentLoader.loadLegacyUnitWithSources("builder", unitPath(root, "builder", "properties")), content)
         val center = readCenter(root, content)
         val defenses = variant in setOf("defense-construction", "defense-construction-siege")
         val maintenance = defenses || variant in setOf("building-maintenance", "construction-queue", "platform-maintenance")
@@ -98,7 +98,7 @@ object ControlledScenario {
         val factory = if (variant == "factory" || economic) readFactory(root, content) else null
         val economicUnits = if (economic) (listOf("extractor", "fabricatorT1") +
             if (economyUpgrades) listOf("extractorT2", "extractorT3", "fabricatorT2", "fabricatorT3") else emptyList()).map {
-            tracked(ContentLoader.loadEconomyUnitWithSources(unitPath(root, it, "ini"), economyUpgrades), content)
+            tracked(ContentLoader.loadLegacyUnitWithSources(if (economyUpgrades) "economy-upgrades" else "economy", unitPath(root, it, "ini")), content)
         } else emptyList()
         val defenseUnits = if (defenses) listOf(
             readTurret(root, "turret_t1", content, true, true),
@@ -268,7 +268,7 @@ object ControlledScenario {
 
     private fun loadTank(root: Path, content: MutableList<LoadedUnitContent>): UnitDefinition {
         checkCancellation()
-        return when (val result = ContentLoader.loadCombatUnitWithSources(tankPath(root))) {
+        return when (val result = ContentLoader.loadLegacyUnitWithSources("combat", tankPath(root))) {
             is ContentResult.Success -> result.value.also { content += it }.definition
             is ContentResult.Failure -> error(result.error.describe())
         }
@@ -283,17 +283,28 @@ object ControlledScenario {
     }
 
     private fun readFactory(root: Path, content: MutableList<LoadedUnitContent>) =
-        tracked(ContentLoader.loadFactoryWithSources(unitPath(root, "landFactory", "properties")), content)
+        tracked(ContentLoader.loadLegacyUnitWithSources("factory", unitPath(root, "landFactory", "properties")), content)
 
     private fun readCenter(root: Path, content: MutableList<LoadedUnitContent>) =
-        tracked(ContentLoader.loadCommandCenterWithSources(unitPath(root, "commandCenter", "properties")), content)
+        tracked(ContentLoader.loadLegacyUnitWithSources("command-center", unitPath(root, "commandCenter", "properties")), content)
 
     private fun readPointDefense(root: Path, content: MutableList<LoadedUnitContent>, construction: Boolean = false) =
-        tracked(ContentLoader.loadPointDefenseWithSources(unitPath(root, "laserDefence", "properties"), construction), content)
+        tracked(ContentLoader.loadLegacyUnitWithSources(if (construction) "point-defense-construction" else "point-defense", unitPath(root, "laserDefence", "properties")), content)
 
     private fun readTurret(root: Path, stem: String, content: MutableList<LoadedUnitContent>,
                            upgrades: Boolean = false, construction: Boolean = false) =
-        tracked(ContentLoader.loadTurretUnitWithSources(unitPath(root, stem, "ini"), upgrades, construction), content)
+        tracked(
+            ContentLoader.loadLegacyUnitWithSources(
+                when {
+                    upgrades && construction -> "turret-construction"
+                    construction -> "turret-construction-only"
+                    upgrades -> "turret-upgrades"
+                    else -> "turret"
+                },
+                unitPath(root, stem, "ini"),
+            ),
+            content,
+        )
 
     private fun tankPath(root: Path): Path = unitPath(root, "tank", "ini")
 

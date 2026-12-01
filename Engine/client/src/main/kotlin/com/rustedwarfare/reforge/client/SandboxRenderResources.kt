@@ -235,28 +235,13 @@ class SandboxRenderResources private constructor(
             isPlaceholderFallback = resolved.tier == 4,
         )
     }
-    /** Both endpoints come from the authorized player view and immutable appearance metadata. */
-    internal fun defenseBeams(observation: PlayerObservation): List<DefenseBeam> = observation.projectileEvents.mapNotNull { event ->
-        if (event.kind != "deflected") return@mapNotNull null
-        val tower = observation.units.find { it.unitId == event.interceptorUnitId } ?: return@mapNotNull null
-        val appearance = units[tower.typeId] ?: return@mapNotNull null
-        val muzzle = appearance.pointDefense?.muzzle(tower.position, tower.heading)
-            ?: appearance.defenseMuzzleOffset?.let { Position(tower.position.x + it.x, tower.position.y + it.y) }
-            ?: return@mapNotNull null
-        DefenseBeam(muzzle, event.position)
-    }
+    /** Both endpoints come from the authorized player view and immutable appearance metadata (O(U + E) indexed). */
+    internal fun defenseBeams(observation: PlayerObservation): List<DefenseBeam> =
+        UnitSceneProjector.projectDefenseBeams(observation, this)
 
-    /** Work state and both visible endpoints come from the authorized player observation. */
-    internal fun nanoBeams(observation: PlayerObservation): List<DefenseBeam> = observation.units.mapNotNull { worker ->
-        if (!worker.alive || worker.carriedBy != null || worker.constructionProgress < 1f) return@mapNotNull null
-        val name = units[worker.typeId]?.nanoWeaponName ?: return@mapNotNull null
-        val target = observation.units.singleOrNull { it.unitId == worker.constructionTargetId && it.alive && it.carriedBy == null }
-            ?: return@mapNotNull null
-        val weapon = observation.weapons.singleOrNull { it.unitId == worker.unitId && it.weaponName == name }
-            ?: return@mapNotNull null
-        DefenseBeam(Position(weapon.muzzle.x, weapon.muzzle.y - worker.height),
-            Position(target.position.x, target.position.y - target.height))
-    }
+    /** Work state and both visible endpoints come from the authorized player observation (O(U + W) indexed). */
+    internal fun nanoBeams(observation: PlayerObservation): List<DefenseBeam> =
+        UnitSceneProjector.projectNanoBeams(observation, this)
 
     fun unitCircleColor(viewerPlayerId: String, ownerPlayerId: String): Color {
         require(viewerPlayerId in playerTeams && ownerPlayerId in playerTeams)

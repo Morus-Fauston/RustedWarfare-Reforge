@@ -17,7 +17,7 @@ class CombatContentLoadTest {
 
     @Test
     fun loads_actual_c_tank_content_and_keeps_projectile_and_movement_speeds_distinct() {
-        val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(combatPath())).value
+        val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", combatPath())).value
         assertEquals("c_tank", unit.id)
         assertEquals(1.1, unit.movement.moveSpeed)
         val combat = assertNotNull(unit.combat)
@@ -41,7 +41,7 @@ class CombatContentLoadTest {
             Triple("softCollisionOnAll: 0", "softCollisionOnAll: 1", "softCollisionOnAll"),
         )) {
             withCombatText({ it.replace(from, to) }) { path ->
-                val failure = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+                val failure = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
                 assertEquals(ContentErrorCode.UNSUPPORTED_FEATURE, failure.code)
                 assertEquals("core", failure.section)
                 assertEquals(field, failure.field)
@@ -68,7 +68,7 @@ class CombatContentLoadTest {
             listOf("speed: 5", "speed: Infinity", "projectile_1", "speed"),
         )) {
             withCombatText({ it.replace(from, to) }) { path ->
-                val failure = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+                val failure = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
                 assertEquals(ContentErrorCode.MALFORMED_SYNTAX, failure.code)
                 assertEquals(section, failure.section)
                 assertEquals(field, failure.field)
@@ -80,7 +80,7 @@ class CombatContentLoadTest {
     @Test
     fun rejects_unimplemented_projectile_fields_instead_of_treating_them_as_ordinary_projectiles() {
         withCombatText({ it.replace("[projectile_1]", "[projectile_1]\ntargetGround: true") }) { path ->
-            val failure = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+            val failure = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
             assertEquals(ContentErrorCode.UNSUPPORTED_FIELD, failure.code)
             assertEquals("projectile_1", failure.section)
             assertEquals("targetGround", failure.field)
@@ -92,13 +92,13 @@ class CombatContentLoadTest {
         withCombatText({ text ->
             text.replace(Regex("(?m)^image_wreak:.*$"), "image_wreak: p005-missing-dead-image.png")
         }) { path ->
-            val failure = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+            val failure = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
             assertEquals(ContentErrorCode.BAD_REFERENCE, failure.code)
             assertEquals("graphics", failure.section)
             assertEquals("image_wreak", failure.field)
         }
         withCombatText({ it.replace("maxHp: 210", "maxHp: 210\nmaxHp: 210") }) { path ->
-            val failure = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+            val failure = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
             assertEquals(ContentErrorCode.MALFORMED_SYNTAX, failure.code)
             assertEquals("core", failure.section)
             assertEquals("maxHp", failure.field)

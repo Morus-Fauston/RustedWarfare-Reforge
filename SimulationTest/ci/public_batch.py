@@ -14,6 +14,7 @@ import time
 from public_check import (
     REPO, identities, plan_suite, python_source_closure, repo_metadata_snapshot,
     source_files, build_shared_distribution, command_timeout, test_forks, gradle_workers, test_concurrency,
+    memory_concurrency_limits,
 )
 from public_check import scenario_workers, scenario_concurrency, lock_wait_seconds
 
@@ -72,7 +73,7 @@ def verify_mechanism_receipt(repo, folder, plan, source):
 
 
 def run_layer(repo, output, plan, isolated, command_timeout_seconds=600, forks=None, workers=2, lock_wait=1800,
-              workers_gradle=None):
+              workers_gradle=None, *, reuse_distribution=True):
     output.mkdir(parents=True, exist_ok=False)
     started = time.monotonic()
     measured_checks = {}
@@ -108,13 +109,42 @@ def run_layer(repo, output, plan, isolated, command_timeout_seconds=600, forks=N
                 raise ValueError(f"Shared {plan['kind']} distribution cannot skip selected mechanism tests")
             sys.path.insert(0, str(REPO/'SimulationTest/tools'))
             from workflow import resources
-            from public_distribution import artifact_metadata_snapshot, package_metadata_snapshot
+            from public_distribution import (
+                artifact_metadata_snapshot, package_metadata_snapshot,
+                publish_sealed_cache, try_reuse_sealed_cache, toolchain_identity,
+            )
+            cache_dir = repo / 'SimulationTest/build/public-sealed-distribution'
             with resources(['host:heavy-verification', 'build:'+str(repo/'Engine'), 'build:'+str(repo/'SimulationTest')],
                            wait_seconds=lock_wait):
-                shared = build_shared_distribution(
-                    repo, output/'shared-distribution', source, command_timeout_seconds,
-                    preparation_plan=plan if plan['kind'] == 'pr' else None, forks=effective_forks,
-                    kind=plan['kind'], workers_gradle=workers_gradle, source_meta=base_source_meta)
+                reuse_reason = 'disabled'
+                if reuse_distribution and not isolated:
+                    shared, reuse_reason = measure_check(
+                        'sealed-cache-reuse',
+                        lambda: try_reuse_sealed_cache(
+                            cache_dir, output/'shared-distribution', source, toolchain_identity(),
+                            kind=plan['kind'], preparation_plan=plan if plan['kind'] == 'pr' else None, repo=repo,
+                        ),
+                    )
+                if shared is None:
+                    shared = build_shared_distribution(
+                        repo, output/'shared-distribution', source, command_timeout_seconds,
+                        preparation_plan=plan if plan['kind'] == 'pr' else None, forks=effective_forks,
+                        kind=plan['kind'], workers_gradle=workers_gradle, source_meta=base_source_meta)
+                    shared['reused'] = False
+                    shared['reuseMissReason'] = reuse_reason
+                    if shared['status'] == 'passed' and not isolated:
+                        try:
+                            cache_info = measure_check(
+                                'sealed-cache-publish',
+                                lambda: publish_sealed_cache(
+                                    cache_dir, Path(shared['receipt']).parent / 'package', source,
+                                    shared.get('toolchainAfter'), kind=plan['kind'],
+                                    preparation=shared.get('preparation'),
+                                ),
+                            )
+                            shared['publishedCache'] = cache_info
+                        except OSError:
+                            pass
             result['sharedBuild'] = shared
             if shared['status'] != 'passed':
                 raise RuntimeError(shared.get('error', 'Shared distribution build failed'))
@@ -252,13 +282,13 @@ def run_layer(repo, output, plan, isolated, command_timeout_seconds=600, forks=N
                 )
                 with resources(['host:heavy-verification', 'build:'+str(repo/'Engine'), 'build:'+str(repo/'SimulationTest')],
                                wait_seconds=lock_wait):
-                    if plan['kind'] == 'long':
-                        with ThreadPoolExecutor(max_workers=max(1, len(ordered_rows))) as suite_pool:
+                    if plan['kind'] in ('pr', 'short', 'long') and len(ordered_rows) > 1 and batch_worker_pool is not None:
+                        with ThreadPoolExecutor(max_workers=len(ordered_rows)) as suite_pool:
                             futures = [suite_pool.submit(execute_suite_inproc, r) for r in ordered_rows]
                             for fut in futures:
                                 fut.result()
                     else:
-                        for r in plan['suites']:
+                        for r in ordered_rows:
                             execute_suite_inproc(r)
 
                 for row in plan['suites']:
@@ -306,18 +336,21 @@ def run_layer(repo, output, plan, isolated, command_timeout_seconds=600, forks=N
     return 0 if result['status'] == 'passed' else 1
 
 
-def default_scenario_workers(kind, requested, *, cloud=None, cpu_count=None):
+def default_scenario_workers(kind, requested, *, cloud=None, cpu_count=None, memory_gib=None):
     if requested is not None:
         return requested
     is_cloud = (os.environ.get('GITHUB_ACTIONS') == 'true') if cloud is None else bool(cloud)
     cores = (os.cpu_count() or 2) if cpu_count is None else cpu_count
+    limits = memory_concurrency_limits(memory_gib, cloud=is_cloud)
     if is_cloud or cores <= 4:
-        return 2
-    if kind != 'long' and cores >= 16:
-        return 8
-    if cores >= 12:
-        return 6
-    return 4
+        base = 2
+    elif kind != 'long' and cores >= 16:
+        base = 8
+    elif cores >= 12:
+        base = 6
+    else:
+        base = 4
+    return min(base, limits['maxScenarioWorkers'])
 
 
 def main():
@@ -326,6 +359,8 @@ def main():
     parser.add_argument('--output', type=Path, help='New immutable batch directory')
     parser.add_argument('--list', action='store_true', help='List fixed complete layer without execution')
     parser.add_argument('--isolated', action='store_true', help='Copy only authored public source closure')
+    parser.add_argument('--no-reuse-distribution', action='store_true',
+                        help='Force a fresh shared distribution rebuild instead of reusing a same-SHA sealed cache')
     parser.add_argument('--test-forks', type=test_forks, default=None, help='Bound independent test JVMs: 1, 2, 3, 4 or 8; PC stays serial')
     parser.add_argument('--gradle-workers', type=gradle_workers, default=None, help='Bound Gradle max workers independently (1..16)')
     parser.add_argument('--scenario-workers', type=scenario_workers, default=None, help='Bound independent headless scenarios after tests: 1, 2, 4, 6 or 8')
@@ -362,7 +397,8 @@ def main():
                      'kind, output, timeout, forks, workers, lock_wait, gw = sys.argv[1:]; '
                      'raise SystemExit(run_layer(REPO, Path(output), plan_layer(REPO, kind), '
                      'True, float(timeout), None if forks == "none" else int(forks), '
-                     'int(workers), float(lock_wait), None if gw == "none" else int(gw)))')
+                     'int(workers), float(lock_wait), None if gw == "none" else int(gw), '
+                     'reuse_distribution=False))')
         return subprocess.run([sys.executable, '-B', '-c', bootstrap, args.kind, str(output),
                                str(args.command_timeout),
                                'none' if args.test_forks is None else str(args.test_forks),
@@ -370,7 +406,8 @@ def main():
                                'none' if args.gradle_workers is None else str(args.gradle_workers)],
                               cwd=repo/'SimulationTest/ci').returncode
     return run_layer(repo, output, plan, args.isolated, args.command_timeout, args.test_forks, workers,
-                     args.lock_wait_seconds, args.gradle_workers)
+                     args.lock_wait_seconds, args.gradle_workers,
+                     reuse_distribution=not args.no_reuse_distribution)
 
 
 if __name__ == '__main__':

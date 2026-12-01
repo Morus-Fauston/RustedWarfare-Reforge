@@ -2,7 +2,6 @@ package com.rustedwarfare.reforge.core.sim
 
 import com.rustedwarfare.reforge.core.content.BlinkProfile
 import com.rustedwarfare.reforge.core.content.MapDefinition
-import kotlin.math.ceil
 import kotlin.math.floor
 
 object BlinkTarget {
@@ -43,40 +42,13 @@ internal object Blink {
         isCellBlocked: (Int, Int) -> Boolean,
     ): SimulationError? = BlinkTarget.checkAuthorized(source, point, profile.range, map, isCellBlocked)
 
-    fun uiCooldown(ticks: Double) = ceil(maxOf(0.0, ticks) * 1000.0 / 60.0).toInt()
+    fun uiCooldown(ticks: Double): Int = CustomUnitActions.BlinkEffect.uiCooldown(ticks)
 
-    fun teleport(state: StepState, unit: MutableUnit, target: Position, authoritativeCollisionMap: MapDefinition? = null) {
-        if (authoritativeCollisionMap != null) {
-            val (column, row) = BlinkTarget.cell(target, authoritativeCollisionMap)
-            if (column !in 0 until authoritativeCollisionMap.widthTiles ||
-                row !in 0 until authoritativeCollisionMap.heightTiles ||
-                authoritativeCollisionMap.hoverBlocking.isBlocked(column, row)
-            ) {
-                state.pendingEvents += Event("unit-action-blink-blocked", unit.unitId)
-                return
-            }
-        }
-        val source = unit.position
-        val dx = target.x - source.x
-        val dy = target.y - source.y
-        unit.position = target
-        state.spatialIndex.relocate(unit)
-        unit.mechState = unit.mechState?.let { gait ->
-            gait.copy(
-                feet = immutable(
-                    gait.feet.map { foot ->
-                        foot.copy(position = Position(foot.position.x + dx, foot.position.y + dy))
-                    },
-                ),
-                gaitPosition = unit.position,
-            )
-        }
-        for (id in unit.attachmentIds.values) {
-            val child = state.units.getValue(id)
-            UnitAttachments.synchronize(unit, child, checkNotNull(child.attachment).slot)
-            state.spatialIndex.relocate(child)
-        }
-        state.temporaryVision = state.temporaryVision + TemporaryVision(unit.ownerPlayerId, source)
-        state.pendingEvents += Event("teleported", unit.unitId)
-    }
+    fun teleport(
+        state: StepState,
+        unit: MutableUnit,
+        target: Position,
+        authoritativeCollisionMap: MapDefinition? = null,
+        extraPlacementAllowed: ((Position) -> Boolean)? = null,
+    ) = CustomUnitActions.BlinkEffect.executeTeleport(state, unit, target, authoritativeCollisionMap, extraPlacementAllowed)
 }

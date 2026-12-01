@@ -1,15 +1,10 @@
 package com.rustedwarfare.reforge.client
 
 import com.badlogic.gdx.graphics.Color
-import com.badlogic.gdx.graphics.Texture
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
 import com.badlogic.gdx.graphics.g2d.TextureRegion
-import com.rustedwarfare.reforge.core.sim.UnitObservation
 import com.rustedwarfare.reforge.core.sim.VisibleProjectile
-import com.rustedwarfare.reforge.core.sim.VisibleUnitWeapon
 import java.nio.file.Path
-import kotlin.math.cos
-import kotlin.math.sin
 
 /**
  * Canonical registry of special visual effect slots introduced for Phase VI-B composite & experimental units:
@@ -70,19 +65,20 @@ object SpecialVisualEffects {
 }
 
 /**
- * Isolated helper renderer for unit/projectile special sprites so `SandboxGraphics` tactical wireframe
- * and screen routing classes stay isolated:
+ * Isolated helper renderer for unit/projectile special sprites backed by the shared runtime atlas
+ * (`ENG-P021-005`):
  * 1. Directional & isotropic shield overlay (`ShieldProfile.directional`)
  * 2. Turret charge/glow warmup sprites (`chargeEffectImage`)
- * 3. Hover/deployed mirrored wing-arm/door attachments (`arm1` / `arm2`)
- * 4. Custom projectile sprites (`ProjectileAppearance.imageKey`)
+ * 3. Custom projectile sprites (`ProjectileAppearance.imageKey`)
  */
 internal class UnitSpecialVisualRenderer(private val projection: MapProjection) {
     private val chargeRegions = mutableMapOf<Path, TextureRegion>()
     private val projectileRegionsByKey = mutableMapOf<String, TextureRegion>()
     private val projectileRegionsByPath = mutableMapOf<Path, TextureRegion>()
 
-    fun loadResources(resources: SandboxRenderResources, loadTexture: (Path) -> Texture) {
+    private fun normalize(path: Path): Path = path.toAbsolutePath().normalize()
+
+    fun loadResources(resources: SandboxRenderResources, resolveRegion: (Path) -> TextureRegion) {
         chargeRegions.clear()
         projectileRegionsByKey.clear()
         projectileRegionsByPath.clear()
@@ -90,19 +86,22 @@ internal class UnitSpecialVisualRenderer(private val projection: MapProjection) 
             for ((_, weapon) in appearance.weaponImages) {
                 val path = SpecialVisualEffects.resolveEffectPath(weapon.chargeEffectImagePath, resources.sharedEffects)
                     ?: continue
-                chargeRegions.getOrPut(path) { TextureRegion(loadTexture(path)) }
+                val norm = normalize(path)
+                chargeRegions.getOrPut(norm) { resolveRegion(norm) }
             }
             for ((key, rawPath) in appearance.projectileImages) {
                 val path = SpecialVisualEffects.resolveEffectPath(rawPath, resources.sharedEffects) ?: continue
-                val region = projectileRegionsByPath.getOrPut(path) { TextureRegion(loadTexture(path)) }
+                val norm = normalize(path)
+                val region = projectileRegionsByPath.getOrPut(norm) { resolveRegion(norm) }
                 projectileRegionsByKey[key] = region
                 rawPath.fileName?.toString()?.let { projectileRegionsByKey[it] = region }
                 path.fileName?.toString()?.let { projectileRegionsByKey[it] = region }
             }
         }
         for ((id, path) in resources.sharedEffects) {
-            val region = projectileRegionsByPath.getOrPut(path) { TextureRegion(loadTexture(path)) }
-            chargeRegions.putIfAbsent(path, region)
+            val norm = normalize(path)
+            val region = projectileRegionsByPath.getOrPut(norm) { resolveRegion(norm) }
+            chargeRegions.putIfAbsent(norm, region)
             projectileRegionsByKey.putIfAbsent(id, region)
         }
     }
@@ -116,155 +115,60 @@ internal class UnitSpecialVisualRenderer(private val projection: MapProjection) 
     fun hasProjectileSprite(projectile: VisibleProjectile): Boolean =
         projectile.beam == null && resolveProjectileRegion(projectile.appearance.imageKey) != null
 
-    fun drawHoverArms(
-        batch: SpriteBatch,
-        unit: UnitObservation,
-        definition: UnitAppearance,
-        wings: Map<Pair<String, UnitImageSlot>, TextureRegion>,
-    ) {
-        if (!unit.alive || unit.nuclearDoors != null || unit.amphibiousJet != null) return
-        val center = unit.displayedBodyPosition()
-        if (definition.arms.isNotEmpty()) {
-            val forwardAngle = Math.toRadians(unit.heading)
-            val sideAngle = Math.toRadians(unit.heading + 90.0)
-            for (arm in definition.arms) {
-                if (arm.hidden) continue
-                val region = wings[unit.typeId to arm.slot] ?: continue
-                val size = definition.drawSize(arm.slot, region.regionWidth, region.regionHeight)
-                val w = (size.width * projection.scale).toFloat()
-                val h = (size.height * projection.scale).toFloat()
-                val worldX = center.x + sin(forwardAngle) * arm.y + sin(sideAngle) * arm.x
-                val worldY = center.y - cos(forwardAngle) * arm.y - cos(sideAngle) * arm.x
-                batch.draw(
-                    region,
-                    projection.x(worldX) - w / 2f,
-                    projection.y(worldY) - h / 2f,
-                    w / 2f,
-                    h / 2f,
-                    w,
-                    h,
-                    1f,
-                    1f,
-                    -(unit.heading + arm.drawDirOffset).toFloat(),
-                )
-            }
-            return
-        }
-        val arm1 = wings[unit.typeId to UnitImageSlot.ARM1]
-        val arm2 = wings[unit.typeId to UnitImageSlot.ARM2]
-        if (arm1 == null && arm2 == null) return
-        val sideAngle = Math.toRadians(unit.heading + 90.0)
-        val lateral = definition.displayRadius * 0.48
-        for ((slot, region, sign) in listOfNotNull(
-            arm1?.let { Triple(UnitImageSlot.ARM1, it, -1.0) },
-            arm2?.let { Triple(UnitImageSlot.ARM2, it, 1.0) },
-        )) {
-            val size = definition.drawSize(slot, region.regionWidth, region.regionHeight)
-            val w = (size.width * projection.scale).toFloat()
-            val h = (size.height * projection.scale).toFloat()
-            val worldX = center.x + sin(sideAngle) * lateral * sign
-            val worldY = center.y - cos(sideAngle) * lateral * sign
-            batch.draw(
-                region,
-                projection.x(worldX) - w / 2f,
-                projection.y(worldY) - h / 2f,
-                w / 2f,
-                h / 2f,
-                w,
-                h,
-                1f,
-                1f,
-                -unit.heading.toFloat(),
-            )
-        }
+    /** Draws one pre-projected weapon warmup charge glow inside sub-pass C (no shader). */
+    fun drawProjectedChargeEffect(batch: SpriteBatch, effect: UnitSceneProjector.ProjectedChargeEffect) {
+        val region = chargeRegions[normalize(effect.effectPath)] ?: return
+        val w = (region.regionWidth * effect.imageScale * projection.scale * effect.glowScale).toFloat()
+        val h = (region.regionHeight * effect.imageScale * projection.scale * effect.glowScale).toFloat()
+        batch.setColor(1f, 1f, 1f, effect.alpha)
+        batch.draw(
+            region,
+            effect.x - w / 2f,
+            effect.y - h / 2f,
+            w / 2f,
+            h / 2f,
+            w,
+            h,
+            1f,
+            1f,
+            effect.rotation,
+        )
     }
 
-    fun drawWeaponChargeEffects(
+    /** Draws one pre-projected directional or isotropic shield inside sub-pass C (no shader). */
+    fun drawProjectedShield(
         batch: SpriteBatch,
-        unit: UnitObservation,
+        unitTypeId: String,
         definition: UnitAppearance,
-        weapons: List<VisibleUnitWeapon>,
-        resources: SandboxRenderResources,
-        tintR: Float,
-        tintG: Float,
-        tintB: Float,
-        unitAlpha: Float,
-        disablePlayerColor: () -> Unit,
-    ) {
-        if (!unit.alive || weapons.isEmpty()) return
-        val verticalShift = unit.displayedVerticalShift(includeEnergy = true)
-        var shaderDisabled = false
-        for (weaponState in weapons) {
-            val warmup = weaponState.warmup ?: continue
-            if (warmup <= 0.0) continue
-            val weaponApp = definition.weaponImages[weaponState.weaponName] ?: continue
-            if (weaponApp.maxWarmup <= 0.0) continue
-            val path = SpecialVisualEffects.resolveEffectPath(weaponApp.chargeEffectImagePath, resources.sharedEffects)
-                ?: continue
-            val region = chargeRegions[path] ?: continue
-            if (!shaderDisabled) {
-                disablePlayerColor()
-                shaderDisabled = true
-            }
-            val frac = (warmup / weaponApp.maxWarmup).coerceIn(0.0, 1.0).toFloat()
-            val glowScale = 0.35f + 0.65f * frac
-            val w = (region.regionWidth * weaponApp.imageScale * projection.scale * glowScale).toFloat()
-            val h = (region.regionHeight * weaponApp.imageScale * projection.scale * glowScale).toFloat()
-            val mx = projection.x(weaponState.muzzle.x)
-            val my = projection.y(weaponState.muzzle.y - verticalShift)
-            batch.setColor(1f, 1f, 1f, (0.35f + 0.65f * frac).coerceIn(0f, 1f))
-            batch.draw(
-                region,
-                mx - w / 2f,
-                my - h / 2f,
-                w / 2f,
-                h / 2f,
-                w,
-                h,
-                1f,
-                1f,
-                -weaponState.turretHeading.toFloat(),
-            )
-        }
-        if (shaderDisabled) {
-            batch.setColor(tintR, tintG, tintB, unitAlpha)
-        }
-    }
-
-    fun drawShield(
-        batch: SpriteBatch,
-        unit: UnitObservation,
-        definition: UnitAppearance,
+        shieldProj: UnitSceneProjector.ProjectedShield,
         shields: Map<String, TextureRegion>,
-        disablePlayerColor: () -> Unit,
     ) {
-        val drawing = ShieldPresentation.image(unit, shields) ?: return
-        disablePlayerColor()
-        val shield = drawing.resource
+        val shield = shields[unitTypeId] ?: return
         val shieldSize = definition.drawSize(UnitImageSlot.SHIELD, shield.regionWidth, shield.regionHeight)
         val sw = (shieldSize.width * projection.scale).toFloat()
         val sh = (shieldSize.height * projection.scale).toFloat()
-        val center = unit.displayedBodyPosition()
-        val sx = projection.x(center.x) - sw / 2f
-        val sy = projection.y(center.y) - sh / 2f
-        batch.setColor(1f, 1f, 1f, drawing.opacity)
-        if (definition.directionalShield) {
-            batch.draw(shield, sx, sy, sw / 2f, sh / 2f, sw, sh, 1f, 1f, -unit.heading.toFloat())
+        val sx = shieldProj.x - sw / 2f
+        val sy = shieldProj.y - sh / 2f
+        batch.setColor(1f, 1f, 1f, shieldProj.opacity)
+        if (shieldProj.directional) {
+            batch.draw(shield, sx, sy, sw / 2f, sh / 2f, sw, sh, 1f, 1f, shieldProj.rotation)
         } else {
             batch.draw(shield, sx, sy, sw, sh)
         }
-        batch.color = Color.WHITE
     }
 
     fun drawProjectileSprites(batch: SpriteBatch, frame: SandboxFrame) {
-        for (projectile in frame.observation.projectiles) {
+        val projectiles = frame.observation.projectiles
+        if (projectiles.isEmpty()) return
+        batch.color = Color.WHITE
+        for (i in 0 until projectiles.size) {
+            val projectile = projectiles[i]
             if (projectile.beam != null) continue
             val region = resolveProjectileRegion(projectile.appearance.imageKey) ?: continue
             val w = (region.regionWidth * projection.scale).toFloat()
             val h = (region.regionHeight * projection.scale).toFloat()
             val x = projection.x(projectile.position.x)
             val y = projection.y(projectile.position.y) + (projectile.height * projection.scale).toFloat()
-            batch.color = Color.WHITE
             batch.draw(
                 region,
                 x - w / 2f,

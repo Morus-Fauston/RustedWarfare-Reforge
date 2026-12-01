@@ -65,15 +65,49 @@ internal object MechMotion {
         unit.mechState?.let { requireFinitePose(unit.definition, unit.position, unit.heading, it) }
     }
 
-    private fun requireFinitePose(definition: UnitDefinition, position: Position, heading: Double, state: MechState) {
-        val values = mutableListOf(state.bodyAngle, state.motionAngle, state.angularVelocity, state.hold,
-            state.sweepTime, state.sweepOffset)
-        checkNotNull(definition.mech).legs.forEachIndexed { index, leg ->
-            val anchor = offset(position, heading, leg.attachX, leg.attachY)
-            val foot = state.feet[index]
-            values += listOf(anchor.x, anchor.y, foot.position.x, foot.position.y, foot.height, foot.heading, foot.warmUp)
+    /** Zero-allocation scalar finiteness check for candidate validation without redundant leg trig. */
+    fun requireFiniteStateScalars(unit: MutableUnit) {
+        val state = unit.mechState ?: return
+        if (!state.bodyAngle.isFinite() || !state.motionAngle.isFinite() || !state.angularVelocity.isFinite() ||
+            !state.hold.isFinite() || !state.sweepTime.isFinite() || !state.sweepOffset.isFinite()
+        ) {
+            throw ArithmeticException("Non-finite derived mech pose")
         }
-        if (values.any { !it.isFinite() }) throw ArithmeticException("Non-finite derived mech pose")
+        val feet = state.feet
+        for (i in 0 until feet.size) {
+            val foot = feet[i]
+            if (!foot.position.x.isFinite() || !foot.position.y.isFinite() ||
+                !foot.height.isFinite() || !foot.heading.isFinite() || !foot.warmUp.isFinite()
+            ) {
+                throw ArithmeticException("Non-finite derived mech pose")
+            }
+        }
+    }
+
+    private fun requireFinitePose(definition: UnitDefinition, position: Position, heading: Double, state: MechState) {
+        if (!state.bodyAngle.isFinite() || !state.motionAngle.isFinite() || !state.angularVelocity.isFinite() ||
+            !state.hold.isFinite() || !state.sweepTime.isFinite() || !state.sweepOffset.isFinite() ||
+            !position.x.isFinite() || !position.y.isFinite() || !heading.isFinite()
+        ) {
+            throw ArithmeticException("Non-finite derived mech pose")
+        }
+        val radians = Math.toRadians(heading)
+        val c = cos(radians)
+        val s = sin(radians)
+        val legs = checkNotNull(definition.mech).legs
+        val feet = state.feet
+        for (index in 0 until legs.size) {
+            val leg = legs[index]
+            val anchorX = position.x + c * leg.attachX + s * leg.attachY
+            val anchorY = position.y + s * leg.attachX - c * leg.attachY
+            val foot = feet[index]
+            if (!anchorX.isFinite() || !anchorY.isFinite() ||
+                !foot.position.x.isFinite() || !foot.position.y.isFinite() ||
+                !foot.height.isFinite() || !foot.heading.isFinite() || !foot.warmUp.isFinite()
+            ) {
+                throw ArithmeticException("Non-finite derived mech pose")
+            }
+        }
     }
 
     fun pose(unit: MutableUnit): MechPose? = unit.mechState?.let { state ->

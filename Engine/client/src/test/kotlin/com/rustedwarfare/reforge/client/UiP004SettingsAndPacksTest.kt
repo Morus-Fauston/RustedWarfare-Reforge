@@ -278,11 +278,11 @@ class UiP004SettingsAndPacksTest {
         // Cannot move `pack:beta` down past locked `reforge:base`!
         assertFalse(screen.resourcePackManager.triggerPackActionForTest("pack:beta", "down"))
 
-        // Content Packs: verify `displayText_zh` (`现行综合试玩包`) and bottom lock on `phase-seven.json`
+        // Content Packs: verify `displayText_zh` (`核心基础内容包`) and bottom lock on `reforge:core`
         screen.selectCategory(SettingsCategory.CONTENT_PACKS)
         val baseMod = screen.contentPackManager.currentEnabledEntries.single()
         assertEquals(UserSettings.DEFAULT_BASE_CONTENT_PACK_ID, baseMod.id)
-        assertEquals("现行综合试玩包", baseMod.title)
+        assertEquals("核心基础内容包", baseMod.title)
         assertFalse(screen.contentPackManager.triggerPackActionForTest(UserSettings.DEFAULT_BASE_CONTENT_PACK_ID, "disable"))
 
         assertTrue(screen.contentPackManager.triggerPackActionForTest("mod:mech", "enable"))

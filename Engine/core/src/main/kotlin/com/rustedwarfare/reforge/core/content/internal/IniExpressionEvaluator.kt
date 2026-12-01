@@ -17,6 +17,17 @@ internal object IniExpressionEvaluator {
         target: MutableMap<String, MutableMap<String, String>>,
         origins: Map<Pair<String, String>, UnitSourceReader.Origin>,
     ) {
+        var hasExpression = false
+        outer@ for (sectionMap in target.values) {
+            for (value in sectionMap.values) {
+                if (value.contains("\${")) {
+                    hasExpression = true
+                    break@outer
+                }
+            }
+        }
+        if (!hasExpression) return
+
         val resolving = linkedSetOf<Pair<String, String>>()
         val resolved = mutableMapOf<Pair<String, String>, String>()
 

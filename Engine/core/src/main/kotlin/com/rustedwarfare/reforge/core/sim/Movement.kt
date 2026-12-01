@@ -42,8 +42,17 @@ internal object AcceleratedSteering {
         // Independent-aim amphibious bodies hold their turret aim only while tracking a combat target.
         val idleAmphibious = unit.amphibiousState != null && unit.primaryCombatTargetId == null
         if (unit.definition.combat?.rotateWithBody == true || idleAmphibious) {
-            for (state in unit.namedWeapons?.values ?: listOfNotNull(unit.combat)) {
-                state.turretHeading = ScreenPlane.normalize(state.turretHeading + appliedTurn)
+            val slots = unit.namedWeaponSlots
+            if (slots != null) {
+                for (i in slots.indices) {
+                    val state = slots[i]
+                    state.turretHeading = ScreenPlane.normalize(state.turretHeading + appliedTurn)
+                }
+            } else {
+                val state = unit.combat
+                if (state != null) {
+                    state.turretHeading = ScreenPlane.normalize(state.turretHeading + appliedTurn)
+                }
             }
         }
     }

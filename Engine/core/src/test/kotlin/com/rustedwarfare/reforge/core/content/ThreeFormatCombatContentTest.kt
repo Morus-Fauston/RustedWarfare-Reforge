@@ -18,7 +18,7 @@ class ThreeFormatCombatContentTest {
             withInput("tank.$format", """{"format":"rw-reforge.unit.v2","copyFrom":["parent.$format"]}""") { path ->
                 val parent = path.resolveSibling("parent.$format")
                 Files.writeString(parent, tankJson.replace("\"projectile\":\"1\"", "\"projectile\":$projectile"))
-                val error = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+                val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
                 assertEquals(code, error.code)
                 assertEquals(parent.toString(), error.file)
                 assertEquals("turret_1", error.section)
@@ -32,7 +32,7 @@ class ThreeFormatCombatContentTest {
         for (format in listOf("json", "hjson")) {
             val invalid = tankJson.replace("\"price\":350", "\"price\":350,\"techLevel\":\"2\"")
             withInput("tank.$format", invalid) { path ->
-                val error = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+                val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
                 assertEquals(ContentErrorCode.MALFORMED_SYNTAX, error.code)
                 assertEquals("core", error.section)
                 assertEquals("techLevel", error.field)
@@ -49,7 +49,7 @@ class ThreeFormatCombatContentTest {
             val parent = tankJson
                 .replace("\"x\":0, \"y\":0", "\"x\":4, \"y\":0")
             Files.writeString(path.parent.resolve("parent.json"), parent)
-            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path)).value
+            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path)).value
             val weapon = assertNotNull(assertNotNull(unit.combat).namedWeapons).byName.getValue("1")
             assertEquals(4.0, weapon.mount.localX)
             assertEquals(12.0, weapon.shootDelay)
@@ -65,11 +65,11 @@ class ThreeFormatCombatContentTest {
             {"format":"rw-reforge.unit.v2", "copyFrom":["parent.json"], "weapons":[]}
         """.trimIndent()) { path ->
             Files.writeString(path.parent.resolve("parent.json"), tankJson)
-            val first = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path)).value
+            val first = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path)).value
             assertEquals(25.0, assertNotNull(first.combat).projectile.directDamage)
             Files.writeString(path, """{"format":"rw-reforge.unit.v2", "copyFrom":["parent.json"],
               "removeWeapons":["absent"]}""")
-            val invalid = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+            val invalid = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
             assertEquals(ContentErrorCode.BAD_REFERENCE, invalid.code)
             assertEquals("removeWeapons", invalid.field)
         }
@@ -89,7 +89,7 @@ class ThreeFormatCombatContentTest {
                 {"format":"rw-reforge.unit.v2", "copyFrom":["with-side.json"], "removeWeapons":["side"]}
             """.trimIndent())
             fun weapons(): Set<String> {
-                val loaded = ContentLoader.loadCombatUnit(path)
+                val loaded = ContentLoader.loadLegacyUnit("combat", path)
                 val combat = assertNotNull(assertIs<ContentResult.Success<UnitDefinition>>(loaded, loaded.toString()).value.combat)
                 return assertNotNull(combat.namedWeapons).byName.keys
             }
@@ -101,7 +101,7 @@ class ThreeFormatCombatContentTest {
                 {"format":"rw-reforge.unit.v2", "copyFrom":["with-side.json"], "removeWeapons":["side"],
                  "weapons":[{"name":"1","attachedTo":"side"}]}
             """.trimIndent())
-            val invalid = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+            val invalid = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
             assertEquals(ContentErrorCode.BAD_REFERENCE, invalid.code)
             assertEquals("attachedTo", invalid.field)
         }
@@ -110,7 +110,7 @@ class ThreeFormatCombatContentTest {
     @Test
     fun v2_rejects_obsolete_unit_format_at_the_normal_loader() {
         withInput("tank.json", tankJson.replace("rw-reforge.unit.v2", "rw-reforge.unit." + "v1")) { path ->
-            val invalid = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+            val invalid = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
             assertEquals(ContentErrorCode.UNSUPPORTED_FEATURE, invalid.code)
             assertEquals("format", invalid.field)
         }
@@ -119,7 +119,7 @@ class ThreeFormatCombatContentTest {
     @Test
     fun json_tank_loads_existing_combat_values_and_defaults() {
         withInput("tank.json", tankJson) { path ->
-            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path)).value
+            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path)).value
             assertEquals("c_tank", unit.id)
             assertEquals(350L, assertNotNull(unit.build).price)
             assertEquals(15, unit.fogOfWarSightRange)
@@ -136,12 +136,12 @@ class ThreeFormatCombatContentTest {
             .replace("\"image\":\"tank.png\"", "image: tank # main.png\n")
         withInput("tank.hjson", hjson) { path ->
             Files.copy(path.parent.resolve("tank.png"), path.parent.resolve("tank # main.png"))
-            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path)).value
+            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path)).value
             assertEquals("tank # main.png", unit.imagePath.fileName.toString())
             assertEquals(210.0, assertNotNull(unit.combat).maxHp)
         }
         withInput("tank.json", hjson) { path ->
-            val failure = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+            val failure = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
             assertEquals(ContentErrorCode.MALFORMED_SYNTAX, failure.code)
         }
     }
@@ -153,7 +153,7 @@ class ThreeFormatCombatContentTest {
             listOf("\"canAttack\":true", "\"canAttack\":\"true\"", "attack", "canAttack"),
         )) {
             withInput("tank.json", tankJson.replace(from, to)) { path ->
-                val error = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+                val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
                 assertEquals(ContentErrorCode.MALFORMED_SYNTAX, error.code)
                 assertEquals(path.toAbsolutePath().normalize().toString(), error.file)
                 assertEquals(section, error.section)
@@ -170,7 +170,7 @@ class ThreeFormatCombatContentTest {
             val fixtures = System.getProperty("public.fixtures.dir")?.let(Path::of)
                 ?: Path.of("../../SimulationTest/public/inputs")
             Files.copy(fixtures.resolve("production-combat/combat/units/tank.ini"), path.parent.resolve("base.ini"))
-            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path)).value
+            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path)).value
             assertEquals("c_tank", unit.id)
             assertEquals(350L, assertNotNull(unit.build).price)
             assertEquals(300.0, assertNotNull(unit.combat).maxHp)
@@ -196,11 +196,11 @@ class ThreeFormatCombatContentTest {
                   price: 420
                 }
             """.trimIndent())
-            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path)).value
+            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path)).value
             assertEquals(320.0, assertNotNull(unit.combat).maxHp)
             assertEquals(420L, assertNotNull(unit.build).price)
             assertEquals(130.0, assertNotNull(unit.combat).attackRange)
-            val template = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(base)).error
+            val template = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", base)).error
             assertEquals(ContentErrorCode.UNSUPPORTED_FEATURE, template.code)
             assertEquals("dont_load", template.field)
         }
@@ -214,7 +214,7 @@ class ThreeFormatCombatContentTest {
             val parent = path.parent.resolve("base.ini")
             val original = Files.readString(fixtures.resolve("production-combat/combat/units/tank.ini"))
             Files.writeString(parent, original.replace("price: 350", "price: 9223372036854775808"))
-            val error = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+            val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
             assertEquals(ContentErrorCode.MALFORMED_SYNTAX, error.code)
             assertEquals(parent.toAbsolutePath().normalize().toString(), error.file)
             assertEquals("core", error.section)
@@ -228,7 +228,7 @@ class ThreeFormatCombatContentTest {
             .replace("\"projectile\":\"1\"", "\"projectile\":\"实心弹\"")
             .replace("\"projectiles\": [{\"name\":\"1\"", "\"projectiles\": [{\"name\":\"实心弹\"")
         withInput("tank.json", named) { path ->
-            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path)).value
+            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path)).value
             assertEquals(25.0, assertNotNull(unit.combat).projectile.directDamage)
             assertEquals(75.0, assertNotNull(unit.combat).shootDelay)
         }
@@ -252,7 +252,7 @@ class ThreeFormatCombatContentTest {
                 "templates": {"template_gun": {"x":3, "y":0, "canShoot":true, "turnSpeedAcceleration":2}},
             """.trimIndent())
             Files.writeString(path.parent.resolve("base.json"), base)
-            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path)).value
+            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path)).value
             assertEquals(2.0, assertNotNull(unit.combat).turretTurnAcceleration)
             assertEquals(25.0, assertNotNull(unit.combat).projectile.directDamage)
         }
@@ -275,7 +275,7 @@ class ThreeFormatCombatContentTest {
             val fixtures = System.getProperty("public.fixtures.dir")?.let(Path::of)
                 ?: Path.of("../../SimulationTest/public/inputs")
             Files.copy(fixtures.resolve("production-combat/combat/units/tank.ini"), path.parent.resolve("base.ini"))
-            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path)).value
+            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path)).value
             assertEquals(2.0, assertNotNull(unit.combat).turretTurnAcceleration)
             assertEquals(210.0, assertNotNull(unit.combat).maxHp)
         }
@@ -292,10 +292,10 @@ class ThreeFormatCombatContentTest {
             val base = parents.resolve("base.ini")
             val original = Files.readString(fixtures.resolve("production-combat/combat/units/tank.ini"))
             Files.writeString(base, original)
-            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path)).value
+            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path)).value
             assertEquals(path.parent.resolve("tank.png"), unit.imagePath)
             Files.writeString(base, original.replace("image_wreak: tank_dead.png", "image_wreak: missing.png"))
-            val error = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+            val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
             assertEquals(ContentErrorCode.BAD_REFERENCE, error.code)
             assertEquals(base.toString(), error.file)
             assertEquals("graphics", error.section)
@@ -307,7 +307,7 @@ class ThreeFormatCombatContentTest {
     @Test
     fun bad_inheritance_references_report_the_actual_author_field_and_consumption_chain() {
         withInput("tank.json", """{"format":"rw-reforge.unit.v2","copyFrom":["missing.ini"]}""") { path ->
-            val error = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+            val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
             assertEquals(ContentErrorCode.BAD_REFERENCE, error.code)
             assertEquals(null, error.section)
             assertEquals("copyFrom", error.field)
@@ -317,7 +317,7 @@ class ThreeFormatCombatContentTest {
         withInput("tank.hjson", """
             {format:"rw-reforge.unit.v2", weapons:[{name:"1", copyFromSections:["template_missing"]}]}
         """.trimIndent()) { path ->
-            val error = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+            val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
             assertEquals(ContentErrorCode.BAD_REFERENCE, error.code)
             assertEquals("turret_1", error.section)
             assertEquals("copyFromSections", error.field)
@@ -332,7 +332,7 @@ class ThreeFormatCombatContentTest {
             Files.writeString(path.parent.resolve("a.ini"), "[core]\ncopyFrom: shared.json\nprice: 700\ndisplayRadius: 21")
             Files.writeString(path.parent.resolve("b.hjson"), "format: rw-reforge.unit.v2\ncopyFrom: [\"shared.json\"]\ncore: {maxHp:550}")
             Files.writeString(path.parent.resolve("shared.json"), tankJson)
-            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path)).value
+            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path)).value
             assertEquals(350L, assertNotNull(unit.build).price)
             assertEquals(11.0, unit.displayRadius)
             assertEquals(300.0, assertNotNull(unit.combat).maxHp)
@@ -348,14 +348,14 @@ class ThreeFormatCombatContentTest {
             val full = Files.readString(fixtures.resolve("production-combat/combat/units/tank.ini"))
             for (depth in 1..9) Files.writeString(root.resolve("node$depth.ini"), "[core]\ncopyFrom: node${depth + 1}.ini")
             Files.writeString(root.resolve("node10.ini"), full)
-            assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path))
+            assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path))
             Files.writeString(root.resolve("node10.ini"), "[core]\ncopyFrom: node11.ini")
             Files.writeString(root.resolve("node11.ini"), full)
-            val deep = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+            val deep = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
             assertEquals(ContentErrorCode.BAD_REFERENCE, deep.code)
             assertTrue(deep.reason.contains("depth exceeds 10"), deep.describe())
             Files.writeString(root.resolve("node2.ini"), "[core]\ncopyFrom: node1.ini")
-            val cycle = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+            val cycle = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
             assertEquals(ContentErrorCode.BAD_REFERENCE, cycle.code)
             assertEquals("node1.ini", cycle.objectRef)
             assertTrue(cycle.reason.contains("Cyclic inheritance"), cycle.describe())
@@ -373,17 +373,17 @@ class ThreeFormatCombatContentTest {
         }
         withInput("tank.json", text(10)) { path ->
             Files.writeString(path.parent.resolve("base.json"), tankJson)
-            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path)).value
+            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path)).value
             assertEquals(2.0, assertNotNull(unit.combat).turretTurnAcceleration)
             Files.writeString(path, text(11))
-            val deep = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+            val deep = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
             assertEquals(ContentErrorCode.BAD_REFERENCE, deep.code)
             assertTrue(deep.reason.contains("depth exceeds 10"), deep.describe())
             Files.writeString(path, text(2).replace(
                 "\"template_2\":{\"x\":0,\"y\":0,\"canShoot\":true,\"projectile\":\"1\",\"turnSpeedAcceleration\":2}",
                 "\"template_2\":{\"copyFromSections\":[\"template_1\"]}",
             ))
-            val cycle = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+            val cycle = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
             assertEquals(ContentErrorCode.BAD_REFERENCE, cycle.code)
             assertEquals("copyFromSections", cycle.field)
             assertTrue(cycle.reason.contains("Cyclic section inheritance"), cycle.describe())
@@ -406,7 +406,7 @@ class ThreeFormatCombatContentTest {
             turnSpeedAcceleration: 2
         """.trimIndent()) { path ->
             Files.writeString(path.parent.resolve("base.json"), tankJson)
-            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path)).value
+            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path)).value
             assertEquals(2.0, assertNotNull(unit.combat).turretTurnAcceleration)
         }
     }
@@ -436,7 +436,7 @@ class ThreeFormatCombatContentTest {
             tankJson.replace("\"format\":", "\"abilities\":{},\"format\":") to ContentErrorCode.MALFORMED_SYNTAX,
             tankJson.replace("\"canShoot\":true", "\"skipInheritance\":\"true\",\"canShoot\":true") to ContentErrorCode.MALFORMED_SYNTAX,
         )) for (extension in listOf("json", "hjson")) withInput("tank.$extension", text) { path ->
-            val error = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path), text).error
+            val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path), text).error
             assertEquals(expected, error.code, error.describe())
         }
     }
@@ -445,7 +445,7 @@ class ThreeFormatCombatContentTest {
     fun structured_costs_keep_long_precision_and_build_rates_keep_binary32_precision() {
         for (extension in listOf("json", "hjson")) {
             withInput("tank.$extension", tankJson.replace("\"price\":350", "\"price\":9007199254740993")) { path ->
-                val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path)).value
+                val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path)).value
                 assertEquals(9007199254740993L, assertNotNull(unit.build).price)
                 assertEquals(0.002f, assertNotNull(unit.build).rate)
             }
@@ -466,7 +466,7 @@ class ThreeFormatCombatContentTest {
             """.trimIndent())
         withInput("tank.hjson", hjson) { path ->
             Files.copy(path.parent.resolve("tank.png"), path.parent.resolve("09 # 1e309.png"))
-            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path)).value
+            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path)).value
             assertEquals(350L, assertNotNull(unit.build).price)
             assertEquals("09 # 1e309.png", unit.imagePath.fileName.toString())
             assertEquals(210.0, assertNotNull(unit.combat).maxHp)
@@ -483,7 +483,7 @@ class ThreeFormatCombatContentTest {
             val original = Files.readString(fixtures.resolve("production-combat/combat/units/tank.ini"))
             Files.writeString(base, original)
             Files.writeString(path.parent.resolve("unused.ini"), "This file is never consumed")
-            val loaded = assertIs<ContentResult.Success<LoadedUnitContent>>(ContentLoader.loadCombatUnitWithSources(path)).value
+            val loaded = assertIs<ContentResult.Success<LoadedUnitContent>>(ContentLoader.loadLegacyUnitWithSources("combat", path)).value
             assertEquals(350L, assertNotNull(loaded.definition.build).price)
             assertEquals(listOf(path, base), loaded.sources.map { it.path })
             assertEquals(55L, loaded.sources[0].bytes)
@@ -496,7 +496,7 @@ class ThreeFormatCombatContentTest {
             assertEquals(base.toString(), changed.file)
             assertEquals(350L, assertNotNull(loaded.definition.build).price)
             assertEquals("87492c0211b24a35781910436bc5f6ea0631d4fd5645b98d13ee92fd2d19d3ff", loaded.sources[1].sha256)
-            val reopened = assertIs<ContentResult.Success<LoadedUnitContent>>(ContentLoader.loadCombatUnitWithSources(path)).value
+            val reopened = assertIs<ContentResult.Success<LoadedUnitContent>>(ContentLoader.loadLegacyUnitWithSources("combat", path)).value
             assertEquals(420L, assertNotNull(reopened.definition.build).price)
             assertIs<ContentResult.Success<Unit>>(reopened.verifyStable())
         }
@@ -506,14 +506,14 @@ class ThreeFormatCombatContentTest {
     fun equivalent_numeric_spellings_keep_zero_mounts_and_signed_offsets_must_remain_finite() {
         val zero = tankJson.replace("\"x\":0, \"y\":0", "\"x\":0.0, \"y\":0e0")
         for (format in listOf("json", "hjson")) withInput("tank.$format", zero) { path ->
-            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path)).value
+            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path)).value
             assertEquals(0.0, assertNotNull(unit.combat).mount.localX)
             assertEquals(0.0, assertNotNull(unit.combat).mount.localY)
             Files.writeString(path, zero.replace("\"x\":0.0", "\"x\":1.0"))
-            val offset = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path)).value
+            val offset = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path)).value
             assertEquals(1.0, assertNotNull(offset.combat).mount.localX)
             Files.writeString(path, zero.replace("\"x\":0.0", "\"x\":1e309"))
-            val error = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+            val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
             assertEquals(ContentErrorCode.MALFORMED_SYNTAX, error.code)
             assertEquals("x", error.field)
         }

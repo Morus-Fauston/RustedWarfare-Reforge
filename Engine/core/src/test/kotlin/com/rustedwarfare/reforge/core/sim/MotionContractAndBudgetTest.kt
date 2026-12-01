@@ -170,10 +170,10 @@ class MotionContractAndBudgetTest {
                 .first { Files.isDirectory(it.resolve("SimulationTest/public")) }
                 .resolve("SimulationTest/public/inputs/build-economy/factory/units")
         val builderDef = assertIs<ContentResult.Success<UnitDefinition>>(
-            ContentLoader.loadBuilder(fixturesRoot.resolve("builder.properties")),
+            ContentLoader.loadLegacyUnit("builder", fixturesRoot.resolve("builder.properties")),
         ).value
         val factoryDef = assertIs<ContentResult.Success<UnitDefinition>>(
-            ContentLoader.loadFactory(fixturesRoot.resolve("landFactory.properties")),
+            ContentLoader.loadLegacyUnit("factory", fixturesRoot.resolve("landFactory.properties")),
         ).value
 
         val base = BuildingTestContent.scenario()

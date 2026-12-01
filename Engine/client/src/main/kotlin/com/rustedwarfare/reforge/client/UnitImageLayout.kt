@@ -1,6 +1,33 @@
 package com.rustedwarfare.reforge.client
 
-enum class UnitImageSlot { BODY, BACK, TURRET, DEAD, LEG, FOOT, ROTOR, SHADOW, SHIELD, LEFT_WING, RIGHT_WING, BEAM, BEAM_START, BEAM_END, AFTERBURN_TRAIL, ARM1, ARM2, SLOT_OVERLAY }
+enum class UnitImageSlot(val manifestKey: String) {
+    BODY("body"),
+    BACK("back"),
+    TURRET("turret"),
+    DEAD("dead"),
+    LEG("leg"),
+    FOOT("foot"),
+    ROTOR("rotor"),
+    SHADOW("shadow"),
+    SHIELD("shield"),
+    LEFT_WING("leftWing"),
+    RIGHT_WING("rightWing"),
+    BEAM("beam"),
+    BEAM_START("beamStart"),
+    BEAM_END("beamEnd"),
+    AFTERBURN_TRAIL("afterburnTrail"),
+    ARM1("arm1"),
+    ARM2("arm2"),
+    SLOT_OVERLAY("slotOverlay"),
+    ;
+
+    val key: VisualSlotKey.UnitPart get() = VisualSlotKey.UnitPart(this)
+
+    companion object {
+        private val byManifestKey: Map<String, UnitImageSlot> = entries.associateBy { it.manifestKey }
+        fun fromManifestKey(key: String): UnitImageSlot? = byManifestKey[key]
+    }
+}
 
 data class ImageLogicalSize(val width: Int, val height: Int) {
     init { require(width > 0 && height > 0) { "Expected positive logical image dimensions" } }

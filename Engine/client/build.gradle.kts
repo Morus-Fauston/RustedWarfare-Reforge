@@ -1,3 +1,5 @@
+import java.lang.management.ManagementFactory
+
 plugins {
     kotlin("jvm")
 }
@@ -26,10 +28,27 @@ tasks.test {
     useJUnitPlatform()
     maxHeapSize = "768m"
     jvmArgs("-XX:MaxMetaspaceSize=160m", "-XX:ReservedCodeCacheSize=160m")
+    val hostMemoryGiB: Double? = run {
+        val override = providers.systemProperty("reforge.host.memory.gib").orNull
+            ?: providers.environmentVariable("REFORGE_HOST_MEMORY_GIB").orNull
+        override?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+            ?: (ManagementFactory.getOperatingSystemMXBean()
+                as? com.sun.management.OperatingSystemMXBean)
+                ?.totalMemorySize
+                ?.takeIf { it > 0L }
+                ?.let { it / (1024.0 * 1024.0 * 1024.0) }
+    }
+    val memCap = when {
+        hostMemoryGiB != null && hostMemoryGiB <= 12.0 -> 1
+        hostMemoryGiB != null && hostMemoryGiB <= 18.0 -> 2
+        hostMemoryGiB != null && hostMemoryGiB < 28.0 -> 3
+        else -> 4
+    }
+    val defaultForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, memCap)
     val configuredForks = providers.gradleProperty("client.test.maxParallelForks")
         .orElse(providers.systemProperty("client.test.maxParallelForks"))
         .map { it.toInt().coerceAtLeast(1) }
-        .orElse((Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4))
+        .orElse(defaultForks)
     maxParallelForks = configuredForks.get()
     val repoRoot = rootProject.projectDir.parentFile
     val privateP001 = repoRoot.resolve("TestLab/local/P001-移动沙盒输入")

@@ -1,5 +1,166 @@
 # Changelog
 
+## v0.6.41 (2026-12-02 00:56)
+
+### 修复
+
+- **修复低核数云端 CI 运行器下 `test_quick_test.py` 的 `gradleWorkers` 期望耦合主机核心数的问题（`SimulationTest/tools/quick_test.py`、`SimulationTest/tools/test_quick_test.py`）**：
+  - 为 `quick_test.build_plan` 新增可选 `cpu_count` 参数并向下透传至 `default_test_forks` 与 `default_gradle_workers`，消除测试计划对当前宿主机 `os.cpu_count()` 的隐式依赖；
+  - 更新 `test_quick_test.py` 显式传入 `cpu_count=16` 验证 16 GiB / 16 核档位（`gradleWorkers=3`），并补充 `cpu_count=4` 回归用例验证 4 核运行器下自动钳制（`gradleWorkers=2`），本地全量 82 项 Python 工具与 CI 门禁测试全绿通过。
+
+---
+
+## v0.6.40 (2026-12-02 00:33)
+
+### 新增功能
+
+- **八期 pt3 跨期会师：三端默认基础内容包正式切换至 `reforge:core`（`DefaultBaseContentPack`、`ReforgeVersion`、`LocalizedMetadata`、`SandboxLoader`、`WindowsLaunchOptions`、`Engine/pc/build.gradle.kts`、`AndroidLaunchPlan`、`Engine/android/build.gradle.kts`）**：
+  - 将客户端、PC 与 Android 三端共享唯一常量 `DefaultBaseContentPack.ID` 切换至 `"reforge:core"`（`SANDBOX_PACKAGE_RELATIVE_PATH = "reforge-core"`，112 标准遭遇战身份 / 115 份全量声明），同步更新 `ReforgeVersion.DISPLAY_VERSION = "v0.6.40"` 并补齐 `"reforge:core"` 中英双语展示元数据（`核心基础内容包` / `Reforge Core Content Pack`）；
+  - 更新 `SandboxLoader` 优先命中内置进程级缓存 `ContentLoader.loadBuiltInCorePack()` 并补齐目录场景 `helicopter -> c_helicopter` 与 `slow_heavy -> c_mammothTank` 视觉别名；更新 `WindowsLaunchOptions` 与 `Engine/pc/build.gradle.kts` 支持源码与 `installDist` 双路径自动挂载 `reforge-core`；更新 `Engine/android/build.gradle.kts`（`StageDefaultBaseContentAssets`）将全部 115 份 `reforge:core` 声明与自有占位资产打包进 APK 默认基础包（零原版受版权保护二进制混入），同时保持 `SimulationTest/public/inputs/phase-seven-sandbox` 65 单位公开夹具原封不动供历史锁定场景继续使用。
+
+### 体验优化
+
+- **112 单位双语 HUD Tooltip 增强与会师适配（`ActionPresentation`、`SandboxSession`、`HudActionModels`、`UiStrings`、`LocalizedMetadata`、`PathfindingCorridor`）**：
+  - 在 `LocalizedMetadata` 新增 `cleanUnitDescription` 将 Rusted Warfare `[[bullet]]` 标记清洗为 `" · "` 分隔文本，在 `ActionCatalogue` 直读 `UnitDefinition` 中英双语标题与描述并过滤 `"Unit"` 与 `i:` 占位符，确保全部 115 份声明在无外部侧车文件下仍零残缺、零英文穿模；
+  - 在 `ProductionActionView`、`ConstructionActionView`、`UpgradeActionView`、`CustomUnitActionView` 与 `HudActionProjection` 接入 `shieldDirectional`（`方向护盾` / `Dir. Shield`）与基于 `UnitDefinition.aiIntrospection().theoreticalSustainedDps` 的多武器 `dps`（`秒伤` / `DPS`）结构化行；
+  - 在 `PathfindingCorridor` 同步兼容 `reforge:core` 的 `gunBoat` 与历史包的 `gunboat`，并清空 `hovercraft` 回退路径上的 `namedWeapons = null` 防止无炮塔载具残留多武器贴图槽。
+
+### 技术
+
+- **测试迁移、全矩阵验收、量化压测对比与双独立终审**：
+  - 新增 `EngP021006PhaseEightPt3RendezvousTest`（3 项端到端用例，覆盖三端默认包切换与全内置 `.tmx` 开局零跳单位、115 单位双语 HUD/方向护盾/能量条/秒伤/6 附着槽、全 30 音效 `#1~#21` 世界与 `#22~#30` 客户端双域互斥路由及围栏/`4.5x` 放大听音中心钳制），迁移 7 份默认包绑定单测，并为 `ThreeFormatScenarioEquivalenceTest` 补齐 `is Array<*>` 反射投影；
+  - 全量验证矩阵 100% 通过：`:core:test`（458 套件 1730/1730）、`:client:test`（220 套件 775/775）、`:pc:test`（71 套件 265 项，0 失败）、`:android:testDebugUnitTest`（1 套件 2/2）、`BatchScenarioWorkerParityTest`、`NavigationModuleArchitectureGuardTest`、`quick_test.py --dev-ab`（15/15，`25.23s`，较 `v0.6.33` `41.10s` 提速 `38.6%`）、`public_batch.py --kind pr`（7 套件 163 场景，`492.38s`，较 `v0.6.33` `771.62s` 提速 `36.2%`）、`public_batch.py --kind long`（33/33，`101.31s`，较 `v0.6.33` `249.51s` 提速 `59.4%`）、`:pc:installDist`、`:android:assembleDebug` + `verify_apk.py`（14/14，APK 内 115 份 `reforge:core` JSON 且 368 份唯一媒体与原版 784 份资产哈希碰撞 `0`）+ `:android:verifySandboxHostChecks`（414 项全绿）及双根 `workspace_layout.py`；
+  - 真 GL `350×350` 大地图 `4x` 实时压测（`Many Islands Large (10p)`，115 声明 `reforge:core` + Steam 原版 `v8`）实测 `frameWorkMs` P95 **`2.76 ms`**（较 `v0.6.33` `13.54 ms` 降 `79.6%`）、P99 **`3.48 ms`**（较 `v0.6.33` `18.70 ms` 降 `81.4%`）、`slowFrameCount = 0`；
+  - 经全新上下文独立视觉终审（`c6ce9092`，亲读全部 11 张期末真 GL 原图 + 4 张《展览长廊》抽检图，R02 补拍复核 `APPROVE`）与全新上下文独立整期代码与版权合规终审（`ba873876`，通审 `ENG-P021-006` 改动及 `origin/main..HEAD` 全 211 路径，确认 `core/navigation/**` 与 `phase-seven-sandbox/**` 严格零改动、零原版二进制混入、零孤星主题与零 `.html` 报告）双双 `APPROVE`（0 Blocking）。
+
+---
+
+## v0.6.39 (2026-12-01 23:19)
+
+### 体验优化
+
+- **客户端表现资源槽位统一与双端公共管线下沉（`VisualSlotKey`、`UnitImageLayout`、`PreparedVisualAssets`、`PreparedResourcePack`、`UnitImageBindings`、`CanonicalPcm16Wav`、`BundledVisualPipeline`、`PcmAudioDecoder`、`PcPlaceholderVisualAssets`、`PcVisualAssetSettings`、`AndroidVisualAssetSettings`）**：
+  - 新增密封槽位键 `VisualSlotKey`（统一 `UnitPart`、`NamedTurret`、`SharedEffect`、`ProjectileSprite`）并为 `UnitImageSlot` 增加规范化清单键 `manifestKey` 与 `fromManifestKey`，用 `UnitImageSlot.entries` 表驱动 `pathFor`/`fromSlotMap`/`resourceFor`/`fromSlotLookup`/`slotResources` 消除 6 套 21 参数重复手工字段透传；
+  - 将严格规范化 PCM16 WAV 解析/校验/序列化器 `CanonicalPcm16Wav` 与 `O(1)` 清单索引及占位资源/30 音效/基底层拼装管线 `BundledVisualPipeline`（无 `java.awt`/`javax.sound` 桌面依赖）下沉至 `Engine/client`，由 PC 与 Android 双端直接复用（`AndroidVisualAssetSettings` 同步瘦身并升级至严格 WAV 校验）。
+- **`PcVisualAssetService` 受信任缓存前置短路（`PcVisualAssetService`、`VisualAssetCache`）**：
+  - 新增 `VisualAssetCache.tryHit` 与进程级 `profile.key` 隔离的已核验输出摘要表 `trustedOutputDigestsByProfileKey`，在源目录路径/软链/SHA-256 与输出摘要均校验通过时直接命中磁盘缓存并跳过全部 PNG 解码、`BufferedImage` 裁剪与重新编码（`renderPassCount == 0`），同时严格保留伪造磁盘缓存拒绝回退重裁不变式。
+- **纯计算无 GL 依赖 `UnitSceneProjector` 深模块（`UnitSceneProjector`、`FlightPresentation`、`HoverPresentation`、`WaterPresentation`、`MechPresentation`、`SandboxRenderResources`）**：
+  - 新建纯计算 `UnitSceneProjector` 收拢 7 处分散的高度偏移、深海浮潜着色与阴影抑制、水栖/鹦鹉螺收腿与原生垂直腿杆裁剪、双栖机翼与核井舱门、悬浮臂挂件、多/单炮塔位置与后坐、蓄能光晕与方向性/各向同性护盾投影，并将点防与纳米光束升级为基于预建单位/武器索引表的 `O(U + E)` / `O(U + W)` 投影；消除热路径 `listOf(...).any` 装箱分配，原有表现辅助类全部委托至单一权威实现。
+- **`SandboxGraphics` 动态图集、单遍阴影 Alpha 与三子 Pass 合批（`SandboxGraphics`、`UnitSpecialVisualRenderer`）**：
+  - 接入 `PixmapPacker(2048×2048, padding=2, duplicateBorder=true)` 将所有非 `Repeat` 单位/炮塔/阴影/护盾/机翼/挂件/共享光效/弹体贴图动态打入 `unitAtlas`（`Nearest`），仅保留重复拉伸的激光/纳米光束 `beamImagePath` 独立绑定，同时将 `compositeUnitIcons` 打入 `iconAtlas(1024×1024, Linear)` 并在 `close()` 完整释放；
+  - 阴影贴图在首次打包解码 `Pixmap` 时单遍计算 `computeShadowAlpha` 并缓存，彻底消除每张阴影二次解码，并以可复用 `scratchRegion` 取代每帧 `TextureRegion` 分配；
+  - 重构 `drawEntities` 为按层（`0..3`）内 **Sub-pass A（无 Shader：全层阴影）→ Sub-pass B（非挂件残骸无 Shader + 活体按 `ownerRgb` 分桶开 Shader + 选中槽位覆层无 Shader → 挂件同序）→ Sub-pass C（无 Shader：全层蓄能光效与护盾）** 三子 Pass 合批。实测 115 单位（378 绘制实例）《展览长廊》实体 GL 纹理数自旧版 `270` 压降至 `2`（`-99.3%`），`SpriteBatch.renderCalls` 自保守旧版 `>=756` 压降至 `8`（`-98.9%`），阴影解码与唯一阴影数 1:1（`11 / 11`，零二次解码）。
+
+### 技术
+
+- **测试与双独立审阅验证**：新增无 GL 单元测试 `EngP021005UnitSceneProjectorAndPipelineTest`（2 项，覆盖真实无头仿真驱动的全态场景投影及内存适配器双端资源/30 音效/WAV 管线）与真 GL 合批及缓存测试 `EngP021005AtlasBatchingAndCacheTest`（2 项，实测纹理 `-99.3%`、Draw Call `-98.9%`、零阴影二次解码及冷启/缓存命中/防伪造回退三阶段）；通过全量 `:client:test`（219 套件 772/772）、`:pc:test`（71 套件 265 项，0 失败）、`:android:testDebugUnitTest`（1 套件 2/2）、双轨《展览长廊》96 张真 GL 实拍（`EngP019009FinalDualTrackGalleryTest`）及双根 `workspace_layout.py`；经全新上下文独立视觉审阅（`b1651c19`，亲读 34 张双轨 6 展区原图与 4 张源贴图）与独立非作者代码整审（`67af61b9`）双双一次 `APPROVE`（0 Blocking）。
+
+---
+
+## v0.6.38 (2026-12-01 22:34)
+
+### 体验优化
+
+- **60Hz 阵营 `O(1)` 直读与无核弹 `O(1)` 拦截短路（`Model`、`UnitRegistration`、`CombatTargetQuery`、`ProjectileInterception`、`BuildingWork`、`CommandExecution`、`CandidateStep`、`CombatSimulation`）**：
+  - 在 `MutableUnit` 预存 `ownerTeamId` / `ownerTeamResolved`（单位诞生时写入、手动构造单测自动懒解析），彻底清零 `Engine/core/src/main` 全量 `players.single` 线性扫描；
+  - 在 `StepState` 维护实时 `inFlightNuclearCount`（随弹体注册、命中转化、拦截、退役、`StepState.fork` 与 `StepState.validate` 全链路精确同步自检），场上无在飞战略核弹时 `CombatSimulation.updateProjectileInterception` 与 `ProjectileInterception.target` `O(1)` 零分配短路返回，并在核弹在飞时以零分配 `isReserved` 循环替代每拍 `HashSet<Long>` 分配。
+- **弹体步进零 `HashSet`/零重排与多武器邻域缓冲复用（`CandidateStep`、`CombatSimulation`）**：
+  - 利用 `nextObjectId` 严格递增与 `compactProjectiles` 保序不变量，以标量 `CandidateStep.stepStartNextObjectId` 替代每步装箱全量弹体的 `existingProjectileIds: HashSet<Long>`，将 `CombatSimulation.updateProjectiles` 改为 `[0, firstBatchEnd)` 与 `[firstBatchEnd, secondBatchEnd)` 两段零分配零排序遍历（严格等价保留同帧死亡爆炸推进与 `scoutPayload`/`derivedOnExpiry` 延迟规则，并补充 `temporaryVision.isNotEmpty()` 快径）；
+  - 在 `CombatSimulation.updateNamedWeapons` 复用单步草稿缓冲 `namedWeaponCandidateScratch`，结合 `forEachInAllLayersCenterBoxUnordered` 内联敌我与视野粗筛并按 `updateKey` 稳定保序，消除每单位每拍多列表分配与无效排序。
+- **多武器运行时定长数组化与轻量化 `StepState.validate`（`WeaponAssembly`、`Model`、`NamedWeaponRuntime`、`OrdinaryWeapon`、`MechState`、`CustomUnitActions`、`OrdinaryUpgrades`、`UnitAttachments`、`Movement`、`CandidateStep`、`SimulationContext`）**：
+  - 在 `WeaponAssembly` 编译期预构建槽位下标 `index`、`hasSafeOffsets`、`parentIndices`、`followerIndices`、`exclusiveCooldownIndices`、`bodySlotIndex` 与 `interceptionSlotIndex`，并将 `MutableUnit.namedWeaponSlots` 升级为定长 `Array<MutableCombat>?`（`forkCopy` 直接原生数组克隆，同时仅保留只读 `NamedWeaponSlotView` 零侵入兼容冻结包 `core.navigation`）；
+  - 将 `MechMotion.requireFinitePose` 改造为零分配原生循环，并在 `StepState.validate` 中改为纯标量有限性检查 `MechMotion.requireFiniteStateScalars`、消除弹体校验 `listOf(...).all` 装箱、利用编译期 `hasSafeOffsets` 跳过常规武器重复三角重算，并将全图 `spatialIndex.validate(units)` 纳入可开关断言 `StepState.strictSpatialIndexValidation`（`-Dreforge.validate.spatialIndex`），完整保留全部生产 `isFinite` 门禁。
+- **`observePlayer` 缓存前置短路、事件 `O(1)` 过滤与策略预分组（`PlayerObservationProjector`、`SimulationContext`）**：
+  - 在 `PlayerObservationProjector` 新增无装箱标量缓存快径 `cachedIfUnchanged` 并前移至 `SimulationContext.observePlayer` 构造辅助集合之前（仅缓存未命中时单遍收集 `reclaimedOwners`/`nativeTransportPlacements`/`actionResultOwners`），将 `visibleEvents` 线性 `visible.any` 替换为 `visibleById` `O(1)` 查表并静态化事件常量集，同时将 `unitSkillPolicies` 重构为按 `playerId` 预分组的 `unitSkillPoliciesByPlayer`。
+
+### 技术
+
+- **测试、微基准与审阅验证**：新增 `EngP021004CombatHotPathBenchmarkAndDeterminismTest`（3 项用例：10 阵营 / 5 队 470 单位海陆多炮塔混战 517 峰值活跃弹体 140 步全量状态 SHA-256 与重构前 `v0.6.37` 黄金哈希 `fca52cb2...` **100% 逐比特一致**，实测单步堆分配自 `3675.5 KB` 压降至 `1393.5 KB`（`-62.1%`）、单步均值耗时自 `7.635 ms` 降至 `5.933 ms`（`-22.3%`）、`observePlayer` 缓存命中耗时自 `5.64 μs` 降至 `0.86 μs`（`-84.8%`，分配 `-90.1%`）；核弹在飞与多炮塔交战候选步异常原子回滚与反核拦截归零；以及 `ReclaimUnitAction`/`SurrenderAction` 缓存即时刷新与 `UnitSkillPolicy` 预分组触发）；通过全量 `:core:test`（458 套件 1730/1730）、`BatchScenarioWorkerParityTest`、`quick_test.py --dev-ab --suite production-combat`（10/10 AB 与公开机制对拍零漂移）及双根 `workspace_layout.py`；经全新上下文独立非作者代码整审（`766baa84`）一次 `APPROVE`（0 Blocking / 4 Advisory）。
+
+---
+
+## v0.6.37 (2026-12-01 21:51)
+
+### 体验优化
+
+- **运载装卸准入与排队着陆卸载切缝收口（`Transport`、`CommandExecution`、`SimulationContext`）**：
+  - 将 `CommandExecution.validateQueuedLoad` 复制的乘客准入规则彻底删除并统一收归 `Transport.validateLoadAdmission(..., queued)`，消除即时装载与 Shift 排队装载之间的双份门禁漂移；
+  - 在 `Transport.advance` 原生实现队列头 `UNLOAD` 任务的着陆降高与放空后 `taskQueue.pop()` 续行（统一覆盖 `NATIVE_DROPSHIP`、`NATIVE_HOVERCRAFT`、`AUTHORED` 与 `NAUTILUS_SUBMERGED` 四类运载），彻底拆除 `SimulationContext` 中临时掏空再恢复 `taskQueue` 的补丁与 `savedDropshipUnloadQueue` 中转状态（同时完整保留 `!freezeVerticalPose` 语义）。
+- **单升级账本收敛（`ProductionLedger`、`OrdinaryUpgrades`、`UnitRegistration`、`BuildingWork`、`CombatSimulation`、`CandidateStep`、`CommandExecution`、`MatchRuleEngine`；删除 `UpgradeQueues.kt`）**：
+  - 删除 `UpgradeQueues.kt`，将 `PendingUpgrade` 迁入 `ProductionLedger.kt` 并为 `FactoryProductionSpec` 增加 `retainsUpgradeObservation`（无产物纯升级建筑在抵达终态后仍保留升级观测键位），使所有工厂与非工厂建筑升级的注册、排单、推进、取消、击毁、回收与观测全部统一在 `ProductionLedger` 单一权威账本及无状态 `OrdinaryUpgrades` 中运行；
+  - `ProductionLedger.observe()` 按 `products.isNotEmpty()` 过滤确保纯升级建筑不泄露入 `queuedProduction`，并消除 `MatchRuleEngine`/`CommandExecution` 的双账本合并与重复沙盒退款路径。
+- **`CombatSimulation` 步进状态切缝收窄与对象 ID 分配收口（`CombatSimulation`、`SimulationContext`、`CandidateStep`）**：
+  - 将原由 `SimulationContext` 暴露给 `CombatSimulation` 的可变步进边界状态 `stepOwnerBounds` 与 `stepInitialUnitCount` 下沉为 `CombatSimulation` 私有状态，仅通过 `beginStepOwnerBounds`、`notifyUnitDisplacedOutsideBounds`（覆盖瞬移、卸载及水面浮出排挤位移）与 `endStepOwnerBounds` 三个窄入口同步；
+  - 在 `SimulationContext` 中收窄透传属性可见性（容器类收为只读 `val`，帧/步/序列/观测状态收为 `private set`，`stepHasActiveBoarding` 收为 `private var`），并新增 `allocateObjectId()` 统一收口 `CombatSimulation` 与核弹发射全部对象 ID 溢出安全分配。
+- **共享反核弹药队列与瞬移效果引擎收敛（`CustomUnitActions`、`NuclearOrdnance`、`AttachmentInterceptor`、`Blink`、`AttachmentBlink`）**：
+  - 在 `CustomUnitActions` 提炼通用 `AmmoQueueEffect` 与 `BlinkEffect` 共享原语，将核弹井、附着槽反核模块、本体瞬移与附着槽瞬移四处平行重复逻辑收敛到统一实现，同时完整保留核弹井门动画标量、`roundsAheadOfReclaim` 排单上限、迷雾知识隔离与既有事件/音效契约。
+
+### 技术
+
+- **测试与审阅验证**：新增 `EngP021003CoreSeamTighteningTest`（覆盖立即/Shift 排队 `LoadAction(append = true)` 同源校验、运输机与两栖悬浮艇 Shift 排队 `UNLOAD` 原生降落续行、`ProductionLedger` 单升级账本下普通建筑升级推进/取消/终态观测/无泄露/异常回滚与工厂生产-升级 FIFO 互斥、`CombatSimulation` 窄接口边界与候选步异常回滚，以及 `AmmoQueueEffect`/`BlinkEffect` 共享路径与 `AttachmentBlink` 瞬移事件闭合），同步精简 `OrdinaryUpgradesTest` 接入单一账本；通过全量 `:core:test`（457 套件 1727/1727）、`BatchScenarioWorkerParityTest`、公开套件 `production-combat` + `build-economy` + `maintenance-defense`（229.37s）及双根 `workspace_layout.py`；经独立全新上下文非作者代码整审（`110b62f4`）一次 `APPROVE`（0 Blocking），并采纳其 Advisory-1/2/3 微调复跑测试后定向复核维持 `APPROVE`。
+
+---
+
+## v0.6.36 (2026-12-01 21:14)
+
+### 体验优化
+
+- **代表单位 ID 与固定数值指纹锁清退（`ExperimentalFactoryRules`、`NativeFactoryRules`、`RepairBay`、`NautilusRules`、`NautilusWeapons`、`ScoutBotRules`、`AttachmentLayout`、`Bunker`、`MechEngineer`、`NavalInterceptionRules`、`FactoryExit`、`UnitAttachments`、`CustomUnitActions`）**：
+  - 彻底拔除上述能力准入路径中所有原版单位 ID 与固定 HP/造价/半径/武器/腿部字面相等锁，改为基于各自运行时能力档案（附着槽布局与模块、维修湾、潜航与起降母舰、投射载荷、可部署机甲堡垒、重型工程机甲与工厂出口）的正交数学与结构不变量，同时保留 `ADR-017` 明确的 `experimentalGunship` / `experimentalGunshipLanded` 禁入实验工厂生产菜单语义约束；
+  - 在 `CustomUnitActions.supports` 前置统一强校验动作表共享不变量（非空、`automaticCooldown in 0..60`、`actionId` 唯一、有限 `rate/cooldown/energySet/rotateTo` 及 `groundLaunch/ammoProduction` 合法性），移除 `ScenarioValidation` 对 `nautilus` 的 `!nautilus` 拦截校验豁免，并在 `CustomUnitActions.convert` 同步清理目标形态不再具备的冷却键；
+  - 将地面投射载荷目标 ID 显式存入 `ScoutPayload.payloadUnitTypeId` 并全链路透传至 `UnitRegistration.scout` 与 `CandidateStep`（移除运行期反查与 `"robotCrab"` 静默回退），并清除 `UnitRegistration` / `CommandExecution` 中残留的 `"nautilusSubmarineSurface"` 硬编码改用 `movement.type != MovementType.HOVER`。
+- **单一内容集闭合校验深模块与不可伪造封签快径（`ContentSetValidator`、`LoadedContentSet`、`ContentPackComposer`、`CoreUnitContentReader`、`ScenarioValidation`、`UpgradeRules`）**：
+  - 新建单一权威深模块 `ContentSetValidator`，集中收口原分散于 `CoreUnitContentReader`、`ContentPackComposer`、`ScenarioValidation` 与 `UpgradeRules` 的跨单位有向图闭合规则（`linkDelayWithTurret` 目标存在与无环、附着槽引用闭合与最短累积成本防退款刷钱校验、`afterburn`/`customActions`/`roles`/`builder`/`production`/`AuthoredBuilding` 升级闭合、以及 3 色零退款 DFS + Tarjan SCC + `BigInteger` 缩放 Bellman-Ford 防刷钱升级环检测与真实环节点归因）；
+  - 通过 `ContentSetValidator` 私有构造嵌套类 `ValidatedContentSeal` 与 `SealedUnitDefinitionMap`（构造期防御拷贝、覆写全部 Java 8 `Map` 默认写方法抛 `UnsupportedOperationException`）为组合生成的不可变 `LoadedContentSet` 颁发不可伪造封签；`ScenarioValidation` 与 `UpgradeRules` 命中有效封签时 `O(1)` 跳过跨单位图重扫，任何派生拷贝或裸构造定义表自动回退全量校验。
+
+### 技术
+
+- **测试与审阅验证**：新增 `EngP021002CapabilityInvariantsAndValidatorTest`（6 项端到端用例，覆盖自定义 ID/数值的维修湾自动修理、2 槽附着载具装模块、重型实验工厂产线、炮塔升级、自定义潜航母舰水下入舱与 `HOVER` 水面直释、发射自定义载荷后立即变形下潜精准生成自定义单位、ADR-017 禁入约束、坏引用/循环 `linkDelayWithTurret`/负净值与零退款升级环及精准节点归因、附着槽高额退款防刷钱、封签 `O(1)` 快径与 Java 8 `Map` 默认写方法不可变性、派生拷贝回退全量校验及全部审阅安全回归）；按 *Replace, don't layer* 将 3 份旧代表单位指纹锁单测（`NautilusAdmissionTest`、`MechEngineerAdmissionTest`、`MechFactoryProfileTest`）更新为校验真实数学与能力不变量；通过全量 `:core:test`（456 套件 1723/1723）、公开机制套件 `production-combat` + `maintenance-defense`（228.2s）与 `content-three-formats`（含前置三套件 265.3s）及双根 `workspace_layout.py`；经独立非作者代码整审（`e6744467`）返修 5 项 Blocking 与 3 项 Advisory 后第二轮定向复核 `APPROVE`（0 Blocking / 0 Advisory）。
+
+---
+
+## v0.6.35 (2026-12-01 20:08)
+
+### 体验优化
+
+- **单包读取期去重会话与内置 `reforge:core` 进程级不可变缓存（`ContentPackReadSession`、`ContentPackReader`、`ContentLoader`、`LoadedContentPack`、`PngContent`）**：
+  - 引入线程作用域隔离的单包读取去重会话 `ContentPackReadSession`，在单次内容包加载内记忆化普通路径/目录防符号链接校验（`requireOrdinary`）、流式定长 PNG 读取与 pixel 校验（每张唯一 PNG 仅解码与哈希 1 次，`reforge:core` 由 ~900+ 次降至唯一 272 次）及 UTF-8 源文本，移除包内单单位与多包加载的中间重复 `verifyStable()` 并在顶层出口（`loadContentPack` / `loadContentPacks`）保留唯一一次终态 `verifyStable()`（逐文件真实验证防符号链接与 TOCTOU 并发篡改）；
+  - 在 `ContentLoader` 对深不可变的内置 `reforge:core` `LoadedContentPack` 与单包 `LoadedContentSet` 建立线程安全进程级缓存；JAR 模式改为先在局部临时目录 staging 并验证成功后再原子发布，通过单一带锁 JVM shutdown hook 清理临时目录并及时关闭新建 `ZipFileSystem` 句柄，彻底根治重复复制 ~392 个文件、逐文件 `File.deleteOnExit()` 泄漏与 Windows 文件锁问题。
+- **`reforge:core` 全量 115 单位统一迁入 `CoreUnitContentReader` 与窄接口收敛（`CoreUnitContentReader`、`UnitSourceReader`、`ContentLoader`、`reforge-core/pack.json`）**：
+  - 在 `CoreUnitContentReader` 与 `UnitSourceReader` 原生补齐附着槽位/偏移动作/附着模块、地面投射载荷链（按可达 `spawnUnit` 判定，零括号启发式）、潜航多态、`hiddenAction_*`、`canBuild_chassis`、`defenseEnergy` 与 `nukeOnDeath` 声明式解析（零单位 ID 硬编码、零固定 PNG 像素尺寸锁）；将 `reforge:core/pack.json` 中最后 24 份蜘蛛/鹦鹉螺/侦察蟹单位声明全部切换为 `"type": "unit"`（实现 115/115 全统一且逐字段语义与 `fogOfWarSightRange` 100% 等价）；
+  - 将 `ContentLoader` 公开 API 收敛为核心窄入口，31 个历史代表单位专属方法统一收口至 `loadLegacyUnit` / `loadLegacyUnitWithSources`（保留冻结 `phase-seven-sandbox` 等历史 `v1` 夹具兼容转发零破坏），同步更新 `ControlledScenario`、`ScenarioReader` 与 58 份测试调用点并移除冗余 `ContentPackPathGuard`。
+- **AI 自省惰性缓存与静态表达式零分配短路（`UnitDefinition`、`WeaponAssembly`、`IniExpressionEvaluator`）**：
+  - 将 `UnitDefinition.aiIntrospection()` 升级为 `@Volatile` 零包装对象惰性缓存并直接复用 `WeaponAssembly.distinctDelayComponents` 预编译共享冷却分量；在 `IniExpressionEvaluator.expandAll` 顶部增加无 `${` 零分配短路返回。
+
+### 技术
+
+- **测试与审阅验证**：新增 `EngP021001ContentDeepeningTest`（覆盖 115/115 `"type": "unit"` 与 24 份高阶单位全字段/视野/AI 自省等价、自定义非原版 PNG 尺寸附着/潜航/无括号两段式投射链、单包共享 PNG 仅解码 1 次、符号链接与 TOCTOU 篡改拒绝、目录与 JAR 双模式缓存复用及坏 JAR 不污染缓存/释放文件句柄），并在 `ThreeFormatScenarioEquivalenceTest` 补充 `ClosedRange<*>` 投影支持；通过全量 `:core:test`（455 套件 1717/1717）、`:client:test`（218 套件 770/770）、`:pc:test`（70 套件 260/263，3 条件跳过，0 失败）、`BatchScenarioWorkerParityTest`、`content-three-formats` 公开短测套件（39.57s）与双根 `workspace_layout.py`；经独立非作者代码整审（`ba6f323f`）返修 3 项 Blocking 与 4 项 Advisory 后定向复核 `APPROVE`（0 Blocking）。
+
+---
+
+## v0.6.34 (2026-12-01 17:51)
+
+### 体验优化
+
+- **物理内存感知并发自动钳制与高配算力机释放（`Engine/core`、`Engine/client`、`SimulationTest` 构建脚本与 CI/快筛工具）**：
+  - 在 Gradle 测试任务与 Python 验证入口（`public_check.py`、`public_batch.py`、`quick_test.py`）统一引入物理内存检测（Windows `GlobalMemoryStatusEx` / Linux `/proc/meminfo` / JVM `OperatingSystemMXBean`，支持 `REFORGE_HOST_MEMORY_GIB` 与 `-Dreforge.host.memory.gib` 覆写），对 `<= 12 GiB`、`<= 18 GiB`、`< 28 GiB` 与 `>= 28 GiB` 四档自动分级钳制 `maxParallelForks`、`gradleWorkers`、`maxResidentJvms` 与 `scenarioWorkers`，防止低内存轻薄本爆 Swap 卡死，同时在 32 GiB 主机守住测试进程组净内存 `<= 9.5 GB` 红线并按模块测试类权重优先分配 `:core:test` 至 4 Fork。
+- **公开门禁同候选封签包安全复用与 `pr/short` 跨套件并发（`public_distribution.py`、`public_batch.py`）**：
+  - 在严守全量源码闭包、工具链与分发包全成员逐字节 SHA-256 校验（以及 `pr` 编译产物逐字节校验和 `Test` 任务 `upToDateWhen { false }`）的前提下，新增 `SimulationTest/build/public-sealed-distribution` 封签缓存；同候选 SHA 背靠背运行公开批次时免除二次 `--rerun-tasks` 重编译（`--isolated` 与 `--no-reuse-distribution` 强制全量重编），并开放 `pr` / `short` 模式经共享 `batch_worker_pool` 跨套件并发派发且保持输出确定性顺序。
+- **《展览长廊》双轨真 GL 抓图单窗口并发化（`DualTrackGalleryCaptureHarness`）**：
+  - 抽取单次无头模拟采集不可变 `SandboxFrame`、并行准备双轨视觉资产、在单个隐式 LWJGL3 窗口内切换轨道并用有界线程池 `Deflater.BEST_SPEED` 写盘的统一抓图辅助，重构 82/115 单位双轨画廊测试，核心模拟与抓图管线耗时压降超过 50%。
+
+### 修复
+
+- **上游遗留客户端单测与独立工作树私有证据测试对齐（`CollisionBoxViewTest`、`JsonlEvidenceTest`）**：
+  - 修复 `CollisionBoxViewTest` 围堵停滞用例因 `ADR-018` 友军实体推挤拨开同质量阻挡船导致的失败（改为百万质量围栏船保持开阔水域路由与真实 120 拍停滞），`:client:test` 恢复 100% 全绿；
+  - 为 `JsonlEvidenceTest` 补齐经 linked worktree `.git` 回退主仓 `.scratch/` 定位及无私有目录时 JUnit `Assumptions` 跳过，并在临时副本中对齐历史保全证据格式（零修改历史原件、零产品旧版后门）与 `ADR-010` 步内寻路计数。
+
+### 技术
+
+- **测试与审阅验证**：新增四档物理内存钳制、封签缓存单字节防篡改拒绝及 `short` 跨套件并发保序单测；通过 `REFORGE_HOST_MEMORY_GIB=12/16/24/32` 四档全量 Python CI（82 用例）与 `test_quick_test`（9 用例）、Gradle 四档内存钳制核验、全量 `:client:test`（770/770 全通过）、全量 `:pc:test`（260/263 通过、3 条件跳过、0 失败，含 `JsonlEvidenceTest` 18/18 与双轨真 GL 144 张 PNG 实跑复核）、`public_batch --kind short` 冷构建与同 SHA 复用对比及双根 `workspace_layout.py`；经独立非作者代码整审返修复核 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.6.33 (2026-11-30 17:43)
 
 ### 新增

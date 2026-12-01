@@ -2,7 +2,10 @@ package com.rustedwarfare.reforge.core.content
 
 import java.nio.file.Path
 
-/** The scout's two terrain forms share one lifetime and the same commands. */
+/**
+ * Capability-driven admission for lightweight scout/maintenance units and ground-launch payloads
+ * (ENG-P021-002 / ADR-017). Retains legacy fixture constructors solely for frozen `v1` reader tests.
+ */
 internal object ScoutBotRules {
     const val LAND = "robotCrab"
     const val WATER = "robotCrabWater"
@@ -48,30 +51,44 @@ internal object ScoutBotRules {
             }, MechKind.SIX_LEGGED)
     }
 
+    /** Orthogonal admission for a lightweight scout/maintenance profile (`MaintenanceProfile.SCOUT_BOT`). */
     fun supports(unit: UnitDefinition): Boolean {
-        if (unit.id !in ids || unit.className != "CustomUnitMetadata") return false
-        val water = unit.id == WATER
-        val weapon = unit.combat ?: return false
-        val turret = weapon.turretImagePath ?: return false
-        val model = unit.mech ?: return false
-        val leg = model.legs.firstOrNull() ?: return false
-        val expected = mech(water, leg.legImage, leg.footImage)
+        if (unit.maintenance != MaintenanceProfile.SCOUT_BOT) return false
+        val maxHp = unit.maximumHealth ?: return false
         val work = unit.builder ?: return false
-        return unit.radius == 11.0 && unit.displayRadius == 13.0 && unit.maximumHealth == 650.0 &&
-            unit.totalFrames == 1 && unit.imageScale == 1.0 && unit.fogOfWarSightRange == 22 && unit.build == build &&
-            unit.reclaimPrice == 0L && unit.energy == energy && unit.movement == movement(water) &&
-            unit.groundHeight == height && unit.maintenance == MaintenanceProfile.SCOUT_BOT &&
-            work.buildingTypeIds.isEmpty() && work.range == builder.range && work.preparation == builder.preparation &&
-            work.decay == builder.decay && work.repairRate == builder.repairRate &&
-            work.buildSpeedMultiplier == builder.buildSpeedMultiplier && work.mainNanoTurret == builder.mainNanoTurret &&
-            unit.customActions?.let { it.actions == actions(water).actions && it.automaticCooldown == 60f } == true &&
-            weapon == combat(water, turret, weapon.deadImagePath) && weapon.deadImagePath != null &&
-            model.kind == expected.kind && model.body == expected.body && model.legs == expected.legs &&
-            unit.building == null && unit.production == null && unit.construction == null && unit.upgrades == null &&
-            unit.pointDefense == null && unit.shield == null && unit.income == null && unit.deathExplosion == null &&
-            unit.transport == null && unit.rotor == null && unit.submarine == null && unit.amphibiousJet == null &&
-            unit.durability == null && unit.fixedUnderwaterTarget == null && !unit.authoredWaterCombat &&
-            unit.techLevel == 1 && unit.transportSlots == 1 && unit.selfRegenRate == 0f &&
-            unit.directHitTargetKind == DirectHitTargetKind.ORDINARY && unit.nuclearSilo == null
+        return unit.radius.isFinite() && unit.radius > 0.0 &&
+            unit.displayRadius.isFinite() && unit.displayRadius > 0.0 &&
+            unit.totalFrames > 0 && unit.imageScale.isFinite() && unit.imageScale > 0.0 &&
+            maxHp.isFinite() && maxHp > 0.0 &&
+            unit.fogOfWarSightRange >= 0 &&
+            unit.movement.type != MovementType.NONE &&
+            unit.movement.moveSpeed.isFinite() && unit.movement.moveSpeed > 0.0 &&
+            work.range.isFinite() && work.range > 0f && work.range <= 500f &&
+            work.buildingTypeIds.isEmpty() && work.nanoConstructionTypes.isEmpty() &&
+            work.repairRate.isFinite() && work.repairRate >= 0f && work.repairRate <= 10f &&
+            work.preparation.isFinite() && work.preparation >= 0f &&
+            work.decay.isFinite() && work.decay >= 0f &&
+            work.buildSpeedMultiplier.isFinite() && work.buildSpeedMultiplier > 0f &&
+            work.buildingRangeBonus.isFinite() && work.buildingRangeBonus in 0f..500f &&
+            work.independentNanoTurnSpeed?.let { it.isFinite() && it > 0f } != false &&
+            (work.mainNanoTurret == null || work.mainNanoTurret in unit.combat?.namedWeapons?.byName.orEmpty()) &&
+            unit.mech?.isValid() != false &&
+            unit.building == null && unit.production == null && unit.construction == null &&
+            unit.upgrades == null && unit.transport == null &&
+            unit.attachmentLayout == null && unit.attachmentModule == null &&
+            unit.nuclearSilo == null
+    }
+
+    /** Orthogonal admission for any mobile unit spawned as a ground-launch payload. */
+    fun supportsPayload(unit: UnitDefinition): Boolean {
+        val maxHp = unit.maximumHealth ?: return false
+        return unit.radius.isFinite() && unit.radius > 0.0 &&
+            unit.displayRadius.isFinite() && unit.displayRadius > 0.0 &&
+            maxHp.isFinite() && maxHp > 0.0 &&
+            unit.movement.type != MovementType.NONE &&
+            unit.movement.moveSpeed.isFinite() && unit.movement.moveSpeed > 0.0 &&
+            unit.building == null && unit.attachmentLayout == null && unit.attachmentModule == null &&
+            unit.nuclearSilo == null &&
+            (unit.maintenance != MaintenanceProfile.SCOUT_BOT || supports(unit))
     }
 }

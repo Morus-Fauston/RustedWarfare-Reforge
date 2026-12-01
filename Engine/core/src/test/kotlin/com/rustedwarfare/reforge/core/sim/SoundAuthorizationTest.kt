@@ -15,8 +15,7 @@ class SoundAuthorizationTest {
     @Test fun all_three_public_tank_formats_produce_the_same_real_gameplay_sound_event() {
         val inputs = Path.of(checkNotNull(System.getProperty("public.fixtures.dir")))
         for (format in listOf("ini", "json", "hjson")) {
-            val tank = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(
-                inputs.resolve("three-format-tanks/$format/units/tank.$format"))).value
+            val tank = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", inputs.resolve("three-format-tanks/$format/units/tank.$format"))).value
             val context = open(input().copy(unitDefinitions = mapOf(tank.id to tank)))
             try {
                 val frame = context.advance(Step(0, 1.0, "sim-tick"))

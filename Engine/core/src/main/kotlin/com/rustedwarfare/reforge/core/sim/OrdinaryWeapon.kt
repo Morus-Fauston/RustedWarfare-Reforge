@@ -79,25 +79,28 @@ internal object OrdinaryWeapon {
         val safeBase = px.isFinite() && py.isFinite() && heading.isFinite() &&
             kotlin.math.abs(px) < 1e150 && kotlin.math.abs(py) < 1e150
         unit.definition.combat?.takeIf { NamedWeaponRuntime.usesNamedState(it) }?.let { combat ->
-            val catalog = combat.namedWeapons ?: return false
-            val states = unit.namedWeapons ?: return false
-            val slots = combat.weaponAssembly.slots
+            val states = unit.namedWeaponSlots ?: return false
+            val assembly = combat.weaponAssembly
+            val slots = assembly.slots
             if (states.size != slots.size) return false
-            var idx = 0
-            for ((k, state) in states) {
-                val slot = slots[idx++]
-                val definition = slot.definition
-                if (k != definition.name) return false
-                val wp = slot.profile
-                if (safeBase && definition.attachedTo == null && unit.amphibiousState == null &&
+            val amph = unit.amphibiousState
+            val safeAmph = amph == null || (amph.wingFold.isFinite() && assembly.bodySlotIndex in states.indices &&
+                states[assembly.bodySlotIndex].turretHeading.isFinite())
+            val parentIndices = assembly.parentIndices
+            for (idx in 0 until slots.size) {
+                val slot = slots[idx]
+                val state = states[idx]
+                val parentIdx = parentIndices[idx]
+                val safeParent = parentIdx < 0 || (states[parentIdx].turretHeading.isFinite() && slots[parentIdx].hasSafeOffsets)
+                if (safeBase && safeAmph && safeParent &&
                     state.turretHeading.isFinite() && state.offset.x.isFinite() && state.offset.y.isFinite() &&
                     kotlin.math.abs(state.offset.x) < 1e150 && kotlin.math.abs(state.offset.y) < 1e150 &&
-                    hasSafeWeaponOffsets(wp)
+                    slot.hasSafeOffsets
                 ) {
                     continue
                 }
-                val pivot = NamedWeaponRuntime.pivot(unit, definition, state)
-                val muzzle = NamedWeaponRuntime.muzzle(unit, definition, state)
+                val pivot = NamedWeaponRuntime.pivotSlot(unit, assembly, slot, state)
+                val muzzle = NamedWeaponRuntime.muzzleSlot(unit, assembly, slot, state)
                 if (!pivot.x.isFinite() || !pivot.y.isFinite() || !muzzle.x.isFinite() || !muzzle.y.isFinite()) return false
             }
             return true
@@ -169,7 +172,7 @@ internal object OrdinaryWeapon {
              weapon: CombatProfile = checkNotNull(unit.definition.combat)) {
         val profile = weapon.idleSweep
         if (profile == null) {
-            if (unit.namedWeapons != null) return
+            if (unit.namedWeaponSlots != null) return
             val singleNamed = weapon.namedWeapons?.ordered?.singleOrNull()
             val shouldReturn = singleNamed?.idleDirectionReversing != null ||
                 (weapon.rotateWithBody && singleNamed?.resetTurret != false && unit.amphibiousState == null)

@@ -143,7 +143,7 @@ class AfterburnContentTest {
             .replace("aaBeamGunship_afterburn", "escort_boosted").replace("aaBeamGunship", "escort"))
         val ini = root.resolve("inherited.ini")
         Files.writeString(ini, "[core]\ncopyFrom: aa.json\n")
-        val result = ContentLoader.loadAaBeamWithSources(ini)
+        val result = ContentLoader.loadLegacyUnitWithSources("aa-beam-gunship", ini)
         val error = assertIs<ContentResult.Failure>(result).error
         assertEquals(ContentErrorCode.UNSUPPORTED_FEATURE, error.code)
         assertEquals("name", error.field)

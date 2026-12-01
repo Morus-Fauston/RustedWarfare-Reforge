@@ -11,7 +11,7 @@ class TurretContentLoadTest {
 
     @Test
     fun reads_real_two_layer_definition_defaults_images_and_every_retained_field() {
-        val tower = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadTurretUnit(source().resolve("turret_t1.ini"))).value
+        val tower = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("turret", source().resolve("turret_t1.ini"))).value
         assertEquals("c_turret_t1", tower.id); assertEquals("CustomUnitMetadata", tower.className)
         assertEquals(700.0, tower.maximumHealth); assertEquals(16.0, tower.radius); assertEquals(16.0, tower.displayRadius)
         assertEquals(15, tower.fogOfWarSightRange); assertEquals(1, tower.totalFrames)
@@ -70,7 +70,7 @@ class TurretContentLoadTest {
             val file = root.resolve(if (case.parent) "turret_common_land.ini" else "turret_t1.ini")
             val text = Files.readString(file); assertTrue(text.contains(case.from), "fixture=$index")
             Files.writeString(file, text.replace(case.from, case.to))
-            assertEquals(case.code, assertIs<ContentResult.Failure>(ContentLoader.loadTurretUnit(root.resolve("turret_t1.ini")),
+            assertEquals(case.code, assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("turret", root.resolve("turret_t1.ini")),
                 "case=$index").error.code, "case=$index")
         }
     }
@@ -80,15 +80,15 @@ class TurretContentLoadTest {
         for (reference in listOf("../turret_common_land.ini", "SHARED:turret_common_land.ini", "C:/turret_common_land.ini")) withCopy { root ->
             val file = root.resolve("turret_t1.ini")
             Files.writeString(file, Files.readString(file).replace("copyFrom: turret_common_land.ini", "copyFrom: $reference"))
-            assertIs<ContentResult.Failure>(ContentLoader.loadTurretUnit(file))
+            assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("turret", file))
         }
         for (name in listOf("turret_base.png", "turret_base_dead.png", "turret_top.png")) for (missing in listOf(true, false)) withCopy { root ->
             if (missing) Files.delete(root.resolve(name)) else Files.write(root.resolve(name), byteArrayOf(1, 2, 3))
             assertEquals(ContentErrorCode.BAD_REFERENCE, assertIs<ContentResult.Failure>(
-                ContentLoader.loadTurretUnit(root.resolve("turret_t1.ini"))).error.code)
+                ContentLoader.loadLegacyUnit("turret", root.resolve("turret_t1.ini"))).error.code)
         }
-        assertIs<ContentResult.Failure>(ContentLoader.loadTurretUnit(source().resolve("turret_common_land.ini")))
-        assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(source().resolve("turret_t1.ini")))
+        assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("turret", source().resolve("turret_common_land.ini")))
+        assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", source().resolve("turret_t1.ini")))
     }
 
     private fun withCopy(check: (Path) -> Unit) {

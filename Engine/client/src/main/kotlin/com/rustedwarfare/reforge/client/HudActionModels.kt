@@ -462,10 +462,13 @@ object HudActionProjection {
                     add(HudTooltipRow(UiStrings.get("hp", language), hp.roundToInt().toString()))
                 }
                 prod.shieldMax?.let { sh ->
-                    add(HudTooltipRow(UiStrings.get("shield", language), formatStatCap(sh)))
+                    add(HudTooltipRow(UiStrings.get(if (prod.shieldDirectional) "directionalShield" else "shield", language), formatStatCap(sh)))
                 }
                 prod.energyMax?.let { en ->
                     add(HudTooltipRow(UiStrings.get("energy", language), formatStatCap(en)))
+                }
+                prod.dps?.let { dps ->
+                    add(HudTooltipRow(UiStrings.get("dps", language), dps.roundToInt().toString()))
                 }
                 if (prod.moveSpeed > 0.0) {
                     add(HudTooltipRow(UiStrings.get("speed", language), String.format(Locale.ROOT, "%.2f", prod.moveSpeed)))
@@ -528,10 +531,13 @@ object HudActionProjection {
                 add(HudTooltipRow(UiStrings.get("time", language), formatSeconds(durSec, language)))
                 add(HudTooltipRow(UiStrings.get("hp", language), build.maximumHealth.roundToInt().toString()))
                 build.shieldMax?.let { sh ->
-                    add(HudTooltipRow(UiStrings.get("shield", language), formatStatCap(sh)))
+                    add(HudTooltipRow(UiStrings.get(if (build.shieldDirectional) "directionalShield" else "shield", language), formatStatCap(sh)))
                 }
                 build.energyMax?.let { en ->
                     add(HudTooltipRow(UiStrings.get("energy", language), formatStatCap(en)))
+                }
+                build.dps?.let { dps ->
+                    add(HudTooltipRow(UiStrings.get("dps", language), dps.roundToInt().toString()))
                 }
                 build.attackRange?.let { rng ->
                     add(HudTooltipRow(UiStrings.get("range", language), rng.roundToInt().toString()))
@@ -617,10 +623,13 @@ object HudActionProjection {
                     )
                 }
                 upg.shieldMax?.let { sh ->
-                    add(HudTooltipRow(UiStrings.get("shield", language), formatStatCap(sh)))
+                    add(HudTooltipRow(UiStrings.get(if (upg.shieldDirectional) "directionalShield" else "shield", language), formatStatCap(sh)))
                 }
                 upg.energyMax?.let { en ->
                     add(HudTooltipRow(UiStrings.get("energy", language), formatStatCap(en)))
+                }
+                upg.dps?.let { dps ->
+                    add(HudTooltipRow(UiStrings.get("dps", language), dps.roundToInt().toString()))
                 }
                 upg.attackRange?.let { rng ->
                     add(HudTooltipRow(UiStrings.get("range", language), rng.roundToInt().toString()))
@@ -967,10 +976,13 @@ object HudActionProjection {
                     add(HudTooltipRow(UiStrings.get("blastRadius", language), blast.roundToInt().toString()))
                 }
                 act.shieldMax?.let { sh ->
-                    add(HudTooltipRow(UiStrings.get("shield", language), formatStatCap(sh)))
+                    add(HudTooltipRow(UiStrings.get(if (act.shieldDirectional) "directionalShield" else "shield", language), formatStatCap(sh)))
                 }
                 act.energyMax?.let { en ->
                     add(HudTooltipRow(UiStrings.get("energy", language), formatStatCap(en)))
+                }
+                act.dps?.let { dps ->
+                    add(HudTooltipRow(UiStrings.get("dps", language), dps.roundToInt().toString()))
                 }
                 if ((isStockBuild || isLaunchNuke) && effStockCur != null && effStockCap != null) {
                     add(HudTooltipRow(UiStrings.get("stock", language), "$effStockCur / $effStockCap"))

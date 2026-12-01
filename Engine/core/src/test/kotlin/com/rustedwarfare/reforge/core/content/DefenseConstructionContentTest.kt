@@ -18,7 +18,7 @@ class DefenseConstructionContentTest {
             .replace(Regex("(?m)^constructionTypes=.*$"), types?.let { "constructionTypes=${it.joinToString(",")}" } ?: "")
         fun load(value: String): ContentResult<UnitDefinition> {
             Files.writeString(file, value)
-            return ContentLoader.loadBuilder(file)
+            return ContentLoader.loadLegacyUnit("builder", file)
         }
         try {
             for ((version, targets) in listOf(1 to null, 2 to listOf("landFactory"), 3 to five.take(3))) {
@@ -47,14 +47,14 @@ class DefenseConstructionContentTest {
     @Test fun point_defense_construction_is_opt_in_and_keeps_the_legacy_profile() {
         val path = (System.getProperty("public.fixtures.dir")?.let { Path.of(it).resolve("maintenance-defense/point-defense/units/laserDefence.properties") }
         ?: root().resolve(".scratch/开发票据/引擎重写/P005-生产战斗与指挥沙盒/evidence/ENG-P005-005/20261026-e-defense-input-01/input/units/laserDefence.properties"))
-        val legacy = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadPointDefense(path)).value
-        val disabled = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadPointDefense(path, false)).value
+        val legacy = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("point-defense", path)).value
+        val disabled = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("point-defense", path)).value
         assertEquals(metadata(legacy), metadata(disabled))
         assertEquals(legacy.building, disabled.building)
         assertEquals(legacy.construction, disabled.construction)
         assertNull(legacy.construction)
         assertNull(legacy.building!!.anchor)
-        val enabled = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadPointDefense(path, true)).value
+        val enabled = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("point-defense-construction", path)).value
         assertEquals(ConstructionProfile(1200L, .001f), enabled.construction)
         assertEquals(FootprintAnchor(20f, 20f), enabled.building!!.anchor)
         assertEquals(metadata(legacy), metadata(enabled))
@@ -66,11 +66,11 @@ class DefenseConstructionContentTest {
 
     @Test fun construction_is_an_independent_explicit_capability_of_the_basic_turret() {
         val path = source().resolve("turret_t1.ini")
-        val legacy = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadTurretUnit(path)).value
+        val legacy = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("turret", path)).value
         for (upgrades in listOf(false, true)) {
-            val old = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadTurretUnit(path, upgrades)).value
+            val old = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit(if (upgrades) "turret-upgrades" else "turret", path)).value
             val disabled = assertIs<ContentResult.Success<UnitDefinition>>(
-                ContentLoader.loadTurretUnit(path, upgrades, false)).value
+                ContentLoader.loadLegacyUnit(when { (upgrades) && (false) -> "turret-construction"; (false) -> "turret-construction-only"; (upgrades) -> "turret-upgrades"; else -> "turret" }, path)).value
             assertEquals(old.id, disabled.id)
             assertEquals(old.construction, disabled.construction)
             assertEquals(old.upgrades?.actions, disabled.upgrades?.actions)
@@ -78,7 +78,7 @@ class DefenseConstructionContentTest {
             assertEquals(old.building, disabled.building)
             assertEquals(old.retainedUnconsumed, disabled.retainedUnconsumed)
             val enabled = assertIs<ContentResult.Success<UnitDefinition>>(
-                ContentLoader.loadTurretUnit(path, upgrades, true)).value
+                ContentLoader.loadLegacyUnit(when { (upgrades) && (true) -> "turret-construction"; (true) -> "turret-construction-only"; (upgrades) -> "turret-upgrades"; else -> "turret" }, path)).value
             assertEquals(ConstructionProfile(500L, .0008f), enabled.construction)
             assertEquals(old.upgrades?.actions, enabled.upgrades?.actions)
             assertEquals(old.combat, enabled.combat)
@@ -111,10 +111,10 @@ class DefenseConstructionContentTest {
             val core = original.substringBefore("[action_upgrade_gun]")
                 .replace(Regex("(?m)^$field:.*$"), value?.let { "$field: $it" } ?: "")
             Files.writeString(path, core + "[action_upgrade_gun]" + original.substringAfter("[action_upgrade_gun]"))
-            val old = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadTurretUnit(path, false)).value
+            val old = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("turret", path)).value
             assertNull(old.construction)
             for (upgrades in listOf(false, true)) {
-                val error = assertIs<ContentResult.Failure>(ContentLoader.loadTurretUnit(path, upgrades, true)).error
+                val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit(when { (upgrades) && (true) -> "turret-construction"; (true) -> "turret-construction-only"; (upgrades) -> "turret-upgrades"; else -> "turret" }, path)).error
                 assertEquals(code, error.code, "$field=$value")
                 assertEquals("core", error.section)
                 assertEquals(field, error.field)
@@ -127,26 +127,26 @@ class DefenseConstructionContentTest {
         val gun = folder.resolve("turret_t2_gun.ini")
         val artillery = folder.resolve("turret_t1_artillery.ini")
         for ((path, price) in listOf(gun to 1500L, artillery to 2100L)) {
-            val passive = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadTurretUnit(path)).value
+            val passive = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("turret", path)).value
             assertNull(passive.construction)
             assertNull(passive.build)
-            val missingPrice = assertIs<ContentResult.Failure>(ContentLoader.loadTurretUnit(path, true, true)).error
+            val missingPrice = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("turret-construction", path)).error
             assertEquals(ContentErrorCode.MISSING_REQUIRED_FIELD, missingPrice.code)
             assertEquals("core", missingPrice.section)
             assertEquals("price", missingPrice.field)
             Files.writeString(path, Files.readString(path).replace("[core]", "[core]\nprice: $price\nbuildSpeed: 0.0008"))
         }
-        val rejected = assertIs<ContentResult.Failure>(ContentLoader.loadTurretUnit(gun, false, true)).error
+        val rejected = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("turret-construction-only", gun)).error
         assertEquals(ContentErrorCode.UNSUPPORTED_FEATURE, rejected.code)
         assertEquals("core", rejected.section)
         assertEquals("name", rejected.field)
-        val upgradedGun = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadTurretUnit(gun, true, true)).value
+        val upgradedGun = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("turret-construction", gun)).value
         assertEquals(BuildProfile(1500L, .0008f), upgradedGun.build)
         assertNull(upgradedGun.construction)
         assertNull(upgradedGun.upgrades)
         for (upgrades in listOf(false, true)) {
             val constructibleArtillery = assertIs<ContentResult.Success<UnitDefinition>>(
-                ContentLoader.loadTurretUnit(artillery, upgrades, true)).value
+                ContentLoader.loadLegacyUnit(when { (upgrades) && (true) -> "turret-construction"; (true) -> "turret-construction-only"; (upgrades) -> "turret-upgrades"; else -> "turret" }, artillery)).value
             assertEquals(ConstructionProfile(2100L, .0008f), constructibleArtillery.construction)
             assertNull(constructibleArtillery.upgrades)
         }
@@ -162,10 +162,10 @@ class DefenseConstructionContentTest {
                 "convertTo", ContentErrorCode.UNSUPPORTED_FEATURE))) {
             Files.writeString(path, change)
             val constructionOnly = assertIs<ContentResult.Success<UnitDefinition>>(
-                ContentLoader.loadTurretUnit(path, false, true)).value
+                ContentLoader.loadLegacyUnit("turret-construction-only", path)).value
             assertNull(constructionOnly.upgrades)
             assertEquals(ConstructionProfile(500L, .0008f), constructionOnly.construction)
-            val error = assertIs<ContentResult.Failure>(ContentLoader.loadTurretUnit(path, true, true)).error
+            val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("turret-construction", path)).error
             assertEquals(code, error.code)
             assertEquals("action_upgrade_gun", error.section)
             assertEquals(field, error.field)

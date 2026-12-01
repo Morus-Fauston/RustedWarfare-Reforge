@@ -57,7 +57,7 @@ internal object TurretContentReader {
 
     private fun documents(path: Path, enableUpgrades: Boolean, enableConstruction: Boolean,
                           validatePath: (Path) -> Unit) = UnitSourceReader(schema,
-        packageRoot = (validatePath as? ContentPackPathGuard)?.root,
+        packageRoot = (validatePath as? ContentPackReadSession)?.root,
         preRead = { file ->
             validatePath(file)
             ordinary(file, path, "core", if (file == path) "name" else "copyFrom")

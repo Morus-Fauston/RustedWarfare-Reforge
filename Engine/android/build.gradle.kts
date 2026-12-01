@@ -136,7 +136,7 @@ abstract class StageSandboxAssets : DefaultTask() {
 }
 
 abstract class StageDefaultBaseContentAssets : DefaultTask() {
-    private val packRelativeRoot = "SimulationTest/public/inputs/phase-seven-sandbox/json/package"
+    private val packRelativeRoot = "Engine/core/src/main/resources/content/reforge-core"
 
     @get:InputFiles
     abstract val inputFiles: ConfigurableFileCollection
@@ -160,7 +160,7 @@ abstract class StageDefaultBaseContentAssets : DefaultTask() {
             }
         }
         Files.createDirectories(outRoot)
-        val assetPackRoot = outRoot.resolve("default-base-pack/phase-seven-sandbox/json/package")
+        val assetPackRoot = outRoot.resolve("default-base-pack/reforge-core")
         val manifestLines = mutableListOf<String>()
         val sourceFiles = Files.walk(sourceRoot).use { stream ->
             stream.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
@@ -179,7 +179,7 @@ abstract class StageDefaultBaseContentAssets : DefaultTask() {
             require(dest.startsWith(assetPackRoot)) { "Escaped default base asset path: $dest" }
             Files.createDirectories(dest.parent)
             Files.write(dest, bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-            manifestLines += "phase-seven-sandbox/json/package/$rel\t${bytes.size}\t$sha256"
+            manifestLines += "reforge-core/$rel\t${bytes.size}\t$sha256"
         }
         manifestLines.sort()
         val manifestFile = outRoot.resolve("default-base-pack/asset-manifest.txt")
@@ -243,7 +243,7 @@ val stageDefaultBaseContentAssets by tasks.registering(StageDefaultBaseContentAs
     inputFiles.from(
         fileTree(
             rootProject.projectDir.parentFile.resolve(
-                "SimulationTest/public/inputs/phase-seven-sandbox/json/package",
+                "Engine/core/src/main/resources/content/reforge-core",
             ),
         ),
     )

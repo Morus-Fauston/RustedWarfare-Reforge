@@ -175,7 +175,7 @@ object WorldSoundEvents {
         if (trimmed.isEmpty() || trimmed.equals("NONE", ignoreCase = true)) return null
         if (isClientOnlySound(trimmed)) return null
         val spec = findSpec(trimmed)
-        val eventId = spec?.eventId ?: if (trimmed.startsWith("reforge:events/")) trimmed else return null
+        val eventId = if (trimmed.startsWith("reforge:events/")) trimmed else spec?.eventId ?: return null
         val volume = volumeOverride ?: spec?.defaultVolume ?: 0.3f
         val range = pitchRangeOverride ?: spec?.defaultPitchRange ?: SoundPitchRange(1f, 1f)
         val nominalPitch = (range.min + range.max) * 0.5f

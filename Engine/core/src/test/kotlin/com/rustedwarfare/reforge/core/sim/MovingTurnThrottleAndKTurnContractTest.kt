@@ -36,7 +36,7 @@ class MovingTurnThrottleAndKTurnContractTest {
             withBattleshipMovementFields(format, structuredFields) { file ->
                 val text = Files.readString(file).replace("\"reverseSpeedPercentage\": 1", "\"reverseSpeedPercentage\": 0.55")
                 Files.writeString(file, text)
-                val def = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadBattleshipUnit(file)).value
+                val def = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("battleship", file)).value
                 assertFalse(def.movement.canTurnInPlace)
                 assertEquals(true, def.movement.linearThrottle)
                 assertTrue(def.movement.effectiveLinearThrottle)
@@ -64,7 +64,7 @@ class MovingTurnThrottleAndKTurnContractTest {
                 reverseSpeedPercentage: 0.6
                 """.trimIndent(),
             )
-            val inherited = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadBattleshipUnit(iniChild)).value
+            val inherited = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("battleship", iniChild)).value
             assertFalse(inherited.movement.canTurnInPlace)
             assertEquals(true, inherited.movement.linearThrottle)
             assertEquals(0.6, inherited.movement.reverseSpeedPercentage, 1e-9)

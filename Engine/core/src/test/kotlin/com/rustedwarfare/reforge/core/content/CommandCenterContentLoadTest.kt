@@ -27,7 +27,7 @@ class CommandCenterContentLoadTest {
                 Triple(text.replace(Regex("(?m)^image_dead=.*$"), "image_dead=missing-center.png"), "image_dead", ContentErrorCode.BAD_REFERENCE))
             for ((input, field, code) in cases) {
                 Files.writeString(path, input)
-                val error = assertIs<ContentResult.Failure>(ContentLoader.loadCommandCenter(path)).error
+                val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("command-center", path)).error
                 assertEquals(code, error.code)
                 assertEquals(field, error.field)
                 assertEquals(path.toAbsolutePath().normalize().toString(), error.file)
@@ -40,7 +40,7 @@ class CommandCenterContentLoadTest {
         ".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-001/20261027-intake-01/center-input-01/units/commandCenter.properties")
 
     @Test fun native_center_loads_its_real_income_production_missile_and_four_frame_visual_identity() {
-        val center = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCommandCenter(file())).value
+        val center = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("command-center", file())).value
         assertEquals("commandCenter", center.id)
         assertEquals(4000.0, center.maximumHealth)
         assertEquals(30.0, center.radius)

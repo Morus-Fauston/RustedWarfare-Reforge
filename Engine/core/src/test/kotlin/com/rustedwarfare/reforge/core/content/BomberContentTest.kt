@@ -17,7 +17,7 @@ class BomberContentTest {
             val manifest = fixtures.resolve("bomber-production/$format/package/pack.json")
             val pack = assertIs<ContentResult.Success<LoadedContentPack>>(ContentLoader.loadContentPack(manifest), format).value
             val loaded = assertIs<ContentResult.Success<LoadedUnitContent>>(
-                ContentLoader.loadBomberWithSources(manifest.resolveSibling("bomber.$format"))).value
+                ContentLoader.loadLegacyUnitWithSources("bomber", manifest.resolveSibling("bomber.$format"))).value
             assertEquals(listOf("bomber.$format"), loaded.sources.map { it.path.fileName.toString() }, format)
             assertEquals(setOf("bomber.$format", "bomber_body.png", "bomber_dead.png", "bomber_shadow.png"),
                 pack.sources.map { it.path.fileName.toString() }.filter { it.startsWith("bomber") }.toSet(), format)
@@ -65,7 +65,7 @@ class BomberContentTest {
         Files.copy(fixtures.resolve("bomber-production/ini/package/bomber_dead.png"), directory.resolve("bomber_dead.png"))
         for ((text, code, field) in malformed) {
             Files.writeString(input, text)
-            val error = assertIs<ContentResult.Failure>(ContentLoader.loadBomberWithSources(input)).error
+            val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnitWithSources("bomber", input)).error
             assertEquals(code, error.code, error.describe())
             assertEquals(field, error.field)
             assertEquals(input.toString(), error.file)

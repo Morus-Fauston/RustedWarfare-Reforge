@@ -10,7 +10,6 @@ import com.rustedwarfare.reforge.core.content.AttachmentRemoval
 import com.rustedwarfare.reforge.core.content.AttachmentUpgrade
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.ModularSpiderRules
-import com.rustedwarfare.reforge.core.content.ModularSpiderWeaponForms
 
 internal data class AttachmentBinding(val parentId: String, val slot: AttachmentSlotDefinition)
 
@@ -83,8 +82,17 @@ internal object UnitAttachments {
         child.position = position(parent, slot)
         child.heading = heading
         if (turn != 0.0) {
-            for (state in child.namedWeapons?.values ?: listOfNotNull(child.combat)) {
-                state.turretHeading = ScreenPlane.normalize(state.turretHeading + turn)
+            val childSlots = child.namedWeaponSlots
+            if (childSlots != null) {
+                for (i in childSlots.indices) {
+                    val state = childSlots[i]
+                    state.turretHeading = ScreenPlane.normalize(state.turretHeading + turn)
+                }
+            } else {
+                val state = child.combat
+                if (state != null) {
+                    state.turretHeading = ScreenPlane.normalize(state.turretHeading + turn)
+                }
             }
         }
         child.height = parent.height
@@ -93,7 +101,8 @@ internal object UnitAttachments {
     private fun childId(parent: MutableUnit, number: Int): String = parent.attachmentIds.getValue(number)
 
     private fun radius(child: MutableUnit): Double =
-        if (child.definition.attachmentModule?.empty == true) ModularSpiderRules.MOUNTED_RADIUS else child.definition.radius
+        if (child.definition.attachmentModule?.empty == true) minOf(child.definition.radius, ModularSpiderRules.MOUNTED_RADIUS)
+        else child.definition.radius
 
     private fun fits(map: MapDefinition, position: Position, radius: Double): Boolean =
         MapBounds.contains(map.widthTiles.toDouble() * map.tileWidth, map.heightTiles.toDouble() * map.tileHeight,
@@ -392,7 +401,8 @@ internal object UnitAttachments {
     private fun convert(input: Scenario, child: MutableUnit, targetTypeId: String, progress: Float) {
         val previousMaximum = checkNotNull(child.definition.maximumHealth)
         val fraction = (checkNotNull(child.health) / previousMaximum).coerceIn(0.0, 1.0)
-        val previousWeapons = child.namedWeapons
+        val previousWeapons = child.namedWeaponSlots
+        val previousIndexByName = child.definition.combat?.weaponAssembly?.indexByName
         val next = input.unitDefinitions.getValue(targetTypeId)
         child.definition = next
         child.typeId = next.id
@@ -401,18 +411,21 @@ internal object UnitAttachments {
         child.health = maxOf(1.0, checkNotNull(next.maximumHealth) * fraction)
         child.constructionProgress = progress
         child.combat = next.combat?.let { MutableCombat(child.heading) }
-        child.namedWeapons = NamedWeaponRuntime.initialStates(next.combat, child.heading, child.combat)
-        val currentWeapons = child.namedWeapons
-        if (previousWeapons != null && currentWeapons != null) {
+        child.namedWeaponSlots = NamedWeaponRuntime.initialStates(next.combat, child.heading, child.combat)
+        val currentWeapons = child.namedWeaponSlots
+        if (previousWeapons != null && previousIndexByName != null && currentWeapons != null) {
             val assembly = checkNotNull(next.combat).weaponAssembly
-            for (slot in assembly.slots) {
-                val mount = slot.definition
-                val retained = previousWeapons[mount.name] ?: continue
+            val slots = assembly.slots
+            for (i in 0 until slots.size) {
+                val mount = slots[i].definition
+                val prevIdx = previousIndexByName[mount.name] ?: continue
+                if (prevIdx !in previousWeapons.indices) continue
+                val retained = previousWeapons[prevIdx]
                 retained.cooldown = minOf(retained.cooldown, mount.shootDelay)
                 retained.warmup = minOf(retained.warmup, mount.warmup)
-                currentWeapons[mount.name] = retained
+                currentWeapons[i] = retained
             }
-            child.combat = currentWeapons.getValue(assembly.slots.first().definition.name)
+            child.combat = currentWeapons[0]
         } else child.clearWeaponTargets()
         child.attachmentOrder = null
     }
@@ -485,18 +498,18 @@ internal object UnitAttachments {
         }
     }
 
-    fun validateDefinitions(input: Scenario): SimulationError? {
-        if (input.unitDefinitions.values.any { definition ->
-                (definition.attachmentLayout != null || definition.id == ModularSpiderRules.ID) &&
-                    !ModularSpiderRules.supportsChassis(definition)
-            }) return SimulationError("unsupported-attachment-layout", "Expected the qualified Modular Spider chassis")
-        for (definition in input.unitDefinitions.values) {
-            if ((definition.attachmentModule != null || ModularSpiderRules.isModuleId(definition.id)) &&
-                !ModularSpiderRules.supportsModule(definition)) {
-                return SimulationError("unsupported-attachment-module", "Expected a qualified attachment module")
-            }
-            if (ModularSpiderRules.missingReference(definition, input.unitDefinitions) != null) {
-                return SimulationError("bad-reference", "The attachment graph requires its qualified slot definitions")
+    fun validateDefinitions(input: Scenario, skipCrossUnitGraph: Boolean = false): SimulationError? {
+        if (!skipCrossUnitGraph) {
+            if (input.unitDefinitions.values.any { definition ->
+                    definition.attachmentLayout != null && !ModularSpiderRules.supportsChassis(definition)
+                }) return SimulationError("unsupported-attachment-layout", "Expected a qualified attachment chassis")
+            for (definition in input.unitDefinitions.values) {
+                if (definition.attachmentModule != null && !ModularSpiderRules.supportsModule(definition)) {
+                    return SimulationError("unsupported-attachment-module", "Expected a qualified attachment module")
+                }
+                if (ModularSpiderRules.missingReference(definition, input.unitDefinitions) != null) {
+                    return SimulationError("bad-reference", "The attachment graph requires its qualified slot definitions")
+                }
             }
         }
         if (input.units.any { !it.exhibitionPedestal && input.unitDefinitions.getValue(it.typeId).attachmentModule != null }) {

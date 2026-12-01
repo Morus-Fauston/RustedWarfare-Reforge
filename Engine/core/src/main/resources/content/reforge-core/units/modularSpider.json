@@ -36,7 +36,14 @@
     "displayText": "Modular Spider",
     "displayText_zh": "模块化蜘蛛",
     "displayDescription": "[[Can build up to 6 custom turret or modules on top]] [[Very heavily armored but slow]] [[Base speed is reduced if any weapons are attached]] [[Can build units and buildings]] [[Auto repairs nearby units]] [[Can move over water]] [[Built-in Fabricator]] [[Goes nuclear on death (if nukes are enabled)]]",
-    "displayDescription_zh": "[[最多可在顶部建造6个自定义炮塔或模块]] [[-装甲非常重但速度较慢]] [[-如果附加了任何武器则会降低基本速度]] [[-可以建造单位和建筑物]] [[-可以在附近的单位进行自动维修]] [[-可以在水上移动]] [[-内置制造者]] [[n-死亡会核爆（如果启用了核武器，未启用则不会死亡核爆）]]"
+    "displayDescription_zh": "[[最多可在顶部建造6个自定义炮塔或模块]] [[-装甲非常重但速度较慢]] [[-如果附加了任何武器则会降低基本速度]] [[-可以建造单位和建筑物]] [[-可以在附近的单位进行自动维修]] [[-可以在水上移动]] [[-内置制造者]] [[n-死亡会核爆（如果启用了核武器，未启用则不会死亡核爆）]]",
+    "maintenanceProfile": "MODULAR_SPIDER",
+    "builderPreparation": 30,
+    "builderDecay": 4,
+    "mechBodyTurnSpeed": 0.4,
+    "mechBodyTurnAcceleration": 0.1,
+    "mechBodyResetAngle": 0,
+    "mechBodyMaxTurn": 180
   },
   "graphics": {
     "image": "../assets/modularSpider/body.png",
@@ -63,7 +70,16 @@
     {
       "name": "nanoTurret",
       "warmup": 30,
-      "isMainNanoTurret": true
+      "isMainNanoTurret": true,
+      "x": 0,
+      "y": 18,
+      "delay": 85,
+      "size": 8,
+      "turnSpeed": 4,
+      "turnSpeedAcceleration": 1,
+      "recoilOffset": -2,
+      "recoilOutTime": 4,
+      "recoilReturnTime": 7
     }
   ],
   "actions": [
@@ -275,5 +291,11 @@
     "favourOppositeSideNeighbours": true,
     "image_leg": "../assets/modularSpider/leg.png",
     "image_foot": "../assets/modularSpider/foot.png"
+  },
+  "attack": {
+    "maxAttackRange": 290,
+    "shootDelay": 85,
+    "turretSize": 8,
+    "turretTurnSpeed": 4
   }
 }

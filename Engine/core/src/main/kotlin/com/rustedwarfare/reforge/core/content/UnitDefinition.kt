@@ -139,30 +139,49 @@ class UnitDefinition(
     val theoreticalSingleShotDamage: Double
         get() {
             val profile = combat ?: return 0.0
-            val catalog = profile.namedWeapons ?: return projectileShotDamage(profile.projectile)
-            val active = catalog.ordered.filter { it.canShoot }
-            if (active.isEmpty()) return 0.0
-            return primarySharedCooldownGroups(active).sumOf { group ->
-                group.maxOf { projectileShotDamage(it.projectile) }
+            if (profile.namedWeapons == null) return projectileShotDamage(profile.projectile)
+            val components = profile.weaponAssembly.distinctDelayComponents
+            var sum = 0.0
+            for (component in components) {
+                var groupMax = 0.0
+                var hasActive = false
+                for (slot in component) {
+                    if (!slot.definition.canShoot) continue
+                    val dmg = projectileShotDamage(slot.definition.projectile)
+                    if (!hasActive || dmg > groupMax) {
+                        groupMax = dmg
+                        hasActive = true
+                    }
+                }
+                if (hasActive) sum += groupMax
             }
+            return sum
         }
 
     val theoreticalSustainedDps: Double
         get() {
             val profile = combat ?: return 0.0
-            val catalog = profile.namedWeapons
-            if (catalog == null) {
+            if (profile.namedWeapons == null) {
                 val delay = profile.shootDelay
                 return if (delay > 0.0) projectileShotDamage(profile.projectile) * (60.0 / delay) else 0.0
             }
-            val active = catalog.ordered.filter { it.canShoot }
-            if (active.isEmpty()) return 0.0
-            return primarySharedCooldownGroups(active).sumOf { group ->
-                group.maxOf { weapon ->
-                    val delay = weapon.shootDelay
-                    if (delay > 0.0) projectileShotDamage(weapon.projectile) * (60.0 / delay) else 0.0
+            val components = profile.weaponAssembly.distinctDelayComponents
+            var sum = 0.0
+            for (component in components) {
+                var groupMax = 0.0
+                var hasActive = false
+                for (slot in component) {
+                    if (!slot.definition.canShoot) continue
+                    val delay = slot.definition.shootDelay
+                    val dps = if (delay > 0.0) projectileShotDamage(slot.definition.projectile) * (60.0 / delay) else 0.0
+                    if (!hasActive || dps > groupMax) {
+                        groupMax = dps
+                        hasActive = true
+                    }
                 }
+                if (hasActive) sum += groupMax
             }
+            return sum
         }
 
     val nuclearOrdnanceCost: Long?
@@ -181,7 +200,13 @@ class UnitDefinition(
                 ?.let { 0.0..it.toDouble() }
         }
 
-    fun aiIntrospection(): AiUnitIntrospection {
+    @Volatile
+    private var cachedAiIntrospection: AiUnitIntrospection? = null
+
+    fun aiIntrospection(): AiUnitIntrospection =
+        cachedAiIntrospection ?: computeAiIntrospection().also { cachedAiIntrospection = it }
+
+    private fun computeAiIntrospection(): AiUnitIntrospection {
         val unitCost = (construction?.price ?: build?.price ?: 0L)
         val rawDps = theoreticalSustainedDps
         val effectiveDps = aiHints?.effectiveDps ?: rawDps
@@ -230,21 +255,6 @@ class UnitDefinition(
 
     private fun projectileSplashRadius(p: ProjectileProfile): Double =
         (p.ground?.areaRadius ?: p.splash?.radius ?: 0f).toDouble()
-
-    private fun primarySharedCooldownGroups(weapons: List<NamedWeaponDefinition>): List<List<NamedWeaponDefinition>> {
-        val byName = weapons.associateBy { it.name }
-        fun rootOf(name: String): String {
-            var cur = name
-            val seen = mutableSetOf(cur)
-            while (true) {
-                val next = byName[cur]?.linkDelayWithTurret ?: break
-                if (!seen.add(next)) break
-                cur = next
-            }
-            return cur
-        }
-        return weapons.groupBy { rootOf(it.name) }.values.toList()
-    }
     val movementCollision: MovementCollisionShape = movementCollision ?: MovementCollisionShape.Circle(radius)
     internal val contactBufferCollision = this.movementCollision.contactBufferOutline()
     internal val locomotionStates: SubmersibleLocomotion?

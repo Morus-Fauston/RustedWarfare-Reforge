@@ -185,7 +185,7 @@ internal object UnitRegistration {
         }
         if (customProducer) {
             factory.productionSide = !factory.productionSide
-            if (factory.typeId != "nautilusSubmarineSurface" || birth.fallback) {
+            if (factory.definition.movement.type != com.rustedwarfare.reforge.core.content.MovementType.HOVER || birth.fallback) {
                 Transport.retainProduced(factory, born)
                 state.spatialIndex.relocate(born)
                 state.pendingEvents += Event("unit-loaded", factory.unitId)
@@ -511,7 +511,10 @@ internal object UnitRegistration {
         val identity = nextIdentity(state)
         val id = "scout:$owner:${impact.objectId}"
         val origin = ScoutOrigin(source.unitId, impact.objectId)
-        val scoutDefinition = input.unitDefinitions.getValue(ScoutBotRules.LAND)
+        val payloadTypeId = checkNotNull(impact.scoutPayload) {
+            "Ground-launch impact projectile must carry its explicit payloadUnitTypeId"
+        }.payloadUnitTypeId
+        val scoutDefinition = input.unitDefinitions.getValue(payloadTypeId)
         val authMap = state.buildingTerrain?.collisionMap ?: input.map
         val landingBlocking = authMap.hoverBlocking
         val mapW = input.map.widthTiles.toDouble() * input.map.tileWidth
@@ -548,7 +551,7 @@ internal object UnitRegistration {
             state.pendingEvents += Event("unit-action-launch-blocked", source.unitId)
             return
         }
-        val unit = create(input, UnitSpawn(id, owner, ScoutBotRules.LAND, resolvedLanding,
+        val unit = create(input, UnitSpawn(id, owner, payloadTypeId, resolvedLanding,
             ScreenPlane.normalize(impact.heading), 0.0), identity.objectId, identity.updateKey, scoutOrigin = origin)
         unit.nativeTransportPlacement = !MapBounds.contains(mapW, mapH, unit.position, unit.definition.radius)
         registerUnit(state, input, unit, identity)
@@ -594,6 +597,14 @@ internal object UnitRegistration {
         return Identity(objectId, updateKey, nextObjectId, serial)
     }
 
+    private fun resolveTeamId(players: List<Player>, ownerPlayerId: String): String? {
+        for (i in 0 until players.size) {
+            val p = players[i]
+            if (p.playerId == ownerPlayerId) return p.teamId
+        }
+        return null
+    }
+
     private fun create(input: Scenario, spawn: UnitSpawn, objectId: Long?, updateKey: String = spawn.unitId,
                        origin: ProducedOrigin? = null, birthRemaining: Float = 0f,
                        constructionProgress: Float = 1f, scoutOrigin: ScoutOrigin? = null): MutableUnit {
@@ -622,6 +633,8 @@ internal object UnitRegistration {
                 exhibitionHoldPosition = spawn.exhibitionHoldPosition,
                 exhibitionKeepAlive = spawn.exhibitionKeepAlive,
             ),
+            ownerTeamId = resolveTeamId(input.players, spawn.ownerPlayerId),
+            ownerTeamResolved = true,
         )
     }
 
@@ -639,13 +652,17 @@ internal object UnitRegistration {
     private fun registerUnit(state: StepState, input: Scenario, unit: MutableUnit, identity: Identity?,
                              paidLedger: ProductionLedger? = state.productionLedger) {
         check(unit.unitId !in state.units) { "Unit identity must be new in this world" }
-        val ledger = unit.definition.production?.let { producer ->
+        val baseLedger = unit.definition.production?.let { producer ->
             checkNotNull(paidLedger).register(unit.unitId,
                 FactoryProductionSpec(unit.ownerPlayerId, producer.unitTypeIds.associateWith {
                     checkNotNull(input.unitDefinitions.getValue(it).build)
                 }, unit.definition.upgrades?.actions.orEmpty()))
         } ?: paidLedger
-        val upgrades = state.ordinaryUpgrades?.register(unit.unitId, unit.definition)
+        val ledger = if (baseLedger != null && state.ordinaryUpgrades != null &&
+            unit.definition.production == null && unit.definition.upgrades != null
+        ) {
+            state.ordinaryUpgrades!!.register(unit.unitId, unit.ownerPlayerId, unit.definition, baseLedger)
+        } else baseLedger
         val terrain = if (unit.definition.building == null) state.buildingTerrain else
             BuildingTerrain.fromLive(input.map, state.units.values + unit, state.buildingTerrain)
         Transport.refreshTerrain(unit, input.map)
@@ -656,7 +673,6 @@ internal object UnitRegistration {
         state.units[unit.unitId] = unit
         state.spatialIndex.insert(unit)
         state.productionLedger = ledger
-        state.ordinaryUpgrades = upgrades
         state.buildingTerrain = terrain
         identity?.let {
             state.nextObjectId = it.nextObjectId

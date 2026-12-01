@@ -68,38 +68,77 @@ internal class ActionCatalogue(
     fun title(type: String, panel: Boolean = false): String = names[type]?.let { if (panel) it.panel else it.full }
         ?: type
 
+    private fun validDisplayText(raw: String?): String? {
+        val cleaned = raw?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("i:", ignoreCase = true) } ?: return null
+        return cleaned.takeIf { it != "Unit" }
+    }
+
+    private fun definitionTitle(def: UnitDefinition?, language: UiLanguage): String? {
+        if (def == null) return null
+        return when (language) {
+            UiLanguage.ZH -> validDisplayText(def.displayTextZh)
+            UiLanguage.EN -> validDisplayText(def.displayText)
+        }
+    }
+
+    private fun definitionFallbackTitle(def: UnitDefinition?): String? =
+        validDisplayText(def?.displayText) ?: validDisplayText(def?.displayTextZh)
+
+    private fun definitionDescription(def: UnitDefinition?, language: UiLanguage): String? {
+        if (def == null) return null
+        val raw = when (language) {
+            UiLanguage.ZH -> validDisplayText(def.displayDescriptionZh)
+            UiLanguage.EN -> validDisplayText(def.displayDescription)
+        } ?: return null
+        return LocalizedMetadata.cleanUnitDescription(raw).takeIf(String::isNotBlank)
+    }
+
+    private fun definitionFallbackDescription(def: UnitDefinition?): String? {
+        val raw = validDisplayText(def?.displayDescription) ?: validDisplayText(def?.displayDescriptionZh) ?: return null
+        return LocalizedMetadata.cleanUnitDescription(raw).takeIf(String::isNotBlank)
+    }
+
     fun localizedTitle(type: String, language: UiLanguage = UiStrings.currentLanguage, panel: Boolean = false): String {
         val packEntry = unitLocalizedTexts[type]
         packEntry?.titleFor(language)?.let { return it }
+        val def = definitions[type]
+        definitionTitle(def, language)?.let { return it }
         if (panel) {
             UiStrings.getOrNull("unitPanel.$type", language)?.let { return it }
         }
         UiStrings.getOrNull("unit.$type", language)?.let { return it }
         packEntry?.fallbackTitle()?.let { return it }
+        definitionFallbackTitle(def)?.let { return it }
         return title(type, panel)
     }
 
     fun localizedDescription(type: String, language: UiLanguage = UiStrings.currentLanguage): String {
         val packEntry = unitLocalizedTexts[type]
         packEntry?.descriptionFor(language)?.let { return it }
+        val def = definitions[type]
+        definitionDescription(def, language)?.let { return it }
         UiStrings.getOrNull("unitDesc.$type", language)?.let { return it }
         // UI Supplement §8.4: when a pack unit only provides original description (no _zh), fall back to original copy
         packEntry?.fallbackDescription()?.let { return it }
-        val def = definitions[type] ?: return localizedTitle(type, language)
+        definitionFallbackDescription(def)?.let { return it }
+        val resolved = def ?: return localizedTitle(type, language)
         val roleKey = when {
-            def.building?.requiresResourcePool == true -> "role.extractor"
-            def.income != null && def.building != null && def.production == null -> "role.fabricator"
-            def.production != null && def.building != null -> "role.factory"
-            def.building != null && (def.combat != null || def.pointDefense != null) -> "role.defense"
-            def.building != null -> "role.supportBuilding"
-            def.builder != null || def.maintenance != null -> "role.builder"
-            def.transport != null && def.combat == null -> "role.transport"
-            def.movement.type == MovementType.AIR -> "role.combatAir"
-            def.movement.type == MovementType.WATER || def.effectiveSubmersible != null -> "role.combatNaval"
+            resolved.building?.requiresResourcePool == true -> "role.extractor"
+            resolved.income != null && resolved.building != null && resolved.production == null -> "role.fabricator"
+            resolved.production != null && resolved.building != null -> "role.factory"
+            resolved.building != null && (resolved.combat != null || resolved.pointDefense != null) -> "role.defense"
+            resolved.building != null -> "role.supportBuilding"
+            resolved.builder != null || resolved.maintenance != null -> "role.builder"
+            resolved.transport != null && resolved.combat == null -> "role.transport"
+            resolved.movement.type == MovementType.AIR -> "role.combatAir"
+            resolved.movement.type == MovementType.WATER || resolved.effectiveSubmersible != null -> "role.combatNaval"
             else -> "role.combatGround"
         }
         return UiStrings.get(roleKey, language)
     }
+
+    private fun sustainedDps(def: UnitDefinition?): Double? =
+        def?.aiIntrospection()?.theoreticalSustainedDps?.takeIf { it.isFinite() && it > 0.05 }
 
     private fun maxAttackRange(def: UnitDefinition?): Double? {
         val combat = def?.combat ?: return null
@@ -203,8 +242,10 @@ internal class ActionCatalogue(
             isModuleCancel = isCancel,
             isModuleReclaim = isReclaim,
             shieldMax = targetModuleDef?.shield?.maximum,
+            shieldDirectional = targetModuleDef?.shield?.directional == true,
             energyMax = targetModuleDef?.energy?.maximum,
-            attackRange = maxAttackRange(targetModuleDef))
+            attackRange = maxAttackRange(targetModuleDef),
+            dps = sustainedDps(targetModuleDef))
     }
 
     fun nominalIncome(type: String): Float? =
@@ -235,8 +276,10 @@ internal class ActionCatalogue(
             durationSeconds = durSec,
             nominalIncome = inc,
             shieldMax = d.shield?.maximum,
+            shieldDirectional = d.shield?.directional == true,
             energyMax = d.energy?.maximum,
             attackRange = maxAttackRange(d),
+            dps = sustainedDps(d),
         )
     } }
     private val production = definitions.mapValues { (_, definition) -> definition.build?.let { build ->
@@ -254,8 +297,10 @@ internal class ActionCatalogue(
             progress = null,
             affordable = false,
             shieldMax = definition.shield?.maximum,
+            shieldDirectional = definition.shield?.directional == true,
             energyMax = definition.energy?.maximum,
             attackRange = maxAttackRange(definition),
+            dps = sustainedDps(definition),
         )
     } }
 
@@ -546,8 +591,10 @@ internal class ActionCatalogue(
                 incomeBefore = incBefore,
                 incomeAfter = incAfter,
                 shieldMax = targetDef?.shield?.maximum,
+                shieldDirectional = targetDef?.shield?.directional == true,
                 energyMax = targetDef?.energy?.maximum,
                 attackRange = maxAttackRange(targetDef),
+                dps = sustainedDps(targetDef),
             )
         })
         val primaryWorkers = if (ownPrimary == null) emptyList() else view.units.filter {
@@ -645,8 +692,10 @@ data class UpgradeActionView(
     val incomeBefore: Float? = null,
     val incomeAfter: Float? = null,
     val shieldMax: Float? = null,
+    val shieldDirectional: Boolean = false,
     val energyMax: Float? = null,
     val attackRange: Double? = null,
+    val dps: Double? = null,
 ) {
     val actionKey: String get() = profile.actionKey
     val targetTypeId: String get() = profile.targetTypeId
@@ -715,8 +764,10 @@ data class CustomUnitActionView(
     val offsetY: Float? = null,
     val hasExistingRally: Boolean = false,
     val shieldMax: Float? = null,
+    val shieldDirectional: Boolean = false,
     val energyMax: Float? = null,
     val attackRange: Double? = null,
+    val dps: Double? = null,
 )
 
 /** The native onlyOneUnitAtATime launch flag selects one eligible member per command. */

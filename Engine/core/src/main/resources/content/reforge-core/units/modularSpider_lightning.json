@@ -15,7 +15,11 @@
     "displayText": "Lightning T1",
     "displayText_zh": "闪电炮塔T1",
     "displayDescription": "[[Can attack land only]] [[Strong vs shields]]",
-    "displayDescription_zh": "[[只能攻击陆地]] [[可以直接破盾破甲]]"
+    "displayDescription_zh": "[[只能攻击陆地]] [[可以直接破盾破甲]]",
+    "attachmentParentSpeed": 0.4,
+    "attachmentParentSpeedPriority": 1,
+    "attachmentParentSpeedReadyOnly": false,
+    "fogOfWarSightRange": 5
   },
   "graphics": {
     "image": "../assets/modularSpider/empty.png",
@@ -59,7 +63,11 @@
       "warmup": 30,
       "recoilOffset": -1.5,
       "recoilOutTime": 3,
-      "recoilReturnTime": 17
+      "recoilReturnTime": 17,
+      "turnSpeedAcceleration": 0.0,
+      "shoot_sound_event": "reforge:events/spider-lightning-fire",
+      "shoot_sound_pitch_min": 1.0,
+      "shoot_sound_pitch_max": 1.0
     }
   ],
   "projectiles": [

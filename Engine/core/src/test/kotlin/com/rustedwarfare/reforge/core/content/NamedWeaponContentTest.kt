@@ -20,7 +20,7 @@ class NamedWeaponContentTest {
             "tank.hjson" to ("# Own barrel fixture\n" + json.replace("\"format\":", "format:")))) {
             withInput(text, name) { path ->
                 fun combat(): CombatProfile {
-                    val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path), name).value
+                    val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path), name).value
                     return assertNotNull(unit.combat)
                 }
                 val profile = combat()
@@ -38,7 +38,7 @@ class NamedWeaponContentTest {
                 assertEquals(18.0, combat().turretSize)
                 Files.writeString(path, if (name == "tank.ini") text.replace("barrelY: 18", "barrelY: 18\nsize: 18")
                     else text.replace("\"barrelY\":18", "\"barrelY\":18,\"size\":18"))
-                val error = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+                val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
                 assertEquals(ContentErrorCode.MALFORMED_SYNTAX, error.code)
                 assertEquals("barrelY", error.field)
                 assertEquals("turret_rear", error.section)
@@ -56,7 +56,7 @@ class NamedWeaponContentTest {
             "tank.hjson" to ("# Own local arc fixture\n" + json.replace("\"format\":", "format:")))) {
             withInput(text, name) { path ->
                 fun rear(): NamedWeaponDefinition {
-                    val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path), name).value
+                    val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path), name).value
                     return assertNotNull(assertNotNull(unit.combat).namedWeapons).byName.getValue("rear")
                 }
                 assertEquals(30.0, rear().limitingAngle)
@@ -66,7 +66,7 @@ class NamedWeaponContentTest {
                 assertEquals(null, rear().limitingAngle)
                 Files.writeString(path, if (name == "tank.ini") text.replace("limitingAngle: 30", "limitingAngle: -2")
                     else text.replace("\"limitingAngle\":30", "\"limitingAngle\":-2"))
-                val error = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+                val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
                 assertEquals(ContentErrorCode.MALFORMED_SYNTAX, error.code)
                 assertEquals("limitingAngle", error.field)
             }
@@ -84,7 +84,7 @@ class NamedWeaponContentTest {
             "tank.hjson" to ("# Own linked clock fixture\n" + json.replace("\"format\":", "format:")))) {
             withInput(text, name) { path ->
                 fun weapons(): WeaponCatalog {
-                    val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path), name).value
+                    val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path), name).value
                     return assertNotNull(assertNotNull(unit.combat).namedWeapons)
                 }
                 assertEquals("front", weapons().byName.getValue("rear").linkDelayWithTurret)
@@ -103,7 +103,7 @@ class NamedWeaponContentTest {
             val text = tankJson.replace("\"name\":\"rear\",", "\"name\":\"rear\",\"linkDelayWithTurret\":\"$target\",")
                 .let { if (target == "front") it.replace("\"name\":\"front\",", "\"name\":\"front\",\"linkDelayWithTurret\":\"rear\",") else it }
             withInput(text) { path ->
-                val error = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+                val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
                 assertEquals(if (target == "front") ContentErrorCode.UNSUPPORTED_FEATURE else ContentErrorCode.BAD_REFERENCE, error.code)
                 assertEquals("turret_rear", error.section)
                 assertEquals("linkDelayWithTurret", error.field)
@@ -121,7 +121,7 @@ class NamedWeaponContentTest {
         for ((name, text) in listOf("tank.ini" to ini, "tank.json" to json,
             "tank.hjson" to ("# Own forward mount fixture\n" + json.replace("\"format\":", "format:")))) {
             withInput(text, name) { path ->
-                val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path), name).value
+                val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path), name).value
                 val catalog = assertNotNull(assertNotNull(unit.combat).namedWeapons)
                 assertEquals(listOf("rear", "front"), catalog.ordered.map { it.name })
                 assertEquals("front", catalog.byName.getValue("rear").attachedTo)
@@ -143,14 +143,14 @@ class NamedWeaponContentTest {
             Triple("\"slave\":true,", ContentErrorCode.UNSUPPORTED_FEATURE, "slave"))
         for ((extra, code, field) in cases) {
             withInput(tankJson.replace("\"name\":\"rear\",", "\"name\":\"rear\",$extra")) { path ->
-                val error = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+                val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
                 assertEquals(code, error.code)
                 assertEquals("turret_rear", error.section)
                 assertEquals(field, error.field)
             }
         }
         withInput(nested) { path ->
-            val error = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+            val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
             assertEquals(ContentErrorCode.UNSUPPORTED_FEATURE, error.code)
             assertEquals("turret_rear", error.section)
             assertEquals("attachedTo", error.field)
@@ -169,7 +169,7 @@ class NamedWeaponContentTest {
             "tank.hjson" to ("# Own gate fixture\n" + json.replace("\"format\":", "format:")))) {
             withInput(text, name) { path ->
                 fun rear(): NamedWeaponDefinition {
-                    val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path), name).value
+                    val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path), name).value
                     return assertNotNull(assertNotNull(unit.combat).namedWeapons).byName.getValue("rear")
                 }
                 assertEquals(false, rear().canShoot)
@@ -181,7 +181,7 @@ class NamedWeaponContentTest {
                 assertEquals(false, rear().canShoot)
                 Files.writeString(path, if (name == "tank.ini") alias.replace("canAttack: false", "canAttack: false\ncanShoot: true")
                     else alias.replace("\"canAttack\":false", "\"canAttack\":false,\"canShoot\":true"))
-                val error = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+                val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
                 assertEquals(ContentErrorCode.MALFORMED_SYNTAX, error.code)
                 assertEquals("canShoot", error.field)
                 assertEquals("turret_rear", error.section)
@@ -199,7 +199,7 @@ class NamedWeaponContentTest {
         for ((name, text) in listOf("tank.ini" to ini, "tank.json" to json,
             "tank.hjson" to ("# Owned warmup fixture\n" + json.replace("\"format\":", "format:")))) {
             withInput(text, name) { path ->
-                val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path), name).value
+                val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path), name).value
                 val weapon = assertNotNull(assertNotNull(unit.combat).namedWeapons).byName.getValue("rear")
                 assertEquals(2.0, weapon.warmup)
                 assertEquals(0.5, weapon.warmupCallDownRate)
@@ -207,7 +207,7 @@ class NamedWeaponContentTest {
                 assertEquals(4.0, weapon.warmupShootDelayTransfer)
                 if (name != "tank.ini") {
                     Files.writeString(path, text.replace("\"warmup\":2", "\"warmup\":\"2\""))
-                    val error = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+                    val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
                     assertEquals(ContentErrorCode.MALFORMED_SYNTAX, error.code)
                     assertEquals("warmup", error.field)
                 }
@@ -222,7 +222,7 @@ class NamedWeaponContentTest {
         for (format in listOf("json", "hjson")) {
             withInput(if (format == "hjson") "# Own target flag fixture\n" + text.replace("\"format\":", "format:") else text,
                 "tank.$format") { path ->
-                val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path)).value
+                val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path)).value
                 val weapons = assertNotNull(assertNotNull(unit.combat).namedWeapons)
                 val rear = weapons.byName.getValue("rear")
                 assertEquals(false, rear.canAttackLandUnits)
@@ -230,7 +230,7 @@ class NamedWeaponContentTest {
                 assertEquals(true, rear.canAttackUnderwaterUnits)
                 assertEquals(true, weapons.byName.getValue("front").canAttackLandUnits)
                 Files.writeString(path, text.replace("\"canAttackLandUnits\":false", "\"canAttackLandUnits\":\"false\""))
-                val error = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(path)).error
+                val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", path)).error
                 assertEquals(ContentErrorCode.MALFORMED_SYNTAX, error.code)
                 assertEquals("canAttackLandUnits", error.field)
             }
@@ -239,7 +239,7 @@ class NamedWeaponContentTest {
         val ini = Files.readString(fixtures.resolve("production-combat/combat/units/tank.ini"))
             .replace("[turret_1]", "[turret_rear]\ncanAttackLandUnits: false\ncanAttackFlyingUnits: true\ncanAttackUnderwaterUnits: true")
         withInput(ini, "tank.ini") { path ->
-            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path)).value
+            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path)).value
             val rear = assertNotNull(assertNotNull(unit.combat).namedWeapons).byName.getValue("rear")
             assertEquals(false, rear.canAttackLandUnits)
             assertEquals(true, rear.canAttackFlyingUnits)
@@ -253,7 +253,7 @@ class NamedWeaponContentTest {
             .replace("\"name\":\"rear\"", "\"name\":\"rear\",\"limitingRange\":90")
             .replace("\"name\":\"front\"", "\"name\":\"front\",\"limitingMinRange\":100")
         withInput(text) { path ->
-            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(path)).value
+            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", path)).value
             val combat = assertNotNull(unit.combat)
             assertEquals(true, combat.multiTargeting)
             val weapons = assertNotNull(combat.namedWeapons)
@@ -283,7 +283,7 @@ class NamedWeaponContentTest {
         val hjson = "# Owned named weapon fixture\n" + tankJson.replace("\"format\":", "format:")
         for ((name, text) in listOf("tank.ini" to ini, "tank.json" to tankJson, "tank.hjson" to hjson)) {
             withInput(text, name) { input ->
-                val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(input), name).value
+                val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", input), name).value
                 val weapons = assertNotNull(assertNotNull(unit.combat).namedWeapons)
                 assertEquals(listOf("rear", "front"), weapons.ordered.map { it.name }, name)
                 assertEquals(listOf("round", "round"), weapons.ordered.map { it.projectileName }, name)
@@ -301,7 +301,7 @@ class NamedWeaponContentTest {
             .replace("\"name\":\"front\",\"x\":0,\"y\":0", "\"name\":\"front\",\"x\":9,\"y\":8,\"delay\":30")
             .replace("\"projectiles\":[", "\"projectiles\":[{\"name\":\"other\",\"directDamage\":11,\"life\":60,\"speed\":5},")
         withInput(changed) { input ->
-            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(input)).value
+            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", input)).value
             val weapons = assertNotNull(assertNotNull(unit.combat).namedWeapons)
             assertEquals(listOf("inserted", "rear", "front"), weapons.ordered.map { it.name })
             assertEquals(listOf("round", "round"), listOf("rear", "front").map { weapons.byName.getValue(it).projectileName })
@@ -317,7 +317,7 @@ class NamedWeaponContentTest {
     @Test
     fun author_loads_two_named_weapons_in_declaration_order_with_forward_and_shared_projectile_references() {
         withInput(tankJson) { input ->
-            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadCombatUnit(input)).value
+            val unit = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", input)).value
             val weapons = assertNotNull(assertNotNull(unit.combat).namedWeapons)
             assertEquals(listOf("rear", "front"), weapons.ordered.map { it.name })
             assertEquals(setOf("rear", "front"), weapons.byName.keys)

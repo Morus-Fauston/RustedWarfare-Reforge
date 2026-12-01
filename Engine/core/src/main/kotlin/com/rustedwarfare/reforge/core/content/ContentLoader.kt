@@ -1,156 +1,42 @@
 package com.rustedwarfare.reforge.core.content
 
-import com.rustedwarfare.reforge.core.content.internal.IniReader
-import com.rustedwarfare.reforge.core.content.internal.BuilderContentReader
-import com.rustedwarfare.reforge.core.content.internal.CommandCenterContentReader
-import com.rustedwarfare.reforge.core.content.internal.CombatContentReader
-import com.rustedwarfare.reforge.core.content.internal.CoreUnitContentReader
-import com.rustedwarfare.reforge.core.content.internal.FactoryContentReader
-import com.rustedwarfare.reforge.core.content.internal.PointDefenseContentReader
-import com.rustedwarfare.reforge.core.content.internal.TurretContentReader
-import com.rustedwarfare.reforge.core.content.internal.TmxReader
-import com.rustedwarfare.reforge.core.content.internal.UnderwaterTargetContentReader
+import com.rustedwarfare.reforge.core.content.internal.*
 import java.io.IOException
+import java.net.URI
+import java.nio.file.FileSystemAlreadyExistsException
+import java.nio.file.FileSystemNotFoundException
+import java.nio.file.FileSystems
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 
+/**
+ * Narrow content-loading facade (ADR-007 / ADR-017 / ENG-P021-001).
+ *
+ * Production callers load packs via [loadBuiltInCorePack], [loadBuiltInCoreContentSet],
+ * [loadContentPack], [loadContentPacks], [composeContentPacks], single v2 units via
+ * [loadCoreUnit] / [loadCoreUnitWithSources], weaponless variants via [loadUnitVariant] /
+ * [loadUnitVariantWithSources], and maps via [loadMap].
+ *
+ * [loadLegacyUnit] / [loadLegacyUnitWithSources] remain solely as the unified internal-forwarding
+ * entrypoint for frozen historical `phase-five`..`phase-seven` fixtures.
+ */
 object ContentLoader {
-    fun loadNuclearSiloWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path) { com.rustedwarfare.reforge.core.content.internal.NuclearSiloContentReader.readWithSources(it) }
-    fun loadNautilusWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path) { com.rustedwarfare.reforge.core.content.internal.NautilusContentReader.readWithSources(it) {} }
-    fun loadScoutBotWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path) { com.rustedwarfare.reforge.core.content.internal.ScoutBotContentReader.readWithSources(it) {} }
-    fun loadMechEngineerWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path) { com.rustedwarfare.reforge.core.content.internal.MechEngineerContentReader.readWithSources(it) {} }
-    fun loadBunkerWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path) { com.rustedwarfare.reforge.core.content.internal.BunkerContentReader.readWithSources(it) {} }
-    fun loadAaBeamWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path) { com.rustedwarfare.reforge.core.content.internal.AaBeamContentReader.readWithSources(it) {} }
-    fun loadBomberWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path) { com.rustedwarfare.reforge.core.content.internal.BomberContentReader.readWithSources(it) {} }
-    fun loadDropshipWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path) { com.rustedwarfare.reforge.core.content.internal.DropshipContentReader.readWithSources(it) {} }
-    /** Composes checked immutable declarations without touching the filesystem or renderer. */
-    fun composeContentPacks(packs: List<LoadedContentPack>): ContentResult<LoadedContentSet> =
-        load(packs.firstOrNull()?.manifest ?: Path.of(".")) { errorPath ->
-            com.rustedwarfare.reforge.core.content.internal.ContentPackComposer.compose(packs, errorPath)
-        }
+    private val builtInCoreCacheLock = Any()
 
-    fun loadContentPacks(paths: List<Path>): ContentResult<LoadedContentSet> =
-        load(paths.firstOrNull() ?: Path.of(".")) { errorPath ->
-            val packs = paths.map { com.rustedwarfare.reforge.core.content.internal.ContentPackReader.read(it.toAbsolutePath().normalize()) }
-            val combined = com.rustedwarfare.reforge.core.content.internal.ContentPackComposer.compose(packs, errorPath)
-            when (val stable = combined.verifyStable()) {
-                is ContentResult.Failure -> throw ContentReadException(stable.error)
-                is ContentResult.Success -> Unit
-            }
-            combined
-        }
-    fun loadContentPack(path: Path): ContentResult<LoadedContentPack> =
-        load(path, com.rustedwarfare.reforge.core.content.internal.ContentPackReader::read)
-    fun loadEconomyUnit(path: Path): ContentResult<UnitDefinition> = load(path, com.rustedwarfare.reforge.core.content.internal.EconomyContentReader::read)
-    fun loadEconomyUnit(path: Path, enableUpgrades: Boolean): ContentResult<UnitDefinition> =
-        load(path) { com.rustedwarfare.reforge.core.content.internal.EconomyContentReader.read(it, enableUpgrades) }
-    fun loadEconomyUnitWithSources(path: Path, enableUpgrades: Boolean = false): ContentResult<LoadedUnitContent> =
-        load(path) { com.rustedwarfare.reforge.core.content.internal.EconomyContentReader.readWithSources(it, enableUpgrades) }
-    fun loadCommandCenter(path: Path): ContentResult<UnitDefinition> = load(path, CommandCenterContentReader::read)
-    fun loadCommandCenterWithSources(path: Path): ContentResult<LoadedUnitContent> = load(path, CommandCenterContentReader::readWithSources)
-    fun loadBuilder(path: Path): ContentResult<UnitDefinition> = load(path, BuilderContentReader::read)
-    fun loadRepairBayWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path) { com.rustedwarfare.reforge.core.content.internal.RepairBayContentReader.readWithSources(it) }
-    fun loadBuilderWithSources(path: Path): ContentResult<LoadedUnitContent> = load(path, BuilderContentReader::readWithSources)
+    @Volatile
+    private var cachedBuiltInCorePack: LoadedContentPack? = null
 
-    fun loadPointDefense(path: Path): ContentResult<UnitDefinition> = load(path, PointDefenseContentReader::read)
+    @Volatile
+    private var cachedBuiltInCoreSet: LoadedContentSet? = null
 
-    fun loadPointDefense(path: Path, enableConstruction: Boolean): ContentResult<UnitDefinition> =
-        load(path) { PointDefenseContentReader.read(it, enableConstruction) }
+    @Volatile
+    private var stagedCorePackDir: Path? = null
+    private var stagedShutdownHookRegistered: Boolean = false
 
-    fun loadPointDefenseWithSources(path: Path, enableConstruction: Boolean = false): ContentResult<LoadedUnitContent> =
-        load(path) { PointDefenseContentReader.readWithSources(it, enableConstruction) }
-
-    fun loadTurretUnit(path: Path): ContentResult<UnitDefinition> = loadTurretUnit(path, false)
-
-    fun loadTurretUnit(path: Path, enableUpgrades: Boolean): ContentResult<UnitDefinition> =
-        load(path) { TurretContentReader.read(it, enableUpgrades) }
-
-    fun loadTurretUnit(path: Path, enableUpgrades: Boolean, enableConstruction: Boolean): ContentResult<UnitDefinition> =
-        load(path) { TurretContentReader.read(it, enableUpgrades, enableConstruction) }
-
-    fun loadTurretUnitWithSources(path: Path, enableUpgrades: Boolean = false,
-                                 enableConstruction: Boolean = false): ContentResult<LoadedUnitContent> =
-        load(path) { TurretContentReader.readWithSources(it, enableUpgrades, enableConstruction) }
-
-    fun loadFactory(path: Path): ContentResult<UnitDefinition> = load(path, FactoryContentReader::read)
-    fun loadFactoryWithSources(path: Path): ContentResult<LoadedUnitContent> = load(path, FactoryContentReader::readWithSources)
-
-    fun loadCombatUnit(iniPath: Path): ContentResult<UnitDefinition> = load(iniPath, CombatContentReader::read)
-
-    fun loadCombatUnitWithSources(path: Path): ContentResult<LoadedUnitContent> = load(path, CombatContentReader::readWithSources)
-
-    /** The finite two-legged mech schema shares the ordinary content/source reader. */
-    fun loadMechUnit(path: Path): ContentResult<UnitDefinition> =
-        load(path) { CombatContentReader.readMechWithSources(it).definition }
-
-    fun loadMechUnitWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path) { CombatContentReader.readMechWithSources(it) }
-
-    fun loadHelicopterUnit(path: Path): ContentResult<UnitDefinition> =
-        load(path) { CombatContentReader.readHelicopterWithSources(it).definition }
-
-    fun loadHelicopterUnitWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path) { CombatContentReader.readHelicopterWithSources(it) }
-
-    fun loadHoverTankWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path) { CombatContentReader.readHoverTankWithSources(it) }
-
-    fun loadHeavyMechUnit(path: Path): ContentResult<UnitDefinition> =
-        load(path) { CombatContentReader.readHeavyMechWithSources(it).definition }
-
-    fun loadHeavyMechUnitWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path) { CombatContentReader.readHeavyMechWithSources(it) }
-
-    fun loadBattleshipUnit(path: Path): ContentResult<UnitDefinition> =
-        load(path) { CombatContentReader.readBattleshipWithSources(it).definition }
-
-    fun loadBattleshipUnitWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path) { CombatContentReader.readBattleshipWithSources(it) }
-
-    /** Author surface combat shares the common syntax and retains its complete parsed source closure. */
-    fun loadAuthorWaterUnitWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path) { CombatContentReader.readAuthorWaterWithSources(it) }
-
-    fun loadAuthorConstructorWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path) { com.rustedwarfare.reforge.core.content.internal.AuthorConstructionContentReader.readConstructorWithSources(it) }
-
-    fun loadAuthorBuildingWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path) { com.rustedwarfare.reforge.core.content.internal.AuthorConstructionContentReader.readBuildingWithSources(it) }
-
-    fun loadUnderwaterTargetUnit(path: Path): ContentResult<UnitDefinition> =
-        load(path) { UnderwaterTargetContentReader.readWithSources(it) {}.definition }
-
-    fun loadUnderwaterTargetUnitWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path) { UnderwaterTargetContentReader.readWithSources(it) {} }
-
-    fun loadSubmarineWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path) { com.rustedwarfare.reforge.core.content.internal.SubmarineContentReader.readWithSources(it) {} }
-
-    fun loadAmphibiousJetWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path) { com.rustedwarfare.reforge.core.content.internal.AmphibiousJetContentReader.readWithSources(it) {} }
-
-    fun loadHovercraftWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path) { com.rustedwarfare.reforge.core.content.internal.HovercraftContentReader.readWithSources(it) {} }
-
-    fun loadDeclaredTankWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path) { CombatContentReader.readDeclaredWithSources(it) }
-
-    fun loadCoreUnit(path: Path): ContentResult<UnitDefinition> =
-        load(path) { CoreUnitContentReader.readWithSources(it).definition }
-
-    fun loadCoreUnitWithSources(path: Path): ContentResult<LoadedUnitContent> =
-        load(path, CoreUnitContentReader::readWithSources)
-
-    /** Loads the built-in `reforge:core` pack manifest bundled in `Engine/core` classpath resources. */
+    /** Loads and process-caches the deeply immutable built-in `reforge:core` pack. */
     fun loadBuiltInCorePack(): ContentResult<LoadedContentPack> {
+        cachedBuiltInCorePack?.let { return ContentResult.Success(it) }
         val url = ContentLoader::class.java.classLoader.getResource(CoreModCatalog.CORE_PACK_RESOURCE_PATH)
             ?: return ContentResult.Failure(
                 ContentError(
@@ -159,55 +45,104 @@ object ContentLoader {
                     reason = "Missing built-in reforge:core pack resource",
                 ),
             )
-        val uri = url.toURI()
-        return if (uri.scheme.equals("file", ignoreCase = true)) {
-            loadContentPack(Path.of(uri))
-        } else {
-            loadFromJarResource(uri)
+        return loadBuiltInCorePackFromUri(url.toURI())
+    }
+
+    /** Loads and process-caches the composed single-pack [LoadedContentSet] for built-in `reforge:core`. */
+    fun loadBuiltInCoreContentSet(): ContentResult<LoadedContentSet> {
+        cachedBuiltInCoreSet?.let { return ContentResult.Success(it) }
+        val pack = when (val result = loadBuiltInCorePack()) {
+            is ContentResult.Success -> result.value
+            is ContentResult.Failure -> return result
+        }
+        return composeContentPacks(listOf(pack))
+    }
+
+    internal fun resetBuiltInCoreCacheForTest() {
+        synchronized(builtInCoreCacheLock) {
+            cachedBuiltInCorePack = null
+            cachedBuiltInCoreSet = null
+            stagedCorePackDir?.toFile()?.deleteRecursively()
+            stagedCorePackDir = null
         }
     }
 
-    private val stagedCorePackLock = Any()
+    internal fun loadBuiltInCorePackFromUriForTest(manifestUri: URI): ContentResult<LoadedContentPack> =
+        loadBuiltInCorePackFromUri(manifestUri)
 
-    private fun loadFromJarResource(manifestUri: java.net.URI): ContentResult<LoadedContentPack> = synchronized(stagedCorePackLock) {
-        try {
-            val raw = manifestUri.toString()
-            val sep = raw.indexOf("!/")
-            if (sep < 0) {
-                return ContentResult.Failure(
-                    ContentError(ContentErrorCode.BAD_REFERENCE, raw, reason = "Unsupported resource URI scheme: ${manifestUri.scheme}"),
-                )
+    private fun loadBuiltInCorePackFromUri(manifestUri: URI): ContentResult<LoadedContentPack> {
+        cachedBuiltInCorePack?.let { return ContentResult.Success(it) }
+        synchronized(builtInCoreCacheLock) {
+            cachedBuiltInCorePack?.let { return ContentResult.Success(it) }
+            val loaded = if (manifestUri.scheme.equals("file", ignoreCase = true)) {
+                loadContentPack(Path.of(manifestUri))
+            } else {
+                loadFromJarResourceLocked(manifestUri)
             }
-            val jarUri = java.net.URI(raw.substring(0, sep + 2))
-            val stagedDir = java.nio.file.Files.createTempDirectory("reforge-core-pack-").normalize()
-            stagedDir.toFile().deleteOnExit()
+            if (loaded is ContentResult.Success) {
+                cachedBuiltInCorePack = loaded.value
+            }
+            return loaded
+        }
+    }
+
+    private fun loadFromJarResourceLocked(manifestUri: URI): ContentResult<LoadedContentPack> {
+        val raw = manifestUri.toString()
+        val sep = raw.indexOf("!/")
+        if (sep < 0) {
+            return ContentResult.Failure(
+                ContentError(ContentErrorCode.BAD_REFERENCE, raw, reason = "Unsupported resource URI scheme: ${manifestUri.scheme}"),
+            )
+        }
+        val jarUri = URI(raw.substring(0, sep + 2))
+        val tempDir = Files.createTempDirectory("reforge-core-pack-").normalize()
+        var createdFs: java.nio.file.FileSystem? = null
+        var published = false
+        return try {
             val fs = try {
-                java.nio.file.FileSystems.getFileSystem(jarUri)
-            } catch (_: java.nio.file.FileSystemNotFoundException) {
+                FileSystems.getFileSystem(jarUri)
+            } catch (_: FileSystemNotFoundException) {
                 try {
-                    java.nio.file.FileSystems.newFileSystem(jarUri, emptyMap<String, Any>())
-                } catch (_: java.nio.file.FileSystemAlreadyExistsException) {
-                    java.nio.file.FileSystems.getFileSystem(jarUri)
+                    FileSystems.newFileSystem(jarUri, emptyMap<String, Any>()).also { createdFs = it }
+                } catch (_: FileSystemAlreadyExistsException) {
+                    FileSystems.getFileSystem(jarUri)
                 }
             }
             val packDir = CoreModCatalog.CORE_PACK_RESOURCE_PATH.substringBeforeLast('/')
             val resourceRoot = fs.getPath("/$packDir")
-            java.nio.file.Files.walk(resourceRoot).use { stream ->
+            Files.walk(resourceRoot).use { stream ->
                 stream.forEach { source ->
                     val rel = resourceRoot.relativize(source).toString().trimStart('/')
                     if (rel.isEmpty()) return@forEach
-                    val target = stagedDir.resolve(rel).normalize()
-                    require(target.startsWith(stagedDir)) { "Refusing path traversal outside staged pack directory: $rel" }
-                    if (java.nio.file.Files.isDirectory(source)) {
-                        java.nio.file.Files.createDirectories(target)
+                    val target = tempDir.resolve(rel).normalize()
+                    require(target.startsWith(tempDir)) { "Refusing path traversal outside staged pack directory: $rel" }
+                    if (Files.isDirectory(source)) {
+                        Files.createDirectories(target)
                     } else {
-                        target.parent?.let { java.nio.file.Files.createDirectories(it) }
-                        java.nio.file.Files.copy(source, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-                        target.toFile().deleteOnExit()
+                        target.parent?.let { Files.createDirectories(it) }
+                        Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING)
                     }
                 }
             }
-            loadContentPack(stagedDir.resolve(CoreModCatalog.CORE_PACK_RESOURCE_PATH.substringAfterLast('/')))
+            val loaded = loadContentPack(tempDir.resolve(CoreModCatalog.CORE_PACK_RESOURCE_PATH.substringAfterLast('/')))
+            if (loaded is ContentResult.Success) {
+                val previous = stagedCorePackDir
+                stagedCorePackDir = tempDir
+                published = true
+                if (previous != null && previous != tempDir) {
+                    previous.toFile().deleteRecursively()
+                }
+                if (!stagedShutdownHookRegistered) {
+                    stagedShutdownHookRegistered = true
+                    Runtime.getRuntime().addShutdownHook(Thread({
+                        synchronized(builtInCoreCacheLock) {
+                            stagedCorePackDir?.toFile()?.deleteRecursively()
+                            stagedCorePackDir = null
+                        }
+                    }, "reforge-core-pack-cleanup"))
+                }
+            }
+            loaded
         } catch (failure: Exception) {
             ContentResult.Failure(
                 ContentError(
@@ -216,16 +151,125 @@ object ContentLoader {
                     reason = failure.message ?: "Cannot stage built-in reforge:core pack",
                 ),
             )
+        } finally {
+            runCatching { createdFs?.close() }
+            if (!published) {
+                runCatching { tempDir.toFile().deleteRecursively() }
+            }
         }
     }
 
-    fun loadUnitVariant(iniPath: Path): ContentResult<UnitDefinition> = load(iniPath) { IniReader.readWithSources(it).definition }
+    /** Composes checked immutable declarations without touching the filesystem or renderer. */
+    fun composeContentPacks(packs: List<LoadedContentPack>): ContentResult<LoadedContentSet> {
+        val cachedPack = cachedBuiltInCorePack
+        if (cachedPack != null && packs.size == 1 && packs[0] === cachedPack) {
+            cachedBuiltInCoreSet?.let { return ContentResult.Success(it) }
+            synchronized(builtInCoreCacheLock) {
+                if (cachedBuiltInCorePack === packs[0]) {
+                    cachedBuiltInCoreSet?.let { return ContentResult.Success(it) }
+                }
+                val composed = load(cachedPack.manifest) { errorPath ->
+                    ContentPackComposer.compose(packs, errorPath)
+                }
+                if (composed is ContentResult.Success && cachedBuiltInCorePack === packs[0]) {
+                    cachedBuiltInCoreSet = composed.value
+                }
+                return composed
+            }
+        }
+        return load(packs.firstOrNull()?.manifest ?: Path.of(".")) { errorPath ->
+            ContentPackComposer.compose(packs, errorPath)
+        }
+    }
+
+    fun loadContentPacks(paths: List<Path>): ContentResult<LoadedContentSet> =
+        load(paths.firstOrNull() ?: Path.of(".")) { errorPath ->
+            val packs = paths.map { ContentPackReader.read(it.toAbsolutePath().normalize(), verifyFinalStability = false) }
+            val combined = ContentPackComposer.compose(packs, errorPath)
+            when (val stable = combined.verifyStable()) {
+                is ContentResult.Failure -> throw ContentReadException(stable.error)
+                is ContentResult.Success -> Unit
+            }
+            combined
+        }
+
+    fun loadContentPack(path: Path): ContentResult<LoadedContentPack> =
+        load(path) { ContentPackReader.read(it, verifyFinalStability = true) }
+
+    fun loadCoreUnit(path: Path): ContentResult<UnitDefinition> =
+        load(path) { CoreUnitContentReader.readWithSources(it).definition }
+
+    fun loadCoreUnitWithSources(path: Path): ContentResult<LoadedUnitContent> =
+        load(path, CoreUnitContentReader::readWithSources)
+
+    fun loadUnitVariant(iniPath: Path): ContentResult<UnitDefinition> =
+        load(iniPath) { IniReader.readWithSources(it).definition }
 
     fun loadUnitVariantWithSources(path: Path): ContentResult<LoadedUnitContent> =
         load(path, IniReader::readWithSources)
-    fun loadMap(tmxPath: Path): ContentResult<MapDefinition> = load(tmxPath) { TmxReader.read(it) }
+
+    fun loadMap(tmxPath: Path): ContentResult<MapDefinition> =
+        load(tmxPath) { TmxReader.read(it) }
+
     fun loadMap(tmxPath: Path, tilesetFallbackRoots: List<Path>): ContentResult<MapDefinition> =
         load(tmxPath) { TmxReader.read(it, tilesetFallbackRoots) }
+
+    /**
+     * Unified legacy compatibility entrypoint for frozen pre-`v2` single-file test fixtures.
+     * New content must use [loadContentPack] / [loadCoreUnit].
+     */
+    fun loadLegacyUnit(capability: String, path: Path): ContentResult<UnitDefinition> =
+        when (val result = loadLegacyUnitWithSources(capability, path)) {
+            is ContentResult.Success -> ContentResult.Success(result.value.definition)
+            is ContentResult.Failure -> result
+        }
+
+    /**
+     * Unified legacy compatibility entrypoint returning provenance sources for frozen pre-`v2`
+     * single-file fixtures (`ScenarioReader`, `ControlledScenario`, and legacy unit tests).
+     */
+    fun loadLegacyUnitWithSources(capability: String, path: Path): ContentResult<LoadedUnitContent> =
+        load(path) { absolute ->
+            when (capability) {
+                "unit", "v2" -> CoreUnitContentReader.readWithSources(absolute)
+                "combat" -> CombatContentReader.readWithSources(absolute)
+                "declared-tank", "tank" -> CombatContentReader.readDeclaredWithSources(absolute)
+                "mech" -> CombatContentReader.readMechWithSources(absolute)
+                "mech-heavy" -> CombatContentReader.readHeavyMechWithSources(absolute)
+                "helicopter" -> CombatContentReader.readHelicopterWithSources(absolute)
+                "hover-tank" -> CombatContentReader.readHoverTankWithSources(absolute)
+                "battleship" -> CombatContentReader.readBattleshipWithSources(absolute)
+                "water-combat" -> CombatContentReader.readAuthorWaterWithSources(absolute)
+                "submarine" -> SubmarineContentReader.readWithSources(absolute) {}
+                "amphibious-jet" -> AmphibiousJetContentReader.readWithSources(absolute) {}
+                "hovercraft" -> HovercraftContentReader.readWithSources(absolute) {}
+                "dropship" -> DropshipContentReader.readWithSources(absolute) {}
+                "bomber" -> BomberContentReader.readWithSources(absolute) {}
+                "aa-beam-gunship" -> AaBeamContentReader.readWithSources(absolute) {}
+                "mech-bunker" -> BunkerContentReader.readWithSources(absolute) {}
+                "mech-engineer" -> MechEngineerContentReader.readWithSources(absolute) {}
+                "nautilus" -> NautilusContentReader.readWithSources(absolute) {}
+                "scout-bot" -> ScoutBotContentReader.readWithSources(absolute) {}
+                "nuclear-silo" -> NuclearSiloContentReader.readWithSources(absolute)
+                "constructor" -> AuthorConstructionContentReader.readConstructorWithSources(absolute)
+                "author-factory", "author-producer", "author-upgrading-producer", "author-building" ->
+                    AuthorConstructionContentReader.readBuildingWithSources(absolute)
+                "underwater-target" -> UnderwaterTargetContentReader.readWithSources(absolute) {}
+                "factory" -> FactoryContentReader.readWithSources(absolute)
+                "builder" -> BuilderContentReader.readWithSources(absolute)
+                "repair-bay" -> RepairBayContentReader.readWithSources(absolute)
+                "command-center" -> CommandCenterContentReader.readWithSources(absolute)
+                "turret" -> TurretContentReader.readWithSources(absolute, enableUpgrades = false, enableConstruction = false)
+                "turret-upgrades" -> TurretContentReader.readWithSources(absolute, enableUpgrades = true, enableConstruction = false)
+                "turret-construction-only" -> TurretContentReader.readWithSources(absolute, enableUpgrades = false, enableConstruction = true)
+                "turret-construction" -> TurretContentReader.readWithSources(absolute, enableUpgrades = true, enableConstruction = true)
+                "point-defense" -> PointDefenseContentReader.readWithSources(absolute, enableConstruction = false)
+                "point-defense-construction" -> PointDefenseContentReader.readWithSources(absolute, enableConstruction = true)
+                "economy" -> EconomyContentReader.readWithSources(absolute, enableUpgrades = false)
+                "economy-upgrades" -> EconomyContentReader.readWithSources(absolute, enableUpgrades = true)
+                else -> IniReader.readWithSources(absolute)
+            }
+        }
 
     private fun <T> load(path: Path, read: (Path) -> T): ContentResult<T> {
         val absolute = path.toAbsolutePath().normalize()

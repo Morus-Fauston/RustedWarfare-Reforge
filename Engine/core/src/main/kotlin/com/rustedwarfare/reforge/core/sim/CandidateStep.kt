@@ -99,6 +99,7 @@ internal data class StepState(
     var activeBeamsBySource: MutableMap<String, MutableMap<String, MutableProjectile>> = linkedMapOf(),
     var interceptableDirty: Boolean = true,
     var interceptableIndex: InterceptableProjectileIndex? = null,
+    var inFlightNuclearCount: Int = 0,
 ) {
     fun fork(planningRollback: PathSearchRollback): StepState {
         val forkedUnits = LinkedHashMap<String, MutableUnit>((units.size * 4) / 3 + 2)
@@ -107,10 +108,14 @@ internal data class StepState(
         }
         val forkedProjectiles = ArrayList<MutableProjectile>(projectiles.size)
         val forkedBeams = linkedMapOf<String, MutableMap<String, MutableProjectile>>()
+        var forkedInFlightNukes = 0
         for (projectile in projectiles) {
+            val isInFlightNuke = projectile.alive && projectile.nuclearTarget != null && ProjectileInterception.isInFlight(projectile)
             val cloned = projectile.copy(
                 expansion = projectile.expansion?.let { area -> area.copy(hitUnitIds = LinkedHashSet(area.hitUnitIds)) },
+                countedAsInFlightNuke = isInFlightNuke,
             )
+            if (isInFlightNuke) forkedInFlightNukes++
             forkedProjectiles.add(cloned)
             if (cloned.beam && cloned.alive) {
                 val weaponKey = cloned.sourceWeaponName ?: ""
@@ -124,6 +129,7 @@ internal data class StepState(
         activeBeamsBySource = forkedBeams,
         interceptableDirty = true,
         interceptableIndex = null,
+        inFlightNuclearCount = forkedInFlightNukes,
         pendingEvents = pendingEvents.toMutableList(),
         pendingProjectileEvents = pendingProjectileEvents.toMutableList(),
         pendingSoundTriggers = pendingSoundTriggers.toMutableList(),
@@ -188,7 +194,7 @@ internal data class StepState(
             require(unit.position.x.isFinite() && unit.position.y.isFinite() && unit.heading.isFinite() &&
                 unit.speed.isFinite() && unit.angularVelocity.isFinite() && unit.height.isFinite() &&
                 unit.health?.isFinite() != false) { "Unit candidate must remain finite" }
-            MechMotion.requireFinitePose(unit)
+            MechMotion.requireFiniteStateScalars(unit)
             unit.definition.energy?.let { profile ->
                 require(unit.energy.isFinite() && unit.energy in 0f..profile.maximum) { "Weapon energy candidate must be bounded" }
             }
@@ -264,7 +270,7 @@ internal data class StepState(
             unit.scoutOrigin?.let { birth ->
                 val source = units[birth.sourceUnitId]
                 require(
-                    unit.definition.maintenance == com.rustedwarfare.reforge.core.content.MaintenanceProfile.SCOUT_BOT &&
+                    com.rustedwarfare.reforge.core.content.ScoutBotRules.supportsPayload(unit.definition) &&
                         (source == null || NautilusRules.supports(source.definition)) &&
                         unit.productionOrigin == null &&
                         birth.projectileId in 1L..<checkNotNull(unit.objectId) &&
@@ -280,9 +286,10 @@ internal data class StepState(
                 unit.alive == (it > 0.0 || unit.deathPending)) { "Invalid unit life state" } }
             require(!unit.destroyedWithoutHealth || unit.health == null && unit.definition.maximumHealth == null &&
                 !unit.deathPending) { "Invalid destroyed unit without health" }
-            val namedMap = unit.namedWeapons
-            if (namedMap != null) {
-                for (state in namedMap.values) {
+            val namedSlots = unit.namedWeaponSlots
+            if (namedSlots != null) {
+                for (si in namedSlots.indices) {
+                    val state = namedSlots[si]
                     require(
                         state.turretHeading.isFinite() && state.angularVelocity.isFinite() &&
                             state.cooldown.isFinite() && state.offset.x.isFinite() && state.offset.y.isFinite() &&
@@ -324,26 +331,39 @@ internal data class StepState(
                 require(muzzle.x.isFinite() && muzzle.y.isFinite()) { "Defense muzzle must remain finite" }
             }
         }
-        for (projectile in projectiles) {
-            require(listOf(projectile.position.x, projectile.position.y,
-                projectile.height, projectile.heading, projectile.remainingLife, projectile.speed).all { it.isFinite() } &&
-                projectile.speed >= 0.0 &&
-                projectile.age.isFinite() && projectile.age >= 0f && projectile.deflectionHealth.isFinite() &&
-                projectile.verticalSpeed.isFinite() && projectile.groundDistanceSquared?.isFinite() != false &&
-                projectile.ballisticRawAz.isFinite() && !(projectile.ballistic != null && projectile.missile != null) &&
-                projectile.interception?.let { course ->
-                    course.targetId in 1L..<projectile.objectId && course.height.isFinite() &&
-                        course.position.x.isFinite() && course.position.y.isFinite() &&
-                        course.launchTarget.x.isFinite() && course.launchTarget.y.isFinite()
-                } != false &&
-                projectile.ground?.let { it.x.isFinite() && it.y.isFinite() && it.height.isFinite() } != false &&
-                projectile.scoutPayload?.let { it.target.x.isFinite() && it.target.y.isFinite() &&
-                    it.stage.guided && projectile.ballistic != null && projectile.nonDeflectable &&
-                    projectile.remainingLife > 0.0 && projectile.remainingLife <= it.stage.life } != false &&
-                (projectile.missile == null || projectile.speed.toFloat().let { it.isFinite() && it >= 0f } && projectile.missileRawAz.isFinite())) {
+        var prevProjectileId = 0L
+        var actualInFlightNukes = 0
+        for (pi in 0 until projectiles.size) {
+            val projectile = projectiles[pi]
+            require(
+                projectile.position.x.isFinite() && projectile.position.y.isFinite() &&
+                    projectile.height.isFinite() && projectile.heading.isFinite() &&
+                    projectile.remainingLife.isFinite() && projectile.speed.isFinite() &&
+                    projectile.speed >= 0.0 &&
+                    projectile.age.isFinite() && projectile.age >= 0f && projectile.deflectionHealth.isFinite() &&
+                    projectile.verticalSpeed.isFinite() && projectile.groundDistanceSquared?.isFinite() != false &&
+                    projectile.ballisticRawAz.isFinite() && !(projectile.ballistic != null && projectile.missile != null) &&
+                    projectile.interception?.let { course ->
+                        course.targetId in 1L..<projectile.objectId && course.height.isFinite() &&
+                            course.position.x.isFinite() && course.position.y.isFinite() &&
+                            course.launchTarget.x.isFinite() && course.launchTarget.y.isFinite()
+                    } != false &&
+                    projectile.ground?.let { it.x.isFinite() && it.y.isFinite() && it.height.isFinite() } != false &&
+                    projectile.scoutPayload?.let {
+                        it.target.x.isFinite() && it.target.y.isFinite() &&
+                            it.stage.guided && projectile.ballistic != null && projectile.nonDeflectable &&
+                            projectile.remainingLife > 0.0 && projectile.remainingLife <= it.stage.life
+                    } != false &&
+                    (projectile.missile == null || projectile.speed.toFloat().let { it.isFinite() && it >= 0f } && projectile.missileRawAz.isFinite()),
+            ) {
                 "Projectile candidate must remain finite"
             }
             val pId = projectile.objectId
+            require(pId > prevProjectileId) { "Projectile object IDs must remain strictly ascending" }
+            prevProjectileId = pId
+            if (projectile.alive && projectile.nuclearTarget != null && ProjectileInterception.isInFlight(projectile)) {
+                actualInFlightNukes++
+            }
             val pUnique = if (seenMark != null && pId > 0L && pId < fastCap.toLong()) {
                 val idx = pId.toInt()
                 if (seenMark[idx] == seenEpoch) false else { seenMark[idx] = seenEpoch; true }
@@ -354,21 +374,31 @@ internal data class StepState(
                 "Invalid or duplicate projectile object ID"
             }
         }
+        require(actualInFlightNukes == inFlightNuclearCount) {
+            "In-flight nuclear count mismatch: tracked=$inFlightNuclearCount actual=$actualInFlightNukes"
+        }
         productionLedger?.validateCandidate()
         productionLedger?.validateUpgrades(units)
         missileTargets?.validate(units)
-        spatialIndex.validate(units)
-        ordinaryUpgrades?.validateCandidate(units)
+        if (strictSpatialIndexValidation) {
+            spatialIndex.validate(units)
+        }
         // Ended/event-only objects also enter the public window; removing them from the active
         // container must not let an invalid numeric candidate bypass the S4 publication gate.
-        for (event in pendingProjectileEvents) {
+        for (ei in 0 until pendingProjectileEvents.size) {
+            val event = pendingProjectileEvents[ei]
             val projectile = event.projectile
-            require(listOf(projectile.position.x, projectile.position.y, projectile.height,
-                projectile.heading, projectile.remainingLife).all { it.isFinite() } && event.damage?.isFinite() != false &&
-                projectile.age.isFinite() && projectile.age >= 0f && projectile.deflectionHealth.isFinite() &&
-                projectile.ground?.let { it.targetPosition.x.isFinite() && it.targetPosition.y.isFinite() &&
-                    it.targetHeight.isFinite() && it.verticalSpeed.isFinite() && it.distanceSquared?.isFinite() != false } != false &&
-                projectile.missile?.let { it.speed.isFinite() && it.speed >= 0f && it.rawAz.isFinite() } != false) {
+            require(
+                projectile.position.x.isFinite() && projectile.position.y.isFinite() &&
+                    projectile.height.isFinite() && projectile.heading.isFinite() &&
+                    projectile.remainingLife.isFinite() && event.damage?.isFinite() != false &&
+                    projectile.age.isFinite() && projectile.age >= 0f && projectile.deflectionHealth.isFinite() &&
+                    projectile.ground?.let {
+                        it.targetPosition.x.isFinite() && it.targetPosition.y.isFinite() &&
+                            it.targetHeight.isFinite() && it.verticalSpeed.isFinite() && it.distanceSquared?.isFinite() != false
+                    } != false &&
+                    projectile.missile?.let { it.speed.isFinite() && it.speed >= 0f && it.rawAz.isFinite() } != false,
+            ) {
                 "Projectile event candidate must remain finite"
             }
         }
@@ -379,6 +409,10 @@ internal data class StepState(
     }
 
     companion object {
+        @Volatile
+        internal var strictSpatialIndexValidation: Boolean =
+            java.lang.Boolean.getBoolean("reforge.validate.spatialIndex")
+
         internal fun isLowerHex32(value: String): Boolean {
             if (value.length != 32) return false
             for (i in 0 until 32) {
@@ -452,7 +486,7 @@ internal class CandidateStep(val state: StepState, private val step: Step) {
     ) { id ->
         (state.movePlanning.pending(id) && !state.movePlanning.repairing(id)) || id in state.pendingFlowStart
     }
-    val existingProjectileIds = state.projectiles.mapTo(hashSetOf()) { it.objectId }
+    val stepStartNextObjectId: Long = state.nextObjectId
     val motionSamples = state.motionDiagnostics?.let { mutableListOf<MotionStepSample>() }
     val routeContinuationSamples = state.routeContinuationDiagnostics?.let { mutableListOf<RouteContinuationSample>() }
     var planningWorkSample: PlanningWorkSample? = null

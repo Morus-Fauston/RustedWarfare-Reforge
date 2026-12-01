@@ -31,19 +31,133 @@ internal data class CustomActionState(val queue: List<PendingUnitAction> = empty
 
 /** Finite custom conversion actions; movement orders and same-name weapon state stay on the object. */
 internal object CustomUnitActions {
+    /**
+     * Unified internal ammunition stockpile/production queue effect seam shared across
+     * `CustomUnitActions`, `NuclearOrdnance`, and `AttachmentInterceptor` (ENG-P021-003).
+     */
+    internal object AmmoQueueEffect {
+        fun hasRoom(currentAmmo: Int, queuedCount: Int, limit: Int): Boolean =
+            currentAmmo.toLong() + queuedCount.toLong() < limit.toLong()
+
+        /** Advances the head round progress; returns the updated `< 1f` progress or `null` on completion. */
+        fun advanceHead(currentProgress: Float, rate: Float, delta: Float, label: String): Float? {
+            val next = currentProgress + rate * delta
+            require(next.isFinite()) { "$label must remain finite" }
+            return if (next < 1f) next else null
+        }
+
+        fun incrementAmmo(currentAmmo: Int): Int = Math.addExact(currentAmmo, 1)
+
+        fun charge(ledger: ProductionLedger, ownerPlayerId: String, cost: Long): ProductionLedger? =
+            ledger.charge(ownerPlayerId, cost)
+
+        fun refund(ledger: ProductionLedger, ownerPlayerId: String, credits: Long): ProductionLedger =
+            ledger.refund(ownerPlayerId, credits)
+    }
+
+    /**
+     * Unified internal ground-target teleport effect seam shared across `CustomUnitActions`,
+     * `Blink`, and `AttachmentBlink` (ENG-P021-003).
+     */
+    internal object BlinkEffect {
+        fun uiCooldown(remainingTicks: Double): Int =
+            kotlin.math.ceil(maxOf(0.0, remainingTicks) * 1000.0 / 60.0).toInt()
+
+        fun nextCooldownUntil(simulationTime: Double, delta: Double, cooldownTicks: Int): Double =
+            simulationTime + delta + cooldownTicks
+
+        fun validateAndQuantizeTarget(
+            source: Position,
+            target: Position,
+            profile: com.rustedwarfare.reforge.core.content.BlinkProfile,
+            map: MapDefinition,
+            isCellBlocked: (Int, Int) -> Boolean,
+        ): Pair<Position?, SimulationError?> {
+            BlinkTarget.checkAuthorized(source, target, profile.range, map, isCellBlocked)?.let { return null to it }
+            return Position(target.x.toFloat().toDouble(), target.y.toFloat().toDouble()) to null
+        }
+
+        fun executeTeleport(
+            state: StepState,
+            unit: MutableUnit,
+            target: Position,
+            authoritativeCollisionMap: MapDefinition? = null,
+            extraPlacementAllowed: ((Position) -> Boolean)? = null,
+        ) {
+            if (authoritativeCollisionMap != null) {
+                val (column, row) = BlinkTarget.cell(target, authoritativeCollisionMap)
+                if (column !in 0 until authoritativeCollisionMap.widthTiles ||
+                    row !in 0 until authoritativeCollisionMap.heightTiles ||
+                    authoritativeCollisionMap.hoverBlocking.isBlocked(column, row) ||
+                    extraPlacementAllowed?.invoke(target) == false
+                ) {
+                    state.pendingEvents += Event("unit-action-blink-blocked", unit.unitId)
+                    return
+                }
+            }
+            val source = unit.position
+            val dx = target.x - source.x
+            val dy = target.y - source.y
+            unit.position = target
+            state.spatialIndex.relocate(unit)
+            unit.mechState = unit.mechState?.let { gait ->
+                gait.copy(
+                    feet = immutable(
+                        gait.feet.map { foot ->
+                            foot.copy(position = Position(foot.position.x + dx, foot.position.y + dy))
+                        },
+                    ),
+                    gaitPosition = unit.position,
+                )
+            }
+            for (id in unit.attachmentIds.values) {
+                val child = state.units.getValue(id)
+                UnitAttachments.synchronize(unit, child, checkNotNull(child.attachment).slot)
+                state.spatialIndex.relocate(child)
+            }
+            state.temporaryVision = state.temporaryVision + TemporaryVision(unit.ownerPlayerId, source)
+            state.pendingEvents += Event("teleported", unit.unitId)
+        }
+    }
+
+    /** Shared orthogonal action-table invariants enforced across every custom-action host. */
+    private fun hasValidActionTable(definition: UnitDefinition): Boolean {
+        val profile = definition.customActions ?: return false
+        if (profile.actions.isEmpty()) return false
+        if (!profile.automaticCooldown.isFinite() || profile.automaticCooldown !in 0f..60f) return false
+        if (profile.actions.map { it.actionId }.distinct().size != profile.actions.size) return false
+        val weaponNames = definition.combat?.namedWeapons?.byName.orEmpty()
+        return profile.actions.all { action ->
+            action.name.isNotBlank() &&
+                action.actionId.isNotBlank() &&
+                action.rate.isFinite() && action.rate >= 0f &&
+                action.cooldown >= 0 &&
+                action.energySet?.let { it.isFinite() && it >= 0f } != false &&
+                action.rotateTo?.isFinite() != false &&
+                action.groundLaunch?.let { launch ->
+                    launch.price >= 0L &&
+                        launch.range.isFinite() && launch.range > 0.0 && (launch.range * launch.range).isFinite() &&
+                        launch.turretName in weaponNames &&
+                        launch.payloadUnitTypeId.isNotBlank()
+                } != false &&
+                action.ammoProduction?.let { stock ->
+                    stock.price in 0L..Int.MAX_VALUE.toLong() && stock.queueLimit in 1..100
+                } != false
+        }
+    }
+
     internal fun supportsCustomUnit(definition: UnitDefinition): Boolean =
         definition.className == "CustomUnitMetadata" &&
             (definition.building == null || definition.isDeployableBuildingForm) &&
             definition.afterburn == null &&
-            definition.customActions?.let { profile ->
-                profile.actions.isNotEmpty() &&
-                    profile.actions.map { it.actionId }.distinct().size == profile.actions.size
-            } == true
+            hasValidActionTable(definition)
 
-    fun supports(definition: UnitDefinition): Boolean = AaBeamGunship.supports(definition) || Bunker.supports(definition) ||
-        NautilusRules.supports(definition) || NavalInterceptionRules.supports(definition) ||
-        ScoutBotRules.supports(definition) || definition.blink != null || RoleCompositionRules.usesRoles(definition) ||
-        supportsCustomUnit(definition)
+    fun supports(definition: UnitDefinition): Boolean =
+        hasValidActionTable(definition) &&
+            (AaBeamGunship.supports(definition) || Bunker.supports(definition) ||
+                NautilusRules.supports(definition) || NavalInterceptionRules.supports(definition) ||
+                ScoutBotRules.supports(definition) || definition.blink != null || RoleCompositionRules.usesRoles(definition) ||
+                supportsCustomUnit(definition))
 
     fun movementLocked(unit: MutableUnit, head: PendingUnitAction? = unit.customActionState.queue.firstOrNull()): Boolean = head?.let {
         it.progress > 0f && it.action.cannotMove
@@ -102,8 +216,11 @@ internal object CustomUnitActions {
     }
 
     private fun hasAmmoQueueRoom(unit: MutableUnit, action: CustomActionDefinition, queue: List<PendingUnitAction>): Boolean =
-        unit.ordnance.ammo.toLong() + queue.count { it.action.actionId == action.actionId } <
-            checkNotNull(action.ammoProduction).queueLimit
+        AmmoQueueEffect.hasRoom(
+            unit.ordnance.ammo,
+            queue.count { it.action.actionId == action.actionId },
+            checkNotNull(action.ammoProduction).queueLimit,
+        )
 
     fun request(
         unit: MutableUnit,
@@ -187,19 +304,16 @@ internal object CustomUnitActions {
             )
                 return reject("action-target-impassable", "Ground target is blocked for this launch")
         }
-        if (work is BlinkWork.Teleport) {
+        val destination = if (work is BlinkWork.Teleport) {
             val point = target ?: return reject("missing-action-target", "Select a ground point")
-            Blink.validateAuthorizedTarget(
+            val (quantized, err) = BlinkEffect.validateAndQuantizeTarget(
                 unit.position,
                 point,
                 checkNotNull(profile),
                 input.map,
-            ) { col, row -> isTargetBlocked(MovementType.HOVER, col, row) }?.let {
-                return CustomActionChange(ledger, it)
-            }
-        }
-        val destination = if (work is BlinkWork.Teleport) checkNotNull(target).let {
-            Position(it.x.toFloat().toDouble(), it.y.toFloat().toDouble())
+            ) { col, row -> isTargetBlocked(MovementType.HOVER, col, row) }
+            if (err != null) return CustomActionChange(ledger, err)
+            checkNotNull(quantized)
         } else target
         val item = PendingUnitAction(action, command.actionId, target = destination)
         val paid = if (item.cost == 0L) ledger else {
@@ -251,12 +365,16 @@ internal object CustomUnitActions {
         when {
             work is BlinkWork.Unlock -> unit.blinkUnlocked = true
             work is BlinkWork.Teleport -> {
-                unit.blinkCooldownUntil = stateAtStep.simulationTime + delta + checkNotNull(unit.definition.blink).cooldownTicks
+                unit.blinkCooldownUntil = BlinkEffect.nextCooldownUntil(
+                    stateAtStep.simulationTime,
+                    delta,
+                    checkNotNull(unit.definition.blink).cooldownTicks,
+                )
                 val authMap = stateAtStep.buildingTerrain?.collisionMap ?: baseMap
-                Blink.teleport(stateAtStep, unit, checkNotNull(head.target), authMap)
+                BlinkEffect.executeTeleport(stateAtStep, unit, checkNotNull(head.target), authMap)
             }
             launch != null -> fireAtGround(launch, checkNotNull(head.target))
-            action.ammoProduction != null -> unit.ordnance = unit.ordnance.copy(ammo = Math.addExact(unit.ordnance.ammo, 1))
+            action.ammoProduction != null -> unit.ordnance = unit.ordnance.copy(ammo = AmmoQueueEffect.incrementAmmo(unit.ordnance.ammo))
             else -> convert(unit, definitions.getValue(checkNotNull(action.targetTypeId)))
         }
         if (action.cooldown > 0) unit.customActionState = unit.customActionState.copy(
@@ -284,21 +402,27 @@ internal object CustomUnitActions {
         unit.pointDefense = target.pointDefense?.let { nextPd ->
             unit.pointDefense ?: MutablePointDefense(nextPd.initialEnergy, nextPd.initialEnergy <= 0f)
         }
-        val prevNamed = unit.namedWeapons
-        val nextNamed = target.combat?.namedWeapons?.let { catalog ->
-            val map = LinkedHashMap<String, MutableCombat>(catalog.ordered.size)
-            for (weapon in catalog.ordered) {
-                // Distinct MutableCombat instances prevent slot aliasing when weapon order changes across conversions.
-                map[weapon.name] = prevNamed?.get(weapon.name) ?: MutableCombat(unit.heading)
+        val prevNamed = unit.namedWeaponSlots
+        val prevIndexByName = old.combat?.weaponAssembly?.indexByName
+        val nextNamed = target.combat?.namedWeapons?.let {
+            val nextAssembly = target.combat.weaponAssembly
+            val nextSlots = nextAssembly.slots
+            Array(nextSlots.size) { i ->
+                val name = nextSlots[i].definition.name
+                val prevIdx = if (prevNamed != null && prevIndexByName != null) prevIndexByName[name] ?: -1 else -1
+                if (prevIdx in (prevNamed?.indices ?: IntRange.EMPTY)) {
+                    prevNamed!![prevIdx]
+                } else {
+                    MutableCombat(unit.heading)
+                }
             }
-            map
         }
         unit.combat = when {
             target.combat == null -> null
-            nextNamed != null -> nextNamed.values.first()
+            nextNamed != null -> nextNamed[0]
             else -> unit.combat ?: MutableCombat(unit.heading)
         }
-        unit.namedWeapons = nextNamed
+        unit.namedWeaponSlots = nextNamed
         if (target.combat == null) {
             unit.attackCommand = null
             unit.sharedWeaponTargetId = null
@@ -321,9 +445,12 @@ internal object CustomUnitActions {
             }
         }
         val retained = target.customActions?.actions.orEmpty().filter { it.automatic == null }.associateBy { it.actionId }
-        unit.customActionState = unit.customActionState.copy(queue = unit.customActionState.queue.mapNotNull { item ->
-            if (item.action.blinkWork != null) item else retained[item.action.actionId]?.let { item.copy(action = it) }
-        })
+        unit.customActionState = unit.customActionState.copy(
+            queue = unit.customActionState.queue.mapNotNull { item ->
+                if (item.action.blinkWork != null) item else retained[item.action.actionId]?.let { item.copy(action = it) }
+            },
+            cooldownEnds = unit.customActionState.cooldownEnds.filterKeys { (retained[it]?.cooldown ?: 0) > 0 },
+        )
         if (wasSubmergedForm && unit.height <= UnitLocomotion.SUBMERGED_DEPTH &&
             !UnitLocomotion.isUnderwater(target, target.effectiveVerticalPose?.targetHeight ?: 0.0)
         ) {

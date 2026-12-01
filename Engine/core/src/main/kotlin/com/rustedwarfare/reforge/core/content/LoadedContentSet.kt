@@ -16,7 +16,8 @@ class LoadedContentSet internal constructor(
     unitAliases: Map<String, String> = emptyMap(),
 ) {
     val packages: List<LoadedContentPack> = Collections.unmodifiableList(ArrayList(packages))
-    val units: Map<String, UnitDefinition> = Collections.unmodifiableMap(LinkedHashMap(units))
+    val units: Map<String, UnitDefinition> =
+        if (units is ContentSetValidator.SealedUnitDefinitionMap) units else Collections.unmodifiableMap(LinkedHashMap(units))
     val provenance: Map<String, ContentProvenance> = Collections.unmodifiableMap(LinkedHashMap(provenance))
     val sources: List<ContentSourceIdentity> = Collections.unmodifiableList(ArrayList(sources))
     val unitAliases: Map<String, String> = Collections.unmodifiableMap(LinkedHashMap(unitAliases))

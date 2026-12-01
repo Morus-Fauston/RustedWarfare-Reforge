@@ -76,15 +76,9 @@ internal object ModularSpiderRules {
         AttachmentInstall("buildAntinuke", ANTI_NUKE, 7000L),
         AttachmentInstall("buildBlink", BLINK, 15000L),
     )
-    private const val INTERCEPTOR_INSTALL = "buildAntinuke"
 
     fun authoredModuleId(id: String): Boolean = id.matches(com.rustedwarfare.reforge.core.content.internal.ContentPatterns.LOWER_ID_REGEX) && !isModuleId(id) && id != ID
 
-    private fun matchesInstalls(configured: List<AttachmentInstall>): Boolean =
-        configured.size == installs.size && configured.zip(installs).all { (choice, original) ->
-            choice == original || original.action == INTERCEPTOR_INSTALL &&
-                choice.copy(targetTypeId = original.targetTypeId) == original && authoredModuleId(choice.targetTypeId)
-        }
     val slots = listOf(
         AttachmentSlotDefinition(1, -11.0, 32.0, 0.0, EMPTY),
         AttachmentSlotDefinition(2, 11.0, 32.0, 0.0, EMPTY),
@@ -103,16 +97,9 @@ internal object ModularSpiderRules {
 
     fun mobileConstruction(unit: UnitDefinition): ConstructionProfile? {
         val build = unit.build ?: return null
-        val qualified = when (unit.id) {
-            "builder" -> (unit.className == "NativeBuilderFixture" ||
-                (unit.className == "CustomUnitMetadata" && unit.builder != null && unit.building == null)) &&
-                build == BuildProfile(500L, .002f)
-            "hovercraft" -> (unit.transport == TransportProfile.NATIVE_HOVERCRAFT ||
-                (unit.transport == TransportProfile.AUTHORED && unit.movement.type == MovementType.HOVER)) &&
-                build == BuildProfile(600L, .003f)
-            "bomber" -> BomberRules.supports(unit)
-            else -> false
-        }
+        if (unit.building != null || unit.movement.type == MovementType.NONE) return null
+        if (build.price < 0L || !build.rate.isFinite() || build.rate <= 0f) return null
+        val qualified = unit.builder != null || unit.transport != null || BomberRules.supports(unit)
         return if (qualified) ConstructionProfile(build.price, build.rate) else null
     }
 
@@ -121,64 +108,68 @@ internal object ModularSpiderRules {
 
     fun supportsWork(unit: UnitDefinition): Boolean {
         val work = unit.builder ?: return false
-        val expected = builder(work.buildingTypeIds)
-        return supportsChassis(unit) && unit.maintenance == MaintenanceProfile.MODULAR_SPIDER &&
-            unit.build == build && unit.deathExplosion == deathExplosion && unit.transport == null &&
-            work.buildingTypeIds.isNotEmpty() && work.buildingTypeIds.distinct().size == work.buildingTypeIds.size &&
-            constructionTypes.containsAll(work.buildingTypeIds) && work.range == expected.range &&
-            work.preparation == expected.preparation && work.decay == expected.decay &&
-            work.repairRate == expected.repairRate && work.buildSpeedMultiplier == expected.buildSpeedMultiplier &&
-            work.mainNanoTurret == expected.mainNanoTurret &&
-            unit.combat?.namedWeapons?.byName?.get("nanoTurret")?.let { !it.canShoot && it.warmup == 30.0 } == true
+        if (!supportsChassis(unit) || unit.maintenance != MaintenanceProfile.MODULAR_SPIDER || unit.transport != null) return false
+        val nano = work.mainNanoTurret
+        val validNano = nano == null || unit.combat?.namedWeapons?.byName?.get(nano)?.let { !it.canShoot && it.warmup >= 0.0 && it.warmup.isFinite() } == true
+        return work.buildingTypeIds.isNotEmpty() && work.buildingTypeIds.distinct().size == work.buildingTypeIds.size &&
+            work.range.isFinite() && work.range > 0f &&
+            work.preparation.isFinite() && work.preparation >= 0f &&
+            work.decay.isFinite() && work.decay >= 0f &&
+            work.repairRate.isFinite() && work.repairRate >= 0f &&
+            work.buildSpeedMultiplier.isFinite() && work.buildSpeedMultiplier > 0f &&
+            validNano
     }
 
     private val offsetActionName = Regex("[A-Za-z][A-Za-z0-9_.-]{0,63}")
 
     fun isOffsetActionName(name: String): Boolean =
         offsetActionName.matches(name) && !name.startsWith("selectSlot") && name !in
-            setOf("blink", "blinkQueued", "cancel", "reclaim", "buildAntiNuke", "isEnabled", "isDisabled") &&
-            installs.none { it.action == name } &&
-            ModularSpiderWeaponForms.byId.values.none { form -> form.module.upgrades.any { it.action == name } } &&
-            ModularSpiderUtilityForms.byId.values.none { form -> form.module.upgrades.any { it.action == name } }
+            setOf("blink", "blinkQueued", "cancel", "reclaim", "buildAntiNuke", "isEnabled", "isDisabled")
 
-    fun supportsChassis(unit: UnitDefinition): Boolean = unit.id == ID && unit.attachmentLayout?.slots == slots &&
-        unit.attachmentLayout.offsetActions.all { (name, action) ->
-            isOffsetActionName(name) && slots.any { it.number == action.slot } && action.x.isFinite() && action.y.isFinite()
-        } &&
-        unit.movement == movement && unit.maximumHealth == 10000.0 && unit.shield == ShieldProfile(5000f, .3f) &&
-        unit.mech?.let { it.kind == MechKind.EIGHT_LEGGED && it.isValid() } == true
+    fun supportsChassis(unit: UnitDefinition): Boolean {
+        val layout = unit.attachmentLayout ?: return false
+        if (unit.attachmentModule != null || unit.building != null) return false
+        if (!unit.radius.isFinite() || unit.radius <= 0.0) return false
+        val maxHp = unit.maximumHealth
+        if (maxHp == null || !maxHp.isFinite() || maxHp <= 0.0) return false
+        if (layout.slots.isEmpty() || layout.slots.map { it.number }.distinct().size != layout.slots.size) return false
+        if (layout.slots.any { it.number <= 0 || !it.x.isFinite() || !it.y.isFinite() || !it.idleHeading.isFinite() || it.initialTypeId.isBlank() }) return false
+        if (layout.offsetActions.any { (name, action) ->
+                !isOffsetActionName(name) || layout.slots.none { it.number == action.slot } || !action.x.isFinite() || !action.y.isFinite()
+            }) return false
+        if (unit.shield?.isValid() == false || unit.mech?.isValid() == false) return false
+        return true
+    }
 
     fun supportsModule(unit: UnitDefinition): Boolean {
         val module = unit.attachmentModule ?: return false
-        val authoredInterceptor = module.interception != null && authoredModuleId(unit.id)
-        val utility = ModularSpiderUtilityForms.byId[if (authoredInterceptor) ANTI_NUKE else unit.id]
-        val validInterception = if (authoredInterceptor) module.interception?.isValid() == true
-            else module.interception == utility?.module?.interception
-        if (module.parentBlink != utility?.module?.parentBlink || !validInterception) return false
-        if (unit.movement != slotMovement || unit.attachmentLayout != null || unit.transport != null) return false
-        if (unit.pointDefense != (if (unit.id == LASER_DEFENSE) ModularSpiderUtilityForms.laserDefense else null)) return false
-        if (unit.id == EMPTY) return module.empty && unit.radius == 20.0 && unit.maximumHealth == 3000.0 &&
-            unit.combat == null && unit.income == null && module.automaticAction == null &&
-            matchesInstalls(module.installs) && module.upgrades.isEmpty() &&
-            module.selfBuildRate == 0f && module.cancel == null && module.reclaim == null && module.parentSpeed == null
-        if (utility != null) return unit.radius == MOUNTED_RADIUS && unit.maximumHealth == 3000.0 &&
-            unit.combat == null && unit.shield == null && unit.income == utility.income &&
-            matches(module, utility.module)
-        val form = ModularSpiderWeaponForms.byId[unit.id] ?: return false
-        val combat = unit.combat ?: return false
-        val extraImages = form.additionalTurretDimensions.keys.associateWith { name ->
-            combat.namedWeapons?.byName?.get(name)?.imagePath ?: return false
+        if (unit.attachmentLayout != null || unit.transport != null || unit.building != null) return false
+        if (!unit.radius.isFinite() || unit.radius <= 0.0) return false
+        val maxHp = unit.maximumHealth
+        if (maxHp == null || !maxHp.isFinite() || maxHp <= 0.0) return false
+        if (unit.movement.moveSpeed != 0.0 || unit.movement.maxTurnSpeed != 0.0) return false
+        if (module.interception?.isValid() == false || module.parentBlink?.isValid() == false || module.parentSpeed?.isValid() == false) return false
+        if (!module.selfBuildRate.isFinite() || module.selfBuildRate < 0f) return false
+        if (module.cancel?.let { it.refund < 0L || !it.ticks.isFinite() || it.ticks < 0f || it.targetTypeId.isBlank() } == true) return false
+        if (module.reclaim?.let { it.refund < 0L || !it.ticks.isFinite() || it.ticks <= 0f || it.targetTypeId.isBlank() } == true) return false
+        if (module.installs.any { it.action.isBlank() || it.targetTypeId.isBlank() || it.cost < 0L } ||
+            module.installs.map { it.action }.distinct().size != module.installs.size) return false
+        if (module.upgrades.any { it.action.isBlank() || it.targetTypeId.isBlank() || it.cost < 0L || !it.ticks.isFinite() || it.ticks <= 0f } ||
+            module.upgrades.map { it.action }.distinct().size != module.upgrades.size) return false
+        (module.automaticAction as? AttachmentAutomaticAction.RestoreParentShield)?.let {
+            if (!it.amount.isFinite() || it.amount <= 0f) return false
         }
-        return unit.radius == MOUNTED_RADIUS && unit.maximumHealth == form.health && unit.income == null &&
-            combat.turretImagePath?.let { combat == form.combat(it, extraImages) } == true &&
-            matches(module, form.module)
+        (module.automaticAction as? AttachmentAutomaticAction.ConvertWhenBuilt)?.let {
+            if (it.targetTypeId.isBlank()) return false
+        }
+        return if (module.empty) {
+            unit.combat == null && unit.income == null && unit.pointDefense == null && module.automaticAction == null &&
+                module.upgrades.isEmpty() && module.selfBuildRate == 0f && module.cancel == null && module.reclaim == null &&
+                module.parentSpeed == null && module.parentBlink == null && module.interception == null
+        } else {
+            module.installs.isEmpty()
+        }
     }
-
-    private fun matches(module: AttachmentModuleProfile, expected: AttachmentModuleProfile): Boolean =
-        !module.empty && module.installs.isEmpty() && module.selfBuildRate == expected.selfBuildRate &&
-            module.cancel == expected.cancel && module.reclaim == expected.reclaim &&
-            module.upgrades == expected.upgrades && module.automaticAction == expected.automaticAction &&
-            module.parentSpeed?.isValid() != false && module.parentSpeed == expected.parentSpeed
 
     fun isModuleId(id: String): Boolean = id == EMPTY || id in ModularSpiderWeaponForms.byId ||
         id in ModularSpiderUtilityForms.byId
@@ -192,10 +183,12 @@ internal object ModularSpiderRules {
         } == true
         val spawn = unit.attachmentLayout?.slots?.firstOrNull { !available(it.initialTypeId, empty = true) }
         if (spawn != null) return Reference("attachment_slot${spawn.number}", "onCreateSpawnUnitOf", spawn.initialTypeId)
-        if (unit.id == ID) unit.builder?.buildingTypeIds?.firstOrNull {
+        if (unit.attachmentLayout != null && unit.maintenance == MaintenanceProfile.MODULAR_SPIDER) {
+            unit.builder?.buildingTypeIds?.firstOrNull {
                 units[it]?.let { target -> target.construction ?: mobileConstruction(target) } == null
             }?.let {
-            return Reference("canBuild_chassis", "constructionTypes", it)
+                return Reference("canBuild_chassis", "constructionTypes", it)
+            }
         }
         val module = unit.attachmentModule ?: return null
         val conversions = module.installs.map { Reference("action_${it.action}", "convertTo", it.targetTypeId) } +
@@ -203,10 +196,7 @@ internal object ModularSpiderRules {
             listOfNotNull((module.automaticAction as? AttachmentAutomaticAction.ConvertWhenBuilt)?.let {
                 Reference("hiddenAction_speedFinished", "convertTo", it.targetTypeId)
             })
-        return conversions.firstOrNull { reference ->
-            !available(reference.target, empty = false) ||
-                reference.section == "action_$INTERCEPTOR_INSTALL" && units[reference.target]?.attachmentModule?.interception == null
-        }
+        return conversions.firstOrNull { reference -> !available(reference.target, empty = false) }
             ?: listOf("cancel" to module.cancel, "reclaim" to module.reclaim).firstNotNullOfOrNull { (action, removal) ->
                 removal?.takeUnless { available(it.targetTypeId, empty = true) }
                     ?.let { Reference("action_$action", "convertTo", it.targetTypeId) }

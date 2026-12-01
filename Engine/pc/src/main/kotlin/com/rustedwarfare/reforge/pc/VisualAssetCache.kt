@@ -82,6 +82,32 @@ internal class VisualAssetCache(private val cache: Path, private val profile: Vi
         }
     }
 
+    /** Fast verified cache hit against caller-supplied independent expected image digests. */
+    fun tryHit(
+        expectedImageDigests: Map<String, String>,
+        beforePublish: () -> Unit = ::checkVisualCancellation,
+    ): PcPreparedVisualAssets? {
+        checkVisualCancellation()
+        val imageRecipes = profile.recipes.filterValues { it.getString("kind", "image") == "image" }
+        if (expectedImageDigests.keys != imageRecipes.keys) return null
+        if (!expectedImageDigests.values.all { it.matches(Regex("[0-9a-f]{64}")) }) return null
+        val ready = cache.resolve("ready.json")
+        if (!Files.exists(ready)) return null
+        val hit = runCatching {
+            val pointer = JsonReader().parse(Files.readString(ready))
+            val id = UUID.fromString(pointer.getString("generation")).toString()
+            val directory = cache.resolve("generations/$id")
+            val bytes = Files.readAllBytes(directory.resolve("manifest.json"))
+            require(visualHash(bytes) == pointer.getString("manifestSha256"))
+            read(directory, bytes, expectedImageDigests).also { it.verify() }
+        }.getOrNull()
+        if (hit != null) {
+            beforePublish()
+            return hit
+        }
+        return null
+    }
+
     fun prepare(beforePublish: () -> Unit = ::checkVisualCancellation,
         expectedImageDigests: Map<String, String>? = null, produce: (Path) -> Unit): PcPreparedVisualAssets {
         checkVisualCancellation()

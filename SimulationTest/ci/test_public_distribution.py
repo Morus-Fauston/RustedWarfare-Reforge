@@ -230,6 +230,97 @@ class PublicDistributionTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'prepared artifacts changed'):
                 verify(receipt, pinned, source, toolchain, kind='pr', plan=plan, repo=root)
 
+    def test_sealed_cache_reuses_same_sha_and_rejects_any_single_byte_source_toolchain_or_artifact_drift(self):
+        from public_distribution import artifact_identities, publish_sealed_cache, try_reuse_sealed_cache
+
+        with self.fixture() as (root, distribution, _, source, toolchain, _):
+            cache_dir = root / 'sealed-cache'
+            compiled = root / 'compiled'
+            compiled.mkdir()
+            cls_file = compiled / 'Example.class'
+            cls_file.write_bytes(b'owned compiled fixture')
+            suite_plan = dict(suiteId='owned-pr', kind='pr', inputScope='public',
+                              fixture='inputs/one', tests={'core': ['Example']}, pythonTests=[], scenarios=[])
+            layer_plan = dict(schemaVersion=1, kind='pr', suites=[dict(name='owned-pr', plan=suite_plan)])
+            preparation = dict(
+                repo=str(root.resolve()),
+                selection=[suite_plan],
+                tasks=[':core:testClasses', ':installDist'],
+                executions=[dict(task=':core:testClasses', failure=None), dict(task=':installDist', failure=None)],
+                artifacts=artifact_identities([compiled]),
+            )
+            publish_sealed_cache(cache_dir, distribution, source, toolchain, kind='pr', preparation=preparation)
+
+            # 1. Exact same source + toolchain + bytes allows back-to-back long/short/pr reuse.
+            long_out = root / 'reuse-long'
+            reused_long, reason_long = try_reuse_sealed_cache(
+                cache_dir, long_out, source, toolchain, kind='long',
+            )
+            self.assertEqual('reused', reason_long)
+            self.assertIsNotNone(reused_long)
+            self.assertTrue(reused_long['reused'])
+            self.assertEqual('long', reused_long['kind'])
+            self.assertIsNone(reused_long['preparation'])
+            self.assertEqual(
+                (long_out / 'package').resolve(),
+                verify(reused_long['receipt'], reused_long['sha256'], source, toolchain, kind='long'),
+            )
+
+            short_out = root / 'reuse-short'
+            reused_short, reason_short = try_reuse_sealed_cache(
+                cache_dir, short_out, source, toolchain, kind='short',
+            )
+            self.assertEqual('reused', reason_short)
+            self.assertEqual('short', reused_short['kind'])
+
+            pr_out = root / 'reuse-pr'
+            reused_pr, reason_pr = try_reuse_sealed_cache(
+                cache_dir, pr_out, source, toolchain, kind='pr', preparation_plan=layer_plan, repo=root,
+            )
+            self.assertEqual('reused', reason_pr)
+            self.assertEqual('pr', reused_pr['kind'])
+            self.assertEqual(
+                (pr_out / 'package').resolve(),
+                verify(reused_pr['receipt'], reused_pr['sha256'], source, toolchain,
+                       kind='pr', plan=suite_plan, repo=root),
+            )
+
+            # 2. Any 1-byte source change rejects reuse.
+            changed_source = [dict(path='src/main.kt', sha256='0' + 'a' * 63)]
+            denied_src, why_src = try_reuse_sealed_cache(cache_dir, root / 'deny-src', changed_source, toolchain, kind='long')
+            self.assertIsNone(denied_src)
+            self.assertEqual('source-changed', why_src)
+
+            # 3. Any toolchain change rejects reuse.
+            denied_tc, why_tc = try_reuse_sealed_cache(
+                cache_dir, root / 'deny-tc', source, dict(toolchain, sha256='f' * 64), kind='long',
+            )
+            self.assertIsNone(denied_tc)
+            self.assertEqual('toolchain-changed', why_tc)
+
+            # 4. Any 1-byte change to a compiled PR artifact (even same size + same mtime) rejects PR reuse.
+            st = cls_file.stat()
+            orig_cls = cls_file.read_bytes()
+            cls_file.write_bytes(bytes([orig_cls[0] ^ 1]) + orig_cls[1:])
+            os.utime(cls_file, ns=(st.st_atime_ns, st.st_mtime_ns))
+            denied_art, why_art = try_reuse_sealed_cache(
+                cache_dir, root / 'deny-art', source, toolchain, kind='pr', preparation_plan=layer_plan, repo=root,
+            )
+            self.assertIsNone(denied_art)
+            self.assertEqual('pr-artifacts-changed', why_art)
+            cls_file.write_bytes(orig_cls)
+            os.utime(cls_file, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+            # 5. Any 1-byte change inside cached package JAR (even same size + same mtime) rejects reuse.
+            cached_jar = cache_dir / 'current/package/lib/app.jar'
+            jst = cached_jar.stat()
+            orig_jar = cached_jar.read_bytes()
+            cached_jar.write_bytes(bytes([orig_jar[0] ^ 1]) + orig_jar[1:])
+            os.utime(cached_jar, ns=(jst.st_atime_ns, jst.st_mtime_ns))
+            denied_pkg, why_pkg = try_reuse_sealed_cache(cache_dir, root / 'deny-pkg', source, toolchain, kind='long')
+            self.assertIsNone(denied_pkg)
+            self.assertEqual('package-bytes-changed', why_pkg)
+
 
 if __name__ == '__main__':
     unittest.main()

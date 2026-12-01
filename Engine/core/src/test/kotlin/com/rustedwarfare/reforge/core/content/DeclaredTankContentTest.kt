@@ -21,7 +21,7 @@ class DeclaredTankContentTest {
         val child = root.resolve("child.hjson")
         fun load(fields: String): UnitDefinition {
             Files.writeString(child, """{"format":"rw-reforge.unit.v2","copyFrom":["base.json"],$fields}""")
-            val result = ContentLoader.loadDeclaredTankWithSources(child)
+            val result = ContentLoader.loadLegacyUnitWithSources("declared-tank", child)
             return assertIs<ContentResult.Success<LoadedUnitContent>>(result, result.toString()).value.definition
         }
         assertEquals(ShieldProfile(500f, .08f), load(""""abilities":[]""").shield)
@@ -36,7 +36,7 @@ class DeclaredTankContentTest {
             Triple(""""abilities":[{"name":"backup","type":"shield","maximum":20}]""", ContentErrorCode.UNSUPPORTED_FEATURE, "type"),
         )) {
             Files.writeString(child, """{"format":"rw-reforge.unit.v2","copyFrom":["base.json"],$fields}""")
-            val error = assertIs<ContentResult.Failure>(ContentLoader.loadDeclaredTankWithSources(child)).error
+            val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnitWithSources("declared-tank", child)).error
             assertEquals(code, error.code, error.toString())
             assertEquals(field, error.field)
             assertTrue(error.file in setOf(child.toString(), root.resolve("base.json").toString()))
@@ -53,11 +53,11 @@ class DeclaredTankContentTest {
             model.remove("movement")
             model.set("unitType", "tank")
             val baseline = assertIs<ContentResult.Success<LoadedUnitContent>>(
-                ContentLoader.loadCombatUnitWithSources(source)).value.definition
+                ContentLoader.loadLegacyUnitWithSources("combat", source)).value.definition
             for (format in listOf("json", "hjson")) {
                 val input = root.resolve("field_tank.$format")
                 Files.writeString(input, model.toString())
-                val result = ContentLoader.loadDeclaredTankWithSources(input)
+                val result = ContentLoader.loadLegacyUnitWithSources("declared-tank", input)
                 val variant = assertIs<ContentResult.Success<LoadedUnitContent>>(result, result.toString()).value.definition
                 assertEquals("field_tank", variant.id)
                 assertEquals(baseline.movement, variant.movement)
@@ -70,7 +70,7 @@ class DeclaredTankContentTest {
                 Files.writeString(invalidParent, model.set("unitType", value).toString())
                 val child = root.resolve("child.hjson")
                 Files.writeString(child, """{"format":"rw-reforge.unit.v2","copyFrom":["invalid-template.json"]}""")
-                val error = assertIs<ContentResult.Failure>(ContentLoader.loadDeclaredTankWithSources(child)).error
+                val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnitWithSources("declared-tank", child)).error
                 assertEquals(code, error.code)
                 assertEquals("unitType", error.field)
                 assertEquals(invalidParent.toString(), error.file)
@@ -80,7 +80,7 @@ class DeclaredTankContentTest {
             model.add("movement", JsonValue.readJSON("""{"moveSpeed":1.25}"""))
             val customized = root.resolve("customized.json")
             Files.writeString(customized, model.toString())
-            val result = ContentLoader.loadDeclaredTankWithSources(customized)
+            val result = ContentLoader.loadLegacyUnitWithSources("declared-tank", customized)
             val variant = assertIs<ContentResult.Success<LoadedUnitContent>>(result, result.toString()).value.definition
             assertEquals(baseline.movement.copy(moveSpeed = 1.25), variant.movement)
         }
@@ -93,14 +93,14 @@ class DeclaredTankContentTest {
                 .replace("overrideAndReplace: tank", "")
             Files.writeString(input, source)
             val loaded = assertIs<ContentResult.Success<LoadedUnitContent>>(
-                ContentLoader.loadDeclaredTankWithSources(input)).value
+                ContentLoader.loadLegacyUnitWithSources("declared-tank", input)).value
             assertEquals("amber_scout", loaded.definition.id)
             assertEquals(210.0, assertNotNull(loaded.definition.combat).maxHp)
             assertEquals(25.0, loaded.definition.combat!!.projectile.directDamage)
             assertEquals(350L, assertNotNull(loaded.definition.build).price)
             assertEquals(listOf(input), loaded.sources.map { it.path })
             assertIs<ContentResult.Success<Unit>>(loaded.verifyStable())
-            val legacy = assertIs<ContentResult.Failure>(ContentLoader.loadCombatUnit(input)).error
+            val legacy = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("combat", input)).error
             assertEquals(ContentErrorCode.UNSUPPORTED_FEATURE, legacy.code)
             assertEquals("name", legacy.field)
             assertTrue(loaded.definition.imagePath.startsWith(root))

@@ -15,7 +15,11 @@
     "displayText": "Gun T2",
     "displayText_zh": "机枪T2",
     "displayDescription": "[[Can attack land only]]",
-    "displayDescription_zh": "[[只能攻击陆地]]"
+    "displayDescription_zh": "[[只能攻击陆地]]",
+    "attachmentParentSpeed": 0.4,
+    "attachmentParentSpeedPriority": 1,
+    "attachmentParentSpeedReadyOnly": false,
+    "fogOfWarSightRange": 5
   },
   "graphics": {
     "image": "../assets/modularSpider/empty.png",
@@ -60,7 +64,12 @@
       "recoilReturnTime": 12,
       "idleSweepAngle": 20,
       "idleSweepDelay": 120,
-      "idleSweepSpeed": 0.3
+      "idleSweepSpeed": 0.3,
+      "turnSpeedAcceleration": 0.0,
+      "idleSweepAddRandomDelay": 5,
+      "shoot_sound_event": "reforge:events/spider-gun-fire",
+      "shoot_sound_pitch_min": 1.0,
+      "shoot_sound_pitch_max": 1.0
     }
   ],
   "projectiles": [

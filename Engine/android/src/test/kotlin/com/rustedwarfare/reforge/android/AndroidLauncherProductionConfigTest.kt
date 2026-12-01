@@ -37,17 +37,17 @@ class AndroidLauncherProductionConfigTest {
             Paths.get(".."),
             Paths.get("."),
         ).map { it.toAbsolutePath().normalize() }
-        return candidates.first { Files.isDirectory(it.resolve("SimulationTest/public/inputs/phase-seven-sandbox/json/package")) }
+        return candidates.first { Files.isDirectory(it.resolve("Engine/core/src/main/resources/content/reforge-core")) }
     }
 
     private fun stageDefaultBasePackFromRepo(tempRoot: Path): Path {
         val repo = locateRepoRoot()
-        val srcRoot = repo.resolve("SimulationTest/public/inputs/phase-seven-sandbox/json/package")
+        val srcRoot = repo.resolve("Engine/core/src/main/resources/content/reforge-core")
         val assetBlobs = LinkedHashMap<String, ByteArray>()
         val manifestLines = ArrayList<String>()
         Files.walk(srcRoot).use { stream ->
             stream.filter { Files.isRegularFile(it) }.sorted().forEach { src ->
-                val rel = "phase-seven-sandbox/json/package/" + srcRoot.relativize(src).toString().replace('\\', '/')
+                val rel = "reforge-core/" + srcRoot.relativize(src).toString().replace('\\', '/')
                 val bytes = Files.readAllBytes(src)
                 val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
                 assetBlobs["default-base-pack/$rel"] = bytes
@@ -100,11 +100,12 @@ class AndroidLauncherProductionConfigTest {
             assertFalse(plan.evidence.capturesObservations)
             assertFalse(Files.exists(runsDir), "Production launch must not create runs/run-* diagnostic directories")
 
-            // 3. Default base content pack aligned to shared DefaultBaseContentPack ("phase-seven.json") + playable .tmx maps
+            // 3. Default base content pack aligned to shared DefaultBaseContentPack ("reforge:core") + playable .tmx maps
             assertEquals(stagedBaseRoot, plan.initialRoot)
             assertTrue(Files.isRegularFile(plan.initialRoot.resolve("pack.json")))
             val packResult = ContentLoader.loadContentPack(plan.initialRoot)
             assertTrue(packResult is ContentResult.Success, "Expected DefaultBaseContentPack to load cleanly: $packResult")
+            assertEquals("reforge:core", packResult.value.id)
             assertEquals(DefaultBaseContentPack.ID, plan.userSettingsStore.effective.enabledContentPacks.last())
             assertTrue(TilesetAtlasResolver.builtInSkirmishMaps().isNotEmpty(), "Expected bundled playable .tmx skirmish maps")
 
@@ -169,7 +170,7 @@ class AndroidLauncherProductionConfigTest {
                     "initialContent=false must bind default SkirmishLobby .tmx map on Start without requiring manual map picker change",
                 )
                 assertTrue(Files.isRegularFile(selectedTmx.path))
-                assertEquals(65, packResult.value.units.size, "Default base pack must provide all 65 Phase VII units for .tmx skirmish")
+                assertEquals(115, packResult.value.units.size, "Default base pack must provide all 115 reforge:core declarations (112 skirmish identities + 3 T2 factory forms)")
 
                 screen.appShell.push(OutGameRoute.SETTINGS)
                 assertEquals(OutGameRoute.SETTINGS, screen.appShell.currentRoute)

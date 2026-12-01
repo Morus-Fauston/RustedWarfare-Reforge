@@ -20,14 +20,14 @@ class SeaFactoryContentTest {
                 val declared = input.replace("heavyBattleship,attackSubmarine", "spcorvette,attackSubmarine")
                     .let { if (id == "seaFactory") it.replace("attackSubmarine", "attackSubmarine,spcorvette") else it }
                 Files.writeString(declaration, declared)
-                val result = ContentLoader.loadFactory(declaration)
+                val result = ContentLoader.loadLegacyUnit("factory", declaration)
                 val factory = assertIs<ContentResult.Success<UnitDefinition>>(result, "$format $id: $result").value
                 val products = if (id == "seaFactory") listOf("attackSubmarine", "spcorvette") else listOf("spcorvette", "attackSubmarine")
                 assertEquals(products, factory.production?.unitTypeIds)
                 assertEquals(FactoryExitProfile.NATIVE_SEA, factory.production?.exitProfile)
                 for (malformed in listOf("spcorvette,spcorvette", "spcorvette,", "sp corvette")) {
                     Files.writeString(declaration, declared.replace(products.joinToString(","), malformed))
-                    val error = assertIs<ContentResult.Failure>(ContentLoader.loadFactory(declaration), "$format $id $malformed").error
+                    val error = assertIs<ContentResult.Failure>(ContentLoader.loadLegacyUnit("factory", declaration), "$format $id $malformed").error
                     assertEquals("productionUnits", error.field)
                 }
             } finally {
@@ -43,8 +43,7 @@ class SeaFactoryContentTest {
         val fixtures = System.getProperty("public.fixtures.dir")?.let(Path::of) ?: Path.of("../../SimulationTest/public/inputs")
         for (format in listOf("ini", "json", "hjson")) for (tier in listOf(1, 2)) {
             val id = if (tier == 1) "seaFactory" else "seaFactoryT2"
-            val factory = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadFactory(
-                fixtures.resolve("naval-production/$format/production-package/units/$id.$format"))).value
+            val factory = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("factory", fixtures.resolve("naval-production/$format/production-package/units/$id.$format"))).value
             assertEquals(id, factory.id)
             assertEquals(1000.0, factory.maximumHealth)
             assertEquals(45.0, factory.radius)

@@ -17,7 +17,8 @@
     "displayText": "Fabricator T2",
     "displayText_zh": "资源制造装置T2",
     "displayDescription": "[[Fabricator core]]",
-    "displayDescription_zh": "[[资金生成核心]]"
+    "displayDescription_zh": "[[资金生成核心]]",
+    "fogOfWarSightRange": 5
   },
   "graphics": {
     "image": "../assets/modularSpider/fabricator-t2.png",
