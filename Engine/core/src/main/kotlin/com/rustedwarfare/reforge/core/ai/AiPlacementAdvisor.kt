@@ -292,6 +292,15 @@ class AiPlacementAdvisor(
                 if (context.isHostile(pid)) addAll(pts)
             }
         }
+        val visibleArmedHostiles = observation.units.filter { u ->
+            u.alive && context.isHostile(u.ownerPlayerId) &&
+                (context.unitIntrospections[u.typeId]?.canAttackUnits == true)
+        }
+        val ownArmedUnits = observation.units.filter { u ->
+            u.alive && u.ownerPlayerId == context.playerId &&
+                defs[u.typeId]?.building == null && defs[u.typeId]?.builder == null &&
+                (context.unitIntrospections[u.typeId]?.canAttackUnits == true)
+        }
         val courtesyRadiusWorld = config.allyCourtesyRadiusTiles.toDouble() * max(tw, th)
 
         val candidates = ArrayList<AiResourcePoolCandidate>()
@@ -310,6 +319,12 @@ class AiPlacementAdvisor(
             ) ?: continue
             if (preview.state != ConstructionPreviewState.CLEAR) continue
 
+            // Never send fragile builders to claim a pool currently covered by visible enemy guns
+            val coveredByEnemyFire = visibleArmedHostiles.any { h ->
+                hypot(h.position.x - preview.position.x, h.position.y - preview.position.y) <= 440.0
+            }
+            if (coveredByEnemyFire) continue
+
             val distSelf = hypot(preview.position.x - baseAnchor.x, preview.position.y - baseAnchor.y)
             val yieldedToHumanAlly = humanAllyAnchors.any { allyHome ->
                 val distAlly = hypot(preview.position.x - allyHome.x, preview.position.y - allyHome.y)
@@ -320,7 +335,13 @@ class AiPlacementAdvisor(
             val minHostileDist = hostileAnchors.minOfOrNull { hPos ->
                 hypot(preview.position.x - hPos.x, preview.position.y - hPos.y)
             } ?: Double.POSITIVE_INFINITY
-            val safetyPenalty = if (minHostileDist.isFinite() && minHostileDist < distSelf * 0.75) 600.0 else 0.0
+            if (minHostileDist < 360.0 && minHostileDist < distSelf * 0.70) {
+                val securedByOwnArmy = ownArmedUnits.count { u ->
+                    hypot(u.position.x - preview.position.x, u.position.y - preview.position.y) <= 260.0
+                } >= 2
+                if (!securedByOwnArmy) continue
+            }
+            val safetyPenalty = if (minHostileDist.isFinite() && minHostileDist < distSelf * 0.85) 600.0 else 0.0
             val score = -distSelf - safetyPenalty
 
             candidates += AiResourcePoolCandidate(

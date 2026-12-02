@@ -1,14 +1,62 @@
 package com.rustedwarfare.reforge.core.ai
 
+import com.rustedwarfare.reforge.core.content.MovementType
+import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.sim.PlayerControl
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
 import kotlin.math.max
 import kotlin.math.roundToLong
+import kotlin.random.Random
+
+/**
+ * Shared intra-step mutable execution context passed from [AiBuildAndProductionPlanner] into
+ * [AiTacticalModule] on the same simulation step (`ENG-P022-004` / `B-01`).
+ *
+ * Prevents double-evaluating [AiEconomyBudget] against a stale start-of-step [PlayerObservation],
+ * protects `P0` 0-builder emergency spend freeze across modules, and ensures tactical builder
+ * maintenance never clobbers builders that just received `BuildAction` / `ResumeConstructionAction`
+ * orders earlier in the same tick.
+ */
+data class AiStepExecutionContext(
+    val budget: AiEconomyBudget,
+    val committedBuilderIds: Set<String> = emptySet(),
+    val freezeNonEmergencySpend: Boolean = false,
+)
+
+internal fun nextAiHex32Nonce(random: Random, stepIndex: Long, nonceSeq: Long): String {
+    val hi = random.nextLong() xor stepIndex
+    val lo = random.nextLong() xor nonceSeq
+    return buildString(32) {
+        append(java.lang.Long.toUnsignedString(hi, 16).padStart(16, '0'))
+        append(java.lang.Long.toUnsignedString(lo, 16).padStart(16, '0'))
+    }
+}
+
+/**
+ * Returns `true` iff [def] is a dedicated mobile economy builder (`builder`, `builderShip`,
+ * `combatEngineer`, `mechEngineer`), excluding both slotted combat parents (`modularSpider`)
+ * and non-constructing nano units with empty build menus (`robotCrab`).
+ */
+internal fun isDedicatedEconomyBuilder(roster: AiRosterIndex, def: UnitDefinition): Boolean =
+    def.building == null &&
+        def.attachmentModule == null &&
+        def.attachmentLayout == null &&
+        def.movement.type != MovementType.NONE &&
+        roster.builderEntry(def.id) != null
+
+/**
+ * Returns `true` iff [entry] is eligible as a mainline combat unit (excludes dedicated unarmed
+ * scouts and pure economy builders, while preserving slotted experimental combat parents).
+ */
+internal fun isMainlineCombatEntry(roster: AiRosterIndex, entry: AiCombatUnitEntry): Boolean =
+    !entry.isDedicatedScout && (roster.builderEntry(entry.unitId) == null || entry.hasAttachmentSlots)
 
 /**
  * Pluggable tactical & special-reaction step module hook (`ENG-P022-004` / `SPEC §3.3`–`§3.4`).
  */
 interface AiTacticalModule {
+    fun onMatchStart(context: AiMatchContext, roster: AiRosterIndex) = Unit
+
     fun currentProductionHints(): AiTacticalProductionHints = AiTacticalProductionHints.NONE
 
     fun onTacticalStep(
@@ -18,6 +66,19 @@ interface AiTacticalModule {
         observation: PlayerObservation,
         sink: AiCommandSink,
     )
+
+    fun onTacticalStep(
+        context: AiMatchContext,
+        roster: AiRosterIndex,
+        profile: BasicAiProfile,
+        observation: PlayerObservation,
+        sink: AiCommandSink,
+        stepContext: AiStepExecutionContext?,
+    ) {
+        onTacticalStep(context, roster, profile, observation, sink)
+    }
+
+    fun onMatchEnd() = Unit
 }
 
 /**
@@ -30,7 +91,7 @@ interface AiTacticalModule {
 class BasicSkirmishAiController(
     val profile: BasicAiProfile = BasicAiProfile.NORMAL,
     val placementAdvisor: AiPlacementAdvisor = AiPlacementAdvisor(),
-    private val tacticalModule: AiTacticalModule? = null,
+    val tacticalModule: AiTacticalModule? = AiTacticalSquadCoordinator(placementAdvisor),
 ) : AiController {
 
     constructor(difficulty: BasicAiDifficulty) : this(BasicAiProfile.forDifficulty(difficulty))
@@ -55,9 +116,11 @@ class BasicSkirmishAiController(
 
     override fun onMatchStart(context: AiMatchContext) {
         matchContext = context
-        rosterIndex = AiRosterIndex.build(context)
+        val builtRoster = AiRosterIndex.build(context)
+        rosterIndex = builtRoster
         buildPlanner = AiBuildAndProductionPlanner(placementAdvisor)
         pendingScheduledStep = null
+        tacticalModule?.onMatchStart(context, builtRoster)
 
         val ePeriod = max(1L, (profile.economyCadenceSeconds * BasicAiProfile.TICKS_PER_SECOND).roundToLong())
         val tPeriod = max(1L, (profile.tacticalCadenceSeconds * BasicAiProfile.TICKS_PER_SECOND).roundToLong())
@@ -102,8 +165,9 @@ class BasicSkirmishAiController(
         val planner = buildPlanner ?: return
         val hints = tacticalModule?.currentProductionHints() ?: AiTacticalProductionHints.NONE
 
+        var stepContext: AiStepExecutionContext? = null
         val ranEconomy = if (isEconomyStep(scheduledStep)) {
-            planner.runEconomyAndBuildStep(
+            stepContext = planner.runEconomyAndBuildStep(
                 context = ctx,
                 roster = roster,
                 profile = profile,
@@ -118,7 +182,7 @@ class BasicSkirmishAiController(
 
         if (isTacticalStep(scheduledStep)) {
             if (!ranEconomy) {
-                planner.runRallyAndProductionStep(
+                stepContext = planner.runRallyAndProductionStep(
                     context = ctx,
                     roster = roster,
                     profile = profile,
@@ -133,11 +197,13 @@ class BasicSkirmishAiController(
                 profile = profile,
                 observation = observation,
                 sink = sink,
+                stepContext = stepContext,
             )
         }
     }
 
     override fun onMatchEnd() {
+        tacticalModule?.onMatchEnd()
         matchContext = null
         rosterIndex = null
         buildPlanner = null

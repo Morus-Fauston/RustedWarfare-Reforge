@@ -1,3 +1,9 @@
+v0.7.8 (2026-12-02 20:26)
+  新增: 落地战术小队协调器 AiTacticalSquadCoordinator，实现按机动域分组经 submitGroupAttackMove 复用七期共享流场的集结推进、出厂脚印锚点与已知海岸吸附、前线清场即时转火及 5x5 扇区永不投降自动扫图；补齐记忆/硬核迷雾零透视探图与基地遇袭守家保护、警戒圈多威胁可交战预筛按比例回防、2v2 人类盟友可达编队降阈跟团、防空/反潜威胁排产反馈、核弹安全发射与反核补弹（严守 noNukes）、实验母体两步装塔出征、潜艇浮潜态势与 HARD 残血回修及工兵修防；引入同拍共享 AiStepExecutionContext 与自省角色判别统一经济/战术预算、P0 冻结与工兵状态
+  技术: 新增陆地与跨海自然完赛扫图、零 SurrenderAction 与零单车 AttackMoveAction 绕过、双雾探图零透视、多威胁回防与 2v2 边界、防空/核武/反核/noNukes/实验母体装塔出征/HARD 回修、同拍工兵防踩踏、robotCrab P0 保底及同种子确定性重放单测；通过全量 :core:test（465 套件 1772/1772）、NavigationModuleArchitectureGuardTest 与双根 workspace_layout.py（core/navigation 与 phase-seven-sandbox 零改动），经独立全新上下文非作者代码整审与定向复核 APPROVE（0 Blocking）
+
+====
+
 v0.7.7 (2026-12-02 16:17)
   新增: 落地三档纯数据配置 BasicAiProfile 与流式经济防断电安全阀 AiEconomyBudget（预留在途未扣费 BuildAction 本金防到场断电、支持高资金盈余加速与沙盒 INFINITE 旁路、慢/中频共用 P0 零建造者跨厂退订回款与储蓄冻结防截胡、纯兵无基地开局零异常跳过）；实现 AiBuildAndProductionPlanner 的 P0-P4 自主扩矿升矿/有序候选工厂顺位回退补建/防空防御维修湾/高阶科技与核武反核循环、受阻选址指数冷却换点与半成品地基协同续建；补齐 reforge:core 静态生产建筑 rallyEnabled 支持去重安全集结点与按有效作战域排产，并落地 BasicSkirmishAiController 十席取模错峰分帧调度器
   技术: 新增标准开局闭环、高资金与无限资金铺厂、P0 防截胡保底与无基地兜底、禁核与孤岛海空厂及礁石回退、迷雾受阻矿池退避与地基续建、十席错峰及同种子确定性重放单测；通过全量 :core:test（464 套件 1765/1765）、:client:test（223 套件 782/782）、NavigationModuleArchitectureGuardTest 与双根 workspace_layout.py（core/navigation 与 phase-seven-sandbox 零改动），经独立全新上下文非作者代码整审与定向复核 APPROVE（0 Blocking）

@@ -62,24 +62,28 @@ class AiBuildAndProductionPlanner(
     private val siteCooldownUntilStep = HashMap<Long, Long>()
     private val lastRallyFrontTargetByFactory = HashMap<String, Position?>()
     private var cachedDomainProfile: AiDomainProfile? = null
+    private data class HeldProductReservation(
+        val unitId: String,
+        val reservedAtStep: Long,
+    )
+
     private var lastDomainRefreshStep: Long = Long.MIN_VALUE
+    private var factoryTurnCursor: Int = 0
+    private var reservedNextProductByFactoryId = HashMap<String, HeldProductReservation>()
     private var nonceCounter: Long = 0L
 
     internal fun activeCooldownCellCount(): Int = siteCooldownUntilStep.size
 
     private fun nextHex32Nonce(context: AiMatchContext, stepIndex: Long): String {
         nonceCounter += 1L
-        val hi = context.random.nextLong() xor stepIndex
-        val lo = context.random.nextLong() xor nonceCounter
-        return buildString(32) {
-            append(java.lang.Long.toUnsignedString(hi, 16).padStart(16, '0'))
-            append(java.lang.Long.toUnsignedString(lo, 16).padStart(16, '0'))
-        }
+        return nextAiHex32Nonce(context.random, stepIndex, nonceCounter)
     }
 
     /**
      * Executes slow-cadence `P0–P4` construction, foundation assist, building upgrades,
-     * safe rally configuration, and unit production.
+     * safe rally configuration, and unit production, returning the updated intra-step execution
+     * context so a coincident [AiTacticalModule] step shares the exact same budget, `P0` freeze
+     * state, and newly committed builder set (`B-01`).
      */
     fun runEconomyAndBuildStep(
         context: AiMatchContext,
@@ -88,10 +92,10 @@ class AiBuildAndProductionPlanner(
         observation: PlayerObservation,
         sink: AiCommandSink,
         hints: AiTacticalProductionHints = AiTacticalProductionHints.NONE,
-    ) {
+    ): AiStepExecutionContext? {
         val defs = context.unitDefinitions
         val ownAlive = observation.units.filter { it.alive && it.ownerPlayerId == context.playerId }
-        if (ownAlive.isEmpty()) return
+        if (ownAlive.isEmpty()) return null
 
         val ownBuilders = ArrayList<UnitObservation>()
         val ownCompletedCommandBases = ArrayList<UnitObservation>()
@@ -118,7 +122,7 @@ class AiBuildAndProductionPlanner(
         for (u in ownAlive) {
             val def = defs[u.typeId] ?: continue
             if (def.attachmentModule != null) continue
-            if (def.building == null && def.builder != null && def.movement.type != MovementType.NONE) {
+            if (isDedicatedEconomyBuilder(roster, def)) {
                 ownBuilders += u
             }
             if (def.building != null) {
@@ -146,7 +150,7 @@ class AiBuildAndProductionPlanner(
 
         // Graceful no-base pure-combat start fallback (`ENG-P022-003` §1 / `SPEC §3.4`)
         if (ownBuilders.isEmpty() && ownCompletedCommandBases.isEmpty() && ownCompletedFactories.isEmpty()) {
-            return
+            return null
         }
 
         val cancelledStuckBuilderIds = reconcilePendingBuildsAndCooldowns(context, observation, ownAlive, sink)
@@ -187,6 +191,20 @@ class AiBuildAndProductionPlanner(
         }
 
         val idleBuilders = ownBuilders.filterTo(ArrayList()) { it.unitId !in busyBuilderIds }
+        val initialIdleBuilderIds = idleBuilders.mapTo(LinkedHashSet()) { it.unitId }
+
+        fun buildStepContext(freezeSpend: Boolean): AiStepExecutionContext {
+            val remainingIdleIds = idleBuilders.mapTo(HashSet()) { it.unitId }
+            val committedIds = LinkedHashSet<String>()
+            for (bid in initialIdleBuilderIds) {
+                if (bid !in remainingIdleIds) committedIds += bid
+            }
+            return AiStepExecutionContext(
+                budget = budget,
+                committedBuilderIds = committedIds,
+                freezeNonEmergencySpend = freezeSpend,
+            )
+        }
 
         // Assist stalled/unfinished foundations first (`ENG-P022-003` §2 — zero additional credit cost)
         assistUnfinishedFoundations(
@@ -220,7 +238,7 @@ class AiBuildAndProductionPlanner(
                 frontTarget = hints.primaryFrontTarget,
                 sink = sink,
             )
-            return
+            return buildStepContext(freezeSpend = true)
         }
         var totalLiveOrQueuedBuilders = p0Guard.totalLiveOrQueuedBuilders
 
@@ -251,11 +269,16 @@ class AiBuildAndProductionPlanner(
             }
         }
 
-        // Secondary builder ramp (especially important in $50,000 / INFINITE starts)
-        val desiredBuilders = if (budget.isHighFundsSurplus) {
-            profile.targetBuilders + profile.highFundsBonusBuilders
-        } else {
-            profile.targetBuilders
+        val ownCombatCount = ownAlive.count {
+            val entry = roster.combatEntry(it.typeId)
+            entry != null && isMainlineCombatEntry(roster, entry)
+        }
+
+        // Secondary builder ramp: hold at 2 builders until opening army (>= 4 combat units) is on the field on standard funds!
+        val desiredBuilders = when {
+            budget.isHighFundsSurplus -> profile.targetBuilders + profile.highFundsBonusBuilders
+            ownCombatCount < 4 && totalFactories >= 1 -> min(2, profile.targetBuilders)
+            else -> profile.targetBuilders
         }
         if (totalLiveOrQueuedBuilders < desiredBuilders) {
             val builderProducers = ownCompletedCommandBases.ifEmpty { ownCompletedFactories }
@@ -294,30 +317,38 @@ class AiBuildAndProductionPlanner(
         if (totalFactories == 0 && idleBuilders.isNotEmpty()) {
             val firstCandidates = selectDesiredRootFactories(roster, domainProfile, ownAllFactories, inTransitCountsByType, budget, profile)
             for (firstFacEntry in firstCandidates) {
-                if (tryConstructBuilding(
-                        context = context,
-                        roster = roster,
-                        observation = observation,
-                        budget = budget,
-                        buildingEntryId = firstFacEntry.unitId,
-                        buildingDef = firstFacEntry.definition,
-                        role = AiPlacementRole.FACTORY,
-                        priority = AiSpendPriority.P3_CORE_INFRA_AND_PRODUCTION,
-                        baseAnchor = homeAnchor,
-                        threatTarget = hints.primaryFrontTarget,
-                        idleBuilders = idleBuilders,
-                        excludedCells = activeCooldownCells,
-                        sink = sink,
-                    )
-                ) {
-                    inTransitCountsByType[firstFacEntry.unitId] = (inTransitCountsByType[firstFacEntry.unitId] ?: 0) + 1
-                    totalFactories += 1
-                    break
+                when (tryConstructBuildingWithOutcome(
+                    context = context,
+                    roster = roster,
+                    observation = observation,
+                    budget = budget,
+                    buildingEntryId = firstFacEntry.unitId,
+                    buildingDef = firstFacEntry.definition,
+                    role = AiPlacementRole.FACTORY,
+                    priority = AiSpendPriority.P3_CORE_INFRA_AND_PRODUCTION,
+                    baseAnchor = homeAnchor,
+                    threatTarget = hints.primaryFrontTarget,
+                    idleBuilders = idleBuilders,
+                    excludedCells = activeCooldownCells,
+                    sink = sink,
+                )) {
+                    BuildAttemptOutcome.ACCEPTED -> {
+                        inTransitCountsByType[firstFacEntry.unitId] = (inTransitCountsByType[firstFacEntry.unitId] ?: 0) + 1
+                        totalFactories += 1
+                        break
+                    }
+                    BuildAttemptOutcome.BUDGET_HOLD -> break
+                    BuildAttemptOutcome.NO_SITE_OR_BUILDER -> continue
                 }
             }
         }
 
         // P2: Safe extractor upgrades (T1 -> T2 -> T3) & passive generators
+        val anyFactoryActivelyProducing = factoryQueuesById.values.any { it.items.isNotEmpty() }
+        var upgradedOrUpgradingExtractors = ownExtractors.count { u ->
+            u.unitId in upgradingBuildingIds ||
+                (roster.extractors.firstOrNull { it.unitId == u.typeId }?.upgradeDepth ?: 0) > 0
+        }
         if (profile.maxExtractorUpgradeDepth > 0) {
             val completedExtractors = ownExtractors
                 .filter { it.constructionProgress >= 1f && it.unitId !in upgradingBuildingIds }
@@ -326,6 +357,14 @@ class AiBuildAndProductionPlanner(
                 val curDepth = roster.extractors.firstOrNull { it.unitId == ext.typeId }?.upgradeDepth ?: 0
                 if (curDepth >= profile.maxExtractorUpgradeDepth) continue
                 val edge = selectBestForwardUpgrade(roster, ext.typeId, profile.maxTechTier) ?: continue
+                // On naval/island maps, establish opening fleet (>= 3 warships) before sinking $1,400 into 261s-ROI extractorT2;
+                // 2nd+ extractor upgrades only spend genuine surplus (`>= 2.4x`) while factories are actively producing!
+                val openingExtractorUpgradeReady = domainProfile.hasLandRouteToAnyEnemySpawn || ownCombatCount >= 3 || totalFactories == 0
+                val allowUpgrade = budget.isInfiniteBypass ||
+                    budget.isHighFundsSurplus ||
+                    (upgradedOrUpgradingExtractors == 0 && openingExtractorUpgradeReady) ||
+                    ((anyFactoryActivelyProducing || totalFactories == 0) && ownCombatCount >= 4 && budget.unreservedCredits >= edge.price * 2.40)
+                if (!allowUpgrade) continue
                 val burn = edge.price.toDouble() * edge.rate.toDouble() * BasicAiProfile.TICKS_PER_SECOND
                 if (!budget.canAuthorize(edge.price, burn, AiSpendPriority.P2_ECONOMY_UPGRADE)) continue
                 val res = sink.submit(
@@ -340,6 +379,7 @@ class AiBuildAndProductionPlanner(
                 if (res is ActionResult.Accepted) {
                     budget.recordImmediateSpend(edge.price, burn)
                     upgradingBuildingIds += ext.unitId
+                    upgradedOrUpgradingExtractors += 1
                     if (!budget.isHighFundsSurplus) break
                 }
             }
@@ -355,7 +395,7 @@ class AiBuildAndProductionPlanner(
             profile.targetPassiveGenerators + 2
         } else if (!budget.isHighFundsSurplus &&
             totalFactories >= min(minFactoriesBeforeGenerators, if (zeroExtractorsAvailable) 1 else 2) &&
-            (hasUpgradedExtractor || zeroExtractorsAvailable)
+            (zeroExtractorsAvailable || (hasUpgradedExtractor && budget.unreservedCredits >= 3_800.0))
         ) {
             profile.targetPassiveGenerators
         } else {
@@ -422,18 +462,30 @@ class AiBuildAndProductionPlanner(
                 (budget.unreservedCredits - candidatePrice.toDouble() >= p2UpgradeSavingFloor)
         }
 
-        val desiredFactories = if (budget.isHighFundsSurplus) {
-            profile.targetBaseFactories + profile.highFundsBonusFactories
-        } else {
-            profile.targetBaseFactories
+        val hasUpgradedFactory = ownAllFactories.any { u ->
+            (roster.factoryEntry(u.typeId)?.upgradeDepth ?: 0) > 0 || u.unitId in upgradingBuildingIds
+        }
+        val anyUpgradeableFactoryExists = profile.maxTechTier.level >= AiUnitTier.T2.level &&
+            ownCompletedFactories.any { selectBestForwardUpgrade(roster, it.typeId, profile.maxTechTier) != null }
+        val incomeSupportedFactories = max(
+            if (totalExtractors >= 2) 2 else 1,
+            1 + (budget.grossIncomePerSecond / 28.0).toInt(),
+        )
+        val desiredFactories = when {
+            budget.isHighFundsSurplus -> profile.targetBaseFactories + profile.highFundsBonusFactories
+            // On cross-sea maps, pump >= 3 warships out of 1st seaFactory before sinking $1,000 into factory #2
+            !domainProfile.hasLandRouteToAnyEnemySpawn && ownCombatCount < 3 -> 1
+            // On standard funds, once 2 base factories are online, upgrade at least 1 factory to T2 before adding factory #3+
+            !hasUpgradedFactory && anyUpgradeableFactoryExists -> min(2, profile.targetBaseFactories)
+            else -> min(profile.targetBaseFactories, incomeSupportedFactories)
         }
         while (totalFactories < desiredFactories && idleBuilders.isNotEmpty()) {
             val candidateFactories = selectDesiredRootFactories(roster, domainProfile, ownAllFactories, inTransitCountsByType, budget, profile)
             if (candidateFactories.isEmpty()) break
             var builtThisPass = false
             for (nextFac in candidateFactories) {
-                if (!canSpendOnSecondaryP3(AiEconomyBudget.sitePriceOf(nextFac.definition))) continue
-                val built = tryConstructBuilding(
+                if (!canSpendOnSecondaryP3(AiEconomyBudget.sitePriceOf(nextFac.definition))) break
+                when (tryConstructBuildingWithOutcome(
                     context = context,
                     roster = roster,
                     observation = observation,
@@ -447,25 +499,40 @@ class AiBuildAndProductionPlanner(
                     idleBuilders = idleBuilders,
                     excludedCells = activeCooldownCells,
                     sink = sink,
-                )
-                if (built) {
-                    inTransitCountsByType[nextFac.unitId] = (inTransitCountsByType[nextFac.unitId] ?: 0) + 1
-                    totalFactories += 1
-                    builtThisPass = true
-                    break
+                )) {
+                    BuildAttemptOutcome.ACCEPTED -> {
+                        inTransitCountsByType[nextFac.unitId] = (inTransitCountsByType[nextFac.unitId] ?: 0) + 1
+                        totalFactories += 1
+                        builtThisPass = true
+                        break
+                    }
+                    // Valid shoreline/land site exists for preferred domain factory (`seaFactory`/`airFactory`); hold 1-2s for cash rather than downgrading to `$700` `landFactory`!
+                    BuildAttemptOutcome.BUDGET_HOLD -> break
+                    BuildAttemptOutcome.NO_SITE_OR_BUILDER -> continue
                 }
             }
             if (!builtThisPass) break
             if (!budget.isHighFundsSurplus) break
         }
 
+        val peacetimeTurretsReady = budget.isHighFundsSurplus || ownCombatCount >= 5
+        val peacetimeTurretCap = if (budget.isHighFundsSurplus || budget.unreservedCredits >= 3_200.0) Int.MAX_VALUE else 1
         if (totalFactories >= 1 && idleBuilders.isNotEmpty()) {
-            val desiredAa = profile.targetAntiAirTurrets + (if (hints.enemyAirThreatWeight > 0.25) 2 else 0)
+            val hasUrgentAirThreat = profile.enableThreatAntiAirBoost && hints.enemyAirThreatWeight > 0.25
+            val desiredAa = if (hasUrgentAirThreat) {
+                profile.targetAntiAirTurrets + 2
+            } else if (peacetimeTurretsReady) {
+                min(profile.targetAntiAirTurrets, peacetimeTurretCap)
+            } else {
+                0
+            }
             val totalAa = countLiveAndPending(ownAaTurrets, aaTurretIds)
             if (totalAa < desiredAa) {
                 val rootAa = roster.rootAntiAirTurrets.firstOrNull()
-                if (rootAa != null && (hints.enemyAirThreatWeight > 0.25 || canSpendOnSecondaryP3(AiEconomyBudget.sitePriceOf(rootAa.definition)))) {
-                    val defenseAnchor = selectDefenseAnchor(homeAnchor, ownExtractors, hints.primaryFrontTarget)
+                if (rootAa != null &&
+                    (hasUrgentAirThreat || canSpendOnSecondaryP3(AiEconomyBudget.sitePriceOf(rootAa.definition)))
+                ) {
+                    val defenseAnchor = selectDefenseAnchor(context, observation, homeAnchor, ownExtractors, hints.primaryFrontTarget)
                     tryConstructBuilding(
                         context = context,
                         roster = roster,
@@ -485,10 +552,11 @@ class AiBuildAndProductionPlanner(
             }
 
             val totalGroundDef = countLiveAndPending(ownGroundTurrets, groundTurretIds)
-            if (totalGroundDef < profile.targetGroundTurrets && idleBuilders.isNotEmpty()) {
+            val desiredGroundDef = min(profile.targetGroundTurrets, peacetimeTurretCap)
+            if (peacetimeTurretsReady && totalGroundDef < desiredGroundDef && idleBuilders.isNotEmpty()) {
                 val rootTurret = roster.rootGroundTurrets.firstOrNull()
                 if (rootTurret != null && canSpendOnSecondaryP3(AiEconomyBudget.sitePriceOf(rootTurret.definition))) {
-                    val defenseAnchor = selectDefenseAnchor(homeAnchor, ownExtractors, hints.primaryFrontTarget)
+                    val defenseAnchor = selectDefenseAnchor(context, observation, homeAnchor, ownExtractors, hints.primaryFrontTarget)
                     tryConstructBuilding(
                         context = context,
                         roster = roster,
@@ -508,7 +576,8 @@ class AiBuildAndProductionPlanner(
             }
 
             val totalRepairBays = countLiveAndPending(ownRepairBays, repairBayIds)
-            if (totalRepairBays < profile.targetRepairBays && idleBuilders.isNotEmpty()) {
+            val repairBayReady = budget.isHighFundsSurplus || (ownCombatCount >= 6 && hasUpgradedFactory)
+            if (repairBayReady && totalRepairBays < profile.targetRepairBays && idleBuilders.isNotEmpty()) {
                 val repairEntry = roster.repairBays.firstOrNull { it.isDirectlyConstructible }
                 if (repairEntry != null && canSpendOnSecondaryP3(AiEconomyBudget.sitePriceOf(repairEntry.definition))) {
                     tryConstructBuilding(
@@ -560,7 +629,8 @@ class AiBuildAndProductionPlanner(
         }
 
         if (profile.allowExperimentalUnits && idleBuilders.isNotEmpty() &&
-            (totalExtractors >= 2 || budget.isHighFundsSurplus)
+            ownCompletedFactories.size >= min(3, profile.targetBaseFactories) &&
+            (hasUpgradedExtractor || budget.unreservedCredits >= 30_000.0)
         ) {
             val expFactories = roster.rootFactoriesForCategory(AiFactoryCategory.EXPERIMENTAL)
             val expIds = expFactories.mapTo(HashSet()) { it.unitId }
@@ -568,37 +638,16 @@ class AiBuildAndProductionPlanner(
                 inTransitCountsByType.entries.sumOf { (tid, cnt) -> if (tid in expIds) cnt else 0 }
             if (currentExpCount == 0 && expFactories.isNotEmpty()) {
                 val expFac = expFactories.first()
-                tryConstructBuilding(
-                    context = context,
-                    roster = roster,
-                    observation = observation,
-                    budget = budget,
-                    buildingEntryId = expFac.unitId,
-                    buildingDef = expFac.definition,
-                    role = AiPlacementRole.FACTORY,
-                    priority = AiSpendPriority.P4_HIGH_TECH_AND_STRATEGIC,
-                    baseAnchor = homeAnchor,
-                    threatTarget = hints.primaryFrontTarget,
-                    idleBuilders = idleBuilders,
-                    excludedCells = activeCooldownCells,
-                    sink = sink,
-                )
-            }
-        }
-
-        // Strict `noNukes` compliance: NEVER build nuke launchers or anti-nuke silos when `context.rules.noNukes == true`
-        if (context.rules.nukesEnabled && idleBuilders.isNotEmpty()) {
-            if (profile.allowAntiNuke && countLiveAndPending(ownAntiNukes, antiNukeIds) == 0) {
-                val antiNuke = roster.antiNukeInterceptors.firstOrNull { it.isDirectlyConstructible }
-                if (antiNuke != null) {
+                val expPrice = AiEconomyBudget.sitePriceOf(expFac.definition)
+                if (budget.isInfiniteBypass || budget.unreservedCredits >= expPrice * 1.45) {
                     tryConstructBuilding(
                         context = context,
                         roster = roster,
                         observation = observation,
                         budget = budget,
-                        buildingEntryId = antiNuke.unitId,
-                        buildingDef = antiNuke.definition,
-                        role = AiPlacementRole.STRATEGIC_SILO,
+                        buildingEntryId = expFac.unitId,
+                        buildingDef = expFac.definition,
+                        role = AiPlacementRole.FACTORY,
                         priority = AiSpendPriority.P4_HIGH_TECH_AND_STRATEGIC,
                         baseAnchor = homeAnchor,
                         threatTarget = hints.primaryFrontTarget,
@@ -608,24 +657,56 @@ class AiBuildAndProductionPlanner(
                     )
                 }
             }
+        }
+
+        // Strict `noNukes` compliance: NEVER build nuke launchers or anti-nuke silos when `context.rules.noNukes == true`
+        if (context.rules.nukesEnabled && idleBuilders.isNotEmpty() &&
+            ownCompletedFactories.size >= min(3, profile.targetBaseFactories)
+        ) {
+            if (profile.allowAntiNuke && countLiveAndPending(ownAntiNukes, antiNukeIds) == 0) {
+                val antiNuke = roster.antiNukeInterceptors.firstOrNull { it.isDirectlyConstructible }
+                if (antiNuke != null) {
+                    val antiPrice = AiEconomyBudget.sitePriceOf(antiNuke.definition)
+                    if (budget.isInfiniteBypass || budget.unreservedCredits >= antiPrice * 1.6) {
+                        tryConstructBuilding(
+                            context = context,
+                            roster = roster,
+                            observation = observation,
+                            budget = budget,
+                            buildingEntryId = antiNuke.unitId,
+                            buildingDef = antiNuke.definition,
+                            role = AiPlacementRole.STRATEGIC_SILO,
+                            priority = AiSpendPriority.P4_HIGH_TECH_AND_STRATEGIC,
+                            baseAnchor = homeAnchor,
+                            threatTarget = hints.primaryFrontTarget,
+                            idleBuilders = idleBuilders,
+                            excludedCells = activeCooldownCells,
+                            sink = sink,
+                        )
+                    }
+                }
+            }
             if (profile.allowOffensiveNukes && countLiveAndPending(ownNukeLaunchers, nukeIds) == 0 && idleBuilders.isNotEmpty()) {
                 val nukeSilo = roster.nukeLaunchers.firstOrNull { it.isDirectlyConstructible }
                 if (nukeSilo != null) {
-                    tryConstructBuilding(
-                        context = context,
-                        roster = roster,
-                        observation = observation,
-                        budget = budget,
-                        buildingEntryId = nukeSilo.unitId,
-                        buildingDef = nukeSilo.definition,
-                        role = AiPlacementRole.STRATEGIC_SILO,
-                        priority = AiSpendPriority.P4_HIGH_TECH_AND_STRATEGIC,
-                        baseAnchor = homeAnchor,
-                        threatTarget = hints.primaryFrontTarget,
-                        idleBuilders = idleBuilders,
-                        excludedCells = activeCooldownCells,
-                        sink = sink,
-                    )
+                    val nukePrice = AiEconomyBudget.sitePriceOf(nukeSilo.definition)
+                    if (budget.isInfiniteBypass || budget.unreservedCredits >= nukePrice * 1.4) {
+                        tryConstructBuilding(
+                            context = context,
+                            roster = roster,
+                            observation = observation,
+                            budget = budget,
+                            buildingEntryId = nukeSilo.unitId,
+                            buildingDef = nukeSilo.definition,
+                            role = AiPlacementRole.STRATEGIC_SILO,
+                            priority = AiSpendPriority.P4_HIGH_TECH_AND_STRATEGIC,
+                            baseAnchor = homeAnchor,
+                            threatTarget = hints.primaryFrontTarget,
+                            idleBuilders = idleBuilders,
+                            excludedCells = activeCooldownCells,
+                            sink = sink,
+                        )
+                    }
                 }
             }
         }
@@ -641,10 +722,13 @@ class AiBuildAndProductionPlanner(
             domainOverride = domainProfile,
             hints = hints,
         )
+        return buildStepContext(freezeSpend = false)
     }
 
     /**
      * Medium-cadence factory safe-rally check & domain-weighted combat unit production (`ENG-P022-003` §3).
+     * Returns the updated intra-step execution context so [AiTacticalModule] shares the exact same budget
+     * and `P0` spend freeze flag (`B-01`).
      */
     fun runRallyAndProductionStep(
         context: AiMatchContext,
@@ -655,7 +739,7 @@ class AiBuildAndProductionPlanner(
         budgetOverride: AiEconomyBudget? = null,
         domainOverride: AiDomainProfile? = null,
         hints: AiTacticalProductionHints = AiTacticalProductionHints.NONE,
-    ) {
+    ): AiStepExecutionContext? {
         val defs = context.unitDefinitions
         val ownCompletedFactories = ArrayList<UnitObservation>()
         val ownCompletedCommandBases = ArrayList<UnitObservation>()
@@ -665,7 +749,7 @@ class AiBuildAndProductionPlanner(
         for (u in observation.units) {
             if (!u.alive || u.ownerPlayerId != context.playerId) continue
             val def = defs[u.typeId] ?: continue
-            if (def.attachmentModule == null && def.building == null && def.builder != null && def.movement.type != MovementType.NONE) {
+            if (isDedicatedEconomyBuilder(roster, def)) {
                 liveBuilderCount += 1
             }
             if (u.constructionProgress < 1f) continue
@@ -675,7 +759,14 @@ class AiBuildAndProductionPlanner(
                 ownCompletedFactories += u
             }
         }
-        if (ownCompletedFactories.isEmpty() && ownCompletedCommandBases.isEmpty()) return
+        if (ownCompletedFactories.isEmpty() && ownCompletedCommandBases.isEmpty()) {
+            return budgetOverride?.let { AiStepExecutionContext(budget = it) }
+        }
+        val liveProducerIds = HashSet<String>(ownCompletedFactories.size + ownCompletedCommandBases.size)
+        for (f in ownCompletedFactories) liveProducerIds += f.unitId
+        for (c in ownCompletedCommandBases) liveProducerIds += c.unitId
+        reservedNextProductByFactoryId.keys.retainAll(liveProducerIds)
+        lastRallyFrontTargetByFactory.keys.retainAll(liveProducerIds)
 
         val budget = budgetOverride ?: AiEconomyBudget.evaluate(context, roster, profile, observation)
         val homeAnchor = ownCompletedCommandBases.firstOrNull()?.position
@@ -712,7 +803,7 @@ class AiBuildAndProductionPlanner(
                 sink = sink,
             )
             if (p0Guard.freezeNonEmergencySpend) {
-                return
+                return AiStepExecutionContext(budget = budget, freezeNonEmergencySpend = true)
             }
         }
 
@@ -727,53 +818,174 @@ class AiBuildAndProductionPlanner(
             forBuildingExpansion = false,
             plannedOrLiveExtractorCount = 0,
         )
-        val maxQueueDepth = if (budget.isHighFundsSurplus) {
-            profile.highFundsFactoryQueueDepth
-        } else {
-            profile.maxFactoryQueueDepth
+        val maxQueueDepth = when {
+            budget.isHighFundsSurplus -> profile.highFundsFactoryQueueDepth
+            budget.unreservedCredits >= 2_600.0 -> profile.maxFactoryQueueDepth
+            else -> 1
         }
-        val orderedFactories = ownCompletedFactories.sortedBy { factoryQueuesById[it.unitId]?.items?.size ?: 0 }
-        for (fac in orderedFactories) {
-            if (fac.unitId in upgradingIds) continue
-            val fDef = defs[fac.typeId] ?: continue
-            val curQueueSize = factoryQueuesById[fac.unitId]?.items?.size ?: 0
-            if (curQueueSize >= maxQueueDepth) continue
+        val readyFactories = ownCompletedFactories
+            .filter { fac ->
+                fac.unitId !in upgradingIds &&
+                    (factoryQueuesById[fac.unitId]?.items?.size ?: 0) < maxQueueDepth
+            }
+            .sortedBy { it.unitId }
+        if (readyFactories.isEmpty()) return AiStepExecutionContext(budget = budget)
 
+        var ownLiveCombatCount = 0
+        var ownLongRangeSiegeCount = 0
+        for (u in observation.units) {
+            if (!u.alive || u.ownerPlayerId != context.playerId) continue
+            val e = roster.combatEntry(u.typeId) ?: continue
+            if (isMainlineCombatEntry(roster, e)) {
+                ownLiveCombatCount += 1
+                if (e.introspection.effectiveMaxAttackRange >= 245.0) {
+                    ownLongRangeSiegeCount += 1
+                }
+            }
+        }
+        var activeProducingFactoryCount = observation.factoryQueues.count { it.items.isNotEmpty() }
+        // Sort upgraded T2+ factories ahead of T1 factories when idle, and rotate within each tier so $350 T1 spam
+        // never starves idle T2+ factories (`landFactoryT2`, `airFactoryT2`, `seaFactoryT2`) of cash for heavy T2 units!
+        val startIdx = Math.floorMod(factoryTurnCursor, readyFactories.size)
+        val cursorRotated = List(readyFactories.size) { offset ->
+            readyFactories[(startIdx + offset) % readyFactories.size]
+        }
+        val rotatedFactories = cursorRotated.sortedByDescending { fac ->
+            val role = roster.factoryEntry(fac.typeId)
+            if ((role?.upgradeDepth ?: 0) > 0 || (role?.tier?.level ?: 1) >= 2) 1 else 0
+        }
+
+        val anyCompletedUpgradedFactory = ownCompletedFactories.any { fac ->
+            val r = roster.factoryEntry(fac.typeId)
+            (r?.upgradeDepth ?: 0) > 0 || (r?.tier?.level ?: 1) >= 2
+        }
+        var stalledSavingForUpgradedUnit = false
+
+        for ((turnIdx, fac) in rotatedFactories.withIndex()) {
+            val fDef = defs[fac.typeId] ?: continue
+            val facRole = roster.factoryEntry(fac.typeId)
+            val isUpgradedFactory = (facRole?.upgradeDepth ?: 0) > 0 || (facRole?.tier?.level ?: 1) >= 2
+            val curQueueSize = factoryQueuesById[fac.unitId]?.items?.size ?: 0
+            if (!isUpgradedFactory && stalledSavingForUpgradedUnit && !budget.isHighFundsSurplus) {
+                continue
+            }
+            // Once a T2+ factory is online and we already field >= 4 combat units, keep upgradeable T1 factories
+            // from draining cash below $2,100 on short-range T1 fodder so T2+ factories & P4 T2 upgrades stay funded!
+            val canThisFactoryUpgrade = selectBestForwardUpgrade(roster, fac.typeId, profile.maxTechTier) != null
+            if (!isUpgradedFactory && canThisFactoryUpgrade && anyCompletedUpgradedFactory && ownLiveCombatCount >= 4 &&
+                !budget.isHighFundsSurplus && budget.unreservedCredits < 2_100.0
+            ) {
+                continue
+            }
             val toQueueCount = if (budget.isHighFundsSurplus) min(2, maxQueueDepth - curQueueSize) else 1
+
             for (slot in 0 until toQueueCount) {
-                val isFirstIdleSlot = (curQueueSize + slot) == 0
-                val candidate = chooseCombatProductForFactory(
+                val isFirstEmpireSlot = activeProducingFactoryCount == 0 && (curQueueSize + slot) == 0 && turnIdx == 0
+                val desired = selectOrHoldDesiredCombatProduct(
                     context = context,
                     roster = roster,
                     profile = profile,
                     domainProfile = domainProfile,
+                    observation = observation,
+                    factoryId = fac.unitId,
                     factoryDef = fDef,
                     budget = budget,
                     hints = hints,
-                    savingFloor = extractorUpgradeSavingFloor,
-                    isIdleProducerFirstSlot = isFirstIdleSlot,
-                ) ?: break
-                val burn = AiEconomyBudget.estimateProductionBurnPerSec(
-                    candidate.definition,
+                )
+                if (desired == null) {
+                    if (turnIdx == 0) {
+                        factoryTurnCursor = (startIdx + 1) % max(1, readyFactories.size)
+                    }
+                    break
+                }
+
+                if (extractorUpgradeSavingFloor > 0.0 &&
+                    budget.unreservedCredits - desired.introspection.cost.toDouble() < extractorUpgradeSavingFloor
+                ) {
+                    if (isUpgradedFactory) stalledSavingForUpgradedUnit = true
+                    break
+                }
+
+                var chosenProduct: AiCombatUnitEntry = desired
+                var burn = AiEconomyBudget.estimateProductionBurnPerSec(
+                    chosenProduct.definition,
                     fDef.production?.speedMultiplier ?: 1f,
                 )
+                var priority = if (chosenProduct.tier == AiUnitTier.EXPERIMENTAL) {
+                    AiSpendPriority.P4_HIGH_TECH_AND_STRATEGIC
+                } else {
+                    AiSpendPriority.P3_CORE_INFRA_AND_PRODUCTION
+                }
+                if (!budget.canAuthorize(chosenProduct.introspection.cost, burn, priority, isFirstEmpireSlot)) {
+                    // Hold cash across steps for naval capital ships, T2+ units, or base-cracking long-range siege (`>= 245px`) once army >= 4!
+                    val worthSavingAcrossSteps = chosenProduct.domain == AiCombatDomain.NAVAL ||
+                        chosenProduct.tier.level >= 2 ||
+                        (chosenProduct.introspection.effectiveMaxAttackRange >= 245.0 && ownLiveCombatCount >= 4 && ownLongRangeSiegeCount < 3)
+                    if (!worthSavingAcrossSteps) {
+                        reservedNextProductByFactoryId.remove(fac.unitId)
+                        val affordableFallback = fDef.production?.unitTypeIds.orEmpty()
+                            .mapNotNull { pid -> roster.combatEntry(pid) }
+                            .filter { e ->
+                                isMainlineCombatEntry(roster, e) &&
+                                    e.tier.level <= profile.maxTechTier.level &&
+                                    (domainProfile.allowOffensiveLandProduction || e.domain != AiCombatDomain.LAND) &&
+                                    !(e.canAttackAir && !e.canAttackLand && !e.canAttackUnderwater) &&
+                                    !(e.domain == AiCombatDomain.AIR && e.tier == AiUnitTier.T1 && e.introspection.maxHp <= 130.0 && roster.factoryEntry(fDef.id)?.category != AiFactoryCategory.AIR) &&
+                                    budget.canAuthorize(
+                                        e.introspection.cost,
+                                        AiEconomyBudget.estimateProductionBurnPerSec(e.definition, fDef.production?.speedMultiplier ?: 1f),
+                                        AiSpendPriority.P3_CORE_INFRA_AND_PRODUCTION,
+                                        isFirstEmpireSlot,
+                                    )
+                            }
+                            .maxByOrNull { it.costEfficiencyScore }
+                        if (affordableFallback != null) {
+                            chosenProduct = affordableFallback
+                            burn = AiEconomyBudget.estimateProductionBurnPerSec(
+                                chosenProduct.definition,
+                                fDef.production?.speedMultiplier ?: 1f,
+                            )
+                            priority = AiSpendPriority.P3_CORE_INFRA_AND_PRODUCTION
+                        } else {
+                            break
+                        }
+                    } else {
+                        if ((turnIdx == 0 || (isUpgradedFactory && curQueueSize == 0)) &&
+                            chosenProduct.introspection.cost <= 2_600L
+                        ) {
+                            stalledSavingForUpgradedUnit = true
+                        }
+                        if (turnIdx == 0 && budget.unreservedCredits < chosenProduct.introspection.cost * 0.75) {
+                            factoryTurnCursor = (startIdx + 1) % max(1, readyFactories.size)
+                        }
+                        break
+                    }
+                }
+
                 val res = sink.submit(
                     ProduceAction(
                         actionId = sink.nextActionId("ai-prod"),
                         actorPlayerId = context.playerId,
                         unitId = fac.unitId,
-                        productionTypeId = candidate.unitId,
+                        productionTypeId = chosenProduct.unitId,
                         unitNonce = nextHex32Nonce(context, observation.stepIndex),
                         world = sink.world,
                     ),
                 )
                 if (res is ActionResult.Accepted) {
-                    budget.recordImmediateSpend(candidate.introspection.cost, burn)
+                    reservedNextProductByFactoryId.remove(fac.unitId)
+                    budget.recordImmediateSpend(chosenProduct.introspection.cost, burn)
+                    if (curQueueSize + slot == 0) activeProducingFactoryCount += 1
+                    if (turnIdx == 0) {
+                        factoryTurnCursor = (startIdx + 1) % max(1, readyFactories.size)
+                    }
                 } else {
+                    reservedNextProductByFactoryId.remove(fac.unitId)
                     break
                 }
             }
         }
+        return AiStepExecutionContext(budget = budget)
     }
 
     private fun configureSafeFactoryRallies(
@@ -1052,6 +1264,12 @@ class AiBuildAndProductionPlanner(
         }
     }
 
+    private enum class BuildAttemptOutcome {
+        ACCEPTED,
+        NO_SITE_OR_BUILDER,
+        BUDGET_HOLD,
+    }
+
     private fun tryConstructBuilding(
         context: AiMatchContext,
         roster: AiRosterIndex,
@@ -1066,14 +1284,40 @@ class AiBuildAndProductionPlanner(
         idleBuilders: MutableList<UnitObservation>,
         excludedCells: MutableSet<Long>,
         sink: AiCommandSink,
-    ): Boolean {
+    ): Boolean = tryConstructBuildingWithOutcome(
+        context = context,
+        roster = roster,
+        observation = observation,
+        budget = budget,
+        buildingEntryId = buildingEntryId,
+        buildingDef = buildingDef,
+        role = role,
+        priority = priority,
+        baseAnchor = baseAnchor,
+        threatTarget = threatTarget,
+        idleBuilders = idleBuilders,
+        excludedCells = excludedCells,
+        sink = sink,
+    ) == BuildAttemptOutcome.ACCEPTED
+
+    private fun tryConstructBuildingWithOutcome(
+        context: AiMatchContext,
+        roster: AiRosterIndex,
+        observation: PlayerObservation,
+        budget: AiEconomyBudget,
+        buildingEntryId: String,
+        buildingDef: UnitDefinition,
+        role: AiPlacementRole,
+        priority: AiSpendPriority,
+        baseAnchor: Position,
+        threatTarget: Position?,
+        idleBuilders: MutableList<UnitObservation>,
+        excludedCells: MutableSet<Long>,
+        sink: AiCommandSink,
+    ): BuildAttemptOutcome {
         val defs = context.unitDefinitions
         val capableBuilders = idleBuilders.filter { b -> defs[b.typeId]?.canConstruct(buildingDef) == true }
-        if (capableBuilders.isEmpty()) return false
-
-        val price = AiEconomyBudget.sitePriceOf(buildingDef)
-        val burn = AiEconomyBudget.estimateConstructionBurnPerSec(buildingDef, defs[capableBuilders.first().typeId])
-        if (!budget.canAuthorize(price, burn, priority)) return false
+        if (capableBuilders.isEmpty()) return BuildAttemptOutcome.NO_SITE_OR_BUILDER
 
         val capableIds = capableBuilders.mapTo(HashSet()) { it.unitId }
         val placement = placementAdvisor.selectBuildingPlacement(
@@ -1086,7 +1330,7 @@ class AiBuildAndProductionPlanner(
             threatDirectionTarget = threatTarget,
             constructorUnitIds = capableIds,
             excludedCells = excludedCells,
-        ) ?: return false
+        ) ?: return BuildAttemptOutcome.NO_SITE_OR_BUILDER
 
         val chosenBuilder = selectBestConnectedBuilder(
             context = context,
@@ -1094,7 +1338,11 @@ class AiBuildAndProductionPlanner(
             buildingDef = buildingDef,
             placement = placement,
             capableBuilders = capableBuilders,
-        ) ?: return false
+        ) ?: return BuildAttemptOutcome.NO_SITE_OR_BUILDER
+
+        val price = AiEconomyBudget.sitePriceOf(buildingDef)
+        val burn = AiEconomyBudget.estimateConstructionBurnPerSec(buildingDef, defs[chosenBuilder.typeId])
+        if (!budget.canAuthorize(price, burn, priority)) return BuildAttemptOutcome.BUDGET_HOLD
 
         val actionId = sink.nextActionId("ai-bld")
         val res = sink.submit(
@@ -1124,13 +1372,13 @@ class AiBuildAndProductionPlanner(
                 lastBuilderPosition = chosenBuilder.position,
                 lastProgressStep = observation.stepIndex,
             )
-            true
+            BuildAttemptOutcome.ACCEPTED
         } else {
             recordSiteFailure(placement.footprintCells, observation.stepIndex, includeHalo = true)
             for ((c, r) in placement.footprintCells) {
                 excludedCells += AiPlacementAdvisor.packCell(c, r)
             }
-            false
+            BuildAttemptOutcome.NO_SITE_OR_BUILDER
         }
     }
 
@@ -1219,19 +1467,25 @@ class AiBuildAndProductionPlanner(
 
         val desiredOrder: List<AiFactoryCategory> = when {
             !domainProfile.hasLandRouteToAnyEnemySpawn && domainProfile.allowSeaFactory -> {
-                // Isolated island / cross-sea map: prioritize SEA and AIR, with ordered fallback to AIR / amphibious LAND
-                // whenever tight coastal geometry cannot fit a seaFactory footprint (`B-01`).
+                // Isolated island / cross-sea map: secure strong naval shipyard presence first, then air, with ordered
+                // fallback (`SEA -> AIR -> LAND`) whenever tight coastal reefs block `seaFactory` (`B-01`).
                 buildList {
-                    if (seaCount == 0) add(AiFactoryCategory.SEA)
-                    if (airCount == 0) add(AiFactoryCategory.AIR)
-                    if (seaCount <= airCount) {
+                    if (seaCount < 2 && !budget.isHighFundsSurplus) {
                         add(AiFactoryCategory.SEA)
                         add(AiFactoryCategory.AIR)
+                        add(AiFactoryCategory.LAND)
                     } else {
-                        add(AiFactoryCategory.AIR)
-                        add(AiFactoryCategory.SEA)
+                        if (seaCount == 0) add(AiFactoryCategory.SEA)
+                        if (airCount == 0) add(AiFactoryCategory.AIR)
+                        if (seaCount <= airCount) {
+                            add(AiFactoryCategory.SEA)
+                            add(AiFactoryCategory.AIR)
+                        } else {
+                            add(AiFactoryCategory.AIR)
+                            add(AiFactoryCategory.SEA)
+                        }
+                        add(AiFactoryCategory.LAND)
                     }
-                    add(AiFactoryCategory.LAND)
                 }
             }
             !domainProfile.hasLandRouteToAnyEnemySpawn && !domainProfile.allowSeaFactory -> {
@@ -1253,11 +1507,16 @@ class AiBuildAndProductionPlanner(
                 }
             }
             else -> {
-                // Pure land map (`allowSeaFactory == false`): NEVER build SEA factories!
+                // Pure land map (`allowSeaFactory == false`): NEVER build SEA factories; build solid LAND/MECH core before AIR!
                 buildList {
                     if (landCount == 0) add(AiFactoryCategory.LAND)
-                    if (airCount == 0 && (landCount >= 1 || budget.isHighFundsSurplus)) add(AiFactoryCategory.AIR)
-                    if (mechCount == 0 && (landCount >= 1 || budget.isHighFundsSurplus)) add(AiFactoryCategory.MECH_OR_SPECIAL)
+                    if (mechCount == 0 && profile.maxTechTier.level >= AiUnitTier.T2.level && (landCount >= 1 || budget.isHighFundsSurplus)) {
+                        add(AiFactoryCategory.MECH_OR_SPECIAL)
+                    }
+                    if (landCount < 2) add(AiFactoryCategory.LAND)
+                    if (airCount == 0 && (landCount + mechCount >= 2 || budget.isHighFundsSurplus)) {
+                        add(AiFactoryCategory.AIR)
+                    }
                     add(AiFactoryCategory.LAND)
                     add(AiFactoryCategory.MECH_OR_SPECIAL)
                     add(AiFactoryCategory.AIR)
@@ -1279,47 +1538,96 @@ class AiBuildAndProductionPlanner(
         return orderedUnique.toList()
     }
 
-    private fun chooseCombatProductForFactory(
+    private fun selectOrHoldDesiredCombatProduct(
         context: AiMatchContext,
         roster: AiRosterIndex,
         profile: BasicAiProfile,
         domainProfile: AiDomainProfile,
+        observation: PlayerObservation,
+        factoryId: String,
         factoryDef: UnitDefinition,
         budget: AiEconomyBudget,
         hints: AiTacticalProductionHints,
-        savingFloor: Double,
-        isIdleProducerFirstSlot: Boolean,
     ): AiCombatUnitEntry? {
         val prodIds = factoryDef.production?.unitTypeIds ?: return null
-        val speedMult = factoryDef.production.speedMultiplier
+        var ownPureAaCount = 0
+        var ownFragileT1AirCount = 0
+        var ownHasNonAirFactory = false
+        for (u in observation.units) {
+            if (!u.alive || u.ownerPlayerId != context.playerId) continue
+            val fRole = roster.factoryEntry(u.typeId)
+            if (fRole != null && fRole.category != AiFactoryCategory.AIR && u.constructionProgress >= 1f) {
+                ownHasNonAirFactory = true
+            }
+            val e = roster.combatEntry(u.typeId) ?: continue
+            if (e.canAttackAir && !e.canAttackLand && !e.canAttackUnderwater) {
+                ownPureAaCount += 1
+            }
+            if (e.domain == AiCombatDomain.AIR && e.tier == AiUnitTier.T1 && e.introspection.maxHp <= 130.0) {
+                ownFragileT1AirCount += 1
+            }
+        }
+        for (fq in observation.factoryQueues) {
+            for (item in fq.items) {
+                val e = roster.combatEntry(item.typeId) ?: continue
+                if (e.domain == AiCombatDomain.AIR && e.tier == AiUnitTier.T1 && e.introspection.maxHp <= 130.0) {
+                    ownFragileT1AirCount += 1
+                }
+            }
+        }
+        val allowPureAntiAirSpecialist = hints.enemyAirThreatWeight >= 0.22 && ownPureAaCount < 2
+        val factoryCanUpgradeToHigherAir = profile.maxTechTier.level >= AiUnitTier.T2.level &&
+            roster.forwardUpgradesFrom(factoryDef.id).isNotEmpty()
+        val capFragileT1Air = ownHasNonAirFactory || factoryCanUpgradeToHigherAir
+        val allowFragileT1Air = !capFragileT1Air || ownFragileT1AirCount < 3
+
+        val maxReasonableCost = if (budget.isInfiniteBypass || budget.isHighFundsSurplus) {
+            Long.MAX_VALUE
+        } else {
+            max(2_200L, (budget.grossIncomePerSecond * 45.0 + budget.unreservedCredits).toLong())
+        }
+
+        val held = reservedNextProductByFactoryId[factoryId]
+        if (held != null && held.unitId in prodIds) {
+            val heldEntry = roster.combatEntry(held.unitId)
+            val isPureAa = heldEntry != null && heldEntry.canAttackAir && !heldEntry.canAttackLand && !heldEntry.canAttackUnderwater
+            val isFragileT1Air = heldEntry != null &&
+                heldEntry.domain == AiCombatDomain.AIR && heldEntry.tier == AiUnitTier.T1 && heldEntry.introspection.maxHp <= 130.0
+            val heldTooLongUnaffordable = (observation.stepIndex - held.reservedAtStep) > 2_100L &&
+                heldEntry != null && budget.unreservedCredits < heldEntry.introspection.cost.toDouble()
+            if (heldEntry != null &&
+                !heldTooLongUnaffordable &&
+                heldEntry.introspection.cost <= maxReasonableCost &&
+                isMainlineCombatEntry(roster, heldEntry) &&
+                (!isPureAa || allowPureAntiAirSpecialist) &&
+                (!isFragileT1Air || allowFragileT1Air) &&
+                heldEntry.tier.level <= profile.maxTechTier.level &&
+                (domainProfile.allowOffensiveLandProduction || heldEntry.domain != AiCombatDomain.LAND)
+            ) {
+                return heldEntry
+            }
+            reservedNextProductByFactoryId.remove(factoryId)
+        }
+
         val scored = ArrayList<Pair<AiCombatUnitEntry, Double>>(prodIds.size)
         var totalWeight = 0.0
 
         for (pid in prodIds) {
             val entry = roster.combatEntry(pid) ?: continue
-            if (entry.isDedicatedScout) continue
+            if (!isMainlineCombatEntry(roster, entry)) continue
             if (entry.tier.level > profile.maxTechTier.level) continue
             if (entry.tier == AiUnitTier.EXPERIMENTAL && !profile.allowExperimentalUnits) continue
             if (!domainProfile.allowOffensiveLandProduction && entry.domain == AiCombatDomain.LAND) continue
+            if (entry.introspection.cost > maxReasonableCost) continue
+
+            val isPureAntiAir = entry.canAttackAir && !entry.canAttackLand && !entry.canAttackUnderwater
+            if (isPureAntiAir && !allowPureAntiAirSpecialist) continue
+            val isFragileT1Air = entry.domain == AiCombatDomain.AIR &&
+                entry.tier == AiUnitTier.T1 && entry.introspection.maxHp <= 130.0
+            if (isFragileT1Air && !allowFragileT1Air) continue
 
             val domWeight = domainProfile.weightFor(entry.domain)
             if (domWeight <= 0.0 && entry.domain != AiCombatDomain.AMPHIBIOUS && entry.domain != AiCombatDomain.AIR) {
-                continue
-            }
-
-            if (savingFloor > 0.0 &&
-                budget.unreservedCredits - entry.introspection.cost.toDouble() < savingFloor
-            ) {
-                continue
-            }
-
-            val burn = AiEconomyBudget.estimateProductionBurnPerSec(entry.definition, speedMult)
-            val priority = if (entry.tier == AiUnitTier.EXPERIMENTAL) {
-                AiSpendPriority.P4_HIGH_TECH_AND_STRATEGIC
-            } else {
-                AiSpendPriority.P3_CORE_INFRA_AND_PRODUCTION
-            }
-            if (!budget.canAuthorize(entry.introspection.cost, burn, priority, isIdleProducerFirstSlot)) {
                 continue
             }
 
@@ -1328,14 +1636,45 @@ class AiBuildAndProductionPlanner(
                 // De-emphasize high-vision low-combat-efficiency recon units in mainline army production
                 weight *= 0.22
             }
-            if (entry.tier.level >= 2 && budget.unreservedCredits >= entry.introspection.cost * 1.8) {
-                weight *= (1.0 + (entry.tier.level - 1) * 0.45)
+            if (entry.introspection.effectiveMinAttackRange > 35.0) {
+                val ownSiegeDeficit = observation.units.count { u ->
+                    u.alive && u.ownerPlayerId == context.playerId &&
+                        (roster.combatEntry(u.typeId)?.introspection?.effectiveMaxAttackRange ?: 0.0) >= 245.0
+                } < 3 && observation.units.count { u ->
+                    u.alive && u.ownerPlayerId == context.playerId &&
+                        roster.combatEntry(u.typeId)?.let { isMainlineCombatEntry(roster, it) } == true
+                } >= 4
+                weight *= if (ownSiegeDeficit && entry.introspection.effectiveMaxAttackRange >= 245.0) 1.55 else 0.42
+            }
+            if (entry.domain == AiCombatDomain.NAVAL &&
+                entry.introspection.maxHp <= 180.0 &&
+                entry.introspection.effectiveMaxAttackRange <= 125.0
+            ) {
+                // De-emphasize short-range light patrol boats/probes in favor of fleet warships & attack submarines
+                weight *= 0.18
+            }
+            if (isPureAntiAir) {
+                weight *= 0.45
+            }
+            if (entry.tier.level >= 2) {
+                val facDepth = roster.factoryEntry(factoryDef.id)?.upgradeDepth ?: 0
+                val upgradeMult = if (facDepth > 0) 5.5 else 2.6
+                weight *= (1.0 + (entry.tier.level - 1) * upgradeMult)
+            } else if ((roster.factoryEntry(factoryDef.id)?.upgradeDepth ?: 0) > 0 &&
+                entry.introspection.effectiveMaxAttackRange < 245.0
+            ) {
+                // Upgraded T2+ factories strongly prefer T2+ heavy armor/gunships & long-range siege over T1 filler!
+                weight *= 0.18
             }
             if (profile.enableThreatAntiAirBoost && hints.enemyAirThreatWeight > 0.15 && entry.canAttackAir) {
                 weight *= (1.0 + hints.enemyAirThreatWeight * 2.2)
             }
-            if (hints.enemySubThreatWeight > 0.15 && entry.canAttackUnderwater) {
-                weight *= (1.0 + hints.enemySubThreatWeight * 2.0)
+            if (hints.enemySubThreatWeight > 0.15) {
+                if (entry.canAttackUnderwater) {
+                    weight *= (1.0 + hints.enemySubThreatWeight * 4.2)
+                } else if (entry.domain == AiCombatDomain.NAVAL) {
+                    weight *= 0.22
+                }
             }
             if (profile.enableDomainCounterComposition && hints.preferredCounterDomain == entry.domain) {
                 weight *= 1.65
@@ -1348,14 +1687,22 @@ class AiBuildAndProductionPlanner(
         }
 
         if (scored.isEmpty() || totalWeight <= 0.0) return null
-        if (scored.size == 1) return scored.first().first
-
-        var roll = context.random.nextDouble() * totalWeight
-        for ((entry, w) in scored) {
-            roll -= w
-            if (roll <= 0.0) return entry
+        val chosen = if (scored.size == 1) {
+            scored.first().first
+        } else {
+            var roll = context.random.nextDouble() * totalWeight
+            var picked = scored.last().first
+            for ((entry, w) in scored) {
+                roll -= w
+                if (roll <= 0.0) {
+                    picked = entry
+                    break
+                }
+            }
+            picked
         }
-        return scored.last().first
+        reservedNextProductByFactoryId[factoryId] = HeldProductReservation(chosen.unitId, observation.stepIndex)
+        return chosen
     }
 
     private fun computeExtractorUpgradeSavingFloor(
@@ -1400,7 +1747,7 @@ class AiBuildAndProductionPlanner(
                         minNextUpgradePrice = edge.price
                     }
                 }
-            } else if (roster.combatEntry(u.typeId)?.isDedicatedScout == false) {
+            } else if (roster.combatEntry(u.typeId)?.let { isMainlineCombatEntry(roster, it) } == true) {
                 ownCombatCount += 1
             }
         }
@@ -1410,22 +1757,58 @@ class AiBuildAndProductionPlanner(
                 minNextUpgradePrice = selectBestForwardUpgrade(roster, rootId, profile.maxTechTier)?.price
             }
         }
-        if (hasActiveExtractorUpgrade || minNextUpgradePrice == null) return 0.0
-
-        val targetThreshold = minNextUpgradePrice.toDouble() + profile.emergencyReserveCredits * 0.50
-        if (forBuildingExpansion) {
-            val effectiveExtractors = max(liveExtractorCount, plannedOrLiveExtractorCount)
-            if (effectiveExtractors < 2) return 0.0
-            if (upgradedExtractorCount == 0) return targetThreshold
-            return if (budget.unreservedCredits >= minNextUpgradePrice * 0.45) targetThreshold else 0.0
+        if (!hasActiveExtractorUpgrade && minNextUpgradePrice != null && upgradedExtractorCount == 0) {
+            val targetThreshold = minNextUpgradePrice.toDouble() + profile.emergencyReserveCredits * 0.50
+            if (forBuildingExpansion) {
+                val effectiveExtractors = max(liveExtractorCount, plannedOrLiveExtractorCount)
+                return if (effectiveExtractors >= 2) targetThreshold else 0.0
+            }
+            if (completedExtractorCount >= 2) {
+                val queuedCombat = observation.factoryQueues.sumOf { it.items.size }
+                if (ownCombatCount + queuedCombat >= 3) {
+                    return targetThreshold
+                }
+            }
         }
 
-        if (completedExtractorCount < 2) return 0.0
-        val queuedCombat = observation.factoryQueues.sumOf { it.items.size }
-        val minUnitsBeforeSaving = if (upgradedExtractorCount == 0) 2 else 5
-        if (ownCombatCount + queuedCombat < minUnitsBeforeSaving) return 0.0
-        val startSavingFraction = if (upgradedExtractorCount == 0) 0.0 else 0.50
-        return if (budget.unreservedCredits >= minNextUpgradePrice * startSavingFraction) targetThreshold else 0.0
+        // Once field army is solid (`>= 6` live combat units) and `>= 2` factories exist, hold briefly for 1st T2 factory upgrade
+        // (and also upgrade any capped T1 AIR factory so it unlocks T2 gunships/jets/bombers instead of sitting idle)!
+        if (!forBuildingExpansion && ownCombatCount >= 6 && profile.maxTechTier.level >= AiUnitTier.T2.level) {
+            var upgradedOrUpgradingFacCount = 0
+            var anyFactoryCurrentlyUpgrading = false
+            var completedFacs = 0
+            var minFacUpgPrice: Long? = null
+            var minAirFacUpgPrice: Long? = null
+            for (u in observation.units) {
+                if (!u.alive || u.ownerPlayerId != context.playerId) continue
+                val fEntry = roster.factoryEntry(u.typeId) ?: continue
+                if (u.unitId in upgradingIds) {
+                    upgradedOrUpgradingFacCount += 1
+                    anyFactoryCurrentlyUpgrading = true
+                } else if (fEntry.upgradeDepth > 0) {
+                    upgradedOrUpgradingFacCount += 1
+                    completedFacs += 1
+                } else if (u.constructionProgress >= 1f) {
+                    completedFacs += 1
+                    val fEdge = selectBestForwardUpgrade(roster, u.typeId, profile.maxTechTier)
+                    if (fEdge != null) {
+                        if (minFacUpgPrice == null || fEdge.price < minFacUpgPrice) {
+                            minFacUpgPrice = fEdge.price
+                        }
+                        if (fEntry.category == AiFactoryCategory.AIR && (minAirFacUpgPrice == null || fEdge.price < minAirFacUpgPrice)) {
+                            minAirFacUpgPrice = fEdge.price
+                        }
+                    }
+                }
+            }
+            if (upgradedOrUpgradingFacCount == 0 && completedFacs >= 2 && minFacUpgPrice != null) {
+                return minFacUpgPrice.toDouble() + profile.emergencyReserveCredits * 1.25
+            }
+            if (!anyFactoryCurrentlyUpgrading && minAirFacUpgPrice != null && ownCombatCount >= 7) {
+                return minAirFacUpgPrice.toDouble() + profile.emergencyReserveCredits * 1.25
+            }
+        }
+        return 0.0
     }
 
     private fun selectBestForwardUpgrade(
@@ -1459,13 +1842,22 @@ class AiBuildAndProductionPlanner(
             ?: Position(0.0, 0.0)
 
     private fun selectDefenseAnchor(
+        context: AiMatchContext,
+        observation: PlayerObservation,
         homeAnchor: Position,
         extractors: List<UnitObservation>,
         frontTarget: Position?,
     ): Position {
         if (extractors.isEmpty() || frontTarget == null) return homeAnchor
+        val visibleArmedHostiles = observation.units.filter { u ->
+            u.alive && context.isHostile(u.ownerPlayerId) &&
+                (context.unitIntrospections[u.typeId]?.canAttackUnits == true)
+        }
         return extractors
-            .filter { hypot(it.position.x - homeAnchor.x, it.position.y - homeAnchor.y) <= 520.0 }
+            .filter { ext ->
+                hypot(ext.position.x - homeAnchor.x, ext.position.y - homeAnchor.y) <= 440.0 &&
+                    visibleArmedHostiles.none { h -> hypot(h.position.x - ext.position.x, h.position.y - ext.position.y) <= 380.0 }
+            }
             .minByOrNull { hypot(it.position.x - frontTarget.x, it.position.y - frontTarget.y) }
             ?.position ?: homeAnchor
     }
@@ -1520,6 +1912,8 @@ class AiBuildAndProductionPlanner(
             }
             val builder = ownById[pending.builderId]
             if (builder == null) {
+                // Builder died en route to site: blacklist the dangerous site so replacements don't suicide into the same trap!
+                recordSiteFailure(pending.footprintCells, nowStep, includeHalo = true)
                 iter.remove()
                 continue
             }

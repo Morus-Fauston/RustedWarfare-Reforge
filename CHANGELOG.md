@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.7.8 (2026-12-02 20:26)
+
+### 新增
+
+- **小队共享流场攻防推进、海空立体会师与残局自动扫图（`AiTacticalSquadCoordinator`）**：
+  - 落地按机动域分组（陆地/两栖/海军/空军）的集结成军与推进协调器，进攻与回防统一经 `AiCommandSink.submitGroupAttackMove` 复用七期共享流场与并排落位；对出厂重叠脚印做连通域近邻锚点解析、对受阻陆地/海岸建筑目标优先吸附已探索可通航岸线水格，并结合前线视野清场即时转火与 `5×5` 扇区轮巡扫图实现永不主动投降的自然完赛清场；
+  - 落地记忆迷雾（`MEMORY`）与硬核迷雾（`NONE`）下的零透视主动探图与记忆目标视野核验驱逐，基地处于武装袭扰时仅保留专用无武装侦察继续探图、保护主战单位留守回防。
+- **基地多威胁回防、2v2 人类盟友跟团与特种战术反应（`AiTacticalSquadCoordinator`、`BasicSkirmishAiController`、`AiBuildAndProductionPlanner`、`AiPlacementAdvisor`、`AiEconomyBudget`）**：
+  - 实现警戒圈内多威胁紧迫度排序与可交战预筛（降权无武装侦察机、跳过本方暂无克制域兵力的跨域目标，防止单一侦察机或孤机瘫痪地面回防）以及按入侵价值按比例抽调的周边回防；
+  - 实现 2v2 人类盟友交火区识别（`AllyCombatZone`）：在不强拉远端已出征大军折返的前提下，仅对可达且能攻击交火敌军的待命就绪编队下调集结阈值协同跟团；
+  - 实现防空/反潜威胁指数平滑与克制倾向反馈至排产、核弹造弹/安全射程零友伤发射（兼容直发 `groundLaunch` 模组）与反核补弹并严守 `noNukes` 禁令、实验挂载母体两步选槽按 DPS/防空威胁安装炮塔并在装妥武器后自动归队出征、潜艇浮潜态势切换，以及 `HARD` 高价值残血单位回撤 `repairbay` 光环回血（攻城期间不横跨全图撤离）与工兵自动维修受损建筑/高价单位及外矿补防；
+  - 通过共享 `AiStepExecutionContext` 统一同拍慢/中频的可变 `AiEconomyBudget`、`P0` 零建造者消费冻结与本拍已分派工兵集合，并以 `isDedicatedEconomyBuilder` / `isMainlineCombatEntry` 统一自省角色边界（避免同拍工兵指令踩踏、在途本金预留击穿及非建造纳米单位干扰 `P0` 保底）。
+
+### 技术
+
+- **战术攻防、海空完赛、双雾探图、特种反应与审阅加固单测**：新增核心 AI 战术与特种反应无头测试套件（覆盖陆地发育推进与残局扫图自然完赛零 `SurrenderAction` 零单车 `AttackMoveAction` 绕过、跨海海岛海空立体推进自然完赛、记忆/硬核迷雾主动探图零黑雾透视、基地多威胁回防与 2v2 盟友协同边界、防空威胁反馈与核武/反核/`noNukes`/实验母体装塔出征/`HARD` 回修、同拍预算与工兵防踩踏、`robotCrab` `P0` 保底、工兵主动维修及同种子全战术逐拍确定性一致）；通过全量 `:core:test`（465 套件 1772/1772）、`NavigationModuleArchitectureGuardTest` 与双根 `workspace_layout.py`（`core/navigation/**` 与 `phase-seven-sandbox/**` 零改动），经独立全新上下文非作者代码整审与定向复核 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.7.7 (2026-12-02 16:17)
 
 ### 新增

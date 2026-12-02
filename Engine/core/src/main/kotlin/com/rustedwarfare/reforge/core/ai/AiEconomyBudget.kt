@@ -86,7 +86,7 @@ class AiEconomyBudget private constructor(
         upfrontOrSitePrice: Long,
         candidateBurnPerSecond: Double,
         priority: AiSpendPriority,
-        isIdleProducerFirstSlot: Boolean = false,
+        isFirstEmpireProductionSlot: Boolean = false,
     ): Boolean {
         val price = max(0L, upfrontOrSitePrice).toDouble()
         if (isInfiniteBypass) {
@@ -113,23 +113,23 @@ class AiEconomyBudget private constructor(
         val requiredPostSpendReserve = when (priority) {
             AiSpendPriority.P2_ECONOMY_UPGRADE -> emergencyReserveCredits * 0.50
             AiSpendPriority.P3_CORE_INFRA_AND_PRODUCTION -> emergencyReserveCredits
-            AiSpendPriority.P4_HIGH_TECH_AND_STRATEGIC -> emergencyReserveCredits * 1.35
+            AiSpendPriority.P4_HIGH_TECH_AND_STRATEGIC -> emergencyReserveCredits * 1.20
             AiSpendPriority.P0_EMERGENCY_BUILDER, AiSpendPriority.P1_RESOURCE_EXTRACTOR -> 0.0
         }
         if (available - price < requiredPostSpendReserve) {
             return false
         }
 
-        // Economy upgrades (`P2`) and the first unit slot of an otherwise-idle factory (`curQueueSize == 0`)
-        // pay 100% upfront after subtracting all in-transit build reservations, so they never stall builders.
+        // Economy upgrades (`P2`) and the lead production slot when zero factories are currently producing
+        // pay 100% upfront after subtracting all in-transit builder reservations, ensuring factories never sit all-empty.
         if (priority == AiSpendPriority.P2_ECONOMY_UPGRADE ||
-            (priority == AiSpendPriority.P3_CORE_INFRA_AND_PRODUCTION && isIdleProducerFirstSlot)
+            (priority == AiSpendPriority.P3_CORE_INFRA_AND_PRODUCTION && isFirstEmpireProductionSlot)
         ) {
             return true
         }
 
-        // Abundant cash relative to item price (> 2.2x + reserve) safely absorbs upfront purchase
-        if (available >= price * 2.2 + emergencyReserveCredits) {
+        // Comfortable cash cushion above item price (> 1.35x + reserve, after all in-transit build reservations) safely absorbs upfront purchase
+        if (available >= price * 1.35 + emergencyReserveCredits) {
             return true
         }
 
