@@ -23,6 +23,8 @@ internal data class SubmersibleRuntime(
     var surfacePresentation: Boolean = true,
     var amphibiousState: AmphibiousJetState? = null,
 ) {
+    internal var ownerEpoch: Long = 0L
+
     companion object {
         fun initial(definition: UnitDefinition, height: Double): SubmersibleRuntime? {
             val sub = SubmarineMotion.isSubmersible(definition)
@@ -48,6 +50,8 @@ internal data class FlightRuntime(
     var sinkSpeed: Float = 0f,
     var waterSettled: Boolean = false,
 ) {
+    internal var ownerEpoch: Long = 0L
+
     companion object {
         val ZERO_POS = Position(0.0, 0.0)
 
@@ -79,6 +83,8 @@ internal data class BuilderRuntime(
     var productionSide: Boolean = false,
     var factoryRally: Position? = null,
 ) {
+    internal var ownerEpoch: Long = 0L
+
     companion object {
         fun initial(definition: UnitDefinition, constructionProgress: Float = 1f): BuilderRuntime? {
             if (constructionProgress == 1f &&
@@ -110,6 +116,8 @@ internal data class AttachmentRuntime(
     var blinkUnlocked: Boolean = false,
     var spiderBlink: SpiderBlink? = null,
 ) {
+    internal var ownerEpoch: Long = 0L
+
     companion object {
         val DEFAULT_INTERCEPTOR = AttachmentInterceptorState()
 
@@ -146,6 +154,8 @@ internal data class SpecialSystemsRuntime(
     var exhibitionHoldPosition: Boolean = false,
     var exhibitionKeepAlive: Boolean = false,
 ) {
+    internal var ownerEpoch: Long = 0L
+
     fun forkCopy(): SpecialSystemsRuntime = copy(pointDefense = pointDefense?.copy())
 
     companion object {
@@ -225,13 +235,11 @@ internal data class MutableUnit(
     val objectId: Long? = null,
     val updateKey: String = unitId,
     var birthRemaining: Float = 0f,
-    var bodyReversing: Boolean = false,
+    /** Packed per-unit boolean state flags (`bodyReversing`, `overLiquid`, `deathPending`). */
+    var stateFlags: Int = 0,
     /** Custom instance j; retained when the normal locomotion-aim gate is closed. */
     var terrainSpeedMultiplier: Double = 1.0,
-    var overLiquid: Boolean = false,
     var lastAttackPathAttemptStep: Long? = null,
-    /** Native cj writes health first; the subsequent base health update dispatches death. */
-    var deathPending: Boolean = false,
     var taskQueue: UnitTaskQueue = UnitTaskQueue(),
     var attackCommand: ManualAttackCommand? = null,
     var combat: MutableCombat? = definition.combat?.let { MutableCombat(heading) },
@@ -268,22 +276,149 @@ internal data class MutableUnit(
         check(index in slots.indices) { "Unknown named weapon slot '$name' for ${definition.id}" }
         return slots[index]
     }
-    private fun ensureSubmersible(): SubmersibleRuntime = submersibleRuntime ?: SubmersibleRuntime(
-        surfacePresentation = !SubmarineMotion.isSubmersible(definition) || height >= UnitLocomotion.SUBMERGED_DEPTH,
-        amphibiousState = if (definition.amphibiousJet != null) AmphibiousJetState() else null,
-    ).also { submersibleRuntime = it }
+    internal var copyEpoch: Long = 0L
 
-    private fun ensureFlight(): FlightRuntime = flightRuntime ?: FlightRuntime(
-        rotorHeightOffset = if (definition.rotor == null) 0.0 else 0.1,
-    ).also { flightRuntime = it }
+    var bodyReversing: Boolean
+        get() = (stateFlags and FLAG_BODY_REVERSING) != 0
+        set(value) {
+            stateFlags = if (value) stateFlags or FLAG_BODY_REVERSING else stateFlags and FLAG_BODY_REVERSING.inv()
+        }
 
-    private fun ensureBuilder(): BuilderRuntime = builderRuntime ?: BuilderRuntime().also { builderRuntime = it }
+    var overLiquid: Boolean
+        get() = (stateFlags and FLAG_OVER_LIQUID) != 0
+        set(value) {
+            stateFlags = if (value) stateFlags or FLAG_OVER_LIQUID else stateFlags and FLAG_OVER_LIQUID.inv()
+        }
 
-    private fun ensureAttachment(): AttachmentRuntime = attachmentRuntime ?: AttachmentRuntime().also { attachmentRuntime = it }
+    /** Native cj writes health first; the subsequent base health update dispatches death. */
+    var deathPending: Boolean
+        get() = (stateFlags and FLAG_DEATH_PENDING) != 0
+        set(value) {
+            stateFlags = if (value) stateFlags or FLAG_DEATH_PENDING else stateFlags and FLAG_DEATH_PENDING.inv()
+        }
 
-    private fun ensureSpecial(): SpecialSystemsRuntime = specialRuntime ?: SpecialSystemsRuntime().also { specialRuntime = it }
+    private fun ensureSubmersible(): SubmersibleRuntime {
+        val cur = submersibleRuntime
+        if (cur == null) {
+            return SubmersibleRuntime(
+                surfacePresentation = !SubmarineMotion.isSubmersible(definition) || height >= UnitLocomotion.SUBMERGED_DEPTH,
+                amphibiousState = if (definition.amphibiousJet != null) AmphibiousJetState() else null,
+            ).also {
+                it.ownerEpoch = copyEpoch
+                submersibleRuntime = it
+            }
+        }
+        if (cur.ownerEpoch != copyEpoch) {
+            return cur.copy().also {
+                it.ownerEpoch = copyEpoch
+                submersibleRuntime = it
+            }
+        }
+        return cur
+    }
 
-    fun forkCopy(): MutableUnit {
+    private fun ensureFlight(): FlightRuntime {
+        val cur = flightRuntime
+        if (cur == null) {
+            return FlightRuntime(
+                rotorHeightOffset = if (definition.rotor == null) 0.0 else 0.1,
+            ).also {
+                it.ownerEpoch = copyEpoch
+                flightRuntime = it
+            }
+        }
+        if (cur.ownerEpoch != copyEpoch) {
+            return cur.copy().also {
+                it.ownerEpoch = copyEpoch
+                flightRuntime = it
+            }
+        }
+        return cur
+    }
+
+    private fun ensureBuilder(): BuilderRuntime {
+        val cur = builderRuntime
+        if (cur == null) {
+            return BuilderRuntime().also {
+                it.ownerEpoch = copyEpoch
+                builderRuntime = it
+            }
+        }
+        if (cur.ownerEpoch != copyEpoch) {
+            return cur.copy().also {
+                it.ownerEpoch = copyEpoch
+                builderRuntime = it
+            }
+        }
+        return cur
+    }
+
+    private fun ensureAttachment(): AttachmentRuntime {
+        val cur = attachmentRuntime
+        if (cur == null) {
+            return AttachmentRuntime().also {
+                it.ownerEpoch = copyEpoch
+                attachmentRuntime = it
+            }
+        }
+        if (cur.ownerEpoch != copyEpoch) {
+            return cur.copy().also {
+                it.ownerEpoch = copyEpoch
+                attachmentRuntime = it
+            }
+        }
+        return cur
+    }
+
+    private fun ensureSpecial(): SpecialSystemsRuntime {
+        val cur = specialRuntime
+        if (cur == null) {
+            return SpecialSystemsRuntime().also {
+                it.ownerEpoch = copyEpoch
+                specialRuntime = it
+            }
+        }
+        if (cur.ownerEpoch != copyEpoch) {
+            return cur.forkCopy().also {
+                it.ownerEpoch = copyEpoch
+                specialRuntime = it
+            }
+        }
+        return cur
+    }
+
+    /** Returns an epoch-isolated mutable [MutablePointDefense] for in-place energy/exhaustion writes. */
+    internal fun ensureMutablePointDefense(): MutablePointDefense? {
+        if (specialRuntime?.pointDefense == null) return null
+        return ensureSpecial().pointDefense
+    }
+
+    internal fun ensureBuilderForConversion(target: UnitDefinition) {
+        if (target.builder == null) {
+            builderRuntime = null
+        } else {
+            val cur = builderRuntime
+            if (cur == null) {
+                builderRuntime = BuilderRuntime.initial(target)?.also { it.ownerEpoch = copyEpoch }
+            } else if (cur.ownerEpoch != copyEpoch) {
+                builderRuntime = cur.copy().also { it.ownerEpoch = copyEpoch }
+            }
+        }
+    }
+
+    /**
+     * Per-step COW unit fork (`ENG-P024-003` Top 3): shares all 5 sub-runtimes by reference and
+     * marks them with [SHARED_OWNER_EPOCH] (`-1L`) so BOTH the source unit (e.g., live unit after
+     * a mid-step `MovementPlanningCoordinator` snapshot) AND the forked copy clone on first write,
+     * preserving 100% snapshot isolation and atomic step rollback while eliminating 70%+ sub-runtime
+     * allocations on stationary buildings and regular ground units.
+     */
+    fun forkCopy(nextEpoch: Long = copyEpoch + 1L): MutableUnit {
+        submersibleRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
+        flightRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
+        builderRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
+        attachmentRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
+        specialRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
         val clonedCombat = combat?.copy()
         val clonedNamed = namedWeaponSlots?.let { weapons ->
             Array(weapons.size) { i ->
@@ -294,12 +429,19 @@ internal data class MutableUnit(
         return copy(
             combat = clonedCombat,
             namedWeaponSlots = clonedNamed,
-            submersibleRuntime = submersibleRuntime?.copy(),
-            flightRuntime = flightRuntime?.copy(),
-            builderRuntime = builderRuntime?.copy(),
-            attachmentRuntime = attachmentRuntime?.copy(),
-            specialRuntime = specialRuntime?.forkCopy(),
-        )
+            submersibleRuntime = submersibleRuntime,
+            flightRuntime = flightRuntime,
+            builderRuntime = builderRuntime,
+            attachmentRuntime = attachmentRuntime,
+            specialRuntime = specialRuntime,
+        ).also { it.copyEpoch = nextEpoch }
+    }
+
+    private companion object {
+        const val SHARED_OWNER_EPOCH: Long = -1L
+        const val FLAG_BODY_REVERSING: Int = 1 shl 0
+        const val FLAG_OVER_LIQUID: Int = 1 shl 1
+        const val FLAG_DEATH_PENDING: Int = 1 shl 2
     }
 
     var submarineSurfaceIntent: Boolean
@@ -650,7 +792,13 @@ internal data class MutableUnit(
     var pointDefense: MutablePointDefense?
         get() = specialRuntime?.pointDefense
         set(value) {
-            if (specialRuntime == null && value == null) return
+            val cur = specialRuntime
+            if (cur == null && value == null) return
+            if (cur != null && value != null && value === cur.pointDefense && cur.ownerEpoch != copyEpoch) {
+                // Keep the COW-cloned MutablePointDefense instead of overwriting with parent-epoch alias
+                ensureSpecial()
+                return
+            }
             ensureSpecial().pointDefense = value
         }
 

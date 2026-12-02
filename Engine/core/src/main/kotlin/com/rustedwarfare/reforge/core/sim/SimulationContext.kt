@@ -405,6 +405,7 @@ class SimulationContext internal constructor(
         this.scenario = null
         passageAdmission = null
         matchRules.resetCaches()
+        combat.resetCaches()
         steps.reset()
         actionIds.clear()
         observations.reset()
@@ -692,21 +693,7 @@ class SimulationContext internal constructor(
                     prof.addNanos(SimHotspotStage.NAV_PLAN, now - phaseMark)
                     phaseMark = now
                 }
-                val ownerBounds = HashMap<String, DoubleArray>(4)
-                for (u in units.values) {
-                    if (!u.alive || u.carriedBy != null || u.health == null) continue
-                    val own = u.ownerPlayerId
-                    val box = ownerBounds.getOrPut(own) {
-                        doubleArrayOf(Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)
-                    }
-                    val ux = u.position.x
-                    val uy = u.position.y
-                    if (ux < box[0]) box[0] = ux
-                    if (ux > box[1]) box[1] = ux
-                    if (uy < box[2]) box[2] = uy
-                    if (uy > box[3]) box[3] = uy
-                }
-                combat.beginStepOwnerBounds(ownerBounds, units.size)
+                val activeOwners = combat.beginStepOwnerBounds(units.values)
                 spatialIndex.beginStep(canDisplace = ::canDisplaceInContact)
                 if (prof != null) {
                     val now = System.nanoTime()
@@ -838,7 +825,7 @@ class SimulationContext internal constructor(
                     phaseMark = now
                 }
                 val loopTimers = if (prof != null) LongArray(2) else null
-                val hasMultipleAliveOwners = hasHostileOwnerPair(ownerBounds.keys, currentScenario.players)
+                val hasMultipleAliveOwners = hasHostileOwnerPair(activeOwners, currentScenario.players)
                 val reuseIterScratch = !stepUnitIterationScratchInUse
                 val stepUnitsSnapshot: List<MutableUnit> = if (reuseIterScratch) {
                     stepUnitIterationScratchInUse = true
@@ -962,8 +949,12 @@ class SimulationContext internal constructor(
             val corpseCargo = unit.transportState?.passengerIds
             NautilusMotion.advanceCorpse(unit, units, currentScenario.map, step.delta)
             if (corpseCargo != null && unit.transportState?.passengerIds.isNullOrEmpty()) {
-                combat.notifyUnitDisplacedOutsideBounds()
-                for (cid in corpseCargo) units[cid]?.let(spatialIndex::relocate)
+                for (cid in corpseCargo) {
+                    units[cid]?.let { passenger ->
+                        spatialIndex.relocate(passenger)
+                        combat.expandStepOwnerBounds(passenger.ownerPlayerId, passenger.position)
+                    }
+                }
             }
             AaBeamGunship.advanceCorpse(unit, currentScenario.map, step.delta)
             return
@@ -1139,7 +1130,7 @@ class SimulationContext internal constructor(
                         val blocked = Event("movement-blocked", unit.unitId)
                         if (blocked !in pendingEvents) pendingEvents += blocked
                     } else if (unit.position != posBeforeDepen) {
-                        combat.notifyUnitDisplacedOutsideBounds()
+                        combat.expandStepOwnerBounds(unit.ownerPlayerId, unit.position)
                     }
                 }
                 productionLedger = CustomUnitActions.reconcilePostConversion(
@@ -1149,7 +1140,7 @@ class SimulationContext internal constructor(
         }
         val avoidPoseT0 = if (trackAvoid) System.nanoTime() else 0L
         if (unit.definition.blink != null && unit.blinkCooldownUntil > blinkCooldown) {
-            combat.notifyUnitDisplacedOutsideBounds()
+            combat.expandStepOwnerBounds(unit.ownerPlayerId, unit.position)
             commands.resumeProductionRoute(unit, currentScenario.map, step.stepIndex)
         } else if (!fourLegged && !holdShowcasePose) {
             movementPlanning.updateUnit(
@@ -1204,13 +1195,21 @@ class SimulationContext internal constructor(
             if (passengersBeforeUnload != null) {
                 val remaining = unit.transportState?.passengerIds.orEmpty()
                 if (remaining.size < passengersBeforeUnload.size) {
-                    combat.notifyUnitDisplacedOutsideBounds()
                     for (pid in passengersBeforeUnload) {
                         if (pid !in remaining) {
                             val unloaded = units[pid]
                             if (unloaded != null) {
                                 spatialIndex.relocate(unloaded)
-                                for (cid in unloaded.attachmentIds.values) units[cid]?.let(spatialIndex::relocate)
+                                combat.expandStepOwnerBounds(unloaded.ownerPlayerId, unloaded.position)
+                                if (unloaded.nativeTransportPlacement) {
+                                    steps.current.hasVisibilityMetadataUnits = true
+                                }
+                                for (cid in unloaded.attachmentIds.values) {
+                                    units[cid]?.let { child ->
+                                        spatialIndex.relocate(child)
+                                        combat.expandStepOwnerBounds(child.ownerPlayerId, child.position)
+                                    }
+                                }
                             }
                         }
                     }

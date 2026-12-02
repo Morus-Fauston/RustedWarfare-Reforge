@@ -262,6 +262,68 @@ internal object CombatTargetQuery {
         return if (armed == null || armedDistance >= attackRange * attackRange) any else armed
     }
 
+    /**
+     * Zero-allocation exact equivalent of `patrolEnemy(actor, spatialIndex.queryAllLayersCenterBox(...), ...)`
+     * breaking exact float distance ties by ascending `updateKey` (matching `UNIT_KEY_COMPARATOR` order).
+     */
+    fun patrolEnemyInSpatialIndex(
+        actor: MutableUnit,
+        spatialIndex: WorldSpatialIndex,
+        players: List<Player>,
+        map: MapDefinition,
+        vision: VisionSnapshot?,
+    ): MutableUnit? {
+        actor.definition.combat ?: return null
+        val actorOwner = actor.ownerPlayerId
+        val actorTeam = teamId(actor, players)
+        val range = maxOf(UnitCombat.range(actor).toFloat() + 110f, 190f)
+        val searchRange = range.toDouble() + 1.0
+        var anyDistance = range * range + 1f
+        var armedDistance = anyDistance
+        var any: MutableUnit? = null
+        var armed: MutableUnit? = null
+        val actorX = actor.position.x.toFloat()
+        val actorY = actor.position.y.toFloat()
+        val mapWorldWidth = map.widthTiles.toDouble() * map.tileWidth
+        val mapWorldHeight = map.heightTiles.toDouble() * map.tileHeight
+        spatialIndex.forEachInAllLayersCenterBoxUnordered(actor.position, searchRange) { candidate ->
+            if (!candidate.alive || candidate.carriedBy != null || candidate.health == null) return@forEachInAllLayersCenterBoxUnordered
+            if (candidate.ownerPlayerId == actorOwner) return@forEachInAllLayersCenterBoxUnordered
+            if (actorTeam != null && teamId(candidate, players) == actorTeam) return@forEachInAllLayersCenterBoxUnordered
+            if (!canAttackAirCategory(actor, candidate, map)) return@forEachInAllLayersCenterBoxUnordered
+            if (vision != null) {
+                val cPos = candidate.position
+                if (!MapBounds.contains(mapWorldWidth, mapWorldHeight, cPos, 0.0) ||
+                    !vision.contains(
+                        MapBounds.cell(cPos.x, map.tileWidth, map.widthTiles),
+                        MapBounds.cell(cPos.y, map.tileHeight, map.heightTiles),
+                    )
+                ) return@forEachInAllLayersCenterBoxUnordered
+            }
+            val dx = actorX - candidate.position.x.toFloat()
+            val dy = actorY - candidate.position.y.toFloat()
+            if (!(kotlin.math.abs(dx) <= range) || !(kotlin.math.abs(dy) <= range)) return@forEachInAllLayersCenterBoxUnordered
+            val distance = dx * dx + dy * dy
+            val curAny = any
+            if (distance < anyDistance || (distance == anyDistance && curAny != null && candidate.updateKey < curAny.updateKey)) {
+                anyDistance = distance
+                any = candidate
+            }
+            val combat = candidate.definition.combat
+            if (combat != null && combat.attackRange > 0.0 &&
+                (combat.projectile.directDamage > 0.0 || (combat.projectile.ground?.areaDamage ?: 0f) > 0f)
+            ) {
+                val curArmed = armed
+                if (distance < armedDistance || (distance == armedDistance && curArmed != null && candidate.updateKey < curArmed.updateKey)) {
+                    armedDistance = distance
+                    armed = candidate
+                }
+            }
+        }
+        val attackRange = UnitCombat.range(actor).toFloat()
+        return if (armed == null || armedDistance >= attackRange * attackRange) any else armed
+    }
+
     fun patrolDistanceSquared(actor: MutableUnit, target: MutableUnit): Float {
         val x = actor.position.x.toFloat() - target.position.x.toFloat()
         val y = actor.position.y.toFloat() - target.position.y.toFloat()

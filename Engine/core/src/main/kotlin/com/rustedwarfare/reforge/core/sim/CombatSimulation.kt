@@ -23,9 +23,21 @@ import com.rustedwarfare.reforge.core.navigation.*
 internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
     private var cachedTeamsPlayers: List<Player>? = null
     private var cachedTeamsByPlayer: Map<String, String?> = emptyMap()
-    private var stepOwnerBounds: Map<String, DoubleArray>? = null
+    private var stepOwnerBounds: MutableMap<String, DoubleArray>? = null
     private var stepInitialUnitCount: Int = -1
+    private val stepOwnerBoundsScratch = HashMap<String, DoubleArray>(16)
     private val namedWeaponCandidateScratch = ArrayList<MutableUnit>(32)
+    private val areaTargetScratch = ArrayList<MutableUnit>(32)
+    private var areaTargetScratchInUse: Boolean = false
+    private val retargetCandidateScratch = ArrayList<MutableUnit>(16)
+    private val beamOffsetsScratch = HashMap<String, Position>(4)
+    private val trackedProjectileTargetsScratch = LongObjectTable<MutableProjectile>(64)
+    private var reusableNamedWeaponFrame: NamedWeaponFrame? = null
+    private var activeNamedWeaponActor: MutableUnit? = null
+    private val preboundNamedWeaponFire: (MutableUnit, MutableCombat, CombatProfile, Double, NamedWeaponDefinition, Int) -> Unit =
+        { target, state, weapon, delay, definition, slotIndex ->
+            fireWeapon(checkNotNull(activeNamedWeaponActor), target, state, weapon, delay, definition, slotIndex)
+        }
 
     private companion object {
         val UNIT_KEY_COMPARATOR: Comparator<MutableUnit> = Comparator { a, b -> a.updateKey.compareTo(b.updateKey) }
@@ -38,19 +50,115 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         }
     }
 
-    internal fun beginStepOwnerBounds(ownerBounds: Map<String, DoubleArray>, initialUnitCount: Int) {
-        stepOwnerBounds = ownerBounds
-        stepInitialUnitCount = initialUnitCount
+    internal fun beginStepOwnerBounds(units: Collection<MutableUnit>): Set<String> {
+        val bounds = stepOwnerBoundsScratch
+        for (box in bounds.values) {
+            box[0] = Double.POSITIVE_INFINITY
+            box[1] = Double.NEGATIVE_INFINITY
+            box[2] = Double.POSITIVE_INFINITY
+            box[3] = Double.NEGATIVE_INFINITY
+        }
+        val activeOwners = HashSet<String>(bounds.size * 2 + 4)
+        for (u in units) {
+            if (!u.alive || u.carriedBy != null || u.health == null) continue
+            val own = u.ownerPlayerId
+            activeOwners.add(own)
+            val box = bounds[own] ?: DoubleArray(4).also {
+                it[0] = Double.POSITIVE_INFINITY
+                it[1] = Double.NEGATIVE_INFINITY
+                it[2] = Double.POSITIVE_INFINITY
+                it[3] = Double.NEGATIVE_INFINITY
+                bounds[own] = it
+            }
+            val ux = u.position.x
+            val uy = u.position.y
+            if (ux < box[0]) box[0] = ux
+            if (ux > box[1]) box[1] = ux
+            if (uy < box[2]) box[2] = uy
+            if (uy > box[3]) box[3] = uy
+        }
+        // Drop stale owners with no live units this step so empty boxes never hold +Inf/-Inf
+        if (bounds.size > activeOwners.size) {
+            bounds.keys.retainAll(activeOwners)
+        }
+        stepOwnerBounds = bounds
+        stepInitialUnitCount = units.size
+        return bounds.keys
     }
 
-    internal fun notifyUnitDisplacedOutsideBounds() {
-        stepOwnerBounds = null
+    /**
+     * Incrementally expands [stepOwnerBounds] for a displaced or newly spawned unit instead of
+     * nulling the whole map for the remainder of the step (`ENG-P024-003` Top 4).
+     */
+    internal fun expandStepOwnerBounds(ownerPlayerId: String, position: Position) {
+        val bounds = stepOwnerBounds ?: return
+        val box = bounds[ownerPlayerId] ?: DoubleArray(4).also {
+            it[0] = position.x
+            it[1] = position.x
+            it[2] = position.y
+            it[3] = position.y
+            bounds[ownerPlayerId] = it
+            return
+        }
+        val ux = position.x
+        val uy = position.y
+        if (ux < box[0]) box[0] = ux
+        if (ux > box[1]) box[1] = ux
+        if (uy < box[2]) box[2] = uy
+        if (uy > box[3]) box[3] = uy
     }
 
     internal fun endStepOwnerBounds() {
         stepOwnerBounds = null
         stepInitialUnitCount = -1
     }
+
+    internal fun resetCaches() {
+        cachedTeamsPlayers = null
+        cachedTeamsByPlayer = emptyMap()
+        stepOwnerBounds = null
+        stepInitialUnitCount = -1
+        stepOwnerBoundsScratch.clear()
+        namedWeaponCandidateScratch.clear()
+        areaTargetScratch.clear()
+        areaTargetScratchInUse = false
+        retargetCandidateScratch.clear()
+        beamOffsetsScratch.clear()
+        trackedProjectileTargetsScratch.clear()
+        reusableNamedWeaponFrame = null
+        activeNamedWeaponActor = null
+    }
+
+    /**
+     * Fast coarse hostile AABB rejection check shared by [CombatSimulation] and [TacticalTaskDriver]
+     * (`ENG-P024-003` Top 2 / Top 4). Returns `true` conservatively whenever bounds are unavailable
+     * or unit count grew via an untracked path.
+     */
+    internal fun hasHostileOwnerBoxInRange(
+        actorOwnerId: String,
+        actorTeamId: String?,
+        center: Position,
+        rangeWithMargin: Double,
+        players: List<Player>,
+    ): Boolean {
+        val ownerBoxes = stepOwnerBounds ?: return true
+        if (runtime.currentStepState.units.size != stepInitialUnitCount) return true
+        val cx = center.x
+        val cy = center.y
+        val teams = if (actorTeamId != null) teamsByPlayer(players) else emptyMap()
+        for ((otherOwner, box) in ownerBoxes) {
+            if (otherOwner == actorOwnerId) continue
+            if (actorTeamId != null && teams[otherOwner] == actorTeamId) continue
+            if (cx >= box[0] - rangeWithMargin && cx <= box[1] + rangeWithMargin &&
+                cy >= box[2] - rangeWithMargin && cy <= box[3] + rangeWithMargin
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    internal fun isStepOwnerBoundsActiveForTest(): Boolean = stepOwnerBounds != null
 
     private fun teamsByPlayer(players: List<Player>): Map<String, String?> {
         if (cachedTeamsPlayers !== players) {
@@ -142,12 +250,17 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
     fun acquirePatrolTarget(unit: MutableUnit): MutableUnit? {
         val input = checkNotNull(runtime.currentScenario)
         val searchRange = maxOf(UnitCombat.range(unit).toFloat() + 110f, 190f).toDouble() + 1.0
-        return CombatTargetQuery.patrolEnemy(
-            unit,
-            runtime.currentStepState.spatialIndex.queryAllLayersCenterBox(unit.position, searchRange),
-            input.players,
-            { playerId, pos -> runtime.isVisibleTo(playerId, pos) },
-            input.map,
+        val ownTeam = CombatTargetQuery.teamId(unit, input.players)
+        if (!hasHostileOwnerBoxInRange(unit.ownerPlayerId, ownTeam, unit.position, searchRange + 64.0, input.players)) {
+            return null
+        }
+        val vision = runtime.visionFor(unit.ownerPlayerId)
+        return CombatTargetQuery.patrolEnemyInSpatialIndex(
+            actor = unit,
+            spatialIndex = runtime.currentStepState.spatialIndex,
+            players = input.players,
+            map = input.map,
+            vision = vision,
         )
     }
 
@@ -345,28 +458,46 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             }
             val weaponCandidates: List<MutableUnit> = if (patrol && unit.primaryCombatTargetId == null) emptyList() else scratch
             val unitBeams = runtime.currentStepState.activeBeamsBySource[unit.unitId]
-            val beamOffsets = if (unitBeams.isNullOrEmpty()) emptyMap()
-            else HashMap<String, Position>(unitBeams.size * 2).apply {
+            val beamOffsets: Map<String, Position> = if (unitBeams.isNullOrEmpty()) {
+                emptyMap()
+            } else {
+                beamOffsetsScratch.clear()
                 for ((name, beam) in unitBeams) {
-                    if (beam.alive && name.isNotEmpty()) put(name, beam.offset)
+                    if (beam.alive && name.isNotEmpty()) beamOffsetsScratch[name] = beam.offset
                 }
+                beamOffsetsScratch
             }
-            NamedWeaponRuntime.advance(
-                unit,
-                NamedWeaponFrame(
-                    contract.worldSeed,
-                    runtime.currentStepState.combatFrame,
-                    delta,
-                    input.players,
-                    runtime.currentStepState.units,
-                    weaponCandidates,
-                    primary,
-                    manual,
-                    input.map,
-                    beamOffsets,
-                ),
-            ) { target, state, weapon, delay, definition, slotIndex ->
-                fireWeapon(unit, target, state, weapon, delay, definition, slotIndex)
+            val frame = reusableNamedWeaponFrame?.reset(
+                worldSeed = contract.worldSeed,
+                counter = runtime.currentStepState.combatFrame,
+                delta = delta,
+                players = input.players,
+                units = runtime.currentStepState.units,
+                candidates = weaponCandidates,
+                primary = primary,
+                manual = manual,
+                map = input.map,
+                beamOffsets = beamOffsets,
+            ) ?: NamedWeaponFrame(
+                contract.worldSeed,
+                runtime.currentStepState.combatFrame,
+                delta,
+                input.players,
+                runtime.currentStepState.units,
+                weaponCandidates,
+                primary,
+                manual,
+                input.map,
+                beamOffsets,
+            ).also { reusableNamedWeaponFrame = it }
+            val prevActor = activeNamedWeaponActor
+            activeNamedWeaponActor = unit
+            try {
+                NamedWeaponRuntime.advance(unit, frame, preboundNamedWeaponFire)
+            } finally {
+                activeNamedWeaponActor = prevActor
+                frame.clearReferences()
+                beamOffsetsScratch.clear()
             }
         } finally {
             scratch.clear()
@@ -712,35 +843,39 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
                 break
             }
         }
-        val trackedTargets: Map<Long, MutableProjectile> = if (hasInterceptor) {
-            HashMap<Long, MutableProjectile>((projectiles.size * 4) / 3 + 2).also { map ->
-                for (i in 0 until projectiles.size) {
-                    val p = projectiles[i]
-                    map[p.objectId] = p
-                }
+        val trackedTargets: LongObjectTable<MutableProjectile>? = if (hasInterceptor) {
+            trackedProjectileTargetsScratch.clear()
+            for (i in 0 until projectiles.size) {
+                val p = projectiles[i]
+                trackedProjectileTargetsScratch[p.objectId] = p
             }
-        } else emptyMap()
-        // Invariant: projectiles are appended with strictly ascending objectId and compacted in place,
-        // so [0, firstBatchEnd) are pre-step projectiles and [firstBatchEnd, secondBatchEnd) are newly
-        // spawned projectiles (already strictly sorted by objectId). Zero HashSet, zero sort, zero copy.
-        val projectileUpdateLimit = runtime.currentStepState.nextObjectId
-        var firstBatchEnd = 0
-        while (firstBatchEnd < projectiles.size && projectiles[firstBatchEnd].objectId < stepStartNextObjectId) {
-            firstBatchEnd++
+            trackedProjectileTargetsScratch
+        } else null
+        try {
+            // Invariant: projectiles are appended with strictly ascending objectId and compacted in place,
+            // so [0, firstBatchEnd) are pre-step projectiles and [firstBatchEnd, secondBatchEnd) are newly
+            // spawned projectiles (already strictly sorted by objectId). Zero HashSet, zero sort, zero copy.
+            val projectileUpdateLimit = runtime.currentStepState.nextObjectId
+            var firstBatchEnd = 0
+            while (firstBatchEnd < projectiles.size && projectiles[firstBatchEnd].objectId < stepStartNextObjectId) {
+                firstBatchEnd++
+            }
+            for (i in 0 until firstBatchEnd) {
+                updateSingleProjectile(projectiles[i], delta, trackedTargets)
+            }
+            val secondBatchEnd = projectiles.size
+            for (i in firstBatchEnd until secondBatchEnd) {
+                val p = projectiles[i]
+                if (p.objectId >= projectileUpdateLimit && (p.scoutPayload != null || p.derivedOnExpiry)) continue
+                updateSingleProjectile(p, delta, trackedTargets)
+            }
+            compactProjectiles()
+        } finally {
+            if (trackedTargets != null) trackedTargets.clear()
         }
-        for (i in 0 until firstBatchEnd) {
-            updateSingleProjectile(projectiles[i], delta, trackedTargets)
-        }
-        val secondBatchEnd = projectiles.size
-        for (i in firstBatchEnd until secondBatchEnd) {
-            val p = projectiles[i]
-            if (p.objectId >= projectileUpdateLimit && (p.scoutPayload != null || p.derivedOnExpiry)) continue
-            updateSingleProjectile(p, delta, trackedTargets)
-        }
-        compactProjectiles()
     }
 
-    private fun updateSingleProjectile(projectile: MutableProjectile, delta: Double, trackedTargets: Map<Long, MutableProjectile>) {
+    private fun updateSingleProjectile(projectile: MutableProjectile, delta: Double, trackedTargets: LongObjectTable<MutableProjectile>?) {
         if (!projectile.alive) return
         val scout = projectile.scoutPayload
         if (scout != null) {
@@ -749,7 +884,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         }
         val course = projectile.interception
         if (course != null) {
-            updateInterceptor(projectile, course, trackedTargets[course.targetId], delta)
+            updateInterceptor(projectile, course, trackedTargets?.get(course.targetId), delta)
             return
         }
         if (projectile.beam) {
@@ -947,25 +1082,44 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         val source = checkNotNull(runtime.currentStepState.units[projectile.sourceUnitId])
         val teams = teamsByPlayer(checkNotNull(runtime.currentScenario).players)
         val team = teams[source.ownerPlayerId]
-        for (target in runtime.currentStepState.spatialIndex.queryAllLayersCenterBox(projectile.position, area.radius.toDouble() + 1.0)) {
-            if (!target.alive || target.carriedBy != null || target.health == null || target.unitId in area.hitUnitIds ||
-                target.height.toFloat() < -5f && projectile.height.toFloat() >= -2f ||
-                !area.profile.nuclear && target.ownerPlayerId != source.ownerPlayerId && team != null &&
-                teams[target.ownerPlayerId] == team
-            ) continue
-            val squared = GroundMath.square(
-                projectile.position.x.toFloat(),
-                projectile.position.y.toFloat(),
-                target.position.x.toFloat(),
-                target.position.y.toFloat(),
-            )
-            require(squared.isFinite()) { "Death area geometry must remain finite" }
-            if (squared > area.radius * area.radius) continue
-            val distance = GroundMath.sqrt(squared)
-            if (distance > area.radius) continue
-            area.hitUnitIds += target.unitId
-            val falloff = minOf(1f, ((1f - distance / area.profile.radius).toDouble() + .1).toFloat())
-            applyDamage(target, (area.profile.damage * falloff).toDouble(), killerPlayerId = source.ownerPlayerId)
+        val reuseScratch = !areaTargetScratchInUse
+        val targets = if (reuseScratch) {
+            areaTargetScratchInUse = true
+            areaTargetScratch.clear()
+            areaTargetScratch
+        } else ArrayList(16)
+        try {
+            val px = projectile.position.x.toFloat()
+            val py = projectile.position.y.toFloat()
+            val pHeight = projectile.height.toFloat()
+            val curRadiusSq = area.radius * area.radius
+            runtime.currentStepState.spatialIndex.forEachInAllLayersCenterBoxUnordered(projectile.position, area.radius.toDouble() + 1.0) { target ->
+                if (!target.alive || target.carriedBy != null || target.health == null || target.unitId in area.hitUnitIds ||
+                    target.height.toFloat() < -5f && pHeight >= -2f ||
+                    !area.profile.nuclear && target.ownerPlayerId != source.ownerPlayerId && team != null &&
+                    teams[target.ownerPlayerId] == team
+                ) return@forEachInAllLayersCenterBoxUnordered
+                val squared = GroundMath.square(px, py, target.position.x.toFloat(), target.position.y.toFloat())
+                require(squared.isFinite()) { "Death area geometry must remain finite" }
+                if (squared > curRadiusSq) return@forEachInAllLayersCenterBoxUnordered
+                targets.add(target)
+            }
+            if (targets.size > 1) targets.sortWith(UNIT_KEY_COMPARATOR)
+            for (i in 0 until targets.size) {
+                val target = targets[i]
+                if (!target.alive || target.unitId in area.hitUnitIds) continue
+                val squared = GroundMath.square(px, py, target.position.x.toFloat(), target.position.y.toFloat())
+                val distance = GroundMath.sqrt(squared)
+                if (distance > area.radius) continue
+                area.hitUnitIds += target.unitId
+                val falloff = minOf(1f, ((1f - distance / area.profile.radius).toDouble() + .1).toFloat())
+                applyDamage(target, (area.profile.damage * falloff).toDouble(), killerPlayerId = source.ownerPlayerId)
+            }
+        } finally {
+            if (reuseScratch) {
+                areaTargetScratch.clear()
+                areaTargetScratchInUse = false
+            }
         }
         if (area.remaining == 0f) {
             runtime.currentStepState.pendingProjectileEvents += ProjectileEventObservation(
@@ -1015,47 +1169,65 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         val center = Position(shot.position.x + forward.x, shot.position.y + forward.y)
         require(center.x.isFinite() && center.y.isFinite()) { "Ordinary missile search center must remain finite" }
         val preferred = runtime.currentStepState.units[source?.primaryCombatTargetId]
+        val ownTeam = teamsByPlayer(input.players)[owner]
+        if (!hasHostileOwnerBoxInRange(owner, ownTeam, center, 121.0 + 64.0, input.players)) {
+            return
+        }
         var nearest = 120.0 * 120.0
         var chosen: MutableUnit? = null
-        for (candidate in runtime.currentStepState.spatialIndex.queryAllLayersCenterBox(center, 121.0)) {
-            if (source == null) {
-                if (!CombatTargetQuery.isEnemy(owner, candidate, input.players) ||
-                    !CombatTargetQuery.weaponAllows(candidate, checkNotNull(attachmentMount).weapon)
-                ) continue
-            } else {
-                val eligible = if (source.definition.attachmentModule?.empty == true) {
-                    candidate.definition.attachmentModule?.empty != true && !CombatTargetQuery.isUnderwater(candidate)
-                } else CombatTargetQuery.canAttackAirCategory(source, candidate, input.map)
-                if (!eligible) continue
-                if (weapon == null) {
-                    // The old mount index can fall outside the source's new form after a conversion.
-                    if (!CombatTargetQuery.isEnemy(source, candidate, input.players)) continue
-                } else if (!NamedWeaponRuntime.qualifies(
-                        source,
-                        candidate,
-                        weapon,
-                        input.players,
-                        input.map,
-                        checkRange = false,
-                    ) || weapon.attachedTo?.let { parent ->
-                        NamedWeaponRuntime.qualifies(
+        val scratch = retargetCandidateScratch
+        scratch.clear()
+        try {
+            runtime.currentStepState.spatialIndex.forEachInAllLayersCenterBoxUnordered(center, 121.0) { candidate ->
+                if (!candidate.alive || candidate.carriedBy != null || candidate.health == null) return@forEachInAllLayersCenterBoxUnordered
+                if (candidate.ownerPlayerId == owner) return@forEachInAllLayersCenterBoxUnordered
+                if (source == null) {
+                    if (!CombatTargetQuery.isEnemy(owner, candidate, input.players) ||
+                        !CombatTargetQuery.weaponAllows(candidate, checkNotNull(attachmentMount).weapon)
+                    ) return@forEachInAllLayersCenterBoxUnordered
+                } else {
+                    val eligible = if (source.definition.attachmentModule?.empty == true) {
+                        candidate.definition.attachmentModule?.empty != true && !CombatTargetQuery.isUnderwater(candidate)
+                    } else CombatTargetQuery.canAttackAirCategory(source, candidate, input.map)
+                    if (!eligible) return@forEachInAllLayersCenterBoxUnordered
+                    if (weapon == null) {
+                        // The old mount index can fall outside the source's new form after a conversion.
+                        if (!CombatTargetQuery.isEnemy(source, candidate, input.players)) return@forEachInAllLayersCenterBoxUnordered
+                    } else if (!NamedWeaponRuntime.qualifies(
                             source,
                             candidate,
-                            checkNotNull(catalog).byName.getValue(parent),
+                            weapon,
                             input.players,
                             input.map,
                             checkRange = false,
-                        )
-                    } == false
-                ) continue
+                        ) || weapon.attachedTo?.let { parent ->
+                            NamedWeaponRuntime.qualifies(
+                                source,
+                                candidate,
+                                checkNotNull(catalog).byName.getValue(parent),
+                                input.players,
+                                input.map,
+                                checkRange = false,
+                            )
+                        } == false
+                    ) return@forEachInAllLayersCenterBoxUnordered
+                }
+                val distance = ScreenPlane.distanceSquared(center, candidate.position)
+                require(distance.isFinite()) { "Ordinary missile search distance must remain finite" }
+                if (distance >= 120.0 * 120.0) return@forEachInAllLayersCenterBoxUnordered
+                scratch.add(candidate)
             }
-            val distance = ScreenPlane.distanceSquared(center, candidate.position)
-            require(distance.isFinite()) { "Ordinary missile search distance must remain finite" }
-            if (distance >= 120.0 * 120.0) continue
-            if (distance < nearest || candidate === preferred) {
-                chosen = candidate
-                nearest = distance
+            if (scratch.size > 1) scratch.sortWith(UNIT_KEY_COMPARATOR)
+            for (i in 0 until scratch.size) {
+                val candidate = scratch[i]
+                val distance = ScreenPlane.distanceSquared(center, candidate.position)
+                if (distance < nearest || candidate === preferred) {
+                    chosen = candidate
+                    nearest = distance
+                }
             }
+        } finally {
+            scratch.clear()
         }
         chosen?.let { shot.targetUnitId = it.unitId }
     }
@@ -1063,25 +1235,50 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
     private fun applyOrdinarySplash(projectile: MutableProjectile) {
         val profile = checkNotNull(projectile.splash)
         val owner = checkNotNull(projectile.sourceOwnerId)
-        val teams = teamsByPlayer(checkNotNull(runtime.currentScenario).players)
+        val players = checkNotNull(runtime.currentScenario).players
+        val teams = teamsByPlayer(players)
         val team = teams[owner]
+        if (!hasHostileOwnerBoxInRange(owner, team, projectile.position, profile.radius.toDouble() + 65.0, players)) {
+            return
+        }
         val x = projectile.position.x.toFloat()
         val y = projectile.position.y.toFloat()
         val height = projectile.height.toFloat()
-        for (target in runtime.currentStepState.spatialIndex.queryAllLayersCenterBox(projectile.position, profile.radius.toDouble() + 1.0)) {
-            if (!target.alive || target.carriedBy != null || target.health == null || target.ownerPlayerId == owner ||
-                team != null && teams[target.ownerPlayerId] == team
-            ) continue
-            if (CombatTargetQuery.isFlying(target) != (height >= 5f) ||
-                target.height.toFloat() < -5f && height >= -2f
-            ) continue
-            val squared = GroundMath.square(x, y, target.position.x.toFloat(), target.position.y.toFloat())
-            require(squared.isFinite()) { "Ordinary splash geometry must remain finite" }
-            if (squared > profile.radius * profile.radius) continue
-            val distance = GroundMath.sqrt(squared)
-            if (distance > profile.radius) continue
-            val falloff = minOf(1f, ((1f - distance / profile.radius).toDouble() + .1).toFloat())
-            applyDamage(target, (profile.damage * falloff).toDouble(), projectile.damageModifiers, killerPlayerId = owner)
+        val radiusSq = profile.radius * profile.radius
+        val reuseScratch = !areaTargetScratchInUse
+        val targets = if (reuseScratch) {
+            areaTargetScratchInUse = true
+            areaTargetScratch.clear()
+            areaTargetScratch
+        } else ArrayList(16)
+        try {
+            runtime.currentStepState.spatialIndex.forEachInAllLayersCenterBoxUnordered(projectile.position, profile.radius.toDouble() + 1.0) { target ->
+                if (!target.alive || target.carriedBy != null || target.health == null || target.ownerPlayerId == owner ||
+                    team != null && teams[target.ownerPlayerId] == team
+                ) return@forEachInAllLayersCenterBoxUnordered
+                if (CombatTargetQuery.isFlying(target) != (height >= 5f) ||
+                    target.height.toFloat() < -5f && height >= -2f
+                ) return@forEachInAllLayersCenterBoxUnordered
+                val squared = GroundMath.square(x, y, target.position.x.toFloat(), target.position.y.toFloat())
+                require(squared.isFinite()) { "Ordinary splash geometry must remain finite" }
+                if (squared > radiusSq) return@forEachInAllLayersCenterBoxUnordered
+                targets.add(target)
+            }
+            if (targets.size > 1) targets.sortWith(UNIT_KEY_COMPARATOR)
+            for (i in 0 until targets.size) {
+                val target = targets[i]
+                if (!target.alive) continue
+                val squared = GroundMath.square(x, y, target.position.x.toFloat(), target.position.y.toFloat())
+                val distance = GroundMath.sqrt(squared)
+                if (distance > profile.radius) continue
+                val falloff = minOf(1f, ((1f - distance / profile.radius).toDouble() + .1).toFloat())
+                applyDamage(target, (profile.damage * falloff).toDouble(), projectile.damageModifiers, killerPlayerId = owner)
+            }
+        } finally {
+            if (reuseScratch) {
+                areaTargetScratch.clear()
+                areaTargetScratchInUse = false
+            }
         }
     }
 
@@ -1095,24 +1292,49 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
     }
 
     private fun applyGroundArea(owner: String, center: Position, height: Float, damage: Float, radius: Float, currentRadius: Float) {
-        val teams = teamsByPlayer(checkNotNull(runtime.currentScenario).players)
+        val players = checkNotNull(runtime.currentScenario).players
+        val teams = teamsByPlayer(players)
         val team = teams[owner]
+        if (!hasHostileOwnerBoxInRange(owner, team, center, currentRadius.toDouble() + 65.0, players)) {
+            return
+        }
         val x = center.x.toFloat()
         val y = center.y.toFloat()
-        for (target in runtime.currentStepState.spatialIndex.queryAllLayersCenterBox(center, currentRadius.toDouble() + 1.0)) {
-            if (!target.alive || target.carriedBy != null || target.health == null || target.ownerPlayerId == owner ||
-                team != null && teams[target.ownerPlayerId] == team
-            ) continue
-            if (CombatTargetQuery.isFlying(target) != (height >= 5f) ||
-                target.height.toFloat() < -5f && height >= -2f
-            ) continue
-            val distanceSquared = GroundMath.square(x, y, target.position.x.toFloat(), target.position.y.toFloat())
-            require(distanceSquared.isFinite()) { "Area geometry must remain finite" }
-            if (distanceSquared > currentRadius * currentRadius) continue
-            val distance = GroundMath.sqrt(distanceSquared)
-            if (distance > currentRadius) continue
-            val falloff = minOf(1f, ((1f - distance / radius).toDouble() + .1).toFloat())
-            applyDamage(target, (damage * falloff).toDouble(), killerPlayerId = owner)
+        val currentRadiusSq = currentRadius * currentRadius
+        val reuseScratch = !areaTargetScratchInUse
+        val targets = if (reuseScratch) {
+            areaTargetScratchInUse = true
+            areaTargetScratch.clear()
+            areaTargetScratch
+        } else ArrayList(16)
+        try {
+            runtime.currentStepState.spatialIndex.forEachInAllLayersCenterBoxUnordered(center, currentRadius.toDouble() + 1.0) { target ->
+                if (!target.alive || target.carriedBy != null || target.health == null || target.ownerPlayerId == owner ||
+                    team != null && teams[target.ownerPlayerId] == team
+                ) return@forEachInAllLayersCenterBoxUnordered
+                if (CombatTargetQuery.isFlying(target) != (height >= 5f) ||
+                    target.height.toFloat() < -5f && height >= -2f
+                ) return@forEachInAllLayersCenterBoxUnordered
+                val distanceSquared = GroundMath.square(x, y, target.position.x.toFloat(), target.position.y.toFloat())
+                require(distanceSquared.isFinite()) { "Area geometry must remain finite" }
+                if (distanceSquared > currentRadiusSq) return@forEachInAllLayersCenterBoxUnordered
+                targets.add(target)
+            }
+            if (targets.size > 1) targets.sortWith(UNIT_KEY_COMPARATOR)
+            for (i in 0 until targets.size) {
+                val target = targets[i]
+                if (!target.alive) continue
+                val distanceSquared = GroundMath.square(x, y, target.position.x.toFloat(), target.position.y.toFloat())
+                val distance = GroundMath.sqrt(distanceSquared)
+                if (distance > currentRadius) continue
+                val falloff = minOf(1f, ((1f - distance / radius).toDouble() + .1).toFloat())
+                applyDamage(target, (damage * falloff).toDouble(), killerPlayerId = owner)
+            }
+        } finally {
+            if (reuseScratch) {
+                areaTargetScratch.clear()
+                areaTargetScratchInUse = false
+            }
         }
     }
 
@@ -1175,7 +1397,14 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         runtime.currentStepState.spatialIndex.remove(target.unitId)
         for (cid in target.attachmentIds.values) runtime.currentStepState.spatialIndex.remove(cid)
         if (cargoIds != null) {
-            for (cid in cargoIds) runtime.currentStepState.units[cid]?.let(runtime.currentStepState.spatialIndex::relocate)
+            for (cid in cargoIds) {
+                runtime.currentStepState.units[cid]?.let { passenger ->
+                    runtime.currentStepState.spatialIndex.relocate(passenger)
+                    if (passenger.nativeTransportPlacement) {
+                        runtime.currentStepState.hasVisibilityMetadataUnits = true
+                    }
+                }
+            }
         }
         runtime.currentStepState.missileTargets = runtime.currentStepState.missileTargets?.remove(target.unitId)
         val activeLedger = runtime.currentStepState.productionLedger

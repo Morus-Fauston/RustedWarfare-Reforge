@@ -122,6 +122,13 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
     private var cachedStaticGroundMap: MapDefinition? = null
     private var cachedStaticGroundGids: IntArray? = null
     private val unitVisionCache = HashMap<String, CachedUnitVision>()
+    private var buildingMaskScratch: LongArray = LongArray(0)
+    private var buildingChangedSeatsScratch: BooleanArray = BooleanArray(0)
+    private val survivingPlayersScratch = HashSet<String>(16)
+    private val newlyEliminatedScratch = ArrayList<Pair<MutablePlayerMatchStats, MatchEliminationReason>>(4)
+    private val activeTeamsScratch = LinkedHashSet<String>(8)
+    internal var buildingSeatRebuildsCountForTest: Long = 0L
+        private set
 
     fun resetCaches() {
         cachedBuildingTruthForMasks = null
@@ -131,6 +138,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         cachedStaticGroundMap = null
         cachedStaticGroundGids = null
         unitVisionCache.clear()
+        buildingSeatRebuildsCountForTest = 0L
     }
 
     fun updateBuildingCachesAfterCommit(committed: BuildingCommit?) {
@@ -141,7 +149,10 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             cachedBuildingVisibilityMasks = committed.visibilityMasks
             cachedBuildingMaskWordsPerPlayer = committed.maskWordsPerPlayer
         } else if (committed.truth !== cachedBuildingTruthForMasks || committed.owners !== cachedBuildingKnowledgeMap) {
-            resetCaches()
+            cachedBuildingTruthForMasks = null
+            cachedBuildingKnowledgeMap = null
+            cachedBuildingVisibilityMasks = null
+            cachedBuildingMaskWordsPerPlayer = 0
         }
     }
 
@@ -165,6 +176,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         }
         val playerCount = input.players.size
         val wordsPerPlayer = (liveEntries.size + 63) ushr 6
+        var selectiveReuse = false
         if (truth === old && stepRuntime.currentStepState.buildingKnowledge.size == playerCount) {
             if (views == null && cachedBuildingTruthForMasks === truth && cachedBuildingKnowledgeMap === stepRuntime.currentStepState.buildingKnowledge) {
                 return BuildingCommit(truth, stepRuntime.currentStepState.buildingKnowledge, emptyMap())
@@ -175,10 +187,14 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                 cachedBuildingMaskWordsPerPlayer == wordsPerPlayer &&
                 prevMasks != null && prevMasks.size == playerCount * wordsPerPlayer
             ) {
-                var allMatched = true
-                outer@ for (pi in 0 until playerCount) {
+                val totalWords = playerCount * wordsPerPlayer
+                if (buildingMaskScratch.size < totalWords) buildingMaskScratch = LongArray(totalWords)
+                if (buildingChangedSeatsScratch.size < playerCount) buildingChangedSeatsScratch = BooleanArray(playerCount)
+                var anyChanged = false
+                for (pi in 0 until playerCount) {
                     val view = views?.getValue(input.players[pi].playerId)
                     val baseWord = pi * wordsPerPlayer
+                    var seatChanged = false
                     for (wordIdx in 0 until wordsPerPlayer) {
                         val entryStart = wordIdx shl 6
                         val entryEnd = minOf(liveEntries.size, entryStart + 64)
@@ -189,36 +205,59 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                                 curWord = curWord or (1L shl (i - entryStart))
                             }
                         }
+                        buildingMaskScratch[baseWord + wordIdx] = curWord
                         if (curWord != prevMasks[baseWord + wordIdx]) {
-                            allMatched = false
-                            break@outer
+                            seatChanged = true
                         }
                     }
+                    buildingChangedSeatsScratch[pi] = seatChanged
+                    if (seatChanged) anyChanged = true
                 }
-                if (allMatched) {
+                if (!anyChanged) {
                     return BuildingCommit(truth, stepRuntime.currentStepState.buildingKnowledge, emptyMap())
                 }
+                selectiveReuse = true
             }
         }
         val owners = linkedMapOf<String, BuildingKnowledge>()
         val discoveries = linkedMapOf<String, Map<Pair<Int, Int>, Long>>()
-        val nextMasks = if (wordsPerPlayer > 0) LongArray(playerCount * wordsPerPlayer) else null
+        val nextMasks = if (wordsPerPlayer > 0) {
+            if (selectiveReuse) buildingMaskScratch.copyOf(playerCount * wordsPerPlayer)
+            else LongArray(playerCount * wordsPerPlayer)
+        } else null
         for (pi in 0 until playerCount) {
             val player = input.players[pi]
+            val previous = stepRuntime.currentStepState.buildingKnowledge[player.playerId]
+            if (selectiveReuse && !buildingChangedSeatsScratch[pi] && previous != null) {
+                owners[player.playerId] = previous
+                continue
+            }
+            buildingSeatRebuildsCountForTest++
             val view = views?.getValue(player.playerId)
             val authorized = LinkedHashSet<Pair<Int, Int>>(liveEntries.size * 9 + 4)
             val baseWord = pi * wordsPerPlayer
-            for (i in liveEntries.indices) {
-                val entry = liveEntries[i]
-                if (view == null || view.contains(entry.anchorCol, entry.anchorRow)) {
-                    authorized.addAll(entry.footprint)
-                    if (nextMasks != null) {
-                        val wordIdx = baseWord + (i ushr 6)
-                        nextMasks[wordIdx] = nextMasks[wordIdx] or (1L shl (i and 63))
+            if (selectiveReuse && nextMasks != null) {
+                for (wordIdx in 0 until wordsPerPlayer) {
+                    var bits = nextMasks[baseWord + wordIdx]
+                    val entryStart = wordIdx shl 6
+                    while (bits != 0L) {
+                        val tz = java.lang.Long.numberOfTrailingZeros(bits)
+                        authorized.addAll(liveEntries[entryStart + tz].footprint)
+                        bits = bits and (bits - 1L)
+                    }
+                }
+            } else {
+                for (i in liveEntries.indices) {
+                    val entry = liveEntries[i]
+                    if (view == null || view.contains(entry.anchorCol, entry.anchorRow)) {
+                        authorized.addAll(entry.footprint)
+                        if (nextMasks != null) {
+                            val wordIdx = baseWord + (i ushr 6)
+                            nextMasks[wordIdx] = nextMasks[wordIdx] or (1L shl (i and 63))
+                        }
                     }
                 }
             }
-            val previous = stepRuntime.currentStepState.buildingKnowledge[player.playerId]
             val next = BuildingKnowledge.projected(previous, authorized)
             owners[player.playerId] = next
             if (next !== previous) {
@@ -258,7 +297,9 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         if (unitVisionCache.size > stepRuntime.currentStepState.units.size * 2 + 64) {
             unitVisionCache.keys.retainAll(stepRuntime.currentStepState.units.keys)
         }
-        val quantized = ArrayList<QuantizedVisionSource>(stepRuntime.currentStepState.units.size + state.temporaryVision.size)
+        val expectedCount = stepRuntime.currentStepState.units.size + state.temporaryVision.size
+        val quantized = ArrayList<QuantizedVisionSource>(expectedCount)
+        val sourcesById = HashMap<String, QuantizedVisionSource>((expectedCount * 4) / 3 + 4)
         for (unit in stepRuntime.currentStepState.units.values) {
             if (!unit.alive || unit.carriedBy != null) continue
             val radius = unit.definition.fogOfWarSightRange
@@ -301,13 +342,19 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                 }
                 computed
             }
-            if (qs != null) quantized.add(qs)
+            if (qs != null) {
+                quantized.add(qs)
+                sourcesById["u:${unit.unitId}"] = qs
+            }
         }
         val tempVision = state.temporaryVision
         for (ti in 0 until tempVision.size) {
             val temp = tempVision[ti]
-            QuantizedVisionSource.fromCoordinates(temp.owner, temp.position.x, temp.position.y, 15, geometry)
-                ?.let(quantized::add)
+            val qs = QuantizedVisionSource.fromCoordinates(temp.owner, temp.position.x, temp.position.y, 15, geometry)
+            if (qs != null) {
+                quantized.add(qs)
+                sourcesById["t:$ti"] = qs
+            }
         }
         val vision = AutomaticVision.projectPreQuantized(
             previous = prevVisionState,
@@ -316,6 +363,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             players = input.players,
             quantized = quantized,
             sharing = rules.shareAlliedVision,
+            sourcesById = sourcesById,
         )
         // Fast path: when quantized vision footprints are 100% identical to the committed step,
         // neither VisionSnapshot.epoch nor PlayerTerrainKnowledge changes for any seat.
@@ -490,6 +538,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         stepRuntime.currentStepState.productionLedger = change.ledger
         stepRuntime.currentStepState.ordinaryUpgrades = change.upgrades
         change.reclaimedUnitId?.let { id ->
+            stepRuntime.currentStepState.hasVisibilityMetadataUnits = true
             val removed = stepRuntime.currentStepState.units.getValue(id)
             val cargoIds = removed.transportState?.passengerIds
             Transport.onRemoved(removed, stepRuntime.currentStepState.units, input.map)
@@ -735,61 +784,80 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         for (stats in runtime.participants.values) {
             if (stats.status == MatchPlayerStatus.ACTIVE) activeParticipantCount++
         }
-        val survivingPlayers = HashSet<String>(activeParticipantCount * 2 + 2)
-        if (activeParticipantCount > 0) {
-            for (unit in stepRuntime.currentStepState.units.values) {
-                if (!unit.alive || unit.reclaimed || unit.attachment != null) continue
-                val ownerId = unit.ownerPlayerId
-                if (ownerId in survivingPlayers) continue
-                val ownerStats = runtime.participants[ownerId]
-                if (ownerStats == null || ownerStats.status != MatchPlayerStatus.ACTIVE) continue
-                val qualifies = when (runtime.winMode) {
-                    MatchWinMode.STANDARD -> {
-                        if (!BuildingWork.isReady(unit) || !isStandardSurvivalDefinition(unit.definition)) {
-                            false
-                        } else {
-                            val carrierId = unit.carriedBy
-                            if (carrierId == null) {
-                                true
+        val survivingPlayers = survivingPlayersScratch
+        val newlyEliminated = newlyEliminatedScratch
+        survivingPlayers.clear()
+        newlyEliminated.clear()
+        try {
+            if (activeParticipantCount > 0) {
+                for (unit in stepRuntime.currentStepState.units.values) {
+                    if (!unit.alive || unit.reclaimed || unit.attachment != null) continue
+                    val ownerId = unit.ownerPlayerId
+                    if (ownerId in survivingPlayers) continue
+                    val ownerStats = runtime.participants[ownerId]
+                    if (ownerStats == null || ownerStats.status != MatchPlayerStatus.ACTIVE) continue
+                    val qualifies = when (runtime.winMode) {
+                        MatchWinMode.STANDARD -> {
+                            if (!BuildingWork.isReady(unit) || !isStandardSurvivalDefinition(unit.definition)) {
+                                false
                             } else {
-                                val carrier = stepRuntime.currentStepState.units[carrierId]
-                                carrier != null && carrier.alive && !carrier.reclaimed && areAllies(input, ownerId, carrier.ownerPlayerId)
+                                val carrierId = unit.carriedBy
+                                if (carrierId == null) {
+                                    true
+                                } else {
+                                    val carrier = stepRuntime.currentStepState.units[carrierId]
+                                    carrier != null && carrier.alive && !carrier.reclaimed && areAllies(input, ownerId, carrier.ownerPlayerId)
+                                }
                             }
                         }
+                        MatchWinMode.ELIMINATION -> {
+                            val carrierId = unit.carriedBy
+                            if (carrierId == null) true
+                            else stepRuntime.currentStepState.units[carrierId]?.let { it.alive && !it.reclaimed } == true
+                        }
+                        MatchWinMode.SANDBOX -> true
                     }
-                    MatchWinMode.ELIMINATION -> {
-                        val carrierId = unit.carriedBy
-                        if (carrierId == null) true
-                        else stepRuntime.currentStepState.units[carrierId]?.let { it.alive && !it.reclaimed } == true
+                    if (qualifies) {
+                        survivingPlayers.add(ownerId)
+                        if (survivingPlayers.size >= activeParticipantCount) break
                     }
-                    MatchWinMode.SANDBOX -> true
-                }
-                if (qualifies) {
-                    survivingPlayers.add(ownerId)
-                    if (survivingPlayers.size >= activeParticipantCount) break
                 }
             }
-        }
-        val newlyEliminated = ArrayList<Pair<MutablePlayerMatchStats, MatchEliminationReason>>()
-        for (stats in runtime.participants.values) {
-            if (stats.status != MatchPlayerStatus.ACTIVE) continue
-            if (stats.playerId !in survivingPlayers) {
-                val reason = if (runtime.winMode == MatchWinMode.STANDARD) {
-                    MatchEliminationReason.LOST_SURVIVAL_PIVOT
-                } else {
-                    MatchEliminationReason.ELIMINATED_ALL_UNITS
+            for (stats in runtime.participants.values) {
+                if (stats.status != MatchPlayerStatus.ACTIVE) continue
+                if (stats.playerId !in survivingPlayers) {
+                    val reason = if (runtime.winMode == MatchWinMode.STANDARD) {
+                        MatchEliminationReason.LOST_SURVIVAL_PIVOT
+                    } else {
+                        MatchEliminationReason.ELIMINATED_ALL_UNITS
+                    }
+                    newlyEliminated += stats to reason
                 }
-                newlyEliminated += stats to reason
             }
-        }
-        if (newlyEliminated.isEmpty() && runtime.initialDistinctTeamCount < 2) return
-        val events = mutableListOf<Event>()
-        for ((stats, reason) in newlyEliminated) {
-            eliminateSinglePlayer(runtime, stats, reason, stepIndex, immediateBetweenSteps = false, outEvents = events)
-        }
-        settleOverallOutcome(runtime, stepIndex, nextTime, events = events)
-        if (events.isNotEmpty()) {
-            stepRuntime.currentStepState.pendingEvents += events
+            if (newlyEliminated.isEmpty() && runtime.initialDistinctTeamCount < 2) return
+            if (newlyEliminated.isEmpty()) {
+                // Fast zero-allocation ongoing check: if >=2 distinct active teams remain, match continues unchanged.
+                activeTeamsScratch.clear()
+                for (stats in runtime.participants.values) {
+                    if (stats.status == MatchPlayerStatus.ACTIVE) {
+                        activeTeamsScratch.add(stats.normalizedTeamKey)
+                        if (activeTeamsScratch.size >= 2) return
+                    }
+                }
+            }
+            val events = ArrayList<Event>(newlyEliminated.size * 2 + 2)
+            for (i in 0 until newlyEliminated.size) {
+                val (stats, reason) = newlyEliminated[i]
+                eliminateSinglePlayer(runtime, stats, reason, stepIndex, immediateBetweenSteps = false, outEvents = events)
+            }
+            settleOverallOutcome(runtime, stepIndex, nextTime, events = events)
+            if (events.isNotEmpty()) {
+                stepRuntime.currentStepState.pendingEvents += events
+            }
+        } finally {
+            survivingPlayers.clear()
+            newlyEliminated.clear()
+            activeTeamsScratch.clear()
         }
     }
 
@@ -819,7 +887,16 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             for (unit in fieldUnits) {
                 if (!unit.alive) continue
                 if (unit.transportState != null && NautilusMotion.slowDeath(unit)) {
+                    val cargoIds = unit.transportState?.passengerIds
                     Transport.onRemoved(unit, stepRuntime.currentStepState.units, input.map)
+                    if (cargoIds != null) {
+                        for (cid in cargoIds) {
+                            if (stepRuntime.currentStepState.units[cid]?.nativeTransportPlacement == true) {
+                                stepRuntime.currentStepState.hasVisibilityMetadataUnits = true
+                                break
+                            }
+                        }
+                    }
                 }
                 unit.deathPending = false
                 if (unit.health != null) unit.health = 0.0 else unit.destroyedWithoutHealth = true
@@ -831,6 +908,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             for (unit in residualCarriedOrPending) {
                 if (unit.carriedBy != null) {
                     Transport.onRemoved(unit, stepRuntime.currentStepState.units, input.map)
+                    if (unit.nativeTransportPlacement) stepRuntime.currentStepState.hasVisibilityMetadataUnits = true
                 }
                 unit.deathPending = false
                 if (unit.health != null) unit.health = 0.0 else unit.destroyedWithoutHealth = true

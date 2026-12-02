@@ -1,5 +1,48 @@
 # Changelog
 
+## v0.8.2 (2026-12-03 04:33)
+
+### 体验优化
+
+- **视野判空 `O(1)` 零分配化与 `sim.vision` / 建筑知识增删尖刺收敛（`VisionCoverage`、`AutomaticVision`、`MatchRuleEngine`）**：
+  - 在 `VisionCoverage` 维护 `positiveCount` 并在 `VisionCoverage` / `VisionArea` / `VisionSnapshot` 暴露 `O(1)` 零分配 `isEmpty()`，替换 `PlayerObservationProjector` 仅因判空触发的 `effectiveCells.isEmpty()` 全图双扫与 `IntArray` 分配；将 `VisionCoverage.Editor` 改用原始开放寻址 `Int -> IntArray` 表消除 `Integer` 装箱；
+  - `AutomaticVision.projectPreQuantized` 新增按稳定单位键（`"u:<unitId>"` / `"t:<idx>"` 互不相交命名空间）增量追踪，单单位生灭不再退化为双全量 `HashMap` 与全盘重扫，移动源持续走 `O(R)` 月牙差分；
+  - `MatchRuleEngine.prepareBuildings` 改为按位掩码精确识别变动席位，仅重建发生视野变化的席位 `BuildingKnowledge`，其余未变席位直接复用旧引用；`updateBuildingCachesAfterCommit` 在清空建筑缓存时不再误清 `unitVisionCache`。
+- **核心空间查询零分配化、`sim.combat` 热点清零与 `MissileTargetIndex` 分片 COW（`CombatSimulation`、`CombatTargetQuery`、`TacticalTaskDriver`、`NamedWeaponRuntime`、`MissileTargetIndex`）**：
+  - 将 `CombatSimulation`（巡逻索敌、死亡爆炸、普通导弹重锁、普通溅射、地面范围伤害）与 `TacticalTaskDriver`（攻击补锁、攻击移动、护卫协修、单位/定点护卫警戒）全部 10 处 `queryAllLayersCenterBox` 替换为零分配 `forEachInAllLayersCenterBoxUnordered`（严格按 `distSq` + `updateKey`/`unitId` 确定性破平）并接入 `stepOwnerBounds` 粗筛；
+  - `stepOwnerBounds` 改为复用缓冲并按位移/卸载/闪现增量扩张（不再整步置空失效）；`updateNamedWeapons` 复用单一 `NamedWeaponFrame`、预绑定开火回调与 `beamOffsetsScratch`；`updateProjectiles` 复用 `LongObjectTable` 消除拦截目标表 `Long` 装箱；`MatchRuleEngine.evaluateStepRules` 复用 scratch 集合并移除不可达冗余分支；
+  - `MissileTargetIndex` 升级为 32 块 COW `cellChunks` + 32 分片零装箱开放寻址 `StringIntShard`（含回移删除），单单位跨 32×32 格边界仅克隆受影响的约 256B 分片而非整表 600 项装箱 `HashMap`。
+- **`StepState.fork` Per-Step COW + 双缓冲容器复用与观测零拷贝快径（`MutableRuntimeState`、`CandidateStep`、`PointDefense`、`PlayerObservationProjector`、`WorldObservationBuilder`）**：
+  - 对 `MutableUnit` 的 5 个子 Runtime 引入基于 `copyEpoch`/`ownerEpoch`（共享哨兵 `-1L` 隔绝步中快照）的 per-step COW 首次写入再克隆，将 `bodyReversing`/`overLiquid`/`deathPending` 压缩至 `stateFlags: Int` 守住 `<= 36` 字段门禁，同步在 `PointDefense` 与 `CustomUnitActions` 收口受保护可变写路径；
+  - `CandidateSteps` 引入受 `StepState.canSafelyRecycle()` 严格守护的双缓冲容器复用（仅当无未物化非 `:deferred:` 懒观测时回收 `previous.state` 容器数组），100% 保持延迟物化不变式与 `advanceWithInjectedFailureForTest` 原子故障回滚；
+  - `PlayerObservationProjector` 对任务未变己方单位直接复用原 `UnitObservation` 引用免 `.copy(...)`、标量修订号前置短路并复用空列表快径；`WorldObservationBuilder` 在所有 `reclaimed`/`nativeTransportPlacement` 步间与步内写点维护 `hasVisibilityMetadataUnits` 标记按需跳过全图元数据扫描，空 `pathPoints` 复用共享只读 `EMPTY_UNMODIFIABLE_POSITIONS`。
+
+### 技术
+
+- **核心残余热点与 GC 压降单测、全量回归及 15/15 `dev-ab` 零漂移验证**：新增 `EngP024003CoreResidualHotspotsAndGcTest`（6 项）验证 `isEmpty()` 零 `IntArray` 物化、零 `queryAllLayersCenterBox` 静态守卫与巡逻索敌等价、`MutableUnit` COW 步中快照隔离 / 跨 4 步未物化懒观测保留 / 注入故障原子回滚、`MissileTargetIndex` 分片验证与 `stepOwnerBounds` 增量扩张、己方零拷贝观测 / `unitId` 视野差分 / 单席 `prepareBuildings` 重建，以及 6 席 162 单位迷雾场景双跑 100% 位级确定性微基准（`644–693 KB/step`）。通过全量 `:core:test`（469 套件 1,789/1,789，含 `NavigationModuleArchitectureGuardTest` 与 `BatchScenarioWorkerParityTest`）、`quick_test --dev-ab --suite production-combat`（机制套件 + 15/15 `dev-ab` 零漂移，`rocks-small-100` 稳态 `271 KB/step` / `P50 177 KB/step` / `39ms` GC）与双根 `workspace_layout.py`（`core/navigation/**` 与公开锁定夹具零改动），经独立全新上下文非作者代码整审返修复核 `APPROVE`（0 Blocking / 0 Advisory）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/.../knowledge/VisionCoverage.kt` | 维护 `positiveCount` 暴露 `O(1)` `isEmpty()`，重写 `Editor` 为无装箱原始开放寻址表 |
+| `Engine/core/.../knowledge/AutomaticVision.kt` | `VisionSnapshot.isEmpty()` 与 `projectPreQuantized` 按稳定 `sourcesById` 增量差分 |
+| `Engine/core/.../sim/MutableRuntimeState.kt` | 5 子 Runtime per-step COW（共享哨兵 `-1L`）、`pointDefense` 写守卫与 `stateFlags` 压缩 |
+| `Engine/core/.../sim/CandidateStep.kt` | `forkEpoch`、`hasVisibilityMetadataUnits`、`canSafelyRecycle()` 守护双缓冲容器复用 |
+| `Engine/core/.../sim/CombatSimulation.kt` | 5 处空间查询零分配化、`stepOwnerBounds` 增量扩张、复用 `NamedWeaponFrame`/`LongObjectTable`、`resetCaches()` |
+| `Engine/core/.../sim/CombatTargetQuery.kt` | 新增零分配 `patrolEnemyInSpatialIndex`（按 `updateKey` 确定性破平） |
+| `Engine/core/.../sim/TacticalTaskDriver.kt` | 5 处空间查询全部改用零分配 `forEachInAllLayersCenterBoxUnordered` + `stepOwnerBounds` 粗筛 |
+| `Engine/core/.../sim/MissileTargetIndex.kt` | 32 块 COW `cellChunks` + 32 分片零装箱开放寻址 `StringIntShard` |
+| `Engine/core/.../sim/NamedWeaponRuntime.kt` | `NamedWeaponFrame` 支持就地 `reset` 与 `clearReferences` 复用 |
+| `Engine/core/.../sim/MatchRuleEngine.kt` | `prepareBuildings` 按变动席位精准重建、`sourcesById` 命名空间隔离、`evaluateStepRules` 复用 scratch |
+| `Engine/core/.../sim/PlayerObservationProjector.kt` | `vision.isEmpty()` 零分配判空、己方未变单位零 `.copy` 与标量修订号短路 |
+| `Engine/core/.../sim/WorldObservationBuilder.kt` | `hasVisibilityMetadataUnits` 按需跳过元数据全扫、共享只读 `EMPTY_UNMODIFIABLE_POSITIONS` |
+| `Engine/core/.../sim/SimulationContext.kt` | 复用 `beginStepOwnerBounds`、4 处位移改增量扩张、`close()` 清理 `combat.resetCaches()` |
+| `Engine/core/.../sim/PointDefense.kt` / `CustomUnitActions.kt` / `CommandDispatcher.kt` / `UnitAttachments.kt` / `UnitRegistration.kt` | 接入 `ensureMutablePointDefense` / `ensureBuilderForConversion` 与全写点 `hasVisibilityMetadataUnits` 同步 |
+| `Engine/core/src/test/.../sim/EngP024003CoreResidualHotspotsAndGcTest.kt` | **新增** — Top 1–Top 6 契约、COW 故障回滚/快照隔离、懒观测保留与核心微基准单测 |
+
+---
+
 ## v0.8.1 (2026-12-03 03:52)
 
 ### 架构改进

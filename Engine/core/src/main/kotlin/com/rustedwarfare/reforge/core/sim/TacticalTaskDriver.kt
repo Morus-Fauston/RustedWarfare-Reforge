@@ -170,13 +170,18 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
             CombatTargetQuery.canEngageTarget(unit, target, input.players, input.map, vision)
         var target = context.units[command.targetUnitId]?.takeIf(::eligible)
         if (target == null) {
-            target = CombatTargetQuery.nearestEnemy(
-                unit,
-                context.spatialIndex.queryAllLayersCenterBox(unit.position, UnitCombat.range(unit) + 1e-6),
-                input.players,
-                input.map,
-                vision = vision,
-            )
+            val ownTeam = CombatTargetQuery.teamId(unit, input.players)
+            target = if (context.combat.hasHostileOwnerBoxInRange(unit.ownerPlayerId, ownTeam, unit.position, UnitCombat.range(unit) + 64.0, input.players)) {
+                CombatTargetQuery.nearestEnemyInSpatialIndex(
+                    actor = unit,
+                    spatialIndex = context.spatialIndex,
+                    players = input.players,
+                    map = input.map,
+                    vision = vision,
+                )
+            } else {
+                null
+            }
             context.currentStepState.movePlanning.cancel(unit.unitId)
             unit.cancelRoute()
             unit.bomberApproach = null
@@ -589,16 +594,27 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                 canUnitEngageTarget(unit, it, input, vision) &&
                     ScreenPlane.distanceSquared(unit.position, it.position) <= (scanRadius + 32.0) * (scanRadius + 32.0)
             }
-            val enemy = retained ?: context.spatialIndex.queryAllLayersCenterBox(unit.position, scanRadius)
-                .asSequence()
-                .filter {
-                    canUnitEngageTarget(unit, it, input, vision) &&
-                        ScreenPlane.distanceSquared(unit.position, it.position) <= scanRadius * scanRadius
+            val enemy = retained ?: run {
+                val ownTeam = CombatTargetQuery.teamId(unit, input.players)
+                if (!context.combat.hasHostileOwnerBoxInRange(unit.ownerPlayerId, ownTeam, unit.position, scanRadius + 64.0, input.players)) {
+                    null
+                } else {
+                    val scanRadiusSq = scanRadius * scanRadius
+                    var best: MutableUnit? = null
+                    var bestDistSq = Double.POSITIVE_INFINITY
+                    context.spatialIndex.forEachInAllLayersCenterBoxUnordered(unit.position, scanRadius) { candidate ->
+                        if (!canUnitEngageTarget(unit, candidate, input, vision)) return@forEachInAllLayersCenterBoxUnordered
+                        val distSq = ScreenPlane.distanceSquared(unit.position, candidate.position)
+                        if (distSq > scanRadiusSq) return@forEachInAllLayersCenterBoxUnordered
+                        val cur = best
+                        if (cur == null || distSq < bestDistSq || (distSq == bestDistSq && candidate.unitId < cur.unitId)) {
+                            best = candidate
+                            bestDistSq = distSq
+                        }
+                    }
+                    best
                 }
-                .minWithOrNull(
-                    compareBy<MutableUnit> { ScreenPlane.distanceSquared(unit.position, it.position) }
-                        .thenBy { it.unitId },
-                )
+            }
             if (enemy != null) {
                 unit.tacticalCombatTargetId = enemy.unitId
                 stepState.movePlanning.cancel(unit.unitId)
@@ -712,17 +728,32 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
         if (preferredWard != null && canGuardAssistUnit(worker, preferredWard, input)) {
             return preferredWard
         }
-        return context.spatialIndex.queryAllLayersCenterBox(anchorPos, searchRadius)
-            .asSequence()
-            .filter {
-                canGuardAssistUnit(worker, it, input) &&
-                    ScreenPlane.distanceSquared(anchorPos, it.position) <= searchRadius * searchRadius
+        val searchRadiusSq = searchRadius * searchRadius
+        var best: MutableUnit? = null
+        var bestRank = Int.MAX_VALUE
+        var bestDistSq = Double.POSITIVE_INFINITY
+        context.spatialIndex.forEachInAllLayersCenterBoxUnordered(anchorPos, searchRadius) { candidate ->
+            if (!canGuardAssistUnit(worker, candidate, input)) return@forEachInAllLayersCenterBoxUnordered
+            if (ScreenPlane.distanceSquared(anchorPos, candidate.position) > searchRadiusSq) return@forEachInAllLayersCenterBoxUnordered
+            val rank = if (!BuildingWork.isReady(candidate)) 0 else 1
+            val distSq = ScreenPlane.distanceSquared(worker.position, candidate.position)
+            val cur = best
+            val better = if (cur == null) {
+                true
+            } else if (rank != bestRank) {
+                rank < bestRank
+            } else if (distSq != bestDistSq) {
+                distSq < bestDistSq
+            } else {
+                candidate.unitId < cur.unitId
             }
-            .minWithOrNull(
-                compareBy<MutableUnit> { if (!BuildingWork.isReady(it)) 0 else 1 }
-                    .thenBy { ScreenPlane.distanceSquared(worker.position, it.position) }
-                    .thenBy { it.unitId },
-            )
+            if (better) {
+                best = candidate
+                bestRank = rank
+                bestDistSq = distSq
+            }
+        }
+        return best
     }
 
     private fun performGuardAssistTick(worker: MutableUnit, target: MutableUnit, input: Scenario, delta: Double) {
@@ -849,16 +880,27 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                     canUnitEngageTarget(unit, it, input, vision) &&
                         distToWard <= alertRadius
                 }
-                val enemy = retained ?: context.spatialIndex.queryAllLayersCenterBox(wardPos, alertRadius)
-                    .asSequence()
-                    .filter {
-                        canUnitEngageTarget(unit, it, input, vision) &&
-                            ScreenPlane.distanceSquared(wardPos, it.position) <= alertRadius * alertRadius
+                val enemy = retained ?: run {
+                    val ownTeam = CombatTargetQuery.teamId(unit, input.players)
+                    if (!context.combat.hasHostileOwnerBoxInRange(unit.ownerPlayerId, ownTeam, wardPos, alertRadius + 64.0, input.players)) {
+                        null
+                    } else {
+                        val alertRadiusSq = alertRadius * alertRadius
+                        var best: MutableUnit? = null
+                        var bestDistSq = Double.POSITIVE_INFINITY
+                        context.spatialIndex.forEachInAllLayersCenterBoxUnordered(wardPos, alertRadius) { candidate ->
+                            if (!canUnitEngageTarget(unit, candidate, input, vision)) return@forEachInAllLayersCenterBoxUnordered
+                            val distSq = ScreenPlane.distanceSquared(wardPos, candidate.position)
+                            if (distSq > alertRadiusSq) return@forEachInAllLayersCenterBoxUnordered
+                            val cur = best
+                            if (cur == null || distSq < bestDistSq || (distSq == bestDistSq && candidate.unitId < cur.unitId)) {
+                                best = candidate
+                                bestDistSq = distSq
+                            }
+                        }
+                        best
                     }
-                    .minWithOrNull(
-                        compareBy<MutableUnit> { ScreenPlane.distanceSquared(wardPos, it.position) }
-                            .thenBy { it.unitId },
-                    )
+                }
                 if (enemy != null) {
                     unit.tacticalCombatTargetId = enemy.unitId
                     stepState.movePlanning.cancel(unit.unitId)
@@ -981,16 +1023,27 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                 canUnitEngageTarget(unit, it, input, vision) &&
                     distToAnchor <= leashRadius
             }
-            val enemy = retained ?: context.spatialIndex.queryAllLayersCenterBox(anchor, alertRadius)
-                .asSequence()
-                .filter {
-                    canUnitEngageTarget(unit, it, input, vision) &&
-                        ScreenPlane.distanceSquared(anchor, it.position) <= alertRadius * alertRadius
+            val enemy = retained ?: run {
+                val ownTeam = CombatTargetQuery.teamId(unit, input.players)
+                if (!context.combat.hasHostileOwnerBoxInRange(unit.ownerPlayerId, ownTeam, anchor, alertRadius + 64.0, input.players)) {
+                    null
+                } else {
+                    val alertRadiusSq = alertRadius * alertRadius
+                    var best: MutableUnit? = null
+                    var bestDistSq = Double.POSITIVE_INFINITY
+                    context.spatialIndex.forEachInAllLayersCenterBoxUnordered(anchor, alertRadius) { candidate ->
+                        if (!canUnitEngageTarget(unit, candidate, input, vision)) return@forEachInAllLayersCenterBoxUnordered
+                        if (ScreenPlane.distanceSquared(anchor, candidate.position) > alertRadiusSq) return@forEachInAllLayersCenterBoxUnordered
+                        val distSq = ScreenPlane.distanceSquared(unit.position, candidate.position)
+                        val cur = best
+                        if (cur == null || distSq < bestDistSq || (distSq == bestDistSq && candidate.unitId < cur.unitId)) {
+                            best = candidate
+                            bestDistSq = distSq
+                        }
+                    }
+                    best
                 }
-                .minWithOrNull(
-                    compareBy<MutableUnit> { ScreenPlane.distanceSquared(unit.position, it.position) }
-                        .thenBy { it.unitId },
-                )
+            }
             if (enemy != null) {
                 unit.tacticalCombatTargetId = enemy.unitId
                 stepState.movePlanning.cancel(unit.unitId)

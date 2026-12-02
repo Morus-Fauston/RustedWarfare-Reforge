@@ -111,6 +111,9 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
     }
 
     internal fun buildUnitVisibilityMetadata(): Pair<Map<String, String>, Set<String>> {
+        if (!context.currentStepState.hasVisibilityMetadataUnits) {
+            return EMPTY_VISIBILITY_METADATA
+        }
         var reclaimedOwners: LinkedHashMap<String, String>? = null
         var nativeTransportPlacements: HashSet<String>? = null
         for (unit in context.units.values) {
@@ -123,7 +126,16 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 set.add(unit.unitId)
             }
         }
+        if (reclaimedOwners == null && nativeTransportPlacements == null) {
+            context.currentStepState.hasVisibilityMetadataUnits = false
+            return EMPTY_VISIBILITY_METADATA
+        }
         return (reclaimedOwners ?: emptyMap()) to (nativeTransportPlacements ?: emptySet())
+    }
+
+    private companion object {
+        val EMPTY_VISIBILITY_METADATA: Pair<Map<String, String>, Set<String>> = emptyMap<String, String>() to emptySet()
+        val EMPTY_UNMODIFIABLE_POSITIONS: List<Position> = Collections.unmodifiableList(ArrayList(0))
     }
 
     internal fun observePlayerWithBaseline(
@@ -424,7 +436,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 speed = unit.speed,
                 angularVelocity = unit.angularVelocity,
                 moveTarget = unit.moveTarget,
-                pathPoints = immutable(unit.pathPoints),
+                pathPoints = if (unit.pathPoints.isEmpty()) EMPTY_UNMODIFIABLE_POSITIONS else immutable(unit.pathPoints),
                 movementState = unit.movementState,
                 health = unit.health,
                 maxHealth = unit.definition.maximumHealth,

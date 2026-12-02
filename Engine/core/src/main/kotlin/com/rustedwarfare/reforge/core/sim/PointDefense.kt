@@ -24,7 +24,7 @@ internal object PointDefense {
     }
 
     private fun recharge(unit: MutableUnit, delta: Double) {
-        val state = checkNotNull(unit.pointDefense)
+        val state = checkNotNull(unit.ensureMutablePointDefense())
         val profile = checkNotNull(unit.definition.pointDefense)
         val replenished = state.energy + profile.recharge * delta.toFloat()
         require(replenished.isFinite()) { "Defense energy must remain finite" }
@@ -70,8 +70,9 @@ internal object PointDefense {
         if (usesSharedPool) {
             WeaponEnergy.consume(unit, sharedEnergyUsage)
         } else {
-            state.energy -= cost
-            if (state.energy < 0f) { state.energy = 0f; state.exhausted = true }
+            val mutableState = checkNotNull(unit.ensureMutablePointDefense())
+            mutableState.energy -= cost
+            if (mutableState.energy < 0f) { mutableState.energy = 0f; mutableState.exhausted = true }
         }
         return candidate
     }

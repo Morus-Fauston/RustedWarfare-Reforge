@@ -464,6 +464,7 @@ internal object UnitAttachments {
                 refundPayment(state, child)
                 AttachmentInterceptor.discardQueue(state, child)
                 child.reclaimed = true
+                state.hasVisibilityMetadataUnits = true
                 state.spatialIndex.remove(child.unitId)
                 state.missileTargets = state.missileTargets?.remove(child.unitId)
                 state.pendingEvents += Event("attachment-removed", child.unitId)

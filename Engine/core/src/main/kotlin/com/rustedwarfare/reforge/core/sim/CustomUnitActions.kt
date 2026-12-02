@@ -428,7 +428,7 @@ internal object CustomUnitActions {
             unit.sharedWeaponTargetId = null
             unit.tacticalCombatTargetId = null
         }
-        unit.builderRuntime = target.builder?.let { unit.builderRuntime ?: BuilderRuntime.initial(target) }
+        unit.ensureBuilderForConversion(target)
         unit.mechState = when {
             target.mech == null -> null
             unit.mechState?.feet?.size == target.mech.legs.size -> unit.mechState

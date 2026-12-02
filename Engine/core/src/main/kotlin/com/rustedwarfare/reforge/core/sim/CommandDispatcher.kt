@@ -639,6 +639,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                     return reject(action, "construction-already-complete", "Completed buildings cannot cancel construction")
                 val change = context.buildingWork.cancelSite(unit, context.units, currentScenario, context.productionLedger, context.ordinaryUpgrades)
                     ?: return reject(action, "cannot-cancel-construction", "Building construction cannot be cancelled")
+                context.currentStepState.hasVisibilityMetadataUnits = true
                 context.productionLedger = change.ledger
                 context.ordinaryUpgrades = change.upgrades
                 val cargoIds = unit.transportState?.passengerIds
