@@ -26,6 +26,7 @@ data class SandboxOptions(
     val playerColorOverrides: Map<String, Int> = emptyMap(),
     val matchRulesContract: MatchRulesContract? = null,
     val seatDisplayNames: Map<String, String> = emptyMap(),
+    val seatAiDifficulties: Map<String, SkirmishAiDifficulty> = emptyMap(),
     val unitLocalizedTexts: Map<String, LocalizedUnitText> = emptyMap(),
 ) {
     constructor(mode: SandboxMode, shareAlliedVision: Boolean) : this(mode, shareAlliedVision, false)

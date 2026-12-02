@@ -68,6 +68,7 @@ class AiTacticalSquadCoordinator(
     private val scoutOrdersByUnitId = LinkedHashMap<String, ScoutOrderRecord>()
     private val retreatingUnitsSinceStep = LinkedHashMap<String, Long>()
     private val lastRetreatMoveStep = LinkedHashMap<String, Long>()
+    private val factoryExitWaitSinceStep = LinkedHashMap<String, Long>()
     private val lastSubDepthOrderStep = LinkedHashMap<String, Long>()
     private val clearedSpawnCooldownUntil = LinkedHashMap<Long, Long>()
     private val sectorVisitedUntilStep = LinkedHashMap<Int, Long>()
@@ -75,6 +76,7 @@ class AiTacticalSquadCoordinator(
     private var lastStagingCount: Int = 0
     private var stagingUnchangedSinceStep: Long = 0L
     private var lastOffensiveDispatchStep: Long = 0L
+    private var freshOffensiveWavesDispatched: Int = 0
     private var sectorSweepCursor: Int = 0
     private var lastNukeLaunchStep: Long = -10_000L
     private var nonceCounter: Long = 0L
@@ -99,12 +101,14 @@ class AiTacticalSquadCoordinator(
         scoutOrdersByUnitId.clear()
         retreatingUnitsSinceStep.clear()
         lastRetreatMoveStep.clear()
+        factoryExitWaitSinceStep.clear()
         lastSubDepthOrderStep.clear()
         clearedSpawnCooldownUntil.clear()
         sectorVisitedUntilStep.clear()
         lastStagingCount = 0
         stagingUnchangedSinceStep = 0L
         lastOffensiveDispatchStep = 0L
+        freshOffensiveWavesDispatched = 0
         sectorSweepCursor = 0
         lastNukeLaunchStep = -10_000L
         nonceCounter = 0L
@@ -261,12 +265,21 @@ class AiTacticalSquadCoordinator(
             sink = sink,
         )
 
+        // 2.5 Protect units still executing factory `production-exit` MOVE and rescue any ground/naval unit trapped inside a building footprint
+        val exitingFactoryIds = protectAndUnstickFactoryDepartures(
+            context = context,
+            observation = observation,
+            ownBuildings = ownBuildings,
+            ownMobileCombat = ownMobileCombat,
+            sink = sink,
+        )
+
         // 3. `HARD` damaged high-value unit retreat to repair bay / idle builder & active builder maintenance
         val reservedRetreatingIds = if (profile.enableHardUnitRetreatRepair) {
             runHardUnitRetreatStep(
                 context = context,
                 observation = observation,
-                ownMobileCombat = ownMobileCombat,
+                ownMobileCombat = ownMobileCombat.filter { it.unitId !in exitingFactoryIds },
                 ownRepairBays = ownRepairBays,
                 ownMobileBuilders = ownMobileBuilders,
                 visibleHostileBuildings = visibleHostileBuildings,
@@ -305,7 +318,7 @@ class AiTacticalSquadCoordinator(
             observation = observation,
             ownBuildings = ownBuildings,
             ownMobileCombat = ownMobileCombat,
-            reservedUnitIds = reservedRetreatingIds,
+            reservedUnitIds = exitingFactoryIds + reservedRetreatingIds,
             visibleHostiles = visibleHostiles,
             homeAnchor = homeAnchor,
             sink = sink,
@@ -318,7 +331,7 @@ class AiTacticalSquadCoordinator(
             observation = observation,
             ownBuildings = ownBuildings,
             ownMobileCombat = ownMobileCombat,
-            excludedUnitIds = reservedRetreatingIds + activeScoutIds,
+            excludedUnitIds = exitingFactoryIds + reservedRetreatingIds + activeScoutIds,
             visibleHostiles = visibleHostiles,
             sink = sink,
         )
@@ -338,7 +351,7 @@ class AiTacticalSquadCoordinator(
             observation = observation,
             ownBuildings = ownBuildings,
             ownMobileCombat = ownMobileCombat,
-            excludedUnitIds = reservedRetreatingIds + activeScoutIds + activeDefenderIds,
+            excludedUnitIds = exitingFactoryIds + reservedRetreatingIds + activeScoutIds + activeDefenderIds,
             visibleHostiles = visibleHostiles,
             visibleHostileBuildings = visibleHostileBuildings,
             allyEngagementZone = allyEngagementZone,
@@ -352,6 +365,7 @@ class AiTacticalSquadCoordinator(
         scoutOrdersByUnitId.keys.retainAll(ownAliveIds)
         retreatingUnitsSinceStep.keys.retainAll(ownAliveIds)
         lastRetreatMoveStep.keys.retainAll(ownAliveIds)
+        factoryExitWaitSinceStep.keys.retainAll(ownAliveIds)
         lastSubDepthOrderStep.keys.retainAll(ownAliveIds)
 
         val spawnIter = clearedSpawnCooldownUntil.entries.iterator()
@@ -504,11 +518,15 @@ class AiTacticalSquadCoordinator(
             smoothedSubThreat = (smoothedSubThreat * 0.92).let { if (it < 0.05) 0.0 else it }
         }
 
+        val enemyHasVisibleAaTurrets = visibleHostileBuildings.any { b ->
+            val intro = context.unitIntrospections[b.typeId]
+            intro != null && intro.canAttackFlyingUnits && !intro.canAttackLandUnits
+        }
         val preferredCounter: AiCombatDomain? = if (profile.enableDomainCounterComposition && visibleMobileCombatCost >= 500.0) {
             when {
-                visibleNavalCost / visibleMobileCombatCost >= 0.45 -> AiCombatDomain.AIR
-                visibleSlowHeavyGroundCost / visibleMobileCombatCost >= 0.45 -> AiCombatDomain.AIR
+                visibleNavalCost / visibleMobileCombatCost >= 0.45 && !enemyHasVisibleAaTurrets -> AiCombatDomain.AIR
                 visibleAirCost / visibleMobileCombatCost >= 0.40 -> AiCombatDomain.LAND
+                visibleSlowHeavyGroundCost / visibleMobileCombatCost >= 0.45 && !enemyHasVisibleAaTurrets -> AiCombatDomain.AIR
                 else -> null
             }
         } else {
@@ -943,17 +961,36 @@ class AiTacticalSquadCoordinator(
             }
         }
 
+        // Income-bounded wave mass escalation (`SPEC §4`): `HARD` concentrates larger mid/late-game base-cracking
+        // waves (`$3,400 -> $6,800+`) and streams continuous reinforcements while an attack is underway; `EASY` stays loose.
+        val ownGrossIncomePerSec = ownBuildings.sumOf { b ->
+            if (b.constructionProgress < 1f) 0.0
+            else (context.unitIntrospections[b.typeId]?.passiveIncomePerSecond ?: 0.0)
+        } * context.rules.incomeMultiplier.toDouble()
+        val escalationLevel = min(profile.maxWaveEscalationSteps, freshOffensiveWavesDispatched)
+        val escalatedBaseValue = if (escalationLevel > 0 && profile.waveEscalationStepMultiplier > 0.0) {
+            val rawEscalated = profile.squadMinTotalValue * (1.0 + profile.waveEscalationStepMultiplier * escalationLevel)
+            if (ownGrossIncomePerSec > 0.0) {
+                min(rawEscalated, max(profile.squadMinTotalValue, ownGrossIncomePerSec * 85.0))
+            } else {
+                profile.squadMinTotalValue
+            }
+        } else {
+            profile.squadMinTotalValue
+        }
+        val escalatedBaseUnits = profile.squadMinUnits + escalationLevel
+
         val minUnitsRequired = when {
             !hasAnyProductionBuilding || stalledStagingTooLong -> 1
             allyZoneAssistableByStaging -> max(2, profile.squadMinUnits / 2)
-            hasActiveFrontArmy -> max(4, profile.squadMinUnits - 1)
-            else -> profile.squadMinUnits
+            hasActiveFrontArmy -> max(4, profile.squadMinUnits)
+            else -> escalatedBaseUnits
         }
         val minValueRequired = when {
             !hasAnyProductionBuilding || stalledStagingTooLong -> 0.0
             allyZoneAssistableByStaging -> profile.squadMinTotalValue * 0.45
-            hasActiveFrontArmy -> max(2_000.0, profile.squadMinTotalValue * 0.80)
-            else -> profile.squadMinTotalValue
+            hasActiveFrontArmy -> max(2_400.0, profile.squadMinTotalValue * 0.85)
+            else -> escalatedBaseValue
         }
 
         // Require BOTH sufficient combat mass (`totalStagingValue >= minValueRequired`) AND unit count
@@ -966,17 +1003,21 @@ class AiTacticalSquadCoordinator(
             return
         }
 
-        val holdSmallAirTrickle = hasAnyProductionBuilding && !stalledStagingTooLong && !allyZoneAssistableByStaging
-        val minAirCohortUnits = if (holdSmallAirTrickle) min(3, minUnitsRequired) else 1
-        val minAirCohortValue = if (holdSmallAirTrickle) min(1_600.0, minValueRequired * 0.65) else 0.0
+        // Never let offshore naval `longIdleReinforcementReady` force 1-2 lone aircraft to suicide into an AA-armed Command Center;
+        // only release small air groups if we have 0 factories left, ally needs urgent help, or factories have been idle for 25s+.
+        val airReallyStalled = !anyFactoryActivelyProducing &&
+            (nowStep - stagingUnchangedSinceStep) >= (STAGING_HARD_MAX_WAIT_STEPS * 2L)
+        val holdSmallAirTrickle = hasAnyProductionBuilding && !airReallyStalled && !allyZoneAssistableByStaging
+        val minAirCohortUnits = if (holdSmallAirTrickle) min(3, max(3, minUnitsRequired)) else 1
+        val minAirCohortValue = if (holdSmallAirTrickle) max(2_400.0, minValueRequired) else 0.0
 
         val byCohort = groupUnitsByMobilityCohort(defs, stagingUnits)
         var anyDispatched = false
         for ((cohort, cohortUnits) in byCohort) {
-            if (cohort == SquadMobilityCohort.AIR && byCohort.size > 1) {
+            if (cohort == SquadMobilityCohort.AIR && holdSmallAirTrickle) {
                 val airValue = cohortUnits.sumOf { (context.unitIntrospections[it.typeId]?.cost ?: 250L).toDouble() }
                 if (cohortUnits.size < minAirCohortUnits && airValue < minAirCohortValue) {
-                    // Hold 1-2 fast aircraft at rally on initial wave so they push with the main army rather than solo into AA
+                    // Hold small air groups until enough aircraft stage to punch through a 4,000-HP Command Center / AA!
                     continue
                 }
             }
@@ -1019,6 +1060,9 @@ class AiTacticalSquadCoordinator(
             }
         }
         if (anyDispatched) {
+            if (!hasActiveFrontArmy && !stalledStagingTooLong) {
+                freshOffensiveWavesDispatched += 1
+            }
             stagingUnchangedSinceStep = nowStep
             lastOffensiveDispatchStep = nowStep
         }
@@ -1372,6 +1416,67 @@ class AiTacticalSquadCoordinator(
             if (bestShorePos != null) return bestShorePos
         }
         return null
+    }
+
+    private fun protectAndUnstickFactoryDepartures(
+        context: AiMatchContext,
+        observation: PlayerObservation,
+        ownBuildings: List<UnitObservation>,
+        ownMobileCombat: List<UnitObservation>,
+        sink: AiCommandSink,
+    ): Set<String> {
+        if (ownBuildings.isEmpty() || ownMobileCombat.isEmpty()) return emptySet()
+        val defs = context.unitDefinitions
+        val tw = observation.tileWidth
+        val th = observation.tileHeight
+        val w = observation.mapWidthTiles
+        val h = observation.mapHeightTiles
+        if (tw <= 0 || th <= 0 || w <= 0 || h <= 0) return emptySet()
+        val ownProducers = ownBuildings.filter { defs[it.typeId]?.production != null }
+        val protectedIds = HashSet<String>()
+        for (u in ownMobileCombat) {
+            val moveType = defs[u.typeId]?.movement?.type ?: MovementType.LAND
+            if (moveType == MovementType.AIR || moveType == MovementType.NONE) continue
+            val uCol = (u.position.x / tw).toInt().coerceIn(0, w - 1)
+            val uRow = (u.position.y / th).toInt().coerceIn(0, h - 1)
+            val nav = context.navigationTerrain(moveType)
+            val onBlockedCell = nav.isBlocked(uCol, uRow)
+            val insideOwnProducer = ownProducers.any { fac ->
+                hypot(u.position.x - fac.position.x, u.position.y - fac.position.y) <= 38.0
+            }
+            if (!onBlockedCell && !insideOwnProducer) {
+                factoryExitWaitSinceStep.remove(u.unitId)
+                continue
+            }
+            protectedIds += u.unitId
+            squadOrdersByUnitId.remove(u.unitId)
+            val firstSeenInside = factoryExitWaitSinceStep.getOrPut(u.unitId) { observation.stepIndex }
+            val stuckLongInside = (observation.stepIndex - firstSeenInside) >= 180L
+            // Keep engine `production-exit` MOVE untouched for up to 3.0s; if STILL stuck inside after 3.0s
+            // (e.g., south y+90 exit blocked by another building), override with a clean SOUTH-biased escape MOVE
+            // (matching `BuildingOverlapEscape.separatesFromAxisAlignedRect` for `(factory.x, factory.y + 5.0)`)!
+            if (!stuckLongInside && u.tasks.any { it.kind == UnitTaskKind.MOVE }) continue
+            val southEscapeCell = run {
+                var found: Pair<Int, Int>? = null
+                outer@ for (dy in intArrayOf(3, 4, 5, 6, 7, 2)) {
+                    val nr = uRow + dy
+                    if (nr !in 0 until h) continue
+                    for (dx in intArrayOf(0, 1, -1, 2, -2, 3, -3)) {
+                        val nc = uCol + dx
+                        if (nc in 0 until w && !nav.isBlocked(nc, nr)) {
+                            found = nc to nr
+                            break@outer
+                        }
+                    }
+                }
+                found
+            }
+            val exitCell = southEscapeCell ?: resolvePassableUnitAnchorCell(nav, uCol, uRow, w, h) ?: continue
+            val exitPos = Position(exitCell.first * tw + tw * 0.5, exitCell.second * th + th * 0.5)
+            sink.submitGroupMove(listOf(u.unitId), exitPos)
+            factoryExitWaitSinceStep[u.unitId] = observation.stepIndex
+        }
+        return protectedIds
     }
 
     private fun resolvePassableUnitAnchorCell(
@@ -1731,15 +1836,24 @@ class AiTacticalSquadCoordinator(
                 continue
             }
 
-            // Pick nearest reachable repair bay within tactical fallback distance (`<= 520px`), else nearby unit-repair builder
+            // Pick nearest reachable repair bay within tactical fallback distance (`<= 420px`), else nearby IDLE
+            // unit-repair builder for non-naval units (never pull battleships out of sea fights toward land builders!)
+            val uMoveType = defs[u.typeId]?.movement?.type ?: MovementType.LAND
             val bayAnchor = ownRepairBays
-                .filter { hypot(it.position.x - u.position.x, it.position.y - u.position.y) <= 520.0 }
+                .filter { hypot(it.position.x - u.position.x, it.position.y - u.position.y) <= 420.0 }
                 .minByOrNull { hypot(it.position.x - u.position.x, it.position.y - u.position.y) }
                 ?.position
-                ?: unitRepairBuilders
-                    .filter { hypot(it.position.x - u.position.x, it.position.y - u.position.y) <= 420.0 }
-                    .minByOrNull { hypot(it.position.x - u.position.x, it.position.y - u.position.y) }
-                    ?.position
+                ?: if (uMoveType != MovementType.WATER) {
+                    unitRepairBuilders
+                        .filter { b ->
+                            b.tasks.isEmpty() &&
+                                hypot(b.position.x - u.position.x, b.position.y - u.position.y) <= 280.0
+                        }
+                        .minByOrNull { hypot(it.position.x - u.position.x, it.position.y - u.position.y) }
+                        ?.position
+                } else {
+                    null
+                }
             if (bayAnchor == null) {
                 retreatingUnitsSinceStep.remove(u.unitId)
                 continue

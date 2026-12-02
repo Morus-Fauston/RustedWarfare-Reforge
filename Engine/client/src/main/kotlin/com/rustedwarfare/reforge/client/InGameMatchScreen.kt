@@ -1109,6 +1109,7 @@ internal class InGameMatchScreen(
                     localPlayerId = loaded.resolvedLocalPlayerId ?: baseOpts.localPlayerId,
                     playerColorOverrides = if (loaded.playerColorOverrides.isNotEmpty()) loaded.playerColorOverrides else baseOpts.playerColorOverrides,
                     seatDisplayNames = if (loaded.seatDisplayNames.isNotEmpty()) loaded.seatDisplayNames else baseOpts.seatDisplayNames,
+                    seatAiDifficulties = if (loaded.seatAiDifficulties.isNotEmpty()) loaded.seatAiDifficulties else baseOpts.seatAiDifficulties,
                     matchRulesContract = scenario.matchRulesContract ?: baseOpts.matchRulesContract,
                     unitLocalizedTexts = if (loaded.unitLocalizedTexts.isNotEmpty()) loaded.unitLocalizedTexts else baseOpts.unitLocalizedTexts,
                 )

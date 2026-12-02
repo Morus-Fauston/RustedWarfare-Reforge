@@ -1779,6 +1779,7 @@ class BootstrapScreen(
                 playerColorOverrides = emptyMap(),
                 matchRulesContract = null,
                 seatDisplayNames = emptyMap(),
+                seatAiDifficulties = emptyMap(),
             )
             launch.configure(launch.configuration.copy(options = opts, skirmishLaunchConfig = null))
             outGameShell.syncBridgeOptions(opts)

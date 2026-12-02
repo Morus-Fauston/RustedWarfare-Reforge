@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.client
 
+import com.rustedwarfare.reforge.core.ai.BasicAiControllerFactory
 import com.rustedwarfare.reforge.core.navigation.*
 
 import com.rustedwarfare.reforge.core.sim.*
@@ -453,8 +454,19 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
     override fun nominalIncome(typeId: String): Float? = actionCatalogue.nominalIncome(typeId)
     val totalNominalIncome: Float get() = actionMenu.totalNominalIncome
 
+    private val registeredAiControllers: LinkedHashMap<String, String> = LinkedHashMap()
+    val registeredAiControllerIds: Map<String, String>
+        get() = java.util.Collections.unmodifiableMap(registeredAiControllers)
+
     init {
         try {
+            for (player in this.scenario.players) {
+                if (player.control != PlayerControl.AI) continue
+                val difficulty = options.seatAiDifficulties[player.playerId]?.toCoreAiDifficulty()
+                val controller = BasicAiControllerFactory.create(difficulty)
+                context.registerAiController(commandWorld, player.playerId, controller)
+                registeredAiControllers[player.playerId] = controller.id
+            }
             val initial = makeFrame()
             latestFrame = initial
             diagnosticTracker.ingestPlayer(initial.observation)

@@ -509,7 +509,12 @@ class SimulationContext internal constructor(
             val pid = player.playerId
             val seatSpawns = input.units.filter { it.ownerPlayerId == pid }
             val candidatePositions: List<Position> = if (seatSpawns.isNotEmpty()) {
-                seatSpawns.sortedWith(
+                // Only expose static starting base buildings as public spawn anchors when any building exists,
+                // so scattered non-building mobile units (e.g. ambush units in black fog) are never leaked to AI.
+                val anchorSpawns = seatSpawns
+                    .filter { input.unitDefinitions[it.typeId]?.building != null }
+                    .ifEmpty { seatSpawns }
+                anchorSpawns.sortedWith(
                     compareBy<UnitSpawn> { spawn ->
                         val def = input.unitDefinitions[spawn.typeId]
                         when {

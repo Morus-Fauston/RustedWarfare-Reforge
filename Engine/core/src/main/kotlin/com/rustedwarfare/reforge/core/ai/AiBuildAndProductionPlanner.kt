@@ -249,8 +249,30 @@ class AiBuildAndProductionPlanner(
         val allFactoryIds = roster.factories.mapTo(HashSet()) { it.unitId }
         var totalFactories = countLiveAndPending(ownAllFactories, allFactoryIds)
 
+        val ownCombatCount = ownAlive.count {
+            val entry = roster.combatEntry(it.typeId)
+            entry != null && isMainlineCombatEntry(roster, entry)
+        }
+
+        val hasUpgradedFactoryEarly = ownAllFactories.any { u ->
+            (roster.factoryEntry(u.typeId)?.upgradeDepth ?: 0) > 0 || u.unitId in upgradingBuildingIds
+        }
+
         // P1: Claim safe known resource pools with root extractors
-        while (totalExtractors < profile.maxExtractors && idleBuilders.isNotEmpty()) {
+        // On standard funds, follow tight RTS macro:
+        // - 2 pools before factory #1;
+        // - 2 pools (island) / 3 pools (land) until 2 core factories exist;
+        // - hold at 3 pools until >=1 factory is upgraded to T2+ AND >=6 combat units protect the map before claiming distant midfield pools #4+!
+        val effectiveExtractorCap = when {
+            budget.isHighFundsSurplus -> profile.maxExtractors
+            totalFactories == 0 -> min(profile.maxExtractors, 2)
+            !domainProfile.hasLandRouteToAnyEnemySpawn && ownCombatCount < 2 -> min(profile.maxExtractors, 2)
+            totalFactories < 2 -> min(profile.maxExtractors, 3)
+            !hasUpgradedFactoryEarly && ownCombatCount < 3 -> min(profile.maxExtractors, 3)
+            !hasUpgradedFactoryEarly || ownCombatCount < 5 -> min(profile.maxExtractors, 4)
+            else -> profile.maxExtractors
+        }
+        while (totalExtractors < effectiveExtractorCap && idleBuilders.isNotEmpty()) {
             val placed = tryBuildExtractorOnPool(
                 context = context,
                 roster = roster,
@@ -263,21 +285,13 @@ class AiBuildAndProductionPlanner(
             )
             if (!placed) break
             totalExtractors += 1
-            if (!budget.isHighFundsSurplus && totalExtractors >= 2 && totalFactories == 0) {
-                // On standard $4,000 start, secure first 2 pools then immediately ensure first factory before grabbing distant pools
-                break
-            }
         }
 
-        val ownCombatCount = ownAlive.count {
-            val entry = roster.combatEntry(it.typeId)
-            entry != null && isMainlineCombatEntry(roster, entry)
-        }
-
-        // Secondary builder ramp: hold at 2 builders until opening army (>= 4 combat units) is on the field on standard funds!
+        // Secondary builder ramp: hold at <=2 builders until 2 core factories AND an opening army (>= 6 combat units) exist
+        // so HARD never sinks $500 into Builder #3 at minute 0 before its first factories are online!
         val desiredBuilders = when {
             budget.isHighFundsSurplus -> profile.targetBuilders + profile.highFundsBonusBuilders
-            ownCombatCount < 4 && totalFactories >= 1 -> min(2, profile.targetBuilders)
+            totalFactories < 2 || ownCombatCount < 6 -> min(2, profile.targetBuilders)
             else -> profile.targetBuilders
         }
         if (totalLiveOrQueuedBuilders < desiredBuilders) {
@@ -344,26 +358,35 @@ class AiBuildAndProductionPlanner(
         }
 
         // P2: Safe extractor upgrades (T1 -> T2 -> T3) & passive generators
+        val hasUpgradedFactory = ownAllFactories.any { u ->
+            (roster.factoryEntry(u.typeId)?.upgradeDepth ?: 0) > 0 || u.unitId in upgradingBuildingIds
+        }
         val anyFactoryActivelyProducing = factoryQueuesById.values.any { it.items.isNotEmpty() }
         var upgradedOrUpgradingExtractors = ownExtractors.count { u ->
             u.unitId in upgradingBuildingIds ||
                 (roster.extractors.firstOrNull { it.unitId == u.typeId }?.upgradeDepth ?: 0) > 0
         }
-        if (profile.maxExtractorUpgradeDepth > 0) {
+        if (profile.maxExtractorUpgradeDepth > 0 && profile.maxUpgradedExtractors > 0) {
             val completedExtractors = ownExtractors
                 .filter { it.constructionProgress >= 1f && it.unitId !in upgradingBuildingIds }
                 .sortedBy { u -> roster.extractors.firstOrNull { it.unitId == u.typeId }?.upgradeDepth ?: 0 }
+            var upgradesStartedThisPass = 0
+            val maxUpgradesPerPass = if (budget.isHighFundsSurplus || profile.extractorUpgradeSurplusMultiplier <= 1.50) 2 else 1
             for (ext in completedExtractors) {
                 val curDepth = roster.extractors.firstOrNull { it.unitId == ext.typeId }?.upgradeDepth ?: 0
                 if (curDepth >= profile.maxExtractorUpgradeDepth) continue
+                if (curDepth == 0 && upgradedOrUpgradingExtractors >= profile.maxUpgradedExtractors) continue
                 val edge = selectBestForwardUpgrade(roster, ext.typeId, profile.maxTechTier) ?: continue
                 // On naval/island maps, establish opening fleet (>= 3 warships) before sinking $1,400 into 261s-ROI extractorT2;
-                // 2nd+ extractor upgrades only spend genuine surplus (`>= 2.4x`) while factories are actively producing!
+                // 2nd+ extractor upgrades require >=1 upgraded T2+ factory first (when T2 tech is enabled) so $1,400 slow-ROI
+                // eco upgrades never starve landFactoryT2 / seaFactoryT2 combat tech!
                 val openingExtractorUpgradeReady = domainProfile.hasLandRouteToAnyEnemySpawn || ownCombatCount >= 3 || totalFactories == 0
+                val techReadyForExtraEcoUpgrades = hasUpgradedFactory || profile.maxTechTier.level < AiUnitTier.T2.level || totalFactories == 0
                 val allowUpgrade = budget.isInfiniteBypass ||
                     budget.isHighFundsSurplus ||
                     (upgradedOrUpgradingExtractors == 0 && openingExtractorUpgradeReady) ||
-                    ((anyFactoryActivelyProducing || totalFactories == 0) && ownCombatCount >= 4 && budget.unreservedCredits >= edge.price * 2.40)
+                    (techReadyForExtraEcoUpgrades && (anyFactoryActivelyProducing || totalFactories == 0) && ownCombatCount >= 8 &&
+                        budget.unreservedCredits >= edge.price * profile.extractorUpgradeSurplusMultiplier)
                 if (!allowUpgrade) continue
                 val burn = edge.price.toDouble() * edge.rate.toDouble() * BasicAiProfile.TICKS_PER_SECOND
                 if (!budget.canAuthorize(edge.price, burn, AiSpendPriority.P2_ECONOMY_UPGRADE)) continue
@@ -379,8 +402,9 @@ class AiBuildAndProductionPlanner(
                 if (res is ActionResult.Accepted) {
                     budget.recordImmediateSpend(edge.price, burn)
                     upgradingBuildingIds += ext.unitId
-                    upgradedOrUpgradingExtractors += 1
-                    if (!budget.isHighFundsSurplus) break
+                    if (curDepth == 0) upgradedOrUpgradingExtractors += 1
+                    upgradesStartedThisPass += 1
+                    if (!budget.isHighFundsSurplus && upgradesStartedThisPass >= maxUpgradesPerPass) break
                 }
             }
         }
@@ -389,13 +413,13 @@ class AiBuildAndProductionPlanner(
         val hasUpgradedExtractor = ownExtractors.any { u ->
             (roster.extractors.firstOrNull { it.unitId == u.typeId }?.upgradeDepth ?: 0) > 0
         }
-        val zeroExtractorsAvailable = totalExtractors == 0
+        val zeroExtractorsAvailable = totalExtractors == 0 && observation.knownResourcePoolCells().isEmpty()
         val minFactoriesBeforeGenerators = if (budget.isHighFundsSurplus) min(3, profile.targetBaseFactories) else 2
         val desiredGenerators = if (budget.isHighFundsSurplus && totalFactories >= minFactoriesBeforeGenerators) {
             profile.targetPassiveGenerators + 2
         } else if (!budget.isHighFundsSurplus &&
             totalFactories >= min(minFactoriesBeforeGenerators, if (zeroExtractorsAvailable) 1 else 2) &&
-            (zeroExtractorsAvailable || (hasUpgradedExtractor && budget.unreservedCredits >= 3_800.0))
+            (zeroExtractorsAvailable || (hasUpgradedExtractor && hasUpgradedFactory && budget.unreservedCredits >= 4_500.0))
         ) {
             profile.targetPassiveGenerators
         } else {
@@ -462,9 +486,6 @@ class AiBuildAndProductionPlanner(
                 (budget.unreservedCredits - candidatePrice.toDouble() >= p2UpgradeSavingFloor)
         }
 
-        val hasUpgradedFactory = ownAllFactories.any { u ->
-            (roster.factoryEntry(u.typeId)?.upgradeDepth ?: 0) > 0 || u.unitId in upgradingBuildingIds
-        }
         val anyUpgradeableFactoryExists = profile.maxTechTier.level >= AiUnitTier.T2.level &&
             ownCompletedFactories.any { selectBestForwardUpgrade(roster, it.typeId, profile.maxTechTier) != null }
         val incomeSupportedFactories = max(
@@ -475,8 +496,10 @@ class AiBuildAndProductionPlanner(
             budget.isHighFundsSurplus -> profile.targetBaseFactories + profile.highFundsBonusFactories
             // On cross-sea maps, pump >= 3 warships out of 1st seaFactory before sinking $1,000 into factory #2
             !domainProfile.hasLandRouteToAnyEnemySpawn && ownCombatCount < 3 -> 1
-            // On standard funds, once 2 base factories are online, upgrade at least 1 factory to T2 before adding factory #3+
-            !hasUpgradedFactory && anyUpgradeableFactoryExists -> min(2, profile.targetBaseFactories)
+            // Hold at 2 core factories until opening army (>= 6 combat units) and either T2 upgrade or 4+ extractors exist
+            ownCombatCount < 6 -> min(2, profile.targetBaseFactories)
+            !hasUpgradedFactory && anyUpgradeableFactoryExists && totalExtractors < 4 -> min(2, profile.targetBaseFactories)
+            !hasUpgradedFactory && anyUpgradeableFactoryExists -> min(min(3, profile.targetBaseFactories), incomeSupportedFactories)
             else -> min(profile.targetBaseFactories, incomeSupportedFactories)
         }
         while (totalFactories < desiredFactories && idleBuilders.isNotEmpty()) {
@@ -520,7 +543,7 @@ class AiBuildAndProductionPlanner(
         if (totalFactories >= 1 && idleBuilders.isNotEmpty()) {
             val hasUrgentAirThreat = profile.enableThreatAntiAirBoost && hints.enemyAirThreatWeight > 0.25
             val desiredAa = if (hasUrgentAirThreat) {
-                profile.targetAntiAirTurrets + 2
+                profile.targetAntiAirTurrets + 1
             } else if (peacetimeTurretsReady) {
                 min(profile.targetAntiAirTurrets, peacetimeTurretCap)
             } else {
@@ -576,7 +599,8 @@ class AiBuildAndProductionPlanner(
             }
 
             val totalRepairBays = countLiveAndPending(ownRepairBays, repairBayIds)
-            val repairBayReady = budget.isHighFundsSurplus || (ownCombatCount >= 6 && hasUpgradedFactory)
+            val repairBayReady = budget.isHighFundsSurplus ||
+                (ownCombatCount >= 10 && hasUpgradedFactory && budget.unreservedCredits >= 3_200.0)
             if (repairBayReady && totalRepairBays < profile.targetRepairBays && idleBuilders.isNotEmpty()) {
                 val repairEntry = roster.repairBays.firstOrNull { it.isDirectlyConstructible }
                 if (repairEntry != null && canSpendOnSecondaryP3(AiEconomyBudget.sitePriceOf(repairEntry.definition))) {
@@ -600,15 +624,63 @@ class AiBuildAndProductionPlanner(
         }
 
         // P4: Upgrade T2/T3 factories, build Experimental factory, and (when nukesEnabled) Strategic Silos
-        // Never take our sole completed factory offline for a 40s upgrade on standard funds; wait until >= 2 factories exist
-        val canSafelyUpgradeFactory = budget.isHighFundsSurplus ||
-            (ownCompletedFactories.size >= 2 && totalExtractors >= 2)
+        var upgradedOrUpgradingFactories = ownAllFactories.count { u ->
+            (roster.factoryEntry(u.typeId)?.upgradeDepth ?: 0) > 0 || u.unitId in upgradingBuildingIds
+        }
+        val canSafelyUpgradeFactory = profile.maxFactoryUpgradeDepth > 0 && profile.maxUpgradedFactories > 0 && (
+            budget.isHighFundsSurplus ||
+                (ownCompletedFactories.size >= 2 && totalExtractors >= 2)
+            )
         if (canSafelyUpgradeFactory) {
-            for (fac in ownCompletedFactories) {
+            // Upgrade primary domain factory FIRST (`SEA` before `AIR` on cross-sea islands; `LAND` before `AIR` on land maps)
+            val upgradeOrderedFactories = ownCompletedFactories.sortedBy { fac ->
+                val cat = roster.factoryEntry(fac.typeId)?.category
+                if (!domainProfile.hasLandRouteToAnyEnemySpawn) {
+                    when (cat) {
+                        AiFactoryCategory.SEA -> 0
+                        AiFactoryCategory.AIR -> 1
+                        AiFactoryCategory.LAND -> 2
+                        else -> 3
+                    }
+                } else {
+                    when (cat) {
+                        AiFactoryCategory.LAND -> 0
+                        AiFactoryCategory.MECH_OR_SPECIAL -> 1
+                        AiFactoryCategory.SEA -> 2
+                        AiFactoryCategory.AIR -> 3
+                        else -> 4
+                    }
+                }
+            }
+            for (fac in upgradeOrderedFactories) {
                 if (fac.unitId in upgradingBuildingIds) continue
+                val curDepth = roster.factoryEntry(fac.typeId)?.upgradeDepth ?: 0
+                if (curDepth >= profile.maxFactoryUpgradeDepth) continue
+                if (curDepth == 0 && upgradedOrUpgradingFactories >= profile.maxUpgradedFactories) continue
                 val fq = factoryQueuesById[fac.unitId]
                 if ((fq?.items?.size ?: 0) > 1 && !budget.isHighFundsSurplus) continue
                 val edge = selectBestForwardUpgrade(roster, fac.typeId, profile.maxTechTier) ?: continue
+                // Never drain cash on a 2nd+ factory upgrade before fielding a solid army (`>= 10` combat units + surplus buffer)
+                if (upgradedOrUpgradingFactories >= 1 && !budget.isHighFundsSurplus &&
+                    (ownCombatCount < 10 || budget.unreservedCredits < edge.price * 1.45)
+                ) {
+                    continue
+                }
+                // Skip upgrading a factory if its upgraded form unlocks ZERO new affordable units under `maxCombatUnitCost`,
+                // or if its cheapest newly unlocked unit is a capital super-unit (`>= $4,000`, e.g. `heavyBattleship`) before late game.
+                val currentProdIds = defs[fac.typeId]?.production?.unitTypeIds.orEmpty().toSet()
+                val upgradedProdIds = defs[edge.targetTypeId]?.production?.unitTypeIds.orEmpty()
+                val minUnlockedCost = upgradedProdIds
+                    .filter { it !in currentProdIds }
+                    .mapNotNull { pid -> roster.combatEntry(pid)?.introspection?.cost }
+                    .filter { it <= profile.maxCombatUnitCost }
+                    .minOrNull()
+                if (minUnlockedCost == null && !budget.isHighFundsSurplus) continue
+                if (minUnlockedCost != null && minUnlockedCost >= 4_000L && !budget.isHighFundsSurplus &&
+                    (ownCombatCount < 10 || budget.unreservedCredits < edge.price + 1_500.0)
+                ) {
+                    continue
+                }
                 val burn = edge.price.toDouble() * edge.rate.toDouble() * BasicAiProfile.TICKS_PER_SECOND
                 if (!budget.canAuthorize(edge.price, burn, AiSpendPriority.P4_HIGH_TECH_AND_STRATEGIC)) continue
                 val res = sink.submit(
@@ -623,6 +695,7 @@ class AiBuildAndProductionPlanner(
                 if (res is ActionResult.Accepted) {
                     budget.recordImmediateSpend(edge.price, burn)
                     upgradingBuildingIds += fac.unitId
+                    if (curDepth == 0) upgradedOrUpgradingFactories += 1
                     if (!budget.isHighFundsSurplus) break
                 }
             }
@@ -825,23 +898,36 @@ class AiBuildAndProductionPlanner(
         }
         val readyFactories = ownCompletedFactories
             .filter { fac ->
-                fac.unitId !in upgradingIds &&
-                    (factoryQueuesById[fac.unitId]?.items?.size ?: 0) < maxQueueDepth
+                if (fac.unitId in upgradingIds) return@filter false
+                val curDepth = roster.factoryEntry(fac.typeId)?.upgradeDepth ?: 0
+                val wantsUpgrade = !budget.isHighFundsSurplus &&
+                    profile.maxFactoryUpgradeDepth > curDepth &&
+                    selectBestForwardUpgrade(roster, fac.typeId, profile.maxTechTier) != null
+                // Keep queue depth at 1 on factories still awaiting P4 T2 upgrade so `fq.items.size > 1` never blocks T2!
+                val allowedDepth = if (wantsUpgrade) 1 else maxQueueDepth
+                (factoryQueuesById[fac.unitId]?.items?.size ?: 0) < allowedDepth
             }
             .sortedBy { it.unitId }
         if (readyFactories.isEmpty()) return AiStepExecutionContext(budget = budget)
 
         var ownLiveCombatCount = 0
         var ownLongRangeSiegeCount = 0
+        var ownNavalCombatCount = 0
         for (u in observation.units) {
             if (!u.alive || u.ownerPlayerId != context.playerId) continue
             val e = roster.combatEntry(u.typeId) ?: continue
             if (isMainlineCombatEntry(roster, e)) {
                 ownLiveCombatCount += 1
+                if (e.domain == AiCombatDomain.NAVAL) {
+                    ownNavalCombatCount += 1
+                }
                 if (e.introspection.effectiveMaxAttackRange >= 245.0) {
                     ownLongRangeSiegeCount += 1
                 }
             }
+        }
+        val hasCompletedAirFactory = ownCompletedFactories.any { fac ->
+            roster.factoryEntry(fac.typeId)?.category == AiFactoryCategory.AIR
         }
         var activeProducingFactoryCount = observation.factoryQueues.count { it.items.isNotEmpty() }
         // Sort upgraded T2+ factories ahead of T1 factories when idle, and rotate within each tier so $350 T1 spam
@@ -852,7 +938,12 @@ class AiBuildAndProductionPlanner(
         }
         val rotatedFactories = cursorRotated.sortedByDescending { fac ->
             val role = roster.factoryEntry(fac.typeId)
-            if ((role?.upgradeDepth ?: 0) > 0 || (role?.tier?.level ?: 1) >= 2) 1 else 0
+            val tierScore = if ((role?.upgradeDepth ?: 0) > 0 || (role?.tier?.level ?: 1) >= 2) 2 else 0
+            // On cross-sea maps, once naval supremacy (>= 4 ships) is established, prioritize AIR factories to hit inland bases
+            val crossSeaAirBoost = if (!domainProfile.hasLandRouteToAnyEnemySpawn && ownNavalCombatCount >= 4 &&
+                role?.category == AiFactoryCategory.AIR
+            ) 4 else 0
+            tierScore + crossSeaAirBoost
         }
 
         val anyCompletedUpgradedFactory = ownCompletedFactories.any { fac ->
@@ -864,6 +955,16 @@ class AiBuildAndProductionPlanner(
         for ((turnIdx, fac) in rotatedFactories.withIndex()) {
             val fDef = defs[fac.typeId] ?: continue
             val facRole = roster.factoryEntry(fac.typeId)
+            // On cross-sea island maps, cap redundant naval fleet spam once >= 6 warships exist and an airFactory is ready
+            // so funds flow into aircraft capable of destroying inland enemy Command Centers!
+            if (!domainProfile.hasLandRouteToAnyEnemySpawn &&
+                facRole?.category == AiFactoryCategory.SEA &&
+                hasCompletedAirFactory &&
+                ownNavalCombatCount >= 6 &&
+                !budget.isHighFundsSurplus
+            ) {
+                continue
+            }
             val isUpgradedFactory = (facRole?.upgradeDepth ?: 0) > 0 || (facRole?.tier?.level ?: 1) >= 2
             val curQueueSize = factoryQueuesById[fac.unitId]?.items?.size ?: 0
             if (!isUpgradedFactory && stalledSavingForUpgradedUnit && !budget.isHighFundsSurplus) {
@@ -928,6 +1029,7 @@ class AiBuildAndProductionPlanner(
                             .filter { e ->
                                 isMainlineCombatEntry(roster, e) &&
                                     e.tier.level <= profile.maxTechTier.level &&
+                                    e.introspection.cost <= profile.maxCombatUnitCost &&
                                     (domainProfile.allowOffensiveLandProduction || e.domain != AiCombatDomain.LAND) &&
                                     !(e.canAttackAir && !e.canAttackLand && !e.canAttackUnderwater) &&
                                     !(e.domain == AiCombatDomain.AIR && e.tier == AiUnitTier.T1 && e.introspection.maxHp <= 130.0 && roster.factoryEntry(fDef.id)?.category != AiFactoryCategory.AIR) &&
@@ -1467,25 +1569,19 @@ class AiBuildAndProductionPlanner(
 
         val desiredOrder: List<AiFactoryCategory> = when {
             !domainProfile.hasLandRouteToAnyEnemySpawn && domainProfile.allowSeaFactory -> {
-                // Isolated island / cross-sea map: secure strong naval shipyard presence first, then air, with ordered
-                // fallback (`SEA -> AIR -> LAND`) whenever tight coastal reefs block `seaFactory` (`B-01`).
+                // Isolated island / cross-sea map: pair 1st shipyard with an airFactory so EVERY difficulty can
+                // both control the sea AND strike inland enemy Command Centers beyond battleship range!
                 buildList {
-                    if (seaCount < 2 && !budget.isHighFundsSurplus) {
+                    if (seaCount == 0) add(AiFactoryCategory.SEA)
+                    if (airCount == 0) add(AiFactoryCategory.AIR)
+                    if (airCount <= seaCount) {
+                        add(AiFactoryCategory.AIR)
+                        add(AiFactoryCategory.SEA)
+                    } else {
                         add(AiFactoryCategory.SEA)
                         add(AiFactoryCategory.AIR)
-                        add(AiFactoryCategory.LAND)
-                    } else {
-                        if (seaCount == 0) add(AiFactoryCategory.SEA)
-                        if (airCount == 0) add(AiFactoryCategory.AIR)
-                        if (seaCount <= airCount) {
-                            add(AiFactoryCategory.SEA)
-                            add(AiFactoryCategory.AIR)
-                        } else {
-                            add(AiFactoryCategory.AIR)
-                            add(AiFactoryCategory.SEA)
-                        }
-                        add(AiFactoryCategory.LAND)
                     }
+                    add(AiFactoryCategory.LAND)
                 }
             }
             !domainProfile.hasLandRouteToAnyEnemySpawn && !domainProfile.allowSeaFactory -> {
@@ -1514,7 +1610,10 @@ class AiBuildAndProductionPlanner(
                         add(AiFactoryCategory.MECH_OR_SPECIAL)
                     }
                     if (landCount < 2) add(AiFactoryCategory.LAND)
-                    if (airCount == 0 && (landCount + mechCount >= 2 || budget.isHighFundsSurplus)) {
+                    if (mechCount < 2 && profile.maxTechTier.level >= AiUnitTier.T2.level && landCount >= 2) {
+                        add(AiFactoryCategory.MECH_OR_SPECIAL)
+                    }
+                    if (airCount == 0 && (landCount + mechCount >= 4 || budget.isHighFundsSurplus)) {
                         add(AiFactoryCategory.AIR)
                     }
                     add(AiFactoryCategory.LAND)
@@ -1582,9 +1681,12 @@ class AiBuildAndProductionPlanner(
         val allowFragileT1Air = !capFragileT1Air || ownFragileT1AirCount < 3
 
         val maxReasonableCost = if (budget.isInfiniteBypass || budget.isHighFundsSurplus) {
-            Long.MAX_VALUE
+            profile.maxCombatUnitCost
         } else {
-            max(2_200L, (budget.grossIncomePerSecond * 45.0 + budget.unreservedCredits).toLong())
+            min(
+                profile.maxCombatUnitCost,
+                max(2_200L, (budget.grossIncomePerSecond * 45.0 + budget.unreservedCredits).toLong()),
+            )
         }
 
         val held = reservedNextProductByFactoryId[factoryId]
@@ -1619,6 +1721,16 @@ class AiBuildAndProductionPlanner(
             if (entry.tier == AiUnitTier.EXPERIMENTAL && !profile.allowExperimentalUnits) continue
             if (!domainProfile.allowOffensiveLandProduction && entry.domain == AiCombatDomain.LAND) continue
             if (entry.introspection.cost > maxReasonableCost) continue
+            // Never stall an early/mid-game factory for 60s+ saving up for an unaffordable super-unit
+            // (`>= $2,600`, or `>= $1,800` on an un-upgraded T1 factory like `amphibiousJet`) when cash is still far short;
+            // only roll expensive units once affordable (>=80% cash) or high-funds!
+            val isUnupgradedLuxury = (roster.factoryEntry(factoryDef.id)?.upgradeDepth ?: 0) == 0 &&
+                entry.introspection.cost >= 1_800L
+            if ((entry.tier.level >= AiUnitTier.T3.level || entry.introspection.cost >= 2_600L || isUnupgradedLuxury) &&
+                !budget.isInfiniteBypass &&
+                !budget.isHighFundsSurplus &&
+                budget.unreservedCredits < entry.introspection.cost * 0.80
+            ) continue
 
             val isPureAntiAir = entry.canAttackAir && !entry.canAttackLand && !entry.canAttackUnderwater
             if (isPureAntiAir && !allowPureAntiAirSpecialist) continue
@@ -1671,9 +1783,9 @@ class AiBuildAndProductionPlanner(
             }
             if (hints.enemySubThreatWeight > 0.15) {
                 if (entry.canAttackUnderwater) {
-                    weight *= (1.0 + hints.enemySubThreatWeight * 4.2)
+                    weight *= (1.0 + hints.enemySubThreatWeight * 1.4)
                 } else if (entry.domain == AiCombatDomain.NAVAL) {
-                    weight *= 0.22
+                    weight *= 0.72
                 }
             }
             if (profile.enableDomainCounterComposition && hints.preferredCounterDomain == entry.domain) {
@@ -1771,9 +1883,15 @@ class AiBuildAndProductionPlanner(
             }
         }
 
-        // Once field army is solid (`>= 6` live combat units) and `>= 2` factories exist, hold briefly for 1st T2 factory upgrade
-        // (and also upgrade any capped T1 AIR factory so it unlocks T2 gunships/jets/bombers instead of sitting idle)!
-        if (!forBuildingExpansion && ownCombatCount >= 6 && profile.maxTechTier.level >= AiUnitTier.T2.level) {
+        // Once field army is solid (`>= 5` live combat units) and `>= 2` factories exist, hold briefly for 1st T2 factory upgrade
+        // (strictly respecting `maxFactoryUpgradeDepth`, `maxUpgradedFactories`, and `maxCombatUnitCost` so production never saves for a disallowed upgrade)!
+        if (!forBuildingExpansion &&
+            ownCombatCount >= 5 &&
+            profile.maxTechTier.level >= AiUnitTier.T2.level &&
+            profile.maxFactoryUpgradeDepth > 0 &&
+            profile.maxUpgradedFactories > 0
+        ) {
+            val defs = context.unitDefinitions
             var upgradedOrUpgradingFacCount = 0
             var anyFactoryCurrentlyUpgrading = false
             var completedFacs = 0
@@ -1792,11 +1910,22 @@ class AiBuildAndProductionPlanner(
                     completedFacs += 1
                     val fEdge = selectBestForwardUpgrade(roster, u.typeId, profile.maxTechTier)
                     if (fEdge != null) {
-                        if (minFacUpgPrice == null || fEdge.price < minFacUpgPrice) {
-                            minFacUpgPrice = fEdge.price
-                        }
-                        if (fEntry.category == AiFactoryCategory.AIR && (minAirFacUpgPrice == null || fEdge.price < minAirFacUpgPrice)) {
-                            minAirFacUpgPrice = fEdge.price
+                        val currentProdIds = defs[u.typeId]?.production?.unitTypeIds.orEmpty().toSet()
+                        val upgradedProdIds = defs[fEdge.targetTypeId]?.production?.unitTypeIds.orEmpty()
+                        val minUnlockedCost = upgradedProdIds
+                            .filter { it !in currentProdIds }
+                            .mapNotNull { pid -> roster.combatEntry(pid)?.introspection?.cost }
+                            .filter { it <= profile.maxCombatUnitCost }
+                            .minOrNull()
+                        val unlocksReadyUnit = minUnlockedCost != null &&
+                            (minUnlockedCost < 4_000L || ownCombatCount >= 10)
+                        if (unlocksReadyUnit) {
+                            if (minFacUpgPrice == null || fEdge.price < minFacUpgPrice) {
+                                minFacUpgPrice = fEdge.price
+                            }
+                            if (fEntry.category == AiFactoryCategory.AIR && (minAirFacUpgPrice == null || fEdge.price < minAirFacUpgPrice)) {
+                                minAirFacUpgPrice = fEdge.price
+                            }
                         }
                     }
                 }
@@ -1804,7 +1933,11 @@ class AiBuildAndProductionPlanner(
             if (upgradedOrUpgradingFacCount == 0 && completedFacs >= 2 && minFacUpgPrice != null) {
                 return minFacUpgPrice.toDouble() + profile.emergencyReserveCredits * 1.25
             }
-            if (!anyFactoryCurrentlyUpgrading && minAirFacUpgPrice != null && ownCombatCount >= 7) {
+            if (!anyFactoryCurrentlyUpgrading &&
+                upgradedOrUpgradingFacCount < profile.maxUpgradedFactories &&
+                minAirFacUpgPrice != null &&
+                ownCombatCount >= 7
+            ) {
                 return minAirFacUpgPrice.toDouble() + profile.emergencyReserveCredits * 1.25
             }
         }

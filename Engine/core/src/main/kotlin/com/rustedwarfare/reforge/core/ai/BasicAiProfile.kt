@@ -45,6 +45,13 @@ data class BasicAiProfile(
     val enableDomainCounterComposition: Boolean,
     val enableActiveBuilderMaintenance: Boolean,
     val enableHardUnitRetreatRepair: Boolean,
+    val waveEscalationStepMultiplier: Double = 0.0,
+    val maxWaveEscalationSteps: Int = 0,
+    val extractorUpgradeSurplusMultiplier: Double = 2.40,
+    val maxUpgradedExtractors: Int = Int.MAX_VALUE,
+    val maxFactoryUpgradeDepth: Int = 2,
+    val maxUpgradedFactories: Int = Int.MAX_VALUE,
+    val maxCombatUnitCost: Long = Long.MAX_VALUE,
 ) {
     init {
         require(economyCadenceSeconds > 0.0 && economyCadenceSeconds.isFinite()) { "economyCadenceSeconds must be positive" }
@@ -52,6 +59,13 @@ data class BasicAiProfile(
         require(excessBufferWindowSeconds > 0.0 && excessBufferWindowSeconds.isFinite()) { "excessBufferWindowSeconds must be positive" }
         require(targetBuilders >= 1) { "targetBuilders must be >= 1" }
         require(maxFactoryQueueDepth >= 1) { "maxFactoryQueueDepth must be >= 1" }
+        require(waveEscalationStepMultiplier >= 0.0 && waveEscalationStepMultiplier.isFinite()) { "waveEscalationStepMultiplier must be >= 0" }
+        require(maxWaveEscalationSteps >= 0) { "maxWaveEscalationSteps must be >= 0" }
+        require(extractorUpgradeSurplusMultiplier >= 1.0 && extractorUpgradeSurplusMultiplier.isFinite()) { "extractorUpgradeSurplusMultiplier must be >= 1.0" }
+        require(maxUpgradedExtractors >= 0) { "maxUpgradedExtractors must be >= 0" }
+        require(maxFactoryUpgradeDepth >= 0) { "maxFactoryUpgradeDepth must be >= 0" }
+        require(maxUpgradedFactories >= 0) { "maxUpgradedFactories must be >= 0" }
+        require(maxCombatUnitCost > 0L) { "maxCombatUnitCost must be positive" }
     }
 
     companion object {
@@ -65,7 +79,7 @@ data class BasicAiProfile(
             allowExperimentalUnits = false,
             allowOffensiveNukes = false,
             allowAntiNuke = false,
-            targetBuilders = 2,
+            targetBuilders = 1,
             highFundsBonusBuilders = 1,
             maxExtractors = 2,
             maxExtractorUpgradeDepth = 0,
@@ -86,6 +100,13 @@ data class BasicAiProfile(
             enableDomainCounterComposition = false,
             enableActiveBuilderMaintenance = false,
             enableHardUnitRetreatRepair = false,
+            waveEscalationStepMultiplier = 0.0,
+            maxWaveEscalationSteps = 0,
+            extractorUpgradeSurplusMultiplier = 3.50,
+            maxUpgradedExtractors = 0,
+            maxFactoryUpgradeDepth = 0,
+            maxUpgradedFactories = 0,
+            maxCombatUnitCost = 950L,
         )
 
         val NORMAL: BasicAiProfile = BasicAiProfile(
@@ -96,27 +117,34 @@ data class BasicAiProfile(
             allowExperimentalUnits = false,
             allowOffensiveNukes = false,
             allowAntiNuke = true,
-            targetBuilders = 3,
+            targetBuilders = 2,
             highFundsBonusBuilders = 2,
-            maxExtractors = 7,
-            maxExtractorUpgradeDepth = 2,
-            targetBaseFactories = 3,
+            maxExtractors = 2,
+            maxExtractorUpgradeDepth = 1,
+            targetBaseFactories = 2,
             highFundsBonusFactories = 3,
-            targetPassiveGenerators = 2,
-            targetAntiAirTurrets = 2,
-            targetGroundTurrets = 2,
-            targetRepairBays = 1,
+            targetPassiveGenerators = 0,
+            targetAntiAirTurrets = 1,
+            targetGroundTurrets = 1,
+            targetRepairBays = 0,
             emergencyReserveCredits = 340.0,
             excessBufferWindowSeconds = 12.0,
             maxFactoryQueueDepth = 2,
             highFundsFactoryQueueDepth = 3,
-            squadMinUnits = 5,
-            squadMinTotalValue = 2_400.0,
+            squadMinUnits = 4,
+            squadMinTotalValue = 2_000.0,
             scoutCount = 1,
             enableThreatAntiAirBoost = true,
             enableDomainCounterComposition = false,
             enableActiveBuilderMaintenance = true,
             enableHardUnitRetreatRepair = false,
+            waveEscalationStepMultiplier = 0.25,
+            maxWaveEscalationSteps = 3,
+            extractorUpgradeSurplusMultiplier = 2.40,
+            maxUpgradedExtractors = 1,
+            maxFactoryUpgradeDepth = 1,
+            maxUpgradedFactories = 1,
+            maxCombatUnitCost = 1_550L,
         )
 
         val HARD: BasicAiProfile = BasicAiProfile(
@@ -127,27 +155,34 @@ data class BasicAiProfile(
             allowExperimentalUnits = true,
             allowOffensiveNukes = true,
             allowAntiNuke = true,
-            targetBuilders = 4,
+            targetBuilders = 3,
             highFundsBonusBuilders = 3,
             maxExtractors = 28,
             maxExtractorUpgradeDepth = 3,
-            targetBaseFactories = 5,
+            targetBaseFactories = 4,
             highFundsBonusFactories = 4,
-            targetPassiveGenerators = 4,
-            targetAntiAirTurrets = 3,
-            targetGroundTurrets = 3,
+            targetPassiveGenerators = 1,
+            targetAntiAirTurrets = 2,
+            targetGroundTurrets = 1,
             targetRepairBays = 1,
-            emergencyReserveCredits = 240.0,
-            excessBufferWindowSeconds = 8.0,
+            emergencyReserveCredits = 300.0,
+            excessBufferWindowSeconds = 11.0,
             maxFactoryQueueDepth = 3,
             highFundsFactoryQueueDepth = 4,
-            squadMinUnits = 6,
-            squadMinTotalValue = 3_200.0,
-            scoutCount = 2,
+            squadMinUnits = 4,
+            squadMinTotalValue = 1_850.0,
+            scoutCount = 1,
             enableThreatAntiAirBoost = true,
             enableDomainCounterComposition = true,
             enableActiveBuilderMaintenance = true,
             enableHardUnitRetreatRepair = true,
+            waveEscalationStepMultiplier = 0.25,
+            maxWaveEscalationSteps = 3,
+            extractorUpgradeSurplusMultiplier = 1.65,
+            maxUpgradedExtractors = Int.MAX_VALUE,
+            maxFactoryUpgradeDepth = 2,
+            maxUpgradedFactories = Int.MAX_VALUE,
+            maxCombatUnitCost = Long.MAX_VALUE,
         )
 
         fun forDifficulty(difficulty: BasicAiDifficulty): BasicAiProfile = when (difficulty) {

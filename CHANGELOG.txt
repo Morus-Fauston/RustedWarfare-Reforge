@@ -1,3 +1,9 @@
+v0.7.9 (2026-12-02 23:59)
+  新增: 落地 BasicAiControllerFactory 并打通遭遇战大厅与自由沙盒 AI 控制器全量接线（EASY/NORMAL/HARD 挂载对应 BasicSkirmishAiController、IDLE 严格挂载 NoOpAiController、透传 RANDOM 出生点映射与 AI N 命名），清退 lobby.ai.pendingPhase9 占位降级提示并保持中英翻译表 503 键对齐；冻结三档零刷钱零透视 BasicAiProfile 难度梯度并补齐中后期波次递进、跨海成编空袭、非空军南向集结防自卡、出厂口净空脱困、海厂敌火避让与 SimulationContext 静态起始建筑锚点过滤（阻断黑雾隐蔽机动单位位置泄密）
+  技术: 新增 5 模式无头完赛矩阵（陆/海岛 1v1、4P/10P 混战、2v2 友军零卡死零投降）、16 场陆图与海岛图双边互换统计梯度（HARD vs NORMAL 6/8、NORMAL vs EASY 8/8）、HARDCORE_FORGET 反事实黑雾零泄密与零刷钱、双迷雾同种子 100% 确定性重放及大厅/自由沙盒控制器接线单测；通过全量 :core:test（466 套件 1775/1775）、:client:test（224 套件 786/786）、:pc:test（73 套件 264/267，3 项仓外私有夹具跳过）与双根 workspace_layout.py（core/navigation 与 phase-seven-sandbox 零改动），经独立全新上下文非作者代码整审 APPROVE（0 Blocking）
+
+====
+
 v0.7.8 (2026-12-02 20:26)
   新增: 落地战术小队协调器 AiTacticalSquadCoordinator，实现按机动域分组经 submitGroupAttackMove 复用七期共享流场的集结推进、出厂脚印锚点与已知海岸吸附、前线清场即时转火及 5x5 扇区永不投降自动扫图；补齐记忆/硬核迷雾零透视探图与基地遇袭守家保护、警戒圈多威胁可交战预筛按比例回防、2v2 人类盟友可达编队降阈跟团、防空/反潜威胁排产反馈、核弹安全发射与反核补弹（严守 noNukes）、实验母体两步装塔出征、潜艇浮潜态势与 HARD 残血回修及工兵修防；引入同拍共享 AiStepExecutionContext 与自省角色判别统一经济/战术预算、P0 冻结与工兵状态
   技术: 新增陆地与跨海自然完赛扫图、零 SurrenderAction 与零单车 AttackMoveAction 绕过、双雾探图零透视、多威胁回防与 2v2 边界、防空/核武/反核/noNukes/实验母体装塔出征/HARD 回修、同拍工兵防踩踏、robotCrab P0 保底及同种子确定性重放单测；通过全量 :core:test（465 套件 1772/1772）、NavigationModuleArchitectureGuardTest 与双根 workspace_layout.py（core/navigation 与 phase-seven-sandbox 零改动），经独立全新上下文非作者代码整审与定向复核 APPROVE（0 Blocking）

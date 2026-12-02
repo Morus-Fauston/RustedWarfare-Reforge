@@ -157,6 +157,16 @@ class AiPlacementAdvisor(
             else -> 2
         }
 
+        val visibleArmedHostiles: List<Position> = if (isFactory && isWaterBuilding) {
+            observation.units.mapNotNull { u ->
+                if (!u.alive || !context.isHostile(u.ownerPlayerId)) return@mapNotNull null
+                val intro = context.unitIntrospections[u.typeId]
+                if (intro?.canAttackUnits == true) u.position else null
+            }
+        } else {
+            emptyList()
+        }
+
         var best: AiPlacementCandidate? = null
         val evaluatedSnappedCenters = HashSet<Long>(256)
 
@@ -177,6 +187,10 @@ class AiPlacementAdvisor(
                     val snapped = ConstructionPlacement.snap(orderPos, bld.anchor)
                     val snapKey = (snapped.x.roundToInt().toLong() shl 32) xor (snapped.y.roundToInt().toLong() and 0xffffffffL)
                     if (!evaluatedSnappedCenters.add(snapKey)) continue
+                    if (isFactory && isWaterBuilding && visibleArmedHostiles.any { hPos ->
+                            hypot(snapped.x - hPos.x, snapped.y - hPos.y) <= 280.0
+                        }
+                    ) continue
 
                     val preview = observation.previewConstruction(
                         typeId = buildingTypeId,
@@ -380,7 +394,16 @@ class AiPlacementAdvisor(
         val tw = max(1, observation.tileWidth)
         val th = max(1, observation.tileHeight)
         val target = threatTarget ?: nearestHostileSpawn(context, factoryPosition)
-        val (dx, dy) = unitDirectionOrDefault(factoryPosition, target, defaultX = 0.0, defaultY = 1.0)
+        val (rawDx, rawDy) = unitDirectionOrDefault(factoryPosition, target, defaultX = 0.0, defaultY = 1.0)
+        // Ground/naval units spawn at `(factory.x, factory.y + 5.0)` and must separate SOUTH from the building footprint
+        // (`BuildingOverlapEscape`). Keep non-air factory rallies in the southern half-plane so SE/E bases never rally north into their own factory!
+        val (dx, dy) = if (moveType == MovementType.AIR || rawDy >= 0.35) {
+            rawDx to rawDy
+        } else {
+            val southDy = 0.55
+            val norm = hypot(rawDx, southDy)
+            if (norm > 1e-6) (rawDx / norm) to (southDy / norm) else 0.0 to 1.0
+        }
 
         val fCol = AiDomainProfile.worldToCol(factoryPosition.x, tw, w)
         val fRow = AiDomainProfile.worldToRow(factoryPosition.y, th, h)
@@ -554,12 +577,34 @@ class AiPlacementAdvisor(
         val maxCol = footprintCells.maxOf { it.first }
         val maxRow = footprintCells.maxOf { it.second }
         val centerCol = (minCol + maxCol) / 2
-        if (maxRow + 2 >= h) return false
-        for (r in (maxRow + 1)..(maxRow + 2)) {
-            if (!observation.isCellKnown(centerCol, r)) return false
-            if (!observation.isKnownTerrainPassable(centerCol, r, exitMovement)) return false
-            if (observation.hasKnownAuthorizedBuildingCell(centerCol, r)) return false
-            if (packCell(centerCol, r) in forbiddenExitCells) return false
+        // Land factories spawn units targeting `factory.y + 90` (~4.5 tiles south). Keep the full exit corridor
+        // (`minCol..maxCol`, `maxRow+1..maxRow+4`) clear of buildings AND 1-tile halos of known resource pools
+        // (so a future 3x3 extractor on an adjacent pool never plugs the factory's south exit!).
+        if (exitMovement == MovementType.WATER) {
+            if (maxRow + 2 >= h) return false
+            for (r in (maxRow + 1)..(maxRow + 2)) {
+                if (!observation.isCellKnown(centerCol, r)) return false
+                if (!observation.isKnownTerrainPassable(centerCol, r, exitMovement)) return false
+                if (observation.hasKnownAuthorizedBuildingCell(centerCol, r)) return false
+                if (packCell(centerCol, r) in forbiddenExitCells) return false
+            }
+            return true
+        }
+        if (maxRow + 4 >= h) return false
+        val knownPools = observation.knownResourcePoolCells()
+        for (r in (maxRow + 1)..(maxRow + 4)) {
+            for (c in minCol..maxCol) {
+                if (!observation.isCellKnown(c, r)) return false
+                if (!observation.isKnownTerrainPassable(c, r, exitMovement)) return false
+                if (observation.hasKnownAuthorizedBuildingCell(c, r)) return false
+                if (packCell(c, r) in forbiddenExitCells) return false
+                // Guard 1-tile halo around known resource pools because extractors expand to a 3x3 footprint
+                for (pdy in -1..1) {
+                    for (pdx in -1..1) {
+                        if ((c + pdx to r + pdy) in knownPools) return false
+                    }
+                }
+            }
         }
         return true
     }

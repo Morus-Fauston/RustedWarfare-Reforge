@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.7.9 (2026-12-02 23:59)
+
+### 新增
+
+- **遭遇战大厅与自由沙盒 AI 控制器全量接线（`BasicAiControllerFactory`、`SkirmishLaunchConfig`、`TmxTilesetSupport`、`SandboxLoader`、`SandboxFrame`、`InGameMatchScreen`、`BootstrapScreen`、`SandboxSession`、`UiStrings`）**：
+  - 新增 `BasicAiControllerFactory` 统一将三档 `BasicAiDifficulty` 映射为对应 `BasicSkirmishAiController`、`null`/`IDLE` 映射为严格静默的 `NoOpAiController`，并沿大厅与自由沙盒配置链透传 `seatAiDifficulties`（完整兼容 `FIXED` / `RANDOM` 出生点洗牌与 `AI N` 命名）；
+  - 清退八期预留的 `lobby.ai.pendingPhase9` 占位降级提示并保持 `UiStrings` 中英双语表 503 键 100% 对齐，在 `BootstrapScreen.applyCleanTestSceneLaunchOptions` 中显式清空 `seatAiDifficulties` 防止测试场景与遭遇战状态串染。
+- **三档零作弊 `BasicAiProfile` 难度梯度调优与无头发育/海空协同加固（`BasicAiProfile`、`AiBuildAndProductionPlanner`、`AiPlacementAdvisor`、`AiTacticalSquadCoordinator`、`SimulationContext`）**：
+  - 冻结 `EASY`（`4.0s / 1.5s`，单工兵/2 T1 矿/单 T1 厂/`<= 950`）、`NORMAL`（`2.0s / 0.8s`，双工兵/2 矿 1 升 T2/2 厂 1 升 T2/`<= 1,550`/防空与维修）与 `HARD`（`1.0s / 0.5s`，三工兵/多矿多厂满阶升级/全科技实验核武/域克制与残血回修）三档零刷钱、零透视纯数据配置，并启用中后期波次规模递进与跨海空军成编波次门槛（避免单机直冲敌方主基地防空炮）；
+  - 修复 `SimulationContext.computeInitialSpawnPointsByPlayer` 仅在存在建筑时暴露静态起始建筑锚点（阻断黑雾中隐蔽机动单位通过出生点列表泄密，同时保留无建筑纯机动开局回退）；
+  - 修复工厂出厂口南向全宽净空（含矿池光环防堵门）、非空军工厂南向半平面集结点（根治 SE 基地北向集结自卡）、卡阻单位 3 秒保护与南向脱困、海岛图敌火 `280px` 内避建海厂、反潜偏置过度与 4 防空塔僵局以及昂贵单位锁厂与无矿池误拍发电问题。
+
+### 技术
+
+- **三档统计梯度、多图完赛、反事实零黑雾泄密与大厅接线回归验证**：新增 `EngP022005DifficultyMatrixAndDeterminismTest` 与 `EngP022005LobbyAndSandboxAiWiringTest` 并更新 `EngP018004SkirmishSeatsAndReplayTest`（在内置 `reforge:core` 112 单位下验证 5 模式完赛矩阵含 4P/10P 混战与 2v2 协同零卡死零投降、16 场陆图/海岛图双边互换统计梯度达成 `HARD vs NORMAL = 6/8` 与 `NORMAL vs EASY = 8/8`、`HARDCORE_FORGET` 反事实黑雾零泄密与零刷钱、`MEMORY`/`HARDCORE_FORGET` 同种子 100% 确定性重放及大厅/自由沙盒控制器实时生效）；通过全量 `:core:test`（466 套件 1775/1775）、`:client:test`（224 套件 786/786）、`:pc:test`（73 套件 264/267，3 项仓外私有夹具跳过）与双根 `workspace_layout.py`（`core/navigation/**` 与 `phase-seven-sandbox/**` 零改动），经独立全新上下文非作者代码整审 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.7.8 (2026-12-02 20:26)
 
 ### 新增
