@@ -1,5 +1,46 @@
 # Changelog
 
+## v0.8.0 (2026-12-03 03:18)
+
+### 架构改进
+
+- **核心模拟巨无霸深模块拆解与反向耦合收窄（`SimulationContext`、`StepRuntimeAccess`、`AiSessionHost`、`WorldObservationBuilder`、`MovementPlanningCoordinator`、`CombatSimulation`、`MatchRuleEngine`）**：
+  - 将 `SimulationContext`（3,737 → 1,441 行）按高内聚状态边界拆分为 `AiSessionHost`（独占 AI 控制器/技能策略注册、确定性 PRNG、开局静态锚点聚类与多席位步初原子批量提交）、`WorldObservationBuilder`（独占全图延迟物化 `LazyObservationPayload`、延迟窗口聚合、单席投影器缓存与终局全图授权校验）与 `MovementPlanningCoordinator`（独占 `AuthorizedTerrainSpace` 缓存统计、预算化寻路/共享着陆/知识重规划/连接修复/路线接续及 `UnitMovementHost`/`NavigationSubsystem` 适配器）；
+  - 引入 55 行窄接口 `StepRuntimeAccess`，将 `CombatSimulation` 与 `MatchRuleEngine` 对 `SimulationContext` 的全量反向依赖彻底收窄为 `StepState` 与极窄协作回调（零算法与公共 API 变动，严守 `core/navigation/**` 封刀红线）。
+- **命令派发、持续战术状态机与沙盒注入三层分离（`CommandDispatcher`、`TacticalTaskDriver`、`SandboxCommandExecutor`）**：
+  - 物理拆解并移除原 2,718 行 `CommandExecution.kt`，将一次性动作鉴权与队列推进收敛至 `CommandDispatcher`（将原 470 行巨型 `applyAction` `when` 收拢为 6 个按领域隔离的处理器），持续每步运行的战术状态机（`PATROL`/`ATTACK`/`ATTACK_MOVE`/`GUARD`/`UNLOAD`）独立迁入 `TacticalTaskDriver`，沙盒批量注入与弹体证据独立迁入 `SandboxCommandExecutor`。
+- **核心领域模型同包四域物理分离（`SimulationContracts`、`PlayerObservationModel`、`ObservationModel`、`MutableRuntimeState`）**：
+  - 物理拆解并移除原 2,261 行 `Model.kt`，在同包 `com.rustedwarfare.reforge.core.sim` 下按契约输入、玩家隔离观测与授权掩码、全局不可变观测 DTO、内部可变仿真运行时四域分离，保持 100% 公共二进制与源码接口兼容。
+
+### 技术
+
+- **架构守卫单测与全量零回归验证**：新增 `EngP024001CoreDeepModuleSeamTest` 静态校验旧巨石物理移除、11 个深模块落位及 `CombatSimulation`/`MatchRuleEngine` 零反向依赖，并补齐 `authorizedNavigationTerrain` 未知玩家异常契约运行时验证；将 5 处内部测试由旧反射/旧字段路径迁至新模块切缝（零断言削弱）。通过全量 `:core:test`（1,778 项）、`NavigationModuleArchitectureGuardTest`、`BatchScenarioWorkerParityTest`、`quick_test --dev-ab --suite content-movement-knowledge`（15/15 `dev-ab` 零漂移）、`:client` / `:pc` / `:android:compileDebugKotlin` 跨端编译与双根 `workspace_layout.py`，经独立全新上下文非作者代码整审及返修定向复核 `APPROVE`（0 Blocking）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/.../sim/StepRuntimeAccess.kt` | **新增** — 窄运行时协作切缝接口 |
+| `Engine/core/.../sim/AiSessionHost.kt` | **新增** — AI 会话注册、确定性 PRNG 与步初批量提交深模块 |
+| `Engine/core/.../sim/WorldObservationBuilder.kt` | **新增** — 懒物化观测、延迟窗口与单席投影缓存深模块 |
+| `Engine/core/.../sim/MovementPlanningCoordinator.kt` | **新增** — 地形缓存统计、预算寻路、共享着陆与运动宿主适配深模块 |
+| `Engine/core/.../sim/CommandDispatcher.kt` | **新增** — 一次性动作鉴权入队与领域化分发器 |
+| `Engine/core/.../sim/TacticalTaskDriver.kt` | **新增** — 持续战术任务状态机驱动器 |
+| `Engine/core/.../sim/SandboxCommandExecutor.kt` | **新增** — 沙盒批量注入、资金差额与弹体证据执行器 |
+| `Engine/core/.../sim/SimulationContracts.kt` | **新增** — 场景输入、对局契约、任务与结果类型 |
+| `Engine/core/.../sim/PlayerObservationModel.kt` | **新增** — 玩家隔离观测、分块 COW 地形掩码与建造预检模型 |
+| `Engine/core/.../sim/ObservationModel.kt` | **新增** — 全局不可变观测与懒物化 DTO |
+| `Engine/core/.../sim/MutableRuntimeState.kt` | **新增** — 内部可变仿真体与运行时状态 |
+| `Engine/core/.../sim/SimulationContext.kt` | 收敛为生命周期与步进协调宿主并经 `StepRuntimeAccess` 注入子引擎 |
+| `Engine/core/.../sim/CombatSimulation.kt` | 改用 `StepRuntimeAccess`，彻底解除对 `SimulationContext` 反向耦合 |
+| `Engine/core/.../sim/MatchRuleEngine.kt` | 改用 `StepRuntimeAccess`，彻底解除对 `SimulationContext` 反向耦合 |
+| `Engine/core/.../sim/CommandExecution.kt` | **删除** — 拆解并迁移至 `CommandDispatcher` / `TacticalTaskDriver` / `SandboxCommandExecutor` |
+| `Engine/core/.../sim/Model.kt` | **删除** — 同包物理拆分为 4 个领域模型文件 |
+| `Engine/core/.../sim/EngP024001CoreDeepModuleSeamTest.kt` | **新增** — 核心深模块切缝静态与异常契约单测 |
+| `Engine/core/src/test/...`（5 份既有单测） | 将旧内部字段/反射访问切换至新深模块切缝 |
+
+---
+
 ## v0.7.10 (2026-12-03 02:16)
 
 ### 体验优化

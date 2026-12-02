@@ -1,3 +1,9 @@
+v0.8.0 (2026-12-03 03:18)
+  架构改进: 拆解核心模拟三大巨无霸文件并严守零公共 API 与行为变动：从 SimulationContext 抽出 AiSessionHost/WorldObservationBuilder/MovementPlanningCoordinator 三大深模块并引入窄接口 StepRuntimeAccess 彻底解除 CombatSimulation 与 MatchRuleEngine 的反向耦合；移除 CommandExecution.kt 并分离为 CommandDispatcher（收拢领域化动作分发）/TacticalTaskDriver/SandboxCommandExecutor；同包物理拆解 Model.kt 为 SimulationContracts/PlayerObservationModel/ObservationModel/MutableRuntimeState 四域文件
+  技术: 新增 EngP024001CoreDeepModuleSeamTest 校验旧巨石移除、零反向依赖与异常契约并迁移 5 处内部切缝测试；通过全量 :core:test（1,778 项）、NavigationModuleArchitectureGuardTest、BatchScenarioWorkerParityTest、quick_test --dev-ab --suite content-movement-knowledge（15/15 零漂移）、:client/:pc/:android:compileDebugKotlin 及双根 workspace_layout.py（core/navigation 与 phase-seven-sandbox 零改动），经独立全新上下文非作者代码整审返修复核 APPROVE（0 Blocking）
+
+====
+
 v0.7.10 (2026-12-03 02:16)
   体验优化: 将 PlayerAuthorizedTerrainMask 升级为 256 格分块 COW 共享静态空块并在 previewConstruction 引入基于 ConstructionPlacement.centerReach 的零分配精确 AABB 剪枝；针对 >128 格大地图与 >=6 AI 席对齐慢/中频错峰相位，补齐选址步内缓存、全脚印零分配预筛、岸线包围盒判定、900 步域配置刷新与 OVER_CLIFF 懒跳过，<=128 格地图保持位级不变
   技术: 同步 ReforgeVersion.DISPLAY_VERSION 至 v0.7.10 并新增真 OpenGL 遭遇战实窗验证与采集套件（无 Steam 自动回退内置图）；350x350 大地图 4x 真 GL 双场景压测达成 180 单位 4.00x / P95 12.85ms / P99 15.80ms / 0 慢帧 / 分配 -79.4% 与 10 席 9 AI 4.00x / P95 12.68ms / P99 18.40ms / 0 慢帧 / 分配 -83.0%；通过全模块单测、Python 304 项单测、dev-ab（15/15）、public-pr/long、双端构建与 APK/宿主校验、脱敏与红线零漂移终检及独立视觉与代码双终审 APPROVE（0 Blocking）

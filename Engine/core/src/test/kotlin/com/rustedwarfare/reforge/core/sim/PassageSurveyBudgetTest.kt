@@ -107,10 +107,8 @@ class PassageSurveyBudgetTest {
                         .withLandingMember(LandingMember(wallGroup))
                 }
             }
-            val retry = SimulationContext::class.java.declaredMethods.single { it.name == "recoverStalledMoves" }
-                .apply { isAccessible = true }
             val retryStep = requireNotNull(wallGroup.completedStep) + 1 + ROUTE_RETRY_TICKS
-            fun recover(budget: PathWorkBudget) = retry.invoke(ctx, map, retryStep, emptySet<String>(), emptySet<String>(), budget)
+            fun recover(budget: PathWorkBudget) = ctx.movementPlanning.recoverStalledMoves(map, retryStep, emptySet(), emptySet(), budget)
             state.terrainSpace.reset()
             recover(PathWorkBudget(0))
             assertEquals(listOf(1, 1), drivers.map { it.pathPoints.size })

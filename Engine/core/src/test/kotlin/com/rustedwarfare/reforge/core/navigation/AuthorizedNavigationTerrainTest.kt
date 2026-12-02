@@ -216,8 +216,7 @@ class AuthorizedNavigationTerrainTest {
             }
             for (step in 0L..12L) ctx.advance(Step(step, 1.0, "sim-tick"))
 
-            val hostField = SimulationContext::class.java.getDeclaredField("movementHost").apply { isAccessible = true }
-            val host = hostField.get(ctx) as com.rustedwarfare.reforge.core.navigation.UnitMovementHost
+            val host = ctx.movementPlanning.movementHost
             val u0 = host.units.getValue("u0")
             val u1 = host.units.getValue("u1")
             val terrain = host.planningTerrainFor(u0, base.map)

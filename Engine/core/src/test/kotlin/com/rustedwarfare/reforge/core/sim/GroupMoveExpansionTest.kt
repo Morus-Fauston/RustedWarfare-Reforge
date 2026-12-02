@@ -133,8 +133,7 @@ class GroupMoveExpansionTest {
             val group = assertNotNull(ctx.requestGroupMove("p1", listOf("front", "rear"), click))
             val stepsField = SimulationContext::class.java.getDeclaredField("steps").apply { isAccessible = true }
             val state = (stepsField.get(ctx) as CandidateSteps).current
-            val hostField = SimulationContext::class.java.getDeclaredField("movementHost").apply { isAccessible = true }
-            val host = hostField.get(ctx) as UnitMovementHost
+            val host = ctx.movementPlanning.movementHost
             val front = state.units.getValue("front")
             val rear = state.units.getValue("rear")
             val shallowSite = Position(630.0, 260.0)

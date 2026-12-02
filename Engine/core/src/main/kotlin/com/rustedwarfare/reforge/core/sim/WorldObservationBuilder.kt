@@ -1,0 +1,591 @@
+package com.rustedwarfare.reforge.core.sim
+
+import com.rustedwarfare.reforge.core.content.BomberRules
+import com.rustedwarfare.reforge.core.content.MovementType
+import com.rustedwarfare.reforge.core.knowledge.KnowledgeException
+import com.rustedwarfare.reforge.core.navigation.UnitLocomotion
+import java.util.Collections
+import java.util.IdentityHashMap
+
+/**
+ * Deep module owning lazy world-observation materialization ([LazyObservationPayload]),
+ * deferred-window aggregation, per-player [PlayerObservationProjector] caches, and
+ * post-match full-map authorization checks (`ENG-P024-001` / `ADR-015` / `ADR-020`).
+ */
+internal class WorldObservationBuilder(private val context: SimulationContext) {
+    private val playerObservationProjectors = mutableMapOf<String, PlayerObservationProjector>()
+    var materializedObservationCount: Long = 0L
+        private set
+
+    internal fun reset() {
+        playerObservationProjectors.clear()
+    }
+
+    internal fun captureBaselineForAiControllers(): Pair<Observation, Observation?> {
+        val state = context.currentStepState
+        val isDeferredPlaceholder = state.committedObservation?.sampleId?.contains(":deferred:") == true
+        if (isDeferredPlaceholder) {
+            val hasBetweenStepPending = context.pendingEvents.isNotEmpty() ||
+                context.pendingActionResults.isNotEmpty() ||
+                context.pendingProjectileEvents.isNotEmpty() ||
+                state.pendingSoundTriggers.isNotEmpty()
+            val transientCommitted = makeObservation(
+                observedStep = context.stepIndex,
+                observedTime = context.simulationTime,
+                advanced = context.hasAdvanced,
+                observedRevision = context.revision,
+                includeDeferredWindow = true,
+                includeCurrentPending = false,
+                drainDeferredWindow = false,
+                registerUnmaterialized = false,
+            )
+            val transientCurrent = if (hasBetweenStepPending) {
+                makeObservation(
+                    observedStep = context.stepIndex,
+                    observedTime = context.simulationTime,
+                    advanced = context.hasAdvanced,
+                    observedRevision = context.revision,
+                    includeDeferredWindow = false,
+                    includeCurrentPending = true,
+                    drainDeferredWindow = false,
+                    registerUnmaterialized = false,
+                )
+            } else {
+                transientCommitted
+            }
+            transientCurrent.ensureMaterialized()
+            return transientCurrent to transientCommitted
+        }
+        val obs = observe().also { it.ensureMaterialized() }
+        return obs to context.committedObservation
+    }
+
+    fun observe(): Observation {
+        check(!context.isClosed) { "Simulation is closed" }
+        return context.latestObservation ?: recordObservation()
+    }
+
+    fun observePlayer(world: WorldHandle, playerId: String): PlayerObservation {
+        context.checkKnowledgeWorld(world)
+        val input = checkNotNull(context.currentScenario)
+        var declared = false
+        for (i in 0 until input.players.size) {
+            if (input.players[i].playerId == playerId) {
+                declared = true
+                break
+            }
+        }
+        if (!declared) {
+            throw KnowledgeException("unknown-player", "Player is not declared in the current scenario")
+        }
+        val observation = observe()
+        return observePlayerWithBaseline(
+            world = world,
+            input = input,
+            playerId = playerId,
+            observation = observation,
+            committed = context.committedObservation,
+            owners = null,
+            reclaimedOwners = null,
+            nativeTransportPlacements = null,
+        )
+    }
+
+    internal fun buildActionResultOwners(
+        observation: Observation,
+        committed: Observation?,
+    ): IdentityHashMap<ActionResult, String> {
+        val owners = IdentityHashMap<ActionResult, String>()
+        committed?.actionResults?.let { committedResults ->
+            for (i in 0 until committedResults.size) {
+                val result = committedResults[i]
+                context.actionResultOwners[result]?.let { owners[result] = it }
+            }
+        }
+        val obsResults = observation.actionResults
+        for (i in 0 until obsResults.size) {
+            val result = obsResults[i]
+            context.actionResultOwners[result]?.let { owners[result] = it }
+        }
+        return owners
+    }
+
+    internal fun buildUnitVisibilityMetadata(): Pair<Map<String, String>, Set<String>> {
+        var reclaimedOwners: LinkedHashMap<String, String>? = null
+        var nativeTransportPlacements: HashSet<String>? = null
+        for (unit in context.units.values) {
+            if (unit.reclaimed) {
+                val map = reclaimedOwners ?: LinkedHashMap<String, String>().also { reclaimedOwners = it }
+                map[unit.unitId] = unit.ownerPlayerId
+            }
+            if (unit.nativeTransportPlacement) {
+                val set = nativeTransportPlacements ?: HashSet<String>().also { nativeTransportPlacements = it }
+                set.add(unit.unitId)
+            }
+        }
+        return (reclaimedOwners ?: emptyMap()) to (nativeTransportPlacements ?: emptySet())
+    }
+
+    internal fun observePlayerWithBaseline(
+        world: WorldHandle,
+        input: Scenario,
+        playerId: String,
+        observation: Observation,
+        committed: Observation?,
+        owners: IdentityHashMap<ActionResult, String>?,
+        reclaimedOwners: Map<String, String>?,
+        nativeTransportPlacements: Set<String>?,
+    ): PlayerObservation {
+        val vision = context.automaticVisionSnapshots?.getValue(playerId)
+        val knowledge = context.knowledgeStores?.getValue(playerId)?.snapshot(world)
+        val bldKnow = context.buildingKnowledge[playerId]
+        val buildingRevision = bldKnow?.revision ?: -1L
+        val actionRevision = context.playerActionRevisions[playerId] ?: 0L
+        val existingProjector = playerObservationProjectors[playerId]
+        if (existingProjector != null) {
+            existingProjector.cachedIfUnchanged(
+                observation = observation,
+                committed = committed,
+                hasVision = vision != null,
+                visionEpoch = vision?.epoch ?: 0L,
+                hasKnowledge = knowledge != null,
+                knowledgeRevision = knowledge?.revision ?: 0L,
+                buildingRevision = buildingRevision,
+                actionRevision = actionRevision,
+            )?.let { return it }
+        }
+        val projector = existingProjector ?: PlayerObservationProjector(world, input, playerId).also {
+            playerObservationProjectors[playerId] = it
+        }
+        val resolvedOwners = owners ?: buildActionResultOwners(observation, committed)
+        val resolvedMeta = if (reclaimedOwners != null && nativeTransportPlacements != null) {
+            reclaimedOwners to nativeTransportPlacements
+        } else {
+            buildUnitVisibilityMetadata()
+        }
+        val frame = PlayerObservationFrame(
+            observation,
+            committed,
+            vision,
+            knowledge,
+            actionRevision,
+            context.hasAdvanced,
+            resolvedOwners,
+            resolvedMeta.first,
+            resolvedMeta.second,
+            buildingRevision = buildingRevision,
+            authorizedBuildings = bldKnow,
+        )
+        return projector.observe(frame)
+    }
+
+    /**
+     * Read-only post-match full-map replay observation (`ENG-P018-004` / `ADR-015`).
+     * Strictly throws if the match has not reached a terminal outcome, physically preventing
+     * mid-match eliminated players (e.g. 2v2 eliminated teammate) from unlocking enemy fog.
+     */
+    fun observePostMatchFullMap(world: WorldHandle, viewerPlayerId: String): PlayerObservation {
+        context.checkKnowledgeWorld(world)
+        val input = checkNotNull(context.currentScenario)
+        if (input.players.none { it.playerId == viewerPlayerId }) {
+            throw KnowledgeException("unknown-player", "Player is not declared in the current scenario")
+        }
+        if (!context.matchRules.isMatchFinished) {
+            throw IllegalStateException("POST_MATCH_REPLAY_FORBIDDEN: Match is still ongoing (ADR-015)")
+        }
+        val observation = observe()
+        val owners = IdentityHashMap<ActionResult, String>()
+        (context.committedObservation?.actionResults.orEmpty() + observation.actionResults).forEach { result ->
+            context.actionResultOwners[result]?.let { owners[result] = it }
+        }
+        val allBuildingCells = context.buildingTerrain?.cells ?: emptySet()
+        val fullMapBuildingRev = allBuildingCells.hashCode().toLong()
+        val fullMapBuildings = if (allBuildingCells.isEmpty()) null else BuildingKnowledge.projected(null, allBuildingCells)
+        val frame = PlayerObservationFrame(
+            current = observation,
+            committed = context.committedObservation,
+            vision = null,
+            knowledge = null,
+            actionRevision = context.playerActionRevisions[viewerPlayerId] ?: 0L,
+            hasAdvanced = context.hasAdvanced,
+            resultOwners = owners,
+            reclaimedOwners = context.units.values.filter { it.reclaimed }.associate { it.unitId to it.ownerPlayerId },
+            nativeTransportPlacements = context.units.values.filter { it.nativeTransportPlacement }.mapTo(mutableSetOf()) { it.unitId },
+            buildingRevision = fullMapBuildingRev,
+            authorizedBuildings = fullMapBuildings,
+        )
+        return PlayerObservationProjector(world, input, viewerPlayerId).observe(frame)
+    }
+
+    internal fun projectorCacheHitsForTest(playerId: String): Long =
+        playerObservationProjectors[playerId]?.cacheHits ?: 0L
+
+    internal fun projectorFullProjectionsForTest(playerId: String): Long =
+        playerObservationProjectors[playerId]?.fullProjections ?: 0L
+
+
+    internal fun materializeRetainedSnapshotsBeforeInPlaceMutation() {
+        if (context.aiSession.inAiBatchSubmission) return
+        val state = context.currentStepState
+        // Never drain `deferredWindow*` or replace a `:deferred:` placeholder here: its payload supplier is
+        // stateless/empty, and any deferred events/projectiles/sounds must remain intact until a real external
+        // `observe()` or a rendering-frame `CandidateStep.publish(materializeObservation = true)` merges them.
+        if (state.committedObservation?.sampleId?.contains(":deferred:") != true) {
+            context.committedObservation?.ensureMaterialized()
+        }
+        context.latestObservation?.ensureMaterialized()
+        if (state.unmaterializedObservations.isNotEmpty()) {
+            val pending = state.unmaterializedObservations.toList()
+            state.unmaterializedObservations.clear()
+            for (obs in pending) {
+                obs.ensureMaterialized()
+            }
+        }
+    }
+
+    private fun recordObservation(): Observation {
+        val state = context.currentStepState
+        val wasDeferredPlaceholder = state.committedObservation?.sampleId?.contains(":deferred:") == true
+        if (wasDeferredPlaceholder) {
+            val hasBetweenStepPending = context.pendingEvents.isNotEmpty() ||
+                context.pendingActionResults.isNotEmpty() ||
+                context.pendingProjectileEvents.isNotEmpty() ||
+                state.pendingSoundTriggers.isNotEmpty()
+            val settledCommitted = makeObservation(
+                observedStep = context.stepIndex,
+                observedTime = context.simulationTime,
+                advanced = context.hasAdvanced,
+                observedRevision = context.revision,
+                includeDeferredWindow = true,
+                includeCurrentPending = false,
+            )
+            context.setCommittedObservation(settledCommitted)
+            val built = if (hasBetweenStepPending) {
+                makeObservation(
+                    observedStep = context.stepIndex,
+                    observedTime = context.simulationTime,
+                    advanced = context.hasAdvanced,
+                    observedRevision = context.revision,
+                    includeDeferredWindow = false,
+                    includeCurrentPending = true,
+                )
+            } else {
+                settledCommitted
+            }
+            context.setLatestObservation(built)
+            return built
+        }
+        val built = makeObservation(context.stepIndex, context.simulationTime, context.hasAdvanced, context.revision)
+        context.setLatestObservation(built)
+        return built
+    }
+
+    internal fun makeObservation(
+        observedStep: Long,
+        observedTime: Double,
+        advanced: Boolean,
+        observedRevision: Long,
+        includeDeferredWindow: Boolean = true,
+        includeCurrentPending: Boolean = true,
+        drainDeferredWindow: Boolean = true,
+        registerUnmaterialized: Boolean = true,
+    ): Observation {
+        val currentScenario = checkNotNull(context.currentScenario)
+        val capturedState = context.currentStepState
+        val deferredEvents = if (includeDeferredWindow && capturedState.deferredWindowEvents.isNotEmpty()) {
+            capturedState.deferredWindowEvents.toList().also {
+                if (drainDeferredWindow) capturedState.deferredWindowEvents.clear()
+            }
+        } else emptyList()
+        val deferredResults = if (includeDeferredWindow && capturedState.deferredWindowActionResults.isNotEmpty()) {
+            capturedState.deferredWindowActionResults.toList().also {
+                if (drainDeferredWindow) capturedState.deferredWindowActionResults.clear()
+            }
+        } else emptyList()
+        val deferredProjEvents = if (includeDeferredWindow && capturedState.deferredWindowProjectileEvents.isNotEmpty()) {
+            capturedState.deferredWindowProjectileEvents.toList().also {
+                if (drainDeferredWindow) capturedState.deferredWindowProjectileEvents.clear()
+            }
+        } else emptyList()
+
+        val mergedEvents = when {
+            deferredEvents.isEmpty() -> if (includeCurrentPending) context.pendingEvents.toList() else emptyList()
+            !includeCurrentPending || context.pendingEvents.isEmpty() -> deferredEvents
+            else -> deferredEvents + context.pendingEvents
+        }
+        val mergedActionResults = when {
+            deferredResults.isEmpty() -> if (includeCurrentPending) context.pendingActionResults.toList() else emptyList()
+            !includeCurrentPending || context.pendingActionResults.isEmpty() -> deferredResults
+            else -> deferredResults + context.pendingActionResults
+        }
+        val mergedProjectileEvents = when {
+            deferredProjEvents.isEmpty() -> if (includeCurrentPending) context.pendingProjectileEvents.toList() else emptyList()
+            !includeCurrentPending || context.pendingProjectileEvents.isEmpty() -> deferredProjEvents
+            else -> deferredProjEvents + context.pendingProjectileEvents
+        }
+        val timedSounds: List<Pair<Long, SoundTriggerObservation>>?
+        val mergedSounds: List<SoundTriggerObservation>
+        val hasDeferredSounds = includeDeferredWindow && capturedState.deferredWindowSoundTriggers.isNotEmpty()
+        val currentSounds = if (includeCurrentPending) capturedState.pendingSoundTriggers else emptyList()
+        if (!hasDeferredSounds) {
+            timedSounds = null
+            mergedSounds = currentSounds.toList()
+        } else {
+            val combined = ArrayList<Pair<Long, SoundTriggerObservation>>(
+                capturedState.deferredWindowSoundTriggers.size + currentSounds.size,
+            )
+            combined.addAll(capturedState.deferredWindowSoundTriggers)
+            for (trigger in currentSounds) {
+                combined.add(observedStep to trigger)
+            }
+            if (drainDeferredWindow) {
+                capturedState.deferredWindowSoundTriggers.clear()
+            }
+            timedSounds = Collections.unmodifiableList(combined)
+            mergedSounds = combined.map { it.second }
+        }
+        val gen = context.currentWorldGeneration
+        lateinit var obsRef: Observation
+        val ledger = capturedState.productionLedger
+        val lazyCombat = currentScenario.combatContract?.let {
+            CombatObservation(capturedState.combatFrame, capturedState.nextObjectId) {
+                checkNotNull(obsRef.ensureMaterialized().combat).weapons
+            }
+        }
+        val lazyEconomy = ledger?.let {
+            EconomyObservation(it.rawPreciseBalances) {
+                checkNotNull(obsRef.ensureMaterialized().economy)
+            }
+        }
+        val lazyProduction = ledger?.let {
+            ProductionObservation(capturedState.lastBirthSerial) {
+                checkNotNull(obsRef.ensureMaterialized().production).units
+            }
+        }
+        val lazyUpgrades = capturedState.ordinaryUpgrades?.let {
+            UpgradeObservation {
+                checkNotNull(obsRef.ensureMaterialized().upgrades).queues
+            }
+        }
+        val lazyConstruction = if (MatchRuleEngine.constructionNamespaceEnabled(currentScenario)) {
+            ConstructionObservation(capturedState.buildingWork.clock) {
+                checkNotNull(obsRef.ensureMaterialized().construction)
+            }
+        } else null
+
+        obsRef = Observation(
+            sampleId = "${currentScenario.scenarioId}:$gen:${if (advanced) "step$observedStep" else "initial"}:$observedRevision",
+            worldId = "${currentScenario.scenarioId}:$gen",
+            scenarioId = currentScenario.scenarioId,
+            stepIndex = observedStep,
+            simulationTime = observedTime,
+            events = mergedEvents,
+            actionResults = mergedActionResults,
+            projectileEvents = mergedProjectileEvents,
+            soundTriggers = mergedSounds,
+            combat = lazyCombat,
+            economy = lazyEconomy,
+            production = lazyProduction,
+            upgrades = lazyUpgrades,
+            construction = lazyConstruction,
+            timedSoundTriggers = timedSounds,
+            matchOutcome = capturedState.matchRuntime?.observe(),
+        ) {
+            buildWorldObservationPayload(currentScenario, capturedState, observedTime)
+        }
+        if (registerUnmaterialized) {
+            capturedState.unmaterializedObservations.removeAll { it.isMaterialized }
+            capturedState.unmaterializedObservations += obsRef
+        }
+        return obsRef
+    }
+
+    private fun buildWorldObservationPayload(
+        currentScenario: Scenario,
+        capturedState: StepState,
+        observedTime: Double,
+    ): LazyObservationPayload {
+        materializedObservationCount++
+        val stateUnits = capturedState.units
+        val ordered = stateUnits.values
+        val ledger = capturedState.productionLedger
+        fun actionQueueFor(unit: MutableUnit): List<PendingUnitAction> =
+            if (unit.definition.production != null) checkNotNull(ledger).actionQueue(unit.unitId)
+            else unit.customActionState.queue
+
+        val unitObs = ordered.filter { !it.reclaimed }.sortedBy { it.unitId }.map { unit ->
+            val attachments = UnitAttachments.overview(capturedState, unit)
+            UnitObservation(
+                unitId = unit.unitId,
+                ownerPlayerId = unit.ownerPlayerId,
+                typeId = unit.typeId,
+                position = unit.position,
+                heading = unit.heading,
+                speed = unit.speed,
+                angularVelocity = unit.angularVelocity,
+                moveTarget = unit.moveTarget,
+                pathPoints = immutable(unit.pathPoints),
+                movementState = unit.movementState,
+                health = unit.health,
+                maxHealth = unit.definition.maximumHealth,
+                shield = unit.definition.shield?.let { ShieldObservation(unit.shield, it.maximum, unit.shieldDisplayDamage) },
+                energy = unit.definition.energy?.let { EnergyObservation(unit.energy, it.maximum, unit.energyRecharging) },
+                unitActions = attachments?.let { UnitAttachments.observe(capturedState, unit, it, observedTime) }
+                    ?: NuclearOrdnance.observe(unit, nukesEnabled = currentScenario.nukesEnabled)
+                    ?: CustomUnitActions.observe(unit, capturedState.actionClock, currentScenario, actionQueueFor(unit), observedTime),
+                nuclearDoors = unit.definition.nuclearSilo?.let { unit.ordnance.doors },
+                attachment = unit.attachment?.let {
+                    AttachedUnitObservation(it.parentId, it.slot.number, checkNotNull(unit.definition.attachmentModule).empty)
+                },
+                attachmentOverview = attachments,
+                factoryRally = unit.factoryRally.takeIf { unit.definition.production?.rallyEnabled == true && unit.alive },
+                submarine = if (SubmarineMotion.isSubmersible(unit.definition)) SubmarineObservation(
+                    unit.submarineSurfaceIntent,
+                    unit.submarineVerticalSpeed,
+                    UnitLocomotion.isSubmerged(unit),
+                    unit.submarineSurfacePresentation,
+                    UnitLocomotion.movement(unit).moveSpeed,
+                    if (unit.definition.combat != null) UnitCombat.range(unit) else 0.0,
+                ) else null,
+                amphibiousJet = AmphibiousJetMotion.observation(unit, currentScenario.map),
+                carriedBy = unit.carriedBy,
+                transport = Transport.observe(unit, stateUnits),
+                transportExit = unit.transportExit,
+                alive = unit.alive,
+                attackTargetId = when (unit.tasks.firstOrNull()?.kind) {
+                    UnitTaskKind.PATROL -> unit.primaryCombatTargetId
+                    UnitTaskKind.ATTACK_MOVE, UnitTaskKind.GUARD -> unit.tacticalCombatTargetId
+                    else -> unit.attackCommand?.targetUnitId
+                },
+                turretHeading = unit.combat?.turretHeading ?: unit.heading,
+                cooldown = unit.combat?.cooldown,
+                height = unit.height,
+                pointDefense = unit.pointDefense?.let { PointDefenseObservation(it.energy, it.exhausted) },
+                tasks = unit.tasks,
+                moveArrival = unit.moveArrival,
+                cohortEscortYielding = unit.cohortEscortYielding,
+                constructionProgress = unit.constructionProgress,
+                mechPose = MechMotion.pose(unit),
+                waterPose = if (unit.definition.movement.type == MovementType.WATER && unit.definition.fixedUnderwaterTarget == null)
+                    WaterPose(unit.bodyReversing, unit.sinkSpeed, unit.waterSettled) else null,
+                hoverPose = if (unit.definition.movement.hover != null) HoverPose(unit.flightVelocity, unit.heightPhase) else null,
+                flightPose = if (unit.definition.movement.type == MovementType.AIR && unit.amphibiousState == null) FlightPose(
+                    unit.flightVelocity,
+                    unit.height,
+                    unit.heightPhase,
+                    unit.rotorPhase,
+                    ScreenPlane.normalize(unit.heading + unit.rotorPhase),
+                    unit.rotorHeightOffset,
+                    if (unit.definition.afterburn != null || BomberRules.supports(unit.definition)) FlightFallPose(
+                        unit.sinkSpeed,
+                        unit.flightLanded,
+                        unit.flightLandedInWater,
+                        unit.waterSettled,
+                    ) else null,
+                ) else null,
+                constructionTargetId = unit.tasks.firstOrNull()?.takeIf {
+                    unit.alive && unit.constructionWorking && (it.kind == UnitTaskKind.CONSTRUCT || it.kind == UnitTaskKind.RECLAIM) &&
+                        stateUnits[it.targetUnitId]?.alive == true
+                }?.targetUnitId,
+            )
+        }
+
+        val reclaimedUnitIds = if (currentScenario.maintenanceContract != null ||
+            currentScenario.unitDefinitions.values.any { it.maintenance != null }
+        ) ordered.filter { unit -> unit.reclaimed }.map { unit -> unit.unitId }.sorted() else null
+
+        val projectileObs = capturedState.projectiles.map(context.combat::projectileObservation)
+        val economyObs = ledger?.observe()
+        val incomeObs = ordered.filter { it.definition.income != null }.map {
+            IncomeStateObservation(it.unitId, it.incomeElapsed)
+        }
+        val upgradesObs = capturedState.ordinaryUpgrades?.observe(checkNotNull(ledger))
+        val constructionObs = if (MatchRuleEngine.constructionNamespaceEnabled(currentScenario)) ConstructionObservation(
+            capturedState.buildingWork.clock,
+            ordered.filter { it.unitId.startsWith(SimulationContext.CONSTRUCTED_UNIT_PREFIX) }.map {
+                ConstructedBuildingObservation(it.unitId, checkNotNull(it.objectId), it.updateKey, it.constructionProgress)
+            },
+            ordered.filter { !it.reclaimed && (it.definition.builder != null || it.definition.maintenance != null) }.map {
+                ConstructionWorkerObservation(
+                    it.unitId,
+                    it.constructionElapsed,
+                    it.constructionRetryTime,
+                    it.constructionPreparation,
+                    it.constructionWorking,
+                    it.previousWorkTargetActive,
+                    it.singleNodePathCount,
+                    it.logicalRequestX,
+                    it.logicalRequestY,
+                    it.movementRequested,
+                    Collections.unmodifiableList(it.pendingPathNodeCounts.toList()),
+                    Collections.unmodifiableList(it.consumedPathNodeCounts.toList()),
+                    it.qBeforeDispatch,
+                )
+            },
+            capturedState.buildingWork.nonces,
+        ) else null
+
+        val productionObs = ledger?.let {
+            ProductionObservation(
+                capturedState.lastBirthSerial,
+                ordered.mapNotNull { unit ->
+                    unit.producerId?.let { producer ->
+                        ProducedUnitObservation(unit.unitId, checkNotNull(unit.objectId), unit.updateKey, producer, unit.birthRemaining)
+                    }
+                },
+            )
+        }
+
+        val combatObs = currentScenario.combatContract?.let {
+            CombatObservation(
+                capturedState.combatFrame,
+                capturedState.nextObjectId,
+                ordered.flatMap { unit ->
+                    val slots = unit.namedWeaponSlots
+                    if (slots != null) {
+                        val assembly = checkNotNull(unit.definition.combat).weaponAssembly
+                        val assembled = assembly.slots
+                        List(slots.size) { i ->
+                            NamedWeaponRuntime.observationSlot(unit, assembly, assembled[i], slots[i])
+                        }
+                    } else listOfNotNull(
+                        unit.combat?.let {
+                            UnitWeaponObservation(
+                                unit.unitId,
+                                checkNotNull(unit.objectId),
+                                it.randomCounter,
+                                it.offset,
+                                it.targetId,
+                                it.angularVelocity,
+                                OrdinaryWeapon.pivot(unit),
+                                OrdinaryWeapon.muzzle(unit),
+                                it.cooldown,
+                                it.oddShot,
+                                idle = WeaponIdleObservation(
+                                    it.idleBaseHeading,
+                                    it.idleTimer,
+                                    it.idleOffset,
+                                    it.idleDirection,
+                                    it.idleReached,
+                                    it.idleHold,
+                                ),
+                            )
+                        },
+                    )
+                },
+            )
+        }
+
+        return LazyObservationPayload(
+            units = unitObs,
+            projectiles = projectileObs,
+            combat = combatObs,
+            economy = economyObs,
+            production = productionObs,
+            upgrades = upgradesObs,
+            construction = constructionObs,
+            incomeStates = incomeObs,
+            reclaimedUnitIds = reclaimedUnitIds,
+        )
+    }
+}
