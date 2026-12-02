@@ -1,3 +1,9 @@
+v0.7.6 (2026-12-02 14:06)
+  新增: 落地零单位 ID 硬编码的开局自省分类器 AiRosterIndex 与连通域有效域分析器 AiDomainProfile（自动归类建造者/矿机与发电正向升级链/各域及实验工厂/T1-T3与实验作战及侦察单位/防御维修核武反核/挂载炮塔槽位，并通过 KnownWaterPocketCache 按严格已知水体口袋判定隔海孤岛与纯陆图有效域权重）；落地复用单一真源预检的迷雾安全选址顾问 AiPlacementAdvisor（落实工厂物理出厂口 3 格与 isGateThroat 咽喉禁建、海厂主水域与岸线可达校验硬拒贴雾死水坑、防御朝敌前置偏置、人类盟友近矿礼让及安全集结点计算）
+  技术: 新增零硬编码静态守卫、112 单位与虚构 Mod 分类及记忆迷雾几何选址正负例单测；通过全量 :core:test（463 套件 1758/1758）、NavigationModuleArchitectureGuardTest 与双根 workspace_layout.py（core/navigation 与 phase-seven-sandbox 零改动），经独立全新上下文非作者代码整审与定向复核 APPROVE（0 Blocking）
+
+====
+
 v0.7.5 (2026-12-02 12:34)
   体验优化: 引入一维 L1 常驻 TopologyBitMask 与零分配广相扫描 anySetInRect，将 TerrainClearanceField 升级为分块 COW 局部窗口刷新、连通域增量沿用与按包围盒惰性迷雾判定并清除 CellKnowledge 内循环 setOf 装箱；新增 PlanningTerrain 有界跨步 deltaCellsSince 链消除顺延流场退化全扫，并以跨 fork 复用的 floatBufferPool 替代流场回滚整表克隆；将 VisionArea 改为标量前驱 ID 断链防老年代驻留与惰性 cellIndices，新增移动视野源行级月牙差分更新；收口 InGameMatchScreen 的 4x 子步帧预算，拉齐 PlatformSessionRunner 惰性诊断调用，开放大厅自动化席位按钮并升级 live_hotspot_stress.py 支持 reforge:core 与多席 AI 压测
   技术: 新增规划地形局部增量/流场池化回滚/移动视野月牙差分/大厅桥接与压测脚本单测；通过全量 :core:test（462 套件 1753/1753）、:client:test（223 套件 782/782）、quick_test --dev-ab --suite content-movement-knowledge（含 15/15 dev-ab 零漂移）与双根 workspace_layout.py；350x350 大地图 180 刷兵 4x 真 GL 压测达成 4.00x 满速、frameWorkMs P95 12.85ms / P99 18.00ms、0 慢帧、堆分配速率 249.0 MB/s（较 883.6 MB/s 压降 71.8%），经独立非作者代码整审与定向复核 APPROVE（0 Blocking）

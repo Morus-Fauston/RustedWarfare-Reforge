@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.7.6 (2026-12-02 14:06)
+
+### 新增
+
+- **零硬编码单位能力自省与科技拓扑分类器（AiRosterIndex、AiDomainProfile）**：
+  - 仅消费 AiMatchContext 只读 UnitDefinition.aiIntrospection() 与建造/生产/升级拓扑，在零原版单位 ID 硬编码前提下一次性构建移动建造者池、资源矿机与被动发电建筑池、各域工厂与指挥基地、T1–T3/实验战斗单位与专用侦察池、防空/地面炮塔/点防御/维修湾/核弹井/反核拦截器，以及实验槽位载具挂载炮塔安装项，并通过正向升级深度过滤退回/循环边与非建筑搓兵目标；
+  - 结合迷雾隔离 AuthorizedNavigationTerrain 连通域与严格已知水体口袋缓存 KnownWaterPocketCache，在不跨黑雾合并未知乐观水格的前提下判定己方与敌方静态出生锚点陆路连通性及周边可通航主水域，自动生成地图有效作战域权重（隔海孤岛停用纯陆进攻权重并倾斜海/空/两栖，纯陆图及贴雾小水坑屏蔽海厂）。
+- **迷雾安全防堵门几何选址与近矿礼让顾问（AiPlacementAdvisor）**：
+  - 全程委托 PlayerObservation.previewConstruction 单一真源预检，硬性避开己方与盟友生产建筑物理出厂口净空区（默认 3 格）及 isGateThroat（含相邻单格针孔通道）咽喉格，并校验新工厂前向出厂通道畅通与安全集结点 computeSafeRallyPosition；
+  - 对水上建筑强制执行已知主水域口袋连通与纯陆地工兵岸线陆路可达校验（硬拒绝 3×3 / 5×5 封闭及贴雾死水坑），为炮塔/防空/维修湾施加朝敌方位前置偏置，并在矿池候选排序中自动礼让更靠近人类队友主基地的门口近矿。
+
+### 技术
+
+- **静态零硬编码守卫、112 单位与虚构 Mod 分类及迷雾选址契约单测**：新增核心 AI 自省与几何选址无头单测（覆盖 core/ai 零单位 ID 硬编码与零非确定性时钟/随机源静态扫描、
+eforge:core 112 单位与 100% 虚构 ID 声明式 Mod 分类、标准记忆迷雾下贴雾死水坑硬拒绝与双水体口袋隔离、窄桥咽喉与出厂口禁建、人类盟友近矿礼让及黑雾搜索环零泄密）；通过全量 :core:test（463 套件 1758/1758）、NavigationModuleArchitectureGuardTest 与双根 workspace_layout.py（core/navigation/** 与 phase-seven-sandbox/** 零改动），经独立全新上下文非作者代码整审与定向复核 APPROVE（0 Blocking）。
+
+---
+
 ## v0.7.5 (2026-12-02 12:34)
 
 ### 体验优化
