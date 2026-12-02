@@ -143,6 +143,33 @@ class AiRosterIndex private constructor(
     private val combatById: Map<String, AiCombatUnitEntry> = combatUnits.associateBy { it.unitId }
     private val buildersById: Map<String, AiBuilderRoleEntry> = builders.associateBy { it.unitId }
 
+    /** Cached match-static role type-ID sets built once in [onMatchStart] (`ENG-P024-002`). */
+    val extractorTypeIds: Set<String> = Collections.unmodifiableSet(extractors.mapTo(HashSet()) { it.unitId })
+    val passiveGeneratorTypeIds: Set<String> = Collections.unmodifiableSet(passiveGenerators.mapTo(HashSet()) { it.unitId })
+    val antiAirTurretTypeIds: Set<String> = Collections.unmodifiableSet(antiAirTurrets.mapTo(HashSet()) { it.unitId })
+    val groundAndPdTurretTypeIds: Set<String> = Collections.unmodifiableSet(
+        HashSet<String>(groundTurrets.size + pointDefenseBuildings.size).apply {
+            for (e in groundTurrets) add(e.unitId)
+            for (e in pointDefenseBuildings) add(e.unitId)
+        },
+    )
+    val allTurretTypeIds: Set<String> = Collections.unmodifiableSet(
+        HashSet<String>(groundTurrets.size + antiAirTurrets.size + pointDefenseBuildings.size).apply {
+            for (e in groundTurrets) add(e.unitId)
+            for (e in antiAirTurrets) add(e.unitId)
+            for (e in pointDefenseBuildings) add(e.unitId)
+        },
+    )
+    val repairBayTypeIds: Set<String> = Collections.unmodifiableSet(repairBays.mapTo(HashSet()) { it.unitId })
+    val nukeLauncherTypeIds: Set<String> = Collections.unmodifiableSet(nukeLaunchers.mapTo(HashSet()) { it.unitId })
+    val antiNukeTypeIds: Set<String> = Collections.unmodifiableSet(antiNukeInterceptors.mapTo(HashSet()) { it.unitId })
+    val commandBaseTypeIds: Set<String> = Collections.unmodifiableSet(commandBases.mapTo(HashSet()) { it.unitId })
+    val allFactoryTypeIds: Set<String> = Collections.unmodifiableSet(factories.mapTo(HashSet()) { it.unitId })
+    val scoutUnitTypeIds: Set<String> = Collections.unmodifiableSet(scoutUnits.mapTo(HashSet()) { it.unitId })
+    val experimentalFactoryTypeIds: Set<String> = Collections.unmodifiableSet(
+        rootFactories.filter { it.category == AiFactoryCategory.EXPERIMENTAL }.mapTo(HashSet()) { it.unitId },
+    )
+
     fun factoryEntry(unitId: String): AiFactoryRoleEntry? = factoriesById[unitId]
     fun combatEntry(unitId: String): AiCombatUnitEntry? = combatById[unitId]
     fun builderEntry(unitId: String): AiBuilderRoleEntry? = buildersById[unitId]

@@ -1,5 +1,44 @@
 # Changelog
 
+## v0.8.1 (2026-12-03 03:52)
+
+### 架构改进
+
+- **九期 AI 双巨石深模块拆解（`AiTacticalSquadCoordinator`、`AiBuildAndProductionPlanner` 及 8 个新深模块）**：
+  - 将 `AiTacticalSquadCoordinator.kt`（2,223 → 1,017 行）按高内聚职责拆出 `AiIntelAndThreatTracker`（独占敌情记忆、出生点踏勘与 `5x5` 扫图游标，通过只读 `AiTacticalIntelSnapshot` 暴露平滑威胁提示）、`AiSpecialOrdnanceAndSlotDirector`（独占核武/反核制造发射、实验级槽位装配与潜艇浮潜姿态）、`AiFieldMaintenanceAndRetreatDirector`（独占 `HARD` 残血回修、战损抢修与前哨补防）及 `AiReachabilityAndGeometry`（收敛可达吸附、出厂脱困、交战判别与全仓唯一权威 `resolveHomeAnchor`）；
+  - 将 `AiBuildAndProductionPlanner.kt`（2,181 → 89 行薄外观门面）拆出 `AiConstructionDispatcher`（独占 `pendingBuilds`、指数冷却黑名单、半成品续建与建筑落单，完整保留 `v0.7.10` `AiPlacementPassCache` 与大地图失败搜寻上限）、`AiFactoryProductionDirector`（独占集结点策略、蓄资保留与域加权排产）及 `AiEconomyExpansionPolicy`（将原 718 行巨型 `runEconomyAndBuildStep` 拆为清晰的 `P0–P4` 宏观方法，完整保留 `LARGE_MAP_DOMAIN_REFRESH_INTERVAL_STEPS = 900L` 与大地图相位对齐），并通过共享 `AiNonceSequence` 保持 100% 确定性 nonce 序号一致。
+
+### 体验优化
+
+- **十席 AI 中后期 `O(H²×U)` / `O(U²)` 与高频分配热点清理（`AiRosterIndex`、`AiStepUnitPartition`、`AiCoarseUnitGrid`、`BasicSkirmishAiController`）**：
+  - 在 `AiRosterIndex` 构造期一次性缓存 12 个不可变静态角色类型 ID 集合，消除每步重建多组 `HashSet` 的开销；
+  - 新增同拍共享单遍分类器 `AiStepUnitPartition`（含动态最大己方视野半径追踪），由 `BasicSkirmishAiController` 单次填充并复用于经济、排产与战术步，消除重复全表分类；
+  - 新增带桶对象池复用的 `256px` 粗空间网格 `AiCoarseUnitGrid` 与 `aiDistSq`，清除基地警戒回防 `O(H²×U)`、进攻清场 `O(U²)` 及潜艇/核弹/敌情清理中的嵌套遍历与 `hypot` 开方；受损建筑抢修改为先按 `aiDistSq` 排序再对前 `K=6` 名候选工兵探测连通域。
+
+### 技术
+
+- **深模块切缝守卫、空间粗网格等价与十席中后期微基准验证**：新增 `EngP024002AiDeepModulesAndHotspotsTest` 校验 8 个深模块落位、全 `core/ai` 唯一 `resolveHomeAnchor`、零每步 `roster` `HashSet` 重建、静态集合不可变、`AiCoarseUnitGrid` 400 单位×600 查询与暴力 `hypot` 100% 等价，以及 10 席 ~420 单位真实场景战术步微基准（`1.402–2.230 ms/step`、`290–315 KB/step`，双跑 123 条指令 100% 位级一致）。通过全量 `:core:test`（468 套件 1,783/1,783，含全部九期 AI 零硬编码守卫、双雾零透视、5 模式完赛及 16 场难度梯度 `HARD vs NORMAL 6/8`、`NORMAL vs EASY 8/8`）与双根 `workspace_layout.py`（`core/navigation/**` 与公开锁定夹具零改动），经独立全新上下文非作者代码整审 `APPROVE`（0 Blocking）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/.../ai/AiStepUnitPartition.kt` | **新增** — 同拍共享单位单遍分类器、`256px` 池化粗空间网格 `AiCoarseUnitGrid`、`aiDistSq` 与共享 `AiNonceSequence` |
+| `Engine/core/.../ai/AiReachabilityAndGeometry.kt` | **新增** — 唯一权威 `resolveHomeAnchor`、可达吸附、出厂脱困与交战能力判别深模块 |
+| `Engine/core/.../ai/AiIntelAndThreatTracker.kt` | **新增** — 敌情记忆、出生点踏勘、`5x5` 扫图与只读 `AiTacticalIntelSnapshot` 深模块 |
+| `Engine/core/.../ai/AiSpecialOrdnanceAndSlotDirector.kt` | **新增** — 核武/反核、实验级槽位装配与潜艇浮潜姿态深模块 |
+| `Engine/core/.../ai/AiFieldMaintenanceAndRetreatDirector.kt` | **新增** — `HARD` 残血回修、Top-K 预筛战损抢修与前哨补防深模块 |
+| `Engine/core/.../ai/AiConstructionDispatcher.kt` | **新增** — 在途建造追踪、指数冷却、续建与建筑落单深模块 |
+| `Engine/core/.../ai/AiFactoryProductionDirector.kt` | **新增** — 集结点策略、蓄资保留与域加权战斗排产深模块 |
+| `Engine/core/.../ai/AiEconomyExpansionPolicy.kt` | **新增** — `P0–P4` 宏观经济扩张与 `900` 步大地图域配置缓存深模块 |
+| `Engine/core/.../ai/AiBuildAndProductionPlanner.kt` | 收敛为 89 行薄外观门面并共享 `AiNonceSequence` |
+| `Engine/core/.../ai/AiTacticalSquadCoordinator.kt` | 缩减至 1,017 行并接入粗空间网格与 `aiDistSq` 清除 `O(H²×U)`/`O(U²)` |
+| `Engine/core/.../ai/AiRosterIndex.kt` | 新增 12 个不可变静态角色类型 ID 集合缓存 |
+| `Engine/core/.../ai/BasicSkirmishAiController.kt` | 步初单次填充共享 `AiStepUnitPartition` 并透传至经济/排产/战术步 |
+| `Engine/core/src/test/.../ai/EngP024002AiDeepModulesAndHotspotsTest.kt` | **新增** — 深模块守卫、粗网格等价、分类复用与 10 席微基准及确定性单测 |
+
+---
+
 ## v0.8.0 (2026-12-03 03:18)
 
 ### 架构改进
