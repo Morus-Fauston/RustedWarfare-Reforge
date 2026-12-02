@@ -38,6 +38,28 @@ class SimulationContext internal constructor(
             this@SimulationContext.combat.processDeath(victim, killerPlayerId)
         override fun rejectAction(action: Action, code: String, message: String): ActionResult.Rejected =
             this@SimulationContext.commands.reject(action, code, message)
+        override fun checkTouchdownBlockers(
+            worker: MutableUnit,
+            blueprintId: String,
+            position: Position,
+            definition: com.rustedwarfare.reforge.core.content.UnitDefinition,
+            placementCells: Set<Pair<Int, Int>>,
+            stepIndex: Long,
+        ): BlueprintWorkScheduler.TouchdownClearanceResult =
+            this@SimulationContext.blueprintScheduler.checkAndYieldTouchdownBlockers(
+                worker,
+                blueprintId,
+                position,
+                definition,
+                placementCells,
+                checkNotNull(this@SimulationContext.currentScenario),
+                stepIndex,
+            )
+        override fun clearBuilderBlueprintTasks(
+            stepState: StepState,
+            ownerPlayerId: String,
+            removedBlueprintIds: Set<String>,
+        ) = this@SimulationContext.clearBuilderBlueprintTasks(stepState, ownerPlayerId, removedBlueprintIds)
         override fun plannedKnowledgeRevision(unit: MutableUnit): Long =
             this@SimulationContext.movementPlanning.plannedKnowledgeRevision(unit)
         override fun plannedBuildingRevision(unit: MutableUnit): Long =
@@ -74,6 +96,7 @@ class SimulationContext internal constructor(
     internal val aiSession = AiSessionHost(this)
     internal val observations = WorldObservationBuilder(this)
     internal val movementPlanning = MovementPlanningCoordinator(this)
+    internal val blueprintScheduler = BlueprintWorkScheduler(this)
 
     internal var trafficSeparationEnabled = true
     internal val trafficSeparationInterventions: Long get() = steps.current.separationInterventions
@@ -847,6 +870,7 @@ class SimulationContext internal constructor(
                     phaseMark = now
                 }
                 val loopTimers = if (prof != null) LongArray(2) else null
+                blueprintScheduler.scheduleStep(currentScenario, step.stepIndex)
                 val hasMultipleAliveOwners = hasHostileOwnerPair(activeOwners, currentScenario.players)
                 val reuseIterScratch = !stepUnitIterationScratchInUse
                 val stepUnitsSnapshot: List<MutableUnit> = if (reuseIterScratch) {
@@ -1085,9 +1109,13 @@ class SimulationContext internal constructor(
         if (factoryWork && !factoryActionAtHead && BuildingWork.isReady(unit)) {
             if (checkNotNull(productionLedger).upgradeAtHead(unit.unitId)) matchRules.advanceUpgrade(unit)
             else matchRules.advanceProduction(unit, currentScenario)
+            if (unit.autoUpgradeChain.isNotEmpty()) matchRules.advanceAutoUpgradeChain(unit)
         }
         val economicBuilding = unit.definition.income != null && unit.definition.construction != null
-        if (economicBuilding && BuildingWork.isReady(unit)) matchRules.advanceUpgrade(unit)
+        if (economicBuilding && BuildingWork.isReady(unit)) {
+            matchRules.advanceUpgrade(unit)
+            if (unit.autoUpgradeChain.isNotEmpty()) matchRules.advanceAutoUpgradeChain(unit)
+        }
         if (BuildingWork.isReady(unit)) matchRules.advanceIncome(unit, step.delta.toFloat())
         if (!constructionActivity) {
             tacticalTasks.advanceTacticalTasks(unit, currentScenario, step, candidate, previousRequest, loopTimers)
@@ -1261,7 +1289,10 @@ class SimulationContext internal constructor(
         if (avoidPoseT0 != 0L && loopTimers != null) loopTimers[1] += (System.nanoTime() - avoidPoseT0).coerceAtLeast(0L)
         if (BuildingWork.isReady(unit) && !unit.exhibitionPedestal) {
             combat.advanceWeaponCooldown(unit, step.delta)
-            if (!economicBuilding && !factoryWork && !unit.immortalTarget) matchRules.advanceUpgrade(unit)
+            if (!economicBuilding && !factoryWork && !unit.immortalTarget) {
+                matchRules.advanceUpgrade(unit)
+                if (unit.autoUpgradeChain.isNotEmpty()) matchRules.advanceAutoUpgradeChain(unit)
+            }
             val beforeAutomatic = unit.definition
             val autoQueueBefore = if (beforeAutomatic.customActions != null) matchRules.unitActionQueue(unit) else emptyList()
             if (!unit.exhibitionKeepAlive && !unit.immortalTarget && matchRules.withUnitActionQueue(unit) {
@@ -1486,6 +1517,7 @@ class SimulationContext internal constructor(
                 unit.cancelRoute(clearRequested = true)
                 unit.constructionElapsed = 0f
                 unit.constructionWorking = false
+                unit.resetTouchdownYieldWait()
             }
         }
     }

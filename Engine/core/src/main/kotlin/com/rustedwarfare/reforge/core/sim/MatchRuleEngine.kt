@@ -541,11 +541,25 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             stepRuntime.steeringFaultHook,
             buildingTerrain = currentBuildingTerrain,
             spatialIndex = stepRuntime.currentStepState.spatialIndex,
+            touchdownBlockerCheck = { w, bpId, pos, def, cells, stepIdx ->
+                stepRuntime.checkTouchdownBlockers(w, bpId, pos, def, cells, stepIdx)
+            },
         )
         val change = stepRuntime.currentStepState.buildingWork.advanceActivity(worker, frame, checkNotNull(stepRuntime.currentStepState.productionLedger), stepRuntime.currentStepState.ordinaryUpgrades)
         stepRuntime.currentStepState.buildingWork = change.work
         stepRuntime.currentStepState.productionLedger = change.ledger
         stepRuntime.currentStepState.ordinaryUpgrades = change.upgrades
+        change.timedOutBlueprintId?.let { timedOutBpId ->
+            val state = stepRuntime.currentStepState
+            val (nextPool, removed) = state.blueprintPool.removeByIds(worker.ownerPlayerId, setOf(timedOutBpId))
+            state.blueprintPool = nextPool
+            if (removed.isNotEmpty()) {
+                stepRuntime.clearBuilderBlueprintTasks(state, worker.ownerPlayerId, setOf(timedOutBpId))
+                for (bp in removed) {
+                    state.pendingEvents += Event("blueprint-cancelled", bp.blueprintId)
+                }
+            }
+        }
         change.reclaimedUnitId?.let { id ->
             stepRuntime.currentStepState.hasVisibilityMetadataUnits = true
             val removed = stepRuntime.currentStepState.units.getValue(id)
@@ -574,6 +588,18 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                         )
                 }
                 if (stepRuntime.currentStepState.blueprintPool.hasOwner(created.ownerPlayerId)) {
+                    // Attach remaining ordered auto-upgrade chain if the touchdown form is a lower predecessor
+                    // than the blueprint's desired target form (`ENG-P024-005` / `ADR-020`).
+                    if (buildHeadBlueprintId != null) {
+                        val sourceBp = stepRuntime.currentStepState.blueprintPool.get(buildHeadBlueprintId)
+                        if (sourceBp != null && sourceBp.ownerPlayerId == created.ownerPlayerId) {
+                            val chain = sourceBp.upgradeChainFromRoot
+                            val landedIdx = chain.indexOf(created.typeId)
+                            if (landedIdx >= 0 && landedIdx < chain.lastIndex) {
+                                created.autoUpgradeChain = immutable(chain.subList(landedIdx + 1, chain.size))
+                            }
+                        }
+                    }
                     val toRemove = LinkedHashSet<String>(2)
                     if (buildHeadBlueprintId != null) toRemove.add(buildHeadBlueprintId)
                     for (bp in stepRuntime.currentStepState.blueprintPool.forOwner(created.ownerPlayerId)) {
@@ -614,6 +640,9 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                                 }
                             }
                             other.taskQueue = rebuilt
+                            if (headBlueprintId in toRemove) {
+                                other.resetTouchdownYieldWait()
+                            }
                             if (headRemovedWithoutConvert) {
                                 state.movePlanning.cancel(other.unitId)
                                 state.pendingFlowStart.remove(other.unitId)
@@ -628,6 +657,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             if (BuildingWork.isReady(created)) {
                 if (created.definition.building != null) recordBuildingConstructed(created.ownerPlayerId)
                 else recordUnitProduced(created.ownerPlayerId)
+                advanceAutoUpgradeChain(created)
             }
         }
         for (ev in change.events) {
@@ -636,10 +666,55 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                 if (built != null) {
                     if (built.definition.building != null) recordBuildingConstructed(built.ownerPlayerId)
                     else recordUnitProduced(built.ownerPlayerId)
+                    advanceAutoUpgradeChain(built)
                 }
             }
         }
         stepRuntime.currentStepState.pendingEvents += change.events
+    }
+
+    /**
+     * Triggers the next ordinary upgrade in [unit.autoUpgradeChain] once the building is completed and
+     * idle on upgrades, paying normal upgrade credits and duration (`ENG-P024-005` / `ADR-020`).
+     */
+    fun advanceAutoUpgradeChain(unit: MutableUnit) {
+        val chain = unit.autoUpgradeChain
+        if (chain.isEmpty()) return
+        if (!unit.alive || unit.reclaimed || !BuildingWork.isReady(unit)) return
+        val upgrades = stepRuntime.currentStepState.ordinaryUpgrades
+        val ledger = stepRuntime.currentStepState.productionLedger
+        if (upgrades == null || ledger == null) {
+            unit.autoUpgradeChain = emptyList()
+            return
+        }
+        if (ledger.upgradeQueue(unit.unitId).isNotEmpty()) return
+        val nextTypeId = chain[0]
+        if (unit.typeId == nextTypeId) {
+            unit.autoUpgradeChain = if (chain.size > 1) immutable(chain.subList(1, chain.size)) else emptyList()
+            return
+        }
+        val action = unit.definition.upgrades?.actions?.firstOrNull {
+            it.targetTypeId == nextTypeId && it.completionCredits == 0L
+        }
+        if (action == null) {
+            unit.autoUpgradeChain = emptyList()
+            return
+        }
+        when (val result = upgrades.request(unit, action.actionKey, cancel = false, ledger = ledger)) {
+            is OrdinaryUpgradeRequest.Accepted -> {
+                val events = applyUpgradeChange(result.change)
+                unit.autoUpgradeChain = if (chain.size > 1) immutable(chain.subList(1, chain.size)) else emptyList()
+                if (events.isNotEmpty()) {
+                    stepRuntime.currentStepState.pendingEvents += events
+                }
+            }
+            is OrdinaryUpgradeRequest.Rejected -> {
+                // Keep pending chain intact while waiting for sufficient funds; drop on permanent mismatch.
+                if (result.error.code != "insufficient-funds") {
+                    unit.autoUpgradeChain = emptyList()
+                }
+            }
+        }
     }
 
     fun applyUpgrade(action: Action, unit: MutableUnit, upgradeId: String, cancel: Boolean): ActionResult {
@@ -648,7 +723,11 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         val upgrades = stepRuntime.currentStepState.ordinaryUpgrades ?: return stepRuntime.rejectAction(action, "cannot-upgrade", "Unit cannot upgrade")
         return when (val result = upgrades.request(unit, upgradeId, cancel, checkNotNull(stepRuntime.currentStepState.productionLedger))) {
             is OrdinaryUpgradeRequest.Rejected -> stepRuntime.rejectAction(action, result.error.code, result.error.message)
-            is OrdinaryUpgradeRequest.Accepted -> ActionResult.Accepted(action.actionId, applyUpgradeChange(result.change))
+            is OrdinaryUpgradeRequest.Accepted -> {
+                // Explicit manual upgrade or cancellation supersedes any pending blueprint auto-upgrade chain.
+                unit.autoUpgradeChain = emptyList()
+                ActionResult.Accepted(action.actionId, applyUpgradeChange(result.change))
+            }
         }
     }
 

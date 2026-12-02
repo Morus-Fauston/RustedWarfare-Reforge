@@ -132,6 +132,7 @@ internal class AiEconomyExpansionPolicy(
 
         val busyBuilderIds = HashSet<String>()
         val inTransitCountsByType = HashMap<String, Int>()
+        val countedBlueprintIds = HashSet<String>()
         val activeCooldownCells = construction.copyActiveCooldownCells()
 
         for (b in ownBuilders) {
@@ -143,7 +144,10 @@ internal class AiEconomyExpansionPolicy(
                 busyBuilderIds += b.unitId
                 for (t in b.tasks) {
                     if (t.kind == UnitTaskKind.BUILD && t.buildingTypeId != null) {
-                        inTransitCountsByType[t.buildingTypeId] = (inTransitCountsByType[t.buildingTypeId] ?: 0) + 1
+                        val bpId = t.blueprintId
+                        if (bpId == null || countedBlueprintIds.add(bpId)) {
+                            inTransitCountsByType[t.buildingTypeId] = (inTransitCountsByType[t.buildingTypeId] ?: 0) + 1
+                        }
                         val snapped = t.snappedBuildPosition(defs) ?: t.target
                         if (snapped != null) {
                             val c = AiDomainProfile.worldToCol(snapped.x, observation.tileWidth, observation.mapWidthTiles)
@@ -153,6 +157,15 @@ internal class AiEconomyExpansionPolicy(
                     }
                 }
             }
+        }
+        for (bp in observation.constructionBlueprints) {
+            if (bp.ownerPlayerId != context.playerId) continue
+            if (countedBlueprintIds.add(bp.blueprintId)) {
+                inTransitCountsByType[bp.desiredTypeId] = (inTransitCountsByType[bp.desiredTypeId] ?: 0) + 1
+            }
+            val c = AiDomainProfile.worldToCol(bp.position.x, observation.tileWidth, observation.mapWidthTiles)
+            val r = AiDomainProfile.worldToRow(bp.position.y, observation.tileHeight, observation.mapHeightTiles)
+            activeCooldownCells += AiPlacementAdvisor.packCell(c, r)
         }
 
         val idleBuilders = ownBuilders.filterTo(ArrayList()) { it.unitId !in busyBuilderIds }

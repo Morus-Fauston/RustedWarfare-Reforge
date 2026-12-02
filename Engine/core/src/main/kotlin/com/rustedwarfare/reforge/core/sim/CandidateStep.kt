@@ -99,6 +99,7 @@ internal data class StepState(
     var hasVisibilityMetadataUnits: Boolean = false,
     var blueprintPool: ConstructionBlueprintPool = ConstructionBlueprintPool.EMPTY,
     var destroyedBuildingLog: DestroyedBuildingLog = DestroyedBuildingLog.EMPTY,
+    var lastScheduledBlueprintRevision: Long = -1L,
 ) {
     fun fork(planningRollback: PathSearchRollback, recycleFrom: StepState? = null): StepState {
         val nextEpoch = forkEpoch + 1L
@@ -274,6 +275,7 @@ internal data class StepState(
         routeContinuationDiagnostics = null
         blueprintPool = ConstructionBlueprintPool.EMPTY
         destroyedBuildingLog = DestroyedBuildingLog.EMPTY
+        lastScheduledBlueprintRevision = -1L
     }
 
     fun validate(input: Scenario) {

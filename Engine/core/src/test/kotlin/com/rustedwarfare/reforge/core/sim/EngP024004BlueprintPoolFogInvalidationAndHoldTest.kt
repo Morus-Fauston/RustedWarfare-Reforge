@@ -846,7 +846,7 @@ class EngP024004BlueprintPoolFogInvalidationAndHoldTest {
                 if (farUnit.tasks.firstOrNull()?.kind == UnitTaskKind.CONSTRUCT) {
                     sawFarConstruct = true
                 }
-                if (obs.constructionBlueprints.none { it.blueprintId == overlapBpId }) {
+                if (!sawOrphanRouteCleared && obs.constructionBlueprints.none { it.blueprintId == overlapBpId }) {
                     val orphan = obs.units.first { it.unitId == "bOrphan" }
                     assertTrue(orphan.tasks.isEmpty(), "Orphan builder task for overlapped blueprint must be removed")
                     assertTrue(

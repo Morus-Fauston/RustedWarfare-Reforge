@@ -421,6 +421,18 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         ) {
             unit.holdPosition = false
         }
+        if (unit.definition.builder != null) {
+            if (action is StopAction || action is MoveAction || action is AttackMoveAction ||
+                action is PatrolAction || action is GuardAction || action is HoldPositionAction
+            ) {
+                unit.autoRecruitCooldownUntilStep =
+                    context.currentRecordingStepIndex + BlueprintWorkScheduler.MANUAL_WITHDRAW_COOLDOWN_STEPS
+                unit.resetTouchdownYieldWait()
+            } else if (action is BuildAction || action is ResumeConstructionAction || action is RepairUnitAction) {
+                unit.autoRecruitCooldownUntilStep = -1L
+                unit.resetTouchdownYieldWait()
+            }
+        }
         if (action is StopAction || action is HoldPositionAction || action is MoveAction || action is AttackMoveAction || action is AttackAction ||
             action is GuardAction && !action.append ||
             action is PatrolAction && !action.append ||
@@ -1056,6 +1068,18 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                 (completedMoveId == null || completedMoveId == head.actionId)) ||
             (completedMoveId != null && head.actionId == completedMoveId && head.motionContract?.goal?.completesOnCapture == true)
         ) {
+            if (unit.definition.builder != null &&
+                head.kind == UnitTaskKind.MOVE &&
+                !head.factoryExit &&
+                !head.actionId.startsWith("bp-yield:") &&
+                unit.tasks.size == 1 &&
+                unit.autoRecruitCooldownUntilStep >= 0L
+            ) {
+                unit.autoRecruitCooldownUntilStep = maxOf(
+                    unit.autoRecruitCooldownUntilStep,
+                    context.currentRecordingStepIndex + BlueprintWorkScheduler.MANUAL_WITHDRAW_COOLDOWN_STEPS,
+                )
+            }
             context.currentStepState.queuedTaskGroups.remove(head.actionId)
             unit.taskQueue = unit.taskQueue.pop()
         }
@@ -1626,6 +1650,8 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                 builder.constructionWorking = false
             }
             builder.holdPosition = false
+            builder.autoRecruitCooldownUntilStep = -1L
+            builder.resetTouchdownYieldWait()
             builder.taskQueue = builder.taskQueue.append(
                 UnitTask(
                     kind = UnitTaskKind.BUILD,

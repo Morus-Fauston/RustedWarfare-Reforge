@@ -164,6 +164,7 @@ class AiRosterIndex private constructor(
     val nukeLauncherTypeIds: Set<String> = Collections.unmodifiableSet(nukeLaunchers.mapTo(HashSet()) { it.unitId })
     val antiNukeTypeIds: Set<String> = Collections.unmodifiableSet(antiNukeInterceptors.mapTo(HashSet()) { it.unitId })
     val commandBaseTypeIds: Set<String> = Collections.unmodifiableSet(commandBases.mapTo(HashSet()) { it.unitId })
+    val builderTypeIds: Set<String> = Collections.unmodifiableSet(builders.mapTo(HashSet()) { it.unitId })
     val allFactoryTypeIds: Set<String> = Collections.unmodifiableSet(factories.mapTo(HashSet()) { it.unitId })
     val scoutUnitTypeIds: Set<String> = Collections.unmodifiableSet(scoutUnits.mapTo(HashSet()) { it.unitId })
     val experimentalFactoryTypeIds: Set<String> = Collections.unmodifiableSet(

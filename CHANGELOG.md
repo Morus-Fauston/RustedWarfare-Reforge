@@ -1,5 +1,44 @@
 # Changelog
 
+## v0.8.4 (2026-12-03 05:59)
+
+### 新增
+
+- **异构多建造者全局确定性协同调度（`BlueprintWorkScheduler`、`SimulationContext`、`CandidateStep`）**：
+  - 新增纯数据驱动的 `BlueprintWorkScheduler`：依据建筑真实建速与价格动态计算目标工兵数 `computeTargetBuilders`（轻型 T1 非厂建筑 `<$2000`/`<=25s` = 1 人、常规 T1 厂房 = 2 人、重型/T2/T3/实验/高价战略 `>=$10,000` = 3–4 人，零硬编码单位 ID），并在每步单位循环前按 `blueprintPool.revision` 变动或 4 步慢频节拍触发调度；
+  - 落地三阶段确定性异构分流：Phase 1 高阶直建者按自身单产能优先认领 1 张最近高阶蓝图绝不吞单；Phase 2 无主蓝图 `0 -> 1` 全局最近合法配对并行铺开（20+1 名工兵对 80 张 T2 蓝图首拍即铺开 21 张不同工地）；Phase 3a 按缺口比例补齐各蓝图 `targetBuilders`，Phase 3b 仅将富余闲置工兵增援 `targetBuilders >= 3` 重型大建筑；
+  - 严格执行两档征召半径（`DIRECT_BUILDER = 1000px`、`GLOBAL_PLAN = 2600px`）、按 `ADR-015` 玩家授权地形做步长 1 对称可达性校验（覆盖陆建海厂与水建岸边）及 SHA-256 确定性 `nonce` 分配；永不拉走 `Guard`/`Patrol`/非空队列/`HoldPosition` 或处于 3s 手动撤离冷却期（含长距离手动 `MOVE` 抵达刷新保底冷却）的建造者，混合 `Shift` 队列中已完成蓝图自动跳过续跑。
+- **自适应前驱落地、自动升级链与落地友军让位（`MatchRuleEngine`、`BuildingWork`、`MutableRuntimeState`、`CommandDispatcher`）**：
+  - 高阶蓝图支持自适应前驱落地：高阶建造者直接落地 T2/T3 实体，低阶建造者落地其最高可直建前驱并在 `MatchRuleEngine` 自动挂接剩余有序 `autoUpgradeChain`；前驱完工后 `advanceAutoUpgradeChain` 走正常 `OrdinaryUpgrades.request` 扣费与升级时长逐级升至目标形态，余额不足保留待升并在资金恢复后自动触发，手动 `UpgradeAction`/`CancelUpgradeAction` 清空剩余链；同步补齐 `BuildingWork.canContinue` 与 `ResumeConstructionAction` 的 `OrdinaryUpgrades.canContinueTarget` 校验，确保普通建造者自动转 `CONSTRUCT` 或手动续建均可无报错、不重复扣费地协同推进高阶在建实体；
+  - 落地占位检测 `checkAndYieldTouchdownBlockers` 绑定 `(touchdownYieldWaitBlueprintId, touchdownYieldWaitStartStep)` 并在全部退出/转正/取消/改令路径统一调用 `resetTouchdownYieldWait()`（零新增 `MutableUnit` 实例字段，保持 `35 <= 36`）；同蓝图协建同伴自动豁免防自卡，占地内空闲可控友军通过连通且直连无障的 `sampleYieldEscapePosition`（清旧移动/攻击态）自动让位，敌军或不可让位占位持续 5s（300 步）后自动取消蓝图并发 `blueprint-cancelled`；
+  - 在 `AiEconomyBudget`、`AiEconomyExpansionPolicy`、`AiRosterIndex`、`AiFactoryProductionDirector` 与 `BasicSkirmishAiController` 接入蓝图池共享去重预留、未认领蓝图计数、复用 `roster.builderTypeIds` 与淘汰早退（`AiConstructionDispatcher` 保持 `BuildAction` 以守护九期完赛矩阵与既有单测零漂移）。
+
+### 技术
+
+- **异构调度、自动升级链、友军让位与确定性回归单测及全量验证**：新增 `EngP024005BlueprintSchedulingAndAutoUpgradeTest`（8 项）覆盖 1 高阶+20 普通工兵 vs 80 张 T2 蓝图异构并行/自动升级/高阶阵亡不死图、轻重建筑 `targetBuilders` 分档与手动加急突破上限、`Guard`/`Patrol`/撤离冷却保护与两档征召半径/`Shift` 混合队列、空闲友军自动让位与敌军 5s 超时取消、跨蓝图计时复位/紧邻墙体连通脱困/大建筑双协建同伴豁免、自动升级链资金不足保留与手动取消清空、低阶工兵自动/手动协同完成已落地 T2 实体单次扣费，以及同种子 100% 位级一致与 `AiEconomyBudget` 去重预留；同步修正 `EngP024004BlueprintPoolFogInvalidationAndHoldTest` 孤儿工兵清理断言仅在重叠蓝图消失当拍检查。通过全量 `:core:test`（471 套件 1,806/1,806，含 `NavigationModuleArchitectureGuardTest`、`BatchScenarioWorkerParityTest` 与全套九期 AI 完赛/梯度测试）、`:client:compileKotlin`、`:pc:compileKotlin`、`quick_test --dev-ab --suite production-combat`（15/15 `dev-ab` 零漂移，`rocks-small-100` 稳态 `271 KB/step` / `P50 177 KB/step` / `40ms GC`）与双根 `workspace_layout.py`（`core/navigation/**` 与公开锁定夹具零改动），经独立全新上下文非作者代码整审返修复核 `APPROVE`（0 Blocking / 0 Advisory）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/.../sim/BlueprintWorkScheduler.kt` | **新增** — 数据驱动 `computeTargetBuilders`、三阶段确定性异构调度、两档征召半径、对称可达校验与落地友军让位/同伴豁免 |
+| `Engine/core/.../sim/MutableRuntimeState.kt` | `BuilderRuntime` 新增撤离冷却、蓝图绑定让位计时与 `autoUpgradeChain` 及 `resetTouchdownYieldWait()`（零新增 `MutableUnit` 字段） |
+| `Engine/core/.../sim/CandidateStep.kt` | `StepState` 记录 `lastScheduledBlueprintRevision` 并在 `prepareForRecycle` 复位 |
+| `Engine/core/.../sim/StepRuntimeAccess.kt` | 暴露 `checkTouchdownBlockers` 与 `clearBuilderBlueprintTasks` 供落地让位与超时清理调用 |
+| `Engine/core/.../sim/BuildingWork.kt` | 补齐 `canContinue` 与 `ResumeConstructionAction` 的跨阶协建校验，接通落地让位检查与全退出路径计时复位 |
+| `Engine/core/.../sim/MatchRuleEngine.kt` | 落地挂接与推进 `autoUpgradeChain`、手动升级/取消清空链、5s 超时取消蓝图及转正计时复位 |
+| `Engine/core/.../sim/SimulationContext.kt` | 步前接入 `blueprintScheduler.scheduleStep`、各建筑分支推进 `advanceAutoUpgradeChain` 与清理计时复位 |
+| `Engine/core/.../sim/CommandDispatcher.kt` | 手动撤离与长距离手动 `MOVE` 抵达刷新建造者 3s 冷却，手动建造/加急清冷却与让位计时 |
+| `Engine/core/.../ai/AiEconomyBudget.kt` | 接入 `observation.constructionBlueprints` 按 `blueprintId` 共享去重预留并纳入未认领蓝图 |
+| `Engine/core/.../ai/AiEconomyExpansionPolicy.kt` | 结合未认领蓝图计数防止同类型重复铺图 |
+| `Engine/core/.../ai/AiRosterIndex.kt` | 补充不可变 `builderTypeIds` 角色集合供工厂导演复用 |
+| `Engine/core/.../ai/AiFactoryProductionDirector.kt` | 复用 `roster.builderTypeIds` 消除重复构造建造者集合 |
+| `Engine/core/.../ai/BasicSkirmishAiController.kt` | 玩家淘汰状态早退跳过后续 AI 规划 |
+| `Engine/core/src/test/.../sim/EngP024004BlueprintPoolFogInvalidationAndHoldTest.kt` | 收紧 `bOrphan` 清理断言至重叠蓝图移除当拍，避免与 `005` 合法再分配误冲突 |
+| `Engine/core/src/test/.../sim/EngP024005BlueprintSchedulingAndAutoUpgradeTest.kt` | **新增** — 80 座 T2 异构压测、分档与加急、冷却与 `Shift` 队列、友军让位与 wall/同伴回归、自动升级链与 T2 协建 8 项单测 |
+
+---
+
 ## v0.8.3 (2026-12-03 05:09)
 
 ### 新增

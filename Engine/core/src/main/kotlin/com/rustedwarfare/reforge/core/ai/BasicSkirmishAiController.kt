@@ -183,6 +183,7 @@ class BasicSkirmishAiController(
         val willRunTactical = isTacticalStep(scheduledStep)
         if (!willRunEconomy && !willRunTactical) return
         stepUnitPartition.populate(ctx, roster, observation)
+        if (stepUnitPartition.ownAlive.isEmpty()) return
 
         var stepContext: AiStepExecutionContext? = null
         val ranEconomy = if (willRunEconomy) {

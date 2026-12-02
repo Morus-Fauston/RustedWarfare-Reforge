@@ -381,7 +381,7 @@ internal class AiFactoryProductionDirector(
     ): P0BuilderGuardResult {
         val defs = context.unitDefinitions
         val ownProducerIds = producers.mapTo(HashSet()) { it.unitId }
-        val builderTypeIds = roster.builders.mapTo(HashSet()) { it.unitId }
+        val builderTypeIds = roster.builderTypeIds
         val queuedBuilderCount = observation.factoryQueues.sumOf { fq ->
             fq.items.count { it.typeId in builderTypeIds }
         }

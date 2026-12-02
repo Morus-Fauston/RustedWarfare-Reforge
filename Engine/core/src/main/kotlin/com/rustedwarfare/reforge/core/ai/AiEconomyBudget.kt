@@ -183,6 +183,7 @@ class AiEconomyBudget private constructor(
             var inTransitBuildReserved = 0.0
             var activeBurn = 0.0
             val activeFoundationIds = HashSet<String>()
+            val countedBlueprintIds = HashSet<String>()
             val ownAliveById = LinkedHashMap<String, com.rustedwarfare.reforge.core.sim.UnitObservation>()
             for (u in observation.units) {
                 if (u.alive && u.ownerPlayerId == context.playerId) {
@@ -204,8 +205,11 @@ class AiEconomyBudget private constructor(
                     if (task.kind == UnitTaskKind.BUILD) {
                         val bType = task.buildingTypeId ?: continue
                         val bDef = defs[bType] ?: continue
-                        val bPrice = sitePriceOf(bDef)
-                        inTransitBuildReserved += bPrice.toDouble()
+                        val bpId = task.blueprintId
+                        if (bpId == null || countedBlueprintIds.add(bpId)) {
+                            val bPrice = sitePriceOf(bDef)
+                            inTransitBuildReserved += bPrice.toDouble()
+                        }
                         if (!countedFirstUnpaidBuildOnUnit) {
                             countedFirstUnpaidBuildOnUnit = true
                             activeBurn += estimateConstructionBurnPerSec(bDef, def)
@@ -222,6 +226,14 @@ class AiEconomyBudget private constructor(
                         }
                     }
                 }
+            }
+
+            // Include unclaimed global blueprints in in-transit reservation (`ENG-P024-005` single source of truth)
+            for (bp in observation.constructionBlueprints) {
+                if (bp.ownerPlayerId != context.playerId) continue
+                if (!countedBlueprintIds.add(bp.blueprintId)) continue
+                val bDef = defs[bp.rootTypeId] ?: defs[bp.desiredTypeId] ?: continue
+                inTransitBuildReserved += sitePriceOf(bDef).toDouble()
             }
 
             for (fq in observation.factoryQueues) {

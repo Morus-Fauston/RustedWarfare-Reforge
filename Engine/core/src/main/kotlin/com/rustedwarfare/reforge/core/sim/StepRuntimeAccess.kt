@@ -30,6 +30,15 @@ internal interface StepRuntimeAccess {
     fun onUnitDestroyed(victim: MutableUnit, killerPlayerId: String?)
     fun processDeath(victim: MutableUnit, killerPlayerId: String? = null)
     fun rejectAction(action: Action, code: String, message: String): ActionResult.Rejected
+    fun checkTouchdownBlockers(
+        worker: MutableUnit,
+        blueprintId: String,
+        position: Position,
+        definition: com.rustedwarfare.reforge.core.content.UnitDefinition,
+        placementCells: Set<Pair<Int, Int>>,
+        stepIndex: Long,
+    ): BlueprintWorkScheduler.TouchdownClearanceResult
+    fun clearBuilderBlueprintTasks(stepState: StepState, ownerPlayerId: String, removedBlueprintIds: Set<String>)
 
     fun plannedKnowledgeRevision(unit: MutableUnit): Long
     fun plannedBuildingRevision(unit: MutableUnit): Long

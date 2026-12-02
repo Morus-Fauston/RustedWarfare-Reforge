@@ -82,6 +82,10 @@ internal data class BuilderRuntime(
     var incomeElapsed: Float = 0f,
     var productionSide: Boolean = false,
     var factoryRally: Position? = null,
+    var autoRecruitCooldownUntilStep: Long = -1L,
+    var touchdownYieldWaitStartStep: Long = -1L,
+    var touchdownYieldWaitBlueprintId: String? = null,
+    var autoUpgradeChain: List<String> = emptyList(),
 ) {
     internal var ownerEpoch: Long = 0L
 
@@ -635,6 +639,43 @@ internal data class MutableUnit(
         set(value) {
             if (builderRuntime == null && value == null) return
             ensureBuilder().factoryRally = value
+        }
+
+    var autoRecruitCooldownUntilStep: Long
+        get() = builderRuntime?.autoRecruitCooldownUntilStep ?: -1L
+        set(value) {
+            if (builderRuntime == null && value < 0L) return
+            ensureBuilder().autoRecruitCooldownUntilStep = value
+        }
+
+    var touchdownYieldWaitStartStep: Long
+        get() = builderRuntime?.touchdownYieldWaitStartStep ?: -1L
+        set(value) {
+            if (builderRuntime == null && value < 0L) return
+            ensureBuilder().touchdownYieldWaitStartStep = value
+        }
+
+    var touchdownYieldWaitBlueprintId: String?
+        get() = builderRuntime?.touchdownYieldWaitBlueprintId
+        set(value) {
+            if (builderRuntime == null && value == null) return
+            ensureBuilder().touchdownYieldWaitBlueprintId = value
+        }
+
+    internal fun resetTouchdownYieldWait() {
+        val cur = builderRuntime ?: return
+        if (cur.touchdownYieldWaitStartStep >= 0L || cur.touchdownYieldWaitBlueprintId != null) {
+            val mutable = ensureBuilder()
+            mutable.touchdownYieldWaitStartStep = -1L
+            mutable.touchdownYieldWaitBlueprintId = null
+        }
+    }
+
+    var autoUpgradeChain: List<String>
+        get() = builderRuntime?.autoUpgradeChain ?: emptyList()
+        set(value) {
+            if (builderRuntime == null && value.isEmpty()) return
+            ensureBuilder().autoUpgradeChain = value
         }
 
     var attachment: AttachmentBinding?
