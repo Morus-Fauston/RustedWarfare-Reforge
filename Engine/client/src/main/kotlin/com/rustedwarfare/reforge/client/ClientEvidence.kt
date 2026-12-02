@@ -3,78 +3,90 @@ package com.rustedwarfare.reforge.client
 import com.rustedwarfare.reforge.core.sim.*
 
 fun interface ClientEvidence {
-    fun record(kind: String, values: Map<String, Any?>)
+    fun acceptRecord(kind: String, values: Map<String, Any?>)
 
     val capturesObservations: Boolean get() = this !== NONE
 
     /** Menu state only, from checked in-memory rows. This never scans sources or claims rendered pixels. */
     fun recordVisualAssetMenu(state: VisualAssetSettingsSession) {
-        if (this === NONE) return
-        record("visual-assets-menu", mapOf("revision" to state.revision, "busy" to state.busy, "operation" to state.operationLabel,
-            "canStart" to state.canStart, "hasUnappliedChanges" to state.hasUnappliedChanges,
-            "unsavedCatalog" to state.hasUnsavedCatalog, "temporary" to state.selection.temporary,
-            "error" to state.error, "diagnostic" to state.diagnostic, "selectedId" to state.selectedPackId,
-            "enabledIds" to state.selection.packs.enabled, "catalogIds" to state.selection.packs.catalog.map { it.id },
-            "rows" to state.rows.map { row -> mapOf("id" to row.id, "name" to row.metadata?.name,
-                "enabled" to row.enabled, "canEnable" to row.canEnable, "hasIcon" to (row.icon != null), "error" to row.error) }))
+        record("visual-assets-menu") {
+            mapOf("revision" to state.revision, "busy" to state.busy, "operation" to state.operationLabel,
+                "canStart" to state.canStart, "hasUnappliedChanges" to state.hasUnappliedChanges,
+                "unsavedCatalog" to state.hasUnsavedCatalog, "temporary" to state.selection.temporary,
+                "error" to state.error, "diagnostic" to state.diagnostic, "selectedId" to state.selectedPackId,
+                "enabledIds" to state.selection.packs.enabled, "catalogIds" to state.selection.packs.catalog.map { it.id },
+                "rows" to state.rows.map { row -> mapOf("id" to row.id, "name" to row.metadata?.name,
+                    "enabled" to row.enabled, "canEnable" to row.canEnable, "hasIcon" to (row.icon != null), "error" to row.error) })
+        }
     }
 
     /** One ready shape for both entry points, from the frozen prepared generation only. */
     fun recordVisualAssetsReady(visuals: PreparedVisualAssets, generation: Long? = null) {
-        if (this === NONE) return
-        val pack = visuals.resourcePack
-        val metadata = pack.metadata
-        record("visual-assets-ready", mapOf("source" to visuals.selection.source.value,
-            "profile" to visuals.profileId, "identity" to visuals.identity,
-            "units" to visuals.units.keys.toList(), "terrain" to visuals.terrain.keys.toList(),
-            "resourcePack" to mapOf("id" to metadata.id.value, "name" to metadata.name, "description" to metadata.description,
-                "icon" to metadata.icon.value, "formatVersion" to metadata.formatVersion,
-                "requiresResourceFormat" to metadata.requiresResourceFormat,
-                "resources" to pack.resources.mapKeys { it.key.value }.mapValues { it.value.toString() })) +
-            (generation?.let { mapOf("generation" to it) } ?: emptyMap()) +
-            (visuals.resolvedSounds?.let { stack -> mapOf("soundStack" to mapOf(
-                "packOrder" to stack.packOrder,
-                "events" to stack.events.mapKeys { it.key.value }.mapValues { (key, mapping) ->
-                    val id = ResourceId.parse(key)
-                    mapOf("providerId" to stack.eventProviders[id], "totalWeight" to mapping.totalWeight,
-                        "candidates" to mapping.candidates.mapIndexed { index, candidate -> mapOf(
-                            "sound" to candidate.sound.value, "weight" to candidate.weight,
-                            "providerId" to (stack.candidateProviders[id]?.getOrNull(index) ?: stack.eventProviders[id])) }) +
-                        (if (mapping.candidates.size == 1) mapOf("sound" to mapping.sound.value) else emptyMap()) },
-                "resources" to stack.sounds.mapKeys { it.key.value }.mapValues { (key, sound) -> mapOf(
-                    "providerId" to stack.soundProviders[ResourceId.parse(key)], "path" to sound.path.toString(),
-                    "sha256" to sound.sha256, "bytes" to sound.bytes, "channels" to sound.channels,
-                    "sampleRate" to sound.sampleRate, "frames" to sound.frames) })) } ?: emptyMap()) +
-            (visuals.resolvedImages?.let { stack -> mapOf("resourceStack" to mapOf(
-                "packOrder" to stack.packOrder,
-                "packages" to stack.layers.map { layer -> mapOf("id" to layer.metadata.id.value,
-                    "name" to layer.metadata.name, "description" to layer.metadata.description,
-                    "icon" to layer.metadata.icon.value, "formatVersion" to layer.metadata.formatVersion,
-                    "requiresResourceFormat" to layer.metadata.requiresResourceFormat, "identity" to layer.identity,
-                    "sources" to layer.sources.map { mapOf("path" to it.path.toString(), "bytes" to it.bytes, "sha256" to it.sha256) }) },
-                "resources" to stack.images.mapKeys { it.key.value }.mapValues { (key, image) -> mapOf(
-                    "providerId" to stack.providers.getValue(ResourceId.parse(key)), "path" to image.path.toString(),
-                    "declaredFile" to image.declaration.file, "frameWidth" to image.declaration.frameWidth,
-                    "frameHeight" to image.declaration.frameHeight, "totalFrames" to image.declaration.totalFrames,
-                    "pixelWidth" to image.pixelWidth, "pixelHeight" to image.pixelHeight,
-                    // This means a prepared binding exists, not that the scene spawned or drew that object.
-                    "bound" to (ResourceId.parse(key) in pack.resources)) } )) } ?: emptyMap()))
+        record("visual-assets-ready") {
+            val pack = visuals.resourcePack
+            val metadata = pack.metadata
+            mapOf("source" to visuals.selection.source.value,
+                "profile" to visuals.profileId, "identity" to visuals.identity,
+                "units" to visuals.units.keys.toList(), "terrain" to visuals.terrain.keys.toList(),
+                "resourcePack" to mapOf("id" to metadata.id.value, "name" to metadata.name, "description" to metadata.description,
+                    "icon" to metadata.icon.value, "formatVersion" to metadata.formatVersion,
+                    "requiresResourceFormat" to metadata.requiresResourceFormat,
+                    "resources" to pack.resources.mapKeys { it.key.value }.mapValues { it.value.toString() })) +
+                (generation?.let { mapOf("generation" to it) } ?: emptyMap()) +
+                (visuals.resolvedSounds?.let { stack -> mapOf("soundStack" to mapOf(
+                    "packOrder" to stack.packOrder,
+                    "events" to stack.events.mapKeys { it.key.value }.mapValues { (key, mapping) ->
+                        val id = ResourceId.parse(key)
+                        mapOf("providerId" to stack.eventProviders[id], "totalWeight" to mapping.totalWeight,
+                            "candidates" to mapping.candidates.mapIndexed { index, candidate -> mapOf(
+                                "sound" to candidate.sound.value, "weight" to candidate.weight,
+                                "providerId" to (stack.candidateProviders[id]?.getOrNull(index) ?: stack.eventProviders[id])) }) +
+                            (if (mapping.candidates.size == 1) mapOf("sound" to mapping.sound.value) else emptyMap()) },
+                    "resources" to stack.sounds.mapKeys { it.key.value }.mapValues { (key, sound) -> mapOf(
+                        "providerId" to stack.soundProviders[ResourceId.parse(key)], "path" to sound.path.toString(),
+                        "sha256" to sound.sha256, "bytes" to sound.bytes, "channels" to sound.channels,
+                        "sampleRate" to sound.sampleRate, "frames" to sound.frames) })) } ?: emptyMap()) +
+                (visuals.resolvedImages?.let { stack -> mapOf("resourceStack" to mapOf(
+                    "packOrder" to stack.packOrder,
+                    "packages" to stack.layers.map { layer -> mapOf("id" to layer.metadata.id.value,
+                        "name" to layer.metadata.name, "description" to layer.metadata.description,
+                        "icon" to layer.metadata.icon.value, "formatVersion" to layer.metadata.formatVersion,
+                        "requiresResourceFormat" to layer.metadata.requiresResourceFormat, "identity" to layer.identity,
+                        "sources" to layer.sources.map { mapOf("path" to it.path.toString(), "bytes" to it.bytes, "sha256" to it.sha256) }) },
+                    "resources" to stack.images.mapKeys { it.key.value }.mapValues { (key, image) -> mapOf(
+                        "providerId" to stack.providers.getValue(ResourceId.parse(key)), "path" to image.path.toString(),
+                        "declaredFile" to image.declaration.file, "frameWidth" to image.declaration.frameWidth,
+                        "frameHeight" to image.declaration.frameHeight, "totalFrames" to image.declaration.totalFrames,
+                        "pixelWidth" to image.pixelWidth, "pixelHeight" to image.pixelHeight,
+                        // This means a prepared binding exists, not that the scene spawned or drew that object.
+                        "bound" to (ResourceId.parse(key) in pack.resources)) } )) } ?: emptyMap())
+        }
     }
 
     /** The successful load, rather than a second parse of the current input directory. */
     fun recordLoadReady(generation: Long, loaded: LoadedSandbox) {
-        if (this !== NONE) record("load-ready", mapOf("generation" to generation,
-            "mapWidth" to loaded.scenario.map.widthTiles, "mapHeight" to loaded.scenario.map.heightTiles,
-            "blockedCount" to loaded.scenario.map.blocking.blockedCount))
+        record("load-ready") {
+            mapOf("generation" to generation,
+                "mapWidth" to loaded.scenario.map.widthTiles, "mapHeight" to loaded.scenario.map.heightTiles,
+                "blockedCount" to loaded.scenario.map.blocking.blockedCount)
+        }
     }
 
     /** Legacy sinks keep the original field shape; typed sinks can defer immutable knowledge. */
     fun recordObservation(phase: String, observation: PlayerObservation, generation: Long? = null) {
-        if (capturesObservations) record("observation", mapOf("phase" to phase, "sample" to observation.fields()) +
+        if (capturesObservations) acceptRecord("observation", mapOf("phase" to phase, "sample" to observation.fields()) +
             (generation?.let { mapOf("generation" to it) } ?: emptyMap()))
     }
 
     companion object { val NONE = ClientEvidence { _, _ -> } }
+}
+
+/**
+ * Single lazy diagnostic recording entry point (`ENG-P023-004`).
+ * When `this === ClientEvidence.NONE`, [fields] is never evaluated and zero diagnostic maps are allocated.
+ */
+inline fun ClientEvidence.record(kind: String, crossinline fields: () -> Map<String, Any?>) {
+    if (this !== ClientEvidence.NONE) acceptRecord(kind, fields())
 }
 
 /** Preserve the typed path and the existing generation override through the window adapter. */
@@ -84,18 +96,13 @@ internal fun ClientEvidence.withGeneration(generation: Long): ClientEvidence {
     val fixedGeneration = generation
     return object : ClientEvidence {
         override val capturesObservations: Boolean get() = sink.capturesObservations
-        override fun record(kind: String, values: Map<String, Any?>) =
-            sink.record(kind, values + ("generation" to generation))
+        override fun acceptRecord(kind: String, values: Map<String, Any?>) =
+            sink.acceptRecord(kind, values + ("generation" to generation))
         override fun recordObservation(phase: String, observation: PlayerObservation, generation: Long?) =
             sink.recordObservation(phase, observation, fixedGeneration)
         override fun recordLoadReady(generation: Long, loaded: LoadedSandbox) =
             sink.recordLoadReady(fixedGeneration, loaded)
     }
-}
-
-/** Keep the public sink contract; the canonical disabled sink needs no payload preparation. */
-internal inline fun ClientEvidence.recordWhenEnabled(kind: String, values: () -> Map<String, Any?>) {
-    if (this !== ClientEvidence.NONE) record(kind, values())
 }
 
 internal inline fun preserveFailure(primary: Throwable, action: () -> Unit) {
@@ -105,7 +112,7 @@ internal inline fun preserveFailure(primary: Throwable, action: () -> Unit) {
 }
 
 internal fun ClientEvidence.recordFailure(kind: String, primary: Throwable) {
-    preserveFailure(primary) { recordWhenEnabled(kind) { mapOf("message" to primary.toString()) } }
+    preserveFailure(primary) { record(kind) { mapOf("message" to primary.toString()) } }
 }
 
 internal fun Position.fields(): Map<String, Any?> = mapOf("x" to x, "y" to y)

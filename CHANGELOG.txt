@@ -1,3 +1,10 @@
+v0.7.4 (2026-12-02 08:35)
+  架构改进: 建立 ClientHostPort 窄接口切清 BootstrapScreen 与 InGameMatchScreen 并将局外页面与隐藏桥接控件收敛至 OutGameShellModule（对局稳态 O(1) 跳过）；剥离 HudSyncSlice 高频字段为低频 HudLayoutDirtyKey 与高频 syncValues/syncModels 二级刷新及 HudZOrderKey，清零同帧二次 hudOverlay.update()、隐藏控件刷新与冗余 toFront()；实现悬停按需惰性构造双语结构化 Tooltip（补齐点防御能量与射程）与只读 MatchViewSnapshot 切缝；统一 PC 与 Android JSONL 序列化至 JsonlDiagnosticSink 并将 ClientEvidence 收紧为惰性 inline record 根治生产模式无效诊断 Map 分配
+  体验优化: 抽取支持 UTF-16 代理对完整码点安全二分缓存与单遍 GlyphLayout 绘制的 HudDrawPrimitives 及复用千分位格式化器的 HudFormatters 覆盖全部 6 处 HUD 面板；实现 SelectionState 空态短路与编队计数版本缓存及 MatchMessageStreamState createdAtSec 维护，消除选区/编队/消息流每帧集合拷贝
+  技术: 新增 HUD 二级脏检/惰性 Tooltip/诊断零求值/代理对二分单测与 7 张 1920x1080 真 GL 实拍验证；通过全量 :client:test（223 套件 782/782）、:pc:test（73 套件 267/267）、:android:testDebugUnitTest（1 套件 2/2）、:android:assembleDebug、:android:verifySandboxHostChecks（414/414）与双根 workspace_layout.py（:core 与 phase-seven-sandbox 零改动），经独立全新上下文真 GL 视觉审阅与非作者代码整审及定向复核双 APPROVE（0 Blocking）
+
+====
+
 v0.7.3 (2026-12-02 06:15)
   架构改进: 重构 SandboxFrame 与 SandboxSession.makeFrame 直接持有分块 COW KnowledgeSnapshot（或静态底图数组）彻底消除每帧全图 List.equals 与 TerrainFrameCell 重建；新增单帧 BattlefieldFrameContext 共享唯一 unitsById/weaponsByUnitId 并接入保守视口 AABB 剔除；抽取 TerrainFogMaskSync 与 MinimapTextureSync 消费分块知识增量，使战争迷雾下常驻保留分块静态地形 SpriteCache 叠加三态遮罩并按脏块增量更新小地图像素
   体验优化: 合流 SandboxGraphics.drawOverlay 与 TacticalBattlefieldOverlay 为 BattlefieldOverlayRenderer，消除集结点/建造连线 O(U²)、瞬移 O(U×E)、循环内 Color 分配与 glIsEnabled(GL_BLEND) 同步回读；实现加力尾迹与核弹特效空闲帧零分配快径，并预注册充能光效原始路径消除每帧 Path.normalize

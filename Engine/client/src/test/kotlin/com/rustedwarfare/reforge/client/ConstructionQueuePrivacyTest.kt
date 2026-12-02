@@ -20,7 +20,7 @@ class ConstructionQueuePrivacyTest {
             var step = 0L
             fun sample(label: String, retain: Boolean = true) {
                 val views = contexts.mapIndexed { index, c -> c.observePlayer(c.world, "p1").also {
-                    if (retain) sinks[index].record("player", it.fields())
+                    if (retain) sinks[index].record("player") { it.fields() }
                     assertNull(it.fields()["construction"])
                     assertTrue(it.events.none { event -> event.kind == "construction-queue-full" })
                     assertTrue(it.actionResults.none { result -> result.actionId.startsWith("private-") })

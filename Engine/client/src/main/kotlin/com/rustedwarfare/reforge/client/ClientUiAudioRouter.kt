@@ -112,7 +112,7 @@ internal class ClientUiAudioRouter(
 
         lastPlayedByGroup[cue.throttleGroup] = now
         playCounts[cue] = (playCounts[cue] ?: 0) + 1
-        evidence.recordWhenEnabled("client-ui-sound") {
+        evidence.record("client-ui-sound") {
             mapOf(
                 "eventId" to cue.eventId,
                 "volume" to finalVolume,

@@ -150,7 +150,19 @@ internal class InGameHudOverlay(
         })
     }
 
-    private val glyphLayout = GlyphLayout()
+    private val drawPrimitives = HudDrawPrimitives()
+    private val glyphLayout: GlyphLayout get() = drawPrimitives.glyphLayout
+    private val cachedTypeChipRects = Array(HudSidebarProjection.MAX_TYPE_CHIPS + 1) { Rectangle() }
+    private var cachedTypeChipRectCount = 0
+    private val cachedQueueSlotRects = Array(5) { Rectangle() }
+    private val scratchBadgeRect = Rectangle()
+
+    internal var layoutRecomputeCountForTest: Long = 0L
+        private set
+
+    internal fun resetLayoutRecomputeCountForTest() {
+        layoutRecomputeCountForTest = 0L
+    }
 
     init {
         isTransform = false
@@ -190,6 +202,25 @@ internal class InGameHudOverlay(
         noticeTopYOverride = noticesStartBelowY
     }
 
+    /**
+     * Lightweight high-frequency value refresh (`ENG-P023-004` H-07): updates live credits, stat bars,
+     * cargo/stockpile/queue values, and notice alphas without recomputing sidebar layout or mutating
+     * Scene2D hit-actor geometries when structural layout keys are unchanged.
+     */
+    fun syncValues(
+        hudSnapshot: HudSnapshot?,
+        eventStream: HudEventStream,
+        debugLayerEnabled: Boolean = debugActive,
+        noticesStartBelowY: Float? = noticeTopYOverride,
+    ) {
+        snapshot = hudSnapshot
+        isVisible = hudSnapshot != null
+        debugActive = debugLayerEnabled
+        notices = eventStream.visibleNotices()
+        cameraFollowing = eventStream.cameraFollowing
+        noticeTopYOverride = noticesStartBelowY
+    }
+
     fun update(
         stageWidth: Float,
         stageHeight: Float,
@@ -202,6 +233,7 @@ internal class InGameHudOverlay(
         debugLayerEnabled: Boolean = false,
         noticesStartBelowY: Float? = null,
     ) {
+        layoutRecomputeCountForTest++
         stageW = stageWidth.coerceAtLeast(1f)
         stageH = stageHeight.coerceAtLeast(1f)
         snapshot = hudSnapshot
@@ -265,11 +297,19 @@ internal class InGameHudOverlay(
         // Position multi-type selection chip hit actors (Spec §5.2)
         val chipsSection = hudSnapshot.typeChips
         val chipsRect = layout.typeChipsRect
+        if (chipsSection != null && chipsRect != null) {
+            cachedTypeChipRectCount = populateTypeChipRects(chipsRect, chipsSection, cachedTypeChipRects)
+        } else {
+            cachedTypeChipRectCount = 0
+        }
         if (chipsSection != null && chipsRect != null && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
-            val chipRects = computeTypeChipRects(chipsRect, chipsSection)
             typeChipActors.forEachIndexed { idx, actor ->
-                val r = chipRects.getOrNull(idx)
-                if (r != null) actor.setActiveBounds(r.x, r.y, r.width, r.height) else actor.disable()
+                if (idx < chipsSection.chips.size && idx < cachedTypeChipRectCount) {
+                    val r = cachedTypeChipRects[idx]
+                    actor.setActiveBounds(r.x, r.y, r.width, r.height)
+                } else {
+                    actor.disable()
+                }
             }
         } else {
             typeChipActors.forEach { it.disable() }
@@ -278,11 +318,13 @@ internal class InGameHudOverlay(
         // Position queue slot hit actors (UI-P002 §5.2: click to cancel 1 item in production/upgrade queue)
         val queueSection = hudSnapshot.queueSection
         val queueRect = layout.queueRect
+        if (queueRect != null) {
+            populateQueueSlotRects(queueRect, lang, cachedQueueSlotRects)
+        }
         if (queueSection != null && queueRect != null && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
-            val slotRects = computeQueueSlotRects(queueRect, lang)
             queueSlotActors.forEachIndexed { idx, actor ->
                 val slot = queueSection.slots.getOrNull(idx)
-                val r = slotRects.getOrNull(idx)
+                val r = cachedQueueSlotRects.getOrNull(idx)
                 if (slot != null && slot.typeId != null && r != null) {
                     actor.setActiveBounds(r.x, r.y, r.width, r.height)
                 } else {
@@ -341,6 +383,36 @@ internal class InGameHudOverlay(
         btnPauseResume.disable()
         typeChipActors.forEach { it.disable() }
         queueSlotActors.forEach { it.disable() }
+    }
+
+    /**
+     * Measures exact top-left system bar width without touching Scene2D hit-actors (`ENG-P023-004` H-07),
+     * allowing [InGameMatchScreen] to supply `systemBarRightX`/`systemBarBottomY` to [HudActionPanel]
+     * before executing a single [update] pass.
+     */
+    internal fun measureSystemBarBounds(
+        stageHeight: Float,
+        hudSnapshot: HudSnapshot?,
+        showTouchDebugButton: Boolean,
+        out: Rectangle = Rectangle(),
+    ): Rectangle {
+        val sh = stageHeight.coerceAtLeast(1f)
+        val sysTop = sh - UiTokens.SCREEN_MARGIN
+        val sysY = sysTop - SYSTEM_BAR_HEIGHT
+        if (hudSnapshot == null) {
+            return out.set(UiTokens.SCREEN_MARGIN, sysY, 0f, SYSTEM_BAR_HEIGHT)
+        }
+        val lang = hudSnapshot.language
+        var cx = UiTokens.SCREEN_MARGIN
+        cx += measureSystemCellWidth(UiStrings.get("menu", lang), bodyFont())
+        cx += measureSystemCellWidth(UiStrings.get(if (hudSnapshot.simPaused) "resume" else "pause", lang), bodyFont())
+        cx += measureSystemCellWidth("1×", countMonoFont())
+        cx += measureSystemCellWidth("2×", countMonoFont())
+        cx += measureSystemCellWidth("4×", countMonoFont())
+        if (showTouchDebugButton) {
+            cx += measureSystemCellWidth(UiStrings.get("debugBtn", lang), bodyFont())
+        }
+        return out.set(UiTokens.SCREEN_MARGIN, sysY, cx - UiTokens.SCREEN_MARGIN, SYSTEM_BAR_HEIGHT)
     }
 
     /** True if [stageX],[stageY] should be consumed by HUD chrome instead of passing to battlefield. */
@@ -511,9 +583,10 @@ internal class InGameHudOverlay(
         rect: Rectangle,
         alpha: Float,
     ) {
-        val chipRects = computeTypeChipRects(rect, section)
+        val count = populateTypeChipRects(rect, section, cachedTypeChipRects)
         section.chips.forEachIndexed { idx, chip ->
-            val r = chipRects.getOrNull(idx) ?: return@forEachIndexed
+            if (idx >= count) return@forEachIndexed
+            val r = cachedTypeChipRects[idx]
             val actor = typeChipActors.getOrNull(idx)
             val bg = when {
                 chip.isPrimary -> colors.value
@@ -534,15 +607,13 @@ internal class InGameHudOverlay(
                 batch.setColor(1f, 1f, 1f, alpha)
                 batch.draw(icon, r.x + 6f + (iconSz - dw) * 0.5f, cy - dh * 0.5f, dw, dh)
             }
-            drawTextRight(batch, countMonoFont(), chip.count.toString(), r.x + r.width - 6f, cy, fg, alpha)
+            drawTextRight(batch, countMonoFont(), HudFormatters.formatGroupedInt(chip.count), r.x + r.width - 6f, cy, fg, alpha)
         }
-        if (section.overflowCount > 0) {
-            val overflowRect = chipRects.getOrNull(section.chips.size)
-            if (overflowRect != null) {
-                fillRect(batch, white, overflowRect.x, overflowRect.y, overflowRect.width, overflowRect.height, colors.well, alpha)
-                strokeRect(batch, white, overflowRect.x, overflowRect.y, overflowRect.width, overflowRect.height, colors.line, alpha)
-                drawTextCenter(batch, countMonoFont(), "+${section.overflowCount}", overflowRect.x + overflowRect.width * 0.5f, overflowRect.y + overflowRect.height * 0.5f, colors.dim, alpha)
-            }
+        if (section.overflowCount > 0 && section.chips.size < count) {
+            val overflowRect = cachedTypeChipRects[section.chips.size]
+            fillRect(batch, white, overflowRect.x, overflowRect.y, overflowRect.width, overflowRect.height, colors.well, alpha)
+            strokeRect(batch, white, overflowRect.x, overflowRect.y, overflowRect.width, overflowRect.height, colors.line, alpha)
+            drawTextCenter(batch, countMonoFont(), "+${section.overflowCount}", overflowRect.x + overflowRect.width * 0.5f, overflowRect.y + overflowRect.height * 0.5f, colors.dim, alpha)
         }
     }
 
@@ -775,10 +846,10 @@ internal class InGameHudOverlay(
         val centerY = rect.y + rect.height * 0.5f
         drawTextLeft(batch, smallFont(), UiStrings.get(queue.labelKey, lang), rect.x + padH, centerY, colors.dim, alpha)
 
-        val slotRects = computeQueueSlotRects(rect, lang)
+        populateQueueSlotRects(rect, lang, cachedQueueSlotRects)
         // Pass 1: draw all 5 queue slot wells, progress fills, borders, and unit icons (UI-P003 §3.2)
         queue.slots.forEachIndexed { idx, slot ->
-            val sr = slotRects.getOrNull(idx) ?: return@forEachIndexed
+            val sr = cachedQueueSlotRects.getOrNull(idx) ?: return@forEachIndexed
             val sx = sr.x
             val slotY = sr.y
             val slotSize = sr.width
@@ -824,22 +895,23 @@ internal class InGameHudOverlay(
         val strokeW = metrics.queueBadgeStrokeWidth.coerceAtLeast(0f)
         queue.slots.forEachIndexed { idx, slot ->
             if (slot.overflowCount > 0 || slot.typeId == null || slot.count < 2) return@forEachIndexed
-            val sr = slotRects.getOrNull(idx) ?: return@forEachIndexed
-            val badgeText = slot.count.toString()
-            glyphLayout.setText(badgeFont, badgeText)
-            val badgeRect = computeQueueBadgeRect(sr, glyphLayout.width, glyphLayout.height, metrics)
+            val sr = cachedQueueSlotRects.getOrNull(idx) ?: return@forEachIndexed
+            val badgeText = HudFormatters.formatGroupedInt(slot.count)
+            val badgeTextW = drawPrimitives.measureWidth(badgeFont, badgeText)
+            val badgeTextH = glyphLayout.height
+            populateQueueBadgeRect(sr, badgeTextW, badgeTextH, metrics, scratchBadgeRect)
             if (strokeW > 0.01f) {
                 fillRect(
                     batch, white,
-                    badgeRect.x - strokeW, badgeRect.y - strokeW,
-                    badgeRect.width + strokeW * 2f, badgeRect.height + strokeW * 2f,
+                    scratchBadgeRect.x - strokeW, scratchBadgeRect.y - strokeW,
+                    scratchBadgeRect.width + strokeW * 2f, scratchBadgeRect.height + strokeW * 2f,
                     colors.queueCountBadgeStroke, alpha,
                 )
             }
-            fillRect(batch, white, badgeRect.x, badgeRect.y, badgeRect.width, badgeRect.height, colors.queueCountBadgeBg, alpha)
+            fillRect(batch, white, scratchBadgeRect.x, scratchBadgeRect.y, scratchBadgeRect.width, scratchBadgeRect.height, colors.queueCountBadgeBg, alpha)
             drawTextCenter(
                 batch, badgeFont, badgeText,
-                badgeRect.x + badgeRect.width * 0.5f, badgeRect.y + badgeRect.height * 0.5f + 0.5f,
+                scratchBadgeRect.x + scratchBadgeRect.width * 0.5f, scratchBadgeRect.y + scratchBadgeRect.height * 0.5f + 0.5f,
                 colors.queueCountBadgeText, alpha,
             )
         }
@@ -1045,78 +1117,31 @@ internal class InGameHudOverlay(
         drawTextLeft(batch, commandFont(), resumeLabel, startX + 14f, btnCy, colors.ink, alpha)
     }
 
-    private fun measureSystemCellWidth(text: String, font: BitmapFont): Float {
-        glyphLayout.setText(font, text)
-        return ceil(glyphLayout.width + 20f).coerceAtLeast(36f)
-    }
+    private fun measureSystemCellWidth(text: String, font: BitmapFont): Float =
+        ceil(drawPrimitives.measureWidth(font, text) + 20f).coerceAtLeast(36f)
 
-    private fun ellipsize(font: BitmapFont, text: String, maxWidth: Float): String {
-        glyphLayout.setText(font, text)
-        if (glyphLayout.width <= maxWidth || text.length <= 2) return text
-        var end = text.length - 1
-        while (end > 1) {
-            val candidate = text.substring(0, end) + "…"
-            glyphLayout.setText(font, candidate)
-            if (glyphLayout.width <= maxWidth) return candidate
-            end--
-        }
-        return text.take(1) + "…"
-    }
+    private fun ellipsize(font: BitmapFont, text: String, maxWidth: Float): String =
+        drawPrimitives.ellipsize(font, text, maxWidth)
 
-    private fun fillRect(batch: Batch, white: TextureRegion, x: Float, y: Float, w: Float, h: Float, color: Color, alpha: Float) {
-        if (w <= 0f || h <= 0f) return
-        batch.setColor(color.r, color.g, color.b, color.a * alpha)
-        batch.draw(white, x, y, w, h)
-    }
+    private fun fillRect(batch: Batch, white: TextureRegion, x: Float, y: Float, w: Float, h: Float, color: Color, alpha: Float) =
+        drawPrimitives.fillRect(batch, white, x, y, w, h, color, alpha)
 
-    private fun strokeRect(batch: Batch, white: TextureRegion, x: Float, y: Float, w: Float, h: Float, color: Color, alpha: Float) {
-        if (w <= 0f || h <= 0f) return
-        batch.setColor(color.r, color.g, color.b, color.a * alpha)
-        batch.draw(white, x, y, w, 1f)
-        batch.draw(white, x, y + h - 1f, w, 1f)
-        batch.draw(white, x, y, 1f, h)
-        batch.draw(white, x + w - 1f, y, 1f, h)
-    }
+    private fun strokeRect(batch: Batch, white: TextureRegion, x: Float, y: Float, w: Float, h: Float, color: Color, alpha: Float) =
+        drawPrimitives.strokeRect(batch, white, x, y, w, h, color, alpha)
 
-    private fun drawDashedRect(batch: Batch, white: TextureRegion, x: Float, y: Float, w: Float, h: Float, color: Color, alpha: Float) {
-        batch.setColor(color.r, color.g, color.b, color.a * alpha)
-        val dash = 4f
-        val step = 7f
-        var dx = 0f
-        while (dx < w) {
-            val len = minOf(dash, w - dx)
-            batch.draw(white, x + dx, y, len, 1f)
-            batch.draw(white, x + dx, y + h - 1f, len, 1f)
-            dx += step
-        }
-        var dy = 0f
-        while (dy < h) {
-            val len = minOf(dash, h - dy)
-            batch.draw(white, x, y + dy, 1f, len)
-            batch.draw(white, x + w - 1f, y + dy, 1f, len)
-            dy += step
-        }
-    }
+    private fun drawDashedRect(batch: Batch, white: TextureRegion, x: Float, y: Float, w: Float, h: Float, color: Color, alpha: Float) =
+        drawPrimitives.drawDashedRect(batch, white, x, y, w, h, color, alpha, dash = 4f, gap = 3f)
 
     private fun drawTextLeft(batch: Batch, font: BitmapFont, text: String, x: Float, centerY: Float, color: Color, alpha: Float) {
-        glyphLayout.setText(font, text)
-        font.setColor(color.r, color.g, color.b, color.a * alpha)
-        font.draw(batch, text, x, centerY + glyphLayout.height * 0.5f)
-        font.setColor(1f, 1f, 1f, 1f)
+        drawPrimitives.drawTextLeft(batch, font, text, x, centerY, color, alpha)
     }
 
     private fun drawTextRight(batch: Batch, font: BitmapFont, text: String, rightX: Float, centerY: Float, color: Color, alpha: Float) {
-        glyphLayout.setText(font, text)
-        font.setColor(color.r, color.g, color.b, color.a * alpha)
-        font.draw(batch, text, rightX - glyphLayout.width, centerY + glyphLayout.height * 0.5f)
-        font.setColor(1f, 1f, 1f, 1f)
+        drawPrimitives.drawTextRight(batch, font, text, rightX, centerY, color, alpha)
     }
 
     private fun drawTextCenter(batch: Batch, font: BitmapFont, text: String, centerX: Float, centerY: Float, color: Color, alpha: Float) {
-        glyphLayout.setText(font, text)
-        font.setColor(color.r, color.g, color.b, color.a * alpha)
-        font.draw(batch, text, centerX - glyphLayout.width * 0.5f, centerY + glyphLayout.height * 0.5f)
-        font.setColor(1f, 1f, 1f, 1f)
+        drawPrimitives.drawTextCenter(batch, font, text, centerX, centerY, color, alpha)
     }
 
     private class HitActor(
@@ -1192,6 +1217,12 @@ internal class InGameHudOverlay(
 
         /** Deterministic slot bounds for queue rendering and click-to-cancel hit testing (UI-P002 §5.2). */
         fun computeQueueSlotRects(rect: Rectangle, lang: UiLanguage, slotCount: Int = 5): List<Rectangle> {
+            val out = Array(slotCount) { Rectangle() }
+            populateQueueSlotRects(rect, lang, out)
+            return out.asList()
+        }
+
+        private fun populateQueueSlotRects(rect: Rectangle, lang: UiLanguage, out: Array<Rectangle>) {
             val padH = UiTokens.SIDEBAR_PAD_H
             val centerY = rect.y + rect.height * 0.5f
             val labelColW = if (lang == UiLanguage.EN) 44f else 30f
@@ -1199,10 +1230,9 @@ internal class InGameHudOverlay(
             val slotGap = if (lang == UiLanguage.EN) 3f else 4f
             val slotY = centerY - slotSize * 0.5f
             var sx = rect.x + padH + labelColW + slotGap
-            return List(slotCount) {
-                val r = Rectangle(sx, slotY, slotSize, slotSize)
+            for (i in out.indices) {
+                out[i].set(sx, slotY, slotSize, slotSize)
                 sx += slotSize + slotGap
-                r
             }
         }
 
@@ -1215,13 +1245,21 @@ internal class InGameHudOverlay(
             textWidth: Float,
             textHeight: Float,
             metrics: UiThemeMetrics = UiTheme.DEFAULT.metrics,
-        ): Rectangle {
+        ): Rectangle = Rectangle().also { populateQueueBadgeRect(slotRect, textWidth, textHeight, metrics, it) }
+
+        private fun populateQueueBadgeRect(
+            slotRect: Rectangle,
+            textWidth: Float,
+            textHeight: Float,
+            metrics: UiThemeMetrics,
+            out: Rectangle,
+        ) {
             val padX = 2f
             val badgeW = (textWidth + padX * 2f).coerceAtLeast(9.5f).coerceAtMost(slotRect.width)
             val badgeH = (textHeight + 2.5f).coerceAtLeast(9.5f).coerceAtMost(11.5f)
             val bx = slotRect.x + slotRect.width + metrics.queueBadgeOffsetX - badgeW
             val by = slotRect.y + slotRect.height + metrics.queueBadgeOffsetY - badgeH
-            return Rectangle(bx, by, badgeW, badgeH)
+            out.set(bx, by, badgeW, badgeH)
         }
 
         /** Pure deterministic layout calculation for unit tests and runtime rendering. */
@@ -1317,9 +1355,19 @@ internal class InGameHudOverlay(
 
         internal fun computeTypeChipRects(sectionRect: Rectangle, section: HudTypeChipsSection): List<Rectangle> {
             val total = section.chips.size + if (section.overflowCount > 0) 1 else 0
+            val out = Array(total) { Rectangle() }
+            populateTypeChipRects(sectionRect, section, out)
+            return out.asList()
+        }
+
+        private fun populateTypeChipRects(
+            sectionRect: Rectangle,
+            section: HudTypeChipsSection,
+            out: Array<Rectangle>,
+        ): Int {
+            val total = minOf(out.size, section.chips.size + if (section.overflowCount > 0) 1 else 0)
             val innerLeft = sectionRect.x + UiTokens.SIDEBAR_PAD_H
             val innerRight = sectionRect.x + sectionRect.width - UiTokens.SIDEBAR_PAD_H
-            val result = ArrayList<Rectangle>(total)
             var cx = innerLeft
             var cy = sectionRect.y + sectionRect.height - TYPE_CHIPS_PAD_V - TYPE_CHIP_H
             for (i in 0 until total) {
@@ -1328,10 +1376,10 @@ internal class InGameHudOverlay(
                     cx = innerLeft
                     cy -= (TYPE_CHIP_H + TYPE_CHIP_GAP)
                 }
-                result += Rectangle(cx, cy, w, TYPE_CHIP_H)
+                out[i].set(cx, cy, w, TYPE_CHIP_H)
                 cx += w + TYPE_CHIP_GAP
             }
-            return result
+            return total
         }
     }
 }

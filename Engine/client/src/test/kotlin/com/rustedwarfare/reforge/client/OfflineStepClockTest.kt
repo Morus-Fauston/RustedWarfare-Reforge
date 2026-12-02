@@ -114,7 +114,7 @@ class OfflineStepClockTest {
         val lightweightEvents = mutableListOf<String>()
         val lightweightSink = object : ClientEvidence {
             override val capturesObservations: Boolean get() = false
-            override fun record(kind: String, values: Map<String, Any?>) {
+            override fun acceptRecord(kind: String, values: Map<String, Any?>) {
                 lightweightEvents += kind
             }
         }

@@ -140,11 +140,16 @@ internal class ActionCatalogue(
     private fun sustainedDps(def: UnitDefinition?): Double? =
         def?.aiIntrospection()?.theoreticalSustainedDps?.takeIf { it.isFinite() && it > 0.05 }
 
+    private fun effectiveEnergyMax(def: UnitDefinition?): Float? =
+        def?.energy?.maximum ?: if (def?.pointDefense != null) 1f else null
+
     private fun maxAttackRange(def: UnitDefinition?): Double? {
-        val combat = def?.combat ?: return null
+        if (def == null) return null
+        val pdRange = def.pointDefense?.range ?: 0.0
+        val combat = def.combat ?: return pdRange.takeIf { it > 0.0 }
         val own = combat.attackRange
         val namedMax = combat.namedWeapons?.ordered?.mapNotNull { it.maximumRange ?: own }?.maxOrNull() ?: own
-        return maxOf(own, namedMax).takeIf { it > 0.0 }
+        return maxOf(own, namedMax, pdRange).takeIf { it > 0.0 }
     }
 
     private fun attachmentAction(action: UnitActionObservation, overview: AttachmentOverview,
@@ -152,26 +157,32 @@ internal class ActionCatalogue(
         val slot = overview.slots.firstOrNull { action.name == "selectSlot${it.number}" }
         if (slot != null) {
             val label = "Slot ${slot.number}"
-            val status = if (slot.progress < 1f) " · ${(slot.progress * 100f).toInt()}%" else ""
-            return CustomUnitActionView(action.name, label, "$label · ${title(slot.typeId)}$status",
+            return CustomUnitActionView(action.name, label,
                 false, 0, action.available, false, slotNumber = slot.number, targetTypeId = slot.typeId)
+                .withLazyTooltip {
+                    val status = if (slot.progress < 1f) " · ${(slot.progress * 100f).toInt()}%" else ""
+                    "$label · ${title(slot.typeId)}$status"
+                }
         }
         if (action.name == "selectSlotBuild")
-            return CustomUnitActionView(action.name, "Build", "Return to chassis actions", false, 0, action.available, false)
+            return CustomUnitActionView(action.name, "Build", false, 0, action.available, false)
+                .withLazyTooltip { "Return to chassis actions" }
         if (action.name == "blinkQueued")
-            return CustomUnitActionView(action.name, "Charging", "Chassis is charging Blink", true, 0,
+            return CustomUnitActionView(action.name, "Charging", true, 0,
                 false, false, action.progress, requiresEnergy = true, chargingBlocked = true)
+                .withLazyTooltip { "Chassis is charging Blink" }
 
         val selected = overview.slots.single { it.number == overview.selectedSlot }
         val moduleDef = definitions.getValue(selected.typeId)
         val module = checkNotNull(moduleDef.attachmentModule)
         if (action.name == "blink") {
             val blinkRange = (module.parentBlink ?: moduleDef.blink)?.range ?: 700.0
-            return CustomUnitActionView(action.name, "Blink", "Select a HOVER-passable point within ${blinkRange.toInt()} of this slot.",
+            return CustomUnitActionView(action.name, "Blink",
                 action.queueIndex != null, action.cooldownRemaining, action.available, action.queueIndex != null,
                 action.progress, groundTargeted = true, iconTypeId = selected.typeId,
                 attachmentContext = selected.unitId to selected.typeId,
                 slotNumber = selected.number, range = blinkRange, requiresEnergy = true)
+                .withLazyTooltip { "Select a HOVER-passable point within ${blinkRange.toInt()} of this slot." }
         }
         if (module.interception != null && action.name in setOf("buildAntiNuke", "isEnabled", "isDisabled")) {
             val ammo = checkNotNull(state.stockpile)
@@ -180,11 +191,8 @@ internal class ActionCatalogue(
             val queuedCount = state.queue.count { it.name == "buildAntiNuke" }
             val queued = action.queueIndex != null
             val title = if (building) "Ammo $ammo" else if (online) "Disable" else "Enable"
-            val details = if (building) "\nCost 3000 / 23.8s\nRight-click to cancel one queued round" else ""
             val cap = 12
             return CustomUnitActionView(action.name, title,
-                "Anti-nuke module · Slot ${selected.number}\n${if (online) "Online" else "Offline"}\nAmmo $ammo" +
-                    " / Queued $queuedCount$details",
                 queued, 0, action.available, building && queued, action.progress,
                 iconTypeId = selected.typeId, attachmentContext = selected.unitId to selected.typeId,
                 price = if (building) 3000L else null,
@@ -196,6 +204,10 @@ internal class ActionCatalogue(
                 slotNumber = selected.number,
                 isInterceptorToggle = !building,
                 interceptorOnline = online)
+                .withLazyTooltip {
+                    val details = if (building) "\nCost 3000 / 23.8s\nRight-click to cancel one queued round" else ""
+                    "Anti-nuke module · Slot ${selected.number}\n${if (online) "Online" else "Offline"}\nAmmo $ammo / Queued $queuedCount$details"
+                }
         }
         val install = module.installs.singleOrNull { it.action == action.name }
         val upgrade = module.upgrades.singleOrNull { it.action == action.name }
@@ -214,21 +226,8 @@ internal class ActionCatalogue(
         }
         val targetModuleId = install?.targetTypeId ?: upgrade?.targetTypeId
         val targetModuleDef = targetModuleId?.let(definitions::get)
-        val details = when {
-            action.cooldownRemaining > 0 -> String.format(Locale.ROOT, "Cooling %.1fs", action.cooldownRemaining / 1000f)
-            install != null -> "Cost ${install.cost}"
-            upgrade != null -> "Cost ${upgrade.cost} / ${(upgrade.ticks / 60f).toInt()}s"
-            isCancel -> "Refund ${module.cancel?.refund}"
-            else -> "Refund ${module.reclaim?.refund}"
-        }
         val queued = action.queueIndex != null
-        val label = if (upgrade == null) name else "Upgrade to ${title(upgrade.targetTypeId)}"
-        val progress = if (queued) {
-            val status = if (upgrade != null && selected.progress < 1f) "Waiting for construction"
-                else "Queued ${((action.progress ?: 0f) * 100f).toInt()}%"
-            "\n$status\nRight-click to cancel"
-        } else ""
-        return CustomUnitActionView(action.name, name, "$label\nSlot ${selected.number}\n$details$progress",
+        return CustomUnitActionView(action.name, name,
             queued, action.cooldownRemaining, action.available, queued,
             action.progress, iconTypeId = targetModuleId ?: selected.typeId,
             attachmentContext = selected.unitId to selected.typeId,
@@ -243,9 +242,25 @@ internal class ActionCatalogue(
             isModuleReclaim = isReclaim,
             shieldMax = targetModuleDef?.shield?.maximum,
             shieldDirectional = targetModuleDef?.shield?.directional == true,
-            energyMax = targetModuleDef?.energy?.maximum,
+            energyMax = effectiveEnergyMax(targetModuleDef),
             attackRange = maxAttackRange(targetModuleDef),
             dps = sustainedDps(targetModuleDef))
+            .withLazyTooltip {
+                val details = when {
+                    action.cooldownRemaining > 0 -> String.format(Locale.ROOT, "Cooling %.1fs", action.cooldownRemaining / 1000f)
+                    install != null -> "Cost ${install.cost}"
+                    upgrade != null -> "Cost ${upgrade.cost} / ${(upgrade.ticks / 60f).toInt()}s"
+                    isCancel -> "Refund ${module.cancel?.refund}"
+                    else -> "Refund ${module.reclaim?.refund}"
+                }
+                val label = if (upgrade == null) name else "Upgrade to ${title(upgrade.targetTypeId)}"
+                val progress = if (queued) {
+                    val status = if (upgrade != null && selected.progress < 1f) "Waiting for construction"
+                    else "Queued ${((action.progress ?: 0f) * 100f).toInt()}%"
+                    "\n$status\nRight-click to cancel"
+                } else ""
+                "$label\nSlot ${selected.number}\n$details$progress"
+            }
     }
 
     fun nominalIncome(type: String): Float? =
@@ -270,17 +285,18 @@ internal class ActionCatalogue(
                 "laserDefence" -> "J ${title(d.id, panel = true)}"
                 else -> title(d.id, panel = true)
             },
-            tooltip = "${title(d.id)} (\$${build.price})\n" +
-                String.format(Locale.ROOT, "%.1fs\nHP %d\n", durSec, maxHp.toInt()) +
-                (inc?.let { "Income +\$${it.toInt()}\n" } ?: "") + "Left: choose site\nEsc / right: cancel",
             durationSeconds = durSec,
             nominalIncome = inc,
             shieldMax = d.shield?.maximum,
             shieldDirectional = d.shield?.directional == true,
-            energyMax = d.energy?.maximum,
+            energyMax = effectiveEnergyMax(d),
             attackRange = maxAttackRange(d),
             dps = sustainedDps(d),
-        )
+        ).withLazyTooltip {
+            "${title(d.id)} (\$${build.price})\n" +
+                String.format(Locale.ROOT, "%.1fs\nHP %d\n", durSec, maxHp.toInt()) +
+                (inc?.let { "Income +\$${it.toInt()}\n" } ?: "") + "Left: choose site\nEsc / right: cancel"
+        }
     } }
     private val production = definitions.mapValues { (_, definition) -> definition.build?.let { build ->
         val engineer = definition.maintenance == MaintenanceProfile.MECH_ENGINEER
@@ -298,30 +314,50 @@ internal class ActionCatalogue(
             affordable = false,
             shieldMax = definition.shield?.maximum,
             shieldDirectional = definition.shield?.directional == true,
-            energyMax = definition.energy?.maximum,
+            energyMax = effectiveEnergyMax(definition),
             attackRange = maxAttackRange(definition),
             dps = sustainedDps(definition),
         )
     } }
 
-    private fun production(view: PlayerObservation, queue: FactoryQueueObservation?): List<ProductionActionView> {
-        val factory = view.units.singleOrNull { it.unitId == queue?.factoryId } ?: return emptyList()
+    private fun production(
+        view: PlayerObservation,
+        queue: FactoryQueueObservation?,
+        factory: UnitObservation?,
+    ): List<ProductionActionView> {
+        if (factory == null || queue == null) return emptyList()
         val definition = definitions.getValue(factory.typeId)
         if (factory.constructionProgress < 1f && definition.productionRequiresCompletedConstruction) return emptyList()
-        return immutable(definitions.getValue(factory.typeId).production?.unitTypeIds.orEmpty().map { type ->
+        val unitTypeIds = definition.production?.unitTypeIds.orEmpty()
+        if (unitTypeIds.isEmpty()) return emptyList()
+        val speedMul = checkNotNull(definition.production).speedMultiplier
+        val items = queue.items
+        val headItem = items.firstOrNull()
+        val out = ArrayList<ProductionActionView>(unitTypeIds.size)
+        for (type in unitTypeIds) {
             val base = checkNotNull(production[type])
-            val effRate = base.rate * checkNotNull(definition.production).speedMultiplier
+            val effRate = base.rate * speedMul
             val durSec = 1.0 / effRate / 60.0
-            val action = base.copy(rate = effRate, durationSeconds = durSec)
-            val items = checkNotNull(queue).items
-            val affordable = affordable(view, action.price)
-            action.copy(count = items.count { it.typeId == type },
-                progress = items.firstOrNull()?.takeIf { it.typeId == type }?.progress,
-                affordable = affordable, tooltip = "${action.title} (\$${action.price})\n" +
+            val affordable = affordable(view, base.price)
+            var queuedCount = 0
+            for (i in items.indices) {
+                if (items[i].typeId == type) queuedCount++
+            }
+            val headProgress = if (headItem != null && headItem.typeId == type) headItem.progress else null
+            out += base.copy(
+                rate = effRate,
+                durationSeconds = durSec,
+                count = queuedCount,
+                progress = headProgress,
+                affordable = affordable,
+            ).withLazyTooltip {
+                "${base.title} (\$${base.price})\n" +
                     String.format(Locale.ROOT, "%.1fs\nHP %d\nSpeed %.2f\n", durSec,
-                        action.maximumHealth?.toInt() ?: 0, action.moveSpeed) +
-                    (if (affordable) "Left: produce" else "Insufficient funds") + "\nRight: cancel one")
-        })
+                        base.maximumHealth?.toInt() ?: 0, base.moveSpeed) +
+                    (if (affordable) "Left: produce" else "Insufficient funds") + "\nRight: cancel one"
+            }
+        }
+        return immutable(out)
     }
 
     private fun affordable(view: PlayerObservation, price: Long): Boolean = view.credits?.let { it >= price.toDouble() }
@@ -329,13 +365,29 @@ internal class ActionCatalogue(
 
     private fun selectionButton(action: CustomUnitActionView, button: SingleSelectionButton?, single: Boolean): CustomUnitActionView? {
         if (button == null) return action
-        if (single && action.available && !action.groundTargeted) return action.copy(title = button.label)
-        return action.takeIf { it.cancellable }?.copy(available = false)
+        if (single && action.available && !action.groundTargeted) return action.copyPreservingTooltip(title = button.label)
+        return action.takeIf { it.cancellable }?.copyPreservingTooltip(available = false)
     }
 
-    fun menu(view: PlayerObservation, ids: Set<String>, primary: String?, localControl: Boolean,
-             maintenance: Boolean): ActionMenuView {
-        val selected = view.units.singleOrNull { it.unitId == primary }
+    fun menu(
+        view: PlayerObservation,
+        ids: Set<String>,
+        primary: String?,
+        localControl: Boolean,
+        maintenance: Boolean,
+        unitsById: Map<String, UnitObservation>? = null,
+    ): ActionMenuView {
+        if (ids.isEmpty() && primary == null) {
+            return ActionMenuView(
+                credits = view.credits,
+                balance = view.balance,
+            ).withLazySummaries(
+                totalNominalIncomeBuilder = { computeTotalNominalIncome(view) },
+            )
+        }
+        val selected = if (primary != null) {
+            if (unitsById != null) unitsById[primary] else view.units.singleOrNull { it.unitId == primary }
+        } else null
         fun controllable(unit: UnitObservation) = localControl && unit.alive && unit.ownerPlayerId == view.playerId
         val ownPrimary = selected?.takeIf(::controllable)
         val ownSingle = ownPrimary?.takeIf { ids.size == 1 }
@@ -369,9 +421,11 @@ internal class ActionCatalogue(
         val rally = ownPrimary?.takeIf { it.constructionProgress >= 1f &&
             definitions.getValue(it.typeId).production?.rallyEnabled == true }?.let {
             val point = factory?.rally
-            val hint = if (point == null) "Left: choose rally point" else "Left: change point\nRight: clear point"
-            CustomUnitActionView("setRally", "Rally point", hint, false, 0, true, point != null, groundTargeted = true,
+            CustomUnitActionView("setRally", "Rally point", false, 0, true, point != null, groundTargeted = true,
                 hasExistingRally = point != null)
+                .withLazyTooltip {
+                    if (point == null) "Left: choose rally point" else "Left: change point\nRight: clear point"
+                }
         }
         val unitActions = immutable(actionOwners.mapNotNull { (action, actionUnit) ->
             val button = singleSelectionButtons[actionUnit.typeId]?.takeIf { it.action == action.name }
@@ -380,9 +434,9 @@ internal class ActionCatalogue(
             actionUnit.attachmentOverview?.let {
                 unitDefinition.attachmentLayout?.offsetActions?.get(action.name)?.let { offset ->
                     if (!single) return@mapNotNull null
-                    val hint = "Slot ${offset.slot} · X ${offset.x}, Y ${offset.y}"
-                    return@mapNotNull CustomUnitActionView(action.name, action.name, hint, false, 0, action.available, false,
+                    return@mapNotNull CustomUnitActionView(action.name, action.name, false, 0, action.available, false,
                         offsetSlot = offset.slot, offsetX = offset.x.toFloat(), offsetY = offset.y.toFloat())
+                        .withLazyTooltip { "Slot ${offset.slot} · X ${offset.x}, Y ${offset.y}" }
                 }
                 val viewAction = attachmentAction(action, it, checkNotNull(actionUnit.unitActions))
                 return@mapNotNull selectionButton(viewAction, button, single)
@@ -422,8 +476,6 @@ internal class ActionCatalogue(
                 "addBlink" -> "Add blink"
                 "blink" -> "Blink"
                 "buildAntiNuke" -> "Build interceptor"; else -> action.name }
-            val status = if (action.queueIndex != null) "Queued ${(action.progress!! * 100f).toInt()}%" else if (action.cooldownRemaining > 0)
-                String.format(Locale.ROOT, "Cooling %.1fs", action.cooldownRemaining / 1000f) else "Ready"
             val authoredMobileConvert = unitDefinition.production?.exitProfile == FactoryExitProfile.AUTHORED_MOBILE &&
                 definition?.targetTypeId != null
             val cannotMoveConv = when {
@@ -435,15 +487,6 @@ internal class ActionCatalogue(
                 authoredMobileConvert -> !definition.canPlayerCancel
                 action.name in setOf("deploy", "undeploy") -> true
                 else -> false
-            }
-            val motion = when {
-                authoredMobileConvert -> buildString {
-                    if (definition.cannotMove) append("Movement locked while converting\n")
-                    append(if (definition.canPlayerCancel) "Right on card: cancel" else "Cannot cancel")
-                }
-                else -> when (action.name) { "deploy" -> "Movement locked while deploying\nCannot cancel"
-                "undeploy" -> "Fixed until undeployed\nCannot cancel"
-                "surface", "dive" -> "Movement locked while converting\nRight: cancel"; else -> "Movement orders continue" }
             }
             val targetedBlink = blinkWork is BlinkWork.Teleport
             val requiresEnergy = targetedBlink ||
@@ -465,35 +508,9 @@ internal class ActionCatalogue(
                 action.name == "launchNuke" -> 9999.0
                 else -> null
             }
-            val tooltip = if (blinkWork != null && blink != null) {
-                if (targetedBlink && blink.locked) "$title\nMust be undeployed"
-                else if (targetedBlink) "$title\n$status\nRange ${blink.range.toInt()}\nLeft: choose ground point\nRight on card: cancel charge"
-                else "$title\n$status\n\$$price\n" + if (affordable) "Left: unlock Blink" else "Insufficient funds"
-            } else if (launch != null)
-                "Launch scout bot\n$status\n\$${launch.price} / Range ${launch.range.toInt()}\n" +
-                    (if (affordable) "Left: choose ground point\nEsc / right: cancel selection" else "Insufficient funds") +
-                    "\nMovement locked while building\nRight on card: cancel one queued"
-            else if (navalAmmo != null) {
-                val speed = unitDefinition.production?.speedMultiplier ?: 1f
-                val duration = String.format(Locale.ROOT, "%.1fs", 1.0 / (definition.rate * speed * 60.0))
-                val admission = when {
-                    !nukesEnabled -> "Nukes disabled"
-                    stockFull -> "Stockpile limit reached"
-                    !affordable -> "Insufficient funds"
-                    else -> "Left: produce"
-                }
-                "$title\nAmmo $stockpile / Queued $ammoQueued\n$status\n\$${navalAmmo.price} / $duration\n$admission\nRight on card: cancel one queued"
-            } else if (!nuclear) "$title\n$status\n$motion" else
-                "$title\nAmmo $stockpile\n$status\n" +
-                    (if (!nukesEnabled && (action.name == "buildNuke" || action.name == "launchNuke")) "Nukes disabled"
-                    else if (ammoPrice != null) "\$$ammoPrice / ${if (action.name == "buildNuke") "55.6" else "23.8"}s\n" +
-                        (if (affordable) "Left: produce" else "Insufficient funds")
-                    else "3.5s\nRange 260 - 9999 / blast 250\nLeft: choose ground point\nEsc / right: cancel selection") +
-                    "\nRight on card: cancel one queued"
             val viewAction = CustomUnitActionView(
                 name = action.name,
                 title = title,
-                tooltip = tooltip,
                 queued = action.queueIndex != null,
                 cooldownRemaining = action.cooldownRemaining,
                 available = action.available && affordable,
@@ -521,7 +538,44 @@ internal class ActionCatalogue(
                 isNavalAmmo = navalAmmo != null,
                 cannotMoveWhileConverting = cannotMoveConv,
                 cannotCancel = cannotCancelConv,
-            )
+            ).withLazyTooltip {
+                val status = if (action.queueIndex != null) "Queued ${(action.progress!! * 100f).toInt()}%" else if (action.cooldownRemaining > 0)
+                    String.format(Locale.ROOT, "Cooling %.1fs", action.cooldownRemaining / 1000f) else "Ready"
+                val motion = when {
+                    authoredMobileConvert -> buildString {
+                        if (definition.cannotMove) append("Movement locked while converting\n")
+                        append(if (definition.canPlayerCancel) "Right on card: cancel" else "Cannot cancel")
+                    }
+                    else -> when (action.name) { "deploy" -> "Movement locked while deploying\nCannot cancel"
+                    "undeploy" -> "Fixed until undeployed\nCannot cancel"
+                    "surface", "dive" -> "Movement locked while converting\nRight: cancel"; else -> "Movement orders continue" }
+                }
+                if (blinkWork != null && blink != null) {
+                    if (targetedBlink && blink.locked) "$title\nMust be undeployed"
+                    else if (targetedBlink) "$title\n$status\nRange ${blink.range.toInt()}\nLeft: choose ground point\nRight on card: cancel charge"
+                    else "$title\n$status\n\$$price\n" + if (affordable) "Left: unlock Blink" else "Insufficient funds"
+                } else if (launch != null)
+                    "Launch scout bot\n$status\n\$${launch.price} / Range ${launch.range.toInt()}\n" +
+                        (if (affordable) "Left: choose ground point\nEsc / right: cancel selection" else "Insufficient funds") +
+                        "\nMovement locked while building\nRight on card: cancel one queued"
+                else if (navalAmmo != null) {
+                    val speed = unitDefinition.production?.speedMultiplier ?: 1f
+                    val duration = String.format(Locale.ROOT, "%.1fs", 1.0 / (definition.rate * speed * 60.0))
+                    val admission = when {
+                        !nukesEnabled -> "Nukes disabled"
+                        stockFull -> "Stockpile limit reached"
+                        !affordable -> "Insufficient funds"
+                        else -> "Left: produce"
+                    }
+                    "$title\nAmmo $stockpile / Queued $ammoQueued\n$status\n\$${navalAmmo.price} / $duration\n$admission\nRight on card: cancel one queued"
+                } else if (!nuclear) "$title\n$status\n$motion" else
+                    "$title\nAmmo $stockpile\n$status\n" +
+                        (if (!nukesEnabled && (action.name == "buildNuke" || action.name == "launchNuke")) "Nukes disabled"
+                        else if (ammoPrice != null) "\$$ammoPrice / ${if (action.name == "buildNuke") "55.6" else "23.8"}s\n" +
+                            (if (affordable) "Left: produce" else "Insufficient funds")
+                        else "3.5s\nRange 260 - 9999 / blast 250\nLeft: choose ground point\nEsc / right: cancel selection") +
+                        "\nRight on card: cancel one queued"
+            }
             selectionButton(viewAction, button, single)
         } + listOfNotNull(rally))
         val profiles = ownPrimary?.takeUnless { it.constructionProgress < 1f &&
@@ -545,7 +599,6 @@ internal class ActionCatalogue(
             } else {
                 1.0 / profile.rate / 60.0
             }
-            val secondsStr = String.format(Locale.ROOT, "%.1f", durSec)
             val incBefore = when (kind) {
                 UpgradePresentationKind.ECONOMIC -> selected?.let { nominalIncome(it.typeId) }
                 UpgradePresentationKind.ECONOMIC_BRANCH -> if (profile.completionCredits == 0L) source?.income?.credits?.times(incomeMultiplier) else null
@@ -567,24 +620,11 @@ internal class ActionCatalogue(
                     (item?.let { "${(it.progress * 100f).toInt()}%" } ?: "\$${profile.price}")
                 else title + (item?.let { "\n(1) ${(it.progress * 100f).toInt()}%" } ?:
                     if (profile.completionCredits == 0L) "\n\$${profile.price}" else "\n+\$${profile.completionCredits}")
-            val tooltip = "$title (\$${profile.price})\n" + if (kind == UpgradePresentationKind.ECONOMIC)
-                "${secondsStr}s\nIncome +\$${incBefore?.toInt() ?: 0} -> +\$${incAfter?.toInt() ?: 0}\n" +
-                    (if (affordable) "Left: upgrade" else "Insufficient funds") + "\nRight: cancel one"
-                else if (kind == UpgradePresentationKind.ECONOMIC_BRANCH)
-                    String.format(Locale.ROOT, "%.1fs\n", durSec) +
-                        (if (profile.completionCredits > 0L) "Refund +\$${profile.completionCredits} on completion\n"
-                        else "Income +\$${incBefore?.toInt()} -> +\$${incAfter?.toInt()}\n") +
-                        (if (affordable) "Left: queue" else "Insufficient funds") + "\nRight: cancel one"
-                else (if (kind == UpgradePresentationKind.FACTORY)
-                    String.format(Locale.ROOT, "%.1fs\n", durSec) else "") +
-                    (item?.let { "Queue 1\n${(it.progress * 100f).toInt()}%\n" } ?: "") +
-                    "Left: upgrade\n" + (if (kind == UpgradePresentationKind.FACTORY) "Right: cancel one" else "Cancel: cancel one")
             UpgradeActionView(
                 profile = profile,
                 kind = kind,
                 title = title,
                 cardText = cardText,
-                tooltip = tooltip,
                 progress = item?.progress,
                 affordable = affordable,
                 durationSeconds = durSec,
@@ -592,13 +632,28 @@ internal class ActionCatalogue(
                 incomeAfter = incAfter,
                 shieldMax = targetDef?.shield?.maximum,
                 shieldDirectional = targetDef?.shield?.directional == true,
-                energyMax = targetDef?.energy?.maximum,
+                energyMax = effectiveEnergyMax(targetDef),
                 attackRange = maxAttackRange(targetDef),
                 dps = sustainedDps(targetDef),
-            )
+            ).withLazyTooltip {
+                val secondsStr = String.format(Locale.ROOT, "%.1f", durSec)
+                "$title (\$${profile.price})\n" + if (kind == UpgradePresentationKind.ECONOMIC)
+                    "${secondsStr}s\nIncome +\$${incBefore?.toInt() ?: 0} -> +\$${incAfter?.toInt() ?: 0}\n" +
+                        (if (affordable) "Left: upgrade" else "Insufficient funds") + "\nRight: cancel one"
+                else if (kind == UpgradePresentationKind.ECONOMIC_BRANCH)
+                    "${secondsStr}s\n" +
+                        (if (profile.completionCredits > 0L) "Refund +\$${profile.completionCredits} on completion\n"
+                        else "Income +\$${incBefore?.toInt()} -> +\$${incAfter?.toInt()}\n") +
+                        (if (affordable) "Left: queue" else "Insufficient funds") + "\nRight: cancel one"
+                else (if (kind == UpgradePresentationKind.FACTORY)
+                    "${secondsStr}s\n" else "") +
+                    (item?.let { "Queue 1\n${(it.progress * 100f).toInt()}%\n" } ?: "") +
+                    "Left: upgrade\n" + (if (kind == UpgradePresentationKind.FACTORY) "Right: cancel one" else "Cancel: cancel one")
+            }
         })
-        val primaryWorkers = if (ownPrimary == null) emptyList() else view.units.filter {
-            it.unitId in ids && controllable(it) && it.typeId == ownPrimary.typeId
+        val primaryWorkers = if (ownPrimary == null) emptyList() else ids.mapNotNull { id ->
+            val u = if (unitsById != null) unitsById[id] else view.units.firstOrNull { it.unitId == id }
+            u?.takeIf { controllable(it) && it.typeId == ownPrimary.typeId }
         }
         val slotPage = ownPrimary?.attachmentOverview?.selectedSlot != null
         val buildings = if (ownPrimary == null || slotPage) emptyList()
@@ -609,39 +664,46 @@ internal class ActionCatalogue(
             definitions.getValue(ownPrimary.typeId).let { definition ->
                 definition.maintenance != null && definition.authoredMaintenance?.let { it.canRepairUnits || it.canRepairBuildings } != false
             }
-        val workerText = if (buildings.isEmpty() && !nativeMaintenance || primaryWorkers.isEmpty()) null else workerText(primaryWorkers.sortedBy { it.unitId }, view)
-        val info = if (ids.isEmpty()) null else if (ids.size > 1) workerText else selected?.let { unit ->
-            "${unit.health?.toInt() ?: 0} / ${unit.maxHealth?.toInt() ?: 0}" +
-                (unit.unitActions?.let { state -> state.stockpile?.let { "\nAmmo $it\nQueue ${state.queue.size}" } } ?: "") +
-                (unit.transport?.let { "\nCargo ${it.occupiedSlots} / ${it.capacity}\nPassengers ${it.passengerCount}" } ?: "") +
-                (if (definitions.getValue(unit.typeId).transport == com.rustedwarfare.reforge.core.content.TransportProfile.NAUTILUS_SUBMERGED &&
-                    unit.transport?.let { it.occupiedSlots > it.capacity } == true && factory?.items?.firstOrNull()?.progress == 1f)
-                    "\nProduction waiting: cargo full" else "") +
-                (if (unit.transport != null && unit.flightPose != null) String.format(Locale.ROOT, "\nHeight %.2f", unit.height) else "") +
-                (unit.shield?.let { "\nShield ${it.current.toInt()} / ${it.maximum.toInt()}" } ?: "") +
-                (unit.energy?.let { String.format(Locale.ROOT, "\nEnergy %.3f / %.3f%s", it.current, it.maximum,
-                    if (it.recharging) " LOCKED" else "") } ?: "") +
-                (if (definitions.getValue(unit.typeId).afterburn?.boostedForm == unit.typeId)
-                    "\nAfterburn / weapons disabled" else "") +
-                (unit.submarine?.let { String.format(Locale.ROOT, "\n%s\nDepth %.2f\nSpeed %.2f\nRange %.0f",
-                    if (it.underwater) "Underwater" else "Surface", unit.height, it.maximumSpeed, it.attackRange) } ?: "") +
-                (unit.amphibiousJet?.let { String.format(Locale.ROOT, "\n%s / %s\nHeight %.2f\nSpeed %.2f\nRange %.0f",
-                    if (it.underwater) "Underwater" else "Above water", it.movementType.name,
-                    unit.height, it.maximumSpeed, it.attackRange) } ?: "") +
-                (nominalIncome(unit.typeId)?.let { "\n+\$${it.toInt()}" } ?: "") +
-                (if (unit.constructionProgress < 1f) "\nBuilding ${(unit.constructionProgress * 100f).toInt()}%"
-                    else if (unit.typeId.startsWith("extractorT") || unit.typeId.startsWith("fabricatorT")) "\nActive" else "") +
-                (unit.pointDefense?.let { String.format(Locale.ROOT, "\nEnergy %.3f%s", it.energy,
-                    if (it.exhausted) " LOCKED" else "") } ?: "") + (workerText?.let { "\n$it" } ?: "")
+        val canMaintainFlag = ownPrimary != null && definitions.getValue(ownPrimary.typeId).let { definition ->
+            definition.maintenance != null && definition.authoredMaintenance?.canReclaim != false ||
+                maintenance && ownPrimary.typeId == "builder" && definition.builder != null
         }
-        return ActionMenuView(view.credits, production(view, factory), buildings, upgrades, factory, upgradeQueue,
-            ownPrimary != null && definitions.getValue(ownPrimary.typeId).let { definition ->
-                definition.maintenance != null && definition.authoredMaintenance?.canReclaim != false ||
-                    maintenance && ownPrimary.typeId == "builder" && definition.builder != null
-            },
-            workerText, info, selected?.let { title(it.typeId, panel = true) },
-            view.units.filter { it.alive && it.ownerPlayerId == view.playerId && it.constructionProgress >= 1f }
-                .sumOf { nominalIncome(it.typeId)?.toDouble() ?: 0.0 }.toFloat(),
+        val repairRangeVal = if (nativeMaintenance && primaryWorkers.isNotEmpty()) {
+            primaryWorkers.minOf { definitions.getValue(it.typeId).builder?.range?.toDouble() ?: 230.0 }
+        } else null
+
+        val lazyWorkerText = {
+            if ((buildings.isEmpty() && !nativeMaintenance) || primaryWorkers.isEmpty()) null
+            else workerText(primaryWorkers.sortedBy { it.unitId }, view)
+        }
+        val lazySelectedUnitInfo = {
+            if (ids.isEmpty()) null else if (ids.size > 1) lazyWorkerText() else selected?.let { unit ->
+                val wText = lazyWorkerText()
+                "${unit.health?.toInt() ?: 0} / ${unit.maxHealth?.toInt() ?: 0}" +
+                    (unit.unitActions?.let { state -> state.stockpile?.let { "\nAmmo $it\nQueue ${state.queue.size}" } } ?: "") +
+                    (unit.transport?.let { "\nCargo ${it.occupiedSlots} / ${it.capacity}\nPassengers ${it.passengerCount}" } ?: "") +
+                    (if (definitions.getValue(unit.typeId).transport == com.rustedwarfare.reforge.core.content.TransportProfile.NAUTILUS_SUBMERGED &&
+                        unit.transport?.let { it.occupiedSlots > it.capacity } == true && factory?.items?.firstOrNull()?.progress == 1f)
+                        "\nProduction waiting: cargo full" else "") +
+                    (if (unit.transport != null && unit.flightPose != null) String.format(Locale.ROOT, "\nHeight %.2f", unit.height) else "") +
+                    (unit.shield?.let { "\nShield ${it.current.toInt()} / ${it.maximum.toInt()}" } ?: "") +
+                    (unit.energy?.let { String.format(Locale.ROOT, "\nEnergy %.3f / %.3f%s", it.current, it.maximum,
+                        if (it.recharging) " LOCKED" else "") } ?: "") +
+                    (if (definitions.getValue(unit.typeId).afterburn?.boostedForm == unit.typeId)
+                        "\nAfterburn / weapons disabled" else "") +
+                    (unit.submarine?.let { String.format(Locale.ROOT, "\n%s\nDepth %.2f\nSpeed %.2f\nRange %.0f",
+                        if (it.underwater) "Underwater" else "Surface", unit.height, it.maximumSpeed, it.attackRange) } ?: "") +
+                    (unit.amphibiousJet?.let { String.format(Locale.ROOT, "\n%s / %s\nHeight %.2f\nSpeed %.2f\nRange %.0f",
+                        if (it.underwater) "Underwater" else "Above water", it.movementType.name,
+                        unit.height, it.maximumSpeed, it.attackRange) } ?: "") +
+                    (nominalIncome(unit.typeId)?.let { "\n+\$${it.toInt()}" } ?: "") +
+                    (if (unit.constructionProgress < 1f) "\nBuilding ${(unit.constructionProgress * 100f).toInt()}%"
+                        else if (unit.typeId.startsWith("extractorT") || unit.typeId.startsWith("fabricatorT")) "\nActive" else "") +
+                    (unit.pointDefense?.let { String.format(Locale.ROOT, "\nEnergy %.3f%s", it.energy,
+                        if (it.exhausted) " LOCKED" else "") } ?: "") + (wText?.let { "\n$it" } ?: "")
+            }
+        }
+        val lazyUpgradeQueueText = {
             upgradeQueue?.items?.joinToString("") { item ->
                 val action = upgrades.firstOrNull { it.actionKey == item.actionKey }
                 val name = when (action?.kind) {
@@ -649,8 +711,43 @@ internal class ActionCatalogue(
                     else -> if (item.actionKey == "upgrade_gun") "Gun" else "Art"
                 }
                 "  $name ${(item.progress * 100f).toInt()}%"
-            }.orEmpty(), view.balance, depthAction, flightAction, transportAction, unitActions, nativeMaintenance,
-            if (nativeMaintenance && primaryWorkers.isNotEmpty()) primaryWorkers.minOf { definitions.getValue(it.typeId).builder?.range?.toDouble() ?: 230.0 } else null)
+            }.orEmpty()
+        }
+
+        return ActionMenuView(
+            credits = view.credits,
+            production = production(view, factory, ownPrimary),
+            construction = buildings,
+            upgrades = upgrades,
+            factoryQueue = factory,
+            upgradeQueue = upgradeQueue,
+            canMaintain = canMaintainFlag,
+            selectedTitle = selected?.let { title(it.typeId, panel = true) },
+            balance = view.balance,
+            depthAction = depthAction,
+            flightAction = flightAction,
+            transportAction = transportAction,
+            unitActions = unitActions,
+            canRepair = nativeMaintenance,
+            repairRange = repairRangeVal,
+        ).withLazySummaries(
+            workerQueueTextBuilder = lazyWorkerText,
+            selectedUnitInfoBuilder = lazySelectedUnitInfo,
+            totalNominalIncomeBuilder = { computeTotalNominalIncome(view) },
+            upgradeQueueTextBuilder = lazyUpgradeQueueText,
+        )
+    }
+
+    private fun computeTotalNominalIncome(view: PlayerObservation): Float {
+        var total = 0.0
+        val units = view.units
+        for (i in 0 until units.size) {
+            val u = units[i]
+            if (u.alive && u.ownerPlayerId == view.playerId && u.constructionProgress >= 1f) {
+                nominalIncome(u.typeId)?.let { total += it.toDouble() }
+            }
+        }
+        return total.toFloat()
     }
 
     private fun workerText(workers: List<UnitObservation>, view: PlayerObservation): String {
@@ -685,7 +782,6 @@ data class UpgradeActionView(
     val kind: UpgradePresentationKind,
     val title: String,
     val cardText: String,
-    val tooltip: String,
     val progress: Float?,
     val affordable: Boolean,
     val durationSeconds: Double? = null,
@@ -697,20 +793,132 @@ data class UpgradeActionView(
     val attackRange: Double? = null,
     val dps: Double? = null,
 ) {
+    private var tooltipBuilder: (() -> String)? = null
+    private var cachedTooltip: String? = null
+
+    constructor(
+        profile: UpgradeActionProfile,
+        kind: UpgradePresentationKind,
+        title: String,
+        cardText: String,
+        tooltip: String,
+        progress: Float?,
+        affordable: Boolean,
+        durationSeconds: Double? = null,
+        incomeBefore: Float? = null,
+        incomeAfter: Float? = null,
+        shieldMax: Float? = null,
+        shieldDirectional: Boolean = false,
+        energyMax: Float? = null,
+        attackRange: Double? = null,
+        dps: Double? = null,
+    ) : this(
+        profile = profile,
+        kind = kind,
+        title = title,
+        cardText = cardText,
+        progress = progress,
+        affordable = affordable,
+        durationSeconds = durationSeconds,
+        incomeBefore = incomeBefore,
+        incomeAfter = incomeAfter,
+        shieldMax = shieldMax,
+        shieldDirectional = shieldDirectional,
+        energyMax = energyMax,
+        attackRange = attackRange,
+        dps = dps,
+    ) {
+        cachedTooltip = tooltip
+    }
+
+    internal fun withLazyTooltip(builder: () -> String): UpgradeActionView = apply {
+        tooltipBuilder = builder
+        cachedTooltip = null
+    }
+
+    val tooltip: String
+        get() = cachedTooltip ?: (tooltipBuilder?.invoke() ?: "").also { cachedTooltip = it }
+
     val actionKey: String get() = profile.actionKey
     val targetTypeId: String get() = profile.targetTypeId
     val price: Long get() = profile.price
     val completionCredits: Long get() = profile.completionCredits
 }
-data class ActionMenuView(val credits: Double? = null, val production: List<ProductionActionView> = emptyList(),
-    val construction: List<ConstructionActionView> = emptyList(), val upgrades: List<UpgradeActionView> = emptyList(),
-    val factoryQueue: FactoryQueueObservation? = null, val upgradeQueue: UpgradeQueueObservation? = null,
-    val canMaintain: Boolean = false, val workerQueueText: String? = null, val selectedUnitInfo: String? = null,
-    val selectedTitle: String? = null, val totalNominalIncome: Float = 0f, val upgradeQueueText: String = "",
-    val balance: Long? = null, val depthAction: SubmarineDepthActionView? = null,
-    val flightAction: AmphibiousFlightActionView? = null, val transportAction: TransportUnloadActionView? = null,
-    val unitActions: List<CustomUnitActionView> = emptyList(), val canRepair: Boolean = false,
-    val repairRange: Double? = null) {
+
+data class ActionMenuView(
+    val credits: Double? = null,
+    val production: List<ProductionActionView> = emptyList(),
+    val construction: List<ConstructionActionView> = emptyList(),
+    val upgrades: List<UpgradeActionView> = emptyList(),
+    val factoryQueue: FactoryQueueObservation? = null,
+    val upgradeQueue: UpgradeQueueObservation? = null,
+    val canMaintain: Boolean = false,
+    val selectedTitle: String? = null,
+    val balance: Long? = null,
+    val depthAction: SubmarineDepthActionView? = null,
+    val flightAction: AmphibiousFlightActionView? = null,
+    val transportAction: TransportUnloadActionView? = null,
+    val unitActions: List<CustomUnitActionView> = emptyList(),
+    val canRepair: Boolean = false,
+    val repairRange: Double? = null,
+) {
+    private var workerQueueTextBuilder: (() -> String?)? = null
+    private var workerQueueTextComputed = false
+    private var cachedWorkerQueueText: String? = null
+
+    private var selectedUnitInfoBuilder: (() -> String?)? = null
+    private var selectedUnitInfoComputed = false
+    private var cachedSelectedUnitInfo: String? = null
+
+    private var totalNominalIncomeBuilder: (() -> Float)? = null
+    private var totalNominalIncomeComputed = false
+    private var cachedTotalNominalIncome: Float = 0f
+
+    private var upgradeQueueTextBuilder: (() -> String)? = null
+    private var cachedUpgradeQueueText: String? = null
+
+    internal fun withLazySummaries(
+        workerQueueTextBuilder: (() -> String?)? = null,
+        selectedUnitInfoBuilder: (() -> String?)? = null,
+        totalNominalIncomeBuilder: (() -> Float)? = null,
+        upgradeQueueTextBuilder: (() -> String)? = null,
+    ): ActionMenuView = apply {
+        this.workerQueueTextBuilder = workerQueueTextBuilder
+        this.selectedUnitInfoBuilder = selectedUnitInfoBuilder
+        this.totalNominalIncomeBuilder = totalNominalIncomeBuilder
+        this.upgradeQueueTextBuilder = upgradeQueueTextBuilder
+    }
+
+    val workerQueueText: String?
+        get() {
+            if (!workerQueueTextComputed) {
+                cachedWorkerQueueText = workerQueueTextBuilder?.invoke()
+                workerQueueTextComputed = true
+            }
+            return cachedWorkerQueueText
+        }
+
+    val selectedUnitInfo: String?
+        get() {
+            if (!selectedUnitInfoComputed) {
+                cachedSelectedUnitInfo = selectedUnitInfoBuilder?.invoke()
+                selectedUnitInfoComputed = true
+            }
+            return cachedSelectedUnitInfo
+        }
+
+    val totalNominalIncome: Float
+        get() {
+            if (!totalNominalIncomeComputed) {
+                cachedTotalNominalIncome = totalNominalIncomeBuilder?.invoke() ?: 0f
+                totalNominalIncomeComputed = true
+            }
+            return cachedTotalNominalIncome
+        }
+
+    val upgradeQueueText: String
+        get() = cachedUpgradeQueueText ?: (upgradeQueueTextBuilder?.invoke() ?: "").also { cachedUpgradeQueueText = it }
+
     val reclaimTooltip: String get() = if (canMaintain)
         "Reclaim own ${if (canRepair) "unit" else "building"}\nCredits returned on completion\nLeft: choose target\nEsc / right: cancel" else ""
     val repairTooltip: String get() = if (canRepair)
@@ -725,7 +933,6 @@ data class TransportUnloadActionView(val unloading: Boolean, val title: String, 
 data class CustomUnitActionView(
     val name: String,
     val title: String,
-    val tooltip: String,
     val queued: Boolean,
     val cooldownRemaining: Int,
     val available: Boolean,
@@ -768,7 +975,26 @@ data class CustomUnitActionView(
     val energyMax: Float? = null,
     val attackRange: Double? = null,
     val dps: Double? = null,
-)
+) {
+    private var tooltipBuilder: (() -> String)? = null
+    private var cachedTooltip: String? = null
+
+    internal fun withLazyTooltip(builder: () -> String): CustomUnitActionView = apply {
+        tooltipBuilder = builder
+        cachedTooltip = null
+    }
+
+    internal fun copyPreservingTooltip(
+        title: String = this.title,
+        available: Boolean = this.available,
+    ): CustomUnitActionView = copy(title = title, available = available).also { copyInstance ->
+        copyInstance.tooltipBuilder = this.tooltipBuilder
+        copyInstance.cachedTooltip = this.cachedTooltip
+    }
+
+    val tooltip: String
+        get() = cachedTooltip ?: (tooltipBuilder?.invoke() ?: "").also { cachedTooltip = it }
+}
 
 /** The native onlyOneUnitAtATime launch flag selects one eligible member per command. */
 internal fun nuclearLaunchMember(view: PlayerObservation, ids: Set<String>, cancelling: Boolean = false): UnitObservation? =

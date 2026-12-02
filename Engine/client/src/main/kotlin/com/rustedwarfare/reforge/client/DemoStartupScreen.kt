@@ -64,7 +64,7 @@ class DemoStartupScreen(private val evidence: ClientEvidence, private val settin
         val selection = state.selection
         loading = true; error = null
         loader.request(Path.of(".")) { settings.prepare(selection) }
-        evidence.record("demo-load-request", mapOf("source" to selection.source.value, "temporary" to selection.temporary))
+        evidence.record("demo-load-request") { mapOf("source" to selection.source.value, "temporary" to selection.temporary) }
         refresh()
     }
 
@@ -116,7 +116,7 @@ class DemoStartupScreen(private val evidence: ClientEvidence, private val settin
     override fun resize(width: Int, height: Int) {
         viewport.update(width, height, true)
         game?.resize(width, height)
-        evidence.record("demo-startup-resize", mapOf("width" to width, "height" to height))
+        evidence.record("demo-startup-resize") { mapOf("width" to width, "height" to height) }
     }
     override fun pause() { game?.pause() }
     override fun resume() { game?.resume() }

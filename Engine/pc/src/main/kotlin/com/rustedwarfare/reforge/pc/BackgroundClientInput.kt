@@ -9,6 +9,7 @@ import com.badlogic.gdx.graphics.PixmapIO
 import com.badlogic.gdx.utils.JsonReader
 import com.badlogic.gdx.utils.JsonValue
 import com.rustedwarfare.reforge.client.ClientEvidence
+import com.rustedwarfare.reforge.client.record
 import com.rustedwarfare.reforge.core.sim.SandboxCommand
 import com.rustedwarfare.reforge.core.sim.SandboxCommandReceipt
 import java.nio.file.Files
@@ -221,7 +222,7 @@ internal class BackgroundClientInput(
         } catch (error: Exception) {
             displayIdentity() + mapOf("ok" to false, "id" to id, "message" to error.message)
         }
-        evidence.record("background-input", response)
+        evidence.record("background-input") { response }
         write("response-$id.json", response)
         if (closing) Gdx.app.exit()
     }

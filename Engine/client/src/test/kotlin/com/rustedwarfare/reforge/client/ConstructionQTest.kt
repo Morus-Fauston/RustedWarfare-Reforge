@@ -28,7 +28,7 @@ class ConstructionQTest {
             val old = context.observe().construction!!.workers.single()
             assertEquals(1.toByte(), old.singleNodePathCount)
             var prepared = false
-            ClientEvidence.NONE.recordWhenEnabled("navigation") { prepared = true; mapOf("sample" to context.observe().fields()) }
+            ClientEvidence.NONE.record("navigation") { prepared = true; mapOf("sample" to context.observe().fields()) }
             assertFalse(prepared, "The ordinary disabled sink must not build trusted navigation payloads")
             assertEquals(1, context.drainPathDiagnostics(context.world).size)
             val oldWorld = context.world

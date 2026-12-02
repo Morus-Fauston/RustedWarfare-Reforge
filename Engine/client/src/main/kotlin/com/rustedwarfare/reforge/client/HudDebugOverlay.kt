@@ -4,7 +4,6 @@ import com.badlogic.gdx.Input
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g2d.Batch
 import com.badlogic.gdx.graphics.g2d.BitmapFont
-import com.badlogic.gdx.graphics.g2d.GlyphLayout
 import com.badlogic.gdx.graphics.g2d.TextureRegion
 import com.badlogic.gdx.math.Rectangle
 import com.badlogic.gdx.scenes.scene2d.Actor
@@ -265,7 +264,7 @@ internal class HudDebugOverlay(
     private var stageW: Float = 960f
     private var stageH: Float = 640f
     private var leftTopY: Float = 596f
-    private val glyphLayout = GlyphLayout()
+    private val drawPrimitives = HudDrawPrimitives()
 
     /** Bottom Y (in stage coordinates) of the rendered left column (including stacked right column on narrow screens). */
     var leftColumnBottomY: Float = 640f
@@ -417,15 +416,15 @@ internal class HudDebugOverlay(
 
     private fun drawMonoPillLeft(batch: Batch, white: TextureRegion, font: BitmapFont, text: String, x: Float, y: Float, alpha: Float) {
         val w = ceil(textWidth(font, text) + PAD_X * 2f)
-        fillRect(batch, white, x, y, w, ROW_H, colors.debugBg, alpha)
-        drawText(batch, font, text, x + PAD_X, y + ROW_H * 0.5f, colors.debugText, alpha)
+        drawPrimitives.fillRect(batch, white, x, y, w, ROW_H, colors.debugBg, alpha)
+        drawPrimitives.drawTextLeft(batch, font, text, x + PAD_X, y + ROW_H * 0.5f, colors.debugText, alpha)
     }
 
     private fun drawMonoPillRight(batch: Batch, white: TextureRegion, font: BitmapFont, text: String, rightX: Float, y: Float, alpha: Float) {
         val w = ceil(textWidth(font, text) + PAD_X * 2f)
         val x = rightX - w
-        fillRect(batch, white, x, y, w, ROW_H, colors.debugBg, alpha)
-        drawText(batch, font, text, x + PAD_X, y + ROW_H * 0.5f, colors.debugText, alpha)
+        drawPrimitives.fillRect(batch, white, x, y, w, ROW_H, colors.debugBg, alpha)
+        drawPrimitives.drawTextLeft(batch, font, text, x + PAD_X, y + ROW_H * 0.5f, colors.debugText, alpha)
     }
 
     private fun drawLegendRow(batch: Batch, white: TextureRegion, font: BitmapFont, x: Float, y: Float, alpha: Float) {
@@ -437,43 +436,27 @@ internal class HudDebugOverlay(
         val w2 = textWidth(font, part2)
         val w3 = textWidth(font, part3)
         val totalW = ceil(PAD_X * 2f + sq + w1 + sq + w2 + sq + w3)
-        fillRect(batch, white, x, y, totalW, ROW_H, colors.debugBg, alpha)
+        drawPrimitives.fillRect(batch, white, x, y, totalW, ROW_H, colors.debugBg, alpha)
 
         var cx = x + PAD_X
         val midY = y + ROW_H * 0.5f
-        fillRect(batch, white, cx, midY - sq * 0.5f, sq, sq, colors.debugLegendHard, alpha)
+        drawPrimitives.fillRect(batch, white, cx, midY - sq * 0.5f, sq, sq, colors.debugLegendHard, alpha)
         cx += sq
-        drawText(batch, font, part1, cx, midY, colors.debugText, alpha)
+        drawPrimitives.drawTextLeft(batch, font, part1, cx, midY, colors.debugText, alpha)
         cx += w1
-        fillRect(batch, white, cx, midY - sq * 0.5f, sq, sq, colors.debugLegendStalled, alpha)
+        drawPrimitives.fillRect(batch, white, cx, midY - sq * 0.5f, sq, sq, colors.debugLegendStalled, alpha)
         cx += sq
-        drawText(batch, font, part2, cx, midY, colors.debugText, alpha)
+        drawPrimitives.drawTextLeft(batch, font, part2, cx, midY, colors.debugText, alpha)
         cx += w2
-        fillRect(batch, white, cx, midY - sq * 0.5f, sq, sq, colors.debugLegendDetail, alpha)
+        drawPrimitives.fillRect(batch, white, cx, midY - sq * 0.5f, sq, sq, colors.debugLegendDetail, alpha)
         cx += sq
-        drawText(batch, font, part3, cx, midY, colors.debugText, alpha)
+        drawPrimitives.drawTextLeft(batch, font, part3, cx, midY, colors.debugText, alpha)
     }
 
     private fun monoFont(): BitmapFont = fontsProvider()?.smallMono ?: fallbackFontProvider()
 
-    private fun textWidth(font: BitmapFont, text: String): Float {
-        glyphLayout.setText(font, text)
-        return glyphLayout.width
-    }
-
-    private fun fillRect(batch: Batch, white: TextureRegion, x: Float, y: Float, w: Float, h: Float, c: Color, alpha: Float) {
-        if (w <= 0f || h <= 0f) return
-        batch.setColor(c.r, c.g, c.b, c.a * alpha)
-        batch.draw(white, x, y, w, h)
-    }
-
-    private fun drawText(batch: Batch, font: BitmapFont, text: String, x: Float, centerY: Float, c: Color, alpha: Float) {
-        if (text.isEmpty()) return
-        glyphLayout.setText(font, text)
-        font.setColor(c.r, c.g, c.b, c.a * alpha)
-        font.draw(batch, text, x, centerY + glyphLayout.height * 0.5f)
-        font.setColor(1f, 1f, 1f, 1f)
-    }
+    private fun textWidth(font: BitmapFont, text: String): Float =
+        drawPrimitives.measureWidth(font, text)
 
     companion object {
         const val ROW_H: Float = 17f

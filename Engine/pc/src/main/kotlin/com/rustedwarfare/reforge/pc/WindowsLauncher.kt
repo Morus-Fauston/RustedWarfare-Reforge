@@ -7,6 +7,7 @@ import com.rustedwarfare.reforge.client.ClientEvidence
 import com.rustedwarfare.reforge.client.DemoStartupScreen
 import com.rustedwarfare.reforge.client.UserSettingsCliOverrides
 import com.rustedwarfare.reforge.client.UserSettingsStore
+import com.rustedwarfare.reforge.client.record
 import java.nio.file.Path
 
 fun main(args: Array<String>) {
@@ -29,12 +30,12 @@ fun main(args: Array<String>) {
                 setWindowSizeLimits(900, 670, -1, -1)
                 setForegroundFPS(60); useVsync(true); disableAudio(true)
             }
-            evidence.record("launch", mapOf("args" to args.toList(), "output" to output.toString()))
+            evidence.record("launch") { mapOf("args" to args.toList(), "output" to output.toString()) }
             try {
                 Lwjgl3Application(DemoStartupScreen(evidence, visualSettings), config)
-                evidence.record("process-completed", mapOf("status" to "normal"))
+                evidence.record("process-completed") { mapOf("status" to "normal") }
             } catch (failure: Throwable) {
-                preserveFailure(failure) { evidence.record("process-failed", mapOf("message" to failure.toString())) }
+                preserveFailure(failure) { evidence.record("process-failed") { mapOf("message" to failure.toString()) } }
                 throw failure
             }
         }
@@ -59,9 +60,11 @@ fun main(args: Array<String>) {
             useVsync(true)
             disableAudio(false)
         }
-        evidence.record("launch", mapOf("args" to args.toList(), "inputs" to inputs.toString(),
-            "output" to output.toString(), "presentationStepsPerSecond" to 60, "coreDelta" to 1.0,
-            "deltaUnit" to "sim-tick", "pacingIsOriginalGameFact" to false))
+        evidence.record("launch") {
+            mapOf("args" to args.toList(), "inputs" to inputs.toString(),
+                "output" to output.toString(), "presentationStepsPerSecond" to 60, "coreDelta" to 1.0,
+                "deltaUnit" to "sim-tick", "pacingIsOriginalGameFact" to false)
+        }
         try {
             val userSettingsStore = UserSettingsStore(
                 file = UserSettingsStore.desktopDefaultFile(System.getenv("LOCALAPPDATA"), System.getProperty("user.home")),
@@ -93,9 +96,9 @@ fun main(args: Array<String>) {
                     setCamera = screen::setCameraForAutomation)
             else client
             Lwjgl3Application(application, config)
-            evidence.record("process-completed", mapOf("status" to "normal"))
+            evidence.record("process-completed") { mapOf("status" to "normal") }
         } catch (failure: Throwable) {
-            preserveFailure(failure) { evidence.record("process-failed", mapOf("message" to failure.toString())) }
+            preserveFailure(failure) { evidence.record("process-failed") { mapOf("message" to failure.toString()) } }
             throw failure
         }
     }

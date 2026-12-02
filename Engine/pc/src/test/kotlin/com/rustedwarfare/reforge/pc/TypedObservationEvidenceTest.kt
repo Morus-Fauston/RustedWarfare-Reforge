@@ -88,11 +88,11 @@ class TypedObservationEvidenceTest {
         val evidence = JsonlEvidence(root.resolve("run"), "typed-test", root.resolve("input")) { writer }
         val pool = Executors.newSingleThreadExecutor()
         try {
-            evidence.record("observation", mapOf("phase" to "step", "label" to "hold"))
+            evidence.record("observation") { mapOf("phase" to "step", "label" to "hold") }
             assertTrue(entered.await(2, TimeUnit.SECONDS))
             pool.submit { evidence.recordObservation("step", view, 7) }.get(500, TimeUnit.MILLISECONDS)
             session.tick(); session.tick(); session.close()
-            release.countDown(); evidence.record("pause", emptyMap()); evidence.close()
+            release.countDown(); evidence.record("pause") { emptyMap() }; evidence.close()
             val rows = text.toString().lineSequence().filter { it.isNotBlank() }.map { JsonReader().parse(it) }.toList()
             assertEquals(listOf(0L, 1L, 2L), rows.map { it.getLong("sequence") })
             val wanted = JsonReader().parse(evidenceJson(checkNotNull(expected))).get("sample")

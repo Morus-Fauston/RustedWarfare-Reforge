@@ -1,6 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
 import com.badlogic.gdx.utils.JsonReader
+import com.rustedwarfare.reforge.client.record
 import java.nio.file.Files
 import kotlin.test.*
 
@@ -9,7 +10,7 @@ class DemoEvidenceTest {
         val root = Files.createTempDirectory("p004-demo-evidence-")
         val output = root.resolve("run")
         DemoEvidence(output).use { evidence ->
-            evidence.record("values", linkedMapOf("text" to "中文\n\"\\", "nested" to listOf(null, true, 1, 1.5)))
+            evidence.record("values") { linkedMapOf("text" to "中文\n\"\\", "nested" to listOf(null, true, 1, 1.5)) }
             // Read before close: the existing flush contract must remain.
             val lines = Files.readAllLines(output.resolve("demo.jsonl"))
             assertEquals(2, lines.size)

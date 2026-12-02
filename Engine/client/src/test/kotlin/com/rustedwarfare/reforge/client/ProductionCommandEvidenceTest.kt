@@ -15,7 +15,7 @@ class ProductionCommandEvidenceTest {
         val id = "produced:p2:$nonce"
         fun sample() {
             val views = contexts.mapIndexed { index, c -> c.observePlayer(c.world, "p1").also {
-                sinks[index].record("player", it.fields())
+                sinks[index].record("player") { it.fields() }
                 assertTrue(it.units.none { unit -> unit.unitId == id })
                 assertTrue(it.factoryQueues.isEmpty())
             } }
@@ -99,7 +99,7 @@ class ProductionCommandEvidenceTest {
             val sinks = rows.map { list -> ClientEvidence { kind, values -> list += kind to values } }
             fun sample() {
                 val views = contexts.mapIndexed { index, c -> c.observePlayer(c.world,"p1").also { view ->
-                    sinks[index].record("player", view.fields())
+                    sinks[index].record("player") { view.fields() }
                     assertTrue(view.factoryQueues.isEmpty())
                     assertEquals(!hidden, view.units.any { it.unitId == "f" })
                 } }

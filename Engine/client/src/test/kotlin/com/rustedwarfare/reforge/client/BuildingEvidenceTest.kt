@@ -17,7 +17,7 @@ class BuildingEvidenceTest {
             val context = assertIs<InitResult.Accepted>(SimulationContext.initialize(input)).context
             val rows = mutableListOf<Pair<String, Map<String, Any?>>>()
             val sink = ClientEvidence { kind, data -> rows += kind to data }
-            fun capture() = sink.record("observation", mapOf("sample" to context.observePlayer(context.world, "p1").fields()))
+            fun capture() = sink.record("observation") { mapOf("sample" to context.observePlayer(context.world, "p1").fields()) }
             try {
                 capture()
                 val id = "produced:p2:${"0".repeat(32)}"
@@ -30,14 +30,14 @@ class BuildingEvidenceTest {
                 for (action in actions) {
                     val result = assertIs<ActionResult.Rejected>(context.submit(action))
                     assertEquals(SimulationError("unit-unavailable", "Unit is not available"), result.error)
-                    sink.record("action", mapOf("type" to action.javaClass.simpleName, "unitId" to action.unitId,
-                        "actorPlayerId" to action.actorPlayerId, "result" to result.fields()))
+                    sink.record("action") { mapOf("type" to action.javaClass.simpleName, "unitId" to action.unitId,
+                        "actorPlayerId" to action.actorPlayerId, "result" to result.fields()) }
                     if (index == 1) context.observePlayer(context.world, "p2")
                     capture()
                 }
                 val target = assertIs<ActionResult.Rejected>(context.submit(AttackAction("safe-target", "p1", "a", id, context.world)))
                 assertEquals("invalid-attack-target", target.error.code)
-                sink.record("action", mapOf("result" to target.fields()))
+                sink.record("action") { mapOf("result" to target.fields()) }
                 capture()
                 context.advance(Step(0, 1.0, "sim-tick"))
                 capture()
@@ -77,11 +77,11 @@ class BuildingEvidenceTest {
             val context = assertIs<InitResult.Accepted>(SimulationContext.initialize(input)).context
             val rows = mutableListOf<Pair<String, Map<String, Any?>>>()
             val sink = ClientEvidence { kind, data -> rows += kind to data }
-            fun capture() = sink.record("observation", mapOf("sample" to context.observePlayer(context.world, "p1").fields()))
+            fun capture() = sink.record("observation") { mapOf("sample" to context.observePlayer(context.world, "p1").fields()) }
             try {
                 capture()
                 val result = context.submit(MoveAction("same-move", "p1", "a", Position(510.0, 210.0), context.world))
-                sink.record("action", mapOf("result" to result.fields()))
+                sink.record("action") { mapOf("result" to result.fields()) }
                 capture()
                 repeat(100) { step ->
                     context.advance(Step(step.toLong(), 1.0, "sim-tick"))
@@ -111,7 +111,7 @@ class BuildingEvidenceTest {
             val context = assertIs<InitResult.Accepted>(SimulationContext.initialize(input)).context
             val rows = mutableListOf<Pair<String, Map<String, Any?>>>()
             val sink = ClientEvidence { kind, data -> rows += kind to data }
-            fun capture() = sink.record("observation", mapOf("sample" to context.observePlayer(context.world, "p1").fields()))
+            fun capture() = sink.record("observation") { mapOf("sample" to context.observePlayer(context.world, "p1").fields()) }
             try {
                 capture()
                 for (step in 0L..60L) {

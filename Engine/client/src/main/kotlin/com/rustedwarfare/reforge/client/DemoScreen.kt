@@ -114,8 +114,10 @@ class DemoScreen(private val evidence: ClientEvidence = ClientEvidence.NONE,
                     if (point.x < mapX || point.x >= mapX + 1280 || point.y < mapY || point.y >= mapY + 800) return false
                     val world = Position((point.x - mapX).toDouble(), (800 - point.y + mapY).toDouble())
                     if (button == Input.Buttons.LEFT) session.selectAt(world) else session.moveSelected(world)
-                    evidence.record("pointer-command", mapOf("button" to button, "screenX" to screenX,
-                        "screenY" to screenY, "world" to world.fields(), "generation" to generation))
+                    evidence.record("pointer-command") {
+                        mapOf("button" to button, "screenX" to screenX,
+                            "screenY" to screenY, "world" to world.fields(), "generation" to generation)
+                    }
                     record("command-observation")
                     return true
                 }
@@ -236,9 +238,11 @@ class DemoScreen(private val evidence: ClientEvidence = ClientEvidence.NONE,
 
     private fun flushFrameSamples() {
         if (frameSamples.isEmpty()) return
-        evidence.record("frame-timing", mapOf("samples" to frameSamples.toList(),
-            "intervalScope" to "render-start-to-start-including-input-and-present",
-            "workScope" to "render-body-excluding-present-and-evidence-flush"))
+        evidence.record("frame-timing") {
+            mapOf("samples" to frameSamples.toList(),
+                "intervalScope" to "render-start-to-start-including-input-and-present",
+                "workScope" to "render-body-excluding-present-and-evidence-flush")
+        }
         frameSamples.clear()
     }
 
@@ -246,13 +250,14 @@ class DemoScreen(private val evidence: ClientEvidence = ClientEvidence.NONE,
     private fun y(world: Double) = mapY + 800 - world.toFloat()
 
     private fun record(kind: String) {
-        if (evidence === ClientEvidence.NONE) return
-        val knowledge = session.knowledge
-        evidence.record(kind, mapOf("generation" to generation, "paused" to paused,
-            "selected" to session.selectedIds.toList(), "replans" to session.replans,
-            "exploredCells" to remembered.count { it != 0 }, "visibleCells" to (0 until 40).sumOf { row ->
-                (0 until 64).count { column -> knowledge.cell(column, row).visible }
-            }, "observation" to session.observation.fields()))
+        evidence.record(kind) {
+            val knowledge = session.knowledge
+            mapOf("generation" to generation, "paused" to paused,
+                "selected" to session.selectedIds.toList(), "replans" to session.replans,
+                "exploredCells" to remembered.count { it != 0 }, "visibleCells" to (0 until 40).sumOf { row ->
+                    (0 until 64).count { column -> knowledge.cell(column, row).visible }
+                }, "observation" to session.observation.fields())
+        }
     }
 
     private fun label(text: String, x: Float, y: Float, w: Float, h: Float) = Label(text, skin).also {
@@ -292,9 +297,11 @@ class DemoScreen(private val evidence: ClientEvidence = ClientEvidence.NONE,
 
     override fun resize(width: Int, height: Int) {
         viewport.update(width, height, true)
-        evidence.record("resize", mapOf("width" to width, "height" to height,
-            "screenX" to viewport.screenX, "screenY" to viewport.screenY,
-            "screenWidth" to viewport.screenWidth, "screenHeight" to viewport.screenHeight))
+        evidence.record("resize") {
+            mapOf("width" to width, "height" to height,
+                "screenX" to viewport.screenX, "screenY" to viewport.screenY,
+                "screenWidth" to viewport.screenWidth, "screenHeight" to viewport.screenHeight)
+        }
     }
 
     override fun resume() {
@@ -327,6 +334,6 @@ class DemoScreen(private val evidence: ClientEvidence = ClientEvidence.NONE,
                 Gdx.app.error("demo-cleanup", "Cleanup failed", failure)
             }
         }
-        evidence.record("demo-disposed", emptyMap())
+        evidence.record("demo-disposed") { emptyMap() }
     }
 }

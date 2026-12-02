@@ -4,7 +4,6 @@ import com.badlogic.gdx.Input
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g2d.Batch
 import com.badlogic.gdx.graphics.g2d.BitmapFont
-import com.badlogic.gdx.graphics.g2d.GlyphLayout
 import com.badlogic.gdx.graphics.g2d.TextureRegion
 import com.badlogic.gdx.math.Rectangle
 import com.badlogic.gdx.scenes.scene2d.Actor
@@ -52,9 +51,12 @@ data class MatchFeedEntry(
     val category: MatchFeedCategory,
     val unitTypeIdForMerge: String? = null,
     val mergeCount: Int = 1,
-    val ageSeconds: Float = 0f,
+    val createdAtSec: Float = 0f,
     val isAlert: Boolean = false,
 ) {
+    fun ageSecondsAt(currentElapsedSec: Float): Float =
+        (currentElapsedSec - createdAtSec).coerceAtLeast(0f)
+
     fun coordinateLabel(tileWidth: Int = 20, tileHeight: Int = 20): String? {
         val pos = worldJump ?: return null
         val col = (pos.x / tileWidth.coerceAtLeast(1)).roundToInt()
@@ -87,7 +89,10 @@ class MatchMessageStreamState(
     private data class RegionalAlertStamp(val position: Position, val elapsedSec: Float, val isBuilding: Boolean)
     private val recentDamageAlerts = ArrayList<RegionalAlertStamp>()
     private var totalElapsedSec: Float = 0f
+    var entriesRevision: Long = 0L
+        private set
 
+    val elapsedSeconds: Float get() = totalElapsedSec
     val allEntries: List<MatchFeedEntry> get() = entries
 
     fun clear() {
@@ -102,6 +107,7 @@ class MatchMessageStreamState(
         recentDamageAlerts.clear()
         initializedFromFirstFrame = false
         totalElapsedSec = 0f
+        entriesRevision++
     }
 
     fun openHistory() {
@@ -125,11 +131,26 @@ class MatchMessageStreamState(
     fun update(deltaSeconds: Float) {
         val dt = deltaSeconds.takeIf { it.isFinite() && it > 0f } ?: return
         totalElapsedSec += dt
-        for (i in entries.indices) {
-            val e = entries[i]
-            entries[i] = e.copy(ageSeconds = e.ageSeconds + dt)
+        if (recentDamageAlerts.isNotEmpty()) {
+            recentDamageAlerts.removeAll { totalElapsedSec - it.elapsedSec > DAMAGE_ALERT_COOLDOWN_SEC }
         }
-        recentDamageAlerts.removeAll { totalElapsedSec - it.elapsedSec > DAMAGE_ALERT_COOLDOWN_SEC }
+    }
+
+    fun visibleLayoutSignature(): Long {
+        val modeBits = if (historyOpen) {
+            0x8000L or (historyScrollOffset.coerceAtLeast(0).toLong() and 0x7FFFL)
+        } else {
+            val now = totalElapsedSec
+            var count = 0
+            for (i in entries.indices.reversed()) {
+                if (entries[i].ageSecondsAt(now) < LIVE_TOTAL_DURATION_SEC) {
+                    count++
+                    if (count >= LIVE_MAX_ROWS) break
+                }
+            }
+            count.toLong() and 0x7FFFL
+        }
+        return (entriesRevision shl 16) xor modeBits
     }
 
     fun visibleEntries(): List<MatchFeedEntry> {
@@ -141,9 +162,26 @@ class MatchMessageStreamState(
             val startInclusive = (endExclusive - HISTORY_VISIBLE_ROWS).coerceAtLeast(0)
             return entries.subList(startInclusive, endExclusive).toList()
         }
-        return entries
-            .filter { it.ageSeconds < LIVE_TOTAL_DURATION_SEC }
-            .takeLast(LIVE_MAX_ROWS)
+        val now = totalElapsedSec
+        var count = 0
+        for (i in entries.indices.reversed()) {
+            if (entries[i].ageSecondsAt(now) < LIVE_TOTAL_DURATION_SEC) {
+                count++
+                if (count >= LIVE_MAX_ROWS) break
+            }
+        }
+        if (count == 0) return emptyList()
+        val picked = arrayOfNulls<MatchFeedEntry>(count)
+        var writeIdx = count - 1
+        for (i in entries.indices.reversed()) {
+            val e = entries[i]
+            if (e.ageSecondsAt(now) < LIVE_TOTAL_DURATION_SEC) {
+                picked[writeIdx--] = e
+                if (writeIdx < 0) break
+            }
+        }
+        @Suppress("UNCHECKED_CAST")
+        return (picked as Array<MatchFeedEntry>).asList()
     }
 
     fun pushEntry(
@@ -163,7 +201,7 @@ class MatchMessageStreamState(
             val existingIdx = entries.indexOfLast {
                 it.category == MatchFeedCategory.MILESTONE_UNIT_PRODUCED &&
                     it.unitTypeIdForMerge == unitTypeIdForMerge &&
-                    it.ageSeconds <= PRODUCTION_MERGE_WINDOW_SEC
+                    it.ageSecondsAt(totalElapsedSec) <= PRODUCTION_MERGE_WINDOW_SEC
             }
             if (existingIdx >= 0) {
                 val prev = entries[existingIdx]
@@ -179,10 +217,11 @@ class MatchMessageStreamState(
                     bodyText = mergedBody,
                     worldJump = worldJump ?: prev.worldJump,
                     mergeCount = nextCount,
-                    ageSeconds = 0f,
+                    createdAtSec = totalElapsedSec,
                 )
                 entries.removeAt(existingIdx)
                 entries.add(updated)
+                entriesRevision++
                 return updated
             }
         }
@@ -197,13 +236,14 @@ class MatchMessageStreamState(
             category = category,
             unitTypeIdForMerge = unitTypeIdForMerge,
             mergeCount = 1,
-            ageSeconds = 0f,
+            createdAtSec = totalElapsedSec,
             isAlert = isAlert,
         )
         entries.add(entry)
         while (entries.size > maxHistoryEntries) {
             entries.removeAt(0)
         }
+        entriesRevision++
         return entry
     }
 
@@ -452,7 +492,7 @@ internal class MatchMessageFeedOverlay(
 ) : Group() {
     private val colors: UiThemeColors get() = themeProvider.currentTheme().colors
     private val outGame: UiThemeOutGameColors get() = themeProvider.currentTheme().outGame
-    private val glyphLayout = GlyphLayout()
+    private val drawPrimitives = HudDrawPrimitives()
 
     private data class RenderedLinkHit(val rect: Rectangle, val entryId: Long, val worldTarget: Position)
     private val linkHits = ArrayList<RenderedLinkHit>(12)
@@ -502,6 +542,17 @@ internal class MatchMessageFeedOverlay(
     private fun bodyFont(): BitmapFont = fontsProvider()?.body ?: fallbackFontProvider()
     private fun monoFont(): BitmapFont = fontsProvider()?.smallMono ?: fallbackFontProvider()
 
+    private data class FeedLayoutKey(
+        val stageWidth: Float,
+        val stageHeight: Float,
+        val bottomClearanceY: Float,
+        val sidebarLeftX: Float,
+        val visible: Boolean,
+        val lang: UiLanguage,
+        val visibleSig: Long,
+    )
+    private var lastLayoutKey: FeedLayoutKey? = null
+
     fun updateLayout(
         stageWidth: Float,
         stageHeight: Float,
@@ -510,6 +561,11 @@ internal class MatchMessageFeedOverlay(
         visible: Boolean,
         lang: UiLanguage = UiStrings.currentLanguage,
     ) {
+        val sig = if (visible) state.visibleLayoutSignature() else 0L
+        val key = FeedLayoutKey(stageWidth, stageHeight, bottomClearanceY, sidebarLeftX, visible, lang, sig)
+        if (key == lastLayoutKey) return
+        lastLayoutKey = key
+
         language = lang
         isVisible = visible
         if (!visible) {
@@ -574,22 +630,21 @@ internal class MatchMessageFeedOverlay(
         val font = bodyFont()
         val mFont = monoFont()
         val (tw, th) = tileSizeProvider()
+        val nowSec = state.elapsedSeconds
         var rowY = feedBottom
         // Render oldest at top, newest at bottom (classic MC chat/feed flow)
         for (idx in visibleRows.indices.reversed()) {
             val item = visibleRows[idx]
-            val alpha = MatchMessageStreamState.alphaForAge(item.ageSeconds, state.historyOpen)
+            val alpha = MatchMessageStreamState.alphaForAge(item.ageSecondsAt(nowSec), state.historyOpen)
             if (alpha > 0.05f && item.worldJump != null) {
                 val prefix = "<${item.senderLabel}> "
-                glyphLayout.setText(font, prefix)
-                val prefixW = glyphLayout.width
+                val prefixW = drawPrimitives.measureWidth(font, prefix)
                 val coordStr = item.coordinateLabel(tw, th).orEmpty()
-                glyphLayout.setText(mFont, coordStr)
-                val linkW = glyphLayout.width
+                val linkW = drawPrimitives.measureWidth(mFont, coordStr)
                 val maxBodyW = (feedWidth - prefixW - linkW - 14f).coerceAtLeast(40f)
-                val body = ellipsize(font, item.bodyText, maxBodyW)
-                glyphLayout.setText(font, body)
-                val linkX = feedLeft + prefixW + glyphLayout.width + 6f
+                val body = drawPrimitives.ellipsize(font, item.bodyText, maxBodyW)
+                val bodyW = drawPrimitives.measureWidth(font, body)
+                val linkX = feedLeft + prefixW + bodyW + 6f
                 linkHits += RenderedLinkHit(
                     rect = Rectangle(linkX - 2f, rowY, linkW + 6f, ROW_HEIGHT),
                     entryId = item.id,
@@ -609,12 +664,13 @@ internal class MatchMessageFeedOverlay(
         val font = bodyFont()
         val mFont = monoFont()
         val (tw, th) = tileSizeProvider()
+        val nowSec = state.elapsedSeconds
 
         var rowY = feedBottom
         // Pure borderless shadowed lines in BOTH live pop-up and T history view (UI Supplement §10.2 & §11)
         for (idx in visibleRows.indices.reversed()) {
             val item = visibleRows[idx]
-            val itemAlpha = parentAlpha * MatchMessageStreamState.alphaForAge(item.ageSeconds, state.historyOpen)
+            val itemAlpha = parentAlpha * MatchMessageStreamState.alphaForAge(item.ageSecondsAt(nowSec), state.historyOpen)
             if (itemAlpha <= 0.02f) {
                 rowY += ROW_HEIGHT
                 continue
@@ -626,24 +682,21 @@ internal class MatchMessageFeedOverlay(
                 item.source == MatchMessageSource.CHAT -> outGame.ally
                 else -> colors.disabledText
             }
-            val prefixW = drawShadowedText(batch, font, prefix, feedLeft, cy, tagColor, itemAlpha)
+            val prefixW = drawPrimitives.drawShadowedTextLeft(batch, font, prefix, feedLeft, cy, tagColor, itemAlpha)
 
             val coordStr = item.coordinateLabel(tw, th)
-            val linkW = if (coordStr != null) {
-                glyphLayout.setText(mFont, coordStr)
-                glyphLayout.width
-            } else 0f
+            val linkW = if (coordStr != null) drawPrimitives.measureWidth(mFont, coordStr) else 0f
             val maxBodyW = (feedWidth - prefixW - (if (coordStr != null) linkW + 10f else 0f)).coerceAtLeast(40f)
-            val bodyDraw = ellipsize(font, item.bodyText, maxBodyW)
+            val bodyDraw = drawPrimitives.ellipsize(font, item.bodyText, maxBodyW)
             val bodyColor = if (item.isAlert) colors.debugLegendHard else colors.debugText
-            val bodyW = drawShadowedText(batch, font, bodyDraw, feedLeft + prefixW, cy, bodyColor, itemAlpha)
+            val bodyW = drawPrimitives.drawShadowedTextLeft(batch, font, bodyDraw, feedLeft + prefixW, cy, bodyColor, itemAlpha)
 
             if (coordStr != null) {
                 val lx = feedLeft + prefixW + bodyW + 6f
                 val isHovered = hoveredEntryId == item.id
                 // Theme-bound engineering amber gold for coordinate hyperlinks, debugText on hover (UI Supplement §2.1)
                 val linkColor = if (isHovered) colors.debugText else colors.debugLegendHard
-                val drawnLinkW = drawShadowedText(batch, mFont, coordStr, lx, cy, linkColor, itemAlpha)
+                val drawnLinkW = drawPrimitives.drawShadowedTextLeft(batch, mFont, coordStr, lx, cy, linkColor, itemAlpha)
                 // Crisp 1px underline with dark shadow
                 batch.setColor(0f, 0f, 0f, 0.85f * itemAlpha)
                 batch.draw(white, lx + 1f, rowY + 2f, drawnLinkW, 1f)
@@ -654,38 +707,6 @@ internal class MatchMessageFeedOverlay(
         }
 
         batch.packedColor = origColor
-    }
-
-    private fun drawShadowedText(
-        batch: Batch,
-        font: BitmapFont,
-        text: String,
-        x: Float,
-        centerY: Float,
-        color: Color,
-        alpha: Float,
-    ): Float {
-        glyphLayout.setText(font, text)
-        val drawY = centerY + glyphLayout.height * 0.5f
-        font.setColor(0f, 0f, 0f, 0.94f * alpha)
-        font.draw(batch, text, x + 1.2f, drawY - 1.2f)
-        font.setColor(color.r, color.g, color.b, color.a * alpha)
-        font.draw(batch, text, x, drawY)
-        font.setColor(1f, 1f, 1f, 1f)
-        return glyphLayout.width
-    }
-
-    private fun ellipsize(font: BitmapFont, text: String, maxWidth: Float): String {
-        glyphLayout.setText(font, text)
-        if (glyphLayout.width <= maxWidth || text.length <= 2) return text
-        var end = text.length - 1
-        while (end > 1) {
-            val cand = text.substring(0, end) + "…"
-            glyphLayout.setText(font, cand)
-            if (glyphLayout.width <= maxWidth) return cand
-            end--
-        }
-        return text.take(1) + "…"
     }
 
     companion object {

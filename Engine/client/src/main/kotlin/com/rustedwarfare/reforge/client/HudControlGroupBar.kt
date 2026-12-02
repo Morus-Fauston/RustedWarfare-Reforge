@@ -4,7 +4,6 @@ import com.badlogic.gdx.Input
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g2d.Batch
 import com.badlogic.gdx.graphics.g2d.BitmapFont
-import com.badlogic.gdx.graphics.g2d.GlyphLayout
 import com.badlogic.gdx.graphics.g2d.TextureRegion
 import com.badlogic.gdx.math.Rectangle
 import com.badlogic.gdx.scenes.scene2d.Actor
@@ -118,7 +117,7 @@ internal class HudControlGroupBar(
 ) : Group() {
     private val colors: UiThemeColors get() = themeProvider.currentTheme().colors
 
-    private val glyphLayout = GlyphLayout()
+    private val drawPrimitives = HudDrawPrimitives()
     private val slotActors = LinkedHashMap<Int, GroupSlotActor>()
     private var slots: List<HudControlGroupSlotModel> = emptyList()
     private var language: UiLanguage = UiLanguage.ZH
@@ -126,6 +125,9 @@ internal class HudControlGroupBar(
     private var holdingElapsedSec: Float = 0f
     private var barBounds: Rectangle = Rectangle()
     private var visibleBar: Boolean = false
+    private var lastAppliedGroupRevision: Long = -1L
+    private var lastAppliedJoystickVisible: Boolean? = null
+    private var lastAppliedVisible: Boolean? = null
 
     private inner class GroupSlotActor(var model: HudControlGroupSlotModel) : Actor() {
         var hovered: Boolean = false
@@ -238,7 +240,19 @@ internal class HudControlGroupBar(
         joystickVisible: Boolean,
         countOf: (Int) -> Int,
         lang: UiLanguage = UiStrings.currentLanguage,
+        groupCountsRevision: Long = -1L,
     ) {
+        if (groupCountsRevision >= 0L &&
+            visible == lastAppliedVisible &&
+            joystickVisible == lastAppliedJoystickVisible &&
+            lang == language &&
+            groupCountsRevision == lastAppliedGroupRevision
+        ) {
+            return
+        }
+        lastAppliedVisible = visible
+        lastAppliedJoystickVisible = joystickVisible
+        lastAppliedGroupRevision = groupCountsRevision
         visibleBar = visible
         language = lang
         if (!visible) {
@@ -333,8 +347,7 @@ internal class HudControlGroupBar(
         val stage = if (holdingGroupIndex != null) HudControlGroupLogic.holdStage(holdingElapsedSec) else TouchGroupHoldStage.NONE
         val text = UiStrings.get(HudControlGroupLogic.hintKeyForStage(stage), language)
         val font = smallFont()
-        glyphLayout.setText(font, text)
-        val w = glyphLayout.width + 12f
+        val w = drawPrimitives.measureWidth(font, text) + 12f
         val h = HINT_H
         val x = barBounds.x
         val y = barBounds.y + barBounds.height + 4f
@@ -348,9 +361,9 @@ internal class HudControlGroupBar(
             TouchGroupHoldStage.APPEND -> colors.value
             else -> colors.text
         }
-        fillRect(batch, white, x, y, w, h, colors.rail, alpha)
-        strokeRect(batch, white, x, y, w, h, borderColor, alpha)
-        drawTextLeft(batch, font, text, x + 6f, y + h * 0.5f, textColor, alpha)
+        drawPrimitives.fillRect(batch, white, x, y, w, h, colors.rail, alpha)
+        drawPrimitives.strokeRect(batch, white, x, y, w, h, borderColor, alpha)
+        drawPrimitives.drawTextLeft(batch, font, text, x + 6f, y + h * 0.5f, textColor, alpha)
         batch.packedColor = orig
     }
 
@@ -373,7 +386,7 @@ internal class HudControlGroupBar(
             actor.hovered -> colors.groupHoverBg
             else -> colors.rail
         }
-        fillRect(batch, white, x, y, w, h, bg, alpha)
+        drawPrimitives.fillRect(batch, white, x, y, w, h, bg, alpha)
 
         // Hold progress bar along bottom edge when touch-holding a group slot
         if (isHoldingThis) {
@@ -384,7 +397,7 @@ internal class HudControlGroupBar(
                 else -> colors.rust
             }
             if (ratio > 0.01f) {
-                fillRect(batch, white, x + 1f, y + 1f, (w - 2f) * ratio, 3f, fillColor, alpha)
+                drawPrimitives.fillRect(batch, white, x + 1f, y + 1f, (w - 2f) * ratio, 3f, fillColor, alpha)
             }
         }
 
@@ -395,18 +408,18 @@ internal class HudControlGroupBar(
             else -> colors.line
         }
         if (m.empty && !isHoldingThis) {
-            drawDashedRect(batch, white, x, y, w, h, colors.line, alpha * 0.85f)
+            drawPrimitives.drawDashedRect(batch, white, x, y, w, h, colors.line, alpha * 0.85f, dash = 5f, gap = 3f)
         } else {
-            strokeRect(batch, white, x, y, w, h, borderColor, alpha)
+            drawPrimitives.strokeRect(batch, white, x, y, w, h, borderColor, alpha)
         }
 
         // Large group number centered (20pt mono bold)
         val numColor = if (m.empty && !isHoldingThis) colors.dim else colors.text
-        drawTextCenter(batch, numberFont(), m.groupIndex.toString(), x + w * 0.5f, y + h * 0.5f, numColor, alpha)
+        drawPrimitives.drawTextCenter(batch, numberFont(), m.groupIndex.toString(), x + w * 0.5f, y + h * 0.5f, numColor, alpha)
 
         // Small unit count top-right when non-empty
         if (!m.empty) {
-            drawTextRight(batch, countFont(), m.memberCount.toString(), x + w - 4f, y + h - 8f, colors.dim, alpha)
+            drawPrimitives.drawTextRight(batch, countFont(), HudFormatters.formatGroupedInt(m.memberCount), x + w - 4f, y + h - 8f, colors.dim, alpha)
         }
 
         batch.packedColor = orig
@@ -415,62 +428,6 @@ internal class HudControlGroupBar(
     private fun numberFont(): BitmapFont = fontsProvider()?.creditsMono ?: fallbackFontProvider()
     private fun countFont(): BitmapFont = fontsProvider()?.smallMono ?: fallbackFontProvider()
     private fun smallFont(): BitmapFont = fontsProvider()?.small ?: fallbackFontProvider()
-
-    private fun fillRect(batch: Batch, white: TextureRegion, x: Float, y: Float, w: Float, h: Float, c: Color, alpha: Float) {
-        if (w <= 0f || h <= 0f) return
-        batch.setColor(c.r, c.g, c.b, c.a * alpha)
-        batch.draw(white, x, y, w, h)
-    }
-
-    private fun strokeRect(batch: Batch, white: TextureRegion, x: Float, y: Float, w: Float, h: Float, c: Color, alpha: Float) {
-        fillRect(batch, white, x, y + h - 1f, w, 1f, c, alpha)
-        fillRect(batch, white, x, y, w, 1f, c, alpha)
-        fillRect(batch, white, x, y, 1f, h, c, alpha)
-        fillRect(batch, white, x + w - 1f, y, 1f, h, c, alpha)
-    }
-
-    private fun drawDashedRect(batch: Batch, white: TextureRegion, x: Float, y: Float, w: Float, h: Float, c: Color, alpha: Float) {
-        val dash = 5f
-        val gap = 3f
-        var px = x
-        while (px < x + w) {
-            val seg = minOf(dash, x + w - px)
-            fillRect(batch, white, px, y + h - 1f, seg, 1f, c, alpha)
-            fillRect(batch, white, px, y, seg, 1f, c, alpha)
-            px += dash + gap
-        }
-        var py = y
-        while (py < y + h) {
-            val seg = minOf(dash, y + h - py)
-            fillRect(batch, white, x, py, 1f, seg, c, alpha)
-            fillRect(batch, white, x + w - 1f, py, 1f, seg, c, alpha)
-            py += dash + gap
-        }
-    }
-
-    private fun drawTextLeft(batch: Batch, font: BitmapFont, text: String, x: Float, centerY: Float, c: Color, alpha: Float) {
-        if (text.isEmpty()) return
-        glyphLayout.setText(font, text)
-        font.setColor(c.r, c.g, c.b, c.a * alpha)
-        font.draw(batch, text, x, centerY + glyphLayout.height * 0.5f)
-        font.setColor(1f, 1f, 1f, 1f)
-    }
-
-    private fun drawTextRight(batch: Batch, font: BitmapFont, text: String, rightX: Float, centerY: Float, c: Color, alpha: Float) {
-        if (text.isEmpty()) return
-        glyphLayout.setText(font, text)
-        font.setColor(c.r, c.g, c.b, c.a * alpha)
-        font.draw(batch, text, rightX - glyphLayout.width, centerY + glyphLayout.height * 0.5f)
-        font.setColor(1f, 1f, 1f, 1f)
-    }
-
-    private fun drawTextCenter(batch: Batch, font: BitmapFont, text: String, centerX: Float, centerY: Float, c: Color, alpha: Float) {
-        if (text.isEmpty()) return
-        glyphLayout.setText(font, text)
-        font.setColor(c.r, c.g, c.b, c.a * alpha)
-        font.draw(batch, text, centerX - glyphLayout.width * 0.5f, centerY + glyphLayout.height * 0.5f)
-        font.setColor(1f, 1f, 1f, 1f)
-    }
 
     companion object {
         val PC_CELL_W: Float = UiTokens.GROUP_CELL_W_PC

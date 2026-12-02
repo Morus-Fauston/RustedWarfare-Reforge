@@ -24,14 +24,24 @@ data class ProductionActionView(
     val count: Int,
     val progress: Float?,
     val affordable: Boolean,
-    val tooltip: String = "",
     val durationSeconds: Double? = null,
     val shieldMax: Float? = null,
     val shieldDirectional: Boolean = false,
     val energyMax: Float? = null,
     val attackRange: Double? = null,
     val dps: Double? = null,
-)
+) {
+    private var tooltipBuilder: (() -> String)? = null
+    private var cachedTooltip: String? = null
+
+    internal fun withLazyTooltip(builder: () -> String): ProductionActionView = apply {
+        tooltipBuilder = builder
+        cachedTooltip = null
+    }
+
+    val tooltip: String
+        get() = cachedTooltip ?: (tooltipBuilder?.invoke() ?: "").also { cachedTooltip = it }
+}
 
 data class ProductionNotice(val text: String, val step: Long)
 data class ConstructionActionView(
@@ -42,7 +52,6 @@ data class ConstructionActionView(
     val maximumHealth: Double,
     val rate: Float,
     val panelTitle: String = title,
-    val tooltip: String = "",
     val durationSeconds: Double? = null,
     val nominalIncome: Float? = null,
     val shieldMax: Float? = null,
@@ -50,7 +59,18 @@ data class ConstructionActionView(
     val energyMax: Float? = null,
     val attackRange: Double? = null,
     val dps: Double? = null,
-)
+) {
+    private var tooltipBuilder: (() -> String)? = null
+    private var cachedTooltip: String? = null
+
+    internal fun withLazyTooltip(builder: () -> String): ConstructionActionView = apply {
+        tooltipBuilder = builder
+        cachedTooltip = null
+    }
+
+    val tooltip: String
+        get() = cachedTooltip ?: (tooltipBuilder?.invoke() ?: "").also { cachedTooltip = it }
+}
 enum class PlacementState { CLEAR, BLOCKED, UNEXPLORED }
 data class ConstructionPreview(val typeId: String, val position: Position, val state: PlacementState,
     val cells: List<Pair<Int, Int>>)
@@ -63,7 +83,7 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
                      clockMillis: () -> Long = { System.nanoTime() / 1_000_000L },
                      val generation: Long = 1L,
                      cameraCues: List<OfflineCameraCue> = emptyList(),
-                     singleSelectionButtons: Map<String, SingleSelectionButton> = emptyMap()) : AutoCloseable {
+                     singleSelectionButtons: Map<String, SingleSelectionButton> = emptyMap()) : MatchViewSnapshot, AutoCloseable {
     constructor(scenario: Scenario, evidence: ClientEvidence, options: SandboxOptions, clockMillis: () -> Long) :
         this(scenario, evidence, options, clockMillis, 1L)
 
@@ -72,11 +92,11 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         nukesEnabled = options.nukesEnabled,
         matchRulesContract = options.matchRulesContract ?: scenario.matchRulesContract,
     )
-    val localPlayerId: String = options.localPlayerId?.takeIf { candidate ->
+    override val localPlayerId: String = options.localPlayerId?.takeIf { candidate ->
         this.scenario.players.any { it.playerId == candidate }
     } ?: this.scenario.players.firstOrNull { it.control == PlayerControl.LOCAL }?.playerId
         ?: this.scenario.players.first().playerId
-    val seatDisplayNames: Map<String, String> = java.util.Collections.unmodifiableMap(LinkedHashMap(options.seatDisplayNames))
+    override val seatDisplayNames: Map<String, String> = java.util.Collections.unmodifiableMap(LinkedHashMap(options.seatDisplayNames))
     val hasConstructorDefinitions: Boolean = this.scenario.unitDefinitions.values.any { it.builder != null }
     val hasProductionDefinitions: Boolean = this.scenario.unitDefinitions.values.any { it.production != null }
     val renderResources: SandboxRenderResources = SandboxRenderResources.from(this.scenario)
@@ -155,7 +175,7 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
                 (result.errorPosition?.let { " at character $it" } ?: "") +
                 (result.failedEntry?.let { " in entry ${it + 1}" } ?: "")
         }
-        evidence.recordWhenEnabled("sandbox-command") {
+        evidence.record("sandbox-command") {
             val command = result.command as? SandboxCommand.Spawn
             val credits = result.command as? SandboxCommand.Credits
             val unitControl = when (val operation = result.command) {
@@ -198,7 +218,9 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
     internal val cachedFlowFieldCountForProfiler: Int
         get() = if (isOpen) context.cachedFlowFieldCountForProfiler else 0
     val frame: SandboxFrame get() = checkNotNull(latestFrame) { "Match is closed" }
-    val observation: PlayerObservation get() = frame.observation
+    override val observation: PlayerObservation get() = frame.observation
+    override val unitsById: Map<String, UnitObservation> get() = if (isOpen) frame.unitsById else emptyMap()
+    val viewSnapshot: MatchViewSnapshot get() = this
 
     private val diagnosticTracker = DiagnosticSceneProjector.LiveTracker(this.scenario.unitDefinitions)
 
@@ -234,7 +256,7 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         get() = matchOutcome?.statusOf(localPlayerId) == MatchPlayerStatus.ELIMINATED
     var isPostMatchFullMapReplay: Boolean = false
         private set
-    val canSurrender: Boolean
+    override val canSurrender: Boolean
         get() = isOpen &&
             !isPostMatchFullMapReplay &&
             !isMatchFinished &&
@@ -263,52 +285,51 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         return true
     }
 
-    val actionMenu: ActionMenuView
+    override val actionMenu: ActionMenuView
         get() {
             if (!isOpen) return ActionMenuView()
-            val view = observation
+            val curFrame = frame
+            val view = curFrame.observation
             if (menuObservation !== view || menuSelectionRevision != selectionRevision) {
                 val localGameplayActive = !isPostMatchFullMapReplay && !isMatchFinished && !isLocalPlayerEliminated &&
                     scenario.players.any { it.playerId == localPlayerId && it.control == PlayerControl.LOCAL }
-                menu = actionCatalogue.menu(view, selectedIds, selectedId,
-                    localGameplayActive,
-                    scenario.maintenanceContract != null)
+                menu = actionCatalogue.menu(
+                    view = view,
+                    ids = selectedIds,
+                    primary = selectedId,
+                    localControl = localGameplayActive,
+                    maintenance = scenario.maintenanceContract != null,
+                    unitsById = curFrame.unitsById,
+                )
                 menuObservation = view
                 menuSelectionRevision = selectionRevision
             }
             return checkNotNull(menu)
         }
     private val selection = SelectionState(clockMillis)
-    val selectedId: String? get() = selection.primaryId
-    val selectedIds: Set<String> get() = selection.selectedIds
-    val selectionRevision: Long get() = selection.revision
+    override val selectedId: String? get() = selection.primaryId
+    override val selectedIds: Set<String> get() = selection.selectedIds
+    override val selectionRevision: Long get() = selection.revision
+    override val groupCountsRevision: Long get() = selection.groupCountsRevision
     fun saveGroup(index: Int) {
         if (!isOpen) return
-        selection.saveGroup(index)
-        evidence.recordWhenEnabled("group-save") { mapOf("group" to index, "count" to groupCount(index)) }
+        selection.saveGroup(index, frame.unitsById)
+        evidence.record("group-save") { mapOf("group" to index, "count" to groupCount(index)) }
     }
 
     fun appendGroup(index: Int) {
         if (!isOpen) return
-        selection.appendGroup(index)
-        evidence.recordWhenEnabled("group-append") { mapOf("group" to index, "count" to groupCount(index)) }
+        selection.appendGroup(index, frame.unitsById)
+        evidence.record("group-append") { mapOf("group" to index, "count" to groupCount(index)) }
     }
-    fun groupCount(index: Int): Int {
+    override fun groupCount(index: Int): Int {
         if (!isOpen) return 0
-        val members = selection.groupMembers(index)
-        if (members.isEmpty()) return 0
-        var alive = 0
-        val units = observation.units
-        for (i in 0 until units.size) {
-            val u = units[i]
-            if (u.alive && u.unitId in members) alive++
-        }
-        return alive
+        return selection.liveGroupCount(index)
     }
     fun recallGroup(index: Int, additive: Boolean = false): Position? {
         if (!isOpen) return null
-        val alive = observation.units.filter { it.alive }.map { it.unitId }.toSet()
-        val candidates = selection.groupMembers(index).filter { it in alive }
+        val curUnitsById = frame.unitsById
+        val candidates = selection.groupMembers(index).filter { id -> curUnitsById[id]?.alive == true }
         val batchRecall = candidates.size > 1 && !evidence.capturesObservations
         val eligible = if (isPostMatchFullMapReplay) {
             candidates.toSet()
@@ -321,10 +342,10 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
             publishFrame()
         }
         val centerId = selection.recallGroup(index, eligible, additive)
-        val center = observation.units.firstOrNull { it.unitId == centerId }?.position
+        val center = centerId?.let { frame.unitsById[it]?.position }
         rejectedFeedback = false
         feedback = "Group $index: ${selectedIds.size} selected"
-        evidence.recordWhenEnabled("group-recall") { mapOf("group" to index, "additive" to additive,
+        evidence.record("group-recall") { mapOf("group" to index, "additive" to additive,
             "selectedIds" to selectedIds.toList(), "selectionRevision" to selectionRevision, "center" to center?.fields()) }
         return center
     }
@@ -344,12 +365,12 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
     private var arrivalCommandStep = 0L
     private val pendingUnloadTargets = LinkedHashMap<String, Position>()
     /** True when the given unit (or primary selected unit) is currently moving to a target unload point. */
-    fun hasPendingUnload(unitId: String? = selectedId): Boolean = unitId != null && unitId in pendingUnloadTargets
+    override fun hasPendingUnload(unitId: String?): Boolean = unitId != null && unitId in pendingUnloadTargets
     /** True when the primary selected transport can pick a ground point to move and unload (even if currently over liquid). */
-    fun canTargetUnload(): Boolean {
+    override fun canTargetUnload(): Boolean {
         val tr = actionMenu.transportAction ?: return false
         val uid = selectedId ?: return false
-        val unit = observation.units.firstOrNull { it.unitId == uid && it.alive } ?: return false
+        val unit = frame.unitsById[uid]?.takeIf { it.alive } ?: return false
         return tr.unloading && tr.passengerCount > 0 && canMove(unit)
     }
     private val immobileMoveMembers = mutableSetOf<String>()
@@ -402,16 +423,17 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         }
 
     internal fun unitTitle(type: String) = actionCatalogue.title(type)
-    fun localizedUnitTitle(type: String, language: UiLanguage = UiStrings.currentLanguage, panel: Boolean = false): String =
+    override fun localizedUnitTitle(type: String, language: UiLanguage, panel: Boolean): String =
         actionCatalogue.localizedTitle(type, language, panel)
-    fun localizedUnitDescription(type: String, language: UiLanguage = UiStrings.currentLanguage): String =
+    override fun localizedUnitDescription(type: String, language: UiLanguage): String =
         actionCatalogue.localizedDescription(type, language)
-    fun isAlliedPlayer(otherPlayerId: String): Boolean {
+    override fun isAlliedPlayer(otherPlayerId: String): Boolean {
         if (otherPlayerId == localPlayerId) return true
         val ownTeam = scenario.players.firstOrNull { it.playerId == localPlayerId }?.teamId ?: return false
         val otherTeam = scenario.players.firstOrNull { it.playerId == otherPlayerId }?.teamId ?: return false
         return ownTeam == otherTeam
     }
+    override fun playerColorRgb(playerId: String): Int = renderResources.playerColorRgb(playerId)
     fun playerDisplayName(playerId: String, language: UiLanguage = UiStrings.currentLanguage): String {
         seatDisplayNames[playerId]?.takeIf(String::isNotBlank)?.let { return it }
         val num = playerId.removePrefix("p").removePrefix("P").toIntOrNull()
@@ -421,14 +443,14 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         val hitId = unitAt(position, selectionOnly = true) ?: return null
         val singleSelected = selectedIds.singleOrNull()
         if (singleSelected != null && hitId == singleSelected) return null
-        val candidate = observation.units.firstOrNull { it.unitId == hitId && it.alive && it.carriedBy == null && it.attachment == null }
+        val candidate = frame.unitsById[hitId]?.takeIf { it.alive && it.carriedBy == null && it.attachment == null }
             ?: return null
         return candidate.unitId.takeIf { isAlliedPlayer(candidate.ownerPlayerId) }
     }
-    internal fun isEmptyAttachmentModule(typeId: String): Boolean = scenario.unitDefinitions[typeId]?.attachmentModule?.empty == true
+    override fun isEmptyAttachmentModule(typeId: String): Boolean = scenario.unitDefinitions[typeId]?.attachmentModule?.empty == true
     val hasEconomicConstruction: Boolean get() = scenario.unitDefinitions.containsKey("extractorT1")
     val selectedUnitInfo: String? get() = actionMenu.selectedUnitInfo
-    fun nominalIncome(typeId: String): Float? = actionCatalogue.nominalIncome(typeId)
+    override fun nominalIncome(typeId: String): Float? = actionCatalogue.nominalIncome(typeId)
     val totalNominalIncome: Float get() = actionMenu.totalNominalIncome
 
     init {
@@ -608,9 +630,9 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
     }
 
     /** True if the current primary unit is an own under-construction building that can cancel construction. */
-    fun canCancelConstruction(): Boolean {
+    override fun canCancelConstruction(): Boolean {
         if (!isOpen) return false
-        val primary = observation.units.firstOrNull { it.unitId == selectedId } ?: return false
+        val primary = selectedId?.let { frame.unitsById[it] } ?: return false
         return controllable(primary) && primary.constructionProgress < 1f &&
             scenario.unitDefinitions[primary.typeId]?.building != null
     }
@@ -625,7 +647,7 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
     }
 
     /** Returns the stockpile capacity for a unit if it produces/stores ordnance, or null if not a stockpile unit. */
-    fun stockpileCapacity(typeId: String): Int? {
+    override fun stockpileCapacity(typeId: String): Int? {
         val def = scenario.unitDefinitions[typeId] ?: return null
         def.nuclearSilo?.kind?.let { kind ->
             return when (kind) {
@@ -643,7 +665,7 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
     }
 
     /** Returns the site construction price for a unit type if known, used for cancel-construction refund tooltips. */
-    fun siteConstructionPrice(typeId: String): Long? {
+    override fun siteConstructionPrice(typeId: String): Long? {
         val def = scenario.unitDefinitions[typeId] ?: return null
         return def.siteConstruction?.price
             ?: def.construction?.price
@@ -652,11 +674,11 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
     }
 
     /** Returns true if the unit definition is an afterburn boosted form. */
-    fun isAfterburnBoosted(typeId: String): Boolean =
+    override fun isAfterburnBoosted(typeId: String): Boolean =
         scenario.unitDefinitions[typeId]?.afterburn?.boostedForm == typeId
 
     /** Returns true if the unit definition has a bunker deploy/undeploy pair (deployed or mobile). */
-    fun bunkerDeployedState(typeId: String): Boolean? {
+    override fun bunkerDeployedState(typeId: String): Boolean? {
         val actions = scenario.unitDefinitions[typeId]?.customActions?.actions ?: return null
         if (actions.any { it.name == "undeploy" && it.visible }) return true
         if (actions.any { it.name == "deploy" && it.visible }) return false
@@ -664,7 +686,7 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
     }
 
     /** Returns true if the unit definition is a custom nautilus surface/submerged unit. */
-    fun nautilusSurfaceState(typeId: String): Boolean? {
+    override fun nautilusSurfaceState(typeId: String): Boolean? {
         val actions = scenario.unitDefinitions[typeId]?.customActions?.actions ?: return null
         if (typeId.startsWith("nautilusSubmarine")) {
             if (actions.any { it.name == "dive" && it.visible }) return true
@@ -674,18 +696,18 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
     }
 
     /** Returns true if the unit definition is a building. */
-    fun isBuilding(typeId: String): Boolean = scenario.unitDefinitions[typeId]?.building != null
+    override fun isBuilding(typeId: String): Boolean = scenario.unitDefinitions[typeId]?.building != null
 
     /** True if any currently selected own unit can perform reclaim maintenance. */
-    fun hasMaintainerInSelection(): Boolean = hasSelectedMaintainer()
+    override fun hasMaintainerInSelection(): Boolean = hasSelectedMaintainer()
 
     /** Returns the active nuclear launcher member for the current selection (matches ActionPresentation & unitAction). */
-    fun selectedNuclearLauncher(): UnitObservation? =
+    override fun selectedNuclearLauncher(): UnitObservation? =
         if (selectedIds.size > 1) nuclearLaunchMember(observation, selectedIds)
-        else observation.units.firstOrNull { it.unitId == selectedId }
+        else selectedId?.let { frame.unitsById[it] }
 
     /** Returns true if the unit has an energy profile or point defense that can enter recharge lock. */
-    fun isEnergyLocked(unit: UnitObservation): Boolean =
+    override fun isEnergyLocked(unit: UnitObservation): Boolean =
         unit.energy?.recharging == true || unit.pointDefense?.exhausted == true
 
     fun move(position: Position, cohortEscort: Boolean = false, append: Boolean = false): ActionResult? {
@@ -696,13 +718,17 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         }
     }
 
-    val canAttackMove: Boolean
-        get() = isOpen && observation.units.any { unit ->
-            unit.unitId in selectedIds && canMove(unit) && hasCombatWeapon(unit)
+    override val canAttackMove: Boolean
+        get() = isOpen && selectedIds.any { id ->
+            val unit = frame.unitsById[id] ?: return@any false
+            canMove(unit) && hasCombatWeapon(unit)
         }
 
-    val canGuard: Boolean
-        get() = isOpen && observation.units.any { it.unitId in selectedIds && canMove(it) }
+    override val canGuard: Boolean
+        get() = isOpen && selectedIds.any { id ->
+            val unit = frame.unitsById[id] ?: return@any false
+            canMove(unit)
+        }
 
     private fun hasCombatWeapon(unit: UnitObservation): Boolean {
         val def = scenario.unitDefinitions.getValue(unit.typeId)
@@ -742,7 +768,11 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         )
     }
 
-    val canPatrol: Boolean get() = isOpen && observation.units.any { it.unitId in selectedIds && canMove(it) }
+    override val canPatrol: Boolean
+        get() = isOpen && selectedIds.any { id ->
+            val unit = frame.unitsById[id] ?: return@any false
+            canMove(unit)
+        }
     private fun canMove(unit: UnitObservation): Boolean = controllable(unit) && unit.carriedBy == null &&
         scenario.unitDefinitions.getValue(unit.typeId).movement.type != com.rustedwarfare.reforge.core.content.MovementType.NONE
     fun patrol(position: Position, append: Boolean, members: Set<String> = selectedIds, cohortEscort: Boolean = false): ActionResult? = dispatch(members, ::canMove) { id ->
@@ -914,7 +944,7 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
                 results.mapNotNull { (it.result as? ActionResult.Rejected)?.error?.code }.distinct().joinToString(", ", prefix = "; ")
             rejectedFeedback = batch.rejected > 0
         }
-        evidence.recordWhenEnabled("selection-command") { mapOf("accepted" to batch.accepted,
+        evidence.record("selection-command") { mapOf("accepted" to batch.accepted,
             "added" to batch.added, "queueFull" to batch.queueFull, "rejected" to batch.rejected, "skipped" to batch.skipped,
             "withoutDestination" to batch.withoutDestination,
             "selectionRevision" to revision, "selectionAtPress" to members,
@@ -972,7 +1002,7 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
                 pendingSandboxRequests.remove(sequence)
             }
         }
-        if (canDeploy && deployedProjectileIds.isNotEmpty()) evidence.recordWhenEnabled("sandbox-projectile-sample") {
+        if (canDeploy && deployedProjectileIds.isNotEmpty()) evidence.record("sandbox-projectile-sample") {
             val samples = commandHost.projectileEvidence(deployedProjectileIds)
             deployedProjectileIds.retainAll(samples.filter { it.kind == "live" }.map { it.objectId }.toSet())
             mapOf("generation" to generation, "stepIndex" to (nextStep - 1),
@@ -991,10 +1021,11 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         publishFrame()
         val ingestStart = System.nanoTime()
         if (pendingUnloadTargets.isNotEmpty()) {
+            val curUnitsById = frame.unitsById
             val iter = pendingUnloadTargets.entries.iterator()
             while (iter.hasNext()) {
                 val (uid, dest) = iter.next()
-                val unit = observation.units.firstOrNull { it.unitId == uid && it.alive }
+                val unit = curUnitsById[uid]?.takeIf { it.alive }
                 val tr = unit?.transport
                 if (unit == null || tr == null || tr.passengerCount == 0 || tr.unloading) {
                     iter.remove()
@@ -1014,30 +1045,34 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         }
         diagnosticTracker.ingestPlayer(observation)
         lastPublishFrameNanos += (System.nanoTime() - ingestStart).coerceAtLeast(0L)
-        for (result in observation.actionResults.filterIsInstance<ActionResult.Rejected>()) {
-            if (result.error.code == "immobile-unit") {
-                val member = lastCommandBatch?.members?.firstOrNull { it.result.actionId == result.actionId } ?: continue
-                immobileMoveMembers += member.unitId
-                feedback = result.error.code
-                rejectedFeedback = true
+        if (observation.actionResults.isNotEmpty()) {
+            for (result in observation.actionResults) {
+                if (result is ActionResult.Rejected && result.error.code == "immobile-unit") {
+                    val member = lastCommandBatch?.members?.firstOrNull { it.result.actionId == result.actionId } ?: continue
+                    immobileMoveMembers += member.unitId
+                    feedback = result.error.code
+                    rejectedFeedback = true
+                }
             }
         }
-        observation.events.lastOrNull { it.kind == "unit-produced" }?.let { event ->
-            observation.units.firstOrNull { it.unitId == event.unitId && it.ownerPlayerId == observation.playerId }?.let { unit ->
-                productionNotice = ProductionNotice("${unitTitle(unit.typeId)} created", observation.stepIndex)
+        if (observation.events.isNotEmpty()) {
+            observation.events.lastOrNull { it.kind == "unit-produced" }?.let { event ->
+                event.unitId?.let { frame.unitsById[it] }?.takeIf { it.ownerPlayerId == observation.playerId }?.let { unit ->
+                    productionNotice = ProductionNotice("${unitTitle(unit.typeId)} created", observation.stepIndex)
+                }
             }
-        }
-        if (!rejectedFeedback) {
-            val missingDestinations = observation.events.count { it.kind == "group-destination-unavailable" }
-            if (missingDestinations > 0) feedback = "No destination for $missingDestinations"
-            else observation.events.lastOrNull()?.let { feedback = it.kind }
+            if (!rejectedFeedback) {
+                val missingDestinations = observation.events.count { it.kind == "group-destination-unavailable" }
+                if (missingDestinations > 0) feedback = "No destination for $missingDestinations"
+                else observation.events.lastOrNull()?.let { feedback = it.kind }
+            }
         }
         capture("step")
     }
 
     fun select(position: Position, mode: SelectionMode = SelectionMode.REPLACE) {
         selectAt(unitAt(position, selectionOnly = true), mode)
-        evidence.recordWhenEnabled("selection") { mapOf("selectedId" to selectedId, "selectedIds" to selectedIds.sorted(),
+        evidence.record("selection") { mapOf("selectedId" to selectedId, "selectedIds" to selectedIds.sorted(),
             "selectionRevision" to selectionRevision, "world" to position.fields()) }
     }
 
@@ -1046,7 +1081,7 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         if (!isOpen || unitId !in selectedIds) return false
         val changed = selection.setPrimary(unitId)
         if (changed) {
-            evidence.recordWhenEnabled("primary-selection") { mapOf("primaryId" to selectedId, "selectedIds" to selectedIds.sorted(), "selectionRevision" to selectionRevision) }
+            evidence.record("primary-selection") { mapOf("primaryId" to selectedId, "selectedIds" to selectedIds.sorted(), "selectionRevision" to selectionRevision) }
         }
         return changed
     }
@@ -1120,7 +1155,7 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         selection.select(accepted, mode)
         rejectedFeedback = false
         feedback = selectedId?.let { "Selected ${selectedIds.size}: $it" } ?: "No selection"
-        evidence.recordWhenEnabled("selection-same-type") {
+        evidence.record("selection-same-type") {
             mapOf("typeId" to typeId, "selectedIds" to selectedIds.toList(), "mode" to mode.name)
         }
         return accepted.size
@@ -1227,7 +1262,7 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
     fun selectDeployedUnit(unitId: String): Boolean {
         if (!canDeploy || observation.units.none { it.unitId == unitId && controllable(it) }) return false
         selectAt(unitId, SelectionMode.REPLACE)
-        evidence.recordWhenEnabled("selection") { mapOf("selectedId" to selectedId, "selectedIds" to selectedIds.sorted(),
+        evidence.record("selection") { mapOf("selectedId" to selectedId, "selectedIds" to selectedIds.sorted(),
             "selectionRevision" to selectionRevision, "source" to "deployment-alias") }
         return selectedId == unitId
     }
@@ -1272,7 +1307,7 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         selection.select(accepted, mode)
         rejectedFeedback = false
         feedback = selectedId?.let { "Selected ${selectedIds.size}: $it" } ?: "No selection"
-        evidence.recordWhenEnabled("selection-box") { mapOf("selectedIds" to selectedIds.toList(),
+        evidence.record("selection-box") { mapOf("selectedIds" to selectedIds.toList(),
             "start" to start.fields(), "end" to end.fields(), "mode" to mode.name) }
     }
 
@@ -1312,7 +1347,7 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
             is ActionResult.Accepted -> result.events.lastOrNull()?.kind ?: "Accepted"
         }
         rejectedFeedback = result is ActionResult.Rejected
-        evidence.recordWhenEnabled("action") { mapOf("type" to action.javaClass.simpleName,
+        evidence.record("action") { mapOf("type" to action.javaClass.simpleName,
             "actorPlayerId" to action.actorPlayerId, "unitId" to action.unitId,
             "target" to when (action) { is MoveAction -> action.target.fields(); is AttackMoveAction -> action.target.fields(); is GuardAction -> action.target?.fields(); is PatrolAction -> action.target.fields(); is BuildAction -> action.target.fields(); is UnloadAction -> action.target?.fields(); is UnitAction -> action.target?.fields(); else -> null },
             "append" to when (action) { is MoveAction -> action.append.takeIf { it }; is AttackMoveAction -> action.append; is GuardAction -> action.append; is AttackAction -> action.append.takeIf { it }; is PatrolAction -> action.append; is BuildAction -> action.append;
@@ -1358,13 +1393,9 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         val next = makeFrame()
         latestFrame = next
         publishedFrameCount++
-        val previous = selectedIds
-        selection.reconcile(observation.units.filter { it.alive }.map { it.unitId }.toSet(),
-            observation.units.filter { !it.alive }.map { it.unitId }.toSet() +
-                observation.events.filter {
-                    it.kind == "building-reclaimed" || it.kind == "construction-cancelled"
-                }.mapNotNull { it.unitId })
-        if (previous.isNotEmpty() && selectedIds.isEmpty()) {
+        val hadSelection = selectedIds.isNotEmpty()
+        selection.reconcile(next.observation, next.unitsById)
+        if (hadSelection && selectedIds.isEmpty()) {
             feedback = "No selection"
         }
         lastPublishFrameNanos += (System.nanoTime() - observeStart).coerceAtLeast(0L)
@@ -1392,7 +1423,7 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
             productionNotice = null
             feedback = "Match closed"
         }
-        evidence.record("closed", emptyMap())
+        evidence.record("closed") { emptyMap() }
     }
 }
 

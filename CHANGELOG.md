@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.7.4 (2026-12-02 08:35)
+
+### 架构改进
+
+- **`ClientHostPort` 窄切缝、`OutGameShellModule` 局外隔离与二级 HUD 脏检测（`ClientHostPort`、`OutGameShellModule`、`BootstrapScreen`、`InGameMatchScreen`、`InGameHudOverlay`、`HudActionPanel`）**：
+  - 在 `BootstrapScreen` 与 `InGameMatchScreen` 之间建立窄接口 `ClientHostPort`，将局外导航屏幕与自动化桥接隐藏控件内聚至 `OutGameShellModule`（对局稳态期间按 `OutGameSyncKey` `O(1)` 短路跳过，彻底消除每帧刷新 30+ 隐藏控件，同时完整保留 Android `SandboxSetupProbe` 与 PC/Android `DrawnAction` 契约）；
+  - 从 `HudSyncSlice` 剥离每步必变的 `step`、实时单位观测对象与跳动资金，拆分为低频 `HudLayoutDirtyKey`（仅选区结构、队列槽掩码、菜单/弹窗、暂停/倍速、语言、主题/字体或视口尺寸变更时触发单遍 `hudOverlay.update()`）与高频 `syncValues()` / `syncModels()` 轻刷新，并新增 `HudZOrderKey` + `bringAbove` 清零稳态帧冗余 `toFront()` 与二次布局重算。
+- **惰性结构化 Tooltip、`MatchViewSnapshot` 只读切缝与双端共享 `JsonlDiagnosticSink`（`ActionPresentation`、`HudActionModels`、`MatchViewSnapshot`、`JsonlDiagnosticSink`、`ClientEvidence`、`JsonlEvidence`、`AndroidEvidence`、`SoundPlayback`）**：
+  - 移除每帧为未悬停动作按钮急切拼接英文 `tooltip` 字符串、全图统计名义总收入与构造 `HudActionTooltipModel` 的开销，改为仅对当前悬停或触控首点预览按钮按需惰性构造并记忆化双语结构化 Tooltip（补齐 `PointDefenseProfile` 能量与射程行），并在 `SandboxSession` 输出侧提供只读 `MatchViewSnapshot` 窄接口支持无宿主 HUD 单测；
+  - 将 PC `JsonlEvidence` 与 Android `AndroidEvidence` 统一收敛为 `Engine/client` 的 `JsonlDiagnosticSink` 深模块，并将 `ClientEvidence` 收紧为单一惰性 `inline fun record(kind) { ... }` 签名，编译期消除 `ClientEvidence.NONE` 下 `SoundPlayback` 等热路径无效诊断 Map 分配。
+
+### 体验优化
+
+- **6 处 HUD 排版原语收敛为 `HudDrawPrimitives` + `HudFormatters` 与选区/编队/消息流零克隆（`HudDrawPrimitives`、`HudFormatters`、`SelectionState`、`MatchMessageFeed`、`MatchSettlementOverlay`、`HudControlGroupBar`、`HudDebugOverlay`、`HudSidebarModel`）**：
+  - 抽取带字体/缩放敏感 LRU 缓存与完整 Unicode 码点（含 UTF-16 代理对）安全整数二分的 `HudDrawPrimitives`（`ellipsize`、`wrapText`、单遍 `font.draw(batch, glyphLayout, ...)`）及复用千分位格式化器的 `HudFormatters`，统一替换全部 6 处 HUD 覆盖层中的线性回退截断、双遍测量绘制、每帧 `NumberFormat` 新建与 `List<Rectangle>` 临时分配；
+  - 优化 `SelectionState.reconcile` 空态 `O(1)` 短路与单遍存活编队计数版本缓存（清零每帧 20 次编队集合拷贝与全图扫描），并将 `MatchMessageStreamState` 改为基于 `createdAtSec` 维护（清零每帧克隆历史消息列表）。
+
+### 技术
+
+- **HUD 稳态门禁单测、7 张真 GL 实拍与双独立审阅**：新增无头单测与 `1920×1080` 真 GL 实拍验证套件（覆盖稳态 60 帧零布局重算/零未悬停 Tooltip 构造/零冗余 `toFront()`、悬停双语 Tooltip 惰性求值、`ClientEvidence.NONE` 千次播音零闭包求值、`JsonlDiagnosticSink` 规范序列化及 UTF-16 代理对全跨度二分边界）；通过全量 `:client:test`（223 套件 782/782）、`:pc:test`（73 套件 267/267）、`:android:testDebugUnitTest`（1 套件 2/2）、`:android:assembleDebug`、`:android:verifySandboxHostChecks`（414/414）与双根 `workspace_layout.py`（`:core` 与 `phase-seven-sandbox/**` 零改动），经全新上下文独立真 GL 视觉目视审阅与非作者代码整审及定向复核双 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.7.3 (2026-12-02 06:15)
 
 ### 架构改进

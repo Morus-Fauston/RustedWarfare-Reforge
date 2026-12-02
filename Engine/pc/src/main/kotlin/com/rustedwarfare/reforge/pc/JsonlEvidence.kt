@@ -3,8 +3,9 @@ package com.rustedwarfare.reforge.pc
 import com.rustedwarfare.reforge.client.ClientEvidence
 import com.rustedwarfare.reforge.client.LoadedSandbox
 import com.rustedwarfare.reforge.client.DiagnosticOutput
-import com.rustedwarfare.reforge.client.DiagnosticWriter
 import com.rustedwarfare.reforge.client.FixedDiagnosticRecord
+import com.rustedwarfare.reforge.client.JsonlDiagnosticSink
+import com.rustedwarfare.reforge.client.record
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
 import java.nio.file.Files
 import java.nio.file.Path
@@ -17,7 +18,7 @@ class JsonlEvidence internal constructor(private val directory: Path, private va
     constructor(directory: Path, runId: String, inputs: Path) : this(directory, runId, inputs,
         { Files.newBufferedWriter(it, StandardOpenOption.CREATE_NEW) })
     private val writer: java.io.BufferedWriter
-    private val diagnostics: DiagnosticWriter
+    private val sink: JsonlDiagnosticSink
 
     init {
         Files.createDirectories(directory.parent)
@@ -79,20 +80,21 @@ class JsonlEvidence internal constructor(private val directory: Path, private va
             preserveFailure(failure) { writer.close() }
             throw failure
         }
-        diagnostics = BoundedDiagnosticWriter(diagnosticOutput(runId, writer))
+        sink = JsonlDiagnosticSink(
+            writer = BoundedDiagnosticWriter(diagnosticOutput(runId, writer)),
+            defaultCaptureFlush = { kind, fixed -> kind != "observation" || fixed.values["phase"] != "step" },
+            defaultObservationFlush = { phase -> phase != "step" },
+            observationMetadata = { mapOf("wallTime" to Instant.now().toString()) },
+            captureMetadata = { mapOf("runId" to runId, "wallTime" to Instant.now().toString()) },
+        )
     }
 
     override fun recordObservation(phase: String, observation: PlayerObservation, generation: Long?) {
-        diagnostics.checkFailure()
-        diagnostics.record(FixedDiagnosticRecord.observation(phase, observation, generation,
-            mapOf("wallTime" to Instant.now().toString())), phase != "step")
+        sink.recordObservation(phase, observation, generation)
     }
 
-    override fun record(kind: String, values: Map<String, Any?>) {
-        diagnostics.checkFailure()
-        val fixed = FixedDiagnosticRecord.capture(kind, values,
-            mapOf("runId" to runId, "wallTime" to Instant.now().toString()))
-        diagnostics.record(fixed, kind != "observation" || fixed.values["phase"] != "step")
+    override fun acceptRecord(kind: String, values: Map<String, Any?>) {
+        sink.acceptRecord(kind, values)
     }
 
     override fun recordLoadReady(generation: Long, loaded: LoadedSandbox) {
@@ -185,15 +187,17 @@ class JsonlEvidence internal constructor(private val directory: Path, private va
                     "manifest" to loadedIdentity(packages.getValue(origin.packageId).manifest),
                     "entryPath" to origin.entryPath.toString(), "replacedPackageIds" to origin.replacedPackageIds) })
         }
-        record("input-identities", mapOf("generation" to generation,
-            "root" to contentRoot.toString(), "scenarioId" to scenario.scenarioId,
-            "sandboxManifest" to (packageManifest ?: if (combat) identity(fixedManifest) else (manifest ?: identity(manifestFile))),
-            "files" to fileIdentities) + (contentPack?.let { selected -> mapOf("contentPack" to mapOf(
-                "id" to selected.pack.id, "name" to selected.pack.name, "unitId" to selected.unitId,
-                "root" to selected.pack.root.toString(), "manifest" to packageManifest), "contentSet" to contentSet) } ?: emptyMap()))
+        record("input-identities") {
+            mapOf("generation" to generation,
+                "root" to contentRoot.toString(), "scenarioId" to scenario.scenarioId,
+                "sandboxManifest" to (packageManifest ?: if (combat) identity(fixedManifest) else (manifest ?: identity(manifestFile))),
+                "files" to fileIdentities) + (contentPack?.let { selected -> mapOf("contentPack" to mapOf(
+                    "id" to selected.pack.id, "name" to selected.pack.name, "unitId" to selected.unitId,
+                    "root" to selected.pack.root.toString(), "manifest" to packageManifest), "contentSet" to contentSet) } ?: emptyMap())
+        }
     }
 
-    override fun close() { diagnostics.close() }
+    override fun close() { sink.close() }
 
     private fun identity(path: Path): Map<String, Any?> {
         val absolute = path.toAbsolutePath().normalize()
@@ -202,17 +206,17 @@ class JsonlEvidence internal constructor(private val directory: Path, private va
             "sha256" to evidenceSha256(absolute))
     }
 
-    private fun json(value: Any?): String = evidenceJson(value)
+    private fun json(value: Any?): String = JsonlDiagnosticSink.encodeJson(value)
 }
 
 /** The worker owns the output and immutable run identity, never its host or GL objects. */
 private fun diagnosticOutput(runId: String, writer: java.io.BufferedWriter): DiagnosticOutput =
-    object : DiagnosticOutput {
-        override fun write(sequence: Long, record: FixedDiagnosticRecord) {
-            writeEvidenceJson(mapOf("format" to "p001.windows-diagnostic.v1", "runId" to runId,
-                "sequence" to sequence, "wallTime" to record.metadata["wallTime"], "kind" to record.kind) + record.values, writer)
-            writer.newLine()
-        }
-        override fun flush() = writer.flush()
-        override fun close() = writer.close()
+    JsonlDiagnosticSink.lineOutput(writer) { sequence, record ->
+        mapOf(
+            "format" to "p001.windows-diagnostic.v1",
+            "runId" to runId,
+            "sequence" to sequence,
+            "wallTime" to record.metadata["wallTime"],
+            "kind" to record.kind,
+        ) + record.values
     }

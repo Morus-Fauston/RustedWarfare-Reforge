@@ -1,6 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
 import com.badlogic.gdx.utils.JsonReader
+import com.rustedwarfare.reforge.client.record
 import java.io.BufferedWriter
 import java.io.StringWriter
 import java.nio.file.Files
@@ -23,14 +24,14 @@ class AsyncEvidenceIntegrationTest {
         val evidence = JsonlEvidence(root.resolve("run"), "test-run", root.resolve("input")) { writer }
         val pool = Executors.newSingleThreadExecutor()
         try {
-            val first = pool.submit { evidence.record("observation", mapOf("phase" to "step", "label" to "hold")) }
+            val first = pool.submit { evidence.record("observation") { mapOf("phase" to "step", "label" to "hold") } }
             first.get(500, TimeUnit.MILLISECONDS)
             assertTrue(entered.await(2, TimeUnit.SECONDS))
             val mutable = linkedMapOf<String, Any?>("text" to "before")
-            evidence.record("observation", mapOf("phase" to "step", "nested" to listOf(mutable)))
+            evidence.record("observation") { mapOf("phase" to "step", "nested" to listOf(mutable)) }
             mutable["text"] = "after"
             release.countDown()
-            evidence.record("pause", emptyMap())
+            evidence.record("pause") { emptyMap() }
             val rows = text.toString().lineSequence().filter { it.isNotBlank() }.map { JsonReader().parse(it) }.toList()
             assertEquals(listOf(0L, 1L, 2L), rows.map { it.getLong("sequence") })
             assertEquals("before", rows[1].get("nested").get(0).getString("text"))
