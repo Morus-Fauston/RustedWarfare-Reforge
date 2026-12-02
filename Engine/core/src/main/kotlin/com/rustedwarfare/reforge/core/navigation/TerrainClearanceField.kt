@@ -6,45 +6,57 @@ import kotlin.math.min
 
 /**
  * Immutable terrain clearance distance field and lazy 4-connected component topology attached to
- * a [PlanningTerrain] snapshot.
+ * a [PlanningTerrain] snapshot (`ENG-P023-005` H-09 chunked copy-on-write & local-window cache).
  *
- * - [clearance] holds per-cell Chebyshev (L-infinity) distance in tiles to the **nearest blocked
- *   obstacle cell only** (map borders are checked separately by [allowsCenter] / [allowsDiskClearance]):
+ * - [chunks] holds per-cell Chebyshev (L-infinity) distance in tiles to the **nearest blocked
+ *   obstacle cell only** (map borders are checked separately by [allowsCenter] / [allowsDiskClearance]),
+ *   partitioned into fixed `1024`-cell (`2 KB`) copy-on-write blocks so local fog/building deltas
+ *   clone only touched blocks instead of copying `245 KB` across `350x350` on every step:
  *   - `0`: cell itself is blocked
  *   - `1`: cell is passable and at least one 8-neighbor is blocked
  *   - `k`: all in-bounds cells within Chebyshev distance `<= k - 1` are passable
  *   - [MAX_CLEARANCE] (`32767`): no blocked cell exists within 32766 tiles (e.g. completely open map)
- * - [baseComponents] and [bandComponents] are computed lazily on first connectivity query so
- *   intermediate terrain snapshots that are never queried pay zero full-map BFS cost.
- *
- * Incremental updates ([withChangedCells]) copy the `ShortArray` and run a bounded local brushfire
- * pass over dirty neighborhoods without rescanning the entire map.
+ * - [baseComponents] and [bandComponents] are computed lazily on first connectivity query, carried
+ *   forward via exact canonical ID invariance checks on local obstacle additions, and bounded per
+ *   component AABB so [componentTouchesUnknown] inspects only the queried island's bounding box.
  */
 internal class TerrainClearanceField private constructor(
     val width: Int,
     val height: Int,
-    private val clearance: ShortArray,
-    precomputedBaseComponents: IntArray? = null,
+    private val chunks: Array<ShortArray>,
+    precomputedBaseComponents: ComponentTable? = null,
+    precomputedBandComponents: HashMap<Int, ComponentTable>? = null,
 ) {
+    internal class ComponentTable(
+        val chunks: Array<IntArray>,
+        val maxId: Int,
+        val minSeed: IntArray,
+        val bounds: IntArray,
+        val toBase: IntArray? = null,
+    ) {
+        fun get(index: Int): Int = chunks[index ushr CHUNK_SHIFT][index and CHUNK_MASK]
+    }
+
     private val componentCacheLock = Any()
     @Volatile
-    private var baseComponents: IntArray? = precomputedBaseComponents
+    private var baseComponents: ComponentTable? = precomputedBaseComponents
     @Volatile
     private var cachedFogStateRef: FogKnowledgeState? = null
     @Volatile
-    private var baseComponentTouchesUnknown: BooleanArray? = null
-    private var bandComponents: HashMap<Int, IntArray>? = null
-    private var bandToBaseComponent: HashMap<Int, IntArray>? = null
+    private var baseComponentTouchesState: ByteArray? = null
+    private var bandComponents: HashMap<Int, ComponentTable>? = precomputedBandComponents
 
     /**
      * Exact Chebyshev clearance in tile rings to the nearest blocked obstacle cell (excluding map
      * borders; map border containment is checked separately via [allowsCenter]).
      */
-    fun clearanceRings(col: Int, row: Int): Int =
-        clearance[row * width + col].toInt() and 0xFFFF
+    fun clearanceRings(col: Int, row: Int): Int {
+        val index = row * width + col
+        return chunks[index ushr CHUNK_SHIFT][index and CHUNK_MASK].toInt() and 0xFFFF
+    }
 
     fun clearanceRingsAt(index: Int): Int =
-        clearance[index].toInt() and 0xFFFF
+        chunks[index ushr CHUNK_SHIFT][index and CHUNK_MASK].toInt() and 0xFFFF
 
     /**
      * Returns true iff cell `(col, row)` is passable and its center `(col + 0.5)*tileWidth, (row + 0.5)*tileHeight`
@@ -53,7 +65,7 @@ internal class TerrainClearanceField private constructor(
     fun allowsCenter(col: Int, row: Int, tileWidth: Int, tileHeight: Int, radius: Double): Boolean {
         if (!radius.isFinite() || radius < 0.0) return false
         val idx = row * width + col
-        if (clearance[idx].toInt() == 0) return false
+        if (chunks[idx ushr CHUNK_SHIFT][idx and CHUNK_MASK].toInt() == 0) return false
         val cx = (col + 0.5) * tileWidth
         val cy = (row + 0.5) * tileHeight
         val mapW = width.toDouble() * tileWidth
@@ -74,41 +86,46 @@ internal class TerrainClearanceField private constructor(
         return clearanceRings(col, row) >= required
     }
 
-    private fun ensureBaseComponents(): IntArray {
+    private fun ensureBaseComponents(): ComponentTable {
         baseComponents?.let { return it }
         synchronized(componentCacheLock) {
             baseComponents?.let { return it }
-            val (comp, _) = computeComponents(width, height, clearance, 1)
-            baseComponents = comp
-            return comp
-        }
-    }
-
-    private fun ensureTouchesUnknownMask(fog: FogKnowledgeState): BooleanArray {
-        if (cachedFogStateRef === fog) {
-            baseComponentTouchesUnknown?.let { return it }
-        }
-        val comp = ensureBaseComponents()
-        synchronized(componentCacheLock) {
-            if (cachedFogStateRef === fog) {
-                baseComponentTouchesUnknown?.let { return it }
-            }
-            val mask = computeTouchesUnknownForFog(width, height, comp, fog)
-            baseComponentTouchesUnknown = mask
-            cachedFogStateRef = fog
-            return mask
+            val built = computeComponents(width, height, chunks, 1, null)
+            baseComponents = built
+            return built
         }
     }
 
     /**
-     * O(1) query (after a single O(W*H) lazy linear pass per [FogKnowledgeState] revision)
-     * returning whether base 4-connected passable component [baseCompId] (`>= 1`) contains or
-     * orthogonally borders any unexplored fog cell.
+     * O(1) cached per-component query (computed lazily over only [baseCompId]'s bounding box on first
+     * miss per [FogKnowledgeState]) returning whether base 4-connected passable component [baseCompId]
+     * (`>= 1`) contains or orthogonally borders any unexplored fog cell.
      */
     fun componentTouchesUnknown(baseCompId: Int, fog: FogKnowledgeState?): Boolean {
         if (fog == null || baseCompId <= 0) return false
-        val mask = ensureTouchesUnknownMask(fog)
-        return baseCompId < mask.size && mask[baseCompId]
+        val comp = ensureBaseComponents()
+        if (baseCompId > comp.maxId) return false
+
+        var stateArr = if (cachedFogStateRef === fog) baseComponentTouchesState else null
+        if (stateArr != null && baseCompId < stateArr.size) {
+            val cached = stateArr[baseCompId].toInt()
+            if (cached != 0) return cached == 2
+        }
+        synchronized(componentCacheLock) {
+            if (cachedFogStateRef !== fog || baseComponentTouchesState == null || baseComponentTouchesState!!.size <= comp.maxId) {
+                stateArr = ByteArray(comp.maxId + 1)
+                baseComponentTouchesState = stateArr
+                cachedFogStateRef = fog
+            } else {
+                stateArr = baseComponentTouchesState
+            }
+            val arr = checkNotNull(stateArr)
+            val existing = arr[baseCompId].toInt()
+            if (existing != 0) return existing == 2
+            val touches = computeSingleComponentTouchesUnknown(width, height, comp, baseCompId, fog)
+            arr[baseCompId] = if (touches) 2 else 1
+            return touches
+        }
     }
 
     /**
@@ -118,11 +135,9 @@ internal class TerrainClearanceField private constructor(
     fun bandComponentTouchesUnknown(minRings: Int, compId: Int, fog: FogKnowledgeState?): Boolean {
         if (fog == null || compId <= 0) return false
         if (minRings <= 1) return componentTouchesUnknown(compId, fog)
-        val baseId = synchronized(componentCacheLock) {
-            componentsForRings(minRings)
-            val mapping = bandToBaseComponent?.get(minRings) ?: return false
-            if (compId < mapping.size) mapping[compId] else 0
-        }
+        val table = componentsForRings(minRings)
+        val mapping = table.toBase ?: return false
+        val baseId = if (compId < mapping.size) mapping[compId] else 0
         return componentTouchesUnknown(baseId, fog)
     }
 
@@ -130,7 +145,7 @@ internal class TerrainClearanceField private constructor(
      * Returns the 4-connected component id for cell `(col, row)` on the base passability graph
      * (`clearance >= 1`), or `0` if blocked.
      */
-    fun componentId(col: Int, row: Int): Int = ensureBaseComponents()[row * width + col]
+    fun componentId(col: Int, row: Int): Int = ensureBaseComponents().get(row * width + col)
 
     /**
      * Returns the 4-connected component id for cell `(col, row)` under minimum Chebyshev ring
@@ -138,17 +153,12 @@ internal class TerrainClearanceField private constructor(
      */
     fun componentId(col: Int, row: Int, minRings: Int): Int {
         if (minRings <= 1) return componentId(col, row)
-        val table = componentsForRings(minRings)
-        return table[row * width + col]
+        return componentsForRings(minRings).get(row * width + col)
     }
 
     /**
      * Conservative O(1) 4-connected reachability test between `(startCol, startRow)` and
      * `(goalCol, goalRow)` on the base passability graph (`clearance >= 1`) or wider ring band.
-     *
-     * Does NOT reject border cells based on center-inset margins so units with `radius > tile/2`
-     * departing from legal off-center edge positions or arriving via `checkEverySegment` neighbor
-     * sweeps are never falsely rejected.
      */
     fun isConnected(startCol: Int, startRow: Int, goalCol: Int, goalRow: Int, minRings: Int = 1): Boolean {
         val sc = componentId(startCol, startRow, minRings)
@@ -156,44 +166,98 @@ internal class TerrainClearanceField private constructor(
         return sc == componentId(goalCol, goalRow, minRings)
     }
 
-    private fun componentsForRings(minRings: Int): IntArray {
+    private fun componentsForRings(minRings: Int): ComponentTable {
         val baseComp = ensureBaseComponents()
         synchronized(componentCacheLock) {
-            val map = bandComponents ?: HashMap<Int, IntArray>().also { bandComponents = it }
-            val existing = map[minRings]
-            if (existing != null) return existing
-            val (table, toBase) = computeComponents(width, height, clearance, minRings, baseComp)
+            val map = bandComponents ?: HashMap<Int, ComponentTable>(2).also { bandComponents = it }
+            map[minRings]?.let { return it }
+            val table = computeComponents(width, height, chunks, minRings, baseComp)
             map[minRings] = table
-            if (toBase != null) {
-                val baseMap = bandToBaseComponent ?: HashMap<Int, IntArray>().also { bandToBaseComponent = it }
-                baseMap[minRings] = toBase
-            }
             return table
         }
     }
 
-    /**
-     * Incrementally updates the Chebyshev clearance field after [changedIndices] flip their
-     * blocked state in [newBlocked]. Duplicate indices in [changedIndices] are handled safely;
-     * component tables remain lazy and are rebuilt only if connectivity is later queried.
-     */
     fun withChangedCells(
         newBlocked: BooleanArray,
+        changedIndices: IntArray,
+    ): TerrainClearanceField = withChangedCells(TopologyBitMask.fromBooleanArray(newBlocked), changedIndices)
+
+    /**
+     * Incrementally updates the Chebyshev clearance field after [changedIndices] flip their
+     * blocked state in [newBlocked]. Uses copy-on-write 1024-cell chunks and carries forward
+     * canonical component tables whenever local obstacle additions preserve component seeds & connectivity.
+     */
+    fun withChangedCells(
+        newBlocked: TopologyBitMask,
         changedIndices: IntArray,
     ): TerrainClearanceField {
         if (changedIndices.isEmpty()) return this
         val total = width * height
         if (changedIndices.size * 8 >= total) {
-            val rebuilt = computeChebyshevClearance(width, height, newBlocked)
-            return TerrainClearanceField(width, height, rebuilt, precomputedBaseComponents = null)
+            val rebuilt = computeChebyshevClearanceChunks(width, height, newBlocked)
+            return TerrainClearanceField(width, height, rebuilt)
         }
-        val nextClearance = clearance.copyOf()
-        incrementalUpdateClearance(width, height, newBlocked, nextClearance, changedIndices)
-        return TerrainClearanceField(width, height, nextClearance, precomputedBaseComponents = null)
+        val nextChunks = incrementalUpdateClearanceChunked(width, height, newBlocked, chunks, changedIndices)
+        val priorBase = baseComponents
+        val nextBase = if (priorBase != null && changedIndices.size <= MAX_COMPONENT_INCREMENTAL_DELTA) {
+            tryUpdateComponentsOnThresholdDrop(
+                width = width,
+                height = height,
+                prior = priorBase,
+                candidateIndices = changedIndices,
+                candidateCount = changedIndices.size,
+                isNowPassable = { idx -> !newBlocked[idx] },
+            )
+        } else null
+
+        var nextBands: HashMap<Int, ComponentTable>? = null
+        if (nextBase != null && changedIndices.size <= MAX_BAND_INCREMENTAL_DELTA) {
+            val priorBandsSnapshot = synchronized(componentCacheLock) {
+                bandComponents?.entries?.toList()
+            }
+            if (!priorBandsSnapshot.isNullOrEmpty()) {
+                val scratch = scratchPool.get()
+                for ((rings, priorTable) in priorBandsSnapshot) {
+                    if (rings !in 2..MAX_INCREMENTAL_BAND_RINGS) continue
+                    val halo = rings - 1
+                    val candCount = collectThresholdCandidates(width, height, changedIndices, halo, scratch)
+                    if (candCount < 0) continue
+                    val updatedBand = tryUpdateComponentsOnThresholdDrop(
+                        width = width,
+                        height = height,
+                        prior = priorTable,
+                        candidateIndices = scratch.candBuf,
+                        candidateCount = candCount,
+                        isNowPassable = { idx ->
+                            (nextChunks[idx ushr CHUNK_SHIFT][idx and CHUNK_MASK].toInt() and 0xFFFF) >= rings
+                        },
+                    )
+                    if (updatedBand != null) {
+                        val map = nextBands ?: HashMap<Int, ComponentTable>(priorBandsSnapshot.size).also { nextBands = it }
+                        map[rings] = updatedBand
+                    }
+                }
+            }
+        }
+
+        return TerrainClearanceField(
+            width = width,
+            height = height,
+            chunks = nextChunks,
+            precomputedBaseComponents = nextBase,
+            precomputedBandComponents = nextBands,
+        )
     }
 
     companion object {
         const val MAX_CLEARANCE: Int = 32_767
+        private const val CHUNK_SHIFT: Int = 10
+        private const val CHUNK_SIZE: Int = 1 shl CHUNK_SHIFT
+        private const val CHUNK_MASK: Int = CHUNK_SIZE - 1
+        private const val MAX_COMPONENT_INCREMENTAL_DELTA: Int = 128
+        private const val MAX_BAND_INCREMENTAL_DELTA: Int = 64
+        private const val MAX_INCREMENTAL_BAND_RINGS: Int = 6
+        private const val LOCAL_CONNECTIVITY_BFS_LIMIT: Int = 512
 
         private class BrushfireScratch {
             var queue: IntArray = IntArray(256)
@@ -201,12 +265,36 @@ internal class TerrainClearanceField private constructor(
             var oldVal: ShortArray = ShortArray(0)
             var hCells: IntArray = IntArray(256)
             var hVals: IntArray = IntArray(256)
+            var markStamp: IntArray = IntArray(0)
+            var currentStamp: Int = 0
+            var candBuf: IntArray = IntArray(256)
+            var clusterBuf: IntArray = IntArray(128)
+            var neighborBuf: IntArray = IntArray(256)
+
+            fun ensureStampBudget(totalCells: Int, requiredStamps: Int) {
+                if (markStamp.size < totalCells) {
+                    markStamp = IntArray(totalCells)
+                    currentStamp = 0
+                } else if (currentStamp < 0 || currentStamp > Int.MAX_VALUE - requiredStamps) {
+                    markStamp.fill(0)
+                    currentStamp = 0
+                }
+            }
+
+            fun nextStampUnchecked(): Int = ++currentStamp
 
             fun ensureQueueCapacity(required: Int) {
                 if (required <= queue.size) return
                 var cap = queue.size.coerceAtLeast(256)
                 while (cap < required) cap = cap shl 1
                 queue = queue.copyOf(cap)
+            }
+
+            fun ensureCandCapacity(required: Int) {
+                if (required <= candBuf.size) return
+                var cap = candBuf.size.coerceAtLeast(256)
+                while (cap < required) cap = cap shl 1
+                candBuf = candBuf.copyOf(cap)
             }
 
             fun ensureRaiseMasks(n: Int) {
@@ -227,16 +315,39 @@ internal class TerrainClearanceField private constructor(
 
         private val scratchPool: ThreadLocal<BrushfireScratch> = ThreadLocal.withInitial { BrushfireScratch() }
 
-        fun build(width: Int, height: Int, blocked: BooleanArray): TerrainClearanceField {
-            val clearance = computeChebyshevClearance(width, height, blocked)
-            return TerrainClearanceField(width, height, clearance, precomputedBaseComponents = null)
+        internal fun forceScratchStampNearWrapForTest(totalCells: Int, stampValue: Int) {
+            val scratch = scratchPool.get()
+            if (scratch.markStamp.size < totalCells) {
+                scratch.markStamp = IntArray(totalCells)
+            } else {
+                scratch.markStamp.fill(0)
+            }
+            scratch.currentStamp = stampValue
+        }
+
+        fun build(width: Int, height: Int, blocked: BooleanArray): TerrainClearanceField =
+            build(width, height, TopologyBitMask.fromBooleanArray(blocked))
+
+        fun build(width: Int, height: Int, blocked: TopologyBitMask): TerrainClearanceField {
+            val chunks = computeChebyshevClearanceChunks(width, height, blocked)
+            return TerrainClearanceField(width, height, chunks)
+        }
+
+        private fun packShortChunks(flat: ShortArray): Array<ShortArray> {
+            val total = flat.size
+            val chunkCount = (total + CHUNK_SIZE - 1) ushr CHUNK_SHIFT
+            return Array(chunkCount) { cIdx ->
+                val start = cIdx shl CHUNK_SHIFT
+                val end = min(total, start + CHUNK_SIZE)
+                flat.copyOfRange(start, end)
+            }
         }
 
         /**
-         * Two-pass exact Chebyshev (L-infinity) distance transform to nearest blocked cell in O(W*H)
-         * with zero heap allocations beyond the single output [ShortArray].
+         * Two-pass exact Chebyshev (L-infinity) distance transform to nearest blocked cell in O(W*H),
+         * packed into 1024-cell COW chunks.
          */
-        private fun computeChebyshevClearance(width: Int, height: Int, blocked: BooleanArray): ShortArray {
+        private fun computeChebyshevClearanceChunks(width: Int, height: Int, blocked: TopologyBitMask): Array<ShortArray> {
             val n = width * height
             val dist = ShortArray(n)
             val inf = MAX_CLEARANCE
@@ -297,24 +408,22 @@ internal class TerrainClearanceField private constructor(
                     dist[idx] = best.coerceAtMost(inf).toShort()
                 }
             }
-            return dist
+            return packShortChunks(dist)
         }
 
         /**
-         * Exact local incremental brushfire update for Chebyshev clearance:
-         * 1. Phase A (newly unblocked): deduplicates seeds, invalidates the local dependent cone
-         *    (`nd == curOld + 1`, guarded against `curOld >= inf`), and re-seeds from all intact
-         *    non-invalidated neighbors around the perimeter using a primitive min-heap.
-         * 2. Phase B (newly blocked): deduplicates seeds (`dist != 0`), drops them to 0, and runs
-         *    a monotone 8-neighbor BFS wave relaxing any neighbor whose clearance exceeds `d + 1`.
+         * Exact local incremental brushfire update over copy-on-write 1024-cell chunks:
+         * - Clones only chunks whose clearance values actually mutate;
+         * - If a wave on a vast empty map expands past `n ushr 2` cells, seamlessly switches to the
+         *   cache-linear 2-pass sweep (`computeChebyshevClearanceChunks`) for exact bit-for-bit parity.
          */
-        private fun incrementalUpdateClearance(
+        private fun incrementalUpdateClearanceChunked(
             width: Int,
             height: Int,
-            blocked: BooleanArray,
-            dist: ShortArray,
+            blocked: TopologyBitMask,
+            priorChunks: Array<ShortArray>,
             changedIndices: IntArray,
-        ) {
+        ): Array<ShortArray> {
             val n = width * height
             val inf = MAX_CLEARANCE
             var hasLower = false
@@ -322,6 +431,24 @@ internal class TerrainClearanceField private constructor(
             for (idx in changedIndices) {
                 if (blocked[idx]) hasLower = true else hasRaise = true
             }
+            val nextChunks = priorChunks.clone()
+            val clonedChunk = BooleanArray(nextChunks.size)
+            val fallbackWaveLimit = max(512, n ushr 2)
+
+            fun getDist(idx: Int): Int =
+                nextChunks[idx ushr CHUNK_SHIFT][idx and CHUNK_MASK].toInt() and 0xFFFF
+
+            fun setDist(idx: Int, value: Int) {
+                val cIdx = idx ushr CHUNK_SHIFT
+                var chunk = nextChunks[cIdx]
+                if (!clonedChunk[cIdx]) {
+                    chunk = chunk.copyOf()
+                    nextChunks[cIdx] = chunk
+                    clonedChunk[cIdx] = true
+                }
+                chunk[idx and CHUNK_MASK] = value.toShort()
+            }
+
             val scratch = scratchPool.get()
 
             // Phase A: handle newly unblocked cells (raise clearance in affected cone)
@@ -338,14 +465,18 @@ internal class TerrainClearanceField private constructor(
                 }
 
                 for (idx in changedIndices) {
-                    if (!blocked[idx] && !invalidated[idx] && (dist[idx].toInt() and 0xFFFF) == 0) {
+                    if (!blocked[idx] && !invalidated[idx] && getDist(idx) == 0) {
                         oldVal[idx] = 0
-                        dist[idx] = inf.toShort()
+                        setDist(idx, inf)
                         invalidated[idx] = true
                         enqueueRaise(idx)
                     }
                 }
                 while (head < tail) {
+                    if (tail > fallbackWaveLimit) {
+                        for (k in 0 until tail) invalidated[scratch.queue[k]] = false
+                        return computeChebyshevClearanceChunks(width, height, blocked)
+                    }
                     val cur = scratch.queue[head++]
                     val curOld = oldVal[cur].toInt() and 0xFFFF
                     if (curOld >= inf) continue
@@ -361,10 +492,10 @@ internal class TerrainClearanceField private constructor(
                         for (nx in minX..maxX) {
                             val ni = rowOff + nx
                             if (ni == cur || invalidated[ni] || blocked[ni]) continue
-                            val nd = dist[ni].toInt() and 0xFFFF
+                            val nd = getDist(ni)
                             if (nd == nextTarget) {
-                                oldVal[ni] = dist[ni]
-                                dist[ni] = inf.toShort()
+                                oldVal[ni] = nd.toShort()
+                                setDist(ni, inf)
                                 invalidated[ni] = true
                                 enqueueRaise(ni)
                             }
@@ -429,18 +560,18 @@ internal class TerrainClearanceField private constructor(
                             for (nx in minX..maxX) {
                                 val ni = rowOff + nx
                                 if (ni == cur || invalidated[ni]) continue
-                                val nd = (dist[ni].toInt() and 0xFFFF) + 1
+                                val nd = getDist(ni) + 1
                                 if (nd < best) best = nd
                             }
                         }
                         if (best < inf) {
-                            dist[cur] = best.toShort()
+                            setDist(cur, best)
                             pushGrow(cur, best)
                         }
                     }
                     while (heapSize > 0) {
                         val cur = popGrow()
-                        val cd = dist[cur].toInt() and 0xFFFF
+                        val cd = getDist(cur)
                         val nd = cd + 1
                         if (nd >= inf) continue
                         val cx = cur % width
@@ -454,8 +585,8 @@ internal class TerrainClearanceField private constructor(
                             for (nx in minX..maxX) {
                                 val ni = rowOff + nx
                                 if (ni == cur || !invalidated[ni]) continue
-                                if (nd < (dist[ni].toInt() and 0xFFFF)) {
-                                    dist[ni] = nd.toShort()
+                                if (nd < getDist(ni)) {
+                                    setDist(ni, nd)
                                     pushGrow(ni, nd)
                                 }
                             }
@@ -476,14 +607,17 @@ internal class TerrainClearanceField private constructor(
                     scratch.queue[tail++] = cell
                 }
                 for (idx in changedIndices) {
-                    if (blocked[idx] && (dist[idx].toInt() and 0xFFFF) != 0) {
-                        dist[idx] = 0
+                    if (blocked[idx] && getDist(idx) != 0) {
+                        setDist(idx, 0)
                         enqueueLower(idx)
                     }
                 }
                 while (head < tail) {
+                    if (tail > fallbackWaveLimit) {
+                        return computeChebyshevClearanceChunks(width, height, blocked)
+                    }
                     val cur = scratch.queue[head++]
-                    val nd = (dist[cur].toInt() and 0xFFFF) + 1
+                    val nd = getDist(cur) + 1
                     val cx = cur % width
                     val cy = cur / width
                     val minY = max(0, cy - 1)
@@ -495,40 +629,248 @@ internal class TerrainClearanceField private constructor(
                         for (nx in minX..maxX) {
                             val ni = rowOff + nx
                             if (ni == cur) continue
-                            if (nd < (dist[ni].toInt() and 0xFFFF)) {
-                                dist[ni] = nd.toShort()
+                            if (nd < getDist(ni)) {
+                                setDist(ni, nd)
                                 enqueueLower(ni)
                             }
                         }
                     }
                 }
             }
+            return nextChunks
+        }
+
+        private fun collectThresholdCandidates(
+            width: Int,
+            height: Int,
+            changedIndices: IntArray,
+            halo: Int,
+            scratch: BrushfireScratch,
+        ): Int {
+            val total = width * height
+            scratch.ensureStampBudget(total, requiredStamps = 4)
+            val stamp = scratch.nextStampUnchecked()
+            val marks = scratch.markStamp
+            var count = 0
+            for (center in changedIndices) {
+                val cx = center % width
+                val cy = center / width
+                val rLo = max(0, cy - halo)
+                val rHi = min(height - 1, cy + halo)
+                val cLo = max(0, cx - halo)
+                val cHi = min(width - 1, cx + halo)
+                for (r in rLo..rHi) {
+                    val base = r * width
+                    for (c in cLo..cHi) {
+                        val idx = base + c
+                        if (marks[idx] != stamp) {
+                            marks[idx] = stamp
+                            if (count >= MAX_COMPONENT_INCREMENTAL_DELTA) return -1
+                            scratch.ensureCandCapacity(count + 1)
+                            scratch.candBuf[count++] = idx
+                        }
+                    }
+                }
+            }
+            return count
         }
 
         /**
-         * Iterative primitive-array BFS labeling 4-connected passable components (`clearance >= minRings`).
-         * Zero per-cell object allocations.
+         * Exact canonical component ID carry-forward under pure passable->blocked drops (`S_-`):
+         * - If zero candidate cells flipped passability, returns [prior] with 0 allocations;
+         * - If any cell flipped blocked->passable, returns `null` (recomputed lazily on demand);
+         * - If all flipped cells `S_-` went passable->blocked, verifies:
+         *   (a) no `u in S_-` equals `prior.minSeed[oldComp]` (so every surviving component retains
+         *       its exact minimum-index seed and canonical row-major ID `1..maxId`), and
+         *   (b) for each 4-connected cluster `K` of `S_-`, all surviving passable 4-neighbors of `K`
+         *       remain mutually 4-connected within [LOCAL_CONNECTIVITY_BFS_LIMIT] steps.
+         */
+        private inline fun tryUpdateComponentsOnThresholdDrop(
+            width: Int,
+            height: Int,
+            prior: ComponentTable,
+            candidateIndices: IntArray,
+            candidateCount: Int,
+            isNowPassable: (Int) -> Boolean,
+        ): ComponentTable? {
+            if (candidateCount == 0) return prior
+            val total = width * height
+            val scratch = scratchPool.get()
+            // Reserve up-front stamp budget for dropStamp + visitedDropStamp + up to 2 stamps per dropped cluster,
+            // guaranteeing zero mid-algorithm `markStamp.fill(0)` wraparound!
+            scratch.ensureStampBudget(total, requiredStamps = 2 * MAX_COMPONENT_INCREMENTAL_DELTA + 8)
+            val dropStamp = scratch.nextStampUnchecked()
+            val marks = scratch.markStamp
+            val dropped = scratch.clusterBuf
+            var droppedCount = 0
+
+            for (i in 0 until candidateCount) {
+                val idx = candidateIndices[i]
+                if (marks[idx] == dropStamp) continue
+                val wasPassable = prior.get(idx) != 0
+                val nowPassable = isNowPassable(idx)
+                if (wasPassable == nowPassable) continue
+                if (nowPassable) {
+                    // Newly passable cell may merge components or introduce a new canonical seed.
+                    return null
+                }
+                val oldComp = prior.get(idx)
+                if (idx == prior.minSeed[oldComp]) {
+                    // Minimum-index seed cell of component was removed; canonical ordering could shift.
+                    return null
+                }
+                if (droppedCount >= dropped.size) return null
+                marks[idx] = dropStamp
+                dropped[droppedCount++] = idx
+            }
+            if (droppedCount == 0) return prior
+
+            // Group `S_-` into 4-connected clusters and verify surviving 4-neighbors of each cluster stay connected.
+            val visitedDropStamp = scratch.nextStampUnchecked()
+            for (i in 0 until droppedCount) {
+                val startDrop = dropped[i]
+                if (marks[startDrop] != dropStamp) continue
+                marks[startDrop] = visitedDropStamp
+                var qHead = 0
+                var qTail = 0
+                scratch.queue[qTail++] = startDrop
+                var nbCount = 0
+                val nbStamp = scratch.nextStampUnchecked()
+
+                while (qHead < qTail) {
+                    val u = scratch.queue[qHead++]
+                    val ux = u % width
+                    val uy = u / width
+                    for (dir in 0 until 4) {
+                        val nx = ux + ORTHO_DX[dir]
+                        val ny = uy + ORTHO_DY[dir]
+                        if (nx !in 0 until width || ny !in 0 until height) continue
+                        val ni = ny * width + nx
+                        val m = marks[ni]
+                        if (m == dropStamp) {
+                            marks[ni] = visitedDropStamp
+                            scratch.queue[qTail++] = ni
+                        } else if (m != visitedDropStamp && m != nbStamp && isNowPassable(ni)) {
+                            if (nbCount >= scratch.neighborBuf.size) return null
+                            marks[ni] = nbStamp
+                            scratch.neighborBuf[nbCount++] = ni
+                        }
+                    }
+                }
+
+                if (nbCount >= 2) {
+                    // Verify all `nbCount` surviving neighbors are mutually 4-connected in `isNowPassable`.
+                    val bfsStamp = scratch.nextStampUnchecked()
+                    val root = scratch.neighborBuf[0]
+                    var remainingTargets = nbCount - 1
+                    marks[root] = bfsStamp
+                    var bHead = 0
+                    var bTail = 0
+                    scratch.queue[bTail++] = root
+                    while (bHead < bTail && remainingTargets > 0) {
+                        if (bTail >= LOCAL_CONNECTIVITY_BFS_LIMIT) return null
+                        val cur = scratch.queue[bHead++]
+                        val cx = cur % width
+                        val cy = cur / width
+                        for (dir in 0 until 4) {
+                            val nx = cx + ORTHO_DX[dir]
+                            val ny = cy + ORTHO_DY[dir]
+                            if (nx !in 0 until width || ny !in 0 until height) continue
+                            val ni = ny * width + nx
+                            val prevMark = marks[ni]
+                            if (prevMark == bfsStamp || !isNowPassable(ni)) continue
+                            if (prevMark == nbStamp) {
+                                remainingTargets--
+                                if (remainingTargets == 0) break
+                            }
+                            marks[ni] = bfsStamp
+                            scratch.ensureQueueCapacity(bTail + 1)
+                            scratch.queue[bTail++] = ni
+                        }
+                    }
+                    if (remainingTargets > 0) return null
+                }
+            }
+
+            // All cluster invariants hold: COW-clone ONLY chunks containing dropped cells and zero them out!
+            val nextCompChunks = prior.chunks.clone()
+            var lastClonedIdx = -1
+            val clonedFlags = if (droppedCount > 1) BooleanArray(nextCompChunks.size) else null
+            for (i in 0 until droppedCount) {
+                val u = dropped[i]
+                val cIdx = u ushr CHUNK_SHIFT
+                if (clonedFlags != null) {
+                    if (!clonedFlags[cIdx]) {
+                        nextCompChunks[cIdx] = nextCompChunks[cIdx].copyOf()
+                        clonedFlags[cIdx] = true
+                    }
+                } else if (cIdx != lastClonedIdx) {
+                    nextCompChunks[cIdx] = nextCompChunks[cIdx].copyOf()
+                    lastClonedIdx = cIdx
+                }
+                nextCompChunks[cIdx][u and CHUNK_MASK] = 0
+            }
+            return ComponentTable(
+                chunks = nextCompChunks,
+                maxId = prior.maxId,
+                minSeed = prior.minSeed,
+                bounds = prior.bounds,
+                toBase = prior.toBase,
+            )
+        }
+
+        /**
+         * Iterative primitive-array BFS labeling 4-connected passable components (`clearance >= minRings`),
+         * reusing thread-local BFS queue scratch and recording exact `minSeed` & component AABB `bounds`.
          */
         private fun computeComponents(
             width: Int,
             height: Int,
-            clearance: ShortArray,
+            clearanceChunks: Array<ShortArray>,
             minRings: Int,
-            baseComponents: IntArray? = null,
-        ): Pair<IntArray, IntArray?> {
+            baseComponents: ComponentTable? = null,
+        ): ComponentTable {
             val n = width * height
-            val comp = IntArray(n)
-            val queue = IntArray(n)
+            val chunkCount = (n + CHUNK_SIZE - 1) ushr CHUNK_SHIFT
+            val compChunks = Array(chunkCount) { cIdx ->
+                val start = cIdx shl CHUNK_SHIFT
+                IntArray(min(n, start + CHUNK_SIZE) - start)
+            }
+            val scratch = scratchPool.get()
+            scratch.ensureQueueCapacity(n)
+            val queue = scratch.queue
+
+            var minSeed = IntArray(16)
+            var bounds = IntArray(64)
             var toBase = if (baseComponents != null) IntArray(16) else null
             var nextId = 0
+
             for (start in 0 until n) {
-                if (comp[start] != 0 || (clearance[start].toInt() and 0xFFFF) < minRings) continue
+                val scIdx = start ushr CHUNK_SHIFT
+                val sOff = start and CHUNK_MASK
+                if (compChunks[scIdx][sOff] != 0 ||
+                    (clearanceChunks[scIdx][sOff].toInt() and 0xFFFF) < minRings
+                ) continue
+
                 val id = ++nextId
+                if (id >= minSeed.size) {
+                    val nextCap = minSeed.size shl 1
+                    minSeed = minSeed.copyOf(nextCap)
+                    bounds = bounds.copyOf(nextCap * 4)
+                }
+                minSeed[id] = start
                 if (toBase != null && baseComponents != null) {
                     if (id >= toBase.size) toBase = toBase.copyOf(toBase.size shl 1)
-                    toBase[id] = baseComponents[start]
+                    toBase[id] = baseComponents.get(start)
                 }
-                comp[start] = id
+                val startX = start % width
+                val startY = start / width
+                var minCol = startX
+                var maxCol = startX
+                var minRow = startY
+                var maxRow = startY
+
+                compChunks[scIdx][sOff] = id
                 var head = 0
                 var tail = 0
                 queue[tail++] = start
@@ -536,74 +878,85 @@ internal class TerrainClearanceField private constructor(
                     val cur = queue[head++]
                     val cx = cur % width
                     val cy = cur / width
+                    if (cx < minCol) minCol = cx else if (cx > maxCol) maxCol = cx
+                    if (cy < minRow) minRow = cy else if (cy > maxRow) maxRow = cy
+
                     if (cy > 0) {
                         val ni = cur - width
-                        if (comp[ni] == 0 && (clearance[ni].toInt() and 0xFFFF) >= minRings) {
-                            comp[ni] = id; queue[tail++] = ni
+                        val nc = ni ushr CHUNK_SHIFT
+                        val no = ni and CHUNK_MASK
+                        if (compChunks[nc][no] == 0 && (clearanceChunks[nc][no].toInt() and 0xFFFF) >= minRings) {
+                            compChunks[nc][no] = id; queue[tail++] = ni
                         }
                     }
                     if (cx > 0) {
                         val ni = cur - 1
-                        if (comp[ni] == 0 && (clearance[ni].toInt() and 0xFFFF) >= minRings) {
-                            comp[ni] = id; queue[tail++] = ni
+                        val nc = ni ushr CHUNK_SHIFT
+                        val no = ni and CHUNK_MASK
+                        if (compChunks[nc][no] == 0 && (clearanceChunks[nc][no].toInt() and 0xFFFF) >= minRings) {
+                            compChunks[nc][no] = id; queue[tail++] = ni
                         }
                     }
                     if (cx + 1 < width) {
                         val ni = cur + 1
-                        if (comp[ni] == 0 && (clearance[ni].toInt() and 0xFFFF) >= minRings) {
-                            comp[ni] = id; queue[tail++] = ni
+                        val nc = ni ushr CHUNK_SHIFT
+                        val no = ni and CHUNK_MASK
+                        if (compChunks[nc][no] == 0 && (clearanceChunks[nc][no].toInt() and 0xFFFF) >= minRings) {
+                            compChunks[nc][no] = id; queue[tail++] = ni
                         }
                     }
                     if (cy + 1 < height) {
                         val ni = cur + width
-                        if (comp[ni] == 0 && (clearance[ni].toInt() and 0xFFFF) >= minRings) {
-                            comp[ni] = id; queue[tail++] = ni
+                        val nc = ni ushr CHUNK_SHIFT
+                        val no = ni and CHUNK_MASK
+                        if (compChunks[nc][no] == 0 && (clearanceChunks[nc][no].toInt() and 0xFFFF) >= minRings) {
+                            compChunks[nc][no] = id; queue[tail++] = ni
                         }
                     }
                 }
+                val bOff = id shl 2
+                bounds[bOff] = minCol
+                bounds[bOff + 1] = maxCol
+                bounds[bOff + 2] = minRow
+                bounds[bOff + 3] = maxRow
             }
-            return comp to toBase?.copyOf(nextId + 1)
+            return ComponentTable(
+                chunks = compChunks,
+                maxId = nextId,
+                minSeed = minSeed.copyOf(nextId + 1),
+                bounds = bounds.copyOf((nextId + 1) * 4),
+                toBase = toBase?.copyOf(nextId + 1),
+            )
         }
 
-        private fun computeTouchesUnknownForFog(
+        private fun computeSingleComponentTouchesUnknown(
             width: Int,
             height: Int,
-            comp: IntArray,
+            comp: ComponentTable,
+            targetId: Int,
             fog: FogKnowledgeState,
-        ): BooleanArray {
-            val n = width * height
-            var maxId = 0
-            for (i in 0 until n) {
-                val id = comp[i]
-                if (id > maxId) maxId = id
-            }
-            val touches = BooleanArray(maxId + 1)
-            for (y in 0 until height) {
+        ): Boolean {
+            val bOff = targetId shl 2
+            val rLo = max(0, comp.bounds[bOff + 2] - 1)
+            val rHi = min(height - 1, comp.bounds[bOff + 3] + 1)
+            val cLo = max(0, comp.bounds[bOff] - 1)
+            val cHi = min(width - 1, comp.bounds[bOff + 1] + 1)
+            for (y in rLo..rHi) {
                 val rowOff = y * width
-                for (x in 0 until width) {
+                for (x in cLo..cHi) {
                     if (!fog.isUnknownBaseCell(x, y)) continue
                     val idx = rowOff + x
-                    val ownId = comp[idx]
-                    if (ownId > 0) touches[ownId] = true
-                    if (y > 0) {
-                        val upId = comp[idx - width]
-                        if (upId > 0) touches[upId] = true
-                    }
-                    if (x > 0) {
-                        val leftId = comp[idx - 1]
-                        if (leftId > 0) touches[leftId] = true
-                    }
-                    if (x + 1 < width) {
-                        val rightId = comp[idx + 1]
-                        if (rightId > 0) touches[rightId] = true
-                    }
-                    if (y + 1 < height) {
-                        val downId = comp[idx + width]
-                        if (downId > 0) touches[downId] = true
-                    }
+                    if (comp.get(idx) == targetId) return true
+                    if (y > 0 && comp.get(idx - width) == targetId) return true
+                    if (x > 0 && comp.get(idx - 1) == targetId) return true
+                    if (x + 1 < width && comp.get(idx + 1) == targetId) return true
+                    if (y + 1 < height && comp.get(idx + width) == targetId) return true
                 }
             }
-            return touches
+            return false
         }
+
+        private val ORTHO_DX = intArrayOf(0, 1, 0, -1)
+        private val ORTHO_DY = intArrayOf(-1, 0, 1, 0)
     }
 }

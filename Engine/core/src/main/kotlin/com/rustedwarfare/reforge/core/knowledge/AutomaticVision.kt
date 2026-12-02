@@ -14,12 +14,21 @@ class VisionSnapshot private constructor(
     val worldId: String,
     val playerId: String,
     val epoch: Long,
-    val basicCells: List<VisionCell>,
-    val effectiveCells: List<VisionCell>,
+    eagerBasicCells: List<VisionCell>?,
+    eagerEffectiveCells: List<VisionCell>?,
     internal val basicAreaRef: VisionArea?,
     internal val effectiveAreaRef: VisionArea?,
     private val legacy: Set<Long>?,
 ) {
+    val basicCells: List<VisionCell>
+        get() = eagerBasicCellsField ?: checkNotNull(basicAreaRef).cells
+
+    val effectiveCells: List<VisionCell>
+        get() = eagerEffectiveCellsField ?: checkNotNull(effectiveAreaRef).cells
+
+    private val eagerBasicCellsField: List<VisionCell>? = eagerBasicCells
+    private val eagerEffectiveCellsField: List<VisionCell>? = eagerEffectiveCells
+
     internal constructor(
         worldId: String,
         playerId: String,
@@ -44,7 +53,7 @@ class VisionSnapshot private constructor(
         private fun cellKey(column: Int, row: Int): Long = (row.toLong() shl 32) or (column.toLong() and 0xffffffffL)
         private fun legacyIndex(cells: List<VisionCell>): Set<Long> = cells.mapTo(HashSet()) { cellKey(it.column, it.row) }
         fun owned(worldId: String, playerId: String, epoch: Long, basic: VisionArea, effective: VisionArea) =
-            VisionSnapshot(worldId, playerId, epoch, basic.cells, effective.cells, basic, effective, null)
+            VisionSnapshot(worldId, playerId, epoch, null, null, basic, effective, null)
     }
 }
 
@@ -80,6 +89,57 @@ internal class QuantizedVisionSource(
             val rowBase = (topRow + i) * width
             for (col in colMin..colMax) {
                 consume(rowBase + col)
+            }
+        }
+    }
+
+    /**
+     * Applies `(this - previous) * weight` directly to [editor] row-by-row, touching ONLY crescent
+     * boundary cells whose span endpoints shifted instead of rescanning the entire `O(R^2)` interior.
+     */
+    fun applyDifferenceFrom(previous: QuantizedVisionSource, width: Int, weight: Int, editor: VisionCoverage.Editor) {
+        if (weight == 0 || this == previous) return
+        val pSpans = previous.packedRowSpans
+        val nSpans = this.packedRowSpans
+        val pTop = previous.topRow
+        val pBot = pTop + pSpans.size - 1
+        val nTop = this.topRow
+        val nBot = nTop + nSpans.size - 1
+        val minRow = minOf(pTop, nTop)
+        val maxRow = maxOf(pBot, nBot)
+        for (row in minRow..maxRow) {
+            val pSpan = if (row in pTop..pBot) pSpans[row - pTop] else EMPTY_SPAN
+            val nSpan = if (row in nTop..nBot) nSpans[row - nTop] else EMPTY_SPAN
+            if (pSpan == nSpan) continue
+            val rowBase = row * width
+            if (pSpan == EMPTY_SPAN) {
+                val nMin = (nSpan shr 32).toInt()
+                val nMax = nSpan.toInt()
+                for (col in nMin..nMax) editor.add(rowBase + col, weight)
+            } else if (nSpan == EMPTY_SPAN) {
+                val pMin = (pSpan shr 32).toInt()
+                val pMax = pSpan.toInt()
+                for (col in pMin..pMax) editor.add(rowBase + col, -weight)
+            } else {
+                val pMin = (pSpan shr 32).toInt()
+                val pMax = pSpan.toInt()
+                val nMin = (nSpan shr 32).toInt()
+                val nMax = nSpan.toInt()
+                if (pMax < nMin || nMax < pMin) {
+                    for (col in pMin..pMax) editor.add(rowBase + col, -weight)
+                    for (col in nMin..nMax) editor.add(rowBase + col, weight)
+                } else {
+                    if (nMin < pMin) {
+                        for (col in nMin until pMin) editor.add(rowBase + col, weight)
+                    } else if (pMin < nMin) {
+                        for (col in pMin until nMin) editor.add(rowBase + col, -weight)
+                    }
+                    if (nMax > pMax) {
+                        for (col in (pMax + 1)..nMax) editor.add(rowBase + col, weight)
+                    } else if (pMax > nMax) {
+                        for (col in (nMax + 1)..pMax) editor.add(rowBase + col, -weight)
+                    }
+                }
             }
         }
     }
@@ -287,36 +347,66 @@ internal object AutomaticVision {
             VisionOwner(it, VisionArea.empty(width, height, it))
         }
         val emptyCoverage = empty.coverage
-        val before = HashMap<QuantizedVisionSource, Int>((prior?.quantizedSources?.size ?: 0) * 2 + 4)
-        if (prior != null) {
-            for (qs in prior.quantizedSources) before[qs] = (before[qs] ?: 0) + 1
-        }
-        val after = HashMap<QuantizedVisionSource, Int>(quantized.size * 2 + 4)
-        for (qs in quantized) after[qs] = (after[qs] ?: 0) + 1
         val deltasByOwner = HashMap<String, MutableList<Pair<QuantizedVisionSource, Int>>>(players.size * 2)
-        for ((qs, count) in before) {
-            val nextCount = after[qs] ?: 0
-            if (count > nextCount) {
-                deltasByOwner.getOrPut(qs.owner) { ArrayList() }.add(qs to (nextCount - count))
+        var movedByOwner: HashMap<String, MutableList<Pair<QuantizedVisionSource, QuantizedVisionSource>>>? = null
+        if (prior != null && prior.quantizedSources.size == quantized.size) {
+            val prevList = prior.quantizedSources
+            for (i in quantized.indices) {
+                val oldQs = prevList[i]
+                val newQs = quantized[i]
+                if (oldQs == newQs) continue
+                if (oldQs.owner == newQs.owner) {
+                    val map = movedByOwner ?: HashMap<String, MutableList<Pair<QuantizedVisionSource, QuantizedVisionSource>>>(players.size * 2).also { movedByOwner = it }
+                    map.getOrPut(newQs.owner) { ArrayList() }.add(oldQs to newQs)
+                } else {
+                    deltasByOwner.getOrPut(oldQs.owner) { ArrayList() }.add(oldQs to -1)
+                    deltasByOwner.getOrPut(newQs.owner) { ArrayList() }.add(newQs to 1)
+                }
             }
-        }
-        for ((qs, count) in after) {
-            val prevCount = before[qs] ?: 0
-            if (count > prevCount) {
-                deltasByOwner.getOrPut(qs.owner) { ArrayList() }.add(qs to (count - prevCount))
+        } else {
+            val before = HashMap<QuantizedVisionSource, Int>((prior?.quantizedSources?.size ?: 0) * 2 + 4)
+            if (prior != null) {
+                for (qs in prior.quantizedSources) before[qs] = (before[qs] ?: 0) + 1
+            }
+            val after = HashMap<QuantizedVisionSource, Int>(quantized.size * 2 + 4)
+            for (qs in quantized) after[qs] = (after[qs] ?: 0) + 1
+            for ((qs, count) in before) {
+                val nextCount = after[qs] ?: 0
+                if (count > nextCount) {
+                    deltasByOwner.getOrPut(qs.owner) { ArrayList() }.add(qs to (nextCount - count))
+                }
+            }
+            for ((qs, count) in after) {
+                val prevCount = before[qs] ?: 0
+                if (count > prevCount) {
+                    deltasByOwner.getOrPut(qs.owner) { ArrayList() }.add(qs to (count - prevCount))
+                }
             }
         }
         val basic = linkedMapOf<String, VisionOwner>()
-        fun changed(old: VisionOwner, contributions: List<Pair<QuantizedVisionSource, Int>>?): VisionOwner {
-            if (contributions.isNullOrEmpty()) return old
+        fun changed(
+            old: VisionOwner,
+            contributions: List<Pair<QuantizedVisionSource, Int>>?,
+            moved: List<Pair<QuantizedVisionSource, QuantizedVisionSource>>?,
+        ): VisionOwner {
+            if (contributions.isNullOrEmpty() && moved.isNullOrEmpty()) return old
             val update = old.coverage.edit { editor ->
-                for ((qs, count) in contributions) qs.forEachCell(width) { editor.add(it, count) }
+                if (!moved.isNullOrEmpty()) {
+                    for ((oldQs, newQs) in moved) newQs.applyDifferenceFrom(oldQs, width, 1, editor)
+                }
+                if (!contributions.isNullOrEmpty()) {
+                    for ((qs, count) in contributions) qs.forEachCell(width) { editor.add(it, count) }
+                }
             }
             if (update.coverage === old.coverage && update.visibilityChanges.isEmpty()) return old
             return VisionOwner(update.coverage, old.area.updated(update))
         }
         for (player in players) {
-            basic[player.playerId] = changed(prior?.basic?.get(player.playerId) ?: empty, deltasByOwner[player.playerId])
+            basic[player.playerId] = changed(
+                prior?.basic?.get(player.playerId) ?: empty,
+                deltasByOwner[player.playerId],
+                movedByOwner?.get(player.playerId),
+            )
         }
         val effective = linkedMapOf<List<String>, VisionOwner>()
         for (members in groups(players, sharing)) {
@@ -324,12 +414,20 @@ internal object AutomaticVision {
                 val old = prior?.effective?.get(members)
                 if (old != null) {
                     var combined: ArrayList<Pair<QuantizedVisionSource, Int>>? = null
+                    var combinedMoved: ArrayList<Pair<QuantizedVisionSource, QuantizedVisionSource>>? = null
                     for (member in members) {
-                        val memberDeltas = deltasByOwner[member] ?: continue
-                        if (combined == null) combined = ArrayList()
-                        combined.addAll(memberDeltas)
+                        val memberDeltas = deltasByOwner[member]
+                        if (memberDeltas != null) {
+                            if (combined == null) combined = ArrayList()
+                            combined.addAll(memberDeltas)
+                        }
+                        val memberMoved = movedByOwner?.get(member)
+                        if (memberMoved != null) {
+                            if (combinedMoved == null) combinedMoved = ArrayList()
+                            combinedMoved.addAll(memberMoved)
+                        }
                     }
-                    changed(old, combined)
+                    changed(old, combined, combinedMoved)
                 } else {
                     val update = emptyCoverage.edit { editor ->
                         for (member in members) {

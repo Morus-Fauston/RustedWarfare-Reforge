@@ -8,6 +8,27 @@ import java.util.RandomAccess
 internal class VisionCoverage private constructor(val size: Int, private val blocks: Array<IntArray?>) {
     operator fun get(index: Int): Int = blocks[index / BLOCK_SIZE]?.get(index % BLOCK_SIZE) ?: 0
 
+    internal fun collectPositiveIndices(): IntArray {
+        var count = 0
+        for (b in blocks.indices) {
+            val cells = blocks[b] ?: continue
+            for (i in cells.indices) {
+                if (cells[i] > 0) count++
+            }
+        }
+        if (count == 0) return EMPTY_INT_ARRAY
+        val out = IntArray(count)
+        var pos = 0
+        for (b in blocks.indices) {
+            val cells = blocks[b] ?: continue
+            val base = b * BLOCK_SIZE
+            for (i in cells.indices) {
+                if (cells[i] > 0) out[pos++] = base + i
+            }
+        }
+        return out
+    }
+
     fun edit(update: (Editor) -> Unit): CoverageUpdate {
         val editor = Editor(this)
         update(editor)
@@ -96,22 +117,33 @@ internal class VisionArea private constructor(
     private val width: Int,
     private val height: Int,
     private val coverage: VisionCoverage,
-    internal val cellIndices: IntArray,
-    internal val deltaFromArea: VisionArea? = null,
+    prebuiltCellIndices: IntArray?,
+    internal val deltaFromAreaId: Long = 0L,
     internal val deltaVisibilityIndices: IntArray = VisionCoverage.EMPTY_INT_ARRAY,
 ) {
-    val cells: List<VisionCell> = if (cellIndices.isEmpty()) {
-        emptyList()
-    } else {
-        Collections.unmodifiableList(
-            object : java.util.AbstractList<VisionCell>(), RandomAccess {
-                override val size: Int get() = cellIndices.size
-                override fun get(index: Int): VisionCell {
-                    val flat = cellIndices[index]
-                    return VisionCell(flat % width, flat / width)
-                }
-            },
-        )
+    internal val areaId: Long = nextAreaId.incrementAndGet()
+
+    @Volatile
+    private var cachedCellIndices: IntArray? = prebuiltCellIndices
+
+    internal val cellIndices: IntArray
+        get() = cachedCellIndices ?: coverage.collectPositiveIndices().also { cachedCellIndices = it }
+
+    val cells: List<VisionCell> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val indices = cellIndices
+        if (indices.isEmpty()) {
+            emptyList()
+        } else {
+            Collections.unmodifiableList(
+                object : java.util.AbstractList<VisionCell>(), RandomAccess {
+                    override val size: Int get() = indices.size
+                    override fun get(index: Int): VisionCell {
+                        val flat = indices[index]
+                        return VisionCell(flat % width, flat / width)
+                    }
+                },
+            )
+        }
     }
 
     fun contains(column: Int, row: Int): Boolean =
@@ -122,32 +154,18 @@ internal class VisionArea private constructor(
     fun updated(update: CoverageUpdate): VisionArea {
         val dirty = update.visibilityChanges
         if (dirty.isEmpty()) return this
-        val buffer = IntArray(minOf(coverage.size.toLong(), cellIndices.size.toLong() + dirty.size).toInt())
-        var old = 0
-        var changed = 0
-        var count = 0
-        while (old < cellIndices.size || changed < dirty.size) {
-            val oldIndex = if (old < cellIndices.size) cellIndices[old] else Int.MAX_VALUE
-            val dirtyIndex = if (changed < dirty.size) dirty[changed] else Int.MAX_VALUE
-            val index = minOf(oldIndex, dirtyIndex)
-            if (update.coverage[index] > 0) {
-                buffer[count++] = index
-            }
-            if (index == oldIndex) old++
-            if (index == dirtyIndex) changed++
-        }
-        val merged = if (count == buffer.size) buffer else buffer.copyOf(count)
         return VisionArea(
             width = width,
             height = height,
             coverage = update.coverage,
-            cellIndices = merged,
-            deltaFromArea = this,
+            prebuiltCellIndices = null,
+            deltaFromAreaId = areaId,
             deltaVisibilityIndices = dirty,
         )
     }
 
     companion object {
+        private val nextAreaId = java.util.concurrent.atomic.AtomicLong(1L)
         fun empty(width: Int, height: Int, coverage: VisionCoverage) =
             VisionArea(width, height, coverage, VisionCoverage.EMPTY_INT_ARRAY)
     }

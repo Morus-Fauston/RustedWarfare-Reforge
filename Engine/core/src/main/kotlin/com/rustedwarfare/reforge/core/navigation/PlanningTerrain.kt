@@ -30,20 +30,34 @@ internal class FogKnowledgeState(
         )
 }
 
+/**
+ * Lightweight bounded predecessor delta link (`ENG-P023-005` §3).
+ *
+ * Retains ONLY primitive `fromTerrainId` and `changedCells` (never a [PlanningTerrain] reference)
+ * so superseded terrain snapshots remain immediately eligible for GC while deferred shadow-rebuild
+ * flow fields can resolve multi-step accumulated deltas without falling back to `O(W * H)` full scans.
+ */
+internal class TerrainDeltaLink(
+    val fromTerrainId: Long,
+    val changedCells: IntArray,
+    val previous: TerrainDeltaLink?,
+    val depth: Int,
+)
+
 /** A self-contained planning value implementing [AuthorizedNavigationTerrain], retaining no truth reference. */
 class PlanningTerrain private constructor(
     override val widthTiles: Int,
     override val heightTiles: Int,
     override val tileWidth: Int,
     override val tileHeight: Int,
-    private val cells: BooleanArray,
-    private val blockedIndex: BlockedCellIndex,
+    private val blockedBits: TopologyBitMask,
     private val subdivision: Int,
     private val prebuiltClearance: TerrainClearanceField? = null,
-    prebuiltGateThroatMask: BooleanArray? = null,
+    prebuiltGateThroatBits: TopologyBitMask? = null,
     internal val lastDeltaFromId: Long = 0L,
     internal val lastDeltaCells: IntArray? = null,
     initialFogState: FogKnowledgeState? = null,
+    internal val deltaChain: TerrainDeltaLink? = null,
 ) : AuthorizedNavigationTerrain {
     internal val terrainId: Long = nextTerrainId.incrementAndGet()
     internal val isSubdivided: Boolean get() = subdivision > 1
@@ -54,8 +68,11 @@ class PlanningTerrain private constructor(
     @Volatile
     private var lazyClearance: TerrainClearanceField? = prebuiltClearance
     @Volatile
-    private var lazyGateThroatMask: BooleanArray? = prebuiltGateThroatMask
-    private var lazyWideYieldByRings: HashMap<Int, BooleanArray>? = null
+    private var lazyGateThroatBits: TopologyBitMask? = prebuiltGateThroatBits
+    @Volatile
+    private var lazyGateThroatArray: BooleanArray? = null
+    private var lazyWideYieldBitsByRings: HashMap<Int, TopologyBitMask>? = null
+    private var lazyWideYieldArraysByRings: HashMap<Int, BooleanArray>? = null
     private var lazyBuildingExclusions: LinkedHashMap<Set<Pair<Int, Int>>, PlanningTerrain>? = null
 
     private constructor(
@@ -63,16 +80,17 @@ class PlanningTerrain private constructor(
         height: Int,
         tileWidth: Int,
         tileHeight: Int,
-        cells: BooleanArray,
+        blockedBits: TopologyBitMask,
         validated: Unit,
         prebuiltClearance: TerrainClearanceField? = null,
-        prebuiltGateThroatMask: BooleanArray? = null,
+        prebuiltGateThroatBits: TopologyBitMask? = null,
         lastDeltaFromId: Long = 0L,
         lastDeltaCells: IntArray? = null,
         initialFogState: FogKnowledgeState? = null,
+        deltaChain: TerrainDeltaLink? = null,
     ) : this(
-        width, height, tileWidth, tileHeight, cells, BlockedCellIndex(width, cells), 1,
-        prebuiltClearance, prebuiltGateThroatMask, lastDeltaFromId, lastDeltaCells, initialFogState,
+        width, height, tileWidth, tileHeight, blockedBits, 1,
+        prebuiltClearance, prebuiltGateThroatBits, lastDeltaFromId, lastDeltaCells, initialFogState, deltaChain,
     )
 
     constructor(widthTiles: Int, heightTiles: Int, tileWidth: Int, tileHeight: Int, blocked: BooleanArray) :
@@ -80,7 +98,7 @@ class PlanningTerrain private constructor(
             validateShape(widthTiles, heightTiles, tileWidth, tileHeight)
             if (size.toLong() != widthTiles.toLong() * heightTiles)
                 throw PlanningException("invalid-blocking", "Blocking count must match planning dimensions")
-            copyOf()
+            TopologyBitMask.fromBooleanArray(this)
         }, Unit)
 
     /**
@@ -94,7 +112,7 @@ class PlanningTerrain private constructor(
             lazyClearance?.let { return it }
             val baseW = widthTiles / subdivision
             val baseH = heightTiles / subdivision
-            val built = TerrainClearanceField.build(baseW, baseH, cells)
+            val built = TerrainClearanceField.build(baseW, baseH, blockedBits)
             lazyClearance = built
             return built
         }
@@ -115,7 +133,7 @@ class PlanningTerrain private constructor(
     override fun allowsCenter(column: Int, row: Int, radius: Double): Boolean {
         if (!radius.isFinite() || radius < 0.0) return false
         if (column !in 0 until widthTiles || row !in 0 until heightTiles) return false
-        val blocked = cells[(row / subdivision) * (widthTiles / subdivision) + column / subdivision]
+        val blocked = blockedBits[(row / subdivision) * (widthTiles / subdivision) + column / subdivision]
         if (blocked) return false
         val cx = (column + 0.5) * tileWidth
         val cy = (row + 0.5) * tileHeight
@@ -167,33 +185,52 @@ class PlanningTerrain private constructor(
         return clearanceField().componentId(column / subdivision, row / subdivision, minRings)
     }
 
+    internal fun gateThroatBits(): TopologyBitMask {
+        check(subdivision == 1) { "Gate-throat mask belongs to base terrain resolution" }
+        lazyGateThroatBits?.let { return it }
+        synchronized(clearanceLock) {
+            lazyGateThroatBits?.let { return it }
+            gateMaskComputeCount++
+            return NavigationTopologyMasks.computeGateThroatBits(this).also { lazyGateThroatBits = it }
+        }
+    }
+
     internal fun gateThroatMask(): BooleanArray {
         check(subdivision == 1) { "Gate-throat mask belongs to base terrain resolution" }
-        lazyGateThroatMask?.let { return it }
+        lazyGateThroatArray?.let { return it }
+        val bits = gateThroatBits()
         synchronized(clearanceLock) {
-            lazyGateThroatMask?.let { return it }
-            gateMaskComputeCount++
-            return NavigationTopologyMasks.computeGateThroatMask(this).also { lazyGateThroatMask = it }
+            lazyGateThroatArray?.let { return it }
+            return bits.toBooleanArray().also { lazyGateThroatArray = it }
+        }
+    }
+
+    internal fun wideYieldBits(wideCorridorRings: Int, enabled: Boolean): TopologyBitMask {
+        if (!enabled) return TopologyBitMask.EMPTY
+        check(subdivision == 1) { "Wide-yield mask belongs to base terrain resolution" }
+        val throat = gateThroatBits()
+        synchronized(clearanceLock) {
+            val map = lazyWideYieldBitsByRings ?: HashMap<Int, TopologyBitMask>(2).also { lazyWideYieldBitsByRings = it }
+            return map.getOrPut(wideCorridorRings) {
+                NavigationTopologyMasks.computeWideYieldBits(this, wideCorridorRings, throat)
+            }
         }
     }
 
     internal fun wideYieldMask(wideCorridorRings: Int, enabled: Boolean): BooleanArray {
         if (!enabled) return NavigationTopologyMasks.EMPTY_BOOLEAN_ARRAY
-        check(subdivision == 1) { "Wide-yield mask belongs to base terrain resolution" }
-        val throat = gateThroatMask()
+        val bits = wideYieldBits(wideCorridorRings, enabled = true)
         synchronized(clearanceLock) {
-            val map = lazyWideYieldByRings ?: HashMap<Int, BooleanArray>(2).also { lazyWideYieldByRings = it }
-            return map.getOrPut(wideCorridorRings) {
-                NavigationTopologyMasks.computeWideYieldMask(this, wideCorridorRings, throat)
-            }
+            val map = lazyWideYieldArraysByRings ?: HashMap<Int, BooleanArray>(2).also { lazyWideYieldArraysByRings = it }
+            return map.getOrPut(wideCorridorRings) { bits.toBooleanArray() }
         }
     }
 
     override fun isGateThroat(column: Int, row: Int): Boolean {
         if (column !in 0 until widthTiles || row !in 0 until heightTiles) return false
-        if (subdivision == 1) return gateThroatMask()[row * widthTiles + column]
+        if (subdivision == 1) return gateThroatBits()[row * widthTiles + column]
         val baseW = widthTiles / subdivision
-        val baseTerrain = PlanningTerrain(baseW, heightTiles / subdivision, tileWidth * subdivision, tileHeight * subdivision, cells, blockedIndex, 1, lazyClearance)
+        val baseTerrain = PlanningTerrain(baseW, heightTiles / subdivision, tileWidth * subdivision, tileHeight * subdivision, blockedBits, 1, lazyClearance)
         return baseTerrain.isGateThroat(column / subdivision, row / subdivision)
     }
 
@@ -271,7 +308,7 @@ class PlanningTerrain private constructor(
         require(factor > 0 && tileWidth % factor == 0 && tileHeight % factor == 0)
         require(widthTiles.toLong() * heightTiles * factor <= Int.MAX_VALUE / factor)
         return PlanningTerrain(widthTiles * factor, heightTiles * factor, tileWidth / factor, tileHeight / factor,
-            cells, blockedIndex, subdivision * factor, lazyClearance, initialFogState = fogState)
+            blockedBits, subdivision * factor, lazyClearance, initialFogState = fogState)
     }
 
     internal fun anyBlocked(firstColumn: Int, lastColumn: Int, firstRow: Int, lastRow: Int,
@@ -280,26 +317,33 @@ class PlanningTerrain private constructor(
 
     internal fun anyBlockedPrim(firstColumn: Int, lastColumn: Int, firstRow: Int, lastRow: Int,
                                 predicate: IntCellPredicate): Boolean {
-        if (subdivision == 1) return blockedIndex.anyPrim(firstColumn, lastColumn, firstRow, lastRow, predicate)
         if (firstColumn > lastColumn || firstRow > lastRow) return false
-        return blockedIndex.anyPrim(firstColumn / subdivision, lastColumn / subdivision,
-            firstRow / subdivision, lastRow / subdivision) { column, row ->
+        if (subdivision == 1) {
+            return blockedBits.anySetInRect(widthTiles, firstColumn, lastColumn, firstRow, lastRow, predicate)
+        }
+        val bFirstCol = firstColumn / subdivision
+        val bLastCol = lastColumn / subdivision
+        val bFirstRow = firstRow / subdivision
+        val bLastRow = lastRow / subdivision
+        val baseW = widthTiles / subdivision
+        return blockedBits.anySetInRect(baseW, bFirstCol, bLastCol, bFirstRow, bLastRow) { column, row ->
             val left = column * subdivision
             val top = row * subdivision
             for (y in maxOf(firstRow, top)..minOf(lastRow, top + subdivision - 1))
                 for (x in maxOf(firstColumn, left)..minOf(lastColumn, left + subdivision - 1))
-                    if (predicate.test(x, y)) return@anyPrim true
+                    if (predicate.test(x, y)) return@anySetInRect true
             false
         }
     }
 
     override fun isBlocked(column: Int, row: Int): Boolean {
         if(column !in 0 until widthTiles || row !in 0 until heightTiles) throw PlanningException("out-of-bounds", "Planning cell is outside the terrain")
-        return cells[(row / subdivision) * (widthTiles / subdivision) + column / subdivision]
+        return blockedBits[(row / subdivision) * (widthTiles / subdivision) + column / subdivision]
     }
 
-    private fun cellCopy() = if (subdivision == 1) cells.copyOf() else
-        BooleanArray(widthTiles * heightTiles) { isBlocked(it % widthTiles, it / widthTiles) }
+    private fun baseOrSubdividedMaskCopy(): TopologyBitMask =
+        if (subdivision == 1) blockedBits
+        else TopologyBitMask.build(widthTiles * heightTiles) { isBlocked(it % widthTiles, it / widthTiles) }
 
     /**
      * Incremental building-set transition directly from `this` (which represents `ground + oldBuildings`)
@@ -313,21 +357,21 @@ class PlanningTerrain private constructor(
     ): PlanningTerrain {
         if (subdivision != 1 || ground.subdivision != 1) return ground.withBuildings(newBuildings)
         if (oldBuildings == newBuildings) return this
-        var updated: BooleanArray? = null
+        val editor = TopologyBitMask.CowEditor(blockedBits)
         var changed = IntArray(16)
         var changedCount = 0
         fun flipCell(idx: Int, nextBlocked: Boolean) {
-            val arr = updated ?: cells.copyOf().also { updated = it }
-            arr[idx] = nextBlocked
-            if (changedCount == changed.size) changed = changed.copyOf(changed.size shl 1)
-            changed[changedCount++] = idx
+            if (editor.set(idx, nextBlocked)) {
+                if (changedCount == changed.size) changed = changed.copyOf(changed.size shl 1)
+                changed[changedCount++] = idx
+            }
         }
         for (cell in newBuildings) {
             if (cell in oldBuildings) continue
             val (c, r) = cell
             require(c in 0 until widthTiles && r in 0 until heightTiles)
             val idx = r * widthTiles + c
-            if (!cells[idx]) flipCell(idx, true)
+            if (!editor.get(idx)) flipCell(idx, true)
         }
         for (cell in oldBuildings) {
             if (cell in newBuildings) continue
@@ -335,34 +379,37 @@ class PlanningTerrain private constructor(
             if (c !in 0 until widthTiles || r !in 0 until heightTiles) continue
             val idx = r * widthTiles + c
             val baseBlocked = ground.isBlocked(c, r)
-            if (cells[idx] != baseBlocked) flipCell(idx, baseBlocked)
+            if (editor.get(idx) != baseBlocked) flipCell(idx, baseBlocked)
         }
         val nextFog = ground.fogState?.let { baseFog ->
             FogKnowledgeState(baseFog.snapshot, baseFog.movementType, newBuildings)
         }
-        val nextCells = updated ?: run {
+        if (!editor.hasChanges) {
             fogState = nextFog
             return this
         }
+        val nextBits = editor.build()
         val exactChanged = changed.copyOf(changedCount)
-        val updatedClearance = lazyClearance?.withChangedCells(nextCells, exactChanged)
+        val updatedClearance = lazyClearance?.withChangedCells(nextBits, exactChanged)
+        val nextChain = appendDeltaLink(deltaChain, terrainId, exactChanged)
         val next = PlanningTerrain(
-            widthTiles, heightTiles, tileWidth, tileHeight, nextCells, Unit,
-            updatedClearance, prebuiltGateThroatMask = null,
+            widthTiles, heightTiles, tileWidth, tileHeight, nextBits, Unit,
+            updatedClearance, prebuiltGateThroatBits = null,
             lastDeltaFromId = terrainId, lastDeltaCells = exactChanged,
             initialFogState = nextFog,
+            deltaChain = nextChain,
         )
-        val priorGate = lazyGateThroatMask
+        val priorGate = lazyGateThroatBits
         if (priorGate != null) {
-            val nextGate = NavigationTopologyMasks.updateGateThroatMaskIncremental(next, priorGate, exactChanged)
-            next.lazyGateThroatMask = nextGate
-            val priorWide = synchronized(clearanceLock) { lazyWideYieldByRings?.entries?.toList() }
+            val nextGate = NavigationTopologyMasks.updateGateThroatBitsIncremental(next, priorGate, exactChanged)
+            next.lazyGateThroatBits = nextGate
+            val priorWide = synchronized(clearanceLock) { lazyWideYieldBitsByRings?.entries?.toList() }
             if (!priorWide.isNullOrEmpty()) {
-                val nextWide = HashMap<Int, BooleanArray>(priorWide.size)
+                val nextWide = HashMap<Int, TopologyBitMask>(priorWide.size)
                 for ((wr, mask) in priorWide) {
-                    nextWide[wr] = NavigationTopologyMasks.updateWideYieldMaskIncremental(next, mask, wr, nextGate, exactChanged)
+                    nextWide[wr] = NavigationTopologyMasks.updateWideYieldBitsIncremental(next, mask, wr, nextGate, exactChanged)
                 }
-                next.lazyWideYieldByRings = nextWide
+                next.lazyWideYieldBitsByRings = nextWide
             }
         }
         return next
@@ -371,14 +418,13 @@ class PlanningTerrain private constructor(
     /** Compose authorized dynamic cells into a self-contained value, without retaining a truth query. */
     internal fun withBuildings(buildings: Set<Pair<Int, Int>>): PlanningTerrain {
         if (buildings.isEmpty()) return this
-        val combined = cellCopy()
+        val editor = TopologyBitMask.CowEditor(baseOrSubdividedMaskCopy())
         val changed = IntArray(buildings.size)
         var changedCount = 0
         for ((column, row) in buildings) {
             require(column in 0 until widthTiles && row in 0 until heightTiles)
             val idx = row * widthTiles + column
-            if (!combined[idx]) {
-                combined[idx] = true
+            if (editor.set(idx, true)) {
                 changed[changedCount++] = idx
             }
         }
@@ -387,27 +433,30 @@ class PlanningTerrain private constructor(
             if (nextFog != null) fogState = nextFog
             return this
         }
+        val combined = editor.build()
         val exactChanged = changed.copyOf(changedCount)
         val updatedClearance = if (subdivision == 1) {
             lazyClearance?.withChangedCells(combined, exactChanged)
         } else null
+        val nextChain = if (subdivision == 1) appendDeltaLink(deltaChain, terrainId, exactChanged) else null
         val next = PlanningTerrain(
             widthTiles, heightTiles, tileWidth, tileHeight, combined, Unit,
-            updatedClearance, prebuiltGateThroatMask = null,
+            updatedClearance, prebuiltGateThroatBits = null,
             lastDeltaFromId = terrainId, lastDeltaCells = exactChanged,
             initialFogState = nextFog,
+            deltaChain = nextChain,
         )
-        val priorGate = lazyGateThroatMask
+        val priorGate = lazyGateThroatBits
         if (subdivision == 1 && priorGate != null) {
-            val nextGate = NavigationTopologyMasks.updateGateThroatMaskIncremental(next, priorGate, exactChanged)
-            next.lazyGateThroatMask = nextGate
-            val priorWide = synchronized(clearanceLock) { lazyWideYieldByRings?.entries?.toList() }
+            val nextGate = NavigationTopologyMasks.updateGateThroatBitsIncremental(next, priorGate, exactChanged)
+            next.lazyGateThroatBits = nextGate
+            val priorWide = synchronized(clearanceLock) { lazyWideYieldBitsByRings?.entries?.toList() }
             if (!priorWide.isNullOrEmpty()) {
-                val nextWide = HashMap<Int, BooleanArray>(priorWide.size)
+                val nextWide = HashMap<Int, TopologyBitMask>(priorWide.size)
                 for ((wr, mask) in priorWide) {
-                    nextWide[wr] = NavigationTopologyMasks.updateWideYieldMaskIncremental(next, mask, wr, nextGate, exactChanged)
+                    nextWide[wr] = NavigationTopologyMasks.updateWideYieldBitsIncremental(next, mask, wr, nextGate, exactChanged)
                 }
-                next.lazyWideYieldByRings = nextWide
+                next.lazyWideYieldBitsByRings = nextWide
             }
         }
         return next
@@ -439,7 +488,7 @@ class PlanningTerrain private constructor(
         fixedBlocked: Set<Pair<Int, Int>>? = null,
     ): PlanningTerrain {
         if (current.terrainRevision == previous.terrainRevision) return this
-        var updated: BooleanArray? = null
+        var editor: TopologyBitMask.CowEditor? = null
         var changed = IntArray(16)
         var changedCount = 0
         current.forEachTerrainChangeFrom(previous) { index, knowledge ->
@@ -447,49 +496,141 @@ class PlanningTerrain private constructor(
             val row = index / widthTiles
             val blocked = knowledge.movementBlocked(movementType, tileSets) ||
                 (fixedBlocked != null && (col to row) in fixedBlocked)
-            if (blocked != isBlocked(col, row)) {
-                val output = updated ?: cellCopy().also { updated = it }
-                output[index] = blocked
-                if (changedCount == changed.size) changed = changed.copyOf(changed.size shl 1)
-                changed[changedCount++] = index
+            val curBlocked = editor?.get(index) ?: isBlocked(col, row)
+            if (blocked != curBlocked) {
+                val ed = editor ?: TopologyBitMask.CowEditor(baseOrSubdividedMaskCopy()).also { editor = it }
+                if (ed.set(index, blocked)) {
+                    if (changedCount == changed.size) changed = changed.copyOf(changed.size shl 1)
+                    changed[changedCount++] = index
+                }
             }
         }
         val nextFog = if (subdivision == 1) {
             FogKnowledgeState(current, movementType, fixedBlocked ?: emptySet())
         } else null
-        val nextCells = updated ?: run {
+        val activeEditor = editor
+        if (activeEditor == null || !activeEditor.hasChanges) {
             if (nextFog != null) fogState = nextFog
             return this
         }
+        val nextBits = activeEditor.build()
         val exactChanged = changed.copyOf(changedCount)
         val updatedClearance = if (subdivision == 1) {
-            lazyClearance?.withChangedCells(nextCells, exactChanged)
+            lazyClearance?.withChangedCells(nextBits, exactChanged)
         } else null
+        val nextChain = if (subdivision == 1) appendDeltaLink(deltaChain, terrainId, exactChanged) else null
         val next = PlanningTerrain(
-            widthTiles, heightTiles, tileWidth, tileHeight, nextCells, Unit,
-            updatedClearance, prebuiltGateThroatMask = null,
+            widthTiles, heightTiles, tileWidth, tileHeight, nextBits, Unit,
+            updatedClearance, prebuiltGateThroatBits = null,
             lastDeltaFromId = terrainId, lastDeltaCells = exactChanged,
             initialFogState = nextFog,
+            deltaChain = nextChain,
         )
-        val priorGate = lazyGateThroatMask
+        val priorGate = lazyGateThroatBits
         if (subdivision == 1 && priorGate != null) {
-            val nextGate = NavigationTopologyMasks.updateGateThroatMaskIncremental(next, priorGate, exactChanged)
-            next.lazyGateThroatMask = nextGate
-            val priorWide = synchronized(clearanceLock) { lazyWideYieldByRings?.entries?.toList() }
+            val nextGate = NavigationTopologyMasks.updateGateThroatBitsIncremental(next, priorGate, exactChanged)
+            next.lazyGateThroatBits = nextGate
+            val priorWide = synchronized(clearanceLock) { lazyWideYieldBitsByRings?.entries?.toList() }
             if (!priorWide.isNullOrEmpty()) {
-                val nextWide = HashMap<Int, BooleanArray>(priorWide.size)
+                val nextWide = HashMap<Int, TopologyBitMask>(priorWide.size)
                 for ((wr, mask) in priorWide) {
-                    nextWide[wr] = NavigationTopologyMasks.updateWideYieldMaskIncremental(next, mask, wr, nextGate, exactChanged)
+                    nextWide[wr] = NavigationTopologyMasks.updateWideYieldBitsIncremental(next, mask, wr, nextGate, exactChanged)
                 }
-                next.lazyWideYieldByRings = nextWide
+                next.lazyWideYieldBitsByRings = nextWide
             }
         }
         return next
     }
 
+    /**
+     * Resolves exact deduplicated changed cell indices between [ancestorTerrainId] and `this`:
+     * - O(1) zero-allocation return on direct single-step transition (`lastDeltaFromId == ancestorTerrainId`);
+     * - Multi-step walk up [deltaChain] (up to [MAX_DELTA_CHAIN_DEPTH] transitions) when a flow field
+     *   was deferred across steps by `maxShadowRebuildsPerStep = 1` or simultaneous knowledge+building step;
+     * - Returns `null` when [ancestorTerrainId] lies beyond the bounded history or accumulated delta is huge.
+     */
+    internal fun deltaCellsSince(ancestorTerrainId: Long): IntArray? {
+        if (ancestorTerrainId <= 0L) return null
+        if (ancestorTerrainId == terrainId) return EMPTY_INT_ARRAY
+        if (lastDeltaFromId == ancestorTerrainId) return lastDeltaCells
+        var cur = deltaChain ?: return null
+        var totalRaw = 0
+        var steps = 0
+        var matched = false
+        while (steps < MAX_DELTA_CHAIN_DEPTH) {
+            totalRaw += cur.changedCells.size
+            steps++
+            if (totalRaw > MAX_ACCUMULATED_DELTA_CELLS) return null
+            if (cur.fromTerrainId == ancestorTerrainId) {
+                matched = true
+                break
+            }
+            cur = cur.previous ?: break
+        }
+        if (!matched) return null
+        if (totalRaw == 0) return EMPTY_INT_ARRAY
+        val combined = IntArray(totalRaw)
+        var writePos = 0
+        var walk = deltaChain
+        repeat(steps) {
+            val link = checkNotNull(walk)
+            System.arraycopy(link.changedCells, 0, combined, writePos, link.changedCells.size)
+            writePos += link.changedCells.size
+            walk = link.previous
+        }
+        java.util.Arrays.sort(combined)
+        var unique = 1
+        for (i in 1 until combined.size) {
+            if (combined[i] != combined[unique - 1]) {
+                combined[unique++] = combined[i]
+            }
+        }
+        return if (unique == combined.size) combined else combined.copyOf(unique)
+    }
+
     companion object {
         private val nextTerrainId = java.util.concurrent.atomic.AtomicLong(1L)
+        private val EMPTY_INT_ARRAY = IntArray(0)
+        internal const val MAX_DELTA_CHAIN_DEPTH: Int = 32
+        private const val MAX_ACCUMULATED_DELTA_CELLS: Int = 4096
         internal var gateMaskComputeCount: Long = 0L
+
+        private fun appendDeltaLink(
+            prior: TerrainDeltaLink?,
+            fromId: Long,
+            changed: IntArray,
+        ): TerrainDeltaLink {
+            val pruned = if (prior != null && prior.depth >= MAX_DELTA_CHAIN_DEPTH) {
+                truncateChain(prior, MAX_DELTA_CHAIN_DEPTH - 1)
+            } else {
+                prior
+            }
+            val nextDepth = (pruned?.depth ?: 0) + 1
+            return TerrainDeltaLink(fromId, changed, pruned, nextDepth)
+        }
+
+        private fun truncateChain(head: TerrainDeltaLink, keepLinks: Int): TerrainDeltaLink? {
+            if (keepLinks <= 0) return null
+            val links = arrayOfNulls<TerrainDeltaLink>(keepLinks)
+            var cur: TerrainDeltaLink? = head
+            var count = 0
+            while (cur != null && count < keepLinks) {
+                links[count++] = cur
+                cur = cur.previous
+            }
+            var rebuilt: TerrainDeltaLink? = null
+            for (i in count - 1 downTo 0) {
+                val item = checkNotNull(links[i])
+                rebuilt = TerrainDeltaLink(
+                    fromTerrainId = item.fromTerrainId,
+                    changedCells = item.changedCells,
+                    previous = rebuilt,
+                    depth = (rebuilt?.depth ?: 0) + 1,
+                )
+            }
+            return rebuilt
+        }
+
         private fun validateShape(width: Int, height: Int, tileWidth: Int, tileHeight: Int) {
             if(width<=0 || height<=0 || width.toLong()*height>Int.MAX_VALUE) throw PlanningException("invalid-dimensions", "Positive dimensions with product within Int are required")
             if(tileWidth<=0 || tileHeight<=0) throw PlanningException("invalid-geometry", "Planning tile dimensions must be positive")
@@ -498,12 +639,13 @@ class PlanningTerrain private constructor(
                           movementType: MovementType = MovementType.LAND,
                           tileSets: List<TileSetDefinition> = emptyList()): PlanningTerrain {
             validateShape(snapshot.width,snapshot.height,tileWidth,tileHeight)
-            val total = snapshot.width * snapshot.height
-            val blocked = BooleanArray(total) { idx ->
-                snapshot.cell(idx % snapshot.width, idx / snapshot.width).movementBlocked(movementType, tileSets)
+            val w = snapshot.width
+            val total = w * snapshot.height
+            val blockedBits = TopologyBitMask.build(total) { idx ->
+                snapshot.cell(idx % w, idx / w).movementBlocked(movementType, tileSets)
             }
             return PlanningTerrain(
-                snapshot.width, snapshot.height, tileWidth, tileHeight, blocked, Unit,
+                w, snapshot.height, tileWidth, tileHeight, blockedBits, Unit,
                 initialFogState = FogKnowledgeState(snapshot, movementType),
             )
         }
@@ -513,11 +655,17 @@ class PlanningTerrain private constructor(
             validateShape(map.widthTiles,map.heightTiles,map.tileWidth,map.tileHeight)
             val blocking = map.blockingFor(movementType)
             if(blocking.widthTiles!=map.widthTiles || blocking.heightTiles!=map.heightTiles) throw PlanningException("invalid-blocking", "Truth blocking dimensions do not match map dimensions")
-            return PlanningTerrain(map.widthTiles,map.heightTiles,map.tileWidth,map.tileHeight,
-                BooleanArray(map.widthTiles*map.heightTiles) { blocking.isBlocked(it%map.widthTiles,it/map.widthTiles) })
+            val w = map.widthTiles
+            val blockedBits = TopologyBitMask.build(w * map.heightTiles) { idx ->
+                blocking.isBlocked(idx % w, idx / w)
+            }
+            return PlanningTerrain(w, map.heightTiles, map.tileWidth, map.tileHeight, blockedBits, Unit)
         }
     }
 }
+
+private fun MovementType.usesGroundRulesInKnowledge(): Boolean =
+    this == MovementType.HOVER || this == MovementType.OVER_CLIFF || this == MovementType.OVER_CLIFF_WATER
 
 /** Authorized memory plus public tile semantics only; absent GIDs retain unknown-cell exploration. */
 internal fun KnowledgeSnapshot.movementBlocked(column: Int, row: Int, type: MovementType,
@@ -526,11 +674,11 @@ internal fun KnowledgeSnapshot.movementBlocked(column: Int, row: Int, type: Move
 
 internal fun CellKnowledge.movementBlocked(type: MovementType, tileSets: List<TileSetDefinition>): Boolean =
     if (type == MovementType.WATER) lastKnownGroundGid?.let { tileSets.waterBlocked(it) } ?: false
-    else if (type in setOf(MovementType.HOVER, MovementType.OVER_CLIFF, MovementType.OVER_CLIFF_WATER))
+    else if (type.usesGroundRulesInKnowledge())
         lastKnownGroundGid?.let { GroundRules.blocked(tileSets, it, type) } ?: false
     else lastKnownBlocked ?: false
 
 internal fun CellKnowledge.isUnknownForMovement(type: MovementType): Boolean =
-    if (type == MovementType.WATER || type in setOf(MovementType.HOVER, MovementType.OVER_CLIFF, MovementType.OVER_CLIFF_WATER))
+    if (type == MovementType.WATER || type.usesGroundRulesInKnowledge())
         lastKnownGroundGid == null
     else lastKnownBlocked == null

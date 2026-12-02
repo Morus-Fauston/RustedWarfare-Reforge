@@ -203,10 +203,29 @@ class EngP023004GlHudVisualCaptureTest {
                                         phase = 3
                                     }
                                 }
-                                // 3: Skirmish Lobby (DARK) -> click Start Match
+                                // 3: Skirmish Lobby (DARK) -> verify lobby seat automation buttons & click Start Match
                                 3 -> {
                                     bootstrap.pollVisualStateForTest()
                                     if (++waitFrames >= 8 && bootstrap.automationStatus()["canStart"] == true) {
+                                        @Suppress("UNCHECKED_CAST")
+                                        val lobbyBtnsBefore = bootstrap.automationStatus()["uiButtons"] as Map<String, Map<String, Int>>
+                                        assertTrue("lobby-ffa" in lobbyBtnsBefore, "Expected lobby-ffa in uiButtons: ${lobbyBtnsBefore.keys}")
+                                        assertTrue("lobby-two-teams" in lobbyBtnsBefore, "Expected lobby-two-teams in uiButtons: ${lobbyBtnsBefore.keys}")
+                                        val initialAiCount = lobbyBtnsBefore.keys.count { it.startsWith("lobby-seat-") && it.endsWith("-ai") }
+                                        assertTrue(initialAiCount >= 1, "Expected >= 1 AI seat in lobby uiButtons: ${lobbyBtnsBefore.keys}")
+                                        val lastSeatNum = initialAiCount + 1
+                                        clickUiButton(bootstrap, "lobby-seat-$lastSeatNum-remove")
+                                        bootstrap.render()
+                                        @Suppress("UNCHECKED_CAST")
+                                        val afterRemoveBtns = bootstrap.automationStatus()["uiButtons"] as Map<String, Map<String, Int>>
+                                        assertEquals(initialAiCount - 1, afterRemoveBtns.keys.count { it.startsWith("lobby-seat-") && it.endsWith("-ai") })
+                                        assertTrue("lobby-add-seat" in afterRemoveBtns, "Expected lobby-add-seat after removing AI seat")
+                                        clickUiButton(bootstrap, "lobby-add-seat")
+                                        bootstrap.render()
+                                        @Suppress("UNCHECKED_CAST")
+                                        val afterReAddBtns = bootstrap.automationStatus()["uiButtons"] as Map<String, Map<String, Int>>
+                                        assertEquals(initialAiCount, afterReAddBtns.keys.count { it.startsWith("lobby-seat-") && it.endsWith("-ai") })
+
                                         captureIfEnabled("04-skirmish-lobby.png", "Skirmish Lobby ZH DARK theme")
                                         clickUiButton(bootstrap, "start-match")
                                         loadStartedNanos = System.nanoTime()

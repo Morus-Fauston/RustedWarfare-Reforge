@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.7.5 (2026-12-02 12:34)
+
+### 体验优化
+
+- **`PlanningTerrain` 局部窗口增量净空与 L1 常驻拓扑位掩码（`PlanningTerrain`、`TerrainClearanceField`、`AuthorizedNavigationTerrain`）**：
+  - 引入平坦一维 `LongArray` 位掩码 `TopologyBitMask`（`350×350` 全图仅 `15.3 KB` 常驻 L1 缓存）与直接字级广相扫描 `anySetInRect`，在零改变任何胶囊运动学、漏斗寻路或避让语义的前提下，彻底消除迷雾揭开或建筑起落时 `BooleanArray(122,500)` 克隆与 `BlockedCellIndex` 重建；
+  - 将 `TerrainClearanceField` 升级为 1024 格分块写时复制（COW）局部窗口刷新，支持连通域表无分裂增量沿用、预留回绕预算的分量切分检测与按分量包围盒惰性判定未知迷雾邻接，并将 `CellKnowledge.movementBlocked` / `isUnknownForMovement` 内循环 `setOf(...)` 替换为零装箱判别（`350×350` 连续 100 步边缘揭雾耗时与堆分配较全量重算压降超 `80%`，且逐格数值 100% 位级恒等）。
+- **流场跨步有界 Delta 链与零克隆回滚浮点缓冲池（`NavigationGuidance`）**：
+  - 为 `PlanningTerrain` 增加仅保留原语索引的有界前驱变更链 `TerrainDeltaLink`（最多 32 代、零历史地形对象滞留）与 `deltaCellsSince`，解决大地图 `maxShadowRebuildsPerStep = 1` 顺延流场因单步 `lastDeltaFromId` 失链退化为 122,500 格全图扫描的问题；
+  - 为 `ChunkedFlowFieldAdapter` 引入跨 `fork(rollback)` 共享的 `floatBufferPool`，将未就绪流场、在途双缓冲流场、诊断读取与缓存驱逐的候选步回滚从整表 `copyForRollback()`（单流场 `3.19 MB` 克隆）升级为写入前分离池化数组并在提交钩子回收，严守异常回滚位级守恒。
+- **视野区域断链防泄漏、移动源月牙行差分与 `4x` 子步帧预算收口（`VisionCoverage`、`AutomaticVision`、`PlayerTerrainKnowledge`、`InGameMatchScreen`、`BootstrapScreen`、`PlatformSessionRunner`、`live_hotspot_stress.py`）**：
+  - 将 `VisionArea` 前驱关联由对象引用改为标量 `areaId / deltaFromAreaId` 消除跨步历史链晋升老年代驻留，将 `cellIndices` 与 `VisionSnapshot.basicCells/effectiveCells` 改为按需惰性物化，并为同槽位移动单位新增 `QuantizedVisionSource.applyDifferenceFrom` 行级月牙边界差分更新；
+  - 匹配轻量化客户端渲染开销调整 `InGameMatchScreen` 的 `4x` 基础子步帧预算与单步追帧封顶，拉齐 `PlatformSessionRunner` 惰性诊断签名，在 `BootstrapScreen.automationStatus` 暴露遭遇战大厅席位控制按钮并升级 `live_hotspot_stress.py` 原生支持 `reforge:core` 与 `--ai-seats` / `--ffa` 十席混战压测。
+
+### 技术
+
+- **增量位级等价单测、真 GL `350×350` `4x` 中段压测通关与独立代码审阅**：新增核心增量缓存、局部拓扑刷新、回绕分裂边界、池化流场双态回滚与盟友移动视野月牙差分单测，并补齐真 GL 大厅席位桥接与 Python 压测工具单测；通过全量 `:core:test`（462 套件 1753/1753）、`:client:test`（223 套件 782/782）、`NavigationModuleArchitectureGuardTest`、`BatchScenarioWorkerParityTest`、`quick_test --dev-ab --suite content-movement-knowledge`（含 15/15 `dev-ab` 零轨迹漂移）、`test_live_hotspot_stress.py`（5/5）与双根 `workspace_layout.py`（导航算法文件与 `phase-seven-sandbox/**` 零改动）；`350×350` 大地图 180 刷兵 `4x` 真 GL 重压实测达成 `effectiveRateMultiplier = 4.00x`、`frameWorkMs` P95 `12.85ms` / P99 `18.00ms`、零慢帧（`>33ms` 为 `0`）、堆分配速率由基线 `883.6 MB/s` 压降至 `249.0 MB/s`（`-71.8%`）；经独立非作者代码整审与定向复核 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.7.4 (2026-12-02 08:35)
 
 ### 架构改进

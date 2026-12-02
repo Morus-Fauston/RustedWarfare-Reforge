@@ -133,6 +133,82 @@ def verify_no_giant_raw_jsonl(directory: Path, max_jsonl_bytes: int = 1024 * 102
     return problems
 
 
+def resolve_default_inputs(repo: Path) -> Path:
+    """Resolves the default content package root, preferring `reforge:core` over legacy 65-unit fixtures."""
+    candidates = (
+        repo / "Engine" / "pc" / "build" / "install" / "pc" / "test-scenarios" / "inputs" / "reforge-core",
+        repo / "Engine" / "core" / "src" / "main" / "resources" / "content" / "reforge-core",
+        repo / "SimulationTest" / "public" / "inputs" / "phase-seven-sandbox" / "json" / "package",
+    )
+    for cand in candidates:
+        if cand.exists():
+            return cand.resolve()
+    return candidates[1].resolve()
+
+
+def resolve_helicopter_unit_id(inputs_path: Path) -> str:
+    """Auto-detects `c_helicopter` (`reforge:core`) vs legacy `helicopter` (`phase-seven-sandbox`)."""
+    if (inputs_path / "units" / "c_helicopter.json").is_file() or (inputs_path / "pack.json").is_file():
+        if not (inputs_path / "helicopter.json").is_file():
+            return "c_helicopter"
+    if (inputs_path / "helicopter.json").is_file():
+        return "helicopter"
+    return "c_helicopter"
+
+
+def count_lobby_ai_seats(ui_buttons: dict[str, Any]) -> list[int]:
+    seat_nums: list[int] = []
+    for key in ui_buttons:
+        if key.startswith("lobby-seat-") and key.endswith("-ai"):
+            parts = key.split("-")
+            if len(parts) == 4 and parts[2].isdigit():
+                seat_nums.append(int(parts[2]))
+    seat_nums.sort()
+    return seat_nums
+
+
+def reconcile_lobby_ai_seats(client: "BackgroundBridgeClient", target_ai_seats: int) -> int:
+    if not (0 <= target_ai_seats <= 9):
+        raise ValueError(f"--ai-seats must be in 0..9, got {target_ai_seats}")
+    for _ in range(24):
+        st = client.send({"action": "status"})
+        gen = int(st["generation"])
+        btns = st.get("uiButtons") or {}
+        ai_seat_nums = count_lobby_ai_seats(btns)
+        if len(ai_seat_nums) == target_ai_seats:
+            return len(ai_seat_nums)
+        if len(ai_seat_nums) < target_ai_seats:
+            add_btn = btns.get("lobby-add-seat")
+            if not add_btn:
+                raise RuntimeError(
+                    f"Cannot add AI seat to reach {target_ai_seats} (current={len(ai_seat_nums)}, buttons={list(btns.keys())})"
+                )
+            client.send({
+                "action": "click",
+                "generation": gen,
+                "button": "left",
+                "x": int(add_btn["x"]),
+                "y": int(add_btn["y"]),
+            })
+        else:
+            rem_num = ai_seat_nums[-1]
+            rem_key = f"lobby-seat-{rem_num}-remove"
+            rem_btn = btns.get(rem_key)
+            if not rem_btn:
+                raise RuntimeError(
+                    f"Cannot remove AI seat #{rem_num} via '{rem_key}' (buttons={list(btns.keys())})"
+                )
+            client.send({
+                "action": "click",
+                "generation": gen,
+                "button": "left",
+                "x": int(rem_btn["x"]),
+                "y": int(rem_btn["y"]),
+            })
+        time.sleep(0.06)
+    raise RuntimeError(f"Failed to converge lobby AI seats to {target_ai_seats}")
+
+
 class BackgroundBridgeClient:
     def __init__(self, bridge_dir: Path, run_id: str, proc: subprocess.Popen[bytes]):
         self.bridge_dir = bridge_dir
@@ -185,13 +261,12 @@ def run_stress(args: argparse.Namespace) -> int:
     if not map_path.is_file():
         raise RuntimeError(f"Skirmish map not found: {map_path}")
 
-    inputs_path = (
-        Path(args.inputs).resolve()
-        if args.inputs
-        else (repo / "SimulationTest" / "public" / "inputs" / "phase-seven-sandbox" / "json" / "package")
-    )
+    inputs_path = Path(args.inputs).resolve() if args.inputs else resolve_default_inputs(repo)
     if not inputs_path.exists():
         raise RuntimeError(f"Sandbox content inputs not found: {inputs_path}")
+    heli_unit_id = resolve_helicopter_unit_id(inputs_path)
+    if args.ai_seats is not None and not (0 <= int(args.ai_seats) <= 9):
+        raise ValueError(f"--ai-seats must be between 0 and 9, got {args.ai_seats}")
 
     original_assets = Path(args.original_assets).resolve() if args.original_assets else DEFAULT_STEAM_RW
     use_original = original_assets.is_dir() and not args.placeholder_visuals
@@ -276,6 +351,25 @@ def run_stress(args: argparse.Namespace) -> int:
                 if start_btn is None:
                     raise TimeoutError(f"Startup menu never reached canStart=true (last_status={last_st})")
 
+                configured_ai_seats: int | None = None
+                if args.ai_seats is not None:
+                    configured_ai_seats = reconcile_lobby_ai_seats(client, int(args.ai_seats))
+                    if args.ffa:
+                        st_ffa = client.send({"action": "status"})
+                        ffa_btn = (st_ffa.get("uiButtons") or {}).get("lobby-ffa")
+                        if not ffa_btn:
+                            raise RuntimeError(f"Missing lobby-ffa button in uiButtons: {list((st_ffa.get('uiButtons') or {}).keys())}")
+                        client.send({
+                            "action": "click",
+                            "generation": int(st_ffa["generation"]),
+                            "button": "left",
+                            "x": int(ffa_btn["x"]),
+                            "y": int(ffa_btn["y"]),
+                        })
+                    st_after_seats = client.send({"action": "status"})
+                    gen = int(st_after_seats["generation"])
+                    start_btn = (st_after_seats.get("uiButtons") or {}).get("start-match") or start_btn
+
                 client.send({
                     "action": "click",
                     "generation": gen,
@@ -348,7 +442,7 @@ def run_stress(args: argparse.Namespace) -> int:
                             ox = ((k % 6) - 2.5) * 28.0
                             oy = ((k // 6) + 1.5) * 28.0
                             mod = spawned % 6
-                            utype = "c_tank" if mod in (0, 1, 2) else ("hoverTank" if mod in (3, 4) else "helicopter")
+                            utype = "c_tank" if mod in (0, 1, 2) else ("hoverTank" if mod in (3, 4) else heli_unit_id)
                             spawn_entries.append(f"u{spawned} {utype} {round(bx + ox)} {round(by + oy)} p1")
                             spawned += 1
                     chunk: list[str] = []
@@ -381,7 +475,17 @@ def run_stress(args: argparse.Namespace) -> int:
                     st_sel = client.send({"action": "status"})
                     prod_btns = st_sel.get("uiButtons") or {}
                     prod_key = next(
-                        (k for k in ("produce:c_tank", "produce:mechGun", "produce:helicopter") if k in prod_btns),
+                        (
+                            k
+                            for k in (
+                                "produce:c_tank",
+                                "produce:mechGun",
+                                f"produce:{heli_unit_id}",
+                                "produce:c_helicopter",
+                                "produce:helicopter",
+                            )
+                            if k in prod_btns
+                        ),
                         next((k for k in prod_btns if k.startswith("produce:")), None),
                     )
                     if prod_key:
@@ -554,6 +658,8 @@ def run_stress(args: argparse.Namespace) -> int:
         "status": "passed" if not validation_errors else "failed",
         "mapPath": str(map_path),
         "inputsPath": str(inputs_path),
+        "helicopterUnitId": heli_unit_id,
+        "configuredAiSeats": configured_ai_seats,
         "usedOriginalAssets": not args.placeholder_visuals,
         "visualAssets": summary.get("visualAssets"),
         "windowSize": args.window_size,
@@ -593,6 +699,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--initial-spawn-units", type=int, default=64, help="Initial mobile units spawned across base pads")
     p.add_argument("--queue-per-factory", type=int, default=12, help="Units queued per spawned landFactory")
     p.add_argument("--group-moves", type=int, default=8, help="Number of box-select cross-island group move waves")
+    p.add_argument("--ai-seats", type=int, default=None, help="Optional AI seat count (0..9) configured in Skirmish Lobby (e.g. 9 for 10-seat match)")
+    p.add_argument("--ffa", action="store_true", help="Click lobby-ffa after configuring --ai-seats for free-for-all team assignment")
     p.add_argument("--timeout-seconds", type=float, default=240.0, help="Overall match loop timeout")
     p.add_argument("--assert-p95-ms", type=float, default=None, help="Optional hard cap on frameWorkMs.p95")
     p.add_argument("--assert-p99-ms", type=float, default=None, help="Optional hard cap on frameWorkMs.p99")

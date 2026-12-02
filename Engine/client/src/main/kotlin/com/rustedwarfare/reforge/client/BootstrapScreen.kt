@@ -2413,16 +2413,28 @@ class BootstrapScreen(
                 val lobbyActive = startupPage == StartupPage.SETUP && skirmishLobbyScreen.isVisible
                 val sandboxActive = startupPage == StartupPage.DEVELOPMENT && testAndSandboxScreen.isVisible
                 when {
-                    lobbyActive -> registerActor(
-                        "start-match",
-                        skirmishLobbyScreen.startMatchButton,
-                        skirmishLobbyScreen.startMatchButton.enabled && canStartFromSkirmishLobby(),
-                    )
-                    sandboxActive -> registerActor(
-                        "start-match",
-                        testAndSandboxScreen.primaryLaunchButton,
-                        testAndSandboxScreen.primaryLaunchButton.enabled,
-                    )
+                    lobbyActive -> {
+                        for (da in skirmishLobbyScreen.drawnActions()) {
+                            if (da.actionId == "start-match" || da.button != "left") continue
+                            registerActor(da.actionId, da.actor, da.enabled)
+                        }
+                        registerActor(
+                            "start-match",
+                            skirmishLobbyScreen.startMatchButton,
+                            skirmishLobbyScreen.startMatchButton.enabled && canStartFromSkirmishLobby(),
+                        )
+                    }
+                    sandboxActive -> {
+                        for (da in testAndSandboxScreen.drawnActions()) {
+                            if (da.actionId == "start-match" || da.button != "left") continue
+                            registerActor(da.actionId, da.actor, da.enabled)
+                        }
+                        registerActor(
+                            "start-match",
+                            testAndSandboxScreen.primaryLaunchButton,
+                            testAndSandboxScreen.primaryLaunchButton.enabled,
+                        )
+                    }
                     else -> registerActor("start-match", outGameShell.startButton, !outGameShell.startButton.isDisabled && canStartMatch())
                 }
             }

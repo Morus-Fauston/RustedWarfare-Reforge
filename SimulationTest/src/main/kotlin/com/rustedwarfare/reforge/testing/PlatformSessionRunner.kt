@@ -18,6 +18,7 @@ import com.rustedwarfare.reforge.client.MapProjection
 import com.rustedwarfare.reforge.client.SoundPlayback
 import com.rustedwarfare.reforge.client.PlaybackSound
 import com.rustedwarfare.reforge.client.PlaybackSoundFactory
+import com.rustedwarfare.reforge.client.record
 import com.rustedwarfare.reforge.client.soundListener
 import com.rustedwarfare.reforge.core.content.ContentLoader
 import com.rustedwarfare.reforge.core.content.ContentResult
@@ -74,7 +75,7 @@ object PlatformSessionRunner {
                     loaded.scenario.map.heightTiles.toDouble() * loaded.scenario.map.tileHeight)
                 val listener = projection.soundListener()
                 val player = loaded.visuals?.resolvedSounds?.let { sounds ->
-                    evidence.record("sound-backend-ready", mapOf("backend" to "device-free"))
+                    evidence.record("sound-backend-ready") { mapOf("backend" to "device-free") }
                     SoundPlayback(session.consumeSounds(listener), sounds, PlaybackSoundFactory {
                         object : PlaybackSound {
                             private var voice = 0L
@@ -93,7 +94,7 @@ object PlatformSessionRunner {
                     player?.consume(session.consumeSounds(listener))
                 }
                 for (intent in intents) {
-                    evidence.record("intent-start", mapOf("intentId" to intent.id("intentId")))
+                    evidence.record("intent-start") { mapOf("intentId" to intent.id("intentId")) }
                     when (intent.text("kind")) {
                         "select" -> {
                             if ("unitAlias" in intent) {
@@ -155,7 +156,7 @@ object PlatformSessionRunner {
                                 throw InputError("Expected a bound projectile alias")
                             val alias = intent.id("alias")
                             val objectId = projectileAliases[alias] ?: throw InputError("Unknown projectile alias: $alias")
-                            evidence.record("sandbox-projectile-reference", mapOf("alias" to alias, "objectId" to objectId))
+                            evidence.record("sandbox-projectile-reference") { mapOf("alias" to alias, "objectId" to objectId) }
                         }
                         "produce" -> session.produce(intent.id("typeId"))
                         "cancelProduction" -> session.cancelProduction(intent.id("typeId"))
@@ -202,7 +203,7 @@ object PlatformSessionRunner {
                     val waitSteps = if ("waitSteps" in intent) intent.integer("waitSteps") else 0L
                     require(waitSteps in 0..600) { "Client intent wait must be bounded to 600 steps" }
                     repeat(waitSteps.toInt()) { index -> tick(index % 8 == 0) }
-                    evidence.record("intent-end", mapOf("intentId" to intent.id("intentId")))
+                    evidence.record("intent-end") { mapOf("intentId" to intent.id("intentId")) }
                 }
                 }
             }
@@ -304,12 +305,23 @@ object PlatformSessionRunner {
                     evidence.recordLoadReady(1L, loaded)
                     loaded.visuals?.let { evidence.recordVisualAssetsReady(it, 1L) }
                     loaded.contentPack?.let { current ->
-                        evidence.record("content-pack-ready", mapOf("id" to current.pack.id, "unitId" to current.unitId,
-                            "packageIds" to current.content.packages.map { it.id },
-                            "effectiveSources" to current.content.provenance.mapValues { (_, origin) -> mapOf(
-                                "packageId" to origin.packageId, "entryPath" to origin.entryPath.toString(),
-                                "replacedPackageIds" to origin.replacedPackageIds) },
-                            "sources" to loaded.contentSources.map { mapOf("path" to it.path.toString(), "bytes" to it.bytes, "sha256" to it.sha256) }))
+                        evidence.record("content-pack-ready") {
+                            mapOf(
+                                "id" to current.pack.id,
+                                "unitId" to current.unitId,
+                                "packageIds" to current.content.packages.map { it.id },
+                                "effectiveSources" to current.content.provenance.mapValues { (_, origin) ->
+                                    mapOf(
+                                        "packageId" to origin.packageId,
+                                        "entryPath" to origin.entryPath.toString(),
+                                        "replacedPackageIds" to origin.replacedPackageIds,
+                                    )
+                                },
+                                "sources" to loaded.contentSources.map {
+                                    mapOf("path" to it.path.toString(), "bytes" to it.bytes, "sha256" to it.sha256)
+                                },
+                            )
+                        }
                     }
                     return@use loaded
                 }

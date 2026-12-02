@@ -4,6 +4,11 @@ from pathlib import Path
 
 from live_hotspot_stress import (
     REQUIRED_STAGES,
+    build_arg_parser,
+    count_lobby_ai_seats,
+    reconcile_lobby_ai_seats,
+    resolve_default_inputs,
+    resolve_helicopter_unit_id,
     validate_hotspot_summary,
     verify_no_giant_raw_jsonl,
     world_to_screen,
@@ -63,6 +68,66 @@ class LiveHotspotStressTest(unittest.TestCase):
             errs = verify_no_giant_raw_jsonl(root, max_jsonl_bytes=1024)
             self.assertEqual(1, len(errs))
             self.assertIn("client-diagnostic.jsonl", errs[0])
+
+    def test_reforge_core_default_inputs_and_helicopter_unit_resolution(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            reforge_core = repo / "Engine" / "core" / "src" / "main" / "resources" / "content" / "reforge-core"
+            (reforge_core / "units").mkdir(parents=True)
+            (reforge_core / "pack.json").write_text('{"id":"reforge:core"}\n', encoding="utf-8")
+            (reforge_core / "units" / "c_helicopter.json").write_text('{"name":"c_helicopter"}\n', encoding="utf-8")
+
+            legacy = repo / "SimulationTest" / "public" / "inputs" / "phase-seven-sandbox" / "json" / "package"
+            legacy.mkdir(parents=True)
+            (legacy / "helicopter.json").write_text('{"name":"helicopter"}\n', encoding="utf-8")
+
+            resolved = resolve_default_inputs(repo)
+            self.assertEqual(reforge_core.resolve(), resolved)
+            self.assertEqual("c_helicopter", resolve_helicopter_unit_id(reforge_core))
+            self.assertEqual("helicopter", resolve_helicopter_unit_id(legacy))
+
+    def test_ai_seats_cli_flag_and_lobby_reconciliation(self) -> None:
+        parser = build_arg_parser()
+        parsed_default = parser.parse_args(["--output", "out"])
+        self.assertIsNone(parsed_default.ai_seats)
+        parsed_nine = parser.parse_args(["--output", "out", "--ai-seats", "9"])
+        self.assertEqual(9, parsed_nine.ai_seats)
+
+        class FakeBridge:
+            def __init__(self, initial_ai_count: int) -> None:
+                self.ai_count = initial_ai_count
+                self.clicks: list[tuple[int, int]] = []
+
+            def send(self, payload: dict) -> dict:
+                if payload["action"] == "status":
+                    btns: dict[str, dict[str, int]] = {
+                        "start-match": {"x": 1500, "y": 980},
+                    }
+                    if self.ai_count < 9:
+                        btns["lobby-add-seat"] = {"x": 400, "y": 600}
+                    for i in range(self.ai_count):
+                        num = i + 2
+                        btns[f"lobby-seat-{num}-ai"] = {"x": 300, "y": 200 + i * 36}
+                        btns[f"lobby-seat-{num}-remove"] = {"x": 700, "y": 200 + i * 36}
+                    return {"ok": True, "generation": 1, "uiButtons": btns}
+                if payload["action"] == "click":
+                    x, y = payload["x"], payload["y"]
+                    self.clicks.append((x, y))
+                    if (x, y) == (400, 600):
+                        self.ai_count += 1
+                    elif x == 700:
+                        self.ai_count -= 1
+                    return {"ok": True}
+                raise AssertionError(f"Unexpected payload: {payload}")
+
+        fake = FakeBridge(initial_ai_count=3)
+        self.assertEqual(9, reconcile_lobby_ai_seats(fake, 9))  # type: ignore[arg-type]
+        self.assertEqual(9, fake.ai_count)
+        self.assertEqual(6, len(fake.clicks))
+
+        self.assertEqual(2, reconcile_lobby_ai_seats(fake, 2))  # type: ignore[arg-type]
+        self.assertEqual(2, fake.ai_count)
+        self.assertEqual([2, 3], count_lobby_ai_seats(fake.send({"action": "status"})["uiButtons"]))
 
 
 if __name__ == "__main__":

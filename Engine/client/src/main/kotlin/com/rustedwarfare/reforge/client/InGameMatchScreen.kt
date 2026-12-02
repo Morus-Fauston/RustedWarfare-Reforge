@@ -1277,13 +1277,15 @@ internal class InGameMatchScreen(
                 val simFrameStartNanos = System.nanoTime()
                 var publishedInLoop = false
                 if (!current.isMatchFinished) {
+                    val targetBaseSteps = stepClock.rate.multiplier
                     lastPacingFrame = stepClock.advanceWithLastFlag(
                         realSeconds = elapsed,
-                        canRunExtraCatchup = { (System.nanoTime() - simFrameStartNanos) < 6_500_000L },
+                        canRunExtraCatchup = { (System.nanoTime() - simFrameStartNanos) < 8_500_000L },
                         canContinueFrame = { completed ->
                             val simElapsed = System.nanoTime() - simFrameStartNanos
                             val avgStepNs = simElapsed / completed
-                            (simElapsed + avgStepNs) < 9_500_000L
+                            val budgetNs = if (completed < targetBaseSteps) 13_000_000L else 11_000_000L
+                            completed <= targetBaseSteps && (simElapsed + avgStepNs) < budgetNs
                         },
                     ) { isLastSubstep ->
                         if (current.isMatchFinished) return@advanceWithLastFlag

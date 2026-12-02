@@ -260,12 +260,16 @@ internal class ChunkedFlowFieldAdapter private constructor(
     private val undo: PathSearchRollback?,
     private val backedUpKeys: HashSet<FieldKey>?,
     private var congestionStepBackedUp: Boolean = false,
+    private val floatBufferPool: ArrayDeque<FloatArray> = ArrayDeque(12),
 ) : NavigationGuidance {
 
     constructor(
         fields: LinkedHashMap<FieldKey, ChunkedField> = linkedMapOf(),
         lastCongestionStep: Long = -1L,
     ) : this(fields, lastCongestionStep, undo = null, backedUpKeys = null)
+
+    internal var fullTerrainScanCountForTest: Long = 0L
+        private set
 
     internal data class FieldKey(
         val ownerId: String,
@@ -370,8 +374,8 @@ internal class ChunkedFlowFieldAdapter private constructor(
         var liveValid: Boolean,
         val chunkDirty: BooleanArray,
         val chunkBuilt: BooleanArray,
-        var gateThroatMask: BooleanArray,
-        var wideYieldMask: BooleanArray,
+        var gateThroatMask: TopologyBitMask,
+        var wideYieldMask: TopologyBitMask,
         val congestionPenalty: ShortArray,
         var anyCongestionActive: Boolean,
         var liveHeap: WavefrontHeap,
@@ -404,11 +408,11 @@ internal class ChunkedFlowFieldAdapter private constructor(
             activeCongestionCells[activeCongestionCount++] = idx
         }
 
-        fun ensureShadowBuffers() {
+        fun ensureShadowBuffers(acquire: (Int) -> FloatArray = { FloatArray(it) }) {
             if (shadowCost.size != cellCount) {
-                shadowCost = FloatArray(cellCount) { INF_COST_F }
-                shadowDirX = FloatArray(cellCount)
-                shadowDirY = FloatArray(cellCount)
+                shadowCost = acquire(cellCount).also { it.fill(INF_COST_F) }
+                shadowDirX = acquire(cellCount).also { it.fill(0f) }
+                shadowDirY = acquire(cellCount).also { it.fill(0f) }
             }
             if (shadowHeap == null) {
                 shadowHeap = WavefrontHeap()
@@ -494,8 +498,8 @@ internal class ChunkedFlowFieldAdapter private constructor(
                 lastAccessStep: Long,
             ): ChunkedField {
                 val cellCount = width * height
-                val gateMask = terrain.gateThroatMask()
-                val wideMask = terrain.wideYieldMask(wideCorridorRings, key.smallYieldsWideCorridor)
+                val gateMask = terrain.gateThroatBits()
+                val wideMask = terrain.wideYieldBits(wideCorridorRings, key.smallYieldsWideCorridor)
                 return ChunkedField(
                     key = key,
                     width = width,
@@ -552,7 +556,27 @@ internal class ChunkedFlowFieldAdapter private constructor(
 
     /** Zero-allocation copy-on-write rollback fork for 60Hz [StepState.fork]. */
     fun fork(rollback: PathSearchRollback): ChunkedFlowFieldAdapter =
-        ChunkedFlowFieldAdapter(fields, lastCongestionStep, undo = rollback, backedUpKeys = HashSet(4))
+        ChunkedFlowFieldAdapter(fields, lastCongestionStep, undo = rollback, backedUpKeys = HashSet(4), floatBufferPool = floatBufferPool)
+
+    private fun acquireFloatBuffer(size: Int): FloatArray {
+        val iter = floatBufferPool.iterator()
+        while (iter.hasNext()) {
+            val buf = iter.next()
+            if (buf.size == size) {
+                iter.remove()
+                return buf
+            }
+        }
+        return FloatArray(size)
+    }
+
+    private fun recycleFloatBuffer(buf: FloatArray) {
+        if (buf.isEmpty() || floatBufferPool.size >= 24) return
+        for (existing in floatBufferPool) {
+            if (existing === buf) return
+        }
+        floatBufferPool.addLast(buf)
+    }
 
     private fun recordFieldMutation(key: FieldKey) {
         val rb = undo ?: return
@@ -680,7 +704,10 @@ internal class ChunkedFlowFieldAdapter private constructor(
 
     fun consumeInitialDiagnostic(field: ChunkedField): Boolean {
         if (field.initialDiagnosticEmitted) return false
-        recordFieldMutation(field.key)
+        if (undo != null && backedUpKeys?.contains(field.key) != true) {
+            val fKey = field.key
+            undo.record { fields[fKey]?.initialDiagnosticEmitted = false }
+        }
         field.initialDiagnosticEmitted = true
         return true
     }
@@ -689,7 +716,11 @@ internal class ChunkedFlowFieldAdapter private constructor(
         var result: MutableList<Pair<String, Position>>? = null
         for (field in fields.values) {
             if (field.terrainRebuildCount > field.reportedTerrainRebuilds) {
-                recordFieldMutation(field.key)
+                if (undo != null && backedUpKeys?.contains(field.key) != true) {
+                    val fKey = field.key
+                    val prevReported = field.reportedTerrainRebuilds
+                    undo.record { fields[fKey]?.reportedTerrainRebuilds = prevReported }
+                }
                 val delta = field.terrainRebuildCount - field.reportedTerrainRebuilds
                 field.reportedTerrainRebuilds = field.terrainRebuildCount
                 val list = result ?: mutableListOf<Pair<String, Position>>().also { result = it }
@@ -754,9 +785,34 @@ internal class ChunkedFlowFieldAdapter private constructor(
                 }
             }
         }
+        fun removeAndRecycle(targetKey: FieldKey) {
+            val removed = fields.remove(targetKey) ?: return
+            val rb = undo
+            if (rb != null) {
+                if (backedUpKeys?.contains(targetKey) != true) {
+                    rb.record { fields[targetKey] = removed }
+                }
+                rb.onCommit {
+                    if (fields[targetKey] !== removed) {
+                        recycleFloatBuffer(removed.cost)
+                        recycleFloatBuffer(removed.dirX)
+                        recycleFloatBuffer(removed.dirY)
+                        recycleFloatBuffer(removed.shadowCost)
+                        recycleFloatBuffer(removed.shadowDirX)
+                        recycleFloatBuffer(removed.shadowDirY)
+                    }
+                }
+            } else {
+                recycleFloatBuffer(removed.cost)
+                recycleFloatBuffer(removed.dirX)
+                recycleFloatBuffer(removed.dirY)
+                recycleFloatBuffer(removed.shadowCost)
+                recycleFloatBuffer(removed.shadowDirX)
+                recycleFloatBuffer(removed.shadowDirY)
+            }
+        }
         for (k in staleKeys) {
-            recordFieldMutation(k)
-            fields.remove(k)
+            removeAndRecycle(k)
         }
 
         while (fields.size >= MAX_CACHED_FIELDS) {
@@ -765,8 +821,7 @@ internal class ChunkedFlowFieldAdapter private constructor(
                 ?: fields.entries.filter { it.value.completed }.minByOrNull { it.value.lastAccessStep }?.key
                 ?: fields.entries.minByOrNull { it.value.lastAccessStep }?.key
                 ?: break
-            recordFieldMutation(lru)
-            fields.remove(lru)
+            removeAndRecycle(lru)
         }
 
         val chunksX = (terrain.widthTiles + CHUNK_SIZE - 1) / CHUNK_SIZE
@@ -892,8 +947,10 @@ internal class ChunkedFlowFieldAdapter private constructor(
                 if (latestTerrain != null && field.terrain !== latestTerrain) {
                     if (shadowRebuildsStarted < maxShadowRebuildsPerStep) {
                         val wasShadow = field.shadowActive
-                        val hadFastDelta = latestTerrain.lastDeltaFromId == field.terrain.terrainId && latestTerrain.lastDeltaCells != null
-                        markChangedTerrainDirty(field, latestTerrain)
+                        val deltaCells = latestTerrain.deltaCellsSince(field.terrain.terrainId)
+                        val hadFastDelta = deltaCells != null &&
+                            deltaCells.size.toLong() * markDirtyHaloArea(field) < field.cellCount.toLong()
+                        markChangedTerrainDirty(field, latestTerrain, deltaCells)
                         if (!hadFastDelta || (!wasShadow && field.shadowActive)) {
                             shadowRebuildsStarted++
                         }
@@ -986,16 +1043,32 @@ internal class ChunkedFlowFieldAdapter private constructor(
         }
     }
 
-    internal fun markChangedTerrainDirty(field: ChunkedField, newTerrain: PlanningTerrain) {
+    private fun markDirtyHaloFor(field: ChunkedField): Int =
+        if (field.key.smallYieldsWideCorridor) {
+            max(field.wideCorridorRings + 3, NavigationTopologyMasks.MAX_GATE_SPAN_TILES + 1)
+        } else {
+            max(field.requiredRings + 1, 2)
+        }
+
+    private fun markDirtyHaloArea(field: ChunkedField): Long {
+        val h = markDirtyHaloFor(field).toLong()
+        return (2L * h + 1L) * (2L * h + 1L)
+    }
+
+    internal fun markChangedTerrainDirty(
+        field: ChunkedField,
+        newTerrain: PlanningTerrain,
+        precomputedDeltaCells: IntArray? = newTerrain.deltaCellsSince(field.terrain.terrainId),
+    ) {
         val oldTerrain = field.terrain
         val w = field.width
         val h = field.height
         val oldCf = oldTerrain.clearanceField()
         val newCf = newTerrain.clearanceField()
         val oldWideYield = field.wideYieldMask
-        val newGateThroat = newTerrain.gateThroatMask()
-        val newWideYield = newTerrain.wideYieldMask(field.wideCorridorRings, field.key.smallYieldsWideCorridor)
-        val deltaCells = if (newTerrain.lastDeltaFromId == oldTerrain.terrainId) newTerrain.lastDeltaCells else null
+        val newGateThroat = newTerrain.gateThroatBits()
+        val newWideYield = newTerrain.wideYieldBits(field.wideCorridorRings, field.key.smallYieldsWideCorridor)
+        val deltaCells = precomputedDeltaCells
 
         var anyDirty = false
         var anyCongActive = field.anyCongestionActive
@@ -1035,13 +1108,9 @@ internal class ChunkedFlowFieldAdapter private constructor(
             field.congestionPenalty[idx] = 0
         }
 
-        val isWideYield = field.key.smallYieldsWideCorridor
-        val deltaHalo = if (isWideYield) {
-            max(field.wideCorridorRings + 3, NavigationTopologyMasks.MAX_GATE_SPAN_TILES + 1)
-        } else {
-            max(field.requiredRings + 1, 2)
-        }
-        val haloArea = (2L * deltaHalo + 1L) * (2L * deltaHalo + 1L)
+        val checkWideYield = field.key.smallYieldsWideCorridor && oldWideYield !== newWideYield
+        val deltaHalo = markDirtyHaloFor(field)
+        val haloArea = markDirtyHaloArea(field)
         if (deltaCells != null && deltaCells.size.toLong() * haloArea < field.cellCount.toLong()) {
             // Fast O(changedCells * halo) dirty scan: only inspect cells within clearance/wide-yield halo
             // of the exact flipped cells plus any active congestion cells.
@@ -1060,7 +1129,7 @@ internal class ChunkedFlowFieldAdapter private constructor(
                         val newBlocked = newTerrain.isBlocked(col, row)
                         val oldRings = oldCf.clearanceRingsAt(idx)
                         val newRings = newCf.clearanceRingsAt(idx)
-                        val wideChanged = isWideYield && oldWideYield[idx] != newWideYield[idx]
+                        val wideChanged = checkWideYield && oldWideYield[idx] != newWideYield[idx]
                         val penCleared = field.congestionPenalty[idx] > 0 && !newGateThroat[idx]
                         if (oldBlocked != newBlocked ||
                             (oldRings >= field.requiredRings) != (newRings >= field.requiredRings) ||
@@ -1146,6 +1215,7 @@ internal class ChunkedFlowFieldAdapter private constructor(
                 anyCongActive = kept > 0
             }
         } else {
+            fullTerrainScanCountForTest++
             anyCongActive = false
             for (row in 0 until h) {
                 val base = row * w
@@ -1155,7 +1225,7 @@ internal class ChunkedFlowFieldAdapter private constructor(
                     val newBlocked = newTerrain.isBlocked(col, row)
                     val oldRings = oldCf.clearanceRingsAt(idx)
                     val newRings = newCf.clearanceRingsAt(idx)
-                    val wideChanged = field.key.smallYieldsWideCorridor && oldWideYield[idx] != newWideYield[idx]
+                    val wideChanged = checkWideYield && oldWideYield[idx] != newWideYield[idx]
                     val penCleared = field.congestionPenalty[idx] > 0 && !newGateThroat[idx]
                     if (penCleared) {
                         clearPenaltyCell(idx)
@@ -1225,12 +1295,12 @@ internal class ChunkedFlowFieldAdapter private constructor(
             return
         }
 
-        // Fast zero-copy rollback path when starting a brand-new shadow rebuild (live arrays stay untouched
-        // unless startShadowMonotonicRebuild completes immediately and swaps live<->shadow refs, which we
-        // guard by capturing prevCostRef/prevDirXRef/prevDirYRef and swapping them back on rollback).
-        val canUseLightweightShadowStartUndo = needsFieldUndo &&
-            field.liveValid && !field.shadowActive
-        if (canUseLightweightShadowStartUndo) {
+        // Zero-clone rollback path across ALL flow-field states (`!liveValid`, `liveValid && !shadowActive`,
+        // and `liveValid && shadowActive`): instead of calling `copyForRollback()` (`3.19 MB` per field on
+        // `350x350`), detach any buffer triplet about to be overwritten into pooled `FloatArray`s so the
+        // pre-step arrays stay 100% untouched for O(1) reference restore on rollback and return to
+        // `floatBufferPool` on commit.
+        if (needsFieldUndo) {
             val fKey = field.key
             val prevTerrain = field.terrain
             val prevGate = field.gateThroatMask
@@ -1240,28 +1310,78 @@ internal class ChunkedFlowFieldAdapter private constructor(
             val prevTerrainRebuilds = field.terrainRebuildCount
             val prevCompleted = field.completed
             val prevLiveValid = field.liveValid
+            val prevShadowActive = field.shadowActive
             val prevShadowMinCut = field.shadowMinCut
             val prevEffGoal = field.effectiveGoalWorld
             val prevGoalFallback = field.goalWasNearestFallback
-            val prevCostRef = field.cost
-            val prevDirXRef = field.dirX
-            val prevDirYRef = field.dirY
+            val prevReusedMask = field.reusedMask
+            val prevHasReusedMask = field.hasReusedMask
+            val prevLiveHeap = if (!prevLiveValid) field.liveHeap.copy() else null
+            val prevShadowHeap = if (prevLiveValid && prevShadowActive) field.shadowHeap?.copy() else null
+            val origCost = field.cost
+            val origDirX = field.dirX
+            val origDirY = field.dirY
+            val origSCost = field.shadowCost
+            val origSDirX = field.shadowDirX
+            val origSDirY = field.shadowDirY
             val prevChunkDirty = field.chunkDirty.copyOf()
             val prevChunkBuilt = field.chunkBuilt.copyOf()
             val prevPenIdx = clearedPenIdx
             val prevPenOld = clearedPenOld
             val prevPenCount = clearedPenCount
-            checkNotNull(rb).record {
+
+            var swappedA: FloatArray = EMPTY_FLOAT_ARRAY
+            var swappedB: FloatArray = EMPTY_FLOAT_ARRAY
+            var swappedC: FloatArray = EMPTY_FLOAT_ARRAY
+            if (!prevLiveValid) {
+                swappedA = acquireFloatBuffer(field.cellCount)
+                swappedB = acquireFloatBuffer(field.cellCount)
+                swappedC = acquireFloatBuffer(field.cellCount)
+                field.cost = swappedA
+                field.dirX = swappedB
+                field.dirY = swappedC
+            } else if (origSCost.size == field.cellCount) {
+                swappedA = acquireFloatBuffer(field.cellCount)
+                swappedB = acquireFloatBuffer(field.cellCount).also { it.fill(0f) }
+                swappedC = acquireFloatBuffer(field.cellCount).also { it.fill(0f) }
+                field.shadowCost = swappedA
+                field.shadowDirX = swappedB
+                field.shadowDirY = swappedC
+            }
+
+            val rbNonNull = checkNotNull(rb)
+            rbNonNull.record {
                 fields[fKey]?.let { f ->
-                    if (f.cost !== prevCostRef) {
-                        val tmpC = f.cost; f.cost = f.shadowCost; f.shadowCost = tmpC
+                    val postC = f.cost
+                    val postDX = f.dirX
+                    val postDY = f.dirY
+                    val postSC = f.shadowCost
+                    val postSDX = f.shadowDirX
+                    val postSDY = f.shadowDirY
+                    f.cost = origCost
+                    f.dirX = origDirX
+                    f.dirY = origDirY
+                    f.shadowCost = origSCost
+                    f.shadowDirX = origSDirX
+                    f.shadowDirY = origSDirY
+                    fun recyclePostIfDetached(arr: FloatArray) {
+                        if (arr.isEmpty()) return
+                        if (arr === origCost || arr === origDirX || arr === origDirY ||
+                            arr === origSCost || arr === origSDirX || arr === origSDirY
+                        ) return
+                        recycleFloatBuffer(arr)
                     }
-                    if (f.dirX !== prevDirXRef) {
-                        val tmpX = f.dirX; f.dirX = f.shadowDirX; f.shadowDirX = tmpX
-                    }
-                    if (f.dirY !== prevDirYRef) {
-                        val tmpY = f.dirY; f.dirY = f.shadowDirY; f.shadowDirY = tmpY
-                    }
+                    recyclePostIfDetached(postC)
+                    recyclePostIfDetached(postDX)
+                    recyclePostIfDetached(postDY)
+                    recyclePostIfDetached(postSC)
+                    recyclePostIfDetached(postSDX)
+                    recyclePostIfDetached(postSDY)
+                    if (prevLiveHeap != null) f.liveHeap = prevLiveHeap
+                    if (prevShadowHeap != null) f.shadowHeap = prevShadowHeap
+                    else if (!prevShadowActive) f.shadowHeap?.clear()
+                    f.reusedMask = prevReusedMask
+                    f.hasReusedMask = prevHasReusedMask
                     f.terrain = prevTerrain
                     f.gateThroatMask = prevGate
                     f.wideYieldMask = prevWide
@@ -1270,7 +1390,7 @@ internal class ChunkedFlowFieldAdapter private constructor(
                     f.terrainRebuildCount = prevTerrainRebuilds
                     f.completed = prevCompleted
                     f.liveValid = prevLiveValid
-                    f.shadowActive = false
+                    f.shadowActive = prevShadowActive
                     f.shadowMinCut = prevShadowMinCut
                     f.effectiveGoalWorld = prevEffGoal
                     f.goalWasNearestFallback = prevGoalFallback
@@ -1292,36 +1412,25 @@ internal class ChunkedFlowFieldAdapter private constructor(
                         f.activeCongestionCount = 0
                     }
                 }
+                recycleFloatBuffer(swappedA)
+                recycleFloatBuffer(swappedB)
+                recycleFloatBuffer(swappedC)
             }
-        } else {
-            // Before mutating live arrays or an in-progress shadow, restore any penalty/activeCongestionCells
-            // changes temporarily so recordFieldMutation captures the exact pre-step state.
-            if ((clearedPenCount > 0 || field.activeCongestionCount != origActiveCongCount) && needsFieldUndo) {
-                val pIdx = clearedPenIdx
-                val pOld = clearedPenOld
-                val compactedCount = field.activeCongestionCount
-                val compactedCells = if (compactedCount > 0) field.activeCongestionCells.copyOf(compactedCount) else null
-                if (pIdx != null && pOld != null) {
-                    for (k in 0 until clearedPenCount) field.congestionPenalty[pIdx[k]] = pOld[k]
+            rbNonNull.onCommit {
+                val cur = fields[fKey]
+                fun recycleIfDetached(arr: FloatArray) {
+                    if (arr.isEmpty()) return
+                    if (cur != null && (arr === cur.cost || arr === cur.dirX || arr === cur.dirY ||
+                            arr === cur.shadowCost || arr === cur.shadowDirX || arr === cur.shadowDirY)
+                    ) return
+                    recycleFloatBuffer(arr)
                 }
-                if (origActiveCongCells != null) {
-                    if (field.activeCongestionCells.size < origActiveCongCount) {
-                        field.activeCongestionCells = origActiveCongCells.copyOf()
-                    } else {
-                        System.arraycopy(origActiveCongCells, 0, field.activeCongestionCells, 0, origActiveCongCount)
-                    }
-                }
-                field.activeCongestionCount = origActiveCongCount
-                recordFieldMutation(field.key)
-                if (pIdx != null) {
-                    for (k in 0 until clearedPenCount) field.congestionPenalty[pIdx[k]] = 0
-                }
-                if (compactedCells != null) {
-                    System.arraycopy(compactedCells, 0, field.activeCongestionCells, 0, compactedCount)
-                }
-                field.activeCongestionCount = compactedCount
-            } else {
-                recordFieldMutation(field.key)
+                recycleIfDetached(origCost)
+                recycleIfDetached(origDirX)
+                recycleIfDetached(origDirY)
+                recycleIfDetached(origSCost)
+                recycleIfDetached(origSDirX)
+                recycleIfDetached(origSDirY)
             }
         }
         field.terrain = newTerrain
@@ -1377,7 +1486,7 @@ internal class ChunkedFlowFieldAdapter private constructor(
         cCut: Float,
         terrainChanged: Boolean,
     ) {
-        field.ensureShadowBuffers()
+        field.ensureShadowBuffers(::acquireFloatBuffer)
         val effectiveCut = if (field.shadowActive) min(field.shadowMinCut, cCut) else cCut
         field.shadowMinCut = effectiveCut
         field.shadowActive = true

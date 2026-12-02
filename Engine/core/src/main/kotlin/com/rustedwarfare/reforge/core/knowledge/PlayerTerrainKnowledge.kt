@@ -78,17 +78,20 @@ class PlayerTerrainKnowledge private constructor(
     val rules: KnowledgeRules,
     initialCells: KnowledgeCells,
     initialRevision: Long = 0L,
-    initialVisibleIndices: IntArray = EMPTY_INDICES,
+    initialVisibleIndices: IntArray? = EMPTY_INDICES,
     initialTerrainRevision: Long = initialRevision,
     initialLastVisionArea: VisionArea? = null,
 ) {
     private var cells = initialCells
-    private var visibleIndices = initialVisibleIndices
+    private var visibleIndices: IntArray? = initialVisibleIndices
     private var revision = initialRevision
     private var terrainRevision = initialTerrainRevision
     private var lastVisionArea: VisionArea? = initialLastVisionArea
     private var cachedSnapshot: KnowledgeSnapshot? = null
     private var closed = false
+
+    private fun currentVisibleIndices(): IntArray =
+        visibleIndices ?: (lastVisionArea?.cellIndices ?: EMPTY_INDICES).also { visibleIndices = it }
 
     companion object {
         private val EMPTY_INDICES = IntArray(0)
@@ -158,7 +161,7 @@ class PlayerTerrainKnowledge private constructor(
         Arrays.sort(nextVisible)
         val changes = ArrayList<KnowledgeCellChange>()
         var terrainChanged = false
-        for (index in visibleIndices) {
+        for (index in currentVisibleIndices()) {
             if (Arrays.binarySearch(nextVisible, index) < 0) {
                 val before = cells[index]
                 val after = if (rules.retention == TerrainRetention.MEMORY)
@@ -207,7 +210,8 @@ class PlayerTerrainKnowledge private constructor(
     ): List<KnowledgeCellChange> {
         var changes: ArrayList<KnowledgeCellChange>? = null
         var terrainChanged = false
-        if (lastVisionArea != null && area.deltaFromArea === lastVisionArea) {
+        val prevArea = lastVisionArea
+        if (prevArea != null && area.deltaFromAreaId == prevArea.areaId) {
             val dirty = area.deltaVisibilityIndices
             // Preserve exact order parity with full scan: process lost-visibility cells first, then newly
             // visible cells in ascending index order.
@@ -247,9 +251,11 @@ class PlayerTerrainKnowledge private constructor(
                     }
                 }
             }
+            visibleIndices = null
+            lastVisionArea = area
         } else {
             val nextVisible = area.cellIndices
-            val prevVisible = visibleIndices
+            val prevVisible = currentVisibleIndices()
             for (i in prevVisible.indices) {
                 val index = prevVisible[i]
                 if (!area.containsIndex(index)) {
@@ -281,9 +287,9 @@ class PlayerTerrainKnowledge private constructor(
                     }
                 }
             }
+            visibleIndices = nextVisible
+            lastVisionArea = area
         }
-        visibleIndices = area.cellIndices
-        lastVisionArea = area
         if (changes != null && changes.isNotEmpty()) {
             cells = cells.replacing(changes)
             revision++

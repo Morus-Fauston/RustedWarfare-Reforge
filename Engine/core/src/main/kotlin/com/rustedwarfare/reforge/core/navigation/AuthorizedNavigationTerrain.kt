@@ -85,6 +85,144 @@ interface AuthorizedNavigationTerrain {
     ): Boolean = false
 }
 
+/**
+ * Immutable L1-cache-resident flat `LongArray` bitmask (`15.3 KB` for `350x350 = 122,500` cells)
+ * for terrain blocking, gate-throat, and wide-corridor yield topology (`ENG-P023-005` H-09).
+ *
+ * Replaces `122.5 KB` `BooleanArray` clones and `BlockedCellIndex` rebuilds with a single flat
+ * `64`-bit word array (`8x` smaller, single-dereference `O(1)` lookup and word-level `anySetInRect`
+ * broad-phase scan with zero jagged-array pointer chasing).
+ */
+internal class TopologyBitMask(
+    val size: Int,
+    val words: LongArray,
+) {
+    operator fun get(index: Int): Boolean =
+        (words[index ushr 6] and (1L shl (index and 63))) != 0L
+
+    fun toBooleanArray(): BooleanArray {
+        if (size == 0) return NavigationTopologyMasks.EMPTY_BOOLEAN_ARRAY
+        val out = BooleanArray(size)
+        val wArr = words
+        for (wIdx in wArr.indices) {
+            var bits = wArr[wIdx]
+            val base = wIdx shl 6
+            while (bits != 0L) {
+                val idx = base + java.lang.Long.numberOfTrailingZeros(bits)
+                if (idx < size) out[idx] = true
+                bits = bits and (bits - 1L)
+            }
+        }
+        return out
+    }
+
+    /**
+     * Zero-allocation broad-phase scan over `[firstColumn..lastColumn] × [firstRow..lastRow]`
+     * directly over the flat `64`-bit [words] array in L1 cache.
+     */
+    fun anySetInRect(
+        width: Int,
+        firstColumn: Int,
+        lastColumn: Int,
+        firstRow: Int,
+        lastRow: Int,
+        predicate: IntCellPredicate,
+    ): Boolean {
+        if (firstColumn > lastColumn || firstRow > lastRow || size == 0) return false
+        val wArr = words
+        val area = (lastColumn.toLong() - firstColumn + 1L) * (lastRow.toLong() - firstRow + 1L)
+        if (area <= 16L) {
+            for (row in firstRow..lastRow) {
+                val origin = row * width
+                for (column in firstColumn..lastColumn) {
+                    val idx = origin + column
+                    if ((wArr[idx ushr 6] and (1L shl (idx and 63))) != 0L && predicate.test(column, row)) return true
+                }
+            }
+            return false
+        }
+        for (row in firstRow..lastRow) {
+            val origin = row * width
+            val first = origin + firstColumn
+            val last = origin + lastColumn
+            val firstWord = first ushr 6
+            val lastWord = last ushr 6
+            for (word in firstWord..lastWord) {
+                var bits = wArr[word]
+                if (word == firstWord) bits = bits and (-1L shl (first and 63))
+                if (word == lastWord) bits = bits and (-1L ushr (63 - (last and 63)))
+                while (bits != 0L) {
+                    val column = (word shl 6) + java.lang.Long.numberOfTrailingZeros(bits) - origin
+                    if (predicate.test(column, row)) return true
+                    bits = bits and (bits - 1L)
+                }
+            }
+        }
+        return false
+    }
+
+    class CowEditor(private val base: TopologyBitMask) {
+        private var nextWords: LongArray? = null
+
+        fun set(index: Int, value: Boolean): Boolean {
+            val wIdx = index ushr 6
+            val bit = 1L shl (index and 63)
+            val curArr = nextWords ?: base.words
+            val oldWord = curArr[wIdx]
+            val newWord = if (value) (oldWord or bit) else (oldWord and bit.inv())
+            if (newWord == oldWord) return false
+            val target = nextWords ?: base.words.copyOf().also { nextWords = it }
+            target[wIdx] = newWord
+            return true
+        }
+
+        fun get(index: Int): Boolean {
+            val curArr = nextWords ?: base.words
+            return (curArr[index ushr 6] and (1L shl (index and 63))) != 0L
+        }
+
+        fun build(): TopologyBitMask {
+            val mutated = nextWords ?: return base
+            return TopologyBitMask(base.size, mutated)
+        }
+
+        val hasChanges: Boolean get() = nextWords != null
+    }
+
+    companion object {
+        private val EMPTY_LONG_ARRAY = LongArray(0)
+        val EMPTY: TopologyBitMask = TopologyBitMask(0, EMPTY_LONG_ARRAY)
+
+        fun createEmpty(size: Int): TopologyBitMask {
+            if (size <= 0) return EMPTY
+            return TopologyBitMask(size, LongArray((size + 63) ushr 6))
+        }
+
+        fun fromBooleanArray(source: BooleanArray): TopologyBitMask {
+            val total = source.size
+            if (total == 0) return EMPTY
+            val words = LongArray((total + 63) ushr 6)
+            for (i in 0 until total) {
+                if (source[i]) {
+                    words[i ushr 6] = words[i ushr 6] or (1L shl (i and 63))
+                }
+            }
+            return TopologyBitMask(total, words)
+        }
+
+        inline fun build(size: Int, predicate: (Int) -> Boolean): TopologyBitMask {
+            if (size <= 0) return EMPTY
+            val words = LongArray((size + 63) ushr 6)
+            for (i in 0 until size) {
+                if (predicate(i)) {
+                    words[i ushr 6] = words[i ushr 6] or (1L shl (i and 63))
+                }
+            }
+            return TopologyBitMask(size, words)
+        }
+    }
+}
+
 internal object NavigationTopologyMasks {
     const val MAX_GATE_SPAN_TILES: Int = 8
     val EMPTY_BOOLEAN_ARRAY: BooleanArray = BooleanArray(0)
@@ -146,133 +284,114 @@ internal object NavigationTopologyMasks {
         return rightDist > 0 && (leftDist + rightDist - 1) <= MAX_GATE_SPAN_TILES
     }
 
-    fun computeGateThroatMask(terrain: PlanningTerrain): BooleanArray {
+    fun computeGateThroatBits(terrain: PlanningTerrain): TopologyBitMask {
         val w = terrain.widthTiles
         val h = terrain.heightTiles
-        val mask = BooleanArray(w * h)
-        for (r in 1 until h - 1) {
-            val base = r * w
-            for (c in 1 until w - 1) {
-                if (terrain.isBlocked(c, r)) continue
-                if (isVerticallyBoundedThroat(terrain, c, r) || isHorizontallyBoundedThroat(terrain, c, r)) {
-                    mask[base + c] = true
-                }
-            }
+        return TopologyBitMask.build(w * h) { idx ->
+            val c = idx % w
+            val r = idx / w
+            c in 1 until (w - 1) &&
+                r in 1 until (h - 1) &&
+                !terrain.isBlocked(c, r) &&
+                (isVerticallyBoundedThroat(terrain, c, r) || isHorizontallyBoundedThroat(terrain, c, r))
         }
-        return mask
     }
 
-    /**
-     * Exact local incremental update of [priorMask] after [changedIndices] flip blocked state in
-     * [terrain]. A cell `(c, r)`'s gate-throat predicate inspects at most `MAX_GATE_SPAN_TILES`
-     * orthogonally in the 4 cardinal directions, so only cells on the same row or column within
-     * `MAX_GATE_SPAN_TILES` of any changed cell can change value.
-     */
-    fun updateGateThroatMaskIncremental(
+    fun updateGateThroatBitsIncremental(
         terrain: PlanningTerrain,
-        priorMask: BooleanArray,
+        priorMask: TopologyBitMask,
         changedIndices: IntArray,
-    ): BooleanArray {
+    ): TopologyBitMask {
         val w = terrain.widthTiles
         val h = terrain.heightTiles
         val total = w * h
         if (priorMask.size != total || changedIndices.isEmpty()) return priorMask
-        if (changedIndices.size * 32 >= total) return computeGateThroatMask(terrain)
-        val next = priorMask.copyOf()
+        if (changedIndices.size * 32 >= total) return computeGateThroatBits(terrain)
+        val editor = TopologyBitMask.CowEditor(priorMask)
         val span = MAX_GATE_SPAN_TILES
         for (idx in changedIndices) {
             val cc = idx % w
             val cr = idx / w
-            // Update the changed cell itself and horizontal neighbors in [cc - span, cc + span]
             if (cr in 1 until h - 1) {
                 val cLo = maxOf(1, cc - span)
                 val cHi = minOf(w - 2, cc + span)
                 val base = cr * w
                 for (c in cLo..cHi) {
-                    next[base + c] = !terrain.isBlocked(c, cr) &&
+                    val v = !terrain.isBlocked(c, cr) &&
                         (isVerticallyBoundedThroat(terrain, c, cr) || isHorizontallyBoundedThroat(terrain, c, cr))
+                    editor.set(base + c, v)
                 }
             }
-            // Update vertical neighbors in [cr - span, cr + span]
             if (cc in 1 until w - 1) {
                 val rLo = maxOf(1, cr - span)
                 val rHi = minOf(h - 2, cr + span)
                 for (r in rLo..rHi) {
-                    next[r * w + cc] = !terrain.isBlocked(cc, r) &&
+                    val v = !terrain.isBlocked(cc, r) &&
                         (isVerticallyBoundedThroat(terrain, cc, r) || isHorizontallyBoundedThroat(terrain, cc, r))
+                    editor.set(r * w + cc, v)
                 }
             }
         }
-        return next
+        return editor.build()
     }
 
-    fun computeWideYieldMask(
+    fun computeWideYieldBits(
         terrain: PlanningTerrain,
         wideRings: Int,
-        throat: BooleanArray,
-    ): BooleanArray {
+        throat: TopologyBitMask,
+    ): TopologyBitMask {
         val w = terrain.widthTiles
         val h = terrain.heightTiles
-        val mask = BooleanArray(w * h)
         val cf = terrain.clearanceField()
-        for (r in 1 until h - 1) {
-            val base = r * w
-            for (c in 1 until w - 1) {
-                val idx = base + c
+        return TopologyBitMask.build(w * h) { idx ->
+            val c = idx % w
+            val r = idx / w
+            if (c !in 1 until (w - 1) || r !in 1 until (h - 1)) {
+                false
+            } else {
                 val rings = cf.clearanceRingsAt(idx)
-                if (rings == 0) continue
-                if (rings in wideRings..(wideRings + 2)) {
-                    mask[idx] = true
-                } else if (rings == 1 && throat[idx] && singleTilePinholeAxis(terrain, c, r) == 0) {
-                    val adjWide =
+                when {
+                    rings == 0 -> false
+                    rings in wideRings..(wideRings + 2) -> true
+                    rings == 1 && throat[idx] && singleTilePinholeAxis(terrain, c, r) == 0 -> {
                         (c > 0 && cf.clearanceRingsAt(idx - 1) >= wideRings) ||
                             (c + 1 < w && cf.clearanceRingsAt(idx + 1) >= wideRings) ||
                             (r > 0 && cf.clearanceRingsAt(idx - w) >= wideRings) ||
                             (r + 1 < h && cf.clearanceRingsAt(idx + w) >= wideRings)
-                    if (adjWide) mask[idx] = true
+                    }
+                    else -> false
                 }
             }
         }
-        return mask
     }
 
-    /**
-     * Exact local incremental update of [priorMask] after [changedIndices] flip blocked state in
-     * [terrain]. A cell's wide-yield status depends only on `clearanceRings <= wideRings + 2`
-     * (and adjacent `clearanceRings >= wideRings` plus `throat`), so only cells within
-     * `halo = max(wideRings + 3, MAX_GATE_SPAN_TILES + 1)` of any changed cell can change.
-     */
-    fun updateWideYieldMaskIncremental(
+    fun updateWideYieldBitsIncremental(
         terrain: PlanningTerrain,
-        priorMask: BooleanArray,
+        priorMask: TopologyBitMask,
         wideRings: Int,
-        throat: BooleanArray,
+        throat: TopologyBitMask,
         changedIndices: IntArray,
-    ): BooleanArray {
+    ): TopologyBitMask {
         val w = terrain.widthTiles
         val h = terrain.heightTiles
         val total = w * h
         if (priorMask.size != total || changedIndices.isEmpty()) return priorMask
         val halo = maxOf(wideRings + 3, MAX_GATE_SPAN_TILES + 1)
-        if (changedIndices.size.toLong() * (2L * halo + 1L) * (2L * halo + 1L) >= total.toLong()) {
-            return computeWideYieldMask(terrain, wideRings, throat)
+        val singleWindowArea = (2L * halo + 1L) * (2L * halo + 1L)
+        if (changedIndices.size.toLong() * singleWindowArea >= total.toLong()) {
+            return computeWideYieldBits(terrain, wideRings, throat)
         }
-        val next = priorMask.copyOf()
+        val editor = TopologyBitMask.CowEditor(priorMask)
         val cf = terrain.clearanceField()
-        for (changedIdx in changedIndices) {
-            val cc = changedIdx % w
-            val cr = changedIdx / w
-            val rLo = maxOf(1, cr - halo)
-            val rHi = minOf(h - 2, cr + halo)
-            val cLo = maxOf(1, cc - halo)
-            val cHi = minOf(w - 2, cc + halo)
+
+        fun refreshWindow(rLo: Int, rHi: Int, cLo: Int, cHi: Int) {
             for (r in rLo..rHi) {
                 val base = r * w
                 for (c in cLo..cHi) {
                     val idx = base + c
                     val rings = cf.clearanceRingsAt(idx)
                     var v = false
-                    if (rings in wideRings..(wideRings + 2)) {
+                    if (rings > 0 && rings in wideRings..(wideRings + 2)) {
                         v = true
                     } else if (rings == 1 && throat[idx] && singleTilePinholeAxis(terrain, c, r) == 0) {
                         v = (c > 0 && cf.clearanceRingsAt(idx - 1) >= wideRings) ||
@@ -280,10 +399,48 @@ internal object NavigationTopologyMasks {
                             (r > 0 && cf.clearanceRingsAt(idx - w) >= wideRings) ||
                             (r + 1 < h && cf.clearanceRingsAt(idx + w) >= wideRings)
                     }
-                    next[idx] = v
+                    editor.set(idx, v)
                 }
             }
         }
-        return next
+
+        if (changedIndices.size > 1) {
+            var minC = w
+            var maxC = -1
+            var minR = h
+            var maxR = -1
+            for (changedIdx in changedIndices) {
+                val cc = changedIdx % w
+                val cr = changedIdx / w
+                if (cc < minC) minC = cc
+                if (cc > maxC) maxC = cc
+                if (cr < minR) minR = cr
+                if (cr > maxR) maxR = cr
+            }
+            val rLo = maxOf(1, minR - halo)
+            val rHi = minOf(h - 2, maxR + halo)
+            val cLo = maxOf(1, minC - halo)
+            val cHi = minOf(w - 2, maxC + halo)
+            if (rLo <= rHi && cLo <= cHi) {
+                val bboxArea = (rHi - rLo + 1L) * (cHi - cLo + 1L)
+                if (bboxArea <= changedIndices.size.toLong() * singleWindowArea) {
+                    refreshWindow(rLo, rHi, cLo, cHi)
+                    return editor.build()
+                }
+            }
+        }
+
+        for (changedIdx in changedIndices) {
+            val cc = changedIdx % w
+            val cr = changedIdx / w
+            val rLo = maxOf(1, cr - halo)
+            val rHi = minOf(h - 2, cr + halo)
+            val cLo = maxOf(1, cc - halo)
+            val cHi = minOf(w - 2, cc + halo)
+            if (rLo <= rHi && cLo <= cHi) {
+                refreshWindow(rLo, rHi, cLo, cHi)
+            }
+        }
+        return editor.build()
     }
 }
