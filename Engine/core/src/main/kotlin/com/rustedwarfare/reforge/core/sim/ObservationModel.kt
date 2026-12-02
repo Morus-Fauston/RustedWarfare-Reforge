@@ -132,6 +132,7 @@ data class UnitObservation(
     val factoryRally: Position? = null,
     val moveArrival: MoveArrival? = null,
     val cohortEscortYielding: Boolean = false,
+    val holdPosition: Boolean = false,
 )
 
 data class AttachedUnitObservation(val parentUnitId: String, val slot: Int, val empty: Boolean)

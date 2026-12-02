@@ -153,6 +153,10 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         val bldKnow = context.buildingKnowledge[playerId]
         val buildingRevision = bldKnow?.revision ?: -1L
         val actionRevision = context.playerActionRevisions[playerId] ?: 0L
+        val blueprintPool = context.currentStepState.blueprintPool
+        val destroyedLog = context.currentStepState.destroyedBuildingLog
+        val blueprintRevision = blueprintPool.revision
+        val destroyedBuildingRevision = destroyedLog.revision
         val existingProjector = playerObservationProjectors[playerId]
         if (existingProjector != null) {
             existingProjector.cachedIfUnchanged(
@@ -164,6 +168,8 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 knowledgeRevision = knowledge?.revision ?: 0L,
                 buildingRevision = buildingRevision,
                 actionRevision = actionRevision,
+                blueprintRevision = blueprintRevision,
+                destroyedBuildingRevision = destroyedBuildingRevision,
             )?.let { return it }
         }
         val projector = existingProjector ?: PlayerObservationProjector(world, input, playerId).also {
@@ -187,6 +193,10 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             resolvedMeta.second,
             buildingRevision = buildingRevision,
             authorizedBuildings = bldKnow,
+            blueprintRevision = blueprintRevision,
+            ownBlueprints = blueprintPool.forOwner(playerId),
+            destroyedBuildingRevision = destroyedBuildingRevision,
+            ownDestroyedBuildings = destroyedLog.forOwner(playerId),
         )
         return projector.observe(frame)
     }
@@ -213,6 +223,8 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         val allBuildingCells = context.buildingTerrain?.cells ?: emptySet()
         val fullMapBuildingRev = allBuildingCells.hashCode().toLong()
         val fullMapBuildings = if (allBuildingCells.isEmpty()) null else BuildingKnowledge.projected(null, allBuildingCells)
+        val blueprintPool = context.currentStepState.blueprintPool
+        val destroyedLog = context.currentStepState.destroyedBuildingLog
         val frame = PlayerObservationFrame(
             current = observation,
             committed = context.committedObservation,
@@ -225,6 +237,10 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             nativeTransportPlacements = context.units.values.filter { it.nativeTransportPlacement }.mapTo(mutableSetOf()) { it.unitId },
             buildingRevision = fullMapBuildingRev,
             authorizedBuildings = fullMapBuildings,
+            blueprintRevision = blueprintPool.revision,
+            ownBlueprints = blueprintPool.forOwner(viewerPlayerId),
+            destroyedBuildingRevision = destroyedLog.revision,
+            ownDestroyedBuildings = destroyedLog.forOwner(viewerPlayerId),
         )
         return PlayerObservationProjector(world, input, viewerPlayerId).observe(frame)
     }
@@ -476,6 +492,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 tasks = unit.tasks,
                 moveArrival = unit.moveArrival,
                 cohortEscortYielding = unit.cohortEscortYielding,
+                holdPosition = unit.holdPosition,
                 constructionProgress = unit.constructionProgress,
                 mechPose = MechMotion.pose(unit),
                 waterPose = if (unit.definition.movement.type == MovementType.WATER && unit.definition.fixedUnderwaterTarget == null)

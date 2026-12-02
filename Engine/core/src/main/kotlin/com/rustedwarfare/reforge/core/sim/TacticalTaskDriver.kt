@@ -198,7 +198,7 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
             }
             unit.lastAttackPathAttemptStep = null
         }
-        if (unit.definition.movement.type == MovementType.NONE) {
+        if (unit.definition.movement.type == MovementType.NONE || unit.holdPosition) {
             context.currentStepState.movePlanning.cancel(unit.unitId)
             unit.cancelRoute()
             return

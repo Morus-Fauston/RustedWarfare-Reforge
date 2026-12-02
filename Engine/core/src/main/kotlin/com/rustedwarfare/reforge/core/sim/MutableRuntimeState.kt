@@ -235,7 +235,7 @@ internal data class MutableUnit(
     val objectId: Long? = null,
     val updateKey: String = unitId,
     var birthRemaining: Float = 0f,
-    /** Packed per-unit boolean state flags (`bodyReversing`, `overLiquid`, `deathPending`). */
+    /** Packed per-unit boolean state flags (`bodyReversing`, `overLiquid`, `deathPending`, `holdPosition`). */
     var stateFlags: Int = 0,
     /** Custom instance j; retained when the normal locomotion-aim gate is closed. */
     var terrainSpeedMultiplier: Double = 1.0,
@@ -295,6 +295,13 @@ internal data class MutableUnit(
         get() = (stateFlags and FLAG_DEATH_PENDING) != 0
         set(value) {
             stateFlags = if (value) stateFlags or FLAG_DEATH_PENDING else stateFlags and FLAG_DEATH_PENDING.inv()
+        }
+
+    /** Anchored hold-position posture (`ENG-P024-004`): resists friendly displacement and never chases out of range. */
+    var holdPosition: Boolean
+        get() = (stateFlags and FLAG_HOLD_POSITION) != 0
+        set(value) {
+            stateFlags = if (value) stateFlags or FLAG_HOLD_POSITION else stateFlags and FLAG_HOLD_POSITION.inv()
         }
 
     private fun ensureSubmersible(): SubmersibleRuntime {
@@ -442,6 +449,7 @@ internal data class MutableUnit(
         const val FLAG_BODY_REVERSING: Int = 1 shl 0
         const val FLAG_OVER_LIQUID: Int = 1 shl 1
         const val FLAG_DEATH_PENDING: Int = 1 shl 2
+        const val FLAG_HOLD_POSITION: Int = 1 shl 3
     }
 
     var submarineSurfaceIntent: Boolean

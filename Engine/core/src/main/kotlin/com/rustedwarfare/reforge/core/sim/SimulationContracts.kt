@@ -215,6 +215,7 @@ data class UnitTask(
     val buildingNonce: String? = null,
     val automaticRepair: Boolean = false,
     val extraWorkRange: Float = 0f,
+    val blueprintId: String? = null,
     internal val startsAfterFactoryExit: Boolean = false,
     internal val factoryExit: Boolean = false,
     internal val motionContract: MotionContract? = null,

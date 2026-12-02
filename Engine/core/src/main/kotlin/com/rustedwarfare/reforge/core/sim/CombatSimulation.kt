@@ -1434,6 +1434,23 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         ) target.height = 0.0
         target.angularVelocity = 0.0
         target.clearWeaponTargets()
+        val scenario = runtime.currentScenario
+        if (scenario != null &&
+            target.attachment == null &&
+            target.definition.building != null &&
+            !target.reclaimed &&
+            BuildingWork.isReady(target) &&
+            killerPlayerId != null &&
+            killerPlayerId != target.ownerPlayerId &&
+            !MatchRuleEngine.areAllies(scenario, target.ownerPlayerId, killerPlayerId)
+        ) {
+            stepState.destroyedBuildingLog = stepState.destroyedBuildingLog.recordDestroyed(
+                ownerPlayerId = target.ownerPlayerId,
+                position = target.position,
+                typeId = target.typeId,
+                destroyedAtStep = runtime.currentRecordingStepIndex,
+            )
+        }
         runtime.onUnitDestroyed(target, killerPlayerId)
         emitWorldSound(target.definition.deathSound, target.position)
         runtime.currentStepState.pendingEvents += Event("unit-died", target.unitId)

@@ -286,6 +286,8 @@ class PlayerObservation internal constructor(
     weapons: List<VisibleUnitWeapon> = emptyList(),
     val matchOutcome: MatchOutcomeObservation? = null,
     private val authorizedTerrain: PlayerAuthorizedTerrainMask? = null,
+    constructionBlueprints: List<ConstructionBlueprint> = emptyList(),
+    destroyedBuildings: List<DestroyedBuildingRecord> = emptyList(),
 ) {
     val weapons: List<VisibleUnitWeapon> = immutable(weapons)
     val upgradeQueues: List<UpgradeQueueObservation> = immutable(upgradeQueues)
@@ -295,6 +297,12 @@ class PlayerObservation internal constructor(
     val actionResults: List<ActionResult> = immutable(actionResults)
     val projectiles: List<VisibleProjectile> = immutable(projectiles)
     val projectileEvents: List<VisibleProjectileEvent> = immutable(projectileEvents)
+    val constructionBlueprints: List<ConstructionBlueprint> =
+        if (constructionBlueprints.isEmpty()) ConstructionBlueprintPool.EMPTY_UNMODIFIABLE_BLUEPRINTS
+        else immutable(constructionBlueprints)
+    val destroyedBuildings: List<DestroyedBuildingRecord> =
+        if (destroyedBuildings.isEmpty()) DestroyedBuildingLog.EMPTY_UNMODIFIABLE_RECORDS
+        else immutable(destroyedBuildings)
 
     val mapWidthTiles: Int get() = authorizedTerrain?.widthTiles ?: (knowledge?.width ?: 0)
     val mapHeightTiles: Int get() = authorizedTerrain?.heightTiles ?: (knowledge?.height ?: 0)
@@ -457,6 +465,28 @@ class PlayerObservation internal constructor(
                     }
             }
             if (overlapsOwnQueuedBuild) blocked = true
+        }
+        if (!blocked && checkQueuedSelfOverlap && candidate.isNotEmpty() && constructionBlueprints.isNotEmpty()) {
+            fun blueprintOverlaps(bpPos: Position, bpDef: com.rustedwarfare.reforge.core.content.UnitDefinition?): Boolean {
+                val bpBuilding = bpDef?.building ?: return false
+                val reachX = candReachX + ConstructionPlacement.centerReach(
+                    tw, bpBuilding.placementFootprint.left, bpBuilding.placementFootprint.right, bpBuilding.anchor?.offsetX,
+                )
+                if (kotlin.math.abs(bpPos.x - position.x) > reachX) return false
+                val reachY = candReachY + ConstructionPlacement.centerReach(
+                    th, bpBuilding.placementFootprint.top, bpBuilding.placementFootprint.bottom, bpBuilding.anchor?.offsetY,
+                )
+                if (kotlin.math.abs(bpPos.y - position.y) > reachY) return false
+                return cells(bpPos, bpBuilding).any(::inCandidate)
+            }
+            val overlapsOwnBlueprint = constructionBlueprints.any { bp ->
+                if (bp.ownerPlayerId != playerId) return@any false
+                val desiredDef = unitDefinitions[bp.desiredTypeId]
+                val rootDef = unitDefinitions[bp.rootTypeId]
+                blueprintOverlaps(bp.position, desiredDef) ||
+                    (rootDef !== desiredDef && blueprintOverlaps(bp.position, rootDef))
+            }
+            if (overlapsOwnBlueprint) blocked = true
         }
         if (definition.building == null) {
             val constructors = units.filter { unit ->

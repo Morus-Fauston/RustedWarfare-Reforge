@@ -22,6 +22,10 @@ internal class PlayerObservationFrame(
     nativeTransportPlacements: Set<String> = emptySet(),
     val buildingRevision: Long = -1L,
     val authorizedBuildings: BuildingKnowledge? = null,
+    val blueprintRevision: Long = 0L,
+    val ownBlueprints: List<ConstructionBlueprint> = ConstructionBlueprintPool.EMPTY_UNMODIFIABLE_BLUEPRINTS,
+    val destroyedBuildingRevision: Long = 0L,
+    val ownDestroyedBuildings: List<DestroyedBuildingRecord> = DestroyedBuildingLog.EMPTY_UNMODIFIABLE_RECORDS,
 ) {
     // Copy by reference identity: equal rejected results can belong to different actors.
     private val owners = IdentityHashMap<ActionResult, String>().also { it.putAll(resultOwners) }
@@ -69,6 +73,8 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
         val knowledgeRevision: Long?,
         val buildingRevision: Long,
         val actionRevision: Long,
+        val blueprintRevision: Long,
+        val destroyedBuildingRevision: Long,
         val units: List<UnitObservation>,
         val events: List<Event>,
         val results: List<ActionResult>,
@@ -80,6 +86,8 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
         val credits: Double?,
         val weapons: List<VisibleUnitWeapon>,
         val matchOutcome: MatchOutcomeObservation?,
+        val constructionBlueprints: List<ConstructionBlueprint>,
+        val destroyedBuildings: List<DestroyedBuildingRecord>,
     )
 
     private data class CachedPlayerObservation(
@@ -99,6 +107,8 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
         knowledgeRevision: Long,
         buildingRevision: Long,
         actionRevision: Long,
+        blueprintRevision: Long,
+        destroyedBuildingRevision: Long,
     ): PlayerObservation? {
         val cached = cachedObservation ?: return null
         val keyEpoch = cached.key.epoch
@@ -111,6 +121,8 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
             knowledgeMatches &&
             cached.key.buildingRevision == buildingRevision &&
             cached.key.actionRevision == actionRevision &&
+            cached.key.blueprintRevision == blueprintRevision &&
+            cached.key.destroyedBuildingRevision == destroyedBuildingRevision &&
             cached.key.matchOutcome == observation.matchOutcome
         ) {
             cacheHits++
@@ -307,6 +319,8 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
             cached.key.knowledgeRevision == knowledge?.revision &&
             cached.key.buildingRevision == frame.buildingRevision &&
             cached.key.actionRevision == frame.actionRevision &&
+            cached.key.blueprintRevision == frame.blueprintRevision &&
+            cached.key.destroyedBuildingRevision == frame.destroyedBuildingRevision &&
             cached.key.matchOutcome == observation.matchOutcome
         ) {
             cacheHits++
@@ -340,7 +354,7 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
             if (it.ownerPlayerId != playerId) {
                 visible.add(
                     it.copy(
-                        moveTarget = null, moveArrival = null, cohortEscortYielding = false, pathPoints = emptyList(),
+                        moveTarget = null, moveArrival = null, cohortEscortYielding = false, holdPosition = false, pathPoints = emptyList(),
                         attackTargetId = null, cooldown = null, pointDefense = null, tasks = emptyList(),
                         constructionTargetId = null, transportExit = null, transport = null, unitActions = null,
                         attachmentOverview = null, factoryRally = null,
@@ -419,6 +433,8 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
                     true
                 } else if (event.kind == "building-reclaimed") {
                     frame.reclaimedOwner(event.unitId) == playerId
+                } else if (event.kind in BLUEPRINT_OWNER_ONLY_EVENT_KINDS) {
+                    ConstructionBlueprintPool.ownerOfBlueprintId(event.unitId) == playerId
                 } else {
                     event.unitId != null && event.unitId in ids &&
                         (!(event.kind.startsWith("production-") || event.kind.startsWith("upgrade-") || event.kind.startsWith("unit-action-") ||
@@ -521,11 +537,15 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
         } else emptyList()
         val matchOutcome = observation.matchOutcome
         val terrainMask = resolveAuthorizedTerrainMask(knowledge, frame.buildingRevision, frame.authorizedBuildings)
+        val ownBlueprints = frame.ownBlueprints
+        val ownDestroyed = frame.ownDestroyedBuildings
         val cachedKey = cached?.key
         val key = PlayerObservationKey(
             observation.stepIndex, observation.simulationTime, vision?.epoch, knowledge?.revision,
-            frame.buildingRevision, frame.actionRevision, visible, events, results, projection.projectiles, projection.events,
+            frame.buildingRevision, frame.actionRevision, frame.blueprintRevision, frame.destroyedBuildingRevision,
+            visible, events, results, projection.projectiles, projection.events,
             balance, factoryQueues, playerUpgrades, credits, weapons, matchOutcome,
+            ownBlueprints, ownDestroyed,
         )
         // Cheap scalar revision short-circuit before deep list structural equality (`ENG-P024-003` Top 5)
         if (cached != null && cachedKey != null &&
@@ -535,6 +555,8 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
             cachedKey.knowledgeRevision == key.knowledgeRevision &&
             cachedKey.buildingRevision == key.buildingRevision &&
             cachedKey.actionRevision == key.actionRevision &&
+            cachedKey.blueprintRevision == key.blueprintRevision &&
+            cachedKey.destroyedBuildingRevision == key.destroyedBuildingRevision &&
             cachedKey.balance == key.balance &&
             cachedKey.credits == key.credits &&
             cachedKey.matchOutcome == key.matchOutcome &&
@@ -549,6 +571,7 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
             worldId, scenarioId, playerId, observation.stepIndex, observation.simulationTime, vision, knowledge,
             visible, events, results, projection.projectiles, projection.events, balance, factoryQueues, playerUpgrades, credits, weapons,
             matchOutcome = matchOutcome, authorizedTerrain = terrainMask,
+            constructionBlueprints = ownBlueprints, destroyedBuildings = ownDestroyed,
         )
         cachedObservation = CachedPlayerObservation(key, result, playerRevision, observation, frame.committed)
         return result
@@ -617,6 +640,12 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
         }
 
         private val GLOBAL_MATCH_EVENT_KINDS = setOf("player-surrendered", "player-eliminated", "match-ended")
+        private val BLUEPRINT_OWNER_ONLY_EVENT_KINDS = setOf(
+            "blueprint-placed",
+            "blueprint-cancelled",
+            "blueprint-invalidated-fog",
+            "blueprint-expedited",
+        )
         private val OWNER_ONLY_EVENT_KINDS = setOf(
             "construction-unavailable",
             "construction-insufficient-funds",
@@ -632,6 +661,7 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
             "unload-cancelled",
             "loading-cancelled",
             "unload-blocked",
+            "hold-position-enabled",
         )
         private val COMBAT_CANONICAL_EVENT_KINDS = setOf(
             "projectile-fired",

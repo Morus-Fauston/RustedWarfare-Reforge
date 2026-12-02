@@ -1,5 +1,48 @@
 # Changelog
 
+## v0.8.3 (2026-12-03 05:09)
+
+### 新增
+
+- **玩家级全局待建蓝图池与数据驱动反向升级图（`ConstructionBlueprintPool`、`Commands`、`CommandDispatcher`、`PlayerObservationModel`）**：
+  - 在 `StepState` 挂载不可变 COW `ConstructionBlueprintPool`（带单调 `revision`、`StepState.fork` 零拷贝、异常原子回滚与 `StepState.validate` 不变量守护），每张 `ConstructionBlueprint` 记录唯一 `blueprintId`、`ownerPlayerId`、对齐网格坐标 `position`、目标形态 `desiredTypeId`、由内容定义反向升级图零硬编码预推导的有序前驱链 `upgradeChainFromRoot`（过滤降级退款边并按最深可直建根收敛，带 `@Volatile` 引用身份无锁快径）、征召范围档位（`DIRECT_BUILDER` / `GLOBAL_PLAN`）及 `createdAtStep`；
+  - 新增 `PlaceBlueprintAction`（支持单张与局部冲突自动跳过的批量下单，规划态不预扣费、严守 `ADR-015` 黑雾零透视）、`CancelBlueprintAction`（支持按 ID 与世界矩形批量秒删并清建造者关联任务）、`ExpediteBlueprintAction`（按统一 `unknown-blueprint` 消除跨玩家存在性侧信道，依据 `canConstruct` 选择工兵最高可直建前驱压入带 `blueprintId` 的 `BUILD` 任务，并对齐满队事件与空队清理）及 `RebuildDestroyedAction`（支持按 ID/区域与 `forceBaseTier` 切纯 T1 还原为常规蓝图）；
+  - 将己方蓝图（含 `desiredDef`/`rootDef` 占地并集）接入 `PlayerObservation.previewConstruction` 防自重叠校验，并在 `PlayerObservation` 仅向己方投影 `constructionBlueprints` 与 `destroyedBuildings`（敌方一律为空，`blueprint-*` 事件通过 `ownerOfBlueprintId` 严格限本人可见，`PlayerObservationKey` 与 `cachedIfUnchanged` 纳入双修订号）。
+- **迷雾揭示 `O(Δ)` 当拍即时失效与已毁建筑残迹（`SimulationContext`、`MatchRuleEngine`、`DestroyedBuildingLog`、`CombatSimulation`）**：
+  - 在 `MatchRuleEngine.prepareAutomaticKnowledge` / `prepareBuildings` 收集本步知识或建筑知识变动玩家集，挂载于 `SimulationContext` `stageKnowledge` + `stageBuildings` 之后（及手动 `acceptVisibleTerrain` 路径）仅对受影响玩家执行 `O(|blueprints| × |footprint|)` 复检；凡已揭示地形证实静态地形非法（海厂压陆地、矿机无矿池、`isFoundationBlocked`）或已被已知不可重叠建筑占据者，当拍自动移除蓝图、清理建造者关联任务与孤儿路由并推送仅所属玩家可见的 `blueprint-invalidated-fog` 事件；
+  - 新增不可变 COW `DestroyedBuildingLog`（单玩家默认上限 64 条 FIFO 裁剪），仅在 `CombatSimulation.processDeath` 记录己方已完工建筑遭敌方摧毁的位置与被毁前 `typeId`（自动排除主动回收、取消施工、未完工工地被毁、盟友误伤与投降淘汰扫荡），在原位落建、覆盖蓝图、重建转蓝图、揭雾证实地形非法或玩家淘汰时自动清理；实体落地覆盖己方重叠蓝图时同步切换同蓝图协建工兵为 `CONSTRUCT` 并清理其余被移除蓝图工兵的队首路由与施工态。
+- **原地坚守战术姿态（`HoldPositionAction`、`MutableRuntimeState`、`TacticalTaskDriver`、`SimulationContext`）**：
+  - 新增 `HoldPositionAction`、`MutableUnit.holdPosition`（复用 `stateFlags` bit 3 `FLAG_HOLD_POSITION`，守住 `<= 36` 字段门禁）与 `UnitObservation.holdPosition`（敌方观测脱敏为 `false`，事件 `hold-position-enabled` 限本人可见）；
+  - 生效时清除路由与任务队列，在 `canDisplaceInContact` 锚定防友军推挤、在 `TacticalTaskDriver.updateAttackRoute` 阻断射程外追击，同时保持有效视野与射程内自动开火及手动点杀；下达 `Move` / `AttackMove` / `Patrol` / `Guard` / `Stop` / 建造维护装卸与加急指令时自动解除。
+
+### 技术
+
+- **蓝图池、揭雾当拍失效、残迹边界与原地坚守单测及全量回归**：新增 `EngP024004BlueprintPoolFogInvalidationAndHoldTest`（9 项）覆盖数据驱动反向升级链推导、黑雾海厂/无矿池矿机/隐藏敌建筑揭雾当拍失效（含盟友共享视野）、蓝图防自重叠与 `previewConstruction` 联动 / 批量局部跳过 / 故障注入 100% 原子回滚、跨玩家加急存在性零侧信道、双工兵加急落地转 `CONSTRUCT` 与重叠直建清理孤儿路由、仅敌毁已完工建筑写残迹 / 64 条 FIFO / 投降扫荡排除 / `forceBaseTier` 重建及 `HoldPosition` 射程内开火 / 射程外不追 / 抗友军推挤 / 移动自动解除。通过全量 `:core:test`（470 套件 1,798/1,798，含 `NavigationModuleArchitectureGuardTest` 与 `CoreSeamAndLazyObservationTest`）、`:client:compileKotlin`、`:pc:compileKotlin`、`quick_test --dev-ab --suite content-movement-knowledge`（15/15 `dev-ab` 零漂移，`rocks-small-100` 稳态 `271 KB/step` / `P50 177 KB/step`）与双根 `workspace_layout.py`（`core/navigation/**` 与公开锁定夹具零改动），经独立全新上下文非作者代码整审返修复核 `APPROVE`（0 Blocking / 0 Advisory）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/.../sim/ConstructionBlueprintPool.kt` | **新增** — 不可变 COW 蓝图池、数据驱动反向升级图推导（无锁身份快径）与 `ADR-015` 迷雾安全选址校验 |
+| `Engine/core/.../sim/DestroyedBuildingLog.kt` | **新增** — 不可变 COW 已毁已完工建筑残迹日志（单玩家 64 条 FIFO 裁剪与占地重叠清理） |
+| `Engine/core/.../sim/Commands.kt` | 新增 `PlaceBlueprintAction`、`CancelBlueprintAction`、`ExpediteBlueprintAction`、`RebuildDestroyedAction`、`HoldPositionAction` |
+| `Engine/core/.../sim/SimulationContracts.kt` | `UnitTask` 新增可选 `blueprintId: String? = null` |
+| `Engine/core/.../sim/MutableRuntimeState.kt` | `MutableUnit` 在 `stateFlags` 复用 bit 3 增加 `holdPosition`（零新增字段） |
+| `Engine/core/.../sim/ObservationModel.kt` | `UnitObservation` 新增 `holdPosition: Boolean = false` |
+| `Engine/core/.../sim/CandidateStep.kt` | `StepState` 挂载蓝图池与残迹日志（含 `prepareForRecycle` 与 `validate`），知识/建筑提交记录变动玩家集 |
+| `Engine/core/.../sim/PlayerObservationModel.kt` | `PlayerObservation` 投影 `constructionBlueprints` / `destroyedBuildings` 并在 `previewConstruction` 并入蓝图防自重叠 |
+| `Engine/core/.../sim/PlayerObservationProjector.kt` | 缓存键纳入蓝图/残迹双修订号、`holdPosition` 敌方脱敏与 `blueprint-*` 所属玩家隔离 |
+| `Engine/core/.../sim/WorldObservationBuilder.kt` | 观测构建与单玩家/赛后投影传递 `holdPosition`、蓝图与残迹及其修订号 |
+| `Engine/core/.../sim/CommandDispatcher.kt` | 落地四项玩家级蓝图命令、`HoldPositionAction` 与移动/建造自动解除 `holdPosition` |
+| `Engine/core/.../sim/CombatSimulation.kt` | `processDeath` 仅记录敌毁已完工建筑至 `DestroyedBuildingLog` |
+| `Engine/core/.../sim/MatchRuleEngine.kt` | 收集变动玩家集、落地清理残迹/蓝图与协建转 `CONSTRUCT` 及孤儿路由清理、淘汰清理 |
+| `Engine/core/.../sim/SimulationContext.kt` | 挂接揭雾 `O(Δ)` 当拍蓝图/残迹失效复检、`canDisplaceInContact` 锚定与 `currentRecordingStepIndex` |
+| `Engine/core/.../sim/TacticalTaskDriver.kt` | `updateAttackRoute` 阻断 `holdPosition` 单位射程外追击 |
+| `Engine/core/.../sim/StepRuntimeAccess.kt` | 暴露 `currentRecordingStepIndex` 供战斗死亡精确记录步号 |
+| `Engine/core/src/test/.../sim/EngP024004BlueprintPoolFogInvalidationAndHoldTest.kt` | **新增** — 蓝图池、揭雾当拍失效、反侧信道、残迹边界、协建/孤儿路由与 `HoldPosition` 9 项单测 |
+
+---
+
 ## v0.8.2 (2026-12-03 04:33)
 
 ### 体验优化

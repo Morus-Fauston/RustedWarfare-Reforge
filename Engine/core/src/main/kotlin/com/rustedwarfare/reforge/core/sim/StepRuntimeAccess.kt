@@ -20,6 +20,7 @@ internal interface StepRuntimeAccess {
     val world: WorldHandle
     val knowledgeRules: KnowledgeRules?
     val steeringFaultHook: ((MutableUnit) -> Unit)?
+    val currentRecordingStepIndex: Long
 
     fun allocateObjectId(): Long
     fun orderedUnits(): Collection<MutableUnit>

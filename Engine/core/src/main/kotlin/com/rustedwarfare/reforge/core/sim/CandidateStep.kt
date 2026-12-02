@@ -16,6 +16,7 @@ internal data class AutomaticKnowledgeCommit(
     val views: Map<String, VisionSnapshot>,
     val discoveries: Map<String, MutableMap<Pair<Int, Int>, Long>>,
     val visionState: AutomaticVisionState,
+    val changedKnowledgePlayers: Set<String> = emptySet(),
 )
 
 internal class BuildingCommit(
@@ -24,6 +25,7 @@ internal class BuildingCommit(
     val discoveries: Map<String, Map<Pair<Int, Int>, Long>>,
     val visibilityMasks: LongArray? = null,
     val maskWordsPerPlayer: Int = 0,
+    val changedBuildingPlayers: Set<String> = emptySet(),
 )
 
 /** Mutable ownership for one working step; immutable gameplay values are shared until replaced.
@@ -95,6 +97,8 @@ internal data class StepState(
     var inFlightNuclearCount: Int = 0,
     var forkEpoch: Long = 0L,
     var hasVisibilityMetadataUnits: Boolean = false,
+    var blueprintPool: ConstructionBlueprintPool = ConstructionBlueprintPool.EMPTY,
+    var destroyedBuildingLog: DestroyedBuildingLog = DestroyedBuildingLog.EMPTY,
 ) {
     fun fork(planningRollback: PathSearchRollback, recycleFrom: StepState? = null): StepState {
         val nextEpoch = forkEpoch + 1L
@@ -268,6 +272,8 @@ internal data class StepState(
         planningWorkDiagnostics = null
         motionDiagnostics = null
         routeContinuationDiagnostics = null
+        blueprintPool = ConstructionBlueprintPool.EMPTY
+        destroyedBuildingLog = DestroyedBuildingLog.EMPTY
     }
 
     fun validate(input: Scenario) {
@@ -537,6 +543,8 @@ internal data class StepState(
             sound.volume.isFinite() && sound.volume > 0f && sound.volume <= 1f && sound.eventId.isNotBlank()) {
             "Sound trigger candidate must remain finite and bounded"
         }
+        blueprintPool.validate(input)
+        destroyedBuildingLog.validate(input)
         hasVisibilityMetadataUnits = anyVisMeta
     }
 

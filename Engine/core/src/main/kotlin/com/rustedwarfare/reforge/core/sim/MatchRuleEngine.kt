@@ -221,6 +221,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         }
         val owners = linkedMapOf<String, BuildingKnowledge>()
         val discoveries = linkedMapOf<String, Map<Pair<Int, Int>, Long>>()
+        var changedPlayers: MutableSet<String>? = null
         val nextMasks = if (wordsPerPlayer > 0) {
             if (selectiveReuse) buildingMaskScratch.copyOf(playerCount * wordsPerPlayer)
             else LongArray(playerCount * wordsPerPlayer)
@@ -261,6 +262,8 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             val next = BuildingKnowledge.projected(previous, authorized)
             owners[player.playerId] = next
             if (next !== previous) {
+                val changed = changedPlayers ?: LinkedHashSet<String>(4).also { changedPlayers = it }
+                changed.add(player.playerId)
                 val prevCells = previous?.cells ?: emptySet()
                 val added = next.cells - prevCells
                 if (added.isNotEmpty()) {
@@ -269,7 +272,8 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             }
         }
         val frozenOwners = Collections.unmodifiableMap(owners)
-        return BuildingCommit(truth, frozenOwners, Collections.unmodifiableMap(discoveries), nextMasks, wordsPerPlayer)
+        val frozenChanged = changedPlayers?.let { Collections.unmodifiableSet(it) } ?: emptySet()
+        return BuildingCommit(truth, frozenOwners, Collections.unmodifiableMap(discoveries), nextMasks, wordsPerPlayer, frozenChanged)
     }
 
     fun commitBuildings(next: BuildingCommit) {
@@ -394,6 +398,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         val resolvedViews = linkedMapOf<String, VisionSnapshot>()
         val nextStores = linkedMapOf<String, PlayerTerrainKnowledge>()
         val discoveries = linkedMapOf<String, MutableMap<Pair<Int, Int>, Long>>()
+        var changedKnowledgePlayers: MutableSet<String>? = null
         try {
             for (playerObj in input.players) {
                 val player = playerObj.playerId
@@ -420,6 +425,8 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                 }
                 nextStores[player] = next.store
                 if (next.changes.isNotEmpty()) {
+                    val changed = changedKnowledgePlayers ?: LinkedHashSet<String>(4).also { changedKnowledgePlayers = it }
+                    changed.add(player)
                     val after = next.store.snapshot(stepRuntime.world)
                     val gTypes = groundTypes ?: input.unitDefinitions.values.flatMap(UnitLocomotion::routeTypes)
                         .filter { it != MovementType.LAND && it != MovementType.AIR }.distinct()
@@ -440,7 +447,8 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                     }
                 }
             }
-            return AutomaticKnowledgeCommit(nextStores, Collections.unmodifiableMap(resolvedViews), discoveries, vision.state)
+            val frozenChanged = changedKnowledgePlayers?.let { Collections.unmodifiableSet(it) } ?: emptySet()
+            return AutomaticKnowledgeCommit(nextStores, Collections.unmodifiableMap(resolvedViews), discoveries, vision.state, frozenChanged)
         } catch (failure: Exception) {
             nextStores.values.forEach { it.close() }
             throw failure
@@ -520,6 +528,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
     }
 
     fun updateConstruction(worker: MutableUnit, input: Scenario, step: Step) {
+        val buildHeadBlueprintId = worker.headTask?.takeIf { it.kind == UnitTaskKind.BUILD }?.blueprintId
         val currentBuildingTerrain = stepRuntime.currentStepState.buildingTerrain?.let { prev ->
             BuildingTerrain.fromLive(input.map, stepRuntime.currentStepState.units.values, prev).also { stepRuntime.currentStepState.buildingTerrain = it }
         }
@@ -550,8 +559,71 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             stepRuntime.currentStepState.buildingTerrain = BuildingTerrain.fromLive(input.map, stepRuntime.currentStepState.units.values, checkNotNull(stepRuntime.currentStepState.buildingTerrain))
         }
         change.created?.let { created ->
-            if (created.definition.building != null && stepRuntime.currentStepState.buildingTerrain != null) {
-                stepRuntime.currentStepState.buildingTerrain = BuildingTerrain.fromLive(input.map, stepRuntime.currentStepState.units.values, checkNotNull(stepRuntime.currentStepState.buildingTerrain))
+            if (created.definition.building != null) {
+                if (stepRuntime.currentStepState.buildingTerrain != null) {
+                    stepRuntime.currentStepState.buildingTerrain = BuildingTerrain.fromLive(input.map, stepRuntime.currentStepState.units.values, checkNotNull(stepRuntime.currentStepState.buildingTerrain))
+                }
+                val createdCells = ConstructionBlueprintPool.footprintCells(input.map, created.position, created.definition).toSet()
+                if (stepRuntime.currentStepState.destroyedBuildingLog.hasOwner(created.ownerPlayerId)) {
+                    stepRuntime.currentStepState.destroyedBuildingLog =
+                        stepRuntime.currentStepState.destroyedBuildingLog.removeOverlappingCells(
+                            created.ownerPlayerId,
+                            createdCells,
+                            input.map,
+                            input.unitDefinitions,
+                        )
+                }
+                if (stepRuntime.currentStepState.blueprintPool.hasOwner(created.ownerPlayerId)) {
+                    val toRemove = LinkedHashSet<String>(2)
+                    if (buildHeadBlueprintId != null) toRemove.add(buildHeadBlueprintId)
+                    for (bp in stepRuntime.currentStepState.blueprintPool.forOwner(created.ownerPlayerId)) {
+                        if (bp.blueprintId in toRemove) continue
+                        val bpDef = input.unitDefinitions[bp.desiredTypeId] ?: input.unitDefinitions[bp.rootTypeId] ?: continue
+                        val bpRootDef = input.unitDefinitions[bp.rootTypeId]
+                        val bpCells = ConstructionBlueprintPool.blueprintFootprintCells(input.map, bp.position, bpDef, bpRootDef)
+                        if (bpCells.any { it in createdCells }) {
+                            toRemove.add(bp.blueprintId)
+                        }
+                    }
+                    if (toRemove.isNotEmpty()) {
+                        val (nextPool, _) = stepRuntime.currentStepState.blueprintPool.removeByIds(created.ownerPlayerId, toRemove)
+                        stepRuntime.currentStepState.blueprintPool = nextPool
+                        val state = stepRuntime.currentStepState
+                        for (other in state.units.values) {
+                            if (!other.alive || other.ownerPlayerId != created.ownerPlayerId || other.tasks.isEmpty()) continue
+                            val tasks = other.tasks
+                            if (tasks.none { it.blueprintId in toRemove }) continue
+                            val headBlueprintId = tasks[0].blueprintId
+                            val headRemovedWithoutConvert = headBlueprintId in toRemove &&
+                                !(headBlueprintId == buildHeadBlueprintId && other !== worker)
+                            var rebuilt = UnitTaskQueue()
+                            for (t in tasks) {
+                                if (t.blueprintId in toRemove) {
+                                    if (t.blueprintId == buildHeadBlueprintId && other !== worker) {
+                                        rebuilt = rebuilt.append(
+                                            UnitTask(
+                                                kind = UnitTaskKind.CONSTRUCT,
+                                                actionId = t.actionId,
+                                                targetUnitId = created.unitId,
+                                                atStep = t.atStep,
+                                            ),
+                                        )
+                                    }
+                                } else {
+                                    rebuilt = rebuilt.append(t)
+                                }
+                            }
+                            other.taskQueue = rebuilt
+                            if (headRemovedWithoutConvert) {
+                                state.movePlanning.cancel(other.unitId)
+                                state.pendingFlowStart.remove(other.unitId)
+                                other.cancelRoute(clearRequested = true)
+                                other.constructionElapsed = 0f
+                                other.constructionWorking = false
+                            }
+                        }
+                    }
+                }
             }
             if (BuildingWork.isReady(created)) {
                 if (created.definition.building != null) recordBuildingConstructed(created.ownerPlayerId)
@@ -876,6 +948,8 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         val removedScheduled = stepRuntime.currentStepState.scheduledActions.filter { it.actorPlayerId == playerId }
         for (act in removedScheduled) stepRuntime.currentStepState.scheduledActionGroups.remove(act)
         stepRuntime.currentStepState.scheduledActions.removeAll { it.actorPlayerId == playerId }
+        stepRuntime.currentStepState.blueprintPool = stepRuntime.currentStepState.blueprintPool.removeOwner(playerId)
+        stepRuntime.currentStepState.destroyedBuildingLog = stepRuntime.currentStepState.destroyedBuildingLog.removeOwner(playerId)
 
         val input = checkNotNull(stepRuntime.currentScenario)
         val prevSuppress = suppressStatsDuringEliminationSweep

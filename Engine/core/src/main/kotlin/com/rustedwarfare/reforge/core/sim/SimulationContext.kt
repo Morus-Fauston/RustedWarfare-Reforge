@@ -26,6 +26,7 @@ class SimulationContext internal constructor(
         override val world: WorldHandle get() = this@SimulationContext.world
         override val knowledgeRules: KnowledgeRules? get() = this@SimulationContext.knowledgeRules
         override val steeringFaultHook: ((MutableUnit) -> Unit)? get() = this@SimulationContext.steeringFaultHook
+        override val currentRecordingStepIndex: Long get() = this@SimulationContext.currentRecordingStepIndex
         override fun allocateObjectId(): Long = this@SimulationContext.allocateObjectId()
         override fun orderedUnits(): Collection<MutableUnit> = this@SimulationContext.orderedUnits()
         override fun visionFor(playerId: String): VisionSnapshot? = this@SimulationContext.matchRules.visionFor(playerId)
@@ -146,6 +147,9 @@ class SimulationContext internal constructor(
     internal var hasAdvanced: Boolean
         get() = steps.current.hasAdvanced
         private set(value) { steps.current.hasAdvanced = value }
+    internal var activeAdvancingStepIndex: Long? = null
+    internal val currentRecordingStepIndex: Long
+        get() = activeAdvancingStepIndex ?: stepIndex
     internal var revision: Long
         get() = steps.current.revision
         private set(value) { steps.current.revision = value }
@@ -357,6 +361,14 @@ class SimulationContext internal constructor(
         if (automaticVisionSnapshots != null) throw KnowledgeException("automatic-vision", "Automatic vision owns terrain projection")
         if (knowledgeRules?.pathSource != PathInformationSource.PLAYER_KNOWLEDGE) {
             store.accept(world, visibleTerrain)
+            recheckPlayerBlueprintsAndWrecks(
+                state = steps.current,
+                input = checkNotNull(scenario),
+                playerId = playerId,
+                knowledge = store.snapshot(world),
+                authorizedBuildings = buildingKnowledge[playerId],
+                emitInvalidateObservation = true,
+            )
             return
         }
         val before = store.snapshot(world)
@@ -375,6 +387,14 @@ class SimulationContext internal constructor(
                 pendingKnowledgeDiscoveries.getOrPut(playerId) { linkedMapOf() }[column to row] = after.revision
             }
         }
+        recheckPlayerBlueprintsAndWrecks(
+            state = steps.current,
+            input = input,
+            playerId = playerId,
+            knowledge = after,
+            authorizedBuildings = buildingKnowledge[playerId],
+            emitInvalidateObservation = true,
+        )
     }
 
     fun knowledgeSnapshot(world: WorldHandle, playerId: String): KnowledgeSnapshot {
@@ -558,6 +578,8 @@ class SimulationContext internal constructor(
             worldId = "${currentScenario.scenarioId}:$worldGeneration",
             profiler = prof,
         ) { candidate ->
+            activeAdvancingStepIndex = step.stepIndex
+            try {
             var phaseMark = if (prof != null) System.nanoTime() else 0L
             combatFrame += 1
             steps.current.actionClock = (steps.current.actionClock.toFloat() + step.delta.toFloat() * 16.666666f).toInt()
@@ -883,10 +905,12 @@ class SimulationContext internal constructor(
                     prof.addNanos(SimHotspotStage.SIM_COMBAT, (loopTotal - unitPlanNanos - unitAvoidNanos).coerceAtLeast(0L))
                     phaseMark = now
                 }
-                candidate.stageKnowledge(matchRules.prepareAutomaticKnowledge())
+                val stagedKnowledge = matchRules.prepareAutomaticKnowledge()
+                candidate.stageKnowledge(stagedKnowledge)
                 val stagedBld = matchRules.prepareBuildings(candidate.vision)
                 stagedBuildingsForCache = stagedBld
                 candidate.stageBuildings(stagedBld)
+                invalidateBlueprintsAndWrecksOnFogReveal(candidate, stagedKnowledge, stagedBld, currentScenario)
                 if (prof != null) {
                     prof.addNanos(SimHotspotStage.SIM_VISION, System.nanoTime() - phaseMark)
                 }
@@ -896,6 +920,9 @@ class SimulationContext internal constructor(
                 combat.endStepOwnerBounds()
                 movementPlanning.activeStepPlanningBudget = null
                 movementPlanning.activeStepPlanningSlices = null
+            }
+            } finally {
+                activeAdvancingStepIndex = null
             }
         }
         matchRules.updateBuildingCachesAfterCommit(stagedBuildingsForCache)
@@ -1427,9 +1454,170 @@ class SimulationContext internal constructor(
         return false
     }
 
+    internal fun clearBuilderBlueprintTasks(
+        stepState: StepState,
+        ownerPlayerId: String,
+        removedBlueprintIds: Set<String>,
+    ) {
+        if (removedBlueprintIds.isEmpty()) return
+        for (unit in stepState.units.values) {
+            if (!unit.alive || unit.ownerPlayerId != ownerPlayerId || unit.tasks.isEmpty()) continue
+            val tasks = unit.tasks
+            var matched = false
+            for (i in 0 until tasks.size) {
+                if (tasks[i].blueprintId in removedBlueprintIds) {
+                    matched = true
+                    break
+                }
+            }
+            if (!matched) continue
+            val headRemoved = tasks[0].blueprintId in removedBlueprintIds
+            var rebuilt = UnitTaskQueue()
+            for (i in 0 until tasks.size) {
+                val task = tasks[i]
+                if (task.blueprintId !in removedBlueprintIds) {
+                    rebuilt = rebuilt.append(task)
+                }
+            }
+            unit.taskQueue = rebuilt
+            if (headRemoved) {
+                stepState.movePlanning.cancel(unit.unitId)
+                stepState.pendingFlowStart.remove(unit.unitId)
+                unit.cancelRoute(clearRequested = true)
+                unit.constructionElapsed = 0f
+                unit.constructionWorking = false
+            }
+        }
+    }
+
+    private fun invalidateBlueprintsAndWrecksOnFogReveal(
+        candidate: CandidateStep,
+        stagedKnowledge: AutomaticKnowledgeCommit?,
+        stagedBuildings: BuildingCommit?,
+        input: Scenario,
+    ) {
+        val state = candidate.state
+        if (state.blueprintPool.isEmpty() && state.destroyedBuildingLog.isEmpty()) return
+        val knowledgeChanged = stagedKnowledge?.changedKnowledgePlayers.orEmpty()
+        val buildingsChanged = stagedBuildings?.changedBuildingPlayers.orEmpty()
+        if (knowledgeChanged.isEmpty() && buildingsChanged.isEmpty()) return
+
+        val affectedPlayers: Collection<String> = when {
+            knowledgeChanged.isEmpty() -> buildingsChanged
+            buildingsChanged.isEmpty() -> knowledgeChanged
+            else -> LinkedHashSet<String>(knowledgeChanged.size + buildingsChanged.size).also {
+                it.addAll(knowledgeChanged)
+                it.addAll(buildingsChanged)
+            }
+        }
+        val activeWorldHandle = checkNotNull(activeWorld)
+        for (playerId in affectedPlayers) {
+            val hasBp = state.blueprintPool.hasOwner(playerId)
+            val hasWrecks = state.destroyedBuildingLog.hasOwner(playerId)
+            if (!hasBp && !hasWrecks) continue
+            val latestKnowledge = stagedKnowledge?.stores?.get(playerId)?.snapshot(activeWorldHandle)
+                ?: state.knowledgeStores?.get(playerId)?.snapshot(activeWorldHandle)
+            val latestBuildings = stagedBuildings?.owners?.get(playerId) ?: state.buildingKnowledge[playerId]
+            recheckPlayerBlueprintsAndWrecks(
+                state = state,
+                input = input,
+                playerId = playerId,
+                knowledge = latestKnowledge,
+                authorizedBuildings = latestBuildings,
+                emitInvalidateObservation = false,
+            )
+        }
+    }
+
+    private fun recheckPlayerBlueprintsAndWrecks(
+        state: StepState,
+        input: Scenario,
+        playerId: String,
+        knowledge: KnowledgeSnapshot?,
+        authorizedBuildings: BuildingKnowledge?,
+        emitInvalidateObservation: Boolean,
+    ) {
+        var anyMutated = false
+        if (state.blueprintPool.hasOwner(playerId)) {
+            val blueprints = state.blueprintPool.forOwner(playerId)
+            var invalidIds: MutableSet<String>? = null
+            for (i in 0 until blueprints.size) {
+                val bp = blueprints[i]
+                val desiredDef = input.unitDefinitions[bp.desiredTypeId]
+                val rootDef = input.unitDefinitions[bp.rootTypeId]
+                val invalid = desiredDef == null ||
+                    ConstructionBlueprintPool.isKnownPlacementInvalid(
+                        input.map,
+                        bp.position,
+                        desiredDef,
+                        knowledge,
+                        authorizedBuildings,
+                    ) ||
+                    (rootDef != null && rootDef !== desiredDef &&
+                        ConstructionBlueprintPool.isKnownPlacementInvalid(
+                            input.map,
+                            bp.position,
+                            rootDef,
+                            knowledge,
+                            authorizedBuildings,
+                        ))
+                if (invalid) {
+                    val set = invalidIds ?: LinkedHashSet<String>(4).also { invalidIds = it }
+                    set.add(bp.blueprintId)
+                }
+            }
+            val toRemove = invalidIds
+            if (toRemove != null && toRemove.isNotEmpty()) {
+                if (emitInvalidateObservation) {
+                    materializeRetainedSnapshotsBeforeInPlaceMutation()
+                }
+                val (nextPool, removed) = state.blueprintPool.removeByIds(playerId, toRemove)
+                state.blueprintPool = nextPool
+                clearBuilderBlueprintTasks(state, playerId, toRemove)
+                for (i in 0 until removed.size) {
+                    state.pendingEvents += Event("blueprint-invalidated-fog", removed[i].blueprintId)
+                }
+                anyMutated = true
+            }
+        }
+        if (state.destroyedBuildingLog.hasOwner(playerId)) {
+            val wrecks = state.destroyedBuildingLog.forOwner(playerId)
+            var invalidWrecks: MutableSet<String>? = null
+            for (i in 0 until wrecks.size) {
+                val wreck = wrecks[i]
+                val def = input.unitDefinitions[wreck.typeId]
+                val invalid = def == null ||
+                    ConstructionBlueprintPool.isKnownPlacementInvalid(
+                        input.map,
+                        wreck.position,
+                        def,
+                        knowledge,
+                        authorizedBuildings,
+                    )
+                if (invalid) {
+                    val set = invalidWrecks ?: LinkedHashSet<String>(4).also { invalidWrecks = it }
+                    set.add(wreck.recordId)
+                }
+            }
+            val toRemove = invalidWrecks
+            if (toRemove != null && toRemove.isNotEmpty()) {
+                if (emitInvalidateObservation && !anyMutated) {
+                    materializeRetainedSnapshotsBeforeInPlaceMutation()
+                }
+                val (nextLog, _) = state.destroyedBuildingLog.removeByIds(playerId, toRemove)
+                state.destroyedBuildingLog = nextLog
+                anyMutated = true
+            }
+        }
+        if (emitInvalidateObservation && anyMutated) {
+            invalidateObservation()
+        }
+    }
+
     internal fun canDisplaceInContact(unit: MutableUnit): Boolean {
         val movement = UnitLocomotion.movement(unit)
         return unit.birthRemaining == 0f &&
+            !unit.holdPosition &&
             BuildingWork.isReady(unit) && movement.moveSpeed > 0.0 && movement.type != MovementType.NONE &&
             !unit.constructionWorking && unit.spiderBlink == null &&
             !CustomUnitActions.movementLocked(unit, matchRules.unitActionHead(unit)) &&
