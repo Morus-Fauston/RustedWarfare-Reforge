@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.client
 
+import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
 import com.badlogic.gdx.graphics.g2d.Batch
 import com.badlogic.gdx.graphics.g2d.BitmapFont
@@ -49,6 +50,9 @@ interface InGameHudCallbacks {
     fun onMenuSettings()
     fun onMenuSurrender() {}
     fun onSelectPrimaryType(typeId: String) {}
+    fun onRetainSelectedType(typeId: String) {}
+    fun onRemoveSelectedType(typeId: String) {}
+    fun onSelectIdleBuilder() {}
     fun onToggleDebug() {}
     fun onCancelQueueSlot(kind: HudQueueKind, slot: HudQueueSlot, slotIndex: Int) {}
 }
@@ -66,6 +70,9 @@ internal class InGameHudOverlay(
     commandIconProvider: (String) -> TextureRegion? = { null },
     private val callbacks: InGameHudCallbacks,
     private val themeProvider: UiThemeProvider = UiThemeProvider { UiTheme.DEFAULT },
+    private val touchControlsProvider: () -> Boolean = { false },
+    private val modifierKeyPressed: (Int) -> Boolean = { key -> Gdx.input?.isKeyPressed(key) == true },
+    private val clockMillis: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : Group() {
     private val colors: UiThemeColors get() = themeProvider.currentTheme().colors
 
@@ -108,6 +115,7 @@ internal class InGameHudOverlay(
     private val btnRate2 = HitActor(onClick = { callbacks.onSelectRate(OfflineRate.DOUBLE) })
     private val btnRate4 = HitActor(onClick = { callbacks.onSelectRate(OfflineRate.QUADRUPLE) })
     private val btnDebug = HitActor(onClick = { callbacks.onToggleDebug() })
+    private val btnIdleBuilders = HitActor(onClick = { callbacks.onSelectIdleBuilder() })
 
     private val btnMenuResume = HitActor(onClick = { callbacks.onMenuResume() })
     private val btnMenuRestart = HitActor(onClick = { callbacks.onMenuRestart() })
@@ -116,10 +124,50 @@ internal class InGameHudOverlay(
     private val btnMenuSettings = HitActor(onClick = { callbacks.onMenuSettings() })
     private val btnPauseResume = HitActor(onClick = { callbacks.onTogglePause() })
 
+    private var lastTypeChipClickTypeId: String? = null
+    private var lastTypeChipClickMs: Long = -1L
+
     private val typeChipActors = List(HudSidebarProjection.MAX_TYPE_CHIPS) { idx ->
-        HitActor(onClick = {
-            snapshot?.typeChips?.chips?.getOrNull(idx)?.let { chip -> callbacks.onSelectPrimaryType(chip.typeId) }
-        })
+        TypeChipActor(
+            touchControlsProvider = touchControlsProvider,
+            modifierKeyPressed = modifierKeyPressed,
+            onLeftClick = { ctrlDown, shiftDown ->
+                val chip = snapshot?.typeChips?.chips?.getOrNull(idx) ?: return@TypeChipActor
+                when {
+                    ctrlDown -> {
+                        lastTypeChipClickTypeId = null
+                        lastTypeChipClickMs = -1L
+                        callbacks.onRetainSelectedType(chip.typeId)
+                    }
+                    shiftDown -> {
+                        lastTypeChipClickTypeId = null
+                        lastTypeChipClickMs = -1L
+                        callbacks.onRemoveSelectedType(chip.typeId)
+                    }
+                    else -> {
+                        val now = clockMillis()
+                        val isDouble = lastTypeChipClickTypeId == chip.typeId &&
+                            lastTypeChipClickMs >= 0L &&
+                            (now - lastTypeChipClickMs) in 0L..SandboxInput.DOUBLE_CLICK_WINDOW_MS
+                        if (isDouble) {
+                            lastTypeChipClickTypeId = null
+                            lastTypeChipClickMs = -1L
+                            callbacks.onRetainSelectedType(chip.typeId)
+                        } else {
+                            lastTypeChipClickTypeId = chip.typeId
+                            lastTypeChipClickMs = now
+                            callbacks.onSelectPrimaryType(chip.typeId)
+                        }
+                    }
+                }
+            },
+            onRightClickOrLongPress = {
+                val chip = snapshot?.typeChips?.chips?.getOrNull(idx) ?: return@TypeChipActor
+                lastTypeChipClickTypeId = null
+                lastTypeChipClickMs = -1L
+                callbacks.onRemoveSelectedType(chip.typeId)
+            },
+        )
     }
     private val queueSlotActors = List(5) { idx ->
         HitActor(
@@ -169,6 +217,7 @@ internal class InGameHudOverlay(
         addActor(btnRate2)
         addActor(btnRate4)
         addActor(btnDebug)
+        addActor(btnIdleBuilders)
         addActor(btnMenuResume)
         addActor(btnMenuRestart)
         addActor(btnMenuSurrender)
@@ -266,6 +315,18 @@ internal class InGameHudOverlay(
         layout = layout.copy(
             systemBarRect = Rectangle(UiTokens.SCREEN_MARGIN, sysY, cx - UiTokens.SCREEN_MARGIN, SYSTEM_BAR_HEIGHT),
         )
+        if (hudSnapshot.idleBuilderCount > 0 && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
+            val badgeW = measureIdleBuilderBadgeWidth(hudSnapshot.idleBuilderCount, lang)
+            val badgeX = cx + 8f
+            val maxBadgeRight = layout.sidebarLeft - 8f
+            if (badgeX + badgeW <= maxBadgeRight) {
+                btnIdleBuilders.setActiveBounds(badgeX, sysY, badgeW, SYSTEM_BAR_HEIGHT)
+            } else {
+                btnIdleBuilders.disable()
+            }
+        } else {
+            btnIdleBuilders.disable()
+        }
 
         val bodyH = (layout.minimapRect.y - layout.sidebarBottom).coerceAtLeast(0f)
         if (bodyH > 0f) {
@@ -350,7 +411,7 @@ internal class InGameHudOverlay(
         sidebarBlocker.touchable = Touchable.disabled
         scrimActor.touchable = Touchable.disabled
         btnMenu.disable(); btnPause.disable()
-        btnRate1.disable(); btnRate2.disable(); btnRate4.disable(); btnDebug.disable()
+        btnRate1.disable(); btnRate2.disable(); btnRate4.disable(); btnDebug.disable(); btnIdleBuilders.disable()
         btnMenuResume.disable(); btnMenuRestart.disable(); btnMenuSurrender.disable(); btnMenuBack.disable(); btnMenuSettings.disable()
         btnPauseResume.disable()
         typeChipActors.forEach { it.disable() }
@@ -362,6 +423,7 @@ internal class InGameHudOverlay(
         hudSnapshot: HudSnapshot?,
         showTouchDebugButton: Boolean,
         out: Rectangle = Rectangle(),
+        maxRightX: Float = Float.POSITIVE_INFINITY,
     ): Rectangle {
         val sh = stageHeight.coerceAtLeast(1f)
         val sysTop = sh - UiTokens.SCREEN_MARGIN
@@ -379,6 +441,13 @@ internal class InGameHudOverlay(
         if (showTouchDebugButton) {
             cx += measureSystemCellWidth(UiStrings.get("debugBtn", lang), bodyFont())
         }
+        if (hudSnapshot.idleBuilderCount > 0 && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
+            val badgeW = measureIdleBuilderBadgeWidth(hudSnapshot.idleBuilderCount, lang)
+            val badgeX = cx + 8f
+            if (badgeX + badgeW <= maxRightX) {
+                cx = badgeX + badgeW
+            }
+        }
         return out.set(UiTokens.SCREEN_MARGIN, sysY, cx - UiTokens.SCREEN_MARGIN, SYSTEM_BAR_HEIGHT)
     }
 
@@ -387,6 +456,12 @@ internal class InGameHudOverlay(
         if (snap.menuOpen || snap.simPaused) return true
         if (layout.containsSidebarPoint(stageX, stageY)) return true
         if (layout.systemBarRect.contains(stageX, stageY)) return true
+        if (btnIdleBuilders.isVisible &&
+            stageX >= btnIdleBuilders.x && stageX <= btnIdleBuilders.x + btnIdleBuilders.width &&
+            stageY >= btnIdleBuilders.y && stageY <= btnIdleBuilders.y + btnIdleBuilders.height
+        ) {
+            return true
+        }
         return false
     }
 
@@ -424,6 +499,10 @@ internal class InGameHudOverlay(
             list += DrawnAction("pause-resume", btnPauseResume, UiStrings.get("resume", lang), enabled = true)
         }
         if (!snap.menuOpen && !snap.simPaused) {
+            if (snap.idleBuilderCount > 0 && btnIdleBuilders.isVisible && btnIdleBuilders.touchable == Touchable.enabled) {
+                val idleLabel = UiStrings.format("idleBuilders", "N" to snap.idleBuilderCount, language = lang)
+                list += DrawnAction("idle-builder-badge", btnIdleBuilders, idleLabel, enabled = true)
+            }
             snap.typeChips?.chips?.forEachIndexed { idx, chip ->
                 val actor = typeChipActors.getOrNull(idx) ?: return@forEachIndexed
                 if (actor.touchable == Touchable.enabled) {
@@ -478,6 +557,18 @@ internal class InGameHudOverlay(
                 debugActive = debugActive,
                 alpha = parentAlpha,
             )
+            if (snap.idleBuilderCount > 0 && btnIdleBuilders.isVisible) {
+                modalRenderer.drawIdleBuilderBadge(
+                    batch = batch,
+                    white = white,
+                    actor = btnIdleBuilders,
+                    hovered = btnIdleBuilders.hovered,
+                    idleCount = snap.idleBuilderCount,
+                    language = snap.language,
+                    touchControls = touchControlsProvider(),
+                    alpha = parentAlpha,
+                )
+            }
         }
 
         batch.packedColor = origColor
@@ -521,6 +612,115 @@ internal class InGameHudOverlay(
 
     private fun measureSystemCellWidth(text: String, font: BitmapFont): Float =
         ceil(drawPrimitives.measureWidth(font, text) + 20f).coerceAtLeast(36f)
+
+    private fun measureIdleBuilderBadgeWidth(idleCount: Int, lang: UiLanguage): Float {
+        val label = UiStrings.format("idleBuilders", "N" to idleCount, language = lang)
+        val text = if (touchControlsProvider()) label else "$label · ."
+        return ceil(drawPrimitives.measureWidth(bodyFont(), text) + 8f + 13f + 5f + 10f).coerceAtLeast(64f)
+    }
+
+    internal fun typeChipActorForTest(index: Int): Actor = typeChipActors[index]
+
+    internal fun idleBuilderBadgeActorForTest(): Actor = btnIdleBuilders
+
+    private class TypeChipActor(
+        private val touchControlsProvider: () -> Boolean,
+        private val modifierKeyPressed: (Int) -> Boolean,
+        private val onLeftClick: (ctrlDown: Boolean, shiftDown: Boolean) -> Unit,
+        private val onRightClickOrLongPress: () -> Unit,
+    ) : Actor() {
+        var hovered: Boolean = false
+            private set
+        private var pressedDown: Boolean = false
+        private var pressedButton: Int = -1
+        private var pressElapsedSec: Float = 0f
+        private var longPressTriggered: Boolean = false
+        private var ctrlAtPress: Boolean = false
+        private var shiftAtPress: Boolean = false
+
+        init {
+            touchable = Touchable.disabled
+            addListener(object : InputListener() {
+                override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
+                    if (pointer != 0 || (button != Input.Buttons.LEFT && button != Input.Buttons.RIGHT)) return false
+                    pressedDown = true
+                    pressedButton = button
+                    pressElapsedSec = 0f
+                    longPressTriggered = false
+                    ctrlAtPress = modifierKeyPressed(Input.Keys.CONTROL_LEFT) || modifierKeyPressed(Input.Keys.CONTROL_RIGHT)
+                    shiftAtPress = modifierKeyPressed(Input.Keys.SHIFT_LEFT) || modifierKeyPressed(Input.Keys.SHIFT_RIGHT)
+                    return true
+                }
+
+                override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
+                    if (pointer == 0 && (x < 0f || y < 0f || x > width || y > height)) {
+                        pressedDown = false
+                    }
+                }
+
+                override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
+                    val wasLongPressed = longPressTriggered
+                    val wasPressed = pressedDown && pressedButton == button
+                    val wasCtrl = ctrlAtPress
+                    val wasShift = shiftAtPress
+                    pressedDown = false
+                    pressedButton = -1
+                    pressElapsedSec = 0f
+                    longPressTriggered = false
+                    ctrlAtPress = false
+                    shiftAtPress = false
+                    if (pointer != 0 || !wasPressed || wasLongPressed) return
+                    if (x < 0f || y < 0f || x > width || y > height) return
+                    if (button == Input.Buttons.RIGHT) {
+                        onRightClickOrLongPress()
+                    } else if (button == Input.Buttons.LEFT) {
+                        val ctrlDown = wasCtrl || modifierKeyPressed(Input.Keys.CONTROL_LEFT) || modifierKeyPressed(Input.Keys.CONTROL_RIGHT)
+                        val shiftDown = wasShift || modifierKeyPressed(Input.Keys.SHIFT_LEFT) || modifierKeyPressed(Input.Keys.SHIFT_RIGHT)
+                        onLeftClick(ctrlDown, shiftDown)
+                    }
+                }
+
+                override fun enter(event: InputEvent, x: Float, y: Float, pointer: Int, fromActor: Actor?) {
+                    if (pointer == -1) hovered = true
+                }
+
+                override fun exit(event: InputEvent, x: Float, y: Float, pointer: Int, toActor: Actor?) {
+                    if (pointer == -1) hovered = false
+                }
+            })
+        }
+
+        override fun act(delta: Float) {
+            super.act(delta)
+            if (pressedDown && pressedButton == Input.Buttons.LEFT && touchControlsProvider() && !longPressTriggered) {
+                pressElapsedSec += delta.coerceAtLeast(0f)
+                if (pressElapsedSec >= LONG_PRESS_REMOVE_SEC) {
+                    longPressTriggered = true
+                    pressedDown = false
+                    onRightClickOrLongPress()
+                }
+            }
+        }
+
+        fun setActiveBounds(x: Float, y: Float, w: Float, h: Float) {
+            isVisible = true
+            setBounds(x, y, w, h)
+            touchable = Touchable.enabled
+        }
+
+        fun disable() {
+            hovered = false
+            pressedDown = false
+            pressedButton = -1
+            pressElapsedSec = 0f
+            longPressTriggered = false
+            ctrlAtPress = false
+            shiftAtPress = false
+            isVisible = false
+            touchable = Touchable.disabled
+            setBounds(0f, 0f, 0f, 0f)
+        }
+    }
 
     private class HitActor(
         private val onClick: () -> Unit,
@@ -569,6 +769,7 @@ internal class InGameHudOverlay(
     }
 
     companion object {
+        const val LONG_PRESS_REMOVE_SEC: Float = 0.45f
         const val SYSTEM_BAR_HEIGHT: Float = HudOverlayLayoutEngine.SYSTEM_BAR_HEIGHT
         const val CREDITS_ROW_HEIGHT: Float = HudOverlayLayoutEngine.CREDITS_ROW_HEIGHT
         const val STAT_ROW_H: Float = HudOverlayLayoutEngine.STAT_ROW_H

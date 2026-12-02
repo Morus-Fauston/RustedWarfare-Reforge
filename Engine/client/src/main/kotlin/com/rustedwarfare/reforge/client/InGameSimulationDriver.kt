@@ -250,7 +250,7 @@ internal class InGameSimulationDriver(
         return profilingMatchFrame
     }
 
-    private fun syncHudEventsFromSession(
+    internal fun syncHudEventsFromSession(
         current: SandboxSession,
         scriptedCamera: OfflineCameraController?,
         projection: MapProjection?,

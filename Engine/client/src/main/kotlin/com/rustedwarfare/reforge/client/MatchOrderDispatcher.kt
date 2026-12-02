@@ -15,6 +15,7 @@ import com.rustedwarfare.reforge.core.sim.CancelUpgradeAction
 import com.rustedwarfare.reforge.core.sim.ConstructionPlacement
 import com.rustedwarfare.reforge.core.sim.ConstructionPreviewState
 import com.rustedwarfare.reforge.core.sim.GuardAction
+import com.rustedwarfare.reforge.core.sim.HoldPositionAction
 import com.rustedwarfare.reforge.core.sim.LoadAction
 import com.rustedwarfare.reforge.core.sim.LoadDirection
 import com.rustedwarfare.reforge.core.sim.MoveAction
@@ -77,6 +78,9 @@ internal class MatchOrderDispatcher(
     private val host: OrderDispatcherHost,
 ) {
     var lastCommandBatch: SelectionCommandBatch? = null
+        private set
+
+    var lastProductionPartialShortFunds: Boolean = false
         private set
 
     private var arrivalCommandStep = 0L
@@ -151,32 +155,172 @@ internal class MatchOrderDispatcher(
 
     private val productionTypeIds: List<String> get() = host.actionMenu.production.map { it.typeId }
 
-    fun produce(typeId: String? = productionTypeIds.firstOrNull()): ActionResult? =
-        typeId?.takeIf { it in productionTypeIds }?.let { type ->
-            host.submitAction(
+    private fun selectedProducibleFactoryIds(typeId: String): List<String> {
+        if (!host.isOpen || host.selectedIds.isEmpty()) return emptyList()
+        val unitsById = host.frame.unitsById
+        val primary = host.selectedId
+        val eligible = ArrayList<String>(host.selectedIds.size)
+        for (sid in host.selectedIds) {
+            val u = unitsById[sid] ?: continue
+            if (!host.isControllable(u)) continue
+            val def = host.scenario.unitDefinitions[u.typeId] ?: continue
+            if (u.constructionProgress < 1f && def.productionRequiresCompletedConstruction) continue
+            if (typeId in def.production?.unitTypeIds.orEmpty()) {
+                eligible += sid
+            }
+        }
+        eligible.sortWith(compareBy<String> { if (it == primary) 0 else 1 }.thenBy { it })
+        return eligible
+    }
+
+    private fun selectedRallyCapableFactoryIds(): List<String> {
+        if (!host.isOpen || host.selectedIds.isEmpty()) return emptyList()
+        val unitsById = host.frame.unitsById
+        val primary = host.selectedId
+        val eligible = ArrayList<String>(host.selectedIds.size)
+        for (sid in host.selectedIds) {
+            val u = unitsById[sid] ?: continue
+            if (!host.isControllable(u) || u.constructionProgress < 1f) continue
+            if (host.scenario.unitDefinitions[u.typeId]?.production?.rallyEnabled == true) {
+                eligible += sid
+            }
+        }
+        eligible.sortWith(compareBy<String> { if (it == primary) 0 else 1 }.thenBy { it })
+        return eligible
+    }
+
+    fun produce(typeId: String? = productionTypeIds.firstOrNull()): ActionResult? {
+        lastProductionPartialShortFunds = false
+        val type = typeId?.takeIf { it in productionTypeIds } ?: return null
+        val factoryIds = selectedProducibleFactoryIds(type)
+        if (factoryIds.isEmpty()) {
+            val fallback = host.selectedId ?: return null
+            return host.submitAction(
                 ProduceAction(
                     host.nextActionId(),
                     host.localPlayerId,
-                    checkNotNull(host.selectedId),
+                    fallback,
                     type,
                     UUID.randomUUID().toString().replace("-", ""),
                     host.world,
                 ),
             )
         }
+        if (factoryIds.size == 1) {
+            return host.submitAction(
+                ProduceAction(
+                    host.nextActionId(),
+                    host.localPlayerId,
+                    factoryIds.first(),
+                    type,
+                    UUID.randomUUID().toString().replace("-", ""),
+                    host.world,
+                ),
+            )
+        }
+        var lastAccepted: ActionResult? = null
+        var firstRejected: ActionResult? = null
+        var acceptedCount = 0
+        var shortFundsCount = 0
+        val unitPrice = host.scenario.unitDefinitions[type]?.build?.price
+        var remainingFunds: Long? = host.observation.balance ?: host.observation.credits?.toLong()
+        val batchMulti = !host.evidence.capturesObservations
+        for (fid in factoryIds) {
+            // ENG-P024-007 review B-1: once at least one factory succeeded and remaining funds cannot
+            // afford the next factory, stop early without submitting redundant core rejections that
+            // would emit duplicate HUD warnings / UI_ERROR cues via InGameSimulationDriver.
+            if (acceptedCount > 0 && unitPrice != null && remainingFunds != null && remainingFunds < unitPrice) {
+                shortFundsCount++
+                break
+            }
+            val res = host.submitAction(
+                ProduceAction(
+                    host.nextActionId(),
+                    host.localPlayerId,
+                    fid,
+                    type,
+                    UUID.randomUUID().toString().replace("-", ""),
+                    host.world,
+                ),
+                deferPublish = batchMulti,
+            )
+            when (res) {
+                is ActionResult.Accepted -> {
+                    acceptedCount++
+                    lastAccepted = res
+                    if (unitPrice != null && remainingFunds != null) {
+                        remainingFunds -= unitPrice
+                    }
+                }
+                is ActionResult.Rejected -> {
+                    if (firstRejected == null) firstRejected = res
+                    if (res.error.code == "insufficient-funds") {
+                        shortFundsCount++
+                        break
+                    }
+                }
+            }
+        }
+        if (batchMulti) {
+            host.publishFrameNow()
+        }
+        if (acceptedCount > 0 && shortFundsCount > 0) {
+            lastProductionPartialShortFunds = true
+            host.updateFeedback("insufficient-funds", rejected = true)
+            return lastAccepted
+        }
+        if (acceptedCount > 0) {
+            host.updateFeedback("production-queued", rejected = false)
+            return lastAccepted
+        }
+        return firstRejected
+    }
 
-    fun cancelProduction(typeId: String? = productionTypeIds.firstOrNull()): ActionResult? =
-        typeId?.takeIf { it in productionTypeIds }?.let { type ->
-            host.submitAction(
+    fun cancelProduction(
+        typeId: String? = productionTypeIds.firstOrNull(),
+        singleFactoryOnly: Boolean = false,
+    ): ActionResult? {
+        val type = typeId?.takeIf { it in productionTypeIds } ?: return null
+        val factoryIds = selectedProducibleFactoryIds(type)
+        if (singleFactoryOnly || factoryIds.size <= 1) {
+            val fid = host.selectedId?.takeIf { it in factoryIds } ?: factoryIds.firstOrNull() ?: host.selectedId ?: return null
+            return host.submitAction(
                 CancelProductionAction(
                     host.nextActionId(),
                     host.localPlayerId,
-                    checkNotNull(host.selectedId),
+                    fid,
                     type,
                     host.world,
                 ),
             )
         }
+        val queuesByFactoryId = host.observation.factoryQueues.associateBy { it.factoryId }
+        val factoriesWithItem = factoryIds.filter { fid ->
+            queuesByFactoryId[fid]?.items?.any { it.typeId == type } == true
+        }
+        val targets = factoriesWithItem.ifEmpty { listOf(factoryIds.first()) }
+        var lastAccepted: ActionResult? = null
+        var lastResult: ActionResult? = null
+        val batchMulti = targets.size > 1 && !host.evidence.capturesObservations
+        for (fid in targets) {
+            val res = host.submitAction(
+                CancelProductionAction(
+                    host.nextActionId(),
+                    host.localPlayerId,
+                    fid,
+                    type,
+                    host.world,
+                ),
+                deferPublish = batchMulti,
+            )
+            lastResult = res
+            if (res is ActionResult.Accepted) lastAccepted = res
+        }
+        if (batchMulti) {
+            host.publishFrameNow()
+        }
+        return lastAccepted ?: lastResult
+    }
 
     fun reclaimTargetAt(position: Position): String? {
         if (!hasSelectedMaintainer()) return null
@@ -342,6 +486,15 @@ internal class MatchOrderDispatcher(
             canMove(unit)
         }
 
+    val canHoldPosition: Boolean
+        get() = canPatrol
+
+    val isHoldPositionActive: Boolean
+        get() = host.isOpen && host.selectedIds.any { id ->
+            val unit = host.frame.unitsById[id] ?: return@any false
+            canMove(unit) && unit.holdPosition
+        }
+
     fun attackMove(
         position: Position,
         append: Boolean = false,
@@ -386,14 +539,37 @@ internal class MatchOrderDispatcher(
         StopAction(host.nextActionId(), host.localPlayerId, id, host.world)
     }
 
-    fun unitAction(name: String, cancelQueued: Boolean = false, target: Position? = null): ActionResult? =
-        host.actionMenu.unitActions.singleOrNull { it.name == name }?.let {
+    fun holdPosition(members: Set<String> = host.selectedIds): ActionResult? = dispatch(members, ::canMove) { id ->
+        HoldPositionAction(host.nextActionId(), host.localPlayerId, id, host.world)
+    }
+
+    fun unitAction(name: String, cancelQueued: Boolean = false, target: Position? = null): ActionResult? {
+        if (name == "setRally" && host.actionMenu.unitActions.any { it.name == "setRally" }) {
+            val rallyFactories = selectedRallyCapableFactoryIds()
+            if (rallyFactories.size > 1) {
+                val batchMulti = !host.evidence.capturesObservations
+                var lastAccepted: ActionResult? = null
+                var lastResult: ActionResult? = null
+                for (fid in rallyFactories) {
+                    val res = host.submitAction(
+                        UnitAction(host.nextActionId(), host.localPlayerId, fid, name, host.world, cancelQueued, target = target),
+                        deferPublish = batchMulti,
+                    )
+                    lastResult = res
+                    if (res is ActionResult.Accepted) lastAccepted = res
+                }
+                if (batchMulti) host.publishFrameNow()
+                return lastAccepted ?: lastResult
+            }
+        }
+        return host.actionMenu.unitActions.singleOrNull { it.name == name }?.let {
             val member = if (name == "launchNuke") nuclearLaunchMember(host.observation, host.selectedIds, cancelQueued)?.unitId
             else host.selectedId
             member?.let { id ->
                 host.submitAction(UnitAction(host.nextActionId(), host.localPlayerId, id, name, host.world, cancelQueued, target = target))
             }
         }
+    }
 
     fun previewGroundAction(name: String, target: Position): GroundActionPreview? {
         val obs = host.observation
@@ -566,6 +742,25 @@ internal class MatchOrderDispatcher(
                 AttackAction(host.nextActionId(), host.localPlayerId, actor, target.unitId, host.world, append = append)
             }
         } else {
+            val hasMovable = host.selectedIds.any { id -> host.frame.unitsById[id]?.let(::canMove) == true }
+            if (!hasMovable && target == null) {
+                val rallyFactories = selectedRallyCapableFactoryIds()
+                if (rallyFactories.isNotEmpty()) {
+                    val batchMulti = rallyFactories.size > 1 && !host.evidence.capturesObservations
+                    var lastAccepted: ActionResult? = null
+                    var lastResult: ActionResult? = null
+                    for (fid in rallyFactories) {
+                        val res = host.submitAction(
+                            UnitAction(host.nextActionId(), host.localPlayerId, fid, "setRally", host.world, cancelQueued = false, target = position),
+                            deferPublish = batchMulti,
+                        )
+                        lastResult = res
+                        if (res is ActionResult.Accepted) lastAccepted = res
+                    }
+                    if (batchMulti) host.publishFrameNow()
+                    return lastAccepted ?: lastResult
+                }
+            }
             move(position, cohortEscort = cohortEscort, append = append)
         }
     }

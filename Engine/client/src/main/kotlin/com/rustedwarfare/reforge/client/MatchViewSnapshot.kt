@@ -25,6 +25,9 @@ interface MatchViewSnapshot {
     val canPatrol: Boolean
     val canAttackMove: Boolean
     val canGuard: Boolean
+    val canHoldPosition: Boolean get() = canPatrol
+    val isHoldPositionActive: Boolean get() = false
+    val idleBuilderCount: Int get() = 0
 
     fun groupCount(index: Int): Int
     fun canCancelConstruction(): Boolean

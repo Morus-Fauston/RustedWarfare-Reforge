@@ -155,6 +155,8 @@ class SandboxInput(
     private var lastOwnClickMillis: Long = -1L
     private var lastOwnClickX: Int = 0
     private var lastOwnClickY: Int = 0
+    private var selectShiftAtPress: Boolean = false
+    private var selectControlAtPress: Boolean = false
 
     private fun reconciledState(): TargetSelectionState {
         val current = session()
@@ -349,7 +351,6 @@ class SandboxInput(
     internal fun alt() = pressed(Input.Keys.ALT_LEFT) || pressed(Input.Keys.ALT_RIGHT) ||
         Input.Keys.ALT_LEFT in heldModifiers || Input.Keys.ALT_RIGHT in heldModifiers
     private fun mode() = when {
-        control() -> SelectionMode.TOGGLE
         shift() -> SelectionMode.ADD
         else -> SelectionMode.REPLACE
     }
@@ -592,6 +593,10 @@ class SandboxInput(
             )
         }
         val started = MapGesture(map).takeIf { it.begin(ui.x, ui.y, kind, mode(), current.selectedIds) } ?: return false
+        if (kind == MapButton.SELECT) {
+            selectShiftAtPress = shift()
+            selectControlAtPress = control()
+        }
         gesture = started
         ownerButton = button
         changed()
@@ -811,7 +816,14 @@ class SandboxInput(
         when (intent) {
             is MapIntent.Click -> {
                 if (battlefieldAt(screenX, screenY)) {
-                    handleSelectionClick(current, screenX, screenY, intent.position, intent.mode)
+                    handleSelectionClick(
+                        current = current,
+                        screenX = screenX,
+                        screenY = screenY,
+                        worldPos = intent.position,
+                        shiftDown = selectShiftAtPress || shift(),
+                        ctrlDown = selectControlAtPress || control(),
+                    )
                 }
             }
             is MapIntent.Box -> current.selectBox(intent.start, intent.end, intent.mode, intent.selectionAtStart)
@@ -833,7 +845,8 @@ class SandboxInput(
             }
             null -> {
                 // Single click in dark overscroll void clears selection when unmodified
-                if (button == Input.Buttons.LEFT && battlefieldAt(screenX, screenY) && mode() == SelectionMode.REPLACE &&
+                if (button == Input.Buttons.LEFT && battlefieldAt(screenX, screenY) &&
+                    !selectShiftAtPress && !shift() && !selectControlAtPress && !control() &&
                     projection()?.let { it.overscrollFenceEnabled && it.groundPoint(ui.x, ui.y) != null && it.toWorld(ui.x, ui.y) == null } == true
                 ) {
                     current.select(Position(-1e9, -1e9), SelectionMode.REPLACE)
@@ -849,7 +862,8 @@ class SandboxInput(
         screenX: Int,
         screenY: Int,
         worldPos: Position,
-        selMode: SelectionMode,
+        shiftDown: Boolean,
+        ctrlDown: Boolean,
     ) {
         val now = clockMillis()
         val hitId = current.commandTargetAt(worldPos)
@@ -857,12 +871,15 @@ class SandboxInput(
             current.observation.units.firstOrNull { it.unitId == id && it.alive && it.ownerPlayerId == current.localPlayerId }
         }
         val map = projection()
-        if (hitOwnUnit != null && map != null && selMode != SelectionMode.TOGGLE &&
+        val isDoubleClickSameType = hitOwnUnit != null && !ctrlDown &&
             lastOwnClickMillis >= 0L && (now - lastOwnClickMillis) in 0L..DOUBLE_CLICK_WINDOW_MS &&
             hitOwnUnit.typeId == lastOwnClickTypeId &&
             abs(screenX - lastOwnClickX) <= DOUBLE_CLICK_SLOP_PX &&
             abs(screenY - lastOwnClickY) <= DOUBLE_CLICK_SLOP_PX
-        ) {
+
+        // ENG-P024-007: Ctrl+Left-Click or Double-Left-Click selects visible same-type own units
+        // (combining Shift appends visible same-type units to the existing selection).
+        if (hitOwnUnit != null && map != null && (ctrlDown || isDoubleClickSameType)) {
             lastOwnClickMillis = -1L
             lastOwnClickTypeId = null
             val bfRight = map.mapArea.left + (map.mapArea.width - map.sidebarRightInset.coerceAtLeast(0.0)).coerceAtLeast(1.0)
@@ -875,13 +892,15 @@ class SandboxInput(
                     maxX = bottomRight.x,
                     minY = topLeft.y,
                     maxY = bottomRight.y,
-                    mode = selMode,
+                    mode = if (shiftDown) SelectionMode.ADD else SelectionMode.REPLACE,
                 )
                 onAudioCue(ClientUiSoundCue.UI_CLICK)
                 return
             }
         }
-        current.select(worldPos, selMode)
+        // ENG-P024-007: Shift+Left-Click toggles membership (adds unselected unit / removes selected unit).
+        val clickMode = if (shiftDown) SelectionMode.TOGGLE else SelectionMode.REPLACE
+        current.select(worldPos, clickMode)
         if (hitOwnUnit != null) {
             lastOwnClickTypeId = hitOwnUnit.typeId
             lastOwnClickMillis = now
@@ -982,6 +1001,42 @@ class SandboxInput(
                 onAudioCue(ClientUiSoundCue.UI_CLICK)
                 changed()
                 return true
+            }
+            InGameHotkeyAction.HOLD_POSITION -> {
+                if (control() || alt() || !current.canHoldPosition) return false
+                if (!heldActionKeys.add(keycode)) return true
+                cancel()
+                heldActionKeys.add(keycode)
+                current.holdPosition()
+                onAudioCue(ClientUiSoundCue.UI_CLICK)
+                changed()
+                return true
+            }
+            InGameHotkeyAction.SELECT_IDLE_BUILDER -> {
+                if (control() || alt()) return false
+                if (!heldActionKeys.add(keycode)) return true
+                val pos = current.selectNextIdleBuilder() ?: return false
+                exitCurrentTargetState()
+                projection()?.let { map ->
+                    cameraTakeover("idle-builder")
+                    map.centerBattlefieldOn(pos)
+                    recordCamera("idle-builder")
+                }
+                onAudioCue(ClientUiSoundCue.UI_CLICK)
+                changed()
+                return true
+            }
+            InGameHotkeyAction.SELECT_ALL_COMBAT -> {
+                if (control() || alt()) return false
+                if (!heldActionKeys.add(keycode)) return true
+                val count = current.selectAllCombatUnits()
+                if (count > 0) {
+                    exitCurrentTargetState()
+                    onAudioCue(ClientUiSoundCue.UI_CLICK)
+                    changed()
+                    return true
+                }
+                return false
             }
             InGameHotkeyAction.FOCUS_BASE -> {
                 if (control() || alt()) return false
@@ -1144,7 +1199,11 @@ class SandboxInput(
         val current = session() ?: return
         val previousSelection = current.selectedIds.toSet()
         if (control()) {
-            current.saveGroup(index)
+            when {
+                alt() -> current.stealGroup(index, appendToTarget = shift())
+                shift() -> current.appendGroup(index)
+                else -> current.saveGroup(index)
+            }
             onAudioCue(ClientUiSoundCue.UI_CLICK)
         } else {
             current.recallGroup(index, shift())?.let {
@@ -1179,6 +1238,8 @@ class SandboxInput(
         sandboxPress = null
         ownerButton = null
         pointerPosition = null
+        selectShiftAtPress = false
+        selectControlAtPress = false
     }
 
     fun cancel() {

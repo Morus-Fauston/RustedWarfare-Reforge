@@ -75,6 +75,36 @@ internal class HudInMatchModalRenderer(
         drawPrimitives.strokeRect(batch, white, barRect.x, barRect.y, barRect.width, barRect.height, colors.line, alpha)
     }
 
+    /** Draws the lightweight idle-builder pill next to the top-left system bar (`ENG-P024-007`). */
+    fun drawIdleBuilderBadge(
+        batch: Batch,
+        white: TextureRegion,
+        actor: Actor,
+        hovered: Boolean,
+        idleCount: Int,
+        language: UiLanguage,
+        touchControls: Boolean,
+        alpha: Float,
+    ) {
+        if (idleCount <= 0 || !actor.isVisible || actor.width <= 0f) return
+        val bg = if (hovered) colors.solid else colors.rail
+        val border = if (hovered) colors.amber else colors.line
+        drawPrimitives.fillRect(batch, white, actor.x, actor.y, actor.width, actor.height, bg, alpha)
+        drawPrimitives.strokeRect(batch, white, actor.x, actor.y, actor.width, actor.height, border, alpha)
+
+        val icon = commandIconProvider("rw-build")
+        val iconSz = 13f
+        var tx = actor.x + 8f
+        if (icon != null) {
+            batch.setColor(colors.amber.r, colors.amber.g, colors.amber.b, colors.amber.a * alpha)
+            batch.draw(icon, tx, actor.y + (actor.height - iconSz) * 0.5f, iconSz, iconSz)
+            tx += iconSz + 5f
+        }
+        val label = UiStrings.format("idleBuilders", "N" to idleCount, language = language)
+        val text = if (touchControls) label else "$label · ."
+        drawPrimitives.drawTextLeft(batch, bodyFont(), text, tx, actor.y + actor.height * 0.5f, colors.amber, alpha)
+    }
+
     private fun drawSystemCell(
         batch: Batch,
         white: TextureRegion,

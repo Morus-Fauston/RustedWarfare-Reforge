@@ -324,6 +324,9 @@ internal class ActionCatalogue(
         view: PlayerObservation,
         queue: FactoryQueueObservation?,
         factory: UnitObservation?,
+        selectedIds: Set<String> = emptySet(),
+        unitsById: Map<String, UnitObservation>? = null,
+        localControl: Boolean = true,
     ): List<ProductionActionView> {
         if (factory == null || queue == null) return emptyList()
         val definition = definitions.getValue(factory.typeId)
@@ -333,6 +336,32 @@ internal class ActionCatalogue(
         val speedMul = checkNotNull(definition.production).speedMultiplier
         val items = queue.items
         val headItem = items.firstOrNull()
+
+        // ENG-P024-007: When multiple compatible factories are selected, action-key badges show the
+        // aggregated queued count across all selected compatible factories while the queue strip keeps
+        // showing the primary factory's progress.
+        val multiQueues: List<Pair<Set<String>, List<ProductionQueueItem>>>? = if (localControl && selectedIds.size > 1) {
+            val queuesByFactoryId = if (view.factoryQueues.size > 1) {
+                view.factoryQueues.associateBy { it.factoryId }
+            } else {
+                emptyMap()
+            }
+            val list = ArrayList<Pair<Set<String>, List<ProductionQueueItem>>>(selectedIds.size)
+            for (sid in selectedIds) {
+                val u = if (unitsById != null) unitsById[sid] else view.units.firstOrNull { it.unitId == sid }
+                if (u == null || !u.alive || u.attachment != null || u.ownerPlayerId != view.playerId) continue
+                val uDef = definitions[u.typeId] ?: continue
+                if (u.constructionProgress < 1f && uDef.productionRequiresCompletedConstruction) continue
+                val prodSet = uDef.production?.unitTypeIds ?: continue
+                if (prodSet.isEmpty()) continue
+                val fQueue = if (sid == factory.unitId) queue else queuesByFactoryId[sid] ?: view.factoryQueues.firstOrNull { it.factoryId == sid }
+                if (fQueue != null) {
+                    list += prodSet.toSet() to fQueue.items
+                }
+            }
+            list.takeIf { it.size > 1 }
+        } else null
+
         val out = ArrayList<ProductionActionView>(unitTypeIds.size)
         for (type in unitTypeIds) {
             val base = checkNotNull(production[type])
@@ -340,8 +369,19 @@ internal class ActionCatalogue(
             val durSec = 1.0 / effRate / 60.0
             val affordable = affordable(view, base.price)
             var queuedCount = 0
-            for (i in items.indices) {
-                if (items[i].typeId == type) queuedCount++
+            if (multiQueues != null) {
+                for (qIdx in multiQueues.indices) {
+                    val (capable, qItems) = multiQueues[qIdx]
+                    if (type in capable) {
+                        for (i in qItems.indices) {
+                            if (qItems[i].typeId == type) queuedCount++
+                        }
+                    }
+                }
+            } else {
+                for (i in items.indices) {
+                    if (items[i].typeId == type) queuedCount++
+                }
             }
             val headProgress = if (headItem != null && headItem.typeId == type) headItem.progress else null
             out += base.copy(
@@ -420,11 +460,16 @@ internal class ActionCatalogue(
             .filter { it.name == "launchNuke" }.map { it to checkNotNull(groupedLauncher) }
         val rally = ownPrimary?.takeIf { it.constructionProgress >= 1f &&
             definitions.getValue(it.typeId).production?.rallyEnabled == true }?.let {
-            val point = factory?.rally
-            CustomUnitActionView("setRally", "Rally point", false, 0, true, point != null, groundTargeted = true,
-                hasExistingRally = point != null)
+            val hasAnyRally = factory?.rally != null || (ids.size > 1 && ids.any { sid ->
+                val u = if (unitsById != null) unitsById[sid] else view.units.firstOrNull { it.unitId == sid }
+                u != null && controllable(u) && u.constructionProgress >= 1f &&
+                    definitions[u.typeId]?.production?.rallyEnabled == true &&
+                    view.factoryQueues.any { fq -> fq.factoryId == sid && fq.rally != null }
+            })
+            CustomUnitActionView("setRally", "Rally point", false, 0, true, hasAnyRally, groundTargeted = true,
+                hasExistingRally = hasAnyRally)
                 .withLazyTooltip {
-                    if (point == null) "Left: choose rally point" else "Left: change point\nRight: clear point"
+                    if (!hasAnyRally) "Left: choose rally point" else "Left: change point\nRight: clear point"
                 }
         }
         val unitActions = immutable(actionOwners.mapNotNull { (action, actionUnit) ->
@@ -716,7 +761,7 @@ internal class ActionCatalogue(
 
         return ActionMenuView(
             credits = view.credits,
-            production = production(view, factory, ownPrimary),
+            production = production(view, factory, ownPrimary, ids, unitsById, localControl),
             construction = buildings,
             upgrades = upgrades,
             factoryQueue = factory,

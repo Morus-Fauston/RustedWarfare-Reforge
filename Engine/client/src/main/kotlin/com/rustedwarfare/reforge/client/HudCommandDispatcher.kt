@@ -24,6 +24,10 @@ internal object HudCommandDispatcher {
             "choose-attack-move" -> if (mapInput?.attackMoveMode == true) mapInput.cancelAttackMove() else mapInput?.beginAttackMove()
             "choose-patrol" -> if (mapInput?.patrolMode == true) mapInput.cancelPatrol() else mapInput?.beginPatrol()
             "choose-guard" -> if (mapInput?.guardMode == true) mapInput.cancelGuard() else mapInput?.beginGuard()
+            "hold-position" -> {
+                mapInput?.cancel()
+                session.holdPosition()
+            }
         }
     }
 
@@ -41,6 +45,9 @@ internal object HudCommandDispatcher {
                 val res = if (cancel) session.cancelProduction(arg) else session.produce(arg)
                 if (res is ActionResult.Accepted) {
                     uiAudio?.play(if (cancel) ClientUiSoundCue.UI_QUEUE_REMOVE else ClientUiSoundCue.UI_QUEUE_ADD)
+                    if (!cancel && session.lastProductionPartialShortFunds) {
+                        hudEvents?.pushWarning(UiStrings.get("noFunds"))
+                    }
                 } else {
                     uiAudio?.play(ClientUiSoundCue.UI_ERROR)
                 }

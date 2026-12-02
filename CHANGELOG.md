@@ -1,5 +1,46 @@
 # Changelog
 
+## v0.8.6 (2026-12-03 07:43)
+
+### 新增
+
+- **主流 RTS 群选与 HUD `typeChips` 过滤交互**：
+  - 战场选择拉齐主流 RTS 修饰键：`Shift+左键单击` 切换增减、`Shift+左键框选` 追加、`Ctrl+左键单击` 与 `左键双击` 选中同屏同类己方单位（叠加 `Shift` 追加同类），在 `MapGesture.begin` 成功后于按下态采样修饰键避免抬键误判；
+  - 侧栏类型芯片 `typeChips` 接入 `TypeChipActor`：`左键单击` 切换主选单位（不改选区）、`Ctrl+左键` 与 `双击标签` 仅保留该类型、`Shift+左键` 与 `右键单击` 从选区移出该类型、触控端长按 `0.45s` 移出（拖拽离开边界即取消长按，按下态采样 `Ctrl`/`Shift`）。
+- **多选同类工厂同步排单、统一集结点与单厂队列取消**：
+  - 多选多座同类生产工厂时，左键点击 1 次生产键按确定性顺序向全部兼容工厂各排 `1` 辆；余额仅够部分工厂时按预检逐座排队并在资金不足下一座时立即 `break`（不向核心提交多余必败 `ProduceAction`），仅弹 `1` 次警告且不触发重复 `UI_ERROR` 音效；
+  - 右键生产动作键对称取消全部选中工厂各 `1` 项，侧栏主选厂队列槽点击透传 `singleFactoryOnly = true` 仅取消主选厂；动作键角标显示全部选中工厂合计排队数（队列行维持主选厂进度）；右键地面与 `setRally` 动作支持全部选中工厂统一设置/清除集结点（已排除挂载模块与未完工建筑）。
+- **高频 RTS 战术快捷闭环与闲置建造者角标**：
+  - 新增热键与逻辑：`.`（`SELECT_IDLE_BUILDER`）循环选中并居中下一个闲置建造者，左上系统栏旁新增零分配计数的轻量化琥珀色角标“闲置建造者 N · .”且与窄屏自动隐藏条件同源对齐；
+  - 新增 `F2`（`SELECT_ALL_COMBAT`）一键全选己方存活且已完工可移动作战单位（自动排除建造者、无武装纯辅助与建筑）；
+  - 新增 `D`（`HOLD_POSITION`）与共用命令行自适应 5 键第 5 键“坚守”（`rw-hold` 图标 + 激活态高亮），直连核心 `HoldPositionAction`；
+  - 编组热键增强：双击或重按当前激活编组自动居中镜头、`Shift+Ctrl+数字` 追加编组、`Alt+Ctrl+数字` 剥离并转入目标编组（Steal）。
+
+### 技术
+
+- **回归单测、真 GL 原版素材实拍与双独立审阅**：
+  - 新增 `EngP024007RtsSelectionMultiFactoryAndHotkeysTest`（5 项核心场景，含 `InGameSimulationDriver(development = true)` 观测消费链校验与 `TypeChipActor` 拖出/提前松键回归）与 `EngP024007GlRtsHudCaptureTest`（实拍 4 张 `1920×1080` 原版素材真 GL 图并核验稳态 HUD 零重排/零构造/零 `toFront`），在 `Engine/pc/build.gradle.kts` 透传 `eng.p024.*`/`eng.p023.*` 测试系统属性并同步既有热键/编组/图标基线测试；
+  - 通过全量 `:client:test`（226 套件 797/797，0 失败）、`:pc:test`（75 套件 269 用例 0 失败 3 跳过）、`:android:testDebugUnitTest`（1 套件 2/2）及双根 `workspace_layout.py`（`Engine/core/**` 与锁定公开夹具零改动），经独立全新上下文真 GL 视觉审阅与非作者代码整审双双返修复核 `APPROVE`（0 Blocking）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/client/.../InGameHotkeys.kt` | 新增 `HOLD_POSITION` (`D`)、`SELECT_IDLE_BUILDER` (`.`)、`SELECT_ALL_COMBAT` (`F2`) 三项无冲突热键 |
+| `Engine/client/.../SelectionState.kt` | 新增 `filterRetain`/`filterRemove`/`stealGroup` 并支持双击与重按当前编组居中 |
+| `Engine/client/.../SelectionController.kt` | 新增 `stealGroup`、类型过滤、零分配 `idleBuilderCount` 循环与 `selectAllCombatUnits` |
+| `Engine/client/.../ActionPresentation.kt` | 多选兼容工厂聚合生产排队徽标并支持任一选中厂存在集结点可清除（过滤未完工与挂载体） |
+| `Engine/client/.../MatchOrderDispatcher.kt` | 实现多厂同步排单（含余额预检防重复拒绝）、对称/单厂取消、多厂统一集结点与 `holdPosition` |
+| `Engine/client/.../MatchViewSnapshot.kt` / `SandboxSession.kt` | 透传 `idleBuilderCount`、`canHoldPosition`、`isHoldPositionActive`、`cancelProduction(singleFactoryOnly)` 等接口 |
+| `Engine/client/.../SandboxInput.kt` | 拉齐 `Shift`/`Ctrl`/双击战场选区、追加/Steal 编组与 `.` / `F2` / `D` 热键 |
+| `Engine/client/.../UnitSpecialActionProjector.kt` / `HudCommandDispatcher.kt` | 共用命令行接入第 5 键“坚守”与多厂部分缺钱单次警告提示 |
+| `Engine/client/.../HudSidebarModel.kt` / `HudInMatchModalRenderer.kt` / `InGameHudOverlay.kt` / `InGameHudCoordinator.kt` / `InGameMatchScreen.kt` | 接入 `TypeChipActor`（左/右/Ctrl/Shift/双击/触控长按）、左上闲置建造者角标（窄屏隐藏同源对齐）与主选厂队列单厂取消 |
+| `Engine/client/.../InGameSimulationDriver.kt` / `UiStrings.kt` | 开放 `syncHudEventsFromSession` 为 `internal` 供无 GL 观测链测试，补齐中英双语键 |
+| `Engine/pc/build.gradle.kts` | `tasks.test` 自动透传 `eng.p024.*` / `eng.p023.*` 属性至 forked test JVM |
+| `Engine/client/src/test/.../EngP024007RtsSelectionMultiFactoryAndHotkeysTest.kt` | **新增** — RTS 群选、`typeChips`、多厂同步/单厂取消/部分缺钱、`InGameSimulationDriver`、编组增强与 `.`/`F2`/`D` 全覆盖回归 |
+| `Engine/pc/src/test/.../EngP024007GlRtsHudCaptureTest.kt` | **新增** — 真 GL 稳态脏检门禁与 4 张 `1920×1080` 原版素材视觉实拍 |
+| `Engine/client/src/test/.../*`（6 个既有测试文件） | 同步 15 键热键表、`rw-hold` 图标清单、5 键自适应共用命令行与编组重按居中基线 |
+
 ## v0.8.5 (2026-12-03 06:48)
 
 ### 架构改进

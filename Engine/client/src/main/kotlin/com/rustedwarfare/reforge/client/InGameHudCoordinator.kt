@@ -301,7 +301,13 @@ internal class InGameHudCoordinator(
                 snapshot = effectiveHudSnap,
                 externalActionsH = 0f,
             )
-            val sysBarRect = hudOverlay.measureSystemBarBounds(sh, effectiveHudSnap, showTouchDebugBtn, scratchSysBarRect)
+            val sysBarRect = hudOverlay.measureSystemBarBounds(
+                stageHeight = sh,
+                hudSnapshot = effectiveHudSnap,
+                showTouchDebugButton = showTouchDebugBtn,
+                out = scratchSysBarRect,
+                maxRightX = prelimLayout.sidebarLeft - 8f,
+            )
             hudActionPanel.update(
                 stageWidth = stageWidth,
                 stageHeight = stageHeight,
@@ -617,6 +623,13 @@ internal class InGameHudCoordinator(
             mix(if (snap.showActionsSection) 1 else 0)
             mix(if (snap.cargoSection != null) 1 else 0)
             mix(if (snap.stockpileSection != null) 1 else 0)
+            val idleBucket = when {
+                snap.idleBuilderCount <= 0 -> 0
+                snap.idleBuilderCount < 10 -> 1
+                snap.idleBuilderCount < 100 -> 2
+                else -> 3
+            }
+            mix(idleBucket)
             mix(snap.selectionCard?.statBars?.size ?: -1)
             val chips = snap.typeChips
             mix(chips?.chips?.size ?: -1)

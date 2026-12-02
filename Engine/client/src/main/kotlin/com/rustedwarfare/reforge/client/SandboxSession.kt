@@ -316,10 +316,12 @@ class SandboxSession(
     override val groupCountsRevision: Long get() = selectionController.groupCountsRevision
     fun saveGroup(index: Int) = selectionController.saveGroup(index)
     fun appendGroup(index: Int) = selectionController.appendGroup(index)
+    fun stealGroup(index: Int, appendToTarget: Boolean = false) = selectionController.stealGroup(index, appendToTarget)
     override fun groupCount(index: Int): Int = selectionController.groupCount(index)
     fun recallGroup(index: Int, additive: Boolean = false): Position? = selectionController.recallGroup(index, additive)
 
     val lastCommandBatch: SelectionCommandBatch? get() = orderDispatcher.lastCommandBatch
+    val lastProductionPartialShortFunds: Boolean get() = orderDispatcher.lastProductionPartialShortFunds
     override fun hasPendingUnload(unitId: String?): Boolean = orderDispatcher.hasPendingUnload(unitId)
     override fun canTargetUnload(): Boolean = orderDispatcher.canTargetUnload()
     val moveArrivalMarker: MoveArrival? get() = orderDispatcher.moveArrivalMarker
@@ -379,7 +381,10 @@ class SandboxSession(
     val productionAction: ProductionActionView? get() = actionMenu.production.firstOrNull()
     val productionActions: List<ProductionActionView> get() = actionMenu.production
     fun produce(typeId: String? = actionMenu.production.firstOrNull()?.typeId): ActionResult? = orderDispatcher.produce(typeId)
-    fun cancelProduction(typeId: String? = actionMenu.production.firstOrNull()?.typeId): ActionResult? = orderDispatcher.cancelProduction(typeId)
+    fun cancelProduction(
+        typeId: String? = actionMenu.production.firstOrNull()?.typeId,
+        singleFactoryOnly: Boolean = false,
+    ): ActionResult? = orderDispatcher.cancelProduction(typeId, singleFactoryOnly = singleFactoryOnly)
 
     val constructionActions: List<ConstructionActionView> get() = actionMenu.construction
     val canMaintain: Boolean get() = actionMenu.canMaintain
@@ -473,6 +478,9 @@ class SandboxSession(
     override val canAttackMove: Boolean get() = orderDispatcher.canAttackMove
     override val canGuard: Boolean get() = orderDispatcher.canGuard
     override val canPatrol: Boolean get() = orderDispatcher.canPatrol
+    override val canHoldPosition: Boolean get() = orderDispatcher.canHoldPosition
+    override val isHoldPositionActive: Boolean get() = orderDispatcher.isHoldPositionActive
+    override val idleBuilderCount: Int get() = selectionController.idleBuilderCount()
     fun attackMove(
         position: Position,
         append: Boolean = false,
@@ -493,6 +501,7 @@ class SandboxSession(
         cohortEscort: Boolean = false,
     ): ActionResult? = orderDispatcher.patrol(position, append, members, cohortEscort)
     fun stop(): ActionResult? = orderDispatcher.stop()
+    fun holdPosition(members: Set<String> = selectedIds): ActionResult? = orderDispatcher.holdPosition(members)
     fun unitAction(name: String, cancelQueued: Boolean = false, target: Position? = null): ActionResult? =
         orderDispatcher.unitAction(name, cancelQueued, target)
     fun previewGroundAction(name: String, target: Position): GroundActionPreview? =
@@ -562,6 +571,11 @@ class SandboxSession(
     fun select(position: Position, mode: SelectionMode = SelectionMode.REPLACE) = selectionController.select(position, mode)
     fun selectPrimary(unitId: String): Boolean = selectionController.selectPrimary(unitId)
     fun selectPrimaryByType(typeId: String): Boolean = selectionController.selectPrimaryByType(typeId)
+    fun retainSelectedType(typeId: String): Boolean = selectionController.retainSelectedType(typeId)
+    fun removeSelectedType(typeId: String): Boolean = selectionController.removeSelectedType(typeId)
+    fun idleBuilderIds(): List<String> = selectionController.idleBuilderIds()
+    fun selectNextIdleBuilder(): Position? = selectionController.selectNextIdleBuilder()
+    fun selectAllCombatUnits(): Int = selectionController.selectAllCombatUnits()
     fun cyclePrimarySelection(): Boolean = selectionController.cyclePrimarySelection()
     fun findHomeFocusPosition(): Position? = selectionController.findHomeFocusPosition()
     fun selectVisibleSameTypeInBounds(

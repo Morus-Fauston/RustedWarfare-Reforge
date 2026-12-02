@@ -442,6 +442,7 @@ internal class InGameMatchScreen(
             unitIconProvider = { graphics?.unitIcon(it) },
             commandIconProvider = commandIconProvider,
             themeProvider = uiThemeProvider,
+            touchControlsProvider = { touchControls },
             callbacks = object : InGameHudCallbacks {
                 override fun onToggleMenu() {
                     if (isHostPaused() || isHostLoading() || session?.isOpen != true || settlementOverlay.blocksBattlefieldInput) return
@@ -514,12 +515,42 @@ internal class InGameMatchScreen(
                     }
                 }
 
+                override fun onRetainSelectedType(typeId: String) {
+                    val active = session ?: return
+                    if (active.retainSelectedType(typeId)) {
+                        mapInput.cancel()
+                        uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        onHudDirty()
+                    }
+                }
+
+                override fun onRemoveSelectedType(typeId: String) {
+                    val active = session ?: return
+                    if (active.removeSelectedType(typeId)) {
+                        mapInput.cancel()
+                        uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        onHudDirty()
+                    }
+                }
+
+                override fun onSelectIdleBuilder() {
+                    val active = session ?: return
+                    val pos = active.selectNextIdleBuilder() ?: return
+                    mapInput.cancel()
+                    graphics?.projection?.let { map ->
+                        takeOverCamera("idle-builder")
+                        map.centerBattlefieldOn(pos)
+                    }
+                    uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                    onHudDirty()
+                }
+
                 override fun onCancelQueueSlot(kind: HudQueueKind, slot: HudQueueSlot, slotIndex: Int) {
                     val active = session ?: return
                     val typeId = slot.typeId ?: return
                     when (kind) {
                         HudQueueKind.PRODUCTION -> {
-                            active.cancelProduction(typeId)
+                            active.cancelProduction(typeId, singleFactoryOnly = true)
                             uiAudio.play(ClientUiSoundCue.UI_QUEUE_REMOVE)
                             onHudDirty()
                         }

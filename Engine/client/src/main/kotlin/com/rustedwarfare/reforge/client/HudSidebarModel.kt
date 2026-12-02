@@ -94,6 +94,7 @@ data class HudSnapshot(
     val activeRate: OfflineRate,
     val language: UiLanguage,
     val canSurrender: Boolean = false,
+    val idleBuilderCount: Int = 0,
 )
 
 object HudSidebarProjection {
@@ -136,6 +137,7 @@ object HudSidebarProjection {
         language: UiLanguage = UiStrings.currentLanguage,
     ): HudSnapshot {
         val obs = session.observation
+        val idleBuilders = session.idleBuilderCount
         val selectedIds = session.selectedIds
         val primaryId = session.selectedId
         if (selectedIds.isEmpty() && primaryId == null) {
@@ -152,6 +154,7 @@ object HudSidebarProjection {
                 activeRate = activeRate,
                 language = language,
                 canSurrender = session.canSurrender,
+                idleBuilderCount = idleBuilders,
             )
         }
 
@@ -178,6 +181,7 @@ object HudSidebarProjection {
                 activeRate = activeRate,
                 language = language,
                 canSurrender = session.canSurrender,
+                idleBuilderCount = idleBuilders,
             )
         }
 
@@ -342,6 +346,7 @@ object HudSidebarProjection {
             activeRate = activeRate,
             language = language,
             canSurrender = session.canSurrender,
+            idleBuilderCount = idleBuilders,
         )
     }
 

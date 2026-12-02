@@ -135,7 +135,11 @@ class UiHudGroupsAndTouchTest {
         nowMs += 400L
         assertEquals("u2", state.recallGroup(0, aliveIds, additive = false))
 
-        // After > 700ms, next recall does NOT center camera
+        // ENG-P024-007: Re-pressing the currently selected control group also centers camera;
+        // switching away and recalling once after >700ms does NOT center until re-pressed.
+        nowMs += 800L
+        assertEquals("u2", state.recallGroup(0, aliveIds, additive = false))
+        state.select(listOf("u3"))
         nowMs += 800L
         assertNull(state.recallGroup(0, aliveIds, additive = false))
 

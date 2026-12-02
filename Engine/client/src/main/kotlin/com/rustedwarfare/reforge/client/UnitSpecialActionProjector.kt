@@ -65,6 +65,18 @@ internal object UnitSpecialActionProjector {
                     ),
                 )
             }
+            if (session.canHoldPosition) {
+                add(
+                    HudCommonCommandModel(
+                        id = "hold-position",
+                        iconName = "rw-hold",
+                        label = UiStrings.get("holdPosition", language),
+                        hotkey = if (touchControls) "" else "D",
+                        active = session.isHoldPositionActive,
+                        enabled = true,
+                    ),
+                )
+            }
         }
     }
 

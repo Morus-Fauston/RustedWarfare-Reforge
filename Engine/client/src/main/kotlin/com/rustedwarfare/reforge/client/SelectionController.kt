@@ -43,6 +43,7 @@ internal class SelectionController(
     clockMillis: () -> Long,
 ) {
     private val selection = SelectionState(clockMillis)
+    private var idleBuilderCursorId: String? = null
 
     val selectedId: String? get() = selection.primaryId
     val selectedIds: Set<String> get() = selection.selectedIds
@@ -54,6 +55,7 @@ internal class SelectionController(
     }
 
     fun clearAll() {
+        idleBuilderCursorId = null
         selection.clear()
     }
 
@@ -73,6 +75,14 @@ internal class SelectionController(
         if (!host.isOpen) return
         selection.appendGroup(index, host.frame.unitsById)
         host.evidence.record("group-append") { mapOf("group" to index, "count" to groupCount(index)) }
+    }
+
+    fun stealGroup(index: Int, appendToTarget: Boolean = false) {
+        if (!host.isOpen) return
+        selection.stealGroup(index, host.frame.unitsById, appendToTarget = appendToTarget)
+        host.evidence.record("group-steal") {
+            mapOf("group" to index, "append" to appendToTarget, "count" to groupCount(index))
+        }
     }
 
     fun groupCount(index: Int): Int {
@@ -146,6 +156,141 @@ internal class SelectionController(
             it.alive && it.unitId in selectedIds && it.typeId == typeId
         } ?: return false
         return selectPrimary(candidate.unitId)
+    }
+
+    /** Filters the current selection in-place to retain only alive units of [typeId] (`ENG-P024-007`). */
+    fun retainSelectedType(typeId: String): Boolean {
+        if (!host.isOpen || selectedIds.isEmpty()) return false
+        val unitsById = host.frame.unitsById
+        val hasTargetType = selectedIds.any { id -> unitsById[id]?.let { it.alive && it.typeId == typeId } == true }
+        if (!hasTargetType) return false
+        val changed = selection.filterRetain { id -> unitsById[id]?.let { it.alive && it.typeId == typeId } == true }
+        if (changed) {
+            host.updateFeedback(selectedId?.let { "Selected ${selectedIds.size}: $it" } ?: "No selection", rejected = false)
+            host.evidence.record("selection-filter-retain") {
+                mapOf(
+                    "typeId" to typeId,
+                    "selectedIds" to selectedIds.sorted(),
+                    "selectionRevision" to selectionRevision,
+                )
+            }
+        }
+        return changed
+    }
+
+    /** Removes all units of [typeId] from the current selection (`ENG-P024-007`). */
+    fun removeSelectedType(typeId: String): Boolean {
+        if (!host.isOpen || selectedIds.isEmpty()) return false
+        val unitsById = host.frame.unitsById
+        val changed = selection.filterRemove { id -> unitsById[id]?.typeId == typeId }
+        if (changed) {
+            host.updateFeedback(selectedId?.let { "Selected ${selectedIds.size}: $it" } ?: "No selection", rejected = false)
+            host.evidence.record("selection-filter-remove") {
+                mapOf(
+                    "typeId" to typeId,
+                    "selectedIds" to selectedIds.sorted(),
+                    "selectionRevision" to selectionRevision,
+                )
+            }
+        }
+        return changed
+    }
+
+    private fun isIdleBuilder(unit: UnitObservation): Boolean {
+        if (!host.isControllable(unit) || !unit.alive || unit.carriedBy != null || unit.attachment != null) return false
+        if (unit.constructionProgress < 1f || host.isBuilding(unit.typeId)) return false
+        val def = host.scenario.unitDefinitions[unit.typeId] ?: return false
+        if (def.builder == null) return false
+        return unit.tasks.isEmpty() && unit.moveTarget == null && !unit.holdPosition
+    }
+
+    /** Zero-allocation count of own idle mobile builders for HUD badge projection (`ENG-P024-007`). */
+    fun idleBuilderCount(): Int {
+        if (!host.isOpen) return 0
+        val units = host.observation.units
+        var count = 0
+        for (i in 0 until units.size) {
+            if (isIdleBuilder(units[i])) count++
+        }
+        return count
+    }
+
+    /** Deterministic sorted list of own idle mobile builder IDs (`ENG-P024-007`). */
+    fun idleBuilderIds(): List<String> {
+        if (!host.isOpen) return emptyList()
+        return host.observation.units.asSequence()
+            .filter(::isIdleBuilder)
+            .map { it.unitId }
+            .sorted()
+            .toList()
+    }
+
+    /** Cycles selection to the next idle builder and returns its world position for camera focus (`ENG-P024-007`). */
+    fun selectNextIdleBuilder(): Position? {
+        if (!host.isOpen) return null
+        val idleIds = idleBuilderIds()
+        if (idleIds.isEmpty()) {
+            idleBuilderCursorId = null
+            return null
+        }
+        val anchorId = idleBuilderCursorId?.takeIf { it in idleIds } ?: selectedId?.takeIf { it in idleIds }
+        val nextId = if (anchorId == null) {
+            idleIds.first()
+        } else {
+            val idx = idleIds.indexOf(anchorId)
+            idleIds[(idx + 1) % idleIds.size]
+        }
+        if (host.submitAction(SelectAction(host.nextActionId(), host.localPlayerId, nextId, host.world)) !is ActionResult.Accepted) {
+            return null
+        }
+        selection.select(listOf(nextId), SelectionMode.REPLACE)
+        idleBuilderCursorId = nextId
+        val pos = host.frame.unitsById[nextId]?.position
+        host.updateFeedback("Selected $nextId", rejected = false)
+        host.evidence.record("selection-idle-builder") {
+            mapOf(
+                "unitId" to nextId,
+                "idleCount" to idleIds.size,
+                "position" to pos?.fields(),
+            )
+        }
+        return pos
+    }
+
+    /**
+     * Selects all alive controllable mobile combat units (`F2`, `ENG-P024-007`),
+     * excluding builders, buildings, and unarmed support units.
+     */
+    fun selectAllCombatUnits(): Int {
+        if (!host.isOpen) return 0
+        val candidates = host.observation.units.filter { u ->
+            if (!host.isControllable(u) || !u.alive || u.carriedBy != null || u.attachment != null || u.constructionProgress < 1f) return@filter false
+            val def = host.scenario.unitDefinitions[u.typeId] ?: return@filter false
+            if (def.building != null || def.movement.type == MovementType.NONE) return@filter false
+            if (def.builder != null) return@filter false
+            def.combat != null || u.attachmentOverview?.slots?.any { slot ->
+                host.scenario.unitDefinitions[slot.typeId]?.combat != null
+            } == true
+        }.sortedBy { it.unitId }
+        if (candidates.isEmpty()) return 0
+        val batchSelect = candidates.size > 1 && !host.evidence.capturesObservations
+        val accepted = candidates.mapNotNull { unit ->
+            unit.unitId.takeIf {
+                host.submitAction(
+                    SelectAction(host.nextActionId(), host.localPlayerId, it, host.world),
+                    deferPublish = batchSelect,
+                ) is ActionResult.Accepted
+            }
+        }
+        if (batchSelect && candidates.isNotEmpty()) {
+            host.publishFrameNow()
+        }
+        selection.select(accepted, SelectionMode.REPLACE)
+        host.updateFeedback(selectedId?.let { "Selected ${selectedIds.size}: $it" } ?: "No selection", rejected = false)
+        host.evidence.record("selection-all-combat") {
+            mapOf("count" to accepted.size, "selectedIds" to selectedIds.sorted())
+        }
+        return accepted.size
     }
 
     fun cyclePrimarySelection(): Boolean {

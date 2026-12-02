@@ -127,7 +127,18 @@ class SelectionSandboxSessionTest {
         for (delta in listOf(699L, 700L)) {
             var now = 10000L
             SandboxSession(ControlledScenario.load(root()), clockMillis = { now }).use { s ->
-                s.select(Position(110.0, 210.0)); s.saveGroup(1); assertNull(s.recallGroup(1))
+                s.select(Position(110.0, 210.0)); s.saveGroup(1)
+                assertNull(s.recallGroup(1))
+                // Re-pressing an already-recalled active group centers camera even after >=700ms (ENG-P024-007)
+                if (delta == 700L) {
+                    now += delta
+                    assertEquals(Position(110.0, 210.0), s.recallGroup(1))
+                    now += 1000L
+                    s.select(Position(310.0, 210.0))
+                    assertNull(s.recallGroup(1))
+                }
+                // Switch away to another unit to verify strict 700ms double-tap boundary
+                s.select(Position(310.0, 210.0))
                 now += delta
                 assertEquals(if (delta == 699L) Position(110.0, 210.0) else null, s.recallGroup(1))
             }
