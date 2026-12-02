@@ -90,6 +90,7 @@ class AiPlacementAdvisor(
         role: AiPlacementRole = inferPlacementRole(buildingTypeId, roster),
         threatDirectionTarget: Position? = null,
         constructorUnitIds: Set<String> = emptySet(),
+        excludedCells: Set<Long> = emptySet(),
     ): AiPlacementCandidate? {
         val defs = context.unitDefinitions
         val def = defs[buildingTypeId] ?: return null
@@ -101,6 +102,7 @@ class AiPlacementAdvisor(
                 extractorTypeId = buildingTypeId,
                 baseAnchor = baseAnchor,
                 constructorUnitIds = constructorUnitIds,
+                excludedCells = excludedCells,
             ).firstOrNull() ?: return null
             val preview = observation.previewConstruction(
                 typeId = buildingTypeId,
@@ -184,8 +186,12 @@ class AiPlacementAdvisor(
                     ) ?: continue
                     if (preview.state != ConstructionPreviewState.CLEAR || preview.cells.isEmpty()) continue
 
-                    // Hard Constraint 1A: Never overlap own/allied factory 3-tile exit corridor/radius
-                    if (preview.cells.any { cell -> packCell(cell.first, cell.second) in forbiddenExitCells }) continue
+                    // Hard Constraint 1A: Never overlap own/allied factory 3-tile exit corridor/radius or cooldown-excluded cells
+                    if (preview.cells.any { cell ->
+                            val key = packCell(cell.first, cell.second)
+                            key in forbiddenExitCells || key in excludedCells
+                        }
+                    ) continue
 
                     // Hard Constraint 1B: Never build on or seal an AuthorizedNavigationTerrain gate throat
                     val activeTerrain = if (isWaterBuilding) waterTerrain else landTerrain
@@ -271,6 +277,7 @@ class AiPlacementAdvisor(
         extractorTypeId: String,
         baseAnchor: Position,
         constructorUnitIds: Set<String> = emptySet(),
+        excludedCells: Set<Long> = emptySet(),
     ): List<AiResourcePoolCandidate> {
         val defs = context.unitDefinitions
         val def = defs[extractorTypeId] ?: return emptyList()
@@ -290,6 +297,7 @@ class AiPlacementAdvisor(
         val candidates = ArrayList<AiResourcePoolCandidate>()
         for ((col, row) in observation.knownResourcePoolCells()) {
             if (!observation.isCellKnown(col, row)) continue
+            if (packCell(col, row) in excludedCells) continue
             val orderPos = Position(
                 col * tw.toDouble() + (bld?.anchor?.offsetX ?: (tw * 0.5f)).toDouble(),
                 row * th.toDouble() + (bld?.anchor?.offsetY ?: (th * 0.5f)).toDouble(),

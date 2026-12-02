@@ -352,8 +352,9 @@ internal object ScenarioValidation {
                     return SimulationError("unsupported-production", "Expected qualified current factory speed and exit")
                 val authoredFactory = definition.className == "AuthoredBuilding" &&
                     com.rustedwarfare.reforge.core.content.AuthorFactoryRules.supports(definition, input.unitDefinitions)
-                if (production.rallyEnabled && !authoredFactory)
-                    return SimulationError("unsupported-production", "Rally points require a qualified authored factory")
+                val customBuildingFactory = definition.className == "CustomUnitMetadata" && definition.building != null
+                if (production.rallyEnabled && !authoredFactory && !customBuildingFactory)
+                    return SimulationError("unsupported-production", "Rally points require a qualified building factory")
                 if (production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_EXPERIMENTAL &&
                     (!com.rustedwarfare.reforge.core.content.ExperimentalFactoryRules.supports(definition) ||
                         (!isSealed && production.unitTypeIds.any { id -> input.unitDefinitions[id]?.build == null })))

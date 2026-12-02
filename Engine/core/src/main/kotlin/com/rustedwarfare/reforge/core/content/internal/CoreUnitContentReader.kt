@@ -27,7 +27,7 @@ internal object CoreUnitContentReader {
         "builderPreparation", "builderDecay",
         "canRepairBuildings", "canRepairUnits", "autoRepair", "canReclaimResources", "isBuilder",
         "nanoFactorySpeed", "productionUnits", "constructionTypes", "nanoConstructionTypes", "mainNanoTurret",
-        "exitProfile", "transportProfile", "maintenanceProfile", "initialWeaponFlagZero",
+        "exitProfile", "rally", "transportProfile", "maintenanceProfile", "initialWeaponFlagZero",
         "showRangeUIGuide", "explodeTypeOnDeath", "effectOnDeath", "hideScorchMark", "numBitsOnDeath",
         "death_sound", "death_sound_vol", "death_sound_event",
         "isUnselectable", "canNotBeDirectlyAttacked", "selfBuildRate",
@@ -1027,6 +1027,7 @@ internal object CoreUnitContentReader {
                 unitTypeIds = producedIds,
                 exitProfile = explicitExit ?: defaultExit,
                 speedMultiplier = number("core", "nanoFactorySpeed", 1.0, positive = true).toFloat(),
+                rallyEnabled = optionalBoolean("core", "rally", isBuilding),
             )
         } else null
         val nanoConstructIds = sections["core"]?.get("nanoConstructionTypes")

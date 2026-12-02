@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.7.7 (2026-12-02 16:17)
+
+### 新增
+
+- **流式经济防断电安全阀与极端开局保底（`BasicAiProfile`、`AiEconomyBudget`）**：
+  - 落地三档纯数据配置 `BasicAiProfile`（`EASY` / `NORMAL` / `HARD`）与步内流式预算器 `AiEconomyBudget`：将未到场扣费的 `UnitTaskKind.BUILD` 全额本金预留为在途冻结款，结合被动净秒收入与超额存款消费窗口动态放行建造、升级与排产，根治在途工兵因工厂抢花存款触发的 `construction-insufficient-funds` 停摆；
+  - 对 `$50,000` 高初始资金与自由沙盒 `INFINITE` 资金提供超额盈余加速与旁路放行（有限巨额余额仍守住非负下限），并在慢频与中频步共用 `P0` 零建造者紧急恢复守卫（支持跨己方任意工厂退订队尾非建造者项回款、存款凑齐前严格冻结 `P1–P4` 与普通排产防低价单位截胡），无基地纯战斗单位开局优雅跳过内政零异常。
+- **`P0–P4` 自主建设升级、死锁自愈、安全集结点与十席错峰调度（`AiBuildAndProductionPlanner`、`BasicSkirmishAiController`、`AiPlacementAdvisor`、`CoreUnitContentReader`、`ScenarioValidation`）**：
+  - 实现 `P0` 保底建造者 → `P1` 安全矿池抢占 → 首厂保底与 `P2` 矿机升级储蓄窗口/被动发电补充 → `P3` 按地图有效作战域有序候选列表顺位回退补建陆/机甲/空/海工厂与防空/地面炮塔/维修湾（近岸礁石放不下海厂时自动回退空厂，单厂阶段不离线锁定唯一产线）→ `P4` 高阶工厂升级、实验产线及（仅 `nukesEnabled` 时）核弹井与反核塔；
+  - 建立失败/卡阻选址的指数退避黑名单冷却（`excludedCells` 透传 `AiPlacementAdvisor`，在途位移停滞自动中止改派）与闲置工兵 `ResumeConstructionAction` 协同续建半成品地基；补齐声明式 `reforge:core` 静态生产建筑 `rallyEnabled` 契约，支持前线参考点位移去重的 `UnitAction("setRally")` 安全集结点与按连通域有效权重加权排产；
+  - 落地 `BasicSkirmishAiController` 按 AI 席位序号取模交错的慢/中频 `shouldRun(stepIndex)` 分帧调度器，消除 10 席同拍齐帧计算尖峰。
+
+### 技术
+
+- **无头自主发育闭环、十席错峰与确定性重放单测**：新增核心 AI 经济与发育闭环单测（覆盖标准 `$4,000` 开局扩矿升矿补厂设集结点与持续造兵零断电、`$50,000` 与 `INFINITE` 多厂铺开、`P0` 零建造者防截胡恢复与纯兵无基地跳过、`noNukes` 禁建与隔海孤岛海/空厂及礁石回退、记忆迷雾受阻矿池指数冷却换点与中断地基续建、静态前线目标防重复设集结点、10 席错峰无共振及同种子双次运行位级一致）；通过全量 `:core:test`（464 套件 1765/1765）、`:client:test`（223 套件 782/782）、`NavigationModuleArchitectureGuardTest` 与双根 `workspace_layout.py`（`core/navigation/**` 与 `phase-seven-sandbox/**` 零改动），经独立全新上下文非作者代码整审与定向复核 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.7.6 (2026-12-02 14:06)
 
 ### 新增
