@@ -77,9 +77,33 @@ data class AiResourcePoolCandidate(
  * 4. **Human Ally Near-Pool Courtesy**: skips unclaimed resource pools inside a human teammate's
  *    natural doorway radius when significantly closer to the human ally's home base than our own.
  */
+internal class AiPlacementPassCache(
+    val landTerrain: AuthorizedNavigationTerrain,
+    val waterTerrain: AuthorizedNavigationTerrain,
+    val forbiddenExitCells: HashSet<Long>,
+    val spacedBuildingHaloCells: HashSet<Long>,
+) {
+    var hostileWaterCells: List<Pair<Int, Int>>? = null
+    var waterPocketCache: KnownWaterPocketCache? = null
+}
+
 class AiPlacementAdvisor(
     val config: AiPlacementConfig = AiPlacementConfig(),
 ) {
+
+    internal fun createPassCache(
+        context: AiMatchContext,
+        observation: PlayerObservation,
+    ): AiPlacementPassCache = AiPlacementPassCache(
+        landTerrain = context.navigationTerrain(MovementType.LAND),
+        waterTerrain = context.navigationTerrain(MovementType.WATER),
+        forbiddenExitCells = collectProtectedFactoryExitCells(
+            context = context,
+            observation = observation,
+            clearanceTiles = config.factoryExitClearanceTiles,
+        ),
+        spacedBuildingHaloCells = collectExistingBuildingBufferCells(context, observation),
+    )
 
     fun selectBuildingPlacement(
         context: AiMatchContext,
@@ -91,6 +115,54 @@ class AiPlacementAdvisor(
         threatDirectionTarget: Position? = null,
         constructorUnitIds: Set<String> = emptySet(),
         excludedCells: Set<Long> = emptySet(),
+    ): AiPlacementCandidate? = selectBuildingPlacementInternal(
+        context = context,
+        roster = roster,
+        observation = observation,
+        buildingTypeId = buildingTypeId,
+        baseAnchor = baseAnchor,
+        role = role,
+        threatDirectionTarget = threatDirectionTarget,
+        constructorUnitIds = constructorUnitIds,
+        excludedCells = excludedCells,
+        passCache = null,
+    )
+
+    internal fun selectBuildingPlacementWithCache(
+        context: AiMatchContext,
+        roster: AiRosterIndex,
+        observation: PlayerObservation,
+        buildingTypeId: String,
+        baseAnchor: Position,
+        role: AiPlacementRole = inferPlacementRole(buildingTypeId, roster),
+        threatDirectionTarget: Position? = null,
+        constructorUnitIds: Set<String> = emptySet(),
+        excludedCells: Set<Long> = emptySet(),
+        passCache: AiPlacementPassCache,
+    ): AiPlacementCandidate? = selectBuildingPlacementInternal(
+        context = context,
+        roster = roster,
+        observation = observation,
+        buildingTypeId = buildingTypeId,
+        baseAnchor = baseAnchor,
+        role = role,
+        threatDirectionTarget = threatDirectionTarget,
+        constructorUnitIds = constructorUnitIds,
+        excludedCells = excludedCells,
+        passCache = passCache,
+    )
+
+    private fun selectBuildingPlacementInternal(
+        context: AiMatchContext,
+        roster: AiRosterIndex,
+        observation: PlayerObservation,
+        buildingTypeId: String,
+        baseAnchor: Position,
+        role: AiPlacementRole,
+        threatDirectionTarget: Position?,
+        constructorUnitIds: Set<String>,
+        excludedCells: Set<Long>,
+        passCache: AiPlacementPassCache?,
     ): AiPlacementCandidate? {
         val defs = context.unitDefinitions
         val def = defs[buildingTypeId] ?: return null
@@ -120,18 +192,18 @@ class AiPlacementAdvisor(
         val th = observation.tileHeight
         if (w <= 0 || h <= 0 || tw <= 0 || th <= 0) return null
 
-        val landTerrain = context.navigationTerrain(MovementType.LAND)
-        val waterTerrain = context.navigationTerrain(MovementType.WATER)
+        val landTerrain = passCache?.landTerrain ?: context.navigationTerrain(MovementType.LAND)
+        val waterTerrain = passCache?.waterTerrain ?: context.navigationTerrain(MovementType.WATER)
         val foundationType = def.foundationMovementType
         val isWaterBuilding = foundationType == MovementType.WATER
         val isFactory = def.production != null
 
-        val forbiddenExitCells = collectProtectedFactoryExitCells(
+        val forbiddenExitCells = passCache?.forbiddenExitCells ?: collectProtectedFactoryExitCells(
             context = context,
             observation = observation,
             clearanceTiles = config.factoryExitClearanceTiles,
         )
-        val spacedBuildingHaloCells = collectExistingBuildingBufferCells(context, observation)
+        val spacedBuildingHaloCells = passCache?.spacedBuildingHaloCells ?: collectExistingBuildingBufferCells(context, observation)
 
         val resolvedThreat = threatDirectionTarget ?: nearestHostileSpawn(context, baseAnchor)
         val (dirX, dirY) = unitDirectionOrZero(baseAnchor, resolvedThreat)
@@ -140,11 +212,17 @@ class AiPlacementAdvisor(
         val anchorRow = AiDomainProfile.worldToRow(baseAnchor.y, th, h)
         if (!observation.isCellKnown(anchorCol, anchorRow)) return null
 
-        val hostileWaterCells = if (isWaterBuilding) {
-            resolveHostileWaterSeeds(context, waterTerrain, tw, th, w, h)
-        } else emptyList()
         val waterPocketCache = if (isWaterBuilding) {
-            KnownWaterPocketCache(waterTerrain, hostileWaterCells)
+            if (passCache != null) {
+                passCache.waterPocketCache ?: run {
+                    val hostileWaterCells = passCache.hostileWaterCells ?: resolveHostileWaterSeeds(context, waterTerrain, tw, th, w, h).also {
+                        passCache.hostileWaterCells = it
+                    }
+                    KnownWaterPocketCache(waterTerrain, hostileWaterCells).also { passCache.waterPocketCache = it }
+                }
+            } else {
+                KnownWaterPocketCache(waterTerrain, resolveHostileWaterSeeds(context, waterTerrain, tw, th, w, h))
+            }
         } else null
         val pureLandBuilderShoreOrigin: Pair<Int, Int>? = if (isWaterBuilding) {
             resolvePureLandConstructorOrigin(context, observation, landTerrain, constructorUnitIds, anchorCol, anchorRow)
@@ -168,9 +246,19 @@ class AiPlacementAdvisor(
         }
 
         var best: AiPlacementCandidate? = null
+        var bestRing = Int.MAX_VALUE
+        var previewEvaluations = 0
+        var validCandidates = 0
+        val isLargeMap = max(w, h) > 128
+        val maxPreviewEvaluations = if (isLargeMap) (if (isWaterBuilding) 100 else 80) else Int.MAX_VALUE
+        val maxFootprintExtent = max(
+            max(abs(bld.placementFootprint.left), abs(bld.placementFootprint.right)),
+            max(abs(bld.placementFootprint.top), abs(bld.placementFootprint.bottom)),
+        )
+        val shorePrefilterRadius = 4 + maxFootprintExtent
         val evaluatedSnappedCenters = HashSet<Long>(256)
 
-        for (ring in minRing..maxRing) {
+        outer@ for (ring in minRing..maxRing) {
             for (dy in -ring..ring) {
                 val row = anchorRow + dy
                 if (row !in 1 until (h - 1)) continue
@@ -192,6 +280,53 @@ class AiPlacementAdvisor(
                         }
                     ) continue
 
+                    // Zero-allocation O(1) mathematically equivalent full-footprint pre-filter on snapped anchor
+                    // so shoreline-overlapping water cells or obstructed footprints never consume `maxPreviewEvaluations`.
+                    val sCol = if (bld.anchor == null) {
+                        AiDomainProfile.worldToCol(snapped.x, tw, w)
+                    } else {
+                        (((snapped.x.toFloat() - bld.anchor.offsetX) + 1f) * (1f / tw.toFloat())).toInt()
+                    }
+                    val sRow = if (bld.anchor == null) {
+                        AiDomainProfile.worldToRow(snapped.y, th, h)
+                    } else {
+                        (((snapped.y.toFloat() - bld.anchor.offsetY) + 1f) * (1f / th.toFloat())).toInt()
+                    }
+                    val fpLeft = sCol + bld.placementFootprint.left
+                    val fpRight = sCol + bld.placementFootprint.right
+                    val fpTop = sRow + bld.placementFootprint.top
+                    val fpBottom = sRow + bld.placementFootprint.bottom
+                    if (fpLeft < 0 || fpTop < 0 || fpRight >= w || fpBottom >= h || fpLeft > fpRight || fpTop > fpBottom) continue
+                    var footprintClear = true
+                    fpCheck@ for (fr in fpTop..fpBottom) {
+                        for (fc in fpLeft..fpRight) {
+                            if (!observation.isCellKnown(fc, fr)) {
+                                footprintClear = false
+                                break@fpCheck
+                            }
+                            val fKey = packCell(fc, fr)
+                            if (fKey in forbiddenExitCells || fKey in excludedCells) {
+                                footprintClear = false
+                                break@fpCheck
+                            }
+                            if (!bld.requiresResourcePool && observation.isKnownFoundationBlocked(fc, fr, foundationType)) {
+                                footprintClear = false
+                                break@fpCheck
+                            }
+                            if (isWaterBuilding && (waterTerrain.isUnknownCell(fc, fr) || waterTerrain.isBlocked(fc, fr))) {
+                                footprintClear = false
+                                break@fpCheck
+                            }
+                        }
+                    }
+                    if (!footprintClear) continue
+                    if (isWaterBuilding && pureLandBuilderShoreOrigin != null &&
+                        !hasKnownPassableLandWithin(observation, sCol, sRow, shorePrefilterRadius)
+                    ) continue
+
+                    if (++previewEvaluations > maxPreviewEvaluations) {
+                        break@outer
+                    }
                     val preview = observation.previewConstruction(
                         typeId = buildingTypeId,
                         order = snapped,
@@ -263,6 +398,7 @@ class AiPlacementAdvisor(
                         spacedBuildingHaloCells = spacedBuildingHaloCells,
                         waterBonus = waterBonus,
                     )
+                    validCandidates += 1
                     if (best == null || score > best.score) {
                         best = AiPlacementCandidate(
                             typeId = buildingTypeId,
@@ -270,11 +406,19 @@ class AiPlacementAdvisor(
                             footprintCells = preview.cells,
                             score = score,
                         )
+                        if (bestRing == Int.MAX_VALUE) {
+                            bestRing = ring
+                        }
                     }
                 }
             }
             // Early stop once we have a high-quality candidate well past minimum ring for non-water buildings
-            if (!isWaterBuilding && best != null && ring >= minRing + 5) {
+            // (and past first valid ring on large >128-tile maps once enough valid candidates are scored)
+            if (best != null && (
+                    (!isWaterBuilding && ring >= minRing + 5) ||
+                        (isLargeMap && ((validCandidates >= 10 && ring >= bestRing + 2) || (isWaterBuilding && ring >= bestRing + 3)))
+                    )
+            ) {
                 break
             }
         }
@@ -591,22 +735,43 @@ class AiPlacementAdvisor(
             return true
         }
         if (maxRow + 4 >= h) return false
-        val knownPools = observation.knownResourcePoolCells()
         for (r in (maxRow + 1)..(maxRow + 4)) {
             for (c in minCol..maxCol) {
                 if (!observation.isCellKnown(c, r)) return false
                 if (!observation.isKnownTerrainPassable(c, r, exitMovement)) return false
                 if (observation.hasKnownAuthorizedBuildingCell(c, r)) return false
                 if (packCell(c, r) in forbiddenExitCells) return false
-                // Guard 1-tile halo around known resource pools because extractors expand to a 3x3 footprint
+                // Guard 1-tile halo around known resource pools in O(1) (zero allocations) because extractors expand to 3x3
                 for (pdy in -1..1) {
                     for (pdx in -1..1) {
-                        if ((c + pdx to r + pdy) in knownPools) return false
+                        if (observation.hasKnownResourcePool(c + pdx, r + pdy)) return false
                     }
                 }
             }
         }
         return true
+    }
+
+    private fun hasKnownPassableLandWithin(
+        observation: PlayerObservation,
+        col: Int,
+        row: Int,
+        radius: Int,
+    ): Boolean {
+        val w = observation.mapWidthTiles
+        val h = observation.mapHeightTiles
+        val minR = max(0, row - radius)
+        val maxR = min(h - 1, row + radius)
+        val minC = max(0, col - radius)
+        val maxC = min(w - 1, col + radius)
+        for (r in minR..maxR) {
+            for (c in minC..maxC) {
+                if (observation.isCellKnown(c, r) && observation.isKnownTerrainPassable(c, r, MovementType.LAND)) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private fun hasAnyCardinalWaterOutlet(
@@ -642,22 +807,31 @@ class AiPlacementAdvisor(
         footprintCells: List<Pair<Int, Int>>,
         requiredLandOrigin: Pair<Int, Int>? = null,
     ): Boolean {
+        if (footprintCells.isEmpty()) return false
         val w = observation.mapWidthTiles
         val h = observation.mapHeightTiles
+        var minC = Int.MAX_VALUE
+        var maxC = Int.MIN_VALUE
+        var minR = Int.MAX_VALUE
+        var maxR = Int.MIN_VALUE
         for ((c, r) in footprintCells) {
-            for (dy in -4..4) {
-                val nr = r + dy
-                if (nr !in 0 until h) continue
-                for (dx in -4..4) {
-                    val nc = c + dx
-                    if (nc !in 0 until w) continue
-                    if (observation.isCellKnown(nc, nr) &&
-                        observation.isKnownTerrainPassable(nc, nr, MovementType.LAND) &&
-                        (requiredLandOrigin == null ||
-                            landTerrain.isConnected(requiredLandOrigin.first, requiredLandOrigin.second, nc, nr, 1))
-                    ) {
-                        return true
-                    }
+            if (c < minC) minC = c
+            if (c > maxC) maxC = c
+            if (r < minR) minR = r
+            if (r > maxR) maxR = r
+        }
+        val rStart = max(0, minR - 4)
+        val rEnd = min(h - 1, maxR + 4)
+        val cStart = max(0, minC - 4)
+        val cEnd = min(w - 1, maxC + 4)
+        for (nr in rStart..rEnd) {
+            for (nc in cStart..cEnd) {
+                if (observation.isCellKnown(nc, nr) &&
+                    observation.isKnownTerrainPassable(nc, nr, MovementType.LAND) &&
+                    (requiredLandOrigin == null ||
+                        landTerrain.isConnected(requiredLandOrigin.first, requiredLandOrigin.second, nc, nr, 1))
+                ) {
+                    return true
                 }
             }
         }

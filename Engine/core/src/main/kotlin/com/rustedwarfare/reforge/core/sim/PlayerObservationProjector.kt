@@ -155,10 +155,10 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
 
         if (prev != null && prev.noFog == noFog) {
             if (noFog) {
-                // Only `authorizedBuildings` changed under no-fog: clone and patch old/new building cells.
-                val packed = prev.mask.copyPackedCells()
-                patchBuildingCellsNoFog(packed, prev.buildings, authorizedBuildings)
-                val built = PlayerAuthorizedTerrainMask(widthTiles, heightTiles, packed, tileWidth, tileHeight)
+                // Only `authorizedBuildings` changed under no-fog: COW-patch dirty 256-cell chunks only.
+                val editor = prev.mask.cowEditor()
+                patchBuildingCellsNoFog(editor, prev.buildings, authorizedBuildings)
+                val built = editor.build()
                 cachedTerrainMask = CachedTerrainMask(true, null, -1L, -1L, authorizedBuildings, buildingRevision, built)
                 return built
             }
@@ -170,30 +170,30 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
                 prevKnowledge.width == curKnowledge.width &&
                 prevKnowledge.height == curKnowledge.height
             ) {
-                val packed = prev.mask.copyPackedCells()
+                val editor = prev.mask.cowEditor()
                 if (prevKnowledge !== curKnowledge && prev.knowledgeRevision != kRev) {
                     curKnowledge.forEachCellChangeFrom(prevKnowledge) { idx, cell ->
                         if (!isKnownCell(cell)) {
-                            packed[idx] = 0
+                            editor.set(idx, 0)
                         } else {
                             val col = idx % widthTiles
                             val row = idx / widthTiles
-                            packed[idx] = packKnownCell(idx, col, row, authorizedBuildings)
+                            editor.set(idx, packKnownCell(idx, col, row, authorizedBuildings))
                         }
                     }
                 }
                 if (prev.buildingRevision != buildingRevision) {
-                    patchBuildingCellsWithFog(packed, curKnowledge, prev.buildings, authorizedBuildings)
+                    patchBuildingCellsWithFog(editor, curKnowledge, prev.buildings, authorizedBuildings)
                 }
-                val built = PlayerAuthorizedTerrainMask(widthTiles, heightTiles, packed, tileWidth, tileHeight)
+                val built = editor.build()
                 cachedTerrainMask = CachedTerrainMask(false, curKnowledge, kRev, tRev, authorizedBuildings, buildingRevision, built)
                 return built
             }
         }
 
-        // Initial full build (once per seat at match start, zero Pair allocations via containsCell).
-        val total = widthTiles * heightTiles
-        val packed = if (noFog) {
+        // Initial full build (once per seat at match start, zero Pair allocations via containsCell;
+        // fogged seats start from shared EMPTY_CHUNK and populate only initially known cells!).
+        val built = if (noFog) {
             val base = staticKnownOpenMask.copyOf()
             if (authorizedBuildings != null && authorizedBuildings.cells.isNotEmpty()) {
                 for ((col, row) in authorizedBuildings.cells) {
@@ -204,27 +204,26 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
                     }
                 }
             }
-            base
+            PlayerAuthorizedTerrainMask(widthTiles, heightTiles, base, tileWidth, tileHeight)
         } else {
-            val arr = IntArray(total)
+            val editor = PlayerAuthorizedTerrainMask.empty(widthTiles, heightTiles, tileWidth, tileHeight).cowEditor()
             val cells = checkNotNull(knowledge).cells
             for (row in 0 until heightTiles) {
                 val rowBase = row * widthTiles
                 for (col in 0 until widthTiles) {
                     val idx = rowBase + col
                     if (!isKnownCell(cells[idx])) continue
-                    arr[idx] = packKnownCell(idx, col, row, authorizedBuildings)
+                    editor.set(idx, packKnownCell(idx, col, row, authorizedBuildings))
                 }
             }
-            arr
+            editor.build()
         }
-        val built = PlayerAuthorizedTerrainMask(widthTiles, heightTiles, packed, tileWidth, tileHeight)
         cachedTerrainMask = CachedTerrainMask(noFog, knowledge, kRev, tRev, authorizedBuildings, buildingRevision, built)
         return built
     }
 
     private fun patchBuildingCellsNoFog(
-        packed: IntArray,
+        editor: PlayerAuthorizedTerrainMask.CowEditor,
         oldBuildings: BuildingKnowledge?,
         newBuildings: BuildingKnowledge?,
     ) {
@@ -233,7 +232,7 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
                 if (col in 0 until widthTiles && row in 0 until heightTiles) {
                     if (newBuildings == null || !newBuildings.containsCell(col, row)) {
                         val idx = row * widthTiles + col
-                        packed[idx] = staticKnownOpenMask[idx]
+                        editor.set(idx, staticKnownOpenMask[idx])
                     }
                 }
             }
@@ -243,8 +242,11 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
                 if (col in 0 until widthTiles && row in 0 until heightTiles) {
                     if (oldBuildings == null || !oldBuildings.containsCell(col, row)) {
                         val idx = row * widthTiles + col
-                        packed[idx] = (staticKnownOpenMask[idx] and PlayerAuthorizedTerrainMask.ALL_DYNAMIC_PASS_BITS.inv()) or
-                            PlayerAuthorizedTerrainMask.BIT_AUTHORIZED_BUILDING_CELL
+                        editor.set(
+                            idx,
+                            (staticKnownOpenMask[idx] and PlayerAuthorizedTerrainMask.ALL_DYNAMIC_PASS_BITS.inv()) or
+                                PlayerAuthorizedTerrainMask.BIT_AUTHORIZED_BUILDING_CELL,
+                        )
                     }
                 }
             }
@@ -252,7 +254,7 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
     }
 
     private fun patchBuildingCellsWithFog(
-        packed: IntArray,
+        editor: PlayerAuthorizedTerrainMask.CowEditor,
         knowledge: KnowledgeSnapshot,
         oldBuildings: BuildingKnowledge?,
         newBuildings: BuildingKnowledge?,
@@ -263,7 +265,7 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
                 if (col in 0 until widthTiles && row in 0 until heightTiles) {
                     if (newBuildings == null || !newBuildings.containsCell(col, row)) {
                         val idx = row * widthTiles + col
-                        packed[idx] = if (isKnownCell(cells[idx])) staticKnownOpenMask[idx] else 0
+                        editor.set(idx, if (isKnownCell(cells[idx])) staticKnownOpenMask[idx] else 0)
                     }
                 }
             }
@@ -273,12 +275,15 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
                 if (col in 0 until widthTiles && row in 0 until heightTiles) {
                     if (oldBuildings == null || !oldBuildings.containsCell(col, row)) {
                         val idx = row * widthTiles + col
-                        packed[idx] = if (isKnownCell(cells[idx])) {
-                            (staticKnownOpenMask[idx] and PlayerAuthorizedTerrainMask.ALL_DYNAMIC_PASS_BITS.inv()) or
-                                PlayerAuthorizedTerrainMask.BIT_AUTHORIZED_BUILDING_CELL
-                        } else {
-                            0
-                        }
+                        editor.set(
+                            idx,
+                            if (isKnownCell(cells[idx])) {
+                                (staticKnownOpenMask[idx] and PlayerAuthorizedTerrainMask.ALL_DYNAMIC_PASS_BITS.inv()) or
+                                    PlayerAuthorizedTerrainMask.BIT_AUTHORIZED_BUILDING_CELL
+                            } else {
+                                0
+                            },
+                        )
                     }
                 }
             }

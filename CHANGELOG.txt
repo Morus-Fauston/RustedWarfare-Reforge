@@ -1,3 +1,9 @@
+v0.7.10 (2026-12-03 02:16)
+  体验优化: 将 PlayerAuthorizedTerrainMask 升级为 256 格分块 COW 共享静态空块并在 previewConstruction 引入基于 ConstructionPlacement.centerReach 的零分配精确 AABB 剪枝；针对 >128 格大地图与 >=6 AI 席对齐慢/中频错峰相位，补齐选址步内缓存、全脚印零分配预筛、岸线包围盒判定、900 步域配置刷新与 OVER_CLIFF 懒跳过，<=128 格地图保持位级不变
+  技术: 同步 ReforgeVersion.DISPLAY_VERSION 至 v0.7.10 并新增真 OpenGL 遭遇战实窗验证与采集套件（无 Steam 自动回退内置图）；350x350 大地图 4x 真 GL 双场景压测达成 180 单位 4.00x / P95 12.85ms / P99 15.80ms / 0 慢帧 / 分配 -79.4% 与 10 席 9 AI 4.00x / P95 12.68ms / P99 18.40ms / 0 慢帧 / 分配 -83.0%；通过全模块单测、Python 304 项单测、dev-ab（15/15）、public-pr/long、双端构建与 APK/宿主校验、脱敏与红线零漂移终检及独立视觉与代码双终审 APPROVE（0 Blocking）
+
+====
+
 v0.7.9 (2026-12-02 23:59)
   新增: 落地 BasicAiControllerFactory 并打通遭遇战大厅与自由沙盒 AI 控制器全量接线（EASY/NORMAL/HARD 挂载对应 BasicSkirmishAiController、IDLE 严格挂载 NoOpAiController、透传 RANDOM 出生点映射与 AI N 命名），清退 lobby.ai.pendingPhase9 占位降级提示并保持中英翻译表 503 键对齐；冻结三档零刷钱零透视 BasicAiProfile 难度梯度并补齐中后期波次递进、跨海成编空袭、非空军南向集结防自卡、出厂口净空脱困、海厂敌火避让与 SimulationContext 静态起始建筑锚点过滤（阻断黑雾隐蔽机动单位位置泄密）
   技术: 新增 5 模式无头完赛矩阵（陆/海岛 1v1、4P/10P 混战、2v2 友军零卡死零投降）、16 场陆图与海岛图双边互换统计梯度（HARD vs NORMAL 6/8、NORMAL vs EASY 8/8）、HARDCORE_FORGET 反事实黑雾零泄密与零刷钱、双迷雾同种子 100% 确定性重放及大厅/自由沙盒控制器接线单测；通过全量 :core:test（466 套件 1775/1775）、:client:test（224 套件 786/786）、:pc:test（73 套件 264/267，3 项仓外私有夹具跳过）与双根 workspace_layout.py（core/navigation 与 phase-seven-sandbox 零改动），经独立全新上下文非作者代码整审 APPROVE（0 Blocking）

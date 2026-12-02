@@ -122,21 +122,33 @@ class BasicSkirmishAiController(
         pendingScheduledStep = null
         tacticalModule?.onMatchStart(context, builtRoster)
 
-        val ePeriod = max(1L, (profile.economyCadenceSeconds * BasicAiProfile.TICKS_PER_SECOND).roundToLong())
-        val tPeriod = max(1L, (profile.tacticalCadenceSeconds * BasicAiProfile.TICKS_PER_SECOND).roundToLong())
-        economyPeriodSteps = ePeriod
-        tacticalPeriodSteps = tPeriod
-
         val aiSeats = context.seats.filter { it.control == PlayerControl.AI }
         val totalAi = max(1, aiSeats.size)
         val ordinal = aiSeats.indexOfFirst { it.playerId == context.playerId }.let { idx ->
             if (idx >= 0) idx else Math.floorMod(context.playerId.hashCode(), totalAi)
         }
 
-        // Skip step 0 (initial scenario units deploy during Step 0 before step-1 AI runs) and stagger
-        // periodic slow & medium cadences evenly across `[0, period)` so up to 10 AI seats never collide.
-        economyPhaseOffset = (1L + (ordinal.toLong() * ePeriod) / totalAi) % ePeriod
-        tacticalPhaseOffset = (1L + ((ordinal.toLong() * tPeriod) / totalAi) + max(1L, tPeriod / (totalAi * 2L))) % tPeriod
+        val isLargeMultiAiMatch = max(context.rules.mapWidthTiles, context.rules.mapHeightTiles) > 128 && totalAi >= 6
+        val baseEPeriod = max(1L, (profile.economyCadenceSeconds * BasicAiProfile.TICKS_PER_SECOND).roundToLong())
+        val baseTPeriod = max(1L, (profile.tacticalCadenceSeconds * BasicAiProfile.TICKS_PER_SECOND).roundToLong())
+        if (isLargeMultiAiMatch) {
+            // On large >128-tile maps with 6+ AI seats, align economy & tactical phase offsets per seat so each
+            // seat shares a single step-start observation projection and at most 1 seat runs every ~10 ticks.
+            val tPeriod = max(totalAi.toLong() * 2L, (baseTPeriod * 15L) / 8L)
+            val ePeriod = max(tPeriod * 2L, ((baseEPeriod + tPeriod - 1L) / tPeriod) * tPeriod)
+            tacticalPeriodSteps = tPeriod
+            economyPeriodSteps = ePeriod
+            val alignedOffset = (1L + (ordinal.toLong() * tPeriod) / totalAi) % tPeriod
+            tacticalPhaseOffset = alignedOffset
+            economyPhaseOffset = alignedOffset
+        } else {
+            economyPeriodSteps = baseEPeriod
+            tacticalPeriodSteps = baseTPeriod
+            // Skip step 0 (initial scenario units deploy during Step 0 before step-1 AI runs) and stagger
+            // periodic slow & medium cadences evenly across `[0, period)` so up to 10 AI seats never collide.
+            economyPhaseOffset = (1L + (ordinal.toLong() * baseEPeriod) / totalAi) % baseEPeriod
+            tacticalPhaseOffset = (1L + ((ordinal.toLong() * baseTPeriod) / totalAi) + max(1L, baseTPeriod / (totalAi * 2L))) % baseTPeriod
+        }
     }
 
     override fun shouldRun(stepIndex: Long): Boolean {

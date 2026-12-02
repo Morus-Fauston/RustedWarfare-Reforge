@@ -71,6 +71,8 @@ class AiBuildAndProductionPlanner(
     private var factoryTurnCursor: Int = 0
     private var reservedNextProductByFactoryId = HashMap<String, HeldProductReservation>()
     private var nonceCounter: Long = 0L
+    private var activePlacementPassCache: AiPlacementPassCache? = null
+    private var failedPlacementSearchesThisStep: Int = 0
 
     internal fun activeCooldownCellCount(): Int = siteCooldownUntilStep.size
 
@@ -96,6 +98,26 @@ class AiBuildAndProductionPlanner(
         val defs = context.unitDefinitions
         val ownAlive = observation.units.filter { it.alive && it.ownerPlayerId == context.playerId }
         if (ownAlive.isEmpty()) return null
+        activePlacementPassCache = null
+        failedPlacementSearchesThisStep = 0
+        try {
+            return runEconomyAndBuildStepInternal(context, roster, profile, observation, sink, hints, ownAlive)
+        } finally {
+            activePlacementPassCache = null
+            failedPlacementSearchesThisStep = 0
+        }
+    }
+
+    private fun runEconomyAndBuildStepInternal(
+        context: AiMatchContext,
+        roster: AiRosterIndex,
+        profile: BasicAiProfile,
+        observation: PlayerObservation,
+        sink: AiCommandSink,
+        hints: AiTacticalProductionHints,
+        ownAlive: List<UnitObservation>,
+    ): AiStepExecutionContext? {
+        val defs = context.unitDefinitions
 
         val ownBuilders = ArrayList<UnitObservation>()
         val ownCompletedCommandBases = ArrayList<UnitObservation>()
@@ -1421,8 +1443,27 @@ class AiBuildAndProductionPlanner(
         val capableBuilders = idleBuilders.filter { b -> defs[b.typeId]?.canConstruct(buildingDef) == true }
         if (capableBuilders.isEmpty()) return BuildAttemptOutcome.NO_SITE_OR_BUILDER
 
+        val price = AiEconomyBudget.sitePriceOf(buildingDef)
+        // For non-factory buildings (generators, turrets, repair bays, silos), avoid running expensive ring placement
+        // scans when the player cannot even afford the building yet. (Factories keep post-placement BUDGET_HOLD so
+        // cross-sea AI holds cash for preferred sea/air factories instead of falling through to cheaper landFactory.)
+        if (role != AiPlacementRole.FACTORY) {
+            val minBurn = capableBuilders.minOf { b ->
+                AiEconomyBudget.estimateConstructionBurnPerSec(buildingDef, defs[b.typeId])
+            }
+            if (!budget.canAuthorize(price, minBurn, priority)) return BuildAttemptOutcome.BUDGET_HOLD
+        }
+        if (max(observation.mapWidthTiles, observation.mapHeightTiles) > 128 &&
+            failedPlacementSearchesThisStep >= MAX_FAILED_PLACEMENT_SEARCHES_PER_STEP
+        ) {
+            return BuildAttemptOutcome.NO_SITE_OR_BUILDER
+        }
+
         val capableIds = capableBuilders.mapTo(HashSet()) { it.unitId }
-        val placement = placementAdvisor.selectBuildingPlacement(
+        val passCache = activePlacementPassCache ?: placementAdvisor.createPassCache(context, observation).also {
+            activePlacementPassCache = it
+        }
+        val placement = placementAdvisor.selectBuildingPlacementWithCache(
             context = context,
             roster = roster,
             observation = observation,
@@ -1432,7 +1473,11 @@ class AiBuildAndProductionPlanner(
             threatDirectionTarget = threatTarget,
             constructorUnitIds = capableIds,
             excludedCells = excludedCells,
-        ) ?: return BuildAttemptOutcome.NO_SITE_OR_BUILDER
+            passCache = passCache,
+        ) ?: run {
+            failedPlacementSearchesThisStep += 1
+            return BuildAttemptOutcome.NO_SITE_OR_BUILDER
+        }
 
         val chosenBuilder = selectBestConnectedBuilder(
             context = context,
@@ -1442,7 +1487,6 @@ class AiBuildAndProductionPlanner(
             capableBuilders = capableBuilders,
         ) ?: return BuildAttemptOutcome.NO_SITE_OR_BUILDER
 
-        val price = AiEconomyBudget.sitePriceOf(buildingDef)
         val burn = AiEconomyBudget.estimateConstructionBurnPerSec(buildingDef, defs[chosenBuilder.typeId])
         if (!budget.canAuthorize(price, burn, priority)) return BuildAttemptOutcome.BUDGET_HOLD
 
@@ -1461,6 +1505,10 @@ class AiBuildAndProductionPlanner(
         return if (res is ActionResult.Accepted) {
             for ((c, r) in placement.footprintCells) {
                 excludedCells += AiPlacementAdvisor.packCell(c, r)
+            }
+            // Invalidate pass cache after placing a new factory so subsequent placements in the same tick see its exit halo
+            if (buildingDef.production != null) {
+                activePlacementPassCache = null
             }
             idleBuilders.remove(chosenBuilder)
             budget.recordInTransitBuildReservation(price, burn)
@@ -2002,7 +2050,12 @@ class AiBuildAndProductionPlanner(
         homeAnchor: Position,
     ): AiDomainProfile {
         val cached = cachedDomainProfile
-        if (cached != null && stepIndex - lastDomainRefreshStep < DOMAIN_REFRESH_INTERVAL_STEPS) {
+        val refreshInterval = if (max(context.rules.mapWidthTiles, context.rules.mapHeightTiles) > 128) {
+            LARGE_MAP_DOMAIN_REFRESH_INTERVAL_STEPS
+        } else {
+            DOMAIN_REFRESH_INTERVAL_STEPS
+        }
+        if (cached != null && stepIndex - lastDomainRefreshStep < refreshInterval) {
             return cached
         }
         val refreshed = roster.refreshDomainProfile(context, listOf(homeAnchor))
@@ -2119,6 +2172,8 @@ class AiBuildAndProductionPlanner(
 
     companion object {
         private const val DOMAIN_REFRESH_INTERVAL_STEPS: Long = 180L
+        private const val LARGE_MAP_DOMAIN_REFRESH_INTERVAL_STEPS: Long = 900L
+        private const val MAX_FAILED_PLACEMENT_SEARCHES_PER_STEP: Int = 3
         private const val SITE_BASE_COOLDOWN_STEPS: Long = 240L
         private const val STALLED_BUILD_WALK_TIMEOUT_STEPS: Long = 360L
         private const val STALLED_BUILD_MIN_PROGRESS_WORLD: Double = 8.0

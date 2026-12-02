@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.7.10 (2026-12-03 02:16)
+
+### 体验优化
+
+- **十席大地图 `4x` 满速与授权地形掩码分块写时复制（`Model`、`PlayerObservationProjector`）**：
+  - 将 `PlayerAuthorizedTerrainMask` 从整图 `IntArray` 克隆重构为 `256` 格分块写时复制（COW，未探区块共享静态 `EMPTY_CHUNK`）并补齐 `CowEditor` 单次构建守卫与 `@Volatile` 资源池缓存，消除多席迷雾推进时的整图拷贝堆分配尖峰；
+  - 在 `PlayerObservation.previewConstruction` 的建筑与己方待建重叠检查中引入基于 `ConstructionPlacement.centerReach` 的零分配精确 AABB 剪枝（含 `FootprintAnchor` 偏移），避免大地图高频建造预检遍历全图且绝不误漏超大尺寸自定义建筑。
+- **大地图多 AI 席调度对齐与零回归选址加速（`BasicSkirmishAiController`、`AiPlacementAdvisor`、`AiBuildAndProductionPlanner`、`AiDomainProfile`、`AiTacticalSquadCoordinator`）**：
+  - 仅在 `> 128` 格大地图且 `>= 6` AI 席时对齐慢/中频相位并按总席数错峰，同时通过同拍 `AiPlacementPassCache`、零分配全脚印越界/迷雾/禁区/水域预筛、边界盒岸线判定、大地图候选评估与失败搜寻上限、`900` 步定期大地图域配置刷新及直达陆/水路时懒跳过 `OVER_CLIFF` 求值，显著压低 10 席混战长拍计算成本；`<= 128` 格地图与常规席数保持位级行为不变。
+
+### 技术
+
+- **显示版本同步、真 GL 遭遇战实窗验证与十席 `4x` 收官门禁（`ReforgeVersion`、`EngP021006PhaseEightPt3RendezvousTest`、`EngP022006GlSkirmishAiVisualCaptureTest`）**：
+  - 同步 `ReforgeVersion.DISPLAY_VERSION` 至 `v0.7.10` 并更新对应版本断言；新增 `EngP022006GlSkirmishAiVisualCaptureTest` 自动化真 OpenGL 遭遇战视觉核验套件（覆盖 10 席大厅、陆图/海岛图 AI 实机发育交战与 8 列终局结算面板，并在无原版 Steam 地图时安全回退内置地图）；
+  - 完成 `350×350` 大地图 `4x` 双场景真 GL 硬门禁终验：180 单位重压对照达成 `4.00x` / P95 `12.85ms` / P99 `15.80ms` / 0 慢帧 / 分配 `182.1 MB/s`（`-79.4%`），10 席含 9 AI 混战达成 `4.00x` / P95 `12.68ms` / P99 `18.40ms` / 0 慢帧 / 分配 `150.3 MB/s`（`-83.0%`）；通过四模块全量单测、Python 304 项单测、`dev-ab`（15/15）、`public-pr`（163 短测）与 `public-long`（33 长测）、双端构建与 APK 14 项及 414 项宿主校验、公开主干脱敏与红线零漂移审计，以及全新上下文独立视觉终审与非作者整期代码终审双 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.7.9 (2026-12-02 23:59)
 
 ### 新增

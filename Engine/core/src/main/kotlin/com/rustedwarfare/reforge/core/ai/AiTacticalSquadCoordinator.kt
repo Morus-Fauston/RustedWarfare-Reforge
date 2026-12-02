@@ -750,6 +750,8 @@ class AiTacticalSquadCoordinator(
         }
 
         val nowStep = observation.stepIndex
+        val mapScale = max(100, max(w, h)).toLong()
+        val scoutWaypointTimeoutSteps = (SCOUT_WAYPOINT_TIMEOUT_STEPS * mapScale) / 100L
         val resultIds = LinkedHashSet<String>()
         for ((idx, scout) in activeScouts.withIndex()) {
             resultIds += scout.unitId
@@ -757,7 +759,7 @@ class AiTacticalSquadCoordinator(
             val reachedPrev = prev != null &&
                 hypot(scout.position.x - prev.target.x, scout.position.y - prev.target.y) <= 130.0
             val idle = scout.tasks.isEmpty()
-            val timedOut = prev == null || (nowStep - prev.issuedStep >= SCOUT_WAYPOINT_TIMEOUT_STEPS)
+            val timedOut = prev == null || (nowStep - prev.issuedStep >= scoutWaypointTimeoutSteps)
 
             // Unarmed scouts pull away if they stumble into armed enemies
             val scoutIntro = context.unitIntrospections[scout.typeId]
@@ -880,7 +882,9 @@ class AiTacticalSquadCoordinator(
                 }
             val clearedAssignedSpot = (distToPrevTarget <= 165.0 && !activelyFiring) || targetSpotVisiblyCleared
             val idleOutOfRange = u.tasks.isEmpty() && !activelyFiring
-            val orderTimedOut = nowStep - prev.issuedStep >= SQUAD_LONG_MARCH_TIMEOUT_STEPS && !activelyFiring
+            val mapScale = max(100, max(observation.mapWidthTiles, observation.mapHeightTiles)).toLong()
+            val squadLongMarchTimeoutSteps = (SQUAD_LONG_MARCH_TIMEOUT_STEPS * mapScale) / 100L
+            val orderTimedOut = nowStep - prev.issuedStep >= squadLongMarchTimeoutSteps && !activelyFiring
 
             if (idleOutOfRange || clearedAssignedSpot) {
                 val isForwardInField = hypot(u.position.x - homeAnchor.x, u.position.y - homeAnchor.y) > 320.0
@@ -1306,10 +1310,17 @@ class AiTacticalSquadCoordinator(
             }
         }
 
-        // 2. Check uncleared hostile static spawn points
+        // 2. Check uncleared hostile static spawn points (on large >128-tile maps, avoid sending non-air
+        //    scouts across the entire map through dense unexplored islands in a single A* plan)
         val hostileSpawns = unvisitedHostileSpawns(context, scout.position)
-        if (hostileSpawns.isNotEmpty()) {
-            val pick = hostileSpawns[scoutOrdinal % hostileSpawns.size]
+        val scoutMoveType = context.unitDefinitions[scout.typeId]?.movement?.type ?: MovementType.LAND
+        val filteredSpawns = if (max(w, h) > 128 && scoutMoveType != MovementType.AIR) {
+            hostileSpawns.filter { sp -> hypot(sp.x - scout.position.x, sp.y - scout.position.y) <= 2_400.0 }
+        } else {
+            hostileSpawns
+        }
+        if (filteredSpawns.isNotEmpty()) {
+            val pick = filteredSpawns[scoutOrdinal % filteredSpawns.size]
             val reachable = resolveReachableCombatTarget(context, observation, scout, pick)
             if (reachable != null) return reachable
         }
@@ -1433,13 +1444,14 @@ class AiTacticalSquadCoordinator(
         val h = observation.mapHeightTiles
         if (tw <= 0 || th <= 0 || w <= 0 || h <= 0) return emptySet()
         val ownProducers = ownBuildings.filter { defs[it.typeId]?.production != null }
+        val navByMoveType = java.util.EnumMap<MovementType, com.rustedwarfare.reforge.core.navigation.AuthorizedNavigationTerrain>(MovementType::class.java)
         val protectedIds = HashSet<String>()
         for (u in ownMobileCombat) {
             val moveType = defs[u.typeId]?.movement?.type ?: MovementType.LAND
             if (moveType == MovementType.AIR || moveType == MovementType.NONE) continue
             val uCol = (u.position.x / tw).toInt().coerceIn(0, w - 1)
             val uRow = (u.position.y / th).toInt().coerceIn(0, h - 1)
-            val nav = context.navigationTerrain(moveType)
+            val nav = navByMoveType.getOrPut(moveType) { context.navigationTerrain(moveType) }
             val onBlockedCell = nav.isBlocked(uCol, uRow)
             val insideOwnProducer = ownProducers.any { fac ->
                 hypot(u.position.x - fac.position.x, u.position.y - fac.position.y) <= 38.0

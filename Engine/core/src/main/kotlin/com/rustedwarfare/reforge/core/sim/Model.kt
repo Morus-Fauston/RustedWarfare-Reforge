@@ -152,39 +152,50 @@ data class CoreConstructionPreview(
  * terrain, and construction-preview queries. Unexplored cells (`!known`) physically store `0` so
  * unseen `MapDefinition` truth is never retained inside a player observation object graph.
  */
-internal class PlayerAuthorizedTerrainMask(
+internal class PlayerAuthorizedTerrainMask private constructor(
     val widthTiles: Int,
     val heightTiles: Int,
-    private val packedCells: IntArray,
+    private val chunks: Array<IntArray>,
     val tileWidth: Int = 20,
     val tileHeight: Int = 20,
 ) {
+    constructor(
+        widthTiles: Int,
+        heightTiles: Int,
+        packedCells: IntArray,
+        tileWidth: Int = 20,
+        tileHeight: Int = 20,
+    ) : this(widthTiles, heightTiles, chunkFromFlat(packedCells), tileWidth, tileHeight)
+
+    private fun bitsAt(index: Int): Int =
+        chunks[index ushr CHUNK_SHIFT][index and CHUNK_MASK]
+
     fun isCellKnown(column: Int, row: Int): Boolean {
         if (column !in 0 until widthTiles || row !in 0 until heightTiles) return false
-        return (packedCells[row * widthTiles + column] and BIT_KNOWN) != 0
+        return (bitsAt(row * widthTiles + column) and BIT_KNOWN) != 0
     }
 
     fun hasKnownResourcePool(column: Int, row: Int): Boolean {
         if (column !in 0 until widthTiles || row !in 0 until heightTiles) return false
-        val bits = packedCells[row * widthTiles + column]
+        val bits = bitsAt(row * widthTiles + column)
         return (bits and BIT_KNOWN) != 0 && (bits and BIT_RESOURCE_POOL) != 0
     }
 
     fun isKnownBuildingBlocked(column: Int, row: Int): Boolean {
         if (column !in 0 until widthTiles || row !in 0 until heightTiles) return false
-        val bits = packedCells[row * widthTiles + column]
+        val bits = bitsAt(row * widthTiles + column)
         return (bits and BIT_KNOWN) != 0 && (bits and BIT_BLOCK_BUILDINGS) != 0
     }
 
     fun hasKnownAuthorizedBuildingCell(column: Int, row: Int): Boolean {
         if (column !in 0 until widthTiles || row !in 0 until heightTiles) return false
-        val bits = packedCells[row * widthTiles + column]
+        val bits = bitsAt(row * widthTiles + column)
         return (bits and BIT_KNOWN) != 0 && (bits and BIT_AUTHORIZED_BUILDING_CELL) != 0
     }
 
     fun isKnownStaticTerrainPassable(column: Int, row: Int, movementType: com.rustedwarfare.reforge.core.content.MovementType): Boolean {
         if (column !in 0 until widthTiles || row !in 0 until heightTiles) return false
-        val bits = packedCells[row * widthTiles + column]
+        val bits = bitsAt(row * widthTiles + column)
         if ((bits and BIT_KNOWN) == 0) return false
         return when (movementType) {
             com.rustedwarfare.reforge.core.content.MovementType.NONE -> false
@@ -199,7 +210,7 @@ internal class PlayerAuthorizedTerrainMask(
 
     fun isKnownFoundationBlocked(column: Int, row: Int, movementType: com.rustedwarfare.reforge.core.content.MovementType): Boolean {
         if (column !in 0 until widthTiles || row !in 0 until heightTiles) return true
-        val bits = packedCells[row * widthTiles + column]
+        val bits = bitsAt(row * widthTiles + column)
         if ((bits and BIT_KNOWN) == 0) return false
         if ((bits and BIT_BLOCK_BUILDINGS) != 0) return true
         if ((bits and BIT_RESOURCE_POOL) != 0) return true
@@ -212,20 +223,34 @@ internal class PlayerAuthorizedTerrainMask(
         return !isKnownStaticTerrainPassable(column, row, effectiveType)
     }
 
+    @Volatile
+    private var cachedKnownResourcePools: List<Pair<Int, Int>>? = null
+
     fun knownResourcePoolCells(): List<Pair<Int, Int>> {
+        cachedKnownResourcePools?.let { return it }
+        val total = widthTiles * heightTiles
         val out = ArrayList<Pair<Int, Int>>()
-        for (idx in packedCells.indices) {
-            val bits = packedCells[idx]
-            if ((bits and BIT_KNOWN) != 0 && (bits and BIT_RESOURCE_POOL) != 0) {
-                out += (idx % widthTiles) to (idx / widthTiles)
+        for (chunkIdx in chunks.indices) {
+            val chunk = chunks[chunkIdx]
+            if (chunk === EMPTY_CHUNK) continue
+            val base = chunkIdx shl CHUNK_SHIFT
+            val end = minOf(CHUNK_SIZE, total - base)
+            for (offset in 0 until end) {
+                val bits = chunk[offset]
+                if ((bits and BIT_KNOWN) != 0 && (bits and BIT_RESOURCE_POOL) != 0) {
+                    val idx = base + offset
+                    out += (idx % widthTiles) to (idx / widthTiles)
+                }
             }
         }
-        return Collections.unmodifiableList(out)
+        val immutableOut = Collections.unmodifiableList(out)
+        cachedKnownResourcePools = immutableOut
+        return immutableOut
     }
 
     fun knownTerrainKind(column: Int, row: Int): KnownTerrainKind {
         if (column !in 0 until widthTiles || row !in 0 until heightTiles) return KnownTerrainKind.UNKNOWN
-        val bits = packedCells[row * widthTiles + column]
+        val bits = bitsAt(row * widthTiles + column)
         if ((bits and BIT_KNOWN) == 0) return KnownTerrainKind.UNKNOWN
         return when ((bits ushr KIND_SHIFT) and KIND_MASK) {
             KIND_LAND -> KnownTerrainKind.LAND
@@ -238,7 +263,7 @@ internal class PlayerAuthorizedTerrainMask(
 
     fun isKnownTerrainPassable(column: Int, row: Int, movementType: com.rustedwarfare.reforge.core.content.MovementType): Boolean {
         if (column !in 0 until widthTiles || row !in 0 until heightTiles) return false
-        val bits = packedCells[row * widthTiles + column]
+        val bits = bitsAt(row * widthTiles + column)
         if ((bits and BIT_KNOWN) == 0) return false
         return when (movementType) {
             com.rustedwarfare.reforge.core.content.MovementType.NONE -> false
@@ -251,9 +276,83 @@ internal class PlayerAuthorizedTerrainMask(
         }
     }
 
-    internal fun copyPackedCells(): IntArray = packedCells.copyOf()
+    internal fun cowEditor(): CowEditor = CowEditor(this, chunks)
+
+    internal class CowEditor(
+        private val origin: PlayerAuthorizedTerrainMask,
+        private val baseChunks: Array<IntArray>,
+    ) {
+        private var nextChunks: Array<IntArray>? = null
+        private var dirtyChunks: BooleanArray? = null
+        private var built: Boolean = false
+
+        fun set(index: Int, value: Int) {
+            check(!built) { "CowEditor cannot be mutated after build()" }
+            val cIdx = index ushr CHUNK_SHIFT
+            val offset = index and CHUNK_MASK
+            val curChunk = nextChunks?.get(cIdx) ?: baseChunks[cIdx]
+            if (curChunk[offset] == value) return
+            val arr = nextChunks ?: baseChunks.copyOf().also { nextChunks = it }
+            val dirty = dirtyChunks ?: BooleanArray(arr.size).also { dirtyChunks = it }
+            val writable = if (dirty[cIdx]) {
+                arr[cIdx]
+            } else {
+                val src = arr[cIdx]
+                val copy = if (src === EMPTY_CHUNK) IntArray(CHUNK_SIZE) else src.copyOf()
+                arr[cIdx] = copy
+                dirty[cIdx] = true
+                copy
+            }
+            writable[offset] = value
+        }
+
+        fun build(): PlayerAuthorizedTerrainMask {
+            built = true
+            val arr = nextChunks ?: return origin
+            return PlayerAuthorizedTerrainMask(origin.widthTiles, origin.heightTiles, arr, origin.tileWidth, origin.tileHeight)
+        }
+    }
 
     companion object {
+        private const val CHUNK_SHIFT = 8
+        private const val CHUNK_SIZE = 1 shl CHUNK_SHIFT
+        private const val CHUNK_MASK = CHUNK_SIZE - 1
+        private val EMPTY_CHUNK = IntArray(CHUNK_SIZE)
+
+        internal fun empty(
+            widthTiles: Int,
+            heightTiles: Int,
+            tileWidth: Int = 20,
+            tileHeight: Int = 20,
+        ): PlayerAuthorizedTerrainMask {
+            val total = widthTiles * heightTiles
+            val chunkCount = (total + CHUNK_MASK) ushr CHUNK_SHIFT
+            val chunks = Array(chunkCount) { EMPTY_CHUNK }
+            return PlayerAuthorizedTerrainMask(widthTiles, heightTiles, chunks, tileWidth, tileHeight)
+        }
+
+        private fun chunkFromFlat(packedCells: IntArray): Array<IntArray> {
+            val total = packedCells.size
+            val chunkCount = (total + CHUNK_MASK) ushr CHUNK_SHIFT
+            return Array(chunkCount) { cIdx ->
+                val base = cIdx shl CHUNK_SHIFT
+                val len = minOf(CHUNK_SIZE, total - base)
+                var anyNonZero = false
+                for (i in 0 until len) {
+                    if (packedCells[base + i] != 0) {
+                        anyNonZero = true
+                        break
+                    }
+                }
+                if (!anyNonZero) {
+                    EMPTY_CHUNK
+                } else {
+                    IntArray(CHUNK_SIZE).also { dst ->
+                        System.arraycopy(packedCells, base, dst, 0, len)
+                    }
+                }
+            }
+        }
         const val BIT_KNOWN = 1 shl 0
         const val BIT_RESOURCE_POOL = 1 shl 1
         const val BIT_PASS_LAND = 1 shl 2
@@ -1137,11 +1236,26 @@ class PlayerObservation internal constructor(
         fun inCandidate(cell: Pair<Int, Int>): Boolean =
             if (candidateSet != null) cell in candidateSet else cell in candidate
 
+        val candReachX = ConstructionPlacement.centerReach(
+            tw, building.placementFootprint.left, building.placementFootprint.right, building.anchor?.offsetX,
+        )
+        val candReachY = ConstructionPlacement.centerReach(
+            th, building.placementFootprint.top, building.placementFootprint.bottom, building.anchor?.offsetY,
+        )
+
         if (!blocked && candidate.isNotEmpty()) {
             val overlapsVisibleBuilding = units.any { unit ->
-                unit.alive && unitDefinitions[unit.typeId]?.building?.let { bld ->
-                    cells(unit.position, bld).any(::inCandidate)
-                } == true
+                if (!unit.alive) return@any false
+                val bld = unitDefinitions[unit.typeId]?.building ?: return@any false
+                val reachX = candReachX + ConstructionPlacement.centerReach(
+                    tw, bld.placementFootprint.left, bld.placementFootprint.right, bld.anchor?.offsetX,
+                )
+                if (kotlin.math.abs(unit.position.x - position.x) > reachX) return@any false
+                val reachY = candReachY + ConstructionPlacement.centerReach(
+                    th, bld.placementFootprint.top, bld.placementFootprint.bottom, bld.anchor?.offsetY,
+                )
+                if (kotlin.math.abs(unit.position.y - position.y) > reachY) return@any false
+                cells(unit.position, bld).any(::inCandidate)
             }
             if (overlapsVisibleBuilding) blocked = true
         }
@@ -1154,6 +1268,14 @@ class PlayerObservation internal constructor(
                         val qType = task.buildingTypeId ?: return@any false
                         val qBuilding = unitDefinitions[qType]?.building ?: return@any false
                         val qPos = task.snappedBuildPosition(unitDefinitions) ?: task.target ?: return@any false
+                        val reachX = candReachX + ConstructionPlacement.centerReach(
+                            tw, qBuilding.placementFootprint.left, qBuilding.placementFootprint.right, qBuilding.anchor?.offsetX,
+                        )
+                        if (kotlin.math.abs(qPos.x - position.x) > reachX) return@any false
+                        val reachY = candReachY + ConstructionPlacement.centerReach(
+                            th, qBuilding.placementFootprint.top, qBuilding.placementFootprint.bottom, qBuilding.anchor?.offsetY,
+                        )
+                        if (kotlin.math.abs(qPos.y - position.y) > reachY) return@any false
                         cells(qPos, qBuilding).any(::inCandidate)
                     }
             }

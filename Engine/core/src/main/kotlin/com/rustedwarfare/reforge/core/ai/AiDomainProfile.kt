@@ -201,6 +201,11 @@ internal class KnownWaterPocketCache(
  *
  * Computed purely from fog-isolated [AuthorizedNavigationTerrain] and static spawn coordinates
  * supplied by [AiMatchContext] — never touches `MapDefinition` or hidden truth grids.
+ *
+ * Note: [hasCliffRouteToAnyEnemySpawn] lazily skips `MovementType.OVER_CLIFF` terrain lookup
+ * (reporting `false`) when `!hasLandRouteToAnyEnemySpawn && hasNavigableWaterNearBase`, because
+ * cliff-only routing weights are only consulted when neither a direct land route nor navigable
+ * coastal water exists.
  */
 data class AiDomainProfile(
     val hasLandRouteToAnyEnemySpawn: Boolean,
@@ -228,7 +233,6 @@ data class AiDomainProfile(
             coastalScanRadiusTiles: Int = DEFAULT_COASTAL_SCAN_RADIUS_TILES,
         ): AiDomainProfile {
             val landTerrain = context.navigationTerrain(MovementType.LAND)
-            val cliffTerrain = context.navigationTerrain(MovementType.OVER_CLIFF)
             val waterTerrain = context.navigationTerrain(MovementType.WATER)
             val w = landTerrain.widthTiles
             val h = landTerrain.heightTiles
@@ -250,14 +254,8 @@ data class AiDomainProfile(
             val ownLandCells = ownWorldAnchors.mapNotNull { pos ->
                 nearestPassableTile(landTerrain, worldToCol(pos.x, tw, w), worldToRow(pos.y, th, h), maxRing = 5)
             }
-            val ownCliffCells = ownWorldAnchors.mapNotNull { pos ->
-                nearestPassableTile(cliffTerrain, worldToCol(pos.x, tw, w), worldToRow(pos.y, th, h), maxRing = 5)
-            }
             val hostileLandCells = hostileWorldAnchors.mapNotNull { pos ->
                 nearestPassableTile(landTerrain, worldToCol(pos.x, tw, w), worldToRow(pos.y, th, h), maxRing = 5)
-            }
-            val hostileCliffCells = hostileWorldAnchors.mapNotNull { pos ->
-                nearestPassableTile(cliffTerrain, worldToCol(pos.x, tw, w), worldToRow(pos.y, th, h), maxRing = 5)
             }
             val hostileWaterCells = hostileWorldAnchors.mapNotNull { pos ->
                 nearestKnownPassableWaterTile(waterTerrain, worldToCol(pos.x, tw, w), worldToRow(pos.y, th, h), maxRing = 18)
@@ -271,17 +269,6 @@ data class AiDomainProfile(
                     hostileLandCells.any { (gc, gr) ->
                         landTerrain.isConnected(sc, sr, gc, gr, 1) &&
                             !landTerrain.isClosedKnownIslandToFogTarget(sc, sr, gc, gr)
-                    }
-                }
-            }
-
-            val hasCliffRoute = if (hostileCliffCells.isEmpty()) {
-                hasLandRoute
-            } else {
-                ownCliffCells.any { (sc, sr) ->
-                    hostileCliffCells.any { (gc, gr) ->
-                        cliffTerrain.isConnected(sc, sr, gc, gr, 1) &&
-                            !cliffTerrain.isClosedKnownIslandToFogTarget(sc, sr, gc, gr)
                     }
                 }
             }
@@ -313,6 +300,32 @@ data class AiDomainProfile(
                 }
             }
             val hasNavigableWater = navigableComponents.isNotEmpty()
+
+            // Lazily query OVER_CLIFF terrain only when neither direct land route nor navigable water exists
+            // (avoids allocating a 350x350 OVER_CLIFF PlanningTerrain & clearance field on standard land/island maps).
+            val hasCliffRoute = if (hasLandRoute) {
+                true
+            } else if (hasNavigableWater) {
+                false
+            } else {
+                val cliffTerrain = context.navigationTerrain(MovementType.OVER_CLIFF)
+                val ownCliffCells = ownWorldAnchors.mapNotNull { pos ->
+                    nearestPassableTile(cliffTerrain, worldToCol(pos.x, tw, w), worldToRow(pos.y, th, h), maxRing = 5)
+                }
+                val hostileCliffCells = hostileWorldAnchors.mapNotNull { pos ->
+                    nearestPassableTile(cliffTerrain, worldToCol(pos.x, tw, w), worldToRow(pos.y, th, h), maxRing = 5)
+                }
+                if (hostileCliffCells.isEmpty()) {
+                    false
+                } else {
+                    ownCliffCells.any { (sc, sr) ->
+                        hostileCliffCells.any { (gc, gr) ->
+                            cliffTerrain.isConnected(sc, sr, gc, gr, 1) &&
+                                !cliffTerrain.isClosedKnownIslandToFogTarget(sc, sr, gc, gr)
+                        }
+                    }
+                }
+            }
             val allowSeaFactory = hasNavigableWater
             val allowOffensiveLand = hasLandRoute
 
