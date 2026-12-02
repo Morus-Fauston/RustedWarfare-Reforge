@@ -1,5 +1,57 @@
 # Changelog
 
+## v0.8.5 (2026-12-03 06:48)
+
+### 架构改进
+
+- **客户端 7 大巨无霸深模块拆解（12,648 → 6,652 行，主文件净收敛 47.4%，新增 22 个高内聚深模块，零 `Engine/core/**` 改动与零 `DrawnAction`/HUD 脏检回归）**：
+  - **`BootstrapScreen.kt`（2,721 → 1,625 行）**：抽离 `ClientThemeAndFontController`（主题合成、FreeType 字体防抖重建、Skin 构建与图标图集热替换）、`PackSettingsController`（资源包与内容包双栏投影、排序/启停/选项持久化、启动对账及原版游戏目录探测）与 `MatchLaunchCoordinator`（内容资格异步预检、开局/重开/退出加载状态机与三类起局配置映射）；
+  - **`InGameMatchScreen.kt`（2,728 → 1,734 行）**：抽离 `InGameSimulationDriver`（步进时钟/镜头/音效/结算单帧驱动）、`InGameHudCoordinator`（完整保留 `ENG-P023-004` 双层 HUD 脏检、`HudLayoutDirtyKey`/`HudZOrderKey` 与双结构签名）、`InGameShortcutRouter`（预舞台悬停、`ESC/BACK` 退栈与 `F3` 调试键，并经整审加固 `ClientHostPort` 显式委托零遮蔽）与 `HudCommandDispatcher`；
+  - **`SandboxGraphics.kt`（1,620 → 573 行）**：抽离 `BattlefieldAtlasLoader`（图集打包与复合图标构建）、`TerrainCacheRenderer`（静态 `SpriteCache` 分块缓存与迷雾遮罩纹理同步）与 `MinimapRenderer`（小地图布局、脏块同步与单位/视口框绘制）；
+  - **`SandboxSession.kt`（1,456 → 837 行）**：抽离 `SandboxCheatsBridge`、`SelectionController`（单选/框选/双击同类/编组/主选与过滤）与 `MatchOrderDispatcher`（全量战术/生产/建造派单门面）；
+  - **HUD 三件套（`InGameHudOverlay` 1,385 → 617 行、`HudActionModels` 1,377 → 391 行、`HudActionPanel` 1,361 → 875 行）**：抽离零 GL 依赖的 `HudOverlayLayoutEngine`、`HudActionGridLayout`、`HudActionTooltipBuilder`（消除 6 处重复构表并保持 `withLazyTooltip` 懒构造）、三大领域投影器（`ProductionBuildActionProjector` / `UnitSpecialActionProjector` / `TargetModeCardProjector`）与薄 GL 渲染适配器（`HudSidebarRenderer`、`HudInMatchModalRenderer`、`HudActionKeyRenderer`，消除目标模式卡重复 `wrapText`）。
+
+### 技术
+
+- **无 GL 深模块切缝单测与全矩阵回归**：新增 `EngP024006ClientDeepModuleSeamTest`（6 项零 GL 依赖用例），覆盖 `HudOverlayLayoutEngine` 空选折叠/多类型芯片换行/队列槽与弹窗几何、`HudActionGridLayout` 自适应网格/滚动分界/弹窗避让、`HudActionTooltipBuilder` 战斗与缺钱行构表、`HudActionKeyModel` 懒构表门禁及 `InGameMatchScreen` 匿名 `InGameShortcutHost` 3 步 `ESC` 退栈零自递归回归。通过全量 `:client:test`（225 套件 792/792，含 `EngP023004HudDirtyGateAndDiagnosticsTest`）、`:pc:test`（74 套件 268 用例 0 失败，含 `EngP023004GlHudVisualCaptureTest`）、`:android:testDebugUnitTest`、`:android:verifySandboxHostChecks`（59+263+11+81 项宿主检查全过）及双根 `workspace_layout.py`（`Engine/core/**` 与锁定公开夹具零改动），经独立全新上下文非作者代码整审返修复核 `APPROVE`（0 Blocking）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/client/.../BootstrapScreen.kt` | 2,721 → 1,625 行 — 瘦身为薄应用壳并委托主题字体、包设置与开局加载三大深模块 |
+| `Engine/client/.../ClientThemeAndFontController.kt` | **新增** — 主题合成、FreeType 字体防抖重建、Skin 构建与图标图集热替换 |
+| `Engine/client/.../PackSettingsController.kt` | **新增** — 资源包/内容包双栏投影、排序启停选项持久化、启动对账与原版目录探测 |
+| `Engine/client/.../MatchLaunchCoordinator.kt` | **新增** — 内容资格预检、异步加载状态机、取消回滚与起局配置映射 |
+| `Engine/client/.../InGameMatchScreen.kt` | 2,728 → 1,734 行 — 委托帧驱动、HUD 脏检协调、快捷键路由与命令分发四大深模块 |
+| `Engine/client/.../InGameSimulationDriver.kt` | **新增** — 单帧步进时钟、镜头、音效与结算驱动 |
+| `Engine/client/.../InGameHudCoordinator.kt` | **新增** — 双层 HUD 脏检、结构签名与 Z-Order 门禁协调器 |
+| `Engine/client/.../InGameShortcutRouter.kt` | **新增** — 预舞台悬停、`ESC/BACK` 分层退栈与 `F3` 调试键路由 |
+| `Engine/client/.../HudCommandDispatcher.kt` | **新增** — HUD 通用/专属/挂载槽命令统一分发 |
+| `Engine/client/.../SandboxGraphics.kt` | 1,620 → 573 行 — 委托图集加载、地形分块缓存与小地图三大深模块 |
+| `Engine/client/.../BattlefieldAtlasLoader.kt` | **新增** — 战场图集打包与复合图标构建 |
+| `Engine/client/.../TerrainCacheRenderer.kt` | **新增** — 静态 `SpriteCache` 分块缓存与迷雾纹理同步 |
+| `Engine/client/.../MinimapRenderer.kt` | **新增** — 小地图布局、脏块同步与单位/视口框绘制 |
+| `Engine/client/.../SandboxSession.kt` | 1,456 → 837 行 — 委托作弊桥接、选区控制与派单门面三大深模块 |
+| `Engine/client/.../SandboxCheatsBridge.kt` | **新增** — 沙盒作弊与测试命令桥接 |
+| `Engine/client/.../SelectionController.kt` | **新增** — 单选、框选、双击同类、编组与主选控制 |
+| `Engine/client/.../MatchOrderDispatcher.kt` | **新增** — 战术、生产、建造与升级统一派单门面 |
+| `Engine/client/.../InGameHudOverlay.kt` | 1,385 → 617 行 — 委托纯布局引擎与侧栏/弹窗薄 GL 渲染器 |
+| `Engine/client/.../HudOverlayLayoutEngine.kt` | **新增** — 零 GL 侧栏/芯片/队列槽/弹窗纯几何引擎 |
+| `Engine/client/.../HudSidebarRenderer.kt` | **新增** — 右侧栏薄 GL 渲染适配器 |
+| `Engine/client/.../HudInMatchModalRenderer.kt` | **新增** — 系统栏、提示条、菜单与暂停卡薄 GL 渲染适配器 |
+| `Engine/client/.../HudActionModels.kt` | 1,377 → 391 行 — 委托统一 Tooltip 构造器与三大领域动作投影器 |
+| `Engine/client/.../HudActionTooltipBuilder.kt` | **新增** — 零 GL 统一动作 Tooltip 与缺钱警告构表器 |
+| `Engine/client/.../ProductionBuildActionProjector.kt` | **新增** — 生产与建造动作键零 GL 投影器 |
+| `Engine/client/.../UnitSpecialActionProjector.kt` | **新增** — 通用命令、升级、挂载槽与自定义动作零 GL 投影器 |
+| `Engine/client/.../TargetModeCardProjector.kt` | **新增** — 战场顶中目标模式提示卡零 GL 投影器 |
+| `Engine/client/.../HudActionPanel.kt` | 1,361 → 875 行 — 委托纯网格布局引擎与动作键薄 GL 渲染器 |
+| `Engine/client/.../HudActionGridLayout.kt` | **新增** — 零 GL 自适应命令网格、双列滚动与弹窗边界引擎 |
+| `Engine/client/.../HudActionKeyRenderer.kt` | **新增** — 动作键、悬停 Tooltip 与目标模式卡薄 GL 渲染器 |
+| `Engine/client/src/test/.../EngP024006ClientDeepModuleSeamTest.kt` | **新增** — 6 项无 GL 深模块布局/懒构造/宿主退栈零自递归回归单测 |
+
+---
+
 ## v0.8.4 (2026-12-03 05:59)
 
 ### 新增

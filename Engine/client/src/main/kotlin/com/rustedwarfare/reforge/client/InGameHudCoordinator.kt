@@ -1,0 +1,666 @@
+package com.rustedwarfare.reforge.client
+
+import com.badlogic.gdx.Gdx
+import com.badlogic.gdx.math.Rectangle
+import com.badlogic.gdx.scenes.scene2d.Actor
+import com.badlogic.gdx.scenes.scene2d.Stage
+import com.rustedwarfare.reforge.core.sim.Position
+
+/**
+ * Deep module owning the two-tier HUD dirty gate (`HudLayoutDirtyKey` vs lightweight value sync),
+ * structural sidebar/action signatures, Z-Order gate (`HudZOrderKey`), selection token caching,
+ * and debug overlay refresh (`ENG-P024-006`, preserving `ENG-P023-004` zero-rebuild steady-state gates).
+ */
+internal class InGameHudCoordinator(
+    private val touchControls: Boolean,
+    private val development: Boolean,
+    private val uiThemeProvider: UiThemeProvider,
+    private val fontsProvider: () -> UiFontSet?,
+    private val hotspotProfiler: LiveHotspotProfiler,
+    private val hudEvents: HudEventStream,
+) {
+    private data class SelectionToken(
+        val sessionIdentity: Int,
+        val generation: Long,
+        val selectionRevision: Long,
+        val selectedId: String?,
+        val selectedTypeId: String?,
+        val selectedSlot: Int?,
+        val modeRevision: Long,
+    )
+
+    private data class HudLayoutDirtyKey(
+        val sessionIdentity: Int,
+        val generation: Long,
+        val stageWidth: Float,
+        val stageHeight: Float,
+        val worldWidth: Double,
+        val worldHeight: Double,
+        val language: UiLanguage,
+        val themeIdentity: Int,
+        val fontsIdentity: Int,
+        val hudChromeVisible: Boolean,
+        val paused: Boolean,
+        val hudMenuOpen: Boolean,
+        val simPaused: Boolean,
+        val canSurrender: Boolean,
+        val showTouchDebugBtn: Boolean,
+        val debugOpen: Boolean,
+        val showConsole: Boolean,
+        val joystickActive: Boolean,
+        val groupBarVisible: Boolean,
+        val settlementPhase: SettlementOverlayPhase,
+        val surrenderConfirmOpen: Boolean,
+        val sidebarStructureSig: Long,
+        val actionStructureSig: Long,
+    )
+
+    private data class HudZOrderKey(
+        val sessionIdentity: Int,
+        val generation: Long,
+        val settlementBlocksInput: Boolean,
+        val settlementVisible: Boolean,
+        val hudModalOpen: Boolean,
+        val debugOpen: Boolean,
+        val actionCommonVisible: Boolean,
+        val actionScrollVisible: Boolean,
+        val showConsole: Boolean,
+        val settingsModalVisible: Boolean,
+    )
+
+    private var cachedSelectionToken: SelectionToken? = null
+    private var lastHudSnapshot: HudSnapshot? = null
+    private var lastHudLayoutKey: HudLayoutDirtyKey? = null
+    private var lastZOrderKey: HudZOrderKey? = null
+    private var lastConsoleOpenApplied: Boolean? = null
+    private var lastConsoleFeedbackApplied: String? = null
+    private var lastConsoleLangApplied: UiLanguage? = null
+    private val scratchSysBarRect = Rectangle()
+
+    var toFrontCallCountForTest: Long = 0L
+        private set
+
+    fun resetPerfCounters(actorsInitialized: Boolean, hudOverlay: InGameHudOverlay?, hudActionPanel: HudActionPanel?) {
+        toFrontCallCountForTest = 0L
+        if (actorsInitialized) {
+            hudOverlay?.resetLayoutRecomputeCountForTest()
+            hudActionPanel?.resetLayoutRecomputeCountForTest()
+        }
+        HudActionTooltipModel.resetConstructedCountForTest()
+    }
+
+    fun resetDirtyCaches(clearSnapshot: Boolean = false) {
+        if (clearSnapshot) lastHudSnapshot = null
+        lastHudLayoutKey = null
+        lastZOrderKey = null
+        lastConsoleOpenApplied = null
+        lastConsoleFeedbackApplied = null
+        lastConsoleLangApplied = null
+        cachedSelectionToken = null
+    }
+
+    fun resetOnActorsCreated() {
+        lastHudLayoutKey = null
+        lastZOrderKey = null
+        lastConsoleOpenApplied = null
+        lastConsoleFeedbackApplied = null
+        lastConsoleLangApplied = null
+        toFrontCallCountForTest = 0L
+    }
+
+    fun currentSelectionToken(current: SandboxSession?, modeRevision: Long): Any? {
+        if (current == null) {
+            cachedSelectionToken = null
+            return null
+        }
+        val selectedUnit = current.unitById(current.selectedId)
+        val sid = System.identityHashCode(current)
+        val gen = current.generation
+        val selRev = current.selectionRevision
+        val selId = current.selectedId
+        val selType = selectedUnit?.typeId
+        val selSlot = selectedUnit?.attachmentOverview?.selectedSlot
+        val prev = cachedSelectionToken
+        if (prev != null &&
+            prev.sessionIdentity == sid &&
+            prev.generation == gen &&
+            prev.selectionRevision == selRev &&
+            prev.selectedId == selId &&
+            prev.selectedTypeId == selType &&
+            prev.selectedSlot == selSlot &&
+            prev.modeRevision == modeRevision
+        ) {
+            return prev
+        }
+        return SelectionToken(sid, gen, selRev, selId, selType, selSlot, modeRevision).also {
+            cachedSelectionToken = it
+        }
+    }
+
+    fun updateHud(
+        stage: Stage,
+        stageWidth: Float,
+        stageHeight: Float,
+        paused: Boolean,
+        generation: Long,
+        current: SandboxSession?,
+        graphics: SandboxGraphics?,
+        scriptedCamera: OfflineCameraController?,
+        stepClock: OfflineStepClock,
+        lastPacingFrame: OfflinePacingFrame,
+        lastFrameMs: Float,
+        maxFrameMsWindow: Float,
+        lastCursorWorld: Position?,
+        activeMapId: String,
+        hudMenuOpen: Boolean,
+        inMatchSettingsOpen: Boolean,
+        commandConsoleOpen: Boolean,
+        commandPickError: String?,
+        debugLayerState: HudDebugLayerState,
+        joystickActive: Boolean,
+        hudOverlay: InGameHudOverlay,
+        hudActionPanel: HudActionPanel,
+        hudGroupBar: HudControlGroupBar,
+        hudDebugOverlay: HudDebugOverlay,
+        hudConsole: HudSandboxConsole,
+        messageFeedOverlay: MatchMessageFeedOverlay,
+        settlementOverlay: MatchSettlementOverlay,
+        minimapActor: Actor,
+        cameraJoystickArea: Actor,
+        mapInput: SandboxInput,
+        settingsActor: Actor?,
+        onCloseCommandConsole: (Long) -> Unit,
+    ) {
+        cameraJoystickArea.isVisible = joystickActive
+        if (current?.canDeploy != true) onCloseCommandConsole(generation)
+        val showConsole = development && commandConsoleOpen && current?.canDeploy == true
+        val lang = UiStrings.currentLanguage
+        val consoleFeedback = if (showConsole) (commandPickError ?: checkNotNull(current).sandboxCommandFeedback) else ""
+        if (showConsole != lastConsoleOpenApplied ||
+            (showConsole && (consoleFeedback != lastConsoleFeedbackApplied || lang != lastConsoleLangApplied))
+        ) {
+            lastConsoleOpenApplied = showConsole
+            lastConsoleFeedbackApplied = consoleFeedback
+            lastConsoleLangApplied = lang
+            hudConsole.update(
+                open = showConsole,
+                stageWidth = stageWidth,
+                stageHeight = stageHeight,
+                feedback = consoleFeedback,
+                lang = lang,
+            )
+        }
+
+        val hudChromeVisible = current != null && !inMatchSettingsOpen
+        minimapActor.isVisible = hudChromeVisible
+        val hudSnap = if (!inMatchSettingsOpen && current != null) {
+            HudSidebarProjection.project(
+                session = current,
+                menuOpen = hudMenuOpen,
+                simPaused = stepClock.isPaused,
+                activeRate = stepClock.rate,
+            )
+        } else null
+        val worldW = graphics?.projection?.worldWidth ?: 1000.0
+        val worldH = graphics?.projection?.worldHeight ?: 1000.0
+
+        val showTouchDebugBtn = development && touchControls && hudChromeVisible
+        hudEvents.setCameraFollowing(scriptedCamera?.followsUnit == true)
+
+        val actionListSnap = if (!inMatchSettingsOpen && !paused && current != null) {
+            HudActionProjection.projectActionList(
+                session = current,
+                activeConstructionTypeId = mapInput.constructionTypeId,
+                reclaimMode = mapInput.reclaimMode,
+                repairMode = mapInput.repairMode,
+                patrolMode = mapInput.patrolMode,
+                activeGroundActionName = mapInput.groundActionName,
+                touchControls = touchControls,
+                attackMoveMode = mapInput.attackMoveMode,
+                guardMode = mapInput.guardMode,
+            )
+        } else null
+
+        val hasActiveTargetState = mapInput.constructionTypeId != null ||
+            mapInput.reclaimMode ||
+            mapInput.repairMode ||
+            mapInput.patrolMode ||
+            mapInput.attackMoveMode ||
+            mapInput.guardMode ||
+            mapInput.groundActionName != null ||
+            mapInput.sandboxPick != null
+        val targetModeCard = if (hasActiveTargetState && !inMatchSettingsOpen && !paused && !hudMenuOpen && !stepClock.isPaused && current != null) {
+            HudActionProjection.projectTargetModeCard(
+                session = current,
+                constructionTypeId = mapInput.constructionTypeId,
+                constructionPreview = mapInput.constructionPreview,
+                reclaimMode = mapInput.reclaimMode,
+                repairMode = mapInput.repairMode,
+                patrolMode = mapInput.patrolMode,
+                patrolPointCount = mapInput.patrolPointCount,
+                groundActionName = mapInput.groundActionName,
+                groundActionPreview = mapInput.groundActionPreview,
+                sandboxPick = mapInput.sandboxPick,
+                touchControls = touchControls,
+                attackMoveMode = mapInput.attackMoveMode,
+                guardMode = mapInput.guardMode,
+            )
+        } else null
+
+        val showActionsSection = actionListSnap != null && !actionListSnap.isEmpty
+        val effectiveHudSnap = if (hudSnap != null && hudSnap.showActionsSection != showActionsSection) {
+            hudSnap.copy(showActionsSection = showActionsSection)
+        } else {
+            hudSnap
+        }
+        lastHudSnapshot = effectiveHudSnap
+
+        val settlementBlocks = settlementOverlay.blocksBattlefieldInput
+        val groupBarVisible = hudChromeVisible && !paused && !hudMenuOpen && !stepClock.isPaused && !settlementBlocks
+        val debugOpen = development && debugLayerState.enabled && hudChromeVisible
+        val sessionId = if (current != null) System.identityHashCode(current) else 0
+        val themeId = System.identityHashCode(uiThemeProvider.currentTheme())
+        val fontsId = System.identityHashCode(fontsProvider())
+
+        val layoutKey = HudLayoutDirtyKey(
+            sessionIdentity = sessionId,
+            generation = generation,
+            stageWidth = stageWidth,
+            stageHeight = stageHeight,
+            worldWidth = worldW,
+            worldHeight = worldH,
+            language = lang,
+            themeIdentity = themeId,
+            fontsIdentity = fontsId,
+            hudChromeVisible = hudChromeVisible,
+            paused = paused,
+            hudMenuOpen = hudMenuOpen,
+            simPaused = stepClock.isPaused,
+            canSurrender = effectiveHudSnap?.canSurrender == true,
+            showTouchDebugBtn = showTouchDebugBtn,
+            debugOpen = debugOpen,
+            showConsole = showConsole,
+            joystickActive = joystickActive,
+            groupBarVisible = groupBarVisible,
+            settlementPhase = settlementOverlay.phase,
+            surrenderConfirmOpen = settlementOverlay.surrenderConfirmOpen,
+            sidebarStructureSig = computeSidebarStructureSignature(effectiveHudSnap),
+            actionStructureSig = computeActionStructureSignature(actionListSnap),
+        )
+
+        val selectionToken = currentSelectionToken(current, mapInput.modeRevision)
+        if (layoutKey != lastHudLayoutKey) {
+            lastHudLayoutKey = layoutKey
+            val sw = stageWidth.coerceAtLeast(1f)
+            val sh = stageHeight.coerceAtLeast(1f)
+            val minimapWellH = HudSidebarProjection.minimapHeightRef(worldW, worldH, UiTokens.SIDEBAR_WIDTH)
+            val prelimLayout = InGameHudOverlay.computeLayout(
+                stageW = sw,
+                stageH = sh,
+                minimapWellH = minimapWellH,
+                snapshot = effectiveHudSnap,
+                externalActionsH = 0f,
+            )
+            val sysBarRect = hudOverlay.measureSystemBarBounds(sh, effectiveHudSnap, showTouchDebugBtn, scratchSysBarRect)
+            hudActionPanel.update(
+                stageWidth = stageWidth,
+                stageHeight = stageHeight,
+                sidebarLeft = prelimLayout.sidebarLeft,
+                actionsTopY = prelimLayout.actionsTopY,
+                sidebarWidth = prelimLayout.sidebarWidth,
+                actionsMaxHeight = prelimLayout.actionsMaxHeight,
+                actionSnapshot = actionListSnap,
+                targetModeCard = targetModeCard,
+                primaryUnitId = current?.selectedId,
+                language = lang,
+                selectionToken = selectionToken,
+                systemBarRightX = if (hudChromeVisible) sysBarRect.x + sysBarRect.width else 0f,
+                systemBarBottomY = if (hudChromeVisible) sysBarRect.y else 0f,
+            )
+            hudGroupBar.update(
+                visible = groupBarVisible,
+                joystickVisible = !inMatchSettingsOpen && joystickActive,
+                countOf = { idx -> current?.groupCount(idx) ?: 0 },
+                lang = lang,
+                groupCountsRevision = current?.groupCountsRevision ?: 0L,
+            )
+            settlementOverlay.updateLayout(
+                stageWidth = stageWidth,
+                stageHeight = stageHeight,
+                sysBarBottomY = sysBarRect.y,
+                mapName = activeMapId,
+                session = if (hudChromeVisible) current else null,
+                lang = lang,
+            )
+            val bottomFeedClearance = when {
+                joystickActive -> 196f
+                hudGroupBar.isVisible -> 56f
+                else -> 12f
+            }
+            messageFeedOverlay.updateLayout(
+                stageWidth = stageWidth,
+                stageHeight = stageHeight,
+                bottomClearanceY = bottomFeedClearance,
+                sidebarLeftX = prelimLayout.sidebarLeft,
+                visible = hudChromeVisible && !paused && !hudMenuOpen && !settlementBlocks,
+                lang = lang,
+            )
+            refreshDebugOverlay(
+                current = current,
+                graphics = graphics,
+                debugLayerState = debugLayerState,
+                stepClock = stepClock,
+                lastPacingFrame = lastPacingFrame,
+                lastFrameMs = lastFrameMs,
+                maxFrameMsWindow = maxFrameMsWindow,
+                lastCursorWorld = lastCursorWorld,
+                activeMapId = activeMapId,
+                stageWidth = stageWidth,
+                stageHeight = stageHeight,
+                paused = paused,
+                sysBarBottomY = sysBarRect.y,
+                hudDebugOverlay = hudDebugOverlay,
+            )
+            val noticesBelowY = computeNoticesBelowY(debugOpen, hudDebugOverlay, settlementOverlay)
+            hudOverlay.update(
+                stageWidth = stageWidth,
+                stageHeight = stageHeight,
+                worldWidth = worldW,
+                worldHeight = worldH,
+                hudSnapshot = effectiveHudSnap,
+                eventStream = hudEvents,
+                externalActionsHeight = hudActionPanel.occupiedHeight,
+                showTouchDebugButton = showTouchDebugBtn,
+                debugLayerEnabled = debugOpen,
+                noticesStartBelowY = noticesBelowY,
+            )
+        } else {
+            hudActionPanel.syncModels(
+                actionSnapshot = actionListSnap,
+                targetModeCard = targetModeCard,
+                primaryUnitId = current?.selectedId,
+                language = lang,
+                selectionToken = selectionToken,
+            )
+            hudGroupBar.update(
+                visible = groupBarVisible,
+                joystickVisible = !inMatchSettingsOpen && joystickActive,
+                countOf = { idx -> current?.groupCount(idx) ?: 0 },
+                lang = lang,
+                groupCountsRevision = current?.groupCountsRevision ?: 0L,
+            )
+            if (settlementOverlay.phase != SettlementOverlayPhase.HIDDEN || settlementOverlay.surrenderConfirmOpen) {
+                settlementOverlay.updateLayout(
+                    stageWidth = stageWidth,
+                    stageHeight = stageHeight,
+                    sysBarBottomY = hudOverlay.layout.systemBarRect.y,
+                    mapName = activeMapId,
+                    session = if (hudChromeVisible) current else null,
+                    lang = lang,
+                )
+            }
+            val bottomFeedClearance = when {
+                joystickActive -> 196f
+                hudGroupBar.isVisible -> 56f
+                else -> 12f
+            }
+            messageFeedOverlay.updateLayout(
+                stageWidth = stageWidth,
+                stageHeight = stageHeight,
+                bottomClearanceY = bottomFeedClearance,
+                sidebarLeftX = hudOverlay.layout.sidebarLeft,
+                visible = hudChromeVisible && !paused && !hudMenuOpen && !settlementBlocks,
+                lang = lang,
+            )
+            if (debugOpen) {
+                refreshDebugOverlay(
+                    current = current,
+                    graphics = graphics,
+                    debugLayerState = debugLayerState,
+                    stepClock = stepClock,
+                    lastPacingFrame = lastPacingFrame,
+                    lastFrameMs = lastFrameMs,
+                    maxFrameMsWindow = maxFrameMsWindow,
+                    lastCursorWorld = lastCursorWorld,
+                    activeMapId = activeMapId,
+                    stageWidth = stageWidth,
+                    stageHeight = stageHeight,
+                    paused = paused,
+                    sysBarBottomY = hudOverlay.layout.systemBarRect.y,
+                    hudDebugOverlay = hudDebugOverlay,
+                )
+            }
+            val noticesBelowY = computeNoticesBelowY(debugOpen, hudDebugOverlay, settlementOverlay)
+            hudOverlay.syncValues(
+                hudSnapshot = effectiveHudSnap,
+                eventStream = hudEvents,
+                debugLayerEnabled = debugOpen,
+                noticesStartBelowY = noticesBelowY,
+            )
+        }
+
+        syncZOrderIfNeeded(
+            stage = stage,
+            current = current,
+            sessionId = sessionId,
+            generation = generation,
+            settlementBlocks = settlementBlocks,
+            hudMenuOpen = hudMenuOpen,
+            simPaused = stepClock.isPaused,
+            inMatchSettingsOpen = inMatchSettingsOpen,
+            debugOpen = debugOpen,
+            showConsole = showConsole,
+            hudOverlay = hudOverlay,
+            cameraJoystickArea = cameraJoystickArea,
+            minimapActor = minimapActor,
+            hudDebugOverlay = hudDebugOverlay,
+            hudGroupBar = hudGroupBar,
+            messageFeedOverlay = messageFeedOverlay,
+            settlementOverlay = settlementOverlay,
+            hudActionPanel = hudActionPanel,
+            hudConsole = hudConsole,
+            settingsActor = settingsActor,
+        )
+    }
+
+    private fun computeNoticesBelowY(
+        debugOpen: Boolean,
+        hudDebugOverlay: HudDebugOverlay,
+        settlementOverlay: MatchSettlementOverlay,
+    ): Float? {
+        val dbgBottom = if (debugOpen) hudDebugOverlay.leftColumnBottomY else null
+        val collapsedBottom = settlementOverlay.collapsedBarBottomY
+        return when {
+            dbgBottom != null && collapsedBottom != null -> minOf(dbgBottom, collapsedBottom)
+            dbgBottom != null -> dbgBottom
+            else -> collapsedBottom
+        }
+    }
+
+    private fun syncZOrderIfNeeded(
+        stage: Stage,
+        current: SandboxSession?,
+        sessionId: Int,
+        generation: Long,
+        settlementBlocks: Boolean,
+        hudMenuOpen: Boolean,
+        simPaused: Boolean,
+        inMatchSettingsOpen: Boolean,
+        debugOpen: Boolean,
+        showConsole: Boolean,
+        hudOverlay: InGameHudOverlay,
+        cameraJoystickArea: Actor,
+        minimapActor: Actor,
+        hudDebugOverlay: HudDebugOverlay,
+        hudGroupBar: HudControlGroupBar,
+        messageFeedOverlay: MatchMessageFeedOverlay,
+        settlementOverlay: MatchSettlementOverlay,
+        hudActionPanel: HudActionPanel,
+        hudConsole: HudSandboxConsole,
+        settingsActor: Actor?,
+    ) {
+        if (current == null) {
+            lastZOrderKey = null
+            return
+        }
+        val hudModalOpen = hudMenuOpen || simPaused
+        val settingsVisible = inMatchSettingsOpen && settingsActor != null && settingsActor.isVisible
+        val zKey = HudZOrderKey(
+            sessionIdentity = sessionId,
+            generation = generation,
+            settlementBlocksInput = settlementBlocks,
+            settlementVisible = settlementOverlay.isVisible,
+            hudModalOpen = hudModalOpen,
+            debugOpen = debugOpen,
+            actionCommonVisible = hudActionPanel.commonActor.isVisible,
+            actionScrollVisible = hudActionPanel.scrollActor.isVisible,
+            showConsole = showConsole,
+            settingsModalVisible = settingsVisible,
+        )
+        if (zKey == lastZOrderKey) return
+        lastZOrderKey = zKey
+
+        fun maxInGameZIndexExcluding(excluded: Actor?): Int {
+            var maxZ = -1
+            fun consider(a: Actor) {
+                if (a !== excluded) {
+                    val az = a.zIndex
+                    if (az > maxZ) maxZ = az
+                }
+            }
+            consider(hudOverlay)
+            consider(cameraJoystickArea)
+            consider(minimapActor)
+            consider(hudDebugOverlay)
+            consider(hudGroupBar)
+            consider(messageFeedOverlay)
+            consider(settlementOverlay)
+            consider(hudActionPanel.commonActor)
+            consider(hudActionPanel.scrollActor)
+            consider(hudActionPanel.floatingActor)
+            consider(hudConsole)
+            return maxZ
+        }
+
+        if (settlementBlocks) {
+            bringAbove(settlementOverlay, maxInGameZIndexExcluding(settlementOverlay))
+        } else if (hudModalOpen) {
+            bringAbove(hudOverlay, maxInGameZIndexExcluding(hudOverlay))
+        } else {
+            var z = hudOverlay.zIndex
+            z = bringAbove(minimapActor, z)
+            if (debugOpen) z = bringAbove(hudDebugOverlay, z)
+            z = bringAbove(hudGroupBar, z)
+            z = bringAbove(messageFeedOverlay, z)
+            if (settlementOverlay.isVisible) z = bringAbove(settlementOverlay, z)
+            if (hudActionPanel.commonActor.isVisible) z = bringAbove(hudActionPanel.commonActor, z)
+            if (hudActionPanel.scrollActor.isVisible) z = bringAbove(hudActionPanel.scrollActor, z)
+            z = bringAbove(hudActionPanel.floatingActor, z)
+            if (showConsole) bringAbove(hudConsole, z)
+        }
+        if (settingsVisible) {
+            bringAbove(checkNotNull(settingsActor), maxInGameZIndexExcluding(null))
+            UnifiedDropdown.bringOpenDropdownsToFront(stage)
+        }
+    }
+
+    private fun bringAbove(actor: Actor, minAfterIndex: Int): Int {
+        val currentZ = actor.zIndex
+        if (currentZ > minAfterIndex) return currentZ
+        toFrontCallCountForTest++
+        actor.toFront()
+        return actor.zIndex
+    }
+
+    private fun refreshDebugOverlay(
+        current: SandboxSession?,
+        graphics: SandboxGraphics?,
+        debugLayerState: HudDebugLayerState,
+        stepClock: OfflineStepClock,
+        lastPacingFrame: OfflinePacingFrame,
+        lastFrameMs: Float,
+        maxFrameMsWindow: Float,
+        lastCursorWorld: Position?,
+        activeMapId: String,
+        stageWidth: Float,
+        stageHeight: Float,
+        paused: Boolean,
+        sysBarBottomY: Float,
+        hudDebugOverlay: HudDebugOverlay,
+    ) {
+        if (!development || !debugLayerState.enabled || current == null || !current.isOpen) {
+            hudDebugOverlay.update(stageWidth, stageHeight, sysBarBottomY, null)
+            return
+        }
+        val metrics = HudDebugFrameMetrics(
+            fps = Gdx.graphics?.framesPerSecond ?: 0,
+            frameMs = lastFrameMs,
+            maxFrameMs = maxFrameMsWindow,
+            rateMultiplier = stepClock.rate.multiplier,
+            actualMultiplier = if (paused) 0.0 else stepClock.actualMultiplier,
+            backlogSteps = lastPacingFrame.pendingSteps.toLong(),
+            mapId = activeMapId,
+            cursorWorld = lastCursorWorld,
+            hotspotLines = if (debugLayerState.showHotspots) hotspotProfiler.formatOverlayLines() else emptyList(),
+        )
+        val snap = HudDebugProjection.project(current, graphics?.projection, debugLayerState, metrics, stageWidth)
+        hudDebugOverlay.update(stageWidth, stageHeight, sysBarBottomY, snap)
+    }
+
+    companion object {
+        internal fun computeSidebarStructureSignature(snap: HudSnapshot?): Long {
+            if (snap == null) return 0L
+            var h = -3750763034362895579L
+            fun mix(v: Int) {
+                h = (h xor v.toLong()) * 1099511628211L
+            }
+            mix(if (snap.showActionsSection) 1 else 0)
+            mix(if (snap.cargoSection != null) 1 else 0)
+            mix(if (snap.stockpileSection != null) 1 else 0)
+            mix(snap.selectionCard?.statBars?.size ?: -1)
+            val chips = snap.typeChips
+            mix(chips?.chips?.size ?: -1)
+            mix(if ((chips?.overflowCount ?: 0) > 0) 1 else 0)
+            val queue = snap.queueSection
+            if (queue == null) {
+                mix(-1)
+            } else {
+                var slotMask = 0
+                val slots = queue.slots
+                for (i in 0 until minOf(5, slots.size)) {
+                    if (slots[i].typeId != null) slotMask = slotMask or (1 shl i)
+                }
+                mix(slotMask)
+            }
+            return if (h == 0L) 1L else h
+        }
+
+        internal fun computeActionStructureSignature(snap: HudActionListSnapshot?): Long {
+            if (snap == null || snap.isEmpty) return 0L
+            var h = -3750763034362895579L
+            fun mix(v: Int) {
+                h = (h xor v.toLong()) * 1099511628211L
+            }
+            mix(if (snap.showCommonBar) 1 else 0)
+            mix(if (snap.ownerSubtitle != null) 1 else 0)
+            val common = snap.commonCommands
+            mix(common.size)
+            for (i in common.indices) {
+                val c = common[i]
+                mix(c.id.hashCode())
+                mix(c.hotkey.hashCode())
+            }
+            val slots = snap.attachmentSlots
+            mix(slots.size)
+            for (i in slots.indices) {
+                mix(slots[i].slotNumber)
+            }
+            val keys = snap.exclusiveKeys
+            mix(keys.size)
+            for (i in keys.indices) {
+                mix(keys[i].id.hashCode())
+            }
+            return if (h == 0L) 1L else h
+        }
+    }
+}

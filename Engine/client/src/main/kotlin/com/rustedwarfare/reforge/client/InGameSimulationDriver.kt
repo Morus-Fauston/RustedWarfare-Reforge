@@ -1,0 +1,305 @@
+package com.rustedwarfare.reforge.client
+
+import com.badlogic.gdx.Gdx
+import com.badlogic.gdx.math.Rectangle
+import com.badlogic.gdx.scenes.scene2d.Stage
+import com.badlogic.gdx.scenes.scene2d.ui.TextField
+import com.rustedwarfare.reforge.core.sim.ActionResult
+
+/**
+ * Deep module driving single-frame simulation stepping, frame-budget pacing, authorized sound
+ * consumption, joystick/keyboard/edge camera steering, settlement progression, and HUD event
+ * ingestion (`ENG-P024-006`).
+ */
+internal class InGameSimulationDriver(
+    private val touchControls: Boolean,
+    private val development: Boolean,
+    private val evidence: ClientEvidence,
+    private val hotspotProfiler: LiveHotspotProfiler,
+    private val userSettingsProvider: () -> UserSettings,
+    private val hudEvents: HudEventStream,
+    private val messageStreamState: MatchMessageStreamState,
+    private val uiAudio: ClientUiAudioRouter,
+) {
+    val stepClock = OfflineStepClock()
+    var lastPacingFrame = OfflinePacingFrame(0, 0.0)
+        private set
+    var ignoreNextHostFrame = true
+    private var lastPacingRecordedNanos = 0L
+
+    var lastFrameMs: Float = 0f
+        private set
+    var maxFrameMsWindow: Float = 0f
+        private set
+    private var maxFrameMsResetTimer: Float = 0f
+
+    private var lastObservedEventSampleId: String? = null
+    private val lastObservedActionResultIds = LinkedHashSet<String>()
+    private var lastArrivalNoticeKey: String? = null
+
+    fun resetForNewMatch() {
+        lastObservedEventSampleId = null
+        lastObservedActionResultIds.clear()
+        lastArrivalNoticeKey = null
+        stepClock.reset()
+        lastPacingFrame = OfflinePacingFrame(0, 0.0)
+        ignoreNextHostFrame = true
+        lastPacingRecordedNanos = 0L
+    }
+
+    fun onPause() {
+        stepClock.discardCatchup()
+        ignoreNextHostFrame = true
+    }
+
+    fun onResumed() {
+        stepClock.discardCatchup()
+        ignoreNextHostFrame = true
+    }
+
+    fun recordSimulationControl(action: String, generation: Long, session: SandboxSession?) {
+        lastPacingRecordedNanos = 0L
+        evidence.record("simulation-control") {
+            mapOf(
+                "generation" to generation,
+                "action" to action,
+                "rate" to stepClock.rate.multiplier,
+                "paused" to stepClock.isPaused,
+                "stepIndex" to session?.observation?.stepIndex,
+            )
+        }
+    }
+
+    fun recordSimulationPacing(generation: Long, session: SandboxSession?) {
+        if (evidence === ClientEvidence.NONE) return
+        val now = System.nanoTime()
+        if (lastPacingRecordedNanos != 0L && now - lastPacingRecordedNanos < 500_000_000L) return
+        lastPacingRecordedNanos = now
+        evidence.record("simulation-pacing") {
+            mapOf(
+                "generation" to generation,
+                "rate" to stepClock.rate.multiplier,
+                "paused" to stepClock.isPaused,
+                "actualMultiplier" to stepClock.actualMultiplier,
+                "frameSteps" to lastPacingFrame.executedSteps,
+                "pendingSteps" to lastPacingFrame.pendingSteps,
+                "stepIndex" to session?.observation?.stepIndex,
+                "hostNanos" to now,
+            )
+        }
+    }
+
+    fun stepSimulation(
+        current: SandboxSession?,
+        graphics: SandboxGraphics?,
+        sounds: SoundPlayback?,
+        scriptedCamera: OfflineCameraController?,
+        cameraJoystick: FixedCameraJoystick,
+        cameraJoystickActive: Boolean,
+        commandConsoleOpen: Boolean,
+        hudMenuOpen: Boolean,
+        inMatchSettingsOpen: Boolean,
+        debugEnabled: Boolean,
+        actorsInitialized: Boolean,
+        stage: Stage?,
+        hudActionPanel: HudActionPanel?,
+        settlementOverlay: MatchSettlementOverlay?,
+        lastMouseMovedScreenX: Int,
+        lastMouseMovedScreenY: Int,
+        paused: Boolean,
+        loading: Boolean,
+        generation: Long,
+        computeVisibleWorldRect: (MapProjection?) -> Rectangle?,
+        onTakeCameraFromJoystick: () -> Unit,
+        onRecordCameraJoystickPanned: (Int?, Long) -> Unit,
+        onTakeOverCamera: (String) -> Unit,
+        onReleaseSounds: () -> Unit,
+        onSettlementBannerOpened: () -> Unit,
+        onHudDirty: () -> Unit,
+    ): Boolean {
+        val profilingMatchFrame = current != null && !paused && !loading && !ignoreNextHostFrame
+        if (profilingMatchFrame) {
+            hotspotProfiler.beginMatchFrame()
+        } else if (current != null) {
+            current.simHotspotCollector.reset()
+            current.drainPublishFrameNanos()
+        }
+        if (current != null && !paused) {
+            val elapsed = if (ignoreNextHostFrame) 0.0 else Gdx.graphics.deltaTime.toDouble()
+            ignoreNextHostFrame = false
+            sounds?.beginFrame()
+            try {
+                val simFrameStartNanos = System.nanoTime()
+                var publishedInLoop = false
+                if (!current.isMatchFinished) {
+                    val targetBaseSteps = stepClock.rate.multiplier
+                    lastPacingFrame = stepClock.advanceWithLastFlag(
+                        realSeconds = elapsed,
+                        canRunExtraCatchup = { (System.nanoTime() - simFrameStartNanos) < 8_500_000L },
+                        canContinueFrame = { completed ->
+                            val simElapsed = System.nanoTime() - simFrameStartNanos
+                            val avgStepNs = simElapsed / completed
+                            val budgetNs = if (completed < targetBaseSteps) 13_000_000L else 11_000_000L
+                            completed <= targetBaseSteps && (simElapsed + avgStepNs) < budgetNs
+                        },
+                    ) { isLastSubstep ->
+                        if (current.isMatchFinished) return@advanceWithLastFlag
+                        val publishRender = isLastSubstep || current.requiresPerStepObservation(scriptedCamera != null)
+                        current.tick(publishRenderFrame = publishRender)
+                        if (publishRender) {
+                            publishedInLoop = true
+                            scriptedCamera?.let(current::updateCamera)
+                        }
+                        sounds?.let { player ->
+                            val sndStart = if (profilingMatchFrame) System.nanoTime() else 0L
+                            player.consume(current.consumeSounds(checkNotNull(graphics).projection.soundListener()))
+                            if (profilingMatchFrame) {
+                                hotspotProfiler.addClientStageNanos(HotspotStage.CLIENT_OBSERVE, System.nanoTime() - sndStart)
+                            }
+                        }
+                    }
+                } else {
+                    lastPacingFrame = OfflinePacingFrame(0, 0.0)
+                }
+                if (lastPacingFrame.executedSteps > 0 && !publishedInLoop) {
+                    current.flushPendingRenderFrame()
+                    scriptedCamera?.let(current::updateCamera)
+                }
+                if (profilingMatchFrame) {
+                    hotspotProfiler.absorbSimCollector(current.simHotspotCollector)
+                    hotspotProfiler.addClientStageNanos(HotspotStage.CLIENT_OBSERVE, current.drainPublishFrameNanos())
+                }
+                if (cameraJoystickActive) {
+                    graphics?.projection?.let { map ->
+                        if (cameraJoystick.apply(map, elapsed, onTakeCameraFromJoystick)) {
+                            onRecordCameraJoystickPanned(cameraJoystick.pointer, generation)
+                        }
+                    }
+                }
+                if (!touchControls && !commandConsoleOpen && !hudMenuOpen && !inMatchSettingsOpen &&
+                    (!actorsInitialized || settlementOverlay?.blocksBattlefieldInput != true) &&
+                    (!actorsInitialized || stage?.keyboardFocus !is TextField)
+                ) {
+                    graphics?.projection?.let { map ->
+                        val us = userSettingsProvider()
+                        val (uiDx, uiDy) = InGameHotkeyRegistry.computeCameraPanDeltaUi(
+                            deltaSeconds = elapsed.toFloat(),
+                            panSensitivity = us.cameraPanSensitivity,
+                            isKeyPressed = { Gdx.input.isKeyPressed(it) },
+                            windowEdgeScrollEnabled = us.windowEdgeScroll,
+                            pointerScreenX = lastMouseMovedScreenX,
+                            pointerScreenY = lastMouseMovedScreenY,
+                            windowWidth = Gdx.graphics.width,
+                            windowHeight = Gdx.graphics.height,
+                            allowEdgeScroll = !messageStreamState.historyOpen,
+                        )
+                        if (uiDx != 0.0 || uiDy != 0.0) {
+                            onTakeOverCamera("keyboard-or-edge-pan")
+                            map.panBy(uiDx, uiDy)
+                            evidence.record("camera") {
+                                mapOf("reason" to "keyboard-or-edge-pan", "center" to map.camera.center.fields(), "zoom" to map.camera.zoom)
+                            }
+                        }
+                    }
+                }
+                recordSimulationPacing(generation, current)
+            } catch (failure: Exception) {
+                preserveFailure(failure) { onReleaseSounds() }
+                throw failure
+            }
+            val evtStart = if (profilingMatchFrame) System.nanoTime() else 0L
+            val dt = Gdx.graphics.deltaTime.coerceAtLeast(0f)
+            hudEvents.update(dt)
+            messageStreamState.update(dt)
+            if (actorsInitialized && hudActionPanel != null && settlementOverlay != null && stage != null) {
+                hudActionPanel.tickEffects(dt)
+                val prevPhase = settlementOverlay.phase
+                settlementOverlay.stepAndObserve(current, dt) { tone ->
+                    onSettlementBannerOpened()
+                    uiAudio.play(
+                        if (tone == SettlementBannerTone.VICTORY || tone == SettlementBannerTone.DRAW) {
+                            ClientUiSoundCue.UI_MESSAGE
+                        } else {
+                            ClientUiSoundCue.ALERT_WARNING
+                        },
+                    )
+                }
+                if (settlementOverlay.phase != prevPhase) {
+                    if (settlementOverlay.phase == SettlementOverlayPhase.EXPANDED) {
+                        stage.scrollFocus = settlementOverlay.defaultScrollActor
+                    } else if (stage.scrollFocus === settlementOverlay.defaultScrollActor) {
+                        stage.scrollFocus = null
+                    }
+                    onHudDirty()
+                }
+            }
+            syncHudEventsFromSession(current, scriptedCamera, graphics?.projection, debugEnabled, computeVisibleWorldRect)
+            if (profilingMatchFrame) {
+                hotspotProfiler.addClientStageNanos(HotspotStage.CLIENT_OBSERVE, System.nanoTime() - evtStart)
+            }
+        }
+        val frameDt = Gdx.graphics.deltaTime.coerceAtLeast(0f)
+        lastFrameMs = frameDt * 1000f
+        maxFrameMsResetTimer += frameDt
+        if (maxFrameMsResetTimer >= 2.0f) {
+            maxFrameMsResetTimer = 0f
+            maxFrameMsWindow = lastFrameMs
+        } else if (lastFrameMs > maxFrameMsWindow) {
+            maxFrameMsWindow = lastFrameMs
+        }
+        return profilingMatchFrame
+    }
+
+    private fun syncHudEventsFromSession(
+        current: SandboxSession,
+        scriptedCamera: OfflineCameraController?,
+        projection: MapProjection?,
+        debugEnabled: Boolean,
+        computeVisibleWorldRect: (MapProjection?) -> Rectangle?,
+    ) {
+        val obs = current.observation
+        hudEvents.setCameraFollowing(scriptedCamera?.followsUnit == true)
+        messageStreamState.ingestSessionObservation(
+            session = current,
+            viewportWorldBounds = computeVisibleWorldRect(projection),
+            audioRouter = uiAudio,
+        )
+        if (obs.sampleId != lastObservedEventSampleId) {
+            lastObservedEventSampleId = obs.sampleId
+            for (result in obs.actionResults) {
+                if (result is ActionResult.Rejected) {
+                    val key = "${result.actionId}:${result.error.code}"
+                    if (lastObservedActionResultIds.add(key)) {
+                        hudEvents.pushRejectionCode(result.error.code, showRawCode = development || debugEnabled)
+                        uiAudio.play(ClientUiSoundCue.UI_ERROR)
+                    }
+                }
+            }
+            while (lastObservedActionResultIds.size > 128) {
+                val iter = lastObservedActionResultIds.iterator()
+                if (iter.hasNext()) {
+                    iter.next()
+                    iter.remove()
+                } else {
+                    break
+                }
+            }
+            val arrivals = current.selectedMoveArrivals
+            if (arrivals.isNotEmpty()) {
+                val maxStep = arrivals.maxOf { it.stepIndex }
+                val arrivalKey = "$maxStep:" + arrivals.joinToString("|") { m ->
+                    "${m.originalTarget.x.toInt()},${m.originalTarget.y.toInt()}:${m.stoppedAt.x.toInt()},${m.stoppedAt.y.toInt()}"
+                }
+                if (arrivalKey != lastArrivalNoticeKey) {
+                    lastArrivalNoticeKey = arrivalKey
+                    val msg = if (arrivals.size > 1) {
+                        UiStrings.format("arrivalDeviatedMulti", "N" to arrivals.size)
+                    } else {
+                        UiStrings.get("arrivalDeviated")
+                    }
+                    hudEvents.pushInfo(msg)
+                }
+            }
+        }
+    }
+}

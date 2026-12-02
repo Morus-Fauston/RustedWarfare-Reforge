@@ -1,0 +1,723 @@
+package com.rustedwarfare.reforge.client
+
+import com.rustedwarfare.reforge.core.content.MovementType
+import com.rustedwarfare.reforge.core.navigation.GroupMoveRequest
+import com.rustedwarfare.reforge.core.sim.Action
+import com.rustedwarfare.reforge.core.sim.ActionResult
+import com.rustedwarfare.reforge.core.sim.AmphibiousFlightAction
+import com.rustedwarfare.reforge.core.sim.AttackAction
+import com.rustedwarfare.reforge.core.sim.AttackMoveAction
+import com.rustedwarfare.reforge.core.sim.BlinkTarget
+import com.rustedwarfare.reforge.core.sim.BuildAction
+import com.rustedwarfare.reforge.core.sim.CancelConstructionAction
+import com.rustedwarfare.reforge.core.sim.CancelProductionAction
+import com.rustedwarfare.reforge.core.sim.CancelUpgradeAction
+import com.rustedwarfare.reforge.core.sim.ConstructionPlacement
+import com.rustedwarfare.reforge.core.sim.ConstructionPreviewState
+import com.rustedwarfare.reforge.core.sim.GuardAction
+import com.rustedwarfare.reforge.core.sim.LoadAction
+import com.rustedwarfare.reforge.core.sim.LoadDirection
+import com.rustedwarfare.reforge.core.sim.MoveAction
+import com.rustedwarfare.reforge.core.sim.MoveArrival
+import com.rustedwarfare.reforge.core.sim.PatrolAction
+import com.rustedwarfare.reforge.core.sim.PlayerObservation
+import com.rustedwarfare.reforge.core.sim.Position
+import com.rustedwarfare.reforge.core.sim.ProduceAction
+import com.rustedwarfare.reforge.core.sim.ReclaimUnitAction
+import com.rustedwarfare.reforge.core.sim.RepairUnitAction
+import com.rustedwarfare.reforge.core.sim.ResumeConstructionAction
+import com.rustedwarfare.reforge.core.sim.Scenario
+import com.rustedwarfare.reforge.core.sim.StopAction
+import com.rustedwarfare.reforge.core.sim.SubmarineDepthAction
+import com.rustedwarfare.reforge.core.sim.UnitAction
+import com.rustedwarfare.reforge.core.sim.UnitObservation
+import com.rustedwarfare.reforge.core.sim.UnloadAction
+import com.rustedwarfare.reforge.core.sim.UpgradeAction
+import com.rustedwarfare.reforge.core.sim.WorldHandle
+import java.util.Locale
+import java.util.UUID
+import kotlin.math.floor
+import kotlin.math.hypot
+
+/**
+ * Narrow internal host seam allowing [MatchOrderDispatcher] to issue all tactical, production,
+ * construction, maintenance, upgrade, transport, and special unit commands cleanly (`ENG-P024-006`).
+ */
+internal interface OrderDispatcherHost {
+    val isOpen: Boolean
+    val localPlayerId: String
+    val scenario: Scenario
+    val world: WorldHandle
+    val frame: SandboxFrame
+    val observation: PlayerObservation
+    val actionMenu: ActionMenuView
+    val selectedId: String?
+    val selectedIds: Set<String>
+    val selectionRevision: Long
+    val nextStep: Long
+    val feedback: String
+    val rejectedFeedback: Boolean
+    val evidence: ClientEvidence
+    fun isControllable(unit: UnitObservation): Boolean
+    fun unitTitle(typeId: String): String
+    fun unitAt(position: Position, selectionOnly: Boolean = false): String?
+    fun clearSelection()
+    fun nextActionId(): String
+    fun requestGroupMove(members: Set<String>, target: Position, cohortEscort: Boolean): GroupMoveRequest?
+    fun submitAction(action: Action, moveGroup: GroupMoveRequest? = null, deferPublish: Boolean = false): ActionResult
+    fun publishFrameNow()
+    fun updateFeedback(message: String, rejected: Boolean = false)
+}
+
+/**
+ * Deep module owning all gameplay order dispatch, batch execution, construction/ground-action
+ * previewing, pending transport unload tracking, and player-facing feedback formatting (`ENG-P024-006`).
+ */
+internal class MatchOrderDispatcher(
+    private val host: OrderDispatcherHost,
+) {
+    var lastCommandBatch: SelectionCommandBatch? = null
+        private set
+
+    private var arrivalCommandStep = 0L
+    private val pendingUnloadTargets = LinkedHashMap<String, Position>()
+    private val immobileMoveMembers = mutableSetOf<String>()
+
+    val hasPendingUnloadTargets: Boolean
+        get() = pendingUnloadTargets.isNotEmpty()
+
+    fun hasPendingUnload(unitId: String?): Boolean = unitId != null && unitId in pendingUnloadTargets
+
+    fun canTargetUnload(): Boolean {
+        val tr = host.actionMenu.transportAction ?: return false
+        val uid = host.selectedId ?: return false
+        val unit = host.frame.unitsById[uid]?.takeIf { it.alive } ?: return false
+        return tr.unloading && tr.passengerCount > 0 && canMove(unit)
+    }
+
+    val selectedArrivals: List<MoveArrival>
+        get() {
+            val obs = host.observation
+            val values = obs.units.filter { it.ownerPlayerId == obs.playerId && it.unitId in host.selectedIds }
+                .mapNotNull { it.moveArrival }.filter { it.stepIndex >= arrivalCommandStep }
+            val latest = values.maxOfOrNull { it.stepIndex } ?: return emptyList()
+            return values.takeIf { obs.stepIndex - latest < 180L }.orEmpty()
+        }
+
+    val moveArrivalMarker: MoveArrival?
+        get() = selectedArrivals.singleOrNull().takeIf { host.selectedIds.size == 1 }
+
+    val playerFeedback: String
+        get() {
+            val arrivals = selectedArrivals
+            val immobile = host.selectedIds.count { it in immobileMoveMembers }
+            if ((!host.rejectedFeedback || immobile > 0) && arrivals.isNotEmpty()) {
+                return if (host.selectedIds.size > 1) {
+                    "${arrivals.size} units stopped near target" + if (immobile == 0) "" else {
+                        "; $immobile ${if (immobile == 1) "unit" else "units"} cannot move"
+                    }
+                } else {
+                    "Reached nearest accessible position; ${String.format(Locale.ROOT, "%.1f", arrivals.single().distance)} from target"
+                }
+            }
+            val feedback = host.feedback
+            return when {
+                feedback.startsWith("Selected ") -> if (host.selectedIds.size > 1) "${host.selectedIds.size} units selected"
+                else host.observation.units.firstOrNull { it.unitId == host.selectedId }?.let { "${host.unitTitle(it.typeId)} selected" }
+                    ?: "No selection"
+                feedback == "insufficient-funds" || feedback == "construction-insufficient-funds" -> "Insufficient funds"
+                feedback == "construction-unavailable" -> "Cannot build here"
+                feedback.substringBefore(';') == "construction-queue-full" -> "Construction queue is full"
+                feedback == "production-queued" -> "Added to production queue"
+                feedback == "production-cancelled" -> "Production cancelled; funds returned"
+                feedback == "empty-production-queue" -> "Production queue is empty"
+                feedback == "path-unreachable" -> "Destination is unreachable"
+                feedback == "immobile-unit" -> "Unit cannot move"
+                feedback == "invalid-target" -> "Target is outside the map"
+                feedback.startsWith("No destination for ") -> feedback
+                feedback == "action-target-out-of-range" -> "Location too far"
+                feedback == "action-target-impassable" -> "Invalid map location (must be passable by HOVER)"
+                feedback == "unit-action-cooldown" -> "Action is cooling down"
+                feedback == "unit-produced" -> "Unit created"
+                feedback == "unit-damaged" -> "Unit under attack"
+                feedback == "unit-died" -> "Unit destroyed"
+                feedback in setOf("Ready", "Accepted", "No selection", "Match closed") -> feedback
+                feedback.startsWith("Group ") || feedback.startsWith("Accepted ") || feedback.startsWith("Added ") ->
+                    feedback.substringBefore(';')
+                host.rejectedFeedback -> "Order unavailable"
+                else -> "Order received"
+            }
+        }
+
+    private val productionTypeIds: List<String> get() = host.actionMenu.production.map { it.typeId }
+
+    fun produce(typeId: String? = productionTypeIds.firstOrNull()): ActionResult? =
+        typeId?.takeIf { it in productionTypeIds }?.let { type ->
+            host.submitAction(
+                ProduceAction(
+                    host.nextActionId(),
+                    host.localPlayerId,
+                    checkNotNull(host.selectedId),
+                    type,
+                    UUID.randomUUID().toString().replace("-", ""),
+                    host.world,
+                ),
+            )
+        }
+
+    fun cancelProduction(typeId: String? = productionTypeIds.firstOrNull()): ActionResult? =
+        typeId?.takeIf { it in productionTypeIds }?.let { type ->
+            host.submitAction(
+                CancelProductionAction(
+                    host.nextActionId(),
+                    host.localPlayerId,
+                    checkNotNull(host.selectedId),
+                    type,
+                    host.world,
+                ),
+            )
+        }
+
+    fun reclaimTargetAt(position: Position): String? {
+        if (!hasSelectedMaintainer()) return null
+        val id = host.unitAt(position)
+        return host.observation.units.singleOrNull { it.unitId == id && maintenanceTarget(it, reclaim = true) }?.unitId
+    }
+
+    fun reclaim(position: Position, append: Boolean = false): ActionResult? =
+        reclaim(reclaimTargetAt(position) ?: "", append)
+
+    fun reclaim(targetUnitId: String, append: Boolean = false): ActionResult? {
+        lastCommandBatch = null
+        if (!hasSelectedMaintainer()) return null
+        val target = host.observation.units.singleOrNull {
+            it.unitId == targetUnitId && maintenanceTarget(it, reclaim = true)
+        }
+        if (target == null) {
+            host.updateFeedback(if (hasSelectedNativeMaintainer()) "Select own unit" else "Select own building", rejected = false)
+            return null
+        }
+        return dispatch(applicable = { worker -> canMaintainTarget(worker, target, reclaim = true) }) { worker ->
+            ReclaimUnitAction(host.nextActionId(), host.localPlayerId, worker, target.unitId, host.world, append = append)
+        }
+    }
+
+    fun repairTargetAt(position: Position): String? {
+        if (!host.actionMenu.canRepair) return null
+        val id = host.unitAt(position)
+        return host.observation.units.singleOrNull {
+            it.unitId == id && it.unitId !in host.selectedIds && maintenanceTarget(it, reclaim = false, explicit = true)
+        }?.unitId
+    }
+
+    fun repair(targetUnitId: String, append: Boolean = false): ActionResult? {
+        lastCommandBatch = null
+        if (!host.actionMenu.canRepair) return null
+        val target = host.observation.units.singleOrNull {
+            it.unitId == targetUnitId && it.unitId !in host.selectedIds &&
+                maintenanceTarget(it, reclaim = false, explicit = true)
+        }
+        if (target == null) {
+            host.updateFeedback("Select repairable unit", rejected = false)
+            return null
+        }
+        return dispatch(applicable = { worker -> canMaintainTarget(worker, target, reclaim = false, explicit = true) }) { worker ->
+            RepairUnitAction(host.nextActionId(), host.localPlayerId, worker, target.unitId, host.world, append = append)
+        }
+    }
+
+    fun build(
+        typeId: String,
+        position: Position,
+        append: Boolean = false,
+        checkQueuedSelfOverlap: Boolean = false,
+    ): ActionResult? {
+        lastCommandBatch = null
+        if (!hasSelectedConstructor(typeId)) return null
+        if (previewConstruction(
+                typeId = typeId,
+                order = position,
+                checkQueuedSelfOverlap = checkQueuedSelfOverlap,
+                replacingSelectedQueue = !append,
+            )?.state == PlacementState.BLOCKED
+        ) {
+            host.updateFeedback("construction-unavailable", rejected = false)
+            return null
+        }
+        val result = dispatch { worker ->
+            BuildAction(
+                host.nextActionId(),
+                host.localPlayerId,
+                worker,
+                typeId,
+                position,
+                UUID.randomUUID().toString().replace("-", ""),
+                host.world,
+                append = append,
+            )
+        }
+        if (!append && checkNotNull(lastCommandBatch).accepted > 0) host.clearSelection()
+        return result
+    }
+
+    fun hasSelectedMaintainer(): Boolean = hasSelectedNativeMaintainer() ||
+        host.isOpen && host.scenario.maintenanceContract != null && host.observation.units.any { unit ->
+            unit.unitId in host.selectedIds && host.isControllable(unit) && unit.typeId == "builder" &&
+                host.scenario.unitDefinitions.getValue(unit.typeId).builder != null
+        }
+
+    fun previewConstruction(
+        typeId: String,
+        order: Position,
+        checkQueuedSelfOverlap: Boolean = true,
+        replacingSelectedQueue: Boolean = false,
+    ): ConstructionPreview? {
+        if (host.actionMenu.construction.none { it.typeId == typeId } || !order.x.isFinite() || !order.y.isFinite()) return null
+        val corePreview = host.observation.previewConstruction(
+            typeId = typeId,
+            order = order,
+            unitDefinitions = host.scenario.unitDefinitions,
+            constructorUnitIds = host.selectedIds,
+            checkQueuedSelfOverlap = checkQueuedSelfOverlap,
+            replacingConstructorQueue = replacingSelectedQueue,
+        ) ?: return null
+        return ConstructionPreview(
+            typeId = corePreview.typeId,
+            position = corePreview.position,
+            state = when (corePreview.state) {
+                ConstructionPreviewState.CLEAR -> PlacementState.CLEAR
+                ConstructionPreviewState.BLOCKED -> PlacementState.BLOCKED
+                ConstructionPreviewState.UNEXPLORED -> PlacementState.UNEXPLORED
+            },
+            cells = corePreview.cells,
+        )
+    }
+
+    fun upgrade(actionKey: String): ActionResult? =
+        host.actionMenu.upgrades.map { it.profile }.firstOrNull { it.actionKey == actionKey }?.let {
+            host.submitAction(UpgradeAction(host.nextActionId(), host.localPlayerId, checkNotNull(host.selectedId), it.actionKey, host.world))
+        }
+
+    fun cancelUpgrade(actionKey: String): ActionResult? =
+        host.actionMenu.upgrades.map { it.profile }.firstOrNull { it.actionKey == actionKey }?.let {
+            host.submitAction(CancelUpgradeAction(host.nextActionId(), host.localPlayerId, checkNotNull(host.selectedId), it.actionKey, host.world))
+        }
+
+    fun canCancelConstruction(): Boolean {
+        if (!host.isOpen) return false
+        val primary = host.selectedId?.let { host.frame.unitsById[it] } ?: return false
+        return host.isControllable(primary) && primary.constructionProgress < 1f &&
+            host.scenario.unitDefinitions[primary.typeId]?.building != null
+    }
+
+    fun cancelConstruction(): ActionResult? {
+        if (!canCancelConstruction()) return null
+        val unitId = checkNotNull(host.selectedId)
+        return host.submitAction(CancelConstructionAction(host.nextActionId(), host.localPlayerId, unitId, host.world))
+    }
+
+    fun move(position: Position, cohortEscort: Boolean = false, append: Boolean = false): ActionResult? {
+        val selection = host.selectedIds
+        val group = if (selection.size > 1) host.requestGroupMove(selection, position, cohortEscort) else null
+        return dispatch(selection, ::canMove, group) { id ->
+            MoveAction(host.nextActionId(), host.localPlayerId, id, position, host.world, cohortEscort = cohortEscort, append = append)
+        }
+    }
+
+    val canAttackMove: Boolean
+        get() = host.isOpen && host.selectedIds.any { id ->
+            val unit = host.frame.unitsById[id] ?: return@any false
+            canMove(unit) && hasCombatWeapon(unit)
+        }
+
+    val canGuard: Boolean
+        get() = host.isOpen && host.selectedIds.any { id ->
+            val unit = host.frame.unitsById[id] ?: return@any false
+            canMove(unit)
+        }
+
+    val canPatrol: Boolean
+        get() = host.isOpen && host.selectedIds.any { id ->
+            val unit = host.frame.unitsById[id] ?: return@any false
+            canMove(unit)
+        }
+
+    fun attackMove(
+        position: Position,
+        append: Boolean = false,
+        cohortEscort: Boolean = false,
+        members: Set<String> = host.selectedIds,
+    ): ActionResult? {
+        val group = if (members.size > 1) host.requestGroupMove(members, position, cohortEscort) else null
+        return dispatch(members, ::canMove, group) { id ->
+            AttackMoveAction(host.nextActionId(), host.localPlayerId, id, position, host.world, cohortEscort = cohortEscort, append = append)
+        }
+    }
+
+    fun guard(
+        targetPosition: Position? = null,
+        targetUnitId: String? = null,
+        append: Boolean = false,
+        cohortEscort: Boolean = false,
+        members: Set<String> = host.selectedIds,
+    ): ActionResult? = dispatch(members, ::canMove) { id ->
+        GuardAction(
+            actionId = host.nextActionId(),
+            actorPlayerId = host.localPlayerId,
+            unitId = id,
+            target = targetPosition,
+            targetUnitId = targetUnitId,
+            world = host.world,
+            cohortEscort = cohortEscort,
+            append = append,
+        )
+    }
+
+    fun patrol(
+        position: Position,
+        append: Boolean,
+        members: Set<String> = host.selectedIds,
+        cohortEscort: Boolean = false,
+    ): ActionResult? = dispatch(members, ::canMove) { id ->
+        PatrolAction(host.nextActionId(), host.localPlayerId, id, position, append, host.world, cohortEscort = cohortEscort)
+    }
+
+    fun stop(): ActionResult? = dispatch { id ->
+        StopAction(host.nextActionId(), host.localPlayerId, id, host.world)
+    }
+
+    fun unitAction(name: String, cancelQueued: Boolean = false, target: Position? = null): ActionResult? =
+        host.actionMenu.unitActions.singleOrNull { it.name == name }?.let {
+            val member = if (name == "launchNuke") nuclearLaunchMember(host.observation, host.selectedIds, cancelQueued)?.unitId
+            else host.selectedId
+            member?.let { id ->
+                host.submitAction(UnitAction(host.nextActionId(), host.localPlayerId, id, name, host.world, cancelQueued, target = target))
+            }
+        }
+
+    fun previewGroundAction(name: String, target: Position): GroundActionPreview? {
+        val obs = host.observation
+        val map = host.scenario.map
+        if (name == "transport-unload-target") {
+            if (!canTargetUnload()) return null
+            val selected = obs.units.singleOrNull { it.unitId == host.selectedId } ?: return null
+            val inBounds = target.x.isFinite() && target.y.isFinite() &&
+                target.x in 0.0..(map.widthTiles.toDouble() * map.tileWidth) &&
+                target.y in 0.0..(map.heightTiles.toDouble() * map.tileHeight)
+            return GroundActionPreview(selected.position, target, inBounds, 0.0, 0.0, 0.0)
+        }
+        if (!host.isOpen || host.actionMenu.unitActions.none { it.name == name && it.available && it.groundTargeted }) return null
+        val selected = if (name == "launchNuke") nuclearLaunchMember(obs, host.selectedIds)
+        else obs.units.singleOrNull { it.unitId == host.selectedId }
+        val definition = selected?.let { host.scenario.unitDefinitions.getValue(it.typeId) }
+        val source = if (name == "blink" && selected?.attachmentOverview != null) {
+            val overview = checkNotNull(selected.attachmentOverview)
+            val slot = overview.slots.singleOrNull { it.number == overview.selectedSlot } ?: return null
+            obs.units.singleOrNull { it.unitId == slot.unitId } ?: return null
+        } else selected ?: return null
+        val origin = source.position
+        if (name == "setRally") {
+            return GroundActionPreview(
+                origin,
+                target,
+                target.x.isFinite() && target.y.isFinite() &&
+                    target.x in 0.0..(map.widthTiles.toDouble() * map.tileWidth) &&
+                    target.y in 0.0..(map.heightTiles.toDouble() * map.tileHeight),
+                0.0,
+                0.0,
+                0.0,
+            )
+        }
+        val x = target.x.toFloat() - origin.x.toFloat()
+        val y = target.y.toFloat() - origin.y.toFloat()
+        val squared = x * x + y * y
+        if (name == "launchNuke") {
+            return GroundActionPreview(origin, target, squared.isFinite() && squared >= 260f * 260f && squared <= 9999f * 9999f)
+        }
+        val blink = name == "blink"
+        val sourceDefinition = host.scenario.unitDefinitions.getValue(source.typeId)
+        val launchProfile = if (blink) null else definition?.customActions?.actions?.singleOrNull { it.name == name }?.groundLaunch
+        val range = if (blink) (sourceDefinition.attachmentModule?.parentBlink ?: sourceDefinition.blink)?.range
+        else launchProfile?.range
+        if (range == null) return null
+        val (column, row) = if (blink) BlinkTarget.cell(target, map)
+        else floor(target.x / map.tileWidth).toInt() to floor(target.y / map.tileHeight).toInt()
+        val finite = target.x.toFloat().isFinite() && target.y.toFloat().isFinite() && squared.isFinite()
+        val inRange = finite && squared <= range * range
+        val inBounds = column in 0 until map.widthTiles && row in 0 until map.heightTiles
+        // ADR-015: Never consult authoritative static terrain on unexplored cells (`!cell.known`).
+        val knownCellBlocked = if (!inBounds) {
+            true
+        } else {
+            val cellIndex = row * map.widthTiles + column
+            if (!host.frame.isCellKnownAt(cellIndex)) {
+                false
+            } else if (blink) {
+                map.hoverBlocking.isBlocked(column, row)
+            } else {
+                when (launchProfile?.movementType) {
+                    MovementType.OVER_CLIFF -> map.overCliffBlocking.isBlocked(column, row)
+                    MovementType.OVER_CLIFF_WATER -> map.overCliffWaterBlocking.isBlocked(column, row)
+                    MovementType.WATER -> map.waterBlocking.isBlocked(column, row)
+                    MovementType.HOVER, null -> map.hoverBlocking.isBlocked(column, row)
+                    MovementType.AIR, MovementType.NONE -> false
+                    MovementType.LAND -> map.blocking.isBlocked(column, row)
+                }
+            }
+        }
+        val openGround = finite && inRange && inBounds && !knownCellBlocked
+        val occupied = openGround && obs.units.any { unit ->
+            unit.alive && host.scenario.unitDefinitions.getValue(unit.typeId).building?.let { building ->
+                (column to row) in ConstructionPlacement.footprint(
+                    map.widthTiles,
+                    map.heightTiles,
+                    map.tileWidth,
+                    map.tileHeight,
+                    unit.position,
+                    building.footprint,
+                    building.anchor,
+                ).cells
+            } == true
+        }
+        val valid = openGround && !occupied
+        val rejectionCode = when {
+            valid || !blink -> null
+            !finite -> "invalid-action-target"
+            !inRange -> "action-target-out-of-range"
+            else -> "action-target-impassable"
+        }
+        return GroundActionPreview(origin, target, valid, 0.0, range, 0.0, rejectionCode)
+    }
+
+    fun submarineDepth(surface: Boolean): ActionResult? =
+        host.actionMenu.depthAction?.takeIf { it.surface == surface }?.let {
+            host.submitAction(SubmarineDepthAction(host.nextActionId(), host.localPlayerId, checkNotNull(host.selectedId), surface, host.world))
+        }
+
+    fun amphibiousFlight(flying: Boolean): ActionResult? =
+        host.actionMenu.flightAction?.takeIf { it.flying == flying && it.available }?.let {
+            host.submitAction(AmphibiousFlightAction(host.nextActionId(), host.localPlayerId, checkNotNull(host.selectedId), flying, host.world))
+        }
+
+    fun unload(unloading: Boolean): ActionResult? {
+        val unitId = host.selectedId ?: return null
+        if (!unloading && pendingUnloadTargets.remove(unitId) != null) {
+            return host.submitAction(StopAction(host.nextActionId(), host.localPlayerId, unitId, host.world))
+        }
+        return host.actionMenu.transportAction?.takeIf { it.available && it.unloading == unloading }?.let {
+            pendingUnloadTargets.remove(unitId)
+            host.submitAction(UnloadAction(host.nextActionId(), host.localPlayerId, unitId, unloading, host.world))
+        }
+    }
+
+    fun unloadAt(position: Position, append: Boolean = false): ActionResult? {
+        if (!canTargetUnload()) return null
+        val unitId = host.selectedId ?: return null
+        val unit = host.observation.units.firstOrNull { it.unitId == unitId && it.alive } ?: return null
+        val tr = unit.transport ?: return null
+        if (append && unit.tasks.isNotEmpty()) {
+            return host.submitAction(UnloadAction(host.nextActionId(), host.localPlayerId, unitId, true, host.world, target = position, append = true))
+        }
+        val dist = hypot(position.x - unit.position.x, position.y - unit.position.y)
+        if (dist <= 24.0 && tr.canUnload) {
+            pendingUnloadTargets.remove(unitId)
+            return host.submitAction(UnloadAction(host.nextActionId(), host.localPlayerId, unitId, true, host.world))
+        }
+        pendingUnloadTargets.remove(unitId)
+        val moveRes = host.submitAction(MoveAction(host.nextActionId(), host.localPlayerId, unitId, position, host.world))
+        if (moveRes is ActionResult.Accepted) {
+            pendingUnloadTargets[unitId] = position
+        }
+        return moveRes
+    }
+
+    fun command(position: Position, append: Boolean = false, cohortEscort: Boolean = false): ActionResult? {
+        val obs = host.observation
+        val targetId = host.unitAt(position)
+        val target = obs.units.firstOrNull { it.unitId == targetId }
+        if (target != null && target.ownerPlayerId == host.localPlayerId) {
+            if (target.transport != null && host.selectedIds.any { it != target.unitId }) {
+                return dispatch { actor ->
+                    LoadAction(host.nextActionId(), host.localPlayerId, actor, target.unitId, LoadDirection.INTO, host.world, append = append)
+                }
+            }
+            if (obs.units.any { it.unitId in host.selectedIds && host.isControllable(it) && it.transport != null }) {
+                return dispatch { actor ->
+                    LoadAction(host.nextActionId(), host.localPlayerId, actor, target.unitId, LoadDirection.UP, host.world, append = append)
+                }
+            }
+        }
+        if (hasSelectedMaintainer() && target != null && maintenanceTarget(target, reclaim = false) &&
+            (target.constructionProgress < 1f || target.health!! < target.maxHealth!!)
+        ) {
+            return dispatch(applicable = { worker -> canMaintainTarget(worker, target, reclaim = false) }) { worker ->
+                RepairUnitAction(host.nextActionId(), host.localPlayerId, worker, target.unitId, host.world, append = append)
+            }
+        }
+        if (target != null && target.ownerPlayerId == host.localPlayerId && target.constructionProgress < 1f &&
+            hasSelectedConstructor(target.typeId)
+        ) {
+            return dispatch { worker ->
+                ResumeConstructionAction(host.nextActionId(), host.localPlayerId, worker, target.unitId, host.world, append = append)
+            }
+        }
+        return if (target != null && target.ownerPlayerId != host.localPlayerId) {
+            dispatch { actor ->
+                AttackAction(host.nextActionId(), host.localPlayerId, actor, target.unitId, host.world, append = append)
+            }
+        } else {
+            move(position, cohortEscort = cohortEscort, append = append)
+        }
+    }
+
+    fun processPendingUnloadsAfterPublish() {
+        if (pendingUnloadTargets.isEmpty()) return
+        val curUnitsById = host.frame.unitsById
+        val iter = pendingUnloadTargets.entries.iterator()
+        while (iter.hasNext()) {
+            val (uid, dest) = iter.next()
+            val unit = curUnitsById[uid]?.takeIf { it.alive }
+            val tr = unit?.transport
+            if (unit == null || tr == null || tr.passengerCount == 0 || tr.unloading) {
+                iter.remove()
+                continue
+            }
+            val dist = hypot(dest.x - unit.position.x, dest.y - unit.position.y)
+            if (dist <= 32.0) {
+                iter.remove()
+                if (tr.canUnload) {
+                    host.submitAction(UnloadAction(host.nextActionId(), host.localPlayerId, uid, true, host.world))
+                }
+            } else if (unit.moveTarget == null) {
+                iter.remove()
+            }
+        }
+    }
+
+    fun recordImmobileRejections(results: List<ActionResult>) {
+        if (results.isEmpty()) return
+        for (result in results) {
+            if (result is ActionResult.Rejected && result.error.code == "immobile-unit") {
+                val member = lastCommandBatch?.members?.firstOrNull { it.result.actionId == result.actionId } ?: continue
+                immobileMoveMembers += member.unitId
+                host.updateFeedback(result.error.code, rejected = true)
+            }
+        }
+    }
+
+    fun clear() {
+        pendingUnloadTargets.clear()
+        immobileMoveMembers.clear()
+    }
+
+    private fun dispatch(
+        selectionAtPress: Set<String> = host.selectedIds,
+        applicable: (UnitObservation) -> Boolean = host::isControllable,
+        moveGroup: GroupMoveRequest? = null,
+        action: (String) -> Action,
+    ): ActionResult? {
+        val members = selectionAtPress.sorted()
+        val revision = host.selectionRevision
+        val results = mutableListOf<SelectionCommandMember>()
+        var skipped = 0
+        arrivalCommandStep = host.nextStep
+        immobileMoveMembers.clear()
+        lastCommandBatch = null
+        val batchMulti = members.size > 1 && !host.evidence.capturesObservations
+        for (id in members) {
+            if (members.size > 1 && host.observation.units.none { it.unitId == id && applicable(it) }) {
+                skipped++
+                continue
+            }
+            pendingUnloadTargets.remove(id)
+            results += SelectionCommandMember(id, host.submitAction(action(id), moveGroup, deferPublish = batchMulti))
+        }
+        if (batchMulti && results.isNotEmpty()) {
+            host.publishFrameNow()
+        }
+        val batch = SelectionCommandBatch(results, skipped)
+        lastCommandBatch = batch
+        if (members.isEmpty()) {
+            host.updateFeedback("No selection", rejected = false)
+        } else if (members.size > 1) {
+            val summary = (if (batch.withoutDestination > 0) {
+                "Accepted ${batch.dispatched}, no destination ${batch.withoutDestination}, rejected ${batch.rejected}, skipped ${batch.skipped}"
+            } else if (batch.queueFull == members.size) {
+                "construction-queue-full"
+            } else if (batch.queueFull > 0) {
+                "Added ${batch.added}, queue full ${batch.queueFull}, rejected ${batch.rejected}, skipped ${batch.skipped}"
+            } else {
+                "Accepted ${batch.accepted}, rejected ${batch.rejected}, skipped ${batch.skipped}"
+            }) + results.mapNotNull { (it.result as? ActionResult.Rejected)?.error?.code }
+                .distinct().joinToString(", ", prefix = "; ")
+            host.updateFeedback(summary, rejected = batch.rejected > 0)
+        }
+        host.evidence.record("selection-command") {
+            mapOf(
+                "accepted" to batch.accepted,
+                "added" to batch.added,
+                "queueFull" to batch.queueFull,
+                "rejected" to batch.rejected,
+                "skipped" to batch.skipped,
+                "withoutDestination" to batch.withoutDestination,
+                "selectionRevision" to revision,
+                "selectionAtPress" to members,
+                "members" to results.map { mapOf("unitId" to it.unitId, "result" to it.result.fields()) },
+            )
+        }
+        return results.lastOrNull()?.result
+    }
+
+    private fun hasSelectedConstructor(typeId: String): Boolean = host.isOpen &&
+        (host.scenario.nukesEnabled || host.scenario.unitDefinitions[typeId]?.nuclearSilo == null) &&
+        host.observation.units.any { unit ->
+            unit.unitId in host.selectedIds && host.isControllable(unit) &&
+                typeId in host.scenario.unitDefinitions.getValue(unit.typeId).builder?.buildingTypeIds.orEmpty()
+        }
+
+    private fun hasSelectedNativeMaintainer(): Boolean = host.isOpen && host.observation.units.any { unit ->
+        unit.unitId in host.selectedIds && host.isControllable(unit) &&
+            host.scenario.unitDefinitions.getValue(unit.typeId).maintenance != null
+    }
+
+    private fun maintenanceTarget(target: UnitObservation, reclaim: Boolean, explicit: Boolean = false): Boolean =
+        host.observation.units.any { it.unitId in host.selectedIds && canMaintainTarget(it, target, reclaim, explicit) }
+
+    private fun canMaintainTarget(
+        worker: UnitObservation,
+        target: UnitObservation,
+        reclaim: Boolean,
+        explicit: Boolean = false,
+    ): Boolean {
+        if (!host.isControllable(worker) || worker.carriedBy != null || worker.constructionProgress < 1f ||
+            worker.unitId == target.unitId || !target.alive || target.carriedBy != null ||
+            target.attachment != null || target.health == null
+        ) return false
+        val workerType = host.scenario.unitDefinitions.getValue(worker.typeId)
+        val targetType = host.scenario.unitDefinitions.getValue(target.typeId)
+        val stockBuilding = host.scenario.maintenanceContract?.basePrices?.containsKey(target.typeId) == true
+        if (workerType.maintenance == null) {
+            return worker.typeId == "builder" && workerType.builder != null && target.ownerPlayerId == host.localPlayerId &&
+                targetType.building != null && stockBuilding
+        }
+        val authored = workerType.authoredMaintenance
+        if (reclaim) {
+            return authored?.canReclaim != false && target.ownerPlayerId == host.localPlayerId &&
+                (targetType.build != null || targetType.construction != null || targetType.reclaimPrice != null || stockBuilding)
+        }
+        val ownTeam = host.scenario.players.single { it.playerId == host.localPlayerId }.teamId
+        val friendly = target.ownerPlayerId == host.localPlayerId || ownTeam != null &&
+            host.scenario.players.single { it.playerId == target.ownerPlayerId }.teamId == ownTeam
+        return authored?.let { friendly && it.canRepair(targetType) } ?: (explicit || friendly)
+    }
+
+    private fun canMove(unit: UnitObservation): Boolean = host.isControllable(unit) && unit.carriedBy == null &&
+        host.scenario.unitDefinitions.getValue(unit.typeId).movement.type != MovementType.NONE
+
+    private fun hasCombatWeapon(unit: UnitObservation): Boolean {
+        val def = host.scenario.unitDefinitions.getValue(unit.typeId)
+        if (def.combat != null) return true
+        val slots = unit.attachmentOverview?.slots ?: return false
+        return slots.any { slot -> host.scenario.unitDefinitions[slot.typeId]?.combat != null }
+    }
+}
