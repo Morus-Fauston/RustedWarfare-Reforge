@@ -25,8 +25,9 @@ class TurretIdleTransactionTest {
             var comparedFrames = 0
             fun capture(index: Int) {
                 val context = worlds[index]
-                for (player in listOf("p1", "p2")) sinks[index].record("observation", mapOf(
-                    "sample" to context.observePlayer(context.world, player).fields()))
+                for (player in listOf("p1", "p2")) sinks[index].record("observation") {
+                    mapOf("sample" to context.observePlayer(context.world, player).fields())
+                }
             }
             fun equalFrames() {
                 assertEquals(host(worlds[1].observe()), host(worlds[0].observe()))

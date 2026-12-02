@@ -4,7 +4,6 @@ import com.badlogic.gdx.Input
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g2d.Batch
 import com.badlogic.gdx.graphics.g2d.BitmapFont
-import com.badlogic.gdx.graphics.g2d.GlyphLayout
 import com.badlogic.gdx.graphics.g2d.TextureRegion
 import com.badlogic.gdx.math.Rectangle
 import com.badlogic.gdx.scenes.scene2d.Actor
@@ -53,7 +52,7 @@ internal class MatchSettlementOverlay(
     private val theme: UiTheme get() = themeProvider.currentTheme()
     private val colors: UiThemeColors get() = theme.colors
     private val outGame: UiThemeOutGameColors get() = theme.outGame
-    private val glyphLayout = GlyphLayout()
+    private val drawPrimitives = HudDrawPrimitives()
 
     var phase: SettlementOverlayPhase = SettlementOverlayPhase.HIDDEN
         private set
@@ -455,8 +454,7 @@ internal class MatchSettlementOverlay(
 
         val headCy = headY + HEAD_H * 0.5f
         val hFont = headerFont()
-        glyphLayout.setText(hFont, title)
-        val titleW = glyphLayout.width
+        val titleW = drawPrimitives.measureWidth(hFont, title)
         val titleColor = when (tone) {
             SettlementBannerTone.VICTORY -> outGame.textStrong
             SettlementBannerTone.DEFEAT, SettlementBannerTone.ELIMINATED -> colors.foe
@@ -470,7 +468,7 @@ internal class MatchSettlementOverlay(
             )
         }
         val durationSec = ((outcome.finishedAtTime ?: session.observation.simulationTime).coerceAtLeast(0.0)).toLong()
-        val durStr = String.format(java.util.Locale.ROOT, "%02d:%02d", durationSec / 60L, durationSec % 60L)
+        val durStr = HudFormatters.formatClockMmSs(durationSec)
         drawTextRight(batch, creditsFont(), durStr, sheet.x + sheet.width - 22f, headCy, colors.text, alpha)
 
         // 8-column table (Demo table.rtbl)
@@ -627,8 +625,8 @@ internal class MatchSettlementOverlay(
     private fun computeCollapsedBarRect(): Rectangle {
         val outcome = activeSession?.matchOutcome
         val title = if (activeSession != null && outcome != null) reportSheetTitle(resolveTone(activeSession!!, outcome), language) else ""
-        glyphLayout.setText(commandFont(), title)
-        val w = (12f + glyphLayout.width + 12f + 86f + 6f).coerceAtLeast(156f)
+        val titleWidth = drawPrimitives.measureWidth(commandFont(), title)
+        val w = (12f + titleWidth + 12f + 86f + 6f).coerceAtLeast(156f)
         val h = 34f
         val y = (systemBarBottomY - 6f - h).coerceAtLeast(40f)
         return Rectangle(UiTokens.SCREEN_MARGIN, y, w, h)
@@ -707,8 +705,8 @@ internal class MatchSettlementOverlay(
         return UiStrings.get("settlement.status.active", lang) to col
     }
 
-    private fun formatInt(v: Int): String = String.format(java.util.Locale.US, "%,d", v)
-    private fun formatLong(v: Long): String = String.format(java.util.Locale.US, "%,d", v)
+    private fun formatInt(v: Int): String = HudFormatters.formatGroupedInt(v)
+    private fun formatLong(v: Long): String = HudFormatters.formatGroupedLong(v)
 
     private fun heroFont(): BitmapFont = fontsProvider()?.title ?: fallbackFontProvider()
     private fun headerFont(): BitmapFont = fontsProvider()?.title ?: fallbackFontProvider()
@@ -718,53 +716,25 @@ internal class MatchSettlementOverlay(
     private fun monoFont(): BitmapFont = fontsProvider()?.countMono ?: fallbackFontProvider()
     private fun creditsFont(): BitmapFont = fontsProvider()?.creditsMono ?: fallbackFontProvider()
 
-    private fun ellipsize(font: BitmapFont, text: String, maxW: Float): String {
-        glyphLayout.setText(font, text)
-        if (glyphLayout.width <= maxW || text.length <= 2) return text
-        var end = text.length - 1
-        while (end > 1) {
-            val cand = text.substring(0, end) + "…"
-            glyphLayout.setText(font, cand)
-            if (glyphLayout.width <= maxW) return cand
-            end--
-        }
-        return text.take(1) + "…"
-    }
+    private fun ellipsize(font: BitmapFont, text: String, maxW: Float): String =
+        drawPrimitives.ellipsize(font, text, maxW)
 
-    private fun fillRect(batch: Batch, white: TextureRegion, x: Float, y: Float, w: Float, h: Float, col: Color, alpha: Float) {
-        if (w <= 0f || h <= 0f) return
-        batch.setColor(col.r, col.g, col.b, col.a * alpha)
-        batch.draw(white, x, y, w, h)
-    }
+    private fun fillRect(batch: Batch, white: TextureRegion, x: Float, y: Float, w: Float, h: Float, col: Color, alpha: Float) =
+        drawPrimitives.fillRect(batch, white, x, y, w, h, col, alpha)
 
-    private fun strokeRect(batch: Batch, white: TextureRegion, x: Float, y: Float, w: Float, h: Float, col: Color, alpha: Float) {
-        if (w <= 0f || h <= 0f) return
-        batch.setColor(col.r, col.g, col.b, col.a * alpha)
-        batch.draw(white, x, y, w, 1f)
-        batch.draw(white, x, y + h - 1f, w, 1f)
-        batch.draw(white, x, y, 1f, h)
-        batch.draw(white, x + w - 1f, y, 1f, h)
-    }
+    private fun strokeRect(batch: Batch, white: TextureRegion, x: Float, y: Float, w: Float, h: Float, col: Color, alpha: Float) =
+        drawPrimitives.strokeRect(batch, white, x, y, w, h, col, alpha)
 
     private fun drawTextLeft(batch: Batch, font: BitmapFont, text: String, x: Float, centerY: Float, col: Color, alpha: Float) {
-        glyphLayout.setText(font, text)
-        font.setColor(col.r, col.g, col.b, col.a * alpha)
-        font.draw(batch, text, x, centerY + glyphLayout.height * 0.5f)
-        font.setColor(1f, 1f, 1f, 1f)
+        drawPrimitives.drawTextLeft(batch, font, text, x, centerY, col, alpha)
     }
 
     private fun drawTextRight(batch: Batch, font: BitmapFont, text: String, rightX: Float, centerY: Float, col: Color, alpha: Float) {
-        glyphLayout.setText(font, text)
-        font.setColor(col.r, col.g, col.b, col.a * alpha)
-        font.draw(batch, text, rightX - glyphLayout.width, centerY + glyphLayout.height * 0.5f)
-        font.setColor(1f, 1f, 1f, 1f)
+        drawPrimitives.drawTextRight(batch, font, text, rightX, centerY, col, alpha)
     }
 
     private fun drawTextCenter(batch: Batch, font: BitmapFont, text: String, centerX: Float, centerY: Float, col: Color, alpha: Float) {
-        glyphLayout.setText(font, text)
-        font.setColor(col.r, col.g, col.b, col.a * alpha)
-        font.draw(batch, text, centerX - glyphLayout.width * 0.5f, centerY + glyphLayout.height * 0.5f)
-        font.setColor(1f, 1f, 1f, 1f)
+        drawPrimitives.drawTextCenter(batch, font, text, centerX, centerY, col, alpha)
     }
 
     private class ModalButtonActor(private val onClick: () -> Unit) : Actor() {

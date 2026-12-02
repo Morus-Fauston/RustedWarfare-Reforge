@@ -2,8 +2,6 @@ package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
 import com.rustedwarfare.reforge.core.sim.UnitObservation
-import java.text.NumberFormat
-import java.util.Locale
 import kotlin.math.roundToInt
 
 enum class HudStatStyle {
@@ -110,10 +108,7 @@ object HudSidebarProjection {
     }
 
     /** Formats credits with thousands separator (e.g. "$1,450"). */
-    fun formatCredits(amount: Long): String {
-        val nf = NumberFormat.getIntegerInstance(Locale.US)
-        return "$" + nf.format(amount)
-    }
+    fun formatCredits(amount: Long): String = HudFormatters.formatPrice(amount)
 
     /** Formats a player display title for non-local units (e.g. "玩家 2 · 敌方" / "AI 2 · 盟友" / "Player 2 · Enemy"). */
     fun formatForeignOwnerSubtitle(
@@ -132,21 +127,43 @@ object HudSidebarProjection {
         return "$playerLabel · ${UiStrings.get(relationKey, language)}"
     }
 
-    /** Builds a pure immutable HUD snapshot from the current authorized [SandboxSession] state. */
+    /** Builds a pure immutable HUD snapshot from the current authorized [MatchViewSnapshot] / [SandboxSession] state. */
     fun project(
-        session: SandboxSession,
+        session: MatchViewSnapshot,
         menuOpen: Boolean,
         simPaused: Boolean,
         activeRate: OfflineRate,
         language: UiLanguage = UiStrings.currentLanguage,
     ): HudSnapshot {
         val obs = session.observation
-        val menu = session.actionMenu
-        val balance = menu.balance ?: menu.credits?.toLong() ?: obs.balance ?: obs.credits?.toLong() ?: 0L
         val selectedIds = session.selectedIds
         val primaryId = session.selectedId
-        val selectedUnits = obs.units.filter { it.alive && it.unitId in selectedIds }
-        val primary = obs.units.firstOrNull { it.alive && it.unitId == primaryId } ?: selectedUnits.firstOrNull()
+        if (selectedIds.isEmpty() && primaryId == null) {
+            val balance = obs.balance ?: obs.credits?.toLong() ?: 0L
+            return HudSnapshot(
+                creditsText = formatCredits(balance),
+                typeChips = null,
+                selectionCard = null,
+                cargoSection = null,
+                queueSection = null,
+                showActionsSection = false,
+                menuOpen = menuOpen,
+                simPaused = simPaused,
+                activeRate = activeRate,
+                language = language,
+                canSurrender = session.canSurrender,
+            )
+        }
+
+        val unitsById = session.unitsById
+        val selectedUnits = ArrayList<UnitObservation>(selectedIds.size)
+        for (id in selectedIds) {
+            val u = unitsById[id]
+            if (u != null && u.alive) selectedUnits.add(u)
+        }
+        val primary = (primaryId?.let { unitsById[it]?.takeIf { u -> u.alive } }) ?: selectedUnits.firstOrNull()
+        val menu = session.actionMenu
+        val balance = menu.balance ?: menu.credits?.toLong() ?: obs.balance ?: obs.credits?.toLong() ?: 0L
 
         if (primary == null) {
             return HudSnapshot(
@@ -168,17 +185,17 @@ object HudSidebarProjection {
         val typeChips = buildTypeChips(selectedUnits, primary.typeId) { typeId ->
             session.localizedUnitTitle(typeId, language, panel = true)
         }
-        val distinctTypes = selectedUnits.map { it.typeId }.distinct()
+        val hasMultipleTypes = typeChips != null
         val countText = when {
             selectedUnits.size <= 1 -> "×1"
-            distinctTypes.size > 1 -> UiStrings.format("selected", "N" to selectedUnits.size, language = language)
+            hasMultipleTypes -> UiStrings.format("selected", "N" to selectedUnits.size, language = language)
             else -> "×${selectedUnits.size}"
         }
         val displayName = session.localizedUnitTitle(primary.typeId, language, panel = false)
 
         // Resolve attached shield/energy states generically when chassis mounts modules (zero unit-ID hardcoding)
         val attachedUnits = primary.attachmentOverview?.slots?.mapNotNull { slot ->
-            obs.units.firstOrNull { it.alive && it.unitId == slot.unitId }
+            unitsById[slot.unitId]?.takeIf { it.alive }
         }.orEmpty()
         val effectiveShield = resolveEffectiveShield(primary.shield, attachedUnits)
         val effectiveEnergy = primary.energy ?: attachedUnits.firstOrNull { it.energy != null }?.energy
@@ -284,7 +301,7 @@ object HudSidebarProjection {
             subtitleIsWarning = subWarn,
             subtitleIsIncome = subIncome,
             isEnemyOrNeutral = !isOwn,
-            ownerStripeRgb = if (!isOwn) session.renderResources.playerColorRgb(primary.ownerPlayerId) else null,
+            ownerStripeRgb = if (!isOwn) session.playerColorRgb(primary.ownerPlayerId) else null,
             statBars = bars,
         )
 
@@ -295,13 +312,12 @@ object HudSidebarProjection {
             buildStockpileSection(primary, session)
         } else null
         val queueSection = if (isOwn && primary.constructionProgress >= 1f) {
-            buildQueueSection(menu, primary, obs.units)
+            buildQueueSection(menu, primary, unitsById)
         } else null
         val hasActions = isOwn && (
             session.canPatrol ||
                 session.canCancelConstruction() ||
                 primary.attachmentOverview != null ||
-                menu.battleActions().isNotEmpty() ||
                 menu.production.isNotEmpty() ||
                 menu.construction.isNotEmpty() ||
                 menu.upgrades.isNotEmpty() ||
@@ -350,7 +366,7 @@ object HudSidebarProjection {
 
     internal fun resolveUnitStateSubtitle(
         primary: UnitObservation,
-        session: SandboxSession,
+        session: MatchViewSnapshot,
         language: UiLanguage,
     ): String? {
         primary.submarine?.let { sub ->
@@ -376,7 +392,7 @@ object HudSidebarProjection {
 
     internal fun buildStockpileSection(
         primary: UnitObservation,
-        session: SandboxSession,
+        session: MatchViewSnapshot,
     ): HudStockpileSection? {
         val current = primary.unitActions?.stockpile ?: return null
         val selectedSlotId = primary.attachmentOverview?.selectedSlot?.let { num ->
@@ -450,10 +466,25 @@ object HudSidebarProjection {
         )
     }
 
+    private val EMPTY_QUEUE_SLOTS: List<HudQueueSlot> =
+        java.util.Collections.unmodifiableList(List(MAX_QUEUE_SLOTS) { HudQueueSlot(typeId = null, progress = null, count = 0) })
+
+    internal fun buildQueueSection(
+        menu: ActionMenuView,
+        primary: UnitObservation?,
+        unitsById: Map<String, UnitObservation>,
+    ): HudQueueSection? = buildQueueSectionInternal(menu, primary) { tid -> unitsById[tid] }
+
     internal fun buildQueueSection(
         menu: ActionMenuView,
         primary: UnitObservation? = null,
         visibleUnits: List<UnitObservation> = emptyList(),
+    ): HudQueueSection? = buildQueueSectionInternal(menu, primary) { tid -> visibleUnits.firstOrNull { it.unitId == tid } }
+
+    private inline fun buildQueueSectionInternal(
+        menu: ActionMenuView,
+        primary: UnitObservation?,
+        lookupUnit: (String) -> UnitObservation?,
     ): HudQueueSection? {
         val fq = menu.factoryQueue
         if (fq != null && fq.items.isNotEmpty()) {
@@ -488,21 +519,19 @@ object HudSidebarProjection {
             )
         }
         // Builder construction / build task queue (HUD Spec §5.3: label "施工" / "Build")
-        if (primary != null) {
+        if (primary != null && primary.tasks.isNotEmpty()) {
             val buildTasks = primary.tasks.filter {
                 it.kind == com.rustedwarfare.reforge.core.sim.UnitTaskKind.BUILD ||
                     it.kind == com.rustedwarfare.reforge.core.sim.UnitTaskKind.CONSTRUCT
             }
             if (buildTasks.isNotEmpty()) {
                 val typeIds = buildTasks.mapNotNull { task ->
-                    task.buildingTypeId ?: task.targetUnitId?.let { tid ->
-                        visibleUnits.firstOrNull { it.unitId == tid }?.typeId
-                    }
+                    task.buildingTypeId ?: task.targetUnitId?.let { tid -> lookupUnit(tid)?.typeId }
                 }
                 if (typeIds.isNotEmpty()) {
                     val headTargetId = buildTasks.first().targetUnitId ?: primary.constructionTargetId
                     val headProgress = headTargetId?.let { tid ->
-                        visibleUnits.firstOrNull { it.unitId == tid }?.constructionProgress?.coerceIn(0f, 1f)
+                        lookupUnit(tid)?.constructionProgress?.coerceIn(0f, 1f)
                     } ?: 0f
                     return HudQueueSection(
                         labelKey = "build",
@@ -514,23 +543,22 @@ object HudSidebarProjection {
             }
         }
         // Permanent empty queue row for queue-capable finished own units so repeated clicks never shift action buttons (UI-P003 §3.1)
-        val emptySlots = List(MAX_QUEUE_SLOTS) { HudQueueSlot(typeId = null, progress = null, count = 0) }
         return when {
             menu.production.isNotEmpty() || menu.factoryQueue != null -> HudQueueSection(
                 labelKey = "queue",
-                slots = emptySlots,
+                slots = EMPTY_QUEUE_SLOTS,
                 progressPercent = null,
                 kind = HudQueueKind.PRODUCTION,
             )
             menu.construction.isNotEmpty() -> HudQueueSection(
                 labelKey = "build",
-                slots = emptySlots,
+                slots = EMPTY_QUEUE_SLOTS,
                 progressPercent = null,
                 kind = HudQueueKind.BUILD,
             )
             menu.upgrades.isNotEmpty() -> HudQueueSection(
                 labelKey = "upgradeQ",
-                slots = emptySlots,
+                slots = EMPTY_QUEUE_SLOTS,
                 progressPercent = null,
                 kind = HudQueueKind.UPGRADE,
             )

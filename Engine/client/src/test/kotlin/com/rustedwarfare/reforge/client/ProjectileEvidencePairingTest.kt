@@ -57,7 +57,7 @@ class ProjectileEvidencePairingTest {
                 val context = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene(kind, swapped))).context
                 val rows = mutableListOf<Map<String, Any?>>()
                 val sink = ClientEvidence { event, values -> assertEquals("observation", event); rows += values }
-                fun capture() = sink.record("observation", mapOf("sample" to context.observePlayer(context.world, "p1").fields()))
+                fun capture() = sink.record("observation") { mapOf("sample" to context.observePlayer(context.world, "p1").fields()) }
                 try {
                     capture()
                     repeat(if (kind == "event-only") 1 else 18) { step ->

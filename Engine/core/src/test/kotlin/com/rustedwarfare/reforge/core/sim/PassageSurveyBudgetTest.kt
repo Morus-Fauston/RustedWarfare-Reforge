@@ -111,10 +111,10 @@ class PassageSurveyBudgetTest {
                 .apply { isAccessible = true }
             val retryStep = requireNotNull(wallGroup.completedStep) + 1 + ROUTE_RETRY_TICKS
             fun recover(budget: PathWorkBudget) = retry.invoke(ctx, map, retryStep, emptySet<String>(), emptySet<String>(), budget)
-            state.noFogPlanning.clear()
+            state.terrainSpace.reset()
             recover(PathWorkBudget(0))
             assertEquals(listOf(1, 1), drivers.map { it.pathPoints.size })
-            kotlin.test.assertTrue(state.noFogPlanning.isEmpty(), "Exhausted wall service rebuilt the terrain")
+            kotlin.test.assertTrue(state.terrainSpace.isNoFogEmptyForTest(), "Exhausted wall service rebuilt the terrain")
             val available = PathWorkBudget(512)
             recover(available)
             assertEquals(listOf(2, 2), drivers.map { it.pathPoints.size })

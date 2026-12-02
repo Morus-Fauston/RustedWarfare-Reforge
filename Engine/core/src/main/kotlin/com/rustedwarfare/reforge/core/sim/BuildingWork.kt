@@ -21,8 +21,16 @@ internal interface BuildingWorkAccess {
     fun construct(ownerPlayerId: String, typeId: String, position: Position, nonce: String,
                   paidLedger: ProductionLedger): ConstructionRegistration
 }
-internal data class BuildingWorkFrame(val input: Scenario, val units: Map<String, MutableUnit>, val step: Step,
-    val view: VisionSnapshot?, val access: BuildingWorkAccess, val faultHook: ((MutableUnit) -> Unit)? = null)
+internal data class BuildingWorkFrame(
+    val input: Scenario,
+    val units: Map<String, MutableUnit>,
+    val step: Step,
+    val view: VisionSnapshot?,
+    val access: BuildingWorkAccess,
+    val faultHook: ((MutableUnit) -> Unit)? = null,
+    val buildingTerrain: BuildingTerrain? = null,
+    val spatialIndex: WorldSpatialIndex? = null,
+)
 internal data class BuildingWorkChange(val work: BuildingWork, val ledger: ProductionLedger,
     val upgrades: OrdinaryUpgrades?, val created: MutableUnit? = null, val events: List<Event> = emptyList(),
     val reclaimedUnitId: String? = null)
@@ -566,26 +574,72 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
         val mobile = definition.building == null
         if (mobile && view != null && !canSeeMobilePlacement(position, definition, input, view))
             return BuildingWorkChange(this, ledger, upgrades)
-        val live = frame.units.values.filter { it.alive && it.definition.building != null }
         val poolAtCenter = input.map.isResourcePool(MapBounds.cell(position.x, input.map.tileWidth, input.map.widthTiles),
             MapBounds.cell(position.y, input.map.tileHeight, input.map.heightTiles))
         val terrainBlocked = if (building.requiresResourcePool) !poolAtCenter else
             cells.any { input.map.isFoundationBlocked(it.first, it.second, definition.foundationMovementType) }
-        val mobileContact = mobile && frame.units.values.any { other ->
-            other !== worker && other.alive && other.carriedBy == null && other.attachment == null && ConstructionPlacement.mobileOverlaps(
-                position, definition.radius, other.position, other.definition.radius, other.definition.building != null)
+        val spIdx = frame.spatialIndex
+        val mobileContact = if (!mobile) false else if (spIdx != null) {
+            var maxOtherR = 0.0
+            for (def in input.unitDefinitions.values) {
+                if (def.radius > maxOtherR) maxOtherR = def.radius
+            }
+            val queryR = maxOf(16.0, definition.radius + maxOtherR + 4.0)
+            var hit = false
+            spIdx.forEachInAllLayersCenterBoxUnordered(position, queryR) { other ->
+                if (!hit && other !== worker && other.alive && other.carriedBy == null && other.attachment == null &&
+                    ConstructionPlacement.mobileOverlaps(
+                        position, definition.radius, other.position, other.definition.radius, other.definition.building != null,
+                    )
+                ) {
+                    hit = true
+                }
+            }
+            hit
+        } else {
+            frame.units.values.any { other ->
+                other !== worker && other.alive && other.carriedBy == null && other.attachment == null && ConstructionPlacement.mobileOverlaps(
+                    position, definition.radius, other.position, other.definition.radius, other.definition.building != null)
+            }
+        }
+        val bldTerrain = frame.buildingTerrain
+        val buildingPlacementBlocked = if (bldTerrain != null) {
+            cells.any { (c, r) -> bldTerrain.isPlacementCellOccupied(c, r) }
+        } else {
+            frame.units.values.any { other ->
+                other.alive && other.definition.building?.let { profile ->
+                    BuildingTerrain.footprint(input.map, other.position, profile.placementFootprint,
+                        profile.anchor, clipToMap = true).any { it in cells }
+                } == true
+            }
         }
         val blocked = cells.isEmpty() || !ConstructionPlacement.contains(input.map.widthTiles, input.map.heightTiles,
             input.map.tileWidth, input.map.tileHeight, position, definition.radius) ||
-            terrainBlocked || mobileContact || live.any { other ->
-                val profile = checkNotNull(other.definition.building)
-                BuildingTerrain.footprint(input.map, other.position, profile.placementFootprint,
-                    profile.anchor, clipToMap = true).any { it in cells }
+            terrainBlocked || mobileContact || buildingPlacementBlocked
+        val reused = if (blocked && !mobile) {
+            val maxReuseDist = definition.radius * 2.0
+            val maxReuseSq = maxReuseDist * maxReuseDist
+            if (spIdx != null) {
+                var earliestMatch: MutableUnit? = null
+                spIdx.forEachInAllLayersCenterBoxUnordered(position, maxReuseDist + 4.0) { other ->
+                    if (other.alive && other.definition.building != null &&
+                        other.ownerPlayerId == worker.ownerPlayerId && other.typeId == definition.id &&
+                        ScreenPlane.distanceSquared(position, other.position) < maxReuseSq
+                    ) {
+                        val prev = earliestMatch
+                        if (prev == null || other.updateKey < prev.updateKey) {
+                            earliestMatch = other
+                        }
+                    }
+                }
+                earliestMatch
+            } else {
+                frame.units.values.firstOrNull { other ->
+                    other.alive && other.definition.building != null &&
+                        other.ownerPlayerId == worker.ownerPlayerId && other.typeId == definition.id &&
+                        ScreenPlane.distanceSquared(position, other.position) < maxReuseSq
+                }
             }
-        val reused = if (blocked) live.firstOrNull { other ->
-            !mobile && other.ownerPlayerId == worker.ownerPlayerId && other.typeId == definition.id &&
-                ScreenPlane.distanceSquared(position, other.position) <
-                    (definition.radius + other.definition.radius) * (definition.radius + other.definition.radius)
         } else null
         if (blocked && reused == null) return unavailable(worker, ledger, upgrades)
         var paid = ledger

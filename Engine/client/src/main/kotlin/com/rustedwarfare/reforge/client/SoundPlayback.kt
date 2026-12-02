@@ -48,7 +48,7 @@ class SoundPlayback internal constructor(initial: AuthorizedSoundBatch, private 
     init {
         try {
             for (sound in resources.sounds.values) if (sound.path !in sounds) sounds[sound.path] = factory.load(sound)
-            evidence.recordWhenEnabled("sound-objects-ready") { mapOf("objects" to sounds.size,
+            evidence.record("sound-objects-ready") { mapOf("objects" to sounds.size,
                 "resources" to resources.sounds.mapKeys { it.key.value }.mapValues { (_, sound) ->
                     mapOf("path" to sound.path.toString(), "sha256" to sound.sha256) }) }
         } catch (failure: Exception) {
@@ -69,20 +69,42 @@ class SoundPlayback internal constructor(initial: AuthorizedSoundBatch, private 
             val prepared = resources.sounds.getValue(resource)
             // Admission is already complete. Aliases share the accepted fixed file and backend object.
             if (!played.add(prepared.path)) continue
-            val fields = mapOf("eventId" to event.value, "resourceId" to resource.value,
-                "path" to prepared.path.toString(), "sha256" to prepared.sha256,
-                "volume" to request.volume, "pitch" to request.pitch, "pan" to 0f,
-                "step" to batch.stepIndex, "serial" to batch.serial, "frame" to frame)
             try {
                 val gain = volumeMultiplierProvider().takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: 1f
                 val voice = sounds.getValue(prepared.path).play((request.volume * gain).coerceIn(0f, 1f), request.pitch)
                 check(voice >= 0) { "Audio backend rejected the playback request" }
-                evidence.record("sound-play-requested", fields + ("voice" to voice))
+                evidence.record("sound-play-requested") {
+                    soundPlayFields(event, resource, prepared, request.volume, request.pitch, batch, frame) + ("voice" to voice)
+                }
             } catch (failure: Exception) {
-                evidence.record("sound-play-failed", fields + ("message" to (failure.message ?: failure.javaClass.name)))
+                evidence.record("sound-play-failed") {
+                    soundPlayFields(event, resource, prepared, request.volume, request.pitch, batch, frame) +
+                        ("message" to (failure.message ?: failure.javaClass.name))
+                }
             }
         }
     }
+
+    private fun soundPlayFields(
+        event: ResourceId,
+        resource: ResourceId,
+        prepared: PreparedResourceSound,
+        volume: Float,
+        pitch: Float,
+        batch: AuthorizedSoundBatch,
+        currentFrame: Long,
+    ): Map<String, Any?> = mapOf(
+        "eventId" to event.value,
+        "resourceId" to resource.value,
+        "path" to prepared.path.toString(),
+        "sha256" to prepared.sha256,
+        "volume" to volume,
+        "pitch" to pitch,
+        "pan" to 0f,
+        "step" to batch.stepIndex,
+        "serial" to batch.serial,
+        "frame" to currentFrame,
+    )
 
     override fun close() {
         if (closed) return
@@ -93,7 +115,7 @@ class SoundPlayback internal constructor(initial: AuthorizedSoundBatch, private 
             try { cleanup() } catch (failure: Exception) { if (first == null) first = failure else first.addSuppressed(failure) }
         }
         sounds.clear()
-        evidence.recordWhenEnabled("sound-objects-closed") { mapOf("objects" to count, "cleanupPassed" to (first == null)) }
+        evidence.record("sound-objects-closed") { mapOf("objects" to count, "cleanupPassed" to (first == null)) }
         first?.let { throw it }
     }
 }

@@ -84,6 +84,7 @@ internal object UnitRegistration {
             initialTypeIdOverride, UnitAttachments.position(parent, slot), UnitAttachments.heading(parent, slot), parent.height)
         return register(state, input, spawn, identity.objectId, identity.updateKey, identity = identity) { child ->
             child.attachment = AttachmentBinding(parent.unitId, slot)
+            state.attachedUnitIds.add(child.unitId)
         }
     }
 

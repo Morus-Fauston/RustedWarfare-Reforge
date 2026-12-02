@@ -31,7 +31,7 @@ class CombatActorEvidenceTest {
             val context = assertIs<InitResult.Accepted>(SimulationContext.initialize(input(lethal))).context
             val rows = mutableListOf<Pair<String, Map<String, Any?>>>()
             val sink = ClientEvidence { kind, values -> rows += kind to values }
-            fun capture() = sink.record("observation", mapOf("sample" to context.observePlayer(context.world, "p1").fields()))
+            fun capture() = sink.record("observation") { mapOf("sample" to context.observePlayer(context.world, "p1").fields()) }
             try {
                 capture()
                 context.submit(SelectAction("queued", "p1", "b", context.world, 40))
@@ -44,8 +44,8 @@ class CombatActorEvidenceTest {
                     MoveAction("move", "p1", "b", Position(350.0, 330.0), context.world),
                     AttackAction("attack", "p1", "b", "a", context.world))) {
                     val result = assertIs<ActionResult.Rejected>(context.submit(action))
-                    sink.record("action", mapOf("type" to action.javaClass.simpleName,
-                        "actorPlayerId" to action.actorPlayerId, "unitId" to action.unitId, "result" to result.fields()))
+                    sink.record("action") { mapOf("type" to action.javaClass.simpleName,
+                        "actorPlayerId" to action.actorPlayerId, "unitId" to action.unitId, "result" to result.fields()) }
                     capture()
                 }
                 context.advance(Step(40, 1.0, "sim-tick"))

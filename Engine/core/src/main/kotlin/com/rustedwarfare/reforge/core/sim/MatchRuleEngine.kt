@@ -1,27 +1,20 @@
 package com.rustedwarfare.reforge.core.sim
 
 import com.rustedwarfare.reforge.core.content.FactoryExitProfile
+import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.UnitDefinition
-import com.rustedwarfare.reforge.core.content.siteConstruction
 import com.rustedwarfare.reforge.core.knowledge.AutomaticVision
 import com.rustedwarfare.reforge.core.knowledge.PlayerTerrainKnowledge
+import com.rustedwarfare.reforge.core.knowledge.QuantizedVisionSource
+import com.rustedwarfare.reforge.core.knowledge.VisionGeometry
 import com.rustedwarfare.reforge.core.knowledge.VisionSnapshot
-import com.rustedwarfare.reforge.core.knowledge.VisionSource
 import com.rustedwarfare.reforge.core.knowledge.VisibleTerrainCell
 import com.rustedwarfare.reforge.core.navigation.PathSearchReason
 import com.rustedwarfare.reforge.core.navigation.TacticalRouteResolution
 import com.rustedwarfare.reforge.core.navigation.UnitLocomotion
 import com.rustedwarfare.reforge.core.navigation.movementBlocked
 import java.util.Collections
-
-internal data class CombatLossSample(
-    val stepIndex: Long,
-    val simTime: Double,
-    val victimPlayerId: String,
-    val killerPlayerId: String?,
-    val assetValue: Double,
-)
 
 internal class MutablePlayerMatchStats(
     val playerId: String,
@@ -75,10 +68,6 @@ internal class MatchRuntimeState(
     var winningPlayerIds: Set<String> = emptySet(),
     var finishedAtStep: Long? = null,
     var finishedAtTime: Double? = null,
-    val recentLosses: ArrayDeque<CombatLossSample> = ArrayDeque(),
-    var lastCombatLossTime: Double = 0.0,
-    var cachedTelemetry: MacroTelemetrySnapshot? = null,
-    var cachedTelemetryStep: Long = Long.MIN_VALUE,
 ) {
     fun fork(): MatchRuntimeState {
         val copiedParticipants = LinkedHashMap<String, MutablePlayerMatchStats>((participants.size * 4) / 3 + 2)
@@ -94,10 +83,6 @@ internal class MatchRuntimeState(
             winningPlayerIds = winningPlayerIds,
             finishedAtStep = finishedAtStep,
             finishedAtTime = finishedAtTime,
-            recentLosses = ArrayDeque(recentLosses),
-            lastCombatLossTime = lastCombatLossTime,
-            cachedTelemetry = cachedTelemetry,
-            cachedTelemetryStep = cachedTelemetryStep,
         )
     }
 
@@ -122,13 +107,30 @@ internal class MatchRuntimeState(
  */
 internal class MatchRuleEngine(private val context: SimulationContext) {
     private var cachedBuildingTruthForMasks: BuildingTerrain? = null
+    private class CachedUnitVision(
+        var owner: String,
+        var xBits: Long,
+        var yBits: Long,
+        var radius: Int,
+        var geometry: VisionGeometry,
+        var quantized: QuantizedVisionSource?,
+    )
+
     private var cachedBuildingKnowledgeMap: Map<String, BuildingKnowledge>? = null
     private var cachedBuildingVisibilityMasks: LongArray? = null
+    private var cachedBuildingMaskWordsPerPlayer: Int = 0
+    private var cachedStaticGroundMap: MapDefinition? = null
+    private var cachedStaticGroundGids: IntArray? = null
+    private val unitVisionCache = HashMap<String, CachedUnitVision>()
 
     fun resetCaches() {
         cachedBuildingTruthForMasks = null
         cachedBuildingKnowledgeMap = null
         cachedBuildingVisibilityMasks = null
+        cachedBuildingMaskWordsPerPlayer = 0
+        cachedStaticGroundMap = null
+        cachedStaticGroundGids = null
+        unitVisionCache.clear()
     }
 
     fun updateBuildingCachesAfterCommit(committed: BuildingCommit?) {
@@ -137,6 +139,7 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             cachedBuildingTruthForMasks = committed.truth
             cachedBuildingKnowledgeMap = committed.owners
             cachedBuildingVisibilityMasks = committed.visibilityMasks
+            cachedBuildingMaskWordsPerPlayer = committed.maskWordsPerPlayer
         } else if (committed.truth !== cachedBuildingTruthForMasks || committed.owners !== cachedBuildingKnowledgeMap) {
             resetCaches()
         }
@@ -161,28 +164,35 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             }
         }
         val playerCount = input.players.size
+        val wordsPerPlayer = (liveEntries.size + 63) ushr 6
         if (truth === old && context.buildingKnowledge.size == playerCount) {
             if (views == null && cachedBuildingTruthForMasks === truth && cachedBuildingKnowledgeMap === context.buildingKnowledge) {
                 return BuildingCommit(truth, context.buildingKnowledge, emptyMap())
             }
-            if (liveEntries.size <= 64 && cachedBuildingTruthForMasks === truth &&
+            val prevMasks = cachedBuildingVisibilityMasks
+            if (wordsPerPlayer > 0 && cachedBuildingTruthForMasks === truth &&
                 cachedBuildingKnowledgeMap === context.buildingKnowledge &&
-                cachedBuildingVisibilityMasks?.size == playerCount
+                cachedBuildingMaskWordsPerPlayer == wordsPerPlayer &&
+                prevMasks != null && prevMasks.size == playerCount * wordsPerPlayer
             ) {
-                val prevMasks = checkNotNull(cachedBuildingVisibilityMasks)
                 var allMatched = true
-                for (pi in 0 until playerCount) {
+                outer@ for (pi in 0 until playerCount) {
                     val view = views?.getValue(input.players[pi].playerId)
-                    var curMask = 0L
-                    for (i in liveEntries.indices) {
-                        val entry = liveEntries[i]
-                        if (view == null || view.contains(entry.anchorCol, entry.anchorRow)) {
-                            curMask = curMask or (1L shl i)
+                    val baseWord = pi * wordsPerPlayer
+                    for (wordIdx in 0 until wordsPerPlayer) {
+                        val entryStart = wordIdx shl 6
+                        val entryEnd = minOf(liveEntries.size, entryStart + 64)
+                        var curWord = 0L
+                        for (i in entryStart until entryEnd) {
+                            val entry = liveEntries[i]
+                            if (view == null || view.contains(entry.anchorCol, entry.anchorRow)) {
+                                curWord = curWord or (1L shl (i - entryStart))
+                            }
                         }
-                    }
-                    if (curMask != prevMasks[pi]) {
-                        allMatched = false
-                        break
+                        if (curWord != prevMasks[baseWord + wordIdx]) {
+                            allMatched = false
+                            break@outer
+                        }
                     }
                 }
                 if (allMatched) {
@@ -192,20 +202,22 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
         }
         val owners = linkedMapOf<String, BuildingKnowledge>()
         val discoveries = linkedMapOf<String, Map<Pair<Int, Int>, Long>>()
-        val nextMasks = if (liveEntries.size <= 64) LongArray(playerCount) else null
+        val nextMasks = if (wordsPerPlayer > 0) LongArray(playerCount * wordsPerPlayer) else null
         for (pi in 0 until playerCount) {
             val player = input.players[pi]
             val view = views?.getValue(player.playerId)
             val authorized = LinkedHashSet<Pair<Int, Int>>(liveEntries.size * 9 + 4)
-            var mask = 0L
+            val baseWord = pi * wordsPerPlayer
             for (i in liveEntries.indices) {
                 val entry = liveEntries[i]
                 if (view == null || view.contains(entry.anchorCol, entry.anchorRow)) {
                     authorized.addAll(entry.footprint)
-                    if (nextMasks != null) mask = mask or (1L shl i)
+                    if (nextMasks != null) {
+                        val wordIdx = baseWord + (i ushr 6)
+                        nextMasks[wordIdx] = nextMasks[wordIdx] or (1L shl (i and 63))
+                    }
                 }
             }
-            if (nextMasks != null) nextMasks[pi] = mask
             val previous = context.buildingKnowledge[player.playerId]
             val next = BuildingKnowledge.projected(previous, authorized)
             owners[player.playerId] = next
@@ -218,7 +230,7 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             }
         }
         val frozenOwners = Collections.unmodifiableMap(owners)
-        return BuildingCommit(truth, frozenOwners, Collections.unmodifiableMap(discoveries), nextMasks)
+        return BuildingCommit(truth, frozenOwners, Collections.unmodifiableMap(discoveries), nextMasks, wordsPerPlayer)
     }
 
     fun commitBuildings(next: BuildingCommit) {
@@ -236,26 +248,74 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
         val prevSnapshots = context.automaticVisionSnapshots
         val state = context.currentStepState
         val prevVisionState = state.automaticVisionState
-        val sources = ArrayList<VisionSource>(context.units.size + state.temporaryVision.size)
+        val geometry = VisionGeometry(
+            worldId = context.world.id,
+            width = input.map.widthTiles,
+            height = input.map.heightTiles,
+            tileWidth = input.map.tileWidth,
+            tileHeight = input.map.tileHeight,
+        )
+        if (unitVisionCache.size > context.units.size * 2 + 64) {
+            unitVisionCache.keys.retainAll(context.units.keys)
+        }
+        val quantized = ArrayList<QuantizedVisionSource>(context.units.size + state.temporaryVision.size)
         for (unit in context.units.values) {
-            if (unit.alive && unit.carriedBy == null) {
-                sources.add(VisionSource(unit.ownerPlayerId, unit.position, unit.definition.fogOfWarSightRange))
+            if (!unit.alive || unit.carriedBy != null) continue
+            val radius = unit.definition.fogOfWarSightRange
+            if (radius <= 0) continue
+            val xBits = unit.position.x.toRawBits()
+            val yBits = unit.position.y.toRawBits()
+            val cached = unitVisionCache[unit.unitId]
+            val qs = if (cached != null &&
+                cached.geometry == geometry &&
+                cached.xBits == xBits &&
+                cached.yBits == yBits &&
+                cached.radius == radius &&
+                cached.owner == unit.ownerPlayerId
+            ) {
+                cached.quantized
+            } else {
+                val computed = QuantizedVisionSource.fromCoordinates(
+                    owner = unit.ownerPlayerId,
+                    worldX = unit.position.x,
+                    worldY = unit.position.y,
+                    radiusTiles = radius,
+                    geometry = geometry,
+                )
+                if (cached != null) {
+                    cached.owner = unit.ownerPlayerId
+                    cached.xBits = xBits
+                    cached.yBits = yBits
+                    cached.radius = radius
+                    cached.geometry = geometry
+                    cached.quantized = computed
+                } else {
+                    unitVisionCache[unit.unitId] = CachedUnitVision(
+                        owner = unit.ownerPlayerId,
+                        xBits = xBits,
+                        yBits = yBits,
+                        radius = radius,
+                        geometry = geometry,
+                        quantized = computed,
+                    )
+                }
+                computed
             }
+            if (qs != null) quantized.add(qs)
         }
-        for (temp in state.temporaryVision) {
-            sources.add(VisionSource(temp.owner, temp.position, 15))
+        val tempVision = state.temporaryVision
+        for (ti in 0 until tempVision.size) {
+            val temp = tempVision[ti]
+            QuantizedVisionSource.fromCoordinates(temp.owner, temp.position.x, temp.position.y, 15, geometry)
+                ?.let(quantized::add)
         }
-        val vision = AutomaticVision.project(
-            prevVisionState,
-            context.world.id,
-            0L,
-            input.map.widthTiles,
-            input.map.heightTiles,
-            input.map.tileWidth,
-            input.map.tileHeight,
-            input.players,
-            sources,
-            rules.shareAlliedVision,
+        val vision = AutomaticVision.projectPreQuantized(
+            previous = prevVisionState,
+            geometry = geometry,
+            epoch = 0L,
+            players = input.players,
+            quantized = quantized,
+            sharing = rules.shareAlliedVision,
         )
         // Fast path: when quantized vision footprints are 100% identical to the committed step,
         // neither VisionSnapshot.epoch nor PlayerTerrainKnowledge changes for any seat.
@@ -273,7 +333,14 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             }
         }
 
-        val groundGids = input.map.groundGids
+        val groundGids = if (cachedStaticGroundMap === input.map && cachedStaticGroundGids != null) {
+            checkNotNull(cachedStaticGroundGids)
+        } else {
+            input.map.groundGids.also {
+                cachedStaticGroundMap = input.map
+                cachedStaticGroundGids = it
+            }
+        }
         val blocking = input.map.blocking
         var groundTypes: List<MovementType>? = null
         val resolvedViews = linkedMapOf<String, VisionSnapshot>()
@@ -405,6 +472,9 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
     }
 
     fun updateConstruction(worker: MutableUnit, input: Scenario, step: Step) {
+        val currentBuildingTerrain = context.buildingTerrain?.let { prev ->
+            BuildingTerrain.fromLive(input.map, context.units.values, prev).also { context.buildingTerrain = it }
+        }
         val frame = BuildingWorkFrame(
             input,
             context.units,
@@ -412,6 +482,8 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             visionFor(worker.ownerPlayerId),
             buildingWorkAccess,
             context.steeringFaultHook,
+            buildingTerrain = currentBuildingTerrain,
+            spatialIndex = context.spatialIndex,
         )
         val change = context.buildingWork.advanceActivity(worker, frame, checkNotNull(context.productionLedger), context.ordinaryUpgrades)
         context.buildingWork = change.work
@@ -429,6 +501,9 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             context.buildingTerrain = BuildingTerrain.fromLive(input.map, context.units.values, checkNotNull(context.buildingTerrain))
         }
         change.created?.let { created ->
+            if (created.definition.building != null && context.buildingTerrain != null) {
+                context.buildingTerrain = BuildingTerrain.fromLive(input.map, context.units.values, checkNotNull(context.buildingTerrain))
+            }
             if (BuildingWork.isReady(created)) {
                 if (created.definition.building != null) recordBuildingConstructed(created.ownerPlayerId)
                 else recordUnitProduced(created.ownerPlayerId)
@@ -630,21 +705,6 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
         if (killerPlayerId != null && killerPlayerId != victim.ownerPlayerId && !areAllies(input, victim.ownerPlayerId, killerPlayerId)) {
             runtime.participants[killerPlayerId]?.let { it.unitsKilled += 1 }
         }
-        val value = estimateUnitAssetValue(victim, input)
-        if (value > 0.0) {
-            val nowTime = context.simulationTime
-            runtime.recentLosses.addLast(
-                CombatLossSample(
-                    stepIndex = context.stepIndex,
-                    simTime = nowTime,
-                    victimPlayerId = victim.ownerPlayerId,
-                    killerPlayerId = killerPlayerId,
-                    assetValue = value,
-                ),
-            )
-            pruneLossWindow(runtime, nowTime)
-            runtime.lastCombatLossTime = nowTime
-        }
     }
 
     fun surrenderPlayer(
@@ -667,20 +727,53 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
 
     fun evaluateStepRules(stepIndex: Long, nextTime: Double) {
         val runtime = context.currentStepState.matchRuntime ?: return
-        pruneLossWindow(runtime, nextTime)
         if (!runtime.publishMatchOutcome || runtime.winMode == MatchWinMode.SANDBOX || runtime.outcomeKind != MatchOutcomeKind.ONGOING) {
             return
         }
         val input = checkNotNull(context.currentScenario)
+        var activeParticipantCount = 0
+        for (stats in runtime.participants.values) {
+            if (stats.status == MatchPlayerStatus.ACTIVE) activeParticipantCount++
+        }
+        val survivingPlayers = HashSet<String>(activeParticipantCount * 2 + 2)
+        if (activeParticipantCount > 0) {
+            for (unit in context.units.values) {
+                if (!unit.alive || unit.reclaimed || unit.attachment != null) continue
+                val ownerId = unit.ownerPlayerId
+                if (ownerId in survivingPlayers) continue
+                val ownerStats = runtime.participants[ownerId]
+                if (ownerStats == null || ownerStats.status != MatchPlayerStatus.ACTIVE) continue
+                val qualifies = when (runtime.winMode) {
+                    MatchWinMode.STANDARD -> {
+                        if (!BuildingWork.isReady(unit) || !isStandardSurvivalDefinition(unit.definition)) {
+                            false
+                        } else {
+                            val carrierId = unit.carriedBy
+                            if (carrierId == null) {
+                                true
+                            } else {
+                                val carrier = context.units[carrierId]
+                                carrier != null && carrier.alive && !carrier.reclaimed && areAllies(input, ownerId, carrier.ownerPlayerId)
+                            }
+                        }
+                    }
+                    MatchWinMode.ELIMINATION -> {
+                        val carrierId = unit.carriedBy
+                        if (carrierId == null) true
+                        else context.units[carrierId]?.let { it.alive && !it.reclaimed } == true
+                    }
+                    MatchWinMode.SANDBOX -> true
+                }
+                if (qualifies) {
+                    survivingPlayers.add(ownerId)
+                    if (survivingPlayers.size >= activeParticipantCount) break
+                }
+            }
+        }
         val newlyEliminated = ArrayList<Pair<MutablePlayerMatchStats, MatchEliminationReason>>()
         for (stats in runtime.participants.values) {
             if (stats.status != MatchPlayerStatus.ACTIVE) continue
-            val survives = when (runtime.winMode) {
-                MatchWinMode.STANDARD -> hasStandardSurvivalPivot(stats.playerId, input)
-                MatchWinMode.ELIMINATION -> hasEliminationSurvival(stats.playerId)
-                MatchWinMode.SANDBOX -> true
-            }
-            if (!survives) {
+            if (stats.playerId !in survivingPlayers) {
                 val reason = if (runtime.winMode == MatchWinMode.STANDARD) {
                     MatchEliminationReason.LOST_SURVIVAL_PIVOT
                 } else {
@@ -804,141 +897,7 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
         }
     }
 
-    private fun hasStandardSurvivalPivot(playerId: String, input: Scenario): Boolean {
-        for (unit in context.units.values) {
-            if (unit.ownerPlayerId != playerId || !unit.alive || unit.reclaimed || unit.attachment != null) continue
-            val carrierId = unit.carriedBy
-            if (carrierId != null) {
-                val carrier = context.units[carrierId] ?: continue
-                if (!carrier.alive || carrier.reclaimed) continue
-                if (!areAllies(input, playerId, carrier.ownerPlayerId)) continue
-                if (BuildingWork.isReady(unit) && isStandardSurvivalDefinition(unit.definition)) {
-                    return true
-                }
-            } else {
-                // Isolated unfinished building shells (`constructionProgress < 1f`) never count as survival pivots.
-                if (BuildingWork.isReady(unit) && isStandardSurvivalDefinition(unit.definition)) {
-                    return true
-                }
-            }
-        }
-        return false
-    }
-
-    private fun hasEliminationSurvival(playerId: String): Boolean {
-        for (unit in context.units.values) {
-            if (unit.ownerPlayerId != playerId || !unit.alive || unit.reclaimed || unit.attachment != null) continue
-            val carrierId = unit.carriedBy
-            if (carrierId == null) return true
-            val carrier = context.units[carrierId]
-            if (carrier != null && carrier.alive && !carrier.reclaimed) return true
-        }
-        return false
-    }
-
-    fun macroTelemetrySnapshot(): MacroTelemetrySnapshot {
-        val input = checkNotNull(context.currentScenario)
-        val runtime = context.currentStepState.matchRuntime
-        val step = context.stepIndex
-        val simTime = context.simulationTime
-        if (runtime != null) {
-            val cached = runtime.cachedTelemetry
-            if (cached != null && runtime.cachedTelemetryStep != Long.MIN_VALUE && step - runtime.cachedTelemetryStep < MACRO_SAMPLE_INTERVAL_TICKS) {
-                return cached
-            }
-        }
-        if (runtime != null) pruneLossWindow(runtime, simTime)
-        val ledgerBalances = context.productionLedger?.rawPreciseBalances
-            ?: context.productionLedger?.balances?.mapValues { it.value.toDouble() }
-            ?: emptyMap()
-        val incomeMult = (runtime?.incomeMultiplier ?: input.matchRulesContract?.incomeMultiplier ?: 1.0f).toDouble()
-        val passiveRateByOwner = HashMap<String, Double>()
-        val assetValueByOwner = HashMap<String, Double>()
-        for (unit in context.units.values) {
-            if (!unit.alive || unit.reclaimed) continue
-            if (BuildingWork.isReady(unit)) {
-                val inc = unit.definition.income
-                if (inc != null && inc.period > 0f && inc.credits > 0f) {
-                    val perSec = (inc.credits.toDouble() * incomeMult) * (TICKS_PER_SECOND / inc.period.toDouble())
-                    passiveRateByOwner[unit.ownerPlayerId] = (passiveRateByOwner[unit.ownerPlayerId] ?: 0.0) + perSec
-                }
-            }
-            val valEq = estimateUnitAssetValue(unit, input)
-            if (valEq > 0.0) {
-                assetValueByOwner[unit.ownerPlayerId] = (assetValueByOwner[unit.ownerPlayerId] ?: 0.0) + valEq
-            }
-        }
-        val windowSeconds = minOf(LOSS_WINDOW_SECONDS, maxOf(1.0, simTime / TICKS_PER_SECOND))
-        val staleSec = if (runtime == null) {
-            simTime / TICKS_PER_SECOND
-        } else {
-            ((simTime - runtime.lastCombatLossTime).coerceAtLeast(0.0)) / TICKS_PER_SECOND
-        }
-        val byPlayer = LinkedHashMap<String, MacroTelemetry>()
-        for (player in input.players) {
-            if (!isParticipantPlayer(player)) continue
-            val pid = player.playerId
-            val balance = ledgerBalances[pid] ?: 0.0
-            val netIncomePerSec = passiveRateByOwner[pid] ?: 0.0
-            val economicPower = balance + netIncomePerSec * 30.0
-            val totalAssets = assetValueByOwner[pid] ?: 0.0
-            var takenLoss = 0.0
-            var dealtLoss = 0.0
-            if (runtime != null) {
-                for (sample in runtime.recentLosses) {
-                    if (sample.victimPlayerId == pid) takenLoss += sample.assetValue
-                    if (sample.killerPlayerId != null && areAllies(input, pid, sample.killerPlayerId) && !areAllies(input, pid, sample.victimPlayerId)) {
-                        dealtLoss += sample.assetValue
-                    }
-                }
-            }
-            val lossSlope = takenLoss / windowSeconds
-            val momentum = ((dealtLoss - takenLoss) / (dealtLoss + takenLoss + 1000.0)).coerceIn(-1.0, 1.0)
-            byPlayer[pid] = MacroTelemetry(
-                economicPower = economicPower,
-                totalAssetValue = totalAssets,
-                recentLossSlopePerSec = lossSlope,
-                combatMomentum = momentum,
-                stalemateSeconds = staleSec,
-            )
-        }
-        val snapshot = MacroTelemetrySnapshot(
-            sampledAtStep = step,
-            sampledAtTime = simTime / TICKS_PER_SECOND,
-            byPlayer = byPlayer,
-        )
-        if (runtime != null) {
-            runtime.cachedTelemetry = snapshot
-            runtime.cachedTelemetryStep = step
-        }
-        return snapshot
-    }
-
-    private fun pruneLossWindow(runtime: MatchRuntimeState, currentSimTime: Double) {
-        val cutoff = currentSimTime - LOSS_WINDOW_TICKS
-        while (runtime.recentLosses.isNotEmpty() && runtime.recentLosses.first().simTime < cutoff) {
-            runtime.recentLosses.removeFirst()
-        }
-    }
-
-    private fun estimateUnitAssetValue(unit: MutableUnit, input: Scenario): Double {
-        val def = unit.definition
-        val baseCost = def.build?.price
-            ?: def.siteConstruction?.price
-            ?: def.construction?.price
-            ?: input.maintenanceContract?.basePrices?.get(unit.typeId)
-            ?: 0L
-        if (baseCost <= 0L) return 0.0
-        val completionFactor = unit.constructionProgress.coerceIn(0f, 1f).toDouble()
-        return baseCost.toDouble() * completionFactor
-    }
-
     companion object {
-        private const val TICKS_PER_SECOND = 60.0
-        private const val MACRO_SAMPLE_INTERVAL_TICKS = 120L // 2.0s @ 60Hz
-        private const val LOSS_WINDOW_SECONDS = 15.0
-        private const val LOSS_WINDOW_TICKS = LOSS_WINDOW_SECONDS * TICKS_PER_SECOND
-
         /** Namespace is a fixed public content capability, never a query of live factories or queues. */
         fun productionNamespaceEnabled(input: Scenario): Boolean =
             input.unitDefinitions.values.any { it.production != null }

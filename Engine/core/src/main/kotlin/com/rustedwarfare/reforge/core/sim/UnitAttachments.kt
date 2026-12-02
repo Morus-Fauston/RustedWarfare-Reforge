@@ -442,9 +442,20 @@ internal object UnitAttachments {
     }
 
     fun settleLifecycle(state: StepState, input: Scenario) {
-        if (input.unitDefinitions.values.none { it.attachmentLayout != null }) return
-        for (child in state.units.values) {
-            val binding = child.attachment ?: continue
+        if (state.attachedUnitIds.isEmpty()) return
+        val iter = state.attachedUnitIds.iterator()
+        while (iter.hasNext()) {
+            val childId = iter.next()
+            val child = state.units[childId]
+            if (child == null) {
+                iter.remove()
+                continue
+            }
+            val binding = child.attachment
+            if (binding == null) {
+                iter.remove()
+                continue
+            }
             val parent = state.units[binding.parentId]
             val cancel = child.attachmentOrder as? AttachmentOrder.Cancel
             val health = checkNotNull(child.health)
@@ -457,7 +468,8 @@ internal object UnitAttachments {
                 state.missileTargets = state.missileTargets?.remove(child.unitId)
                 state.pendingEvents += Event("attachment-removed", child.unitId)
             } else if (health < 1.0 && (health == 0.0 || !child.sandboxPreservesPositiveAttachmentHealth) &&
-                child.definition.attachmentModule?.empty == false) {
+                child.definition.attachmentModule?.empty == false
+            ) {
                 refundPayment(state, child)
                 AttachmentInterceptor.discardQueue(state, child)
                 convert(input, child, binding.slot.initialTypeId, 1f)
@@ -467,8 +479,11 @@ internal object UnitAttachments {
                 remove(state, input, parent, child, cancel.action)
                 child.attachmentCooldown = cancel.action.ticks
             }
+            if (child.reclaimed) {
+                state.units.remove(childId)
+                iter.remove()
+            }
         }
-        state.units.entries.removeIf { (_, unit) -> unit.attachment != null && unit.reclaimed }
     }
 
     fun validateCandidateUnit(state: StepState, unit: MutableUnit) {

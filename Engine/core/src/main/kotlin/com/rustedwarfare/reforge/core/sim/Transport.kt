@@ -93,23 +93,28 @@ internal object Transport {
             checkNotNull(carrier.transportState).passengerIds.sumOf { units.getValue(it).definition.transportSlots.toLong() } <= 3L
 
     fun validate(units: Map<String, MutableUnit>) {
-        val carried = mutableSetOf<String>()
+        var carried: HashSet<String>? = null
         for (carrier in units.values) carrier.transportState?.let { state ->
             require(carrier.definition.transport != null && state.unloadRemaining.isFinite() &&
                 state.unloadRemaining in 0f..unloadTicks(carrier))
-            require(state.passengerIds.distinct().size == state.passengerIds.size)
             require(!carrier.reclaimed || state.passengerIds.isEmpty())
-            var slots = 0L
-            for (id in state.passengerIds) {
-                val passenger = units.getValue(id)
-                require(carried.add(id) && passenger.carriedBy == carrier.unitId && passenger.transportState == null &&
-                    passenger.ownerPlayerId == carrier.ownerPlayerId && passenger.definition.transportSlots >= 0)
-                slots += passenger.definition.transportSlots
+            val pIds = state.passengerIds
+            if (pIds.isNotEmpty()) {
+                val seen = carried ?: HashSet<String>(pIds.size * 2 + 4).also { carried = it }
+                var slots = 0L
+                for (i in 0 until pIds.size) {
+                    val id = pIds[i]
+                    val passenger = units.getValue(id)
+                    require(seen.add(id) && passenger.carriedBy == carrier.unitId && passenger.transportState == null &&
+                        passenger.ownerPlayerId == carrier.ownerPlayerId && passenger.definition.transportSlots >= 0)
+                    slots += passenger.definition.transportSlots
+                }
+                require(carrier.definition.transport == TransportProfile.NAUTILUS_SUBMERGED || slots <= capacity(carrier).toLong())
             }
-            require(carrier.definition.transport == TransportProfile.NAUTILUS_SUBMERGED || slots <= capacity(carrier).toLong())
         }
         for (passenger in units.values) {
-            require((passenger.carriedBy != null) == (passenger.unitId in carried))
+            val inCarried = carried != null && passenger.unitId in checkNotNull(carried)
+            require((passenger.carriedBy != null) == inCarried)
             passenger.transportExit?.let { require(it.previousCarrierId in units && it.remaining.isFinite() && it.remaining in 0f..45f) }
         }
     }
@@ -384,6 +389,9 @@ internal object Transport {
         finishOrder(actor)
         return TransportChange(event = Event("unit-loaded", carrier.unitId), boardedUnitId = passenger.unitId)
     }
+
+    internal fun canBoardNow(actor: MutableUnit, target: MutableUnit, units: Map<String, MutableUnit>): Boolean =
+        canBoard(actor, target, units, hullContactReached = false)
 
     fun isBoarding(unit: MutableUnit, units: Map<String, MutableUnit>): Boolean {
         for (actor in units.values) {

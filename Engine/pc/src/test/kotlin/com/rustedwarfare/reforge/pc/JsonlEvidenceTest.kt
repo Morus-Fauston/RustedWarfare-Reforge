@@ -17,6 +17,7 @@ import kotlin.test.assertIs
 import com.rustedwarfare.reforge.core.sim.*
 import com.rustedwarfare.reforge.client.ControlledScenario
 import com.rustedwarfare.reforge.client.ClientEvidence
+import com.rustedwarfare.reforge.client.record
 import com.rustedwarfare.reforge.client.SandboxLoader
 import com.rustedwarfare.reforge.client.SandboxSession
 import com.rustedwarfare.reforge.client.SandboxInput
@@ -131,7 +132,7 @@ class JsonlEvidenceTest {
                 assertEquals("P006", manifest.getString("phase"))
                 assertEquals("defense-construction-windows-client", manifest.getString("topic"))
                 assertEquals("defense-run", manifest.getString("runId"))
-                sink.record("load-request", mapOf("generation" to 7L, "root" to root.toString()))
+                sink.record("load-request") { mapOf("generation" to 7L, "root" to root.toString()) }
                 loadReady(sink, root, 7L)
             }
             val rows = records(directory)
@@ -174,7 +175,7 @@ class JsonlEvidenceTest {
                         assertEquals(evidenceSha256(path), entry.getString("sha256"))
                     } else assertFalse(entry.getBoolean("exists"))
                 }
-                sink.record("load-request", mapOf("generation" to 7L, "root" to inputs.toString()))
+                sink.record("load-request") { mapOf("generation" to 7L, "root" to inputs.toString()) }
                 loadReady(sink, inputs, 7L)
             }
             val identity = records(directory).single { it.getString("kind") == "input-identities" }
@@ -294,9 +295,9 @@ class JsonlEvidenceTest {
             assertEquals((-128).toByte(), ctx.observe().construction!!.workers.single().singleNodePathCount)
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "queue-codec", root).use { sink ->
-                sink.record("host-navigation", navigation())
+                sink.record("host-navigation") { navigation() }
                 assertIs<ActionResult.Accepted>(ctx.submit(StopAction("stop", "p1", "worker", ctx.world)))
-                sink.record("host-navigation", navigation())
+                sink.record("host-navigation") { navigation() }
                 SandboxSession(scene, sink).use { session ->
                     session.select(Position(120.0, 170.0))
                     assertIs<ActionResult.Accepted>(session.build("landFactory", Position(190.0, 170.0), true))
@@ -414,7 +415,7 @@ class JsonlEvidenceTest {
             val root = stageLegacyEvidenceCopy(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-001/20261027-intake-01/scene-input-01", temporary.resolve("input"))
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "construction-run", root).use {
-                it.record("load-request", mapOf("generation" to 1L, "root" to root.toString()))
+                it.record("load-request") { mapOf("generation" to 1L, "root" to root.toString()) }
                 loadReady(it, root, 1L)
             }
             val manifest = JsonReader().parse(Files.readString(directory.resolve("manifest.json")))
@@ -441,7 +442,7 @@ class JsonlEvidenceTest {
         try {
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "defense-run", root).use {
-                it.record("load-request", mapOf("generation" to 1L, "root" to root.toString()))
+                it.record("load-request") { mapOf("generation" to 1L, "root" to root.toString()) }
                 loadReady(it, root, 1L)
             }
             val manifest = JsonReader().parse(Files.readString(directory.resolve("manifest.json")))
@@ -468,7 +469,7 @@ class JsonlEvidenceTest {
             val root = stageLegacyEvidenceCopy(".scratch/开发票据/引擎重写/P005-生产战斗与指挥沙盒/evidence/ENG-P005-003/20261026-e-turret-contract-01/input", temporary.resolve("input"))
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "turret-run", root).use {
-                it.record("load-request", mapOf("generation" to 1L, "root" to root.toString()))
+                it.record("load-request") { mapOf("generation" to 1L, "root" to root.toString()) }
                 loadReady(it, root, 1L)
             }
             val manifest = JsonReader().parse(Files.readString(directory.resolve("manifest.json")))
@@ -580,7 +581,7 @@ class JsonlEvidenceTest {
             val root = fixture(temporary.resolve("p002"))
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "p002-run", temporary.resolve("unused-initial-inputs")).use {
-                it.record("load-request", mapOf("generation" to 7L, "root" to root.toString()))
+                it.record("load-request") { mapOf("generation" to 7L, "root" to root.toString()) }
                 loadReady(it, root, 7L)
             }
             val identities = records(directory).single { it.getString("kind") == "input-identities" }
@@ -610,7 +611,7 @@ class JsonlEvidenceTest {
             val root = fixture(temporary.resolve("p001"), withProperties = false)
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "p001-run", root).use {
-                it.record("load-request", mapOf("generation" to 3L, "root" to root.toString()))
+                it.record("load-request") { mapOf("generation" to 3L, "root" to root.toString()) }
                 loadReady(it, root, 3L)
             }
             val identities = records(directory).single { it.getString("kind") == "input-identities" }
@@ -637,7 +638,7 @@ class JsonlEvidenceTest {
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "generations", temporary.resolve("unused")).use {
                 for ((generation, root) in listOf(7L to p002, 9L to p001)) {
-                    it.record("load-request", mapOf("generation" to generation, "root" to root.toString()))
+                    it.record("load-request") { mapOf("generation" to generation, "root" to root.toString()) }
                     loadReady(it, root, generation)
                 }
             }
@@ -665,9 +666,9 @@ class JsonlEvidenceTest {
             val valid = fixture(temporary.resolve("valid"))
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "recovery", invalid).use {
-                it.record("load-request", mapOf("generation" to 1L, "root" to invalid.toString()))
+                it.record("load-request") { mapOf("generation" to 1L, "root" to invalid.toString()) }
                 assertFailsWith<IllegalArgumentException> { loadReady(it, invalid, 1L) }
-                it.record("load-request", mapOf("generation" to 2L, "root" to valid.toString()))
+                it.record("load-request") { mapOf("generation" to 2L, "root" to valid.toString()) }
                 loadReady(it, valid, 2L)
             }
             val identities = records(directory).filter { it.getString("kind") == "input-identities" }

@@ -18,6 +18,7 @@ internal class BuildingInitializationException(val error: SimulationError) : Ill
 internal class BuildingTerrain private constructor(
     map: MapDefinition,
     occupied: Set<Pair<Int, Int>>,
+    placementOccupied: Set<Pair<Int, Int>> = occupied,
     override val maxHalfExtentTiles: Int = DEFAULT_MAX_HALF_EXTENT_TILES,
     val liveEntries: Array<LiveBuildingEntry> = EMPTY_LIVE_ENTRIES,
 ) : DynamicBuildingGrid {
@@ -26,24 +27,55 @@ internal class BuildingTerrain private constructor(
         val xBits: Long,
         val yBits: Long,
         val footprintRef: BuildingFootprint,
+        val placementFootprintRef: BuildingFootprint,
         val anchorRef: FootprintAnchor?,
         val anchorCol: Int,
         val anchorRow: Int,
         val footprint: Set<Pair<Int, Int>>,
+        val placementFootprint: Set<Pair<Int, Int>>,
     )
     private val widthTiles: Int = map.widthTiles
     private val heightTiles: Int = map.heightTiles
     override val cells: Set<Pair<Int, Int>> = Collections.unmodifiableSet(LinkedHashSet(occupied.sortedWith(
         compareBy<Pair<Int, Int>> { it.second }.thenBy { it.first })))
-    private val buildingMask: BooleanArray = BooleanArray(widthTiles * heightTiles).also { mask ->
+    private val buildingBits: LongArray = LongArray((widthTiles * heightTiles + 63) ushr 6).also { bits ->
         for ((c, r) in cells) {
-            if (c in 0 until widthTiles && r in 0 until heightTiles) mask[r * widthTiles + c] = true
+            if (c in 0 until widthTiles && r in 0 until heightTiles) {
+                val idx = r * widthTiles + c
+                bits[idx ushr 6] = bits[idx ushr 6] or (1L shl (idx and 63))
+            }
         }
     }
-    override fun isBuildingCell(column: Int, row: Int): Boolean =
-        column in 0 until widthTiles && row in 0 until heightTiles && buildingMask[row * widthTiles + column]
-    private val footprintCache = HashMap<FootprintCacheKey, Set<Pair<Int, Int>>>(16)
-    private data class FootprintCacheKey(val xBits: Long, val yBits: Long, val shape: BuildingFootprint, val anchor: FootprintAnchor?)
+    private val placementBits: LongArray = if (placementOccupied === occupied) buildingBits else {
+        LongArray((widthTiles * heightTiles + 63) ushr 6).also { bits ->
+            for ((c, r) in placementOccupied) {
+                if (c in 0 until widthTiles && r in 0 until heightTiles) {
+                    val idx = r * widthTiles + c
+                    bits[idx ushr 6] = bits[idx ushr 6] or (1L shl (idx and 63))
+                }
+            }
+        }
+    }
+    override fun isBuildingCell(column: Int, row: Int): Boolean {
+        if (column !in 0 until widthTiles || row !in 0 until heightTiles) return false
+        val idx = row * widthTiles + column
+        return ((buildingBits[idx ushr 6] ushr (idx and 63)) and 1L) != 0L
+    }
+
+    fun isPlacementCellOccupied(column: Int, row: Int): Boolean {
+        if (column !in 0 until widthTiles || row !in 0 until heightTiles) return false
+        val idx = row * widthTiles + column
+        return ((placementBits[idx ushr 6] ushr (idx and 63)) and 1L) != 0L
+    }
+
+    private val footprintCache = HashMap<FootprintCacheKey, Set<Pair<Int, Int>>>(32)
+    private data class FootprintCacheKey(
+        val xBits: Long,
+        val yBits: Long,
+        val shape: BuildingFootprint,
+        val anchor: FootprintAnchor?,
+        val clipToMap: Boolean = false,
+    )
 
     override fun footprintCells(
         map: MapDefinition,
@@ -51,8 +83,18 @@ internal class BuildingTerrain private constructor(
         shape: BuildingFootprint,
         anchor: FootprintAnchor?,
     ): Set<Pair<Int, Int>> {
-        val key = FootprintCacheKey(position.x.toRawBits(), position.y.toRawBits(), shape, anchor)
-        return footprintCache.getOrPut(key) { footprint(map, position, shape, anchor) }
+        val key = FootprintCacheKey(position.x.toRawBits(), position.y.toRawBits(), shape, anchor, clipToMap = false)
+        return footprintCache.getOrPut(key) { footprint(map, position, shape, anchor, clipToMap = false) }
+    }
+
+    internal fun placementFootprintCells(
+        map: MapDefinition,
+        position: Position,
+        shape: BuildingFootprint,
+        anchor: FootprintAnchor?,
+    ): Set<Pair<Int, Int>> {
+        val key = FootprintCacheKey(position.x.toRawBits(), position.y.toRawBits(), shape, anchor, clipToMap = true)
+        return footprintCache.getOrPut(key) { footprint(map, position, shape, anchor, clipToMap = true) }
     }
     override val collisionMap: MapDefinition = map.withDynamicObstacles(cells)
 
@@ -91,6 +133,7 @@ internal class BuildingTerrain private constructor(
                         e.xBits != u.position.x.toRawBits() ||
                         e.yBits != u.position.y.toRawBits() ||
                         e.footprintRef != b.footprint ||
+                        e.placementFootprintRef != b.placementFootprint ||
                         e.anchorRef != b.anchor
                     ) {
                         same = false
@@ -107,38 +150,55 @@ internal class BuildingTerrain private constructor(
                 if (u.alive && u.definition.building != null) liveBuildings.add(u)
             }
             val cells = LinkedHashSet<Pair<Int, Int>>(liveBuildings.size * 9 + 4)
+            val placementCells = LinkedHashSet<Pair<Int, Int>>(liveBuildings.size * 15 + 4)
             var maxExtent = DEFAULT_MAX_HALF_EXTENT_TILES
             val entries = Array(liveBuildings.size) { i ->
                 val u = liveBuildings[i]
                 val building = checkNotNull(u.definition.building)
                 val fp = building.footprint
+                val pfp = building.placementFootprint
                 val extent = maxOf(kotlin.math.abs(fp.left), kotlin.math.abs(fp.right),
                     kotlin.math.abs(fp.top), kotlin.math.abs(fp.bottom)) + 2
                 if (extent > maxExtent) maxExtent = extent
                 val fpCells = old?.footprintCells(map, u.position, fp, building.anchor)
                     ?: footprint(map, u.position, fp, building.anchor)
+                val pfpCells = if (pfp == fp) fpCells else {
+                    old?.placementFootprintCells(map, u.position, pfp, building.anchor)
+                        ?: footprint(map, u.position, pfp, building.anchor, clipToMap = true)
+                }
                 cells.addAll(fpCells)
+                placementCells.addAll(pfpCells)
                 LiveBuildingEntry(
                     objectId = u.objectId ?: -1L,
                     xBits = u.position.x.toRawBits(),
                     yBits = u.position.y.toRawBits(),
                     footprintRef = fp,
+                    placementFootprintRef = pfp,
                     anchorRef = building.anchor,
                     anchorCol = MapBounds.cell(u.position.x, map.tileWidth, map.widthTiles),
                     anchorRow = MapBounds.cell(u.position.y, map.tileHeight, map.heightTiles),
                     footprint = fpCells,
+                    placementFootprint = pfpCells,
                 )
             }
-            return BuildingTerrain(map, cells, maxExtent, entries)
+            return BuildingTerrain(map, cells, placementCells, maxExtent, entries)
         }
 
         fun initial(input: Scenario): BuildingTerrain? {
             val buildings = input.units.filter { input.unitDefinitions.getValue(it.typeId).building != null }
             if (buildings.isEmpty() && input.unitDefinitions.values.none { it.builder != null || it.groundHeight != null }) return null
             val cells = linkedSetOf<Pair<Int, Int>>()
+            val placementCells = linkedSetOf<Pair<Int, Int>>()
             for (unit in buildings) {
                 val definition = input.unitDefinitions.getValue(unit.typeId)
-                cells += placementCells(input.map, definition, unit.position, cells)
+                val bld = checkNotNull(definition.building)
+                val fpCells = placementCells(input.map, definition, unit.position, cells)
+                cells += fpCells
+                if (bld.placementFootprint == bld.footprint) {
+                    placementCells += fpCells
+                } else {
+                    placementCells += footprint(input.map, unit.position, bld.placementFootprint, bld.anchor, clipToMap = true)
+                }
             }
             for (unit in input.units) {
                 val definition = input.unitDefinitions.getValue(unit.typeId)
@@ -147,7 +207,7 @@ internal class BuildingTerrain private constructor(
                     MapBounds.cell(unit.position.y, input.map.tileHeight, input.map.heightTiles)
                 if (cell in cells) fail("Initial mobile unit center must be outside live building cost")
             }
-            return BuildingTerrain(input.map, cells, computeMaxHalfExtent(input.unitDefinitions.values))
+            return BuildingTerrain(input.map, cells, placementCells, computeMaxHalfExtent(input.unitDefinitions.values))
         }
 
         /** Check this proposed building only; existing live products may still occupy their birth factory. */

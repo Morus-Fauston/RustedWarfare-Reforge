@@ -87,7 +87,9 @@ internal class UnitSpecialVisualRenderer(private val projection: MapProjection) 
                 val path = SpecialVisualEffects.resolveEffectPath(weapon.chargeEffectImagePath, resources.sharedEffects)
                     ?: continue
                 val norm = normalize(path)
-                chargeRegions.getOrPut(norm) { resolveRegion(norm) }
+                val region = chargeRegions.getOrPut(norm) { resolveRegion(norm) }
+                chargeRegions.putIfAbsent(path, region)
+                weapon.chargeEffectImagePath?.let { raw -> chargeRegions.putIfAbsent(raw, region) }
             }
             for ((key, rawPath) in appearance.projectileImages) {
                 val path = SpecialVisualEffects.resolveEffectPath(rawPath, resources.sharedEffects) ?: continue
@@ -102,6 +104,7 @@ internal class UnitSpecialVisualRenderer(private val projection: MapProjection) 
             val norm = normalize(path)
             val region = projectileRegionsByPath.getOrPut(norm) { resolveRegion(norm) }
             chargeRegions.putIfAbsent(norm, region)
+            chargeRegions.putIfAbsent(path, region)
             projectileRegionsByKey.putIfAbsent(id, region)
         }
     }
@@ -115,9 +118,11 @@ internal class UnitSpecialVisualRenderer(private val projection: MapProjection) 
     fun hasProjectileSprite(projectile: VisibleProjectile): Boolean =
         projectile.beam == null && resolveProjectileRegion(projectile.appearance.imageKey) != null
 
-    /** Draws one pre-projected weapon warmup charge glow inside sub-pass C (no shader). */
+    /** Draws one pre-projected weapon warmup charge glow inside sub-pass C (no shader, zero Path.normalize()). */
     fun drawProjectedChargeEffect(batch: SpriteBatch, effect: UnitSceneProjector.ProjectedChargeEffect) {
-        val region = chargeRegions[normalize(effect.effectPath)] ?: return
+        val region = chargeRegions[effect.effectPath] ?: chargeRegions[normalize(effect.effectPath)]?.also {
+            chargeRegions[effect.effectPath] = it
+        } ?: return
         val w = (region.regionWidth * effect.imageScale * projection.scale * effect.glowScale).toFloat()
         val h = (region.regionHeight * effect.imageScale * projection.scale * effect.glowScale).toFloat()
         batch.setColor(1f, 1f, 1f, effect.alpha)
@@ -157,13 +162,20 @@ internal class UnitSpecialVisualRenderer(private val projection: MapProjection) 
         }
     }
 
-    fun drawProjectileSprites(batch: SpriteBatch, frame: SandboxFrame) {
+    fun drawProjectileSprites(
+        batch: SpriteBatch,
+        frame: SandboxFrame,
+        viewportBounds: ViewportWorldBounds? = null,
+    ) {
         val projectiles = frame.observation.projectiles
         if (projectiles.isEmpty()) return
         batch.color = Color.WHITE
         for (i in 0 until projectiles.size) {
             val projectile = projectiles[i]
             if (projectile.beam != null) continue
+            if (viewportBounds != null && !viewportBounds.containsPoint(projectile.position.x, projectile.position.y, 128.0)) {
+                continue
+            }
             val region = resolveProjectileRegion(projectile.appearance.imageKey) ?: continue
             val w = (region.regionWidth * projection.scale).toFloat()
             val h = (region.regionHeight * projection.scale).toFloat()

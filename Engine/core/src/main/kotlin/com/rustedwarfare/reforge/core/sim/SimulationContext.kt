@@ -2,9 +2,12 @@ package com.rustedwarfare.reforge.core.sim
 
 import com.rustedwarfare.reforge.core.ai.AiCommandSink
 import com.rustedwarfare.reforge.core.ai.AiController
-import com.rustedwarfare.reforge.core.ai.DirectorDirective
+import com.rustedwarfare.reforge.core.ai.AiMatchContext
+import com.rustedwarfare.reforge.core.ai.AiMatchRulesSummary
+import com.rustedwarfare.reforge.core.ai.AiSeatSummary
 import com.rustedwarfare.reforge.core.ai.NoOpAiController
 import com.rustedwarfare.reforge.core.ai.UnitSkillPolicy
+import com.rustedwarfare.reforge.core.content.AiUnitIntrospection
 import com.rustedwarfare.reforge.core.content.BomberRules
 import com.rustedwarfare.reforge.core.content.FactoryExitProfile
 import com.rustedwarfare.reforge.core.content.MapDefinition
@@ -132,8 +135,39 @@ class SimulationContext internal constructor(
     private val aiControllers = linkedMapOf<String, AiController>()
     private val unitSkillPoliciesByPlayer = linkedMapOf<String, LinkedHashMap<String, UnitSkillPolicy>>()
     private var aiActionSequence: Long = 0L
-    private val noFogPlanning get() = steps.current.noFogPlanning
-    private val playerPlanning get() = steps.current.playerPlanning
+    private var aiStaticIntrospections: Map<String, AiUnitIntrospection> = emptyMap()
+    private var aiInitialSpawnPointsByPlayer: Map<String, List<Position>> = emptyMap()
+    private var inAiBatchSubmission: Boolean = false
+    private var aiBatchDirtiedObservation: Boolean = false
+    private var stepBoardingIndexActive: Boolean = false
+    private var stepHasAnyLoadTask: Boolean = false
+    private val stepLoadActorsByTargetId = HashMap<String, MutableList<MutableUnit>>()
+    private val stepUnitIterationScratch = ArrayList<MutableUnit>(256)
+    private var stepUnitIterationScratchInUse: Boolean = false
+    private var activePoseUnit: MutableUnit? = null
+    private var activePoseScenario: Scenario? = null
+    private val sharedAcceptsHeight: (Double) -> Boolean = { height ->
+        val u = checkNotNull(activePoseUnit)
+        val sc = checkNotNull(activePoseScenario)
+        val allowed = UnitContact.canChangeHeight(u, height, spatialIndex, sc.map, buildingTerrain)
+        if (!allowed) {
+            val blocked = Event("movement-blocked", u.unitId)
+            if (blocked !in pendingEvents) pendingEvents += blocked
+        }
+        allowed
+    }
+    private val sharedAcceptsSurfacingOrHeight: (Double) -> Boolean = { height ->
+        val u = checkNotNull(activePoseUnit)
+        val sc = checkNotNull(activePoseScenario)
+        val allowed = BuoyantDepenetration.canSurfaceAndDepenetrate(
+            u, height, units, spatialIndex, sc.map, buildingTerrain,
+        )
+        if (!allowed) {
+            val blocked = Event("movement-blocked", u.unitId)
+            if (blocked !in pendingEvents) pendingEvents += blocked
+        }
+        allowed
+    }
     internal var knowledgeStores: Map<String, PlayerTerrainKnowledge>?
         get() = steps.current.knowledgeStores
         set(value) { steps.current.knowledgeStores = value }
@@ -363,11 +397,20 @@ class SimulationContext internal constructor(
         aiControllers.clear()
         unitSkillPoliciesByPlayer.clear()
         aiActionSequence = 0L
+        aiStaticIntrospections = emptyMap()
+        aiInitialSpawnPointsByPlayer = emptyMap()
+        inAiBatchSubmission = false
+        aiBatchDirtiedObservation = false
+        clearStepBoardingIndex()
+        stepUnitIterationScratch.clear()
+        stepUnitIterationScratchInUse = false
+        activePoseUnit = null
+        activePoseScenario = null
         return CloseResult.Closed
     }
 
     /**
-     * Registers or replaces the pluggable [AiController] for a declared [PlayerControl.AI] seat (`ENG-P018-004`).
+     * Registers or replaces the pluggable [AiController] for a declared [PlayerControl.AI] seat.
      * Never exposes [SimulationContext] or [MapDefinition] to the controller.
      */
     fun registerAiController(world: WorldHandle, playerId: String, controller: AiController) {
@@ -380,7 +423,7 @@ class SimulationContext internal constructor(
         }
         aiControllers[playerId]?.takeIf { it !== controller }?.onMatchEnd()
         aiControllers[playerId] = controller
-        controller.onMatchStart(playerId)
+        controller.onMatchStart(createAiMatchContext(world, input, player))
     }
 
     fun aiControllerFor(world: WorldHandle, playerId: String): AiController? {
@@ -388,7 +431,7 @@ class SimulationContext internal constructor(
         return aiControllers[playerId]
     }
 
-    /** Registers a per-unit-type 1% escape-hatch [UnitSkillPolicy] for a declared [PlayerControl.AI] seat. */
+    /** Registers an optional per-unit-type [UnitSkillPolicy] for a declared [PlayerControl.AI] seat. */
     fun registerUnitSkillPolicy(world: WorldHandle, playerId: String, unitTypeId: String, policy: UnitSkillPolicy) {
         checkKnowledgeWorld(world)
         val input = checkNotNull(scenario)
@@ -400,63 +443,328 @@ class SimulationContext internal constructor(
         unitSkillPoliciesByPlayer.getOrPut(playerId) { linkedMapOf() }[unitTypeId] = policy
     }
 
-    /** Delivers a pure continuous [DirectorDirective] (`(P, M, N)` + `S` + `overtRatio`) to the seat's [AiController]. */
-    fun publishDirectorDirective(world: WorldHandle, playerId: String, directive: DirectorDirective) {
-        checkKnowledgeWorld(world)
-        val controller = aiControllers[playerId] ?: throw IllegalArgumentException("No AiController registered for '$playerId'")
-        controller.onDirective(directive)
+    private fun createAiMatchContext(world: WorldHandle, input: Scenario, player: Player): AiMatchContext {
+        val pid = player.playerId
+        val seats = input.players
+            .filter { MatchRuleEngine.isParticipantPlayer(it) }
+            .map { AiSeatSummary(it.playerId, it.teamId, it.control) }
+        val rulesSummary = AiMatchRulesSummary(
+            winMode = input.matchRulesContract?.winMode ?: MatchWinMode.SANDBOX,
+            noNukes = !input.nukesEnabled,
+            incomeMultiplier = input.matchRulesContract?.incomeMultiplier ?: 1.0f,
+            startingCredits = input.economyContract?.initialBalances?.get(pid) ?: 0L,
+            mapWidthTiles = input.map.widthTiles,
+            mapHeightTiles = input.map.heightTiles,
+            tileWidth = input.map.tileWidth,
+            tileHeight = input.map.tileHeight,
+        )
+        return AiMatchContext(
+            playerId = pid,
+            teamId = player.teamId,
+            seats = seats,
+            initialSpawnPointsByPlayer = aiInitialSpawnPointsByPlayer,
+            unitDefinitions = input.unitDefinitions,
+            unitIntrospections = aiStaticIntrospections,
+            random = createDeterministicAiRandom(input, pid),
+            rules = rulesSummary,
+            navigationTerrainLookup = { movementType ->
+                checkKnowledgeWorld(world)
+                val currentInput = checkNotNull(scenario)
+                IsolatedAiNavigationTerrain(sharedFlowTerrainFor(pid, currentInput.map, movementType))
+            },
+        )
     }
 
-    /** Samples desensitized 5-scalar [MacroTelemetrySnapshot] (throttled to 2.0s / 120 sim-ticks). */
-    fun macroTelemetry(world: WorldHandle): MacroTelemetrySnapshot {
-        checkKnowledgeWorld(world)
-        return matchRules.macroTelemetrySnapshot()
+    private class IsolatedAiNavigationTerrain(
+        private val delegate: AuthorizedNavigationTerrain,
+    ) : AuthorizedNavigationTerrain by delegate
+
+    private fun createDeterministicAiRandom(input: Scenario, playerId: String): kotlin.random.Random {
+        val baseSeed = input.combatContract?.worldSeed?.toLong() ?: fnv1a64(input.scenarioId)
+        val combined = baseSeed xor (fnv1a64(playerId) * -7046029254386353131L)
+        return kotlin.random.Random(splitMix64(combined))
     }
 
-    private fun runRegisteredAiControllers() {
+    private fun fnv1a64(text: String): Long {
+        var h = -3750763034362895579L
+        for (i in 0 until text.length) {
+            h = h xor text[i].code.toLong()
+            h *= 1099511628211L
+        }
+        return h
+    }
+
+    private fun splitMix64(value: Long): Long {
+        var z = value + -7046029254386353131L
+        z = (z xor (z ushr 30)) * -4658895280553007687L
+        z = (z xor (z ushr 27)) * -7723592293110705685L
+        return z xor (z ushr 31)
+    }
+
+    private fun computeInitialSpawnPointsByPlayer(input: Scenario): Map<String, List<Position>> {
+        val participantPlayers = input.players.filter { MatchRuleEngine.isParticipantPlayer(it) }
+        val clusterRadiusSq = 160.0 * 160.0
+        val out = LinkedHashMap<String, List<Position>>(participantPlayers.size)
+        for ((seatIdx, player) in participantPlayers.withIndex()) {
+            val pid = player.playerId
+            val seatSpawns = input.units.filter { it.ownerPlayerId == pid }
+            val candidatePositions: List<Position> = if (seatSpawns.isNotEmpty()) {
+                // Only expose static starting base buildings as public spawn anchors when any building exists,
+                // so scattered non-building mobile units (e.g. ambush units in black fog) are never leaked to AI.
+                val anchorSpawns = seatSpawns
+                    .filter { input.unitDefinitions[it.typeId]?.building != null }
+                    .ifEmpty { seatSpawns }
+                anchorSpawns.sortedWith(
+                    compareBy<UnitSpawn> { spawn ->
+                        val def = input.unitDefinitions[spawn.typeId]
+                        when {
+                            def?.building != null && def.production != null -> 0
+                            def?.building != null -> 1
+                            def?.builder != null -> 2
+                            else -> 3
+                        }
+                    }.thenBy { it.unitId },
+                ).map { it.position }
+            } else {
+                val parsedZeroBased = pid.removePrefix("p").toIntOrNull()?.minus(1)?.takeIf { it >= 0 }
+                val primaryTag = (parsedZeroBased ?: seatIdx).toString()
+                val matched = input.map.startingUnits.filter { it.team == primaryTag }.ifEmpty {
+                    val fallbackTag = seatIdx.toString()
+                    if (fallbackTag != primaryTag) input.map.startingUnits.filter { it.team == fallbackTag } else emptyList()
+                }
+                matched
+                    .sortedWith(compareBy<com.rustedwarfare.reforge.core.content.MapStartingUnit>({ it.row }, { it.col }))
+                    .map { Position(it.worldX, it.worldY) }
+            }
+            val anchors = ArrayList<Position>()
+            for (pos in candidatePositions) {
+                val nearExisting = anchors.any { anchor ->
+                    val dx = pos.x - anchor.x
+                    val dy = pos.y - anchor.y
+                    dx * dx + dy * dy <= clusterRadiusSq
+                }
+                if (!nearExisting) {
+                    anchors += pos
+                }
+            }
+            out[pid] = Collections.unmodifiableList(anchors)
+        }
+        return Collections.unmodifiableMap(out)
+    }
+
+    private fun dispatchAiGroupMove(
+        handle: WorldHandle,
+        pid: String,
+        sink: AiCommandSink,
+        unitIds: Collection<String>,
+        target: Position,
+        cohortEscort: Boolean,
+        append: Boolean,
+        attackMove: Boolean,
+    ): List<ActionResult> {
+        if (unitIds.isEmpty()) return emptyList()
+        val distinctIds = LinkedHashSet(unitIds)
+        val group = if (distinctIds.size >= 2) {
+            requestGroupMove(pid, distinctIds, target, cohortEscort)
+        } else null
+        val results = ArrayList<ActionResult>(distinctIds.size)
+        val prefix = if (attackMove) "gamove" else "gmove"
+        for (uid in distinctIds) {
+            val actionId = sink.nextActionId(prefix)
+            val result = if (attackMove) {
+                val action = AttackMoveAction(
+                    actionId = actionId,
+                    actorPlayerId = pid,
+                    unitId = uid,
+                    target = target,
+                    world = handle,
+                    cohortEscort = cohortEscort,
+                    append = append,
+                )
+                if (group != null && uid in group.members) submitGroupAttackMove(action, group) else submit(action)
+            } else {
+                val action = MoveAction(
+                    actionId = actionId,
+                    actorPlayerId = pid,
+                    unitId = uid,
+                    target = target,
+                    world = handle,
+                    cohortEscort = cohortEscort,
+                    append = append,
+                )
+                if (group != null && uid in group.members) submitGroupMove(action, group) else submit(action)
+            }
+            results += result
+        }
+        return Collections.unmodifiableList(results)
+    }
+
+    private data class ActiveAiSeatExecution(
+        val playerId: String,
+        val controller: AiController,
+        val runController: Boolean,
+        val policies: LinkedHashMap<String, UnitSkillPolicy>?,
+        var baselineObservation: PlayerObservation? = null,
+    )
+
+    private fun captureBaselineForAiControllers(): Pair<Observation, Observation?> {
+        val state = steps.current
+        val isDeferredPlaceholder = state.committedObservation?.sampleId?.contains(":deferred:") == true
+        if (isDeferredPlaceholder) {
+            val hasBetweenStepPending = pendingEvents.isNotEmpty() ||
+                pendingActionResults.isNotEmpty() ||
+                pendingProjectileEvents.isNotEmpty() ||
+                state.pendingSoundTriggers.isNotEmpty()
+            val transientCommitted = makeObservation(
+                observedStep = stepIndex,
+                observedTime = simulationTime,
+                advanced = hasAdvanced,
+                observedRevision = revision,
+                includeDeferredWindow = true,
+                includeCurrentPending = false,
+                drainDeferredWindow = false,
+                registerUnmaterialized = false,
+            )
+            val transientCurrent = if (hasBetweenStepPending) {
+                makeObservation(
+                    observedStep = stepIndex,
+                    observedTime = simulationTime,
+                    advanced = hasAdvanced,
+                    observedRevision = revision,
+                    includeDeferredWindow = false,
+                    includeCurrentPending = true,
+                    drainDeferredWindow = false,
+                    registerUnmaterialized = false,
+                )
+            } else {
+                transientCommitted
+            }
+            transientCurrent.ensureMaterialized()
+            return transientCurrent to transientCommitted
+        }
+        val obs = observe().also { it.ensureMaterialized() }
+        return obs to committedObservation
+    }
+
+    private fun runRegisteredAiControllers(upcomingStepIndex: Long) {
         val input = scenario ?: return
+        if (input.map.isStrategicAiDisabled) return
         if (matchRules.isMatchFinished) return
         val handle = activeWorld ?: return
-        for (player in input.players) {
+        var activeSeats: ArrayList<ActiveAiSeatExecution>? = null
+        for (i in 0 until input.players.size) {
+            val player = input.players[i]
             if (player.control != PlayerControl.AI) continue
             val pid = player.playerId
             if (matchRules.isPlayerEliminated(pid)) continue
             val controller = aiControllers[pid] ?: NoOpAiController
-            val playerPolicies = unitSkillPoliciesByPlayer[pid]
-            val hasPolicies = !playerPolicies.isNullOrEmpty()
-            if (controller === NoOpAiController && !hasPolicies) continue
-            val obs = observePlayer(handle, pid)
-            val sink = object : AiCommandSink {
-                override val world: WorldHandle get() = handle
-                override val playerId: String get() = pid
+            val runController = controller !== NoOpAiController && controller.shouldRun(upcomingStepIndex)
+            val playerPolicies = unitSkillPoliciesByPlayer[pid]?.takeIf { it.isNotEmpty() }
+            if (!runController && playerPolicies == null) continue
+            val list = activeSeats ?: ArrayList<ActiveAiSeatExecution>(input.players.size).also { activeSeats = it }
+            list.add(ActiveAiSeatExecution(pid, controller, runController, playerPolicies))
+        }
+        val seatsToRun = activeSeats ?: return
+        val (sharedBaselineObs, sharedCommitted) = captureBaselineForAiControllers()
+        materializeRetainedSnapshotsBeforeInPlaceMutation()
+        val sharedOwners = buildActionResultOwners(sharedBaselineObs, sharedCommitted)
+        val (sharedReclaimed, sharedNativePlacements) = buildUnitVisibilityMetadata()
+        // Pre-project every qualifying AI seat's PlayerObservation BEFORE executing any seat's onStep/policy
+        // so immediate actions submitted by an earlier seat (e.g. CancelConstructionAction, attachment offset,
+        // or SurrenderAction) never leak into or tear a later seat's step-start observation.
+        for (seatIdx in 0 until seatsToRun.size) {
+            val seat = seatsToRun[seatIdx]
+            seat.baselineObservation = observePlayerWithBaseline(
+                world = handle,
+                input = input,
+                playerId = seat.playerId,
+                observation = sharedBaselineObs,
+                committed = sharedCommitted,
+                owners = sharedOwners,
+                reclaimedOwners = sharedReclaimed,
+                nativeTransportPlacements = sharedNativePlacements,
+            )
+        }
+        inAiBatchSubmission = true
+        aiBatchDirtiedObservation = false
+        try {
+            for (seatIdx in 0 until seatsToRun.size) {
+                if (matchRules.isMatchFinished) break
+                val seat = seatsToRun[seatIdx]
+                val pid = seat.playerId
+                if (matchRules.isPlayerEliminated(pid)) continue
+                val obs = checkNotNull(seat.baselineObservation)
+                val sink = object : AiCommandSink {
+                    override val world: WorldHandle get() = handle
+                    override val playerId: String get() = pid
 
-                override fun nextActionId(prefix: String): String {
-                    val sanitized = prefix.filter {
-                        (it in 'A'..'Z') || (it in 'a'..'z') || (it in '0'..'9') || it == '.' || it == '_' || it == ':' || it == '-'
-                    }.ifEmpty { "ai" }
-                    aiActionSequence = Math.incrementExact(aiActionSequence)
-                    return "$sanitized:$pid:$stepIndex:$aiActionSequence"
-                }
-
-                override fun submit(action: Action): ActionResult {
-                    if (action.actorPlayerId != pid) {
-                        return ActionResult.Rejected(
-                            action.actionId,
-                            SimulationError("actor-mismatch", "AiCommandSink for '$pid' cannot submit on behalf of '${action.actorPlayerId}'"),
-                        )
+                    override fun nextActionId(prefix: String): String {
+                        val sanitized = prefix.filter {
+                            (it in 'A'..'Z') || (it in 'a'..'z') || (it in '0'..'9') || it == '.' || it == '_' || it == ':' || it == '-'
+                        }.ifEmpty { "ai" }
+                        aiActionSequence = Math.incrementExact(aiActionSequence)
+                        return "$sanitized:$pid:$stepIndex:$aiActionSequence"
                     }
-                    return this@SimulationContext.submit(action)
+
+                    override fun submit(action: Action): ActionResult {
+                        if (action.actorPlayerId != pid) {
+                            return ActionResult.Rejected(
+                                action.actionId,
+                                SimulationError("actor-mismatch", "AiCommandSink for '$pid' cannot submit on behalf of '${action.actorPlayerId}'"),
+                            )
+                        }
+                        return this@SimulationContext.submit(action)
+                    }
+
+                    override fun submitGroupMove(
+                        unitIds: Collection<String>,
+                        target: Position,
+                        cohortEscort: Boolean,
+                        append: Boolean,
+                    ): List<ActionResult> = dispatchAiGroupMove(
+                        handle = handle,
+                        pid = pid,
+                        sink = this,
+                        unitIds = unitIds,
+                        target = target,
+                        cohortEscort = cohortEscort,
+                        append = append,
+                        attackMove = false,
+                    )
+
+                    override fun submitGroupAttackMove(
+                        unitIds: Collection<String>,
+                        target: Position,
+                        cohortEscort: Boolean,
+                        append: Boolean,
+                    ): List<ActionResult> = dispatchAiGroupMove(
+                        handle = handle,
+                        pid = pid,
+                        sink = this,
+                        unitIds = unitIds,
+                        target = target,
+                        cohortEscort = cohortEscort,
+                        append = append,
+                        attackMove = true,
+                    )
+                }
+                if (seat.runController) {
+                    seat.controller.onStep(obs, sink)
+                }
+                val playerPolicies = seat.policies
+                if (playerPolicies != null && !matchRules.isMatchFinished && !matchRules.isPlayerEliminated(pid)) {
+                    for (unit in obs.units) {
+                        if (!unit.alive || unit.ownerPlayerId != pid) continue
+                        val policy = playerPolicies[unit.typeId] ?: continue
+                        policy.decideAction(obs, unit, sink)
+                    }
                 }
             }
-            if (controller !== NoOpAiController) {
-                controller.onStep(obs, sink)
-            }
-            if (playerPolicies != null && playerPolicies.isNotEmpty() && !matchRules.isMatchFinished && !matchRules.isPlayerEliminated(pid)) {
-                for (unit in obs.units) {
-                    if (!unit.alive || unit.ownerPlayerId != pid) continue
-                    val policy = playerPolicies[unit.typeId] ?: continue
-                    policy.decideAction(obs, unit, sink)
-                }
+        } finally {
+            inAiBatchSubmission = false
+            if (aiBatchDirtiedObservation) {
+                aiBatchDirtiedObservation = false
+                latestObservation = null
             }
         }
     }
@@ -818,6 +1126,31 @@ class SimulationContext internal constructor(
             steps.current.landingsShortOfBudget = true
             return
         }
+        var anyLandingMember = false
+        var anyDrivingUnclaimed = false
+        for (u in orderedUnits()) {
+            if (!u.alive) continue
+            val lm = u.landingMember ?: continue
+            anyLandingMember = true
+            if (u.moveTarget != null && lm.claimed == null && !lm.parked) {
+                anyDrivingUnclaimed = true
+                break
+            }
+        }
+        if (!anyLandingMember) {
+            if (pools.isNotEmpty()) pools.clear()
+            return
+        }
+        if (!anyDrivingUnclaimed) {
+            if (pools.isNotEmpty()) {
+                val activeGroups = HashSet<GroupMoveRequest>(pools.size * 2 + 2)
+                for (u in orderedUnits()) {
+                    if (u.alive) u.landingMember?.group?.let(activeGroups::add)
+                }
+                pools.keys.retainAll(activeGroups)
+            }
+            return
+        }
         val world = orderedUnits().toList()
         val groups = world.filter { it.alive && it.landingMember != null }.groupBy { it.landingMember!!.group }
         pools.keys.retainAll(groups.keys)
@@ -993,83 +1326,19 @@ class SimulationContext internal constructor(
         movementType: MovementType,
         escaping: Boolean,
         overlappedBuildingCells: Set<Pair<Int, Int>>,
-    ): PlanningTerrain {
-        if (movementType == MovementType.AIR) {
-            val cached = noFogPlanning[MovementType.AIR]
-            if (cached != null && cached.world === activeWorld && cached.map === map) {
-                planningTerrainCacheHits++
-                return cached.terrain
-            }
-            planningTerrainCacheMisses++
-            return PlanningTerrain(
-                map.widthTiles, map.heightTiles, map.tileWidth, map.tileHeight,
-                BooleanArray(map.widthTiles * map.heightTiles),
-            ).also {
-                noFogPlanning[MovementType.AIR] = CachedPlanningTerrain(world, map, null, it, movementType = movementType)
-            }
-        }
-        val ownerBuildings = buildingKnowledge[ownerPlayerId]?.cells
-        val stores = knowledgeStores
-        val usesKnowledge = stores != null &&
-            checkNotNull(knowledgeRules).pathSource == PathInformationSource.PLAYER_KNOWLEDGE
-        // Preserve the shared legacy ground-only adapter when no building subsystem is active.
-        if (!usesKnowledge && ownerBuildings == null) {
-            val cached = noFogPlanning[movementType]
-            if (cached != null && cached.world === activeWorld && cached.map === map && cached.movementType == movementType) {
-                planningTerrainCacheHits++
-                return cached.terrain
-            }
-            planningTerrainCacheMisses++
-            return PlanningTerrain.fromNoFog(map, movementType).also {
-                noFogPlanning[movementType] = CachedPlanningTerrain(world, map, null, it, movementType = movementType)
-            }
-        }
-        val snapshot = if (usesKnowledge) checkNotNull(stores[ownerPlayerId]).snapshot(world) else null
-        val cacheKey = PlayerPlanningKey(ownerPlayerId, movementType, escaping)
-        val cached = playerPlanning[cacheKey]?.takeIf { it.world === activeWorld && it.map === map }
-        val sameTerrainKnowledge = if (snapshot == null && cached?.knowledge == null) {
-            true
-        } else if (snapshot != null && cached?.knowledge != null) {
-            snapshot === cached.knowledge || snapshot.terrainRevision == cached.knowledge.terrainRevision
-        } else {
-            false
-        }
-        val sameBuildings = cached != null && (cached.buildings === ownerBuildings || cached.buildings == ownerBuildings)
-        if (cached != null && sameTerrainKnowledge && sameBuildings) {
-            if (cached.knowledge !== snapshot) {
-                playerPlanning[cacheKey] = cached.copy(knowledge = snapshot)
-            }
-            planningTerrainCacheHits++
-            return if (overlappedBuildingCells.isEmpty()) {
-                cached.terrain
-            } else {
-                cached.ground.withBuildingsCached((ownerBuildings ?: emptySet()) - overlappedBuildingCells)
-            }
-        }
-        planningTerrainCacheMisses++
-        val previous = cached?.knowledge
-        val ground = when {
-            sameTerrainKnowledge && cached != null -> cached.ground
-            snapshot != null && previous != null -> cached.ground.withUpdatedKnowledge(previous, snapshot, movementType, map.tileSets)
-            snapshot != null -> PlanningTerrain.fromKnowledge(snapshot, map.tileWidth, map.tileHeight, movementType, map.tileSets)
-            else -> PlanningTerrain.fromNoFog(map, movementType)
-        }
-        val terrain = when {
-            escaping -> ground
-            cached != null && ground === cached.ground && sameBuildings -> cached.terrain
-            cached != null && ground === cached.ground && !cached.escapingBuildings && !sameBuildings ->
-                cached.terrain.withUpdatedBuildings(ground, cached.buildings ?: emptySet(), ownerBuildings ?: emptySet())
-            cached != null && sameBuildings && snapshot != null && previous != null && !cached.escapingBuildings ->
-                cached.terrain.withUpdatedKnowledge(previous, snapshot, movementType, map.tileSets, ownerBuildings)
-            else -> ground.withBuildings(ownerBuildings ?: emptySet())
-        }
-        playerPlanning[cacheKey] = CachedPlanningTerrain(world, map, snapshot, terrain, ownerBuildings, escaping, movementType, ground)
-        return if (overlappedBuildingCells.isEmpty()) {
-            terrain
-        } else {
-            ground.withBuildingsCached((ownerBuildings ?: emptySet()) - overlappedBuildingCells)
-        }
-    }
+    ): PlanningTerrain = steps.current.terrainSpace.resolve(
+        activeWorld = world,
+        ownerPlayerId = ownerPlayerId,
+        map = map,
+        movementType = movementType,
+        escaping = escaping,
+        overlappedBuildingCells = overlappedBuildingCells,
+        ownerBuildings = buildingKnowledge[ownerPlayerId]?.cells,
+        knowledgeStores = knowledgeStores,
+        knowledgeRules = knowledgeRules,
+        onCacheHit = { planningTerrainCacheHits++ },
+        onCacheMiss = { planningTerrainCacheMisses++ },
+    )
 
     internal fun resolveBudgetedTacticalRoute(
         unit: MutableUnit,
@@ -1549,7 +1818,7 @@ class SimulationContext internal constructor(
             "stepIndex must strictly increase from $stepIndex: ${step.stepIndex}"
         }
         FixedSimTick.validate(step, currentScenario.timeModel)
-        runRegisteredAiControllers()
+        runRegisteredAiControllers(step.stepIndex)
         require(scheduledActions.none { checkNotNull(it.atStep) < step.stepIndex }) {
             "advance cannot skip a scheduled action step"
         }
@@ -1588,6 +1857,7 @@ class SimulationContext internal constructor(
             val stepTacticalBudget = PathWorkBudget(stepBudgetLimit)
             activeStepPlanningBudget = stepTacticalBudget
             activeStepPlanningSlices = planningSlices
+            refreshStepBoardingIndex()
             try {
                 val serveLandingsFirst = candidate.state.landingsShortOfBudget &&
                     !candidate.state.movePlanning.hasPendingFastLaneOrders()
@@ -1699,13 +1969,8 @@ class SimulationContext internal constructor(
                     prof.addNanos(SimHotspotStage.NAV_PLAN, now - phaseMark)
                     phaseMark = now
                 }
-                var anyBoarding = false
                 val ownerBounds = HashMap<String, DoubleArray>(4)
                 for (u in units.values) {
-                    val headK = u.headTask?.kind
-                    if (headK == UnitTaskKind.LOAD_INTO || headK == UnitTaskKind.LOAD_UP) {
-                        anyBoarding = true
-                    }
                     if (!u.alive || u.carriedBy != null || u.health == null) continue
                     val own = u.ownerPlayerId
                     val box = ownerBounds.getOrPut(own) {
@@ -1718,7 +1983,6 @@ class SimulationContext internal constructor(
                     if (uy < box[2]) box[2] = uy
                     if (uy > box[3]) box[3] = uy
                 }
-                stepHasActiveBoarding = anyBoarding
                 combat.beginStepOwnerBounds(ownerBounds, units.size)
                 spatialIndex.beginStep(canDisplace = ::canDisplaceInContact)
                 if (prof != null) {
@@ -1851,18 +2115,34 @@ class SimulationContext internal constructor(
                     phaseMark = now
                 }
                 val loopTimers = if (prof != null) LongArray(2) else null
-                val hasMultipleAliveOwners = ownerBounds.size > 1
-                for (unit in orderedUnits().toList()) {
-                    advanceSingleUnitInStep(
-                        unit = unit,
-                        currentScenario = currentScenario,
-                        step = step,
-                        candidate = candidate,
-                        passageWaiting = passageWaiting,
-                        seaDepartureWaiting = seaDepartureWaiting,
-                        hasMultipleAliveOwners = hasMultipleAliveOwners,
-                        loopTimers = loopTimers,
-                    )
+                val hasMultipleAliveOwners = hasHostileOwnerPair(ownerBounds.keys, currentScenario.players)
+                val reuseIterScratch = !stepUnitIterationScratchInUse
+                val stepUnitsSnapshot: List<MutableUnit> = if (reuseIterScratch) {
+                    stepUnitIterationScratchInUse = true
+                    stepUnitIterationScratch.clear()
+                    stepUnitIterationScratch.addAll(orderedUnits())
+                    stepUnitIterationScratch
+                } else {
+                    orderedUnits().toList()
+                }
+                try {
+                    for (ui in 0 until stepUnitsSnapshot.size) {
+                        advanceSingleUnitInStep(
+                            unit = stepUnitsSnapshot[ui],
+                            currentScenario = currentScenario,
+                            step = step,
+                            candidate = candidate,
+                            passageWaiting = passageWaiting,
+                            seaDepartureWaiting = seaDepartureWaiting,
+                            hasMultipleAliveOwners = hasMultipleAliveOwners,
+                            loopTimers = loopTimers,
+                        )
+                    }
+                } finally {
+                    if (reuseIterScratch) {
+                        stepUnitIterationScratch.clear()
+                        stepUnitIterationScratchInUse = false
+                    }
                 }
                 val unitPlanNanos = loopTimers?.get(0) ?: 0L
                 val unitAvoidNanos = loopTimers?.get(1) ?: 0L
@@ -1902,7 +2182,7 @@ class SimulationContext internal constructor(
                 }
                 if (injectFailureAfterUpdate) throw IllegalStateException("Injected candidate step failure")
             } finally {
-                stepHasActiveBoarding = true
+                clearStepBoardingIndex()
                 combat.endStepOwnerBounds()
                 activeStepPlanningBudget = null
                 activeStepPlanningSlices = null
@@ -1994,9 +2274,6 @@ class SimulationContext internal constructor(
                 ) unit.cancelRoute()
                 else commands.resumeProductionRoute(unit, currentScenario.map, step.stepIndex)
             }
-        }
-        if (unit.headTask?.kind == UnitTaskKind.LOAD_INTO || unit.headTask?.kind == UnitTaskKind.LOAD_UP) {
-            stepHasActiveBoarding = true
         }
         val loading = Transport.advanceLoading(unit, units)
         loading?.event?.let { pendingEvents += it }
@@ -2174,67 +2451,58 @@ class SimulationContext internal constructor(
         avoidPoseT0: Long,
         loopTimers: LongArray?,
     ) {
-        val acceptsHeight = { height: Double ->
-            val allowed = UnitContact.canChangeHeight(unit, height, spatialIndex, currentScenario.map, buildingTerrain)
-            if (!allowed) {
-                val blocked = Event("movement-blocked", unit.unitId)
-                if (blocked !in pendingEvents) pendingEvents += blocked
+        val prevPoseUnit = activePoseUnit
+        val prevPoseScenario = activePoseScenario
+        activePoseUnit = unit
+        activePoseScenario = currentScenario
+        try {
+            val freezeVerticalPose = unit.exhibitionPedestal || unit.immortalTarget
+            val passengersBeforeUnload = unit.transportState?.passengerIds
+            if (!unit.exhibitionPedestal && (!unit.immortalTarget || unit.definition.movement.type == MovementType.AIR)) {
+                FlightMotion.advancePose(unit, currentScenario.map, step.delta, sharedAcceptsHeight)
             }
-            allowed
-        }
-        val acceptsSurfacingOrHeight = { height: Double ->
-            val allowed = BuoyantDepenetration.canSurfaceAndDepenetrate(
-                unit, height, units, spatialIndex, currentScenario.map, buildingTerrain,
-            )
-            if (!allowed) {
-                val blocked = Event("movement-blocked", unit.unitId)
-                if (blocked !in pendingEvents) pendingEvents += blocked
+            if (!freezeVerticalPose) {
+                NautilusMotion.advance(unit, step.delta, sharedAcceptsSurfacingOrHeight)
             }
-            allowed
-        }
-        val freezeVerticalPose = unit.exhibitionPedestal || unit.immortalTarget
-        val passengersBeforeUnload = unit.transportState?.passengerIds
-        if (!unit.exhibitionPedestal && (!unit.immortalTarget || unit.definition.movement.type == MovementType.AIR)) {
-            FlightMotion.advancePose(unit, currentScenario.map, step.delta, acceptsHeight)
-        }
-        if (!freezeVerticalPose) {
-            NautilusMotion.advance(unit, step.delta, acceptsSurfacingOrHeight)
-        }
-        Transport.refreshTerrain(unit, currentScenario.map)
-        if (unit.definition.effectiveWaterLandSpeed != null ||
-            unit.transportState != null ||
-            unit.definition.movement.type == MovementType.OVER_CLIFF_WATER ||
-            unit.amphibiousState != null
-        ) {
-            unit.overLiquid = currentScenario.map.isLiquid(
-                MapBounds.cell(unit.position.x, currentScenario.map.tileWidth, currentScenario.map.widthTiles),
-                MapBounds.cell(unit.position.y, currentScenario.map.tileHeight, currentScenario.map.heightTiles),
-            )
-        }
-        if (!freezeVerticalPose) {
-            pendingEvents += Transport.advance(unit, units, currentScenario.map, step.delta, acceptsHeight)
-        }
-        if (passengersBeforeUnload != null) {
-            val remaining = unit.transportState?.passengerIds.orEmpty()
-            if (remaining.size < passengersBeforeUnload.size) {
-                combat.notifyUnitDisplacedOutsideBounds()
-                for (pid in passengersBeforeUnload) {
-                    if (pid !in remaining) {
-                        val unloaded = units[pid]
-                        if (unloaded != null) {
-                            spatialIndex.relocate(unloaded)
-                            for (cid in unloaded.attachmentIds.values) units[cid]?.let(spatialIndex::relocate)
+            Transport.refreshTerrain(unit, currentScenario.map)
+            if (unit.definition.effectiveWaterLandSpeed != null ||
+                unit.transportState != null ||
+                unit.definition.movement.type == MovementType.OVER_CLIFF_WATER ||
+                unit.amphibiousState != null
+            ) {
+                unit.overLiquid = currentScenario.map.isLiquid(
+                    MapBounds.cell(unit.position.x, currentScenario.map.tileWidth, currentScenario.map.widthTiles),
+                    MapBounds.cell(unit.position.y, currentScenario.map.tileHeight, currentScenario.map.heightTiles),
+                )
+            }
+            if (!freezeVerticalPose) {
+                pendingEvents += Transport.advance(unit, units, currentScenario.map, step.delta, sharedAcceptsHeight)
+            }
+            if (passengersBeforeUnload != null) {
+                val remaining = unit.transportState?.passengerIds.orEmpty()
+                if (remaining.size < passengersBeforeUnload.size) {
+                    combat.notifyUnitDisplacedOutsideBounds()
+                    for (pid in passengersBeforeUnload) {
+                        if (pid !in remaining) {
+                            val unloaded = units[pid]
+                            if (unloaded != null) {
+                                spatialIndex.relocate(unloaded)
+                                for (cid in unloaded.attachmentIds.values) units[cid]?.let(spatialIndex::relocate)
+                            }
                         }
                     }
                 }
             }
+            if (!unit.exhibitionPedestal && (unit.transportState == null || unit.definition.transport == TransportProfile.AUTHORED))
+                HoverMotion.advancePose(unit, step.delta)
+            if (!freezeVerticalPose && SubmarineMotion.advance(unit, step.delta, sharedAcceptsSurfacingOrHeight, currentScenario.map))
+                pendingEvents += Event("submarine-threshold-crossed", unit.unitId)
+            if (!freezeVerticalPose && AmphibiousJetMotion.advance(unit, currentScenario.map, step.delta, sharedAcceptsHeight))
+                pendingEvents += Event("amphibious-threshold-crossed", unit.unitId)
+        } finally {
+            activePoseUnit = prevPoseUnit
+            activePoseScenario = prevPoseScenario
         }
-        if (!unit.exhibitionPedestal && (unit.transportState == null || unit.definition.transport == TransportProfile.AUTHORED))
-            HoverMotion.advancePose(unit, step.delta)
-        if (!freezeVerticalPose && SubmarineMotion.advance(unit, step.delta, acceptsSurfacingOrHeight, currentScenario.map))
-            pendingEvents += Event("submarine-threshold-crossed", unit.unitId)
-        if (!freezeVerticalPose && AmphibiousJetMotion.advance(unit, currentScenario.map, step.delta, acceptsHeight))
-            pendingEvents += Event("amphibious-threshold-crossed", unit.unitId)
         spatialIndex.relocate(unit)
         if (!unit.exhibitionPedestal) {
             MechGait.advance(unit, step.delta)
@@ -2281,30 +2549,24 @@ class SimulationContext internal constructor(
             throw KnowledgeException("unknown-player", "Player is not declared in the current scenario")
         }
         val observation = observe()
-        val vision = automaticVisionSnapshots?.getValue(playerId)
-        val knowledge = knowledgeStores?.getValue(playerId)?.snapshot(world)
-        val bldKnow = buildingKnowledge[playerId]
-        val buildingRevision = bldKnow?.revision ?: -1L
-        val actionRevision = playerActionRevisions[playerId] ?: 0L
-        val existingProjector = playerObservationProjectors[playerId]
-        if (existingProjector != null) {
-            existingProjector.cachedIfUnchanged(
-                observation = observation,
-                committed = committedObservation,
-                hasVision = vision != null,
-                visionEpoch = vision?.epoch ?: 0L,
-                hasKnowledge = knowledge != null,
-                knowledgeRevision = knowledge?.revision ?: 0L,
-                buildingRevision = buildingRevision,
-                actionRevision = actionRevision,
-            )?.let { return it }
-        }
-        val projector = existingProjector ?: PlayerObservationProjector(world, input, playerId).also {
-            playerObservationProjectors[playerId] = it
-        }
+        return observePlayerWithBaseline(
+            world = world,
+            input = input,
+            playerId = playerId,
+            observation = observation,
+            committed = committedObservation,
+            owners = null,
+            reclaimedOwners = null,
+            nativeTransportPlacements = null,
+        )
+    }
 
+    private fun buildActionResultOwners(
+        observation: Observation,
+        committed: Observation?,
+    ): IdentityHashMap<ActionResult, String> {
         val owners = IdentityHashMap<ActionResult, String>()
-        committedObservation?.actionResults?.let { committedResults ->
+        committed?.actionResults?.let { committedResults ->
             for (i in 0 until committedResults.size) {
                 val result = committedResults[i]
                 actionResultOwners[result]?.let { owners[result] = it }
@@ -2315,6 +2577,10 @@ class SimulationContext internal constructor(
             val result = obsResults[i]
             actionResultOwners[result]?.let { owners[result] = it }
         }
+        return owners
+    }
+
+    private fun buildUnitVisibilityMetadata(): Pair<Map<String, String>, Set<String>> {
         var reclaimedOwners: LinkedHashMap<String, String>? = null
         var nativeTransportPlacements: HashSet<String>? = null
         for (unit in units.values) {
@@ -2327,18 +2593,58 @@ class SimulationContext internal constructor(
                 set.add(unit.unitId)
             }
         }
+        return (reclaimedOwners ?: emptyMap()) to (nativeTransportPlacements ?: emptySet())
+    }
+
+    private fun observePlayerWithBaseline(
+        world: WorldHandle,
+        input: Scenario,
+        playerId: String,
+        observation: Observation,
+        committed: Observation?,
+        owners: IdentityHashMap<ActionResult, String>?,
+        reclaimedOwners: Map<String, String>?,
+        nativeTransportPlacements: Set<String>?,
+    ): PlayerObservation {
+        val vision = automaticVisionSnapshots?.getValue(playerId)
+        val knowledge = knowledgeStores?.getValue(playerId)?.snapshot(world)
+        val bldKnow = buildingKnowledge[playerId]
+        val buildingRevision = bldKnow?.revision ?: -1L
+        val actionRevision = playerActionRevisions[playerId] ?: 0L
+        val existingProjector = playerObservationProjectors[playerId]
+        if (existingProjector != null) {
+            existingProjector.cachedIfUnchanged(
+                observation = observation,
+                committed = committed,
+                hasVision = vision != null,
+                visionEpoch = vision?.epoch ?: 0L,
+                hasKnowledge = knowledge != null,
+                knowledgeRevision = knowledge?.revision ?: 0L,
+                buildingRevision = buildingRevision,
+                actionRevision = actionRevision,
+            )?.let { return it }
+        }
+        val projector = existingProjector ?: PlayerObservationProjector(world, input, playerId).also {
+            playerObservationProjectors[playerId] = it
+        }
+        val resolvedOwners = owners ?: buildActionResultOwners(observation, committed)
+        val resolvedMeta = if (reclaimedOwners != null && nativeTransportPlacements != null) {
+            reclaimedOwners to nativeTransportPlacements
+        } else {
+            buildUnitVisibilityMetadata()
+        }
         val frame = PlayerObservationFrame(
             observation,
-            committedObservation,
+            committed,
             vision,
             knowledge,
             actionRevision,
             hasAdvanced,
-            owners,
-            reclaimedOwners ?: emptyMap(),
-            nativeTransportPlacements ?: emptySet(),
+            resolvedOwners,
+            resolvedMeta.first,
+            resolvedMeta.second,
             buildingRevision = buildingRevision,
-            authorizedBuildingCells = bldKnow?.cells ?: emptySet(),
+            authorizedBuildings = bldKnow,
         )
         return projector.observe(frame)
     }
@@ -2363,6 +2669,8 @@ class SimulationContext internal constructor(
             actionResultOwners[result]?.let { owners[result] = it }
         }
         val allBuildingCells = buildingTerrain?.cells ?: emptySet()
+        val fullMapBuildingRev = allBuildingCells.hashCode().toLong()
+        val fullMapBuildings = if (allBuildingCells.isEmpty()) null else BuildingKnowledge.projected(null, allBuildingCells)
         val frame = PlayerObservationFrame(
             current = observation,
             committed = committedObservation,
@@ -2373,8 +2681,8 @@ class SimulationContext internal constructor(
             resultOwners = owners,
             reclaimedOwners = units.values.filter { it.reclaimed }.associate { it.unitId to it.ownerPlayerId },
             nativeTransportPlacements = units.values.filter { it.nativeTransportPlacement }.mapTo(mutableSetOf()) { it.unitId },
-            buildingRevision = allBuildingCells.hashCode().toLong(),
-            authorizedBuildingCells = allBuildingCells,
+            buildingRevision = fullMapBuildingRev,
+            authorizedBuildings = fullMapBuildings,
         )
         return PlayerObservationProjector(world, input, viewerPlayerId).observe(frame)
     }
@@ -2436,12 +2744,15 @@ class SimulationContext internal constructor(
         aiControllers.clear()
         unitSkillPoliciesByPlayer.clear()
         aiActionSequence = 0L
-        for (player in nextScenario.players) {
-            if (player.control == PlayerControl.AI) {
-                aiControllers[player.playerId] = NoOpAiController
-                NoOpAiController.onMatchStart(player.playerId)
-            }
-        }
+        inAiBatchSubmission = false
+        aiBatchDirtiedObservation = false
+        clearStepBoardingIndex()
+        aiStaticIntrospections = Collections.unmodifiableMap(
+            nextScenario.unitDefinitions.mapValuesTo(LinkedHashMap(nextScenario.unitDefinitions.size)) { (_, def) ->
+                def.aiIntrospection()
+            },
+        )
+        aiInitialSpawnPointsByPlayer = computeInitialSpawnPointsByPlayer(nextScenario)
         productionLedger = initialLedger
         ordinaryUpgrades = initialUpgrades
         buildingTerrain = initialBuildings
@@ -2480,12 +2791,22 @@ class SimulationContext internal constructor(
             close()
             throw failure
         }
+        for (player in nextScenario.players) {
+            if (player.control == PlayerControl.AI) {
+                aiControllers[player.playerId] = NoOpAiController
+                NoOpAiController.onMatchStart(createAiMatchContext(world, nextScenario, player))
+            }
+        }
         return InitResult.Accepted(this)
     }
 
     internal fun invalidateObservation() {
         revision += 1
-        latestObservation = null
+        if (inAiBatchSubmission) {
+            aiBatchDirtiedObservation = true
+        } else {
+            latestObservation = null
+        }
     }
 
     private fun recoverStalledMoves(
@@ -2956,7 +3277,79 @@ class SimulationContext internal constructor(
     private fun isParkedPeer(mover: MutableUnit, other: MutableUnit): Boolean =
         other.landingMember?.let { it.parked && it.group === mover.landingMember?.group } == true
 
-    private var stepHasActiveBoarding: Boolean = true
+    private fun hasHostileOwnerPair(aliveOwners: Set<String>, players: List<Player>): Boolean {
+        if (aliveOwners.size <= 1) return false
+        var firstOwner: String? = null
+        var firstTeam: String? = null
+        for (ownerId in aliveOwners) {
+            var ownerTeam: String? = null
+            for (i in 0 until players.size) {
+                val p = players[i]
+                if (p.playerId == ownerId) {
+                    ownerTeam = p.teamId
+                    break
+                }
+            }
+            if (firstOwner == null) {
+                firstOwner = ownerId
+                firstTeam = ownerTeam
+            } else if (firstTeam == null || ownerTeam == null || firstTeam != ownerTeam) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun refreshStepBoardingIndex() {
+        stepLoadActorsByTargetId.clear()
+        stepHasAnyLoadTask = false
+        for (actor in units.values) {
+            if (!actor.alive || actor.carriedBy != null) continue
+            val tasks = actor.tasks
+            if (tasks.isEmpty()) continue
+            for (i in 0 until tasks.size) {
+                val task = tasks[i]
+                if (task.kind != UnitTaskKind.LOAD_INTO && task.kind != UnitTaskKind.LOAD_UP) continue
+                val targetId = task.targetUnitId ?: continue
+                stepHasAnyLoadTask = true
+                val bucket = stepLoadActorsByTargetId.getOrPut(targetId) { ArrayList(2) }
+                if (actor !in bucket) {
+                    bucket.add(actor)
+                }
+            }
+        }
+        stepBoardingIndexActive = true
+    }
+
+    private fun clearStepBoardingIndex() {
+        stepBoardingIndexActive = false
+        stepHasAnyLoadTask = false
+        stepLoadActorsByTargetId.clear()
+    }
+
+    internal fun isUnitBoardingFast(unit: MutableUnit): Boolean {
+        if (!stepBoardingIndexActive) {
+            return Transport.isBoarding(unit, units)
+        }
+        if (!stepHasAnyLoadTask) return false
+        val ownHead = unit.headTask
+        if (ownHead != null && (ownHead.kind == UnitTaskKind.LOAD_INTO || ownHead.kind == UnitTaskKind.LOAD_UP)) {
+            val ownTarget = ownHead.targetUnitId?.let { units[it] }
+            if (ownTarget != null && Transport.canBoardNow(unit, ownTarget, units)) {
+                return true
+            }
+        }
+        val actorsTargetingUnit = stepLoadActorsByTargetId[unit.unitId]
+        if (actorsTargetingUnit != null) {
+            for (i in 0 until actorsTargetingUnit.size) {
+                val actor = actorsTargetingUnit[i]
+                if (actor !== unit && Transport.canBoardNow(actor, unit, units)) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
 
     private fun canDisplaceInContact(unit: MutableUnit): Boolean {
         val movement = UnitLocomotion.movement(unit)
@@ -2965,7 +3358,7 @@ class SimulationContext internal constructor(
             !unit.constructionWorking && unit.spiderBlink == null &&
             !CustomUnitActions.movementLocked(unit, matchRules.unitActionHead(unit)) &&
             unit.transportState?.unloading != true &&
-            (!stepHasActiveBoarding || !Transport.isBoarding(unit, units))
+            !isUnitBoardingFast(unit)
     }
 
     private fun blockAtMapBoundary(unit: MutableUnit) {
@@ -2978,18 +3371,14 @@ class SimulationContext internal constructor(
     }
 
     internal fun materializeRetainedSnapshotsBeforeInPlaceMutation() {
+        if (inAiBatchSubmission) return
         val state = steps.current
-        if (state.committedObservation?.sampleId?.contains(":deferred:") == true) {
-            committedObservation = makeObservation(
-                observedStep = stepIndex,
-                observedTime = simulationTime,
-                advanced = hasAdvanced,
-                observedRevision = revision,
-                includeDeferredWindow = true,
-                includeCurrentPending = false,
-            )
+        // Never drain `deferredWindow*` or replace a `:deferred:` placeholder here: its payload supplier is
+        // stateless/empty, and any deferred events/projectiles/sounds must remain intact until a real external
+        // `observe()` or a rendering-frame `CandidateStep.publish(materializeObservation = true)` merges them.
+        if (state.committedObservation?.sampleId?.contains(":deferred:") != true) {
+            committedObservation?.ensureMaterialized()
         }
-        committedObservation?.ensureMaterialized()
         latestObservation?.ensureMaterialized()
         if (state.unmaterializedObservations.isNotEmpty()) {
             val pending = state.unmaterializedObservations.toList()
@@ -3044,17 +3433,25 @@ class SimulationContext internal constructor(
         observedRevision: Long,
         includeDeferredWindow: Boolean = true,
         includeCurrentPending: Boolean = true,
+        drainDeferredWindow: Boolean = true,
+        registerUnmaterialized: Boolean = true,
     ): Observation {
         val currentScenario = checkNotNull(scenario)
         val capturedState = steps.current
         val deferredEvents = if (includeDeferredWindow && capturedState.deferredWindowEvents.isNotEmpty()) {
-            capturedState.deferredWindowEvents.toList().also { capturedState.deferredWindowEvents.clear() }
+            capturedState.deferredWindowEvents.toList().also {
+                if (drainDeferredWindow) capturedState.deferredWindowEvents.clear()
+            }
         } else emptyList()
         val deferredResults = if (includeDeferredWindow && capturedState.deferredWindowActionResults.isNotEmpty()) {
-            capturedState.deferredWindowActionResults.toList().also { capturedState.deferredWindowActionResults.clear() }
+            capturedState.deferredWindowActionResults.toList().also {
+                if (drainDeferredWindow) capturedState.deferredWindowActionResults.clear()
+            }
         } else emptyList()
         val deferredProjEvents = if (includeDeferredWindow && capturedState.deferredWindowProjectileEvents.isNotEmpty()) {
-            capturedState.deferredWindowProjectileEvents.toList().also { capturedState.deferredWindowProjectileEvents.clear() }
+            capturedState.deferredWindowProjectileEvents.toList().also {
+                if (drainDeferredWindow) capturedState.deferredWindowProjectileEvents.clear()
+            }
         } else emptyList()
 
         val mergedEvents = when {
@@ -3087,7 +3484,9 @@ class SimulationContext internal constructor(
             for (trigger in currentSounds) {
                 combined.add(observedStep to trigger)
             }
-            capturedState.deferredWindowSoundTriggers.clear()
+            if (drainDeferredWindow) {
+                capturedState.deferredWindowSoundTriggers.clear()
+            }
             timedSounds = Collections.unmodifiableList(combined)
             mergedSounds = combined.map { it.second }
         }
@@ -3140,8 +3539,10 @@ class SimulationContext internal constructor(
         ) {
             buildWorldObservationPayload(currentScenario, capturedState, observedTime)
         }
-        capturedState.unmaterializedObservations.removeAll { it.isMaterialized }
-        capturedState.unmaterializedObservations += obsRef
+        if (registerUnmaterialized) {
+            capturedState.unmaterializedObservations.removeAll { it.isMaterialized }
+            capturedState.unmaterializedObservations += obsRef
+        }
         return obsRef
     }
 

@@ -228,14 +228,14 @@ class SandboxInput(
         cancelGesture()
         when (prev) {
             TargetSelectionState.Idle -> Unit
-            is TargetSelectionState.Construction -> evidence.recordWhenEnabled("construction-mode") { mapOf("active" to false) }
-            is TargetSelectionState.AttackTarget -> evidence.record("attack-target-mode", mapOf("active" to false))
-            is TargetSelectionState.AttackMove -> evidence.record("attack-move-mode", mapOf("active" to false))
-            is TargetSelectionState.Guard -> evidence.record("guard-mode", mapOf("active" to false))
-            is TargetSelectionState.Patrol -> evidence.record("patrol-mode", mapOf("active" to false, "pointCount" to prev.pointCount))
-            is TargetSelectionState.Maintenance -> evidence.record(if (prev.repair) "repair-mode" else "reclaim-mode", mapOf("active" to false))
-            is TargetSelectionState.GroundAction -> evidence.record("ground-action-mode", mapOf("active" to false, "actionName" to prev.name))
-            is TargetSelectionState.SandboxPickMode -> evidence.record("sandbox-pick-mode", mapOf("active" to false, "operation" to prev.mode.action))
+            is TargetSelectionState.Construction -> evidence.record("construction-mode") { mapOf("active" to false) }
+            is TargetSelectionState.AttackTarget -> evidence.record("attack-target-mode") { mapOf("active" to false) }
+            is TargetSelectionState.AttackMove -> evidence.record("attack-move-mode") { mapOf("active" to false) }
+            is TargetSelectionState.Guard -> evidence.record("guard-mode") { mapOf("active" to false) }
+            is TargetSelectionState.Patrol -> evidence.record("patrol-mode") { mapOf("active" to false, "pointCount" to prev.pointCount) }
+            is TargetSelectionState.Maintenance -> evidence.record(if (prev.repair) "repair-mode" else "reclaim-mode") { mapOf("active" to false) }
+            is TargetSelectionState.GroundAction -> evidence.record("ground-action-mode") { mapOf("active" to false, "actionName" to prev.name) }
+            is TargetSelectionState.SandboxPickMode -> evidence.record("sandbox-pick-mode") { mapOf("active" to false, "operation" to prev.mode.action) }
         }
     }
 
@@ -324,10 +324,9 @@ class SandboxInput(
         if (!active() || editing() || touchControls || !current.canDeploy) return false
         cancel()
         enterTargetState(TargetSelectionState.SandboxPickMode(current, mode))
-        evidence.record(
-            "sandbox-pick-mode",
-            mapOf("active" to true, "operation" to mode.action, "repeat" to ((mode as? SandboxPick.Spawn)?.repeat == true)),
-        )
+        evidence.record("sandbox-pick-mode") {
+            mapOf("active" to true, "operation" to mode.action, "repeat" to ((mode as? SandboxPick.Spawn)?.repeat == true))
+        }
         changed()
         return true
     }
@@ -464,7 +463,7 @@ class SandboxInput(
             ownerButton = button
             pointerPosition = ui
             gesture = MapGesture(map).also { check(it.begin(ui.x, ui.y, MapButton.SELECT, SelectionMode.REPLACE, emptySet())) }
-            evidence.recordWhenEnabled("sandbox-pick-press") {
+            evidence.record("sandbox-pick-press") {
                 mapOf("operation" to st.mode.action, "point" to world.fields(), "targetUnitId" to target)
             }
             changed()
@@ -487,7 +486,7 @@ class SandboxInput(
         }
 
         val append = shift()
-        evidence.recordWhenEnabled("pointer") {
+        evidence.record("pointer") {
             mapOf(
                 "screenX" to screenX, "screenY" to screenY,
                 "uiX" to ui.x, "uiY" to ui.y, "world" to world.fields(), "button" to button,
@@ -635,7 +634,7 @@ class SandboxInput(
             val text = point?.takeIf { target == press.targetId }?.let { press.owner.mode.command(it, target) }
             val receipt = text?.let(current::submitSandboxCommand)
             if (receipt != null) press.owner.submitted = receipt
-            evidence.recordWhenEnabled("sandbox-pick-release") {
+            evidence.record("sandbox-pick-release") {
                 mapOf(
                     "operation" to press.owner.mode.action,
                     "point" to point?.fields(), "targetAtPress" to press.targetId, "targetUnitId" to target,
@@ -665,7 +664,7 @@ class SandboxInput(
                 } else preview?.rejection?.let { reason ->
                     current.groundTargetRejected(reason)
                     onAudioCue(ClientUiSoundCue.UI_ERROR)
-                    evidence.record("ground-action-rejected", mapOf("actionName" to press.name, "position" to point.fields(), "reason" to reason))
+                    evidence.record("ground-action-rejected") { mapOf("actionName" to press.name, "position" to point.fields(), "reason" to reason) }
                 }
             }
             cancelGesture(); changed(); return true
@@ -707,7 +706,7 @@ class SandboxInput(
                 val batch = current.lastCommandBatch
                 val accepted = batch?.accepted ?: 0
                 val added = batch?.added ?: 0
-                evidence.recordWhenEnabled("construction-point") {
+                evidence.record("construction-point") {
                     mapOf(
                         "typeId" to st.typeId, "point" to world.fields(),
                         "append" to press.append, "members" to members.sorted(),
@@ -800,7 +799,7 @@ class SandboxInput(
                 val nextCount = st.pointCount + 1
                 targetState = st.copy(pointCount = nextCount)
                 onAudioCue(ClientUiSoundCue.ORDER_MOVE)
-                evidence.record("patrol-point", mapOf("point" to point.fields(), "append" to press.append, "members" to press.members.sorted(), "pointCount" to nextCount))
+                evidence.record("patrol-point") { mapOf("point" to point.fields(), "append" to press.append, "members" to press.members.sorted(), "pointCount" to nextCount) }
             }
             cancelGesture(); changed(); return true
         }
@@ -841,7 +840,7 @@ class SandboxInput(
                 }
             }
         }
-        evidence.record("map-release", mapOf("button" to button, "intent" to intent?.javaClass?.simpleName, "selectedIds" to current.selectedIds.toList()))
+        evidence.record("map-release") { mapOf("button" to button, "intent" to intent?.javaClass?.simpleName, "selectedIds" to current.selectedIds.toList()) }
         cancelGesture(); changed(); return true
     }
 
@@ -896,7 +895,7 @@ class SandboxInput(
 
     override fun mouseMoved(screenX: Int, screenY: Int): Boolean {
         pointerPosition = if (canTargetAt(screenX, screenY)) uiPoint(screenX, screenY) else null
-        if (targetState is TargetSelectionState.SandboxPickMode) evidence.recordWhenEnabled("sandbox-pick-hover") {
+        if (targetState is TargetSelectionState.SandboxPickMode) evidence.record("sandbox-pick-hover") {
             val preview = sandboxPickPreview
             mapOf("operation" to preview?.mode?.action, "cursor" to preview?.cursor?.fields(), "targetUnitId" to preview?.targetId)
         }
@@ -1034,7 +1033,7 @@ class SandboxInput(
         val current = session() ?: return false
         if (!active() || editing() || current.selectedIds.isEmpty()) return false
         enterTargetState(TargetSelectionState.AttackTarget(current, current.selectionRevision, current.selectedIds.toSet()))
-        evidence.record("attack-target-mode", mapOf("active" to true))
+        evidence.record("attack-target-mode") { mapOf("active" to true) }
         changed()
         return true
     }
@@ -1043,7 +1042,7 @@ class SandboxInput(
         val current = session() ?: return false
         if (!active() || editing() || !current.canAttackMove) return false
         enterTargetState(TargetSelectionState.AttackMove(current, current.selectionRevision, current.selectedIds.toSet()))
-        evidence.record("attack-move-mode", mapOf("active" to true))
+        evidence.record("attack-move-mode") { mapOf("active" to true) }
         changed()
         return true
     }
@@ -1052,7 +1051,7 @@ class SandboxInput(
         val current = session() ?: return false
         if (!active() || editing() || !current.canGuard) return false
         enterTargetState(TargetSelectionState.Guard(current, current.selectionRevision, current.selectedIds.toSet()))
-        evidence.record("guard-mode", mapOf("active" to true))
+        evidence.record("guard-mode") { mapOf("active" to true) }
         changed()
         return true
     }
@@ -1061,7 +1060,7 @@ class SandboxInput(
         val current = session() ?: return false
         if (!active() || editing() || !current.canPatrol) return false
         enterTargetState(TargetSelectionState.Patrol(current, current.selectionRevision, current.selectedIds.toSet(), pointCount = 0))
-        evidence.record("patrol-mode", mapOf("active" to true, "pointCount" to 0))
+        evidence.record("patrol-mode") { mapOf("active" to true, "pointCount" to 0) }
         changed()
         return true
     }
@@ -1070,7 +1069,7 @@ class SandboxInput(
         val current = session() ?: return false
         if (!active() || editing() || current.constructionActions.none { it.typeId == typeId }) return false
         enterTargetState(TargetSelectionState.Construction(current, current.selectionRevision, current.selectedIds.toSet(), typeId))
-        evidence.recordWhenEnabled("construction-mode") {
+        evidence.record("construction-mode") {
             mapOf(
                 "active" to true, "typeId" to typeId,
                 "members" to current.selectedIds.sorted(), "selectionRevision" to current.selectionRevision,
@@ -1092,7 +1091,7 @@ class SandboxInput(
             return false
         }
         enterTargetState(TargetSelectionState.Maintenance(current, checkNotNull(current.selectedId), current.selectionRevision, repair))
-        evidence.record(if (repair) "repair-mode" else "reclaim-mode", mapOf("active" to true))
+        evidence.record(if (repair) "repair-mode" else "reclaim-mode") { mapOf("active" to true) }
         changed()
         return true
     }
@@ -1111,7 +1110,7 @@ class SandboxInput(
         }
         cancel()
         enterTargetState(TargetSelectionState.GroundAction(current, current.selectionRevision, current.selectedIds.toSet(), name, attachmentContext))
-        evidence.record("ground-action-mode", mapOf("active" to true, "actionName" to name))
+        evidence.record("ground-action-mode") { mapOf("active" to true, "actionName" to name) }
         changed()
         return true
     }
@@ -1165,7 +1164,7 @@ class SandboxInput(
 
     private fun recordCamera(reason: String) {
         val map = projection() ?: return
-        evidence.record("camera", mapOf("reason" to reason, "center" to map.camera.center.fields(), "zoom" to map.camera.zoom))
+        evidence.record("camera") { mapOf("reason" to reason, "center" to map.camera.center.fields(), "zoom" to map.camera.zoom) }
     }
 
     private fun cancelGesture() {

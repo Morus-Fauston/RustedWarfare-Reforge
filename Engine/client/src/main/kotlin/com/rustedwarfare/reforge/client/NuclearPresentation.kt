@@ -4,62 +4,126 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.util.Collections
 
 internal enum class NuclearEffectKind { TRAIL, LAUNCH, INTERCEPTION, EXPLOSION }
-internal data class NuclearEffectDrawing(val kind: NuclearEffectKind, val center: Position,
-    val height: Double, val radius: Float, val alpha: Float)
+internal data class NuclearEffectDrawing(
+    val kind: NuclearEffectKind,
+    val center: Position,
+    val height: Double,
+    val radius: Float,
+    val alpha: Float,
+)
 
-/** Retains only effects witnessed in this player's published view and simulation timeline. */
+/** Retains only effects witnessed in this player's published view and simulation timeline (`ENG-P023-003` zero-alloc idle path). */
 internal class NuclearPresentation {
     private data class Particle(val kind: NuclearEffectKind, val center: Position, val height: Double, val born: Double)
-    private var identity: Pair<String,String>?=null
-    private var previousTime: Double?=null
-    private var sample: String?=null
-    private val emitters=mutableMapOf<String,Double>()
-    private val particles=mutableListOf<Particle>()
+
+    private var identityWorldId: String? = null
+    private var identityPlayerId: String? = null
+    private var previousTime: Double = Double.NaN
+    private var sample: String? = null
+    private val emitters = HashMap<String, Double>()
+    private val liveTokensScratch = HashSet<String>()
+    private val particles = ArrayList<Particle>()
+
+    private fun lifetime(kind: NuclearEffectKind): Double = when (kind) {
+        NuclearEffectKind.TRAIL -> 30.0
+        NuclearEffectKind.LAUNCH -> 20.0
+        NuclearEffectKind.INTERCEPTION -> 90.0
+        NuclearEffectKind.EXPLOSION -> 120.0
+    }
+
+    private fun isNuclearOrInterceptor(appearance: ProjectileAppearance): Boolean =
+        appearance == ProjectileAppearance.NUCLEAR || appearance == ProjectileAppearance.INTERCEPTOR
 
     fun project(view: PlayerObservation): List<NuclearEffectDrawing> {
-        val now=view.simulationTime
-        val key=view.worldId to view.playerId
-        if (identity!=key || previousTime?.let { now<it } == true) {
-            identity=key;sample=null;emitters.clear();particles.clear()
+        val now = view.simulationTime
+        if (identityWorldId != view.worldId || identityPlayerId != view.playerId ||
+            (!previousTime.isNaN() && now < previousTime)
+        ) {
+            identityWorldId = view.worldId
+            identityPlayerId = view.playerId
+            sample = null
+            emitters.clear()
+            particles.clear()
         }
-        previousTime=now
-        fun lifetime(kind: NuclearEffectKind)=when(kind) {
-            NuclearEffectKind.TRAIL -> 30.0
-            NuclearEffectKind.LAUNCH -> 20.0
-            NuclearEffectKind.INTERCEPTION -> 90.0
-            NuclearEffectKind.EXPLOSION -> 120.0
+        previousTime = now
+
+        if (particles.isNotEmpty()) {
+            var writeIdx = 0
+            for (readIdx in 0 until particles.size) {
+                val p = particles[readIdx]
+                if (now - p.born < lifetime(p.kind)) {
+                    particles[writeIdx++] = p
+                }
+            }
+            while (particles.size > writeIdx) {
+                particles.removeAt(particles.size - 1)
+            }
         }
-        particles.removeAll { now-it.born>=lifetime(it.kind) }
-        if (sample!=view.sampleId) {
-            sample=view.sampleId
-            val missiles = view.projectiles.filter {
-                it.areaRadius == null && it.appearance in setOf(ProjectileAppearance.NUCLEAR, ProjectileAppearance.INTERCEPTOR)
+
+        if (sample != view.sampleId) {
+            sample = view.sampleId
+            val projectiles = view.projectiles
+            var hasNuclearMissile = false
+            for (i in 0 until projectiles.size) {
+                val shot = projectiles[i]
+                if (shot.areaRadius == null && isNuclearOrInterceptor(shot.appearance)) {
+                    hasNuclearMissile = true
+                    break
+                }
             }
-            emitters.keys.retainAll(missiles.map { it.token }.toSet())
-            for (shot in missiles) if (emitters[shot.token]?.let { now-it>=3.0 } != false) {
-                particles+=Particle(NuclearEffectKind.TRAIL,shot.position,shot.height,now)
-                emitters[shot.token]=now
+            if (!hasNuclearMissile) {
+                if (emitters.isNotEmpty()) emitters.clear()
+            } else {
+                liveTokensScratch.clear()
+                for (i in 0 until projectiles.size) {
+                    val shot = projectiles[i]
+                    if (shot.areaRadius == null && isNuclearOrInterceptor(shot.appearance)) {
+                        liveTokensScratch.add(shot.token)
+                        val prevEmit = emitters[shot.token]
+                        if (prevEmit == null || now - prevEmit >= 3.0) {
+                            particles.add(Particle(NuclearEffectKind.TRAIL, shot.position, shot.height, now))
+                            emitters[shot.token] = now
+                        }
+                    }
+                }
+                if (emitters.size != liveTokensScratch.size || !liveTokensScratch.containsAll(emitters.keys)) {
+                    emitters.keys.retainAll(liveTokensScratch)
+                }
+                liveTokensScratch.clear()
             }
-            for (event in view.projectileEvents) {
+
+            val events = view.projectileEvents
+            for (i in 0 until events.size) {
+                val event = events[i]
                 val kind = when {
-                    event.kind == "born" && event.areaRadius == null &&
-                        event.appearance in setOf(ProjectileAppearance.NUCLEAR, ProjectileAppearance.INTERCEPTOR) ->
+                    event.kind == "born" && event.areaRadius == null && isNuclearOrInterceptor(event.appearance) ->
                         NuclearEffectKind.LAUNCH
-                    event.kind == "intercepted" && event.appearance == ProjectileAppearance.NUCLEAR -> NuclearEffectKind.INTERCEPTION
-                    event.kind == "impact" && event.appearance == ProjectileAppearance.NUCLEAR -> NuclearEffectKind.EXPLOSION
+                    event.kind == "intercepted" && event.appearance == ProjectileAppearance.NUCLEAR ->
+                        NuclearEffectKind.INTERCEPTION
+                    event.kind == "impact" && event.appearance == ProjectileAppearance.NUCLEAR ->
+                        NuclearEffectKind.EXPLOSION
                     else -> null
                 }
-                kind?.let { particles+=Particle(it,event.position,event.height,now) }
+                if (kind != null) {
+                    particles.add(Particle(kind, event.position, event.height, now))
+                }
             }
         }
-        return Collections.unmodifiableList(particles.map {
-            val age=now-it.born;val progress=age/lifetime(it.kind)
-            NuclearEffectDrawing(it.kind,it.center,it.height,when(it.kind) {
-                NuclearEffectKind.TRAIL->(2+4*progress).toFloat()
-                NuclearEffectKind.LAUNCH->(8+24*progress).toFloat()
+
+        if (particles.isEmpty()) return emptyList()
+        val out = ArrayList<NuclearEffectDrawing>(particles.size)
+        for (i in 0 until particles.size) {
+            val p = particles[i]
+            val age = now - p.born
+            val progress = age / lifetime(p.kind)
+            val radius = when (p.kind) {
+                NuclearEffectKind.TRAIL -> (2 + 4 * progress).toFloat()
+                NuclearEffectKind.LAUNCH -> (8 + 24 * progress).toFloat()
                 NuclearEffectKind.INTERCEPTION -> (5 + 22 * progress).toFloat()
-                NuclearEffectKind.EXPLOSION->(18+120*progress).toFloat()
-            },(1-progress).toFloat())
-        })
+                NuclearEffectKind.EXPLOSION -> (18 + 120 * progress).toFloat()
+            }
+            out.add(NuclearEffectDrawing(p.kind, p.center, p.height, radius, (1 - progress).toFloat()))
+        }
+        return Collections.unmodifiableList(out)
     }
 }

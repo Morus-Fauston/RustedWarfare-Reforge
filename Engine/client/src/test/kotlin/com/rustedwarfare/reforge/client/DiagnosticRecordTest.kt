@@ -79,7 +79,7 @@ class DiagnosticRecordTest {
     }
 
     @Test fun disabled_sink_does_not_evaluate_payload_preparation() {
-        ClientEvidence.NONE.recordWhenEnabled("sample") { error("disabled payload evaluated") }
+        ClientEvidence.NONE.record("sample") { error("disabled payload evaluated") }
     }
 
     @Test fun captured_maps_keep_key_identity_order_and_immutable_entries_and_iterators() {

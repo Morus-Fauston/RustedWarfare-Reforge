@@ -143,10 +143,12 @@ class PatrolJsonlPairingTest {
 
     private fun recordFrame(s:SandboxSession,sink:ClientEvidence,kind:String) {
         val view=s.observation
-        sink.record(kind,mapOf("step" to view.stepIndex,"vision" to view.vision!!.let {
-            mapOf("epoch" to it.epoch,"basicCells" to it.basicCells.map { c->mapOf("column" to c.column,"row" to c.row) },
-                "effectiveCells" to it.effectiveCells.map { c->mapOf("column" to c.column,"row" to c.row) }) },
-            "terrain" to s.frame.terrain.map { c->mapOf("column" to c.column,"row" to c.row,"gid" to c.gid,"visible" to c.visible) }))
+        sink.record(kind) {
+            mapOf("step" to view.stepIndex,"vision" to view.vision!!.let {
+                mapOf("epoch" to it.epoch,"basicCells" to it.basicCells.map { c->mapOf("column" to c.column,"row" to c.row) },
+                    "effectiveCells" to it.effectiveCells.map { c->mapOf("column" to c.column,"row" to c.row) }) },
+                "terrain" to s.frame.terrain.map { c->mapOf("column" to c.column,"row" to c.row,"gid" to c.gid,"visible" to c.visible) })
+        }
     }
     private fun root(): Path = (System.getProperty("public.fixtures.dir")?.let { Path.of(it).resolve("production-combat/patrol") } ?: generateSequence(Path.of("").toAbsolutePath()) { it.parent }
         .first { Files.isRegularFile(it.resolve("AGENTS.md")) }.resolve(
@@ -192,17 +194,19 @@ class PatrolJsonlPairingTest {
                                     assertNull(unit.attackTargetId)
                                     assertTrue(unit.pathPoints.none { point -> point.x == 310.0 })
                                     assertEquals(home, unit.tasks.single().target)
-                                    sink.record("loss-boundary", mapOf("step" to view.stepIndex))
+                                    sink.record("loss-boundary") { mapOf("step" to view.stepIndex) }
                                 }
                                 if (lossStep != null) {
                                     assertNull(unit.attackTargetId)
                                     assertTrue(view.units.none { it.unitId == "b" })
-                                    sink.record("authorized-frame", mapOf("step" to view.stepIndex,
-                                        "vision" to view.vision!!.let { mapOf("epoch" to it.epoch,
-                                            "basicCells" to it.basicCells.map { cell -> mapOf("column" to cell.column, "row" to cell.row) },
-                                            "effectiveCells" to it.effectiveCells.map { cell -> mapOf("column" to cell.column, "row" to cell.row) }) },
-                                        "terrain" to s.frame.terrain.map { cell -> mapOf("column" to cell.column, "row" to cell.row,
-                                            "gid" to cell.gid, "visible" to cell.visible) }))
+                                    sink.record("authorized-frame") {
+                                        mapOf("step" to view.stepIndex,
+                                            "vision" to view.vision!!.let { mapOf("epoch" to it.epoch,
+                                                "basicCells" to it.basicCells.map { cell -> mapOf("column" to cell.column, "row" to cell.row) },
+                                                "effectiveCells" to it.effectiveCells.map { cell -> mapOf("column" to cell.column, "row" to cell.row) }) },
+                                            "terrain" to s.frame.terrain.map { cell -> mapOf("column" to cell.column, "row" to cell.row,
+                                                "gid" to cell.gid, "visible" to cell.visible) })
+                                    }
                                 }
                             }
                             assertNotNull(lossStep, "The public scout must really lose vision: $mode")

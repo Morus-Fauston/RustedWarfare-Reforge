@@ -21,7 +21,7 @@ class ObservationEvidenceRoutingTest {
         val seen = mutableListOf<Triple<String, PlayerObservation, Long?>>()
         val generic = mutableListOf<Map<String, Any?>>()
         val sink = object : ClientEvidence {
-            override fun record(kind: String, values: Map<String, Any?>) {
+            override fun acceptRecord(kind: String, values: Map<String, Any?>) {
                 check(kind != "observation"); generic.add(values)
             }
             override fun recordObservation(phase: String, observation: PlayerObservation, generation: Long?) {
@@ -30,20 +30,20 @@ class ObservationEvidenceRoutingTest {
         }.withGeneration(7)
         sink.recordObservation("step", view, 99)
         assertEquals("step", seen.single().first); assertSame(view, seen.single().second); assertEquals(7L, seen.single().third)
-        sink.record("pause", mapOf("generation" to 99L)); assertEquals(7L, generic.single()["generation"])
+        sink.record("pause") { mapOf("generation" to 99L) }; assertEquals(7L, generic.single()["generation"])
         session.close()
     }
 
     @Test fun disabled_generation_wrapper_remains_the_canonical_no_preparation_sink() {
         val sink = ClientEvidence.NONE.withGeneration(7)
         assertSame(ClientEvidence.NONE, sink)
-        sink.recordWhenEnabled("observation") { error("disabled fields prepared") }
+        sink.record("observation") { error("disabled fields prepared") }
     }
 
     @Test fun formal_sandbox_capture_uses_typed_path_for_initial_step_and_close() {
         val seen = mutableListOf<Triple<String, PlayerObservation, Long?>>()
         val sink = object : ClientEvidence {
-            override fun record(kind: String, values: Map<String, Any?>) { check(kind != "observation") }
+            override fun acceptRecord(kind: String, values: Map<String, Any?>) { check(kind != "observation") }
             override fun recordObservation(phase: String, observation: PlayerObservation, generation: Long?) {
                 seen.add(Triple(phase, observation, generation))
             }

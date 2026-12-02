@@ -17,21 +17,43 @@ class KnowledgeSnapshot private constructor(
     val height: Int,
     val revision: Long,
     private val ownedCells: KnowledgeCells,
-    internal val terrainRevision: Long = revision,
+    val terrainRevision: Long = revision,
 ) {
-    internal constructor(worldId: String, playerId: String, width: Int, height: Int, revision: Long,
-                         cells: List<CellKnowledge>) : this(worldId, playerId, width, height, revision, KnowledgeCells.copied(cells), revision)
-    val cells: List<CellKnowledge> = ownedCells.view
-    fun cell(column: Int, row: Int): CellKnowledge {
-        if(column !in 0 until width || row !in 0 until height) throw KnowledgeException("out-of-bounds", "Knowledge cell is outside the map")
-        return cells[row * width + column]
-    }
-    fun planningBlocked(column: Int, row: Int): Boolean = cell(column,row).lastKnownBlocked ?: false
+    internal constructor(
+        worldId: String,
+        playerId: String,
+        width: Int,
+        height: Int,
+        revision: Long,
+        cells: List<CellKnowledge>,
+    ) : this(worldId, playerId, width, height, revision, KnowledgeCells.copied(cells), revision)
 
-    internal fun forEachTerrainChangeFrom(previous: KnowledgeSnapshot, visit: (Int, CellKnowledge) -> Unit) {
+    val cells: List<CellKnowledge> = ownedCells.view
+
+    fun cellAt(index: Int): CellKnowledge {
+        if (index !in 0 until ownedCells.size)
+            throw KnowledgeException("out-of-bounds", "Knowledge cell index $index is outside ${ownedCells.size}")
+        return ownedCells[index]
+    }
+
+    fun cell(column: Int, row: Int): CellKnowledge {
+        if (column !in 0 until width || row !in 0 until height)
+            throw KnowledgeException("out-of-bounds", "Knowledge cell is outside the map")
+        return ownedCells[row * width + column]
+    }
+
+    fun planningBlocked(column: Int, row: Int): Boolean = cell(column, row).lastKnownBlocked ?: false
+
+    fun forEachTerrainChangeFrom(previous: KnowledgeSnapshot, visit: (Int, CellKnowledge) -> Unit) {
         require(worldId == previous.worldId && playerId == previous.playerId &&
             width == previous.width && height == previous.height)
         ownedCells.forEachTerrainChangeFrom(previous.ownedCells, visit)
+    }
+
+    fun forEachCellChangeFrom(previous: KnowledgeSnapshot, visit: (Int, CellKnowledge) -> Unit) {
+        require(worldId == previous.worldId && playerId == previous.playerId &&
+            width == previous.width && height == previous.height)
+        ownedCells.forEachCellChangeFrom(previous.ownedCells, visit)
     }
 
     internal companion object {
@@ -56,15 +78,20 @@ class PlayerTerrainKnowledge private constructor(
     val rules: KnowledgeRules,
     initialCells: KnowledgeCells,
     initialRevision: Long = 0L,
-    initialVisibleIndices: IntArray = EMPTY_INDICES,
+    initialVisibleIndices: IntArray? = EMPTY_INDICES,
     initialTerrainRevision: Long = initialRevision,
+    initialLastVisionArea: VisionArea? = null,
 ) {
     private var cells = initialCells
-    private var visibleIndices = initialVisibleIndices
+    private var visibleIndices: IntArray? = initialVisibleIndices
     private var revision = initialRevision
     private var terrainRevision = initialTerrainRevision
+    private var lastVisionArea: VisionArea? = initialLastVisionArea
     private var cachedSnapshot: KnowledgeSnapshot? = null
     private var closed = false
+
+    private fun currentVisibleIndices(): IntArray =
+        visibleIndices ?: (lastVisionArea?.cellIndices ?: EMPTY_INDICES).also { visibleIndices = it }
 
     companion object {
         private val EMPTY_INDICES = IntArray(0)
@@ -134,7 +161,7 @@ class PlayerTerrainKnowledge private constructor(
         Arrays.sort(nextVisible)
         val changes = ArrayList<KnowledgeCellChange>()
         var terrainChanged = false
-        for (index in visibleIndices) {
+        for (index in currentVisibleIndices()) {
             if (Arrays.binarySearch(nextVisible, index) < 0) {
                 val before = cells[index]
                 val after = if (rules.retention == TerrainRetention.MEMORY)
@@ -159,6 +186,7 @@ class PlayerTerrainKnowledge private constructor(
             }
         }
         visibleIndices = nextVisible
+        lastVisionArea = null
         if (changes.isNotEmpty()) {
             cells = cells.replacing(changes)
             revision++
@@ -170,23 +198,88 @@ class PlayerTerrainKnowledge private constructor(
         return Collections.unmodifiableList(changes)
     }
 
-    /** Zero-boxing fast path consuming an immutable [VisionArea] and static map arrays directly. */
+    /**
+     * Zero-boxing `O(Δ)` fast path consuming an immutable [VisionArea] and static map arrays directly
+     * (`ENG-P023-002` H-08). When [area] derives directly from [lastVisionArea], only the `Δ` cells in
+     * `area.deltaVisibilityIndices` that actually entered or left vision are visited.
+     */
     private fun updateFromVisionArea(
         area: VisionArea,
         blocking: BlockingGrid,
         groundGids: IntArray,
     ): List<KnowledgeCellChange> {
-        val nextVisible = area.cellIndices
         var changes: ArrayList<KnowledgeCellChange>? = null
         var terrainChanged = false
-        val prevVisible = visibleIndices
-        for (i in prevVisible.indices) {
-            val index = prevVisible[i]
-            if (!area.containsIndex(index)) {
+        val prevArea = lastVisionArea
+        if (prevArea != null && area.deltaFromAreaId == prevArea.areaId) {
+            val dirty = area.deltaVisibilityIndices
+            // Preserve exact order parity with full scan: process lost-visibility cells first, then newly
+            // visible cells in ascending index order.
+            for (i in dirty.indices) {
+                val index = dirty[i]
+                if (!area.containsIndex(index)) {
+                    val before = cells[index]
+                    val after = if (rules.retention == TerrainRetention.MEMORY) {
+                        CellKnowledge(false, before.lastKnownBlocked, before.lastKnownGroundGid)
+                    } else {
+                        KnowledgeCells.UNKNOWN
+                    }
+                    if (before != after) {
+                        if (changes == null) changes = ArrayList(dirty.size)
+                        changes.add(KnowledgeCellChange(index, before, after))
+                        if (before.lastKnownBlocked != after.lastKnownBlocked || before.lastKnownGroundGid != after.lastKnownGroundGid) {
+                            terrainChanged = true
+                        }
+                    }
+                }
+            }
+            for (i in dirty.indices) {
+                val index = dirty[i]
+                if (area.containsIndex(index)) {
+                    val col = index % width
+                    val row = index / width
+                    val blocked = blocking.isBlocked(col, row)
+                    val gid = groundGids[index]
+                    val before = cells[index]
+                    if (!before.visible || before.lastKnownBlocked != blocked || before.lastKnownGroundGid != gid) {
+                        val after = CellKnowledge(true, blocked, gid)
+                        if (changes == null) changes = ArrayList(dirty.size)
+                        changes.add(KnowledgeCellChange(index, before, after))
+                        if (before.lastKnownBlocked != after.lastKnownBlocked || before.lastKnownGroundGid != after.lastKnownGroundGid) {
+                            terrainChanged = true
+                        }
+                    }
+                }
+            }
+            visibleIndices = null
+            lastVisionArea = area
+        } else {
+            val nextVisible = area.cellIndices
+            val prevVisible = currentVisibleIndices()
+            for (i in prevVisible.indices) {
+                val index = prevVisible[i]
+                if (!area.containsIndex(index)) {
+                    val before = cells[index]
+                    val after = if (rules.retention == TerrainRetention.MEMORY)
+                        CellKnowledge(false, before.lastKnownBlocked, before.lastKnownGroundGid) else KnowledgeCells.UNKNOWN
+                    if (before != after) {
+                        if (changes == null) changes = ArrayList()
+                        changes.add(KnowledgeCellChange(index, before, after))
+                        if (before.lastKnownBlocked != after.lastKnownBlocked || before.lastKnownGroundGid != after.lastKnownGroundGid) {
+                            terrainChanged = true
+                        }
+                    }
+                }
+            }
+            for (i in nextVisible.indices) {
+                val index = nextVisible[i]
+                val col = index % width
+                val row = index / width
+                val blocked = blocking.isBlocked(col, row)
+                val gid = groundGids[index]
                 val before = cells[index]
-                val after = if (rules.retention == TerrainRetention.MEMORY)
-                    CellKnowledge(false, before.lastKnownBlocked, before.lastKnownGroundGid) else KnowledgeCells.UNKNOWN
-                if (before != after) {
+                if (!before.visible || before.lastKnownBlocked != blocked || before.lastKnownGroundGid != gid) {
+                    val after = CellKnowledge(true, blocked, gid)
                     if (changes == null) changes = ArrayList()
                     changes.add(KnowledgeCellChange(index, before, after))
                     if (before.lastKnownBlocked != after.lastKnownBlocked || before.lastKnownGroundGid != after.lastKnownGroundGid) {
@@ -194,24 +287,9 @@ class PlayerTerrainKnowledge private constructor(
                     }
                 }
             }
+            visibleIndices = nextVisible
+            lastVisionArea = area
         }
-        for (i in nextVisible.indices) {
-            val index = nextVisible[i]
-            val col = index % width
-            val row = index / width
-            val blocked = blocking.isBlocked(col, row)
-            val gid = groundGids[index]
-            val before = cells[index]
-            if (!before.visible || before.lastKnownBlocked != blocked || before.lastKnownGroundGid != gid) {
-                val after = CellKnowledge(true, blocked, gid)
-                if (changes == null) changes = ArrayList()
-                changes.add(KnowledgeCellChange(index, before, after))
-                if (before.lastKnownBlocked != after.lastKnownBlocked || before.lastKnownGroundGid != after.lastKnownGroundGid) {
-                    terrainChanged = true
-                }
-            }
-        }
-        visibleIndices = nextVisible
         if (changes != null && changes.isNotEmpty()) {
             cells = cells.replacing(changes)
             revision++
@@ -232,16 +310,18 @@ class PlayerTerrainKnowledge private constructor(
 
     internal fun forkUnchanged(world: WorldHandle): KnowledgeProjection {
         checkAccess(world)
-        val next = PlayerTerrainKnowledge(this.world, playerId, width, height, rules, cells, revision, visibleIndices, terrainRevision)
-            .also { it.cachedSnapshot = this.cachedSnapshot }
+        val next = PlayerTerrainKnowledge(
+            this.world, playerId, width, height, rules, cells, revision, visibleIndices, terrainRevision, lastVisionArea,
+        ).also { it.cachedSnapshot = this.cachedSnapshot }
         return KnowledgeProjection(next, emptyList())
     }
 
     internal fun projected(world: WorldHandle, visibleTerrain: List<VisibleTerrainCell>): KnowledgeProjection {
         checkAccess(world)
         // accept replaces the list atomically; neither this store nor the projection mutates it.
-        val next = PlayerTerrainKnowledge(this.world, playerId, width, height, rules, cells, revision, visibleIndices, terrainRevision)
-            .also { it.cachedSnapshot = this.cachedSnapshot }
+        val next = PlayerTerrainKnowledge(
+            this.world, playerId, width, height, rules, cells, revision, visibleIndices, terrainRevision, lastVisionArea,
+        ).also { it.cachedSnapshot = this.cachedSnapshot }
         val changes = next.update(visibleTerrain)
         return KnowledgeProjection(next, changes)
     }
@@ -253,22 +333,24 @@ class PlayerTerrainKnowledge private constructor(
         groundGids: IntArray,
     ): KnowledgeProjection {
         checkAccess(world)
-        val next = PlayerTerrainKnowledge(this.world, playerId, width, height, rules, cells, revision, visibleIndices, terrainRevision)
-            .also { it.cachedSnapshot = this.cachedSnapshot }
+        val next = PlayerTerrainKnowledge(
+            this.world, playerId, width, height, rules, cells, revision, visibleIndices, terrainRevision, lastVisionArea,
+        ).also { it.cachedSnapshot = this.cachedSnapshot }
         val changes = next.updateFromVisionArea(area, blocking, groundGids)
         return KnowledgeProjection(next, changes)
     }
 
     fun close() {
-        if(closed) return
-        closed=true
-        cells=KnowledgeCells.unknown(0)
-        visibleIndices=EMPTY_INDICES
-        cachedSnapshot=null
+        if (closed) return
+        closed = true
+        cells = KnowledgeCells.unknown(0)
+        visibleIndices = EMPTY_INDICES
+        lastVisionArea = null
+        cachedSnapshot = null
     }
 
     private fun checkAccess(world: WorldHandle) {
-        if(closed) throw KnowledgeException("closed", "Knowledge store is closed")
-        if(world !== this.world) throw KnowledgeException("stale-world", "Knowledge access belongs to a different world capability")
+        if (closed) throw KnowledgeException("closed", "Knowledge store is closed")
+        if (world !== this.world) throw KnowledgeException("stale-world", "Knowledge access belongs to a different world capability")
     }
 }

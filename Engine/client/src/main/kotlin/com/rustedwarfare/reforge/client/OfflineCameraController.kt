@@ -76,7 +76,7 @@ internal class OfflineCameraController(private var map: MapProjection, private v
     }
 
     private fun record(phase: String, motion: String, reason: String?, target: String?) =
-        evidence.recordWhenEnabled("camera-script") {
+        evidence.record("camera-script") {
             mapOf("phase" to phase, "motion" to motion, "reason" to reason, "targetUnitId" to target,
                 "stepIndex" to step, "center" to map.camera.center.fields(), "zoom" to map.camera.zoom)
         }

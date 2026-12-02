@@ -53,7 +53,7 @@ class EconomyEvidenceTest {
                 base.copy(economyContract = EconomyContract(mapOf("p1" to 1750L, "p2" to enemyBalance))))).context
             val rows = mutableListOf<Map<String, Any?>>()
             val sink = ClientEvidence { kind, data -> assertEquals("observation", kind); rows += data }
-            fun capture() = sink.record("observation", mapOf("sample" to context.observePlayer(context.world, "p1").fields()))
+            fun capture() = sink.record("observation") { mapOf("sample" to context.observePlayer(context.world, "p1").fields()) }
             try {
                 if (enemyBalance != 0L) context.observePlayer(context.world, "p2")
                 capture()

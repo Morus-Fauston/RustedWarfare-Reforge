@@ -239,9 +239,15 @@ class SandboxRenderResources private constructor(
     internal fun defenseBeams(observation: PlayerObservation): List<DefenseBeam> =
         UnitSceneProjector.projectDefenseBeams(observation, this)
 
+    internal fun defenseBeams(frame: SandboxFrame): List<DefenseBeam> =
+        UnitSceneProjector.projectDefenseBeams(frame.observation, this, frame.unitsById)
+
     /** Work state and both visible endpoints come from the authorized player observation (O(U + W) indexed). */
     internal fun nanoBeams(observation: PlayerObservation): List<DefenseBeam> =
         UnitSceneProjector.projectNanoBeams(observation, this)
+
+    internal fun nanoBeams(frame: SandboxFrame): List<DefenseBeam> =
+        UnitSceneProjector.projectNanoBeams(frame.observation, this, frame.unitsById, frame.weaponsByUnitId)
 
     fun unitCircleColor(viewerPlayerId: String, ownerPlayerId: String): Color {
         require(viewerPlayerId in playerTeams && ownerPlayerId in playerTeams)
@@ -260,19 +266,23 @@ class SandboxRenderResources private constructor(
     fun playerColor(ownerPlayerId: String, alpha: Float = 1f): Color =
         MatchPlayerColors.rgbToColor(playerColorRgb(ownerPlayerId), alpha)
 
-    /** 战场选中单位的单层选中圈配色：己方与盟友取对局玩家色，敌方统一 FOE 红 #E0564A，中立取中立灰。 */
-    fun selectionRingColor(viewerPlayerId: String, ownerPlayerId: String): Color {
+    /** Zero-allocation 24-bit RGB version of [selectionRingColor] for inner render loops (`ENG-P023-003`). */
+    fun selectionRingColorRgb(viewerPlayerId: String, ownerPlayerId: String): Int {
         if (MatchPlayerColors.isNeutralPlayer(ownerPlayerId)) {
-            return MatchPlayerColors.rgbToColor(MatchPlayerColors.NEUTRAL_RGB)
+            return MatchPlayerColors.NEUTRAL_RGB
         }
         val viewerTeam = playerTeams[viewerPlayerId]
         val friendly = ownerPlayerId == viewerPlayerId || (viewerTeam != null && viewerTeam == playerTeams[ownerPlayerId])
         return if (friendly) {
-            playerColor(ownerPlayerId)
+            playerColorRgb(ownerPlayerId)
         } else {
-            MatchPlayerColors.rgbToColor(MatchPlayerColors.FOE_SELECTION_RGB)
+            MatchPlayerColors.FOE_SELECTION_RGB
         }
     }
+
+    /** 战场选中单位的单层选中圈配色：己方与盟友取对局玩家色，敌方统一 FOE 红 #E0564A，中立取中立灰。 */
+    fun selectionRingColor(viewerPlayerId: String, ownerPlayerId: String): Color =
+        MatchPlayerColors.rgbToColor(selectionRingColorRgb(viewerPlayerId, ownerPlayerId))
     companion object {
         fun from(scenario: Scenario): SandboxRenderResources = SandboxRenderResources(
             scenario.map.widthTiles, scenario.map.heightTiles, scenario.map.tileWidth, scenario.map.tileHeight,

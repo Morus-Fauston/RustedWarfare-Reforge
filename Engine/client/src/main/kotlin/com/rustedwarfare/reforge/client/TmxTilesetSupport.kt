@@ -329,6 +329,7 @@ object TmxSkirmishScenarioBuilder {
         val localPlayerId: String = "p1",
         val playerColorOverrides: Map<String, Int> = emptyMap(),
         val seatDisplayNames: Map<String, String> = emptyMap(),
+        val seatAiDifficulties: Map<String, SkirmishAiDifficulty> = emptyMap(),
     )
 
     private val originalUnitAliases: Map<String, String> = mapOf(
@@ -639,6 +640,13 @@ object TmxSkirmishScenarioBuilder {
         val seatNames = LinkedHashMap<String, String>().apply {
             for (rs in resolvedSeats) put(rs.playerId, rs.displayName)
         }
+        val seatAiDifficulties = LinkedHashMap<String, SkirmishAiDifficulty>().apply {
+            for (rs in resolvedSeats) {
+                if (rs.seat.kind == MatchSeatKind.AI) {
+                    put(rs.playerId, rs.seat.aiDifficulty)
+                }
+            }
+        }
 
         val skippedCounts = linkedMapOf<String, Int>()
         val spawns = mutableListOf<UnitSpawn>()
@@ -772,9 +780,6 @@ object TmxSkirmishScenarioBuilder {
         config.winConditionFallbackNoticeKey?.let { key ->
             notices += UiStrings.get(key)
         }
-        if (seats.any { it.kind == MatchSeatKind.AI && it.aiDifficulty != SkirmishAiDifficulty.IDLE }) {
-            notices += UiStrings.get("lobby.ai.pendingPhase9")
-        }
         val skippedUnitTotal = skippedCounts.values.sum()
         val ignoredTriggers = map.triggerInfo.ignoredObjectCount
         if (skippedUnitTotal > 0 || ignoredTriggers > 0) {
@@ -794,6 +799,7 @@ object TmxSkirmishScenarioBuilder {
             localPlayerId = localPlayerId,
             playerColorOverrides = Collections.unmodifiableMap(colorOverrides),
             seatDisplayNames = Collections.unmodifiableMap(seatNames),
+            seatAiDifficulties = Collections.unmodifiableMap(seatAiDifficulties),
         )
     }
 

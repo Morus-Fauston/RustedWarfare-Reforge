@@ -125,7 +125,16 @@ internal class HudActionPanel(
     private var lastPopupRect: Rectangle? = null
     private var activeLanguage: UiLanguage = UiLanguage.ZH
 
-    private val glyphLayout = GlyphLayout()
+    private val drawPrimitives = HudDrawPrimitives()
+    private val glyphLayout: GlyphLayout get() = drawPrimitives.glyphLayout
+    private val scratchStagePt = Vector2()
+
+    internal var layoutRecomputeCountForTest: Long = 0L
+        private set
+
+    internal fun resetLayoutRecomputeCountForTest() {
+        layoutRecomputeCountForTest = 0L
+    }
 
     private fun bodyFont(): BitmapFont = fontsProvider()?.body ?: fallbackFontProvider()
     private fun titleFont(): BitmapFont = fontsProvider()?.title ?: fallbackFontProvider()
@@ -486,16 +495,12 @@ internal class HudActionPanel(
                 } else null
                 val actor: Actor? = if (slotNum != null) slotActors[slotNum] else keyActors[activeTipKeyId]
                 if (actor != null) {
-                    val bottomPt = actor.localToStageCoordinates(Vector2(0f, 0f))
+                    val bottomPt = actor.localToStageCoordinates(scratchStagePt.set(0f, 0f))
                     val topY = bottomPt.y + actor.height
                     val visibleInScroll = topY > scrollPane.y + 1f && bottomPt.y < scrollPane.y + scrollPane.height - 1f
                     if (visibleInScroll) {
                         hoveredKeyTopY = topY
-                        val rawTip = if (slotNum != null) {
-                            snapshot.attachmentSlots.firstOrNull { it.slotNumber == slotNum }?.tooltip
-                        } else {
-                            snapshot.exclusiveKeys.firstOrNull { it.id == activeTipKeyId }?.tooltip
-                        }
+                        val rawTip = snapshot.resolveTooltip(activeTipKeyId, allowSlot = !touchControls)
                         if (rawTip != null) {
                             val tipToDraw = if (touchControls) {
                                 val keyModel = snapshot.exclusiveKeys.firstOrNull { it.id == activeTipKeyId }
@@ -542,10 +547,14 @@ internal class HudActionPanel(
     fun scrollTarget(hit: Actor?): Actor? =
         scrollPane.takeIf { it.isVisible && hit?.isDescendantOf(it) == true }
 
-    fun toFront() {
-        if (commonGroup.isVisible) commonGroup.toFront()
-        if (scrollPane.isVisible) scrollPane.toFront()
-        floatingOverlay.toFront()
+    internal val commonActor: Actor get() = commonGroup
+    internal val scrollActor: Actor get() = scrollPane
+    internal val floatingActor: Actor get() = floatingOverlay
+
+    fun toFront(onToFront: (Actor) -> Unit = { it.toFront() }) {
+        if (commonGroup.isVisible) onToFront(commonGroup)
+        if (scrollPane.isVisible) onToFront(scrollPane)
+        onToFront(floatingOverlay)
     }
 
     /** Clears active touch action preview card (e.g. tap outside card, unit switch, menu/pause open). */
@@ -626,6 +635,50 @@ internal class HudActionPanel(
         if (hoveredKeyId == keyId) hoveredKeyId = null
     }
 
+    /**
+     * Lightweight high-frequency model refresh (`ENG-P023-004` H-07): updates button badge counts,
+     * progress ratios, enabled/short-funds state, and target-mode preview text in place without
+     * calling `scrollPane.layout()` or rebuilding Scene2D actors when action structure is unchanged.
+     */
+    fun syncModels(
+        actionSnapshot: HudActionListSnapshot?,
+        targetModeCard: HudTargetModeCardModel?,
+        primaryUnitId: String? = null,
+        language: UiLanguage = UiStrings.currentLanguage,
+        selectionToken: Any? = primaryUnitId,
+    ) {
+        if (activeSelectionToken != selectionToken) {
+            activeSelectionToken = selectionToken
+            cancelActivePresses(clearPreview = false)
+        }
+        activePrimaryUnitId = primaryUnitId
+        activeLanguage = language
+        targetCard = targetModeCard
+        if (actionSnapshot == null || actionSnapshot.isEmpty) {
+            snapshot = HudActionListSnapshot(false, emptyList(), null, emptyList(), emptyList())
+            touchPreview.clear()
+            return
+        }
+        if (targetModeCard != null) {
+            touchPreview.clear()
+        } else if (touchPreview.active) {
+            val idSet = HashSet<String>(actionSnapshot.exclusiveKeys.size * 2)
+            for (k in actionSnapshot.exclusiveKeys) idSet.add(k.id)
+            touchPreview.reconcile(primaryUnitId, idSet)
+        }
+        snapshot = actionSnapshot
+        val commonCmds = if (actionSnapshot.showCommonBar) actionSnapshot.commonCommands else emptyList()
+        for (i in commonCmds.indices) {
+            commonButtons.getOrNull(i)?.model = commonCmds[i]
+        }
+        for (s in actionSnapshot.attachmentSlots) {
+            slotActors[s.slotNumber]?.model = s
+        }
+        for (k in actionSnapshot.exclusiveKeys) {
+            keyActors[k.id]?.model = k
+        }
+    }
+
     /** Updates layout, models, and visibility inside the adaptive right sidebar. */
     fun update(
         stageWidth: Float,
@@ -642,6 +695,7 @@ internal class HudActionPanel(
         systemBarRightX: Float = 0f,
         systemBarBottomY: Float = 0f,
     ) {
+        layoutRecomputeCountForTest++
         if (activeSelectionToken != selectionToken) {
             activeSelectionToken = selectionToken
             cancelActivePresses(clearPreview = false)
@@ -1200,87 +1254,31 @@ internal class HudActionPanel(
         drawTextRight(batch, smallFont(), card.cancelHint, cardX + cardW - padH, footerY, colors.dim, alpha)
     }
 
-    private fun wrapText(font: BitmapFont, text: String, maxWidth: Float, maxLines: Int): List<String> {
-        val out = ArrayList<String>(maxLines)
-        var remaining = text.trim()
-        while (remaining.isNotEmpty() && out.size < maxLines) {
-            glyphLayout.setText(font, remaining)
-            if (glyphLayout.width <= maxWidth) {
-                out += remaining
-                break
-            }
-            if (out.size == maxLines - 1) {
-                out += ellipsize(font, remaining, maxWidth)
-                break
-            }
-            var cut = remaining.length - 1
-            while (cut > 1) {
-                glyphLayout.setText(font, remaining.substring(0, cut))
-                if (glyphLayout.width <= maxWidth) break
-                cut--
-            }
-            out += remaining.substring(0, cut).trimEnd()
-            remaining = remaining.substring(cut).trimStart()
-        }
-        return out
-    }
+    private fun wrapText(font: BitmapFont, text: String, maxWidth: Float, maxLines: Int): List<String> =
+        drawPrimitives.wrapText(font, text, maxWidth, maxLines)
 
-    private fun ellipsize(font: BitmapFont, text: String, maxWidth: Float): String {
-        glyphLayout.setText(font, text)
-        if (glyphLayout.width <= maxWidth || text.length <= 2) return text
-        var end = text.length - 1
-        while (end > 1) {
-            val candidate = text.substring(0, end) + "…"
-            glyphLayout.setText(font, candidate)
-            if (glyphLayout.width <= maxWidth) return candidate
-            end--
-        }
-        return text.take(1) + "…"
-    }
+    private fun ellipsize(font: BitmapFont, text: String, maxWidth: Float): String =
+        drawPrimitives.ellipsize(font, text, maxWidth)
 
-    private fun fillRect(batch: Batch, white: TextureRegion, x: Float, y: Float, w: Float, h: Float, color: Color, alpha: Float) {
-        if (w <= 0f || h <= 0f) return
-        batch.setColor(color.r, color.g, color.b, color.a * alpha)
-        batch.draw(white, x, y, w, h)
-    }
+    private fun fillRect(batch: Batch, white: TextureRegion, x: Float, y: Float, w: Float, h: Float, color: Color, alpha: Float) =
+        drawPrimitives.fillRect(batch, white, x, y, w, h, color, alpha)
 
-    private fun strokeRect(batch: Batch, white: TextureRegion, x: Float, y: Float, w: Float, h: Float, color: Color, alpha: Float) {
-        if (w <= 0f || h <= 0f) return
-        batch.setColor(color.r, color.g, color.b, color.a * alpha)
-        batch.draw(white, x, y, w, 1f)
-        batch.draw(white, x, y + h - 1f, w, 1f)
-        batch.draw(white, x, y, 1f, h)
-        batch.draw(white, x + w - 1f, y, 1f, h)
-    }
+    private fun strokeRect(batch: Batch, white: TextureRegion, x: Float, y: Float, w: Float, h: Float, color: Color, alpha: Float) =
+        drawPrimitives.strokeRect(batch, white, x, y, w, h, color, alpha)
 
-    private fun strokeRectInset(batch: Batch, white: TextureRegion, x: Float, y: Float, w: Float, h: Float, t: Float, color: Color, alpha: Float) {
-        if (w <= 0f || h <= 0f) return
-        batch.setColor(color.r, color.g, color.b, color.a * alpha)
-        batch.draw(white, x, y, w, t)
-        batch.draw(white, x, y + h - t, w, t)
-        batch.draw(white, x, y, t, h)
-        batch.draw(white, x + w - t, y, t, h)
-    }
+    private fun strokeRectInset(batch: Batch, white: TextureRegion, x: Float, y: Float, w: Float, h: Float, t: Float, color: Color, alpha: Float) =
+        drawPrimitives.strokeRectInset(batch, white, x, y, w, h, t, color, alpha)
 
     private fun drawTextLeft(batch: Batch, font: BitmapFont, text: String, x: Float, centerY: Float, color: Color, alpha: Float) {
-        glyphLayout.setText(font, text)
-        font.setColor(color.r, color.g, color.b, color.a * alpha)
-        font.draw(batch, text, x, centerY + glyphLayout.height * 0.5f)
-        font.setColor(1f, 1f, 1f, 1f)
+        drawPrimitives.drawTextLeft(batch, font, text, x, centerY, color, alpha)
     }
 
     private fun drawTextRight(batch: Batch, font: BitmapFont, text: String, rightX: Float, centerY: Float, color: Color, alpha: Float) {
-        glyphLayout.setText(font, text)
-        font.setColor(color.r, color.g, color.b, color.a * alpha)
-        font.draw(batch, text, rightX - glyphLayout.width, centerY + glyphLayout.height * 0.5f)
-        font.setColor(1f, 1f, 1f, 1f)
+        drawPrimitives.drawTextRight(batch, font, text, rightX, centerY, color, alpha)
     }
 
     private fun drawTextCenter(batch: Batch, font: BitmapFont, text: String, centerX: Float, centerY: Float, color: Color, alpha: Float) {
-        glyphLayout.setText(font, text)
-        font.setColor(color.r, color.g, color.b, color.a * alpha)
-        font.draw(batch, text, centerX - glyphLayout.width * 0.5f, centerY + glyphLayout.height * 0.5f)
-        font.setColor(1f, 1f, 1f, 1f)
+        drawPrimitives.drawTextCenter(batch, font, text, centerX, centerY, color, alpha)
     }
 
     companion object {

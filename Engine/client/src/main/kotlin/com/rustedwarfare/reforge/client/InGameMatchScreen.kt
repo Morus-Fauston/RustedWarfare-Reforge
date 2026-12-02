@@ -32,7 +32,7 @@ import com.rustedwarfare.reforge.core.sim.SimulationKernelWarmup
 import java.nio.file.Path
 
 /**
- * Dedicated in-game match host extracted from [BootstrapScreen] (ENG-P018-002).
+ * Dedicated in-game match host (`ENG-P018-002`, deepened in `ENG-P023-004` H-07).
  *
  * Owns:
  * - Fixed 60Hz simulation stepping (`OfflineStepClock`), sound consumption, and touch camera joystick steering;
@@ -40,32 +40,84 @@ import java.nio.file.Path
  *   debug collision boxes, move arrival markers, minimap, and joystick);
  * - Modern constructivist HUD orchestration (`InGameHudOverlay`, `HudActionPanel`, `HudControlGroupBar`,
  *   `HudDebugOverlay`, `HudSandboxConsole`, `HudEventStream`, and `SandboxInput`);
+ * - Internal two-tier HUD dirty gate (structural layout key vs lightweight value refresh) and Stage Z-order gate;
  * - F3 debug hotkeys, sandbox console hotkeys, in-match `Esc`/`BACK` handling, `LiveHotspotProfiler` telemetry,
  *   and `DrawnAction` / `automationStatus` contracts.
  */
 internal class InGameMatchScreen(
-    private val touchControls: Boolean,
-    private val development: Boolean,
-    private val evidence: ClientEvidence,
-    private val soundFactory: PlaybackSoundFactory,
-    private val hotspotProfiler: LiveHotspotProfiler,
-    private val hotspotSummaryPath: Path?,
-    private val uiThemeProvider: UiThemeProvider,
-    private val fontsProvider: () -> UiFontSet?,
-    private val fallbackFontProvider: () -> BitmapFont,
-    private val commandIconProvider: (String) -> TextureRegion?,
-    private val effectiveAudioVolumeProvider: () -> Float,
-    private val userSettingsProvider: () -> UserSettings = { UserSettings() },
-    private val touchCameraJoystickEnabledProvider: (SandboxSession?) -> Boolean,
-    private val onRequestRestartMatch: () -> Unit,
-    private val onRequestLeaveMatch: () -> Unit,
-    private val onOpenInMatchSettings: () -> Unit,
-    private val onCloseInMatchSettings: () -> Unit,
-    private val onCloseOutGameDropdowns: () -> Boolean,
-    private val hasActiveShellModal: () -> Boolean,
-    private val onCloseShellModal: () -> Unit,
-    private val onHudDirty: () -> Unit,
+    private val host: ClientHostPort,
 ) {
+    internal constructor(
+        touchControls: Boolean,
+        development: Boolean,
+        evidence: ClientEvidence,
+        soundFactory: PlaybackSoundFactory,
+        hotspotProfiler: LiveHotspotProfiler,
+        hotspotSummaryPath: Path?,
+        uiThemeProvider: UiThemeProvider,
+        fontsProvider: () -> UiFontSet?,
+        fallbackFontProvider: () -> BitmapFont,
+        commandIconProvider: (String) -> TextureRegion?,
+        effectiveAudioVolumeProvider: () -> Float,
+        userSettingsProvider: () -> UserSettings = { UserSettings() },
+        touchCameraJoystickEnabledProvider: (SandboxSession?) -> Boolean,
+        onRequestRestartMatch: () -> Unit,
+        onRequestLeaveMatch: () -> Unit,
+        onOpenInMatchSettings: () -> Unit,
+        onCloseInMatchSettings: () -> Unit,
+        onCloseOutGameDropdowns: () -> Boolean,
+        hasActiveShellModal: () -> Boolean,
+        onCloseShellModal: () -> Unit,
+        onHudDirty: () -> Unit,
+    ) : this(
+        object : ClientHostPort {
+            override val touchControls: Boolean = touchControls
+            override val development: Boolean = development
+            override val evidence: ClientEvidence = evidence
+            override val soundFactory: PlaybackSoundFactory = soundFactory
+            override val hotspotProfiler: LiveHotspotProfiler = hotspotProfiler
+            override val hotspotSummaryPath: Path? = hotspotSummaryPath
+            override fun currentUiTheme(): UiTheme = uiThemeProvider.currentTheme()
+            override fun currentFonts(): UiFontSet? = fontsProvider()
+            override fun fallbackFont(): BitmapFont = fallbackFontProvider()
+            override fun commandIcon(name: String): TextureRegion? = commandIconProvider(name)
+            override fun effectiveAudioVolume(): Float = effectiveAudioVolumeProvider()
+            override fun currentUserSettings(): UserSettings = userSettingsProvider()
+            override fun isTouchCameraJoystickEnabled(activeSession: SandboxSession?): Boolean =
+                touchCameraJoystickEnabledProvider(activeSession)
+            override fun requestRestartMatch() = onRequestRestartMatch()
+            override fun requestLeaveMatch() = onRequestLeaveMatch()
+            override fun openInMatchSettings() = onOpenInMatchSettings()
+            override fun closeInMatchSettings() = onCloseInMatchSettings()
+            override fun closeOutGameDropdowns(): Boolean = onCloseOutGameDropdowns()
+            override fun hasActiveShellModal(): Boolean = hasActiveShellModal()
+            override fun closeShellModal() = onCloseShellModal()
+            override fun notifyHudStateMutated() = onHudDirty()
+        },
+    )
+
+    private val touchControls: Boolean get() = host.touchControls
+    private val development: Boolean get() = host.development
+    private val evidence: ClientEvidence get() = host.evidence
+    private val soundFactory: PlaybackSoundFactory get() = host.soundFactory
+    private val hotspotProfiler: LiveHotspotProfiler get() = host.hotspotProfiler
+    private val hotspotSummaryPath: Path? get() = host.hotspotSummaryPath
+    private val uiThemeProvider: UiThemeProvider = UiThemeProvider { host.currentUiTheme() }
+    private val fontsProvider: () -> UiFontSet? = { host.currentFonts() }
+    private val fallbackFontProvider: () -> BitmapFont = { host.fallbackFont() }
+    private val commandIconProvider: (String) -> TextureRegion? = { host.commandIcon(it) }
+    private val effectiveAudioVolumeProvider: () -> Float = { host.effectiveAudioVolume() }
+    private val userSettingsProvider: () -> UserSettings = { host.currentUserSettings() }
+    private val touchCameraJoystickEnabledProvider: (SandboxSession?) -> Boolean = { host.isTouchCameraJoystickEnabled(it) }
+    private val onRequestRestartMatch: () -> Unit = { host.requestRestartMatch() }
+    private val onRequestLeaveMatch: () -> Unit = { host.requestLeaveMatch() }
+    private val onOpenInMatchSettings: () -> Unit = { host.openInMatchSettings() }
+    private val onCloseInMatchSettings: () -> Unit = { host.closeInMatchSettings() }
+    private val onCloseOutGameDropdowns: () -> Boolean = { host.closeOutGameDropdowns() }
+    private val hasActiveShellModal: () -> Boolean = { host.hasActiveShellModal() }
+    private val onCloseShellModal: () -> Unit = { host.closeShellModal() }
+    private val onHudDirty: () -> Unit = { host.notifyHudStateMutated() }
+
     var session: SandboxSession? = null
         private set
     var graphics: SandboxGraphics? = null
@@ -116,6 +168,74 @@ internal class InGameMatchScreen(
     private var lastArrivalNoticeKey: String? = null
     private var lastHudSnapshot: HudSnapshot? = null
 
+    private data class SelectionToken(
+        val sessionIdentity: Int,
+        val generation: Long,
+        val selectionRevision: Long,
+        val selectedId: String?,
+        val selectedTypeId: String?,
+        val selectedSlot: Int?,
+        val modeRevision: Long,
+    )
+    private var cachedSelectionToken: SelectionToken? = null
+
+    private data class HudLayoutDirtyKey(
+        val sessionIdentity: Int,
+        val generation: Long,
+        val stageWidth: Float,
+        val stageHeight: Float,
+        val worldWidth: Double,
+        val worldHeight: Double,
+        val language: UiLanguage,
+        val themeIdentity: Int,
+        val fontsIdentity: Int,
+        val hudChromeVisible: Boolean,
+        val paused: Boolean,
+        val hudMenuOpen: Boolean,
+        val simPaused: Boolean,
+        val canSurrender: Boolean,
+        val showTouchDebugBtn: Boolean,
+        val debugOpen: Boolean,
+        val showConsole: Boolean,
+        val joystickActive: Boolean,
+        val groupBarVisible: Boolean,
+        val settlementPhase: SettlementOverlayPhase,
+        val surrenderConfirmOpen: Boolean,
+        val sidebarStructureSig: Long,
+        val actionStructureSig: Long,
+    )
+    private var lastHudLayoutKey: HudLayoutDirtyKey? = null
+    private var lastConsoleOpenApplied: Boolean? = null
+    private var lastConsoleFeedbackApplied: String? = null
+    private var lastConsoleLangApplied: UiLanguage? = null
+    private val scratchSysBarRect = Rectangle()
+
+    private data class HudZOrderKey(
+        val sessionIdentity: Int,
+        val generation: Long,
+        val settlementBlocksInput: Boolean,
+        val settlementVisible: Boolean,
+        val hudModalOpen: Boolean,
+        val debugOpen: Boolean,
+        val actionCommonVisible: Boolean,
+        val actionScrollVisible: Boolean,
+        val showConsole: Boolean,
+        val settingsModalVisible: Boolean,
+    )
+    private var lastZOrderKey: HudZOrderKey? = null
+
+    internal var toFrontCallCountForTest: Long = 0L
+        private set
+
+    internal fun resetHudPerfCountersForTest() {
+        toFrontCallCountForTest = 0L
+        if (actorsInitialized) {
+            hudOverlay.resetLayoutRecomputeCountForTest()
+            hudActionPanel.resetLayoutRecomputeCountForTest()
+        }
+        HudActionTooltipModel.resetConstructedCountForTest()
+    }
+
     private lateinit var stage: Stage
     lateinit var hudOverlay: InGameHudOverlay
         private set
@@ -142,22 +262,23 @@ internal class InGameMatchScreen(
 
     val hasSession: Boolean get() = session != null
 
+    /**
+     * Low-frequency structural HUD state slice (`ENG-P023-004` H-07).
+     * Intentionally excludes `step`, live `UnitObservation` coordinates/cooldowns, credits, and `ActionMenuView`.
+     */
     data class HudSyncSlice(
-        val selected: com.rustedwarfare.reforge.core.sim.UnitObservation?,
-        val selectedIds: Set<String>,
-        val groups: List<Int>,
-        val feedback: String?,
-        val step: Long?,
-        val balance: Long?,
-        val queue: com.rustedwarfare.reforge.core.sim.FactoryQueueObservation?,
+        val selectedId: String?,
+        val selectedTypeId: String?,
+        val selectedSlot: Int?,
+        val selectionRevision: Long,
+        val selectedCount: Int,
+        val groupCountsRevision: Long,
         val patrolMode: Boolean,
         val patrolPoints: Int,
         val attackMoveMode: Boolean = false,
         val guardMode: Boolean = false,
         val reclaimMode: Boolean,
         val repairMode: Boolean,
-        val workerQueueText: String?,
-        val menu: ActionMenuView?,
         val hudMenuOpen: Boolean,
         val simPaused: Boolean,
         val simRate: OfflineRate,
@@ -177,24 +298,20 @@ internal class InGameMatchScreen(
 
     fun buildHudSyncSlice(): HudSyncSlice {
         val current = session
-        val menu = current?.actionMenu
-        val selected = current?.observation?.units?.find { it.unitId == current.selectedId }
+        val selected = current?.unitById(current.selectedId)
         return HudSyncSlice(
-            selected = selected,
-            selectedIds = current?.selectedIds ?: emptySet(),
-            groups = HudControlGroupLogic.GROUP_ORDER.map { current?.groupCount(it) ?: 0 },
-            feedback = current?.feedback,
-            step = current?.observation?.stepIndex,
-            balance = menu?.balance,
-            queue = menu?.factoryQueue,
+            selectedId = current?.selectedId,
+            selectedTypeId = selected?.typeId,
+            selectedSlot = selected?.attachmentOverview?.selectedSlot,
+            selectionRevision = current?.selectionRevision ?: 0L,
+            selectedCount = current?.selectedIds?.size ?: 0,
+            groupCountsRevision = current?.groupCountsRevision ?: 0L,
             patrolMode = if (actorsInitialized) mapInput.patrolMode else false,
             patrolPoints = if (actorsInitialized) mapInput.patrolPointCount else 0,
             attackMoveMode = if (actorsInitialized) mapInput.attackMoveMode else false,
             guardMode = if (actorsInitialized) mapInput.guardMoveModeForSync else false,
             reclaimMode = if (actorsInitialized) mapInput.reclaimMode else false,
             repairMode = if (actorsInitialized) mapInput.repairMode else false,
-            workerQueueText = menu?.workerQueueText,
-            menu = menu,
             hudMenuOpen = hudMenuOpen,
             simPaused = stepClock.isPaused,
             simRate = stepClock.rate,
@@ -214,19 +331,33 @@ internal class InGameMatchScreen(
     }
 
     fun currentSelectionToken(): Any? {
-        val current = session ?: return null
-        val selectedUnit = current.observation.units.firstOrNull { it.unitId == current.selectedId }
+        val current = session ?: run {
+            cachedSelectionToken = null
+            return null
+        }
+        val selectedUnit = current.unitById(current.selectedId)
+        val sid = System.identityHashCode(current)
+        val gen = current.generation
+        val selRev = current.selectionRevision
+        val selId = current.selectedId
+        val selType = selectedUnit?.typeId
+        val selSlot = selectedUnit?.attachmentOverview?.selectedSlot
         val modeRev = if (actorsInitialized) mapInput.modeRevision else 0L
-        return listOf(
-            System.identityHashCode(current),
-            current.generation,
-            current.selectionRevision,
-            current.selectedIds,
-            current.selectedId,
-            selectedUnit?.typeId,
-            selectedUnit?.attachmentOverview?.selectedSlot,
-            modeRev,
-        )
+        val prev = cachedSelectionToken
+        if (prev != null &&
+            prev.sessionIdentity == sid &&
+            prev.generation == gen &&
+            prev.selectionRevision == selRev &&
+            prev.selectedId == selId &&
+            prev.selectedTypeId == selType &&
+            prev.selectedSlot == selSlot &&
+            prev.modeRevision == modeRev
+        ) {
+            return prev
+        }
+        return SelectionToken(sid, gen, selRev, selId, selType, selSlot, modeRev).also {
+            cachedSelectionToken = it
+        }
     }
 
     private fun togglePauseInternal(generation: Long) {
@@ -453,6 +584,36 @@ internal class InGameMatchScreen(
             },
         ).also(stage::addActor)
 
+        cameraJoystickArea = Actor().also { area ->
+            area.setBounds(34f, 78f, 112f, 112f)
+            area.addListener(object : InputListener() {
+                private fun horizontal(x: Float) = 2.0 * x / area.width - 1.0
+                private fun vertical(y: Float) = 2.0 * y / area.height - 1.0
+
+                override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
+                    if (!cameraJoystickActive(isHostPaused()) || button != Input.Buttons.LEFT) return false
+                    if (cameraJoystick.press(pointer, horizontal(x), vertical(y))) {
+                        takeCameraFromJoystick()
+                        recordCameraJoystick("pressed", pointer, activeGenerationProvider())
+                    }
+                    return true
+                }
+
+                override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
+                    if (cameraJoystick.drag(pointer, horizontal(x), vertical(y))) {
+                        takeCameraFromJoystick()
+                        recordCameraJoystick("dragged", pointer, activeGenerationProvider())
+                    }
+                }
+
+                override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
+                    if (event.isTouchFocusCancel) clearCameraJoystick("focus-cancel", activeGenerationProvider())
+                    else if (cameraJoystick.release(pointer)) recordCameraJoystick("released", pointer, activeGenerationProvider())
+                }
+            })
+            stage.addActor(area)
+        }
+
         minimapActor = Actor().apply {
             val area = if (touchControls) MapArea(752.0, 456.0, 176.0, 112.0) else SandboxGraphics.DESKTOP_MINIMAP_AREA
             setBounds(area.left.toFloat(), area.bottom.toFloat(), area.width.toFloat(), area.height.toFloat())
@@ -465,8 +626,9 @@ internal class InGameMatchScreen(
                     val target = g.minimap.locate(areaRect.left + x, areaRect.bottom + y, dragging) ?: return
                     takeOverCamera("minimap")
                     g.projection.centerOn(target)
-                    evidence.record("camera", mapOf("reason" to "minimap",
-                        "center" to g.projection.camera.center.fields(), "zoom" to g.projection.camera.zoom))
+                    evidence.record("camera") {
+                        mapOf("reason" to "minimap", "center" to g.projection.camera.center.fields(), "zoom" to g.projection.camera.zoom)
+                    }
                 }
                 override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
                     if (pointer != 0 || session == null || isHostPaused()) return false
@@ -492,45 +654,17 @@ internal class InGameMatchScreen(
             })
         }.also(stage::addActor)
 
-        hudActionPanel = HudActionPanel(
+        hudDebugOverlay = HudDebugOverlay(
             skin = skin,
-            stage = stage,
             touchControls = touchControls,
             fontsProvider = fontsProvider,
             fallbackFontProvider = fallbackFontProvider,
-            unitIconProvider = { graphics?.unitIcon(it) },
-            commandIconProvider = commandIconProvider,
-            onCommonCommand = { cmdId ->
-                val active = session ?: return@HudActionPanel
-                dispatchCommonCommand(active, mapInput, hudEvents, cmdId, uiAudio)
-                onHudDirty()
-            },
-            onExclusiveAction = { key, cancel ->
-                val owner = session ?: return@HudActionPanel
-                dispatchExclusiveAction(owner, mapInput, hudEvents, key, cancel, uiAudio)
-                onHudDirty()
-            },
-            onDisabledFlash = { key ->
-                uiAudio.play(ClientUiSoundCue.UI_ERROR)
-                when (key.state) {
-                    HudActionKeyState.SHORT_FUNDS -> hudEvents.pushWarning(UiStrings.get("noFunds"))
-                    HudActionKeyState.DISABLED -> key.noteText?.let { hudEvents.pushWarning(it) }
-                    else -> {}
-                }
-            },
-            onSelectSlot = { slotNum ->
-                val owner = session ?: return@HudActionPanel
-                dispatchSelectSlot(owner, mapInput, slotNum)
-                uiAudio.play(ClientUiSoundCue.UI_CLICK)
-                onHudDirty()
-            },
+            onToggleBoxes = { toggleDebugSubLayer("boxes", activeGenerationProvider()) },
+            onToggleRoutes = { toggleDebugSubLayer("routes", activeGenerationProvider()) },
+            onToggleDetails = { toggleDebugSubLayer("details", activeGenerationProvider()) },
+            onToggleGrid = { toggleDebugSubLayer("grid", activeGenerationProvider()) },
             themeProvider = uiThemeProvider,
-            activeGuard = {
-                !isHostPaused() && !isHostLoading() && session?.isOpen == true &&
-                    !hudMenuOpen && !inMatchSettingsOpen && !stepClock.isPaused && !settlementOverlay.blocksBattlefieldInput
-            },
-            onSyncBeforeRelease = { onHudDirty() },
-        )
+        ).also(stage::addActor)
 
         hudGroupBar = HudControlGroupBar(
             skin = skin,
@@ -583,47 +717,67 @@ internal class InGameMatchScreen(
             themeProvider = uiThemeProvider,
         ).also(stage::addActor)
 
-        hudDebugOverlay = HudDebugOverlay(
+        messageFeedOverlay = MatchMessageFeedOverlay(
             skin = skin,
-            touchControls = touchControls,
+            state = messageStreamState,
             fontsProvider = fontsProvider,
             fallbackFontProvider = fallbackFontProvider,
-            onToggleBoxes = { toggleDebugSubLayer("boxes", activeGenerationProvider()) },
-            onToggleRoutes = { toggleDebugSubLayer("routes", activeGenerationProvider()) },
-            onToggleDetails = { toggleDebugSubLayer("details", activeGenerationProvider()) },
-            onToggleGrid = { toggleDebugSubLayer("grid", activeGenerationProvider()) },
+            tileSizeProvider = { session?.mapTileSizeForView ?: (20 to 20) },
+            onJumpToWorld = { worldPos ->
+                graphics?.projection?.let { map ->
+                    takeOverCamera("message-feed-jump")
+                    map.centerBattlefieldOn(worldPos)
+                    evidence.record("camera") {
+                        mapOf("reason" to "message-feed-jump", "center" to map.camera.center.fields(), "zoom" to map.camera.zoom)
+                    }
+                }
+                uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                onHudDirty()
+            },
             themeProvider = uiThemeProvider,
         ).also(stage::addActor)
 
-        cameraJoystickArea = Actor().also { area ->
-            area.setBounds(34f, 78f, 112f, 112f)
-            area.addListener(object : InputListener() {
-                private fun horizontal(x: Float) = 2.0 * x / area.width - 1.0
-                private fun vertical(y: Float) = 2.0 * y / area.height - 1.0
+        stage.addActor(settlementOverlay)
 
-                override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-                    if (!cameraJoystickActive(isHostPaused()) || button != Input.Buttons.LEFT) return false
-                    if (cameraJoystick.press(pointer, horizontal(x), vertical(y))) {
-                        takeCameraFromJoystick()
-                        recordCameraJoystick("pressed", pointer, activeGenerationProvider())
-                    }
-                    return true
+        hudActionPanel = HudActionPanel(
+            skin = skin,
+            stage = stage,
+            touchControls = touchControls,
+            fontsProvider = fontsProvider,
+            fallbackFontProvider = fallbackFontProvider,
+            unitIconProvider = { graphics?.unitIcon(it) },
+            commandIconProvider = commandIconProvider,
+            onCommonCommand = { cmdId ->
+                val active = session ?: return@HudActionPanel
+                dispatchCommonCommand(active, mapInput, hudEvents, cmdId, uiAudio)
+                onHudDirty()
+            },
+            onExclusiveAction = { key, cancel ->
+                val owner = session ?: return@HudActionPanel
+                dispatchExclusiveAction(owner, mapInput, hudEvents, key, cancel, uiAudio)
+                onHudDirty()
+            },
+            onDisabledFlash = { key ->
+                uiAudio.play(ClientUiSoundCue.UI_ERROR)
+                when (key.state) {
+                    HudActionKeyState.SHORT_FUNDS -> hudEvents.pushWarning(UiStrings.get("noFunds"))
+                    HudActionKeyState.DISABLED -> key.noteText?.let { hudEvents.pushWarning(it) }
+                    else -> {}
                 }
-
-                override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
-                    if (cameraJoystick.drag(pointer, horizontal(x), vertical(y))) {
-                        takeCameraFromJoystick()
-                        recordCameraJoystick("dragged", pointer, activeGenerationProvider())
-                    }
-                }
-
-                override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
-                    if (event.isTouchFocusCancel) clearCameraJoystick("focus-cancel", activeGenerationProvider())
-                    else if (cameraJoystick.release(pointer)) recordCameraJoystick("released", pointer, activeGenerationProvider())
-                }
-            })
-            stage.addActor(area)
-        }
+            },
+            onSelectSlot = { slotNum ->
+                val owner = session ?: return@HudActionPanel
+                dispatchSelectSlot(owner, mapInput, slotNum)
+                uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                onHudDirty()
+            },
+            themeProvider = uiThemeProvider,
+            activeGuard = {
+                !isHostPaused() && !isHostLoading() && session?.isOpen == true &&
+                    !hudMenuOpen && !inMatchSettingsOpen && !stepClock.isPaused && !settlementOverlay.blocksBattlefieldInput
+            },
+            onSyncBeforeRelease = { onHudDirty() },
+        )
 
         commandField = TextField("", skin).also {
             it.setOnlyFontChars(false)
@@ -649,28 +803,13 @@ internal class InGameMatchScreen(
             themeProvider = uiThemeProvider,
         ).also(stage::addActor)
 
-        messageFeedOverlay = MatchMessageFeedOverlay(
-            skin = skin,
-            state = messageStreamState,
-            fontsProvider = fontsProvider,
-            fallbackFontProvider = fallbackFontProvider,
-            tileSizeProvider = { session?.mapTileSizeForView ?: (20 to 20) },
-            onJumpToWorld = { worldPos ->
-                graphics?.projection?.let { map ->
-                    takeOverCamera("message-feed-jump")
-                    map.centerBattlefieldOn(worldPos)
-                    evidence.record("camera", mapOf("reason" to "message-feed-jump",
-                        "center" to map.camera.center.fields(), "zoom" to map.camera.zoom))
-                }
-                uiAudio.play(ClientUiSoundCue.UI_CLICK)
-                onHudDirty()
-            },
-            themeProvider = uiThemeProvider,
-        ).also(stage::addActor)
-
-        stage.addActor(settlementOverlay)
-
         commandConsoleOpen = false
+        lastHudLayoutKey = null
+        lastZOrderKey = null
+        lastConsoleOpenApplied = null
+        lastConsoleFeedbackApplied = null
+        lastConsoleLangApplied = null
+        toFrontCallCountForTest = 0L
         actorsInitialized = true
     }
 
@@ -941,22 +1080,27 @@ internal class InGameMatchScreen(
         var pendingSounds: SoundPlayback? = null
         try {
             loaded.preparationTiming?.let { timing ->
-                evidence.record("load-background-ready", mapOf(
-                    "generation" to generation, "startedNanos" to timing.startedNanos,
-                    "scenarioPreparedNanos" to timing.scenarioPreparedNanos,
-                    "visualsPreparedNanos" to timing.visualsPreparedNanos, "completedNanos" to timing.completedNanos,
-                    "observedNanos" to System.nanoTime(),
-                ))
+                evidence.record("load-background-ready") {
+                    mapOf(
+                        "generation" to generation, "startedNanos" to timing.startedNanos,
+                        "scenarioPreparedNanos" to timing.scenarioPreparedNanos,
+                        "visualsPreparedNanos" to timing.visualsPreparedNanos, "completedNanos" to timing.completedNanos,
+                        "observedNanos" to System.nanoTime(),
+                    )
+                }
             }
             val graphicsStartedNanos = System.nanoTime()
-            pendingGraphics = SandboxGraphics.load(loaded, activeRoot, fullBattlefield = true, uiTheme = resolvedMatchTheme)
-            applyProjectionViewportMetrics(pendingGraphics.projection, viewport, battlefieldWidth, battlefieldHeight)
-            evidence.record("load-graphics-ready", mapOf(
-                "generation" to generation,
-                "startedNanos" to graphicsStartedNanos, "completedNanos" to System.nanoTime(),
-                "battlefieldFill" to true,
-                "worldWidth" to pendingGraphics.projection.worldWidth, "worldHeight" to pendingGraphics.projection.worldHeight,
-            ))
+            val loadedGraphics = SandboxGraphics.load(loaded, activeRoot, fullBattlefield = true, uiTheme = resolvedMatchTheme)
+            pendingGraphics = loadedGraphics
+            applyProjectionViewportMetrics(loadedGraphics.projection, viewport, battlefieldWidth, battlefieldHeight)
+            evidence.record("load-graphics-ready") {
+                mapOf(
+                    "generation" to generation,
+                    "startedNanos" to graphicsStartedNanos, "completedNanos" to System.nanoTime(),
+                    "battlefieldFill" to true,
+                    "worldWidth" to loadedGraphics.projection.worldWidth, "worldHeight" to loadedGraphics.projection.worldHeight,
+                )
+            }
             val generationEvidence = evidence.withGeneration(generation)
             val cameraCues = request.configuration.testScenario?.cameraCues.orEmpty()
             SimulationKernelWarmup.warmUpOnce(scenario)
@@ -965,6 +1109,7 @@ internal class InGameMatchScreen(
                     localPlayerId = loaded.resolvedLocalPlayerId ?: baseOpts.localPlayerId,
                     playerColorOverrides = if (loaded.playerColorOverrides.isNotEmpty()) loaded.playerColorOverrides else baseOpts.playerColorOverrides,
                     seatDisplayNames = if (loaded.seatDisplayNames.isNotEmpty()) loaded.seatDisplayNames else baseOpts.seatDisplayNames,
+                    seatAiDifficulties = if (loaded.seatAiDifficulties.isNotEmpty()) loaded.seatAiDifficulties else baseOpts.seatAiDifficulties,
                     matchRulesContract = scenario.matchRulesContract ?: baseOpts.matchRulesContract,
                     unitLocalizedTexts = if (loaded.unitLocalizedTexts.isNotEmpty()) loaded.unitLocalizedTexts else baseOpts.unitLocalizedTexts,
                 )
@@ -982,19 +1127,21 @@ internal class InGameMatchScreen(
             if (request.configuration.skirmishMapPath != null) {
                 val focus = pendingSession.observation.units.firstOrNull { it.alive && it.ownerPlayerId == pendingSession.localPlayerId }
                 if (focus != null) {
-                    pendingGraphics.projection.centerOn(focus.position)
+                    loadedGraphics.projection.centerOn(focus.position)
                 }
-                evidence.record("terrain-atlas-usage", mapOf(
-                    "generation" to generation,
-                    "loadedTerrainTextureCount" to pendingGraphics.loadedTerrainTextureCount,
-                    "declaredTilesetCount" to scenario.map.tileSets.size,
-                    "visualLayerCount" to scenario.map.visualLayers.size,
-                ))
+                evidence.record("terrain-atlas-usage") {
+                    mapOf(
+                        "generation" to generation,
+                        "loadedTerrainTextureCount" to loadedGraphics.loadedTerrainTextureCount,
+                        "declaredTilesetCount" to scenario.map.tileSets.size,
+                        "visualLayerCount" to scenario.map.visualLayers.size,
+                    )
+                }
             }
-            val camera = if (cameraCues.isEmpty() || !followScriptedCamera) null else OfflineCameraController(pendingGraphics.projection, generationEvidence)
+            val camera = if (cameraCues.isEmpty() || !followScriptedCamera) null else OfflineCameraController(loadedGraphics.projection, generationEvidence)
             pendingSounds = loaded.visuals?.resolvedSounds?.let { resources ->
                 SoundPlayback(
-                    pendingSession.consumeSounds(pendingGraphics.projection.soundListener()),
+                    pendingSession.consumeSounds(loadedGraphics.projection.soundListener()),
                     resources,
                     soundFactory,
                     evidence.withGeneration(generation),
@@ -1011,17 +1158,21 @@ internal class InGameMatchScreen(
             lastObservedEventSampleId = null
             lastObservedActionResultIds.clear()
             lastArrivalNoticeKey = null
+            lastHudLayoutKey = null
+            lastZOrderKey = null
             if (loaded.startupNotices.isNotEmpty()) {
-                evidence.record("skirmish-startup-notices", mapOf("generation" to generation, "notices" to loaded.startupNotices))
+                evidence.record("skirmish-startup-notices") {
+                    mapOf("generation" to generation, "notices" to loaded.startupNotices)
+                }
                 for (notice in loaded.startupNotices) {
                     hudEvents.pushWarning(notice)
                 }
             }
             evidence.recordLoadReady(generation, loaded)
             onCompleteLaunchGeneration()
-            pendingGraphics.updateMinimapAspect(viewport.screenWidth, viewport.screenHeight, viewport.worldWidth, viewport.worldHeight)
-            syncMinimapActorBounds(pendingGraphics)
-            graphics = pendingGraphics
+            loadedGraphics.updateMinimapAspect(viewport.screenWidth, viewport.screenHeight, viewport.worldWidth, viewport.worldHeight)
+            syncMinimapActorBounds(loadedGraphics)
+            graphics = loadedGraphics
             activeVisuals = loaded.visuals
             onRememberVisualsAndTheme(loaded)
             session = pendingSession
@@ -1029,7 +1180,7 @@ internal class InGameMatchScreen(
             if (touchControls) recordCameraJoystick("opened", null, generation)
             sounds = pendingSounds
             uiAudio.bindResolvedSounds(loaded.visuals?.resolvedSounds)
-            messageStreamState.ingestSessionObservation(pendingSession, computeVisibleWorldRect(pendingGraphics.projection), null)
+            messageStreamState.ingestSessionObservation(pendingSession, computeVisibleWorldRect(loadedGraphics.projection), null)
             loaded.visuals?.let { visuals -> evidence.recordVisualAssetsReady(visuals, generation) }
             fontsProvider()?.let { fs ->
                 val extras = buildList<String> {
@@ -1079,7 +1230,9 @@ internal class InGameMatchScreen(
                 }
             }
             if (visualSettingsDiagnostics.isNotEmpty()) {
-                evidence.record("resource-acceptance-reuse", visualSettingsDiagnostics + mapOf("generation" to generation))
+                evidence.record("resource-acceptance-reuse") {
+                    visualSettingsDiagnostics + mapOf("generation" to generation)
+                }
             }
             activeMapId = activeDisplayName
             hotspotProfiler.resetMatch(
@@ -1125,13 +1278,15 @@ internal class InGameMatchScreen(
                 val simFrameStartNanos = System.nanoTime()
                 var publishedInLoop = false
                 if (!current.isMatchFinished) {
+                    val targetBaseSteps = stepClock.rate.multiplier
                     lastPacingFrame = stepClock.advanceWithLastFlag(
                         realSeconds = elapsed,
-                        canRunExtraCatchup = { (System.nanoTime() - simFrameStartNanos) < 6_500_000L },
+                        canRunExtraCatchup = { (System.nanoTime() - simFrameStartNanos) < 8_500_000L },
                         canContinueFrame = { completed ->
                             val simElapsed = System.nanoTime() - simFrameStartNanos
                             val avgStepNs = simElapsed / completed
-                            (simElapsed + avgStepNs) < 9_500_000L
+                            val budgetNs = if (completed < targetBaseSteps) 13_000_000L else 11_000_000L
+                            completed <= targetBaseSteps && (simElapsed + avgStepNs) < budgetNs
                         },
                     ) { isLastSubstep ->
                         if (current.isMatchFinished) return@advanceWithLastFlag
@@ -1183,7 +1338,7 @@ internal class InGameMatchScreen(
                         if (uiDx != 0.0 || uiDy != 0.0) {
                             takeOverCamera("keyboard-or-edge-pan")
                             map.panBy(uiDx, uiDy)
-                            evidence.recordWhenEnabled("camera") {
+                            evidence.record("camera") {
                                 mapOf("reason" to "keyboard-or-edge-pan", "center" to map.camera.center.fields(), "zoom" to map.camera.zoom)
                             }
                         }
@@ -1375,17 +1530,20 @@ internal class InGameMatchScreen(
         }
     }
 
-    fun syncUnchangedFrameHud(stageWidth: Float, stageHeight: Float, paused: Boolean) {
-        val current = session ?: return
-        if (!actorsInitialized) return
-        refreshDebugOverlay(current, stageWidth, stageHeight, paused)
-        val dbgOpen = development && debugLayerState.enabled
-        val collapsedBottom = settlementOverlay.collapsedBarBottomY
-        val belowY = listOfNotNull(
-            if (dbgOpen) hudDebugOverlay.leftColumnBottomY else null,
-            collapsedBottom,
-        ).minOrNull()
-        hudOverlay.syncEventStream(hudEvents, noticesStartBelowY = belowY)
+    fun syncHud(
+        stageWidth: Float,
+        stageHeight: Float,
+        paused: Boolean = host.isHostPaused,
+        generation: Long = host.activeGeneration,
+        settingsActor: Actor? = host.inMatchSettingsActor(),
+    ) {
+        updateHud(
+            stageWidth = stageWidth,
+            stageHeight = stageHeight,
+            paused = paused,
+            generation = generation,
+            settingsActor = settingsActor,
+        )
     }
 
     fun updateHud(
@@ -1393,24 +1551,34 @@ internal class InGameMatchScreen(
         stageHeight: Float,
         paused: Boolean,
         generation: Long,
-        settingsScreen: SettingsScreen?,
+        settingsActor: Actor? = null,
     ) {
         if (!actorsInitialized) return
         val current = session
-        cameraJoystickArea.isVisible = cameraJoystickActive(paused)
+        val joystickActive = cameraJoystickActive(paused)
+        cameraJoystickArea.isVisible = joystickActive
         if (current?.canDeploy != true) closeCommandConsole(generation)
         val showConsole = development && commandConsoleOpen && current?.canDeploy == true
-        hudConsole.update(
-            open = showConsole,
-            stageWidth = stageWidth,
-            stageHeight = stageHeight,
-            feedback = commandPickError ?: current?.sandboxCommandFeedback.orEmpty(),
-            lang = UiStrings.currentLanguage,
-        )
+        val lang = UiStrings.currentLanguage
+        val consoleFeedback = if (showConsole) (commandPickError ?: checkNotNull(current).sandboxCommandFeedback) else ""
+        if (showConsole != lastConsoleOpenApplied ||
+            (showConsole && (consoleFeedback != lastConsoleFeedbackApplied || lang != lastConsoleLangApplied))
+        ) {
+            lastConsoleOpenApplied = showConsole
+            lastConsoleFeedbackApplied = consoleFeedback
+            lastConsoleLangApplied = lang
+            hudConsole.update(
+                open = showConsole,
+                stageWidth = stageWidth,
+                stageHeight = stageHeight,
+                feedback = consoleFeedback,
+                lang = lang,
+            )
+        }
 
         val hudChromeVisible = current != null && !inMatchSettingsOpen
         minimapActor.isVisible = hudChromeVisible
-        val hudSnap = if (current != null && !inMatchSettingsOpen) {
+        val hudSnap = if (!inMatchSettingsOpen && current != null) {
             HudSidebarProjection.project(
                 session = current,
                 menuOpen = hudMenuOpen,
@@ -1418,24 +1586,13 @@ internal class InGameMatchScreen(
                 activeRate = stepClock.rate,
             )
         } else null
-        lastHudSnapshot = hudSnap
         val worldW = graphics?.projection?.worldWidth ?: 1000.0
         val worldH = graphics?.projection?.worldHeight ?: 1000.0
 
         val showTouchDebugBtn = development && touchControls && hudChromeVisible
         hudEvents.setCameraFollowing(scriptedCamera?.followsUnit == true)
-        hudOverlay.update(
-            stageWidth = stageWidth,
-            stageHeight = stageHeight,
-            worldWidth = worldW,
-            worldHeight = worldH,
-            hudSnapshot = hudSnap,
-            eventStream = hudEvents,
-            externalActionsHeight = 0f,
-            showTouchDebugButton = showTouchDebugBtn,
-        )
-        val railLayout = hudOverlay.layout
-        val actionListSnap = if (current != null && !inMatchSettingsOpen && !paused) {
+
+        val actionListSnap = if (!inMatchSettingsOpen && !paused && current != null) {
             HudActionProjection.projectActionList(
                 session = current,
                 activeConstructionTypeId = mapInput.constructionTypeId,
@@ -1448,7 +1605,16 @@ internal class InGameMatchScreen(
                 guardMode = mapInput.guardMode,
             )
         } else null
-        val targetModeCard = if (current != null && !inMatchSettingsOpen && !paused && !hudMenuOpen && !stepClock.isPaused) {
+
+        val hasActiveTargetState = mapInput.constructionTypeId != null ||
+            mapInput.reclaimMode ||
+            mapInput.repairMode ||
+            mapInput.patrolMode ||
+            mapInput.attackMoveMode ||
+            mapInput.guardMode ||
+            mapInput.groundActionName != null ||
+            mapInput.sandboxPick != null
+        val targetModeCard = if (hasActiveTargetState && !inMatchSettingsOpen && !paused && !hudMenuOpen && !stepClock.isPaused && current != null) {
             HudActionProjection.projectTargetModeCard(
                 session = current,
                 constructionTypeId = mapInput.constructionTypeId,
@@ -1465,87 +1631,329 @@ internal class InGameMatchScreen(
                 guardMode = mapInput.guardMode,
             )
         } else null
-        val effectiveHudSnap = hudSnap?.copy(showActionsSection = actionListSnap != null && !actionListSnap.isEmpty)
-        hudActionPanel.update(
-            stageWidth = stageWidth,
-            stageHeight = stageHeight,
-            sidebarLeft = railLayout.sidebarLeft,
-            actionsTopY = railLayout.actionsTopY,
-            sidebarWidth = railLayout.sidebarWidth,
-            actionsMaxHeight = railLayout.actionsMaxHeight,
-            actionSnapshot = actionListSnap,
-            targetModeCard = targetModeCard,
-            primaryUnitId = current?.selectedId,
-            language = UiStrings.currentLanguage,
-            selectionToken = currentSelectionToken(),
-            systemBarRightX = if (hudChromeVisible) railLayout.systemBarRect.x + railLayout.systemBarRect.width else 0f,
-            systemBarBottomY = if (hudChromeVisible) railLayout.systemBarRect.y else 0f,
-        )
-        hudGroupBar.update(
-            visible = hudChromeVisible && !paused && !hudMenuOpen && !stepClock.isPaused && !settlementOverlay.blocksBattlefieldInput,
-            joystickVisible = !inMatchSettingsOpen && cameraJoystickActive(paused),
-            countOf = { idx -> current?.groupCount(idx) ?: 0 },
-            lang = UiStrings.currentLanguage,
-        )
-        settlementOverlay.updateLayout(
-            stageWidth = stageWidth,
-            stageHeight = stageHeight,
-            sysBarBottomY = railLayout.systemBarRect.y,
-            mapName = activeMapId,
-            session = if (hudChromeVisible) current else null,
-            lang = UiStrings.currentLanguage,
-        )
-        val bottomFeedClearance = when {
-            cameraJoystickActive(paused) -> 196f
-            hudGroupBar.isVisible -> 56f
-            else -> 12f
+
+        val showActionsSection = actionListSnap != null && !actionListSnap.isEmpty
+        val effectiveHudSnap = if (hudSnap != null && hudSnap.showActionsSection != showActionsSection) {
+            hudSnap.copy(showActionsSection = showActionsSection)
+        } else {
+            hudSnap
         }
-        messageFeedOverlay.updateLayout(
-            stageWidth = stageWidth,
-            stageHeight = stageHeight,
-            bottomClearanceY = bottomFeedClearance,
-            sidebarLeftX = railLayout.sidebarLeft,
-            visible = hudChromeVisible && !paused && !hudMenuOpen && !settlementOverlay.blocksBattlefieldInput,
-            lang = UiStrings.currentLanguage,
-        )
+        lastHudSnapshot = effectiveHudSnap
+
+        val settlementBlocks = settlementOverlay.blocksBattlefieldInput
+        val groupBarVisible = hudChromeVisible && !paused && !hudMenuOpen && !stepClock.isPaused && !settlementBlocks
         val debugOpen = development && debugLayerState.enabled && hudChromeVisible
-        refreshDebugOverlay(current, stageWidth, stageHeight, paused)
-        val noticesBelowY = listOfNotNull(
-            if (debugOpen) hudDebugOverlay.leftColumnBottomY else null,
-            settlementOverlay.collapsedBarBottomY,
-        ).minOrNull()
-        hudOverlay.update(
+        val sessionId = if (current != null) System.identityHashCode(current) else 0
+        val themeId = System.identityHashCode(uiThemeProvider.currentTheme())
+        val fontsId = System.identityHashCode(fontsProvider())
+
+        val layoutKey = HudLayoutDirtyKey(
+            sessionIdentity = sessionId,
+            generation = generation,
             stageWidth = stageWidth,
             stageHeight = stageHeight,
             worldWidth = worldW,
             worldHeight = worldH,
-            hudSnapshot = effectiveHudSnap,
-            eventStream = hudEvents,
-            externalActionsHeight = hudActionPanel.occupiedHeight,
-            showTouchDebugButton = showTouchDebugBtn,
-            debugLayerEnabled = debugOpen,
-            noticesStartBelowY = noticesBelowY,
+            language = lang,
+            themeIdentity = themeId,
+            fontsIdentity = fontsId,
+            hudChromeVisible = hudChromeVisible,
+            paused = paused,
+            hudMenuOpen = hudMenuOpen,
+            simPaused = stepClock.isPaused,
+            canSurrender = effectiveHudSnap?.canSurrender == true,
+            showTouchDebugBtn = showTouchDebugBtn,
+            debugOpen = debugOpen,
+            showConsole = showConsole,
+            joystickActive = joystickActive,
+            groupBarVisible = groupBarVisible,
+            settlementPhase = settlementOverlay.phase,
+            surrenderConfirmOpen = settlementOverlay.surrenderConfirmOpen,
+            sidebarStructureSig = computeSidebarStructureSignature(effectiveHudSnap),
+            actionStructureSig = computeActionStructureSignature(actionListSnap),
         )
-        if (current != null) {
-            if (settlementOverlay.blocksBattlefieldInput) {
-                settlementOverlay.toFront()
-            } else if (hudMenuOpen || stepClock.isPaused) {
-                hudOverlay.toFront()
-            } else {
-                minimapActor.toFront()
-                if (debugOpen) hudDebugOverlay.toFront()
-                hudGroupBar.toFront()
-                messageFeedOverlay.toFront()
-                if (settlementOverlay.isVisible) settlementOverlay.toFront()
-                hudActionPanel.toFront()
-                if (showConsole) {
-                    hudConsole.toFront()
-                }
+
+        val selectionToken = currentSelectionToken()
+        if (layoutKey != lastHudLayoutKey) {
+            lastHudLayoutKey = layoutKey
+            val sw = stageWidth.coerceAtLeast(1f)
+            val sh = stageHeight.coerceAtLeast(1f)
+            val minimapWellH = HudSidebarProjection.minimapHeightRef(worldW, worldH, UiTokens.SIDEBAR_WIDTH)
+            val prelimLayout = InGameHudOverlay.computeLayout(
+                stageW = sw,
+                stageH = sh,
+                minimapWellH = minimapWellH,
+                snapshot = effectiveHudSnap,
+                externalActionsH = 0f,
+            )
+            val sysBarRect = hudOverlay.measureSystemBarBounds(sh, effectiveHudSnap, showTouchDebugBtn, scratchSysBarRect)
+            hudActionPanel.update(
+                stageWidth = stageWidth,
+                stageHeight = stageHeight,
+                sidebarLeft = prelimLayout.sidebarLeft,
+                actionsTopY = prelimLayout.actionsTopY,
+                sidebarWidth = prelimLayout.sidebarWidth,
+                actionsMaxHeight = prelimLayout.actionsMaxHeight,
+                actionSnapshot = actionListSnap,
+                targetModeCard = targetModeCard,
+                primaryUnitId = current?.selectedId,
+                language = lang,
+                selectionToken = selectionToken,
+                systemBarRightX = if (hudChromeVisible) sysBarRect.x + sysBarRect.width else 0f,
+                systemBarBottomY = if (hudChromeVisible) sysBarRect.y else 0f,
+            )
+            hudGroupBar.update(
+                visible = groupBarVisible,
+                joystickVisible = !inMatchSettingsOpen && joystickActive,
+                countOf = { idx -> current?.groupCount(idx) ?: 0 },
+                lang = lang,
+                groupCountsRevision = current?.groupCountsRevision ?: 0L,
+            )
+            settlementOverlay.updateLayout(
+                stageWidth = stageWidth,
+                stageHeight = stageHeight,
+                sysBarBottomY = sysBarRect.y,
+                mapName = activeMapId,
+                session = if (hudChromeVisible) current else null,
+                lang = lang,
+            )
+            val bottomFeedClearance = when {
+                joystickActive -> 196f
+                hudGroupBar.isVisible -> 56f
+                else -> 12f
             }
-            if (inMatchSettingsOpen && settingsScreen != null && settingsScreen.isVisible) {
-                settingsScreen.toFront()
+            messageFeedOverlay.updateLayout(
+                stageWidth = stageWidth,
+                stageHeight = stageHeight,
+                bottomClearanceY = bottomFeedClearance,
+                sidebarLeftX = prelimLayout.sidebarLeft,
+                visible = hudChromeVisible && !paused && !hudMenuOpen && !settlementBlocks,
+                lang = lang,
+            )
+            refreshDebugOverlay(current, stageWidth, stageHeight, paused, sysBarRect.y)
+            val noticesBelowY = computeNoticesBelowY(debugOpen)
+            // Single authoritative layout pass per structural transition (eliminates double hudOverlay.update).
+            hudOverlay.update(
+                stageWidth = stageWidth,
+                stageHeight = stageHeight,
+                worldWidth = worldW,
+                worldHeight = worldH,
+                hudSnapshot = effectiveHudSnap,
+                eventStream = hudEvents,
+                externalActionsHeight = hudActionPanel.occupiedHeight,
+                showTouchDebugButton = showTouchDebugBtn,
+                debugLayerEnabled = debugOpen,
+                noticesStartBelowY = noticesBelowY,
+            )
+        } else {
+            hudActionPanel.syncModels(
+                actionSnapshot = actionListSnap,
+                targetModeCard = targetModeCard,
+                primaryUnitId = current?.selectedId,
+                language = lang,
+                selectionToken = selectionToken,
+            )
+            hudGroupBar.update(
+                visible = groupBarVisible,
+                joystickVisible = !inMatchSettingsOpen && joystickActive,
+                countOf = { idx -> current?.groupCount(idx) ?: 0 },
+                lang = lang,
+                groupCountsRevision = current?.groupCountsRevision ?: 0L,
+            )
+            if (settlementOverlay.phase != SettlementOverlayPhase.HIDDEN || settlementOverlay.surrenderConfirmOpen) {
+                settlementOverlay.updateLayout(
+                    stageWidth = stageWidth,
+                    stageHeight = stageHeight,
+                    sysBarBottomY = hudOverlay.layout.systemBarRect.y,
+                    mapName = activeMapId,
+                    session = if (hudChromeVisible) current else null,
+                    lang = lang,
+                )
+            }
+            val bottomFeedClearance = when {
+                joystickActive -> 196f
+                hudGroupBar.isVisible -> 56f
+                else -> 12f
+            }
+            messageFeedOverlay.updateLayout(
+                stageWidth = stageWidth,
+                stageHeight = stageHeight,
+                bottomClearanceY = bottomFeedClearance,
+                sidebarLeftX = hudOverlay.layout.sidebarLeft,
+                visible = hudChromeVisible && !paused && !hudMenuOpen && !settlementBlocks,
+                lang = lang,
+            )
+            if (debugOpen) {
+                refreshDebugOverlay(current, stageWidth, stageHeight, paused, hudOverlay.layout.systemBarRect.y)
+            }
+            val noticesBelowY = computeNoticesBelowY(debugOpen)
+            hudOverlay.syncValues(
+                hudSnapshot = effectiveHudSnap,
+                eventStream = hudEvents,
+                debugLayerEnabled = debugOpen,
+                noticesStartBelowY = noticesBelowY,
+            )
+        }
+
+        syncZOrderIfNeeded(
+            current = current,
+            sessionId = sessionId,
+            generation = generation,
+            settlementBlocks = settlementBlocks,
+            debugOpen = debugOpen,
+            showConsole = showConsole,
+            settingsActor = settingsActor,
+        )
+    }
+
+    private fun computeNoticesBelowY(debugOpen: Boolean): Float? {
+        val dbgBottom = if (debugOpen) hudDebugOverlay.leftColumnBottomY else null
+        val collapsedBottom = settlementOverlay.collapsedBarBottomY
+        return when {
+            dbgBottom != null && collapsedBottom != null -> minOf(dbgBottom, collapsedBottom)
+            dbgBottom != null -> dbgBottom
+            else -> collapsedBottom
+        }
+    }
+
+    private fun syncZOrderIfNeeded(
+        current: SandboxSession?,
+        sessionId: Int,
+        generation: Long,
+        settlementBlocks: Boolean,
+        debugOpen: Boolean,
+        showConsole: Boolean,
+        settingsActor: Actor?,
+    ) {
+        if (current == null) {
+            lastZOrderKey = null
+            return
+        }
+        val hudModalOpen = hudMenuOpen || stepClock.isPaused
+        val settingsVisible = inMatchSettingsOpen && settingsActor != null && settingsActor.isVisible
+        val zKey = HudZOrderKey(
+            sessionIdentity = sessionId,
+            generation = generation,
+            settlementBlocksInput = settlementBlocks,
+            settlementVisible = settlementOverlay.isVisible,
+            hudModalOpen = hudModalOpen,
+            debugOpen = debugOpen,
+            actionCommonVisible = hudActionPanel.commonActor.isVisible,
+            actionScrollVisible = hudActionPanel.scrollActor.isVisible,
+            showConsole = showConsole,
+            settingsModalVisible = settingsVisible,
+        )
+        if (zKey == lastZOrderKey) return
+        lastZOrderKey = zKey
+
+        if (settlementBlocks) {
+            val maxOther = maxInGameZIndexExcluding(settlementOverlay)
+            bringAbove(settlementOverlay, maxOther)
+        } else if (hudModalOpen) {
+            val maxOther = maxInGameZIndexExcluding(hudOverlay)
+            bringAbove(hudOverlay, maxOther)
+        } else {
+            var z = hudOverlay.zIndex
+            z = bringAbove(minimapActor, z)
+            if (debugOpen) z = bringAbove(hudDebugOverlay, z)
+            z = bringAbove(hudGroupBar, z)
+            z = bringAbove(messageFeedOverlay, z)
+            if (settlementOverlay.isVisible) z = bringAbove(settlementOverlay, z)
+            if (hudActionPanel.commonActor.isVisible) z = bringAbove(hudActionPanel.commonActor, z)
+            if (hudActionPanel.scrollActor.isVisible) z = bringAbove(hudActionPanel.scrollActor, z)
+            z = bringAbove(hudActionPanel.floatingActor, z)
+            if (showConsole) bringAbove(hudConsole, z)
+        }
+        if (settingsVisible) {
+            val maxInGame = maxInGameZIndexExcluding(null)
+            bringAbove(checkNotNull(settingsActor), maxInGame)
+            UnifiedDropdown.bringOpenDropdownsToFront(stage)
+        }
+    }
+
+    private fun maxInGameZIndexExcluding(excluded: Actor?): Int {
+        var maxZ = -1
+        fun consider(a: Actor) {
+            if (a !== excluded) {
+                val az = a.zIndex
+                if (az > maxZ) maxZ = az
             }
         }
+        consider(hudOverlay)
+        consider(cameraJoystickArea)
+        consider(minimapActor)
+        consider(hudDebugOverlay)
+        consider(hudGroupBar)
+        consider(messageFeedOverlay)
+        consider(settlementOverlay)
+        consider(hudActionPanel.commonActor)
+        consider(hudActionPanel.scrollActor)
+        consider(hudActionPanel.floatingActor)
+        consider(hudConsole)
+        return maxZ
+    }
+
+    private fun bringAbove(actor: Actor, minAfterIndex: Int): Int {
+        val currentZ = actor.zIndex
+        if (currentZ > minAfterIndex) return currentZ
+        toFrontCallCountForTest++
+        actor.toFront()
+        return actor.zIndex
+    }
+
+    private fun computeSidebarStructureSignature(snap: HudSnapshot?): Long {
+        if (snap == null) return 0L
+        var h = -3750763034362895579L
+        fun mix(v: Int) {
+            h = (h xor v.toLong()) * 1099511628211L
+        }
+        mix(if (snap.showActionsSection) 1 else 0)
+        mix(if (snap.cargoSection != null) 1 else 0)
+        mix(if (snap.stockpileSection != null) 1 else 0)
+        mix(snap.selectionCard?.statBars?.size ?: -1)
+        val chips = snap.typeChips
+        mix(chips?.chips?.size ?: -1)
+        mix(if ((chips?.overflowCount ?: 0) > 0) 1 else 0)
+        val queue = snap.queueSection
+        if (queue == null) {
+            mix(-1)
+        } else {
+            var slotMask = 0
+            val slots = queue.slots
+            for (i in 0 until minOf(5, slots.size)) {
+                if (slots[i].typeId != null) slotMask = slotMask or (1 shl i)
+            }
+            mix(slotMask)
+        }
+        return if (h == 0L) 1L else h
+    }
+
+    private fun computeActionStructureSignature(snap: HudActionListSnapshot?): Long {
+        if (snap == null || snap.isEmpty) return 0L
+        var h = -3750763034362895579L
+        fun mix(v: Int) {
+            h = (h xor v.toLong()) * 1099511628211L
+        }
+        mix(if (snap.showCommonBar) 1 else 0)
+        mix(if (snap.ownerSubtitle != null) 1 else 0)
+        val common = snap.commonCommands
+        mix(common.size)
+        for (i in common.indices) {
+            val c = common[i]
+            mix(c.id.hashCode())
+            mix(c.hotkey.hashCode())
+        }
+        val slots = snap.attachmentSlots
+        mix(slots.size)
+        for (i in slots.indices) {
+            mix(slots[i].slotNumber)
+        }
+        val keys = snap.exclusiveKeys
+        mix(keys.size)
+        for (i in keys.indices) {
+            mix(keys[i].id.hashCode())
+        }
+        return if (h == 0L) 1L else h
     }
 
     private fun refreshDebugOverlay(
@@ -1553,10 +1961,11 @@ internal class InGameMatchScreen(
         stageWidth: Float,
         stageHeight: Float,
         paused: Boolean,
+        sysBarBottomY: Float = hudOverlay.layout.systemBarRect.y,
     ) {
         if (!actorsInitialized) return
         if (!development || !debugLayerState.enabled || current == null || !current.isOpen) {
-            hudDebugOverlay.update(stageWidth, stageHeight, hudOverlay.layout.systemBarRect.y, null)
+            hudDebugOverlay.update(stageWidth, stageHeight, sysBarBottomY, null)
             return
         }
         val metrics = HudDebugFrameMetrics(
@@ -1571,7 +1980,7 @@ internal class InGameMatchScreen(
             hotspotLines = if (debugLayerState.showHotspots) hotspotProfiler.formatOverlayLines() else emptyList(),
         )
         val snap = HudDebugProjection.project(current, graphics?.projection, debugLayerState, metrics, stageWidth)
-        hudDebugOverlay.update(stageWidth, stageHeight, hudOverlay.layout.systemBarRect.y, snap)
+        hudDebugOverlay.update(stageWidth, stageHeight, sysBarBottomY, snap)
     }
 
     fun drawnActions(paused: Boolean): List<DrawnAction> {
@@ -1826,6 +2235,12 @@ internal class InGameMatchScreen(
 
     fun releaseGraphicsAndSoundsForPresentationDispose(): SandboxGraphics? {
         actorsInitialized = false
+        lastHudLayoutKey = null
+        lastZOrderKey = null
+        lastConsoleOpenApplied = null
+        lastConsoleFeedbackApplied = null
+        lastConsoleLangApplied = null
+        cachedSelectionToken = null
         releaseSounds()
         val closingGraphics = graphics
         graphics = null
@@ -1869,6 +2284,9 @@ internal class InGameMatchScreen(
         lastObservedActionResultIds.clear()
         lastArrivalNoticeKey = null
         lastHudSnapshot = null
+        lastHudLayoutKey = null
+        lastZOrderKey = null
+        cachedSelectionToken = null
         closeCommandConsole(generation)
         cancelInput(generation)
         stepClock.reset()
@@ -1917,7 +2335,7 @@ internal class InGameMatchScreen(
         commandField.text = ""
         stage.keyboardFocus = commandField
         onHudDirty()
-        evidence.record("sandbox-console", mapOf("generation" to generation, "open" to true))
+        evidence.record("sandbox-console") { mapOf("generation" to generation, "open" to true) }
     }
 
     private fun closeCommandConsole(generation: Long) {
@@ -1928,7 +2346,7 @@ internal class InGameMatchScreen(
             stage.keyboardFocus = null
         }
         onHudDirty()
-        evidence.record("sandbox-console", mapOf("generation" to generation, "open" to false))
+        evidence.record("sandbox-console") { mapOf("generation" to generation, "open" to false) }
     }
 
     private fun beginPickedCommand(mode: SandboxPick?, error: String, generation: Long) {
@@ -1946,7 +2364,7 @@ internal class InGameMatchScreen(
         val current = session?.takeIf { it.isOpen } ?: return
         if (!development) return
         debugLayerState = debugLayerState.toggleEnabled()
-        evidence.recordWhenEnabled("collision-box-view") {
+        evidence.record("collision-box-view") {
             mapOf(
                 "enabled" to debugLayerState.enabled,
                 "boxes" to debugLayerState.showBoxes,
@@ -1971,7 +2389,7 @@ internal class InGameMatchScreen(
             "hotspots" -> debugLayerState.toggleHotspots()
             else -> debugLayerState
         }
-        evidence.recordWhenEnabled("collision-box-view") {
+        evidence.record("collision-box-view") {
             mapOf(
                 "enabled" to debugLayerState.enabled,
                 "layer" to layer,
@@ -2036,7 +2454,7 @@ internal class InGameMatchScreen(
 
     private fun recordSimulationControl(action: String, generation: Long) {
         lastPacingRecordedNanos = 0L
-        evidence.recordWhenEnabled("simulation-control") {
+        evidence.record("simulation-control") {
             mapOf(
                 "generation" to generation,
                 "action" to action,
@@ -2052,16 +2470,18 @@ internal class InGameMatchScreen(
         val now = System.nanoTime()
         if (lastPacingRecordedNanos != 0L && now - lastPacingRecordedNanos < 500_000_000L) return
         lastPacingRecordedNanos = now
-        evidence.record("simulation-pacing", mapOf(
-            "generation" to generation,
-            "rate" to stepClock.rate.multiplier,
-            "paused" to stepClock.isPaused,
-            "actualMultiplier" to stepClock.actualMultiplier,
-            "frameSteps" to lastPacingFrame.executedSteps,
-            "pendingSteps" to lastPacingFrame.pendingSteps,
-            "stepIndex" to session?.observation?.stepIndex,
-            "hostNanos" to now,
-        ))
+        evidence.record("simulation-pacing") {
+            mapOf(
+                "generation" to generation,
+                "rate" to stepClock.rate.multiplier,
+                "paused" to stepClock.isPaused,
+                "actualMultiplier" to stepClock.actualMultiplier,
+                "frameSteps" to lastPacingFrame.executedSteps,
+                "pendingSteps" to lastPacingFrame.pendingSteps,
+                "stepIndex" to session?.observation?.stepIndex,
+                "hostNanos" to now,
+            )
+        }
     }
 
     fun cameraJoystickActive(paused: Boolean): Boolean {
@@ -2085,7 +2505,7 @@ internal class InGameMatchScreen(
     }
 
     private fun recordCameraJoystick(event: String, pointer: Int?, generation: Long, systemPointer: Int? = null) {
-        evidence.recordWhenEnabled("camera-joystick") {
+        evidence.record("camera-joystick") {
             val map = graphics?.projection
             mapOf(
                 "event" to event, "generation" to generation, "stepIndex" to session?.observation?.stepIndex,
@@ -2238,7 +2658,7 @@ internal class InGameMatchScreen(
             slotNum: Int,
         ) {
             mapInput?.cancel()
-            val currentSlot = session.observation.units.firstOrNull { it.unitId == session.selectedId }?.attachmentOverview?.selectedSlot
+            val currentSlot = session.unitById(session.selectedId)?.attachmentOverview?.selectedSlot
             if (currentSlot == slotNum) {
                 session.unitAction("selectSlotBuild")
             } else {

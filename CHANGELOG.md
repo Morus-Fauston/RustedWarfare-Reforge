@@ -1,5 +1,246 @@
 # Changelog
 
+## v0.7.10 (2026-12-03 02:16)
+
+### 体验优化
+
+- **十席大地图 `4x` 满速与授权地形掩码分块写时复制（`Model`、`PlayerObservationProjector`）**：
+  - 将 `PlayerAuthorizedTerrainMask` 从整图 `IntArray` 克隆重构为 `256` 格分块写时复制（COW，未探区块共享静态 `EMPTY_CHUNK`）并补齐 `CowEditor` 单次构建守卫与 `@Volatile` 资源池缓存，消除多席迷雾推进时的整图拷贝堆分配尖峰；
+  - 在 `PlayerObservation.previewConstruction` 的建筑与己方待建重叠检查中引入基于 `ConstructionPlacement.centerReach` 的零分配精确 AABB 剪枝（含 `FootprintAnchor` 偏移），避免大地图高频建造预检遍历全图且绝不误漏超大尺寸自定义建筑。
+- **大地图多 AI 席调度对齐与零回归选址加速（`BasicSkirmishAiController`、`AiPlacementAdvisor`、`AiBuildAndProductionPlanner`、`AiDomainProfile`、`AiTacticalSquadCoordinator`）**：
+  - 仅在 `> 128` 格大地图且 `>= 6` AI 席时对齐慢/中频相位并按总席数错峰，同时通过同拍 `AiPlacementPassCache`、零分配全脚印越界/迷雾/禁区/水域预筛、边界盒岸线判定、大地图候选评估与失败搜寻上限、`900` 步定期大地图域配置刷新及直达陆/水路时懒跳过 `OVER_CLIFF` 求值，显著压低 10 席混战长拍计算成本；`<= 128` 格地图与常规席数保持位级行为不变。
+
+### 技术
+
+- **显示版本同步、真 GL 遭遇战实窗验证与十席 `4x` 收官门禁（`ReforgeVersion`、`EngP021006PhaseEightPt3RendezvousTest`、`EngP022006GlSkirmishAiVisualCaptureTest`）**：
+  - 同步 `ReforgeVersion.DISPLAY_VERSION` 至 `v0.7.10` 并更新对应版本断言；新增 `EngP022006GlSkirmishAiVisualCaptureTest` 自动化真 OpenGL 遭遇战视觉核验套件（覆盖 10 席大厅、陆图/海岛图 AI 实机发育交战与 8 列终局结算面板，并在无原版 Steam 地图时安全回退内置地图）；
+  - 完成 `350×350` 大地图 `4x` 双场景真 GL 硬门禁终验：180 单位重压对照达成 `4.00x` / P95 `12.85ms` / P99 `15.80ms` / 0 慢帧 / 分配 `182.1 MB/s`（`-79.4%`），10 席含 9 AI 混战达成 `4.00x` / P95 `12.68ms` / P99 `18.40ms` / 0 慢帧 / 分配 `150.3 MB/s`（`-83.0%`）；通过四模块全量单测、Python 304 项单测、`dev-ab`（15/15）、`public-pr`（163 短测）与 `public-long`（33 长测）、双端构建与 APK 14 项及 414 项宿主校验、公开主干脱敏与红线零漂移审计，以及全新上下文独立视觉终审与非作者整期代码终审双 `APPROVE`（0 Blocking）。
+
+---
+
+## v0.7.9 (2026-12-02 23:59)
+
+### 新增
+
+- **遭遇战大厅与自由沙盒 AI 控制器全量接线（`BasicAiControllerFactory`、`SkirmishLaunchConfig`、`TmxTilesetSupport`、`SandboxLoader`、`SandboxFrame`、`InGameMatchScreen`、`BootstrapScreen`、`SandboxSession`、`UiStrings`）**：
+  - 新增 `BasicAiControllerFactory` 统一将三档 `BasicAiDifficulty` 映射为对应 `BasicSkirmishAiController`、`null`/`IDLE` 映射为严格静默的 `NoOpAiController`，并沿大厅与自由沙盒配置链透传 `seatAiDifficulties`（完整兼容 `FIXED` / `RANDOM` 出生点洗牌与 `AI N` 命名）；
+  - 清退八期预留的 `lobby.ai.pendingPhase9` 占位降级提示并保持 `UiStrings` 中英双语表 503 键 100% 对齐，在 `BootstrapScreen.applyCleanTestSceneLaunchOptions` 中显式清空 `seatAiDifficulties` 防止测试场景与遭遇战状态串染。
+- **三档零作弊 `BasicAiProfile` 难度梯度调优与无头发育/海空协同加固（`BasicAiProfile`、`AiBuildAndProductionPlanner`、`AiPlacementAdvisor`、`AiTacticalSquadCoordinator`、`SimulationContext`）**：
+  - 冻结 `EASY`（`4.0s / 1.5s`，单工兵/2 T1 矿/单 T1 厂/`<= 950`）、`NORMAL`（`2.0s / 0.8s`，双工兵/2 矿 1 升 T2/2 厂 1 升 T2/`<= 1,550`/防空与维修）与 `HARD`（`1.0s / 0.5s`，三工兵/多矿多厂满阶升级/全科技实验核武/域克制与残血回修）三档零刷钱、零透视纯数据配置，并启用中后期波次规模递进与跨海空军成编波次门槛（避免单机直冲敌方主基地防空炮）；
+  - 修复 `SimulationContext.computeInitialSpawnPointsByPlayer` 仅在存在建筑时暴露静态起始建筑锚点（阻断黑雾中隐蔽机动单位通过出生点列表泄密，同时保留无建筑纯机动开局回退）；
+  - 修复工厂出厂口南向全宽净空（含矿池光环防堵门）、非空军工厂南向半平面集结点（根治 SE 基地北向集结自卡）、卡阻单位 3 秒保护与南向脱困、海岛图敌火 `280px` 内避建海厂、反潜偏置过度与 4 防空塔僵局以及昂贵单位锁厂与无矿池误拍发电问题。
+
+### 技术
+
+- **三档统计梯度、多图完赛、反事实零黑雾泄密与大厅接线回归验证**：新增 `EngP022005DifficultyMatrixAndDeterminismTest` 与 `EngP022005LobbyAndSandboxAiWiringTest` 并更新 `EngP018004SkirmishSeatsAndReplayTest`（在内置 `reforge:core` 112 单位下验证 5 模式完赛矩阵含 4P/10P 混战与 2v2 协同零卡死零投降、16 场陆图/海岛图双边互换统计梯度达成 `HARD vs NORMAL = 6/8` 与 `NORMAL vs EASY = 8/8`、`HARDCORE_FORGET` 反事实黑雾零泄密与零刷钱、`MEMORY`/`HARDCORE_FORGET` 同种子 100% 确定性重放及大厅/自由沙盒控制器实时生效）；通过全量 `:core:test`（466 套件 1775/1775）、`:client:test`（224 套件 786/786）、`:pc:test`（73 套件 264/267，3 项仓外私有夹具跳过）与双根 `workspace_layout.py`（`core/navigation/**` 与 `phase-seven-sandbox/**` 零改动），经独立全新上下文非作者代码整审 `APPROVE`（0 Blocking）。
+
+---
+
+## v0.7.8 (2026-12-02 20:26)
+
+### 新增
+
+- **小队共享流场攻防推进、海空立体会师与残局自动扫图（`AiTacticalSquadCoordinator`）**：
+  - 落地按机动域分组（陆地/两栖/海军/空军）的集结成军与推进协调器，进攻与回防统一经 `AiCommandSink.submitGroupAttackMove` 复用七期共享流场与并排落位；对出厂重叠脚印做连通域近邻锚点解析、对受阻陆地/海岸建筑目标优先吸附已探索可通航岸线水格，并结合前线视野清场即时转火与 `5×5` 扇区轮巡扫图实现永不主动投降的自然完赛清场；
+  - 落地记忆迷雾（`MEMORY`）与硬核迷雾（`NONE`）下的零透视主动探图与记忆目标视野核验驱逐，基地处于武装袭扰时仅保留专用无武装侦察继续探图、保护主战单位留守回防。
+- **基地多威胁回防、2v2 人类盟友跟团与特种战术反应（`AiTacticalSquadCoordinator`、`BasicSkirmishAiController`、`AiBuildAndProductionPlanner`、`AiPlacementAdvisor`、`AiEconomyBudget`）**：
+  - 实现警戒圈内多威胁紧迫度排序与可交战预筛（降权无武装侦察机、跳过本方暂无克制域兵力的跨域目标，防止单一侦察机或孤机瘫痪地面回防）以及按入侵价值按比例抽调的周边回防；
+  - 实现 2v2 人类盟友交火区识别（`AllyCombatZone`）：在不强拉远端已出征大军折返的前提下，仅对可达且能攻击交火敌军的待命就绪编队下调集结阈值协同跟团；
+  - 实现防空/反潜威胁指数平滑与克制倾向反馈至排产、核弹造弹/安全射程零友伤发射（兼容直发 `groundLaunch` 模组）与反核补弹并严守 `noNukes` 禁令、实验挂载母体两步选槽按 DPS/防空威胁安装炮塔并在装妥武器后自动归队出征、潜艇浮潜态势切换，以及 `HARD` 高价值残血单位回撤 `repairbay` 光环回血（攻城期间不横跨全图撤离）与工兵自动维修受损建筑/高价单位及外矿补防；
+  - 通过共享 `AiStepExecutionContext` 统一同拍慢/中频的可变 `AiEconomyBudget`、`P0` 零建造者消费冻结与本拍已分派工兵集合，并以 `isDedicatedEconomyBuilder` / `isMainlineCombatEntry` 统一自省角色边界（避免同拍工兵指令踩踏、在途本金预留击穿及非建造纳米单位干扰 `P0` 保底）。
+
+### 技术
+
+- **战术攻防、海空完赛、双雾探图、特种反应与审阅加固单测**：新增核心 AI 战术与特种反应无头测试套件（覆盖陆地发育推进与残局扫图自然完赛零 `SurrenderAction` 零单车 `AttackMoveAction` 绕过、跨海海岛海空立体推进自然完赛、记忆/硬核迷雾主动探图零黑雾透视、基地多威胁回防与 2v2 盟友协同边界、防空威胁反馈与核武/反核/`noNukes`/实验母体装塔出征/`HARD` 回修、同拍预算与工兵防踩踏、`robotCrab` `P0` 保底、工兵主动维修及同种子全战术逐拍确定性一致）；通过全量 `:core:test`（465 套件 1772/1772）、`NavigationModuleArchitectureGuardTest` 与双根 `workspace_layout.py`（`core/navigation/**` 与 `phase-seven-sandbox/**` 零改动），经独立全新上下文非作者代码整审与定向复核 `APPROVE`（0 Blocking）。
+
+---
+
+## v0.7.7 (2026-12-02 16:17)
+
+### 新增
+
+- **流式经济防断电安全阀与极端开局保底（`BasicAiProfile`、`AiEconomyBudget`）**：
+  - 落地三档纯数据配置 `BasicAiProfile`（`EASY` / `NORMAL` / `HARD`）与步内流式预算器 `AiEconomyBudget`：将未到场扣费的 `UnitTaskKind.BUILD` 全额本金预留为在途冻结款，结合被动净秒收入与超额存款消费窗口动态放行建造、升级与排产，根治在途工兵因工厂抢花存款触发的 `construction-insufficient-funds` 停摆；
+  - 对 `$50,000` 高初始资金与自由沙盒 `INFINITE` 资金提供超额盈余加速与旁路放行（有限巨额余额仍守住非负下限），并在慢频与中频步共用 `P0` 零建造者紧急恢复守卫（支持跨己方任意工厂退订队尾非建造者项回款、存款凑齐前严格冻结 `P1–P4` 与普通排产防低价单位截胡），无基地纯战斗单位开局优雅跳过内政零异常。
+- **`P0–P4` 自主建设升级、死锁自愈、安全集结点与十席错峰调度（`AiBuildAndProductionPlanner`、`BasicSkirmishAiController`、`AiPlacementAdvisor`、`CoreUnitContentReader`、`ScenarioValidation`）**：
+  - 实现 `P0` 保底建造者 → `P1` 安全矿池抢占 → 首厂保底与 `P2` 矿机升级储蓄窗口/被动发电补充 → `P3` 按地图有效作战域有序候选列表顺位回退补建陆/机甲/空/海工厂与防空/地面炮塔/维修湾（近岸礁石放不下海厂时自动回退空厂，单厂阶段不离线锁定唯一产线）→ `P4` 高阶工厂升级、实验产线及（仅 `nukesEnabled` 时）核弹井与反核塔；
+  - 建立失败/卡阻选址的指数退避黑名单冷却（`excludedCells` 透传 `AiPlacementAdvisor`，在途位移停滞自动中止改派）与闲置工兵 `ResumeConstructionAction` 协同续建半成品地基；补齐声明式 `reforge:core` 静态生产建筑 `rallyEnabled` 契约，支持前线参考点位移去重的 `UnitAction("setRally")` 安全集结点与按连通域有效权重加权排产；
+  - 落地 `BasicSkirmishAiController` 按 AI 席位序号取模交错的慢/中频 `shouldRun(stepIndex)` 分帧调度器，消除 10 席同拍齐帧计算尖峰。
+
+### 技术
+
+- **无头自主发育闭环、十席错峰与确定性重放单测**：新增核心 AI 经济与发育闭环单测（覆盖标准 `$4,000` 开局扩矿升矿补厂设集结点与持续造兵零断电、`$50,000` 与 `INFINITE` 多厂铺开、`P0` 零建造者防截胡恢复与纯兵无基地跳过、`noNukes` 禁建与隔海孤岛海/空厂及礁石回退、记忆迷雾受阻矿池指数冷却换点与中断地基续建、静态前线目标防重复设集结点、10 席错峰无共振及同种子双次运行位级一致）；通过全量 `:core:test`（464 套件 1765/1765）、`:client:test`（223 套件 782/782）、`NavigationModuleArchitectureGuardTest` 与双根 `workspace_layout.py`（`core/navigation/**` 与 `phase-seven-sandbox/**` 零改动），经独立全新上下文非作者代码整审与定向复核 `APPROVE`（0 Blocking）。
+
+---
+
+## v0.7.6 (2026-12-02 14:06)
+
+### 新增
+
+- **零硬编码单位能力自省与科技拓扑分类器（AiRosterIndex、AiDomainProfile）**：
+  - 仅消费 AiMatchContext 只读 UnitDefinition.aiIntrospection() 与建造/生产/升级拓扑，在零原版单位 ID 硬编码前提下一次性构建移动建造者池、资源矿机与被动发电建筑池、各域工厂与指挥基地、T1–T3/实验战斗单位与专用侦察池、防空/地面炮塔/点防御/维修湾/核弹井/反核拦截器，以及实验槽位载具挂载炮塔安装项，并通过正向升级深度过滤退回/循环边与非建筑搓兵目标；
+  - 结合迷雾隔离 AuthorizedNavigationTerrain 连通域与严格已知水体口袋缓存 KnownWaterPocketCache，在不跨黑雾合并未知乐观水格的前提下判定己方与敌方静态出生锚点陆路连通性及周边可通航主水域，自动生成地图有效作战域权重（隔海孤岛停用纯陆进攻权重并倾斜海/空/两栖，纯陆图及贴雾小水坑屏蔽海厂）。
+- **迷雾安全防堵门几何选址与近矿礼让顾问（AiPlacementAdvisor）**：
+  - 全程委托 PlayerObservation.previewConstruction 单一真源预检，硬性避开己方与盟友生产建筑物理出厂口净空区（默认 3 格）及 isGateThroat（含相邻单格针孔通道）咽喉格，并校验新工厂前向出厂通道畅通与安全集结点 computeSafeRallyPosition；
+  - 对水上建筑强制执行已知主水域口袋连通与纯陆地工兵岸线陆路可达校验（硬拒绝 3×3 / 5×5 封闭及贴雾死水坑），为炮塔/防空/维修湾施加朝敌方位前置偏置，并在矿池候选排序中自动礼让更靠近人类队友主基地的门口近矿。
+
+### 技术
+
+- **静态零硬编码守卫、112 单位与虚构 Mod 分类及迷雾选址契约单测**：新增核心 AI 自省与几何选址无头单测（覆盖 core/ai 零单位 ID 硬编码与零非确定性时钟/随机源静态扫描、
+eforge:core 112 单位与 100% 虚构 ID 声明式 Mod 分类、标准记忆迷雾下贴雾死水坑硬拒绝与双水体口袋隔离、窄桥咽喉与出厂口禁建、人类盟友近矿礼让及黑雾搜索环零泄密）；通过全量 :core:test（463 套件 1758/1758）、NavigationModuleArchitectureGuardTest 与双根 workspace_layout.py（core/navigation/** 与 phase-seven-sandbox/** 零改动），经独立全新上下文非作者代码整审与定向复核 APPROVE（0 Blocking）。
+
+---
+
+## v0.7.5 (2026-12-02 12:34)
+
+### 体验优化
+
+- **`PlanningTerrain` 局部窗口增量净空与 L1 常驻拓扑位掩码（`PlanningTerrain`、`TerrainClearanceField`、`AuthorizedNavigationTerrain`）**：
+  - 引入平坦一维 `LongArray` 位掩码 `TopologyBitMask`（`350×350` 全图仅 `15.3 KB` 常驻 L1 缓存）与直接字级广相扫描 `anySetInRect`，在零改变任何胶囊运动学、漏斗寻路或避让语义的前提下，彻底消除迷雾揭开或建筑起落时 `BooleanArray(122,500)` 克隆与 `BlockedCellIndex` 重建；
+  - 将 `TerrainClearanceField` 升级为 1024 格分块写时复制（COW）局部窗口刷新，支持连通域表无分裂增量沿用、预留回绕预算的分量切分检测与按分量包围盒惰性判定未知迷雾邻接，并将 `CellKnowledge.movementBlocked` / `isUnknownForMovement` 内循环 `setOf(...)` 替换为零装箱判别（`350×350` 连续 100 步边缘揭雾耗时与堆分配较全量重算压降超 `80%`，且逐格数值 100% 位级恒等）。
+- **流场跨步有界 Delta 链与零克隆回滚浮点缓冲池（`NavigationGuidance`）**：
+  - 为 `PlanningTerrain` 增加仅保留原语索引的有界前驱变更链 `TerrainDeltaLink`（最多 32 代、零历史地形对象滞留）与 `deltaCellsSince`，解决大地图 `maxShadowRebuildsPerStep = 1` 顺延流场因单步 `lastDeltaFromId` 失链退化为 122,500 格全图扫描的问题；
+  - 为 `ChunkedFlowFieldAdapter` 引入跨 `fork(rollback)` 共享的 `floatBufferPool`，将未就绪流场、在途双缓冲流场、诊断读取与缓存驱逐的候选步回滚从整表 `copyForRollback()`（单流场 `3.19 MB` 克隆）升级为写入前分离池化数组并在提交钩子回收，严守异常回滚位级守恒。
+- **视野区域断链防泄漏、移动源月牙行差分与 `4x` 子步帧预算收口（`VisionCoverage`、`AutomaticVision`、`PlayerTerrainKnowledge`、`InGameMatchScreen`、`BootstrapScreen`、`PlatformSessionRunner`、`live_hotspot_stress.py`）**：
+  - 将 `VisionArea` 前驱关联由对象引用改为标量 `areaId / deltaFromAreaId` 消除跨步历史链晋升老年代驻留，将 `cellIndices` 与 `VisionSnapshot.basicCells/effectiveCells` 改为按需惰性物化，并为同槽位移动单位新增 `QuantizedVisionSource.applyDifferenceFrom` 行级月牙边界差分更新；
+  - 匹配轻量化客户端渲染开销调整 `InGameMatchScreen` 的 `4x` 基础子步帧预算与单步追帧封顶，拉齐 `PlatformSessionRunner` 惰性诊断签名，在 `BootstrapScreen.automationStatus` 暴露遭遇战大厅席位控制按钮并升级 `live_hotspot_stress.py` 原生支持 `reforge:core` 与 `--ai-seats` / `--ffa` 十席混战压测。
+
+### 技术
+
+- **增量位级等价单测、真 GL `350×350` `4x` 中段压测通关与独立代码审阅**：新增核心增量缓存、局部拓扑刷新、回绕分裂边界、池化流场双态回滚与盟友移动视野月牙差分单测，并补齐真 GL 大厅席位桥接与 Python 压测工具单测；通过全量 `:core:test`（462 套件 1753/1753）、`:client:test`（223 套件 782/782）、`NavigationModuleArchitectureGuardTest`、`BatchScenarioWorkerParityTest`、`quick_test --dev-ab --suite content-movement-knowledge`（含 15/15 `dev-ab` 零轨迹漂移）、`test_live_hotspot_stress.py`（5/5）与双根 `workspace_layout.py`（导航算法文件与 `phase-seven-sandbox/**` 零改动）；`350×350` 大地图 180 刷兵 `4x` 真 GL 重压实测达成 `effectiveRateMultiplier = 4.00x`、`frameWorkMs` P95 `12.85ms` / P99 `18.00ms`、零慢帧（`>33ms` 为 `0`）、堆分配速率由基线 `883.6 MB/s` 压降至 `249.0 MB/s`（`-71.8%`）；经独立非作者代码整审与定向复核 `APPROVE`（0 Blocking）。
+
+---
+
+## v0.7.4 (2026-12-02 08:35)
+
+### 架构改进
+
+- **`ClientHostPort` 窄切缝、`OutGameShellModule` 局外隔离与二级 HUD 脏检测（`ClientHostPort`、`OutGameShellModule`、`BootstrapScreen`、`InGameMatchScreen`、`InGameHudOverlay`、`HudActionPanel`）**：
+  - 在 `BootstrapScreen` 与 `InGameMatchScreen` 之间建立窄接口 `ClientHostPort`，将局外导航屏幕与自动化桥接隐藏控件内聚至 `OutGameShellModule`（对局稳态期间按 `OutGameSyncKey` `O(1)` 短路跳过，彻底消除每帧刷新 30+ 隐藏控件，同时完整保留 Android `SandboxSetupProbe` 与 PC/Android `DrawnAction` 契约）；
+  - 从 `HudSyncSlice` 剥离每步必变的 `step`、实时单位观测对象与跳动资金，拆分为低频 `HudLayoutDirtyKey`（仅选区结构、队列槽掩码、菜单/弹窗、暂停/倍速、语言、主题/字体或视口尺寸变更时触发单遍 `hudOverlay.update()`）与高频 `syncValues()` / `syncModels()` 轻刷新，并新增 `HudZOrderKey` + `bringAbove` 清零稳态帧冗余 `toFront()` 与二次布局重算。
+- **惰性结构化 Tooltip、`MatchViewSnapshot` 只读切缝与双端共享 `JsonlDiagnosticSink`（`ActionPresentation`、`HudActionModels`、`MatchViewSnapshot`、`JsonlDiagnosticSink`、`ClientEvidence`、`JsonlEvidence`、`AndroidEvidence`、`SoundPlayback`）**：
+  - 移除每帧为未悬停动作按钮急切拼接英文 `tooltip` 字符串、全图统计名义总收入与构造 `HudActionTooltipModel` 的开销，改为仅对当前悬停或触控首点预览按钮按需惰性构造并记忆化双语结构化 Tooltip（补齐 `PointDefenseProfile` 能量与射程行），并在 `SandboxSession` 输出侧提供只读 `MatchViewSnapshot` 窄接口支持无宿主 HUD 单测；
+  - 将 PC `JsonlEvidence` 与 Android `AndroidEvidence` 统一收敛为 `Engine/client` 的 `JsonlDiagnosticSink` 深模块，并将 `ClientEvidence` 收紧为单一惰性 `inline fun record(kind) { ... }` 签名，编译期消除 `ClientEvidence.NONE` 下 `SoundPlayback` 等热路径无效诊断 Map 分配。
+
+### 体验优化
+
+- **6 处 HUD 排版原语收敛为 `HudDrawPrimitives` + `HudFormatters` 与选区/编队/消息流零克隆（`HudDrawPrimitives`、`HudFormatters`、`SelectionState`、`MatchMessageFeed`、`MatchSettlementOverlay`、`HudControlGroupBar`、`HudDebugOverlay`、`HudSidebarModel`）**：
+  - 抽取带字体/缩放敏感 LRU 缓存与完整 Unicode 码点（含 UTF-16 代理对）安全整数二分的 `HudDrawPrimitives`（`ellipsize`、`wrapText`、单遍 `font.draw(batch, glyphLayout, ...)`）及复用千分位格式化器的 `HudFormatters`，统一替换全部 6 处 HUD 覆盖层中的线性回退截断、双遍测量绘制、每帧 `NumberFormat` 新建与 `List<Rectangle>` 临时分配；
+  - 优化 `SelectionState.reconcile` 空态 `O(1)` 短路与单遍存活编队计数版本缓存（清零每帧 20 次编队集合拷贝与全图扫描），并将 `MatchMessageStreamState` 改为基于 `createdAtSec` 维护（清零每帧克隆历史消息列表）。
+
+### 技术
+
+- **HUD 稳态门禁单测、7 张真 GL 实拍与双独立审阅**：新增无头单测与 `1920×1080` 真 GL 实拍验证套件（覆盖稳态 60 帧零布局重算/零未悬停 Tooltip 构造/零冗余 `toFront()`、悬停双语 Tooltip 惰性求值、`ClientEvidence.NONE` 千次播音零闭包求值、`JsonlDiagnosticSink` 规范序列化及 UTF-16 代理对全跨度二分边界）；通过全量 `:client:test`（223 套件 782/782）、`:pc:test`（73 套件 267/267）、`:android:testDebugUnitTest`（1 套件 2/2）、`:android:assembleDebug`、`:android:verifySandboxHostChecks`（414/414）与双根 `workspace_layout.py`（`:core` 与 `phase-seven-sandbox/**` 零改动），经全新上下文独立真 GL 视觉目视审阅与非作者代码整审及定向复核双 `APPROVE`（0 Blocking）。
+
+---
+
+## v0.7.3 (2026-12-02 06:15)
+
+### 架构改进
+
+- **零全图重建 `SandboxFrame` 与单帧共享 `BattlefieldFrameContext`（`SandboxFrame`、`SandboxSession`、`BattlefieldFrameContext`、`UnitSceneProjector`、`MatchMessageFeed`）**：
+  - 重构 `SandboxFrame` 与 `SandboxSession.makeFrame()` 直接持有分块 COW `KnowledgeSnapshot`（或无迷雾/局后全图回放下的共享静态 `groundGids`），通过标量版本号比对彻底移除每帧 `122,500` 格 `List.equals` 与 `TerrainFrameCell` 列表重建，对外保留零急切分配的只读 `RandomAccess` 视图兼容测试与诊断；
+  - 新增单帧 `BattlefieldFrameContext` 与 `SandboxFrame` 惰性共享 `unitsById` / `weaponsByUnitId`，在 `UnitSceneProjector`、`BattlefieldOverlayRenderer`、点防御/纳米光束、`SandboxGraphics` 与 `MatchMessageFeed` 之间复用唯一单位索引（消除同帧 5 次 `HashMap` 重建），并为屏外单位（含母体锚定的模块化挂件与飞机高度外延）及贴图/几何弹体接入保守视口 AABB 裁剪。
+- **迷雾下常驻静态地形 `SpriteCache`、`TerrainFogMaskSync` 与 `MinimapTextureSync` 深模块（`TerrainFogMaskSync`、`MinimapTextureSync`、`SandboxGraphics`）**：
+  - 抽取无 GL 依赖的 `TerrainFogMaskSync` 与 `MinimapTextureSync` 深模块直接消费 `KnowledgeSnapshot.forEachCellChangeFrom` 脏块增量通道：遭遇战开启战争迷雾时常驻保留分块静态地形 `SpriteCache`（零销毁重建），全黑未探索区块直接跳过 `SpriteCache.draw`，混合区块叠加三态迷雾遮罩纹理（未探黑雾不透底、已探暗雾 ~30% 亮度、可见全亮）；
+  - 小地图仅增量更新变化块像素并缓存每格全亮合成色免重复多层叠色，纹理绘制路径移除冗余的 `MinimapFrame` 列表与 `Color` 新建。
+
+### 体验优化
+
+- **战场覆盖层合流为 `BattlefieldOverlayRenderer` 与特效空闲帧零分配（`BattlefieldOverlayRenderer`、`TacticalBattlefieldOverlay`、`AfterburnTrailPresentation`、`NuclearPresentation`、`UnitSpecialVisualRenderer`、`SandboxRenderResources`）**：
+  - 将 `SandboxGraphics.drawOverlay` 与 `TacticalBattlefieldOverlay` 合流至 `BattlefieldOverlayRenderer`，将集结点与建造/回收目标连线降为 `O(1)` 查表，将瞬移闪现改为单遍事件归集与空闲早退，新增 `selectionRingColorRgb` 清除热循环 `Color` 分配，并移除同步阻塞驱动的 `glIsEnabled(GL_BLEND)` 回读；
+  - 为 `AfterburnTrailPresentation` 与 `NuclearPresentation` 增加空闲帧 `emptyList()` 零分配快径，并在 `UnitSpecialVisualRenderer` 加载期预建原始路径映射消除每帧 `Path.toAbsolutePath().normalize()`。
+
+### 技术
+
+- **客户端增量基准、真 GL 实拍与双独立审阅**：新增无 GL 单测与 `350×350` 原版大地图真 GL 验证套件（验证迷雾边缘推进仅扫描脏块、静态地形 `SpriteCache` 常驻构建次数恒为 1、《展览长廊》合批不变量守恒）；通过全量 `:client:test`（222 套件 778/778）、`:pc:test`（72 套件 266/266）、`:android:testDebugUnitTest`（1 套件 2/2）及双根 `workspace_layout.py`（`:core` 与 `phase-seven-sandbox/**` 零改动），经全新上下文独立真 GL 视觉目视审阅与全新上下文非作者代码整审及定向复核双 `APPROVE`（0 Blocking）。
+
+---
+
+## v0.7.2 (2026-12-02 05:06)
+
+### 架构改进
+
+- **视野与迷雾知识 `O(Δ)` 原始 `IntArray` 增量切缝（`VisionCoverage`、`AutomaticVision`、`PlayerTerrainKnowledge`、`MatchRuleEngine`）**：
+  - 将 `VisionCoverage.Editor.finish()` 的有序可见性变动升级为免装箱 `IntArray` 并在 `VisionArea.updated` 维护与上一版区域的精确增量引用链，使 `PlayerTerrainKnowledge.updateFromVisionArea` 在记忆迷雾与硬核遗忘模式下仅增量更新进出视野的边缘格，同时将 `VisionArea.cells` 改为基于有序索引数组的零分配只读视图；
+  - 在 `AutomaticVision` 与 `MatchRuleEngine` 引入静止源 `QuantizedVisionSource` 纯函数缓存与静态底图 `groundGids` 数组缓存，消除十席数百栋静止建筑每步重复开方量化及大地图每步拷贝整张底图数组（`350×350` 十席 157 移动单位单步视野推进中位耗时降至 `0.049ms`、中位分配降至 `2.7 KB`）。
+- **`AuthorizedTerrainSpace` 深模块收拢规划地形缓存与同拍增量链（`AuthorizedTerrainSpace`、`SimulationContext`、`CandidateStep`）**：
+  - 从 `SimulationContext` 抽出 `AuthorizedTerrainSpace` 独立管理无迷雾与按席位隔离的规划地形缓存，消除普通揭雾时对底图与复合地形的双重 `withUpdatedKnowledge` 调用（底图按需惰性追平）；
+  - 在同拍同时发生迷雾揭开与建筑增减时改为沿已有规划地形顺序做知识与建筑双阶段增量推进，保留已计算的净空场与门洞/宽廊拓扑掩码并支持 `StepState.fork` 候选步回滚隔离。
+
+### 体验优化
+
+- **玩家观测授权掩码零 `Pair` 装箱与脏块增量修补（`PlayerObservationProjector`、`KnowledgeCells`、`PlayerTerrainKnowledge`、`Model`）**：
+  - 在 `PlayerObservationFrame` 直接透传只读 `BuildingKnowledge` 复用二分坐标查询，移除全图 122,500 次 `(col to row)` 装箱；在 `KnowledgeCells` 与 `KnowledgeSnapshot` 提供公开只读 `cellAt`、`terrainRevision` 与 64 格分块增量遍历接口，使 `resolveAuthorizedTerrainMask` 复用地图共享静态开敞底板并仅按变化块与建筑差异格增量修补。
+- **核心每拍固定校验分级与高频集合分配削峰（`CandidateStep`、`ProductionLedger`、`MissileTargetIndex`、`Transport`、`UnitAttachments`、`SimulationContext`）**：
+  - 按 `reforge.validate.strict` 将 `StepState.validate` 拆分为默认常驻的生产有限性/越界/身份安全门禁与开发期全量队列结构重算，零削弱任何 `isFinite` 与边界不变式；
+  - 消除 `ProductionLedger` 产钱扣费与进度推进时的多重 `LinkedHashMap`/队列列表拷贝，将 `MissileTargetIndex` 改为 1024 桶定长数组克隆与零装箱坐标判别，以 `attachedUnitIds` 实现无模块化挂件母体时 `UnitAttachments.settleLifecycle` `O(1)` 短路，并在 `SimulationContext` 复用重入安全的步内单位迭代缓冲与高度校验闭包。
+
+### 技术
+
+- **增量位级等价单测与独立代码审阅**：新增核心回归测试覆盖十席同盟共享/记忆/硬核迷雾/临时视野/回滚下增量视野与全量重算 100% 逐格等价、有迷雾与无迷雾下授权掩码增量修补逐比特等价、同拍揭雾加建筑变动零全量门洞重算及生产/严格校验双模式一致性；通过全量 `:core:test`（461 套件 1747/1747）、`:client:compileKotlin`、`NavigationModuleArchitectureGuardTest`、`BatchScenarioWorkerParityTest`、`quick_test.py --dev-ab --suite content-movement-knowledge`（含 15/15 `dev-ab` 零漂移）及双根 `workspace_layout.py`（`core/navigation/**` 与 `phase-seven-sandbox/**` 零改动），经全新上下文独立非作者代码整审与定向复核 `APPROVE`（0 Blocking）。
+
+---
+
+## v0.7.1 (2026-12-02 03:52)
+
+### 体验优化
+
+- **多席 AI 惰性步频门控、同拍共享基线观测与 `4x` 延迟窗口守恒（`AiHostContracts`、`SimulationContext`）**：
+  - 为 `AiController` 新增默认 `shouldRun(stepIndex: Long)` 钩子（`NoOpAiController` 恒返回 `false`），当拍无活跃决策席位与技能策略时 `runRegisteredAiControllers` 直接零观测开销早退，保住 `4x` 跳帧渲染 `materializeObservation = false` 的全部跳过物化收益；
+  - 同拍多席 AI 同时决策时，在执行任何席位回调前先以非排空模式（`drainDeferredWindow = false`）冻结单份共享世界基线并一次性完成各活跃席位的步初 `PlayerObservation` 投影，批次内抑制重复 `invalidateObservation` 清空与快照重复物化，既将 9 席同拍提单的世界载荷物化压降至最多 1 次，又确保 `4x` 非渲染子步累积的事件、弹体特效与音效触发零吞没、同拍跨席动作零泄漏零快照撕裂。
+- **十席超 64 栋建筑变长位集快径与 `350×350` 动态障碍零深拷贝（`MatchRuleEngine`、`CandidateStep`、`MapDefinition`、`BuildingTerrain`）**：
+  - 将 `MatchRuleEngine.prepareBuildings` 的可见性位掩码由单 `Long`（64 栋硬上限）升级为按玩家分片的变长 `LongArray(playerCount * wordsPerPlayer)` 位集并随 `BuildingCommit` 原子提交，消除十席建筑超过 64 栋后每步全量重建 `BuildingKnowledge` 的性能悬崖；
+  - 为 `MapVisualLayer` 新增无拷贝 `cellCount` 修复 `MapDefinition` 构造期因校验长度触发的 `rawGids.copyOf()` 多层阵列深拷贝，为 `MapDefinition.withDynamicObstacles` 与 `BuildingTerrain` 引入静态底图引用共享及紧凑 `LongArray` 建筑/落建位集掩码（`350×350` 三图层地图单次建筑增减堆分配实测降至 `< 300 KB`）。
+- **装船碰撞 `O(1)` 反向索引与十席全扫消除（`SimulationContext`、`Transport`、`CombatSimulation`、`MatchRuleEngine`、`BuildingWork`）**：
+  - 在步初单遍扫描全任务队列建立装船目标反向索引 `stepLoadActorsByTargetId`，使 `canDisplaceInContact` 在任意单位装船或排队装船弹出时保持严格 `O(1)` 判定，移除 `WorldSpatialIndex.beginStep` 中的 `O(U²)` 全图扫描；
+  - 在 `CombatSimulation` 的 `stepOwnerBounds` AABB 剪枝中排除同队友军（含 `hasHostileOwnerPair` 全图无敌早退），将 `MatchRuleEngine.evaluateStepRules` 胜负存活判定收敛为单遍 `O(U)` 按玩家聚合，并在 `BuildingWork` 落建校验中直接复用 `BuildingTerrain.isPlacementCellOccupied` 位集与 `WorldSpatialIndex` 局部查询。
+
+### 技术
+
+- **十席热点基准单测与独立代码审阅**：新增 `EngP023001TenSeatCoreHotspotFixesTest`（7 项契约与分配测试，覆盖 9 席 AI 非决策拍零物化与同拍单次物化、`4x` 延迟窗口事件/弹体/音效守恒、同拍前序席位取消工地防快照撕裂、10 席 130 栋建筑快径命中、`350×350` 视觉层零拷贝与动态障碍低分配、500 单位装船与排队装船等价、5v5 同盟剪枝及十席淘汰/工厂出厂口防叠）；通过全量 `:core:test`（460 套件 1742/1742）、`NavigationModuleArchitectureGuardTest`、`BatchScenarioWorkerParityTest`、`quick_test.py --dev-ab --suite production-combat`（含 15/15 `dev-ab` 零漂移）及双根 `workspace_layout.py`（`core/navigation/**` 与 `phase-seven-sandbox/**` 零改动），经全新上下文独立非作者代码整审（`e84b52dc`）返修 2 项 `Blocking` 与 4 项 `Advisory` 后定向复核 `APPROVE`（0 Blocking）。
+
+---
+
+## v0.7.0 (2026-12-02 02:27)
+
+### 架构改进
+
+- **AI 公开宿主契约中性化收敛与开局只读上下文注入（`AiHostContracts`、`SimulationContext`、`MatchRuleEngine`、`Model`、`UnitDefinition`、`AiHintContent`）**：
+  - 从公开核心代码与测试中移除实验性策略向量、全局指挥指令与宏观遥测采样接口及注释，保留中性通用的席位级 `AiController`、`AiCommandSink`、`UnitSkillPolicy`、`NoOpAiController` 与基于物理/数值声明派生的 `AiUnitIntrospection` / `AiHintContent`；
+  - 新增只读开局上下文 `AiMatchContext`（含 `AiSeatSummary`、`AiMatchRulesSummary`）并注入 `AiController.onMatchStart`，在严格屏蔽 `SimulationContext` 与 `MapDefinition` 的前提下提供席位身份与盟敌关系、开局静态出生点聚类锚点、只读 `UnitDefinition` 与 `AiUnitIntrospection` 映射、绑定对局种子与席位 ID 的独立确定性 `Random`、以及迷雾隔离的 `AuthorizedNavigationTerrain` 连通域与咽喉拓扑查询。
+
+### 新增
+
+- **`AiCommandSink` 群体共享流场移动入口（`AiHostContracts`、`SimulationContext`）**：
+  - 为 `AiCommandSink` 新增 `submitGroupMove` 与 `submitGroupAttackMove`（支持 `cohortEscort` 同行与 `append` 追加），自动保序去重并强制绑定当前 AI 席位鉴权，对 `>= 2` 个合法本方机动单位直接复用共享流场与并排落位协调。
+- **迷雾安全可建造预检核心单一真源与地图 `disableAi` 开关（`Model`、`PlayerObservationProjector`、`MapDefinition`、`SandboxSession`）**：
+  - 在 `PlayerAuthorizedTerrainMask` 补齐已探索格 `blockBuildings`、各移动域静态可通行位（含建筑 `MovementType.NONE -> LAND` 地基回退）与授权建筑占位标志，并在 `PlayerObservation` 提供单一真源 `previewConstruction`（统一校验地图边界、资源池专属吸附、`blockBuildings` 与地基阻挡、视野内活体建筑重叠、己方待建队列虚影防自叠及机动纳米工程碰撞，未探索黑雾格物理置零绝不泄密），客户端 `SandboxSession.previewConstruction` 全量委托复用该真源；
+  - 在 `MapDefinition` 同时解析 `triggerInfo.properties` 与 `mapProperties` 中的 `disableAi` / `disable_ai` 开关，启用时 `SimulationContext` 跳过战略 AI 控制器与技能策略回调，保留既有命令队列、工厂生产与底层自动还击。
+
+### 技术
+
+- **契约测试与独立代码审阅**：新增核心契约单测 `EngP022001AiHostAndPlacementPreviewTest`（覆盖全 `Engine/` 脱敏静态扫描、群体流场移动与跨席位拒绝、双世界未探黑雾与记忆迷雾新建敌塔零泄密、`AiMatchContext` 确定性随机与咽喉连通域查询、`disableAi` 双入口语义）与客户端单源等价单测 `EngP022001ClientConstructionPreviewParityTest`，同步更新 `EngP018004MatchRulesAndAiHostTest`；通过全量 `:core:test`（459 套件 1735/1735）、`:client:test`（221 套件 776/776）、`NavigationModuleArchitectureGuardTest`、`BatchScenarioWorkerParityTest` 及双根 `workspace_layout.py`（`core/navigation/**` 与 `phase-seven-sandbox/**` 零改动），经全新上下文独立非作者代码整审（`2b6ee1fa`）一次 `APPROVE`（0 Blocking）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiHostContracts.kt` | 收敛公开 AI 宿主契约，新增 `AiMatchContext`、`AiSeatSummary`、`AiMatchRulesSummary` 及 `AiCommandSink` 群体流场移动接口 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/SimulationContext.kt` | 接入 `AiMatchContext` 构造、确定性种子派生、群体流场提交转发与地图 `disableAi` 门控 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MatchRuleEngine.kt` | 移除宏观遥测采样缓存与战损滑窗状态，轻量化 `MatchRuntimeState.fork` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/Model.kt` | 移除遥测 DTO，扩充 `PlayerAuthorizedTerrainMask` 并在 `PlayerObservation` 下沉单源迷雾安全 `previewConstruction` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/PlayerObservationProjector.kt` | 在已探索格投影 `blockBuildings`、静态地基可通行位与授权建筑占位掩码 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/content/MapDefinition.kt` | 新增 `isBuildingBlocked` 与 `isStrategicAiDisabled`（解析 `disableAi` / `disable_ai`） |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/content/UnitDefinition.kt` | 中性化 `AiTargetRole`、`AiHintProfile`、`AiUnitIntrospection` 工程注释 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/content/internal/AiHintContent.kt` | 中性化 `ai_*` 单位提示解析器工程注释 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxSession.kt` | `previewConstruction` 对齐并直接委托 `PlayerObservation.previewConstruction` 核心单一真源 |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/EngP022001AiHostAndPlacementPreviewTest.kt` | **新增** — 核心 AI 宿主脱敏守卫、群体流场、迷雾安全建造预检、`AiMatchContext` 与 `disableAi` 契约测试 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP022001ClientConstructionPreviewParityTest.kt` | **新增** — 客户端与核心建造预检单一真源等价回归测试 |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/EngP018004MatchRulesAndAiHostTest.kt` | 移除旧遥测/指令断言并补充 `AiMatchContext` 契约核验 |
+
+---
+
 ## v0.6.41 (2026-12-02 00:56)
 
 ### 修复

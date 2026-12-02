@@ -216,9 +216,12 @@ internal class CombatSimulation(private val context: SimulationContext) {
             val ux = unit.position.x
             val uy = unit.position.y
             val ownId = unit.ownerPlayerId
+            val ownTeam = CombatTargetQuery.teamId(unit, input.players)
+            val teams = if (ownTeam != null) teamsByPlayer(input.players) else emptyMap()
             var anyHostileBoxInRange = false
             for ((otherOwner, box) in ownerBoxes) {
                 if (otherOwner == ownId) continue
+                if (ownTeam != null && teams[otherOwner] == ownTeam) continue
                 if (ux >= box[0] - range && ux <= box[1] + range && uy >= box[2] - range && uy <= box[3] + range) {
                     anyHostileBoxInRange = true
                     break
@@ -283,9 +286,12 @@ internal class CombatSimulation(private val context: SimulationContext) {
                 val ux = unit.position.x
                 val uy = unit.position.y
                 val ownId = unit.ownerPlayerId
+                val ownTeam = CombatTargetQuery.teamId(unit, input.players)
+                val teams = if (ownTeam != null) teamsByPlayer(input.players) else emptyMap()
                 var anyHostileBoxInRange = false
                 for ((otherOwner, box) in ownerBoxes) {
                     if (otherOwner == ownId) continue
+                    if (ownTeam != null && teams[otherOwner] == ownTeam) continue
                     if (ux >= box[0] - range && ux <= box[1] + range && uy >= box[2] - range && uy <= box[3] + range) {
                         anyHostileBoxInRange = true
                         break

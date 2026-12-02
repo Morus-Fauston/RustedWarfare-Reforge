@@ -6,6 +6,7 @@ import com.badlogic.gdx.backends.android.AndroidApplication
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration
 import com.rustedwarfare.reforge.client.BootstrapScreen
 import com.rustedwarfare.reforge.client.DefaultBaseContentPack
+import com.rustedwarfare.reforge.client.record
 import java.io.File
 
 class AndroidLauncher : AndroidApplication() {
@@ -39,8 +40,7 @@ class AndroidLauncher : AndroidApplication() {
                 useLegacySandboxRootExtra = srcIntent?.getBooleanExtra(EXTRA_USE_LEGACY_SANDBOX_ROOT, false) == true,
             )
             evidence = plan.androidEvidence
-            plan.androidEvidence?.record(
-                "launch",
+            plan.androidEvidence?.record("launch") {
                 mapOf(
                     "package" to packageName,
                     "sdk" to android.os.Build.VERSION.SDK_INT,
@@ -50,8 +50,8 @@ class AndroidLauncher : AndroidApplication() {
                     "restoredActivity" to (savedInstanceState != null),
                     "lifecyclePolicy" to "pause-no-catchup-destroy-new-match",
                     "development" to plan.development,
-                ),
-            )
+                )
+            }
             val screen = plan.createBootstrapScreen()
             sandbox = screen
             initialize(screen, plan.applyGdxConfig(AndroidApplicationConfiguration()))
@@ -60,7 +60,7 @@ class AndroidLauncher : AndroidApplication() {
             sandbox = null
             val activeEvidence = evidence
             if (activeEvidence != null) {
-                try { activeEvidence.record("launch-failed", mapOf("message" to failure.toString())) }
+                try { activeEvidence.record("launch-failed") { mapOf("message" to failure.toString()) } }
                 finally { activeEvidence.close(); evidence = null }
             }
             throw failure
@@ -72,7 +72,7 @@ class AndroidLauncher : AndroidApplication() {
         finally {
             try {
                 sandbox?.destroyPausedHost()
-                evidence?.record("activity-destroyed", mapOf("changingConfigurations" to isChangingConfigurations))
+                evidence?.record("activity-destroyed") { mapOf("changingConfigurations" to isChangingConfigurations) }
             } finally {
                 evidence?.close()
                 evidence = null

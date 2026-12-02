@@ -22,7 +22,7 @@ class UpgradeJsonlPairingTest {
             val out = temporary.resolve("run")
             val loaded = load(root)
             JsonlEvidence(out, "upgrade-run", root).use { sink ->
-                sink.record("load-request", mapOf("generation" to 1L, "root" to root.toString()))
+                sink.record("load-request") { mapOf("generation" to 1L, "root" to root.toString()) }
                 sink.recordLoadReady(1L, loaded)
                 SandboxSession(loaded.scenario, sink).use { session ->
                     session.select(Position(230.0, 150.0))

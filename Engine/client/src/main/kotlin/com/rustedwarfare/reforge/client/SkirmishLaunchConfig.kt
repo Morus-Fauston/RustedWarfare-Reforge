@@ -1,6 +1,7 @@
 package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.content.MapDefinition
+import com.rustedwarfare.reforge.core.ai.BasicAiDifficulty
 import com.rustedwarfare.reforge.core.sim.MatchRulesContract
 import com.rustedwarfare.reforge.core.sim.MatchWinMode
 import java.nio.file.Path
@@ -199,7 +200,8 @@ enum class MatchSeatKind {
 }
 
 /**
- * AI difficulty placeholder slot (Phase VIII Spec §1.3 & UI Supplement §4.1; AI behavior arrives in Phase IX).
+ * AI difficulty seat configuration mapped directly to Phase IX [BasicAiDifficulty]
+ * (`IDLE` -> `NoOpAiController`, `EASY`/`NORMAL`/`HARD` -> `BasicSkirmishAiController`).
  */
 enum class SkirmishAiDifficulty(val labelKey: String) {
     IDLE("lobby.ai.idle"),
@@ -210,6 +212,13 @@ enum class SkirmishAiDifficulty(val labelKey: String) {
 
     fun localizedLabel(language: UiLanguage = UiStrings.currentLanguage): String =
         UiStrings.get(labelKey, language)
+
+    fun toCoreAiDifficulty(): BasicAiDifficulty? = when (this) {
+        IDLE -> null
+        EASY -> BasicAiDifficulty.EASY
+        NORMAL -> BasicAiDifficulty.NORMAL
+        HARD -> BasicAiDifficulty.HARD
+    }
 
     companion object {
         val SKIRMISH_OPTIONS: List<SkirmishAiDifficulty> = listOf(EASY, NORMAL, HARD)
@@ -315,6 +324,13 @@ class SkirmishLaunchConfig private constructor(
         val fixedNames = seats.associate { seat ->
             "p${seat.spawnPoint}" to seat.displayName()
         }
+        val fixedAiDifficulties = LinkedHashMap<String, SkirmishAiDifficulty>().apply {
+            for (seat in seats) {
+                if (seat.kind == MatchSeatKind.AI) {
+                    put("p${seat.spawnPoint}", seat.aiDifficulty)
+                }
+            }
+        }
         return base.copy(
             mode = fogMode.toCurrentSandboxMode(),
             shareAlliedVision = moreRules.sharedVision,
@@ -327,6 +343,7 @@ class SkirmishLaunchConfig private constructor(
                 incomeMultiplier = moreRules.incomeMultiplier.factor,
             ),
             seatDisplayNames = fixedNames,
+            seatAiDifficulties = fixedAiDifficulties.toMap(),
         )
     }
 

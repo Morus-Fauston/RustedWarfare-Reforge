@@ -159,9 +159,11 @@ class EngP018004SkirmishSeatsAndReplayTest {
             assertEquals("commandCenter", ownUnits.single().typeId)
         }
         assertTrue(
-            builtFixed.startupNotices.any { it == UiStrings.get("lobby.ai.pendingPhase9") },
-            "Non-IDLE AI seats must emit Phase IX placeholder startup notice",
+            builtFixed.startupNotices.none { it.contains("九期") || it.contains("Phase IX", ignoreCase = true) },
+            "Phase IX live AI wiring must no longer emit Phase IX placeholder notice, got ${builtFixed.startupNotices}",
         )
+        assertEquals(9, builtFixed.seatAiDifficulties.size, "All 9 AI seats must carry configured difficulties")
+        assertTrue(builtFixed.seatAiDifficulties.values.all { it != SkirmishAiDifficulty.IDLE })
         assertIs<InitResult.Accepted>(SimulationContext.initialize(builtFixed.scenario)).context.close()
 
         // RANDOM spawn assignment: different seeds deterministically shuffle seat spawn assignments
