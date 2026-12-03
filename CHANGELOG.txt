@@ -1,3 +1,8 @@
+v0.8.10 (2026-12-03 18:09)
+  修复: 修复 SimulationTest/tools/test_quick_test.py 本地多核并发档位用例未显式传入 cloud=False 导致在 GitHub Actions（GITHUB_ACTIONS=true）命中统一 host_memory_limits.py cloud 档位（maxTestForks=1）失败的问题，并补充 cloud=True -> 1 回归断言；已在模拟 GITHUB_ACTIONS=true + CI=true + REFORGE_HOST_MEMORY_GIB=16 下通过 test_quick_test.py（9/9）、test_host_memory_limits.py（4/4）与 SimulationTest/ci/test_*.py（82/82）
+
+====
+
 v0.8.9 (2026-12-03 17:52)
   新增: 新建 1.0 RC 公开仓库根 README.md（含中英导览、Windows/Android 构建与开箱 3 步开战/全 AI 观战指引、RTS+MDT 全局蓝图+观战快捷键速查表、Android 外接键鼠接管、素材合规指引及低配机并发护栏），全面清理 Engine/ 及各子模块 README.md 私有目录死链与过时措辞并将 ReforgeVersion.DISPLAY_VERSION 切至 v0.8.9；收口低内存并发钳制 3 处缝隙（新增纯标准库共享模块 host_memory_limits.py 与 test_host_memory_limits.py 由 quick_test.py/public_check.py 统一复用并对齐 cloud 档位、注册公开闭环与隔离仓测试，在 Engine 与 SimulationTest 双根落地 Gradle 9 BuildService 低内存并发门控 engineLowMemoryTestGate / simulationLowMemoryTestGate）；扩展 live_hotspot_stress.py 支持 --spectator / --rate {1,2,4,8} 与 10 席全 AI 视角热切压测并完成三组 1920x1080 原版素材真 GL 后台压测（slowFrameCount=0 全达标：180 单位 4x P95 13.81ms / P99 18.83ms / 4.01x / 203.6 MB/s 较九期降 18.2%，10 席观战 4x P95 8.60ms / 4.03x，10 席观战 8x P95 13.89ms / P99 21.29ms / 实跑 7.97x）
   修复: 修复 HudSidebarModel 空选快径遗漏透传 isAllAiSpectator/spectatorViewPlayerId/spectatorSeats 导致纯全 AI 观战空选时缺失 8x/视角栏/10 席对比条的问题并补齐空选回归测试；修复 HudSidebarRenderer 非数字资金文本（观战/SPECTATOR）在 creditsMonoFont 缺字问题并改用 titleFont 琥珀色渲染；修复 InGameHudOverlay 与 InGameHudCoordinator 在观战态开启 F3/F3+H 调试叠层时与左上角 10 席经济对比条重叠问题且保持稳态零重建；修复 OfflineSpeedReplayTest 对 8x 非 8 整数倍固定步数尾帧边界并完整保留 1x/2x/4x/8x 全步 SHA-256 确定性校验

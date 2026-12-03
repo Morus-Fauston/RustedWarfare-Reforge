@@ -30,15 +30,17 @@ class QuickTestRunnerTest(unittest.TestCase):
 
     def test_default_test_forks_maps_to_allowed_ci_values(self):
         with mock.patch.object(quick_test.os, 'cpu_count', return_value=None):
-            self.assertEqual(1, quick_test.default_test_forks(None, memory_gib=32.0))
-        self.assertEqual(1, quick_test.default_test_forks(0, memory_gib=32.0))
-        self.assertEqual(1, quick_test.default_test_forks(1, memory_gib=32.0))
-        self.assertEqual(1, quick_test.default_test_forks(2, memory_gib=32.0))
-        self.assertEqual(1, quick_test.default_test_forks(3, memory_gib=32.0))
-        self.assertEqual(2, quick_test.default_test_forks(4, memory_gib=32.0))
-        self.assertEqual(2, quick_test.default_test_forks(6, memory_gib=32.0))
-        self.assertEqual(4, quick_test.default_test_forks(8, memory_gib=32.0))
-        self.assertEqual(4, quick_test.default_test_forks(16, memory_gib=32.0))
+            self.assertEqual(1, quick_test.default_test_forks(None, memory_gib=32.0, cloud=False))
+        self.assertEqual(1, quick_test.default_test_forks(0, memory_gib=32.0, cloud=False))
+        self.assertEqual(1, quick_test.default_test_forks(1, memory_gib=32.0, cloud=False))
+        self.assertEqual(1, quick_test.default_test_forks(2, memory_gib=32.0, cloud=False))
+        self.assertEqual(1, quick_test.default_test_forks(3, memory_gib=32.0, cloud=False))
+        self.assertEqual(2, quick_test.default_test_forks(4, memory_gib=32.0, cloud=False))
+        self.assertEqual(2, quick_test.default_test_forks(6, memory_gib=32.0, cloud=False))
+        self.assertEqual(4, quick_test.default_test_forks(8, memory_gib=32.0, cloud=False))
+        self.assertEqual(4, quick_test.default_test_forks(16, memory_gib=32.0, cloud=False))
+        # Cloud CI always clamps default test forks to 1 (aligned with public_check.py cloud tier)
+        self.assertEqual(1, quick_test.default_test_forks(16, memory_gib=32.0, cloud=True))
         # Physical memory clamping for <= 12 GiB, <= 18 GiB, and 24 GiB hosts
         self.assertEqual(1, quick_test.default_test_forks(16, memory_gib=12.0, cloud=False))
         self.assertEqual(2, quick_test.default_test_forks(16, memory_gib=16.0, cloud=False))

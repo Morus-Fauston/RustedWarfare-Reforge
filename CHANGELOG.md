@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.8.10 (2026-12-03 18:09)
+
+### 修复
+
+- **云端 CI 模式下 `test_quick_test.py` 显式区分本地与 `cloud` 档位**：
+  - 修复 `SimulationTest/tools/test_quick_test.py` 第 33–41 行在 GitHub Actions（`GITHUB_ACTIONS=true`）环境下未显式传 `cloud=False` 导致命中 `host_memory_limits.py` 统一的 `cloud` 档位（`maxTestForks=1`）而断言失败的问题；
+  - 同步新增 `default_test_forks(..., cloud=True) == 1` 回归断言，并在模拟 `GITHUB_ACTIONS=true + CI=true + REFORGE_HOST_MEMORY_GIB=16` 环境下实跑通过 `test_quick_test.py`（9/9）、`test_host_memory_limits.py`（4/4）与全部 `SimulationTest/ci/test_*.py`（82/82）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `SimulationTest/tools/test_quick_test.py` | 本地档位测试显式传入 `cloud=False` 并补充 `cloud=True -> 1` 回归断言 |
+
 ## v0.8.9 (2026-12-03 17:52)
 
 ### 新增
