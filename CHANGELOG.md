@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.8.15 (2026-12-04 05:00)
+
+### 优化
+
+- **统一调度待建蓝图与已落地未完工建筑并放开富余建造者均摊增援**：
+  - `BlueprintWorkScheduler` 取消 `blueprintPool.isEmpty()` 早退，以统一 `WorkSlot` 同步扫描玩家待建蓝图池与已落地未完工己方建筑（`!BuildingWork.isReady(unit)` 且具备合法 `building`/`siteConstruction`/`health`），通过去重集合合并统计 `blueprintId` 与 `CONSTRUCT`（`targetUnitId`）施工工人数；已落地未完工建筑沿用 `DIRECT_BUILDER_RECRUIT_RADIUS`（`1000px`）与 `canAssistLandedSite` 跨阶合法性校验（与 `BuildingWork.canContinue` 保持一致），并在占地被标阻时按迷雾授权地形走 `isReachableWithinWorkRange` 验证可接近性；
+  - 完整落地四级确定性分流：① 高阶直建者优先认领 1 座最近高阶蓝图 → ② 全场可达施工点（含蓝图与已落地未完工建筑）优先 0→1 并行铺开 → ③ 按 `(dist + 32) / deficitRatio` 补齐 `targetBuilders` → ④ 取消 Phase 4 对 `targetBuilders < 3` 的硬屏蔽，`maxSurplusBuilders` 确立轻型上限 `3` 人、中型上限 `4` 人、重型上限 `targetBuilders + 3` 人，按“剩余工时 / 当前人数比”结合距离权重（`workloadPerWorker / (1 + dist / 800)`）均摊增援周围未完工点位，超出上限或征召半径的工兵保持待命，手动 `ExpediteBlueprintAction` / `ResumeConstructionAction` 仍无视上限；
+  - 严守防呆红线、原版维修契约与 AI 边界：永不征召 `Guard`/`Patrol`/`HoldPosition`/非空手动队列/手动撤离 `3s` 冷却期内的建造者，不触碰 `BuildingWork.advanceAutomatic` 与内置 `autoRepair = false`；`BuildingWork.dispatch` 识别 `site-auto:` 自动施工协建前缀并在 `isReady(target)` 时立即 `pop()` 退出，绝不在施工期受损建筑完工后越权转修血；对 `PlayerControl.AI` 保留蓝图池调度同时不越权抢占其传统 `BuildAction` 自调度（`AiConstructionDispatcher.assistUnfinishedFoundations`）。
+
+### 测试
+
+- 新增 `EngP025004UnifiedBuilderSchedulingTest`（6 项核心回归）：覆盖单轻/中/重建筑过剩增援上限（`3` / `4` / `targetBuilders + 3`）与手动加急突破上限、3 工兵 1-1-1 与 6 工兵 2-2-2 均摊、传统 `BuildAction` 落地在建建筑触发周边空闲工兵自动协建（含 `Guard`/`Patrol`/`HoldPosition`/3s 冷却/`1000px` 半径防呆与手动突破）、已完工受损建筑/坦克绝不被空闲普通工兵自动维修、`site-auto:` 施工中途受损完工立即退场绝不转修血，以及混合（蓝图 + 传统落地）同种子重放 SHA-256 一致性；
+- 同步更新 `EngP024005BlueprintSchedulingAndAutoUpgradeTest`（对齐 6 工兵 3 轻建筑 `2-2-2` 均摊并以 `HoldPositionAction` 隔离 `basic1` 保留手动 `ResumeConstructionAction` 跨阶协建覆盖）与 `EngP019006LandMechCoreModTest`（隔离非主角陈列建造者避免挤占 `eng1` 岸边建厂角）；
+- 通过全量 `:core:test --rerun-tasks`（475 套件 / 1,833 用例 / 0 失败 / 0 跳过，含 `AuthoredMaintenanceTest`、`MechEngineerWorkTest`、`RepairBayWorkTest`、`BuildingWorkTest`、`EngP022005DifficultyMatrixAndDeterminismTest`、`EngP024005*` 与 `EngP025004*` 全绿）及双根 `workspace_layout.py`（零 `core/navigation` 改动）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/BlueprintWorkScheduler.kt` | 统一蓝图与已落地未完工建筑 `WorkSlot` 调度、合并计数、四级分流与轻/中/重过剩均摊增援及 AI 传统建站边界保护 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/BuildingWork.kt` | 识别 `site-auto:` 自动施工协建任务在 `isReady(target)` 时立即 `pop()`，禁止完工后越权转入 HP 维修 |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/EngP025004UnifiedBuilderSchedulingTest.kt` | 新增 6 项 `ENG-P025-004` 统一建造调度、富余均摊、防呆与确定性回归单测 |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/EngP024005BlueprintSchedulingAndAutoUpgradeTest.kt` | 对齐 6 工兵 3 轻建筑 `2-2-2` 均摊断言并隔离 `basic1` 手动 `ResumeConstructionAction` 夹具 |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/EngP019006LandMechCoreModTest.kt` | 隔离步骤 1–3 陈列建造者保持 `eng1` 岸边建厂与下水鱼雷端到端时序 |
+
 ## v0.8.14 (2026-12-04 04:24)
 
 ### 修复

@@ -313,6 +313,12 @@ class EngP019006LandMechCoreModTest {
                 }
                 fun nonce(tag: Int): String = tag.toString(16).padStart(32, '0')
 
+                // Hold eng1 at the eastern shore until step 5 so unified idle-builder auto-assist
+                // (`ENG-P025-004`) does not pull it 600px west into step 1/3 base construction.
+                assertIs<ActionResult.Accepted>(
+                    ctx.submit(HoldPositionAction("hold-eng1-shore", "p1", "eng1", ctx.world))
+                )
+
                 // 0. Produce scout from commandCenter & verify exit
                 assertIs<ActionResult.Accepted>(
                     ctx.submit(ProduceAction("p-scout", "p1", "cc1", "scout", nonce(10), ctx.world))
@@ -362,6 +368,13 @@ class EngP019006LandMechCoreModTest {
                 }
 
                 // 3. Build mechFactory -> upgrade to mechFactoryT2 -> produce ALL 10 mobile mech units with exit dispersion
+                // Hold the showcase builders produced in step 2 so unified idle-builder auto-assist
+                // (`ENG-P025-004`) does not alter step 3's factory timing and unit dispersion crowd.
+                for (stagedBuilder in ctx.observe().units.filter {
+                    it.ownerPlayerId == "p1" && it.alive && it.unitId != "bld1" && defs[it.typeId]?.builder != null
+                }) {
+                    ctx.submit(HoldPositionAction("hold-step2-${stagedBuilder.unitId}", "p1", stagedBuilder.unitId, ctx.world))
+                }
                 assertIs<ActionResult.Accepted>(
                     ctx.submit(BuildAction("mk-mf", "p1", "bld1", "mechFactory", Position(150.0, 460.0), nonce(2), ctx.world))
                 )
@@ -409,6 +422,13 @@ class EngP019006LandMechCoreModTest {
                 assertNotNull(deployed.shield)
 
                 // 5. combatEngineer land construction + amphibious water travel & torpedo attack on submerged enemy
+                // Hold the other staged showcase builders from steps 1-3 so unified idle-builder auto-assist
+                // (`ENG-P025-004`) does not crowd eng1's shore factory corner before its amphibious move.
+                for (otherBuilder in ctx.observe().units.filter {
+                    it.ownerPlayerId == "p1" && it.alive && it.unitId != "eng1" && defs[it.typeId]?.builder != null
+                }) {
+                    ctx.submit(HoldPositionAction("hold-staged-${otherBuilder.unitId}", "p1", otherBuilder.unitId, ctx.world))
+                }
                 val ceBuild = ctx.submit(BuildAction("ce-lf", "p1", "eng1", "landFactory", Position(920.0, 220.0), nonce(300), ctx.world))
                 assertIs<ActionResult.Accepted>(ceBuild, "combatEngineer BuildAction rejected: $ceBuild")
                 stepUntil(3000) { obs ->
