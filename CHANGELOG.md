@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.8.11 (2026-12-03 19:48)
+
+### 新增
+
+- **Windows 64 位绿色便携版一键打包工具**：
+  - 新增纯标准库打包脚本 `Decompile/tools/package_portable_windows.py` 与批处理入口 `Decompile/tools/一键打包绿色版.bat`，自动串联 `:pc:installDist`、`jlink` 裁剪最小 Java 25 运行时、便携启动器（`启动 RustedWarfare-Reforge.bat`）与说明文档，并支持 `--zip` 打包及异地无抢焦真 GL 冒烟校验（`--smoke-test`）；
+  - 默认生成不含原版受版权保护资产的公开占位绿色版，仅在用户显式传入 `--original-assets` 或本机命中 `REFORGE_ORIGINAL_ASSETS` / 常见 Steam 原版安装目录（可用 `--public` 跳过）时按精简白名单打包私有内测资源包；批处理入口不含本机私有硬编码路径并采用 CRLF 换行。
+
+### 文档
+
+- **仓库协作硬约束与领域术语同步**：
+  - 在 `AGENTS.md` 补充 GOV-10 格式约束：可视化报告、架构评估与审计汇报统一写 `.md`（配 Mermaid），禁止写 `.html`；
+  - 在 `CONTEXT.md` 补齐 10 项核心领域术语：离线观战席（Offline Spectator）、战略 AI、战略 AI 禁用、近矿礼让、待建蓝图（Construction Blueprint，替代旧称“待建虚影”）、复合蓝图模板（Blueprint Stamp）、已毁建筑残迹（Destroyed Building Record）、全局建造面板、移动端键鼠自动接管与单位能力自省。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Decompile/tools/package_portable_windows.py` | 新增 Windows 64 位绿色便携版一键打包与异地真 GL 冒烟校验工具 |
+| `Decompile/tools/一键打包绿色版.bat` | 新增 Windows 双击/CLI 打包入口，支持 `--public` 与自动探测本机原版目录 |
+| `AGENTS.md` | 补充可视化报告与评估产物统一 `.md` + Mermaid（GOV-10）硬约束 |
+| `CONTEXT.md` | 补齐离线观战席、战略 AI、全局蓝图体系、移动端键鼠自动接管与单位能力自省等 10 项术语 |
+
 ## v0.8.10 (2026-12-03 18:09)
 
 ### 修复
