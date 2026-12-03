@@ -49,7 +49,7 @@ internal class PlayerObservationProjector(
 ) {
     private val worldId = world.id
     private val scenarioId = scenario.scenarioId
-    private val commandControl = scenario.players.first { it.playerId == playerId }.control.isCommandCapable
+    private val commandControl = scenario.players.firstOrNull { it.playerId == playerId }?.control?.isCommandCapable == true
     private val factoryTypes = scenario.unitDefinitions.filterValues { it.production != null }.keys.toSet()
     private val upgradeTypes = scenario.unitDefinitions.filterValues { it.upgrades != null }.keys.toSet()
     private val map = scenario.map
@@ -520,8 +520,8 @@ internal class PlayerObservationProjector(
                 rawProjectileEvents.forEach { retained += it.projectile.objectId }
             },
         )
-        val balance = observation.economy?.balances?.getValue(playerId)
-        val credits = observation.economy?.preciseBalances?.getValue(playerId)
+        val balance = observation.economy?.balances?.get(playerId)
+        val credits = observation.economy?.preciseBalances?.get(playerId)
         val includeAllSpectatorQueues = spectatorIncludeAllQueues && vision == null && knowledge == null
         val factoryQueues = if (commandControl || includeAllSpectatorQueues) {
             visible.filter {

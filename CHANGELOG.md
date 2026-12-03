@@ -1,5 +1,54 @@
 # Changelog
 
+## v0.8.16 (2026-12-04 05:50)
+
+### 修复
+
+- **彻底解除全 AI 观战 `p1` 身份绑定、落地中立终局结算与 2v2 个人淘汰「已淘汰」标题**：
+  - 核心新增公开中立观战者标识 `SimulationContext.SPECTATOR_VIEWER_ID = "spectator"`；`WorldObservationBuilder.observeSpectatorFullMap(world, null)` 不再静默回落到 `p1` 且清空私有蓝图/残迹/动作修订，`PlayerObservationProjector` 安全兼容非参战 `playerId`（`commandControl = false`、`balance/credits = null`、零个人事件/敏感状态泄漏，继续严守有人类参战时的 `ADR-015` 迷雾防泄密闸门）；
+  - 客户端 `TmxTilesetSupport`、`SandboxRenderResources`、`BattlefieldAtlasLoader` 与 `SandboxSession` 全链移除无人类席位时向 `p1` 的回落：`isAllAiSpectator == true` 时 `localPlayerId = "spectator"`、`isLocalPlayerEliminated` 与 `isAlliedPlayer` 恒为 `false`、`selectionRingColorRgb` / `unitCircleColor` 按各参战方真实阵营本色渲染、`consumeSounds` 安全绑定合法听众席位、`InGameMatchScreen` 初始镜头聚焦任意存活单位；
+  - `MatchSettlementOverlay` 新增 `SettlementBannerTone.SPECTATOR_END`，全 AI 观战下任何 AI（含 AI 1）中途淘汰绝不弹窗，仅整局 `outcome.isFinished == true` 时弹出中立结果（「对局结束 · 队伍 X 获胜 / {PLAYER} 获胜 / 平局」，长标题自适应缩排），战报表取消任何“自己”行高亮且存活方状态列改用中性文字色（无基于 `p1` 的友绿/敌红误染色）；2v2 人类中途个人淘汰、队友仍在作战时横幅/战报表/收起胶囊统一显示「已淘汰」（琥珀色，绝不误显「失败」），队友最终获胜仍正常弹出「胜利」；
+  - `MatchMessageFeed` 在全 AI 观战下仅播报中立公共事件（席位淘汰按 `UI_MESSAGE` 播报、各方含 A 队核弹发射均不忽略），彻底屏蔽 AI 1 基地遇袭/建筑完工/造兵/升级串号警报。
+
+### 新增
+
+- **遭遇战「更多设置」新增局前锁定「开发者模式」开关**：
+  - `MoreMatchRules` 与 `MoreMatchSettingsModal` 新增第 6 项开关「开发者模式」（`关 / 开`，遭遇战默认 `关`、`恢复默认` 重置为 `关`；「测试与沙盒」自由沙盒与测试场景入口默认 `开`；居中卡片扩展至 6 行 `408px` 并自适应行高，在 `960×640` 紧凑分辨率与 `1920×1080` 标准分辨率下零重叠零裁剪），开关进入对局后本局锁定且不放入局内暂停菜单；
+  - `SandboxOptions` / `SandboxSession` 新增 `developerMode`，`MatchLaunchCoordinator` 将对局开发者模式联动至 `allowSandboxDeployment`，`InGameMatchScreen` 通过唯一真源 `effectiveDeveloperMode = development || session?.developerMode == true` 驱动 `InGameSimulationDriver`、`InGameHudCoordinator`、`InGameShortcutRouter` 与 `CollisionBoxView`：非 `--development` 进程模式下开启对局开发者模式即可在局内同步解锁 `F3` 全套调试层（含 `F3+B/R/D/G/H`）与 `/` 沙盒控制台及沙盒部署，关闭时两者均拦截，同时完整保留进程级 `--development true` 工程开发入口。
+
+### 测试
+
+- 新增 `EngP025005SpectatorIdentityAndDevModeTest`（3 项客户端核心回归）：覆盖全 AI 2v2 观战去 `p1` 绑定/AI 1 淘汰不弹窗/消息流零串号/中立终局与状态中性色、人类 P2 席位不受 AI 1 淘汰影响 + 2v2 中途淘汰「已淘汰」→ 队友胜出「胜利」+ `ADR-015` 闸门守卫，以及「更多设置」6 行 `960×640`/`1920×1080` 几何与开发者模式门控；
+- 新增 `EngP025005GlSpectatorAndDevModeCaptureTest`：在已核验原版表现资源包下实拍 4 张真 GL 原图（`960×640` 与 `1920×1080`「更多设置」6 行弹窗、非 `--development` 进程对局开发者模式 `F3+B/R/D/G` 与 `/` 控制台、真实 4 AI 2v2 打完 18,240 步且中途 AI 1 淘汰零弹窗后的中立终局战报表），经独立全新上下文视觉目视审阅一次性 `APPROVE`（0 Blocking）；
+- 同步 4 个早于 `ENG-P025-004` 的历史客户端施工暂停测试（`DefenseCompletionOrderingTest`、`EconomyConstructionTest`、`EconomyUpgradeTest`、`FactoryConstructionTest`）补充 `HoldPositionAction` 夹具隔离（零原有断言削减）；
+- 通过全量 `:core:test`（475 套件 / 1,833 用例 / 0 失败）、`:client:test`（230 套件 / 814 用例 / 0 失败）、`:pc:test`（79 套件 / 273 用例 / 0 失败 / 3 跳过）及双根 `workspace_layout.py`（零 `core/navigation` 改动）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/SimulationContext.kt` | 新增公开常量 `SPECTATOR_VIEWER_ID = "spectator"` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/WorldObservationBuilder.kt` | 全图观战 `viewerPlayerId == null` 改用 `SPECTATOR_VIEWER_ID` 并清空私有蓝图/残迹/动作修订 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/PlayerObservationProjector.kt` | 兼容非参战 `SPECTATOR_VIEWER_ID`（`commandControl = false`、`balance/credits = null`） |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/TmxTilesetSupport.kt` | 无人类席位时 `localPlayerId` 保持 `null` 不再回落 `p1` |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxRenderResources.kt` | `localPlayerId` 允许为 `null`；全图观战选圈/血条色按各阵营本色渲染 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldAtlasLoader.kt` | 兼容 `resources.localPlayerId == null` 图标默认着色 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxFrame.kt` | `SandboxOptions` 新增 `developerMode` 字段 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxSession.kt` | 全 AI 观战绑定 `SPECTATOR_VIEWER_ID`、`isLocalPlayerEliminated`/`isAlliedPlayer` 恒 `false`、`consumeSounds` 安全选席并暴露 `developerMode` |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MatchSettlementOverlay.kt` | 新增 `SPECTATOR_END` 中立终局、阻断观战中途弹窗、去除自己行高亮与中性状态色、2v2 中途淘汰显示「已淘汰」 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MatchMessageFeed.kt` | 全 AI 观战仅播报公共中立事件（席位淘汰、全队核弹发射），屏蔽 AI 个人警报 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SkirmishLaunchConfig.kt` | `MoreMatchRules` 新增 `developerMode`（遭遇战默认关、自由沙盒默认开）并透传 `SandboxOptions` |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MoreMatchSettingsModal.kt` | 扩展至 6 行居中弹窗（`408px` + 自适应行高）接入「开发者模式」开关 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MatchLaunchCoordinator.kt` | 遭遇战/自由沙盒/测试场景统一联动对局 `developerMode` 与 `allowSandboxDeployment` |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameHudCoordinator.kt` | 新增 `developmentProvider` 动态读取 `effectiveDeveloperMode` |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameSimulationDriver.kt` | 新增 `developmentProvider` 并将 `SPECTATOR_END` 归入中性 `UI_MESSAGE` 音效 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchScreen.kt` | 以 `effectiveDeveloperMode` 统一门控 `F3` / `/` 控制台 / 部署并接入自动化快照与观战初始镜头 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BootstrapScreen.kt` | 自动化快照透传 `commandConsoleOpen` 与 `effectiveDeveloperMode` |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/UiStrings.kt` | 新增对称中英文「开发者模式」、中立观战终局与「已淘汰」词条 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP025005SpectatorIdentityAndDevModeTest.kt` | 新增 3 项全 AI 观战解耦、2v2 P2 淘汰与更多设置开发者模式纯 JVM 单测 |
+| `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/EngP025005GlSpectatorAndDevModeCaptureTest.kt` | 新增 `960×640` / `1920×1080` 真 GL 实窗抓图验证（4 张原图） |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/{DefenseCompletionOrderingTest,EconomyConstructionTest,EconomyUpgradeTest,FactoryConstructionTest}.kt` | 历史暂停施工夹具补充 `HoldPositionAction` 对齐 `ENG-P025-004` 自动协建 |
+
 ## v0.8.15 (2026-12-04 05:00)
 
 ### 优化

@@ -13,7 +13,7 @@ import com.rustedwarfare.reforge.core.sim.Position
  */
 internal class InGameHudCoordinator(
     private val touchControlsProvider: () -> Boolean,
-    private val development: Boolean,
+    private val developmentProvider: () -> Boolean,
     private val uiThemeProvider: UiThemeProvider,
     private val fontsProvider: () -> UiFontSet?,
     private val hotspotProfiler: LiveHotspotProfiler,
@@ -28,7 +28,7 @@ internal class InGameHudCoordinator(
         hudEvents: HudEventStream,
     ) : this(
         touchControlsProvider = { touchControls },
-        development = development,
+        developmentProvider = { development },
         uiThemeProvider = uiThemeProvider,
         fontsProvider = fontsProvider,
         hotspotProfiler = hotspotProfiler,
@@ -36,6 +36,7 @@ internal class InGameHudCoordinator(
     )
 
     private val touchControls: Boolean get() = touchControlsProvider()
+    private val development: Boolean get() = developmentProvider()
     private data class SelectionToken(
         val sessionIdentity: Int,
         val generation: Long,

@@ -248,9 +248,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             }
             viewerPlayerId
         } else {
-            input.players.firstOrNull { !it.playerId.equals("neutral", ignoreCase = true) }?.playerId
-                ?: input.players.firstOrNull()?.playerId
-                ?: throw KnowledgeException("unknown-player", "Scenario declares no players")
+            SimulationContext.SPECTATOR_VIEWER_ID
         }
         return projectFullMapObservation(world, input, effectiveViewerId, reuseSpectatorCache = true)
     }
@@ -334,11 +332,12 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         val committed = context.committedObservation
         val allBuildingCells = context.buildingTerrain?.cells ?: emptySet()
         val fullMapBuildingRev = allBuildingCells.hashCode().toLong()
-        val actionRevision = context.playerActionRevisions[viewerPlayerId] ?: 0L
+        val isNeutralSpectator = viewerPlayerId == SimulationContext.SPECTATOR_VIEWER_ID
+        val actionRevision = if (isNeutralSpectator) 0L else (context.playerActionRevisions[viewerPlayerId] ?: 0L)
         val blueprintPool = context.currentStepState.blueprintPool
         val destroyedLog = context.currentStepState.destroyedBuildingLog
-        val blueprintRevision = blueprintPool.revision
-        val destroyedBuildingRevision = destroyedLog.revision
+        val blueprintRevision = if (isNeutralSpectator) 0L else blueprintPool.revision
+        val destroyedBuildingRevision = if (isNeutralSpectator) 0L else destroyedLog.revision
 
         if (reuseSpectatorCache) {
             val existing = spectatorFullMapProjector
@@ -374,9 +373,17 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             buildingRevision = fullMapBuildingRev,
             authorizedBuildings = fullMapBuildings,
             blueprintRevision = blueprintRevision,
-            ownBlueprints = blueprintPool.forOwner(viewerPlayerId),
+            ownBlueprints = if (isNeutralSpectator) {
+                ConstructionBlueprintPool.EMPTY_UNMODIFIABLE_BLUEPRINTS
+            } else {
+                blueprintPool.forOwner(viewerPlayerId)
+            },
             destroyedBuildingRevision = destroyedBuildingRevision,
-            ownDestroyedBuildings = destroyedLog.forOwner(viewerPlayerId),
+            ownDestroyedBuildings = if (isNeutralSpectator) {
+                DestroyedBuildingLog.EMPTY_UNMODIFIABLE_RECORDS
+            } else {
+                destroyedLog.forOwner(viewerPlayerId)
+            },
         )
         val projector = if (reuseSpectatorCache) {
             val cached = spectatorFullMapProjector

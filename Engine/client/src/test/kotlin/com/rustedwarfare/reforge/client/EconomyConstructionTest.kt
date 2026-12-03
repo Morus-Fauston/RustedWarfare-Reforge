@@ -49,6 +49,7 @@ class EconomyConstructionTest {
             fun advance() = context.advance(Step(step++, 1.0, "sim-tick"))
             val id = advance().units.single { it.typeId == "extractorT1" }.unitId
             context.submit(StopAction("stop", "p1", "worker", context.world))
+            context.submit(HoldPositionAction("hold-stop", "p1", "worker", context.world))
             context.submit(ProduceAction("new-worker", "p1", "factory", "builder", "e".repeat(32), context.world))
             repeat(600) { advance() }
             val worker = context.observe().units.single { it.unitId.startsWith("produced:") }.unitId
@@ -93,6 +94,7 @@ class EconomyConstructionTest {
                     assertEquals(if (short) 3.5 else 0.0, context.observePlayer(context.world, "p1").credits)
                     assertEquals(1, view.construction!!.buildings.size)
                     context.submit(StopAction("stop", "p1", "worker", context.world))
+            context.submit(HoldPositionAction("hold-stop", "p1", "worker", context.world))
                     val paidBalance = context.observePlayer(context.world, "p1").credits!!
                     repeat(40) { advance() }
                     assertEquals(paidBalance + 18.0, context.observePlayer(context.world, "p1").credits)
@@ -342,6 +344,7 @@ class EconomyConstructionTest {
             val created = context.advance(Step(0, 1.0, "sim-tick")).units.single { it.typeId == "fabricatorT1" }
             assertEquals(0f, created.constructionProgress)
             context.submit(StopAction("stop", "p1", "worker", context.world))
+            context.submit(HoldPositionAction("hold-stop", "p1", "worker", context.world))
             context.submit(AttackAction("destroy", "p2", "gun", created.unitId, context.world))
             repeat(120) {
                 val observation = context.advance(Step(it + 1L, 1.0, "sim-tick"))

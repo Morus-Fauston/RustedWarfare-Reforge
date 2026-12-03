@@ -13,7 +13,7 @@ import com.rustedwarfare.reforge.core.sim.ActionResult
  */
 internal class InGameSimulationDriver(
     private val touchControlsProvider: () -> Boolean,
-    private val development: Boolean,
+    private val developmentProvider: () -> Boolean,
     private val evidence: ClientEvidence,
     private val hotspotProfiler: LiveHotspotProfiler,
     private val userSettingsProvider: () -> UserSettings,
@@ -32,7 +32,7 @@ internal class InGameSimulationDriver(
         uiAudio: ClientUiAudioRouter,
     ) : this(
         touchControlsProvider = { touchControls },
-        development = development,
+        developmentProvider = { development },
         evidence = evidence,
         hotspotProfiler = hotspotProfiler,
         userSettingsProvider = userSettingsProvider,
@@ -42,6 +42,7 @@ internal class InGameSimulationDriver(
     )
 
     private val touchControls: Boolean get() = touchControlsProvider()
+    private val development: Boolean get() = developmentProvider()
     val stepClock = OfflineStepClock()
     var lastPacingFrame = OfflinePacingFrame(0, 0.0)
         private set
@@ -241,7 +242,7 @@ internal class InGameSimulationDriver(
                 settlementOverlay.stepAndObserve(current, dt) { tone ->
                     onSettlementBannerOpened()
                     uiAudio.play(
-                        if (tone == SettlementBannerTone.VICTORY || tone == SettlementBannerTone.DRAW) {
+                        if (tone == SettlementBannerTone.VICTORY || tone == SettlementBannerTone.DRAW || tone == SettlementBannerTone.SPECTATOR_END) {
                             ClientUiSoundCue.UI_MESSAGE
                         } else {
                             ClientUiSoundCue.ALERT_WARNING

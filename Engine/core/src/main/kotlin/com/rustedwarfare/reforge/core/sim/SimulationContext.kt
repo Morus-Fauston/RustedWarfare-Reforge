@@ -326,6 +326,7 @@ class SimulationContext internal constructor(
     }
 
     companion object {
+        const val SPECTATOR_VIEWER_ID: String = "spectator"
         internal const val MOVE_PLANNING_WORK_PER_STEP = 512
         internal const val FAST_STALL_TICKS = 12L
         internal const val PRODUCED_UNIT_PREFIX = "produced:"

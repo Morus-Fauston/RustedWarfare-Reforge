@@ -107,15 +107,6 @@ class SandboxSession(
         nukesEnabled = options.nukesEnabled,
         matchRulesContract = options.matchRulesContract ?: scenario.matchRulesContract,
     )
-    override val localPlayerId: String = options.localPlayerId?.takeIf { candidate ->
-        this.scenario.players.any { it.playerId == candidate }
-    } ?: this.scenario.players.firstOrNull { it.control == PlayerControl.LOCAL }?.playerId
-        ?: this.scenario.players.first().playerId
-    override val seatDisplayNames: Map<String, String> = java.util.Collections.unmodifiableMap(LinkedHashMap(options.seatDisplayNames))
-    val hasConstructorDefinitions: Boolean = this.scenario.unitDefinitions.values.any { it.builder != null }
-    val hasProductionDefinitions: Boolean = this.scenario.unitDefinitions.values.any { it.production != null }
-    val renderResources: SandboxRenderResources = SandboxRenderResources.from(this.scenario)
-        .withPlayerColorOverrides(options.playerColorOverrides, localPlayerId)
     private val commandHost = OfflineSandboxHost(this.scenario, options.deploymentEnabled, generation, cameraCues)
     private val context = commandHost.context
     private val commandWorld = context.world
@@ -124,6 +115,20 @@ class SandboxSession(
     val lastSandboxReceipt: SandboxCommandReceipt? get() = cheatsBridge.lastSandboxReceipt
     val sandboxCommandFeedback: String get() = cheatsBridge.sandboxCommandFeedback
     override val isAllAiSpectator: Boolean = context.isPureAiSpectatorScenario
+    val developerMode: Boolean = options.developerMode
+    override val localPlayerId: String = if (isAllAiSpectator) {
+        SimulationContext.SPECTATOR_VIEWER_ID
+    } else {
+        options.localPlayerId?.takeIf { candidate ->
+            this.scenario.players.any { it.playerId == candidate }
+        } ?: this.scenario.players.firstOrNull { it.control == PlayerControl.LOCAL }?.playerId
+            ?: this.scenario.players.first().playerId
+    }
+    override val seatDisplayNames: Map<String, String> = java.util.Collections.unmodifiableMap(LinkedHashMap(options.seatDisplayNames))
+    val hasConstructorDefinitions: Boolean = this.scenario.unitDefinitions.values.any { it.builder != null }
+    val hasProductionDefinitions: Boolean = this.scenario.unitDefinitions.values.any { it.production != null }
+    val renderResources: SandboxRenderResources = SandboxRenderResources.from(this.scenario)
+        .withPlayerColorOverrides(options.playerColorOverrides, if (isAllAiSpectator) null else localPlayerId)
     override val spectatorParticipantIds: List<String> = java.util.Collections.unmodifiableList(
         this.scenario.players.map { it.playerId }.filterNot { it.equals("neutral", ignoreCase = true) },
     )
@@ -234,7 +239,9 @@ class SandboxSession(
     val isMatchFinished: Boolean
         get() = matchOutcome?.isFinished == true
     val isLocalPlayerEliminated: Boolean
-        get() = matchOutcome?.statusOf(localPlayerId) == MatchPlayerStatus.ELIMINATED
+        get() = !isAllAiSpectator &&
+            scenario.players.any { it.playerId == localPlayerId && it.control == PlayerControl.LOCAL } &&
+            matchOutcome?.statusOf(localPlayerId) == MatchPlayerStatus.ELIMINATED
     var isPostMatchFullMapReplay: Boolean = false
         private set
     override val canSurrender: Boolean
@@ -458,6 +465,7 @@ class SandboxSession(
     override fun localizedUnitDescription(type: String, language: UiLanguage): String =
         actionCatalogue.localizedDescription(type, language)
     override fun isAlliedPlayer(otherPlayerId: String): Boolean {
+        if (isAllAiSpectator) return false
         if (otherPlayerId == localPlayerId) return true
         val ownTeam = scenario.players.firstOrNull { it.playerId == localPlayerId }?.teamId ?: return false
         val otherTeam = scenario.players.firstOrNull { it.playerId == otherPlayerId }?.teamId ?: return false
@@ -650,8 +658,14 @@ class SandboxSession(
     fun command(position: Position, append: Boolean = false, cohortEscort: Boolean = false): ActionResult? =
         if (isAllAiSpectator) null else orderDispatcher.command(position, append, cohortEscort)
 
-    fun consumeSounds(listener: SoundListener): AuthorizedSoundBatch =
-        context.consumeSounds(context.world, activeSpectatorViewPlayerId ?: localPlayerId, listener)
+    fun consumeSounds(listener: SoundListener): AuthorizedSoundBatch {
+        val audienceId = when {
+            activeSpectatorViewPlayerId != null -> activeSpectatorViewPlayerId!!
+            !isAllAiSpectator -> localPlayerId
+            else -> spectatorParticipantIds.firstOrNull() ?: scenario.players.first().playerId
+        }
+        return context.consumeSounds(context.world, audienceId, listener)
+    }
 
     internal fun requiresPerStepObservation(hasScriptedCamera: Boolean): Boolean =
         evidence.capturesObservations || hasScriptedCamera || orderDispatcher.hasPendingUnloadTargets ||

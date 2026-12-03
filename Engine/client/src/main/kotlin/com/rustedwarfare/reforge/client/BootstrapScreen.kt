@@ -1467,6 +1467,8 @@ class BootstrapScreen(
             "camera" to inGameSnap["camera"],
             "settlementPhase" to inGameSnap["settlementPhase"],
             "surrenderConfirmOpen" to inGameSnap["surrenderConfirmOpen"],
+            "commandConsoleOpen" to inGameSnap["commandConsoleOpen"],
+            "effectiveDeveloperMode" to inGameSnap["effectiveDeveloperMode"],
             "messageFeedCount" to inGameSnap["messageFeedCount"],
             "worldToScreen" to inGameSnap["worldToScreen"],
             "uiButtons" to uiButtons,

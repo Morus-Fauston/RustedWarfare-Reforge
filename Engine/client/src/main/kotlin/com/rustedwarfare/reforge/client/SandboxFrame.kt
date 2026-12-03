@@ -29,6 +29,7 @@ data class SandboxOptions(
     val seatAiDifficulties: Map<String, SkirmishAiDifficulty> = emptyMap(),
     val unitLocalizedTexts: Map<String, LocalizedUnitText> = emptyMap(),
     val spectatorMode: Boolean = false,
+    val developerMode: Boolean = false,
 ) {
     constructor(mode: SandboxMode, shareAlliedVision: Boolean) : this(mode, shareAlliedVision, false)
 

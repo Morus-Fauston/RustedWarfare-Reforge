@@ -148,7 +148,7 @@ class SandboxRenderResources private constructor(
     private val playerTeams: Map<String, String?>,
     val visualLayers: List<MapVisualLayer> = emptyList(),
     val playerOrder: List<String> = playerTeams.keys.toList(),
-    val localPlayerId: String = playerOrder.firstOrNull() ?: "p1",
+    val localPlayerId: String? = null,
     private val playerColorOverrides: Map<String, Int> = emptyMap(),
     val sharedEffects: Map<String, Path> = emptyMap(),
 ) {
@@ -250,7 +250,10 @@ class SandboxRenderResources private constructor(
         UnitSceneProjector.projectNanoBeams(frame.observation, this, frame.unitsById, frame.weaponsByUnitId)
 
     fun unitCircleColor(viewerPlayerId: String, ownerPlayerId: String): Color {
-        require(viewerPlayerId in playerTeams && ownerPlayerId in playerTeams)
+        require(ownerPlayerId in playerTeams)
+        if (viewerPlayerId !in playerTeams) {
+            return playerColor(ownerPlayerId)
+        }
         val viewerTeam = playerTeams[viewerPlayerId]
         return when {
             ownerPlayerId == viewerPlayerId -> Color(0.45f, 0.91f, 0.65f, 1f)
@@ -270,6 +273,10 @@ class SandboxRenderResources private constructor(
     fun selectionRingColorRgb(viewerPlayerId: String, ownerPlayerId: String): Int {
         if (MatchPlayerColors.isNeutralPlayer(ownerPlayerId)) {
             return MatchPlayerColors.NEUTRAL_RGB
+        }
+        if (viewerPlayerId !in playerTeams) {
+            // Neutral full-map spectator has no allegiance; color every participant by its own faction color.
+            return playerColorRgb(ownerPlayerId)
         }
         val viewerTeam = playerTeams[viewerPlayerId]
         val friendly = ownerPlayerId == viewerPlayerId || (viewerTeam != null && viewerTeam == playerTeams[ownerPlayerId])
@@ -361,7 +368,6 @@ class SandboxRenderResources private constructor(
             }), Collections.unmodifiableMap(scenario.players.associate { it.playerId to it.teamId }),
             Collections.unmodifiableList(scenario.map.visualLayers),
             Collections.unmodifiableList(scenario.players.map { it.playerId }),
-            localPlayerId = scenario.players.firstOrNull { it.control == PlayerControl.LOCAL }?.playerId
-                ?: scenario.players.firstOrNull()?.playerId ?: "p1")
+            localPlayerId = scenario.players.firstOrNull { it.control == PlayerControl.LOCAL }?.playerId)
     }
 }

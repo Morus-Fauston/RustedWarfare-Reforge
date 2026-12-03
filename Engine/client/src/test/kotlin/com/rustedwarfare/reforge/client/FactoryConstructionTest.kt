@@ -140,6 +140,7 @@ class FactoryConstructionTest {
             val first = context.advance(Step(0, 1.0, "sim-tick"))
             assertEquals(16, first.construction!!.workers.single().retryTime)
             context.submit(StopAction("stop", "p1", "worker", context.world))
+            context.submit(HoldPositionAction("hold-stop", "p1", "worker", context.world))
             order("again")
             for (step in 1L..12L) {
                 val waiting = context.advance(Step(step, 1.0, "sim-tick"))
@@ -324,7 +325,13 @@ class FactoryConstructionTest {
             val nonce = "1".repeat(32)
             for (worker in listOf("a-worker", "b-worker")) assertIs<ActionResult.Accepted>(context.submit(
                 BuildAction("build-$worker", "p1", worker, "landFactory", Position(190.0, 290.0), nonce, context.world)))
-            repeat(20) { context.advance(Step(it.toLong(), 1.0, "sim-tick")) }
+            // Advance steps 0..1 so a-worker creates the paid project and b-worker clears its losing duplicate-nonce task,
+            // then hold b-worker so unified idle-builder auto-assist (`ENG-P025-004`) does not recruit it at step 4 before the assertion.
+            context.advance(Step(0L, 1.0, "sim-tick"))
+            context.advance(Step(1L, 1.0, "sim-tick"))
+            assertTrue(context.observe().units.single { it.unitId == "b-worker" }.tasks.isEmpty())
+            assertIs<ActionResult.Accepted>(context.submit(HoldPositionAction("hold-losing-worker", "p1", "b-worker", context.world)))
+            for (s in 2 until 20) { context.advance(Step(s.toLong(), 1.0, "sim-tick")) }
             assertEquals(1, context.observe().construction!!.buildings.size)
             assertEquals(1050.0, context.observePlayer(context.world, "p1").credits)
             assertTrue(context.observe().units.single { it.unitId == "b-worker" }.tasks.isEmpty())
@@ -367,6 +374,7 @@ class FactoryConstructionTest {
             context.submit(BuildAction("build", "p1", "worker", "landFactory", Position(190.0, 290.0), nonce, context.world))
             val factory = context.advance(Step(0, 1.0, "sim-tick")).units.single { it.typeId == "landFactory" }
             context.submit(StopAction("stop", "p1", "worker", context.world))
+            context.submit(HoldPositionAction("hold-stop", "p1", "worker", context.world))
             assertIs<ActionResult.Accepted>(context.submit(ProduceAction("builder", "p1", factory.unitId, "builder", "2".repeat(32), context.world)))
             assertIs<ActionResult.Accepted>(context.submit(ProduceAction("tank", "p1", factory.unitId, "c_tank", "3".repeat(32), context.world)))
             assertEquals(450.0, context.observePlayer(context.world, "p1").credits)
@@ -493,6 +501,7 @@ class FactoryConstructionTest {
             assertNotNull(context.observe().construction)
             assertEquals(1, context.observe().construction!!.buildings.size)
             context.submit(StopAction("stop", "p1", "worker", context.world))
+            context.submit(HoldPositionAction("hold-stop", "p1", "worker", context.world))
             assertNull(context.observePlayer(context.world, "p1").units.single { it.unitId == "worker" }.constructionTargetId)
         } finally { context.close() }
     }

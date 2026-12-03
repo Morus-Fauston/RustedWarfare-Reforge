@@ -326,7 +326,7 @@ object TmxSkirmishScenarioBuilder {
         val skippedUnitTypes: Map<String, Int>,
         val ignoredTriggerCount: Int,
         val startupNotices: List<String>,
-        val localPlayerId: String = "p1",
+        val localPlayerId: String? = "p1",
         val playerColorOverrides: Map<String, Int> = emptyMap(),
         val seatDisplayNames: Map<String, String> = emptyMap(),
         val seatAiDifficulties: Map<String, SkirmishAiDifficulty> = emptyMap(),
@@ -632,8 +632,7 @@ object TmxSkirmishScenarioBuilder {
         }.sortedBy { it.spawnNumber }
 
         val activeSeatsByPlayerId = resolvedSeats.associateBy { it.playerId }
-        val localPlayerId = resolvedSeats.firstOrNull { it.seat.kind == MatchSeatKind.LOCAL_HUMAN }?.playerId
-            ?: resolvedSeats.first().playerId
+        val localPlayerId: String? = resolvedSeats.firstOrNull { it.seat.kind == MatchSeatKind.LOCAL_HUMAN }?.playerId
         val colorOverrides = LinkedHashMap<String, Int>().apply {
             for (rs in resolvedSeats) put(rs.playerId, rs.colorRgb)
         }
