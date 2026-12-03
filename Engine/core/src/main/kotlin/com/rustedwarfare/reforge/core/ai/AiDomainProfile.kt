@@ -221,6 +221,20 @@ data class AiDomainProfile(
 
     companion object {
         const val DEFAULT_COASTAL_SCAN_RADIUS_TILES: Int = 28
+        const val MAX_DYNAMIC_COASTAL_SCAN_RADIUS_TILES: Int = 72
+
+        /**
+         * Scales coastal water detection radius dynamically to map size so large maritime maps
+         * (e.g. `270x80` maps where spawns sit `32–42` tiles inland from the coast) reliably discover
+         * navigable main water once explored, while compact `<= 56`-tile maps keep their tight `28`-tile
+         * coastal horizon (`ENG-P025-002` / `SPEC §2.2`).
+         */
+        fun computeDynamicCoastalScanRadius(widthTiles: Int, heightTiles: Int): Int {
+            val mapExtent = max(widthTiles, heightTiles)
+            if (mapExtent <= 0) return DEFAULT_COASTAL_SCAN_RADIUS_TILES
+            return max(DEFAULT_COASTAL_SCAN_RADIUS_TILES, min(MAX_DYNAMIC_COASTAL_SCAN_RADIUS_TILES, mapExtent / 2))
+                .coerceAtMost(mapExtent)
+        }
 
         /**
          * Analyzes land/island connectivity and coastal navigable water around [anchorOverrides]
@@ -230,7 +244,7 @@ data class AiDomainProfile(
             context: AiMatchContext,
             anchorOverrides: List<Position> = emptyList(),
             minMainWaterCells: Int = WaterBodyAssessment.DEFAULT_MIN_MAIN_WATER_CELLS,
-            coastalScanRadiusTiles: Int = DEFAULT_COASTAL_SCAN_RADIUS_TILES,
+            coastalScanRadiusTiles: Int = -1,
         ): AiDomainProfile {
             val landTerrain = context.navigationTerrain(MovementType.LAND)
             val waterTerrain = context.navigationTerrain(MovementType.WATER)
@@ -238,6 +252,11 @@ data class AiDomainProfile(
             val h = landTerrain.heightTiles
             val tw = max(1, landTerrain.tileWidth)
             val th = max(1, landTerrain.tileHeight)
+            val effectiveCoastalRadius = if (coastalScanRadiusTiles > 0) {
+                coastalScanRadiusTiles
+            } else {
+                computeDynamicCoastalScanRadius(w, h)
+            }
 
             val ownWorldAnchors = anchorOverrides.ifEmpty {
                 context.initialSpawnPointsByPlayer[context.playerId].orEmpty()
@@ -258,29 +277,22 @@ data class AiDomainProfile(
                 nearestPassableTile(landTerrain, worldToCol(pos.x, tw, w), worldToRow(pos.y, th, h), maxRing = 5)
             }
             val hostileWaterCells = hostileWorldAnchors.mapNotNull { pos ->
-                nearestKnownPassableWaterTile(waterTerrain, worldToCol(pos.x, tw, w), worldToRow(pos.y, th, h), maxRing = 18)
-            }
-
-            val hasLandRoute = if (hostileLandCells.isEmpty()) {
-                // If map lacks static hostile spawn markers, treat land as connected unless our base sits on a small closed island.
-                ownLandCells.isEmpty() || !isEnclosedSmallLandIsland(landTerrain, ownLandCells)
-            } else {
-                ownLandCells.any { (sc, sr) ->
-                    hostileLandCells.any { (gc, gr) ->
-                        landTerrain.isConnected(sc, sr, gc, gr, 1) &&
-                            !landTerrain.isClosedKnownIslandToFogTarget(sc, sr, gc, gr)
-                    }
-                }
+                nearestKnownPassableWaterTile(
+                    waterTerrain,
+                    worldToCol(pos.x, tw, w),
+                    worldToRow(pos.y, th, h),
+                    maxRing = min(36, max(18, max(w, h) / 4)),
+                )
             }
 
             val pocketCache = KnownWaterPocketCache(waterTerrain, hostileWaterCells)
             for (anchor in ownWorldAnchors) {
                 val ac = worldToCol(anchor.x, tw, w)
                 val ar = worldToRow(anchor.y, th, h)
-                val rMin = max(0, ar - coastalScanRadiusTiles)
-                val rMax = min(h - 1, ar + coastalScanRadiusTiles)
-                val cMin = max(0, ac - coastalScanRadiusTiles)
-                val cMax = min(w - 1, ac + coastalScanRadiusTiles)
+                val rMin = max(0, ar - effectiveCoastalRadius)
+                val rMax = min(h - 1, ar + effectiveCoastalRadius)
+                val cMin = max(0, ac - effectiveCoastalRadius)
+                val cMax = min(w - 1, ac + effectiveCoastalRadius)
                 for (r in rMin..rMax) {
                     for (c in cMin..cMax) {
                         if (waterTerrain.isUnknownCell(c, r) || waterTerrain.isBlocked(c, r)) continue
@@ -300,6 +312,28 @@ data class AiDomainProfile(
                 }
             }
             val hasNavigableWater = navigableComponents.isNotEmpty()
+
+            val hasLandRoute = if (hostileLandCells.isEmpty()) {
+                // If map lacks static hostile spawn markers, treat land as connected unless our base sits on a small closed island.
+                ownLandCells.isEmpty() || !isEnclosedSmallLandIsland(landTerrain, ownLandCells)
+            } else {
+                ownLandCells.any { (sc, sr) ->
+                    hostileLandCells.any { (gc, gr) ->
+                        landTerrain.isConnected(sc, sr, gc, gr, 1) &&
+                            !landTerrain.isClosedKnownIslandToFogTarget(sc, sr, gc, gr) &&
+                            !(hasNavigableWater && isBlockedByKnownSeaBarrierInFog(
+                                landTerrain = landTerrain,
+                                waterTerrain = waterTerrain,
+                                pocketCache = pocketCache,
+                                minMainWaterCells = minMainWaterCells,
+                                sc = sc,
+                                sr = sr,
+                                gc = gc,
+                                gr = gr,
+                            ))
+                    }
+                }
+            }
 
             // Lazily query OVER_CLIFF terrain only when neither direct land route nor navigable water exists
             // (avoids allocating a 350x350 OVER_CLIFF PlanningTerrain & clearance field on standard land/island maps).
@@ -441,6 +475,85 @@ data class AiDomainProfile(
                 }
             }
             return null
+        }
+
+        /**
+         * Fog-safe anti-false-land-link heuristic (`ENG-P025-002` / `SPEC §2.2`):
+         * When the enemy spawn `(gc, gr)` is still in unexplored fog and a wide known navigable sea
+         * sits directly across the approach corridor from `(sc, sr)` into fog (without vision
+         * re-entering known land across a narrow river), prevent optimistic unknown-fog passability
+         * from misclassifying a sea-divided theatre as land-connected.
+         */
+        private fun isBlockedByKnownSeaBarrierInFog(
+            landTerrain: AuthorizedNavigationTerrain,
+            waterTerrain: AuthorizedNavigationTerrain,
+            pocketCache: KnownWaterPocketCache,
+            minMainWaterCells: Int,
+            sc: Int,
+            sr: Int,
+            gc: Int,
+            gr: Int,
+        ): Boolean {
+            if (!landTerrain.isUnknownCell(gc, gr)) return false
+            val w = landTerrain.widthTiles
+            val h = landTerrain.heightTiles
+            val dx = gc - sc
+            val dy = gr - sr
+            val dist = kotlin.math.hypot(dx.toDouble(), dy.toDouble())
+            if (dist < 12.0) return false
+
+            fun rayEntersFogOverMainSea(tc: Int, tr: Int, minWaterCells: Int): Boolean {
+                val steps = max(kotlin.math.abs(tc - sc), kotlin.math.abs(tr - sr))
+                if (steps <= 0) return false
+                var knownMainWaterCount = 0
+                var inMainWater = false
+                var entersFogOverMainWater = false
+                for (i in 1..steps) {
+                    val c = sc + ((tc - sc) * i) / steps
+                    val r = sr + ((tr - sr) * i) / steps
+                    if (c !in 0 until w || r !in 0 until h) break
+                    if (waterTerrain.isUnknownCell(c, r)) {
+                        if (inMainWater) {
+                            entersFogOverMainWater = true
+                        }
+                        break
+                    }
+                    if (!waterTerrain.isBlocked(c, r)) {
+                        if (pocketCache.assess(c, r).isNavigableMainWater(minMainWaterCells)) {
+                            knownMainWaterCount++
+                            inMainWater = true
+                        }
+                    } else if (!landTerrain.isBlocked(c, r)) {
+                        // Stepping onto known land (e.g. narrow river far bank or a captured mid-sea island)
+                        // resets the current contiguous sea run without early-returning:
+                        // - narrow river -> known far bank -> land fog => entersFogOverMainWater == false;
+                        // - west sea -> captured mid-sea island -> east sea -> fog => entersFogOverMainWater == true.
+                        inMainWater = false
+                        knownMainWaterCount = 0
+                    }
+                }
+                return entersFogOverMainWater && knownMainWaterCount >= minWaterCells
+            }
+
+            if (!rayEntersFogOverMainSea(gc, gr, minWaterCells = 4)) return false
+
+            // Verify flanking rays aimed at enemy depth (offset perpendicular to the corridor) also enter fog
+            // across known navigable main sea — immune to friendly vision pushing past mid-map or lighting mid-sea islands.
+            val perpX = -dy / dist
+            val perpY = dx / dist
+            val flankOffset = min(14.0, max(6.0, dist * 0.20))
+            var checkedFlanks = 0
+            for (sign in intArrayOf(-1, 1)) {
+                val fc = (gc + perpX * flankOffset * sign).toInt().coerceIn(0, w - 1)
+                val fr = (gr + perpY * flankOffset * sign).toInt().coerceIn(0, h - 1)
+                if (kotlin.math.abs(fc - gc) + kotlin.math.abs(fr - gr) < 3) continue
+                if (kotlin.math.abs(fc - sc) + kotlin.math.abs(fr - sr) < 8) continue
+                checkedFlanks++
+                if (!rayEntersFogOverMainSea(fc, fr, minWaterCells = 3)) {
+                    return false
+                }
+            }
+            return checkedFlanks > 0 || rayEntersFogOverMainSea(gc, gr, minWaterCells = 6)
         }
 
         private fun isEnclosedSmallLandIsland(

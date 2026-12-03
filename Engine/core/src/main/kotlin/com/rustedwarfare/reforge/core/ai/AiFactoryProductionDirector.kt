@@ -131,6 +131,7 @@ internal class AiFactoryProductionDirector(
         var ownLiveCombatCount = 0
         var ownLongRangeSiegeCount = 0
         var ownNavalCombatCount = 0
+        var ownAirCombatCount = 0
         val ownAlive = partition.ownAlive
         for (i in 0 until ownAlive.size) {
             val u = ownAlive[i]
@@ -139,6 +140,8 @@ internal class AiFactoryProductionDirector(
                 ownLiveCombatCount += 1
                 if (e.domain == AiCombatDomain.NAVAL) {
                     ownNavalCombatCount += 1
+                } else if (e.domain == AiCombatDomain.AIR) {
+                    ownAirCombatCount += 1
                 }
                 if (e.introspection.effectiveMaxAttackRange >= 245.0) {
                     ownLongRangeSiegeCount += 1
@@ -147,6 +150,10 @@ internal class AiFactoryProductionDirector(
         }
         val hasCompletedAirFactory = ownCompletedFactories.any { fac ->
             roster.factoryEntry(fac.typeId)?.category == AiFactoryCategory.AIR
+        }
+        val hasCompletedUpgradedAirFactory = ownCompletedFactories.any { f ->
+            val r = roster.factoryEntry(f.typeId)
+            r?.category == AiFactoryCategory.AIR && ((r.upgradeDepth > 0) || r.tier.level >= 2)
         }
         var activeProducingFactoryCount = observation.factoryQueues.count { it.items.isNotEmpty() }
         // Sort upgraded T2+ factories ahead of T1 factories when idle, and rotate within each tier so $350 T1 spam
@@ -158,11 +165,16 @@ internal class AiFactoryProductionDirector(
         val rotatedFactories = cursorRotated.sortedByDescending { fac ->
             val role = roster.factoryEntry(fac.typeId)
             val tierScore = if ((role?.upgradeDepth ?: 0) > 0 || (role?.tier?.level ?: 1) >= 2) 2 else 0
-            // On cross-sea maps, once naval supremacy (>= 4 ships) is established, prioritize AIR factories to hit inland bases
+            // On cross-sea maps, once naval supremacy (>= 4 ships) is established, prioritize AIR factories to hit inland bases;
+            // conversely, once air force (>= 5 aircraft) is established while naval force is depleted (< 2 ships), boost SEA
+            // factories so enemy submarines never stalemate an air-heavy fleet.
             val crossSeaAirBoost = if (!domainProfile.hasLandRouteToAnyEnemySpawn && ownNavalCombatCount >= 4 &&
                 role?.category == AiFactoryCategory.AIR
             ) 4 else 0
-            tierScore + crossSeaAirBoost
+            val crossSeaNavalRecoveryBoost = if (!domainProfile.hasLandRouteToAnyEnemySpawn && ownAirCombatCount >= 5 &&
+                ownNavalCombatCount < 2 && role?.category == AiFactoryCategory.SEA
+            ) 4 else 0
+            tierScore + crossSeaAirBoost + crossSeaNavalRecoveryBoost
         }
 
         val anyCompletedUpgradedFactory = ownCompletedFactories.any { fac ->
@@ -190,9 +202,17 @@ internal class AiFactoryProductionDirector(
                 continue
             }
             // Once a T2+ factory is online and we already field >= 4 combat units, keep upgradeable T1 factories
-            // from draining cash below $2,100 on short-range T1 fodder so T2+ factories & P4 T2 upgrades stay funded!
+            // from draining cash below $2,100 on short-range T1 fodder so T2+ factories & P4 T2 upgrades stay funded —
+            // EXCEPT never starve a newly completed T1 SEA factory before opening naval presence (`ownNavalCombatCount < 3`)
+            // while no upgraded AIR factory is already carrying the cross-sea air assault!
+            val isOpeningMaritimeDomainFactory =
+                facRole?.category == AiFactoryCategory.SEA && (
+                    (ownNavalCombatCount < 3 && !hasCompletedUpgradedAirFactory) ||
+                        (!domainProfile.hasLandRouteToAnyEnemySpawn && ownAirCombatCount >= 5 && ownNavalCombatCount < 2)
+                    )
             val canThisFactoryUpgrade = selectBestForwardUpgrade(roster, fac.typeId, profile.maxTechTier) != null
-            if (!isUpgradedFactory && canThisFactoryUpgrade && anyCompletedUpgradedFactory && ownLiveCombatCount >= 4 &&
+            if (!isUpgradedFactory && !isOpeningMaritimeDomainFactory && canThisFactoryUpgrade &&
+                anyCompletedUpgradedFactory && ownLiveCombatCount >= 4 &&
                 !budget.isHighFundsSurplus && budget.unreservedCredits < 2_100.0
             ) {
                 continue

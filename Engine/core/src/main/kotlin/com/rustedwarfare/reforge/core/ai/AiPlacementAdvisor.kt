@@ -228,7 +228,11 @@ class AiPlacementAdvisor(
             resolvePureLandConstructorOrigin(context, observation, landTerrain, constructorUnitIds, anchorCol, anchorRow)
         } else null
 
-        val maxRing = if (isWaterBuilding) max(config.maxSearchRingTiles, 30) else config.maxSearchRingTiles
+        val maxRing = if (isWaterBuilding) {
+            max(config.maxSearchRingTiles, min(72, max(30, max(w, h) / 2)))
+        } else {
+            config.maxSearchRingTiles
+        }
         val minRing = when (role) {
             AiPlacementRole.DEFENSE_OR_REPAIR -> 3
             AiPlacementRole.FACTORY -> 2
@@ -250,7 +254,7 @@ class AiPlacementAdvisor(
         var previewEvaluations = 0
         var validCandidates = 0
         val isLargeMap = max(w, h) > 128
-        val maxPreviewEvaluations = if (isLargeMap) (if (isWaterBuilding) 100 else 80) else Int.MAX_VALUE
+        val maxPreviewEvaluations = if (isLargeMap) (if (isWaterBuilding) 160 else 80) else Int.MAX_VALUE
         val maxFootprintExtent = max(
             max(abs(bld.placementFootprint.left), abs(bld.placementFootprint.right)),
             max(abs(bld.placementFootprint.top), abs(bld.placementFootprint.bottom)),
@@ -949,12 +953,13 @@ class AiPlacementAdvisor(
         h: Int,
     ): List<Pair<Int, Int>> {
         val out = ArrayList<Pair<Int, Int>>()
+        val maxHostileRing = min(36, max(16, max(w, h) / 4))
         for ((pid, pts) in context.initialSpawnPointsByPlayer) {
             if (!context.isHostile(pid)) continue
             for (pt in pts) {
                 val c = AiDomainProfile.worldToCol(pt.x, tw, w)
                 val r = AiDomainProfile.worldToRow(pt.y, th, h)
-                AiDomainProfile.nearestKnownPassableWaterTile(waterTerrain, c, r, maxRing = 16)?.let(out::add)
+                AiDomainProfile.nearestKnownPassableWaterTile(waterTerrain, c, r, maxRing = maxHostileRing)?.let(out::add)
             }
         }
         return out

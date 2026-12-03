@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.content.canConstruct
 import com.rustedwarfare.reforge.core.content.foundationMovementType
+import com.rustedwarfare.reforge.core.navigation.AuthorizedNavigationTerrain
 import com.rustedwarfare.reforge.core.sim.ActionResult
 import com.rustedwarfare.reforge.core.sim.BuildAction
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
@@ -106,6 +107,7 @@ internal class AiConstructionDispatcher(
         idleBuilders: MutableList<UnitObservation>,
         excludedCells: MutableSet<Long>,
         sink: AiCommandSink,
+        reserveCrossWaterBuilders: Boolean = false,
     ): Boolean {
         val defs = context.unitDefinitions
         val extEntry = roster.rootExtractors.firstOrNull { entry ->
@@ -115,64 +117,279 @@ internal class AiConstructionDispatcher(
         val burn = AiEconomyBudget.estimateConstructionBurnPerSec(extEntry.definition)
         if (!budget.canAuthorize(price, burn, AiSpendPriority.P1_RESOURCE_EXTRACTOR)) return false
 
-        val capableIds = idleBuilders
-            .filter { b -> defs[b.typeId]?.canConstruct(extEntry.definition) == true }
-            .mapTo(HashSet()) { it.unitId }
-        val poolCand = placementAdvisor.selectResourcePoolCandidates(
+        val capableBuilders = idleBuilders.filter { b -> defs[b.typeId]?.canConstruct(extEntry.definition) == true }
+        if (capableBuilders.isEmpty()) return false
+        val capableIds = capableBuilders.mapTo(HashSet()) { it.unitId }
+        val poolCandidates = placementAdvisor.selectResourcePoolCandidates(
             context = context,
             observation = observation,
             extractorTypeId = extEntry.unitId,
             baseAnchor = homeAnchor,
             constructorUnitIds = capableIds,
             excludedCells = excludedCells,
-        ).firstOrNull() ?: return false
-
-        val landTerrain = context.navigationTerrain(MovementType.LAND)
-        val chosenBuilder = idleBuilders
-            .filter { b ->
-                val bDef = defs[b.typeId] ?: return@filter false
-                if (!bDef.canConstruct(extEntry.definition)) return@filter false
-                if (bDef.movement.type == MovementType.LAND) {
-                    val bc = AiDomainProfile.worldToCol(b.position.x, observation.tileWidth, observation.mapWidthTiles)
-                    val br = AiDomainProfile.worldToRow(b.position.y, observation.tileHeight, observation.mapHeightTiles)
-                    landTerrain.isConnected(bc, br, poolCand.column, poolCand.row, 1)
-                } else true
-            }
-            .minByOrNull { b -> hypot(b.position.x - poolCand.position.x, b.position.y - poolCand.position.y) }
-            ?: return false
-
-        val actionId = sink.nextActionId("ai-bld")
-        val res = sink.submit(
-            BuildAction(
-                actionId = actionId,
-                actorPlayerId = context.playerId,
-                unitId = chosenBuilder.unitId,
-                buildingTypeId = extEntry.unitId,
-                target = poolCand.position,
-                buildingNonce = nextHex32Nonce(context, observation.stepIndex),
-                world = sink.world,
-            ),
         )
-        return if (res is ActionResult.Accepted) {
-            val cellKey = AiPlacementAdvisor.packCell(poolCand.column, poolCand.row)
-            excludedCells += cellKey
-            idleBuilders.remove(chosenBuilder)
-            budget.recordInTransitBuildReservation(price, burn)
-            pendingBuildsByBuilderId[chosenBuilder.unitId] = PendingBuildIntent(
-                actionId = actionId,
-                builderId = chosenBuilder.unitId,
-                buildingTypeId = extEntry.unitId,
-                target = poolCand.position,
-                footprintCells = listOf(poolCand.column to poolCand.row),
-                issuedStep = observation.stepIndex,
-                lastBuilderPosition = chosenBuilder.position,
-                lastProgressStep = observation.stepIndex,
+        if (poolCandidates.isEmpty()) return false
+
+        val landTerrain = activePlacementPassCache?.landTerrain ?: context.navigationTerrain(MovementType.LAND)
+        val waterTerrain = activePlacementPassCache?.waterTerrain ?: context.navigationTerrain(MovementType.WATER)
+        val isWaterFoundation = extEntry.definition.foundationMovementType == MovementType.WATER
+        val homeCol = AiDomainProfile.worldToCol(homeAnchor.x, observation.tileWidth, observation.mapWidthTiles)
+        val homeRow = AiDomainProfile.worldToRow(homeAnchor.y, observation.tileHeight, observation.mapHeightTiles)
+        val homeLandCell = AiDomainProfile.nearestPassableTile(landTerrain, homeCol, homeRow, maxRing = 4)
+
+        for (poolCand in poolCandidates) {
+            val reachableBuilders = capableBuilders.filter { b ->
+                val bDef = defs[b.typeId] ?: return@filter false
+                canBuilderReachSite(
+                    builder = b,
+                    builderDef = bDef,
+                    targetCol = poolCand.column,
+                    targetRow = poolCand.row,
+                    targetPos = poolCand.position,
+                    isWaterFoundation = isWaterFoundation,
+                    observation = observation,
+                    landTerrain = landTerrain,
+                    waterTerrain = waterTerrain,
+                )
+            }
+            if (reachableBuilders.isEmpty()) continue
+
+            // Prefer pure-land builders over WATER builders (and over HOVER/AIR cross-water builders when an
+            // off-shore island pool awaits) so maritime builders stay free for mid-sea islands without penalizing
+            // frontline HOVER engineers on land-only maps.
+            val landReachableBuilders = reachableBuilders.filter { b ->
+                val bDef = defs[b.typeId]
+                bDef != null && !AiCombatDomain.forUnit(bDef).canCrossWater
+            }
+            val isOffshoreFromHome = homeLandCell == null ||
+                !landTerrain.isConnected(homeLandCell.first, homeLandCell.second, poolCand.column, poolCand.row, 1)
+            if (isOffshoreFromHome &&
+                isPoolInsideHostileHomeTerritory(context, homeAnchor, observation, poolCand.position)
+            ) {
+                continue
+            }
+            val preferredGroup = if (reserveCrossWaterBuilders) {
+                landReachableBuilders.ifEmpty { reachableBuilders }
+            } else {
+                reachableBuilders.filter { b -> defs[b.typeId]?.movement?.type != MovementType.WATER }
+                    .ifEmpty { reachableBuilders }
+            }
+            val chosenBuilder = preferredGroup.minByOrNull { b ->
+                hypot(b.position.x - poolCand.position.x, b.position.y - poolCand.position.y)
+            } ?: continue
+
+            val actionId = sink.nextActionId("ai-bld")
+            val res = sink.submit(
+                BuildAction(
+                    actionId = actionId,
+                    actorPlayerId = context.playerId,
+                    unitId = chosenBuilder.unitId,
+                    buildingTypeId = extEntry.unitId,
+                    target = poolCand.position,
+                    buildingNonce = nextHex32Nonce(context, observation.stepIndex),
+                    world = sink.world,
+                ),
             )
-            true
-        } else {
-            recordSiteFailure(listOf(poolCand.column to poolCand.row), observation.stepIndex, includeHalo = false)
-            excludedCells += AiPlacementAdvisor.packCell(poolCand.column, poolCand.row)
-            false
+            return if (res is ActionResult.Accepted) {
+                val cellKey = AiPlacementAdvisor.packCell(poolCand.column, poolCand.row)
+                excludedCells += cellKey
+                idleBuilders.remove(chosenBuilder)
+                budget.recordInTransitBuildReservation(price, burn)
+                pendingBuildsByBuilderId[chosenBuilder.unitId] = PendingBuildIntent(
+                    actionId = actionId,
+                    builderId = chosenBuilder.unitId,
+                    buildingTypeId = extEntry.unitId,
+                    target = poolCand.position,
+                    footprintCells = listOf(poolCand.column to poolCand.row),
+                    issuedStep = observation.stepIndex,
+                    lastBuilderPosition = chosenBuilder.position,
+                    lastProgressStep = observation.stepIndex,
+                )
+                true
+            } else {
+                recordSiteFailure(listOf(poolCand.column to poolCand.row), observation.stepIndex, includeHalo = false)
+                excludedCells += AiPlacementAdvisor.packCell(poolCand.column, poolCand.row)
+                false
+            }
+        }
+        return false
+    }
+
+    /**
+     * Returns true iff at least one fog-known unclaimed resource pool cannot be reached by any
+     * currently alive pure-land builder (e.g., an off-shore mid-sea resource island), signaling
+     * that training a cross-water builder (`WATER` / `HOVER` / `AIR`) is strategically valuable
+     * (`ENG-P025-002` / `SPEC §2.2`).
+     */
+    fun hasKnownPoolUnreachableByPureLandBuilders(
+        context: AiMatchContext,
+        roster: AiRosterIndex,
+        observation: PlayerObservation,
+        homeAnchor: Position,
+        ownBuilders: List<UnitObservation>,
+        excludedCells: Set<Long>,
+    ): Boolean {
+        val extEntry = roster.rootExtractors.firstOrNull() ?: return false
+        val defs = context.unitDefinitions
+        val poolCandidates = placementAdvisor.selectResourcePoolCandidates(
+            context = context,
+            observation = observation,
+            extractorTypeId = extEntry.unitId,
+            baseAnchor = homeAnchor,
+            constructorUnitIds = emptySet(),
+            excludedCells = excludedCells,
+        )
+        if (poolCandidates.isEmpty()) return false
+        val landTerrain = activePlacementPassCache?.landTerrain ?: context.navigationTerrain(MovementType.LAND)
+        val waterTerrain = activePlacementPassCache?.waterTerrain ?: context.navigationTerrain(MovementType.WATER)
+        val isWaterFoundation = extEntry.definition.foundationMovementType == MovementType.WATER
+        val pureLandBuilders = ownBuilders.filter { b ->
+            val d = defs[b.typeId] ?: return@filter false
+            d.canConstruct(extEntry.definition) && !AiCombatDomain.forUnit(d).canCrossWater
+        }
+        return poolCandidates.any { pool ->
+            if (isPoolInsideHostileHomeTerritory(context, homeAnchor, observation, pool.position)) {
+                return@any false
+            }
+            if (pureLandBuilders.isEmpty()) {
+                val hc = AiDomainProfile.worldToCol(homeAnchor.x, observation.tileWidth, observation.mapWidthTiles)
+                val hr = AiDomainProfile.worldToRow(homeAnchor.y, observation.tileHeight, observation.mapHeightTiles)
+                val anchor = AiDomainProfile.nearestPassableTile(landTerrain, hc, hr, maxRing = 4)
+                anchor == null || !landTerrain.isConnected(anchor.first, anchor.second, pool.column, pool.row, 1)
+            } else {
+                pureLandBuilders.none { b ->
+                    val bDef = defs[b.typeId] ?: return@none false
+                    canBuilderReachSite(
+                        builder = b,
+                        builderDef = bDef,
+                        targetCol = pool.column,
+                        targetRow = pool.row,
+                        targetPos = pool.position,
+                        isWaterFoundation = isWaterFoundation,
+                        observation = observation,
+                        landTerrain = landTerrain,
+                        waterTerrain = waterTerrain,
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Returns true when [poolPos] sits deep inside a hostile player's initial spawn territory
+     * (within `14` tiles of a hostile initial spawn and clearly closer to that spawn than to [homeAnchor]),
+     * preventing scouts revealing an enemy home island from triggering suicidal cross-water builder raids.
+     */
+    private fun isPoolInsideHostileHomeTerritory(
+        context: AiMatchContext,
+        homeAnchor: Position,
+        observation: PlayerObservation,
+        poolPos: Position,
+    ): Boolean {
+        val tileSize = max(1, min(observation.tileWidth, observation.tileHeight)).toDouble()
+        val hostileTerritoryRadius = max(240.0, 14.0 * tileSize)
+        val distToHome = hypot(poolPos.x - homeAnchor.x, poolPos.y - homeAnchor.y)
+        for ((pid, pts) in context.initialSpawnPointsByPlayer) {
+            if (!context.isHostile(pid)) continue
+            for (spawn in pts) {
+                val distToHostile = hypot(poolPos.x - spawn.x, poolPos.y - spawn.y)
+                if (distToHostile <= hostileTerritoryRadius && distToHostile < distToHome * 0.65) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    internal fun canBuilderReachSite(
+        builder: UnitObservation,
+        builderDef: UnitDefinition,
+        targetCol: Int,
+        targetRow: Int,
+        targetPos: Position,
+        isWaterFoundation: Boolean,
+        observation: PlayerObservation,
+        landTerrain: AuthorizedNavigationTerrain,
+        waterTerrain: AuthorizedNavigationTerrain,
+    ): Boolean {
+        val tw = max(1, observation.tileWidth)
+        val th = max(1, observation.tileHeight)
+        val w = observation.mapWidthTiles
+        val h = observation.mapHeightTiles
+        val moveType = builderDef.movement.type
+        val rawBc = AiDomainProfile.worldToCol(builder.position.x, tw, w)
+        val rawBr = AiDomainProfile.worldToRow(builder.position.y, th, h)
+        return when (moveType) {
+            MovementType.AIR, MovementType.HOVER, MovementType.OVER_CLIFF_WATER -> true
+            MovementType.WATER -> {
+                val anchor = AiDomainProfile.nearestPassableTile(waterTerrain, rawBc, rawBr, maxRing = 3) ?: return false
+                if (isWaterFoundation) {
+                    waterTerrain.isConnected(anchor.first, anchor.second, targetCol, targetRow, 1)
+                } else {
+                    val workRangeWorld = (builderDef.builder?.range ?: 85f).toDouble() +
+                        (builderDef.builder?.buildingRangeBonus ?: 0f).toDouble()
+                    val tileSize = min(tw, th).toDouble()
+                    val maxRangeTiles = max(4, (workRangeWorld / tileSize).toInt()).coerceAtMost(14)
+                    val maxDistWorld = max(48.0, workRangeWorld - 8.0)
+                    val maxDistSq = maxDistWorld * maxDistWorld
+                    val rStart = max(0, targetRow - maxRangeTiles)
+                    val rEnd = min(h - 1, targetRow + maxRangeTiles)
+                    val cStart = max(0, targetCol - maxRangeTiles)
+                    val cEnd = min(w - 1, targetCol + maxRangeTiles)
+                    for (wr in rStart..rEnd) {
+                        val wy = wr * th + th * 0.5
+                        val dy = wy - targetPos.y
+                        if (dy * dy > maxDistSq) continue
+                        for (wc in cStart..cEnd) {
+                            val wx = wc * tw + tw * 0.5
+                            val dx = wx - targetPos.x
+                            if (dx * dx + dy * dy > maxDistSq) continue
+                            if (!waterTerrain.isUnknownCell(wc, wr) &&
+                                !waterTerrain.isBlocked(wc, wr) &&
+                                waterTerrain.isConnected(anchor.first, anchor.second, wc, wr, 1)
+                            ) {
+                                return true
+                            }
+                        }
+                    }
+                    false
+                }
+            }
+            MovementType.LAND, MovementType.OVER_CLIFF, MovementType.NONE -> {
+                if (builderDef.effectiveWaterLandSpeed != null) return true
+                if (!isWaterFoundation) {
+                    landTerrain.isConnected(rawBc, rawBr, targetCol, targetRow, 1)
+                } else {
+                    val anchor = AiDomainProfile.nearestPassableTile(landTerrain, rawBc, rawBr, maxRing = 3) ?: return false
+                    val baseRange = (builderDef.builder?.range ?: 85f).toDouble()
+                    val waterBonus = max(110.0, (builderDef.builder?.buildingRangeBonus ?: 0f).toDouble())
+                    val workRangeWorld = baseRange + waterBonus
+                    val tileSize = min(tw, th).toDouble()
+                    val maxRangeTiles = max(4, (workRangeWorld / tileSize).toInt()).coerceAtMost(14)
+                    val maxDistSq = (workRangeWorld + tileSize * 0.75).let { it * it }
+                    val rStart = max(0, targetRow - maxRangeTiles)
+                    val rEnd = min(h - 1, targetRow + maxRangeTiles)
+                    val cStart = max(0, targetCol - maxRangeTiles)
+                    val cEnd = min(w - 1, targetCol + maxRangeTiles)
+                    for (lr in rStart..rEnd) {
+                        val ly = lr * th + th * 0.5
+                        val dy = ly - targetPos.y
+                        if (dy * dy > maxDistSq) continue
+                        for (lc in cStart..cEnd) {
+                            val lx = lc * tw + tw * 0.5
+                            val dx = lx - targetPos.x
+                            if (dx * dx + dy * dy > maxDistSq) continue
+                            if (!landTerrain.isUnknownCell(lc, lr) &&
+                                !landTerrain.isBlocked(lc, lr) &&
+                                landTerrain.isConnected(anchor.first, anchor.second, lc, lr, 1)
+                            ) {
+                                return true
+                            }
+                        }
+                    }
+                    false
+                }
+            }
         }
     }
 
@@ -341,38 +558,18 @@ internal class AiConstructionDispatcher(
         val waterTerrain = context.navigationTerrain(MovementType.WATER)
 
         val reachable = capableBuilders.filter { b ->
-            val moveType = defs[b.typeId]?.movement?.type ?: MovementType.LAND
-            val bc = AiDomainProfile.worldToCol(b.position.x, tw, w)
-            val br = AiDomainProfile.worldToRow(b.position.y, th, h)
-            when (moveType) {
-                MovementType.AIR, MovementType.HOVER, MovementType.OVER_CLIFF_WATER -> true
-                MovementType.WATER -> {
-                    if (isWaterFoundation) {
-                        waterTerrain.isConnected(bc, br, targetCol, targetRow, 1)
-                    } else {
-                        (-4..4).any { dy ->
-                            (-4..4).any { dx ->
-                                val wc = targetCol + dx
-                                val wr = targetRow + dy
-                                wc in 0 until w && wr in 0 until h && waterTerrain.isConnected(bc, br, wc, wr, 1)
-                            }
-                        }
-                    }
-                }
-                MovementType.LAND, MovementType.OVER_CLIFF, MovementType.NONE -> {
-                    if (!isWaterFoundation) {
-                        landTerrain.isConnected(bc, br, targetCol, targetRow, 1)
-                    } else {
-                        (-4..4).any { dy ->
-                            (-4..4).any { dx ->
-                                val lc = targetCol + dx
-                                val lr = targetRow + dy
-                                lc in 0 until w && lr in 0 until h && landTerrain.isConnected(bc, br, lc, lr, 1)
-                            }
-                        }
-                    }
-                }
-            }
+            val bDef = defs[b.typeId] ?: return@filter false
+            canBuilderReachSite(
+                builder = b,
+                builderDef = bDef,
+                targetCol = targetCol,
+                targetRow = targetRow,
+                targetPos = placement.position,
+                isWaterFoundation = isWaterFoundation,
+                observation = observation,
+                landTerrain = landTerrain,
+                waterTerrain = waterTerrain,
+            )
         }
         return reachable.ifEmpty { capableBuilders }.minByOrNull { b ->
             hypot(b.position.x - placement.position.x, b.position.y - placement.position.y)

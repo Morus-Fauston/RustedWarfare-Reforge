@@ -1,5 +1,35 @@
 # Changelog
 
+## v0.8.13 (2026-12-04 03:23)
+
+### 优化
+
+- **海战图战略 AI 动态海岸探测、迷雾防误判陆连与海厂选址扩展**：
+  - `AiDomainProfile.computeDynamicCoastalScanRadius` 按地图尺度动态扩展海岸探测半径至 `max(28, min(72, max(w, h) / 2))`（同步扩展敌方近海水域锚点扫描至 `min(36, max(18, max(w, h) / 4))`），`AiPlacementAdvisor` 同步扩展水基建筑选址环至 `min(72, max(30, max(w, h) / 2))` 且大图预检预算提升至 `160`、`AiEconomyExpansionPolicy` 对大图前期尚未发现海岸阶段启用 `300` 步高频刷新，使 `Shore to Shore`（`270x80`，出生点距海岸 `34–42` 格）等大型海图在侦察揭雾后立即稳定识别主海域并落成海厂；
+  - `AiDomainProfile.isBlockedByKnownSeaBarrierInFog` 在迷雾中基于 `pocketCache.assess(c, r).isNavigableMainWater(minMainWaterCells)` 沿主射线与瞄准敌方深度的双侧翼射线核验连续主海域入雾阻隔，踏上已知可通陆地时重置连续海域计数（而非早退），既避免 5 格窄河+已知对岸误报断连，又保证攻占点亮中途岛或海军视野越过地图中线后仍保持跨海判定，彻底阻断海战图迷雾期误判陆连而堆造陆军；
+  - `AiFactoryProductionDirector` 新增海战空优失船时的海厂恢复提权（`crossSeaNavalRecoveryBoost`）与开局海厂保护（`isOpeningMaritimeDomainFactory`），防止潜艇残局拖成海空僵持，并将 `ownAirCombatCount` 合并至单次 `ownAlive` 遍历。
+- **跨水建造者自省生产、按移动类型筛选矿池与扩矿上限调整**：
+  - `AiEconomyExpansionPolicy.ensureCrossWaterBuilderIfNeeded` 全程通过单位属性自省（`AiCombatDomain.forUnit(def).canCrossWater` 与 `canConstruct(rootExtractor)`，零单位 ID 硬编码）在发现纯陆工兵不可达离岸矿池或大型海图海军成形后生产跨水建造者（如 `builderShip` / `combatEngineer`）；
+  - `AiConstructionDispatcher.tryBuildExtractorOnPool` 与 `canBuilderReachSite` 按建造者移动类型（`LAND`/`WATER`/`HOVER`/`AIR`）及真实建造射程欧氏判定筛选可达矿池并过滤敌方母岛离岸自杀偷矿（`isOffshoreFromHome && isPoolInsideHostileHomeTerritory`），在存在待占离岸岛矿时优先以纯陆建造者认领本岛矿、保留跨水建造者拓展中途岛，同时保持纯陆地图上 `HOVER` 工程师与既有陆地连通性语义零回退；
+  - `BasicAiProfile` 调整扩矿上限为 `EASY = 4`、`NORMAL = 8`（`HARD` 维持 `28`，其余九期 `NORMAL` 防空反应/主动维修/节奏字段 100% 保持基线不变），并在 `AiEconomyExpansionPolicy` 中按地图尺度与中后期优势兵力/盈余渐进释放第 3+ 矿，消除中大型地图停滞同时守住原有难度梯度胜率与全矩阵自然终局。
+
+### 测试
+
+- 新增 `EngP025002NavalAiAndIslandExtractorTest`（6 项核心回归）：覆盖 `BasicAiProfile` 扩矿上限（`4/8/28`）、39 格远海探测/迷雾跨海判隔/海厂沿海选址、5 格窄河已知对岸不误判、点亮中途岛+舰队越中线仍保持跨海断连、陆/水建造者按可达性分别认领本岛矿与中途岛矿，以及 `Shore to Shore` 风格迷雾端到端海厂+战舰+跨水建造者+中途岛建矿闭环（含防陆军堆海滩断言）；
+- 通过全量 `:core:test`（473 个测试套件 / 1,820 个用例 / 0 失败 / 0 跳过，含 `EngP022004TacticalCombatAndReactionsTest` 与 `EngP022005DifficultyMatrixAndDeterminismTest` 全绿：`HARD_vs_NORMAL = 6/8`、`NORMAL_vs_EASY = 8/8`、`stalled = []`、`MEMORY/HARDCORE_FORGET` 确定性全绿、`land-1v1/island-1v1/ffa-4p/ally-2v2/ffa-10p` 5/5 全绿）及双根 `workspace_layout.py`（`ok: true`）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiDomainProfile.kt` | 新增动态海岸探测半径 `computeDynamicCoastalScanRadius`、扩大敌方近海锚点搜索与防迷雾误判陆连的 `isBlockedByKnownSeaBarrierInFog` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiPlacementAdvisor.kt` | 水基建筑选址环与大图预检预算随地图尺度扩展，同步放大敌方海域种子扫描半径 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiConstructionDispatcher.kt` | 统一 `canBuilderReachSite`、新增 `hasKnownPoolUnreachableByPureLandBuilders` 与 `isPoolInsideHostileHomeTerritory`，按移动类型筛选可达矿池并认领中途岛 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiEconomyExpansionPolicy.kt` | 新增跨水建造者自省生产 `ensureCrossWaterBuilderIfNeeded`、大图前期海岸高频刷新与 `EASY`/`NORMAL` 渐进扩矿节奏 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiFactoryProductionDirector.kt` | 新增海图海厂开局保护与空优失船海厂恢复提权，并合并 `ownAlive` 遍历 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/BasicAiProfile.kt` | 将 `EASY.maxExtractors` 调为 `4`、`NORMAL.maxExtractors` 调为 `8`（`HARD` 维持 `28` 及全部既有九期参数不变） |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/ai/EngP025002NavalAiAndIslandExtractorTest.kt` | 新增 6 项海战 AI 海岸探测、迷雾跨海判隔、窄河/中途岛回归及端到端海战占矿测试 |
+
 ## v0.8.12 (2026-12-03 23:03)
 
 ### 优化

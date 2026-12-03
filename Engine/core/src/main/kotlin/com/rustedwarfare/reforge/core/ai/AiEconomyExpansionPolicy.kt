@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.core.ai
 
+import com.rustedwarfare.reforge.core.content.canConstruct
 import com.rustedwarfare.reforge.core.sim.ActionResult
 import com.rustedwarfare.reforge.core.sim.FactoryQueueObservation
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
@@ -279,18 +280,68 @@ internal class AiEconomyExpansionPolicy(
         val ownCombatCount = state.ownCombatCount
         val hasUpgradedFactoryEarly = state.hasUpgradedFactory()
 
+        val hasLiveCrossWaterBuilder = state.partition.ownBuilders.any { b ->
+            val d = context.unitDefinitions[b.typeId]
+            d != null && AiCombatDomain.forUnit(d).canCrossWater
+        }
+        val hasUnreachableIslandPool = if (state.totalExtractors < profile.maxExtractors &&
+            (domainProfile.hasNavigableWaterNearBase || state.totalFactories >= 1)
+        ) {
+            construction.hasKnownPoolUnreachableByPureLandBuilders(
+                context = context,
+                roster = roster,
+                observation = observation,
+                homeAnchor = state.homeAnchor,
+                ownBuilders = state.partition.ownBuilders,
+                excludedCells = state.activeCooldownCells,
+            )
+        } else {
+            false
+        }
+
         // On standard funds, follow tight RTS macro:
         // - 2 pools before factory #1;
-        // - 2 pools (island) / 3 pools (land) until 2 core factories exist;
-        // - hold at 3 pools until >=1 factory is upgraded to T2+ AND >=6 combat units protect the map before claiming distant midfield pools #4+!
-        val effectiveExtractorCap = when {
+        // - EASY / NORMAL ramp pools #3+ more conservatively than HARD so HARD keeps its macro tempo edge while
+        //   EASY still expands to 4 and NORMAL still expands to 8 over the match (`SPEC §2.2`);
+        // - Once a cross-water builder is online and an off-shore island pool is known, allow claiming it immediately within maxExtractors.
+        val isLargeEconomyMap = max(observation.mapWidthTiles, observation.mapHeightTiles) > 96
+        val baseExtractorCap = when {
             budget.isHighFundsSurplus -> profile.maxExtractors
             state.totalFactories == 0 -> min(profile.maxExtractors, 2)
             !domainProfile.hasLandRouteToAnyEnemySpawn && ownCombatCount < 2 -> min(profile.maxExtractors, 2)
+            profile.difficulty == BasicAiDifficulty.EASY -> when {
+                isLargeEconomyMap -> when {
+                    ownCombatCount < 4 -> min(profile.maxExtractors, 2)
+                    ownCombatCount < 8 -> min(profile.maxExtractors, 3)
+                    else -> profile.maxExtractors
+                }
+                ownCombatCount < 10 -> min(profile.maxExtractors, 2)
+                ownCombatCount < 14 -> min(profile.maxExtractors, 3)
+                else -> profile.maxExtractors
+            }
+            profile.difficulty == BasicAiDifficulty.NORMAL -> when {
+                isLargeEconomyMap -> when {
+                    state.totalFactories < 2 || ownCombatCount < 4 -> min(profile.maxExtractors, 2)
+                    !hasUpgradedFactoryEarly || ownCombatCount < 8 -> min(profile.maxExtractors, 4)
+                    ownCombatCount < 12 -> min(profile.maxExtractors, 6)
+                    else -> profile.maxExtractors
+                }
+                state.totalFactories < 2 || !hasUpgradedFactoryEarly || ownCombatCount < 12 -> min(profile.maxExtractors, 2)
+                ownCombatCount < 16 -> min(profile.maxExtractors, 4)
+                ownCombatCount < 20 -> min(profile.maxExtractors, 6)
+                else -> profile.maxExtractors
+            }
             state.totalFactories < 2 -> min(profile.maxExtractors, 3)
             !hasUpgradedFactoryEarly && ownCombatCount < 3 -> min(profile.maxExtractors, 3)
             !hasUpgradedFactoryEarly || ownCombatCount < 5 -> min(profile.maxExtractors, 4)
             else -> profile.maxExtractors
+        }
+        val effectiveExtractorCap = if (hasLiveCrossWaterBuilder && hasUnreachableIslandPool &&
+            state.totalFactories >= 1 && (ownCombatCount >= 2 || budget.unreservedCredits >= 900.0)
+        ) {
+            min(profile.maxExtractors, max(baseExtractorCap, state.totalExtractors + 1))
+        } else {
+            baseExtractorCap
         }
         while (state.totalExtractors < effectiveExtractorCap && state.idleBuilders.isNotEmpty()) {
             val placed = construction.tryBuildExtractorOnPool(
@@ -302,6 +353,7 @@ internal class AiEconomyExpansionPolicy(
                 idleBuilders = state.idleBuilders,
                 excludedCells = state.activeCooldownCells,
                 sink = state.sink,
+                reserveCrossWaterBuilders = hasUnreachableIslandPool,
             )
             if (!placed) break
             state.totalExtractors += 1
@@ -348,6 +400,11 @@ internal class AiEconomyExpansionPolicy(
             }
         }
 
+        // Cross-water builder introspection (`ENG-P025-002` / `SPEC §2.2` / `ADR-019` zero hardcoding):
+        // On maritime maps or when off-shore resource pools are unreachable by pure-land builders,
+        // train a WATER/HOVER/AIR builder from completed factories (e.g. sea/T2 factories) to expand across water.
+        ensureCrossWaterBuilderIfNeeded(state, hasUnreachableIslandPool)
+
         // Core First Factory Guarantee before greedy P2 upgrades when 0 combat factories exist (with ordered category fallback)
         if (state.totalFactories == 0 && state.idleBuilders.isNotEmpty()) {
             val firstCandidates = selectDesiredRootFactories(
@@ -384,6 +441,100 @@ internal class AiEconomyExpansionPolicy(
                     AiConstructionDispatcher.BuildAttemptOutcome.NO_SITE_OR_BUILDER -> continue
                 }
             }
+        }
+    }
+
+    private fun ensureCrossWaterBuilderIfNeeded(
+        state: MacroEconomyStepState,
+        hasUnreachableIslandPool: Boolean,
+    ) {
+        val domainProfile = state.domainProfile
+        if (!domainProfile.hasNavigableWaterNearBase && !hasUnreachableIslandPool) return
+        if (state.totalFactories == 0 && !hasUnreachableIslandPool) return
+
+        val defs = state.context.unitDefinitions
+        val roster = state.roster
+        val profile = state.profile
+        val budget = state.budget
+        val crossWaterBuilderIds = roster.builders
+            .filter { AiCombatDomain.forUnit(it.definition).canCrossWater }
+            .mapTo(HashSet()) { it.unitId }
+        if (crossWaterBuilderIds.isEmpty()) return
+
+        val liveCrossWater = state.partition.ownBuilders.count { it.typeId in crossWaterBuilderIds }
+        val queuedCrossWater = state.observation.factoryQueues.sumOf { fq ->
+            fq.items.count { it.typeId in crossWaterBuilderIds }
+        }
+        val ownNavalCombatCount = state.partition.ownAlive.count { u ->
+            val e = roster.combatEntry(u.typeId)
+            e != null && isMainlineCombatEntry(roster, e) && e.domain == AiCombatDomain.NAVAL
+        }
+        // Only train a cross-water builder when an unreachable off-shore resource pool is known OR
+        // naval presence is already established on a maritime map (so a 2-island map without mid-sea pools
+        // never delays its opening fleet/air assault for an idle builderShip).
+        val isLargeMaritimeMap = max(state.observation.mapWidthTiles, state.observation.mapHeightTiles) > 96
+        val desiredCrossWater = when {
+            hasUnreachableIslandPool && budget.isHighFundsSurplus && ownNavalCombatCount >= 4 &&
+                profile.difficulty == BasicAiDifficulty.HARD -> 2
+            hasUnreachableIslandPool && (state.ownCombatCount >= 2 || budget.unreservedCredits >= 1_200.0) -> 1
+            !domainProfile.hasNavigableWaterNearBase || !isLargeMaritimeMap -> 0
+            ownNavalCombatCount >= 4 && (budget.isHighFundsSurplus || budget.unreservedCredits >= 2_500.0) -> 1
+            else -> 0
+        }
+        if (liveCrossWater + queuedCrossWater >= desiredCrossWater) return
+
+        val allProducers = state.partition.ownCompletedFactories + state.partition.ownCompletedCommandBases
+        if (allProducers.isEmpty()) return
+
+        val rootExtractors = roster.rootExtractors
+        var bestPair: Pair<UnitObservation, AiBuilderRoleEntry>? = null
+        var bestCanExtract = false
+        var bestCost = Long.MAX_VALUE
+        for (producer in allProducers) {
+            if (producer.unitId in state.upgradingBuildingIds) continue
+            val fq = state.factoryQueuesById[producer.unitId]
+            if ((fq?.items?.size ?: 0) >= 2) continue
+            val pDef = defs[producer.typeId] ?: continue
+            val prodIds = pDef.production?.unitTypeIds ?: continue
+            for (bEntry in roster.builders) {
+                if (bEntry.unitId !in crossWaterBuilderIds || bEntry.unitId !in prodIds) continue
+                if (bEntry.tier.level > profile.maxTechTier.level) continue
+                val canExtract = rootExtractors.any { ext -> bEntry.definition.canConstruct(ext.definition) }
+                val cost = bEntry.introspection.cost
+                val burn = AiEconomyBudget.estimateProductionBurnPerSec(
+                    bEntry.definition,
+                    pDef.production.speedMultiplier,
+                )
+                if (!budget.canAuthorize(cost, burn, AiSpendPriority.P2_ECONOMY_UPGRADE)) continue
+                val better = bestPair == null ||
+                    (canExtract && !bestCanExtract) ||
+                    (canExtract == bestCanExtract && cost < bestCost)
+                if (better) {
+                    bestPair = producer to bEntry
+                    bestCanExtract = canExtract
+                    bestCost = cost
+                }
+            }
+        }
+        val (producer, bEntry) = bestPair ?: return
+        val pDef = defs.getValue(producer.typeId)
+        val burn = AiEconomyBudget.estimateProductionBurnPerSec(
+            bEntry.definition,
+            pDef.production?.speedMultiplier ?: 1f,
+        )
+        val res = state.sink.submit(
+            ProduceAction(
+                actionId = state.sink.nextActionId("ai-prod"),
+                actorPlayerId = state.context.playerId,
+                unitId = producer.unitId,
+                productionTypeId = bEntry.unitId,
+                unitNonce = production.nextHex32Nonce(state.context, state.observation.stepIndex),
+                world = state.sink.world,
+            ),
+        )
+        if (res is ActionResult.Accepted) {
+            budget.recordImmediateSpend(bEntry.introspection.cost, burn)
+            state.totalLiveOrQueuedBuilders += 1
         }
     }
 
@@ -998,10 +1149,12 @@ internal class AiEconomyExpansionPolicy(
         homeAnchor: Position,
     ): AiDomainProfile {
         val cached = cachedDomainProfile
-        val refreshInterval = if (max(context.rules.mapWidthTiles, context.rules.mapHeightTiles) > 128) {
-            LARGE_MAP_DOMAIN_REFRESH_INTERVAL_STEPS
-        } else {
-            DOMAIN_REFRESH_INTERVAL_STEPS
+        val isLargeMap = max(context.rules.mapWidthTiles, context.rules.mapHeightTiles) > 128
+        val refreshInterval = when {
+            !isLargeMap -> DOMAIN_REFRESH_INTERVAL_STEPS
+            cached != null && !cached.hasNavigableWaterNearBase && stepIndex < 18_000L ->
+                EARLY_LARGE_MAP_COASTAL_REFRESH_STEPS
+            else -> LARGE_MAP_DOMAIN_REFRESH_INTERVAL_STEPS
         }
         if (cached != null && stepIndex - lastDomainRefreshStep < refreshInterval) {
             return cached
@@ -1014,6 +1167,7 @@ internal class AiEconomyExpansionPolicy(
 
     companion object {
         private const val DOMAIN_REFRESH_INTERVAL_STEPS: Long = 180L
+        private const val EARLY_LARGE_MAP_COASTAL_REFRESH_STEPS: Long = 300L
         private const val LARGE_MAP_DOMAIN_REFRESH_INTERVAL_STEPS: Long = 900L
     }
 }
