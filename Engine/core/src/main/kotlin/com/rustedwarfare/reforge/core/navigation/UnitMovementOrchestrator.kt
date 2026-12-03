@@ -1058,7 +1058,9 @@ internal object UnitMovementOrchestrator {
             host.continuationFits(
                 terrainForAvoid, UnitLocomotion.queryPosition(unit, map),
                 unit.pathPoints[1], unit.heading,
-                if ((usesPreparedJoin || approachingRangeBand) && movement.canTurnInPlace) HullRoute.forUnit(unit, map) else null,
+                if (usesPreparedJoin || approachingRangeBand || !movement.canTurnInPlace ||
+                    unit.definition.movementCollision is MovementCollisionShape.Rectangle
+                ) HullRoute.forUnit(unit, map) else null,
                 host.routeRadius(unit), host.routeOccupancy(unit),
             )
         if (canHandOff && usesPreparedJoin) {

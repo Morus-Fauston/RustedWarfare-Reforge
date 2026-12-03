@@ -277,8 +277,9 @@ class ClearanceAStarPolicy internal constructor(
         hull: HullRoute? = null,
         occupancy: RouteOccupancy? = null,
         counters: PathSearchCounters? = null,
+        preferWideCorridor: Boolean = false,
     ): ExactPathSearch {
-        val raw = ClearPathSearch(map, start, target, radius, hull, occupancy, counters)
+        val raw = ClearPathSearch(map, start, target, radius, hull, occupancy, counters, preferWideCorridor = preferWideCorridor)
         return exactSearchWrapper?.invoke(raw, hull) ?: raw
     }
 
@@ -311,6 +312,7 @@ class ClearanceAStarPolicy internal constructor(
         private val occupancy: RouteOccupancy?,
         override val counters: PathSearchCounters?,
         private val nearest: Boolean = false,
+        private val preferWideCorridor: Boolean = false,
     ) : ExactPathSearch {
         private val checkEverySegment = hull != null || occupancy != null
         private val fastOrthogonalCircleStep = hull is HullRoute.Circle &&
@@ -358,7 +360,7 @@ class ClearanceAStarPolicy internal constructor(
         override val finished: Boolean get() = phase == SearchPhase.FINISHED
 
         override fun fork(rollback: PathSearchRollback): ExactPathSearch =
-            ClearPathSearch(map, start, target, radius, hull, occupancy, counters?.copy(), nearest).also {
+            ClearPathSearch(map, start, target, radius, hull, occupancy, counters?.copy(), nearest, preferWideCorridor).also {
                 it.phase = phase
                 it.usesCorridorFunnel = usesCorridorFunnel
                 it.usesPrimitiveFrontier = usesPrimitiveFrontier
@@ -832,9 +834,13 @@ class ClearanceAStarPolicy internal constructor(
             val minTile = minOf(map.tileWidth, map.tileHeight).toDouble()
             val edgeInset = minOf(corridorHalfWidth, minTile * 0.45)
             if (!map.allowsCenter(col, row, edgeInset)) return
-            val nearEndpoint = (kotlin.math.abs(col - startCol) <= 1 && kotlin.math.abs(row - startRow) <= 1) ||
-                (kotlin.math.abs(col - goalCol) <= 1 && kotlin.math.abs(row - goalRow) <= 1)
-            if (!nearEndpoint && !PaddedPortalFunnel.allowsCorridorCell(map, col, row, corridorHalfWidth, preferWideCorridor = false)) {
+            val nearEndpoint = if (preferWideCorridor) {
+                col == goalCol && row == goalRow
+            } else {
+                (kotlin.math.abs(col - startCol) <= 1 && kotlin.math.abs(row - startRow) <= 1) ||
+                    (kotlin.math.abs(col - goalCol) <= 1 && kotlin.math.abs(row - goalRow) <= 1)
+            }
+            if (!nearEndpoint && !PaddedPortalFunnel.allowsCorridorCell(map, col, row, corridorHalfWidth, preferWideCorridor = preferWideCorridor)) {
                 return
             }
             if (isStart) {

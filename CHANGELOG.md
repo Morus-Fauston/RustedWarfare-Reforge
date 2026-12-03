@@ -1,5 +1,39 @@
 # Changelog
 
+## v0.8.14 (2026-12-04 04:24)
+
+### 修复
+
+- **重型胶囊单位建筑对角窄缝净空、物理半径对齐与转角包络校验（定向 `core/navigation` 修复）**：
+  - `PaddedPortalFunnel.allowsCorridorCell` 新增严格对向象限错位障碍窄缝检测 `hasDiagonalPinch`（严格 NW vs SE、NE vs SW，采用与门户缩进一致的凸角安全余量 `2 * (halfWidth + SAFE_EPS)`，并同步收紧 `rings >= 2` 对角下界快径），精准拦截重型胶囊单位（`heavyTank` 26px、`c_mammothTank` 36px、`c_experimentalTank` 46px）进入 `1×1`（`28.28px`）与 `2×1`（`44.72px`）不可通对角窄缝，同时绝不误杀 2 格宽 90° L 弯与 1 格宽 20px 直线舰船运河；
+  - `PaddedPortalFunnel.tubeClear` 取消 `halfWidth - 0.15` 缩水半径，严格对齐 `RectangularTerrain` 物理 `capRadius = halfWidth`；`buildRoute` Step 4–5 在 `Scratch` 零分配记录未圆角尖角（`outSharpCorner`），对宽体 `!canTurnInPlace` 胶囊（`capRadius > minTile * 0.5`）补齐定向胶囊扫掠与 25%/50%/75% 中间朝向姿态校验，尖角放不下时主动回退精确姿态搜索，同时完整保留修长舰船（`width <= 20px`）窄海湾 K-Turn 倒车契约。
+- **根除 `!canTurnInPlace` 与胶囊单位零宽度射线切角**：
+  - `UnitMovementOrchestrator.steerDirectOrFlowUnit`（`canHandOff`）不再对 `!canTurnInPlace` 与矩形胶囊传 `hull = null`；
+  - `NavigationGuidance`（`WaypointRouteAdapter.sampleGuidance`）移除 `nonInPlaceTurn -> null` 退化分支并严格区分边界半径 `routeR` 与静态地形净空半径 `clearR = UnitLocomotion.terrainPassabilityRadius(...)`，所有回退重接均经过真实轮廓与非零宽度检验；
+  - `MovementPlanningCoordinator.continuationFits` 为 `!canTurnInPlace` 胶囊实现全宽 `capRadius` 网格+连续圆盘扫掠（宽体胶囊叠加定向胶囊贴合），`repairInvalidConnections` 对 `!canTurnInPlace || hull is RectangularDeparture` 启用 `terrainPassabilityRadius` 非零净空（保留普通 `canTurnInPlace == true` 圆形单位 1 格窄门语义）。
+- **破除重型胶囊停滞重规划死循环**：
+  - `Pathfinding`（`ClearanceAStarPolicy.beginExact` / `ClearPathSearch`）与 `MovePlanning`（`MovePlanningMember`）新增 `preferWideCorridor` 参数并完整接入 `fork`/状态匹配；`MovementPlanningCoordinator` 在宽体胶囊纯地形卡住重试后升级走 `rings >= 2` 宽走廊绕行，并在 `publishPlannedMove` 中识别近似相同卡死折线（避免 `repairReset = true` 清零失败计数），持续无解超过 `ROUTE_FAILURE_TICKS` 且无友军接触时干净停稳在不可通外缘。
+
+### 测试
+
+- 新增 `EngP025003HeavyCapsuleNarrowGapTest`（7 项核心回归）：覆盖对角 `1×1`/`2×1` 窄缝拒入与 2 格 90° L 弯 / 1 格 20px 运河放行、`heavyTank`/`c_mammothTank`/`c_experimentalTank` 绕行错位双建筑（`c_turret_t1` + `fabricatorT1`）零楔入、宽道顺畅直通、封闭对角窄缝外缘干净停稳、行进中途动态建筑挤压即时重规划、普通圆形 `c_tank`/`combatEngineer` 穿 1 格门 + `c_artillery` 穿 2 格门，以及袋口停滞升级外侧绕行；
+- 新增 `EngP025003GlNarrowGapCaptureTest`（同步在 `Engine/pc/build.gradle.kts` 透传 `eng.p025.*`），在已核验原版表现资源包下实拍 3 张 `1920×1080` 真 GL `F3+B/R` 原图（错位建筑外侧绕行规划、推进 208 步顺畅绕出与《寻路回廊》），经独立全新上下文视觉审阅子代理逐张读图核验 `APPROVE`（`0 Blocking`）；
+- 通过全量 `:core:test`（474 套件 / 1,827 用例 / 0 失败 / 0 跳过，含 `NavigationModuleArchitectureGuardTest`、`PathfindingCorridorContractTest`、`ExhibitionAndBayStressContractTest` 与 `EngP022005` 全绿）、`quick_test.py --dev-ab`（15/15 零漂移）及双根 `workspace_layout.py`。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/PaddedPortalFunnel.kt` | 新增严格对向象限 `hasDiagonalPinch`、收紧 `rings >= 2` 快径、`tubeClear` 对齐 `capRadius` 及宽体 `!canTurnInPlace` 胶囊扫掠与尖角姿态校验 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/UnitMovementOrchestrator.kt` | `canHandOff` 对 `!canTurnInPlace` 与矩形胶囊补传真实 `HullRoute` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/NavigationGuidance.kt` | 移除 `nonInPlaceTurn -> null` 退化，区分 `routeR` 与 `terrainPassabilityRadius` 并消除零宽度回退切角 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/Pathfinding.kt` | `beginExact` / `ClearPathSearch` 新增 `preferWideCorridor` 并在宽走廊模式下限制 `nearEndpoint` 仅豁免目标格 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/MovePlanning.kt` | `MovePlanningMember` 透传 `preferWideCorridor` 并在升级地形重规划无解时允许转入外缘最近停靠 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MovementPlanningCoordinator.kt` | 补齐 `!canTurnInPlace` 胶囊 `continuationFits`、`repairInvalidConnections` 非零 `terrainPassabilityRadius` 检验及地形停滞升级绕行/外缘停稳闭环 |
+| `Engine/pc/build.gradle.kts` | 透传 `eng.p025.*` 系统属性供真 GL 抓图测试使用 |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/EngP025003HeavyCapsuleNarrowGapTest.kt` | 新增 7 项重型胶囊对角窄缝、L 弯/运河、动态建筑挤压与停滞升级绕行回归测试 |
+| `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/EngP025003GlNarrowGapCaptureTest.kt` | 新增 `1920×1080` 原版素材真 GL `F3+B/R` 错位建筑窄缝与《寻路回廊》视觉验证测试 |
+
 ## v0.8.13 (2026-12-04 03:23)
 
 ### 优化

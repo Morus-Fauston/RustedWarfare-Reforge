@@ -46,6 +46,7 @@ internal object PaddedPortalFunnel {
         var fy: DoubleArray = DoubleArray(128)
         var outX: DoubleArray = DoubleArray(192)
         var outY: DoubleArray = DoubleArray(192)
+        var outSharpCorner: BooleanArray = BooleanArray(192)
         var shrunkLo: Double = 0.0
         var shrunkHi: Double = 0.0
 
@@ -80,6 +81,7 @@ internal object PaddedPortalFunnel {
             while (n < cap) n = n shl 1
             outX = outX.copyOf(n)
             outY = outY.copyOf(n)
+            outSharpCorner = outSharpCorner.copyOf(n)
         }
     }
 
@@ -108,7 +110,8 @@ internal object PaddedPortalFunnel {
         }
         val reqWidth = 2.0 * halfWidth + 0.25
         if (reqWidth <= minTile) return true
-        if ((2 * rings - 1) * minTile >= reqWidth) return true
+        val diagReqWidth = 2.0 * (halfWidth + SAFE_EPS)
+        if (rings >= 2 && min((2 * rings - 1) * minTile, SQRT2 * (2 * rings - 2) * minTile) >= diagReqWidth) return true
         // Measure contiguous passable span horizontally & vertically (bounded to required span in tiles)
         val maxHalfSpan = max(3, kotlin.math.ceil(reqWidth / minTile).toInt())
         val w = map.widthTiles
@@ -125,7 +128,65 @@ internal object PaddedPortalFunnel {
         while (rHi < min(h - 1, row + maxHalfSpan) && !map.isBlocked(col, rHi + 1)) rHi++
         val spanY = (rHi - rLo + 1) * th
         // At least one orthogonal cross-section must fit `reqWidth`
-        return max(spanX, spanY) >= reqWidth
+        if (max(spanX, spanY) < reqWidth) return false
+        // Also reject strict opposite-quadrant diagonal staggered-building pinches using full convex-corner
+        // padded clearance (`2 * (halfWidth + SAFE_EPS)`), without rejecting straight 1-tile ship canals
+        // or single-sided 90° outer L-bend walls.
+        return !hasDiagonalPinch(map, col, row, diagReqWidth, tw, th)
+    }
+
+    private fun hasDiagonalPinch(
+        map: PlanningTerrain,
+        col: Int,
+        row: Int,
+        reqWidth: Double,
+        tw: Double,
+        th: Double,
+    ): Boolean {
+        val minTile = min(tw, th)
+        val diagR = kotlin.math.ceil(reqWidth / minTile).toInt().coerceIn(1, 3)
+        val reqSq = reqWidth * reqWidth
+        val w = map.widthTiles
+        val h = map.heightTiles
+        val cMin = max(0, col - diagR)
+        val cMax = min(w - 1, col + diagR)
+        val rMin = max(0, row - diagR)
+        val rMax = min(h - 1, row + diagR)
+
+        // Check strict NW (`c1 < col, r1 < row`) vs strict SE (`c2 > col, r2 > row`) corner-to-corner bottleneck
+        for (r1 in rMin until row) {
+            for (c1 in cMin until col) {
+                if (!map.isBlocked(c1, r1)) continue
+                for (r2 in (row + 1)..rMax) {
+                    val dy = max(0, r2 - r1 - 1) * th
+                    val dySq = dy * dy
+                    if (dySq >= reqSq) continue
+                    for (c2 in (col + 1)..cMax) {
+                        if (!map.isBlocked(c2, r2)) continue
+                        val dx = max(0, c2 - c1 - 1) * tw
+                        if (dx * dx + dySq < reqSq) return true
+                    }
+                }
+            }
+        }
+
+        // Check strict NE (`c1 > col, r1 < row`) vs strict SW (`c2 < col, r2 > row`) corner-to-corner bottleneck
+        for (r1 in rMin until row) {
+            for (c1 in (col + 1)..cMax) {
+                if (!map.isBlocked(c1, r1)) continue
+                for (r2 in (row + 1)..rMax) {
+                    val dy = max(0, r2 - r1 - 1) * th
+                    val dySq = dy * dy
+                    if (dySq >= reqSq) continue
+                    for (c2 in cMin until col) {
+                        if (!map.isBlocked(c2, r2)) continue
+                        val dx = max(0, c1 - c2 - 1) * tw
+                        if (dx * dx + dySq < reqSq) return true
+                    }
+                }
+            }
+        }
+        return false
     }
 
     /**
@@ -373,11 +434,15 @@ internal object PaddedPortalFunnel {
         }
 
         var outCount = 0
-        fun emitOut(x: Double, y: Double) {
-            if (outCount > 0 && hypot(x - scratch.outX[outCount - 1], y - scratch.outY[outCount - 1]) <= 0.5) return
+        fun emitOut(x: Double, y: Double, sharpCorner: Boolean = false) {
+            if (outCount > 0 && hypot(x - scratch.outX[outCount - 1], y - scratch.outY[outCount - 1]) <= 0.5) {
+                if (sharpCorner) scratch.outSharpCorner[outCount - 1] = true
+                return
+            }
             scratch.ensureOut(outCount + 1)
             scratch.outX[outCount] = x
             scratch.outY[outCount] = y
+            scratch.outSharpCorner[outCount] = sharpCorner
             outCount++
         }
 
@@ -415,7 +480,7 @@ internal object PaddedPortalFunnel {
                 val maxLead = min(len1 * 0.46, len2 * 0.46)
                 val baseLead = min(rawLead, maxLead)
                 if (baseLead <= 3.0) {
-                    emitOut(bx, by)
+                    emitOut(bx, by, sharpCorner = true)
                     continue
                 }
                 val bisX = u2x - u1x
@@ -506,7 +571,7 @@ internal object PaddedPortalFunnel {
                     }
                 }
                 if (!appliedFillet) {
-                    emitOut(bx, by)
+                    emitOut(bx, by, sharpCorner = true)
                 }
             }
             emitOut(scratch.fx[fCount - 1], scratch.fy[fCount - 1])
@@ -546,9 +611,65 @@ internal object PaddedPortalFunnel {
                 }
             }
         } else {
+            val isWideNonInPlaceCapsule = hull is RectangularDeparture &&
+                !hull.canTurnInPlace &&
+                hull.shape.capRadius > min(tw, th) * 0.5
             for (k in 0 until outCount - 1) {
-                if (!tubeClear(map, hullGrid, halfWidth, scratch.outX[k], scratch.outY[k], scratch.outX[k + 1], scratch.outY[k + 1])) {
+                val ax = scratch.outX[k]
+                val ay = scratch.outY[k]
+                val bx = scratch.outX[k + 1]
+                val by = scratch.outY[k + 1]
+                if (!tubeClear(map, hullGrid, halfWidth, ax, ay, bx, by)) {
                     return null
+                }
+                if (isWideNonInPlaceCapsule) {
+                    val segLen = hypot(bx - ax, by - ay)
+                    if (segLen > 0.5) {
+                        val fromPt = Position(ax, ay)
+                        val toPt = Position(bx, by)
+                        val segHeading = ScreenPlane.desired(fromPt, toPt)
+                        val rect = RectangularTerrain(hull.shape, segHeading)
+                        if (!rect.contains(hullGrid, toPt) || !UnitContact.poseFits(hull.shape, toPt, segHeading, hullGrid)) {
+                            return null
+                        }
+                        if (k > 0) {
+                            if (!rect.contains(hullGrid, fromPt) ||
+                                !UnitContact.poseFits(hull.shape, fromPt, segHeading, hullGrid) ||
+                                rect.resolve(hullGrid, fromPt, toPt) != toPt
+                            ) {
+                                return null
+                            }
+                        } else if (rect.contains(hullGrid, fromPt) && UnitContact.poseFits(hull.shape, fromPt, segHeading, hullGrid)) {
+                            if (rect.resolve(hullGrid, fromPt, toPt) != toPt) {
+                                return null
+                            }
+                        }
+                    }
+                }
+            }
+            if (isWideNonInPlaceCapsule) {
+                for (k in 1 until outCount - 1) {
+                    if (!scratch.outSharpCorner[k]) continue
+                    val prevPt = Position(scratch.outX[k - 1], scratch.outY[k - 1])
+                    val cornerPt = Position(scratch.outX[k], scratch.outY[k])
+                    val nextPt = Position(scratch.outX[k + 1], scratch.outY[k + 1])
+                    if (hypot(cornerPt.x - prevPt.x, cornerPt.y - prevPt.y) <= 0.5 ||
+                        hypot(nextPt.x - cornerPt.x, nextPt.y - cornerPt.y) <= 0.5
+                    ) continue
+                    val h1 = ScreenPlane.desired(prevPt, cornerPt)
+                    val h2 = ScreenPlane.desired(cornerPt, nextPt)
+                    val diff = ScreenPlane.difference(h2, h1)
+                    if (abs(diff) > 22.0) {
+                        val h25 = ScreenPlane.normalize(h1 + diff * 0.25)
+                        val h50 = ScreenPlane.normalize(h1 + diff * 0.50)
+                        val h75 = ScreenPlane.normalize(h1 + diff * 0.75)
+                        if (!UnitContact.poseFits(hull.shape, cornerPt, h25, hullGrid) ||
+                            !UnitContact.poseFits(hull.shape, cornerPt, h50, hullGrid) ||
+                            !UnitContact.poseFits(hull.shape, cornerPt, h75, hullGrid)
+                        ) {
+                            return null
+                        }
+                    }
                 }
             }
         }
@@ -869,7 +990,7 @@ internal object PaddedPortalFunnel {
         val from = Position(ax, ay)
         val to = Position(bx, by)
         if (from == to) return true
-        val tubeR = (halfWidth - 0.15).coerceAtLeast(0.5)
+        val tubeR = halfWidth.coerceAtLeast(0.5)
         if (!PlanningSegmentClearance.allows(map, from, to, tubeR, tubeR)) return false
         val disk = CircularTerrain(tubeR, tubeR)
         return disk.contains(hullGrid, from) && disk.resolve(hullGrid, from, to) == to

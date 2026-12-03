@@ -24,6 +24,7 @@ internal data class MovePlanningMember(
     val hull: HullRoute?,
     val hasBirthDelay: Boolean,
     val inputPreparationNanos: Long,
+    val preferWideCorridor: Boolean = false,
 )
 
 internal data class PlannedRoute(val position: Position, val heading: Double, val path: List<Position>)
@@ -70,7 +71,7 @@ internal data class MovePlanningInput(
                     saved.body?.landingMember?.group.sameGroupTarget(next.body?.landingMember?.group) else saved.action == next.action) &&
                     saved.pose == next.pose && saved.start == next.start &&
                     saved.radius == next.radius && saved.terrain === next.terrain && saved.hull == next.hull &&
-                    saved.hasBirthDelay == next.hasBirthDelay
+                    saved.hasBirthDelay == next.hasBirthDelay && saved.preferWideCorridor == next.preferWideCorridor
             }
 
     fun matchesRouteBlockers(current: MovePlanningInput): Boolean =
@@ -915,7 +916,7 @@ internal class MovePlanning {
                 val counters = if (input.collectDiagnostics) PathSearchCounters() else null
                 val started = if (searchingNearest) policy.beginNearest(member.terrain, member.start, point, member.radius,
                     member.hull, occupancy, counters) else policy.beginExact(member.terrain, member.start, point, member.radius,
-                    member.hull, occupancy, counters)
+                    member.hull, occupancy, counters, preferWideCorridor = member.preferWideCorridor)
                 (rollback?.let { started.fork(it) } ?: started).also { search = it }
             }
             val startTime = if (input.collectDiagnostics) System.nanoTime() else 0
@@ -937,11 +938,12 @@ internal class MovePlanning {
                 member.terrain.isClosedKnownIslandToFogPosition(member.start, point)
             val crossWaterDisconnected = active.path == null &&
                 isCrossWaterDisconnected(input.map, member.terrain, member, point)
+            val escalatedTerrainContact = input.repair == ManeuverRepair.CONTACT && member.preferWideCorridor && active.path == null
             if ((active.path == null || stationaryPath) && !searchingNearest &&
                 !closedIslandFogUnreachable &&
                 !crossWaterDisconnected &&
                 !ordinaryRepairWithoutManeuver &&
-                input.repair != ManeuverRepair.CONTACT) {
+                (input.repair != ManeuverRepair.CONTACT || escalatedTerrainContact)) {
                 searchingNearest = true
                 search = null
                 return null
