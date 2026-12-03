@@ -104,6 +104,7 @@ object OutGameMapCatalog {
         if (defaultOriginalDirectory != normOrig || defaultUserMapsDirectory != normUser) {
             defaultOriginalDirectory = normOrig
             defaultUserMapsDirectory = normUser
+            invalidateCache()
         }
     }
 
@@ -546,37 +547,45 @@ object OutGameMapPreviewRenderer {
     }
 
     /**
-     * Loads a real `*_map.png` thumbnail when available (aspect-fitted onto `theme.colors.well` so no corner bases
-     * are cropped), or falls back to [renderTacticalPixmap].
+     * Synthesizes a square card preview pixmap by aspect-fitting the self-rendered real-biome map
+     * onto `theme.colors.well` (`ENG-P025-006`; never loads official `*_map.png` baked thumbnails).
      */
     fun loadOrRenderSquareCardPixmap(
         entry: MapPickerEntry,
         sizePx: Int,
         theme: UiTheme,
+        visuals: PreparedVisualAssets? = null,
+        originalDirectory: Path? = OutGameMapCatalog.defaultOriginalDirectory,
     ): Pixmap {
-        val thumb = entry.thumbnailPath?.takeIf { Files.isRegularFile(it) }
-        if (thumb != null) {
-            val raw = runCatching { Pixmap(com.badlogic.gdx.files.FileHandle(thumb.toFile())) }.getOrNull()
-            if (raw != null) {
-                try {
-                    val out = Pixmap(sizePx, sizePx, Pixmap.Format.RGBA8888)
-                    out.blending = Pixmap.Blending.None
-                    out.filter = Pixmap.Filter.BiLinear
-                    out.setColor(theme.colors.well.r, theme.colors.well.g, theme.colors.well.b, 1f)
-                    out.fill()
-                    val scale = min(sizePx.toFloat() / raw.width.coerceAtLeast(1).toFloat(), sizePx.toFloat() / raw.height.coerceAtLeast(1).toFloat())
-                    val dw = (raw.width * scale).roundToInt().coerceIn(1, sizePx)
-                    val dh = (raw.height * scale).roundToInt().coerceIn(1, sizePx)
-                    val dx = (sizePx - dw) / 2
-                    val dy = (sizePx - dh) / 2
-                    out.drawPixmap(raw, 0, 0, raw.width, raw.height, dx, dy, dw, dh)
-                    return out
-                } finally {
-                    raw.dispose()
-                }
-            }
+        val raw = RealBiomeMapPreviewSynthesizer.renderPreviewPixmap(
+            map = entry.mapDefinition,
+            maxEdgePx = sizePx,
+            theme = theme,
+            visuals = visuals,
+            originalDirectory = originalDirectory,
+        )
+        try {
+            val out = Pixmap(sizePx, sizePx, Pixmap.Format.RGBA8888)
+            out.blending = Pixmap.Blending.None
+            out.filter = Pixmap.Filter.BiLinear
+            out.setColor(theme.colors.well.r, theme.colors.well.g, theme.colors.well.b, 1f)
+            out.fill()
+            val fit = MapPreviewFitRect.forMap(0f, 0f, sizePx.toFloat(), sizePx.toFloat(), entry.mapDefinition)
+            out.drawPixmap(
+                raw,
+                0,
+                0,
+                raw.width,
+                raw.height,
+                fit.x.roundToInt().coerceIn(0, sizePx - 1),
+                fit.y.roundToInt().coerceIn(0, sizePx - 1),
+                fit.width.roundToInt().coerceIn(1, sizePx),
+                fit.height.roundToInt().coerceIn(1, sizePx),
+            )
+            return out
+        } finally {
+            raw.dispose()
         }
-        return renderTacticalPixmap(entry.mapDefinition, sizePx, sizePx, theme)
     }
 
     // Exact port of `八期界面演示稿.html` `hSvg` + `vnSvg` + `mapSVG` (`{cols:80, rows:45, t:20, seed:3.1, rw:2.2, sc:9, ore:26}`)

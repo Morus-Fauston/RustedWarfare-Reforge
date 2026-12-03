@@ -197,6 +197,8 @@ class TestAndSandboxScreen(
     private val onEnterFreeSandbox: (SkirmishLaunchConfig) -> Unit,
     private val onLoadTestScene: (followScriptedCamera: Boolean) -> Unit,
     private val onStateMutated: () -> Unit = {},
+    private val visualsProvider: () -> PreparedVisualAssets? = { null },
+    private val originalDirectoryProvider: () -> Path? = { OutGameMapCatalog.defaultOriginalDirectory },
 ) : Group(), AutoCloseable {
 
     private val glyphLayout = GlyphLayout()
@@ -325,6 +327,8 @@ class TestAndSandboxScreen(
         mapEntryProvider = { freeSandboxState.selectedMap },
         seatsProvider = { freeSandboxState.seats },
         maxSpawnsProvider = { freeSandboxState.availableSpawnCount },
+        visualsProvider = visualsProvider,
+        originalDirectoryProvider = originalDirectoryProvider,
     )
 
     val scenePreviewActor = LockedScenePreviewActor(

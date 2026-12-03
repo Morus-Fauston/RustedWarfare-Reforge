@@ -32,6 +32,8 @@ class TacticalBattlefieldPreviewActor(
     private val seatsProvider: () -> List<MatchSeatConfig>,
     private val maxSpawnsProvider: () -> Int,
     private val onSpawnPointClicked: ((Int) -> Unit)? = null,
+    private val visualsProvider: () -> PreparedVisualAssets? = { null },
+    private val originalDirectoryProvider: () -> Path? = { OutGameMapCatalog.defaultOriginalDirectory },
 ) : Actor(), AutoCloseable {
 
     internal data class SpawnPinRect(
@@ -43,7 +45,9 @@ class TacticalBattlefieldPreviewActor(
 
     private data class PreviewTexKey(
         val mapId: String,
-        val thumbnailPath: Path?,
+        val widthTiles: Int,
+        val heightTiles: Int,
+        val visualContext: String,
         val themeId: String,
         val wellBits: Int,
         val boneHiBits: Int,
@@ -82,22 +86,18 @@ class TacticalBattlefieldPreviewActor(
         }
     }
 
+    internal fun computeFitRect(): MapPreviewFitRect {
+        val entry = mapEntryProvider()
+        return MapPreviewFitRect.forMap(0f, 0f, width, height, entry.mapDefinition)
+    }
+
     internal fun computeSpawnPinRects(): List<SpawnPinRect> {
         if (width <= 0f || height <= 0f) return emptyList()
         val entry = mapEntryProvider()
-        val mapWorldW = (entry.mapDefinition.widthTiles * entry.mapDefinition.tileWidth).coerceAtLeast(1).toFloat()
-        val mapWorldH = (entry.mapDefinition.heightTiles * entry.mapDefinition.tileHeight).coerceAtLeast(1).toFloat()
-        val matchingTex = cachedTexture?.takeIf { cachedKey?.mapId == entry.id }
-        val srcW = matchingTex?.width?.takeIf { it > 0 }?.toFloat() ?: mapWorldW
-        val srcH = matchingTex?.height?.takeIf { it > 0 }?.toFloat() ?: mapWorldH
-        val fitScale = min(width / srcW, height / srcH)
-        val fitW = (srcW * fitScale).roundToInt().toFloat().coerceIn(1f, width)
-        val fitH = (srcH * fitScale).roundToInt().toFloat().coerceIn(1f, height)
-        val fitLocalX = ((width - fitW) * 0.5f).roundToInt().toFloat()
-        val fitLocalY = ((height - fitH) * 0.5f).roundToInt().toFloat()
+        val fit = MapPreviewFitRect.forMap(0f, 0f, width, height, entry.mapDefinition)
         val totalSpawns = maxSpawnsProvider().coerceIn(2, MatchSeatConfig.MAX_SEATS)
         val baseSpawns = entry.spawnPointsNormalized
-        val pinSize = if (min(fitW, fitH) >= 300f) 24f else 20f
+        val pinSize = if (min(fit.width, fit.height) >= 300f) 24f else 20f
         val out = ArrayList<SpawnPinRect>(totalSpawns)
         for (spawnIdx in 1..totalSpawns) {
             val (nx, ny) = if (spawnIdx - 1 < baseSpawns.size) {
@@ -110,8 +110,8 @@ class TacticalBattlefieldPreviewActor(
                     (0.50f + 0.34f * sin(angle).toFloat()).coerceIn(0.08f, 0.92f),
                 )
             }
-            val px = (fitLocalX + nx * fitW - pinSize * 0.5f).roundToInt().toFloat()
-            val py = (fitLocalY + (1f - ny) * fitH - pinSize * 0.5f).roundToInt().toFloat()
+            val px = (fit.spawnCenterX(nx) - pinSize * 0.5f).roundToInt().toFloat()
+            val py = (fit.spawnCenterY(ny) - pinSize * 0.5f).roundToInt().toFloat()
             out += SpawnPinRect(spawnIdx, px, py, pinSize)
         }
         return out
@@ -139,19 +139,11 @@ class TacticalBattlefieldPreviewActor(
         OutGameDraw.fillRect(batch, white, x, y, width, height, theme.colors.well, parentAlpha)
 
         val tex = ensureTexture(entry, theme)
-        val mapWorldW = (entry.mapDefinition.widthTiles * entry.mapDefinition.tileWidth).coerceAtLeast(1).toFloat()
-        val mapWorldH = (entry.mapDefinition.heightTiles * entry.mapDefinition.tileHeight).coerceAtLeast(1).toFloat()
-        val srcW = tex?.width?.takeIf { it > 0 }?.toFloat() ?: mapWorldW
-        val srcH = tex?.height?.takeIf { it > 0 }?.toFloat() ?: mapWorldH
-        val fitScale = min(width / srcW, height / srcH)
-        val fitW = (srcW * fitScale).roundToInt().toFloat().coerceIn(1f, width)
-        val fitH = (srcH * fitScale).roundToInt().toFloat().coerceIn(1f, height)
-        val fitX = (x + (width - fitW) * 0.5f).roundToInt().toFloat()
-        val fitY = (y + (height - fitH) * 0.5f).roundToInt().toFloat()
+        val fit = MapPreviewFitRect.forMap(x, y, width, height, entry.mapDefinition)
 
         if (tex != null) {
             batch.setColor(1f, 1f, 1f, parentAlpha)
-            batch.draw(tex, fitX, fitY, fitW, fitH)
+            batch.draw(tex, fit.x, fit.y, fit.width, fit.height)
         }
 
         // Resolve normalized spawn coordinates for `1..maxSpawns` inside aspect-fitted map rect
@@ -227,10 +219,13 @@ class TacticalBattlefieldPreviewActor(
 
     private fun ensureTexture(entry: MapPickerEntry, theme: UiTheme): Texture? {
         if (com.badlogic.gdx.Gdx.gl == null) return null
-        val thumbPath = entry.thumbnailPath?.takeIf { java.nio.file.Files.isRegularFile(it) }
+        val visuals = visualsProvider()
+        val origDir = originalDirectoryProvider()
         val key = PreviewTexKey(
             mapId = entry.id,
-            thumbnailPath = thumbPath,
+            widthTiles = entry.mapDefinition.widthTiles,
+            heightTiles = entry.mapDefinition.heightTiles,
+            visualContext = RealBiomeMapPreviewSynthesizer.visualContextSignature(visuals, origDir),
             themeId = theme.id,
             wellBits = Color.rgba8888(theme.colors.well),
             boneHiBits = Color.rgba8888(theme.colors.boneHi),
@@ -238,24 +233,17 @@ class TacticalBattlefieldPreviewActor(
         )
         if (cachedKey == key && cachedTexture != null) return cachedTexture
         cachedTexture?.let { runCatching { it.dispose() } }
-        val tex = if (thumbPath != null) {
-            runCatching {
-                Texture(com.badlogic.gdx.Gdx.files.absolute(thumbPath.toString())).also {
-                    it.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear)
-                }
-            }.getOrNull()
-        } else {
-            val mw = entry.mapDefinition.widthTiles.coerceAtLeast(1)
-            val mh = entry.mapDefinition.heightTiles.coerceAtLeast(1)
-            val scale = 512f / max(mw, mh).toFloat()
-            val tw = (mw * scale).roundToInt().coerceIn(128, 512)
-            val th = (mh * scale).roundToInt().coerceIn(128, 512)
-            val pm = OutGameMapPreviewRenderer.renderTacticalPixmap(entry.mapDefinition, tw, th, theme)
-            try {
-                Texture(pm).also { it.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest) }
-            } finally {
-                pm.dispose()
-            }
+        val pm = RealBiomeMapPreviewSynthesizer.renderPreviewPixmap(
+            map = entry.mapDefinition,
+            maxEdgePx = 512,
+            theme = theme,
+            visuals = visuals,
+            originalDirectory = origDir,
+        )
+        val tex = try {
+            Texture(pm).also { it.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear) }
+        } finally {
+            pm.dispose()
         }
         cachedKey = key
         cachedTexture = tex
@@ -311,6 +299,8 @@ class SkirmishLobbyScreen(
     private val onLoadCustomTmxPath: (rawPath: String) -> MapPickerEntry?,
     private val onStartMatch: (SkirmishLaunchConfig) -> Unit,
     private val onConfigMutated: () -> Unit = {},
+    private val visualsProvider: () -> PreparedVisualAssets? = { null },
+    private val originalDirectoryProvider: () -> Path? = { OutGameMapCatalog.defaultOriginalDirectory },
 ) : Group(), AutoCloseable {
 
     private val glyphLayout = GlyphLayout()
@@ -431,6 +421,8 @@ class SkirmishLobbyScreen(
                 onConfigMutated()
             }
         },
+        visualsProvider = visualsProvider,
+        originalDirectoryProvider = originalDirectoryProvider,
     )
 
     val selectMapButton = OutGameButton(

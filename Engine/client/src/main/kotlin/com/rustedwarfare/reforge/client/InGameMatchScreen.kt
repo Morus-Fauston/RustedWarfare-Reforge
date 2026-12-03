@@ -1125,6 +1125,7 @@ internal class InGameMatchScreen(
                 spriteProvider = { g.unitBodyRegion(it) },
                 stampPreview = mapInput.blueprintStampPreview,
                 rebuildMode = mapInput.blueprintRebuildMode,
+                ghostDrawer = g.createBuildingGhostDrawer(batch),
             )
             batch.end()
             mapInput.groundActionPreview?.takeIf { it.areaRadius > 0.0 }?.let { preview ->
@@ -1407,6 +1408,17 @@ internal class InGameMatchScreen(
             "centerX" to proj.camera.center.x, "centerY" to proj.camera.center.y, "zoom" to proj.camera.zoom,
             "minZoom" to proj.minZoom, "maxZoom" to proj.maxZoom,
         )
+    }
+
+    fun beginGlobalBlueprintPlacementForAutomation(typeId: String): Boolean =
+        if (actorsInitialized) mapInput.beginGlobalBlueprintPlacement(typeId) else false
+
+    fun worldToScreenForAutomation(worldX: Double, worldY: Double): Pair<Int, Int>? {
+        val proj = graphics?.projection ?: return null
+        if (!actorsInitialized) return null
+        val pt = com.badlogic.gdx.math.Vector2(proj.x(worldX), proj.y(worldY))
+        stage.stageToScreenCoordinates(pt)
+        return pt.x.toInt() to pt.y.toInt()
     }
 
     fun deployProjectiles(requestId: String, batch: SandboxCommand.ProjectileBatch): SandboxCommandReceipt {

@@ -1,5 +1,47 @@
 # Changelog
 
+## v0.8.17 (2026-12-04 07:17)
+
+### 修复
+
+- **统一建筑虚影三态阵营着色、完整分层、真实比例与 `footprint` 线框**：
+  - 新增纯计算零 GL 深模块 `BuildingGhostProjection` 与 `BuildingGhostBatchDrawer`，由 `SandboxGraphics.createBuildingGhostDrawer(batch)` 统一承接实时光标放置预览、待建蓝图虚影、遗留队列虚影、复合蓝图印章预览与已毁建筑残迹 5 类虚影渲染：全部启用 `playerColorShader` 按己方真实阵营色着色（切色前 `batch.flush()`，`finally` 严格恢复默认着色器与批次颜色），彻底消除未着色纯绿掩码与暗青浑浊问题；
+  - 统一按完整分层（`BACK -> BODY -> ARM1/ARM2(含核弹井闭合门与显式臂挂件) -> TURRET/NAMED_TURRET -> ROTOR`）与 `UnitAppearance.drawSize(...)` 真实逻辑尺寸/挂点偏移绘制，彻底消除工厂缺底板、炮塔缺炮管及 `50×74` 陆厂被压扁拉宽成正方形的变形；
+  - 明确三态视觉区分并修正线框对齐：待建蓝图虚影采用轻度冷青通透半透明（未选 `alpha = 0.42` / 选中 `0.58`），实时放置预览与印章预览采用合法浅绿 / 非法浅红 / 黑雾待核浅黄滤镜（同步将 `BattlefieldOverlayRenderer` 黑雾格网线框由灰改为暖黄），已落地施工中建筑保持阵营原色半透明（`alpha = 0.45`）+ 进度条；残迹、待建蓝图（含角标与升级徽章）及遗留队列虚影线框全部通过 `BuildingGhostProjection.footprintRect` 严格贴合真实 `building.footprint` 占地格网（如海厂 `3×4` 非方格网、陆厂 `3×3`、采矿机 `1×1`），取代旧版 `displayRadius` 正方形估算。
+- **全入口停用官方 `*_map.png`，改为同源 Tileset 平均色自绘真实地貌地图预览与等比 `fitRect` 出生点对齐**：
+  - 新增跨端纯 Kotlin + LibGDX `Pixmap`（零 `java.awt` 依赖）深模块 `RealBiomeMapPreviewSynthesizer` 与共享 `MapPreviewFitRect`：复用局内小地图同源的 `TilesetAtlasResolver`（ADR-013 四级优先级）与 `TerrainTileColorSampler`（含 `misc.png` 树标修正），建立进程级线程安全 CPU 缓存（按规范图集路径、透明色、瓦片几何与文件元信息分键，上限 256，即时 `finally` 释放临时 `Pixmap` 零泄漏，缺失 tileset 时回退战术蓝图），叠加高辨识度金色矿点并输出 `visualContextSignature` 在切换资源包或原版资产目录时自动失效刷新（同时补齐 `OutGameMapCatalog.configureDirectories` 切目录即清空旧缓存）；
+  - 遭遇战大厅与自由沙盒大图（`TacticalBattlefieldPreviewActor`）、全屏选图器网格（`MapPickerScreen`，64 纹理缓存上限 + 紧凑编号出生点）、对局加载页（`MatchLoadingScreen`）、开发面板（`SkirmishMapPanel`）及 `OutGameMapPreviewRenderer.loadOrRenderSquareCardPixmap` 全部停止加载官方 `*_map.png` 展示底图（保留 `OutGameMapCatalog` / `thumbnailPath` 元数据读取接口兼容），并统一基于 `MapPreviewFitRect.forMap(...)` 等比居中渲染地形与叠加 Reforge 编号出生点，彻底消除官方烘焙大数字重叠与宽/长条图拉伸错位。
+
+### 测试
+
+- 新增 `EngP025006GhostAndMapPreviewTest`（4 项纯 JVM 客户端回归）：验证非方形陆厂 `50×74` 与炮塔/核弹井完整分层与三态滤镜契约、`seaFactory`/`extractorT1`/`landFactory` 真实 `footprintRect` 比例、`RealBiomeMapPreviewSynthesizer` CPU 共享缓存复用/金色矿点/忽略 `*_map.png`/视觉上下文失效/空图集回退，以及宽图与方图 `MapPreviewFitRect` 出生点对齐；
+- 新增 `EngP025006GlGhostAndMapPreviewCaptureTest`：实测全部 48 张官方遭遇战图真 LibGDX `Pixmap` 自绘合成与 CPU 缓存复用（总耗时 `652ms`，54 次 PNG 解码命中 475 次缓存，命中率 89.8%，验证免疫假品红 `*_map.png`），并在已核验原版表现资源包下实拍 6 张 `1920×1080` 真 GL 原图（`Shore to Shore` 宽图与 `Two cold sides` 雪图大厅预览、4 列选图器网格、加载页简报、红队 P1 陆厂/炮塔三态虚影同框及 `seaFactory` `3×4` 非方蓝图 + `c_turret_t1` 实时预览），经独立全新上下文视觉目视审阅一次性 `APPROVE`（0 Blocking）；
+- 在 `Engine/pc/build.gradle.kts` 保持 `maxParallelForks = 1` 与 `768m` 堆上限的前提下补充 `forkEvery = 25L`，防止累计 LWJGL3/Steam 测试在单次 worker 进程中触顶；
+- 通过全量 `:client:test`（231 套件 / 818 用例 / 0 失败）、`:pc:test`（80 套件 / 274 用例 / 0 失败 / 3 跳过）、`:android:testDebugUnitTest`（2 套件 / 3 用例 / 0 失败）、`:android:verifySandboxHostChecks`（全绿，确认无 `java.awt` 桌面污染）及双根 `workspace_layout.py`（严格零 `Engine/core/**` 改动）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BuildingGhostProjection.kt` | 新增纯计算建筑虚影分层、三态滤镜、`footprintRect` 与批量绘制接口 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/RealBiomeMapPreviewSynthesizer.kt` | 新增跨端纯 `Pixmap` 同源 Tileset 平均色自绘地图预览深模块、共享 CPU 缓存与 `MapPreviewFitRect` |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxGraphics.kt` | 实时放置预览改走 `playerColorShader` + 完整分层并暴露 `createBuildingGhostDrawer` |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldOverlayRenderer.kt` | 待建蓝图/残迹/队列虚影/印章预览接入统一着色分层与 `footprintRect` 线框；黑雾放置格网改为暖黄 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/TacticalBattlefieldOverlay.kt` | 透传 `BuildingGhostBatchDrawer` 至 `BattlefieldOverlayRenderer.drawConstructionGhosts` |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchScreen.kt` | 传入 `g.createBuildingGhostDrawer(batch)` 并新增自动定位/全局蓝图放置辅助桥 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/DynamicMapBackdrop.kt` | `loadOrRenderSquareCardPixmap` 改为 `RealBiomeMapPreviewSynthesizer` 停用 `*_map.png`；`OutGameMapCatalog.configureDirectories` 切目录即清空旧缓存 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SkirmishLobbyScreen.kt` | `TacticalBattlefieldPreviewActor` 停用 `*_map.png`，改用自绘真实地貌 + `MapPreviewFitRect` + 视觉上下文失效 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MapPickerScreen.kt` | 停用 `*_map.png`，改用自绘真实地貌 + `MapPreviewFitRect` + 紧凑 Reforge 编号出生点与 64 纹理上限 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MatchLoadingScreen.kt` | 停用 `*_map.png`，改用自绘真实地貌 + 统一 `MapPreviewFitRect` 对齐出生点徽章 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SkirmishMapPanel.kt` | 停用 `*_map.png`，改用自绘真实地貌 + `MapPreviewFitRect` 与出生点标记 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/TestAndSandboxScreen.kt` | 透传 `visualsProvider` 与 `originalDirectoryProvider` 至自由沙盒地图预览 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BootstrapScreen.kt` | 向全部 4 处地图预览入口透传当前视觉资源与原版资产目录并暴露自动化蓝图放置/坐标桥 |
+| `Engine/pc/build.gradle.kts` | `:pc:test` 增加 `forkEvery = 25L` 防止多 GL 套件累积堆溢出 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP025006GhostAndMapPreviewTest.kt` | 新增建筑虚影比例/`footprintRect`/自绘预览缓存与 `fitRect` 出生点客户端单测（4 项） |
+| `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/EngP025006GlGhostAndMapPreviewCaptureTest.kt` | 新增 48 图真实 `Pixmap` 缓存校验与 6 张 `1920×1080` 原版素材真 GL 视觉抓图测试 |
+
+---
+
 ## v0.8.16 (2026-12-04 05:50)
 
 ### 修复

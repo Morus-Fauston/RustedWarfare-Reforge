@@ -40,6 +40,8 @@ class MapPickerScreen(
     private val onNavigateClose: () -> Unit,
     private val onLoadCustomTmxPath: ((String) -> MapPickerEntry?)? = null,
     private val customTmxErrorProvider: () -> String? = { null },
+    private val visualsProvider: () -> PreparedVisualAssets? = { null },
+    private val originalDirectoryProvider: () -> java.nio.file.Path? = { OutGameMapCatalog.defaultOriginalDirectory },
 ) : Group(), AutoCloseable {
 
     var selectedMapId: String = OutGameMapCatalog.defaultEntry().id
@@ -50,7 +52,9 @@ class MapPickerScreen(
 
     private data class CardTextureKey(
         val mapId: String,
-        val thumbnailPath: java.nio.file.Path?,
+        val widthTiles: Int,
+        val heightTiles: Int,
+        val visualContext: String,
         val themeId: String,
         val wellBits: Int,
         val boneHiBits: Int,
@@ -388,9 +392,13 @@ class MapPickerScreen(
     }
 
     private fun ensureCardTexture(entry: MapPickerEntry, theme: UiTheme): Texture {
+        val visuals = visualsProvider()
+        val origDir = originalDirectoryProvider()
         val key = CardTextureKey(
             mapId = entry.id,
-            thumbnailPath = entry.thumbnailPath,
+            widthTiles = entry.mapDefinition.widthTiles,
+            heightTiles = entry.mapDefinition.heightTiles,
+            visualContext = RealBiomeMapPreviewSynthesizer.visualContextSignature(visuals, origDir),
             themeId = theme.id,
             wellBits = Color.rgba8888(theme.colors.well),
             boneHiBits = Color.rgba8888(theme.colors.boneHi),
@@ -403,7 +411,13 @@ class MapPickerScreen(
             oldest.value.dispose()
             textureCache.remove(oldest.key)
         }
-        val pm = OutGameMapPreviewRenderer.loadOrRenderSquareCardPixmap(entry, 256, theme)
+        val pm = RealBiomeMapPreviewSynthesizer.renderPreviewPixmap(
+            map = entry.mapDefinition,
+            maxEdgePx = 256,
+            theme = theme,
+            visuals = visuals,
+            originalDirectory = origDir,
+        )
         val tex = try {
             Texture(pm).also { it.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear) }
         } finally {
@@ -476,23 +490,33 @@ class MapPickerScreen(
             val white = skin.getRegion("white")
             val tex = ensureCardTexture(entry, theme)
 
-            // 1:1 tactical map terrain fill (native `*_map.png` thumbnails already bake numbered spawn markers)
+            // Fill card well then aspect-fit self-rendered real-biome terrain into `fitRect`
+            OutGameDraw.fillRect(batch, white, x, y, width, height, theme.colors.well, parentAlpha)
+            val fit = MapPreviewFitRect.forMap(x, y, width, height, entry.mapDefinition)
             batch.setColor(1f, 1f, 1f, parentAlpha)
-            batch.draw(tex, x, y, width, height)
+            batch.draw(tex, fit.x, fit.y, fit.width, fit.height)
 
-            if (entry.thumbnailPath == null) {
-                // Spawn point player-colored square pins for procedural tactical fallback maps
-                val pinOuter = 12f
-                val pinInner = 8f
-                val pinFrameColor = if (theme.colors.well.r < theme.colors.boneHi.r) theme.colors.well else theme.colors.boneHi
-                entry.spawnPointsNormalized.forEachIndexed { idx, (nx, ny) ->
-                    val px = x + nx * width
-                    // Normalized spawn Y is top-down [0..1]; Stage Y is bottom-up
-                    val py = y + (1f - ny) * height
-                    val pCol = theme.palettes.playerColor(idx)
-                    OutGameDraw.fillRect(batch, white, px - pinOuter * 0.5f, py - pinOuter * 0.5f, pinOuter, pinOuter, pinFrameColor, parentAlpha)
-                    OutGameDraw.fillRect(batch, white, px - pinInner * 0.5f, py - pinInner * 0.5f, pinInner, pinInner, pCol, parentAlpha)
-                }
+            // Always overlay compact numbered Reforge spawn badges aligned to exact `fitRect`
+            val pinSize = if (kotlin.math.min(fit.width, fit.height) >= 160f) 16f else 14f
+            val pinFrameColor = if (theme.colors.well.r < theme.colors.boneHi.r) theme.colors.well else theme.colors.boneHi
+            val numFont = fontsProvider()?.smallMono ?: fontsProvider()?.keyBold ?: fallbackFontProvider()
+            val darkInk = if (theme.colors.ink.r < 0.3f) theme.colors.ink else theme.outGame.textStrong
+            val lightInk = if (theme.colors.ink.r > 0.7f) theme.colors.ink else theme.outGame.textStrong
+            entry.spawnPointsNormalized.forEachIndexed { idx, (nx, ny) ->
+                val px = (fit.spawnCenterX(nx) - pinSize * 0.5f).roundToInt().toFloat()
+                val py = (fit.spawnCenterY(ny) - pinSize * 0.5f).roundToInt().toFloat()
+                val pCol = theme.palettes.playerColor(idx)
+                OutGameDraw.fillRect(batch, white, px - 1f, py - 1f, pinSize + 2f, pinSize + 2f, theme.outGame.panelShadow, parentAlpha)
+                OutGameDraw.fillRect(batch, white, px, py, pinSize, pinSize, pCol, parentAlpha)
+                OutGameDraw.strokeRect(batch, white, px, py, pinSize, pinSize, 1f, pinFrameColor, parentAlpha)
+                val numText = (idx + 1).toString()
+                glyphLayout.setText(numFont, numText)
+                val luma = 0.2126f * pCol.r + 0.7152f * pCol.g + 0.0722f * pCol.b
+                val numColor = if (luma >= 0.44f) darkInk else lightInk
+                val prev = numFont.color.cpy()
+                numFont.setColor(numColor.r, numColor.g, numColor.b, numColor.a * parentAlpha)
+                numFont.draw(batch, numText, px + (pinSize - glyphLayout.width) * 0.5f, py + (pinSize + glyphLayout.height) * 0.5f)
+                numFont.color = prev
             }
 
             // Bottom-right localized map title:

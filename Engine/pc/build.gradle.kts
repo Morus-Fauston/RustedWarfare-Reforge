@@ -47,7 +47,9 @@ tasks.test {
     maxHeapSize = "768m"
     jvmArgs("-XX:MaxMetaspaceSize=160m", "-XX:ReservedCodeCacheSize=160m")
     // PC tests stay serial to avoid shared desktop/audio/resource-pack fixture contention.
+    // Recycle the worker periodically so cumulative LWJGL3/GLFW/FreeType & Steam-pack tests stay within 768m.
     maxParallelForks = 1
+    forkEvery = 25L
     val repoRoot = rootProject.projectDir.parentFile
     val privateP001 = repoRoot.resolve("TestLab/local/P001-移动沙盒输入")
     val fallbackP001 = repoRoot.resolve("SimulationTest/public/inputs/content-movement-knowledge/P001-移动沙盒输入")

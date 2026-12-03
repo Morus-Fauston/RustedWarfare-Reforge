@@ -562,6 +562,8 @@ class BootstrapScreen(
                 }
             },
             customTmxErrorProvider = { skirmishMapState.error ?: currentLobbyStatusMessage() },
+            visualsProvider = { inGameScreen.activeVisuals ?: visualState?.latestPreparedAssets },
+            originalDirectoryProvider = { packSettings.currentOriginalDirectory() },
         ).also {
             stage.addActor(it)
             created += { it.close() }
@@ -603,6 +605,8 @@ class BootstrapScreen(
                 outGameShell.invalidate()
                 if (presentationReady) updateHud()
             },
+            visualsProvider = { inGameScreen.activeVisuals ?: visualState?.latestPreparedAssets },
+            originalDirectoryProvider = { packSettings.currentOriginalDirectory() },
         ).also {
             stage.addActor(it)
             created += { it.close() }
@@ -646,6 +650,8 @@ class BootstrapScreen(
                 outGameShell.invalidate()
                 if (presentationReady) updateHud()
             },
+            visualsProvider = { inGameScreen.activeVisuals ?: visualState?.latestPreparedAssets },
+            originalDirectoryProvider = { packSettings.currentOriginalDirectory() },
         ).also {
             stage.addActor(it)
             created += { it.close() }
@@ -656,6 +662,8 @@ class BootstrapScreen(
             fontsProvider = { themeController.fontSet },
             fallbackFontProvider = { themeController.fallbackFont ?: skin.getFont("default") },
             onCancelLoading = { launchCoordinator.leaveMatch() },
+            visualsProvider = { inGameScreen.activeVisuals ?: visualState?.latestPreparedAssets },
+            originalDirectoryProvider = { packSettings.currentOriginalDirectory() },
         ).also {
             it.isVisible = false
             stage.addActor(it)
@@ -823,16 +831,18 @@ class BootstrapScreen(
                     outGameShell.rootField.text = customRootText
                 }
             },
-        ) {
-            if (skirmishMapState.hasSelection && testScenes.selected) {
-                testScenes.useCustomContent()
-                outGameShell.rootField.text = customRootText
-            }
-            recordSkirmishMapChoiceEvidence()
-            launchCoordinator.loadError = null
-            outGameShell.invalidate()
-            updateHud()
-        }.also {
+            onChanged = {
+                if (skirmishMapState.hasSelection && testScenes.selected) {
+                    testScenes.useCustomContent()
+                    outGameShell.rootField.text = customRootText
+                }
+                recordSkirmishMapChoiceEvidence()
+                launchCoordinator.loadError = null
+                outGameShell.invalidate()
+                updateHud()
+            },
+            visualsProvider = { inGameScreen.activeVisuals ?: visualState?.latestPreparedAssets },
+        ).also {
             it.setBounds(150f, 114f, 660f, 440f)
             stage.addActor(it)
             initialSkirmishMap?.let { preselected ->
@@ -1358,6 +1368,12 @@ class BootstrapScreen(
 
     fun setCameraForAutomation(centerX: Double, centerY: Double, zoom: Double? = null): Map<String, Any?> =
         inGameScreen.setCameraForAutomation(centerX, centerY, zoom)
+
+    fun beginGlobalBlueprintPlacementForAutomation(typeId: String): Boolean =
+        inGameScreen.beginGlobalBlueprintPlacementForAutomation(typeId)
+
+    fun worldToScreenForAutomation(worldX: Double, worldY: Double): Pair<Int, Int>? =
+        inGameScreen.worldToScreenForAutomation(worldX, worldY)
 
     val activeMatchSession: SandboxSession?
         get() = inGameScreen.session
