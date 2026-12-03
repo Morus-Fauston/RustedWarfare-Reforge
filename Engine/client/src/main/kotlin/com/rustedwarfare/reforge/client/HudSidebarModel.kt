@@ -157,14 +157,31 @@ object HudSidebarProjection {
         globalBuildPanelOpen: Boolean = false,
     ): HudSnapshot {
         val obs = session.observation
-        val idleBuilders = session.idleBuilderCount
-        val hasBuilder = session.hasAliveBuilder
+        val isSpectator = session.isAllAiSpectator
+        val spectatorViewId = session.spectatorViewPlayerId
+        val spectatorRows = if (isSpectator) {
+            buildSpectatorSeatRows(session, language)
+        } else {
+            emptyList()
+        }
+        val idleBuilders = if (isSpectator) 0 else session.idleBuilderCount
+        val hasBuilder = !isSpectator && session.hasAliveBuilder
         val selectedIds = session.selectedIds
         val primaryId = session.selectedId
-        val selBp = session.selectedBlueprint
+        val selBp = if (isSpectator) null else session.selectedBlueprint
         if (selectedIds.isEmpty() && primaryId == null) {
-            val balance = obs.balance ?: obs.credits?.toLong() ?: 0L
-            val bpCard = if (selBp != null && !globalBuildPanelOpen) {
+            val balance = if (isSpectator && spectatorViewId != null) {
+                session.spectatorScoreboard.firstOrNull { it.playerId == spectatorViewId }?.credits
+                    ?: obs.balance ?: obs.credits?.toLong() ?: 0L
+            } else {
+                obs.balance ?: obs.credits?.toLong() ?: 0L
+            }
+            val creditsLabel = if (isSpectator && spectatorViewId == null) {
+                UiStrings.get("spectator.badge", language)
+            } else {
+                formatCredits(balance)
+            }
+            val bpCard = if (!isSpectator && selBp != null && !globalBuildPanelOpen) {
                 val upgraded = selBp.desiredTypeId != selBp.rootTypeId
                 HudSelectionCardModel(
                     unitId = selBp.blueprintId,
@@ -180,12 +197,12 @@ object HudSidebarProjection {
                 )
             } else null
             return HudSnapshot(
-                creditsText = formatCredits(balance),
+                creditsText = creditsLabel,
                 typeChips = null,
                 selectionCard = bpCard,
                 cargoSection = null,
                 queueSection = null,
-                showActionsSection = globalBuildPanelOpen || selBp != null,
+                showActionsSection = !isSpectator && (globalBuildPanelOpen || selBp != null),
                 menuOpen = menuOpen,
                 simPaused = simPaused,
                 activeRate = activeRate,
@@ -193,8 +210,11 @@ object HudSidebarProjection {
                 canSurrender = session.canSurrender,
                 idleBuilderCount = idleBuilders,
                 hasAliveBuilder = hasBuilder,
-                globalBuildPanelOpen = globalBuildPanelOpen,
+                globalBuildPanelOpen = !isSpectator && globalBuildPanelOpen,
                 selectedBlueprintId = selBp?.blueprintId,
+                isAllAiSpectator = isSpectator,
+                spectatorViewPlayerId = spectatorViewId,
+                spectatorSeats = spectatorRows,
             )
         }
 
@@ -206,13 +226,6 @@ object HudSidebarProjection {
         }
         val primary = (primaryId?.let { unitsById[it]?.takeIf { u -> u.alive } }) ?: selectedUnits.firstOrNull()
         val menu = session.actionMenu
-        val isSpectator = session.isAllAiSpectator
-        val spectatorViewId = session.spectatorViewPlayerId
-        val spectatorRows = if (isSpectator) {
-            buildSpectatorSeatRows(session, language)
-        } else {
-            emptyList()
-        }
         val inspectedOwnerId = if (isSpectator) {
             primary?.ownerPlayerId ?: spectatorViewId
         } else {

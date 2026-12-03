@@ -1,8 +1,41 @@
 import java.lang.management.ManagementFactory
+import org.gradle.api.services.BuildService
+import org.gradle.api.services.BuildServiceParameters
 
 plugins {
     kotlin("jvm") version "2.3.20"
     application
+}
+
+abstract class SimulationLowMemoryTestGateService : BuildService<BuildServiceParameters.None>
+
+val simulationHostMemoryGiB: Double? = run {
+    val override = providers.systemProperty("reforge.host.memory.gib").orNull
+        ?: providers.environmentVariable("REFORGE_HOST_MEMORY_GIB").orNull
+    override?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+        ?: (ManagementFactory.getOperatingSystemMXBean()
+            as? com.sun.management.OperatingSystemMXBean)
+            ?.totalMemorySize
+            ?.takeIf { it > 0L }
+            ?.let { it / (1024.0 * 1024.0 * 1024.0) }
+}
+val simulationMaxConcurrentTestTasks: Int? = when {
+    simulationHostMemoryGiB != null && simulationHostMemoryGiB <= 18.0 -> 1
+    simulationHostMemoryGiB != null && simulationHostMemoryGiB < 28.0 -> 2
+    else -> null
+}
+if (simulationMaxConcurrentTestTasks != null) {
+    val lowMemGate = gradle.sharedServices.registerIfAbsent(
+        "simulationLowMemoryTestGate",
+        SimulationLowMemoryTestGateService::class.java,
+    ) {
+        maxParallelUsages.set(simulationMaxConcurrentTestTasks)
+    }
+    allprojects {
+        tasks.withType<Test>().configureEach {
+            usesService(lowMemGate)
+        }
+    }
 }
 kotlin {
     jvmToolchain(25)

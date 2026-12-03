@@ -87,6 +87,7 @@ internal class InGameHudOverlay(
     private var externalActionsH: Float = 0f
     private var showDebugButton: Boolean = false
     private var debugActive: Boolean = false
+    private var debugLeftColumnBottomY: Float? = null
     private var noticeTopYOverride: Float? = null
 
     var layout: HudOverlayLayout = computeLayout(
@@ -311,6 +312,7 @@ internal class InGameHudOverlay(
         showTouchDebugButton: Boolean = false,
         debugLayerEnabled: Boolean = false,
         noticesStartBelowY: Float? = null,
+        debugOverlayBottomY: Float? = null,
     ) {
         layoutRecomputeCountForTest++
         stageW = stageWidth.coerceAtLeast(1f)
@@ -322,6 +324,7 @@ internal class InGameHudOverlay(
         externalActionsH = externalActionsHeight.coerceAtLeast(0f)
         showDebugButton = showTouchDebugButton
         debugActive = debugLayerEnabled
+        debugLeftColumnBottomY = debugOverlayBottomY
         noticeTopYOverride = noticesStartBelowY
         setBounds(0f, 0f, stageW, stageH)
         isVisible = hudSnapshot != null
@@ -530,7 +533,8 @@ internal class InGameHudOverlay(
         val bodyRows = if (spectatorScoreboardCollapsed) 0 else seats.size.coerceAtMost(btnScoreboardRows.size)
         val panelH = headerH + bodyRows * rowH + if (bodyRows > 0) 2f else 0f
         val panelX = UiTokens.SCREEN_MARGIN
-        val panelTop = sysY - 6f
+        val dbgBottom = if (debugActive) debugLeftColumnBottomY else null
+        val panelTop = if (dbgBottom != null) minOf(sysY - 6f, dbgBottom - 6f) else (sysY - 6f)
         val panelY = (panelTop - panelH).coerceAtLeast(UiTokens.SCREEN_MARGIN)
         spectatorScoreboardRect.set(panelX, panelY, panelW, panelH)
         btnScoreboardToggle.setActiveBounds(panelX, panelY + panelH - headerH, panelW, headerH)

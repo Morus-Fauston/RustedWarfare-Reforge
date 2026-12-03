@@ -37,7 +37,10 @@ class OfflineSpeedReplayTest {
                     CoreAdapter(input).use { core ->
                         core.initial()
                         while (index < input.steps.size) {
-                            val frame = clock.advance(1.0 / 60) {
+                            val frame = clock.advanceWithLastFlag(
+                                realSeconds = 1.0 / 60,
+                                canContinueFrame = { index < input.steps.size },
+                            ) {
                                 assertTrue(index < input.steps.size, "No callback beyond the fixed target")
                                 val step = input.steps[index]
                                 val results = actions[step.stepIndex].orEmpty().map { action ->
@@ -65,7 +68,7 @@ class OfflineSpeedReplayTest {
                 assertEquals(input.steps.size, index)
                 assertNotNull(productionStep, "The normal paid production chain must actually complete")
                 assertTrue(projectileBirths > 0, "The full combat tail must actually produce projectiles")
-                assertEquals(input.steps.size / rate.multiplier, frames)
+                assertEquals((input.steps.size + rate.multiplier - 1) / rate.multiplier, frames)
                 if (baseline == null) baseline = digests
                 reports += obj("family" to s(family), "rate" to n(rate.multiplier), "steps" to n(index),
                     "frames" to n(frames), "productionStep" to n(productionStep), "projectileBirths" to n(projectileBirths),

@@ -1,5 +1,45 @@
 # Changelog
 
+## v0.8.9 (2026-12-03 17:52)
+
+### 新增
+
+- **`1.0 RC` 公开仓库门面与模块文档收口**：
+  - 新建公开仓库根 `README.md`（中英导览）：清晰覆盖独立核心与 `1.0 RC` 单机离线边界、5 分钟 Windows/Android 构建与开箱 3 步开战/全 AI 观战指引、完整 RTS + MDT 全局蓝图 + 离线观战快捷键速查表、Android 触控与外接键鼠自动接管、默认占位素材与用户自备原版资源合规说明、低配机并发护栏（`REFORGE_HOST_MEMORY_GIB`）及仓库目录映射；
+  - 全面清理并更新 `Engine/README.md`、`Engine/pc/README.md`、`Engine/android/README.md`、`Engine/core/README.md`、`Engine/client/README.md` 与 `Engine/server/README.md`，彻底消除指向私有 `Docs/`、`.scratch/`、`Decompile/`、`TestLab/` 的 404 死链与早期阶段过时措辞；
+  - 将客户端 `ReforgeVersion.DISPLAY_VERSION` 升至 `"v0.8.9"` 并同步相关版本断言测试。
+- **低内存并发钳制 3 处缝隙收口（Python + Gradle 9 统一护栏）**：
+  - 新增纯标准库共享模块 `SimulationTest/tools/host_memory_limits.py` 与回归测试 `test_host_memory_limits.py`（4/4 PASS），由 `quick_test.py` 与 `public_check.py` 统一复用，对齐 `cloud` 档位（`<= 18 GiB`：`maxTestForks=1 / maxBuildWorkers=4 / maxTestWorkers=4 / maxScenarioWorkers=2 / maxResidentJvms=8`）并支持 `REFORGE_HOST_MEMORY_GIB` 环境变量覆写；同步注册进 `_EXPLICIT_TOOL_NAMES`、`tooling.json` 及 `test_public_check.py` / `test_public_batch.py` 隔离仓白名单；
+  - 在 `Engine/build.gradle.kts`（`engineLowMemoryTestGate`）与 `SimulationTest/build.gradle.kts`（`simulationLowMemoryTestGate`）落地 Gradle 9 标准 `BuildService` 低内存测试并发门控，对直跑 `./gradlew test` 实施 `<= 18 GiB` 串行化至 1 / `18–28 GiB` 限 2 的跨子项目保护。
+- **10 席全 AI 观战与 180 单位 `350×350` 原版素材真 GL 压测收口**：
+  - 扩展 `SimulationTest/tools/live_hotspot_stress.py` 支持 `--spectator`、`--rate {1,2,4,8}`、10 席全 AI 自动入席与视角热切校验（`spectator-view-all` / `spectator-view-seat:pN`）并补齐 `test_live_hotspot_stress.py` 单测；
+  - 实跑三组 `1920×1080` 原版素材无抢焦真 GL 后台压测（`slowFrameCount = 0` 全达标）：场景 A（180 单位 `4x`，`P95 = 13.81 ms / P99 = 18.83 ms / 4.01×`，堆分配 `203.6 MB/s` 较九期 `ENG-P023-005` `249.0 MB/s` 下降 18.2%）、场景 B（10 席全 AI 观战 `4x`，`P95 = 8.60 ms / P99 = 18.67 ms / 4.03×`，6 次视角热切）、场景 C（10 席全 AI 观战 `8×`，`P95 = 13.89 ms / P99 = 21.29 ms / 7.97×`，6 次视角热切）。
+
+### 修复
+
+- **空选观战 HUD 投影、观战徽标字体与 `F3` 调试叠层错避**：
+  - 修复 `HudSidebarModel.kt` 在纯全 AI 观战模式空选快径遗漏透传 `isAllAiSpectator` / `spectatorViewPlayerId` / `spectatorSeats` 导致未选中单位前 `8×`、视角热切器与 10 席对比条不显示的问题，并在 `EngP024009SpectatorFeelAndAndroidKbMouseTest` 补齐空选全图与单席视角回归断言；
+  - 修复 `HudSidebarRenderer.kt` 资金行沿用纯数字等宽 `creditsMonoFont()` 导致非数字文本（`观战` / `SPECTATOR`）缺字的问题，改为 `titleFont()` + 琥珀强调色渲染；
+  - 修复 `InGameHudOverlay.kt` 与 `InGameHudCoordinator.kt` 在观战态开启 `F3` / `F3+H` 调试叠层时与左上角 10 席经济对比条重叠的问题，支持自动下推零遮挡并存且不破坏稳态零重建脏检门控；
+  - 修复 `OfflineSpeedReplayTest.kt` 在 `OfflineRate.entries` 引入 `8×` 后对非 8 整数倍固定步数尾帧的边界断言（改用 `advanceWithLastFlag` + `canContinueFrame` 与向上取整帧数断言，完整保留 `1×/2×/4×/8×` 全步逐字节 SHA-256 确定性校验）。
+
+### 技术
+
+- **固定候选全矩阵回归与整期双独立终审**：
+  - 通过全量四端测试：`:core:test`（471 套件 1,806/1,806）、`:client:test`（228 套件 809/809）、`:pc:test`（77 套件 271 用例 0 失败 3 跳过）、`:android:testDebugUnitTest`（2 套件 3/3）；
+  - 通过双端构建与宿主校验：`:pc:installDist`、`:android:assembleDebug`、`verify_apk.py`（14/14 PASS，含零原版资产与四 ABI 核验）、`:android:verifySandboxHostChecks`（59 + 263 + 11 + 81 全过）；
+  - 通过完整公开门禁与确定性矩阵：`public-pr`（7 套件全过）、`public-long`（4 套件 33/33 全过）、`dev-ab`（15/15 零漂移）、Python 工具链单测全过、双根 `workspace_layout.py` 双 `ok: true`；整期 `core/navigation/**` 与 `SimulationTest/public/inputs/phase-seven-sandbox/**` 保持 0 改动；
+  - 经全新上下文独立真 GL 视觉终审（13/13 张 `1920×1080` 原版素材真 GL 图全部 PASS，`APPROVE (0 Blocking)`）与全新上下文非作者代码合规终审返修复核 `APPROVE (0 Blocking)`。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `README.md` / `Engine/README.md` / `Engine/pc/README.md` / `Engine/android/README.md` / `Engine/core/README.md` / `Engine/client/README.md` / `Engine/server/README.md` | 新建公开根 `README.md` 并清理全部公开模块文档私有死链与过时措辞 |
+| `SimulationTest/tools/host_memory_limits.py` / `test_host_memory_limits.py` / `quick_test.py` / `SimulationTest/ci/public_check.py` / `test_public_check.py` / `test_public_batch.py` / `SimulationTest/public/suites/tooling.json` / `Engine/build.gradle.kts` / `SimulationTest/build.gradle.kts` | 抽离唯一低内存并发配置主来源并落地双根 Gradle 9 `BuildService` 低内存测试并发门控 |
+| `Engine/client/.../ReforgeVersion.kt` / `HudSidebarModel.kt` / `HudSidebarRenderer.kt` / `InGameHudOverlay.kt` / `InGameHudCoordinator.kt` / `EngP024009SpectatorFeelAndAndroidKbMouseTest.kt` / `EngP021006PhaseEightPt3RendezvousTest.kt` / `EngP022006GlSkirmishAiVisualCaptureTest.kt` | 版本切至 `v0.8.9`；修复空选观战 HUD 投影、非数字观战徽标字体与 `F3` 对比条错避并补回归测试 |
+| `SimulationTest/tools/live_hotspot_stress.py` / `test_live_hotspot_stress.py` / `SimulationTest/src/test/.../OfflineSpeedReplayTest.kt` | 扩展 10 席全 AI 观战 `4x`/`8×` 压测入口与参数校验，并适配 `8×` 确定性回放尾帧边界 |
+
 ## v0.8.8 (2026-12-03 12:47)
 
 ### 新增

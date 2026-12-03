@@ -88,9 +88,14 @@ internal class HudSidebarRenderer(
         } else {
             cr.x + cr.width - padH
         }
+        val isNumericCredits = snap.creditsText.startsWith("$") ||
+            snap.creditsText.startsWith("-") ||
+            snap.creditsText.firstOrNull()?.isDigit() == true
+        val creditsFont = if (isNumericCredits) creditsMonoFont() else titleFont()
+        val creditsColor = if (isNumericCredits) colors.text else colors.amber
         drawPrimitives.drawTextRight(
-            batch, creditsMonoFont(), snap.creditsText,
-            creditsRightX, cr.y + cr.height * 0.5f + 1f, colors.text, alpha,
+            batch, creditsFont, snap.creditsText,
+            creditsRightX, cr.y + cr.height * 0.5f + 1f, creditsColor, alpha,
         )
 
         val chips = snap.typeChips

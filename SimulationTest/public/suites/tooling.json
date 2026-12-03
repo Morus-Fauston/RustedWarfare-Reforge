@@ -68,6 +68,7 @@
     "SimulationTest/tools/test_owned_window.py",
     "SimulationTest/tools/test_action_layout.py",
     "SimulationTest/tools/test_live_hotspot_stress.py",
-    "SimulationTest/tools/test_quick_test.py"
+    "SimulationTest/tools/test_quick_test.py",
+    "SimulationTest/tools/test_host_memory_limits.py"
   ]
 }

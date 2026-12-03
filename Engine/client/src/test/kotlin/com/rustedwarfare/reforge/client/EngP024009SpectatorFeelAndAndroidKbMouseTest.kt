@@ -200,6 +200,36 @@ class EngP024009SpectatorFeelAndAndroidKbMouseTest {
             assertNull(session.spectatorViewPlayerId)
             assertTrue(session.observation.units.any { it.unitId == "p1-cc" } && session.observation.units.any { it.unitId == "p2-cc" })
 
+            // Empty-selection HUD projection MUST still expose spectator chrome (8x, perspective bar, scoreboard, badge)
+            assertTrue(session.selectedIds.isEmpty() && session.selectedId == null)
+            val emptyFullHud = HudSidebarProjection.project(
+                session = session,
+                menuOpen = false,
+                simPaused = false,
+                activeRate = OfflineRate.OCTUPLE,
+                language = UiLanguage.ZH,
+            )
+            assertTrue(emptyFullHud.isAllAiSpectator, "Empty selection in all-AI spectator must preserve isAllAiSpectator")
+            assertNull(emptyFullHud.spectatorViewPlayerId)
+            assertEquals(2, emptyFullHud.spectatorSeats.size)
+            assertEquals(UiStrings.get("spectator.badge", UiLanguage.ZH), emptyFullHud.creditsText)
+            assertFalse(emptyFullHud.showActionsSection)
+            assertFalse(emptyFullHud.hasAliveBuilder)
+
+            assertTrue(input.keyDown(Input.Keys.NUM_1))
+            val emptySeat1Hud = HudSidebarProjection.project(
+                session = session,
+                menuOpen = false,
+                simPaused = false,
+                activeRate = OfflineRate.OCTUPLE,
+                language = UiLanguage.ZH,
+            )
+            assertTrue(emptySeat1Hud.isAllAiSpectator)
+            assertEquals("p1", emptySeat1Hud.spectatorViewPlayerId)
+            assertEquals(2, emptySeat1Hud.spectatorSeats.size)
+            assertEquals(HudSidebarProjection.formatCredits(4200L), emptySeat1Hud.creditsText)
+            assertTrue(input.keyDown(Input.Keys.GRAVE))
+
             // Read-only inspection works for ANY faction unit, while gameplay commands are strictly blocked
             session.select(Position(960.0, 980.0))
             assertEquals("p2-tank", session.selectedId)

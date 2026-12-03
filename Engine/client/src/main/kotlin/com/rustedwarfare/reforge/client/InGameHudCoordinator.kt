@@ -67,6 +67,7 @@ internal class InGameHudCoordinator(
         val canSurrender: Boolean,
         val showTouchDebugBtn: Boolean,
         val debugOpen: Boolean,
+        val debugHotspots: Boolean,
         val showConsole: Boolean,
         val joystickActive: Boolean,
         val groupBarVisible: Boolean,
@@ -321,6 +322,7 @@ internal class InGameHudCoordinator(
             canSurrender = effectiveHudSnap?.canSurrender == true,
             showTouchDebugBtn = showTouchDebugBtn,
             debugOpen = debugOpen,
+            debugHotspots = debugOpen && debugLayerState.showHotspots,
             showConsole = showConsole,
             joystickActive = joystickActive,
             groupBarVisible = groupBarVisible,
@@ -409,6 +411,7 @@ internal class InGameHudCoordinator(
                 sysBarBottomY = sysBarRect.y,
                 hudDebugOverlay = hudDebugOverlay,
             )
+            val debugBottomY = if (debugOpen) hudDebugOverlay.leftColumnBottomY else null
             val noticesBelowY = computeNoticesBelowY(debugOpen, hudDebugOverlay, settlementOverlay, hudOverlay)
             hudOverlay.update(
                 stageWidth = stageWidth,
@@ -421,6 +424,7 @@ internal class InGameHudCoordinator(
                 showTouchDebugButton = showTouchDebugBtn,
                 debugLayerEnabled = debugOpen,
                 noticesStartBelowY = noticesBelowY,
+                debugOverlayBottomY = debugBottomY,
             )
         } else {
             hudActionPanel.syncModels(
