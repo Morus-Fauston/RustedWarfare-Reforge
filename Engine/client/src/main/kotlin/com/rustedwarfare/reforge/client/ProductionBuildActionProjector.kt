@@ -1,0 +1,227 @@
+package com.rustedwarfare.reforge.client
+
+/**
+ * Pure, zero-GL projector for under-construction site controls, factory production keys,
+ * builder construction keys, and ordinary upgrade keys (`ENG-P024-006`).
+ */
+internal object ProductionBuildActionProjector {
+
+    fun projectUnderConstructionSiteKeys(
+        session: MatchViewSnapshot,
+        primaryTypeId: String,
+        reclaimMode: Boolean,
+        language: UiLanguage,
+        out: MutableList<HudActionKeyModel>,
+    ) {
+        val cancelTitle = UiStrings.get("cancelBuild", language)
+        out += HudActionKeyModel(
+            id = "cancel-construction",
+            cancelId = null,
+            title = cancelTitle,
+            unitIconTypeId = null,
+            commandIconName = "rw-cancel",
+            priceText = null,
+            noteText = null,
+            hotkeyLabel = null,
+            queueBadgeCount = 0,
+            progress = null,
+            state = HudActionKeyState.READY,
+            enabled = true,
+            cancelEnabled = false,
+            isTargetAction = false,
+            attachmentContext = null,
+        ).withLazyTooltip {
+            val refundPrice = session.siteConstructionPrice(primaryTypeId)
+            val refundRows = if (refundPrice != null && refundPrice > 0L) {
+                listOf(HudTooltipRow(UiStrings.get("refund", language), HudFormatters.formatPrice(refundPrice)))
+            } else emptyList()
+            HudActionTooltipModel(
+                title = cancelTitle,
+                priceText = null,
+                description = UiStrings.get("cancelBuildDesc", language),
+                rows = refundRows,
+                footnote = UiStrings.get("leftUse", language),
+            )
+        }
+        val canReclaimSite = session.hasMaintainerInSelection()
+        val reclaimState = when {
+            reclaimMode -> HudActionKeyState.ACTIVE_MODE
+            canReclaimSite -> HudActionKeyState.READY
+            else -> HudActionKeyState.DISABLED
+        }
+        val reclaimTitle = UiStrings.get("reclaim", language)
+        out += HudActionKeyModel(
+            id = "choose-reclaim",
+            cancelId = null,
+            title = reclaimTitle,
+            unitIconTypeId = null,
+            commandIconName = "rw-reclaim",
+            priceText = null,
+            noteText = if (canReclaimSite) null else UiStrings.get("reclaimNeedWorker", language),
+            hotkeyLabel = null,
+            queueBadgeCount = 0,
+            progress = null,
+            state = reclaimState,
+            enabled = canReclaimSite,
+            cancelEnabled = false,
+            isTargetAction = true,
+            attachmentContext = null,
+        ).withLazyTooltip {
+            HudActionTooltipModel(
+                title = reclaimTitle,
+                priceText = null,
+                description = UiStrings.get("reclaimSiteDesc", language),
+                rows = emptyList(),
+                footnote = UiStrings.get(if (canReclaimSite) "leftTarget" else "reclaimNeedWorkerFull", language),
+            )
+        }
+    }
+
+    fun appendProductionKeys(
+        session: MatchViewSnapshot,
+        menu: ActionMenuView,
+        balance: Long,
+        language: UiLanguage,
+        out: MutableList<HudActionKeyModel>,
+    ) {
+        for (prod in menu.production) {
+            val lack = (prod.price - balance).coerceAtLeast(0L)
+            val shortFunds = !prod.affordable && lack > 0L
+            val state = when {
+                shortFunds -> HudActionKeyState.SHORT_FUNDS
+                prod.affordable -> HudActionKeyState.READY
+                else -> HudActionKeyState.DISABLED
+            }
+            val keyTitle = session.localizedUnitTitle(prod.typeId, language, panel = true)
+            val formattedPrice = HudFormatters.formatPrice(prod.price)
+            out += HudActionKeyModel(
+                id = "produce:${prod.typeId}",
+                cancelId = "cancel-production:${prod.typeId}",
+                title = keyTitle,
+                unitIconTypeId = prod.typeId,
+                commandIconName = null,
+                priceText = formattedPrice,
+                noteText = null,
+                hotkeyLabel = null,
+                queueBadgeCount = prod.count,
+                progress = prod.progress,
+                state = state,
+                enabled = prod.affordable,
+                cancelEnabled = prod.count > 0,
+                isTargetAction = false,
+                attachmentContext = null,
+            ).withLazyTooltip {
+                HudActionTooltipBuilder.buildProductionTooltip(session, prod, formattedPrice, shortFunds, lack, language)
+            }
+        }
+    }
+
+    fun appendConstructionKeys(
+        session: MatchViewSnapshot,
+        menu: ActionMenuView,
+        balance: Long,
+        activeConstructionTypeId: String?,
+        touchControls: Boolean,
+        language: UiLanguage,
+        out: MutableList<HudActionKeyModel>,
+    ) {
+        for (build in menu.construction) {
+            val active = activeConstructionTypeId == build.typeId
+            val lack = (build.price - balance).coerceAtLeast(0L)
+            val shortFunds = lack > 0L && !active
+            val state = when {
+                active -> HudActionKeyState.ACTIVE_MODE
+                shortFunds -> HudActionKeyState.SHORT_FUNDS
+                else -> HudActionKeyState.READY
+            }
+            val hotkey = if (touchControls) null else when (build.typeId) {
+                "c_turret_t1" -> "X"
+                "laserDefence" -> "J"
+                else -> null
+            }
+            val keyTitle = session.localizedUnitTitle(build.typeId, language, panel = true)
+            val formattedPrice = HudFormatters.formatPrice(build.price)
+            out += HudActionKeyModel(
+                id = "choose-construction:${build.typeId}",
+                cancelId = null,
+                title = keyTitle,
+                unitIconTypeId = build.typeId,
+                commandIconName = null,
+                priceText = formattedPrice,
+                noteText = null,
+                hotkeyLabel = hotkey,
+                queueBadgeCount = 0,
+                progress = null,
+                state = state,
+                enabled = !shortFunds,
+                cancelEnabled = false,
+                isTargetAction = true,
+                attachmentContext = null,
+            ).withLazyTooltip {
+                HudActionTooltipBuilder.buildConstructionTooltip(session, build, formattedPrice, shortFunds, lack, language)
+            }
+        }
+    }
+
+    fun appendUpgradeKeys(
+        session: MatchViewSnapshot,
+        menu: ActionMenuView,
+        balance: Long,
+        touchControls: Boolean,
+        language: UiLanguage,
+        out: MutableList<HudActionKeyModel>,
+    ) {
+        val hasActiveUpgradeQueue = menu.upgradeQueue?.items?.isNotEmpty() == true
+        val hasMultiBranchUpgrade = menu.upgrades.size > 1
+        for (upg in menu.upgrades) {
+            val lack = (upg.price - balance).coerceAtLeast(0L)
+            val queued = upg.progress != null
+            val branchLocked = hasMultiBranchUpgrade && !queued && hasActiveUpgradeQueue
+            val shortFunds = !branchLocked && !upg.affordable && !queued && lack > 0L
+            val state = when {
+                branchLocked -> HudActionKeyState.DISABLED
+                queued -> HudActionKeyState.READY
+                shortFunds -> HudActionKeyState.SHORT_FUNDS
+                upg.affordable -> HudActionKeyState.READY
+                else -> HudActionKeyState.DISABLED
+            }
+            val hotkey = if (!touchControls && upg.kind == UpgradePresentationKind.ECONOMIC) "U" else null
+            val targetPanelName = session.localizedUnitTitle(upg.targetTypeId, language, panel = true)
+            val localizedKeyTitle = when (upg.kind) {
+                UpgradePresentationKind.ECONOMIC -> UiStrings.format("upgradeTierFormat", "N" to upg.targetTypeId.last(), language = language)
+                UpgradePresentationKind.ECONOMIC_BRANCH -> targetPanelName
+                else -> targetPanelName
+            }
+            val formattedPrice = HudFormatters.formatPrice(upg.price)
+            val useTargetUnitIcon = upg.kind == UpgradePresentationKind.DEFENSE
+            out += HudActionKeyModel(
+                id = "upgrade:${upg.actionKey}",
+                cancelId = "cancel-upgrade:${upg.actionKey}",
+                title = localizedKeyTitle,
+                unitIconTypeId = if (useTargetUnitIcon) upg.targetTypeId else null,
+                commandIconName = if (useTargetUnitIcon) null else "rw-upgrade",
+                priceText = if (branchLocked) null else formattedPrice,
+                noteText = if (branchLocked) UiStrings.get("branchTaken", language) else null,
+                hotkeyLabel = hotkey,
+                queueBadgeCount = 0,
+                progress = upg.progress,
+                state = state,
+                enabled = !branchLocked && upg.affordable && !queued,
+                cancelEnabled = queued,
+                isTargetAction = false,
+                attachmentContext = null,
+            ).withLazyTooltip {
+                HudActionTooltipBuilder.buildUpgradeTooltip(
+                    session = session,
+                    upg = upg,
+                    localizedKeyTitle = localizedKeyTitle,
+                    formattedPrice = formattedPrice,
+                    branchLocked = branchLocked,
+                    shortFunds = shortFunds,
+                    lack = lack,
+                    language = language,
+                )
+            }
+        }
+    }
+}

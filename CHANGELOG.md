@@ -1,5 +1,423 @@
 # Changelog
 
+## v0.8.10 (2026-12-03 18:09)
+
+### 修复
+
+- **云端 CI 模式下 `test_quick_test.py` 显式区分本地与 `cloud` 档位**：
+  - 修复 `SimulationTest/tools/test_quick_test.py` 第 33–41 行在 GitHub Actions（`GITHUB_ACTIONS=true`）环境下未显式传 `cloud=False` 导致命中 `host_memory_limits.py` 统一的 `cloud` 档位（`maxTestForks=1`）而断言失败的问题；
+  - 同步新增 `default_test_forks(..., cloud=True) == 1` 回归断言，并在模拟 `GITHUB_ACTIONS=true + CI=true + REFORGE_HOST_MEMORY_GIB=16` 环境下实跑通过 `test_quick_test.py`（9/9）、`test_host_memory_limits.py`（4/4）与全部 `SimulationTest/ci/test_*.py`（82/82）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `SimulationTest/tools/test_quick_test.py` | 本地档位测试显式传入 `cloud=False` 并补充 `cloud=True -> 1` 回归断言 |
+
+## v0.8.9 (2026-12-03 17:52)
+
+### 新增
+
+- **`1.0 RC` 公开仓库门面与模块文档收口**：
+  - 新建公开仓库根 `README.md`（中英导览）：清晰覆盖独立核心与 `1.0 RC` 单机离线边界、5 分钟 Windows/Android 构建与开箱 3 步开战/全 AI 观战指引、完整 RTS + MDT 全局蓝图 + 离线观战快捷键速查表、Android 触控与外接键鼠自动接管、默认占位素材与用户自备原版资源合规说明、低配机并发护栏（`REFORGE_HOST_MEMORY_GIB`）及仓库目录映射；
+  - 全面清理并更新 `Engine/README.md`、`Engine/pc/README.md`、`Engine/android/README.md`、`Engine/core/README.md`、`Engine/client/README.md` 与 `Engine/server/README.md`，彻底消除指向私有 `Docs/`、`.scratch/`、`Decompile/`、`TestLab/` 的 404 死链与早期阶段过时措辞；
+  - 将客户端 `ReforgeVersion.DISPLAY_VERSION` 升至 `"v0.8.9"` 并同步相关版本断言测试。
+- **低内存并发钳制 3 处缝隙收口（Python + Gradle 9 统一护栏）**：
+  - 新增纯标准库共享模块 `SimulationTest/tools/host_memory_limits.py` 与回归测试 `test_host_memory_limits.py`（4/4 PASS），由 `quick_test.py` 与 `public_check.py` 统一复用，对齐 `cloud` 档位（`<= 18 GiB`：`maxTestForks=1 / maxBuildWorkers=4 / maxTestWorkers=4 / maxScenarioWorkers=2 / maxResidentJvms=8`）并支持 `REFORGE_HOST_MEMORY_GIB` 环境变量覆写；同步注册进 `_EXPLICIT_TOOL_NAMES`、`tooling.json` 及 `test_public_check.py` / `test_public_batch.py` 隔离仓白名单；
+  - 在 `Engine/build.gradle.kts`（`engineLowMemoryTestGate`）与 `SimulationTest/build.gradle.kts`（`simulationLowMemoryTestGate`）落地 Gradle 9 标准 `BuildService` 低内存测试并发门控，对直跑 `./gradlew test` 实施 `<= 18 GiB` 串行化至 1 / `18–28 GiB` 限 2 的跨子项目保护。
+- **10 席全 AI 观战与 180 单位 `350×350` 原版素材真 GL 压测收口**：
+  - 扩展 `SimulationTest/tools/live_hotspot_stress.py` 支持 `--spectator`、`--rate {1,2,4,8}`、10 席全 AI 自动入席与视角热切校验（`spectator-view-all` / `spectator-view-seat:pN`）并补齐 `test_live_hotspot_stress.py` 单测；
+  - 实跑三组 `1920×1080` 原版素材无抢焦真 GL 后台压测（`slowFrameCount = 0` 全达标）：场景 A（180 单位 `4x`，`P95 = 13.81 ms / P99 = 18.83 ms / 4.01×`，堆分配 `203.6 MB/s` 较九期 `ENG-P023-005` `249.0 MB/s` 下降 18.2%）、场景 B（10 席全 AI 观战 `4x`，`P95 = 8.60 ms / P99 = 18.67 ms / 4.03×`，6 次视角热切）、场景 C（10 席全 AI 观战 `8×`，`P95 = 13.89 ms / P99 = 21.29 ms / 7.97×`，6 次视角热切）。
+
+### 修复
+
+- **空选观战 HUD 投影、观战徽标字体与 `F3` 调试叠层错避**：
+  - 修复 `HudSidebarModel.kt` 在纯全 AI 观战模式空选快径遗漏透传 `isAllAiSpectator` / `spectatorViewPlayerId` / `spectatorSeats` 导致未选中单位前 `8×`、视角热切器与 10 席对比条不显示的问题，并在 `EngP024009SpectatorFeelAndAndroidKbMouseTest` 补齐空选全图与单席视角回归断言；
+  - 修复 `HudSidebarRenderer.kt` 资金行沿用纯数字等宽 `creditsMonoFont()` 导致非数字文本（`观战` / `SPECTATOR`）缺字的问题，改为 `titleFont()` + 琥珀强调色渲染；
+  - 修复 `InGameHudOverlay.kt` 与 `InGameHudCoordinator.kt` 在观战态开启 `F3` / `F3+H` 调试叠层时与左上角 10 席经济对比条重叠的问题，支持自动下推零遮挡并存且不破坏稳态零重建脏检门控；
+  - 修复 `OfflineSpeedReplayTest.kt` 在 `OfflineRate.entries` 引入 `8×` 后对非 8 整数倍固定步数尾帧的边界断言（改用 `advanceWithLastFlag` + `canContinueFrame` 与向上取整帧数断言，完整保留 `1×/2×/4×/8×` 全步逐字节 SHA-256 确定性校验）。
+
+### 技术
+
+- **固定候选全矩阵回归与整期双独立终审**：
+  - 通过全量四端测试：`:core:test`（471 套件 1,806/1,806）、`:client:test`（228 套件 809/809）、`:pc:test`（77 套件 271 用例 0 失败 3 跳过）、`:android:testDebugUnitTest`（2 套件 3/3）；
+  - 通过双端构建与宿主校验：`:pc:installDist`、`:android:assembleDebug`、`verify_apk.py`（14/14 PASS，含零原版资产与四 ABI 核验）、`:android:verifySandboxHostChecks`（59 + 263 + 11 + 81 全过）；
+  - 通过完整公开门禁与确定性矩阵：`public-pr`（7 套件全过）、`public-long`（4 套件 33/33 全过）、`dev-ab`（15/15 零漂移）、Python 工具链单测全过、双根 `workspace_layout.py` 双 `ok: true`；整期 `core/navigation/**` 与 `SimulationTest/public/inputs/phase-seven-sandbox/**` 保持 0 改动；
+  - 经全新上下文独立真 GL 视觉终审（13/13 张 `1920×1080` 原版素材真 GL 图全部 PASS，`APPROVE (0 Blocking)`）与全新上下文非作者代码合规终审返修复核 `APPROVE (0 Blocking)`。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `README.md` / `Engine/README.md` / `Engine/pc/README.md` / `Engine/android/README.md` / `Engine/core/README.md` / `Engine/client/README.md` / `Engine/server/README.md` | 新建公开根 `README.md` 并清理全部公开模块文档私有死链与过时措辞 |
+| `SimulationTest/tools/host_memory_limits.py` / `test_host_memory_limits.py` / `quick_test.py` / `SimulationTest/ci/public_check.py` / `test_public_check.py` / `test_public_batch.py` / `SimulationTest/public/suites/tooling.json` / `Engine/build.gradle.kts` / `SimulationTest/build.gradle.kts` | 抽离唯一低内存并发配置主来源并落地双根 Gradle 9 `BuildService` 低内存测试并发门控 |
+| `Engine/client/.../ReforgeVersion.kt` / `HudSidebarModel.kt` / `HudSidebarRenderer.kt` / `InGameHudOverlay.kt` / `InGameHudCoordinator.kt` / `EngP024009SpectatorFeelAndAndroidKbMouseTest.kt` / `EngP021006PhaseEightPt3RendezvousTest.kt` / `EngP022006GlSkirmishAiVisualCaptureTest.kt` | 版本切至 `v0.8.9`；修复空选观战 HUD 投影、非数字观战徽标字体与 `F3` 对比条错避并补回归测试 |
+| `SimulationTest/tools/live_hotspot_stress.py` / `test_live_hotspot_stress.py` / `SimulationTest/src/test/.../OfflineSpeedReplayTest.kt` | 扩展 10 席全 AI 观战 `4x`/`8×` 压测入口与参数校验，并适配 `8×` 确定性回放尾帧边界 |
+
+## v0.8.8 (2026-12-03 12:47)
+
+### 新增
+
+- **离线全 AI 观战席、视角热切、经济兵力对比条与 `8×` 倍速**：
+  - 核心新增 `SpectatorPlayerSummary` 与严格受 `ADR-015` 闸门保护的 `observeSpectatorFullMap` / `observeSpectatorScoreboard`（仅纯全 AI 离线局或已结束对局放行，凡含活跃 `PlayerControl.LOCAL` 席位立即抛出含 `ADR-015` 标识的异常），全图观战投影按 `spectatorIncludeAllQueues && vision == null && knowledge == null` 安全暴露各 AI 工厂/升级队列供只读检视；
+  - 遭遇战大厅新增 `观战席 (全 AI)` 一键开关（支持 2–10 席全 AI 混战/分组，保护最少 2 席，主按钮切换为“开始观战”），将开箱默认收口为 1v1 `NORMAL` AI + `$4,000`，单机离线大厅去除联机“踢出”词统一显示“移除”，将外部 `.tmx` 输入收纳至 `MapPickerScreen` 可折叠底栏，并在地图预览支持点击出生点编号直切出生点与悬停高亮；
+  - 局内观战开放系统条 `8×`（`OfflineRate.OCTUPLE`，单帧上限 12 步且受主线程帧预算与仅观战双保险保护）、顶部视角热切器（`` ` ``/`0` 全图无迷雾与 `1–9` 单阵营实时战争迷雾）及左上可折叠经济/兵力对比条；支持左键只读检视任意阵营单位/建筑血量与生产/升级队列（不发 `SelectAction`、动作面板与队列槽点击/右键发令/小地图右键全部静默拒签，且观战态隐藏无用编组槽）。
+- **战场跟手度与视听降噪收口**：
+  - 修复 `Zoom-to-Cursor` 4 项细节：阻尼平滑缩放（`requestSmoothZoomAt` / `stepSmoothZoom`，`panBy`/`centerOn` 自动取消动量）、`pointerPosition == null` 实时鼠标/视口中心回退、对称 `overscrollFence` 边界钳制与防漂移、以及经由 `SandboxInput.scrolled` 的视口最右/底 1px 闭区间缩放（保持 `toWorld` 既有半开点击契约）；
+  - 落地第 0 渲染帧地面双环收缩指令波纹（`MOVE`/`ATTACK_MOVE`/`GUARD`/`RALLY`）、升级暗底槽 `1px` 细框血条/护盾条及 `Alt` 临时全显与 `HealthBarDisplayMode`（按需/始终）持久化设置；
+  - 在 `SoundPlayback` 落地跨帧最小重放冷却（默认 3 帧 / 3 步 / 45ms 墙钟）与同类事件并发声道上限（3 路 / 15 帧，记录 `sound-play-throttled` 诊断），消除大规模交火连帧爆音。
+- **桌面优先与 Android 外接键鼠自动接管**：
+  - 新增 `InputControlMode`（`AUTO`/`FORCE_TOUCH`/`FORCE_DESKTOP`）优先级矩阵与 JSON 持久化及设置页分段控件；
+  - 拆分静态平台身份 `isAndroidPlatform`（守护系统 `BACK` 键局内分层退栈与 Android `pause`/`resume` 镜头/GL 恢复）与动态 `effectiveTouchControls` / `touchControlsProvider`；在 `AndroidLaunchPlan` 与 `AndroidLauncher` 落地纯 JVM 可测 `AndroidExternalInputDetector` 与 `InputManager.InputDeviceListener`（经 `Gdx.app.postRunnable` 线程安全回传），Android 接入实体键鼠热切后 100% 隐藏虚拟摇杆、触控首点预览、固定空编组槽与触控调试热区并恢复桌面快捷键角标。
+
+### 技术
+
+- **回归单测、真 GL 原版素材实拍与双独立审阅**：
+  - 新增 `EngP024009SpectatorFeelAndAndroidKbMouseTest`（6 项无 GL 回归，含 `ADR-015` 人类局拒签、全图/单席只读检视非默认 `p2` AI 工厂生产队列、`Zoom-to-Cursor` 4 项与边缘 1px 经 `SandboxInput.scrolled` 缩放、第 0 帧波纹、音效冷却/并发上限与 Android 外接键鼠 `BACK` 键局内退栈）、`EngP024009AndroidExternalInputTest` 与 `EngP024009GlSpectatorAndFeelCaptureTest`（实拍 5 张 `1920×1080` 原版素材真 GL 图并核验稳态 HUD 零重排），同步 `EngP022005LobbyAndSandboxAiWiringTest`、`UiP004PackOptionsAndRealMapsTest`、`UiP004SkirmishLobbyTest` 与 `EngP023004HudDirtyGateAndDiagnosticsTest`；
+  - 通过全量 `:core:test`（471 套件 1,806/1,806）、`:client:test`（228 套件 809/809）、`:pc:test`（77 套件 271 用例 0 失败 3 跳过）、`:android:testDebugUnitTest`（2 套件 3/3）、`:android:assembleDebug`、`:android:verifySandboxHostChecks`（81 项宿主检查全过）及双根 `workspace_layout.py`（`core/navigation/**` 与锁定公开夹具零改动），经独立全新上下文真 GL 视觉审阅一次性 `APPROVE`（0 Blocking）与非作者代码整审返修复核 `APPROVE`（0 Blocking）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/.../sim/SimulationContracts.kt` / `WorldObservationBuilder.kt` / `PlayerObservationProjector.kt` / `SimulationContext.kt` | 新增 `SpectatorPlayerSummary`、受 `ADR-015` 强守卫的 `observeSpectatorFullMap`/`observeSpectatorScoreboard` 及全图观战只读队列投影 |
+| `Engine/client/.../SkirmishLaunchConfig.kt` / `SkirmishLobbyScreen.kt` / `MatchSlotTableView.kt` / `MapPickerScreen.kt` / `UiStrings.kt` | 开箱 1v1 默认、一键全 AI 观战席、去联机“踢出”词、外部 `.tmx` 收纳至 `MapPickerScreen`、出生点直点换位与 18 组双语词条 |
+| `Engine/client/.../OfflineStepClock.kt` / `InGameSimulationDriver.kt` / `MatchViewSnapshot.kt` / `SelectionController.kt` / `SandboxSession.kt` / `HudSidebarModel.kt` / `HudActionModels.kt` / `HudInMatchModalRenderer.kt` / `InGameHudOverlay.kt` / `InGameHudCoordinator.kt` / `InGameMatchScreen.kt` | 观战 `8×` 限帧推进、视角热切器、可折叠对比条、任意阵营只读血量/队列检视与全入口发令/队列取消静默隔离 |
+| `Engine/client/.../MapProjection.kt` / `SandboxInput.kt` / `MatchOrderDispatcher.kt` / `BattlefieldOverlayRenderer.kt` / `SandboxGraphics.kt` / `SoundPlayback.kt` | `Zoom-to-Cursor` 四项修复与边缘 1px 滚轮缩放、第 0 帧收缩波纹、暗底槽美化血条/`Alt` 全显与音效冷却/并发上限 |
+| `Engine/client/.../UserSettingsStore.kt` / `SettingsScreen.kt` / `ClientHostPort.kt` / `BootstrapScreen.kt` / `InGameShortcutRouter.kt` / `HudActionPanel.kt` / `HudControlGroupBar.kt` / `HudDebugOverlay.kt` / `Engine/android/.../AndroidLaunchPlan.kt` / `AndroidLauncher.kt` | `InputControlMode`/`HealthBarDisplayMode` 设置、`isAndroidPlatform` 与动态 `effectiveTouchControls` 拆分及 Android 外接键鼠热切监听 |
+| `Engine/client/src/test/.../EngP024009SpectatorFeelAndAndroidKbMouseTest.kt` / `Engine/pc/src/test/.../EngP024009GlSpectatorAndFeelCaptureTest.kt` / `Engine/android/src/test/.../EngP024009AndroidExternalInputTest.kt` | 新增观战/跟手度/Android 键鼠三端回归套件与 5 张 `1920×1080` 原版素材真 GL 实拍用例并同步既有基线测试 |
+
+## v0.8.7 (2026-12-03 08:35)
+
+### 新增
+
+- **常显全局待建蓝图与已毁残迹渲染**：
+  - 无论当前是否选中工兵，战场常显全部己方待建蓝图（半透明建筑贴图/线框、四角框与规划/分配中/在建态配色，高阶目标叠加琥珀金 `^^` 角标与选中双框，选中工兵或蓝图时绘制工兵到分配蓝图的虚线连线）；
+  - 为 `QueuedBuildGhostView` 透传 `blueprintId`，并在旧虚影贴图与线框渲染通道统一过滤 `blueprintId != null`，彻底消除选中工兵时与常显蓝图通道的双绘叠加；
+  - 战场常显极淡已毁已完工建筑残迹虚影，进入 `R` 重建模式时高亮为琥珀金色并支持 `C` 复合模板多建筑逐座绿/红预览与红/青/琥珀规划框选。
+- **严守空 HUD 留白纪律的 MDT 风格全局蓝图规划交互**：
+  - 新增纯领域零 GL 深模块 `BlueprintPlanningModel`：提供数据驱动反向升级图缓存、动态存活建造者可建并集、复合模板相对网格提取与逐座合法性/自重叠预览、蓝图/残迹命中查询及可回收工兵筛选；
+  - 新增 6 个无冲突离散热键：`B`（全局建造面板）、`Q`（单建筑吸管）、`C`（区域复制复合模板）、`R`（快速重建残迹）、`Delete` / `Backspace`（三态删除/取消在建返还/派可回收工兵 `Reclaim` 已完工建筑）；严守默认空选态零常驻建造栏留白，仅在有存活建造者时于资金行最右呈现轻量 `24×24` `B` 图标入口，显式打开全局建造面板（含 `重建 R` 与 `撤蓝图`）；
+  - 落地 `Shift+Q`/`Shift+C`/`Shift+R` 与预览态 `Tab` 实时切换高阶目标 ↔ 纯 T1 基座（顶部提示卡未悬停即同步 T1 标题与费用）、蓝图选中卡（与单位选区互斥，仅含 `取消蓝图 Del` 与 `复制 Q`）、可建建筑末尾 `复制 Q`（按 `isBlueprintPlaceableType` 门禁过滤 `commandCenter` 等不可建建筑）；
+  - 严格隔离加急与删蓝图语义：常规右键选工兵点蓝图直发 `ExpediteBlueprintAction`、规划态普通右键仅退出模式不误删蓝图；`Alt+右键` 拖拽框选在任意态批量撤销蓝图，单击在空选/放置态/仅工兵命中时秒删蓝图（仅工兵点空地或选中作战部队时保留七期 SP 编队行进）；`Delete`/`Backspace` 覆盖三态并过滤目标自身、静止建筑及 `canReclaim == false` 单位；
+  - 接入揭雾 `blueprint-invalidated-fog` 双语通知与消息流镜头跳转，在 `UiStrings.kt` 补齐 23 组中英对称 `bp.*` 键（0 死键）及 `ESC` 分层退栈。
+
+### 技术
+
+- **回归单测、真 GL 原版素材实拍与双独立审阅**：
+  - 新增 `EngP024008BlueprintRenderingAndMdtToolsTest`（6 项无 GL 回归，覆蓋 `B`/`Q`/`C`/`R`/`Tab`/`Alt+右键`/`Delete` 三态、B-1 防双绘、B-2 门禁过滤 `commandCenter`、B-3 跳过不可回收维修机及 A-1~A-3 收口）与 `EngP024008GlBlueprintCaptureTest`（实拍 5 张 `1920×1080` 原版素材真 GL 图并核验稳态 HUD 零重排/零构造），同步更新 `EngP018007HotkeysWireframesSettlementAndFeedTest` 与 `UiHudBuildingStockpileStatesTest` 基线；
+  - 通过全量 `:client:test`（227 套件 803/803，0 失败）、`:pc:test`（76 套件 270 用例 0 失败 3 跳过）、`:android:testDebugUnitTest`（1 套件 2/2）及双根 `workspace_layout.py`（`Engine/core/**` 与锁定公开夹具零改动），经独立全新上下文真 GL 视觉审阅一次性 `APPROVE`（0 Blocking）与非作者代码整审返修复核 `APPROVE`（0 Blocking）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/client/.../BlueprintPlanningModel.kt` | 新增纯领域零 GL 深模块：反向升级图、动态全局建造清单、复合模板提取/预览、蓝图/残迹查询与可回收工兵筛选 |
+| `Engine/client/.../BattlefieldOverlayRenderer.kt` / `TacticalBattlefieldOverlay.kt` | 新增常显待建蓝图/高阶 `^^` 角标/工兵虚线/已毁残迹/复合模板预览与规划框选，旧虚影通道过滤 `blueprintId != null` 防双绘 |
+| `Engine/client/.../InGameHotkeys.kt` / `SandboxInput.kt` | 新增 `B`/`Q`/`C`/`R`/`Del`/`Backspace` 热键、5 种蓝图规划态、`Tab` 切 T1、`Shift+Q/C/R` 与 `Alt+右键` 消歧 |
+| `Engine/client/.../MatchViewSnapshot.kt` / `SelectionController.kt` / `MatchOrderDispatcher.kt` / `SandboxSession.kt` | 新增 `selectedBlueprintId`、`hasAliveBuilder`、蓝图预览/放置/取消/加急/重建与 `deleteSelected` 三态派单 |
+| `Engine/client/.../HudActionModels.kt` / `HudSidebarModel.kt` / `HudSidebarRenderer.kt` / `InGameHudOverlay.kt` | 新增资金行最右 `24×24` `B` 入口、显式全局建造面板、精简蓝图选中卡与可建建筑 `复制 Q`（含 `isBlueprintPlaceableType` 门禁） |
+| `Engine/client/.../TargetModeCardProjector.kt` / `HudCommandDispatcher.kt` / `InGameHudCoordinator.kt` / `InGameShortcutRouter.kt` / `InGameSimulationDriver.kt` / `InGameMatchScreen.kt` / `UiStrings.kt` | 接入蓝图顶部提示卡（含悬停前 T1 同步）、`ESC` 分层退栈、揭雾失效双语通知与 23 组中英 `bp.*` 文案 |
+| `Engine/client/src/test/.../EngP024008BlueprintRenderingAndMdtToolsTest.kt` / `Engine/pc/src/test/.../EngP024008GlBlueprintCaptureTest.kt` | 新增 6 项蓝图交互回归与 5 张 `1920×1080` 原版素材真 GL 实拍用例并同步既有热键/HUD 基线测试 |
+
+## v0.8.6 (2026-12-03 07:43)
+
+### 新增
+
+- **主流 RTS 群选与 HUD `typeChips` 过滤交互**：
+  - 战场选择拉齐主流 RTS 修饰键：`Shift+左键单击` 切换增减、`Shift+左键框选` 追加、`Ctrl+左键单击` 与 `左键双击` 选中同屏同类己方单位（叠加 `Shift` 追加同类），在 `MapGesture.begin` 成功后于按下态采样修饰键避免抬键误判；
+  - 侧栏类型芯片 `typeChips` 接入 `TypeChipActor`：`左键单击` 切换主选单位（不改选区）、`Ctrl+左键` 与 `双击标签` 仅保留该类型、`Shift+左键` 与 `右键单击` 从选区移出该类型、触控端长按 `0.45s` 移出（拖拽离开边界即取消长按，按下态采样 `Ctrl`/`Shift`）。
+- **多选同类工厂同步排单、统一集结点与单厂队列取消**：
+  - 多选多座同类生产工厂时，左键点击 1 次生产键按确定性顺序向全部兼容工厂各排 `1` 辆；余额仅够部分工厂时按预检逐座排队并在资金不足下一座时立即 `break`（不向核心提交多余必败 `ProduceAction`），仅弹 `1` 次警告且不触发重复 `UI_ERROR` 音效；
+  - 右键生产动作键对称取消全部选中工厂各 `1` 项，侧栏主选厂队列槽点击透传 `singleFactoryOnly = true` 仅取消主选厂；动作键角标显示全部选中工厂合计排队数（队列行维持主选厂进度）；右键地面与 `setRally` 动作支持全部选中工厂统一设置/清除集结点（已排除挂载模块与未完工建筑）。
+- **高频 RTS 战术快捷闭环与闲置建造者角标**：
+  - 新增热键与逻辑：`.`（`SELECT_IDLE_BUILDER`）循环选中并居中下一个闲置建造者，左上系统栏旁新增零分配计数的轻量化琥珀色角标“闲置建造者 N · .”且与窄屏自动隐藏条件同源对齐；
+  - 新增 `F2`（`SELECT_ALL_COMBAT`）一键全选己方存活且已完工可移动作战单位（自动排除建造者、无武装纯辅助与建筑）；
+  - 新增 `D`（`HOLD_POSITION`）与共用命令行自适应 5 键第 5 键“坚守”（`rw-hold` 图标 + 激活态高亮），直连核心 `HoldPositionAction`；
+  - 编组热键增强：双击或重按当前激活编组自动居中镜头、`Shift+Ctrl+数字` 追加编组、`Alt+Ctrl+数字` 剥离并转入目标编组（Steal）。
+
+### 技术
+
+- **回归单测、真 GL 原版素材实拍与双独立审阅**：
+  - 新增 `EngP024007RtsSelectionMultiFactoryAndHotkeysTest`（5 项核心场景，含 `InGameSimulationDriver(development = true)` 观测消费链校验与 `TypeChipActor` 拖出/提前松键回归）与 `EngP024007GlRtsHudCaptureTest`（实拍 4 张 `1920×1080` 原版素材真 GL 图并核验稳态 HUD 零重排/零构造/零 `toFront`），在 `Engine/pc/build.gradle.kts` 透传 `eng.p024.*`/`eng.p023.*` 测试系统属性并同步既有热键/编组/图标基线测试；
+  - 通过全量 `:client:test`（226 套件 797/797，0 失败）、`:pc:test`（75 套件 269 用例 0 失败 3 跳过）、`:android:testDebugUnitTest`（1 套件 2/2）及双根 `workspace_layout.py`（`Engine/core/**` 与锁定公开夹具零改动），经独立全新上下文真 GL 视觉审阅与非作者代码整审双双返修复核 `APPROVE`（0 Blocking）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/client/.../InGameHotkeys.kt` | 新增 `HOLD_POSITION` (`D`)、`SELECT_IDLE_BUILDER` (`.`)、`SELECT_ALL_COMBAT` (`F2`) 三项无冲突热键 |
+| `Engine/client/.../SelectionState.kt` | 新增 `filterRetain`/`filterRemove`/`stealGroup` 并支持双击与重按当前编组居中 |
+| `Engine/client/.../SelectionController.kt` | 新增 `stealGroup`、类型过滤、零分配 `idleBuilderCount` 循环与 `selectAllCombatUnits` |
+| `Engine/client/.../ActionPresentation.kt` | 多选兼容工厂聚合生产排队徽标并支持任一选中厂存在集结点可清除（过滤未完工与挂载体） |
+| `Engine/client/.../MatchOrderDispatcher.kt` | 实现多厂同步排单（含余额预检防重复拒绝）、对称/单厂取消、多厂统一集结点与 `holdPosition` |
+| `Engine/client/.../MatchViewSnapshot.kt` / `SandboxSession.kt` | 透传 `idleBuilderCount`、`canHoldPosition`、`isHoldPositionActive`、`cancelProduction(singleFactoryOnly)` 等接口 |
+| `Engine/client/.../SandboxInput.kt` | 拉齐 `Shift`/`Ctrl`/双击战场选区、追加/Steal 编组与 `.` / `F2` / `D` 热键 |
+| `Engine/client/.../UnitSpecialActionProjector.kt` / `HudCommandDispatcher.kt` | 共用命令行接入第 5 键“坚守”与多厂部分缺钱单次警告提示 |
+| `Engine/client/.../HudSidebarModel.kt` / `HudInMatchModalRenderer.kt` / `InGameHudOverlay.kt` / `InGameHudCoordinator.kt` / `InGameMatchScreen.kt` | 接入 `TypeChipActor`（左/右/Ctrl/Shift/双击/触控长按）、左上闲置建造者角标（窄屏隐藏同源对齐）与主选厂队列单厂取消 |
+| `Engine/client/.../InGameSimulationDriver.kt` / `UiStrings.kt` | 开放 `syncHudEventsFromSession` 为 `internal` 供无 GL 观测链测试，补齐中英双语键 |
+| `Engine/pc/build.gradle.kts` | `tasks.test` 自动透传 `eng.p024.*` / `eng.p023.*` 属性至 forked test JVM |
+| `Engine/client/src/test/.../EngP024007RtsSelectionMultiFactoryAndHotkeysTest.kt` | **新增** — RTS 群选、`typeChips`、多厂同步/单厂取消/部分缺钱、`InGameSimulationDriver`、编组增强与 `.`/`F2`/`D` 全覆盖回归 |
+| `Engine/pc/src/test/.../EngP024007GlRtsHudCaptureTest.kt` | **新增** — 真 GL 稳态脏检门禁与 4 张 `1920×1080` 原版素材视觉实拍 |
+| `Engine/client/src/test/.../*`（6 个既有测试文件） | 同步 15 键热键表、`rw-hold` 图标清单、5 键自适应共用命令行与编组重按居中基线 |
+
+## v0.8.5 (2026-12-03 06:48)
+
+### 架构改进
+
+- **客户端 7 大巨无霸深模块拆解（12,648 → 6,652 行，主文件净收敛 47.4%，新增 22 个高内聚深模块，零 `Engine/core/**` 改动与零 `DrawnAction`/HUD 脏检回归）**：
+  - **`BootstrapScreen.kt`（2,721 → 1,625 行）**：抽离 `ClientThemeAndFontController`（主题合成、FreeType 字体防抖重建、Skin 构建与图标图集热替换）、`PackSettingsController`（资源包与内容包双栏投影、排序/启停/选项持久化、启动对账及原版游戏目录探测）与 `MatchLaunchCoordinator`（内容资格异步预检、开局/重开/退出加载状态机与三类起局配置映射）；
+  - **`InGameMatchScreen.kt`（2,728 → 1,734 行）**：抽离 `InGameSimulationDriver`（步进时钟/镜头/音效/结算单帧驱动）、`InGameHudCoordinator`（完整保留 `ENG-P023-004` 双层 HUD 脏检、`HudLayoutDirtyKey`/`HudZOrderKey` 与双结构签名）、`InGameShortcutRouter`（预舞台悬停、`ESC/BACK` 退栈与 `F3` 调试键，并经整审加固 `ClientHostPort` 显式委托零遮蔽）与 `HudCommandDispatcher`；
+  - **`SandboxGraphics.kt`（1,620 → 573 行）**：抽离 `BattlefieldAtlasLoader`（图集打包与复合图标构建）、`TerrainCacheRenderer`（静态 `SpriteCache` 分块缓存与迷雾遮罩纹理同步）与 `MinimapRenderer`（小地图布局、脏块同步与单位/视口框绘制）；
+  - **`SandboxSession.kt`（1,456 → 837 行）**：抽离 `SandboxCheatsBridge`、`SelectionController`（单选/框选/双击同类/编组/主选与过滤）与 `MatchOrderDispatcher`（全量战术/生产/建造派单门面）；
+  - **HUD 三件套（`InGameHudOverlay` 1,385 → 617 行、`HudActionModels` 1,377 → 391 行、`HudActionPanel` 1,361 → 875 行）**：抽离零 GL 依赖的 `HudOverlayLayoutEngine`、`HudActionGridLayout`、`HudActionTooltipBuilder`（消除 6 处重复构表并保持 `withLazyTooltip` 懒构造）、三大领域投影器（`ProductionBuildActionProjector` / `UnitSpecialActionProjector` / `TargetModeCardProjector`）与薄 GL 渲染适配器（`HudSidebarRenderer`、`HudInMatchModalRenderer`、`HudActionKeyRenderer`，消除目标模式卡重复 `wrapText`）。
+
+### 技术
+
+- **无 GL 深模块切缝单测与全矩阵回归**：新增 `EngP024006ClientDeepModuleSeamTest`（6 项零 GL 依赖用例），覆盖 `HudOverlayLayoutEngine` 空选折叠/多类型芯片换行/队列槽与弹窗几何、`HudActionGridLayout` 自适应网格/滚动分界/弹窗避让、`HudActionTooltipBuilder` 战斗与缺钱行构表、`HudActionKeyModel` 懒构表门禁及 `InGameMatchScreen` 匿名 `InGameShortcutHost` 3 步 `ESC` 退栈零自递归回归。通过全量 `:client:test`（225 套件 792/792，含 `EngP023004HudDirtyGateAndDiagnosticsTest`）、`:pc:test`（74 套件 268 用例 0 失败，含 `EngP023004GlHudVisualCaptureTest`）、`:android:testDebugUnitTest`、`:android:verifySandboxHostChecks`（59+263+11+81 项宿主检查全过）及双根 `workspace_layout.py`（`Engine/core/**` 与锁定公开夹具零改动），经独立全新上下文非作者代码整审返修复核 `APPROVE`（0 Blocking）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/client/.../BootstrapScreen.kt` | 2,721 → 1,625 行 — 瘦身为薄应用壳并委托主题字体、包设置与开局加载三大深模块 |
+| `Engine/client/.../ClientThemeAndFontController.kt` | **新增** — 主题合成、FreeType 字体防抖重建、Skin 构建与图标图集热替换 |
+| `Engine/client/.../PackSettingsController.kt` | **新增** — 资源包/内容包双栏投影、排序启停选项持久化、启动对账与原版目录探测 |
+| `Engine/client/.../MatchLaunchCoordinator.kt` | **新增** — 内容资格预检、异步加载状态机、取消回滚与起局配置映射 |
+| `Engine/client/.../InGameMatchScreen.kt` | 2,728 → 1,734 行 — 委托帧驱动、HUD 脏检协调、快捷键路由与命令分发四大深模块 |
+| `Engine/client/.../InGameSimulationDriver.kt` | **新增** — 单帧步进时钟、镜头、音效与结算驱动 |
+| `Engine/client/.../InGameHudCoordinator.kt` | **新增** — 双层 HUD 脏检、结构签名与 Z-Order 门禁协调器 |
+| `Engine/client/.../InGameShortcutRouter.kt` | **新增** — 预舞台悬停、`ESC/BACK` 分层退栈与 `F3` 调试键路由 |
+| `Engine/client/.../HudCommandDispatcher.kt` | **新增** — HUD 通用/专属/挂载槽命令统一分发 |
+| `Engine/client/.../SandboxGraphics.kt` | 1,620 → 573 行 — 委托图集加载、地形分块缓存与小地图三大深模块 |
+| `Engine/client/.../BattlefieldAtlasLoader.kt` | **新增** — 战场图集打包与复合图标构建 |
+| `Engine/client/.../TerrainCacheRenderer.kt` | **新增** — 静态 `SpriteCache` 分块缓存与迷雾纹理同步 |
+| `Engine/client/.../MinimapRenderer.kt` | **新增** — 小地图布局、脏块同步与单位/视口框绘制 |
+| `Engine/client/.../SandboxSession.kt` | 1,456 → 837 行 — 委托作弊桥接、选区控制与派单门面三大深模块 |
+| `Engine/client/.../SandboxCheatsBridge.kt` | **新增** — 沙盒作弊与测试命令桥接 |
+| `Engine/client/.../SelectionController.kt` | **新增** — 单选、框选、双击同类、编组与主选控制 |
+| `Engine/client/.../MatchOrderDispatcher.kt` | **新增** — 战术、生产、建造与升级统一派单门面 |
+| `Engine/client/.../InGameHudOverlay.kt` | 1,385 → 617 行 — 委托纯布局引擎与侧栏/弹窗薄 GL 渲染器 |
+| `Engine/client/.../HudOverlayLayoutEngine.kt` | **新增** — 零 GL 侧栏/芯片/队列槽/弹窗纯几何引擎 |
+| `Engine/client/.../HudSidebarRenderer.kt` | **新增** — 右侧栏薄 GL 渲染适配器 |
+| `Engine/client/.../HudInMatchModalRenderer.kt` | **新增** — 系统栏、提示条、菜单与暂停卡薄 GL 渲染适配器 |
+| `Engine/client/.../HudActionModels.kt` | 1,377 → 391 行 — 委托统一 Tooltip 构造器与三大领域动作投影器 |
+| `Engine/client/.../HudActionTooltipBuilder.kt` | **新增** — 零 GL 统一动作 Tooltip 与缺钱警告构表器 |
+| `Engine/client/.../ProductionBuildActionProjector.kt` | **新增** — 生产与建造动作键零 GL 投影器 |
+| `Engine/client/.../UnitSpecialActionProjector.kt` | **新增** — 通用命令、升级、挂载槽与自定义动作零 GL 投影器 |
+| `Engine/client/.../TargetModeCardProjector.kt` | **新增** — 战场顶中目标模式提示卡零 GL 投影器 |
+| `Engine/client/.../HudActionPanel.kt` | 1,361 → 875 行 — 委托纯网格布局引擎与动作键薄 GL 渲染器 |
+| `Engine/client/.../HudActionGridLayout.kt` | **新增** — 零 GL 自适应命令网格、双列滚动与弹窗边界引擎 |
+| `Engine/client/.../HudActionKeyRenderer.kt` | **新增** — 动作键、悬停 Tooltip 与目标模式卡薄 GL 渲染器 |
+| `Engine/client/src/test/.../EngP024006ClientDeepModuleSeamTest.kt` | **新增** — 6 项无 GL 深模块布局/懒构造/宿主退栈零自递归回归单测 |
+
+---
+
+## v0.8.4 (2026-12-03 05:59)
+
+### 新增
+
+- **异构多建造者全局确定性协同调度（`BlueprintWorkScheduler`、`SimulationContext`、`CandidateStep`）**：
+  - 新增纯数据驱动的 `BlueprintWorkScheduler`：依据建筑真实建速与价格动态计算目标工兵数 `computeTargetBuilders`（轻型 T1 非厂建筑 `<$2000`/`<=25s` = 1 人、常规 T1 厂房 = 2 人、重型/T2/T3/实验/高价战略 `>=$10,000` = 3–4 人，零硬编码单位 ID），并在每步单位循环前按 `blueprintPool.revision` 变动或 4 步慢频节拍触发调度；
+  - 落地三阶段确定性异构分流：Phase 1 高阶直建者按自身单产能优先认领 1 张最近高阶蓝图绝不吞单；Phase 2 无主蓝图 `0 -> 1` 全局最近合法配对并行铺开（20+1 名工兵对 80 张 T2 蓝图首拍即铺开 21 张不同工地）；Phase 3a 按缺口比例补齐各蓝图 `targetBuilders`，Phase 3b 仅将富余闲置工兵增援 `targetBuilders >= 3` 重型大建筑；
+  - 严格执行两档征召半径（`DIRECT_BUILDER = 1000px`、`GLOBAL_PLAN = 2600px`）、按 `ADR-015` 玩家授权地形做步长 1 对称可达性校验（覆盖陆建海厂与水建岸边）及 SHA-256 确定性 `nonce` 分配；永不拉走 `Guard`/`Patrol`/非空队列/`HoldPosition` 或处于 3s 手动撤离冷却期（含长距离手动 `MOVE` 抵达刷新保底冷却）的建造者，混合 `Shift` 队列中已完成蓝图自动跳过续跑。
+- **自适应前驱落地、自动升级链与落地友军让位（`MatchRuleEngine`、`BuildingWork`、`MutableRuntimeState`、`CommandDispatcher`）**：
+  - 高阶蓝图支持自适应前驱落地：高阶建造者直接落地 T2/T3 实体，低阶建造者落地其最高可直建前驱并在 `MatchRuleEngine` 自动挂接剩余有序 `autoUpgradeChain`；前驱完工后 `advanceAutoUpgradeChain` 走正常 `OrdinaryUpgrades.request` 扣费与升级时长逐级升至目标形态，余额不足保留待升并在资金恢复后自动触发，手动 `UpgradeAction`/`CancelUpgradeAction` 清空剩余链；同步补齐 `BuildingWork.canContinue` 与 `ResumeConstructionAction` 的 `OrdinaryUpgrades.canContinueTarget` 校验，确保普通建造者自动转 `CONSTRUCT` 或手动续建均可无报错、不重复扣费地协同推进高阶在建实体；
+  - 落地占位检测 `checkAndYieldTouchdownBlockers` 绑定 `(touchdownYieldWaitBlueprintId, touchdownYieldWaitStartStep)` 并在全部退出/转正/取消/改令路径统一调用 `resetTouchdownYieldWait()`（零新增 `MutableUnit` 实例字段，保持 `35 <= 36`）；同蓝图协建同伴自动豁免防自卡，占地内空闲可控友军通过连通且直连无障的 `sampleYieldEscapePosition`（清旧移动/攻击态）自动让位，敌军或不可让位占位持续 5s（300 步）后自动取消蓝图并发 `blueprint-cancelled`；
+  - 在 `AiEconomyBudget`、`AiEconomyExpansionPolicy`、`AiRosterIndex`、`AiFactoryProductionDirector` 与 `BasicSkirmishAiController` 接入蓝图池共享去重预留、未认领蓝图计数、复用 `roster.builderTypeIds` 与淘汰早退（`AiConstructionDispatcher` 保持 `BuildAction` 以守护九期完赛矩阵与既有单测零漂移）。
+
+### 技术
+
+- **异构调度、自动升级链、友军让位与确定性回归单测及全量验证**：新增 `EngP024005BlueprintSchedulingAndAutoUpgradeTest`（8 项）覆盖 1 高阶+20 普通工兵 vs 80 张 T2 蓝图异构并行/自动升级/高阶阵亡不死图、轻重建筑 `targetBuilders` 分档与手动加急突破上限、`Guard`/`Patrol`/撤离冷却保护与两档征召半径/`Shift` 混合队列、空闲友军自动让位与敌军 5s 超时取消、跨蓝图计时复位/紧邻墙体连通脱困/大建筑双协建同伴豁免、自动升级链资金不足保留与手动取消清空、低阶工兵自动/手动协同完成已落地 T2 实体单次扣费，以及同种子 100% 位级一致与 `AiEconomyBudget` 去重预留；同步修正 `EngP024004BlueprintPoolFogInvalidationAndHoldTest` 孤儿工兵清理断言仅在重叠蓝图消失当拍检查。通过全量 `:core:test`（471 套件 1,806/1,806，含 `NavigationModuleArchitectureGuardTest`、`BatchScenarioWorkerParityTest` 与全套九期 AI 完赛/梯度测试）、`:client:compileKotlin`、`:pc:compileKotlin`、`quick_test --dev-ab --suite production-combat`（15/15 `dev-ab` 零漂移，`rocks-small-100` 稳态 `271 KB/step` / `P50 177 KB/step` / `40ms GC`）与双根 `workspace_layout.py`（`core/navigation/**` 与公开锁定夹具零改动），经独立全新上下文非作者代码整审返修复核 `APPROVE`（0 Blocking / 0 Advisory）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/.../sim/BlueprintWorkScheduler.kt` | **新增** — 数据驱动 `computeTargetBuilders`、三阶段确定性异构调度、两档征召半径、对称可达校验与落地友军让位/同伴豁免 |
+| `Engine/core/.../sim/MutableRuntimeState.kt` | `BuilderRuntime` 新增撤离冷却、蓝图绑定让位计时与 `autoUpgradeChain` 及 `resetTouchdownYieldWait()`（零新增 `MutableUnit` 字段） |
+| `Engine/core/.../sim/CandidateStep.kt` | `StepState` 记录 `lastScheduledBlueprintRevision` 并在 `prepareForRecycle` 复位 |
+| `Engine/core/.../sim/StepRuntimeAccess.kt` | 暴露 `checkTouchdownBlockers` 与 `clearBuilderBlueprintTasks` 供落地让位与超时清理调用 |
+| `Engine/core/.../sim/BuildingWork.kt` | 补齐 `canContinue` 与 `ResumeConstructionAction` 的跨阶协建校验，接通落地让位检查与全退出路径计时复位 |
+| `Engine/core/.../sim/MatchRuleEngine.kt` | 落地挂接与推进 `autoUpgradeChain`、手动升级/取消清空链、5s 超时取消蓝图及转正计时复位 |
+| `Engine/core/.../sim/SimulationContext.kt` | 步前接入 `blueprintScheduler.scheduleStep`、各建筑分支推进 `advanceAutoUpgradeChain` 与清理计时复位 |
+| `Engine/core/.../sim/CommandDispatcher.kt` | 手动撤离与长距离手动 `MOVE` 抵达刷新建造者 3s 冷却，手动建造/加急清冷却与让位计时 |
+| `Engine/core/.../ai/AiEconomyBudget.kt` | 接入 `observation.constructionBlueprints` 按 `blueprintId` 共享去重预留并纳入未认领蓝图 |
+| `Engine/core/.../ai/AiEconomyExpansionPolicy.kt` | 结合未认领蓝图计数防止同类型重复铺图 |
+| `Engine/core/.../ai/AiRosterIndex.kt` | 补充不可变 `builderTypeIds` 角色集合供工厂导演复用 |
+| `Engine/core/.../ai/AiFactoryProductionDirector.kt` | 复用 `roster.builderTypeIds` 消除重复构造建造者集合 |
+| `Engine/core/.../ai/BasicSkirmishAiController.kt` | 玩家淘汰状态早退跳过后续 AI 规划 |
+| `Engine/core/src/test/.../sim/EngP024004BlueprintPoolFogInvalidationAndHoldTest.kt` | 收紧 `bOrphan` 清理断言至重叠蓝图移除当拍，避免与 `005` 合法再分配误冲突 |
+| `Engine/core/src/test/.../sim/EngP024005BlueprintSchedulingAndAutoUpgradeTest.kt` | **新增** — 80 座 T2 异构压测、分档与加急、冷却与 `Shift` 队列、友军让位与 wall/同伴回归、自动升级链与 T2 协建 8 项单测 |
+
+---
+
+## v0.8.3 (2026-12-03 05:09)
+
+### 新增
+
+- **玩家级全局待建蓝图池与数据驱动反向升级图（`ConstructionBlueprintPool`、`Commands`、`CommandDispatcher`、`PlayerObservationModel`）**：
+  - 在 `StepState` 挂载不可变 COW `ConstructionBlueprintPool`（带单调 `revision`、`StepState.fork` 零拷贝、异常原子回滚与 `StepState.validate` 不变量守护），每张 `ConstructionBlueprint` 记录唯一 `blueprintId`、`ownerPlayerId`、对齐网格坐标 `position`、目标形态 `desiredTypeId`、由内容定义反向升级图零硬编码预推导的有序前驱链 `upgradeChainFromRoot`（过滤降级退款边并按最深可直建根收敛，带 `@Volatile` 引用身份无锁快径）、征召范围档位（`DIRECT_BUILDER` / `GLOBAL_PLAN`）及 `createdAtStep`；
+  - 新增 `PlaceBlueprintAction`（支持单张与局部冲突自动跳过的批量下单，规划态不预扣费、严守 `ADR-015` 黑雾零透视）、`CancelBlueprintAction`（支持按 ID 与世界矩形批量秒删并清建造者关联任务）、`ExpediteBlueprintAction`（按统一 `unknown-blueprint` 消除跨玩家存在性侧信道，依据 `canConstruct` 选择工兵最高可直建前驱压入带 `blueprintId` 的 `BUILD` 任务，并对齐满队事件与空队清理）及 `RebuildDestroyedAction`（支持按 ID/区域与 `forceBaseTier` 切纯 T1 还原为常规蓝图）；
+  - 将己方蓝图（含 `desiredDef`/`rootDef` 占地并集）接入 `PlayerObservation.previewConstruction` 防自重叠校验，并在 `PlayerObservation` 仅向己方投影 `constructionBlueprints` 与 `destroyedBuildings`（敌方一律为空，`blueprint-*` 事件通过 `ownerOfBlueprintId` 严格限本人可见，`PlayerObservationKey` 与 `cachedIfUnchanged` 纳入双修订号）。
+- **迷雾揭示 `O(Δ)` 当拍即时失效与已毁建筑残迹（`SimulationContext`、`MatchRuleEngine`、`DestroyedBuildingLog`、`CombatSimulation`）**：
+  - 在 `MatchRuleEngine.prepareAutomaticKnowledge` / `prepareBuildings` 收集本步知识或建筑知识变动玩家集，挂载于 `SimulationContext` `stageKnowledge` + `stageBuildings` 之后（及手动 `acceptVisibleTerrain` 路径）仅对受影响玩家执行 `O(|blueprints| × |footprint|)` 复检；凡已揭示地形证实静态地形非法（海厂压陆地、矿机无矿池、`isFoundationBlocked`）或已被已知不可重叠建筑占据者，当拍自动移除蓝图、清理建造者关联任务与孤儿路由并推送仅所属玩家可见的 `blueprint-invalidated-fog` 事件；
+  - 新增不可变 COW `DestroyedBuildingLog`（单玩家默认上限 64 条 FIFO 裁剪），仅在 `CombatSimulation.processDeath` 记录己方已完工建筑遭敌方摧毁的位置与被毁前 `typeId`（自动排除主动回收、取消施工、未完工工地被毁、盟友误伤与投降淘汰扫荡），在原位落建、覆盖蓝图、重建转蓝图、揭雾证实地形非法或玩家淘汰时自动清理；实体落地覆盖己方重叠蓝图时同步切换同蓝图协建工兵为 `CONSTRUCT` 并清理其余被移除蓝图工兵的队首路由与施工态。
+- **原地坚守战术姿态（`HoldPositionAction`、`MutableRuntimeState`、`TacticalTaskDriver`、`SimulationContext`）**：
+  - 新增 `HoldPositionAction`、`MutableUnit.holdPosition`（复用 `stateFlags` bit 3 `FLAG_HOLD_POSITION`，守住 `<= 36` 字段门禁）与 `UnitObservation.holdPosition`（敌方观测脱敏为 `false`，事件 `hold-position-enabled` 限本人可见）；
+  - 生效时清除路由与任务队列，在 `canDisplaceInContact` 锚定防友军推挤、在 `TacticalTaskDriver.updateAttackRoute` 阻断射程外追击，同时保持有效视野与射程内自动开火及手动点杀；下达 `Move` / `AttackMove` / `Patrol` / `Guard` / `Stop` / 建造维护装卸与加急指令时自动解除。
+
+### 技术
+
+- **蓝图池、揭雾当拍失效、残迹边界与原地坚守单测及全量回归**：新增 `EngP024004BlueprintPoolFogInvalidationAndHoldTest`（9 项）覆盖数据驱动反向升级链推导、黑雾海厂/无矿池矿机/隐藏敌建筑揭雾当拍失效（含盟友共享视野）、蓝图防自重叠与 `previewConstruction` 联动 / 批量局部跳过 / 故障注入 100% 原子回滚、跨玩家加急存在性零侧信道、双工兵加急落地转 `CONSTRUCT` 与重叠直建清理孤儿路由、仅敌毁已完工建筑写残迹 / 64 条 FIFO / 投降扫荡排除 / `forceBaseTier` 重建及 `HoldPosition` 射程内开火 / 射程外不追 / 抗友军推挤 / 移动自动解除。通过全量 `:core:test`（470 套件 1,798/1,798，含 `NavigationModuleArchitectureGuardTest` 与 `CoreSeamAndLazyObservationTest`）、`:client:compileKotlin`、`:pc:compileKotlin`、`quick_test --dev-ab --suite content-movement-knowledge`（15/15 `dev-ab` 零漂移，`rocks-small-100` 稳态 `271 KB/step` / `P50 177 KB/step`）与双根 `workspace_layout.py`（`core/navigation/**` 与公开锁定夹具零改动），经独立全新上下文非作者代码整审返修复核 `APPROVE`（0 Blocking / 0 Advisory）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/.../sim/ConstructionBlueprintPool.kt` | **新增** — 不可变 COW 蓝图池、数据驱动反向升级图推导（无锁身份快径）与 `ADR-015` 迷雾安全选址校验 |
+| `Engine/core/.../sim/DestroyedBuildingLog.kt` | **新增** — 不可变 COW 已毁已完工建筑残迹日志（单玩家 64 条 FIFO 裁剪与占地重叠清理） |
+| `Engine/core/.../sim/Commands.kt` | 新增 `PlaceBlueprintAction`、`CancelBlueprintAction`、`ExpediteBlueprintAction`、`RebuildDestroyedAction`、`HoldPositionAction` |
+| `Engine/core/.../sim/SimulationContracts.kt` | `UnitTask` 新增可选 `blueprintId: String? = null` |
+| `Engine/core/.../sim/MutableRuntimeState.kt` | `MutableUnit` 在 `stateFlags` 复用 bit 3 增加 `holdPosition`（零新增字段） |
+| `Engine/core/.../sim/ObservationModel.kt` | `UnitObservation` 新增 `holdPosition: Boolean = false` |
+| `Engine/core/.../sim/CandidateStep.kt` | `StepState` 挂载蓝图池与残迹日志（含 `prepareForRecycle` 与 `validate`），知识/建筑提交记录变动玩家集 |
+| `Engine/core/.../sim/PlayerObservationModel.kt` | `PlayerObservation` 投影 `constructionBlueprints` / `destroyedBuildings` 并在 `previewConstruction` 并入蓝图防自重叠 |
+| `Engine/core/.../sim/PlayerObservationProjector.kt` | 缓存键纳入蓝图/残迹双修订号、`holdPosition` 敌方脱敏与 `blueprint-*` 所属玩家隔离 |
+| `Engine/core/.../sim/WorldObservationBuilder.kt` | 观测构建与单玩家/赛后投影传递 `holdPosition`、蓝图与残迹及其修订号 |
+| `Engine/core/.../sim/CommandDispatcher.kt` | 落地四项玩家级蓝图命令、`HoldPositionAction` 与移动/建造自动解除 `holdPosition` |
+| `Engine/core/.../sim/CombatSimulation.kt` | `processDeath` 仅记录敌毁已完工建筑至 `DestroyedBuildingLog` |
+| `Engine/core/.../sim/MatchRuleEngine.kt` | 收集变动玩家集、落地清理残迹/蓝图与协建转 `CONSTRUCT` 及孤儿路由清理、淘汰清理 |
+| `Engine/core/.../sim/SimulationContext.kt` | 挂接揭雾 `O(Δ)` 当拍蓝图/残迹失效复检、`canDisplaceInContact` 锚定与 `currentRecordingStepIndex` |
+| `Engine/core/.../sim/TacticalTaskDriver.kt` | `updateAttackRoute` 阻断 `holdPosition` 单位射程外追击 |
+| `Engine/core/.../sim/StepRuntimeAccess.kt` | 暴露 `currentRecordingStepIndex` 供战斗死亡精确记录步号 |
+| `Engine/core/src/test/.../sim/EngP024004BlueprintPoolFogInvalidationAndHoldTest.kt` | **新增** — 蓝图池、揭雾当拍失效、反侧信道、残迹边界、协建/孤儿路由与 `HoldPosition` 9 项单测 |
+
+---
+
+## v0.8.2 (2026-12-03 04:33)
+
+### 体验优化
+
+- **视野判空 `O(1)` 零分配化与 `sim.vision` / 建筑知识增删尖刺收敛（`VisionCoverage`、`AutomaticVision`、`MatchRuleEngine`）**：
+  - 在 `VisionCoverage` 维护 `positiveCount` 并在 `VisionCoverage` / `VisionArea` / `VisionSnapshot` 暴露 `O(1)` 零分配 `isEmpty()`，替换 `PlayerObservationProjector` 仅因判空触发的 `effectiveCells.isEmpty()` 全图双扫与 `IntArray` 分配；将 `VisionCoverage.Editor` 改用原始开放寻址 `Int -> IntArray` 表消除 `Integer` 装箱；
+  - `AutomaticVision.projectPreQuantized` 新增按稳定单位键（`"u:<unitId>"` / `"t:<idx>"` 互不相交命名空间）增量追踪，单单位生灭不再退化为双全量 `HashMap` 与全盘重扫，移动源持续走 `O(R)` 月牙差分；
+  - `MatchRuleEngine.prepareBuildings` 改为按位掩码精确识别变动席位，仅重建发生视野变化的席位 `BuildingKnowledge`，其余未变席位直接复用旧引用；`updateBuildingCachesAfterCommit` 在清空建筑缓存时不再误清 `unitVisionCache`。
+- **核心空间查询零分配化、`sim.combat` 热点清零与 `MissileTargetIndex` 分片 COW（`CombatSimulation`、`CombatTargetQuery`、`TacticalTaskDriver`、`NamedWeaponRuntime`、`MissileTargetIndex`）**：
+  - 将 `CombatSimulation`（巡逻索敌、死亡爆炸、普通导弹重锁、普通溅射、地面范围伤害）与 `TacticalTaskDriver`（攻击补锁、攻击移动、护卫协修、单位/定点护卫警戒）全部 10 处 `queryAllLayersCenterBox` 替换为零分配 `forEachInAllLayersCenterBoxUnordered`（严格按 `distSq` + `updateKey`/`unitId` 确定性破平）并接入 `stepOwnerBounds` 粗筛；
+  - `stepOwnerBounds` 改为复用缓冲并按位移/卸载/闪现增量扩张（不再整步置空失效）；`updateNamedWeapons` 复用单一 `NamedWeaponFrame`、预绑定开火回调与 `beamOffsetsScratch`；`updateProjectiles` 复用 `LongObjectTable` 消除拦截目标表 `Long` 装箱；`MatchRuleEngine.evaluateStepRules` 复用 scratch 集合并移除不可达冗余分支；
+  - `MissileTargetIndex` 升级为 32 块 COW `cellChunks` + 32 分片零装箱开放寻址 `StringIntShard`（含回移删除），单单位跨 32×32 格边界仅克隆受影响的约 256B 分片而非整表 600 项装箱 `HashMap`。
+- **`StepState.fork` Per-Step COW + 双缓冲容器复用与观测零拷贝快径（`MutableRuntimeState`、`CandidateStep`、`PointDefense`、`PlayerObservationProjector`、`WorldObservationBuilder`）**：
+  - 对 `MutableUnit` 的 5 个子 Runtime 引入基于 `copyEpoch`/`ownerEpoch`（共享哨兵 `-1L` 隔绝步中快照）的 per-step COW 首次写入再克隆，将 `bodyReversing`/`overLiquid`/`deathPending` 压缩至 `stateFlags: Int` 守住 `<= 36` 字段门禁，同步在 `PointDefense` 与 `CustomUnitActions` 收口受保护可变写路径；
+  - `CandidateSteps` 引入受 `StepState.canSafelyRecycle()` 严格守护的双缓冲容器复用（仅当无未物化非 `:deferred:` 懒观测时回收 `previous.state` 容器数组），100% 保持延迟物化不变式与 `advanceWithInjectedFailureForTest` 原子故障回滚；
+  - `PlayerObservationProjector` 对任务未变己方单位直接复用原 `UnitObservation` 引用免 `.copy(...)`、标量修订号前置短路并复用空列表快径；`WorldObservationBuilder` 在所有 `reclaimed`/`nativeTransportPlacement` 步间与步内写点维护 `hasVisibilityMetadataUnits` 标记按需跳过全图元数据扫描，空 `pathPoints` 复用共享只读 `EMPTY_UNMODIFIABLE_POSITIONS`。
+
+### 技术
+
+- **核心残余热点与 GC 压降单测、全量回归及 15/15 `dev-ab` 零漂移验证**：新增 `EngP024003CoreResidualHotspotsAndGcTest`（6 项）验证 `isEmpty()` 零 `IntArray` 物化、零 `queryAllLayersCenterBox` 静态守卫与巡逻索敌等价、`MutableUnit` COW 步中快照隔离 / 跨 4 步未物化懒观测保留 / 注入故障原子回滚、`MissileTargetIndex` 分片验证与 `stepOwnerBounds` 增量扩张、己方零拷贝观测 / `unitId` 视野差分 / 单席 `prepareBuildings` 重建，以及 6 席 162 单位迷雾场景双跑 100% 位级确定性微基准（`644–693 KB/step`）。通过全量 `:core:test`（469 套件 1,789/1,789，含 `NavigationModuleArchitectureGuardTest` 与 `BatchScenarioWorkerParityTest`）、`quick_test --dev-ab --suite production-combat`（机制套件 + 15/15 `dev-ab` 零漂移，`rocks-small-100` 稳态 `271 KB/step` / `P50 177 KB/step` / `39ms` GC）与双根 `workspace_layout.py`（`core/navigation/**` 与公开锁定夹具零改动），经独立全新上下文非作者代码整审返修复核 `APPROVE`（0 Blocking / 0 Advisory）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/.../knowledge/VisionCoverage.kt` | 维护 `positiveCount` 暴露 `O(1)` `isEmpty()`，重写 `Editor` 为无装箱原始开放寻址表 |
+| `Engine/core/.../knowledge/AutomaticVision.kt` | `VisionSnapshot.isEmpty()` 与 `projectPreQuantized` 按稳定 `sourcesById` 增量差分 |
+| `Engine/core/.../sim/MutableRuntimeState.kt` | 5 子 Runtime per-step COW（共享哨兵 `-1L`）、`pointDefense` 写守卫与 `stateFlags` 压缩 |
+| `Engine/core/.../sim/CandidateStep.kt` | `forkEpoch`、`hasVisibilityMetadataUnits`、`canSafelyRecycle()` 守护双缓冲容器复用 |
+| `Engine/core/.../sim/CombatSimulation.kt` | 5 处空间查询零分配化、`stepOwnerBounds` 增量扩张、复用 `NamedWeaponFrame`/`LongObjectTable`、`resetCaches()` |
+| `Engine/core/.../sim/CombatTargetQuery.kt` | 新增零分配 `patrolEnemyInSpatialIndex`（按 `updateKey` 确定性破平） |
+| `Engine/core/.../sim/TacticalTaskDriver.kt` | 5 处空间查询全部改用零分配 `forEachInAllLayersCenterBoxUnordered` + `stepOwnerBounds` 粗筛 |
+| `Engine/core/.../sim/MissileTargetIndex.kt` | 32 块 COW `cellChunks` + 32 分片零装箱开放寻址 `StringIntShard` |
+| `Engine/core/.../sim/NamedWeaponRuntime.kt` | `NamedWeaponFrame` 支持就地 `reset` 与 `clearReferences` 复用 |
+| `Engine/core/.../sim/MatchRuleEngine.kt` | `prepareBuildings` 按变动席位精准重建、`sourcesById` 命名空间隔离、`evaluateStepRules` 复用 scratch |
+| `Engine/core/.../sim/PlayerObservationProjector.kt` | `vision.isEmpty()` 零分配判空、己方未变单位零 `.copy` 与标量修订号短路 |
+| `Engine/core/.../sim/WorldObservationBuilder.kt` | `hasVisibilityMetadataUnits` 按需跳过元数据全扫、共享只读 `EMPTY_UNMODIFIABLE_POSITIONS` |
+| `Engine/core/.../sim/SimulationContext.kt` | 复用 `beginStepOwnerBounds`、4 处位移改增量扩张、`close()` 清理 `combat.resetCaches()` |
+| `Engine/core/.../sim/PointDefense.kt` / `CustomUnitActions.kt` / `CommandDispatcher.kt` / `UnitAttachments.kt` / `UnitRegistration.kt` | 接入 `ensureMutablePointDefense` / `ensureBuilderForConversion` 与全写点 `hasVisibilityMetadataUnits` 同步 |
+| `Engine/core/src/test/.../sim/EngP024003CoreResidualHotspotsAndGcTest.kt` | **新增** — Top 1–Top 6 契约、COW 故障回滚/快照隔离、懒观测保留与核心微基准单测 |
+
+---
+
+## v0.8.1 (2026-12-03 03:52)
+
+### 架构改进
+
+- **九期 AI 双巨石深模块拆解（`AiTacticalSquadCoordinator`、`AiBuildAndProductionPlanner` 及 8 个新深模块）**：
+  - 将 `AiTacticalSquadCoordinator.kt`（2,223 → 1,017 行）按高内聚职责拆出 `AiIntelAndThreatTracker`（独占敌情记忆、出生点踏勘与 `5x5` 扫图游标，通过只读 `AiTacticalIntelSnapshot` 暴露平滑威胁提示）、`AiSpecialOrdnanceAndSlotDirector`（独占核武/反核制造发射、实验级槽位装配与潜艇浮潜姿态）、`AiFieldMaintenanceAndRetreatDirector`（独占 `HARD` 残血回修、战损抢修与前哨补防）及 `AiReachabilityAndGeometry`（收敛可达吸附、出厂脱困、交战判别与全仓唯一权威 `resolveHomeAnchor`）；
+  - 将 `AiBuildAndProductionPlanner.kt`（2,181 → 89 行薄外观门面）拆出 `AiConstructionDispatcher`（独占 `pendingBuilds`、指数冷却黑名单、半成品续建与建筑落单，完整保留 `v0.7.10` `AiPlacementPassCache` 与大地图失败搜寻上限）、`AiFactoryProductionDirector`（独占集结点策略、蓄资保留与域加权排产）及 `AiEconomyExpansionPolicy`（将原 718 行巨型 `runEconomyAndBuildStep` 拆为清晰的 `P0–P4` 宏观方法，完整保留 `LARGE_MAP_DOMAIN_REFRESH_INTERVAL_STEPS = 900L` 与大地图相位对齐），并通过共享 `AiNonceSequence` 保持 100% 确定性 nonce 序号一致。
+
+### 体验优化
+
+- **十席 AI 中后期 `O(H²×U)` / `O(U²)` 与高频分配热点清理（`AiRosterIndex`、`AiStepUnitPartition`、`AiCoarseUnitGrid`、`BasicSkirmishAiController`）**：
+  - 在 `AiRosterIndex` 构造期一次性缓存 12 个不可变静态角色类型 ID 集合，消除每步重建多组 `HashSet` 的开销；
+  - 新增同拍共享单遍分类器 `AiStepUnitPartition`（含动态最大己方视野半径追踪），由 `BasicSkirmishAiController` 单次填充并复用于经济、排产与战术步，消除重复全表分类；
+  - 新增带桶对象池复用的 `256px` 粗空间网格 `AiCoarseUnitGrid` 与 `aiDistSq`，清除基地警戒回防 `O(H²×U)`、进攻清场 `O(U²)` 及潜艇/核弹/敌情清理中的嵌套遍历与 `hypot` 开方；受损建筑抢修改为先按 `aiDistSq` 排序再对前 `K=6` 名候选工兵探测连通域。
+
+### 技术
+
+- **深模块切缝守卫、空间粗网格等价与十席中后期微基准验证**：新增 `EngP024002AiDeepModulesAndHotspotsTest` 校验 8 个深模块落位、全 `core/ai` 唯一 `resolveHomeAnchor`、零每步 `roster` `HashSet` 重建、静态集合不可变、`AiCoarseUnitGrid` 400 单位×600 查询与暴力 `hypot` 100% 等价，以及 10 席 ~420 单位真实场景战术步微基准（`1.402–2.230 ms/step`、`290–315 KB/step`，双跑 123 条指令 100% 位级一致）。通过全量 `:core:test`（468 套件 1,783/1,783，含全部九期 AI 零硬编码守卫、双雾零透视、5 模式完赛及 16 场难度梯度 `HARD vs NORMAL 6/8`、`NORMAL vs EASY 8/8`）与双根 `workspace_layout.py`（`core/navigation/**` 与公开锁定夹具零改动），经独立全新上下文非作者代码整审 `APPROVE`（0 Blocking）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/.../ai/AiStepUnitPartition.kt` | **新增** — 同拍共享单位单遍分类器、`256px` 池化粗空间网格 `AiCoarseUnitGrid`、`aiDistSq` 与共享 `AiNonceSequence` |
+| `Engine/core/.../ai/AiReachabilityAndGeometry.kt` | **新增** — 唯一权威 `resolveHomeAnchor`、可达吸附、出厂脱困与交战能力判别深模块 |
+| `Engine/core/.../ai/AiIntelAndThreatTracker.kt` | **新增** — 敌情记忆、出生点踏勘、`5x5` 扫图与只读 `AiTacticalIntelSnapshot` 深模块 |
+| `Engine/core/.../ai/AiSpecialOrdnanceAndSlotDirector.kt` | **新增** — 核武/反核、实验级槽位装配与潜艇浮潜姿态深模块 |
+| `Engine/core/.../ai/AiFieldMaintenanceAndRetreatDirector.kt` | **新增** — `HARD` 残血回修、Top-K 预筛战损抢修与前哨补防深模块 |
+| `Engine/core/.../ai/AiConstructionDispatcher.kt` | **新增** — 在途建造追踪、指数冷却、续建与建筑落单深模块 |
+| `Engine/core/.../ai/AiFactoryProductionDirector.kt` | **新增** — 集结点策略、蓄资保留与域加权战斗排产深模块 |
+| `Engine/core/.../ai/AiEconomyExpansionPolicy.kt` | **新增** — `P0–P4` 宏观经济扩张与 `900` 步大地图域配置缓存深模块 |
+| `Engine/core/.../ai/AiBuildAndProductionPlanner.kt` | 收敛为 89 行薄外观门面并共享 `AiNonceSequence` |
+| `Engine/core/.../ai/AiTacticalSquadCoordinator.kt` | 缩减至 1,017 行并接入粗空间网格与 `aiDistSq` 清除 `O(H²×U)`/`O(U²)` |
+| `Engine/core/.../ai/AiRosterIndex.kt` | 新增 12 个不可变静态角色类型 ID 集合缓存 |
+| `Engine/core/.../ai/BasicSkirmishAiController.kt` | 步初单次填充共享 `AiStepUnitPartition` 并透传至经济/排产/战术步 |
+| `Engine/core/src/test/.../ai/EngP024002AiDeepModulesAndHotspotsTest.kt` | **新增** — 深模块守卫、粗网格等价、分类复用与 10 席微基准及确定性单测 |
+
+---
+
+## v0.8.0 (2026-12-03 03:18)
+
+### 架构改进
+
+- **核心模拟巨无霸深模块拆解与反向耦合收窄（`SimulationContext`、`StepRuntimeAccess`、`AiSessionHost`、`WorldObservationBuilder`、`MovementPlanningCoordinator`、`CombatSimulation`、`MatchRuleEngine`）**：
+  - 将 `SimulationContext`（3,737 → 1,441 行）按高内聚状态边界拆分为 `AiSessionHost`（独占 AI 控制器/技能策略注册、确定性 PRNG、开局静态锚点聚类与多席位步初原子批量提交）、`WorldObservationBuilder`（独占全图延迟物化 `LazyObservationPayload`、延迟窗口聚合、单席投影器缓存与终局全图授权校验）与 `MovementPlanningCoordinator`（独占 `AuthorizedTerrainSpace` 缓存统计、预算化寻路/共享着陆/知识重规划/连接修复/路线接续及 `UnitMovementHost`/`NavigationSubsystem` 适配器）；
+  - 引入 55 行窄接口 `StepRuntimeAccess`，将 `CombatSimulation` 与 `MatchRuleEngine` 对 `SimulationContext` 的全量反向依赖彻底收窄为 `StepState` 与极窄协作回调（零算法与公共 API 变动，严守 `core/navigation/**` 封刀红线）。
+- **命令派发、持续战术状态机与沙盒注入三层分离（`CommandDispatcher`、`TacticalTaskDriver`、`SandboxCommandExecutor`）**：
+  - 物理拆解并移除原 2,718 行 `CommandExecution.kt`，将一次性动作鉴权与队列推进收敛至 `CommandDispatcher`（将原 470 行巨型 `applyAction` `when` 收拢为 6 个按领域隔离的处理器），持续每步运行的战术状态机（`PATROL`/`ATTACK`/`ATTACK_MOVE`/`GUARD`/`UNLOAD`）独立迁入 `TacticalTaskDriver`，沙盒批量注入与弹体证据独立迁入 `SandboxCommandExecutor`。
+- **核心领域模型同包四域物理分离（`SimulationContracts`、`PlayerObservationModel`、`ObservationModel`、`MutableRuntimeState`）**：
+  - 物理拆解并移除原 2,261 行 `Model.kt`，在同包 `com.rustedwarfare.reforge.core.sim` 下按契约输入、玩家隔离观测与授权掩码、全局不可变观测 DTO、内部可变仿真运行时四域分离，保持 100% 公共二进制与源码接口兼容。
+
+### 技术
+
+- **架构守卫单测与全量零回归验证**：新增 `EngP024001CoreDeepModuleSeamTest` 静态校验旧巨石物理移除、11 个深模块落位及 `CombatSimulation`/`MatchRuleEngine` 零反向依赖，并补齐 `authorizedNavigationTerrain` 未知玩家异常契约运行时验证；将 5 处内部测试由旧反射/旧字段路径迁至新模块切缝（零断言削弱）。通过全量 `:core:test`（1,778 项）、`NavigationModuleArchitectureGuardTest`、`BatchScenarioWorkerParityTest`、`quick_test --dev-ab --suite content-movement-knowledge`（15/15 `dev-ab` 零漂移）、`:client` / `:pc` / `:android:compileDebugKotlin` 跨端编译与双根 `workspace_layout.py`，经独立全新上下文非作者代码整审及返修定向复核 `APPROVE`（0 Blocking）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/.../sim/StepRuntimeAccess.kt` | **新增** — 窄运行时协作切缝接口 |
+| `Engine/core/.../sim/AiSessionHost.kt` | **新增** — AI 会话注册、确定性 PRNG 与步初批量提交深模块 |
+| `Engine/core/.../sim/WorldObservationBuilder.kt` | **新增** — 懒物化观测、延迟窗口与单席投影缓存深模块 |
+| `Engine/core/.../sim/MovementPlanningCoordinator.kt` | **新增** — 地形缓存统计、预算寻路、共享着陆与运动宿主适配深模块 |
+| `Engine/core/.../sim/CommandDispatcher.kt` | **新增** — 一次性动作鉴权入队与领域化分发器 |
+| `Engine/core/.../sim/TacticalTaskDriver.kt` | **新增** — 持续战术任务状态机驱动器 |
+| `Engine/core/.../sim/SandboxCommandExecutor.kt` | **新增** — 沙盒批量注入、资金差额与弹体证据执行器 |
+| `Engine/core/.../sim/SimulationContracts.kt` | **新增** — 场景输入、对局契约、任务与结果类型 |
+| `Engine/core/.../sim/PlayerObservationModel.kt` | **新增** — 玩家隔离观测、分块 COW 地形掩码与建造预检模型 |
+| `Engine/core/.../sim/ObservationModel.kt` | **新增** — 全局不可变观测与懒物化 DTO |
+| `Engine/core/.../sim/MutableRuntimeState.kt` | **新增** — 内部可变仿真体与运行时状态 |
+| `Engine/core/.../sim/SimulationContext.kt` | 收敛为生命周期与步进协调宿主并经 `StepRuntimeAccess` 注入子引擎 |
+| `Engine/core/.../sim/CombatSimulation.kt` | 改用 `StepRuntimeAccess`，彻底解除对 `SimulationContext` 反向耦合 |
+| `Engine/core/.../sim/MatchRuleEngine.kt` | 改用 `StepRuntimeAccess`，彻底解除对 `SimulationContext` 反向耦合 |
+| `Engine/core/.../sim/CommandExecution.kt` | **删除** — 拆解并迁移至 `CommandDispatcher` / `TacticalTaskDriver` / `SandboxCommandExecutor` |
+| `Engine/core/.../sim/Model.kt` | **删除** — 同包物理拆分为 4 个领域模型文件 |
+| `Engine/core/.../sim/EngP024001CoreDeepModuleSeamTest.kt` | **新增** — 核心深模块切缝静态与异常契约单测 |
+| `Engine/core/src/test/...`（5 份既有单测） | 将旧内部字段/反射访问切换至新深模块切缝 |
+
+---
+
 ## v0.7.10 (2026-12-03 02:16)
 
 ### 体验优化

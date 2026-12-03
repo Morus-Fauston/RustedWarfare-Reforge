@@ -67,8 +67,7 @@ class AdaptiveLocalMotionTest {
         val map = MapDefinition(30, 20, 20, 20, emptyList(), IntArray(600), BlockingGrid(30, 20, blocked))
         val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(base.copy(map = map))).context
         try {
-            val hostField = SimulationContext::class.java.getDeclaredField("movementHost").apply { isAccessible = true }
-            val host = hostField.get(ctx) as UnitMovementHost
+            val host = ctx.movementPlanning.movementHost
             val u = host.units.getValue("u1")
             val terrain = PlanningTerrain.fromNoFog(map)
 

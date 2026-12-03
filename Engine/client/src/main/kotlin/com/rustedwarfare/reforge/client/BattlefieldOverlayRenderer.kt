@@ -16,6 +16,23 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
+/** Instant 0-frame tactical order ground-ripple category (`ENG-P024-009`). */
+enum class OrderRippleKind {
+    MOVE,
+    ATTACK_MOVE,
+    GUARD,
+    RALLY,
+}
+
+/** Client-side ephemeral contracting ring rendered on frame 0 when right-clicking a ground order. */
+data class OrderRippleEffect(
+    val worldX: Double,
+    val worldY: Double,
+    val kind: OrderRippleKind,
+    val createdAtNanos: Long,
+    val durationSec: Float = 0.42f,
+)
+
 /**
  * Unified battlefield wireframe, status bar, blink/nuclear/impact/flame, and tactical HUD overlay renderer
  * (`ENG-P023-003`):
@@ -68,6 +85,76 @@ class BattlefieldOverlayRenderer internal constructor(
         )
     }
 
+    /**
+     * Draws dark backing troughs and filled health/shield bars in the `ShapeType.Filled` pass (`ENG-P024-009`),
+     * paired with crisp 1px outer borders in [drawOverlay].
+     */
+    internal fun drawHealthBarFills(
+        shapes: ShapeRenderer,
+        context: BattlefieldFrameContext,
+        selectedIds: Set<String>,
+        alwaysShowHealthBars: Boolean = false,
+    ) {
+        val obs = context.observation
+        val units = obs.units
+        for (ui in 0 until units.size) {
+            val unit = units[ui]
+            val def = resources.units.getValue(unit.typeId)
+            if (!def.isDrawn(unit) || !unit.alive) continue
+            val attachment = unit.attachment
+            if (attachment?.empty == true) continue
+            val isSelected = MatchPlayerColors.shouldDrawSelectionRing(unit.unitId, selectedIds)
+            if (!isSelected && !context.isUnitInViewport(unit, def)) continue
+            val health = unit.health
+            val maximum = unit.maxHealth
+            val drawHp = MatchPlayerColors.shouldDrawHealthBar(
+                alive = unit.alive,
+                emptyAttachment = attachment?.empty == true,
+                health = health,
+                maxHealth = maximum,
+                selected = isSelected,
+                alwaysShow = alwaysShowHealthBars,
+            )
+            val shield = unit.shield
+            val drawShield = shield != null && MatchPlayerColors.shouldDrawShieldBar(unit.alive, shield.current, shield.maximum, isSelected)
+            if (!drawHp && !drawShield) continue
+
+            val center = unit.displayedBodyPosition()
+            val x = projection.x(center.x)
+            val y = projection.y(center.y)
+            if (!x.isFinite() || !y.isFinite()) continue
+            val radius = (def.displayRadius * projection.scale).toFloat()
+            val barW = (radius * 2f).coerceIn(18f, 68f)
+            val barH = 4f
+            val bx = x - barW * 0.5f
+            val by = y + radius + 3.5f
+
+            if (drawHp && health != null && maximum != null && maximum > 0.0) {
+                val ratio = (health / maximum).toFloat().coerceIn(0f, 1f)
+                shapes.setColor(0.05f, 0.07f, 0.09f, 0.86f)
+                shapes.rect(bx, by, barW, barH)
+                val ringRgb = resources.selectionRingColorRgb(obs.playerId, unit.ownerPlayerId)
+                if (ratio <= 0.28f) {
+                    shapes.setColor(0.94f, 0.30f, 0.24f, 0.96f)
+                } else if (ratio <= 0.58f) {
+                    shapes.setColor(0.95f, 0.74f, 0.24f, 0.96f)
+                } else {
+                    setRgbColor(shapes, ringRgb, 0.96f)
+                }
+                shapes.rect(bx + 1f, by + 1f, ((barW - 2f) * ratio).coerceAtLeast(0f), (barH - 2f).coerceAtLeast(1f))
+            }
+            if (drawShield && shield.maximum > 0f) {
+                val sRatio = (shield.current / shield.maximum).coerceIn(0f, 1f)
+                val sy = by + barH + 1.5f
+                val shH = 3f
+                shapes.setColor(0.05f, 0.08f, 0.11f, 0.82f)
+                shapes.rect(bx, sy, barW, shH)
+                shapes.setColor(0.24f, 0.86f, 0.98f, 0.95f)
+                shapes.rect(bx + 1f, sy + 0.5f, ((barW - 2f) * sRatio).coerceAtLeast(0f), (shH - 1f).coerceAtLeast(1f))
+            }
+        }
+    }
+
     internal fun drawOverlay(
         shapes: ShapeRenderer,
         context: BattlefieldFrameContext,
@@ -77,6 +164,7 @@ class BattlefieldOverlayRenderer internal constructor(
         groundAction: GroundActionPreview? = null,
         primaryId: String? = null,
         drawLegacyRallyAndPatrol: Boolean = true,
+        alwaysShowHealthBars: Boolean = false,
     ) {
         val frame = context.frame
         val obs = context.observation
@@ -161,21 +249,30 @@ class BattlefieldOverlayRenderer internal constructor(
 
             val health = unit.health
             val maximum = unit.maxHealth
-            if (MatchPlayerColors.shouldDrawHealthBar(unit.alive, attachment?.empty == true, health, maximum, isSelected)) {
-                val ratio = (health!! / maximum!!).toFloat().coerceIn(0f, 1f)
-                setRgbColor(shapes, ringRgb)
-                shapes.line(x - radius, y + radius + 4f, x - radius + 2f * radius * ratio, y + radius + 4f)
+            if (MatchPlayerColors.shouldDrawHealthBar(
+                    alive = unit.alive,
+                    emptyAttachment = attachment?.empty == true,
+                    health = health,
+                    maxHealth = maximum,
+                    selected = isSelected,
+                    alwaysShow = alwaysShowHealthBars,
+                )
+            ) {
+                val barW = (radius * 2f).coerceIn(18f, 68f)
+                val barH = 4f
+                val bx = x - barW * 0.5f
+                val by = y + radius + 3.5f
+                shapes.setColor(0.02f, 0.03f, 0.04f, 0.92f)
+                shapes.rect(bx, by, barW, barH)
             }
             if (unit.alive) {
                 unit.shield?.let { shield ->
                     if (MatchPlayerColors.shouldDrawShieldBar(unit.alive, shield.current, shield.maximum, isSelected)) {
-                        shapes.color = Color.CYAN
-                        shapes.line(
-                            x - radius,
-                            y + radius + 8f,
-                            x - radius + 2f * radius * (shield.current / shield.maximum).coerceIn(0f, 1f),
-                            y + radius + 8f,
-                        )
+                        val barW = (radius * 2f).coerceIn(18f, 68f)
+                        val bx = x - barW * 0.5f
+                        val sy = y + radius + 9f
+                        shapes.setColor(0.05f, 0.14f, 0.18f, 0.90f)
+                        shapes.rect(bx, sy, barW, 3f)
                     }
                 }
                 if (MatchPlayerColors.shouldDrawConstructionBar(unit.alive, unit.constructionProgress)) {
@@ -623,14 +720,63 @@ class BattlefieldOverlayRenderer internal constructor(
             projection: MapProjection,
             activePreview: ConstructionPreview?,
             spriteProvider: (String) -> TextureRegion?,
+            stampPreview: BlueprintStampPreview? = null,
+            rebuildMode: Boolean = false,
         ) {
+            val obs = session.observation
+            val blueprints = obs.constructionBlueprints
+            val ruins = obs.destroyedBuildings
             val showQueuedGhosts = activePreview != null || session.hasSelectedQueuedBuildTasks()
             val ghosts = if (showQueuedGhosts) session.queuedBuildGhostViews() else emptyList()
-            if (ghosts.isEmpty()) return
+            if (ghosts.isEmpty() && blueprints.isEmpty() && ruins.isEmpty() && stampPreview == null) return
 
             val origPacked = batch.packedColor
+            val selectedBpId = session.selectedBlueprintId
+
+            // 1. Destroyed own building ruins (subtle dark ghost normally, bright amber highlight in R rebuild mode)
+            if (ruins.isNotEmpty()) {
+                val rAlpha = if (rebuildMode) 0.62f else 0.22f
+                for (i in 0 until ruins.size) {
+                    val wreck = ruins[i]
+                    if (wreck.ownerPlayerId != obs.playerId) continue
+                    val region = spriteProvider(wreck.typeId) ?: continue
+                    val radius = session.unitDisplayRadius(wreck.typeId)
+                    val halfSpan = (radius * projection.scale).toFloat().coerceAtLeast(8f)
+                    val gx = projection.x(wreck.position.x) - halfSpan
+                    val gy = projection.y(wreck.position.y) - halfSpan
+                    if (rebuildMode) {
+                        batch.setColor(1.0f, 0.78f, 0.30f, rAlpha)
+                    } else {
+                        batch.setColor(0.58f, 0.50f, 0.40f, rAlpha)
+                    }
+                    batch.draw(region, gx, gy, halfSpan * 2f, halfSpan * 2f)
+                }
+            }
+
+            // 2. Always-visible own pending construction blueprints (visible regardless of builder selection)
+            if (blueprints.isNotEmpty()) {
+                for (i in 0 until blueprints.size) {
+                    val bp = blueprints[i]
+                    if (bp.ownerPlayerId != obs.playerId) continue
+                    val region = spriteProvider(bp.desiredTypeId) ?: spriteProvider(bp.rootTypeId) ?: continue
+                    val radius = session.unitDisplayRadius(bp.desiredTypeId)
+                    val halfSpan = (radius * projection.scale).toFloat().coerceAtLeast(8f)
+                    val gx = projection.x(bp.position.x) - halfSpan
+                    val gy = projection.y(bp.position.y) - halfSpan
+                    val isSel = bp.blueprintId == selectedBpId
+                    if (isSel) {
+                        batch.setColor(0.75f, 0.96f, 1.0f, 0.78f)
+                    } else {
+                        batch.setColor(0.45f, 0.88f, 1.0f, 0.56f)
+                    }
+                    batch.draw(region, gx, gy, halfSpan * 2f, halfSpan * 2f)
+                }
+            }
+
+            // 3. Legacy queued builder ghosts (strictly skip blueprint-backed tasks already rendered in pass 2)
             for (i in 0 until ghosts.size) {
                 val ghost = ghosts[i]
+                if (ghost.blueprintId != null) continue
                 val region = spriteProvider(ghost.buildingTypeId) ?: continue
                 val halfSpan = (ghost.displayRadius * projection.scale).toFloat().coerceAtLeast(8f)
                 val gx = projection.x(ghost.position.x) - halfSpan
@@ -638,6 +784,26 @@ class BattlefieldOverlayRenderer internal constructor(
                 batch.setColor(0.38f, 0.96f, 0.80f, QUEUED_GHOST_ALPHA)
                 batch.draw(region, gx, gy, halfSpan * 2f, halfSpan * 2f)
             }
+
+            // 4. Composite blueprint stamp preview (C copy-paste tool): green valid / amber fog / red blocked per item
+            if (stampPreview != null) {
+                val items = stampPreview.items
+                for (i in 0 until items.size) {
+                    val item = items[i]
+                    val region = spriteProvider(item.effectiveTypeId) ?: spriteProvider(item.desiredTypeId) ?: continue
+                    val radius = session.unitDisplayRadius(item.effectiveTypeId)
+                    val halfSpan = (radius * projection.scale).toFloat().coerceAtLeast(8f)
+                    val gx = projection.x(item.position.x) - halfSpan
+                    val gy = projection.y(item.position.y) - halfSpan
+                    when (item.state) {
+                        PlacementState.CLEAR -> batch.setColor(0.55f, 1.0f, 0.55f, 0.62f)
+                        PlacementState.UNEXPLORED -> batch.setColor(1.0f, 0.85f, 0.40f, 0.62f)
+                        PlacementState.BLOCKED -> batch.setColor(1.0f, 0.35f, 0.35f, 0.62f)
+                    }
+                    batch.draw(region, gx, gy, halfSpan * 2f, halfSpan * 2f)
+                }
+            }
+
             batch.packedColor = origPacked
         }
 
@@ -647,6 +813,10 @@ class BattlefieldOverlayRenderer internal constructor(
             projection: MapProjection,
             constructionPreview: ConstructionPreview?,
             theme: UiTheme,
+            stampPreview: BlueprintStampPreview? = null,
+            rebuildMode: Boolean = false,
+            blueprintDragBox: Pair<Position, Position>? = null,
+            blueprintDragBoxKind: BlueprintDragBoxKind? = null,
         ) {
             val gl = Gdx.gl
             // Avoid synchronous glIsEnabled(GL_BLEND) GPU driver readback stall (`ENG-P023-003`).
@@ -662,10 +832,150 @@ class BattlefieldOverlayRenderer internal constructor(
             val unitsById = frame.unitsById
             val selectedSet = session.selectedIds
             val primaryId = session.selectedId
+            val selectedBpId = session.selectedBlueprintId
+            val tw = obs.tileWidth.coerceAtLeast(1).toDouble()
+            val th = obs.tileHeight.coerceAtLeast(1).toDouble()
+            val cellDrawW = (tw * projection.scale).toFloat()
+            val cellDrawH = (th * projection.scale).toFloat()
+
+            // 1. Destroyed building ruins wireframe (subtle normally, highlighted in R rebuild mode)
+            val ruins = obs.destroyedBuildings
+            if (ruins.isNotEmpty()) {
+                for (i in 0 until ruins.size) {
+                    val wreck = ruins[i]
+                    if (wreck.ownerPlayerId != obs.playerId) continue
+                    val radius = session.unitDisplayRadius(wreck.typeId)
+                    val half = (radius * projection.scale).toFloat().coerceAtLeast(7f)
+                    val cx = projection.x(wreck.position.x)
+                    val cy = projection.y(wreck.position.y)
+                    if (rebuildMode) {
+                        shapes.setColor(1.0f, 0.78f, 0.28f, 0.92f)
+                        shapes.rect(cx - half, cy - half, half * 2f, half * 2f)
+                        shapes.setColor(1.0f, 0.92f, 0.62f, 0.88f)
+                        shapes.rect(cx - half - 2f, cy - half - 2f, half * 2f + 4f, half * 2f + 4f)
+                        val cross = (half * 0.42f).coerceIn(4f, 10f)
+                        shapes.line(cx - cross, cy, cx + cross, cy)
+                        shapes.line(cx, cy - cross, cx, cy + cross)
+                    } else {
+                        shapes.setColor(0.70f, 0.58f, 0.40f, 0.28f)
+                        shapes.rect(cx - half, cy - half, half * 2f, half * 2f)
+                    }
+                }
+            }
+
+            // 2. Always-visible own pending construction blueprints: borders, upgrade-target chevron, and builder lines
+            val blueprints = obs.constructionBlueprints
+            if (blueprints.isNotEmpty()) {
+                val hasSelectedBuilder = selectedSet.any { id ->
+                    val u = unitsById[id]
+                    u != null && u.alive && u.ownerPlayerId == obs.playerId && session.isBuilderType(u.typeId)
+                }
+                for (i in 0 until blueprints.size) {
+                    val bp = blueprints[i]
+                    if (bp.ownerPlayerId != obs.playerId) continue
+                    val radius = session.unitDisplayRadius(bp.desiredTypeId)
+                    val half = (radius * projection.scale).toFloat().coerceAtLeast(8f)
+                    val cx = projection.x(bp.position.x)
+                    val cy = projection.y(bp.position.y)
+                    val isSel = bp.blueprintId == selectedBpId
+                    val isUpgraded = bp.desiredTypeId != bp.rootTypeId
+
+                    if (isSel) {
+                        shapes.setColor(0.95f, 0.98f, 1.0f, 0.96f)
+                        shapes.rect(cx - half - 2f, cy - half - 2f, half * 2f + 4f, half * 2f + 4f)
+                        shapes.setColor(colors.rust.r, colors.rust.g, colors.rust.b, 0.96f)
+                        shapes.rect(cx - half, cy - half, half * 2f, half * 2f)
+                    } else {
+                        shapes.setColor(0.32f, 0.86f, 1.0f, 0.82f)
+                        shapes.rect(cx - half, cy - half, half * 2f, half * 2f)
+                    }
+                    // Corner ticks for crisp blueprint silhouette
+                    val arm = (half * 0.35f).coerceIn(3f, 8f)
+                    shapes.setColor(0.72f, 0.96f, 1.0f, 0.90f)
+                    shapes.line(cx - half, cy - half, cx - half + arm, cy - half)
+                    shapes.line(cx - half, cy - half, cx - half, cy - half + arm)
+                    shapes.line(cx + half, cy - half, cx + half - arm, cy - half)
+                    shapes.line(cx + half, cy - half, cx + half, cy - half + arm)
+                    shapes.line(cx - half, cy + half, cx - half + arm, cy + half)
+                    shapes.line(cx - half, cy + half, cx - half, cy + half - arm)
+                    shapes.line(cx + half, cy + half, cx + half - arm, cy + half)
+                    shapes.line(cx + half, cy + half, cx + half, cy + half - arm)
+
+                    // Upgraded target chevron badge (^^ in amber gold) at top-right corner
+                    if (isUpgraded) {
+                        val bx = cx + half - 6f
+                        val by = cy + half - 6f
+                        val chev = 4f
+                        shapes.setColor(1.0f, 0.78f, 0.22f, 0.98f)
+                        shapes.line(bx - chev, by - 1f, bx, by + chev - 1f)
+                        shapes.line(bx, by + chev - 1f, bx + chev, by - 1f)
+                        shapes.line(bx - chev, by - 5f, bx, by + chev - 5f)
+                        shapes.line(bx, by + chev - 5f, bx + chev, by - 5f)
+                    }
+
+                    // Builder -> blueprint dashed assignment lines when a builder or this blueprint is selected
+                    if (isSel || hasSelectedBuilder) {
+                        val allUnits = obs.units
+                        for (ui in 0 until allUnits.size) {
+                            val u = allUnits[ui]
+                            if (!u.alive || u.ownerPlayerId != obs.playerId) continue
+                            if (!isSel && u.unitId !in selectedSet) continue
+                            if (u.tasks.any { it.blueprintId == bp.blueprintId }) {
+                                shapes.setColor(colors.amber.r, colors.amber.g, colors.amber.b, if (isSel) 0.92f else 0.72f)
+                                drawDashedLine(shapes, projection.x(u.position.x), projection.y(u.position.y), cx, cy, dashPx = 6f, gapPx = 4f)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Composite blueprint stamp footprint preview (green valid / amber fog / red blocked)
+            if (stampPreview != null) {
+                val items = stampPreview.items
+                for (i in 0 until items.size) {
+                    val item = items[i]
+                    when (item.state) {
+                        PlacementState.CLEAR -> shapes.setColor(0.35f, 0.96f, 0.45f, 0.92f)
+                        PlacementState.UNEXPLORED -> shapes.setColor(1.0f, 0.82f, 0.30f, 0.92f)
+                        PlacementState.BLOCKED -> shapes.setColor(1.0f, 0.30f, 0.30f, 0.94f)
+                    }
+                    for ((col, row) in item.cells) {
+                        shapes.rect(projection.x(col * tw), projection.y((row + 1) * th), cellDrawW, cellDrawH)
+                    }
+                }
+            }
+
+            // 4. Planning drag box (Alt+Right cancel red, C copy cyan, R rebuild amber)
+            if (blueprintDragBox != null && blueprintDragBoxKind != null) {
+                val x1 = projection.x(blueprintDragBox.first.x)
+                val x2 = projection.x(blueprintDragBox.second.x)
+                val y1 = projection.y(blueprintDragBox.first.y)
+                val y2 = projection.y(blueprintDragBox.second.y)
+                val rx = minOf(x1, x2)
+                val ry = minOf(y1, y2)
+                val rw = abs(x1 - x2)
+                val rh = abs(y1 - y2)
+                when (blueprintDragBoxKind) {
+                    BlueprintDragBoxKind.CANCEL_AREA -> {
+                        shapes.setColor(0.98f, 0.28f, 0.26f, 0.95f)
+                        shapes.rect(rx, ry, rw, rh)
+                        shapes.setColor(1.0f, 0.56f, 0.48f, 0.80f)
+                        shapes.rect(rx + 1f, ry + 1f, (rw - 2f).coerceAtLeast(0f), (rh - 2f).coerceAtLeast(0f))
+                    }
+                    BlueprintDragBoxKind.COPY_AREA -> {
+                        shapes.setColor(0.32f, 0.90f, 1.0f, 0.95f)
+                        shapes.rect(rx, ry, rw, rh)
+                    }
+                    BlueprintDragBoxKind.REBUILD_AREA -> {
+                        shapes.setColor(1.0f, 0.78f, 0.28f, 0.95f)
+                        shapes.rect(rx, ry, rw, rh)
+                    }
+                }
+            }
 
             val showQueuedGhosts = constructionPreview != null || session.hasSelectedQueuedBuildTasks()
             if (showQueuedGhosts) {
-                val ghosts = session.queuedBuildGhostViews()
+                val ghosts = session.queuedBuildGhostViews().filter { it.blueprintId == null }
                 if (ghosts.isNotEmpty()) {
                     val byBuilder = ghosts.groupBy { it.builderUnitId }
                     for ((builderId, list) in byBuilder) {
@@ -702,6 +1012,9 @@ class BattlefieldOverlayRenderer internal constructor(
                     }
                 }
             }
+
+            // Instant 0-frame contracting ground ripple feedback for right-click / tactical orders (ENG-P024-009)
+            drawOrderRipples(shapes, session.activeOrderRipples(), projection, System.nanoTime())
 
             if (selectedSet.isEmpty()) return
 
@@ -842,6 +1155,40 @@ class BattlefieldOverlayRenderer internal constructor(
                 shapes.line(x0 - 4f, ty, x0, ty)
                 shapes.line(x1, ty, x1 + 4f, ty)
                 wy += 200.0
+            }
+        }
+
+        internal fun drawOrderRipples(
+            shapes: ShapeRenderer,
+            ripples: List<OrderRippleEffect>,
+            projection: MapProjection,
+            nowNanos: Long,
+        ) {
+            if (ripples.isEmpty()) return
+            for (i in 0 until ripples.size) {
+                val r = ripples[i]
+                val elapsedSec = ((nowNanos - r.createdAtNanos).coerceAtLeast(0L)) / 1_000_000_000f
+                val progress = (elapsedSec / r.durationSec.coerceAtLeast(0.05f)).coerceIn(0f, 1f)
+                if (progress >= 1f) continue
+                val cx = projection.x(r.worldX)
+                val cy = projection.y(r.worldY)
+                if (!cx.isFinite() || !cy.isFinite()) continue
+                val fade = (1f - progress) * (1f - progress * 0.35f)
+                val outerRadius = (22f * (1f - progress * 0.72f)).coerceAtLeast(4f)
+                val innerRadius = (outerRadius * 0.56f).coerceAtLeast(2.5f)
+                val (cr, cg, cb) = when (r.kind) {
+                    OrderRippleKind.MOVE -> Triple(0.31f, 0.91f, 0.59f)
+                    OrderRippleKind.ATTACK_MOVE -> Triple(0.95f, 0.38f, 0.29f)
+                    OrderRippleKind.GUARD -> Triple(0.35f, 0.78f, 0.98f)
+                    OrderRippleKind.RALLY -> Triple(0.96f, 0.76f, 0.29f)
+                }
+                shapes.setColor(cr, cg, cb, (0.92f * fade).coerceIn(0f, 1f))
+                shapes.circle(cx, cy, outerRadius, 28)
+                shapes.setColor(cr, cg, cb, (0.62f * fade).coerceIn(0f, 1f))
+                shapes.circle(cx, cy, innerRadius, 20)
+                val cross = 4.5f * (1f - progress * 0.4f)
+                shapes.line(cx - cross, cy, cx + cross, cy)
+                shapes.line(cx, cy - cross, cx, cy + cross)
             }
         }
 

@@ -106,7 +106,10 @@ internal object UnitRegistration {
         val reachable = MapBounds.containsHull(input.map, birth.target, birth.heading, definition.movementCollision)
         val born = register(state, input, spawn, identity.objectId, identity.updateKey,
             ProducedOrigin(factory.unitId, factory.typeId, completed.typeId, factory.definition.production?.exitProfile), birth.protection, identity) { unit ->
-            if (customProducer) unit.nativeTransportPlacement = true
+            if (customProducer) {
+                unit.nativeTransportPlacement = true
+                state.hasVisibilityMetadataUnits = true
+            }
             val rally = factory.factoryRally.takeIf { factory.definition.production?.rallyEnabled == true }
             if (reachable) {
                 val exitId = "production-exit:$publicId"
@@ -555,6 +558,7 @@ internal object UnitRegistration {
         val unit = create(input, UnitSpawn(id, owner, payloadTypeId, resolvedLanding,
             ScreenPlane.normalize(impact.heading), 0.0), identity.objectId, identity.updateKey, scoutOrigin = origin)
         unit.nativeTransportPlacement = !MapBounds.contains(mapW, mapH, unit.position, unit.definition.radius)
+        if (unit.nativeTransportPlacement) state.hasVisibilityMetadataUnits = true
         registerUnit(state, input, unit, identity)
         state.pendingEvents += Event("scout-bot-spawned", id)
     }

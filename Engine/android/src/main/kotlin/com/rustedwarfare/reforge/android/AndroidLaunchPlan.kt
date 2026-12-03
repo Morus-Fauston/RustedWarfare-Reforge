@@ -120,7 +120,42 @@ internal class ResolvedAndroidLaunch(
         initialContent = initialContent,
         openSetup = openSetup,
         userSettingsStore = userSettingsStore,
+        isAndroidPlatform = true,
     )
+}
+
+/**
+ * Pure host-testable snapshot of an Android `InputDevice` for external mouse / physical keyboard
+ * detection (`ENG-P024-009` / `ADR-020`).
+ */
+internal data class AndroidInputDeviceSnapshot(
+    val id: Int,
+    val isVirtual: Boolean,
+    val sources: Int,
+    val keyboardType: Int,
+)
+
+internal object AndroidExternalInputDetector {
+    /** Mirrors `android.view.InputDevice.SOURCE_MOUSE` (`0x00002002`). */
+    const val SOURCE_MOUSE: Int = 0x00002002
+    /** Mirrors `android.view.InputDevice.SOURCE_MOUSE_RELATIVE` (`0x00020004`). */
+    const val SOURCE_MOUSE_RELATIVE: Int = 0x00020004
+    /** Mirrors `android.view.InputDevice.SOURCE_KEYBOARD` (`0x00000101`). */
+    const val SOURCE_KEYBOARD: Int = 0x00000101
+    /** Mirrors `android.view.InputDevice.KEYBOARD_TYPE_ALPHABETIC` (`2`). */
+    const val KEYBOARD_TYPE_ALPHABETIC: Int = 2
+
+    fun isExternalMouseOrKeyboard(device: AndroidInputDeviceSnapshot): Boolean {
+        if (device.isVirtual) return false
+        val hasMouse = (device.sources and SOURCE_MOUSE) == SOURCE_MOUSE ||
+            (device.sources and SOURCE_MOUSE_RELATIVE) == SOURCE_MOUSE_RELATIVE
+        val hasPhysicalKeyboard = (device.sources and SOURCE_KEYBOARD) == SOURCE_KEYBOARD &&
+            device.keyboardType == KEYBOARD_TYPE_ALPHABETIC
+        return hasMouse || hasPhysicalKeyboard
+    }
+
+    fun hasExternalMouseOrKeyboard(devices: Iterable<AndroidInputDeviceSnapshot>): Boolean =
+        devices.any(::isExternalMouseOrKeyboard)
 }
 
 internal object AndroidLaunchPlan {

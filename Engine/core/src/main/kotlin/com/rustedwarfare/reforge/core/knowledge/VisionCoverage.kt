@@ -5,17 +5,17 @@ import java.util.Collections
 import java.util.RandomAccess
 
 /** Source multiplicities, not a truth map. Published chunks have no mutation-capable alias. */
-internal class VisionCoverage private constructor(val size: Int, private val blocks: Array<IntArray?>) {
+internal class VisionCoverage private constructor(
+    val size: Int,
+    private val blocks: Array<IntArray?>,
+    internal val positiveCount: Int,
+) {
+    fun isEmpty(): Boolean = positiveCount == 0
+
     operator fun get(index: Int): Int = blocks[index / BLOCK_SIZE]?.get(index % BLOCK_SIZE) ?: 0
 
     internal fun collectPositiveIndices(): IntArray {
-        var count = 0
-        for (b in blocks.indices) {
-            val cells = blocks[b] ?: continue
-            for (i in cells.indices) {
-                if (cells[i] > 0) count++
-            }
-        }
+        val count = positiveCount
         if (count == 0) return EMPTY_INT_ARRAY
         val out = IntArray(count)
         var pos = 0
@@ -26,7 +26,7 @@ internal class VisionCoverage private constructor(val size: Int, private val blo
                 if (cells[i] > 0) out[pos++] = base + i
             }
         }
-        return out
+        return if (pos == count) out else out.copyOf(pos)
     }
 
     fun edit(update: (Editor) -> Unit): CoverageUpdate {
@@ -35,17 +35,65 @@ internal class VisionCoverage private constructor(val size: Int, private val blo
         return editor.finish()
     }
 
+    /**
+     * Zero-boxing primitive open-addressing `Int -> IntArray` block editor (`ENG-P024-003` Top 6).
+     * Eliminates `HashMap<Int, IntArray>` `Integer` boxing and `HashMap.Node` allocations on vision edits.
+     */
     class Editor internal constructor(private val original: VisionCoverage) {
-        private val changed = HashMap<Int, IntArray>()
+        private var cap: Int = 32
+        private var mask: Int = 31
+        private var keys: IntArray = IntArray(32) { EMPTY_BLOCK_KEY }
+        private var values: Array<IntArray?> = arrayOfNulls(32)
+        private var entryCount: Int = 0
         private var sealed = false
+
+        private fun hashSlot(block: Int): Int = (block * -1640531527) and mask
+
+        private fun rehash(newCap: Int) {
+            val oldKeys = keys
+            val oldVals = values
+            val newMask = newCap - 1
+            val nKeys = IntArray(newCap) { EMPTY_BLOCK_KEY }
+            val nVals = arrayOfNulls<IntArray?>(newCap)
+            for (i in oldKeys.indices) {
+                val k = oldKeys[i]
+                if (k == EMPTY_BLOCK_KEY) continue
+                var idx = (k * -1640531527) and newMask
+                while (nKeys[idx] != EMPTY_BLOCK_KEY) {
+                    idx = (idx + 1) and newMask
+                }
+                nKeys[idx] = k
+                nVals[idx] = oldVals[i]
+            }
+            cap = newCap
+            mask = newMask
+            keys = nKeys
+            values = nVals
+        }
+
+        private fun getOrCreateBlock(block: Int): IntArray {
+            if ((entryCount + 1) * 4 >= cap * 3) rehash(cap shl 1)
+            var idx = hashSlot(block)
+            while (true) {
+                val k = keys[idx]
+                if (k == block) return checkNotNull(values[idx])
+                if (k == EMPTY_BLOCK_KEY) {
+                    val created = original.blocks[block]?.copyOf()
+                        ?: IntArray(minOf(BLOCK_SIZE, original.size - block * BLOCK_SIZE))
+                    keys[idx] = block
+                    values[idx] = created
+                    entryCount++
+                    return created
+                }
+                idx = (idx + 1) and mask
+            }
+        }
+
         fun add(index: Int, amount: Int) {
             check(!sealed)
             if (amount == 0) return
             val block = index / BLOCK_SIZE
-            val cells = changed.getOrPut(block) {
-                original.blocks[block]?.copyOf()
-                    ?: IntArray(minOf(BLOCK_SIZE, original.size - block * BLOCK_SIZE))
-            }
+            val cells = getOrCreateBlock(block)
             val offset = index % BLOCK_SIZE
             val next = cells[offset] + amount
             check(next >= 0) { "Vision source count must remain nonnegative" }
@@ -55,20 +103,31 @@ internal class VisionCoverage private constructor(val size: Int, private val blo
         internal fun finish(): CoverageUpdate {
             check(!sealed)
             sealed = true
+            if (entryCount == 0) {
+                return CoverageUpdate(original, EMPTY_INT_ARRAY)
+            }
             var next: Array<IntArray?>? = null
             var visBuf: IntArray? = null
             var visCount = 0
-            for ((block, cells) in changed) {
+            var positiveDelta = 0
+            val origBlocks = original.blocks
+            for (slot in keys.indices) {
+                val block = keys[slot]
+                if (block == EMPTY_BLOCK_KEY) continue
+                val cells = checkNotNull(values[slot])
+                val origBlock = origBlocks[block]
                 var different = false
                 var nonzero = false
                 val base = block * BLOCK_SIZE
                 for (offset in cells.indices) {
-                    val index = base + offset
-                    val before = original[index]
+                    val before = origBlock?.get(offset) ?: 0
                     val after = cells[offset]
                     different = different || before != after
                     nonzero = nonzero || after != 0
-                    if ((before > 0) != (after > 0)) {
+                    val wasPos = before > 0
+                    val isPos = after > 0
+                    if (wasPos != isPos) {
+                        positiveDelta += if (isPos) 1 else -1
                         var arr = visBuf
                         if (arr == null) {
                             arr = IntArray(32)
@@ -77,11 +136,11 @@ internal class VisionCoverage private constructor(val size: Int, private val blo
                             arr = arr.copyOf(arr.size shl 1)
                             visBuf = arr
                         }
-                        arr[visCount++] = index
+                        arr[visCount++] = base + offset
                     }
                 }
                 if (different) {
-                    if (next == null) next = original.blocks.copyOf()
+                    if (next == null) next = origBlocks.copyOf()
                     next[block] = if (nonzero) cells else null
                 }
             }
@@ -92,8 +151,10 @@ internal class VisionCoverage private constructor(val size: Int, private val blo
                 Arrays.sort(exact)
                 exact
             }
+            val nextPositive = original.positiveCount + positiveDelta
+            check(nextPositive >= 0) { "Positive vision cell count must remain nonnegative" }
             return CoverageUpdate(
-                coverage = next?.let { VisionCoverage(original.size, it) } ?: original,
+                coverage = next?.let { VisionCoverage(original.size, it, nextPositive) } ?: original,
                 visibilityChanges = sortedChanges,
             )
         }
@@ -101,8 +162,13 @@ internal class VisionCoverage private constructor(val size: Int, private val blo
 
     companion object {
         private const val BLOCK_SIZE = 64
+        private const val EMPTY_BLOCK_KEY = -1
         internal val EMPTY_INT_ARRAY = IntArray(0)
-        fun empty(size: Int) = VisionCoverage(size, arrayOfNulls((size.toLong() + BLOCK_SIZE - 1).div(BLOCK_SIZE).toInt()))
+        fun empty(size: Int) = VisionCoverage(
+            size = size,
+            blocks = arrayOfNulls((size.toLong() + BLOCK_SIZE - 1).div(BLOCK_SIZE).toInt()),
+            positiveCount = 0,
+        )
     }
 }
 
@@ -122,6 +188,8 @@ internal class VisionArea private constructor(
     internal val deltaVisibilityIndices: IntArray = VisionCoverage.EMPTY_INT_ARRAY,
 ) {
     internal val areaId: Long = nextAreaId.incrementAndGet()
+
+    fun isEmpty(): Boolean = coverage.isEmpty()
 
     @Volatile
     private var cachedCellIndices: IntArray? = prebuiltCellIndices

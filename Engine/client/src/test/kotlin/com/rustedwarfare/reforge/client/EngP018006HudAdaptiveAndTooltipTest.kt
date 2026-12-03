@@ -213,27 +213,28 @@ class EngP018006HudAdaptiveAndTooltipTest {
             harness.sync()
             assertTrue(harness.panel.commonButtonBoundsForTest().isEmpty())
 
-            // 2. Unarmed builder -> 3 keys (stop, choose-patrol, choose-guard)
+            // 2. Unarmed builder -> 4 keys (stop, choose-patrol, choose-guard, hold-position) in 2x2 (width 103.5f)
             session.select(Position(260.0, 140.0))
             harness.sync()
             val builderBounds = harness.panel.commonButtonBoundsForTest()
-            assertEquals(listOf("stop", "choose-patrol", "choose-guard"), builderBounds.map { it.first })
-
-            // 3. Armed tank -> 4 keys (stop, choose-attack-move, choose-patrol, choose-guard) in 2x2 (width 103.5f)
-            session.select(Position(340.0, 140.0))
-            harness.sync()
-            val tankBounds = harness.panel.commonButtonBoundsForTest()
-            assertEquals(listOf("stop", "choose-attack-move", "choose-patrol", "choose-guard"), tankBounds.map { it.first })
-            tankBounds.forEach { (_, rect) ->
+            assertEquals(listOf("stop", "choose-patrol", "choose-guard", "hold-position"), builderBounds.map { it.first })
+            builderBounds.forEach { (_, rect) ->
                 assertEquals(103.5f, rect.width, 0.05f)
             }
 
-            // 4. Mixed selection (builder + tank) -> union of capabilities -> 4 keys + localized owner subtitle
+            // 3. Armed tank -> 5 keys (stop, choose-attack-move, choose-patrol, choose-guard, hold-position)
+            session.select(Position(340.0, 140.0))
+            harness.sync()
+            val tankBounds = harness.panel.commonButtonBoundsForTest()
+            assertEquals(listOf("stop", "choose-attack-move", "choose-patrol", "choose-guard", "hold-position"), tankBounds.map { it.first })
+            assertTrue(tankBounds.all { (_, rect) -> rect.width >= 56f })
+
+            // 4. Mixed selection (builder + tank) -> union of capabilities -> 5 keys + localized owner subtitle
             session.selectBox(Position(240.0, 120.0), Position(360.0, 160.0))
             assertEquals(setOf("b-1", "t-1"), session.selectedIds)
             assertTrue(session.selectPrimary("b-1"))
             val mixedSnap = HudActionProjection.projectActionList(session, null, false, false, false, null, false, UiLanguage.ZH)
-            assertEquals(listOf("stop", "choose-attack-move", "choose-patrol", "choose-guard"), mixedSnap.commonCommands.map { it.id })
+            assertEquals(listOf("stop", "choose-attack-move", "choose-patrol", "choose-guard", "hold-position"), mixedSnap.commonCommands.map { it.id })
             assertNotNull(mixedSnap.ownerSubtitle)
             assertTrue(mixedSnap.ownerSubtitle!!.endsWith("的动作"))
 

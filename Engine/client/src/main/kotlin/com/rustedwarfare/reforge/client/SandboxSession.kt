@@ -1,16 +1,11 @@
 package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.ai.BasicAiControllerFactory
-import com.rustedwarfare.reforge.core.navigation.*
-
-import com.rustedwarfare.reforge.core.sim.*
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
-import com.rustedwarfare.reforge.core.content.MovementType
-import com.rustedwarfare.reforge.core.content.foundationMovementType
-import com.rustedwarfare.reforge.core.content.GroundRules
 import com.rustedwarfare.reforge.core.content.SingleSelectionButton
 import com.rustedwarfare.reforge.core.content.siteConstruction
-import java.util.UUID
+import com.rustedwarfare.reforge.core.navigation.GroupMoveRequest
+import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 
 data class ProductionActionView(
@@ -72,21 +67,40 @@ data class ConstructionActionView(
     val tooltip: String
         get() = cachedTooltip ?: (tooltipBuilder?.invoke() ?: "").also { cachedTooltip = it }
 }
-enum class PlacementState { CLEAR, BLOCKED, UNEXPLORED }
-data class ConstructionPreview(val typeId: String, val position: Position, val state: PlacementState,
-    val cells: List<Pair<Int, Int>>)
-data class GroundActionPreview(val source: Position, val position: Position, val valid: Boolean,
-    val minimumRange: Double = 260.0, val maximumRange: Double = 9999.0, val areaRadius: Double = 250.0,
-    val rejection: String? = null)
 
-class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = ClientEvidence.NONE,
-                     val options: SandboxOptions = SandboxOptions(),
-                     clockMillis: () -> Long = { System.nanoTime() / 1_000_000L },
-                     val generation: Long = 1L,
-                     cameraCues: List<OfflineCameraCue> = emptyList(),
-                     singleSelectionButtons: Map<String, SingleSelectionButton> = emptyMap()) : MatchViewSnapshot, AutoCloseable {
-    constructor(scenario: Scenario, evidence: ClientEvidence, options: SandboxOptions, clockMillis: () -> Long) :
-        this(scenario, evidence, options, clockMillis, 1L)
+enum class PlacementState { CLEAR, BLOCKED, UNEXPLORED }
+data class ConstructionPreview(
+    val typeId: String,
+    val position: Position,
+    val state: PlacementState,
+    val cells: List<Pair<Int, Int>>,
+)
+
+data class GroundActionPreview(
+    val source: Position,
+    val position: Position,
+    val valid: Boolean,
+    val minimumRange: Double = 260.0,
+    val maximumRange: Double = 9999.0,
+    val areaRadius: Double = 250.0,
+    val rejection: String? = null,
+)
+
+class SandboxSession(
+    scenario: Scenario,
+    private val evidence: ClientEvidence = ClientEvidence.NONE,
+    val options: SandboxOptions = SandboxOptions(),
+    clockMillis: () -> Long = { System.nanoTime() / 1_000_000L },
+    val generation: Long = 1L,
+    cameraCues: List<OfflineCameraCue> = emptyList(),
+    singleSelectionButtons: Map<String, SingleSelectionButton> = emptyMap(),
+) : MatchViewSnapshot, AutoCloseable {
+    constructor(
+        scenario: Scenario,
+        evidence: ClientEvidence,
+        options: SandboxOptions,
+        clockMillis: () -> Long,
+    ) : this(scenario, evidence, options, clockMillis, 1L)
 
     private val scenario: Scenario = scenario.copy(
         automaticVision = options.knowledgeRules(),
@@ -105,15 +119,54 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
     private val commandHost = OfflineSandboxHost(this.scenario, options.deploymentEnabled, generation, cameraCues)
     private val context = commandHost.context
     private val commandWorld = context.world
-    private var commandSequence = 0L
-    private val pendingSandboxRequests = linkedMapOf<Long, SandboxCommandRequest>()
-    private val bridgeSequences = linkedMapOf<String, Long>()
-    private val deployedProjectileIds = linkedSetOf<Long>()
-    var lastSandboxReceipt: SandboxCommandReceipt? = null
-        private set
-    var sandboxCommandFeedback: String = SandboxCommands.HELP
-        private set
-    val canDeploy: Boolean get() = isOpen && options.deploymentEnabled
+    private val cheatsBridge = SandboxCheatsBridge(commandHost, commandWorld, generation, evidence) { nextStep }
+
+    val lastSandboxReceipt: SandboxCommandReceipt? get() = cheatsBridge.lastSandboxReceipt
+    val sandboxCommandFeedback: String get() = cheatsBridge.sandboxCommandFeedback
+    override val isAllAiSpectator: Boolean = context.isPureAiSpectatorScenario
+    override val spectatorParticipantIds: List<String> = java.util.Collections.unmodifiableList(
+        this.scenario.players.map { it.playerId }.filterNot { it.equals("neutral", ignoreCase = true) },
+    )
+    private var activeSpectatorViewPlayerId: String? = null
+    override val spectatorViewPlayerId: String?
+        get() = if (isAllAiSpectator) activeSpectatorViewPlayerId else null
+    private var cachedScoreboardSampleId: String? = null
+    private var cachedScoreboard: List<SpectatorPlayerSummary> = emptyList()
+    override val spectatorScoreboard: List<SpectatorPlayerSummary>
+        get() {
+            if (!isOpen || !isAllAiSpectator) return emptyList()
+            val curSampleId = latestFrame?.observation?.sampleId
+            if (curSampleId != null && curSampleId == cachedScoreboardSampleId) {
+                return cachedScoreboard
+            }
+            val fresh = context.observeSpectatorScoreboard(context.world)
+            cachedScoreboardSampleId = curSampleId
+            cachedScoreboard = fresh
+            return fresh
+        }
+
+    /**
+     * Switches live perspective in pure all-AI offline spectator mode (`ENG-P024-009`):
+     * `null` = real-time full-map no-fog; non-null = authorized effective vision of that seat.
+     * Strictly no-op when a human player is participating (`isAllAiSpectator == false`).
+     */
+    fun setSpectatorPerspective(playerId: String?): Boolean {
+        if (!isOpen || !isAllAiSpectator) return false
+        if (playerId != null && playerId !in spectatorParticipantIds) return false
+        if (activeSpectatorViewPlayerId == playerId) return true
+        activeSpectatorViewPlayerId = playerId
+        menuObservation = null
+        publishFrame()
+        feedback = if (playerId == null) "Spectator: Full Map" else "Spectator: $playerId"
+        return true
+    }
+
+    fun setSpectatorPerspectiveBySlot(slotIndexZeroBased: Int): Boolean {
+        val targetId = spectatorParticipantIds.getOrNull(slotIndexZeroBased) ?: return false
+        return setSpectatorPerspective(targetId)
+    }
+
+    val canDeploy: Boolean get() = isOpen && options.deploymentEnabled && !isAllAiSpectator
 
     internal fun prewarmNavigationTerrains() {
         context.prewarmNavigationTerrains()
@@ -126,81 +179,12 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         }
     }
 
-    fun submitSandboxCommand(text: String): SandboxCommandReceipt = submitSandboxRequest { sequence ->
-        SandboxCommandRequest(sequence, commandWorld, generation, text)
-    }
-
-    fun submitSandboxBatch(batch: SandboxCommand.SpawnBatch): SandboxCommandReceipt = submitSandboxRequest { sequence ->
-        SandboxCommandRequest(sequence, commandWorld, generation, batch)
-    }
-
-    fun submitSandboxProjectiles(batch: SandboxCommand.ProjectileBatch): SandboxCommandReceipt = submitSandboxRequest { sequence ->
-        SandboxCommandRequest(sequence, commandWorld, generation, batch)
-    }
-
-    internal fun submitSandboxProjectiles(requestId: String, batch: SandboxCommand.ProjectileBatch): SandboxCommandReceipt {
-        val sequence = bridgeSequences[requestId]
-        if (sequence != null) return commandHost.submit(SandboxCommandRequest(sequence, commandWorld, generation, batch))
-        val receipt = submitSandboxProjectiles(batch)
-        if (receipt.status == SandboxCommandStatus.QUEUED || commandHost.receipt(receipt.sequence) != null)
-            bridgeSequences[requestId] = receipt.sequence
-        return receipt
-    }
-
-    private fun submitSandboxRequest(requestFor: (Long) -> SandboxCommandRequest): SandboxCommandReceipt {
-        commandSequence = Math.incrementExact(commandSequence)
-        val request = requestFor(commandSequence)
-        val result = commandHost.submit(request)
-        if (result.status == SandboxCommandStatus.QUEUED) pendingSandboxRequests[result.sequence] = request
-        recordSandboxReceipt(request, result)
-        return result
-    }
-
-    private fun recordSandboxReceipt(request: SandboxCommandRequest, result: SandboxCommandReceipt) {
-        lastSandboxReceipt = result
-        deployedProjectileIds.addAll(result.projectileIds.values)
-        val funding = result.credits
-        val unitChange = result.unitChange
-        sandboxCommandFeedback = when (result.status) {
-            SandboxCommandStatus.HELP -> SandboxCommands.HELP
-            SandboxCommandStatus.QUEUED -> "Queued for next simulation step"
-            SandboxCommandStatus.APPLIED -> when {
-                funding != null -> "Credits for ${funding.playerId} ${funding.before} to ${funding.after}"
-                unitChange?.destroyed == true -> "Destroyed ${unitChange.unitId}"
-                unitChange != null -> "Health for ${unitChange.unitId} ${unitChange.healthBefore} to ${unitChange.healthAfter}"
-                result.unitId != null -> "Spawned ${result.unitId}"
-                result.projectileIds.isNotEmpty() -> "Deployed ${result.projectileIds.size} projectiles"
-                else -> "Spawned ${result.generated.size} units"
-            }
-            SandboxCommandStatus.REJECTED -> "Rejected: ${result.code}" +
-                (result.errorPosition?.let { " at character $it" } ?: "") +
-                (result.failedEntry?.let { " in entry ${it + 1}" } ?: "")
-        }
-        evidence.record("sandbox-command") {
-            val command = result.command as? SandboxCommand.Spawn
-            val credits = result.command as? SandboxCommand.Credits
-            val unitControl = when (val operation = result.command) {
-                is SandboxCommand.Destroy -> mapOf("operation" to "destroy", "unitId" to operation.unitId)
-                is SandboxCommand.Health -> mapOf("operation" to "health", "unitId" to operation.unitId, "amount" to operation.amount)
-                else -> null
-            }
-            mapOf("requestSequence" to result.sequence, "generation" to result.generation,
-                "worldId" to result.worldId, "stepIndex" to (result.stepIndex ?: nextStep),
-                "status" to result.status.name, "input" to request.text.take(512),
-                "parameters" to command?.let { mapOf("type" to it.typeId, "x" to it.position.x,
-                    "y" to it.position.y, "owner" to it.ownerPlayerId, "heading" to it.heading,
-                    "state" to it.state.name.lowercase(java.util.Locale.ROOT)) },
-                "unitId" to result.unitId, "generated" to result.generated, "failedEntry" to result.failedEntry,
-                "projectileIds" to result.projectileIds.takeIf { it.isNotEmpty() },
-                "credits" to credits?.let { mapOf("player" to it.playerId, "amount" to it.amount.toString(),
-                    "before" to result.credits?.before, "after" to result.credits?.after) },
-                "unitControl" to unitControl?.plus(mapOf("healthBefore" to unitChange?.healthBefore,
-                    "healthAfter" to unitChange?.healthAfter, "destroyed" to unitChange?.destroyed)),
-                "code" to result.code, "errorPosition" to result.errorPosition)
-        }
-    }
-
-    internal fun sandboxReceipt(sequence: Long): SandboxCommandReceipt? = commandHost.receipt(sequence)
+    fun submitSandboxCommand(text: String): SandboxCommandReceipt = cheatsBridge.submitCommand(text)
+    fun submitSandboxBatch(batch: SandboxCommand.SpawnBatch): SandboxCommandReceipt = cheatsBridge.submitBatch(batch)
+    fun submitSandboxProjectiles(batch: SandboxCommand.ProjectileBatch): SandboxCommandReceipt = cheatsBridge.submitProjectiles(batch)
+    internal fun submitSandboxProjectiles(requestId: String, batch: SandboxCommand.ProjectileBatch): SandboxCommandReceipt =
+        cheatsBridge.submitProjectiles(requestId, batch)
+    internal fun sandboxReceipt(sequence: Long): SandboxCommandReceipt? = cheatsBridge.receipt(sequence)
 
     private val staticGroundGids: IntArray = this.scenario.map.groundGids
     private var latestFrame: SandboxFrame? = null
@@ -208,8 +192,8 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         private set
     internal val materializedObservationCountForTest: Long
         get() = context.materializedObservationCount
-    internal val simHotspotCollector: com.rustedwarfare.reforge.core.sim.SimHotspotCollector =
-        com.rustedwarfare.reforge.core.sim.SimHotspotCollector().also { context.hotspotCollector = it }
+    internal val simHotspotCollector: SimHotspotCollector =
+        SimHotspotCollector().also { context.hotspotCollector = it }
     internal var lastPublishFrameNanos: Long = 0L
         private set
     internal val liveUnitCountForProfiler: Int
@@ -224,21 +208,17 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
     val viewSnapshot: MatchViewSnapshot get() = this
 
     private val diagnosticTracker = DiagnosticSceneProjector.LiveTracker(this.scenario.unitDefinitions)
-
     internal val diagnosticScene: DiagnosticFrameScene
         get() = diagnosticTracker.updateAndProjectPlayer(observation)
-
     internal val debugMap: com.rustedwarfare.reforge.core.content.MapDefinition
         get() = scenario.map
-
     internal fun unitDefinitionForView(typeId: String): com.rustedwarfare.reforge.core.content.UnitDefinition? =
         scenario.unitDefinitions[typeId]
-
     internal fun movementCollisionForView(unit: UnitObservation): MovementCollisionShape? =
         DiagnosticSceneProjector.mobileShapeForView(unit, scenario.unitDefinitions)
-
     internal fun hasContactLayerForView(unit: UnitObservation): Boolean =
         DiagnosticSceneProjector.hasContactLayerForView(unit, scenario.unitDefinitions)
+
     private val actionCatalogue = ActionCatalogue(
         definitions = this.scenario.unitDefinitions,
         nukesEnabled = this.scenario.nukesEnabled,
@@ -265,17 +245,11 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
             scenario.matchRulesContract?.let { it.winMode != MatchWinMode.SANDBOX } == true &&
             scenario.players.any { it.playerId == localPlayerId && it.control == PlayerControl.LOCAL }
 
-    /** Voluntary surrender in Standard / Elimination modes; rejected or ignored in Sandbox mode. */
     fun surrender(): ActionResult? {
         if (!canSurrender) return null
         return apply(SurrenderAction("click-${++actionNumber}", localPlayerId, context.world))
     }
 
-    /**
-     * Switches the offline client into read-only full-map post-match replay view (`ENG-P018-004` / `ADR-015`).
-     * Strictly returns `false` while the match is still ongoing (even if the local player was eliminated early
-     * in a team/FFA match), guaranteeing zero mid-match fog-of-war bypass.
-     */
     fun enterPostMatchFullMapReplay(): Boolean {
         if (!isOpen || !isMatchFinished) return false
         if (!isPostMatchFullMapReplay) {
@@ -307,51 +281,6 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
             }
             return checkNotNull(menu)
         }
-    private val selection = SelectionState(clockMillis)
-    override val selectedId: String? get() = selection.primaryId
-    override val selectedIds: Set<String> get() = selection.selectedIds
-    override val selectionRevision: Long get() = selection.revision
-    override val groupCountsRevision: Long get() = selection.groupCountsRevision
-    fun saveGroup(index: Int) {
-        if (!isOpen) return
-        selection.saveGroup(index, frame.unitsById)
-        evidence.record("group-save") { mapOf("group" to index, "count" to groupCount(index)) }
-    }
-
-    fun appendGroup(index: Int) {
-        if (!isOpen) return
-        selection.appendGroup(index, frame.unitsById)
-        evidence.record("group-append") { mapOf("group" to index, "count" to groupCount(index)) }
-    }
-    override fun groupCount(index: Int): Int {
-        if (!isOpen) return 0
-        return selection.liveGroupCount(index)
-    }
-    fun recallGroup(index: Int, additive: Boolean = false): Position? {
-        if (!isOpen) return null
-        val curUnitsById = frame.unitsById
-        val candidates = selection.groupMembers(index).filter { id -> curUnitsById[id]?.alive == true }
-        val batchRecall = candidates.size > 1 && !evidence.capturesObservations
-        val eligible = if (isPostMatchFullMapReplay) {
-            candidates.toSet()
-        } else {
-            candidates.filter { id ->
-                apply(SelectAction("click-${++actionNumber}", localPlayerId, id, context.world), deferPublish = batchRecall) is ActionResult.Accepted
-            }.toSet()
-        }
-        if (!isPostMatchFullMapReplay && batchRecall && candidates.isNotEmpty()) {
-            publishFrame()
-        }
-        val centerId = selection.recallGroup(index, eligible, additive)
-        val center = centerId?.let { frame.unitsById[it]?.position }
-        rejectedFeedback = false
-        feedback = "Group $index: ${selectedIds.size} selected"
-        evidence.record("group-recall") { mapOf("group" to index, "additive" to additive,
-            "selectedIds" to selectedIds.toList(), "selectionRevision" to selectionRevision, "center" to center?.fields()) }
-        return center
-    }
-    var lastCommandBatch: SelectionCommandBatch? = null
-        private set
 
     private var actionNumber = 0L
     var nextStep = 0L
@@ -363,65 +292,165 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
     private var rejectedFeedback = false
     var productionNotice: ProductionNotice? = null
         private set
-    private var arrivalCommandStep = 0L
-    private val pendingUnloadTargets = LinkedHashMap<String, Position>()
-    /** True when the given unit (or primary selected unit) is currently moving to a target unload point. */
-    override fun hasPendingUnload(unitId: String?): Boolean = unitId != null && unitId in pendingUnloadTargets
-    /** True when the primary selected transport can pick a ground point to move and unload (even if currently over liquid). */
-    override fun canTargetUnload(): Boolean {
-        val tr = actionMenu.transportAction ?: return false
-        val uid = selectedId ?: return false
-        val unit = frame.unitsById[uid]?.takeIf { it.alive } ?: return false
-        return tr.unloading && tr.passengerCount > 0 && canMove(unit)
+
+    internal val selectionController: SelectionController = SelectionController(
+        host = object : SelectionSessionHost {
+            override val isOpen: Boolean get() = this@SandboxSession.isOpen
+            override val canDeploy: Boolean get() = this@SandboxSession.canDeploy
+            override val isPostMatchFullMapReplay: Boolean get() = this@SandboxSession.isPostMatchFullMapReplay
+            override val isAllAiSpectator: Boolean get() = this@SandboxSession.isAllAiSpectator
+            override val spectatorViewPlayerId: String? get() = this@SandboxSession.spectatorViewPlayerId
+            override val localPlayerId: String get() = this@SandboxSession.localPlayerId
+            override val scenario: Scenario get() = this@SandboxSession.scenario
+            override val renderResources: SandboxRenderResources get() = this@SandboxSession.renderResources
+            override val world: WorldHandle get() = context.world
+            override val frame: SandboxFrame get() = this@SandboxSession.frame
+            override val observation: PlayerObservation get() = this@SandboxSession.observation
+            override val evidence: ClientEvidence get() = this@SandboxSession.evidence
+            override fun isControllable(unit: UnitObservation): Boolean = controllable(unit)
+            override fun isAlliedPlayer(otherPlayerId: String): Boolean = this@SandboxSession.isAlliedPlayer(otherPlayerId)
+            override fun isBuilding(typeId: String): Boolean = this@SandboxSession.isBuilding(typeId)
+            override fun nextActionId(): String = "click-${++actionNumber}"
+            override fun submitAction(action: Action, deferPublish: Boolean): ActionResult = apply(action, deferPublish = deferPublish)
+            override fun publishFrameNow() = publishFrame()
+            override fun updateFeedback(message: String, rejected: Boolean) {
+                this@SandboxSession.feedback = message
+                this@SandboxSession.rejectedFeedback = rejected
+            }
+        },
+        clockMillis = clockMillis,
+    )
+
+    private val orderRipples = ArrayList<OrderRippleEffect>(16)
+
+    fun emitOrderRipple(
+        position: Position,
+        kind: OrderRippleKind,
+        nowNanos: Long = System.nanoTime(),
+    ) {
+        if (!position.x.isFinite() || !position.y.isFinite()) return
+        if (orderRipples.size >= 16) {
+            orderRipples.removeAt(0)
+        }
+        orderRipples.add(OrderRippleEffect(position.x, position.y, kind, nowNanos))
     }
-    private val immobileMoveMembers = mutableSetOf<String>()
-    private val selectedArrivals: List<MoveArrival>
-        get() {
-            val values = observation.units.filter { it.ownerPlayerId == observation.playerId && it.unitId in selectedIds }
-                .mapNotNull { it.moveArrival }.filter { it.stepIndex >= arrivalCommandStep }
-            val latest = values.maxOfOrNull { it.stepIndex } ?: return emptyList()
-            return values.takeIf { observation.stepIndex - latest < 180L }.orEmpty()
-        }
-    val moveArrivalMarker: MoveArrival?
-        get() = selectedArrivals.singleOrNull().takeIf { selectedIds.size == 1 }
 
-    internal val selectedMoveArrivals: List<MoveArrival>
-        get() = selectedArrivals
+    fun activeOrderRipples(nowNanos: Long = System.nanoTime()): List<OrderRippleEffect> {
+        if (orderRipples.isEmpty()) return emptyList()
+        var idx = 0
+        while (idx < orderRipples.size) {
+            val r = orderRipples[idx]
+            val ageSec = (nowNanos - r.createdAtNanos).coerceAtLeast(0L) / 1_000_000_000f
+            if (ageSec >= r.durationSec) {
+                orderRipples.removeAt(idx)
+            } else {
+                idx++
+            }
+        }
+        return orderRipples
+    }
 
-    /** Player copy is separate from the original diagnostic feedback and identifiers. */
-    val playerFeedback: String
-        get() {
-            val arrivals = selectedArrivals
-            val immobile = selectedIds.count { it in immobileMoveMembers }
-            if ((!rejectedFeedback || immobile > 0) && arrivals.isNotEmpty()) return if (selectedIds.size > 1)
-                "${arrivals.size} units stopped near target" + if (immobile == 0) "" else
-                    "; $immobile ${if (immobile == 1) "unit" else "units"} cannot move"
-            else "Reached nearest accessible position; ${java.lang.String.format(java.util.Locale.ROOT, "%.1f", arrivals.single().distance)} from target"
-            return when {
-            feedback.startsWith("Selected ") -> if (selectedIds.size > 1) "${selectedIds.size} units selected"
-                else observation.units.firstOrNull { it.unitId == selectedId }?.let { "${unitTitle(it.typeId)} selected" } ?: "No selection"
-            feedback == "insufficient-funds" || feedback == "construction-insufficient-funds" -> "Insufficient funds"
-            feedback == "construction-unavailable" -> "Cannot build here"
-            feedback.substringBefore(';') == "construction-queue-full" -> "Construction queue is full"
-            feedback == "production-queued" -> "Added to production queue"
-            feedback == "production-cancelled" -> "Production cancelled; funds returned"
-            feedback == "empty-production-queue" -> "Production queue is empty"
-            feedback == "path-unreachable" -> "Destination is unreachable"
-            feedback == "immobile-unit" -> "Unit cannot move"
-            feedback == "invalid-target" -> "Target is outside the map"
-            feedback.startsWith("No destination for ") -> feedback
-            feedback == "action-target-out-of-range" -> "Location too far"
-            feedback == "action-target-impassable" -> "Invalid map location (must be passable by HOVER)"
-            feedback == "unit-action-cooldown" -> "Action is cooling down"
-            feedback == "unit-produced" -> "Unit created"
-            feedback == "unit-damaged" -> "Unit under attack"
-            feedback == "unit-died" -> "Unit destroyed"
-            feedback in setOf("Ready", "Accepted", "No selection", "Match closed") -> feedback
-            feedback.startsWith("Group ") || feedback.startsWith("Accepted ") || feedback.startsWith("Added ") -> feedback.substringBefore(';')
-            rejectedFeedback -> "Order unavailable"
-            else -> "Order received"
-        }
-        }
+    internal val orderDispatcher: MatchOrderDispatcher = MatchOrderDispatcher(
+        host = object : OrderDispatcherHost {
+            override val isOpen: Boolean get() = this@SandboxSession.isOpen
+            override val localPlayerId: String get() = this@SandboxSession.localPlayerId
+            override val scenario: Scenario get() = this@SandboxSession.scenario
+            override val world: WorldHandle get() = context.world
+            override val frame: SandboxFrame get() = this@SandboxSession.frame
+            override val observation: PlayerObservation get() = this@SandboxSession.observation
+            override val actionMenu: ActionMenuView get() = this@SandboxSession.actionMenu
+            override val selectedId: String? get() = this@SandboxSession.selectedId
+            override val selectedIds: Set<String> get() = this@SandboxSession.selectedIds
+            override val selectedBlueprintId: String? get() = this@SandboxSession.selectedBlueprintId
+            override val selectionRevision: Long get() = this@SandboxSession.selectionRevision
+            override val nextStep: Long get() = this@SandboxSession.nextStep
+            override val feedback: String get() = this@SandboxSession.feedback
+            override val rejectedFeedback: Boolean get() = this@SandboxSession.rejectedFeedback
+            override val evidence: ClientEvidence get() = this@SandboxSession.evidence
+            override fun isControllable(unit: UnitObservation): Boolean = controllable(unit)
+            override fun unitTitle(typeId: String): String = this@SandboxSession.unitTitle(typeId)
+            override fun unitAt(position: Position, selectionOnly: Boolean): String? =
+                selectionController.unitAt(position, selectionOnly)
+            override fun clearSelection() = selectionController.clearSelection()
+            override fun clearBlueprintSelection() = selectionController.clearBlueprintSelection()
+            override fun nextActionId(): String = "click-${++actionNumber}"
+            override fun requestGroupMove(members: Set<String>, target: Position, cohortEscort: Boolean): GroupMoveRequest? =
+                context.requestGroupMove(localPlayerId, members, target, cohortEscort = cohortEscort)
+            override fun submitAction(action: Action, moveGroup: GroupMoveRequest?, deferPublish: Boolean): ActionResult =
+                apply(action, moveGroup, deferPublish)
+            override fun publishFrameNow() = publishFrame()
+            override fun updateFeedback(message: String, rejected: Boolean) {
+                this@SandboxSession.feedback = message
+                this@SandboxSession.rejectedFeedback = rejected
+            }
+            override fun emitOrderRipple(position: Position, kind: OrderRippleKind) {
+                this@SandboxSession.emitOrderRipple(position, kind)
+            }
+        },
+    )
+
+    override val selectedId: String? get() = selectionController.selectedId
+    override val selectedIds: Set<String> get() = selectionController.selectedIds
+    override val selectedBlueprintId: String? get() = selectionController.selectedBlueprintId
+    override val selectionRevision: Long get() = selectionController.selectionRevision
+    override val groupCountsRevision: Long get() = selectionController.groupCountsRevision
+    fun selectBlueprint(blueprintId: String?): Boolean = selectionController.selectBlueprint(blueprintId)
+    override val hasAliveBuilder: Boolean
+        get() = isOpen && !isAllAiSpectator && BlueprintPlanningModel.hasAliveBuilder(observation, localPlayerId, scenario.unitDefinitions)
+    override val globalConstructionActions: List<ConstructionActionView>
+        get() = if (!isOpen || isAllAiSpectator) emptyList() else BlueprintPlanningModel.globalBuildCatalog(
+            observation = observation,
+            localPlayerId = localPlayerId,
+            definitions = scenario.unitDefinitions,
+            titleProvider = { typeId -> localizedUnitTitle(typeId, UiStrings.currentLanguage, panel = true) },
+        )
+    override fun isUpgradedBlueprintTarget(typeId: String): Boolean =
+        BlueprintPlanningModel.isUpgradedTargetType(typeId, scenario.unitDefinitions)
+    override fun resolveBaseTierTypeId(typeId: String): String =
+        BlueprintPlanningModel.resolveBaseTierTypeId(typeId, scenario.unitDefinitions)
+    override fun isBlueprintPlaceableType(typeId: String): Boolean =
+        BlueprintPlanningModel.isBlueprintPlaceableType(typeId, scenario.unitDefinitions)
+    fun blueprintAt(position: Position): com.rustedwarfare.reforge.core.sim.ConstructionBlueprint? =
+        if (!isOpen) null else BlueprintPlanningModel.blueprintAt(observation, scenario.unitDefinitions, position)
+    fun destroyedRuinAt(position: Position): com.rustedwarfare.reforge.core.sim.DestroyedBuildingRecord? =
+        if (!isOpen) null else BlueprintPlanningModel.destroyedRuinAt(observation, scenario.unitDefinitions, position)
+    fun extractBlueprintStamp(a: Position, b: Position): BlueprintStampTemplate? =
+        if (!isOpen) null else BlueprintPlanningModel.extractBlueprintStamp(observation, localPlayerId, scenario.unitDefinitions, a, b)
+    fun previewBlueprintStamp(template: BlueprintStampTemplate, cursor: Position, forceBaseTier: Boolean): BlueprintStampPreview? =
+        if (!isOpen) null else BlueprintPlanningModel.previewBlueprintStamp(observation, scenario.unitDefinitions, template, cursor, forceBaseTier)
+    fun previewBlueprint(typeId: String, order: Position, checkQueuedSelfOverlap: Boolean = true): ConstructionPreview? =
+        orderDispatcher.previewBlueprint(typeId, order, checkQueuedSelfOverlap)
+    fun placeBlueprints(placements: List<com.rustedwarfare.reforge.core.sim.BlueprintPlacementRequest>): ActionResult? =
+        if (isAllAiSpectator) null else orderDispatcher.placeBlueprints(placements)
+    fun cancelBlueprints(
+        blueprintIds: Set<String> = emptySet(),
+        areaMin: Position? = null,
+        areaMax: Position? = null,
+    ): ActionResult? = if (isAllAiSpectator) null else orderDispatcher.cancelBlueprints(blueprintIds, areaMin, areaMax)
+    fun expediteBlueprint(blueprintId: String, builderUnitIds: List<String>, append: Boolean = false): ActionResult? =
+        if (isAllAiSpectator) null else orderDispatcher.expediteBlueprint(blueprintId, builderUnitIds, append)
+    fun rebuildDestroyed(
+        recordIds: Set<String> = emptySet(),
+        areaMin: Position? = null,
+        areaMax: Position? = null,
+        forceBaseTier: Boolean = false,
+    ): ActionResult? = if (isAllAiSpectator) null else orderDispatcher.rebuildDestroyed(recordIds, areaMin, areaMax, forceBaseTier)
+    fun deleteSelected(): ActionResult? = if (isAllAiSpectator) null else orderDispatcher.deleteSelected()
+    fun isEmptyOrBuildersOnlySelection(): Boolean =
+        isOpen && BlueprintPlanningModel.isEmptyOrBuildersOnly(selectedIds, frame.unitsById, localPlayerId, scenario.unitDefinitions)
+    fun saveGroup(index: Int) = selectionController.saveGroup(index)
+    fun appendGroup(index: Int) = selectionController.appendGroup(index)
+    fun stealGroup(index: Int, appendToTarget: Boolean = false) = selectionController.stealGroup(index, appendToTarget)
+    override fun groupCount(index: Int): Int = selectionController.groupCount(index)
+    fun recallGroup(index: Int, additive: Boolean = false): Position? = selectionController.recallGroup(index, additive)
+
+    val lastCommandBatch: SelectionCommandBatch? get() = orderDispatcher.lastCommandBatch
+    val lastProductionPartialShortFunds: Boolean get() = orderDispatcher.lastProductionPartialShortFunds
+    override fun hasPendingUnload(unitId: String?): Boolean = orderDispatcher.hasPendingUnload(unitId)
+    override fun canTargetUnload(): Boolean = orderDispatcher.canTargetUnload()
+    val moveArrivalMarker: MoveArrival? get() = orderDispatcher.moveArrivalMarker
+    internal val selectedMoveArrivals: List<MoveArrival> get() = orderDispatcher.selectedArrivals
+    val playerFeedback: String get() = orderDispatcher.playerFeedback
 
     internal fun unitTitle(type: String) = actionCatalogue.title(type)
     override fun localizedUnitTitle(type: String, language: UiLanguage, panel: Boolean): String =
@@ -440,14 +469,7 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         val num = playerId.removePrefix("p").removePrefix("P").toIntOrNull()
         return if (num != null) UiStrings.format("playerSlot", "N" to num, language = language) else playerId
     }
-    fun friendlyGuardTargetAt(position: Position): String? {
-        val hitId = unitAt(position, selectionOnly = true) ?: return null
-        val singleSelected = selectedIds.singleOrNull()
-        if (singleSelected != null && hitId == singleSelected) return null
-        val candidate = frame.unitsById[hitId]?.takeIf { it.alive && it.carriedBy == null && it.attachment == null }
-            ?: return null
-        return candidate.unitId.takeIf { isAlliedPlayer(candidate.ownerPlayerId) }
-    }
+    fun friendlyGuardTargetAt(position: Position): String? = selectionController.friendlyGuardTargetAt(position)
     override fun isEmptyAttachmentModule(typeId: String): Boolean = scenario.unitDefinitions[typeId]?.attachmentModule?.empty == true
     val hasEconomicConstruction: Boolean get() = scenario.unitDefinitions.containsKey("extractorT1")
     val selectedUnitInfo: String? get() = actionMenu.selectedUnitInfo
@@ -471,194 +493,58 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
             latestFrame = initial
             diagnosticTracker.ingestPlayer(initial.observation)
             capture("initial")
+        } catch (failure: Exception) {
+            context.close()
+            isOpen = false
+            throw failure
         }
-        catch (failure: Exception) { context.close(); isOpen = false; throw failure }
     }
 
     val selectedFactoryQueue: FactoryQueueObservation? get() = actionMenu.factoryQueue
-    private val productionTypeIds: List<String> get() = actionMenu.production.map { it.typeId }
     val productionPrice: Long? get() = productionAction?.price
     val productionAction: ProductionActionView? get() = actionMenu.production.firstOrNull()
     val productionActions: List<ProductionActionView> get() = actionMenu.production
-
-    fun produce(typeId: String? = productionTypeIds.firstOrNull()): ActionResult? = typeId?.takeIf { it in productionTypeIds }?.let { type ->
-        apply(ProduceAction("click-${++actionNumber}", localPlayerId, checkNotNull(selectedId), type,
-            UUID.randomUUID().toString().replace("-", ""), context.world))
-    }
-
-    fun cancelProduction(typeId: String? = productionTypeIds.firstOrNull()): ActionResult? = typeId?.takeIf { it in productionTypeIds }?.let { type ->
-        apply(CancelProductionAction("click-${++actionNumber}", localPlayerId, checkNotNull(selectedId), type, context.world))
-    }
+    fun produce(typeId: String? = actionMenu.production.firstOrNull()?.typeId): ActionResult? = orderDispatcher.produce(typeId)
+    fun cancelProduction(
+        typeId: String? = actionMenu.production.firstOrNull()?.typeId,
+        singleFactoryOnly: Boolean = false,
+    ): ActionResult? = orderDispatcher.cancelProduction(typeId, singleFactoryOnly = singleFactoryOnly)
 
     val constructionActions: List<ConstructionActionView> get() = actionMenu.construction
     val canMaintain: Boolean get() = actionMenu.canMaintain
     val canRepair: Boolean get() = actionMenu.canRepair
-    /** Owner-only queue copy, derived with the rest of the selected menu. */
     val selectedWorkerQueueText: String? get() = actionMenu.workerQueueText
 
-    fun reclaimTargetAt(position: Position): String? {
-        if (!hasSelectedMaintainer()) return null
-        val id = unitAt(position)
-        return observation.units.singleOrNull { it.unitId == id && maintenanceTarget(it, reclaim = true) }?.unitId
-    }
-
-    fun reclaim(position: Position, append: Boolean = false): ActionResult? = reclaim(reclaimTargetAt(position) ?: "", append)
-
-    fun reclaim(targetUnitId: String, append: Boolean = false): ActionResult? {
-        lastCommandBatch = null
-        if (!hasSelectedMaintainer()) return null
-        val target = observation.units.singleOrNull { it.unitId == targetUnitId && maintenanceTarget(it, reclaim = true) }
-        if (target == null) {
-            feedback = if (hasSelectedNativeMaintainer()) "Select own unit" else "Select own building"
-            rejectedFeedback = false
-            return null
-        }
-        return dispatch(applicable = { worker -> canMaintainTarget(worker, target, reclaim = true) }) { worker -> ReclaimUnitAction("click-${++actionNumber}", localPlayerId, worker, target.unitId, context.world, append = append) }
-    }
-
-    fun repairTargetAt(position: Position): String? {
-        if (!canRepair) return null
-        val id = unitAt(position)
-        return observation.units.singleOrNull { it.unitId == id && it.unitId !in selectedIds &&
-            maintenanceTarget(it, reclaim = false, explicit = true) }?.unitId
-    }
-
-    fun repair(targetUnitId: String, append: Boolean = false): ActionResult? {
-        lastCommandBatch = null
-        if (!canRepair) return null
-        val target = observation.units.singleOrNull { it.unitId == targetUnitId && it.unitId !in selectedIds &&
-            maintenanceTarget(it, reclaim = false, explicit = true) }
-        if (target == null) {
-            feedback = "Select repairable unit"; rejectedFeedback = false; return null
-        }
-        return dispatch(applicable = { worker -> canMaintainTarget(worker, target, reclaim = false, explicit = true) }) { worker ->
-            RepairUnitAction("click-${++actionNumber}", localPlayerId, worker, target.unitId, context.world, append = append)
-        }
-    }
-
+    fun reclaimTargetAt(position: Position): String? = orderDispatcher.reclaimTargetAt(position)
+    fun reclaim(position: Position, append: Boolean = false): ActionResult? = orderDispatcher.reclaim(position, append)
+    fun reclaim(targetUnitId: String, append: Boolean = false): ActionResult? = orderDispatcher.reclaim(targetUnitId, append)
+    fun repairTargetAt(position: Position): String? = orderDispatcher.repairTargetAt(position)
+    fun repair(targetUnitId: String, append: Boolean = false): ActionResult? = orderDispatcher.repair(targetUnitId, append)
     fun build(
         typeId: String,
         position: Position,
         append: Boolean = false,
         checkQueuedSelfOverlap: Boolean = false,
-    ): ActionResult? {
-        lastCommandBatch = null
-        if (!hasSelectedConstructor(typeId)) return null
-        if (previewConstruction(
-                typeId = typeId,
-                order = position,
-                checkQueuedSelfOverlap = checkQueuedSelfOverlap,
-                replacingSelectedQueue = !append,
-            )?.state == PlacementState.BLOCKED
-        ) {
-            feedback = "construction-unavailable"
-            rejectedFeedback = false
-            return null
-        }
-        val result = dispatch { worker -> BuildAction("click-${++actionNumber}", localPlayerId, worker, typeId, position,
-            UUID.randomUUID().toString().replace("-", ""), context.world, append = append) }
-        if (!append && checkNotNull(lastCommandBatch).accepted > 0) selection.select(emptyList())
-        return result
-    }
+    ): ActionResult? = orderDispatcher.build(typeId, position, append, checkQueuedSelfOverlap)
 
-    /** Dispatch eligibility is independent of the deliberately limited mixed-selection menu. */
-    private fun hasSelectedConstructor(typeId: String): Boolean = isOpen &&
-        (scenario.nukesEnabled || scenario.unitDefinitions[typeId]?.nuclearSilo == null) && observation.units.any { unit ->
-        unit.unitId in selectedIds && controllable(unit) &&
-            typeId in scenario.unitDefinitions.getValue(unit.typeId).builder?.buildingTypeIds.orEmpty()
-    }
-
-    private fun hasSelectedNativeMaintainer(): Boolean = isOpen && observation.units.any { unit ->
-        unit.unitId in selectedIds && controllable(unit) && scenario.unitDefinitions.getValue(unit.typeId).maintenance != null }
-
-    private fun hasSelectedMaintainer(): Boolean = hasSelectedNativeMaintainer() ||
-        isOpen && scenario.maintenanceContract != null && observation.units.any { unit ->
-            unit.unitId in selectedIds && controllable(unit) && unit.typeId == "builder" &&
-                scenario.unitDefinitions.getValue(unit.typeId).builder != null }
-
-    private fun maintenanceTarget(target: UnitObservation, reclaim: Boolean, explicit: Boolean = false): Boolean =
-        observation.units.any { it.unitId in selectedIds && canMaintainTarget(it, target, reclaim, explicit) }
-
-    private fun canMaintainTarget(worker: UnitObservation, target: UnitObservation, reclaim: Boolean, explicit: Boolean = false): Boolean {
-        if (!controllable(worker) || worker.carriedBy != null || worker.constructionProgress < 1f ||
-            worker.unitId == target.unitId || !target.alive || target.carriedBy != null ||
-            target.attachment != null || target.health == null) return false
-        val workerType = scenario.unitDefinitions.getValue(worker.typeId)
-        val targetType = scenario.unitDefinitions.getValue(target.typeId)
-        val stockBuilding = scenario.maintenanceContract?.basePrices?.containsKey(target.typeId) == true
-        if (workerType.maintenance == null)
-            return worker.typeId == "builder" && workerType.builder != null && target.ownerPlayerId == localPlayerId &&
-                targetType.building != null && stockBuilding
-        val authored = workerType.authoredMaintenance
-        if (reclaim) return authored?.canReclaim != false && target.ownerPlayerId == localPlayerId &&
-            (targetType.build != null || targetType.construction != null || targetType.reclaimPrice != null || stockBuilding)
-        val ownTeam = scenario.players.single { it.playerId == localPlayerId }.teamId
-        val friendly = target.ownerPlayerId == localPlayerId || ownTeam != null &&
-            scenario.players.single { it.playerId == target.ownerPlayerId }.teamId == ownTeam
-        return authored?.let { friendly && it.canRepair(targetType) } ?: (explicit || friendly)
-    }
-
-    /** Uses only the player's published terrain and visible units via [PlayerObservation.previewConstruction], never placement truth. */
     @JvmOverloads
     fun previewConstruction(
         typeId: String,
         order: Position,
         checkQueuedSelfOverlap: Boolean = true,
         replacingSelectedQueue: Boolean = false,
-    ): ConstructionPreview? {
-        if (constructionActions.none { it.typeId == typeId } || !order.x.isFinite() || !order.y.isFinite()) return null
-        val corePreview = observation.previewConstruction(
-            typeId = typeId,
-            order = order,
-            unitDefinitions = scenario.unitDefinitions,
-            constructorUnitIds = selectedIds,
-            checkQueuedSelfOverlap = checkQueuedSelfOverlap,
-            replacingConstructorQueue = replacingSelectedQueue,
-        ) ?: return null
-        return ConstructionPreview(
-            typeId = corePreview.typeId,
-            position = corePreview.position,
-            state = when (corePreview.state) {
-                ConstructionPreviewState.CLEAR -> PlacementState.CLEAR
-                ConstructionPreviewState.BLOCKED -> PlacementState.BLOCKED
-                ConstructionPreviewState.UNEXPLORED -> PlacementState.UNEXPLORED
-            },
-            cells = corePreview.cells,
-        )
-    }
+    ): ConstructionPreview? = orderDispatcher.previewConstruction(typeId, order, checkQueuedSelfOverlap, replacingSelectedQueue)
 
     val selectedUpgrades: List<com.rustedwarfare.reforge.core.content.UpgradeActionProfile>
         get() = java.util.Collections.unmodifiableList(actionMenu.upgrades.map { it.profile })
     val selectedUpgradeQueue: UpgradeQueueObservation? get() = actionMenu.upgradeQueue
     val economicUpgradeTooltip: String?
         get() = actionMenu.upgrades.singleOrNull()?.takeIf { it.kind == UpgradePresentationKind.ECONOMIC }?.tooltip
+    fun upgrade(actionKey: String): ActionResult? = orderDispatcher.upgrade(actionKey)
+    fun cancelUpgrade(actionKey: String): ActionResult? = orderDispatcher.cancelUpgrade(actionKey)
+    override fun canCancelConstruction(): Boolean = orderDispatcher.canCancelConstruction()
+    fun cancelConstruction(): ActionResult? = orderDispatcher.cancelConstruction()
 
-    fun upgrade(actionKey: String): ActionResult? = selectedUpgrades.firstOrNull { it.actionKey == actionKey }?.let {
-        apply(UpgradeAction("click-${++actionNumber}", localPlayerId, checkNotNull(selectedId), it.actionKey, context.world))
-    }
-
-    fun cancelUpgrade(actionKey: String): ActionResult? = selectedUpgrades.firstOrNull { it.actionKey == actionKey }?.let {
-        apply(CancelUpgradeAction("click-${++actionNumber}", localPlayerId, checkNotNull(selectedId), it.actionKey, context.world))
-    }
-
-    /** True if the current primary unit is an own under-construction building that can cancel construction. */
-    override fun canCancelConstruction(): Boolean {
-        if (!isOpen) return false
-        val primary = selectedId?.let { frame.unitsById[it] } ?: return false
-        return controllable(primary) && primary.constructionProgress < 1f &&
-            scenario.unitDefinitions[primary.typeId]?.building != null
-    }
-
-    /** Cancels construction of the currently selected own under-construction building, refunding its construction price. */
-    fun cancelConstruction(): ActionResult? {
-        if (!canCancelConstruction()) return null
-        val unitId = checkNotNull(selectedId)
-        val result = apply(CancelConstructionAction("click-${++actionNumber}", localPlayerId, unitId, context.world))
-
-        return result
-    }
-
-    /** Returns the stockpile capacity for a unit if it produces/stores ordnance, or null if not a stockpile unit. */
     override fun stockpileCapacity(typeId: String): Int? {
         val def = scenario.unitDefinitions[typeId] ?: return null
         def.nuclearSilo?.kind?.let { kind ->
@@ -671,12 +557,11 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
             return it.queueLimit
         }
         if (def.attachmentModule?.interception != null) {
-            return 12 // ModularSpiderUtilityForms.ANTI_NUKE_AMMO_LIMIT
+            return 12
         }
         return null
     }
 
-    /** Returns the site construction price for a unit type if known, used for cancel-construction refund tooltips. */
     override fun siteConstructionPrice(typeId: String): Long? {
         val def = scenario.unitDefinitions[typeId] ?: return null
         return def.siteConstruction?.price
@@ -685,11 +570,9 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
             ?: scenario.maintenanceContract?.basePrices?.get(typeId)
     }
 
-    /** Returns true if the unit definition is an afterburn boosted form. */
     override fun isAfterburnBoosted(typeId: String): Boolean =
         scenario.unitDefinitions[typeId]?.afterburn?.boostedForm == typeId
 
-    /** Returns true if the unit definition has a bunker deploy/undeploy pair (deployed or mobile). */
     override fun bunkerDeployedState(typeId: String): Boolean? {
         val actions = scenario.unitDefinitions[typeId]?.customActions?.actions ?: return null
         if (actions.any { it.name == "undeploy" && it.visible }) return true
@@ -697,7 +580,6 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         return null
     }
 
-    /** Returns true if the unit definition is a custom nautilus surface/submerged unit. */
     override fun nautilusSurfaceState(typeId: String): Boolean? {
         val actions = scenario.unitDefinitions[typeId]?.customActions?.actions ?: return null
         if (typeId.startsWith("nautilusSubmarine")) {
@@ -707,297 +589,73 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         return null
     }
 
-    /** Returns true if the unit definition is a building. */
     override fun isBuilding(typeId: String): Boolean = scenario.unitDefinitions[typeId]?.building != null
-
-    /** True if any currently selected own unit can perform reclaim maintenance. */
-    override fun hasMaintainerInSelection(): Boolean = hasSelectedMaintainer()
-
-    /** Returns the active nuclear launcher member for the current selection (matches ActionPresentation & unitAction). */
+    internal fun unitDisplayRadius(typeId: String): Double = scenario.unitDefinitions[typeId]?.displayRadius ?: 20.0
+    internal fun isBuilderType(typeId: String): Boolean = scenario.unitDefinitions[typeId]?.builder != null
+    override fun hasMaintainerInSelection(): Boolean = orderDispatcher.hasSelectedMaintainer()
     override fun selectedNuclearLauncher(): UnitObservation? =
         if (selectedIds.size > 1) nuclearLaunchMember(observation, selectedIds)
         else selectedId?.let { frame.unitsById[it] }
-
-    /** Returns true if the unit has an energy profile or point defense that can enter recharge lock. */
     override fun isEnergyLocked(unit: UnitObservation): Boolean =
         unit.energy?.recharging == true || unit.pointDefense?.exhausted == true
 
-    fun move(position: Position, cohortEscort: Boolean = false, append: Boolean = false): ActionResult? {
-        val selection = selectedIds
-        val group = if (selection.size > 1) context.requestGroupMove(localPlayerId, selection, position, cohortEscort = cohortEscort) else null
-        return dispatch(selection, ::canMove, group) { id ->
-            MoveAction("click-${++actionNumber}", localPlayerId, id, position, context.world, cohortEscort = cohortEscort, append = append)
-        }
-    }
-
-    override val canAttackMove: Boolean
-        get() = isOpen && selectedIds.any { id ->
-            val unit = frame.unitsById[id] ?: return@any false
-            canMove(unit) && hasCombatWeapon(unit)
-        }
-
-    override val canGuard: Boolean
-        get() = isOpen && selectedIds.any { id ->
-            val unit = frame.unitsById[id] ?: return@any false
-            canMove(unit)
-        }
-
-    private fun hasCombatWeapon(unit: UnitObservation): Boolean {
-        val def = scenario.unitDefinitions.getValue(unit.typeId)
-        if (def.combat != null) return true
-        val slots = unit.attachmentOverview?.slots ?: return false
-        return slots.any { slot -> scenario.unitDefinitions[slot.typeId]?.combat != null }
-    }
-
+    fun move(position: Position, cohortEscort: Boolean = false, append: Boolean = false): ActionResult? =
+        orderDispatcher.move(position, cohortEscort, append)
+    override val canAttackMove: Boolean get() = orderDispatcher.canAttackMove
+    override val canGuard: Boolean get() = orderDispatcher.canGuard
+    override val canPatrol: Boolean get() = orderDispatcher.canPatrol
+    override val canHoldPosition: Boolean get() = orderDispatcher.canHoldPosition
+    override val isHoldPositionActive: Boolean get() = orderDispatcher.isHoldPositionActive
+    override val idleBuilderCount: Int get() = selectionController.idleBuilderCount()
     fun attackMove(
         position: Position,
         append: Boolean = false,
         cohortEscort: Boolean = false,
         members: Set<String> = selectedIds,
-    ): ActionResult? {
-        val group = if (members.size > 1) context.requestGroupMove(localPlayerId, members, position, cohortEscort = cohortEscort) else null
-        return dispatch(members, ::canMove, group) { id ->
-            AttackMoveAction("click-${++actionNumber}", localPlayerId, id, position, context.world, cohortEscort = cohortEscort, append = append)
-        }
-    }
-
+    ): ActionResult? = orderDispatcher.attackMove(position, append, cohortEscort, members)
     fun guard(
         targetPosition: Position? = null,
         targetUnitId: String? = null,
         append: Boolean = false,
         cohortEscort: Boolean = false,
         members: Set<String> = selectedIds,
-    ): ActionResult? = dispatch(members, ::canMove) { id ->
-        GuardAction(
-            actionId = "click-${++actionNumber}",
-            actorPlayerId = localPlayerId,
-            unitId = id,
-            target = targetPosition,
-            targetUnitId = targetUnitId,
-            world = context.world,
-            cohortEscort = cohortEscort,
-            append = append,
-        )
-    }
-
-    override val canPatrol: Boolean
-        get() = isOpen && selectedIds.any { id ->
-            val unit = frame.unitsById[id] ?: return@any false
-            canMove(unit)
-        }
-    private fun canMove(unit: UnitObservation): Boolean = controllable(unit) && unit.carriedBy == null &&
-        scenario.unitDefinitions.getValue(unit.typeId).movement.type != com.rustedwarfare.reforge.core.content.MovementType.NONE
-    fun patrol(position: Position, append: Boolean, members: Set<String> = selectedIds, cohortEscort: Boolean = false): ActionResult? = dispatch(members, ::canMove) { id ->
-        PatrolAction("click-${++actionNumber}", localPlayerId, id, position, append, context.world, cohortEscort = cohortEscort)
-    }
-    fun stop(): ActionResult? = dispatch { id ->
-        StopAction("click-${++actionNumber}", localPlayerId, id, context.world)
-    }
-
-    fun unitAction(name: String, cancelQueued: Boolean = false, target: Position? = null): ActionResult? = actionMenu.unitActions.singleOrNull { it.name == name }?.let {
-        val member = if (name == "launchNuke") nuclearLaunchMember(observation, selectedIds, cancelQueued)?.unitId else selectedId
-        member?.let { id -> apply(UnitAction("click-${++actionNumber}", localPlayerId, id, name, context.world, cancelQueued, target = target)) }
-    }
-
-    fun previewGroundAction(name: String, target: Position): GroundActionPreview? {
-        if (name == "transport-unload-target") {
-            if (!canTargetUnload()) return null
-            val selected = observation.units.singleOrNull { it.unitId == selectedId } ?: return null
-            val inBounds = target.x.isFinite() && target.y.isFinite() &&
-                target.x in 0.0..(scenario.map.widthTiles.toDouble() * scenario.map.tileWidth) &&
-                target.y in 0.0..(scenario.map.heightTiles.toDouble() * scenario.map.tileHeight)
-            return GroundActionPreview(selected.position, target, inBounds, 0.0, 0.0, 0.0)
-        }
-        if (!isOpen || actionMenu.unitActions.none { it.name == name && it.available && it.groundTargeted }) return null
-        val selected = if (name == "launchNuke") nuclearLaunchMember(observation, selectedIds)
-            else observation.units.singleOrNull { it.unitId == selectedId }
-        val definition = selected?.let { scenario.unitDefinitions.getValue(it.typeId) }
-        val source = if (name == "blink" && selected?.attachmentOverview != null) {
-            val overview = checkNotNull(selected.attachmentOverview)
-            val slot = overview.slots.singleOrNull { it.number == overview.selectedSlot } ?: return null
-            observation.units.singleOrNull { it.unitId == slot.unitId } ?: return null
-        } else selected ?: return null
-        val origin = source.position
-        if (name == "setRally") return GroundActionPreview(origin, target, target.x.isFinite() && target.y.isFinite() &&
-            target.x in 0.0..(scenario.map.widthTiles.toDouble() * scenario.map.tileWidth) &&
-            target.y in 0.0..(scenario.map.heightTiles.toDouble() * scenario.map.tileHeight), 0.0, 0.0, 0.0)
-        val x = target.x.toFloat() - origin.x.toFloat(); val y = target.y.toFloat() - origin.y.toFloat()
-        val squared = x * x + y * y
-        if (name == "launchNuke") return GroundActionPreview(origin, target, squared.isFinite() &&
-            squared >= 260f * 260f && squared <= 9999f * 9999f)
-        val blink = name == "blink"
-        val sourceDefinition = scenario.unitDefinitions.getValue(source.typeId)
-        val launchProfile = if (blink) null else definition?.customActions?.actions?.singleOrNull { it.name == name }?.groundLaunch
-        val range = if (blink) (sourceDefinition.attachmentModule?.parentBlink ?: sourceDefinition.blink)?.range
-            else launchProfile?.range
-        if (range == null) return null
-        val map = scenario.map
-        val (column, row) = if (blink) BlinkTarget.cell(target, map) else
-            kotlin.math.floor(target.x / map.tileWidth).toInt() to kotlin.math.floor(target.y / map.tileHeight).toInt()
-        val finite = target.x.toFloat().isFinite() && target.y.toFloat().isFinite() && squared.isFinite()
-        val inRange = finite && squared <= range * range
-        val inBounds = column in 0 until map.widthTiles && row in 0 until map.heightTiles
-        // ADR-015: Never consult authoritative static terrain on unexplored cells (`!cell.known`).
-        val knownCellBlocked = if (!inBounds) {
-            true
-        } else {
-            val cellIndex = row * map.widthTiles + column
-            if (!frame.isCellKnownAt(cellIndex)) {
-                false
-            } else if (blink) {
-                map.hoverBlocking.isBlocked(column, row)
-            } else {
-                when (launchProfile?.movementType) {
-                    MovementType.OVER_CLIFF -> map.overCliffBlocking.isBlocked(column, row)
-                    MovementType.OVER_CLIFF_WATER -> map.overCliffWaterBlocking.isBlocked(column, row)
-                    MovementType.WATER -> map.waterBlocking.isBlocked(column, row)
-                    MovementType.HOVER, null -> map.hoverBlocking.isBlocked(column, row)
-                    MovementType.AIR, MovementType.NONE -> false
-                    MovementType.LAND -> map.blocking.isBlocked(column, row)
-                }
-            }
-        }
-        val openGround = finite && inRange && inBounds && !knownCellBlocked
-        // Use the live collision footprint of observed buildings without revealing hidden units.
-        val occupied = openGround && observation.units.any { unit ->
-            unit.alive && scenario.unitDefinitions.getValue(unit.typeId).building?.let { building ->
-                (column to row) in ConstructionPlacement.footprint(map.widthTiles, map.heightTiles, map.tileWidth,
-                    map.tileHeight, unit.position, building.footprint, building.anchor).cells
-            } == true
-        }
-        val valid = openGround && !occupied
-        val rejectionCode = when {
-            valid || !blink -> null
-            !finite -> "invalid-action-target"
-            !inRange -> "action-target-out-of-range"
-            else -> "action-target-impassable"
-        }
-        return GroundActionPreview(origin, target, valid, 0.0, range, 0.0, rejectionCode)
-    }
-
+    ): ActionResult? = orderDispatcher.guard(targetPosition, targetUnitId, append, cohortEscort, members)
+    fun patrol(
+        position: Position,
+        append: Boolean,
+        members: Set<String> = selectedIds,
+        cohortEscort: Boolean = false,
+    ): ActionResult? = orderDispatcher.patrol(position, append, members, cohortEscort)
+    fun stop(): ActionResult? = orderDispatcher.stop()
+    fun holdPosition(members: Set<String> = selectedIds): ActionResult? = orderDispatcher.holdPosition(members)
+    fun unitAction(name: String, cancelQueued: Boolean = false, target: Position? = null): ActionResult? =
+        orderDispatcher.unitAction(name, cancelQueued, target)
+    fun previewGroundAction(name: String, target: Position): GroundActionPreview? =
+        orderDispatcher.previewGroundAction(name, target)
     internal fun groundTargetRejected(reason: String) {
         feedback = reason
         rejectedFeedback = true
     }
-
-    fun submarineDepth(surface: Boolean): ActionResult? = actionMenu.depthAction?.takeIf { it.surface == surface }?.let {
-        apply(SubmarineDepthAction("click-${++actionNumber}", localPlayerId, checkNotNull(selectedId), surface, context.world))
-    }
-
-    fun amphibiousFlight(flying: Boolean): ActionResult? = actionMenu.flightAction
-        ?.takeIf { it.flying == flying && it.available }?.let {
-            apply(AmphibiousFlightAction("click-${++actionNumber}", localPlayerId, checkNotNull(selectedId), flying, context.world))
-        }
-
-    fun unload(unloading: Boolean): ActionResult? {
-        val unitId = selectedId ?: return null
-        if (!unloading && pendingUnloadTargets.remove(unitId) != null) {
-            return apply(StopAction("click-${++actionNumber}", localPlayerId, unitId, context.world))
-        }
-        return actionMenu.transportAction
-            ?.takeIf { it.available && it.unloading == unloading }?.let {
-                pendingUnloadTargets.remove(unitId)
-                apply(UnloadAction("click-${++actionNumber}", localPlayerId, unitId, unloading, context.world))
-            }
-    }
-
-    /** Moves the selected transport to [position] and triggers unload automatically upon arrival (or immediately if close and legal here). */
-    fun unloadAt(position: Position, append: Boolean = false): ActionResult? {
-        if (!canTargetUnload()) return null
-        val unitId = selectedId ?: return null
-        val unit = observation.units.firstOrNull { it.unitId == unitId && it.alive } ?: return null
-        val tr = unit.transport ?: return null
-        if (append && unit.tasks.isNotEmpty()) {
-            return apply(UnloadAction("click-${++actionNumber}", localPlayerId, unitId, true, context.world, target = position, append = true))
-        }
-        val dist = kotlin.math.hypot(position.x - unit.position.x, position.y - unit.position.y)
-        if (dist <= 24.0 && tr.canUnload) {
-            pendingUnloadTargets.remove(unitId)
-            return apply(UnloadAction("click-${++actionNumber}", localPlayerId, unitId, true, context.world))
-        }
-        pendingUnloadTargets.remove(unitId)
-        val moveRes = apply(MoveAction("click-${++actionNumber}", localPlayerId, unitId, position, context.world))
-        if (moveRes is ActionResult.Accepted) {
-            pendingUnloadTargets[unitId] = position
-        }
-        return moveRes
-    }
-
-    private fun dispatch(selectionAtPress: Set<String> = selectedIds, applicable: (UnitObservation) -> Boolean = ::controllable,
-                         moveGroup: GroupMoveRequest? = null,
-                         action: (String) -> Action): ActionResult? {
-        val members = selectionAtPress.sorted()
-        val revision = selectionRevision
-        val results = mutableListOf<SelectionCommandMember>()
-        var skipped = 0
-        arrivalCommandStep = nextStep
-        immobileMoveMembers.clear()
-        lastCommandBatch = null
-        val batchMulti = members.size > 1 && !evidence.capturesObservations
-        for (id in members) {
-            if (members.size > 1 && observation.units.none { it.unitId == id && applicable(it) }) { skipped++; continue }
-            pendingUnloadTargets.remove(id)
-            results += SelectionCommandMember(id, apply(action(id), moveGroup, deferPublish = batchMulti))
-        }
-        if (batchMulti && results.isNotEmpty()) {
-            publishFrame()
-        }
-        val batch = SelectionCommandBatch(results, skipped)
-        lastCommandBatch = batch
-        if (members.isEmpty()) {
-            feedback = "No selection"
-            rejectedFeedback = false
-        } else if (members.size > 1) {
-            feedback = (if (batch.withoutDestination > 0)
-                "Accepted ${batch.dispatched}, no destination ${batch.withoutDestination}, rejected ${batch.rejected}, skipped ${batch.skipped}"
-                else if (batch.queueFull == members.size) "construction-queue-full"
-                else if (batch.queueFull > 0) "Added ${batch.added}, queue full ${batch.queueFull}, rejected ${batch.rejected}, skipped ${batch.skipped}"
-                else "Accepted ${batch.accepted}, rejected ${batch.rejected}, skipped ${batch.skipped}") +
-                results.mapNotNull { (it.result as? ActionResult.Rejected)?.error?.code }.distinct().joinToString(", ", prefix = "; ")
-            rejectedFeedback = batch.rejected > 0
-        }
-        evidence.record("selection-command") { mapOf("accepted" to batch.accepted,
-            "added" to batch.added, "queueFull" to batch.queueFull, "rejected" to batch.rejected, "skipped" to batch.skipped,
-            "withoutDestination" to batch.withoutDestination,
-            "selectionRevision" to revision, "selectionAtPress" to members,
-            "members" to results.map { mapOf("unitId" to it.unitId, "result" to it.result.fields()) }) }
-        return results.lastOrNull()?.result
-    }
+    fun submarineDepth(surface: Boolean): ActionResult? = orderDispatcher.submarineDepth(surface)
+    fun amphibiousFlight(flying: Boolean): ActionResult? = orderDispatcher.amphibiousFlight(flying)
+    fun unload(unloading: Boolean): ActionResult? = orderDispatcher.unload(unloading)
+    fun unloadAt(position: Position, append: Boolean = false): ActionResult? = orderDispatcher.unloadAt(position, append)
 
     private fun controllable(unit: UnitObservation): Boolean =
-        !isPostMatchFullMapReplay && !isMatchFinished && !isLocalPlayerEliminated &&
+        !isAllAiSpectator && !isPostMatchFullMapReplay && !isMatchFinished && !isLocalPlayerEliminated &&
             unit.alive && unit.attachment == null && unit.ownerPlayerId == localPlayerId &&
             scenario.players.any { it.playerId == localPlayerId && it.control == PlayerControl.LOCAL }
-    /** Read-only hit identity from this player's published observation. */
-    fun commandTargetAt(position: Position): String? = unitAt(position)
 
-    fun command(position: Position, append: Boolean = false, cohortEscort: Boolean = false): ActionResult? {
-        val targetId = unitAt(position)
-        val target = observation.units.firstOrNull { it.unitId == targetId }
-        if (target != null && target.ownerPlayerId == localPlayerId) {
-            if (target.transport != null && selectedIds.any { it != target.unitId })
-                return dispatch { actor -> LoadAction("click-${++actionNumber}", localPlayerId, actor, target.unitId, LoadDirection.INTO, context.world, append = append) }
-            if (observation.units.any { it.unitId in selectedIds && controllable(it) && it.transport != null })
-                return dispatch { actor -> LoadAction("click-${++actionNumber}", localPlayerId, actor, target.unitId, LoadDirection.UP, context.world, append = append) }
-        }
-        if (hasSelectedMaintainer() && target != null && maintenanceTarget(target, reclaim = false) &&
-            (target.constructionProgress < 1f || target.health!! < target.maxHealth!!))
-            return dispatch(applicable = { worker -> canMaintainTarget(worker, target, reclaim = false) }) { worker ->
-                RepairUnitAction("click-${++actionNumber}", localPlayerId, worker, target.unitId, context.world, append = append)
-            }
-        if (target != null && target.ownerPlayerId == localPlayerId && target.constructionProgress < 1f &&
-            hasSelectedConstructor(target.typeId))
-            return dispatch { worker -> ResumeConstructionAction("click-${++actionNumber}", localPlayerId, worker, target.unitId, context.world, append = append) }
-        return if (target != null && target.ownerPlayerId != localPlayerId)
-            dispatch { actor -> AttackAction("click-${++actionNumber}", localPlayerId, actor, target.unitId, context.world, append = append) }
-        else move(position, cohortEscort = cohortEscort, append = append)
-    }
-    /** Host-authorized sound parameters only; player truth is never read by a playback backend. */
-    fun consumeSounds(listener: SoundListener): AuthorizedSoundBatch = context.consumeSounds(context.world, localPlayerId, listener)
+    fun commandTargetAt(position: Position): String? = selectionController.unitAt(position)
+    fun command(position: Position, append: Boolean = false, cohortEscort: Boolean = false): ActionResult? =
+        if (isAllAiSpectator) null else orderDispatcher.command(position, append, cohortEscort)
+
+    fun consumeSounds(listener: SoundListener): AuthorizedSoundBatch =
+        context.consumeSounds(context.world, activeSpectatorViewPlayerId ?: localPlayerId, listener)
 
     internal fun requiresPerStepObservation(hasScriptedCamera: Boolean): Boolean =
-        evidence.capturesObservations || hasScriptedCamera || pendingUnloadTargets.isNotEmpty() ||
-            (canDeploy && deployedProjectileIds.isNotEmpty() && evidence !== ClientEvidence.NONE)
+        evidence.capturesObservations || hasScriptedCamera || orderDispatcher.hasPendingUnloadTargets ||
+            (canDeploy && cheatsBridge.hasDeployedProjectileEvidence)
 
     fun tick() = tick(publishRenderFrame = true)
 
@@ -1007,66 +665,21 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         val effectivePublish = publishRenderFrame || requiresPerStepObservation(false)
         commandHost.advance(Step(nextStep, 1.0, "sim-tick"), materializeObservation = effectivePublish)
         nextStep++
-        for ((sequence, request) in pendingSandboxRequests.toMap()) {
-            val result = checkNotNull(commandHost.receipt(sequence))
-            if (result.status != SandboxCommandStatus.QUEUED) {
-                recordSandboxReceipt(request, result)
-                pendingSandboxRequests.remove(sequence)
-            }
-        }
-        if (canDeploy && deployedProjectileIds.isNotEmpty()) evidence.record("sandbox-projectile-sample") {
-            val samples = commandHost.projectileEvidence(deployedProjectileIds)
-            deployedProjectileIds.retainAll(samples.filter { it.kind == "live" }.map { it.objectId }.toSet())
-            mapOf("generation" to generation, "stepIndex" to (nextStep - 1),
-                "projectiles" to samples.map { mapOf("objectId" to it.objectId, "kind" to it.kind,
-                    "x" to it.position.x, "y" to it.position.y, "interceptorUnitId" to it.interceptorUnitId) })
-        }
+        cheatsBridge.onTickAdvanced(canDeploy)
         hasUnpublishedStep = true
         if (!effectivePublish) return
         flushPendingRenderFrame()
     }
 
-    /** Publishes the end-of-frame observation if an intermediate substep finished early due to frame-budget pacing. */
     fun flushPendingRenderFrame() {
         if (!hasUnpublishedStep) return
         hasUnpublishedStep = false
         publishFrame()
         val ingestStart = System.nanoTime()
-        if (pendingUnloadTargets.isNotEmpty()) {
-            val curUnitsById = frame.unitsById
-            val iter = pendingUnloadTargets.entries.iterator()
-            while (iter.hasNext()) {
-                val (uid, dest) = iter.next()
-                val unit = curUnitsById[uid]?.takeIf { it.alive }
-                val tr = unit?.transport
-                if (unit == null || tr == null || tr.passengerCount == 0 || tr.unloading) {
-                    iter.remove()
-                    continue
-                }
-                val dist = kotlin.math.hypot(dest.x - unit.position.x, dest.y - unit.position.y)
-                if (dist <= 32.0) {
-                    iter.remove()
-                    if (tr.canUnload) {
-                        apply(UnloadAction("click-${++actionNumber}", localPlayerId, uid, true, context.world))
-                    }
-                } else if (unit.moveTarget == null) {
-                    // Carrier stopped prematurely / path blocked far from target: cancel pending unload instead of dumping cargo in wrong spot
-                    iter.remove()
-                }
-            }
-        }
+        orderDispatcher.processPendingUnloadsAfterPublish()
         diagnosticTracker.ingestPlayer(observation)
         lastPublishFrameNanos += (System.nanoTime() - ingestStart).coerceAtLeast(0L)
-        if (observation.actionResults.isNotEmpty()) {
-            for (result in observation.actionResults) {
-                if (result is ActionResult.Rejected && result.error.code == "immobile-unit") {
-                    val member = lastCommandBatch?.members?.firstOrNull { it.result.actionId == result.actionId } ?: continue
-                    immobileMoveMembers += member.unitId
-                    feedback = result.error.code
-                    rejectedFeedback = true
-                }
-            }
-        }
+        orderDispatcher.recordImmobileRejections(observation.actionResults)
         if (observation.events.isNotEmpty()) {
             observation.events.lastOrNull { it.kind == "unit-produced" }?.let { event ->
                 event.unitId?.let { frame.unitsById[it] }?.takeIf { it.ownerPlayerId == observation.playerId }?.let { unit ->
@@ -1082,61 +695,16 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         capture("step")
     }
 
-    fun select(position: Position, mode: SelectionMode = SelectionMode.REPLACE) {
-        selectAt(unitAt(position, selectionOnly = true), mode)
-        evidence.record("selection") { mapOf("selectedId" to selectedId, "selectedIds" to selectedIds.sorted(),
-            "selectionRevision" to selectionRevision, "world" to position.fields()) }
-    }
-
-    /** Switches the primary selected unit to another member already in [selectedIds] without changing selection membership. */
-    fun selectPrimary(unitId: String): Boolean {
-        if (!isOpen || unitId !in selectedIds) return false
-        val changed = selection.setPrimary(unitId)
-        if (changed) {
-            evidence.record("primary-selection") { mapOf("primaryId" to selectedId, "selectedIds" to selectedIds.sorted(), "selectionRevision" to selectionRevision) }
-        }
-        return changed
-    }
-
-    /** Switches the primary selected unit to the first selected member of [typeId] without changing [selectedIds]. */
-    fun selectPrimaryByType(typeId: String): Boolean {
-        if (!isOpen) return false
-        val candidate = observation.units.firstOrNull { it.alive && it.unitId in selectedIds && it.typeId == typeId } ?: return false
-        return selectPrimary(candidate.unitId)
-    }
-
-    /** Cycles the primary selected unit (`Tab` hotkey): cycles across distinct types first, or across individual members if single-type. */
-    fun cyclePrimarySelection(): Boolean {
-        if (!isOpen || selectedIds.size < 2) return false
-        val selectedUnits = observation.units.filter { it.alive && it.unitId in selectedIds }
-        if (selectedUnits.size < 2) return false
-        val curPrimaryId = selectedId
-        val curPrimary = selectedUnits.firstOrNull { it.unitId == curPrimaryId } ?: selectedUnits.first()
-        val distinctTypes = selectedUnits.map { it.typeId }.distinct()
-        return if (distinctTypes.size >= 2) {
-            val idx = distinctTypes.indexOf(curPrimary.typeId).coerceAtLeast(0)
-            val nextType = distinctTypes[(idx + 1) % distinctTypes.size]
-            selectPrimaryByType(nextType)
-        } else {
-            val idx = selectedUnits.indexOfFirst { it.unitId == curPrimary.unitId }.coerceAtLeast(0)
-            val nextUnit = selectedUnits[(idx + 1) % selectedUnits.size]
-            selectPrimary(nextUnit.unitId)
-        }
-    }
-
-    /** Resolves local player's home/key base position (`H` hotkey): commandCenter -> production building -> builder -> any own unit. */
-    fun findHomeFocusPosition(): Position? {
-        if (!isOpen) return null
-        val ownAlive = observation.units.filter { it.alive && it.ownerPlayerId == localPlayerId && it.carriedBy == null && it.attachment == null }
-        if (ownAlive.isEmpty()) return null
-        ownAlive.firstOrNull { it.typeId == "commandCenter" || it.typeId.contains("commandCenter", ignoreCase = true) }?.let { return it.position }
-        ownAlive.firstOrNull { scenario.unitDefinitions[it.typeId]?.production != null && isBuilding(it.typeId) }?.let { return it.position }
-        ownAlive.firstOrNull { scenario.unitDefinitions[it.typeId]?.builder != null && !isBuilding(it.typeId) }?.let { return it.position }
-        ownAlive.firstOrNull { isBuilding(it.typeId) }?.let { return it.position }
-        return ownAlive.first().position
-    }
-
-    /** Double-click selection: selects all controllable own units of [typeId] inside the visible world rectangle `[minX..maxX, minY..maxY]`. */
+    fun select(position: Position, mode: SelectionMode = SelectionMode.REPLACE) = selectionController.select(position, mode)
+    fun selectPrimary(unitId: String): Boolean = selectionController.selectPrimary(unitId)
+    fun selectPrimaryByType(typeId: String): Boolean = selectionController.selectPrimaryByType(typeId)
+    fun retainSelectedType(typeId: String): Boolean = selectionController.retainSelectedType(typeId)
+    fun removeSelectedType(typeId: String): Boolean = selectionController.removeSelectedType(typeId)
+    fun idleBuilderIds(): List<String> = selectionController.idleBuilderIds()
+    fun selectNextIdleBuilder(): Position? = selectionController.selectNextIdleBuilder()
+    fun selectAllCombatUnits(): Int = selectionController.selectAllCombatUnits()
+    fun cyclePrimarySelection(): Boolean = selectionController.cyclePrimarySelection()
+    fun findHomeFocusPosition(): Position? = selectionController.findHomeFocusPosition()
     fun selectVisibleSameTypeInBounds(
         typeId: String,
         minX: Double,
@@ -1144,34 +712,7 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         minY: Double,
         maxY: Double,
         mode: SelectionMode = SelectionMode.REPLACE,
-    ): Int {
-        if (!isOpen) return 0
-        val left = minOf(minX, maxX)
-        val right = maxOf(minX, maxX)
-        val top = minOf(minY, maxY)
-        val bottom = maxOf(minY, maxY)
-        val candidates = observation.units.filter { u ->
-            controllable(u) && u.typeId == typeId &&
-                u.displayedBodyPosition().let { p -> p.x in left..right && p.y in top..bottom }
-        }.sortedBy { it.unitId }
-        if (candidates.isEmpty()) return 0
-        val batchSelect = candidates.size > 1 && !evidence.capturesObservations
-        val accepted = candidates.mapNotNull { unit ->
-            unit.unitId.takeIf {
-                apply(SelectAction("click-${++actionNumber}", localPlayerId, it, context.world), deferPublish = batchSelect) is ActionResult.Accepted
-            }
-        }
-        if (batchSelect && candidates.isNotEmpty()) {
-            publishFrame()
-        }
-        selection.select(accepted, mode)
-        rejectedFeedback = false
-        feedback = selectedId?.let { "Selected ${selectedIds.size}: $it" } ?: "No selection"
-        evidence.record("selection-same-type") {
-            mapOf("typeId" to typeId, "selectedIds" to selectedIds.toList(), "mode" to mode.name)
-        }
-        return accepted.size
-    }
+    ): Int = selectionController.selectVisibleSameTypeInBounds(typeId, minX, maxX, minY, maxY, mode)
 
     fun hasSelectedQueuedBuildTasks(): Boolean {
         if (!isOpen || selectedIds.isEmpty()) return false
@@ -1198,6 +739,7 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
                     buildingTypeId = bType,
                     position = pos,
                     displayRadius = displayRadiusForView(bType),
+                    blueprintId = task.blueprintId,
                 )
             }
         }
@@ -1271,81 +813,27 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         UnitTaskKind.UNLOAD,
         -> task.target
     }
-    fun selectDeployedUnit(unitId: String): Boolean {
-        if (!canDeploy || observation.units.none { it.unitId == unitId && controllable(it) }) return false
-        selectAt(unitId, SelectionMode.REPLACE)
-        evidence.record("selection") { mapOf("selectedId" to selectedId, "selectedIds" to selectedIds.sorted(),
-            "selectionRevision" to selectionRevision, "source" to "deployment-alias") }
-        return selectedId == unitId
-    }
 
-    private fun selectAt(id: String?, mode: SelectionMode) {
-        rejectedFeedback = false
-        if (id != null) {
-            if (isPostMatchFullMapReplay) {
-                if (observation.units.any { it.unitId == id && it.alive }) {
-                    selection.select(listOf(id), mode)
-                }
-            } else if (apply(SelectAction("click-${++actionNumber}", localPlayerId, id, context.world)) is ActionResult.Accepted) {
-                selection.select(listOf(id), mode)
-            }
-        } else if (mode == SelectionMode.REPLACE) selection.select(emptyList())
-        feedback = selectedId?.let { "Selected $it" } ?: "No selection"
-    }
+    fun selectDeployedUnit(unitId: String): Boolean = selectionController.selectDeployedUnit(unitId)
 
     fun tap(position: Position) {
-        if (unitAt(position, selectionOnly = true) != null) select(position) else move(position)
+        if (selectionController.unitAt(position, selectionOnly = true) != null) select(position) else move(position)
     }
 
-    fun selectBox(start: Position, end: Position, mode: SelectionMode = SelectionMode.REPLACE,
-                  selectionAtStart: Set<String> = selectedIds) {
-        if (!isOpen || listOf(start.x, start.y, end.x, end.y).any { !it.isFinite() }) return
-        val left = minOf(start.x, end.x); val right = maxOf(start.x, end.x)
-        val top = minOf(start.y, end.y); val bottom = maxOf(start.y, end.y)
-        val candidates = observation.units.filter { controllable(it) &&
-            it.displayedBodyPosition().let { center -> center.x in left..right && center.y in top..bottom } }
-        val mobile = candidates.filter { scenario.unitDefinitions.getValue(it.typeId).movement.type !=
-            com.rustedwarfare.reforge.core.content.MovementType.NONE }
-        val selectedCandidates = (mobile.ifEmpty { candidates }).sortedBy { it.unitId }
-        val batchSelect = selectedCandidates.size > 1 && !evidence.capturesObservations
-        val accepted = selectedCandidates.mapNotNull { unit ->
-            unit.unitId.takeIf { apply(SelectAction("click-${++actionNumber}", localPlayerId, it, context.world), deferPublish = batchSelect) is ActionResult.Accepted }
-        }
-        if (batchSelect && selectedCandidates.isNotEmpty()) {
-            publishFrame()
-        }
-        val visible = observation.units.filter { it.alive }.map { it.unitId }.toSet()
-        selection.select(selectionAtStart.filter { it in visible })
-        selection.select(accepted, mode)
-        rejectedFeedback = false
-        feedback = selectedId?.let { "Selected ${selectedIds.size}: $it" } ?: "No selection"
-        evidence.record("selection-box") { mapOf("selectedIds" to selectedIds.toList(),
-            "start" to start.fields(), "end" to end.fields(), "mode" to mode.name) }
-    }
+    fun selectBox(
+        start: Position,
+        end: Position,
+        mode: SelectionMode = SelectionMode.REPLACE,
+        selectionAtStart: Set<String> = selectedIds,
+    ) = selectionController.selectBox(start, end, mode, selectionAtStart)
 
     internal fun sandboxPickTargetAt(position: Position, requiresHealth: Boolean): String? =
-        unitAt(position, eligible = { unit ->
-            (!requiresHealth || unit.health != null) && renderResources.units.getValue(unit.typeId).isDrawn(unit)
-        })
-
-    private fun unitAt(position: Position, selectionOnly: Boolean = false,
-                       eligible: (UnitObservation) -> Boolean = { true }): String? = observation.units.asSequence()
-        .filter { unit -> unit.alive && scenario.unitDefinitions.getValue(unit.typeId).attachmentModule
-            ?.let { !selectionOnly && !it.empty } != false && eligible(unit) }
-        .map { unit ->
-            val center = unit.displayedBodyPosition()
-            val dx = center.x - position.x
-            val dy = center.y - position.y
-            unit to (dx * dx + dy * dy)
-        }
-        .filter { (unit, distance) ->
-            val radius = renderResources.units.getValue(unit.typeId).displayRadius
-            distance <= radius * radius
-        }
-        .sortedWith(compareBy<Pair<UnitObservation, Double>> { it.second }.thenBy { it.first.unitId })
-        .firstOrNull()?.first?.unitId
+        selectionController.sandboxPickTargetAt(position, requiresHealth)
 
     private fun apply(action: Action, moveGroup: GroupMoveRequest? = null, deferPublish: Boolean = false): ActionResult {
+        if (isAllAiSpectator) {
+            return ActionResult.Rejected(action.actionId, SimulationError("spectator-readonly", "Spectator mode is read-only"))
+        }
         if (!deferPublish) capture("before-action")
         val result = when {
             moveGroup == null -> context.submit(action)
@@ -1359,23 +847,62 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
             is ActionResult.Accepted -> result.events.lastOrNull()?.kind ?: "Accepted"
         }
         rejectedFeedback = result is ActionResult.Rejected
-        evidence.record("action") { mapOf("type" to action.javaClass.simpleName,
-            "actorPlayerId" to action.actorPlayerId, "unitId" to action.unitId,
-            "target" to when (action) { is MoveAction -> action.target.fields(); is AttackMoveAction -> action.target.fields(); is GuardAction -> action.target?.fields(); is PatrolAction -> action.target.fields(); is BuildAction -> action.target.fields(); is UnloadAction -> action.target?.fields(); is UnitAction -> action.target?.fields(); else -> null },
-            "append" to when (action) { is MoveAction -> action.append.takeIf { it }; is AttackMoveAction -> action.append; is GuardAction -> action.append; is AttackAction -> action.append.takeIf { it }; is PatrolAction -> action.append; is BuildAction -> action.append;
-                is ResumeConstructionAction -> action.append; is RepairUnitAction -> action.append;
-                is ReclaimUnitAction -> action.append; is LoadAction -> action.append.takeIf { it }; is UnloadAction -> action.append.takeIf { it }; else -> null },
-            "targetUnitId" to when (action) { is AttackAction -> action.targetUnitId; is GuardAction -> action.targetUnitId; is ResumeConstructionAction -> action.targetUnitId;
-                is RepairUnitAction -> action.targetUnitId; is ReclaimUnitAction -> action.targetUnitId;
-                is LoadAction -> action.targetUnitId; else -> null },
-            "upgradeId" to when (action) { is UpgradeAction -> action.upgradeId; is CancelUpgradeAction -> action.upgradeId; else -> null },
-            "result" to result.fields()) + (if (action is BuildAction) mapOf("buildingTypeId" to action.buildingTypeId) else emptyMap()) +
-            (if (action is SubmarineDepthAction) mapOf("surface" to action.surface) else emptyMap()) +
-            (if (action is AmphibiousFlightAction) mapOf("flying" to action.flying) else emptyMap()) +
-            (if (action is UnitAction) mapOf("actionName" to action.actionName, "cancelQueued" to action.cancelQueued) else emptyMap()) +
-            (if (action is LoadAction) mapOf("direction" to action.direction.name) else emptyMap()) +
-            (if (action is UnloadAction) mapOf("unloading" to action.unloading) else emptyMap()) +
-            (if ((action is MoveAction && action.cohortEscort) || (action is AttackMoveAction && action.cohortEscort) || (action is GuardAction && action.cohortEscort)) mapOf("cohortEscort" to true) else emptyMap()) }
+        evidence.record("action") {
+            mapOf(
+                "type" to action.javaClass.simpleName,
+                "actorPlayerId" to action.actorPlayerId,
+                "unitId" to action.unitId,
+                "target" to when (action) {
+                    is MoveAction -> action.target.fields()
+                    is AttackMoveAction -> action.target.fields()
+                    is GuardAction -> action.target?.fields()
+                    is PatrolAction -> action.target.fields()
+                    is BuildAction -> action.target.fields()
+                    is UnloadAction -> action.target?.fields()
+                    is UnitAction -> action.target?.fields()
+                    else -> null
+                },
+                "append" to when (action) {
+                    is MoveAction -> action.append.takeIf { it }
+                    is AttackMoveAction -> action.append
+                    is GuardAction -> action.append
+                    is AttackAction -> action.append.takeIf { it }
+                    is PatrolAction -> action.append
+                    is BuildAction -> action.append
+                    is ResumeConstructionAction -> action.append
+                    is RepairUnitAction -> action.append
+                    is ReclaimUnitAction -> action.append
+                    is LoadAction -> action.append.takeIf { it }
+                    is UnloadAction -> action.append.takeIf { it }
+                    else -> null
+                },
+                "targetUnitId" to when (action) {
+                    is AttackAction -> action.targetUnitId
+                    is GuardAction -> action.targetUnitId
+                    is ResumeConstructionAction -> action.targetUnitId
+                    is RepairUnitAction -> action.targetUnitId
+                    is ReclaimUnitAction -> action.targetUnitId
+                    is LoadAction -> action.targetUnitId
+                    else -> null
+                },
+                "upgradeId" to when (action) {
+                    is UpgradeAction -> action.upgradeId
+                    is CancelUpgradeAction -> action.upgradeId
+                    else -> null
+                },
+                "result" to result.fields(),
+            ) + (if (action is BuildAction) mapOf("buildingTypeId" to action.buildingTypeId) else emptyMap()) +
+                (if (action is SubmarineDepthAction) mapOf("surface" to action.surface) else emptyMap()) +
+                (if (action is AmphibiousFlightAction) mapOf("flying" to action.flying) else emptyMap()) +
+                (if (action is UnitAction) mapOf("actionName" to action.actionName, "cancelQueued" to action.cancelQueued) else emptyMap()) +
+                (if (action is LoadAction) mapOf("direction" to action.direction.name) else emptyMap()) +
+                (if (action is UnloadAction) mapOf("unloading" to action.unloading) else emptyMap()) +
+                (if ((action is MoveAction && action.cohortEscort) ||
+                        (action is AttackMoveAction && action.cohortEscort) ||
+                        (action is GuardAction && action.cohortEscort)
+                    ) mapOf("cohortEscort" to true) else emptyMap()
+                )
+        }
         if (!deferPublish) capture("after-action")
         return result
     }
@@ -1385,10 +912,21 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
     }
 
     private fun makeFrame(): SandboxFrame {
-        val view = if (isPostMatchFullMapReplay && context.observe().matchOutcome?.isFinished == true) {
-            context.observePostMatchFullMap(context.world, localPlayerId)
-        } else {
-            context.observePlayer(context.world, localPlayerId)
+        val view = when {
+            isAllAiSpectator -> {
+                val targetSeat = activeSpectatorViewPlayerId
+                if (targetSeat == null) {
+                    context.observeSpectatorFullMap(context.world, null)
+                } else {
+                    context.observePlayer(context.world, targetSeat)
+                }
+            }
+            isPostMatchFullMapReplay && context.observe().matchOutcome?.isFinished == true -> {
+                context.observePostMatchFullMap(context.world, localPlayerId)
+            }
+            else -> {
+                context.observePlayer(context.world, localPlayerId)
+            }
         }
         val map = scenario.map
         val knowledge = view.knowledge
@@ -1405,9 +943,7 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
         val next = makeFrame()
         latestFrame = next
         publishedFrameCount++
-        val hadSelection = selectedIds.isNotEmpty()
-        selection.reconcile(next.observation, next.unitsById)
-        if (hadSelection && selectedIds.isEmpty()) {
+        if (selectionController.reconcile(next.observation, next.unitsById)) {
             feedback = "No selection"
         }
         lastPublishFrameNanos += (System.nanoTime() - observeStart).coerceAtLeast(0L)
@@ -1421,13 +957,14 @@ class SandboxSession(scenario: Scenario, private val evidence: ClientEvidence = 
 
     override fun close() {
         if (!isOpen) return
-        try { capture("before-close") }
-        finally {
+        try {
+            capture("before-close")
+        } finally {
             commandHost.close()
-            pendingSandboxRequests.clear()
-            pendingUnloadTargets.clear()
+            cheatsBridge.clear()
+            orderDispatcher.clear()
             isOpen = false
-            selection.clear()
+            selectionController.clearAll()
             latestFrame = null
             diagnosticTracker.reset()
             menuObservation = null

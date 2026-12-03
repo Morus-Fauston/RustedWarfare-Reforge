@@ -30,10 +30,11 @@ internal data class BuildingWorkFrame(
     val faultHook: ((MutableUnit) -> Unit)? = null,
     val buildingTerrain: BuildingTerrain? = null,
     val spatialIndex: WorldSpatialIndex? = null,
+    val touchdownBlockerCheck: ((MutableUnit, String, Position, UnitDefinition, Set<Pair<Int, Int>>, Long) -> BlueprintWorkScheduler.TouchdownClearanceResult)? = null,
 )
 internal data class BuildingWorkChange(val work: BuildingWork, val ledger: ProductionLedger,
     val upgrades: OrdinaryUpgrades?, val created: MutableUnit? = null, val events: List<Event> = emptyList(),
-    val reclaimedUnitId: String? = null)
+    val reclaimedUnitId: String? = null, val timedOutBlueprintId: String? = null)
 internal data class SiteCancellationChange(val ledger: ProductionLedger?, val upgrades: OrdinaryUpgrades?,
     val events: List<Event> = emptyList(), val cancelledUnitId: String)
 internal data class BuildingPreparation(val ready: Boolean, val events: List<Event> = emptyList())
@@ -67,9 +68,12 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
             if (unitMaintenance(worker)) {
                 if (target === worker || !target.alive || target.carriedBy != null || target.attachment != null ||
                     target.health == null || !isReady(target) && target.definition.siteConstruction == null) return false
+                val builderTypes = worker.definition.builder?.buildingTypeIds
                 return canRepairAuthored(worker, target, input) || !isReady(target) &&
                     target.ownerPlayerId == worker.ownerPlayerId &&
-                    target.typeId in checkNotNull(worker.definition.builder).buildingTypeIds
+                    builderTypes != null &&
+                    (target.typeId in builderTypes ||
+                        OrdinaryUpgrades.canContinueTarget(builderTypes, target.typeId, input.unitDefinitions))
             }
             if (input.maintenanceContract?.basePrices?.containsKey(target.typeId) == true &&
                 worker.definition.builder != null && target.definition.building != null) return true
@@ -203,8 +207,12 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
         val target = units[targetId]
         if (action is ResumeConstructionAction) {
             val builder = worker.definition.builder ?: return SimulationError("cannot-build", "Unit cannot construct buildings")
+            val canAssistType = target != null && (
+                target.typeId in builder.buildingTypeIds ||
+                    OrdinaryUpgrades.canContinueTarget(builder.buildingTypeIds, target.typeId, input.unitDefinitions)
+                )
             if (target == null || !target.alive || target.ownerPlayerId != worker.ownerPlayerId ||
-                target.typeId !in builder.buildingTypeIds || isReady(target) || !visible(target, input, view))
+                !canAssistType || isReady(target) || !visible(target, input, view))
                 return SimulationError("invalid-construction-target", "Construction target is not available")
         } else validateMaintenance(worker, target, input, view, action is ReclaimUnitAction)?.let { return it }
         if (!append || worker.tasks.isEmpty()) {
@@ -551,6 +559,7 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
             if (worker.moveTarget != null && worker.singleNodePathCount > 3) {
                 worker.taskQueue = worker.taskQueue.pop()
                 worker.constructionElapsed = 0f
+                worker.resetTouchdownYieldWait()
                 worker.cancelRoute()
             }
             return BuildingWorkChange(this, ledger, upgrades, events = events)
@@ -642,6 +651,19 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
             }
         } else null
         if (blocked && reused == null) return unavailable(worker, ledger, upgrades)
+        val taskBpId = task.blueprintId
+        if (reused == null && !mobile && taskBpId != null) {
+            val check = frame.touchdownBlockerCheck
+            if (check != null) {
+                when (check(worker, taskBpId, position, definition, cells, frame.step.stepIndex)) {
+                    BlueprintWorkScheduler.TouchdownClearanceResult.CLEAR -> Unit
+                    BlueprintWorkScheduler.TouchdownClearanceResult.RETRY_WAIT ->
+                        return BuildingWorkChange(this, ledger, upgrades)
+                    BlueprintWorkScheduler.TouchdownClearanceResult.TIMED_OUT_BLOCKED ->
+                        return unavailable(worker, ledger, upgrades).copy(timedOutBlueprintId = taskBpId)
+                }
+            }
+        }
         var paid = ledger
         var next = this
         var registered = upgrades
@@ -653,6 +675,7 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
                 if (worker.constructionElapsed >= 1000f) {
                     worker.taskQueue = worker.taskQueue.pop()
                     worker.constructionElapsed = 0f
+                    worker.resetTouchdownYieldWait()
                 }
                 return BuildingWorkChange(this, ledger, upgrades,
                     events = listOf(Event("construction-insufficient-funds", worker.unitId)))
@@ -666,6 +689,7 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
             unit
         }
         worker.constructionRetryTime = -9999
+        worker.resetTouchdownYieldWait()
         worker.taskQueue = worker.taskQueue.replaceHead(UnitTask(UnitTaskKind.CONSTRUCT, task.actionId,
             targetUnitId = target.unitId, atStep = task.atStep))
         return BuildingWorkChange(next, paid, registered, created,
@@ -818,6 +842,7 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
     private fun unavailable(worker: MutableUnit, ledger: ProductionLedger, upgrades: OrdinaryUpgrades?): BuildingWorkChange {
         worker.taskQueue = worker.taskQueue.pop()
         worker.constructionElapsed = 0f
+        worker.resetTouchdownYieldWait()
         return BuildingWorkChange(this, ledger, upgrades, events = listOf(Event("construction-unavailable", worker.unitId)))
     }
 

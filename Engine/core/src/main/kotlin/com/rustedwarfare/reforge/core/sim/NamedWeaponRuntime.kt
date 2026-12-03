@@ -10,17 +10,50 @@ import com.rustedwarfare.reforge.core.content.MapDefinition
 
 /** Stack-scoped world inputs. Candidates are selected by the host; lookup never grants visibility. */
 internal class NamedWeaponFrame(
-    val worldSeed: Int,
-    val counter: Int,
-    val delta: Double,
-    val players: List<Player>,
-    val units: Map<String, MutableUnit>,
-    val candidates: List<MutableUnit>,
-    val primary: MutableUnit?,
-    val manual: MutableUnit?,
-    val map: MapDefinition,
-    val beamOffsets: Map<String, Position> = emptyMap(),
-)
+    var worldSeed: Int,
+    var counter: Int,
+    var delta: Double,
+    var players: List<Player>,
+    var units: Map<String, MutableUnit>,
+    var candidates: List<MutableUnit>,
+    var primary: MutableUnit?,
+    var manual: MutableUnit?,
+    var map: MapDefinition,
+    var beamOffsets: Map<String, Position> = emptyMap(),
+) {
+    fun reset(
+        worldSeed: Int,
+        counter: Int,
+        delta: Double,
+        players: List<Player>,
+        units: Map<String, MutableUnit>,
+        candidates: List<MutableUnit>,
+        primary: MutableUnit?,
+        manual: MutableUnit?,
+        map: MapDefinition,
+        beamOffsets: Map<String, Position>,
+    ): NamedWeaponFrame {
+        this.worldSeed = worldSeed
+        this.counter = counter
+        this.delta = delta
+        this.players = players
+        this.units = units
+        this.candidates = candidates
+        this.primary = primary
+        this.manual = manual
+        this.map = map
+        this.beamOffsets = beamOffsets
+        return this
+    }
+
+    fun clearReferences() {
+        this.units = emptyMap()
+        this.candidates = emptyList()
+        this.primary = null
+        this.manual = null
+        this.beamOffsets = emptyMap()
+    }
+}
 
 /** Per-weapon geometry reads the real named state without switching the unit's definition. */
 internal object NamedWeaponRuntime {

@@ -16,6 +16,7 @@ internal data class AutomaticKnowledgeCommit(
     val views: Map<String, VisionSnapshot>,
     val discoveries: Map<String, MutableMap<Pair<Int, Int>, Long>>,
     val visionState: AutomaticVisionState,
+    val changedKnowledgePlayers: Set<String> = emptySet(),
 )
 
 internal class BuildingCommit(
@@ -24,6 +25,7 @@ internal class BuildingCommit(
     val discoveries: Map<String, Map<Pair<Int, Int>, Long>>,
     val visibilityMasks: LongArray? = null,
     val maskWordsPerPlayer: Int = 0,
+    val changedBuildingPlayers: Set<String> = emptySet(),
 )
 
 /** Mutable ownership for one working step; immutable gameplay values are shared until replaced.
@@ -93,14 +95,34 @@ internal data class StepState(
     var interceptableDirty: Boolean = true,
     var interceptableIndex: InterceptableProjectileIndex? = null,
     var inFlightNuclearCount: Int = 0,
+    var forkEpoch: Long = 0L,
+    var hasVisibilityMetadataUnits: Boolean = false,
+    var blueprintPool: ConstructionBlueprintPool = ConstructionBlueprintPool.EMPTY,
+    var destroyedBuildingLog: DestroyedBuildingLog = DestroyedBuildingLog.EMPTY,
+    var lastScheduledBlueprintRevision: Long = -1L,
 ) {
-    fun fork(planningRollback: PathSearchRollback): StepState {
-        val forkedUnits = LinkedHashMap<String, MutableUnit>((units.size * 4) / 3 + 2)
-        for ((unitId, unit) in units) {
-            forkedUnits[unitId] = unit.forkCopy()
+    fun fork(planningRollback: PathSearchRollback, recycleFrom: StepState? = null): StepState {
+        val nextEpoch = forkEpoch + 1L
+        val forkedUnits = if (recycleFrom != null) {
+            recycleFrom.units.also { it.clear() }
+        } else {
+            LinkedHashMap<String, MutableUnit>((units.size * 4) / 3 + 2)
         }
-        val forkedProjectiles = ArrayList<MutableProjectile>(projectiles.size)
-        val forkedBeams = linkedMapOf<String, MutableMap<String, MutableProjectile>>()
+        var anyVisMeta = hasVisibilityMetadataUnits
+        for ((unitId, unit) in units) {
+            if (!anyVisMeta && (unit.reclaimed || unit.nativeTransportPlacement)) anyVisMeta = true
+            forkedUnits[unitId] = unit.forkCopy(nextEpoch)
+        }
+        val forkedProjectiles = if (recycleFrom != null) {
+            recycleFrom.projectiles.also { it.clear() }
+        } else {
+            ArrayList<MutableProjectile>(projectiles.size)
+        }
+        val forkedBeams = if (recycleFrom != null) {
+            recycleFrom.activeBeamsBySource.also { it.clear() }
+        } else {
+            linkedMapOf<String, MutableMap<String, MutableProjectile>>()
+        }
         var forkedInFlightNukes = 0
         for (projectile in projectiles) {
             val isInFlightNuke = projectile.alive && projectile.nuclearTarget != null && ProjectileInterception.isInFlight(projectile)
@@ -115,47 +137,145 @@ internal data class StepState(
                 forkedBeams.getOrPut(cloned.sourceUnitId) { linkedMapOf() }[weaponKey] = cloned
             }
         }
+        fun <T> reuseList(target: MutableList<T>?, source: List<T>): MutableList<T> {
+            val out = target?.also { it.clear() } ?: ArrayList(source.size)
+            if (source.isNotEmpty()) out.addAll(source)
+            return out
+        }
+        fun <K, V> reuseMap(target: MutableMap<K, V>?, source: Map<K, V>, factory: () -> MutableMap<K, V>): MutableMap<K, V> {
+            val out = target?.also { it.clear() } ?: factory()
+            if (source.isNotEmpty()) out.putAll(source)
+            return out
+        }
+        val forkedScheduledGroups = (recycleFrom?.scheduledActionGroups?.also { it.clear() } ?: IdentityHashMap(scheduledActionGroups.size)).also {
+            if (scheduledActionGroups.isNotEmpty()) it.putAll(scheduledActionGroups)
+        }
+        val forkedQueuedGroups = (recycleFrom?.queuedTaskGroups?.also { it.clear() } ?: HashMap(queuedTaskGroups.size)).also {
+            if (queuedTaskGroups.isNotEmpty()) it.putAll(queuedTaskGroups)
+        }
+        val forkedPendingFlow = (recycleFrom?.pendingFlowStart?.also { it.clear() } ?: LinkedHashSet(pendingFlowStart.size)).also {
+            if (pendingFlowStart.isNotEmpty()) it.addAll(pendingFlowStart)
+        }
+        val forkedLandingSites = (recycleFrom?.landingSites?.also { it.clear() } ?: mutableMapOf()).also {
+            for ((req, sites) in landingSites) it[req] = sites.fork(planningRollback)
+        }
+        val forkedActionResultOwners = (recycleFrom?.actionResultOwners?.also { it.clear() } ?: IdentityHashMap(actionResultOwners.size)).also {
+            if (actionResultOwners.isNotEmpty()) it.putAll(actionResultOwners)
+        }
+        val forkedAttachedUnitIds = (recycleFrom?.attachedUnitIds?.also { it.clear() } ?: LinkedHashSet(attachedUnitIds.size)).also {
+            if (attachedUnitIds.isNotEmpty()) it.addAll(attachedUnitIds)
+        }
+        val forkedUnmaterialized = recycleFrom?.unmaterializedObservations?.also { it.clear() } ?: mutableListOf()
+        val forkedDiscoveries = (recycleFrom?.pendingKnowledgeDiscoveries?.also { it.clear() } ?: linkedMapOf()).also {
+            for ((pid, cells) in pendingKnowledgeDiscoveries) it[pid] = LinkedHashMap(cells)
+        }
         return copy(
-        units = forkedUnits,
-        spatialIndex = spatialIndex.fork(forkedUnits),
-        projectiles = forkedProjectiles,
-        activeBeamsBySource = forkedBeams,
-        interceptableDirty = true,
-        interceptableIndex = null,
-        inFlightNuclearCount = forkedInFlightNukes,
-        pendingEvents = pendingEvents.toMutableList(),
-        pendingProjectileEvents = pendingProjectileEvents.toMutableList(),
-        pendingSoundTriggers = pendingSoundTriggers.toMutableList(),
-        pendingActionResults = pendingActionResults.toMutableList(),
-        deferredWindowEvents = if (deferredWindowEvents.isEmpty()) mutableListOf() else deferredWindowEvents.toMutableList(),
-        deferredWindowProjectileEvents = if (deferredWindowProjectileEvents.isEmpty()) mutableListOf() else deferredWindowProjectileEvents.toMutableList(),
-        deferredWindowActionResults = if (deferredWindowActionResults.isEmpty()) mutableListOf() else deferredWindowActionResults.toMutableList(),
-        deferredWindowSoundTriggers = if (deferredWindowSoundTriggers.isEmpty()) mutableListOf() else deferredWindowSoundTriggers.toMutableList(),
-        unmaterializedObservations = mutableListOf(),
-        scheduledActions = scheduledActions.toMutableList(),
-        scheduledActionGroups = IdentityHashMap(scheduledActionGroups),
-        queuedTaskGroups = HashMap(queuedTaskGroups),
-        movePlanning = movePlanning.fork(planningRollback),
-        flowFields = flowFields.fork(planningRollback),
-        pendingFlowStart = LinkedHashSet(pendingFlowStart),
-        driverPassages = driverPassages.fork(planningRollback),
-        passageTracker = HashMap(passageTracker),
-        landingOccupancy = landingOccupancy.fork(planningRollback),
-        landingSites = landingSites.mapValuesTo(mutableMapOf()) { it.value.fork(planningRollback) },
-        factoryStagingGroups = HashMap(factoryStagingGroups),
-        factoryRallyGroups = HashMap(factoryRallyGroups),
-        actionResultOwners = IdentityHashMap(actionResultOwners),
-        playerActionRevisions = HashMap(playerActionRevisions),
-        terrainSpace = terrainSpace.fork(),
-        attachedUnitIds = if (attachedUnitIds.isEmpty()) linkedSetOf() else LinkedHashSet(attachedUnitIds),
-        pathDiagnostics = pathDiagnostics?.toMutableList(),
-        pendingKnowledgeDiscoveries = pendingKnowledgeDiscoveries.mapValuesTo(linkedMapOf()) {
-            (_, cells) -> LinkedHashMap(cells) },
-        matchRuntime = matchRuntime?.fork(),
-        // Motion samples are staged separately and appended only on successful publication.
-        // Do not recopy the already committed, potentially long diagnostic history per step.
-        // Vision source counts and knowledge blocks are immutable; sharing them is a fork.
+            units = forkedUnits,
+            spatialIndex = spatialIndex.fork(forkedUnits),
+            projectiles = forkedProjectiles,
+            activeBeamsBySource = forkedBeams,
+            interceptableDirty = true,
+            interceptableIndex = null,
+            inFlightNuclearCount = forkedInFlightNukes,
+            forkEpoch = nextEpoch,
+            hasVisibilityMetadataUnits = anyVisMeta,
+            pendingEvents = reuseList(recycleFrom?.pendingEvents, pendingEvents),
+            pendingProjectileEvents = reuseList(recycleFrom?.pendingProjectileEvents, pendingProjectileEvents),
+            pendingSoundTriggers = reuseList(recycleFrom?.pendingSoundTriggers, pendingSoundTriggers),
+            pendingActionResults = reuseList(recycleFrom?.pendingActionResults, pendingActionResults),
+            deferredWindowEvents = reuseList(recycleFrom?.deferredWindowEvents, deferredWindowEvents),
+            deferredWindowProjectileEvents = reuseList(recycleFrom?.deferredWindowProjectileEvents, deferredWindowProjectileEvents),
+            deferredWindowActionResults = reuseList(recycleFrom?.deferredWindowActionResults, deferredWindowActionResults),
+            deferredWindowSoundTriggers = reuseList(recycleFrom?.deferredWindowSoundTriggers, deferredWindowSoundTriggers),
+            unmaterializedObservations = forkedUnmaterialized,
+            scheduledActions = reuseList(recycleFrom?.scheduledActions, scheduledActions),
+            scheduledActionGroups = forkedScheduledGroups,
+            queuedTaskGroups = forkedQueuedGroups,
+            movePlanning = movePlanning.fork(planningRollback),
+            flowFields = flowFields.fork(planningRollback),
+            pendingFlowStart = forkedPendingFlow,
+            driverPassages = driverPassages.fork(planningRollback),
+            passageTracker = reuseMap(recycleFrom?.passageTracker, passageTracker) { HashMap(passageTracker.size) },
+            landingOccupancy = landingOccupancy.fork(planningRollback),
+            landingSites = forkedLandingSites,
+            factoryStagingGroups = reuseMap(recycleFrom?.factoryStagingGroups, factoryStagingGroups) { HashMap(factoryStagingGroups.size) },
+            factoryRallyGroups = reuseMap(recycleFrom?.factoryRallyGroups, factoryRallyGroups) { HashMap(factoryRallyGroups.size) },
+            actionResultOwners = forkedActionResultOwners,
+            playerActionRevisions = reuseMap(recycleFrom?.playerActionRevisions, playerActionRevisions) { HashMap(playerActionRevisions.size) },
+            terrainSpace = terrainSpace.fork(),
+            attachedUnitIds = forkedAttachedUnitIds,
+            pathDiagnostics = pathDiagnostics?.toMutableList(),
+            pendingKnowledgeDiscoveries = forkedDiscoveries,
+            matchRuntime = matchRuntime?.fork(),
+            // Motion samples are staged separately and appended only on successful publication.
+            // Do not recopy the already committed, potentially long diagnostic history per step.
+            // Vision source counts and knowledge blocks are immutable; sharing them is a fork.
         )
+    }
+
+    /**
+     * Returns `true` only when no unmaterialized lazy [Observation] still retains a reference to
+     * this [StepState]'s `units`/`projectiles` containers (`ENG-P024-003` Top 3).
+     */
+    fun canSafelyRecycle(): Boolean {
+        val comm = committedObservation
+        if (comm != null && !comm.isMaterialized && !comm.sampleId.contains(":deferred:")) return false
+        val latest = latestObservation
+        if (latest != null && !latest.isMaterialized && !latest.sampleId.contains(":deferred:")) return false
+        for (i in 0 until unmaterializedObservations.size) {
+            if (!unmaterializedObservations[i].isMaterialized) return false
+        }
+        return true
+    }
+
+    /**
+     * Releases all retained object references while keeping backing container arrays warm for the
+     * next step's [fork] call (`ENG-P024-003` Top 3). Must ONLY be called after a step commits
+     * and [canSafelyRecycle] returns `true`.
+     */
+    fun prepareForRecycle() {
+        units.clear()
+        projectiles.clear()
+        activeBeamsBySource.clear()
+        pendingEvents.clear()
+        pendingProjectileEvents.clear()
+        pendingSoundTriggers.clear()
+        pendingActionResults.clear()
+        deferredWindowEvents.clear()
+        deferredWindowProjectileEvents.clear()
+        deferredWindowActionResults.clear()
+        deferredWindowSoundTriggers.clear()
+        unmaterializedObservations.clear()
+        scheduledActions.clear()
+        scheduledActionGroups.clear()
+        queuedTaskGroups.clear()
+        pendingFlowStart.clear()
+        passageTracker.clear()
+        landingSites.clear()
+        factoryStagingGroups.clear()
+        factoryRallyGroups.clear()
+        actionResultOwners.clear()
+        playerActionRevisions.clear()
+        attachedUnitIds.clear()
+        pendingKnowledgeDiscoveries.clear()
+        latestObservation = null
+        committedObservation = null
+        knowledgeStores = null
+        automaticVisionSnapshots = null
+        automaticVisionState = null
+        buildingTerrain = null
+        buildingKnowledge = emptyMap()
+        pendingBuildingDiscoveries = emptyMap()
+        missileTargets = null
+        matchRuntime = null
+        interceptableIndex = null
+        pathDiagnostics = null
+        planningWorkDiagnostics = null
+        motionDiagnostics = null
+        routeContinuationDiagnostics = null
+        blueprintPool = ConstructionBlueprintPool.EMPTY
+        destroyedBuildingLog = DestroyedBuildingLog.EMPTY
+        lastScheduledBlueprintRevision = -1L
     }
 
     fun validate(input: Scenario) {
@@ -192,7 +312,9 @@ internal data class StepState(
             objectIds = if (needsObjectIds) HashSet(((units.size + projectiles.size) * 4) / 3 + 2) else null
         }
         var previousKey: String? = null
+        var anyVisMeta = false
         for (unit in units.values) {
+            if (!anyVisMeta && (unit.reclaimed || unit.nativeTransportPlacement)) anyVisMeta = true
             UnitAttachments.validateCandidateUnit(this, unit)
             require(input.unitDefinitions[unit.typeId] === unit.definition) { "Unit definition must remain registered" }
             require(unit.position.x.isFinite() && unit.position.y.isFinite() && unit.heading.isFinite() &&
@@ -423,6 +545,9 @@ internal data class StepState(
             sound.volume.isFinite() && sound.volume > 0f && sound.volume <= 1f && sound.eventId.isNotBlank()) {
             "Sound trigger candidate must remain finite and bounded"
         }
+        blueprintPool.validate(input)
+        destroyedBuildingLog.validate(input)
+        hasVisibilityMetadataUnits = anyVisMeta
     }
 
     companion object {
@@ -480,9 +605,11 @@ private data class StepCheckpoint(val state: StepState)
 internal class CandidateSteps {
     var current: StepState = StepState()
         private set
+    private var recycledState: StepState? = null
 
     fun reset() {
         current = StepState()
+        recycledState = null
     }
 
     fun advance(input: Scenario, step: Step, actions: List<Action>,
@@ -498,8 +625,10 @@ internal class CandidateSteps {
                 update: (CandidateStep) -> Unit): Observation {
         val previous = StepCheckpoint(current)
         val planningRollback = PathSearchRollback()
+        val recycle = recycledState
+        recycledState = null
         val forkStart = if (profiler != null) System.nanoTime() else 0L
-        val forkedState = previous.state.fork(planningRollback)
+        val forkedState = previous.state.fork(planningRollback, recycleFrom = recycle)
         if (profiler != null) profiler.addNanos(SimHotspotStage.SIM_FORK_COMMIT, System.nanoTime() - forkStart)
         val candidate = CandidateStep(forkedState, step)
         current = candidate.state
@@ -509,6 +638,10 @@ internal class CandidateSteps {
             val commitStart = if (profiler != null) System.nanoTime() else 0L
             candidate.releasePreviousKnowledge(previous.state)
             planningRollback.commit()
+            if (previous.state.canSafelyRecycle()) {
+                previous.state.prepareForRecycle()
+                recycledState = previous.state
+            }
             if (profiler != null) {
                 profiler.addNanos(SimHotspotStage.SIM_FORK_COMMIT, System.nanoTime() - commitStart)
                 profiler.recordStepCompleted()
@@ -516,6 +649,7 @@ internal class CandidateSteps {
             return observation
         } catch (failure: Exception) {
             current = previous.state
+            recycledState = null
             planningRollback.restore()
             candidate.abort()
             throw failure

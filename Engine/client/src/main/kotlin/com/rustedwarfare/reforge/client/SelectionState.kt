@@ -13,6 +13,7 @@ class SelectionState(private val clockMillis: () -> Long = { System.nanoTime() /
     private val liveGroupCounts = IntArray(10)
     private var totalGroupMembersCount: Int = 0
     private val lastRecallMillis = arrayOfNulls<Long>(10)
+    private var lastRecalledGroup: Int? = null
     val selectedIds: Set<String> get() = selectedSnapshot
     val primaryId: String? get() = explicitPrimary?.takeIf { it in selected } ?: selected.lastOrNull()
     var revision: Long = 0L
@@ -85,10 +86,36 @@ class SelectionState(private val clockMillis: () -> Long = { System.nanoTime() /
             diff
         }
         if (orderChanged || beforePrimary != primaryId) {
+            if (orderChanged) lastRecalledGroup = null
             refreshSnapshot()
             revision++
         }
     }
+
+    /** Retains only currently selected members matching [predicate] without altering remaining order. */
+    fun filterRetain(predicate: (String) -> Boolean): Boolean {
+        if (selected.isEmpty()) return false
+        var changed = false
+        val iter = selected.iterator()
+        while (iter.hasNext()) {
+            if (!predicate(iter.next())) {
+                iter.remove()
+                changed = true
+            }
+        }
+        if (changed) {
+            if (explicitPrimary != null && explicitPrimary !in selected) {
+                explicitPrimary = null
+            }
+            lastRecalledGroup = null
+            refreshSnapshot()
+            revision++
+        }
+        return changed
+    }
+
+    /** Removes all currently selected members matching [predicate]. */
+    fun filterRemove(predicate: (String) -> Boolean): Boolean = filterRetain { !predicate(it) }
 
     /** Explicitly switches the primary unit inside the existing [selectedIds] set without mutating membership. */
     fun setPrimary(unitId: String): Boolean {
@@ -106,6 +133,7 @@ class SelectionState(private val clockMillis: () -> Long = { System.nanoTime() /
         grp.clear()
         grp.addAll(selected)
         totalGroupMembersCount += grp.size
+        lastRecalledGroup = null
         updateGroupCount(index, unitsById)
     }
 
@@ -116,7 +144,37 @@ class SelectionState(private val clockMillis: () -> Long = { System.nanoTime() /
         val before = grp.size
         grp.addAll(selected)
         totalGroupMembersCount += (grp.size - before)
+        lastRecalledGroup = null
         updateGroupCount(index, unitsById)
+    }
+
+    /**
+     * Steals current [selectedIds] out of every other control group and stores them into group [index]
+     * (replacing group [index] by default, or appending when [appendToTarget] is true).
+     */
+    fun stealGroup(
+        index: Int,
+        unitsById: Map<String, UnitObservation>? = null,
+        appendToTarget: Boolean = false,
+    ) {
+        require(index in groups.indices)
+        if (selected.isNotEmpty()) {
+            for (g in groups.indices) {
+                if (g == index) continue
+                val other = groups[g]
+                if (other.isEmpty()) continue
+                val before = other.size
+                if (other.removeAll(selected)) {
+                    totalGroupMembersCount -= (before - other.size)
+                    updateGroupCount(g, unitsById)
+                }
+            }
+        }
+        if (appendToTarget) {
+            appendGroup(index, unitsById)
+        } else {
+            saveGroup(index, unitsById)
+        }
     }
 
     fun groupMembers(index: Int): Set<String> {
@@ -130,11 +188,18 @@ class SelectionState(private val clockMillis: () -> Long = { System.nanoTime() /
         require(index in groups.indices)
         val grp = groups[index]
         val members = if (grp.isEmpty()) emptyList() else grp.filter { it in eligibleIds }
+        val alreadyOnSameGroup = !additive &&
+            lastRecalledGroup == index &&
+            members.isNotEmpty() &&
+            selected.size == members.size &&
+            members.all { it in selected }
         select(members, if (additive) SelectionMode.ADD else SelectionMode.REPLACE)
         val now = clockMillis()
         val previous = lastRecallMillis[index]
         lastRecallMillis[index] = now
-        return if (previous != null && now - previous in 0L until 700L) members.lastOrNull() else null
+        val withinDoubleTap = previous != null && now - previous in 0L until 700L
+        lastRecalledGroup = if (!additive && members.isNotEmpty()) index else null
+        return if (withinDoubleTap || alreadyOnSameGroup) members.lastOrNull() else null
     }
 
     /**
@@ -243,6 +308,7 @@ class SelectionState(private val clockMillis: () -> Long = { System.nanoTime() /
         if (hadCounts) groupCountsRevision++
         totalGroupMembersCount = 0
         lastRecallMillis.fill(null)
+        lastRecalledGroup = null
     }
 }
 

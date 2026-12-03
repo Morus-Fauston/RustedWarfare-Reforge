@@ -38,6 +38,8 @@ class MapPickerScreen(
     private val fallbackFontProvider: () -> BitmapFont,
     private val onNavigateOpen: () -> Unit,
     private val onNavigateClose: () -> Unit,
+    private val onLoadCustomTmxPath: ((String) -> MapPickerEntry?)? = null,
+    private val customTmxErrorProvider: () -> String? = { null },
 ) : Group(), AutoCloseable {
 
     var selectedMapId: String = OutGameMapCatalog.defaultEntry().id
@@ -64,6 +66,10 @@ class MapPickerScreen(
     private var lastGridCardSize = -1f
     private var lastEntriesSignature = ""
     private var lastAppliedScrollTheme: UiTheme? = null
+    private var lastLayoutWidth = 0f
+    private var lastLayoutHeight = 0f
+    private var customTmxExpanded: Boolean = false
+    private var customTmxError: String? = null
 
     val topBar = SubPageTopBar(
         skin = skin,
@@ -80,6 +86,96 @@ class MapPickerScreen(
         widthMode = OutGameWidthMode.SYMMETRIC_WIDE,
         themeProvider = themeProvider,
     )
+
+    val customTmxToggleButton = OutGameButton(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        labelProvider = {
+            val base = UiStrings.get("mapPicker.customTmxToggle")
+            if (customTmxExpanded) "$base ▲" else "$base ▼"
+        },
+        variant = OutGameButton.Variant.SECONDARY,
+        onClick = {
+            customTmxExpanded = !customTmxExpanded
+            if (!customTmxExpanded) customTmxError = null
+            if (lastLayoutWidth > 0f && lastLayoutHeight > 0f) {
+                updateLayout(lastLayoutWidth, lastLayoutHeight)
+            }
+        },
+    )
+
+    val customTmxPathInput = OutGameTextInput(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        placeholderKey = "lobby.tmxPathPlaceholder",
+        onEnterPressed = { loadCustomTmxFromInput() },
+    )
+
+    val customTmxLoadButton = OutGameButton(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        labelProvider = { UiStrings.get("common.load") },
+        variant = OutGameButton.Variant.PRIMARY,
+        onClick = { loadCustomTmxFromInput() },
+    )
+
+    private val customTmxFooterActor = object : Actor() {
+        private val footerGlyph = GlyphLayout()
+        init {
+            touchable = Touchable.disabled
+        }
+        override fun draw(batch: Batch, parentAlpha: Float) {
+            if (onLoadCustomTmxPath == null) return
+            val saved = batch.packedColor
+            val theme = themeProvider.currentTheme()
+            val white = skin.getRegion("white")
+            OutGameDraw.fillRect(batch, white, x, y + height - 1f, width, 1f, theme.colors.line, parentAlpha)
+            val err = customTmxError
+            if (!err.isNullOrBlank()) {
+                val font = fontsProvider()?.small ?: fallbackFontProvider()
+                footerGlyph.setText(font, err)
+                val prev = font.color.cpy()
+                val col = theme.colors.foe
+                font.setColor(col.r, col.g, col.b, col.a * parentAlpha)
+                font.draw(batch, err, x + customTmxToggleButton.x + customTmxToggleButton.width + 12f, y + height - 12f)
+                font.color = prev
+            }
+            batch.packedColor = saved
+        }
+    }
+
+    fun loadCustomTmxFromInput(): Boolean {
+        val loader = onLoadCustomTmxPath ?: return false
+        val raw = customTmxPathInput.text.trim()
+        if (raw.isEmpty()) return false
+        val loaded = loader.invoke(raw)
+        return if (loaded != null) {
+            customTmxError = null
+            selectedMapId = loaded.id
+            val cb = selectionCallback
+            selectionCallback = null
+            cb?.invoke(loaded)
+            onNavigateClose()
+            true
+        } else {
+            customTmxError = customTmxErrorProvider() ?: UiStrings.get("fallback.unknownReason")
+            false
+        }
+    }
+
+    fun setCustomTmxExpanded(expanded: Boolean) {
+        if (onLoadCustomTmxPath == null) return
+        customTmxExpanded = expanded
+        if (lastLayoutWidth > 0f && lastLayoutHeight > 0f) {
+            updateLayout(lastLayoutWidth, lastLayoutHeight)
+        }
+    }
 
     private var gridPrefWidth: Float = 400f
     private var gridPrefHeight: Float = 400f
@@ -125,6 +221,14 @@ class MapPickerScreen(
             panelShell.addActor(gridContainer)
             null
         }
+        if (onLoadCustomTmxPath != null) {
+            panelShell.addActor(customTmxFooterActor)
+            panelShell.addActor(customTmxToggleButton)
+            panelShell.addActor(customTmxPathInput)
+            panelShell.addActor(customTmxLoadButton)
+        }
+        customTmxPathInput.isVisible = false
+        customTmxLoadButton.isVisible = false
         addActor(panelShell)
         addActor(topBar)
     }
@@ -183,6 +287,8 @@ class MapPickerScreen(
     fun visibleEntries(): List<MapPickerEntry> = entries
 
     fun updateLayout(stageWidth: Float, stageHeight: Float) {
+        lastLayoutWidth = stageWidth
+        lastLayoutHeight = stageHeight
         setBounds(0f, 0f, stageWidth, stageHeight)
         topBar.updateBounds(stageWidth, stageHeight)
         panelShell.updateShellBounds(stageWidth, stageHeight)
@@ -198,12 +304,41 @@ class MapPickerScreen(
 
         val padX = if (panelShell.width >= 860f) 28f else 18f
         val padY = if (panelShell.height >= 540f) 24f else 16f
-        val viewportW = max(120f, panelShell.width - 4f)
-        val viewportH = max(120f, panelShell.height - 4f)
-        if (scrollPane != null) {
-            scrollPane.setBounds(2f, 2f, viewportW, viewportH)
+        val footerH = when {
+            onLoadCustomTmxPath == null -> 0f
+            customTmxExpanded -> 80f
+            else -> 42f
+        }
+        if (onLoadCustomTmxPath != null) {
+            customTmxFooterActor.isVisible = true
+            customTmxFooterActor.setBounds(2f, 2f, max(120f, panelShell.width - 4f), footerH)
+            customTmxToggleButton.isVisible = true
+            val toggleW = 148f
+            val toggleH = 28f
+            val toggleY = if (customTmxExpanded) 46f else 8f
+            customTmxToggleButton.setBounds(padX, toggleY, toggleW, toggleH)
+            customTmxPathInput.isVisible = customTmxExpanded
+            customTmxLoadButton.isVisible = customTmxExpanded
+            if (customTmxExpanded) {
+                val loadW = 72f
+                val innerW = max(160f, panelShell.width - padX * 2f)
+                customTmxPathInput.setBounds(padX, 8f, max(96f, innerW - loadW - 8f), 30f)
+                customTmxLoadButton.setBounds(padX + innerW - loadW, 8f, loadW, 30f)
+            }
         } else {
-            gridContainer.setBounds(2f, 2f, viewportW, viewportH)
+            customTmxFooterActor.isVisible = false
+            customTmxToggleButton.isVisible = false
+            customTmxPathInput.isVisible = false
+            customTmxLoadButton.isVisible = false
+        }
+
+        val viewportW = max(120f, panelShell.width - 4f)
+        val viewportH = max(120f, panelShell.height - 4f - footerH)
+        val viewportY = 2f + footerH
+        if (scrollPane != null) {
+            scrollPane.setBounds(2f, viewportY, viewportW, viewportH)
+        } else {
+            gridContainer.setBounds(2f, viewportY, viewportW, viewportH)
         }
 
         val cols = if (panelShell.width >= 800f) 4 else 3
@@ -280,10 +415,17 @@ class MapPickerScreen(
 
     internal fun drawnActions(): List<DrawnAction> {
         if (!isVisible) return emptyList()
-        val out = ArrayList<DrawnAction>(cardActors.size + 1)
+        val out = ArrayList<DrawnAction>(cardActors.size + 4)
         out += topBar.drawnBackAction()
         for (card in cardActors) {
             out += DrawnAction("map-picker-card:${card.entry.id}", card, card.entry.localizedTitle(), enabled = true)
+        }
+        if (onLoadCustomTmxPath != null && customTmxToggleButton.isVisible) {
+            out += DrawnAction("map-picker-tmx-toggle", customTmxToggleButton, customTmxToggleButton.labelProvider(), enabled = customTmxToggleButton.enabled)
+            if (customTmxExpanded) {
+                out += DrawnAction("map-picker-tmx-input", customTmxPathInput, customTmxPathInput.text, enabled = customTmxPathInput.enabled)
+                out += DrawnAction("map-picker-tmx-load", customTmxLoadButton, UiStrings.get("common.load"), enabled = customTmxLoadButton.enabled)
+            }
         }
         return out
     }

@@ -243,3 +243,73 @@ data class SurrenderAction(
     override val atStep: Long? = null,
     override val unitId: String = "",
 ) : Action
+
+/**
+ * Places one or more player-scoped construction blueprints into the global blueprint pool (`ENG-P024-004` / `ADR-020`).
+ * Never deducts credits at planning time and strictly obeys `ADR-015` unexplored-fog isolation.
+ */
+data class PlaceBlueprintAction(
+    override val actionId: String,
+    override val actorPlayerId: String,
+    val placements: List<BlueprintPlacementRequest>,
+    override val world: WorldHandle,
+    override val atStep: Long? = null,
+    override val unitId: String = "",
+) : Action
+
+/**
+ * Cancels own unbuilt construction blueprints by explicit IDs and/or world-space bounding rectangle (`ENG-P024-004`).
+ * Also removes any queued builder tasks referencing the cancelled blueprints.
+ */
+data class CancelBlueprintAction(
+    override val actionId: String,
+    override val actorPlayerId: String,
+    val blueprintIds: Set<String> = emptySet(),
+    val areaMin: Position? = null,
+    val areaMax: Position? = null,
+    override val world: WorldHandle,
+    override val atStep: Long? = null,
+    override val unitId: String = "",
+) : Action
+
+/**
+ * Forces one or more own eligible builders to prioritize constructing an own blueprint (`ENG-P024-004` / `ADR-020`).
+ */
+data class ExpediteBlueprintAction(
+    override val actionId: String,
+    override val actorPlayerId: String,
+    val blueprintId: String,
+    val builderUnitIds: List<String>,
+    override val world: WorldHandle,
+    override val atStep: Long? = null,
+    val append: Boolean = false,
+    override val unitId: String = "",
+) : Action
+
+/**
+ * Converts eligible own destroyed-building wrecks (by IDs and/or world-space rectangle) into regular
+ * construction blueprints (`ENG-P024-004` / `ADR-020`).
+ */
+data class RebuildDestroyedAction(
+    override val actionId: String,
+    override val actorPlayerId: String,
+    val recordIds: Set<String> = emptySet(),
+    val areaMin: Position? = null,
+    val areaMax: Position? = null,
+    val forceBaseTier: Boolean = false,
+    override val world: WorldHandle,
+    override val atStep: Long? = null,
+    override val unitId: String = "",
+) : Action
+
+/**
+ * Anchors a mobile unit in place: cancels routes/tasks, prevents friendly contact displacement,
+ * and allows firing only at visible hostiles within weapon range without chasing (`ENG-P024-004`).
+ */
+data class HoldPositionAction(
+    override val actionId: String,
+    override val actorPlayerId: String,
+    override val unitId: String,
+    override val world: WorldHandle,
+    override val atStep: Long? = null,
+) : Action

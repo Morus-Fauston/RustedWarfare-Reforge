@@ -28,7 +28,7 @@ class UiHudActionListAndIconsTest {
 
         // Verify all required core command icons exist inside the 65-icon manifest
         val requiredIcons = listOf(
-            "rw-stop", "rw-patrol", "rw-guard",
+            "rw-stop", "rw-patrol", "rw-guard", "rw-hold",
             "rw-rally", "rw-rally-clear", "rw-reclaim", "rw-repair", "rw-upgrade", "rw-cancel",
             "rw-load", "rw-unload", "rw-dive", "rw-surface", "rw-takeoff", "rw-land",
             "rw-afterburn", "rw-deploy", "rw-undeploy", "rw-blink",
@@ -65,12 +65,12 @@ class UiHudActionListAndIconsTest {
             assertTrue(bSnap.commonCommands.isEmpty())
             assertTrue(bSnap.exclusiveKeys.any { it.id.startsWith("upgrade:") })
 
-            // Select builder (movable) -> common bar shows Stop S / Patrol P / Guard G
+            // Select builder (movable) -> common bar shows Stop S / Patrol P / Guard G / Hold D
             session.select(Position(270.0, 270.0))
             val wSnap = HudActionProjection.projectActionList(session, null, false, false, false, null, false, UiLanguage.ZH)
             assertTrue(wSnap.showCommonBar)
-            assertEquals(listOf("stop", "choose-patrol", "choose-guard"), wSnap.commonCommands.map { it.id })
-            assertEquals(listOf("S", "P", "G"), wSnap.commonCommands.map { it.hotkey })
+            assertEquals(listOf("stop", "choose-patrol", "choose-guard", "hold-position"), wSnap.commonCommands.map { it.id })
+            assertEquals(listOf("S", "P", "G", "D"), wSnap.commonCommands.map { it.hotkey })
             // Reclaim comes BEFORE construction keys per Spec §7.1-7.2
             val reclaimIdx = wSnap.exclusiveKeys.indexOfFirst { it.id == "choose-reclaim" }
             val firstBuildIdx = wSnap.exclusiveKeys.indexOfFirst { it.id.startsWith("choose-construction:") }

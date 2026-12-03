@@ -21,6 +21,7 @@ data class AiStepExecutionContext(
     val budget: AiEconomyBudget,
     val committedBuilderIds: Set<String> = emptySet(),
     val freezeNonEmergencySpend: Boolean = false,
+    internal val unitPartition: AiStepUnitPartition? = null,
 )
 
 internal fun nextAiHex32Nonce(random: Random, stepIndex: Long, nonceSeq: Long): String {
@@ -101,6 +102,7 @@ class BasicSkirmishAiController(
     private var matchContext: AiMatchContext? = null
     private var rosterIndex: AiRosterIndex? = null
     private var buildPlanner: AiBuildAndProductionPlanner? = null
+    private val stepUnitPartition = AiStepUnitPartition()
 
     internal var economyPeriodSteps: Long = max(1L, (profile.economyCadenceSeconds * BasicAiProfile.TICKS_PER_SECOND).roundToLong())
         private set
@@ -119,6 +121,7 @@ class BasicSkirmishAiController(
         val builtRoster = AiRosterIndex.build(context)
         rosterIndex = builtRoster
         buildPlanner = AiBuildAndProductionPlanner(placementAdvisor)
+        stepUnitPartition.resetForMatch()
         pendingScheduledStep = null
         tacticalModule?.onMatchStart(context, builtRoster)
 
@@ -176,9 +179,14 @@ class BasicSkirmishAiController(
         val roster = rosterIndex ?: return
         val planner = buildPlanner ?: return
         val hints = tacticalModule?.currentProductionHints() ?: AiTacticalProductionHints.NONE
+        val willRunEconomy = isEconomyStep(scheduledStep)
+        val willRunTactical = isTacticalStep(scheduledStep)
+        if (!willRunEconomy && !willRunTactical) return
+        stepUnitPartition.populate(ctx, roster, observation)
+        if (stepUnitPartition.ownAlive.isEmpty()) return
 
         var stepContext: AiStepExecutionContext? = null
-        val ranEconomy = if (isEconomyStep(scheduledStep)) {
+        val ranEconomy = if (willRunEconomy) {
             stepContext = planner.runEconomyAndBuildStep(
                 context = ctx,
                 roster = roster,
@@ -186,13 +194,14 @@ class BasicSkirmishAiController(
                 observation = observation,
                 sink = sink,
                 hints = hints,
+                unitPartition = stepUnitPartition,
             )
             true
         } else {
             false
         }
 
-        if (isTacticalStep(scheduledStep)) {
+        if (willRunTactical) {
             if (!ranEconomy) {
                 stepContext = planner.runRallyAndProductionStep(
                     context = ctx,
@@ -201,21 +210,27 @@ class BasicSkirmishAiController(
                     observation = observation,
                     sink = sink,
                     hints = hints,
+                    unitPartition = stepUnitPartition,
                 )
             }
+            val tacticalStepContext = stepContext ?: AiStepExecutionContext(
+                budget = AiEconomyBudget.evaluate(ctx, roster, profile, observation),
+                unitPartition = stepUnitPartition,
+            )
             tacticalModule?.onTacticalStep(
                 context = ctx,
                 roster = roster,
                 profile = profile,
                 observation = observation,
                 sink = sink,
-                stepContext = stepContext,
+                stepContext = tacticalStepContext,
             )
         }
     }
 
     override fun onMatchEnd() {
         tacticalModule?.onMatchEnd()
+        stepUnitPartition.resetForMatch()
         matchContext = null
         rosterIndex = null
         buildPlanner = null

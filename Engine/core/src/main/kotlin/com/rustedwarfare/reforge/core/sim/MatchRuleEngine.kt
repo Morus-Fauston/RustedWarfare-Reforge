@@ -105,7 +105,7 @@ internal class MatchRuntimeState(
  * knowledge projection extracted from [SimulationContext] (ENG-P018-001 / ADR-017).
  * Owned by the Phase VIII pt2 main track (`ENG-P018-003..004`).
  */
-internal class MatchRuleEngine(private val context: SimulationContext) {
+internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
     private var cachedBuildingTruthForMasks: BuildingTerrain? = null
     private class CachedUnitVision(
         var owner: String,
@@ -122,6 +122,13 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
     private var cachedStaticGroundMap: MapDefinition? = null
     private var cachedStaticGroundGids: IntArray? = null
     private val unitVisionCache = HashMap<String, CachedUnitVision>()
+    private var buildingMaskScratch: LongArray = LongArray(0)
+    private var buildingChangedSeatsScratch: BooleanArray = BooleanArray(0)
+    private val survivingPlayersScratch = HashSet<String>(16)
+    private val newlyEliminatedScratch = ArrayList<Pair<MutablePlayerMatchStats, MatchEliminationReason>>(4)
+    private val activeTeamsScratch = LinkedHashSet<String>(8)
+    internal var buildingSeatRebuildsCountForTest: Long = 0L
+        private set
 
     fun resetCaches() {
         cachedBuildingTruthForMasks = null
@@ -131,6 +138,7 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
         cachedStaticGroundMap = null
         cachedStaticGroundGids = null
         unitVisionCache.clear()
+        buildingSeatRebuildsCountForTest = 0L
     }
 
     fun updateBuildingCachesAfterCommit(committed: BuildingCommit?) {
@@ -141,44 +149,52 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             cachedBuildingVisibilityMasks = committed.visibilityMasks
             cachedBuildingMaskWordsPerPlayer = committed.maskWordsPerPlayer
         } else if (committed.truth !== cachedBuildingTruthForMasks || committed.owners !== cachedBuildingKnowledgeMap) {
-            resetCaches()
+            cachedBuildingTruthForMasks = null
+            cachedBuildingKnowledgeMap = null
+            cachedBuildingVisibilityMasks = null
+            cachedBuildingMaskWordsPerPlayer = 0
         }
     }
 
     fun prepareBuildings(views: Map<String, VisionSnapshot>?): BuildingCommit? {
-        val old = context.buildingTerrain ?: return null
-        val input = checkNotNull(context.currentScenario)
-        val truth = BuildingTerrain.fromLive(input.map, context.units.values, old)
+        val old = stepRuntime.currentStepState.buildingTerrain ?: return null
+        val input = checkNotNull(stepRuntime.currentScenario)
+        val truth = BuildingTerrain.fromLive(input.map, stepRuntime.currentStepState.units.values, old)
         val liveEntries = truth.liveEntries
-        if (truth === old && liveEntries.isEmpty() && context.buildingKnowledge.size == input.players.size) {
+        if (truth === old && liveEntries.isEmpty() && stepRuntime.currentStepState.buildingKnowledge.size == input.players.size) {
             var allEmpty = true
             for (player in input.players) {
-                val prev = context.buildingKnowledge[player.playerId]
+                val prev = stepRuntime.currentStepState.buildingKnowledge[player.playerId]
                 if (prev == null || prev.cells.isNotEmpty()) {
                     allEmpty = false
                     break
                 }
             }
             if (allEmpty) {
-                return BuildingCommit(truth, context.buildingKnowledge, emptyMap())
+                return BuildingCommit(truth, stepRuntime.currentStepState.buildingKnowledge, emptyMap())
             }
         }
         val playerCount = input.players.size
         val wordsPerPlayer = (liveEntries.size + 63) ushr 6
-        if (truth === old && context.buildingKnowledge.size == playerCount) {
-            if (views == null && cachedBuildingTruthForMasks === truth && cachedBuildingKnowledgeMap === context.buildingKnowledge) {
-                return BuildingCommit(truth, context.buildingKnowledge, emptyMap())
+        var selectiveReuse = false
+        if (truth === old && stepRuntime.currentStepState.buildingKnowledge.size == playerCount) {
+            if (views == null && cachedBuildingTruthForMasks === truth && cachedBuildingKnowledgeMap === stepRuntime.currentStepState.buildingKnowledge) {
+                return BuildingCommit(truth, stepRuntime.currentStepState.buildingKnowledge, emptyMap())
             }
             val prevMasks = cachedBuildingVisibilityMasks
             if (wordsPerPlayer > 0 && cachedBuildingTruthForMasks === truth &&
-                cachedBuildingKnowledgeMap === context.buildingKnowledge &&
+                cachedBuildingKnowledgeMap === stepRuntime.currentStepState.buildingKnowledge &&
                 cachedBuildingMaskWordsPerPlayer == wordsPerPlayer &&
                 prevMasks != null && prevMasks.size == playerCount * wordsPerPlayer
             ) {
-                var allMatched = true
-                outer@ for (pi in 0 until playerCount) {
+                val totalWords = playerCount * wordsPerPlayer
+                if (buildingMaskScratch.size < totalWords) buildingMaskScratch = LongArray(totalWords)
+                if (buildingChangedSeatsScratch.size < playerCount) buildingChangedSeatsScratch = BooleanArray(playerCount)
+                var anyChanged = false
+                for (pi in 0 until playerCount) {
                     val view = views?.getValue(input.players[pi].playerId)
                     val baseWord = pi * wordsPerPlayer
+                    var seatChanged = false
                     for (wordIdx in 0 until wordsPerPlayer) {
                         val entryStart = wordIdx shl 6
                         val entryEnd = minOf(liveEntries.size, entryStart + 64)
@@ -189,39 +205,65 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
                                 curWord = curWord or (1L shl (i - entryStart))
                             }
                         }
+                        buildingMaskScratch[baseWord + wordIdx] = curWord
                         if (curWord != prevMasks[baseWord + wordIdx]) {
-                            allMatched = false
-                            break@outer
+                            seatChanged = true
                         }
                     }
+                    buildingChangedSeatsScratch[pi] = seatChanged
+                    if (seatChanged) anyChanged = true
                 }
-                if (allMatched) {
-                    return BuildingCommit(truth, context.buildingKnowledge, emptyMap())
+                if (!anyChanged) {
+                    return BuildingCommit(truth, stepRuntime.currentStepState.buildingKnowledge, emptyMap())
                 }
+                selectiveReuse = true
             }
         }
         val owners = linkedMapOf<String, BuildingKnowledge>()
         val discoveries = linkedMapOf<String, Map<Pair<Int, Int>, Long>>()
-        val nextMasks = if (wordsPerPlayer > 0) LongArray(playerCount * wordsPerPlayer) else null
+        var changedPlayers: MutableSet<String>? = null
+        val nextMasks = if (wordsPerPlayer > 0) {
+            if (selectiveReuse) buildingMaskScratch.copyOf(playerCount * wordsPerPlayer)
+            else LongArray(playerCount * wordsPerPlayer)
+        } else null
         for (pi in 0 until playerCount) {
             val player = input.players[pi]
+            val previous = stepRuntime.currentStepState.buildingKnowledge[player.playerId]
+            if (selectiveReuse && !buildingChangedSeatsScratch[pi] && previous != null) {
+                owners[player.playerId] = previous
+                continue
+            }
+            buildingSeatRebuildsCountForTest++
             val view = views?.getValue(player.playerId)
             val authorized = LinkedHashSet<Pair<Int, Int>>(liveEntries.size * 9 + 4)
             val baseWord = pi * wordsPerPlayer
-            for (i in liveEntries.indices) {
-                val entry = liveEntries[i]
-                if (view == null || view.contains(entry.anchorCol, entry.anchorRow)) {
-                    authorized.addAll(entry.footprint)
-                    if (nextMasks != null) {
-                        val wordIdx = baseWord + (i ushr 6)
-                        nextMasks[wordIdx] = nextMasks[wordIdx] or (1L shl (i and 63))
+            if (selectiveReuse && nextMasks != null) {
+                for (wordIdx in 0 until wordsPerPlayer) {
+                    var bits = nextMasks[baseWord + wordIdx]
+                    val entryStart = wordIdx shl 6
+                    while (bits != 0L) {
+                        val tz = java.lang.Long.numberOfTrailingZeros(bits)
+                        authorized.addAll(liveEntries[entryStart + tz].footprint)
+                        bits = bits and (bits - 1L)
+                    }
+                }
+            } else {
+                for (i in liveEntries.indices) {
+                    val entry = liveEntries[i]
+                    if (view == null || view.contains(entry.anchorCol, entry.anchorRow)) {
+                        authorized.addAll(entry.footprint)
+                        if (nextMasks != null) {
+                            val wordIdx = baseWord + (i ushr 6)
+                            nextMasks[wordIdx] = nextMasks[wordIdx] or (1L shl (i and 63))
+                        }
                     }
                 }
             }
-            val previous = context.buildingKnowledge[player.playerId]
             val next = BuildingKnowledge.projected(previous, authorized)
             owners[player.playerId] = next
             if (next !== previous) {
+                val changed = changedPlayers ?: LinkedHashSet<String>(4).also { changedPlayers = it }
+                changed.add(player.playerId)
                 val prevCells = previous?.cells ?: emptySet()
                 val added = next.cells - prevCells
                 if (added.isNotEmpty()) {
@@ -230,36 +272,39 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             }
         }
         val frozenOwners = Collections.unmodifiableMap(owners)
-        return BuildingCommit(truth, frozenOwners, Collections.unmodifiableMap(discoveries), nextMasks, wordsPerPlayer)
+        val frozenChanged = changedPlayers?.let { Collections.unmodifiableSet(it) } ?: emptySet()
+        return BuildingCommit(truth, frozenOwners, Collections.unmodifiableMap(discoveries), nextMasks, wordsPerPlayer, frozenChanged)
     }
 
     fun commitBuildings(next: BuildingCommit) {
-        context.buildingTerrain = next.truth
-        context.buildingKnowledge = next.owners
-        context.pendingBuildingDiscoveries = next.discoveries
+        stepRuntime.currentStepState.buildingTerrain = next.truth
+        stepRuntime.currentStepState.buildingKnowledge = next.owners
+        stepRuntime.currentStepState.pendingBuildingDiscoveries = next.discoveries
         updateBuildingCachesAfterCommit(next)
     }
 
     fun prepareAutomaticKnowledge(): AutomaticKnowledgeCommit? {
-        val input = checkNotNull(context.currentScenario)
+        val input = checkNotNull(stepRuntime.currentScenario)
         if (input.automaticVision == null) return null
-        val rules = checkNotNull(context.knowledgeRules)
-        val oldStores = checkNotNull(context.knowledgeStores)
-        val prevSnapshots = context.automaticVisionSnapshots
-        val state = context.currentStepState
+        val rules = checkNotNull(stepRuntime.knowledgeRules)
+        val oldStores = checkNotNull(stepRuntime.currentStepState.knowledgeStores)
+        val prevSnapshots = stepRuntime.currentStepState.automaticVisionSnapshots
+        val state = stepRuntime.currentStepState
         val prevVisionState = state.automaticVisionState
         val geometry = VisionGeometry(
-            worldId = context.world.id,
+            worldId = stepRuntime.world.id,
             width = input.map.widthTiles,
             height = input.map.heightTiles,
             tileWidth = input.map.tileWidth,
             tileHeight = input.map.tileHeight,
         )
-        if (unitVisionCache.size > context.units.size * 2 + 64) {
-            unitVisionCache.keys.retainAll(context.units.keys)
+        if (unitVisionCache.size > stepRuntime.currentStepState.units.size * 2 + 64) {
+            unitVisionCache.keys.retainAll(stepRuntime.currentStepState.units.keys)
         }
-        val quantized = ArrayList<QuantizedVisionSource>(context.units.size + state.temporaryVision.size)
-        for (unit in context.units.values) {
+        val expectedCount = stepRuntime.currentStepState.units.size + state.temporaryVision.size
+        val quantized = ArrayList<QuantizedVisionSource>(expectedCount)
+        val sourcesById = HashMap<String, QuantizedVisionSource>((expectedCount * 4) / 3 + 4)
+        for (unit in stepRuntime.currentStepState.units.values) {
             if (!unit.alive || unit.carriedBy != null) continue
             val radius = unit.definition.fogOfWarSightRange
             if (radius <= 0) continue
@@ -301,13 +346,19 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
                 }
                 computed
             }
-            if (qs != null) quantized.add(qs)
+            if (qs != null) {
+                quantized.add(qs)
+                sourcesById["u:${unit.unitId}"] = qs
+            }
         }
         val tempVision = state.temporaryVision
         for (ti in 0 until tempVision.size) {
             val temp = tempVision[ti]
-            QuantizedVisionSource.fromCoordinates(temp.owner, temp.position.x, temp.position.y, 15, geometry)
-                ?.let(quantized::add)
+            val qs = QuantizedVisionSource.fromCoordinates(temp.owner, temp.position.x, temp.position.y, 15, geometry)
+            if (qs != null) {
+                quantized.add(qs)
+                sourcesById["t:$ti"] = qs
+            }
         }
         val vision = AutomaticVision.projectPreQuantized(
             previous = prevVisionState,
@@ -316,6 +367,7 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             players = input.players,
             quantized = quantized,
             sharing = rules.shareAlliedVision,
+            sourcesById = sourcesById,
         )
         // Fast path: when quantized vision footprints are 100% identical to the committed step,
         // neither VisionSnapshot.epoch nor PlayerTerrainKnowledge changes for any seat.
@@ -324,7 +376,7 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             try {
                 for (player in input.players) {
                     val id = player.playerId
-                    nextStores[id] = oldStores.getValue(id).forkUnchanged(context.world).store
+                    nextStores[id] = oldStores.getValue(id).forkUnchanged(stepRuntime.world).store
                 }
                 return AutomaticKnowledgeCommit(nextStores, prevSnapshots, emptyMap(), vision.state)
             } catch (failure: Exception) {
@@ -346,6 +398,7 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
         val resolvedViews = linkedMapOf<String, VisionSnapshot>()
         val nextStores = linkedMapOf<String, PlayerTerrainKnowledge>()
         val discoveries = linkedMapOf<String, MutableMap<Pair<Int, Int>, Long>>()
+        var changedKnowledgePlayers: MutableSet<String>? = null
         try {
             for (playerObj in input.players) {
                 val player = playerObj.playerId
@@ -361,18 +414,20 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
                 } else {
                     val nextEpoch = if (prevView == null) 0L else Math.incrementExact(prevView.epoch)
                     if (rawView.epoch == nextEpoch) rawView
-                    else VisionSnapshot.owned(context.world.id, player, nextEpoch, basicArea, effectiveArea)
+                    else VisionSnapshot.owned(stepRuntime.world.id, player, nextEpoch, basicArea, effectiveArea)
                 }
                 resolvedViews[player] = view
                 val old = oldStores.getValue(player)
                 val next = if (prevView != null && prevView.effectiveAreaRef === effectiveArea) {
-                    old.forkUnchanged(context.world)
+                    old.forkUnchanged(stepRuntime.world)
                 } else {
-                    old.projectedFromVisionArea(context.world, effectiveArea, blocking, groundGids)
+                    old.projectedFromVisionArea(stepRuntime.world, effectiveArea, blocking, groundGids)
                 }
                 nextStores[player] = next.store
                 if (next.changes.isNotEmpty()) {
-                    val after = next.store.snapshot(context.world)
+                    val changed = changedKnowledgePlayers ?: LinkedHashSet<String>(4).also { changedKnowledgePlayers = it }
+                    changed.add(player)
+                    val after = next.store.snapshot(stepRuntime.world)
                     val gTypes = groundTypes ?: input.unitDefinitions.values.flatMap(UnitLocomotion::routeTypes)
                         .filter { it != MovementType.LAND && it != MovementType.AIR }.distinct()
                         .also { groundTypes = it }
@@ -392,7 +447,8 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
                     }
                 }
             }
-            return AutomaticKnowledgeCommit(nextStores, Collections.unmodifiableMap(resolvedViews), discoveries, vision.state)
+            val frozenChanged = changedKnowledgePlayers?.let { Collections.unmodifiableSet(it) } ?: emptySet()
+            return AutomaticKnowledgeCommit(nextStores, Collections.unmodifiableMap(resolvedViews), discoveries, vision.state, frozenChanged)
         } catch (failure: Exception) {
             nextStores.values.forEach { it.close() }
             throw failure
@@ -400,19 +456,19 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
     }
 
     fun commitAutomaticKnowledge(next: AutomaticKnowledgeCommit) {
-        context.knowledgeStores?.values?.forEach { it.close() }
-        context.knowledgeStores = next.stores
-        context.automaticVisionSnapshots = next.views
-        context.currentStepState.automaticVisionState = next.visionState
-        context.pendingKnowledgeDiscoveries.clear()
-        context.pendingKnowledgeDiscoveries.putAll(next.discoveries)
+        stepRuntime.currentStepState.knowledgeStores?.values?.forEach { it.close() }
+        stepRuntime.currentStepState.knowledgeStores = next.stores
+        stepRuntime.currentStepState.automaticVisionSnapshots = next.views
+        stepRuntime.currentStepState.automaticVisionState = next.visionState
+        stepRuntime.currentStepState.pendingKnowledgeDiscoveries.clear()
+        stepRuntime.currentStepState.pendingKnowledgeDiscoveries.putAll(next.discoveries)
     }
 
-    fun visionFor(playerId: String): VisionSnapshot? = context.automaticVisionSnapshots?.getValue(playerId)
+    fun visionFor(playerId: String): VisionSnapshot? = stepRuntime.currentStepState.automaticVisionSnapshots?.getValue(playerId)
 
     fun isVisibleTo(playerId: String, storedPosition: Position, nativeTransportPlacement: Boolean = false): Boolean {
         val view = visionFor(playerId) ?: return true
-        val map = checkNotNull(context.currentScenario).map
+        val map = checkNotNull(stepRuntime.currentScenario).map
         val position = Transport.queryPosition(storedPosition, nativeTransportPlacement, map)
         if (!MapBounds.contains(
                 map.widthTiles.toDouble() * map.tileWidth,
@@ -428,13 +484,13 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
 
     private val buildingWorkAccess = object : BuildingWorkAccess {
         override fun path(worker: MutableUnit, target: Position, range: Double, task: UnitTask, step: Long): BuildingRouteResolution {
-            val map = checkNotNull(context.currentScenario).map
+            val map = checkNotNull(stepRuntime.currentScenario).map
             if (worker.birthRemaining > 0f) {
                 return BuildingRouteResolution.Ready(
-                    BuildingRoute(listOf(target), context.plannedKnowledgeRevision(worker), context.plannedBuildingRevision(worker)),
+                    BuildingRoute(listOf(target), stepRuntime.plannedKnowledgeRevision(worker), stepRuntime.plannedBuildingRevision(worker)),
                 )
             }
-            return when (val res = context.resolveBudgetedTacticalRoute(
+            return when (val res = stepRuntime.resolveBudgetedTacticalRoute(
                 unit = worker,
                 map = map,
                 actionId = task.actionId,
@@ -448,7 +504,7 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
                 TacticalRouteResolution.Pending -> BuildingRouteResolution.Pending
                 is TacticalRouteResolution.Unreachable -> BuildingRouteResolution.Unreachable
                 is TacticalRouteResolution.Ready -> BuildingRouteResolution.Ready(
-                    BuildingRoute(res.points, context.plannedKnowledgeRevision(worker), context.plannedBuildingRevision(worker)),
+                    BuildingRoute(res.points, stepRuntime.plannedKnowledgeRevision(worker), stepRuntime.plannedBuildingRevision(worker)),
                 )
             }
         }
@@ -461,8 +517,8 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             paidLedger: ProductionLedger,
         ): ConstructionRegistration =
             UnitRegistration.construction(
-                context.currentStepState,
-                checkNotNull(context.currentScenario),
+                stepRuntime.currentStepState,
+                checkNotNull(stepRuntime.currentScenario),
                 ownerPlayerId,
                 typeId,
                 position,
@@ -472,68 +528,212 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
     }
 
     fun updateConstruction(worker: MutableUnit, input: Scenario, step: Step) {
-        val currentBuildingTerrain = context.buildingTerrain?.let { prev ->
-            BuildingTerrain.fromLive(input.map, context.units.values, prev).also { context.buildingTerrain = it }
+        val buildHeadBlueprintId = worker.headTask?.takeIf { it.kind == UnitTaskKind.BUILD }?.blueprintId
+        val currentBuildingTerrain = stepRuntime.currentStepState.buildingTerrain?.let { prev ->
+            BuildingTerrain.fromLive(input.map, stepRuntime.currentStepState.units.values, prev).also { stepRuntime.currentStepState.buildingTerrain = it }
         }
         val frame = BuildingWorkFrame(
             input,
-            context.units,
+            stepRuntime.currentStepState.units,
             step,
             visionFor(worker.ownerPlayerId),
             buildingWorkAccess,
-            context.steeringFaultHook,
+            stepRuntime.steeringFaultHook,
             buildingTerrain = currentBuildingTerrain,
-            spatialIndex = context.spatialIndex,
+            spatialIndex = stepRuntime.currentStepState.spatialIndex,
+            touchdownBlockerCheck = { w, bpId, pos, def, cells, stepIdx ->
+                stepRuntime.checkTouchdownBlockers(w, bpId, pos, def, cells, stepIdx)
+            },
         )
-        val change = context.buildingWork.advanceActivity(worker, frame, checkNotNull(context.productionLedger), context.ordinaryUpgrades)
-        context.buildingWork = change.work
-        context.productionLedger = change.ledger
-        context.ordinaryUpgrades = change.upgrades
-        change.reclaimedUnitId?.let { id ->
-            val removed = context.units.getValue(id)
-            val cargoIds = removed.transportState?.passengerIds
-            Transport.onRemoved(removed, context.units, input.map)
-            context.spatialIndex.remove(id)
-            if (cargoIds != null) {
-                for (cid in cargoIds) context.units[cid]?.let(context.spatialIndex::relocate)
+        val change = stepRuntime.currentStepState.buildingWork.advanceActivity(worker, frame, checkNotNull(stepRuntime.currentStepState.productionLedger), stepRuntime.currentStepState.ordinaryUpgrades)
+        stepRuntime.currentStepState.buildingWork = change.work
+        stepRuntime.currentStepState.productionLedger = change.ledger
+        stepRuntime.currentStepState.ordinaryUpgrades = change.upgrades
+        change.timedOutBlueprintId?.let { timedOutBpId ->
+            val state = stepRuntime.currentStepState
+            val (nextPool, removed) = state.blueprintPool.removeByIds(worker.ownerPlayerId, setOf(timedOutBpId))
+            state.blueprintPool = nextPool
+            if (removed.isNotEmpty()) {
+                stepRuntime.clearBuilderBlueprintTasks(state, worker.ownerPlayerId, setOf(timedOutBpId))
+                for (bp in removed) {
+                    state.pendingEvents += Event("blueprint-cancelled", bp.blueprintId)
+                }
             }
-            context.missileTargets = context.missileTargets?.remove(id)
-            context.buildingTerrain = BuildingTerrain.fromLive(input.map, context.units.values, checkNotNull(context.buildingTerrain))
+        }
+        change.reclaimedUnitId?.let { id ->
+            stepRuntime.currentStepState.hasVisibilityMetadataUnits = true
+            val removed = stepRuntime.currentStepState.units.getValue(id)
+            val cargoIds = removed.transportState?.passengerIds
+            Transport.onRemoved(removed, stepRuntime.currentStepState.units, input.map)
+            stepRuntime.currentStepState.spatialIndex.remove(id)
+            if (cargoIds != null) {
+                for (cid in cargoIds) stepRuntime.currentStepState.units[cid]?.let(stepRuntime.currentStepState.spatialIndex::relocate)
+            }
+            stepRuntime.currentStepState.missileTargets = stepRuntime.currentStepState.missileTargets?.remove(id)
+            stepRuntime.currentStepState.buildingTerrain = BuildingTerrain.fromLive(input.map, stepRuntime.currentStepState.units.values, checkNotNull(stepRuntime.currentStepState.buildingTerrain))
         }
         change.created?.let { created ->
-            if (created.definition.building != null && context.buildingTerrain != null) {
-                context.buildingTerrain = BuildingTerrain.fromLive(input.map, context.units.values, checkNotNull(context.buildingTerrain))
+            if (created.definition.building != null) {
+                if (stepRuntime.currentStepState.buildingTerrain != null) {
+                    stepRuntime.currentStepState.buildingTerrain = BuildingTerrain.fromLive(input.map, stepRuntime.currentStepState.units.values, checkNotNull(stepRuntime.currentStepState.buildingTerrain))
+                }
+                val createdCells = ConstructionBlueprintPool.footprintCells(input.map, created.position, created.definition).toSet()
+                if (stepRuntime.currentStepState.destroyedBuildingLog.hasOwner(created.ownerPlayerId)) {
+                    stepRuntime.currentStepState.destroyedBuildingLog =
+                        stepRuntime.currentStepState.destroyedBuildingLog.removeOverlappingCells(
+                            created.ownerPlayerId,
+                            createdCells,
+                            input.map,
+                            input.unitDefinitions,
+                        )
+                }
+                if (stepRuntime.currentStepState.blueprintPool.hasOwner(created.ownerPlayerId)) {
+                    // Attach remaining ordered auto-upgrade chain if the touchdown form is a lower predecessor
+                    // than the blueprint's desired target form (`ENG-P024-005` / `ADR-020`).
+                    if (buildHeadBlueprintId != null) {
+                        val sourceBp = stepRuntime.currentStepState.blueprintPool.get(buildHeadBlueprintId)
+                        if (sourceBp != null && sourceBp.ownerPlayerId == created.ownerPlayerId) {
+                            val chain = sourceBp.upgradeChainFromRoot
+                            val landedIdx = chain.indexOf(created.typeId)
+                            if (landedIdx >= 0 && landedIdx < chain.lastIndex) {
+                                created.autoUpgradeChain = immutable(chain.subList(landedIdx + 1, chain.size))
+                            }
+                        }
+                    }
+                    val toRemove = LinkedHashSet<String>(2)
+                    if (buildHeadBlueprintId != null) toRemove.add(buildHeadBlueprintId)
+                    for (bp in stepRuntime.currentStepState.blueprintPool.forOwner(created.ownerPlayerId)) {
+                        if (bp.blueprintId in toRemove) continue
+                        val bpDef = input.unitDefinitions[bp.desiredTypeId] ?: input.unitDefinitions[bp.rootTypeId] ?: continue
+                        val bpRootDef = input.unitDefinitions[bp.rootTypeId]
+                        val bpCells = ConstructionBlueprintPool.blueprintFootprintCells(input.map, bp.position, bpDef, bpRootDef)
+                        if (bpCells.any { it in createdCells }) {
+                            toRemove.add(bp.blueprintId)
+                        }
+                    }
+                    if (toRemove.isNotEmpty()) {
+                        val (nextPool, _) = stepRuntime.currentStepState.blueprintPool.removeByIds(created.ownerPlayerId, toRemove)
+                        stepRuntime.currentStepState.blueprintPool = nextPool
+                        val state = stepRuntime.currentStepState
+                        for (other in state.units.values) {
+                            if (!other.alive || other.ownerPlayerId != created.ownerPlayerId || other.tasks.isEmpty()) continue
+                            val tasks = other.tasks
+                            if (tasks.none { it.blueprintId in toRemove }) continue
+                            val headBlueprintId = tasks[0].blueprintId
+                            val headRemovedWithoutConvert = headBlueprintId in toRemove &&
+                                !(headBlueprintId == buildHeadBlueprintId && other !== worker)
+                            var rebuilt = UnitTaskQueue()
+                            for (t in tasks) {
+                                if (t.blueprintId in toRemove) {
+                                    if (t.blueprintId == buildHeadBlueprintId && other !== worker) {
+                                        rebuilt = rebuilt.append(
+                                            UnitTask(
+                                                kind = UnitTaskKind.CONSTRUCT,
+                                                actionId = t.actionId,
+                                                targetUnitId = created.unitId,
+                                                atStep = t.atStep,
+                                            ),
+                                        )
+                                    }
+                                } else {
+                                    rebuilt = rebuilt.append(t)
+                                }
+                            }
+                            other.taskQueue = rebuilt
+                            if (headBlueprintId in toRemove) {
+                                other.resetTouchdownYieldWait()
+                            }
+                            if (headRemovedWithoutConvert) {
+                                state.movePlanning.cancel(other.unitId)
+                                state.pendingFlowStart.remove(other.unitId)
+                                other.cancelRoute(clearRequested = true)
+                                other.constructionElapsed = 0f
+                                other.constructionWorking = false
+                            }
+                        }
+                    }
+                }
             }
             if (BuildingWork.isReady(created)) {
                 if (created.definition.building != null) recordBuildingConstructed(created.ownerPlayerId)
                 else recordUnitProduced(created.ownerPlayerId)
+                advanceAutoUpgradeChain(created)
             }
         }
         for (ev in change.events) {
             if (ev.kind == "construction-completed" && ev.unitId != null) {
-                val built = context.units[ev.unitId]
+                val built = stepRuntime.currentStepState.units[ev.unitId]
                 if (built != null) {
                     if (built.definition.building != null) recordBuildingConstructed(built.ownerPlayerId)
                     else recordUnitProduced(built.ownerPlayerId)
+                    advanceAutoUpgradeChain(built)
                 }
             }
         }
-        context.pendingEvents += change.events
+        stepRuntime.currentStepState.pendingEvents += change.events
+    }
+
+    /**
+     * Triggers the next ordinary upgrade in [unit.autoUpgradeChain] once the building is completed and
+     * idle on upgrades, paying normal upgrade credits and duration (`ENG-P024-005` / `ADR-020`).
+     */
+    fun advanceAutoUpgradeChain(unit: MutableUnit) {
+        val chain = unit.autoUpgradeChain
+        if (chain.isEmpty()) return
+        if (!unit.alive || unit.reclaimed || !BuildingWork.isReady(unit)) return
+        val upgrades = stepRuntime.currentStepState.ordinaryUpgrades
+        val ledger = stepRuntime.currentStepState.productionLedger
+        if (upgrades == null || ledger == null) {
+            unit.autoUpgradeChain = emptyList()
+            return
+        }
+        if (ledger.upgradeQueue(unit.unitId).isNotEmpty()) return
+        val nextTypeId = chain[0]
+        if (unit.typeId == nextTypeId) {
+            unit.autoUpgradeChain = if (chain.size > 1) immutable(chain.subList(1, chain.size)) else emptyList()
+            return
+        }
+        val action = unit.definition.upgrades?.actions?.firstOrNull {
+            it.targetTypeId == nextTypeId && it.completionCredits == 0L
+        }
+        if (action == null) {
+            unit.autoUpgradeChain = emptyList()
+            return
+        }
+        when (val result = upgrades.request(unit, action.actionKey, cancel = false, ledger = ledger)) {
+            is OrdinaryUpgradeRequest.Accepted -> {
+                val events = applyUpgradeChange(result.change)
+                unit.autoUpgradeChain = if (chain.size > 1) immutable(chain.subList(1, chain.size)) else emptyList()
+                if (events.isNotEmpty()) {
+                    stepRuntime.currentStepState.pendingEvents += events
+                }
+            }
+            is OrdinaryUpgradeRequest.Rejected -> {
+                // Keep pending chain intact while waiting for sufficient funds; drop on permanent mismatch.
+                if (result.error.code != "insufficient-funds") {
+                    unit.autoUpgradeChain = emptyList()
+                }
+            }
+        }
     }
 
     fun applyUpgrade(action: Action, unit: MutableUnit, upgradeId: String, cancel: Boolean): ActionResult {
         if (!cancel && unit.definition.production != null && !BuildingWork.isReady(unit))
-            return context.commands.reject(action, "factory-under-construction", "The factory must finish construction before accepting an upgrade")
-        val upgrades = context.ordinaryUpgrades ?: return context.commands.reject(action, "cannot-upgrade", "Unit cannot upgrade")
-        return when (val result = upgrades.request(unit, upgradeId, cancel, checkNotNull(context.productionLedger))) {
-            is OrdinaryUpgradeRequest.Rejected -> context.commands.reject(action, result.error.code, result.error.message)
-            is OrdinaryUpgradeRequest.Accepted -> ActionResult.Accepted(action.actionId, applyUpgradeChange(result.change))
+            return stepRuntime.rejectAction(action, "factory-under-construction", "The factory must finish construction before accepting an upgrade")
+        val upgrades = stepRuntime.currentStepState.ordinaryUpgrades ?: return stepRuntime.rejectAction(action, "cannot-upgrade", "Unit cannot upgrade")
+        return when (val result = upgrades.request(unit, upgradeId, cancel, checkNotNull(stepRuntime.currentStepState.productionLedger))) {
+            is OrdinaryUpgradeRequest.Rejected -> stepRuntime.rejectAction(action, result.error.code, result.error.message)
+            is OrdinaryUpgradeRequest.Accepted -> {
+                // Explicit manual upgrade or cancellation supersedes any pending blueprint auto-upgrade chain.
+                unit.autoUpgradeChain = emptyList()
+                ActionResult.Accepted(action.actionId, applyUpgradeChange(result.change))
+            }
         }
     }
 
     fun applyUpgradeChange(change: OrdinaryUpgradeChange): List<Event> {
-        context.ordinaryUpgrades = change.upgrades
-        context.productionLedger = change.ledger
+        stepRuntime.currentStepState.ordinaryUpgrades = change.upgrades
+        stepRuntime.currentStepState.productionLedger = change.ledger
         return change.events
     }
 
@@ -543,12 +743,12 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
         require(unit.incomeElapsed.isFinite()) { "Income elapsed time must remain finite" }
         if (unit.incomeElapsed > income.period - .1f) {
             unit.incomeElapsed -= income.period
-            val mult = context.currentStepState.matchRuntime?.incomeMultiplier
-                ?: context.currentScenario?.matchRulesContract?.incomeMultiplier
+            val mult = stepRuntime.currentStepState.matchRuntime?.incomeMultiplier
+                ?: stepRuntime.currentScenario?.matchRulesContract?.incomeMultiplier
                 ?: 1.0f
             val effectiveCredits = if (income.credits > 0f && mult != 1.0f) income.credits * mult else income.credits
             require(effectiveCredits.isFinite() && effectiveCredits >= 0f) { "Effective income credits must remain finite" }
-            context.productionLedger = checkNotNull(context.productionLedger).creditIncome(unit.ownerPlayerId, effectiveCredits)
+            stepRuntime.currentStepState.productionLedger = checkNotNull(stepRuntime.currentStepState.productionLedger).creditIncome(unit.ownerPlayerId, effectiveCredits)
             if (effectiveCredits > 0f) {
                 recordIncomeCredits(unit.ownerPlayerId, effectiveCredits.toDouble())
             }
@@ -556,27 +756,27 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
     }
 
     fun advanceUpgrade(unit: MutableUnit) {
-        val upgrades = context.ordinaryUpgrades ?: return
-        context.pendingEvents += applyUpgradeChange(upgrades.advance(unit, checkNotNull(context.productionLedger)))
-        context.spatialIndex.relocate(unit)
+        val upgrades = stepRuntime.currentStepState.ordinaryUpgrades ?: return
+        stepRuntime.currentStepState.pendingEvents += applyUpgradeChange(upgrades.advance(unit, checkNotNull(stepRuntime.currentStepState.productionLedger)))
+        stepRuntime.currentStepState.spatialIndex.relocate(unit)
     }
 
     fun applyProduction(action: Action, unit: MutableUnit, typeId: String, nonce: String?): ActionResult {
-        if (unit.definition.production == null) return context.commands.reject(action, "cannot-produce", "Unit cannot produce")
+        if (unit.definition.production == null) return stepRuntime.rejectAction(action, "cannot-produce", "Unit cannot produce")
         val exitProfile = unit.definition.production?.exitProfile
         if (unit.definition.productionRequiresCompletedConstruction && !BuildingWork.isReady(unit))
-            return context.commands.reject(
+            return stepRuntime.rejectAction(
                 action,
                 "factory-under-construction",
                 if (exitProfile == FactoryExitProfile.NATIVE_AIR)
                     "The air factory must finish construction before accepting production"
                 else "The factory must finish construction before accepting production",
             )
-        val ledger = checkNotNull(context.productionLedger) { "A production world requires its registered ledger" }
+        val ledger = checkNotNull(stepRuntime.currentStepState.productionLedger) { "A production world requires its registered ledger" }
         val change = if (nonce != null) ledger.enqueue(unit.unitId, typeId, nonce) else ledger.cancel(unit.unitId, typeId)
         return when (change) {
             is ProductionChange.Accepted -> {
-                context.productionLedger = change.ledger
+                stepRuntime.currentStepState.productionLedger = change.ledger
                 ActionResult.Accepted(
                     action.actionId,
                     listOf(Event(if (nonce != null) "production-queued" else "production-cancelled", unit.unitId)),
@@ -585,36 +785,36 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             is ProductionChange.Rejected -> when (change.error) {
                 ProductionError.UNKNOWN_FACTORY, ProductionError.INACTIVE_FACTORY ->
                     error("An authorized live producer must have an active ledger registration")
-                ProductionError.INVALID_TYPE -> context.commands.reject(action, "unsupported-production-type", "Unit cannot produce this type")
-                ProductionError.INVALID_NONCE -> context.commands.reject(action, "invalid-unit-nonce", "Unit nonce must be 32 lowercase hexadecimal characters")
-                ProductionError.DUPLICATE_NONCE -> context.commands.reject(action, "duplicate-unit-nonce", "Unit nonce has already been used")
-                ProductionError.INSUFFICIENT_FUNDS -> context.commands.reject(action, "insufficient-funds", "Insufficient funds")
-                ProductionError.EMPTY_QUEUE -> context.commands.reject(action, "empty-production-queue", "No matching production item is queued")
+                ProductionError.INVALID_TYPE -> stepRuntime.rejectAction(action, "unsupported-production-type", "Unit cannot produce this type")
+                ProductionError.INVALID_NONCE -> stepRuntime.rejectAction(action, "invalid-unit-nonce", "Unit nonce must be 32 lowercase hexadecimal characters")
+                ProductionError.DUPLICATE_NONCE -> stepRuntime.rejectAction(action, "duplicate-unit-nonce", "Unit nonce has already been used")
+                ProductionError.INSUFFICIENT_FUNDS -> stepRuntime.rejectAction(action, "insufficient-funds", "Insufficient funds")
+                ProductionError.EMPTY_QUEUE -> stepRuntime.rejectAction(action, "empty-production-queue", "No matching production item is queued")
             }
         }
     }
 
     fun advanceProduction(factory: MutableUnit, input: Scenario) {
-        val ledger = checkNotNull(context.productionLedger)
+        val ledger = checkNotNull(stepRuntime.currentStepState.productionLedger)
         val production = checkNotNull(factory.definition.production)
         val mobile = production.exitProfile == FactoryExitProfile.AUTHORED_MOBILE
-        val map = if (mobile) context.buildingTerrain?.collisionMap ?: input.map else input.map
-        val tick = ledger.advance(factory.unitId, production.speedMultiplier, Transport.allowsProductionCompletion(factory, context.units)) { type ->
+        val map = if (mobile) stepRuntime.currentStepState.buildingTerrain?.collisionMap ?: input.map else input.map
+        val tick = ledger.advance(factory.unitId, production.speedMultiplier, Transport.allowsProductionCompletion(factory, stepRuntime.currentStepState.units)) { type ->
             !mobile || FactoryExit.mobileBirth(factory, input.unitDefinitions.getValue(type), map) != null
         }
-        context.productionLedger = tick.ledger
+        stepRuntime.currentStepState.productionLedger = tick.ledger
         tick.completed?.let { completed ->
-            UnitRegistration.produced(context.currentStepState, input, factory, completed, map, context.world)
+            UnitRegistration.produced(stepRuntime.currentStepState, input, factory, completed, map, stepRuntime.world)
             recordUnitProduced(factory.ownerPlayerId)
         }
     }
 
     fun unitActionQueue(unit: MutableUnit): List<PendingUnitAction> =
-        if (unit.definition.production != null) checkNotNull(context.productionLedger).actionQueue(unit.unitId)
+        if (unit.definition.production != null) checkNotNull(stepRuntime.currentStepState.productionLedger).actionQueue(unit.unitId)
         else unit.customActionState.queue
 
     fun unitActionHead(unit: MutableUnit): PendingUnitAction? =
-        if (unit.definition.production != null) checkNotNull(context.productionLedger).actionAtHead(unit.unitId)
+        if (unit.definition.production != null) checkNotNull(stepRuntime.currentStepState.productionLedger).actionAtHead(unit.unitId)
         else unit.customActionState.queue.firstOrNull()
 
     /** Only the factory ledger persists work order; the action executor borrows its projection inside this candidate. */
@@ -628,7 +828,7 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
         val result = operation()
         val afterQueue = unit.customActionState.queue
         if (initialQueue.isNotEmpty() || afterQueue.isNotEmpty()) {
-            context.productionLedger = checkNotNull(context.productionLedger).replaceActions(unit.unitId, afterQueue)
+            stepRuntime.currentStepState.productionLedger = checkNotNull(stepRuntime.currentStepState.productionLedger).replaceActions(unit.unitId, afterQueue)
             unit.customActionState = unit.customActionState.copy(queue = emptyList())
         }
         return result
@@ -637,15 +837,15 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
     private var suppressStatsDuringEliminationSweep: Boolean = false
 
     val isMatchFinished: Boolean
-        get() = context.currentStepState.matchRuntime?.let { it.publishMatchOutcome && it.outcomeKind != MatchOutcomeKind.ONGOING } == true
+        get() = stepRuntime.currentStepState.matchRuntime?.let { it.publishMatchOutcome && it.outcomeKind != MatchOutcomeKind.ONGOING } == true
 
     fun isPlayerEliminated(playerId: String): Boolean =
-        context.currentStepState.matchRuntime?.let {
+        stepRuntime.currentStepState.matchRuntime?.let {
             it.publishMatchOutcome && it.participants[playerId]?.status == MatchPlayerStatus.ELIMINATED
         } == true
 
     fun canPlayerSurrender(playerId: String): Boolean {
-        val runtime = context.currentStepState.matchRuntime ?: return false
+        val runtime = stepRuntime.currentStepState.matchRuntime ?: return false
         if (!runtime.publishMatchOutcome || runtime.winMode == MatchWinMode.SANDBOX) return false
         if (runtime.outcomeKind != MatchOutcomeKind.ONGOING) return false
         val stats = runtime.participants[playerId] ?: return false
@@ -666,7 +866,7 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
                 normalizedTeamKey = tKey,
             )
         }
-        context.currentStepState.matchRuntime = MatchRuntimeState(
+        stepRuntime.currentStepState.matchRuntime = MatchRuntimeState(
             publishMatchOutcome = contract != null,
             winMode = contract?.winMode ?: MatchWinMode.SANDBOX,
             incomeMultiplier = contract?.incomeMultiplier ?: 1.0f,
@@ -676,7 +876,7 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
     }
 
     private fun recordUnitProduced(ownerPlayerId: String) {
-        val stats = context.currentStepState.matchRuntime?.participants?.get(ownerPlayerId) ?: return
+        val stats = stepRuntime.currentStepState.matchRuntime?.participants?.get(ownerPlayerId) ?: return
         stats.unitsProduced += 1
     }
 
@@ -685,19 +885,19 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
     }
 
     private fun recordBuildingConstructed(ownerPlayerId: String) {
-        val stats = context.currentStepState.matchRuntime?.participants?.get(ownerPlayerId) ?: return
+        val stats = stepRuntime.currentStepState.matchRuntime?.participants?.get(ownerPlayerId) ?: return
         stats.buildingsConstructed += 1
     }
 
     private fun recordIncomeCredits(ownerPlayerId: String, credits: Double) {
-        val stats = context.currentStepState.matchRuntime?.participants?.get(ownerPlayerId) ?: return
+        val stats = stepRuntime.currentStepState.matchRuntime?.participants?.get(ownerPlayerId) ?: return
         stats.totalIncomeCredits += credits
     }
 
     fun onUnitDestroyed(victim: MutableUnit, killerPlayerId: String?) {
         if (suppressStatsDuringEliminationSweep || victim.attachment != null) return
-        val runtime = context.currentStepState.matchRuntime ?: return
-        val input = context.currentScenario ?: return
+        val runtime = stepRuntime.currentStepState.matchRuntime ?: return
+        val input = stepRuntime.currentScenario ?: return
         val victimStats = runtime.participants[victim.ownerPlayerId]
         if (victimStats != null) {
             victimStats.unitsLost += 1
@@ -713,7 +913,7 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
         executionTime: Double,
         immediateBetweenSteps: Boolean,
     ): List<Event> {
-        val runtime = context.currentStepState.matchRuntime ?: return emptyList()
+        val runtime = stepRuntime.currentStepState.matchRuntime ?: return emptyList()
         if (!runtime.publishMatchOutcome || runtime.winMode == MatchWinMode.SANDBOX || runtime.outcomeKind != MatchOutcomeKind.ONGOING) {
             return emptyList()
         }
@@ -726,70 +926,89 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
     }
 
     fun evaluateStepRules(stepIndex: Long, nextTime: Double) {
-        val runtime = context.currentStepState.matchRuntime ?: return
+        val runtime = stepRuntime.currentStepState.matchRuntime ?: return
         if (!runtime.publishMatchOutcome || runtime.winMode == MatchWinMode.SANDBOX || runtime.outcomeKind != MatchOutcomeKind.ONGOING) {
             return
         }
-        val input = checkNotNull(context.currentScenario)
+        val input = checkNotNull(stepRuntime.currentScenario)
         var activeParticipantCount = 0
         for (stats in runtime.participants.values) {
             if (stats.status == MatchPlayerStatus.ACTIVE) activeParticipantCount++
         }
-        val survivingPlayers = HashSet<String>(activeParticipantCount * 2 + 2)
-        if (activeParticipantCount > 0) {
-            for (unit in context.units.values) {
-                if (!unit.alive || unit.reclaimed || unit.attachment != null) continue
-                val ownerId = unit.ownerPlayerId
-                if (ownerId in survivingPlayers) continue
-                val ownerStats = runtime.participants[ownerId]
-                if (ownerStats == null || ownerStats.status != MatchPlayerStatus.ACTIVE) continue
-                val qualifies = when (runtime.winMode) {
-                    MatchWinMode.STANDARD -> {
-                        if (!BuildingWork.isReady(unit) || !isStandardSurvivalDefinition(unit.definition)) {
-                            false
-                        } else {
-                            val carrierId = unit.carriedBy
-                            if (carrierId == null) {
-                                true
+        val survivingPlayers = survivingPlayersScratch
+        val newlyEliminated = newlyEliminatedScratch
+        survivingPlayers.clear()
+        newlyEliminated.clear()
+        try {
+            if (activeParticipantCount > 0) {
+                for (unit in stepRuntime.currentStepState.units.values) {
+                    if (!unit.alive || unit.reclaimed || unit.attachment != null) continue
+                    val ownerId = unit.ownerPlayerId
+                    if (ownerId in survivingPlayers) continue
+                    val ownerStats = runtime.participants[ownerId]
+                    if (ownerStats == null || ownerStats.status != MatchPlayerStatus.ACTIVE) continue
+                    val qualifies = when (runtime.winMode) {
+                        MatchWinMode.STANDARD -> {
+                            if (!BuildingWork.isReady(unit) || !isStandardSurvivalDefinition(unit.definition)) {
+                                false
                             } else {
-                                val carrier = context.units[carrierId]
-                                carrier != null && carrier.alive && !carrier.reclaimed && areAllies(input, ownerId, carrier.ownerPlayerId)
+                                val carrierId = unit.carriedBy
+                                if (carrierId == null) {
+                                    true
+                                } else {
+                                    val carrier = stepRuntime.currentStepState.units[carrierId]
+                                    carrier != null && carrier.alive && !carrier.reclaimed && areAllies(input, ownerId, carrier.ownerPlayerId)
+                                }
                             }
                         }
+                        MatchWinMode.ELIMINATION -> {
+                            val carrierId = unit.carriedBy
+                            if (carrierId == null) true
+                            else stepRuntime.currentStepState.units[carrierId]?.let { it.alive && !it.reclaimed } == true
+                        }
+                        MatchWinMode.SANDBOX -> true
                     }
-                    MatchWinMode.ELIMINATION -> {
-                        val carrierId = unit.carriedBy
-                        if (carrierId == null) true
-                        else context.units[carrierId]?.let { it.alive && !it.reclaimed } == true
+                    if (qualifies) {
+                        survivingPlayers.add(ownerId)
+                        if (survivingPlayers.size >= activeParticipantCount) break
                     }
-                    MatchWinMode.SANDBOX -> true
-                }
-                if (qualifies) {
-                    survivingPlayers.add(ownerId)
-                    if (survivingPlayers.size >= activeParticipantCount) break
                 }
             }
-        }
-        val newlyEliminated = ArrayList<Pair<MutablePlayerMatchStats, MatchEliminationReason>>()
-        for (stats in runtime.participants.values) {
-            if (stats.status != MatchPlayerStatus.ACTIVE) continue
-            if (stats.playerId !in survivingPlayers) {
-                val reason = if (runtime.winMode == MatchWinMode.STANDARD) {
-                    MatchEliminationReason.LOST_SURVIVAL_PIVOT
-                } else {
-                    MatchEliminationReason.ELIMINATED_ALL_UNITS
+            for (stats in runtime.participants.values) {
+                if (stats.status != MatchPlayerStatus.ACTIVE) continue
+                if (stats.playerId !in survivingPlayers) {
+                    val reason = if (runtime.winMode == MatchWinMode.STANDARD) {
+                        MatchEliminationReason.LOST_SURVIVAL_PIVOT
+                    } else {
+                        MatchEliminationReason.ELIMINATED_ALL_UNITS
+                    }
+                    newlyEliminated += stats to reason
                 }
-                newlyEliminated += stats to reason
             }
-        }
-        if (newlyEliminated.isEmpty() && runtime.initialDistinctTeamCount < 2) return
-        val events = mutableListOf<Event>()
-        for ((stats, reason) in newlyEliminated) {
-            eliminateSinglePlayer(runtime, stats, reason, stepIndex, immediateBetweenSteps = false, outEvents = events)
-        }
-        settleOverallOutcome(runtime, stepIndex, nextTime, events = events)
-        if (events.isNotEmpty()) {
-            context.pendingEvents += events
+            if (newlyEliminated.isEmpty() && runtime.initialDistinctTeamCount < 2) return
+            if (newlyEliminated.isEmpty()) {
+                // Fast zero-allocation ongoing check: if >=2 distinct active teams remain, match continues unchanged.
+                activeTeamsScratch.clear()
+                for (stats in runtime.participants.values) {
+                    if (stats.status == MatchPlayerStatus.ACTIVE) {
+                        activeTeamsScratch.add(stats.normalizedTeamKey)
+                        if (activeTeamsScratch.size >= 2) return
+                    }
+                }
+            }
+            val events = ArrayList<Event>(newlyEliminated.size * 2 + 2)
+            for (i in 0 until newlyEliminated.size) {
+                val (stats, reason) = newlyEliminated[i]
+                eliminateSinglePlayer(runtime, stats, reason, stepIndex, immediateBetweenSteps = false, outEvents = events)
+            }
+            settleOverallOutcome(runtime, stepIndex, nextTime, events = events)
+            if (events.isNotEmpty()) {
+                stepRuntime.currentStepState.pendingEvents += events
+            }
+        } finally {
+            survivingPlayers.clear()
+            newlyEliminated.clear()
+            activeTeamsScratch.clear()
         }
     }
 
@@ -805,51 +1024,63 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
         stats.status = MatchPlayerStatus.ELIMINATED
         stats.eliminationReason = reason
         stats.eliminatedAtStep = stepIndex
-        val removedScheduled = context.scheduledActions.filter { it.actorPlayerId == playerId }
-        for (act in removedScheduled) context.currentStepState.scheduledActionGroups.remove(act)
-        context.scheduledActions.removeAll { it.actorPlayerId == playerId }
+        val removedScheduled = stepRuntime.currentStepState.scheduledActions.filter { it.actorPlayerId == playerId }
+        for (act in removedScheduled) stepRuntime.currentStepState.scheduledActionGroups.remove(act)
+        stepRuntime.currentStepState.scheduledActions.removeAll { it.actorPlayerId == playerId }
+        stepRuntime.currentStepState.blueprintPool = stepRuntime.currentStepState.blueprintPool.removeOwner(playerId)
+        stepRuntime.currentStepState.destroyedBuildingLog = stepRuntime.currentStepState.destroyedBuildingLog.removeOwner(playerId)
 
-        val input = checkNotNull(context.currentScenario)
+        val input = checkNotNull(stepRuntime.currentScenario)
         val prevSuppress = suppressStatsDuringEliminationSweep
         suppressStatsDuringEliminationSweep = true
         try {
-            val fieldUnits = context.units.values.filter {
+            val fieldUnits = stepRuntime.currentStepState.units.values.filter {
                 it.ownerPlayerId == playerId && it.alive && !it.reclaimed && it.attachment == null && it.carriedBy == null
             }
             for (unit in fieldUnits) {
                 if (!unit.alive) continue
                 if (unit.transportState != null && NautilusMotion.slowDeath(unit)) {
-                    Transport.onRemoved(unit, context.units, input.map)
+                    val cargoIds = unit.transportState?.passengerIds
+                    Transport.onRemoved(unit, stepRuntime.currentStepState.units, input.map)
+                    if (cargoIds != null) {
+                        for (cid in cargoIds) {
+                            if (stepRuntime.currentStepState.units[cid]?.nativeTransportPlacement == true) {
+                                stepRuntime.currentStepState.hasVisibilityMetadataUnits = true
+                                break
+                            }
+                        }
+                    }
                 }
                 unit.deathPending = false
                 if (unit.health != null) unit.health = 0.0 else unit.destroyedWithoutHealth = true
-                context.combat.processDeath(unit, killerPlayerId = null)
+                stepRuntime.processDeath(unit, killerPlayerId = null)
             }
-            val residualCarriedOrPending = context.units.values.filter {
+            val residualCarriedOrPending = stepRuntime.currentStepState.units.values.filter {
                 it.ownerPlayerId == playerId && it.alive && !it.reclaimed && it.attachment == null
             }
             for (unit in residualCarriedOrPending) {
                 if (unit.carriedBy != null) {
-                    Transport.onRemoved(unit, context.units, input.map)
+                    Transport.onRemoved(unit, stepRuntime.currentStepState.units, input.map)
+                    if (unit.nativeTransportPlacement) stepRuntime.currentStepState.hasVisibilityMetadataUnits = true
                 }
                 unit.deathPending = false
                 if (unit.health != null) unit.health = 0.0 else unit.destroyedWithoutHealth = true
-                context.combat.processDeath(unit, killerPlayerId = null)
+                stepRuntime.processDeath(unit, killerPlayerId = null)
             }
-            UnitAttachments.settleLifecycle(context.currentStepState, input)
-            context.missileTargets = context.missileTargets?.refresh(context.orderedUnits())
+            UnitAttachments.settleLifecycle(stepRuntime.currentStepState, input)
+            stepRuntime.currentStepState.missileTargets = stepRuntime.currentStepState.missileTargets?.refresh(stepRuntime.orderedUnits())
         } finally {
             suppressStatsDuringEliminationSweep = prevSuppress
         }
 
         if (immediateBetweenSteps) {
             prepareAutomaticKnowledge()?.let(::commitAutomaticKnowledge)
-            val bld = prepareBuildings(context.automaticVisionSnapshots)
+            val bld = prepareBuildings(stepRuntime.currentStepState.automaticVisionSnapshots)
             if (bld != null) {
                 commitBuildings(bld)
             } else {
-                context.buildingTerrain?.let { prev ->
-                    context.buildingTerrain = BuildingTerrain.fromLive(input.map, context.units.values, prev)
+                stepRuntime.currentStepState.buildingTerrain?.let { prev ->
+                    stepRuntime.currentStepState.buildingTerrain = BuildingTerrain.fromLive(input.map, stepRuntime.currentStepState.units.values, prev)
                 }
             }
         }
@@ -874,7 +1105,7 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             runtime.winningPlayerIds = emptySet()
             runtime.finishedAtStep = stepIndex
             runtime.finishedAtTime = simTime
-            context.scheduledActions.clear()
+            stepRuntime.currentStepState.scheduledActions.clear()
             events += Event("match-ended", null)
             return
         }
@@ -892,7 +1123,7 @@ internal class MatchRuleEngine(private val context: SimulationContext) {
             runtime.winningPlayerIds = teamMembers
             runtime.finishedAtStep = stepIndex
             runtime.finishedAtTime = simTime
-            context.scheduledActions.clear()
+            stepRuntime.currentStepState.scheduledActions.clear()
             events += Event("match-ended", displayTeam)
         }
     }

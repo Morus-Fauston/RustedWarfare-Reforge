@@ -249,7 +249,7 @@ object HudDebugProjection {
  */
 internal class HudDebugOverlay(
     private val skin: Skin,
-    private val touchControls: Boolean,
+    private val touchControlsProvider: () -> Boolean,
     private val fontsProvider: () -> UiFontSet?,
     private val fallbackFontProvider: () -> BitmapFont,
     private val onToggleBoxes: () -> Unit,
@@ -258,6 +258,29 @@ internal class HudDebugOverlay(
     private val onToggleGrid: () -> Unit,
     private val themeProvider: UiThemeProvider = UiThemeProvider { UiTheme.DEFAULT },
 ) : Group() {
+    internal constructor(
+        skin: Skin,
+        touchControls: Boolean,
+        fontsProvider: () -> UiFontSet?,
+        fallbackFontProvider: () -> BitmapFont,
+        onToggleBoxes: () -> Unit,
+        onToggleRoutes: () -> Unit,
+        onToggleDetails: () -> Unit = {},
+        onToggleGrid: () -> Unit,
+        themeProvider: UiThemeProvider = UiThemeProvider { UiTheme.DEFAULT },
+    ) : this(
+        skin = skin,
+        touchControlsProvider = { touchControls },
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        onToggleBoxes = onToggleBoxes,
+        onToggleRoutes = onToggleRoutes,
+        onToggleDetails = onToggleDetails,
+        onToggleGrid = onToggleGrid,
+        themeProvider = themeProvider,
+    )
+
+    private val touchControls: Boolean get() = touchControlsProvider()
     private val colors: UiThemeColors get() = themeProvider.currentTheme().colors
 
     private var snapshot: HudDebugOverlaySnapshot? = null
@@ -315,6 +338,7 @@ internal class HudDebugOverlay(
         stageW = stageWidth.coerceAtLeast(1f)
         stageH = stageHeight.coerceAtLeast(1f)
         snapshot = snap
+        touchable = if (touchControls) Touchable.childrenOnly else Touchable.disabled
         setBounds(0f, 0f, stageW, stageH)
         if (snap == null) {
             isVisible = false

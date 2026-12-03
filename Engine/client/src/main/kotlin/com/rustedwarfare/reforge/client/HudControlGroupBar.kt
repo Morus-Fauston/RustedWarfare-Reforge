@@ -106,7 +106,7 @@ object HudControlGroupLogic {
  */
 internal class HudControlGroupBar(
     private val skin: Skin,
-    private val touchControls: Boolean,
+    private val touchControlsProvider: () -> Boolean,
     private val fontsProvider: () -> UiFontSet?,
     private val fallbackFontProvider: () -> BitmapFont,
     private val onPcGroupClick: (Int) -> Unit,
@@ -115,6 +115,29 @@ internal class HudControlGroupBar(
     private val allowTouchHold: () -> Boolean,
     private val themeProvider: UiThemeProvider = UiThemeProvider { UiTheme.DEFAULT },
 ) : Group() {
+    internal constructor(
+        skin: Skin,
+        touchControls: Boolean,
+        fontsProvider: () -> UiFontSet?,
+        fallbackFontProvider: () -> BitmapFont,
+        onPcGroupClick: (Int) -> Unit,
+        onTouchGroupAction: (Int, TouchGroupReleaseOutcome) -> Unit,
+        hasSelection: () -> Boolean,
+        allowTouchHold: () -> Boolean,
+        themeProvider: UiThemeProvider = UiThemeProvider { UiTheme.DEFAULT },
+    ) : this(
+        skin = skin,
+        touchControlsProvider = { touchControls },
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        onPcGroupClick = onPcGroupClick,
+        onTouchGroupAction = onTouchGroupAction,
+        hasSelection = hasSelection,
+        allowTouchHold = allowTouchHold,
+        themeProvider = themeProvider,
+    )
+
+    private val touchControls: Boolean get() = touchControlsProvider()
     private val colors: UiThemeColors get() = themeProvider.currentTheme().colors
 
     private val drawPrimitives = HudDrawPrimitives()
@@ -128,6 +151,7 @@ internal class HudControlGroupBar(
     private var lastAppliedGroupRevision: Long = -1L
     private var lastAppliedJoystickVisible: Boolean? = null
     private var lastAppliedVisible: Boolean? = null
+    private var lastAppliedTouchControls: Boolean? = null
 
     private inner class GroupSlotActor(var model: HudControlGroupSlotModel) : Actor() {
         var hovered: Boolean = false
@@ -242,17 +266,24 @@ internal class HudControlGroupBar(
         lang: UiLanguage = UiStrings.currentLanguage,
         groupCountsRevision: Long = -1L,
     ) {
+        val curTouch = touchControls
         if (groupCountsRevision >= 0L &&
             visible == lastAppliedVisible &&
             joystickVisible == lastAppliedJoystickVisible &&
+            curTouch == lastAppliedTouchControls &&
             lang == language &&
             groupCountsRevision == lastAppliedGroupRevision
         ) {
             return
         }
+        val touchModeChanged = lastAppliedTouchControls != null && lastAppliedTouchControls != curTouch
         lastAppliedVisible = visible
         lastAppliedJoystickVisible = joystickVisible
+        lastAppliedTouchControls = curTouch
         lastAppliedGroupRevision = groupCountsRevision
+        if (touchModeChanged && !curTouch) {
+            cancelHold()
+        }
         visibleBar = visible
         language = lang
         if (!visible) {

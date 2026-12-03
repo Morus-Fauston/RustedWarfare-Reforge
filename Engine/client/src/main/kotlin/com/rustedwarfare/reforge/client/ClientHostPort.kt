@@ -15,7 +15,10 @@ import java.nio.file.Path
  *   reads and match-transition commands.
  */
 internal interface ClientHostPort {
+    /** Runtime effective touch-controls flag (switches live when Android external keyboard/mouse attaches, `ENG-P024-009`). */
     val touchControls: Boolean
+    /** Static platform identity for Android system back-key, GL context rebuild, and storage rules. */
+    val isAndroidPlatform: Boolean get() = false
     val development: Boolean
     val evidence: ClientEvidence
     val soundFactory: PlaybackSoundFactory

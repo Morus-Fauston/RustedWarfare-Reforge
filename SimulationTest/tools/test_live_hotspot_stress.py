@@ -92,6 +92,12 @@ class LiveHotspotStressTest(unittest.TestCase):
         self.assertIsNone(parsed_default.ai_seats)
         parsed_nine = parser.parse_args(["--output", "out", "--ai-seats", "9"])
         self.assertEqual(9, parsed_nine.ai_seats)
+        self.assertFalse(parsed_nine.spectator)
+        self.assertEqual(4, parsed_nine.rate)
+        parsed_spec8 = parser.parse_args(["--output", "out", "--spectator", "--ai-seats", "10", "--ffa", "--rate", "8"])
+        self.assertTrue(parsed_spec8.spectator)
+        self.assertEqual(10, parsed_spec8.ai_seats)
+        self.assertEqual(8, parsed_spec8.rate)
 
         class FakeBridge:
             def __init__(self, initial_ai_count: int) -> None:

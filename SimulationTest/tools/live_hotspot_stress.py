@@ -167,10 +167,10 @@ def count_lobby_ai_seats(ui_buttons: dict[str, Any]) -> list[int]:
     return seat_nums
 
 
-def reconcile_lobby_ai_seats(client: "BackgroundBridgeClient", target_ai_seats: int) -> int:
-    if not (0 <= target_ai_seats <= 9):
-        raise ValueError(f"--ai-seats must be in 0..9, got {target_ai_seats}")
-    for _ in range(24):
+def reconcile_lobby_ai_seats(client: "BackgroundBridgeClient", target_ai_seats: int, *, max_seats: int = 9) -> int:
+    if not (0 <= target_ai_seats <= max_seats):
+        raise ValueError(f"--ai-seats must be in 0..{max_seats}, got {target_ai_seats}")
+    for _ in range(32):
         st = client.send({"action": "status"})
         gen = int(st["generation"])
         btns = st.get("uiButtons") or {}
@@ -265,8 +265,16 @@ def run_stress(args: argparse.Namespace) -> int:
     if not inputs_path.exists():
         raise RuntimeError(f"Sandbox content inputs not found: {inputs_path}")
     heli_unit_id = resolve_helicopter_unit_id(inputs_path)
-    if args.ai_seats is not None and not (0 <= int(args.ai_seats) <= 9):
-        raise ValueError(f"--ai-seats must be between 0 and 9, got {args.ai_seats}")
+    spectator_mode = bool(getattr(args, "spectator", False))
+    requested_rate = int(getattr(args, "rate", 4))
+    if requested_rate not in (1, 2, 4, 8):
+        raise ValueError(f"--rate must be one of 1, 2, 4, 8, got {requested_rate}")
+    if requested_rate == 8 and not spectator_mode:
+        raise ValueError("--rate 8 is only supported in --spectator (all-AI) mode")
+    min_ai_seats = 2 if spectator_mode else 0
+    max_ai_seats = 10 if spectator_mode else 9
+    if args.ai_seats is not None and not (min_ai_seats <= int(args.ai_seats) <= max_ai_seats):
+        raise ValueError(f"--ai-seats must be between {min_ai_seats} and {max_ai_seats}, got {args.ai_seats}")
 
     original_assets = Path(args.original_assets).resolve() if args.original_assets else DEFAULT_STEAM_RW
     use_original = original_assets.is_dir() and not args.placeholder_visuals
@@ -352,20 +360,36 @@ def run_stress(args: argparse.Namespace) -> int:
                     raise TimeoutError(f"Startup menu never reached canStart=true (last_status={last_st})")
 
                 configured_ai_seats: int | None = None
+                if spectator_mode:
+                    st_spec = client.send({"action": "status"})
+                    spec_btn = (st_spec.get("uiButtons") or {}).get("lobby-spectator-toggle")
+                    if not spec_btn:
+                        raise RuntimeError(
+                            f"Missing lobby-spectator-toggle in uiButtons: {list((st_spec.get('uiButtons') or {}).keys())}"
+                        )
+                    client.send({
+                        "action": "click",
+                        "generation": int(st_spec["generation"]),
+                        "button": "left",
+                        "x": int(spec_btn["x"]),
+                        "y": int(spec_btn["y"]),
+                    })
+                    time.sleep(0.08)
                 if args.ai_seats is not None:
-                    configured_ai_seats = reconcile_lobby_ai_seats(client, int(args.ai_seats))
-                    if args.ffa:
-                        st_ffa = client.send({"action": "status"})
-                        ffa_btn = (st_ffa.get("uiButtons") or {}).get("lobby-ffa")
-                        if not ffa_btn:
-                            raise RuntimeError(f"Missing lobby-ffa button in uiButtons: {list((st_ffa.get('uiButtons') or {}).keys())}")
-                        client.send({
-                            "action": "click",
-                            "generation": int(st_ffa["generation"]),
-                            "button": "left",
-                            "x": int(ffa_btn["x"]),
-                            "y": int(ffa_btn["y"]),
-                        })
+                    configured_ai_seats = reconcile_lobby_ai_seats(client, int(args.ai_seats), max_seats=max_ai_seats)
+                if args.ffa:
+                    st_ffa = client.send({"action": "status"})
+                    ffa_btn = (st_ffa.get("uiButtons") or {}).get("lobby-ffa")
+                    if not ffa_btn:
+                        raise RuntimeError(f"Missing lobby-ffa button in uiButtons: {list((st_ffa.get('uiButtons') or {}).keys())}")
+                    client.send({
+                        "action": "click",
+                        "generation": int(st_ffa["generation"]),
+                        "button": "left",
+                        "x": int(ffa_btn["x"]),
+                        "y": int(ffa_btn["y"]),
+                    })
+                if spectator_mode or args.ai_seats is not None or args.ffa:
                     st_after_seats = client.send({"action": "status"})
                     gen = int(st_after_seats["generation"])
                     start_btn = (st_after_seats.get("uiButtons") or {}).get("start-match") or start_btn
@@ -396,19 +420,21 @@ def run_stress(args: argparse.Namespace) -> int:
                 f3_keycode = int(match_status.get("keyF3", LIBGDX_KEY_F3))
                 h_keycode = int(match_status.get("keyH", LIBGDX_KEY_H))
 
-                # 3. Click HUD 4x speed button
+                # 3. Click HUD requested speed button (4x default, 8x in all-AI spectator mode)
                 btns = match_status.get("uiButtons") or {}
-                if "set-speed:4" not in btns:
-                    raise RuntimeError(f"Missing set-speed:4 button in HUD: {list(btns.keys())}")
+                speed_btn_id = f"set-speed:{requested_rate}"
+                if speed_btn_id not in btns:
+                    raise RuntimeError(f"Missing {speed_btn_id} button in HUD: {list(btns.keys())}")
                 client.send({
                     "action": "click",
                     "generation": gen,
                     "button": "left",
-                    "x": int(btns["set-speed:4"]["x"]),
-                    "y": int(btns["set-speed:4"]["y"]),
+                    "x": int(btns[speed_btn_id]["x"]),
+                    "y": int(btns[speed_btn_id]["y"]),
                 })
 
-                # 4. Fund p1 & spawn multi-factory base + initial mobile wave on verified passable pads via `/` console
+                # 4. In normal human mode, fund p1 & spawn multi-factory base + initial mobile wave via `/` console;
+                #    in pure all-AI spectator mode, let all AI seats expand and clash autonomously without player commands.
                 anchors = match_status.get("passableLandAnchors") or []
                 near_pads = anchors[:4]
                 spawn_pads = anchors[:8] if len(anchors) >= 6 else near_pads
@@ -422,78 +448,80 @@ def run_stress(args: argparse.Namespace) -> int:
                     client.send({"action": "key", "generation": gen, "keycode": KEY_ENTER})
                     client.send({"action": "key", "generation": gen, "keycode": KEY_ESCAPE})
 
-                send_console_cmd("/credits p1 +500000")
-                factory_types = ("landFactory", "mechFactory", "airFactory")
-                for idx_pad, pad in enumerate(near_pads[:3]):
-                    px, py = round(float(pad["x"])), round(float(pad["y"]))
-                    send_console_cmd(f"/spawn {factory_types[idx_pad % len(factory_types)]} {px} {py} p1")
+                perspective_switches = 0
+                if not spectator_mode:
+                    send_console_cmd("/credits p1 +500000")
+                    factory_types = ("landFactory", "mechFactory", "airFactory")
+                    for idx_pad, pad in enumerate(near_pads[:3]):
+                        px, py = round(float(pad["x"])), round(float(pad["y"]))
+                        send_console_cmd(f"/spawn {factory_types[idx_pad % len(factory_types)]} {px} {py} p1")
 
-                # Spawn initial mobile mixed squads (land + hover + air) across verified passable pads via /spawn-batch
-                target_initial_spawn = max(24, min(240, int(args.initial_spawn_units)))
-                if spawn_pads:
-                    per_pad = max(1, (target_initial_spawn + len(spawn_pads) - 1) // max(1, len(spawn_pads)))
-                    spawn_entries: list[str] = []
-                    spawned = 0
-                    for pad in spawn_pads:
-                        bx, by = float(pad["x"]), float(pad["y"])
-                        for k in range(per_pad):
-                            if spawned >= target_initial_spawn:
-                                break
-                            ox = ((k % 6) - 2.5) * 28.0
-                            oy = ((k // 6) + 1.5) * 28.0
-                            mod = spawned % 6
-                            utype = "c_tank" if mod in (0, 1, 2) else ("hoverTank" if mod in (3, 4) else heli_unit_id)
-                            spawn_entries.append(f"u{spawned} {utype} {round(bx + ox)} {round(by + oy)} p1")
-                            spawned += 1
-                    chunk: list[str] = []
-                    for entry in spawn_entries:
-                        candidate = "/spawn-batch " + " | ".join(chunk + [entry])
-                        if chunk and len(candidate) > 480:
+                    # Spawn initial mobile mixed squads (land + hover + air) across verified passable pads via /spawn-batch
+                    target_initial_spawn = max(24, min(240, int(args.initial_spawn_units)))
+                    if spawn_pads:
+                        per_pad = max(1, (target_initial_spawn + len(spawn_pads) - 1) // max(1, len(spawn_pads)))
+                        spawn_entries: list[str] = []
+                        spawned = 0
+                        for pad in spawn_pads:
+                            bx, by = float(pad["x"]), float(pad["y"])
+                            for k in range(per_pad):
+                                if spawned >= target_initial_spawn:
+                                    break
+                                ox = ((k % 6) - 2.5) * 28.0
+                                oy = ((k // 6) + 1.5) * 28.0
+                                mod = spawned % 6
+                                utype = "c_tank" if mod in (0, 1, 2) else ("hoverTank" if mod in (3, 4) else heli_unit_id)
+                                spawn_entries.append(f"u{spawned} {utype} {round(bx + ox)} {round(by + oy)} p1")
+                                spawned += 1
+                        chunk: list[str] = []
+                        for entry in spawn_entries:
+                            candidate = "/spawn-batch " + " | ".join(chunk + [entry])
+                            if chunk and len(candidate) > 480:
+                                send_console_cmd("/spawn-batch " + " | ".join(chunk))
+                                chunk = [entry]
+                            else:
+                                chunk.append(entry)
+                        if chunk:
                             send_console_cmd("/spawn-batch " + " | ".join(chunk))
-                            chunk = [entry]
-                        else:
-                            chunk.append(entry)
-                    if chunk:
-                        send_console_cmd("/spawn-batch " + " | ".join(chunk))
 
-                time.sleep(0.25)
-                st = client.send({"action": "status"})
-                alive_after_spawn = int(st.get("p1AliveCount") or 0)
-                if anchors and alive_after_spawn < max(16, target_initial_spawn // 2):
-                    raise RuntimeError(
-                        f"Expected console spawn to raise p1AliveCount >= {max(16, target_initial_spawn // 2)}, "
-                        f"got {alive_after_spawn} (status={st})"
-                    )
+                    time.sleep(0.25)
+                    st = client.send({"action": "status"})
+                    alive_after_spawn = int(st.get("p1AliveCount") or 0)
+                    if anchors and alive_after_spawn < max(16, target_initial_spawn // 2):
+                        raise RuntimeError(
+                            f"Expected console spawn to raise p1AliveCount >= {max(16, target_initial_spawn // 2)}, "
+                            f"got {alive_after_spawn} (status={st})"
+                        )
 
-                # 5. Click each spawned factory (land/mech/air) and queue continuous production via HUD
-                factories = [u for u in (st.get("p1Entities") or []) if u.get("typeId") in factory_types]
-                for fac in factories[:3]:
-                    client.send({"action": "camera", "generation": gen, "centerX": fac["worldX"], "centerY": fac["worldY"], "zoom": 3.6})
-                    st_fac = client.send({"action": "status"})
-                    sx, sy = world_to_screen(st_fac["worldToScreen"], fac["worldX"], fac["worldY"], win_w, win_h)
-                    client.send({"action": "click", "generation": gen, "button": "left", "x": sx, "y": sy})
-                    st_sel = client.send({"action": "status"})
-                    prod_btns = st_sel.get("uiButtons") or {}
-                    prod_key = next(
-                        (
-                            k
-                            for k in (
-                                "produce:c_tank",
-                                "produce:mechGun",
-                                f"produce:{heli_unit_id}",
-                                "produce:c_helicopter",
-                                "produce:helicopter",
-                            )
-                            if k in prod_btns
-                        ),
-                        next((k for k in prod_btns if k.startswith("produce:")), None),
-                    )
-                    if prod_key:
-                        pb = prod_btns[prod_key]
-                        for _ in range(int(args.queue_per_factory)):
-                            client.send({"action": "click", "generation": gen, "button": "left", "x": int(pb["x"]), "y": int(pb["y"])})
+                    # 5. Click each spawned factory (land/mech/air) and queue continuous production via HUD
+                    factories = [u for u in (st.get("p1Entities") or []) if u.get("typeId") in factory_types]
+                    for fac in factories[:3]:
+                        client.send({"action": "camera", "generation": gen, "centerX": fac["worldX"], "centerY": fac["worldY"], "zoom": 3.6})
+                        st_fac = client.send({"action": "status"})
+                        sx, sy = world_to_screen(st_fac["worldToScreen"], fac["worldX"], fac["worldY"], win_w, win_h)
+                        client.send({"action": "click", "generation": gen, "button": "left", "x": sx, "y": sy})
+                        st_sel = client.send({"action": "status"})
+                        prod_btns = st_sel.get("uiButtons") or {}
+                        prod_key = next(
+                            (
+                                k
+                                for k in (
+                                    "produce:c_tank",
+                                    "produce:mechGun",
+                                    f"produce:{heli_unit_id}",
+                                    "produce:c_helicopter",
+                                    "produce:helicopter",
+                                )
+                                if k in prod_btns
+                            ),
+                            next((k for k in prod_btns if k.startswith("produce:")), None),
+                        )
+                        if prod_key:
+                            pb = prod_btns[prod_key]
+                            for _ in range(int(args.queue_per_factory)):
+                                client.send({"action": "click", "generation": gen, "button": "left", "x": int(pb["x"]), "y": int(pb["y"])})
 
-                # 6. Execute evenly spaced box-select group moves (normal & Alt), camera pans & scroll zooms across >= min_steps active steps
+                # 6. Execute evenly spaced box-select group moves (normal mode) or perspective switches & camera sweeps (spectator mode)
                 st_loop_start = client.send({"action": "status"})
                 base_step = int(st_loop_start.get("stepIndex") or 0)
                 move_interval = max(40, int(args.min_steps) // max(2, int(args.group_moves) + 1))
@@ -505,6 +533,7 @@ def run_stress(args: argparse.Namespace) -> int:
                 battlefield_png = out_dir / "battlefield-4x.png"
                 f3_hotspots_png = out_dir / "f3-hotspots-4x.png"
                 captured_battlefield = False
+                spectator_perspective_cycle = ("spectator-view-seat:p1", "spectator-view-seat:p2", "spectator-view-all")
 
                 loop_deadline = time.monotonic() + float(args.timeout_seconds)
                 while time.monotonic() < loop_deadline:
@@ -512,6 +541,44 @@ def run_stress(args: argparse.Namespace) -> int:
                     step_idx = int(st.get("stepIndex") or 0)
                     active_steps = step_idx - base_step
                     max_selected_count = max(max_selected_count, int(st.get("selectedCount") or 0))
+                    if spectator_mode:
+                        spec_interval = max(120, int(args.min_steps) // 6)
+                        if perspective_switches < 6 and active_steps >= (perspective_switches + 1) * spec_interval:
+                            ui_btns = st.get("uiButtons") or {}
+                            target_btn_id = spectator_perspective_cycle[perspective_switches % len(spectator_perspective_cycle)]
+                            target_btn = ui_btns.get(target_btn_id) or ui_btns.get("spectator-view-all")
+                            if target_btn:
+                                client.send({
+                                    "action": "click",
+                                    "generation": gen,
+                                    "button": "left",
+                                    "x": int(target_btn["x"]),
+                                    "y": int(target_btn["y"]),
+                                })
+                                perspective_switches += 1
+                            if anchors:
+                                dest = anchors[camera_pans % len(anchors)]
+                                client.send({"action": "camera", "generation": gen, "centerX": dest["x"], "centerY": dest["y"], "zoom": 2.4})
+                                camera_pans += 1
+                            mid_x, mid_y = win_w // 2 - 120, win_h // 2
+                            scroll_amt = 1 if (zoom_ops % 2 == 0) else -1
+                            client.send({"action": "scroll", "generation": gen, "x": mid_x, "y": mid_y, "amount": scroll_amt})
+                            zoom_ops += 1
+                        if not captured_battlefield and active_steps >= max(240, int(args.min_steps) // 2):
+                            ui_btns = st.get("uiButtons") or {}
+                            all_btn = ui_btns.get("spectator-view-all")
+                            if all_btn:
+                                client.send({"action": "click", "generation": gen, "button": "left", "x": int(all_btn["x"]), "y": int(all_btn["y"])})
+                            if anchors:
+                                client.send({"action": "camera", "generation": gen, "centerX": anchors[0]["x"], "centerY": anchors[0]["y"], "zoom": 2.6})
+                            time.sleep(0.10)
+                            shot = client.send({"action": "screenshot"})
+                            shutil.copy2(bridge_dir / shot["image"], battlefield_png)
+                            captured_battlefield = True
+                        if active_steps >= int(args.min_steps):
+                            break
+                        time.sleep(0.12)
+                        continue
                     p1_mobile = [
                         u for u in (st.get("p1Entities") or [])
                         if u.get("mobile") and u.get("typeId") != "builder"
@@ -660,6 +727,9 @@ def run_stress(args: argparse.Namespace) -> int:
         "inputsPath": str(inputs_path),
         "helicopterUnitId": heli_unit_id,
         "configuredAiSeats": configured_ai_seats,
+        "spectatorMode": spectator_mode,
+        "requestedRate": requested_rate,
+        "perspectiveSwitches": perspective_switches,
         "usedOriginalAssets": not args.placeholder_visuals,
         "visualAssets": summary.get("visualAssets"),
         "windowSize": args.window_size,
@@ -699,7 +769,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--initial-spawn-units", type=int, default=64, help="Initial mobile units spawned across base pads")
     p.add_argument("--queue-per-factory", type=int, default=12, help="Units queued per spawned landFactory")
     p.add_argument("--group-moves", type=int, default=8, help="Number of box-select cross-island group move waves")
-    p.add_argument("--ai-seats", type=int, default=None, help="Optional AI seat count (0..9) configured in Skirmish Lobby (e.g. 9 for 10-seat match)")
+    p.add_argument("--ai-seats", type=int, default=None, help="Optional AI seat count (0..9 human match, 2..10 with --spectator)")
+    p.add_argument("--spectator", action="store_true", help="Enable all-AI offline spectator mode in Skirmish Lobby (ENG-P024-009/010)")
+    p.add_argument("--rate", type=int, choices=(1, 2, 4, 8), default=4, help="Simulation speed multiplier (8 only in --spectator mode)")
     p.add_argument("--ffa", action="store_true", help="Click lobby-ffa after configuring --ai-seats for free-for-all team assignment")
     p.add_argument("--timeout-seconds", type=float, default=240.0, help="Overall match loop timeout")
     p.add_argument("--assert-p95-ms", type=float, default=None, help="Optional hard cap on frameWorkMs.p95")

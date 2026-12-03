@@ -1,7 +1,11 @@
 package com.rustedwarfare.reforge.android
 
+import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.hardware.input.InputManager
 import android.os.Bundle
+import android.view.InputDevice
+import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.backends.android.AndroidApplication
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration
 import com.rustedwarfare.reforge.client.BootstrapScreen
@@ -12,6 +16,55 @@ import java.io.File
 class AndroidLauncher : AndroidApplication() {
     private var evidence: AndroidEvidence? = null
     private var sandbox: BootstrapScreen? = null
+    private var inputManager: InputManager? = null
+    private var inputDeviceListener: InputManager.InputDeviceListener? = null
+
+    private fun scanExternalPointerOrKeyboard(manager: InputManager): Boolean {
+        val ids = manager.inputDeviceIds ?: return false
+        val snapshots = ArrayList<AndroidInputDeviceSnapshot>(ids.size)
+        for (id in ids) {
+            val dev = manager.getInputDevice(id) ?: continue
+            snapshots += AndroidInputDeviceSnapshot(
+                id = dev.id,
+                isVirtual = dev.isVirtual,
+                sources = dev.sources,
+                keyboardType = dev.keyboardType,
+            )
+        }
+        return AndroidExternalInputDetector.hasExternalMouseOrKeyboard(snapshots)
+    }
+
+    private fun registerExternalInputListener(screen: BootstrapScreen) {
+        val manager = getSystemService(Context.INPUT_SERVICE) as? InputManager ?: return
+        inputManager = manager
+        screen.setExternalPointerOrKeyboardConnected(scanExternalPointerOrKeyboard(manager))
+        val listener = object : InputManager.InputDeviceListener {
+            private fun dispatchSync() {
+                val connected = scanExternalPointerOrKeyboard(manager)
+                val app = Gdx.app
+                if (app != null) {
+                    app.postRunnable { sandbox?.setExternalPointerOrKeyboardConnected(connected) }
+                } else {
+                    sandbox?.setExternalPointerOrKeyboardConnected(connected)
+                }
+            }
+            override fun onInputDeviceAdded(deviceId: Int) = dispatchSync()
+            override fun onInputDeviceRemoved(deviceId: Int) = dispatchSync()
+            override fun onInputDeviceChanged(deviceId: Int) = dispatchSync()
+        }
+        inputDeviceListener = listener
+        manager.registerInputDeviceListener(listener, null)
+    }
+
+    private fun unregisterExternalInputListener() {
+        val manager = inputManager
+        val listener = inputDeviceListener
+        if (manager != null && listener != null) {
+            runCatching { manager.unregisterInputDeviceListener(listener) }
+        }
+        inputDeviceListener = null
+        inputManager = null
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,8 +107,10 @@ class AndroidLauncher : AndroidApplication() {
             }
             val screen = plan.createBootstrapScreen()
             sandbox = screen
+            registerExternalInputListener(screen)
             initialize(screen, plan.applyGdxConfig(AndroidApplicationConfiguration()))
         } catch (failure: Throwable) {
+            unregisterExternalInputListener()
             try { sandbox?.destroyPausedHost() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
             sandbox = null
             val activeEvidence = evidence
@@ -68,6 +123,7 @@ class AndroidLauncher : AndroidApplication() {
     }
 
     override fun onDestroy() {
+        unregisterExternalInputListener()
         try { super.onDestroy() }
         finally {
             try {

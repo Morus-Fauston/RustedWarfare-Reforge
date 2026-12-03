@@ -1,0 +1,465 @@
+package com.rustedwarfare.reforge.client
+
+import com.badlogic.gdx.Gdx
+import com.badlogic.gdx.utils.viewport.ScreenViewport
+import com.rustedwarfare.reforge.core.sim.ScenarioCatalog
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.Paths
+
+/**
+ * 深模块：封装内容资格异步预检、开局/重开/退出加载状态机、以及遭遇战/自由沙盒/测试场景起局配置映射。
+ * 属于 ENG-P024-006 对 [BootstrapScreen] 的深模块拆解产物。
+ */
+internal class MatchLaunchCoordinator(
+    private val initialRoot: Path,
+    private val initialContent: Boolean,
+    private val development: Boolean,
+    private val touchControls: Boolean,
+    private val evidence: ClientEvidence,
+    private val visualSettings: VisualAssetSettings?,
+    private val visualState: VisualAssetSettingsSession?,
+    private val packState: ContentPackSelectionSession,
+    private val testScenes: TestScenarioMenu,
+    private val skirmishMapState: SkirmishMapSelectionState,
+    private val skirmishLobbyState: SkirmishLobbyState,
+    private val freeSandboxLobbyState: SkirmishLobbyState,
+    private val initialUiThemePacks: List<Path>,
+    private val appShell: AppShell,
+    private val outGameShell: OutGameShellModule,
+    private val inGameScreen: InGameMatchScreen,
+    val launch: SandboxLaunchState,
+    private val currentOriginalDirectory: () -> Path?,
+    private val getCustomRootText: () -> String,
+    private val getMenuEpoch: () -> Long,
+    private val resetMenuDrawn: () -> Unit,
+    private val cancelStageFocusAndDropdowns: () -> Unit,
+    private val syncStartupPageFromShell: (OutGameRoute) -> Unit,
+    private val composeUiThemeForVisuals: (PreparedVisualAssets?) -> UiTheme,
+    private val onApplyLoadedMatchVisualTheme: (PreparedVisualAssets) -> Unit,
+    private val isPresentationReady: () -> Boolean,
+    private val unfocusStageIfReady: () -> Unit,
+    private val updateHud: () -> Unit,
+) {
+    private data class ContentCandidate(val root: Path, val content: ContentPackChoice?)
+
+    private val loader = SandboxLoader()
+    private val qualification = SandboxLoader()
+    private var contentInput: String? = null
+    private var contentCandidate: ContentCandidate? = null
+    private var qualifiedContent: Result<LoadedSandbox>? = null
+
+    var lastSkirmishLaunchConfig: SkirmishLaunchConfig? = null
+        private set
+    var lobbyExplicitMapChosen: Boolean = false
+
+    private var loadingTipCounter: Int = 0
+    private var loadingStartedNanos: Long = 0L
+    private var nextLoadFollowScriptedCamera: Boolean = true
+    private val holdLoadingProgressOverride: Float? =
+        System.getProperty("reforge.ui.holdLoadingProgress")?.toFloatOrNull()?.coerceIn(0f, 1f)
+
+    private var pendingLoad: SandboxLoad? = null
+    var loading: Boolean = false
+        private set
+    var loadingDrawn: Boolean = false
+    var generation: Long = 0L
+        private set
+    var activeRoot: Path = initialRoot
+        private set
+    var loadError: String? = null
+    var visualRecoveryFailed: Boolean = false
+
+    val qualifiedFailureMessage: String?
+        get() = if (qualifiedContent?.isFailure == true) qualifiedContent?.exceptionOrNull()?.message else null
+
+    val checkingContentInFlight: Boolean
+        get() = contentCandidate != null && qualifiedContent == null
+
+    fun resetContentQualification() {
+        qualification.cancel()
+        contentInput = null
+        contentCandidate = null
+        qualifiedContent = null
+        outGameShell.invalidate()
+    }
+
+    fun refreshContentQualification() {
+        if (!launch.canEdit) return
+        val content = if (!testScenes.selected && packState.canStart) packState.choice() else null
+        val rootText = if (outGameShell.bridgeControlsInitialized) outGameShell.rootField.text else getCustomRootText()
+        val input = content?.content?.openingPack?.root?.toString()
+            ?: rootText.takeIf { !testScenes.selected && packState.canStart && it.isNotBlank() }
+        if (input != contentInput || content != contentCandidate?.content) {
+            contentInput = input
+            qualification.cancel()
+            contentCandidate = null
+            qualifiedContent = null
+            outGameShell.invalidate()
+            if (input != null) {
+                runCatching { ContentCandidate(Paths.get(input).toAbsolutePath().normalize(), content) }
+                    .onSuccess { candidate ->
+                        contentCandidate = candidate
+                        qualification.qualify(candidate.root, content)
+                    }
+                    .onFailure { failure -> qualifiedContent = Result.failure(failure) }
+            }
+        }
+        qualification.pollPrepared()?.let { result ->
+            qualifiedContent = result
+            outGameShell.invalidate()
+        }
+    }
+
+    fun canStartMatch(): Boolean = visualState?.canStart != false &&
+        when {
+            skirmishMapState.selectedCatalog != null -> true
+            skirmishMapState.selected != null -> packState.canStart
+            testScenes.selected -> testScenes.choice != null
+            else -> packState.canStart && qualifiedContent?.isSuccess == true
+        }
+
+    fun canStartFromSkirmishLobby(): Boolean {
+        if (visualState?.canStart == false || !packState.canStart) return false
+        if (skirmishMapState.selectedCatalog != null || testScenes.selected) return true
+        return skirmishLobbyState.selectedMap.tmxPath != null || canStartMatch()
+    }
+
+    fun recordSkirmishLaunch(config: SkirmishLaunchConfig) {
+        lastSkirmishLaunchConfig = config
+        if (launch.canEdit) {
+            val updatedOpts = config.applyToSandboxOptions(
+                launch.configuration.options,
+                allowSandboxDeployment = (config.isFreeSandbox || development) && !touchControls,
+            )
+            launch.configure(launch.configuration.copy(options = updatedOpts))
+            outGameShell.syncBridgeOptions(updatedOpts)
+        }
+    }
+
+    fun prepareSkirmishLobbyLaunchOptions(config: SkirmishLaunchConfig = skirmishLobbyState.buildLaunchConfig()): Boolean {
+        val preserveSelectedSeed = testScenes.selected && !lobbyExplicitMapChosen && skirmishMapState.selected == null
+        if (preserveSelectedSeed && testScenes.choice != null) {
+            applyCleanTestSceneLaunchOptions(followScriptedCamera = true)
+            return true
+        }
+        recordSkirmishLaunch(config)
+        val preserveControlledInputs = initialContent && !lobbyExplicitMapChosen && skirmishMapState.selected == null && skirmishMapState.selectedCatalog == null
+        if (!preserveControlledInputs && skirmishMapState.selectedCatalog == null && config.tmxPath != null) {
+            val origDir = currentOriginalDirectory()
+            skirmishMapState.select(config.tmxPath, origDir, config.mapDisplayName)
+            if (skirmishMapState.hasSelection && testScenes.selected) {
+                testScenes.useCustomContent()
+                if (outGameShell.bridgeControlsInitialized) outGameShell.rootField.text = getCustomRootText()
+            }
+        }
+        return false
+    }
+
+    fun applyCleanTestSceneLaunchOptions(followScriptedCamera: Boolean) {
+        nextLoadFollowScriptedCamera = followScriptedCamera
+        lastSkirmishLaunchConfig = null
+        skirmishMapState.clear()
+        if (launch.canEdit) {
+            val opts = launch.configuration.options.copy(
+                mode = SandboxMode.NO_FOG,
+                shareAlliedVision = false,
+                deploymentEnabled = development && !touchControls,
+                nukesEnabled = true,
+                localPlayerId = null,
+                playerColorOverrides = emptyMap(),
+                matchRulesContract = null,
+                seatDisplayNames = emptyMap(),
+                seatAiDifficulties = emptyMap(),
+            )
+            launch.configure(launch.configuration.copy(options = opts, skirmishLaunchConfig = null))
+            outGameShell.syncBridgeOptions(opts)
+        }
+    }
+
+    fun launchFromSkirmishLobby(config: SkirmishLaunchConfig) {
+        nextLoadFollowScriptedCamera = true
+        val delegatedToTestSeed = prepareSkirmishLobbyLaunchOptions(config)
+        if (delegatedToTestSeed) {
+            requestLoad()
+            return
+        }
+        recordSkirmishLaunchConfigEvidence(config, isFreeSandbox = config.isFreeSandbox)
+        requestLoad()
+    }
+
+    fun launchFromFreeSandbox(config: SkirmishLaunchConfig) {
+        nextLoadFollowScriptedCamera = true
+        recordSkirmishLaunch(config)
+        if (config.tmxPath != null) {
+            val origDir = currentOriginalDirectory()
+            skirmishMapState.select(config.tmxPath, origDir, config.mapDisplayName)
+            if (skirmishMapState.hasSelection && testScenes.selected) {
+                testScenes.useCustomContent()
+                if (outGameShell.bridgeControlsInitialized) outGameShell.rootField.text = getCustomRootText()
+            }
+        }
+        recordSkirmishLaunchConfigEvidence(config, isFreeSandbox = true)
+        requestLoad()
+    }
+
+    fun launchFromTestScenes(followScriptedCamera: Boolean) {
+        if (!development || !testScenes.selected || testScenes.choice == null) return
+        applyCleanTestSceneLaunchOptions(followScriptedCamera)
+        requestLoad()
+    }
+
+    fun requestLoad() {
+        if (loading) {
+            evidence.record("load-request-ignored") { mapOf("generation" to generation, "reason" to "already-loading") }
+            return
+        }
+        try {
+            val request = if (launch.canEdit) {
+                refreshContentQualification()
+                if (!canStartMatch()) return
+                val skirmish = skirmishMapState.selected
+                val catalog = skirmishMapState.selectedCatalog
+                val scene = if (skirmish != null || catalog != null) null else testScenes.choice
+                val content = contentCandidate
+                launch.configure(launch.configuration.copy(
+                    root = scene?.root ?: content?.root ?: activeRoot,
+                    visuals = visualState?.selection ?: launch.configuration.visuals,
+                    contentPack = scene?.content ?: content?.content ?: packState.choice(),
+                    testScenario = scene,
+                    skirmishMapPath = skirmish?.path,
+                    skirmishMapName = skirmish?.displayName ?: catalog?.entry?.displayName,
+                    catalogScenarioId = catalog?.entry?.id,
+                    skirmishLaunchConfig = if (scene != null) null else lastSkirmishLaunchConfig,
+                ))
+                launch.start()
+            } else {
+                launch.reopen()
+            }
+            val acceptedNanos = System.nanoTime()
+            closeMatchResources()
+            resetMenuDrawn()
+            pendingLoad = request
+            generation = request.generation
+            activeRoot = request.configuration.root
+            loadingStartedNanos = acceptedNanos
+            loading = true
+            loadingDrawn = false
+            loadError = null
+            appShell.beginLoading()
+            if (outGameShell.screensInitialized) {
+                outGameShell.matchLoadingScreen.beginLoading(
+                    summary = buildCurrentLoadingSummary(request),
+                    initialProgress = holdLoadingProgressOverride ?: 0.14f,
+                )
+            }
+            outGameShell.invalidate()
+            evidence.record("load-request") {
+                mapOf(
+                    "generation" to generation, "root" to activeRoot.toString(),
+                    "acceptedNanos" to acceptedNanos, "menuEpoch" to getMenuEpoch(),
+                    "mode" to request.configuration.options.mode.name,
+                    "shareAlliedVision" to request.configuration.options.shareAlliedVision,
+                    "deploymentEnabled" to request.configuration.options.deploymentEnabled,
+                    "cameraJoystickEnabled" to request.configuration.options.cameraJoystickEnabled,
+                    "nukesEnabled" to request.configuration.options.nukesEnabled,
+                    "catalogScenarioId" to request.configuration.catalogScenarioId,
+                    "testScenarioId" to request.configuration.testScenario?.id,
+                    "testScenarioSeed" to request.configuration.testScenario?.seed?.toString(),
+                )
+            }
+            val contentPack = request.configuration.contentPack
+            val prepare = visualState?.prepareForLoad(contentPack)
+                ?: visualSettings?.let { settings -> { settings.prepareForContent(request.configuration.visuals, contentPack) } }
+            val skirmishMapPath = request.configuration.skirmishMapPath
+            val catalogId = request.configuration.catalogScenarioId
+            val catalogEntry = catalogId?.let(ScenarioCatalog::byId)
+            val testScenario = request.configuration.testScenario
+            if (catalogEntry != null) {
+                loader.requestCatalogScenario(catalogEntry, activeRoot, contentPack, prepare)
+            } else if (skirmishMapPath != null) {
+                val origDir = request.configuration.visuals.originalDirectory?.takeIf { Files.isDirectory(it) }
+                    ?: currentOriginalDirectory()
+                loader.requestSkirmishMap(
+                    mapPath = skirmishMapPath,
+                    root = activeRoot,
+                    contentPack = contentPack,
+                    originalDirectory = origDir,
+                    displayName = request.configuration.skirmishMapName,
+                    skirmishLaunchConfig = request.configuration.skirmishLaunchConfig,
+                    prepareVisuals = prepare,
+                )
+            } else if (testScenario != null) {
+                loader.requestTestScenario(testScenario, prepare)
+            } else if (contentPack == null) {
+                loader.request(activeRoot, prepare)
+            } else {
+                loader.requestPack(activeRoot, contentPack, prepare)
+            }
+        } catch (failure: Exception) {
+            failLoad(failure)
+        }
+        updateHud()
+    }
+
+    fun stepLoadingAndPollActivation(
+        deltaSeconds: Float,
+        viewport: ScreenViewport,
+        battlefieldWidth: Float,
+        battlefieldHeight: Float,
+    ) {
+        if (loading && outGameShell.screensInitialized) {
+            outGameShell.matchLoadingScreen.stepAnimation(deltaSeconds.coerceAtLeast(0f))
+            outGameShell.matchLoadingScreen.progress = holdLoadingProgressOverride ?: computeLiveLoadProgress()
+        }
+        if (loading && loadingDrawn && holdLoadingProgressOverride == null) {
+            loader.pollPrepared()?.fold(
+                onSuccess = { loaded ->
+                    val request = pendingLoad ?: return@fold
+                    try {
+                        if (outGameShell.screensInitialized) {
+                            outGameShell.settingsScreen.dismissAllModals()
+                            outGameShell.settingsScreen.inMatchMode = false
+                        }
+                        inGameScreen.activateLoadedMatch(
+                            loaded = loaded,
+                            request = request,
+                            generation = generation,
+                            activeRoot = activeRoot,
+                            resolvedMatchTheme = composeUiThemeForVisuals(loaded.visuals),
+                            battlefieldWidth = battlefieldWidth,
+                            battlefieldHeight = battlefieldHeight,
+                            viewport = viewport,
+                            activeDisplayName = skirmishMapState.activeDisplayName ?: testScenes.choice?.id ?: "sandbox",
+                            followScriptedCamera = nextLoadFollowScriptedCamera,
+                            visualSettingsDiagnostics = visualSettings?.preparationDiagnostics.orEmpty(),
+                            onRememberVisualsAndTheme = { preparedLoaded ->
+                                preparedLoaded.visuals?.let { visualState?.rememberPublished(it, preparedLoaded.contentPack) }
+                                if (initialUiThemePacks.isEmpty()) {
+                                    preparedLoaded.visuals?.let(onApplyLoadedMatchVisualTheme)
+                                }
+                            },
+                            onCompleteLaunchGeneration = {
+                                check(launch.complete(request.generation)) { "Cancelled load generation" }
+                                pendingLoad = null
+                            },
+                        )
+                        appShell.enterMatch()
+                        loading = false
+                        outGameShell.invalidate()
+                    } catch (failure: Exception) {
+                        failLoad(failure)
+                    }
+                },
+                onFailure = { failLoad(it) },
+            )
+        }
+    }
+
+    fun leaveMatch() {
+        val cancelled = loading
+        val released = inGameScreen.hasSession
+        val previousGeneration = generation
+        closeMatchResources()
+        launch.exit()
+        launch.configure(launch.configuration.copy(options = launch.configuration.options.copy(deploymentEnabled = false)))
+        if (outGameShell.bridgeControlsInitialized) outGameShell.deploymentBox.isChecked = false
+        if (visualState?.busy == true) visualState.cancel()
+        if (cancelled) appShell.cancelLoading() else appShell.returnToLobby()
+        syncStartupPageFromShell(appShell.currentRoute)
+        outGameShell.invalidate()
+        resetMenuDrawn()
+        if (isPresentationReady()) {
+            unfocusStageIfReady()
+            updateHud()
+        }
+        if (cancelled || released) {
+            evidence.record(if (cancelled) "load-cancelled" else "match-exit") {
+                mapOf("generation" to previousGeneration, "menuGeneration" to launch.generation)
+            }
+        }
+    }
+
+    fun closeMatchResources() {
+        if (outGameShell.screensInitialized) {
+            outGameShell.settingsScreen.inMatchMode = false
+        }
+        inGameScreen.closeMatchResources(generation)
+        cancelStageFocusAndDropdowns()
+        loader.cancel()
+        pendingLoad = null
+        loading = false
+        loadError = null
+        visualRecoveryFailed = false
+        outGameShell.invalidate()
+    }
+
+    fun failLoad(failure: Throwable) {
+        pendingLoad?.let { launch.fail(it.generation) }
+        pendingLoad = null
+        loading = false
+        resetContentQualification()
+        appShell.cancelLoading()
+        syncStartupPageFromShell(appShell.currentRoute)
+        loadError = failure.message ?: failure.toString()
+        preserveFailure(failure) {
+            evidence.record("load-error") { mapOf("generation" to generation, "message" to loadError) }
+        }
+        Gdx.app.error("p001-load", loadError, failure)
+        outGameShell.invalidate()
+        updateHud()
+    }
+
+    fun close() {
+        loader.close()
+        qualification.close()
+    }
+
+    private fun buildCurrentLoadingSummary(request: SandboxLoad): MatchLoadingSummary {
+        loadingTipCounter = (loadingTipCounter % 5) + 1
+        val testScene = request.configuration.testScenario
+        if (testScene != null) {
+            return MatchLoadingSummary.fromTestScenario(testScene, request.configuration.options, tipIndex = loadingTipCounter)
+        }
+        val cfg = lastSkirmishLaunchConfig
+        if (cfg != null) {
+            val mapEntry = if (cfg.isFreeSandbox) freeSandboxLobbyState.selectedMap else skirmishLobbyState.selectedMap
+            return MatchLoadingSummary.fromLaunchConfig(cfg, mapEntry, tipIndex = loadingTipCounter)
+        }
+        val selTmx = skirmishMapState.selected
+        val fallbackEntry = if (selTmx != null) {
+            OutGameMapCatalog.findByIdOrPath(selTmx.path.toString())
+                ?: OutGameMapCatalog.entryFromCustomTmx(selTmx.path, selTmx.displayName, selTmx.map)
+        } else {
+            skirmishLobbyState.selectedMap
+        }
+        return MatchLoadingSummary.fromLaunchConfig(skirmishLobbyState.buildLaunchConfig(), fallbackEntry, tipIndex = loadingTipCounter)
+    }
+
+    private fun computeLiveLoadProgress(): Float {
+        if (!loading) return 0f
+        val elapsedSec = ((System.nanoTime() - loadingStartedNanos).coerceAtLeast(0L) / 1_000_000_000.0).toFloat()
+        val timeRamp = (0.14f + elapsedSec * 0.55f).coerceAtMost(0.88f)
+        val stageFloor = if (visualState?.preparationStatus != null) 0.58f else 0.18f
+        return maxOf(stageFloor, timeRamp)
+    }
+
+    private fun recordSkirmishLaunchConfigEvidence(config: SkirmishLaunchConfig, isFreeSandbox: Boolean) {
+        evidence.record("skirmish-launch-config") {
+            mapOf(
+                "mapId" to config.mapId,
+                "winMode" to config.winMode.name,
+                "fogMode" to config.fogMode.name,
+                "startingCredits" to config.startingCredits.amount,
+                "incomeMultiplier" to config.moreRules.incomeMultiplier.factor,
+                "sharedVision" to config.moreRules.sharedVision,
+                "spawnAssignment" to config.moreRules.spawnAssignment.name,
+                "startingUnits" to config.moreRules.startingUnits.name,
+                "noNukes" to config.moreRules.noNukes,
+                "seatCount" to config.immutableSeats.size,
+                "isFreeSandbox" to isFreeSandbox,
+                "fastBuild" to config.fastBuild,
+            )
+        }
+    }
+}

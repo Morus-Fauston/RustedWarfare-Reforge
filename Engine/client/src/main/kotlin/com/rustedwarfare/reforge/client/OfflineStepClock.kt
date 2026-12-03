@@ -1,7 +1,7 @@
 package com.rustedwarfare.reforge.client
 
 /** Host presentation pacing; a scheduled callback still advances one unchanged simulation step. */
-enum class OfflineRate(val multiplier: Int) { NORMAL(1), DOUBLE(2), QUADRUPLE(4) }
+enum class OfflineRate(val multiplier: Int) { NORMAL(1), DOUBLE(2), QUADRUPLE(4), OCTUPLE(8) }
 
 data class OfflinePacingFrame(val executedSteps: Int, val pendingSteps: Double)
 
@@ -60,8 +60,9 @@ class OfflineStepClock {
         pending = scheduled
         var completed = 0
         val baseSteps = rate.multiplier
-        while (pending >= 1.0 && completed < 8) {
-            val isLastSubstep = pending < 2.0 || completed >= 7 || (completed + 1 >= baseSteps && !canRunExtraCatchup())
+        val maxSubsteps = if (rate.multiplier >= 8) 12 else 8
+        while (pending >= 1.0 && completed < maxSubsteps) {
+            val isLastSubstep = pending < 2.0 || completed >= maxSubsteps - 1 || (completed + 1 >= baseSteps && !canRunExtraCatchup())
             tick(isLastSubstep)
             pending -= 1.0
             completed++

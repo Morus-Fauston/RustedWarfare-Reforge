@@ -46,6 +46,9 @@ class VisionSnapshot private constructor(
         legacyIndex(effectiveCells),
     )
 
+    internal fun isEmpty(): Boolean = effectiveAreaRef?.isEmpty()
+        ?: checkNotNull(eagerEffectiveCellsField).isEmpty()
+
     internal fun contains(column: Int, row: Int): Boolean = effectiveAreaRef?.contains(column, row)
         ?: (cellKey(column, row) in checkNotNull(legacy))
 
@@ -241,6 +244,7 @@ internal class AutomaticVisionState(
     basic: Map<String, VisionOwner>,
     effective: Map<List<String>, VisionOwner>,
     internal val exactSourceCache: Map<ExactVisionSourceKey, QuantizedVisionSource?> = emptyMap(),
+    internal val sourcesById: Map<String, QuantizedVisionSource>? = null,
 ) {
     val players: List<Player> = Collections.unmodifiableList(ArrayList(players))
     val quantizedSources: List<QuantizedVisionSource> = Collections.unmodifiableList(ArrayList(quantizedSources))
@@ -334,22 +338,60 @@ internal object AutomaticVision {
         quantized: List<QuantizedVisionSource>,
         sharing: Boolean,
         exactSourceCache: Map<ExactVisionSourceKey, QuantizedVisionSource?> = emptyMap(),
+        sourcesById: Map<String, QuantizedVisionSource>? = null,
     ): VisionProjection {
         val width = geometry.width
         val height = geometry.height
-        if (previous != null && previous.geometry == geometry && previous.players == players &&
+        val prior = previous?.takeIf { it.geometry == geometry }
+        val prevById = prior?.sourcesById
+        val useIdTracking = prevById != null && sourcesById != null &&
+            previous.players == players && previous.sharing == sharing
+        if (!useIdTracking && previous != null && previous.geometry == geometry && previous.players == players &&
             previous.sharing == sharing && previous.quantizedSources == quantized
         ) {
             return expose(previous, epoch)
         }
-        val prior = previous?.takeIf { it.geometry == geometry }
         val empty = prior?.empty ?: VisionCoverage.empty(width * height).let {
             VisionOwner(it, VisionArea.empty(width, height, it))
         }
         val emptyCoverage = empty.coverage
         val deltasByOwner = HashMap<String, MutableList<Pair<QuantizedVisionSource, Int>>>(players.size * 2)
         var movedByOwner: HashMap<String, MutableList<Pair<QuantizedVisionSource, QuantizedVisionSource>>>? = null
-        if (prior != null && prior.quantizedSources.size == quantized.size) {
+        if (useIdTracking) {
+            val prevMap = checkNotNull(prevById)
+            val nextMap = checkNotNull(sourcesById)
+            var matchedOldCount = 0
+            var anyDiff = false
+            for ((sid, newQs) in nextMap) {
+                val oldQs = prevMap[sid]
+                if (oldQs != null) {
+                    matchedOldCount++
+                    if (oldQs === newQs || oldQs == newQs) continue
+                    anyDiff = true
+                    if (oldQs.owner == newQs.owner) {
+                        val map = movedByOwner ?: HashMap<String, MutableList<Pair<QuantizedVisionSource, QuantizedVisionSource>>>(players.size * 2).also { movedByOwner = it }
+                        map.getOrPut(newQs.owner) { ArrayList() }.add(oldQs to newQs)
+                    } else {
+                        deltasByOwner.getOrPut(oldQs.owner) { ArrayList() }.add(oldQs to -1)
+                        deltasByOwner.getOrPut(newQs.owner) { ArrayList() }.add(newQs to 1)
+                    }
+                } else {
+                    anyDiff = true
+                    deltasByOwner.getOrPut(newQs.owner) { ArrayList() }.add(newQs to 1)
+                }
+            }
+            if (matchedOldCount < prevMap.size) {
+                anyDiff = true
+                for ((sid, oldQs) in prevMap) {
+                    if (!nextMap.containsKey(sid)) {
+                        deltasByOwner.getOrPut(oldQs.owner) { ArrayList() }.add(oldQs to -1)
+                    }
+                }
+            }
+            if (!anyDiff) {
+                return expose(previous, epoch)
+            }
+        } else if (prior != null && prior.quantizedSources.size == quantized.size) {
             val prevList = prior.quantizedSources
             for (i in quantized.indices) {
                 val oldQs = prevList[i]
@@ -443,7 +485,7 @@ internal object AutomaticVision {
                 }
             }
         }
-        val nextState = AutomaticVisionState(geometry, players, quantized, sharing, empty, basic, effective, exactSourceCache)
+        val nextState = AutomaticVisionState(geometry, players, quantized, sharing, empty, basic, effective, exactSourceCache, sourcesById)
         return expose(nextState, epoch)
     }
 

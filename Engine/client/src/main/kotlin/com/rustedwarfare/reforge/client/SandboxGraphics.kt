@@ -3,25 +3,15 @@ package com.rustedwarfare.reforge.client
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.GL20
-import com.badlogic.gdx.graphics.Pixmap
-import com.badlogic.gdx.graphics.Texture
-import com.badlogic.gdx.graphics.g2d.PixmapPacker
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
-import com.badlogic.gdx.graphics.g2d.SpriteCache
-import com.badlogic.gdx.graphics.g2d.TextureAtlas
 import com.badlogic.gdx.graphics.g2d.TextureRegion
 import com.badlogic.gdx.graphics.glutils.ShaderProgram
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer
-import com.badlogic.gdx.utils.XmlReader
 import com.rustedwarfare.reforge.core.content.GroundRules
-import com.rustedwarfare.reforge.core.content.MapVisualLayerKind
-import com.rustedwarfare.reforge.core.sim.PlayerObservation
+import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.Scenario
 import com.rustedwarfare.reforge.core.sim.UnitObservation
 import java.nio.file.Path
-import com.rustedwarfare.reforge.core.sim.Position
-import com.rustedwarfare.reforge.core.sim.ProjectileAppearance
-import kotlin.math.abs
 
 internal fun unitDrawOrder(units: List<UnitObservation>): List<UnitObservation> {
     fun layer(unit: UnitObservation): Int = when {
@@ -38,107 +28,48 @@ internal fun unitDrawOrder(units: List<UnitObservation>): List<UnitObservation> 
     }, { it.attachment != null }))
 }
 
+/**
+ * Battlefield renderer facade coordinating [BattlefieldAtlasLoader], [TerrainCacheRenderer],
+ * [MinimapRenderer], unit entity/beam batching, and [BattlefieldOverlayRenderer] (`ENG-P024-006`).
+ */
 class SandboxGraphics private constructor(
     private val resources: SandboxRenderResources,
     fullBattlefield: Boolean,
     private val uiTheme: UiTheme = UiTheme.DEFAULT,
 ) : AutoCloseable {
-    val projection = MapProjection(resources.widthTiles.toDouble() * resources.tileWidth,
+    val projection = MapProjection(
+        resources.widthTiles.toDouble() * resources.tileWidth,
         resources.heightTiles.toDouble() * resources.tileHeight,
         if (fullBattlefield) MapArea(0.0, 0.0, 960.0, 640.0) else MapArea(16.0, 64.0, 704.0, 512.0),
-        fillViewport = fullBattlefield)
-    private val minimapBounds = if (fullBattlefield) DESKTOP_MINIMAP_AREA else MapArea(752.0, 456.0, 176.0, 112.0)
-    var minimapWellArea: MapArea = minimapBounds
-        private set
-    val minimap = Minimap(projection.worldWidth, projection.worldHeight,
-        Minimap.fitCentered(minimapBounds, projection.worldWidth, projection.worldHeight))
+        fillViewport = fullBattlefield,
+    )
+    private val atlases = BattlefieldAtlasStore()
+    private val terrainRenderer = TerrainCacheRenderer(resources, projection, atlases)
+    private val minimapRenderer = MinimapRenderer(resources, projection, atlases, fullBattlefield)
 
-    /** Updates minimap stage bounds inside the right-rail opaque well (HUD Spec §6: width=232, height clamped [0.5, 1.0]*w). */
-    fun updateMinimapAspect(screenWidth: Int, screenHeight: Int, stageWidth: Float, stageHeight: Float) {
-        if (screenWidth <= 0 || screenHeight <= 0 || stageWidth <= 0f || stageHeight <= 0f) return
-        val pxPerUnitX = screenWidth.toDouble() / stageWidth.toDouble()
-        val pxPerUnitY = screenHeight.toDouble() / stageHeight.toDouble()
-        val sideW = UiTokens.SIDEBAR_WIDTH.coerceAtMost((stageWidth - UiTokens.SCREEN_MARGIN * 2f).coerceAtLeast(160f))
-        val wellH = HudSidebarProjection.minimapHeightRef(projection.worldWidth, projection.worldHeight, sideW)
-            .coerceAtMost((stageHeight * 0.45f).coerceAtLeast(80f))
-        val wellBounds = MapArea(
-            left = (stageWidth - sideW).coerceAtLeast(0f).toDouble(),
-            bottom = (stageHeight - wellH).coerceAtLeast(0f).toDouble(),
-            width = sideW.toDouble(),
-            height = wellH.toDouble(),
-        )
-        minimapWellArea = wellBounds
-        minimap.updateArea(Minimap.fitCentered(wellBounds, projection.worldWidth, projection.worldHeight, pxPerUnitX, pxPerUnitY))
-    }
-    private val owned = mutableListOf<Texture>()
-    private var unitAtlas: TextureAtlas? = null
-    private var iconAtlas: TextureAtlas? = null
+    val minimapWellArea: MapArea get() = minimapRenderer.minimapWellArea
+    val minimap: Minimap get() = minimapRenderer.minimap
+
+    fun updateMinimapAspect(screenWidth: Int, screenHeight: Int, stageWidth: Float, stageHeight: Float) =
+        minimapRenderer.updateAspect(screenWidth, screenHeight, stageWidth, stageHeight)
+
     private val scratchRegion = TextureRegion()
     private val batchByOwnerScratch = LinkedHashMap<Int, ArrayList<UnitSceneProjector.ProjectedUnit>>(8)
     private val batchDeadScratch = ArrayList<UnitSceneProjector.ProjectedUnit>(16)
     private val batchOverlayScratch = ArrayList<UnitSceneProjector.ProjectedUnit>(4)
-    var unitAtlasPageCount: Int = 0
-        private set
-    var iconAtlasPageCount: Int = 0
-        private set
-    var standaloneEntityTextureCount: Int = 0
-        private set
-    var shadowPixmapDecodeCount: Int = 0
-        private set
-    val entityGlTextureCount: Int
-        get() = unitAtlasPageCount + standaloneEntityTextureCount
-    private val tiles = mutableMapOf<Int, TextureRegion>()
-    private var tileByGid: Array<TextureRegion?> = emptyArray()
-    private val tileAverageColors = mutableMapOf<Int, TileAverageColor>()
-    internal var loadedTerrainTextureCount: Int = 0
-        private set
-    private var minimapPixmap: Pixmap? = null
-    private var minimapTexture: Texture? = null
-    private var minimapSync: MinimapTextureSync? = null
-    private val fogMaskSync = TerrainFogMaskSync(resources.widthTiles, resources.heightTiles, TERRAIN_CACHE_CHUNK_TILES)
-    private var fogMaskPixmap: Pixmap? = null
-    private var fogMaskTexture: Texture? = null
-    private var terrainCacheBuilt: Boolean = false
-    private var terrainSpriteCache: SpriteCache? = null
-    private var terrainChunkIds: IntArray = IntArray(0)
-    private var terrainChunksX: Int = 0
-    private var terrainChunksY: Int = 0
-    private val terrainCacheTransform = com.badlogic.gdx.math.Matrix4()
-    var terrainSpriteCacheBuildCount: Int = 0
-        private set
-    val isStaticTerrainCacheActive: Boolean
-        get() = terrainSpriteCache != null
-    val fogMaskLastScanCellVisits: Int
-        get() = fogMaskSync.lastScanCellVisits
-    val minimapLastScanCellVisits: Int
-        get() = minimapSync?.lastScanCellVisits ?: 0
+
+    val unitAtlasPageCount: Int get() = atlases.unitAtlasPageCount
+    val iconAtlasPageCount: Int get() = atlases.iconAtlasPageCount
+    val standaloneEntityTextureCount: Int get() = atlases.standaloneEntityTextureCount
+    val shadowPixmapDecodeCount: Int get() = atlases.shadowPixmapDecodeCount
+    val entityGlTextureCount: Int get() = unitAtlasPageCount + standaloneEntityTextureCount
+    internal val loadedTerrainTextureCount: Int get() = atlases.loadedTerrainTextureCount
+    val terrainSpriteCacheBuildCount: Int get() = terrainRenderer.terrainSpriteCacheBuildCount
+    val isStaticTerrainCacheActive: Boolean get() = terrainRenderer.isStaticTerrainCacheActive
+    val fogMaskLastScanCellVisits: Int get() = terrainRenderer.fogMaskLastScanCellVisits
+    val minimapLastScanCellVisits: Int get() = minimapRenderer.lastScanCellVisits
+
     private var cachedFrameContext: BattlefieldFrameContext? = null
-    private val resourcePoolFlags: BooleanArray = run {
-        val count = resources.widthTiles * resources.heightTiles
-        BooleanArray(count) { index ->
-            val layers = resources.visualLayers
-            layers.any { layer ->
-                val clean = layer.cleanGidAt(index)
-                val atlas = TilesetAtlasResolver.ownerOf(resources.tileSets, clean)
-                atlas != null && (clean - atlas.firstGid) in atlas.resourcePoolTileIds
-            }
-        }
-    }
-    private val units = mutableMapOf<String, TextureRegion>()
-    private val compositeUnitIcons = mutableMapOf<String, TextureRegion>()
-    private val turrets = mutableMapOf<String, TextureRegion>()
-    private val namedTurrets = mutableMapOf<Pair<String, String>, TextureRegion>()
-    private val corpses = mutableMapOf<String, TextureRegion>()
-    private val backs = mutableMapOf<String, TextureRegion>()
-    private val legs = mutableMapOf<String, TextureRegion>()
-    private val feet = mutableMapOf<String, TextureRegion>()
-    private val rotors = mutableMapOf<String, TextureRegion>()
-    private val shadows = mutableMapOf<String, TextureRegion>()
-    private val shadowAlphas = mutableMapOf<String, Float>()
-    private val shields = mutableMapOf<String, TextureRegion>()
-    private val wings = mutableMapOf<Pair<String, UnitImageSlot>, TextureRegion>()
-    private val beamImages = mutableMapOf<Path, TextureRegion>()
-    private val trailImages = mutableMapOf<Path, TextureRegion>()
     private val afterburnTrails = AfterburnTrailPresentation()
     private val nuclearPresentation = NuclearPresentation()
     private val specialVisuals = UnitSpecialVisualRenderer(projection)
@@ -153,18 +84,14 @@ class SandboxGraphics private constructor(
         }
         return BattlefieldFrameContext(frame, bounds).also { cachedFrameContext = it }
     }
-    fun unitIcon(typeId: String): TextureRegion? = compositeUnitIcons[typeId]
-        ?: resources.units[typeId]?.iconWeaponName?.let { namedTurrets[typeId to it] }
-        ?: units[typeId]
 
-    internal fun unitBodyRegion(typeId: String): TextureRegion? = units[typeId]
+    fun unitIcon(typeId: String): TextureRegion? = atlases.compositeUnitIcons[typeId]
+        ?: resources.units[typeId]?.iconWeaponName?.let { atlases.namedTurrets[typeId to it] }
+        ?: atlases.units[typeId]
+
+    internal fun unitBodyRegion(typeId: String): TextureRegion? = atlases.units[typeId]
 
     companion object {
-        private const val TERRAIN_CACHE_CHUNK_TILES = 32
-        private const val ATLAS_PAGE_SIZE = 2048
-        private const val ICON_ATLAS_PAGE_SIZE = 1024
-        private const val ATLAS_PADDING = 2
-        private const val ATLAS_MAX_ITEM_SIZE = ATLAS_PAGE_SIZE - ATLAS_PADDING * 4
         internal val DESKTOP_MINIMAP_AREA = MapArea(752.0, 464.0, 184.0, 160.0)
 
         fun load(
@@ -172,23 +99,20 @@ class SandboxGraphics private constructor(
             root: Path,
             fullBattlefield: Boolean = false,
             uiTheme: UiTheme = UiTheme.DEFAULT,
-        ): SandboxGraphics =
-            loadPrepared(resources, root, intArrayOf(), fullBattlefield, uiTheme)
+        ): SandboxGraphics = loadPrepared(resources, root, intArrayOf(), fullBattlefield, uiTheme)
 
-        /** Consume worker-bound metadata; GL owns texture upload, completeness checks and release. */
         fun load(
             loaded: LoadedSandbox,
             root: Path,
             fullBattlefield: Boolean = false,
             uiTheme: UiTheme? = null,
-        ): SandboxGraphics =
-            loadPrepared(
-                loaded.renderResources,
-                root,
-                loaded.scenario.map.groundGids,
-                fullBattlefield,
-                uiTheme ?: loaded.visuals?.uiTheme ?: UiTheme.DEFAULT,
-            )
+        ): SandboxGraphics = loadPrepared(
+            loaded.renderResources,
+            root,
+            loaded.scenario.map.groundGids,
+            fullBattlefield,
+            uiTheme ?: loaded.visuals?.uiTheme ?: UiTheme.DEFAULT,
+        )
 
         fun load(scenario: Scenario, root: Path, visuals: PreparedVisualAssets? = null): SandboxGraphics {
             val resources = SandboxRenderResources.from(scenario)
@@ -201,8 +125,13 @@ class SandboxGraphics private constructor(
             )
         }
 
-        private fun loadPrepared(resources: SandboxRenderResources, root: Path, ground: IntArray,
-                                 fullBattlefield: Boolean, uiTheme: UiTheme = UiTheme.DEFAULT): SandboxGraphics {
+        private fun loadPrepared(
+            resources: SandboxRenderResources,
+            root: Path,
+            ground: IntArray,
+            fullBattlefield: Boolean,
+            uiTheme: UiTheme = UiTheme.DEFAULT,
+        ): SandboxGraphics {
             val graphics = SandboxGraphics(resources, fullBattlefield, uiTheme)
             try {
                 val activeGids = LinkedHashSet<Int>(256)
@@ -213,18 +142,7 @@ class SandboxGraphics private constructor(
                     val clean = GroundRules.stripFlipFlags(gid)
                     if (clean != 0) activeGids.add(clean)
                 }
-                graphics.loadImages(root, activeGids)
-                for (gid in activeGids) {
-                    require(graphics.tiles.containsKey(gid)) { "Missing tile image for gid=$gid" }
-                }
-                val maxGid = graphics.tiles.keys.maxOrNull() ?: 0
-                if (maxGid in 1..65536) {
-                    val arr = arrayOfNulls<TextureRegion>(maxGid + 1)
-                    for ((k, v) in graphics.tiles) {
-                        if (k in 0..maxGid) arr[k] = v
-                    }
-                    graphics.tileByGid = arr
-                }
+                BattlefieldAtlasLoader.loadAll(resources, root, activeGids, uiTheme, graphics.specialVisuals, graphics.atlases)
                 graphics.playerColorShader = MatchPlayerColors.createPlayerColorShader()
                 return graphics
             } catch (failure: Exception) {
@@ -234,817 +152,47 @@ class SandboxGraphics private constructor(
         }
     }
 
-    private fun texture(path: Path, transparency: String? = null): Texture {
-        val pixmap = Pixmap(Gdx.files.absolute(path.toString()))
-        try {
-            if (transparency != null) {
-                val rgb = transparency.removePrefix("#").toInt(16)
-                pixmap.blending = Pixmap.Blending.None
-                for (y in 0 until pixmap.height) for (x in 0 until pixmap.width) {
-                    if (pixmap.getPixel(x, y) ushr 8 == rgb) pixmap.drawPixel(x, y, 0)
-                }
-            }
-            return Texture(pixmap).also { owned += it; it.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest) }
-        } finally { pixmap.dispose() }
-    }
-
-    private fun loadParsedTiles(activeGids: Set<Int>) {
-        if (resources.tileSets.isEmpty()) {
-            synthesizeProceduralTerrainTiles()
-            return
-        }
-        // ADR-013: Only load atlases actually referenced by at least one non-zero GID in visual layers.
-        // If activeGids is empty (e.g. direct unit-test call with empty ground), load all declared atlases.
-        val atlasesToLoad = if (activeGids.isEmpty()) resources.tileSets
-        else TilesetAtlasResolver.activeAtlases(resources.tileSets, activeGids)
-
-        data class CachedAtlasUpload(val texture: Texture, val pixmap: Pixmap)
-        val uploaded = linkedMapOf<TilesetAtlasResolver.TextureUploadKey, CachedAtlasUpload>()
-        try {
-            for (definition in atlasesToLoad) {
-                val key = TilesetAtlasResolver.textureUploadKey(definition)
-                val normalizedPath = key.path
-                val normalizedTrans = key.normalizedTransparentColor
-                val cached = uploaded.getOrPut(key) {
-                    val pixmap = Pixmap(Gdx.files.absolute(normalizedPath.toString()))
-                    try {
-                        if (normalizedTrans != null) {
-                            val rgb = normalizedTrans.toIntOrNull(16)
-                                ?: throw IllegalArgumentException("Invalid transparent color: ${definition.transparentColor}")
-                            pixmap.blending = Pixmap.Blending.None
-                            for (y in 0 until pixmap.height) for (x in 0 until pixmap.width) {
-                                if (pixmap.getPixel(x, y) ushr 8 == rgb) pixmap.drawPixel(x, y, 0)
-                            }
-                        }
-                        val tex = Texture(pixmap).also {
-                            owned += it
-                            it.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest)
-                        }
-                        loadedTerrainTextureCount++
-                        CachedAtlasUpload(tex, pixmap)
-                    } catch (failure: Throwable) {
-                        pixmap.dispose()
-                        throw failure
-                    }
-                }
-                val effectiveMargin = if (definition.isPlaceholderFallback) 0 else definition.margin
-                val effectiveSpacing = if (definition.isPlaceholderFallback) 0 else definition.spacing
-                val cols = definition.columns.coerceAtLeast(1)
-                val stepX = (definition.pixelTileWidth + effectiveSpacing).coerceAtLeast(1)
-                val stepY = (definition.pixelTileHeight + effectiveSpacing).coerceAtLeast(1)
-                val availCols = ((cached.pixmap.width - 2 * effectiveMargin + effectiveSpacing) / stepX).coerceAtLeast(1)
-                val availRows = ((cached.pixmap.height - 2 * effectiveMargin + effectiveSpacing) / stepY).coerceAtLeast(1)
-                val maxCapacity = availCols * availRows
-                for (index in 0 until definition.tileCount) {
-                    val gid = definition.firstGid + index
-                    if (activeGids.isNotEmpty() && gid !in activeGids) continue
-                    // When an atlas fell back to a smaller placeholder biome strip (e.g. 60x40 = 6 tiles),
-                    // wrap tile index cleanly within the fallback texture bounds so no out-of-bounds UV occurs.
-                    val fitsDirect = !definition.isPlaceholderFallback && cols <= availCols && (index / cols) < availRows
-                    val sampleIdx = if (fitsDirect) index else (index % maxCapacity)
-                    val sampleCols = if (fitsDirect) cols else availCols
-                    val rx = (effectiveMargin + (sampleIdx % sampleCols) * stepX).coerceIn(0, (cached.pixmap.width - 1).coerceAtLeast(0))
-                    val ry = (effectiveMargin + (sampleIdx / sampleCols) * stepY).coerceIn(0, (cached.pixmap.height - 1).coerceAtLeast(0))
-                    val regionW = definition.pixelTileWidth.coerceAtMost(cached.pixmap.width - rx).coerceAtLeast(1)
-                    val regionH = definition.pixelTileHeight.coerceAtMost(cached.pixmap.height - ry).coerceAtLeast(1)
-                    // Original misc.tsx tile id=9 (random tree marker) contains a red '?' editor placeholder;
-                    // substitute clean tree tile id=10 from the same misc atlas when present so live maps look clean.
-                    val isMiscRandomTreeMarker = !definition.isPlaceholderFallback &&
-                        index == 9 &&
-                        (definition.name.equals("misc", ignoreCase = true) ||
-                            definition.imageSource.replace('\\', '/').substringAfterLast('/').equals("misc.png", ignoreCase = true)) &&
-                        definition.tileCount > 10 &&
-                        (10 / sampleCols) < availRows
-                    val finalRx = if (isMiscRandomTreeMarker) {
-                        (effectiveMargin + (10 % sampleCols) * stepX).coerceIn(0, (cached.pixmap.width - 1).coerceAtLeast(0))
-                    } else rx
-                    val finalRy = if (isMiscRandomTreeMarker) {
-                        (effectiveMargin + (10 / sampleCols) * stepY).coerceIn(0, (cached.pixmap.height - 1).coerceAtLeast(0))
-                    } else ry
-                    val finalW = definition.pixelTileWidth.coerceAtMost(cached.pixmap.width - finalRx).coerceAtLeast(1)
-                    val finalH = definition.pixelTileHeight.coerceAtMost(cached.pixmap.height - finalRy).coerceAtLeast(1)
-                    tiles[gid] = TextureRegion(cached.texture, finalRx, finalRy, finalW, finalH)
-                    tileAverageColors[gid] = TerrainTileColorSampler.samplePixmapTile(cached.pixmap, finalRx, finalRy, finalW, finalH)
-                }
-            }
-        } finally {
-            uploaded.values.forEach { it.pixmap.dispose() }
-        }
-    }
-
-    /**
-     * Synthesizes crisp battlefield ground (GID 1) and beveled rock-wall (GID 2) tiles for
-     * procedural `ScenarioCatalog` benchmark maps that do not embed external `.tmx` tilesets.
-     */
-    private fun synthesizeProceduralTerrainTiles() {
-        val tw = resources.tileWidth.coerceAtLeast(8)
-        val th = resources.tileHeight.coerceAtLeast(8)
-        val pm = Pixmap(tw * 2, th, Pixmap.Format.RGBA8888)
-        try {
-            pm.blending = Pixmap.Blending.None
-            // GID 1 (left half): muted olive battlefield turf with subtle grid border
-            for (y in 0 until th) {
-                for (x in 0 until tw) {
-                    val border = x == 0 || y == 0
-                    val rgba = if (border) 0x3D5836FF else 0x45633DFF
-                    pm.drawPixel(x, y, rgba)
-                }
-            }
-            // GID 2 (right half): crisp beveled rock/wall obstacle
-            for (y in 0 until th) {
-                for (x in 0 until tw) {
-                    val rgba = when {
-                        x == 0 || y == 0 -> 0x737971FF
-                        x == tw - 1 || y == th - 1 -> 0x3A3F3BFF
-                        (x + y) % 5 == 0 -> 0x555B54FF
-                        else -> 0x5E645DFF
-                    }
-                    pm.drawPixel(tw + x, y, rgba)
-                }
-            }
-            val tex = Texture(pm).also {
-                owned += it
-                it.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest)
-            }
-            loadedTerrainTextureCount++
-            tiles[1] = TextureRegion(tex, 0, 0, tw, th)
-            tiles[2] = TextureRegion(tex, tw, 0, tw, th)
-            tileAverageColors[1] = TerrainTileColorSampler.samplePixmapTile(pm, 0, 0, tw, th)
-            tileAverageColors[2] = TerrainTileColorSampler.samplePixmapTile(pm, tw, 0, tw, th)
-        } finally {
-            pm.dispose()
-        }
-    }
-
-    private fun loadLegacyTiles(root: Path) {
-        val mapFile = root.resolve("maps/p001-controlled.tmx")
-        val mapXml = XmlReader().parse(Gdx.files.absolute(mapFile.toString()))
-        for (reference in mapXml.getChildrenByName("tileset")) {
-            val firstGid = reference.getIntAttribute("firstgid")
-            val definition = resources.tileSets.single { it.firstGid == firstGid }
-            val xml = reference.getAttribute("source", null)?.let {
-                XmlReader().parse(Gdx.files.absolute(mapFile.parent.resolve(it).normalize().toString()))
-            } ?: reference
-            val image = xml.getChildByName("image") ?: error("Missing tileset image: $mapFile gid=$firstGid")
-            val texture = texture(definition.imagePath, image.getAttribute("trans", null))
-            val w = definition.tileWidth
-            val h = definition.tileHeight
-            val margin = xml.getIntAttribute("margin", 0)
-            val spacing = xml.getIntAttribute("spacing", 0)
-            val imageWidth = image.getIntAttribute("width", texture.width)
-            val imageHeight = image.getIntAttribute("height", texture.height)
-            val columns = xml.getIntAttribute("columns", (imageWidth - 2 * margin + spacing) / (w + spacing))
-            val count = xml.getIntAttribute("tilecount", columns * ((imageHeight - 2 * margin + spacing) / (h + spacing)))
-            require(columns > 0 && count > 0) { "Invalid image layout: ${definition.imagePath}" }
-            for (index in 0 until count) tiles[firstGid + index] = TextureRegion(texture,
-                margin + index % columns * (w + spacing), margin + index / columns * (h + spacing), w, h)
-        }
-    }
-
-    private fun loadImages(root: Path, activeGids: Set<Int>) {
-        // Parsed content carries its immutable atlas layout across initial load and GL recovery.
-        // Retain the legacy constructor's unspecified-layout behavior for existing callers.
-        if (resources.tileSets.all { it.columns > 0 && it.tileCount != Int.MAX_VALUE }) loadParsedTiles(activeGids)
-        else loadLegacyTiles(root)
-
-        val packer = PixmapPacker(ATLAS_PAGE_SIZE, ATLAS_PAGE_SIZE, Pixmap.Format.RGBA8888, ATLAS_PADDING, true)
-        val packedKeys = LinkedHashMap<Pair<Path, Int>, String>()
-        val standaloneFallback = LinkedHashMap<Pair<Path, Int>, TextureRegion>()
-        val shadowAlphaByPath = LinkedHashMap<Path, Float>()
-        val repeatBeamByPath = LinkedHashMap<Path, TextureRegion>()
-        val pendingRegionBindings = ArrayList<() -> Unit>(resources.units.size * 4)
-        var nextKeySeq = 0
-
-        fun norm(path: Path): Path = path.toAbsolutePath().normalize()
-
-        fun ensurePackedKey(path: Path, totalFrames: Int = 1, computeShadow: Boolean = false): Pair<Path, Int> {
-            val np = norm(path)
-            val key = np to totalFrames
-            if (key in packedKeys || key in standaloneFallback) {
-                if (computeShadow && np !in shadowAlphaByPath) {
-                    val pm = Pixmap(Gdx.files.absolute(np.toString()))
-                    try {
-                        shadowPixmapDecodeCount++
-                        shadowAlphaByPath[np] = computeShadowAlpha(pm)
-                    } finally {
-                        pm.dispose()
-                    }
-                }
-                return key
-            }
-            val pm = Pixmap(Gdx.files.absolute(np.toString()))
-            try {
-                require(pm.width % totalFrames == 0) { "Invalid unit image frames: $path" }
-                if (computeShadow && np !in shadowAlphaByPath) {
-                    shadowPixmapDecodeCount++
-                    shadowAlphaByPath[np] = computeShadowAlpha(pm)
-                }
-                val frameW = pm.width / totalFrames
-                val frameH = pm.height
-                val packPm: Pixmap
-                var ownsPackPm = false
-                if (totalFrames > 1) {
-                    packPm = Pixmap(frameW, frameH, Pixmap.Format.RGBA8888)
-                    packPm.blending = Pixmap.Blending.None
-                    packPm.drawPixmap(pm, 0, 0, 0, 0, frameW, frameH)
-                    ownsPackPm = true
-                } else {
-                    packPm = pm
-                }
-                try {
-                    if (frameW <= ATLAS_MAX_ITEM_SIZE && frameH <= ATLAS_MAX_ITEM_SIZE) {
-                        val regionName = "r${nextKeySeq++}"
-                        packer.pack(regionName, packPm)
-                        packedKeys[key] = regionName
-                    } else {
-                        val tex = Texture(packPm).also {
-                            it.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest)
-                            owned += it
-                            standaloneEntityTextureCount++
-                        }
-                        standaloneFallback[key] = TextureRegion(tex)
-                    }
-                } finally {
-                    if (ownsPackPm) packPm.dispose()
-                }
-            } finally {
-                pm.dispose()
-            }
-            return key
-        }
-
-        fun loadRepeatBeam(path: Path): TextureRegion {
-            val np = norm(path)
-            return repeatBeamByPath.getOrPut(np) {
-                val tex = texture(np)
-                tex.setWrap(Texture.TextureWrap.ClampToEdge, Texture.TextureWrap.Repeat)
-                standaloneEntityTextureCount++
-                TextureRegion(tex)
-            }
-        }
-
-        try {
-            val specialKeys = LinkedHashMap<Path, Pair<Path, Int>>()
-            for ((id, definition) in resources.units) {
-                val bodyKey = ensurePackedKey(definition.imagePath, definition.totalFrames)
-                pendingRegionBindings.add { units[id] = resolvePacked(bodyKey, packedKeys, standaloneFallback) }
-
-                definition.turretImagePath?.let { path ->
-                    val k = ensurePackedKey(path)
-                    pendingRegionBindings.add { turrets[id] = resolvePacked(k, packedKeys, standaloneFallback) }
-                }
-                for ((name, weapon) in definition.weaponImages) {
-                    if (!weapon.invisible) {
-                        weapon.imagePath?.let { path ->
-                            val k = ensurePackedKey(path)
-                            pendingRegionBindings.add { namedTurrets[id to name] = resolvePacked(k, packedKeys, standaloneFallback) }
-                        }
-                    }
-                    SpecialVisualEffects.resolveEffectPath(weapon.chargeEffectImagePath, resources.sharedEffects)?.let { path ->
-                        val np = norm(path)
-                        specialKeys.getOrPut(np) { ensurePackedKey(np) }
-                    }
-                }
-                for ((_, rawPath) in definition.projectileImages) {
-                    SpecialVisualEffects.resolveEffectPath(rawPath, resources.sharedEffects)?.let { path ->
-                        val np = norm(path)
-                        specialKeys.getOrPut(np) { ensurePackedKey(np) }
-                    }
-                }
-                definition.deadImagePath?.let { path ->
-                    val k = ensurePackedKey(path)
-                    pendingRegionBindings.add { corpses[id] = resolvePacked(k, packedKeys, standaloneFallback) }
-                }
-                definition.backImagePath?.let { path ->
-                    val k = ensurePackedKey(path)
-                    pendingRegionBindings.add { backs[id] = resolvePacked(k, packedKeys, standaloneFallback) }
-                }
-                definition.legImagePath?.let { path ->
-                    val k = ensurePackedKey(path)
-                    pendingRegionBindings.add { legs[id] = resolvePacked(k, packedKeys, standaloneFallback) }
-                }
-                definition.footImagePath?.let { path ->
-                    val k = ensurePackedKey(path)
-                    pendingRegionBindings.add { feet[id] = resolvePacked(k, packedKeys, standaloneFallback) }
-                }
-                definition.rotorImagePath?.let { path ->
-                    val k = ensurePackedKey(path)
-                    pendingRegionBindings.add { rotors[id] = resolvePacked(k, packedKeys, standaloneFallback) }
-                }
-                definition.shadowImagePath?.let { path ->
-                    val k = ensurePackedKey(path, computeShadow = true)
-                    val np = k.first
-                    shadowAlphas[id] = shadowAlphaByPath.getValue(np)
-                    pendingRegionBindings.add { shadows[id] = resolvePacked(k, packedKeys, standaloneFallback) }
-                }
-                definition.shieldImagePath?.let { path ->
-                    val k = ensurePackedKey(path)
-                    pendingRegionBindings.add { shields[id] = resolvePacked(k, packedKeys, standaloneFallback) }
-                }
-                definition.leftWingImagePath?.let { path ->
-                    val k = ensurePackedKey(path)
-                    pendingRegionBindings.add { wings[id to UnitImageSlot.LEFT_WING] = resolvePacked(k, packedKeys, standaloneFallback) }
-                }
-                definition.rightWingImagePath?.let { path ->
-                    val k = ensurePackedKey(path)
-                    pendingRegionBindings.add { wings[id to UnitImageSlot.RIGHT_WING] = resolvePacked(k, packedKeys, standaloneFallback) }
-                }
-                definition.arm1ImagePath?.let { path ->
-                    val k = ensurePackedKey(path)
-                    pendingRegionBindings.add { wings[id to UnitImageSlot.ARM1] = resolvePacked(k, packedKeys, standaloneFallback) }
-                }
-                definition.arm2ImagePath?.let { path ->
-                    val k = ensurePackedKey(path)
-                    pendingRegionBindings.add { wings[id to UnitImageSlot.ARM2] = resolvePacked(k, packedKeys, standaloneFallback) }
-                }
-                definition.slotOverlayImagePath?.let { path ->
-                    val k = ensurePackedKey(path)
-                    pendingRegionBindings.add { wings[id to UnitImageSlot.SLOT_OVERLAY] = resolvePacked(k, packedKeys, standaloneFallback) }
-                }
-                // Repeating beams MUST keep standalone ClampToEdge/Repeat textures to avoid UV tiling artifacts.
-                definition.beamImagePath?.let { path -> beamImages[path] = loadRepeatBeam(path) }
-                definition.beamStartImagePath?.let { path ->
-                    val k = ensurePackedKey(path)
-                    pendingRegionBindings.add { beamImages[path] = resolvePacked(k, packedKeys, standaloneFallback) }
-                }
-                definition.beamEndImagePath?.let { path ->
-                    val k = ensurePackedKey(path)
-                    pendingRegionBindings.add { beamImages[path] = resolvePacked(k, packedKeys, standaloneFallback) }
-                }
-                definition.afterburnTrailImagePath?.let { path ->
-                    val k = ensurePackedKey(path)
-                    pendingRegionBindings.add { trailImages[path] = resolvePacked(k, packedKeys, standaloneFallback) }
-                }
-            }
-            for ((_, path) in resources.sharedEffects) {
-                val np = norm(path)
-                specialKeys.getOrPut(np) { ensurePackedKey(np) }
-            }
-
-            if (packedKeys.isNotEmpty()) {
-                val atlas = packer.generateTextureAtlas(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest, false)
-                unitAtlas = atlas
-                unitAtlasPageCount = atlas.textures.size
-            }
-            for (bind in pendingRegionBindings) bind()
-            specialVisuals.loadResources(resources) { path ->
-                val np = norm(path)
-                val key = specialKeys[np] ?: (np to 1)
-                resolvePacked(key, packedKeys, standaloneFallback)
-            }
-        } finally {
-            packer.dispose()
-        }
-        buildCompositeUnitIcons()
-    }
-
-    private fun resolvePacked(
-        key: Pair<Path, Int>,
-        packedKeys: Map<Pair<Path, Int>, String>,
-        standaloneFallback: Map<Pair<Path, Int>, TextureRegion>,
-    ): TextureRegion {
-        standaloneFallback[key]?.let { return it }
-        val regionName = requireNotNull(packedKeys[key]) { "Missing packed region for $key" }
-        return requireNotNull(unitAtlas?.findRegion(regionName)) { "Missing TextureAtlas region $regionName" }
-    }
-
-    private fun computeShadowAlpha(pm: Pixmap): Float {
-        var maxAlpha = 0
-        for (y in 0 until pm.height) {
-            for (x in 0 until pm.width) {
-                val a = pm.getPixel(x, y) and 0xFF
-                if (a > maxAlpha) maxAlpha = a
-                if (maxAlpha >= 200) return 0.45f
-            }
-        }
-        return 1f
-    }
-
-    private fun buildCompositeUnitIcons() {
-        val rawCache = mutableMapOf<Pair<Path, Int>, CompositeUnitIconBuilder.RgbaBuffer?>()
-        val loader: (Path, Int) -> CompositeUnitIconBuilder.RgbaBuffer? = { path, totalFrames ->
-            val normPath = path.toAbsolutePath().normalize()
-            rawCache.getOrPut(normPath to totalFrames) {
-                val pm = Pixmap(Gdx.files.absolute(normPath.toString()))
-                try {
-                    val frames = totalFrames.coerceAtLeast(1)
-                    val frameW = if (pm.width % frames == 0) pm.width / frames else pm.width
-                    CompositeUnitIconBuilder.RgbaBuffer.fromPixmap(pm, 0, 0, frameW, pm.height)
-                } finally {
-                    pm.dispose()
-                }
-            }
-        }
-        val localPlayerRgb = resources.playerColorRgb(resources.localPlayerId)
-        val iconPacker = PixmapPacker(ICON_ATLAS_PAGE_SIZE, ICON_ATLAS_PAGE_SIZE, Pixmap.Format.RGBA8888, ATLAS_PADDING, true)
-        val packedIconIds = ArrayList<String>(resources.units.size)
-        try {
-            for ((id, definition) in resources.units) {
-                val layers = CompositeUnitIconBuilder.planLayers(definition, loader)
-                val composed = CompositeUnitIconBuilder.compose(layers, localPlayerRgb, uiTheme.unitIconTuning) ?: continue
-                val pixmap = CompositeUnitIconBuilder.toPixmap(composed)
-                try {
-                    if (pixmap.width <= ICON_ATLAS_PAGE_SIZE - 8 && pixmap.height <= ICON_ATLAS_PAGE_SIZE - 8) {
-                        iconPacker.pack(id, pixmap)
-                        packedIconIds.add(id)
-                    } else {
-                        val tex = Texture(pixmap).also {
-                            it.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear)
-                            owned.add(it)
-                        }
-                        compositeUnitIcons[id] = TextureRegion(tex)
-                    }
-                } finally {
-                    pixmap.dispose()
-                }
-            }
-            if (packedIconIds.isNotEmpty()) {
-                val atlas = iconPacker.generateTextureAtlas(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear, false)
-                iconAtlas = atlas
-                iconAtlasPageCount = atlas.textures.size
-                for (id in packedIconIds) {
-                    atlas.findRegion(id)?.let { compositeUnitIcons[id] = it }
-                }
-            }
-        } finally {
-            iconPacker.dispose()
-        }
-    }
-
-    fun draw(batch: SpriteBatch, frame: SandboxFrame, construction: ConstructionPreview? = null,
-        selectedIds: Set<String> = emptySet()) {
+    fun draw(
+        batch: SpriteBatch,
+        frame: SandboxFrame,
+        construction: ConstructionPreview? = null,
+        selectedIds: Set<String> = emptySet(),
+    ) {
         drawTerrain(batch, frame)
         drawEntities(batch, frame, construction, selectedIds)
     }
 
-    fun drawTerrain(batch: SpriteBatch, frame: SandboxFrame) {
-        val bounds = TerrainTileColorSampler.visibleBounds(
-            projection, resources.widthTiles, resources.heightTiles, resources.tileWidth, resources.tileHeight, padTiles = 1,
-        )
-        val layers = resources.visualLayers
-        val hasVisualLayers = layers.isNotEmpty() && frame.cellCount == resources.widthTiles * resources.heightTiles
-        if (hasVisualLayers && !frame.isExplicitSyntheticTerrain && Gdx.gl != null && tryDrawCachedStaticTerrain(
-                batch, frame, bounds.minCol, bounds.maxCol, bounds.minRow, bounds.maxRow, layers,
-            )
-        ) {
-            return
-        }
-        val drawW = (resources.tileWidth * projection.scale).toFloat()
-        val drawH = (resources.tileHeight * projection.scale).toFloat()
-        val tileArr = tileByGid
-        val tileArrSize = tileArr.size
-        var lastShade = -1f
-        if (hasVisualLayers) {
-            val widthTiles = resources.widthTiles
-            val tileW = resources.tileWidth.toDouble()
-            val tileH = resources.tileHeight.toDouble()
-            val minCol = bounds.minCol
-            val maxCol = bounds.maxCol
-            val minRow = bounds.minRow
-            val maxRow = bounds.maxRow
-            val startX = projection.x(minCol.toDouble() * tileW)
-            val groundLayer = layers.firstOrNull { it.kind == MapVisualLayerKind.GROUND }
-            for (layerIdx in 0 until layers.size) {
-                val layer = layers[layerIdx]
-                val isGround = layer === groundLayer
-                for (row in minRow..maxRow) {
-                    val rowOffset = row * widthTiles
-                    val y = projection.y((row + 1.0) * tileH)
-                    var x = startX
-                    for (col in minCol..maxCol) {
-                        val index = rowOffset + col
-                        val rawGid: Int
-                        val visibleCell: Boolean
-                        if (isGround) {
-                            if (!frame.isCellKnownAt(index)) {
-                                x += drawW
-                                continue
-                            }
-                            val cellGid = frame.cellGroundGidAt(index)
-                            if (cellGid == null) {
-                                x += drawW
-                                continue
-                            }
-                            visibleCell = frame.isCellVisibleAt(index)
-                            val layerRaw = layer.rawGidAt(index)
-                            rawGid = if (layerRaw == cellGid || GroundRules.stripFlipFlags(layerRaw) == GroundRules.stripFlipFlags(cellGid)) {
-                                layerRaw
-                            } else {
-                                cellGid
-                            }
-                        } else {
-                            val layerRaw = layer.rawGidAt(index)
-                            if (layerRaw == 0) {
-                                x += drawW
-                                continue
-                            }
-                            if (!frame.isCellKnownAt(index)) {
-                                x += drawW
-                                continue
-                            }
-                            visibleCell = frame.isCellVisibleAt(index)
-                            rawGid = layerRaw
-                        }
-                        val flags = GroundRules.flipFlags(rawGid)
-                        val cleanGid = if (flags == 0) rawGid else GroundRules.stripFlipFlags(rawGid)
-                        if (cleanGid == 0) {
-                            x += drawW
-                            continue
-                        }
-                        val region = if (cleanGid in 0 until tileArrSize) tileArr[cleanGid] else tiles[cleanGid]
-                        if (region == null) {
-                            x += drawW
-                            continue
-                        }
-                        val shade = if (visibleCell) 1f else 0.3f
-                        if (shade != lastShade) {
-                            batch.setColor(shade, shade, shade, 1f)
-                            lastShade = shade
-                        }
-                        if (flags == 0) {
-                            batch.draw(region, x, y, drawW, drawH)
-                        } else {
-                            val (rot, sx, sy) = TerrainTileColorSampler.decodeTiledTransform(flags)
-                            batch.draw(region, x, y, drawW * 0.5f, drawH * 0.5f, drawW, drawH, sx, sy, rot)
-                        }
-                        x += drawW
-                    }
-                }
-            }
-        } else {
-            val widthTiles = resources.widthTiles
-            if (widthTiles > 0 && frame.cellCount == widthTiles * resources.heightTiles && !frame.isExplicitSyntheticTerrain) {
-                for (row in bounds.minRow..bounds.maxRow) {
-                    val rowOff = row * widthTiles
-                    val y = projection.y((row + 1.0) * resources.tileHeight)
-                    for (col in bounds.minCol..bounds.maxCol) {
-                        val idx = rowOff + col
-                        val rawGid = frame.cellGroundGidAt(idx) ?: continue
-                        val flags = GroundRules.flipFlags(rawGid)
-                        val cleanGid = if (flags == 0) rawGid else GroundRules.stripFlipFlags(rawGid)
-                        if (cleanGid == 0) continue
-                        val region = (if (cleanGid in 0 until tileArrSize) tileArr[cleanGid] else tiles[cleanGid]) ?: continue
-                        val shade = if (frame.isCellVisibleAt(idx)) 1f else 0.3f
-                        if (shade != lastShade) {
-                            batch.setColor(shade, shade, shade, 1f)
-                            lastShade = shade
-                        }
-                        val x = projection.x(col.toDouble() * resources.tileWidth)
-                        if (flags == 0) {
-                            batch.draw(region, x, y, drawW, drawH)
-                        } else {
-                            val (rot, sx, sy) = TerrainTileColorSampler.decodeTiledTransform(flags)
-                            batch.draw(region, x, y, drawW * 0.5f, drawH * 0.5f, drawW, drawH, sx, sy, rot)
-                        }
-                    }
-                }
-            } else {
-                for (cell in frame.terrain) {
-                    if (cell.column !in bounds.minCol..bounds.maxCol || cell.row !in bounds.minRow..bounds.maxRow) continue
-                    val rawGid = cell.gid ?: continue
-                    val flags = GroundRules.flipFlags(rawGid)
-                    val cleanGid = if (flags == 0) rawGid else GroundRules.stripFlipFlags(rawGid)
-                    if (cleanGid == 0) continue
-                    val region = (if (cleanGid in 0 until tileArrSize) tileArr[cleanGid] else tiles[cleanGid]) ?: continue
-                    val shade = if (cell.visible) 1f else 0.3f
-                    if (shade != lastShade) {
-                        batch.setColor(shade, shade, shade, 1f)
-                        lastShade = shade
-                    }
-                    val x = projection.x(cell.column.toDouble() * resources.tileWidth)
-                    val y = projection.y((cell.row + 1.0) * resources.tileHeight)
-                    if (flags == 0) {
-                        batch.draw(region, x, y, drawW, drawH)
-                    } else {
-                        val (rot, sx, sy) = TerrainTileColorSampler.decodeTiledTransform(flags)
-                        batch.draw(region, x, y, drawW * 0.5f, drawH * 0.5f, drawW, drawH, sx, sy, rot)
-                    }
-                }
-            }
-        }
-        batch.color = Color.WHITE
-    }
+    fun drawTerrain(batch: SpriteBatch, frame: SandboxFrame) = terrainRenderer.drawTerrain(batch, frame)
 
-    private fun syncFogMaskTexture(frame: SandboxFrame): Texture? {
-        val w = resources.widthTiles
-        val h = resources.heightTiles
-        if (w <= 0 || h <= 0) return null
-        // Pure NO_FOG / post-match full-map replay: zero fog mask allocation or draw call!
-        if (frame.knowledge == null && !frame.isExplicitSyntheticTerrain && frame.isCellKnownAt(0) && frame.isCellVisibleAt(0)) {
-            return null
-        }
-        val pixmap = fogMaskPixmap ?: Pixmap(w, h, Pixmap.Format.RGBA8888).also {
-            it.blending = Pixmap.Blending.None
-            it.setColor(7f / 255f, 9f / 255f, 11f / 255f, 1f)
-            it.fill()
-            fogMaskPixmap = it
-        }
-        val dirty = fogMaskSync.sync(frame) { col, row, rgba ->
-            pixmap.drawPixel(col, row, rgba)
-        }
-        val existing = fogMaskTexture
-        if (existing == null) {
-            return Texture(pixmap).also {
-                it.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest)
-                it.setWrap(Texture.TextureWrap.ClampToEdge, Texture.TextureWrap.ClampToEdge)
-                owned += it
-                fogMaskTexture = it
-            }
-        }
-        if (dirty) {
-            existing.draw(pixmap, 0, 0)
-        }
-        return existing
-    }
-
-    private fun tryDrawCachedStaticTerrain(
+    fun drawEntities(
         batch: SpriteBatch,
         frame: SandboxFrame,
-        minCol: Int,
-        maxCol: Int,
-        minRow: Int,
-        maxRow: Int,
-        layers: List<com.rustedwarfare.reforge.core.content.MapVisualLayer>,
-    ): Boolean {
-        if (!terrainCacheBuilt) {
-            rebuildStaticTerrainSpriteCache(frame, layers)
-            terrainCacheBuilt = true
-        }
-        val cache = terrainSpriteCache ?: return false
-        val fogTex = syncFogMaskTexture(frame)
-        val hasFog = fogTex != null && !fogMaskSync.allKnownAndVisible
-        val chunkTiles = TERRAIN_CACHE_CHUNK_TILES
-        val cMinX = (minCol / chunkTiles).coerceIn(0, terrainChunksX - 1)
-        val cMaxX = (maxCol / chunkTiles).coerceIn(0, terrainChunksX - 1)
-        val cMinY = (minRow / chunkTiles).coerceIn(0, terrainChunksY - 1)
-        val cMaxY = (maxRow / chunkTiles).coerceIn(0, terrainChunksY - 1)
-
-        var anyVisibleChunkHasKnownTerrain = !hasFog
-        if (hasFog) {
-            for (cy in cMinY..cMaxY) {
-                for (cx in cMinX..cMaxX) {
-                    if (fogMaskSync.chunkHasAnyKnownCell(cx, cy)) {
-                        anyVisibleChunkHasKnownTerrain = true
-                        break
-                    }
-                }
-                if (anyVisibleChunkHasKnownTerrain) break
-            }
-        }
-
-        if (anyVisibleChunkHasKnownTerrain) {
-            val scale = projection.scale.toFloat()
-            terrainCacheTransform
-                .setToTranslation(projection.x(0.0), projection.y(projection.worldHeight), 0f)
-                .scale(scale, scale, 1f)
-            batch.end()
-            Gdx.gl.glEnable(GL20.GL_BLEND)
-            Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
-            cache.projectionMatrix = batch.projectionMatrix
-            cache.transformMatrix = terrainCacheTransform
-            cache.begin()
-            for (cy in cMinY..cMaxY) {
-                val rowOff = cy * terrainChunksX
-                for (cx in cMinX..cMaxX) {
-                    if (hasFog && !fogMaskSync.chunkHasAnyKnownCell(cx, cy)) continue
-                    val id = terrainChunkIds[rowOff + cx]
-                    if (id >= 0) cache.draw(id)
-                }
-            }
-            cache.end()
-            batch.begin()
-            batch.color = Color.WHITE
-            if (hasFog && fogMaskSync.viewportNeedsFogOverlay(cMinX, cMaxX, cMinY, cMaxY)) {
-                batch.draw(
-                    fogTex,
-                    projection.x(0.0),
-                    projection.y(projection.worldHeight),
-                    (projection.worldWidth * projection.scale).toFloat(),
-                    (projection.worldHeight * projection.scale).toFloat(),
-                )
-            }
-        }
-        batch.color = Color.WHITE
-        return true
-    }
-
-    private fun rebuildStaticTerrainSpriteCache(
-        frame: SandboxFrame,
-        layers: List<com.rustedwarfare.reforge.core.content.MapVisualLayer>,
+        construction: ConstructionPreview? = null,
+        selectedIds: Set<String> = emptySet(),
     ) {
-        terrainSpriteCache?.dispose()
-        terrainSpriteCache = null
-        val w = resources.widthTiles
-        val h = resources.heightTiles
-        val tileW = resources.tileWidth.toFloat()
-        val tileH = resources.tileHeight.toFloat()
-        val worldH = h * tileH
-        val tileArr = tileByGid
-        val tileArrSize = tileArr.size
-        val groundLayer = layers.firstOrNull { it.kind == MapVisualLayerKind.GROUND }
-        if (groundLayer == null && frame.knowledge != null) {
-            // Cannot build full static ground without a GROUND visual layer while cells are unexplored.
-            terrainChunkIds = IntArray(0)
-            terrainChunksX = 0
-            terrainChunksY = 0
-            return
-        }
-        var totalSprites = 0
-        for (layerIdx in 0 until layers.size) {
-            val layer = layers[layerIdx]
-            val isGround = layer === groundLayer
-            for (idx in 0 until w * h) {
-                val rawGid = if (isGround) {
-                    val layerRaw = layer.rawGidAt(idx)
-                    if (layerRaw != 0) layerRaw else (frame.cellGroundGidAt(idx) ?: continue)
-                } else {
-                    val layerRaw = layer.rawGidAt(idx)
-                    if (layerRaw == 0) continue
-                    layerRaw
-                }
-                val cleanGid = GroundRules.stripFlipFlags(rawGid)
-                if (cleanGid == 0) continue
-                val region = if (cleanGid in 0 until tileArrSize) tileArr[cleanGid] else tiles[cleanGid]
-                if (region != null) totalSprites++
-            }
-        }
-        if (totalSprites <= 0) {
-            terrainChunkIds = IntArray(0)
-            terrainChunksX = 0
-            terrainChunksY = 0
-            return
-        }
-        val chunkTiles = TERRAIN_CACHE_CHUNK_TILES
-        val cxCount = (w + chunkTiles - 1) / chunkTiles
-        val cyCount = (h + chunkTiles - 1) / chunkTiles
-        val cache = SpriteCache(totalSprites, false)
-        val ids = IntArray(cxCount * cyCount) { -1 }
-        cache.setColor(1f, 1f, 1f, 1f)
-        for (cy in 0 until cyCount) {
-            val r0 = cy * chunkTiles
-            val r1 = minOf(h - 1, r0 + chunkTiles - 1)
-            for (cx in 0 until cxCount) {
-                val c0 = cx * chunkTiles
-                val c1 = minOf(w - 1, c0 + chunkTiles - 1)
-                var chunkCount = 0
-                cache.beginCache()
-                for (layerIdx in 0 until layers.size) {
-                    val layer = layers[layerIdx]
-                    val isGround = layer === groundLayer
-                    for (row in r0..r1) {
-                        val rowOffset = row * w
-                        val y = worldH - (row + 1) * tileH
-                        for (col in c0..c1) {
-                            val index = rowOffset + col
-                            val rawGid = if (isGround) {
-                                val layerRaw = layer.rawGidAt(index)
-                                if (layerRaw != 0) layerRaw else (frame.cellGroundGidAt(index) ?: continue)
-                            } else {
-                                val layerRaw = layer.rawGidAt(index)
-                                if (layerRaw == 0) continue
-                                layerRaw
-                            }
-                            val flags = GroundRules.flipFlags(rawGid)
-                            val cleanGid = if (flags == 0) rawGid else GroundRules.stripFlipFlags(rawGid)
-                            if (cleanGid == 0) continue
-                            val region = (if (cleanGid in 0 until tileArrSize) tileArr[cleanGid] else tiles[cleanGid]) ?: continue
-                            val x = col * tileW
-                            if (flags == 0) {
-                                cache.add(region, x, y, tileW, tileH)
-                            } else {
-                                val (rot, sx, sy) = TerrainTileColorSampler.decodeTiledTransform(flags)
-                                cache.add(region, x, y, tileW * 0.5f, tileH * 0.5f, tileW, tileH, sx, sy, rot)
-                            }
-                            chunkCount++
-                        }
-                    }
-                }
-                val cacheId = cache.endCache()
-                if (chunkCount > 0) ids[cy * cxCount + cx] = cacheId
-            }
-        }
-        terrainSpriteCache = cache
-        terrainChunkIds = ids
-        terrainChunksX = cxCount
-        terrainChunksY = cyCount
-        terrainSpriteCacheBuildCount++
-    }
-
-    fun drawEntities(batch: SpriteBatch, frame: SandboxFrame, construction: ConstructionPreview? = null,
-        selectedIds: Set<String> = emptySet()) {
         val ctx = frameContext(frame)
         batch.color = Color.WHITE
         val trails = afterburnTrails.project(frame.observation, resources, ctx.unitsById)
         for (ti in 0 until trails.size) {
             val drawing = trails[ti]
             if (!ctx.viewportBounds.containsPoint(drawing.center.x, drawing.center.y, 96.0)) continue
-            val region = trailImages.getValue(requireNotNull(drawing.images.afterburnTrailImagePath))
+            val region = atlases.trailImages.getValue(requireNotNull(drawing.images.afterburnTrailImagePath))
             val size = drawing.images.drawSize(UnitImageSlot.AFTERBURN_TRAIL, region.regionWidth, region.regionHeight)
             val width = (size.width * projection.scale * drawing.scale).toFloat()
             val height = (size.height * projection.scale * drawing.scale).toFloat()
             batch.setColor(1f, 227f / 255f, 43f / 255f, drawing.alpha)
-            batch.draw(region, projection.x(drawing.center.x) - width / 2, projection.y(drawing.center.y) - height / 2,
-                width / 2, height / 2, width, height, 1f, 1f, -drawing.heading.toFloat())
+            batch.draw(
+                region,
+                projection.x(drawing.center.x) - width / 2,
+                projection.y(drawing.center.y) - height / 2,
+                width / 2,
+                height / 2,
+                width,
+                height,
+                1f,
+                1f,
+                -drawing.heading.toFloat(),
+            )
         }
         batch.color = Color.WHITE
         val scene = UnitSceneProjector.projectScene(ctx, resources, projection, selectedIds, cullOffscreen = true)
@@ -1081,8 +229,8 @@ class SandboxGraphics private constructor(
             batch.setColor(projected.tintR, projected.tintG, projected.tintB, projected.unitAlpha)
             val mechLegs = projected.mechLegs
             if (mechLegs.isNotEmpty()) {
-                val shaft = legs.getValue(unit.typeId)
-                val foot = feet.getValue(unit.typeId)
+                val shaft = atlases.legs.getValue(unit.typeId)
+                val foot = atlases.feet.getValue(unit.typeId)
                 val span = shaft.v2 - shaft.v
                 val footSize = definition.drawSize(UnitImageSlot.FOOT, foot.regionWidth, foot.regionHeight)
                 val fw = (footSize.width * projection.scale).toFloat()
@@ -1132,46 +280,24 @@ class SandboxGraphics private constructor(
                 }
             }
             if (projected.hasBack) {
-                backs[unit.typeId]?.let { back ->
+                atlases.backs[unit.typeId]?.let { back ->
                     val size = definition.drawSize(UnitImageSlot.BACK, back.regionWidth, back.regionHeight)
                     val bw = (size.width * projection.scale).toFloat()
                     val bh = (size.height * projection.scale).toFloat()
-                    batch.draw(
-                        back,
-                        projected.backX - bw / 2f,
-                        projected.backY - bh / 2f,
-                        bw / 2f,
-                        bh / 2f,
-                        bw,
-                        bh,
-                        1f,
-                        1f,
-                        projected.backRotation,
-                    )
+                    batch.draw(back, projected.backX - bw / 2f, projected.backY - bh / 2f, bw / 2f, bh / 2f, bw, bh, 1f, 1f, projected.backRotation)
                 }
             }
-            val corpse = if (!unit.alive) corpses[unit.typeId] else null
-            val region = corpse ?: units.getValue(unit.typeId)
+            val corpse = if (!unit.alive) atlases.corpses[unit.typeId] else null
+            val region = corpse ?: atlases.units.getValue(unit.typeId)
             val slot = if (corpse != null) UnitImageSlot.DEAD else UnitImageSlot.BODY
             val size = definition.drawSize(slot, region.regionWidth, region.regionHeight)
             val w = (size.width * projection.scale).toFloat()
             val h = (size.height * projection.scale).toFloat()
-            batch.draw(
-                region,
-                projected.bodyX - w / 2f,
-                projected.bodyY - h / 2f,
-                w / 2f,
-                h / 2f,
-                w,
-                h,
-                1f,
-                1f,
-                projected.bodyRotation,
-            )
+            batch.draw(region, projected.bodyX - w / 2f, projected.bodyY - h / 2f, w / 2f, h / 2f, w, h, 1f, 1f, projected.bodyRotation)
             val wingsAndDoors = projected.wingsAndDoors
             for (wi in 0 until wingsAndDoors.size) {
                 val part = wingsAndDoors[wi]
-                val wing = wings.getValue(unit.typeId to part.slot)
+                val wing = atlases.wings.getValue(unit.typeId to part.slot)
                 val wingSize = definition.drawSize(part.slot, wing.regionWidth, wing.regionHeight)
                 val ww = (wingSize.width * projection.scale).toFloat()
                 val wh = (wingSize.height * projection.scale).toFloat()
@@ -1180,50 +306,28 @@ class SandboxGraphics private constructor(
             val hoverArms = projected.hoverArms
             for (ai in 0 until hoverArms.size) {
                 val arm = hoverArms[ai]
-                val regionArm = wings[unit.typeId to arm.slot] ?: continue
+                val regionArm = atlases.wings[unit.typeId to arm.slot] ?: continue
                 val armSize = definition.drawSize(arm.slot, regionArm.regionWidth, regionArm.regionHeight)
                 val aw = (armSize.width * projection.scale).toFloat()
                 val ah = (armSize.height * projection.scale).toFloat()
                 batch.draw(regionArm, arm.x - aw / 2f, arm.y - ah / 2f, aw / 2f, ah / 2f, aw, ah, 1f, 1f, arm.rotation)
             }
             projected.rotor?.let { rotorPose ->
-                rotors[unit.typeId]?.let { rotor ->
+                atlases.rotors[unit.typeId]?.let { rotor ->
                     val rotorSize = definition.drawSize(UnitImageSlot.ROTOR, rotor.regionWidth, rotor.regionHeight)
                     val rw = (rotorSize.width * projection.scale).toFloat()
                     val rh = (rotorSize.height * projection.scale).toFloat()
-                    batch.draw(
-                        rotor,
-                        rotorPose.x - rw / 2f,
-                        rotorPose.y - rh / 2f,
-                        rw / 2f,
-                        rh / 2f,
-                        rw,
-                        rh,
-                        1f,
-                        1f,
-                        rotorPose.rotation,
-                    )
+                    batch.draw(rotor, rotorPose.x - rw / 2f, rotorPose.y - rh / 2f, rw / 2f, rh / 2f, rw, rh, 1f, 1f, rotorPose.rotation)
                 }
             }
             val turretsList = projected.turrets
             for (ti in 0 until turretsList.size) {
                 val drawing = turretsList[ti]
-                val turret = drawing.weaponName?.let { namedTurrets.getValue(unit.typeId to it) } ?: turrets.getValue(unit.typeId)
+                val turret = drawing.weaponName?.let { atlases.namedTurrets.getValue(unit.typeId to it) } ?: atlases.turrets.getValue(unit.typeId)
                 val turretSize = drawing.drawSize(turret.regionWidth, turret.regionHeight)
                 val tw = (turretSize.width * projection.scale).toFloat()
                 val th = (turretSize.height * projection.scale).toFloat()
-                batch.draw(
-                    turret,
-                    drawing.x - tw / 2f,
-                    drawing.y - th / 2f,
-                    tw / 2f,
-                    th / 2f,
-                    tw,
-                    th,
-                    1f,
-                    1f,
-                    drawing.rotation,
-                )
+                batch.draw(turret, drawing.x - tw / 2f, drawing.y - th / 2f, tw / 2f, th / 2f, tw, th, 1f, 1f, drawing.rotation)
             }
         }
 
@@ -1260,22 +364,11 @@ class SandboxGraphics private constructor(
                 for (i in 0 until batchOverlayScratch.size) {
                     val p = batchOverlayScratch[i]
                     val overlayPose = p.slotOverlay ?: continue
-                    val overlay = wings[p.unit.typeId to UnitImageSlot.SLOT_OVERLAY] ?: continue
+                    val overlay = atlases.wings[p.unit.typeId to UnitImageSlot.SLOT_OVERLAY] ?: continue
                     val overlaySize = p.definition.drawSize(UnitImageSlot.SLOT_OVERLAY, overlay.regionWidth, overlay.regionHeight)
                     val ow = (overlaySize.width * projection.scale).toFloat()
                     val oh = (overlaySize.height * projection.scale).toFloat()
-                    batch.draw(
-                        overlay,
-                        overlayPose.x - ow / 2f,
-                        overlayPose.y - oh / 2f,
-                        ow / 2f,
-                        oh / 2f,
-                        ow,
-                        oh,
-                        1f,
-                        1f,
-                        overlayPose.rotation,
-                    )
+                    batch.draw(overlay, overlayPose.x - ow / 2f, overlayPose.y - oh / 2f, ow / 2f, oh / 2f, ow, oh, 1f, 1f, overlayPose.rotation)
                 }
             }
         }
@@ -1285,13 +378,9 @@ class SandboxGraphics private constructor(
                 val layerUnits = scene.unitsByLayer[layer]
                 if (layerUnits.isEmpty()) continue
 
-                // Sub-pass A (no shader): all shadows in this visual layer batched together.
                 var hasShadows = false
                 for (i in 0 until layerUnits.size) {
-                    if (layerUnits[i].shadows.isNotEmpty()) {
-                        hasShadows = true
-                        break
-                    }
+                    if (layerUnits[i].shadows.isNotEmpty()) { hasShadows = true; break }
                 }
                 if (hasShadows) {
                     disablePlayerColor()
@@ -1299,8 +388,8 @@ class SandboxGraphics private constructor(
                         val p = layerUnits[i]
                         val shadowList = p.shadows
                         if (shadowList.isEmpty()) continue
-                        val shadow = shadows[p.unit.typeId] ?: continue
-                        val shadowTint = shadowAlphas[p.unit.typeId] ?: 1f
+                        val shadow = atlases.shadows[p.unit.typeId] ?: continue
+                        val shadowTint = atlases.shadowAlphas[p.unit.typeId] ?: 1f
                         if (shadowTint < 1f) {
                             batch.setColor(1f, 1f, 1f, p.unitAlpha * shadowTint)
                         } else {
@@ -1316,19 +405,13 @@ class SandboxGraphics private constructor(
                     }
                 }
 
-                // Sub-pass B (team-colored shader): non-attachment bodies/parts batched by ownerRgb,
-                // then selected chassis slot overlays, then attachment modules batched by ownerRgb.
                 drawSubPassBGroup(layerUnits, attachmentsOnly = false)
                 drawSubPassBGroup(layerUnits, attachmentsOnly = true)
 
-                // Sub-pass C (no shader): all weapon charge glows and directional/isotropic shields in this layer.
                 var hasOverlays = false
                 for (i in 0 until layerUnits.size) {
                     val p = layerUnits[i]
-                    if (p.chargeEffects.isNotEmpty() || p.shield != null) {
-                        hasOverlays = true
-                        break
-                    }
+                    if (p.chargeEffects.isNotEmpty() || p.shield != null) { hasOverlays = true; break }
                 }
                 if (hasOverlays) {
                     disablePlayerColor()
@@ -1339,7 +422,7 @@ class SandboxGraphics private constructor(
                             specialVisuals.drawProjectedChargeEffect(batch, charges[ci])
                         }
                         p.shield?.let { shieldProj ->
-                            specialVisuals.drawProjectedShield(batch, p.unit.typeId, p.definition, shieldProj, shields)
+                            specialVisuals.drawProjectedShield(batch, p.unit.typeId, p.definition, shieldProj, atlases.shields)
                         }
                     }
                 }
@@ -1361,7 +444,7 @@ class SandboxGraphics private constructor(
             val length = kotlin.math.hypot(endX - x, endY - y)
             if (!x.isFinite() || !y.isFinite() || !endX.isFinite() || !endY.isFinite() || !length.isFinite() || length == 0f) continue
             val images = drawing.images
-            val body = beamImages.getValue(requireNotNull(images.beamImagePath))
+            val body = atlases.beamImages.getValue(requireNotNull(images.beamImagePath))
             val size = images.drawSize(UnitImageSlot.BEAM, body.regionWidth, body.regionHeight)
             val width = (size.width * projection.scale).toFloat()
             val tileHeight = (size.height * projection.scale).toFloat()
@@ -1370,12 +453,12 @@ class SandboxGraphics private constructor(
             scratchRegion.setRegion(body.u, body.v + phase, body.u2, body.v + phase + length / tileHeight)
             val angle = Math.toDegrees(kotlin.math.atan2((endY - y).toDouble(), (endX - x).toDouble())).toFloat() - 90f
             batch.draw(scratchRegion, x - width / 2, y, width / 2, 0f, width, length, 1f, 1f, angle)
-            val startCap = beamImages.getValue(requireNotNull(images.beamStartImagePath))
+            val startCap = atlases.beamImages.getValue(requireNotNull(images.beamStartImagePath))
             val startSize = images.drawSize(UnitImageSlot.BEAM_START, startCap.regionWidth, startCap.regionHeight)
             val scw = (startSize.width * projection.scale).toFloat()
             val sch = (startSize.height * projection.scale).toFloat()
             batch.draw(startCap, x - scw / 2, y - sch / 2, scw, sch)
-            val endCap = beamImages.getValue(requireNotNull(images.beamEndImagePath))
+            val endCap = atlases.beamImages.getValue(requireNotNull(images.beamEndImagePath))
             val endSize = images.drawSize(UnitImageSlot.BEAM_END, endCap.regionWidth, endCap.regionHeight)
             val ecw = (endSize.width * projection.scale).toFloat()
             val ech = (endSize.height * projection.scale).toFloat()
@@ -1388,13 +471,13 @@ class SandboxGraphics private constructor(
                 PlacementState.BLOCKED -> batch.setColor(1f, .4f, .4f, .5f)
                 PlacementState.UNEXPLORED -> batch.setColor(1f, .85f, .4f, .5f)
             }
-            backs[preview.typeId]?.let { region ->
+            atlases.backs[preview.typeId]?.let { region ->
                 val size = definition.drawSize(UnitImageSlot.BACK, region.regionWidth, region.regionHeight)
                 val w = (size.width * projection.scale).toFloat()
                 val h = (size.height * projection.scale).toFloat()
                 batch.draw(region, projection.x(preview.position.x) - w / 2f, projection.y(preview.position.y) - h / 2f, w, h)
             }
-            units[preview.typeId]?.let { region ->
+            atlases.units[preview.typeId]?.let { region ->
                 val size = definition.drawSize(UnitImageSlot.BODY, region.regionWidth, region.regionHeight)
                 val w = (size.width * projection.scale).toFloat()
                 val h = (size.height * projection.scale).toFloat()
@@ -1422,7 +505,6 @@ class SandboxGraphics private constructor(
         shapes.circle(projection.x(center.x), projection.y(center.y), radius, 32)
     }
 
-    /** Draws a subtle translucent rust fill under area-targeted cursor previews (e.g. nuclear blast radius, Spec §8.2). */
     fun drawGroundActionAreaFill(shapes: ShapeRenderer, preview: GroundActionPreview) {
         if (preview.areaRadius <= 0.0) return
         val x = projection.x(preview.position.x)
@@ -1441,9 +523,31 @@ class SandboxGraphics private constructor(
         shapes.end()
     }
 
-    fun drawOverlay(shapes: ShapeRenderer, frame: SandboxFrame, selectedIds: Set<String>, box: Pair<Position, Position>? = null,
-                    construction: ConstructionPreview? = null, groundAction: GroundActionPreview? = null,
-                    primaryId: String? = null, drawLegacyRallyAndPatrol: Boolean = true) {
+    fun drawHealthBarFills(
+        shapes: ShapeRenderer,
+        frame: SandboxFrame,
+        selectedIds: Set<String>,
+        alwaysShowHealthBars: Boolean = false,
+    ) {
+        overlayRenderer.drawHealthBarFills(
+            shapes = shapes,
+            context = frameContext(frame),
+            selectedIds = selectedIds,
+            alwaysShowHealthBars = alwaysShowHealthBars,
+        )
+    }
+
+    fun drawOverlay(
+        shapes: ShapeRenderer,
+        frame: SandboxFrame,
+        selectedIds: Set<String>,
+        box: Pair<Position, Position>? = null,
+        construction: ConstructionPreview? = null,
+        groundAction: GroundActionPreview? = null,
+        primaryId: String? = null,
+        drawLegacyRallyAndPatrol: Boolean = true,
+        alwaysShowHealthBars: Boolean = false,
+    ) {
         overlayRenderer.drawOverlay(
             shapes = shapes,
             context = frameContext(frame),
@@ -1453,168 +557,33 @@ class SandboxGraphics private constructor(
             groundAction = groundAction,
             primaryId = primaryId,
             drawLegacyRallyAndPatrol = drawLegacyRallyAndPatrol,
+            alwaysShowHealthBars = alwaysShowHealthBars,
         )
     }
 
-    fun drawFlameEffects(shapes: ShapeRenderer, frame: SandboxFrame) {
+    fun drawFlameEffects(shapes: ShapeRenderer, frame: SandboxFrame) =
         overlayRenderer.drawFlameEffects(shapes, frameContext(frame))
-    }
 
-    private fun ensureMinimapSync(): MinimapTextureSync = minimapSync ?: MinimapTextureSync(
-        widthTiles = resources.widthTiles,
-        heightTiles = resources.heightTiles,
-        visualLayers = resources.visualLayers,
-        tileColors = tileAverageColors,
-        resourcePoolFlags = resourcePoolFlags,
-    ).also { minimapSync = it }
-
-    private fun syncMinimapTexture(frame: SandboxFrame): Texture? {
-        val w = resources.widthTiles
-        val h = resources.heightTiles
-        if (w <= 0 || h <= 0) return null
-        val pixmap = minimapPixmap ?: Pixmap(w, h, Pixmap.Format.RGBA8888).also {
-            it.blending = Pixmap.Blending.None
-            it.setColor(0f, 0f, 0f, 1f)
-            it.fill()
-            minimapPixmap = it
-        }
-        val syncer = ensureMinimapSync()
-        val dirty = syncer.sync(frame) { col, row, rgba ->
-            pixmap.drawPixel(col, row, rgba)
-        }
-        val tex = minimapTexture
-        if (tex == null) {
-            return Texture(pixmap).also {
-                it.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest)
-                owned += it
-                minimapTexture = it
-            }
-        }
-        if (dirty) {
-            tex.draw(pixmap, 0, 0)
-        }
-        return tex
-    }
-
-    fun drawMinimap(shapes: ShapeRenderer, frame: SandboxFrame, batch: SpriteBatch? = null) {
-        val area = minimap.area
-        val well = minimapWellArea
-        if (batch != null) {
-            // Opaque black well backdrop (HUD Spec §6: letterboxed when map aspect exceeds [0.5, 1.0])
-            shapes.begin(ShapeRenderer.ShapeType.Filled)
-            shapes.color = Color.BLACK
-            shapes.rect(well.left.toFloat(), well.bottom.toFloat(), well.width.toFloat(), well.height.toFloat())
-            shapes.end()
-            val tex = syncMinimapTexture(frame)
-            if (tex != null) {
-                batch.begin()
-                batch.color = Color.WHITE
-                batch.draw(tex, area.left.toFloat(), area.bottom.toFloat(), area.width.toFloat(), area.height.toFloat())
-                batch.end()
-            }
-            shapes.begin(ShapeRenderer.ShapeType.Filled)
-            val units = frame.observation.units
-            var lastRgb = Int.MIN_VALUE
-            for (i in 0 until units.size) {
-                val unit = units[i]
-                if (!unit.alive || unit.attachment != null) continue
-                val rgb = resources.playerColorRgb(unit.ownerPlayerId)
-                if (rgb != lastRgb) {
-                    shapes.setColor(
-                        ((rgb ushr 16) and 0xFF) / 255f,
-                        ((rgb ushr 8) and 0xFF) / 255f,
-                        (rgb and 0xFF) / 255f,
-                        1f,
-                    )
-                    lastRgb = rgb
-                }
-                shapes.rect(minimap.x(unit.position.x) - 2f, minimap.y(unit.position.y) - 2f, 4f, 4f)
-            }
-        } else {
-            val view = minimap.frame(frame)
-            shapes.begin(ShapeRenderer.ShapeType.Filled)
-            shapes.color = Color.BLACK
-            shapes.rect(area.left.toFloat(), area.bottom.toFloat(), area.width.toFloat(), area.height.toFloat())
-            val width = (area.width / resources.widthTiles).toFloat()
-            val height = (area.height / resources.heightTiles).toFloat()
-            for (cell in view.terrain) {
-                if (!cell.known) continue
-                val index = cell.row * resources.widthTiles + cell.column
-                val rgba = TerrainTileColorSampler.compositeCellRgb(
-                    cellIndex = index,
-                    groundGid = cell.gid ?: 0,
-                    visualLayers = resources.visualLayers,
-                    tileColors = tileAverageColors,
-                    isResourcePool = index in resourcePoolFlags.indices && resourcePoolFlags[index],
-                )
-                val finalRgba = if (cell.visible) rgba else TerrainTileColorSampler.darkenRgba(rgba, 0.45f)
-                shapes.setColor(
-                    ((finalRgba ushr 24) and 0xFF) / 255f,
-                    ((finalRgba ushr 16) and 0xFF) / 255f,
-                    ((finalRgba ushr 8) and 0xFF) / 255f,
-                    1f,
-                )
-                shapes.rect(minimap.x(cell.column.toDouble() * resources.tileWidth),
-                    minimap.y((cell.row + 1.0) * resources.tileHeight), width, height)
-            }
-            for (unit in view.units) {
-                val rgb = resources.playerColorRgb(unit.owner)
-                shapes.setColor(
-                    ((rgb ushr 16) and 0xFF) / 255f,
-                    ((rgb ushr 8) and 0xFF) / 255f,
-                    (rgb and 0xFF) / 255f,
-                    1f,
-                )
-                shapes.rect(minimap.x(unit.position.x) - 2f, minimap.y(unit.position.y) - 2f, 4f, 4f)
-            }
-        }
-        shapes.end()
-        shapes.begin(ShapeRenderer.ShapeType.Line)
-        val bfRight = projection.mapArea.left + (projection.mapArea.width - projection.sidebarRightInset.coerceAtLeast(0.0)).coerceAtLeast(1.0)
-        val topLeft = checkNotNull(projection.clippedWorld(projection.mapArea.left, projection.mapArea.bottom + projection.mapArea.height))
-        val bottomRight = checkNotNull(projection.clippedWorld(bfRight, projection.mapArea.bottom))
-        val vx1 = minimap.x(topLeft.x).coerceIn(area.left.toFloat() + 1f, (area.left + area.width).toFloat() - 2f)
-        val vx2 = minimap.x(bottomRight.x).coerceIn(vx1 + 1f, (area.left + area.width).toFloat() - 1f)
-        val vy1 = minimap.y(bottomRight.y).coerceIn(area.bottom.toFloat() + 1f, (area.bottom + area.height).toFloat() - 2f)
-        val vy2 = minimap.y(topLeft.y).coerceIn(vy1 + 1f, (area.bottom + area.height).toFloat() - 1f)
-        shapes.setColor(0.95f, 0.98f, 0.96f, 1f)
-        shapes.rect(vx1, vy1, vx2 - vx1, vy2 - vy1)
-        shapes.end()
-    }
+    fun drawMinimap(shapes: ShapeRenderer, frame: SandboxFrame, batch: SpriteBatch? = null) =
+        minimapRenderer.drawMinimap(shapes, frame, batch)
 
     override fun close() {
         var failure: Exception? = null
-        owned.forEach { texture ->
-            try { texture.dispose() } catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
+        fun record(err: Exception?) {
+            if (err == null) return
+            val existing = failure
+            if (existing == null) failure = err else existing.addSuppressed(err)
         }
-        unitAtlas?.let { atlas ->
-            try { atlas.dispose() } catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
-        }
-        iconAtlas?.let { atlas ->
-            try { atlas.dispose() } catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
-        }
-        unitAtlas = null; iconAtlas = null
-        unitAtlasPageCount = 0; iconAtlasPageCount = 0; standaloneEntityTextureCount = 0; shadowPixmapDecodeCount = 0
-        minimapPixmap?.let { pm ->
-            try { pm.dispose() } catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
-        }
-        fogMaskPixmap?.let { pm ->
-            try { pm.dispose() } catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
-        }
+        record(atlases.dispose())
+        record(minimapRenderer.dispose())
+        record(terrainRenderer.dispose())
         playerColorShader?.let { sp ->
-            try { sp.dispose() } catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
+            try { sp.dispose() } catch (error: Exception) { record(error) }
         }
-        terrainSpriteCache?.let { sc ->
-            try { sc.dispose() } catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
-        }
-        terrainSpriteCache = null; terrainCacheBuilt = false; terrainChunkIds = IntArray(0); terrainSpriteCacheBuildCount = 0
         playerColorShader = null
-        minimapPixmap = null; minimapTexture = null; minimapSync = null
-        fogMaskPixmap = null; fogMaskTexture = null
         cachedFrameContext = null
-        owned.clear(); tiles.clear(); tileAverageColors.clear(); loadedTerrainTextureCount = 0
-        units.clear(); compositeUnitIcons.clear(); turrets.clear(); namedTurrets.clear(); corpses.clear(); backs.clear()
-        legs.clear(); feet.clear(); overlayRenderer.clear(); specialVisuals.clear()
+        overlayRenderer.clear()
+        specialVisuals.clear()
         failure?.let { throw it }
     }
 }

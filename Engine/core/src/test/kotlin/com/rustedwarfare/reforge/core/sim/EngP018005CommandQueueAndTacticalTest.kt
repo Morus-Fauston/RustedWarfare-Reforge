@@ -366,7 +366,7 @@ class EngP018005CommandQueueAndTacticalTest {
             assertIs<ActionResult.Accepted>(ctx.submit(GuardAction("g-assist", "p1", "assist-builder", targetUnitId = "lead-builder", world = ctx.world)))
             assertIs<ActionResult.Accepted>(ctx.submit(GuardAction("g-escort", "p1", "escort-tank", targetUnitId = "lead-builder", world = ctx.world)))
 
-            val escortAlertRadius = ctx.commands.guardAlertRadius(ctx.units.getValue("escort-tank"), ctx.currentScenario!!.map)
+            val escortAlertRadius = ctx.tacticalTasks.guardAlertRadius(ctx.units.getValue("escort-tank"), ctx.currentScenario!!.map)
             // Make enemy kiter flee east to (950, 340) so escort-tank chases up to alertRadius of lead-builder and then pulls back!
             assertIs<ActionResult.Accepted>(ctx.submit(MoveAction("kite-east", "p2", "kiter", Position(950.0, 340.0), ctx.world)))
 
@@ -433,8 +433,8 @@ class EngP018005CommandQueueAndTacticalTest {
             assertIs<ActionResult.Accepted>(ctx.submit(GuardAction("g-ground-builder", "p1", "anchor-builder", target = builderAnchor, world = ctx.world)))
 
             val tankUnit = ctx.units.getValue("anchor-tank")
-            val alertR = ctx.commands.guardAlertRadius(tankUnit, ctx.currentScenario!!.map)
-            val leashR = ctx.commands.guardLeashRadius(tankUnit, ctx.currentScenario!!.map)
+            val alertR = ctx.tacticalTasks.guardAlertRadius(tankUnit, ctx.currentScenario!!.map)
+            val leashR = ctx.tacticalTasks.guardLeashRadius(tankUnit, ctx.currentScenario!!.map)
             assertEquals(alertR + 160.0, leashR, 1e-6)
 
             // Bait kites east to (1140, 500), pulling anchor-tank past leashRadius and triggering smooth pullback to anchor!

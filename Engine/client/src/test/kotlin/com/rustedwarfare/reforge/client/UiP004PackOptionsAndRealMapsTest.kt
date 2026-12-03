@@ -254,14 +254,16 @@ class UiP004PackOptionsAndRealMapsTest {
         val tacticalBuf = OutGameMapPreviewRenderer.renderTacticalRgbaBuffer(entries[0].mapDefinition, 128, 128, UiTheme.DEFAULT)
         assertEquals(128 * 128, tacticalBuf.size)
 
-        // Verify uncustomized SkirmishLobbyState adapts default seat count cleanly between 4P/10P and 2P maps
-        val lobbyState = SkirmishLobbyState(initialMap = entries[2]) // 10P -> 4 default seats
-        assertEquals(4, lobbyState.seats.size)
+        // Verify uncustomized SkirmishLobbyState uses 1v1 out-of-the-box default (`ENG-P024-009`) and preserves user-added seats
+        val lobbyState = SkirmishLobbyState(initialMap = entries[2]) // 10P -> 2 default seats (1v1)
+        assertEquals(2, lobbyState.seats.size)
         lobbyState.selectMapEntry(entries[0]) // 2P -> 2 default seats (`Beach landing · 2P`)
         assertEquals(2, lobbyState.seats.size)
         assertEquals(2, lobbyState.availableSpawnCount)
-        lobbyState.addAiSeat() // Now user customized to 3 seats -> preserved on subsequent map switch
-        lobbyState.selectMapEntry(entries[1])
+        lobbyState.selectMapEntry(entries[1]) // 4P -> still 2 default seats until user customizes
+        assertEquals(2, lobbyState.seats.size)
+        assertNotNull(lobbyState.addAiSeat()) // Now user customized to 3 seats -> preserved on subsequent map switch
+        lobbyState.selectMapEntry(entries[2])
         assertEquals(3, lobbyState.seats.size)
     }
 

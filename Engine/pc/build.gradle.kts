@@ -65,6 +65,11 @@ tasks.test {
         "repo.root",
         System.getProperty("repo.root") ?: repoRoot.absolutePath,
     )
+    System.getProperties().stringPropertyNames()
+        .filter { it.startsWith("eng.p024.") || it.startsWith("eng.p023.") }
+        .forEach { key ->
+            System.getProperty(key)?.takeIf { it.isNotBlank() }?.let { systemProperty(key, it) }
+        }
 }
 
 // Self-owned, paired scene inputs travel with the installed PC application.

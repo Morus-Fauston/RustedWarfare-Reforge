@@ -233,7 +233,7 @@ class PublicSelectionTest(unittest.TestCase):
             ci=repo/'SimulationTest/ci';ci.mkdir(parents=True,exist_ok=True)
             for name in ('public_check.py','public_distribution.py','development_check.py','python_check.py','public_scenarios.py'):
                 shutil.copyfile(REPO/'SimulationTest/ci'/name,ci/name)
-            for name in ('workflow.py','workflow_inputs.py'):
+            for name in ('workflow.py','workflow_inputs.py','host_memory_limits.py'):
                 shutil.copyfile(REPO/'SimulationTest/tools'/name,repo/'SimulationTest/tools'/name)
             (ci/'test_owned_lock.py').write_text(
                 'import pathlib,sys,unittest\n'
@@ -779,6 +779,9 @@ class PublicSelectionTest(unittest.TestCase):
             copied = repo / 'SimulationTest/ci/public_check.py'
             copied.parent.mkdir(parents=True)
             shutil.copyfile(entry, copied)
+            copied_limits = repo / 'SimulationTest/tools/host_memory_limits.py'
+            copied_limits.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(Path(__file__).resolve().parents[1] / 'tools' / 'host_memory_limits.py', copied_limits)
             registry = repo / 'SimulationTest/public/suites'
             registry.mkdir(parents=True)
             for filename in ('scenario.json', 'contract.json'):
