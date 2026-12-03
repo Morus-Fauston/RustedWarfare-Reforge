@@ -923,6 +923,7 @@ class SimulationContext internal constructor(
                 UnitAttachments.settleLifecycle(steps.current, currentScenario)
                 missileTargets = missileTargets?.refresh(orderedUnits())
                 matchRules.evaluateStepRules(step.stepIndex, candidate.state.simulationTime + step.delta)
+                BattlefieldWreckRules.pruneWrecks(steps.current, step.stepIndex)
                 if (planningSlices != null) {
                     candidate.planningWorkSample = PlanningWorkSample(
                         step.stepIndex,

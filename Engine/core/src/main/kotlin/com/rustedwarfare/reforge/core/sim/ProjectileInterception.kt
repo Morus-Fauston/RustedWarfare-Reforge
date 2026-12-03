@@ -67,9 +67,9 @@ internal object ProjectileInterception {
             val ground = shot.nuclearTarget ?: continue
             if (!isInFlight(shot) || shot.height.toFloat() <= profile.minimumHeight) continue
             if (isReserved(projectiles, shot.objectId)) continue
-            val source = units[shot.sourceUnitId]
-            if (source != null && (source.ownerPlayerId == unit.ownerPlayerId ||
-                    team != null && CombatTargetQuery.teamId(source, players) == team)
+            val sourceOwner = shot.sourceOwnerId ?: units[shot.sourceUnitId]?.ownerPlayerId
+            if (sourceOwner != null && (sourceOwner == unit.ownerPlayerId ||
+                    team != null && players.firstOrNull { it.playerId == sourceOwner }?.teamId == team)
             ) continue
             if (GroundMath.square(x, y, shot.position.x.toFloat(), shot.position.y.toFloat()) < trackSq &&
                 GroundMath.square(x, y, ground.x.toFloat(), ground.y.toFloat()) < landSq

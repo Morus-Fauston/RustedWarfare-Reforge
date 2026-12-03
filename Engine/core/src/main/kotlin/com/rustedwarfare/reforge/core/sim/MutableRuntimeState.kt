@@ -430,12 +430,17 @@ internal data class MutableUnit(
         builderRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
         attachmentRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
         specialRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
-        val clonedCombat = combat?.copy()
-        val clonedNamed = namedWeaponSlots?.let { weapons ->
-            Array(weapons.size) { i ->
-                val state = weapons[i]
-                if (state === combat) checkNotNull(clonedCombat) else state.copy()
+        val isAlive = alive
+        val clonedCombat = if (isAlive) combat?.copy() else combat
+        val clonedNamed = if (isAlive) {
+            namedWeaponSlots?.let { weapons ->
+                Array(weapons.size) { i ->
+                    val state = weapons[i]
+                    if (state === combat) checkNotNull(clonedCombat) else state.copy()
+                }
             }
+        } else {
+            namedWeaponSlots
         }
         return copy(
             combat = clonedCombat,

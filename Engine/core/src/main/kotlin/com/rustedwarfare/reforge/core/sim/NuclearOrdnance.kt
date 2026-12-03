@@ -184,6 +184,7 @@ internal object NuclearOrdnance {
             99999.0, Position(0.0, 0.0), 0f, .1, 123.0, height = unit.height, nonDeflectable = true,
             sourceWeaponName = "siloTop", nuclearTarget = checkNotNull(work.target),
             acceleration = LinearProjectileAcceleration(2.7, .02), ballistic = CustomBallisticProfile(80f, 110f),
-            appearance = ProjectileAppearance.NUCLEAR, alwaysVisibleInFog = true, nukeTagged = true)
+            appearance = ProjectileAppearance.NUCLEAR, alwaysVisibleInFog = true, nukeTagged = true,
+            sourceOwnerId = unit.ownerPlayerId)
     }
 }

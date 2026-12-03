@@ -100,6 +100,7 @@ internal data class StepState(
     var blueprintPool: ConstructionBlueprintPool = ConstructionBlueprintPool.EMPTY,
     var destroyedBuildingLog: DestroyedBuildingLog = DestroyedBuildingLog.EMPTY,
     var lastScheduledBlueprintRevision: Long = -1L,
+    var wreckDeathSteps: MutableMap<String, Long> = linkedMapOf(),
 ) {
     fun fork(planningRollback: PathSearchRollback, recycleFrom: StepState? = null): StepState {
         val nextEpoch = forkEpoch + 1L
@@ -207,6 +208,7 @@ internal data class StepState(
             pathDiagnostics = pathDiagnostics?.toMutableList(),
             pendingKnowledgeDiscoveries = forkedDiscoveries,
             matchRuntime = matchRuntime?.fork(),
+            wreckDeathSteps = reuseMap(recycleFrom?.wreckDeathSteps, wreckDeathSteps) { LinkedHashMap(wreckDeathSteps.size * 2 + 4) },
             // Motion samples are staged separately and appended only on successful publication.
             // Do not recopy the already committed, potentially long diagnostic history per step.
             // Vision source counts and knowledge blocks are immutable; sharing them is a fork.
@@ -276,6 +278,7 @@ internal data class StepState(
         blueprintPool = ConstructionBlueprintPool.EMPTY
         destroyedBuildingLog = DestroyedBuildingLog.EMPTY
         lastScheduledBlueprintRevision = -1L
+        wreckDeathSteps.clear()
     }
 
     fun validate(input: Scenario) {

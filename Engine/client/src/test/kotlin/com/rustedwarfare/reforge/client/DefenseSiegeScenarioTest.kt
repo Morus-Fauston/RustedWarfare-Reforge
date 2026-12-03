@@ -99,7 +99,7 @@ class DefenseSiegeScenarioTest {
                 // T1 extractor pays 8 each 40 ticks: even a zero balance funds 1200 within 6040 ticks.
                 await("surviving income funds point defense", 6040) { s.observation.credits!! >= 1200.0 }
                 val shield = build("laserDefence", Position(450.0, 110.0))
-                assertFalse(unit("h").alive)
+                assertTrue(s.observation.units.none { it.unitId == "h" && it.alive })
                 assertTrue(unit(worker).alive && unit(extractor).alive && unit(factory).alive && unit(shield).alive)
                 assertEquals(12, observedEnemyDeaths.size)
                 assertTrue(s.observation.credits!! >= 0.0)

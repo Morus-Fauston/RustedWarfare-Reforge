@@ -1,3 +1,9 @@
+v0.8.12 (2026-12-03 23:03)
+  优化: 新增 BattlefieldWreckRules 落地战场残骸 45 秒（2700 步）确定性衰减与全图并发 150 具 FIFO 硬上限（按死亡步序与 unitId 升序淘汰，彻底解耦 DestroyedBuildingLog 且保护携乘客/附件残骸，驱逐时同步清理辅助映射）；CombatSimulation/NuclearOrdnance/PointDefense/ProjectileInterception 补齐 sourceOwnerId 空安全回退并在 addScoutPayload 对死单位执行 namedWeaponSlots/combat COW 隔离，MutableUnit.forkCopy 免深拷贝复用死单位冻结武器态，UnitObservation 透传 diedAtStep 并由客户端 UnitSceneProjector 在最后 5 秒线性淡出；AiReachabilityAndGeometry 与 AiTacticalSquadCoordinator 新增单步连通分量/不可达目标缓存及代表去重，TacticalTaskDriver 对跨海断连 ATTACK_PURSUIT 启用 50 步退避且在 CommandDispatcher 与非追击/卸载/守卫返航路径清零与隔离，MovePlanning 新增已知格跨水断连快径阻断全岸泛洪
+  技术: 新增 EngP025001WreckDecayAndCrossSeaPerformanceTest（8 项核心回归，含同拍 unitId 升序 FIFO、死单位 ScoutPayload COW 原子回滚保真、跨海退避不误伤 UnloadAction/GUARD 返航与同种子 SHA-256 一致）与 EngP025001WreckFadeProjectorTest，同步 HeavyMechFactoryLifecycleTest/DefenseSiegeScenarioTest/PhaseFiveSandboxTest 45s 衰减基线；Shore to Shore 4 AI 45,000 步对照实测峰值残骸 206->20（-90.3%）、后段单步观测均值 0.172ms->0.084ms（-51.2%）、后段单步模拟 P95 1.319ms->1.017ms（-22.9%）；通过全量 :core:test、:client:test、NavigationModuleArchitectureGuardTest、dev-ab（15/15 零漂移）及双根 workspace_layout.py，经独立全新上下文非作者代码整审返修复核 APPROVE（0 Blocking）
+
+====
+
 v0.8.11 (2026-12-03 19:48)
   新增: 新增 Windows 64 位绿色便携版一键打包工具 Decompile/tools/package_portable_windows.py 与批处理入口 Decompile/tools/一键打包绿色版.bat，自动串联 :pc:installDist、jlink 裁剪最小 Java 25 运行时、便携启动器与 --zip/--smoke-test 异地真 GL 冒烟校验；默认生成不含原版资产的公开占位绿色版，支持通过 --original-assets 或 REFORGE_ORIGINAL_ASSETS/常见 Steam 目录探测（可传 --public 强制公开版）生成私有内测绿色版
   文档: 更新 AGENTS.md 补充可视化报告、架构评估与审计汇报统一写 .md（配 Mermaid）、禁止写 .html 的 GOV-10 约束；更新 CONTEXT.md 补齐离线观战席、战略 AI、战略 AI 禁用、近矿礼让、待建蓝图、复合蓝图模板、已毁建筑残迹、全局建造面板、移动端键鼠自动接管与单位能力自省共 10 项领域术语

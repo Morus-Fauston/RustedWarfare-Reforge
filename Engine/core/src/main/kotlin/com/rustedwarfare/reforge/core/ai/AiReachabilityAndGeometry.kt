@@ -14,10 +14,70 @@ import kotlin.math.max
  * (`ENG-P024-002` / `ADR-020`).
  */
 internal class AiReachabilityAndGeometry {
+    private data class UnreachableCacheKey(
+        val moveType: MovementType,
+        val componentId: Int,
+        val targetCol: Int,
+        val targetRow: Int,
+        val fogCoastal: Boolean,
+    )
+
     private val factoryExitWaitSinceStep = LinkedHashMap<String, Long>()
+    private var cacheStepIndex: Long = Long.MIN_VALUE
+    private val stepNavCache = java.util.EnumMap<MovementType, com.rustedwarfare.reforge.core.navigation.AuthorizedNavigationTerrain>(MovementType::class.java)
+    private val stepUnitCompCache = HashMap<String, Int>(64)
+    private val stepUnreachableCache = HashSet<UnreachableCacheKey>(128)
+    internal var lastStepSnapRingScans: Int = 0
+        private set
+
+    fun beginStep(stepIndex: Long) {
+        cacheStepIndex = stepIndex
+        stepNavCache.clear()
+        stepUnitCompCache.clear()
+        stepUnreachableCache.clear()
+        lastStepSnapRingScans = 0
+    }
+
+    private fun ensureStepCache(stepIndex: Long) {
+        if (cacheStepIndex != stepIndex) {
+            beginStep(stepIndex)
+        }
+    }
 
     fun reset() {
         factoryExitWaitSinceStep.clear()
+        cacheStepIndex = Long.MIN_VALUE
+        stepNavCache.clear()
+        stepUnitCompCache.clear()
+        stepUnreachableCache.clear()
+        lastStepSnapRingScans = 0
+    }
+
+    fun resolveUnitComponentId(
+        context: AiMatchContext,
+        observation: PlayerObservation,
+        unit: UnitObservation,
+    ): Int {
+        ensureStepCache(observation.stepIndex)
+        stepUnitCompCache[unit.unitId]?.let { return it }
+        val def = context.unitDefinitions[unit.typeId]
+        val moveType = def?.movement?.type ?: return 0
+        if (moveType == MovementType.AIR || moveType == MovementType.OVER_CLIFF_WATER) {
+            stepUnitCompCache[unit.unitId] = AIR_COMPONENT_ID
+            return AIR_COMPONENT_ID
+        }
+        val w = observation.mapWidthTiles
+        val h = observation.mapHeightTiles
+        val tw = observation.tileWidth
+        val th = observation.tileHeight
+        if (w <= 0 || h <= 0 || tw <= 0 || th <= 0) return 0
+        val nav = stepNavCache.getOrPut(moveType) { context.navigationTerrain(moveType) }
+        val rawUCol = AiDomainProfile.worldToCol(unit.position.x, tw, w)
+        val rawURow = AiDomainProfile.worldToRow(unit.position.y, th, h)
+        val anchor = resolvePassableUnitAnchorCell(nav, rawUCol, rawURow, w, h)
+        val compId = if (anchor != null) nav.componentId(anchor.first, anchor.second, 1) else 0
+        stepUnitCompCache[unit.unitId] = compId
+        return compId
     }
 
     fun pruneDeadUnits(ownAliveIds: Set<String>) {
@@ -46,6 +106,7 @@ internal class AiReachabilityAndGeometry {
         unit: UnitObservation,
         desiredTarget: Position,
     ): Position? {
+        ensureStepCache(observation.stepIndex)
         val def = context.unitDefinitions[unit.typeId] ?: return null
         val moveType = def.movement.type
         val w = observation.mapWidthTiles
@@ -62,12 +123,11 @@ internal class AiReachabilityAndGeometry {
             return clamped
         }
 
-        val rawUCol = AiDomainProfile.worldToCol(unit.position.x, tw, w)
-        val rawURow = AiDomainProfile.worldToRow(unit.position.y, th, h)
+        val compId = resolveUnitComponentId(context, observation, unit)
+        if (compId <= 0) return null
         val tCol = AiDomainProfile.worldToCol(clamped.x, tw, w)
         val tRow = AiDomainProfile.worldToRow(clamped.y, th, h)
-        val nav = context.navigationTerrain(moveType)
-        val (uCol, uRow) = resolvePassableUnitAnchorCell(nav, rawUCol, rawURow, w, h) ?: return null
+        val nav = stepNavCache.getOrPut(moveType) { context.navigationTerrain(moveType) }
         val unitRadius = def.radius.coerceIn(6.0, 28.0)
 
         // For naval units targeting an unexplored black-fog cell behind a known island shoreline, snap to the nearest
@@ -76,17 +136,27 @@ internal class AiReachabilityAndGeometry {
             !observation.isCellKnown(tCol, tRow) &&
             !nav.allowsSegment(unit.position, clamped, 0.0)
 
-        if (!fogCoastalSnapRequired && !nav.isBlocked(tCol, tRow) && nav.isConnected(uCol, uRow, tCol, tRow, 1)) {
+        if (!fogCoastalSnapRequired && !nav.isBlocked(tCol, tRow) && nav.componentId(tCol, tRow, 1) == compId) {
             return clamped
         }
+
+        val negKey = UnreachableCacheKey(moveType, compId, tCol, tRow, fogCoastalSnapRequired)
+        if (negKey in stepUnreachableCache) return null
 
         // Select the Euclidean-nearest reachable cell within `maxSnapRing` (16 tiles for coastal naval bombardment,
         // 8 tiles for ground/hover). Always prefer already-explored passable cells (`requireKnown = true`) first so
         // snapping off a blocked coastal/inland building never picks unexplored black-fog land on the far side of an island!
+        lastStepSnapRingScans++
         val maxSnapRing = if (moveType == MovementType.WATER) 16 else 8
         val weaponRange = context.unitIntrospections[unit.typeId]?.effectiveMaxAttackRange ?: 180.0
+        val comfortableReachSq = max(120.0, weaponRange - 35.0).let { it * it }
+        val minRow = max(0, tRow - maxSnapRing)
+        val maxRow = kotlin.math.min(h - 1, tRow + maxSnapRing)
+        val minCol = max(0, tCol - maxSnapRing)
+        val maxCol = kotlin.math.min(w - 1, tCol + maxSnapRing)
 
-        for (requireKnown in listOf(true, false)) {
+        for (pass in 0..1) {
+            val requireKnown = pass == 0
             if (!requireKnown && fogCoastalSnapRequired) break
             var bestClearPos: Position? = null
             var bestClearTargetDistSq = Double.POSITIVE_INFINITY
@@ -95,14 +165,16 @@ internal class AiReachabilityAndGeometry {
             var bestShoreTargetDistSq = Double.POSITIVE_INFINITY
             var bestShoreUnitDistSq = Double.POSITIVE_INFINITY
 
-            for (dy in -maxSnapRing..maxSnapRing) {
-                val nr = tRow + dy
-                if (nr !in 0 until h) continue
-                for (dx in -maxSnapRing..maxSnapRing) {
-                    val nc = tCol + dx
-                    if (nc !in 0 until w) continue
-                    if (requireKnown && !observation.isCellKnown(nc, nr)) continue
-                    if (nav.isBlocked(nc, nr) || !nav.isConnected(uCol, uRow, nc, nr, 1)) continue
+            for (nr in minRow..maxRow) {
+                for (nc in minCol..maxCol) {
+                    val known = observation.isCellKnown(nc, nr)
+                    // Pass 0 scans known cells; pass 1 scans ONLY unknown cells since known cells were already exhausted.
+                    if (requireKnown) {
+                        if (!known) continue
+                    } else {
+                        if (known) continue
+                    }
+                    if (nav.isBlocked(nc, nr) || nav.componentId(nc, nr, 1) != compId) continue
 
                     val cx = nc * tw + tw * 0.5
                     val cy = nr * th + th * 0.5
@@ -129,14 +201,14 @@ internal class AiReachabilityAndGeometry {
                 }
             }
 
-            if (bestClearPos != null) {
-                val comfortableReach = max(120.0, weaponRange - 35.0)
-                if (bestClearTargetDistSq <= comfortableReach * comfortableReach || bestShorePos == null) {
-                    return bestClearPos
-                }
+            if (bestClearPos != null && (bestClearTargetDistSq <= comfortableReachSq || bestShorePos == null)) {
+                return bestClearPos
             }
-            if (bestShorePos != null) return bestShorePos
+            if (bestShorePos != null) {
+                return bestShorePos
+            }
         }
+        stepUnreachableCache.add(negKey)
         return null
     }
 
@@ -314,5 +386,6 @@ internal class AiReachabilityAndGeometry {
 
     companion object {
         const val CONTACT_BUCKET_WORLD: Double = 160.0
+        const val AIR_COMPONENT_ID: Int = -1
     }
 }

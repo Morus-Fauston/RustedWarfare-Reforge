@@ -675,6 +675,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                     unit.alive && unit.constructionWorking && (it.kind == UnitTaskKind.CONSTRUCT || it.kind == UnitTaskKind.RECLAIM) &&
                         stateUnits[it.targetUnitId]?.alive == true
                 }?.targetUnitId,
+                diedAtStep = if (!unit.alive) capturedState.wreckDeathSteps[unit.unitId] else null,
             )
         }
 

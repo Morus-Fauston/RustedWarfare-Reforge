@@ -119,6 +119,7 @@ class AiTacticalSquadCoordinator(
         stepContext: AiStepExecutionContext?,
     ) {
         val nowStep = observation.stepIndex
+        reachability.beginStep(nowStep)
         val defs = context.unitDefinitions
         val partition = stepContext?.unitPartition ?: fallbackUnitPartition.also {
             it.populate(context, roster, observation)
@@ -930,6 +931,52 @@ class AiTacticalSquadCoordinator(
         return true
     }
 
+    private fun deduplicateSquadRepresentatives(
+        context: AiMatchContext,
+        roster: AiRosterIndex,
+        observation: PlayerObservation,
+        squadSampleUnits: List<UnitObservation>,
+    ): Pair<List<UnitObservation>, List<UnitObservation>> {
+        val defs = context.unitDefinitions
+        val reachabilityByDomainComp = LinkedHashMap<Long, UnitObservation>(4)
+        val combatByBucket = LinkedHashMap<Long, Pair<UnitObservation, Double>>(8)
+        val extraSlottedCombat = ArrayList<UnitObservation>()
+
+        for (u in squadSampleUnits) {
+            val moveType = defs[u.typeId]?.movement?.type ?: MovementType.LAND
+            val compId = reachability.resolveUnitComponentId(context, observation, u)
+            if (compId == 0) continue
+            val reachKey = (moveType.ordinal.toLong() shl 32) or (compId.toLong() and 0xFFFF_FFFFL)
+            reachabilityByDomainComp.putIfAbsent(reachKey, u)
+
+            val entry = roster.combatEntry(u.typeId)
+            if (entry?.hasAttachmentSlots == true) {
+                extraSlottedCombat.add(u)
+                continue
+            }
+            val engageMask = if (entry == null) {
+                0
+            } else {
+                (if (entry.canAttackLand) 1 else 0) or
+                    (if (entry.canAttackAir) 2 else 0) or
+                    (if (entry.canAttackUnderwater) 4 else 0) or
+                    8
+            }
+            val combatKey = (reachKey shl 4) or engageMask.toLong()
+            val range = entry?.introspection?.effectiveMaxAttackRange ?: 0.0
+            val prev = combatByBucket[combatKey]
+            if (prev == null || range > prev.second) {
+                combatByBucket[combatKey] = u to range
+            }
+        }
+        val reachReps = ArrayList<UnitObservation>(reachabilityByDomainComp.size)
+        for (rep in reachabilityByDomainComp.values) reachReps.add(rep)
+        val combatReps = ArrayList<UnitObservation>(combatByBucket.size + extraSlottedCombat.size)
+        for ((rep, _) in combatByBucket.values) combatReps.add(rep)
+        combatReps.addAll(extraSlottedCombat)
+        return reachReps to combatReps
+    }
+
     private fun selectBestOffensiveObjective(
         context: AiMatchContext,
         roster: AiRosterIndex,
@@ -942,13 +989,14 @@ class AiTacticalSquadCoordinator(
     ): Position? {
         val squadCenter = reachability.averagePosition(squadSampleUnits) ?: homeAnchor
         val defs = context.unitDefinitions
+        val (reachReps, combatReps) = deduplicateSquadRepresentatives(context, roster, observation, squadSampleUnits)
 
         // 1. Visible hostile buildings (destroy unit-producing factories & low-HP structures first to cut reinforcements, then Command Center)
         val commandBaseIds = roster.commandBaseTypeIds
         val bestVisibleBld = visibleHostileBuildings
             .filter { b ->
                 val bDef = defs[b.typeId]
-                squadSampleUnits.any { u ->
+                combatReps.any { u ->
                     val entry = roster.combatEntry(u.typeId)
                     (entry == null || reachability.canUnitEngageTarget(context, entry, u, b, bDef)) &&
                         reachability.canUnitReachWithinWeaponRange(context, observation, u, entry, b.position)
@@ -972,7 +1020,7 @@ class AiTacticalSquadCoordinator(
         val bestVisibleUnit = visibleHostiles
             .filter { h ->
                 val hDef = defs[h.typeId]
-                squadSampleUnits.any { u ->
+                combatReps.any { u ->
                     val entry = roster.combatEntry(u.typeId)
                     (entry != null && reachability.canUnitEngageTarget(context, entry, u, h, hDef)) &&
                         reachability.canUnitReachWithinWeaponRange(context, observation, u, entry, h.position)
@@ -987,7 +1035,7 @@ class AiTacticalSquadCoordinator(
 
         // 3. Active remembered enemy contacts (buildings first, then recent mobile sightings)
         val bestRemembered = intelTracker.snapshot().rememberedContacts
-            .filter { c -> squadSampleUnits.any { u -> reachability.resolveReachableCombatTarget(context, observation, u, c.position) != null } }
+            .filter { c -> reachReps.any { u -> reachability.resolveReachableCombatTarget(context, observation, u, c.position) != null } }
             .sortedWith(
                 compareByDescending<RememberedEnemyContact> { it.isBuilding }
                     .thenBy { hypot(it.position.x - squadCenter.x, it.position.y - squadCenter.y) },
@@ -997,7 +1045,7 @@ class AiTacticalSquadCoordinator(
 
         // 4. Uncleared hostile static spawn points
         val openSpawns = intelTracker.unvisitedHostileSpawns(context, squadCenter)
-            .filter { sp -> squadSampleUnits.any { u -> reachability.resolveReachableCombatTarget(context, observation, u, sp) != null } }
+            .filter { sp -> reachReps.any { u -> reachability.resolveReachableCombatTarget(context, observation, u, sp) != null } }
         if (openSpawns.isNotEmpty()) return openSpawns.first()
 
         // 5. Endgame sector sweep across bounded 5x5 map grid (never surrenders, never reads black-fog entities)

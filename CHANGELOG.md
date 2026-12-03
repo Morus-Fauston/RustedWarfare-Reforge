@@ -1,5 +1,51 @@
 # Changelog
 
+## v0.8.12 (2026-12-03 23:03)
+
+### 优化
+
+- **战场残骸确定性衰减封顶与客户端淡出（彻底解耦 `DestroyedBuildingLog`）**：
+  - 新增 `BattlefieldWreckRules`，确立战场残骸 45 秒（`2,700` 步）确定性衰减与全图并发 **150 具** 硬上限（按死亡步序 + `unitId` 升序 FIFO 淘汰，保护仍携乘客或未清算附件的残骸），移除时同步清理 `units`、`spatialIndex`、`movePlanning`、`pendingFlowStart`、`missileTargets`、`passageTracker`、`factoryStagingGroups`、`factoryRallyGroups`，严格不触碰 `DestroyedBuildingLog`（`R` 键重建残迹 100% 完好）；
+  - `CombatSimulation.processDeath` 登记 `wreckDeathSteps` 并清空 `tacticalCombatTargetId`/`lastAttackPathAttemptStep`，同时为导弹/光束/侦察弹/死亡爆炸补齐 `sourceOwnerId` 与驱逐空安全回退（并在 `addScoutPayload` 对死单位执行 `namedWeaponSlots`/`combat` COW 拷贝隔离，保证原子步回滚零污染）；`MutableUnit.forkCopy` 对 `!alive` 单位免深拷贝复用冻结武器状态；
+  - `UnitObservation` 新增 `diedAtStep`，客户端 `UnitSceneProjector` 对剩余生命 ≤ 5 秒（`300` 步）的战场残骸执行线性淡出（`alpha: 1 -> 0`）。
+- **AI 跨海目标可达性去重缓存与海滩不可达寻路退避**：
+  - `AiReachabilityAndGeometry` 新增单步导航地形/单位连通分量/不可达目标负缓存（`stepNavCache`、`stepUnitCompCache`、`stepUnreachableCache`）及两阶段非重叠已知/未知格扫描；`AiTacticalSquadCoordinator.selectBestOffensiveObjective` 新增按 `(movementType, componentId)` 与交战掩码去重的 `deduplicateSquadRepresentatives`，将跨海大队目标可达性查询从 `O(|Hostiles| × |Squad|)` 降至连通分量代表级；
+  - `TacticalTaskDriver.steerTacticalApproach` 对 `ATTACK_PURSUIT` 下确认与目标（含建筑外沿 4 格）连通分量断开的 `Unreachable` 目标启用 50 步退避冷却，且所有任务切换与 `UnloadAction`/`LoadAction`/`GUARD` 返航路径统一清零退避戳并按 `allowUnreachableBackoff` 隔离，绝不误取消可达卸载或阻塞守卫返航；
+  - `MovePlanning.planRoute` 新增 `isCrossWaterDisconnected` 快径（严守已知格与 `NavigationModuleArchitectureGuardTest`，保留 `goalComp == 0` 近岸海上点击语义），阻断陆军跨海断连时的无意义 `searchingNearest = true` 全岸泛洪。
+
+### 测试
+
+- 新增 `EngP025001WreckDecayAndCrossSeaPerformanceTest`（8 项核心回归，覆盖 45s 衰减、150 FIFO 与同拍 `unitId` 升序淘汰、`DestroyedBuildingLog` 解耦、同种子重放与死单位 `ScoutPayload` COW 回滚确定性、跨海可达性去重缓存、海滩 50 步退避与 `MovePlanning` 跨水断连快径、退避后可达 `UnloadAction`/`GUARD` 返航不误伤及 4 AI 长局稳态）；
+- 新增 `EngP025001WreckFadeProjectorTest`（客户端末 5s 线性淡出验证 + 可选 `Shore to Shore` 4 AI 45,000 步基准）；同步更新 `HeavyMechFactoryLifecycleTest`、`DefenseSiegeScenarioTest` 与 `PhaseFiveSandboxTest` 中按旧残骸永驻假设编写的断言；
+- `Shore to Shore` 4 AI 45,000 步对照实测（`dd33a45e` -> 本版本）：峰值残骸 `206 -> 20`（-90.3%）、峰值单位总数 `258 -> 76`（-70.5%）、后段单步观测均值 `0.172ms -> 0.084ms`（-51.2% / 2.05x）、后段单步模拟 P95 `1.319ms -> 1.017ms`（-22.9%）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/BattlefieldWreckRules.kt` | 新增战场残骸 45s 衰减、末 5s 淡出计算与 150 上限确定性 FIFO 裁剪规则 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/CandidateStep.kt` | `StepState` 新增 `wreckDeathSteps` 并在 `fork`/`prepareForRecycle` 中隔离复用 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/CombatSimulation.kt` | 阵亡登记残骸步序、投射物补齐 `sourceOwnerId` 空安全回退及死单位 `addScoutPayload` COW 隔离 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MutableRuntimeState.kt` | `MutableUnit.forkCopy` 对死单位复用冻结 `combat`/`namedWeaponSlots` 引用 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/NuclearOrdnance.kt` | 核弹投射物写入 `sourceOwnerId` 并在发射者驱逐后安全回退 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/InterceptableProjectileIndex.kt` | 拦截索引按 `sourceOwnerId` 优先解析阵营 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/PointDefense.kt` | 点防御敌我判定兼容已驱逐发射者 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/ProjectileInterception.kt` | 反导拦截兼容已驱逐发射者 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/SimulationContext.kt` | 每步规则结算后调用 `BattlefieldWreckRules.pruneWrecks` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/ObservationModel.kt` | `UnitObservation` 新增 `diedAtStep: Long? = null` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/WorldObservationBuilder.kt` | 观测快照填充死亡单位 `diedAtStep` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/TacticalTaskDriver.kt` | `steerTacticalApproach` 落地跨海断连 50 步退避与作用域/切换清零保护 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/CommandDispatcher.kt` | 指令切换与卸载/装载/加急蓝图路径统一清零 `lastAttackPathAttemptStep` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiReachabilityAndGeometry.kt` | 新增单步地形/连通分量/不可达目标缓存及非重叠两阶段扫描 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiTacticalSquadCoordinator.kt` | 进攻目标筛选按 `(movementType, componentId)` 与交战掩码代表去重 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/MovePlanning.kt` | 新增 `isCrossWaterDisconnected` 阻断跨水断连无意义近岸泛洪 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/UnitSceneProjector.kt` | 战场残骸最后 5 秒线性淡出透明度投影 |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/EngP025001WreckDecayAndCrossSeaPerformanceTest.kt` | 新增 8 项残骸衰减、FIFO、COW 回滚、AI 去重与跨海退避核心回归测试 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP025001WreckFadeProjectorTest.kt` | 新增残骸末 5s 淡出投影测试与可选 `Shore to Shore` 4 AI 长局基准 |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/HeavyMechFactoryLifecycleTest.kt` | 拆分 45s 衰减前（+2600 步）与衰减后（+2700 步）断言 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/DefenseSiegeScenarioTest.kt` | 同步中心毁灭万步后残骸已自然衰减的存活断言 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/PhaseFiveSandboxTest.kt` | 全程记录靶机阵亡并在终局兼容 45s 衰减后移除语义 |
+
 ## v0.8.11 (2026-12-03 19:48)
 
 ### 新增

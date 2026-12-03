@@ -341,6 +341,7 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                     if (loopTimers != null) loopTimers[0] += (System.nanoTime() - planT0).coerceAtLeast(0L)
                 } else {
                     unit.tacticalCombatTargetId = null
+                    unit.lastAttackPathAttemptStep = null
                 }
                 return
             }
@@ -349,6 +350,7 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
             }
             if (head.kind != UnitTaskKind.ATTACK_MOVE && head.kind != UnitTaskKind.GUARD && unit.tacticalCombatTargetId != null) {
                 unit.tacticalCombatTargetId = null
+                unit.lastAttackPathAttemptStep = null
             }
             when (head.kind) {
                 UnitTaskKind.BUILD, UnitTaskKind.CONSTRUCT, UnitTaskKind.RECLAIM -> {
@@ -470,6 +472,7 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
         executionStep: Long,
         reason: PathSearchReason,
         cohortEscort: Boolean = false,
+        allowUnreachableBackoff: Boolean = (reason == PathSearchReason.ATTACK_PURSUIT),
     ): Boolean {
         if (unit.definition.movement.type == MovementType.NONE || UnitLocomotion.movement(unit).moveSpeed <= 0.0) return true
         unit.requestMovement(destination)
@@ -492,8 +495,10 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
             }
         } else false
         if (reusable) return true
-        if (unit.lastAttackPathAttemptStep == executionStep && !context.currentStepState.movePlanning.hasPendingTactical(unit.unitId)) {
-            return true
+        val lastAttempt = unit.lastAttackPathAttemptStep
+        if (lastAttempt != null && !context.currentStepState.movePlanning.hasPendingTactical(unit.unitId)) {
+            if (lastAttempt == executionStep) return true
+            if (allowUnreachableBackoff && executionStep < lastAttempt) return false
         }
         val mode = if (cohortEscort) TraversalMode.COHORT_ESCORT else TraversalMode.INDEPENDENT
         if (unit.birthRemaining > 0f) {
@@ -536,7 +541,12 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
         return when (res) {
             TacticalRouteResolution.Pending -> true
             is TacticalRouteResolution.Unreachable -> {
-                unit.lastAttackPathAttemptStep = executionStep
+                val disconnected = allowUnreachableBackoff && isDestinationDisconnected(unit, map, destination)
+                unit.lastAttackPathAttemptStep = if (disconnected) {
+                    executionStep + UNREACHABLE_BACKOFF_STEPS
+                } else {
+                    executionStep
+                }
                 unit.cancelRoute()
                 false
             }
@@ -616,7 +626,10 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                 }
             }
             if (enemy != null) {
-                unit.tacticalCombatTargetId = enemy.unitId
+                if (unit.tacticalCombatTargetId != enemy.unitId) {
+                    unit.tacticalCombatTargetId = enemy.unitId
+                    unit.lastAttackPathAttemptStep = null
+                }
                 stepState.movePlanning.cancel(unit.unitId)
                 stepState.pendingFlowStart.remove(unit.unitId)
                 val bomber = unit.definition.attackMovement == AttackMovementProfile.BOMBER
@@ -836,6 +849,7 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                 !context.matchRules.isVisibleTo(unit.ownerPlayerId, effectiveWard.position, effectiveWard.nativeTransportPlacement)
             ) {
                 unit.tacticalCombatTargetId = null
+                unit.lastAttackPathAttemptStep = null
                 stepState.movePlanning.cancel(unit.unitId)
                 stepState.pendingFlowStart.remove(unit.unitId)
                 unit.cancelRoute()
@@ -850,6 +864,7 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
             if (!returning && distToWard > alertRadius) {
                 returning = true
                 unit.tacticalCombatTargetId = null
+                unit.lastAttackPathAttemptStep = null
                 task = task.copy(guardReturningToAnchor = true)
                 unit.taskQueue = unit.taskQueue.replaceHead(task)
             } else if (returning && distToWard <= escortRadius + 24.0) {
@@ -902,7 +917,10 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                     }
                 }
                 if (enemy != null) {
-                    unit.tacticalCombatTargetId = enemy.unitId
+                    if (unit.tacticalCombatTargetId != enemy.unitId) {
+                        unit.tacticalCombatTargetId = enemy.unitId
+                        unit.lastAttackPathAttemptStep = null
+                    }
                     stepState.movePlanning.cancel(unit.unitId)
                     stepState.pendingFlowStart.remove(unit.unitId)
                     val bomber = unit.definition.attackMovement == AttackMovementProfile.BOMBER
@@ -929,6 +947,7 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                     return
                 } else if (unit.tacticalCombatTargetId != null) {
                     unit.tacticalCombatTargetId = null
+                    unit.lastAttackPathAttemptStep = null
                     unit.cancelRoute()
                 }
             }
@@ -993,6 +1012,7 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
         if (!returning && distToAnchor > leashRadius) {
             returning = true
             unit.tacticalCombatTargetId = null
+            unit.lastAttackPathAttemptStep = null
             task = task.copy(guardReturningToAnchor = true)
             unit.taskQueue = unit.taskQueue.replaceHead(task)
         } else if (returning && distToAnchor <= hysteresisResetRadius) {
@@ -1045,7 +1065,10 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                 }
             }
             if (enemy != null) {
-                unit.tacticalCombatTargetId = enemy.unitId
+                if (unit.tacticalCombatTargetId != enemy.unitId) {
+                    unit.tacticalCombatTargetId = enemy.unitId
+                    unit.lastAttackPathAttemptStep = null
+                }
                 stepState.movePlanning.cancel(unit.unitId)
                 stepState.pendingFlowStart.remove(unit.unitId)
                 val bomber = unit.definition.attackMovement == AttackMovementProfile.BOMBER
@@ -1072,6 +1095,7 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                 return
             } else if (unit.tacticalCombatTargetId != null) {
                 unit.tacticalCombatTargetId = null
+                unit.lastAttackPathAttemptStep = null
                 unit.cancelRoute()
             }
         }
@@ -1145,5 +1169,57 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                 context.pendingEvents += Event("unload-started", unit.unitId)
             }
         }
+    }
+
+    /**
+     * Returns true only when [destination] (and its immediate building-footprint perimeter) has no
+     * passable cell in the same connected terrain component as [unit]. Prevents false backoff when
+     * targeting a reachable building whose center tile is blocked by its own footprint.
+     */
+    private fun isDestinationDisconnected(
+        unit: MutableUnit,
+        map: MapDefinition,
+        destination: Position,
+    ): Boolean {
+        val terrain = context.planningTerrainFor(unit, map)
+        val w = terrain.widthTiles
+        val h = terrain.heightTiles
+        val uCol = MapBounds.cell(unit.position.x, terrain.tileWidth, w)
+        val uRow = MapBounds.cell(unit.position.y, terrain.tileHeight, h)
+        var startComp = terrain.componentId(uCol, uRow, 1)
+        if (startComp == 0) {
+            outer@ for (dy in -2..2) {
+                val nr = uRow + dy
+                if (nr !in 0 until h) continue
+                for (dx in -2..2) {
+                    val nc = uCol + dx
+                    if (nc !in 0 until w) continue
+                    val c = terrain.componentId(nc, nr, 1)
+                    if (c != 0) {
+                        startComp = c
+                        break@outer
+                    }
+                }
+            }
+        }
+        if (startComp == 0) return false
+        val dCol = MapBounds.cell(destination.x, terrain.tileWidth, w)
+        val dRow = MapBounds.cell(destination.y, terrain.tileHeight, h)
+        if (terrain.componentId(dCol, dRow, 1) == startComp) return false
+        val perimeterRadius = 4
+        val minRow = maxOf(0, dRow - perimeterRadius)
+        val maxRow = minOf(h - 1, dRow + perimeterRadius)
+        val minCol = maxOf(0, dCol - perimeterRadius)
+        val maxCol = minOf(w - 1, dCol + perimeterRadius)
+        for (nr in minRow..maxRow) {
+            for (nc in minCol..maxCol) {
+                if (terrain.componentId(nc, nr, 1) == startComp) return false
+            }
+        }
+        return true
+    }
+
+    private companion object {
+        const val UNREACHABLE_BACKOFF_STEPS: Long = 50L
     }
 }

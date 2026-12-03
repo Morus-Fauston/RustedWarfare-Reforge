@@ -935,8 +935,11 @@ internal class MovePlanning {
                 member.body.landingMember == null
             val closedIslandFogUnreachable = active.path == null &&
                 member.terrain.isClosedKnownIslandToFogPosition(member.start, point)
+            val crossWaterDisconnected = active.path == null &&
+                isCrossWaterDisconnected(input.map, member.terrain, member, point)
             if ((active.path == null || stationaryPath) && !searchingNearest &&
                 !closedIslandFogUnreachable &&
+                !crossWaterDisconnected &&
                 !ordinaryRepairWithoutManeuver &&
                 input.repair != ManeuverRepair.CONTACT) {
                 searchingNearest = true
@@ -988,6 +991,70 @@ internal class MovePlanning {
                 from = waypoint
             }
             return PlannedRoute(point, heading, path)
+        }
+
+        private fun isCrossWaterDisconnected(
+            map: MapDefinition,
+            terrain: PlanningTerrain,
+            member: MovePlanningMember,
+            point: Position,
+        ): Boolean {
+            val body = member.body ?: return false
+            val moveType = UnitLocomotion.movement(body).type
+            if (moveType != MovementType.LAND && moveType != MovementType.OVER_CLIFF) return false
+            val w = terrain.widthTiles
+            val h = terrain.heightTiles
+            val sc = kotlin.math.floor(member.start.x / terrain.tileWidth).toInt().coerceIn(0, w - 1)
+            val sr = kotlin.math.floor(member.start.y / terrain.tileHeight).toInt().coerceIn(0, h - 1)
+            val gc = kotlin.math.floor(point.x / terrain.tileWidth).toInt().coerceIn(0, w - 1)
+            val gr = kotlin.math.floor(point.y / terrain.tileHeight).toInt().coerceIn(0, h - 1)
+            if (terrain.isUnknownCell(gc, gr)) return false
+            var startComp = terrain.componentId(sc, sr, 1)
+            if (startComp == 0) {
+                outer@ for (dy in -1..1) {
+                    val nr = sr + dy
+                    if (nr !in 0 until h) continue
+                    for (dx in -1..1) {
+                        val nc = sc + dx
+                        if (nc !in 0 until w) continue
+                        val c = terrain.componentId(nc, nr, 1)
+                        if (c != 0) {
+                            startComp = c
+                            break@outer
+                        }
+                    }
+                }
+            }
+            if (startComp == 0) return false
+            val goalComp = terrain.componentId(gc, gr, 1)
+            if (goalComp == 0 || goalComp == startComp) return false
+            for (dy in -2..2) {
+                val nr = gr + dy
+                if (nr !in 0 until h) continue
+                for (dx in -2..2) {
+                    val nc = gc + dx
+                    if (nc !in 0 until w) continue
+                    if (terrain.componentId(nc, nr, 1) == startComp) return false
+                }
+            }
+            val steps = maxOf(kotlin.math.abs(gc - sc), kotlin.math.abs(gr - sr))
+            if (steps <= 0) return false
+            val baseW = map.widthTiles
+            val baseH = map.heightTiles
+            var knownWaterCells = 0
+            for (i in 1..steps) {
+                val c = sc + ((gc - sc) * i) / steps
+                val r = sr + ((gr - sr) * i) / steps
+                if (!terrain.isUnknownCell(c, r) && terrain.isBlocked(c, r)) {
+                    val baseC = ((c.toLong() * baseW) / w).toInt().coerceIn(0, baseW - 1)
+                    val baseR = ((r.toLong() * baseH) / h).toInt().coerceIn(0, baseH - 1)
+                    if (map.isLiquid(baseC, baseR)) {
+                        knownWaterCells++
+                        if (knownWaterCells >= 2) return true
+                    }
+                }
+            }
+            return false
         }
     }
 }

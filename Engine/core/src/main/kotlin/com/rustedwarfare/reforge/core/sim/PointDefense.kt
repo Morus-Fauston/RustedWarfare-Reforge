@@ -62,7 +62,7 @@ internal object PointDefense {
                     (shot.age > 7f || shot.age > 2f && shot.speed > 8.0) &&
                     ScreenPlane.distanceSquared(muzzle, shot.position) < range * range && shot.height >= -1.0 &&
                     (units[shot.targetUnitId]?.let { allied(it.ownerPlayerId) } == true ||
-                        units[shot.sourceUnitId]?.let { !allied(it.ownerPlayerId) } == true)
+                        (shot.sourceOwnerId ?: units[shot.sourceUnitId]?.ownerPlayerId)?.let { !allied(it) } == true)
             }
         } ?: return null
         candidate.deflectionHealth -= 1.01f
