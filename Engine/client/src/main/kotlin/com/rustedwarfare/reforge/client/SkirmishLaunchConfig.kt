@@ -299,9 +299,17 @@ class SkirmishLaunchConfig private constructor(
     val isFreeSandbox: Boolean,
     val seats: List<MatchSeatConfig>,
     val randomSeed: Long,
+    val spectatorMode: Boolean = false,
 ) {
     val immutableSeats: List<MatchSeatConfig>
         get() = seats
+
+    /** True iff this config launches a pure all-AI offline spectator match with zero human seats (`ENG-P024-009`). */
+    val isAllAiSpectator: Boolean
+        get() = !isFreeSandbox &&
+            seats.size >= 2 &&
+            seats.none { it.kind == MatchSeatKind.LOCAL_HUMAN } &&
+            seats.all { it.kind == MatchSeatKind.AI }
 
     init {
         require(seats.size in 1..MatchSeatConfig.MAX_SEATS) {
@@ -316,8 +324,12 @@ class SkirmishLaunchConfig private constructor(
     }
 
     fun applyToSandboxOptions(base: SandboxOptions, allowSandboxDeployment: Boolean = false): SandboxOptions {
-        val fixedLocalId = seats.firstOrNull { it.kind == MatchSeatKind.LOCAL_HUMAN }
-            ?.let { "p${it.spawnPoint}" }
+        val allAiSpectator = isAllAiSpectator
+        val fixedLocalId = if (allAiSpectator) {
+            null
+        } else {
+            seats.firstOrNull { it.kind == MatchSeatKind.LOCAL_HUMAN }?.let { "p${it.spawnPoint}" }
+        }
         val fixedColors = seats.associate { seat ->
             "p${seat.spawnPoint}" to MatchPlayerColors.PALETTE_RGB[seat.colorIndex]
         }
@@ -335,8 +347,8 @@ class SkirmishLaunchConfig private constructor(
             mode = fogMode.toCurrentSandboxMode(),
             shareAlliedVision = moreRules.sharedVision,
             nukesEnabled = !moreRules.noNukes,
-            deploymentEnabled = allowSandboxDeployment,
-            localPlayerId = fixedLocalId ?: base.localPlayerId,
+            deploymentEnabled = if (allAiSpectator) false else allowSandboxDeployment,
+            localPlayerId = if (allAiSpectator) null else (fixedLocalId ?: base.localPlayerId),
             playerColorOverrides = fixedColors,
             matchRulesContract = MatchRulesContract(
                 winMode = winMode.toCoreWinMode(),
@@ -344,6 +356,7 @@ class SkirmishLaunchConfig private constructor(
             ),
             seatDisplayNames = fixedNames,
             seatAiDifficulties = fixedAiDifficulties.toMap(),
+            spectatorMode = allAiSpectator,
         )
     }
 
@@ -363,6 +376,7 @@ class SkirmishLaunchConfig private constructor(
         isFreeSandbox: Boolean = this.isFreeSandbox,
         seats: List<MatchSeatConfig> = this.seats,
         randomSeed: Long = this.randomSeed,
+        spectatorMode: Boolean = this.spectatorMode,
     ): SkirmishLaunchConfig = invoke(
         mapId = mapId,
         mapSlug = mapSlug,
@@ -379,6 +393,7 @@ class SkirmishLaunchConfig private constructor(
         isFreeSandbox = isFreeSandbox,
         seats = seats,
         randomSeed = randomSeed,
+        spectatorMode = spectatorMode,
     )
 
     override fun equals(other: Any?): Boolean {
@@ -397,7 +412,8 @@ class SkirmishLaunchConfig private constructor(
             moreRules == other.moreRules &&
             fastBuild == other.fastBuild &&
             isFreeSandbox == other.isFreeSandbox &&
-            seats == other.seats
+            seats == other.seats &&
+            spectatorMode == other.spectatorMode
     }
 
     override fun hashCode(): Int {
@@ -415,11 +431,12 @@ class SkirmishLaunchConfig private constructor(
         result = 31 * result + fastBuild.hashCode()
         result = 31 * result + isFreeSandbox.hashCode()
         result = 31 * result + seats.hashCode()
+        result = 31 * result + spectatorMode.hashCode()
         return result
     }
 
     override fun toString(): String =
-        "SkirmishLaunchConfig(mapId=$mapId, winMode=$winMode, fogMode=$fogMode, credits=$startingCredits, seats=${seats.size})"
+        "SkirmishLaunchConfig(mapId=$mapId, winMode=$winMode, fogMode=$fogMode, credits=$startingCredits, seats=${seats.size}, spectator=$spectatorMode)"
 
     companion object {
         operator fun invoke(
@@ -438,6 +455,7 @@ class SkirmishLaunchConfig private constructor(
             isFreeSandbox: Boolean = false,
             seats: List<MatchSeatConfig>,
             randomSeed: Long = 0L,
+            spectatorMode: Boolean = !isFreeSandbox && seats.size >= 2 && seats.none { it.kind == MatchSeatKind.LOCAL_HUMAN },
         ): SkirmishLaunchConfig = SkirmishLaunchConfig(
             mapId = mapId,
             mapSlug = mapSlug,
@@ -454,6 +472,7 @@ class SkirmishLaunchConfig private constructor(
             isFreeSandbox = isFreeSandbox,
             seats = java.util.List.copyOf(seats),
             randomSeed = randomSeed,
+            spectatorMode = spectatorMode,
         )
     }
 }
@@ -497,6 +516,9 @@ class SkirmishLobbyState(
     }
     var moreRules: MoreMatchRules = MoreMatchRules.DEFAULT
     var fastBuild: Boolean = false
+    /** When true (non-sandbox only), zero human seats participate so the user enters as an all-AI offline spectator. */
+    var spectatorMode: Boolean = false
+        private set
 
     private var nextSeatId: Int = 1
     private var seatsCustomized: Boolean = false
@@ -541,7 +563,29 @@ class SkirmishLobbyState(
             return
         }
 
-        val initialTotal = entry.maxPlayers.coerceIn(2, 4)
+        // ENG-P024-009 out-of-the-box 3-click-to-battle default: 1v1 NORMAL AI (+ standard credits $4,000).
+        if (spectatorMode) {
+            mutableSeats += MatchSeatConfig(
+                seatId = nextSeatId++,
+                kind = MatchSeatKind.AI,
+                colorIndex = 0,
+                ordinalInKind = 1,
+                aiDifficulty = SkirmishAiDifficulty.NORMAL,
+                teamIndex = 0,
+                spawnPoint = 1,
+            )
+            mutableSeats += MatchSeatConfig(
+                seatId = nextSeatId++,
+                kind = MatchSeatKind.AI,
+                colorIndex = 1,
+                ordinalInKind = 2,
+                aiDifficulty = SkirmishAiDifficulty.NORMAL,
+                teamIndex = 1,
+                spawnPoint = 2,
+            )
+            return
+        }
+
         mutableSeats += MatchSeatConfig(
             seatId = nextSeatId++,
             kind = MatchSeatKind.LOCAL_HUMAN,
@@ -550,23 +594,82 @@ class SkirmishLobbyState(
             teamIndex = 0,
             spawnPoint = 1,
         )
-        for (i in 1 until initialTotal) {
-            val team = if (initialTotal == 4) {
-                if (i == 3) 0 else 1
-            } else {
-                i % 2
+        mutableSeats += MatchSeatConfig(
+            seatId = nextSeatId++,
+            kind = MatchSeatKind.AI,
+            colorIndex = 1,
+            ordinalInKind = 1,
+            aiDifficulty = SkirmishAiDifficulty.NORMAL,
+            teamIndex = 1,
+            spawnPoint = 2,
+        )
+    }
+
+    /** Toggles pure all-AI offline spectator mode (`ENG-P024-009`). Ignored in free sandbox mode. */
+    fun setSpectatorMode(enabled: Boolean): Boolean {
+        if (freeSandboxMode) return false
+        if (spectatorMode == enabled) return false
+        spectatorMode = enabled
+        seatsCustomized = true
+        if (enabled) {
+            for (i in mutableSeats.indices) {
+                val seat = mutableSeats[i]
+                if (seat.kind == MatchSeatKind.LOCAL_HUMAN || seat.kind == MatchSeatKind.REMOTE_HUMAN) {
+                    mutableSeats[i] = seat.copy(
+                        kind = MatchSeatKind.AI,
+                        customName = null,
+                        aiDifficulty = SkirmishAiDifficulty.NORMAL,
+                    )
+                }
             }
-            val diff = if (i == 3) SkirmishAiDifficulty.HARD else SkirmishAiDifficulty.NORMAL
-            mutableSeats += MatchSeatConfig(
-                seatId = nextSeatId++,
-                kind = MatchSeatKind.AI,
-                colorIndex = i % MatchSeatConfig.MAX_PALETTE_COLORS,
-                ordinalInKind = i,
-                aiDifficulty = diff,
-                teamIndex = team,
-                spawnPoint = i + 1,
-            )
+            while (mutableSeats.size < 2 && canAddSeat) {
+                addAiSeat(SkirmishAiDifficulty.NORMAL)
+            }
+            renumberAiOrdinals()
+            reconcileSeatSpawns()
+        } else {
+            if (mutableSeats.none { it.kind == MatchSeatKind.LOCAL_HUMAN }) {
+                if (mutableSeats.isNotEmpty()) {
+                    val first = mutableSeats[0]
+                    mutableSeats[0] = first.copy(
+                        kind = MatchSeatKind.LOCAL_HUMAN,
+                        ordinalInKind = 1,
+                        customName = null,
+                    )
+                } else {
+                    mutableSeats += MatchSeatConfig(
+                        seatId = nextSeatId++,
+                        kind = MatchSeatKind.LOCAL_HUMAN,
+                        colorIndex = 0,
+                        ordinalInKind = 1,
+                        teamIndex = 0,
+                        spawnPoint = 1,
+                    )
+                }
+            }
+            renumberAiOrdinals()
+            reconcileSeatSpawns()
         }
+        return true
+    }
+
+    fun toggleSpectatorMode(): Boolean = setSpectatorMode(!spectatorMode)
+
+    /**
+     * Direct map-preview spawn pin click (`ENG-P024-009`): moves the local human seat (or seat 0 in
+     * spectator mode) to [spawnPoint], automatically swapping if another seat currently occupies it.
+     */
+    fun clickSpawnPointOnPreview(spawnPoint: Int): Boolean {
+        if (spawnPoint !in 1..availableSpawnCount || mutableSeats.isEmpty()) return false
+        val targetSeatIdx = if (!spectatorMode) {
+            mutableSeats.indexOfFirst { it.kind == MatchSeatKind.LOCAL_HUMAN }.takeIf { it >= 0 } ?: 0
+        } else {
+            0
+        }
+        val before = mutableSeats[targetSeatIdx].spawnPoint
+        if (before == spawnPoint) return false
+        assignSeatSpawnPoint(targetSeatIdx, spawnPoint)
+        return mutableSeats[targetSeatIdx].spawnPoint == spawnPoint
     }
 
     /** Selects a new [MapPickerEntry] and updates `winMode` from map `winCondition` (when switching maps) while preserving custom seats & rules. */
@@ -666,11 +769,12 @@ class SkirmishLobbyState(
         return created
     }
 
-    /** Removes an AI seat or kicks a remote human seat; local host (`LOCAL_HUMAN`) is protected. */
+    /** Removes an AI seat or remote seat; protects local host and keeps >= 2 seats in spectator mode. */
     fun removeOrKickSeat(seatIndex: Int): Boolean {
         if (seatIndex !in mutableSeats.indices) return false
         val target = mutableSeats[seatIndex]
         if (target.kind == MatchSeatKind.LOCAL_HUMAN) return false
+        if (spectatorMode && mutableSeats.size <= 2) return false
         seatsCustomized = true
         mutableSeats.removeAt(seatIndex)
         renumberAiOrdinals()
@@ -783,5 +887,6 @@ class SkirmishLobbyState(
         isFreeSandbox = freeSandboxMode,
         seats = mutableSeats.toList(),
         randomSeed = System.nanoTime(),
+        spectatorMode = !freeSandboxMode && spectatorMode,
     )
 }

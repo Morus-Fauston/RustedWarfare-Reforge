@@ -440,6 +440,9 @@ object HudActionProjection {
             )
         }
 
+        if (session.isAllAiSpectator) {
+            return EMPTY_SNAPSHOT
+        }
         val selectedIds = session.selectedIds
         val primaryId = session.selectedId
         if (selectedIds.isEmpty() && primaryId == null) return EMPTY_SNAPSHOT

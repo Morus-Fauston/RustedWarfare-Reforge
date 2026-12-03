@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.client
 
+import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
 import com.badlogic.gdx.InputAdapter
 import com.rustedwarfare.reforge.core.sim.ActionResult
@@ -126,7 +127,7 @@ class SandboxInput(
     private val pressed: (Int) -> Boolean,
     private val changed: () -> Unit = {},
     private val evidence: ClientEvidence = ClientEvidence.NONE,
-    private val touchControls: Boolean = false,
+    touchControls: Boolean = false,
     private val insideViewport: (Int, Int) -> Boolean = { _, _ -> true },
     private val battlefieldAt: (Int, Int) -> Boolean = { _, _ -> true },
     private val cameraTakeover: (String) -> Unit = {},
@@ -139,7 +140,13 @@ class SandboxInput(
     internal val onAudioCue: (ClientUiSoundCue) -> Unit = {},
     private val onOrderAttackCue: () -> Unit = {},
     private val clockMillis: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val touchControlsProvider: () -> Boolean = { touchControls },
+    private val liveScreenPointerProvider: () -> Pair<Int, Int>? = {
+        if (Gdx.input != null) Gdx.input.x to Gdx.input.y else null
+    },
+    private val smoothZoomEnabled: Boolean = true,
 ) : InputAdapter() {
+    private val touchControls: Boolean get() = touchControlsProvider()
     private var gesture: MapGesture? = null
     private var ownerButton: Int? = null
     private var pointerPosition: Position? = null
@@ -543,6 +550,7 @@ class SandboxInput(
      */
     fun dispatchMinimapRightClick(worldTarget: Position): Boolean {
         val current = session() ?: return false
+        if (current.isAllAiSpectator) return false
         if (!active() || !current.isOpen || current.selectedIds.isEmpty()) return false
         val append = shift()
         val escort = alt()
@@ -1376,11 +1384,25 @@ class SandboxInput(
     override fun scrolled(amountX: Float, amountY: Float): Boolean {
         if (!active() || editing() || touchControls || ownerButton != null) return false
         val map = projection() ?: return false
-        val ui = pointerPosition ?: return false
-        val validHover = if (map.overscrollFenceEnabled) map.groundPoint(ui.x, ui.y) != null else map.toWorld(ui.x, ui.y) != null
+        val ui = pointerPosition
+            ?: liveScreenPointerProvider()?.let { (sx, sy) ->
+                if (canTargetAt(sx, sy)) uiPoint(sx, sy) else null
+            }?.also { pointerPosition = it }
+            ?: map.mainBattlefieldCenterUi
+        val validHover = if (map.overscrollFenceEnabled) {
+            map.groundPoint(ui.x, ui.y, inclusiveEdges = true) != null
+        } else {
+            map.groundPoint(ui.x, ui.y, inclusiveEdges = true)?.let {
+                it.x in 0.0..map.worldWidth && it.y in 0.0..map.worldHeight
+            } == true
+        }
         if (!validHover) return false
         val zoomSens = zoomSensitivityProvider().takeIf(Float::isFinite)?.coerceIn(UserSettings.MIN_SENSITIVITY, UserSettings.MAX_SENSITIVITY)?.toDouble() ?: 1.0
-        map.zoomAt(ui.x, ui.y, amountY.toDouble(), keepCenter = cameraFollowsUnit(), sensitivity = zoomSens)
+        if (smoothZoomEnabled && Gdx.graphics != null) {
+            map.requestSmoothZoomAt(ui.x, ui.y, amountY.toDouble(), keepCenter = cameraFollowsUnit(), sensitivity = zoomSens)
+        } else {
+            map.zoomAt(ui.x, ui.y, amountY.toDouble(), keepCenter = cameraFollowsUnit(), sensitivity = zoomSens)
+        }
         recordCamera("zoom")
         return true
     }
@@ -1411,6 +1433,34 @@ class SandboxInput(
                 return true
             }
             return false
+        }
+
+        if (current.isAllAiSpectator) {
+            if (keycode == Input.Keys.GRAVE || keycode == Input.Keys.NUM_0) {
+                if (current.setSpectatorPerspective(null)) {
+                    onAudioCue(ClientUiSoundCue.UI_CLICK)
+                    changed()
+                }
+                return true
+            }
+            InGameHotkeyRegistry.controlGroupIndex(keycode)?.let { slotNum ->
+                if (current.setSpectatorPerspectiveBySlot(slotNum - 1)) {
+                    onAudioCue(ClientUiSoundCue.UI_CLICK)
+                    changed()
+                }
+                return true
+            }
+            when (InGameHotkeyRegistry.resolveDiscreteAction(keycode)) {
+                InGameHotkeyAction.FOCUS_BASE -> {
+                    val target = current.findHomeFocusPosition() ?: return false
+                    projection()?.centerBattlefieldOn(target)
+                    recordCamera("center-home")
+                    return true
+                }
+                InGameHotkeyAction.TOGGLE_PAUSE -> return onTogglePause()
+                InGameHotkeyAction.OPEN_MESSAGE_HISTORY -> return onOpenMessageHistory()
+                else -> return false
+            }
         }
 
         InGameHotkeyRegistry.controlGroupIndex(keycode)?.let { groupIdx ->

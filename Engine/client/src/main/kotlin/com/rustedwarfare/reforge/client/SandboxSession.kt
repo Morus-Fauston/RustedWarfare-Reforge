@@ -123,7 +123,50 @@ class SandboxSession(
 
     val lastSandboxReceipt: SandboxCommandReceipt? get() = cheatsBridge.lastSandboxReceipt
     val sandboxCommandFeedback: String get() = cheatsBridge.sandboxCommandFeedback
-    val canDeploy: Boolean get() = isOpen && options.deploymentEnabled
+    override val isAllAiSpectator: Boolean = context.isPureAiSpectatorScenario
+    override val spectatorParticipantIds: List<String> = java.util.Collections.unmodifiableList(
+        this.scenario.players.map { it.playerId }.filterNot { it.equals("neutral", ignoreCase = true) },
+    )
+    private var activeSpectatorViewPlayerId: String? = null
+    override val spectatorViewPlayerId: String?
+        get() = if (isAllAiSpectator) activeSpectatorViewPlayerId else null
+    private var cachedScoreboardSampleId: String? = null
+    private var cachedScoreboard: List<SpectatorPlayerSummary> = emptyList()
+    override val spectatorScoreboard: List<SpectatorPlayerSummary>
+        get() {
+            if (!isOpen || !isAllAiSpectator) return emptyList()
+            val curSampleId = latestFrame?.observation?.sampleId
+            if (curSampleId != null && curSampleId == cachedScoreboardSampleId) {
+                return cachedScoreboard
+            }
+            val fresh = context.observeSpectatorScoreboard(context.world)
+            cachedScoreboardSampleId = curSampleId
+            cachedScoreboard = fresh
+            return fresh
+        }
+
+    /**
+     * Switches live perspective in pure all-AI offline spectator mode (`ENG-P024-009`):
+     * `null` = real-time full-map no-fog; non-null = authorized effective vision of that seat.
+     * Strictly no-op when a human player is participating (`isAllAiSpectator == false`).
+     */
+    fun setSpectatorPerspective(playerId: String?): Boolean {
+        if (!isOpen || !isAllAiSpectator) return false
+        if (playerId != null && playerId !in spectatorParticipantIds) return false
+        if (activeSpectatorViewPlayerId == playerId) return true
+        activeSpectatorViewPlayerId = playerId
+        menuObservation = null
+        publishFrame()
+        feedback = if (playerId == null) "Spectator: Full Map" else "Spectator: $playerId"
+        return true
+    }
+
+    fun setSpectatorPerspectiveBySlot(slotIndexZeroBased: Int): Boolean {
+        val targetId = spectatorParticipantIds.getOrNull(slotIndexZeroBased) ?: return false
+        return setSpectatorPerspective(targetId)
+    }
+
+    val canDeploy: Boolean get() = isOpen && options.deploymentEnabled && !isAllAiSpectator
 
     internal fun prewarmNavigationTerrains() {
         context.prewarmNavigationTerrains()
@@ -255,6 +298,8 @@ class SandboxSession(
             override val isOpen: Boolean get() = this@SandboxSession.isOpen
             override val canDeploy: Boolean get() = this@SandboxSession.canDeploy
             override val isPostMatchFullMapReplay: Boolean get() = this@SandboxSession.isPostMatchFullMapReplay
+            override val isAllAiSpectator: Boolean get() = this@SandboxSession.isAllAiSpectator
+            override val spectatorViewPlayerId: String? get() = this@SandboxSession.spectatorViewPlayerId
             override val localPlayerId: String get() = this@SandboxSession.localPlayerId
             override val scenario: Scenario get() = this@SandboxSession.scenario
             override val renderResources: SandboxRenderResources get() = this@SandboxSession.renderResources
@@ -275,6 +320,35 @@ class SandboxSession(
         },
         clockMillis = clockMillis,
     )
+
+    private val orderRipples = ArrayList<OrderRippleEffect>(16)
+
+    fun emitOrderRipple(
+        position: Position,
+        kind: OrderRippleKind,
+        nowNanos: Long = System.nanoTime(),
+    ) {
+        if (!position.x.isFinite() || !position.y.isFinite()) return
+        if (orderRipples.size >= 16) {
+            orderRipples.removeAt(0)
+        }
+        orderRipples.add(OrderRippleEffect(position.x, position.y, kind, nowNanos))
+    }
+
+    fun activeOrderRipples(nowNanos: Long = System.nanoTime()): List<OrderRippleEffect> {
+        if (orderRipples.isEmpty()) return emptyList()
+        var idx = 0
+        while (idx < orderRipples.size) {
+            val r = orderRipples[idx]
+            val ageSec = (nowNanos - r.createdAtNanos).coerceAtLeast(0L) / 1_000_000_000f
+            if (ageSec >= r.durationSec) {
+                orderRipples.removeAt(idx)
+            } else {
+                idx++
+            }
+        }
+        return orderRipples
+    }
 
     internal val orderDispatcher: MatchOrderDispatcher = MatchOrderDispatcher(
         host = object : OrderDispatcherHost {
@@ -309,6 +383,9 @@ class SandboxSession(
                 this@SandboxSession.feedback = message
                 this@SandboxSession.rejectedFeedback = rejected
             }
+            override fun emitOrderRipple(position: Position, kind: OrderRippleKind) {
+                this@SandboxSession.emitOrderRipple(position, kind)
+            }
         },
     )
 
@@ -319,9 +396,9 @@ class SandboxSession(
     override val groupCountsRevision: Long get() = selectionController.groupCountsRevision
     fun selectBlueprint(blueprintId: String?): Boolean = selectionController.selectBlueprint(blueprintId)
     override val hasAliveBuilder: Boolean
-        get() = isOpen && BlueprintPlanningModel.hasAliveBuilder(observation, localPlayerId, scenario.unitDefinitions)
+        get() = isOpen && !isAllAiSpectator && BlueprintPlanningModel.hasAliveBuilder(observation, localPlayerId, scenario.unitDefinitions)
     override val globalConstructionActions: List<ConstructionActionView>
-        get() = if (!isOpen) emptyList() else BlueprintPlanningModel.globalBuildCatalog(
+        get() = if (!isOpen || isAllAiSpectator) emptyList() else BlueprintPlanningModel.globalBuildCatalog(
             observation = observation,
             localPlayerId = localPlayerId,
             definitions = scenario.unitDefinitions,
@@ -344,21 +421,21 @@ class SandboxSession(
     fun previewBlueprint(typeId: String, order: Position, checkQueuedSelfOverlap: Boolean = true): ConstructionPreview? =
         orderDispatcher.previewBlueprint(typeId, order, checkQueuedSelfOverlap)
     fun placeBlueprints(placements: List<com.rustedwarfare.reforge.core.sim.BlueprintPlacementRequest>): ActionResult? =
-        orderDispatcher.placeBlueprints(placements)
+        if (isAllAiSpectator) null else orderDispatcher.placeBlueprints(placements)
     fun cancelBlueprints(
         blueprintIds: Set<String> = emptySet(),
         areaMin: Position? = null,
         areaMax: Position? = null,
-    ): ActionResult? = orderDispatcher.cancelBlueprints(blueprintIds, areaMin, areaMax)
+    ): ActionResult? = if (isAllAiSpectator) null else orderDispatcher.cancelBlueprints(blueprintIds, areaMin, areaMax)
     fun expediteBlueprint(blueprintId: String, builderUnitIds: List<String>, append: Boolean = false): ActionResult? =
-        orderDispatcher.expediteBlueprint(blueprintId, builderUnitIds, append)
+        if (isAllAiSpectator) null else orderDispatcher.expediteBlueprint(blueprintId, builderUnitIds, append)
     fun rebuildDestroyed(
         recordIds: Set<String> = emptySet(),
         areaMin: Position? = null,
         areaMax: Position? = null,
         forceBaseTier: Boolean = false,
-    ): ActionResult? = orderDispatcher.rebuildDestroyed(recordIds, areaMin, areaMax, forceBaseTier)
-    fun deleteSelected(): ActionResult? = orderDispatcher.deleteSelected()
+    ): ActionResult? = if (isAllAiSpectator) null else orderDispatcher.rebuildDestroyed(recordIds, areaMin, areaMax, forceBaseTier)
+    fun deleteSelected(): ActionResult? = if (isAllAiSpectator) null else orderDispatcher.deleteSelected()
     fun isEmptyOrBuildersOnlySelection(): Boolean =
         isOpen && BlueprintPlanningModel.isEmptyOrBuildersOnly(selectedIds, frame.unitsById, localPlayerId, scenario.unitDefinitions)
     fun saveGroup(index: Int) = selectionController.saveGroup(index)
@@ -565,15 +642,16 @@ class SandboxSession(
     fun unloadAt(position: Position, append: Boolean = false): ActionResult? = orderDispatcher.unloadAt(position, append)
 
     private fun controllable(unit: UnitObservation): Boolean =
-        !isPostMatchFullMapReplay && !isMatchFinished && !isLocalPlayerEliminated &&
+        !isAllAiSpectator && !isPostMatchFullMapReplay && !isMatchFinished && !isLocalPlayerEliminated &&
             unit.alive && unit.attachment == null && unit.ownerPlayerId == localPlayerId &&
             scenario.players.any { it.playerId == localPlayerId && it.control == PlayerControl.LOCAL }
 
     fun commandTargetAt(position: Position): String? = selectionController.unitAt(position)
     fun command(position: Position, append: Boolean = false, cohortEscort: Boolean = false): ActionResult? =
-        orderDispatcher.command(position, append, cohortEscort)
+        if (isAllAiSpectator) null else orderDispatcher.command(position, append, cohortEscort)
 
-    fun consumeSounds(listener: SoundListener): AuthorizedSoundBatch = context.consumeSounds(context.world, localPlayerId, listener)
+    fun consumeSounds(listener: SoundListener): AuthorizedSoundBatch =
+        context.consumeSounds(context.world, activeSpectatorViewPlayerId ?: localPlayerId, listener)
 
     internal fun requiresPerStepObservation(hasScriptedCamera: Boolean): Boolean =
         evidence.capturesObservations || hasScriptedCamera || orderDispatcher.hasPendingUnloadTargets ||
@@ -753,6 +831,9 @@ class SandboxSession(
         selectionController.sandboxPickTargetAt(position, requiresHealth)
 
     private fun apply(action: Action, moveGroup: GroupMoveRequest? = null, deferPublish: Boolean = false): ActionResult {
+        if (isAllAiSpectator) {
+            return ActionResult.Rejected(action.actionId, SimulationError("spectator-readonly", "Spectator mode is read-only"))
+        }
         if (!deferPublish) capture("before-action")
         val result = when {
             moveGroup == null -> context.submit(action)
@@ -831,10 +912,21 @@ class SandboxSession(
     }
 
     private fun makeFrame(): SandboxFrame {
-        val view = if (isPostMatchFullMapReplay && context.observe().matchOutcome?.isFinished == true) {
-            context.observePostMatchFullMap(context.world, localPlayerId)
-        } else {
-            context.observePlayer(context.world, localPlayerId)
+        val view = when {
+            isAllAiSpectator -> {
+                val targetSeat = activeSpectatorViewPlayerId
+                if (targetSeat == null) {
+                    context.observeSpectatorFullMap(context.world, null)
+                } else {
+                    context.observePlayer(context.world, targetSeat)
+                }
+            }
+            isPostMatchFullMapReplay && context.observe().matchOutcome?.isFinished == true -> {
+                context.observePostMatchFullMap(context.world, localPlayerId)
+            }
+            else -> {
+                context.observePlayer(context.world, localPlayerId)
+            }
         }
         val map = scenario.map
         val knowledge = view.knowledge

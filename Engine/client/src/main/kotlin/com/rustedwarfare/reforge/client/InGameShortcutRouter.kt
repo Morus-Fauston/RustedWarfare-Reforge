@@ -16,6 +16,8 @@ import com.rustedwarfare.reforge.core.sim.Position
  */
 internal interface InGameShortcutHost {
     val touchControls: Boolean
+    /** Static host OS identity (`true` on Android even when an external mouse/keyboard hides touch UI, `ENG-P024-009`). */
+    val isAndroidPlatform: Boolean get() = false
     val development: Boolean
     val actorsInitialized: Boolean
     val stage: Stage
@@ -216,7 +218,7 @@ internal class InGameShortcutRouter(
                         return true
                     }
                 }
-                if (keycode == Input.Keys.ESCAPE || host.touchControls && keycode == Input.Keys.BACK) {
+                if (keycode == Input.Keys.ESCAPE || (host.isAndroidPlatform || host.touchControls) && keycode == Input.Keys.BACK) {
                     if (host.session == null) {
                         return onOutGameEscapeOrBack()
                     }
@@ -268,7 +270,7 @@ internal class InGameShortcutRouter(
                         return true
                     }
                     val hasActiveTargetMode = host.mapInput.hasActiveTargetState
-                    if (hasActiveTargetMode && host.touchControls && keycode == Input.Keys.BACK) {
+                    if (hasActiveTargetMode && (host.isAndroidPlatform || host.touchControls) && keycode == Input.Keys.BACK) {
                         host.mapInput.cancel()
                         host.notifyHudDirty()
                         return true

@@ -1,5 +1,38 @@
 # Changelog
 
+## v0.8.8 (2026-12-03 12:47)
+
+### 新增
+
+- **离线全 AI 观战席、视角热切、经济兵力对比条与 `8×` 倍速**：
+  - 核心新增 `SpectatorPlayerSummary` 与严格受 `ADR-015` 闸门保护的 `observeSpectatorFullMap` / `observeSpectatorScoreboard`（仅纯全 AI 离线局或已结束对局放行，凡含活跃 `PlayerControl.LOCAL` 席位立即抛出含 `ADR-015` 标识的异常），全图观战投影按 `spectatorIncludeAllQueues && vision == null && knowledge == null` 安全暴露各 AI 工厂/升级队列供只读检视；
+  - 遭遇战大厅新增 `观战席 (全 AI)` 一键开关（支持 2–10 席全 AI 混战/分组，保护最少 2 席，主按钮切换为“开始观战”），将开箱默认收口为 1v1 `NORMAL` AI + `$4,000`，单机离线大厅去除联机“踢出”词统一显示“移除”，将外部 `.tmx` 输入收纳至 `MapPickerScreen` 可折叠底栏，并在地图预览支持点击出生点编号直切出生点与悬停高亮；
+  - 局内观战开放系统条 `8×`（`OfflineRate.OCTUPLE`，单帧上限 12 步且受主线程帧预算与仅观战双保险保护）、顶部视角热切器（`` ` ``/`0` 全图无迷雾与 `1–9` 单阵营实时战争迷雾）及左上可折叠经济/兵力对比条；支持左键只读检视任意阵营单位/建筑血量与生产/升级队列（不发 `SelectAction`、动作面板与队列槽点击/右键发令/小地图右键全部静默拒签，且观战态隐藏无用编组槽）。
+- **战场跟手度与视听降噪收口**：
+  - 修复 `Zoom-to-Cursor` 4 项细节：阻尼平滑缩放（`requestSmoothZoomAt` / `stepSmoothZoom`，`panBy`/`centerOn` 自动取消动量）、`pointerPosition == null` 实时鼠标/视口中心回退、对称 `overscrollFence` 边界钳制与防漂移、以及经由 `SandboxInput.scrolled` 的视口最右/底 1px 闭区间缩放（保持 `toWorld` 既有半开点击契约）；
+  - 落地第 0 渲染帧地面双环收缩指令波纹（`MOVE`/`ATTACK_MOVE`/`GUARD`/`RALLY`）、升级暗底槽 `1px` 细框血条/护盾条及 `Alt` 临时全显与 `HealthBarDisplayMode`（按需/始终）持久化设置；
+  - 在 `SoundPlayback` 落地跨帧最小重放冷却（默认 3 帧 / 3 步 / 45ms 墙钟）与同类事件并发声道上限（3 路 / 15 帧，记录 `sound-play-throttled` 诊断），消除大规模交火连帧爆音。
+- **桌面优先与 Android 外接键鼠自动接管**：
+  - 新增 `InputControlMode`（`AUTO`/`FORCE_TOUCH`/`FORCE_DESKTOP`）优先级矩阵与 JSON 持久化及设置页分段控件；
+  - 拆分静态平台身份 `isAndroidPlatform`（守护系统 `BACK` 键局内分层退栈与 Android `pause`/`resume` 镜头/GL 恢复）与动态 `effectiveTouchControls` / `touchControlsProvider`；在 `AndroidLaunchPlan` 与 `AndroidLauncher` 落地纯 JVM 可测 `AndroidExternalInputDetector` 与 `InputManager.InputDeviceListener`（经 `Gdx.app.postRunnable` 线程安全回传），Android 接入实体键鼠热切后 100% 隐藏虚拟摇杆、触控首点预览、固定空编组槽与触控调试热区并恢复桌面快捷键角标。
+
+### 技术
+
+- **回归单测、真 GL 原版素材实拍与双独立审阅**：
+  - 新增 `EngP024009SpectatorFeelAndAndroidKbMouseTest`（6 项无 GL 回归，含 `ADR-015` 人类局拒签、全图/单席只读检视非默认 `p2` AI 工厂生产队列、`Zoom-to-Cursor` 4 项与边缘 1px 经 `SandboxInput.scrolled` 缩放、第 0 帧波纹、音效冷却/并发上限与 Android 外接键鼠 `BACK` 键局内退栈）、`EngP024009AndroidExternalInputTest` 与 `EngP024009GlSpectatorAndFeelCaptureTest`（实拍 5 张 `1920×1080` 原版素材真 GL 图并核验稳态 HUD 零重排），同步 `EngP022005LobbyAndSandboxAiWiringTest`、`UiP004PackOptionsAndRealMapsTest`、`UiP004SkirmishLobbyTest` 与 `EngP023004HudDirtyGateAndDiagnosticsTest`；
+  - 通过全量 `:core:test`（471 套件 1,806/1,806）、`:client:test`（228 套件 809/809）、`:pc:test`（77 套件 271 用例 0 失败 3 跳过）、`:android:testDebugUnitTest`（2 套件 3/3）、`:android:assembleDebug`、`:android:verifySandboxHostChecks`（81 项宿主检查全过）及双根 `workspace_layout.py`（`core/navigation/**` 与锁定公开夹具零改动），经独立全新上下文真 GL 视觉审阅一次性 `APPROVE`（0 Blocking）与非作者代码整审返修复核 `APPROVE`（0 Blocking）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/.../sim/SimulationContracts.kt` / `WorldObservationBuilder.kt` / `PlayerObservationProjector.kt` / `SimulationContext.kt` | 新增 `SpectatorPlayerSummary`、受 `ADR-015` 强守卫的 `observeSpectatorFullMap`/`observeSpectatorScoreboard` 及全图观战只读队列投影 |
+| `Engine/client/.../SkirmishLaunchConfig.kt` / `SkirmishLobbyScreen.kt` / `MatchSlotTableView.kt` / `MapPickerScreen.kt` / `UiStrings.kt` | 开箱 1v1 默认、一键全 AI 观战席、去联机“踢出”词、外部 `.tmx` 收纳至 `MapPickerScreen`、出生点直点换位与 18 组双语词条 |
+| `Engine/client/.../OfflineStepClock.kt` / `InGameSimulationDriver.kt` / `MatchViewSnapshot.kt` / `SelectionController.kt` / `SandboxSession.kt` / `HudSidebarModel.kt` / `HudActionModels.kt` / `HudInMatchModalRenderer.kt` / `InGameHudOverlay.kt` / `InGameHudCoordinator.kt` / `InGameMatchScreen.kt` | 观战 `8×` 限帧推进、视角热切器、可折叠对比条、任意阵营只读血量/队列检视与全入口发令/队列取消静默隔离 |
+| `Engine/client/.../MapProjection.kt` / `SandboxInput.kt` / `MatchOrderDispatcher.kt` / `BattlefieldOverlayRenderer.kt` / `SandboxGraphics.kt` / `SoundPlayback.kt` | `Zoom-to-Cursor` 四项修复与边缘 1px 滚轮缩放、第 0 帧收缩波纹、暗底槽美化血条/`Alt` 全显与音效冷却/并发上限 |
+| `Engine/client/.../UserSettingsStore.kt` / `SettingsScreen.kt` / `ClientHostPort.kt` / `BootstrapScreen.kt` / `InGameShortcutRouter.kt` / `HudActionPanel.kt` / `HudControlGroupBar.kt` / `HudDebugOverlay.kt` / `Engine/android/.../AndroidLaunchPlan.kt` / `AndroidLauncher.kt` | `InputControlMode`/`HealthBarDisplayMode` 设置、`isAndroidPlatform` 与动态 `effectiveTouchControls` 拆分及 Android 外接键鼠热切监听 |
+| `Engine/client/src/test/.../EngP024009SpectatorFeelAndAndroidKbMouseTest.kt` / `Engine/pc/src/test/.../EngP024009GlSpectatorAndFeelCaptureTest.kt` / `Engine/android/src/test/.../EngP024009AndroidExternalInputTest.kt` | 新增观战/跟手度/Android 键鼠三端回归套件与 5 张 `1920×1080` 原版素材真 GL 实拍用例并同步既有基线测试 |
+
 ## v0.8.7 (2026-12-03 08:35)
 
 ### 新增

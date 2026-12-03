@@ -38,6 +38,7 @@ class MatchSlotTableView(
     private val fontsProvider: () -> UiFontSet?,
     private val fallbackFontProvider: () -> BitmapFont,
     private val onStateChanged: () -> Unit,
+    private val isOnlineMultiplayer: Boolean = false,
 ) : Group() {
 
     private val glyphLayout = GlyphLayout()
@@ -134,7 +135,10 @@ class MatchSlotTableView(
         val seats = lobbyState.seats
         val maxSpawn = lobbyState.availableSpawnCount
         val sig = buildString {
-            append(seats.size).append('@').append(maxSpawn).append('@').append(lobbyState.freeSandboxMode).append(':')
+            append(seats.size).append('@').append(maxSpawn)
+                .append('@').append(lobbyState.freeSandboxMode)
+                .append('@').append(lobbyState.spectatorMode)
+                .append('@').append(isOnlineMultiplayer).append(':')
             for (s in seats) append(s.seatId).append('/').append(s.kind.ordinal).append(',')
         }
         if (forceRebuild || sig != lastStructureSignature || rowGroups.size != seats.size) {
@@ -156,6 +160,7 @@ class MatchSlotTableView(
         } else {
             SkirmishAiDifficulty.SKIRMISH_OPTIONS
         }
+        val allowRemoveAi = !lobbyState.spectatorMode || seats.size > 2
         for (idx in seats.indices) {
             val seat = seats[idx]
             val row = rowGroups[idx]
@@ -163,6 +168,7 @@ class MatchSlotTableView(
             row.aiDropdown?.setOptionsAndSelection(aiOptions, seat.aiDifficulty)
             row.teamDropdown.setOptionsAndSelection(teamOptions, seat.teamIndex)
             row.spawnDropdown.setOptionsAndSelection(spawnOptions, seat.spawnPoint)
+            row.actionButton?.enabled = enabled && (seat.kind != MatchSeatKind.AI || allowRemoveAi)
         }
         layoutTable()
     }
@@ -448,7 +454,9 @@ class MatchSlotTableView(
                 themeProvider = themeProvider,
                 fontsProvider = fontsProvider,
                 fallbackFontProvider = fallbackFontProvider,
-                labelProvider = { UiStrings.get("lobby.action.kick") },
+                labelProvider = {
+                    if (isOnlineMultiplayer) UiStrings.get("lobby.action.kick") else UiStrings.get("lobby.action.remove")
+                },
                 variant = OutGameButton.Variant.DANGER,
                 onClick = {
                     if (lobbyState.removeOrKickSeat(seatIndex)) {
@@ -487,7 +495,9 @@ class MatchSlotTableView(
             aiDropdown?.enabled = active
             teamDropdown.enabled = active
             spawnDropdown.enabled = active
-            actionButton?.enabled = active
+            val seat = lobbyState.seats.getOrNull(seatIndex)
+            val allowRemove = seat?.kind != MatchSeatKind.AI || !lobbyState.spectatorMode || lobbyState.seats.size > 2
+            actionButton?.enabled = active && allowRemove
         }
 
         fun layoutRowCells() {

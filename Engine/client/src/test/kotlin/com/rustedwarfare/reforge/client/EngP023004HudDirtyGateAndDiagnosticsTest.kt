@@ -347,6 +347,9 @@ class EngP023004HudDirtyGateAndDiagnosticsTest {
                 },
                 evidence = ClientEvidence.NONE,
             ).use { player ->
+                // Disable volley throttling here so this test specifically exercises 1,000+ raw plays under ClientEvidence.NONE
+                player.minReplayCooldownFrames = 0L
+                player.maxConcurrentPerEvent = 0
                 var wave = 0
                 fun spawnWave() {
                     wave++

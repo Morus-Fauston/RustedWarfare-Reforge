@@ -18,6 +18,8 @@ internal interface SelectionSessionHost {
     val isOpen: Boolean
     val canDeploy: Boolean
     val isPostMatchFullMapReplay: Boolean
+    val isAllAiSpectator: Boolean get() = false
+    val spectatorViewPlayerId: String? get() = null
     val localPlayerId: String
     val scenario: Scenario
     val renderResources: SandboxRenderResources
@@ -355,8 +357,15 @@ internal class SelectionController(
 
     fun findHomeFocusPosition(): Position? {
         if (!host.isOpen) return null
+        val focusOwner = if (host.isAllAiSpectator) host.spectatorViewPlayerId else host.localPlayerId
         val ownAlive = host.observation.units.filter {
-            it.alive && it.ownerPlayerId == host.localPlayerId && it.carriedBy == null && it.attachment == null
+            it.alive && (focusOwner == null || it.ownerPlayerId == focusOwner) && it.carriedBy == null && it.attachment == null
+        }.ifEmpty {
+            if (host.isAllAiSpectator) {
+                host.observation.units.filter { it.alive && it.carriedBy == null && it.attachment == null }
+            } else {
+                emptyList()
+            }
         }
         if (ownAlive.isEmpty()) return null
         ownAlive.firstOrNull {
@@ -437,24 +446,29 @@ internal class SelectionController(
         val top = minOf(start.y, end.y)
         val bottom = maxOf(start.y, end.y)
         val candidates = host.observation.units.filter {
-            host.isControllable(it) &&
+            (host.isControllable(it) || (host.isAllAiSpectator && it.alive && it.carriedBy == null && it.attachment == null)) &&
                 it.displayedBodyPosition().let { center -> center.x in left..right && center.y in top..bottom }
         }
         val mobile = candidates.filter {
             host.scenario.unitDefinitions.getValue(it.typeId).movement.type != MovementType.NONE
         }
         val selectedCandidates = (mobile.ifEmpty { candidates }).sortedBy { it.unitId }
-        val batchSelect = selectedCandidates.size > 1 && !host.evidence.capturesObservations
-        val accepted = selectedCandidates.mapNotNull { unit ->
-            unit.unitId.takeIf {
-                host.submitAction(
-                    SelectAction(host.nextActionId(), host.localPlayerId, it, host.world),
-                    deferPublish = batchSelect,
-                ) is ActionResult.Accepted
+        val accepted = if (host.isAllAiSpectator || host.isPostMatchFullMapReplay) {
+            selectedCandidates.map { it.unitId }
+        } else {
+            val batchSelect = selectedCandidates.size > 1 && !host.evidence.capturesObservations
+            val res = selectedCandidates.mapNotNull { unit ->
+                unit.unitId.takeIf {
+                    host.submitAction(
+                        SelectAction(host.nextActionId(), host.localPlayerId, it, host.world),
+                        deferPublish = batchSelect,
+                    ) is ActionResult.Accepted
+                }
             }
-        }
-        if (batchSelect && selectedCandidates.isNotEmpty()) {
-            host.publishFrameNow()
+            if (batchSelect && selectedCandidates.isNotEmpty()) {
+                host.publishFrameNow()
+            }
+            res
         }
         val visible = host.observation.units.filter { it.alive }.map { it.unitId }.toSet()
         clearBlueprintSelection()
@@ -510,7 +524,7 @@ internal class SelectionController(
 
     private fun selectAt(id: String?, mode: SelectionMode) {
         if (id != null) {
-            if (host.isPostMatchFullMapReplay) {
+            if (host.isPostMatchFullMapReplay || host.isAllAiSpectator) {
                 if (host.observation.units.any { it.unitId == id && it.alive }) {
                     clearBlueprintSelection()
                     selection.select(listOf(id), mode)

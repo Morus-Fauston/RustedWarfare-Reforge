@@ -1,6 +1,7 @@
 package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
+import com.rustedwarfare.reforge.core.sim.SpectatorPlayerSummary
 import com.rustedwarfare.reforge.core.sim.UnitObservation
 
 /**
@@ -56,4 +57,16 @@ interface MatchViewSnapshot {
     fun playerColorRgb(playerId: String): Int
     fun localizedUnitTitle(type: String, language: UiLanguage = UiStrings.currentLanguage, panel: Boolean = false): String
     fun localizedUnitDescription(type: String, language: UiLanguage = UiStrings.currentLanguage): String
+
+    /** True iff this match has zero human seats and runs in pure all-AI offline spectator mode (`ENG-P024-009`). */
+    val isAllAiSpectator: Boolean get() = false
+
+    /** Active spectator perspective: `null` = full-map no-fog, non-null = that seat's authorized fog/vision. */
+    val spectatorViewPlayerId: String? get() = null
+
+    /** Ordered non-neutral participant player IDs for spectator perspective hot-switching. */
+    val spectatorParticipantIds: List<String> get() = emptyList()
+
+    /** Live read-only per-seat economy/army summary (non-empty only in pure all-AI spectator mode). */
+    val spectatorScoreboard: List<SpectatorPlayerSummary> get() = emptyList()
 }

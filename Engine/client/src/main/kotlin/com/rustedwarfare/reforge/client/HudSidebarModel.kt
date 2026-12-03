@@ -81,6 +81,19 @@ data class HudSelectionCardModel(
     val statBars: List<HudStatBar>,
 )
 
+data class HudSpectatorSeatRow(
+    val slotNumber: Int,
+    val playerId: String,
+    val displayName: String,
+    val teamLabel: String?,
+    val colorRgb: Int,
+    val creditsText: String,
+    val incomeText: String,
+    val forcesText: String,
+    val eliminated: Boolean,
+    val activePerspective: Boolean,
+)
+
 data class HudSnapshot(
     val creditsText: String,
     val typeChips: HudTypeChipsSection? = null,
@@ -98,6 +111,9 @@ data class HudSnapshot(
     val hasAliveBuilder: Boolean = false,
     val globalBuildPanelOpen: Boolean = false,
     val selectedBlueprintId: String? = null,
+    val isAllAiSpectator: Boolean = false,
+    val spectatorViewPlayerId: String? = null,
+    val spectatorSeats: List<HudSpectatorSeatRow> = emptyList(),
 )
 
 object HudSidebarProjection {
@@ -190,29 +206,55 @@ object HudSidebarProjection {
         }
         val primary = (primaryId?.let { unitsById[it]?.takeIf { u -> u.alive } }) ?: selectedUnits.firstOrNull()
         val menu = session.actionMenu
-        val balance = menu.balance ?: menu.credits?.toLong() ?: obs.balance ?: obs.credits?.toLong() ?: 0L
+        val isSpectator = session.isAllAiSpectator
+        val spectatorViewId = session.spectatorViewPlayerId
+        val spectatorRows = if (isSpectator) {
+            buildSpectatorSeatRows(session, language)
+        } else {
+            emptyList()
+        }
+        val inspectedOwnerId = if (isSpectator) {
+            primary?.ownerPlayerId ?: spectatorViewId
+        } else {
+            null
+        }
+        val balance = if (isSpectator && inspectedOwnerId != null) {
+            session.spectatorScoreboard.firstOrNull { it.playerId == inspectedOwnerId }?.credits
+                ?: menu.balance ?: menu.credits?.toLong() ?: obs.balance ?: obs.credits?.toLong() ?: 0L
+        } else {
+            menu.balance ?: menu.credits?.toLong() ?: obs.balance ?: obs.credits?.toLong() ?: 0L
+        }
+        val creditsLabel = if (isSpectator && inspectedOwnerId == null) {
+            UiStrings.get("spectator.badge", language)
+        } else {
+            formatCredits(balance)
+        }
 
         if (primary == null) {
             return HudSnapshot(
-                creditsText = formatCredits(balance),
+                creditsText = creditsLabel,
                 typeChips = null,
                 selectionCard = null,
                 cargoSection = null,
                 queueSection = null,
-                showActionsSection = globalBuildPanelOpen,
+                showActionsSection = !isSpectator && globalBuildPanelOpen,
                 menuOpen = menuOpen,
                 simPaused = simPaused,
                 activeRate = activeRate,
                 language = language,
                 canSurrender = session.canSurrender,
-                idleBuilderCount = idleBuilders,
-                hasAliveBuilder = hasBuilder,
-                globalBuildPanelOpen = globalBuildPanelOpen,
+                idleBuilderCount = if (isSpectator) 0 else idleBuilders,
+                hasAliveBuilder = !isSpectator && hasBuilder,
+                globalBuildPanelOpen = !isSpectator && globalBuildPanelOpen,
                 selectedBlueprintId = null,
+                isAllAiSpectator = isSpectator,
+                spectatorViewPlayerId = spectatorViewId,
+                spectatorSeats = spectatorRows,
             )
         }
 
-        val isOwn = primary.ownerPlayerId == obs.playerId
+        val isOwn = !isSpectator && primary.ownerPlayerId == obs.playerId
+        val canInspectDetails = isOwn || isSpectator
         val typeChips = buildTypeChips(selectedUnits, primary.typeId) { typeId ->
             session.localizedUnitTitle(typeId, language, panel = true)
         }
@@ -236,7 +278,15 @@ object HudSidebarProjection {
         var subtitle: String? = null
         var subWarn = false
         var subIncome = false
-        if (!isOwn) {
+        if (isSpectator) {
+            val seatTitle = session.seatDisplayNames[primary.ownerPlayerId] ?: primary.ownerPlayerId.uppercase()
+            val ownerSummary = session.spectatorScoreboard.firstOrNull { it.playerId == primary.ownerPlayerId }
+            subtitle = if (ownerSummary != null) {
+                "$seatTitle · ${formatCredits(ownerSummary.credits)}"
+            } else {
+                seatTitle
+            }
+        } else if (!isOwn) {
             subtitle = formatForeignOwnerSubtitle(
                 ownerPlayerId = primary.ownerPlayerId,
                 localPlayerId = obs.playerId,
@@ -336,16 +386,16 @@ object HudSidebarProjection {
             statBars = bars,
         )
 
-        val cargoSection = if (isOwn) {
+        val cargoSection = if (canInspectDetails) {
             buildCargoSection(primary) { typeId -> session.localizedUnitTitle(typeId, language, panel = true) }
         } else null
-        val stockpileSection = if (isOwn && primary.constructionProgress >= 1f) {
+        val stockpileSection = if (canInspectDetails && primary.constructionProgress >= 1f) {
             buildStockpileSection(primary, session)
         } else null
-        val queueSection = if (isOwn && primary.constructionProgress >= 1f) {
-            buildQueueSection(menu, primary, unitsById)
+        val queueSection = if (canInspectDetails && primary.constructionProgress >= 1f) {
+            buildQueueSection(menu, primary, unitsById, observation = obs, isSpectator = isSpectator)
         } else null
-        val hasActions = isOwn && (
+        val hasActions = isOwn && !isSpectator && (
             session.canPatrol ||
                 session.canCancelConstruction() ||
                 primary.attachmentOverview != null ||
@@ -361,7 +411,7 @@ object HudSidebarProjection {
             )
 
         return HudSnapshot(
-            creditsText = formatCredits(balance),
+            creditsText = creditsLabel,
             typeChips = typeChips,
             selectionCard = card,
             cargoSection = cargoSection,
@@ -373,11 +423,54 @@ object HudSidebarProjection {
             activeRate = activeRate,
             language = language,
             canSurrender = session.canSurrender,
-            idleBuilderCount = idleBuilders,
-            hasAliveBuilder = hasBuilder,
-            globalBuildPanelOpen = globalBuildPanelOpen,
+            idleBuilderCount = if (isSpectator) 0 else idleBuilders,
+            hasAliveBuilder = !isSpectator && hasBuilder,
+            globalBuildPanelOpen = false,
             selectedBlueprintId = null,
+            isAllAiSpectator = isSpectator,
+            spectatorViewPlayerId = spectatorViewId,
+            spectatorSeats = spectatorRows,
         )
+    }
+
+    private fun buildSpectatorSeatRows(
+        session: MatchViewSnapshot,
+        language: UiLanguage,
+    ): List<HudSpectatorSeatRow> {
+        val board = session.spectatorScoreboard
+        if (board.isEmpty()) return emptyList()
+        val activeView = session.spectatorViewPlayerId
+        val out = ArrayList<HudSpectatorSeatRow>(board.size)
+        board.forEachIndexed { idx, row ->
+            val rawName = session.seatDisplayNames[row.playerId]?.takeIf { it.isNotBlank() }
+                ?: row.playerId.uppercase()
+            val teamSuffix = row.teamId?.removePrefix("team-")?.takeIf { it.isNotBlank() }
+            val incRounded = row.incomePerSecond.roundToInt()
+            val incText = if (incRounded > 0) "+$incRounded/s" else "+0/s"
+            val forcesText = if (row.eliminated) {
+                UiStrings.get("spectator.eliminated", language)
+            } else {
+                UiStrings.format(
+                    "spectator.unitStatFormat",
+                    "MOB" to row.mobileUnitCount,
+                    "BLD" to row.buildingCount,
+                    language = language,
+                )
+            }
+            out += HudSpectatorSeatRow(
+                slotNumber = idx + 1,
+                playerId = row.playerId,
+                displayName = rawName,
+                teamLabel = teamSuffix,
+                colorRgb = session.playerColorRgb(row.playerId),
+                creditsText = formatCredits(row.credits),
+                incomeText = incText,
+                forcesText = forcesText,
+                eliminated = row.eliminated,
+                activePerspective = activeView == row.playerId,
+            )
+        }
+        return out
     }
 
     /**
@@ -508,20 +601,29 @@ object HudSidebarProjection {
         menu: ActionMenuView,
         primary: UnitObservation?,
         unitsById: Map<String, UnitObservation>,
-    ): HudQueueSection? = buildQueueSectionInternal(menu, primary) { tid -> unitsById[tid] }
+        observation: com.rustedwarfare.reforge.core.sim.PlayerObservation? = null,
+        isSpectator: Boolean = false,
+    ): HudQueueSection? = buildQueueSectionInternal(menu, primary, observation, isSpectator) { tid -> unitsById[tid] }
 
     internal fun buildQueueSection(
         menu: ActionMenuView,
         primary: UnitObservation? = null,
         visibleUnits: List<UnitObservation> = emptyList(),
-    ): HudQueueSection? = buildQueueSectionInternal(menu, primary) { tid -> visibleUnits.firstOrNull { it.unitId == tid } }
+        observation: com.rustedwarfare.reforge.core.sim.PlayerObservation? = null,
+        isSpectator: Boolean = false,
+    ): HudQueueSection? = buildQueueSectionInternal(menu, primary, observation, isSpectator) { tid -> visibleUnits.firstOrNull { it.unitId == tid } }
 
     private inline fun buildQueueSectionInternal(
         menu: ActionMenuView,
         primary: UnitObservation?,
+        observation: com.rustedwarfare.reforge.core.sim.PlayerObservation?,
+        isSpectator: Boolean,
         lookupUnit: (String) -> UnitObservation?,
     ): HudQueueSection? {
         val fq = menu.factoryQueue
+            ?: if (isSpectator && primary != null) {
+                observation?.factoryQueues?.firstOrNull { it.factoryId == primary.unitId }
+            } else null
         if (fq != null && fq.items.isNotEmpty()) {
             val activeProgress = fq.items.first().progress.coerceIn(0f, 1f)
             val slots = buildSlots(
@@ -536,6 +638,9 @@ object HudSidebarProjection {
             )
         }
         val uq = menu.upgradeQueue
+            ?: if (isSpectator && primary != null) {
+                observation?.upgradeQueues?.firstOrNull { it.unitId == primary.unitId }
+            } else null
         if (uq != null && uq.items.isNotEmpty()) {
             val activeProgress = uq.items.first().progress.coerceIn(0f, 1f)
             val slots = uq.items.take(MAX_QUEUE_SLOTS).mapIndexed { idx, item ->

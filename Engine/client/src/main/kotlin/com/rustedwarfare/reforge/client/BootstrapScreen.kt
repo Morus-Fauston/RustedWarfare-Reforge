@@ -44,7 +44,42 @@ class BootstrapScreen(
     private val initialCatalogSceneId: String? = null,
     val userSettingsStore: UserSettingsStore? = null,
     private val hotspotSummaryPath: Path? = null,
+    val isAndroidPlatform: Boolean = touchControls,
 ) : ApplicationAdapter() {
+    @Volatile
+    private var externalPointerOrKeyboardConnected: Boolean = false
+
+    /**
+     * Runtime effective touch-controls flag (`ENG-P024-009` / `ADR-020`):
+     * separates static [isAndroidPlatform] from live input mode (`AUTO` / `FORCE_TOUCH` / `FORCE_DESKTOP`)
+     * so attaching an external mouse/keyboard on Android immediately hides all touch UI.
+     */
+    val effectiveTouchControls: Boolean
+        get() = effectiveSettingsStore.effective.inputControlMode.resolveTouchControls(
+            isAndroidPlatform = isAndroidPlatform,
+            hasExternalPointerOrKeyboard = externalPointerOrKeyboardConnected,
+        )
+
+    /** Thread-safe hook invoked by `AndroidLauncher` (`InputDeviceListener`) on device attach/detach. */
+    fun setExternalPointerOrKeyboardConnected(connected: Boolean) {
+        if (externalPointerOrKeyboardConnected == connected) return
+        val prevEffective = effectiveTouchControls
+        externalPointerOrKeyboardConnected = connected
+        val nextEffective = effectiveTouchControls
+        if (prevEffective != nextEffective) {
+            if (!nextEffective) {
+                inGameScreen.clearTouchPreviewIfReady()
+            }
+            outGameShell.invalidate()
+            if (presentationReady) {
+                if (Gdx.graphics != null && Gdx.graphics.width > 0 && Gdx.graphics.height > 0) {
+                    resize(Gdx.graphics.width, Gdx.graphics.height)
+                }
+                updateHud()
+            }
+        }
+    }
+
     private enum class StartupPage { HOME, SETUP, CONTENT, RESOURCES, DEVELOPMENT, MAPS }
 
     private lateinit var batch: SpriteBatch
@@ -104,7 +139,8 @@ class BootstrapScreen(
     )
 
     internal val hostPort: ClientHostPort = object : ClientHostPort {
-        override val touchControls: Boolean get() = this@BootstrapScreen.touchControls
+        override val touchControls: Boolean get() = this@BootstrapScreen.effectiveTouchControls
+        override val isAndroidPlatform: Boolean get() = this@BootstrapScreen.isAndroidPlatform
         override val development: Boolean get() = this@BootstrapScreen.development
         override val evidence: ClientEvidence get() = this@BootstrapScreen.evidence
         override val soundFactory: PlaybackSoundFactory get() = this@BootstrapScreen.soundFactory
@@ -121,11 +157,13 @@ class BootstrapScreen(
         override fun effectiveAudioVolume(): Float = effectiveAudioVolumeMultiplier()
         override fun currentUserSettings(): UserSettings = effectiveSettingsStore.effective
         override fun isTouchCameraJoystickEnabled(activeSession: SandboxSession?): Boolean =
-            if (userSettingsStore != null) {
-                effectiveSettingsStore.effective.touchCameraJoystick
-            } else {
-                activeSession?.options?.cameraJoystickEnabled == true
-            }
+            effectiveTouchControls && (
+                if (userSettingsStore != null) {
+                    effectiveSettingsStore.effective.touchCameraJoystick
+                } else {
+                    activeSession?.options?.cameraJoystickEnabled == true
+                }
+            )
         override fun inMatchSettingsActor(): Actor? =
             if (outGameShell.screensInitialized) outGameShell.settingsScreen else null
         override fun requestRestartMatch() = launchCoordinator.requestLoad()
@@ -364,7 +402,7 @@ class BootstrapScreen(
                         if (presentationReady) updateHud()
                         true
                     } else {
-                        val action = appShell.handleBackKey(requireMainMenuExitConfirm = touchControls)
+                        val action = appShell.handleBackKey(requireMainMenuExitConfirm = isAndroidPlatform)
                         if (presentationReady) {
                             outGameShell.invalidate()
                             updateHud()
@@ -387,7 +425,7 @@ class BootstrapScreen(
                 stage,
                 object : InputAdapter() {
                     override fun keyDown(keycode: Int): Boolean {
-                        if (!touchControls || keycode != Input.Keys.BACK) return false
+                        if (!isAndroidPlatform || keycode != Input.Keys.BACK) return false
                         if (inGameScreen.hasSession) {
                             launchCoordinator.leaveMatch()
                             return true
@@ -400,7 +438,7 @@ class BootstrapScreen(
                 },
                 inGameScreen.mapInput,
             )
-            if (touchControls) Gdx.input.setCatchKey(Input.Keys.BACK, true)
+            if (isAndroidPlatform) Gdx.input.setCatchKey(Input.Keys.BACK, true)
             if (userSettingsStore != null && !initialContent && !selectDefaultTestScenario) {
                 packSettings.syncPrimaryContentPackFromSettingsStack()
                 packSettings.reconcileSavedResourcePacksOnStartup()
@@ -512,6 +550,18 @@ class BootstrapScreen(
             fallbackFontProvider = { themeController.fallbackFont ?: skin.getFont("default") },
             onNavigateOpen = { showStartupPage(StartupPage.MAPS) },
             onNavigateClose = { appShell.handleBackKey(requireMainMenuExitConfirm = false) },
+            onLoadCustomTmxPath = { rawPath ->
+                val origDir = packSettings.currentOriginalDirectory()
+                if (skirmishMapState.selectPath(rawPath, origDir)) {
+                    launchCoordinator.lobbyExplicitMapChosen = true
+                    val sel = checkNotNull(skirmishMapState.selected)
+                    OutGameMapCatalog.findByIdOrPath(sel.path.toString())
+                        ?: OutGameMapCatalog.entryFromCustomTmx(sel.path, sel.displayName, sel.map)
+                } else {
+                    null
+                }
+            },
+            customTmxErrorProvider = { skirmishMapState.error ?: currentLobbyStatusMessage() },
         ).also {
             stage.addActor(it)
             created += { it.close() }
@@ -644,7 +694,7 @@ class BootstrapScreen(
             onCommitUiScale = { mult -> setUserScaleMultiplier(mult, persist = false) },
             onRevertUiScale = { mult -> setUserScaleMultiplier(mult, persist = false) },
             onAudioOrControlsChanged = { updated ->
-                if (touchControls && launch.canEdit) {
+                if (effectiveTouchControls && launch.canEdit) {
                     launch.configure(
                         launch.configuration.copy(
                             options = launch.configuration.options.copy(cameraJoystickEnabled = updated.touchCameraJoystick),
@@ -652,8 +702,16 @@ class BootstrapScreen(
                     )
                     if (outGameShell.bridgeControlsInitialized) outGameShell.cameraJoystickBox.isChecked = updated.touchCameraJoystick
                 }
+                if (!effectiveTouchControls) {
+                    inGameScreen.clearTouchPreviewIfReady()
+                }
                 outGameShell.invalidate()
-                if (presentationReady) updateHud()
+                if (presentationReady) {
+                    if (Gdx.graphics != null && Gdx.graphics.width > 0 && Gdx.graphics.height > 0) {
+                        resize(Gdx.graphics.width, Gdx.graphics.height)
+                    }
+                    updateHud()
+                }
             },
             onOpenResourceFolder = {
                 val dir = effectiveSettingsStore.file.parent?.resolve("resource-packs")
@@ -1281,7 +1339,7 @@ class BootstrapScreen(
             page = shellPage,
             themeIdentity = System.identityHashCode(themeController.activeUiTheme),
             fontsIdentity = System.identityHashCode(themeController.fontSet),
-            touchControls = touchControls,
+            touchControls = effectiveTouchControls,
             development = development,
             evidenceEnabled = evidence !== ClientEvidence.NONE,
             testScenes = testScenes,
@@ -1425,7 +1483,7 @@ class BootstrapScreen(
             uiMetrics = UiScale.metricsFromDensity(
                 width,
                 height,
-                touchControls,
+                effectiveTouchControls,
                 ppc,
                 ppi,
                 themeController.userScaleMultiplier,
@@ -1457,7 +1515,7 @@ class BootstrapScreen(
         paused = true
         inGameScreen.onPause(launchCoordinator.generation)
         cancelStageFocusAndDropdowns()
-        if (touchControls) {
+        if (isAndroidPlatform) {
             releasePresentation()
         }
         evidence.record("pause") { emptyMap() }
@@ -1480,7 +1538,7 @@ class BootstrapScreen(
             launchCoordinator.loadError = null
             updateHud()
         }
-        if (touchControls && !presentationReady) {
+        if (isAndroidPlatform && !presentationReady) {
             try {
                 createPresentation()
                 inGameScreen.recreateTouchGraphicsAfterResume(

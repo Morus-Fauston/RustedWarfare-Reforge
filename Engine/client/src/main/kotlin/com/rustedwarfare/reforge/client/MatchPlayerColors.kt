@@ -192,9 +192,10 @@ object MatchPlayerColors {
         health: Double?,
         maxHealth: Double?,
         selected: Boolean,
+        alwaysShow: Boolean = false,
     ): Boolean {
         if (!alive || emptyAttachment || health == null || maxHealth == null || maxHealth <= 0.0) return false
-        return selected || health < maxHealth - 1e-6
+        return alwaysShow || selected || health < maxHealth - 1e-6
     }
 
     fun shouldDrawShieldBar(alive: Boolean, current: Float, maximum: Float, selected: Boolean): Boolean {

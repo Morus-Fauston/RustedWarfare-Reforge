@@ -7,6 +7,8 @@ import com.badlogic.gdx.graphics.g2d.BitmapFont
 import com.badlogic.gdx.graphics.g2d.GlyphLayout
 import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.Group
+import com.badlogic.gdx.scenes.scene2d.InputEvent
+import com.badlogic.gdx.scenes.scene2d.InputListener
 import com.badlogic.gdx.scenes.scene2d.Touchable
 import com.badlogic.gdx.scenes.scene2d.ui.Skin
 import java.nio.file.Path
@@ -29,7 +31,15 @@ class TacticalBattlefieldPreviewActor(
     private val mapEntryProvider: () -> MapPickerEntry,
     private val seatsProvider: () -> List<MatchSeatConfig>,
     private val maxSpawnsProvider: () -> Int,
+    private val onSpawnPointClicked: ((Int) -> Unit)? = null,
 ) : Actor(), AutoCloseable {
+
+    internal data class SpawnPinRect(
+        val spawnIndex: Int,
+        val localX: Float,
+        val localY: Float,
+        val size: Float,
+    )
 
     private data class PreviewTexKey(
         val mapId: String,
@@ -43,9 +53,80 @@ class TacticalBattlefieldPreviewActor(
     private val glyphLayout = GlyphLayout()
     private var cachedKey: PreviewTexKey? = null
     private var cachedTexture: Texture? = null
+    private var hoveredSpawnIndex: Int? = null
 
     init {
-        touchable = Touchable.disabled
+        touchable = if (onSpawnPointClicked != null) Touchable.enabled else Touchable.disabled
+        if (onSpawnPointClicked != null) {
+            addListener(object : InputListener() {
+                override fun mouseMoved(event: InputEvent, x: Float, y: Float): Boolean {
+                    hoveredSpawnIndex = hitSpawnPoint(x, y)
+                    return false
+                }
+
+                override fun exit(event: InputEvent, x: Float, y: Float, pointer: Int, toActor: Actor?) {
+                    if (pointer == -1) hoveredSpawnIndex = null
+                }
+
+                override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
+                    if (pointer != 0 || button != 0) return false
+                    return hitSpawnPoint(x, y) != null
+                }
+
+                override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
+                    if (pointer != 0 || button != 0) return
+                    val hit = hitSpawnPoint(x, y) ?: return
+                    onSpawnPointClicked.invoke(hit)
+                }
+            })
+        }
+    }
+
+    internal fun computeSpawnPinRects(): List<SpawnPinRect> {
+        if (width <= 0f || height <= 0f) return emptyList()
+        val entry = mapEntryProvider()
+        val mapWorldW = (entry.mapDefinition.widthTiles * entry.mapDefinition.tileWidth).coerceAtLeast(1).toFloat()
+        val mapWorldH = (entry.mapDefinition.heightTiles * entry.mapDefinition.tileHeight).coerceAtLeast(1).toFloat()
+        val matchingTex = cachedTexture?.takeIf { cachedKey?.mapId == entry.id }
+        val srcW = matchingTex?.width?.takeIf { it > 0 }?.toFloat() ?: mapWorldW
+        val srcH = matchingTex?.height?.takeIf { it > 0 }?.toFloat() ?: mapWorldH
+        val fitScale = min(width / srcW, height / srcH)
+        val fitW = (srcW * fitScale).roundToInt().toFloat().coerceIn(1f, width)
+        val fitH = (srcH * fitScale).roundToInt().toFloat().coerceIn(1f, height)
+        val fitLocalX = ((width - fitW) * 0.5f).roundToInt().toFloat()
+        val fitLocalY = ((height - fitH) * 0.5f).roundToInt().toFloat()
+        val totalSpawns = maxSpawnsProvider().coerceIn(2, MatchSeatConfig.MAX_SEATS)
+        val baseSpawns = entry.spawnPointsNormalized
+        val pinSize = if (min(fitW, fitH) >= 300f) 24f else 20f
+        val out = ArrayList<SpawnPinRect>(totalSpawns)
+        for (spawnIdx in 1..totalSpawns) {
+            val (nx, ny) = if (spawnIdx - 1 < baseSpawns.size) {
+                baseSpawns[spawnIdx - 1]
+            } else {
+                val angle = -PI * 0.5 + (2.0 * PI * (spawnIdx - 1).toDouble() / totalSpawns.toDouble())
+                snapNormalizedToWalkableLand(
+                    entry.mapDefinition,
+                    (0.50f + 0.34f * cos(angle).toFloat()).coerceIn(0.08f, 0.92f),
+                    (0.50f + 0.34f * sin(angle).toFloat()).coerceIn(0.08f, 0.92f),
+                )
+            }
+            val px = (fitLocalX + nx * fitW - pinSize * 0.5f).roundToInt().toFloat()
+            val py = (fitLocalY + (1f - ny) * fitH - pinSize * 0.5f).roundToInt().toFloat()
+            out += SpawnPinRect(spawnIdx, px, py, pinSize)
+        }
+        return out
+    }
+
+    internal fun hitSpawnPoint(localX: Float, localY: Float, pad: Float = 5f): Int? {
+        val pins = computeSpawnPinRects()
+        for (pin in pins) {
+            if (localX in (pin.localX - pad)..(pin.localX + pin.size + pad) &&
+                localY in (pin.localY - pad)..(pin.localY + pin.size + pad)
+            ) {
+                return pin.spawnIndex
+            }
+        }
+        return null
     }
 
     override fun draw(batch: Batch, parentAlpha: Float) {
@@ -74,39 +155,29 @@ class TacticalBattlefieldPreviewActor(
         }
 
         // Resolve normalized spawn coordinates for `1..maxSpawns` inside aspect-fitted map rect
-        val totalSpawns = maxSpawnsProvider().coerceIn(2, MatchSeatConfig.MAX_SEATS)
-        val baseSpawns = entry.spawnPointsNormalized
         val seatsBySpawn = seatsProvider().associateBy { it.spawnPoint }
-        val pinSize = if (min(fitW, fitH) >= 300f) 24f else 20f
+        val pinRects = computeSpawnPinRects()
         val font = fontsProvider()?.keyBold ?: fontsProvider()?.smallMono ?: fallbackFontProvider()
 
-        for (spawnIdx in 1..totalSpawns) {
-            val (nx, ny) = if (spawnIdx - 1 < baseSpawns.size) {
-                baseSpawns[spawnIdx - 1]
-            } else {
-                // Smooth fallback ring coordinates snapped to nearest walkable land tile when seats exceed base map's spawn count
-                val angle = -PI * 0.5 + (2.0 * PI * (spawnIdx - 1).toDouble() / totalSpawns.toDouble())
-                snapNormalizedToWalkableLand(
-                    entry.mapDefinition,
-                    (0.50f + 0.34f * cos(angle).toFloat()).coerceIn(0.08f, 0.92f),
-                    (0.50f + 0.34f * sin(angle).toFloat()).coerceIn(0.08f, 0.92f),
-                )
-            }
-            val px = (fitX + nx * fitW - pinSize * 0.5f).roundToInt().toFloat()
-            val py = (fitY + (1f - ny) * fitH - pinSize * 0.5f).roundToInt().toFloat()
+        for (pin in pinRects) {
+            val spawnIdx = pin.spawnIndex
+            val px = x + pin.localX
+            val py = y + pin.localY
+            val pinSize = pin.size
             val holder = seatsBySpawn[spawnIdx]
+            val isHovered = onSpawnPointClicked != null && hoveredSpawnIndex == spawnIdx
 
             if (holder != null) {
                 val pCol = theme.palettes.playerColor(holder.colorIndex)
                 val frameDark = if (theme.colors.well.r < theme.colors.boneHi.r) theme.colors.well else theme.colors.boneHi
                 OutGameDraw.fillRect(batch, white, px - 1f, py - 2f, pinSize + 2f, pinSize + 2f, theme.outGame.panelShadow, parentAlpha)
                 OutGameDraw.fillRect(batch, white, px, py, pinSize, pinSize, pCol, parentAlpha)
-                OutGameDraw.strokeRect(batch, white, px, py, pinSize, pinSize, 1.5f, frameDark, parentAlpha)
+                val borderCol = if (isHovered) theme.colors.rust else frameDark
+                OutGameDraw.strokeRect(batch, white, px, py, pinSize, pinSize, if (isHovered) 2.5f else 1.5f, borderCol, parentAlpha)
 
                 val numText = spawnIdx.toString()
                 glyphLayout.setText(font, numText)
                 val luma = 0.2126f * pCol.r + 0.7152f * pCol.g + 0.0722f * pCol.b
-                // Ensure sharp dark ink on bright swatches (green/yellow/cyan/orange/silver) and light ink on deep swatches
                 val darkInk = if (theme.colors.ink.r < 0.3f) theme.colors.ink else theme.outGame.textStrong
                 val lightInk = if (theme.colors.ink.r > 0.7f) theme.colors.ink else theme.outGame.textStrong
                 val numColor = if (luma >= 0.44f) darkInk else lightInk
@@ -115,17 +186,39 @@ class TacticalBattlefieldPreviewActor(
                 font.draw(batch, numText, px + (pinSize - glyphLayout.width) * 0.5f, py + (pinSize + glyphLayout.height) * 0.5f)
                 font.color = prev
             } else {
-                // Empty spawn point: subtle translucent fill + crisp dashed border + dim index
-                val emptyBg = theme.colors.well.cpy().apply { a = 0.56f }
+                val emptyBg = theme.colors.well.cpy().apply { a = if (isHovered) 0.78f else 0.56f }
                 OutGameDraw.fillRect(batch, white, px, py, pinSize, pinSize, emptyBg, parentAlpha)
-                OutGameButton.drawDashedRect(batch, white, px, py, pinSize, pinSize, theme.colors.dim, parentAlpha, dash = 4f, gap = 3f)
+                if (isHovered) {
+                    OutGameDraw.strokeRect(batch, white, px, py, pinSize, pinSize, 2f, theme.colors.rust, parentAlpha)
+                } else {
+                    OutGameButton.drawDashedRect(batch, white, px, py, pinSize, pinSize, theme.colors.dim, parentAlpha, dash = 4f, gap = 3f)
+                }
                 val numText = spawnIdx.toString()
                 glyphLayout.setText(font, numText)
                 val prev = font.color.cpy()
-                font.setColor(theme.colors.dim.r, theme.colors.dim.g, theme.colors.dim.b, theme.colors.dim.a * parentAlpha)
+                val fg = if (isHovered) theme.outGame.textStrong else theme.colors.dim
+                font.setColor(fg.r, fg.g, fg.b, fg.a * parentAlpha)
                 font.draw(batch, numText, px + (pinSize - glyphLayout.width) * 0.5f, py + (pinSize + glyphLayout.height) * 0.5f)
                 font.color = prev
             }
+        }
+
+        if (onSpawnPointClicked != null) {
+            val hintFont = fontsProvider()?.small ?: font
+            val hint = UiStrings.get("lobby.spawnClickHint")
+            glyphLayout.setText(hintFont, hint)
+            val padX = 7f
+            val padY = 4f
+            val pillW = glyphLayout.width + padX * 2f
+            val pillH = glyphLayout.height + padY * 2f
+            val pillX = x + 8f
+            val pillY = y + 8f
+            val bg = theme.colors.well.cpy().apply { a = 0.72f }
+            OutGameDraw.fillRect(batch, white, pillX, pillY, pillW, pillH, bg, parentAlpha)
+            val prev = hintFont.color.cpy()
+            hintFont.setColor(theme.colors.dim.r, theme.colors.dim.g, theme.colors.dim.b, 0.92f * parentAlpha)
+            hintFont.draw(batch, hint, pillX + padX, pillY + (pillH + glyphLayout.height) * 0.5f)
+            hintFont.color = prev
         }
 
         OutGameDraw.strokeRect(batch, white, x, y, width, height, 1f, theme.colors.line, parentAlpha)
@@ -298,6 +391,21 @@ class SkirmishLobbyScreen(
         onClick = { moreSettingsModal.open() },
     )
 
+    val spectatorToggleButton = OutGameButton(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        labelProvider = { UiStrings.get("lobby.spectatorToggle") },
+        variant = OutGameButton.Variant.SECONDARY,
+        indicatorDotProvider = { lobbyState.spectatorMode },
+        onClick = {
+            lobbyState.toggleSpectatorMode()
+            slotTableView.syncRows(forceRebuild = true)
+            onConfigMutated()
+        },
+    )
+
     val slotTableView = MatchSlotTableView(
         skin = skin,
         lobbyState = lobbyState,
@@ -306,6 +414,7 @@ class SkirmishLobbyScreen(
         fontsProvider = fontsProvider,
         fallbackFontProvider = fallbackFontProvider,
         onStateChanged = { onConfigMutated() },
+        isOnlineMultiplayer = false,
     )
 
     val previewActor = TacticalBattlefieldPreviewActor(
@@ -316,6 +425,12 @@ class SkirmishLobbyScreen(
         mapEntryProvider = { lobbyState.selectedMap },
         seatsProvider = { lobbyState.seats },
         maxSpawnsProvider = { lobbyState.availableSpawnCount },
+        onSpawnPointClicked = { spawnIdx ->
+            if (lobbyState.clickSpawnPointOnPreview(spawnIdx)) {
+                slotTableView.syncRows(forceRebuild = false)
+                onConfigMutated()
+            }
+        },
     )
 
     val selectMapButton = OutGameButton(
@@ -334,6 +449,7 @@ class SkirmishLobbyScreen(
         },
     )
 
+    /** Kept only for legacy programmatic callers; custom `.tmx` UI lives inside [MapPickerScreen] (`ENG-P024-009`). */
     val tmxPathInput = OutGameTextInput(
         skin = skin,
         themeProvider = themeProvider,
@@ -358,7 +474,9 @@ class SkirmishLobbyScreen(
         themeProvider = themeProvider,
         fontsProvider = fontsProvider,
         fallbackFontProvider = fallbackFontProvider,
-        labelProvider = { UiStrings.get("lobby.startMatch") },
+        labelProvider = {
+            if (lobbyState.spectatorMode) UiStrings.get("lobby.startSpectate") else UiStrings.get("lobby.startMatch")
+        },
         variant = OutGameButton.Variant.PRIMARY,
         onClick = {
             UnifiedDropdown.closeAllOpenDropdowns(stage)
@@ -469,11 +587,12 @@ class SkirmishLobbyScreen(
         panelShell.addActor(startingCreditsDropdown)
         panelShell.addActor(moreSettingsButton)
         panelShell.addActor(slotTableView)
+        panelShell.addActor(spectatorToggleButton)
         panelShell.addActor(previewActor)
         panelShell.addActor(selectMapButton)
-        panelShell.addActor(tmxPathInput)
-        panelShell.addActor(loadTmxButton)
         panelShell.addActor(startMatchButton)
+        tmxPathInput.isVisible = false
+        loadTmxButton.isVisible = false
 
         addActor(panelShell)
         addActor(topBar)
@@ -596,7 +715,17 @@ class SkirmishLobbyScreen(
         val tableTopY = rulesDividerY - 14f
         slotTableView.setBounds(leftPad, tableBottomPad, leftInnerW, max(140f, tableTopY - tableBottomPad))
 
-        // Right wide column: header + large tactical map preview + `选择地图` + `.tmx` input/`载入` + `开始对局`
+        // Place `观战席 (全 AI)` button cleanly in the seat section header bar to the left of `混战`
+        val specFont = fontsProvider()?.command ?: fallbackFontProvider()
+        glyphLayout.setText(specFont, UiStrings.get("lobby.spectatorToggle"))
+        val specBtnW = max(108f, (glyphLayout.width + if (lobbyState.spectatorMode) 30f else 22f).roundToInt().toFloat())
+        val specBtnH = 27f
+        val specBtnX = (leftPad + slotTableView.ffaButton.x - 8f - specBtnW).coerceAtLeast(leftPad + 92f)
+        val specBtnY = tableBottomPad + slotTableView.height - specBtnH
+        spectatorToggleButton.setBounds(specBtnX, specBtnY, specBtnW, specBtnH)
+
+        // Right wide column: header + large tactical map preview + `选择地图` + `开始对局 / 开始观战`
+        // (Custom external `.tmx` path input is now tucked inside `MapPickerScreen` per ENG-P024-009)
         val rPad = 22f
         rightPadX = leftColW + rPad
         rightInnerW = max(220f, shellW - leftColW - rPad * 2f)
@@ -606,14 +735,8 @@ class SkirmishLobbyScreen(
         val startBtnY = 18f
         startMatchButton.setBounds(rightPadX, startBtnY, rightInnerW, startBtnH)
 
-        val pathRowH = 32f
-        val pathRowY = startBtnY + startBtnH + 10f
-        val loadBtnW = 64f
-        tmxPathInput.setBounds(rightPadX, pathRowY, rightInnerW - loadBtnW - 8f, pathRowH)
-        loadTmxButton.setBounds(rightPadX + rightInnerW - loadBtnW, pathRowY, loadBtnW, pathRowH)
-
         val selectMapBtnH = 34f
-        val selectMapBtnY = pathRowY + pathRowH + 8f
+        val selectMapBtnY = startBtnY + startBtnH + 10f
         selectMapButton.setBounds(rightPadX, selectMapBtnY, rightInnerW, selectMapBtnH)
 
         val previewTopY = shellH - 42f
@@ -632,11 +755,10 @@ class SkirmishLobbyScreen(
         out += DrawnAction("match-vision-mode", fogModeSegmented, lobbyState.fogMode.localizedLabel(), enabled = fogModeSegmented.enabled)
         out += DrawnAction("lobby-starting-credits", startingCreditsDropdown, lobbyState.startingCredits.localizedLabel(), enabled = startingCreditsDropdown.enabled)
         out += DrawnAction("lobby-more-settings", moreSettingsButton, UiStrings.get("lobby.moreSettings"), enabled = moreSettingsButton.enabled)
+        out += DrawnAction("lobby-spectator-toggle", spectatorToggleButton, UiStrings.get("lobby.spectatorToggle"), enabled = spectatorToggleButton.enabled)
         out += slotTableView.drawnActions("lobby")
         out += DrawnAction("skirmish-maps", selectMapButton, UiStrings.get("lobby.selectMap"), enabled = selectMapButton.enabled)
-        out += DrawnAction("lobby-tmx-input", tmxPathInput, tmxPathInput.text, enabled = tmxPathInput.enabled)
-        out += DrawnAction("lobby-tmx-load", loadTmxButton, UiStrings.get("common.load"), enabled = loadTmxButton.enabled)
-        out += DrawnAction("start-match", startMatchButton, UiStrings.get("lobby.startMatch"), enabled = startMatchButton.enabled)
+        out += DrawnAction("start-match", startMatchButton, startMatchButton.labelProvider(), enabled = startMatchButton.enabled)
         return out
     }
 

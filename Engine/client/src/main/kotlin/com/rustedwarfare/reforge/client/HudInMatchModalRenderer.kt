@@ -21,6 +21,7 @@ internal class HudInMatchModalRenderer(
     private val theme: UiTheme get() = themeProvider.currentTheme()
     private val colors: UiThemeColors get() = theme.colors
     private val glyphLayout get() = drawPrimitives.glyphLayout
+    private val scratchColor = Color()
 
     private fun bodyFont(): BitmapFont = fontsProvider()?.body ?: fallbackFontProvider()
     private fun titleFont(): BitmapFont = fontsProvider()?.title ?: fallbackFontProvider()
@@ -34,6 +35,7 @@ internal class HudInMatchModalRenderer(
         val rate1: Actor,
         val rate2: Actor,
         val rate4: Actor,
+        val rate8: Actor,
         val debug: Actor,
     )
 
@@ -65,14 +67,153 @@ internal class HudInMatchModalRenderer(
             UiStrings.get(if (snap.simPaused) "resume" else "pause", lang),
             bodyFont(), active = snap.simPaused, drawRightSep = true, alpha = alpha,
         )
+        val showRate8 = snap.isAllAiSpectator && actors.rate8.isVisible && actors.rate8.width > 0f
         drawSystemCell(batch, white, actors.rate1, "1×", countMonoFont(), active = snap.activeRate == OfflineRate.NORMAL, drawRightSep = true, alpha = alpha)
         drawSystemCell(batch, white, actors.rate2, "2×", countMonoFont(), active = snap.activeRate == OfflineRate.DOUBLE, drawRightSep = true, alpha = alpha)
-        drawSystemCell(batch, white, actors.rate4, "4×", countMonoFont(), active = snap.activeRate == OfflineRate.QUADRUPLE, drawRightSep = showDebugButton, alpha = alpha)
+        drawSystemCell(batch, white, actors.rate4, "4×", countMonoFont(), active = snap.activeRate == OfflineRate.QUADRUPLE, drawRightSep = showRate8 || showDebugButton, alpha = alpha)
+        if (showRate8) {
+            drawSystemCell(batch, white, actors.rate8, "8×", countMonoFont(), active = snap.activeRate == OfflineRate.OCTUPLE, drawRightSep = showDebugButton, alpha = alpha)
+        }
         if (showDebugButton) {
             drawSystemCell(batch, white, actors.debug, UiStrings.get("debugBtn", lang), bodyFont(), active = debugActive, drawRightSep = false, alpha = alpha)
         }
 
         drawPrimitives.strokeRect(batch, white, barRect.x, barRect.y, barRect.width, barRect.height, colors.line, alpha)
+    }
+
+    /** Draws the top-left spectator perspective switcher bar (`全图` + `1..N` colored seat chips, `ENG-P024-009`). */
+    fun drawSpectatorPerspectiveBar(
+        batch: Batch,
+        white: TextureRegion,
+        barRect: Rectangle,
+        snap: HudSnapshot,
+        allActor: Actor,
+        seatActors: List<Actor>,
+        touchControls: Boolean,
+        alpha: Float,
+    ) {
+        if (!snap.isAllAiSpectator || barRect.width <= 0f || barRect.height <= 0f) return
+        drawPrimitives.fillRect(batch, white, barRect.x, barRect.y, barRect.width, barRect.height, colors.rail, alpha)
+
+        val allLabel = if (touchControls) {
+            UiStrings.get("spectator.allMap", snap.language)
+        } else {
+            "${UiStrings.get("spectator.allMap", snap.language)} (`)"
+        }
+        drawSystemCell(
+            batch = batch,
+            white = white,
+            actor = allActor,
+            text = allLabel,
+            font = bodyFont(),
+            active = snap.spectatorViewPlayerId == null,
+            drawRightSep = snap.spectatorSeats.isNotEmpty(),
+            alpha = alpha,
+        )
+
+        val seats = snap.spectatorSeats
+        for (i in seats.indices) {
+            if (i >= seatActors.size) break
+            val seat = seats[i]
+            val actor = seatActors[i]
+            if (!actor.isVisible || actor.width <= 0f) continue
+            if (seat.activePerspective) {
+                drawPrimitives.fillRect(batch, white, actor.x, actor.y, actor.width, actor.height, colors.solid, alpha)
+                drawPrimitives.fillRect(batch, white, actor.x, actor.y, actor.width, 2f, colors.rust, alpha)
+            }
+            scratchColor.set(
+                ((seat.colorRgb ushr 16) and 0xFF) / 255f,
+                ((seat.colorRgb ushr 8) and 0xFF) / 255f,
+                (seat.colorRgb and 0xFF) / 255f,
+                if (seat.eliminated) 0.40f else 1f,
+            )
+            val sw = 8f
+            val sx = actor.x + 6f
+            val sy = actor.y + (actor.height - sw) * 0.5f
+            drawPrimitives.fillRect(batch, white, sx, sy, sw, sw, scratchColor, alpha)
+            val fg = when {
+                seat.eliminated -> colors.dim
+                seat.activePerspective -> colors.boneHi
+                else -> colors.value
+            }
+            drawPrimitives.drawTextLeft(
+                batch,
+                countMonoFont(),
+                seat.slotNumber.toString(),
+                sx + sw + 4f,
+                actor.y + actor.height * 0.5f,
+                fg,
+                alpha,
+            )
+            if (i < seats.lastIndex) {
+                drawPrimitives.fillRect(batch, white, actor.x + actor.width - 1f, actor.y + 4f, 1f, actor.height - 8f, colors.hair, alpha)
+            }
+        }
+        drawPrimitives.strokeRect(batch, white, barRect.x, barRect.y, barRect.width, barRect.height, colors.line, alpha)
+    }
+
+    /** Draws the collapsible per-seat economy & force comparison bar in spectator mode (`ENG-P024-009`). */
+    fun drawSpectatorScoreboard(
+        batch: Batch,
+        white: TextureRegion,
+        panelRect: Rectangle,
+        snap: HudSnapshot,
+        collapsed: Boolean,
+        headerActor: Actor,
+        rowActors: List<Actor>,
+        alpha: Float,
+    ) {
+        if (!snap.isAllAiSpectator || panelRect.width <= 0f || panelRect.height <= 0f) return
+        scratchColor.set(colors.rail.r, colors.rail.g, colors.rail.b, 0.90f)
+        drawPrimitives.fillRect(batch, white, panelRect.x, panelRect.y, panelRect.width, panelRect.height, scratchColor, alpha)
+        drawPrimitives.fillRect(batch, white, headerActor.x, headerActor.y, headerActor.width, headerActor.height, colors.solid, alpha * 0.85f)
+
+        val title = UiStrings.get("spectator.scoreboardTitle", snap.language)
+        drawPrimitives.drawTextLeft(batch, bodyFont(), title, headerActor.x + 8f, headerActor.y + headerActor.height * 0.5f, colors.boneHi, alpha)
+        val chevron = if (collapsed) "▼" else "▲"
+        drawPrimitives.drawTextRight(batch, smallFont(), chevron, headerActor.x + headerActor.width - 8f, headerActor.y + headerActor.height * 0.5f, colors.value, alpha)
+
+        if (!collapsed) {
+            drawPrimitives.fillRect(batch, white, panelRect.x + 1f, headerActor.y, panelRect.width - 2f, 1f, colors.hair, alpha)
+            val seats = snap.spectatorSeats
+            for (i in seats.indices) {
+                if (i >= rowActors.size) break
+                val seat = seats[i]
+                val row = rowActors[i]
+                if (!row.isVisible || row.width <= 0f) continue
+                if (seat.activePerspective) {
+                    drawPrimitives.fillRect(batch, white, row.x + 1f, row.y, row.width - 2f, row.height, colors.solid, alpha * 0.72f)
+                }
+                scratchColor.set(
+                    ((seat.colorRgb ushr 16) and 0xFF) / 255f,
+                    ((seat.colorRgb ushr 8) and 0xFF) / 255f,
+                    (seat.colorRgb and 0xFF) / 255f,
+                    if (seat.eliminated) 0.35f else 1f,
+                )
+                drawPrimitives.fillRect(batch, white, row.x + 4f, row.y + 3f, 4f, row.height - 6f, scratchColor, alpha)
+                val cy = row.y + row.height * 0.5f
+                val nameCol = when {
+                    seat.eliminated -> colors.dim
+                    seat.activePerspective -> colors.boneHi
+                    else -> colors.text
+                }
+                val teamTag = seat.teamLabel?.let { " [$it]" }.orEmpty()
+                val label = "${seat.slotNumber}. ${seat.displayName}$teamTag"
+                drawPrimitives.drawTextLeft(batch, smallFont(), label, row.x + 13f, cy, nameCol, alpha)
+
+                val econText = "${seat.creditsText} ${seat.incomeText}"
+                val econCol = if (seat.eliminated) colors.dim else colors.amber
+                drawPrimitives.drawTextRight(batch, countMonoFont(), econText, row.x + row.width - 86f, cy, econCol, alpha)
+
+                val forcesCol = if (seat.eliminated) colors.dim else colors.value
+                drawPrimitives.drawTextRight(batch, smallFont(), seat.forcesText, row.x + row.width - 8f, cy, forcesCol, alpha)
+
+                if (i < seats.lastIndex) {
+                    drawPrimitives.fillRect(batch, white, row.x + 6f, row.y, row.width - 12f, 1f, colors.hair, alpha * 0.6f)
+                }
+            }
+        }
+        drawPrimitives.strokeRect(batch, white, panelRect.x, panelRect.y, panelRect.width, panelRect.height, colors.line, alpha)
     }
 
     /** Draws the lightweight idle-builder pill next to the top-left system bar (`ENG-P024-007`). */

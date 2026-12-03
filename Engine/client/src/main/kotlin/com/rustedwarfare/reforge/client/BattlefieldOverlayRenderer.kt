@@ -16,6 +16,23 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
+/** Instant 0-frame tactical order ground-ripple category (`ENG-P024-009`). */
+enum class OrderRippleKind {
+    MOVE,
+    ATTACK_MOVE,
+    GUARD,
+    RALLY,
+}
+
+/** Client-side ephemeral contracting ring rendered on frame 0 when right-clicking a ground order. */
+data class OrderRippleEffect(
+    val worldX: Double,
+    val worldY: Double,
+    val kind: OrderRippleKind,
+    val createdAtNanos: Long,
+    val durationSec: Float = 0.42f,
+)
+
 /**
  * Unified battlefield wireframe, status bar, blink/nuclear/impact/flame, and tactical HUD overlay renderer
  * (`ENG-P023-003`):
@@ -68,6 +85,76 @@ class BattlefieldOverlayRenderer internal constructor(
         )
     }
 
+    /**
+     * Draws dark backing troughs and filled health/shield bars in the `ShapeType.Filled` pass (`ENG-P024-009`),
+     * paired with crisp 1px outer borders in [drawOverlay].
+     */
+    internal fun drawHealthBarFills(
+        shapes: ShapeRenderer,
+        context: BattlefieldFrameContext,
+        selectedIds: Set<String>,
+        alwaysShowHealthBars: Boolean = false,
+    ) {
+        val obs = context.observation
+        val units = obs.units
+        for (ui in 0 until units.size) {
+            val unit = units[ui]
+            val def = resources.units.getValue(unit.typeId)
+            if (!def.isDrawn(unit) || !unit.alive) continue
+            val attachment = unit.attachment
+            if (attachment?.empty == true) continue
+            val isSelected = MatchPlayerColors.shouldDrawSelectionRing(unit.unitId, selectedIds)
+            if (!isSelected && !context.isUnitInViewport(unit, def)) continue
+            val health = unit.health
+            val maximum = unit.maxHealth
+            val drawHp = MatchPlayerColors.shouldDrawHealthBar(
+                alive = unit.alive,
+                emptyAttachment = attachment?.empty == true,
+                health = health,
+                maxHealth = maximum,
+                selected = isSelected,
+                alwaysShow = alwaysShowHealthBars,
+            )
+            val shield = unit.shield
+            val drawShield = shield != null && MatchPlayerColors.shouldDrawShieldBar(unit.alive, shield.current, shield.maximum, isSelected)
+            if (!drawHp && !drawShield) continue
+
+            val center = unit.displayedBodyPosition()
+            val x = projection.x(center.x)
+            val y = projection.y(center.y)
+            if (!x.isFinite() || !y.isFinite()) continue
+            val radius = (def.displayRadius * projection.scale).toFloat()
+            val barW = (radius * 2f).coerceIn(18f, 68f)
+            val barH = 4f
+            val bx = x - barW * 0.5f
+            val by = y + radius + 3.5f
+
+            if (drawHp && health != null && maximum != null && maximum > 0.0) {
+                val ratio = (health / maximum).toFloat().coerceIn(0f, 1f)
+                shapes.setColor(0.05f, 0.07f, 0.09f, 0.86f)
+                shapes.rect(bx, by, barW, barH)
+                val ringRgb = resources.selectionRingColorRgb(obs.playerId, unit.ownerPlayerId)
+                if (ratio <= 0.28f) {
+                    shapes.setColor(0.94f, 0.30f, 0.24f, 0.96f)
+                } else if (ratio <= 0.58f) {
+                    shapes.setColor(0.95f, 0.74f, 0.24f, 0.96f)
+                } else {
+                    setRgbColor(shapes, ringRgb, 0.96f)
+                }
+                shapes.rect(bx + 1f, by + 1f, ((barW - 2f) * ratio).coerceAtLeast(0f), (barH - 2f).coerceAtLeast(1f))
+            }
+            if (drawShield && shield.maximum > 0f) {
+                val sRatio = (shield.current / shield.maximum).coerceIn(0f, 1f)
+                val sy = by + barH + 1.5f
+                val shH = 3f
+                shapes.setColor(0.05f, 0.08f, 0.11f, 0.82f)
+                shapes.rect(bx, sy, barW, shH)
+                shapes.setColor(0.24f, 0.86f, 0.98f, 0.95f)
+                shapes.rect(bx + 1f, sy + 0.5f, ((barW - 2f) * sRatio).coerceAtLeast(0f), (shH - 1f).coerceAtLeast(1f))
+            }
+        }
+    }
+
     internal fun drawOverlay(
         shapes: ShapeRenderer,
         context: BattlefieldFrameContext,
@@ -77,6 +164,7 @@ class BattlefieldOverlayRenderer internal constructor(
         groundAction: GroundActionPreview? = null,
         primaryId: String? = null,
         drawLegacyRallyAndPatrol: Boolean = true,
+        alwaysShowHealthBars: Boolean = false,
     ) {
         val frame = context.frame
         val obs = context.observation
@@ -161,21 +249,30 @@ class BattlefieldOverlayRenderer internal constructor(
 
             val health = unit.health
             val maximum = unit.maxHealth
-            if (MatchPlayerColors.shouldDrawHealthBar(unit.alive, attachment?.empty == true, health, maximum, isSelected)) {
-                val ratio = (health!! / maximum!!).toFloat().coerceIn(0f, 1f)
-                setRgbColor(shapes, ringRgb)
-                shapes.line(x - radius, y + radius + 4f, x - radius + 2f * radius * ratio, y + radius + 4f)
+            if (MatchPlayerColors.shouldDrawHealthBar(
+                    alive = unit.alive,
+                    emptyAttachment = attachment?.empty == true,
+                    health = health,
+                    maxHealth = maximum,
+                    selected = isSelected,
+                    alwaysShow = alwaysShowHealthBars,
+                )
+            ) {
+                val barW = (radius * 2f).coerceIn(18f, 68f)
+                val barH = 4f
+                val bx = x - barW * 0.5f
+                val by = y + radius + 3.5f
+                shapes.setColor(0.02f, 0.03f, 0.04f, 0.92f)
+                shapes.rect(bx, by, barW, barH)
             }
             if (unit.alive) {
                 unit.shield?.let { shield ->
                     if (MatchPlayerColors.shouldDrawShieldBar(unit.alive, shield.current, shield.maximum, isSelected)) {
-                        shapes.color = Color.CYAN
-                        shapes.line(
-                            x - radius,
-                            y + radius + 8f,
-                            x - radius + 2f * radius * (shield.current / shield.maximum).coerceIn(0f, 1f),
-                            y + radius + 8f,
-                        )
+                        val barW = (radius * 2f).coerceIn(18f, 68f)
+                        val bx = x - barW * 0.5f
+                        val sy = y + radius + 9f
+                        shapes.setColor(0.05f, 0.14f, 0.18f, 0.90f)
+                        shapes.rect(bx, sy, barW, 3f)
                     }
                 }
                 if (MatchPlayerColors.shouldDrawConstructionBar(unit.alive, unit.constructionProgress)) {
@@ -916,6 +1013,9 @@ class BattlefieldOverlayRenderer internal constructor(
                 }
             }
 
+            // Instant 0-frame contracting ground ripple feedback for right-click / tactical orders (ENG-P024-009)
+            drawOrderRipples(shapes, session.activeOrderRipples(), projection, System.nanoTime())
+
             if (selectedSet.isEmpty()) return
 
             val selectedUnits = ArrayList<UnitObservation>(selectedSet.size)
@@ -1055,6 +1155,40 @@ class BattlefieldOverlayRenderer internal constructor(
                 shapes.line(x0 - 4f, ty, x0, ty)
                 shapes.line(x1, ty, x1 + 4f, ty)
                 wy += 200.0
+            }
+        }
+
+        internal fun drawOrderRipples(
+            shapes: ShapeRenderer,
+            ripples: List<OrderRippleEffect>,
+            projection: MapProjection,
+            nowNanos: Long,
+        ) {
+            if (ripples.isEmpty()) return
+            for (i in 0 until ripples.size) {
+                val r = ripples[i]
+                val elapsedSec = ((nowNanos - r.createdAtNanos).coerceAtLeast(0L)) / 1_000_000_000f
+                val progress = (elapsedSec / r.durationSec.coerceAtLeast(0.05f)).coerceIn(0f, 1f)
+                if (progress >= 1f) continue
+                val cx = projection.x(r.worldX)
+                val cy = projection.y(r.worldY)
+                if (!cx.isFinite() || !cy.isFinite()) continue
+                val fade = (1f - progress) * (1f - progress * 0.35f)
+                val outerRadius = (22f * (1f - progress * 0.72f)).coerceAtLeast(4f)
+                val innerRadius = (outerRadius * 0.56f).coerceAtLeast(2.5f)
+                val (cr, cg, cb) = when (r.kind) {
+                    OrderRippleKind.MOVE -> Triple(0.31f, 0.91f, 0.59f)
+                    OrderRippleKind.ATTACK_MOVE -> Triple(0.95f, 0.38f, 0.29f)
+                    OrderRippleKind.GUARD -> Triple(0.35f, 0.78f, 0.98f)
+                    OrderRippleKind.RALLY -> Triple(0.96f, 0.76f, 0.29f)
+                }
+                shapes.setColor(cr, cg, cb, (0.92f * fade).coerceIn(0f, 1f))
+                shapes.circle(cx, cy, outerRadius, 28)
+                shapes.setColor(cr, cg, cb, (0.62f * fade).coerceIn(0f, 1f))
+                shapes.circle(cx, cy, innerRadius, 20)
+                val cross = 4.5f * (1f - progress * 0.4f)
+                shapes.line(cx - cross, cy, cx + cross, cy)
+                shapes.line(cx, cy - cross, cx, cy + cross)
             }
         }
 

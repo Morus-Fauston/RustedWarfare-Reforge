@@ -12,13 +12,30 @@ import com.rustedwarfare.reforge.core.sim.Position
  * and debug overlay refresh (`ENG-P024-006`, preserving `ENG-P023-004` zero-rebuild steady-state gates).
  */
 internal class InGameHudCoordinator(
-    private val touchControls: Boolean,
+    private val touchControlsProvider: () -> Boolean,
     private val development: Boolean,
     private val uiThemeProvider: UiThemeProvider,
     private val fontsProvider: () -> UiFontSet?,
     private val hotspotProfiler: LiveHotspotProfiler,
     private val hudEvents: HudEventStream,
 ) {
+    internal constructor(
+        touchControls: Boolean,
+        development: Boolean,
+        uiThemeProvider: UiThemeProvider,
+        fontsProvider: () -> UiFontSet?,
+        hotspotProfiler: LiveHotspotProfiler,
+        hudEvents: HudEventStream,
+    ) : this(
+        touchControlsProvider = { touchControls },
+        development = development,
+        uiThemeProvider = uiThemeProvider,
+        fontsProvider = fontsProvider,
+        hotspotProfiler = hotspotProfiler,
+        hudEvents = hudEvents,
+    )
+
+    private val touchControls: Boolean get() = touchControlsProvider()
     private data class SelectionToken(
         val sessionIdentity: Int,
         val generation: Long,
@@ -40,6 +57,10 @@ internal class InGameHudCoordinator(
         val themeIdentity: Int,
         val fontsIdentity: Int,
         val hudChromeVisible: Boolean,
+        val touchControls: Boolean,
+        val isAllAiSpectator: Boolean,
+        val spectatorSeatCount: Int,
+        val spectatorScoreboardCollapsed: Boolean,
         val paused: Boolean,
         val hudMenuOpen: Boolean,
         val simPaused: Boolean,
@@ -272,7 +293,8 @@ internal class InGameHudCoordinator(
         lastHudSnapshot = effectiveHudSnap
 
         val settlementBlocks = settlementOverlay.blocksBattlefieldInput
-        val groupBarVisible = hudChromeVisible && !paused && !hudMenuOpen && !stepClock.isPaused && !settlementBlocks
+        val groupBarVisible = hudChromeVisible && !paused && !hudMenuOpen && !stepClock.isPaused &&
+            !settlementBlocks && effectiveHudSnap?.isAllAiSpectator != true
         val debugOpen = development && debugLayerState.enabled && hudChromeVisible
         val sessionId = if (current != null) System.identityHashCode(current) else 0
         val themeId = System.identityHashCode(uiThemeProvider.currentTheme())
@@ -289,6 +311,10 @@ internal class InGameHudCoordinator(
             themeIdentity = themeId,
             fontsIdentity = fontsId,
             hudChromeVisible = hudChromeVisible,
+            touchControls = touchControls,
+            isAllAiSpectator = effectiveHudSnap?.isAllAiSpectator == true,
+            spectatorSeatCount = effectiveHudSnap?.spectatorSeats?.size ?: 0,
+            spectatorScoreboardCollapsed = hudOverlay.isSpectatorScoreboardCollapsed,
             paused = paused,
             hudMenuOpen = hudMenuOpen,
             simPaused = stepClock.isPaused,
@@ -383,7 +409,7 @@ internal class InGameHudCoordinator(
                 sysBarBottomY = sysBarRect.y,
                 hudDebugOverlay = hudDebugOverlay,
             )
-            val noticesBelowY = computeNoticesBelowY(debugOpen, hudDebugOverlay, settlementOverlay)
+            val noticesBelowY = computeNoticesBelowY(debugOpen, hudDebugOverlay, settlementOverlay, hudOverlay)
             hudOverlay.update(
                 stageWidth = stageWidth,
                 stageHeight = stageHeight,
@@ -452,7 +478,7 @@ internal class InGameHudCoordinator(
                     hudDebugOverlay = hudDebugOverlay,
                 )
             }
-            val noticesBelowY = computeNoticesBelowY(debugOpen, hudDebugOverlay, settlementOverlay)
+            val noticesBelowY = computeNoticesBelowY(debugOpen, hudDebugOverlay, settlementOverlay, hudOverlay)
             hudOverlay.syncValues(
                 hudSnapshot = effectiveHudSnap,
                 eventStream = hudEvents,
@@ -489,14 +515,15 @@ internal class InGameHudCoordinator(
         debugOpen: Boolean,
         hudDebugOverlay: HudDebugOverlay,
         settlementOverlay: MatchSettlementOverlay,
+        hudOverlay: InGameHudOverlay,
     ): Float? {
         val dbgBottom = if (debugOpen) hudDebugOverlay.leftColumnBottomY else null
         val collapsedBottom = settlementOverlay.collapsedBarBottomY
-        return when {
-            dbgBottom != null && collapsedBottom != null -> minOf(dbgBottom, collapsedBottom)
-            dbgBottom != null -> dbgBottom
-            else -> collapsedBottom
-        }
+        val spectatorBottom = hudOverlay.spectatorScoreboardBottomY
+        var result = dbgBottom
+        if (collapsedBottom != null) result = if (result == null) collapsedBottom else minOf(result, collapsedBottom)
+        if (spectatorBottom != null) result = if (result == null) spectatorBottom else minOf(result, spectatorBottom)
+        return result
     }
 
     private fun syncZOrderIfNeeded(

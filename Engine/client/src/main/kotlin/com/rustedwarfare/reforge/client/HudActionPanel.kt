@@ -64,7 +64,7 @@ class TouchActionPreviewState {
 internal class HudActionPanel(
     private val skin: Skin,
     private val stage: Stage,
-    private val touchControls: Boolean,
+    private val touchControlsProvider: () -> Boolean,
     fontsProvider: () -> UiFontSet?,
     fallbackFontProvider: () -> BitmapFont,
     unitIconProvider: (String) -> TextureRegion?,
@@ -77,6 +77,39 @@ internal class HudActionPanel(
     private val activeGuard: () -> Boolean = { true },
     private val onSyncBeforeRelease: () -> Unit = {},
 ) {
+    internal constructor(
+        skin: Skin,
+        stage: Stage,
+        touchControls: Boolean,
+        fontsProvider: () -> UiFontSet?,
+        fallbackFontProvider: () -> BitmapFont,
+        unitIconProvider: (String) -> TextureRegion?,
+        commandIconProvider: (String) -> TextureRegion?,
+        onCommonCommand: (String) -> Unit,
+        onExclusiveAction: (HudActionKeyModel, Boolean) -> Unit,
+        onDisabledFlash: (HudActionKeyModel) -> Unit,
+        onSelectSlot: (Int) -> Unit = {},
+        themeProvider: UiThemeProvider = UiThemeProvider { UiTheme.DEFAULT },
+        activeGuard: () -> Boolean = { true },
+        onSyncBeforeRelease: () -> Unit = {},
+    ) : this(
+        skin = skin,
+        stage = stage,
+        touchControlsProvider = { touchControls },
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        unitIconProvider = unitIconProvider,
+        commandIconProvider = commandIconProvider,
+        onCommonCommand = onCommonCommand,
+        onExclusiveAction = onExclusiveAction,
+        onDisabledFlash = onDisabledFlash,
+        onSelectSlot = onSelectSlot,
+        themeProvider = themeProvider,
+        activeGuard = activeGuard,
+        onSyncBeforeRelease = onSyncBeforeRelease,
+    )
+
+    private val touchControls: Boolean get() = touchControlsProvider()
     private val theme: UiTheme get() = themeProvider.currentTheme()
     private val colors: UiThemeColors get() = theme.colors
     private var appliedScrollTheme: UiTheme? = null
@@ -612,7 +645,7 @@ internal class HudActionPanel(
             touchPreview.clear()
             return
         }
-        if (targetModeCard != null) {
+        if (!touchControls || targetModeCard != null) {
             touchPreview.clear()
         } else if (touchPreview.active) {
             val idSet = HashSet<String>(actionSnapshot.exclusiveKeys.size * 2)

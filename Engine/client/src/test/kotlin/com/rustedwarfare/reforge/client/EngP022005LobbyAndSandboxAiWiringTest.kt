@@ -24,7 +24,10 @@ class EngP022005LobbyAndSandboxAiWiringTest {
         val ringAtoll = OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH).first { it.slug == "ring_atoll" }
         val mapPath = ringAtoll.tmxPath ?: Paths.get("ring_atoll.tmx")
         val lobby = SkirmishLobbyState(initialMap = ringAtoll, freeSandboxMode = false)
-        // Ring Atoll defaults to 4 seats (1 local + 3 AI); assign EASY, NORMAL, HARD across the 3 AI seats
+        // Out-of-the-box default is 1v1 (2 seats, `ENG-P024-009`); add 2 AI seats to test EASY/NORMAL/HARD across 3 AI seats
+        assertEquals(2, lobby.seats.size)
+        assertNotNull(lobby.addAiSeat())
+        assertNotNull(lobby.addAiSeat())
         lobby.assignSeatAiDifficulty(1, SkirmishAiDifficulty.EASY)
         lobby.assignSeatAiDifficulty(2, SkirmishAiDifficulty.NORMAL)
         lobby.assignSeatAiDifficulty(3, SkirmishAiDifficulty.HARD)
@@ -159,6 +162,8 @@ class EngP022005LobbyAndSandboxAiWiringTest {
         val ringAtoll = OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH).first { it.slug == "ring_atoll" }
         val mapPath = ringAtoll.tmxPath ?: Paths.get("ring_atoll.tmx")
         val lobby = SkirmishLobbyState(initialMap = ringAtoll, freeSandboxMode = false)
+        assertNotNull(lobby.addAiSeat())
+        assertNotNull(lobby.addAiSeat())
         lobby.assignSeatAiDifficulty(1, SkirmishAiDifficulty.EASY)
         lobby.assignSeatAiDifficulty(2, SkirmishAiDifficulty.NORMAL)
         lobby.assignSeatAiDifficulty(3, SkirmishAiDifficulty.HARD)

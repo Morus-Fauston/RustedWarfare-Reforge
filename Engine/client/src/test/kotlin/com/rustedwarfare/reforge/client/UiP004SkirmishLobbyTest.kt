@@ -94,8 +94,9 @@ class UiP004SkirmishLobbyTest {
         val ringEntry = OutGameMapCatalog.findByIdOrPath("ring_atoll")
         assertNotNull(ringEntry)
         val state = SkirmishLobbyState(initialMap = ringEntry)
-        assertEquals(4, state.seats.size)
+        assertEquals(2, state.seats.size, "Out-of-the-box default is 1v1 NORMAL AI (ENG-P024-009)")
         assertEquals(MatchSeatKind.LOCAL_HUMAN, state.seats.first().kind)
+        assertEquals(SkirmishAiDifficulty.NORMAL, state.seats[1].aiDifficulty)
         assertFalse(state.removeOrKickSeat(0), "Local host seat must never be removable")
 
         // Add 1 remote human seat + AI seats up to 10
@@ -158,12 +159,12 @@ class UiP004SkirmishLobbyTest {
             assertFalse(tableView.addSeatButton.isVisible, "Add-AI button must hide when 10 seats are full")
 
             val actionsAt10 = tableView.drawnActions("lobby").associateBy { it.actionId }
-            assertFalse("lobby-seat-1-remove" in actionsAt10, "Host row must not expose remove/kick action")
-            assertEquals("踢出", actionsAt10.getValue("lobby-seat-5-remove").text)
-            assertEquals("移除", actionsAt10.getValue("lobby-seat-6-remove").text)
+            assertFalse("lobby-seat-1-remove" in actionsAt10, "Host row must not expose remove action")
+            assertEquals("移除", actionsAt10.getValue("lobby-seat-3-remove").text, "Offline lobby removes online '踢出' jargon (ENG-P024-009)")
+            assertEquals("移除", actionsAt10.getValue("lobby-seat-4-remove").text)
 
             // Removing one AI seat re-exposes the `+ 添加 AI` button
-            assertTrue(state.removeOrKickSeat(5))
+            assertTrue(state.removeOrKickSeat(3))
             tableView.syncRows(forceRebuild = true)
             assertEquals(9, state.seats.size)
             assertTrue(tableView.addSeatButton.isVisible)
@@ -172,8 +173,7 @@ class UiP004SkirmishLobbyTest {
             val riverEntry = OutGameMapCatalog.defaultEntry()
             assertEquals(4, riverEntry.maxPlayers)
             val riverState = SkirmishLobbyState(initialMap = riverEntry)
-            assertNotNull(riverState.addAiSeat())
-            assertNotNull(riverState.addAiSeat())
+            repeat(4) { assertNotNull(riverState.addAiSeat()) }
             assertEquals(6, riverState.availableSpawnCount)
             assertEquals((1..6).toSet(), riverState.seats.map { it.spawnPoint }.toSet())
             assertTrue(riverState.removeOrKickSeat(1))

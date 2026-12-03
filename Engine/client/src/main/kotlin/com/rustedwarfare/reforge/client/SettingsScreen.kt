@@ -371,7 +371,36 @@ class SettingsScreen(
         },
     )
 
+    // 3b. VIDEO (`血条显示`: 按需 / 始终, ENG-P024-009)
+    val healthBarModeSegmented = SegmentedControl(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        options = HealthBarDisplayMode.entries,
+        initialSelected = settingsStore.effective.healthBarDisplayMode,
+        labelOf = { it.localizedLabel() },
+        onSelected = { mode ->
+            val updated = settingsStore.update { it.copy(healthBarDisplayMode = mode) }
+            onAudioOrControlsChanged(updated)
+        },
+    )
+
     // 4. CONTROLS (`操作`)
+    val inputControlModeSegmented = SegmentedControl(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        options = InputControlMode.entries,
+        initialSelected = settingsStore.effective.inputControlMode,
+        labelOf = { it.localizedLabel() },
+        onSelected = { mode ->
+            val updated = settingsStore.update { it.copy(inputControlMode = mode) }
+            onAudioOrControlsChanged(updated)
+        },
+    )
+
     val touchJoystickSegmented = SegmentedControl(
         skin = skin,
         themeProvider = themeProvider,
@@ -741,6 +770,8 @@ class SettingsScreen(
         panelShell.addActor(sfxVolumeSlider)
         panelShell.addActor(muteSegmented)
         panelShell.addActor(uiScaleSegmented)
+        panelShell.addActor(healthBarModeSegmented)
+        panelShell.addActor(inputControlModeSegmented)
         panelShell.addActor(touchJoystickSegmented)
         panelShell.addActor(edgeScrollSegmented)
         panelShell.addActor(panSensitivitySlider)
@@ -790,6 +821,8 @@ class SettingsScreen(
         if (packOptionsModal.isOpen) {
             packOptionsModal.syncSelectionsFromStore()
         }
+        healthBarModeSegmented.setOptionsAndSelection(HealthBarDisplayMode.entries, eff.healthBarDisplayMode)
+        inputControlModeSegmented.setOptionsAndSelection(InputControlMode.entries, eff.inputControlMode)
         touchJoystickSegmented.setOptionsAndSelection(listOf(false, true), eff.touchCameraJoystick)
         edgeScrollSegmented.setOptionsAndSelection(listOf(false, true), eff.windowEdgeScroll)
         panSensitivitySlider.setValueSilently(eff.cameraPanSensitivity)
@@ -850,6 +883,8 @@ class SettingsScreen(
             sfxVolumeSlider,
             muteSegmented,
             uiScaleSegmented,
+            healthBarModeSegmented,
+            inputControlModeSegmented,
             touchJoystickSegmented,
             edgeScrollSegmented,
             panSensitivitySlider,
@@ -878,13 +913,17 @@ class SettingsScreen(
             }
             SettingsCategory.VIDEO -> {
                 uiScaleSegmented.isVisible = true
+                healthBarModeSegmented.isVisible = true
                 currentRowSpecs += "settings.uiScale" to uiScaleSegmented
+                currentRowSpecs += "settings.healthBarMode" to healthBarModeSegmented
             }
             SettingsCategory.CONTROLS -> {
+                inputControlModeSegmented.isVisible = true
                 touchJoystickSegmented.isVisible = true
                 edgeScrollSegmented.isVisible = true
                 panSensitivitySlider.isVisible = true
                 zoomSensitivitySlider.isVisible = true
+                currentRowSpecs += "settings.inputControlMode" to inputControlModeSegmented
                 currentRowSpecs += "settings.touchJoystick" to touchJoystickSegmented
                 currentRowSpecs += "settings.edgeScroll" to edgeScrollSegmented
                 currentRowSpecs += "settings.panSensitivity" to panSensitivitySlider
@@ -1006,8 +1045,10 @@ class SettingsScreen(
             }
             SettingsCategory.VIDEO -> {
                 out += DrawnAction("settings-ui-scale", uiScaleSegmented, UiScaleConfirmModal.formatPercent(uiScaleSegmented.selected), enabled = true)
+                out += DrawnAction("settings-health-bar-mode", healthBarModeSegmented, healthBarModeSegmented.selected.localizedLabel(), enabled = true)
             }
             SettingsCategory.CONTROLS -> {
+                out += DrawnAction("settings-input-control-mode", inputControlModeSegmented, inputControlModeSegmented.selected.localizedLabel(), enabled = true)
                 out += DrawnAction("settings-touch-joystick", touchJoystickSegmented, UiStrings.get(if (touchJoystickSegmented.selected) "common.on" else "common.off"), enabled = true)
                 out += DrawnAction("settings-edge-scroll", edgeScrollSegmented, UiStrings.get(if (edgeScrollSegmented.selected) "common.on" else "common.off"), enabled = true)
                 out += DrawnAction("settings-pan-sensitivity", panSensitivitySlider, String.format(Locale.ROOT, "%.2f×", panSensitivitySlider.value), enabled = true)

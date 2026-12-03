@@ -79,6 +79,21 @@ data class PlayerMatchStats(
     val totalIncomeCredits: Double = 0.0,
 )
 
+/**
+ * Read-only per-seat economy and army summary exposed ONLY for pure all-AI offline spectator
+ * matches (zero [PlayerControl.LOCAL] seats) or post-match replay (`ENG-P024-009` / `ADR-015`).
+ */
+data class SpectatorPlayerSummary(
+    val playerId: String,
+    val teamId: String?,
+    val credits: Long,
+    val incomePerSecond: Double,
+    val mobileUnitCount: Int,
+    val buildingCount: Int,
+    val totalAliveCount: Int,
+    val eliminated: Boolean,
+)
+
 class MatchOutcomeObservation(
     val winMode: MatchWinMode,
     val kind: MatchOutcomeKind,

@@ -139,7 +139,7 @@ internal class InGameMatchScreen(
     private var matchStartupNotices: List<String> = emptyList()
 
     private val simDriver = InGameSimulationDriver(
-        touchControls = touchControls,
+        touchControlsProvider = { touchControls },
         development = development,
         evidence = evidence,
         hotspotProfiler = hotspotProfiler,
@@ -149,16 +149,23 @@ internal class InGameMatchScreen(
         uiAudio = uiAudio,
     )
     private val hudCoordinator = InGameHudCoordinator(
-        touchControls = touchControls,
+        touchControlsProvider = { touchControls },
         development = development,
         uiThemeProvider = uiThemeProvider,
         fontsProvider = fontsProvider,
         hotspotProfiler = hotspotProfiler,
         hudEvents = hudEvents,
     )
+    internal fun clearTouchPreviewIfReady() {
+        if (actorsInitialized) {
+            hudActionPanel.clearTouchPreview()
+        }
+    }
+
     internal val shortcutRouter = InGameShortcutRouter(
         object : InGameShortcutHost {
             override val touchControls: Boolean get() = this@InGameMatchScreen.touchControls
+            override val isAndroidPlatform: Boolean get() = this@InGameMatchScreen.host.isAndroidPlatform
             override val development: Boolean get() = this@InGameMatchScreen.development
             override val actorsInitialized: Boolean get() = this@InGameMatchScreen.actorsInitialized
             override val stage: Stage get() = this@InGameMatchScreen.stage
@@ -414,6 +421,7 @@ internal class InGameMatchScreen(
                 onHudDirty()
             },
             zoomSensitivityProvider = { userSettingsProvider().cameraZoomSensitivity },
+            touchControlsProvider = { touchControls },
             onTogglePause = {
                 if (isHostPaused() || isHostLoading() || session?.isOpen != true || session?.isMatchFinished == true) {
                     false
@@ -462,6 +470,7 @@ internal class InGameMatchScreen(
 
                 override fun onSelectRate(rate: OfflineRate) {
                     if (isHostPaused() || isHostLoading() || session?.isOpen != true) return
+                    if (rate == OfflineRate.OCTUPLE && session?.isAllAiSpectator != true) return
                     stepClock.setRate(rate)
                     uiAudio.play(ClientUiSoundCue.UI_CLICK)
                     simDriver.recordSimulationControl("speed", activeGenerationProvider(), session)
@@ -551,8 +560,17 @@ internal class InGameMatchScreen(
                     }
                 }
 
+                override fun onSelectSpectatorPerspective(playerId: String?) {
+                    val current = session ?: return
+                    if (current.setSpectatorPerspective(playerId)) {
+                        uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        onHudDirty()
+                    }
+                }
+
                 override fun onCancelQueueSlot(kind: HudQueueKind, slot: HudQueueSlot, slotIndex: Int) {
                     val active = session ?: return
+                    if (active.isAllAiSpectator) return
                     val typeId = slot.typeId ?: return
                     when (kind) {
                         HudQueueKind.PRODUCTION -> {
@@ -650,7 +668,7 @@ internal class InGameMatchScreen(
 
         hudDebugOverlay = HudDebugOverlay(
             skin = skin,
-            touchControls = touchControls,
+            touchControlsProvider = { touchControls },
             fontsProvider = fontsProvider,
             fallbackFontProvider = fallbackFontProvider,
             onToggleBoxes = { toggleDebugSubLayer("boxes", activeGenerationProvider()) },
@@ -662,7 +680,7 @@ internal class InGameMatchScreen(
 
         hudGroupBar = HudControlGroupBar(
             skin = skin,
-            touchControls = touchControls,
+            touchControlsProvider = { touchControls },
             fontsProvider = fontsProvider,
             fallbackFontProvider = fallbackFontProvider,
             onPcGroupClick = { index ->
@@ -732,7 +750,7 @@ internal class InGameMatchScreen(
         hudActionPanel = HudActionPanel(
             skin = skin,
             stage = stage,
-            touchControls = touchControls,
+            touchControlsProvider = { touchControls },
             fontsProvider = fontsProvider,
             fallbackFontProvider = fallbackFontProvider,
             unitIconProvider = { graphics?.unitIcon(it) },
@@ -1075,6 +1093,13 @@ internal class InGameMatchScreen(
         )
         batch.projectionMatrix = battlefieldCamera.combined
         shapes.projectionMatrix = battlefieldCamera.combined
+        if (g.projection.hasPendingSmoothZoom) {
+            g.projection.stepSmoothZoom(Gdx.graphics.deltaTime.toDouble())
+        }
+        val altHeld = Gdx.input != null &&
+            (Gdx.input.isKeyPressed(Input.Keys.ALT_LEFT) || Gdx.input.isKeyPressed(Input.Keys.ALT_RIGHT))
+        val alwaysShowHealthBars = altHeld ||
+            userSettingsProvider().healthBarDisplayMode == HealthBarDisplayMode.ALWAYS
         if (ScissorStack.pushScissors(clip)) try {
             val terStart = if (profilingMatchFrame) System.nanoTime() else 0L
             TacticalBattlefieldOverlay.drawOutOfBoundsVoidAndMapFogBase(shapes, g.projection)
@@ -1099,12 +1124,18 @@ internal class InGameMatchScreen(
             mapInput.groundActionPreview?.takeIf { it.areaRadius > 0.0 }?.let { preview ->
                 g.drawGroundActionAreaFill(shapes, preview)
             }
+            Gdx.gl.glEnable(GL20.GL_BLEND)
+            Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
+            shapes.begin(ShapeRenderer.ShapeType.Filled)
+            g.drawHealthBarFills(shapes, current.frame, current.selectedIds, alwaysShowHealthBars = alwaysShowHealthBars)
+            shapes.end()
             shapes.begin(ShapeRenderer.ShapeType.Line)
             g.drawOverlay(
                 shapes, current.frame, current.selectedIds, mapInput.box,
                 mapInput.constructionPreview, mapInput.groundActionPreview,
                 current.selectedId.takeUnless { touchControls },
                 drawLegacyRallyAndPatrol = false,
+                alwaysShowHealthBars = alwaysShowHealthBars,
             )
             TacticalBattlefieldOverlay.drawTacticalWireframes(
                 shapes = shapes,
@@ -1271,6 +1302,7 @@ internal class InGameMatchScreen(
         if (!actorsInitialized || session?.isOpen != true) return
         for (da in hudOverlay.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in hudActionPanel.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
+        for (da in hudGroupBar.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in settlementOverlay.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
     }
 
@@ -1421,7 +1453,7 @@ internal class InGameMatchScreen(
         shortcutRouter.resetPointerState()
         cancelInput(generation)
         releaseSounds()
-        if (touchControls) suspendedCamera = graphics?.projection?.camera ?: suspendedCamera
+        if (host.isAndroidPlatform) suspendedCamera = graphics?.projection?.camera ?: suspendedCamera
     }
 
     fun recreateTouchGraphicsAfterResume(

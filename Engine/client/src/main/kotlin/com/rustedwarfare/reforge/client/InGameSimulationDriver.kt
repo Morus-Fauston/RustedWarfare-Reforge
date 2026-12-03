@@ -12,7 +12,7 @@ import com.rustedwarfare.reforge.core.sim.ActionResult
  * ingestion (`ENG-P024-006`).
  */
 internal class InGameSimulationDriver(
-    private val touchControls: Boolean,
+    private val touchControlsProvider: () -> Boolean,
     private val development: Boolean,
     private val evidence: ClientEvidence,
     private val hotspotProfiler: LiveHotspotProfiler,
@@ -21,6 +21,27 @@ internal class InGameSimulationDriver(
     private val messageStreamState: MatchMessageStreamState,
     private val uiAudio: ClientUiAudioRouter,
 ) {
+    internal constructor(
+        touchControls: Boolean,
+        development: Boolean,
+        evidence: ClientEvidence,
+        hotspotProfiler: LiveHotspotProfiler,
+        userSettingsProvider: () -> UserSettings,
+        hudEvents: HudEventStream,
+        messageStreamState: MatchMessageStreamState,
+        uiAudio: ClientUiAudioRouter,
+    ) : this(
+        touchControlsProvider = { touchControls },
+        development = development,
+        evidence = evidence,
+        hotspotProfiler = hotspotProfiler,
+        userSettingsProvider = userSettingsProvider,
+        hudEvents = hudEvents,
+        messageStreamState = messageStreamState,
+        uiAudio = uiAudio,
+    )
+
+    private val touchControls: Boolean get() = touchControlsProvider()
     val stepClock = OfflineStepClock()
     var lastPacingFrame = OfflinePacingFrame(0, 0.0)
         private set
@@ -135,13 +156,14 @@ internal class InGameSimulationDriver(
                 var publishedInLoop = false
                 if (!current.isMatchFinished) {
                     val targetBaseSteps = stepClock.rate.multiplier
+                    val frameBudgetNs = if (targetBaseSteps >= 8) 13_500_000L else 13_000_000L
                     lastPacingFrame = stepClock.advanceWithLastFlag(
                         realSeconds = elapsed,
                         canRunExtraCatchup = { (System.nanoTime() - simFrameStartNanos) < 8_500_000L },
                         canContinueFrame = { completed ->
                             val simElapsed = System.nanoTime() - simFrameStartNanos
                             val avgStepNs = simElapsed / completed
-                            val budgetNs = if (completed < targetBaseSteps) 13_000_000L else 11_000_000L
+                            val budgetNs = if (completed < targetBaseSteps) frameBudgetNs else 11_000_000L
                             completed <= targetBaseSteps && (simElapsed + avgStepNs) < budgetNs
                         },
                     ) { isLastSubstep ->

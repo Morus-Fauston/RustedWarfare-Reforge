@@ -54,6 +54,7 @@ interface InGameHudCallbacks {
     fun onRemoveSelectedType(typeId: String) {}
     fun onSelectIdleBuilder() {}
     fun onToggleGlobalBuildPanel() {}
+    fun onSelectSpectatorPerspective(playerId: String?) {}
     fun onToggleDebug() {}
     fun onCancelQueueSlot(kind: HudQueueKind, slot: HudQueueSlot, slotIndex: Int) {}
 }
@@ -115,9 +116,49 @@ internal class InGameHudOverlay(
     private val btnRate1 = HitActor(onClick = { callbacks.onSelectRate(OfflineRate.NORMAL) })
     private val btnRate2 = HitActor(onClick = { callbacks.onSelectRate(OfflineRate.DOUBLE) })
     private val btnRate4 = HitActor(onClick = { callbacks.onSelectRate(OfflineRate.QUADRUPLE) })
+    private val btnRate8 = HitActor(onClick = { callbacks.onSelectRate(OfflineRate.OCTUPLE) })
     private val btnDebug = HitActor(onClick = { callbacks.onToggleDebug() })
     private val btnIdleBuilders = HitActor(onClick = { callbacks.onSelectIdleBuilder() })
     private val btnGlobalBuild = HitActor(onClick = { callbacks.onToggleGlobalBuildPanel() })
+
+    private var spectatorScoreboardCollapsed: Boolean = false
+    private val spectatorPerspectiveBarRect = Rectangle()
+    private val spectatorScoreboardRect = Rectangle()
+    private val btnSpectatorAll = HitActor(onClick = { callbacks.onSelectSpectatorPerspective(null) })
+    private val btnSpectatorSeats = List(MatchSeatConfig.MAX_SEATS) { idx ->
+        HitActor(onClick = {
+            snapshot?.spectatorSeats?.getOrNull(idx)?.let { seat ->
+                callbacks.onSelectSpectatorPerspective(seat.playerId)
+            }
+        })
+    }
+    private val btnScoreboardToggle = HitActor(onClick = {
+        spectatorScoreboardCollapsed = !spectatorScoreboardCollapsed
+        relayoutSpectatorChrome()
+    })
+    private val btnScoreboardRows = List(MatchSeatConfig.MAX_SEATS) { idx ->
+        HitActor(onClick = {
+            snapshot?.spectatorSeats?.getOrNull(idx)?.let { seat ->
+                callbacks.onSelectSpectatorPerspective(seat.playerId)
+            }
+        })
+    }
+
+    internal val spectatorScoreboardBottomY: Float?
+        get() = if (spectatorScoreboardRect.height > 0f && snapshot?.isAllAiSpectator == true) {
+            spectatorScoreboardRect.y
+        } else {
+            null
+        }
+
+    internal var isSpectatorScoreboardCollapsed: Boolean
+        get() = spectatorScoreboardCollapsed
+        set(value) {
+            if (spectatorScoreboardCollapsed != value) {
+                spectatorScoreboardCollapsed = value
+                relayoutSpectatorChrome()
+            }
+        }
 
     private val btnMenuResume = HitActor(onClick = { callbacks.onMenuResume() })
     private val btnMenuRestart = HitActor(onClick = { callbacks.onMenuRestart() })
@@ -194,7 +235,7 @@ internal class InGameHudOverlay(
     private val drawPrimitives = HudDrawPrimitives()
     private val sidebarRenderer = HudSidebarRenderer(drawPrimitives, fontsProvider, fallbackFontProvider, unitIconProvider, themeProvider, commandIconProvider)
     private val modalRenderer = HudInMatchModalRenderer(drawPrimitives, fontsProvider, fallbackFontProvider, commandIconProvider, themeProvider)
-    private val systemBarActors = HudInMatchModalRenderer.SystemBarActors(btnMenu, btnPause, btnRate1, btnRate2, btnRate4, btnDebug)
+    private val systemBarActors = HudInMatchModalRenderer.SystemBarActors(btnMenu, btnPause, btnRate1, btnRate2, btnRate4, btnRate8, btnDebug)
 
     private val cachedTypeChipRects = Array(HudSidebarProjection.MAX_TYPE_CHIPS + 1) { Rectangle() }
     private var cachedTypeChipRectCount = 0
@@ -218,9 +259,14 @@ internal class InGameHudOverlay(
         addActor(btnRate1)
         addActor(btnRate2)
         addActor(btnRate4)
+        addActor(btnRate8)
         addActor(btnDebug)
         addActor(btnIdleBuilders)
         addActor(btnGlobalBuild)
+        addActor(btnSpectatorAll)
+        btnSpectatorSeats.forEach(::addActor)
+        addActor(btnScoreboardToggle)
+        btnScoreboardRows.forEach(::addActor)
         addActor(btnMenuResume)
         addActor(btnMenuRestart)
         addActor(btnMenuSurrender)
@@ -309,6 +355,12 @@ internal class InGameHudOverlay(
         btnRate1.setActiveBounds(cx, sysY, wRate1, SYSTEM_BAR_HEIGHT); cx += wRate1
         btnRate2.setActiveBounds(cx, sysY, wRate2, SYSTEM_BAR_HEIGHT); cx += wRate2
         btnRate4.setActiveBounds(cx, sysY, wRate4, SYSTEM_BAR_HEIGHT); cx += wRate4
+        if (hudSnapshot.isAllAiSpectator) {
+            val wRate8 = measureSystemCellWidth("8×", countMonoFont())
+            btnRate8.setActiveBounds(cx, sysY, wRate8, SYSTEM_BAR_HEIGHT); cx += wRate8
+        } else {
+            btnRate8.disable()
+        }
         if (showDebugButton) {
             val wDebug = measureSystemCellWidth(UiStrings.get("debugBtn", lang), bodyFont())
             btnDebug.setActiveBounds(cx, sysY, wDebug, SYSTEM_BAR_HEIGHT); cx += wDebug
@@ -318,6 +370,7 @@ internal class InGameHudOverlay(
         layout = layout.copy(
             systemBarRect = Rectangle(UiTokens.SCREEN_MARGIN, sysY, cx - UiTokens.SCREEN_MARGIN, SYSTEM_BAR_HEIGHT),
         )
+        relayoutSpectatorChrome()
         if (hudSnapshot.idleBuilderCount > 0 && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
             val badgeW = measureIdleBuilderBadgeWidth(hudSnapshot.idleBuilderCount, lang)
             val badgeX = cx + 8f
@@ -374,7 +427,7 @@ internal class InGameHudOverlay(
         if (queueRect != null) {
             HudOverlayLayoutEngine.populateQueueSlotRects(queueRect, lang, cachedQueueSlotRects)
         }
-        if (queueSection != null && queueRect != null && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
+        if (queueSection != null && queueRect != null && !hudSnapshot.menuOpen && !hudSnapshot.simPaused && !hudSnapshot.isAllAiSpectator) {
             queueSlotActors.forEachIndexed { idx, actor ->
                 val slot = queueSection.slots.getOrNull(idx)
                 val r = cachedQueueSlotRects.getOrNull(idx)
@@ -422,11 +475,84 @@ internal class InGameHudOverlay(
         }
     }
 
+    private fun relayoutSpectatorChrome() {
+        val snap = snapshot
+        if (snap == null || !snap.isAllAiSpectator || snap.menuOpen || snap.simPaused) {
+            spectatorPerspectiveBarRect.set(0f, 0f, 0f, 0f)
+            spectatorScoreboardRect.set(0f, 0f, 0f, 0f)
+            btnSpectatorAll.disable()
+            btnSpectatorSeats.forEach { it.disable() }
+            btnScoreboardToggle.disable()
+            btnScoreboardRows.forEach { it.disable() }
+            return
+        }
+        val sysRect = layout.systemBarRect
+        val sysY = sysRect.y
+        val maxRight = (layout.sidebarLeft - 8f).coerceAtLeast(sysRect.x + sysRect.width + 48f)
+        val startX = sysRect.x + sysRect.width + 8f
+        val allLabel = if (touchControlsProvider()) {
+            UiStrings.get("spectator.allMap", snap.language)
+        } else {
+            "${UiStrings.get("spectator.allMap", snap.language)} (`)"
+        }
+        val wAll = measureSystemCellWidth(allLabel, bodyFont())
+        var px = startX
+        if (px + wAll <= maxRight) {
+            btnSpectatorAll.setActiveBounds(px, sysY, wAll, SYSTEM_BAR_HEIGHT)
+            px += wAll
+            val seats = snap.spectatorSeats
+            for (i in btnSpectatorSeats.indices) {
+                val seat = seats.getOrNull(i)
+                if (seat != null) {
+                    val cellW = if (seat.slotNumber >= 10) 34f else 28f
+                    if (px + cellW <= maxRight) {
+                        btnSpectatorSeats[i].setActiveBounds(px, sysY, cellW, SYSTEM_BAR_HEIGHT)
+                        px += cellW
+                    } else {
+                        btnSpectatorSeats[i].disable()
+                    }
+                } else {
+                    btnSpectatorSeats[i].disable()
+                }
+            }
+            spectatorPerspectiveBarRect.set(startX, sysY, px - startX, SYSTEM_BAR_HEIGHT)
+        } else {
+            spectatorPerspectiveBarRect.set(0f, 0f, 0f, 0f)
+            btnSpectatorAll.disable()
+            btnSpectatorSeats.forEach { it.disable() }
+        }
+
+        // Collapsible economy & forces comparison panel below the top-left system bar
+        val panelW = 292f.coerceAtMost((layout.sidebarLeft - UiTokens.SCREEN_MARGIN * 2f).coerceAtLeast(220f))
+        val headerH = 24f
+        val rowH = 22f
+        val seats = snap.spectatorSeats
+        val bodyRows = if (spectatorScoreboardCollapsed) 0 else seats.size.coerceAtMost(btnScoreboardRows.size)
+        val panelH = headerH + bodyRows * rowH + if (bodyRows > 0) 2f else 0f
+        val panelX = UiTokens.SCREEN_MARGIN
+        val panelTop = sysY - 6f
+        val panelY = (panelTop - panelH).coerceAtLeast(UiTokens.SCREEN_MARGIN)
+        spectatorScoreboardRect.set(panelX, panelY, panelW, panelH)
+        btnScoreboardToggle.setActiveBounds(panelX, panelY + panelH - headerH, panelW, headerH)
+        for (i in btnScoreboardRows.indices) {
+            if (!spectatorScoreboardCollapsed && i < bodyRows) {
+                val ry = panelY + panelH - headerH - (i + 1) * rowH
+                btnScoreboardRows[i].setActiveBounds(panelX, ry, panelW, rowH)
+            } else {
+                btnScoreboardRows[i].disable()
+            }
+        }
+    }
+
     private fun setAllHitActorsDisabled() {
         sidebarBlocker.touchable = Touchable.disabled
         scrimActor.touchable = Touchable.disabled
         btnMenu.disable(); btnPause.disable()
-        btnRate1.disable(); btnRate2.disable(); btnRate4.disable(); btnDebug.disable(); btnIdleBuilders.disable(); btnGlobalBuild.disable()
+        btnRate1.disable(); btnRate2.disable(); btnRate4.disable(); btnRate8.disable(); btnDebug.disable(); btnIdleBuilders.disable(); btnGlobalBuild.disable()
+        btnSpectatorAll.disable(); btnSpectatorSeats.forEach { it.disable() }
+        btnScoreboardToggle.disable(); btnScoreboardRows.forEach { it.disable() }
+        spectatorPerspectiveBarRect.set(0f, 0f, 0f, 0f)
+        spectatorScoreboardRect.set(0f, 0f, 0f, 0f)
         btnMenuResume.disable(); btnMenuRestart.disable(); btnMenuSurrender.disable(); btnMenuBack.disable(); btnMenuSettings.disable()
         btnPauseResume.disable()
         typeChipActors.forEach { it.disable() }
@@ -453,6 +579,9 @@ internal class InGameHudOverlay(
         cx += measureSystemCellWidth("1×", countMonoFont())
         cx += measureSystemCellWidth("2×", countMonoFont())
         cx += measureSystemCellWidth("4×", countMonoFont())
+        if (hudSnapshot.isAllAiSpectator) {
+            cx += measureSystemCellWidth("8×", countMonoFont())
+        }
         if (showTouchDebugButton) {
             cx += measureSystemCellWidth(UiStrings.get("debugBtn", lang), bodyFont())
         }
@@ -477,6 +606,10 @@ internal class InGameHudOverlay(
         ) {
             return true
         }
+        if (snap.isAllAiSpectator) {
+            if (spectatorPerspectiveBarRect.width > 0f && spectatorPerspectiveBarRect.contains(stageX, stageY)) return true
+            if (spectatorScoreboardRect.width > 0f && spectatorScoreboardRect.contains(stageX, stageY)) return true
+        }
         return false
     }
 
@@ -494,6 +627,9 @@ internal class InGameHudOverlay(
         list += DrawnAction("set-speed:1", btnRate1, "1×", enabled = true)
         list += DrawnAction("set-speed:2", btnRate2, "2×", enabled = true)
         list += DrawnAction("set-speed:4", btnRate4, "4×", enabled = true)
+        if (snap.isAllAiSpectator && btnRate8.isVisible) {
+            list += DrawnAction("set-speed:8", btnRate8, "8×", enabled = true)
+        }
         if (showDebugButton) {
             val dbgLabel = UiStrings.get("debugBtn", lang)
             list += DrawnAction("debug-layer-toggle", btnDebug, dbgLabel, enabled = true)
@@ -520,6 +656,20 @@ internal class InGameHudOverlay(
             }
             if (snap.hasAliveBuilder && btnGlobalBuild.isVisible && btnGlobalBuild.touchable == Touchable.enabled) {
                 list += DrawnAction("toggle-global-build", btnGlobalBuild, UiStrings.get("bp.globalBuildTitle", lang), enabled = true)
+            }
+            if (snap.isAllAiSpectator) {
+                if (btnSpectatorAll.isVisible && btnSpectatorAll.touchable == Touchable.enabled) {
+                    list += DrawnAction("spectator-view-all", btnSpectatorAll, UiStrings.get("spectator.allMap", lang), enabled = true)
+                }
+                snap.spectatorSeats.forEachIndexed { idx, seat ->
+                    val actor = btnSpectatorSeats.getOrNull(idx)
+                    if (actor != null && actor.isVisible && actor.touchable == Touchable.enabled) {
+                        list += DrawnAction("spectator-view-seat:${seat.playerId}", actor, "${seat.slotNumber}", enabled = true)
+                    }
+                }
+                if (btnScoreboardToggle.isVisible && btnScoreboardToggle.touchable == Touchable.enabled) {
+                    list += DrawnAction("spectator-scoreboard-toggle", btnScoreboardToggle, UiStrings.get("spectator.scoreboardTitle", lang), enabled = true)
+                }
             }
             snap.typeChips?.chips?.forEachIndexed { idx, chip ->
                 val actor = typeChipActors.getOrNull(idx) ?: return@forEachIndexed
@@ -585,6 +735,28 @@ internal class InGameHudOverlay(
                     idleCount = snap.idleBuilderCount,
                     language = snap.language,
                     touchControls = touchControlsProvider(),
+                    alpha = parentAlpha,
+                )
+            }
+            if (snap.isAllAiSpectator) {
+                modalRenderer.drawSpectatorPerspectiveBar(
+                    batch = batch,
+                    white = white,
+                    barRect = spectatorPerspectiveBarRect,
+                    snap = snap,
+                    allActor = btnSpectatorAll,
+                    seatActors = btnSpectatorSeats,
+                    touchControls = touchControlsProvider(),
+                    alpha = parentAlpha,
+                )
+                modalRenderer.drawSpectatorScoreboard(
+                    batch = batch,
+                    white = white,
+                    panelRect = spectatorScoreboardRect,
+                    snap = snap,
+                    collapsed = spectatorScoreboardCollapsed,
+                    headerActor = btnScoreboardToggle,
+                    rowActors = btnScoreboardRows,
                     alpha = parentAlpha,
                 )
             }

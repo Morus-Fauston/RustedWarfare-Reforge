@@ -36,7 +36,17 @@ internal class PlayerObservationFrame(
 }
 
 /** One player's authorization rules and public history, independent of authoritative state ownership. */
-internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario, private val playerId: String) {
+internal class PlayerObservationProjector(
+    world: WorldHandle,
+    scenario: Scenario,
+    private val playerId: String,
+    /**
+     * Strictly `true` ONLY when constructed by [WorldObservationBuilder.observeSpectatorFullMap]
+     * after passing the `ADR-015` pure all-AI / finished-match gate (`ENG-P024-009`).
+     * Allows read-only inspection of any visible participant's factory and upgrade queues.
+     */
+    private val spectatorIncludeAllQueues: Boolean = false,
+) {
     private val worldId = world.id
     private val scenarioId = scenario.scenarioId
     private val commandControl = scenario.players.first { it.playerId == playerId }.control.isCommandCapable
@@ -512,24 +522,25 @@ internal class PlayerObservationProjector(world: WorldHandle, scenario: Scenario
         )
         val balance = observation.economy?.balances?.getValue(playerId)
         val credits = observation.economy?.preciseBalances?.getValue(playerId)
-        val factoryQueues = if (commandControl) {
+        val includeAllSpectatorQueues = spectatorIncludeAllQueues && vision == null && knowledge == null
+        val factoryQueues = if (commandControl || includeAllSpectatorQueues) {
             visible.filter {
-                it.ownerPlayerId == playerId && it.alive && it.typeId in factoryTypes
+                (includeAllSpectatorQueues || it.ownerPlayerId == playerId) && it.alive && it.typeId in factoryTypes
             }.sortedBy { it.unitId }.map { factory ->
                 FactoryQueueObservation(
                     factory.unitId,
-                    observation.economy?.queuedProduction?.getValue(factory.unitId).orEmpty()
+                    observation.economy?.queuedProduction?.get(factory.unitId).orEmpty()
                         .map { ProductionQueueItem(it.typeId, it.progress) },
                     factory.factoryRally,
                 )
             }
         } else emptyList()
-        val playerUpgrades = if (commandControl) {
-            visible.filter { it.ownerPlayerId == playerId && it.alive && it.typeId in upgradeTypes }
+        val playerUpgrades = if (commandControl || includeAllSpectatorQueues) {
+            visible.filter { (includeAllSpectatorQueues || it.ownerPlayerId == playerId) && it.alive && it.typeId in upgradeTypes }
                 .sortedBy { it.unitId }.map { unit ->
                     UpgradeQueueObservation(
                         unit.unitId,
-                        observation.upgrades?.queues?.getValue(unit.unitId).orEmpty().map {
+                        observation.upgrades?.queues?.get(unit.unitId).orEmpty().map {
                             UpgradeQueueItem(it.actionKey, it.targetTypeId, it.progress)
                         },
                     )

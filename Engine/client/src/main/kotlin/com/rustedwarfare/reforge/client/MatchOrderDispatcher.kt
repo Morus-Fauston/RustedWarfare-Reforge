@@ -75,6 +75,7 @@ internal interface OrderDispatcherHost {
     fun submitAction(action: Action, moveGroup: GroupMoveRequest? = null, deferPublish: Boolean = false): ActionResult
     fun publishFrameNow()
     fun updateFeedback(message: String, rejected: Boolean = false)
+    fun emitOrderRipple(position: Position, kind: OrderRippleKind) {}
 }
 
 /**
@@ -615,9 +616,13 @@ internal class MatchOrderDispatcher(
     fun move(position: Position, cohortEscort: Boolean = false, append: Boolean = false): ActionResult? {
         val selection = host.selectedIds
         val group = if (selection.size > 1) host.requestGroupMove(selection, position, cohortEscort) else null
-        return dispatch(selection, ::canMove, group) { id ->
+        val res = dispatch(selection, ::canMove, group) { id ->
             MoveAction(host.nextActionId(), host.localPlayerId, id, position, host.world, cohortEscort = cohortEscort, append = append)
         }
+        if (res is ActionResult.Accepted) {
+            host.emitOrderRipple(position, OrderRippleKind.MOVE)
+        }
+        return res
     }
 
     val canAttackMove: Boolean
@@ -654,9 +659,13 @@ internal class MatchOrderDispatcher(
         members: Set<String> = host.selectedIds,
     ): ActionResult? {
         val group = if (members.size > 1) host.requestGroupMove(members, position, cohortEscort) else null
-        return dispatch(members, ::canMove, group) { id ->
+        val res = dispatch(members, ::canMove, group) { id ->
             AttackMoveAction(host.nextActionId(), host.localPlayerId, id, position, host.world, cohortEscort = cohortEscort, append = append)
         }
+        if (res is ActionResult.Accepted) {
+            host.emitOrderRipple(position, OrderRippleKind.ATTACK_MOVE)
+        }
+        return res
     }
 
     fun guard(
@@ -665,17 +674,26 @@ internal class MatchOrderDispatcher(
         append: Boolean = false,
         cohortEscort: Boolean = false,
         members: Set<String> = host.selectedIds,
-    ): ActionResult? = dispatch(members, ::canMove) { id ->
-        GuardAction(
-            actionId = host.nextActionId(),
-            actorPlayerId = host.localPlayerId,
-            unitId = id,
-            target = targetPosition,
-            targetUnitId = targetUnitId,
-            world = host.world,
-            cohortEscort = cohortEscort,
-            append = append,
-        )
+    ): ActionResult? {
+        val res = dispatch(members, ::canMove) { id ->
+            GuardAction(
+                actionId = host.nextActionId(),
+                actorPlayerId = host.localPlayerId,
+                unitId = id,
+                target = targetPosition,
+                targetUnitId = targetUnitId,
+                world = host.world,
+                cohortEscort = cohortEscort,
+                append = append,
+            )
+        }
+        if (res is ActionResult.Accepted) {
+            val ripplePos = targetPosition ?: targetUnitId?.let { host.frame.unitsById[it]?.position }
+            if (ripplePos != null) {
+                host.emitOrderRipple(ripplePos, OrderRippleKind.GUARD)
+            }
+        }
+        return res
     }
 
     fun patrol(
@@ -711,6 +729,9 @@ internal class MatchOrderDispatcher(
                     if (res is ActionResult.Accepted) lastAccepted = res
                 }
                 if (batchMulti) host.publishFrameNow()
+                if (lastAccepted != null && target != null) {
+                    host.emitOrderRipple(target, OrderRippleKind.RALLY)
+                }
                 return lastAccepted ?: lastResult
             }
         }
@@ -718,7 +739,11 @@ internal class MatchOrderDispatcher(
             val member = if (name == "launchNuke") nuclearLaunchMember(host.observation, host.selectedIds, cancelQueued)?.unitId
             else host.selectedId
             member?.let { id ->
-                host.submitAction(UnitAction(host.nextActionId(), host.localPlayerId, id, name, host.world, cancelQueued, target = target))
+                val res = host.submitAction(UnitAction(host.nextActionId(), host.localPlayerId, id, name, host.world, cancelQueued, target = target))
+                if (name == "setRally" && res is ActionResult.Accepted && target != null) {
+                    host.emitOrderRipple(target, OrderRippleKind.RALLY)
+                }
+                res
             }
         }
     }
@@ -934,6 +959,9 @@ internal class MatchOrderDispatcher(
                         if (res is ActionResult.Accepted) lastAccepted = res
                     }
                     if (batchMulti) host.publishFrameNow()
+                    if (lastAccepted != null) {
+                        host.emitOrderRipple(position, OrderRippleKind.RALLY)
+                    }
                     return lastAccepted ?: lastResult
                 }
             }

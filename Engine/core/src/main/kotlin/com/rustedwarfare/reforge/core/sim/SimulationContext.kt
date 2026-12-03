@@ -561,6 +561,16 @@ class SimulationContext internal constructor(
     fun observePostMatchFullMap(world: WorldHandle, viewerPlayerId: String): PlayerObservation =
         observations.observePostMatchFullMap(world, viewerPlayerId)
 
+    /** True iff the active scenario has zero [PlayerControl.LOCAL] seats (pure all-AI offline spectator). */
+    val isPureAiSpectatorScenario: Boolean
+        get() = observations.isPureAiSpectatorScenario
+
+    fun observeSpectatorFullMap(world: WorldHandle, viewerPlayerId: String? = null): PlayerObservation =
+        observations.observeSpectatorFullMap(world, viewerPlayerId)
+
+    fun observeSpectatorScoreboard(world: WorldHandle): List<SpectatorPlayerSummary> =
+        observations.observeSpectatorScoreboard(world)
+
     internal fun projectorCacheHitsForTest(playerId: String): Long = observations.projectorCacheHitsForTest(playerId)
 
     internal fun projectorFullProjectionsForTest(playerId: String): Long = observations.projectorFullProjectionsForTest(playerId)

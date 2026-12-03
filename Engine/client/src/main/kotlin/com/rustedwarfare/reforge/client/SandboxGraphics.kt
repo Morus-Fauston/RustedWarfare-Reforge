@@ -523,6 +523,20 @@ class SandboxGraphics private constructor(
         shapes.end()
     }
 
+    fun drawHealthBarFills(
+        shapes: ShapeRenderer,
+        frame: SandboxFrame,
+        selectedIds: Set<String>,
+        alwaysShowHealthBars: Boolean = false,
+    ) {
+        overlayRenderer.drawHealthBarFills(
+            shapes = shapes,
+            context = frameContext(frame),
+            selectedIds = selectedIds,
+            alwaysShowHealthBars = alwaysShowHealthBars,
+        )
+    }
+
     fun drawOverlay(
         shapes: ShapeRenderer,
         frame: SandboxFrame,
@@ -532,6 +546,7 @@ class SandboxGraphics private constructor(
         groundAction: GroundActionPreview? = null,
         primaryId: String? = null,
         drawLegacyRallyAndPatrol: Boolean = true,
+        alwaysShowHealthBars: Boolean = false,
     ) {
         overlayRenderer.drawOverlay(
             shapes = shapes,
@@ -542,6 +557,7 @@ class SandboxGraphics private constructor(
             groundAction = groundAction,
             primaryId = primaryId,
             drawLegacyRallyAndPatrol = drawLegacyRallyAndPatrol,
+            alwaysShowHealthBars = alwaysShowHealthBars,
         )
     }
 

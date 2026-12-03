@@ -1,6 +1,8 @@
 package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.sim.Position
+import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -127,7 +129,25 @@ class MapProjection(
             return Position(mapArea.left + bfW * 0.5, mapArea.bottom + mapArea.height * 0.5)
         }
 
-    fun zoomAt(
+    private var smoothZoomActive: Boolean = false
+    private var smoothTargetZoom: Double = 1.0
+    private var smoothAnchorWorld: Position = Position(worldWidth / 2, worldHeight / 2)
+    private var smoothAnchorUiX: Double = mapArea.left + mapArea.width / 2
+    private var smoothAnchorUiY: Double = mapArea.bottom + mapArea.height / 2
+    private var smoothKeepCenter: Boolean = false
+
+    val hasPendingSmoothZoom: Boolean get() = smoothZoomActive
+
+    fun cancelSmoothZoom() {
+        smoothZoomActive = false
+        smoothTargetZoom = camera.zoom
+    }
+
+    /**
+     * Queues a damped smooth zoom step anchored at ([uiX], [uiY]) (`ENG-P024-009`).
+     * Subsequent frames converge via [stepSmoothZoom] while locking the world anchor under cursor.
+     */
+    fun requestSmoothZoomAt(
         uiX: Double,
         uiY: Double,
         scroll: Double,
@@ -135,8 +155,57 @@ class MapProjection(
         sensitivity: Double = 1.0,
     ) {
         if (!scroll.isFinite() || !sensitivity.isFinite() || sensitivity <= 0.0) return
-        val anchor = (if (overscrollFenceEnabled) groundPoint(uiX, uiY) else toWorld(uiX, uiY)) ?: return
-        val zoom = (camera.zoom * 1.2.pow(-scroll * sensitivity)).coerceIn(minZoom, maxZoom)
+        val anchor = resolveZoomAnchor(uiX, uiY) ?: return
+        val baseZoom = if (smoothZoomActive) smoothTargetZoom else camera.zoom
+        val nextTarget = (baseZoom * 1.2.pow(-scroll * sensitivity)).coerceIn(minZoom, maxZoom)
+        smoothTargetZoom = nextTarget
+        smoothAnchorWorld = anchor
+        smoothAnchorUiX = uiX
+        smoothAnchorUiY = uiY
+        smoothKeepCenter = keepCenter
+        smoothZoomActive = abs(nextTarget - camera.zoom) > 1e-5
+        if (!smoothZoomActive) {
+            applyZoomTowardAnchor(nextTarget, anchor, uiX, uiY, keepCenter)
+        }
+    }
+
+    /** Advances smooth zoom damping by [deltaSeconds]; returns `true` iff camera changed. */
+    fun stepSmoothZoom(deltaSeconds: Double): Boolean {
+        if (!smoothZoomActive) return false
+        if (!deltaSeconds.isFinite() || deltaSeconds <= 0.0) return false
+        val clampedDt = deltaSeconds.coerceIn(0.0, 0.1)
+        val alpha = 1.0 - exp(-SMOOTH_ZOOM_DAMPING_RATE * clampedDt)
+        val target = smoothTargetZoom.coerceIn(minZoom, maxZoom)
+        val nextZoom = if (abs(target - camera.zoom) <= 1e-4 * max(1.0, target)) {
+            smoothZoomActive = false
+            target
+        } else {
+            (camera.zoom + (target - camera.zoom) * alpha).coerceIn(minZoom, maxZoom)
+        }
+        val prev = camera
+        applyZoomTowardAnchor(nextZoom, smoothAnchorWorld, smoothAnchorUiX, smoothAnchorUiY, smoothKeepCenter)
+        if (abs(nextZoom - target) <= 1e-4 * max(1.0, target)) {
+            smoothZoomActive = false
+        }
+        return camera != prev
+    }
+
+    private fun resolveZoomAnchor(uiX: Double, uiY: Double): Position? {
+        val raw = groundPoint(uiX, uiY, inclusiveEdges = true) ?: return null
+        if (!overscrollFenceEnabled) {
+            return Position(raw.x.coerceIn(0.0, worldWidth), raw.y.coerceIn(0.0, worldHeight))
+        }
+        // Prevent anchor drift when scrolling while cursor sits outside the map in overscroll fence margin
+        return Position(raw.x.coerceIn(0.0, worldWidth), raw.y.coerceIn(0.0, worldHeight))
+    }
+
+    private fun applyZoomTowardAnchor(
+        zoom: Double,
+        anchor: Position,
+        uiX: Double,
+        uiY: Double,
+        keepCenter: Boolean,
+    ) {
         val nextScale = fitScale * zoom
         val center = if (keepCenter) camera.center else Position(
             anchor.x - (uiX - mapArea.left - mapArea.width / 2) / nextScale,
@@ -145,13 +214,29 @@ class MapProjection(
         camera = MapCamera(clamp(center, zoom), zoom)
     }
 
+    fun zoomAt(
+        uiX: Double,
+        uiY: Double,
+        scroll: Double,
+        keepCenter: Boolean = false,
+        sensitivity: Double = 1.0,
+    ) {
+        if (!scroll.isFinite() || !sensitivity.isFinite() || sensitivity <= 0.0) return
+        val anchor = resolveZoomAnchor(uiX, uiY) ?: return
+        val zoom = (camera.zoom * 1.2.pow(-scroll * sensitivity)).coerceIn(minZoom, maxZoom)
+        cancelSmoothZoom()
+        applyZoomTowardAnchor(zoom, anchor, uiX, uiY, keepCenter)
+    }
+
     fun panBy(uiDx: Double, uiDy: Double) {
         if (!uiDx.isFinite() || !uiDy.isFinite()) return
+        cancelSmoothZoom()
         centerOn(Position(camera.center.x - uiDx / scale, camera.center.y + uiDy / scale))
     }
 
     fun centerOn(position: Position) {
         if (!position.x.isFinite() || !position.y.isFinite()) return
+        cancelSmoothZoom()
         camera = camera.copy(center = clamp(position, camera.zoom))
     }
 
@@ -161,6 +246,7 @@ class MapProjection(
      */
     fun centerBattlefieldOn(worldPos: Position) {
         if (!worldPos.x.isFinite() || !worldPos.y.isFinite()) return
+        cancelSmoothZoom()
         if (!overscrollFenceEnabled || sidebarRightInset <= 0.0) {
             centerOn(worldPos)
             return
@@ -171,6 +257,7 @@ class MapProjection(
     }
 
     fun restoreCamera(state: MapCamera) {
+        cancelSmoothZoom()
         val z = state.zoom.coerceIn(minZoom, maxZoom)
         camera = MapCamera(clamp(state.center, z), z)
     }
@@ -180,7 +267,7 @@ class MapProjection(
             val nextScale = (fitScale * zoom).coerceAtLeast(1e-6)
             val halfInsetWorld = (sidebarRightInset.coerceAtLeast(0.0) * 0.5) / nextScale
             return Position(
-                position.x.coerceIn(0.0, worldWidth + halfInsetWorld),
+                position.x.coerceIn(halfInsetWorld, worldWidth + halfInsetWorld),
                 position.y.coerceIn(0.0, worldHeight),
             )
         }
@@ -193,16 +280,20 @@ class MapProjection(
     }
 
     fun toWorld(uiX: Double, uiY: Double): Position? {
-        val point = groundPoint(uiX, uiY) ?: return null
-        return point.takeIf { it.x >= 0 && it.x < worldWidth && it.y >= 0 && it.y < worldHeight }
+        val point = groundPoint(uiX, uiY, inclusiveEdges = false) ?: return null
+        return point.takeIf { it.x >= 0.0 && it.x <= worldWidth && it.y >= 0.0 && it.y <= worldHeight }
     }
 
-    internal fun groundPoint(uiX: Double, uiY: Double): Position? {
-        if (uiX < mapArea.left || uiX >= mapArea.left + mapArea.width ||
-            uiY <= mapArea.bottom || uiY > mapArea.bottom + mapArea.height
-        ) {
-            return null
+    internal fun groundPoint(uiX: Double, uiY: Double, inclusiveEdges: Boolean = false): Position? {
+        if (!uiX.isFinite() || !uiY.isFinite()) return null
+        val outOfBounds = if (inclusiveEdges) {
+            uiX < mapArea.left || uiX > mapArea.left + mapArea.width ||
+                uiY < mapArea.bottom || uiY > mapArea.bottom + mapArea.height
+        } else {
+            uiX < mapArea.left || uiX >= mapArea.left + mapArea.width ||
+                uiY <= mapArea.bottom || uiY > mapArea.bottom + mapArea.height
         }
+        if (outOfBounds) return null
         val x = (uiX - left) / scale
         val y = worldHeight - (uiY - bottom) / scale
         return if (x.isFinite() && y.isFinite()) Position(x, y) else null
@@ -226,5 +317,7 @@ class MapProjection(
         const val MAX_SCREEN_PIXELS_PER_WORLD_PIXEL: Double = 4.5
         /** Fits the entire map inside the main battlefield area with ~8% outer fence margin. */
         const val MIN_FIT_MARGIN_RATIO: Double = 0.86
+        /** Exponential damping rate (1/s) for smooth zoom convergence (~95% in 0.16s). */
+        const val SMOOTH_ZOOM_DAMPING_RATE: Double = 18.0
     }
 }

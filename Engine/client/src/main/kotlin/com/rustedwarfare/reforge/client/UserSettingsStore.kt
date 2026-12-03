@@ -38,6 +38,52 @@ enum class BuiltInUiThemeId(
 }
 
 /**
+ * Runtime input control preference (`ENG-P024-009` / `ADR-020`):
+ * - [AUTO]: desktop always uses keyboard/mouse; Android uses touch unless an external mouse/keyboard is attached.
+ * - [FORCE_TOUCH]: always show touch controls regardless of attached devices.
+ * - [FORCE_DESKTOP]: hide all mobile touch UI and restore full desktop keyboard/mouse layout.
+ */
+enum class InputControlMode(val code: String, val labelKey: String) {
+    AUTO("auto", "settings.inputControlMode.auto"),
+    FORCE_TOUCH("touch", "settings.inputControlMode.touch"),
+    FORCE_DESKTOP("desktop", "settings.inputControlMode.desktop"),
+    ;
+
+    fun localizedLabel(language: UiLanguage = UiStrings.currentLanguage): String =
+        UiStrings.get(labelKey, language)
+
+    fun resolveTouchControls(isAndroidPlatform: Boolean, hasExternalPointerOrKeyboard: Boolean): Boolean = when (this) {
+        FORCE_TOUCH -> true
+        FORCE_DESKTOP -> false
+        AUTO -> isAndroidPlatform && !hasExternalPointerOrKeyboard
+    }
+
+    companion object {
+        fun fromCodeOrDefault(raw: String?, default: InputControlMode = AUTO): InputControlMode {
+            val norm = raw?.trim()?.lowercase() ?: return default
+            return entries.firstOrNull { it.code == norm } ?: default
+        }
+    }
+}
+
+/** Battlefield health-bar visibility preference (`ENG-P024-009`). */
+enum class HealthBarDisplayMode(val code: String, val labelKey: String) {
+    ON_DEMAND("on_demand", "settings.healthBarMode.onDemand"),
+    ALWAYS("always", "settings.healthBarMode.always"),
+    ;
+
+    fun localizedLabel(language: UiLanguage = UiStrings.currentLanguage): String =
+        UiStrings.get(labelKey, language)
+
+    companion object {
+        fun fromCodeOrDefault(raw: String?, default: HealthBarDisplayMode = ON_DEMAND): HealthBarDisplayMode {
+            val norm = raw?.trim()?.lowercase() ?: return default
+            return entries.firstOrNull { it.code == norm } ?: default
+        }
+    }
+}
+
+/**
  * Immutable cross-platform user preferences persisted to platform-private `settings.json`
  * (Phase VIII Spec §7.2, ADR-014 & UI Supplement §7–§8).
  */
@@ -51,6 +97,8 @@ data class UserSettings(
     /** Manual UI scale multiplier layered on top of [UiScale] nonlinear baseline (`0.75..1.50`). */
     val uiScaleMultiplier: Float = 1.0f,
     val touchCameraJoystick: Boolean = true,
+    val inputControlMode: InputControlMode = InputControlMode.AUTO,
+    val healthBarDisplayMode: HealthBarDisplayMode = HealthBarDisplayMode.ON_DEMAND,
     val cameraPanSensitivity: Float = 1.0f,
     val cameraZoomSensitivity: Float = 1.0f,
     val windowEdgeScroll: Boolean = true,
@@ -341,6 +389,8 @@ class UserSettingsStore(
                 .add("muted", s.muted)
                 .add("uiScaleMultiplier", roundFloat(s.uiScaleMultiplier))
                 .add("touchCameraJoystick", s.touchCameraJoystick)
+                .add("inputControlMode", s.inputControlMode.code)
+                .add("healthBarDisplayMode", s.healthBarDisplayMode.code)
                 .add("cameraPanSensitivity", roundFloat(s.cameraPanSensitivity))
                 .add("cameraZoomSensitivity", roundFloat(s.cameraZoomSensitivity))
                 .add("windowEdgeScroll", s.windowEdgeScroll)
@@ -445,6 +495,14 @@ class UserSettingsStore(
                 muted = optBoolean("muted", false),
                 uiScaleMultiplier = optFloat("uiScaleMultiplier", 1.0f),
                 touchCameraJoystick = optBoolean("touchCameraJoystick", true),
+                inputControlMode = root.get("inputControlMode")?.let { v ->
+                    require(v.isString) { "Expected string for 'inputControlMode'" }
+                    InputControlMode.fromCodeOrDefault(v.asString(), InputControlMode.AUTO)
+                } ?: InputControlMode.AUTO,
+                healthBarDisplayMode = root.get("healthBarDisplayMode")?.let { v ->
+                    require(v.isString) { "Expected string for 'healthBarDisplayMode'" }
+                    HealthBarDisplayMode.fromCodeOrDefault(v.asString(), HealthBarDisplayMode.ON_DEMAND)
+                } ?: HealthBarDisplayMode.ON_DEMAND,
                 cameraPanSensitivity = optFloat("cameraPanSensitivity", 1.0f),
                 cameraZoomSensitivity = optFloat("cameraZoomSensitivity", 1.0f),
                 windowEdgeScroll = optBoolean("windowEdgeScroll", true),

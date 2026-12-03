@@ -14,12 +14,23 @@ import java.util.IdentityHashMap
  */
 internal class WorldObservationBuilder(private val context: SimulationContext) {
     private val playerObservationProjectors = mutableMapOf<String, PlayerObservationProjector>()
+    private var spectatorFullMapProjector: PlayerObservationProjector? = null
+    private var spectatorFullMapViewerId: String? = null
     var materializedObservationCount: Long = 0L
         private set
 
     internal fun reset() {
         playerObservationProjectors.clear()
+        spectatorFullMapProjector = null
+        spectatorFullMapViewerId = null
     }
+
+    internal val isPureAiSpectatorScenario: Boolean
+        get() {
+            val input = context.currentScenario ?: return false
+            if (input.players.isEmpty()) return false
+            return input.players.none { it.control == PlayerControl.LOCAL }
+        }
 
     internal fun captureBaselineForAiControllers(): Pair<Observation, Observation?> {
         val state = context.currentStepState
@@ -215,34 +226,182 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         if (!context.matchRules.isMatchFinished) {
             throw IllegalStateException("POST_MATCH_REPLAY_FORBIDDEN: Match is still ongoing (ADR-015)")
         }
-        val observation = observe()
-        val owners = IdentityHashMap<ActionResult, String>()
-        (context.committedObservation?.actionResults.orEmpty() + observation.actionResults).forEach { result ->
-            context.actionResultOwners[result]?.let { owners[result] = it }
+        return projectFullMapObservation(world, input, viewerPlayerId, reuseSpectatorCache = false)
+    }
+
+    /**
+     * Real-time full-map no-fog observation strictly gated to pure all-AI offline spectator
+     * matches (zero [PlayerControl.LOCAL] seats) or finished matches (`ENG-P024-009` / `ADR-015`).
+     * Any match containing an active [PlayerControl.LOCAL] seat throws immediately before reading
+     * unauthorized world state.
+     */
+    fun observeSpectatorFullMap(world: WorldHandle, viewerPlayerId: String? = null): PlayerObservation {
+        context.checkKnowledgeWorld(world)
+        val input = checkNotNull(context.currentScenario)
+        val hasLocalHuman = input.players.any { it.control == PlayerControl.LOCAL }
+        if (hasLocalHuman && !context.matchRules.isMatchFinished) {
+            throw IllegalStateException("SPECTATOR_FULL_MAP_FORBIDDEN: Match has active human player (ADR-015)")
         }
+        val effectiveViewerId = if (viewerPlayerId != null) {
+            if (input.players.none { it.playerId == viewerPlayerId }) {
+                throw KnowledgeException("unknown-player", "Player is not declared in the current scenario")
+            }
+            viewerPlayerId
+        } else {
+            input.players.firstOrNull { !it.playerId.equals("neutral", ignoreCase = true) }?.playerId
+                ?: input.players.firstOrNull()?.playerId
+                ?: throw KnowledgeException("unknown-player", "Scenario declares no players")
+        }
+        return projectFullMapObservation(world, input, effectiveViewerId, reuseSpectatorCache = true)
+    }
+
+    /**
+     * Read-only economy and army comparison scoreboard strictly gated to pure all-AI offline
+     * spectator matches (zero [PlayerControl.LOCAL] seats) or finished matches (`ENG-P024-009` / `ADR-015`).
+     */
+    fun observeSpectatorScoreboard(world: WorldHandle): List<SpectatorPlayerSummary> {
+        context.checkKnowledgeWorld(world)
+        val input = checkNotNull(context.currentScenario)
+        val hasLocalHuman = input.players.any { it.control == PlayerControl.LOCAL }
+        if (hasLocalHuman && !context.matchRules.isMatchFinished) {
+            throw IllegalStateException("SPECTATOR_SCOREBOARD_FORBIDDEN: Match has active human player (ADR-015)")
+        }
+        val participants = input.players.filterNot { it.playerId.equals("neutral", ignoreCase = true) }
+        if (participants.isEmpty()) return emptyList()
+
+        val mobileCounts = LinkedHashMap<String, Int>(participants.size * 2)
+        val buildingCounts = LinkedHashMap<String, Int>(participants.size * 2)
+        val incomePerSec = LinkedHashMap<String, Double>(participants.size * 2)
+        for (p in participants) {
+            mobileCounts[p.playerId] = 0
+            buildingCounts[p.playerId] = 0
+            incomePerSec[p.playerId] = 0.0
+        }
+        val incomeMult = context.currentStepState.matchRuntime?.incomeMultiplier
+            ?: input.matchRulesContract?.incomeMultiplier
+            ?: 1.0f
+        for (unit in context.units.values) {
+            if (!unit.alive) continue
+            val owner = unit.ownerPlayerId
+            if (owner !in mobileCounts) continue
+            if (unit.definition.building != null) {
+                buildingCounts[owner] = (buildingCounts[owner] ?: 0) + 1
+            } else {
+                mobileCounts[owner] = (mobileCounts[owner] ?: 0) + 1
+            }
+            val inc = unit.definition.income
+            if (inc != null && inc.period > 0f && BuildingWork.isReady(unit)) {
+                val eff = if (inc.credits > 0f && incomeMult != 1.0f) inc.credits * incomeMult else inc.credits
+                incomePerSec[owner] = (incomePerSec[owner] ?: 0.0) + eff.toDouble() * (60.0 / inc.period.toDouble())
+            }
+        }
+        val ledger = context.productionLedger
+        val preciseBalances = ledger?.rawPreciseBalances
+        val intBalances = ledger?.balances
+        val matchStats = context.currentStepState.matchRuntime?.participants
+        val out = ArrayList<SpectatorPlayerSummary>(participants.size)
+        for (p in participants) {
+            val pid = p.playerId
+            val credits = preciseBalances?.get(pid)?.toLong()
+                ?: intBalances?.get(pid)
+                ?: input.economyContract?.initialBalances?.get(pid)
+                ?: 0L
+            val mob = mobileCounts[pid] ?: 0
+            val bld = buildingCounts[pid] ?: 0
+            val status = matchStats?.get(pid)?.status
+            val eliminated = status == MatchPlayerStatus.ELIMINATED || (status == null && mob + bld == 0)
+            out += SpectatorPlayerSummary(
+                playerId = pid,
+                teamId = p.teamId,
+                credits = credits,
+                incomePerSecond = incomePerSec[pid] ?: 0.0,
+                mobileUnitCount = mob,
+                buildingCount = bld,
+                totalAliveCount = mob + bld,
+                eliminated = eliminated,
+            )
+        }
+        return Collections.unmodifiableList(out)
+    }
+
+    private fun projectFullMapObservation(
+        world: WorldHandle,
+        input: Scenario,
+        viewerPlayerId: String,
+        reuseSpectatorCache: Boolean,
+    ): PlayerObservation {
+        val observation = observe()
+        val committed = context.committedObservation
         val allBuildingCells = context.buildingTerrain?.cells ?: emptySet()
         val fullMapBuildingRev = allBuildingCells.hashCode().toLong()
-        val fullMapBuildings = if (allBuildingCells.isEmpty()) null else BuildingKnowledge.projected(null, allBuildingCells)
+        val actionRevision = context.playerActionRevisions[viewerPlayerId] ?: 0L
         val blueprintPool = context.currentStepState.blueprintPool
         val destroyedLog = context.currentStepState.destroyedBuildingLog
+        val blueprintRevision = blueprintPool.revision
+        val destroyedBuildingRevision = destroyedLog.revision
+
+        if (reuseSpectatorCache) {
+            val existing = spectatorFullMapProjector
+            if (existing != null && spectatorFullMapViewerId == viewerPlayerId) {
+                existing.cachedIfUnchanged(
+                    observation = observation,
+                    committed = committed,
+                    hasVision = false,
+                    visionEpoch = 0L,
+                    hasKnowledge = false,
+                    knowledgeRevision = 0L,
+                    buildingRevision = fullMapBuildingRev,
+                    actionRevision = actionRevision,
+                    blueprintRevision = blueprintRevision,
+                    destroyedBuildingRevision = destroyedBuildingRevision,
+                )?.let { return it }
+            }
+        }
+
+        val owners = buildActionResultOwners(observation, committed)
+        val meta = buildUnitVisibilityMetadata()
+        val fullMapBuildings = if (allBuildingCells.isEmpty()) null else BuildingKnowledge.projected(null, allBuildingCells)
         val frame = PlayerObservationFrame(
             current = observation,
-            committed = context.committedObservation,
+            committed = committed,
             vision = null,
             knowledge = null,
-            actionRevision = context.playerActionRevisions[viewerPlayerId] ?: 0L,
+            actionRevision = actionRevision,
             hasAdvanced = context.hasAdvanced,
             resultOwners = owners,
-            reclaimedOwners = context.units.values.filter { it.reclaimed }.associate { it.unitId to it.ownerPlayerId },
-            nativeTransportPlacements = context.units.values.filter { it.nativeTransportPlacement }.mapTo(mutableSetOf()) { it.unitId },
+            reclaimedOwners = meta.first,
+            nativeTransportPlacements = meta.second,
             buildingRevision = fullMapBuildingRev,
             authorizedBuildings = fullMapBuildings,
-            blueprintRevision = blueprintPool.revision,
+            blueprintRevision = blueprintRevision,
             ownBlueprints = blueprintPool.forOwner(viewerPlayerId),
-            destroyedBuildingRevision = destroyedLog.revision,
+            destroyedBuildingRevision = destroyedBuildingRevision,
             ownDestroyedBuildings = destroyedLog.forOwner(viewerPlayerId),
         )
-        return PlayerObservationProjector(world, input, viewerPlayerId).observe(frame)
+        val projector = if (reuseSpectatorCache) {
+            val cached = spectatorFullMapProjector
+            if (cached != null && spectatorFullMapViewerId == viewerPlayerId) {
+                cached
+            } else {
+                PlayerObservationProjector(
+                    world = world,
+                    scenario = input,
+                    playerId = viewerPlayerId,
+                    spectatorIncludeAllQueues = true,
+                ).also {
+                    spectatorFullMapProjector = it
+                    spectatorFullMapViewerId = viewerPlayerId
+                }
+            }
+        } else {
+            PlayerObservationProjector(
+                world = world,
+                scenario = input,
+                playerId = viewerPlayerId,
+                spectatorIncludeAllQueues = true,
+            )
+        }
+        return projector.observe(frame)
     }
 
     internal fun projectorCacheHitsForTest(playerId: String): Long =
