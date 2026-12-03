@@ -13,6 +13,7 @@ data class QueuedBuildGhostView(
     val buildingTypeId: String,
     val position: Position,
     val displayRadius: Double,
+    val blueprintId: String? = null,
 )
 
 /**
@@ -38,7 +39,17 @@ internal object TacticalBattlefieldOverlay {
         projection: MapProjection,
         activePreview: ConstructionPreview?,
         spriteProvider: (String) -> TextureRegion?,
-    ) = BattlefieldOverlayRenderer.drawConstructionGhosts(batch, session, projection, activePreview, spriteProvider)
+        stampPreview: BlueprintStampPreview? = null,
+        rebuildMode: Boolean = false,
+    ) = BattlefieldOverlayRenderer.drawConstructionGhosts(
+        batch = batch,
+        session = session,
+        projection = projection,
+        activePreview = activePreview,
+        spriteProvider = spriteProvider,
+        stampPreview = stampPreview,
+        rebuildMode = rebuildMode,
+    )
 
     fun drawTacticalWireframes(
         shapes: ShapeRenderer,
@@ -46,5 +57,19 @@ internal object TacticalBattlefieldOverlay {
         projection: MapProjection,
         constructionPreview: ConstructionPreview?,
         theme: UiTheme,
-    ) = BattlefieldOverlayRenderer.drawTacticalWireframes(shapes, session, projection, constructionPreview, theme)
+        stampPreview: BlueprintStampPreview? = null,
+        rebuildMode: Boolean = false,
+        blueprintDragBox: Pair<Position, Position>? = null,
+        blueprintDragBoxKind: BlueprintDragBoxKind? = null,
+    ) = BattlefieldOverlayRenderer.drawTacticalWireframes(
+        shapes = shapes,
+        session = session,
+        projection = projection,
+        constructionPreview = constructionPreview,
+        theme = theme,
+        stampPreview = stampPreview,
+        rebuildMode = rebuildMode,
+        blueprintDragBox = blueprintDragBox,
+        blueprintDragBoxKind = blueprintDragBoxKind,
+    )
 }

@@ -35,11 +35,13 @@ internal class InGameSimulationDriver(
 
     private var lastObservedEventSampleId: String? = null
     private val lastObservedActionResultIds = LinkedHashSet<String>()
+    private val knownOwnBlueprintsById = LinkedHashMap<String, com.rustedwarfare.reforge.core.sim.ConstructionBlueprint>()
     private var lastArrivalNoticeKey: String? = null
 
     fun resetForNewMatch() {
         lastObservedEventSampleId = null
         lastObservedActionResultIds.clear()
+        knownOwnBlueprintsById.clear()
         lastArrivalNoticeKey = null
         stepClock.reset()
         lastPacingFrame = OfflinePacingFrame(0, 0.0)
@@ -283,6 +285,35 @@ internal class InGameSimulationDriver(
                 } else {
                     break
                 }
+            }
+            for (event in obs.events) {
+                if (event.kind == "blueprint-invalidated-fog") {
+                    val removedBp = event.unitId?.let { knownOwnBlueprintsById.remove(it) }
+                    val msg = if (removedBp != null) {
+                        val bName = current.localizedUnitTitle(removedBp.desiredTypeId, UiStrings.currentLanguage, panel = false)
+                        UiStrings.format("bp.invalidatedFog", "NAME" to bName)
+                    } else {
+                        UiStrings.get("bp.invalidatedFogGeneric")
+                    }
+                    hudEvents.pushWarning(msg)
+                    messageStreamState.pushEntry(
+                        stepIndex = obs.stepIndex,
+                        bodyText = msg,
+                        category = MatchFeedCategory.SEAT_STATUS,
+                        worldJump = removedBp?.position,
+                        isAlert = true,
+                    )
+                    uiAudio.play(ClientUiSoundCue.UI_ERROR)
+                }
+            }
+            for (bp in obs.constructionBlueprints) {
+                if (bp.ownerPlayerId == obs.playerId) {
+                    knownOwnBlueprintsById[bp.blueprintId] = bp
+                }
+            }
+            if (knownOwnBlueprintsById.size > 256) {
+                val activeIds = obs.constructionBlueprints.mapTo(HashSet()) { it.blueprintId }
+                knownOwnBlueprintsById.keys.retainAll(activeIds)
             }
             val arrivals = current.selectedMoveArrivals
             if (arrivals.isNotEmpty()) {

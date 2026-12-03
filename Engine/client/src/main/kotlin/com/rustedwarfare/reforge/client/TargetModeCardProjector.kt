@@ -20,8 +20,19 @@ internal object TargetModeCardProjector {
         language: UiLanguage = UiStrings.currentLanguage,
         attackMoveMode: Boolean = false,
         guardMode: Boolean = false,
+        globalBlueprintDesiredTypeId: String? = null,
+        blueprintForceBaseTier: Boolean = false,
+        blueprintCopyMode: Boolean = false,
+        blueprintStampPreview: BlueprintStampPreview? = null,
+        blueprintRebuildMode: Boolean = false,
+        blueprintCancelAreaMode: Boolean = false,
     ): HudTargetModeCardModel? {
         if (constructionTypeId == null &&
+            globalBlueprintDesiredTypeId == null &&
+            !blueprintCopyMode &&
+            blueprintStampPreview == null &&
+            !blueprintRebuildMode &&
+            !blueprintCancelAreaMode &&
             !reclaimMode &&
             !repairMode &&
             !attackMoveMode &&
@@ -34,6 +45,85 @@ internal object TargetModeCardProjector {
         }
         val cancelHint = UiStrings.get("cancelHint", language)
         val pickActionHint = UiStrings.get(if (touchControls) "pickTargetTouch" else "pickTarget", language)
+        val tierHint = UiStrings.get(if (blueprintForceBaseTier) "bp.tierBaseOnly" else "bp.tierUpgraded", language)
+
+        if (globalBlueprintDesiredTypeId != null) {
+            val shownType = constructionPreview?.typeId ?: if (blueprintForceBaseTier) {
+                session.resolveBaseTierTypeId(globalBlueprintDesiredTypeId)
+            } else {
+                globalBlueprintDesiredTypeId
+            }
+            val title = session.localizedUnitTitle(shownType, language, panel = false)
+            val priceText = session.siteConstructionPrice(shownType)?.let { HudFormatters.formatPrice(it) }
+            val hasUpgradedChoice = session.isUpgradedBlueprintTarget(globalBlueprintDesiredTypeId)
+            val desc = if (hasUpgradedChoice) tierHint else session.localizedUnitDescription(shownType, language)
+            val (status, warn) = when (constructionPreview?.state) {
+                PlacementState.CLEAR -> UiStrings.get("placeOk", language) to false
+                PlacementState.BLOCKED -> "▲ " + UiStrings.get("placeBlocked", language) to true
+                PlacementState.UNEXPLORED -> UiStrings.get("placeOk", language) to false
+                null -> pickActionHint to false
+            }
+            return HudTargetModeCardModel(
+                title = title,
+                rightValue = priceText,
+                description = desc,
+                statusText = status,
+                statusIsWarning = warn,
+                cancelHint = UiStrings.get("placeKey", language),
+            )
+        }
+
+        if (blueprintStampPreview != null) {
+            val desc = UiStrings.format(
+                "bp.stampPasteDesc",
+                "OK" to blueprintStampPreview.validCount,
+                "SKIP" to blueprintStampPreview.blockedCount,
+                language = language,
+            )
+            return HudTargetModeCardModel(
+                title = UiStrings.get("bp.stampPasteTitle", language),
+                rightValue = "×${blueprintStampPreview.items.size}",
+                description = desc,
+                statusText = tierHint,
+                statusIsWarning = blueprintStampPreview.validCount == 0,
+                cancelHint = cancelHint,
+            )
+        }
+
+        if (blueprintCopyMode) {
+            return HudTargetModeCardModel(
+                title = UiStrings.get("bp.copyAreaTitle", language),
+                rightValue = null,
+                description = UiStrings.get("bp.copyAreaDesc", language),
+                statusText = tierHint,
+                statusIsWarning = false,
+                cancelHint = cancelHint,
+            )
+        }
+
+        if (blueprintRebuildMode) {
+            val ruinCount = session.observation.destroyedBuildings.size
+            return HudTargetModeCardModel(
+                title = UiStrings.get("bp.rebuildModeTitle", language),
+                rightValue = if (ruinCount > 0) "×$ruinCount" else null,
+                description = UiStrings.get("bp.rebuildModeDesc", language),
+                statusText = tierHint,
+                statusIsWarning = ruinCount == 0,
+                cancelHint = cancelHint,
+            )
+        }
+
+        if (blueprintCancelAreaMode) {
+            val bpCount = session.observation.constructionBlueprints.size
+            return HudTargetModeCardModel(
+                title = UiStrings.get("bp.cancelAreaTitle", language),
+                rightValue = if (bpCount > 0) "×$bpCount" else null,
+                description = UiStrings.get("bp.cancelAreaDesc", language),
+                statusText = pickActionHint,
+                statusIsWarning = false,
+                cancelHint = cancelHint,
+            )
+        }
 
         if (constructionTypeId != null) {
             val action = session.actionMenu.construction.firstOrNull { it.typeId == constructionTypeId }

@@ -199,6 +199,7 @@ internal class InGameHudCoordinator(
                 menuOpen = hudMenuOpen,
                 simPaused = stepClock.isPaused,
                 activeRate = stepClock.rate,
+                globalBuildPanelOpen = mapInput.globalBuildPanelOpen,
             )
         } else null
         val worldW = graphics?.projection?.worldWidth ?: 1000.0
@@ -207,10 +208,11 @@ internal class InGameHudCoordinator(
         val showTouchDebugBtn = development && touchControls && hudChromeVisible
         hudEvents.setCameraFollowing(scriptedCamera?.followsUnit == true)
 
+        val activeBlueprintOrConstruction = mapInput.constructionTypeId ?: mapInput.globalBlueprintEffectiveTypeId
         val actionListSnap = if (!inMatchSettingsOpen && !paused && current != null) {
             HudActionProjection.projectActionList(
                 session = current,
-                activeConstructionTypeId = mapInput.constructionTypeId,
+                activeConstructionTypeId = activeBlueprintOrConstruction,
                 reclaimMode = mapInput.reclaimMode,
                 repairMode = mapInput.repairMode,
                 patrolMode = mapInput.patrolMode,
@@ -218,10 +220,18 @@ internal class InGameHudCoordinator(
                 touchControls = touchControls,
                 attackMoveMode = mapInput.attackMoveMode,
                 guardMode = mapInput.guardMode,
+                globalBuildPanelOpen = mapInput.globalBuildPanelOpen,
+                blueprintRebuildMode = mapInput.blueprintRebuildMode,
+                blueprintCancelAreaMode = mapInput.blueprintCancelAreaMode,
             )
         } else null
 
         val hasActiveTargetState = mapInput.constructionTypeId != null ||
+            mapInput.globalBlueprintDesiredTypeId != null ||
+            mapInput.blueprintCopyMode ||
+            mapInput.blueprintStampMode ||
+            mapInput.blueprintRebuildMode ||
+            mapInput.blueprintCancelAreaMode ||
             mapInput.reclaimMode ||
             mapInput.repairMode ||
             mapInput.patrolMode ||
@@ -244,6 +254,12 @@ internal class InGameHudCoordinator(
                 touchControls = touchControls,
                 attackMoveMode = mapInput.attackMoveMode,
                 guardMode = mapInput.guardMode,
+                globalBlueprintDesiredTypeId = mapInput.globalBlueprintDesiredTypeId,
+                blueprintForceBaseTier = mapInput.blueprintForceBaseTier,
+                blueprintCopyMode = mapInput.blueprintCopyMode,
+                blueprintStampPreview = mapInput.blueprintStampPreview,
+                blueprintRebuildMode = mapInput.blueprintRebuildMode,
+                blueprintCancelAreaMode = mapInput.blueprintCancelAreaMode,
             )
         } else null
 
@@ -621,6 +637,9 @@ internal class InGameHudCoordinator(
                 h = (h xor v.toLong()) * 1099511628211L
             }
             mix(if (snap.showActionsSection) 1 else 0)
+            mix(if (snap.hasAliveBuilder) 1 else 0)
+            mix(if (snap.globalBuildPanelOpen) 1 else 0)
+            mix(if (snap.selectedBlueprintId != null) 1 else 0)
             mix(if (snap.cargoSection != null) 1 else 0)
             mix(if (snap.stockpileSection != null) 1 else 0)
             val idleBucket = when {

@@ -27,6 +27,11 @@ enum class InGameHotkeyAction {
     OPEN_MESSAGE_HISTORY,
     BUILD_TURRET_T1,
     BUILD_LASER_DEFENCE,
+    TOGGLE_GLOBAL_BUILD_PANEL,
+    BLUEPRINT_PIPETTE,
+    BLUEPRINT_COPY_AREA,
+    BLUEPRINT_REBUILD_MODE,
+    DELETE_SELECTED,
 }
 
 object InGameHotkeyRegistry {
@@ -46,6 +51,12 @@ object InGameHotkeyRegistry {
         Input.Keys.ENTER to InGameHotkeyAction.OPEN_MESSAGE_HISTORY,
         Input.Keys.X to InGameHotkeyAction.BUILD_TURRET_T1,
         Input.Keys.J to InGameHotkeyAction.BUILD_LASER_DEFENCE,
+        Input.Keys.B to InGameHotkeyAction.TOGGLE_GLOBAL_BUILD_PANEL,
+        Input.Keys.Q to InGameHotkeyAction.BLUEPRINT_PIPETTE,
+        Input.Keys.C to InGameHotkeyAction.BLUEPRINT_COPY_AREA,
+        Input.Keys.R to InGameHotkeyAction.BLUEPRINT_REBUILD_MODE,
+        Input.Keys.FORWARD_DEL to InGameHotkeyAction.DELETE_SELECTED,
+        Input.Keys.DEL to InGameHotkeyAction.DELETE_SELECTED,
     )
 
     val cameraPanKeys: Set<Int> = setOf(

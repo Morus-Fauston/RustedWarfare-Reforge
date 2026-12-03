@@ -63,6 +63,22 @@ internal object HudCommandDispatcher {
             "choose-construction" -> {
                 if (mapInput?.beginConstruction(arg) == true) uiAudio?.play(ClientUiSoundCue.UI_CLICK)
             }
+            "global-blueprint" -> {
+                if (mapInput?.beginGlobalBlueprintPlacement(arg) == true) uiAudio?.play(ClientUiSoundCue.UI_CLICK)
+            }
+            "blueprint-pipette" -> {
+                if (mapInput?.beginPipette(explicitTypeId = arg) == true) uiAudio?.play(ClientUiSoundCue.UI_CLICK)
+            }
+            "cancel-selected-blueprint" -> {
+                val res = session.cancelBlueprints(blueprintIds = setOf(arg))
+                if (res is ActionResult.Accepted) uiAudio?.play(ClientUiSoundCue.UI_QUEUE_REMOVE)
+            }
+            "blueprint-rebuild" -> {
+                if (mapInput?.beginBlueprintRebuild() == true) uiAudio?.play(ClientUiSoundCue.UI_CLICK)
+            }
+            "blueprint-cancel-area" -> {
+                if (mapInput?.beginBlueprintCancelArea() == true) uiAudio?.play(ClientUiSoundCue.UI_CLICK)
+            }
             "unit-action" -> {
                 if (key.isTargetAction && !cancel) {
                     if (mapInput?.beginGroundAction(arg) == true) uiAudio?.play(ClientUiSoundCue.UI_CLICK)

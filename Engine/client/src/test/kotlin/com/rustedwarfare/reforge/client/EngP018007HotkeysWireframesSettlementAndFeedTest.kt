@@ -77,9 +77,13 @@ class EngP018007HotkeysWireframesSettlementAndFeedTest {
     fun hotkeyRegistryHasZeroConflictsAndTargetSelectionStatePreservesShiftBuildQueueOnRightClickExit() {
         // 1. Static conflict check on unified hotkey registry
         val bindings = InGameHotkeyRegistry.bindingsSnapshot()
-        assertEquals(15, bindings.size)
+        assertEquals(21, bindings.size)
         assertFalse(Input.Keys.W in bindings.keys, "W must not be occupied")
         assertEquals(InGameHotkeyAction.HOLD_POSITION, bindings[Input.Keys.D], "D must bind to HOLD_POSITION")
+        assertEquals(InGameHotkeyAction.TOGGLE_GLOBAL_BUILD_PANEL, bindings[Input.Keys.B], "B must bind to TOGGLE_GLOBAL_BUILD_PANEL")
+        assertEquals(InGameHotkeyAction.BLUEPRINT_PIPETTE, bindings[Input.Keys.Q], "Q must bind to BLUEPRINT_PIPETTE")
+        assertEquals(InGameHotkeyAction.BLUEPRINT_COPY_AREA, bindings[Input.Keys.C], "C must bind to BLUEPRINT_COPY_AREA")
+        assertEquals(InGameHotkeyAction.BLUEPRINT_REBUILD_MODE, bindings[Input.Keys.R], "R must bind to BLUEPRINT_REBUILD_MODE")
         assertTrue(bindings.keys.intersect(InGameHotkeyRegistry.cameraPanKeys).isEmpty(), "Camera pan keys must not collide with discrete hotkeys")
         assertTrue(bindings.keys.intersect(InGameHotkeyRegistry.reservedModifierKeys).isEmpty(), "Shift/Ctrl/Alt modifiers must remain reserved")
 

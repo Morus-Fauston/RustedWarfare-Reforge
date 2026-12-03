@@ -545,6 +545,12 @@ internal class InGameMatchScreen(
                     onHudDirty()
                 }
 
+                override fun onToggleGlobalBuildPanel() {
+                    if (mapInput.toggleGlobalBuildPanel()) {
+                        onHudDirty()
+                    }
+                }
+
                 override fun onCancelQueueSlot(kind: HudQueueKind, slot: HudQueueSlot, slotIndex: Int) {
                     val active = session ?: return
                     val typeId = slot.typeId ?: return
@@ -1080,9 +1086,15 @@ internal class InGameMatchScreen(
             }
             val entStart = if (profilingMatchFrame) System.nanoTime() else 0L
             g.drawEntities(batch, current.frame, mapInput.constructionPreview, current.selectedIds)
-            TacticalBattlefieldOverlay.drawConstructionGhosts(batch, current, g.projection, mapInput.constructionPreview) {
-                g.unitBodyRegion(it)
-            }
+            TacticalBattlefieldOverlay.drawConstructionGhosts(
+                batch = batch,
+                session = current,
+                projection = g.projection,
+                activePreview = mapInput.constructionPreview,
+                spriteProvider = { g.unitBodyRegion(it) },
+                stampPreview = mapInput.blueprintStampPreview,
+                rebuildMode = mapInput.blueprintRebuildMode,
+            )
             batch.end()
             mapInput.groundActionPreview?.takeIf { it.areaRadius > 0.0 }?.let { preview ->
                 g.drawGroundActionAreaFill(shapes, preview)
@@ -1100,6 +1112,10 @@ internal class InGameMatchScreen(
                 projection = g.projection,
                 constructionPreview = mapInput.constructionPreview,
                 theme = uiThemeProvider.currentTheme(),
+                stampPreview = mapInput.blueprintStampPreview,
+                rebuildMode = mapInput.blueprintRebuildMode,
+                blueprintDragBox = mapInput.blueprintDragBox,
+                blueprintDragBoxKind = mapInput.blueprintDragBoxKind,
             )
             mapInput.sandboxPickPreview?.let { g.drawSandboxPick(shapes, current.frame, it) }
             if (development && debugLayerState.enabled) {

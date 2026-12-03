@@ -53,6 +53,7 @@ interface InGameHudCallbacks {
     fun onRetainSelectedType(typeId: String) {}
     fun onRemoveSelectedType(typeId: String) {}
     fun onSelectIdleBuilder() {}
+    fun onToggleGlobalBuildPanel() {}
     fun onToggleDebug() {}
     fun onCancelQueueSlot(kind: HudQueueKind, slot: HudQueueSlot, slotIndex: Int) {}
 }
@@ -116,6 +117,7 @@ internal class InGameHudOverlay(
     private val btnRate4 = HitActor(onClick = { callbacks.onSelectRate(OfflineRate.QUADRUPLE) })
     private val btnDebug = HitActor(onClick = { callbacks.onToggleDebug() })
     private val btnIdleBuilders = HitActor(onClick = { callbacks.onSelectIdleBuilder() })
+    private val btnGlobalBuild = HitActor(onClick = { callbacks.onToggleGlobalBuildPanel() })
 
     private val btnMenuResume = HitActor(onClick = { callbacks.onMenuResume() })
     private val btnMenuRestart = HitActor(onClick = { callbacks.onMenuRestart() })
@@ -190,7 +192,7 @@ internal class InGameHudOverlay(
     }
 
     private val drawPrimitives = HudDrawPrimitives()
-    private val sidebarRenderer = HudSidebarRenderer(drawPrimitives, fontsProvider, fallbackFontProvider, unitIconProvider, themeProvider)
+    private val sidebarRenderer = HudSidebarRenderer(drawPrimitives, fontsProvider, fallbackFontProvider, unitIconProvider, themeProvider, commandIconProvider)
     private val modalRenderer = HudInMatchModalRenderer(drawPrimitives, fontsProvider, fallbackFontProvider, commandIconProvider, themeProvider)
     private val systemBarActors = HudInMatchModalRenderer.SystemBarActors(btnMenu, btnPause, btnRate1, btnRate2, btnRate4, btnDebug)
 
@@ -218,6 +220,7 @@ internal class InGameHudOverlay(
         addActor(btnRate4)
         addActor(btnDebug)
         addActor(btnIdleBuilders)
+        addActor(btnGlobalBuild)
         addActor(btnMenuResume)
         addActor(btnMenuRestart)
         addActor(btnMenuSurrender)
@@ -335,6 +338,18 @@ internal class InGameHudOverlay(
         } else {
             sidebarBlocker.touchable = Touchable.disabled
         }
+        if (hudSnapshot.hasAliveBuilder && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
+            val cr = layout.creditsRect
+            val btnSize = 24f
+            btnGlobalBuild.setActiveBounds(
+                cr.x + cr.width - UiTokens.SIDEBAR_PAD_H - btnSize,
+                cr.y + (cr.height - btnSize) * 0.5f,
+                btnSize,
+                btnSize,
+            )
+        } else {
+            btnGlobalBuild.disable()
+        }
 
         val chipsSection = hudSnapshot.typeChips
         val chipsRect = layout.typeChipsRect
@@ -411,7 +426,7 @@ internal class InGameHudOverlay(
         sidebarBlocker.touchable = Touchable.disabled
         scrimActor.touchable = Touchable.disabled
         btnMenu.disable(); btnPause.disable()
-        btnRate1.disable(); btnRate2.disable(); btnRate4.disable(); btnDebug.disable(); btnIdleBuilders.disable()
+        btnRate1.disable(); btnRate2.disable(); btnRate4.disable(); btnDebug.disable(); btnIdleBuilders.disable(); btnGlobalBuild.disable()
         btnMenuResume.disable(); btnMenuRestart.disable(); btnMenuSurrender.disable(); btnMenuBack.disable(); btnMenuSettings.disable()
         btnPauseResume.disable()
         typeChipActors.forEach { it.disable() }
@@ -503,6 +518,9 @@ internal class InGameHudOverlay(
                 val idleLabel = UiStrings.format("idleBuilders", "N" to snap.idleBuilderCount, language = lang)
                 list += DrawnAction("idle-builder-badge", btnIdleBuilders, idleLabel, enabled = true)
             }
+            if (snap.hasAliveBuilder && btnGlobalBuild.isVisible && btnGlobalBuild.touchable == Touchable.enabled) {
+                list += DrawnAction("toggle-global-build", btnGlobalBuild, UiStrings.get("bp.globalBuildTitle", lang), enabled = true)
+            }
             snap.typeChips?.chips?.forEachIndexed { idx, chip ->
                 val actor = typeChipActors.getOrNull(idx) ?: return@forEachIndexed
                 if (actor.touchable == Touchable.enabled) {
@@ -535,6 +553,7 @@ internal class InGameHudOverlay(
             isChipHovered = { idx -> typeChipActors.getOrNull(idx)?.hovered == true },
             isQueueSlotHovered = { idx -> queueSlotActors.getOrNull(idx)?.hovered == true },
             alpha = parentAlpha,
+            globalBuildHovered = btnGlobalBuild.hovered,
         )
         modalRenderer.drawNotices(
             batch = batch,

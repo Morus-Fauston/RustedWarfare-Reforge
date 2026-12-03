@@ -28,6 +28,14 @@ interface MatchViewSnapshot {
     val canHoldPosition: Boolean get() = canPatrol
     val isHoldPositionActive: Boolean get() = false
     val idleBuilderCount: Int get() = 0
+    val hasAliveBuilder: Boolean get() = false
+    val selectedBlueprintId: String? get() = null
+    val selectedBlueprint: com.rustedwarfare.reforge.core.sim.ConstructionBlueprint?
+        get() = selectedBlueprintId?.let { id -> observation.constructionBlueprints.firstOrNull { it.blueprintId == id } }
+    val globalConstructionActions: List<ConstructionActionView> get() = emptyList()
+    fun isUpgradedBlueprintTarget(typeId: String): Boolean = false
+    fun isBlueprintPlaceableType(typeId: String): Boolean = false
+    fun resolveBaseTierTypeId(typeId: String): String = typeId
 
     fun groupCount(index: Int): Int
     fun canCancelConstruction(): Boolean

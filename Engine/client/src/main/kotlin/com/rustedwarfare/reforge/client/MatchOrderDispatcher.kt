@@ -8,12 +8,15 @@ import com.rustedwarfare.reforge.core.sim.AmphibiousFlightAction
 import com.rustedwarfare.reforge.core.sim.AttackAction
 import com.rustedwarfare.reforge.core.sim.AttackMoveAction
 import com.rustedwarfare.reforge.core.sim.BlinkTarget
+import com.rustedwarfare.reforge.core.sim.BlueprintPlacementRequest
 import com.rustedwarfare.reforge.core.sim.BuildAction
+import com.rustedwarfare.reforge.core.sim.CancelBlueprintAction
 import com.rustedwarfare.reforge.core.sim.CancelConstructionAction
 import com.rustedwarfare.reforge.core.sim.CancelProductionAction
 import com.rustedwarfare.reforge.core.sim.CancelUpgradeAction
 import com.rustedwarfare.reforge.core.sim.ConstructionPlacement
 import com.rustedwarfare.reforge.core.sim.ConstructionPreviewState
+import com.rustedwarfare.reforge.core.sim.ExpediteBlueprintAction
 import com.rustedwarfare.reforge.core.sim.GuardAction
 import com.rustedwarfare.reforge.core.sim.HoldPositionAction
 import com.rustedwarfare.reforge.core.sim.LoadAction
@@ -21,9 +24,11 @@ import com.rustedwarfare.reforge.core.sim.LoadDirection
 import com.rustedwarfare.reforge.core.sim.MoveAction
 import com.rustedwarfare.reforge.core.sim.MoveArrival
 import com.rustedwarfare.reforge.core.sim.PatrolAction
+import com.rustedwarfare.reforge.core.sim.PlaceBlueprintAction
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
 import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.ProduceAction
+import com.rustedwarfare.reforge.core.sim.RebuildDestroyedAction
 import com.rustedwarfare.reforge.core.sim.ReclaimUnitAction
 import com.rustedwarfare.reforge.core.sim.RepairUnitAction
 import com.rustedwarfare.reforge.core.sim.ResumeConstructionAction
@@ -54,6 +59,7 @@ internal interface OrderDispatcherHost {
     val actionMenu: ActionMenuView
     val selectedId: String?
     val selectedIds: Set<String>
+    val selectedBlueprintId: String?
     val selectionRevision: Long
     val nextStep: Long
     val feedback: String
@@ -63,6 +69,7 @@ internal interface OrderDispatcherHost {
     fun unitTitle(typeId: String): String
     fun unitAt(position: Position, selectionOnly: Boolean = false): String?
     fun clearSelection()
+    fun clearBlueprintSelection()
     fun nextActionId(): String
     fun requestGroupMove(members: Set<String>, target: Position, cohortEscort: Boolean): GroupMoveRequest?
     fun submitAction(action: Action, moveGroup: GroupMoveRequest? = null, deferPublish: Boolean = false): ActionResult
@@ -437,6 +444,151 @@ internal class MatchOrderDispatcher(
         )
     }
 
+    /** Fog-safe placement preview for global/pipette/stamp blueprint planning (independent of builder selection). */
+    fun previewBlueprint(
+        typeId: String,
+        order: Position,
+        checkQueuedSelfOverlap: Boolean = true,
+    ): ConstructionPreview? {
+        if (!host.isOpen || !order.x.isFinite() || !order.y.isFinite()) return null
+        if (!BlueprintPlanningModel.isBlueprintPlaceableType(typeId, host.scenario.unitDefinitions)) return null
+        val corePreview = host.observation.previewConstruction(
+            typeId = typeId,
+            order = order,
+            unitDefinitions = host.scenario.unitDefinitions,
+            constructorUnitIds = emptySet(),
+            checkQueuedSelfOverlap = checkQueuedSelfOverlap,
+            replacingConstructorQueue = false,
+        ) ?: return null
+        return ConstructionPreview(
+            typeId = corePreview.typeId,
+            position = corePreview.position,
+            state = when (corePreview.state) {
+                ConstructionPreviewState.CLEAR -> PlacementState.CLEAR
+                ConstructionPreviewState.BLOCKED -> PlacementState.BLOCKED
+                ConstructionPreviewState.UNEXPLORED -> PlacementState.UNEXPLORED
+            },
+            cells = corePreview.cells,
+        )
+    }
+
+    /** Submits one or more player-scoped blueprints into the core global blueprint pool (`ENG-P024-008`). */
+    fun placeBlueprints(placements: List<BlueprintPlacementRequest>): ActionResult? {
+        if (!host.isOpen || placements.isEmpty()) return null
+        return host.submitAction(
+            PlaceBlueprintAction(
+                actionId = host.nextActionId(),
+                actorPlayerId = host.localPlayerId,
+                placements = placements,
+                world = host.world,
+            ),
+        )
+    }
+
+    /** Cancels own unbuilt blueprints by IDs and/or world-space bounding rectangle (`ENG-P024-008`). */
+    fun cancelBlueprints(
+        blueprintIds: Set<String> = emptySet(),
+        areaMin: Position? = null,
+        areaMax: Position? = null,
+    ): ActionResult? {
+        if (!host.isOpen) return null
+        if (blueprintIds.isEmpty() && (areaMin == null || areaMax == null)) return null
+        val res = host.submitAction(
+            CancelBlueprintAction(
+                actionId = host.nextActionId(),
+                actorPlayerId = host.localPlayerId,
+                blueprintIds = blueprintIds,
+                areaMin = areaMin,
+                areaMax = areaMax,
+                world = host.world,
+            ),
+        )
+        val selBp = host.selectedBlueprintId
+        if (selBp != null && host.observation.constructionBlueprints.none { it.blueprintId == selBp }) {
+            host.clearBlueprintSelection()
+        }
+        return res
+    }
+
+    /** Forces one or more own eligible builders to expedite constructing an own blueprint (`ENG-P024-008`). */
+    fun expediteBlueprint(
+        blueprintId: String,
+        builderUnitIds: List<String>,
+        append: Boolean = false,
+    ): ActionResult? {
+        if (!host.isOpen || builderUnitIds.isEmpty()) return null
+        return host.submitAction(
+            ExpediteBlueprintAction(
+                actionId = host.nextActionId(),
+                actorPlayerId = host.localPlayerId,
+                blueprintId = blueprintId,
+                builderUnitIds = builderUnitIds,
+                world = host.world,
+                append = append,
+            ),
+        )
+    }
+
+    /** Rebuilds destroyed own building wrecks into regular pending blueprints (`ENG-P024-008`). */
+    fun rebuildDestroyed(
+        recordIds: Set<String> = emptySet(),
+        areaMin: Position? = null,
+        areaMax: Position? = null,
+        forceBaseTier: Boolean = false,
+    ): ActionResult? {
+        if (!host.isOpen) return null
+        if (recordIds.isEmpty() && (areaMin == null || areaMax == null)) return null
+        return host.submitAction(
+            RebuildDestroyedAction(
+                actionId = host.nextActionId(),
+                actorPlayerId = host.localPlayerId,
+                recordIds = recordIds,
+                areaMin = areaMin,
+                areaMax = areaMax,
+                forceBaseTier = forceBaseTier,
+                world = host.world,
+            ),
+        )
+    }
+
+    /**
+     * Three-state `Delete` / `Backspace` semantic handler (`ENG-P024-008` / Spec §3):
+     * 1. Selected own blueprint -> instant cancel (`CancelBlueprintAction`).
+     * 2. Selected own under-construction building -> cancel with refund (`CancelConstructionAction`).
+     * 3. Selected own completed building -> dispatch own builder to reclaim (`ReclaimUnitAction`).
+     */
+    fun deleteSelected(): ActionResult? {
+        if (!host.isOpen) return null
+        host.selectedBlueprintId?.let { bpId ->
+            return cancelBlueprints(blueprintIds = setOf(bpId))
+        }
+        if (canCancelConstruction()) {
+            return cancelConstruction()
+        }
+        val primary = host.selectedId?.let { host.frame.unitsById[it] } ?: return null
+        if (!primary.alive || primary.ownerPlayerId != host.localPlayerId || primary.constructionProgress < 1f) return null
+        val def = host.scenario.unitDefinitions[primary.typeId] ?: return null
+        if (def.building == null) return null
+        val workerId = BlueprintPlanningModel.findBestReclaimBuilderForBuilding(
+            observation = host.observation,
+            localPlayerId = host.localPlayerId,
+            selectedIds = host.selectedIds,
+            targetUnitId = primary.unitId,
+            targetPos = primary.position,
+            definitions = host.scenario.unitDefinitions,
+        ) ?: return null
+        return host.submitAction(
+            ReclaimUnitAction(
+                actionId = host.nextActionId(),
+                actorPlayerId = host.localPlayerId,
+                unitId = workerId,
+                targetUnitId = primary.unitId,
+                world = host.world,
+                append = false,
+            ),
+        )
+    }
+
     fun upgrade(actionKey: String): ActionResult? =
         host.actionMenu.upgrades.map { it.profile }.firstOrNull { it.actionKey == actionKey }?.let {
             host.submitAction(UpgradeAction(host.nextActionId(), host.localPlayerId, checkNotNull(host.selectedId), it.actionKey, host.world))
@@ -735,6 +887,30 @@ internal class MatchOrderDispatcher(
         ) {
             return dispatch { worker ->
                 ResumeConstructionAction(host.nextActionId(), host.localPlayerId, worker, target.unitId, host.world, append = append)
+            }
+        }
+        // ENG-P024-008: Plain right-click on an own pending blueprint with selected builder(s) -> ExpediteBlueprintAction.
+        if (target == null && host.selectedIds.isNotEmpty()) {
+            val hitBp = BlueprintPlanningModel.blueprintAt(obs, host.scenario.unitDefinitions, position)
+            if (hitBp != null) {
+                val builderIds = host.selectedIds.sorted().filter { id ->
+                    val u = host.frame.unitsById[id] ?: return@filter false
+                    host.isControllable(u) && u.carriedBy == null && u.attachment == null &&
+                        u.constructionProgress >= 1f && host.scenario.unitDefinitions[u.typeId]?.builder != null
+                }
+                if (builderIds.isNotEmpty()) {
+                    val expRes = expediteBlueprint(hitBp.blueprintId, builderIds, append = append)
+                    val nonBuilderMovers = host.selectedIds.filterTo(LinkedHashSet()) { id ->
+                        id !in builderIds && host.frame.unitsById[id]?.let(::canMove) == true
+                    }
+                    if (nonBuilderMovers.isNotEmpty()) {
+                        val group = if (nonBuilderMovers.size > 1) host.requestGroupMove(nonBuilderMovers, position, cohortEscort) else null
+                        dispatch(nonBuilderMovers, ::canMove, group) { id ->
+                            MoveAction(host.nextActionId(), host.localPlayerId, id, position, host.world, cohortEscort = cohortEscort, append = append)
+                        }
+                    }
+                    return expRes
+                }
             }
         }
         return if (target != null && target.ownerPlayerId != host.localPlayerId) {

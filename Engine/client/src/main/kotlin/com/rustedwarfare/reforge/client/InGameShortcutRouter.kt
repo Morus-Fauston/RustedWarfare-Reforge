@@ -273,6 +273,18 @@ internal class InGameShortcutRouter(
                         host.notifyHudDirty()
                         return true
                     }
+                    if (!hasActiveTargetMode && host.mapInput.globalBuildPanelOpen) {
+                        host.mapInput.closeGlobalBuildPanel()
+                        host.uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        host.notifyHudDirty()
+                        return true
+                    }
+                    if (!hasActiveTargetMode && host.session?.selectedBlueprintId != null) {
+                        host.session?.selectBlueprint(null)
+                        host.uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        host.notifyHudDirty()
+                        return true
+                    }
                     if (!hasActiveTargetMode && (!host.actorsInitialized || host.settlementOverlay.phase != SettlementOverlayPhase.BANNER)) {
                         host.setHudMenuOpen(true)
                         host.cancelInput()

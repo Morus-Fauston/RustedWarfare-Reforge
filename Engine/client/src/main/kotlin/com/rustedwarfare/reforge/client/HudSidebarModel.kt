@@ -95,6 +95,9 @@ data class HudSnapshot(
     val language: UiLanguage,
     val canSurrender: Boolean = false,
     val idleBuilderCount: Int = 0,
+    val hasAliveBuilder: Boolean = false,
+    val globalBuildPanelOpen: Boolean = false,
+    val selectedBlueprintId: String? = null,
 )
 
 object HudSidebarProjection {
@@ -135,26 +138,47 @@ object HudSidebarProjection {
         simPaused: Boolean,
         activeRate: OfflineRate,
         language: UiLanguage = UiStrings.currentLanguage,
+        globalBuildPanelOpen: Boolean = false,
     ): HudSnapshot {
         val obs = session.observation
         val idleBuilders = session.idleBuilderCount
+        val hasBuilder = session.hasAliveBuilder
         val selectedIds = session.selectedIds
         val primaryId = session.selectedId
+        val selBp = session.selectedBlueprint
         if (selectedIds.isEmpty() && primaryId == null) {
             val balance = obs.balance ?: obs.credits?.toLong() ?: 0L
+            val bpCard = if (selBp != null && !globalBuildPanelOpen) {
+                val upgraded = selBp.desiredTypeId != selBp.rootTypeId
+                HudSelectionCardModel(
+                    unitId = selBp.blueprintId,
+                    typeId = selBp.desiredTypeId,
+                    displayName = session.localizedUnitTitle(selBp.desiredTypeId, language, panel = false),
+                    countText = "",
+                    subtitleText = UiStrings.get(if (upgraded) "bp.upgradedTargetSubtitle" else "bp.pendingSubtitle", language),
+                    subtitleIsWarning = false,
+                    subtitleIsIncome = false,
+                    isEnemyOrNeutral = false,
+                    ownerStripeRgb = null,
+                    statBars = emptyList(),
+                )
+            } else null
             return HudSnapshot(
                 creditsText = formatCredits(balance),
                 typeChips = null,
-                selectionCard = null,
+                selectionCard = bpCard,
                 cargoSection = null,
                 queueSection = null,
-                showActionsSection = false,
+                showActionsSection = globalBuildPanelOpen || selBp != null,
                 menuOpen = menuOpen,
                 simPaused = simPaused,
                 activeRate = activeRate,
                 language = language,
                 canSurrender = session.canSurrender,
                 idleBuilderCount = idleBuilders,
+                hasAliveBuilder = hasBuilder,
+                globalBuildPanelOpen = globalBuildPanelOpen,
+                selectedBlueprintId = selBp?.blueprintId,
             )
         }
 
@@ -175,13 +199,16 @@ object HudSidebarProjection {
                 selectionCard = null,
                 cargoSection = null,
                 queueSection = null,
-                showActionsSection = false,
+                showActionsSection = globalBuildPanelOpen,
                 menuOpen = menuOpen,
                 simPaused = simPaused,
                 activeRate = activeRate,
                 language = language,
                 canSurrender = session.canSurrender,
                 idleBuilderCount = idleBuilders,
+                hasAliveBuilder = hasBuilder,
+                globalBuildPanelOpen = globalBuildPanelOpen,
+                selectedBlueprintId = null,
             )
         }
 
@@ -347,6 +374,9 @@ object HudSidebarProjection {
             language = language,
             canSurrender = session.canSurrender,
             idleBuilderCount = idleBuilders,
+            hasAliveBuilder = hasBuilder,
+            globalBuildPanelOpen = globalBuildPanelOpen,
+            selectedBlueprintId = null,
         )
     }
 

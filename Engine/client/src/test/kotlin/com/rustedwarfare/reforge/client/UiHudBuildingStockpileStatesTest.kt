@@ -118,7 +118,12 @@ class UiHudBuildingStockpileStatesTest {
             assertEquals(cardRect.y, stockRect.y + stockRect.height, 0.01f)
 
             val actSnap = HudActionProjection.projectActionList(session, null, false, false, false, "launchNuke", false, UiLanguage.ZH)
-            assertEquals(listOf("unit-action:buildNuke", "unit-action:launchNuke"), actSnap.exclusiveKeys.map { it.id })
+            val expectedIds = if (session.hasAliveBuilder && session.isBlueprintPlaceableType("nukeLauncherC")) {
+                listOf("unit-action:buildNuke", "unit-action:launchNuke", "blueprint-pipette:nukeLauncherC")
+            } else {
+                listOf("unit-action:buildNuke", "unit-action:launchNuke")
+            }
+            assertEquals(expectedIds, actSnap.exclusiveKeys.map { it.id })
             val buildKey = actSnap.exclusiveKeys[0]
             assertEquals("制造核弹", buildKey.title)
             assertEquals(1, buildKey.queueBadgeCount)

@@ -44,24 +44,63 @@ internal class SelectionController(
 ) {
     private val selection = SelectionState(clockMillis)
     private var idleBuilderCursorId: String? = null
+    private var selectedBlueprint: String? = null
+    private var blueprintRevision: Long = 0L
 
     val selectedId: String? get() = selection.primaryId
     val selectedIds: Set<String> get() = selection.selectedIds
-    val selectionRevision: Long get() = selection.revision
+    val selectedBlueprintId: String? get() = selectedBlueprint
+    val selectionRevision: Long get() = selection.revision + blueprintRevision
     val groupCountsRevision: Long get() = selection.groupCountsRevision
+
+    fun clearBlueprintSelection() {
+        if (selectedBlueprint != null) {
+            selectedBlueprint = null
+            blueprintRevision++
+        }
+    }
+
+    /** Selects an own pending blueprint (mutually exclusive with unit selection, `ENG-P024-008`). */
+    fun selectBlueprint(blueprintId: String?): Boolean {
+        if (!host.isOpen) return false
+        if (blueprintId == null) {
+            val had = selectedBlueprint != null
+            clearBlueprintSelection()
+            return had
+        }
+        val exists = host.observation.constructionBlueprints.any {
+            it.blueprintId == blueprintId && it.ownerPlayerId == host.localPlayerId
+        }
+        if (!exists) return false
+        selection.select(emptyList())
+        if (selectedBlueprint != blueprintId) {
+            selectedBlueprint = blueprintId
+            blueprintRevision++
+        }
+        host.updateFeedback("Selected blueprint $blueprintId", rejected = false)
+        return true
+    }
 
     fun clearSelection() {
         selection.select(emptyList())
+        clearBlueprintSelection()
     }
 
     fun clearAll() {
         idleBuilderCursorId = null
+        selectedBlueprint = null
+        blueprintRevision = 0L
         selection.clear()
     }
 
     fun reconcile(observation: PlayerObservation, unitsById: Map<String, UnitObservation>): Boolean {
         val hadSelection = selectedIds.isNotEmpty()
         selection.reconcile(observation, unitsById)
+        val curBp = selectedBlueprint
+        if (curBp != null && observation.constructionBlueprints.none { it.blueprintId == curBp && it.ownerPlayerId == host.localPlayerId }) {
+            selectedBlueprint = null
+            blueprintRevision++
+        }
         return hadSelection && selectedIds.isEmpty()
     }
 
@@ -108,6 +147,7 @@ internal class SelectionController(
         if (!host.isPostMatchFullMapReplay && batchRecall && candidates.isNotEmpty()) {
             host.publishFrameNow()
         }
+        clearBlueprintSelection()
         val centerId = selection.recallGroup(index, eligible, additive)
         val center = centerId?.let { host.frame.unitsById[it]?.position }
         host.updateFeedback("Group $index: ${selectedIds.size} selected", rejected = false)
@@ -243,6 +283,7 @@ internal class SelectionController(
         if (host.submitAction(SelectAction(host.nextActionId(), host.localPlayerId, nextId, host.world)) !is ActionResult.Accepted) {
             return null
         }
+        clearBlueprintSelection()
         selection.select(listOf(nextId), SelectionMode.REPLACE)
         idleBuilderCursorId = nextId
         val pos = host.frame.unitsById[nextId]?.position
@@ -285,6 +326,7 @@ internal class SelectionController(
         if (batchSelect && candidates.isNotEmpty()) {
             host.publishFrameNow()
         }
+        clearBlueprintSelection()
         selection.select(accepted, SelectionMode.REPLACE)
         host.updateFeedback(selectedId?.let { "Selected ${selectedIds.size}: $it" } ?: "No selection", rejected = false)
         host.evidence.record("selection-all-combat") {
@@ -360,6 +402,7 @@ internal class SelectionController(
         if (batchSelect && candidates.isNotEmpty()) {
             host.publishFrameNow()
         }
+        clearBlueprintSelection()
         selection.select(accepted, mode)
         host.updateFeedback(selectedId?.let { "Selected ${selectedIds.size}: $it" } ?: "No selection", rejected = false)
         host.evidence.record("selection-same-type") {
@@ -414,6 +457,7 @@ internal class SelectionController(
             host.publishFrameNow()
         }
         val visible = host.observation.units.filter { it.alive }.map { it.unitId }.toSet()
+        clearBlueprintSelection()
         selection.select(selectionAtStart.filter { it in visible })
         selection.select(accepted, mode)
         host.updateFeedback(selectedId?.let { "Selected ${selectedIds.size}: $it" } ?: "No selection", rejected = false)
@@ -468,12 +512,15 @@ internal class SelectionController(
         if (id != null) {
             if (host.isPostMatchFullMapReplay) {
                 if (host.observation.units.any { it.unitId == id && it.alive }) {
+                    clearBlueprintSelection()
                     selection.select(listOf(id), mode)
                 }
             } else if (host.submitAction(SelectAction(host.nextActionId(), host.localPlayerId, id, host.world)) is ActionResult.Accepted) {
+                clearBlueprintSelection()
                 selection.select(listOf(id), mode)
             }
         } else if (mode == SelectionMode.REPLACE) {
+            clearBlueprintSelection()
             selection.select(emptyList())
         }
         host.updateFeedback(selectedId?.let { "Selected $it" } ?: "No selection", rejected = false)

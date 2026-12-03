@@ -1,5 +1,38 @@
 # Changelog
 
+## v0.8.7 (2026-12-03 08:35)
+
+### 新增
+
+- **常显全局待建蓝图与已毁残迹渲染**：
+  - 无论当前是否选中工兵，战场常显全部己方待建蓝图（半透明建筑贴图/线框、四角框与规划/分配中/在建态配色，高阶目标叠加琥珀金 `^^` 角标与选中双框，选中工兵或蓝图时绘制工兵到分配蓝图的虚线连线）；
+  - 为 `QueuedBuildGhostView` 透传 `blueprintId`，并在旧虚影贴图与线框渲染通道统一过滤 `blueprintId != null`，彻底消除选中工兵时与常显蓝图通道的双绘叠加；
+  - 战场常显极淡已毁已完工建筑残迹虚影，进入 `R` 重建模式时高亮为琥珀金色并支持 `C` 复合模板多建筑逐座绿/红预览与红/青/琥珀规划框选。
+- **严守空 HUD 留白纪律的 MDT 风格全局蓝图规划交互**：
+  - 新增纯领域零 GL 深模块 `BlueprintPlanningModel`：提供数据驱动反向升级图缓存、动态存活建造者可建并集、复合模板相对网格提取与逐座合法性/自重叠预览、蓝图/残迹命中查询及可回收工兵筛选；
+  - 新增 6 个无冲突离散热键：`B`（全局建造面板）、`Q`（单建筑吸管）、`C`（区域复制复合模板）、`R`（快速重建残迹）、`Delete` / `Backspace`（三态删除/取消在建返还/派可回收工兵 `Reclaim` 已完工建筑）；严守默认空选态零常驻建造栏留白，仅在有存活建造者时于资金行最右呈现轻量 `24×24` `B` 图标入口，显式打开全局建造面板（含 `重建 R` 与 `撤蓝图`）；
+  - 落地 `Shift+Q`/`Shift+C`/`Shift+R` 与预览态 `Tab` 实时切换高阶目标 ↔ 纯 T1 基座（顶部提示卡未悬停即同步 T1 标题与费用）、蓝图选中卡（与单位选区互斥，仅含 `取消蓝图 Del` 与 `复制 Q`）、可建建筑末尾 `复制 Q`（按 `isBlueprintPlaceableType` 门禁过滤 `commandCenter` 等不可建建筑）；
+  - 严格隔离加急与删蓝图语义：常规右键选工兵点蓝图直发 `ExpediteBlueprintAction`、规划态普通右键仅退出模式不误删蓝图；`Alt+右键` 拖拽框选在任意态批量撤销蓝图，单击在空选/放置态/仅工兵命中时秒删蓝图（仅工兵点空地或选中作战部队时保留七期 SP 编队行进）；`Delete`/`Backspace` 覆盖三态并过滤目标自身、静止建筑及 `canReclaim == false` 单位；
+  - 接入揭雾 `blueprint-invalidated-fog` 双语通知与消息流镜头跳转，在 `UiStrings.kt` 补齐 23 组中英对称 `bp.*` 键（0 死键）及 `ESC` 分层退栈。
+
+### 技术
+
+- **回归单测、真 GL 原版素材实拍与双独立审阅**：
+  - 新增 `EngP024008BlueprintRenderingAndMdtToolsTest`（6 项无 GL 回归，覆蓋 `B`/`Q`/`C`/`R`/`Tab`/`Alt+右键`/`Delete` 三态、B-1 防双绘、B-2 门禁过滤 `commandCenter`、B-3 跳过不可回收维修机及 A-1~A-3 收口）与 `EngP024008GlBlueprintCaptureTest`（实拍 5 张 `1920×1080` 原版素材真 GL 图并核验稳态 HUD 零重排/零构造），同步更新 `EngP018007HotkeysWireframesSettlementAndFeedTest` 与 `UiHudBuildingStockpileStatesTest` 基线；
+  - 通过全量 `:client:test`（227 套件 803/803，0 失败）、`:pc:test`（76 套件 270 用例 0 失败 3 跳过）、`:android:testDebugUnitTest`（1 套件 2/2）及双根 `workspace_layout.py`（`Engine/core/**` 与锁定公开夹具零改动），经独立全新上下文真 GL 视觉审阅一次性 `APPROVE`（0 Blocking）与非作者代码整审返修复核 `APPROVE`（0 Blocking）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/client/.../BlueprintPlanningModel.kt` | 新增纯领域零 GL 深模块：反向升级图、动态全局建造清单、复合模板提取/预览、蓝图/残迹查询与可回收工兵筛选 |
+| `Engine/client/.../BattlefieldOverlayRenderer.kt` / `TacticalBattlefieldOverlay.kt` | 新增常显待建蓝图/高阶 `^^` 角标/工兵虚线/已毁残迹/复合模板预览与规划框选，旧虚影通道过滤 `blueprintId != null` 防双绘 |
+| `Engine/client/.../InGameHotkeys.kt` / `SandboxInput.kt` | 新增 `B`/`Q`/`C`/`R`/`Del`/`Backspace` 热键、5 种蓝图规划态、`Tab` 切 T1、`Shift+Q/C/R` 与 `Alt+右键` 消歧 |
+| `Engine/client/.../MatchViewSnapshot.kt` / `SelectionController.kt` / `MatchOrderDispatcher.kt` / `SandboxSession.kt` | 新增 `selectedBlueprintId`、`hasAliveBuilder`、蓝图预览/放置/取消/加急/重建与 `deleteSelected` 三态派单 |
+| `Engine/client/.../HudActionModels.kt` / `HudSidebarModel.kt` / `HudSidebarRenderer.kt` / `InGameHudOverlay.kt` | 新增资金行最右 `24×24` `B` 入口、显式全局建造面板、精简蓝图选中卡与可建建筑 `复制 Q`（含 `isBlueprintPlaceableType` 门禁） |
+| `Engine/client/.../TargetModeCardProjector.kt` / `HudCommandDispatcher.kt` / `InGameHudCoordinator.kt` / `InGameShortcutRouter.kt` / `InGameSimulationDriver.kt` / `InGameMatchScreen.kt` / `UiStrings.kt` | 接入蓝图顶部提示卡（含悬停前 T1 同步）、`ESC` 分层退栈、揭雾失效双语通知与 23 组中英 `bp.*` 文案 |
+| `Engine/client/src/test/.../EngP024008BlueprintRenderingAndMdtToolsTest.kt` / `Engine/pc/src/test/.../EngP024008GlBlueprintCaptureTest.kt` | 新增 6 项蓝图交互回归与 5 张 `1920×1080` 原版素材真 GL 实拍用例并同步既有热键/HUD 基线测试 |
+
 ## v0.8.6 (2026-12-03 07:43)
 
 ### 新增

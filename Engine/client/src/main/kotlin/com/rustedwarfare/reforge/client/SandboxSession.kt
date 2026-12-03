@@ -287,6 +287,7 @@ class SandboxSession(
             override val actionMenu: ActionMenuView get() = this@SandboxSession.actionMenu
             override val selectedId: String? get() = this@SandboxSession.selectedId
             override val selectedIds: Set<String> get() = this@SandboxSession.selectedIds
+            override val selectedBlueprintId: String? get() = this@SandboxSession.selectedBlueprintId
             override val selectionRevision: Long get() = this@SandboxSession.selectionRevision
             override val nextStep: Long get() = this@SandboxSession.nextStep
             override val feedback: String get() = this@SandboxSession.feedback
@@ -297,6 +298,7 @@ class SandboxSession(
             override fun unitAt(position: Position, selectionOnly: Boolean): String? =
                 selectionController.unitAt(position, selectionOnly)
             override fun clearSelection() = selectionController.clearSelection()
+            override fun clearBlueprintSelection() = selectionController.clearBlueprintSelection()
             override fun nextActionId(): String = "click-${++actionNumber}"
             override fun requestGroupMove(members: Set<String>, target: Position, cohortEscort: Boolean): GroupMoveRequest? =
                 context.requestGroupMove(localPlayerId, members, target, cohortEscort = cohortEscort)
@@ -312,8 +314,53 @@ class SandboxSession(
 
     override val selectedId: String? get() = selectionController.selectedId
     override val selectedIds: Set<String> get() = selectionController.selectedIds
+    override val selectedBlueprintId: String? get() = selectionController.selectedBlueprintId
     override val selectionRevision: Long get() = selectionController.selectionRevision
     override val groupCountsRevision: Long get() = selectionController.groupCountsRevision
+    fun selectBlueprint(blueprintId: String?): Boolean = selectionController.selectBlueprint(blueprintId)
+    override val hasAliveBuilder: Boolean
+        get() = isOpen && BlueprintPlanningModel.hasAliveBuilder(observation, localPlayerId, scenario.unitDefinitions)
+    override val globalConstructionActions: List<ConstructionActionView>
+        get() = if (!isOpen) emptyList() else BlueprintPlanningModel.globalBuildCatalog(
+            observation = observation,
+            localPlayerId = localPlayerId,
+            definitions = scenario.unitDefinitions,
+            titleProvider = { typeId -> localizedUnitTitle(typeId, UiStrings.currentLanguage, panel = true) },
+        )
+    override fun isUpgradedBlueprintTarget(typeId: String): Boolean =
+        BlueprintPlanningModel.isUpgradedTargetType(typeId, scenario.unitDefinitions)
+    override fun resolveBaseTierTypeId(typeId: String): String =
+        BlueprintPlanningModel.resolveBaseTierTypeId(typeId, scenario.unitDefinitions)
+    override fun isBlueprintPlaceableType(typeId: String): Boolean =
+        BlueprintPlanningModel.isBlueprintPlaceableType(typeId, scenario.unitDefinitions)
+    fun blueprintAt(position: Position): com.rustedwarfare.reforge.core.sim.ConstructionBlueprint? =
+        if (!isOpen) null else BlueprintPlanningModel.blueprintAt(observation, scenario.unitDefinitions, position)
+    fun destroyedRuinAt(position: Position): com.rustedwarfare.reforge.core.sim.DestroyedBuildingRecord? =
+        if (!isOpen) null else BlueprintPlanningModel.destroyedRuinAt(observation, scenario.unitDefinitions, position)
+    fun extractBlueprintStamp(a: Position, b: Position): BlueprintStampTemplate? =
+        if (!isOpen) null else BlueprintPlanningModel.extractBlueprintStamp(observation, localPlayerId, scenario.unitDefinitions, a, b)
+    fun previewBlueprintStamp(template: BlueprintStampTemplate, cursor: Position, forceBaseTier: Boolean): BlueprintStampPreview? =
+        if (!isOpen) null else BlueprintPlanningModel.previewBlueprintStamp(observation, scenario.unitDefinitions, template, cursor, forceBaseTier)
+    fun previewBlueprint(typeId: String, order: Position, checkQueuedSelfOverlap: Boolean = true): ConstructionPreview? =
+        orderDispatcher.previewBlueprint(typeId, order, checkQueuedSelfOverlap)
+    fun placeBlueprints(placements: List<com.rustedwarfare.reforge.core.sim.BlueprintPlacementRequest>): ActionResult? =
+        orderDispatcher.placeBlueprints(placements)
+    fun cancelBlueprints(
+        blueprintIds: Set<String> = emptySet(),
+        areaMin: Position? = null,
+        areaMax: Position? = null,
+    ): ActionResult? = orderDispatcher.cancelBlueprints(blueprintIds, areaMin, areaMax)
+    fun expediteBlueprint(blueprintId: String, builderUnitIds: List<String>, append: Boolean = false): ActionResult? =
+        orderDispatcher.expediteBlueprint(blueprintId, builderUnitIds, append)
+    fun rebuildDestroyed(
+        recordIds: Set<String> = emptySet(),
+        areaMin: Position? = null,
+        areaMax: Position? = null,
+        forceBaseTier: Boolean = false,
+    ): ActionResult? = orderDispatcher.rebuildDestroyed(recordIds, areaMin, areaMax, forceBaseTier)
+    fun deleteSelected(): ActionResult? = orderDispatcher.deleteSelected()
+    fun isEmptyOrBuildersOnlySelection(): Boolean =
+        isOpen && BlueprintPlanningModel.isEmptyOrBuildersOnly(selectedIds, frame.unitsById, localPlayerId, scenario.unitDefinitions)
     fun saveGroup(index: Int) = selectionController.saveGroup(index)
     fun appendGroup(index: Int) = selectionController.appendGroup(index)
     fun stealGroup(index: Int, appendToTarget: Boolean = false) = selectionController.stealGroup(index, appendToTarget)
@@ -466,6 +513,8 @@ class SandboxSession(
     }
 
     override fun isBuilding(typeId: String): Boolean = scenario.unitDefinitions[typeId]?.building != null
+    internal fun unitDisplayRadius(typeId: String): Double = scenario.unitDefinitions[typeId]?.displayRadius ?: 20.0
+    internal fun isBuilderType(typeId: String): Boolean = scenario.unitDefinitions[typeId]?.builder != null
     override fun hasMaintainerInSelection(): Boolean = orderDispatcher.hasSelectedMaintainer()
     override fun selectedNuclearLauncher(): UnitObservation? =
         if (selectedIds.size > 1) nuclearLaunchMember(observation, selectedIds)
@@ -612,6 +661,7 @@ class SandboxSession(
                     buildingTypeId = bType,
                     position = pos,
                     displayRadius = displayRadiusForView(bType),
+                    blueprintId = task.blueprintId,
                 )
             }
         }

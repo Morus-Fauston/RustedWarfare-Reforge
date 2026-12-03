@@ -16,6 +16,7 @@ internal class HudSidebarRenderer(
     private val fallbackFontProvider: () -> BitmapFont,
     private val unitIconProvider: (String) -> TextureRegion?,
     private val themeProvider: UiThemeProvider,
+    private val commandIconProvider: (String) -> TextureRegion? = { null },
 ) {
     private val theme: UiTheme get() = themeProvider.currentTheme()
     private val colors: UiThemeColors get() = theme.colors
@@ -42,6 +43,7 @@ internal class HudSidebarRenderer(
         isChipHovered: (Int) -> Boolean,
         isQueueSlotHovered: (Int) -> Boolean,
         alpha: Float,
+        globalBuildHovered: Boolean = false,
     ) {
         val railH = (layout.sidebarTop - layout.sidebarBottom).coerceAtLeast(0f)
         if (railH <= 0f) return
@@ -60,9 +62,35 @@ internal class HudSidebarRenderer(
             batch, smallFont(), UiStrings.get("funds", snap.language),
             cr.x + padH, cr.y + cr.height * 0.5f, colors.dim, alpha,
         )
+        val creditsRightX = if (snap.hasAliveBuilder) {
+            val btnSize = 24f
+            val bx = cr.x + cr.width - padH - btnSize
+            val by = cr.y + (cr.height - btnSize) * 0.5f
+            val bg = when {
+                snap.globalBuildPanelOpen -> colors.rust
+                globalBuildHovered -> colors.cellHover
+                else -> colors.well
+            }
+            val border = if (snap.globalBuildPanelOpen) colors.rust else colors.line
+            drawPrimitives.fillRect(batch, white, bx, by, btnSize, btnSize, bg, alpha)
+            drawPrimitives.strokeRect(batch, white, bx, by, btnSize, btnSize, border, alpha)
+            val icon = commandIconProvider("rw-build")
+            if (icon != null) {
+                val iconSz = 15f
+                val tint = if (snap.globalBuildPanelOpen) colors.well else colors.dim
+                batch.setColor(tint.r, tint.g, tint.b, alpha)
+                batch.draw(icon, bx + (btnSize - iconSz) * 0.5f, by + (btnSize - iconSz) * 0.5f, iconSz, iconSz)
+            } else {
+                val fg = if (snap.globalBuildPanelOpen) colors.well else colors.dim
+                drawPrimitives.drawTextCenter(batch, countMonoFont(), "B", bx + btnSize * 0.5f, by + btnSize * 0.5f, fg, alpha)
+            }
+            bx - 8f
+        } else {
+            cr.x + cr.width - padH
+        }
         drawPrimitives.drawTextRight(
             batch, creditsMonoFont(), snap.creditsText,
-            cr.x + cr.width - padH, cr.y + cr.height * 0.5f + 1f, colors.text, alpha,
+            creditsRightX, cr.y + cr.height * 0.5f + 1f, colors.text, alpha,
         )
 
         val chips = snap.typeChips
