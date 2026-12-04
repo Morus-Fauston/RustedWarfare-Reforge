@@ -698,7 +698,28 @@ internal class AiEconomyExpansionPolicy(
             if (state.totalExtractors >= 2) 2 else 1,
             1 + (budget.grossIncomePerSecond / 28.0).toInt(),
         )
-        val desiredFactories = when {
+        val hasSeaOrPending = state.partition.ownAllFactories.any {
+            roster.factoryEntry(it.typeId)?.category == AiFactoryCategory.SEA
+        } || state.inTransitCountsByType.any { (tid, cnt) ->
+            cnt > 0 && roster.factoryEntry(tid)?.category == AiFactoryCategory.SEA
+        }
+        val preDiscoveryLandOrMechCount = state.partition.ownAllFactories.count { fac ->
+            val cat = roster.factoryEntry(fac.typeId)?.category
+            cat == AiFactoryCategory.LAND || cat == AiFactoryCategory.MECH_OR_SPECIAL
+        } + state.inTransitCountsByType.entries.sumOf { (tid, cnt) ->
+            val cat = roster.factoryEntry(tid)?.category
+            if (cat == AiFactoryCategory.LAND || cat == AiFactoryCategory.MECH_OR_SPECIAL) cnt else 0
+        }
+        // Only when pre-discovery LAND/MECH factories already saturated `targetBaseFactories` on a
+        // fogged maritime map before the coast was explored, grant a single +1 unlock slot for the
+        // first seaFactory (zero change to open-coast / small island maps where seaFactory is built first).
+        val missingPostDiscoverySeaFactory = preDiscoveryLandOrMechCount > 0 &&
+            !state.domainProfile.hasLandRouteToAnyEnemySpawn &&
+            state.domainProfile.allowSeaFactory &&
+            !hasSeaOrPending &&
+            state.totalFactories >= profile.targetBaseFactories &&
+            state.totalFactories < profile.targetBaseFactories + 1
+        val baseDesiredFactories = when {
             budget.isHighFundsSurplus -> profile.targetBaseFactories + profile.highFundsBonusFactories
             // On cross-sea maps, pump >= 3 warships out of 1st seaFactory before sinking $1,000 into factory #2
             !state.domainProfile.hasLandRouteToAnyEnemySpawn && state.ownCombatCount < 3 -> 1
@@ -707,6 +728,11 @@ internal class AiEconomyExpansionPolicy(
             !hasUpgradedFactory && anyUpgradeableFactoryExists && state.totalExtractors < 4 -> min(2, profile.targetBaseFactories)
             !hasUpgradedFactory && anyUpgradeableFactoryExists -> min(min(3, profile.targetBaseFactories), incomeSupportedFactories)
             else -> min(profile.targetBaseFactories, incomeSupportedFactories)
+        }
+        val desiredFactories = if (missingPostDiscoverySeaFactory) {
+            max(baseDesiredFactories, state.totalFactories + 1)
+        } else {
+            baseDesiredFactories
         }
         while (state.totalFactories < desiredFactories && state.idleBuilders.isNotEmpty()) {
             val candidateFactories = selectDesiredRootFactories(
@@ -720,7 +746,8 @@ internal class AiEconomyExpansionPolicy(
             if (candidateFactories.isEmpty()) break
             var builtThisPass = false
             for (nextFac in candidateFactories) {
-                if (!canSpendOnSecondaryP3(AiEconomyBudget.sitePriceOf(nextFac.definition))) break
+                val isCriticalMaritimeUnlock = missingPostDiscoverySeaFactory && nextFac.category == AiFactoryCategory.SEA
+                if (!isCriticalMaritimeUnlock && !canSpendOnSecondaryP3(AiEconomyBudget.sitePriceOf(nextFac.definition))) break
                 when (construction.tryConstructBuildingWithOutcome(
                     context = context,
                     roster = roster,

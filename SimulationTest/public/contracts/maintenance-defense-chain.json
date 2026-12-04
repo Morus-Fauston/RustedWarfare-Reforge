@@ -542,7 +542,7 @@
       "owner": "p1",
       "typeId": "laserDefence",
       "buildingNonce": "dddddddddddddddddddddddddddddddd",
-      "birthStepIndex": 14000
+      "birthStepIndex": 14046
     },
     {
       "unitId": "constructed:p1:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",

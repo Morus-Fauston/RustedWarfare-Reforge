@@ -1,5 +1,58 @@
 # Changelog
 
+## v0.8.18 (2026-12-04 12:44)
+
+### 新增与优化
+
+- **Windows 桌面绿色分发升级为 JDK 25 `jpackage` 原生 `.exe`（零包内 `.bat`、默认输出桌面、默认不额外压 `.zip`）**：
+  - 升级 `Decompile/tools/package_portable_windows.py` 集成 `jlink` 精简 Java 25 运行时与 `jpackage --type app-image`，直接生成双击无黑框主程序 `RustedWarfare-Reforge.exe` 与控制台诊断入口 `RustedWarfare-Reforge-Console.exe`（`--add-launcher` + `win-console=true`），并通过 `validate_bundle_structure` 强校验包内**严禁出现任何 `.bat`**；
+  - 默认输出目录切至当前用户 Windows 桌面 `%USERPROFILE%\Desktop\RustedWarfare-Reforge-<ver>-win64-<edition>\`（无桌面环境回退至 `Engine/pc/build/portable/`，`--output` 可覆盖），默认跳过 `.zip` 归档（仅显式传入 `--zip` 时压缩），并同步更新 `Decompile/tools/一键打包绿色版.bat` 去除默认 `--zip`；
+  - 补齐 `_clear_readonly_tree` 与 `_remove_tree_force`（兼容 Python 3.11/3.12+），在 `shutil.move` 前递归清除 `jpackage` 生成的只读属性，彻底消除 Windows 重复打包覆写与跨盘（如 `C:\Temp` -> `D:\`）移动时的 `PermissionError`；
+  - 升级 `--smoke-test` 剥离 `JAVA_HOME`/`JDK_HOME` 与注入隔离金丝雀 `LOCALAPPDATA`，将产物完整复制至含中文与空格的异地临时目录并真实启动 `RustedWarfare-Reforge.exe`（经主菜单点击 `skirmish-setup` -> 遭遇战大厅 -> 开局实跑，配合 `BootstrapScreen.automationStatus()` 导出主菜单按钮），严格断言 `summary` 与 `visualAssets.source` 完整匹配、`canaryLocalAppDataFiles == 0`、`portableUserdataPopulated == true`。
+- **PC 客户端原生便携模式隔离与内置原版素材自探测**：
+  - 升级 `PcVisualAssetPaths` 与 `WindowsLauncher`：`applicationRoot` 入口先规范化路径并同时识别 Gradle `lib/` 与 `jpackage` `app/` 布局；检测 `-Dreforge.portable=true` 或同级 `portable.mode` 标记文件后，将用户配置（`UserSettingsStore`）与原版视觉资源缓存（`visual-assets/v1`）统一重定向至 `<appRoot>/userdata/`，彻底消除对系统盘 `%LOCALAPPDATA%` 的污染；
+  - 内测便携包若同级存在 `Rusted Warfare/game-lib.jar`，客户端零命令行参数自动启用原版表现素材，且 CLI 显式 `--visuals` / `--original-assets` 始终保持最高优先级。
+- **期末 `Shore to Shore` 真实迷雾长局复测发现并闭环 `NORMAL` 海战船厂解锁死锁**：
+  - 在 `AiEconomyExpansionPolicy` 中针对大型迷雾海战图（海岸在开局黑雾之外、AI 先期建满 `targetBaseFactories` 陆/机甲厂后才由侦察单位探明海洋）补充单次 `+1` 船厂解锁名额（严格限定 `preDiscoveryLandOrMechCount > 0 && !hasSeaOrPending && state.totalFactories >= profile.targetBaseFactories && state.totalFactories < profile.targetBaseFactories + 1`），绝不改变开局可见海岸小岛图与纯陆战图行为，使 `NORMAL` 难度 4 AI 在真图 `[p6]Shore to Shore (6p).tmx` 迷雾对局下稳定建造海厂、产出舰船并跨海抢占海中岛屿矿点（`maxExtractors = 9`）。
+- **版本对齐与 `1.0 RC` 公开测试矩阵全量收口**：
+  - 升级 `ReforgeVersion.DISPLAY_VERSION` 至 `v0.8.18`，同步更新 `README.md`（原生 `.exe` 桌面打包说明与「更多设置」局前锁定「开发者模式」文档）及 `EngP021006PhaseEightPt3RendezvousTest`、`EngP022006GlSkirmishAiVisualCaptureTest` 版本断言；
+  - 同步 `SimulationTest` 的 `TraceComparator`、`platform_scenario.py`、`HeavyMechProductionSessionTest`、`NautilusProductionSessionTest` 与自有公开契约 `maintenance-defense-chain.json`，按精确 `2,700` 步残骸衰减窗口（仅对真实观测死亡的单位放行衰减快照回退，绝不放松活体与未观测死亡校验）及 `ENG-P025-004` 统一工兵协建时序对齐（零修改 `SimulationTest/public/inputs/**` 锁定夹具）。
+
+### 测试
+
+- 新增 `Decompile/tools/test_package_portable_windows.py`（7/7 通过）：覆盖 `jpackage` 参数与便携属性、无 `.bat` 结构校验、桌面默认输出与回退、`一键打包绿色版.bat` 去默认 `--zip`、只读文件树清除与跨盘安全移动/覆写清理；实测真实 `C:` -> `D:` 跨盘 `jpackage` 移动零报错；
+- 新增 `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/PcPortableModeTest.kt` 与 `EngP025002NavalAiAndIslandExtractorTest` 迷雾 `NORMAL` 船厂解锁单测；
+- 新增 `EngP025007ShoreToShoreSpectatorRetest`：真图 `[p6]Shore to Shore (6p).tmx` + 已核验原版表现资源包 `4 AI 2v2` `MEMORY` 迷雾 `36,000` 步 + `1920×1080` `8x` 真 GL 实窗复测全绿（`everBuiltSeaFactory=true`、`everBuiltShip=true`、`everClaimedMidSeaIslandExtractor=true`、`maxExtractors=9`、`peakWrecks=34 <= 150`、后期步耗 `mean=1.301ms` / `P95=3.662ms`、`glObservedRate=8.0`）；
+- 完成公版（`104.17 MiB`、`2,094` 文件）与桌面原版内置版（`C:\Users\46348\Desktop\RustedWarfare-Reforge-v0.8.18-win64-internal`、`132.89 MiB`、`3,283` 文件、零 `.bat`、桌面零 `.zip`）双版异地中文+空格路径真 `RustedWarfare-Reforge.exe` 冒烟，双版均 `passed: true`、`canaryLocalAppDataFiles: 0`、`portableUserdataPopulated: true`；
+- 全矩阵验证全绿：Engine `:core:test`（475 套件 / 1,834 用例 / 0 失败）、`:client:test`（231 套件 / 818 用例 / 0 失败，零 `java.awt` 导入）、`:pc:test`（82 套件 / 278 用例 / 0 失败 / 3 跳过）、`:android:assembleDebug` + `:android:testDebugUnitTest`（2 套件 / 3 用例 / 0 失败）+ `:android:verifySandboxHostChecks` + `verify_apk.py`（`passed: true`）、`quick_test.py --dev-ab`（`15/15`）、`quick_test.py --suite tooling`、`public_batch.py --kind pr`（`passed`，`749.75s`，7/7 场景套件全过）、`public_batch.py --kind long`（`passed`，`196.10s`，4/4 长链套件全过）及双根 `workspace_layout.py`；
+- 通过全新上下文整期独立代码终审返修复核 **`APPROVE`（0 Blocking）** 与整期独立真 GL 视觉终审一次 **`APPROVE`（0 Blocking）**。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Decompile/tools/package_portable_windows.py` | 升级 JDK 25 `jlink` + `jpackage` 原生 `.exe` 打包、默认输出桌面且不压 `.zip`、跨盘只读属性清除与异地真 `.exe` 冒烟 |
+| `Decompile/tools/一键打包绿色版.bat` | 去除默认 `--zip`，默认直出桌面原生 `.exe` 目录 |
+| `Decompile/tools/test_package_portable_windows.py` | 新增原生 `.exe` 打包器与跨盘只读清理单测（7 项） |
+| `Engine/pc/src/main/kotlin/com/rustedwarfare/reforge/pc/PcVisualAssetPaths.kt` | 支持 `jpackage` `app/` 布局、便携模式 `userdata/` 重定向与内置原版素材自动探测 |
+| `Engine/pc/src/main/kotlin/com/rustedwarfare/reforge/pc/WindowsLauncher.kt` | 便携模式下统一重定向用户配置/视觉缓存并应用内置原版素材默认项（保留 CLI 优先） |
+| `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/PcPortableModeTest.kt` | 新增便携模式路径解析、隔离与原版资产自动探测优先级单测 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BootstrapScreen.kt` | `automationStatus()` 导出主菜单 `mainMenuScreen.drawnActions()` 支撑真 `.exe` 冒烟点击 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/ReforgeVersion.kt` | 升级展示版本号 `DISPLAY_VERSION = "v0.8.18"` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiEconomyExpansionPolicy.kt` | 修复迷雾海战图先期陆厂满编后探明海岸时的单次 `+1` 船厂解锁名额 |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/ai/EngP025002NavalAiAndIslandExtractorTest.kt` | 新增 `NORMAL` 难度迷雾海战图后期船厂解锁回归单测 |
+| `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/EngP025007ShoreToShoreSpectatorRetest.kt` | 新增 `Shore to Shore` 4 AI `8x` 36,000 步长局与 `1920×1080` 真 GL 复测 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP021006PhaseEightPt3RendezvousTest.kt` | 同步 `ReforgeVersion.DISPLAY_VERSION` 断言至 `v0.8.18` |
+| `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/EngP022006GlSkirmishAiVisualCaptureTest.kt` | 同步 `ReforgeVersion.DISPLAY_VERSION` 断言至 `v0.8.18` |
+| `SimulationTest/src/main/kotlin/com/rustedwarfare/reforge/testing/TraceComparator.kt` | 按精确 2,700 步衰减窗口兼容已观测死亡单位的残骸清理与规则路径回退 |
+| `SimulationTest/tools/platform_scenario.py` | 历史终局 `alive: false` 校验支持已观测死亡衰减快照回退 |
+| `SimulationTest/src/test/kotlin/com/rustedwarfare/reforge/testing/HeavyMechProductionSessionTest.kt` | 校验战中真实死亡并兼容 45s 残骸衰减清理 |
+| `SimulationTest/src/test/kotlin/com/rustedwarfare/reforge/testing/NautilusProductionSessionTest.kt` | 校验战中真实死亡并兼容 45s 残骸衰减清理 |
+| `SimulationTest/public/contracts/maintenance-defense-chain.json` | 同步 `point-defense` 落地步号（`14000 -> 14046`）对齐 `ENG-P025-004` 统一协建时序 |
+| `README.md` | 更新版本号至 `v0.8.18`，补充原生 `.exe` 桌面打包与「更多设置」局前锁定「开发者模式」说明 |
+
+---
+
 ## v0.8.17 (2026-12-04 07:17)
 
 ### 修复

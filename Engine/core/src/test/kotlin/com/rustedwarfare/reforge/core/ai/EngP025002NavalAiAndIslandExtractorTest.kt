@@ -499,4 +499,47 @@ class EngP025002NavalAiAndIslandExtractorTest {
             ctx.close()
         }
     }
+
+    @Test
+    fun `normal difficulty fogged maritime match unlocks seaFactory after pre-discovery land factories fill base cap`() {
+        val map = buildShoreToShoreStyleMap()
+        val players = listOf(
+            Player("p1", PlayerControl.AI, "team-A"),
+            Player("p2", PlayerControl.AI, "team-B"),
+        )
+        val spawns = listOf(
+            UnitSpawn("p1-cc", "p1", "commandCenter", Position(6 * 20.0 + 10.0, 35 * 20.0 + 10.0), 0.0),
+            UnitSpawn("p1-bld", "p1", "builder", Position(11 * 20.0 + 10.0, 35 * 20.0 + 10.0), 0.0),
+            UnitSpawn("p2-cc", "p2", "commandCenter", Position(133 * 20.0 + 10.0, 35 * 20.0 + 10.0), 180.0),
+            UnitSpawn("p2-bld", "p2", "builder", Position(128 * 20.0 + 10.0, 35 * 20.0 + 10.0), 180.0),
+        )
+        val ctx = initOrFail(buildScenario("p025-007-normal-maritime-unlock", map, players, spawns, startingCredits = 4_000L))
+        try {
+            ctx.registerAiController(ctx.world, "p1", BasicAiControllerFactory.create(BasicAiDifficulty.NORMAL))
+            ctx.registerAiController(ctx.world, "p2", BasicAiControllerFactory.create(BasicAiDifficulty.NORMAL))
+            val (defs, _) = corePack
+            var builtSeaFactory = false
+            var builtWarship = false
+            for (s in 0L until 24_000L) {
+                ctx.advanceInternal(Step(s, 1.0, "sim-tick"), materializeObservation = false) {}
+                if (s % 60L == 0L) {
+                    for (u in ctx.units.values) {
+                        if (!u.alive) continue
+                        val def = defs[u.typeId] ?: continue
+                        if (def.building != null && def.production != null && def.foundationMovementType == MovementType.WATER && u.constructionProgress >= 1f) {
+                            builtSeaFactory = true
+                        }
+                        if (def.building == null && def.builder == null && def.movement.type == MovementType.WATER) {
+                            builtWarship = true
+                        }
+                    }
+                    if (builtSeaFactory && builtWarship) break
+                }
+            }
+            assertTrue(builtSeaFactory, "NORMAL AI must unlock and complete a seaFactory after discovering coast under fog")
+            assertTrue(builtWarship, "NORMAL AI must train naval ships from its unlocked seaFactory")
+        } finally {
+            ctx.close()
+        }
+    }
 }

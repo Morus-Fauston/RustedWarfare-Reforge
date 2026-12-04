@@ -173,6 +173,7 @@ object TraceComparator {
         private var actionIndex = 0
         private var observations = 0
         private val recentActionRows = mutableListOf<JsonObject>()
+        private val observedDeadUnits = mutableMapOf<String, JsonObject>()
         private val triggeredRuleIds = mutableSetOf<String>()
         private var firstAssertionOutcome: AssertionOutcome? = null
 
@@ -208,6 +209,12 @@ object TraceComparator {
                 if (kind == "observation") {
                     observations++
                     val view = normalize(row).objectAt("observation")
+                    for (u in view.arrayAt("units")) {
+                        val uObj = u.jsonObject
+                        if (uObj["alive"] == b(false)) {
+                            (uObj["unitId"] as? JsonPrimitive)?.content?.let { uid -> observedDeadUnits[uid] = uObj }
+                        }
+                    }
                     if (row["phase"] == s("initial")) {
                         val unitsById = view.arrayAt("units").map { it.jsonObject }.associateBy { it["unitId"] }
                         for (spawn in spawnedUnits) {
@@ -243,7 +250,7 @@ object TraceComparator {
                             val assertion = assertionElement.jsonObject
                             evaluations++
                             val path = assertion.text("path")
-                            val value = lookup(view, path)
+                            val value = lookup(view, path, observedDeadUnits)
                             val wanted = assertion["value"] ?: JsonNull
                             val operator = assertion.text("operator")
                             val passed = when (operator) {
@@ -539,6 +546,8 @@ object TraceComparator {
         private var hasCurrentSample = false
         private var currentSampleId: JsonElement? = null
         private var currentStepIndex: JsonElement? = null
+        private val wreckDiedAtStep = mutableMapOf<String, Long>()
+        private val decayedWreckIds = mutableSetOf<String>()
 
         fun acceptMiddleRow(row: JsonObject) {
             if (row.text("kind") != "event" && pendingEvents.isNotEmpty()) {
@@ -577,7 +586,20 @@ object TraceComparator {
                     val built = ProductionDeclaration.born(buildings, row)
                     val removed = ProductionDeclaration.born(removals, row, "removalStepIndex")
                     val removedIds = removed.map { it.id("unitId") }.toSet()
-                    val expectedIds = (unitIds + born.map { it.id("unitId") } + built.map { it.id("unitId") }) - removedIds
+                    val units = observation.arrayAt("units").map { it.jsonObject }
+                    val observedIds = units.map { it.id("unitId") }.toSet()
+                    for (u in units) {
+                        if (u["alive"] == JsonPrimitive(false)) {
+                            wreckDiedAtStep.putIfAbsent(u.id("unitId"), step)
+                        }
+                    }
+                    // Battlefield wrecks deterministically decay after 45s (2,700 ticks, `ENG-P025-001` / `BattlefieldWreckRules`).
+                    for ((uid, diedAt) in wreckDiedAtStep) {
+                        if (uid !in observedIds && step - diedAt >= 2_700L) {
+                            decayedWreckIds += uid
+                        }
+                    }
+                    val expectedIds = (unitIds + born.map { it.id("unitId") } + built.map { it.id("unitId") }) - removedIds - decayedWreckIds
                     if (scenario.containsKey("maintenanceContract")) {
                         val registered = observation.arrayAt("reclaimedUnitIds").map { it.jsonPrimitive.content }
                         if (registered.size != removedIds.size || registered.toSet() != removedIds ||
@@ -595,18 +617,18 @@ object TraceComparator {
                         }
                     }
                     validatePlayerSamples(scenario, observation, expectedIds)
-                    val units = observation.arrayAt("units").map { it.jsonObject }
-                    if (units.map { it.id("unitId") }.toSet() != expectedIds || units.size != expectedIds.size) {
+                    if (observedIds != expectedIds || units.size != expectedIds.size) {
                         throw Incomplete("missing-object", "Missing, duplicate, early or unknown unit")
                     }
                     val unitsById = units.associateBy { it.id("unitId") }
                     if (products.isNotEmpty()) {
                         val births = observation.objectAt("production").arrayAt("units").map { it.jsonObject }
-                        if (births.map { it.id("unitId") }.toSet() != born.map { it.id("unitId") }.toSet() || births.size != born.size) {
+                        val expectedBorn = born.filter { it.id("unitId") !in decayedWreckIds }
+                        if (births.map { it.id("unitId") }.toSet() != expectedBorn.map { it.id("unitId") }.toSet() || births.size != expectedBorn.size) {
                             throw Incomplete("production-identity", "Missing or unexpected formal production result")
                         }
                         val birthsById = births.associateBy { it.id("unitId") }
-                        for (product in born) {
+                        for (product in expectedBorn) {
                             val pid = product.id("unitId")
                             val birth = birthsById.getValue(pid)
                             if (product.id("productionActionId") !in acceptedActions || birth.id("producerId") != product.id("producerId")) {
@@ -624,7 +646,7 @@ object TraceComparator {
                     if (buildings.isNotEmpty()) {
                         for (building in built) {
                             val bid = building.id("unitId")
-                            if (bid in removedIds) continue
+                            if (bid in removedIds || bid in decayedWreckIds) continue
                             val unit = unitsById.getValue(bid)
                             if (building.id("buildActionId") !in acceptedActions || unit.id("ownerPlayerId") != building.id("owner") ||
                                 unit.id("typeId") != UpgradeDeclaration.typeAt(bid, building.id("typeId"), conversions, row)
@@ -722,7 +744,7 @@ object TraceComparator {
                         val expectedIncome = registered.filter {
                             val type = (it["typeId"] ?: it.required("type")).jsonPrimitive.content
                             UpgradeDeclaration.typeAt(it.id("unitId"), type, conversions, row) in incomeTypes
-                        }.map { it.id("unitId") }.toSet()
+                        }.map { it.id("unitId") }.toSet() - decayedWreckIds
                         if (incomes.size != expectedIncome.size || incomes.map { it.id("unitId") }.toSet() != expectedIncome) {
                             throw Incomplete("income-state", "Missing or extra income phase")
                         }
@@ -1683,12 +1705,16 @@ object TraceComparator {
         }
     }
 
-    private fun lookup(value: JsonElement, path: String): JsonElement? = when (value) {
+    private fun lookup(
+        value: JsonElement,
+        path: String,
+        observedDeadUnits: Map<String, JsonObject> = emptyMap(),
+    ): JsonElement? = when (value) {
         is JsonObject -> {
             val key = path.substringBefore('.')
             val next = value[key]
             if ('.' !in path) next
-            else lookup(next ?: throw Incomplete("unresolved-path", "Missing path parent: $path"), path.substringAfter('.'))
+            else lookup(next ?: throw Incomplete("unresolved-path", "Missing path parent: $path"), path.substringAfter('.'), observedDeadUnits)
         }
         is JsonArray -> {
             // IDs may contain dots. Bind the longest complete ID before resolving its field path.
@@ -1697,9 +1723,13 @@ object TraceComparator {
                     if (path == id || path.startsWith("$id.")) id to unit else null
                 }
             }
-            val (id, unit) = candidates.maxByOrNull { it.first.length }
+            val resolved = candidates.maxByOrNull { it.first.length }
+                ?: observedDeadUnits.entries.mapNotNull { (id, unit) ->
+                    if (path == id || path.startsWith("$id.")) id to unit else null
+                }.maxByOrNull { it.first.length }
                 ?: throw Incomplete("unresolved-path", "No declared object resolves: $path")
-            if (path == id) unit else lookup(unit, path.removePrefix("$id."))
+            val (id, unit) = resolved
+            if (path == id) unit else lookup(unit, path.removePrefix("$id."), observedDeadUnits)
         }
         else -> throw Incomplete("unresolved-path", "Cannot traverse scalar or null: $path")
     }

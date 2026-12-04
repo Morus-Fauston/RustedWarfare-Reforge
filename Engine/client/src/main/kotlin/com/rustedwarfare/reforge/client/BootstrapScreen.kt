@@ -1428,9 +1428,16 @@ class BootstrapScreen(
                 uiButtons[id] = mapOf("x" to sx, "y" to sy)
             }
             if (current == null && outGameShell.screensInitialized && outGameShell.bridgeControlsInitialized) {
+                val mainMenuActive = appShell.currentRoute == OutGameRoute.MAIN_MENU && mainMenuScreen.isVisible
                 val lobbyActive = startupPage == StartupPage.SETUP && skirmishLobbyScreen.isVisible
                 val sandboxActive = startupPage == StartupPage.DEVELOPMENT && testAndSandboxScreen.isVisible
                 when {
+                    mainMenuActive -> {
+                        for (da in mainMenuScreen.drawnActions()) {
+                            if (da.button != "left") continue
+                            registerActor(da.actionId, da.actor, da.enabled)
+                        }
+                    }
                     lobbyActive -> {
                         for (da in skirmishLobbyScreen.drawnActions()) {
                             if (da.actionId == "start-match" || da.button != "left") continue

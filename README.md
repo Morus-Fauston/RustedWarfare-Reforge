@@ -1,6 +1,6 @@
 # RustedWarfare-Reforge
 
-> **Independent Kotlin RTS Engine & Client (`v0.8.9` · `1.0 RC` Candidate)**  
+> **Independent Kotlin RTS Engine & Client (`v0.8.18` · `1.0 RC` Candidate)**  
 > 独立 Kotlin 即时战略引擎与多端客户端——不依赖任何原版运行时，离线本地权威模拟，支持外部内容包与可选用户自备素材。
 
 ---
@@ -40,11 +40,15 @@ cd Engine
 
 # 3. Engine-only distribution (bring your own external content packs)
 .\gradlew.bat :pc:installEngineOnlyDist
+
+# 4. One-click native Windows portable .exe bundle (JDK 25 jpackage + jlink, defaults to Desktop, zero .bat inside)
+python -B Decompile/tools/package_portable_windows.py --smoke-test
+# Or double-click Decompile/tools/一键打包绿色版.bat (pass --zip only if you also want a .zip archive; pass --output <dir> to override Desktop)
 ```
 
-- **3 Clicks to Battle**: Launch → `Skirmish` (`遭遇战`) → `Start Match` (`开始对战`, out-of-the-box 1v1 `NORMAL` AI + `$4,000`).
+- **3 Clicks to Battle**: Launch `RustedWarfare-Reforge.exe` → `Skirmish` (`遭遇战`) → `Start Match` (`开始对战`, out-of-the-box 1v1 `NORMAL` AI + `$4,000`).
 - **All-AI Spectator Arena**: In `Skirmish`, toggle `Spectator (All-AI)` (`观战席 (全 AI)`), add 2–10 AI seats, pick `FFA` or teams, and click `Start Spectating` (`开始观战`).
-- **Developer / Sandbox Mode**: Pass `--development true` to unlock the `Test & Sandbox` screen, `F3` / `F3+B/R/D/G/H` debug overlays, and `/` sandbox console.
+- **Developer / Sandbox Mode**: Toggle `Developer Mode` (`开发者模式`) in Skirmish `More Settings` (`更多设置`, locked per match) or pass `--development true` to unlock `F3` / `F3+B/R/D/G/H` debug overlays and the `/` sandbox console.
 
 ### Build Android Debug APK / 构建 Android 调试包
 

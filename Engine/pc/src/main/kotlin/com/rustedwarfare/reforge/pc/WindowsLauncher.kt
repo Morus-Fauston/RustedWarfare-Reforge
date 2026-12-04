@@ -11,13 +11,18 @@ import com.rustedwarfare.reforge.client.record
 import java.nio.file.Path
 
 fun main(args: Array<String>) {
-    val userBase = PcVisualAssetPaths.userBase(System.getenv("LOCALAPPDATA"), System.getProperty("user.home"))
     val codeLocation = Path.of(PcVisualAssetSettings::class.java.protectionDomain.codeSource.location.toURI())
-    val applicationRoot = PcVisualAssetPaths.applicationRoot(codeLocation,
-        Path.of(""))
-    val sceneRoot = applicationRoot.resolve(if (codeLocation.fileName.toString().endsWith(".jar"))
+    val applicationRoot = PcVisualAssetPaths.applicationRoot(codeLocation, Path.of(""))
+    val portableMode = PcVisualAssetPaths.isPortableMode(applicationRoot)
+    val effectiveLocalAppData = PcVisualAssetPaths.effectiveLocalAppData(applicationRoot, System.getenv("LOCALAPPDATA"))
+    if (portableMode && effectiveLocalAppData != null) {
+        java.nio.file.Files.createDirectories(Path.of(effectiveLocalAppData))
+    }
+    val userBase = PcVisualAssetPaths.userBase(effectiveLocalAppData, System.getProperty("user.home"))
+    val sceneRoot = applicationRoot.resolve(if (codeLocation.fileName.toString().endsWith(".jar", ignoreCase = true))
         "test-scenarios/scenarios" else "SimulationTest/public/scenarios")
-    val options = WindowsLaunchOptions.parse(args, Path.of(""), sceneRoot.resolve("phase-six-a-json.json"))
+    val parsedOptions = WindowsLaunchOptions.parse(args, Path.of(""), sceneRoot.resolve("phase-six-a-json.json"))
+    val options = PcVisualAssetPaths.applyPortableBundledVisualDefaults(parsedOptions, applicationRoot, portableMode)
     val runId = options.runId
     val visualSettings = PcVisualAssetSettings(VisualAssetSettingsStore(userBase.resolve("settings.properties")),
         userBase.resolve("cache"), applicationRoot, options)
@@ -67,7 +72,7 @@ fun main(args: Array<String>) {
         }
         try {
             val userSettingsStore = UserSettingsStore(
-                file = UserSettingsStore.desktopDefaultFile(System.getenv("LOCALAPPDATA"), System.getProperty("user.home")),
+                file = UserSettingsStore.desktopDefaultFile(effectiveLocalAppData, System.getProperty("user.home")),
                 cliOverrides = UserSettingsCliOverrides(
                     language = options.cliLanguage,
                     themeId = options.cliThemeId,
