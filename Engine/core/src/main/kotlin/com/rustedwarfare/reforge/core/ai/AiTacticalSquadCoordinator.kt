@@ -15,6 +15,7 @@ internal data class RememberedEnemyContact(
     var isBuilding: Boolean,
     var estimatedValue: Double,
     var lastSeenStep: Long,
+    var ownerPlayerId: String? = null,
 )
 
 internal data class SquadOrderRecord(
@@ -670,7 +671,7 @@ class AiTacticalSquadCoordinator(
                                 reachability.canUnitReachWithinWeaponRange(context, observation, u, entry, h.position)
                         } || intelTracker.snapshot().rememberedContacts.any { c ->
                             c.isBuilding && aiDistSq(c.position, u.position) <= 900.0 * 900.0
-                        } || intelTracker.unvisitedHostileSpawns(context, u.position).isNotEmpty()
+                        } || intelTracker.unvisitedHostileSpawns(context, observation, u.position).isNotEmpty()
                 )
 
                 if (hasKnownForwardObjective) {
@@ -1043,8 +1044,8 @@ class AiTacticalSquadCoordinator(
             .firstOrNull()
         if (bestRemembered != null) return bestRemembered.position
 
-        // 4. Uncleared hostile static spawn points
-        val openSpawns = intelTracker.unvisitedHostileSpawns(context, squadCenter)
+        // 4. Uncleared active hostile static spawn points
+        val openSpawns = intelTracker.unvisitedHostileSpawns(context, observation, squadCenter)
             .filter { sp -> reachReps.any { u -> reachability.resolveReachableCombatTarget(context, observation, u, sp) != null } }
         if (openSpawns.isNotEmpty()) return openSpawns.first()
 

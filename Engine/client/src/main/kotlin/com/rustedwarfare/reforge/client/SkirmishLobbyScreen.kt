@@ -12,12 +12,9 @@ import com.badlogic.gdx.scenes.scene2d.InputListener
 import com.badlogic.gdx.scenes.scene2d.Touchable
 import com.badlogic.gdx.scenes.scene2d.ui.Skin
 import java.nio.file.Path
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /**
  * Reusable large battlefield map preview box rendering real-time terrain, ore pools,
@@ -54,10 +51,19 @@ class TacticalBattlefieldPreviewActor(
         val allyBits: Int,
     )
 
+    private data class SyntheticSpawnCacheKey(
+        val mapId: String,
+        val mapRef: com.rustedwarfare.reforge.core.content.MapDefinition,
+        val totalSpawns: Int,
+        val baseSpawnCount: Int,
+    )
+
     private val glyphLayout = GlyphLayout()
     private var cachedKey: PreviewTexKey? = null
     private var cachedTexture: Texture? = null
     private var hoveredSpawnIndex: Int? = null
+    private var cachedSyntheticKey: SyntheticSpawnCacheKey? = null
+    private var cachedSyntheticSpawns: Map<Int, Pair<Float, Float>> = emptyMap()
 
     init {
         touchable = if (onSpawnPointClicked != null) Touchable.enabled else Touchable.disabled
@@ -94,20 +100,40 @@ class TacticalBattlefieldPreviewActor(
     internal fun computeSpawnPinRects(): List<SpawnPinRect> {
         if (width <= 0f || height <= 0f) return emptyList()
         val entry = mapEntryProvider()
+        val seats = seatsProvider()
         val fit = MapPreviewFitRect.forMap(0f, 0f, width, height, entry.mapDefinition)
-        val totalSpawns = maxSpawnsProvider().coerceIn(2, MatchSeatConfig.MAX_SEATS)
+        val totalSpawns = maxOf(
+            maxSpawnsProvider(),
+            seats.maxOfOrNull { it.spawnPoint } ?: 0,
+            seats.size,
+        ).coerceIn(2, MatchSeatConfig.MAX_SEATS)
         val baseSpawns = entry.spawnPointsNormalized
+        val synthKey = SyntheticSpawnCacheKey(entry.id, entry.mapDefinition, totalSpawns, baseSpawns.size)
+        val syntheticMap = if (cachedSyntheticKey == synthKey) {
+            cachedSyntheticSpawns
+        } else {
+            val computed = HashMap<Int, Pair<Float, Float>>()
+            for (spawnIdx in (baseSpawns.size + 1)..totalSpawns) {
+                computed[spawnIdx] = TmxSkirmishScenarioBuilder.resolveNormalizedSyntheticSpawn(
+                    map = entry.mapDefinition,
+                    indexZeroBased = spawnIdx - 1,
+                    totalSpawns = totalSpawns,
+                )
+            }
+            cachedSyntheticKey = synthKey
+            cachedSyntheticSpawns = computed
+            computed
+        }
         val pinSize = if (min(fit.width, fit.height) >= 300f) 24f else 20f
         val out = ArrayList<SpawnPinRect>(totalSpawns)
         for (spawnIdx in 1..totalSpawns) {
             val (nx, ny) = if (spawnIdx - 1 < baseSpawns.size) {
                 baseSpawns[spawnIdx - 1]
             } else {
-                val angle = -PI * 0.5 + (2.0 * PI * (spawnIdx - 1).toDouble() / totalSpawns.toDouble())
-                snapNormalizedToWalkableLand(
-                    entry.mapDefinition,
-                    (0.50f + 0.34f * cos(angle).toFloat()).coerceIn(0.08f, 0.92f),
-                    (0.50f + 0.34f * sin(angle).toFloat()).coerceIn(0.08f, 0.92f),
+                syntheticMap[spawnIdx] ?: TmxSkirmishScenarioBuilder.resolveNormalizedSyntheticSpawn(
+                    map = entry.mapDefinition,
+                    indexZeroBased = spawnIdx - 1,
+                    totalSpawns = totalSpawns,
                 )
             }
             val px = (fit.spawnCenterX(nx) - pinSize * 0.5f).roundToInt().toFloat()
@@ -248,28 +274,6 @@ class TacticalBattlefieldPreviewActor(
         cachedKey = key
         cachedTexture = tex
         return tex
-    }
-
-    private fun snapNormalizedToWalkableLand(map: com.rustedwarfare.reforge.core.content.MapDefinition, nx: Float, ny: Float): Pair<Float, Float> {
-        val w = map.widthTiles.coerceAtLeast(1)
-        val h = map.heightTiles.coerceAtLeast(1)
-        val c0 = (nx * w).toInt().coerceIn(0, w - 1)
-        val r0 = (ny * h).toInt().coerceIn(0, h - 1)
-        if (!map.blocking.isBlocked(c0, r0)) return nx to ny
-        val maxR = max(w, h)
-        for (rad in 1..maxR step 2) {
-            for (dy in -rad..rad step 2) {
-                for (dx in -rad..rad step 2) {
-                    if (kotlin.math.abs(dx) < rad - 1 && kotlin.math.abs(dy) < rad - 1) continue
-                    val cc = c0 + dx
-                    val rr = r0 + dy
-                    if (cc in 2 until (w - 2) && rr in 2 until (h - 2) && !map.blocking.isBlocked(cc, rr)) {
-                        return ((cc + 0.5f) / w).coerceIn(0.06f, 0.94f) to ((rr + 0.5f) / h).coerceIn(0.06f, 0.94f)
-                    }
-                }
-            }
-        }
-        return nx to ny
     }
 
     override fun close() {

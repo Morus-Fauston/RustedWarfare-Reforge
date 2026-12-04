@@ -57,6 +57,7 @@ internal class AiEconomyExpansionPolicy(
 
     private var cachedDomainProfile: AiDomainProfile? = null
     private var lastDomainRefreshStep: Long = Long.MIN_VALUE
+    private var lastActiveHostileSignature: Int = Int.MIN_VALUE
     private val fallbackUnitPartition = AiStepUnitPartition()
 
     fun runEconomyAndBuildStep(
@@ -123,7 +124,13 @@ internal class AiEconomyExpansionPolicy(
 
         val cancelledStuckBuilderIds = construction.reconcilePendingBuildsAndCooldowns(context, observation, ownAlive, sink)
         val homeAnchor = reachability.resolveHomeAnchor(context, roster, partition)
-        val domainProfile = resolveCurrentDomainProfile(context, roster, observation.stepIndex, homeAnchor)
+        val domainProfile = resolveCurrentDomainProfile(
+            context = context,
+            roster = roster,
+            observation = observation,
+            homeAnchor = homeAnchor,
+            extraActiveHostileAnchors = hints.activeRememberedHostileBuildingPositions(context, observation),
+        )
         val budget = AiEconomyBudget.evaluate(context, roster, profile, observation)
 
         val factoryQueuesById = observation.factoryQueues.associateBy { it.factoryId }
@@ -698,27 +705,32 @@ internal class AiEconomyExpansionPolicy(
             if (state.totalExtractors >= 2) 2 else 1,
             1 + (budget.grossIncomePerSecond / 28.0).toInt(),
         )
-        val hasSeaOrPending = state.partition.ownAllFactories.any {
+        var hasSeaOrPending = state.partition.ownAllFactories.any {
             roster.factoryEntry(it.typeId)?.category == AiFactoryCategory.SEA
         } || state.inTransitCountsByType.any { (tid, cnt) ->
             cnt > 0 && roster.factoryEntry(tid)?.category == AiFactoryCategory.SEA
         }
-        val preDiscoveryLandOrMechCount = state.partition.ownAllFactories.count { fac ->
-            val cat = roster.factoryEntry(fac.typeId)?.category
-            cat == AiFactoryCategory.LAND || cat == AiFactoryCategory.MECH_OR_SPECIAL
-        } + state.inTransitCountsByType.entries.sumOf { (tid, cnt) ->
-            val cat = roster.factoryEntry(tid)?.category
-            if (cat == AiFactoryCategory.LAND || cat == AiFactoryCategory.MECH_OR_SPECIAL) cnt else 0
+        var hasAirOrPending = state.partition.ownAllFactories.any {
+            roster.factoryEntry(it.typeId)?.category == AiFactoryCategory.AIR
+        } || state.inTransitCountsByType.any { (tid, cnt) ->
+            cnt > 0 && roster.factoryEntry(tid)?.category == AiFactoryCategory.AIR
         }
-        // Only when pre-discovery LAND/MECH factories already saturated `targetBaseFactories` on a
-        // fogged maritime map before the coast was explored, grant a single +1 unlock slot for the
-        // first seaFactory (zero change to open-coast / small island maps where seaFactory is built first).
-        val missingPostDiscoverySeaFactory = preDiscoveryLandOrMechCount > 0 &&
-            !state.domainProfile.hasLandRouteToAnyEnemySpawn &&
-            state.domainProfile.allowSeaFactory &&
-            !hasSeaOrPending &&
-            state.totalFactories >= profile.targetBaseFactories &&
-            state.totalFactories < profile.targetBaseFactories + 1
+        val hasLandOrMechOrPending = state.partition.ownAllFactories.any {
+            val cat = roster.factoryEntry(it.typeId)?.category
+            cat == AiFactoryCategory.LAND || cat == AiFactoryCategory.MECH_OR_SPECIAL
+        } || state.inTransitCountsByType.any { (tid, cnt) ->
+            val cat = roster.factoryEntry(tid)?.category
+            cnt > 0 && (cat == AiFactoryCategory.LAND || cat == AiFactoryCategory.MECH_OR_SPECIAL)
+        }
+        val isPureCrossSea = state.domainProfile.theatreConnectivity == AiTheatreConnectivity.ALL_CROSS_SEA
+        val rosterHasSeaFactory = roster.rootFactoriesForCategory(AiFactoryCategory.SEA).isNotEmpty()
+        val rosterHasAirFactory = roster.rootFactoriesForCategory(AiFactoryCategory.AIR).isNotEmpty()
+        // In a pure cross-sea theatre (including after clearing a same-shore enemy or exploring the coast
+        // after building pre-discovery LAND/MECH factories), guarantee every difficulty (including EASY/NORMAL)
+        // can unlock at least 1 SEA factory (when water is navigable and roster has one) AND 1 AIR factory
+        // for inland strike, without disrupting standard NORMAL/HARD island openings (`totalFactories < targetBaseFactories`),
+        // pure-land/mixed-theatre `targetBaseFactories` difficulty gradients, or ever over-building already-owned
+        // categories if SEA/AIR site placement fails (`ENG-P025-009`).
         val baseDesiredFactories = when {
             budget.isHighFundsSurplus -> profile.targetBaseFactories + profile.highFundsBonusFactories
             // On cross-sea maps, pump >= 3 warships out of 1st seaFactory before sinking $1,000 into factory #2
@@ -729,12 +741,31 @@ internal class AiEconomyExpansionPolicy(
             !hasUpgradedFactory && anyUpgradeableFactoryExists -> min(min(3, profile.targetBaseFactories), incomeSupportedFactories)
             else -> min(profile.targetBaseFactories, incomeSupportedFactories)
         }
-        val desiredFactories = if (missingPostDiscoverySeaFactory) {
-            max(baseDesiredFactories, state.totalFactories + 1)
-        } else {
-            baseDesiredFactories
-        }
-        while (state.totalFactories < desiredFactories && state.idleBuilders.isNotEmpty()) {
+        while (state.idleBuilders.isNotEmpty()) {
+            val missingCrossSeaSeaFactory = isPureCrossSea &&
+                rosterHasSeaFactory &&
+                state.domainProfile.allowSeaFactory &&
+                !hasSeaOrPending &&
+                (state.totalFactories >= profile.targetBaseFactories || hasLandOrMechOrPending)
+            val missingCrossSeaAirFactory = isPureCrossSea &&
+                rosterHasAirFactory &&
+                !hasAirOrPending &&
+                !missingCrossSeaSeaFactory &&
+                state.totalFactories >= profile.targetBaseFactories &&
+                (
+                    state.ownCombatCount >= (if (profile.targetBaseFactories <= 1) 4 else 3) ||
+                        budget.isHighFundsSurplus ||
+                        !state.domainProfile.allowSeaFactory ||
+                        !rosterHasSeaFactory
+                    )
+            val needsCrossSeaFactoryUnlock = missingCrossSeaSeaFactory || missingCrossSeaAirFactory
+            val desiredFactories = if (needsCrossSeaFactoryUnlock) {
+                max(baseDesiredFactories, state.totalFactories + 1)
+            } else {
+                baseDesiredFactories
+            }
+            if (state.totalFactories >= desiredFactories) break
+            val unlockOnlyPass = state.totalFactories >= baseDesiredFactories
             val candidateFactories = selectDesiredRootFactories(
                 roster = roster,
                 domainProfile = state.domainProfile,
@@ -746,7 +777,17 @@ internal class AiEconomyExpansionPolicy(
             if (candidateFactories.isEmpty()) break
             var builtThisPass = false
             for (nextFac in candidateFactories) {
-                val isCriticalMaritimeUnlock = missingPostDiscoverySeaFactory && nextFac.category == AiFactoryCategory.SEA
+                val isUnlockedSea = missingCrossSeaSeaFactory && nextFac.category == AiFactoryCategory.SEA
+                val isUnlockedAir = (
+                    missingCrossSeaAirFactory ||
+                        (missingCrossSeaSeaFactory && rosterHasAirFactory && !hasAirOrPending)
+                    ) && nextFac.category == AiFactoryCategory.AIR
+                // When operating in the over-cap maritime unlock slot, strictly allow ONLY the genuinely
+                // missing SEA/AIR unlock category so a blocked shoreline or missing site can never cause
+                // unbounded over-building of already-owned factory categories (`ENG-P025-009`).
+                if (unlockOnlyPass && !isUnlockedSea && !isUnlockedAir) continue
+                val isCriticalMaritimeUnlock = isUnlockedSea ||
+                    (isUnlockedAir && state.totalFactories >= profile.targetBaseFactories)
                 if (!isCriticalMaritimeUnlock && !canSpendOnSecondaryP3(AiEconomyBudget.sitePriceOf(nextFac.definition))) break
                 when (construction.tryConstructBuildingWithOutcome(
                     context = context,
@@ -767,6 +808,8 @@ internal class AiEconomyExpansionPolicy(
                         state.inTransitCountsByType[nextFac.unitId] =
                             (state.inTransitCountsByType[nextFac.unitId] ?: 0) + 1
                         state.totalFactories += 1
+                        if (nextFac.category == AiFactoryCategory.SEA) hasSeaOrPending = true
+                        if (nextFac.category == AiFactoryCategory.AIR) hasAirOrPending = true
                         builtThisPass = true
                         break
                     }
@@ -1172,9 +1215,16 @@ internal class AiEconomyExpansionPolicy(
     private fun resolveCurrentDomainProfile(
         context: AiMatchContext,
         roster: AiRosterIndex,
-        stepIndex: Long,
+        observation: PlayerObservation,
         homeAnchor: Position,
+        extraActiveHostileAnchors: Collection<Position> = emptyList(),
     ): AiDomainProfile {
+        val stepIndex = observation.stepIndex
+        val activeSig = AiActiveHostileAnchors.activeHostileSeatSignature(
+            context = context,
+            observation = observation,
+            extraActiveHostileAnchors = extraActiveHostileAnchors,
+        )
         val cached = cachedDomainProfile
         val isLargeMap = max(context.rules.mapWidthTiles, context.rules.mapHeightTiles) > 128
         val refreshInterval = when {
@@ -1183,12 +1233,21 @@ internal class AiEconomyExpansionPolicy(
                 EARLY_LARGE_MAP_COASTAL_REFRESH_STEPS
             else -> LARGE_MAP_DOMAIN_REFRESH_INTERVAL_STEPS
         }
-        if (cached != null && stepIndex - lastDomainRefreshStep < refreshInterval) {
+        if (cached != null &&
+            activeSig == lastActiveHostileSignature &&
+            stepIndex - lastDomainRefreshStep < refreshInterval
+        ) {
             return cached
         }
-        val refreshed = roster.refreshDomainProfile(context, listOf(homeAnchor))
+        val refreshed = roster.refreshDomainProfile(
+            context = context,
+            anchorOverrides = listOf(homeAnchor),
+            observation = observation,
+            extraActiveHostileAnchors = extraActiveHostileAnchors,
+        )
         cachedDomainProfile = refreshed
         lastDomainRefreshStep = stepIndex
+        lastActiveHostileSignature = activeSig
         return refreshed
     }
 

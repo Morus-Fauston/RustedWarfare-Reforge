@@ -289,13 +289,10 @@ internal class AiConstructionDispatcher(
         val tileSize = max(1, min(observation.tileWidth, observation.tileHeight)).toDouble()
         val hostileTerritoryRadius = max(240.0, 14.0 * tileSize)
         val distToHome = hypot(poolPos.x - homeAnchor.x, poolPos.y - homeAnchor.y)
-        for ((pid, pts) in context.initialSpawnPointsByPlayer) {
-            if (!context.isHostile(pid)) continue
-            for (spawn in pts) {
-                val distToHostile = hypot(poolPos.x - spawn.x, poolPos.y - spawn.y)
-                if (distToHostile <= hostileTerritoryRadius && distToHostile < distToHome * 0.65) {
-                    return true
-                }
+        for (spawn in AiActiveHostileAnchors.activeHostileSpawnAnchors(context, observation)) {
+            val distToHostile = hypot(poolPos.x - spawn.x, poolPos.y - spawn.y)
+            if (distToHostile <= hostileTerritoryRadius && distToHostile < distToHome * 0.65) {
+                return true
             }
         }
         return false

@@ -1,5 +1,50 @@
 # Changelog
 
+## v0.8.20 (2026-12-04 22:49)
+
+### 修复
+
+- **共享视野下海战图跨海误判与淘汰敌人残留锁死**：
+  - 现象：在 `Shore to Shore` 7 席混合站位（默认开启共享视野 `sharedVision = true`、`MEMORY` 迷雾）对局中，左岸 `EASY` AI 因右岸盟友共享点亮敌岸且西海岸边角残留黑雾被永久判为陆战图，在海岸堆出数百辆纯陆军且 0 海厂/0 空厂；右岸 `NORMAL` AI 在同岸敌方淘汰后仍因静态出生点未清理而被锁死在陆战判据，囤款停造海空军。
+  - 根因：`AiDomainProfile` 的迷雾跨海闸门在目标格已点亮时直接跳过；战略/情报/选址/建造四模块均直接遍历静态 `initialSpawnPointsByPlayer` 未剔除公开已淘汰席位；单布尔值混淆全陆连、陆海混合与纯跨海三类战区；`EASY`/`NORMAL` 在黑雾先建陆厂后受 `targetBaseFactories` 与高频造兵抽干现金挤压，无法解锁完整海空产线。
+  - 修复：引入动态三态 `AiTheatreConnectivity`（`ALL_LAND_CONNECTED` / `MIXED_LAND_AND_SEA` / `ALL_CROSS_SEA`）与共享零透视锚点真源 `AiActiveHostileAnchors`（过滤 `MatchPlayerStatus.ELIMINATED` 并聚合活跃可见/记忆敌方建筑），全链接入 `AiDomainProfile`、`AiIntelAndThreatTracker`、`AiPlacementAdvisor`、`AiConstructionDispatcher` 并经 `activeHostileSeatSignature` 在席位淘汰或发现前线基地时即时刷新缓存；`AiDomainProfile` 改为“严格已知陆地 BFS + 宽阔已知主海域阻隔射线”两步零透视判据（彻底解除目标格已知绕过，同时保留窄河踏岸重置防误杀）；`AiEconomyExpansionPolicy` 与 `AiFactoryProductionDirector` 在 `ALL_CROSS_SEA` 下保底解锁至少 1 座海厂 + 1 座空厂并按类别约束超配名额防封岸无限扩厂，配合基地非遇袭时的跨海首厂攒钱底线，对纯陆战图与海岛难度梯度零影响。
+- **超图定人数外扩出生点大厅预览、加载页与实机开局不一致**：
+  - 现象：6 人图开启第 7 席时，大厅预览将 7 号出生点标在左上孤岛，对局加载页标在海面，实机却刷在左侧海岸。
+  - 根因：`SkirmishLobbyScreen`、`MatchLoadingScreen` 与 `TmxTilesetSupport` 各自维护不同的角度公式与贴地半径。
+  - 修复：在 `TmxSkirmishScenarioBuilder` 抽取唯一共享真源 `resolveSyntheticSpawnPosition` 与 `resolveNormalizedSyntheticSpawn`（统一 `-PI * 0.5` 角度、`Math.floorMod` 防御与完整 `3×3` `LAND` 陆基螺旋贴地），由遭遇战大厅预览（带缓存）、对局加载页（带缓存）与实机场景构建三端共用并统一 `totalSpawns` 计算；升级 `ReforgeVersion.DISPLAY_VERSION` 至 `v0.8.20`。
+
+### 测试与文档
+
+- 新增 `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/ai/EngP025009ActiveTheatreAndSharedVisionMaritimeTest.kt`（7 项核心回归，覆盖共享视野点亮敌岸 + 边角黑雾跨海判据、窄河/陆桥防误杀、同岸敌方淘汰切纯跨海与锚点清理、前线建筑保持陆海混合、`EASY` 跨海解锁海空厂且纯陆保持 1 厂上限、7 席 `Shore to Shore` 混合阵营共享视野端到端闭环及陡崖封岸防无限超配建厂）；
+- 新增 `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP025009SyntheticSpawnParityTest.kt`（2 项客户端端到端回归，实调 `TacticalBattlefieldPreviewActor`、`MatchLoadingScreen` 与 `TmxSkirmishScenarioBuilder.buildFromMap` 覆盖 6 预设+第 7 外扩及稀疏席位三端一致）；
+- 增量更新 `CONTEXT.md` 补充「活跃敌方战区」与「活跃敌方锚点」稳定领域术语；
+- 通过全量 Engine `:core:test`（477 套件 / 1,852 用例全绿，含 `EngP022005DifficultyMatrixAndDeterminismTest` 与 `NavigationModuleArchitectureGuardTest`）、`:client:test`（232 套件 / 820 用例全绿）、`:pc:test`（83 套件 / 279 用例 0 失败 3 跳过）、`:android:testDebugUnitTest`（2 套件 / 3 用例全绿）、`:android:verifySandboxHostChecks` 及双根 `workspace_layout.py`（零改动 `core/navigation`），经全新上下文独立非作者代码整审定向复核 `APPROVE`（0 Blocking, 0 Non-Blocking）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiDomainProfile.kt` | 新增三态 `AiTheatreConnectivity`、`AiActiveHostileAnchors` 与两步零透视跨海判据（严格已知陆地 BFS + 宽海射线） |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiRosterIndex.kt` | 透传 `observation` 与活跃记忆建筑锚点至 `AiDomainProfile.analyze` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiBuildAndProductionPlanner.kt` | `AiTacticalProductionHints` 携带活跃记忆敌方建筑与所属席位并按公开淘汰状态即时过滤 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiIntelAndThreatTracker.kt` | 记忆目标记录 `ownerPlayerId`，席位淘汰即时清除残留记忆并按活跃敌方过滤未探出生点 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiTacticalSquadCoordinator.kt` | 同步记忆接触所属席位并接入活跃未探敌方出生点过滤 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiPlacementAdvisor.kt` | 敌方水域种子与最近敌方参考点切换至 `AiActiveHostileAnchors` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiConstructionDispatcher.kt` | 敌方领地矿池过滤切换至活跃敌方出生点 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiEconomyExpansionPolicy.kt` | 按活跃敌方签名即时刷新缓存，落地 `ALL_CROSS_SEA` 至少 1 海 1 空保底解锁与超配类别严格约束 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiFactoryProductionDirector.kt` | 新增纯跨海首厂攒钱保护（基地遇袭即解除，不干扰标准海岛开局）并同步活跃记忆锚点 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/TmxTilesetSupport.kt` | 抽取 `resolveSyntheticSpawnPosition` / `resolveNormalizedSyntheticSpawn` 作为外扩出生点唯一真源 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SkirmishLobbyScreen.kt` | 大厅预览切换共享外扩出生点真源并增加缓存与统一 `totalSpawns` 计算 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MatchLoadingScreen.kt` | 加载页缩略图与测试场景切换共享外扩出生点真源并增加缓存 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/ReforgeVersion.kt` | 升级显示版本号至 `v0.8.20` |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/ai/EngP025009ActiveTheatreAndSharedVisionMaritimeTest.kt` | **新增** — 7 项共享视野跨海判据、淘汰切态、产线解锁与防封岸超配回归 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP025009SyntheticSpawnParityTest.kt` | **新增** — 2 项大厅预览、加载页与实机开局外扩出生点一致性回归 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP021006PhaseEightPt3RendezvousTest.kt` | 同步 `v0.8.20` 版本断言 |
+| `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/EngP022006GlSkirmishAiVisualCaptureTest.kt` | 同步 `v0.8.20` 版本断言 |
+| `CONTEXT.md` | 增量补充「活跃敌方战区」与「活跃敌方锚点」领域术语 |
+
+---
+
 ## v0.8.19 (2026-12-04 20:11)
 
 ### 性能优化

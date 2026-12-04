@@ -13,12 +13,9 @@ import com.badlogic.gdx.scenes.scene2d.ui.Skin
 import com.badlogic.gdx.utils.Align
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /**
  * Immutable briefing summary displayed on [MatchLoadingScreen] (UI Supplement §6).
@@ -110,8 +107,7 @@ data class MatchLoadingSummary(
                     val avgY = (pUnits.sumOf { it.position.y } / pUnits.size / worldH).toFloat().coerceIn(0.08f, 0.92f)
                     avgX to avgY
                 } else {
-                    val angle = -PI * 0.5 + (2.0 * PI * idx.toDouble() / max(2, players.size).toDouble())
-                    (0.50f + 0.34f * cos(angle).toFloat()) to (0.50f + 0.34f * sin(angle).toFloat())
+                    TmxSkirmishScenarioBuilder.resolveNormalizedSyntheticSpawn(map, idx, max(2, players.size))
                 }
                 spawns += nx to ny
                 seats += MatchSeatConfig(
@@ -188,9 +184,25 @@ class MatchLoadingScreen(
         val allyBits: Int,
     )
 
+    private data class SyntheticSpawnCacheKey(
+        val mapId: String,
+        val mapRef: MapDefinition,
+        val totalSpawns: Int,
+        val baseSpawnCount: Int,
+    )
+
+    internal data class LoadingSpawnPin(
+        val spawnIndex: Int,
+        val holder: MatchSeatConfig,
+        val normalizedX: Float,
+        val normalizedY: Float,
+    )
+
     private val glyphLayout = GlyphLayout()
     private var cachedKey: ThumbTexKey? = null
     private var cachedTexture: Texture? = null
+    private var cachedSyntheticKey: SyntheticSpawnCacheKey? = null
+    private var cachedSyntheticSpawns: Map<Int, Pair<Float, Float>> = emptyMap()
 
     var currentSummary: MatchLoadingSummary? = null
         private set
@@ -433,6 +445,47 @@ class MatchLoadingScreen(
         addActor(cancelButton)
     }
 
+    internal fun resolveSquareSpawnPins(summary: MatchLoadingSummary): List<LoadingSpawnPin> {
+        val seatsBySpawn = summary.seats.associateBy { it.spawnPoint }
+        val baseSpawns = summary.spawnPointsNormalized
+        val totalSpawns = maxOf(
+            summary.maxSpawns,
+            summary.seats.maxOfOrNull { it.spawnPoint } ?: 0,
+            summary.seats.size,
+        ).coerceIn(2, MatchSeatConfig.MAX_SEATS)
+        val synthKey = SyntheticSpawnCacheKey(summary.mapId, summary.mapDefinition, totalSpawns, baseSpawns.size)
+        val syntheticMap = if (cachedSyntheticKey == synthKey) {
+            cachedSyntheticSpawns
+        } else {
+            val computed = HashMap<Int, Pair<Float, Float>>()
+            for (spawnIdx in (baseSpawns.size + 1)..totalSpawns) {
+                computed[spawnIdx] = TmxSkirmishScenarioBuilder.resolveNormalizedSyntheticSpawn(
+                    map = summary.mapDefinition,
+                    indexZeroBased = spawnIdx - 1,
+                    totalSpawns = totalSpawns,
+                )
+            }
+            cachedSyntheticKey = synthKey
+            cachedSyntheticSpawns = computed
+            computed
+        }
+        val out = ArrayList<LoadingSpawnPin>(summary.seats.size)
+        for (spawnIdx in 1..totalSpawns) {
+            val holder = seatsBySpawn[spawnIdx] ?: continue
+            val (nx, ny) = if (spawnIdx - 1 < baseSpawns.size) {
+                baseSpawns[spawnIdx - 1]
+            } else {
+                syntheticMap[spawnIdx] ?: TmxSkirmishScenarioBuilder.resolveNormalizedSyntheticSpawn(
+                    map = summary.mapDefinition,
+                    indexZeroBased = spawnIdx - 1,
+                    totalSpawns = totalSpawns,
+                )
+            }
+            out += LoadingSpawnPin(spawnIdx, holder, nx, ny)
+        }
+        return out
+    }
+
     private fun drawSquareSpawnPins(
         batch: Batch,
         white: com.badlogic.gdx.graphics.g2d.TextureRegion,
@@ -441,22 +494,14 @@ class MatchLoadingScreen(
         fit: MapPreviewFitRect,
         parentAlpha: Float,
     ) {
-        val seatsBySpawn = summary.seats.associateBy { it.spawnPoint }
-        val baseSpawns = summary.spawnPointsNormalized
-        val totalSpawns = summary.maxSpawns.coerceIn(2, MatchSeatConfig.MAX_SEATS)
         val pinSize = 22f
         val font = fontsProvider()?.keyBold ?: fontsProvider()?.smallMono ?: fallbackFontProvider()
 
-        for (spawnIdx in 1..totalSpawns) {
-            val holder = seatsBySpawn[spawnIdx] ?: continue
-            val (nx, ny) = if (spawnIdx - 1 < baseSpawns.size) {
-                baseSpawns[spawnIdx - 1]
-            } else {
-                val angle = -PI * 0.5 + (2.0 * PI * (spawnIdx - 1).toDouble() / totalSpawns.toDouble())
-                (0.50f + 0.34f * cos(angle).toFloat()) to (0.50f + 0.34f * sin(angle).toFloat())
-            }
-            val px = (fit.spawnCenterX(nx) - pinSize * 0.5f).roundToInt().toFloat()
-            val py = (fit.spawnCenterY(ny) - pinSize * 0.5f).roundToInt().toFloat()
+        for (pin in resolveSquareSpawnPins(summary)) {
+            val spawnIdx = pin.spawnIndex
+            val holder = pin.holder
+            val px = (fit.spawnCenterX(pin.normalizedX) - pinSize * 0.5f).roundToInt().toFloat()
+            val py = (fit.spawnCenterY(pin.normalizedY) - pinSize * 0.5f).roundToInt().toFloat()
             val pCol = theme.palettes.playerColor(holder.colorIndex)
 
             OutGameDraw.fillRect(batch, white, px, py, pinSize, pinSize, theme.colors.solid, parentAlpha)

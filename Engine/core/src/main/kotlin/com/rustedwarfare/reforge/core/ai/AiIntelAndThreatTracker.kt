@@ -130,10 +130,12 @@ internal class AiIntelAndThreatTracker(
                     isBuilding = isBld,
                     estimatedValue = newBucketSum,
                     lastSeenStep = nowStep,
+                    ownerPlayerId = h.ownerPlayerId,
                 )
             } else {
                 if (isBld || !existing.isBuilding) {
                     existing.position = h.position
+                    existing.ownerPlayerId = h.ownerPlayerId
                 }
                 existing.isBuilding = existing.isBuilding || isBld
                 existing.estimatedValue = max(existing.estimatedValue, newBucketSum)
@@ -141,10 +143,15 @@ internal class AiIntelAndThreatTracker(
             }
         }
 
-        // Evict stale mobile contacts OR contacts that friendly units now stand near with zero visible enemies!
+        // Evict contacts belonging to eliminated seats, stale mobile contacts, or spots cleared under friendly sight
         val contactIter = rememberedContacts.entries.iterator()
         while (contactIter.hasNext()) {
             val (_, contact) = contactIter.next()
+            val ownerId = contact.ownerPlayerId
+            if (ownerId != null && !AiActiveHostileAnchors.isActiveHostilePlayer(context, observation, ownerId)) {
+                contactIter.remove()
+                continue
+            }
             val age = nowStep - contact.lastSeenStep
             if (!contact.isBuilding && age > MOBILE_CONTACT_EXPIRY_STEPS) {
                 contactIter.remove()
@@ -183,9 +190,9 @@ internal class AiIntelAndThreatTracker(
             }
         }
 
-        // Mark hostile static spawn points as temporarily cleared when friendly units inspect them and find no enemies
+        // Mark active hostile static spawn points as temporarily cleared when friendly units inspect them and find no enemies
         for ((pid, pts) in context.initialSpawnPointsByPlayer) {
-            if (!context.isHostile(pid)) continue
+            if (!AiActiveHostileAnchors.isActiveHostilePlayer(context, observation, pid)) continue
             for (sp in pts) {
                 val spKey = reachability.contactBucketKey(sp)
                 val friendlyInspecting = ownAliveGrid.hasAnyWithinRadius(sp.x, sp.y, 170.0)
@@ -228,13 +235,18 @@ internal class AiIntelAndThreatTracker(
             ?: rememberedContacts.values.filter { it.isBuilding }
                 .minByOrNull { aiDistSq(it.position, homeAnchor) }?.position
             ?: visibleHostiles.minByOrNull { aiDistSq(it.position, homeAnchor) }?.position
-            ?: unvisitedHostileSpawns(context, homeAnchor).firstOrNull()
+            ?: unvisitedHostileSpawns(context, observation, homeAnchor).firstOrNull()
+
+        val activeRememberedBuildings = rememberedContacts.values
+            .filter { it.isBuilding }
+            .map { it.position to it.ownerPlayerId }
 
         latestHints = AiTacticalProductionHints(
             enemyAirThreatWeight = smoothedAirThreat,
             enemySubThreatWeight = smoothedSubThreat,
             preferredCounterDomain = preferredCounter,
             primaryFrontTarget = primaryFront,
+            rememberedHostileBuildingAnchors = activeRememberedBuildings,
         )
     }
 
@@ -310,9 +322,9 @@ internal class AiIntelAndThreatTracker(
             }
         }
 
-        // 2. Check uncleared hostile static spawn points (on large >128-tile maps, avoid sending non-air
+        // 2. Check uncleared active hostile static spawn points (on large >128-tile maps, avoid sending non-air
         //    scouts across the entire map through dense unexplored islands in a single A* plan)
-        val hostileSpawns = unvisitedHostileSpawns(context, scout.position)
+        val hostileSpawns = unvisitedHostileSpawns(context, observation, scout.position)
         val scoutMoveType = context.unitDefinitions[scout.typeId]?.movement?.type ?: MovementType.LAND
         val filteredSpawns = if (max(w, h) > 128 && scoutMoveType != MovementType.AIR) {
             hostileSpawns.filter { sp -> aiDistSq(sp, scout.position) <= 2_400.0 * 2_400.0 }
@@ -329,10 +341,14 @@ internal class AiIntelAndThreatTracker(
         return selectNextSweepSectorPosition(context, observation, scout, nowStep)
     }
 
-    fun unvisitedHostileSpawns(context: AiMatchContext, referencePos: Position): List<Position> {
+    fun unvisitedHostileSpawns(
+        context: AiMatchContext,
+        observation: PlayerObservation?,
+        referencePos: Position,
+    ): List<Position> {
         val out = ArrayList<Position>()
         for ((pid, pts) in context.initialSpawnPointsByPlayer) {
-            if (!context.isHostile(pid)) continue
+            if (!AiActiveHostileAnchors.isActiveHostilePlayer(context, observation, pid)) continue
             for (sp in pts) {
                 if (!clearedSpawnCooldownUntil.containsKey(reachability.contactBucketKey(sp))) {
                     out += sp

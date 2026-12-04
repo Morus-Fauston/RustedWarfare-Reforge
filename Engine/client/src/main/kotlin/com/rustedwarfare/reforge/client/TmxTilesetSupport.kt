@@ -802,21 +802,85 @@ object TmxSkirmishScenarioBuilder {
         )
     }
 
-    private fun fallbackAnchorForSeat(map: MapDefinition, indexZeroBased: Int, totalSpawns: Int): Position {
-        val worldW = map.widthTiles.toDouble() * map.tileWidth
-        val worldH = map.heightTiles.toDouble() * map.tileHeight
-        if (totalSpawns <= 2) {
-            return if (indexZeroBased % 2 == 0) {
-                Position(worldW * 0.2, worldH * 0.25)
+    /**
+     * Single source of truth shared by both the lobby map preview ([TacticalBattlefieldPreviewActor])
+     * and runtime skirmish scenario generation when placing synthetic spawns beyond a map's authored
+     * player count (`ENG-P025-009` WYSIWYG spawn parity).
+     */
+    internal fun resolveSyntheticSpawnPosition(
+        map: MapDefinition,
+        indexZeroBased: Int,
+        totalSpawns: Int,
+    ): Position {
+        val w = map.widthTiles.coerceAtLeast(1)
+        val h = map.heightTiles.coerceAtLeast(1)
+        val worldW = w.toDouble() * map.tileWidth
+        val worldH = h.toDouble() * map.tileHeight
+        val raw = if (totalSpawns <= 2) {
+            if (Math.floorMod(indexZeroBased, 2) == 0) {
+                Position(worldW * 0.20, worldH * 0.25)
             } else {
-                Position(worldW * 0.8, worldH * 0.75)
+                Position(worldW * 0.80, worldH * 0.75)
+            }
+        } else {
+            val slot = Math.floorMod(indexZeroBased, totalSpawns)
+            val angle = -Math.PI * 0.5 + (2.0 * Math.PI * slot.toDouble() / totalSpawns.toDouble())
+            val cx = worldW * (0.50 + 0.34 * kotlin.math.cos(angle)).coerceIn(0.08, 0.92)
+            val cy = worldH * (0.50 + 0.34 * kotlin.math.sin(angle)).coerceIn(0.08, 0.92)
+            Position(cx, cy)
+        }
+        val c0 = (raw.x / map.tileWidth).toInt().coerceIn(1, maxOf(1, w - 2))
+        val r0 = (raw.y / map.tileHeight).toInt().coerceIn(1, maxOf(1, h - 2))
+        fun fitsLandBase3x3(col: Int, row: Int): Boolean {
+            if (col !in 1 until (w - 1) || row !in 1 until (h - 1)) return false
+            for (dy in -1..1) {
+                for (dx in -1..1) {
+                    if (map.isFoundationBlocked(col + dx, row + dy, MovementType.LAND)) return false
+                }
+            }
+            return true
+        }
+        if (fitsLandBase3x3(c0, r0)) {
+            return Position((c0 + 0.5) * map.tileWidth, (r0 + 0.5) * map.tileHeight)
+        }
+        val maxR = maxOf(w, h)
+        for (rad in 1..maxR) {
+            for (dy in -rad..rad) {
+                for (dx in -rad..rad) {
+                    if (kotlin.math.abs(dx) != rad && kotlin.math.abs(dy) != rad) continue
+                    val cc = c0 + dx
+                    val rr = r0 + dy
+                    if (fitsLandBase3x3(cc, rr)) {
+                        return Position((cc + 0.5) * map.tileWidth, (rr + 0.5) * map.tileHeight)
+                    }
+                }
             }
         }
-        val angle = -Math.PI * 0.75 + (2.0 * Math.PI * (indexZeroBased % totalSpawns).toDouble() / totalSpawns.toDouble())
-        val cx = worldW * 0.5 + kotlin.math.cos(angle) * (worldW * 0.34)
-        val cy = worldH * 0.5 + kotlin.math.sin(angle) * (worldH * 0.34)
-        return Position(cx.coerceIn(map.tileWidth * 3.0, worldW - map.tileWidth * 3.0), cy.coerceIn(map.tileHeight * 3.0, worldH - map.tileHeight * 3.0))
+        return Position(
+            raw.x.coerceIn(map.tileWidth * 3.0, (worldW - map.tileWidth * 3.0).coerceAtLeast(map.tileWidth * 3.0)),
+            raw.y.coerceIn(map.tileHeight * 3.0, (worldH - map.tileHeight * 3.0).coerceAtLeast(map.tileHeight * 3.0)),
+        )
     }
+
+    /**
+     * Normalized `(0..1, 0..1)` projection of [resolveSyntheticSpawnPosition], shared by both
+     * [TacticalBattlefieldPreviewActor] and [MatchLoadingScreen] so lobby, loading card, and runtime
+     * spawns stay 100% WYSIWYG-consistent (`ENG-P025-009`).
+     */
+    internal fun resolveNormalizedSyntheticSpawn(
+        map: MapDefinition,
+        indexZeroBased: Int,
+        totalSpawns: Int,
+    ): Pair<Float, Float> {
+        val worldW = (map.widthTiles * map.tileWidth).coerceAtLeast(1).toFloat()
+        val worldH = (map.heightTiles * map.tileHeight).coerceAtLeast(1).toFloat()
+        val pos = resolveSyntheticSpawnPosition(map, indexZeroBased, totalSpawns)
+        return (pos.x.toFloat() / worldW).coerceIn(0.02f, 0.98f) to
+            (pos.y.toFloat() / worldH).coerceIn(0.02f, 0.98f)
+    }
+
+    private fun fallbackAnchorForSeat(map: MapDefinition, indexZeroBased: Int, totalSpawns: Int): Position =
+        resolveSyntheticSpawnPosition(map, indexZeroBased, totalSpawns)
 
     private fun spawnFallbackBase(
         map: MapDefinition,
