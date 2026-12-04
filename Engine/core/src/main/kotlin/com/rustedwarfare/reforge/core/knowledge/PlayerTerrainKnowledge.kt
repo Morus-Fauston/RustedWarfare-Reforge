@@ -1,14 +1,45 @@
 package com.rustedwarfare.reforge.core.knowledge
 
 import com.rustedwarfare.reforge.core.content.BlockingGrid
+import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.sim.WorldHandle
 import java.util.Arrays
 import java.util.Collections
 
 class KnowledgeException(val code: String, message: String) : IllegalArgumentException(message)
 
-data class VisibleTerrainCell(val column: Int, val row: Int, val blocked: Boolean, val groundGid: Int? = null)
+data class VisibleTerrainCell(
+    val column: Int,
+    val row: Int,
+    val blocked: Boolean,
+    val groundGid: Int? = null,
+    val layerBlockMask: Byte = 0,
+)
 data class CellKnowledge(val visible: Boolean, val lastKnownBlocked: Boolean?, val lastKnownGroundGid: Int? = null)
+
+/** Bitmask helper for per-cell static multilayer blocking (Ground + Items + PathingOverride). */
+object TerrainLayerBlockMask {
+    const val BIT_LAND: Int = 1 shl 0
+    const val BIT_WATER: Int = 1 shl 1
+    const val BIT_HOVER: Int = 1 shl 2
+    const val BIT_OVER_CLIFF: Int = 1 shl 3
+    const val BIT_OVER_CLIFF_WATER: Int = 1 shl 4
+    const val BIT_PRESENT: Int = 1 shl 5
+
+    fun hasMask(mask: Byte): Boolean = (mask.toInt() and BIT_PRESENT) != 0
+
+    fun isBlocked(mask: Byte, type: MovementType): Boolean {
+        val m = mask.toInt()
+        return when (type) {
+            MovementType.LAND -> (m and BIT_LAND) != 0
+            MovementType.WATER -> (m and BIT_WATER) != 0
+            MovementType.HOVER -> (m and BIT_HOVER) != 0
+            MovementType.OVER_CLIFF -> (m and BIT_OVER_CLIFF) != 0
+            MovementType.OVER_CLIFF_WATER -> (m and BIT_OVER_CLIFF_WATER) != 0
+            MovementType.AIR, MovementType.NONE -> false
+        }
+    }
+}
 
 class KnowledgeSnapshot private constructor(
     val worldId: String,
@@ -40,6 +71,18 @@ class KnowledgeSnapshot private constructor(
         if (column !in 0 until width || row !in 0 until height)
             throw KnowledgeException("out-of-bounds", "Knowledge cell is outside the map")
         return ownedCells[row * width + column]
+    }
+
+    fun layerBlockMaskAt(index: Int): Byte {
+        if (index !in 0 until ownedCells.size)
+            throw KnowledgeException("out-of-bounds", "Knowledge cell index $index is outside ${ownedCells.size}")
+        return ownedCells.layerBlockMaskAt(index)
+    }
+
+    fun layerBlockMask(column: Int, row: Int): Byte {
+        if (column !in 0 until width || row !in 0 until height)
+            throw KnowledgeException("out-of-bounds", "Knowledge cell is outside the map")
+        return ownedCells.layerBlockMaskAt(row * width + column)
     }
 
     fun planningBlocked(column: Int, row: Int): Boolean = cell(column, row).lastKnownBlocked ?: false
@@ -124,6 +167,7 @@ class PlayerTerrainKnowledge private constructor(
             rules: KnowledgeRules,
             blocking: BlockingGrid,
             groundGids: IntArray,
+            layerBlockMasks: ByteArray? = null,
         ): PlayerTerrainKnowledge {
             validateCreateParameters(playerId, width, height, rules)
             val initial = if (rules.initialTerrainKnown) {
@@ -132,6 +176,7 @@ class PlayerTerrainKnowledge private constructor(
                     height = height,
                     isBlocked = { col, row -> blocking.isBlocked(col, row) },
                     groundGid = { index -> groundGids[index] },
+                    layerBlockMask = { index -> if (layerBlockMasks != null && index < layerBlockMasks.size) layerBlockMasks[index] else 0 },
                 )
             } else {
                 KnowledgeCells.unknown(width * height)
@@ -164,11 +209,16 @@ class PlayerTerrainKnowledge private constructor(
         for (index in currentVisibleIndices()) {
             if (Arrays.binarySearch(nextVisible, index) < 0) {
                 val before = cells[index]
+                val beforeMask = cells.layerBlockMaskAt(index)
                 val after = if (rules.retention == TerrainRetention.MEMORY)
                     CellKnowledge(false, before.lastKnownBlocked, before.lastKnownGroundGid) else KnowledgeCells.UNKNOWN
-                if (before != after) {
-                    changes.add(KnowledgeCellChange(index, before, after))
-                    if (before.lastKnownBlocked != after.lastKnownBlocked || before.lastKnownGroundGid != after.lastKnownGroundGid) {
+                val afterMask: Byte = if (rules.retention == TerrainRetention.MEMORY) beforeMask else 0
+                if (before != after || beforeMask != afterMask) {
+                    changes.add(KnowledgeCellChange(index, before, after, beforeMask, afterMask))
+                    if (before.lastKnownBlocked != after.lastKnownBlocked ||
+                        before.lastKnownGroundGid != after.lastKnownGroundGid ||
+                        beforeMask != afterMask
+                    ) {
                         terrainChanged = true
                     }
                 }
@@ -177,10 +227,18 @@ class PlayerTerrainKnowledge private constructor(
         for (cell in projection) {
             val index = cell.row * width + cell.column
             val before = cells[index]
-            if (!before.visible || before.lastKnownBlocked != cell.blocked || before.lastKnownGroundGid != cell.groundGid) {
+            val beforeMask = cells.layerBlockMaskAt(index)
+            if (!before.visible ||
+                before.lastKnownBlocked != cell.blocked ||
+                before.lastKnownGroundGid != cell.groundGid ||
+                beforeMask != cell.layerBlockMask
+            ) {
                 val after = CellKnowledge(true, cell.blocked, cell.groundGid)
-                changes.add(KnowledgeCellChange(index, before, after))
-                if (before.lastKnownBlocked != after.lastKnownBlocked || before.lastKnownGroundGid != after.lastKnownGroundGid) {
+                changes.add(KnowledgeCellChange(index, before, after, beforeMask, cell.layerBlockMask))
+                if (before.lastKnownBlocked != after.lastKnownBlocked ||
+                    before.lastKnownGroundGid != after.lastKnownGroundGid ||
+                    beforeMask != cell.layerBlockMask
+                ) {
                     terrainChanged = true
                 }
             }
@@ -207,6 +265,7 @@ class PlayerTerrainKnowledge private constructor(
         area: VisionArea,
         blocking: BlockingGrid,
         groundGids: IntArray,
+        layerBlockMasks: ByteArray?,
     ): List<KnowledgeCellChange> {
         var changes: ArrayList<KnowledgeCellChange>? = null
         var terrainChanged = false
@@ -219,15 +278,20 @@ class PlayerTerrainKnowledge private constructor(
                 val index = dirty[i]
                 if (!area.containsIndex(index)) {
                     val before = cells[index]
+                    val beforeMask = cells.layerBlockMaskAt(index)
                     val after = if (rules.retention == TerrainRetention.MEMORY) {
                         CellKnowledge(false, before.lastKnownBlocked, before.lastKnownGroundGid)
                     } else {
                         KnowledgeCells.UNKNOWN
                     }
-                    if (before != after) {
+                    val afterMask: Byte = if (rules.retention == TerrainRetention.MEMORY) beforeMask else 0
+                    if (before != after || beforeMask != afterMask) {
                         if (changes == null) changes = ArrayList(dirty.size)
-                        changes.add(KnowledgeCellChange(index, before, after))
-                        if (before.lastKnownBlocked != after.lastKnownBlocked || before.lastKnownGroundGid != after.lastKnownGroundGid) {
+                        changes.add(KnowledgeCellChange(index, before, after, beforeMask, afterMask))
+                        if (before.lastKnownBlocked != after.lastKnownBlocked ||
+                            before.lastKnownGroundGid != after.lastKnownGroundGid ||
+                            beforeMask != afterMask
+                        ) {
                             terrainChanged = true
                         }
                     }
@@ -240,12 +304,21 @@ class PlayerTerrainKnowledge private constructor(
                     val row = index / width
                     val blocked = blocking.isBlocked(col, row)
                     val gid = groundGids[index]
+                    val layerMask: Byte = if (layerBlockMasks != null && index < layerBlockMasks.size) layerBlockMasks[index] else 0
                     val before = cells[index]
-                    if (!before.visible || before.lastKnownBlocked != blocked || before.lastKnownGroundGid != gid) {
+                    val beforeMask = cells.layerBlockMaskAt(index)
+                    if (!before.visible ||
+                        before.lastKnownBlocked != blocked ||
+                        before.lastKnownGroundGid != gid ||
+                        beforeMask != layerMask
+                    ) {
                         val after = CellKnowledge(true, blocked, gid)
                         if (changes == null) changes = ArrayList(dirty.size)
-                        changes.add(KnowledgeCellChange(index, before, after))
-                        if (before.lastKnownBlocked != after.lastKnownBlocked || before.lastKnownGroundGid != after.lastKnownGroundGid) {
+                        changes.add(KnowledgeCellChange(index, before, after, beforeMask, layerMask))
+                        if (before.lastKnownBlocked != after.lastKnownBlocked ||
+                            before.lastKnownGroundGid != after.lastKnownGroundGid ||
+                            beforeMask != layerMask
+                        ) {
                             terrainChanged = true
                         }
                     }
@@ -260,12 +333,17 @@ class PlayerTerrainKnowledge private constructor(
                 val index = prevVisible[i]
                 if (!area.containsIndex(index)) {
                     val before = cells[index]
+                    val beforeMask = cells.layerBlockMaskAt(index)
                     val after = if (rules.retention == TerrainRetention.MEMORY)
                         CellKnowledge(false, before.lastKnownBlocked, before.lastKnownGroundGid) else KnowledgeCells.UNKNOWN
-                    if (before != after) {
+                    val afterMask: Byte = if (rules.retention == TerrainRetention.MEMORY) beforeMask else 0
+                    if (before != after || beforeMask != afterMask) {
                         if (changes == null) changes = ArrayList()
-                        changes.add(KnowledgeCellChange(index, before, after))
-                        if (before.lastKnownBlocked != after.lastKnownBlocked || before.lastKnownGroundGid != after.lastKnownGroundGid) {
+                        changes.add(KnowledgeCellChange(index, before, after, beforeMask, afterMask))
+                        if (before.lastKnownBlocked != after.lastKnownBlocked ||
+                            before.lastKnownGroundGid != after.lastKnownGroundGid ||
+                            beforeMask != afterMask
+                        ) {
                             terrainChanged = true
                         }
                     }
@@ -277,12 +355,21 @@ class PlayerTerrainKnowledge private constructor(
                 val row = index / width
                 val blocked = blocking.isBlocked(col, row)
                 val gid = groundGids[index]
+                val layerMask: Byte = if (layerBlockMasks != null && index < layerBlockMasks.size) layerBlockMasks[index] else 0
                 val before = cells[index]
-                if (!before.visible || before.lastKnownBlocked != blocked || before.lastKnownGroundGid != gid) {
+                val beforeMask = cells.layerBlockMaskAt(index)
+                if (!before.visible ||
+                    before.lastKnownBlocked != blocked ||
+                    before.lastKnownGroundGid != gid ||
+                    beforeMask != layerMask
+                ) {
                     val after = CellKnowledge(true, blocked, gid)
                     if (changes == null) changes = ArrayList()
-                    changes.add(KnowledgeCellChange(index, before, after))
-                    if (before.lastKnownBlocked != after.lastKnownBlocked || before.lastKnownGroundGid != after.lastKnownGroundGid) {
+                    changes.add(KnowledgeCellChange(index, before, after, beforeMask, layerMask))
+                    if (before.lastKnownBlocked != after.lastKnownBlocked ||
+                        before.lastKnownGroundGid != after.lastKnownGroundGid ||
+                        beforeMask != layerMask
+                    ) {
                         terrainChanged = true
                     }
                 }
@@ -331,12 +418,13 @@ class PlayerTerrainKnowledge private constructor(
         area: VisionArea,
         blocking: BlockingGrid,
         groundGids: IntArray,
+        layerBlockMasks: ByteArray? = null,
     ): KnowledgeProjection {
         checkAccess(world)
         val next = PlayerTerrainKnowledge(
             this.world, playerId, width, height, rules, cells, revision, visibleIndices, terrainRevision, lastVisionArea,
         ).also { it.cachedSnapshot = this.cachedSnapshot }
-        val changes = next.updateFromVisionArea(area, blocking, groundGids)
+        val changes = next.updateFromVisionArea(area, blocking, groundGids, layerBlockMasks)
         return KnowledgeProjection(next, changes)
     }
 

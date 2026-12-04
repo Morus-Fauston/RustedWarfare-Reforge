@@ -18,6 +18,7 @@ internal class InGameHudCoordinator(
     private val fontsProvider: () -> UiFontSet?,
     private val hotspotProfiler: LiveHotspotProfiler,
     private val hudEvents: HudEventStream,
+    private val showIdleBuilderBadgeProvider: () -> Boolean = { false },
 ) {
     internal constructor(
         touchControls: Boolean,
@@ -66,6 +67,7 @@ internal class InGameHudCoordinator(
         val hudMenuOpen: Boolean,
         val simPaused: Boolean,
         val canSurrender: Boolean,
+        val showIdleBuilderBadge: Boolean,
         val showTouchDebugBtn: Boolean,
         val debugOpen: Boolean,
         val debugHotspots: Boolean,
@@ -223,6 +225,7 @@ internal class InGameHudCoordinator(
                 simPaused = stepClock.isPaused,
                 activeRate = stepClock.rate,
                 globalBuildPanelOpen = mapInput.globalBuildPanelOpen,
+                showIdleBuilderBadge = showIdleBuilderBadgeProvider(),
             )
         } else null
         val worldW = graphics?.projection?.worldWidth ?: 1000.0
@@ -321,6 +324,7 @@ internal class InGameHudCoordinator(
             hudMenuOpen = hudMenuOpen,
             simPaused = stepClock.isPaused,
             canSurrender = effectiveHudSnap?.canSurrender == true,
+            showIdleBuilderBadge = effectiveHudSnap?.showIdleBuilderBadge == true,
             showTouchDebugBtn = showTouchDebugBtn,
             debugOpen = debugOpen,
             debugHotspots = debugOpen && debugLayerState.showHotspots,
@@ -675,7 +679,7 @@ internal class InGameHudCoordinator(
             mix(if (snap.cargoSection != null) 1 else 0)
             mix(if (snap.stockpileSection != null) 1 else 0)
             val idleBucket = when {
-                snap.idleBuilderCount <= 0 -> 0
+                !snap.showIdleBuilderBadge || snap.idleBuilderCount <= 0 -> 0
                 snap.idleBuilderCount < 10 -> 1
                 snap.idleBuilderCount < 100 -> 2
                 else -> 3

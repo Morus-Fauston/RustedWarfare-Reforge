@@ -374,7 +374,7 @@ internal class InGameHudOverlay(
             systemBarRect = Rectangle(UiTokens.SCREEN_MARGIN, sysY, cx - UiTokens.SCREEN_MARGIN, SYSTEM_BAR_HEIGHT),
         )
         relayoutSpectatorChrome()
-        if (hudSnapshot.idleBuilderCount > 0 && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
+        if (hudSnapshot.showIdleBuilderBadge && hudSnapshot.idleBuilderCount > 0 && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
             val badgeW = measureIdleBuilderBadgeWidth(hudSnapshot.idleBuilderCount, lang)
             val badgeX = cx + 8f
             val maxBadgeRight = layout.sidebarLeft - 8f
@@ -589,7 +589,7 @@ internal class InGameHudOverlay(
         if (showTouchDebugButton) {
             cx += measureSystemCellWidth(UiStrings.get("debugBtn", lang), bodyFont())
         }
-        if (hudSnapshot.idleBuilderCount > 0 && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
+        if (hudSnapshot.showIdleBuilderBadge && hudSnapshot.idleBuilderCount > 0 && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
             val badgeW = measureIdleBuilderBadgeWidth(hudSnapshot.idleBuilderCount, lang)
             val badgeX = cx + 8f
             if (badgeX + badgeW <= maxRightX) {
@@ -654,7 +654,7 @@ internal class InGameHudOverlay(
             list += DrawnAction("pause-resume", btnPauseResume, UiStrings.get("resume", lang), enabled = true)
         }
         if (!snap.menuOpen && !snap.simPaused) {
-            if (snap.idleBuilderCount > 0 && btnIdleBuilders.isVisible && btnIdleBuilders.touchable == Touchable.enabled) {
+            if (snap.showIdleBuilderBadge && snap.idleBuilderCount > 0 && btnIdleBuilders.isVisible && btnIdleBuilders.touchable == Touchable.enabled) {
                 val idleLabel = UiStrings.format("idleBuilders", "N" to snap.idleBuilderCount, language = lang)
                 list += DrawnAction("idle-builder-badge", btnIdleBuilders, idleLabel, enabled = true)
             }
@@ -730,7 +730,7 @@ internal class InGameHudOverlay(
                 debugActive = debugActive,
                 alpha = parentAlpha,
             )
-            if (snap.idleBuilderCount > 0 && btnIdleBuilders.isVisible) {
+            if (snap.showIdleBuilderBadge && snap.idleBuilderCount > 0 && btnIdleBuilders.isVisible) {
                 modalRenderer.drawIdleBuilderBadge(
                     batch = batch,
                     white = white,

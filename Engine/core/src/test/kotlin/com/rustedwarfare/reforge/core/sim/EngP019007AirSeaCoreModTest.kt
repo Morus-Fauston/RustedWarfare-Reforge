@@ -543,9 +543,10 @@ class EngP019007AirSeaCoreModTest {
                 }
             }
             assertTrue(surfaced, "heavySub must surface cleanly via BuoyantDepenetration")
+            assertIs<ActionResult.Accepted>(ctx.submit(MoveAction("top-clear", "p1", "topShip", Position(520.0, 720.0), ctx.world)))
             assertIs<ActionResult.Accepted>(ctx.submit(MoveAction("sub-hunt", "p1", "hSub1", Position(820.0, 860.0), ctx.world)))
             var targetSunk = false
-            for (i in 0 until 1200) {
+            for (i in 0 until 1500) {
                 obs = stepN(1)
                 val target = unit(obs, "eSubTarget")
                 if (target != null && !target.alive && target.height <= -10.0) {

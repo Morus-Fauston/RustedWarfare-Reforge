@@ -99,6 +99,7 @@ data class UserSettings(
     val touchCameraJoystick: Boolean = true,
     val inputControlMode: InputControlMode = InputControlMode.AUTO,
     val healthBarDisplayMode: HealthBarDisplayMode = HealthBarDisplayMode.ON_DEMAND,
+    val showIdleBuilderBadge: Boolean = false,
     val cameraPanSensitivity: Float = 1.0f,
     val cameraZoomSensitivity: Float = 1.0f,
     val windowEdgeScroll: Boolean = true,
@@ -391,6 +392,7 @@ class UserSettingsStore(
                 .add("touchCameraJoystick", s.touchCameraJoystick)
                 .add("inputControlMode", s.inputControlMode.code)
                 .add("healthBarDisplayMode", s.healthBarDisplayMode.code)
+                .add("showIdleBuilderBadge", s.showIdleBuilderBadge)
                 .add("cameraPanSensitivity", roundFloat(s.cameraPanSensitivity))
                 .add("cameraZoomSensitivity", roundFloat(s.cameraZoomSensitivity))
                 .add("windowEdgeScroll", s.windowEdgeScroll)
@@ -503,6 +505,7 @@ class UserSettingsStore(
                     require(v.isString) { "Expected string for 'healthBarDisplayMode'" }
                     HealthBarDisplayMode.fromCodeOrDefault(v.asString(), HealthBarDisplayMode.ON_DEMAND)
                 } ?: HealthBarDisplayMode.ON_DEMAND,
+                showIdleBuilderBadge = optBoolean("showIdleBuilderBadge", false),
                 cameraPanSensitivity = optFloat("cameraPanSensitivity", 1.0f),
                 cameraZoomSensitivity = optFloat("cameraZoomSensitivity", 1.0f),
                 windowEdgeScroll = optBoolean("windowEdgeScroll", true),

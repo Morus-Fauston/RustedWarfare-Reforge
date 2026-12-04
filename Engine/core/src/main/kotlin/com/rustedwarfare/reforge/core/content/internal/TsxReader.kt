@@ -9,7 +9,7 @@ import org.w3c.dom.Element
 
 internal object TsxReader {
     private val blockingProperties = setOf(
-        "trees", "tree", "large-rock", "cliff", "large-cliff",
+        "trees", "large-rock", "cliff", "large-cliff",
         "small-cliff", "cliff-soft", "lava", "lava-cliff", "block-land",
     )
     private val defaultWaterImageNames = setOf("shallowwater.png", "water.png", "deepwater.png")
@@ -194,17 +194,17 @@ internal object TsxReader {
                     }
                     "team" -> teamValue = propertyValue.trim().takeIf { it.isNotEmpty() }
                     "type" -> variantType = propertyValue.trim().takeIf { it.isNotEmpty() }
-                    "randomRotate", "showFog", "small-rock" -> Unit
+                    "randomRotate", "showFog", "small-rock", "tree" -> Unit
                     in blockingProperties -> {
-                        if (propertyName == "trees" || propertyName == "tree") {
+                        if (propertyName == "trees") {
                             trees.add(id)
                         }
                         blocked.add(id)
                         if (propertyName == "lava" || propertyName == "lava-cliff") lava.add(id)
-                        if (propertyName in setOf("trees", "tree", "large-rock", "large-cliff", "lava", "lava-cliff", "block-land")) {
+                        if (propertyName in setOf("trees", "large-rock", "large-cliff", "lava", "lava-cliff", "block-land")) {
                             hoverBlocked.add(id)
                         }
-                        if (propertyName in setOf("trees", "tree", "large-rock", "lava", "lava-cliff", "block-land")) {
+                        if (propertyName in setOf("trees", "large-rock", "lava", "lava-cliff", "block-land")) {
                             overCliffBlocked.add(id)
                         }
                     }

@@ -18,7 +18,7 @@ internal class FogKnowledgeState(
     fun isUnknownBaseCell(baseCol: Int, baseRow: Int): Boolean {
         if (baseCol !in 0 until snapshot.width || baseRow !in 0 until snapshot.height) return false
         if (fixedKnown.isNotEmpty() && (baseCol to baseRow) in fixedKnown) return false
-        return snapshot.cell(baseCol, baseRow).isUnknownForMovement(movementType)
+        return snapshot.isUnknownForMovement(baseCol, baseRow, movementType)
     }
 
     fun withFixedKnown(extraKnown: Set<Pair<Int, Int>>): FogKnowledgeState =
@@ -494,8 +494,12 @@ class PlanningTerrain private constructor(
         current.forEachTerrainChangeFrom(previous) { index, knowledge ->
             val col = index % widthTiles
             val row = index / widthTiles
-            val blocked = knowledge.movementBlocked(movementType, tileSets) ||
-                (fixedBlocked != null && (col to row) in fixedBlocked)
+            val layerMask = current.layerBlockMaskAt(index)
+            val blocked = (if (com.rustedwarfare.reforge.core.knowledge.TerrainLayerBlockMask.hasMask(layerMask)) {
+                com.rustedwarfare.reforge.core.knowledge.TerrainLayerBlockMask.isBlocked(layerMask, movementType)
+            } else {
+                knowledge.movementBlocked(movementType, tileSets)
+            }) || (fixedBlocked != null && (col to row) in fixedBlocked)
             val curBlocked = editor?.get(index) ?: isBlocked(col, row)
             if (blocked != curBlocked) {
                 val ed = editor ?: TopologyBitMask.CowEditor(baseOrSubdividedMaskCopy()).also { editor = it }
@@ -642,7 +646,7 @@ class PlanningTerrain private constructor(
             val w = snapshot.width
             val total = w * snapshot.height
             val blockedBits = TopologyBitMask.build(total) { idx ->
-                snapshot.cell(idx % w, idx / w).movementBlocked(movementType, tileSets)
+                snapshot.movementBlockedAt(idx, movementType, tileSets)
             }
             return PlanningTerrain(
                 w, snapshot.height, tileWidth, tileHeight, blockedBits, Unit,
@@ -669,8 +673,26 @@ private fun MovementType.usesGroundRulesInKnowledge(): Boolean =
 
 /** Authorized memory plus public tile semantics only; absent GIDs retain unknown-cell exploration. */
 internal fun KnowledgeSnapshot.movementBlocked(column: Int, row: Int, type: MovementType,
-                                               tileSets: List<TileSetDefinition>): Boolean =
-    cell(column, row).movementBlocked(type, tileSets)
+                                               tileSets: List<TileSetDefinition>): Boolean {
+    val mask = layerBlockMask(column, row)
+    if (com.rustedwarfare.reforge.core.knowledge.TerrainLayerBlockMask.hasMask(mask)) {
+        return com.rustedwarfare.reforge.core.knowledge.TerrainLayerBlockMask.isBlocked(mask, type)
+    }
+    return cell(column, row).movementBlocked(type, tileSets)
+}
+
+internal fun KnowledgeSnapshot.movementBlockedAt(index: Int, type: MovementType,
+                                                 tileSets: List<TileSetDefinition>): Boolean {
+    val mask = layerBlockMaskAt(index)
+    if (com.rustedwarfare.reforge.core.knowledge.TerrainLayerBlockMask.hasMask(mask)) {
+        return com.rustedwarfare.reforge.core.knowledge.TerrainLayerBlockMask.isBlocked(mask, type)
+    }
+    return cellAt(index).movementBlocked(type, tileSets)
+}
+
+internal fun KnowledgeSnapshot.isUnknownForMovement(column: Int, row: Int, type: MovementType): Boolean =
+    if (com.rustedwarfare.reforge.core.knowledge.TerrainLayerBlockMask.hasMask(layerBlockMask(column, row))) false
+    else cell(column, row).isUnknownForMovement(type)
 
 internal fun CellKnowledge.movementBlocked(type: MovementType, tileSets: List<TileSetDefinition>): Boolean =
     if (type == MovementType.WATER) lastKnownGroundGid?.let { tileSets.waterBlocked(it) } ?: false

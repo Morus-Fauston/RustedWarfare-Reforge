@@ -25,6 +25,7 @@ internal data class CollisionBoxDrawing(
     val route: List<Position>,
     val target: Position?,
     val stalledHighlight: Boolean,
+    val showHeadingArrow: Boolean = true,
 )
 
 /**
@@ -108,30 +109,33 @@ internal object CollisionBoxView {
         projection: MapProjection,
         screen: (Position) -> Position,
     ): CollisionBoxDrawing {
+        val heightOffset = unit.height
+        fun bodyScreen(point: Position) = screen(Position(point.x, point.y - heightOffset))
         val speed = hypot(unit.velocityVector.x, unit.velocityVector.y)
         val velocityTip = if (speed > 1e-3) {
-            screen(Position(
+            bodyScreen(Position(
                 unit.center.x + unit.velocityVector.x * VELOCITY_ARROW_SECONDS,
                 unit.center.y + unit.velocityVector.y * VELOCITY_ARROW_SECONDS,
             ))
         } else null
         val guidanceTip = unit.guidanceDirection?.let { dir ->
             val len = unit.boundingRadius + GUIDANCE_ARROW_EXTRA_WORLD
-            screen(Position(unit.center.x + dir.x * len, unit.center.y + dir.y * len))
+            bodyScreen(Position(unit.center.x + dir.x * len, unit.center.y + dir.y * len))
         }
         return CollisionBoxDrawing(
             unitId = unit.unitId,
-            center = screen(unit.center),
-            corners = unit.hullCorners.map(screen),
+            center = bodyScreen(unit.center),
+            corners = unit.hullCorners.map(::bodyScreen),
             bound = unit.boundingRadius * projection.scale,
-            bufferCorners = unit.bufferCorners.map(screen),
+            bufferCorners = unit.bufferCorners.map(::bodyScreen),
             bufferRadius = unit.bufferRadius?.let { it * projection.scale },
-            headingTip = screen(unit.headingTip),
+            headingTip = bodyScreen(unit.headingTip),
             velocityTip = velocityTip,
             guidanceTip = guidanceTip,
             route = unit.route.map(screen),
             target = unit.target?.let(screen),
             stalledHighlight = unit.stalledHighlight,
+            showHeadingArrow = unit.showHeadingArrow,
         )
     }
 
@@ -240,7 +244,9 @@ internal object CollisionBoxView {
                         if (!plan.drawHardHullAndArrow) continue
                         val innerColor = if (plan.stalledHighlight) STALLED_COLOR else HARD_HULL_COLOR
                         drawOutlinedHardHull(shapes, body, innerColor)
-                        drawOutlinedExteriorArrow(shapes, body, innerColor)
+                        if (body.showHeadingArrow) {
+                            drawOutlinedExteriorArrow(shapes, body, innerColor)
+                        }
                     }
                 } finally {
                     shapes.end()

@@ -51,7 +51,9 @@ data class UnitAppearance(val displayRadius: Double, val imagePath: Path, val im
     val rotatedAmphibiousImages: Set<UnitImageSlot> = emptySet(),
     val directionalShield: Boolean = false,
     val projectileImages: Map<String, Path> = emptyMap(),
-    val arms: List<ArmAttachmentAppearance> = emptyList()) {
+    val arms: List<ArmAttachmentAppearance> = emptyList(),
+    val imageOffsetY: Double = 0.0,
+    val hoverBodyUsesUnitHeading: Boolean = false) {
 
     data class ArmAttachmentAppearance(
         val x: Double,
@@ -364,6 +366,11 @@ class SandboxRenderResources private constructor(
                             unit.mech?.kind == com.rustedwarfare.reforge.core.content.MechKind.FOUR_LEGGED -> ImageLogicalSize(16, 68)
                         unit.mech?.kind == com.rustedwarfare.reforge.core.content.MechKind.SIX_LEGGED -> ImageLogicalSize(10, 68)
                         else -> null
+                    },
+                    imageOffsetY = unit.imageOffsetY,
+                    hoverBodyUsesUnitHeading = unit.movement.type == com.rustedwarfare.reforge.core.content.MovementType.HOVER && run {
+                        val firstWeapon = unit.combat?.namedWeapons?.ordered?.firstOrNull()
+                        if (firstWeapon != null) !firstWeapon.canShoot else unit.combat == null
                     })
             }), Collections.unmodifiableMap(scenario.players.associate { it.playerId to it.teamId }),
             Collections.unmodifiableList(scenario.map.visualLayers),

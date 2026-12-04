@@ -368,6 +368,7 @@ class SimulationContext internal constructor(
                     rules,
                     currentScenario.map.blocking,
                     currentScenario.map.groundGids,
+                    currentScenario.map.staticLayerBlockMasks,
                 )
             }
             knowledgeStores = pending
@@ -571,6 +572,10 @@ class SimulationContext internal constructor(
 
     fun observeSpectatorScoreboard(world: WorldHandle): List<SpectatorPlayerSummary> =
         observations.observeSpectatorScoreboard(world)
+
+    /** Authoritative net credits-per-second income for a single authorized player (`ENG-TEST015-002`). */
+    fun observePlayerIncomePerSecond(world: WorldHandle, playerId: String): Double =
+        observations.observePlayerIncomePerSecond(world, playerId)
 
     internal fun projectorCacheHitsForTest(playerId: String): Long = observations.projectorCacheHitsForTest(playerId)
 

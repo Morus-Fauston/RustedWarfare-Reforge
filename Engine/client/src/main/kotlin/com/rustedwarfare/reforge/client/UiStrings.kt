@@ -612,6 +612,7 @@ object UiStrings {
         "settings.healthBarMode" to "血条显示",
         "settings.healthBarMode.onDemand" to "按需",
         "settings.healthBarMode.always" to "始终",
+        "settings.showIdleBuilderBadge" to "空闲建造者提示",
     )
 
     private val tableEn: Map<String, String> = mapOf(
@@ -1190,6 +1191,7 @@ object UiStrings {
         "settings.healthBarMode" to "Health Bars",
         "settings.healthBarMode.onDemand" to "On Demand",
         "settings.healthBarMode.always" to "Always",
+        "settings.showIdleBuilderBadge" to "Idle Builder Badge",
     )
 
     /** Returns the exact registered translation for [key] in [language], or `null` if unregistered. */

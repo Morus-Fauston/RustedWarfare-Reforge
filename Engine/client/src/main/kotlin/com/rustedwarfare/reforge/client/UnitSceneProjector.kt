@@ -163,12 +163,16 @@ object UnitSceneProjector {
         return FlightUnitFrame(unit.unitId, x, y, bodyRotation, x, rotorY, rotorRotation, unit.alive && unit.height > 0.0)
     }
 
-    fun projectHoverUnit(unit: UnitObservation, projection: MapProjection): HoverUnitFrame? {
+    fun projectHoverUnit(
+        unit: UnitObservation,
+        projection: MapProjection,
+        useUnitHeading: Boolean = false,
+    ): HoverUnitFrame? {
         if (unit.hoverPose == null) return null
         val centerY = unit.position.y - displayedVerticalShift(unit)
         val bx = projection.x(unit.position.x)
         val by = projection.y(centerY)
-        val rot = -unit.turretHeading.toFloat()
+        val rot = -(if (useUnitHeading) unit.heading else unit.turretHeading).toFloat()
         val sx = projection.x(unit.position.x)
         val sy = projection.y(unit.position.y)
         if (!bx.isFinite() || !by.isFinite() || !rot.isFinite() || !sx.isFinite() || !sy.isFinite()) return null
@@ -414,7 +418,7 @@ object UnitSceneProjector {
             }
             val flight = projectFlightUnit(unit, projection)
             val water = projectWaterUnit(unit, projection)
-            val hover = projectHoverUnit(unit, projection)
+            val hover = projectHoverUnit(unit, projection, useUnitHeading = definition.hoverBodyUsesUnitHeading)
             val mech = projectMechUnit(unit, projection, definition, mainBodyWeapon)
             if (unit.alive && unit.flightPose != null && flight == null) continue
             if (unit.waterPose != null && water == null) continue
@@ -441,12 +445,23 @@ object UnitSceneProjector {
 
             val bodySlot = if (!unit.alive && definition.deadImagePath != null) UnitImageSlot.DEAD else UnitImageSlot.BODY
             val imageHeading = jetHeading?.let { definition.amphibiousImageHeading(bodySlot, it) } ?: unit.heading
-            val bodyX = flight?.bodyX ?: mech?.bodyX ?: water?.bodyX ?: hover?.bodyX
+            val rawBodyX = flight?.bodyX ?: mech?.bodyX ?: water?.bodyX ?: hover?.bodyX
                 ?: projection.x(heightAdjustedCenter?.x ?: unit.position.x)
-            val bodyY = flight?.bodyY ?: mech?.bodyY ?: water?.bodyY ?: hover?.bodyY
+            val rawBodyY = flight?.bodyY ?: mech?.bodyY ?: water?.bodyY ?: hover?.bodyY
                 ?: projection.y(heightAdjustedCenter?.y ?: unit.position.y)
             val bodyRotation = flight?.bodyRotation ?: mech?.rotation ?: water?.bodyRotation ?: hover?.rotation
                 ?: -imageHeading.toFloat()
+            val bodyX: Float
+            val bodyY: Float
+            if (definition.imageOffsetY != 0.0) {
+                val worldOffset = definition.imageOffsetY * definition.imageScale
+                val rad = Math.toRadians(-bodyRotation.toDouble())
+                bodyX = rawBodyX + (sin(rad) * worldOffset * projection.scale).toFloat()
+                bodyY = rawBodyY + (cos(rad) * worldOffset * projection.scale).toFloat()
+            } else {
+                bodyX = rawBodyX
+                bodyY = rawBodyY
+            }
 
             val shadows = if (!submerged && definition.shadowImagePath != null) {
                 val list = ArrayList<ProjectedShadow>(2)

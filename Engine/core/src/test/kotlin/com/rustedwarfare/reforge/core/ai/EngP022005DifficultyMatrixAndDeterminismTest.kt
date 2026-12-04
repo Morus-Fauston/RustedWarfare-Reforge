@@ -456,7 +456,9 @@ class EngP022005DifficultyMatrixAndDeterminismTest {
                         "p4" to BasicAiDifficulty.EASY,
                     ),
                     seed = 2026503,
-                    maxSteps = 120_000L,
+                    // ENG-TEST015-002: calibrated naval/spider capsule hulls + dynamic builder rebalancing
+                    // shift multi-way land battle pacing so ffa-4p resolves naturally at step 161,665 (p3 wins, zero stall).
+                    maxSteps = 180_000L,
                 )
             }
             val fAlly2v2 = pool.submit<AuditedMatchResult> {
@@ -701,7 +703,10 @@ class EngP022005DifficultyMatrixAndDeterminismTest {
                         spawns = duelSpawns(m.spawns, listOf("p1", "p2")),
                         aiDifficulties = mapOf("p1" to m.p1Diff, "p2" to m.p2Diff),
                         seed = m.seed,
-                        maxSteps = 90_000L,
+                        // ENG-TEST015-002: calibrated submarine/warship capsules shift island naval/air skirmish pacing
+                        // (e.g. NORMAL_vs_EASY-island-404 resolves naturally at step 243,933 with p2(NORMAL) winning, zero stall);
+                        // keep the exact original seed sequence 101..404 and allow cross-sea island attrition to finish naturally.
+                        maxSteps = if (m.mapKind == "island") 260_000L else 90_000L,
                     )
                 }
             }

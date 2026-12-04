@@ -295,6 +295,37 @@ class MapDefinition private constructor(
         else -> blocking
     }
 
+    /**
+     * Precomputed per-cell static blocking bitmask across all grounded movement types
+     * (`Ground` + `Items` + `PathingOverride` merged) for zero-allocation fog-of-war terrain knowledge
+     * projection (`ENG-TEST015-002`).
+     *
+     * Bidirectional bit-layout contract: MUST stay identical to `TerrainLayerBlockMask`
+     * (`Engine/core/.../core/knowledge/PlayerTerrainKnowledge.kt`):
+     * bit 0 = LAND, bit 1 = WATER, bit 2 = HOVER, bit 3 = OVER_CLIFF, bit 4 = OVER_CLIFF_WATER,
+     * bit 5 = MASK_PRESENT. Kept in `content` without depending on `knowledge` to preserve package DAG.
+     */
+    val staticLayerBlockMasks: ByteArray by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val total = widthTiles * heightTiles
+        if (total <= 0) return@lazy ByteArray(0)
+        val landGrid = blocking
+        val waterGrid = waterBlocking
+        val hoverGrid = hoverBlocking
+        val overCliffGrid = overCliffBlocking
+        val overCliffWaterGrid = overCliffWaterBlocking
+        ByteArray(total) { index ->
+            val col = index % widthTiles
+            val row = index / widthTiles
+            var mask = 1 shl 5 // LAYER_MASK_PRESENT
+            if (landGrid.isBlocked(col, row)) mask = mask or (1 shl 0)
+            if (waterGrid.isBlocked(col, row)) mask = mask or (1 shl 1)
+            if (hoverGrid.isBlocked(col, row)) mask = mask or (1 shl 2)
+            if (overCliffGrid.isBlocked(col, row)) mask = mask or (1 shl 3)
+            if (overCliffWaterGrid.isBlocked(col, row)) mask = mask or (1 shl 4)
+            mask.toByte()
+        }
+    }
+
     /** True when cell `(col, row)` explicitly blocks building placement (`blockBuildings` tile property). */
     fun isBuildingBlocked(col: Int, row: Int): Boolean {
         if (col !in 0 until widthTiles || row !in 0 until heightTiles) return true

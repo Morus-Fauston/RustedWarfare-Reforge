@@ -90,10 +90,11 @@ object CompositeUnitIconBuilder {
             }
         }
 
-        // 2. BODY（第 0 帧主体）
+        // 2. BODY（第 0 帧主体，与战场 UnitSceneProjector 保持同一 imageOffsetY 渲染偏移语义）
         loadImage(definition.imagePath, definition.totalFrames)?.let { buf ->
             val size = definition.drawSize(UnitImageSlot.BODY, buf.width, buf.height)
-            layers += CompositeLayer(buf, 0.0, 0.0, size.width, size.height)
+            val bodyOffsetY = -definition.imageOffsetY * definition.imageScale
+            layers += CompositeLayer(buf, 0.0, bodyOffsetY, size.width, size.height)
         }
 
         // 3. ARM1 / ARM2（核弹井/反核井闭合门）

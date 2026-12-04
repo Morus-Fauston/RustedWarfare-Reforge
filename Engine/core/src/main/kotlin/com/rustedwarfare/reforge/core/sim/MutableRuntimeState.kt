@@ -83,6 +83,7 @@ internal data class BuilderRuntime(
     var productionSide: Boolean = false,
     var factoryRally: Position? = null,
     var autoRecruitCooldownUntilStep: Long = -1L,
+    var autoRebalanceCooldownUntilStep: Long = -1L,
     var touchdownYieldWaitStartStep: Long = -1L,
     var touchdownYieldWaitBlueprintId: String? = null,
     var autoUpgradeChain: List<String> = emptyList(),
@@ -651,6 +652,13 @@ internal data class MutableUnit(
         set(value) {
             if (builderRuntime == null && value < 0L) return
             ensureBuilder().autoRecruitCooldownUntilStep = value
+        }
+
+    var autoRebalanceCooldownUntilStep: Long
+        get() = builderRuntime?.autoRebalanceCooldownUntilStep ?: -1L
+        set(value) {
+            if (builderRuntime == null && value < 0L) return
+            ensureBuilder().autoRebalanceCooldownUntilStep = value
         }
 
     var touchdownYieldWaitStartStep: Long

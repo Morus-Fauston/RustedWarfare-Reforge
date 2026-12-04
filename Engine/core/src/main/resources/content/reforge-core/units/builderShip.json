@@ -45,7 +45,7 @@
     "linearThrottle": true,
     "reverseSpeedPercentage": 0.55,
     "collisionShape": "capsule",
-    "collisionLength": 36,
-    "collisionWidth": 14
+    "collisionLength": 28,
+    "collisionWidth": 16
   }
 }

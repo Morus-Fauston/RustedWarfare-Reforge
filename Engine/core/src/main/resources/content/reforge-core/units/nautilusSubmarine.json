@@ -44,7 +44,10 @@
     "turnAcceleration": 0.05,
     "targetHeight": -8,
     "targetHeightDrift": 0.1,
-    "heightChangeRate": 0.005
+    "heightChangeRate": 0.005,
+    "collisionShape": "capsule",
+    "collisionLength": 86,
+    "collisionWidth": 34
   },
   "actions": [
     {

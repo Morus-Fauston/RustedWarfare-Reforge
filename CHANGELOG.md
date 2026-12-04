@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.8.25 (2026-12-05 05:37)
+
+### 优化
+
+- **像素级校准 14 个海军/潜艇/蜘蛛/移动炮塔碰撞箱并落地声明式 `graphics.imageOffsetY`**：将 5 组原圆形大单位升级为贴身胶囊（`nautilusSubmarine` 三态 `86×34`、`heavySub` `56×26`、`attackSubmarine` `40×12`、`experimentalSpider` `82×56`、`modularSpider` `106×76`），校准 6 艘战舰胶囊（`heavyMissileShip` `82×38`、`battleShip` `68×17`、`heavyAAShip` `68×26`、`missileShip` `32×16`、`builderShip` `28×16`、`experiementalCarrier` `140×44`），收紧 `mechBunker`（`r=21`、`displayRadius=21`，保持 `mechBunkerDeployed` `23`）；新增 `UnitDefinition.imageOffsetY` / `CoreUnitContentReader` 解析并在 `UnitSceneProjector` 与 `CompositeUnitIconBuilder` 同步应用，为 `experiementalCarrier` 配置 `imageOffsetY = -8.0` 并同步平移 7 门顶层未挂载炮塔 `y`（`-8.8`）使船体视觉中心、炮座与碰撞箱完全对齐。
+- **局内 HUD 精简与多工程队动态负载均衡**：默认隐藏左上角空闲建造者徽标（`UserSettings.showIdleBuilderBadge = false`，设置页「画面 / VIDEO」提供开关且 `.` 快捷键独立保留）；侧栏资金栏基于共享权威真源 `WorldObservationBuilder.observePlayerIncomePerSecond` 实时展示 `+$xx/s`（支持宽余额自动紧凑与防重叠且颜色与 `roundToInt()` 严格对齐）；`BlueprintWorkScheduler` 新增 Phase 5a/5b 动态均衡重分配与 30 步防抖冷却，仅抽调纯自动派工且单任务的建造者（含 `bp-auto:` 蓝图与落地后转换的 `CONSTRUCT` 及 `site-auto:`），错峰排建自动由 `3-0-0` 动态分流为 `1-1-1`，严格保护手动下单、右键加急、Shift 多任务队列、警戒与攻击指令。
+
+### 修复
+
+- **F3+B 碰撞箱高度同步、双足机甲误导箭头消除与战斗工程师转向修复**：`CollisionBoxView` 按 `-unit.height` 同步偏移单位中心、主轮廓、缓冲层与朝向/速度/引导箭头（地面路线保持地平面），彻底解决空军高空飞行与潜艇潜航时碰撞框悬浮或滞留水面问题；`DiagnosticSceneProjector` 通过 `showHeadingArrow` 零硬编码隐藏全部圆形机甲/`mechEngineer`/`mechBunker` 误导性方向小三角，保留胶囊单位与普通载具箭头；`UnitSceneProjector` 新增 `hoverBodyUsesUnitHeading`，修复 `combatEngineer` 等无主开火炮塔悬浮单位车身不随航向旋转的问题。
+- **移出单数 `"tree"` 硬阻挡并统一有雾多层寻路与硬碰撞**：`TsxReader` 仅将单数 `"tree"` 移入 NO-OP 装饰分支，保留复数 `"trees"` 与 `unit="tree"` 全层硬阻挡；在保持 `CellKnowledge` 三字段 100% 兼容前提下，为 `MapDefinition` / `KnowledgeCells` / `PlayerTerrainKnowledge` / `PlanningTerrain` 新增按需分配的多层静态阻挡位图投影（`staticLayerBlockMasks`），将已探明格的 `Ground` + `Items` + `PathingOverride` 阻挡无泄密同步至有雾寻路层，未探明黑雾格保持未知零透视。
+
+### 技术
+
+- 新增 `EngTest015002CollisionTerrainAndSchedulerTest`（6 项核心回归，含落地 `bp-auto:` `CONSTRUCT` 动态重分配与手动加急免疫）、`EngTest015002F3BHeightHeadingAndHudTest`（3 项客户端回归，已登记入公开套件）与 `@Tag("gl-visual")` 真 GL 采集用例 `EngTest015002GlCollisionAndHudVisualCaptureTest`；同步更新 `EngP019006LandMechCoreModTest`（`mechBunker r=21`）、`EngP019007AirSeaCoreModTest`（上浮排挤后清路）与 `EngP022005DifficultyMatrixAndDeterminismTest`（保留全量原种子 `101..404` 零替换，`ffa-4p` `step=161,665` 与 `NORMAL_vs_EASY-island-404` `step=243,933` 均自然完赛，陆图保持 `90_000L`、海岛梯度 `260_000L`、`ffa-4p` `180_000L`）；
+- 通过 `:core:test` 全量、`:client:test` 全量、`:pc:test` 全量（0 失败 0 跳过）、`test_public_check.py`（31/31 防漏登守卫）、`quick_test.py --dev-ab`（15/15 零漂移）、双根 `workspace_layout.py`、独立视觉审阅 `batch-04`（Steam 原版资源包 9 张 1920×1080 真 GL 原图，`APPROVED`，0 Blocking / 0 Advisory）及独立非作者代码整审定向复核 `APPROVE`（0 Blocking / 0 Advisory）；`Engine/core/navigation` 运动逻辑零修改。
+
+---
+
 ## v0.8.24 (2026-12-05 03:53)
 
 ### 修复

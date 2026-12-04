@@ -58,10 +58,13 @@ internal class HudSidebarRenderer(
 
         val cr = layout.creditsRect
         val padH = UiTokens.SIDEBAR_PAD_H
+        val fundsLabel = UiStrings.get("funds", snap.language)
         drawPrimitives.drawTextLeft(
-            batch, smallFont(), UiStrings.get("funds", snap.language),
+            batch, smallFont(), fundsLabel,
             cr.x + padH, cr.y + cr.height * 0.5f, colors.dim, alpha,
         )
+        glyphLayout.setText(smallFont(), fundsLabel)
+        val fundsLabelRightX = cr.x + padH + glyphLayout.width
         val creditsRightX = if (snap.hasAliveBuilder) {
             val btnSize = 24f
             val bx = cr.x + cr.width - padH - btnSize
@@ -84,7 +87,7 @@ internal class HudSidebarRenderer(
                 val fg = if (snap.globalBuildPanelOpen) colors.well else colors.dim
                 drawPrimitives.drawTextCenter(batch, countMonoFont(), "B", bx + btnSize * 0.5f, by + btnSize * 0.5f, fg, alpha)
             }
-            bx - 8f
+            bx - 6f
         } else {
             cr.x + cr.width - padH
         }
@@ -93,10 +96,49 @@ internal class HudSidebarRenderer(
             snap.creditsText.firstOrNull()?.isDigit() == true
         val creditsFont = if (isNumericCredits) creditsMonoFont() else titleFont()
         val creditsColor = if (isNumericCredits) colors.text else colors.amber
-        drawPrimitives.drawTextRight(
-            batch, creditsFont, snap.creditsText,
-            creditsRightX, cr.y + cr.height * 0.5f + 1f, creditsColor, alpha,
-        )
+        val cy = cr.y + cr.height * 0.5f + 1f
+        val incRate = snap.incomePerSecond
+        val fullIncText = if (isNumericCredits) snap.incomeText?.takeIf { it.isNotBlank() } else null
+        if (fullIncText != null && incRate != null) {
+            val incFont = smallMonoFont()
+            val roundedInc = kotlin.math.round(incRate).toInt()
+            val incColor = when {
+                roundedInc > 0 -> colors.value
+                roundedInc < 0 -> colors.amber
+                else -> colors.dim
+            }
+            glyphLayout.setText(creditsFont, snap.creditsText)
+            val creditsW = glyphLayout.width
+            val minLeftX = fundsLabelRightX + 6f
+            val gap = 4f
+            glyphLayout.setText(incFont, fullIncText)
+            val fullIncW = glyphLayout.width
+            val chosenIncText: String?
+            val chosenIncW: Float
+            if (creditsRightX - fullIncW - gap - creditsW >= minLeftX) {
+                chosenIncText = fullIncText
+                chosenIncW = fullIncW
+            } else {
+                val compactInc = HudSidebarProjection.formatIncomePerSecond(incRate, compact = true)
+                glyphLayout.setText(incFont, compactInc)
+                val compactW = glyphLayout.width
+                if (creditsRightX - compactW - gap - creditsW >= minLeftX) {
+                    chosenIncText = compactInc
+                    chosenIncW = compactW
+                } else {
+                    chosenIncText = null
+                    chosenIncW = 0f
+                }
+            }
+            if (chosenIncText != null) {
+                drawPrimitives.drawTextRight(batch, incFont, chosenIncText, creditsRightX, cy, incColor, alpha)
+                drawPrimitives.drawTextRight(batch, creditsFont, snap.creditsText, creditsRightX - chosenIncW - gap, cy, creditsColor, alpha)
+            } else {
+                drawPrimitives.drawTextRight(batch, creditsFont, snap.creditsText, creditsRightX, cy, creditsColor, alpha)
+            }
+        } else {
+            drawPrimitives.drawTextRight(batch, creditsFont, snap.creditsText, creditsRightX, cy, creditsColor, alpha)
+        }
 
         val chips = snap.typeChips
         val chipsRect = layout.typeChipsRect
