@@ -1,5 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
+import org.junit.jupiter.api.Tag
+
 import com.badlogic.gdx.ApplicationAdapter
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
@@ -31,6 +33,7 @@ import kotlin.test.assertTrue
  * 4. Android touch mode (virtual joystick + 3 pinned empty touch group slots + no desktop hotkey badges).
  * 5. Android external KB/Mouse hot-swap (zero touch controls, hidden joystick/empty slots, restored desktop hotkeys).
  */
+@Tag("gl-visual")
 class EngP024009GlSpectatorAndFeelCaptureTest {
 
     private fun saveCurrentFramebufferPng(target: Path, width: Int, height: Int) {

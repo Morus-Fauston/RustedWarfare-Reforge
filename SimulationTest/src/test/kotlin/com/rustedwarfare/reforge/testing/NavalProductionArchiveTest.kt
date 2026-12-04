@@ -11,8 +11,8 @@ import kotlinx.serialization.json.*
 import kotlin.test.*
 
 class NavalProductionArchiveTest {
-    @Test fun normal_ini_production_archive_preserves_and_compares_every_intermediate_gameplay_field() {
-        verifyNavalProductionFormatArchive("ini", javaClass)
+    @Test fun normal_json_production_archive_preserves_and_compares_every_intermediate_gameplay_field() {
+        verifyNavalProductionFormatArchive("json", javaClass)
     }
 }
 

@@ -31,8 +31,8 @@ class PhaseSixASandboxTest {
         }
     }
 
-    @Test fun both_normal_starts_share_the_catalogue_in_ini_format() {
-        verifyPhaseSixANormalStartsShareCatalogue("ini")
+    @Test fun both_normal_starts_share_the_catalogue_in_json_format() {
+        verifyPhaseSixANormalStartsShareCatalogue("json")
     }
 }
 

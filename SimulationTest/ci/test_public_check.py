@@ -673,7 +673,7 @@ class PublicSelectionTest(unittest.TestCase):
         from public_check import REPO, plan_suite
         plan=_CACHED_PRODUCTION_COMBAT_PR
         all_plan=plan_suite(REPO, 'production-combat', 'pr', _CACHED_REPO_SOURCE_NAMES, all_formats=True)
-        for module,name in [('core','core.sim.AaBeamAdmissionTest'),('client','client.AaBeamPresentationTest'),
+        for module,name in [('core','core.sim.AaBeamBehaviorAndCombatTest'),('client','client.AaBeamClientAndSandboxTest'),
                             ('pc','pc.AaBeamOriginalProfileTest')]:
             self.assertIn('com.rustedwarfare.reforge.'+name,plan['tests'][module])
         cases={row['id']:row for row in plan['scenarios']}
@@ -926,6 +926,77 @@ class PublicSelectionTest(unittest.TestCase):
             self.assertNotIn('timeoutMs', seen_by_name['short-core'][1])
             self.assertEqual(['--timeout-ms', '600000'], seen_by_name['long-core'][0][-2:])
             self.assertEqual(600_000, seen_by_name['long-core'][1]['timeoutMs'])
+
+    def test_all_jvm_and_tool_tests_are_registered_in_public_suites_specialist_or_gl_visual(self):
+        import re
+        from public_batch import SUITES
+        from public_check import REPO
+
+        suites_dir = REPO / 'SimulationTest/public/suites'
+        registered_jvm = set()
+        registered_py = set()
+        for suite_name in SUITES:
+            manifest = json.loads((suites_dir / f'{suite_name}.json').read_text(encoding='utf8'))
+            for mod, classes in manifest.get('tests', {}).items():
+                for cls in classes:
+                    registered_jvm.add((mod, cls))
+            registered_py.update(manifest.get('pythonTests', []))
+
+        specialist_doc = json.loads((REPO / 'SimulationTest/public/specialist-entries.json').read_text(encoding='utf8'))
+        specialist_jvm = set()
+        specialist_py = set()
+        for entry in specialist_doc.get('entries', []):
+            for mod, classes in entry.get('classes', {}).items():
+                for cls in classes:
+                    specialist_jvm.add((mod, cls))
+            for token in entry.get('commandTemplate', []):
+                if isinstance(token, str) and token.endswith('.py'):
+                    specialist_py.add(token)
+
+        mod_roots = {
+            'core': REPO / 'Engine/core/src/test/kotlin',
+            'client': REPO / 'Engine/client/src/test/kotlin',
+            'pc': REPO / 'Engine/pc/src/test/kotlin',
+            'tools': REPO / 'SimulationTest/src/test/kotlin',
+        }
+        discovered = {}
+        gl_tagged = set()
+        for mod, mroot in mod_roots.items():
+            for path in sorted(mroot.rglob('*.kt')):
+                if not (path.name.endswith('Test.kt') or path.name.endswith('Retest.kt')):
+                    continue
+                text = path.read_text(encoding='utf8')
+                pkg_m = re.search(r'^package\s+([\w.]+)', text, re.M)
+                cls_m = re.search(r'^(?:internal\s+)?class\s+(\w+)', text, re.M)
+                if not pkg_m or not cls_m:
+                    continue
+                fqcn = f'{pkg_m.group(1)}.{cls_m.group(1)}'
+                discovered[(mod, fqcn)] = path.relative_to(REPO).as_posix()
+                if '@Tag("gl-visual")' in text:
+                    gl_tagged.add((mod, fqcn))
+
+        stale_public = sorted(registered_jvm - set(discovered))
+        stale_specialist = sorted(specialist_jvm - set(discovered))
+        orphans = sorted(set(discovered) - registered_jvm - specialist_jvm - gl_tagged)
+        self.assertEqual([], stale_public, f'Stale JVM classes in public suites: {stale_public}')
+        self.assertEqual([], stale_specialist, f'Stale JVM classes in specialist-entries.json: {stale_specialist}')
+        self.assertEqual([], sorted(registered_jvm & specialist_jvm), 'Overlap between public suites and specialist-entries.json')
+        self.assertEqual([], sorted(registered_jvm & gl_tagged), 'GL-visual tagged classes must not be registered in public headless suites')
+        self.assertEqual(
+            [],
+            orphans,
+            'Unregistered JVM test classes detected; register in SimulationTest/public/suites/*.json, '
+            f'specialist-entries.json, or tag @Tag("gl-visual"): {orphans}',
+        )
+
+        # Also guard SimulationTest/tools/test_*.py and SimulationTest/ci/test_*.py
+        py_orphans = []
+        for folder in ('SimulationTest/ci', 'SimulationTest/tools'):
+            for path in sorted((REPO / folder).glob('test_*.py')):
+                rel = path.relative_to(REPO).as_posix()
+                if rel not in registered_py and rel not in specialist_py:
+                    py_orphans.append(rel)
+        self.assertEqual([], py_orphans, f'Unregistered Python test files: {py_orphans}')
 
 
 if __name__ == '__main__':

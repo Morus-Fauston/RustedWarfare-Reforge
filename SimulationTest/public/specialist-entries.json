@@ -326,7 +326,30 @@
         "Windows"
       ],
       "documentation": "SimulationTest/public/README.md",
-      "boundary": "OriginalMotionComparisonTest, MotionV2StandardTest, MotionV2SourceAdmissionTest, ReplanPerfTest and PrefixDiagnosticSerializationTest retain private inputs/helpers/standards; whole classes run with all original assertions",
+      "boundary": "Private JVM control classes that retain private TestLab/.scratch/original inputs, helpers, standards, or optional legacy assumptions; whole classes run with all original assertions",
+      "classes": {
+        "pc": [
+          "com.rustedwarfare.reforge.pc.JsonlEvidenceTest"
+        ],
+        "tools": [
+          "com.rustedwarfare.reforge.testing.ComparisonTest",
+          "com.rustedwarfare.reforge.testing.CoreAdapterLifecycleTest",
+          "com.rustedwarfare.reforge.testing.RunnerTest",
+          "com.rustedwarfare.reforge.testing.TestScenarioSeedParityTest",
+          "com.rustedwarfare.reforge.testing.TraceArchiveIntegrityTest",
+          "com.rustedwarfare.reforge.testing.cross.MotionV2SourceAdmissionTest",
+          "com.rustedwarfare.reforge.testing.cross.MotionV2StandardTest",
+          "com.rustedwarfare.reforge.testing.cross.OriginalMotionComparisonTest",
+          "com.rustedwarfare.reforge.testing.p001.P001BranchTest",
+          "com.rustedwarfare.reforge.testing.p001.P001NaturalSuiteTest",
+          "com.rustedwarfare.reforge.testing.p002.AutomaticKnowledgeArchiveTest",
+          "com.rustedwarfare.reforge.testing.p002.DevelopmentKnowledgeCoverageTest",
+          "com.rustedwarfare.reforge.testing.p002.DevelopmentKnowledgeSuiteTest",
+          "com.rustedwarfare.reforge.testing.p002.P002KnowledgeSuiteTest",
+          "com.rustedwarfare.reforge.testing.perf.PrefixDiagnosticSerializationTest",
+          "com.rustedwarfare.reforge.testing.perf.ReplanPerfTest"
+        ]
+      },
       "commandTemplate": [
         "SimulationTest/gradlew.bat",
         "-p",
@@ -349,6 +372,11 @@
       ],
       "documentation": "SimulationTest/public/README.md",
       "boundary": "Actual self-created junction rejection, Windows host filesystem permission required; no original runtime",
+      "classes": {
+        "tools": [
+          "com.rustedwarfare.reforge.testing.cross.MotionV2CoreInputsWindowsTest"
+        ]
+      },
       "commandTemplate": [
         "SimulationTest/gradlew.bat",
         "-p",
@@ -358,6 +386,35 @@
         "com.rustedwarfare.reforge.testing.cross.MotionV2CoreInputsWindowsTest",
         "--no-daemon",
         "--max-workers=1"
+      ]
+    },
+    {
+      "id": "visual-contact-sheet-evidence",
+      "requiredRoles": [
+        "java",
+        "sourceManifest"
+      ],
+      "platforms": [
+        "Windows",
+        "Linux"
+      ],
+      "documentation": "SimulationTest/public/README.md",
+      "boundary": "Diagnostic PNG contact-sheet visual evidence generators (invoked on demand with -Devidence.dir); core movement/pushing contracts remain registered in public suites",
+      "classes": {
+        "tools": [
+          "com.rustedwarfare.reforge.testing.CohortAntiVortexVisualEvidenceTest",
+          "com.rustedwarfare.reforge.testing.CohortEscortVisualEvidenceTest",
+          "com.rustedwarfare.reforge.testing.FactoryFanOutVisualEvidenceTest"
+        ]
+      },
+      "commandTemplate": [
+        "SimulationTest/gradlew.bat",
+        "-p",
+        "SimulationTest",
+        ":test",
+        "--tests",
+        "<registered-visual-evidence-class>",
+        "-Devidence.dir=<new-evidence-dir>"
       ]
     },
     {

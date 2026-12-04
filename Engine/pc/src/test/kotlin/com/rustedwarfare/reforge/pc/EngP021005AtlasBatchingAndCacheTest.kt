@@ -1,5 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
+import org.junit.jupiter.api.Tag
+
 import com.badlogic.gdx.ApplicationAdapter
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application
@@ -38,6 +40,7 @@ import kotlin.test.assertTrue
  * 2. Verifies [PcVisualAssetService] hits the trusted disk cache on second prepare with zero
  *    re-cropping (`renderPassCount == 1`), while still rejecting forged cache outputs.
  */
+@Tag("gl-visual")
 class EngP021005AtlasBatchingAndCacheTest {
 
     @Test

@@ -1,5 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
+import org.junit.jupiter.api.Tag
+
 import com.badlogic.gdx.ApplicationAdapter
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
@@ -35,6 +37,7 @@ import kotlin.test.assertTrue
  *    - `03-multi-factory-sync-queue-badge.png`
  *    - `04-typechip-filtered-tanks-hold.png`
  */
+@Tag("gl-visual")
 class EngP024007GlRtsHudCaptureTest {
 
     private fun saveCurrentFramebufferPng(target: Path, width: Int, height: Int) {

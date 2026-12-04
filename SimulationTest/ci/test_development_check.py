@@ -312,7 +312,7 @@ class DevelopmentSelectionTest(unittest.TestCase):
     def test_invalid_registry_or_warm_isolation_does_not_create_a_result(self):
         entry = Path(__file__).with_name('development_check.py')
         with tempfile.TemporaryDirectory(prefix='reforge-developer-invalid-') as temporary:
-            for suite, options in [('unknown', []), ('development-air-production', ['--isolated'])]:
+            for suite, options in [('unknown', []), ('production-combat', ['--isolated'])]:
                 output = Path(temporary)/suite
                 result = subprocess.run([sys.executable, '-B', str(entry), '--suite', suite,
                     '--output', str(output), *options], capture_output=True)

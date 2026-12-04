@@ -1,5 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
+import org.junit.jupiter.api.Tag
+
 import com.badlogic.gdx.ApplicationAdapter
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
@@ -38,6 +40,7 @@ import kotlin.test.assertTrue
  * 4. Late-game simulation step P95 stays fast with zero stutter;
  * 5. Optional real-GL `1920×1080` live capture at `8x` speed when `ENG_P025_007_CAPTURE_DIR` is provided.
  */
+@Tag("gl-visual")
 class EngP025007ShoreToShoreSpectatorRetest {
 
     private fun saveCurrentFramebufferPng(target: Path, width: Int, height: Int) {

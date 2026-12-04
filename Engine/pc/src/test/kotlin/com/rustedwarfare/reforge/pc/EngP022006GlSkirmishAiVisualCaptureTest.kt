@@ -1,5 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
+import org.junit.jupiter.api.Tag
+
 import com.badlogic.gdx.ApplicationAdapter
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
@@ -30,6 +32,7 @@ import kotlin.test.assertTrue
  *    - `03-skirmish-island-ai-live.png`
  *    - `04-skirmish-settlement-overlay.png`
  */
+@Tag("gl-visual")
 class EngP022006GlSkirmishAiVisualCaptureTest {
 
     private fun saveCurrentFramebufferPng(target: Path, width: Int, height: Int) {

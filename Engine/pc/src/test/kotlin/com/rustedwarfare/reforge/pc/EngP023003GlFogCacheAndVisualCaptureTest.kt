@@ -1,5 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
+import org.junit.jupiter.api.Tag
+
 import com.badlogic.gdx.ApplicationAdapter
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application
@@ -31,6 +33,7 @@ import kotlin.test.*
  *    - `03-viewport-edge-units-and-beams.png` (edge modular spider, aircraft shadows, active laser/nano beams)
  *    - `04-exhibition-gallery-115-units.png` (full 115-unit Exhibition Gallery batching & atlas parity)
  */
+@Tag("gl-visual")
 class EngP023003GlFogCacheAndVisualCaptureTest {
 
     private fun buildSyntheticFallbackLoaded(

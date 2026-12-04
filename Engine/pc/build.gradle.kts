@@ -43,7 +43,13 @@ tasks.named<JavaExec>("run") {
 }
 
 tasks.test {
-    useJUnitPlatform()
+    useJUnitPlatform {
+        val includeGl = providers.systemProperty("includeGlVisual").orNull
+        val enableGlVisual = includeGl != null && !includeGl.equals("false", ignoreCase = true)
+        if (System.getProperty("development.selection") == null && !enableGlVisual) {
+            excludeTags("gl-visual")
+        }
+    }
     maxHeapSize = "768m"
     jvmArgs(
         "-XX:MaxMetaspaceSize=160m",

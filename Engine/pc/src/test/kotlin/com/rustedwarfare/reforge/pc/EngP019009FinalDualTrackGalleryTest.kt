@@ -1,5 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
+import org.junit.jupiter.api.Tag
+
 import com.rustedwarfare.reforge.client.SandboxRenderResources
 import com.rustedwarfare.reforge.client.VisualAssetSelection
 import com.rustedwarfare.reforge.client.VisualAssetSource
@@ -16,6 +18,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
+@Tag("gl-visual")
 class EngP019009FinalDualTrackGalleryTest {
     private fun loadCorePack(): LoadedContentPack {
         val result = ContentLoader.loadBuiltInCorePack()

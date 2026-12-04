@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.8.23 (2026-12-05 03:24)
+
+### 优化
+
+- **物理合并 6 个超碎单单位 JUnit 家族（101 → 22 文件，零删减断言）**：按模块与领域主题将 `LandingCraft*`（31→6）、`HeavyMech*`（27→6）、`AmphibiousJet*`（17→3）、`AaBeam*`（15→4）及 `MechFactory*`+`SeaFactory*`（11→3）合计 91 个碎片测试类合并为 17 个扁平 `@Test` 测试类（另 5 个保留、5 个重叠工具类随下方一并清理），严格满足 `development_tests.gradle` 反射契约，全部 135 个 `@Test` 方法与 1,509 处断言 100% 守恒。
+- **收口 JUnit 三格式重复长链并清理重叠工具单测与废弃套件**：将 `PhaseFive{Json,Hjson,Mixed}SandboxTest`、`PhaseSixA{Json,Hjson}SandboxTest`、`NavalProductionArchive{Json,Hjson}Test` 折叠回单代表格式（`PhaseFiveSandboxTest` 保留 `json` 与 `mixed` 校验，`PhaseSixASandboxTest` 与 `NavalProductionArchiveTest` 保留 `json` 代表）；删除 12 个与公开场景层完全重叠的未入集工具单测及 3 个废弃 extra suite（`archive-production.json`、`dual-ship-scene.json`、`development-air-production.json`），同步更新 `test_development_check.py` 与 `test_public_check.py`。
+- **均衡云端机制分片与单机默认超时预算**：调整 `public_parallel.allocate_mechanisms` 将 `core` 均匀切分至 `mechanisms-1/2`（`209/207/284/101`，全部 `<= 400` 且严格守恒，既有 4 分片名与云端工作流零破坏）；将 `public_batch.py` 默认 `--command-timeout` 由 `600s` 提升至 `900s`（对齐 `public_parallel.COLD_BUILD_TIMEOUT`）以适配本地 `balanced`/`eco` 强度下的全量 800+ 类机制执行。
+
+### 新增
+
+- **游离公开无头单测全量收口与防漏登守卫**：将全仓纯无头、零跳过的游离公开 JVM 单测（含 `ENG-P018 ~ ENG-P025` 及历史公开无头类，合计 800 个唯一公开 JVM 类）与 `test_platform_wait.py`、`test_group_replay_summary.py` 按域登记入 7 套公开套件（私有控制与 3 个 PNG 视觉证据生成器明晰登记入 `specialist-entries.json`）；在 `test_public_check.py` 新增防漏登守卫 `test_all_jvm_and_tool_tests_are_registered_in_public_suites_specialist_or_gl_visual`，全量扫描 `*Test.kt`/`*Retest.kt` 与 `SimulationTest/{ci,tools}/test_*.py`，零漏登、零悬空、零重叠。
+- **真 GL 视觉抓图类条件 `@Tag("gl-visual")` 零冲突隔离**：为 `Engine/pc/src/test` 下全部 15 个真 `Lwjgl3Application` OpenGL 视觉抓图/测绘类统一标注 `@Tag("gl-visual")`；在 `Engine/pc/build.gradle.kts` 实现条件排除（仅当 `development.selection == null` 且未传 `-DincludeGlVisual=true` 时排除），确保裸跑 `:pc:test` 零 OpenGL 窗口拉起、传 `-DincludeGlVisual=true` 一键按需运行，且 `development_tests.gradle` 公测路径下 `excludeTags == []` 零冲突。
+
+### 技术
+
+- 通过全量公开机制组验证：`group-0`（`core` 1774/1774、`client` 787/787、`pc` 236/236、`tools` 147/147）、`group-1`（`core` 78/78、`client` 25/25、`pc` 5/5、`tools` 13/13）与 `public_check --suite tooling --kind mechanism`（35 JVM 类 + 34 Python 脚本/349 用例全绿）及 `production-combat`/`platform-basics` 其余 12 项 Python 单测；
+- 通过裸跑 `:pc:test`（67 类/259 用例全绿，0 失败 0 跳过，15 个 `@Tag("gl-visual")` 类 0 执行）与 `-DincludeGlVisual=true` 定向运行 `EngP021005AtlasBatchingAndCacheTest`、`Engine :android:compileDebugKotlin :android:testDebugUnitTest`、双根 `workspace_layout.py` 及独立非作者代码整审一次 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.8.22 (2026-12-05 02:03)
 
 ### 优化

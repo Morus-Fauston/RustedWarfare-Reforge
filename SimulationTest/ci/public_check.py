@@ -86,6 +86,7 @@ _EXPLICIT_TOOL_NAMES = (
     'live_hotspot_stress.py', 'test_live_hotspot_stress.py',
     'host_memory_limits.py', 'test_host_memory_limits.py',
     'quick_test.py', 'test_quick_test.py',
+    'group_replay_summary.py', 'test_group_replay_summary.py',
 )
 _EXPLICIT_DEC_TOOL_NAMES = ('verify_dec_evidence.py', 'test_verify_dec_evidence.py')
 

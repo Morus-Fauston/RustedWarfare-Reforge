@@ -1,3 +1,10 @@
+v0.8.23 (2026-12-05 03:24)
+  优化: 物理合并 6 个超碎单单位 JUnit 家族（LandingCraft/HeavyMech/AmphibiousJet/AaBeam/MechFactory/SeaFactory 101->22 文件，91 个碎片类归并为 17 个扁平测试类，135 个 @Test 与 1509 处断言 100% 守恒）；折叠 PhaseFive/PhaseSixA/NavalProductionArchive 7 个 JUnit 三格式冗余壳类至单代表格式（PhaseFive 保留 json+mixed）；删除 12 个重叠工具单测与 3 个废弃 extra suite（archive-production/dual-ship-scene/development-air-production）；均衡 public_parallel mechanisms-1..4 分片（209/207/284/101<=400 严格守恒）并将 public_batch 默认 --command-timeout 调整为 900s
+  新增: 全量收口游离公开无头 JVM/Python 单测至 7 套公开套件（800 唯一公开 JVM 类 + test_platform_wait.py/test_group_replay_summary.py），私有控制与 3 个 PNG 视觉证据生成器明晰登记至 specialist-entries.json，并在 test_public_check.py 新增全仓防漏登守卫；为 Engine/pc 下全部 15 个真 GL 类标注 @Tag("gl-visual") 并在 Engine/pc/build.gradle.kts 实现条件排除（development.selection==null 且未传 -DincludeGlVisual=true 时排除，与 development_tests.gradle 零冲突）
+  技术: 通过全部公开机制组（group-0 core 1774/client 787/pc 236/tools 147、group-1 core 78/client 25/pc 5/tools 13、tooling 35 JVM + 34 Python/349 用例与其余 12 项 Python 单测全绿）、裸跑 :pc:test（67 类/259 用例零跳过且排除 15 个 gl-visual 类）及 -DincludeGlVisual=true 定向运行、:android:compileDebugKotlin :android:testDebugUnitTest、双根 workspace_layout.py 与独立非作者代码整审一次 APPROVE（0 Blocking）
+
+====
+
 v0.8.22 (2026-12-05 02:03)
   优化: 按 D-108 软折叠 35 组短测与 8 组长测三格式冗余场景至 json 代表（public-short 163->93、public-long 33->17），零删除物理场景/契约/输入资产，明确保留 content-three-formats-{ini,json,hjson} 最小三格式冒烟与 3 条 phase-five-mixed-* 混编守卫，云端既有分片名零破坏
   新增: 扩展 ThreeFormatScenarioEquivalenceTest 覆盖全部 68 组 Core/Session/Long/4 成员 mixed 家族的全字段加载等价与非单位资源 SHA-256 校验及负向篡改断言；在 public_check/public_batch/public_parallel 与 public-{pr,long}.yml 新增 --all-formats（workflow_dispatch all_formats）按需全量复跑开关并写入收据 allFormats

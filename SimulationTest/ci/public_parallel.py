@@ -51,10 +51,10 @@ def mechanism_plan_for_shard(bundle, shard):
 
 def allocate_mechanisms(mechanisms):
     selectors = {
-        'mechanisms-1': lambda mod, classes: classes if mod == 'core' else [],
-        'mechanisms-2': lambda mod, classes: classes if mod in ('client', 'pc') else [],
-        'mechanisms-3': lambda mod, classes: classes[0::2] if mod == 'tools' else [],
-        'mechanisms-4': lambda mod, classes: classes[1::2] if mod == 'tools' else [],
+        'mechanisms-1': lambda mod, classes: classes[0::2] if mod == 'core' else [],
+        'mechanisms-2': lambda mod, classes: classes[1::2] if mod == 'core' else [],
+        'mechanisms-3': lambda mod, classes: classes if mod in ('client', 'pc') else [],
+        'mechanisms-4': lambda mod, classes: classes if mod == 'tools' else [],
     }
     known_modules = {'core', 'client', 'pc', 'tools'}
     for group in mechanisms['groups']:

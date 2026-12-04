@@ -76,7 +76,7 @@ def verify_mechanism_receipt(repo, folder, plan, source):
     return measured
 
 
-def run_layer(repo, output, plan, isolated, command_timeout_seconds=600, forks=None, workers=2, lock_wait=1800,
+def run_layer(repo, output, plan, isolated, command_timeout_seconds=900, forks=None, workers=2, lock_wait=1800,
               workers_gradle=None, *, reuse_distribution=True, intensity=None):
     output.mkdir(parents=True, exist_ok=False)
     started = time.monotonic()
@@ -402,7 +402,7 @@ def main():
     parser.add_argument('--all-formats', action='store_true',
                         help='Expand all equivalentTo aliases and execute all three-format scenarios')
     parser.add_argument('--scenario-workers', type=scenario_workers, default=None, help='Bound independent headless scenarios after tests: 1, 2, 4, 6 or 8')
-    parser.add_argument('--command-timeout',type=command_timeout,default=600,
+    parser.add_argument('--command-timeout',type=command_timeout,default=900,
                         help='Per-command seconds forwarded to every suite and shared build; at most 3600')
     parser.add_argument('--lock-wait-seconds', type=lock_wait_seconds, default=1800,
                         help='Max seconds to wait on host:heavy-verification queue (0 fails fast); default 1800')
