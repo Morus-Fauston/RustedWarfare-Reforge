@@ -183,6 +183,9 @@ internal object UnitRegistration {
             }
             if (rally != null) unit.taskQueue = unit.taskQueue.append(UnitTask(UnitTaskKind.MOVE, "production-rally:$publicId", rally, startsAfterFactoryExit = true))
         }
+        if (born.definition.attachmentLayout != null && !born.exhibitionPedestal) {
+            UnitAttachments.initialize(state, input, born)
+        }
         if (factory.definition.production?.exitProfile == FactoryExitProfile.CUSTOM_MECH) {
             factory.productionSide = !factory.productionSide
             if (birth.fallback) state.pendingEvents += Event("production-exit-fallback", publicId)
@@ -573,6 +576,9 @@ internal object UnitRegistration {
                 ?: definition.fixedUnderwaterTarget?.height ?: 0.0), identity.objectId, identity.updateKey)
         if (command.state == SandboxInitialState.DAMAGED) unit.health = checkNotNull(definition.maximumHealth) / 2.0
         registerUnit(state, input, unit, identity)
+        if (unit.definition.attachmentLayout != null && !unit.exhibitionPedestal) {
+            UnitAttachments.initialize(state, input, unit)
+        }
         return unit
     }
 
@@ -588,6 +594,9 @@ internal object UnitRegistration {
             definition.movement.flight?.startingHeightOffset ?: 0.0), identity.objectId, identity.updateKey,
             constructionProgress = 0f)
         registerUnit(state, input, unit, identity, paidLedger)
+        if (unit.definition.attachmentLayout != null && !unit.exhibitionPedestal) {
+            UnitAttachments.initialize(state, input, unit)
+        }
         return ConstructionRegistration(unit, checkNotNull(state.productionLedger), state.ordinaryUpgrades)
     }
 

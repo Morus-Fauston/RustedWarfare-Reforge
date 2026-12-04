@@ -276,7 +276,8 @@
       "com.rustedwarfare.reforge.core.sim.ModularSpiderWeaponModuleTest",
       "com.rustedwarfare.reforge.core.sim.NautilusInterceptionTest",
       "com.rustedwarfare.reforge.core.sim.NautilusScoutBotTest",
-      "com.rustedwarfare.reforge.core.sim.SandboxProjectileDeploymentTest"
+      "com.rustedwarfare.reforge.core.sim.SandboxProjectileDeploymentTest",
+      "com.rustedwarfare.reforge.core.sim.EngTest015001ModularSpiderProductionAndCatalogRegressionTest"
     ],
     "client": [
       "com.rustedwarfare.reforge.client.CombatActorEvidenceTest",

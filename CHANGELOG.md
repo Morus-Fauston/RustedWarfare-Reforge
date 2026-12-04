@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.8.24 (2026-12-05 03:53)
+
+### 修复
+
+- **修复实验厂产出与沙盒生成模块化蜘蛛必崩**：在 `UnitRegistration.produced`、`UnitRegistration.sandbox` 与 `UnitRegistration.construction` 三个动态单位创建入口补齐对 `attachmentLayout != null && !exhibitionPedestal` 单位的 `UnitAttachments.initialize` 调用，根治 `experimentalLandFactory` 产出 `modularSpider` 触发 `NoSuchElementException: Key 1 is missing in the map` 的 100% 必崩问题；同步收敛 `UnitAttachments.initialize` 仅在 `parent.height > 1.0` 时赋予 `openingFallSpeed`，消除地面产兵多余下落初速并保持开局空投零漂移；放行 `SandboxCommandExecutor.validateSandboxSpawn` 对底盘 `/spawn modularSpider` 的合法生成、保持独立 `attachmentModule` 裸模块拒绝（`opening-only-type`），并在 `applySandboxBatch` 中隔离 `attachedUnitIds` 原子回滚与 `neededIds` 溢出保护。
+
+### 新增
+
+- **PC 桌面端未捕获异常崩溃日志落盘**：在 `WindowsLauncher.kt` 新增线程安全 `PcCrashLogger`，于 `main` 顶层 `catch` 与 `Thread.setDefaultUncaughtExceptionHandler` 同步写入时间戳、版本、线程、JVM/OS、参数及完整堆栈至 `crash-latest.log`（便携模式落 `<appRoot>/userdata/RustedWarfare-Reforge/crash-latest.log`，常规模式落 `%LOCALAPPDATA%/RustedWarfare-Reforge/crash-latest.log`）并滚动保留最近 10 份时间戳归档，非后台模式在 stderr 明确提示日志路径，终结桌面 `.exe` 闪退无日志黑盒。
+- **全目录 76+ 产兵条目回归与崩溃日志单测**：新增 `EngTest015001ModularSpiderProductionAndCatalogRegressionTest`（遍历内置 `reforge:core` 全部 76+ `(producerId, productId)` 产兵条目执行产兵、出厂与 240 步移动，并定向验证实验厂产出 `modularSpider` 6 槽位/零高度/武器加装及 `/spawn` 与失败批量回滚）及 `EngTest015001WindowsCrashLogTest`，均已登记入公开套件。
+
+### 技术
+
+- 通过 L1 定向回归（含全部 76+ 目录产兵条目、`ModularSpider*`、`NavigationModuleArchitectureGuardTest` 与 `EngTest015001WindowsCrashLogTest`）；
+- 通过全量 `:core:test`（417 类 / 1,855 用例）、`:client:test`（218 类 / 812 用例）、`:pc:test`（68 类 / 261 用例，0 失败 0 跳过）、游离单测防漏登守卫与分片守恒、双根 `workspace_layout.py` 及独立非作者代码整审一次 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.8.23 (2026-12-05 03:24)
 
 ### 优化

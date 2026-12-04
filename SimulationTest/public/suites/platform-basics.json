@@ -125,7 +125,8 @@
       "com.rustedwarfare.reforge.pc.PcPackVariantOptionsTest",
       "com.rustedwarfare.reforge.pc.PcPortableModeTest",
       "com.rustedwarfare.reforge.pc.PcUiThemeResourcePackTest",
-      "com.rustedwarfare.reforge.pc.PersistedResourceAuditTest"
+      "com.rustedwarfare.reforge.pc.PersistedResourceAuditTest",
+      "com.rustedwarfare.reforge.pc.EngTest015001WindowsCrashLogTest"
     ],
     "tools": [
       "com.rustedwarfare.reforge.testing.PlatformSessionRunnerTest",

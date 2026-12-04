@@ -1,3 +1,10 @@
+v0.8.24 (2026-12-05 03:53)
+  修复: 在 UnitRegistration.produced/sandbox/construction 动态注册入口补齐 attachmentLayout 单位的 UnitAttachments.initialize 调用，根治实验厂产出 modularSpider 必崩（NoSuchElementException Key 1）；UnitAttachments.initialize 仅对 height>1.0 赋予 openingFallSpeed 避免地面产兵弹跳且保持开局空投零漂移；SandboxCommandExecutor 放行底盘 /spawn modularSpider、保持裸 attachmentModule 拦截并补齐 applySandboxBatch 的 attachedUnitIds 原子回滚与 neededIds 溢出保护
+  新增: 为 WindowsLauncher 落地线程安全 PcCrashLogger，在 main 顶层 catch 与 Thread.setDefaultUncaughtExceptionHandler 写入 crash-latest.log（便携模式 userdata/RustedWarfare-Reforge/crash-latest.log，滚动保留 10 份时间戳归档）并在非后台模式 stderr 明确指向日志路径；新增 EngTest015001ModularSpiderProductionAndCatalogRegressionTest（覆盖 reforge:core 全部 76+ 产兵条目出厂+240 步移动、实验厂产出 modularSpider 6 槽位加装及 /spawn 批量回滚）与 EngTest015001WindowsCrashLogTest 并登记入公开套件
+  技术: 通过 L1 定向回归与全量 :core:test（417 类/1855 用例）、:client:test（218 类/812 用例）、:pc:test（68 类/261 用例）全绿零跳过、防漏登守卫与分片守恒、双根 workspace_layout.py 及独立非作者代码整审一次 APPROVE（0 Blocking）；严守 Engine/core/navigation 与 SimulationTest/public/inputs 零改动
+
+====
+
 v0.8.23 (2026-12-05 03:24)
   优化: 物理合并 6 个超碎单单位 JUnit 家族（LandingCraft/HeavyMech/AmphibiousJet/AaBeam/MechFactory/SeaFactory 101->22 文件，91 个碎片类归并为 17 个扁平测试类，135 个 @Test 与 1509 处断言 100% 守恒）；折叠 PhaseFive/PhaseSixA/NavalProductionArchive 7 个 JUnit 三格式冗余壳类至单代表格式（PhaseFive 保留 json+mixed）；删除 12 个重叠工具单测与 3 个废弃 extra suite（archive-production/dual-ship-scene/development-air-production）；均衡 public_parallel mechanisms-1..4 分片（209/207/284/101<=400 严格守恒）并将 public_batch 默认 --command-timeout 调整为 900s
   新增: 全量收口游离公开无头 JVM/Python 单测至 7 套公开套件（800 唯一公开 JVM 类 + test_platform_wait.py/test_group_replay_summary.py），私有控制与 3 个 PNG 视觉证据生成器明晰登记至 specialist-entries.json，并在 test_public_check.py 新增全仓防漏登守卫；为 Engine/pc 下全部 15 个真 GL 类标注 @Tag("gl-visual") 并在 Engine/pc/build.gradle.kts 实现条件排除（development.selection==null 且未传 -DincludeGlVisual=true 时排除，与 development_tests.gradle 零冲突）
