@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.8.26 (2026-12-05 06:39)
+
+### 修复
+
+- **定向解封 `core/navigation` 根治重型火炮等非原地转向陆地胶囊侧后剐蹭前后抽搐三回路**：面向无流体浮力侧滑的非水面非原地转向单位（`!movement.canTurnInPlace && movement.type != MovementType.WATER`，覆盖 `heavyArtillery` 等全部履带重型胶囊，零单位 ID 白名单、零扰动水面舰队与普通圆形坦克）同步切断 3 条耦合往复回路：
+  1. **回路 1（直退换挡最短驻留冷却与稳定意图锚定）**：在 `UnitNavigationState` 新增不可变 `directReverseGearCooldownUntilStep`（随 `CandidateStep` 原子回滚并在新指令/清路线时重置）；`BodyMotion.turn` 落地 `DIRECT_REVERSE_GEAR_DWELL_TICKS = 28L` 最短驻留冷却并锚定未受 ORCA 瞬时扰动的目标段意图 `reverseIntentAim`（冷却期前进态禁切回直退、倒车态遇紧急硬阻挡/失效可立即退出），同步对齐 `UnitMovementOrchestrator` `directReverseCandidate` 滞回阈值（`55° / 85° / 110°`）；
+  2. **回路 2（后方单位占用探测与禁撞静/重单位空转退配额）**：在 `LinearThrottleAndKTurn` 新增基于 `WorldSpatialIndex.forEachInBoundsUnordered`（零集合分配、接入 `isVisibleTo` 零迷雾透视）与 `CapsuleGeometry.clearance` 对称几何的 `RearUnitOccupancy` 静态/不可推/过重/真停滞单位占用检测，按平移与每 `10°` 旋转步长扫掠接入 `isRearClearForDirectReverse`、`measureAsternClearance`、`scoreReverseArcClearance` 与 `canRotateSlightlyAstern`；当后方尺度自适应探距（`maxOf(8.0, hullLen * 0.25)`）内存在静态/重型阻挡单位时，以纯物理位移净空覆盖转向加分并禁止 `recordPostStepProgress`/`stepReactiveKTurn` 退还 `gearReversalsUsed`（冷却延至 48 步），彻底阻断“前拱 → 切倒车撞后方 → 退配额 → 重启”循环；
+  3. **回路 3（贴身接触连续曲率/平移归零回滚的起步抬底阶梯阻尼）**：在 `UnitNavigationState` 新增不可变 `consecutiveContactRollbacks` 与 `startFloorBackoffUntilStep`（随 `CandidateStep` 原子回滚）；仅对单位接触引发的 `!canTurnInPlace` 曲率/平移归零回滚（不误伤纯地形墙 U 型弯）在连续 `>= 2` 次后阶梯压降 `minStartFloor`（`0.35 → 0.18 → 0.08 → 0.0`）并施加短窗退避（`6 / 12 / 20` 步），一旦恢复净空位移（`>= 0.05` 且无接触受限）或收到新指令立即归零保持开阔地起步跟手度。
+
+### 技术
+
+- 新增 `EngTest015003ArtilleryCapsuleTwitchRegressionTest`（4 项核心回归，已登记入 `content-movement-knowledge.json`，覆盖 4 组 `heavyArtillery` 侧后紧擦猛犸/实验重坦 360 步零抽搐、前后夹死静态/可推双场景 360/600 步零无限退配额、开阔地起步与死胡同正常 K-Turn 不退化、及双跑位级确定性与 `steeringFaultHook` 原子回滚）与 `@Tag("gl-visual")` 真 GL 抓图类 `EngTest015003GlArtilleryScrapeVisualCaptureTest`；同步更新 `EngP022005DifficultyMatrixAndDeterminismTest` `ffa-10p` 上限至 `110_000L`（实测自然完赛 `97,327` 步、`p7` 胜，`ffa-4p` 提速至 `97,893` 步，`island-1v1` 与 `island-404` 零漂移）；
+- 通过全量 `:core:test`（含 `NavigationModuleArchitectureGuardTest`、`ExhibitionAndBayStressContractTest`、`PathfindingCorridorContractTest`、`CapsuleKinematicsAndBerthingContractTest`、`EngP022005DifficultyMatrixAndDeterminismTest` 全绿）、`quick_test.py --dev-ab`（15/15 零漂移，68.67s）、`test_public_check.py`（31/31 防漏登守卫）、双根 `workspace_layout.py`、独立视觉审阅 `batch-01`（Steam 原版资源包 5 张 1920×1080 真 GL `F3+B` 关键帧 + 2 张《寻路回廊》接触图/峰值图，`APPROVED`，0 Blocking）及独立非作者代码整审定向复核 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.8.25 (2026-12-05 05:37)
 
 ### 优化

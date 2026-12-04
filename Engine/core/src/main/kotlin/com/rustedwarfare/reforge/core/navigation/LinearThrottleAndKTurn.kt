@@ -173,9 +173,121 @@ internal object LinearThrottleAndKTurn {
         return approach(currentSpeed, targetSpeed, stepAmount)
     }
 
+    internal class RearUnitOccupancy(
+        val mover: MutableUnit,
+        val spatialIndex: WorldSpatialIndex,
+        val isKnown: (MutableUnit) -> Boolean,
+        val canDisplace: (MutableUnit) -> Boolean,
+    )
+
+    private fun isBlockingRearUnit(
+        mover: MutableUnit,
+        other: MutableUnit,
+        isKnown: (MutableUnit) -> Boolean,
+        canDisplace: (MutableUnit) -> Boolean,
+    ): Boolean {
+        if (other === mover || !UnitContact.shareLayer(mover, other) || !isKnown(other)) return false
+        if (!canDisplace(other) || !UnitContact.canPushMass(mover, other)) return true
+        val otherSpeed = abs(other.speed)
+        // Stationary / parked units (no active route) block astern maneuvering;
+        // actively moving convoy peers are only treated as static blockers when genuinely stalled.
+        if (other.moveTarget == null) return otherSpeed < 0.08
+        return otherSpeed < 0.03 && other.stalledRouteTicks >= 5L
+    }
+
+    private fun isPoseOrSegmentClearOfRearUnits(
+        shape: MovementCollisionShape,
+        from: Position,
+        fromHeading: Double,
+        to: Position,
+        toHeading: Double,
+        occ: RearUnitOccupancy?,
+    ): Boolean {
+        if (occ == null) return true
+        val moverShape = occ.mover.definition.movementCollision
+        val layer = UnitContact.layer(occ.mover)?.let(SpatialLayer::fromContact) ?: return true
+        val reach = UnitContact.boundingRadius(moverShape) + 48.0
+        val minX = minOf(from.x, to.x) - reach
+        val maxX = maxOf(from.x, to.x) + reach
+        val minY = minOf(from.y, to.y) - reach
+        val maxY = maxOf(from.y, to.y) + reach
+        val segDist = hypot(to.x - from.x, to.y - from.y)
+        val dHeading = ScreenPlane.difference(toHeading, fromHeading)
+        val distSamples = if (segDist <= 8.0) 1 else (segDist / 8.0).toInt().coerceIn(2, 12)
+        val angleSamples = if (abs(dHeading) <= 10.0) 1 else (abs(dHeading) / 10.0).toInt().coerceIn(2, 8)
+        val samples = maxOf(distSamples, angleSamples)
+        var blocked = false
+        occ.spatialIndex.forEachInBoundsUnordered(layer, minX, maxX, minY, maxY) { other ->
+            if (blocked) return@forEachInBoundsUnordered true
+            if (!isBlockingRearUnit(occ.mover, other, occ.isKnown, occ.canDisplace)) return@forEachInBoundsUnordered false
+            val otherShape = other.definition.movementCollision
+            val curClear = CapsuleGeometry.clearance(moverShape, from, fromHeading, otherShape, other.position, other.heading)
+            val floorClear = minOf(0.0, curClear) - 1e-4
+            for (s in 1..samples) {
+                val t = s.toDouble() / samples
+                val px = from.x + (to.x - from.x) * t
+                val py = from.y + (to.y - from.y) * t
+                val ph = if (dHeading == 0.0) fromHeading else ScreenPlane.normalize(fromHeading + dHeading * t)
+                val nextClear = CapsuleGeometry.clearance(moverShape, Position(px, py), ph, otherShape, other.position, other.heading)
+                if (nextClear < floorClear) {
+                    blocked = true
+                    return@forEachInBoundsUnordered true
+                }
+            }
+            false
+        }
+        return !blocked
+    }
+
+    private fun clampSegmentAgainstRearUnits(
+        shape: MovementCollisionShape,
+        from: Position,
+        to: Position,
+        heading: Double,
+        occ: RearUnitOccupancy?,
+    ): Position {
+        if (occ == null) return to
+        val segDist = hypot(to.x - from.x, to.y - from.y)
+        if (segDist <= 1e-6) return to
+        if (isPoseOrSegmentClearOfRearUnits(shape, from, heading, to, heading, occ)) return to
+        var lo = 0.0
+        var hi = 1.0
+        for (i in 0 until 8) {
+            val mid = (lo + hi) * 0.5
+            val probe = Position(from.x + (to.x - from.x) * mid, from.y + (to.y - from.y) * mid)
+            if (isPoseOrSegmentClearOfRearUnits(shape, from, heading, probe, heading, occ)) {
+                lo = mid
+            } else {
+                hi = mid
+            }
+        }
+        return Position(from.x + (to.x - from.x) * lo, from.y + (to.y - from.y) * lo)
+    }
+
+    fun hasStaticOrHeavyRearBlocker(
+        unit: MutableUnit,
+        map: MapDefinition,
+        occ: RearUnitOccupancy?,
+    ): Boolean {
+        if (occ == null) return false
+        val shape = UnitLocomotion.terrainHull(unit, map) ?: return false
+        val hullLen = maxOf(16.0, UnitLocomotion.hullLength(unit.definition))
+        val probeDist = maxOf(8.0, hullLen * 0.25)
+        val backStep = ScreenPlane.displacement(ScreenPlane.normalize(unit.heading + 180.0), probeDist)
+        val backPos = Position(unit.position.x + backStep.x, unit.position.y + backStep.y)
+        if (!isPoseOrSegmentClearOfRearUnits(shape, unit.position, unit.heading, backPos, unit.heading, occ)) {
+            return true
+        }
+        val yawLeft = ScreenPlane.normalize(unit.heading - 4.0)
+        val yawRight = ScreenPlane.normalize(unit.heading + 4.0)
+        return !isPoseOrSegmentClearOfRearUnits(shape, unit.position, unit.heading, backPos, yawLeft, occ) &&
+            !isPoseOrSegmentClearOfRearUnits(shape, unit.position, unit.heading, backPos, yawRight, occ)
+    }
+
     /**
      * Verifies over player-authorized [terrain] (never leaking fog-hidden enemy structures/terrain)
-     * that the full straight rear corridor from [unit] to [target] is clear before engaging slow direct reverse.
+     * and authorized same-layer blocking units in [rearUnitOccupancy] that the full straight rear
+     * corridor from [unit] to [target] is clear before engaging slow direct reverse.
      */
     fun isRearClearForDirectReverse(
         unit: MutableUnit,
@@ -183,6 +295,7 @@ internal object LinearThrottleAndKTurn {
         terrain: PlanningTerrain,
         movement: MovementProfile,
         target: Position,
+        rearUnitOccupancy: RearUnitOccupancy? = null,
     ): Boolean {
         if (unit.nav.directReverseBlocked) return false
         if (unit.pathPoints.size > 1 && ScreenPlane.distanceSquared(unit.pathPoints.first(), target) > 9.0) {
@@ -203,23 +316,31 @@ internal object LinearThrottleAndKTurn {
         val tolerance = maxOf(2.5, hullLen * 0.06)
         return when (shape) {
             is MovementCollisionShape.Rectangle -> {
-                val initialResolved = RectangularTerrain(shape, unit.heading).resolve(grid, unit.position, backProbe)
+                val terrainInitial = RectangularTerrain(shape, unit.heading).resolve(grid, unit.position, backProbe)
+                val initialResolved = clampSegmentAgainstRearUnits(shape, unit.position, terrainInitial, unit.heading, rearUnitOccupancy)
                 if (hypot(initialResolved.x - unit.position.x, initialResolved.y - unit.position.y) < initialProbeLen * 0.75) {
                     return false
                 }
                 if (!UnitContact.poseFits(shape, target, revAlignHeading, grid)) return false
-                val corridorStart = if (UnitContact.poseFits(shape, unit.position, revAlignHeading, grid)) {
+                val corridorStart = if (UnitContact.poseFits(shape, unit.position, revAlignHeading, grid) &&
+                    isPoseOrSegmentClearOfRearUnits(shape, unit.position, unit.heading, unit.position, revAlignHeading, rearUnitOccupancy)
+                ) {
                     unit.position
                 } else {
-                    initialResolved.takeIf { UnitContact.poseFits(shape, it, revAlignHeading, grid) } ?: return false
+                    initialResolved.takeIf {
+                        UnitContact.poseFits(shape, it, revAlignHeading, grid) &&
+                            isPoseOrSegmentClearOfRearUnits(shape, it, unit.heading, it, revAlignHeading, rearUnitOccupancy)
+                    } ?: return false
                 }
                 val expectedCorridor = hypot(target.x - corridorStart.x, target.y - corridorStart.y)
-                val fullResolved = RectangularTerrain(shape, revAlignHeading).resolve(grid, corridorStart, target)
+                val terrainFull = RectangularTerrain(shape, revAlignHeading).resolve(grid, corridorStart, target)
+                val fullResolved = clampSegmentAgainstRearUnits(shape, corridorStart, terrainFull, revAlignHeading, rearUnitOccupancy)
                 hypot(fullResolved.x - corridorStart.x, fullResolved.y - corridorStart.y) >= expectedCorridor - tolerance
             }
             is MovementCollisionShape.Circle -> {
                 val ct = CircularTerrain(shape.radius, maxOf(shape.radius, boundR))
-                val fullResolved = ct.resolve(grid, unit.position, target)
+                val terrainFull = ct.resolve(grid, unit.position, target)
+                val fullResolved = clampSegmentAgainstRearUnits(shape, unit.position, terrainFull, unit.heading, rearUnitOccupancy)
                 hypot(fullResolved.x - unit.position.x, fullResolved.y - unit.position.y) >= distToTarget - tolerance
             }
         }
@@ -238,6 +359,7 @@ internal object LinearThrottleAndKTurn {
         desiredTarget: Position,
         directReverseEligible: Boolean,
         executionStep: Long,
+        rearUnitOccupancy: RearUnitOccupancy? = null,
     ): KTurnSteeringOverride? {
         if (movement.canTurnInPlace || movement.reverseSpeedPercentage <= 0.0 || unit.birthRemaining > 0f) {
             if (unit.nav.kTurnState != null || unit.nav.forwardArcBlockedTicks != 0) {
@@ -277,10 +399,18 @@ internal object LinearThrottleAndKTurn {
 
             if (forwardReady || goalReached || reverseExhausted) {
                 val blockedBeforeMoving = backedDist < 4.0 && state.stalledTicks >= 2
-                val canRefundDynamic = blockedBeforeMoving && !state.terrainBlockedInPhase && state.dynamicRefundsRemaining > 0
+                val staticUnitBehind = blockedBeforeMoving && hasStaticOrHeavyRearBlocker(unit, map, rearUnitOccupancy)
+                val canRefundDynamic = blockedBeforeMoving &&
+                    !state.terrainBlockedInPhase &&
+                    !staticUnitBehind &&
+                    state.dynamicRefundsRemaining > 0
                 val refundedReversals = if (canRefundDynamic) (state.gearReversalsUsed - 1).coerceAtLeast(0) else state.gearReversalsUsed
                 val nextRefunds = if (canRefundDynamic) state.dynamicRefundsRemaining - 1 else state.dynamicRefundsRemaining
-                val cooldown = if (canRefundDynamic) executionStep + 36L else executionStep + 16L
+                val cooldown = when {
+                    staticUnitBehind -> executionStep + 48L
+                    canRefundDynamic -> executionStep + 36L
+                    else -> executionStep + 16L
+                }
                 val exited = state.copy(
                     gearReversalsUsed = refundedReversals,
                     reversingPhase = false,
@@ -299,9 +429,9 @@ internal object LinearThrottleAndKTurn {
             // Compute reverse target that swings the bow toward `heading + turnSign * 68°`:
             // Since BodyMotion mirrors `aim = 2 * pos - target` when reversing, placing `target` at
             // `heading + 180° + turnSign * 68°` places `aim` at `heading + turnSign * 68°`.
-            // If narrow walls block rotational swing at the current spot, test whether pure straight
-            // astern retreat opens room first.
-            val swingAngle = if (canRotateSlightlyAstern(shape, grid, unit.position, unit.heading, state.turnSign)) {
+            // If narrow walls or close blocking units obstruct rotational swing at the current spot,
+            // test whether pure straight astern retreat opens room first.
+            val swingAngle = if (canRotateSlightlyAstern(shape, grid, unit.position, unit.heading, state.turnSign, rearUnitOccupancy)) {
                 68.0
             } else {
                 0.0
@@ -341,14 +471,23 @@ internal object LinearThrottleAndKTurn {
         val forwardBlocked = straightClearDist < maxOf(16.0, hullLen * 0.45) && (blockedTicks >= 3 || !forwardArcClear)
         if (!forwardBlocked) return null
 
-        val asternClearDist = maxOf(
-            measureAsternClearance(shape, grid, unit.position, unit.heading, maxOf(18.0, hullLen * 1.55)),
-            scoreReverseArcClearance(shape, grid, unit.position, unit.heading, +1.0, rMin, hullLen) * 0.85,
-            scoreReverseArcClearance(shape, grid, unit.position, unit.heading, -1.0, rMin, hullLen) * 0.85,
-        )
+        val closeRearUnitBlocked = hasStaticOrHeavyRearBlocker(unit, map, rearUnitOccupancy)
+        val asternClearDist = if (closeRearUnitBlocked) {
+            maxOf(
+                measureAsternClearance(shape, grid, unit.position, unit.heading, maxOf(18.0, hullLen * 1.55), rearUnitOccupancy),
+                scoreReverseArcClearance(shape, grid, unit.position, unit.heading, +1.0, rMin, hullLen, rearUnitOccupancy, includeTurnBonus = false),
+                scoreReverseArcClearance(shape, grid, unit.position, unit.heading, -1.0, rMin, hullLen, rearUnitOccupancy, includeTurnBonus = false),
+            )
+        } else {
+            maxOf(
+                measureAsternClearance(shape, grid, unit.position, unit.heading, maxOf(18.0, hullLen * 1.55), rearUnitOccupancy),
+                scoreReverseArcClearance(shape, grid, unit.position, unit.heading, +1.0, rMin, hullLen, rearUnitOccupancy) * 0.85,
+                scoreReverseArcClearance(shape, grid, unit.position, unit.heading, -1.0, rMin, hullLen, rearUnitOccupancy) * 0.85,
+            )
+        }
         if (asternClearDist < maxOf(8.0, hullLen * 0.20)) return null
 
-        val chosenSign = chooseBestKTurnSign(shape, grid, unit.position, unit.heading, desiredDiff, rMin, hullLen)
+        val chosenSign = chooseBestKTurnSign(shape, grid, unit.position, unit.heading, desiredDiff, rMin, hullLen, rearUnitOccupancy)
         val revGoal = min(asternClearDist * 0.95, K_TURN_REVERSE_HULL_MULTIPLIER * hullLen).coerceAtLeast(maxOf(10.0, hullLen * 0.35))
         val nextState = ReactiveKTurnState(
             trapOrigin = state?.trapOrigin ?: unit.position,
@@ -365,7 +504,7 @@ internal object LinearThrottleAndKTurn {
             dynamicRefundsRemaining = state?.dynamicRefundsRemaining ?: MAX_K_TURN_DYNAMIC_REFUNDS,
         )
         unit.nav = unit.nav.copy(kTurnState = nextState, forwardArcBlockedTicks = 0)
-        val swingAngle = if (canRotateSlightlyAstern(shape, grid, unit.position, unit.heading, chosenSign)) 68.0 else 0.0
+        val swingAngle = if (canRotateSlightlyAstern(shape, grid, unit.position, unit.heading, chosenSign, rearUnitOccupancy)) 68.0 else 0.0
         val revTargetAngle = ScreenPlane.normalize(unit.heading + 180.0 + chosenSign * swingAngle)
         val revOffset = ScreenPlane.displacement(revTargetAngle, maxOf(48.0, hullLen))
         val revSteerTarget = Position(unit.position.x + revOffset.x, unit.position.y + revOffset.y)
@@ -390,6 +529,7 @@ internal object LinearThrottleAndKTurn {
         attemptedForwardMotion: Boolean,
         attemptedReverseMotion: Boolean = false,
         executionStep: Long = 0L,
+        staticOrHeavyRearBlocked: Boolean = false,
     ) {
         val movedDist = hypot(resolvedPosition.x - positionBefore.x, resolvedPosition.y - positionBefore.y)
         val turnedDeg = abs(ScreenPlane.difference(resolvedHeading, headingBefore))
@@ -415,10 +555,20 @@ internal object LinearThrottleAndKTurn {
             val latchedTerrainBlocked = active.terrainBlockedInPhase || (attemptedReverseMotion && terrainCorrected)
             if (attemptedReverseMotion && movedDist <= 1e-6 && turnedDeg < 0.02 && (terrainCorrected || unitContactLimited)) {
                 // Hard astern contact after integrated velocity actually stepped astern:
-                // only refund when blocked purely by a dynamic unit (never terrain) AND bounded refund quota remains.
-                val canRefundDynamic = unitContactLimited && !latchedTerrainBlocked && active.dynamicRefundsRemaining > 0
+                // NEVER refund when blocked by terrain or a stationary/heavy/immovable rear unit
+                // (ENG-TEST015-003 Loop 2); only refund when purely a transient moving dynamic unit
+                // crossed behind and bounded refund quota remains.
+                val canRefundDynamic = unitContactLimited &&
+                    !latchedTerrainBlocked &&
+                    !staticOrHeavyRearBlocked &&
+                    active.dynamicRefundsRemaining > 0
                 val nextUsed = if (canRefundDynamic) (active.gearReversalsUsed - 1).coerceAtLeast(0) else active.gearReversalsUsed
                 val nextRefunds = if (canRefundDynamic) active.dynamicRefundsRemaining - 1 else active.dynamicRefundsRemaining
+                val nextCooldown = when {
+                    staticOrHeavyRearBlocked -> executionStep + 48L
+                    canRefundDynamic -> executionStep + 36L
+                    else -> executionStep + 16L
+                }
                 unit.nav = unit.nav.copy(
                     kTurnState = active.copy(
                         gearReversalsUsed = nextUsed,
@@ -427,7 +577,7 @@ internal object LinearThrottleAndKTurn {
                         phaseStartHeading = resolvedHeading,
                         phaseTicks = 0,
                         stalledTicks = 0,
-                        cooldownUntilStep = if (canRefundDynamic) executionStep + 36L else executionStep + 16L,
+                        cooldownUntilStep = nextCooldown,
                         terrainBlockedInPhase = false,
                         dynamicRefundsRemaining = nextRefunds,
                     ),
@@ -470,16 +620,20 @@ internal object LinearThrottleAndKTurn {
         pos: Position,
         heading: Double,
         turnSign: Double,
+        occ: RearUnitOccupancy? = null,
     ): Boolean {
         if (shape !is MovementCollisionShape.Rectangle) return true
         val back = ScreenPlane.displacement(ScreenPlane.normalize(heading + 180.0), 4.0)
-        val backPos = RectangularTerrain(shape, heading).resolve(grid, pos, Position(pos.x + back.x, pos.y + back.y))
+        val terrainBack = RectangularTerrain(shape, heading).resolve(grid, pos, Position(pos.x + back.x, pos.y + back.y))
+        val backPos = clampSegmentAgainstRearUnits(shape, pos, terrainBack, heading, occ)
         val probeHeading = ScreenPlane.normalize(heading + turnSign * 6.0)
         val resolved = RectangularTurn.resolve(grid, shape, backPos, heading, probeHeading)
         if (abs(ScreenPlane.difference(resolved, heading)) < 1.5) return false
+        if (!isPoseOrSegmentClearOfRearUnits(shape, backPos, heading, backPos, resolved, occ)) return false
         val deepProbe = ScreenPlane.normalize(heading + turnSign * 22.0)
         val deepResolved = RectangularTurn.resolve(grid, shape, backPos, heading, deepProbe)
-        return abs(ScreenPlane.difference(deepResolved, heading)) >= 14.0
+        if (abs(ScreenPlane.difference(deepResolved, heading)) < 14.0) return false
+        return isPoseOrSegmentClearOfRearUnits(shape, backPos, heading, backPos, deepResolved, occ)
     }
 
     private fun chooseBestKTurnSign(
@@ -490,11 +644,12 @@ internal object LinearThrottleAndKTurn {
         desiredDiff: Double,
         rMin: Double,
         hullLen: Double,
+        occ: RearUnitOccupancy? = null,
     ): Double {
         val preferred = if (abs(desiredDiff) > 1e-3) sign(desiredDiff) else 1.0
-        val scorePlus = scoreReverseArcClearance(shape, grid, pos, heading, +1.0, rMin, hullLen) +
+        val scorePlus = scoreReverseArcClearance(shape, grid, pos, heading, +1.0, rMin, hullLen, occ) +
             if (preferred > 0.0 && abs(desiredDiff) < 165.0) 18.0 else 0.0
-        val scoreMinus = scoreReverseArcClearance(shape, grid, pos, heading, -1.0, rMin, hullLen) +
+        val scoreMinus = scoreReverseArcClearance(shape, grid, pos, heading, -1.0, rMin, hullLen, occ) +
             if (preferred < 0.0 && abs(desiredDiff) < 165.0) 18.0 else 0.0
         return if (scorePlus >= scoreMinus) +1.0 else -1.0
     }
@@ -507,6 +662,8 @@ internal object LinearThrottleAndKTurn {
         turnSign: Double,
         rMin: Double,
         hullLen: Double,
+        occ: RearUnitOccupancy? = null,
+        includeTurnBonus: Boolean = true,
     ): Double {
         val totalArc = maxOf(24.0, hullLen * 0.95)
         val samples = 4
@@ -518,16 +675,22 @@ internal object LinearThrottleAndKTurn {
         for (i in 1..samples) {
             val stepVec = ScreenPlane.displacement(ScreenPlane.normalize(curHeading + 180.0), ds)
             val candPos = Position(curPos.x + stepVec.x, curPos.y + stepVec.y)
-            val movedPos = resolveTerrainStep(shape, grid, curPos, candPos, curHeading)
+            val terrainMoved = resolveTerrainStep(shape, grid, curPos, candPos, curHeading)
+            val movedPos = clampSegmentAgainstRearUnits(shape, curPos, terrainMoved, curHeading, occ)
             val stepMoved = hypot(movedPos.x - curPos.x, movedPos.y - curPos.y)
             if (stepMoved < ds * 0.35) break
             curPos = movedPos
             val candHeading = ScreenPlane.normalize(curHeading + dThetaDeg)
-            val nextHeading = if (shape is MovementCollisionShape.Rectangle) {
+            val terrainHeading = if (shape is MovementCollisionShape.Rectangle) {
                 RectangularTurn.resolve(grid, shape, curPos, curHeading, candHeading)
             } else candHeading
+            val nextHeading = if (isPoseOrSegmentClearOfRearUnits(shape, curPos, curHeading, curPos, terrainHeading, occ)) {
+                terrainHeading
+            } else {
+                curHeading
+            }
             val turned = abs(ScreenPlane.difference(nextHeading, curHeading))
-            cleared += stepMoved + turned * 0.8
+            cleared += if (includeTurnBonus) stepMoved + turned * 0.8 else stepMoved
             curHeading = nextHeading
         }
         return cleared
@@ -584,10 +747,12 @@ internal object LinearThrottleAndKTurn {
         pos: Position,
         heading: Double,
         maxDist: Double,
+        occ: RearUnitOccupancy? = null,
     ): Double {
         val backVec = ScreenPlane.displacement(ScreenPlane.normalize(heading + 180.0), maxDist)
         val cand = Position(pos.x + backVec.x, pos.y + backVec.y)
-        val resolved = resolveTerrainStep(shape, grid, pos, cand, heading)
+        val terrainResolved = resolveTerrainStep(shape, grid, pos, cand, heading)
+        val resolved = clampSegmentAgainstRearUnits(shape, pos, terrainResolved, heading, occ)
         return hypot(resolved.x - pos.x, resolved.y - pos.y)
     }
 

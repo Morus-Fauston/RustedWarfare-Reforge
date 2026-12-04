@@ -71,6 +71,7 @@
       "com.rustedwarfare.reforge.core.navigation.BlockedCellIndexOrderTest",
       "com.rustedwarfare.reforge.core.navigation.EngP023005PlanningTerrainIncrementalCacheTest",
       "com.rustedwarfare.reforge.core.navigation.EngP025008NavigationHotspotEquivalenceTest",
+      "com.rustedwarfare.reforge.core.navigation.EngTest015003ArtilleryCapsuleTwitchRegressionTest",
       "com.rustedwarfare.reforge.core.navigation.TerrainClearanceAndPrimitiveKernelTest",
       "com.rustedwarfare.reforge.core.sim.BottleneckContractABTest",
       "com.rustedwarfare.reforge.core.sim.BuoyantPushTurretSyncAndCrossShoreBuildContractTest",

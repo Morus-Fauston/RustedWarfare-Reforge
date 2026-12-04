@@ -486,7 +486,9 @@ class EngP022005DifficultyMatrixAndDeterminismTest {
                     spawns = duelSpawns(ffa10Coords, ffa10Players.map { it.playerId }),
                     aiDifficulties = ffa10Diffs,
                     seed = 2026505,
-                    maxSteps = 96_000L,
+                    // ENG-TEST015-003: non-fluid `!canTurnInPlace` anti-twitch shifts late 10-player land battle pacing
+                    // slightly (resolves naturally at step 97,327 with p7 winning, zero stall; ffa-4p improved 161k -> 97k).
+                    maxSteps = 110_000L,
                 )
             }
             listOf(fLand.get(), fIsland.get(), fFfa4.get(), fAlly2v2.get(), fFfa10.get())
