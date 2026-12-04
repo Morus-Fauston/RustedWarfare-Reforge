@@ -1,5 +1,60 @@
 # Changelog
 
+## v0.8.19 (2026-12-04 20:11)
+
+### 性能优化
+
+- **全 AI `8x` 观战热点根治与 `UnitContact` 单轨解析区间收敛瘦身**：
+  - 彻底删除 `UnitContact.kt` 过渡期双轨射线缓存（`RayTerrainLimit`、`RayContactLimit`、`precomputeRayTerrain`/`precomputeRayContact`、`rayClearsTerrainAt*`/`rayHasContactAt*` 与容差带回退），保留 `buildPushChain` 1-shot `PushRayHit` 空间扫掠缓存、零分配原始几何辅助（`clearRelativePrim` / `exceedsDistancePrim` / `positionRoundoffPrim` / `Body.entryPrim` / `Body.clearancePrim` / `destX/destY`）、`supportedGatherings` 按 `unitId` 键索引与 `clearsTerrain` 存活 `NATIVE_SEA` 生产建筑重叠门控（`overlapsProducerFootprint`）；
+  - 新增 3 个纯闭式解析辅助（`analyticDiskTravelFraction`、`isGrazingContact`、`analyticTerrainFraction`），将 3 处单单位滑移（`capsuleGrazingTangentSlip`、`parkedPeerTangentSlide`、`slide` 首段）与 `solveSubChain` 重构为“失败驱动解析求界 + 实测 `[knownClear, knownBlocked]` 区间括号 + 规范二进网格 O(1) 跳过”，仅在严格单调 1D 射线域（`strictlyMonotonic` / `start == unit.position && extraLegal == null`）启用解析剪枝，其余复杂/扇形场景无损退回原版 48 轮规范二分，彻底消除亚 ULP 漂移与未验证上界误剪；在 `clearAtDirect` 内新增 `hintMember` 失败优先短路并在 `shareMax <= 0.0` 时补充实测微步上界，根除密集簇后期尖峰。
+- **寻路、几何原语与通道局部避让全链零分配加速**：
+  - `Pathfinding` 与 `MovePlanning`：`Frontier` 改为稠密数组堆与原始比较器消除装箱；开阔水域（`!map.isSubdivided` 且安全净空达标）走 O(1) 8 邻接快径，`workCost` 区分开阔与贴岸旋转；`RectangleChecks.arrivalToTarget` 新增 9 点中线快筛与独立 `targetDirectBlocked` 位图，跨 `Work`/`TacticalJob`/`fork()` 共享有界 `sharedRectangleChecks`；
+  - `RectangularTerrain`、`CircularTerrain`、`RectangularTurn`、`CapsuleGeometry`、`PlanningSegmentClearance`、`BuildingOverlapEscape`、`BlockedCellIndex`：补齐 `canReach()`、64 位 `BlockedCellIndex.anyPrim` 位图直扫、开阔区 O(1) 无障碍快径与主轴走廊遍历；`RectangularTurn` 复用 `ThreadLocal<Scratch>` 原始缓冲；`CapsuleGeometry` 新增零分配 `sweepDiskPrimUnit` / `sweepOuterEdgeUnitPrim` / `overlapsCapsuleAxisAlignedRectPrim`；
+  - `PassageGeometry`、`NarrowPassage`、`LocomotionModule`：`PassageGeometry` 复用 `TerrainClearanceField.clearanceRings` O(1) 判定 `fitsSquare`/`wideBay`（带窄图宽高守卫）；`NarrowPassage` 对向移动者快查原始数组；`LocomotionModule` 合并 `queryVisibleNeighbors` 格坐标 + `clearanceRings` O(1) 连通短路，循环外缓存自身胶囊朝向并用严格上界 `upperInteract` 跳过远距 `CapsuleGeometry.clearancePrim`。
+- **模拟外围缓存与 `8x` 客户端帧步控稳态保护**：
+  - `MatchRuleEngine` 缓存 `"u:${unit.unitId}"` 与非陆空路线类型列表并去重 `BuildingTerrain.fromLive`；`VisionCoverage.Editor.add()` 新增 1 项块缓存；
+  - `InGameSimulationDriver` 补齐首帧渲染大 `delta` 钳位（防止首帧 GL 初始化向 `OfflineStepClock` 灌入积压步数）并扩展 `8x` 追步时间预算保护；升级 `ReforgeVersion.DISPLAY_VERSION` 至 `v0.8.19`（同步版本断言测试）。
+
+### 测试
+
+- 新增 `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/navigation/EngP025008NavigationHotspotEquivalenceTest.kt`（11 项核心几何、位图快径、胶囊原语、通道净空与 `UnitContact` 等价性回归）；
+- 新增 `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/EngP025008AllAi8xHotspotProfileTest.kt`：`1920×1080`、60 FPS VSync、Steam 原版资源包 + 真实音频下的 `Shore to Shore` 4 AI `8x` 完整对局实窗热点门禁；
+- 真 GL 实窗 `8x` 完整对局实测对比（`v0.8.18` 基线 -> `v0.8.19` 终态 `finalStep = 42,792`，`peakLiveUnits = 104`）：
+  - `< 7.5x` 降速窗口数：`249` 次 -> **`0` 次**（`0 / 175` 窗）；最低窗口倍速 `minMult`：`0.064x` -> **`7.832x`**；平均倍速 `meanMult`：`4.990x` -> **`8.000x`**；
+  - `nav.plan`（mean / P99）：`4.77ms / 14.35ms` -> **`1.51ms / 5.30ms`**（-68% / -63%）；
+  - `nav.avoid`（mean / P99 / max）：`5.10ms / 9.89ms`（密集簇峰值 `12.67ms`）-> **`2.19ms / 5.31ms / 9.17ms`**（-57% / -46%）；
+  - `frameWorkMs`（mean / P95 / P99）：**`6.97ms / 10.36ms / 14.08ms`**；JVM 分配速率：`716 MB/s` -> **`215.75 MB/s`**（-70%）；
+- 全矩阵零回归通过：Engine `:core:test`（476 套件 / 1,845 用例 / 0 失败，含 `NavigationModuleArchitectureGuardTest`、`PathfindingCorridorContractTest`、`FactoryFanOutAndSheetPushTest`、`WaterMovementTest`）、`:client:test`（231 套件 / 818 用例 / 0 失败）、`:pc:test`（279 用例全过 / 3 跳过）、`:android:testDebugUnitTest`（2 套件 / 3 用例 / 0 失败）、`:android:verifySandboxHostChecks`（全绿）、`quick_test.py --dev-ab`（**15/15 PASS**，`33.73s`）、`public_batch.py --kind pr`（**passed**，`540.95s`，7/7 套件全绿，较 `v0.8.18` 提速 28%）及双根 `workspace_layout.py`；
+- 经原独立非作者代码审阅子代理多轮定向复核至 R07 最终 **`APPROVE`（Blocking: 0, Non-Blocking: 0）**。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/UnitContact.kt` | 删除双轨射线缓存，重构为严格单调域解析括号收敛 + 规范二进网格跳过 + `hintMember` 失败优先短路，保留 1-shot `PushRayHit` 缓存、零分配原语、`unitId` 索引与存活 `NATIVE_SEA` 门控 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/Pathfinding.kt` | 稠密数组堆 `Frontier`、开阔水域 O(1) 8 邻接快径、`workCost` 分级、`arrivalToTarget` 9 点快筛与独立 `targetDirectBlocked` 位图 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/MovePlanning.kt` | 跨 `Work`/`TacticalJob`/`fork()` 共享有界 `sharedRectangleChecks` 缓存 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/BlockedCellIndex.kt` | 新增 64 位位图直扫原语 `anyPrim` 消除装箱与逐格查询开销 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/CircularTerrain.kt` | 补齐 `canReach()`、开阔区 O(1) 无障碍快径与主轴走廊零分配遍历 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/RectangularTerrain.kt` | 补齐 `canReach()`、开阔区 O(1) 扫掠快径与位图预筛 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/RectangularTurn.kt` | 复用 `ThreadLocal<Scratch>` 原始缓冲消除旋转检测临时对象分配 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/CapsuleGeometry.kt` | 新增零分配 `sweepDiskPrimUnit`、`sweepOuterEdgeUnitPrim` 与 `overlapsCapsuleAxisAlignedRectPrim` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/PlanningSegmentClearance.kt` | 开阔区 O(1) 短路与无装箱格网线段通行判定 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/BuildingOverlapEscape.kt` | 接入无装箱位图与胶囊原语减少建筑重叠脱困分配 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/PassageGeometry.kt` | 复用 `TerrainClearanceField.clearanceRings` O(1) 判定 `fitsSquare`/`wideBay`（带窄图宽高守卫） |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/NarrowPassage.kt` | 对向移动者快查原始数组降低通道准入分配 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/LocomotionModule.kt` | 合并可见邻居格坐标、`clearanceRings` O(1) 连通短路、外提自身胶囊朝向并用 `upperInteract` 跳过远距精确清距 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/knowledge/VisionCoverage.kt` | `VisionCoverage.Editor.add()` 新增 1 项块缓存降低视野更新开销 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MatchRuleEngine.kt` | 缓存单位 ID 前缀键与非陆空路线类型列表并去重 `BuildingTerrain.fromLive` |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameSimulationDriver.kt` | 首帧大 `delta` 钳位与 `8x` 追步时间预算保护 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/ReforgeVersion.kt` | 升级展示版本号 `DISPLAY_VERSION = "v0.8.19"` |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/navigation/EngP025008NavigationHotspotEquivalenceTest.kt` | 新增导航热点几何快径、位图原语与 `UnitContact` 等价性单测（11 项） |
+| `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/EngP025008AllAi8xHotspotProfileTest.kt` | 新增全 AI `8x` 真 GL 实窗完整对局节奏与热点门禁测试 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP021006PhaseEightPt3RendezvousTest.kt` | 同步 `ReforgeVersion.DISPLAY_VERSION` 断言至 `v0.8.19` |
+| `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/EngP022006GlSkirmishAiVisualCaptureTest.kt` | 同步 `ReforgeVersion.DISPLAY_VERSION` 断言至 `v0.8.19` |
+
+---
+
 ## v0.8.18 (2026-12-04 12:44)
 
 ### 新增与优化

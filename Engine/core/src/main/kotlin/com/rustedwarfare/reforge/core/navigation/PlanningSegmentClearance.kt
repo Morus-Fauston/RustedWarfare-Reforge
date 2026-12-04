@@ -26,12 +26,14 @@ import kotlin.math.min
  *   zero heap allocations), querying only candidate blocked words via [BlockedCellIndex].
  */
 internal object PlanningSegmentClearance {
+    private val ALWAYS_TRUE_CELL = IntCellPredicate { _, _ -> true }
+
     private fun interface CellBlocked {
         fun isBlocked(col: Int, row: Int): Boolean
     }
 
     private fun interface BlockedRange {
-        fun anyBlocked(c0: Int, c1: Int, r0: Int, r1: Int, predicate: (Int, Int) -> Boolean): Boolean
+        fun anyBlocked(c0: Int, c1: Int, r0: Int, r1: Int, predicate: IntCellPredicate): Boolean
     }
 
     fun allows(
@@ -70,7 +72,7 @@ internal object PlanningSegmentClearance {
             boundaryRadius = boundaryRadius,
             clearanceRadius = clearanceRadius,
             blocked = CellBlocked { col, row -> map.isBlocked(col, row) },
-            candidates = BlockedRange { c0, c1, r0, r1, pred -> map.anyBlocked(c0, c1, r0, r1, pred) },
+            candidates = BlockedRange { c0, c1, r0, r1, pred -> map.anyBlockedPrim(c0, c1, r0, r1, pred) },
         )
     }
 
@@ -106,14 +108,24 @@ internal object PlanningSegmentClearance {
         val effClearance = if (terrainHull != null) max(0.0, terrainRadius) else 0.0
         if (!allows(terrain, from, to, boundaryRadius = boundaryRadius, clearanceRadius = effClearance)) return false
         if (terrainHull !is MovementCollisionShape.Rectangle) return true
-        val minTile = min(terrain.tileWidth, terrain.tileHeight).toDouble()
         val dx = to.x - from.x
         val dy = to.y - from.y
         val dist = hypot(dx, dy)
         if (dist <= 1e-4) return true
+        val grid = hullGrid ?: HullTerrainGrid.authorized(terrain)
+        val boundR = terrainHull.boundingRadius
+        val minX = minOf(from.x, to.x) - boundR
+        val maxX = maxOf(from.x, to.x) + boundR
+        val minY = minOf(from.y, to.y) - boundR
+        val maxY = maxOf(from.y, to.y) + boundR
+        if (minX >= 0.0 && maxX <= grid.width && minY >= 0.0 && maxY <= grid.height &&
+            !grid.anyBlockedPrim(minX, maxX, minY, maxY, ALWAYS_TRUE_CELL)
+        ) {
+            return true
+        }
+        val minTile = min(terrain.tileWidth, terrain.tileHeight).toDouble()
         val stepLen = max(4.0, minTile * 0.45)
         val steps = ceil(dist / stepLen).toInt().coerceAtLeast(1)
-        val grid = hullGrid ?: HullTerrainGrid.authorized(terrain)
         for (i in 1..steps) {
             val t = i.toDouble() / steps.toDouble()
             val sample = Position(from.x + dx * t, from.y + dy * t)
@@ -135,7 +147,7 @@ internal object PlanningSegmentClearance {
             clearanceRadius = 0.0,
             blocked = CellBlocked { col, row -> map.blocking.isBlocked(col, row) },
             candidates = if (map.blocking.widthTiles == map.widthTiles && map.blocking.heightTiles == map.heightTiles)
-                BlockedRange { c0, c1, r0, r1, pred -> map.blocking.anyBlocked(c0, c1, r0, r1, pred) } else null,
+                BlockedRange { c0, c1, r0, r1, pred -> map.blocking.anyBlockedPrim(c0, c1, r0, r1, pred) } else null,
         )
 
     private fun allows(
@@ -167,6 +179,13 @@ internal object PlanningSegmentClearance {
         }
         val boxCols = lastColumn - firstColumn + 1
         val boxRows = lastRow - firstRow + 1
+        // Fast O(words) open-interior reject: if the swept AABB has zero blocked bits in the bitmask,
+        // the entire segment is guaranteed clear without walking column-by-column in `allowsCorridorBand`.
+        if (candidates != null && boxCols.toLong() * boxRows.toLong() > 32L &&
+            !candidates.anyBlocked(firstColumn, lastColumn, firstRow, lastRow, ALWAYS_TRUE_CELL)
+        ) {
+            return true
+        }
         // For long segments (bounding box > 32 cells), walk a tight band along the segment so
         // blocked cells hit early (in O(length) instead of scanning an O(length^2) AABB).
         // Mathematically equivalent: any cell within distance `r` of `[start, end]` must fall
@@ -565,26 +584,39 @@ internal object PlanningSegmentClearance {
         right: Double,
         top: Double,
         bottom: Double,
+    ): Double = segmentDistanceSquaredToRectPrim(a.x, a.y, b.x, b.y, left, right, top, bottom)
+
+    fun segmentDistanceSquaredToRectPrim(
+        ax: Double,
+        ay: Double,
+        bx: Double,
+        by: Double,
+        left: Double,
+        right: Double,
+        top: Double,
+        bottom: Double,
     ): Double {
-        if (segmentIntersectsClosedRect(a, b, left, right, top, bottom)) return 0.0
+        if (segmentIntersectsClosedRectPrim(ax, ay, bx, by, left, right, top, bottom)) return 0.0
         var best = min(
-            pointDistanceSquaredToRect(a.x, a.y, left, right, top, bottom),
-            pointDistanceSquaredToRect(b.x, b.y, left, right, top, bottom),
+            pointDistanceSquaredToRect(ax, ay, left, right, top, bottom),
+            pointDistanceSquaredToRect(bx, by, left, right, top, bottom),
         )
-        val dx = b.x - a.x
-        val dy = b.y - a.y
+        val dx = bx - ax
+        val dy = by - ay
         val lenSq = dx * dx + dy * dy
         if (lenSq <= 0.0) return best
-        best = min(best, pointDistanceSquaredToSegment(left, top, a.x, a.y, dx, dy, lenSq))
-        best = min(best, pointDistanceSquaredToSegment(right, top, a.x, a.y, dx, dy, lenSq))
-        best = min(best, pointDistanceSquaredToSegment(left, bottom, a.x, a.y, dx, dy, lenSq))
-        best = min(best, pointDistanceSquaredToSegment(right, bottom, a.x, a.y, dx, dy, lenSq))
+        best = min(best, pointDistanceSquaredToSegment(left, top, ax, ay, dx, dy, lenSq))
+        best = min(best, pointDistanceSquaredToSegment(right, top, ax, ay, dx, dy, lenSq))
+        best = min(best, pointDistanceSquaredToSegment(left, bottom, ax, ay, dx, dy, lenSq))
+        best = min(best, pointDistanceSquaredToSegment(right, bottom, ax, ay, dx, dy, lenSq))
         return best
     }
 
-    private fun segmentIntersectsClosedRect(
-        a: Position,
-        b: Position,
+    private fun segmentIntersectsClosedRectPrim(
+        ax: Double,
+        ay: Double,
+        bx: Double,
+        by: Double,
         left: Double,
         right: Double,
         top: Double,
@@ -592,22 +624,22 @@ internal object PlanningSegmentClearance {
     ): Boolean {
         var tMin = 0.0
         var tMax = 1.0
-        val dx = b.x - a.x
+        val dx = bx - ax
         if (dx == 0.0) {
-            if (a.x < left || a.x > right) return false
+            if (ax < left || ax > right) return false
         } else {
-            val t1 = (left - a.x) / dx
-            val t2 = (right - a.x) / dx
+            val t1 = (left - ax) / dx
+            val t2 = (right - ax) / dx
             tMin = max(tMin, min(t1, t2))
             tMax = min(tMax, max(t1, t2))
             if (tMin > tMax) return false
         }
-        val dy = b.y - a.y
+        val dy = by - ay
         if (dy == 0.0) {
-            if (a.y < top || a.y > bottom) return false
+            if (ay < top || ay > bottom) return false
         } else {
-            val t1 = (top - a.y) / dy
-            val t2 = (bottom - a.y) / dy
+            val t1 = (top - ay) / dy
+            val t2 = (bottom - ay) / dy
             tMin = max(tMin, min(t1, t2))
             tMax = min(tMax, max(t1, t2))
             if (tMin > tMax) return false

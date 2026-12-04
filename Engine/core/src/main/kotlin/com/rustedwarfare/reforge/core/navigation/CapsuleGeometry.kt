@@ -33,36 +33,40 @@ internal object CapsuleGeometry {
 
     fun spineAxisX(shape: MovementCollisionShape.Rectangle, headingDeg: Double): Double {
         val norm = ScreenPlane.normalize(headingDeg)
-        val fwdX = when (norm) {
-            0.0, 180.0 -> 0.0
-            90.0 -> 1.0
-            270.0 -> -1.0
-            else -> sin(Math.toRadians(norm))
+        return if (shape.length >= shape.width) {
+            when (norm) {
+                0.0, 180.0 -> 0.0
+                90.0 -> 1.0
+                270.0 -> -1.0
+                else -> sin(Math.toRadians(norm))
+            }
+        } else {
+            when (norm) {
+                90.0, 270.0 -> 0.0
+                0.0 -> 1.0
+                180.0 -> -1.0
+                else -> cos(Math.toRadians(norm))
+            }
         }
-        val fwdY = when (norm) {
-            90.0, 270.0 -> 0.0
-            0.0 -> -1.0
-            180.0 -> 1.0
-            else -> -cos(Math.toRadians(norm))
-        }
-        return if (shape.length >= shape.width) fwdX else -fwdY
     }
 
     fun spineAxisY(shape: MovementCollisionShape.Rectangle, headingDeg: Double): Double {
         val norm = ScreenPlane.normalize(headingDeg)
-        val fwdX = when (norm) {
-            0.0, 180.0 -> 0.0
-            90.0 -> 1.0
-            270.0 -> -1.0
-            else -> sin(Math.toRadians(norm))
+        return if (shape.length >= shape.width) {
+            when (norm) {
+                90.0, 270.0 -> 0.0
+                0.0 -> -1.0
+                180.0 -> 1.0
+                else -> -cos(Math.toRadians(norm))
+            }
+        } else {
+            when (norm) {
+                0.0, 180.0 -> 0.0
+                90.0 -> 1.0
+                270.0 -> -1.0
+                else -> sin(Math.toRadians(norm))
+            }
         }
-        val fwdY = when (norm) {
-            90.0, 270.0 -> 0.0
-            0.0 -> -1.0
-            180.0 -> 1.0
-            else -> -cos(Math.toRadians(norm))
-        }
-        return if (shape.length >= shape.width) fwdY else fwdX
     }
 
     /** Exact axis-aligned world half-extents `(extentX, extentY)` of a capsule at [headingDeg]. */
@@ -464,11 +468,15 @@ internal object CapsuleGeometry {
         val v2x = b1x + b2x;  val v2y = b1y + b2y
         val v3x = -b1x + b2x; val v3y = -b1y + b2y
 
+        val vx = driftX / driftLen
+        val vy = driftY / driftLen
         var best = limit
-        best = sweepDiskPrim(offX - v0x, offY - v0y, driftX, driftY, reach, best)
-        best = sweepDiskPrim(offX - v1x, offY - v1y, driftX, driftY, reach, best)
-        best = sweepDiskPrim(offX - v2x, offY - v2y, driftX, driftY, reach, best)
-        best = sweepDiskPrim(offX - v3x, offY - v3y, driftX, driftY, reach, best)
+        if (reach > 0.0) {
+            best = sweepDiskPrimUnit(offX - v0x, offY - v0y, vx, vy, driftLen, reach, best)
+            best = sweepDiskPrimUnit(offX - v1x, offY - v1y, vx, vy, driftLen, reach, best)
+            best = sweepDiskPrimUnit(offX - v2x, offY - v2y, vx, vy, driftLen, reach, best)
+            best = sweepDiskPrimUnit(offX - v3x, offY - v3y, vx, vy, driftLen, reach, best)
+        }
 
         best = sweepOuterEdgePrim(offX, offY, driftX, driftY, v0x, v0y, v1x, v1y, reach, best)
         best = sweepOuterEdgePrim(offX, offY, driftX, driftY, v1x, v1y, v2x, v2y, reach, best)
@@ -505,27 +513,45 @@ internal object CapsuleGeometry {
         is MovementCollisionShape.Rectangle -> {
             val ax = spineAxisX(shape, headingDeg)
             val ay = spineAxisY(shape, headingDeg)
-            val hs = shape.halfSegment
-            val capR = shape.capRadius
-            val scale = maxOf(
-                shape.boundingRadius,
-                toleranceScale,
-                abs(center.x),
-                abs(center.y),
-                abs(left),
-                abs(right),
-                abs(top),
-                abs(bottom),
+            overlapsCapsuleAxisAlignedRectPrim(
+                ax, ay, shape.halfSegment, shape.capRadius, shape.boundingRadius,
+                center.x, center.y, left, right, top, bottom, toleranceScale,
             )
-            val effR = capR - 4.0 * Math.ulp(scale)
-            val a = Position(center.x - ax * hs, center.y - ay * hs)
-            val b = Position(center.x + ax * hs, center.y + ay * hs)
-            if (effR <= 0.0) {
-                PlanningSegmentClearance.segmentDistanceSquaredToRect(a, b, left, right, top, bottom) <= 0.0
-            } else {
-                PlanningSegmentClearance.segmentDistanceSquaredToRect(a, b, left, right, top, bottom) < effR * effR
-            }
         }
+    }
+
+    /** Zero-allocation primitive capsule-vs-AABB overlap test using precomputed unit spine `(ax, ay)`. */
+    fun overlapsCapsuleAxisAlignedRectPrim(
+        ax: Double,
+        ay: Double,
+        hs: Double,
+        capR: Double,
+        boundR: Double,
+        cx: Double,
+        cy: Double,
+        left: Double,
+        right: Double,
+        top: Double,
+        bottom: Double,
+        toleranceScale: Double = 0.0,
+    ): Boolean {
+        val scale = maxOf(
+            boundR,
+            toleranceScale,
+            abs(cx),
+            abs(cy),
+            abs(left),
+            abs(right),
+            abs(top),
+            abs(bottom),
+        )
+        val effR = capR - 4.0 * Math.ulp(scale)
+        val distSq = PlanningSegmentClearance.segmentDistanceSquaredToRectPrim(
+            cx - ax * hs, cy - ay * hs,
+            cx + ax * hs, cy + ay * hs,
+            left, right, top, bottom,
+        )
+        return if (effR <= 0.0) distSq <= 0.0 else distSq < effR * effR
     }
 
     /** Returns true iff moving [shape] from [start] to [next] at constant [headingDeg] separates from an already-overlapped AABB. */
@@ -628,20 +654,36 @@ internal object CapsuleGeometry {
             return if (outDot >= 0.0) limit else 0.0
         }
 
+        val driftLen = hypot(driftX, driftY)
+        if (driftLen == 0.0) return limit
+        val vx = driftX / driftLen
+        val vy = driftY / driftLen
         var best = limit
-        best = sweepDiskPrim(offX - v0x, offY - v0y, driftX, driftY, reach, best)
-        best = sweepDiskPrim(offX - v1x, offY - v1y, driftX, driftY, reach, best)
-        best = sweepDiskPrim(offX - v2x, offY - v2y, driftX, driftY, reach, best)
-        best = sweepDiskPrim(offX - v3x, offY - v3y, driftX, driftY, reach, best)
-        best = sweepDiskPrim(offX - v4x, offY - v4y, driftX, driftY, reach, best)
-        best = sweepDiskPrim(offX - v5x, offY - v5y, driftX, driftY, reach, best)
+        if (reach > 0.0) {
+            best = sweepDiskPrimUnit(offX - v0x, offY - v0y, vx, vy, driftLen, reach, best)
+            best = sweepDiskPrimUnit(offX - v1x, offY - v1y, vx, vy, driftLen, reach, best)
+            best = sweepDiskPrimUnit(offX - v2x, offY - v2y, vx, vy, driftLen, reach, best)
+            best = sweepDiskPrimUnit(offX - v3x, offY - v3y, vx, vy, driftLen, reach, best)
+            best = sweepDiskPrimUnit(offX - v4x, offY - v4y, vx, vy, driftLen, reach, best)
+            best = sweepDiskPrimUnit(offX - v5x, offY - v5y, vx, vy, driftLen, reach, best)
+        }
 
-        best = sweepOuterEdgePrim(offX, offY, driftX, driftY, v0x, v0y, v1x, v1y, reach, best)
-        best = sweepOuterEdgePrim(offX, offY, driftX, driftY, v1x, v1y, v2x, v2y, reach, best)
-        best = sweepOuterEdgePrim(offX, offY, driftX, driftY, v2x, v2y, v3x, v3y, reach, best)
-        best = sweepOuterEdgePrim(offX, offY, driftX, driftY, v3x, v3y, v4x, v4y, reach, best)
-        best = sweepOuterEdgePrim(offX, offY, driftX, driftY, v4x, v4y, v5x, v5y, reach, best)
-        best = sweepOuterEdgePrim(offX, offY, driftX, driftY, v5x, v5y, v0x, v0y, reach, best)
+        // 4 axis-aligned box edges are exact (0 hypot); 2 tilted spine edges keep exact sweepOuterEdgePrim
+        if (ax * ay >= 0.0) {
+            best = sweepOuterEdgeUnitPrim(offX, offY, driftX, driftY, v0x, v0y, 1.0, 0.0, v1x - v0x, reach, best)
+            best = sweepOuterEdgePrim(offX, offY, driftX, driftY, v1x, v1y, v2x, v2y, reach, best)
+            best = sweepOuterEdgeUnitPrim(offX, offY, driftX, driftY, v2x, v2y, 0.0, 1.0, v3y - v2y, reach, best)
+            best = sweepOuterEdgeUnitPrim(offX, offY, driftX, driftY, v3x, v3y, -1.0, 0.0, v3x - v4x, reach, best)
+            best = sweepOuterEdgePrim(offX, offY, driftX, driftY, v4x, v4y, v5x, v5y, reach, best)
+            best = sweepOuterEdgeUnitPrim(offX, offY, driftX, driftY, v5x, v5y, 0.0, -1.0, v5y - v0y, reach, best)
+        } else {
+            best = sweepOuterEdgeUnitPrim(offX, offY, driftX, driftY, v0x, v0y, 1.0, 0.0, v1x - v0x, reach, best)
+            best = sweepOuterEdgeUnitPrim(offX, offY, driftX, driftY, v1x, v1y, 0.0, 1.0, v2y - v1y, reach, best)
+            best = sweepOuterEdgePrim(offX, offY, driftX, driftY, v2x, v2y, v3x, v3y, reach, best)
+            best = sweepOuterEdgeUnitPrim(offX, offY, driftX, driftY, v3x, v3y, -1.0, 0.0, v3x - v4x, reach, best)
+            best = sweepOuterEdgeUnitPrim(offX, offY, driftX, driftY, v4x, v4y, 0.0, -1.0, v4y - v5y, reach, best)
+            best = sweepOuterEdgePrim(offX, offY, driftX, driftY, v5x, v5y, v0x, v0y, reach, best)
+        }
         return best
     }
 
@@ -741,8 +783,18 @@ internal object CapsuleGeometry {
         if (radius <= 0.0) return best
         val length = hypot(dx, dy)
         if (length == 0.0) return best
-        val vx = dx / length
-        val vy = dy / length
+        return sweepDiskPrimUnit(sx, sy, dx / length, dy / length, length, radius, best)
+    }
+
+    private fun sweepDiskPrimUnit(
+        sx: Double,
+        sy: Double,
+        vx: Double,
+        vy: Double,
+        length: Double,
+        radius: Double,
+        best: Double,
+    ): Double {
         if (sx * sx + sy * sy < radius * radius && (sx * vx + sy * vy) >= 0.0) return best
         val toX = -sx
         val toY = -sy
@@ -752,6 +804,40 @@ internal object CapsuleGeometry {
         val spread = sqrt((radius - perpendicular) * (radius + perpendicular))
         if (parallel + spread <= 0.0) return best
         return min(best, (parallel - spread).coerceAtLeast(0.0) / length)
+    }
+
+    private fun sweepOuterEdgeUnitPrim(
+        sx: Double,
+        sy: Double,
+        dx: Double,
+        dy: Double,
+        ax: Double,
+        ay: Double,
+        ux: Double,
+        uy: Double,
+        edgeLen: Double,
+        reach: Double,
+        best: Double,
+    ): Double {
+        if (edgeLen <= 1e-12) return best
+        val nx = uy
+        val ny = -ux
+        val vn = dx * nx + dy * ny
+        if (vn >= 0.0) return best
+        val distOut = (sx - ax) * nx + (sy - ay) * ny - reach
+        if (distOut <= 0.0) {
+            if (distOut >= -reach) {
+                val sAlong = (sx - ax) * ux + (sy - ay) * uy
+                if (sAlong > 0.0 && sAlong < edgeLen) return 0.0
+            }
+            return best
+        }
+        val t = -distOut / vn
+        if (t < 0.0 || t >= best) return best
+        val hitX = sx + dx * t - ax
+        val hitY = sy + dy * t - ay
+        val along = hitX * ux + hitY * uy
+        return if (along > 0.0 && along < edgeLen) t else best
     }
 
     /**
@@ -774,27 +860,7 @@ internal object CapsuleGeometry {
         val ey = by - ay
         val edgeLen = hypot(ex, ey)
         if (edgeLen <= 1e-12) return best
-        val ux = ex / edgeLen
-        val uy = ey / edgeLen
-        val nx = uy
-        val ny = -ux
-        val vn = dx * nx + dy * ny
-        if (vn >= 0.0) return best // Moving parallel or outward
-        val distOut = (sx - ax) * nx + (sy - ay) * ny - reach
-        if (distOut <= 0.0) {
-            if (distOut >= -reach) {
-                val sAlong = (sx - ax) * ux + (sy - ay) * uy
-                if (sAlong > 0.0 && sAlong < edgeLen) return 0.0
-            }
-            return best
-        }
-        val t = -distOut / vn
-        if (t < 0.0 || t >= best) return best
-        val hitX = sx + dx * t - ax
-        val hitY = sy + dy * t - ay
-        val along = hitX * ux + hitY * uy
-        // Strictly inside open segment (endpoints covered by corner disks)
-        return if (along > 0.0 && along < edgeLen) t else best
+        return sweepOuterEdgeUnitPrim(sx, sy, dx, dy, ax, ay, ex / edgeLen, ey / edgeLen, edgeLen, reach, best)
     }
 
     /**

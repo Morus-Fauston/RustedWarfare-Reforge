@@ -138,13 +138,25 @@ internal object BuildingOverlapEscape {
     ): Boolean {
         if (producer?.alive != true) return false
         val building = producer.definition.building ?: return false
-        val producerCells = buildingTerrain?.footprintCells(map, producer.position, building.footprint, building.anchor)
-            ?: pureFootprintCells(map, producer.position, building.footprint, building.anchor)
-        if (producerCells.isEmpty()) return false
-        val north = producerCells.minOf { it.second }.toDouble() * map.tileHeight
-        val west = producerCells.minOf { it.first }.toDouble() * map.tileWidth
-        val east = (producerCells.maxOf { it.first } + 1.0) * map.tileWidth
-        val south = (producerCells.maxOf { it.second } + 1.0) * map.tileHeight
+        val fp = building.footprint
+        val anchor = building.anchor
+        val col = if (anchor == null) MapBounds.cell(producer.position.x, map.tileWidth, map.widthTiles)
+        else (((producer.position.x.toFloat() - anchor.offsetX) + 1f) * (1f / map.tileWidth.toFloat())).toInt()
+        val row = if (anchor == null) MapBounds.cell(producer.position.y, map.tileHeight, map.heightTiles)
+        else (((producer.position.y.toFloat() - anchor.offsetY) + 1f) * (1f / map.tileHeight.toFloat())).toInt()
+        val minC = (col + fp.left).coerceAtLeast(0)
+        val maxC = (col + fp.right).coerceAtMost(map.widthTiles - 1)
+        val minR = (row + fp.top).coerceAtLeast(0)
+        val maxR = (row + fp.bottom).coerceAtMost(map.heightTiles - 1)
+        if (minC > maxC || minR > maxR) return false
+        val west = minC.toDouble() * map.tileWidth
+        val east = (maxC + 1.0) * map.tileWidth
+        val north = minR.toDouble() * map.tileHeight
+        val south = (maxR + 1.0) * map.tileHeight
+        val r = unit.definition.movementCollision.boundingRadius
+        val ux = unit.position.x
+        val uy = unit.position.y
+        if (ux + r < west || ux - r > east || uy + r < north || uy - r > south) return false
         return CapsuleGeometry.overlapsAxisAlignedRect(
             unit.definition.movementCollision, unit.position, unit.heading, west, east, north, south,
         )
@@ -162,25 +174,41 @@ internal object BuildingOverlapEscape {
         if (producer?.alive != true || producer.definition.production?.exitProfile != FactoryExitProfile.NATIVE_SEA ||
             (requireExitOrder && unit.originMoveId == null) || next == unit.position
         ) return emptySet()
-        val building = checkNotNull(producer.definition.building)
-        val producerCells = buildingTerrain?.footprintCells(map, producer.position, building.footprint, building.anchor)
-            ?: pureFootprintCells(map, producer.position, building.footprint, building.anchor)
-        if (producerCells.isEmpty()) return emptySet()
-        val north = producerCells.minOf { it.second }.toDouble() * map.tileHeight
-        val west = producerCells.minOf { it.first }.toDouble() * map.tileWidth
-        val east = (producerCells.maxOf { it.first } + 1.0) * map.tileWidth
-        val south = (producerCells.maxOf { it.second } + 1.0) * map.tileHeight
         val start = unit.position
+        if (shape is MovementCollisionShape.Rectangle &&
+            (start.y < producer.position.y || next.y <= start.y)
+        ) return emptySet()
+        val building = checkNotNull(producer.definition.building)
+        val fp = building.footprint
+        val anchor = building.anchor
+        val col = if (anchor == null) MapBounds.cell(producer.position.x, map.tileWidth, map.widthTiles)
+        else (((producer.position.x.toFloat() - anchor.offsetX) + 1f) * (1f / map.tileWidth.toFloat())).toInt()
+        val row = if (anchor == null) MapBounds.cell(producer.position.y, map.tileHeight, map.heightTiles)
+        else (((producer.position.y.toFloat() - anchor.offsetY) + 1f) * (1f / map.tileHeight.toFloat())).toInt()
+        val minC = (col + fp.left).coerceAtLeast(0)
+        val maxC = (col + fp.right).coerceAtMost(map.widthTiles - 1)
+        val minR = (row + fp.top).coerceAtLeast(0)
+        val maxR = (row + fp.bottom).coerceAtMost(map.heightTiles - 1)
+        if (minC > maxC || minR > maxR) return emptySet()
+        val west = minC.toDouble() * map.tileWidth
+        val east = (maxC + 1.0) * map.tileWidth
+        val north = minR.toDouble() * map.tileHeight
+        val south = (maxR + 1.0) * map.tileHeight
+        val boundR = shape.boundingRadius
+        if (start.x + boundR < west || start.x - boundR > east || start.y + boundR < north || start.y - boundR > south) {
+            return emptySet()
+        }
         val leaving = when (shape) {
             is MovementCollisionShape.Circle ->
                 CircularTerrain.separatesFrom(start, next.x - start.x, next.y - start.y, shape.radius, west, east, north, south)
             is MovementCollisionShape.Rectangle ->
-                start.y >= producer.position.y && next.y > start.y &&
-                    start.y - shape.boundingRadius < south &&
+                start.y - boundR < south &&
                     CapsuleGeometry.overlapsAxisAlignedRect(shape, start, unit.heading, west, east, north, south) &&
                     (requireExitOrder || CapsuleGeometry.separatesFromAxisAlignedRect(shape, start, unit.heading, next, west, east, north, south))
         }
-        return if (leaving) producerCells else emptySet()
+        if (!leaving) return emptySet()
+        return buildingTerrain?.footprintCells(map, producer.position, building.footprint, building.anchor)
+            ?: pureFootprintCells(map, producer.position, building.footprint, building.anchor)
     }
 
     private fun pureFootprintCells(

@@ -95,56 +95,79 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
         val ruledOut = HashMap<String, Double>()
         val ownTerrain = HashMap<String, PlanningTerrain>(eligibleList.size)
         val proposals = LinkedHashMap<String, Approach>()
-        // O(N) global codirectional cone check per contact layer (zero HashMap / DoubleArray boxing):
-        // If every eligible mover on a layer has both its goal direction and immediate aim direction within
-        // arccos(0.83) (~33.9 deg) of the first mover's goal direction, then by triangle inequality on S^1
-        // every pair (i, j) satisfies dot >= cos(67.8 deg) > 0.35, proving zero opposing pairs exist on that
-        // layer without executing the spatial scan in `hasNearbyOpposingMover`.
+        // Single O(N) pass over eligible movers: precompute position, hard radius, contact layer,
+        // normalized goal/aim direction vectors, per-layer index lists, AND the global S^1
+        // codirectional cone check (eliminating repeated spatial-grid bucket scans, `isEligibleMover`,
+        // and redundant `sqrt` recomputation inside `hasNearbyOpposingMover`).
+        val nEligible = eligibleList.size
+        val eLayer = IntArray(nEligible) { -1 }
+        val eX = DoubleArray(nEligible)
+        val eY = DoubleArray(nEligible)
+        val eR = DoubleArray(nEligible)
+        val eDirX = DoubleArray(nEligible)
+        val eDirY = DoubleArray(nEligible)
+        val eAimX = DoubleArray(nEligible)
+        val eAimY = DoubleArray(nEligible)
+        val surfIndices = IntArray(nEligible)
+        var surfCount = 0
+        val subIndices = IntArray(nEligible)
+        var subCount = 0
         var surfRefX = 0.0; var surfRefY = 0.0; var surfHasRef = false; var surfAllCodir = true
         var subRefX = 0.0; var subRefY = 0.0; var subHasRef = false; var subAllCodir = true
-        for (idx in 0 until eligibleList.size) {
-            if (!surfAllCodir && !subAllCodir) break
+        for (idx in 0 until nEligible) {
             val u = eligibleList[idx]
             val cl = UnitContact.layer(u) ?: continue
-            if (cl == ContactLayer.SURFACE && !surfAllCodir) continue
-            if (cl == ContactLayer.SUBMERGED && !subAllCodir) continue
             val oAim = u.pathPoints.firstOrNull() ?: u.moveTarget ?: continue
             val oGoal = u.moveTarget ?: oAim
-            val gx = oGoal.x - u.position.x
-            val gy = oGoal.y - u.position.y
+            val ux = u.position.x
+            val uy = u.position.y
+            val gx = oGoal.x - ux
+            val gy = oGoal.y - uy
             val glen = kotlin.math.sqrt(gx * gx + gy * gy)
             val dx = if (glen > 1e-6) gx / glen else 0.0
             val dy = if (glen > 1e-6) gy / glen else 0.0
-            val ax = oAim.x - u.position.x
-            val ay = oAim.y - u.position.y
+            val ax = oAim.x - ux
+            val ay = oAim.y - uy
             val alen = kotlin.math.sqrt(ax * ax + ay * ay)
             val adx = if (alen > 1e-6) ax / alen else dx
             val ady = if (alen > 1e-6) ay / alen else dy
+            eX[idx] = ux
+            eY[idx] = uy
+            eR[idx] = u.definition.movementCollision.boundingRadius
+            eDirX[idx] = dx
+            eDirY[idx] = dy
+            eAimX[idx] = adx
+            eAimY[idx] = ady
             if (cl == ContactLayer.SURFACE) {
-                if (!surfHasRef) {
-                    if (glen > 1e-6) {
-                        surfRefX = dx; surfRefY = dy; surfHasRef = true
-                        if (adx * surfRefX + ady * surfRefY < 0.83) surfAllCodir = false
-                    } else surfAllCodir = false
-                } else {
-                    if (dx * surfRefX + dy * surfRefY < 0.83 || adx * surfRefX + ady * surfRefY < 0.83) {
+                eLayer[idx] = 0
+                surfIndices[surfCount++] = idx
+                if (surfAllCodir) {
+                    if (!surfHasRef) {
+                        if (glen > 1e-6) {
+                            surfRefX = dx; surfRefY = dy; surfHasRef = true
+                            if (adx * surfRefX + ady * surfRefY < 0.83) surfAllCodir = false
+                        } else surfAllCodir = false
+                    } else if (dx * surfRefX + dy * surfRefY < 0.83 || adx * surfRefX + ady * surfRefY < 0.83) {
                         surfAllCodir = false
                     }
                 }
             } else {
-                if (!subHasRef) {
-                    if (glen > 1e-6) {
-                        subRefX = dx; subRefY = dy; subHasRef = true
-                        if (adx * subRefX + ady * subRefY < 0.83) subAllCodir = false
-                    } else subAllCodir = false
-                } else {
-                    if (dx * subRefX + dy * subRefY < 0.83 || adx * subRefX + ady * subRefY < 0.83) {
+                eLayer[idx] = 1
+                subIndices[subCount++] = idx
+                if (subAllCodir) {
+                    if (!subHasRef) {
+                        if (glen > 1e-6) {
+                            subRefX = dx; subRefY = dy; subHasRef = true
+                            if (adx * subRefX + ady * subRefY < 0.83) subAllCodir = false
+                        } else subAllCodir = false
+                    } else if (dx * subRefX + dy * subRefY < 0.83 || adx * subRefX + ady * subRefY < 0.83) {
                         subAllCodir = false
                     }
                 }
             }
         }
-        for (idx in 0 until eligibleList.size) {
+        val safeDelta = if (step.delta.isFinite()) step.delta.coerceIn(0.0, 10.0) else 1.0
+        for (idx in 0 until nEligible) {
             val unit = eligibleList[idx]
             val type = UnitLocomotion.movement(unit).type
             val terrain = terrainFor(unit, type)
@@ -167,15 +190,30 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
                     continue
                 }
             }
-            val contactLayer = UnitContact.layer(unit)
-            val layerCodir = when (contactLayer) {
-                ContactLayer.SURFACE -> surfAllCodir
-                ContactLayer.SUBMERGED -> subAllCodir
-                null -> true
+            val layerCode = eLayer[idx]
+            val layerCodir = when (layerCode) {
+                0 -> surfAllCodir
+                1 -> subAllCodir
+                else -> true
             }
             val allowSurvey = unit.passageEntry != null ||
                 entranceTracker[unit.unitId]?.surveyWidth != null ||
-                (!layerCodir && contactLayer != null && hasNearbyOpposingMover(unit, contactLayer, spatialIndex, step.delta, knows))
+                (!layerCodir && layerCode >= 0 && hasNearbyOpposingMoverFast(
+                    unitIdx = idx,
+                    unit = unit,
+                    eligibleList = eligibleList,
+                    layerIndices = if (layerCode == 0) surfIndices else subIndices,
+                    layerCount = if (layerCode == 0) surfCount else subCount,
+                    eX = eX,
+                    eY = eY,
+                    eR = eR,
+                    eDirX = eDirX,
+                    eDirY = eDirY,
+                    eAimX = eAimX,
+                    eAimY = eAimY,
+                    safeDelta = safeDelta,
+                    knows = knows,
+                ))
             val next = approach(
                 unit = unit,
                 terrain = terrain,
@@ -300,67 +338,56 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
             UnitLocomotion.movement(u).type.let { type -> type != MovementType.AIR && type != MovementType.NONE }
 
     /**
-     * Local spatial pre-filter via [WorldSpatialIndex]: checks whether any mutually visible active mover
-     * on the same contact layer within passage-contention reach has a non-codirectional travel vector.
+     * Exact precomputed-array scan over eligible movers on the same contact layer: matches
+     * `spatialIndex.forEachInBoundsUnordered` bounds (`ox + or >= ux - reach && ox - or <= ux + reach && ...`)
+     * without repeated spatial-grid hash lookups, non-mover visits, or per-pair `sqrt` recomputations.
      */
-    private fun hasNearbyOpposingMover(
+    private fun hasNearbyOpposingMoverFast(
+        unitIdx: Int,
         unit: MutableUnit,
-        contactLayer: ContactLayer,
-        spatialIndex: WorldSpatialIndex,
-        delta: Double,
+        eligibleList: ArrayList<MutableUnit>,
+        layerIndices: IntArray,
+        layerCount: Int,
+        eX: DoubleArray,
+        eY: DoubleArray,
+        eR: DoubleArray,
+        eDirX: DoubleArray,
+        eDirY: DoubleArray,
+        eAimX: DoubleArray,
+        eAimY: DoubleArray,
+        safeDelta: Double,
         knows: (MutableUnit, MutableUnit) -> Boolean,
     ): Boolean {
-        val ownAim = unit.pathPoints.firstOrNull() ?: unit.moveTarget ?: return false
-        val ownGoal = unit.moveTarget ?: ownAim
-        val gx = ownGoal.x - unit.position.x
-        val gy = ownGoal.y - unit.position.y
-        val glen = kotlin.math.sqrt(gx * gx + gy * gy)
-        val dirX = if (glen > 1e-6) gx / glen else 0.0
-        val dirY = if (glen > 1e-6) gy / glen else 0.0
-        val ax = ownAim.x - unit.position.x
-        val ay = ownAim.y - unit.position.y
-        val alen = kotlin.math.sqrt(ax * ax + ay * ay)
-        val aimX = if (alen > 1e-6) ax / alen else dirX
-        val aimY = if (alen > 1e-6) ay / alen else dirY
-        val layer = SpatialLayer.fromContact(contactLayer)
-
+        val ux = eX[unitIdx]
+        val uy = eY[unitIdx]
+        val dirX = eDirX[unitIdx]
+        val dirY = eDirY[unitIdx]
+        val aimX = eAimX[unitIdx]
+        val aimY = eAimY[unitIdx]
         val maxSpd = UnitLocomotion.effectiveMaximumSpeed(unit, UnitLocomotion.movement(unit))
-        val safeDelta = if (delta.isFinite()) delta.coerceIn(0.0, 10.0) else 1.0
         val reach = max(320.0, longestHull * 3.5 + maxSpd * safeDelta * 4.0 + 180.0)
-        var found = false
-        spatialIndex.forEachInBoundsUnordered(
-            layer = layer,
-            minX = unit.position.x - reach,
-            maxX = unit.position.x + reach,
-            minY = unit.position.y - reach,
-            maxY = unit.position.y + reach,
-        ) { other ->
-            if (other === unit || other.originMoveId == null || other.pathPoints.isEmpty()) return@forEachInBoundsUnordered false
-            if (other.ownerPlayerId == unit.ownerPlayerId && other.originMoveId == unit.originMoveId) return@forEachInBoundsUnordered false
-            if (!isEligibleMover(other) || UnitContact.layer(other) != contactLayer) return@forEachInBoundsUnordered false
-            val oAim = other.pathPoints.firstOrNull() ?: other.moveTarget ?: return@forEachInBoundsUnordered false
-            val oGoal = other.moveTarget ?: oAim
-            val ogx = oGoal.x - other.position.x
-            val ogy = oGoal.y - other.position.y
-            val oglen = kotlin.math.sqrt(ogx * ogx + ogy * ogy)
-            val odx = if (oglen > 1e-6) ogx / oglen else 0.0
-            val ody = if (oglen > 1e-6) ogy / oglen else 0.0
-            val oax = oAim.x - other.position.x
-            val oay = oAim.y - other.position.y
-            val oalen = kotlin.math.sqrt(oax * oax + oay * oay)
-            val oadx = if (oalen > 1e-6) oax / oalen else odx
-            val oady = if (oalen > 1e-6) oay / oalen else ody
-            val goalDot = dirX * odx + dirY * ody
-            val aimDot = aimX * oadx + aimY * oady
-            if (goalDot < 0.35 || aimDot < 0.35) {
-                if (knows(unit, other) && knows(other, unit)) {
-                    found = true
-                    return@forEachInBoundsUnordered true
-                }
-            }
-            false
+        val minX = ux - reach
+        val maxX = ux + reach
+        val minY = uy - reach
+        val maxY = uy + reach
+        val uOwner = unit.ownerPlayerId
+        val uMoveId = unit.originMoveId
+        for (k in 0 until layerCount) {
+            val oIdx = layerIndices[k]
+            if (oIdx == unitIdx) continue
+            val ox = eX[oIdx]
+            val or = eR[oIdx]
+            if (ox + or < minX || ox - or > maxX) continue
+            val oy = eY[oIdx]
+            if (oy + or < minY || oy - or > maxY) continue
+            val goalDot = dirX * eDirX[oIdx] + dirY * eDirY[oIdx]
+            val aimDot = aimX * eAimX[oIdx] + aimY * eAimY[oIdx]
+            if (goalDot >= 0.35 && aimDot >= 0.35) continue
+            val other = eligibleList[oIdx]
+            if (other.ownerPlayerId == uOwner && other.originMoveId == uMoveId) continue
+            if (knows(unit, other) && knows(other, unit)) return true
         }
-        return found
+        return false
     }
 
     private data class BoxBounds(val minX: Double, val maxX: Double, val minY: Double, val maxY: Double)

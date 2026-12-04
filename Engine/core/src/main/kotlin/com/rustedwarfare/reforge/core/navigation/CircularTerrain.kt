@@ -12,6 +12,127 @@ internal class CircularTerrain(
     val radius: Double,
     val boundaryRadius: Double = radius,
 ) {
+    fun canReach(map: HullTerrainGrid, start: Position, end: Position): Boolean {
+        if (!contains(map, start)) return false
+        if (start == end) return true
+        val dx = end.x - start.x
+        val dy = end.y - start.y
+        fun edge(value: Double, delta: Double, maximum: Double): Double = when {
+            delta > 0.0 -> ((maximum - boundaryRadius - value) / delta).coerceIn(0.0, 1.0)
+            delta < 0.0 -> ((boundaryRadius - value) / delta).coerceIn(0.0, 1.0)
+            else -> 1.0
+        }
+        val bFrac = minOf(edge(start.x, dx, map.width), edge(start.y, dy, map.height))
+        if (bFrac < 1.0 && (start.x + bFrac * dx != end.x || start.y + bFrac * dy != end.y)) return false
+        val length = hypot(dx, dy)
+        if (length == 0.0) return true
+        val rounding = 4.0 * Math.ulp(maxOf(map.width, map.height, radius))
+        val reach = radius - rounding
+        if (reach <= 0.0) return true
+        val tw = map.tileWidth.toDouble()
+        val th = map.tileHeight.toDouble()
+        val minX = minOf(start.x, end.x) - radius
+        val maxX = maxOf(start.x, end.x) + radius
+        val minY = minOf(start.y, end.y) - radius
+        val maxY = maxOf(start.y, end.y) + radius
+        // O(words) open-interior bitmask fast path: zero cell scans when bounding box has no blocked tiles
+        if (!map.anyBlockedPrim(minX, maxX, minY, maxY, ALWAYS_TRUE_CELL)) return true
+        val drift = Position(dx, dy)
+        val firstCol = kotlin.math.floor(minX / tw).toInt().coerceIn(0, map.columns - 1)
+        val lastCol = kotlin.math.floor(maxX / tw).toInt().coerceIn(0, map.columns - 1)
+        val firstRow = kotlin.math.floor(minY / th).toInt().coerceIn(0, map.rows - 1)
+        val lastRow = kotlin.math.floor(maxY / th).toInt().coerceIn(0, map.rows - 1)
+        fun blocks(col: Int, row: Int): Boolean {
+            val left = col * tw
+            val top = row * th
+            val f = roundRectangleEntry(start, drift, reach, left, left + tw, top, top + th, 1.0)
+            return f < 1.0 && (start.x + f * dx != end.x || start.y + f * dy != end.y)
+        }
+        val boxArea = (lastCol - firstCol + 1L) * (lastRow - firstRow + 1L)
+        if (boxArea <= 32L) {
+            return !map.anyBlockedPrim(minX, maxX, minY, maxY) { c, r -> blocks(c, r) }
+        }
+        // O(1) quartile probes to immediately reject obstructed long-range segments
+        val endCol = kotlin.math.floor(end.x / tw).toInt().coerceIn(0, map.columns - 1)
+        val endRow = kotlin.math.floor(end.y / th).toInt().coerceIn(0, map.rows - 1)
+        if (map.isCellBlocked(endCol, endRow) && blocks(endCol, endRow)) return false
+        val midCol = kotlin.math.floor((start.x + dx * 0.5) / tw).toInt().coerceIn(0, map.columns - 1)
+        val midRow = kotlin.math.floor((start.y + dy * 0.5) / th).toInt().coerceIn(0, map.rows - 1)
+        if (map.isCellBlocked(midCol, midRow) && blocks(midCol, midRow)) return false
+        val q1Col = kotlin.math.floor((start.x + dx * 0.25) / tw).toInt().coerceIn(0, map.columns - 1)
+        val q1Row = kotlin.math.floor((start.y + dy * 0.25) / th).toInt().coerceIn(0, map.rows - 1)
+        if (map.isCellBlocked(q1Col, q1Row) && blocks(q1Col, q1Row)) return false
+        val q3Col = kotlin.math.floor((start.x + dx * 0.75) / tw).toInt().coerceIn(0, map.columns - 1)
+        val q3Row = kotlin.math.floor((start.y + dy * 0.75) / th).toInt().coerceIn(0, map.rows - 1)
+        if (map.isCellBlocked(q3Col, q3Row) && blocks(q3Col, q3Row)) return false
+
+        val eps = 1e-9
+        if (abs(dx) / tw >= abs(dy) / th) {
+            val step = if (dx >= 0.0) 1 else -1
+            val cStart = if (step > 0) firstCol else lastCol
+            val cEnd = if (step > 0) lastCol else firstCol
+            val padY = radius + eps
+            var col = cStart
+            while (true) {
+                val cellMinX = col * tw - radius
+                val cellMaxX = (col + 1) * tw + radius
+                val t0: Double
+                val t1: Double
+                if (dx == 0.0) {
+                    t0 = 0.0; t1 = 1.0
+                } else {
+                    val ta = (cellMinX - start.x) / dx
+                    val tb = (cellMaxX - start.x) / dx
+                    t0 = maxOf(0.0, minOf(ta, tb))
+                    t1 = minOf(1.0, maxOf(ta, tb))
+                }
+                if (t0 <= t1) {
+                    val ya = start.y + dy * t0
+                    val yb = start.y + dy * t1
+                    val rLo = kotlin.math.floor((minOf(ya, yb) - padY) / th).toInt().coerceIn(firstRow, lastRow)
+                    val rHi = kotlin.math.floor((maxOf(ya, yb) + padY) / th).toInt().coerceIn(firstRow, lastRow)
+                    for (row in rLo..rHi) {
+                        if (map.isCellBlocked(col, row) && blocks(col, row)) return false
+                    }
+                }
+                if (col == cEnd) break
+                col += step
+            }
+        } else {
+            val step = if (dy >= 0.0) 1 else -1
+            val rStart = if (step > 0) firstRow else lastRow
+            val rEnd = if (step > 0) lastRow else firstRow
+            val padX = radius + eps
+            var row = rStart
+            while (true) {
+                val cellMinY = row * th - radius
+                val cellMaxY = (row + 1) * th + radius
+                val t0: Double
+                val t1: Double
+                if (dy == 0.0) {
+                    t0 = 0.0; t1 = 1.0
+                } else {
+                    val ta = (cellMinY - start.y) / dy
+                    val tb = (cellMaxY - start.y) / dy
+                    t0 = maxOf(0.0, minOf(ta, tb))
+                    t1 = minOf(1.0, maxOf(ta, tb))
+                }
+                if (t0 <= t1) {
+                    val xa = start.x + dx * t0
+                    val xb = start.x + dx * t1
+                    val cLo = kotlin.math.floor((minOf(xa, xb) - padX) / tw).toInt().coerceIn(firstCol, lastCol)
+                    val cHi = kotlin.math.floor((maxOf(xa, xb) + padX) / tw).toInt().coerceIn(firstCol, lastCol)
+                    for (col in cLo..cHi) {
+                        if (map.isCellBlocked(col, row) && blocks(col, row)) return false
+                    }
+                }
+                if (row == rEnd) break
+                row += step
+            }
+        }
+        return true
+    }
+
     fun resolve(map: HullTerrainGrid, start: Position, end: Position): Position {
         if (start == end || !contains(map, start)) return start
         val dx = end.x - start.x
@@ -29,13 +150,17 @@ internal class CircularTerrain(
         val rounding = 4.0 * Math.ulp(maxOf(map.width, map.height, radius))
         val reach = radius - rounding
         if (reach <= 0.0) return far
-        val drift = Position(dx, dy)
         val tw = map.tileWidth.toDouble()
         val th = map.tileHeight.toDouble()
         val minX = minOf(start.x, far.x) - radius
         val maxX = maxOf(start.x, far.x) + radius
         val minY = minOf(start.y, far.y) - radius
         val maxY = maxOf(start.y, far.y) + radius
+        // O(words) open-interior bitmask fast path: skips corridor walk completely on open water/land
+        if (!map.anyBlockedPrim(minX, maxX, minY, maxY, ALWAYS_TRUE_CELL)) return far
+        val drift = Position(dx, dy)
+        val vx = dx / length
+        val vy = dy / length
         val firstCol = kotlin.math.floor(minX / tw).toInt().coerceIn(0, map.columns - 1)
         val lastCol = kotlin.math.floor(maxX / tw).toInt().coerceIn(0, map.columns - 1)
         val firstRow = kotlin.math.floor(minY / th).toInt().coerceIn(0, map.rows - 1)
@@ -76,7 +201,7 @@ internal class CircularTerrain(
                         for (row in rLo..rHi) {
                             if (!map.isCellBlocked(col, row)) continue
                             val top = row * th
-                            fraction = roundRectangleEntry(start, drift, reach, left, right, top, top + th, fraction)
+                            fraction = roundRectangleEntryUnit(start, drift, length, vx, vy, reach, left, right, top, top + th, fraction)
                             if (fraction == 0.0) break
                         }
                         if (fraction == 0.0) break
@@ -115,7 +240,7 @@ internal class CircularTerrain(
                         for (col in cLo..cHi) {
                             if (!map.isCellBlocked(col, row)) continue
                             val left = col * tw
-                            fraction = roundRectangleEntry(start, drift, reach, left, left + tw, top, bottom, fraction)
+                            fraction = roundRectangleEntryUnit(start, drift, length, vx, vy, reach, left, left + tw, top, bottom, fraction)
                             if (fraction == 0.0) break
                         }
                         if (fraction == 0.0) break
@@ -130,7 +255,7 @@ internal class CircularTerrain(
                 val right = left + tw
                 val top = row.toDouble() * th
                 val bottom = top + th
-                fraction = roundRectangleEntry(start, drift, reach, left, right, top, bottom, fraction)
+                fraction = roundRectangleEntryUnit(start, drift, length, vx, vy, reach, left, right, top, bottom, fraction)
                 fraction == 0.0
             }
         }
@@ -196,6 +321,8 @@ internal class CircularTerrain(
         MapBounds.contains(map.width, map.height, position, boundaryRadius)
 
     companion object {
+        private val ALWAYS_TRUE_CELL = IntCellPredicate { _, _ -> true }
+
         fun separatesFrom(start: Position, dx: Double, dy: Double, radius: Double,
                           left: Double, right: Double, top: Double, bottom: Double): Boolean {
             val ox = start.x - start.x.coerceIn(left, right)
@@ -220,8 +347,12 @@ internal fun roundRectangleEntry(start: Position, drift: Position, radius: Doubl
                                  top: Double, bottom: Double, limit: Double): Double {
     val length = hypot(drift.x, drift.y)
     if (length == 0.0) return limit
-    val vx = drift.x / length
-    val vy = drift.y / length
+    return roundRectangleEntryUnit(start, drift, length, drift.x / length, drift.y / length, radius, left, right, top, bottom, limit)
+}
+
+internal fun roundRectangleEntryUnit(start: Position, drift: Position, length: Double, vx: Double, vy: Double,
+                                     radius: Double, left: Double, right: Double,
+                                     top: Double, bottom: Double, limit: Double): Double {
     if (CircularTerrain.separatesFrom(start, vx, vy, radius, left, right, top, bottom)) return limit
     if (radius == 0.0) return insideRectangle(start, drift, left, right, top, bottom, limit)
 
@@ -229,17 +360,21 @@ internal fun roundRectangleEntry(start: Position, drift: Position, radius: Doubl
     var fraction = if (left == right && top == bottom) limit else minOf(limit,
         insideRectangle(start, drift, left - radius, right + radius, top, bottom, limit),
         insideRectangle(start, drift, left, right, top - radius, bottom + radius, limit))
-    for (i in 0..(if (left == right) 0 else 1)) for (j in 0..(if (top == bottom) 0 else 1)) {
+    val iMax = if (left == right) 0 else 1
+    val jMax = if (top == bottom) 0 else 1
+    for (i in 0..iMax) {
         val x = if (i == 0) left else right
-        val y = if (j == 0) top else bottom
         val toX = x - start.x
-        val toY = y - start.y
-        val perpendicular = abs(toX * vy - toY * vx)
-        if (perpendicular >= radius) continue
-        val parallel = toX * vx + toY * vy
-        val spread = sqrt((radius - perpendicular) * (radius + perpendicular))
-        if (parallel + spread <= 0.0) continue
-        fraction = minOf(fraction, (parallel - spread).coerceAtLeast(0.0) / length)
+        for (j in 0..jMax) {
+            val y = if (j == 0) top else bottom
+            val toY = y - start.y
+            val perpendicular = abs(toX * vy - toY * vx)
+            if (perpendicular >= radius) continue
+            val parallel = toX * vx + toY * vy
+            val spread = sqrt((radius - perpendicular) * (radius + perpendicular))
+            if (parallel + spread <= 0.0) continue
+            fraction = minOf(fraction, (parallel - spread).coerceAtLeast(0.0) / length)
+        }
     }
     return fraction
 }
