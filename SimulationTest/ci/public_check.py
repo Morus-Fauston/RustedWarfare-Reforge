@@ -402,7 +402,7 @@ def scenario_concurrency(workers):
     return dict(requested=workers, maxWorkers=workers, phase='after-build-and-tests')
 
 
-def plan_suite(repo, name, kind, public_sources=None):
+def plan_suite(repo, name, kind, public_sources=None, *, all_formats=False):
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]*', name):
         raise ValueError('Suite name must be a public registry name, not a path')
     path = repo / 'SimulationTest/public/suites' / (name + '.json')
@@ -442,7 +442,7 @@ def plan_suite(repo, name, kind, public_sources=None):
         if any('equivalentTo' in case for case in cases):
             manifest = json.loads((repo/'SimulationTest/public/scenario-equivalence.json').read_bytes())
             for family in manifest['families']:
-                if family['suite'] == name:
+                if family['suite'] == name and family.get('category', 'short') == category:
                     representative, *aliases = family['members']
                     for alias in aliases:
                         if alias['id'] in declared_equivalence:
@@ -451,13 +451,14 @@ def plan_suite(repo, name, kind, public_sources=None):
         for case in cases:
             if 'equivalentTo' in case:
                 representative = case_ids.get(case['equivalentTo'])
-                if (category != 'short' or representative is None or 'equivalentTo' in representative
-                        or case.get('backend', 'core') != 'core' or representative.get('backend', 'core') != 'core'
-                        or case.get('recompare') or case.get('archiveAssertions')):
-                    raise ValueError('Invalid Core short scenario equivalence')
+                if (representative is None or 'equivalentTo' in representative
+                        or case.get('backend', 'core') != representative.get('backend', 'core')
+                        or case.get('archiveAssertions')
+                        or (case.get('recompare') and not representative.get('recompare'))):
+                    raise ValueError('Invalid scenario equivalence')
                 if declared_equivalence.get(case['id']) != (
                         {key: value for key, value in case.items() if key != 'equivalentTo'}, representative):
-                    raise ValueError('Unregistered Core short scenario equivalence')
+                    raise ValueError('Unregistered scenario equivalence')
             if case.get('backend', 'core') not in ('core', 'session'):
                 raise ValueError('Public CI supports only core or headless session scenarios')
             if 'recompare' in case and (case.get('backend', 'core') != 'core' or case['recompare'] is not True):
@@ -472,7 +473,7 @@ def plan_suite(repo, name, kind, public_sources=None):
                 if (not (root / case[field]).resolve().is_relative_to(root) or
                         not (root / case[field]).is_file()):
                     raise ValueError('Scenario/contract must exist inside public input directory')
-            if 'equivalentTo' not in case:
+            if all_formats or 'equivalentTo' not in case:
                 scenarios.append(dict(case, kind=category))
     if not tests and not scenarios and not python_tests:
         raise ValueError('Selected suite/kind is empty')
@@ -483,8 +484,11 @@ def plan_suite(repo, name, kind, public_sources=None):
         root = (repo / 'SimulationTest/public').resolve()
         if not isinstance(fixture, str) or not (root / fixture).resolve().is_relative_to(root) or not (root / fixture).is_dir():
             raise ValueError('Fixture must exist inside public input directory')
-    return dict(suiteId=suite['suiteId'], kind=kind, tests=tests, scenarios=scenarios,
+    plan = dict(suiteId=suite['suiteId'], kind=kind, tests=tests, scenarios=scenarios,
                 pythonTests=python_tests, inputScope=suite.get('inputScope', 'public'), fixture=suite.get('fixture'))
+    if all_formats:
+        plan['allFormats'] = True
+    return plan
 
 
 def build_shared_distribution(repo, output, source, command_timeout_seconds=600, preparation_plan=None, forks=1, *,
@@ -586,6 +590,7 @@ def run(repo, output, plan, prepared_distribution=None, command_timeout_seconds=
                   cloudRun=False, source=initial, commands=[], coverage=[],
                   exclusions=['original-compatibility', 'platform-input', 'historical-snapshot-reexecution'],
                   commandTimeoutSeconds=command_timeout_seconds,
+                  allFormats=bool(plan.get('allFormats', False)),
                   intensityProfile=intensity_plan_summary(profile),
                   cpuCapApplied=False,
                   cpuCapReason='not-started',
@@ -827,6 +832,8 @@ def main():
     parser.add_argument('--gradle-workers', type=gradle_workers, default=None, help='Bound Gradle max workers independently (1..16)')
     parser.add_argument('--intensity', type=parse_test_intensity, default=None,
                         help='Adaptive test intensity profile: eco, balanced, full or auto')
+    parser.add_argument('--all-formats', action='store_true',
+                        help='Expand all equivalentTo aliases and execute all three-format scenarios')
     parser.add_argument('--scenario-workers', type=scenario_workers, default=2, help='Bound independent headless scenarios after tests: 1, 2, 4, 6 or 8')
     parser.add_argument('--command-timeout',type=command_timeout,default=600,
                         help='Explicit per-command seconds, at most 3600; default 600. Selection is unchanged.')
@@ -836,7 +843,7 @@ def main():
     parser.add_argument('--distribution-sha256', help='Receipt digest pinned by the parent batch')
     args = parser.parse_args()
     try:
-        plan = plan_suite(REPO, args.suite, args.kind)
+        plan = plan_suite(REPO, args.suite, args.kind, all_formats=args.all_formats)
     except (ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
     if args.list:

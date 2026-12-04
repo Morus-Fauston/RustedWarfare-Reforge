@@ -259,8 +259,20 @@ OS: Linux
         long_yml = (REPO/'.github/workflows/public-long.yml').read_text(encoding='utf8')
         for token in ('public-long-prepare:', 'public-long-scenarios:', 'public-long-coverage:',
                       'public-final-candidate:', 'long-1', 'long-2', 'long-3',
-                      "vars.PUBLIC_LONG_PARALLEL == 'false'"):
+                      "vars.PUBLIC_LONG_PARALLEL == 'false'", 'all_formats:', '--all-formats'):
             self.assertIn(token, long_yml)
+        self.assertIn('all_formats:', pr_yml)
+        self.assertIn('--all-formats', pr_yml)
+
+        from public_parallel import LONG_SHARDS, SCENARIOS, new_plan
+        expanded_pr = new_plan(REPO, layer_kind='pr', all_formats=True)
+        self.assertTrue(expanded_pr['allFormats'])
+        self.assertEqual(213, sum(len(expanded_pr['shards'][s]) for s in SCENARIOS))
+        expanded_long = new_plan(REPO, layer_kind='long', all_formats=True)
+        self.assertTrue(expanded_long['allFormats'])
+        self.assertEqual(33, sum(len(expanded_long['shards'][s]) for s in LONG_SHARDS))
+        long_counts = [len(expanded_long['shards'][s]) for s in LONG_SHARDS]
+        self.assertLessEqual(max(long_counts) - min(long_counts), 1)
 
         draft_yml = (REPO/'SimulationTest/ci/public-pr.yml').read_text(encoding='utf8')
         versions = []

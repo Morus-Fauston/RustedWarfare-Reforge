@@ -208,7 +208,8 @@
       "id": "content-pack-ini-short",
       "backend": "session",
       "scenario": "platform/scenarios/content-pack-ini-short.json",
-      "contract": "platform/contracts/content-pack-ini-short.json"
+      "contract": "platform/contracts/content-pack-ini-short.json",
+      "equivalentTo": "content-pack-json-short"
     },
     {
       "id": "content-pack-json-short",
@@ -220,7 +221,8 @@
       "id": "content-pack-hjson-short",
       "backend": "session",
       "scenario": "platform/scenarios/content-pack-hjson-short.json",
-      "contract": "platform/contracts/content-pack-hjson-short.json"
+      "contract": "platform/contracts/content-pack-hjson-short.json",
+      "equivalentTo": "content-pack-json-short"
     },
     {
       "id": "content-pack-composition-replace-short",

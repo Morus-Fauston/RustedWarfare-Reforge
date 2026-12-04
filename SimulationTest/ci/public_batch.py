@@ -30,17 +30,20 @@ LAYERS = {
 }
 
 
-def plan_layer(repo, kind):
+def plan_layer(repo, kind, *, all_formats=False):
     rows = []
     public_sources = python_source_closure(repo) if kind in ('mechanism', 'pr') else set()
     for name in LAYERS[kind]:
         selected_kind = 'mechanism' if name == 'tooling' and kind == 'pr' else kind
-        plan = plan_suite(repo, name, selected_kind, public_sources)
+        plan = plan_suite(repo, name, selected_kind, public_sources, all_formats=all_formats)
         if plan['inputScope'] != 'public':
             raise ValueError('Public layer contains private suite: ' + name)
         rows.append(dict(name=name, plan=plan))
-    return dict(schemaVersion=1, kind=kind, suites=rows,
-                exclusions=['original-runtime', 'device', 'real-platform-input', 'formal-performance'])
+    out = dict(schemaVersion=1, kind=kind, suites=rows,
+               exclusions=['original-runtime', 'device', 'real-platform-input', 'formal-performance'])
+    if all_formats:
+        out['allFormats'] = True
+    return out
 
 
 def verify_mechanism_receipt(repo, folder, plan, source):
@@ -102,6 +105,7 @@ def run_layer(repo, output, plan, isolated, command_timeout_seconds=600, forks=N
     result = dict(schemaVersion=1, status='execution-failed', selection=plan, source=source,
                   isolated=isolated, suites=[], cloudRun=os.environ.get('GITHUB_ACTIONS') == 'true',
                   commandTimeoutSeconds=command_timeout_seconds,
+                  allFormats=bool(plan.get('allFormats', False)),
                   intensityProfile=intensity_plan_summary(profile),
                   cpuCapApplied=False,
                   cpuCapReason='not-started',
@@ -273,6 +277,8 @@ def run_layer(repo, output, plan, isolated, command_timeout_seconds=600, forks=N
                                 '--intensity', intensity_cli,
                                 '--scenario-workers', str(workers), '--lock-wait-seconds', str(lock_wait),
                                 '--distribution-receipt', shared['receipt'], '--distribution-sha256', shared['sha256']]
+                        if plan.get('allFormats'):
+                            argv.append('--all-formats')
                         verify_mid_batch(row['plan'])
                         record = dict(name=name, result=name+'/result.json', exitCode=None)
                         if plan['kind'] != 'pr':
@@ -323,6 +329,8 @@ def run_layer(repo, output, plan, isolated, command_timeout_seconds=600, forks=N
                                 '--gradle-workers', str(effective_gradle_workers),
                                 '--intensity', intensity_cli,
                                 '--scenario-workers', str(workers), '--lock-wait-seconds', str(lock_wait)]
+                        if plan.get('allFormats'):
+                            argv.append('--all-formats')
                         if shared is not None:
                             verify_mid_batch(row['plan'])
                             argv += ['--distribution-receipt', shared['receipt'], '--distribution-sha256', shared['sha256']]
@@ -391,6 +399,8 @@ def main():
     parser.add_argument('--gradle-workers', type=gradle_workers, default=None, help='Bound Gradle max workers independently (1..16)')
     parser.add_argument('--intensity', type=parse_test_intensity, default=None,
                         help='Adaptive test intensity profile: eco, balanced, full or auto')
+    parser.add_argument('--all-formats', action='store_true',
+                        help='Expand all equivalentTo aliases and execute all three-format scenarios')
     parser.add_argument('--scenario-workers', type=scenario_workers, default=None, help='Bound independent headless scenarios after tests: 1, 2, 4, 6 or 8')
     parser.add_argument('--command-timeout',type=command_timeout,default=600,
                         help='Per-command seconds forwarded to every suite and shared build; at most 3600')
@@ -399,7 +409,7 @@ def main():
     args = parser.parse_args()
     workers = default_scenario_workers(args.kind, args.scenario_workers, intensity=args.intensity)
     try:
-        plan = plan_layer(REPO, args.kind)
+        plan = plan_layer(REPO, args.kind, all_formats=args.all_formats)
     except (ValueError, KeyError, TypeError, OSError) as error:
         parser.error(str(error))
     if args.list:
@@ -424,8 +434,8 @@ def main():
         # The batch also imports its executor from the frozen public closure.
         bootstrap = ('import sys; from pathlib import Path; '
                      'from public_batch import REPO, plan_layer, run_layer; '
-                     'kind, output, timeout, forks, workers, lock_wait, gw, intensity = sys.argv[1:]; '
-                     'raise SystemExit(run_layer(REPO, Path(output), plan_layer(REPO, kind), '
+                     'kind, output, timeout, forks, workers, lock_wait, gw, intensity, all_fmt = sys.argv[1:]; '
+                     'raise SystemExit(run_layer(REPO, Path(output), plan_layer(REPO, kind, all_formats=(all_fmt == "1")), '
                      'True, float(timeout), None if forks == "none" else int(forks), '
                      'int(workers), float(lock_wait), None if gw == "none" else int(gw), '
                      'reuse_distribution=False, intensity=None if intensity == "none" else intensity))')
@@ -434,7 +444,8 @@ def main():
                                'none' if args.test_forks is None else str(args.test_forks),
                                str(workers), str(args.lock_wait_seconds),
                                'none' if args.gradle_workers is None else str(args.gradle_workers),
-                               'none' if args.intensity is None else str(args.intensity)],
+                               'none' if args.intensity is None else str(args.intensity),
+                               '1' if args.all_formats else '0'],
                               cwd=repo/'SimulationTest/ci').returncode
     return run_layer(repo, output, plan, args.isolated, args.command_timeout, args.test_forks, workers,
                      args.lock_wait_seconds, args.gradle_workers,

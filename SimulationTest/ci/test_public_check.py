@@ -118,7 +118,7 @@ else:
 
 
 class PublicSelectionTest(unittest.TestCase):
-    def test_long_and_missing_representative_cannot_remove_scenario_coverage(self):
+    def test_missing_representative_cross_backend_and_unregistered_equivalence_are_rejected_and_all_formats_expands(self):
         from public_check import plan_suite
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -129,18 +129,52 @@ class PublicSelectionTest(unittest.TestCase):
             (public/'contract.json').write_text('{}', encoding='utf8')
             (public/'scenario-equivalence.json').write_text('{"families":[]}', encoding='utf8')
             case = dict(id='example', scenario='scenario.json', contract='contract.json')
+            # Missing representative rejected for both short and long
             for kind in ('long', 'short'):
-                cases = [dict(case, equivalentTo='representative')]
-                if kind == 'long':
-                    cases.append(dict(case, id='representative'))
-                suite = dict(schemaVersion=1, suiteId='owned', **{kind: cases})
+                suite = dict(schemaVersion=1, suiteId='owned', **{kind: [dict(case, equivalentTo='representative')]})
                 (public/'suites/owned.json').write_text(json.dumps(suite), encoding='utf8')
-                with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, 'Invalid Core short'):
+                with self.subTest(missing_rep=kind), self.assertRaisesRegex(ValueError, 'Invalid scenario equivalence'):
                     plan_suite(root, 'owned', kind, set())
-            suite['short'].append(dict(case, id='representative'))
-            (public/'suites/owned.json').write_text(json.dumps(suite), encoding='utf8')
-            with self.assertRaisesRegex(ValueError, 'Unregistered Core short'):
+            # Cross-backend equivalence rejected
+            cross = dict(schemaVersion=1, suiteId='owned', short=[
+                dict(case, id='representative', backend='core'),
+                dict(case, id='example', backend='session', equivalentTo='representative'),
+            ])
+            (public/'suites/owned.json').write_text(json.dumps(cross), encoding='utf8')
+            with self.assertRaisesRegex(ValueError, 'Invalid scenario equivalence'):
                 plan_suite(root, 'owned', 'short', set())
+            # Unregistered valid-shape equivalence rejected
+            unreg = dict(schemaVersion=1, suiteId='owned', long=[
+                dict(case, id='representative', backend='session'),
+                dict(case, id='example', backend='session', equivalentTo='representative'),
+            ])
+            (public/'suites/owned.json').write_text(json.dumps(unreg), encoding='utf8')
+            with self.assertRaisesRegex(ValueError, 'Unregistered scenario equivalence'):
+                plan_suite(root, 'owned', 'long', set())
+            # Registered Session + Long + Core-with-recompare folding passes and --all-formats restores aliases
+            rep_s = dict(case, id='rep-s', backend='session')
+            alias_s = dict(case, id='alias-s', backend='session')
+            rep_c = dict(case, id='rep-c', backend='core', recompare=True, archiveAssertions='aa-beam')
+            alias_c = dict(case, id='alias-c', backend='core')
+            (public/'scenario-equivalence.json').write_text(json.dumps(dict(families=[
+                dict(name='owned-session-long', suite='owned', category='long', backend='session', members=[rep_s, alias_s]),
+                dict(name='owned-core-short', suite='owned', category='short', backend='core', members=[rep_c, alias_c]),
+            ])), encoding='utf8')
+            valid_suite = dict(
+                schemaVersion=1, suiteId='owned',
+                short=[rep_c, dict(alias_c, equivalentTo='rep-c')],
+                long=[rep_s, dict(alias_s, equivalentTo='rep-s')],
+            )
+            (public/'suites/owned.json').write_text(json.dumps(valid_suite), encoding='utf8')
+            folded_short = plan_suite(root, 'owned', 'short', set())
+            self.assertEqual(['rep-c'], [c['id'] for c in folded_short['scenarios']])
+            expanded_short = plan_suite(root, 'owned', 'short', set(), all_formats=True)
+            self.assertEqual(['rep-c', 'alias-c'], [c['id'] for c in expanded_short['scenarios']])
+            self.assertTrue(expanded_short['allFormats'])
+            folded_long = plan_suite(root, 'owned', 'long', set())
+            self.assertEqual(['rep-s'], [c['id'] for c in folded_long['scenarios']])
+            expanded_long = plan_suite(root, 'owned', 'long', set(), all_formats=True)
+            self.assertEqual(['rep-s', 'alias-s'], [c['id'] for c in expanded_long['scenarios']])
 
     def test_failure_and_dispatch_share_a_boundary_and_queued_work_does_not_start_after_failure(self):
         import threading
@@ -612,38 +646,49 @@ class PublicSelectionTest(unittest.TestCase):
         self.assertIn('SimulationTest/tools/test_transport_platform.py',names)
 
     def test_air_transport_uses_registered_public_mechanisms_and_all_three_format_scenarios(self):
-        from public_check import REPO
+        from public_check import REPO, plan_suite
         plan=_CACHED_PRODUCTION_COMBAT_PR
+        all_plan=plan_suite(REPO, 'production-combat', 'pr', _CACHED_REPO_SOURCE_NAMES, all_formats=True)
         self.assertIn('com.rustedwarfare.reforge.core.content.DropshipContentFailureTest',plan['tests']['core'])
         self.assertIn('com.rustedwarfare.reforge.client.DropshipProductionSandboxTest',plan['tests']['client'])
         self.assertIn('com.rustedwarfare.reforge.pc.DropshipOriginalProfileTest',plan['tests']['pc'])
         self.assertNotIn('com.rustedwarfare.reforge.testing.DropshipProductionSessionTest',plan['tests']['tools'])
         cases={row['id']:row for row in plan['scenarios']}
+        all_cases={row['id']:row for row in all_plan['scenarios']}
+        eq_families={f['name']: [m['id'] for m in f['members']] for f in json.loads((REPO/'SimulationTest/public/scenario-equivalence.json').read_bytes())['families']}
+        self.assertEqual('core', cases['air-transport-json-short']['backend'])
+        self.assertEqual('session', cases['air-transport-json-production-chain']['backend'])
+        self.assertEqual(['air-transport-json-short', 'air-transport-ini-short', 'air-transport-hjson-short'], eq_families['air-transport-short'])
+        self.assertEqual(['air-transport-json-production-chain', 'air-transport-ini-production-chain', 'air-transport-hjson-production-chain'], eq_families['air-transport-production-chain'])
         for fmt in ('ini','json','hjson'):
-            self.assertEqual('core',cases['air-transport-'+fmt+'-short']['backend'])
-            self.assertEqual('session',cases['air-transport-'+fmt+'-production-chain']['backend'])
-            contract = REPO/'SimulationTest/public'/cases['air-transport-'+fmt+'-production-chain']['contract']
+            self.assertEqual('core',all_cases['air-transport-'+fmt+'-short']['backend'])
+            self.assertEqual('session',all_cases['air-transport-'+fmt+'-production-chain']['backend'])
+            contract = REPO/'SimulationTest/public'/all_cases['air-transport-'+fmt+'-production-chain']['contract']
             self.assertEqual('air-transport', json.loads(contract.read_bytes())['history']['productionSession'])
         names=_CACHED_REPO_SOURCE_NAMES
         for name in ('air_transport_fixture.py','air_transport_scenarios.py'):
             self.assertIn('SimulationTest/tools/'+name,names)
 
     def test_aa_beam_uses_the_public_mechanisms_and_three_format_core_and_session_contracts(self):
-        from public_check import REPO
+        from public_check import REPO, plan_suite
         plan=_CACHED_PRODUCTION_COMBAT_PR
+        all_plan=plan_suite(REPO, 'production-combat', 'pr', _CACHED_REPO_SOURCE_NAMES, all_formats=True)
         for module,name in [('core','core.sim.AaBeamAdmissionTest'),('client','client.AaBeamPresentationTest'),
                             ('pc','pc.AaBeamOriginalProfileTest')]:
             self.assertIn('com.rustedwarfare.reforge.'+name,plan['tests'][module])
         cases={row['id']:row for row in plan['scenarios']}
+        all_cases={row['id']:row for row in all_plan['scenarios']}
+        eq_families={f['name']: [m['id'] for m in f['members']] for f in json.loads((REPO/'SimulationTest/public/scenario-equivalence.json').read_bytes())['families']}
         for family, test in [('aa-beam', 'AaBeam'), ('air-transport', 'Dropship'), ('transport', 'LandingCraft')]:
             self.assertNotIn('com.rustedwarfare.reforge.testing.'+test+'ArchiveTest', plan['tests']['tools'])
             self.assertEqual(family, cases[family+'-json-short']['archiveAssertions'])
+            self.assertIs(cases[family+'-json-short']['recompare'], True)
+            self.assertEqual([family+'-json-short', family+'-ini-short', family+'-hjson-short'], eq_families[family+'-short'])
         for fmt in ('ini','json','hjson'):
-            self.assertEqual('core',cases['aa-beam-'+fmt+'-short']['backend'])
-            self.assertIs(cases['aa-beam-'+fmt+'-short']['recompare'], True)
+            self.assertEqual('core',all_cases['aa-beam-'+fmt+'-short']['backend'])
             aa = 'aa-beam-'+fmt+'-production-chain'
-            afterburn = cases['afterburn-'+fmt+'-production-chain']
-            self.assertNotIn(aa, cases)
+            afterburn = all_cases['afterburn-'+fmt+'-production-chain']
+            self.assertNotIn(aa, all_cases)
             public = REPO/'SimulationTest/public'
             old = json.loads((public/'platform/scenarios'/(aa+'.json')).read_bytes())
             new = json.loads((public/afterburn['scenario']).read_bytes())
@@ -661,26 +706,34 @@ class PublicSelectionTest(unittest.TestCase):
             self.assertIn('SimulationTest/tools/'+name,names)
 
     def test_afterburn_registers_actions_trail_and_all_three_normal_production_contracts(self):
-        from public_check import REPO
+        from public_check import REPO, plan_suite
         plan=_CACHED_PRODUCTION_COMBAT_PR
+        all_plan=plan_suite(REPO, 'production-combat', 'pr', _CACHED_REPO_SOURCE_NAMES, all_formats=True)
         for module,names in {
             'core':['core.content.AfterburnContentTest','core.sim.AfterburnActionTest','core.sim.AfterburnLifecycleTest'],
             'client':['client.AfterburnInputTest','client.AfterburnTrailTest'],
             'tools':['testing.AfterburnArchiveTest']}.items():
             for name in names:self.assertIn('com.rustedwarfare.reforge.'+name,plan['tests'][module])
         cases={row['id']:row for row in plan['scenarios']}
+        all_cases={row['id']:row for row in all_plan['scenarios']}
+        eq_families={f['name']: [m['id'] for m in f['members']] for f in json.loads((REPO/'SimulationTest/public/scenario-equivalence.json').read_bytes())['families']}
+        self.assertEqual('core', cases['afterburn-json-short']['backend'])
+        self.assertEqual('session', cases['afterburn-json-production-chain']['backend'])
+        self.assertEqual(['afterburn-json-short', 'afterburn-ini-short', 'afterburn-hjson-short'], eq_families['afterburn-short'])
+        self.assertEqual(['afterburn-json-production-chain', 'afterburn-ini-production-chain', 'afterburn-hjson-production-chain'], eq_families['afterburn-production-chain'])
         for fmt in ('ini','json','hjson'):
-            self.assertEqual('core',cases['afterburn-'+fmt+'-short']['backend'])
-            self.assertEqual('session',cases['afterburn-'+fmt+'-production-chain']['backend'])
-            contract = REPO/'SimulationTest/public'/cases['afterburn-'+fmt+'-production-chain']['contract']
+            self.assertEqual('core',all_cases['afterburn-'+fmt+'-short']['backend'])
+            self.assertEqual('session',all_cases['afterburn-'+fmt+'-production-chain']['backend'])
+            contract = REPO/'SimulationTest/public'/all_cases['afterburn-'+fmt+'-production-chain']['contract']
             self.assertEqual('aa-afterburn', json.loads(contract.read_bytes())['history']['productionSession'])
         self.assertIn('SimulationTest/tools/test_afterburn_platform.py',plan['pythonTests'])
         names=_CACHED_REPO_SOURCE_NAMES
         self.assertIn('SimulationTest/tools/afterburn_scenarios.py',names)
 
     def test_bunker_registers_three_format_core_and_normal_session_chains_and_independent_checks(self):
-        from public_check import REPO
+        from public_check import REPO, plan_suite
         plan=_CACHED_PRODUCTION_COMBAT_PR
+        all_plan=plan_suite(REPO, 'production-combat', 'pr', _CACHED_REPO_SOURCE_NAMES, all_formats=True)
         for module,names in {
             'core':['core.content.BunkerContentTest','core.sim.BunkerActionTest','core.sim.BunkerWeaponTest',
                     'core.sim.BunkerFootprintTest','core.sim.BunkerHeightTest','core.sim.BunkerLifecycleTest',
@@ -690,13 +743,18 @@ class PublicSelectionTest(unittest.TestCase):
             'tools':['testing.BunkerArchiveTest','testing.BunkerProductionSessionTest']}.items():
             for name in names:self.assertIn('com.rustedwarfare.reforge.'+name,plan['tests'][module])
         cases={row['id']:row for row in plan['scenarios']}
+        all_cases={row['id']:row for row in all_plan['scenarios']}
         equivalence = json.loads((REPO/'SimulationTest/public/scenario-equivalence.json').read_bytes())
         bunker = next(row for row in equivalence['families'] if row['name'] == 'bunker-short')
+        bunker_sess = next(row for row in equivalence['families'] if row['name'] == 'bunker-production-chain')
         self.assertEqual('core', cases['bunker-json-short']['backend'])
+        self.assertEqual('session', cases['bunker-json-production-chain']['backend'])
         self.assertEqual(['bunker-json-short', 'bunker-ini-short', 'bunker-hjson-short'],
                          [member['id'] for member in bunker['members']])
+        self.assertEqual(['bunker-json-production-chain', 'bunker-ini-production-chain', 'bunker-hjson-production-chain'],
+                         [member['id'] for member in bunker_sess['members']])
         for fmt in ('ini','json','hjson'):
-            self.assertEqual('session',cases['bunker-'+fmt+'-production-chain']['backend'])
+            self.assertEqual('session',all_cases['bunker-'+fmt+'-production-chain']['backend'])
         self.assertIn('SimulationTest/tools/test_bunker_platform.py',plan['pythonTests'])
         names=_CACHED_REPO_SOURCE_NAMES
         for name in ('bunker_fixture.py','bunker_scenarios.py','test_bunker_platform.py'):

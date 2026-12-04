@@ -233,20 +233,21 @@ def allocate_long(cases):
     return rows
 
 
-def new_plan(repo, layer_kind='pr'):
+def new_plan(repo, layer_kind='pr', *, all_formats=False):
     if layer_kind not in ('pr', 'long'):
         raise ValueError(f'Unsupported parallel layer: {layer_kind}')
-    layer = plan_layer(repo, layer_kind)
+    layer = plan_layer(repo, layer_kind, all_formats=all_formats)
     suites = [(row['name'], row['plan']) for row in layer['suites']]
     cases = [dict(case, suite=suite) for suite, selection in suites for case in selection['scenarios']]
     keys = [(case['suite'], case['id']) for case in cases]
     if len(set(keys)) != len(keys) or len({case['id'] for case in cases}) != len(cases):
         raise ValueError('Scenario identities must be unique across the public matrix')
+    extra = dict(allFormats=True) if all_formats else {}
     if layer_kind == 'long':
         if any(selection['tests'] or selection.get('pythonTests') for _, selection in suites):
             raise ValueError('Continuous long layer cannot skip selected mechanism tests')
         shards = allocate_long(cases)
-        return dict(layer=layer, mechanisms=None, shards=shards, timing='balanced-backend-round-robin-v1')
+        return dict(layer=layer, mechanisms=None, shards=shards, timing='balanced-backend-round-robin-v1', **extra)
     timing = read_json(repo/'SimulationTest/ci/public_scenario_timings.json')
     mechanisms = plan_mechanisms(suites)
     mechanism_shards = allocate_mechanisms(mechanisms)
@@ -254,16 +255,16 @@ def new_plan(repo, layer_kind='pr'):
     if any(not shards[shard] for shard in SCENARIOS):
         raise ValueError('A public scenario shard is empty')
     return dict(layer=layer, mechanisms=mechanisms, mechanismShards=mechanism_shards,
-                shards=shards, timing=timing['source'])
+                shards=shards, timing=timing['source'], **extra)
 
 
-def prepare(repo, output, layer_kind='pr'):
+def prepare(repo, output, layer_kind='pr', *, all_formats=False):
     output.mkdir(parents=True)
     transfer = output/'transfer'
     transfer.mkdir()
     started = time.monotonic()
     identity, sources, tools = candidate(repo), identities(repo), toolchain(repo)
-    plan = new_plan(repo, layer_kind=layer_kind)
+    plan = new_plan(repo, layer_kind=layer_kind, all_formats=all_formats)
     with resources(['build:'+str(repo/'Engine'), 'build:'+str(repo/'SimulationTest')]):
         gradle = measure_gradle(repo, output)
         built = build_shared_distribution(repo, output/'build', sources, COLD_BUILD_TIMEOUT)
@@ -601,10 +602,12 @@ def main():
     parser.add_argument('--plan-sha', default=os.environ.get('PUBLIC_PLAN_SHA'))
     parser.add_argument('--shard', choices=('mechanisms', *MECHANISMS, *SCENARIOS, *LONG_SHARDS))
     parser.add_argument('--receipts', type=Path)
+    parser.add_argument('--all-formats', action='store_true',
+                        help='Expand all equivalentTo aliases and execute all three-format scenarios')
     args = parser.parse_args()
     output = args.output.resolve()
     if args.action == 'prepare':
-        output_pin('plan_sha', prepare(REPO, output, layer_kind=args.layer))
+        output_pin('plan_sha', prepare(REPO, output, layer_kind=args.layer, all_formats=args.all_formats))
         return 0
     if args.action == 'shard':
         try:
@@ -628,7 +631,8 @@ def main():
         bundle = checked_json(args.transfer/'plan.json', args.plan_sha)
         if (bundle['identity'] != candidate(REPO) or bundle['source'] != identities(REPO)
                 or bundle.get('layer', {}).get('kind') != args.layer
-                or any(bundle[key] != value for key, value in new_plan(REPO, layer_kind=args.layer).items())):
+                or bool(bundle.get('allFormats', False)) != bool(args.all_formats)
+                or any(bundle[key] != value for key, value in new_plan(REPO, layer_kind=args.layer, all_formats=args.all_formats).items())):
             raise ValueError('Summary checkout, attempt or planned coverage differs')
         admitted = {}
         artifacts = json.loads(os.environ['PUBLIC_ARTIFACTS'])

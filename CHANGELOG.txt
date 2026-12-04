@@ -1,3 +1,10 @@
+v0.8.22 (2026-12-05 02:03)
+  优化: 按 D-108 软折叠 35 组短测与 8 组长测三格式冗余场景至 json 代表（public-short 163->93、public-long 33->17），零删除物理场景/契约/输入资产，明确保留 content-three-formats-{ini,json,hjson} 最小三格式冒烟与 3 条 phase-five-mixed-* 混编守卫，云端既有分片名零破坏
+  新增: 扩展 ThreeFormatScenarioEquivalenceTest 覆盖全部 68 组 Core/Session/Long/4 成员 mixed 家族的全字段加载等价与非单位资源 SHA-256 校验及负向篡改断言；在 public_check/public_batch/public_parallel 与 public-{pr,long}.yml 新增 --all-formats（workflow_dispatch all_formats）按需全量复跑开关并写入收据 allFormats
+  技术: 通过 ThreeFormatScenarioEquivalenceTest（68 组全绿）、SimulationTest/ci/test_*.py（83/83 全绿）及本机 balanced 档完整 public_batch --kind short（93/93，120.36s）与 --kind long（17/17，82.98s）；通过双根 workspace_layout.py 与独立非作者代码整审一次 APPROVE（0 Blocking）
+
+====
+
 v0.8.21 (2026-12-05 01:43)
   新增: 统一 Python 与双根 Gradle 四档自适应测试强度调度（eco 45% / balanced 65% / full 85% / auto，插电默认 balanced、电池/节电/低可用内存自动退 eco，云端锁定 cloud），接入 quick_test/development_check/public_check/public_batch 的 --intensity 与 REFORGE_TEST_INTENSITY 并记录 intensityProfile/cpuCapApplied/cpuCapReason；落地 Windows 无强杀 Job Object CPU 硬封顶（不设 KILL_ON_JOB_CLOSE 保护热驻 Gradle Daemon，线程局部栈隔离并发子线程，异常静默降级）、子进程 BELOW_NORMAL 优先级（POSIX nice +10，formal 性能测试豁免）及常驻场景池 5s 动态防抖收缩与 scenario-execution.json 追溯
   优化: 为全链路 JUnit 子 JVM 与场景 Worker 统一注入 ActiveProcessorCount=2/ParallelGCThreads=2/ConcGCThreads=1/CICompilerCount=2，双根 Gradle/Kotlin Daemon 补齐 GC/JIT 线程封顶，升级双根 Gradle 并发测试任务门控服务覆盖全内存档并对齐模块默认 forks，根治裸跑 gradlew test 爆起高并发 JVM 顶死主机

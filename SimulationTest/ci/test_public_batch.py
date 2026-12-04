@@ -268,6 +268,35 @@ class PublicBatchTest(unittest.TestCase):
             self.assertIn('cpuCapReason', batch)
             self.assertEqual(suite_names, [row['name'] for row in batch['suites']])
 
+    def test_short_and_long_fold_to_representative_counts_and_all_formats_expands(self):
+        entry = Path(__file__).with_name('public_batch.py')
+        for kind, expected_folded, expected_all in [('short', 93, 213), ('long', 17, 33)]:
+            folded_proc = subprocess.run(
+                [sys.executable, '-B', str(entry), '--kind', kind, '--list'],
+                capture_output=True, text=True, check=True,
+            )
+            folded = json.loads(folded_proc.stdout)
+            folded_ids = [c['id'] for row in folded['suites'] for c in row['plan']['scenarios']]
+            self.assertEqual(expected_folded, len(folded_ids), kind)
+            self.assertNotIn('allFormats', folded)
+
+            expanded_proc = subprocess.run(
+                [sys.executable, '-B', str(entry), '--kind', kind, '--all-formats', '--list'],
+                capture_output=True, text=True, check=True,
+            )
+            expanded = json.loads(expanded_proc.stdout)
+            expanded_ids = [c['id'] for row in expanded['suites'] for c in row['plan']['scenarios']]
+            self.assertEqual(expected_all, len(expanded_ids), kind)
+            self.assertTrue(expanded.get('allFormats'))
+            self.assertTrue(set(folded_ids).issubset(set(expanded_ids)))
+            if kind == 'short':
+                for smoke in ('content-three-formats-ini', 'content-three-formats-json',
+                              'content-three-formats-hjson', 'phase-five-mixed-start-short'):
+                    self.assertIn(smoke, folded_ids)
+            else:
+                for guard in ('phase-five-mixed-core-chain', 'phase-five-mixed-session-chain'):
+                    self.assertIn(guard, folded_ids)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -500,7 +500,8 @@
       "id": "named-weapons-ini-short",
       "backend": "session",
       "scenario": "platform/scenarios/named-weapons-ini-short.json",
-      "contract": "platform/contracts/named-weapons-ini-short.json"
+      "contract": "platform/contracts/named-weapons-ini-short.json",
+      "equivalentTo": "named-weapons-json-short"
     },
     {
       "id": "named-weapons-json-short",
@@ -512,13 +513,15 @@
       "id": "named-weapons-hjson-short",
       "backend": "session",
       "scenario": "platform/scenarios/named-weapons-hjson-short.json",
-      "contract": "platform/contracts/named-weapons-hjson-short.json"
+      "contract": "platform/contracts/named-weapons-hjson-short.json",
+      "equivalentTo": "named-weapons-json-short"
     },
     {
       "id": "weapon-relations-mounted-ini-short",
       "backend": "session",
       "scenario": "platform/scenarios/weapon-relations-mounted-ini-short.json",
-      "contract": "platform/contracts/weapon-relations-mounted-ini-short.json"
+      "contract": "platform/contracts/weapon-relations-mounted-ini-short.json",
+      "equivalentTo": "weapon-relations-mounted-json-short"
     },
     {
       "id": "weapon-relations-mounted-json-short",
@@ -530,13 +533,15 @@
       "id": "weapon-relations-mounted-hjson-short",
       "backend": "session",
       "scenario": "platform/scenarios/weapon-relations-mounted-hjson-short.json",
-      "contract": "platform/contracts/weapon-relations-mounted-hjson-short.json"
+      "contract": "platform/contracts/weapon-relations-mounted-hjson-short.json",
+      "equivalentTo": "weapon-relations-mounted-json-short"
     },
     {
       "id": "weapon-relations-linked-forward-ini-short",
       "backend": "session",
       "scenario": "platform/scenarios/weapon-relations-linked-forward-ini-short.json",
-      "contract": "platform/contracts/weapon-relations-linked-forward-ini-short.json"
+      "contract": "platform/contracts/weapon-relations-linked-forward-ini-short.json",
+      "equivalentTo": "weapon-relations-linked-forward-json-short"
     },
     {
       "id": "weapon-relations-linked-forward-json-short",
@@ -548,13 +553,15 @@
       "id": "weapon-relations-linked-forward-hjson-short",
       "backend": "session",
       "scenario": "platform/scenarios/weapon-relations-linked-forward-hjson-short.json",
-      "contract": "platform/contracts/weapon-relations-linked-forward-hjson-short.json"
+      "contract": "platform/contracts/weapon-relations-linked-forward-hjson-short.json",
+      "equivalentTo": "weapon-relations-linked-forward-json-short"
     },
     {
       "id": "weapon-relations-linked-reverse-ini-short",
       "backend": "session",
       "scenario": "platform/scenarios/weapon-relations-linked-reverse-ini-short.json",
-      "contract": "platform/contracts/weapon-relations-linked-reverse-ini-short.json"
+      "contract": "platform/contracts/weapon-relations-linked-reverse-ini-short.json",
+      "equivalentTo": "weapon-relations-linked-reverse-json-short"
     },
     {
       "id": "weapon-relations-linked-reverse-json-short",
@@ -566,13 +573,15 @@
       "id": "weapon-relations-linked-reverse-hjson-short",
       "backend": "session",
       "scenario": "platform/scenarios/weapon-relations-linked-reverse-hjson-short.json",
-      "contract": "platform/contracts/weapon-relations-linked-reverse-hjson-short.json"
+      "contract": "platform/contracts/weapon-relations-linked-reverse-hjson-short.json",
+      "equivalentTo": "weapon-relations-linked-reverse-json-short"
     },
     {
       "id": "weapon-relations-unlinked-ini-short",
       "backend": "session",
       "scenario": "platform/scenarios/weapon-relations-unlinked-ini-short.json",
-      "contract": "platform/contracts/weapon-relations-unlinked-ini-short.json"
+      "contract": "platform/contracts/weapon-relations-unlinked-ini-short.json",
+      "equivalentTo": "weapon-relations-unlinked-json-short"
     },
     {
       "id": "weapon-relations-unlinked-json-short",
@@ -584,13 +593,15 @@
       "id": "weapon-relations-unlinked-hjson-short",
       "backend": "session",
       "scenario": "platform/scenarios/weapon-relations-unlinked-hjson-short.json",
-      "contract": "platform/contracts/weapon-relations-unlinked-hjson-short.json"
+      "contract": "platform/contracts/weapon-relations-unlinked-hjson-short.json",
+      "equivalentTo": "weapon-relations-unlinked-json-short"
     },
     {
       "id": "weapon-relations-linked-disabled-ini-short",
       "backend": "session",
       "scenario": "platform/scenarios/weapon-relations-linked-disabled-ini-short.json",
-      "contract": "platform/contracts/weapon-relations-linked-disabled-ini-short.json"
+      "contract": "platform/contracts/weapon-relations-linked-disabled-ini-short.json",
+      "equivalentTo": "weapon-relations-linked-disabled-json-short"
     },
     {
       "id": "weapon-relations-linked-disabled-json-short",
@@ -602,7 +613,8 @@
       "id": "weapon-relations-linked-disabled-hjson-short",
       "backend": "session",
       "scenario": "platform/scenarios/weapon-relations-linked-disabled-hjson-short.json",
-      "contract": "platform/contracts/weapon-relations-linked-disabled-hjson-short.json"
+      "contract": "platform/contracts/weapon-relations-linked-disabled-hjson-short.json",
+      "equivalentTo": "weapon-relations-linked-disabled-json-short"
     },
     {
       "id": "mech-ini-short",
@@ -614,7 +626,8 @@
       "id": "mech-ini-session-short",
       "backend": "session",
       "scenario": "platform/scenarios/mech-ini-session-short.json",
-      "contract": "platform/contracts/mech-ini-session-short.json"
+      "contract": "platform/contracts/mech-ini-session-short.json",
+      "equivalentTo": "mech-json-session-short"
     },
     {
       "id": "mech-json-short",
@@ -637,7 +650,8 @@
       "id": "mech-hjson-session-short",
       "backend": "session",
       "scenario": "platform/scenarios/mech-hjson-session-short.json",
-      "contract": "platform/contracts/mech-hjson-session-short.json"
+      "contract": "platform/contracts/mech-hjson-session-short.json",
+      "equivalentTo": "mech-json-session-short"
     },
     {
       "id": "helicopter-ini-short",
@@ -649,7 +663,8 @@
       "id": "helicopter-ini-session-short",
       "backend": "session",
       "scenario": "platform/scenarios/helicopter-ini-session-short.json",
-      "contract": "platform/contracts/helicopter-ini-session-short.json"
+      "contract": "platform/contracts/helicopter-ini-session-short.json",
+      "equivalentTo": "helicopter-json-session-short"
     },
     {
       "id": "helicopter-json-short",
@@ -672,7 +687,8 @@
       "id": "helicopter-hjson-session-short",
       "backend": "session",
       "scenario": "platform/scenarios/helicopter-hjson-session-short.json",
-      "contract": "platform/contracts/helicopter-hjson-session-short.json"
+      "contract": "platform/contracts/helicopter-hjson-session-short.json",
+      "equivalentTo": "helicopter-json-session-short"
     },
     {
       "id": "heavy-mech-ini-short",
@@ -684,7 +700,8 @@
       "id": "heavy-mech-ini-session-short",
       "backend": "session",
       "scenario": "platform/scenarios/heavy-mech-ini-session-short.json",
-      "contract": "platform/contracts/heavy-mech-ini-session-short.json"
+      "contract": "platform/contracts/heavy-mech-ini-session-short.json",
+      "equivalentTo": "heavy-mech-json-session-short"
     },
     {
       "id": "heavy-mech-json-short",
@@ -707,7 +724,8 @@
       "id": "heavy-mech-hjson-session-short",
       "backend": "session",
       "scenario": "platform/scenarios/heavy-mech-hjson-session-short.json",
-      "contract": "platform/contracts/heavy-mech-hjson-session-short.json"
+      "contract": "platform/contracts/heavy-mech-hjson-session-short.json",
+      "equivalentTo": "heavy-mech-json-session-short"
     },
     {
       "id": "author-water-ini-core",
@@ -719,7 +737,8 @@
       "id": "author-water-ini-session",
       "backend": "session",
       "scenario": "platform/scenarios/author-water-ini.json",
-      "contract": "platform/contracts/author-water-ini.json"
+      "contract": "platform/contracts/author-water-ini.json",
+      "equivalentTo": "author-water-json-session"
     },
     {
       "id": "author-water-json-core",
@@ -742,7 +761,8 @@
       "id": "author-water-hjson-session",
       "backend": "session",
       "scenario": "platform/scenarios/author-water-hjson.json",
-      "contract": "platform/contracts/author-water-hjson.json"
+      "contract": "platform/contracts/author-water-hjson.json",
+      "equivalentTo": "author-water-json-session"
     },
     {
       "id": "author-construction-ini-core",
@@ -754,7 +774,8 @@
       "id": "author-construction-ini-session",
       "scenario": "platform/scenarios/author-construction-ini.json",
       "contract": "platform/contracts/author-construction-ini.json",
-      "backend": "session"
+      "backend": "session",
+      "equivalentTo": "author-construction-json-session"
     },
     {
       "id": "author-construction-json-core",
@@ -777,7 +798,8 @@
       "id": "author-construction-hjson-session",
       "scenario": "platform/scenarios/author-construction-hjson.json",
       "contract": "platform/contracts/author-construction-hjson.json",
-      "backend": "session"
+      "backend": "session",
+      "equivalentTo": "author-construction-json-session"
     },
     {
       "id": "author-production-ini-core",
@@ -789,7 +811,8 @@
       "id": "author-production-ini-session",
       "scenario": "platform/scenarios/author-production-ini.json",
       "contract": "platform/contracts/author-production-ini.json",
-      "backend": "session"
+      "backend": "session",
+      "equivalentTo": "author-production-json-session"
     },
     {
       "id": "author-production-json-core",
@@ -812,7 +835,8 @@
       "id": "author-production-hjson-session",
       "scenario": "platform/scenarios/author-production-hjson.json",
       "contract": "platform/contracts/author-production-hjson.json",
-      "backend": "session"
+      "backend": "session",
+      "equivalentTo": "author-production-json-session"
     },
     {
       "id": "author-upgrade-ini",
@@ -824,7 +848,8 @@
       "id": "author-upgrade-session-ini",
       "backend": "session",
       "scenario": "platform/scenarios/author-upgrade-ini.json",
-      "contract": "platform/contracts/author-upgrade-ini.json"
+      "contract": "platform/contracts/author-upgrade-ini.json",
+      "equivalentTo": "author-upgrade-session-json"
     },
     {
       "id": "author-upgrade-json",
@@ -847,7 +872,8 @@
       "id": "author-upgrade-session-hjson",
       "backend": "session",
       "scenario": "platform/scenarios/author-upgrade-hjson.json",
-      "contract": "platform/contracts/author-upgrade-hjson.json"
+      "contract": "platform/contracts/author-upgrade-hjson.json",
+      "equivalentTo": "author-upgrade-session-json"
     },
     {
       "id": "author-upgrade-player-views-json",
@@ -864,7 +890,8 @@
       "id": "author-shore-session-ini",
       "scenario": "platform/scenarios/author-shore-ini.json",
       "contract": "platform/contracts/author-shore-ini.json",
-      "backend": "session"
+      "backend": "session",
+      "equivalentTo": "author-shore-session-json"
     },
     {
       "id": "author-shore-core-json",
@@ -887,7 +914,8 @@
       "id": "author-shore-session-hjson",
       "scenario": "platform/scenarios/author-shore-hjson.json",
       "contract": "platform/contracts/author-shore-hjson.json",
-      "backend": "session"
+      "backend": "session",
+      "equivalentTo": "author-shore-session-json"
     },
     {
       "id": "author-naval-chain-core-ini",
@@ -899,7 +927,8 @@
       "id": "author-naval-chain-session-ini",
       "scenario": "platform/scenarios/author-naval-chain-ini.json",
       "contract": "platform/contracts/author-naval-chain-ini.json",
-      "backend": "session"
+      "backend": "session",
+      "equivalentTo": "author-naval-chain-session-json"
     },
     {
       "id": "author-naval-chain-core-json",
@@ -922,12 +951,14 @@
       "id": "author-naval-chain-session-hjson",
       "scenario": "platform/scenarios/author-naval-chain-hjson.json",
       "contract": "platform/contracts/author-naval-chain-hjson.json",
-      "backend": "session"
+      "backend": "session",
+      "equivalentTo": "author-naval-chain-session-json"
     },
     {
       "id": "phase-five-ini-start-short",
       "scenario": "scenarios/phase-five-ini-start-short.json",
-      "contract": "contracts/phase-five-ini-start-short.json"
+      "contract": "contracts/phase-five-ini-start-short.json",
+      "equivalentTo": "phase-five-json-start-short"
     },
     {
       "id": "phase-five-json-start-short",
@@ -937,7 +968,8 @@
     {
       "id": "phase-five-hjson-start-short",
       "scenario": "scenarios/phase-five-hjson-start-short.json",
-      "contract": "contracts/phase-five-hjson-start-short.json"
+      "contract": "contracts/phase-five-hjson-start-short.json",
+      "equivalentTo": "phase-five-json-start-short"
     },
     {
       "id": "phase-five-mixed-start-short",
@@ -948,13 +980,15 @@
       "id": "submarine-ini-core-short",
       "backend": "core",
       "scenario": "scenarios/submarine-ini-short.json",
-      "contract": "contracts/submarine-ini-short.json"
+      "contract": "contracts/submarine-ini-short.json",
+      "equivalentTo": "submarine-json-core-short"
     },
     {
       "id": "submarine-ini-session-short",
       "backend": "session",
       "scenario": "scenarios/submarine-ini-short.json",
-      "contract": "platform/contracts/submarine-ini-paired-short.json"
+      "contract": "platform/contracts/submarine-ini-paired-short.json",
+      "equivalentTo": "submarine-json-session-short"
     },
     {
       "id": "submarine-json-core-short",
@@ -972,26 +1006,29 @@
       "id": "submarine-hjson-core-short",
       "backend": "core",
       "scenario": "scenarios/submarine-hjson-short.json",
-      "contract": "contracts/submarine-hjson-short.json"
+      "contract": "contracts/submarine-hjson-short.json",
+      "equivalentTo": "submarine-json-core-short"
     },
     {
       "id": "submarine-hjson-session-short",
       "backend": "session",
       "scenario": "scenarios/submarine-hjson-short.json",
-      "contract": "platform/contracts/submarine-hjson-paired-short.json"
+      "contract": "platform/contracts/submarine-hjson-paired-short.json",
+      "equivalentTo": "submarine-json-session-short"
     },
     {
       "id": "amphibious-ini-short",
       "backend": "core",
-      "recompare": true,
       "scenario": "scenarios/amphibious-ini-short.json",
-      "contract": "contracts/amphibious-ini-short.json"
+      "contract": "contracts/amphibious-ini-short.json",
+      "equivalentTo": "amphibious-json-short"
     },
     {
       "id": "amphibious-ini-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/amphibious-ini-production-chain.json",
-      "contract": "platform/contracts/amphibious-ini-production-chain.json"
+      "contract": "platform/contracts/amphibious-ini-production-chain.json",
+      "equivalentTo": "amphibious-json-production-chain"
     },
     {
       "id": "amphibious-json-short",
@@ -1009,28 +1046,30 @@
     {
       "id": "amphibious-hjson-short",
       "backend": "core",
-      "recompare": true,
       "scenario": "scenarios/amphibious-hjson-short.json",
-      "contract": "contracts/amphibious-hjson-short.json"
+      "contract": "contracts/amphibious-hjson-short.json",
+      "equivalentTo": "amphibious-json-short"
     },
     {
       "id": "amphibious-hjson-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/amphibious-hjson-production-chain.json",
-      "contract": "platform/contracts/amphibious-hjson-production-chain.json"
+      "contract": "platform/contracts/amphibious-hjson-production-chain.json",
+      "equivalentTo": "amphibious-json-production-chain"
     },
     {
       "id": "transport-ini-short",
       "backend": "core",
-      "recompare": true,
       "scenario": "scenarios/transport-ini-short.json",
-      "contract": "contracts/transport-ini-short.json"
+      "contract": "contracts/transport-ini-short.json",
+      "equivalentTo": "transport-json-short"
     },
     {
       "id": "transport-ini-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/transport-ini-production-chain.json",
-      "contract": "platform/contracts/transport-ini-production-chain.json"
+      "contract": "platform/contracts/transport-ini-production-chain.json",
+      "equivalentTo": "transport-json-production-chain"
     },
     {
       "id": "transport-json-short",
@@ -1049,28 +1088,30 @@
     {
       "id": "transport-hjson-short",
       "backend": "core",
-      "recompare": true,
       "scenario": "scenarios/transport-hjson-short.json",
-      "contract": "contracts/transport-hjson-short.json"
+      "contract": "contracts/transport-hjson-short.json",
+      "equivalentTo": "transport-json-short"
     },
     {
       "id": "transport-hjson-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/transport-hjson-production-chain.json",
-      "contract": "platform/contracts/transport-hjson-production-chain.json"
+      "contract": "platform/contracts/transport-hjson-production-chain.json",
+      "equivalentTo": "transport-json-production-chain"
     },
     {
       "id": "air-transport-ini-short",
       "backend": "core",
-      "recompare": true,
       "scenario": "scenarios/air-transport-ini-short.json",
-      "contract": "contracts/air-transport-ini-short.json"
+      "contract": "contracts/air-transport-ini-short.json",
+      "equivalentTo": "air-transport-json-short"
     },
     {
       "id": "air-transport-ini-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/air-transport-ini-production-chain.json",
-      "contract": "platform/contracts/air-transport-ini-production-chain.json"
+      "contract": "platform/contracts/air-transport-ini-production-chain.json",
+      "equivalentTo": "air-transport-json-production-chain"
     },
     {
       "id": "air-transport-json-short",
@@ -1089,22 +1130,23 @@
     {
       "id": "air-transport-hjson-short",
       "backend": "core",
-      "recompare": true,
       "scenario": "scenarios/air-transport-hjson-short.json",
-      "contract": "contracts/air-transport-hjson-short.json"
+      "contract": "contracts/air-transport-hjson-short.json",
+      "equivalentTo": "air-transport-json-short"
     },
     {
       "id": "air-transport-hjson-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/air-transport-hjson-production-chain.json",
-      "contract": "platform/contracts/air-transport-hjson-production-chain.json"
+      "contract": "platform/contracts/air-transport-hjson-production-chain.json",
+      "equivalentTo": "air-transport-json-production-chain"
     },
     {
       "id": "aa-beam-ini-short",
       "backend": "core",
-      "recompare": true,
       "scenario": "scenarios/aa-beam-ini-short.json",
-      "contract": "contracts/aa-beam-ini-short.json"
+      "contract": "contracts/aa-beam-ini-short.json",
+      "equivalentTo": "aa-beam-json-short"
     },
     {
       "id": "aa-beam-json-short",
@@ -1117,15 +1159,16 @@
     {
       "id": "aa-beam-hjson-short",
       "backend": "core",
-      "recompare": true,
       "scenario": "scenarios/aa-beam-hjson-short.json",
-      "contract": "contracts/aa-beam-hjson-short.json"
+      "contract": "contracts/aa-beam-hjson-short.json",
+      "equivalentTo": "aa-beam-json-short"
     },
     {
       "id": "afterburn-ini-short",
       "backend": "core",
       "scenario": "scenarios/afterburn-ini-short.json",
-      "contract": "contracts/afterburn-ini-short.json"
+      "contract": "contracts/afterburn-ini-short.json",
+      "equivalentTo": "afterburn-json-short"
     },
     {
       "id": "afterburn-json-short",
@@ -1137,13 +1180,15 @@
       "id": "afterburn-hjson-short",
       "backend": "core",
       "scenario": "scenarios/afterburn-hjson-short.json",
-      "contract": "contracts/afterburn-hjson-short.json"
+      "contract": "contracts/afterburn-hjson-short.json",
+      "equivalentTo": "afterburn-json-short"
     },
     {
       "id": "afterburn-ini-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/afterburn-ini-production-chain.json",
-      "contract": "platform/contracts/afterburn-ini-production-chain.json"
+      "contract": "platform/contracts/afterburn-ini-production-chain.json",
+      "equivalentTo": "afterburn-json-production-chain"
     },
     {
       "id": "afterburn-json-production-chain",
@@ -1155,7 +1200,8 @@
       "id": "afterburn-hjson-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/afterburn-hjson-production-chain.json",
-      "contract": "platform/contracts/afterburn-hjson-production-chain.json"
+      "contract": "platform/contracts/afterburn-hjson-production-chain.json",
+      "equivalentTo": "afterburn-json-production-chain"
     },
     {
       "id": "bunker-ini-short",
@@ -1168,7 +1214,8 @@
       "id": "bunker-ini-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/bunker-ini-production-chain.json",
-      "contract": "platform/contracts/bunker-ini-production-chain.json"
+      "contract": "platform/contracts/bunker-ini-production-chain.json",
+      "equivalentTo": "bunker-json-production-chain"
     },
     {
       "id": "bunker-json-short",
@@ -1193,7 +1240,8 @@
       "id": "bunker-hjson-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/bunker-hjson-production-chain.json",
-      "contract": "platform/contracts/bunker-hjson-production-chain.json"
+      "contract": "platform/contracts/bunker-hjson-production-chain.json",
+      "equivalentTo": "bunker-json-production-chain"
     },
     {
       "id": "repairbay-ini-short",
@@ -1205,7 +1253,8 @@
       "id": "repairbay-ini-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/repairbay-ini-production-chain.json",
-      "contract": "platform/contracts/repairbay-ini-production-chain.json"
+      "contract": "platform/contracts/repairbay-ini-production-chain.json",
+      "equivalentTo": "repairbay-json-production-chain"
     },
     {
       "id": "repairbay-json-short",
@@ -1228,7 +1277,8 @@
       "id": "repairbay-hjson-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/repairbay-hjson-production-chain.json",
-      "contract": "platform/contracts/repairbay-hjson-production-chain.json"
+      "contract": "platform/contracts/repairbay-hjson-production-chain.json",
+      "equivalentTo": "repairbay-json-production-chain"
     },
     {
       "id": "engineer-ini-short",
@@ -1240,7 +1290,8 @@
       "id": "engineer-ini-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/engineer-ini-production-chain.json",
-      "contract": "platform/contracts/engineer-ini-production-chain.json"
+      "contract": "platform/contracts/engineer-ini-production-chain.json",
+      "equivalentTo": "engineer-json-production-chain"
     },
     {
       "id": "engineer-json-short",
@@ -1263,7 +1314,8 @@
       "id": "engineer-hjson-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/engineer-hjson-production-chain.json",
-      "contract": "platform/contracts/engineer-hjson-production-chain.json"
+      "contract": "platform/contracts/engineer-hjson-production-chain.json",
+      "equivalentTo": "engineer-json-production-chain"
     },
     {
       "id": "nautilus-ini-short",
@@ -1275,7 +1327,8 @@
       "id": "nautilus-ini-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/nautilus-ini-production-chain.json",
-      "contract": "platform/contracts/nautilus-ini-production-chain.json"
+      "contract": "platform/contracts/nautilus-ini-production-chain.json",
+      "equivalentTo": "nautilus-json-production-chain"
     },
     {
       "id": "nautilus-json-short",
@@ -1298,7 +1351,8 @@
       "id": "nautilus-hjson-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/nautilus-hjson-production-chain.json",
-      "contract": "platform/contracts/nautilus-hjson-production-chain.json"
+      "contract": "platform/contracts/nautilus-hjson-production-chain.json",
+      "equivalentTo": "nautilus-json-production-chain"
     },
     {
       "id": "nautilus-ini-forms",
@@ -1310,7 +1364,8 @@
       "id": "nautilus-ini-land-forms",
       "scenario": "platform/scenarios/nautilus-ini-land-forms.json",
       "contract": "platform/contracts/nautilus-ini-land-forms.json",
-      "backend": "session"
+      "backend": "session",
+      "equivalentTo": "nautilus-json-land-forms"
     },
     {
       "id": "nautilus-json-forms",
@@ -1333,7 +1388,8 @@
       "id": "nautilus-hjson-land-forms",
       "scenario": "platform/scenarios/nautilus-hjson-land-forms.json",
       "contract": "platform/contracts/nautilus-hjson-land-forms.json",
-      "backend": "session"
+      "backend": "session",
+      "equivalentTo": "nautilus-json-land-forms"
     },
     {
       "id": "anti-nuclear-ini-short",
@@ -1345,7 +1401,8 @@
       "id": "anti-nuclear-ini-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/anti-nuclear-ini-production-chain.json",
-      "contract": "platform/contracts/anti-nuclear-ini-production-chain.json"
+      "contract": "platform/contracts/anti-nuclear-ini-production-chain.json",
+      "equivalentTo": "anti-nuclear-json-production-chain"
     },
     {
       "id": "anti-nuclear-json-short",
@@ -1368,7 +1425,8 @@
       "id": "anti-nuclear-hjson-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/anti-nuclear-hjson-production-chain.json",
-      "contract": "platform/contracts/anti-nuclear-hjson-production-chain.json"
+      "contract": "platform/contracts/anti-nuclear-hjson-production-chain.json",
+      "equivalentTo": "anti-nuclear-json-production-chain"
     },
     {
       "id": "nuclear-ini-short",
@@ -1380,7 +1438,8 @@
       "id": "nuclear-ini-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/nuclear-ini-production-chain.json",
-      "contract": "platform/contracts/nuclear-ini-production-chain.json"
+      "contract": "platform/contracts/nuclear-ini-production-chain.json",
+      "equivalentTo": "nuclear-json-production-chain"
     },
     {
       "id": "nuclear-json-short",
@@ -1403,7 +1462,8 @@
       "id": "nuclear-hjson-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/nuclear-hjson-production-chain.json",
-      "contract": "platform/contracts/nuclear-hjson-production-chain.json"
+      "contract": "platform/contracts/nuclear-hjson-production-chain.json",
+      "equivalentTo": "nuclear-json-production-chain"
     }
   ],
   "long": [
@@ -1426,7 +1486,8 @@
     {
       "id": "mech-production-ini-chain",
       "scenario": "scenarios/mech-production-ini-chain.json",
-      "contract": "contracts/mech-production-ini-chain.json"
+      "contract": "contracts/mech-production-ini-chain.json",
+      "equivalentTo": "mech-production-json-chain"
     },
     {
       "id": "mech-production-json-chain",
@@ -1436,12 +1497,14 @@
     {
       "id": "mech-production-hjson-chain",
       "scenario": "scenarios/mech-production-hjson-chain.json",
-      "contract": "contracts/mech-production-hjson-chain.json"
+      "contract": "contracts/mech-production-hjson-chain.json",
+      "equivalentTo": "mech-production-json-chain"
     },
     {
       "id": "helicopter-production-ini-chain",
       "scenario": "scenarios/helicopter-production-ini-chain.json",
-      "contract": "contracts/helicopter-production-ini-chain.json"
+      "contract": "contracts/helicopter-production-ini-chain.json",
+      "equivalentTo": "helicopter-production-json-chain"
     },
     {
       "id": "helicopter-production-json-chain",
@@ -1451,12 +1514,14 @@
     {
       "id": "helicopter-production-hjson-chain",
       "scenario": "scenarios/helicopter-production-hjson-chain.json",
-      "contract": "contracts/helicopter-production-hjson-chain.json"
+      "contract": "contracts/helicopter-production-hjson-chain.json",
+      "equivalentTo": "helicopter-production-json-chain"
     },
     {
       "id": "heavy-mech-production-ini-chain",
       "scenario": "scenarios/heavy-mech-production-ini-chain.json",
-      "contract": "contracts/heavy-mech-production-ini-chain.json"
+      "contract": "contracts/heavy-mech-production-ini-chain.json",
+      "equivalentTo": "heavy-mech-production-json-chain"
     },
     {
       "id": "heavy-mech-production-json-chain",
@@ -1466,12 +1531,14 @@
     {
       "id": "heavy-mech-production-hjson-chain",
       "scenario": "scenarios/heavy-mech-production-hjson-chain.json",
-      "contract": "contracts/heavy-mech-production-hjson-chain.json"
+      "contract": "contracts/heavy-mech-production-hjson-chain.json",
+      "equivalentTo": "heavy-mech-production-json-chain"
     },
     {
       "id": "naval-production-ini-chain",
       "scenario": "scenarios/naval-production-ini-chain.json",
-      "contract": "contracts/naval-production-ini-chain.json"
+      "contract": "contracts/naval-production-ini-chain.json",
+      "equivalentTo": "naval-production-json-chain"
     },
     {
       "id": "naval-production-json-chain",
@@ -1481,19 +1548,22 @@
     {
       "id": "naval-production-hjson-chain",
       "scenario": "scenarios/naval-production-hjson-chain.json",
-      "contract": "contracts/naval-production-hjson-chain.json"
+      "contract": "contracts/naval-production-hjson-chain.json",
+      "equivalentTo": "naval-production-json-chain"
     },
     {
       "id": "phase-five-ini-core-chain",
       "backend": "core",
       "scenario": "scenarios/phase-five-ini.json",
-      "contract": "contracts/phase-five-ini.json"
+      "contract": "contracts/phase-five-ini.json",
+      "equivalentTo": "phase-five-json-core-chain"
     },
     {
       "id": "phase-five-ini-session-chain",
       "backend": "session",
       "scenario": "scenarios/phase-five-ini.json",
-      "contract": "contracts/phase-five-ini.json"
+      "contract": "contracts/phase-five-ini.json",
+      "equivalentTo": "phase-five-json-session-chain"
     },
     {
       "id": "phase-five-json-core-chain",
@@ -1511,13 +1581,15 @@
       "id": "phase-five-hjson-core-chain",
       "backend": "core",
       "scenario": "scenarios/phase-five-hjson.json",
-      "contract": "contracts/phase-five-hjson.json"
+      "contract": "contracts/phase-five-hjson.json",
+      "equivalentTo": "phase-five-json-core-chain"
     },
     {
       "id": "phase-five-hjson-session-chain",
       "backend": "session",
       "scenario": "scenarios/phase-five-hjson.json",
-      "contract": "contracts/phase-five-hjson.json"
+      "contract": "contracts/phase-five-hjson.json",
+      "equivalentTo": "phase-five-json-session-chain"
     },
     {
       "id": "phase-five-mixed-core-chain",
@@ -1540,7 +1612,8 @@
       "id": "submarine-ini-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/submarine-ini-production-chain.json",
-      "contract": "platform/contracts/submarine-ini-production-chain.json"
+      "contract": "platform/contracts/submarine-ini-production-chain.json",
+      "equivalentTo": "submarine-json-production-chain"
     },
     {
       "id": "submarine-json-production-chain",
@@ -1552,13 +1625,15 @@
       "id": "submarine-hjson-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/submarine-hjson-production-chain.json",
-      "contract": "platform/contracts/submarine-hjson-production-chain.json"
+      "contract": "platform/contracts/submarine-hjson-production-chain.json",
+      "equivalentTo": "submarine-json-production-chain"
     },
     {
       "id": "bomber-ini-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/bomber-ini-production-chain.json",
-      "contract": "platform/contracts/bomber-ini-production-chain.json"
+      "contract": "platform/contracts/bomber-ini-production-chain.json",
+      "equivalentTo": "bomber-json-production-chain"
     },
     {
       "id": "bomber-json-production-chain",
@@ -1570,7 +1645,8 @@
       "id": "bomber-hjson-production-chain",
       "backend": "session",
       "scenario": "platform/scenarios/bomber-hjson-production-chain.json",
-      "contract": "platform/contracts/bomber-hjson-production-chain.json"
+      "contract": "platform/contracts/bomber-hjson-production-chain.json",
+      "equivalentTo": "bomber-json-production-chain"
     }
   ],
   "pythonTests": [

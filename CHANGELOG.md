@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.8.22 (2026-12-05 02:03)
+
+### 优化
+
+- **按 D-108 软折叠 43 组三格式短/长测冗余场景**：保留仓库全部 `SimulationTest/public/{scenarios,contracts,inputs}/` 物理资产不删，将 35 组短测（28 组 Session 含 `content-pack-*-short` + 7 组 Core 含 `aa-beam`/`air-transport`/`transport`/`amphibious`/`afterburn`/`submarine-core`/`phase-five-start`）与 8 组长测（5 组 Core + 3 组 Session）登记入 `scenario-equivalence.json` 并在套件中软折叠至各自 `json` 代表（`recompare`/`archiveAssertions` 由 `json` 代表承接），使 `public-short` 由 163 条收敛至 93 条、`public-long` 由 33 条收敛至 17 条；明确保留 `content-three-formats-{ini,json,hjson}` 最小三格式端到端冒烟与 3 条 `phase-five-mixed-*` 混编守卫，云端分片名（`production-1..3`/`other-short`/`content-three-formats`/`long-1..3`）零破坏。
+
+### 新增
+
+- **全量加载期三格式等价校验扩展**：扩展 `ThreeFormatScenarioEquivalenceTest` 覆盖全部 68 组家族（`short`/`long`、`core`/`session`、3 成员与 4 成员含 `mixed`），走 `ScenarioReader` 与 `PlatformSessionRunner` 同源 `TestScenarioChoice`/`ContentLoader`/`SandboxLoader` 校验加载后的单位定义、地图、阵营、初始单位、全部非单位资源相对路径与 SHA-256 及契约字段，仅排除已审计非语义元数据并配负向篡改用例。
+- **`--all-formats` 全格式按需复跑开关**：在 `public_check.py`、`public_batch.py`、`public_parallel.py` 及 `.github/workflows/public-{pr,long}.yml`（`workflow_dispatch` 布尔输入 `all_formats`）新增 `--all-formats` 开关，按需忽略 `equivalentTo` 完整展开全部 213 条短测与 33 条长测并在收据记录 `allFormats: true`。
+
+### 技术
+
+- 通过 `ThreeFormatScenarioEquivalenceTest`（全部 68 组等价家族及负向篡改全绿）与 `SimulationTest/ci/test_*.py`（83/83 全绿）；
+- 本机默认 `auto`（`balanced` 65% 上限）实跑 `public_batch.py --kind short`（93/93 通过，120.36s）与 `public_batch.py --kind long`（17/17 通过，82.98s，较基线降 57.7%）；
+- 通过双根 `workspace_layout.py` 校验及全新上下文独立非作者代码整审一次 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.8.21 (2026-12-05 01:43)
 
 ### 新增
