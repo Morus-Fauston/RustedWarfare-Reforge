@@ -422,19 +422,36 @@ internal object LocomotionModule {
         spatialLayer: SpatialLayer,
         queryRadius: Double,
         scratch: Scratch,
-    ): Int = host.spatialIndex.queryFrozenTopKInto(
-        observer = unit,
-        layer = spatialLayer,
-        radius = queryRadius,
-        limit = TOP_K_NEIGHBORS,
-        includeBufferPadding = true,
-        outUnits = scratch.neighbors,
-        outDistSq = scratch.neighborsDistSq,
-    ) { candidate ->
-        if (candidate.hardRadius <= 0.0) return@queryFrozenTopKInto false
-        val visible = candidate.ownerPlayerId == unit.ownerPlayerId ||
-            host.isVisibleTo(unit.ownerPlayerId, candidate.position, candidate.nativeTransportPlacement)
-        visible && samePassableComponent(terrain, unit.position, candidate.position)
+    ): Int {
+        val w = terrain.widthTiles
+        val h = terrain.heightTiles
+        val invTw = 1.0 / terrain.tileWidth
+        val invTh = 1.0 / terrain.tileHeight
+        val ac = floor(unit.position.x * invTw).toInt().coerceIn(0, w - 1)
+        val ar = floor(unit.position.y * invTh).toInt().coerceIn(0, h - 1)
+        val aBlocked = terrain.isBlocked(ac, ar)
+        val aRings = if (!aBlocked && !terrain.isSubdivided) terrain.clearanceRings(ac, ar) else 0
+        return host.spatialIndex.queryFrozenTopKInto(
+            observer = unit,
+            layer = spatialLayer,
+            radius = queryRadius,
+            limit = TOP_K_NEIGHBORS,
+            includeBufferPadding = true,
+            outUnits = scratch.neighbors,
+            outDistSq = scratch.neighborsDistSq,
+        ) { candidate ->
+            if (candidate.hardRadius <= 0.0) return@queryFrozenTopKInto false
+            val visible = candidate.ownerPlayerId == unit.ownerPlayerId ||
+                host.isVisibleTo(unit.ownerPlayerId, candidate.position, candidate.nativeTransportPlacement)
+            if (!visible) return@queryFrozenTopKInto false
+            if (aBlocked) return@queryFrozenTopKInto true
+            val bc = floor(candidate.position.x * invTw).toInt().coerceIn(0, w - 1)
+            val br = floor(candidate.position.y * invTh).toInt().coerceIn(0, h - 1)
+            if (ac == bc && ar == br) return@queryFrozenTopKInto true
+            if (aRings > 1 && max(abs(bc - ac), abs(br - ar)) < aRings) return@queryFrozenTopKInto true
+            if (terrain.isBlocked(bc, br)) return@queryFrozenTopKInto true
+            terrain.isCellConnected(ac, ar, bc, br)
+        }
     }
 
     private fun queryOpposingLookahead(
@@ -589,9 +606,20 @@ internal object LocomotionModule {
 
         val selfCollision = unit.definition.movementCollision
         val selfIsCircle = selfCollision is MovementCollisionShape.Circle
-        val selfCapR = when (selfCollision) {
-            is MovementCollisionShape.Circle -> selfCollision.radius
-            is MovementCollisionShape.Rectangle -> selfCollision.capRadius
+        val selfAx: Double
+        val selfAy: Double
+        val selfHs: Double
+        val selfCapR: Double
+        when (selfCollision) {
+            is MovementCollisionShape.Circle -> {
+                selfAx = 1.0; selfAy = 0.0; selfHs = 0.0; selfCapR = selfCollision.radius
+            }
+            is MovementCollisionShape.Rectangle -> {
+                selfAx = CapsuleGeometry.spineAxisX(selfCollision, unit.heading)
+                selfAy = CapsuleGeometry.spineAxisY(selfCollision, unit.heading)
+                selfHs = selfCollision.halfSegment
+                selfCapR = selfCollision.capRadius
+            }
         }
 
         for (i in 0 until neighborCount) {
@@ -603,6 +631,8 @@ internal object LocomotionModule {
             val relY = peer.position.y - ownPos.y
             val distSq = relX * relX + relY * relY
             val dist = sqrt(distSq)
+            val peerAnchored = peer.anchored
+            val peerMoving = !peerAnchored
             val bothCircles = selfIsCircle && peer.collisionShape is MovementCollisionShape.Circle
             val combinedHard: Double
             val combinedComfort: Double
@@ -616,24 +646,43 @@ internal object LocomotionModule {
                     scale.bufferRadius + peer.bufferRadius + 0.15 * min(scale.hardRadius, peer.hardRadius),
                 )
             } else {
-                val peerCapR = when (val ps = peer.collisionShape) {
+                val ps = peer.collisionShape
+                val peerCapR = when (ps) {
                     is MovementCollisionShape.Circle -> ps.radius
                     is MovementCollisionShape.Rectangle -> ps.capRadius
                 }
                 val minCapSum = max(1.0, selfCapR + peerCapR)
                 val maxBoundSum = scale.hardRadius + peer.hardRadius
-                val capClear = CapsuleGeometry.clearance(
-                    selfCollision, ownPos, unit.heading,
-                    peer.collisionShape, peer.position, peer.heading,
+                val comfortPad = max(6.0, 4.0 + 0.35 * minCapSum)
+                // Upper bound on `maxInteractDist` (since `combinedHard <= maxBoundSum` and `capClear >= dist - maxBoundSum`):
+                // if `dist` strictly exceeds this bound, `hasExistingHardOverlap` is false and the peer is skipped.
+                val upperComfort = maxBoundSum + comfortPad
+                val upperInteract = if (peerAnchored) {
+                    max(upperComfort * 2.5, maxBoundSum * 3.8)
+                } else {
+                    max(scale.perceptionRadius + peer.hardRadius, upperComfort * 2.2)
+                }
+                if (dist > upperInteract) continue
+                val peerAx: Double; val peerAy: Double; val peerHs: Double
+                when (ps) {
+                    is MovementCollisionShape.Circle -> { peerAx = 1.0; peerAy = 0.0; peerHs = 0.0 }
+                    is MovementCollisionShape.Rectangle -> {
+                        peerAx = CapsuleGeometry.spineAxisX(ps, peer.heading)
+                        peerAy = CapsuleGeometry.spineAxisY(ps, peer.heading)
+                        peerHs = ps.halfSegment
+                    }
+                }
+                val capClear = CapsuleGeometry.clearancePrim(
+                    -relX, -relY,
+                    selfAx, selfAy, selfHs, selfCapR,
+                    peerAx, peerAy, peerHs, peerCapR,
                 )
                 if (capClear < -1e-4) {
                     hasExistingHardOverlap = true
                 }
                 combinedHard = if (dist > 1e-4) (dist - capClear).coerceIn(minCapSum, maxBoundSum) else minCapSum
-                combinedComfort = combinedHard + max(6.0, 4.0 + 0.35 * minCapSum)
+                combinedComfort = combinedHard + comfortPad
             }
-            val peerAnchored = peer.anchored
-            val peerMoving = !peerAnchored
             val maxInteractDist = if (peerAnchored) {
                 max(combinedComfort * 2.5, combinedHard * 3.8)
             } else {

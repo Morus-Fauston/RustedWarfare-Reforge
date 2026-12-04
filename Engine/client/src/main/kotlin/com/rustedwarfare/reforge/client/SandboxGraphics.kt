@@ -465,26 +465,103 @@ class SandboxGraphics private constructor(
             batch.draw(endCap, endX - ecw / 2, endY - ech / 2, ecw, ech)
         }
         construction?.let { preview ->
-            val definition = resources.units.getValue(preview.typeId)
-            when (preview.state) {
-                PlacementState.CLEAR -> batch.setColor(.6f, 1f, .6f, .5f)
-                PlacementState.BLOCKED -> batch.setColor(1f, .4f, .4f, .5f)
-                PlacementState.UNEXPLORED -> batch.setColor(1f, .85f, .4f, .5f)
-            }
-            atlases.backs[preview.typeId]?.let { region ->
-                val size = definition.drawSize(UnitImageSlot.BACK, region.regionWidth, region.regionHeight)
-                val w = (size.width * projection.scale).toFloat()
-                val h = (size.height * projection.scale).toFloat()
-                batch.draw(region, projection.x(preview.position.x) - w / 2f, projection.y(preview.position.y) - h / 2f, w, h)
-            }
-            atlases.units[preview.typeId]?.let { region ->
-                val size = definition.drawSize(UnitImageSlot.BODY, region.regionWidth, region.regionHeight)
-                val w = (size.width * projection.scale).toFloat()
-                val h = (size.height * projection.scale).toFloat()
-                batch.draw(region, projection.x(preview.position.x) - w / 2f, projection.y(preview.position.y) - h / 2f, w, h)
+            val ghostDrawer = createBuildingGhostDrawer(batch)
+            try {
+                ghostDrawer.drawGhost(
+                    typeId = preview.typeId,
+                    worldPos = preview.position,
+                    ownerPlayerId = frame.observation.playerId,
+                    tint = BuildingGhostProjection.tintForPlacementState(preview.state),
+                )
+            } finally {
+                ghostDrawer.end()
             }
         }
         batch.color = Color.WHITE
+    }
+
+    internal fun createBuildingGhostDrawer(batch: SpriteBatch): BuildingGhostBatchDrawer =
+        object : BuildingGhostBatchDrawer {
+            private var activeOwnerRgb: Int? = null
+
+            private fun bindOwnerColor(ownerPlayerId: String) {
+                val shader = playerColorShader ?: return
+                val rgb = resolveGhostOwnerRgb(ownerPlayerId)
+                if (batch.shader !== shader) {
+                    batch.shader = shader
+                    activeOwnerRgb = null
+                }
+                if (activeOwnerRgb != rgb) {
+                    batch.flush()
+                    shader.setUniformf(
+                        MatchPlayerColors.UNIFORM_PLAYER_COLOR,
+                        ((rgb ushr 16) and 0xFF) / 255f,
+                        ((rgb ushr 8) and 0xFF) / 255f,
+                        (rgb and 0xFF) / 255f,
+                        1f,
+                    )
+                    activeOwnerRgb = rgb
+                }
+            }
+
+            private fun resolveRegion(typeId: String, slot: UnitImageSlot, weaponName: String?): TextureRegion? = when (slot) {
+                UnitImageSlot.BACK -> atlases.backs[typeId]
+                UnitImageSlot.BODY -> atlases.units[typeId]
+                UnitImageSlot.ARM1, UnitImageSlot.ARM2 -> atlases.wings[typeId to slot]
+                UnitImageSlot.TURRET -> weaponName?.let { atlases.namedTurrets[typeId to it] } ?: atlases.turrets[typeId]
+                UnitImageSlot.ROTOR -> atlases.rotors[typeId]
+                else -> atlases.units[typeId]
+            }
+
+            override fun drawGhost(
+                typeId: String,
+                worldPos: Position,
+                ownerPlayerId: String,
+                tint: BuildingGhostProjection.GhostTint,
+            ): Boolean {
+                val definition = resources.units[typeId] ?: return false
+                val layers = BuildingGhostProjection.projectLayers(definition, worldPos, projection) { slot, weaponName ->
+                    resolveRegion(typeId, slot, weaponName)?.let { it.regionWidth to it.regionHeight }
+                }
+                if (layers.isEmpty()) return false
+                bindOwnerColor(ownerPlayerId)
+                batch.setColor(tint.r, tint.g, tint.b, tint.a)
+                for (i in 0 until layers.size) {
+                    val layer = layers[i]
+                    val region = resolveRegion(typeId, layer.slot, layer.weaponName) ?: continue
+                    val w = layer.drawWidth
+                    val h = layer.drawHeight
+                    batch.draw(
+                        region,
+                        layer.centerX - w / 2f,
+                        layer.centerY - h / 2f,
+                        w / 2f,
+                        h / 2f,
+                        w,
+                        h,
+                        1f,
+                        1f,
+                        layer.rotation,
+                    )
+                }
+                return true
+            }
+
+            override fun end() {
+                if (batch.shader != null) {
+                    batch.shader = null
+                }
+                activeOwnerRgb = null
+                batch.color = Color.WHITE
+            }
+        }
+
+    private fun resolveGhostOwnerRgb(ownerPlayerId: String): Int {
+        if (MatchPlayerColors.isNeutralPlayer(ownerPlayerId)) return MatchPlayerColors.NEUTRAL_RGB
+        if (ownerPlayerId == com.rustedwarfare.reforge.core.sim.SimulationContext.SPECTATOR_VIEWER_ID) {
+            return MatchPlayerColors.PALETTE_RGB[0]
+        }
+        return resources.playerColorRgb(ownerPlayerId)
     }
 
     internal fun drawSandboxPick(shapes: ShapeRenderer, frame: SandboxFrame, preview: SandboxPickPreview) {

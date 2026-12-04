@@ -261,20 +261,23 @@ class MatchMessageStreamState(
         if (obs.sampleId == lastSampleId) return
         lastSampleId = obs.sampleId
         val sysTag = UiStrings.get("feed.tag.system", language)
+        val isSpectator = session.isAllAiSpectator
 
         if (!initializedFromFirstFrame) {
             initializedFromFirstFrame = true
             obs.matchOutcome?.playerStats?.forEach { st ->
                 knownSeatStatuses[st.playerId] = st.status
             }
-            for (u in obs.units) {
-                if (u.alive && u.ownerPlayerId == obs.playerId) {
-                    if (session.isBuilding(u.typeId) && u.constructionProgress >= 1f) {
-                        knownCompletedOwnBuildings.add(u.unitId)
-                    }
-                    val cap = session.stockpileCapacity(u.typeId)
-                    if (cap == 4 && u.unitActions?.stockpile != null) {
-                        ownLauncherStockpiles[u.unitId] = u.unitActions?.stockpile ?: 0
+            if (!isSpectator) {
+                for (u in obs.units) {
+                    if (u.alive && u.ownerPlayerId == obs.playerId) {
+                        if (session.isBuilding(u.typeId) && u.constructionProgress >= 1f) {
+                            knownCompletedOwnBuildings.add(u.unitId)
+                        }
+                        val cap = session.stockpileCapacity(u.typeId)
+                        if (cap == 4 && u.unitActions?.stockpile != null) {
+                            ownLauncherStockpiles[u.unitId] = u.unitActions?.stockpile ?: 0
+                        }
                     }
                 }
             }
@@ -286,7 +289,7 @@ class MatchMessageStreamState(
             return
         }
 
-        // 1. Seat elimination / surrender transitions
+        // 1. Seat elimination / surrender transitions (neutral public announcements in all-AI spectator)
         obs.matchOutcome?.playerStats?.forEach { st ->
             val prev = knownSeatStatuses.put(st.playerId, st.status)
             if (prev != MatchPlayerStatus.ELIMINATED && st.status == MatchPlayerStatus.ELIMINATED) {
@@ -296,27 +299,29 @@ class MatchMessageStreamState(
                 } else {
                     "feed.seatEliminated"
                 }
+                val isSelfElimination = !isSpectator && st.playerId == session.localPlayerId
                 pushEntry(
                     stepIndex = obs.stepIndex,
                     bodyText = UiStrings.format(key, "PLAYER" to pName, language = language),
                     category = MatchFeedCategory.SEAT_STATUS,
-                    isAlert = st.playerId == session.localPlayerId,
+                    isAlert = isSelfElimination,
                     senderLabel = sysTag,
                     language = language,
                 )
                 audioRouter?.play(
-                    if (st.playerId == session.localPlayerId) ClientUiSoundCue.ALERT_WARNING else ClientUiSoundCue.UI_MESSAGE,
+                    if (isSelfElimination) ClientUiSoundCue.ALERT_WARNING else ClientUiSoundCue.UI_MESSAGE,
                 )
             }
         }
 
         val unitsById = session.frame.unitsById
 
-        // 2. Visible nuclear launch detection (strictly from authorized obs.projectileEvents / obs.projectiles)
+        // 2. Visible nuclear launch detection (strictly from authorized obs.projectileEvents / obs.projectiles;
+        //    all-AI spectator announces launches from every team without ignoring team A / p1)
         for (pe in obs.projectileEvents) {
             if (pe.appearance == ProjectileAppearance.NUCLEAR && pe.kind == "born" && seenNuclearProjectileTokens.add(pe.token)) {
                 val sourceUnit = pe.sourceUnitId?.let { sid -> unitsById[sid] }
-                val isFriendlyLaunch = sourceUnit != null && session.isAlliedPlayer(sourceUnit.ownerPlayerId)
+                val isFriendlyLaunch = !isSpectator && sourceUnit != null && session.isAlliedPlayer(sourceUnit.ownerPlayerId)
                 if (!isFriendlyLaunch) {
                     pushEntry(
                         stepIndex = obs.stepIndex,
@@ -345,6 +350,10 @@ class MatchMessageStreamState(
                 audioRouter?.play(ClientUiSoundCue.ALERT_WARNING)
             }
         }
+
+        // Pure all-AI spectator only broadcasts neutral public match events (seat elimination, nuclear launches),
+        // never attributing any AI seat's personal building/unit/under-attack notices to the spectator (`ENG-P025-005`).
+        if (isSpectator) return
 
         // 3. Own building completion & own nuclear warhead ready
         for (u in obs.units) {

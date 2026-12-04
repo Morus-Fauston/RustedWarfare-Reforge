@@ -24,6 +24,7 @@ enum class SettlementBannerTone {
     DEFEAT,
     DRAW,
     ELIMINATED,
+    SPECTATOR_END,
 }
 
 enum class SettlementOverlayPhase {
@@ -204,7 +205,7 @@ internal class MatchSettlementOverlay(
                 bannerElapsedSec = 0f
                 rowScrollIndex = 0
                 onBannerTriggered(resolveTone(session, outcome))
-            } else if (!outcome.isFinished && session.isLocalPlayerEliminated && !localEliminationTriggered) {
+            } else if (!outcome.isFinished && !session.isAllAiSpectator && session.isLocalPlayerEliminated && !localEliminationTriggered) {
                 localEliminationTriggered = true
                 surrenderConfirmOpen = false
                 phase = SettlementOverlayPhase.BANNER
@@ -391,7 +392,7 @@ internal class MatchSettlementOverlay(
         alpha: Float,
     ) {
         val tone = resolveTone(session, outcome)
-        val title = bannerTitle(tone, language)
+        val title = bannerTitle(session, outcome, tone, language)
         val bandH = 184f
         val bandY = (stageH - bandH) * 0.5f
 
@@ -400,7 +401,7 @@ internal class MatchSettlementOverlay(
         val topBorderColor = when (tone) {
             SettlementBannerTone.VICTORY -> colors.bone
             SettlementBannerTone.DEFEAT -> colors.foe
-            SettlementBannerTone.DRAW -> colors.line
+            SettlementBannerTone.DRAW, SettlementBannerTone.SPECTATOR_END -> colors.line
             SettlementBannerTone.ELIMINATED -> colors.amber
         }
         fillRect(batch, white, 0f, bandY + bandH - 3f, stageW, 3f, topBorderColor, alpha)
@@ -418,11 +419,18 @@ internal class MatchSettlementOverlay(
             idx++
         }
 
-        // Large hero title (scaled cleanly with hero/display font)
+        // Large hero title (scaled cleanly with hero/display font, clamping long spectator winner labels to stage width)
         val heroF = heroFont()
         val prevScaleX = heroF.data.scaleX
         val prevScaleY = heroF.data.scaleY
-        val mul = if (title.length > 4) 1.55f else 2.15f
+        val baseMul = when {
+            title.length > 10 -> 1.15f
+            title.length > 4 -> 1.55f
+            else -> 2.15f
+        }
+        val rawTitleW = drawPrimitives.measureWidth(heroF, title).coerceAtLeast(1f)
+        val maxFitMul = ((stageW - 64f).coerceAtLeast(240f) / rawTitleW).coerceAtLeast(0.7f)
+        val mul = minOf(baseMul, maxFitMul)
         heroF.data.setScale(prevScaleX * mul, prevScaleY * mul)
         try {
             drawTextCenter(batch, heroF, title, stageW * 0.5f, bandY + bandH * 0.52f, outGame.textStrong, alpha)
@@ -447,7 +455,7 @@ internal class MatchSettlementOverlay(
         strokeRect(batch, white, sheet.x, sheet.y, sheet.width, sheet.height, colors.line, alpha)
 
         val tone = resolveTone(session, outcome)
-        val title = reportSheetTitle(tone, language)
+        val title = reportSheetTitle(session, outcome, tone, language)
         val headY = sheet.y + sheet.height - HEAD_H
         fillRect(batch, white, sheet.x + 1f, headY, sheet.width - 2f, HEAD_H - 1f, outGame.railSolid, alpha)
         fillRect(batch, white, sheet.x + 1f, headY, sheet.width - 2f, 1f, colors.line, alpha)
@@ -457,8 +465,9 @@ internal class MatchSettlementOverlay(
         val titleW = drawPrimitives.measureWidth(hFont, title)
         val titleColor = when (tone) {
             SettlementBannerTone.VICTORY -> outGame.textStrong
-            SettlementBannerTone.DEFEAT, SettlementBannerTone.ELIMINATED -> colors.foe
-            SettlementBannerTone.DRAW -> colors.text
+            SettlementBannerTone.DEFEAT -> colors.foe
+            SettlementBannerTone.ELIMINATED -> colors.amber
+            SettlementBannerTone.DRAW, SettlementBannerTone.SPECTATOR_END -> outGame.textStrong
         }
         drawTextLeft(batch, hFont, title, sheet.x + 22f, headCy, titleColor, alpha)
         if (mapDisplayName.isNotBlank()) {
@@ -499,7 +508,7 @@ internal class MatchSettlementOverlay(
         for (st in visibleStats) {
             val rowBottom = rowTop - ROW_H
             val rowCy = rowBottom + ROW_H * 0.5f
-            val isLocal = st.playerId == session.localPlayerId
+            val isLocal = !session.isAllAiSpectator && st.playerId == session.localPlayerId
             if (isLocal) {
                 fillRect(batch, white, tableLeft, rowBottom, tableW, ROW_H, outGame.selfRowBg, alpha)
                 val barAccent = if (colors.solid.r > 0.5f) colors.rust else colors.bone
@@ -568,11 +577,12 @@ internal class MatchSettlementOverlay(
         strokeRect(batch, white, bar.x, bar.y, bar.width, bar.height, colors.line, alpha)
 
         val tone = resolveTone(session, outcome)
-        val title = reportSheetTitle(tone, language)
+        val title = reportSheetTitle(session, outcome, tone, language)
         val toneCol = when (tone) {
             SettlementBannerTone.VICTORY -> outGame.ally
-            SettlementBannerTone.DEFEAT, SettlementBannerTone.ELIMINATED -> colors.foe
-            SettlementBannerTone.DRAW -> colors.text
+            SettlementBannerTone.DEFEAT -> colors.foe
+            SettlementBannerTone.ELIMINATED -> colors.amber
+            SettlementBannerTone.DRAW, SettlementBannerTone.SPECTATOR_END -> colors.text
         }
         drawTextLeft(batch, commandFont(), title, bar.x + 12f, bar.y + bar.height * 0.5f, toneCol, alpha)
         drawStandardButton(batch, white, btnReopenReport, UiStrings.get("settlement.reopen", language), primary = false, danger = false, alpha = alpha)
@@ -624,7 +634,9 @@ internal class MatchSettlementOverlay(
 
     private fun computeCollapsedBarRect(): Rectangle {
         val outcome = activeSession?.matchOutcome
-        val title = if (activeSession != null && outcome != null) reportSheetTitle(resolveTone(activeSession!!, outcome), language) else ""
+        val title = if (activeSession != null && outcome != null) {
+            reportSheetTitle(activeSession!!, outcome, resolveTone(activeSession!!, outcome), language)
+        } else ""
         val titleWidth = drawPrimitives.measureWidth(commandFont(), title)
         val w = (12f + titleWidth + 12f + 86f + 6f).coerceAtLeast(156f)
         val h = 34f
@@ -650,7 +662,14 @@ internal class MatchSettlementOverlay(
         return out
     }
 
-    private fun resolveTone(session: SandboxSession, outcome: MatchOutcomeObservation): SettlementBannerTone {
+    internal fun resolveTone(session: SandboxSession, outcome: MatchOutcomeObservation): SettlementBannerTone {
+        if (session.isAllAiSpectator) {
+            return when (outcome.kind) {
+                MatchOutcomeKind.DRAW -> SettlementBannerTone.DRAW
+                MatchOutcomeKind.TEAM_VICTORY -> SettlementBannerTone.SPECTATOR_END
+                MatchOutcomeKind.ONGOING -> SettlementBannerTone.SPECTATOR_END
+            }
+        }
         if (!outcome.isFinished) return SettlementBannerTone.ELIMINATED
         return when (outcome.kind) {
             MatchOutcomeKind.DRAW -> SettlementBannerTone.DRAW
@@ -662,18 +681,65 @@ internal class MatchSettlementOverlay(
         }
     }
 
-    private fun bannerTitle(tone: SettlementBannerTone, lang: UiLanguage): String = when (tone) {
+    internal fun bannerTitle(
+        session: SandboxSession,
+        outcome: MatchOutcomeObservation,
+        tone: SettlementBannerTone,
+        lang: UiLanguage,
+    ): String = when (tone) {
         SettlementBannerTone.VICTORY -> UiStrings.get("settlement.victory", lang)
         SettlementBannerTone.DEFEAT -> UiStrings.get("settlement.defeat", lang)
-        SettlementBannerTone.DRAW -> UiStrings.get("settlement.draw", lang)
-        SettlementBannerTone.ELIMINATED -> UiStrings.get("settlement.eliminated", lang)
+        SettlementBannerTone.DRAW -> if (session.isAllAiSpectator) {
+            UiStrings.get("settlement.spectatorDraw", lang)
+        } else {
+            UiStrings.get("settlement.draw", lang)
+        }
+        SettlementBannerTone.ELIMINATED -> UiStrings.get("settlement.eliminatedTitle", lang)
+        SettlementBannerTone.SPECTATOR_END -> formatSpectatorEndTitle(session, outcome, lang)
     }
 
-    /** UI Supplement §9.2–§9.3 & Demo: report sheet header displays result (`胜利 / 失败 / 平局`; mid-match elimination shows `失败`). */
-    private fun reportSheetTitle(tone: SettlementBannerTone, lang: UiLanguage): String = when (tone) {
+    /**
+     * Report sheet & collapsed pill header:
+     * - Human match: `胜利 / 失败 / 平局`, and mid-match teammate-still-fighting elimination displays `已淘汰` (never `失败`, `ENG-P025-005`).
+     * - All-AI spectator: neutral `对局结束 · 队伍 X 获胜 / 平局` (never `胜利 / 失败`).
+     */
+    internal fun reportSheetTitle(
+        session: SandboxSession,
+        outcome: MatchOutcomeObservation,
+        tone: SettlementBannerTone,
+        lang: UiLanguage,
+    ): String = when (tone) {
         SettlementBannerTone.VICTORY -> UiStrings.get("settlement.victory", lang)
-        SettlementBannerTone.DEFEAT, SettlementBannerTone.ELIMINATED -> UiStrings.get("settlement.defeat", lang)
-        SettlementBannerTone.DRAW -> UiStrings.get("settlement.draw", lang)
+        SettlementBannerTone.DEFEAT -> UiStrings.get("settlement.defeat", lang)
+        SettlementBannerTone.ELIMINATED -> UiStrings.get("settlement.eliminatedTitle", lang)
+        SettlementBannerTone.DRAW -> if (session.isAllAiSpectator) {
+            UiStrings.get("settlement.spectatorDraw", lang)
+        } else {
+            UiStrings.get("settlement.draw", lang)
+        }
+        SettlementBannerTone.SPECTATOR_END -> formatSpectatorEndTitle(session, outcome, lang)
+    }
+
+    internal fun formatSpectatorEndTitle(
+        session: SandboxSession,
+        outcome: MatchOutcomeObservation,
+        lang: UiLanguage,
+    ): String {
+        if (outcome.kind == MatchOutcomeKind.DRAW) {
+            return UiStrings.get("settlement.spectatorDraw", lang)
+        }
+        val winners = outcome.playerStats.filter { it.playerId in outcome.winningPlayerIds }
+        val teamStats = winners.firstOrNull { !it.teamId.isNullOrBlank() }
+        if (outcome.winningTeamId != null && teamStats != null) {
+            val teamLabel = formatTeamLabel(teamStats, lang)
+            return UiStrings.format("settlement.spectatorWinnerTeam", "TEAM" to teamLabel, language = lang)
+        }
+        val firstWinnerId = outcome.winningPlayerIds.firstOrNull()
+        if (firstWinnerId != null) {
+            val pName = session.playerDisplayName(firstWinnerId, lang)
+            return UiStrings.format("settlement.spectatorWinnerPlayer", "PLAYER" to pName, language = lang)
+        }
+        return UiStrings.get("settlement.matchEnded", lang)
     }
 
     internal fun formatTeamLabel(st: PlayerMatchStats, lang: UiLanguage): String {
@@ -692,7 +758,7 @@ internal class MatchSettlementOverlay(
         return stripped.uppercase(java.util.Locale.ROOT)
     }
 
-    /** UI Supplement §9.3: status column strictly uses two pure labels (`作战中` / `已淘汰`). */
+    /** UI Supplement §9.3 & `ENG-P025-005`: status column strictly uses `作战中` / `已淘汰`; all-AI spectator uses neutral color. */
     internal fun formatPlayerStatus(
         session: SandboxSession,
         st: PlayerMatchStats,
@@ -701,7 +767,11 @@ internal class MatchSettlementOverlay(
         if (st.status == MatchPlayerStatus.ELIMINATED) {
             return UiStrings.get("settlement.status.eliminated", lang) to colors.dim
         }
-        val col = if (session.isAlliedPlayer(st.playerId)) outGame.ally else colors.foe
+        val col = when {
+            session.isAllAiSpectator -> colors.text
+            session.isAlliedPlayer(st.playerId) -> outGame.ally
+            else -> colors.foe
+        }
         return UiStrings.get("settlement.status.active", lang) to col
     }
 

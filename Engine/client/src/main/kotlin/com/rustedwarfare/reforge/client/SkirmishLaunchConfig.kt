@@ -184,12 +184,14 @@ data class MoreMatchRules(
     val spawnAssignment: SkirmishSpawnAssignment = SkirmishSpawnAssignment.FIXED,
     val startingUnits: SkirmishStartingUnits = SkirmishStartingUnits.MAP_DEFAULT,
     val noNukes: Boolean = false,
+    val developerMode: Boolean = false,
 ) {
     val hasNonDefault: Boolean
         get() = this != DEFAULT
 
     companion object {
         val DEFAULT = MoreMatchRules()
+        val SANDBOX_DEFAULT = MoreMatchRules(developerMode = true)
     }
 }
 
@@ -343,6 +345,7 @@ class SkirmishLaunchConfig private constructor(
                 }
             }
         }
+        val matchDeveloperMode = moreRules.developerMode || isFreeSandbox
         return base.copy(
             mode = fogMode.toCurrentSandboxMode(),
             shareAlliedVision = moreRules.sharedVision,
@@ -357,6 +360,7 @@ class SkirmishLaunchConfig private constructor(
             seatDisplayNames = fixedNames,
             seatAiDifficulties = fixedAiDifficulties.toMap(),
             spectatorMode = allAiSpectator,
+            developerMode = matchDeveloperMode,
         )
     }
 
@@ -514,7 +518,7 @@ class SkirmishLobbyState(
     } else {
         SkirmishStartingCredits.CREDITS_4000
     }
-    var moreRules: MoreMatchRules = MoreMatchRules.DEFAULT
+    var moreRules: MoreMatchRules = if (freeSandboxMode) MoreMatchRules.SANDBOX_DEFAULT else MoreMatchRules.DEFAULT
     var fastBuild: Boolean = false
     /** When true (non-sandbox only), zero human seats participate so the user enters as an all-AI offline spectator. */
     var spectatorMode: Boolean = false
@@ -714,7 +718,7 @@ class SkirmishLobbyState(
     }
 
     fun restoreMoreRulesDefaults() {
-        moreRules = MoreMatchRules.DEFAULT
+        moreRules = if (freeSandboxMode) MoreMatchRules.SANDBOX_DEFAULT else MoreMatchRules.DEFAULT
     }
 
     /** Adds an AI seat (up to 10 seats total); returns newly added seat or null if already at 10 seats. */

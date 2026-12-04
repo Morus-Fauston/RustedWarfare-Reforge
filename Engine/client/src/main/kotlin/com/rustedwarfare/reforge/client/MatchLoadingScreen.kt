@@ -13,12 +13,9 @@ import com.badlogic.gdx.scenes.scene2d.ui.Skin
 import com.badlogic.gdx.utils.Align
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /**
  * Immutable briefing summary displayed on [MatchLoadingScreen] (UI Supplement §6).
@@ -110,8 +107,7 @@ data class MatchLoadingSummary(
                     val avgY = (pUnits.sumOf { it.position.y } / pUnits.size / worldH).toFloat().coerceIn(0.08f, 0.92f)
                     avgX to avgY
                 } else {
-                    val angle = -PI * 0.5 + (2.0 * PI * idx.toDouble() / max(2, players.size).toDouble())
-                    (0.50f + 0.34f * cos(angle).toFloat()) to (0.50f + 0.34f * sin(angle).toFloat())
+                    TmxSkirmishScenarioBuilder.resolveNormalizedSyntheticSpawn(map, idx, max(2, players.size))
                 }
                 spawns += nx to ny
                 seats += MatchSeatConfig(
@@ -173,22 +169,40 @@ class MatchLoadingScreen(
     private val fontsProvider: () -> UiFontSet?,
     private val fallbackFontProvider: () -> BitmapFont,
     private val onCancelLoading: () -> Unit,
+    private val visualsProvider: () -> PreparedVisualAssets? = { null },
+    private val originalDirectoryProvider: () -> java.nio.file.Path? = { OutGameMapCatalog.defaultOriginalDirectory },
 ) : Group(), AutoCloseable {
 
     private data class ThumbTexKey(
         val mapId: String,
-        val thumbnailPath: java.nio.file.Path?,
         val widthTiles: Int,
         val heightTiles: Int,
+        val visualContext: String,
         val themeId: String,
         val wellBits: Int,
         val boneHiBits: Int,
         val allyBits: Int,
     )
 
+    private data class SyntheticSpawnCacheKey(
+        val mapId: String,
+        val mapRef: MapDefinition,
+        val totalSpawns: Int,
+        val baseSpawnCount: Int,
+    )
+
+    internal data class LoadingSpawnPin(
+        val spawnIndex: Int,
+        val holder: MatchSeatConfig,
+        val normalizedX: Float,
+        val normalizedY: Float,
+    )
+
     private val glyphLayout = GlyphLayout()
     private var cachedKey: ThumbTexKey? = null
     private var cachedTexture: Texture? = null
+    private var cachedSyntheticKey: SyntheticSpawnCacheKey? = null
+    private var cachedSyntheticSpawns: Map<Int, Pair<Float, Float>> = emptyMap()
 
     var currentSummary: MatchLoadingSummary? = null
         private set
@@ -310,14 +324,15 @@ class MatchLoadingScreen(
             val thumbX = cardX + padX
             val thumbY = bodyTopY - thumbSize
 
-            // 1:1 square tactical map thumbnail + player-colored numbered spawn pins
+            // 1:1 square tactical map well with aspect-fitted self-rendered real-biome terrain + numbered spawn pins
             OutGameDraw.fillRect(batch, white, thumbX, thumbY, thumbSize, thumbSize, theme.colors.well, parentAlpha)
+            val fit = MapPreviewFitRect.forMap(thumbX, thumbY, thumbSize, thumbSize, summary.mapDefinition)
             val tex = ensureThumbTexture(summary, theme)
             if (tex != null) {
                 batch.setColor(1f, 1f, 1f, parentAlpha)
-                batch.draw(tex, thumbX, thumbY, thumbSize, thumbSize)
+                batch.draw(tex, fit.x, fit.y, fit.width, fit.height)
             }
-            drawSquareSpawnPins(batch, white, summary, theme, thumbX, thumbY, thumbSize, parentAlpha)
+            drawSquareSpawnPins(batch, white, summary, theme, fit, parentAlpha)
             OutGameDraw.strokeRect(batch, white, thumbX, thumbY, thumbSize, thumbSize, 1f, theme.colors.line, parentAlpha)
 
             // Right side: Map Title + English Slug, 01–05 Rule Summary, TIPS Box
@@ -430,40 +445,63 @@ class MatchLoadingScreen(
         addActor(cancelButton)
     }
 
-    private fun drawSquareSpawnPins(
-        batch: Batch,
-        white: com.badlogic.gdx.graphics.g2d.TextureRegion,
-        summary: MatchLoadingSummary,
-        theme: UiTheme,
-        thumbX: Float,
-        thumbY: Float,
-        thumbSize: Float,
-        parentAlpha: Float,
-    ) {
+    internal fun resolveSquareSpawnPins(summary: MatchLoadingSummary): List<LoadingSpawnPin> {
         val seatsBySpawn = summary.seats.associateBy { it.spawnPoint }
         val baseSpawns = summary.spawnPointsNormalized
-        val totalSpawns = summary.maxSpawns.coerceIn(2, MatchSeatConfig.MAX_SEATS)
-        val pinSize = 22f
-        val font = fontsProvider()?.keyBold ?: fontsProvider()?.smallMono ?: fallbackFontProvider()
-
-        val mapWorldW = (summary.mapDefinition.widthTiles * summary.mapDefinition.tileWidth).coerceAtLeast(1).toFloat()
-        val mapWorldH = (summary.mapDefinition.heightTiles * summary.mapDefinition.tileHeight).coerceAtLeast(1).toFloat()
-        val fitScale = if (summary.thumbnailPath != null) min(thumbSize / mapWorldW, thumbSize / mapWorldH) else 1f
-        val fitW = if (summary.thumbnailPath != null) (mapWorldW * fitScale).coerceIn(1f, thumbSize) else thumbSize
-        val fitH = if (summary.thumbnailPath != null) (mapWorldH * fitScale).coerceIn(1f, thumbSize) else thumbSize
-        val fitX = thumbX + (thumbSize - fitW) * 0.5f
-        val fitY = thumbY + (thumbSize - fitH) * 0.5f
-
+        val totalSpawns = maxOf(
+            summary.maxSpawns,
+            summary.seats.maxOfOrNull { it.spawnPoint } ?: 0,
+            summary.seats.size,
+        ).coerceIn(2, MatchSeatConfig.MAX_SEATS)
+        val synthKey = SyntheticSpawnCacheKey(summary.mapId, summary.mapDefinition, totalSpawns, baseSpawns.size)
+        val syntheticMap = if (cachedSyntheticKey == synthKey) {
+            cachedSyntheticSpawns
+        } else {
+            val computed = HashMap<Int, Pair<Float, Float>>()
+            for (spawnIdx in (baseSpawns.size + 1)..totalSpawns) {
+                computed[spawnIdx] = TmxSkirmishScenarioBuilder.resolveNormalizedSyntheticSpawn(
+                    map = summary.mapDefinition,
+                    indexZeroBased = spawnIdx - 1,
+                    totalSpawns = totalSpawns,
+                )
+            }
+            cachedSyntheticKey = synthKey
+            cachedSyntheticSpawns = computed
+            computed
+        }
+        val out = ArrayList<LoadingSpawnPin>(summary.seats.size)
         for (spawnIdx in 1..totalSpawns) {
             val holder = seatsBySpawn[spawnIdx] ?: continue
             val (nx, ny) = if (spawnIdx - 1 < baseSpawns.size) {
                 baseSpawns[spawnIdx - 1]
             } else {
-                val angle = -PI * 0.5 + (2.0 * PI * (spawnIdx - 1).toDouble() / totalSpawns.toDouble())
-                (0.50f + 0.34f * cos(angle).toFloat()) to (0.50f + 0.34f * sin(angle).toFloat())
+                syntheticMap[spawnIdx] ?: TmxSkirmishScenarioBuilder.resolveNormalizedSyntheticSpawn(
+                    map = summary.mapDefinition,
+                    indexZeroBased = spawnIdx - 1,
+                    totalSpawns = totalSpawns,
+                )
             }
-            val px = (fitX + nx * fitW - pinSize * 0.5f).roundToInt().toFloat()
-            val py = (fitY + (1f - ny) * fitH - pinSize * 0.5f).roundToInt().toFloat()
+            out += LoadingSpawnPin(spawnIdx, holder, nx, ny)
+        }
+        return out
+    }
+
+    private fun drawSquareSpawnPins(
+        batch: Batch,
+        white: com.badlogic.gdx.graphics.g2d.TextureRegion,
+        summary: MatchLoadingSummary,
+        theme: UiTheme,
+        fit: MapPreviewFitRect,
+        parentAlpha: Float,
+    ) {
+        val pinSize = 22f
+        val font = fontsProvider()?.keyBold ?: fontsProvider()?.smallMono ?: fallbackFontProvider()
+
+        for (pin in resolveSquareSpawnPins(summary)) {
+            val spawnIdx = pin.spawnIndex
+            val holder = pin.holder
+            val px = (fit.spawnCenterX(pin.normalizedX) - pinSize * 0.5f).roundToInt().toFloat()
+            val py = (fit.spawnCenterY(pin.normalizedY) - pinSize * 0.5f).roundToInt().toFloat()
             val pCol = theme.palettes.playerColor(holder.colorIndex)
 
             OutGameDraw.fillRect(batch, white, px, py, pinSize, pinSize, theme.colors.solid, parentAlpha)
@@ -481,12 +519,13 @@ class MatchLoadingScreen(
 
     private fun ensureThumbTexture(summary: MatchLoadingSummary, theme: UiTheme): Texture? {
         if (Gdx.gl == null) return null
-        val thumbPath = summary.thumbnailPath?.takeIf { java.nio.file.Files.isRegularFile(it) }
+        val visuals = visualsProvider()
+        val origDir = originalDirectoryProvider()
         val key = ThumbTexKey(
             mapId = summary.mapId,
-            thumbnailPath = thumbPath,
             widthTiles = summary.mapDefinition.widthTiles,
             heightTiles = summary.mapDefinition.heightTiles,
+            visualContext = RealBiomeMapPreviewSynthesizer.visualContextSignature(visuals, origDir),
             themeId = theme.id,
             wellBits = Color.rgba8888(theme.colors.well),
             boneHiBits = Color.rgba8888(theme.colors.boneHi),
@@ -494,24 +533,15 @@ class MatchLoadingScreen(
         )
         if (cachedKey == key && cachedTexture != null) return cachedTexture
         cachedTexture?.let { runCatching { it.dispose() } }
-        val synthEntry = MapPickerEntry(
-            id = summary.mapId,
-            slug = summary.mapSlug,
-            titleKeyOrRaw = summary.mapTitleKeyOrRaw,
-            isTranslationKey = summary.isMapTitleKey,
-            tmxPath = null,
-            mapDefinition = summary.mapDefinition,
-            spawnPointsNormalized = summary.spawnPointsNormalized,
-            thumbnailPath = thumbPath,
+        val pm = RealBiomeMapPreviewSynthesizer.renderPreviewPixmap(
+            map = summary.mapDefinition,
+            maxEdgePx = 384,
+            theme = theme,
+            visuals = visuals,
+            originalDirectory = origDir,
         )
-        val pm = if (thumbPath != null) {
-            OutGameMapPreviewRenderer.loadOrRenderSquareCardPixmap(synthEntry, 384, theme)
-        } else {
-            OutGameMapPreviewRenderer.renderTacticalPixmap(summary.mapDefinition, 384, 384, theme)
-        }
-        val filter = if (thumbPath != null) Texture.TextureFilter.Linear else Texture.TextureFilter.Nearest
         val tex = try {
-            Texture(pm).also { it.setFilter(filter, filter) }
+            Texture(pm).also { it.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear) }
         } finally {
             pm.dispose()
         }

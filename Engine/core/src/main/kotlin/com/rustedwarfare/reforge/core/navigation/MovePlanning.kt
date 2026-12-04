@@ -24,6 +24,7 @@ internal data class MovePlanningMember(
     val hull: HullRoute?,
     val hasBirthDelay: Boolean,
     val inputPreparationNanos: Long,
+    val preferWideCorridor: Boolean = false,
 )
 
 internal data class PlannedRoute(val position: Position, val heading: Double, val path: List<Position>)
@@ -70,7 +71,7 @@ internal data class MovePlanningInput(
                     saved.body?.landingMember?.group.sameGroupTarget(next.body?.landingMember?.group) else saved.action == next.action) &&
                     saved.pose == next.pose && saved.start == next.start &&
                     saved.radius == next.radius && saved.terrain === next.terrain && saved.hull == next.hull &&
-                    saved.hasBirthDelay == next.hasBirthDelay
+                    saved.hasBirthDelay == next.hasBirthDelay && saved.preferWideCorridor == next.preferWideCorridor
             }
 
     fun matchesRouteBlockers(current: MovePlanningInput): Boolean =
@@ -192,6 +193,7 @@ internal class MovePlanning {
     private val workByOrder = HashMap<Order, Work>()
     private val tacticalJobs = LinkedHashMap<String, TacticalJob>()
     private var sharedFrontierPool = ArrayDeque<PrimitiveGridFrontier>(2)
+    private var sharedRectangleChecks = PathClearanceCache.RectangleChecks()
     private var activeRollback: PathSearchRollback? = null
 
     private fun queueFor(order: Order): LinkedHashSet<Order> = when {
@@ -211,6 +213,7 @@ internal class MovePlanning {
 
     fun fork(rollback: PathSearchRollback): MovePlanning = MovePlanning().also { pending ->
         pending.sharedFrontierPool = sharedFrontierPool
+        pending.sharedRectangleChecks = sharedRectangleChecks
         pending.activeRollback = rollback
         for (order in allOrdersSequence()) {
             pending.add(order)
@@ -461,7 +464,11 @@ internal class MovePlanning {
         pathPolicy: ClearanceAStarPolicy,
     ): TacticalJob {
         val counters = if (request.collectDiagnostics) PathSearchCounters() else null
-        val cache = PathClearanceCache(reuseApproach = false, sharedPool = sharedFrontierPool)
+        val cache = PathClearanceCache(
+            reuseApproach = false,
+            rectangleChecks = sharedRectangleChecks,
+            sharedPool = sharedFrontierPool,
+        )
         val rawSearch = if (request.targetRange > 0.0) {
             pathPolicy.beginRange(
                 request.terrain,
@@ -624,7 +631,7 @@ internal class MovePlanning {
                     return
                 }
                 val current = snapshot(order.action, order.repair)
-                if (!previousWork.rebind(current)) previousWork = Work(current, sharedFrontierPool)
+                if (!previousWork.rebind(current)) previousWork = Work(current, sharedFrontierPool, sharedRectangleChecks)
                 previousWork.requestKey = order.requestKey
                 workByOrder[order] = previousWork
             }
@@ -632,7 +639,7 @@ internal class MovePlanning {
                 record(completed = false)
                 return
             }
-            val work = previousWork ?: Work(snapshot(order.action, order.repair), sharedFrontierPool).also {
+            val work = previousWork ?: Work(snapshot(order.action, order.repair), sharedFrontierPool, sharedRectangleChecks).also {
                 it.requestKey = order.requestKey
             }
             var result = work.advance(pathPolicy, budget)
@@ -684,7 +691,7 @@ internal class MovePlanning {
                     if (samples != null) firstSegment = FirstSegmentDecision(member.action.actionId, member.action.unitId,
                         member.start, end, blockers.map { it.body.unitId }, if (blockers.isEmpty()) "adopt" else "replan-member")
                     if (blockers.isNotEmpty()) {
-                        val retry = Work(live, sharedFrontierPool)
+                        val retry = Work(live, sharedFrontierPool, sharedRectangleChecks)
                         retry.localObstacles = blockers
                         retry.requestKey = order.requestKey
                         workByOrder[order] = retry
@@ -711,6 +718,7 @@ internal class MovePlanning {
     private class Work(
         var input: MovePlanningInput,
         private val frontierPool: ArrayDeque<PrimitiveGridFrontier>,
+        private val rectangleChecks: PathClearanceCache.RectangleChecks,
     ) {
         var requestKey: Any? = null
         private var searchedResult: Map<String, PlannedMove>? = null
@@ -721,7 +729,11 @@ internal class MovePlanning {
         private var searchNanos = 0L
         private var checkingRoute: PlannedMove? = null
         private var occupantIndex = -1
-        private var cache: PathClearanceCache? = PathClearanceCache(reuseApproach = false, sharedPool = frontierPool)
+        private var cache: PathClearanceCache? = PathClearanceCache(
+            reuseApproach = false,
+            rectangleChecks = rectangleChecks,
+            sharedPool = frontierPool,
+        )
         private var rollback: PathSearchRollback? = null
 
         fun adoptSpliced(liveInput: MovePlanningInput, spliced: Map<String, PlannedMove>) {
@@ -762,7 +774,7 @@ internal class MovePlanning {
             return true
         }
 
-        fun fork(rollback: PathSearchRollback): Work = Work(input, frontierPool).also { copy ->
+        fun fork(rollback: PathSearchRollback): Work = Work(input, frontierPool, rectangleChecks).also { copy ->
             copy.requestKey = requestKey
             copy.searchedResult = searchedResult
             copy.localObstacles = localObstacles
@@ -915,7 +927,7 @@ internal class MovePlanning {
                 val counters = if (input.collectDiagnostics) PathSearchCounters() else null
                 val started = if (searchingNearest) policy.beginNearest(member.terrain, member.start, point, member.radius,
                     member.hull, occupancy, counters) else policy.beginExact(member.terrain, member.start, point, member.radius,
-                    member.hull, occupancy, counters)
+                    member.hull, occupancy, counters, preferWideCorridor = member.preferWideCorridor)
                 (rollback?.let { started.fork(it) } ?: started).also { search = it }
             }
             val startTime = if (input.collectDiagnostics) System.nanoTime() else 0
@@ -935,10 +947,14 @@ internal class MovePlanning {
                 member.body.landingMember == null
             val closedIslandFogUnreachable = active.path == null &&
                 member.terrain.isClosedKnownIslandToFogPosition(member.start, point)
+            val crossWaterDisconnected = active.path == null &&
+                isCrossWaterDisconnected(input.map, member.terrain, member, point)
+            val escalatedTerrainContact = input.repair == ManeuverRepair.CONTACT && member.preferWideCorridor && active.path == null
             if ((active.path == null || stationaryPath) && !searchingNearest &&
                 !closedIslandFogUnreachable &&
+                !crossWaterDisconnected &&
                 !ordinaryRepairWithoutManeuver &&
-                input.repair != ManeuverRepair.CONTACT) {
+                (input.repair != ManeuverRepair.CONTACT || escalatedTerrainContact)) {
                 searchingNearest = true
                 search = null
                 return null
@@ -988,6 +1004,70 @@ internal class MovePlanning {
                 from = waypoint
             }
             return PlannedRoute(point, heading, path)
+        }
+
+        private fun isCrossWaterDisconnected(
+            map: MapDefinition,
+            terrain: PlanningTerrain,
+            member: MovePlanningMember,
+            point: Position,
+        ): Boolean {
+            val body = member.body ?: return false
+            val moveType = UnitLocomotion.movement(body).type
+            if (moveType != MovementType.LAND && moveType != MovementType.OVER_CLIFF) return false
+            val w = terrain.widthTiles
+            val h = terrain.heightTiles
+            val sc = kotlin.math.floor(member.start.x / terrain.tileWidth).toInt().coerceIn(0, w - 1)
+            val sr = kotlin.math.floor(member.start.y / terrain.tileHeight).toInt().coerceIn(0, h - 1)
+            val gc = kotlin.math.floor(point.x / terrain.tileWidth).toInt().coerceIn(0, w - 1)
+            val gr = kotlin.math.floor(point.y / terrain.tileHeight).toInt().coerceIn(0, h - 1)
+            if (terrain.isUnknownCell(gc, gr)) return false
+            var startComp = terrain.componentId(sc, sr, 1)
+            if (startComp == 0) {
+                outer@ for (dy in -1..1) {
+                    val nr = sr + dy
+                    if (nr !in 0 until h) continue
+                    for (dx in -1..1) {
+                        val nc = sc + dx
+                        if (nc !in 0 until w) continue
+                        val c = terrain.componentId(nc, nr, 1)
+                        if (c != 0) {
+                            startComp = c
+                            break@outer
+                        }
+                    }
+                }
+            }
+            if (startComp == 0) return false
+            val goalComp = terrain.componentId(gc, gr, 1)
+            if (goalComp == 0 || goalComp == startComp) return false
+            for (dy in -2..2) {
+                val nr = gr + dy
+                if (nr !in 0 until h) continue
+                for (dx in -2..2) {
+                    val nc = gc + dx
+                    if (nc !in 0 until w) continue
+                    if (terrain.componentId(nc, nr, 1) == startComp) return false
+                }
+            }
+            val steps = maxOf(kotlin.math.abs(gc - sc), kotlin.math.abs(gr - sr))
+            if (steps <= 0) return false
+            val baseW = map.widthTiles
+            val baseH = map.heightTiles
+            var knownWaterCells = 0
+            for (i in 1..steps) {
+                val c = sc + ((gc - sc) * i) / steps
+                val r = sr + ((gr - sr) * i) / steps
+                if (!terrain.isUnknownCell(c, r) && terrain.isBlocked(c, r)) {
+                    val baseC = ((c.toLong() * baseW) / w).toInt().coerceIn(0, baseW - 1)
+                    val baseR = ((r.toLong() * baseH) / h).toInt().coerceIn(0, baseH - 1)
+                    if (map.isLiquid(baseC, baseR)) {
+                        knownWaterCells++
+                        if (knownWaterCells >= 2) return true
+                    }
+                }
+            }
+            return false
         }
     }
 }

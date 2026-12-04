@@ -61,10 +61,14 @@ class HeavyMechFactoryLifecycleTest {
             assertTrue(ended.economy!!.queuedProduction.values.all { it.isEmpty() })
             assertTrue(ended.upgrades!!.queues.values.all { it.isEmpty() })
             assertIs<ActionResult.Rejected>(context.submit(CancelUpgradeAction("late-cancel", "p1", "factory", "upgrade_t2", context.world)))
-            for (step in q..q + 2700L) context.advance(Step(step, 1.0, "sim-tick"))
+            for (step in q..q + 2600L) context.advance(Step(step, 1.0, "sim-tick"))
             assertEquals(16000L, context.observePlayer(context.world, "p1").balance)
             assertTrue(context.observe().units.none { it.unitId.startsWith("produced:") })
             assertEquals("mechFactory", context.observe().units.single { it.unitId == "factory" }.typeId)
+            for (step in q + 2601L..q + 2700L) context.advance(Step(step, 1.0, "sim-tick"))
+            assertEquals(16000L, context.observePlayer(context.world, "p1").balance)
+            assertTrue(context.observe().units.none { it.unitId.startsWith("produced:") || it.typeId == "mechFactoryT2" })
+            assertTrue(context.observe().units.none { it.unitId == "factory" })
         }
     }
 

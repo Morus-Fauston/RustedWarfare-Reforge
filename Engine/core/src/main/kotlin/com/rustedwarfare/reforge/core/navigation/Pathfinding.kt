@@ -167,12 +167,23 @@ internal class PathClearanceCache(
                            from: Position, target: Position, fromHeading: Double): Double? =
         rectangleChecks.arrival(map, terrain, hull, from, target, fromHeading)
 
+    fun rectangularTargetArrival(map: PlanningTerrain, terrain: HullTerrainGrid, hull: RectangularDeparture,
+                                 from: Position, target: Position, fromHeading: Double): Double =
+        rectangleChecks.arrivalToTarget(map, terrain, hull, from, target, fromHeading)
+
     fun rectangularNeighbors(map: PlanningTerrain, hull: RectangularDeparture, radius: Double,
                              key: PathGridKey, from: Position, build: () -> List<PathGridKey>): List<PathGridKey> =
         rectangleChecks.neighbors(map, hull, radius, key, from, build)
 
     /** These caches affect cost on the host but every queue pop consumes the same work allowance. */
     internal class RectangleChecks {
+        companion object {
+            /** Returned by [arrivalToTarget] when straight-line movement `from -> target` is blocked regardless of start heading. */
+            const val DIRECT_MOVE_BLOCKED = -1.0
+            /** Returned by [arrivalToTarget] when straight-line movement is clear but the required in-place turn from `heading` is blocked. */
+            const val TURN_ONLY_BLOCKED = -2.0
+        }
+
         private data class Turn(val map: PlanningTerrain, val shape: MovementCollisionShape.Rectangle,
                                 val at: Position, val from: Double, val to: Double)
         private data class Sweep(val map: PlanningTerrain, val shape: MovementCollisionShape.Rectangle,
@@ -188,9 +199,21 @@ internal class PathClearanceCache(
         fun arrival(map: PlanningTerrain, terrain: HullTerrainGrid, hull: RectangularDeparture,
                     from: Position, target: Position, heading: Double): Double? {
             val next = hull.headingTowards(from, target, heading)
+            // Zero-allocation open-interior fast path: when both endpoints stay `boundingRadius` inside
+            // map bounds and the swept bounding-radius box has zero blocked tiles, both the straight
+            // translation sweep AND full in-place rotation are guaranteed unobstructed.
+            val reach = hull.shape.boundingRadius
+            val minX = minOf(from.x, target.x) - reach
+            val maxX = maxOf(from.x, target.x) + reach
+            val minY = minOf(from.y, target.y) - reach
+            val maxY = maxOf(from.y, target.y) + reach
+            if (minX >= 0.0 && maxX <= terrain.width && minY >= 0.0 && maxY <= terrain.height &&
+                !terrain.anyBlockedPrim(minX, maxX, minY, maxY) { _, _ -> true }
+            ) {
+                return next
+            }
             val movesClear = sweeps.getOrPut(Sweep(map, hull.shape, from, target, next)) {
-                val rectangle = RectangularTerrain(hull.shape, next)
-                rectangle.contains(terrain, from) && rectangle.resolve(terrain, from, target) == target
+                RectangularTerrain(hull.shape, next).canReach(terrain, from, target)
             }
             if (movesClear) {
                 val turnsClear = turns.getOrPut(Turn(map, hull.shape, from, heading, next)) {
@@ -204,6 +227,85 @@ internal class PathClearanceCache(
             return null
         }
 
+        /**
+         * Specialized goal-reachability check for [ClearPathSearch.expand]: skips shared `sweeps`
+         * LRU insertion for long per-target rays (preventing eviction of reusable 1-tile neighbor
+         * sweeps) and distinguishes [DIRECT_MOVE_BLOCKED] from [TURN_ONLY_BLOCKED] so other headings
+         * at the same `(col, row)` can skip redundant target-ray checks in O(1).
+         */
+        fun arrivalToTarget(map: PlanningTerrain, terrain: HullTerrainGrid, hull: RectangularDeparture,
+                            from: Position, target: Position, heading: Double): Double {
+            val canLever = hull.canLeverAt(from)
+            val canRev = hull.canReverseDepartAt(from, heading) && from != target
+            val dx = target.x - from.x
+            val dy = target.y - from.y
+            val tw = map.tileWidth.toDouble()
+            val th = map.tileHeight.toDouble()
+            val isLong = kotlin.math.abs(dx) + kotlin.math.abs(dy) > 2.0 * maxOf(tw, th)
+            val reach = hull.shape.boundingRadius
+            val capRounding = 4.0 * Math.ulp(maxOf(terrain.width, terrain.height, reach))
+            if (isLong && !canLever && hull.shape.capRadius > capRounding) {
+                // Fast O(1) center-line tile probes before `atan2` or large-box `anyBlockedPrim`:
+                // a capsule with `capRadius > rounding` cannot pass its center through any blocked tile
+                // that is strictly disjoint from the capsule's start pose (excluding initially overlapping
+                // tiles from which `sweepCapsuleAgainstBoxPrim` permits separating departure).
+                val w = map.widthTiles
+                val h = map.heightTiles
+                val invTw = 1.0 / tw
+                val invTh = 1.0 / th
+                val halfTwPlusReach = tw * 0.5 + reach
+                val halfThPlusReach = th * 0.5 + reach
+                val fx = from.x
+                val fy = from.y
+                fun probeBlocked(t: Double): Boolean {
+                    val c = kotlin.math.floor((fx + dx * t) * invTw).toInt()
+                    val r = kotlin.math.floor((fy + dy * t) * invTh).toInt()
+                    return c in 0 until w && r in 0 until h && map.isBlocked(c, r) &&
+                        (kotlin.math.abs(fx - (c + 0.5) * tw) > halfTwPlusReach ||
+                            kotlin.math.abs(fy - (r + 0.5) * th) > halfThPlusReach)
+                }
+                if (probeBlocked(0.5) || probeBlocked(0.25) || probeBlocked(0.75) ||
+                    probeBlocked(0.125) || probeBlocked(0.375) || probeBlocked(0.625) || probeBlocked(0.875) ||
+                    probeBlocked(0.0625) || probeBlocked(0.9375)
+                ) {
+                    return DIRECT_MOVE_BLOCKED
+                }
+            }
+            val next = hull.headingTowards(from, target, heading)
+            val minX = minOf(from.x, target.x) - reach
+            val maxX = maxOf(from.x, target.x) + reach
+            val minY = minOf(from.y, target.y) - reach
+            val maxY = maxOf(from.y, target.y) + reach
+            if (minX >= 0.0 && maxX <= terrain.width && minY >= 0.0 && maxY <= terrain.height &&
+                !terrain.anyBlockedPrim(minX, maxX, minY, maxY) { _, _ -> true }
+            ) {
+                return next
+            }
+            val movesClear = if (isLong) {
+                RectangularTerrain(hull.shape, next).canReach(terrain, from, target)
+            } else {
+                sweeps.getOrPut(Sweep(map, hull.shape, from, target, next)) {
+                    RectangularTerrain(hull.shape, next).canReach(terrain, from, target)
+                }
+            }
+            if (movesClear) {
+                val turnsClear = turns.getOrPut(Turn(map, hull.shape, from, heading, next)) {
+                    RectangularTurn.resolve(terrain, hull.shape, from, heading, next) == next
+                }
+                if (turnsClear) return next
+                if (canLever || canRev) {
+                    val fallback = hull.arrival(terrain, from, target, heading)
+                    if (fallback != null) return fallback
+                }
+                return TURN_ONLY_BLOCKED
+            }
+            if (canLever || canRev) {
+                val fallback = hull.arrival(terrain, from, target, heading)
+                if (fallback != null) return fallback
+            }
+            return DIRECT_MOVE_BLOCKED
+        }
+
         fun neighbors(map: PlanningTerrain, hull: RectangularDeparture, radius: Double,
                       key: PathGridKey, from: Position, build: () -> List<PathGridKey>): List<PathGridKey> =
             local.getOrPut(
@@ -215,7 +317,7 @@ internal class PathClearanceCache(
             )
 
         private class BoundedChecks<K, V> : LinkedHashMap<K, V>(64, .75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?) = size > 32_768
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?) = size > 16_384
         }
     }
 }
@@ -277,8 +379,9 @@ class ClearanceAStarPolicy internal constructor(
         hull: HullRoute? = null,
         occupancy: RouteOccupancy? = null,
         counters: PathSearchCounters? = null,
+        preferWideCorridor: Boolean = false,
     ): ExactPathSearch {
-        val raw = ClearPathSearch(map, start, target, radius, hull, occupancy, counters)
+        val raw = ClearPathSearch(map, start, target, radius, hull, occupancy, counters, preferWideCorridor = preferWideCorridor)
         return exactSearchWrapper?.invoke(raw, hull) ?: raw
     }
 
@@ -294,10 +397,64 @@ class ClearanceAStarPolicy internal constructor(
         ClearPathSearch(map, start, target, radius, hull, occupancy, counters, nearest = true)
 
     private data class Node(val key: PathGridKey, val g: Int, val f: Int)
-    private class Frontier {
+    private class FrontierEntry(var cost: Int, var parent: PathGridKey?)
+    private class Frontier(val widthTiles: Int, heightTiles: Int) {
         val open = PriorityQueue<Node>(nodeOrder)
-        val parents = HashMap<PathGridKey, PathGridKey>()
-        val costs = HashMap<PathGridKey, Int>()
+        val states = HashMap<PathGridKey, FrontierEntry>(256)
+        private val chunkCount = ((widthTiles * heightTiles * 8) + DENSE_CHUNK_SIZE - 1) ushr DENSE_CHUNK_SHIFT
+        private val denseCosts: Array<IntArray?> = arrayOfNulls(chunkCount)
+        private val denseParents: Array<Array<PathGridKey?>?> = arrayOfNulls(chunkCount)
+
+        fun denseSlot(key: PathGridKey): Int {
+            if (key.initialPose || key.cornerMode != 0) return -1
+            val d8 = headingToDir8(key.heading)
+            return if (d8 < 0) -1 else ((key.row * widthTiles + key.col) shl 3) or d8
+        }
+
+        fun denseCostOf(slot: Int): Int {
+            val chunk = denseCosts[slot ushr DENSE_CHUNK_SHIFT] ?: return Int.MAX_VALUE
+            return chunk[slot and DENSE_CHUNK_MASK]
+        }
+
+        fun denseParentOf(slot: Int): PathGridKey? {
+            val chunk = denseParents[slot ushr DENSE_CHUNK_SHIFT] ?: return null
+            return chunk[slot and DENSE_CHUNK_MASK]
+        }
+
+        fun setDense(slot: Int, cost: Int, parent: PathGridKey?) {
+            val ci = slot ushr DENSE_CHUNK_SHIFT
+            val off = slot and DENSE_CHUNK_MASK
+            var cChunk = denseCosts[ci]
+            if (cChunk == null) {
+                cChunk = IntArray(DENSE_CHUNK_SIZE) { Int.MAX_VALUE }
+                denseCosts[ci] = cChunk
+            }
+            var pChunk = denseParents[ci]
+            if (pChunk == null) {
+                pChunk = arrayOfNulls(DENSE_CHUNK_SIZE)
+                denseParents[ci] = pChunk
+            }
+            cChunk[off] = cost
+            pChunk[off] = parent
+        }
+
+        fun costOf(key: PathGridKey): Int {
+            val slot = denseSlot(key)
+            if (slot >= 0) return denseCostOf(slot)
+            return states[key]?.cost ?: Int.MAX_VALUE
+        }
+
+        fun parentOf(key: PathGridKey): PathGridKey {
+            val slot = denseSlot(key)
+            if (slot >= 0) return checkNotNull(denseParentOf(slot))
+            return checkNotNull(states[key]?.parent)
+        }
+
+        fun setRoot(key: PathGridKey) {
+            val slot = denseSlot(key)
+            if (slot >= 0) setDense(slot, 0, null)
+            else states[key] = FrontierEntry(0, null)
+        }
     }
 
     private enum class SearchPhase { START, APPROACH, CLEARANCE, SEARCH, BOUNDARY, RECONSTRUCT, SIMPLIFY, FINISHED }
@@ -311,6 +468,7 @@ class ClearanceAStarPolicy internal constructor(
         private val occupancy: RouteOccupancy?,
         override val counters: PathSearchCounters?,
         private val nearest: Boolean = false,
+        private val preferWideCorridor: Boolean = false,
     ) : ExactPathSearch {
         private val checkEverySegment = hull != null || occupancy != null
         private val fastOrthogonalCircleStep = hull is HullRoute.Circle &&
@@ -325,6 +483,35 @@ class ClearanceAStarPolicy internal constructor(
             (hull is RectangularDeparture || (hull is HullRoute.Circle && !hull.canTurnInPlace))
         private var usesPrimitiveFrontier: Boolean = hull !is RectangularDeparture || usesCorridorFunnel
         private val offsets = if (hull is RectangularDeparture) rectangleOffsets else orthogonal
+        private val rectSupportsPivot: Boolean = if (hull is RectangularDeparture && hull.maneuver) {
+            val minTile = minOf(map.tileWidth, map.tileHeight).toDouble()
+            val hd = kotlin.math.hypot(hull.shape.length * 0.5, hull.shape.width * 0.5)
+            hd > 0.5 * minTile && hd < 0.98 * minTile
+        } else false
+        // Note: on subdivided maps `clearanceRings` scales coarse rings by `subdivision` and may
+        // overestimate subcell clearance by up to `subdivision - 1`, so disable the fast path there;
+        // when `rectSupportsPivot`, neighbor 4x4 corner-pivot checks reach 3 tiles from `key`.
+        private val rectOpenSafeHalfSpan: Int = if (hull is RectangularDeparture && usesDefaultCenterClearance && !map.isSubdivided) {
+            val reach = maxOf(hull.shape.boundingRadius, radius)
+            val minTile = minOf(map.tileWidth, map.tileHeight).toDouble()
+            maxOf(if (rectSupportsPivot) 3 else 2, kotlin.math.ceil(1.5 + reach / minTile).toInt())
+        } else Int.MAX_VALUE
+        private val rectOffsetDirectHeading: DoubleArray? = if (hull is RectangularDeparture) {
+            val tw = map.tileWidth.toDouble()
+            val th = map.tileHeight.toDouble()
+            DoubleArray(8) { i ->
+                ScreenPlane.desired(Position(0.0, 0.0), Position(RECT_OFFSET_DX[i] * tw, RECT_OFFSET_DY[i] * th))
+            }
+        } else null
+        private val rectOffsetRevHeading: DoubleArray? = rectOffsetDirectHeading?.let { direct ->
+            DoubleArray(8) { i -> ScreenPlane.normalize(direct[i] + 180.0) }
+        }
+        private val rectPivotShift: Double = if (hull is RectangularDeparture) {
+            val minTile = minOf(map.tileWidth, map.tileHeight).toDouble()
+            val halfDiag = kotlin.math.hypot(hull.shape.length * 0.5, hull.shape.width * 0.5)
+            maxOf(0.20 * minTile, halfDiag + 0.5 - 0.5 * minTile).coerceAtMost(0.5 * minTile)
+        } else 0.0
+        private var targetDirectBlocked: LongArray? = null
         private var phase = SearchPhase.START
         private var startKey: PathGridKey? = null
         private var startStateIndex: Int = -1
@@ -358,7 +545,7 @@ class ClearanceAStarPolicy internal constructor(
         override val finished: Boolean get() = phase == SearchPhase.FINISHED
 
         override fun fork(rollback: PathSearchRollback): ExactPathSearch =
-            ClearPathSearch(map, start, target, radius, hull, occupancy, counters?.copy(), nearest).also {
+            ClearPathSearch(map, start, target, radius, hull, occupancy, counters?.copy(), nearest, preferWideCorridor).also {
                 it.phase = phase
                 it.usesCorridorFunnel = usesCorridorFunnel
                 it.usesPrimitiveFrontier = usesPrimitiveFrontier
@@ -390,6 +577,7 @@ class ClearanceAStarPolicy internal constructor(
                 it.boundaryState = boundaryState
                 it.boundaryIndex = boundaryIndex
                 it.localExpanded = localExpanded
+                it.targetDirectBlocked = targetDirectBlocked
             }
 
         override fun advance(budget: PathWorkBudget, cache: PathClearanceCache?) {
@@ -408,10 +596,29 @@ class ClearanceAStarPolicy internal constructor(
             }
         }
 
+        private fun isOpenWaterRectNode(key: PathGridKey): Boolean {
+            val rect = hull as? RectangularDeparture ?: return false
+            if (occupancy != null || useDepartureLattice || key == startKey || key.cornerMode != 0) return false
+            val span = rectOpenSafeHalfSpan
+            if (key.col < span || key.col >= map.widthTiles - span ||
+                key.row < span || key.row >= map.heightTiles - span
+            ) return false
+            if (map.clearanceRings(key.col, key.row) < span + 1) return false
+            val from = routePoint(key.col, key.row)
+            return !rect.canLeverAt(from) && !rect.canReverseDepartAt(from, key.heading)
+        }
+
         private fun workCost(cache: PathClearanceCache?): Int {
             if (phase != SearchPhase.SEARCH || cache == null || hull !is RectangularDeparture || occupancy != null) return 8
             if (usesCorridorFunnel) return 1
-            if (!useDepartureLattice) return 1
+            if (!useDepartureLattice) {
+                val key = frontier?.open?.peek()?.key ?: return 8
+                // Open-water pose expansions take O(1) work via the zero-allocation 8-neighbor fast path;
+                // wall-adjacent / corner-pivot coastal expansions run up to 44 swept-capsule + turn checks
+                // and must be metered at the standard deterministic 8-unit cost so giant-map coastal
+                // fallback searches never starve frame pacing.
+                return if (isOpenWaterRectNode(key)) 1 else 8
+            }
             val key = frontier?.open?.peek()?.key ?: return 8
             val from = if (key == startKey) start else routePoint(key.col, key.row)
             return if (cache.departureNeighbors(map, hull, radius, start, from, key.heading) != null) 1 else 8
@@ -550,9 +757,9 @@ class ClearanceAStarPolicy internal constructor(
                 }
                 pf.setRootWithStart(startIdx, remaining, first.col, first.row, rollback)
             } else {
-                val routes = Frontier()
+                val routes = Frontier(map.widthTiles, map.heightTiles)
                 frontier = routes
-                routes.costs[first] = 0
+                routes.setRoot(first)
                 enqueue(routes, first, 0)
             }
             val prevExpanded = localExpanded
@@ -589,14 +796,12 @@ class ClearanceAStarPolicy internal constructor(
 
         private fun routePoint(key: PathGridKey): Position {
             if (key.cornerMode == 0) return routePoint(key.col, key.row)
-            val base = TileCenters.point(map, key.col, key.row)
-            val rect = hull as? RectangularDeparture ?: return base
-            val minTile = minOf(map.tileWidth, map.tileHeight).toDouble()
-            val halfDiag = kotlin.math.hypot(rect.shape.length * 0.5, rect.shape.width * 0.5)
-            val shift = maxOf(0.20 * minTile, halfDiag + 0.5 - 0.5 * minTile).coerceAtMost(0.5 * minTile)
+            val baseX = (key.col + 0.5) * map.tileWidth
+            val baseY = (key.row + 0.5) * map.tileHeight
+            if (hull !is RectangularDeparture) return Position(baseX, baseY)
             val sx = if (key.cornerMode == 1 || key.cornerMode == 3) -1.0 else 1.0
             val sy = if (key.cornerMode == 1 || key.cornerMode == 2) -1.0 else 1.0
-            return Position(base.x + sx * shift, base.y + sy * shift)
+            return Position(baseX + sx * rectPivotShift, baseY + sy * rectPivotShift)
         }
 
         private fun hasOpenCornerBlock(col: Int, row: Int, cornerMode: Int): Boolean {
@@ -613,15 +818,12 @@ class ClearanceAStarPolicy internal constructor(
             val maxC = maxOf(col, c2)
             val minR = minOf(row, r2)
             val maxR = maxOf(row, r2)
-            for (c in (minC - 1)..(maxC + 1)) {
-                for (r in (minR - 1)..(maxR + 1)) {
-                    if (c in minC..maxC && r in minR..maxR) continue
-                    if (c !in 0 until map.widthTiles || r !in 0 until map.heightTiles || map.isBlocked(c, r)) {
-                        return true
-                    }
-                }
+            if (minC == 0 || maxC == map.widthTiles - 1 || minR == 0 || maxR == map.heightTiles - 1) {
+                return true
             }
-            return false
+            // Inner 2x2 [minC..maxC] x [minR..maxR] is already verified unblocked above, so any
+            // blocked bit in the 4x4 outer box lies strictly on its perimeter ring.
+            return map.anyBlockedPrim(minC - 1, maxC + 1, minR - 1, maxR + 1) { _, _ -> true }
         }
 
         private fun arrival(from: Position, point: Position, heading: Double, cache: PathClearanceCache?): Double? {
@@ -832,9 +1034,13 @@ class ClearanceAStarPolicy internal constructor(
             val minTile = minOf(map.tileWidth, map.tileHeight).toDouble()
             val edgeInset = minOf(corridorHalfWidth, minTile * 0.45)
             if (!map.allowsCenter(col, row, edgeInset)) return
-            val nearEndpoint = (kotlin.math.abs(col - startCol) <= 1 && kotlin.math.abs(row - startRow) <= 1) ||
-                (kotlin.math.abs(col - goalCol) <= 1 && kotlin.math.abs(row - goalRow) <= 1)
-            if (!nearEndpoint && !PaddedPortalFunnel.allowsCorridorCell(map, col, row, corridorHalfWidth, preferWideCorridor = false)) {
+            val nearEndpoint = if (preferWideCorridor) {
+                col == goalCol && row == goalRow
+            } else {
+                (kotlin.math.abs(col - startCol) <= 1 && kotlin.math.abs(row - startRow) <= 1) ||
+                    (kotlin.math.abs(col - goalCol) <= 1 && kotlin.math.abs(row - goalRow) <= 1)
+            }
+            if (!nearEndpoint && !PaddedPortalFunnel.allowsCorridorCell(map, col, row, corridorHalfWidth, preferWideCorridor = preferWideCorridor)) {
                 return
             }
             if (isStart) {
@@ -868,12 +1074,32 @@ class ClearanceAStarPolicy internal constructor(
             rollback?.record { routes.open += current }
             if (counters != null) counters.popped++
             val key = current.key
-            if (routes.costs[key] != current.g) return
+            if (routes.costOf(key) != current.g) return
             val from = if (key == startKey) start else routePoint(key)
             if (nearest) considerNearest(key, from)
             val targetCell = checkNotNull(goal)
             val reached = if (nearest) nearestDistance == 0.0
-                else if (checkEverySegment) arrival(from, target, key.heading, cache) != null
+                else if (checkEverySegment) {
+                    if (cache != null && hull is RectangularDeparture && occupancy == null) {
+                        val cellIdx = key.row * map.widthTiles + key.col
+                        val canMemoDirect = key.cornerMode == 0 && key != startKey && !hull.canLeverAt(from)
+                        val blockedBits = targetDirectBlocked
+                        if (canMemoDirect && blockedBits != null && ((blockedBits[cellIdx ushr 6] ushr (cellIdx and 63)) and 1L) != 0L) {
+                            false
+                        } else {
+                            val res = cache.rectangularTargetArrival(map, checkNotNull(hullGrid), hull, from, target, key.heading)
+                            if (res == PathClearanceCache.RectangleChecks.DIRECT_MOVE_BLOCKED && canMemoDirect) {
+                                val bits = blockedBits ?: LongArray((map.widthTiles * map.heightTiles + 63) ushr 6).also {
+                                    targetDirectBlocked = it
+                                }
+                                bits[cellIdx ushr 6] = bits[cellIdx ushr 6] or (1L shl (cellIdx and 63))
+                            }
+                            res >= 0.0
+                        }
+                    } else {
+                        arrival(from, target, key.heading, cache) != null
+                    }
+                }
                 else key.col == targetCell.first && key.row == targetCell.second
             if (reached) {
                 cursor = if (nearest) nearestKey else key
@@ -882,30 +1108,88 @@ class ClearanceAStarPolicy internal constructor(
                 return
             }
             if (counters != null) counters.expanded++
+            val nextCost = current.g + 1
             fun visit(next: PathGridKey) {
-                val nextCost = current.g + 1
-                val previousCost = routes.costs[next]
-                if (nextCost < (previousCost ?: Int.MAX_VALUE)) {
-                    routes.costs[next] = nextCost
-                    val previousParent = routes.parents.put(next, key)
-                    rollback?.record {
-                        if (previousCost == null) routes.costs.remove(next) else routes.costs[next] = previousCost
-                        if (previousParent == null) routes.parents.remove(next) else routes.parents[next] = previousParent
+                val slot = routes.denseSlot(next)
+                if (slot >= 0) {
+                    val prevCost = routes.denseCostOf(slot)
+                    if (nextCost < prevCost) {
+                        val prevParent = routes.denseParentOf(slot)
+                        routes.setDense(slot, nextCost, key)
+                        rollback?.record { routes.setDense(slot, prevCost, prevParent) }
+                        enqueue(routes, next, nextCost)
                     }
-                    enqueue(routes, next, nextCost)
+                } else {
+                    val existing = routes.states[next]
+                    if (existing == null) {
+                        routes.states[next] = FrontierEntry(nextCost, key)
+                        rollback?.record { routes.states.remove(next) }
+                        enqueue(routes, next, nextCost)
+                    } else if (nextCost < existing.cost) {
+                        val prevCost = existing.cost
+                        val prevParent = existing.parent
+                        existing.cost = nextCost
+                        existing.parent = key
+                        rollback?.record {
+                            existing.cost = prevCost
+                            existing.parent = prevParent
+                        }
+                        enqueue(routes, next, nextCost)
+                    }
                 }
             }
-            if (cache != null && hull is RectangularDeparture && occupancy == null && !useDepartureLattice) {
+            val w = map.widthTiles
+            val h = map.heightTiles
+            if (hull is RectangularDeparture && occupancy == null && !useDepartureLattice &&
+                key != startKey && key.cornerMode == 0 &&
+                key.col >= rectOpenSafeHalfSpan && key.col < w - rectOpenSafeHalfSpan &&
+                key.row >= rectOpenSafeHalfSpan && key.row < h - rectOpenSafeHalfSpan &&
+                map.clearanceRings(key.col, key.row) >= rectOpenSafeHalfSpan + 1 &&
+                !hull.canLeverAt(from) && !hull.canReverseDepartAt(from, key.heading)
+            ) {
+                // O(1) open-water neighbor fast path: all 8 neighbor cells and swept bounding boxes
+                // are strictly in bounds and free of blocked tiles (zero cache lookup, zero atan2,
+                // zero TileCenters/NeighborSource/ArrayList allocation, and zero PathGridKey allocation
+                // on already-better dense frontier slots).
+                if (counters != null) counters.neighborsChecked += 8
+                val directArr = checkNotNull(rectOffsetDirectHeading)
+                val revArr = checkNotNull(rectOffsetRevHeading)
+                val allowRev = hull.reverse
+                val curH = key.heading
+                val kc = key.col
+                val kr = key.row
+                for (i in 0 until 8) {
+                    val nc = kc + RECT_OFFSET_DX[i]
+                    val nr = kr + RECT_OFFSET_DY[i]
+                    val dH = directArr[i]
+                    val nextH = if (allowRev && kotlin.math.abs(ScreenPlane.difference(dH, curH)) > 100.0) revArr[i] else dH
+                    val d8 = headingToDir8(nextH)
+                    if (d8 >= 0) {
+                        val slot = ((nr * w + nc) shl 3) or d8
+                        val prevCost = routes.denseCostOf(slot)
+                        if (nextCost < prevCost) {
+                            val prevParent = routes.denseParentOf(slot)
+                            routes.setDense(slot, nextCost, key)
+                            rollback?.record { routes.setDense(slot, prevCost, prevParent) }
+                            enqueue(routes, PathGridKey(nc, nr, nextH), nextCost)
+                        }
+                    } else {
+                        visit(PathGridKey(nc, nr, nextH))
+                    }
+                }
+            } else if (cache != null && hull is RectangularDeparture && occupancy == null && !useDepartureLattice &&
+                key != startKey && !hull.canLeverAt(from) && !hull.canReverseDepartAt(from, key.heading)
+            ) {
                 val neighbors = cache.rectangularNeighbors(map, hull, radius, key, from) {
                     buildList { scanNeighbors(key, from, cache) { add(it) } }
                 }
-                neighbors.forEach(::visit)
+                for (i in 0 until neighbors.size) visit(neighbors[i])
             } else if (cache != null && hull is RectangularDeparture && occupancy == null && useDepartureLattice) {
                 val neighbors = cache.departureNeighbors(map, hull, radius, start, from, key.heading)
                     ?: buildList { scanNeighbors(key, from, cache) { add(it) } }.also {
                         cache.rememberDepartureNeighbors(map, hull, radius, start, from, key.heading, it, rollback)
                     }
-                neighbors.forEach(::visit)
+                for (i in 0 until neighbors.size) visit(neighbors[i])
             } else scanNeighbors(key, from, cache, ::visit)
             if (nearest && (occupancy?.nearestBoundaryCount ?: 0) > 0) {
                 boundaryKey = key
@@ -1118,15 +1402,18 @@ class ClearanceAStarPolicy internal constructor(
                                          accept: (PathGridKey) -> Unit) {
             val includeSelf = (key == startKey && from != routePoint(key.col, key.row)) || key.cornerMode != 0
             val directions = if (includeSelf) listOf(0 to 0) + offsets else offsets
-            val minTile = minOf(map.tileWidth, map.tileHeight).toDouble()
-            val rectPivot = hull is RectangularDeparture && hull.maneuver && !useDepartureLattice &&
-                kotlin.math.hypot(hull.shape.length * 0.5, hull.shape.width * 0.5).let { hd ->
-                    hd > 0.5 * minTile && hd < 0.98 * minTile
-                }
+            val w = map.widthTiles
+            val h = map.heightTiles
+            val tw = map.tileWidth.toDouble()
+            val th = map.tileHeight.toDouble()
+            val rectPivot = rectSupportsPivot && !useDepartureLattice && (
+                key.col <= 2 || key.col >= w - 3 || key.row <= 2 || key.row >= h - 3 ||
+                    map.anyBlockedPrim(key.col - 3, key.col + 3, key.row - 3, key.row + 3) { _, _ -> true }
+                )
             for ((dx, dy) in directions) {
                 val col = key.col + dx
                 val row = key.row + dy
-                if (col !in 0 until map.widthTiles || row !in 0 until map.heightTiles) continue
+                if (col !in 0 until w || row !in 0 until h) continue
                 if (counters != null) counters.neighborsChecked++
                 if (if (useDepartureLattice) map.isBlocked(col, row) else !isCandidate(col, row)) continue
                 val point = routePoint(col, row)
@@ -1137,11 +1424,19 @@ class ClearanceAStarPolicy internal constructor(
                     if (heading != null) accept(PathGridKey(col, row, heading))
                 }
                 if (rectPivot) {
+                    // O(1) open-interior skip: when clearanceRings(col, row) >= 3 and 2+ tiles from border,
+                    // every 4x4 outer box around (col, row) is 100% clear so no corner pivot exists.
+                    if (col in 2 until (w - 2) && row in 2 until (h - 2) && map.clearanceRings(col, row) >= 3) {
+                        continue
+                    }
+                    val baseX = (col + 0.5) * tw
+                    val baseY = (row + 0.5) * th
                     for (cm in 1..4) {
                         if (dx == 0 && dy == 0 && cm == key.cornerMode) continue
                         if (!hasOpenCornerBlock(col, row, cm)) continue
-                        val pivotKey = PathGridKey(col, row, 0.0, cornerMode = cm)
-                        val pivotPoint = routePoint(pivotKey)
+                        val sx = if (cm == 1 || cm == 3) -1.0 else 1.0
+                        val sy = if (cm == 1 || cm == 2) -1.0 else 1.0
+                        val pivotPoint = Position(baseX + sx * rectPivotShift, baseY + sy * rectPivotShift)
                         if (pivotPoint == from) continue
                         val heading = arrival(from, pivotPoint, key.heading, cache) ?: continue
                         accept(PathGridKey(col, row, heading, cornerMode = cm))
@@ -1166,7 +1461,7 @@ class ClearanceAStarPolicy internal constructor(
                 val key = checkNotNull(cursor)
                 if (key != startKey) {
                     appendRoutePoint(points, routePoint(key))
-                    cursor = checkNotNull(frontier).parents.getValue(key)
+                    cursor = checkNotNull(frontier).parentOf(key)
                     return
                 }
                 frontier = null
@@ -1585,10 +1880,43 @@ class ClearanceAStarPolicy internal constructor(
     companion object {
         internal val DEFAULT = ClearanceAStarPolicy()
         private const val CLEARANCE_CELLS_PER_WORK = 32
+        private const val DENSE_CHUNK_SHIFT = 10
+        private const val DENSE_CHUNK_SIZE = 1 shl DENSE_CHUNK_SHIFT
+        private const val DENSE_CHUNK_MASK = DENSE_CHUNK_SIZE - 1
+        private val RECT_OFFSET_DX = intArrayOf(0, -1, 1, 0, -1, 1, -1, 1)
+        private val RECT_OFFSET_DY = intArrayOf(-1, 0, 0, 1, -1, -1, 1, 1)
         private val orthogonal = listOf(0 to -1, -1 to 0, 1 to 0, 0 to 1)
         private val rectangleOffsets = orthogonal + listOf(-1 to -1, 1 to -1, -1 to 1, 1 to 1)
-        private val nodeOrder = compareBy<Node> { it.f }.thenBy { it.key.row }.thenBy { it.key.col }
-            .thenBy { it.g }.thenBy { it.key.heading }.thenBy { it.key.cornerMode }.thenBy { it.key.initialPose }
+
+        private fun headingToDir8(heading: Double): Int = when (heading) {
+            0.0 -> 0
+            45.0 -> 1
+            90.0 -> 2
+            135.0 -> 3
+            180.0 -> 4
+            225.0 -> 5
+            270.0 -> 6
+            315.0 -> 7
+            else -> -1
+        }
+
+        private val nodeOrder = Comparator<Node> { a, b ->
+            var c = a.f.compareTo(b.f)
+            if (c != 0) return@Comparator c
+            val ka = a.key
+            val kb = b.key
+            c = ka.row.compareTo(kb.row)
+            if (c != 0) return@Comparator c
+            c = ka.col.compareTo(kb.col)
+            if (c != 0) return@Comparator c
+            c = a.g.compareTo(b.g)
+            if (c != 0) return@Comparator c
+            c = ka.heading.compareTo(kb.heading)
+            if (c != 0) return@Comparator c
+            c = ka.cornerMode.compareTo(kb.cornerMode)
+            if (c != 0) return@Comparator c
+            ka.initialPose.compareTo(kb.initialPose)
+        }
 
         /** Validated exact-target clearance path query over [PlanningTerrain]. */
         fun findExactPath(terrain: PlanningTerrain, start: Position, target: Position, radius: Double): List<Position>? {
@@ -1617,9 +1945,7 @@ internal sealed interface HullRoute {
     ) : HullRoute {
         override val heading = 0.0
         override fun arrival(terrain: HullTerrainGrid, start: Position, target: Position, from: Double): Double? =
-            CircularTerrain(radius, boundaryRadius).let {
-                if (it.contains(terrain, start) && it.resolve(terrain, start, target) == target) heading else null
-            }
+            if (CircularTerrain(radius, boundaryRadius).canReach(terrain, start, target)) heading else null
     }
 
     companion object {
@@ -1705,8 +2031,18 @@ internal data class RectangularDeparture(
 
     override fun arrival(terrain: HullTerrainGrid, start: Position, target: Position, from: Double): Double? {
         val to = headingTowards(start, target, from)
+        val reach = shape.boundingRadius
+        val minX = minOf(start.x, target.x) - reach
+        val maxX = maxOf(start.x, target.x) + reach
+        val minY = minOf(start.y, target.y) - reach
+        val maxY = maxOf(start.y, target.y) + reach
+        if (minX >= 0.0 && maxX <= terrain.width && minY >= 0.0 && maxY <= terrain.height &&
+            !terrain.anyBlockedPrim(minX, maxX, minY, maxY) { _, _ -> true }
+        ) {
+            return to
+        }
         val hull = RectangularTerrain(shape, to)
-        if (hull.contains(terrain, start) && hull.resolve(terrain, start, target) == target &&
+        if (hull.canReach(terrain, start, target) &&
             RectangularTurn.resolve(terrain, shape, start, from, to) == to
         ) {
             return to
@@ -1720,13 +2056,13 @@ internal data class RectangularDeparture(
             val maxShift = shape.halfSegment + 2.0
             for (sign in doubleArrayOf(1.0, -1.0)) {
                 val leverStart = Position(start.x + rx * sign * maxShift, start.y + ry * sign * maxShift)
-                if (!startHull.contains(terrain, start) || startHull.resolve(terrain, start, leverStart) != leverStart) continue
+                if (!startHull.canReach(terrain, start, leverStart)) continue
                 if (!UnitContact.poseFits(shape, leverStart, from, terrain)) continue
                 val leverTo = headingTowards(leverStart, target, from)
                 if (!UnitContact.poseFits(shape, leverStart, leverTo, terrain)) continue
                 if (RectangularTurn.resolve(terrain, shape, leverStart, from, leverTo) != leverTo) continue
                 val leverHull = RectangularTerrain(shape, leverTo)
-                if (leverHull.contains(terrain, leverStart) && leverHull.resolve(terrain, leverStart, target) == target) {
+                if (leverHull.canReach(terrain, leverStart, target)) {
                     return to
                 }
             }
@@ -1736,7 +2072,7 @@ internal data class RectangularDeparture(
             if (kotlin.math.abs(ScreenPlane.difference(direct, from)) > 100.0) {
                 val revHeading = ScreenPlane.normalize(direct + 180.0)
                 val revHull = RectangularTerrain(shape, revHeading)
-                if (revHull.contains(terrain, start) && revHull.resolve(terrain, start, target) == target &&
+                if (revHull.canReach(terrain, start, target) &&
                     RectangularTurn.resolve(terrain, shape, start, from, revHeading) == revHeading
                 ) {
                     return revHeading

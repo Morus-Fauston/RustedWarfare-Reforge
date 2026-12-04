@@ -103,17 +103,14 @@ internal object WaypointRouteAdapter : NavigationGuidance {
         }
         val movement = UnitLocomotion.movement(unit)
         val nonInPlaceTurn = !movement.canTurnInPlace
-        val hull = if (nonInPlaceTurn) {
-            null
-        } else {
-            HullRoute.forUnit(
-                unit = unit,
-                maneuver = unit.followsManeuverRoute,
-                tileWidth = terrain.tileWidth,
-                tileHeight = terrain.tileHeight,
-            )
-        }
+        val hull = HullRoute.forUnit(
+            unit = unit,
+            maneuver = unit.followsManeuverRoute,
+            tileWidth = terrain.tileWidth,
+            tileHeight = terrain.tileHeight,
+        )
         val routeR = host.routeRadius(unit)
+        val clearR = UnitLocomotion.terrainPassabilityRadius(unit, terrain.tileWidth, terrain.tileHeight)
         val occupancy = host.routeOccupancy(unit)
 
         var chosenIndex = 0
@@ -121,8 +118,8 @@ internal object WaypointRouteAdapter : NavigationGuidance {
         if (points.size >= 2) {
             if (nonInPlaceTurn) {
                 val rMin = UnitLocomotion.minimumTurnRadius(movement.moveSpeed, movement.maxTurnSpeed)
-                val paddedR = routeR + 1.4
-                val wideTangentR = max(routeR + 4.5, routeR * 1.45)
+                val paddedR = clearR + 1.4
+                val wideTangentR = max(clearR + 4.5, clearR * 1.45)
                 val travelHeading = if (unit.reversing) {
                     com.rustedwarfare.reforge.core.sim.ScreenPlane.normalize(unit.heading + 180.0)
                 } else unit.heading
@@ -143,7 +140,7 @@ internal object WaypointRouteAdapter : NavigationGuidance {
                     val candHeading = com.rustedwarfare.reforge.core.sim.ScreenPlane.desired(queryPos, cand)
                     if (abs(com.rustedwarfare.reforge.core.sim.ScreenPlane.difference(candHeading, travelHeading)) <= 50.0 &&
                         PlanningSegmentClearance.allows(terrain, queryPos, cand, max(routeR, wideTangentR), wideTangentR) &&
-                        host.continuationFits(terrain, queryPos, cand, unit.heading, null, routeR, occupancy)
+                        host.continuationFits(terrain, queryPos, cand, unit.heading, hull, routeR, occupancy)
                     ) {
                         idx = i
                         break
@@ -153,9 +150,10 @@ internal object WaypointRouteAdapter : NavigationGuidance {
                     val w0 = points[idx]
                     val w1 = points[idx + 1]
                     val nextClear = PlanningSegmentClearance.allows(terrain, queryPos, w1, routeR, paddedR) &&
-                        host.continuationFits(terrain, queryPos, w1, unit.heading, null, routeR, occupancy)
+                        host.continuationFits(terrain, queryPos, w1, unit.heading, hull, routeR, occupancy)
                     if (!nextClear) break
-                    val curClear = host.continuationFits(terrain, queryPos, w0, unit.heading, null, routeR, occupancy)
+                    val curClear = PlanningSegmentClearance.allows(terrain, queryPos, w0, routeR, clearR) &&
+                        host.continuationFits(terrain, queryPos, w0, unit.heading, hull, routeR, occupancy)
                     val segDx = w1.x - w0.x
                     val segDy = w1.y - w0.y
                     val segLen = hypot(segDx, segDy)
@@ -174,10 +172,14 @@ internal object WaypointRouteAdapter : NavigationGuidance {
                         break
                     }
                 }
-                if (idx == 0 && !host.continuationFits(terrain, queryPos, points[0], unit.heading, null, routeR, occupancy)) {
+                if (idx == 0 && !(PlanningSegmentClearance.allows(terrain, queryPos, points[0], routeR, clearR) &&
+                        host.continuationFits(terrain, queryPos, points[0], unit.heading, hull, routeR, occupancy))
+                ) {
                     for (i in points.lastIndex downTo 1) {
                         val cand = points[i]
-                        if (host.continuationFits(terrain, queryPos, cand, unit.heading, null, routeR, occupancy)) {
+                        if (PlanningSegmentClearance.allows(terrain, queryPos, cand, routeR, paddedR) &&
+                            host.continuationFits(terrain, queryPos, cand, unit.heading, hull, routeR, occupancy)
+                        ) {
                             idx = i
                             break
                         }

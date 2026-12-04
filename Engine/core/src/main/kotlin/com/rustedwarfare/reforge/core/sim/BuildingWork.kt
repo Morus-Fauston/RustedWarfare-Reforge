@@ -504,10 +504,11 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
         if (task.kind == UnitTaskKind.RECLAIM) return reclaim(worker, frame, wasWorking, ledger, upgrades)
         if (task.kind == UnitTaskKind.CONSTRUCT) {
             val target = frame.units[task.targetUnitId]
+            val autoConstructionAssistOnly = task.actionId.startsWith(BlueprintWorkScheduler.AUTO_SITE_ASSIST_ACTION_PREFIX)
             if (target == null || !target.alive || target.carriedBy != null ||
                 !unitMaintenance(worker) && target.ownerPlayerId != worker.ownerPlayerId ||
                 !canContinue(worker, target, input) || !authoredHealthCanChange(worker, target, reclaim = false) ||
-                isReady(target) && checkNotNull(target.health) >= checkNotNull(target.definition.maximumHealth)) {
+                isReady(target) && (autoConstructionAssistOnly || checkNotNull(target.health) >= checkNotNull(target.definition.maximumHealth))) {
                 worker.taskQueue = worker.taskQueue.pop()
                 worker.constructionElapsed = 0f
                 worker.cancelRoute()

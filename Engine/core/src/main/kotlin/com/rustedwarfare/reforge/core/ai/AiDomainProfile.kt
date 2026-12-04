@@ -3,11 +3,157 @@ package com.rustedwarfare.reforge.core.ai
 import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.navigation.AuthorizedNavigationTerrain
+import com.rustedwarfare.reforge.core.sim.MatchPlayerStatus
+import com.rustedwarfare.reforge.core.sim.PlayerObservation
 import com.rustedwarfare.reforge.core.sim.Position
 import java.util.Collections
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+
+/**
+ * Dynamic three-state connectivity classification between an AI's home base and all currently
+ * active (non-eliminated) hostile anchors (`ENG-P025-009` / `ADR-019`).
+ */
+enum class AiTheatreConnectivity {
+    /** Every active hostile anchor is land-connected (traditional land or land-dominant coastal play). */
+    ALL_LAND_CONNECTED,
+
+    /** At least one active hostile anchor is land-connected AND at least one requires cross-water/air travel. */
+    MIXED_LAND_AND_SEA,
+
+    /** No active hostile anchor is land-connected (all remaining active enemies are cross-sea or cliff-isolated). */
+    ALL_CROSS_SEA,
+}
+
+/**
+ * Shared fog-safe single source of truth for active (non-eliminated) hostile anchors (`ENG-P025-009`).
+ *
+ * Uses strictly public elimination state ([PlayerObservation.matchOutcome]) plus legal own/shared
+ * vision and remembered hostile buildings — zero fog maphack.
+ */
+internal object AiActiveHostileAnchors {
+    private const val COARSE_ANCHOR_BUCKET_TILES: Int = 4
+
+    fun isActiveHostilePlayer(
+        context: AiMatchContext,
+        observation: PlayerObservation?,
+        playerId: String,
+    ): Boolean {
+        if (!context.isHostile(playerId)) return false
+        val status = observation?.matchOutcome?.statusOf(playerId)
+        return status != MatchPlayerStatus.ELIMINATED
+    }
+
+    fun activeHostileSpawnAnchors(
+        context: AiMatchContext,
+        observation: PlayerObservation? = null,
+    ): List<Position> = buildList {
+        for ((pid, pts) in context.initialSpawnPointsByPlayer) {
+            if (isActiveHostilePlayer(context, observation, pid)) {
+                addAll(pts)
+            }
+        }
+    }
+
+    /**
+     * Collects deduplicated active hostile anchors:
+     * 1. Initial spawn points of all non-eliminated hostile seats;
+     * 2. Currently visible alive buildings owned by non-eliminated hostile seats;
+     * 3. Optional remembered hostile building positions supplied by [AiIntelAndThreatTracker].
+     */
+    fun activeHostileAnchors(
+        context: AiMatchContext,
+        observation: PlayerObservation? = null,
+        extraActiveHostileAnchors: Collection<Position> = emptyList(),
+    ): List<Position> {
+        val tw = max(1, observation?.tileWidth ?: context.rules.tileWidth)
+        val th = max(1, observation?.tileHeight ?: context.rules.tileHeight)
+        val bucketPxX = (tw * COARSE_ANCHOR_BUCKET_TILES).toDouble()
+        val bucketPxY = (th * COARSE_ANCHOR_BUCKET_TILES).toDouble()
+        val seenBuckets = HashSet<Long>(16)
+        val out = ArrayList<Position>(16)
+
+        fun addDeduplicated(pos: Position) {
+            val bx = floor(pos.x / bucketPxX).toLong()
+            val by = floor(pos.y / bucketPxY).toLong()
+            val key = (bx shl 32) xor (by and 0xffffffffL)
+            if (seenBuckets.add(key)) {
+                out += pos
+            }
+        }
+
+        for ((pid, pts) in context.initialSpawnPointsByPlayer) {
+            if (!isActiveHostilePlayer(context, observation, pid)) continue
+            for (pt in pts) addDeduplicated(pt)
+        }
+        if (observation != null) {
+            val defs = context.unitDefinitions
+            for (u in observation.units) {
+                if (!u.alive || !isActiveHostilePlayer(context, observation, u.ownerPlayerId)) continue
+                if (defs[u.typeId]?.building != null) {
+                    addDeduplicated(u.position)
+                }
+            }
+        }
+        for (extra in extraActiveHostileAnchors) {
+            addDeduplicated(extra)
+        }
+        return out
+    }
+
+    /**
+     * Lightweight deterministic signature capturing active (non-eliminated) hostile seats and
+     * coarse known/remembered hostile building buckets so [AiEconomyExpansionPolicy] immediately
+     * invalidates its cached [AiDomainProfile] when a same-shore enemy is eliminated or a forward
+     * enemy base is discovered.
+     */
+    fun activeHostileSeatSignature(
+        context: AiMatchContext,
+        observation: PlayerObservation? = null,
+        extraActiveHostileAnchors: Collection<Position> = emptyList(),
+    ): Int {
+        var hash = 17
+        for ((pid, _) in context.initialSpawnPointsByPlayer) {
+            if (!context.isHostile(pid)) continue
+            val active = if (isActiveHostilePlayer(context, observation, pid)) 1 else 0
+            hash = hash * 31 + pid.hashCode()
+            hash = hash * 31 + active
+        }
+        val tw = max(1, observation?.tileWidth ?: context.rules.tileWidth)
+        val th = max(1, observation?.tileHeight ?: context.rules.tileHeight)
+        val bucketPxX = (tw * 8).toDouble()
+        val bucketPxY = (th * 8).toDouble()
+        var extraXor = 0L
+        var extraCount = 0
+        val seen = HashSet<Long>(8)
+        if (observation != null) {
+            val defs = context.unitDefinitions
+            for (u in observation.units) {
+                if (!u.alive || !isActiveHostilePlayer(context, observation, u.ownerPlayerId)) continue
+                if (defs[u.typeId]?.building != null) {
+                    val key = (floor(u.position.x / bucketPxX).toLong() shl 32) xor
+                        (floor(u.position.y / bucketPxY).toLong() and 0xffffffffL)
+                    if (seen.add(key)) {
+                        extraXor = extraXor xor (key * -7046029254386353131L)
+                        extraCount++
+                    }
+                }
+            }
+        }
+        for (pos in extraActiveHostileAnchors) {
+            val key = (floor(pos.x / bucketPxX).toLong() shl 32) xor
+                (floor(pos.y / bucketPxY).toLong() and 0xffffffffL)
+            if (seen.add(key)) {
+                extraXor = extraXor xor (key * -7046029254386353131L)
+                extraCount++
+            }
+        }
+        hash = hash * 31 + extraCount
+        hash = hash * 31 + (extraXor xor (extraXor ushr 32)).toInt()
+        return hash
+    }
+}
 
 /**
  * Coarse strategic combat movement domain used by Phase IX skirmish AI (`ADR-019` / `SPEC §3.1`).
@@ -216,21 +362,51 @@ data class AiDomainProfile(
     val allowOffensiveLandProduction: Boolean,
     val allowSeaFactory: Boolean,
     val domainWeights: Map<AiCombatDomain, Double>,
+    val theatreConnectivity: AiTheatreConnectivity = if (hasLandRouteToAnyEnemySpawn) {
+        AiTheatreConnectivity.ALL_LAND_CONNECTED
+    } else {
+        AiTheatreConnectivity.ALL_CROSS_SEA
+    },
 ) {
+    val hasCrossSeaActiveEnemy: Boolean
+        get() = theatreConnectivity != AiTheatreConnectivity.ALL_LAND_CONNECTED
+
     fun weightFor(domain: AiCombatDomain): Double = domainWeights[domain] ?: 0.0
 
     companion object {
         const val DEFAULT_COASTAL_SCAN_RADIUS_TILES: Int = 28
+        const val MAX_DYNAMIC_COASTAL_SCAN_RADIUS_TILES: Int = 72
+        private const val WIDE_MAIN_SEA_SPAN_CELLS: Int = 12
+        private const val FLANK_WIDE_MAIN_SEA_SPAN_CELLS: Int = 10
 
         /**
-         * Analyzes land/island connectivity and coastal navigable water around [anchorOverrides]
+         * Scales coastal water detection radius dynamically to map size so large maritime maps
+         * (e.g. `270x80` maps where spawns sit `32–42` tiles inland from the coast) reliably discover
+         * navigable main water once explored, while compact `<= 56`-tile maps keep their tight `28`-tile
+         * coastal horizon (`ENG-P025-002` / `SPEC §2.2`).
+         */
+        fun computeDynamicCoastalScanRadius(widthTiles: Int, heightTiles: Int): Int {
+            val mapExtent = max(widthTiles, heightTiles)
+            if (mapExtent <= 0) return DEFAULT_COASTAL_SCAN_RADIUS_TILES
+            return max(DEFAULT_COASTAL_SCAN_RADIUS_TILES, min(MAX_DYNAMIC_COASTAL_SCAN_RADIUS_TILES, mapExtent / 2))
+                .coerceAtMost(mapExtent)
+        }
+
+        /**
+         * Analyzes active-hostile land/island connectivity and coastal navigable water around [anchorOverrides]
          * (or [context]'s own static spawn points when [anchorOverrides] is empty).
+         *
+         * When [observation] is supplied, eliminated hostile seats (`MatchPlayerStatus.ELIMINATED`)
+         * are excluded and visible/remembered hostile buildings are merged via [AiActiveHostileAnchors]
+         * (`ENG-P025-009` / `ADR-019`).
          */
         fun analyze(
             context: AiMatchContext,
             anchorOverrides: List<Position> = emptyList(),
             minMainWaterCells: Int = WaterBodyAssessment.DEFAULT_MIN_MAIN_WATER_CELLS,
-            coastalScanRadiusTiles: Int = DEFAULT_COASTAL_SCAN_RADIUS_TILES,
+            coastalScanRadiusTiles: Int = -1,
+            observation: PlayerObservation? = null,
+            extraActiveHostileAnchors: Collection<Position> = emptyList(),
         ): AiDomainProfile {
             val landTerrain = context.navigationTerrain(MovementType.LAND)
             val waterTerrain = context.navigationTerrain(MovementType.WATER)
@@ -238,6 +414,11 @@ data class AiDomainProfile(
             val h = landTerrain.heightTiles
             val tw = max(1, landTerrain.tileWidth)
             val th = max(1, landTerrain.tileHeight)
+            val effectiveCoastalRadius = if (coastalScanRadiusTiles > 0) {
+                coastalScanRadiusTiles
+            } else {
+                computeDynamicCoastalScanRadius(w, h)
+            }
 
             val ownWorldAnchors = anchorOverrides.ifEmpty {
                 context.initialSpawnPointsByPlayer[context.playerId].orEmpty()
@@ -245,11 +426,11 @@ data class AiDomainProfile(
                 listOf(Position((w * tw) * 0.5, (h * th) * 0.5))
             }
 
-            val hostileWorldAnchors = buildList {
-                for ((pid, pts) in context.initialSpawnPointsByPlayer) {
-                    if (context.isHostile(pid)) addAll(pts)
-                }
-            }
+            val hostileWorldAnchors = AiActiveHostileAnchors.activeHostileAnchors(
+                context = context,
+                observation = observation,
+                extraActiveHostileAnchors = extraActiveHostileAnchors,
+            )
 
             val ownLandCells = ownWorldAnchors.mapNotNull { pos ->
                 nearestPassableTile(landTerrain, worldToCol(pos.x, tw, w), worldToRow(pos.y, th, h), maxRing = 5)
@@ -258,29 +439,22 @@ data class AiDomainProfile(
                 nearestPassableTile(landTerrain, worldToCol(pos.x, tw, w), worldToRow(pos.y, th, h), maxRing = 5)
             }
             val hostileWaterCells = hostileWorldAnchors.mapNotNull { pos ->
-                nearestKnownPassableWaterTile(waterTerrain, worldToCol(pos.x, tw, w), worldToRow(pos.y, th, h), maxRing = 18)
-            }
-
-            val hasLandRoute = if (hostileLandCells.isEmpty()) {
-                // If map lacks static hostile spawn markers, treat land as connected unless our base sits on a small closed island.
-                ownLandCells.isEmpty() || !isEnclosedSmallLandIsland(landTerrain, ownLandCells)
-            } else {
-                ownLandCells.any { (sc, sr) ->
-                    hostileLandCells.any { (gc, gr) ->
-                        landTerrain.isConnected(sc, sr, gc, gr, 1) &&
-                            !landTerrain.isClosedKnownIslandToFogTarget(sc, sr, gc, gr)
-                    }
-                }
+                nearestKnownPassableWaterTile(
+                    waterTerrain,
+                    worldToCol(pos.x, tw, w),
+                    worldToRow(pos.y, th, h),
+                    maxRing = min(36, max(18, max(w, h) / 4)),
+                )
             }
 
             val pocketCache = KnownWaterPocketCache(waterTerrain, hostileWaterCells)
             for (anchor in ownWorldAnchors) {
                 val ac = worldToCol(anchor.x, tw, w)
                 val ar = worldToRow(anchor.y, th, h)
-                val rMin = max(0, ar - coastalScanRadiusTiles)
-                val rMax = min(h - 1, ar + coastalScanRadiusTiles)
-                val cMin = max(0, ac - coastalScanRadiusTiles)
-                val cMax = min(w - 1, ac + coastalScanRadiusTiles)
+                val rMin = max(0, ar - effectiveCoastalRadius)
+                val rMax = min(h - 1, ar + effectiveCoastalRadius)
+                val cMin = max(0, ac - effectiveCoastalRadius)
+                val cMax = min(w - 1, ac + effectiveCoastalRadius)
                 for (r in rMin..rMax) {
                     for (c in cMin..cMax) {
                         if (waterTerrain.isUnknownCell(c, r) || waterTerrain.isBlocked(c, r)) continue
@@ -300,6 +474,70 @@ data class AiDomainProfile(
                 }
             }
             val hasNavigableWater = navigableComponents.isNotEmpty()
+
+            val theatreConnectivity: AiTheatreConnectivity
+            val hasLandRoute: Boolean
+            if (hostileLandCells.isEmpty()) {
+                // If map lacks active hostile anchors, treat land as connected unless our base sits on a small closed island.
+                val connected = ownLandCells.isEmpty() || !isEnclosedSmallLandIsland(landTerrain, ownLandCells)
+                hasLandRoute = connected
+                theatreConnectivity = if (connected) {
+                    AiTheatreConnectivity.ALL_LAND_CONNECTED
+                } else {
+                    AiTheatreConnectivity.ALL_CROSS_SEA
+                }
+            } else {
+                val strictKnownReaches = ownLandCells.map { (sc, sr) ->
+                    computeStrictKnownLandReach(landTerrain, sc, sr)
+                }
+                var anyLandConnected = false
+                var anyCrossSea = false
+                for ((gc, gr) in hostileLandCells) {
+                    val goalIdx = gr * w + gc
+                    var anchorLandConnected = false
+                    for (ownIdx in ownLandCells.indices) {
+                        val (sc, sr) = ownLandCells[ownIdx]
+                        if (!landTerrain.isConnected(sc, sr, gc, gr, 1)) continue
+                        val reach = strictKnownReaches[ownIdx]
+                        if (reach.visited[goalIdx]) {
+                            anchorLandConnected = true
+                            break
+                        }
+                        if (!reach.touchesUnknown) {
+                            // Own known landmass is 100% enclosed without reaching `(gc, gr)` — provably disconnected
+                            // even when `(gc, gr)` itself was revealed by shared allied vision.
+                            continue
+                        }
+                        if (landTerrain.isClosedKnownIslandToFogTarget(sc, sr, gc, gr)) continue
+                        if (hasNavigableWater && isBlockedByKnownSeaBarrier(
+                                landTerrain = landTerrain,
+                                waterTerrain = waterTerrain,
+                                pocketCache = pocketCache,
+                                minMainWaterCells = minMainWaterCells,
+                                sc = sc,
+                                sr = sr,
+                                gc = gc,
+                                gr = gr,
+                            )
+                        ) {
+                            continue
+                        }
+                        anchorLandConnected = true
+                        break
+                    }
+                    if (anchorLandConnected) {
+                        anyLandConnected = true
+                    } else {
+                        anyCrossSea = true
+                    }
+                }
+                hasLandRoute = anyLandConnected
+                theatreConnectivity = when {
+                    anyLandConnected && anyCrossSea -> AiTheatreConnectivity.MIXED_LAND_AND_SEA
+                    anyLandConnected -> AiTheatreConnectivity.ALL_LAND_CONNECTED
+                    else -> AiTheatreConnectivity.ALL_CROSS_SEA
+                }
+            }
 
             // Lazily query OVER_CLIFF terrain only when neither direct land route nor navigable water exists
             // (avoids allocating a 350x350 OVER_CLIFF PlanningTerrain & clearance field on standard land/island maps).
@@ -372,6 +610,7 @@ data class AiDomainProfile(
                 allowOffensiveLandProduction = allowOffensiveLand,
                 allowSeaFactory = allowSeaFactory,
                 domainWeights = Collections.unmodifiableMap(normalized),
+                theatreConnectivity = theatreConnectivity,
             )
         }
 
@@ -441,6 +680,150 @@ data class AiDomainProfile(
                 }
             }
             return null
+        }
+
+        private class StrictKnownLandReach(
+            val visited: BooleanArray,
+            val touchesUnknown: Boolean,
+        )
+
+        /**
+         * Primitive zero-boxing BFS strictly over known passable land (`!isUnknownCell && !isBlocked`).
+         * Determines in O(known land) both whether `(gc, gr)` is provably land-connected without crossing
+         * fog AND whether the own known landmass touches any unexplored fog frontier at all.
+         */
+        private fun computeStrictKnownLandReach(
+            landTerrain: AuthorizedNavigationTerrain,
+            sc: Int,
+            sr: Int,
+        ): StrictKnownLandReach {
+            val w = landTerrain.widthTiles
+            val h = landTerrain.heightTiles
+            if (w <= 0 || h <= 0) {
+                return StrictKnownLandReach(BooleanArray(0), touchesUnknown = true)
+            }
+            val total = w * h
+            val visited = BooleanArray(total)
+            if (sc !in 0 until w || sr !in 0 until h) {
+                return StrictKnownLandReach(visited, touchesUnknown = true)
+            }
+            if (landTerrain.isUnknownCell(sc, sr) || landTerrain.isBlocked(sc, sr)) {
+                return StrictKnownLandReach(visited, touchesUnknown = true)
+            }
+            val queue = IntArray(total)
+            var head = 0
+            var tail = 0
+            val startIdx = sr * w + sc
+            visited[startIdx] = true
+            queue[tail++] = startIdx
+            var touchesUnknown = false
+            while (head < tail) {
+                val cur = queue[head++]
+                val cc = cur % w
+                val cr = cur / w
+                for (d in 0 until 4) {
+                    val nc = cc + DX[d]
+                    val nr = cr + DY[d]
+                    if (nc !in 0 until w || nr !in 0 until h) continue
+                    if (landTerrain.isUnknownCell(nc, nr)) {
+                        touchesUnknown = true
+                        continue
+                    }
+                    if (landTerrain.isBlocked(nc, nr)) continue
+                    val nIdx = nr * w + nc
+                    if (!visited[nIdx]) {
+                        visited[nIdx] = true
+                        queue[tail++] = nIdx
+                    }
+                }
+            }
+            return StrictKnownLandReach(visited, touchesUnknown)
+        }
+
+        /**
+         * Fog-safe anti-false-land-link heuristic (`ENG-P025-002` + `ENG-P025-009` / `SPEC §2.8`):
+         * Invoked ONLY when `(sc, sr)` and `(gc, gr)` are NOT strictly known-land connected (so any
+         * optimistic land path must route through unexplored fog). Never skips merely because `(gc, gr)`
+         * itself was illuminated by shared allied vision or an earlier scout.
+         *
+         * Returns `true` when the main corridor and perpendicular flanking rays all either:
+         * - enter unexplored fog across a contiguous stretch of known navigable main sea, OR
+         * - cross a wide contiguous span (`>= 12` tiles main / `>= 10` tiles flank) of known navigable
+         *   main sea before stepping onto far-shore land (protecting narrow ~5-tile rivers & land bridges).
+         */
+        private fun isBlockedByKnownSeaBarrier(
+            landTerrain: AuthorizedNavigationTerrain,
+            waterTerrain: AuthorizedNavigationTerrain,
+            pocketCache: KnownWaterPocketCache,
+            minMainWaterCells: Int,
+            sc: Int,
+            sr: Int,
+            gc: Int,
+            gr: Int,
+        ): Boolean {
+            val w = landTerrain.widthTiles
+            val h = landTerrain.heightTiles
+            val dx = gc - sc
+            val dy = gr - sr
+            val dist = kotlin.math.hypot(dx.toDouble(), dy.toDouble())
+            if (dist < 12.0) return false
+
+            fun rayBlockedByMainSea(tc: Int, tr: Int, minFogWaterCells: Int, minSpanWaterCells: Int): Boolean {
+                val steps = max(kotlin.math.abs(tc - sc), kotlin.math.abs(tr - sr))
+                if (steps <= 0) return false
+                var knownMainWaterCount = 0
+                var inMainWater = false
+                var crossedWideMainSea = false
+                for (i in 1..steps) {
+                    val c = sc + ((tc - sc) * i) / steps
+                    val r = sr + ((tr - sr) * i) / steps
+                    if (c !in 0 until w || r !in 0 until h) break
+                    if (waterTerrain.isUnknownCell(c, r)) {
+                        if (inMainWater && knownMainWaterCount >= minFogWaterCells) {
+                            return true
+                        }
+                        break
+                    }
+                    if (!waterTerrain.isBlocked(c, r)) {
+                        if (pocketCache.assess(c, r).isNavigableMainWater(minMainWaterCells)) {
+                            knownMainWaterCount++
+                            inMainWater = true
+                        }
+                    } else if (!landTerrain.isBlocked(c, r)) {
+                        // Stepping onto known land:
+                        // - narrow 5-tile river -> known far bank -> knownMainWaterCount < minSpanWaterCells -> resets cleanly;
+                        // - wide ocean (>= 12 tiles) -> known far shore / mid-sea island -> latches crossedWideMainSea.
+                        if (inMainWater && knownMainWaterCount >= minSpanWaterCells) {
+                            crossedWideMainSea = true
+                        }
+                        inMainWater = false
+                        knownMainWaterCount = 0
+                    }
+                }
+                return crossedWideMainSea || (inMainWater && knownMainWaterCount >= minSpanWaterCells)
+            }
+
+            if (!rayBlockedByMainSea(gc, gr, minFogWaterCells = 4, minSpanWaterCells = WIDE_MAIN_SEA_SPAN_CELLS)) {
+                return false
+            }
+
+            // Verify flanking rays aimed at enemy depth (offset perpendicular to the corridor) also cross
+            // known navigable main sea — immune to shared vision lighting the far shore or mid-sea islands.
+            val perpX = -dy / dist
+            val perpY = dx / dist
+            val flankOffset = min(14.0, max(6.0, dist * 0.20))
+            var checkedFlanks = 0
+            for (sign in intArrayOf(-1, 1)) {
+                val fc = (gc + perpX * flankOffset * sign).toInt().coerceIn(0, w - 1)
+                val fr = (gr + perpY * flankOffset * sign).toInt().coerceIn(0, h - 1)
+                if (kotlin.math.abs(fc - gc) + kotlin.math.abs(fr - gr) < 3) continue
+                if (kotlin.math.abs(fc - sc) + kotlin.math.abs(fr - sr) < 8) continue
+                checkedFlanks++
+                if (!rayBlockedByMainSea(fc, fr, minFogWaterCells = 3, minSpanWaterCells = FLANK_WIDE_MAIN_SEA_SPAN_CELLS)) {
+                    return false
+                }
+            }
+            return checkedFlanks > 0 || rayBlockedByMainSea(gc, gr, minFogWaterCells = 6, minSpanWaterCells = WIDE_MAIN_SEA_SPAN_CELLS)
         }
 
         private fun isEnclosedSmallLandIsland(

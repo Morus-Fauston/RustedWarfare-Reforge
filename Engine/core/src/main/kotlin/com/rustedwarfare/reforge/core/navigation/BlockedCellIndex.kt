@@ -26,12 +26,8 @@ internal class BlockedCellIndex(private val width: Int, private val cells: Boole
     fun anyPrim(firstColumn: Int, lastColumn: Int, firstRow: Int, lastRow: Int,
                 predicate: IntCellPredicate): Boolean {
         if (firstColumn > lastColumn || firstRow > lastRow) return false
-        val area = (lastColumn.toLong() - firstColumn + 1) * (lastRow.toLong() - firstRow + 1)
-        if (area <= 16) {
-            for (row in firstRow..lastRow) for (column in firstColumn..lastColumn) {
-                if (cells[row * width + column] && predicate.test(column, row)) return true
-            }
-            return false
+        if (firstColumn == lastColumn && firstRow == lastRow) {
+            return cells[firstRow * width + firstColumn] && predicate.test(firstColumn, firstRow)
         }
         if (count == 0) return false
         val occupied = words
@@ -41,14 +37,23 @@ internal class BlockedCellIndex(private val width: Int, private val cells: Boole
             val last = origin + lastColumn
             val firstWord = first ushr 6
             val lastWord = last ushr 6
-            for (word in firstWord..lastWord) {
-                var bits = occupied[word]
-                if (word == firstWord) bits = bits and (-1L shl (first and 63))
-                if (word == lastWord) bits = bits and (-1L ushr (63 - (last and 63)))
+            if (firstWord == lastWord) {
+                var bits = occupied[firstWord] and (-1L shl (first and 63)) and (-1L ushr (63 - (last and 63)))
                 while (bits != 0L) {
-                    val column = (word shl 6) + java.lang.Long.numberOfTrailingZeros(bits) - origin
+                    val column = (firstWord shl 6) + java.lang.Long.numberOfTrailingZeros(bits) - origin
                     if (predicate.test(column, row)) return true
                     bits = bits and (bits - 1)
+                }
+            } else {
+                for (word in firstWord..lastWord) {
+                    var bits = occupied[word]
+                    if (word == firstWord) bits = bits and (-1L shl (first and 63))
+                    if (word == lastWord) bits = bits and (-1L ushr (63 - (last and 63)))
+                    while (bits != 0L) {
+                        val column = (word shl 6) + java.lang.Long.numberOfTrailingZeros(bits) - origin
+                        if (predicate.test(column, row)) return true
+                        bits = bits and (bits - 1)
+                    }
                 }
             }
         }

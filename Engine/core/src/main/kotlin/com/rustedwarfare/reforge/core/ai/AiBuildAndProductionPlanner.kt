@@ -12,7 +12,19 @@ data class AiTacticalProductionHints(
     val enemySubThreatWeight: Double = 0.0,
     val preferredCounterDomain: AiCombatDomain? = null,
     val primaryFrontTarget: Position? = null,
+    val rememberedHostileBuildingAnchors: List<Pair<Position, String?>> = emptyList(),
 ) {
+    fun activeRememberedHostileBuildingPositions(
+        context: AiMatchContext,
+        observation: PlayerObservation?,
+    ): List<Position> = rememberedHostileBuildingAnchors.mapNotNull { (pos, ownerId) ->
+        if (ownerId == null || AiActiveHostileAnchors.isActiveHostilePlayer(context, observation, ownerId)) {
+            pos
+        } else {
+            null
+        }
+    }
+
     companion object {
         val NONE = AiTacticalProductionHints()
     }

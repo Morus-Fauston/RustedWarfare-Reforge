@@ -205,7 +205,7 @@ class AiPlacementAdvisor(
         )
         val spacedBuildingHaloCells = passCache?.spacedBuildingHaloCells ?: collectExistingBuildingBufferCells(context, observation)
 
-        val resolvedThreat = threatDirectionTarget ?: nearestHostileSpawn(context, baseAnchor)
+        val resolvedThreat = threatDirectionTarget ?: nearestHostileSpawn(context, observation, baseAnchor)
         val (dirX, dirY) = unitDirectionOrZero(baseAnchor, resolvedThreat)
 
         val anchorCol = AiDomainProfile.worldToCol(baseAnchor.x, tw, w)
@@ -215,20 +215,24 @@ class AiPlacementAdvisor(
         val waterPocketCache = if (isWaterBuilding) {
             if (passCache != null) {
                 passCache.waterPocketCache ?: run {
-                    val hostileWaterCells = passCache.hostileWaterCells ?: resolveHostileWaterSeeds(context, waterTerrain, tw, th, w, h).also {
+                    val hostileWaterCells = passCache.hostileWaterCells ?: resolveHostileWaterSeeds(context, observation, waterTerrain, tw, th, w, h).also {
                         passCache.hostileWaterCells = it
                     }
                     KnownWaterPocketCache(waterTerrain, hostileWaterCells).also { passCache.waterPocketCache = it }
                 }
             } else {
-                KnownWaterPocketCache(waterTerrain, resolveHostileWaterSeeds(context, waterTerrain, tw, th, w, h))
+                KnownWaterPocketCache(waterTerrain, resolveHostileWaterSeeds(context, observation, waterTerrain, tw, th, w, h))
             }
         } else null
         val pureLandBuilderShoreOrigin: Pair<Int, Int>? = if (isWaterBuilding) {
             resolvePureLandConstructorOrigin(context, observation, landTerrain, constructorUnitIds, anchorCol, anchorRow)
         } else null
 
-        val maxRing = if (isWaterBuilding) max(config.maxSearchRingTiles, 30) else config.maxSearchRingTiles
+        val maxRing = if (isWaterBuilding) {
+            max(config.maxSearchRingTiles, min(72, max(30, max(w, h) / 2)))
+        } else {
+            config.maxSearchRingTiles
+        }
         val minRing = when (role) {
             AiPlacementRole.DEFENSE_OR_REPAIR -> 3
             AiPlacementRole.FACTORY -> 2
@@ -250,7 +254,7 @@ class AiPlacementAdvisor(
         var previewEvaluations = 0
         var validCandidates = 0
         val isLargeMap = max(w, h) > 128
-        val maxPreviewEvaluations = if (isLargeMap) (if (isWaterBuilding) 100 else 80) else Int.MAX_VALUE
+        val maxPreviewEvaluations = if (isLargeMap) (if (isWaterBuilding) 160 else 80) else Int.MAX_VALUE
         val maxFootprintExtent = max(
             max(abs(bld.placementFootprint.left), abs(bld.placementFootprint.right)),
             max(abs(bld.placementFootprint.top), abs(bld.placementFootprint.bottom)),
@@ -445,11 +449,7 @@ class AiPlacementAdvisor(
         if (tw <= 0 || th <= 0) return emptyList()
 
         val humanAllyAnchors = resolveHumanAllyAnchors(context, observation)
-        val hostileAnchors = buildList {
-            for ((pid, pts) in context.initialSpawnPointsByPlayer) {
-                if (context.isHostile(pid)) addAll(pts)
-            }
-        }
+        val hostileAnchors = AiActiveHostileAnchors.activeHostileAnchors(context, observation)
         val visibleArmedHostiles = observation.units.filter { u ->
             u.alive && context.isHostile(u.ownerPlayerId) &&
                 (context.unitIntrospections[u.typeId]?.canAttackUnits == true)
@@ -537,7 +537,7 @@ class AiPlacementAdvisor(
         val h = observation.mapHeightTiles
         val tw = max(1, observation.tileWidth)
         val th = max(1, observation.tileHeight)
-        val target = threatTarget ?: nearestHostileSpawn(context, factoryPosition)
+        val target = threatTarget ?: nearestHostileSpawn(context, observation, factoryPosition)
         val (rawDx, rawDy) = unitDirectionOrDefault(factoryPosition, target, defaultX = 0.0, defaultY = 1.0)
         // Ground/naval units spawn at `(factory.x, factory.y + 5.0)` and must separate SOUTH from the building footprint
         // (`BuildingOverlapEscape`). Keep non-air factory rallies in the southern half-plane so SE/E bases never rally north into their own factory!
@@ -942,6 +942,7 @@ class AiPlacementAdvisor(
 
     private fun resolveHostileWaterSeeds(
         context: AiMatchContext,
+        observation: PlayerObservation,
         waterTerrain: AuthorizedNavigationTerrain,
         tw: Int,
         th: Int,
@@ -949,13 +950,11 @@ class AiPlacementAdvisor(
         h: Int,
     ): List<Pair<Int, Int>> {
         val out = ArrayList<Pair<Int, Int>>()
-        for ((pid, pts) in context.initialSpawnPointsByPlayer) {
-            if (!context.isHostile(pid)) continue
-            for (pt in pts) {
-                val c = AiDomainProfile.worldToCol(pt.x, tw, w)
-                val r = AiDomainProfile.worldToRow(pt.y, th, h)
-                AiDomainProfile.nearestKnownPassableWaterTile(waterTerrain, c, r, maxRing = 16)?.let(out::add)
-            }
+        val maxHostileRing = min(36, max(16, max(w, h) / 4))
+        for (pt in AiActiveHostileAnchors.activeHostileAnchors(context, observation)) {
+            val c = AiDomainProfile.worldToCol(pt.x, tw, w)
+            val r = AiDomainProfile.worldToRow(pt.y, th, h)
+            AiDomainProfile.nearestKnownPassableWaterTile(waterTerrain, c, r, maxRing = maxHostileRing)?.let(out::add)
         }
         return out
     }
@@ -984,19 +983,20 @@ class AiPlacementAdvisor(
         else -> AiPlacementRole.GENERAL_BUILDING
     }
 
-    private fun nearestHostileSpawn(context: AiMatchContext, reference: Position): Position? {
+    private fun nearestHostileSpawn(
+        context: AiMatchContext,
+        observation: PlayerObservation,
+        reference: Position,
+    ): Position? {
         var best: Position? = null
         var bestDistSq = Double.POSITIVE_INFINITY
-        for ((pid, pts) in context.initialSpawnPointsByPlayer) {
-            if (!context.isHostile(pid)) continue
-            for (pt in pts) {
-                val dx = pt.x - reference.x
-                val dy = pt.y - reference.y
-                val d2 = dx * dx + dy * dy
-                if (d2 < bestDistSq) {
-                    bestDistSq = d2
-                    best = pt
-                }
+        for (pt in AiActiveHostileAnchors.activeHostileAnchors(context, observation)) {
+            val dx = pt.x - reference.x
+            val dy = pt.y - reference.y
+            val d2 = dx * dx + dy * dy
+            if (d2 < bestDistSq) {
+                bestDistSq = d2
+                best = pt
             }
         }
         return best

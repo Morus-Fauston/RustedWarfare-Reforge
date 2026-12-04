@@ -35,7 +35,7 @@ if defined ORIG_ARG (
 ) else (
   echo [RustedWarfare-Reforge] Original assets: none - public placeholder portable build
 )
-python -B "%SCRIPT_DIR%package_portable_windows.py" --repo "%TARGET_REPO%" %ORIG_ARG% --zip --smoke-test%EXTRA_ARGS%
+python -B "%SCRIPT_DIR%package_portable_windows.py" --repo "%TARGET_REPO%" %ORIG_ARG% --smoke-test%EXTRA_ARGS%
 set EXIT_CODE=%ERRORLEVEL%
 if not %EXIT_CODE%==0 (
   echo [FAILED] Portable build failed, exit code: %EXIT_CODE%

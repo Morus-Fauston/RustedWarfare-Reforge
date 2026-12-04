@@ -46,7 +46,7 @@ internal class AiFactoryProductionDirector(
         domainOverride: AiDomainProfile? = null,
         hints: AiTacticalProductionHints = AiTacticalProductionHints.NONE,
         unitPartition: AiStepUnitPartition? = null,
-        resolveDomainProfile: (AiMatchContext, AiRosterIndex, Long, Position) -> AiDomainProfile,
+        resolveDomainProfile: (AiMatchContext, AiRosterIndex, PlayerObservation, Position, Collection<Position>) -> AiDomainProfile,
     ): AiStepExecutionContext? {
         val defs = context.unitDefinitions
         val partition = unitPartition ?: fallbackUnitPartition.also { it.populate(context, roster, observation) }
@@ -64,7 +64,13 @@ internal class AiFactoryProductionDirector(
 
         val budget = budgetOverride ?: AiEconomyBudget.evaluate(context, roster, profile, observation)
         val homeAnchor = reachability.resolveHomeAnchor(context, roster, partition)
-        val domainProfile = domainOverride ?: resolveDomainProfile(context, roster, observation.stepIndex, homeAnchor)
+        val domainProfile = domainOverride ?: resolveDomainProfile(
+            context,
+            roster,
+            observation,
+            homeAnchor,
+            hints.activeRememberedHostileBuildingPositions(context, observation),
+        )
 
         val factoryQueuesById = observation.factoryQueues.associateBy { it.factoryId }
         val upgradingIds = observation.upgradeQueues.filter { it.items.isNotEmpty() }.mapTo(HashSet()) { it.unitId }
@@ -99,7 +105,9 @@ internal class AiFactoryProductionDirector(
         }
 
         // 2. Domain-weighted combat unit production across completed factories
-        // Reserve savings window when an un-upgraded extractor is ready to step up (`T1 -> T2`) and we already have baseline defense units
+        // Reserve savings window when an un-upgraded extractor is ready to step up (`T1 -> T2`) or when a
+        // pure cross-sea theatre still needs its first SEA/AIR factory (`ENG-P025-009`), so frequent 1.5s
+        // unit production cannot perpetually drain cash below `factoryPrice + emergencyReserveCredits`.
         val extractorUpgradeSavingFloor: Double = computeExtractorUpgradeSavingFloor(
             context = context,
             roster = roster,
@@ -109,6 +117,17 @@ internal class AiFactoryProductionDirector(
             forBuildingExpansion = false,
             plannedOrLiveExtractorCount = 0,
         )
+        val crossSeaFactorySavingFloor: Double = computeCrossSeaFactorySavingFloor(
+            context = context,
+            roster = roster,
+            profile = profile,
+            domainProfile = domainProfile,
+            observation = observation,
+            budget = budget,
+            homeAnchor = homeAnchor,
+            liveBuilderCount = liveBuilderCount,
+        )
+        val productionSavingFloor: Double = max(extractorUpgradeSavingFloor, crossSeaFactorySavingFloor)
         val maxQueueDepth = when {
             budget.isHighFundsSurplus -> profile.highFundsFactoryQueueDepth
             budget.unreservedCredits >= 2_600.0 -> profile.maxFactoryQueueDepth
@@ -131,6 +150,7 @@ internal class AiFactoryProductionDirector(
         var ownLiveCombatCount = 0
         var ownLongRangeSiegeCount = 0
         var ownNavalCombatCount = 0
+        var ownAirCombatCount = 0
         val ownAlive = partition.ownAlive
         for (i in 0 until ownAlive.size) {
             val u = ownAlive[i]
@@ -139,6 +159,8 @@ internal class AiFactoryProductionDirector(
                 ownLiveCombatCount += 1
                 if (e.domain == AiCombatDomain.NAVAL) {
                     ownNavalCombatCount += 1
+                } else if (e.domain == AiCombatDomain.AIR) {
+                    ownAirCombatCount += 1
                 }
                 if (e.introspection.effectiveMaxAttackRange >= 245.0) {
                     ownLongRangeSiegeCount += 1
@@ -147,6 +169,10 @@ internal class AiFactoryProductionDirector(
         }
         val hasCompletedAirFactory = ownCompletedFactories.any { fac ->
             roster.factoryEntry(fac.typeId)?.category == AiFactoryCategory.AIR
+        }
+        val hasCompletedUpgradedAirFactory = ownCompletedFactories.any { f ->
+            val r = roster.factoryEntry(f.typeId)
+            r?.category == AiFactoryCategory.AIR && ((r.upgradeDepth > 0) || r.tier.level >= 2)
         }
         var activeProducingFactoryCount = observation.factoryQueues.count { it.items.isNotEmpty() }
         // Sort upgraded T2+ factories ahead of T1 factories when idle, and rotate within each tier so $350 T1 spam
@@ -158,11 +184,16 @@ internal class AiFactoryProductionDirector(
         val rotatedFactories = cursorRotated.sortedByDescending { fac ->
             val role = roster.factoryEntry(fac.typeId)
             val tierScore = if ((role?.upgradeDepth ?: 0) > 0 || (role?.tier?.level ?: 1) >= 2) 2 else 0
-            // On cross-sea maps, once naval supremacy (>= 4 ships) is established, prioritize AIR factories to hit inland bases
+            // On cross-sea maps, once naval supremacy (>= 4 ships) is established, prioritize AIR factories to hit inland bases;
+            // conversely, once air force (>= 5 aircraft) is established while naval force is depleted (< 2 ships), boost SEA
+            // factories so enemy submarines never stalemate an air-heavy fleet.
             val crossSeaAirBoost = if (!domainProfile.hasLandRouteToAnyEnemySpawn && ownNavalCombatCount >= 4 &&
                 role?.category == AiFactoryCategory.AIR
             ) 4 else 0
-            tierScore + crossSeaAirBoost
+            val crossSeaNavalRecoveryBoost = if (!domainProfile.hasLandRouteToAnyEnemySpawn && ownAirCombatCount >= 5 &&
+                ownNavalCombatCount < 2 && role?.category == AiFactoryCategory.SEA
+            ) 4 else 0
+            tierScore + crossSeaAirBoost + crossSeaNavalRecoveryBoost
         }
 
         val anyCompletedUpgradedFactory = ownCompletedFactories.any { fac ->
@@ -190,9 +221,17 @@ internal class AiFactoryProductionDirector(
                 continue
             }
             // Once a T2+ factory is online and we already field >= 4 combat units, keep upgradeable T1 factories
-            // from draining cash below $2,100 on short-range T1 fodder so T2+ factories & P4 T2 upgrades stay funded!
+            // from draining cash below $2,100 on short-range T1 fodder so T2+ factories & P4 T2 upgrades stay funded —
+            // EXCEPT never starve a newly completed T1 SEA factory before opening naval presence (`ownNavalCombatCount < 3`)
+            // while no upgraded AIR factory is already carrying the cross-sea air assault!
+            val isOpeningMaritimeDomainFactory =
+                facRole?.category == AiFactoryCategory.SEA && (
+                    (ownNavalCombatCount < 3 && !hasCompletedUpgradedAirFactory) ||
+                        (!domainProfile.hasLandRouteToAnyEnemySpawn && ownAirCombatCount >= 5 && ownNavalCombatCount < 2)
+                    )
             val canThisFactoryUpgrade = selectBestForwardUpgrade(roster, fac.typeId, profile.maxTechTier) != null
-            if (!isUpgradedFactory && canThisFactoryUpgrade && anyCompletedUpgradedFactory && ownLiveCombatCount >= 4 &&
+            if (!isUpgradedFactory && !isOpeningMaritimeDomainFactory && canThisFactoryUpgrade &&
+                anyCompletedUpgradedFactory && ownLiveCombatCount >= 4 &&
                 !budget.isHighFundsSurplus && budget.unreservedCredits < 2_100.0
             ) {
                 continue
@@ -219,8 +258,8 @@ internal class AiFactoryProductionDirector(
                     break
                 }
 
-                if (extractorUpgradeSavingFloor > 0.0 &&
-                    budget.unreservedCredits - desired.introspection.cost.toDouble() < extractorUpgradeSavingFloor
+                if (productionSavingFloor > 0.0 &&
+                    budget.unreservedCredits - desired.introspection.cost.toDouble() < productionSavingFloor
                 ) {
                     if (isUpgradedFactory) stalledSavingForUpgradedUnit = true
                     break
@@ -637,6 +676,93 @@ internal class AiFactoryProductionDirector(
         }
         reservedNextProductByFactoryId[factoryId] = HeldProductReservation(chosen.unitId, observation.stepIndex)
         return chosen
+    }
+
+    /**
+     * Protects cash accumulation for the first SEA and AIR factories in an [AiTheatreConnectivity.ALL_CROSS_SEA]
+     * theatre (`ENG-P025-009`), preventing medium-cadence unit production (e.g. `$450` hovertanks or ships every 1.5s)
+     * from perpetually draining cash below `factoryPrice + emergencyReserveCredits` on EASY/NORMAL economies.
+     */
+    private fun computeCrossSeaFactorySavingFloor(
+        context: AiMatchContext,
+        roster: AiRosterIndex,
+        profile: BasicAiProfile,
+        domainProfile: AiDomainProfile,
+        observation: PlayerObservation,
+        budget: AiEconomyBudget,
+        homeAnchor: Position,
+        liveBuilderCount: Int,
+    ): Double {
+        if (budget.isInfiniteBypass || budget.isHighFundsSurplus || liveBuilderCount <= 0) return 0.0
+        if (domainProfile.theatreConnectivity != AiTheatreConnectivity.ALL_CROSS_SEA) return 0.0
+
+        var hasSea = false
+        var hasAir = false
+        var hasLandOrMech = false
+        var ownCombatCount = 0
+        for (u in observation.units) {
+            if (!u.alive || u.ownerPlayerId != context.playerId) continue
+            when (roster.factoryEntry(u.typeId)?.category) {
+                AiFactoryCategory.SEA -> hasSea = true
+                AiFactoryCategory.AIR -> hasAir = true
+                AiFactoryCategory.LAND, AiFactoryCategory.MECH_OR_SPECIAL -> hasLandOrMech = true
+                else -> Unit
+            }
+            for (t in u.tasks) {
+                val bType = t.buildingTypeId ?: continue
+                when (roster.factoryEntry(bType)?.category) {
+                    AiFactoryCategory.SEA -> hasSea = true
+                    AiFactoryCategory.AIR -> hasAir = true
+                    AiFactoryCategory.LAND, AiFactoryCategory.MECH_OR_SPECIAL -> hasLandOrMech = true
+                    else -> Unit
+                }
+            }
+            if (roster.combatEntry(u.typeId)?.let { isMainlineCombatEntry(roster, it) } == true) {
+                ownCombatCount += 1
+            }
+        }
+        for (bp in observation.constructionBlueprints) {
+            if (bp.ownerPlayerId != context.playerId) continue
+            when (roster.factoryEntry(bp.desiredTypeId)?.category) {
+                AiFactoryCategory.SEA -> hasSea = true
+                AiFactoryCategory.AIR -> hasAir = true
+                AiFactoryCategory.LAND, AiFactoryCategory.MECH_OR_SPECIAL -> hasLandOrMech = true
+                else -> Unit
+            }
+        }
+
+        // Never freeze unit production while a hostile force is actively attacking our home base.
+        for (u in observation.units) {
+            if (!u.alive || !context.isHostile(u.ownerPlayerId)) continue
+            val dx = u.position.x - homeAnchor.x
+            val dy = u.position.y - homeAnchor.y
+            if (dx * dx + dy * dy <= 420.0 * 420.0) {
+                return 0.0
+            }
+        }
+
+        // 1. Pre-discovery LAND/MECH factory draining cash before we own ANY cross-sea factory (SEA or AIR):
+        // protect cash accumulation for the first SEA factory.
+        val rootSea = if (domainProfile.allowSeaFactory && !hasSea && !hasAir && hasLandOrMech) {
+            roster.rootFactoriesForCategory(AiFactoryCategory.SEA).firstOrNull()
+        } else null
+        if (rootSea != null && ownCombatCount >= 2) {
+            return AiEconomyBudget.sitePriceOf(rootSea.definition).toDouble() + profile.emergencyReserveCredits + 60.0
+        }
+
+        // 2. Unlocking the first AIR factory when slow-cadence EASY (`targetBaseFactories <= 1`) or a
+        // pre-discovery LAND/MECH transition (`hasLandOrMech`) would otherwise drain cash below `airFactory` price.
+        // Standard NORMAL/HARD island openings (`!hasLandOrMech && targetBaseFactories >= 2`) naturally fund
+        // `airFactory` without freezing their `seaFactory`.
+        val rootAir = if (!hasAir && (hasSea || !domainProfile.allowSeaFactory) &&
+            (profile.targetBaseFactories <= 1 || hasLandOrMech)
+        ) {
+            roster.rootFactoriesForCategory(AiFactoryCategory.AIR).firstOrNull()
+        } else null
+        if (rootAir != null && ownCombatCount >= 4) {
+            return AiEconomyBudget.sitePriceOf(rootAir.definition).toDouble() + profile.emergencyReserveCredits + 60.0
+        }
+        return 0.0
     }
 
     fun computeExtractorUpgradeSavingFloor(

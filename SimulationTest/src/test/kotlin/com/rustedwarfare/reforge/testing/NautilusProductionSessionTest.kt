@@ -96,6 +96,7 @@ class NautilusProductionSessionTest {
             var actionCount = 0
             var spentEnergy = false
             var firedAtEnemy = false
+            var targetDied = false
             var final: JsonObject? = null
             Files.newBufferedReader(output.resolve("client-diagnostic.jsonl")).use { reader ->
                 reader.lineSequence().forEach { line ->
@@ -107,8 +108,12 @@ class NautilusProductionSessionTest {
                     if (row["kind"] == s("observation")) {
                         val sample = row.objectAt("sample")
                         final = sample
-                        spentEnergy = spentEnergy || sample.arrayAt("units").map { it.jsonObject }.any {
+                        val obsUnits = sample.arrayAt("units").map { it.jsonObject }
+                        spentEnergy = spentEnergy || obsUnits.any {
                             it["typeId"] == s("nautilusSubmarineLand") && it.objectAt("energy").number("current") < 6
+                        }
+                        targetDied = targetDied || obsUnits.any {
+                            it["unitId"] == s("b") && it["alive"] == b(false)
                         }
                         firedAtEnemy = firedAtEnemy || sample.arrayAt("projectileEvents").map { it.jsonObject }.any {
                             it["kind"] == s("born") && it["targetUnitId"] == s("b") && it["sourceWeaponName"] == s("2")
@@ -123,7 +128,11 @@ class NautilusProductionSessionTest {
             assertEquals(1, units.count { it["typeId"] == s("hoverTank") })
             assertTrue(spentEnergy, "Normally produced Land mother must actually spend weapon energy")
             assertTrue(firedAtEnemy, "Normal acquisition must include a real named-weapon birth against the enemy")
-            assertEquals(b(false), units.single { it["unitId"] == s("b") }["alive"], "Real target must die from the normal attack")
+            assertTrue(targetDied, "Real target 'b' must die from the normal attack")
+            val targetRemaining = units.singleOrNull { it["unitId"] == s("b") }
+            if (targetRemaining != null) {
+                assertEquals(b(false), targetRemaining["alive"], "Real target must remain dead if wreck has not yet decayed")
+            }
         }
     }
 

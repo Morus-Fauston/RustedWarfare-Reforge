@@ -41,6 +41,7 @@ internal object TacticalBattlefieldOverlay {
         spriteProvider: (String) -> TextureRegion?,
         stampPreview: BlueprintStampPreview? = null,
         rebuildMode: Boolean = false,
+        ghostDrawer: BuildingGhostBatchDrawer? = null,
     ) = BattlefieldOverlayRenderer.drawConstructionGhosts(
         batch = batch,
         session = session,
@@ -49,6 +50,7 @@ internal object TacticalBattlefieldOverlay {
         spriteProvider = spriteProvider,
         stampPreview = stampPreview,
         rebuildMode = rebuildMode,
+        ghostDrawer = ghostDrawer,
     )
 
     fun drawTacticalWireframes(

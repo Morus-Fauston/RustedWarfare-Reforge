@@ -12,12 +12,13 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Centered modal overlay for the 5 low-frequency match rules (`更多设置`, UI Supplement §4.2):
+ * Centered modal overlay for the 6 low-frequency match rules (`更多设置`, UI Supplement §4.2 & `ENG-P025-005`):
  * 1. `经济倍率` (`0.5× / 1× / 1.5× / 2× / 3×`)
  * 2. `共享视野` (`关 / 开`)
  * 3. `出生点分配` (`固定 / 随机`)
  * 4. `开局单位` (`地图默认 / 标准基地`)
  * 5. `禁止核武` (`关 / 开`)
+ * 6. `开发者模式` (`关 / 开`，默认 `关`，开局锁定，解锁 F3 调试层与 `/` 沙盒控制台)
  *
  * Includes top-right `×` close button, bottom-left `恢复默认`, and bottom-right `确定`.
  */
@@ -137,18 +138,33 @@ class MoreMatchSettingsModal(
         },
     )
 
+    val developerModeSegmented = SegmentedControl(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        options = listOf(false, true),
+        initialSelected = lobbyState.moreRules.developerMode,
+        labelOf = { if (it) UiStrings.get("common.on") else UiStrings.get("common.off") },
+        onSelected = { enabled ->
+            lobbyState.moreRules = lobbyState.moreRules.copy(developerMode = enabled)
+            onRulesUpdated()
+        },
+    )
+
     private var cardX = 0f
     private var cardY = 0f
-    private var cardW = 520f
-    private var cardH = 356f
+    private var cardW = 524f
+    private var cardH = 408f
     private val rowLabelKeys = listOf(
         "lobby.incomeMultiplier",
         "lobby.sharedVision",
         "lobby.spawnAssignment",
         "lobby.startingUnits",
         "lobby.noNukes",
+        "lobby.developerMode",
     )
-    private val rowCenterYs = FloatArray(5)
+    private val rowCenterYs = FloatArray(6)
 
     init {
         setTransform(false)
@@ -173,6 +189,7 @@ class MoreMatchSettingsModal(
         addActor(spawnAssignmentSegmented)
         addActor(startingUnitsSegmented)
         addActor(noNukesSegmented)
+        addActor(developerModeSegmented)
         addActor(restoreDefaultsButton)
         addActor(confirmButton)
     }
@@ -208,6 +225,7 @@ class MoreMatchSettingsModal(
         spawnAssignmentSegmented.setOptionsAndSelection(SkirmishSpawnAssignment.entries, r.spawnAssignment)
         startingUnitsSegmented.setOptionsAndSelection(SkirmishStartingUnits.entries, r.startingUnits)
         noNukesSegmented.setOptionsAndSelection(listOf(false, true), r.noNukes)
+        developerModeSegmented.setOptionsAndSelection(listOf(false, true), r.developerMode)
         layoutModal()
     }
 
@@ -219,7 +237,7 @@ class MoreMatchSettingsModal(
     private fun layoutModal() {
         if (width <= 0f || height <= 0f) return
         cardW = 524f.coerceAtMost(max(320f, width - 48f))
-        cardH = 356f.coerceAtMost(max(280f, height - 48f))
+        cardH = 408f.coerceAtMost(max(320f, height - 48f))
         cardX = ((width - cardW) * 0.5f).roundToInt().toFloat()
         cardY = ((height - cardH) * 0.5f).roundToInt().toFloat()
 
@@ -232,6 +250,7 @@ class MoreMatchSettingsModal(
             spawnAssignmentSegmented,
             startingUnitsSegmented,
             noNukesSegmented,
+            developerModeSegmented,
         )
         val headerH = 50f
         val footerH = 58f
@@ -239,7 +258,7 @@ class MoreMatchSettingsModal(
         val rowStep = bodyH / controls.size.toFloat()
         val ctrlW = (cardW * 0.64f).roundToInt().toFloat().coerceIn(220f, 336f)
         val ctrlX = cardX + cardW - padX - ctrlW
-        val ctrlH = 31f
+        val ctrlH = minOf(31f, (rowStep - 4f).coerceAtLeast(24f))
 
         for (i in controls.indices) {
             val centerY = cardY + cardH - headerH - (i + 0.5f) * rowStep
@@ -311,6 +330,7 @@ class MoreMatchSettingsModal(
             DrawnAction("more-settings-spawn", spawnAssignmentSegmented, lobbyState.moreRules.spawnAssignment.localizedLabel(), enabled = true),
             DrawnAction("more-settings-units", startingUnitsSegmented, lobbyState.moreRules.startingUnits.localizedLabel(), enabled = true),
             DrawnAction("no-nukes", noNukesSegmented, if (lobbyState.moreRules.noNukes) UiStrings.get("common.on") else UiStrings.get("common.off"), enabled = true),
+            DrawnAction("more-settings-dev-mode", developerModeSegmented, if (lobbyState.moreRules.developerMode) UiStrings.get("common.on") else UiStrings.get("common.off"), enabled = true),
             DrawnAction("more-settings-reset", restoreDefaultsButton, UiStrings.get("common.restoreDefault"), enabled = true),
             DrawnAction("more-settings-confirm", confirmButton, UiStrings.get("common.confirm"), enabled = true),
         )

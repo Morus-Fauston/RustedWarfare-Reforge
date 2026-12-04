@@ -1466,12 +1466,18 @@ def validate_naval_ammo_history(records, owner):
     if not states:fail('No owned Nautilus observed')
 
 
-def validate_history_units(units, expected_units):
+def validate_history_units(units, expected_units, observed_dead_units=None):
     for expected in expected_units:
         if not isinstance(expected,dict) or not isinstance(expected.get('fields'),dict) or not expected['fields']:
             raise PlatformError('input-contract', 'Expected unique unit selectors and scalar fields', 1)
-        selected=[u for u in units if (u.get('unitId')==expected['unitId'] if 'unitId' in expected else
-            u.get('ownerPlayerId')==expected.get('ownerPlayerId') and u.get('typeId')==expected.get('typeId'))]
+        def _matches(u):
+            return (u.get('unitId')==expected['unitId'] if 'unitId' in expected else
+                u.get('ownerPlayerId')==expected.get('ownerPlayerId') and u.get('typeId')==expected.get('typeId'))
+        selected=[u for u in units if _matches(u)]
+        if not selected and expected['fields'].get('alive') is False and observed_dead_units:
+            # Battlefield wrecks deterministically decay after 45s (`ENG-P025-001` / `BattlefieldWreckRules`);
+            # if a unit declared `alive: false` was already observed dead and later pruned, verify its dead snapshot.
+            selected=[u for u in observed_dead_units.values() if _matches(u)]
         if len(selected)!=1:
             raise PlatformError('history-final', 'Missing or ambiguous fixed unit', 2)
         for name,wanted in expected['fields'].items():
@@ -1636,6 +1642,7 @@ def compare_history(records, plan, policy, native_anchors=None, geometry=None):
     launch_appearances = {}
     spider_births = {}
     units = {}
+    observed_dead_units = {}
     births=policy.get('minimumBirths',[])
     if (not isinstance(births,list) or any(not isinstance(b,dict) or
             set(b)!={'ownerPlayerId','typeId','weaponNames','targetUnitId'} or
@@ -1705,7 +1712,7 @@ def compare_history(records, plan, policy, native_anchors=None, geometry=None):
                     action_count != (0 if active in no_actions else 1)):
                 raise PlatformError('history-intent', 'Unfinished intention or wrong explicit step count')
             if active in unit_checkpoints:
-                validate_history_units(units.values(), unit_checkpoints[active])
+                validate_history_units(units.values(), unit_checkpoints[active], observed_dead_units)
             stage=bunker_stages.get(active)
             if stage is not None:
                 candidates=[u for u in units.values() if u.get('ownerPlayerId')==policy.get('ownerPlayerId','p1') and
@@ -1815,6 +1822,9 @@ def compare_history(records, plan, policy, native_anchors=None, geometry=None):
                 raise PlatformError('history-step', 'Simulation time differs from explicit steps')
             previous_units = units
             units = {u['unitId']: u for u in sample.get('units', [])}
+            for _uid, _u in units.items():
+                if _u.get('alive') is False:
+                    observed_dead_units[_uid] = _u
             if income_types:
                 if len(units)!=len(sample.get('units',[])):
                     raise PlatformError('history-income','Repeated unit identity in income evidence',2)
@@ -1986,7 +1996,7 @@ def compare_history(records, plan, policy, native_anchors=None, geometry=None):
         raise PlatformError('history-income','A declared produced income type never completed a real birth',2)
     if not observations or pending or construction_charges or pending_refunds or active is not None or completed != len(plan['intents']):
         raise PlatformError('incomplete-run', 'Missing history observations or a pending first-step charge')
-    validate_history_units(units.values(), policy.get('finalUnits', []))
+    validate_history_units(units.values(), policy.get('finalUnits', []), observed_dead_units)
     validate_production_history(records,policy)
     if len(checked_unload_steps)!=sum(end-start+1 for start,end in unload_steps.values()):
         raise PlatformError('history-transport','Missing steps from the fixed authored unload windows',2)

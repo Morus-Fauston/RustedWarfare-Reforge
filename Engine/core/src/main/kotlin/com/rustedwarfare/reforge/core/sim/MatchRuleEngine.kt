@@ -108,6 +108,7 @@ internal class MatchRuntimeState(
 internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
     private var cachedBuildingTruthForMasks: BuildingTerrain? = null
     private class CachedUnitVision(
+        val sourceKey: String,
         var owner: String,
         var xBits: Long,
         var yBits: Long,
@@ -121,6 +122,13 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
     private var cachedBuildingMaskWordsPerPlayer: Int = 0
     private var cachedStaticGroundMap: MapDefinition? = null
     private var cachedStaticGroundGids: IntArray? = null
+    private var cachedRouteTypesDefsRef: Map<String, UnitDefinition>? = null
+    private var cachedNonLandNonAirRouteTypes: List<MovementType>? = null
+    private var buildingTerrainSyncedStep: Long = Long.MIN_VALUE
+    private var buildingTerrainSyncedState: StepState? = null
+    private var buildingTerrainSyncedEvents: Int = -1
+    private var buildingTerrainSyncedUnitCount: Int = -1
+    private var buildingTerrainSyncedRef: BuildingTerrain? = null
     private val unitVisionCache = HashMap<String, CachedUnitVision>()
     private var buildingMaskScratch: LongArray = LongArray(0)
     private var buildingChangedSeatsScratch: BooleanArray = BooleanArray(0)
@@ -137,6 +145,13 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         cachedBuildingMaskWordsPerPlayer = 0
         cachedStaticGroundMap = null
         cachedStaticGroundGids = null
+        cachedRouteTypesDefsRef = null
+        cachedNonLandNonAirRouteTypes = null
+        buildingTerrainSyncedStep = Long.MIN_VALUE
+        buildingTerrainSyncedState = null
+        buildingTerrainSyncedEvents = -1
+        buildingTerrainSyncedUnitCount = -1
+        buildingTerrainSyncedRef = null
         unitVisionCache.clear()
         buildingSeatRebuildsCountForTest = 0L
     }
@@ -311,6 +326,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             val xBits = unit.position.x.toRawBits()
             val yBits = unit.position.y.toRawBits()
             val cached = unitVisionCache[unit.unitId]
+            val entry: CachedUnitVision
             val qs = if (cached != null &&
                 cached.geometry == geometry &&
                 cached.xBits == xBits &&
@@ -318,6 +334,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                 cached.radius == radius &&
                 cached.owner == unit.ownerPlayerId
             ) {
+                entry = cached
                 cached.quantized
             } else {
                 val computed = QuantizedVisionSource.fromCoordinates(
@@ -334,8 +351,10 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                     cached.radius = radius
                     cached.geometry = geometry
                     cached.quantized = computed
+                    entry = cached
                 } else {
-                    unitVisionCache[unit.unitId] = CachedUnitVision(
+                    entry = CachedUnitVision(
+                        sourceKey = "u:${unit.unitId}",
                         owner = unit.ownerPlayerId,
                         xBits = xBits,
                         yBits = yBits,
@@ -343,12 +362,13 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                         geometry = geometry,
                         quantized = computed,
                     )
+                    unitVisionCache[unit.unitId] = entry
                 }
                 computed
             }
             if (qs != null) {
                 quantized.add(qs)
-                sourcesById["u:${unit.unitId}"] = qs
+                sourcesById[entry.sourceKey] = qs
             }
         }
         val tempVision = state.temporaryVision
@@ -393,8 +413,17 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                 cachedStaticGroundGids = it
             }
         }
+        val cachedGTypes = if (cachedRouteTypesDefsRef === input.unitDefinitions && cachedNonLandNonAirRouteTypes != null) {
+            checkNotNull(cachedNonLandNonAirRouteTypes)
+        } else {
+            input.unitDefinitions.values.flatMap(UnitLocomotion::routeTypes)
+                .filter { it != MovementType.LAND && it != MovementType.AIR }.distinct()
+                .also {
+                    cachedRouteTypesDefsRef = input.unitDefinitions
+                    cachedNonLandNonAirRouteTypes = it
+                }
+        }
         val blocking = input.map.blocking
-        var groundTypes: List<MovementType>? = null
         val resolvedViews = linkedMapOf<String, VisionSnapshot>()
         val nextStores = linkedMapOf<String, PlayerTerrainKnowledge>()
         val discoveries = linkedMapOf<String, MutableMap<Pair<Int, Int>, Long>>()
@@ -428,9 +457,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                     val changed = changedKnowledgePlayers ?: LinkedHashSet<String>(4).also { changedKnowledgePlayers = it }
                     changed.add(player)
                     val after = next.store.snapshot(stepRuntime.world)
-                    val gTypes = groundTypes ?: input.unitDefinitions.values.flatMap(UnitLocomotion::routeTypes)
-                        .filter { it != MovementType.LAND && it != MovementType.AIR }.distinct()
-                        .also { groundTypes = it }
+                    val gTypes = cachedGTypes
                     for (change in next.changes) {
                         if (change.after.visible && (
                                 (change.before.lastKnownBlocked != true && change.after.lastKnownBlocked == true) ||
@@ -529,8 +556,25 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
 
     fun updateConstruction(worker: MutableUnit, input: Scenario, step: Step) {
         val buildHeadBlueprintId = worker.headTask?.takeIf { it.kind == UnitTaskKind.BUILD }?.blueprintId
-        val currentBuildingTerrain = stepRuntime.currentStepState.buildingTerrain?.let { prev ->
-            BuildingTerrain.fromLive(input.map, stepRuntime.currentStepState.units.values, prev).also { stepRuntime.currentStepState.buildingTerrain = it }
+        val st = stepRuntime.currentStepState
+        val currentBuildingTerrain = st.buildingTerrain?.let { prev ->
+            if (buildingTerrainSyncedStep == step.stepIndex &&
+                buildingTerrainSyncedState === st &&
+                buildingTerrainSyncedEvents == st.pendingEvents.size &&
+                buildingTerrainSyncedUnitCount == st.units.size &&
+                buildingTerrainSyncedRef === prev
+            ) {
+                prev
+            } else {
+                BuildingTerrain.fromLive(input.map, st.units.values, prev).also {
+                    st.buildingTerrain = it
+                    buildingTerrainSyncedStep = step.stepIndex
+                    buildingTerrainSyncedState = st
+                    buildingTerrainSyncedEvents = st.pendingEvents.size
+                    buildingTerrainSyncedUnitCount = st.units.size
+                    buildingTerrainSyncedRef = it
+                }
+            }
         }
         val frame = BuildingWorkFrame(
             input,

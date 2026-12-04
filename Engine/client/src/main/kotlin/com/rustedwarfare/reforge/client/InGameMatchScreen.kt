@@ -88,6 +88,8 @@ internal class InGameMatchScreen(
 
     private val touchControls: Boolean get() = host.touchControls
     private val development: Boolean get() = host.development
+    /** Effective in-match developer mode: process-level `--development true` OR per-match `更多设置 -> 开发者模式 = 开` (`ENG-P025-005`). */
+    val effectiveDeveloperMode: Boolean get() = development || session?.developerMode == true
     private val evidence: ClientEvidence get() = host.evidence
     private val soundFactory: PlaybackSoundFactory get() = host.soundFactory
     private val hotspotProfiler: LiveHotspotProfiler get() = host.hotspotProfiler
@@ -140,7 +142,7 @@ internal class InGameMatchScreen(
 
     private val simDriver = InGameSimulationDriver(
         touchControlsProvider = { touchControls },
-        development = development,
+        developmentProvider = { effectiveDeveloperMode },
         evidence = evidence,
         hotspotProfiler = hotspotProfiler,
         userSettingsProvider = userSettingsProvider,
@@ -150,7 +152,7 @@ internal class InGameMatchScreen(
     )
     private val hudCoordinator = InGameHudCoordinator(
         touchControlsProvider = { touchControls },
-        development = development,
+        developmentProvider = { effectiveDeveloperMode },
         uiThemeProvider = uiThemeProvider,
         fontsProvider = fontsProvider,
         hotspotProfiler = hotspotProfiler,
@@ -166,7 +168,7 @@ internal class InGameMatchScreen(
         object : InGameShortcutHost {
             override val touchControls: Boolean get() = this@InGameMatchScreen.touchControls
             override val isAndroidPlatform: Boolean get() = this@InGameMatchScreen.host.isAndroidPlatform
-            override val development: Boolean get() = this@InGameMatchScreen.development
+            override val development: Boolean get() = this@InGameMatchScreen.effectiveDeveloperMode
             override val actorsInitialized: Boolean get() = this@InGameMatchScreen.actorsInitialized
             override val stage: Stage get() = this@InGameMatchScreen.stage
             override val session: SandboxSession? get() = this@InGameMatchScreen.session
@@ -375,7 +377,7 @@ internal class InGameMatchScreen(
                     cur.surrender()
                     settlementOverlay.stepAndObserve(cur, 0f) { tone ->
                         uiAudio.play(
-                            if (tone == SettlementBannerTone.VICTORY || tone == SettlementBannerTone.DRAW) {
+                            if (tone == SettlementBannerTone.VICTORY || tone == SettlementBannerTone.DRAW || tone == SettlementBannerTone.SPECTATOR_END) {
                                 ClientUiSoundCue.UI_MESSAGE
                             } else {
                                 ClientUiSoundCue.ALERT_WARNING
@@ -509,7 +511,7 @@ internal class InGameMatchScreen(
                 }
 
                 override fun onToggleDebug() {
-                    if (development && touchControls && session?.isOpen == true && !isHostLoading() && !isHostPaused() && !hudMenuOpen && !stepClock.isPaused) {
+                    if (effectiveDeveloperMode && touchControls && session?.isOpen == true && !isHostLoading() && !isHostPaused() && !hudMenuOpen && !stepClock.isPaused) {
                         uiAudio.play(ClientUiSoundCue.UI_CLICK)
                         toggleDebugLayer(activeGenerationProvider())
                     }
@@ -902,7 +904,11 @@ internal class InGameMatchScreen(
                 map.restoreCamera(map.camera.copy(zoom = FixedCameraJoystick.startingZoom))
             }
             if (request.configuration.skirmishMapPath != null) {
-                val focus = pendingSession.observation.units.firstOrNull { it.alive && it.ownerPlayerId == pendingSession.localPlayerId }
+                val focus = if (pendingSession.isAllAiSpectator) {
+                    pendingSession.observation.units.firstOrNull { it.alive }
+                } else {
+                    pendingSession.observation.units.firstOrNull { it.alive && it.ownerPlayerId == pendingSession.localPlayerId }
+                }
                 if (focus != null) {
                     loadedGraphics.projection.centerOn(focus.position)
                 }
@@ -1119,6 +1125,7 @@ internal class InGameMatchScreen(
                 spriteProvider = { g.unitBodyRegion(it) },
                 stampPreview = mapInput.blueprintStampPreview,
                 rebuildMode = mapInput.blueprintRebuildMode,
+                ghostDrawer = g.createBuildingGhostDrawer(batch),
             )
             batch.end()
             mapInput.groundActionPreview?.takeIf { it.areaRadius > 0.0 }?.let { preview ->
@@ -1149,7 +1156,7 @@ internal class InGameMatchScreen(
                 blueprintDragBoxKind = mapInput.blueprintDragBoxKind,
             )
             mapInput.sandboxPickPreview?.let { g.drawSandboxPick(shapes, current.frame, it) }
-            if (development && debugLayerState.enabled) {
+            if (effectiveDeveloperMode && debugLayerState.enabled) {
                 CollisionBoxView.draw(
                     shapes,
                     current,
@@ -1286,9 +1293,9 @@ internal class InGameMatchScreen(
         val current = session
         val entries = mutableListOf<DrawnAction>()
         if (current != null) entries += hudOverlay.drawnActions()
-        if (development && debugLayerState.enabled) entries += hudDebugOverlay.drawnActions()
+        if (effectiveDeveloperMode && debugLayerState.enabled) entries += hudDebugOverlay.drawnActions()
         entries += DrawnAction("camera-joystick-area", cameraJoystickArea, "Camera joystick", enabled = cameraJoystickActive(paused))
-        if (development && commandConsoleOpen && current?.canDeploy == true) entries += hudConsole.drawnActions()
+        if (effectiveDeveloperMode && commandConsoleOpen && current?.canDeploy == true) entries += hudConsole.drawnActions()
         entries += DrawnAction("minimap", minimapActor, "Minimap", enabled = current != null)
         if (current != null) {
             entries += hudActionPanel.drawnActions()
@@ -1380,6 +1387,8 @@ internal class InGameMatchScreen(
             },
             "settlementPhase" to (if (actorsInitialized) settlementOverlay.phase.name else "HIDDEN"),
             "surrenderConfirmOpen" to (if (actorsInitialized) settlementOverlay.surrenderConfirmOpen else false),
+            "commandConsoleOpen" to commandConsoleOpen,
+            "effectiveDeveloperMode" to effectiveDeveloperMode,
             "messageFeedCount" to messageStreamState.allEntries.size,
             "worldToScreen" to worldToScreenMap,
             "p1Entities" to p1Entities,
@@ -1401,14 +1410,25 @@ internal class InGameMatchScreen(
         )
     }
 
+    fun beginGlobalBlueprintPlacementForAutomation(typeId: String): Boolean =
+        if (actorsInitialized) mapInput.beginGlobalBlueprintPlacement(typeId) else false
+
+    fun worldToScreenForAutomation(worldX: Double, worldY: Double): Pair<Int, Int>? {
+        val proj = graphics?.projection ?: return null
+        if (!actorsInitialized) return null
+        val pt = com.badlogic.gdx.math.Vector2(proj.x(worldX), proj.y(worldY))
+        stage.stageToScreenCoordinates(pt)
+        return pt.x.toInt() to pt.y.toInt()
+    }
+
     fun deployProjectiles(requestId: String, batch: SandboxCommand.ProjectileBatch): SandboxCommandReceipt {
         val active = checkNotNull(session) { "No active match" }
-        check(development && active.canDeploy) { "Deployment is disabled" }
+        check(effectiveDeveloperMode && active.canDeploy) { "Deployment is disabled" }
         return active.submitSandboxProjectiles(requestId, batch)
     }
 
     fun deploymentReceipt(sequence: Long): SandboxCommandReceipt? =
-        session?.takeIf { development && it.canDeploy }?.sandboxReceipt(sequence)
+        session?.takeIf { effectiveDeveloperMode && it.canDeploy }?.sandboxReceipt(sequence)
 
     private fun applyProjectionViewportMetrics(
         projection: MapProjection,
@@ -1611,7 +1631,7 @@ internal class InGameMatchScreen(
 
     private fun toggleDebugLayer(generation: Long) {
         val current = session?.takeIf { it.isOpen } ?: return
-        if (!development) return
+        if (!effectiveDeveloperMode) return
         debugLayerState = debugLayerState.toggleEnabled()
         evidence.record("collision-box-view") {
             mapOf(
@@ -1629,7 +1649,7 @@ internal class InGameMatchScreen(
 
     private fun toggleDebugSubLayer(layer: String, generation: Long) {
         val current = session?.takeIf { it.isOpen } ?: return
-        if (!development || !debugLayerState.enabled) return
+        if (!effectiveDeveloperMode || !debugLayerState.enabled) return
         debugLayerState = when (layer) {
             "boxes" -> debugLayerState.toggleBoxes()
             "routes" -> debugLayerState.toggleRoutes()

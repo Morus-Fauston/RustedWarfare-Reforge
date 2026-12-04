@@ -13,7 +13,7 @@ import com.rustedwarfare.reforge.core.sim.ActionResult
  */
 internal class InGameSimulationDriver(
     private val touchControlsProvider: () -> Boolean,
-    private val development: Boolean,
+    private val developmentProvider: () -> Boolean,
     private val evidence: ClientEvidence,
     private val hotspotProfiler: LiveHotspotProfiler,
     private val userSettingsProvider: () -> UserSettings,
@@ -32,7 +32,7 @@ internal class InGameSimulationDriver(
         uiAudio: ClientUiAudioRouter,
     ) : this(
         touchControlsProvider = { touchControls },
-        development = development,
+        developmentProvider = { development },
         evidence = evidence,
         hotspotProfiler = hotspotProfiler,
         userSettingsProvider = userSettingsProvider,
@@ -42,10 +42,12 @@ internal class InGameSimulationDriver(
     )
 
     private val touchControls: Boolean get() = touchControlsProvider()
+    private val development: Boolean get() = developmentProvider()
     val stepClock = OfflineStepClock()
     var lastPacingFrame = OfflinePacingFrame(0, 0.0)
         private set
     var ignoreNextHostFrame = true
+    private var clampFirstRenderedFrameDelta = true
     private var lastPacingRecordedNanos = 0L
 
     var lastFrameMs: Float = 0f
@@ -67,17 +69,20 @@ internal class InGameSimulationDriver(
         stepClock.reset()
         lastPacingFrame = OfflinePacingFrame(0, 0.0)
         ignoreNextHostFrame = true
+        clampFirstRenderedFrameDelta = true
         lastPacingRecordedNanos = 0L
     }
 
     fun onPause() {
         stepClock.discardCatchup()
         ignoreNextHostFrame = true
+        clampFirstRenderedFrameDelta = true
     }
 
     fun onResumed() {
         stepClock.discardCatchup()
         ignoreNextHostFrame = true
+        clampFirstRenderedFrameDelta = true
     }
 
     fun recordSimulationControl(action: String, generation: Long, session: SandboxSession?) {
@@ -148,23 +153,38 @@ internal class InGameSimulationDriver(
             current.drainPublishFrameNanos()
         }
         if (current != null && !paused) {
-            val elapsed = if (ignoreNextHostFrame) 0.0 else Gdx.graphics.deltaTime.toDouble()
-            ignoreNextHostFrame = false
+            val rawDelta = Gdx.graphics.deltaTime.toDouble()
+            val elapsed = when {
+                ignoreNextHostFrame -> {
+                    ignoreNextHostFrame = false
+                    0.0
+                }
+                clampFirstRenderedFrameDelta -> {
+                    // Frame #0 performs one-time GL shader/texture/HUD initialization; clamp the resulting
+                    // Frame #1 deltaTime to one nominal 60Hz frame so startup render setup never dumps a
+                    // multi-hundred-step catchup backlog into OfflineStepClock.
+                    clampFirstRenderedFrameDelta = false
+                    rawDelta.coerceAtMost(1.0 / 60.0)
+                }
+                else -> rawDelta
+            }
             sounds?.beginFrame()
             try {
                 val simFrameStartNanos = System.nanoTime()
                 var publishedInLoop = false
                 if (!current.isMatchFinished) {
                     val targetBaseSteps = stepClock.rate.multiplier
-                    val frameBudgetNs = if (targetBaseSteps >= 8) 13_500_000L else 13_000_000L
+                    val maxCatchupSteps = if (targetBaseSteps >= 8) 12 else targetBaseSteps + 1
+                    val frameBudgetNs = if (targetBaseSteps >= 8) 15_500_000L else 13_500_000L
+                    val catchupBudgetNs = if (targetBaseSteps >= 8) 13_500_000L else 12_500_000L
                     lastPacingFrame = stepClock.advanceWithLastFlag(
                         realSeconds = elapsed,
-                        canRunExtraCatchup = { (System.nanoTime() - simFrameStartNanos) < 8_500_000L },
+                        canRunExtraCatchup = { (System.nanoTime() - simFrameStartNanos) < 12_000_000L },
                         canContinueFrame = { completed ->
                             val simElapsed = System.nanoTime() - simFrameStartNanos
                             val avgStepNs = simElapsed / completed
-                            val budgetNs = if (completed < targetBaseSteps) frameBudgetNs else 11_000_000L
-                            completed <= targetBaseSteps && (simElapsed + avgStepNs) < budgetNs
+                            val budgetNs = if (completed < targetBaseSteps) frameBudgetNs else catchupBudgetNs
+                            completed < maxCatchupSteps && (simElapsed + avgStepNs) < budgetNs
                         },
                     ) { isLastSubstep ->
                         if (current.isMatchFinished) return@advanceWithLastFlag
@@ -241,7 +261,7 @@ internal class InGameSimulationDriver(
                 settlementOverlay.stepAndObserve(current, dt) { tone ->
                     onSettlementBannerOpened()
                     uiAudio.play(
-                        if (tone == SettlementBannerTone.VICTORY || tone == SettlementBannerTone.DRAW) {
+                        if (tone == SettlementBannerTone.VICTORY || tone == SettlementBannerTone.DRAW || tone == SettlementBannerTone.SPECTATOR_END) {
                             ClientUiSoundCue.UI_MESSAGE
                         } else {
                             ClientUiSoundCue.ALERT_WARNING

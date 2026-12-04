@@ -358,7 +358,7 @@ class BattlefieldOverlayRenderer internal constructor(
             shapes.color = when (preview.state) {
                 PlacementState.CLEAR -> Color.GREEN
                 PlacementState.BLOCKED -> Color.RED
-                PlacementState.UNEXPLORED -> Color.GRAY
+                PlacementState.UNEXPLORED -> Color(1.0f, 0.84f, 0.34f, 0.95f)
             }
             val tw = resources.tileWidth.toDouble()
             val th = resources.tileHeight.toDouble()
@@ -722,6 +722,7 @@ class BattlefieldOverlayRenderer internal constructor(
             spriteProvider: (String) -> TextureRegion?,
             stampPreview: BlueprintStampPreview? = null,
             rebuildMode: Boolean = false,
+            ghostDrawer: BuildingGhostBatchDrawer? = null,
         ) {
             val obs = session.observation
             val blueprints = obs.constructionBlueprints
@@ -733,78 +734,83 @@ class BattlefieldOverlayRenderer internal constructor(
             val origPacked = batch.packedColor
             val selectedBpId = session.selectedBlueprintId
 
-            // 1. Destroyed own building ruins (subtle dark ghost normally, bright amber highlight in R rebuild mode)
-            if (ruins.isNotEmpty()) {
-                val rAlpha = if (rebuildMode) 0.62f else 0.22f
-                for (i in 0 until ruins.size) {
-                    val wreck = ruins[i]
-                    if (wreck.ownerPlayerId != obs.playerId) continue
-                    val region = spriteProvider(wreck.typeId) ?: continue
-                    val radius = session.unitDisplayRadius(wreck.typeId)
-                    val halfSpan = (radius * projection.scale).toFloat().coerceAtLeast(8f)
-                    val gx = projection.x(wreck.position.x) - halfSpan
-                    val gy = projection.y(wreck.position.y) - halfSpan
-                    if (rebuildMode) {
-                        batch.setColor(1.0f, 0.78f, 0.30f, rAlpha)
-                    } else {
-                        batch.setColor(0.58f, 0.50f, 0.40f, rAlpha)
-                    }
-                    batch.draw(region, gx, gy, halfSpan * 2f, halfSpan * 2f)
-                }
-            }
-
-            // 2. Always-visible own pending construction blueprints (visible regardless of builder selection)
-            if (blueprints.isNotEmpty()) {
-                for (i in 0 until blueprints.size) {
-                    val bp = blueprints[i]
-                    if (bp.ownerPlayerId != obs.playerId) continue
-                    val region = spriteProvider(bp.desiredTypeId) ?: spriteProvider(bp.rootTypeId) ?: continue
-                    val radius = session.unitDisplayRadius(bp.desiredTypeId)
-                    val halfSpan = (radius * projection.scale).toFloat().coerceAtLeast(8f)
-                    val gx = projection.x(bp.position.x) - halfSpan
-                    val gy = projection.y(bp.position.y) - halfSpan
-                    val isSel = bp.blueprintId == selectedBpId
-                    if (isSel) {
-                        batch.setColor(0.75f, 0.96f, 1.0f, 0.78f)
-                    } else {
-                        batch.setColor(0.45f, 0.88f, 1.0f, 0.56f)
-                    }
-                    batch.draw(region, gx, gy, halfSpan * 2f, halfSpan * 2f)
-                }
-            }
-
-            // 3. Legacy queued builder ghosts (strictly skip blueprint-backed tasks already rendered in pass 2)
-            for (i in 0 until ghosts.size) {
-                val ghost = ghosts[i]
-                if (ghost.blueprintId != null) continue
-                val region = spriteProvider(ghost.buildingTypeId) ?: continue
-                val halfSpan = (ghost.displayRadius * projection.scale).toFloat().coerceAtLeast(8f)
-                val gx = projection.x(ghost.position.x) - halfSpan
-                val gy = projection.y(ghost.position.y) - halfSpan
-                batch.setColor(0.38f, 0.96f, 0.80f, QUEUED_GHOST_ALPHA)
+            fun drawFallbackBody(
+                typeId: String,
+                pos: Position,
+                tint: BuildingGhostProjection.GhostTint,
+                fallbackRadius: Double,
+            ) {
+                val region = spriteProvider(typeId) ?: return
+                val halfSpan = (fallbackRadius * projection.scale).toFloat().coerceAtLeast(8f)
+                val gx = projection.x(pos.x) - halfSpan
+                val gy = projection.y(pos.y) - halfSpan
+                batch.setColor(tint.r, tint.g, tint.b, tint.a)
                 batch.draw(region, gx, gy, halfSpan * 2f, halfSpan * 2f)
             }
 
-            // 4. Composite blueprint stamp preview (C copy-paste tool): green valid / amber fog / red blocked per item
-            if (stampPreview != null) {
-                val items = stampPreview.items
-                for (i in 0 until items.size) {
-                    val item = items[i]
-                    val region = spriteProvider(item.effectiveTypeId) ?: spriteProvider(item.desiredTypeId) ?: continue
-                    val radius = session.unitDisplayRadius(item.effectiveTypeId)
-                    val halfSpan = (radius * projection.scale).toFloat().coerceAtLeast(8f)
-                    val gx = projection.x(item.position.x) - halfSpan
-                    val gy = projection.y(item.position.y) - halfSpan
-                    when (item.state) {
-                        PlacementState.CLEAR -> batch.setColor(0.55f, 1.0f, 0.55f, 0.62f)
-                        PlacementState.UNEXPLORED -> batch.setColor(1.0f, 0.85f, 0.40f, 0.62f)
-                        PlacementState.BLOCKED -> batch.setColor(1.0f, 0.35f, 0.35f, 0.62f)
+            try {
+                // 1. Destroyed own building ruins (subtle muted normally, bright amber highlight in R rebuild mode)
+                if (ruins.isNotEmpty()) {
+                    val tint = if (rebuildMode) BuildingGhostProjection.RUIN_REBUILD_TINT else BuildingGhostProjection.RUIN_NORMAL_TINT
+                    for (i in 0 until ruins.size) {
+                        val wreck = ruins[i]
+                        if (wreck.ownerPlayerId != obs.playerId) continue
+                        val drawn = ghostDrawer?.drawGhost(wreck.typeId, wreck.position, wreck.ownerPlayerId, tint) == true
+                        if (!drawn) {
+                            drawFallbackBody(wreck.typeId, wreck.position, tint, session.unitDisplayRadius(wreck.typeId))
+                        }
                     }
-                    batch.draw(region, gx, gy, halfSpan * 2f, halfSpan * 2f)
                 }
-            }
 
-            batch.packedColor = origPacked
+                // 2. Always-visible own pending construction blueprints (faction-colored full layers + light cool-cyan tint)
+                if (blueprints.isNotEmpty()) {
+                    for (i in 0 until blueprints.size) {
+                        val bp = blueprints[i]
+                        if (bp.ownerPlayerId != obs.playerId) continue
+                        val isSel = bp.blueprintId == selectedBpId
+                        val tint = if (isSel) {
+                            BuildingGhostProjection.BLUEPRINT_SELECTED_TINT
+                        } else {
+                            BuildingGhostProjection.BLUEPRINT_UNSELECTED_TINT
+                        }
+                        val drawn = ghostDrawer?.drawGhost(bp.desiredTypeId, bp.position, bp.ownerPlayerId, tint) == true ||
+                            (bp.rootTypeId != bp.desiredTypeId && ghostDrawer?.drawGhost(bp.rootTypeId, bp.position, bp.ownerPlayerId, tint) == true)
+                        if (!drawn) {
+                            val fallbackType = if (spriteProvider(bp.desiredTypeId) != null) bp.desiredTypeId else bp.rootTypeId
+                            drawFallbackBody(fallbackType, bp.position, tint, session.unitDisplayRadius(bp.desiredTypeId))
+                        }
+                    }
+                }
+
+                // 3. Legacy queued builder ghosts (strictly skip blueprint-backed tasks already rendered in pass 2)
+                for (i in 0 until ghosts.size) {
+                    val ghost = ghosts[i]
+                    if (ghost.blueprintId != null) continue
+                    val tint = BuildingGhostProjection.QUEUED_GHOST_TINT
+                    val drawn = ghostDrawer?.drawGhost(ghost.buildingTypeId, ghost.position, obs.playerId, tint) == true
+                    if (!drawn) {
+                        drawFallbackBody(ghost.buildingTypeId, ghost.position, tint, ghost.displayRadius)
+                    }
+                }
+
+                // 4. Composite blueprint stamp preview (C copy-paste tool): green valid / amber fog / red blocked per item
+                if (stampPreview != null) {
+                    val items = stampPreview.items
+                    for (i in 0 until items.size) {
+                        val item = items[i]
+                        val tint = BuildingGhostProjection.tintForPlacementState(item.state)
+                        val drawn = ghostDrawer?.drawGhost(item.effectiveTypeId, item.position, obs.playerId, tint) == true ||
+                            (item.desiredTypeId != item.effectiveTypeId && ghostDrawer?.drawGhost(item.desiredTypeId, item.position, obs.playerId, tint) == true)
+                        if (!drawn) {
+                            val fallbackType = if (spriteProvider(item.effectiveTypeId) != null) item.effectiveTypeId else item.desiredTypeId
+                            drawFallbackBody(fallbackType, item.position, tint, session.unitDisplayRadius(item.effectiveTypeId))
+                        }
+                    }
+                }
+            } finally {
+                ghostDrawer?.end()
+                batch.packedColor = origPacked
+            }
         }
 
         fun drawTacticalWireframes(
@@ -838,32 +844,35 @@ class BattlefieldOverlayRenderer internal constructor(
             val cellDrawW = (tw * projection.scale).toFloat()
             val cellDrawH = (th * projection.scale).toFloat()
 
-            // 1. Destroyed building ruins wireframe (subtle normally, highlighted in R rebuild mode)
+            // 1. Destroyed building ruins wireframe aligned to true building footprint
             val ruins = obs.destroyedBuildings
             if (ruins.isNotEmpty()) {
                 for (i in 0 until ruins.size) {
                     val wreck = ruins[i]
                     if (wreck.ownerPlayerId != obs.playerId) continue
-                    val radius = session.unitDisplayRadius(wreck.typeId)
-                    val half = (radius * projection.scale).toFloat().coerceAtLeast(7f)
-                    val cx = projection.x(wreck.position.x)
-                    val cy = projection.y(wreck.position.y)
+                    val rect = BuildingGhostProjection.footprintRect(
+                        observation = obs,
+                        definition = session.unitDefinitionForView(wreck.typeId),
+                        worldPos = wreck.position,
+                        projection = projection,
+                        fallbackRadius = session.unitDisplayRadius(wreck.typeId),
+                    )
                     if (rebuildMode) {
                         shapes.setColor(1.0f, 0.78f, 0.28f, 0.92f)
-                        shapes.rect(cx - half, cy - half, half * 2f, half * 2f)
+                        shapes.rect(rect.x, rect.y, rect.width, rect.height)
                         shapes.setColor(1.0f, 0.92f, 0.62f, 0.88f)
-                        shapes.rect(cx - half - 2f, cy - half - 2f, half * 2f + 4f, half * 2f + 4f)
-                        val cross = (half * 0.42f).coerceIn(4f, 10f)
-                        shapes.line(cx - cross, cy, cx + cross, cy)
-                        shapes.line(cx, cy - cross, cx, cy + cross)
+                        shapes.rect(rect.x - 2f, rect.y - 2f, rect.width + 4f, rect.height + 4f)
+                        val cross = (minOf(rect.width, rect.height) * 0.22f).coerceIn(4f, 10f)
+                        shapes.line(rect.centerX - cross, rect.centerY, rect.centerX + cross, rect.centerY)
+                        shapes.line(rect.centerX, rect.centerY - cross, rect.centerX, rect.centerY + cross)
                     } else {
                         shapes.setColor(0.70f, 0.58f, 0.40f, 0.28f)
-                        shapes.rect(cx - half, cy - half, half * 2f, half * 2f)
+                        shapes.rect(rect.x, rect.y, rect.width, rect.height)
                     }
                 }
             }
 
-            // 2. Always-visible own pending construction blueprints: borders, upgrade-target chevron, and builder lines
+            // 2. Always-visible own pending construction blueprints: true footprint borders, corner brackets, upgrade chevron & builder lines
             val blueprints = obs.constructionBlueprints
             if (blueprints.isNotEmpty()) {
                 val hasSelectedBuilder = selectedSet.any { id ->
@@ -873,38 +882,47 @@ class BattlefieldOverlayRenderer internal constructor(
                 for (i in 0 until blueprints.size) {
                     val bp = blueprints[i]
                     if (bp.ownerPlayerId != obs.playerId) continue
-                    val radius = session.unitDisplayRadius(bp.desiredTypeId)
-                    val half = (radius * projection.scale).toFloat().coerceAtLeast(8f)
-                    val cx = projection.x(bp.position.x)
-                    val cy = projection.y(bp.position.y)
+                    val rect = BuildingGhostProjection.footprintRect(
+                        observation = obs,
+                        definition = session.unitDefinitionForView(bp.desiredTypeId) ?: session.unitDefinitionForView(bp.rootTypeId),
+                        worldPos = bp.position,
+                        projection = projection,
+                        fallbackRadius = session.unitDisplayRadius(bp.desiredTypeId),
+                    )
+                    val x0 = rect.x
+                    val y0 = rect.y
+                    val x1 = rect.x + rect.width
+                    val y1 = rect.y + rect.height
+                    val cx = rect.centerX
+                    val cy = rect.centerY
                     val isSel = bp.blueprintId == selectedBpId
                     val isUpgraded = bp.desiredTypeId != bp.rootTypeId
 
                     if (isSel) {
                         shapes.setColor(0.95f, 0.98f, 1.0f, 0.96f)
-                        shapes.rect(cx - half - 2f, cy - half - 2f, half * 2f + 4f, half * 2f + 4f)
+                        shapes.rect(x0 - 2f, y0 - 2f, rect.width + 4f, rect.height + 4f)
                         shapes.setColor(colors.rust.r, colors.rust.g, colors.rust.b, 0.96f)
-                        shapes.rect(cx - half, cy - half, half * 2f, half * 2f)
+                        shapes.rect(x0, y0, rect.width, rect.height)
                     } else {
                         shapes.setColor(0.32f, 0.86f, 1.0f, 0.82f)
-                        shapes.rect(cx - half, cy - half, half * 2f, half * 2f)
+                        shapes.rect(x0, y0, rect.width, rect.height)
                     }
-                    // Corner ticks for crisp blueprint silhouette
-                    val arm = (half * 0.35f).coerceIn(3f, 8f)
-                    shapes.setColor(0.72f, 0.96f, 1.0f, 0.90f)
-                    shapes.line(cx - half, cy - half, cx - half + arm, cy - half)
-                    shapes.line(cx - half, cy - half, cx - half, cy - half + arm)
-                    shapes.line(cx + half, cy - half, cx + half - arm, cy - half)
-                    shapes.line(cx + half, cy - half, cx + half, cy - half + arm)
-                    shapes.line(cx - half, cy + half, cx - half + arm, cy + half)
-                    shapes.line(cx - half, cy + half, cx - half, cy + half - arm)
-                    shapes.line(cx + half, cy + half, cx + half - arm, cy + half)
-                    shapes.line(cx + half, cy + half, cx + half, cy + half - arm)
+                    // Corner ticks for crisp blueprint footprint silhouette
+                    val arm = (minOf(rect.width, rect.height) * 0.22f).coerceIn(3f, 8f)
+                    shapes.setColor(0.72f, 0.96f, 1.0f, 0.92f)
+                    shapes.line(x0, y0, x0 + arm, y0)
+                    shapes.line(x0, y0, x0, y0 + arm)
+                    shapes.line(x1, y0, x1 - arm, y0)
+                    shapes.line(x1, y0, x1, y0 + arm)
+                    shapes.line(x0, y1, x0 + arm, y1)
+                    shapes.line(x0, y1, x0, y1 - arm)
+                    shapes.line(x1, y1, x1 - arm, y1)
+                    shapes.line(x1, y1, x1, y1 - arm)
 
                     // Upgraded target chevron badge (^^ in amber gold) at top-right corner
                     if (isUpgraded) {
-                        val bx = cx + half - 6f
-                        val by = cy + half - 6f
+                        val bx = x1 - 6f
+                        val by = y1 - 6f
                         val chev = 4f
                         shapes.setColor(1.0f, 0.78f, 0.22f, 0.98f)
                         shapes.line(bx - chev, by - 1f, bx, by + chev - 1f)
@@ -983,14 +1001,18 @@ class BattlefieldOverlayRenderer internal constructor(
                         val isSelectedBuilder = builderId in selectedSet
                         for (gi in 0 until list.size) {
                             val ghost = list[gi]
-                            val gx = projection.x(ghost.position.x)
-                            val gy = projection.y(ghost.position.y)
-                            val half = (ghost.displayRadius * projection.scale).toFloat().coerceAtLeast(6f)
+                            val rect = BuildingGhostProjection.footprintRect(
+                                observation = obs,
+                                definition = session.unitDefinitionForView(ghost.buildingTypeId),
+                                worldPos = ghost.position,
+                                projection = projection,
+                                fallbackRadius = ghost.displayRadius,
+                            )
                             shapes.setColor(0.32f, 0.92f, 0.76f, 0.72f)
-                            shapes.rect(gx - half, gy - half, half * 2f, half * 2f)
+                            shapes.rect(rect.x, rect.y, rect.width, rect.height)
                             if (!isSelectedBuilder) {
                                 shapes.setColor(colors.amber.r, colors.amber.g, colors.amber.b, 0.65f)
-                                shapes.line(projection.x(prevPos.x), projection.y(prevPos.y), gx, gy)
+                                shapes.line(projection.x(prevPos.x), projection.y(prevPos.y), rect.centerX, rect.centerY)
                             }
                             prevPos = ghost.position
                         }

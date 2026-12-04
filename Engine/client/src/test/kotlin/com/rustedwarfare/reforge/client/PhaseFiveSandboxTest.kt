@@ -110,6 +110,8 @@ internal fun verifyPhaseFiveRepresentativesMoveStopAndFire(format: String) {
     val plan = com.badlogic.gdx.utils.JsonReader().parse(Files.readString(seed))
     val fired = mutableSetOf<String>()
     val stopped = mutableSetOf<String>()
+    val targetIds = setOf("tankTarget", "mechTarget", "helicopterTarget", "airTarget")
+    val killedTargets = mutableSetOf<String>()
     SandboxSession(choice.scenario).use { session ->
         for (intent in plan.get("intents")) {
             fun position() = intent.get("position").let { Position(it.getDouble("x"), it.getDouble("y")) }
@@ -152,14 +154,19 @@ internal fun verifyPhaseFiveRepresentativesMoveStopAndFire(format: String) {
                     val source = sample.units.firstOrNull { it.unitId == event.sourceUnitId }
                     if (source?.ownerPlayerId == "p1") fired += source.typeId
                 }
+                for (u in sample.units) {
+                    if (!u.alive && u.unitId in targetIds) killedTargets += u.unitId
+                }
             }
         }
         assertEquals(expected, stopped, "$format five actual Stop calls")
         val diagnosis = session.observation.units.filter { it.typeId == "mechHeavyMissile" || it.unitId == "airTarget" }
             .joinToString { "${it.unitId}: alive=${it.alive}, position=${it.position}, height=${it.height}, target=${it.attackTargetId}, tasks=${it.tasks}" }
         assertTrue(fired.containsAll(expected), "$format missing actual projectile births: ${expected - fired}; $diagnosis")
-        for (id in listOf("tankTarget", "mechTarget", "helicopterTarget", "airTarget"))
-            assertFalse(session.observation.units.single { it.unitId == id }.alive, "$format/$id must take real combat damage")
+        for (id in listOf("tankTarget", "mechTarget", "helicopterTarget", "airTarget")) {
+            assertTrue(id in killedTargets, "$format/$id must die from real combat damage")
+            assertTrue(session.observation.units.none { it.unitId == id && it.alive }, "$format/$id must remain dead or decayed")
+        }
         assertEquals(13550.0, session.observation.credits)
     }
 }

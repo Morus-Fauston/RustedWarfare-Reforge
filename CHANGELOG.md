@@ -1,5 +1,384 @@
 # Changelog
 
+## v0.8.20 (2026-12-04 22:49)
+
+### 修复
+
+- **共享视野下海战图跨海误判与淘汰敌人残留锁死**：
+  - 现象：在 `Shore to Shore` 7 席混合站位（默认开启共享视野 `sharedVision = true`、`MEMORY` 迷雾）对局中，左岸 `EASY` AI 因右岸盟友共享点亮敌岸且西海岸边角残留黑雾被永久判为陆战图，在海岸堆出数百辆纯陆军且 0 海厂/0 空厂；右岸 `NORMAL` AI 在同岸敌方淘汰后仍因静态出生点未清理而被锁死在陆战判据，囤款停造海空军。
+  - 根因：`AiDomainProfile` 的迷雾跨海闸门在目标格已点亮时直接跳过；战略/情报/选址/建造四模块均直接遍历静态 `initialSpawnPointsByPlayer` 未剔除公开已淘汰席位；单布尔值混淆全陆连、陆海混合与纯跨海三类战区；`EASY`/`NORMAL` 在黑雾先建陆厂后受 `targetBaseFactories` 与高频造兵抽干现金挤压，无法解锁完整海空产线。
+  - 修复：引入动态三态 `AiTheatreConnectivity`（`ALL_LAND_CONNECTED` / `MIXED_LAND_AND_SEA` / `ALL_CROSS_SEA`）与共享零透视锚点真源 `AiActiveHostileAnchors`（过滤 `MatchPlayerStatus.ELIMINATED` 并聚合活跃可见/记忆敌方建筑），全链接入 `AiDomainProfile`、`AiIntelAndThreatTracker`、`AiPlacementAdvisor`、`AiConstructionDispatcher` 并经 `activeHostileSeatSignature` 在席位淘汰或发现前线基地时即时刷新缓存；`AiDomainProfile` 改为“严格已知陆地 BFS + 宽阔已知主海域阻隔射线”两步零透视判据（彻底解除目标格已知绕过，同时保留窄河踏岸重置防误杀）；`AiEconomyExpansionPolicy` 与 `AiFactoryProductionDirector` 在 `ALL_CROSS_SEA` 下保底解锁至少 1 座海厂 + 1 座空厂并按类别约束超配名额防封岸无限扩厂，配合基地非遇袭时的跨海首厂攒钱底线，对纯陆战图与海岛难度梯度零影响。
+- **超图定人数外扩出生点大厅预览、加载页与实机开局不一致**：
+  - 现象：6 人图开启第 7 席时，大厅预览将 7 号出生点标在左上孤岛，对局加载页标在海面，实机却刷在左侧海岸。
+  - 根因：`SkirmishLobbyScreen`、`MatchLoadingScreen` 与 `TmxTilesetSupport` 各自维护不同的角度公式与贴地半径。
+  - 修复：在 `TmxSkirmishScenarioBuilder` 抽取唯一共享真源 `resolveSyntheticSpawnPosition` 与 `resolveNormalizedSyntheticSpawn`（统一 `-PI * 0.5` 角度、`Math.floorMod` 防御与完整 `3×3` `LAND` 陆基螺旋贴地），由遭遇战大厅预览（带缓存）、对局加载页（带缓存）与实机场景构建三端共用并统一 `totalSpawns` 计算；升级 `ReforgeVersion.DISPLAY_VERSION` 至 `v0.8.20`。
+
+### 测试与文档
+
+- 新增 `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/ai/EngP025009ActiveTheatreAndSharedVisionMaritimeTest.kt`（7 项核心回归，覆盖共享视野点亮敌岸 + 边角黑雾跨海判据、窄河/陆桥防误杀、同岸敌方淘汰切纯跨海与锚点清理、前线建筑保持陆海混合、`EASY` 跨海解锁海空厂且纯陆保持 1 厂上限、7 席 `Shore to Shore` 混合阵营共享视野端到端闭环及陡崖封岸防无限超配建厂）；
+- 新增 `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP025009SyntheticSpawnParityTest.kt`（2 项客户端端到端回归，实调 `TacticalBattlefieldPreviewActor`、`MatchLoadingScreen` 与 `TmxSkirmishScenarioBuilder.buildFromMap` 覆盖 6 预设+第 7 外扩及稀疏席位三端一致）；
+- 增量更新 `CONTEXT.md` 补充「活跃敌方战区」与「活跃敌方锚点」稳定领域术语；
+- 通过全量 Engine `:core:test`（477 套件 / 1,852 用例全绿，含 `EngP022005DifficultyMatrixAndDeterminismTest` 与 `NavigationModuleArchitectureGuardTest`）、`:client:test`（232 套件 / 820 用例全绿）、`:pc:test`（83 套件 / 279 用例 0 失败 3 跳过）、`:android:testDebugUnitTest`（2 套件 / 3 用例全绿）、`:android:verifySandboxHostChecks` 及双根 `workspace_layout.py`（零改动 `core/navigation`），经全新上下文独立非作者代码整审定向复核 `APPROVE`（0 Blocking, 0 Non-Blocking）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiDomainProfile.kt` | 新增三态 `AiTheatreConnectivity`、`AiActiveHostileAnchors` 与两步零透视跨海判据（严格已知陆地 BFS + 宽海射线） |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiRosterIndex.kt` | 透传 `observation` 与活跃记忆建筑锚点至 `AiDomainProfile.analyze` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiBuildAndProductionPlanner.kt` | `AiTacticalProductionHints` 携带活跃记忆敌方建筑与所属席位并按公开淘汰状态即时过滤 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiIntelAndThreatTracker.kt` | 记忆目标记录 `ownerPlayerId`，席位淘汰即时清除残留记忆并按活跃敌方过滤未探出生点 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiTacticalSquadCoordinator.kt` | 同步记忆接触所属席位并接入活跃未探敌方出生点过滤 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiPlacementAdvisor.kt` | 敌方水域种子与最近敌方参考点切换至 `AiActiveHostileAnchors` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiConstructionDispatcher.kt` | 敌方领地矿池过滤切换至活跃敌方出生点 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiEconomyExpansionPolicy.kt` | 按活跃敌方签名即时刷新缓存，落地 `ALL_CROSS_SEA` 至少 1 海 1 空保底解锁与超配类别严格约束 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiFactoryProductionDirector.kt` | 新增纯跨海首厂攒钱保护（基地遇袭即解除，不干扰标准海岛开局）并同步活跃记忆锚点 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/TmxTilesetSupport.kt` | 抽取 `resolveSyntheticSpawnPosition` / `resolveNormalizedSyntheticSpawn` 作为外扩出生点唯一真源 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SkirmishLobbyScreen.kt` | 大厅预览切换共享外扩出生点真源并增加缓存与统一 `totalSpawns` 计算 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MatchLoadingScreen.kt` | 加载页缩略图与测试场景切换共享外扩出生点真源并增加缓存 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/ReforgeVersion.kt` | 升级显示版本号至 `v0.8.20` |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/ai/EngP025009ActiveTheatreAndSharedVisionMaritimeTest.kt` | **新增** — 7 项共享视野跨海判据、淘汰切态、产线解锁与防封岸超配回归 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP025009SyntheticSpawnParityTest.kt` | **新增** — 2 项大厅预览、加载页与实机开局外扩出生点一致性回归 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP021006PhaseEightPt3RendezvousTest.kt` | 同步 `v0.8.20` 版本断言 |
+| `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/EngP022006GlSkirmishAiVisualCaptureTest.kt` | 同步 `v0.8.20` 版本断言 |
+| `CONTEXT.md` | 增量补充「活跃敌方战区」与「活跃敌方锚点」领域术语 |
+
+---
+
+## v0.8.19 (2026-12-04 20:11)
+
+### 性能优化
+
+- **全 AI `8x` 观战热点根治与 `UnitContact` 单轨解析区间收敛瘦身**：
+  - 彻底删除 `UnitContact.kt` 过渡期双轨射线缓存（`RayTerrainLimit`、`RayContactLimit`、`precomputeRayTerrain`/`precomputeRayContact`、`rayClearsTerrainAt*`/`rayHasContactAt*` 与容差带回退），保留 `buildPushChain` 1-shot `PushRayHit` 空间扫掠缓存、零分配原始几何辅助（`clearRelativePrim` / `exceedsDistancePrim` / `positionRoundoffPrim` / `Body.entryPrim` / `Body.clearancePrim` / `destX/destY`）、`supportedGatherings` 按 `unitId` 键索引与 `clearsTerrain` 存活 `NATIVE_SEA` 生产建筑重叠门控（`overlapsProducerFootprint`）；
+  - 新增 3 个纯闭式解析辅助（`analyticDiskTravelFraction`、`isGrazingContact`、`analyticTerrainFraction`），将 3 处单单位滑移（`capsuleGrazingTangentSlip`、`parkedPeerTangentSlide`、`slide` 首段）与 `solveSubChain` 重构为“失败驱动解析求界 + 实测 `[knownClear, knownBlocked]` 区间括号 + 规范二进网格 O(1) 跳过”，仅在严格单调 1D 射线域（`strictlyMonotonic` / `start == unit.position && extraLegal == null`）启用解析剪枝，其余复杂/扇形场景无损退回原版 48 轮规范二分，彻底消除亚 ULP 漂移与未验证上界误剪；在 `clearAtDirect` 内新增 `hintMember` 失败优先短路并在 `shareMax <= 0.0` 时补充实测微步上界，根除密集簇后期尖峰。
+- **寻路、几何原语与通道局部避让全链零分配加速**：
+  - `Pathfinding` 与 `MovePlanning`：`Frontier` 改为稠密数组堆与原始比较器消除装箱；开阔水域（`!map.isSubdivided` 且安全净空达标）走 O(1) 8 邻接快径，`workCost` 区分开阔与贴岸旋转；`RectangleChecks.arrivalToTarget` 新增 9 点中线快筛与独立 `targetDirectBlocked` 位图，跨 `Work`/`TacticalJob`/`fork()` 共享有界 `sharedRectangleChecks`；
+  - `RectangularTerrain`、`CircularTerrain`、`RectangularTurn`、`CapsuleGeometry`、`PlanningSegmentClearance`、`BuildingOverlapEscape`、`BlockedCellIndex`：补齐 `canReach()`、64 位 `BlockedCellIndex.anyPrim` 位图直扫、开阔区 O(1) 无障碍快径与主轴走廊遍历；`RectangularTurn` 复用 `ThreadLocal<Scratch>` 原始缓冲；`CapsuleGeometry` 新增零分配 `sweepDiskPrimUnit` / `sweepOuterEdgeUnitPrim` / `overlapsCapsuleAxisAlignedRectPrim`；
+  - `PassageGeometry`、`NarrowPassage`、`LocomotionModule`：`PassageGeometry` 复用 `TerrainClearanceField.clearanceRings` O(1) 判定 `fitsSquare`/`wideBay`（带窄图宽高守卫）；`NarrowPassage` 对向移动者快查原始数组；`LocomotionModule` 合并 `queryVisibleNeighbors` 格坐标 + `clearanceRings` O(1) 连通短路，循环外缓存自身胶囊朝向并用严格上界 `upperInteract` 跳过远距 `CapsuleGeometry.clearancePrim`。
+- **模拟外围缓存与 `8x` 客户端帧步控稳态保护**：
+  - `MatchRuleEngine` 缓存 `"u:${unit.unitId}"` 与非陆空路线类型列表并去重 `BuildingTerrain.fromLive`；`VisionCoverage.Editor.add()` 新增 1 项块缓存；
+  - `InGameSimulationDriver` 补齐首帧渲染大 `delta` 钳位（防止首帧 GL 初始化向 `OfflineStepClock` 灌入积压步数）并扩展 `8x` 追步时间预算保护；升级 `ReforgeVersion.DISPLAY_VERSION` 至 `v0.8.19`（同步版本断言测试）。
+
+### 测试
+
+- 新增 `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/navigation/EngP025008NavigationHotspotEquivalenceTest.kt`（11 项核心几何、位图快径、胶囊原语、通道净空与 `UnitContact` 等价性回归）；
+- 新增 `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/EngP025008AllAi8xHotspotProfileTest.kt`：`1920×1080`、60 FPS VSync、Steam 原版资源包 + 真实音频下的 `Shore to Shore` 4 AI `8x` 完整对局实窗热点门禁；
+- 真 GL 实窗 `8x` 完整对局实测对比（`v0.8.18` 基线 -> `v0.8.19` 终态 `finalStep = 42,792`，`peakLiveUnits = 104`）：
+  - `< 7.5x` 降速窗口数：`249` 次 -> **`0` 次**（`0 / 175` 窗）；最低窗口倍速 `minMult`：`0.064x` -> **`7.832x`**；平均倍速 `meanMult`：`4.990x` -> **`8.000x`**；
+  - `nav.plan`（mean / P99）：`4.77ms / 14.35ms` -> **`1.51ms / 5.30ms`**（-68% / -63%）；
+  - `nav.avoid`（mean / P99 / max）：`5.10ms / 9.89ms`（密集簇峰值 `12.67ms`）-> **`2.19ms / 5.31ms / 9.17ms`**（-57% / -46%）；
+  - `frameWorkMs`（mean / P95 / P99）：**`6.97ms / 10.36ms / 14.08ms`**；JVM 分配速率：`716 MB/s` -> **`215.75 MB/s`**（-70%）；
+- 全矩阵零回归通过：Engine `:core:test`（476 套件 / 1,845 用例 / 0 失败，含 `NavigationModuleArchitectureGuardTest`、`PathfindingCorridorContractTest`、`FactoryFanOutAndSheetPushTest`、`WaterMovementTest`）、`:client:test`（231 套件 / 818 用例 / 0 失败）、`:pc:test`（279 用例全过 / 3 跳过）、`:android:testDebugUnitTest`（2 套件 / 3 用例 / 0 失败）、`:android:verifySandboxHostChecks`（全绿）、`quick_test.py --dev-ab`（**15/15 PASS**，`33.73s`）、`public_batch.py --kind pr`（**passed**，`540.95s`，7/7 套件全绿，较 `v0.8.18` 提速 28%）及双根 `workspace_layout.py`；
+- 经原独立非作者代码审阅子代理多轮定向复核至 R07 最终 **`APPROVE`（Blocking: 0, Non-Blocking: 0）**。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/UnitContact.kt` | 删除双轨射线缓存，重构为严格单调域解析括号收敛 + 规范二进网格跳过 + `hintMember` 失败优先短路，保留 1-shot `PushRayHit` 缓存、零分配原语、`unitId` 索引与存活 `NATIVE_SEA` 门控 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/Pathfinding.kt` | 稠密数组堆 `Frontier`、开阔水域 O(1) 8 邻接快径、`workCost` 分级、`arrivalToTarget` 9 点快筛与独立 `targetDirectBlocked` 位图 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/MovePlanning.kt` | 跨 `Work`/`TacticalJob`/`fork()` 共享有界 `sharedRectangleChecks` 缓存 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/BlockedCellIndex.kt` | 新增 64 位位图直扫原语 `anyPrim` 消除装箱与逐格查询开销 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/CircularTerrain.kt` | 补齐 `canReach()`、开阔区 O(1) 无障碍快径与主轴走廊零分配遍历 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/RectangularTerrain.kt` | 补齐 `canReach()`、开阔区 O(1) 扫掠快径与位图预筛 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/RectangularTurn.kt` | 复用 `ThreadLocal<Scratch>` 原始缓冲消除旋转检测临时对象分配 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/CapsuleGeometry.kt` | 新增零分配 `sweepDiskPrimUnit`、`sweepOuterEdgeUnitPrim` 与 `overlapsCapsuleAxisAlignedRectPrim` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/PlanningSegmentClearance.kt` | 开阔区 O(1) 短路与无装箱格网线段通行判定 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/BuildingOverlapEscape.kt` | 接入无装箱位图与胶囊原语减少建筑重叠脱困分配 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/PassageGeometry.kt` | 复用 `TerrainClearanceField.clearanceRings` O(1) 判定 `fitsSquare`/`wideBay`（带窄图宽高守卫） |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/NarrowPassage.kt` | 对向移动者快查原始数组降低通道准入分配 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/LocomotionModule.kt` | 合并可见邻居格坐标、`clearanceRings` O(1) 连通短路、外提自身胶囊朝向并用 `upperInteract` 跳过远距精确清距 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/knowledge/VisionCoverage.kt` | `VisionCoverage.Editor.add()` 新增 1 项块缓存降低视野更新开销 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MatchRuleEngine.kt` | 缓存单位 ID 前缀键与非陆空路线类型列表并去重 `BuildingTerrain.fromLive` |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameSimulationDriver.kt` | 首帧大 `delta` 钳位与 `8x` 追步时间预算保护 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/ReforgeVersion.kt` | 升级展示版本号 `DISPLAY_VERSION = "v0.8.19"` |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/navigation/EngP025008NavigationHotspotEquivalenceTest.kt` | 新增导航热点几何快径、位图原语与 `UnitContact` 等价性单测（11 项） |
+| `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/EngP025008AllAi8xHotspotProfileTest.kt` | 新增全 AI `8x` 真 GL 实窗完整对局节奏与热点门禁测试 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP021006PhaseEightPt3RendezvousTest.kt` | 同步 `ReforgeVersion.DISPLAY_VERSION` 断言至 `v0.8.19` |
+| `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/EngP022006GlSkirmishAiVisualCaptureTest.kt` | 同步 `ReforgeVersion.DISPLAY_VERSION` 断言至 `v0.8.19` |
+
+---
+
+## v0.8.18 (2026-12-04 12:44)
+
+### 新增与优化
+
+- **Windows 桌面绿色分发升级为 JDK 25 `jpackage` 原生 `.exe`（零包内 `.bat`、默认输出桌面、默认不额外压 `.zip`）**：
+  - 升级 `Decompile/tools/package_portable_windows.py` 集成 `jlink` 精简 Java 25 运行时与 `jpackage --type app-image`，直接生成双击无黑框主程序 `RustedWarfare-Reforge.exe` 与控制台诊断入口 `RustedWarfare-Reforge-Console.exe`（`--add-launcher` + `win-console=true`），并通过 `validate_bundle_structure` 强校验包内**严禁出现任何 `.bat`**；
+  - 默认输出目录切至当前用户 Windows 桌面 `%USERPROFILE%\Desktop\RustedWarfare-Reforge-<ver>-win64-<edition>\`（无桌面环境回退至 `Engine/pc/build/portable/`，`--output` 可覆盖），默认跳过 `.zip` 归档（仅显式传入 `--zip` 时压缩），并同步更新 `Decompile/tools/一键打包绿色版.bat` 去除默认 `--zip`；
+  - 补齐 `_clear_readonly_tree` 与 `_remove_tree_force`（兼容 Python 3.11/3.12+），在 `shutil.move` 前递归清除 `jpackage` 生成的只读属性，彻底消除 Windows 重复打包覆写与跨盘（如 `C:\Temp` -> `D:\`）移动时的 `PermissionError`；
+  - 升级 `--smoke-test` 剥离 `JAVA_HOME`/`JDK_HOME` 与注入隔离金丝雀 `LOCALAPPDATA`，将产物完整复制至含中文与空格的异地临时目录并真实启动 `RustedWarfare-Reforge.exe`（经主菜单点击 `skirmish-setup` -> 遭遇战大厅 -> 开局实跑，配合 `BootstrapScreen.automationStatus()` 导出主菜单按钮），严格断言 `summary` 与 `visualAssets.source` 完整匹配、`canaryLocalAppDataFiles == 0`、`portableUserdataPopulated == true`。
+- **PC 客户端原生便携模式隔离与内置原版素材自探测**：
+  - 升级 `PcVisualAssetPaths` 与 `WindowsLauncher`：`applicationRoot` 入口先规范化路径并同时识别 Gradle `lib/` 与 `jpackage` `app/` 布局；检测 `-Dreforge.portable=true` 或同级 `portable.mode` 标记文件后，将用户配置（`UserSettingsStore`）与原版视觉资源缓存（`visual-assets/v1`）统一重定向至 `<appRoot>/userdata/`，彻底消除对系统盘 `%LOCALAPPDATA%` 的污染；
+  - 内测便携包若同级存在 `Rusted Warfare/game-lib.jar`，客户端零命令行参数自动启用原版表现素材，且 CLI 显式 `--visuals` / `--original-assets` 始终保持最高优先级。
+- **期末 `Shore to Shore` 真实迷雾长局复测发现并闭环 `NORMAL` 海战船厂解锁死锁**：
+  - 在 `AiEconomyExpansionPolicy` 中针对大型迷雾海战图（海岸在开局黑雾之外、AI 先期建满 `targetBaseFactories` 陆/机甲厂后才由侦察单位探明海洋）补充单次 `+1` 船厂解锁名额（严格限定 `preDiscoveryLandOrMechCount > 0 && !hasSeaOrPending && state.totalFactories >= profile.targetBaseFactories && state.totalFactories < profile.targetBaseFactories + 1`），绝不改变开局可见海岸小岛图与纯陆战图行为，使 `NORMAL` 难度 4 AI 在真图 `[p6]Shore to Shore (6p).tmx` 迷雾对局下稳定建造海厂、产出舰船并跨海抢占海中岛屿矿点（`maxExtractors = 9`）。
+- **版本对齐与 `1.0 RC` 公开测试矩阵全量收口**：
+  - 升级 `ReforgeVersion.DISPLAY_VERSION` 至 `v0.8.18`，同步更新 `README.md`（原生 `.exe` 桌面打包说明与「更多设置」局前锁定「开发者模式」文档）及 `EngP021006PhaseEightPt3RendezvousTest`、`EngP022006GlSkirmishAiVisualCaptureTest` 版本断言；
+  - 同步 `SimulationTest` 的 `TraceComparator`、`platform_scenario.py`、`HeavyMechProductionSessionTest`、`NautilusProductionSessionTest` 与自有公开契约 `maintenance-defense-chain.json`，按精确 `2,700` 步残骸衰减窗口（仅对真实观测死亡的单位放行衰减快照回退，绝不放松活体与未观测死亡校验）及 `ENG-P025-004` 统一工兵协建时序对齐（零修改 `SimulationTest/public/inputs/**` 锁定夹具）。
+
+### 测试
+
+- 新增 `Decompile/tools/test_package_portable_windows.py`（7/7 通过）：覆盖 `jpackage` 参数与便携属性、无 `.bat` 结构校验、桌面默认输出与回退、`一键打包绿色版.bat` 去默认 `--zip`、只读文件树清除与跨盘安全移动/覆写清理；实测真实 `C:` -> `D:` 跨盘 `jpackage` 移动零报错；
+- 新增 `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/PcPortableModeTest.kt` 与 `EngP025002NavalAiAndIslandExtractorTest` 迷雾 `NORMAL` 船厂解锁单测；
+- 新增 `EngP025007ShoreToShoreSpectatorRetest`：真图 `[p6]Shore to Shore (6p).tmx` + 已核验原版表现资源包 `4 AI 2v2` `MEMORY` 迷雾 `36,000` 步 + `1920×1080` `8x` 真 GL 实窗复测全绿（`everBuiltSeaFactory=true`、`everBuiltShip=true`、`everClaimedMidSeaIslandExtractor=true`、`maxExtractors=9`、`peakWrecks=34 <= 150`、后期步耗 `mean=1.301ms` / `P95=3.662ms`、`glObservedRate=8.0`）；
+- 完成公版（`104.17 MiB`、`2,094` 文件）与桌面原版内置版（`C:\Users\46348\Desktop\RustedWarfare-Reforge-v0.8.18-win64-internal`、`132.89 MiB`、`3,283` 文件、零 `.bat`、桌面零 `.zip`）双版异地中文+空格路径真 `RustedWarfare-Reforge.exe` 冒烟，双版均 `passed: true`、`canaryLocalAppDataFiles: 0`、`portableUserdataPopulated: true`；
+- 全矩阵验证全绿：Engine `:core:test`（475 套件 / 1,834 用例 / 0 失败）、`:client:test`（231 套件 / 818 用例 / 0 失败，零 `java.awt` 导入）、`:pc:test`（82 套件 / 278 用例 / 0 失败 / 3 跳过）、`:android:assembleDebug` + `:android:testDebugUnitTest`（2 套件 / 3 用例 / 0 失败）+ `:android:verifySandboxHostChecks` + `verify_apk.py`（`passed: true`）、`quick_test.py --dev-ab`（`15/15`）、`quick_test.py --suite tooling`、`public_batch.py --kind pr`（`passed`，`749.75s`，7/7 场景套件全过）、`public_batch.py --kind long`（`passed`，`196.10s`，4/4 长链套件全过）及双根 `workspace_layout.py`；
+- 通过全新上下文整期独立代码终审返修复核 **`APPROVE`（0 Blocking）** 与整期独立真 GL 视觉终审一次 **`APPROVE`（0 Blocking）**。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Decompile/tools/package_portable_windows.py` | 升级 JDK 25 `jlink` + `jpackage` 原生 `.exe` 打包、默认输出桌面且不压 `.zip`、跨盘只读属性清除与异地真 `.exe` 冒烟 |
+| `Decompile/tools/一键打包绿色版.bat` | 去除默认 `--zip`，默认直出桌面原生 `.exe` 目录 |
+| `Decompile/tools/test_package_portable_windows.py` | 新增原生 `.exe` 打包器与跨盘只读清理单测（7 项） |
+| `Engine/pc/src/main/kotlin/com/rustedwarfare/reforge/pc/PcVisualAssetPaths.kt` | 支持 `jpackage` `app/` 布局、便携模式 `userdata/` 重定向与内置原版素材自动探测 |
+| `Engine/pc/src/main/kotlin/com/rustedwarfare/reforge/pc/WindowsLauncher.kt` | 便携模式下统一重定向用户配置/视觉缓存并应用内置原版素材默认项（保留 CLI 优先） |
+| `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/PcPortableModeTest.kt` | 新增便携模式路径解析、隔离与原版资产自动探测优先级单测 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BootstrapScreen.kt` | `automationStatus()` 导出主菜单 `mainMenuScreen.drawnActions()` 支撑真 `.exe` 冒烟点击 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/ReforgeVersion.kt` | 升级展示版本号 `DISPLAY_VERSION = "v0.8.18"` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiEconomyExpansionPolicy.kt` | 修复迷雾海战图先期陆厂满编后探明海岸时的单次 `+1` 船厂解锁名额 |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/ai/EngP025002NavalAiAndIslandExtractorTest.kt` | 新增 `NORMAL` 难度迷雾海战图后期船厂解锁回归单测 |
+| `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/EngP025007ShoreToShoreSpectatorRetest.kt` | 新增 `Shore to Shore` 4 AI `8x` 36,000 步长局与 `1920×1080` 真 GL 复测 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP021006PhaseEightPt3RendezvousTest.kt` | 同步 `ReforgeVersion.DISPLAY_VERSION` 断言至 `v0.8.18` |
+| `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/EngP022006GlSkirmishAiVisualCaptureTest.kt` | 同步 `ReforgeVersion.DISPLAY_VERSION` 断言至 `v0.8.18` |
+| `SimulationTest/src/main/kotlin/com/rustedwarfare/reforge/testing/TraceComparator.kt` | 按精确 2,700 步衰减窗口兼容已观测死亡单位的残骸清理与规则路径回退 |
+| `SimulationTest/tools/platform_scenario.py` | 历史终局 `alive: false` 校验支持已观测死亡衰减快照回退 |
+| `SimulationTest/src/test/kotlin/com/rustedwarfare/reforge/testing/HeavyMechProductionSessionTest.kt` | 校验战中真实死亡并兼容 45s 残骸衰减清理 |
+| `SimulationTest/src/test/kotlin/com/rustedwarfare/reforge/testing/NautilusProductionSessionTest.kt` | 校验战中真实死亡并兼容 45s 残骸衰减清理 |
+| `SimulationTest/public/contracts/maintenance-defense-chain.json` | 同步 `point-defense` 落地步号（`14000 -> 14046`）对齐 `ENG-P025-004` 统一协建时序 |
+| `README.md` | 更新版本号至 `v0.8.18`，补充原生 `.exe` 桌面打包与「更多设置」局前锁定「开发者模式」说明 |
+
+---
+
+## v0.8.17 (2026-12-04 07:17)
+
+### 修复
+
+- **统一建筑虚影三态阵营着色、完整分层、真实比例与 `footprint` 线框**：
+  - 新增纯计算零 GL 深模块 `BuildingGhostProjection` 与 `BuildingGhostBatchDrawer`，由 `SandboxGraphics.createBuildingGhostDrawer(batch)` 统一承接实时光标放置预览、待建蓝图虚影、遗留队列虚影、复合蓝图印章预览与已毁建筑残迹 5 类虚影渲染：全部启用 `playerColorShader` 按己方真实阵营色着色（切色前 `batch.flush()`，`finally` 严格恢复默认着色器与批次颜色），彻底消除未着色纯绿掩码与暗青浑浊问题；
+  - 统一按完整分层（`BACK -> BODY -> ARM1/ARM2(含核弹井闭合门与显式臂挂件) -> TURRET/NAMED_TURRET -> ROTOR`）与 `UnitAppearance.drawSize(...)` 真实逻辑尺寸/挂点偏移绘制，彻底消除工厂缺底板、炮塔缺炮管及 `50×74` 陆厂被压扁拉宽成正方形的变形；
+  - 明确三态视觉区分并修正线框对齐：待建蓝图虚影采用轻度冷青通透半透明（未选 `alpha = 0.42` / 选中 `0.58`），实时放置预览与印章预览采用合法浅绿 / 非法浅红 / 黑雾待核浅黄滤镜（同步将 `BattlefieldOverlayRenderer` 黑雾格网线框由灰改为暖黄），已落地施工中建筑保持阵营原色半透明（`alpha = 0.45`）+ 进度条；残迹、待建蓝图（含角标与升级徽章）及遗留队列虚影线框全部通过 `BuildingGhostProjection.footprintRect` 严格贴合真实 `building.footprint` 占地格网（如海厂 `3×4` 非方格网、陆厂 `3×3`、采矿机 `1×1`），取代旧版 `displayRadius` 正方形估算。
+- **全入口停用官方 `*_map.png`，改为同源 Tileset 平均色自绘真实地貌地图预览与等比 `fitRect` 出生点对齐**：
+  - 新增跨端纯 Kotlin + LibGDX `Pixmap`（零 `java.awt` 依赖）深模块 `RealBiomeMapPreviewSynthesizer` 与共享 `MapPreviewFitRect`：复用局内小地图同源的 `TilesetAtlasResolver`（ADR-013 四级优先级）与 `TerrainTileColorSampler`（含 `misc.png` 树标修正），建立进程级线程安全 CPU 缓存（按规范图集路径、透明色、瓦片几何与文件元信息分键，上限 256，即时 `finally` 释放临时 `Pixmap` 零泄漏，缺失 tileset 时回退战术蓝图），叠加高辨识度金色矿点并输出 `visualContextSignature` 在切换资源包或原版资产目录时自动失效刷新（同时补齐 `OutGameMapCatalog.configureDirectories` 切目录即清空旧缓存）；
+  - 遭遇战大厅与自由沙盒大图（`TacticalBattlefieldPreviewActor`）、全屏选图器网格（`MapPickerScreen`，64 纹理缓存上限 + 紧凑编号出生点）、对局加载页（`MatchLoadingScreen`）、开发面板（`SkirmishMapPanel`）及 `OutGameMapPreviewRenderer.loadOrRenderSquareCardPixmap` 全部停止加载官方 `*_map.png` 展示底图（保留 `OutGameMapCatalog` / `thumbnailPath` 元数据读取接口兼容），并统一基于 `MapPreviewFitRect.forMap(...)` 等比居中渲染地形与叠加 Reforge 编号出生点，彻底消除官方烘焙大数字重叠与宽/长条图拉伸错位。
+
+### 测试
+
+- 新增 `EngP025006GhostAndMapPreviewTest`（4 项纯 JVM 客户端回归）：验证非方形陆厂 `50×74` 与炮塔/核弹井完整分层与三态滤镜契约、`seaFactory`/`extractorT1`/`landFactory` 真实 `footprintRect` 比例、`RealBiomeMapPreviewSynthesizer` CPU 共享缓存复用/金色矿点/忽略 `*_map.png`/视觉上下文失效/空图集回退，以及宽图与方图 `MapPreviewFitRect` 出生点对齐；
+- 新增 `EngP025006GlGhostAndMapPreviewCaptureTest`：实测全部 48 张官方遭遇战图真 LibGDX `Pixmap` 自绘合成与 CPU 缓存复用（总耗时 `652ms`，54 次 PNG 解码命中 475 次缓存，命中率 89.8%，验证免疫假品红 `*_map.png`），并在已核验原版表现资源包下实拍 6 张 `1920×1080` 真 GL 原图（`Shore to Shore` 宽图与 `Two cold sides` 雪图大厅预览、4 列选图器网格、加载页简报、红队 P1 陆厂/炮塔三态虚影同框及 `seaFactory` `3×4` 非方蓝图 + `c_turret_t1` 实时预览），经独立全新上下文视觉目视审阅一次性 `APPROVE`（0 Blocking）；
+- 在 `Engine/pc/build.gradle.kts` 保持 `maxParallelForks = 1` 与 `768m` 堆上限的前提下补充 `forkEvery = 25L`，防止累计 LWJGL3/Steam 测试在单次 worker 进程中触顶；
+- 通过全量 `:client:test`（231 套件 / 818 用例 / 0 失败）、`:pc:test`（80 套件 / 274 用例 / 0 失败 / 3 跳过）、`:android:testDebugUnitTest`（2 套件 / 3 用例 / 0 失败）、`:android:verifySandboxHostChecks`（全绿，确认无 `java.awt` 桌面污染）及双根 `workspace_layout.py`（严格零 `Engine/core/**` 改动）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BuildingGhostProjection.kt` | 新增纯计算建筑虚影分层、三态滤镜、`footprintRect` 与批量绘制接口 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/RealBiomeMapPreviewSynthesizer.kt` | 新增跨端纯 `Pixmap` 同源 Tileset 平均色自绘地图预览深模块、共享 CPU 缓存与 `MapPreviewFitRect` |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxGraphics.kt` | 实时放置预览改走 `playerColorShader` + 完整分层并暴露 `createBuildingGhostDrawer` |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldOverlayRenderer.kt` | 待建蓝图/残迹/队列虚影/印章预览接入统一着色分层与 `footprintRect` 线框；黑雾放置格网改为暖黄 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/TacticalBattlefieldOverlay.kt` | 透传 `BuildingGhostBatchDrawer` 至 `BattlefieldOverlayRenderer.drawConstructionGhosts` |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchScreen.kt` | 传入 `g.createBuildingGhostDrawer(batch)` 并新增自动定位/全局蓝图放置辅助桥 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/DynamicMapBackdrop.kt` | `loadOrRenderSquareCardPixmap` 改为 `RealBiomeMapPreviewSynthesizer` 停用 `*_map.png`；`OutGameMapCatalog.configureDirectories` 切目录即清空旧缓存 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SkirmishLobbyScreen.kt` | `TacticalBattlefieldPreviewActor` 停用 `*_map.png`，改用自绘真实地貌 + `MapPreviewFitRect` + 视觉上下文失效 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MapPickerScreen.kt` | 停用 `*_map.png`，改用自绘真实地貌 + `MapPreviewFitRect` + 紧凑 Reforge 编号出生点与 64 纹理上限 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MatchLoadingScreen.kt` | 停用 `*_map.png`，改用自绘真实地貌 + 统一 `MapPreviewFitRect` 对齐出生点徽章 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SkirmishMapPanel.kt` | 停用 `*_map.png`，改用自绘真实地貌 + `MapPreviewFitRect` 与出生点标记 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/TestAndSandboxScreen.kt` | 透传 `visualsProvider` 与 `originalDirectoryProvider` 至自由沙盒地图预览 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BootstrapScreen.kt` | 向全部 4 处地图预览入口透传当前视觉资源与原版资产目录并暴露自动化蓝图放置/坐标桥 |
+| `Engine/pc/build.gradle.kts` | `:pc:test` 增加 `forkEvery = 25L` 防止多 GL 套件累积堆溢出 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP025006GhostAndMapPreviewTest.kt` | 新增建筑虚影比例/`footprintRect`/自绘预览缓存与 `fitRect` 出生点客户端单测（4 项） |
+| `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/EngP025006GlGhostAndMapPreviewCaptureTest.kt` | 新增 48 图真实 `Pixmap` 缓存校验与 6 张 `1920×1080` 原版素材真 GL 视觉抓图测试 |
+
+---
+
+## v0.8.16 (2026-12-04 05:50)
+
+### 修复
+
+- **彻底解除全 AI 观战 `p1` 身份绑定、落地中立终局结算与 2v2 个人淘汰「已淘汰」标题**：
+  - 核心新增公开中立观战者标识 `SimulationContext.SPECTATOR_VIEWER_ID = "spectator"`；`WorldObservationBuilder.observeSpectatorFullMap(world, null)` 不再静默回落到 `p1` 且清空私有蓝图/残迹/动作修订，`PlayerObservationProjector` 安全兼容非参战 `playerId`（`commandControl = false`、`balance/credits = null`、零个人事件/敏感状态泄漏，继续严守有人类参战时的 `ADR-015` 迷雾防泄密闸门）；
+  - 客户端 `TmxTilesetSupport`、`SandboxRenderResources`、`BattlefieldAtlasLoader` 与 `SandboxSession` 全链移除无人类席位时向 `p1` 的回落：`isAllAiSpectator == true` 时 `localPlayerId = "spectator"`、`isLocalPlayerEliminated` 与 `isAlliedPlayer` 恒为 `false`、`selectionRingColorRgb` / `unitCircleColor` 按各参战方真实阵营本色渲染、`consumeSounds` 安全绑定合法听众席位、`InGameMatchScreen` 初始镜头聚焦任意存活单位；
+  - `MatchSettlementOverlay` 新增 `SettlementBannerTone.SPECTATOR_END`，全 AI 观战下任何 AI（含 AI 1）中途淘汰绝不弹窗，仅整局 `outcome.isFinished == true` 时弹出中立结果（「对局结束 · 队伍 X 获胜 / {PLAYER} 获胜 / 平局」，长标题自适应缩排），战报表取消任何“自己”行高亮且存活方状态列改用中性文字色（无基于 `p1` 的友绿/敌红误染色）；2v2 人类中途个人淘汰、队友仍在作战时横幅/战报表/收起胶囊统一显示「已淘汰」（琥珀色，绝不误显「失败」），队友最终获胜仍正常弹出「胜利」；
+  - `MatchMessageFeed` 在全 AI 观战下仅播报中立公共事件（席位淘汰按 `UI_MESSAGE` 播报、各方含 A 队核弹发射均不忽略），彻底屏蔽 AI 1 基地遇袭/建筑完工/造兵/升级串号警报。
+
+### 新增
+
+- **遭遇战「更多设置」新增局前锁定「开发者模式」开关**：
+  - `MoreMatchRules` 与 `MoreMatchSettingsModal` 新增第 6 项开关「开发者模式」（`关 / 开`，遭遇战默认 `关`、`恢复默认` 重置为 `关`；「测试与沙盒」自由沙盒与测试场景入口默认 `开`；居中卡片扩展至 6 行 `408px` 并自适应行高，在 `960×640` 紧凑分辨率与 `1920×1080` 标准分辨率下零重叠零裁剪），开关进入对局后本局锁定且不放入局内暂停菜单；
+  - `SandboxOptions` / `SandboxSession` 新增 `developerMode`，`MatchLaunchCoordinator` 将对局开发者模式联动至 `allowSandboxDeployment`，`InGameMatchScreen` 通过唯一真源 `effectiveDeveloperMode = development || session?.developerMode == true` 驱动 `InGameSimulationDriver`、`InGameHudCoordinator`、`InGameShortcutRouter` 与 `CollisionBoxView`：非 `--development` 进程模式下开启对局开发者模式即可在局内同步解锁 `F3` 全套调试层（含 `F3+B/R/D/G/H`）与 `/` 沙盒控制台及沙盒部署，关闭时两者均拦截，同时完整保留进程级 `--development true` 工程开发入口。
+
+### 测试
+
+- 新增 `EngP025005SpectatorIdentityAndDevModeTest`（3 项客户端核心回归）：覆盖全 AI 2v2 观战去 `p1` 绑定/AI 1 淘汰不弹窗/消息流零串号/中立终局与状态中性色、人类 P2 席位不受 AI 1 淘汰影响 + 2v2 中途淘汰「已淘汰」→ 队友胜出「胜利」+ `ADR-015` 闸门守卫，以及「更多设置」6 行 `960×640`/`1920×1080` 几何与开发者模式门控；
+- 新增 `EngP025005GlSpectatorAndDevModeCaptureTest`：在已核验原版表现资源包下实拍 4 张真 GL 原图（`960×640` 与 `1920×1080`「更多设置」6 行弹窗、非 `--development` 进程对局开发者模式 `F3+B/R/D/G` 与 `/` 控制台、真实 4 AI 2v2 打完 18,240 步且中途 AI 1 淘汰零弹窗后的中立终局战报表），经独立全新上下文视觉目视审阅一次性 `APPROVE`（0 Blocking）；
+- 同步 4 个早于 `ENG-P025-004` 的历史客户端施工暂停测试（`DefenseCompletionOrderingTest`、`EconomyConstructionTest`、`EconomyUpgradeTest`、`FactoryConstructionTest`）补充 `HoldPositionAction` 夹具隔离（零原有断言削减）；
+- 通过全量 `:core:test`（475 套件 / 1,833 用例 / 0 失败）、`:client:test`（230 套件 / 814 用例 / 0 失败）、`:pc:test`（79 套件 / 273 用例 / 0 失败 / 3 跳过）及双根 `workspace_layout.py`（零 `core/navigation` 改动）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/SimulationContext.kt` | 新增公开常量 `SPECTATOR_VIEWER_ID = "spectator"` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/WorldObservationBuilder.kt` | 全图观战 `viewerPlayerId == null` 改用 `SPECTATOR_VIEWER_ID` 并清空私有蓝图/残迹/动作修订 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/PlayerObservationProjector.kt` | 兼容非参战 `SPECTATOR_VIEWER_ID`（`commandControl = false`、`balance/credits = null`） |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/TmxTilesetSupport.kt` | 无人类席位时 `localPlayerId` 保持 `null` 不再回落 `p1` |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxRenderResources.kt` | `localPlayerId` 允许为 `null`；全图观战选圈/血条色按各阵营本色渲染 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldAtlasLoader.kt` | 兼容 `resources.localPlayerId == null` 图标默认着色 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxFrame.kt` | `SandboxOptions` 新增 `developerMode` 字段 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxSession.kt` | 全 AI 观战绑定 `SPECTATOR_VIEWER_ID`、`isLocalPlayerEliminated`/`isAlliedPlayer` 恒 `false`、`consumeSounds` 安全选席并暴露 `developerMode` |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MatchSettlementOverlay.kt` | 新增 `SPECTATOR_END` 中立终局、阻断观战中途弹窗、去除自己行高亮与中性状态色、2v2 中途淘汰显示「已淘汰」 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MatchMessageFeed.kt` | 全 AI 观战仅播报公共中立事件（席位淘汰、全队核弹发射），屏蔽 AI 个人警报 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SkirmishLaunchConfig.kt` | `MoreMatchRules` 新增 `developerMode`（遭遇战默认关、自由沙盒默认开）并透传 `SandboxOptions` |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MoreMatchSettingsModal.kt` | 扩展至 6 行居中弹窗（`408px` + 自适应行高）接入「开发者模式」开关 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MatchLaunchCoordinator.kt` | 遭遇战/自由沙盒/测试场景统一联动对局 `developerMode` 与 `allowSandboxDeployment` |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameHudCoordinator.kt` | 新增 `developmentProvider` 动态读取 `effectiveDeveloperMode` |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameSimulationDriver.kt` | 新增 `developmentProvider` 并将 `SPECTATOR_END` 归入中性 `UI_MESSAGE` 音效 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchScreen.kt` | 以 `effectiveDeveloperMode` 统一门控 `F3` / `/` 控制台 / 部署并接入自动化快照与观战初始镜头 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BootstrapScreen.kt` | 自动化快照透传 `commandConsoleOpen` 与 `effectiveDeveloperMode` |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/UiStrings.kt` | 新增对称中英文「开发者模式」、中立观战终局与「已淘汰」词条 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP025005SpectatorIdentityAndDevModeTest.kt` | 新增 3 项全 AI 观战解耦、2v2 P2 淘汰与更多设置开发者模式纯 JVM 单测 |
+| `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/EngP025005GlSpectatorAndDevModeCaptureTest.kt` | 新增 `960×640` / `1920×1080` 真 GL 实窗抓图验证（4 张原图） |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/{DefenseCompletionOrderingTest,EconomyConstructionTest,EconomyUpgradeTest,FactoryConstructionTest}.kt` | 历史暂停施工夹具补充 `HoldPositionAction` 对齐 `ENG-P025-004` 自动协建 |
+
+## v0.8.15 (2026-12-04 05:00)
+
+### 优化
+
+- **统一调度待建蓝图与已落地未完工建筑并放开富余建造者均摊增援**：
+  - `BlueprintWorkScheduler` 取消 `blueprintPool.isEmpty()` 早退，以统一 `WorkSlot` 同步扫描玩家待建蓝图池与已落地未完工己方建筑（`!BuildingWork.isReady(unit)` 且具备合法 `building`/`siteConstruction`/`health`），通过去重集合合并统计 `blueprintId` 与 `CONSTRUCT`（`targetUnitId`）施工工人数；已落地未完工建筑沿用 `DIRECT_BUILDER_RECRUIT_RADIUS`（`1000px`）与 `canAssistLandedSite` 跨阶合法性校验（与 `BuildingWork.canContinue` 保持一致），并在占地被标阻时按迷雾授权地形走 `isReachableWithinWorkRange` 验证可接近性；
+  - 完整落地四级确定性分流：① 高阶直建者优先认领 1 座最近高阶蓝图 → ② 全场可达施工点（含蓝图与已落地未完工建筑）优先 0→1 并行铺开 → ③ 按 `(dist + 32) / deficitRatio` 补齐 `targetBuilders` → ④ 取消 Phase 4 对 `targetBuilders < 3` 的硬屏蔽，`maxSurplusBuilders` 确立轻型上限 `3` 人、中型上限 `4` 人、重型上限 `targetBuilders + 3` 人，按“剩余工时 / 当前人数比”结合距离权重（`workloadPerWorker / (1 + dist / 800)`）均摊增援周围未完工点位，超出上限或征召半径的工兵保持待命，手动 `ExpediteBlueprintAction` / `ResumeConstructionAction` 仍无视上限；
+  - 严守防呆红线、原版维修契约与 AI 边界：永不征召 `Guard`/`Patrol`/`HoldPosition`/非空手动队列/手动撤离 `3s` 冷却期内的建造者，不触碰 `BuildingWork.advanceAutomatic` 与内置 `autoRepair = false`；`BuildingWork.dispatch` 识别 `site-auto:` 自动施工协建前缀并在 `isReady(target)` 时立即 `pop()` 退出，绝不在施工期受损建筑完工后越权转修血；对 `PlayerControl.AI` 保留蓝图池调度同时不越权抢占其传统 `BuildAction` 自调度（`AiConstructionDispatcher.assistUnfinishedFoundations`）。
+
+### 测试
+
+- 新增 `EngP025004UnifiedBuilderSchedulingTest`（6 项核心回归）：覆盖单轻/中/重建筑过剩增援上限（`3` / `4` / `targetBuilders + 3`）与手动加急突破上限、3 工兵 1-1-1 与 6 工兵 2-2-2 均摊、传统 `BuildAction` 落地在建建筑触发周边空闲工兵自动协建（含 `Guard`/`Patrol`/`HoldPosition`/3s 冷却/`1000px` 半径防呆与手动突破）、已完工受损建筑/坦克绝不被空闲普通工兵自动维修、`site-auto:` 施工中途受损完工立即退场绝不转修血，以及混合（蓝图 + 传统落地）同种子重放 SHA-256 一致性；
+- 同步更新 `EngP024005BlueprintSchedulingAndAutoUpgradeTest`（对齐 6 工兵 3 轻建筑 `2-2-2` 均摊并以 `HoldPositionAction` 隔离 `basic1` 保留手动 `ResumeConstructionAction` 跨阶协建覆盖）与 `EngP019006LandMechCoreModTest`（隔离非主角陈列建造者避免挤占 `eng1` 岸边建厂角）；
+- 通过全量 `:core:test --rerun-tasks`（475 套件 / 1,833 用例 / 0 失败 / 0 跳过，含 `AuthoredMaintenanceTest`、`MechEngineerWorkTest`、`RepairBayWorkTest`、`BuildingWorkTest`、`EngP022005DifficultyMatrixAndDeterminismTest`、`EngP024005*` 与 `EngP025004*` 全绿）及双根 `workspace_layout.py`（零 `core/navigation` 改动）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/BlueprintWorkScheduler.kt` | 统一蓝图与已落地未完工建筑 `WorkSlot` 调度、合并计数、四级分流与轻/中/重过剩均摊增援及 AI 传统建站边界保护 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/BuildingWork.kt` | 识别 `site-auto:` 自动施工协建任务在 `isReady(target)` 时立即 `pop()`，禁止完工后越权转入 HP 维修 |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/EngP025004UnifiedBuilderSchedulingTest.kt` | 新增 6 项 `ENG-P025-004` 统一建造调度、富余均摊、防呆与确定性回归单测 |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/EngP024005BlueprintSchedulingAndAutoUpgradeTest.kt` | 对齐 6 工兵 3 轻建筑 `2-2-2` 均摊断言并隔离 `basic1` 手动 `ResumeConstructionAction` 夹具 |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/EngP019006LandMechCoreModTest.kt` | 隔离步骤 1–3 陈列建造者保持 `eng1` 岸边建厂与下水鱼雷端到端时序 |
+
+## v0.8.14 (2026-12-04 04:24)
+
+### 修复
+
+- **重型胶囊单位建筑对角窄缝净空、物理半径对齐与转角包络校验（定向 `core/navigation` 修复）**：
+  - `PaddedPortalFunnel.allowsCorridorCell` 新增严格对向象限错位障碍窄缝检测 `hasDiagonalPinch`（严格 NW vs SE、NE vs SW，采用与门户缩进一致的凸角安全余量 `2 * (halfWidth + SAFE_EPS)`，并同步收紧 `rings >= 2` 对角下界快径），精准拦截重型胶囊单位（`heavyTank` 26px、`c_mammothTank` 36px、`c_experimentalTank` 46px）进入 `1×1`（`28.28px`）与 `2×1`（`44.72px`）不可通对角窄缝，同时绝不误杀 2 格宽 90° L 弯与 1 格宽 20px 直线舰船运河；
+  - `PaddedPortalFunnel.tubeClear` 取消 `halfWidth - 0.15` 缩水半径，严格对齐 `RectangularTerrain` 物理 `capRadius = halfWidth`；`buildRoute` Step 4–5 在 `Scratch` 零分配记录未圆角尖角（`outSharpCorner`），对宽体 `!canTurnInPlace` 胶囊（`capRadius > minTile * 0.5`）补齐定向胶囊扫掠与 25%/50%/75% 中间朝向姿态校验，尖角放不下时主动回退精确姿态搜索，同时完整保留修长舰船（`width <= 20px`）窄海湾 K-Turn 倒车契约。
+- **根除 `!canTurnInPlace` 与胶囊单位零宽度射线切角**：
+  - `UnitMovementOrchestrator.steerDirectOrFlowUnit`（`canHandOff`）不再对 `!canTurnInPlace` 与矩形胶囊传 `hull = null`；
+  - `NavigationGuidance`（`WaypointRouteAdapter.sampleGuidance`）移除 `nonInPlaceTurn -> null` 退化分支并严格区分边界半径 `routeR` 与静态地形净空半径 `clearR = UnitLocomotion.terrainPassabilityRadius(...)`，所有回退重接均经过真实轮廓与非零宽度检验；
+  - `MovementPlanningCoordinator.continuationFits` 为 `!canTurnInPlace` 胶囊实现全宽 `capRadius` 网格+连续圆盘扫掠（宽体胶囊叠加定向胶囊贴合），`repairInvalidConnections` 对 `!canTurnInPlace || hull is RectangularDeparture` 启用 `terrainPassabilityRadius` 非零净空（保留普通 `canTurnInPlace == true` 圆形单位 1 格窄门语义）。
+- **破除重型胶囊停滞重规划死循环**：
+  - `Pathfinding`（`ClearanceAStarPolicy.beginExact` / `ClearPathSearch`）与 `MovePlanning`（`MovePlanningMember`）新增 `preferWideCorridor` 参数并完整接入 `fork`/状态匹配；`MovementPlanningCoordinator` 在宽体胶囊纯地形卡住重试后升级走 `rings >= 2` 宽走廊绕行，并在 `publishPlannedMove` 中识别近似相同卡死折线（避免 `repairReset = true` 清零失败计数），持续无解超过 `ROUTE_FAILURE_TICKS` 且无友军接触时干净停稳在不可通外缘。
+
+### 测试
+
+- 新增 `EngP025003HeavyCapsuleNarrowGapTest`（7 项核心回归）：覆盖对角 `1×1`/`2×1` 窄缝拒入与 2 格 90° L 弯 / 1 格 20px 运河放行、`heavyTank`/`c_mammothTank`/`c_experimentalTank` 绕行错位双建筑（`c_turret_t1` + `fabricatorT1`）零楔入、宽道顺畅直通、封闭对角窄缝外缘干净停稳、行进中途动态建筑挤压即时重规划、普通圆形 `c_tank`/`combatEngineer` 穿 1 格门 + `c_artillery` 穿 2 格门，以及袋口停滞升级外侧绕行；
+- 新增 `EngP025003GlNarrowGapCaptureTest`（同步在 `Engine/pc/build.gradle.kts` 透传 `eng.p025.*`），在已核验原版表现资源包下实拍 3 张 `1920×1080` 真 GL `F3+B/R` 原图（错位建筑外侧绕行规划、推进 208 步顺畅绕出与《寻路回廊》），经独立全新上下文视觉审阅子代理逐张读图核验 `APPROVE`（`0 Blocking`）；
+- 通过全量 `:core:test`（474 套件 / 1,827 用例 / 0 失败 / 0 跳过，含 `NavigationModuleArchitectureGuardTest`、`PathfindingCorridorContractTest`、`ExhibitionAndBayStressContractTest` 与 `EngP022005` 全绿）、`quick_test.py --dev-ab`（15/15 零漂移）及双根 `workspace_layout.py`。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/PaddedPortalFunnel.kt` | 新增严格对向象限 `hasDiagonalPinch`、收紧 `rings >= 2` 快径、`tubeClear` 对齐 `capRadius` 及宽体 `!canTurnInPlace` 胶囊扫掠与尖角姿态校验 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/UnitMovementOrchestrator.kt` | `canHandOff` 对 `!canTurnInPlace` 与矩形胶囊补传真实 `HullRoute` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/NavigationGuidance.kt` | 移除 `nonInPlaceTurn -> null` 退化，区分 `routeR` 与 `terrainPassabilityRadius` 并消除零宽度回退切角 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/Pathfinding.kt` | `beginExact` / `ClearPathSearch` 新增 `preferWideCorridor` 并在宽走廊模式下限制 `nearEndpoint` 仅豁免目标格 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/MovePlanning.kt` | `MovePlanningMember` 透传 `preferWideCorridor` 并在升级地形重规划无解时允许转入外缘最近停靠 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MovementPlanningCoordinator.kt` | 补齐 `!canTurnInPlace` 胶囊 `continuationFits`、`repairInvalidConnections` 非零 `terrainPassabilityRadius` 检验及地形停滞升级绕行/外缘停稳闭环 |
+| `Engine/pc/build.gradle.kts` | 透传 `eng.p025.*` 系统属性供真 GL 抓图测试使用 |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/EngP025003HeavyCapsuleNarrowGapTest.kt` | 新增 7 项重型胶囊对角窄缝、L 弯/运河、动态建筑挤压与停滞升级绕行回归测试 |
+| `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/EngP025003GlNarrowGapCaptureTest.kt` | 新增 `1920×1080` 原版素材真 GL `F3+B/R` 错位建筑窄缝与《寻路回廊》视觉验证测试 |
+
+## v0.8.13 (2026-12-04 03:23)
+
+### 优化
+
+- **海战图战略 AI 动态海岸探测、迷雾防误判陆连与海厂选址扩展**：
+  - `AiDomainProfile.computeDynamicCoastalScanRadius` 按地图尺度动态扩展海岸探测半径至 `max(28, min(72, max(w, h) / 2))`（同步扩展敌方近海水域锚点扫描至 `min(36, max(18, max(w, h) / 4))`），`AiPlacementAdvisor` 同步扩展水基建筑选址环至 `min(72, max(30, max(w, h) / 2))` 且大图预检预算提升至 `160`、`AiEconomyExpansionPolicy` 对大图前期尚未发现海岸阶段启用 `300` 步高频刷新，使 `Shore to Shore`（`270x80`，出生点距海岸 `34–42` 格）等大型海图在侦察揭雾后立即稳定识别主海域并落成海厂；
+  - `AiDomainProfile.isBlockedByKnownSeaBarrierInFog` 在迷雾中基于 `pocketCache.assess(c, r).isNavigableMainWater(minMainWaterCells)` 沿主射线与瞄准敌方深度的双侧翼射线核验连续主海域入雾阻隔，踏上已知可通陆地时重置连续海域计数（而非早退），既避免 5 格窄河+已知对岸误报断连，又保证攻占点亮中途岛或海军视野越过地图中线后仍保持跨海判定，彻底阻断海战图迷雾期误判陆连而堆造陆军；
+  - `AiFactoryProductionDirector` 新增海战空优失船时的海厂恢复提权（`crossSeaNavalRecoveryBoost`）与开局海厂保护（`isOpeningMaritimeDomainFactory`），防止潜艇残局拖成海空僵持，并将 `ownAirCombatCount` 合并至单次 `ownAlive` 遍历。
+- **跨水建造者自省生产、按移动类型筛选矿池与扩矿上限调整**：
+  - `AiEconomyExpansionPolicy.ensureCrossWaterBuilderIfNeeded` 全程通过单位属性自省（`AiCombatDomain.forUnit(def).canCrossWater` 与 `canConstruct(rootExtractor)`，零单位 ID 硬编码）在发现纯陆工兵不可达离岸矿池或大型海图海军成形后生产跨水建造者（如 `builderShip` / `combatEngineer`）；
+  - `AiConstructionDispatcher.tryBuildExtractorOnPool` 与 `canBuilderReachSite` 按建造者移动类型（`LAND`/`WATER`/`HOVER`/`AIR`）及真实建造射程欧氏判定筛选可达矿池并过滤敌方母岛离岸自杀偷矿（`isOffshoreFromHome && isPoolInsideHostileHomeTerritory`），在存在待占离岸岛矿时优先以纯陆建造者认领本岛矿、保留跨水建造者拓展中途岛，同时保持纯陆地图上 `HOVER` 工程师与既有陆地连通性语义零回退；
+  - `BasicAiProfile` 调整扩矿上限为 `EASY = 4`、`NORMAL = 8`（`HARD` 维持 `28`，其余九期 `NORMAL` 防空反应/主动维修/节奏字段 100% 保持基线不变），并在 `AiEconomyExpansionPolicy` 中按地图尺度与中后期优势兵力/盈余渐进释放第 3+ 矿，消除中大型地图停滞同时守住原有难度梯度胜率与全矩阵自然终局。
+
+### 测试
+
+- 新增 `EngP025002NavalAiAndIslandExtractorTest`（6 项核心回归）：覆盖 `BasicAiProfile` 扩矿上限（`4/8/28`）、39 格远海探测/迷雾跨海判隔/海厂沿海选址、5 格窄河已知对岸不误判、点亮中途岛+舰队越中线仍保持跨海断连、陆/水建造者按可达性分别认领本岛矿与中途岛矿，以及 `Shore to Shore` 风格迷雾端到端海厂+战舰+跨水建造者+中途岛建矿闭环（含防陆军堆海滩断言）；
+- 通过全量 `:core:test`（473 个测试套件 / 1,820 个用例 / 0 失败 / 0 跳过，含 `EngP022004TacticalCombatAndReactionsTest` 与 `EngP022005DifficultyMatrixAndDeterminismTest` 全绿：`HARD_vs_NORMAL = 6/8`、`NORMAL_vs_EASY = 8/8`、`stalled = []`、`MEMORY/HARDCORE_FORGET` 确定性全绿、`land-1v1/island-1v1/ffa-4p/ally-2v2/ffa-10p` 5/5 全绿）及双根 `workspace_layout.py`（`ok: true`）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiDomainProfile.kt` | 新增动态海岸探测半径 `computeDynamicCoastalScanRadius`、扩大敌方近海锚点搜索与防迷雾误判陆连的 `isBlockedByKnownSeaBarrierInFog` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiPlacementAdvisor.kt` | 水基建筑选址环与大图预检预算随地图尺度扩展，同步放大敌方海域种子扫描半径 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiConstructionDispatcher.kt` | 统一 `canBuilderReachSite`、新增 `hasKnownPoolUnreachableByPureLandBuilders` 与 `isPoolInsideHostileHomeTerritory`，按移动类型筛选可达矿池并认领中途岛 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiEconomyExpansionPolicy.kt` | 新增跨水建造者自省生产 `ensureCrossWaterBuilderIfNeeded`、大图前期海岸高频刷新与 `EASY`/`NORMAL` 渐进扩矿节奏 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiFactoryProductionDirector.kt` | 新增海图海厂开局保护与空优失船海厂恢复提权，并合并 `ownAlive` 遍历 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/BasicAiProfile.kt` | 将 `EASY.maxExtractors` 调为 `4`、`NORMAL.maxExtractors` 调为 `8`（`HARD` 维持 `28` 及全部既有九期参数不变） |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/ai/EngP025002NavalAiAndIslandExtractorTest.kt` | 新增 6 项海战 AI 海岸探测、迷雾跨海判隔、窄河/中途岛回归及端到端海战占矿测试 |
+
+## v0.8.12 (2026-12-03 23:03)
+
+### 优化
+
+- **战场残骸确定性衰减封顶与客户端淡出（彻底解耦 `DestroyedBuildingLog`）**：
+  - 新增 `BattlefieldWreckRules`，确立战场残骸 45 秒（`2,700` 步）确定性衰减与全图并发 **150 具** 硬上限（按死亡步序 + `unitId` 升序 FIFO 淘汰，保护仍携乘客或未清算附件的残骸），移除时同步清理 `units`、`spatialIndex`、`movePlanning`、`pendingFlowStart`、`missileTargets`、`passageTracker`、`factoryStagingGroups`、`factoryRallyGroups`，严格不触碰 `DestroyedBuildingLog`（`R` 键重建残迹 100% 完好）；
+  - `CombatSimulation.processDeath` 登记 `wreckDeathSteps` 并清空 `tacticalCombatTargetId`/`lastAttackPathAttemptStep`，同时为导弹/光束/侦察弹/死亡爆炸补齐 `sourceOwnerId` 与驱逐空安全回退（并在 `addScoutPayload` 对死单位执行 `namedWeaponSlots`/`combat` COW 拷贝隔离，保证原子步回滚零污染）；`MutableUnit.forkCopy` 对 `!alive` 单位免深拷贝复用冻结武器状态；
+  - `UnitObservation` 新增 `diedAtStep`，客户端 `UnitSceneProjector` 对剩余生命 ≤ 5 秒（`300` 步）的战场残骸执行线性淡出（`alpha: 1 -> 0`）。
+- **AI 跨海目标可达性去重缓存与海滩不可达寻路退避**：
+  - `AiReachabilityAndGeometry` 新增单步导航地形/单位连通分量/不可达目标负缓存（`stepNavCache`、`stepUnitCompCache`、`stepUnreachableCache`）及两阶段非重叠已知/未知格扫描；`AiTacticalSquadCoordinator.selectBestOffensiveObjective` 新增按 `(movementType, componentId)` 与交战掩码去重的 `deduplicateSquadRepresentatives`，将跨海大队目标可达性查询从 `O(|Hostiles| × |Squad|)` 降至连通分量代表级；
+  - `TacticalTaskDriver.steerTacticalApproach` 对 `ATTACK_PURSUIT` 下确认与目标（含建筑外沿 4 格）连通分量断开的 `Unreachable` 目标启用 50 步退避冷却，且所有任务切换与 `UnloadAction`/`LoadAction`/`GUARD` 返航路径统一清零退避戳并按 `allowUnreachableBackoff` 隔离，绝不误取消可达卸载或阻塞守卫返航；
+  - `MovePlanning.planRoute` 新增 `isCrossWaterDisconnected` 快径（严守已知格与 `NavigationModuleArchitectureGuardTest`，保留 `goalComp == 0` 近岸海上点击语义），阻断陆军跨海断连时的无意义 `searchingNearest = true` 全岸泛洪。
+
+### 测试
+
+- 新增 `EngP025001WreckDecayAndCrossSeaPerformanceTest`（8 项核心回归，覆盖 45s 衰减、150 FIFO 与同拍 `unitId` 升序淘汰、`DestroyedBuildingLog` 解耦、同种子重放与死单位 `ScoutPayload` COW 回滚确定性、跨海可达性去重缓存、海滩 50 步退避与 `MovePlanning` 跨水断连快径、退避后可达 `UnloadAction`/`GUARD` 返航不误伤及 4 AI 长局稳态）；
+- 新增 `EngP025001WreckFadeProjectorTest`（客户端末 5s 线性淡出验证 + 可选 `Shore to Shore` 4 AI 45,000 步基准）；同步更新 `HeavyMechFactoryLifecycleTest`、`DefenseSiegeScenarioTest` 与 `PhaseFiveSandboxTest` 中按旧残骸永驻假设编写的断言；
+- `Shore to Shore` 4 AI 45,000 步对照实测（`dd33a45e` -> 本版本）：峰值残骸 `206 -> 20`（-90.3%）、峰值单位总数 `258 -> 76`（-70.5%）、后段单步观测均值 `0.172ms -> 0.084ms`（-51.2% / 2.05x）、后段单步模拟 P95 `1.319ms -> 1.017ms`（-22.9%）。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/BattlefieldWreckRules.kt` | 新增战场残骸 45s 衰减、末 5s 淡出计算与 150 上限确定性 FIFO 裁剪规则 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/CandidateStep.kt` | `StepState` 新增 `wreckDeathSteps` 并在 `fork`/`prepareForRecycle` 中隔离复用 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/CombatSimulation.kt` | 阵亡登记残骸步序、投射物补齐 `sourceOwnerId` 空安全回退及死单位 `addScoutPayload` COW 隔离 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MutableRuntimeState.kt` | `MutableUnit.forkCopy` 对死单位复用冻结 `combat`/`namedWeaponSlots` 引用 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/NuclearOrdnance.kt` | 核弹投射物写入 `sourceOwnerId` 并在发射者驱逐后安全回退 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/InterceptableProjectileIndex.kt` | 拦截索引按 `sourceOwnerId` 优先解析阵营 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/PointDefense.kt` | 点防御敌我判定兼容已驱逐发射者 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/ProjectileInterception.kt` | 反导拦截兼容已驱逐发射者 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/SimulationContext.kt` | 每步规则结算后调用 `BattlefieldWreckRules.pruneWrecks` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/ObservationModel.kt` | `UnitObservation` 新增 `diedAtStep: Long? = null` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/WorldObservationBuilder.kt` | 观测快照填充死亡单位 `diedAtStep` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/TacticalTaskDriver.kt` | `steerTacticalApproach` 落地跨海断连 50 步退避与作用域/切换清零保护 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/CommandDispatcher.kt` | 指令切换与卸载/装载/加急蓝图路径统一清零 `lastAttackPathAttemptStep` |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiReachabilityAndGeometry.kt` | 新增单步地形/连通分量/不可达目标缓存及非重叠两阶段扫描 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/ai/AiTacticalSquadCoordinator.kt` | 进攻目标筛选按 `(movementType, componentId)` 与交战掩码代表去重 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation/MovePlanning.kt` | 新增 `isCrossWaterDisconnected` 阻断跨水断连无意义近岸泛洪 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/UnitSceneProjector.kt` | 战场残骸最后 5 秒线性淡出透明度投影 |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/EngP025001WreckDecayAndCrossSeaPerformanceTest.kt` | 新增 8 项残骸衰减、FIFO、COW 回滚、AI 去重与跨海退避核心回归测试 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP025001WreckFadeProjectorTest.kt` | 新增残骸末 5s 淡出投影测试与可选 `Shore to Shore` 4 AI 长局基准 |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/HeavyMechFactoryLifecycleTest.kt` | 拆分 45s 衰减前（+2600 步）与衰减后（+2700 步）断言 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/DefenseSiegeScenarioTest.kt` | 同步中心毁灭万步后残骸已自然衰减的存活断言 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/PhaseFiveSandboxTest.kt` | 全程记录靶机阵亡并在终局兼容 45s 衰减后移除语义 |
+
 ## v0.8.11 (2026-12-03 19:48)
 
 ### 新增

@@ -69,10 +69,15 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
             val preparation = if (collectDiagnostics) (System.nanoTime() - started).coerceAtLeast(0) else 0
             val body = unit.forkCopy()
             if (repair == ManeuverRepair.SHORE_REJOIN) body.updateNavigation { it.withPathPoints(unit.pathPoints.take(2)) }
+            val escalateWideCorridor = repair == ManeuverRepair.CONTACT &&
+                unit.terrainOnlyStall &&
+                unit.repairConsecutiveFailures >= 1 &&
+                (hull is RectangularDeparture && hull.shape.capRadius > minOf(map.tileWidth, map.tileHeight) * 0.5)
             listOf(
                 MovePlanningMember(
                     action, body, movePlanningPose(unit), start, routeRadius(unit), terrain,
                     hull, unit.birthRemaining > 0f, preparation,
+                    preferWideCorridor = escalateWideCorridor,
                 ),
             )
         } else emptyList()
@@ -266,7 +271,34 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
             }
             if (route != null) {
                 if (planned.nearest && unit.landingMember != null && repair == ManeuverRepair.CONTACT) return
-                if (repair == ManeuverRepair.CONTACT && route.path == unit.pathPoints) return
+                val sameCorridorPath = route.path == unit.pathPoints || (
+                    repair == ManeuverRepair.CONTACT &&
+                        unit.terrainOnlyStall &&
+                        route.path.size == unit.pathPoints.size &&
+                        route.path.indices.all { idx ->
+                            ScreenPlane.distanceSquared(route.path[idx], unit.pathPoints[idx]) <= 16.0
+                        }
+                    )
+                if (repair == ManeuverRepair.CONTACT && sameCorridorPath) {
+                    // Break repeated terrain-wedge replanning loop once wider-corridor detour & pose search
+                    // still reproduce the exact same wedged polyline past the failure threshold (`ENG-P025-003`).
+                    if (unit.terrainOnlyStall &&
+                        unit.terrainCorrectionTime > 0.0 &&
+                        unit.repairConsecutiveFailures >= 2 &&
+                        unit.stalledRouteTicks >= SimulationContext.ROUTE_FAILURE_TICKS &&
+                        routeContacts(unit).isEmpty()
+                    ) {
+                        val isPointMarch = task.kind == UnitTaskKind.MOVE ||
+                            (task.kind == UnitTaskKind.ATTACK_MOVE && unit.tacticalCombatTargetId == null)
+                        if (isPointMarch && !task.factoryExit) {
+                            unit.taskQueue = unit.taskQueue.pop()
+                        }
+                        unit.cancelRoute()
+                        context.pendingEvents += Event("movement-cancelled", unit.unitId)
+                        context.pendingEvents += Event("path-unreachable", unit.unitId)
+                    }
+                    return
+                }
                 if (planned.nearest) {
                     val nextNearestTarget = unit.nearestMoveTarget ?: unit.landingMember?.group?.click ?: action.target
                     val nextNearestGroup = unit.nearestMoveIsGroup || unit.landingMember != null
@@ -299,7 +331,7 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
                     plannedKnowledgeRevision(unit),
                     plannedBuildingRevision(unit),
                     occupants,
-                    repairReset = true,
+                    repairReset = !(repair == ManeuverRepair.CONTACT && unit.terrainOnlyStall),
                 )
                 return
             }
@@ -959,14 +991,27 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
             val terrain = planningTerrainFor(unit, map)
             val start = Transport.queryPosition(unit, map)
             val radius = routeRadius(unit)
-            val firstConnectionClear = PlanningSegmentClearance.allows(terrain, start, first, radius)
+            val hull = HullRoute.forUnit(unit, map)
+            val nonInPlace = !UnitLocomotion.movement(unit).canTurnInPlace
+            val terrainClearance = UnitLocomotion.terrainPassabilityRadius(unit, map.tileWidth, map.tileHeight)
+            val nonZeroClearance = if (nonInPlace || hull is RectangularDeparture) terrainClearance else 0.0
+            fun segmentClear(a: Position, b: Position): Boolean {
+                if (!PlanningSegmentClearance.allows(terrain, a, b, radius, nonZeroClearance)) return false
+                if (hull is RectangularDeparture && hull.shape.capRadius > minOf(terrain.tileWidth, terrain.tileHeight) * 0.5) {
+                    val grid = HullTerrainGrid.authorized(terrain)
+                    val disk = CircularTerrain(hull.shape.capRadius, hull.shape.capRadius)
+                    if (!disk.contains(grid, a) || disk.resolve(grid, a, b) != b) return false
+                }
+                return true
+            }
+            val firstConnectionClear = segmentClear(start, first)
             if (unit.followsManeuverRoute) {
                 if (!firstConnectionClear) scheduleManeuverRepair(unit, target, ManeuverRepair.CONNECTION)
                 continue
             }
             val nearCornerStall = unit.pathPoints.size > 1 &&
                 ScreenPlane.distanceSquared(unit.position, first) < 9.0 &&
-                !PlanningSegmentClearance.allows(terrain, start, unit.pathPoints[1], radius)
+                !segmentClear(start, unit.pathPoints[1])
             if (firstConnectionClear && !nearCornerStall) continue
             val headTaskKind = unit.tasks.firstOrNull()?.kind
             if ((headTaskKind == UnitTaskKind.MOVE || (headTaskKind == UnitTaskKind.ATTACK_MOVE && unit.tacticalCombatTargetId == null)) &&
@@ -979,7 +1024,7 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
             val rangeForSearch = (unit.motionContract?.goal as? MotionGoalGeometry.RangeBand)?.range ?: 0.0
             val oldPath = unit.pathPoints.toList()
             val tailIsClear = !nearCornerStall && rangeForSearch == 0.0 && oldPath.size > 1 && oldPath.zipWithNext().all { (a, b) ->
-                PlanningSegmentClearance.allows(terrain, a, b, radius)
+                segmentClear(a, b)
             }
             val repairActionId = if (context.pathDiagnostics != null) checkNotNull(unit.originMoveId) else (unit.originMoveId ?: "repair:${unit.unitId}")
             val smallMapSync = map.widthTiles * map.heightTiles <= 16_384
@@ -1346,10 +1391,32 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
         radius: Double,
         occupancy: RouteOccupancy? = null,
     ): Boolean {
-        val arrival = if (hull == null) {
-            if (!PlanningSegmentClearance.allows(terrain, start, target, radius)) return false
-            heading
-        } else hull.arrival(HullTerrainGrid.authorized(terrain), start, target, heading) ?: return false
+        val arrival = when {
+            hull == null -> {
+                if (!PlanningSegmentClearance.allows(terrain, start, target, radius)) return false
+                heading
+            }
+            hull is RectangularDeparture && !hull.canTurnInPlace -> {
+                val capR = hull.shape.capRadius
+                val checkR = maxOf(radius, capR)
+                if (!PlanningSegmentClearance.allows(terrain, start, target, checkR, capR)) return false
+                val grid = HullTerrainGrid.authorized(terrain)
+                val disk = CircularTerrain(capR, capR)
+                if (!disk.contains(grid, start) || disk.resolve(grid, start, target) != target) return false
+                val to = hull.headingTowards(start, target, heading)
+                if (capR > minOf(terrain.tileWidth, terrain.tileHeight) * 0.5) {
+                    val rect = RectangularTerrain(hull.shape, to)
+                    if (!rect.contains(grid, target) || !UnitContact.poseFits(hull.shape, target, to, grid)) return false
+                    if (rect.contains(grid, start) && UnitContact.poseFits(hull.shape, start, to, grid) &&
+                        rect.resolve(grid, start, target) != target
+                    ) {
+                        return false
+                    }
+                }
+                to
+            }
+            else -> hull.arrival(HullTerrainGrid.authorized(terrain), start, target, heading) ?: return false
+        }
         return occupancy?.allows(start, target, heading, arrival) != false
     }
 

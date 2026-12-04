@@ -421,8 +421,12 @@ object UnitSceneProjector {
             if (unit.hoverPose != null && hover == null) continue
 
             val submerged = isSubmerged(unit)
+            val wreckFadeAlpha = if (!unit.alive) {
+                com.rustedwarfare.reforge.core.sim.BattlefieldWreckRules.fadeAlpha(unit.diedAtStep, observation.stepIndex)
+            } else 1f
             val unitAlpha = (if (unit.alive && unit.constructionProgress < 1f) 0.45f else 1f) *
-                (if (submerged) 0.62f else 1f)
+                (if (submerged) 0.62f else 1f) *
+                wreckFadeAlpha
             val tintR = if (submerged) 0.36f else 1f
             val tintG = if (submerged) 0.62f else 1f
             val tintB = if (submerged) 0.92f else 1f

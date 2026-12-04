@@ -198,7 +198,14 @@ class AiRosterIndex private constructor(
     fun refreshDomainProfile(
         context: AiMatchContext,
         anchorOverrides: List<Position> = emptyList(),
-    ): AiDomainProfile = AiDomainProfile.analyze(context, anchorOverrides)
+        observation: com.rustedwarfare.reforge.core.sim.PlayerObservation? = null,
+        extraActiveHostileAnchors: Collection<Position> = emptyList(),
+    ): AiDomainProfile = AiDomainProfile.analyze(
+        context = context,
+        anchorOverrides = anchorOverrides,
+        observation = observation,
+        extraActiveHostileAnchors = extraActiveHostileAnchors,
+    )
 
     companion object {
         private const val EXPERIMENTAL_FACTORY_MIN_PRICE: Long = 8_000L

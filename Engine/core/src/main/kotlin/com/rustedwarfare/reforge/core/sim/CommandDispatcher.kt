@@ -384,6 +384,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             unit.taskQueue = UnitTaskQueue()
             unit.attackCommand = null
             unit.tacticalCombatTargetId = null
+            unit.lastAttackPathAttemptStep = null
             unit.bomberApproach = null
             unit.cancelRoute(clearRequested = true)
             unit.constructionElapsed = 0f
@@ -583,6 +584,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             stepState.pendingFlowStart.remove(unit.unitId)
             unit.attackCommand = null
             unit.tacticalCombatTargetId = null
+            unit.lastAttackPathAttemptStep = null
             unit.bomberApproach = null
             unit.cancelRoute()
         }
@@ -621,6 +623,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         val change = Transport.request(action, unit, target, context.units)
         change.error?.let { return reject(action, it.code, it.message) }
         unit.tacticalCombatTargetId = null
+        unit.lastAttackPathAttemptStep = null
         unit.bomberApproach = null
         stepState.movePlanning.cancel(unit.unitId)
         stepState.pendingFlowStart.remove(unit.unitId)
@@ -737,6 +740,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                     stepState.pendingFlowStart.remove(unit.unitId)
                     unit.attackCommand = null
                     unit.tacticalCombatTargetId = null
+                    unit.lastAttackPathAttemptStep = null
                     unit.bomberApproach = null
                     unit.cancelRoute()
                 }
@@ -761,6 +765,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                     stepState.pendingFlowStart.remove(unit.unitId)
                     unit.attackCommand = null
                     unit.tacticalCombatTargetId = null
+                    unit.lastAttackPathAttemptStep = null
                     unit.bomberApproach = null
                     unit.cancelRoute()
                 }
@@ -804,6 +809,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                 clearQueuedTaskGroupsForUnit(unit, stepState)
                 unit.attackCommand = null
                 unit.tacticalCombatTargetId = null
+                unit.lastAttackPathAttemptStep = null
                 unit.bomberApproach = null
                 unit.taskQueue = UnitTaskQueue()
                 unit.clearWeaponTargets()
@@ -816,6 +822,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                 clearQueuedTaskGroupsForUnit(unit, stepState)
                 unit.attackCommand = null
                 unit.tacticalCombatTargetId = null
+                unit.lastAttackPathAttemptStep = null
                 unit.bomberApproach = null
                 unit.taskQueue = UnitTaskQueue()
                 unit.cancelRoute(clearRequested = true)
@@ -875,6 +882,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         val target = checkNotNull(task.target)
         unit.attackCommand = null
         unit.tacticalCombatTargetId = null
+        unit.lastAttackPathAttemptStep = null
         unit.bomberApproach = null
         unit.amphibiousState?.takeIf { it.terrainPausedMove }?.let {
             unit.amphibiousState = it.copy(terrainPausedMove = false)
@@ -1644,6 +1652,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                 }
                 builder.attackCommand = null
                 builder.tacticalCombatTargetId = null
+                builder.lastAttackPathAttemptStep = null
                 builder.bomberApproach = null
                 builder.cancelRoute(clearRequested = true)
                 builder.constructionElapsed = 0f

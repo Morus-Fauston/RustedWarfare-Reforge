@@ -45,6 +45,8 @@ internal class VisionCoverage private constructor(
         private var keys: IntArray = IntArray(32) { EMPTY_BLOCK_KEY }
         private var values: Array<IntArray?> = arrayOfNulls(32)
         private var entryCount: Int = 0
+        private var lastBlock: Int = EMPTY_BLOCK_KEY
+        private var lastCells: IntArray? = null
         private var sealed = false
 
         private fun hashSlot(block: Int): Int = (block * -1640531527) and mask
@@ -92,9 +94,12 @@ internal class VisionCoverage private constructor(
         fun add(index: Int, amount: Int) {
             check(!sealed)
             if (amount == 0) return
-            val block = index / BLOCK_SIZE
-            val cells = getOrCreateBlock(block)
-            val offset = index % BLOCK_SIZE
+            val block = index ushr 6
+            val cells = if (block == lastBlock) checkNotNull(lastCells) else getOrCreateBlock(block).also {
+                lastBlock = block
+                lastCells = it
+            }
+            val offset = index and 63
             val next = cells[offset] + amount
             check(next >= 0) { "Vision source count must remain nonnegative" }
             cells[offset] = next

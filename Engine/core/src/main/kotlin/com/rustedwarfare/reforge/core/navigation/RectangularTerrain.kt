@@ -20,6 +20,168 @@ internal class RectangularTerrain(
     private val extentX = halfSeg * abs(ax) + capRadius
     private val extentY = halfSeg * abs(ay) + capRadius
 
+    fun canReach(map: HullTerrainGrid, start: Position, end: Position): Boolean {
+        if (!contains(map, start)) return false
+        if (start == end) return true
+        val dx = end.x - start.x
+        val dy = end.y - start.y
+        val bFrac = minOf(
+            boundaryFraction(start.x, dx, extentX, map.width),
+            boundaryFraction(start.y, dy, extentY, map.height),
+        )
+        if (bFrac < 1.0 && (start.x + dx * bFrac != end.x || start.y + dy * bFrac != end.y)) return false
+        val tw = map.tileWidth.toDouble()
+        val th = map.tileHeight.toDouble()
+        val halfTileW = tw * 0.5
+        val halfTileH = th * 0.5
+        val rounding = 4.0 * Math.ulp(maxOf(map.width, map.height, shape.boundingRadius))
+
+        fun blocksReach(col: Int, row: Int): Boolean {
+            val cellCx = (col + 0.5) * tw
+            val cellCy = (row + 0.5) * th
+            if (!tileOverlapsSweptBox(start.x, start.y, dx, dy, cellCx, cellCy, halfTileW + extentX, halfTileH + extentY, 1.0)) {
+                return false
+            }
+            val frac = CapsuleGeometry.sweepCapsuleAgainstBoxPrim(
+                start.x - cellCx, start.y - cellCy, dx, dy,
+                ax, ay, halfSeg, capRadius, halfTileW, halfTileH, rounding, 1.0,
+            )
+            return frac < 1.0 && (start.x + dx * frac != end.x || start.y + dy * frac != end.y)
+        }
+
+        val cMin = floor((minOf(start.x, end.x) - extentX) / tw).toInt().coerceIn(0, map.columns - 1)
+        val cMax = floor((maxOf(start.x, end.x) + extentX) / tw).toInt().coerceIn(0, map.columns - 1)
+        val rMin = floor((minOf(start.y, end.y) - extentY) / th).toInt().coerceIn(0, map.rows - 1)
+        val rMax = floor((maxOf(start.y, end.y) + extentY) / th).toInt().coerceIn(0, map.rows - 1)
+        val spanCols = cMax - cMin + 1
+        val spanRows = rMax - rMin + 1
+
+        if (spanCols.toLong() * spanRows.toLong() <= 36L) {
+            return !map.anyBlockedPrim(
+                minOf(start.x, end.x) - extentX,
+                maxOf(start.x, end.x) + extentX,
+                minOf(start.y, end.y) - extentY,
+                maxOf(start.y, end.y) + extentY,
+            ) { col, row -> blocksReach(col, row) }
+        }
+
+        // Fast O(1) probe at endpoint and quartiles to reject obstructed long-range segments immediately
+        val endCol = floor(end.x / tw).toInt().coerceIn(0, map.columns - 1)
+        val endRow = floor(end.y / th).toInt().coerceIn(0, map.rows - 1)
+        if (map.isCellBlocked(endCol, endRow) && blocksReach(endCol, endRow)) return false
+        val midCol = floor((start.x + dx * 0.5) / tw).toInt().coerceIn(0, map.columns - 1)
+        val midRow = floor((start.y + dy * 0.5) / th).toInt().coerceIn(0, map.rows - 1)
+        if (map.isCellBlocked(midCol, midRow) && blocksReach(midCol, midRow)) return false
+        val q1Col = floor((start.x + dx * 0.25) / tw).toInt().coerceIn(0, map.columns - 1)
+        val q1Row = floor((start.y + dy * 0.25) / th).toInt().coerceIn(0, map.rows - 1)
+        if (map.isCellBlocked(q1Col, q1Row) && blocksReach(q1Col, q1Row)) return false
+        val q3Col = floor((start.x + dx * 0.75) / tw).toInt().coerceIn(0, map.columns - 1)
+        val q3Row = floor((start.y + dy * 0.75) / th).toInt().coerceIn(0, map.rows - 1)
+        if (map.isCellBlocked(q3Col, q3Row) && blocksReach(q3Col, q3Row)) return false
+
+        // Walk only the exact swept slab corridor along the dominant tile axis (O(L) instead of O(L^2))
+        val eps = 1e-9
+        if (abs(dx) / tw >= abs(dy) / th) {
+            val step = if (dx >= 0.0) 1 else -1
+            val cStart = if (step > 0) cMin else cMax
+            val cEnd = if (step > 0) cMax else cMin
+            val padY = extentY + eps
+            var col = cStart
+            while (true) {
+                val cellMinX = col * tw - extentX
+                val cellMaxX = (col + 1) * tw + extentX
+                val t0: Double
+                val t1: Double
+                if (dx == 0.0) {
+                    t0 = 0.0; t1 = 1.0
+                } else {
+                    val ta = (cellMinX - start.x) / dx
+                    val tb = (cellMaxX - start.x) / dx
+                    t0 = maxOf(0.0, minOf(ta, tb))
+                    t1 = minOf(1.0, maxOf(ta, tb))
+                }
+                if (t0 <= t1) {
+                    val ya = start.y + dy * t0
+                    val yb = start.y + dy * t1
+                    val colLeft = col * tw + 0.5
+                    if (map.anyBlockedPrim(colLeft, colLeft, minOf(ya, yb) - padY, maxOf(ya, yb) + padY) { c, r ->
+                        blocksReach(c, r)
+                    }) return false
+                }
+                if (col == cEnd) break
+                col += step
+            }
+        } else {
+            val step = if (dy >= 0.0) 1 else -1
+            val rStart = if (step > 0) rMin else rMax
+            val rEnd = if (step > 0) rMax else rMin
+            val padX = extentX + eps
+            var row = rStart
+            while (true) {
+                val cellMinY = row * th - extentY
+                val cellMaxY = (row + 1) * th + extentY
+                val t0: Double
+                val t1: Double
+                if (dy == 0.0) {
+                    t0 = 0.0; t1 = 1.0
+                } else {
+                    val ta = (cellMinY - start.y) / dy
+                    val tb = (cellMaxY - start.y) / dy
+                    t0 = maxOf(0.0, minOf(ta, tb))
+                    t1 = minOf(1.0, maxOf(ta, tb))
+                }
+                if (t0 <= t1) {
+                    val xa = start.x + dx * t0
+                    val xb = start.x + dx * t1
+                    val rowTop = row * th + 0.5
+                    if (map.anyBlockedPrim(minOf(xa, xb) - padX, maxOf(xa, xb) + padX, rowTop, rowTop) { c, r ->
+                        blocksReach(c, r)
+                    }) return false
+                }
+                if (row == rEnd) break
+                row += step
+            }
+        }
+        return true
+    }
+
+    private fun tileOverlapsSweptBox(
+        sx: Double, sy: Double, dx: Double, dy: Double,
+        cellCx: Double, cellCy: Double,
+        reachX: Double, reachY: Double,
+        limit: Double,
+    ): Boolean {
+        var tMin = 0.0
+        var tMax = limit
+        val minX = cellCx - reachX
+        val maxX = cellCx + reachX
+        if (dx == 0.0) {
+            if (sx < minX || sx > maxX) return false
+        } else {
+            val ta = (minX - sx) / dx
+            val tb = (maxX - sx) / dx
+            val lo = minOf(ta, tb)
+            val hi = maxOf(ta, tb)
+            if (lo > tMin) tMin = lo
+            if (hi < tMax) tMax = hi
+            if (tMin > tMax) return false
+        }
+        val minY = cellCy - reachY
+        val maxY = cellCy + reachY
+        if (dy == 0.0) {
+            if (sy < minY || sy > maxY) return false
+        } else {
+            val ta = (minY - sy) / dy
+            val tb = (maxY - sy) / dy
+            val lo = minOf(ta, tb)
+            val hi = maxOf(ta, tb)
+            if (lo > tMin) tMin = lo
+            if (hi < tMax) tMax = hi
+            if (tMin > tMax) return false
+        }
+        return true
+    }
+
     fun resolve(map: HullTerrainGrid, start: Position, end: Position): Position {
         if (start == end) return start
         if (!contains(map, start)) return start
@@ -32,22 +194,123 @@ internal class RectangularTerrain(
         if (fraction > 0.0) {
             val farX = start.x + dx * fraction
             val farY = start.y + dy * fraction
-            val halfTileW = map.tileWidth * 0.5
-            val halfTileH = map.tileHeight * 0.5
+            val minX = minOf(start.x, farX) - extentX
+            val maxX = maxOf(start.x, farX) + extentX
+            val minY = minOf(start.y, farY) - extentY
+            val maxY = maxOf(start.y, farY) + extentY
+            if (!map.anyBlockedPrim(minX, maxX, minY, maxY) { _, _ -> true }) {
+                return if (fraction == 1.0) end else Position(farX, farY)
+            }
+            val tw = map.tileWidth.toDouble()
+            val th = map.tileHeight.toDouble()
+            val halfTileW = tw * 0.5
+            val halfTileH = th * 0.5
+            val reachX = halfTileW + extentX
+            val reachY = halfTileH + extentY
             val rounding = 4.0 * Math.ulp(maxOf(map.width, map.height, shape.boundingRadius))
-            map.anyBlocked(
-                minOf(start.x, farX) - extentX,
-                maxOf(start.x, farX) + extentX,
-                minOf(start.y, farY) - extentY,
-                maxOf(start.y, farY) + extentY,
-            ) { col, row ->
-                val cellCx = (col + 0.5) * map.tileWidth
-                val cellCy = (row + 0.5) * map.tileHeight
-                fraction = CapsuleGeometry.sweepCapsuleAgainstBoxPrim(
-                    start.x - cellCx, start.y - cellCy, dx, dy,
-                    ax, ay, halfSeg, capRadius, halfTileW, halfTileH, rounding, fraction,
-                )
-                fraction == 0.0
+            val cMin = floor(minX / tw).toInt().coerceIn(0, map.columns - 1)
+            val cMax = floor(maxX / tw).toInt().coerceIn(0, map.columns - 1)
+            val rMin = floor(minY / th).toInt().coerceIn(0, map.rows - 1)
+            val rMax = floor(maxY / th).toInt().coerceIn(0, map.rows - 1)
+            val boxArea = (cMax - cMin + 1L) * (rMax - rMin + 1L)
+            if (boxArea <= 36L) {
+                map.anyBlockedPrim(minX, maxX, minY, maxY) { col, row ->
+                    val cellCx = (col + 0.5) * tw
+                    val cellCy = (row + 0.5) * th
+                    if (!tileOverlapsSweptBox(start.x, start.y, dx, dy, cellCx, cellCy, reachX, reachY, fraction)) {
+                        return@anyBlockedPrim false
+                    }
+                    fraction = CapsuleGeometry.sweepCapsuleAgainstBoxPrim(
+                        start.x - cellCx, start.y - cellCy, dx, dy,
+                        ax, ay, halfSeg, capRadius, halfTileW, halfTileH, rounding, fraction,
+                    )
+                    fraction == 0.0
+                }
+            } else {
+                // Walk from `start` toward `far` along dominant axis with monotonic early-exit (`t0 > fraction`),
+                // cutting long-range obstructed sweeps from O(L^2) to O(dist-to-first-obstacle).
+                val eps = 1e-9
+                if (abs(dx) / tw >= abs(dy) / th) {
+                    val step = if (dx >= 0.0) 1 else -1
+                    val cStart = if (step > 0) cMin else cMax
+                    val cEnd = if (step > 0) cMax else cMin
+                    val padY = extentY + eps
+                    var col = cStart
+                    while (true) {
+                        val cellMinX = col * tw - extentX
+                        val cellMaxX = (col + 1) * tw + extentX
+                        val t0: Double
+                        val t1: Double
+                        if (dx == 0.0) {
+                            t0 = 0.0; t1 = fraction
+                        } else {
+                            val ta = (cellMinX - start.x) / dx
+                            val tb = (cellMaxX - start.x) / dx
+                            t0 = maxOf(0.0, minOf(ta, tb))
+                            t1 = minOf(fraction, maxOf(ta, tb))
+                        }
+                        if (t0 > fraction) break
+                        if (t0 <= t1) {
+                            val ya = start.y + dy * t0
+                            val yb = start.y + dy * t1
+                            val colX = col * tw + 0.5
+                            map.anyBlockedPrim(colX, colX, minOf(ya, yb) - padY, maxOf(ya, yb) + padY) { c, r ->
+                                val cellCx = (c + 0.5) * tw
+                                val cellCy = (r + 0.5) * th
+                                if (tileOverlapsSweptBox(start.x, start.y, dx, dy, cellCx, cellCy, reachX, reachY, fraction)) {
+                                    fraction = CapsuleGeometry.sweepCapsuleAgainstBoxPrim(
+                                        start.x - cellCx, start.y - cellCy, dx, dy,
+                                        ax, ay, halfSeg, capRadius, halfTileW, halfTileH, rounding, fraction,
+                                    )
+                                }
+                                fraction == 0.0
+                            }
+                            if (fraction == 0.0) break
+                        }
+                        if (col == cEnd) break
+                        col += step
+                    }
+                } else {
+                    val step = if (dy >= 0.0) 1 else -1
+                    val rStart = if (step > 0) rMin else rMax
+                    val rEnd = if (step > 0) rMax else rMin
+                    val padX = extentX + eps
+                    var row = rStart
+                    while (true) {
+                        val cellMinY = row * th - extentY
+                        val cellMaxY = (row + 1) * th + extentY
+                        val t0: Double
+                        val t1: Double
+                        if (dy == 0.0) {
+                            t0 = 0.0; t1 = fraction
+                        } else {
+                            val ta = (cellMinY - start.y) / dy
+                            val tb = (cellMaxY - start.y) / dy
+                            t0 = maxOf(0.0, minOf(ta, tb))
+                            t1 = minOf(fraction, maxOf(ta, tb))
+                        }
+                        if (t0 > fraction) break
+                        if (t0 <= t1) {
+                            val xa = start.x + dx * t0
+                            val xb = start.x + dx * t1
+                            val rowY = row * th + 0.5
+                            map.anyBlockedPrim(minOf(xa, xb) - padX, maxOf(xa, xb) + padX, rowY, rowY) { c, r ->
+                                val cellCx = (c + 0.5) * tw
+                                val cellCy = (r + 0.5) * th
+                                if (tileOverlapsSweptBox(start.x, start.y, dx, dy, cellCx, cellCy, reachX, reachY, fraction)) {
+                                    fraction = CapsuleGeometry.sweepCapsuleAgainstBoxPrim(
+                                        start.x - cellCx, start.y - cellCy, dx, dy,
+                                        ax, ay, halfSeg, capRadius, halfTileW, halfTileH, rounding, fraction,
+                                    )
+                                }
+                                fraction == 0.0
+                            }
+                            if (fraction == 0.0) break
+                        }
+                        if (row == rEnd) break
+                        row += step
+                    }
+                }
             }
         }
         return when (fraction) {

@@ -145,6 +145,7 @@ internal class SkirmishMapPanel(
     private val onSelectSandboxSeed: ((Path) -> Unit)? = null,
     private val onClearSandboxSeed: (() -> Unit)? = null,
     private val onChanged: () -> Unit,
+    private val visualsProvider: () -> PreparedVisualAssets? = { null },
 ) : Table(skin), AutoCloseable {
 
     private enum class FilterTab(val label: String) {
@@ -197,21 +198,28 @@ internal class SkirmishMapPanel(
     private val previewActor = object : Actor() {
         override fun draw(batch: Batch, parentAlpha: Float) {
             val map = state.activeMap ?: return
-            val key = state.selected?.path?.toString() ?: state.selectedCatalog?.entry?.id ?: return
-            val thumb = state.selected?.thumbnailPath
-            ensurePreviewTexture(key, map, thumb)
+            val baseKey = state.selected?.path?.toString() ?: state.selectedCatalog?.entry?.id ?: return
+            val theme = themeProvider.currentTheme()
+            val visuals = visualsProvider()
+            val origDir = originalDirectoryProvider()
+            val fullKey = "$baseKey|${map.widthTiles}x${map.heightTiles}|${theme.id}|${RealBiomeMapPreviewSynthesizer.visualContextSignature(visuals, origDir)}"
+            ensurePreviewTexture(fullKey, map, theme, visuals, origDir)
             val tex = previewTexture ?: return
-            val vp = stage?.viewport
-            val pxX = if (vp != null && vp.worldWidth > 0f && vp.screenWidth > 0) vp.screenWidth.toFloat() / vp.worldWidth else 1f
-            val pxY = if (vp != null && vp.worldHeight > 0f && vp.screenHeight > 0) vp.screenHeight.toFloat() / vp.worldHeight else 1f
-            val pxRatio = minOf((width * pxX) / tex.width.toFloat(), (height * pxY) / tex.height.toFloat())
-            val drawW = (tex.width * pxRatio) / pxX
-            val drawH = (tex.height * pxRatio) / pxY
-            val dx = x + (width - drawW) * 0.5f
-            val dy = y + (height - drawH) * 0.5f
+            val white = skin.getRegion("white")
             val oldColor = batch.packedColor
+            OutGameDraw.fillRect(batch, white, x, y, width, height, theme.colors.well, parentAlpha)
+            val fit = MapPreviewFitRect.forMap(x, y, width, height, map)
             batch.setColor(1f, 1f, 1f, parentAlpha)
-            batch.draw(tex, dx, dy, drawW, drawH)
+            batch.draw(tex, fit.x, fit.y, fit.width, fit.height)
+            // Compact spawn point indicators aligned to `fitRect`
+            val spawns = OutGameMapCatalog.extractNormalizedSpawns(map, state.selected?.playerCount ?: state.selectedCatalog?.entry?.playerCount)
+            val pinSize = 8f
+            spawns.forEachIndexed { idx, (nx, ny) ->
+                val px = fit.spawnCenterX(nx) - pinSize * 0.5f
+                val py = fit.spawnCenterY(ny) - pinSize * 0.5f
+                OutGameDraw.fillRect(batch, white, px - 1f, py - 1f, pinSize + 2f, pinSize + 2f, theme.colors.well, parentAlpha)
+                OutGameDraw.fillRect(batch, white, px, py, pinSize, pinSize, theme.palettes.playerColor(idx), parentAlpha)
+            }
             batch.packedColor = oldColor
         }
     }
@@ -442,42 +450,25 @@ internal class SkirmishMapPanel(
         }
     }
 
-    private fun ensurePreviewTexture(key: String, map: MapDefinition, thumb: Path?) {
+    private fun ensurePreviewTexture(
+        key: String,
+        map: MapDefinition,
+        theme: UiTheme,
+        visuals: PreparedVisualAssets?,
+        originalDirectory: Path?,
+    ) {
         if (previewKey == key && previewTexture != null) return
         disposePreview()
         previewKey = key
-        if (thumb != null && Files.isRegularFile(thumb)) {
-            val loadedThumb = runCatching {
-                val pm = Pixmap(com.badlogic.gdx.Gdx.files.absolute(thumb.toString()))
-                try {
-                    Texture(pm).also { it.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear) }
-                } finally {
-                    pm.dispose()
-                }
-            }.getOrNull()
-            if (loadedThumb != null) {
-                previewTexture = loadedThumb
-                return
-            }
-        }
-        val w = map.widthTiles.coerceAtLeast(1)
-        val h = map.heightTiles.coerceAtLeast(1)
-        val pm = Pixmap(w, h, Pixmap.Format.RGBA8888)
+        val pm = RealBiomeMapPreviewSynthesizer.renderPreviewPixmap(
+            map = map,
+            maxEdgePx = 256,
+            theme = theme,
+            visuals = visuals,
+            originalDirectory = originalDirectory,
+        )
         try {
-            pm.blending = Pixmap.Blending.None
-            for (row in 0 until h) {
-                for (col in 0 until w) {
-                    val rgba = when {
-                        map.isResourcePool(col, row) -> 0xE2BA3EFF.toInt()
-                        !map.waterBlocking.isBlocked(col, row) && map.blocking.isBlocked(col, row) -> 0x286A9CFF
-                        map.hoverBlocking.isBlocked(col, row) && !map.overCliffWaterBlocking.isBlocked(col, row) -> 0x625E58FF
-                        map.blocking.isBlocked(col, row) -> 0x4A4E48FF
-                        else -> 0x4E7A44FF
-                    }
-                    pm.drawPixel(col, row, rgba)
-                }
-            }
-            previewTexture = Texture(pm).also { it.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest) }
+            previewTexture = Texture(pm).also { it.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear) }
         } finally {
             pm.dispose()
         }

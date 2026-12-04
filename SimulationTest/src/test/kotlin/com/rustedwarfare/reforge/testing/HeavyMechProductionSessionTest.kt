@@ -22,6 +22,7 @@ class HeavyMechProductionSessionTest {
             var shieldHits = 0
             val stopShields = mutableListOf<Float>()
             val fired = mutableSetOf<String>()
+            val observedDead = mutableSetOf<String>()
             val actions = mutableListOf<JsonObject>()
             val stages = mutableMapOf<String, JsonObject>()
             Files.newBufferedReader(output.resolve("client-diagnostic.jsonl")).useLines { lines -> lines.forEach { line ->
@@ -33,6 +34,9 @@ class HeavyMechProductionSessionTest {
                         if (first == null) first = current
                         if (row["phase"] == s("step")) count++
                         val units = current.arrayAt("units").map { it.jsonObject }
+                        for (u in units) {
+                            if (u["alive"] == b(false)) observedDead += u.id("unitId")
+                        }
                         units.firstOrNull { it["typeId"] == s("mechFactory") && it["ownerPlayerId"] == s("p1") }?.let { unit ->
                             if (factoryId == null) factoryId = unit.id("unitId") else assertEquals(factoryId, unit.id("unitId"))
                         }
@@ -90,7 +94,13 @@ class HeavyMechProductionSessionTest {
             val final = assertNotNull(sample)
             val units = final.arrayAt("units").map { it.jsonObject }
             assertTrue(units.single { it["unitId"] == heavyId?.let(::s) }.required("alive").jsonPrimitive.boolean)
-            for (id in listOf("b", "c")) assertFalse(units.single { it["unitId"] == s(id) }.required("alive").jsonPrimitive.boolean, "$format/$id: $output")
+            for (id in listOf("b", "c")) {
+                assertTrue(id in observedDead, "$format/$id must have died during combat: $output")
+                val remaining = units.singleOrNull { it["unitId"] == s(id) }
+                if (remaining != null) {
+                    assertFalse(remaining.required("alive").jsonPrimitive.boolean, "$format/$id: $output")
+                }
+            }
             assertEquals(2500L, final.integer("balance"))
         }
     }

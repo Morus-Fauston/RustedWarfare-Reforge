@@ -353,7 +353,7 @@ class EngP024005BlueprintSchedulingAndAutoUpgradeTest {
             UnitSpawn("b$i", "p1", builderId, Position(400.0 + i * 32.0, 400.0), 0.0)
         } + UnitSpawn("e1", "p2", builderId, Position(1800.0, 1800.0), 0.0)
 
-        // Part A: 6 builders vs 3 quick buildings -> 1 builder per quick building (no dogpiling)
+        // Part A: 6 builders vs 3 quick buildings -> spreads 1-1-1 first, then load-balances surplus evenly to 2-2-2 (`ENG-P025-004` / `SPEC §2.4`)
         val simQuick = createSim(map, players, units, defs, maint)
         try {
             val res = simQuick.submit(
@@ -375,10 +375,10 @@ class EngP024005BlueprintSchedulingAndAutoUpgradeTest {
                 .mapNotNull { it.tasks.firstOrNull()?.blueprintId }
                 .groupingBy { it }
                 .eachCount()
-            assertEquals(3, byBp.size, "Each quick building must receive a dedicated builder")
-            assertTrue(byBp.values.all { it == 1 }, "Quick buildings (target=1) must not be dogpiled: $byBp")
+            assertEquals(3, byBp.size, "Each quick building must receive dedicated builders")
+            assertTrue(byBp.values.all { it == 2 }, "6 idle builders over 3 quick buildings must load-balance evenly to 2-2-2 (no 3-2-1 dogpiling): $byBp")
 
-            // Manual ExpediteBlueprintAction overrides cap=1 and assigns all 4 selected builders onto one quick blueprint
+            // Manual ExpediteBlueprintAction overrides even the surplus cap (3) and assigns all 4 selected builders onto one quick blueprint
             val targetBpId = obs.constructionBlueprints.first().blueprintId
             val expRes = simQuick.submit(
                 ExpediteBlueprintAction("exp-override", "p1", targetBpId, listOf("b0", "b1", "b2", "b3"), simQuick.world),
@@ -386,7 +386,7 @@ class EngP024005BlueprintSchedulingAndAutoUpgradeTest {
             assertTrue(expRes is ActionResult.Accepted)
             val obsAfterExp = simQuick.observePlayer(simQuick.world, "p1")
             val expeditedCount = obsAfterExp.units.count { it.tasks.firstOrNull()?.blueprintId == targetBpId }
-            assertEquals(4, expeditedCount, "Manual expedite must bypass targetBuilders cap")
+            assertEquals(4, expeditedCount, "Manual expedite must bypass both targetBuilders and surplus cap")
         } finally {
             simQuick.close()
         }
@@ -990,8 +990,13 @@ class EngP024005BlueprintSchedulingAndAutoUpgradeTest {
                 ) is ActionResult.Accepted,
             )
             val bpId = sim.observePlayer(sim.world, "p1").constructionBlueprints.single().blueprintId
+            // Isolate basic1 via HoldPosition so unified surplus scheduling (`ENG-P025-004`) does not auto-recruit
+            // basic1 before we explicitly verify manual ResumeConstructionAction onto the landed T2 site after adv0 dies.
+            assertTrue(
+                sim.submit(HoldPositionAction("hold-basic1-for-manual-resume", "p1", "basic1", sim.world)) is ActionResult.Accepted,
+            )
             // Assign both adv0 and basic0 onto the T2 blueprint so basic0 tests touchdown BUILD->CONSTRUCT conversion,
-            // while basic1 stays idle to test manual ResumeConstructionAction onto the landed T2 site after adv0 dies.
+            // while basic1 stays held in place until manual ResumeConstructionAction onto the landed T2 site after adv0 dies.
             assertTrue(
                 sim.submit(
                     ExpediteBlueprintAction("exp-adv-and-basic0", "p1", bpId, listOf("adv0", "basic0"), sim.world),

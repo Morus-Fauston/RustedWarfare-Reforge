@@ -105,7 +105,9 @@ internal class KnownPassages(private val twoHullWidth: Double) {
         }
         val minTile = minOf(terrain.tileWidth, terrain.tileHeight).toDouble()
         val wideRings = ceil(twoHullWidth / minTile).toInt()
-        if (terrain.clearanceRings(column, row) >= wideRings) {
+        if (wideRings > 0 && terrain.widthTiles >= wideRings && terrain.heightTiles >= wideRings &&
+            terrain.clearanceRings(column, row) >= wideRings
+        ) {
             passages[cellKey] = wide
             return wide
         }
@@ -154,8 +156,14 @@ internal class KnownPassages(private val twoHullWidth: Double) {
     private fun packPassageCell(column: Int, row: Int): Long =
         (row.toLong() shl 32) or (column.toLong() and 0xFFFFFFFFL)
 
-    private fun isBay(terrain: PlanningTerrain, cell: PassageCell): Boolean =
-        bay.getOrPut(cell) { fitsSquare(terrain, cell, twoHullWidth) }
+    private fun isBay(terrain: PlanningTerrain, cell: PassageCell): Boolean {
+        val minTile = minOf(terrain.tileWidth, terrain.tileHeight).toDouble()
+        val wideRings = ceil(twoHullWidth / minTile).toInt()
+        if (wideRings > 0 && terrain.widthTiles >= wideRings && terrain.heightTiles >= wideRings &&
+            terrain.clearanceRings(cell.column, cell.row) >= wideRings
+        ) return true
+        return bay.getOrPut(cell) { fitsSquare(terrain, cell, twoHullWidth) }
+    }
 
     private fun open(terrain: PlanningTerrain, cell: PassageCell): Boolean =
         cell.column in 0 until terrain.widthTiles && cell.row in 0 until terrain.heightTiles &&
@@ -200,8 +208,44 @@ internal class KnownPassages(private val twoHullWidth: Double) {
         val rows = ceil(width / terrain.tileHeight).toInt()
         val firstColumn = maxOf(0, cell.column - columns + 1)
         val firstRow = maxOf(0, cell.row - rows + 1)
-        for (row in firstRow..minOf(cell.row, terrain.heightTiles - rows)) {
-            for (column in firstColumn..minOf(cell.column, terrain.widthTiles - columns)) {
+        val lastColumn = minOf(cell.column, terrain.widthTiles - columns)
+        val lastRow = minOf(cell.row, terrain.heightTiles - rows)
+        if (firstColumn > lastColumn || firstRow > lastRow) return false
+        if (!terrain.isSubdivided && columns == rows && columns >= 1) {
+            // Exact O(1)-per-square Chebyshev clearance check using TerrainClearanceField:
+            // - Odd S = 2k - 1: [c..c+S-1] x [r..r+S-1] is clear iff center (c+k-1, r+k-1) has clearanceRings >= k.
+            // - Even S = 2k: union of four (2k-1)x(2k-1) squares centered at (c+k-1..c+k, r+k-1..r+k) is clear iff all 4 have clearanceRings >= k.
+            val cf = terrain.clearanceField()
+            val w = cf.width
+            if ((columns and 1) == 1) {
+                val half = columns ushr 1
+                val need = half + 1
+                for (row in firstRow..lastRow) {
+                    val base = (row + half) * w + half
+                    for (col in firstColumn..lastColumn) {
+                        if (cf.clearanceRingsAt(base + col) >= need) return true
+                    }
+                }
+                return false
+            } else {
+                val need = columns ushr 1
+                val off = need - 1
+                for (row in firstRow..lastRow) {
+                    val base0 = (row + off) * w + off
+                    val base1 = base0 + w
+                    for (col in firstColumn..lastColumn) {
+                        if (cf.clearanceRingsAt(base0 + col) >= need &&
+                            cf.clearanceRingsAt(base0 + col + 1) >= need &&
+                            cf.clearanceRingsAt(base1 + col) >= need &&
+                            cf.clearanceRingsAt(base1 + col + 1) >= need
+                        ) return true
+                    }
+                }
+                return false
+            }
+        }
+        for (row in firstRow..lastRow) {
+            for (column in firstColumn..lastColumn) {
                 if (!terrain.anyBlockedPrim(column, column + columns - 1, row, row + rows - 1, ALWAYS_TRUE_CELL)) return true
             }
         }

@@ -550,6 +550,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
                 missile = missile,
                 sourceWeaponName = definition?.name,
                 appearance = missileAppearance,
+                sourceOwnerId = unit.ownerPlayerId,
                 hitSound = weapon.projectile.hitSound,
             )
             registerProjectile(projectile)
@@ -594,6 +595,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
                 damageModifiers = weapon.projectile.damageModifiers,
                 beam = true,
                 appearance = beamAppearance,
+                sourceOwnerId = unit.ownerPlayerId,
                 hitSound = weapon.projectile.hitSound,
                 laserEffect = weapon.projectile.laserEffect,
                 instantReuseLast = weapon.projectile.instantReuseLast,
@@ -719,7 +721,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         runtime.currentStepState.pendingSoundTriggers += SoundTriggerObservation(sound.eventId, muzzle, 1f, sound.pitch)
     }
 
-    private fun addScoutPayload(
+    internal fun addScoutPayload(
         source: MutableUnit,
         weaponName: String,
         position: Position,
@@ -729,6 +731,21 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         stage: ScoutPayloadStage,
         payloadUnitTypeId: String,
     ) {
+        if (!source.alive) {
+            // Dead units share `combat` and `namedWeaponSlots` by reference across StepState.fork.
+            // Copy-on-write before mutating `randomCounter` so atomic step rollback never sees dirty state.
+            val oldSlots = source.namedWeaponSlots
+            if (oldSlots != null) {
+                val oldCombat = source.combat
+                val clonedCombat = oldCombat?.copy()
+                val clonedSlots = Array(oldSlots.size) { i ->
+                    val slot = oldSlots[i]
+                    if (slot === oldCombat) checkNotNull(clonedCombat) else slot.copy()
+                }
+                source.combat = clonedCombat
+                source.namedWeaponSlots = clonedSlots
+            }
+        }
         val state = source.requireNamedWeaponSlot(weaponName)
         val contract = checkNotNull(runtime.currentScenario?.combatContract)
         val objectId = checkNotNull(source.objectId)
@@ -760,6 +777,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             ballistic = if (guided) CustomBallisticProfile(20f, 50f) else null,
             appearance = ProjectileAppearance.SCOUT_PAYLOAD,
             scoutPayload = ScoutPayload(destination, stage, payloadUnitTypeId),
+            sourceOwnerId = source.ownerPlayerId,
         )
         registerProjectile(shot)
         runtime.currentStepState.pendingProjectileEvents += ProjectileEventObservation("born", projectileObservation(shot))
@@ -780,7 +798,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         val expired = shot.remainingLife == 0.0
         if (expired) {
             runtime.currentStepState.pendingProjectileEvents += ProjectileEventObservation("expired", projectileObservation(shot))
-            runtime.currentStepState.units[shot.sourceUnitId]?.let { source ->
+            runtime.currentStepState.units[shot.sourceUnitId]?.takeIf { it.namedWeaponSlots != null }?.let { source ->
                 val weapon = checkNotNull(shot.sourceWeaponName)
                 when (payload.stage) {
                     ScoutPayloadStage.MOTHER -> for (offset in listOf(15.0, -180.0)) {
@@ -1061,10 +1079,10 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
     }
 
     private fun revealNuclearFog(projectile: MutableProjectile) {
-        val source = runtime.currentStepState.units.getValue(projectile.sourceUnitId)
+        val ownerId = projectile.sourceOwnerId ?: runtime.currentStepState.units[projectile.sourceUnitId]?.ownerPlayerId ?: return
         projectile.revealFogPending = false
         runtime.currentStepState.temporaryVision = runtime.currentStepState.temporaryVision +
-            TemporaryVision(source.ownerPlayerId, projectile.position)
+            TemporaryVision(ownerId, projectile.position)
     }
 
     private fun updateDeathExplosion(projectile: MutableProjectile, delta: Double) {
@@ -1079,9 +1097,9 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         area.radius = area.profile.radius * (1f - area.remaining / area.profile.expandTime)
         projectile.age += delta.toFloat()
         projectile.remainingLife = maxOf(0.0, projectile.remainingLife - delta)
-        val source = checkNotNull(runtime.currentStepState.units[projectile.sourceUnitId])
+        val sourceOwnerId = projectile.sourceOwnerId ?: runtime.currentStepState.units[projectile.sourceUnitId]?.ownerPlayerId
         val teams = teamsByPlayer(checkNotNull(runtime.currentScenario).players)
-        val team = teams[source.ownerPlayerId]
+        val team = sourceOwnerId?.let { teams[it] }
         val reuseScratch = !areaTargetScratchInUse
         val targets = if (reuseScratch) {
             areaTargetScratchInUse = true
@@ -1096,7 +1114,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             runtime.currentStepState.spatialIndex.forEachInAllLayersCenterBoxUnordered(projectile.position, area.radius.toDouble() + 1.0) { target ->
                 if (!target.alive || target.carriedBy != null || target.health == null || target.unitId in area.hitUnitIds ||
                     target.height.toFloat() < -5f && pHeight >= -2f ||
-                    !area.profile.nuclear && target.ownerPlayerId != source.ownerPlayerId && team != null &&
+                    !area.profile.nuclear && sourceOwnerId != null && target.ownerPlayerId != sourceOwnerId && team != null &&
                     teams[target.ownerPlayerId] == team
                 ) return@forEachInAllLayersCenterBoxUnordered
                 val squared = GroundMath.square(px, py, target.position.x.toFloat(), target.position.y.toFloat())
@@ -1113,7 +1131,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
                 if (distance > area.radius) continue
                 area.hitUnitIds += target.unitId
                 val falloff = minOf(1f, ((1f - distance / area.profile.radius).toDouble() + .1).toFloat())
-                applyDamage(target, (area.profile.damage * falloff).toDouble(), killerPlayerId = source.ownerPlayerId)
+                applyDamage(target, (area.profile.damage * falloff).toDouble(), killerPlayerId = sourceOwnerId)
             }
         } finally {
             if (reuseScratch) {
@@ -1287,7 +1305,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         val profile = ground.profile
         val center = if (profile.resolveAtSnapshot) Position(ground.x.toDouble(), ground.y.toDouble()) else projectile.position
         val height = if (profile.resolveAtSnapshot) ground.height else projectile.height.toFloat()
-        val owner = checkNotNull(runtime.currentStepState.units[projectile.sourceUnitId]).ownerPlayerId
+        val owner = projectile.sourceOwnerId ?: runtime.currentStepState.units[projectile.sourceUnitId]?.ownerPlayerId ?: return
         applyGroundArea(owner, center, height, profile.areaDamage, profile.areaRadius, profile.areaRadius)
     }
 
@@ -1418,6 +1436,8 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             runtime.currentStepState.productionLedger = activeLedger.destroyFactory(target.unitId)
         }
         target.attackCommand = null
+        target.tacticalCombatTargetId = null
+        target.lastAttackPathAttemptStep = null
         target.bomberApproach = null
         target.taskQueue = UnitTaskQueue()
         target.cancelRoute(clearRequested = true)
@@ -1434,6 +1454,9 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         ) target.height = 0.0
         target.angularVelocity = 0.0
         target.clearWeaponTargets()
+        if (!target.reclaimed && target.attachment == null) {
+            stepState.wreckDeathSteps.putIfAbsent(target.unitId, runtime.currentRecordingStepIndex)
+        }
         val scenario = runtime.currentScenario
         if (scenario != null &&
             target.attachment == null &&
@@ -1475,6 +1498,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
                 appearance = if (profile.nuclear) ProjectileAppearance.NUCLEAR else ProjectileAppearance.STANDARD,
                 alwaysVisibleInFog = profile.nuclear,
                 revealFogPending = profile.nuclear,
+                sourceOwnerId = target.ownerPlayerId,
             )
             registerProjectile(explosion)
             runtime.currentStepState.pendingProjectileEvents += ProjectileEventObservation("born", projectileObservation(explosion))

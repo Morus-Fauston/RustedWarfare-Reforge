@@ -106,8 +106,27 @@ internal object UnitContact {
             }
             return true
         }
-        val inside = RectangularTerrain(shape as MovementCollisionShape.Rectangle, heading).contains(map, at)
-        return inside && !overlapsTerrain(Body(shape, heading), at, map)
+        val rect = shape as MovementCollisionShape.Rectangle
+        val ax = CapsuleGeometry.spineAxisX(rect, heading)
+        val ay = CapsuleGeometry.spineAxisY(rect, heading)
+        val hs = rect.halfSegment
+        val capR = rect.capRadius
+        val extX = hs * abs(ax) + capR
+        val extY = hs * abs(ay) + capR
+        val boundR = rect.boundingRadius
+        if (at.x < extX || at.x > map.width - extX ||
+            at.y < extY || at.y > map.height - extY
+        ) return false
+        val tw = map.tileWidth.toDouble()
+        val th = map.tileHeight.toDouble()
+        val scale = maxOf(map.width, map.height, boundR)
+        return !map.anyBlockedPrim(at.x - boundR, at.x + boundR, at.y - boundR, at.y + boundR) { x, y ->
+            val left = x * tw
+            val top = y * th
+            CapsuleGeometry.overlapsCapsuleAxisAlignedRectPrim(
+                ax, ay, hs, capR, boundR, at.x, at.y, left, left + tw, top, top + th, scale,
+            )
+        }
     }
 
     fun inContact(unit: MutableUnit, other: MutableUnit): Boolean {
@@ -890,19 +909,174 @@ internal object UnitContact {
                     ChainLink(contact.blocker, 0.0, 1, ratio, linkDrift)
                 }
                 val conn = ms.mapTo(mutableSetOf(unit.unitId)) { it.unit.unitId }
+                var cap = maxOf(16, ms.size)
+                var exhausted = BooleanArray(cap)
+                // 1-shot per-member ray contact cache: `share` is strictly non-increasing and `conn` only grows
+                // across BFS rounds, so scanning the spatial index ONCE at each member's initial `maxWanted`
+                // captures every unit that can ever be contacted on this or any later round.
+                var memberHits = arrayOfNulls<List<PushRayHit>>(cap)
+                var memberMaxWanted = DoubleArray(cap)
+                var memberCursor = IntArray(cap)
                 var fShare = Double.POSITIVE_INFINITY
                 var pin: ChainLink? = null
                 var pinImmov = false
+                val exactBuf = ArrayList<Contact>(4)
                 while (fShare > 0.0) {
                     // Every link sees the same share and set of connected bodies in a round.
                     val share = minOf(fShare, shareForPressure(pressureTravel, ms))
-                    val nextRound = linkedMapOf<String, ChainLink>()
-                    for (member in ms) {
+                    var nextRound: LinkedHashMap<String, ChainLink>? = null
+                    for (mIdx in 0 until ms.size) {
+                        if (exhausted[mIdx]) continue
+                        val member = ms[mIdx]
+                        if (member.contactOffset > fShare) continue
                         val wanted = share - member.contactOffset
                         if (wanted <= 0.0) continue
-                        val endpoint = offsetAlong(member.unit.position, member.pushDrift, wanted)
-                        val nextContacts = translationContacts(member.unit, endpoint, spatialIndex, ignoredIds = conn, simultaneous = true)
-                        for (next in nextContacts) {
+                        var hits = memberHits[mIdx]
+                        if (hits == null) {
+                            val maxEnd = offsetAlong(member.unit.position, member.pushDrift, wanted)
+                            val collected = collectPushRayHits(member.unit, maxEnd, member.contactOffset, wanted, spatialIndex, conn)
+                            if (collected.isEmpty()) {
+                                exhausted[mIdx] = true
+                                continue
+                            }
+                            hits = collected
+                            memberHits[mIdx] = collected
+                            memberMaxWanted[mIdx] = wanted
+                            memberCursor[mIdx] = 0
+                        }
+                        var cur = memberCursor[mIdx]
+                        val hitCount = hits.size
+                        while (cur < hitCount && hits[cur].blocker.unitId in conn) {
+                            cur++
+                        }
+                        memberCursor[mIdx] = cur
+                        if (cur >= hitCount) {
+                            exhausted[mIdx] = true
+                            continue
+                        }
+                        val firstHit = hits[cur]
+                        // Because `share` is strictly non-increasing, if the earliest remaining hit already
+                        // exceeds `share` (with generous ULP guard), no contact can occur in this or any later round.
+                        if (firstHit.hitOffset > share + 1e-9) {
+                            exhausted[mIdx] = true
+                            continue
+                        }
+                        val maxW = memberMaxWanted[mIdx]
+                        val start = member.unit.position
+                        exactBuf.clear()
+                        if (wanted == maxW) {
+                            val minFrac = firstHit.fraction
+                            val endX = start.x + member.pushDrift.x * wanted
+                            val endY = start.y + member.pushDrift.y * wanted
+                            val segLen = hypot(endX - start.x, endY - start.y)
+                            val firstTol = positionRoundoff(start, firstHit.blocker.position)
+                            exactBuf.add(Contact(minFrac, firstHit.blocker))
+                            var k = cur + 1
+                            while (k < hitCount) {
+                                val h = hits[k++]
+                                if ((h.fraction - minFrac) * segLen > maxOf(firstTol, positionRoundoff(start, h.blocker.position)) + 1e-9) {
+                                    // Hits are sorted by fraction; once past max possible roundoff for this map, stop.
+                                    if ((h.fraction - minFrac) * segLen > 1e-6) break
+                                }
+                                if (h.blocker.unitId in conn) continue
+                                if ((h.fraction - minFrac) * segLen <= positionRoundoff(start, h.blocker.position)) {
+                                    exactBuf.add(Contact(h.fraction, h.blocker))
+                                }
+                            }
+                            if (exactBuf.size > 1) {
+                                exactBuf.sortBy { it.blocker.updateKey }
+                            }
+                        } else {
+                            // Re-evaluate exact sweep fraction ONLY for the 1..few earliest non-conn cached candidates
+                            // along the shorter `wanted` segment (zero spatial query, bit-identical to translationContacts).
+                            val endX = start.x + member.pushDrift.x * wanted
+                            val endY = start.y + member.pushDrift.y * wanted
+                            val driftX = endX - start.x
+                            val driftY = endY - start.y
+                            val segLen = hypot(driftX, driftY)
+                            val ownShape = member.unit.definition.movementCollision
+                            val ownReach = boundingRadius(ownShape)
+                            var ownInit = false
+                            var ownAx = 1.0; var ownAy = 0.0; var ownHs = 0.0; var ownCapR = ownReach
+                            val driftLen = hypot(member.pushDrift.x, member.pushDrift.y)
+                            var minFrac = 1.0
+                            var k = cur
+                            while (k < hitCount) {
+                                val h = hits[k++]
+                                if (h.hitOffset > share + 1e-7 && exactBuf.isEmpty()) break
+                                if (exactBuf.isNotEmpty() &&
+                                    (h.hitOffset - (member.contactOffset + wanted * minFrac)) * driftLen > 1e-6
+                                ) break
+                                if (h.blocker.unitId in conn) continue
+                                val other = h.blocker
+                                val offsetX = start.x - other.position.x
+                                val offsetY = start.y - other.position.y
+                                val otherShape = other.definition.movementCollision
+                                val otherReach = boundingRadius(otherShape)
+                                val limit = if (ownShape is MovementCollisionShape.Circle && otherShape is MovementCollisionShape.Circle) {
+                                    if (offsetX * driftX + offsetY * driftY >= 0.0) 1.0
+                                    else {
+                                        val rounding = 4.0 * Math.ulp(maxOf(ownReach, otherReach))
+                                        sweepDiskEntryPrim(offsetX, offsetY, driftX, driftY, (ownReach + otherReach - rounding).coerceAtLeast(0.0), 1.0)
+                                    }
+                                } else {
+                                    if (!ownInit) {
+                                        ownInit = true
+                                        if (ownShape is MovementCollisionShape.Rectangle) {
+                                            ownAx = CapsuleGeometry.spineAxisX(ownShape, member.unit.heading)
+                                            ownAy = CapsuleGeometry.spineAxisY(ownShape, member.unit.heading)
+                                            ownHs = ownShape.halfSegment
+                                            ownCapR = ownShape.capRadius
+                                        }
+                                    }
+                                    val otherAx: Double; val otherAy: Double; val otherHs: Double; val otherCapR: Double
+                                    when (otherShape) {
+                                        is MovementCollisionShape.Circle -> {
+                                            otherAx = 1.0; otherAy = 0.0; otherHs = 0.0; otherCapR = otherShape.radius
+                                        }
+                                        is MovementCollisionShape.Rectangle -> {
+                                            otherAx = CapsuleGeometry.spineAxisX(otherShape, other.heading)
+                                            otherAy = CapsuleGeometry.spineAxisY(otherShape, other.heading)
+                                            otherHs = otherShape.halfSegment
+                                            otherCapR = otherShape.capRadius
+                                        }
+                                    }
+                                    val rounding = 4.0 * Math.ulp(maxOf(ownReach, otherReach))
+                                    CapsuleGeometry.sweepEntryPrim(
+                                        offsetX, offsetY, driftX, driftY,
+                                        ownAx, ownAy, ownHs, ownCapR,
+                                        otherAx, otherAy, otherHs, otherCapR,
+                                        rounding, 1.0,
+                                    )
+                                }
+                                if (limit >= 1.0) continue
+                                val tol = positionRoundoff(start, other.position)
+                                if (exactBuf.isEmpty()) {
+                                    minFrac = limit
+                                    exactBuf.add(Contact(limit, other))
+                                } else if (limit < minFrac) {
+                                    minFrac = limit
+                                    exactBuf.removeIf { existing ->
+                                        (existing.fraction - minFrac) * segLen > positionRoundoff(start, existing.blocker.position)
+                                    }
+                                    exactBuf.add(Contact(limit, other))
+                                } else if ((limit - minFrac) * segLen <= tol) {
+                                    exactBuf.add(Contact(limit, other))
+                                }
+                            }
+                            if (exactBuf.size > 1) {
+                                exactBuf.removeIf { existing ->
+                                    (existing.fraction - minFrac) * segLen > positionRoundoff(start, existing.blocker.position)
+                                }
+                                exactBuf.sortBy { it.blocker.updateKey }
+                            }
+                        }
+                        if (exactBuf.isEmpty()) {
+                            exhausted[mIdx] = true
+                            continue
+                        }
+                        for (cIdx in 0 until exactBuf.size) {
+                            val next = exactBuf[cIdx]
                             val offset = member.contactOffset + wanted * next.fraction
                             val ratio = transferRatio(member.unit, next.blocker)
                             if (ratio == null || member.depth == MAX_PUSH_DEPTH) {
@@ -915,16 +1089,27 @@ internal object UnitContact {
                             }
                             val nextDrift = if (usePairwiseNormal) pairwiseNormalDrift(member.unit, next.blocker, member.pushDrift) else drift
                             val link = ChainLink(next.blocker, offset, member.depth + 1, ratio, nextDrift)
-                            val previous = nextRound[next.blocker.unitId]
-                            if (previous == null || offset < previous.contactOffset) nextRound[next.blocker.unitId] = link
+                            val nr = nextRound ?: linkedMapOf<String, ChainLink>().also { nextRound = it }
+                            val previous = nr[next.blocker.unitId]
+                            if (previous == null || offset < previous.contactOffset) nr[next.blocker.unitId] = link
                         }
                     }
-                    val additions = nextRound.values.filter { it.contactOffset <= fShare }
-                    if (additions.isEmpty()) break
-                    for (link in additions) {
+                    val nr = nextRound ?: break
+                    var addedAny = false
+                    for (link in nr.values) {
+                        if (link.contactOffset > fShare) continue
+                        if (ms.size == cap) {
+                            cap = cap shl 1
+                            exhausted = exhausted.copyOf(cap)
+                            memberHits = memberHits.copyOf(cap)
+                            memberMaxWanted = memberMaxWanted.copyOf(cap)
+                            memberCursor = memberCursor.copyOf(cap)
+                        }
                         conn += link.unit.unitId
                         ms += link
+                        addedAny = true
                     }
+                    if (!addedAny) break
                 }
                 val pShare = shareForPressure(pressureTravel, ms)
                 return BuiltChain(ms, conn, fShare, pin, pinImmov, pShare, minOf(fShare, pShare))
@@ -1034,70 +1219,329 @@ internal object UnitContact {
                 maxShare: Double,
                 minRequiredShare: Double = 0.0,
             ): Pair<Double, List<Adjustment>> {
-                val destinations = arrayOfNulls<Position>(subChain.size)
-                fun moverEndAt(share: Double): Position = when {
-                    separatingBirth.isNotEmpty() -> clipped
-                    softContact == null -> offsetAlong(clipped, rootMoveDrift, share)
-                    else -> offsetAlong(target, drift, -subChain.sumOf { it.link.massRatio * it.link.travel(share) })
+                if (maxShare <= 0.0) return 0.0 to emptyList()
+                val mCount = subChain.size
+                val destX = DoubleArray(mCount)
+                val destY = DoubleArray(mCount)
+                val requireClearEndRect = unit.nearestMoveTarget != null &&
+                    unit.definition.movementCollision is MovementCollisionShape.Rectangle
+                fun moverEndX(share: Double): Double = when {
+                    separatingBirth.isNotEmpty() -> clipped.x
+                    softContact == null -> clipped.x + rootMoveDrift.x * share
+                    else -> {
+                        var sum = 0.0
+                        for (i in 0 until mCount) {
+                            val lnk = subChain[i].link
+                            sum += lnk.massRatio * lnk.travel(share)
+                        }
+                        target.x - drift.x * sum
+                    }
                 }
-                fun clearAt(share: Double): Boolean {
-                    val end = moverEndAt(share)
+                fun moverEndY(share: Double): Double = when {
+                    separatingBirth.isNotEmpty() -> clipped.y
+                    softContact == null -> clipped.y + rootMoveDrift.y * share
+                    else -> {
+                        var sum = 0.0
+                        for (i in 0 until mCount) {
+                            val lnk = subChain[i].link
+                            sum += lnk.massRatio * lnk.travel(share)
+                        }
+                        target.y - drift.y * sum
+                    }
+                }
+                var failKind = 0
+                var failIdx = -1
+                var hintMember = -1
+                fun clearAtDirect(share: Double): Boolean {
+                    failKind = 0
+                    failIdx = -1
+                    val endX = moverEndX(share)
+                    val endY = moverEndY(share)
+                    val end = if (endX == unit.position.x && endY == unit.position.y) unit.position else Position(endX, endY)
                     val moverTravel = distance(origin, end)
                     if (softContact == null && end != unit.position) {
-                        if (ownLimit != null && moverTravel > ownLimit + positionRoundoff(origin, end)) return false
-                        if (distance(unit.position, end) > driftLen + positionRoundoff(unit.position, end)) return false
+                        if (ownLimit != null && exceedsDistancePrim(origin.x, origin.y, endX, endY, ownLimit)) {
+                            failKind = 1; return false
+                        }
+                        if (exceedsDistancePrim(unit.position.x, unit.position.y, endX, endY, driftLen)) {
+                            failKind = 1; return false
+                        }
                     }
-                    for (i in subChain.indices) {
+                    for (i in 0 until mCount) {
                         val member = subChain[i]
-                        destinations[i] = offsetAlong(member.link.unit.position, linkDrifts[i], member.link.travel(share))
+                        val tr = member.link.travel(share)
+                        destX[i] = member.link.unit.position.x + linkDrifts[i].x * tr
+                        destY[i] = member.link.unit.position.y + linkDrifts[i].y * tr
+                    }
+                    // Fail-first single-member check: if the member that failed the previous evaluation
+                    // still fails its own travel/slot/terrain/external-contact constraints, reject in O(1)
+                    // without scanning earlier non-blocking members.
+                    val hm = hintMember
+                    if (hm in 0 until mCount) {
+                        val member = subChain[hm]
+                        val moved = member.link.unit
+                        val dx = destX[hm]
+                        val dy = destY[hm]
+                        val movedPos = moved.position
+                        if (dx != movedPos.x || dy != movedPos.y) {
+                            val limit = maxOf(member.maxTravel, moverTravel)
+                            if (exceedsDistancePrim(member.start.x, member.start.y, dx, dy, limit)) {
+                                failKind = 4; failIdx = hm; return false
+                            }
+                            val destination = Position(dx, dy)
+                            if (!containsAdjustedSlots(moved, map, destination)) {
+                                failKind = 9; failIdx = hm; return false
+                            }
+                            if (!clearsTerrain(moved, moved.definition.movementCollision, member.body, destination, map, member.terrain, member.grid, ground, unitsById)) {
+                                failKind = 5; failIdx = hm; return false
+                            }
+                            if (anyTranslationContact(moved, destination, spatialIndex, ignoredIds = subConnected)) {
+                                failKind = 6; failIdx = hm; return false
+                            }
+                        }
                     }
                     if (end != unit.position && softContact == null) {
                         val rootGrid = rootTerrainGrid()
-                        if (!containsAdjustedSlots(unit, map, end) ||
-                            !clearsTerrain(unit, unit.definition.movementCollision, rootBody, end, map, rootTerrain, rootGrid, ground, unitsById)
-                        ) return false
+                        if (!containsAdjustedSlots(unit, map, end)) {
+                            failKind = 9; return false
+                        }
+                        if (!clearsTerrain(unit, unit.definition.movementCollision, rootBody, end, map, rootTerrain, rootGrid, ground, unitsById)) {
+                            failKind = 2; return false
+                        }
                     }
-                    if (anyTranslationContact(unit, end, spatialIndex, ignoredIds = subConnected)) return false
-                    for (i in subChain.indices) {
+                    if (anyTranslationContact(unit, end, spatialIndex, ignoredIds = subConnected)) {
+                        failKind = 3; return false
+                    }
+                    for (i in 0 until mCount) {
                         val member = subChain[i]
                         val moved = member.link.unit
-                        val destination = checkNotNull(destinations[i])
-                        if (destination != moved.position) {
+                        val dx = destX[i]
+                        val dy = destY[i]
+                        val movedPos = moved.position
+                        if (i != hm && (dx != movedPos.x || dy != movedPos.y)) {
                             val limit = maxOf(member.maxTravel, moverTravel)
-                            if (distance(member.start, destination) > limit + positionRoundoff(member.start, destination) ||
-                                !containsAdjustedSlots(moved, map, destination) ||
-                                !clearsTerrain(moved, moved.definition.movementCollision, member.body, destination, map, member.terrain, member.grid, ground, unitsById) ||
-                                anyTranslationContact(moved, destination, spatialIndex, ignoredIds = subConnected)) return false
+                            if (exceedsDistancePrim(member.start.x, member.start.y, dx, dy, limit)) {
+                                failKind = 4; failIdx = i; hintMember = i; return false
+                            }
+                            val destination = Position(dx, dy)
+                            if (!containsAdjustedSlots(moved, map, destination)) {
+                                failKind = 9; failIdx = i; hintMember = i; return false
+                            }
+                            if (!clearsTerrain(moved, moved.definition.movementCollision, member.body, destination, map, member.terrain, member.grid, ground, unitsById)) {
+                                failKind = 5; failIdx = i; hintMember = i; return false
+                            }
+                            if (anyTranslationContact(moved, destination, spatialIndex, ignoredIds = subConnected)) {
+                                failKind = 6; failIdx = i; hintMember = i; return false
+                            }
                         }
-                        if (!clearRelative(rootBody, unit.position, end, member.body, moved.position, destination,
-                                requireClearEnd = unit.nearestMoveTarget != null && unit.definition.movementCollision is MovementCollisionShape.Rectangle,
-                                allowExistingOverlap = member in separatingBirth))
-                            return false
+                        if (!clearRelativePrim(
+                                rootBody, unit.position.x, unit.position.y, endX, endY,
+                                member.body, movedPos.x, movedPos.y, dx, dy,
+                                requireClearEnd = requireClearEndRect,
+                                allowExistingOverlap = separatingBirth.isNotEmpty() && member in separatingBirth,
+                            )
+                        ) {
+                            failKind = 7; failIdx = i; return false
+                        }
                         for (j in 0 until i) {
                             val earlier = subChain[j]
                             val eStart = earlier.link.unit.position
-                            val eEnd = checkNotNull(destinations[j])
+                            val eEndX = destX[j]
+                            val eEndY = destY[j]
                             val rSum = earlier.body.reach + member.body.reach
-                            if (maxOf(eStart.x, eEnd.x) + rSum < minOf(moved.position.x, destination.x) ||
-                                minOf(eStart.x, eEnd.x) - rSum > maxOf(moved.position.x, destination.x) ||
-                                maxOf(eStart.y, eEnd.y) + rSum < minOf(moved.position.y, destination.y) ||
-                                minOf(eStart.y, eEnd.y) - rSum > maxOf(moved.position.y, destination.y)
+                            if (maxOf(eStart.x, eEndX) + rSum < minOf(movedPos.x, dx) ||
+                                minOf(eStart.x, eEndX) - rSum > maxOf(movedPos.x, dx) ||
+                                maxOf(eStart.y, eEndY) + rSum < minOf(movedPos.y, dy) ||
+                                minOf(eStart.y, eEndY) - rSum > maxOf(movedPos.y, dy)
                             ) continue
-                            if (!clearRelative(earlier.body, eStart, eEnd, member.body, moved.position, destination))
-                                return false
+                            if (!clearRelativePrim(
+                                    earlier.body, eStart.x, eStart.y, eEndX, eEndY,
+                                    member.body, movedPos.x, movedPos.y, dx, dy,
+                                )
+                            ) {
+                                failKind = 8; failIdx = i; return false
+                            }
                         }
                     }
                     return true
                 }
-                val actualShare = lastLegalFraction(maxShare, ::clearAt)
-                val adjustments = subChain.indices.mapNotNull { i ->
+                fun buildAdjustments(actualShare: Double): List<Adjustment> = subChain.indices.mapNotNull { i ->
                     val member = subChain[i]
                     val moved = member.link.unit
                     val destination = offsetAlong(moved.position, linkDrifts[i], member.link.travel(actualShare))
                     if (distance(moved.position, destination) <= positionRoundoff(moved.position, destination)) null
                     else Adjustment(moved, destination)
                 }
-                return actualShare to adjustments
+                // Happy path: if maxShare is already legal, return immediately with zero overhead.
+                if (clearAtDirect(maxShare)) {
+                    return maxShare to buildAdjustments(maxShare)
+                }
+                // Fail-driven analytic direct-solve (up to 3 targeted clips): solve ONLY the exact
+                // failing constraint from `clearAtDirect`, avoiding wasted sweeps on non-blocking members.
+                val rootConstantEnd = separatingBirth.isNotEmpty()
+                if (rootConstantEnd && failIdx < 0 && (failKind == 2 || failKind == 3 || failKind == 9)) {
+                    return 0.0 to emptyList()
+                }
+                val rootIsRay = !rootConstantEnd && softContact == null && (clipped == unit.position || rootMoveDrift == drift)
+                val rootBaseShare = if (clipped == unit.position) 0.0 else hardFraction
+                val allZeroOffset = softContact == null && subChain.all { it.link.contactOffset == 0.0 }
+                val strictlyMonotonic = allZeroOffset && rootIsRay &&
+                    origin == unit.position &&
+                    subChain.all { it.start == it.link.unit.position }
+                var shareMax = maxShare
+                var knownClear = 0.0
+                var knownBlocked = maxShare
+                if (strictlyMonotonic) {
+                    for (attempt in 0 until 3) {
+                        val prevShare = shareMax
+                        val curTotal = rootBaseShare + shareMax
+                        var clippedShare = -1.0
+                        when (failKind) {
+                            1 -> if (rootIsRay) {
+                                val rdx = rootMoveDrift.x * shareMax
+                                val rdy = rootMoveDrift.y * shareMax
+                                var t = analyticDiskTravelFraction(unit.position.x, unit.position.y, clipped.x, clipped.y, rdx, rdy, driftLen)
+                                if (ownLimit != null) {
+                                    t = minOf(t, analyticDiskTravelFraction(origin.x, origin.y, clipped.x, clipped.y, rdx, rdy, ownLimit))
+                                }
+                                clippedShare = shareMax * t
+                            }
+                            2 -> if (rootIsRay && curTotal > 0.0) {
+                                val rootEnd = Position(moverEndX(shareMax), moverEndY(shareMax))
+                                val rdx = rootEnd.x - unit.position.x
+                                val rdy = rootEnd.y - unit.position.y
+                                if (rdx * rdx + rdy * rdy >= 1e-12) {
+                                    val tTerr = analyticTerrainFraction(
+                                        unit, unit.definition.movementCollision, rootBody, rootEnd,
+                                        map, rootTerrain, rootTerrainGrid(), ground, unitsById,
+                                    )
+                                    clippedShare = (tTerr * curTotal - rootBaseShare).coerceAtLeast(0.0)
+                                }
+                            }
+                            3 -> if (rootIsRay && curTotal > 0.0) {
+                                val rootEnd = Position(moverEndX(shareMax), moverEndY(shareMax))
+                                val rdx = rootEnd.x - unit.position.x
+                                val rdy = rootEnd.y - unit.position.y
+                                if (rdx * rdx + rdy * rdy >= 1e-12) {
+                                    val hit = translationContact(unit, rootEnd, spatialIndex, ignoredIds = subConnected)
+                                    if (hit != null && !isGrazingContact(unit, rootEnd, hit)) {
+                                        clippedShare = (hit.fraction * curTotal - rootBaseShare).coerceAtLeast(0.0)
+                                    }
+                                }
+                            }
+                            4 -> {
+                                val i = failIdx
+                                val member = subChain[i]
+                                val mOff = member.link.contactOffset
+                                val mt = member.link.travel(shareMax)
+                                if (mt > 0.0) {
+                                    val moved = member.link.unit
+                                    val mEnd = offsetAlong(moved.position, linkDrifts[i], mt)
+                                    val moverTravelUpper = maxOf(
+                                        hypot(origin.x - moverEndX(0.0), origin.y - moverEndY(0.0)),
+                                        hypot(origin.x - moverEndX(shareMax), origin.y - moverEndY(shareMax)),
+                                    )
+                                    val tLim = analyticDiskTravelFraction(
+                                        member.start.x, member.start.y,
+                                        moved.position.x, moved.position.y,
+                                        mEnd.x - moved.position.x, mEnd.y - moved.position.y,
+                                        maxOf(member.maxTravel, moverTravelUpper),
+                                    )
+                                    clippedShare = mOff + mt * tLim
+                                }
+                            }
+                            5 -> {
+                                val i = failIdx
+                                val member = subChain[i]
+                                val mOff = member.link.contactOffset
+                                val mt = member.link.travel(shareMax)
+                                if (mt > 0.0) {
+                                    val moved = member.link.unit
+                                    val mEnd = offsetAlong(moved.position, linkDrifts[i], mt)
+                                    val mdx = mEnd.x - moved.position.x
+                                    val mdy = mEnd.y - moved.position.y
+                                    if (mdx * mdx + mdy * mdy >= 1e-12) {
+                                        val tTerr = analyticTerrainFraction(
+                                            moved, moved.definition.movementCollision, member.body, mEnd,
+                                            map, member.terrain, member.grid, ground, unitsById,
+                                        )
+                                        clippedShare = mOff + mt * tTerr
+                                    }
+                                }
+                            }
+                            6 -> {
+                                val i = failIdx
+                                val member = subChain[i]
+                                val mOff = member.link.contactOffset
+                                val mt = member.link.travel(shareMax)
+                                if (mt > 0.0) {
+                                    val moved = member.link.unit
+                                    val mEnd = offsetAlong(moved.position, linkDrifts[i], mt)
+                                    val mdx = mEnd.x - moved.position.x
+                                    val mdy = mEnd.y - moved.position.y
+                                    if (mdx * mdx + mdy * mdy >= 1e-12) {
+                                        val hit = translationContact(moved, mEnd, spatialIndex, ignoredIds = subConnected)
+                                        if (hit != null && !isGrazingContact(moved, mEnd, hit)) {
+                                            clippedShare = mOff + mt * hit.fraction
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (!clippedShare.isFinite() || clippedShare < 0.0 || clippedShare >= prevShare * (1.0 - 1e-12)) break
+                        shareMax = clippedShare
+                        if (shareMax <= 0.0) {
+                            val micro = minOf(maxShare, 1e-10)
+                            if (micro < knownBlocked && !clearAtDirect(micro)) {
+                                knownBlocked = micro
+                                if (minRequiredShare > 0.0 && knownBlocked < minRequiredShare) {
+                                    return 0.0 to emptyList()
+                                }
+                            }
+                            break
+                        }
+                        // Verify tight analytic bracket `[knownClear, knownBlocked]` around `shareMax`
+                        // so the canonical `[0, maxShare]` dyadic bisection O(1)-skips ~36 of 48 rounds
+                        // and converges to the exact bit-identical IEEE-754 root in ~12 calls.
+                        val hi = minOf(maxShare, shareMax * (1.0 + 1e-10) + 1e-11)
+                        if (clearAtDirect(shareMax)) {
+                            knownClear = maxOf(knownClear, shareMax)
+                            if (hi >= maxShare || !clearAtDirect(hi)) {
+                                knownBlocked = minOf(knownBlocked, hi)
+                                if (minRequiredShare > 0.0 && knownBlocked < minRequiredShare) {
+                                    return 0.0 to emptyList()
+                                }
+                            }
+                            break
+                        }
+                        knownBlocked = minOf(knownBlocked, shareMax)
+                        if (minRequiredShare > 0.0 && knownBlocked < minRequiredShare) {
+                            return 0.0 to emptyList()
+                        }
+                        val lo = (shareMax * (1.0 - 1e-10) - 1e-11).coerceAtLeast(0.0)
+                        if (lo > 0.0 && clearAtDirect(lo)) {
+                            knownClear = maxOf(knownClear, lo)
+                            break
+                        }
+                    }
+                }
+                // Canonical `[0, maxShare]` dyadic refinement with O(1) skips outside `[knownClear, knownBlocked]`.
+                var clear = 0.0
+                var blocked = maxShare
+                repeat(48) {
+                    val fraction = (clear + blocked) * 0.5
+                    if (fraction < knownClear) {
+                        clear = fraction
+                    } else if (fraction > knownBlocked) {
+                        blocked = fraction
+                    } else if (clearAtDirect(fraction)) {
+                        clear = fraction
+                    } else {
+                        blocked = fraction
+                    }
+                    if (minRequiredShare > 0.0 && blocked < minRequiredShare) return 0.0 to emptyList()
+                }
+                return clear to buildAdjustments(clear)
             }
 
             fun solveChain(
@@ -1251,6 +1695,94 @@ internal object UnitContact {
          * clips only the inward normal penetration component at [clipped] and preserves 100% of the
          * tangential velocity component along the capsule contact surface.
          */
+        /**
+         * Single-shot analytic endpoint resolution for single-unit slides (`capsuleGrazingTangentSlip`,
+         * `parkedPeerTangentSlide`, and `slide`): computes exact closed-form travel, terrain, and
+         * external-contact fractions to form a tight `[knownClear, knownBlocked]` bracket, then
+         * refines on the canonical `[0, 1]` dyadic grid with O(1) skips outside the bracket.
+         */
+        private fun analyticSlidePoint(
+            unit: MutableUnit,
+            start: Position,
+            wanted: Position,
+            origin: Position,
+            travelLimit: Double?,
+            shape: MovementCollisionShape,
+            body: Body,
+            map: MapDefinition,
+            terrain: MovementType,
+            grid: HullTerrainGrid,
+            ground: MapDefinition,
+            unitsById: Map<String, MutableUnit>,
+            ignoredIds: Set<String> = emptySet(),
+            extraLegal: ((Position) -> Boolean)? = null,
+        ): Position {
+            if (start == wanted) return wanted
+            fun isLegal(point: Position): Boolean =
+                (travelLimit == null || !exceedsDistancePrim(origin.x, origin.y, point.x, point.y, travelLimit)) &&
+                    containsAdjustedSlots(unit, map, point) &&
+                    (extraLegal == null || extraLegal(point)) &&
+                    clearsTerrain(unit, shape, body, point, map, terrain, grid, ground, unitsById) &&
+                    !anyTranslationContact(unit, point, spatialIndex, ignoredIds = ignoredIds)
+            if (isLegal(wanted)) return wanted
+            var knownClear = 0.0
+            var knownBlocked = 1.0
+            if (start == unit.position && extraLegal == null) {
+                var tMax = 1.0
+                val slideDx = wanted.x - start.x
+                val slideDy = wanted.y - start.y
+                if (travelLimit != null) {
+                    tMax = minOf(
+                        tMax,
+                        analyticDiskTravelFraction(origin.x, origin.y, start.x, start.y, slideDx, slideDy, travelLimit),
+                    )
+                }
+                if (tMax > 0.0 && slideDx * slideDx + slideDy * slideDy >= 1e-12) {
+                    tMax = minOf(tMax, analyticTerrainFraction(unit, shape, body, wanted, map, terrain, grid, ground, unitsById))
+                    if (tMax > 0.0) {
+                        val hit = translationContact(unit, wanted, spatialIndex, ignoredIds = ignoredIds)
+                        if (hit != null && !isGrazingContact(unit, wanted, hit)) {
+                            tMax = minOf(tMax, hit.fraction)
+                        }
+                    }
+                }
+                if (tMax <= 0.0) {
+                    if (!isLegal(pointAt(start, wanted, 1e-10))) {
+                        knownBlocked = 1e-10
+                    }
+                } else {
+                    val hi = minOf(1.0, tMax * (1.0 + 1e-10) + 1e-11)
+                    if (isLegal(pointAt(start, wanted, tMax))) {
+                        knownClear = tMax
+                        if (hi >= 1.0 || !isLegal(pointAt(start, wanted, hi))) {
+                            knownBlocked = minOf(knownBlocked, hi)
+                        }
+                    } else {
+                        knownBlocked = minOf(knownBlocked, tMax)
+                        val lo = (tMax * (1.0 - 1e-10) - 1e-11).coerceAtLeast(0.0)
+                        if (lo > 0.0 && isLegal(pointAt(start, wanted, lo))) {
+                            knownClear = lo
+                        }
+                    }
+                }
+            }
+            var clear = 0.0
+            var blocked = 1.0
+            repeat(48) {
+                val frac = (clear + blocked) * 0.5
+                if (frac < knownClear) {
+                    clear = frac
+                } else if (frac > knownBlocked) {
+                    blocked = frac
+                } else if (isLegal(pointAt(start, wanted, frac))) {
+                    clear = frac
+                } else {
+                    blocked = frac
+                }
+            }
+            return pointAt(start, wanted, clear)
+        }
+
         private fun capsuleGrazingTangentSlip(
             unit: MutableUnit,
             target: Position,
@@ -1287,12 +1819,12 @@ internal object UnitContact {
             val terrain = if (motionType != MovementType.AIR) motionType else if (unit.flightLandedInWater) MovementType.WATER else MovementType.LAND
             val grid = HullTerrainGrid.authoritative(map, terrain)
             val limit = pushLimits[unit.unitId]?.let { maxOf(maximumTravel(unit), it) }
-            val actual = lastLegalPoint(clipped, wanted) { point ->
-                (limit == null || distance(origin, point) <= limit + positionRoundoff(origin, point)) &&
-                    containsAdjustedSlots(unit, map, point) &&
-                    clearsTerrain(unit, ownShape, body, point, map, terrain, grid, ground, unitsById) &&
-                    !posesOverlap(ownShape, point, unit.heading, otherShape, other.position, other.heading) &&
-                    !anyTranslationContact(unit, point, spatialIndex, ignoredIds = setOf(other.unitId))
+            val ignoredOther = setOf(other.unitId)
+            val actual = analyticSlidePoint(
+                unit, clipped, wanted, origin, limit, ownShape, body,
+                map, terrain, grid, ground, unitsById, ignoredIds = ignoredOther,
+            ) { point ->
+                !posesOverlap(ownShape, point, unit.heading, otherShape, other.position, other.heading)
             }
             return if (distance(unit.position, actual) > distance(unit.position, clipped) + positionRoundoff(clipped, actual)) {
                 Translation(actual)
@@ -1351,12 +1883,10 @@ internal object UnitContact {
             val terrain = UnitLocomotion.movement(unit).type
             val grid = HullTerrainGrid.authoritative(map, terrain)
             val limit = pushLimits[unit.unitId]?.let { maxOf(maximumTravel(unit), it) }
-            val actual = lastLegalPoint(unit.position, wanted) { point ->
-                (limit == null || distance(origin, point) <= limit + positionRoundoff(origin, point)) &&
-                    containsAdjustedSlots(unit, map, point) &&
-                    clearsTerrain(unit, unit.definition.movementCollision, body, point, map, terrain, grid, ground, unitsById) &&
-                    translationContact(unit, point, spatialIndex) == null
-            }
+            val actual = analyticSlidePoint(
+                unit, unit.position, wanted, origin, limit, unit.definition.movementCollision, body,
+                map, terrain, grid, ground, unitsById,
+            )
             return if (distance(unit.position, actual) > positionRoundoff(unit.position, actual)) Translation(actual) else null
         }
 
@@ -1395,46 +1925,66 @@ internal object UnitContact {
                 else if (unit.flightLandedInWater) MovementType.WATER else MovementType.LAND
             val unitGrid by lazy(LazyThreadSafetyMode.NONE) { HullTerrainGrid.authoritative(map, unitTerrain) }
             val moverTravelCap = pushLimits[unit.unitId]?.let { maxOf(maximumTravel(unit), it) } ?: maximumTravel(unit)
-            for ((wanted, charge, lockstepAlongWall) in candidates) {
-                val actual = lastLegalPoint(pushed.position, wanted) { candidate ->
-                    distance(member.start, candidate) <= initialLimit + positionRoundoff(member.start, candidate) &&
-                        containsAdjustedSlots(pushed, map, candidate) &&
-                        clearsTerrain(pushed, shape, member.body, candidate, map, member.terrain, member.grid, ground, unitsById) &&
-                        translationContact(pushed, candidate, spatialIndex) == null
+            val requireClearRect = unit.nearestMoveTarget != null &&
+                unit.definition.movementCollision is MovementCollisionShape.Rectangle
+            val ignoredPushed = setOf(pushed.unitId)
+            var aheadOthersComputed = false
+            var aheadOthers: Contact? = null
+            fun getAheadOthers(): Contact? {
+                if (!aheadOthersComputed) {
+                    aheadOthersComputed = true
+                    aheadOthers = translationContact(unit, target, spatialIndex, ignoredIds = ignoredPushed)
                 }
+                return aheadOthers
+            }
+            for ((wanted, charge, lockstepAlongWall) in candidates) {
+                val actual = analyticSlidePoint(
+                    pushed, pushed.position, wanted, member.start, initialLimit,
+                    shape, member.body, map, member.terrain, member.grid, ground, unitsById,
+                )
                 if (distance(pushed.position, actual) <= positionRoundoff(pushed.position, actual)) continue
-                fun settle(destination: Position): Position? {
+                val othersContact = getAheadOthers()
+                fun settleAt(destination: Position): Position? {
                     if (lockstepAlongWall) {
                         val delta = subtract(destination, pushed.position)
                         val coEnd = Position(unit.position.x + delta.x, unit.position.y + delta.y)
-                        val requireClearRect = unit.nearestMoveTarget != null &&
-                            unit.definition.movementCollision is MovementCollisionShape.Rectangle
-                        if (distance(origin, coEnd) <= moverTravelCap + positionRoundoff(origin, coEnd) &&
+                        if (!exceedsDistancePrim(origin.x, origin.y, coEnd.x, coEnd.y, moverTravelCap) &&
                             containsAdjustedSlots(unit, map, coEnd) &&
-                            clearsTerrain(unit, unit.definition.movementCollision, mover, coEnd, map, unitTerrain, unitGrid, ground, unitsById) &&
-                            translationContact(unit, coEnd, spatialIndex, shifted = Adjustment(pushed, destination)) == null &&
                             clearRelative(mover, unit.position, coEnd, member.body, pushed.position, destination,
-                                requireClearEnd = requireClearRect)
+                                requireClearEnd = requireClearRect) &&
+                            clearsTerrain(unit, unit.definition.movementCollision, mover, coEnd, map, unitTerrain, unitGrid, ground, unitsById) &&
+                            !anyTranslationContact(unit, coEnd, spatialIndex, ignoredIds = ignoredPushed) &&
+                            singleUnitContactFraction(unit, mover, coEnd, pushed, member.body, destination) >= 1.0
                         ) {
                             return coEnd
                         }
                     }
                     val cost = if (charge) member.link.massRatio * distance(pushed.position, destination) / length else 0.0
                     val available = offsetAlong(target, drift, -cost)
-                    val ahead = translationContact(unit, available, spatialIndex, shifted = Adjustment(pushed, destination))
-                    val limit = pointAt(unit.position, available, ahead?.fraction ?: 1.0)
+                    val availScale = 1.0 - cost
+                    val aheadFraction = if (!charge) {
+                        val pFrac = singleUnitContactFraction(unit, mover, available, pushed, member.body, destination)
+                        minOf(othersContact?.fraction ?: 1.0, pFrac)
+                    } else if (availScale > 0.0 && (othersContact == null || othersContact.fraction > availScale + 1e-6)) {
+                        singleUnitContactFraction(unit, mover, available, pushed, member.body, destination)
+                    } else {
+                        translationContact(unit, available, spatialIndex, shifted = Adjustment(pushed, destination))?.fraction ?: 1.0
+                    }
+                    val limit = pointAt(unit.position, available, aheadFraction)
                     fun clear(end: Position) = clearRelative(mover, unit.position, end,
                         member.body, pushed.position, destination, requireClearEnd = true)
                     if (!clear(limit) && !clear(unit.position)) return null
                     return lastLegalPoint(unit.position, limit, ::clear)
                 }
-                val destination = lastLegalPoint(pushed.position, actual) { at ->
-                    val end = settle(at)
+                val destFrac = lastLegalFraction(1.0) { frac ->
+                    val at = pointAt(pushed.position, actual, frac)
+                    val end = settleAt(at)
                     end != null && distance(member.start, at) <= maxOf(effectiveMaxTravel, distance(origin, end)) +
                         positionRoundoff(member.start, at)
                 }
+                val destination = pointAt(pushed.position, actual, destFrac)
                 if (distance(pushed.position, destination) <= positionRoundoff(pushed.position, destination)) continue
-                return Translation(settle(destination) ?: continue, listOf(Adjustment(pushed, destination)))
+                return Translation(settleAt(destination) ?: continue, listOf(Adjustment(pushed, destination)))
             }
             return Translation(clipped)
         }
@@ -1486,8 +2036,8 @@ internal object UnitContact {
         for ((goal, approaching) in groups) {
             if (approaching.size < 3) continue
             val sLayer = SpatialLayer.fromContact(goal.layer)
-            val bodyCache = HashMap<MutableUnit, Body>()
-            fun bodyOf(u: MutableUnit): Body = bodyCache.getOrPut(u) { Body(u.definition.movementCollision, u.heading) }
+            val bodyCache = HashMap<String, Body>()
+            fun bodyOf(u: MutableUnit): Body = bodyCache.getOrPut(u.unitId) { Body(u.definition.movementCollision, u.heading) }
             val point = Body(MovementCollisionShape.Circle(0.0), 0.0)
             val nearGoal = spatialIndex.queryBounds(sLayer, goal.position.x, goal.position.x, goal.position.y, goal.position.y)
             val occupied = nearGoal.firstOrNull { unit ->
@@ -1496,7 +2046,7 @@ internal object UnitContact {
                 distance(unit.position, goal.position) <= body.reach &&
                     body.clearance(point, subtract(unit.position, goal.position)) <= 0.0
             } ?: continue
-            val connected = mutableSetOf(occupied)
+            val connectedIds = HashSet<String>().apply { add(occupied.unitId) }
             val open = ArrayDeque<MutableUnit>()
             open.addLast(occupied)
             while (open.isNotEmpty()) {
@@ -1509,25 +2059,25 @@ internal object UnitContact {
                     from.position.y - margin, from.position.y + margin,
                 )
                 for (other in neighbors) {
-                    if (other in connected || other.ownerPlayerId != goal.playerId || layer(other) != goal.layer) continue
+                    if (other.unitId in connectedIds || other.ownerPlayerId != goal.playerId || layer(other) != goal.layer) continue
                     val outline = bodyOf(other)
                     val offset = subtract(from.position, other.position)
                     val reach = body.reach + outline.reach
                     val roundoff = positionRoundoff(from.position, other.position)
                     if (abs(offset.x) > reach + roundoff || abs(offset.y) > reach + roundoff ||
                         body.clearance(outline, offset) > roundoff) continue
-                    connected += other
+                    connectedIds += other.unitId
                     open.addLast(other)
                 }
             }
-            val bearings = approaching.asSequence().filter { it in connected && it.position != goal.position }
+            val bearings = approaching.asSequence().filter { it.unitId in connectedIds && it.position != goal.position }
                 .map { atan2(it.position.y - goal.position.y, it.position.x - goal.position.x) }.sorted().toList()
             if (bearings.size < 3) continue
             var prior = bearings.last() - 2.0 * PI
             val surrounded = bearings.all { bearing ->
                 (bearing - prior <= PI).also { prior = bearing }
             }
-            if (surrounded) result[goal] = connected.mapTo(mutableSetOf()) { it.unitId }
+            if (surrounded) result[goal] = connectedIds
         }
         return result
     }
@@ -1550,7 +2100,16 @@ internal object UnitContact {
         var weightedPressure = pressure
         var relativeMass = 1.0
         var share = pressure
-        for (member in members.sortedBy { it.contactOffset }) {
+        var sorted = true
+        for (i in 1 until members.size) {
+            if (members[i].contactOffset < members[i - 1].contactOffset) {
+                sorted = false
+                break
+            }
+        }
+        val ordered = if (sorted) members else members.sortedBy { it.contactOffset }
+        for (i in 0 until ordered.size) {
+            val member = ordered[i]
             if (member.contactOffset >= share) break
             // Each member consumes mass-weighted travel only once the previous links close its gap.
             weightedPressure += member.massRatio * member.contactOffset
@@ -1584,25 +2143,47 @@ internal object UnitContact {
 
     private fun clearRelative(first: Body, start: Position, end: Position,
                               second: Body, otherStart: Position, otherEnd: Position, requireClearEnd: Boolean = false,
-                              allowExistingOverlap: Boolean = false): Boolean {
-        val offset = subtract(start, otherStart)
-        val endOffset = subtract(end, otherEnd)
-        val drift = subtract(endOffset, offset)
-        val roundoff = positionRoundoff(end, otherEnd)
-        val entry = first.entry(second, offset, drift, 1.0)
-        val startClearance = first.clearance(second, offset)
-        val endClearance = first.clearance(second, endOffset)
-        val minimum = if (allowExistingOverlap) minOf(0.0, startClearance) else 0.0
-        // Monotonically non-worsening sub-ULP contact across IEEE-754 2^k exponent steps (e.g. y = 256.0 -> < 256.0):
-        // never permits squeezing closer into a pinned blocker (`endClearance < startClearance` still fails), while
-        // preventing co-moving pairs from freezing when `positionRoundoff(end, otherEnd)` halves across 2^k.
+                              allowExistingOverlap: Boolean = false): Boolean =
+        clearRelativePrim(
+            first, start.x, start.y, end.x, end.y,
+            second, otherStart.x, otherStart.y, otherEnd.x, otherEnd.y,
+            requireClearEnd = requireClearEnd,
+            allowExistingOverlap = allowExistingOverlap,
+        )
+
+    private fun clearRelativePrim(
+        first: Body, s1x: Double, s1y: Double, e1x: Double, e1y: Double,
+        second: Body, s2x: Double, s2y: Double, e2x: Double, e2y: Double,
+        requireClearEnd: Boolean = false,
+        allowExistingOverlap: Boolean = false,
+    ): Boolean {
+        val endOx = e1x - e2x
+        val endOy = e1y - e2y
+        val roundoff = positionRoundoffPrim(e1x, e1y, e2x, e2y)
+        val endClearance = first.clearancePrim(second, endOx, endOy)
+        val ox = s1x - s2x
+        val oy = s1y - s2y
         val endClear = if (requireClearEnd) {
-            !first.overlaps(second, endOffset)
+            endClearance >= -4.0 * Math.ulp(maxOf(first.reach, second.reach))
         } else {
-            endClearance >= minimum - roundoff ||
-                (startClearance < -roundoff && startClearance >= -1e-11 && endClearance >= startClearance)
+            // Monotonically non-worsening sub-ULP contact across IEEE-754 2^k exponent steps (e.g. y = 256.0 -> < 256.0):
+            // never permits squeezing closer into a pinned blocker (`endClearance < startClearance` still fails), while
+            // preventing co-moving pairs from freezing when `positionRoundoff(end, otherEnd)` halves across 2^k.
+            if (!allowExistingOverlap && endClearance >= -roundoff) {
+                true
+            } else {
+                val startClearance = first.clearancePrim(second, ox, oy)
+                val minimum = if (allowExistingOverlap) minOf(0.0, startClearance) else 0.0
+                endClearance >= minimum - roundoff ||
+                    (startClearance < -roundoff && startClearance >= -1e-11 && endClearance >= startClearance)
+            }
         }
-        return endClear && (1.0 - entry) * hypot(drift.x, drift.y) <= roundoff
+        if (!endClear) return false
+        val driftX = endOx - ox
+        val driftY = endOy - oy
+        if (driftX == 0.0 && driftY == 0.0) return true
+        val entry = first.entryPrim(second, ox, oy, driftX, driftY, 1.0)
+        return (1.0 - entry) * hypot(driftX, driftY) <= roundoff
     }
 
     private fun offsetAlong(point: Position, drift: Position, fraction: Double): Position =
@@ -1634,8 +2215,293 @@ internal object UnitContact {
 
     private fun distance(a: Position, b: Position): Double = hypot(a.x - b.x, a.y - b.y)
 
+    /** Exact bit-preserving equivalent of `distance(a, b) > limit + positionRoundoff(a, b)` avoiding `Math.hypot` outside a 1e-6 band. */
+    private fun exceedsDistancePrim(ax: Double, ay: Double, bx: Double, by: Double, limit: Double): Boolean {
+        val dx = ax - bx
+        val dy = ay - by
+        val dSq = dx * dx + dy * dy
+        val lo = limit - 1e-6
+        if (lo > 0.0 && dSq < lo * lo) return false
+        val hi = limit + 1e-6
+        if (hi >= 0.0 && dSq > hi * hi) return true
+        return hypot(dx, dy) > limit + positionRoundoffPrim(ax, ay, bx, by)
+    }
+
     private fun positionRoundoff(a: Position, b: Position): Double =
-        4.0 * Math.ulp(maxOf(abs(a.x), abs(a.y), abs(b.x), abs(b.y)))
+        positionRoundoffPrim(a.x, a.y, b.x, b.y)
+
+    private fun positionRoundoffPrim(ax: Double, ay: Double, bx: Double, by: Double): Double =
+        4.0 * Math.ulp(maxOf(abs(ax), abs(ay), abs(bx), abs(by)))
+
+    private class PushRayHit(
+        val fraction: Double,
+        val hitOffset: Double,
+        val blocker: MutableUnit,
+    )
+
+    private fun collectPushRayHits(
+        unit: MutableUnit,
+        maxEnd: Position,
+        baseOffset: Double,
+        maxWanted: Double,
+        spatialIndex: WorldSpatialIndex,
+        ignoredIds: Set<String>,
+    ): List<PushRayHit> {
+        val start = unit.position
+        if (start == maxEnd) return emptyList()
+        val layer = layer(unit) ?: return emptyList()
+        val ownShape = unit.definition.movementCollision
+        val ownReach = boundingRadius(ownShape)
+        val driftX = maxEnd.x - start.x
+        val driftY = maxEnd.y - start.y
+        val driftLenSq = driftX * driftX + driftY * driftY
+        val sweepX = abs(driftX)
+        val sweepY = abs(driftY)
+        val minX = minOf(start.x, maxEnd.x) - ownReach
+        val maxX = maxOf(start.x, maxEnd.x) + ownReach
+        val minY = minOf(start.y, maxEnd.y) - ownReach
+        val maxY = maxOf(start.y, maxEnd.y) + ownReach
+        val ownCircle = ownShape as? MovementCollisionShape.Circle
+        var ownInit = false
+        var ownAx = 1.0; var ownAy = 0.0; var ownHs = 0.0; var ownCapR = ownReach
+        var hits: ArrayList<PushRayHit>? = null
+        spatialIndex.forEachInBoundsUnordered(
+            SpatialLayer.fromContact(layer),
+            minX, maxX, minY, maxY,
+            useBufferRadius = false,
+        ) { other ->
+            if (unit === other) return@forEachInBoundsUnordered false
+            val otherCenter = other.position
+            val offsetX = start.x - otherCenter.x
+            val offsetY = start.y - otherCenter.y
+            val otherShape = other.definition.movementCollision
+            val otherReach = boundingRadius(otherShape)
+            val reach = ownReach + otherReach
+            if (abs(offsetX) > reach + sweepX || abs(offsetY) > reach + sweepY) return@forEachInBoundsUnordered false
+            if (ignoredIds.isNotEmpty() && other.unitId in ignoredIds) return@forEachInBoundsUnordered false
+            if (layer(other) != layer) return@forEachInBoundsUnordered false
+            val limit = if (ownCircle != null && otherShape is MovementCollisionShape.Circle) {
+                if (offsetX * driftX + offsetY * driftY >= 0.0) return@forEachInBoundsUnordered false
+                val rounding = 4.0 * Math.ulp(maxOf(ownReach, otherReach))
+                sweepDiskEntryPrim(offsetX, offsetY, driftX, driftY, (ownReach + otherReach - rounding).coerceAtLeast(0.0), 1.0)
+            } else {
+                val reachSq = reach * reach
+                val dotOD = offsetX * driftX + offsetY * driftY
+                val distSq0 = offsetX * offsetX + offsetY * offsetY
+                if (dotOD >= 0.0) {
+                    if (distSq0 > reachSq) return@forEachInBoundsUnordered false
+                } else if (driftLenSq > 0.0) {
+                    val t = (-dotOD / driftLenSq).coerceAtMost(1.0)
+                    val px = offsetX + driftX * t
+                    val py = offsetY + driftY * t
+                    if (px * px + py * py > reachSq) return@forEachInBoundsUnordered false
+                } else if (distSq0 > reachSq) {
+                    return@forEachInBoundsUnordered false
+                }
+                if (!ownInit) {
+                    ownInit = true
+                    if (ownShape is MovementCollisionShape.Rectangle) {
+                        ownAx = CapsuleGeometry.spineAxisX(ownShape, unit.heading)
+                        ownAy = CapsuleGeometry.spineAxisY(ownShape, unit.heading)
+                        ownHs = ownShape.halfSegment
+                        ownCapR = ownShape.capRadius
+                    }
+                }
+                val otherAx: Double; val otherAy: Double; val otherHs: Double; val otherCapR: Double
+                when (otherShape) {
+                    is MovementCollisionShape.Circle -> {
+                        otherAx = 1.0; otherAy = 0.0; otherHs = 0.0; otherCapR = otherShape.radius
+                    }
+                    is MovementCollisionShape.Rectangle -> {
+                        otherAx = CapsuleGeometry.spineAxisX(otherShape, other.heading)
+                        otherAy = CapsuleGeometry.spineAxisY(otherShape, other.heading)
+                        otherHs = otherShape.halfSegment
+                        otherCapR = otherShape.capRadius
+                    }
+                }
+                val rounding = 4.0 * Math.ulp(maxOf(ownReach, otherReach))
+                CapsuleGeometry.sweepEntryPrim(
+                    offsetX, offsetY, driftX, driftY,
+                    ownAx, ownAy, ownHs, ownCapR,
+                    otherAx, otherAy, otherHs, otherCapR,
+                    rounding, 1.0,
+                )
+            }
+            if (limit < 1.0) {
+                val list = hits ?: ArrayList<PushRayHit>(4).also { hits = it }
+                list.add(PushRayHit(limit, baseOffset + maxWanted * limit, other))
+            }
+            false
+        }
+        val list = hits ?: return emptyList()
+        if (list.size > 1) {
+            list.sortWith { a, b ->
+                val c = a.fraction.compareTo(b.fraction)
+                if (c != 0) c else a.blocker.updateKey.compareTo(b.blocker.updateKey)
+            }
+        }
+        return list
+    }
+
+    /**
+     * Closed-form largest `t in [0.0, 1.0]` along `start + t * d` staying within `limit` of `origin`
+     * (including `positionRoundoff` tolerance). O(1) with zero heap allocation.
+     */
+    private fun analyticDiskTravelFraction(
+        originX: Double,
+        originY: Double,
+        startX: Double,
+        startY: Double,
+        dx: Double,
+        dy: Double,
+        limit: Double,
+    ): Double {
+        if (!exceedsDistancePrim(originX, originY, startX + dx, startY + dy, limit)) return 1.0
+        val a = dx * dx + dy * dy
+        if (a <= 0.0) {
+            return if (exceedsDistancePrim(originX, originY, startX, startY, limit)) 0.0 else 1.0
+        }
+        val rx = startX - originX
+        val ry = startY - originY
+        val effLimit = limit + positionRoundoffPrim(originX, originY, startX + dx, startY + dy)
+        val b = rx * dx + ry * dy
+        val c = rx * rx + ry * ry - effLimit * effLimit
+        val disc = b * b - a * c
+        if (disc < 0.0) return 0.0
+        return ((-b + kotlin.math.sqrt(disc)) / a).coerceIn(0.0, 1.0)
+    }
+
+    /**
+     * True when a `fraction == 0.0` contact is a near-tangent graze against a touching neighbor,
+     * where a shorter sub-ray or `clearAtDirect` can still legally separate along the tangent.
+     */
+    private fun isGrazingContact(unit: MutableUnit, maxEnd: Position, hit: Contact): Boolean {
+        if (hit.fraction > 0.0) return false
+        val start = unit.position
+        val dx = maxEnd.x - start.x
+        val dy = maxEnd.y - start.y
+        val len = hypot(dx, dy)
+        if (len <= 0.0) return false
+        val other = hit.blocker
+        val ownShape = unit.definition.movementCollision
+        val otherShape = other.definition.movementCollision
+        if (ownShape is MovementCollisionShape.Circle && otherShape is MovementCollisionShape.Circle) {
+            val ox = start.x - other.position.x
+            val oy = start.y - other.position.y
+            val reach = ownShape.radius + otherShape.radius
+            return abs(ox * dx + oy * dy) <= 1e-3 * reach * len
+        }
+        val toOther = CapsuleGeometry.contactNormalFirstToSecond(
+            ownShape, start, unit.heading,
+            otherShape, other.position, other.heading,
+        )
+        return abs(toOther.x * dx + toOther.y * dy) <= 1e-3 * len
+    }
+
+    /**
+     * Single-shot analytic terrain reach fraction `t in [0.0, 1.0]` along `unit.position -> target`,
+     * backed directly by ADR-018 continuous circle/capsule terrain sweeps (`CircularTerrain.resolve` /
+     * `RectangularTerrain.resolve`). Returns `1.0` when open-field or departing a live `NATIVE_SEA`
+     * shipyard footprint (handled by `clearsTerrain`).
+     */
+    private fun analyticTerrainFraction(
+        unit: MutableUnit,
+        shape: MovementCollisionShape,
+        body: Body,
+        target: Position,
+        map: MapDefinition,
+        terrain: MovementType,
+        ordinaryGrid: HullTerrainGrid,
+        ground: MapDefinition,
+        unitsById: Map<String, MutableUnit>,
+    ): Double {
+        val start = unit.position
+        if (start == target) return 1.0
+        val origin = unit.productionOrigin
+        if (origin != null) {
+            val producer = unitsById[origin.producerId]
+            if (producer?.alive == true &&
+                producer.definition.production?.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_SEA &&
+                BuildingOverlapEscape.overlapsProducerFootprint(ground, null, unit, producer)
+            ) {
+                return 1.0
+            }
+        }
+        val dx = target.x - start.x
+        val dy = target.y - start.y
+        val lenSq = dx * dx + dy * dy
+        if (lenSq <= 0.0) return 1.0
+        if (shape is MovementCollisionShape.Circle && shape.radius > 0.0) {
+            val r = shape.radius
+            if (!MapBounds.contains(ordinaryGrid.width, ordinaryGrid.height, start, r)) return 0.0
+            if (MapBounds.contains(ordinaryGrid.width, ordinaryGrid.height, target, r) &&
+                !ordinaryGrid.anyBlockedPrim(
+                    minOf(start.x, target.x) - r, maxOf(start.x, target.x) + r,
+                    minOf(start.y, target.y) - r, maxOf(start.y, target.y) + r,
+                ) { _, _ -> true }
+            ) return 1.0
+            val resolved = CircularTerrain(r).resolve(ordinaryGrid, start, target)
+            if (resolved == target && !overlapsTerrain(body, target, ordinaryGrid)) return 1.0
+            if (resolved == start) return 0.0
+            return (((resolved.x - start.x) * dx + (resolved.y - start.y) * dy) / lenSq).coerceIn(0.0, 1.0)
+        }
+        if (shape is MovementCollisionShape.Rectangle) {
+            val extentX = shape.halfSegment * abs(body.spineAx) + shape.capRadius
+            val extentY = shape.halfSegment * abs(body.spineAy) + shape.capRadius
+            if (start.x - extentX < 0.0 || start.x + extentX > ordinaryGrid.width ||
+                start.y - extentY < 0.0 || start.y + extentY > ordinaryGrid.height
+            ) return 0.0
+            if (target.x - extentX >= 0.0 && target.x + extentX <= ordinaryGrid.width &&
+                target.y - extentY >= 0.0 && target.y + extentY <= ordinaryGrid.height &&
+                !ordinaryGrid.anyBlockedPrim(
+                    minOf(start.x, target.x) - extentX, maxOf(start.x, target.x) + extentX,
+                    minOf(start.y, target.y) - extentY, maxOf(start.y, target.y) + extentY,
+                ) { _, _ -> true }
+            ) return 1.0
+            val resolved = RectangularTerrain(shape, unit.heading).resolve(ordinaryGrid, start, target)
+            if (resolved == target && !overlapsTerrain(body, target, ordinaryGrid)) return 1.0
+            if (resolved == start) return 0.0
+            return (((resolved.x - start.x) * dx + (resolved.y - start.y) * dy) / lenSq).coerceIn(0.0, 1.0)
+        }
+        val resolved = TerrainMotion.resolve(map, start, target, movementType = terrain)
+        if (resolved == target && MapBounds.contains(ordinaryGrid.width, ordinaryGrid.height, target, 0.0) &&
+            !overlapsTerrain(body, target, ordinaryGrid)
+        ) return 1.0
+        if (resolved == start) return 0.0
+        return (((resolved.x - start.x) * dx + (resolved.y - start.y) * dy) / lenSq).coerceIn(0.0, 1.0)
+    }
+
+    private fun singleUnitContactFraction(
+        unit: MutableUnit,
+        unitBody: Body,
+        requested: Position,
+        other: MutableUnit,
+        otherBody: Body,
+        otherCenter: Position,
+    ): Double {
+        val start = unit.position
+        if (start == requested) return 1.0
+        val ownLayer = layer(unit) ?: return 1.0
+        if (layer(other) != ownLayer) return 1.0
+        val offsetX = start.x - otherCenter.x
+        val offsetY = start.y - otherCenter.y
+        val driftX = requested.x - start.x
+        val driftY = requested.y - start.y
+        val reach = unitBody.reach + otherBody.reach
+        if (abs(offsetX) > reach + abs(driftX) || abs(offsetY) > reach + abs(driftY)) return 1.0
+        if (unitBody.shape is MovementCollisionShape.Circle && otherBody.shape is MovementCollisionShape.Circle) {
+            if (offsetX * driftX + offsetY * driftY >= 0.0) return 1.0
+            val rounding = 4.0 * Math.ulp(maxOf(unitBody.reach, otherBody.reach))
+            return sweepDiskEntryPrim(offsetX, offsetY, driftX, driftY, (reach - rounding).coerceAtLeast(0.0), 1.0)
+        }
+        val rounding = 4.0 * Math.ulp(maxOf(unitBody.reach, otherBody.reach))
+        return CapsuleGeometry.sweepEntryPrim(
+            offsetX, offsetY, driftX, driftY,
+            unitBody.spineAx, unitBody.spineAy, unitBody.spineHs, unitBody.spineCapR,
+            otherBody.spineAx, otherBody.spineAy, otherBody.spineHs, otherBody.spineCapR,
+            rounding, 1.0,
+        )
+    }
 
     /** Early-exit boolean translation-contact test (avoids full box scan, Contact boxing, and updateKey sorting). */
     private fun anyTranslationContact(
@@ -1658,31 +2524,76 @@ internal object UnitContact {
         val minY = minOf(start.y, requested.y) - ownReach
         val maxY = maxOf(start.y, requested.y) + ownReach
         val ownCircle = ownShape as? MovementCollisionShape.Circle
-        var body: Body? = null
-        var driftPos: Position? = null
+        val driftLenSq = driftX * driftX + driftY * driftY
+        var ownInit = false
+        var ownAx = 1.0
+        var ownAy = 0.0
+        var ownHs = 0.0
+        var ownCapR = ownReach
         var hit = false
         spatialIndex.forEachInBoundsUnordered(
             SpatialLayer.fromContact(layer),
             minX, maxX, minY, maxY,
             useBufferRadius = false,
         ) { other ->
-            if (unit === other || other.unitId in ignoredIds) return@forEachInBoundsUnordered false
+            if (unit === other) return@forEachInBoundsUnordered false
             val otherCenter = other.position
             val offsetX = start.x - otherCenter.x
             val offsetY = start.y - otherCenter.y
             val otherShape = other.definition.movementCollision
-            val reach = ownReach + boundingRadius(otherShape)
+            val otherReach = boundingRadius(otherShape)
+            val reach = ownReach + otherReach
             if (abs(offsetX) > reach + sweepX || abs(offsetY) > reach + sweepY) return@forEachInBoundsUnordered false
+            if (ignoredIds.isNotEmpty() && other.unitId in ignoredIds) return@forEachInBoundsUnordered false
             if (layer(other) != layer) return@forEachInBoundsUnordered false
             val limit = if (ownCircle != null && otherShape is MovementCollisionShape.Circle) {
                 if (offsetX * driftX + offsetY * driftY >= 0.0) return@forEachInBoundsUnordered false
-                val otherReach = otherShape.radius
                 val rounding = 4.0 * Math.ulp(maxOf(ownReach, otherReach))
                 sweepDiskEntryPrim(offsetX, offsetY, driftX, driftY, (ownReach + otherReach - rounding).coerceAtLeast(0.0), 1.0)
             } else {
-                val moving = body ?: Body(ownShape, unit.heading).also { body = it }
-                val dp = driftPos ?: Position(driftX, driftY).also { driftPos = it }
-                moving.entry(Body(otherShape, other.heading), Position(offsetX, offsetY), dp, 1.0)
+                // Exact swept bounding-disk prefilter: if bounding circles never overlap on t in [0, 1],
+                // the enclosed capsules/circles cannot collide either (zero sin/cos or Body allocation).
+                val reachSq = reach * reach
+                val dotOD = offsetX * driftX + offsetY * driftY
+                val distSq0 = offsetX * offsetX + offsetY * offsetY
+                if (dotOD >= 0.0) {
+                    if (distSq0 > reachSq) return@forEachInBoundsUnordered false
+                } else if (driftLenSq > 0.0) {
+                    val t = (-dotOD / driftLenSq).coerceAtMost(1.0)
+                    val px = offsetX + driftX * t
+                    val py = offsetY + driftY * t
+                    if (px * px + py * py > reachSq) return@forEachInBoundsUnordered false
+                } else if (distSq0 > reachSq) {
+                    return@forEachInBoundsUnordered false
+                }
+                if (!ownInit) {
+                    ownInit = true
+                    if (ownShape is MovementCollisionShape.Rectangle) {
+                        ownAx = CapsuleGeometry.spineAxisX(ownShape, unit.heading)
+                        ownAy = CapsuleGeometry.spineAxisY(ownShape, unit.heading)
+                        ownHs = ownShape.halfSegment
+                        ownCapR = ownShape.capRadius
+                    }
+                }
+                val otherAx: Double; val otherAy: Double; val otherHs: Double; val otherCapR: Double
+                when (otherShape) {
+                    is MovementCollisionShape.Circle -> {
+                        otherAx = 1.0; otherAy = 0.0; otherHs = 0.0; otherCapR = otherShape.radius
+                    }
+                    is MovementCollisionShape.Rectangle -> {
+                        otherAx = CapsuleGeometry.spineAxisX(otherShape, other.heading)
+                        otherAy = CapsuleGeometry.spineAxisY(otherShape, other.heading)
+                        otherHs = otherShape.halfSegment
+                        otherCapR = otherShape.capRadius
+                    }
+                }
+                val rounding = 4.0 * Math.ulp(maxOf(ownReach, otherReach))
+                CapsuleGeometry.sweepEntryPrim(
+                    offsetX, offsetY, driftX, driftY,
+                    ownAx, ownAy, ownHs, ownCapR,
+                    otherAx, otherAy, otherHs, otherCapR,
+                    rounding, 1.0,
+                )
             }
             if (limit < 1.0) {
                 hit = true
@@ -1709,10 +2620,14 @@ internal object UnitContact {
             if (buffered) other.definition.contactBufferCollision else other.definition.movementCollision
         val ownShape = shape(unit)
         val ownReach = boundingRadius(ownShape)
-        var body: Body? = null
         val driftX = requested.x - start.x
         val driftY = requested.y - start.y
-        var driftPos: Position? = null
+        val driftLenSq = driftX * driftX + driftY * driftY
+        var ownInit = false
+        var ownAx = 1.0
+        var ownAy = 0.0
+        var ownHs = 0.0
+        var ownCapR = ownReach
         val sweepX = abs(driftX)
         val sweepY = abs(driftY)
         val length = if (simultaneous) hypot(driftX, driftY) else 0.0
@@ -1726,24 +2641,63 @@ internal object UnitContact {
         val shiftedUnit = shifted?.unit
         var sawShifted = false
         fun inspect(other: MutableUnit) {
-            if (unit === other || other.unitId in ignoredIds) return
+            if (unit === other) return
             if (other === shiftedUnit) sawShifted = true
             val otherCenter = if (shiftedUnit === other) shifted.position else other.position
             val offsetX = start.x - otherCenter.x
             val offsetY = start.y - otherCenter.y
             val otherShape = shape(other)
-            val reach = ownReach + boundingRadius(otherShape)
+            val otherReach = boundingRadius(otherShape)
+            val reach = ownReach + otherReach
             if (abs(offsetX) > reach + sweepX || abs(offsetY) > reach + sweepY) return
+            if (ignoredIds.isNotEmpty() && other.unitId in ignoredIds) return
             if (layer(other) != layer || (included != null && !included(other))) return
             val limit = if (ownShape is MovementCollisionShape.Circle && otherShape is MovementCollisionShape.Circle) {
                 if (offsetX * driftX + offsetY * driftY >= 0.0) return
-                val otherReach = otherShape.radius
                 val rounding = 4.0 * Math.ulp(maxOf(ownReach, otherReach))
                 sweepDiskEntryPrim(offsetX, offsetY, driftX, driftY, (ownReach + otherReach - rounding).coerceAtLeast(0.0), 1.0)
             } else {
-                val moving = body ?: Body(ownShape, unit.heading).also { body = it }
-                val dp = driftPos ?: Position(driftX, driftY).also { driftPos = it }
-                moving.entry(Body(otherShape, other.heading), Position(offsetX, offsetY), dp, 1.0)
+                val reachSq = reach * reach
+                val dotOD = offsetX * driftX + offsetY * driftY
+                val distSq0 = offsetX * offsetX + offsetY * offsetY
+                if (dotOD >= 0.0) {
+                    if (distSq0 > reachSq) return
+                } else if (driftLenSq > 0.0) {
+                    val t = (-dotOD / driftLenSq).coerceAtMost(1.0)
+                    val px = offsetX + driftX * t
+                    val py = offsetY + driftY * t
+                    if (px * px + py * py > reachSq) return
+                } else if (distSq0 > reachSq) {
+                    return
+                }
+                if (!ownInit) {
+                    ownInit = true
+                    if (ownShape is MovementCollisionShape.Rectangle) {
+                        ownAx = CapsuleGeometry.spineAxisX(ownShape, unit.heading)
+                        ownAy = CapsuleGeometry.spineAxisY(ownShape, unit.heading)
+                        ownHs = ownShape.halfSegment
+                        ownCapR = ownShape.capRadius
+                    }
+                }
+                val otherAx: Double; val otherAy: Double; val otherHs: Double; val otherCapR: Double
+                when (otherShape) {
+                    is MovementCollisionShape.Circle -> {
+                        otherAx = 1.0; otherAy = 0.0; otherHs = 0.0; otherCapR = otherShape.radius
+                    }
+                    is MovementCollisionShape.Rectangle -> {
+                        otherAx = CapsuleGeometry.spineAxisX(otherShape, other.heading)
+                        otherAy = CapsuleGeometry.spineAxisY(otherShape, other.heading)
+                        otherHs = otherShape.halfSegment
+                        otherCapR = otherShape.capRadius
+                    }
+                }
+                val rounding = 4.0 * Math.ulp(maxOf(ownReach, otherReach))
+                CapsuleGeometry.sweepEntryPrim(
+                    offsetX, offsetY, driftX, driftY,
+                    ownAx, ownAy, ownHs, ownCapR,
+                    otherAx, otherAy, otherHs, otherCapR,
+                    rounding, 1.0,
+                )
             }
             if (limit >= 1.0) return
             if (!simultaneous) {
@@ -1806,7 +2760,10 @@ internal object UnitContact {
         // Keep underlying terrain and all other buildings in the same authoritative sweep.
         val producerCells = unit.productionOrigin?.let { origin ->
             val producer = units[origin.producerId]
-            if (producer == null || producer.definition.production?.exitProfile != com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_SEA) {
+            if (producer?.alive != true ||
+                producer.definition.production?.exitProfile != com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_SEA ||
+                !BuildingOverlapEscape.overlapsProducerFootprint(ground, null, unit, producer)
+            ) {
                 emptySet()
             } else {
                 BuildingOverlapEscape.departingSeaFactoryCells(ground, unit, producer, target, shape, requireExitOrder = false)
@@ -1822,7 +2779,7 @@ internal object UnitContact {
             ) return false
             // Zero-allocation open-field fast path: if no blocked tile intersects the swept AABB,
             // both the continuous circle sweep and endpoint overlap check are guaranteed clear.
-            val hasAnyObstacle = grid.anyBlocked(
+            val hasAnyObstacle = grid.anyBlockedPrim(
                 minOf(sx, tx) - r, maxOf(sx, tx) + r,
                 minOf(sy, ty) - r, maxOf(sy, ty) + r,
             ) { _, _ -> true }
@@ -1830,12 +2787,26 @@ internal object UnitContact {
             return CircularTerrain(r).resolve(grid, unit.position, target) == target &&
                 !overlapsTerrain(body, target, grid)
         }
-        val traversed = when (shape) {
-            is MovementCollisionShape.Circle -> MapBounds.contains(grid.width, grid.height, target, 0.0) &&
-                TerrainMotion.resolve(map, unit.position, target, movementType = terrain) == target
-            is MovementCollisionShape.Rectangle ->
-                RectangularTerrain(shape, unit.heading).resolve(grid, unit.position, target) == target
+        if (shape is MovementCollisionShape.Rectangle) {
+            val ax = CapsuleGeometry.spineAxisX(shape, unit.heading)
+            val ay = CapsuleGeometry.spineAxisY(shape, unit.heading)
+            val extentX = shape.halfSegment * abs(ax) + shape.capRadius
+            val extentY = shape.halfSegment * abs(ay) + shape.capRadius
+            val sx = unit.position.x; val sy = unit.position.y
+            val tx = target.x; val ty = target.y
+            if (sx - extentX < 0.0 || sx + extentX > grid.width || sy - extentY < 0.0 || sy + extentY > grid.height ||
+                tx - extentX < 0.0 || tx + extentX > grid.width || ty - extentY < 0.0 || ty + extentY > grid.height
+            ) return false
+            val hasAnyObstacle = grid.anyBlockedPrim(
+                minOf(sx, tx) - extentX, maxOf(sx, tx) + extentX,
+                minOf(sy, ty) - extentY, maxOf(sy, ty) + extentY,
+            ) { _, _ -> true }
+            if (!hasAnyObstacle) return true
+            return RectangularTerrain(shape, unit.heading).canReach(grid, unit.position, target) &&
+                !overlapsTerrain(body, target, grid)
         }
+        val traversed = MapBounds.contains(grid.width, grid.height, target, 0.0) &&
+            TerrainMotion.resolve(map, unit.position, target, movementType = terrain) == target
         return traversed && !overlapsTerrain(body, target, grid)
     }
 
@@ -1858,40 +2829,85 @@ internal object UnitContact {
     fun routeAroundLayer(unit: MutableUnit, obstacles: List<MutableUnit>): RouteOccupancy? {
         if (obstacles.isEmpty()) return null
         val shape = unit.definition.movementCollision
+        val shapeReach = boundingRadius(shape)
+        val n = obstacles.size
+        val obsX = DoubleArray(n)
+        val obsY = DoubleArray(n)
+        val obsReach = DoubleArray(n)
+        val obsShapes = arrayOfNulls<MovementCollisionShape>(n)
+        val obsHeadings = DoubleArray(n)
+        val obsBodies = arrayOfNulls<Body>(n)
+        for (i in 0 until n) {
+            val o = obstacles[i]
+            val s = o.definition.movementCollision
+            obsX[i] = o.position.x
+            obsY[i] = o.position.y
+            obsReach[i] = boundingRadius(s)
+            obsShapes[i] = s
+            obsHeadings[i] = o.heading
+        }
         return object : RouteOccupancy {
-          override val nearestBoundaryCount: Int get() = if (shape is MovementCollisionShape.Circle) obstacles.size else 0
+          override val nearestBoundaryCount: Int get() = if (shape is MovementCollisionShape.Circle) n else 0
           override fun nearestBoundary(index: Int, target: Position): Position? {
             val moving = shape as? MovementCollisionShape.Circle ?: return null
-            val fixed = obstacles[index]
-            val circle = fixed.definition.movementCollision as? MovementCollisionShape.Circle ?: return null
-            val dx = target.x - fixed.position.x
-            val dy = target.y - fixed.position.y
+            val circle = obsShapes[index] as? MovementCollisionShape.Circle ?: return null
+            val ox = obsX[index]
+            val oy = obsY[index]
+            val dx = target.x - ox
+            val dy = target.y - oy
             val length = hypot(dx, dy)
             if (length == 0.0) return null
             // Stay outside the hard Minkowski boundary under binary64 rounding.
             var reach = moving.radius + circle.radius
             repeat(8) { reach = Math.nextUp(reach) }
-            return Position(fixed.position.x + dx * reach / length, fixed.position.y + dy * reach / length)
+            return Position(ox + dx * reach / length, oy + dy * reach / length)
           }
           override fun allows(start: Position, target: Position, fromHeading: Double, toHeading: Double): Boolean {
             val before = fromHeading
             val after = toHeading
-            val drift = subtract(target, start)
-            val moving = Body(shape, after)
-            return obstacles.all { occupant ->
-                val fixedShape = occupant.definition.movementCollision
-                val offset = subtract(start, occupant.position)
-                val heading = if (shape !is MovementCollisionShape.Rectangle || before == after) after
-                    else when (fixedShape) {
-                        is MovementCollisionShape.Circle -> RectangularTurn.againstCircle(shape, fixedShape.radius,
-                            negate(offset), before, after)
-                        is MovementCollisionShape.Rectangle -> RectangularTurn.againstRectangle(shape, fixedShape,
-                            offset, occupant.heading, before, after)
+            val sx = start.x
+            val sy = start.y
+            val tx = target.x
+            val ty = target.y
+            val minX = minOf(sx, tx) - shapeReach
+            val maxX = maxOf(sx, tx) + shapeReach
+            val minY = minOf(sy, ty) - shapeReach
+            val maxY = maxOf(sy, ty) + shapeReach
+            val driftX = tx - sx
+            val driftY = ty - sy
+            var movingBody: Body? = null
+            var driftPos: Position? = null
+            for (i in 0 until n) {
+                val r = obsReach[i]
+                val ox = obsX[i]
+                val oy = obsY[i]
+                // Exact swept+rotation AABB cull: shapeReach is the circumscribed disk of `shape` at any heading.
+                if (ox + r < minX || ox - r > maxX || oy + r < minY || oy - r > maxY) continue
+                val fixedShape = checkNotNull(obsShapes[i])
+                val offset = Position(sx - ox, sy - oy)
+                if (shape is MovementCollisionShape.Rectangle && before != after) {
+                    val heading = when (fixedShape) {
+                        is MovementCollisionShape.Circle -> RectangularTurn.againstCircle(
+                            shape, fixedShape.radius,
+                            Position(ox - sx, oy - sy), before, after,
+                        )
+                        is MovementCollisionShape.Rectangle -> RectangularTurn.againstRectangle(
+                            shape, fixedShape,
+                            offset, obsHeadings[i], before, after,
+                        )
                     }
-                val fixedBody = Body(fixedShape, occupant.heading)
-                heading == after && (if (drift.x == 0.0 && drift.y == 0.0) !moving.overlaps(fixedBody, offset)
-                    else moving.entry(fixedBody, offset, drift, 1.0) == 1.0)
+                    if (heading != after) return false
+                }
+                val moving = movingBody ?: Body(shape, after).also { movingBody = it }
+                val fixedBody = obsBodies[i] ?: Body(fixedShape, obsHeadings[i]).also { obsBodies[i] = it }
+                if (driftX == 0.0 && driftY == 0.0) {
+                    if (moving.overlaps(fixedBody, offset)) return false
+                } else {
+                    val d = driftPos ?: Position(driftX, driftY).also { driftPos = it }
+                    if (moving.entry(fixedBody, offset, d, 1.0) != 1.0) return false
+                }
             }
+            return true
           }
         }
     }
@@ -1952,15 +2968,31 @@ internal object UnitContact {
     }
 
     private fun overlapsTerrain(body: Body, center: Position, grid: HullTerrainGrid,
-                                includeCell: (Int, Int) -> Boolean = { _, _ -> true }): Boolean {
+                                includeCell: ((Int, Int) -> Boolean)? = null): Boolean {
         val tw = grid.tileWidth.toDouble()
         val th = grid.tileHeight.toDouble()
-        val scale = if (body.shape is MovementCollisionShape.Circle) 0.0 else maxOf(grid.width, grid.height, body.reach)
-        return grid.anyBlocked(center.x - body.reach, center.x + body.reach, center.y - body.reach, center.y + body.reach) { x, y ->
-            if (!includeCell(x, y)) return@anyBlocked false
+        val shape = body.shape
+        if (shape is MovementCollisionShape.Rectangle) {
+            val scale = maxOf(grid.width, grid.height, body.reach)
+            val ax = body.spineAx
+            val ay = body.spineAy
+            val hs = body.spineHs
+            val capR = body.spineCapR
+            val boundR = body.reach
+            return grid.anyBlockedPrim(center.x - boundR, center.x + boundR, center.y - boundR, center.y + boundR) { x, y ->
+                if (includeCell != null && !includeCell(x, y)) return@anyBlockedPrim false
+                val left = x * tw
+                val top = y * th
+                CapsuleGeometry.overlapsCapsuleAxisAlignedRectPrim(
+                    ax, ay, hs, capR, boundR, center.x, center.y, left, left + tw, top, top + th, scale,
+                )
+            }
+        }
+        return grid.anyBlockedPrim(center.x - body.reach, center.x + body.reach, center.y - body.reach, center.y + body.reach) { x, y ->
+            if (includeCell != null && !includeCell(x, y)) return@anyBlockedPrim false
             val left = x * tw
             val top = y * th
-            CapsuleGeometry.overlapsAxisAlignedRect(body.shape, center, body.heading, left, left + tw, top, top + th, scale)
+            CapsuleGeometry.overlapsAxisAlignedRect(shape, center, body.heading, left, left + tw, top, top + th, 0.0)
         }
     }
 
@@ -1968,57 +3000,63 @@ internal object UnitContact {
 
     private class Body(val shape: MovementCollisionShape, val heading: Double) {
         val reach = boundingRadius(shape)
-        private val ax: Double
-        private val ay: Double
-        private val hs: Double
-        private val capR: Double
+        val spineAx: Double
+        val spineAy: Double
+        val spineHs: Double
+        val spineCapR: Double
 
         init {
             when (shape) {
                 is MovementCollisionShape.Circle -> {
-                    ax = 1.0; ay = 0.0; hs = 0.0; capR = shape.radius
+                    spineAx = 1.0; spineAy = 0.0; spineHs = 0.0; spineCapR = shape.radius
                 }
                 is MovementCollisionShape.Rectangle -> {
-                    ax = CapsuleGeometry.spineAxisX(shape, heading)
-                    ay = CapsuleGeometry.spineAxisY(shape, heading)
-                    hs = shape.halfSegment
-                    capR = shape.capRadius
+                    spineAx = CapsuleGeometry.spineAxisX(shape, heading)
+                    spineAy = CapsuleGeometry.spineAxisY(shape, heading)
+                    spineHs = shape.halfSegment
+                    spineCapR = shape.capRadius
                 }
             }
         }
 
-        fun entry(other: Body, offset: Position, drift: Position, limit: Double): Double {
+        fun entry(other: Body, offset: Position, drift: Position, limit: Double): Double =
+            entryPrim(other, offset.x, offset.y, drift.x, drift.y, limit)
+
+        fun entryPrim(other: Body, ox: Double, oy: Double, dx: Double, dy: Double, limit: Double): Double {
             val rounding = 4.0 * Math.ulp(maxOf(reach, other.reach))
             if (shape is MovementCollisionShape.Circle && other.shape is MovementCollisionShape.Circle) {
-                if (dot(offset, drift) >= 0.0) return limit
-                return roundRectangleEntry(offset, drift, (reach + other.reach - rounding).coerceAtLeast(0.0), 0.0, 0.0, 0.0, 0.0, limit)
+                if (ox * dx + oy * dy >= 0.0) return limit
+                return sweepDiskEntryPrim(ox, oy, dx, dy, (reach + other.reach - rounding).coerceAtLeast(0.0), limit)
             }
             return CapsuleGeometry.sweepEntryPrim(
-                offset.x, offset.y, drift.x, drift.y,
-                ax, ay, hs, capR,
-                other.ax, other.ay, other.hs, other.capR,
+                ox, oy, dx, dy,
+                spineAx, spineAy, spineHs, spineCapR,
+                other.spineAx, other.spineAy, other.spineHs, other.spineCapR,
                 rounding, limit,
             )
         }
 
         fun overlaps(other: Body, offset: Position): Boolean {
-            return clearance(other, offset) < -4.0 * Math.ulp(maxOf(reach, other.reach))
+            return clearancePrim(other, offset.x, offset.y) < -4.0 * Math.ulp(maxOf(reach, other.reach))
         }
 
         fun clearance(other: Body, offset: Position): Double =
+            clearancePrim(other, offset.x, offset.y)
+
+        fun clearancePrim(other: Body, ox: Double, oy: Double): Double =
             if (shape is MovementCollisionShape.Circle && other.shape is MovementCollisionShape.Circle) {
-                hypot(offset.x, offset.y) - (reach + other.reach)
+                hypot(ox, oy) - (reach + other.reach)
             } else {
                 CapsuleGeometry.clearancePrim(
-                    offset.x, offset.y,
-                    ax, ay, hs, capR,
-                    other.ax, other.ay, other.hs, other.capR,
+                    ox, oy,
+                    spineAx, spineAy, spineHs, spineCapR,
+                    other.spineAx, other.spineAy, other.spineHs, other.spineCapR,
                 )
             }
 
         fun radiusAlong(axis: Position): Double = when (shape) {
             is MovementCollisionShape.Circle -> shape.radius
-            is MovementCollisionShape.Rectangle -> abs(axis.x * ax + axis.y * ay) * hs + capR
+            is MovementCollisionShape.Rectangle -> abs(axis.x * spineAx + axis.y * spineAy) * spineHs + spineCapR
         }
     }
 

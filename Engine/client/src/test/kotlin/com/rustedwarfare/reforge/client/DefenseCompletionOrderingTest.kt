@@ -18,6 +18,7 @@ class DefenseCompletionOrderingTest {
                 val turret = tick().units.single { it.typeId == "c_turret_t1" }.unitId
                 assertEquals(0f, c.observe().units.single { it.unitId == turret }.constructionProgress)
                 assertIs<ActionResult.Accepted>(c.submit(StopAction("pause", "p1", "worker", c.world)))
+                assertIs<ActionResult.Accepted>(c.submit(HoldPositionAction("hold-pause", "p1", "worker", c.world)))
                 assertIs<ActionResult.Accepted>(c.submit(UpgradeAction("waiting-gun", "p1", turret, "upgrade_gun", c.world)))
                 var worker = "worker"
                 if (laterWorker) {

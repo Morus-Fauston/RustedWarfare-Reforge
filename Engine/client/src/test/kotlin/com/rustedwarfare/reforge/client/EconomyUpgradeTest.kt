@@ -180,6 +180,7 @@ class EconomyUpgradeTest {
             while (context.observe().units.none { it.typeId == "extractorT1" } && step < 1300) advance()
             val target = context.observe().units.single { it.typeId == "extractorT1" }.unitId
             assertIs<ActionResult.Accepted>(context.submit(StopAction("stop-worker", "p1", worker, context.world)))
+            assertIs<ActionResult.Accepted>(context.submit(HoldPositionAction("hold-stop-worker", "p1", worker, context.world)))
             while (context.observePlayer(context.world, "p1").credits!! < 1400.0 && step < 6000) advance()
             val before = context.observePlayer(context.world, "p1")
             assertEquals(0f, before.upgradeQueues.single { it.unitId == target }.items.firstOrNull()?.progress ?: 0f)
@@ -643,6 +644,7 @@ class EconomyUpgradeTest {
             val project = advance().units.single { it.typeId == "extractorT1" }
             fun target() = context.observe().units.single { it.unitId == project.unitId }
             context.submit(StopAction("stop", "p1", "worker", context.world))
+            context.submit(HoldPositionAction("hold-stop", "p1", "worker", context.world))
             assertIs<ActionResult.Accepted>(context.submit(AttackAction("attack", "p2", "enemy", project.unitId, context.world)))
             while (target().health!! > 300.0 && step < 2000) advance()
             assertTrue(target().alive && target().health!! <= 300.0)

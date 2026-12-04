@@ -133,7 +133,7 @@ internal class InterceptableProjectileIndex {
         val targetOwner = units[shot.targetUnitId]?.ownerPlayerId
         val targetAllied = targetOwner != null &&
             (targetOwner == defender.ownerPlayerId || (defenderTeam != null && defenderTeam == teams[targetOwner]))
-        val sourceOwner = units[shot.sourceUnitId]?.ownerPlayerId
+        val sourceOwner = shot.sourceOwnerId ?: units[shot.sourceUnitId]?.ownerPlayerId
         val sourceHostile = sourceOwner != null &&
             sourceOwner != defender.ownerPlayerId && (defenderTeam == null || defenderTeam != teams[sourceOwner])
         return targetAllied || sourceHostile
