@@ -17,6 +17,11 @@ from concurrent.futures import ThreadPoolExecutor
 import threading
 
 from workflow_inputs import sha, verify, prepare, freeze
+from host_memory_limits import (
+    apply_child_process_controls,
+    default_below_normal_priority,
+    subprocess_priority_options,
+)
 
 
 def save_json(path, value):
@@ -46,26 +51,32 @@ def canonical(path):
     return value.resolve()
 
 
-def execute_step(argv, cwd, output, timeout=600, expected=0, env=None, cwd_is_output=False):
+def execute_step(argv, cwd, output, timeout=600, expected=0, env=None, cwd_is_output=False,
+                 *, below_normal=None, job_object=None):
     """Run one process and return its preserved receipt."""
     output = canonical(output)
     if timeout <= 0:
         raise ValueError('Timeout must be positive')
     output.mkdir()  # A previous attempt is never overwritten.
     argv = [str(a) for a in argv]
+    use_below_normal = default_below_normal_priority() if below_normal is None else bool(below_normal)
     result = dict(argv=argv, cwd=str(Path(cwd).resolve()), expectedExitCode=expected,
                   timeoutSeconds=timeout, startedUnix=time.time(), exitCode=None,
-                  firstError=None, preservationErrors=[])
+                  firstError=None, preservationErrors=[],
+                  belowNormalPriority=use_below_normal, cpuCapApplied=False, cpuCapReason='not-started')
     proc = None
     try:
         with ExitStack() as stack:
             out = stack.enter_context((output/'stdout.log').open('xb'))
             err = stack.enter_context((output/'stderr.log').open('xb'))
             save_json(output/'start.json',result)
-            options = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {'start_new_session': True}
+            options = subprocess_priority_options(below_normal=use_below_normal)
             proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=out, stderr=err,
                                     shell=False, **options)
             result['pid'] = proc.pid
+            controls = apply_child_process_controls(proc.pid, job_object=job_object, below_normal=use_below_normal)
+            result['cpuCapApplied'] = controls['cpuCapApplied']
+            result['cpuCapReason'] = controls['cpuCapReason']
             try:
                 result['exitCode'] = proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
@@ -551,7 +562,8 @@ def run_plan(plan, output, profile='quick', clean=False,prepare_only=False):
     env = dict(os.environ, GRADLE_USER_HOME=plan['gradleUserHome'])
 
     def step(name, argv, cwd, timeout=None):
-        receipt = execute_step(argv, cwd, output/name, timeout=timeout or plan.get('timeoutSeconds', 600), env=env)
+        receipt = execute_step(argv, cwd, output/name, timeout=timeout or plan.get('timeoutSeconds', 600),
+                               env=env, below_normal=default_below_normal_priority(formal=(profile == 'performance')))
         result['stages'].append({'name': name, **receipt})
         if 'preparation' in result:
             verify(plan['inputs'], root)

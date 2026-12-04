@@ -38,13 +38,21 @@ from host_memory_limits import (
     LOW_MEMORY_THRESHOLD_GIB,
     MAX_LOCAL_TEST_JVMS,
     allocate_module_test_forks,
+    apply_child_process_controls,
+    cpu_cap_context,
+    default_below_normal_priority,
     detect_total_memory_gib,
+    intensity_plan_summary,
     memory_concurrency_limits,
+    parse_test_intensity,
+    resolve_test_intensity,
+    subprocess_priority_options,
 )
 
 
-def default_test_forks(cpu_count=None, *, memory_gib=None, cloud=None):
-    """Map available CPUs and physical memory to the bounded public CI fork set {1, 2, 3, 4}."""
+def default_test_forks(cpu_count=None, *, memory_gib=None, cloud=None, intensity=None,
+                       avail_memory_gib=None, on_battery=None, power_saver=None):
+    """Map available CPUs and resolved intensity limits to the bounded public CI fork set {1, 2, 3, 4}."""
     cores = os.cpu_count() if cpu_count is None else cpu_count
     half = (cores or 2) // 2
     if half >= 4:
@@ -53,7 +61,10 @@ def default_test_forks(cpu_count=None, *, memory_gib=None, cloud=None):
         cpu_forks = 2
     else:
         cpu_forks = 1
-    limits = memory_concurrency_limits(memory_gib, cloud=cloud)
+    limits = memory_concurrency_limits(
+        memory_gib, cloud=cloud, intensity=intensity,
+        avail_memory_gib=avail_memory_gib, on_battery=on_battery, power_saver=power_saver,
+    )
     return min(cpu_forks, limits['maxTestForks'])
 
 
@@ -73,10 +84,14 @@ def parse_gradle_workers(value):
     return parsed
 
 
-def default_gradle_workers(forks, *, cloud=None, cpu_count=None, memory_gib=None):
+def default_gradle_workers(forks, *, cloud=None, cpu_count=None, memory_gib=None, intensity=None,
+                           avail_memory_gib=None, on_battery=None, power_saver=None):
     is_cloud = (os.environ.get('GITHUB_ACTIONS') == 'true') if cloud is None else bool(cloud)
     cores = (os.cpu_count() or 2) if cpu_count is None else cpu_count
-    limits = memory_concurrency_limits(memory_gib, cloud=is_cloud)
+    limits = memory_concurrency_limits(
+        memory_gib, cloud=is_cloud, intensity=intensity,
+        avail_memory_gib=avail_memory_gib, on_battery=on_battery, power_saver=power_saver,
+    )
     if is_cloud or cores <= 4 or forks == 1:
         return forks
     return max(forks, min(limits['maxTestWorkers'], cores // 2))
@@ -143,7 +158,8 @@ def new_temp_dir(prefix, base_dir=None):
 
 def build_plan(repo, *, core=(), client=(), pc=(), tools=(), suites=(), dev_ab=False,
                forks=None, gradle_workers=None, rerun=False, temp_root=None, is_windows=None, cloud=None,
-               memory_gib=None, cpu_count=None):
+               memory_gib=None, cpu_count=None, intensity=None, avail_memory_gib=None,
+               on_battery=None, power_saver=None):
     repo = Path(repo).resolve()
     sim_dir = repo / 'SimulationTest'
     public_p001 = repo / PUBLIC_P001_RELATIVE
@@ -153,12 +169,28 @@ def build_plan(repo, *, core=(), client=(), pc=(), tools=(), suites=(), dev_ab=F
         raise ValueError('Missing public P001 fixture directory: ' + str(public_p001))
 
     is_cloud = (os.environ.get('GITHUB_ACTIONS') == 'true') if cloud is None else bool(cloud)
-    limits = memory_concurrency_limits(memory_gib, cloud=is_cloud)
-    effective_forks = default_test_forks(cpu_count=cpu_count, memory_gib=limits['memoryGiB'], cloud=is_cloud) if forks is None else parse_test_forks(forks)
-    effective_gradle_workers = (
-        default_gradle_workers(effective_forks, cloud=is_cloud, cpu_count=cpu_count, memory_gib=limits['memoryGiB'])
-        if gradle_workers is None else parse_gradle_workers(gradle_workers)
+    profile = resolve_test_intensity(
+        requested=intensity,
+        cloud=is_cloud,
+        memory_gib=memory_gib,
+        avail_memory_gib=avail_memory_gib,
+        on_battery=on_battery,
+        power_saver=power_saver,
     )
+    cores = (os.cpu_count() or 2) if cpu_count is None else cpu_count
+    if forks is None:
+        half = (cores or 2) // 2
+        cpu_forks = 4 if half >= 4 else (2 if half >= 2 else 1)
+        effective_forks = min(cpu_forks, profile['maxTestForks'])
+    else:
+        effective_forks = parse_test_forks(forks)
+    if gradle_workers is None:
+        if is_cloud or cores <= 4 or effective_forks == 1:
+            effective_gradle_workers = effective_forks
+        else:
+            effective_gradle_workers = max(effective_forks, min(profile['maxTestWorkers'], cores // 2))
+    else:
+        effective_gradle_workers = parse_gradle_workers(gradle_workers)
     wrapper = gradle_wrapper(sim_dir, is_windows=is_windows)
     steps = []
 
@@ -179,7 +211,7 @@ def build_plan(repo, *, core=(), client=(), pc=(), tools=(), suites=(), dev_ab=F
     if test_tasks:
         per_module_cap = max(1, min(effective_forks, effective_gradle_workers))
         allocated = allocate_module_test_forks(
-            active_modules, per_module_cap, is_cloud=is_cloud, max_resident_jvms=limits['maxResidentJvms'],
+            active_modules, per_module_cap, is_cloud=is_cloud, max_resident_jvms=profile['maxResidentJvms'],
         )
         fork_props = [f'-P{mod}.test.maxParallelForks={allocated.get(mod, 1)}' for mod in ('core', 'client', 'tools')]
         argv = (
@@ -189,6 +221,7 @@ def build_plan(repo, *, core=(), client=(), pc=(), tools=(), suites=(), dev_ab=F
                 '--daemon',
                 '--console=plain',
                 f'--max-workers={effective_gradle_workers}',
+                f"-Preforge.test.intensity={profile['effective']}",
                 *fork_props,
                 f'-Dpublic.inputs.dir={public_p001}',
             ]
@@ -209,6 +242,7 @@ def build_plan(repo, *, core=(), client=(), pc=(), tools=(), suites=(), dev_ab=F
         argv.extend([
             '--test-forks', str(effective_forks),
             '--gradle-workers', str(effective_gradle_workers),
+            '--intensity', profile['requested'] if profile['effective'] == 'cloud' else profile['effective'],
             '--output', str(suite_out),
         ])
         steps.append(dict(
@@ -229,6 +263,7 @@ def build_plan(repo, *, core=(), client=(), pc=(), tools=(), suites=(), dev_ab=F
                 '--daemon',
                 '--console=plain',
                 f'--max-workers={effective_gradle_workers}',
+                f"-Preforge.test.intensity={profile['effective']}",
                 f'--args=--scene dev-ab --assert true --output {quoted_out}',
             ]
         )
@@ -248,42 +283,72 @@ def build_plan(repo, *, core=(), client=(), pc=(), tools=(), suites=(), dev_ab=F
         repo=str(repo),
         testForks=effective_forks,
         gradleWorkers=effective_gradle_workers,
+        intensityProfile=intensity_plan_summary(profile),
         steps=steps,
     )
 
 
-def run_plan(plan, runner=subprocess.run):
+def _run_controlled_subprocess(argv, cwd, *, env=None, below_normal=True, job_object=None):
+    options = subprocess_priority_options(below_normal=below_normal, no_window=False)
+    proc = subprocess.Popen(argv, cwd=cwd, env=env, shell=False, **options)
+    apply_child_process_controls(proc.pid, job_object=job_object, below_normal=below_normal)
+    returncode = proc.wait()
+    return subprocess.CompletedProcess(argv, returncode)
+
+
+def run_plan(plan, runner=None):
     results = []
     started_all = time.monotonic()
-    for step in plan['steps']:
-        output = step.get('output')
-        if output and step['name'] != 'mechanism-suites':
-            Path(output).mkdir(parents=True, exist_ok=True)
-        elif output:
-            Path(output).parent.mkdir(parents=True, exist_ok=True)
-        started = time.monotonic()
-        completed = runner(step['argv'], cwd=step['cwd'])
-        elapsed = round(time.monotonic() - started, 3)
-        row = dict(
-            name=step['name'],
-            layer=step['layer'],
-            exitCode=completed.returncode,
-            elapsedSeconds=elapsed,
-            output=output,
-        )
-        results.append(row)
-        if completed.returncode != 0:
-            return dict(
-                status='failed',
-                failedStep=step['name'],
-                elapsedSeconds=round(time.monotonic() - started_all, 3),
-                results=results,
+    intensity_info = plan.get('intensityProfile') or {}
+    cpu_cap = intensity_info.get('cpuCapPercent')
+    effective_intensity = intensity_info.get('effective')
+    use_below_normal = default_below_normal_priority(cloud=(effective_intensity == 'cloud'))
+    step_env = None
+    if effective_intensity in ('eco', 'balanced', 'full'):
+        step_env = dict(os.environ, REFORGE_TEST_INTENSITY=effective_intensity)
+
+    with cpu_cap_context(cpu_cap) as cpu_job:
+        for step in plan['steps']:
+            output = step.get('output')
+            if output and step['name'] != 'mechanism-suites':
+                Path(output).mkdir(parents=True, exist_ok=True)
+            elif output:
+                Path(output).parent.mkdir(parents=True, exist_ok=True)
+            started = time.monotonic()
+            if runner is not None:
+                completed = runner(step['argv'], cwd=step['cwd'])
+            else:
+                completed = _run_controlled_subprocess(
+                    step['argv'], cwd=step['cwd'], env=step_env,
+                    below_normal=use_below_normal, job_object=cpu_job,
+                )
+            elapsed = round(time.monotonic() - started, 3)
+            row = dict(
+                name=step['name'],
+                layer=step['layer'],
+                exitCode=completed.returncode,
+                elapsedSeconds=elapsed,
+                output=output,
             )
-    return dict(
-        status='passed',
-        elapsedSeconds=round(time.monotonic() - started_all, 3),
-        results=results,
-    )
+            results.append(row)
+            if completed.returncode != 0:
+                return dict(
+                    status='failed',
+                    failedStep=step['name'],
+                    elapsedSeconds=round(time.monotonic() - started_all, 3),
+                    intensityProfile=intensity_info,
+                    cpuCapApplied=bool(cpu_job.applied),
+                    cpuCapReason=cpu_job.reason,
+                    results=results,
+                )
+        return dict(
+            status='passed',
+            elapsedSeconds=round(time.monotonic() - started_all, 3),
+            intensityProfile=intensity_info,
+            cpuCapApplied=bool(cpu_job.applied),
+            cpuCapReason=cpu_job.reason,
+            results=results,
+        )
 
 
 def build_parser():
@@ -311,6 +376,8 @@ def build_parser():
                         help='Bounded module test forks: 1, 2, 3, 4 or 8; PC stays serial')
     parser.add_argument('--gradle-workers', type=parse_gradle_workers, default=None,
                         help='Bounded Gradle max workers (1..16, defaults independently from CPU count)')
+    parser.add_argument('--intensity', type=parse_test_intensity, default=None,
+                        help='Adaptive test intensity profile: eco, balanced, full or auto (default: REFORGE_TEST_INTENSITY or auto)')
     parser.add_argument('--rerun', action='store_true',
                         help='Force re-execution of targeted test task(s) via --rerun without recompiling upstream')
     parser.add_argument('--temp-root', type=Path, default=None,
@@ -334,6 +401,7 @@ def main(argv=None):
             dev_ab=args.dev_ab,
             forks=args.test_forks,
             gradle_workers=args.gradle_workers,
+            intensity=args.intensity,
             rerun=args.rerun,
             temp_root=args.temp_root,
         )

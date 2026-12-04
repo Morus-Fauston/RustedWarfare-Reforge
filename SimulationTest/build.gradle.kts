@@ -9,20 +9,49 @@ plugins {
 
 abstract class SimulationLowMemoryTestGateService : BuildService<BuildServiceParameters.None>
 
+fun parseTruthyFlag(value: String?): Boolean {
+    val cleaned = value?.trim()?.lowercase() ?: return false
+    return cleaned == "1" || cleaned == "true" || cleaned == "yes" || cleaned == "on"
+}
+
+val simulationIsCloudCi: Boolean = providers.environmentVariable("GITHUB_ACTIONS").orNull == "true"
+val simulationOsBean = ManagementFactory.getOperatingSystemMXBean() as? com.sun.management.OperatingSystemMXBean
+
 val simulationHostMemoryGiB: Double? = run {
     val override = providers.systemProperty("reforge.host.memory.gib").orNull
         ?: providers.environmentVariable("REFORGE_HOST_MEMORY_GIB").orNull
     override?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
-        ?: (ManagementFactory.getOperatingSystemMXBean()
-            as? com.sun.management.OperatingSystemMXBean)
-            ?.totalMemorySize
-            ?.takeIf { it > 0L }
-            ?.let { it / (1024.0 * 1024.0 * 1024.0) }
+        ?: simulationOsBean?.totalMemorySize?.takeIf { it > 0L }?.let { it / (1024.0 * 1024.0 * 1024.0) }
 }
-val simulationMaxConcurrentTestTasks: Int? = when {
-    simulationHostMemoryGiB != null && simulationHostMemoryGiB <= 18.0 -> 1
-    simulationHostMemoryGiB != null && simulationHostMemoryGiB < 28.0 -> 2
-    else -> null
+val simulationAvailMemoryGiB: Double? = run {
+    val override = providers.systemProperty("reforge.host.avail.memory.gib").orNull
+        ?: providers.environmentVariable("REFORGE_HOST_AVAIL_MEMORY_GIB").orNull
+    override?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+        ?: simulationOsBean?.freeMemorySize?.takeIf { it >= 0L }?.let { it / (1024.0 * 1024.0 * 1024.0) }
+}
+val simulationRequestedIntensity: String = (
+    providers.gradleProperty("reforge.test.intensity").orNull
+        ?: providers.systemProperty("reforge.test.intensity").orNull
+        ?: providers.environmentVariable("REFORGE_TEST_INTENSITY").orNull
+        ?: "auto"
+    ).trim().lowercase()
+val simulationOnBattery: Boolean = parseTruthyFlag(providers.environmentVariable("REFORGE_HOST_ON_BATTERY").orNull)
+val simulationPowerSaver: Boolean = parseTruthyFlag(providers.environmentVariable("REFORGE_HOST_POWER_SAVER").orNull)
+
+val simulationEffectiveIntensity: String = when {
+    simulationIsCloudCi -> "cloud"
+    simulationRequestedIntensity in listOf("eco", "balanced", "full") -> simulationRequestedIntensity
+    simulationOnBattery || simulationPowerSaver -> "eco"
+    simulationHostMemoryGiB != null && simulationHostMemoryGiB <= 16.0 -> "eco"
+    simulationAvailMemoryGiB != null && simulationAvailMemoryGiB < 8.0 -> "eco"
+    else -> "balanced"
+}
+
+val simulationMaxConcurrentTestTasks: Int? = when (simulationEffectiveIntensity) {
+    "cloud" -> null
+    "eco" -> 1
+    "full" -> 3
+    else -> if (simulationHostMemoryGiB != null && simulationHostMemoryGiB <= 12.0) 1 else 2
 }
 if (simulationMaxConcurrentTestTasks != null) {
     val lowMemGate = gradle.sharedServices.registerIfAbsent(
@@ -61,6 +90,10 @@ application {
         "-XX:MaxDirectMemorySize=32m",
         "-XX:MaxHeapFreeRatio=35",
         "-XX:MinHeapFreeRatio=15",
+        "-XX:ActiveProcessorCount=2",
+        "-XX:ParallelGCThreads=2",
+        "-XX:ConcGCThreads=1",
+        "-XX:CICompilerCount=2",
     )
 }
 // Windows cmd expands every absolute JAR path before Java starts. Keep deep installs below its line limit.
@@ -90,24 +123,21 @@ gradle.projectsEvaluated {
 tasks.test {
     useJUnitPlatform()
     maxHeapSize = "768m"
-    jvmArgs("-XX:MaxMetaspaceSize=160m", "-XX:ReservedCodeCacheSize=160m")
-    val hostMemoryGiB: Double? = run {
-        val override = providers.systemProperty("reforge.host.memory.gib").orNull
-            ?: providers.environmentVariable("REFORGE_HOST_MEMORY_GIB").orNull
-        override?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
-            ?: (ManagementFactory.getOperatingSystemMXBean()
-                as? com.sun.management.OperatingSystemMXBean)
-                ?.totalMemorySize
-                ?.takeIf { it > 0L }
-                ?.let { it / (1024.0 * 1024.0 * 1024.0) }
+    jvmArgs(
+        "-XX:MaxMetaspaceSize=160m",
+        "-XX:ReservedCodeCacheSize=160m",
+        "-XX:ActiveProcessorCount=2",
+        "-XX:ParallelGCThreads=2",
+        "-XX:ConcGCThreads=1",
+        "-XX:CICompilerCount=2",
+    )
+    val intensityCap = when (simulationEffectiveIntensity) {
+        "cloud" -> 1
+        "eco" -> if (simulationHostMemoryGiB != null && simulationHostMemoryGiB <= 12.0) 1 else 2
+        "full" -> if (simulationHostMemoryGiB != null && simulationHostMemoryGiB < 28.0) 3 else 4
+        else -> 2
     }
-    val memCap = when {
-        hostMemoryGiB != null && hostMemoryGiB <= 12.0 -> 1
-        hostMemoryGiB != null && hostMemoryGiB <= 18.0 -> 2
-        hostMemoryGiB != null && hostMemoryGiB < 28.0 -> 3
-        else -> 4
-    }
-    val defaultForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, memCap)
+    val defaultForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, intensityCap)
     val configuredForks = providers.gradleProperty("tools.test.maxParallelForks")
         .orElse(providers.systemProperty("tools.test.maxParallelForks"))
         .map { it.toInt().coerceAtLeast(1) }

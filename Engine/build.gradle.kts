@@ -12,27 +12,57 @@ group = "com.rustedwarfare.reforge"
 version = "0.1.0-SNAPSHOT"
 
 /**
- * Shared low-memory Gradle BuildService capping concurrent `Test` tasks across subprojects
- * when developers run `./gradlew test` directly on 12-16 GiB machines (`ENG-P024-010`).
- * Controlled via `REFORGE_HOST_MEMORY_GIB` or `-Dreforge.host.memory.gib=<GiB>`.
+ * Shared adaptive intensity Gradle BuildService capping concurrent `Test` tasks across subprojects
+ * for all local memory tiers (`ADR-021`, `TEST-P015-001`).
+ * Controlled via `-Preforge.test.intensity` / `REFORGE_TEST_INTENSITY` (`eco`/`balanced`/`full`/`auto`),
+ * `REFORGE_HOST_MEMORY_GIB`, `REFORGE_HOST_AVAIL_MEMORY_GIB`, `REFORGE_HOST_ON_BATTERY`,
+ * and `REFORGE_HOST_POWER_SAVER`.
  */
 abstract class LowMemoryTestGateService : BuildService<BuildServiceParameters.None>
+
+fun parseTruthyFlag(value: String?): Boolean {
+    val cleaned = value?.trim()?.lowercase() ?: return false
+    return cleaned == "1" || cleaned == "true" || cleaned == "yes" || cleaned == "on"
+}
+
+val isCloudCi: Boolean = providers.environmentVariable("GITHUB_ACTIONS").orNull == "true"
+val osBean = ManagementFactory.getOperatingSystemMXBean() as? com.sun.management.OperatingSystemMXBean
 
 val detectedHostMemoryGiB: Double? = run {
     val override = providers.systemProperty("reforge.host.memory.gib").orNull
         ?: providers.environmentVariable("REFORGE_HOST_MEMORY_GIB").orNull
     override?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
-        ?: (ManagementFactory.getOperatingSystemMXBean()
-            as? com.sun.management.OperatingSystemMXBean)
-            ?.totalMemorySize
-            ?.takeIf { it > 0L }
-            ?.let { it / (1024.0 * 1024.0 * 1024.0) }
+        ?: osBean?.totalMemorySize?.takeIf { it > 0L }?.let { it / (1024.0 * 1024.0 * 1024.0) }
+}
+val detectedAvailMemoryGiB: Double? = run {
+    val override = providers.systemProperty("reforge.host.avail.memory.gib").orNull
+        ?: providers.environmentVariable("REFORGE_HOST_AVAIL_MEMORY_GIB").orNull
+    override?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+        ?: osBean?.freeMemorySize?.takeIf { it >= 0L }?.let { it / (1024.0 * 1024.0 * 1024.0) }
+}
+val requestedTestIntensity: String = (
+    providers.gradleProperty("reforge.test.intensity").orNull
+        ?: providers.systemProperty("reforge.test.intensity").orNull
+        ?: providers.environmentVariable("REFORGE_TEST_INTENSITY").orNull
+        ?: "auto"
+    ).trim().lowercase()
+val onBattery: Boolean = parseTruthyFlag(providers.environmentVariable("REFORGE_HOST_ON_BATTERY").orNull)
+val powerSaver: Boolean = parseTruthyFlag(providers.environmentVariable("REFORGE_HOST_POWER_SAVER").orNull)
+
+val effectiveTestIntensity: String = when {
+    isCloudCi -> "cloud"
+    requestedTestIntensity in listOf("eco", "balanced", "full") -> requestedTestIntensity
+    onBattery || powerSaver -> "eco"
+    detectedHostMemoryGiB != null && detectedHostMemoryGiB <= 16.0 -> "eco"
+    detectedAvailMemoryGiB != null && detectedAvailMemoryGiB < 8.0 -> "eco"
+    else -> "balanced"
 }
 
-val maxConcurrentTestTasks: Int? = when {
-    detectedHostMemoryGiB != null && detectedHostMemoryGiB <= 18.0 -> 1
-    detectedHostMemoryGiB != null && detectedHostMemoryGiB < 28.0 -> 2
-    else -> null
+val maxConcurrentTestTasks: Int? = when (effectiveTestIntensity) {
+    "cloud" -> null
+    "eco" -> 1
+    "full" -> 3
+    else -> if (detectedHostMemoryGiB != null && detectedHostMemoryGiB <= 12.0) 1 else 2
 }
 
 if (maxConcurrentTestTasks != null) {

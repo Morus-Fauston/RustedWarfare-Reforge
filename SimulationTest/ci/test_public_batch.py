@@ -227,7 +227,8 @@ class PublicBatchTest(unittest.TestCase):
 
             def fake_run_suite(repo_arg, child, suite_plan, prepared, timeout, forks, workers,
                                *, scenarios_only=False, lock_wait=1800, workers_gradle=None,
-                               pinned_source=None, shared_worker_pool=None, lock_held=False, log_stream=None):
+                               pinned_source=None, shared_worker_pool=None, lock_held=False,
+                               log_stream=None, intensity=None):
                 child.mkdir(parents=True, exist_ok=False)
                 with lock:
                     active[0] += 1
@@ -262,6 +263,9 @@ class PublicBatchTest(unittest.TestCase):
             batch = json.loads((out / 'result.json').read_text(encoding='utf8'))
             self.assertEqual('passed', batch['status'])
             self.assertTrue(batch['sharedBuild']['reused'])
+            self.assertIn('intensityProfile', batch)
+            self.assertIn('cpuCapApplied', batch)
+            self.assertIn('cpuCapReason', batch)
             self.assertEqual(suite_names, [row['name'] for row in batch['suites']])
 
 

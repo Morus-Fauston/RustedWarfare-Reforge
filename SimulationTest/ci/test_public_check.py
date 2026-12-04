@@ -543,12 +543,16 @@ class PublicSelectionTest(unittest.TestCase):
                 public_batch.default_scenario_workers('pr', None),
                 json.loads(proc.stdout)['scenarioConcurrency']['requested'],
             )
+            ac_kw = dict(avail_memory_gib=18.0, on_battery=False, power_saver=False)
             self.assertEqual(2, public_batch.default_scenario_workers('pr', None, cloud=True, cpu_count=16, memory_gib=32.0))
-            self.assertEqual(8, public_batch.default_scenario_workers('pr', None, cloud=False, cpu_count=16, memory_gib=32.0))
-            self.assertEqual(6, public_batch.default_scenario_workers('long', None, cloud=False, cpu_count=16, memory_gib=32.0))
-            self.assertEqual(6, public_batch.default_scenario_workers('pr', None, cloud=False, cpu_count=12, memory_gib=32.0))
-            self.assertEqual(4, public_batch.default_scenario_workers('pr', None, cloud=False, cpu_count=8, memory_gib=32.0))
-            self.assertEqual(2, public_batch.default_scenario_workers('pr', None, cloud=False, cpu_count=4, memory_gib=32.0))
+            self.assertEqual(4, public_batch.default_scenario_workers('pr', None, cloud=False, cpu_count=16, memory_gib=32.0, **ac_kw))
+            self.assertEqual(4, public_batch.default_scenario_workers('long', None, cloud=False, cpu_count=16, memory_gib=32.0, **ac_kw))
+            self.assertEqual(8, public_batch.default_scenario_workers('pr', None, cloud=False, cpu_count=16, memory_gib=32.0, intensity='full', **ac_kw))
+            self.assertEqual(6, public_batch.default_scenario_workers('long', None, cloud=False, cpu_count=16, memory_gib=32.0, intensity='full', **ac_kw))
+            self.assertEqual(6, public_batch.default_scenario_workers('pr', None, cloud=False, cpu_count=12, memory_gib=32.0, intensity='full', **ac_kw))
+            self.assertEqual(4, public_batch.default_scenario_workers('pr', None, cloud=False, cpu_count=8, memory_gib=32.0, **ac_kw))
+            self.assertEqual(2, public_batch.default_scenario_workers('pr', None, cloud=False, cpu_count=4, memory_gib=32.0, **ac_kw))
+            self.assertEqual(2, public_batch.default_scenario_workers('pr', None, cloud=False, cpu_count=16, memory_gib=32.0, intensity='eco', **ac_kw))
             for filename, mod, scope in scopes:
                 for workers in (1,2,4,6,8):
                     code, stdout_text, stderr_text = invoke_inproc(

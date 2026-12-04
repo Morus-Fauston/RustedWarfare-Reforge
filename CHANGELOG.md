@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.8.21 (2026-12-05 01:43)
+
+### 新增
+
+- **统一四档自适应测试强度调度**：在 Python 工具链与双根 Gradle 建立单一真源的 `eco / balanced / full / auto`（云端锁定 `cloud`）强度策略，纯标准库实时探测可用物理内存与电源/节电状态；插电本机默认落 `balanced`（65% 上限），电池、节电、总内存 `<= 16 GiB` 或可用内存 `< 8 GiB` 自动退 `eco`（45% 上限），支持全入口 `--intensity` 与 `REFORGE_TEST_INTENSITY` 并在收据透明记录 `intensityProfile`、`cpuCapApplied` 与 `cpuCapReason`。
+- **Windows 无强杀 Job Object CPU 硬封顶与优先级降级**：在 Windows 经 `ctypes` 创建不带 `KILL_ON_JOB_CLOSE` 的 Job Object 施加 `CPU_RATE_CONTROL_HARD_CAP`（保护热驻 Gradle Daemon 不被误杀），采用线程局部栈 + 主线程根栈隔离并发子线程，不受支持环境自动静默降级并记录降级原因；受控非正式性能子进程默认降级至 `BELOW_NORMAL_PRIORITY_CLASS`（POSIX `nice +10`）。
+- **常驻场景池运行中动态防抖收缩**：`PersistentScenarioWorkerPool` 在 `auto` 模式下每 5 秒轮询电源与可用内存，拔电/节电或连续 2 次低可用内存（`< 4 GiB` 或内存占用 `>= 88%`）平滑收缩派发槽位至 `eco` 且不强杀在跑任务，恢复插电且连续 3 次可用内存 `>= 10 GiB` 回升原上限，并在 `scenario-execution.json` 记录 `adaptiveThrottling` 追溯信息。
+
+### 优化
+
+- **全链路 JVM 线程精准封顶与双根 Gradle 全内存档门控**：为全部 JUnit 测试子 JVM、`BatchScenarioWorker` 与 `SimulationTest` 应用统一注入 `-XX:ActiveProcessorCount=2 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -XX:CICompilerCount=2`；双根 `gradle.properties` 的 Gradle/Kotlin Daemon 补齐 `-XX:ParallelGCThreads=4 -XX:ConcGCThreads=2 -XX:CICompilerCount=4`；升级双根 `build.gradle.kts` 并发测试门控服务覆盖全部本地内存档并按强度对齐模块默认 `maxParallelForks`，防止裸跑 `./gradlew test` 爆起高并发 JVM 顶死主机。
+
+### 技术
+
+- 扩充并同步 `test_host_memory_limits.py`（8/8）、`test_quick_test.py`（9/9）、`test_workflow.py`（19/19）与 `SimulationTest/ci/test_*.py`（82/82），全部 118 项 Python 单测通过；
+- 本机实跑 `quick_test.py`（多档 dry-run、L1 定向测试与热驻 Gradle Daemon 跨次复用验证 `cpuCapApplied=true`）、`Engine` 构建配置校验及默认 `auto`（`balanced` 65% 上限）完整 `public_batch.py --kind short` 通过（`cpuCapApplied=true`，运行期间 73 次系统 CPU 采样均值 28.2%、P95 40.9%、峰值 59.7%）；
+- 通过双根 `workspace_layout.py` 校验及全新上下文独立非作者代码整审定向复核 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.8.20 (2026-12-04 22:49)
 
 ### 修复

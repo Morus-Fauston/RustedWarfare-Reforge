@@ -1,3 +1,10 @@
+v0.8.21 (2026-12-05 01:43)
+  新增: 统一 Python 与双根 Gradle 四档自适应测试强度调度（eco 45% / balanced 65% / full 85% / auto，插电默认 balanced、电池/节电/低可用内存自动退 eco，云端锁定 cloud），接入 quick_test/development_check/public_check/public_batch 的 --intensity 与 REFORGE_TEST_INTENSITY 并记录 intensityProfile/cpuCapApplied/cpuCapReason；落地 Windows 无强杀 Job Object CPU 硬封顶（不设 KILL_ON_JOB_CLOSE 保护热驻 Gradle Daemon，线程局部栈隔离并发子线程，异常静默降级）、子进程 BELOW_NORMAL 优先级（POSIX nice +10，formal 性能测试豁免）及常驻场景池 5s 动态防抖收缩与 scenario-execution.json 追溯
+  优化: 为全链路 JUnit 子 JVM 与场景 Worker 统一注入 ActiveProcessorCount=2/ParallelGCThreads=2/ConcGCThreads=1/CICompilerCount=2，双根 Gradle/Kotlin Daemon 补齐 GC/JIT 线程封顶，升级双根 Gradle 并发测试任务门控服务覆盖全内存档并对齐模块默认 forks，根治裸跑 gradlew test 爆起高并发 JVM 顶死主机
+  技术: 扩充并跑绿全部 118 项 Python 工具链与 CI 单测；本机实测 quick_test 热驻 Daemon 复用（cpuCapApplied=true）、Engine 构建配置校验及 balanced 档完整 public_batch --kind short 通过（系统 CPU 均值 28.2%、P95 40.9%、峰值 59.7%）；通过双根 workspace_layout.py 与独立非作者代码整审复核 APPROVE（0 Blocking）
+
+====
+
 v0.8.20 (2026-12-04 22:49)
   修复: 根治共享视野下海战图跨海误判、淘汰敌人残留锁死与跨海产线配额受阻：引入三态活跃敌方战区 AiTheatreConnectivity 与零透视共享锚点真源 AiActiveHostileAnchors（排除公开已淘汰席位并聚合活跃可见/记忆敌方建筑），接入战略/情报/选址/建造全链并按活跃签名即时刷新缓存；AiDomainProfile 改为严格已知陆地 BFS + 宽阔已知主海域阻隔射线两步零透视判据（解除已点亮敌岸绕过且保留窄河/陆桥防误杀）；纯跨海战区下各难度保底解锁至少 1 海厂 + 1 空厂并严格约束超配类别防封岸无限扩厂，配合非遇袭首厂攒钱保护且保持纯陆战与海岛难度梯度零漂移
   修复: 统一超图定人数外扩出生点的大厅预览、加载页与实机开局所见即所得一致：TmxSkirmishScenarioBuilder 抽取共享真源 resolveSyntheticSpawnPosition / resolveNormalizedSyntheticSpawn（统一角度与 3x3 陆基贴地），由 SkirmishLobbyScreen、MatchLoadingScreen（均带缓存）与实机构建三端共用并对齐 totalSpawns；同步补充 CONTEXT.md 领域术语并升级 ReforgeVersion.DISPLAY_VERSION 至 v0.8.20

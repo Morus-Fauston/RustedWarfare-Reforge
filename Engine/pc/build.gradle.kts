@@ -45,7 +45,14 @@ tasks.named<JavaExec>("run") {
 tasks.test {
     useJUnitPlatform()
     maxHeapSize = "768m"
-    jvmArgs("-XX:MaxMetaspaceSize=160m", "-XX:ReservedCodeCacheSize=160m")
+    jvmArgs(
+        "-XX:MaxMetaspaceSize=160m",
+        "-XX:ReservedCodeCacheSize=160m",
+        "-XX:ActiveProcessorCount=2",
+        "-XX:ParallelGCThreads=2",
+        "-XX:ConcGCThreads=1",
+        "-XX:CICompilerCount=2",
+    )
     // PC tests stay serial to avoid shared desktop/audio/resource-pack fixture contention.
     // Recycle the worker periodically so cumulative LWJGL3/GLFW/FreeType & Steam-pack tests stay within 768m.
     maxParallelForks = 1

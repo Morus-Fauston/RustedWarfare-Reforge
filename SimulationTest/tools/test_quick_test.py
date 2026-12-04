@@ -29,38 +29,42 @@ class QuickTestRunnerTest(unittest.TestCase):
         return root
 
     def test_default_test_forks_maps_to_allowed_ci_values(self):
+        ac_kw = dict(avail_memory_gib=18.0, on_battery=False, power_saver=False)
         with mock.patch.object(quick_test.os, 'cpu_count', return_value=None):
-            self.assertEqual(1, quick_test.default_test_forks(None, memory_gib=32.0, cloud=False))
-        self.assertEqual(1, quick_test.default_test_forks(0, memory_gib=32.0, cloud=False))
-        self.assertEqual(1, quick_test.default_test_forks(1, memory_gib=32.0, cloud=False))
-        self.assertEqual(1, quick_test.default_test_forks(2, memory_gib=32.0, cloud=False))
-        self.assertEqual(1, quick_test.default_test_forks(3, memory_gib=32.0, cloud=False))
-        self.assertEqual(2, quick_test.default_test_forks(4, memory_gib=32.0, cloud=False))
-        self.assertEqual(2, quick_test.default_test_forks(6, memory_gib=32.0, cloud=False))
-        self.assertEqual(4, quick_test.default_test_forks(8, memory_gib=32.0, cloud=False))
-        self.assertEqual(4, quick_test.default_test_forks(16, memory_gib=32.0, cloud=False))
+            self.assertEqual(1, quick_test.default_test_forks(None, memory_gib=32.0, cloud=False, **ac_kw))
+        self.assertEqual(1, quick_test.default_test_forks(0, memory_gib=32.0, cloud=False, **ac_kw))
+        self.assertEqual(1, quick_test.default_test_forks(1, memory_gib=32.0, cloud=False, **ac_kw))
+        self.assertEqual(1, quick_test.default_test_forks(2, memory_gib=32.0, cloud=False, **ac_kw))
+        self.assertEqual(1, quick_test.default_test_forks(3, memory_gib=32.0, cloud=False, **ac_kw))
+        self.assertEqual(2, quick_test.default_test_forks(4, memory_gib=32.0, cloud=False, **ac_kw))
+        self.assertEqual(2, quick_test.default_test_forks(6, memory_gib=32.0, cloud=False, **ac_kw))
+        # Default auto on AC resolves to balanced (maxTestForks=3); explicit full unlocks 4
+        self.assertEqual(3, quick_test.default_test_forks(8, memory_gib=32.0, cloud=False, **ac_kw))
+        self.assertEqual(3, quick_test.default_test_forks(16, memory_gib=32.0, cloud=False, **ac_kw))
+        self.assertEqual(4, quick_test.default_test_forks(16, memory_gib=32.0, cloud=False, intensity='full', **ac_kw))
         # Cloud CI always clamps default test forks to 1 (aligned with public_check.py cloud tier)
         self.assertEqual(1, quick_test.default_test_forks(16, memory_gib=32.0, cloud=True))
-        # Physical memory clamping for <= 12 GiB, <= 18 GiB, and 24 GiB hosts
-        self.assertEqual(1, quick_test.default_test_forks(16, memory_gib=12.0, cloud=False))
-        self.assertEqual(2, quick_test.default_test_forks(16, memory_gib=16.0, cloud=False))
-        self.assertEqual(2, quick_test.default_test_forks(16, memory_gib=18.0, cloud=False))
-        self.assertEqual(3, quick_test.default_test_forks(16, memory_gib=24.0, cloud=False))
-        self.assertEqual(4, quick_test.default_test_forks(24, memory_gib=32.0, cloud=False))
+        # Physical memory & battery clamping under auto
+        self.assertEqual(1, quick_test.default_test_forks(16, memory_gib=12.0, cloud=False, **ac_kw))
+        self.assertEqual(2, quick_test.default_test_forks(16, memory_gib=16.0, cloud=False, **ac_kw))
+        self.assertEqual(2, quick_test.default_test_forks(16, memory_gib=32.0, cloud=False, avail_memory_gib=18.0, on_battery=True, power_saver=False))
+        self.assertEqual(3, quick_test.default_test_forks(24, memory_gib=32.0, cloud=False, **ac_kw))
         with tempfile.TemporaryDirectory() as tmp:
             repo = self.make_repo(Path(tmp) / 'wt-low-ram')
             low_plan = quick_test.build_plan(
                 repo, core=['OpenGroundPlanningTest'], client=['ConstructionQTest'],
-                is_windows=True, cloud=False, memory_gib=16.0, cpu_count=16,
+                is_windows=True, cloud=False, memory_gib=16.0, cpu_count=16, **ac_kw,
             )
+            self.assertEqual('eco', low_plan['intensityProfile']['effective'])
             self.assertEqual(2, low_plan['testForks'])
             self.assertEqual(3, low_plan['gradleWorkers'])
             argv = low_plan['steps'][0]['argv']
-            self.assertIn('-Pcore.test.maxParallelForks=2', argv)
+            self.assertIn('-Preforge.test.intensity=eco', argv)
+            self.assertIn('-Pcore.test.maxParallelForks=1', argv)
             self.assertIn('-Pclient.test.maxParallelForks=1', argv)
             low_4core = quick_test.build_plan(
                 repo, core=['OpenGroundPlanningTest'], client=['ConstructionQTest'],
-                is_windows=False, cloud=False, memory_gib=16.0, cpu_count=4,
+                is_windows=False, cloud=False, memory_gib=16.0, cpu_count=4, **ac_kw,
             )
             self.assertEqual(2, low_4core['testForks'])
             self.assertEqual(2, low_4core['gradleWorkers'])
@@ -83,6 +87,7 @@ class QuickTestRunnerTest(unittest.TestCase):
                 suites=['tooling'],
                 forks=8,
                 gradle_workers=10,
+                intensity='full',
                 is_windows=True,
                 cloud=False,
                 memory_gib=32.0,
@@ -91,13 +96,15 @@ class QuickTestRunnerTest(unittest.TestCase):
             self.assertEqual(10, plan['gradleWorkers'])
             argv = plan['steps'][0]['argv']
             self.assertIn('--max-workers=10', argv)
-            # Active modules are core + pc -> pc=1, core=7 so total resident JUnit JVMs <= 8
+            self.assertIn('-Preforge.test.intensity=full', argv)
+            # Active modules are core + pc under full (maxResidentJvms=8) -> pc=1, core=7
             self.assertIn('-Pcore.test.maxParallelForks=7', argv)
             self.assertIn('-Ptools.test.maxParallelForks=1', argv)
             self.assertNotIn('-Ppc.test.maxParallelForks=8', argv)
             suite_argv = plan['steps'][1]['argv']
             self.assertEqual('8', suite_argv[suite_argv.index('--test-forks') + 1])
             self.assertEqual('10', suite_argv[suite_argv.index('--gradle-workers') + 1])
+            self.assertEqual('full', suite_argv[suite_argv.index('--intensity') + 1])
 
             cloud_plan = quick_test.build_plan(
                 repo,
@@ -112,7 +119,8 @@ class QuickTestRunnerTest(unittest.TestCase):
             self.assertIn('-Pcore.test.maxParallelForks=8', cloud_plan['steps'][0]['argv'])
 
             single_mod = quick_test.build_plan(
-                repo, core=['OpenGroundPlanningTest'], forks=8, gradle_workers=10, is_windows=True, cloud=False, memory_gib=32.0)
+                repo, core=['OpenGroundPlanningTest'], forks=8, gradle_workers=10,
+                intensity='full', is_windows=True, cloud=False, memory_gib=32.0)
             self.assertIn('-Pcore.test.maxParallelForks=8', single_mod['steps'][0]['argv'])
 
             all_four = quick_test.build_plan(
@@ -123,6 +131,7 @@ class QuickTestRunnerTest(unittest.TestCase):
                 tools=['StreamTraceEvaluationTest'],
                 forks=8,
                 gradle_workers=12,
+                intensity='full',
                 is_windows=True,
                 cloud=False,
                 memory_gib=32.0,
@@ -151,6 +160,7 @@ class QuickTestRunnerTest(unittest.TestCase):
                 core=['OpenGroundPlanningTest'],
                 client=['com.rustedwarfare.reforge.client.ConstructionQTest'],
                 forks=4,
+                intensity='full',
                 rerun=True,
                 is_windows=True,
                 cloud=False,
@@ -321,6 +331,9 @@ class QuickTestRunnerTest(unittest.TestCase):
             summary = quick_test.run_plan(plan, runner=fake_runner)
             self.assertEqual('failed', summary['status'])
             self.assertEqual('mechanism-suites', summary['failedStep'])
+            self.assertIn('intensityProfile', summary)
+            self.assertIn('cpuCapApplied', summary)
+            self.assertIn('cpuCapReason', summary)
             self.assertEqual(2, len(called))
 
 

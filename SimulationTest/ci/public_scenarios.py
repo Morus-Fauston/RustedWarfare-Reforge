@@ -17,8 +17,36 @@ import threading
 import time
 import uuid
 
+_TOOLS_DIR_STR = str(Path(__file__).resolve().parents[1] / 'tools')
+if _TOOLS_DIR_STR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR_STR)
+from host_memory_limits import (  # noqa: E402
+    TEST_JVM_THREAD_CAP_ARGS,
+    THROTTLE_DOWN_AVAIL_MEMORY_GIB,
+    THROTTLE_DOWN_MEMORY_LOAD_PERCENT,
+    THROTTLE_UP_AVAIL_MEMORY_GIB,
+    apply_child_process_controls,
+    default_below_normal_priority,
+    detect_memory_status,
+    detect_power_status,
+    subprocess_priority_options,
+)
+
 
 MAX_TASKS_PER_WORKER = 25
+DEFAULT_ADAPTIVE_POLL_SECONDS = 5.0
+DEFAULT_ECO_SCENARIO_WORKERS = 2
+
+
+def _default_pool_sensor():
+    mem = detect_memory_status()
+    power = detect_power_status()
+    return dict(
+        availGiB=mem.get('availGiB'),
+        memoryLoadPercent=mem.get('memoryLoadPercent'),
+        onBattery=power.get('onBattery'),
+        powerSaver=power.get('powerSaver', False),
+    )
 
 
 def session_timeout_seconds(case, timeout):
@@ -91,11 +119,9 @@ def _load_lpt_weights(repo):
 
 
 class _JsonLineSubprocessHandle:
-    def __init__(self, argv, cwd, generation):
-        options = (
-            {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
-            if os.name == 'nt' else {'start_new_session': True}
-        )
+    def __init__(self, argv, cwd, generation, *, below_normal=None, job_object=None):
+        use_below_normal = default_below_normal_priority() if below_normal is None else bool(below_normal)
+        options = subprocess_priority_options(below_normal=use_below_normal)
         self.generation = generation
         self.tasks_completed = 0
         self.responses = queue.Queue()
@@ -105,6 +131,10 @@ class _JsonLineSubprocessHandle:
             text=True, encoding='utf-8', errors='replace', bufsize=1, shell=False, **options,
         )
         self.pid = self.proc.pid
+        self.below_normal = use_below_normal
+        self.process_controls = apply_child_process_controls(
+            self.pid, job_object=job_object, below_normal=use_below_normal,
+        )
         self._stdout_thread = threading.Thread(target=self._read_stdout, daemon=True)
         self._stderr_thread = threading.Thread(target=self._read_stderr, daemon=True)
         self._stdout_thread.start()
@@ -158,12 +188,15 @@ class _JsonLineSubprocessHandle:
 
 
 class _WorkerSlot:
-    def __init__(self, slot_id, jvm_argv, py_eval_argv, cwd, max_tasks_per_worker):
+    def __init__(self, slot_id, jvm_argv, py_eval_argv, cwd, max_tasks_per_worker,
+                 *, below_normal=None, job_object=None):
         self.slot_id = slot_id
         self.jvm_argv = jvm_argv
         self.py_eval_argv = py_eval_argv
         self.cwd = cwd
         self.max_tasks_per_worker = max_tasks_per_worker
+        self.below_normal = below_normal
+        self.job_object = job_object
         self.generation = 0
         self.handle = None
         self.py_handle = None
@@ -175,7 +208,10 @@ class _WorkerSlot:
             self.handle = None
         if self.handle is None:
             self.generation += 1
-            self.handle = _JsonLineSubprocessHandle(self.jvm_argv, self.cwd, self.generation)
+            self.handle = _JsonLineSubprocessHandle(
+                self.jvm_argv, self.cwd, self.generation,
+                below_normal=self.below_normal, job_object=self.job_object,
+            )
         return self.handle
 
     def ensure_py_handle(self):
@@ -184,7 +220,10 @@ class _WorkerSlot:
             self.py_handle = None
         if self.py_handle is None:
             self.py_generation += 1
-            self.py_handle = _JsonLineSubprocessHandle(self.py_eval_argv, self.cwd, self.py_generation)
+            self.py_handle = _JsonLineSubprocessHandle(
+                self.py_eval_argv, self.cwd, self.py_generation,
+                below_normal=self.below_normal, job_object=self.job_object,
+            )
         return self.py_handle
 
     def rotate_if_needed(self):
@@ -244,13 +283,38 @@ def _exchange_json_line(handle, req, timeout):
 class PersistentScenarioWorkerPool:
     """Bounded pool of persistent JVM batch workers + GIL-isolated Python session evaluators."""
 
-    def __init__(self, repo, distribution, workers, max_tasks_per_worker=MAX_TASKS_PER_WORKER):
+    def __init__(
+        self,
+        repo,
+        distribution,
+        workers,
+        max_tasks_per_worker=MAX_TASKS_PER_WORKER,
+        *,
+        adaptive=False,
+        eco_workers=DEFAULT_ECO_SCENARIO_WORKERS,
+        poll_interval_seconds=DEFAULT_ADAPTIVE_POLL_SECONDS,
+        sensor_fn=None,
+        below_normal=None,
+        job_object=None,
+    ):
         if max_tasks_per_worker < 1:
             raise ValueError('max_tasks_per_worker must be positive')
         self.repo = Path(repo).resolve()
         self.project = self.repo / 'SimulationTest'
         self.distribution = Path(distribution).resolve()
-        self.workers = workers
+        self.workers = int(workers)
+        self.base_workers = int(workers)
+        self.eco_workers = min(self.base_workers, max(1, int(eco_workers)))
+        self.effective_limit = self.base_workers
+        self.min_effective_limit = self.base_workers
+        self.active_in_flight = 0
+        self.throttle_down_count = 0
+        self.throttle_up_count = 0
+        self._low_mem_streak = 0
+        self._recover_streak = 0
+        self._adaptive = bool(adaptive) and (self.base_workers > self.eco_workers)
+        self._poll_interval = max(0.05, float(poll_interval_seconds))
+        self._sensor_fn = sensor_fn or _default_pool_sensor
         self.max_tasks_per_worker = max_tasks_per_worker
         self.java_bin = _resolve_java_executable()
         lib_wildcard = str(self.distribution / 'lib' / '*')
@@ -265,6 +329,7 @@ class PersistentScenarioWorkerPool:
             '-XX:MaxDirectMemorySize=32m',
             '-XX:MaxHeapFreeRatio=35',
             '-XX:MinHeapFreeRatio=15',
+            *TEST_JVM_THREAD_CAP_ARGS,
             '-Dfile.encoding=UTF-8',
             '-Dstdout.encoding=UTF-8',
             '-Dstderr.encoding=UTF-8',
@@ -282,8 +347,11 @@ class PersistentScenarioWorkerPool:
         comp_file = self.project / 'tools/platform_scenario.py'
         self.precomputed_comparator_sha256 = _sha256_file(comp_file) if comp_file.is_file() else None
         self._slots = [
-            _WorkerSlot(i, self.jvm_argv, self.py_eval_argv, self.project, max_tasks_per_worker)
-            for i in range(workers)
+            _WorkerSlot(
+                i, self.jvm_argv, self.py_eval_argv, self.project, max_tasks_per_worker,
+                below_normal=below_normal, job_object=job_object,
+            )
+            for i in range(self.base_workers)
         ]
         self._slot_lock = threading.Lock()
         self._free_slots = deque(self._slots)
@@ -291,10 +359,95 @@ class PersistentScenarioWorkerPool:
         self._waiter_seq = itertools.count()
         self._closed = False
         self._close_lock = threading.Lock()
+        self._monitor_stop = threading.Event()
+        self._monitor_thread = None
+        if self._adaptive:
+            self._monitor_thread = threading.Thread(
+                target=self._monitor_loop, name='scenario-pool-adaptive-monitor', daemon=True,
+            )
+            self._monitor_thread.start()
+
+    def _monitor_loop(self):
+        while not self._monitor_stop.wait(self._poll_interval):
+            try:
+                self.poll_once()
+            except Exception:
+                pass
+
+    def _dispatch_waiters_locked(self):
+        while self._waiters and self._free_slots and self.active_in_flight < self.effective_limit:
+            _, _, evt, holder = heapq.heappop(self._waiters)
+            holder[0] = self._free_slots.popleft()
+            self.active_in_flight += 1
+            evt.set()
+
+    def poll_once(self):
+        """Sample live host sensors and smoothly shrink/recover effective dispatch slots."""
+        sample = self._sensor_fn() or {}
+        on_battery = sample.get('onBattery') is True
+        power_saver = bool(sample.get('powerSaver', False))
+        avail_gib = sample.get('availGiB')
+        mem_load = sample.get('memoryLoadPercent')
+
+        low_mem = (
+            (avail_gib is not None and avail_gib < THROTTLE_DOWN_AVAIL_MEMORY_GIB)
+            or (mem_load is not None and mem_load >= THROTTLE_DOWN_MEMORY_LOAD_PERCENT)
+        )
+        healthy_mem = (
+            (avail_gib is None or avail_gib >= THROTTLE_UP_AVAIL_MEMORY_GIB)
+            and (mem_load is None or mem_load < THROTTLE_DOWN_MEMORY_LOAD_PERCENT)
+        )
+
+        with self._slot_lock:
+            if on_battery or power_saver:
+                self._low_mem_streak = 0
+                self._recover_streak = 0
+                if self.effective_limit > self.eco_workers:
+                    self.effective_limit = self.eco_workers
+                    self.min_effective_limit = min(self.min_effective_limit, self.effective_limit)
+                    self.throttle_down_count += 1
+                return self.effective_limit
+
+            if low_mem:
+                self._low_mem_streak += 1
+                self._recover_streak = 0
+                if self._low_mem_streak >= 2 and self.effective_limit > self.eco_workers:
+                    self.effective_limit = self.eco_workers
+                    self.min_effective_limit = min(self.min_effective_limit, self.effective_limit)
+                    self.throttle_down_count += 1
+                return self.effective_limit
+
+            self._low_mem_streak = 0
+            if self.effective_limit < self.base_workers:
+                if healthy_mem:
+                    self._recover_streak += 1
+                    if self._recover_streak >= 3:
+                        self.effective_limit = self.base_workers
+                        self.throttle_up_count += 1
+                        self._recover_streak = 0
+                        self._dispatch_waiters_locked()
+                else:
+                    self._recover_streak = 0
+            else:
+                self._recover_streak = 0
+            return self.effective_limit
+
+    def adaptive_stats(self):
+        with self._slot_lock:
+            return dict(
+                enabled=self._adaptive,
+                baseWorkers=self.base_workers,
+                ecoWorkers=self.eco_workers,
+                currentEffectiveWorkers=self.effective_limit,
+                minEffectiveWorkers=self.min_effective_limit,
+                throttleDownCount=self.throttle_down_count,
+                throttleUpCount=self.throttle_up_count,
+            )
 
     def _acquire_slot(self, priority=0.0):
         with self._slot_lock:
-            if self._free_slots and not self._waiters:
+            if self._free_slots and not self._waiters and self.active_in_flight < self.effective_limit:
+                self.active_in_flight += 1
                 return self._free_slots.popleft()
             evt = threading.Event()
             holder = [None]
@@ -304,12 +457,9 @@ class PersistentScenarioWorkerPool:
 
     def _release_slot(self, slot):
         with self._slot_lock:
-            if self._waiters:
-                _, _, evt, holder = heapq.heappop(self._waiters)
-                holder[0] = slot
-                evt.set()
-            else:
-                self._free_slots.append(slot)
+            self.active_in_flight = max(0, self.active_in_flight - 1)
+            self._free_slots.append(slot)
+            self._dispatch_waiters_locked()
 
     def __enter__(self):
         return self
@@ -322,6 +472,9 @@ class PersistentScenarioWorkerPool:
             if self._closed:
                 return
             self._closed = True
+            self._monitor_stop.set()
+            if self._monitor_thread is not None and self._monitor_thread.is_alive():
+                self._monitor_thread.join(timeout=2.0)
             for slot in self._slots:
                 slot.close()
 
@@ -601,7 +754,7 @@ def _compute_dispatch_order(repo, cases, workers, use_lpt):
 
 def run_scenarios(repo, output, cases, distribution, workers, timeout, admit, execute_command, *,
                   use_worker_pool=None, max_tasks_per_worker=MAX_TASKS_PER_WORKER,
-                  shared_worker_pool=None):
+                  shared_worker_pool=None, adaptive=False):
     started = time.monotonic()
     rows = [dict(id=c['id'], kind=c['kind'], status='not-started', commands=[]) for c in cases]
     result = dict(schemaVersion=1, status='execution-failed', requestedWorkers=workers,
@@ -646,16 +799,20 @@ def run_scenarios(repo, output, cases, distribution, workers, timeout, admit, ex
     launcher = distribution/'bin'/('simulation-test.bat' if os.name == 'nt' else 'simulation-test')
     cli = [str(launcher)] if os.name == 'nt' else ['sh', str(launcher)]
     owns_pool = False
+    worker_pool = None
+    enable_pool = (
+        False if shared_worker_pool is not None else
+        (_can_use_persistent_pool(distribution, execute_command) if use_worker_pool is None else bool(use_worker_pool))
+    )
+    will_use_pool = (shared_worker_pool is not None) or (enable_pool and bool(cases))
+    dispatch_order, case_weights = _compute_dispatch_order(repo, cases, workers, use_lpt=will_use_pool)
     if shared_worker_pool is not None:
         worker_pool = shared_worker_pool
-    else:
-        enable_pool = _can_use_persistent_pool(distribution, execute_command) if use_worker_pool is None else bool(use_worker_pool)
-        if enable_pool and cases:
-            worker_pool = PersistentScenarioWorkerPool(repo, distribution, workers, max_tasks_per_worker=max_tasks_per_worker)
-            owns_pool = True
-        else:
-            worker_pool = None
-    dispatch_order, case_weights = _compute_dispatch_order(repo, cases, workers, use_lpt=(worker_pool is not None))
+    elif enable_pool and cases:
+        worker_pool = PersistentScenarioWorkerPool(
+            repo, distribution, workers, max_tasks_per_worker=max_tasks_per_worker, adaptive=adaptive,
+        )
+        owns_pool = True
 
     def work(index):
         nonlocal active
@@ -760,7 +917,7 @@ def run_scenarios(repo, output, cases, distribution, workers, timeout, admit, ex
                     java = _resolve_java_executable()
                     assertions_out = output/(case['id']+'-assertions')
                     assertions_argv = [
-                        java, '-Xmx512m', '-cp', classpath,
+                        java, '-Xmx512m', *TEST_JVM_THREAD_CAP_ARGS, '-cp', classpath,
                         'com.rustedwarfare.reforge.testing.PublicArchiveAssertionsKt', case['archiveAssertions'],
                         str(scenario_file), str(contract_file), str(batches[0]), str(assertions_out),
                     ]
@@ -787,7 +944,8 @@ def run_scenarios(repo, output, cases, distribution, workers, timeout, admit, ex
         cursor, running = 0, {}
         with ThreadPoolExecutor(max_workers=workers) as pool:
             while running or (cursor < len(dispatch_order) and not stopped.is_set()):
-                while cursor < len(dispatch_order) and len(running) < workers and not stopped.is_set():
+                dispatch_cap = getattr(worker_pool, 'effective_limit', workers) if worker_pool is not None else workers
+                while cursor < len(dispatch_order) and len(running) < dispatch_cap and not stopped.is_set():
                     target_index = dispatch_order[cursor]
                     try:
                         admit(cases[target_index])
@@ -799,12 +957,15 @@ def run_scenarios(repo, output, cases, distribution, workers, timeout, admit, ex
                             break
                         running[pool.submit(work, target_index)] = target_index
                         cursor += 1
+                    dispatch_cap = getattr(worker_pool, 'effective_limit', workers) if worker_pool is not None else workers
                 if running:
                     done, _ = wait(running, return_when=FIRST_COMPLETED)
                     for future in done:
                         future.result()
                         del running[future]
     finally:
+        if worker_pool is not None and hasattr(worker_pool, 'adaptive_stats'):
+            result['adaptiveThrottling'] = worker_pool.adaptive_stats()
         if owns_pool and worker_pool is not None:
             worker_pool.close()
     result['status'] = 'passed' if all(r['status'] == 'passed' for r in rows) else 'execution-failed'

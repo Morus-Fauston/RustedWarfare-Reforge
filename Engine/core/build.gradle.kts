@@ -24,24 +24,51 @@ dependencies {
 tasks.test {
     useJUnitPlatform()
     maxHeapSize = "768m"
-    jvmArgs("-XX:MaxMetaspaceSize=160m", "-XX:ReservedCodeCacheSize=160m")
+    jvmArgs(
+        "-XX:MaxMetaspaceSize=160m",
+        "-XX:ReservedCodeCacheSize=160m",
+        "-XX:ActiveProcessorCount=2",
+        "-XX:ParallelGCThreads=2",
+        "-XX:ConcGCThreads=1",
+        "-XX:CICompilerCount=2",
+    )
+    val isCloudCi = providers.environmentVariable("GITHUB_ACTIONS").orNull == "true"
+    val osBean = ManagementFactory.getOperatingSystemMXBean() as? com.sun.management.OperatingSystemMXBean
     val hostMemoryGiB: Double? = run {
         val override = providers.systemProperty("reforge.host.memory.gib").orNull
             ?: providers.environmentVariable("REFORGE_HOST_MEMORY_GIB").orNull
         override?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
-            ?: (ManagementFactory.getOperatingSystemMXBean()
-                as? com.sun.management.OperatingSystemMXBean)
-                ?.totalMemorySize
-                ?.takeIf { it > 0L }
-                ?.let { it / (1024.0 * 1024.0 * 1024.0) }
+            ?: osBean?.totalMemorySize?.takeIf { it > 0L }?.let { it / (1024.0 * 1024.0 * 1024.0) }
     }
-    val memCap = when {
-        hostMemoryGiB != null && hostMemoryGiB <= 12.0 -> 1
-        hostMemoryGiB != null && hostMemoryGiB <= 18.0 -> 2
-        hostMemoryGiB != null && hostMemoryGiB < 28.0 -> 4
-        else -> 8
+    val availMemoryGiB: Double? = run {
+        val override = providers.systemProperty("reforge.host.avail.memory.gib").orNull
+            ?: providers.environmentVariable("REFORGE_HOST_AVAIL_MEMORY_GIB").orNull
+        override?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+            ?: osBean?.freeMemorySize?.takeIf { it >= 0L }?.let { it / (1024.0 * 1024.0 * 1024.0) }
     }
-    val defaultForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, memCap)
+    val requestedIntensity = (
+        providers.gradleProperty("reforge.test.intensity").orNull
+            ?: providers.systemProperty("reforge.test.intensity").orNull
+            ?: providers.environmentVariable("REFORGE_TEST_INTENSITY").orNull
+            ?: "auto"
+        ).trim().lowercase()
+    fun truthy(v: String?) = v?.trim()?.lowercase() in setOf("1", "true", "yes", "on")
+    val effectiveIntensity = when {
+        isCloudCi -> "cloud"
+        requestedIntensity in setOf("eco", "balanced", "full") -> requestedIntensity
+        truthy(providers.environmentVariable("REFORGE_HOST_ON_BATTERY").orNull) ||
+            truthy(providers.environmentVariable("REFORGE_HOST_POWER_SAVER").orNull) -> "eco"
+        hostMemoryGiB != null && hostMemoryGiB <= 16.0 -> "eco"
+        availMemoryGiB != null && availMemoryGiB < 8.0 -> "eco"
+        else -> "balanced"
+    }
+    val intensityCap = when (effectiveIntensity) {
+        "cloud" -> 1
+        "eco" -> if (hostMemoryGiB != null && hostMemoryGiB <= 12.0) 1 else 2
+        "full" -> if (hostMemoryGiB != null && hostMemoryGiB < 28.0) 3 else 4
+        else -> 2
+    }
+    val defaultForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, intensityCap)
     val configuredForks = providers.gradleProperty("core.test.maxParallelForks")
         .orElse(providers.systemProperty("core.test.maxParallelForks"))
         .map { it.toInt().coerceAtLeast(1) }

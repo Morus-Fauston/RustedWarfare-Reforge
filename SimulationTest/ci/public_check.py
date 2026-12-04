@@ -294,17 +294,25 @@ from host_memory_limits import (  # noqa: E402
     MAX_LOCAL_TEST_JVMS,
     _MODULE_FORK_PRIORITY,
     allocate_module_test_forks,
+    cpu_cap_context,
     detect_total_memory_gib,
+    intensity_plan_summary,
     memory_concurrency_limits,
+    parse_test_intensity,
+    resolve_test_intensity,
 )
 
 
-def default_test_forks(*, cloud=None, cpu_count=None, memory_gib=None):
+def default_test_forks(*, cloud=None, cpu_count=None, memory_gib=None, intensity=None,
+                       avail_memory_gib=None, on_battery=None, power_saver=None):
     is_cloud = (os.environ.get('GITHUB_ACTIONS') == 'true') if cloud is None else bool(cloud)
     cores = (os.cpu_count() or 2) if cpu_count is None else cpu_count
     if is_cloud or cores <= 4:
         return 1
-    limits = memory_concurrency_limits(memory_gib, cloud=is_cloud)
+    limits = memory_concurrency_limits(
+        memory_gib, cloud=is_cloud, intensity=intensity,
+        avail_memory_gib=avail_memory_gib, on_battery=on_battery, power_saver=power_saver,
+    )
     if cores >= 16:
         cpu_forks = 4
     elif cores >= 12:
@@ -316,23 +324,35 @@ def default_test_forks(*, cloud=None, cpu_count=None, memory_gib=None):
     return min(cpu_forks, limits['maxTestForks'])
 
 
-def default_build_workers(explicit_workers=None, *, cloud=None, cpu_count=None, memory_gib=None):
+def default_build_workers(explicit_workers=None, *, cloud=None, cpu_count=None, memory_gib=None, intensity=None,
+                          avail_memory_gib=None, on_battery=None, power_saver=None):
     if explicit_workers is not None:
         return gradle_workers(explicit_workers)
     is_cloud = (os.environ.get('GITHUB_ACTIONS') == 'true') if cloud is None else bool(cloud)
     cores = (os.cpu_count() or 2) if cpu_count is None else cpu_count
-    limits = memory_concurrency_limits(memory_gib, cloud=is_cloud)
+    limits = memory_concurrency_limits(
+        memory_gib, cloud=is_cloud, intensity=intensity,
+        avail_memory_gib=avail_memory_gib, on_battery=on_battery, power_saver=power_saver,
+    )
     return min(limits['maxBuildWorkers'], max(1, cores // 2))
 
 
-def test_concurrency(tests, forks=None, workers=None, *, cloud=None, cpu_count=None, memory_gib=None):
+def test_concurrency(tests, forks=None, workers=None, *, cloud=None, cpu_count=None, memory_gib=None,
+                     intensity=None, avail_memory_gib=None, on_battery=None, power_saver=None):
     is_cloud = (os.environ.get('GITHUB_ACTIONS') == 'true') if cloud is None else bool(cloud)
     cores = (os.cpu_count() or 2) if cpu_count is None else cpu_count
-    limits = memory_concurrency_limits(memory_gib, cloud=is_cloud)
-    effective_forks = (
-        default_test_forks(cloud=is_cloud, cpu_count=cores, memory_gib=limits['memoryGiB'])
-        if forks is None else test_forks(forks)
+    limits = resolve_test_intensity(
+        requested=intensity, cloud=is_cloud, memory_gib=memory_gib,
+        avail_memory_gib=avail_memory_gib, on_battery=on_battery, power_saver=power_saver,
     )
+    if forks is None:
+        if is_cloud or cores <= 4:
+            effective_forks = 1
+        else:
+            cpu_forks = 4 if cores >= 16 else (3 if cores >= 12 else (2 if cores >= 6 else 1))
+            effective_forks = min(cpu_forks, limits['maxTestForks'])
+    else:
+        effective_forks = test_forks(forks)
     if workers is not None:
         max_workers = gradle_workers(workers)
     elif is_cloud or cores <= 4 or effective_forks == 1:
@@ -367,6 +387,7 @@ def test_concurrency(tests, forks=None, workers=None, *, cloud=None, cpu_count=N
         memoryTier=limits['tier'],
         hostMemoryGiB=limits['memoryGiB'],
         maxResidentJvms=max_resident,
+        intensityProfile=intensity_plan_summary(limits),
         modules=module_entries,
     )
 
@@ -467,7 +488,7 @@ def plan_suite(repo, name, kind, public_sources=None):
 
 
 def build_shared_distribution(repo, output, source, command_timeout_seconds=600, preparation_plan=None, forks=1, *,
-                              kind=None, workers_gradle=None, source_meta=None):
+                              kind=None, workers_gradle=None, source_meta=None, intensity=None):
     """Pin one batch's package and, for PR, its compiled test inputs; never test results."""
     from public_distribution import (
         seal, verify_fast, toolchain_identity, artifact_identities,
@@ -477,10 +498,13 @@ def build_shared_distribution(repo, output, source, command_timeout_seconds=600,
     started = time.monotonic()
     project = repo/'SimulationTest'
     wrapper = [str(project/'gradlew.bat')] if os.name == 'nt' else ['sh', str(project/'gradlew')]
-    effective_forks = default_test_forks() if forks is None else test_forks(forks)
-    build_workers = default_build_workers(workers_gradle)
+    profile = resolve_test_intensity(requested=intensity)
+    effective_forks = default_test_forks(intensity=intensity) if forks is None else test_forks(forks)
+    build_workers = default_build_workers(workers_gradle, intensity=intensity)
     daemon_flag = '--no-daemon' if os.environ.get('GITHUB_ACTIONS') == 'true' else '--daemon'
-    argv = wrapper + [':installDist', daemon_flag, '--console=plain', '--max-workers='+str(build_workers), '--rerun-tasks']
+    intensity_prop = '-Preforge.test.intensity=' + profile['effective']
+    argv = wrapper + [':installDist', daemon_flag, '--console=plain', '--max-workers='+str(build_workers),
+                      intensity_prop, '--rerun-tasks']
     preparation = None
     kind = 'pr' if preparation_plan is not None else (kind or 'long')
     if preparation_plan is not None:
@@ -491,8 +515,8 @@ def build_shared_distribution(repo, output, source, command_timeout_seconds=600,
                        testForks=effective_forks, gradleWorkers=build_workers)
         (output/'selection.json').write_text(json.dumps(control), encoding='utf8')
         argv = wrapper + [':publicPreparation', '--daemon', '--console=plain', '--max-workers='+str(build_workers),
-            '--rerun-tasks', '--no-build-cache', '--init-script', str(project/'ci/development_tests.gradle'),
-            '-Ddevelopment.selection='+str(output/'selection.json')]
+            intensity_prop, '--rerun-tasks', '--no-build-cache', '--init-script',
+            str(project/'ci/development_tests.gradle'), '-Ddevelopment.selection='+str(output/'selection.json')]
     result = dict(status='execution-failed', argv=argv, exitCode=None)
     try:
         initial_toolchain = toolchain_identity()
@@ -541,9 +565,11 @@ def build_shared_distribution(repo, output, source, command_timeout_seconds=600,
 
 def run(repo, output, plan, prepared_distribution=None, command_timeout_seconds=600, forks=None, workers=2,
         *, scenarios_only=False, lock_wait=1800, workers_gradle=None, pinned_source=None,
-        shared_worker_pool=None, lock_held=False, log_stream=None):
+        shared_worker_pool=None, lock_held=False, log_stream=None, intensity=None):
     output.mkdir(parents=True, exist_ok=False)
-    concurrency = test_concurrency(plan['tests'], forks, workers_gradle)
+    profile = resolve_test_intensity(requested=intensity)
+    locked_intensity = profile['requested'] if profile['effective'] == 'cloud' else profile['effective']
+    concurrency = test_concurrency(plan['tests'], forks, workers_gradle, intensity=locked_intensity)
     effective_forks = concurrency['requested']
     effective_gradle_workers = concurrency['maxWorkers']
     if pinned_source is not None:
@@ -560,6 +586,9 @@ def run(repo, output, plan, prepared_distribution=None, command_timeout_seconds=
                   cloudRun=False, source=initial, commands=[], coverage=[],
                   exclusions=['original-compatibility', 'platform-input', 'historical-snapshot-reexecution'],
                   commandTimeoutSeconds=command_timeout_seconds,
+                  intensityProfile=intensity_plan_summary(profile),
+                  cpuCapApplied=False,
+                  cpuCapReason='not-started',
                   testConcurrency=concurrency, scenarioConcurrency=scenario_concurrency(workers))
     if scenarios_only:
         if prepared_distribution is None:
@@ -658,117 +687,125 @@ def run(repo, output, plan, prepared_distribution=None, command_timeout_seconds=
         from workflow import resources
         from public_distribution import digest, package_files, package_metadata_snapshot, read_receipt, verify, verify_members
         lock_names = ['host:heavy-verification', 'build:'+str(repo/'Engine'), 'build:'+str(repo/'SimulationTest')]
-        with (nullcontext() if lock_held else resources(lock_names, wait_seconds=lock_wait)):
-            project = repo / 'SimulationTest'
-            if prepared_distribution is not None:
-                if plan['kind'] not in ('pr', 'mechanism', 'short', 'long') or plan['inputScope'] != 'public':
-                    raise ValueError('A prepared package requires its exact public PR, short or long selection')
-                distribution = admit_initial()
-                result['preparedDistribution'] = dict(receipt=str(prepared_distribution[0]), sha256=prepared_distribution[1])
-            wrapper = [str(project / 'gradlew.bat')] if os.name == 'nt' else ['sh', str(project / 'gradlew')]
-            common = ['--no-daemon', '--console=plain', '--max-workers='+str(effective_gradle_workers), '--rerun-tasks']
-            if plan['fixture']:
-                common += ['-Dpublic.inputs.dir=' + str(project / 'public' / plan['fixture'])]
-            if plan['tests'] and not scenarios_only:
+        with cpu_cap_context(profile['cpuCapPercent']) as cpu_job:
+            result['cpuCapApplied'] = bool(cpu_job.applied)
+            result['cpuCapReason'] = cpu_job.reason
+            with (nullcontext() if lock_held else resources(lock_names, wait_seconds=lock_wait)):
+                project = repo / 'SimulationTest'
+                if prepared_distribution is not None:
+                    if plan['kind'] not in ('pr', 'mechanism', 'short', 'long') or plan['inputScope'] != 'public':
+                        raise ValueError('A prepared package requires its exact public PR, short or long selection')
+                    distribution = admit_initial()
+                    result['preparedDistribution'] = dict(receipt=str(prepared_distribution[0]), sha256=prepared_distribution[1])
+                wrapper = [str(project / 'gradlew.bat')] if os.name == 'nt' else ['sh', str(project / 'gradlew')]
+                common = ['--no-daemon', '--console=plain', '--max-workers='+str(effective_gradle_workers),
+                          '-Preforge.test.intensity='+profile['effective'], '--rerun-tasks']
+                if plan['fixture']:
+                    common += ['-Dpublic.inputs.dir=' + str(project / 'public' / plan['fixture'])]
+                if plan['tests'] and not scenarios_only:
+                    if prepared_distribution is not None:
+                        admit()
+                    from development_check import execute_test_group
+                    executed = execute_test_group(repo, output/'test-execution',
+                        dict(fixture=plan['fixture'], tests=plan['tests'], suites=[plan['suiteId']]),
+                        prepared_distribution is None, effective_forks, package=prepared_distribution is None,
+                        timeout=command_timeout_seconds, gradle_workers=effective_gradle_workers,
+                        intensity=locked_intensity)
+                    result['testExecution'] = executed
+                    process = executed['command']
+                    result['commands'].append(dict(name='tests-and-package' if prepared_distribution is None else 'current-tests',
+                        argv=process['argv'], exitCode=process['exitCode'], elapsedSeconds=process['elapsedSeconds'],
+                        receipt='test-execution/command/result.json', firstError=process['firstError']))
+                    result['coverage'] = executed['tests'].get('coverage', [])
+                    if not process['passed'] or executed['tests']['status'] != 'passed':
+                        raise RuntimeError('Current test execution or packaging did not pass')
+                    if prepared_distribution is not None:
+                        admit()
+                        test_tasks = {MODULES[m][0] for m in plan['tests']}
+                        if any(r.get('didWork') for r in executed['tests']['tasks'] if r['task'] not in test_tasks):
+                            raise RuntimeError('Prepared compilation or packaging executed again')
+                        result['preparationReused'] = True
+                elif prepared_distribution is None:
+                    command('tests-and-package', wrapper + [':installDist'] + common, project)
+                if prepared_distribution is None:
+                    distribution = project/'build/install/simulation-test'
+                    fixed_files = measure_check('package', lambda: package_files(distribution)) if plan['scenarios'] else None
+            result['pythonCoverage'] = []
+            for index, relative in enumerate([] if scenarios_only else plan.get('pythonTests', [])):
+                name = 'python-' + str(index) + '-' + Path(relative).stem
+                summary = output / (name + '.json')
+                command(name, [sys.executable, '-B', str(project/'ci/python_check.py'),
+                              '--test', str(repo/relative), '--output', str(summary)], repo)
+                measured = json.loads(summary.read_text(encoding='utf8'))
+                if (measured['status'] != 'passed' or measured['tests'] < 1 or
+                        any(measured[k] for k in ['failures', 'errors', 'skipped']) or not measured['sourceUnchanged']):
+                    raise RuntimeError('Python mechanism evidence is incomplete: ' + relative)
+                result['pythonCoverage'].append(dict(path=relative, result=name+'.json', **measured))
+            from public_scenarios import run_scenarios
+            with (nullcontext() if lock_held else resources(lock_names, wait_seconds=lock_wait)):
+                # Verify package member bytes once on the first scenario admission inside run_scenarios
+                # (preserving scenario-execution.json pre-dispatch failure receipts), then use fast
+                # metadata snapshots + exact per-scenario input SHA-256 across remaining scenarios.
                 if prepared_distribution is not None:
                     admit()
-                from development_check import execute_test_group
-                executed = execute_test_group(repo, output/'test-execution',
-                    dict(fixture=plan['fixture'], tests=plan['tests'], suites=[plan['suiteId']]),
-                    prepared_distribution is None, effective_forks, package=prepared_distribution is None,
-                    timeout=command_timeout_seconds, gradle_workers=effective_gradle_workers)
-                result['testExecution'] = executed
-                process = executed['command']
-                result['commands'].append(dict(name='tests-and-package' if prepared_distribution is None else 'current-tests',
-                    argv=process['argv'], exitCode=process['exitCode'], elapsedSeconds=process['elapsedSeconds'],
-                    receipt='test-execution/command/result.json', firstError=process['firstError']))
-                result['coverage'] = executed['tests'].get('coverage', [])
-                if not process['passed'] or executed['tests']['status'] != 'passed':
-                    raise RuntimeError('Current test execution or packaging did not pass')
-                if prepared_distribution is not None:
-                    admit()
-                    test_tasks = {MODULES[m][0] for m in plan['tests']}
-                    if any(r.get('didWork') for r in executed['tests']['tasks'] if r['task'] not in test_tasks):
-                        raise RuntimeError('Prepared compilation or packaging executed again')
-                    result['preparationReused'] = True
-            elif prepared_distribution is None:
-                command('tests-and-package', wrapper + [':installDist'] + common, project)
-            if prepared_distribution is None:
-                distribution = project/'build/install/simulation-test'
-                fixed_files = measure_check('package', lambda: package_files(distribution)) if plan['scenarios'] else None
-        result['pythonCoverage'] = []
-        for index, relative in enumerate([] if scenarios_only else plan.get('pythonTests', [])):
-            name = 'python-' + str(index) + '-' + Path(relative).stem
-            summary = output / (name + '.json')
-            command(name, [sys.executable, '-B', str(project/'ci/python_check.py'),
-                          '--test', str(repo/relative), '--output', str(summary)], repo)
-            measured = json.loads(summary.read_text(encoding='utf8'))
-            if (measured['status'] != 'passed' or measured['tests'] < 1 or
-                    any(measured[k] for k in ['failures', 'errors', 'skipped']) or not measured['sourceUnchanged']):
-                raise RuntimeError('Python mechanism evidence is incomplete: ' + relative)
-            result['pythonCoverage'].append(dict(path=relative, result=name+'.json', **measured))
-        from public_scenarios import run_scenarios
-        with (nullcontext() if lock_held else resources(lock_names, wait_seconds=lock_wait)):
-            # Verify package member bytes once on the first scenario admission inside run_scenarios
-            # (preserving scenario-execution.json pre-dispatch failure receipts), then use fast
-            # metadata snapshots + exact per-scenario input SHA-256 across remaining scenarios.
-            if prepared_distribution is not None:
-                admit()
-            scenario_package_state = {'checked_bytes': False, 'package_meta': None}
+                scenario_package_state = {'checked_bytes': False, 'package_meta': None}
 
-            expected_source = {row['path']: row['sha256'] for row in initial}
+                expected_source = {row['path']: row['sha256'] for row in initial}
 
-            def verify_scenario_inputs(case):
-                verify_scenario_sources(repo, case, expected_source)
-                with check_lock:
-                    first_package_check = not scenario_package_state['checked_bytes']
-                    if first_package_check:
-                        if prepared_distribution is not None:
-                            scenario_pin = read_receipt(*prepared_distribution, initial,
-                                kind=dist_kind, plan=plan, repo=repo)
-                            verify_members(prepared_distribution[0], scenario_pin)
-                        elif package_files(distribution) != fixed_files:
-                            raise ValueError('Scenario distribution changed during verification')
-                        scenario_package_state['package_meta'] = package_metadata_snapshot(distribution)
-                        scenario_package_state['checked_bytes'] = True
-                        return
-                    expected_pkg_meta = scenario_package_state['package_meta']
-                if prepared_distribution is not None:
-                    receipt_file = Path(prepared_distribution[0])
-                    if receipt_file.is_symlink() or not receipt_file.is_file() or digest(receipt_file) != prepared_distribution[1]:
-                        raise ValueError('Fixed distribution receipt changed')
-                    if package_metadata_snapshot(distribution) != expected_pkg_meta:
-                        raise ValueError('Fixed distribution members or dependency bytes changed')
-                elif package_metadata_snapshot(distribution) != expected_pkg_meta:
-                    raise ValueError('Scenario distribution changed during verification')
+                def verify_scenario_inputs(case):
+                    verify_scenario_sources(repo, case, expected_source)
+                    with check_lock:
+                        first_package_check = not scenario_package_state['checked_bytes']
+                        if first_package_check:
+                            if prepared_distribution is not None:
+                                scenario_pin = read_receipt(*prepared_distribution, initial,
+                                    kind=dist_kind, plan=plan, repo=repo)
+                                verify_members(prepared_distribution[0], scenario_pin)
+                            elif package_files(distribution) != fixed_files:
+                                raise ValueError('Scenario distribution changed during verification')
+                            scenario_package_state['package_meta'] = package_metadata_snapshot(distribution)
+                            scenario_package_state['checked_bytes'] = True
+                            return
+                        expected_pkg_meta = scenario_package_state['package_meta']
+                    if prepared_distribution is not None:
+                        receipt_file = Path(prepared_distribution[0])
+                        if receipt_file.is_symlink() or not receipt_file.is_file() or digest(receipt_file) != prepared_distribution[1]:
+                            raise ValueError('Fixed distribution receipt changed')
+                        if package_metadata_snapshot(distribution) != expected_pkg_meta:
+                            raise ValueError('Fixed distribution members or dependency bytes changed')
+                    elif package_metadata_snapshot(distribution) != expected_pkg_meta:
+                        raise ValueError('Scenario distribution changed during verification')
 
-            scenarios = run_scenarios(repo, output, plan['scenarios'], distribution, workers,
-                command_timeout_seconds, lambda case: measure_check('scenario', lambda: verify_scenario_inputs(case)),
-                execute_command, shared_worker_pool=shared_worker_pool)
-            result['scenarioExecution'] = scenarios
-            result['commands'].extend(c for item in scenarios['items'] for c in item['commands'])
-            archives = [item['archive'] for item in scenarios['items'] if item['status'] == 'passed']
-            result['archives'] = archives
-            if scenarios['status'] != 'passed':
-                raise RuntimeError('Scenario execution failed: '+str(scenarios['firstError']))
-            if pinned_source is not None:
-                measure_check('final-source', verify_source_fast)
-                if prepared_distribution is not None:
-                    admit()
-            else:
-                measure_check('final-source', verify_source_full)
-                if prepared_distribution is not None:
-                    measure_check('final-preparation', lambda: verify(
-                        prepared_distribution[0], prepared_distribution[1], initial,
-                        kind=dist_kind, plan=plan, repo=repo))
-                elif fixed_files is not None:
-                    def _verify_final_package():
-                        if package_files(distribution) != fixed_files:
-                            raise ValueError('Scenario distribution changed during verification')
-                    measure_check('final-package', _verify_final_package)
-        result.update(status='passed', archives=archives)
-        if plan['suiteId'] == 'public-pr-first-loop' and archives:
-            result['shortArchive'] = archives[0]['path']
+                scenarios = run_scenarios(repo, output, plan['scenarios'], distribution, workers,
+                    command_timeout_seconds, lambda case: measure_check('scenario', lambda: verify_scenario_inputs(case)),
+                    execute_command, shared_worker_pool=shared_worker_pool,
+                    adaptive=(profile['requested'] == 'auto' and profile['effective'] != 'cloud'))
+                result['scenarioExecution'] = scenarios
+                result['commands'].extend(c for item in scenarios['items'] for c in item['commands'])
+                archives = [item['archive'] for item in scenarios['items'] if item['status'] == 'passed']
+                result['archives'] = archives
+                if scenarios['status'] != 'passed':
+                    raise RuntimeError('Scenario execution failed: '+str(scenarios['firstError']))
+                if pinned_source is not None:
+                    measure_check('final-source', verify_source_fast)
+                    if prepared_distribution is not None:
+                        admit()
+                else:
+                    measure_check('final-source', verify_source_full)
+                    if prepared_distribution is not None:
+                        measure_check('final-preparation', lambda: verify(
+                            prepared_distribution[0], prepared_distribution[1], initial,
+                            kind=dist_kind, plan=plan, repo=repo))
+                    elif fixed_files is not None:
+                        def _verify_final_package():
+                            if package_files(distribution) != fixed_files:
+                                raise ValueError('Scenario distribution changed during verification')
+                        measure_check('final-package', _verify_final_package)
+            result['cpuCapApplied'] = bool(cpu_job.applied)
+            result['cpuCapReason'] = cpu_job.reason
+            result.update(status='passed', archives=archives)
+            if plan['suiteId'] == 'public-pr-first-loop' and archives:
+                result['shortArchive'] = archives[0]['path']
     except Exception as error:
         result['error'] = str(error)
     result['identityChecks'] = measured_checks
@@ -788,6 +825,8 @@ def main():
     parser.add_argument('--list', action='store_true', help='Print fixed plan without building or creating evidence')
     parser.add_argument('--test-forks', type=test_forks, default=None, help='Bound independent test JVMs: 1, 2, 3, 4 or 8; PC stays serial')
     parser.add_argument('--gradle-workers', type=gradle_workers, default=None, help='Bound Gradle max workers independently (1..16)')
+    parser.add_argument('--intensity', type=parse_test_intensity, default=None,
+                        help='Adaptive test intensity profile: eco, balanced, full or auto')
     parser.add_argument('--scenario-workers', type=scenario_workers, default=2, help='Bound independent headless scenarios after tests: 1, 2, 4, 6 or 8')
     parser.add_argument('--command-timeout',type=command_timeout,default=600,
                         help='Explicit per-command seconds, at most 3600; default 600. Selection is unchanged.')
@@ -801,7 +840,8 @@ def main():
     except (ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
     if args.list:
-        print(json.dumps(dict(plan, testConcurrency=test_concurrency(plan['tests'], args.test_forks, args.gradle_workers),
+        tc = test_concurrency(plan['tests'], args.test_forks, args.gradle_workers, intensity=args.intensity)
+        print(json.dumps(dict(plan, intensityProfile=tc['intensityProfile'], testConcurrency=tc,
                              scenarioConcurrency=scenario_concurrency(args.scenario_workers))))
         return 0
     if bool(args.distribution_receipt) != bool(args.distribution_sha256):
@@ -821,7 +861,7 @@ def main():
         print('Isolated public source:', repo)
     prepared = (args.distribution_receipt, args.distribution_sha256) if args.distribution_receipt else None
     return run(repo, output, plan, prepared, args.command_timeout, args.test_forks, args.scenario_workers,
-               lock_wait=args.lock_wait_seconds, workers_gradle=args.gradle_workers)
+               lock_wait=args.lock_wait_seconds, workers_gradle=args.gradle_workers, intensity=args.intensity)
 
 
 if __name__ == '__main__':
