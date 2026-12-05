@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.8.31 (2026-12-05 14:19)
+
+### 修复
+
+- **全类型静止工厂一出场即硬挤弹出（不暂缓产兵、防同心叠死）**：
+  - 在 `BuildingOverlapEscape.kt`、`FactoryExit.kt`、`CandidateStep.kt`、`UnitContact.kt` 与 `UnitMovementOrchestrator.kt` 将原先仅限海军船厂的父厂脚印退出放行、出厂重叠分离与门口让路推挤统一扩展至陆厂、机甲厂、实验厂等全部静止产兵建筑（严守绝不暂缓产兵节拍）：单位在仍重叠自身产出建筑且向南/向外分离时放行且仅放行父厂自身占地格（同步覆盖 `clearsTerrain` 与 `analyticTerrainFraction`），并在中心位于父厂南墙内时关闭局部 ORCA 防止建筑实体锁死，跨出南墙后立即恢复 ORCA 保持无集结点 2D 扇形展平；
+  - 在 `UnitContact.kt` 允许处于初始出厂及集结离门区（距母厂 120px 内）的新生单位推动门口静止友方单位让路（零堆分配前缀匹配，不越界影响普通移动质量传递或敌方阻挡），同步修复 `builtAxial` 重建推挤链时重叠分离集合按 `unitId` 重算以及同厂重叠兄弟链的单调不恶化校验；
+  - 在 `CapsuleGeometry.kt` 补齐 `sweepEntryPrim` 脊线相交处的圆-胶囊退化守卫与亚像素侧偏细缝（`spineDist < 0.05`）纵轴逃逸豁免，消除火炮等非原地转向胶囊在厂内深重叠时被微小侧向分量卡死，同时完整守住既有海军舰体推挤契约；
+  - 在 `UnitRegistration.kt` 检测非空军/非海军静止工厂门口拥挤，在不暂缓产兵前提下为新生单位赋予满初速并按实时 `buildingTerrain` 完整碰撞体贴合校验（含双侧回退）交错偏置出厂目标，避免连续重型产兵同心堆叠。
+- **收口 AI 建厂南向出厂航道与安全集结点（防双船厂纵向堵口）**：
+  - 在 `AiPlacementAdvisor.kt` 移除允许南口被堵时以东西向水域绕过校验的漏洞，要求海厂正南至少 5 格全宽航道畅通（前 2 格必须已探明可通行，后 3 格严禁落入已有建筑或受保护出厂走廊并允许未探明迷雾，8 格全明水域给予高分加权）、陆厂/机甲厂/实验厂正南保留无建筑与出厂走廊净空，并将 `collectProtectedFactoryExitCells` 保护深度扩展至海厂/实验厂 8 格、陆厂/机甲厂 5 格；
+  - 调整 `computeSafeRallyPosition` 将海厂/实验厂集结点置于 9–12 格（陆厂/机甲厂 6–9 格）并加入确定性轻度扇形偏角与合理南向分量，斜向触岸时优先沿正南保留全深度水域集结、再向下探测 4 格以上可通行格，彻底避免双船厂贴脸堵口与东南角基地绕远。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及相关版本断言同步升至 `v0.8.31`；新增 `EngTest015004FactoryEjectionAndAiOutletTest`（覆盖门口 3 辆静止重坦堵门下连续产出 5 辆火炮/重坦不暂缓出兵且零重叠弹出、零保护时间同心重叠火炮胶囊脱困、双船厂 AI 选址不纵向堵口及双厂同时下水 5 艘战列舰实跑）并登记入 `SimulationTest/public/suites/content-movement-knowledge.json`。
+- 通过全量无头 `:core:test`（1,869 项，含 `EngP022005` 梯度 16/16 与多图 5/5 零停滞、`FactoryFanOutAndSheetPushTest` 8/8、`NativeSeaDepartureTest` 7/7、`NavigationModuleArchitectureGuardTest`）、`:client:test`（815 项）、`:pc:test`（261 项）、`quick_test.py --dev-ab`（15/15 零漂移）、`test_public_check.py`（31/31）、双根 `workspace_layout.py` 及独立非作者代码整审与定向复核 `APPROVE`（0 Blocking / 0 Major / 0 Minor）。
+
+---
+
 ## v0.8.30 (2026-12-05 12:44)
 
 ### 修复

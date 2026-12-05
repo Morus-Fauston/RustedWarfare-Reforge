@@ -665,7 +665,7 @@ internal class CandidateStep(val state: StepState, private val step: Step) {
     val translations = UnitContact.Translations(
         delta = step.delta,
         spatialIndex = state.spatialIndex,
-        isSeparatingBirth = FactoryExit::isNativeSeaDeparture,
+        isSeparatingBirth = FactoryExit::isFactoryDeparture,
         containsAdjustedSlots = { moved, map, pos -> UnitAttachments.containsAdjustedSlots(state.units, moved, map, pos) },
     ) { id ->
         (state.movePlanning.pending(id) && !state.movePlanning.repairing(id)) || id in state.pendingFlowStart

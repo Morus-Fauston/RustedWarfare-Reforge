@@ -1,3 +1,9 @@
+v0.8.31 (2026-12-05 14:19)
+  修复: 全类型静止工厂一出场即硬挤弹出且绝不暂缓产兵：BuildingOverlapEscape/FactoryExit/CandidateStep/UnitContact/UnitMovementOrchestrator 将父厂脚印退出放行、重叠分离与门口友方静止单位让路推挤扩展至陆厂/机甲厂/实验厂全系（南墙内关闭 ORCA 防墙体锁死、出墙即恢复保持无集结扇形展平，同步修复 builtAxial 轴向重建 separatingBirthIds 同步与 analyticTerrainFraction 一致性）；CapsuleGeometry 补齐圆-胶囊退化与亚像素细缝纵轴逃逸豁免；UnitRegistration 在门口拥挤时赋予新生单位满初速并按实时建筑碰撞体贴合交错偏置出厂目标；AiPlacementAdvisor 移除东西向水域绕过漏洞，海厂/实验厂保护 8 格、陆厂/机甲厂保护 5 格正南出厂航道防双船厂纵向堵口，并优化安全集结点深度、确定性扇形与近岸正南回退
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.31；新增工厂堵门连续弹射、零保护重叠火炮脱困与双船厂选址下水回归单测并登记入公开套件；通过全量无头 :core:test（1869 项，含 AI 梯度 16/16 零停滞与导航护栏）/:client:test（815 项）/:pc:test（261 项）、quick_test.py --dev-ab（15/15 零漂移）、test_public_check.py（31/31）、双根 workspace_layout.py 及独立非作者代码整审定向复核 APPROVE（0 Blocking / 0 Major / 0 Minor）
+
+====
+
 v0.8.30 (2026-12-05 12:44)
   修复: 收口水基建筑建造距离：BuildingWork 移除 waterFootprintBounds/effectiveWorkTargetPoint/routeWaterBuildingApproach 外沿叠加，prepareTarget 与 dispatch(BUILD) 统一按建筑中心测距并保留 +110 水基加成（builder 对 seaFactory 上限 85+110=195px）；TsxReader 将 trees、large-rock 与 unit=tree 全部转为非阻挡装饰性图块（保留 trees 元数据与视觉层，仅留 cliff/lava/block-land/water 等真实地形阻挡），同步将仓库 419 份自有 .tsx/.tmx 夹具障碍墙迁为 block-land 并刷新 7 份场景哈希；OrdinaryWeapon/NamedWeaponRuntime/CombatSimulation 解除移动单位空闲归位对 rotateWithBody==true 的限制并补判 slot.profile.idleSweep，MechDefinition/CoreUnitContentReader/MechState 显式解析 graphics.lock_body_rotation_with_main_turret，修复 scout、5 款双足机甲、mechLightning 及 lightGunship/missileAirship 移动不转向问题；DiagnosticSceneProjector 与 generate_showcase_html.py 恢复全部移动单位（含机甲）F3+B 朝向箭头（仅建筑与 MovementType.NONE 隐藏）
   技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.30；补齐水厂 195px 中心测距上限、全装饰图块可通行、scout/全锁定躯干机甲/modularSpider nanoTurret 归位与全移动单位箭头回归单测；通过全量无头 :core:test（1867 项）/:client:test（815 项）/:pc:test（261 项）、quick_test.py --dev-ab（15/15 零漂移）、test_generate_showcase_html.py（-W error 4/4）、双根 workspace_layout.py 及独立非作者代码审阅定向复核 APPROVE（0 Blocking / 0 Major / 0 Minor）

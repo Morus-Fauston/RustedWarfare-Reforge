@@ -17,6 +17,10 @@ internal object FactoryExit {
                 (origin.exitProfile == null && unit.definition.movement.type == MovementType.WATER)
         } == true && unit.originMoveId == "production-exit:${unit.unitId}"
 
+    /** True while any factory-produced unit is executing its initial production exit move. */
+    fun isFactoryDeparture(unit: MutableUnit): Boolean =
+        unit.productionOrigin != null && unit.originMoveId == "production-exit:${unit.unitId}"
+
     fun waitingNativeSeaDepartures(map: MapDefinition, units: Map<String, MutableUnit>): Set<String> {
         val waiting = hashSetOf<String>()
         val byFactory = units.values.filter {

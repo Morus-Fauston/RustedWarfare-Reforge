@@ -411,18 +411,42 @@ internal object CapsuleGeometry {
         if (spineDist > 1e-12) {
             // Convexity of dist(p0 + t * drift, P): if g'(0) >= 0, distance never decreases for any t >= 0.
             if (sepX * driftX + sepY * driftY >= 0.0) return limit
-            if (spineDist < startReach) return 0.0
+            if (spineDist < startReach) {
+                // Deeply overlapped nearly-parallel capsules (or capsule vs circle) whose spines overlap
+                // longitudinally produce a tiny purely lateral `sep` sliver, so a sub-degree steering angle
+                // makes `sep · drift < 0` even while the front hull is pulling cleanly away along the center
+                // line (`off · drift > 0`). Only bypass for true sub-pixel lateral spine slivers so
+                // genuine separation/push contacts (like NativeSeaDepartureTest) keep exact convex normals.
+                val centerDot = offX * driftX + offY * driftY
+                if (centerDot > 1e-9 && spineDist < 0.05) {
+                    val denom = ax1 * ay2 - ay1 * ax2
+                    if (hs1 <= 0.0 || hs2 <= 0.0 || abs(denom) <= 0.05) {
+                        val offLen = hypot(offX, offY)
+                        if (offLen > 1e-9 && centerDot >= driftLen * offLen * 0.85) {
+                            return limit
+                        }
+                    }
+                }
+                return 0.0
+            }
         } else {
             // Spines intersect or coincide at t = 0 (already deeply inside P)
             if (hs1 <= 0.0 && hs2 <= 0.0) return limit
             val denom = ax1 * ay2 - ay1 * ax2
-            if (abs(denom) <= 1e-12) {
+            if (hs1 <= 0.0 || hs2 <= 0.0 || abs(denom) <= 1e-12) {
                 val ax = if (hs1 > 0.0) ax1 else ax2
                 val ay = if (hs1 > 0.0) ay1 else ay2
                 val lat = abs(driftX * (-ay) + driftY * ax)
                 val alongStart = offX * ax + offY * ay
                 val alongDrift = driftX * ax + driftY * ay
                 return if (lat > 0.0 || alongStart * alongDrift >= 0.0) limit else 0.0
+            }
+            // Near-parallel overlapping spines (e.g. two departing capsules with a tiny heading delta like 0.04°):
+            // the Minkowski parallelogram collapses into a razor-thin sliver whose side normal points sideways,
+            // which would falsely reject clean longitudinal separation (`off · drift > 0`). Allow escape when
+            // moving strictly away from the other capsule's center along their nearly-shared axis.
+            if (abs(denom) <= 0.25 && offX * driftX + offY * driftY > 1e-9) {
+                return limit
             }
             // Parallelogram interior: allow escape only along outward normal of nearest edge
             val b1x = hs1 * ax1; val b1y = hs1 * ay1

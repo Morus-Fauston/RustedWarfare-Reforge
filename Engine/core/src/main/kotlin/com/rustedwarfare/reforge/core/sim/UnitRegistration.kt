@@ -157,28 +157,76 @@ internal object UnitRegistration {
                     ) {
                         selectSeaFactoryParallelBerth(state, factory, birth, definition, map)
                     } else null
+                    // ENG-TEST015-004: When a non-air stationary factory doorway is already occupied by prior
+                    // units (e.g. AI rally traffic or continuous heavy production), eject the newborn at full
+                    // exit speed and gently alternate its exit lane so hulls push through cleanly instead of
+                    // stacking concentrically at `(factory.x, factory.y + 5)`.
+                    val unitLayer = UnitContact.layer(unit)
+                    val isGroundStationaryExit = !customProducer &&
+                        factory.definition.building != null &&
+                        factory.definition.production?.exitProfile != FactoryExitProfile.NATIVE_SEA &&
+                        definition.movement.type != com.rustedwarfare.reforge.core.content.MovementType.AIR &&
+                        definition.movement.type != com.rustedwarfare.reforge.core.content.MovementType.NONE &&
+                        unitLayer != null
+                    var crowdedExit = false
+                    if (isGroundStationaryExit) {
+                        val sLayer = SpatialLayer.fromContact(checkNotNull(unitLayer))
+                        state.spatialIndex.forEachInBoundsUnordered(
+                            sLayer,
+                            factory.position.x - 42.0, factory.position.x + 42.0,
+                            factory.position.y - 20.0, factory.position.y + 92.0,
+                        ) { other ->
+                            if (other !== unit && other.alive && other.carriedBy == null &&
+                                other.definition.building == null && other.attachment == null
+                            ) {
+                                crowdedExit = true
+                                return@forEachInBoundsUnordered true
+                            }
+                            false
+                        }
+                    }
+                    var exitTarget = birth.target
+                    if (crowdedExit) {
+                        unit.speed = definition.movement.moveSpeed
+                        if (rally != null && factory.definition.production?.exitProfile != FactoryExitProfile.CUSTOM_MECH) {
+                            val collisionMap = state.buildingTerrain?.collisionMap ?: map
+                            val terrainGrid = HullTerrainGrid.authoritative(collisionMap, definition.movement.type)
+                            val preferred = if (factory.productionSide) 18.0 else -18.0
+                            val offsets = doubleArrayOf(preferred, -preferred)
+                            for (lateral in offsets) {
+                                val candidateExit = Position(birth.target.x + lateral, birth.target.y)
+                                if (MapBounds.containsHull(map, candidateExit, birth.heading, definition.movementCollision) &&
+                                    UnitContact.poseFits(definition.movementCollision, candidateExit, birth.heading, terrainGrid)
+                                ) {
+                                    exitTarget = candidateExit
+                                    factory.productionSide = !factory.productionSide
+                                    break
+                                }
+                            }
+                        }
+                    }
                     val exitContract = MotionContract.factoryExit(
-                        target = birth.target,
+                        target = exitTarget,
                         hasQueuedExitTask = hasQueuedExitTask || seaBerthAfterExit != null,
                         hasRally = rally != null || seaBerthAfterExit != null,
                     )
                     unit.updateNavigation {
                         it.bindCommandTarget(
-                            target = birth.target,
+                            target = exitTarget,
                             originMoveId = exitId,
                             originAtStep = null,
                             contract = exitContract,
                         )
                     }
                     if (hasQueuedExitTask || seaBerthAfterExit != null)
-                        unit.taskQueue = UnitTaskQueue().append(UnitTask(UnitTaskKind.MOVE, exitId, birth.target,
+                        unit.taskQueue = UnitTaskQueue().append(UnitTask(UnitTaskKind.MOVE, exitId, exitTarget,
                             factoryExit = rally != null || seaBerthAfterExit != null, motionContract = exitContract))
                     if (seaBerthAfterExit != null) {
                         unit.taskQueue = unit.taskQueue.append(
                             UnitTask(UnitTaskKind.MOVE, "production-berth:$publicId", seaBerthAfterExit, startsAfterFactoryExit = true)
                         )
                     }
-                    unit.adoptRoute(listOf(birth.target), birth.target, -1L)
+                    unit.adoptRoute(listOf(exitTarget), exitTarget, -1L)
                 }
             }
             if (rally != null) unit.taskQueue = unit.taskQueue.append(UnitTask(UnitTaskKind.MOVE, "production-rally:$publicId", rally, startsAfterFactoryExit = true))

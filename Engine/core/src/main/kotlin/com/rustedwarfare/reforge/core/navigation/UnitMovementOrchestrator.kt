@@ -1136,12 +1136,34 @@ internal object UnitMovementOrchestrator {
         val departingProducer = unit.productionOrigin?.let { origin ->
             val producer = host.units[origin.producerId]
             val reach = unit.definition.movementCollision.boundingRadius + (producer?.definition?.radius ?: 0.0) + maxOf(map.tileWidth, map.tileHeight) * 2.0
-            host.buildingTerrain != null && producer != null &&
-                ScreenPlane.distanceSquared(unit.position, producer.position) <= reach * reach &&
+            if (host.buildingTerrain == null || producer == null ||
+                ScreenPlane.distanceSquared(unit.position, producer.position) > reach * reach
+            ) {
+                false
+            } else if (producer.definition.production?.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_SEA) {
                 BuildingOverlapEscape.departingSeaFactoryCells(
                     map, unit, producer, target,
                     unit.definition.movementCollision, requireExitOrder = false,
+                    buildingTerrain = host.buildingTerrain,
                 ).isNotEmpty()
+            } else {
+                // Only bypass ORCA while unit's center is still inside the producer's physical footprint
+                // (so solid building walls don't zero-clamp ORCA); once center clears the south wall,
+                // re-enable ORCA immediately so no-rally fan sheets steer smoothly around doorway peers.
+                val bld = producer.definition.building
+                val centerInsideSouthWall = bld != null && run {
+                    val anchor = bld.anchor
+                    val row = if (anchor == null) MapBounds.cell(producer.position.y, map.tileHeight, map.heightTiles)
+                    else (((producer.position.y.toFloat() - anchor.offsetY) + 1f) * (1f / map.tileHeight.toFloat())).toInt()
+                    val south = ((row + bld.footprint.bottom).coerceAtMost(map.heightTiles - 1) + 1.0) * map.tileHeight
+                    unit.position.y < south
+                }
+                centerInsideSouthWall && BuildingOverlapEscape.departingProducerFootprintCells(
+                    map, unit, producer, target,
+                    unit.definition.movementCollision, requireExitOrderForSea = false,
+                    buildingTerrain = host.buildingTerrain,
+                ).isNotEmpty()
+            }
         } == true
         val useLocomotion2d = host.trafficSeparationEnabled && !temporaryBirth && !departingProducer && !approachingBoarding &&
             movement.type != MovementType.AIR && !preciseSlide && !closeExactSnap &&

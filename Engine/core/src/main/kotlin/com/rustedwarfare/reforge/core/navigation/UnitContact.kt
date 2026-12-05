@@ -1190,19 +1190,48 @@ internal object UnitContact {
                 )
 
             val producerId = unit.productionOrigin?.producerId
+            val departingFactory = producerId != null && isSeparatingBirth(unit)
+            val omid = unit.originMoveId
+            val isProductionRallyMove = omid != null &&
+                omid.length == 17 + unit.unitId.length &&
+                omid.startsWith("production-rally:") &&
+                omid.regionMatches(17, unit.unitId, 0, unit.unitId.length)
+            val clearingFactoryDoorway = departingFactory || (
+                producerId != null &&
+                    isProductionRallyMove &&
+                    unitsById[producerId]?.let { producer ->
+                        producer.alive &&
+                            producer.definition.building != null &&
+                            distance(unit.position, producer.position) <=
+                            producer.definition.radius + UnitContact.boundingRadius(unit.definition.movementCollision) + 120.0
+                    } == true
+                )
             var chain = members.map {
-                constrainedLink(it, map, sameProducer = producerId != null && it.unit.productionOrigin?.producerId == producerId)
+                constrainedLink(
+                    it,
+                    map,
+                    sameProducer = producerId != null && it.unit.productionOrigin?.producerId == producerId,
+                    allowIdleYield = clearingFactoryDoorway && it.unit.ownerPlayerId == unit.ownerPlayerId,
+                )
             }
             val rootBody = Body(unit.definition.movementCollision, unit.heading)
             // A newer hull can be born inside its predecessor. Hold the newborn at
             // first contact while the existing hull clears that overlap under pressure.
-            val separatingBirth = if (producerId != null && isSeparatingBirth(unit)) {
-                chain.filter { member ->
+            fun collectSeparatingBirthIds(links: List<ConstrainedLink>): Set<String> {
+                if (!departingFactory) return emptySet()
+                var ids: HashSet<String>? = null
+                for (member in links) {
                     val other = member.link.unit
-                    other.productionOrigin?.producerId == producerId &&
+                    if (other.productionOrigin?.producerId == producerId &&
                         rootBody.overlaps(member.body, subtract(unit.position, other.position))
+                    ) {
+                        if (ids == null) ids = HashSet(links.size)
+                        ids.add(other.unitId)
+                    }
                 }
-            } else emptyList()
+                return ids ?: emptySet()
+            }
+            var separatingBirthIds = collectSeparatingBirthIds(chain)
 
             val rootTerrain = UnitLocomotion.movement(unit).type.let {
                 if (it != MovementType.AIR) it else if (unit.flightLandedInWater) MovementType.WATER else MovementType.LAND
@@ -1226,7 +1255,7 @@ internal object UnitContact {
                 val requireClearEndRect = unit.nearestMoveTarget != null &&
                     unit.definition.movementCollision is MovementCollisionShape.Rectangle
                 fun moverEndX(share: Double): Double = when {
-                    separatingBirth.isNotEmpty() -> clipped.x
+                    separatingBirthIds.isNotEmpty() -> clipped.x
                     softContact == null -> clipped.x + rootMoveDrift.x * share
                     else -> {
                         var sum = 0.0
@@ -1238,7 +1267,7 @@ internal object UnitContact {
                     }
                 }
                 fun moverEndY(share: Double): Double = when {
-                    separatingBirth.isNotEmpty() -> clipped.y
+                    separatingBirthIds.isNotEmpty() -> clipped.y
                     softContact == null -> clipped.y + rootMoveDrift.y * share
                     else -> {
                         var sum = 0.0
@@ -1338,7 +1367,7 @@ internal object UnitContact {
                                 rootBody, unit.position.x, unit.position.y, endX, endY,
                                 member.body, movedPos.x, movedPos.y, dx, dy,
                                 requireClearEnd = requireClearEndRect,
-                                allowExistingOverlap = separatingBirth.isNotEmpty() && member in separatingBirth,
+                                allowExistingOverlap = separatingBirthIds.isNotEmpty() && moved.unitId in separatingBirthIds,
                             )
                         ) {
                             failKind = 7; failIdx = i; return false
@@ -1354,9 +1383,13 @@ internal object UnitContact {
                                 maxOf(eStart.y, eEndY) + rSum < minOf(movedPos.y, dy) ||
                                 minOf(eStart.y, eEndY) - rSum > maxOf(movedPos.y, dy)
                             ) continue
+                            val allowChainOverlap = departingFactory && separatingBirthIds.isNotEmpty() &&
+                                earlier.link.unit.productionOrigin?.producerId == producerId &&
+                                moved.productionOrigin?.producerId == producerId
                             if (!clearRelativePrim(
                                     earlier.body, eStart.x, eStart.y, eEndX, eEndY,
                                     member.body, movedPos.x, movedPos.y, dx, dy,
+                                    allowExistingOverlap = allowChainOverlap,
                                 )
                             ) {
                                 failKind = 8; failIdx = i; return false
@@ -1378,7 +1411,7 @@ internal object UnitContact {
                 }
                 // Fail-driven analytic direct-solve (up to 3 targeted clips): solve ONLY the exact
                 // failing constraint from `clearAtDirect`, avoiding wasted sweeps on non-blocking members.
-                val rootConstantEnd = separatingBirth.isNotEmpty()
+                val rootConstantEnd = separatingBirthIds.isNotEmpty()
                 if (rootConstantEnd && failIdx < 0 && (failKind == 2 || failKind == 3 || failKind == 9)) {
                     return 0.0 to emptyList()
                 }
@@ -1554,7 +1587,7 @@ internal object UnitContact {
             var chosenShare = 0.0
             var axialAdjustments: List<Adjustment> = emptyList()
             var buckledApplied = false
-            if (collinearCompressed && separatingBirth.isEmpty() && pressureShare > 0.0) {
+            if (collinearCompressed && separatingBirthIds.isEmpty() && pressureShare > 0.0) {
                 val relFirstX = firstLink.unit.position.x - unit.position.x
                 val relFirstY = firstLink.unit.position.y - unit.position.y
                 val firstLat = relFirstX * (-rootDirY) + relFirstY * rootDirX
@@ -1625,8 +1658,14 @@ internal object UnitContact {
                     pressureShare = builtAxial.pressureShare
                     requestedShare = builtAxial.requestedShare
                     chain = members.map {
-                        constrainedLink(it, map, sameProducer = producerId != null && it.unit.productionOrigin?.producerId == producerId)
+                        constrainedLink(
+                            it,
+                            map,
+                            sameProducer = producerId != null && it.unit.productionOrigin?.producerId == producerId,
+                            allowIdleYield = clearingFactoryDoorway && it.unit.ownerPlayerId == unit.ownerPlayerId,
+                        )
                     }
+                    separatingBirthIds = collectSeparatingBirthIds(chain)
                 }
             }
             val anyNonAxial = chain.any { it.link.pushDrift != drift }
@@ -1649,7 +1688,7 @@ internal object UnitContact {
             }
 
             fun moverEnd(share: Double): Position = when {
-                separatingBirth.isNotEmpty() -> clipped
+                separatingBirthIds.isNotEmpty() -> clipped
                 softContact == null -> offsetAlong(clipped, chosenRootDrift, share)
                 else -> offsetAlong(target, drift, -members.sumOf { it.massRatio * it.travel(share) })
             }
@@ -1989,12 +2028,17 @@ internal object UnitContact {
             return Translation(clipped)
         }
 
-        private fun constrainedLink(link: ChainLink, map: MapDefinition, sameProducer: Boolean = false): ConstrainedLink {
+        private fun constrainedLink(
+            link: ChainLink,
+            map: MapDefinition,
+            sameProducer: Boolean = false,
+            allowIdleYield: Boolean = false,
+        ): ConstrainedLink {
             val pushed = link.unit
             val motion = UnitLocomotion.movement(pushed).type
             val terrain = if (motion != MovementType.AIR) motion
                 else if (pushed.flightLandedInWater) MovementType.WATER else MovementType.LAND
-            val selfTravel = if (!sameProducer && pushed.moveTarget == null && pushed.birthRemaining <= 0f) 0.0 else maximumTravel(pushed)
+            val selfTravel = if (!sameProducer && !allowIdleYield && pushed.moveTarget == null && pushed.birthRemaining <= 0f) 0.0 else maximumTravel(pushed)
             return ConstrainedLink(link, startingPositions.getOrPut(pushed.unitId) { pushed.position }, selfTravel,
                 Body(pushed.definition.movementCollision, pushed.heading), terrain, HullTerrainGrid.authoritative(map, terrain))
         }
@@ -2421,7 +2465,8 @@ internal object UnitContact {
         if (origin != null) {
             val producer = unitsById[origin.producerId]
             if (producer?.alive == true &&
-                producer.definition.production?.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_SEA &&
+                producer.definition.building != null &&
+                producer.definition.production != null &&
                 BuildingOverlapEscape.overlapsProducerFootprint(ground, null, unit, producer)
             ) {
                 return 1.0
@@ -2756,17 +2801,25 @@ internal object UnitContact {
     private fun clearsTerrain(unit: MutableUnit, shape: MovementCollisionShape, body: Body, target: Position,
                               map: MapDefinition, terrain: MovementType, ordinaryGrid: HullTerrainGrid,
                               ground: MapDefinition, units: Map<String, MutableUnit>): Boolean {
-        // A paid birth can still overlap its producer after Stop; pressure may only relieve that overlap.
-        // Keep underlying terrain and all other buildings in the same authoritative sweep.
+        // A paid birth can still overlap its producer after Stop or under factory congestion;
+        // pressure may relieve that overlap while keeping underlying hard terrain and other buildings solid.
         val producerCells = unit.productionOrigin?.let { origin ->
             val producer = units[origin.producerId]
             if (producer?.alive != true ||
-                producer.definition.production?.exitProfile != com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_SEA ||
+                producer.definition.building == null ||
+                producer.definition.production == null ||
                 !BuildingOverlapEscape.overlapsProducerFootprint(ground, null, unit, producer)
             ) {
                 emptySet()
             } else {
-                BuildingOverlapEscape.departingSeaFactoryCells(ground, unit, producer, target, shape, requireExitOrder = false)
+                BuildingOverlapEscape.departingProducerFootprintCells(
+                    map = ground,
+                    unit = unit,
+                    producer = producer,
+                    next = target,
+                    shape = shape,
+                    requireExitOrderForSea = false,
+                )
             }
         }.orEmpty()
         val grid = checkNotNull(BuildingOverlapEscape.leavingGrid(map, ground, terrain, producerCells, ordinaryGrid))
