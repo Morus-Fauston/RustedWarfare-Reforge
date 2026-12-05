@@ -68,6 +68,7 @@ data class ScenarioCatalogEntry(
     val issueOrders: (SimulationContext) -> Unit = {},
     val onStep: (SimulationContext, Long) -> Unit = { _, _ -> },
     val assertOutcome: (DiagnosticSequenceProjection) -> List<String> = { emptyList() },
+    val autoIssueOrdersInLiveSandbox: Boolean = false,
 )
 
 object ScenarioCatalog {
@@ -540,16 +541,56 @@ object ScenarioCatalog {
         ),
     )
 
+    private val massBenchmarkList: List<ScenarioCatalogEntry> = listOf(
+        ScenarioCatalogEntry(
+            id = MassNavBeachLandingBenchmark.SCENE_ID_BENCH_A,
+            displayName = "大规模绕岛压测 · Bench-A 500 单位单编队绕岛航行",
+            category = ScenarioCategory.SANDBOX_PRESET,
+            family = "mass-nav-p026",
+            group = "B",
+            seed = DEFAULT_WORLD_SEED,
+            description = "200×160 Beach Landing 拓扑等价自有镜像图：500 单位整编舰队（480 常规圆形快艇 + 20 大型胶囊战列舰）连续顺时针绕中岛多航点环行，用于观测大编队流场共享、贴岸长弦 LOS 与绕岛帧率。",
+            defaultSteps = MassNavBeachLandingBenchmark.DEFAULT_STEPS_BENCH_A,
+            playerCount = 2,
+            startingUnitCount = 500,
+            buildMap = MassNavBeachLandingBenchmark::mirrorMap,
+            buildScenario = MassNavBeachLandingBenchmark::buildBenchAScenario,
+            issueOrders = { ctx -> MassNavBeachLandingBenchmark.issueBenchAOrders(ctx) },
+            onStep = { ctx, step -> MassNavBeachLandingBenchmark.onBenchAStep(ctx, step) },
+            autoIssueOrdersInLiveSandbox = true,
+        ),
+        ScenarioCatalogEntry(
+            id = MassNavBeachLandingBenchmark.SCENE_ID_BENCH_B,
+            displayName = "大规模对穿压测 · Bench-B 500 单位双向来回穿插",
+            category = ScenarioCategory.SANDBOX_PRESET,
+            family = "mass-nav-p026",
+            group = "B",
+            seed = DEFAULT_WORLD_SEED,
+            description = "200×160 Beach Landing 拓扑等价自有镜像图：东西双海湾各 250 单位（共 500 单位，同盟零减员）执行多轮双向往返绕中岛对向穿插，专压 NarrowPassage 对向扫盒、ORCA 避让与 UnitContact 推挤链。",
+            defaultSteps = MassNavBeachLandingBenchmark.DEFAULT_STEPS_BENCH_B,
+            playerCount = 2,
+            startingUnitCount = 500,
+            buildMap = MassNavBeachLandingBenchmark::mirrorMap,
+            buildScenario = MassNavBeachLandingBenchmark::buildBenchBScenario,
+            issueOrders = { ctx -> MassNavBeachLandingBenchmark.issueBenchBOrders(ctx) },
+            onStep = { ctx, step -> MassNavBeachLandingBenchmark.onBenchBStep(ctx, step) },
+            autoIssueOrdersInLiveSandbox = true,
+        ),
+    )
+
     private val rawPackByDerived: MutableMap<Map<String, UnitDefinition>, Map<String, UnitDefinition>> =
         java.util.Collections.synchronizedMap(java.util.WeakHashMap())
 
     fun authenticPackDefinitions(definitions: Map<String, UnitDefinition>): Map<String, UnitDefinition> =
         rawPackByDerived[definitions] ?: definitions
 
-    private val byIdMap: Map<String, ScenarioCatalogEntry> = entriesList.associateBy { it.id }
+    private val byIdMap: Map<String, ScenarioCatalogEntry> = (entriesList + massBenchmarkList).associateBy { it.id }
 
-    /** All built-in A/B development benchmark entries (strictly excludes C-F holdouts). */
+    /** All built-in A/B development benchmark entries (strictly excludes C-F holdouts & 500-unit mass benchmarks). */
     fun devBenchmarkEntries(): List<ScenarioCatalogEntry> = entriesList
+
+    /** Large-scale 500-unit mass navigation benchmarks exposed in the in-game Test & Sandbox selector (`ENG-P026-003`). */
+    fun massBenchmarkEntries(): List<ScenarioCatalogEntry> = massBenchmarkList
 
     fun byId(id: String): ScenarioCatalogEntry? = byIdMap[id]
 

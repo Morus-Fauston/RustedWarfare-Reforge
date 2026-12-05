@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.8.36 (2026-12-05 21:32)
+
+### 新增
+
+- **双轨三工况大规模性能压测基建与游戏内「测试与沙盒」直开入口**：
+  - 新增 100% 纯自有 `200×160` Beach Landing 拓扑等价镜像地图 `maps/benchmarks/beach_landing_mirror.tmx`（仅引用自有 `base_terrain.tsx`、山脊统一 `large-cliff` GID `7`，零原版资产，与 `MassNavBeachLandingBenchmark.buildMirrorMap()` 实现 `waterBlocking`/`blocking`/`hoverBlocking` 逐格零差异）；
+  - 新增 `MassNavBeachLandingBenchmark` 实现两条 500 单位高压水域编队压测场景（精确配比 **480 常规圆形快艇** `340 gunBoat + 140 missileShip` + **20 保留大型胶囊战列舰** `16 battleShip + 4 heavyBattleship`）：**Bench-A（`mass-nav-island-circumnav-500`）** 500 单位单编队顺时针绕中岛 4 航点循环（每 2,400 步带独立 `lapTag` 续令）与 **Bench-B（`mass-nav-bidirectional-crossing-500`）** 东西海湾各 250 单位同盟双向来回穿插（每 1,400 步换向）；默认复用 `cachedMirrorMap` 并在非换轮步入口 $O(1)$ 零分配早退，自动续令严格过滤基准舰队前缀（`ba-*`/`west-*`/`east-*`）且排除装运/挂载对象以兼容自由沙盒部署建筑；
+  - 在 `ScenarioCatalog.massBenchmarkEntries()` 注册 Bench-A/B（严守 `devBenchmarkEntries()` / `allIds()` 原 15 项 `dev-ab` 零漂移），经 `OutGameMapCatalog.entries(FREE_SANDBOX | ALL)` 暴露至游戏内「测试与沙盒」直开列表并保持 `SKIRMISH` 列表纯净；贯通 `SandboxLoader`/`SandboxSession`/`InGameMatchScreen`/`MatchLaunchCoordinator`/`BootstrapScreen` 自动驱令与目录同步（`PackSettingsController` 按 `FREE_SANDBOX` 校验选图），退出自由沙盒基准时自动清理 `skirmishMapState.selectedCatalog` 防止劫持后续遭遇战开局；
+  - 新增本机 Steam 原版实图真 GL 12 阶段热点剖面测试 `EngP026003RealMapHotspotProfileTest`（`@Tag("gl-visual")`，支持 `-Deng.p026.steam.dir` / `ENG_P026_STEAM_DIR` 覆盖，检测本机原版目录时只读加载 `[p2]Beach landing` Bench-A/B `1×/4×` 与 `[p6]Shore to Shore` Bench-C 7 席 AI 混战 `1×/4×/8×` 并按用例合并输出 `profile-overview.txt`，缺失 Steam 时优雅降级公开镜像图与内置遭遇战图短烟雾），完成优化前双轨三工况 12 阶段基线剖面冻结。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言同步升至 `v0.8.36`；在 `Engine/core/build.gradle.kts` 透传 `eng.p026.*` 系统属性；
+- 新增公开回归单测 `EngP026003MassNavBenchmarkTest`（登记入 `SimulationTest/public/suites/content-movement-knowledge.json`，覆盖 500 单位编组、15 项 `dev-ab` 隔离、公开无头短烟雾/可选全量剖面、单例缓存与自由沙盒建筑续令防崩）与 `EngP026003SandboxMassBenchmarkEntryTest`（登记入 `SimulationTest/public/suites/platform-basics.json`，覆盖镜像 TMX 逐格等价与零原版资产、`FREE_SANDBOX`/`SKIRMISH` 隔离、自动发令与退出清理防劫持）；
+- 通过全量无头 `:core:test`、`:client:test`、`:pc:test`、`test_public_check.py`（31/31）、双根 `workspace_layout.py` 及独立全新上下文非作者代码整审 R02 定向复核 `APPROVE`（0 Blocking / 0 Advisory）。
+
+---
+
 ## v0.8.35 (2026-12-05 20:21)
 
 ### 修复

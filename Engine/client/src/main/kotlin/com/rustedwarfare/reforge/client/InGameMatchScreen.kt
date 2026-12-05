@@ -920,6 +920,7 @@ internal class InGameMatchScreen(
                 scenario, generationEvidence, effectiveOptions,
                 generation = generation, cameraCues = cameraCues,
                 singleSelectionButtons = loaded.contentPack?.singleSelectionButtons.orEmpty(),
+                catalogAutoDrive = loaded.catalogEntry,
             )
             pendingSession.prewarmNavigationTerrains()
             if (touchControls && pendingSession.options.cameraJoystickEnabled) {

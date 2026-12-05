@@ -1,3 +1,9 @@
+v0.8.36 (2026-12-05 21:32)
+  新增: 落地双轨三工况大规模性能压测基建并冻结优化前 12 阶段基线：自建 100% 纯自有 200x160 Beach Landing 拓扑等价镜像图 maps/benchmarks/beach_landing_mirror.tmx（仅引用自有 base_terrain.tsx、零原版资产、与 MassNavBeachLandingBenchmark.buildMirrorMap 逐格零差异）；实现 Bench-A（500 单位单编队顺时针绕岛循环）与 Bench-B（250v250 同盟双向穿插，480 常规圆形快艇 + 20 保留大型胶囊战列舰，缓存镜像图且非换轮步 O(1) 零分配，自动续令按基准舰队前缀过滤并兼容自由沙盒部署建筑）；经 ScenarioCatalog.massBenchmarkEntries（严守 dev-ab 原 15 项零漂移）与 OutGameMapCatalog(FREE_SANDBOX) 暴露至游戏内「测试与沙盒」一键直开且保持 SKIRMISH 纯净，贯通 SandboxSession 自动驱令、PackSettingsController 选图保留及 MatchLaunchCoordinator 退局清理防劫持后续遭遇战；新增本机 Steam 实图真 GL 12 阶段热点剖面测试 EngP026003RealMapHotspotProfileTest（支持 [p2]Beach landing Bench-A/B 1x/4x 与 [p6]Shore to Shore Bench-C 7 席 AI 1x/4x/8x，无 Steam 优雅降级短烟雾）
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.36；Engine/core/build.gradle.kts 透传 eng.p026.* 属性；新增 EngP026003MassNavBenchmarkTest（登记入 content-movement-knowledge.json）与 EngP026003SandboxMassBenchmarkEntryTest（登记入 platform-basics.json）；通过全量无头 :core:test/:client:test/:pc:test、test_public_check.py（31/31）、双根 workspace_layout.py 及独立非作者代码整审 R02 复核 APPROVE（0 Blocking / 0 Advisory）
+
+====
+
 v0.8.35 (2026-12-05 20:21)
   修复: 正交解耦相机平移与平滑缩放，MapProjection.panBy/centerOn/centerBattlefieldOn 保留活跃平滑缩放并按实际 clamp 位移同步偏移 smoothAnchorWorld（不裁切至世界矩形，消除 overscrollFence 贴边与小地图角落回弹）；SandboxInput 与 MapGesture 在中键拖拽和左键框选拖拽期间放行滚轮并随缩放/平移实时刷新选框零跳屏；小地图滚轮经 scrollMainBattlefieldCenter 透传驱动主战场缩放并在拖出松手清空粘滞 scrollFocus；拆分暂停态相机权限并贯通 InGameHudOverlay/InGameHudCoordinator/battlefieldAt 真实 Stage 链路，仅暂停态开放方向键/边缘/中键/光标锚点滚轮与小地图左键定位，同时 100% 阻断一切玩法选点、下令与快捷键
   新增: 落地同种 typeId 多选同步升级与取消升级，MatchOrderDispatcher.upgrade/cancelUpgrade 按主选优先+unitId 升序批量提交同种对象（异种混选绝不跨类误升），余额不足按序部分成功提前终止且仅弹单次资金不足警告，右侧队列槽 singleUnitOnly=true 与生产队列对齐；ActionPresentation 与 ProductionBuildActionProjector 依据同种选中子集计算 canTriggerAny/canCancelAny/queuedCount，任意同种空闲可升时（含多分支炮塔主选已升级中）按钮保持可点且右键支持批量取消

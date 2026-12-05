@@ -94,6 +94,7 @@ class SandboxSession(
     val generation: Long = 1L,
     cameraCues: List<OfflineCameraCue> = emptyList(),
     singleSelectionButtons: Map<String, SingleSelectionButton> = emptyMap(),
+    private val catalogAutoDrive: ScenarioCatalogEntry? = null,
 ) : MatchViewSnapshot, AutoCloseable {
     constructor(
         scenario: Scenario,
@@ -513,6 +514,9 @@ class SandboxSession(
                 context.registerAiController(commandWorld, player.playerId, controller)
                 registeredAiControllers[player.playerId] = controller.id
             }
+            if (catalogAutoDrive?.autoIssueOrdersInLiveSandbox == true) {
+                catalogAutoDrive.issueOrders(context)
+            }
             val initial = makeFrame()
             latestFrame = initial
             diagnosticTracker.ingestPlayer(initial.observation)
@@ -693,6 +697,9 @@ class SandboxSession(
     private var hasUnpublishedStep = false
 
     fun tick(publishRenderFrame: Boolean) {
+        if (catalogAutoDrive?.autoIssueOrdersInLiveSandbox == true) {
+            catalogAutoDrive.onStep(context, nextStep)
+        }
         val effectivePublish = publishRenderFrame || requiresPerStepObservation(false)
         commandHost.advance(Step(nextStep, 1.0, "sim-tick"), materializeObservation = effectivePublish)
         nextStep++
