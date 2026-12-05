@@ -59,8 +59,9 @@ internal object UnitContact {
                      second: MovementCollisionShape, other: Position, otherHeading: Double): Boolean {
         val offset = subtract(at, other)
         val reach = boundingRadius(first) + boundingRadius(second)
-        return abs(offset.x) <= reach && abs(offset.y) <= reach &&
-            Body(first, heading).overlaps(Body(second, otherHeading), offset)
+        if (abs(offset.x) > reach || abs(offset.y) > reach) return false
+        val scale = maxOf(abs(at.x), abs(at.y), abs(other.x), abs(other.y), boundingRadius(first), boundingRadius(second))
+        return Body(first, heading).clearance(Body(second, otherHeading), offset) < -4.0 * Math.ulp(scale)
     }
 
     fun poseClearance(first: MovementCollisionShape, at: Position, heading: Double,
@@ -130,6 +131,7 @@ internal object UnitContact {
     }
 
     fun inContact(unit: MutableUnit, other: MutableUnit): Boolean {
+        if (unit.factoryExitPhasing || other.factoryExitPhasing) return false
         val layer = layer(unit) ?: return false
         if (layer(other) != layer) return false
         val a = Body(unit.definition.movementCollision, unit.heading)
@@ -141,7 +143,7 @@ internal object UnitContact {
 
     fun turn(unit: MutableUnit, shape: MovementCollisionShape.Rectangle, from: Double, requested: Double,
              spatialIndex: WorldSpatialIndex): Double {
-        if (from == requested) return from
+        if (from == requested || unit.factoryExitPhasing) return requested
         val layer = layer(unit) ?: return requested
         val radius = boundingRadius(shape)
         val candidates = spatialIndex.queryBounds(
@@ -154,12 +156,12 @@ internal object UnitContact {
 
     fun turn(unit: MutableUnit, shape: MovementCollisionShape.Rectangle, from: Double, requested: Double,
              units: Collection<MutableUnit>): Double {
-        if (from == requested) return from
+        if (from == requested || unit.factoryExitPhasing) return requested
         val layer = layer(unit) ?: return requested
         val radius = boundingRadius(shape)
         var heading = requested
         for (other in units) {
-            if (unit === other || layer(other) != layer) continue
+            if (unit === other || other.factoryExitPhasing || layer(other) != layer) continue
             val offset = subtract(other.position, unit.position)
             val otherShape = other.definition.movementCollision
             val reach = radius + boundingRadius(otherShape)
@@ -190,9 +192,10 @@ internal object UnitContact {
     fun canAdvanceAgainstTurn(unit: MutableUnit, shape: MovementCollisionShape.Rectangle, from: Double,
                               probe: Double, occupants: Collection<MutableUnit>, known: (MutableUnit) -> Boolean,
                               movable: (MutableUnit) -> Boolean): Boolean {
+        if (unit.factoryExitPhasing) return false
         var blockedByMovable = false
         for (other in occupants) {
-            if (other === unit || !shareLayer(unit, other) || !known(other)) continue
+            if (other === unit || other.factoryExitPhasing || !shareLayer(unit, other) || !known(other)) continue
             if (turn(unit, shape, from, probe, listOf(other)) == probe) continue
             if (!movable(other) || !canPushMass(unit, other)) return false
             blockedByMovable = true
@@ -252,7 +255,7 @@ internal object UnitContact {
         limitAttachmentPos: (Position) -> Position,
     ): RotationalResolution {
         val selfMass = positiveMass(unit)
-        if (selfMass == null || unit.birthRemaining > 0f || hull.halfSegment <= 0.0) {
+        if (selfMass == null || unit.birthRemaining > 0f || unit.factoryExitPhasing || hull.halfSegment <= 0.0) {
             return RotationalResolution(legalHeading, unit.position)
         }
         val layer = layer(unit) ?: return RotationalResolution(legalHeading, unit.position)
@@ -266,7 +269,7 @@ internal object UnitContact {
                 center.x - r, center.x + r,
                 center.y - r, center.y + r,
             ) { other ->
-                if (other === unit || !other.alive || other.unitId in ignored) return@forEachInBoundsUnordered false
+                if (other === unit || !other.alive || other.factoryExitPhasing || other.unitId in ignored) return@forEachInBoundsUnordered false
                 if (layer(other) != layer) return@forEachInBoundsUnordered false
                 if (posesOverlap(hull, center, heading, other.definition.movementCollision, other.position, other.heading)) {
                     hit = true
@@ -287,7 +290,7 @@ internal object UnitContact {
             if (from == requested) return true
             val radius = boundingRadius(hull)
             for (other in candidates) {
-                if (other === unit || !other.alive || layer(other) != layer) continue
+                if (other === unit || !other.alive || other.factoryExitPhasing || layer(other) != layer) continue
                 val otherPos = shiftedPositions[other.unitId] ?: other.position
                 val offset = subtract(otherPos, center)
                 val otherShape = other.definition.movementCollision
@@ -319,7 +322,7 @@ internal object UnitContact {
             val sweepX = abs(drift.x)
             val sweepY = abs(drift.y)
             for (other in candidates) {
-                if (other === mover || !other.alive || other.unitId in ignoredIds || layer(other) != layer) continue
+                if (other === mover || !other.alive || other.factoryExitPhasing || other.unitId in ignoredIds || layer(other) != layer) continue
                 val offset = subtract(startPos, other.position)
                 val otherShape = other.definition.movementCollision
                 val reach = ownReach + boundingRadius(otherShape)
@@ -442,7 +445,7 @@ internal object UnitContact {
                                 minOf(curUnit.position.y, curDest.y) - subR, maxOf(curUnit.position.y, curDest.y) + subR,
                             )
                             for (nb in neighbors) {
-                                if (nb === unit || nb === curUnit || !nb.alive || layer(nb) != layer) continue
+                                if (nb === unit || nb === curUnit || !nb.alive || nb.factoryExitPhasing || layer(nb) != layer) continue
                                 val nbPos = shiftedMap[nb.unitId]?.second ?: nb.position
                                 val nbClr = poseClearance(curShape, curDest, curUnit.heading, nb.definition.movementCollision, nbPos, nb.heading)
                                 val sweptHit = nb.unitId !in shiftedMap &&
@@ -575,8 +578,15 @@ internal object UnitContact {
             unit.position.x - unitQueryR, unit.position.x + unitQueryR,
             unit.position.y - unitQueryR, unit.position.y + unitQueryR,
         )
+        fun isPushableBySelf(other: MutableUnit): Boolean =
+            canPush != null &&
+                !translations.isSettled(unit.unitId) &&
+                !translations.isSettled(other.unitId) &&
+                canPush(unit, other) &&
+                canPushMass(unit, other)
         for (other in leverCandidates) {
-            if (other === unit || !other.alive || layer(other) != layer) continue
+            if (other === unit || !other.alive || other.factoryExitPhasing || layer(other) != layer) continue
+            if (isPushableBySelf(other)) continue
             if (posesOverlap(hull, unit.position, probeHeading, other.definition.movementCollision, other.position, other.heading)) {
                 val n = CapsuleGeometry.contactNormalFirstToSecond(
                     other.definition.movementCollision, other.position, other.heading, hull, unit.position, probeHeading,
@@ -596,6 +606,7 @@ internal object UnitContact {
         val selfMotion = UnitLocomotion.movement(unit).type
         val selfTerrain = if (selfMotion != MovementType.AIR) selfMotion else if (unit.flightLandedInWater) MovementType.WATER else MovementType.LAND
         val preTurnBody = Body(hull, legalHeading)
+        val selfStepCapForLever = UnitLocomotion.effectiveMaximumSpeed(unit, UnitLocomotion.movement(unit)) * delta
         for (f in doubleArrayOf(1.0, 0.65, 0.35, 0.15)) {
             val candHeading = limitAttachmentTurn(fromHeading, ScreenPlane.normalize(legalHeading + totalRemTurn * f))
             if (candHeading == legalHeading) continue
@@ -607,19 +618,115 @@ internal object UnitContact {
             val shift = neededShift.coerceAtMost(maxLeverStep)
             val candPos = limitAttachmentPos(Position(unit.position.x + lx * shift, unit.position.y + ly * shift))
             if (candPos == unit.position || !translations.allowsAdjustedSlots(unit, map, candPos)) continue
-            // 1. Continuous terrain & unit sweep for lateral fulcrum shift `unit.position -> candPos` at `legalHeading`
+            // 1. Continuous terrain sweep for lateral fulcrum shift `unit.position -> candPos` at `legalHeading`
             if (!MapBounds.containsHull(map, candPos, legalHeading, hull) ||
-                !clearsTerrain(unit, hull, preTurnBody, candPos, map, selfTerrain, hullTerrain, ground, unitsById) ||
-                hasTranslationContactAtPose(unit, hull, legalHeading, unit.position, candPos, leverCandidates)
+                !clearsTerrain(unit, hull, preTurnBody, candPos, map, selfTerrain, hullTerrain, ground, unitsById)
             ) continue
-            // 2. Continuous terrain & unit rotation at `candPos` across `legalHeading -> candHeading`
-            if (RectangularTerrain(hull, candHeading).contains(hullTerrain, candPos) &&
-                poseFits(hull, candPos, candHeading, hullTerrain) &&
-                RectangularTurn.resolve(hullTerrain, hull, candPos, legalHeading, candHeading) == candHeading &&
+            // 2. Continuous terrain rotation at `candPos` across `legalHeading -> candHeading`
+            if (!RectangularTerrain(hull, candHeading).contains(hullTerrain, candPos) ||
+                !poseFits(hull, candPos, candHeading, hullTerrain) ||
+                RectangularTurn.resolve(hullTerrain, hull, candPos, legalHeading, candHeading) != candHeading
+            ) continue
+            // Fast path: no unit contact along the lever shift or rotation arc
+            if (!hasTranslationContactAtPose(unit, hull, legalHeading, unit.position, candPos, leverCandidates) &&
                 canRotateWithoutUnitContact(candPos, legalHeading, candHeading, leverCandidates) &&
                 !anyUnitOverlapAt(candPos, candHeading)
             ) {
                 return RotationalResolution(candHeading, candPos, emptyList(), leverShifted = true)
+            }
+            // Pushable light-unit path: nudge movable same-layer blockers clear of the lever shift & turn arc
+            if (canPush != null && !translations.isSettled(unit.unitId)) {
+                val shiftDx = candPos.x - unit.position.x
+                val shiftDy = candPos.y - unit.position.y
+                val shiftDrift = Position(shiftDx, shiftDy)
+                val leverShiftedMap = LinkedHashMap<String, Pair<MutableUnit, Position>>(4)
+                var leverPushOk = true
+                for (other in leverCandidates) {
+                    if (other === unit || !other.alive || other.factoryExitPhasing || layer(other) != layer) continue
+                    val oShape = other.definition.movementCollision
+                    val oBody = Body(oShape, other.heading)
+                    val hitsShift = preTurnBody.entry(oBody, subtract(unit.position, other.position), shiftDrift, 1.0) < 1.0
+                    val hitsTurn = !canRotateWithoutUnitContact(candPos, legalHeading, candHeading, listOf(other))
+                    val hitsEnd = posesOverlap(hull, candPos, candHeading, oShape, other.position, other.heading)
+                    if (!hitsShift && !hitsTurn && !hitsEnd) continue
+                    if (!isPushableBySelf(other)) { leverPushOk = false; break }
+                    val nVec = CapsuleGeometry.contactNormalFirstToSecond(hull, candPos, candHeading, oShape, other.position, other.heading)
+                    val clrEnd = poseClearance(hull, candPos, candHeading, oShape, other.position, other.heading)
+                    val clrPre = poseClearance(hull, candPos, legalHeading, oShape, other.position, other.heading)
+                    val pushDist = maxOf(shift, maxOf(0.0, -clrEnd), maxOf(0.0, -clrPre)) + 1e-3
+                    val otherStepCap = maxOf(
+                        UnitLocomotion.effectiveMaximumSpeed(other, UnitLocomotion.movement(other)) * delta,
+                        minOf(selfStepCapForLever, abs(unit.speed) * delta),
+                    ).coerceAtLeast(1e-4)
+                    if (pushDist > otherStepCap * 0.98) { leverPushOk = false; break }
+                    val px = if (nVec.x * lx + nVec.y * ly >= 0.0) nVec.x else lx
+                    val py = if (nVec.x * lx + nVec.y * ly >= 0.0) nVec.y else ly
+                    val pLen = hypot(px, py)
+                    val dirX = if (pLen > 1e-9) px / pLen else lx
+                    val dirY = if (pLen > 1e-9) py / pLen else ly
+                    val otherDest = Position(other.position.x + dirX * pushDist, other.position.y + dirY * pushDist)
+                    val oMotion = UnitLocomotion.movement(other).type
+                    val oTerrain = if (oMotion != MovementType.AIR) oMotion else if (other.flightLandedInWater) MovementType.WATER else MovementType.LAND
+                    val oGrid = HullTerrainGrid.authoritative(map, oTerrain)
+                    if (!translations.allowsAdjustedSlots(other, map, otherDest) ||
+                        !MapBounds.containsHull(map, otherDest, other.heading, oShape) ||
+                        !clearsTerrain(other, oShape, oBody, otherDest, map, oTerrain, oGrid, ground, unitsById)
+                    ) {
+                        leverPushOk = false
+                        break
+                    }
+                    leverShiftedMap[other.unitId] = other to otherDest
+                }
+                if (leverPushOk && leverShiftedMap.isNotEmpty()) {
+                    val shiftedPositions = leverShiftedMap.mapValues { it.value.second }
+                    val shiftedEntries = leverShiftedMap.values.toList()
+                    val ignoredForPeers = HashSet<String>(leverShiftedMap.size + 1).apply {
+                        add(unit.unitId)
+                        addAll(leverShiftedMap.keys)
+                    }
+                    var pairwiseClear = true
+                    for (i in shiftedEntries.indices) {
+                        val (uA, pA) = shiftedEntries[i]
+                        val aShape = uA.definition.movementCollision
+                        if (posesOverlap(hull, candPos, candHeading, aShape, pA, uA.heading) ||
+                            posesOverlap(hull, candPos, legalHeading, aShape, pA, uA.heading)
+                        ) {
+                            pairwiseClear = false; break
+                        }
+                        for (j in i + 1 until shiftedEntries.size) {
+                            val (uB, pB) = shiftedEntries[j]
+                            if (posesOverlap(aShape, pA, uA.heading, uB.definition.movementCollision, pB, uB.heading)) {
+                                pairwiseClear = false; break
+                            }
+                        }
+                        if (!pairwiseClear) break
+                        // Query around uA's own swept AABB (spatialIndex.queryBounds pads by maxHardRadius)
+                        // so no third unit of any size behind a pushed medium/large hull can be missed.
+                        val padA = aShape.boundingRadius + 2.0
+                        val peerNeighbors = spatialIndex.queryBounds(
+                            sLayer,
+                            minOf(uA.position.x, pA.x) - padA, maxOf(uA.position.x, pA.x) + padA,
+                            minOf(uA.position.y, pA.y) - padA, maxOf(uA.position.y, pA.y) + padA,
+                        )
+                        if (hasTranslationContactAtPose(uA, aShape, uA.heading, uA.position, pA, peerNeighbors, ignoredForPeers) ||
+                            peerNeighbors.any { nb ->
+                                nb !== unit && nb !== uA && nb.alive && !nb.factoryExitPhasing &&
+                                    nb.unitId !in ignoredForPeers && layer(nb) == layer &&
+                                    posesOverlap(aShape, pA, uA.heading, nb.definition.movementCollision, nb.position, nb.heading)
+                            }
+                        ) {
+                            pairwiseClear = false; break
+                        }
+                    }
+                    if (pairwiseClear &&
+                        !hasTranslationContactAtPose(unit, hull, legalHeading, unit.position, candPos, leverCandidates, leverShiftedMap.keys) &&
+                        canRotateWithoutUnitContact(candPos, legalHeading, candHeading, leverCandidates, shiftedPositions) &&
+                        !anyUnitOverlapAt(candPos, candHeading, leverShiftedMap.keys)
+                    ) {
+                        val adjustments = shiftedEntries.map { (u, pos) -> Adjustment(u, pos) }
+                        return RotationalResolution(candHeading, candPos, adjustments, leverShifted = true)
+                    }
+                }
             }
         }
         return RotationalResolution(legalHeading, unit.position)
@@ -705,6 +812,7 @@ internal object UnitContact {
                     unitsById: Map<String, MutableUnit>, canPush: ((MutableUnit, MutableUnit) -> Boolean)?,
                     ground: MapDefinition, freeBlockedTurn: Boolean = false,
                     canBuffer: (MutableUnit) -> Boolean): Translation {
+            if (unit.factoryExitPhasing) return Translation(requested)
             val support = if (canPush == null) null else gatheringGoal(unit, movePending)?.let { goal ->
                 val bodies = gatheringSupport ?: supportedGatherings(spatialIndex, movePending).also { gatheringSupport = it }
                 bodies[goal]
@@ -740,7 +848,7 @@ internal object UnitContact {
                         target.y - bufRadius, target.y + bufRadius,
                         useBufferRadius = true,
                     )
-                    nearby.firstOrNull { other -> other !== unit && shareLayer(unit, other) && canBuffer(other) &&
+                    nearby.firstOrNull { other -> other !== unit && !other.factoryExitPhasing && shareLayer(unit, other) && canBuffer(other) &&
                         distance(target, other.position) < distance(unit.position, other.position) &&
                         bufferPressure(unit, other, target) > 0.0
                     }?.let { Contact(0.0, it) }
@@ -1196,7 +1304,7 @@ internal object UnitContact {
                 omid.length == 17 + unit.unitId.length &&
                 omid.startsWith("production-rally:") &&
                 omid.regionMatches(17, unit.unitId, 0, unit.unitId.length)
-            val clearingFactoryDoorway = departingFactory || (
+            val clearingFactoryDoorway = departingFactory || unit.centrifugalEjecting || (
                 producerId != null &&
                     isProductionRallyMove &&
                     unitsById[producerId]?.let { producer ->
@@ -1218,11 +1326,12 @@ internal object UnitContact {
             // A newer hull can be born inside its predecessor. Hold the newborn at
             // first contact while the existing hull clears that overlap under pressure.
             fun collectSeparatingBirthIds(links: List<ConstrainedLink>): Set<String> {
-                if (!departingFactory) return emptySet()
+                if (!departingFactory && !clearingFactoryDoorway) return emptySet()
                 var ids: HashSet<String>? = null
                 for (member in links) {
                     val other = member.link.unit
-                    if (other.productionOrigin?.producerId == producerId &&
+                    val sameProducer = producerId != null && other.productionOrigin?.producerId == producerId
+                    if ((sameProducer || clearingFactoryDoorway) &&
                         rootBody.overlaps(member.body, subtract(unit.position, other.position))
                     ) {
                         if (ids == null) ids = HashSet(links.size)
@@ -2292,7 +2401,7 @@ internal object UnitContact {
         ignoredIds: Set<String>,
     ): List<PushRayHit> {
         val start = unit.position
-        if (start == maxEnd) return emptyList()
+        if (start == maxEnd || unit.factoryExitPhasing) return emptyList()
         val layer = layer(unit) ?: return emptyList()
         val ownShape = unit.definition.movementCollision
         val ownReach = boundingRadius(ownShape)
@@ -2314,7 +2423,7 @@ internal object UnitContact {
             minX, maxX, minY, maxY,
             useBufferRadius = false,
         ) { other ->
-            if (unit === other) return@forEachInBoundsUnordered false
+            if (unit === other || other.factoryExitPhasing) return@forEachInBoundsUnordered false
             val otherCenter = other.position
             val offsetX = start.x - otherCenter.x
             val offsetY = start.y - otherCenter.y
@@ -2525,7 +2634,7 @@ internal object UnitContact {
         otherCenter: Position,
     ): Double {
         val start = unit.position
-        if (start == requested) return 1.0
+        if (start == requested || unit.factoryExitPhasing || other.factoryExitPhasing) return 1.0
         val ownLayer = layer(unit) ?: return 1.0
         if (layer(other) != ownLayer) return 1.0
         val offsetX = start.x - otherCenter.x
@@ -2556,7 +2665,7 @@ internal object UnitContact {
         ignoredIds: Set<String> = emptySet(),
     ): Boolean {
         val start = unit.position
-        if (start == requested) return false
+        if (start == requested || unit.factoryExitPhasing) return false
         val layer = layer(unit) ?: return false
         val ownShape = unit.definition.movementCollision
         val ownReach = boundingRadius(ownShape)
@@ -2581,7 +2690,7 @@ internal object UnitContact {
             minX, maxX, minY, maxY,
             useBufferRadius = false,
         ) { other ->
-            if (unit === other) return@forEachInBoundsUnordered false
+            if (unit === other || other.factoryExitPhasing) return@forEachInBoundsUnordered false
             val otherCenter = other.position
             val offsetX = start.x - otherCenter.x
             val offsetY = start.y - otherCenter.y
@@ -2659,7 +2768,7 @@ internal object UnitContact {
                                     buffered: Boolean = false, included: ((MutableUnit) -> Boolean)? = null,
                                     simultaneous: Boolean = false): List<Contact> {
         val start = unit.position
-        if (start == requested) return emptyList()
+        if (start == requested || unit.factoryExitPhasing) return emptyList()
         val layer = layer(unit) ?: return emptyList()
         fun shape(other: MutableUnit) =
             if (buffered) other.definition.contactBufferCollision else other.definition.movementCollision
@@ -2686,7 +2795,7 @@ internal object UnitContact {
         val shiftedUnit = shifted?.unit
         var sawShifted = false
         fun inspect(other: MutableUnit) {
-            if (unit === other) return
+            if (unit === other || other.factoryExitPhasing) return
             if (other === shiftedUnit) sawShifted = true
             val otherCenter = if (shiftedUnit === other) shifted.position else other.position
             val offsetX = start.x - otherCenter.x

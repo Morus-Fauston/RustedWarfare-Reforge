@@ -57,9 +57,11 @@ internal class FrozenSpatialUnit(
     var height: Double = 0.0,
     var flightTargetHeight: Double = 0.0,
     var parkedClusterKey: Any? = null,
+    var activeClusterKey: Any? = null,
     var velX: Double = 0.0,
     var velY: Double = 0.0,
     var velSpeed: Double = 0.0,
+    var factoryExitPhasing: Boolean = false,
 ) {
     /** Compares core pose and kinematic snapshot fields (aux traits like [collisionShape], [mass], [parkedClusterKey] are refreshed in [WorldSpatialIndex.beginStep]). */
     override fun equals(other: Any?): Boolean {
@@ -79,7 +81,8 @@ internal class FrozenSpatialUnit(
             moving == other.moving &&
             anchored == other.anchored &&
             displaceableInContact == other.displaceableInContact &&
-            hasMoveOrder == other.hasMoveOrder
+            hasMoveOrder == other.hasMoveOrder &&
+            factoryExitPhasing == other.factoryExitPhasing
     }
 
     override fun hashCode(): Int {
@@ -90,6 +93,7 @@ internal class FrozenSpatialUnit(
         result = 31 * result + speed.hashCode()
         result = 31 * result + moving.hashCode()
         result = 31 * result + anchored.hashCode()
+        result = 31 * result + factoryExitPhasing.hashCode()
         return result
     }
 }
@@ -686,9 +690,11 @@ internal class WorldSpatialIndex private constructor(
                         prior.height = u.height
                         prior.flightTargetHeight = flightTargetH
                         prior.parkedClusterKey = parkedGroup
+                        prior.activeClusterKey = u.landingMember?.group
                         prior.velX = preVelX
                         prior.velY = preVelY
                         prior.velSpeed = preVelSpeed
+                        prior.factoryExitPhasing = u.factoryExitPhasing
                         prior
                     } else {
                         FrozenSpatialUnit(
@@ -717,9 +723,11 @@ internal class WorldSpatialIndex private constructor(
                             height = u.height,
                             flightTargetHeight = flightTargetH,
                             parkedClusterKey = parkedGroup,
+                            activeClusterKey = u.landingMember?.group,
                             velX = preVelX,
                             velY = preVelY,
                             velSpeed = preVelSpeed,
+                            factoryExitPhasing = u.factoryExitPhasing,
                         ).also { if (entry != null) entry.cachedFrozen = it }
                     }
                     if (idx >= frozenUnits.size) ensureFrozenCapacity(idx + 1)

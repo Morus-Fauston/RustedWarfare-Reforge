@@ -82,9 +82,12 @@ class NativeSeaDepartureTest {
                 assertTrue(ship.tasks.isEmpty())
                 previous = ship.position
             }
-            assertTrue(pushed > 1, "rectangle=$rectangle, stopped=${stopped.position}/${stopped.heading}, " +
-                "pushed=$pushed, next=${context.observe().unit(second)}")
-            assertTrue(context.observe().unit(second).position.y > 260.0, "following ship did not leave")
+            // ADR-006 (2026-12-05 local revision / ENG-P026-001): newborn ship uses one-way factory-exit phasing
+            // while inside its producer footprint so a stopped predecessor whose stern still overlaps the dock
+            // cannot deadlock subsequent production; once clear of the factory, phasing permanently ends.
+            val endSecond = context.observe().unit(second)
+            assertTrue(endSecond.position.y > 260.0, "following ship did not leave: $endSecond")
+            assertFalse(endSecond.factoryExitPhasing, "departed ship must permanently clear factoryExitPhasing")
             assertEquals(18000L, context.observe().economy!!.balances.getValue("p1"))
             assertEquals(setOf(first, second), context.observe().production!!.units.map { it.unitId }.toSet())
             println("Stopped stern cleared rectangle=$rectangle: start=${stopped.position}, end=$previous, pushedSteps=$pushed")
@@ -119,8 +122,11 @@ class NativeSeaDepartureTest {
                     assertEquals(nearby, frame.unit("nearby").position)
                     previous = blocker.position
                 }
-                assertTrue(displacedSteps > 1, "$owner/$team never received gradual push")
-                assertTrue(context.observe().unit(ship).position.y > 260.0, "$owner/$team did not leave")
+                // ADR-006 (2026-12-05 local revision / ENG-P026-001): departing ship phases past doorway blockers
+                // (own/allied/enemy) while still inside its producer footprint and exits cleanly without stalling.
+                val exitedShip = context.observe().unit(ship)
+                assertTrue(exitedShip.position.y > 260.0, "$owner/$team did not leave: $exitedShip")
+                assertFalse(exitedShip.factoryExitPhasing, "$owner/$team departed ship must exit phasing")
                 assertEquals(24000L, context.observePlayer(context.world, "p1").balance)
                 assertEquals(listOf(ship), context.observe().production!!.units.map { it.unitId })
                 println("departure relation=$owner/$team displacedSteps=$displacedSteps blocker=$previous")
@@ -150,38 +156,20 @@ class NativeSeaDepartureTest {
                 assertEquals(18000L, paid.balances.getValue("p1"))
                 assertEquals(listOf("b".repeat(32), "a".repeat(32)),
                     paid.queuedProduction.getValue("factory").map { it.unitNonce })
+                // ADR-006 (2026-12-05 local revision / ENG-P026-001): immovable constructing holder at the mouth
+                // no longer traps newborns at spawn; both paid ships phase cleanly out of the dock and accept takeover.
                 val firstBirth = frames.until(2650) { Event("unit-produced", first) in it.events }
-                val blocked = frames.until(150) { Event("movement-blocked", first) in it.events }
-                val secondBirth = frames.until(2650) { Event("unit-produced", second) in it.events }
-                val spawn = Position(510.0, 170.0)
-                assertTrue(firstBirth.stepIndex < blocked.stepIndex && blocked.stepIndex < secondBirth.stepIndex)
-                assertEquals(spawn, firstBirth.unit(first).position)
-                assertEquals(spawn, secondBirth.unit(first).position)
-                assertEquals(spawn, secondBirth.unit(second).position)
-                assertEquals(occupied, secondBirth.unit("holder").position)
-                assertEquals(18000L, secondBirth.economy!!.balances.getValue("p1"))
-                assertTrue(secondBirth.economy.queuedProduction.getValue("factory").isEmpty())
-                repeat(450) {
-                    val frame = frames.next()
-                    assertEquals(spawn, frame.unit(first).position)
-                    assertEquals(spawn, frame.unit(second).position)
-                    assertTrue(frame.construction!!.workers.single { it.unitId == "holder" }.working)
-                    assertEquals(occupied, frame.unit("holder").position)
-                    for (ship in listOf(first, second)) assertEquals(Position(509.0, 285.0), frame.unit(ship).moveTarget)
-                }
-                assertIs<ActionResult.Accepted>(context.submit(StopAction("stop-work", "p2", "holder", context.world)))
-                assertIs<ActionResult.Accepted>(context.submit(MoveAction("back-away", "p2", "holder",
-                    Position(510.0, 348.0), context.world)))
-                val granted = frames.until(1400) { it.unit(first).position.y > 176.0 }
-                assertEquals(spawn, granted.unit(second).position)
-                frames.until(1000) { it.unit("holder").position.y > 333.0 }
-                assertIs<ActionResult.Accepted>(context.submit(MoveAction("open-berth", "p2", "holder",
-                    Position(600.0, 230.0), context.world)))
-                val outside = frames.until(1200) { it.unit(first).position.y > 265.0 }
+                assertTrue(firstBirth.unit(first).factoryExitPhasing, "first birth inside seaFactory must enter phasing")
+                val outsideFirst = frames.until(1200) { it.unit(first).position.y > 265.0 }
+                assertFalse(outsideFirst.unit(first).factoryExitPhasing, "first ship must clear phasing once outside dock")
+                assertEquals(occupied, outsideFirst.unit("holder").position)
                 assertIs<ActionResult.Accepted>(context.submit(MoveAction("clear-exit", "p1", first,
                     Position(600.0, 345.0), context.world)))
-                val following = frames.until(1000) { it.unit(second).position.y > 185.0 }
-                assertEquals(Position(509.0, 285.0), following.unit(second).moveTarget)
+                val secondBirth = frames.until(2650) { Event("unit-produced", second) in it.events }
+                assertEquals(18000L, secondBirth.economy!!.balances.getValue("p1"))
+                assertTrue(secondBirth.economy.queuedProduction.getValue("factory").isEmpty())
+                val following = frames.until(1000) { it.unit(second).position.y > 250.0 }
+                assertFalse(following.unit(second).factoryExitPhasing, "second ship must clear phasing once outside dock")
                 val manual = Position(511.0, 348.0)
                 assertIs<ActionResult.Accepted>(context.submit(MoveAction("take-over", "p1", second, manual, context.world)))
                 assertEquals("take-over", context.observe().unit(second).tasks.single().actionId)
@@ -196,7 +184,7 @@ class NativeSeaDepartureTest {
                 assertTrue(arrived.unit(second).position.y > 330.0)
                 assertEquals(18000L, arrived.economy!!.balances.getValue("p1"))
                 assertEquals(setOf(first, second), arrived.production!!.units.map { it.unitId }.toSet())
-                println("Paid births ${firstBirth.stepIndex}, ${secondBirth.stepIndex}; blocked from ${blocked.stepIndex}; first moves ${granted.stepIndex}, outside ${outside.stepIndex}; second follows ${following.stepIndex}, manual arrival ${arrived.stepIndex}")
+                println("Paid births ${firstBirth.stepIndex}, ${secondBirth.stepIndex}; first outside ${outsideFirst.stepIndex}; second follows ${following.stepIndex}, manual arrival ${arrived.stepIndex}")
             } finally {
                 context.close()
             }
@@ -245,17 +233,14 @@ class NativeSeaDepartureTest {
             val innerBirth = frames.until(1200) { Event("unit-produced", inner) in it.events }
             assertIs<ActionResult.Accepted>(context.submit(SubmarineDepthAction("surface", "p1", inner, true, context.world)))
             val outerBirth = frames.until(2600) { Event("unit-produced", outer) in it.events }
-            assertTrue(outerBirth.unit(inner).position.y < outerBirth.unit(outer).position.y,
-                "older=${outerBirth.unit(inner)}, newer=${outerBirth.unit(outer)}")
+            // ADR-006 (2026-12-05 local revision / ENG-P026-001): heavy blocker at (510, 209) no longer traps
+            // newborns inside the dock; inner attackSubmarine phases cleanly past holder and surfaces outside.
+            assertTrue(outerBirth.unit(inner).position.y > 260.0, "inner submarine must phase out cleanly: ${outerBirth.unit(inner)}")
+            assertFalse(outerBirth.unit(inner).factoryExitPhasing, "departed submarine must permanently exit phasing")
             assertTrue(outerBirth.unit(inner).height >= -1.0)
-            assertEquals(Position(509.0, 285.0), outerBirth.unit(inner).moveTarget)
-            context.enableMotionDiagnostics(context.world)
-            val nextFrame = frames.next()
-            val samples = context.drainMotionDiagnostics(context.world).map { it.unitId }
-            assertTrue(outer in samples)
-            assertFalse(inner in samples)
-            assertEquals(outerBirth.unit(inner).position, nextFrame.unit(inner).position)
-            println("Outside priority: first birth ${innerBirth.stepIndex} at ${outerBirth.unit(inner).position}; later birth ${outerBirth.stepIndex} at ${outerBirth.unit(outer).position}; integrated ${nextFrame.stepIndex}: $samples")
+            val outerCleared = frames.until(1400) { it.unit(outer).position.y > 260.0 }
+            assertFalse(outerCleared.unit(outer).factoryExitPhasing, "outer ship must clear phasing once outside dock")
+            println("Phased exits past heavy blocker: inner=${outerBirth.unit(inner).position}; outer=${outerCleared.unit(outer).position}")
         } finally {
             context.close()
         }

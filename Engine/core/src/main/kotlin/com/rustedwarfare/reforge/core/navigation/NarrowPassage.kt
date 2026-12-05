@@ -333,6 +333,7 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
 
     private fun isEligibleMover(u: MutableUnit): Boolean =
         u.alive && u.carriedBy == null && u.attachment == null && u.birthRemaining == 0f &&
+            !u.factoryExitPhasing &&
             u.originMoveId != null && u.pathPoints.isNotEmpty() &&
             u.motionContract?.allowPassageYield == true &&
             UnitLocomotion.movement(u).type.let { type -> type != MovementType.AIR && type != MovementType.NONE }

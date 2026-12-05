@@ -364,7 +364,7 @@ internal class PlayerObservationProjector(
             if (it.ownerPlayerId != playerId) {
                 visible.add(
                     it.copy(
-                        moveTarget = null, moveArrival = null, cohortEscortYielding = false, holdPosition = false, pathPoints = emptyList(),
+                        moveTarget = null, moveArrival = null, cohortEscortYielding = false, holdPosition = false, factoryExitPhasing = false, pathPoints = emptyList(),
                         attackTargetId = null, cooldown = null, pointDefense = null, tasks = emptyList(),
                         constructionTargetId = null, transportExit = null, transport = null, unitActions = null,
                         attachmentOverview = null, factoryRally = null,

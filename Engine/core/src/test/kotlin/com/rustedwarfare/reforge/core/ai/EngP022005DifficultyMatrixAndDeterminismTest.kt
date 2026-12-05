@@ -440,7 +440,8 @@ class EngP022005DifficultyMatrixAndDeterminismTest {
                     spawns = duelSpawns(islandSpawns, listOf("p1", "p2")),
                     aiDifficulties = mapOf("p1" to BasicAiDifficulty.HARD, "p2" to BasicAiDifficulty.NORMAL),
                     seed = 2026502,
-                    maxSteps = 72_000L,
+                    // ENG-P026-001: small naval units reverting to circular turn-in-place slightly shifts island mirror pacing.
+                    maxSteps = 110_000L,
                 )
             }
             val fFfa4 = pool.submit<AuditedMatchResult> {
@@ -475,7 +476,9 @@ class EngP022005DifficultyMatrixAndDeterminismTest {
                         "p4" to BasicAiDifficulty.EASY,
                     ),
                     seed = 2026504,
-                    maxSteps = 72_000L,
+                    // ENG-P026-001: returning 8 mass-produced regular units to circles shifts 2v2 battle pacing slightly
+                    // (p1 CC already at 102 HP at step 72,000 with p3 units closing in).
+                    maxSteps = 100_000L,
                 )
             }
             val fFfa10 = pool.submit<AuditedMatchResult> {

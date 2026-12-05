@@ -1,5 +1,36 @@
 # Changelog
 
+## v0.8.34 (2026-12-05 19:17)
+
+### 调整
+
+- **收紧全库胶囊碰撞箱准入至 15 个中大型修长舰潜与大型实验巨兽**：
+  - 将 8 个高频可量产常规单位（`heavyTank`、`c_artillery`、`heavyArtillery`、`c_mammothTank`、`gunBoat`、`builderShip`、`missileShip`、`attackSubmarine`）退回圆形碰撞箱，并同步移除显式 `canTurnInPlace = false` 与 `linearThrottle = true`，恢复原地顺畅转向与关闭线性油门（保留原有 `reverseSpeedPercentage` 及全部其余属性）；
+  - 全库精确保留 15 个中大型修长舰潜与实验级巨兽胶囊碰撞箱（`heavySub`、`heavyMissileShip`、`heavyAAShip`、`experiementalCarrier`、`battleShip`、`heavyBattleship`、`nautilusSubmarine` 三态、`c_experimentalTank`、`experimentalHoverTank`、`experimentalGunship` 双态、`experimentalSpider`、`modularSpider`），消除常规编队大规模交战与穿插时的胶囊计算与转向开销。
+
+### 新增
+
+- **静止生产建筑母厂脚印内出厂单向幽灵态（根治爆兵卡厂死锁）**：
+  - 在 `MutableUnit.stateFlags` 新增 1-bit `factoryExitPhasing`，全仓唯一置位入口限定在静止产兵建筑 `UnitRegistration.produced` 产出且出生轮廓重叠母厂脚印时，离厂、死亡、回收、装船或母厂被毁即永久清零且永不回退；
+  - 幽灵态期间豁免自身母厂脚印与同层敌我移动单位阻挡碰撞及外部 ORCA 堵门刹停（无集结点扇出保留同批已离厂伙伴展平），同时不修改接触层级并保留在空间索引中，严格维持硬地形/地图边界/外部建筑阻挡以及正常受击、被索敌与选中能力；
+  - 客户端正常视角保持完全不透明无幽灵特效，仅在 `F3+B` 调试碰撞箱视图下对己方幽灵态单位以亮青色等距虚线（`#47E6FF` + 黑底描边，按屏幕弧长对称切分）标示，敌方玩家视角经脱敏投影不泄露内部状态。
+
+### 修复
+
+- **修正 `CapsuleGeometry.closestSpinePairInto` 两处中轴坐标笔误并消除 60Hz 热路径装箱**：
+  - 修复交叉脊线求交 `vInt = (rx * ax1 - ry * ax1) / denom` 与 `checkV` 中 `dy = (c1y + ax1 * u) - p2y` 两处 `ax1 -> ay1` 笔误，使 `closestSpinePairInto` 与 `clearancePrim` 在全角度网格组合下完全等价，并将端点投影手动展开消除 `Ref$DoubleRef` 堆分配。
+- **修复胶囊贴边转向、流体杠杆推挤与施工射程寻路边界卡滞**：
+  - `RectangularTurn.firstEdgeLimit` 改按地图尺度 ULP 容差与初态投影基准计算边界阈值，消除长舰紧贴地图边界向远离墙壁方向转向时被误判越界卡死；
+  - `UnitContact.resolveRotationalSweepAndLeverEscape` 流体岸角杠杆脱困支持轻推同层可动轻单位并按被推单位自身起止包围盒独立重查空间索引校验零重叠，同时在旋转扫推链式 BFS 中补齐 `factoryExitPhasing` 双向豁免；
+  - `Pathfinding.RangeSearch` 在存在动态阻挡（`occupancy != null`）时允许从起点格扩展经 `segClear` 校验的 4 个斜对角脱困格，消除建造者落入正交四向被围口袋时的永久停滞。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步升至 `v0.8.34`，并在 `Engine/pc/build.gradle.kts` 透传 `eng.p026.*` 系统属性；新增核心回归 `EngP026001CapsuleTighteningAndFactoryPhasingTest`（7 项：15 胶囊与 8 退圆准入、1,225 组胶囊脊线等价校验、有/无集结点敌我堵门爆兵与不可逆清零、硬地形/受击保留、母厂销毁/forkCopy 及大胶囊杠杆防第三单位重叠，已登记入公开套件）及真 GL 视觉抓图测试 `EngP026001GlCollisionAndPhasingVisualCaptureTest`。
+- 适配展示板单测与受 8 单位退圆及出厂幽灵态影响的相关核心测试；通过全量无头 `:core:test`（1,879 项）、`:client:test`（816 项）、`:pc:test`、`quick_test.py --dev-ab`（15/15 零漂移）、`test_generate_showcase_html.py`（4/4）、`test_public_check.py`（31/31）、双根 `workspace_layout.py`、独立真 GL 原版表现资源包 9 帧视觉审阅（R03 `APPROVED`，0 Blocking）及独立非作者代码整审定向复核 `APPROVE`（0 Blocking / 0 Advisory）。
+
+---
+
 ## v0.8.33 (2026-12-05 17:10)
 
 ### 修复

@@ -138,4 +138,34 @@ class CollisionBoxViewTest {
             }
         }
     }
+
+    @Test fun plan_units_propagates_factory_exit_phasing_for_f3b_debug_rendering() {
+        val phasing = CollisionBoxDrawing(
+            unitId = "u-phasing",
+            center = Position(100.0, 100.0),
+            corners = emptyList(),
+            bound = 15.0,
+            bufferCorners = emptyList(),
+            bufferRadius = 21.0,
+            headingTip = Position(100.0, 115.0),
+            velocityTip = null,
+            guidanceTip = null,
+            route = emptyList(),
+            target = null,
+            stalledHighlight = false,
+            showHeadingArrow = true,
+            factoryExitPhasing = true,
+        )
+        val solid = phasing.copy(unitId = "u-solid", factoryExitPhasing = false)
+        val plans = CollisionBoxView.planUnits(
+            drawings = listOf(phasing, solid),
+            selectedIds = emptySet(),
+            showBoxes = true,
+            showRoutes = false,
+            showDetails = false,
+        )
+        assertEquals(2, plans.size)
+        assertTrue(plans[0].factoryExitPhasing, "Phasing newborn must carry factoryExitPhasing=true into F3+B plan")
+        assertEquals(false, plans[1].factoryExitPhasing, "Solid unit must carry factoryExitPhasing=false")
+    }
 }

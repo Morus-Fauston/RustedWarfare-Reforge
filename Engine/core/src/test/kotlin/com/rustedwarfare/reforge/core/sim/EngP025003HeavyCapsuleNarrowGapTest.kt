@@ -310,7 +310,7 @@ class EngP025003HeavyCapsuleNarrowGapTest {
             add(14 to 13)
             add(17 to 13)
         }
-        for (unitType in listOf("c_mammothTank", "c_experimentalTank")) {
+        for (unitType in listOf("experimentalHoverTank", "c_experimentalTank")) {
             val map = buildPlainMap(32, 26, blocked)
             val units = listOf(UnitSpawn("tank", "p1", unitType, Position(140.0, 270.0), 90.0))
             val ctx = initScenario("eng-p025-003-sealed-$unitType", map, units)

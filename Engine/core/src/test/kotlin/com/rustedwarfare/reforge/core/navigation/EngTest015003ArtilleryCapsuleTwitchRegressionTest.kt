@@ -41,8 +41,41 @@ import kotlin.test.assertTrue
  */
 class EngTest015003ArtilleryCapsuleTwitchRegressionTest {
 
-    private fun loadCoreDefinitions(): Map<String, UnitDefinition> =
-        assertIs<ContentResult.Success<LoadedContentPack>>(ContentLoader.loadBuiltInCorePack()).value.units
+    private fun withCapsuleSpec(
+        base: UnitDefinition,
+        length: Double,
+        width: Double,
+    ): UnitDefinition = UnitDefinition(
+        id = base.id,
+        className = base.className,
+        radius = base.radius,
+        displayRadius = base.displayRadius,
+        totalFrames = base.totalFrames,
+        imagePath = base.imagePath,
+        imageScale = base.imageScale,
+        movement = base.movement.copy(
+            canTurnInPlace = false,
+            linearThrottle = true,
+            reverseSpeedPercentage = 0.55,
+        ),
+        retainedUnconsumed = emptySet(),
+        fogOfWarSightRange = base.fogOfWarSightRange,
+        combat = base.combat,
+        durability = base.durability,
+        energy = base.energy,
+        movementCollision = com.rustedwarfare.reforge.core.content.MovementCollisionShape.Capsule(length, width),
+        mass = base.mass,
+    )
+
+    private fun loadCoreDefinitions(): Map<String, UnitDefinition> {
+        val base = assertIs<ContentResult.Success<LoadedContentPack>>(ContentLoader.loadBuiltInCorePack()).value.units
+        // Preserve full capsule K-Turn / rear-side scrape regression coverage after ENG-P026-001 reverted
+        // production heavyArtillery/c_mammothTank to circles, by synthesizing identical slender capsule specs here.
+        return base + mapOf(
+            "heavyArtillery" to withCapsuleSpec(base.getValue("heavyArtillery"), 44.0, 32.0),
+            "c_mammothTank" to withCapsuleSpec(base.getValue("c_mammothTank"), 50.0, 36.0),
+        )
+    }
 
     private fun buildLandMap(
         widthTiles: Int,

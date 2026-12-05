@@ -247,6 +247,21 @@ internal object UnitRegistration {
             }
             if (birth.fallback) state.pendingEvents += Event("production-exit-fallback", publicId)
         }
+        // ADR-006 / ADR-022 / ENG-P026-001: One-way factory-exit phasing — set ONLY at birth inside
+        // a stationary production building footprint for non-air mobile units; permanently cleared
+        // once the unit's collision hull clears its producer footprint.
+        if (factory.definition.building != null &&
+            factory.definition.production != null &&
+            born.alive &&
+            born.carriedBy == null &&
+            born.attachment == null &&
+            born.definition.building == null &&
+            born.definition.movement.type != com.rustedwarfare.reforge.core.content.MovementType.AIR &&
+            born.definition.movement.type != com.rustedwarfare.reforge.core.content.MovementType.NONE &&
+            BuildingOverlapEscape.overlapsProducerFootprint(map, state.buildingTerrain, born, factory)
+        ) {
+            born.factoryExitPhasing = true
+        }
         if (!reachable) {
             state.pendingEvents += Event("movement-cancelled", publicId)
             state.pendingEvents += Event("path-unreachable", publicId)

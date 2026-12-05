@@ -86,6 +86,7 @@
       "com.rustedwarfare.reforge.core.sim.EngP024003CoreResidualHotspotsAndGcTest",
       "com.rustedwarfare.reforge.core.sim.EngP025001WreckDecayAndCrossSeaPerformanceTest",
       "com.rustedwarfare.reforge.core.sim.EngP025003HeavyCapsuleNarrowGapTest",
+      "com.rustedwarfare.reforge.core.sim.EngP026001CapsuleTighteningAndFactoryPhasingTest",
       "com.rustedwarfare.reforge.core.sim.EngTest015002CollisionTerrainAndSchedulerTest",
       "com.rustedwarfare.reforge.core.sim.EngTest015004FactoryEjectionAndAiOutletTest",
       "com.rustedwarfare.reforge.core.sim.ExhibitionAndBayStressContractTest",

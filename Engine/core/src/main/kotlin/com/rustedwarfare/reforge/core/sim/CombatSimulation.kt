@@ -1403,6 +1403,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         UnitShield.damage(target, applied, modifiers) { runtime.currentStepState.pendingEvents += Event("shield-damaged", target.unitId) }
 
     fun processDeath(target: MutableUnit, killerPlayerId: String? = null) {
+        target.factoryExitPhasing = false
         val stepState = runtime.currentStepState
         stepState.movePlanning.cancel(target.unitId)
         stepState.pendingFlowStart.remove(target.unitId)

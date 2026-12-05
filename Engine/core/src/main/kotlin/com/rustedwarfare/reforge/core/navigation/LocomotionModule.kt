@@ -228,7 +228,7 @@ internal object LocomotionModule {
         engagementArcRadius: Double = 0.0,
         protectedClusterKey: Any? = null,
     ): SolveResult {
-        if (maximumSpeed <= EPS || delta <= 0.0) {
+        if (maximumSpeed <= EPS || delta <= 0.0 || (unit.factoryExitPhasing && protectedClusterKey == null)) {
             return passthrough(unit, desiredTarget, baseSpeedTarget, maximumSpeed)
         }
         val collision = unit.definition.movementCollision
@@ -263,7 +263,7 @@ internal object LocomotionModule {
 
         val scratch = scratchPool.get()
         val queryRadius = scale.perceptionRadius + scale.hardRadius * 2.0
-        val neighborCount = queryVisibleNeighbors(host, unit, terrain, spatialLayer, queryRadius, scratch)
+        val neighborCount = queryVisibleNeighbors(host, unit, terrain, spatialLayer, queryRadius, protectedClusterKey, scratch)
 
         // Bounded closing-time opposing-flow lookahead query (fog-of-war isolated, capped to avoid map-wide scans).
         val opposingLookahead = clamp(
@@ -271,7 +271,7 @@ internal object LocomotionModule {
             scale.perceptionRadius,
             max(185.0, scale.hardRadius * 24.0),
         )
-        val opposingCount = if (distToTarget > scale.hardRadius * 4.0 && dockingFade > 0.25) {
+        val opposingCount = if (!unit.factoryExitPhasing && distToTarget > scale.hardRadius * 4.0 && dockingFade > 0.25) {
             queryOpposingLookahead(host, unit, terrain, spatialLayer, opposingLookahead, maximumSpeed, desiredDir, scale.hardRadius, scratch)
         } else 0
 
@@ -421,6 +421,7 @@ internal object LocomotionModule {
         terrain: PlanningTerrain,
         spatialLayer: SpatialLayer,
         queryRadius: Double,
+        protectedClusterKey: Any?,
         scratch: Scratch,
     ): Int {
         val w = terrain.widthTiles
@@ -440,7 +441,10 @@ internal object LocomotionModule {
             outUnits = scratch.neighbors,
             outDistSq = scratch.neighborsDistSq,
         ) { candidate ->
-            if (candidate.hardRadius <= 0.0) return@queryFrozenTopKInto false
+            if (candidate.hardRadius <= 0.0 || candidate.factoryExitPhasing) return@queryFrozenTopKInto false
+            if (unit.factoryExitPhasing && (protectedClusterKey == null || candidate.activeClusterKey !== protectedClusterKey)) {
+                return@queryFrozenTopKInto false
+            }
             val visible = candidate.ownerPlayerId == unit.ownerPlayerId ||
                 host.isVisibleTo(unit.ownerPlayerId, candidate.position, candidate.nativeTransportPlacement)
             if (!visible) return@queryFrozenTopKInto false
@@ -477,7 +481,7 @@ internal object LocomotionModule {
             outUnits = scratch.opposing,
             outDistSq = scratch.opposingDistSq,
         ) { candidate ->
-            if (candidate.hardRadius <= 0.0 || !candidate.moving || candidate.speed <= 0.12 * maximumSpeed) {
+            if (candidate.hardRadius <= 0.0 || candidate.factoryExitPhasing || !candidate.moving || candidate.speed <= 0.12 * maximumSpeed) {
                 return@queryFrozenTopKInto false
             }
             val spd = candidate.velSpeed

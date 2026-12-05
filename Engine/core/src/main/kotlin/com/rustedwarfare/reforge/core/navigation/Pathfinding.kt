@@ -1803,17 +1803,19 @@ class ClearanceAStarPolicy internal constructor(
             }
             if (counters != null) counters.expanded++
             val nextG = curG + 1
-            for (direction in 0..3) {
-                val col = curCol + when (direction) { 1 -> -1; 2 -> 1; else -> 0 }
-                val row = curRow + when (direction) { 0 -> -1; 3 -> 1; else -> 0 }
+            val maxDir = if (curIdx == startIdx && occupancy != null) 7 else 3
+            for (direction in 0..maxDir) {
+                val col = curCol + when (direction) { 1, 4, 6 -> -1; 2, 5, 7 -> 1; else -> 0 }
+                val row = curRow + when (direction) { 0, 4, 5 -> -1; 3, 6, 7 -> 1; else -> 0 }
                 if (col !in 0 until w || row !in 0 until h) continue
                 if (counters != null) counters.neighborsChecked++
+                val stepG = if (direction >= 4) curG + 2 else nextG
                 val nextIdx = row * w + col
-                if (nextG >= pf.costOf(nextIdx)) continue
+                if (stepG >= pf.costOf(nextIdx)) continue
                 val point = cellPoint(col, row) ?: continue
                 if (!segClear(from, point)) continue
                 val rem = rangeHeuristic(col, row)
-                if (pf.tryRelaxWithStart(nextIdx, curIdx, nextG, nextG + rem, startCellCol, startCellRow, rollback)) {
+                if (pf.tryRelaxWithStart(nextIdx, curIdx, stepG, stepG + rem, startCellCol, startCellRow, rollback)) {
                     if (counters != null) counters.enqueued++
                 }
             }

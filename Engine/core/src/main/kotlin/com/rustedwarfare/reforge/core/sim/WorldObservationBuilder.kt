@@ -685,6 +685,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 moveArrival = unit.moveArrival,
                 cohortEscortYielding = unit.cohortEscortYielding,
                 holdPosition = unit.holdPosition,
+                factoryExitPhasing = unit.factoryExitPhasing,
                 constructionProgress = unit.constructionProgress,
                 mechPose = MechMotion.pose(unit),
                 waterPose = if (unit.definition.movement.type == MovementType.WATER && unit.definition.fixedUnderwaterTarget == null)

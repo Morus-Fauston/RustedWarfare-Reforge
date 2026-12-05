@@ -1031,6 +1031,7 @@ class SimulationContext internal constructor(
             combat.processDeath(unit)
         }
         if (!unit.alive) {
+            unit.factoryExitPhasing = false
             AmphibiousJetMotion.advanceCorpse(unit, currentScenario.map, step.delta)
             WaterBody.advanceCorpse(unit, currentScenario.map, step.delta)
             HoverMotion.advanceCorpse(unit, currentScenario.map, step.delta)
@@ -1048,7 +1049,13 @@ class SimulationContext internal constructor(
             AaBeamGunship.advanceCorpse(unit, currentScenario.map, step.delta)
             return
         }
-        if (unit.carriedBy != null) return
+        if (unit.carriedBy != null) {
+            unit.factoryExitPhasing = false
+            return
+        }
+        if (unit.factoryExitPhasing) {
+            BuildingOverlapEscape.refreshFactoryExitPhasing(currentScenario.map, steps.current.buildingTerrain, units, unit)
+        }
         val hBeforeFall = unit.height
         UnitAttachments.advanceOpeningFall(unit, step.delta.toFloat())
         if (unit.height != hBeforeFall) spatialIndex.relocate(unit)
@@ -1127,7 +1134,10 @@ class SimulationContext internal constructor(
                 }
             }
         }
-        if (unit.carriedBy != null) return
+        if (unit.carriedBy != null) {
+            unit.factoryExitPhasing = false
+            return
+        }
         unit.snapshotDispatchWindow()
         if ((unit.definition.builder != null || unit.definition.maintenance != null) && BuildingWork.isReady(unit)) {
             val planT0 = if (loopTimers != null && constructionActivity) System.nanoTime() else 0L

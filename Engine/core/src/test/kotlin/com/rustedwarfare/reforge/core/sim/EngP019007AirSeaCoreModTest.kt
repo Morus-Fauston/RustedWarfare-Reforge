@@ -160,15 +160,21 @@ class EngP019007AirSeaCoreModTest {
         assertEquals(MovementType.WATER, defs.getValue("seaFactory").building?.foundationMovementType)
         assertEquals(MovementType.WATER, defs.getValue("seaFactoryT2").building?.foundationMovementType)
 
-        // ADR-018 capsules + linearThrottle + reverseSpeed 0.55..0.6 + canTurnInPlace=false on capital/medium warships
-        for (shipId in listOf("battleShip", "heavyBattleship", "missileShip", "heavyAAShip", "heavyMissileShip", "builderShip")) {
+        // ENG-P026-001 (ADR-022 / ADR-018 local revision): capital/medium slender warships keep capsules, while
+        // high-frequency small boats/submarines revert to circular collision with canTurnInPlace=true & linearThrottle=false.
+        for (shipId in listOf("battleShip", "heavyBattleship", "heavyAAShip", "heavyMissileShip")) {
             val d = defs.getValue(shipId)
             assertIs<MovementCollisionShape.Capsule>(d.movementCollision, "$shipId must configure ADR-018 capsule")
             assertFalse(d.movement.canTurnInPlace, "$shipId must set canTurnInPlace=false")
             assertEquals(true, d.movement.linearThrottle, "$shipId must set linearThrottle=true")
             assertTrue(d.movement.reverseSpeedPercentage in 0.55..0.6, "$shipId reverseSpeed=${d.movement.reverseSpeedPercentage}")
         }
-        assertTrue(defs.getValue("gunBoat").movement.canTurnInPlace, "gunBoat stays nimble canTurnInPlace=true")
+        for (smallShipId in listOf("gunBoat", "builderShip", "missileShip", "attackSubmarine")) {
+            val d = defs.getValue(smallShipId)
+            assertIs<MovementCollisionShape.Circle>(d.movementCollision, "$smallShipId must revert to circle under ENG-P026-001")
+            assertTrue(d.movement.canTurnInPlace, "$smallShipId must set canTurnInPlace=true")
+            assertFalse(d.movement.effectiveLinearThrottle, "$smallShipId must disable linearThrottle")
+        }
 
         // overrideAndReplace & alias forwarding
         assertEquals("c_helicopter", CoreModCatalog.resolveUnitId("helicopter", defs))

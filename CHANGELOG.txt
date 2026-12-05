@@ -1,3 +1,11 @@
+v0.8.34 (2026-12-05 19:17)
+  调整: 收紧全库胶囊碰撞箱准入至 15 个中大型修长舰潜与实验巨兽，将 heavyTank/c_artillery/heavyArtillery/c_mammothTank/gunBoat/builderShip/missileShip/attackSubmarine 8 个高频可量产常规单位退回圆形并同步恢复原地转向与关闭线性油门（保留倒车等原有属性）
+  新增: 落地静止产兵建筑母厂脚印内出厂单向幽灵态（factoryExitPhasing 仅在 UnitRegistration.produced 置位，离厂/死亡/回收/装船/母厂销毁即永久清零永不重入），幽灵期间豁免母厂脚印与同层敌我移动阻挡碰撞及外部 ORCA 堵门刹停、严格保留硬地形/地图边界/外部建筑阻挡与正常受击索敌；正常视角完全不透明，仅 F3+B 以亮青色弧长等距虚线（#47E6FF）标示且敌方视角脱敏不泄露
+  修复: 修正 CapsuleGeometry.closestSpinePairInto 交叉脊线 vInt 与 checkV 两处 ax1->ay1 坐标笔误并展开端点投影消除 60Hz Ref$DoubleRef 分配；修复 RectangularTurn.firstEdgeLimit 贴边转向地图尺度 ULP 误判、UnitContact 流体杠杆逃逸支持轻推可动阻挡者并按被推单位包围盒独立校验零重叠且补齐 BFS 幽灵态豁免、Pathfinding.RangeSearch 起点动态阻挡支持经 segClear 校验的对角脱困
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.34；新增胶囊准入/脊线等价/有与无集结点堵门出厂幽灵态/硬地形受击/母厂销毁/大胶囊杠杆零重叠单测（登记入公开套件）与真 GL 视觉抓图测试；通过全量无头 :core:test/:client:test/:pc:test、quick_test.py --dev-ab（15/15 零漂移）、test_generate_showcase_html.py（4/4）、test_public_check.py（31/31）、双根 workspace_layout.py、独立真 GL 原版表现资源包视觉审阅 R03 APPROVED（0 Blocking）及独立非作者代码整审复核 APPROVE（0 Blocking / 0 Advisory）
+
+====
+
 v0.8.33 (2026-12-05 17:10)
   修复: 新增静止工厂卡厂物理离心弹射（离中心越近推力越大，免疫 AI/玩家改令覆盖）：FactoryExit.applyCentrifugalFactoryEjection 与 SimulationContext 仅针对母厂自身产出单位（零迷雾敌厂泄漏、零 core/navigation 改动、零单位 ID 白名单）按二次中心峰值径向力（1.8x->0.4x，单步封顶 0.45 格 + 圆/零半径/胶囊连续地形扫掠防穿墙）推出厂内叠死或卡顿单位，核心区南向扇形分散、南口封死自动 360° 绕出，并支持由远及近最多 6 车径向门口推波；MutableUnit.stateFlags 新增 1-bit centrifugalEjecting 持续清净已触发单位并跳过零卡顿巡航出厂与孤立停止单车，同时严格校验建造/驻守/传送/上下船等移动守卫并全量同步 attachmentIds 子单位
   技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.33；补齐离心力梯度、6 车叠厂改令脱困、南口封死侧向零重叠脱困、modularSpider 附件同步及 holdPosition/建造者保护回归单测，并调宽 EngP022005 ffa-4p 步数上限至 260000（实跑 218448 步自然决胜）；通过全量无头 :core:test（1872 项）/:client:test（815 项）/:pc:test、quick_test.py --dev-ab（15/15）、public_check.py --kind short 全绿、test_platform_session_cli.py（4/4）、test_public_check.py（31/31）、双根 workspace_layout.py 及独立非作者审阅复核 APPROVE（0 Blocking / 0 Major / 0 Minor / 0 Note）

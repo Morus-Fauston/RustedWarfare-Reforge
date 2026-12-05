@@ -475,10 +475,8 @@ internal object UnitMovementOrchestrator {
 
         // ENG-P016-009B / ENG-P017-007 / ENG-P017-008 / ENG-P017-009:
         // Cohort convergence coordination + unified single terminal landing evaluation.
-        // Skip terminal landing flank steering while a departing hull still physically overlaps its producer footprint.
-        val stillInsideProducerDock = unit.productionOrigin?.let { origin ->
-            BuildingOverlapEscape.overlapsProducerFootprint(map, host.buildingTerrain, unit, host.units[origin.producerId])
-        } == true
+        // Skip terminal landing flank steering only while a departing hull is still actively phasing out of its producer dock.
+        val stillInsideProducerDock = unit.factoryExitPhasing
         var convergenceAdvice = CohortCoordinator.ConvergenceAdvice.NONE
         val terminalDecision = if (target != null && !air && !stillInsideProducerDock &&
             (motionContract == null || motionContract.isSharedCluster) &&
@@ -1133,7 +1131,7 @@ internal object UnitMovementOrchestrator {
             if (terminalDecision?.inClusterZone == true && terminalDecision.flankAim == null) 0.72 else 0.0,
             if (terminalDecision?.flankAim == null) convergenceAdvice.dockingWeightFloor else 0.0,
         )
-        val departingProducer = unit.productionOrigin?.let { origin ->
+        val departingProducer = (unit.factoryExitPhasing && unit.landingMember == null) || unit.productionOrigin?.let { origin ->
             val producer = host.units[origin.producerId]
             val reach = unit.definition.movementCollision.boundingRadius + (producer?.definition?.radius ?: 0.0) + maxOf(map.tileWidth, map.tileHeight) * 2.0
             if (host.buildingTerrain == null || producer == null ||
@@ -1607,7 +1605,18 @@ internal object UnitMovementOrchestrator {
             unit, map, host.buildingTerrain, movement.type,
         )
         val collisionMap = if (escapingBuildingCell) map else rawCollisionMap
-        val hullTerrain = shape?.let { HullTerrainGrid.authoritative(collisionMap, movement.type) }
+        val phasingProducerCellsForTurn = if (shape != null && unit.factoryExitPhasing && unit.birthRemaining == 0f && host.buildingTerrain != null) {
+            BuildingOverlapEscape.phasingProducerFootprintCells(
+                map = map,
+                buildingTerrain = host.buildingTerrain,
+                unit = unit,
+                producer = unit.productionOrigin?.let { host.units[it.producerId] },
+            )
+        } else emptySet()
+        val hullTerrain = shape?.let {
+            val baseGrid = HullTerrainGrid.authoritative(collisionMap, movement.type)
+            BuildingOverlapEscape.leavingGrid(collisionMap, map, movement.type, phasingProducerCellsForTurn, baseGrid) ?: baseGrid
+        }
         val requestedHeading = unit.heading
         val nearShoreLeg = maneuverLeg != null && unit.nearestMoveTarget != null && hull != null && movement.type == MovementType.WATER
         val terrainHeading = if (hull != null && requestedHeading != headingBefore) {
@@ -1621,7 +1630,8 @@ internal object UnitMovementOrchestrator {
 
         // Guardrail 1 (SPEC §4.1.4): Single-step mass-ratio rotational sweep push + fluid/hover-ONLY shore lever escape.
         // LAND (and dry-land OVER_CLIFF / OVER_CLIFF_WATER / AMPHIBIOUS) strictly forbid lateral center translation due to ground tire/track friction!
-        val allowsFluidLeverEscape = unit.nearestMoveTarget == null &&
+        val nearShoreFinalDocking = unit.nearestMoveTarget != null && unit.pathPoints.size <= 1
+        val allowsFluidLeverEscape = !nearShoreFinalDocking &&
             host.canDisplaceInContact(unit) &&
             UnitLocomotion.isFluidOrHoverMedium(unit, movement)
         val rotCanPush: ((MutableUnit, MutableUnit) -> Boolean)? = if (unit.birthRemaining == 0f) {
@@ -2206,6 +2216,44 @@ internal object UnitMovementOrchestrator {
         )
         unit.position = resolved
         host.spatialIndex.relocate(unit)
+        if (unit.factoryExitPhasing) {
+            val stillPhasing = BuildingOverlapEscape.refreshFactoryExitPhasing(
+                map = map,
+                buildingTerrain = host.buildingTerrain,
+                units = host.units,
+                unit = unit,
+            )
+            if (!stillPhasing) {
+                val uLayer = UnitContact.layer(unit)
+                if (uLayer != null) {
+                    val ownShape = unit.definition.movementCollision
+                    val scanR = ownShape.boundingRadius + 56.0
+                    var overlapsSolidPeer = false
+                    host.spatialIndex.forEachInBoundsUnordered(
+                        SpatialLayer.fromContact(uLayer),
+                        unit.position.x - scanR, unit.position.x + scanR,
+                        unit.position.y - scanR, unit.position.y + scanR,
+                    ) { other ->
+                        if (other !== unit && other.alive && !other.reclaimed &&
+                            other.carriedBy == null && other.attachment == null &&
+                            other.definition.building == null && !other.factoryExitPhasing &&
+                            UnitContact.layer(other) == uLayer &&
+                            UnitContact.posesOverlap(
+                                ownShape, unit.position, unit.heading,
+                                other.definition.movementCollision, other.position, other.heading,
+                            )
+                        ) {
+                            overlapsSolidPeer = true
+                            return@forEachInBoundsUnordered true
+                        }
+                        false
+                    }
+                    if (overlapsSolidPeer) {
+                        unit.centrifugalEjecting = true
+                    }
+                }
+            }
+        }
         if (unit.attachmentOffsets.isNotEmpty()) {
             host.synchronizeAttachmentChildren(unit)
             for (number in unit.attachmentOffsets.keys) {
