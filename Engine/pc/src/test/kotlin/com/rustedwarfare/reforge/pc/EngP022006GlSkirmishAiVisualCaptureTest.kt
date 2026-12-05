@@ -1,5 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
+import org.junit.jupiter.api.Tag
+
 import com.badlogic.gdx.ApplicationAdapter
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
@@ -30,6 +32,7 @@ import kotlin.test.assertTrue
  *    - `03-skirmish-island-ai-live.png`
  *    - `04-skirmish-settlement-overlay.png`
  */
+@Tag("gl-visual")
 class EngP022006GlSkirmishAiVisualCaptureTest {
 
     private fun saveCurrentFramebufferPng(target: Path, width: Int, height: Int) {
@@ -169,7 +172,7 @@ class EngP022006GlSkirmishAiVisualCaptureTest {
 
     @Test
     fun realGlSkirmishAiLobbyLandIslandAndSettlementVisualSuite() {
-        assertEquals("v0.8.20", ReforgeVersion.DISPLAY_VERSION)
+        assertEquals("v0.8.33", ReforgeVersion.DISPLAY_VERSION)
         val captureDir = (System.getProperty("eng.p022.006.capture.dir") ?: System.getenv("ENG_P022_006_CAPTURE_DIR"))
             ?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
         val winW = if (captureDir != null) 1920 else 1280

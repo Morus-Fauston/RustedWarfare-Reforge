@@ -6,7 +6,7 @@
     "map": {
       "id": "map",
       "path": "../inputs/three-format-economy/maintenance/json/maps/p001-controlled.tmx",
-      "sha256": "e7b573add256f503a66455520166a0160dc1536074d876b60345998ac6c5bfd2"
+      "sha256": "c449122b7c7d43a14a9c0a445752f720521e307fc97f322f21bedd43227a683c"
     },
     "unitVariants": [
       {

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "suiteId": "public.build-economy.v1",
   "inputScope": "public",
-  "fixture": "inputs/content-movement-knowledge/P001-\u79fb\u52a8\u6c99\u76d2\u8f93\u5165",
+  "fixture": "inputs/content-movement-knowledge/P001-移动沙盒输入",
   "tests": {
     "core": [
       "com.rustedwarfare.reforge.core.content.BuilderContentLoadTest",
@@ -27,7 +27,12 @@
       "com.rustedwarfare.reforge.core.sim.WorldIncomeTest",
       "com.rustedwarfare.reforge.core.sim.OrdinaryUpgradesTest",
       "com.rustedwarfare.reforge.core.content.OrdinaryUpgradeContentTest",
-      "com.rustedwarfare.reforge.core.sim.BuildingWorkTest"
+      "com.rustedwarfare.reforge.core.sim.BuildingWorkTest",
+      "com.rustedwarfare.reforge.core.sim.CancelConstructionActionTest",
+      "com.rustedwarfare.reforge.core.sim.EngP019008EcoDefenseCoreModTest",
+      "com.rustedwarfare.reforge.core.sim.EngP024004BlueprintPoolFogInvalidationAndHoldTest",
+      "com.rustedwarfare.reforge.core.sim.EngP024005BlueprintSchedulingAndAutoUpgradeTest",
+      "com.rustedwarfare.reforge.core.sim.EngP025004UnifiedBuilderSchedulingTest"
     ],
     "client": [
       "com.rustedwarfare.reforge.client.BuildingEvidenceTest",
@@ -47,7 +52,13 @@
       "com.rustedwarfare.reforge.client.EconomyUpgradeTest",
       "com.rustedwarfare.reforge.client.FactoryConstructionTest",
       "com.rustedwarfare.reforge.client.UpgradePrivacyTest",
-      "com.rustedwarfare.reforge.client.UpgradeSandboxSessionTest"
+      "com.rustedwarfare.reforge.client.UpgradeSandboxSessionTest",
+      "com.rustedwarfare.reforge.client.AuthorFactoryRallyInputTest",
+      "com.rustedwarfare.reforge.client.EngP022001ClientConstructionPreviewParityTest",
+      "com.rustedwarfare.reforge.client.EngP024008BlueprintRenderingAndMdtToolsTest",
+      "com.rustedwarfare.reforge.client.EngP025006GhostAndMapPreviewTest",
+      "com.rustedwarfare.reforge.client.MultilayerConstructionPreviewTest",
+      "com.rustedwarfare.reforge.client.PhaseSixATechnologyChainTest"
     ],
     "pc": [
       "com.rustedwarfare.reforge.pc.UpgradeJsonlPairingTest"

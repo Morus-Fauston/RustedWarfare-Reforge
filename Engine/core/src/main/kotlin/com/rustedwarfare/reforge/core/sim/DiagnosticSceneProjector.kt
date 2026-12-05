@@ -39,6 +39,7 @@ data class DiagnosticUnitPrimitive(
     val stalledHighlight: Boolean,
     val windowDisplacement: Double?,
     val height: Double = 0.0,
+    val showHeadingArrow: Boolean = true,
 )
 
 data class DiagnosticGateLine(
@@ -216,6 +217,9 @@ object DiagnosticSceneProjector {
             val guidance = computeGuidanceDirection(unit)
             val arrived = unit.unitId in arrivedUnitIds || (unit.moveArrival != null && unit.moveTarget == null)
             val stalled = unit.unitId in stalledUnitIds
+            val def = definitions[unit.typeId]
+            val showHeadingArrow = def?.building == null &&
+                def?.movement?.type != com.rustedwarfare.reforge.core.content.MovementType.NONE
 
             DiagnosticUnitPrimitive(
                 unitId = unit.unitId,
@@ -238,6 +242,7 @@ object DiagnosticSceneProjector {
                 stalledHighlight = stalled,
                 windowDisplacement = windowDisplacements[unit.unitId],
                 height = unit.height,
+                showHeadingArrow = showHeadingArrow,
             )
         }
 

@@ -80,12 +80,12 @@ class HoverTerrainTest {
             </map>""") { path ->
             val map = assertIs<ContentResult.Success<MapDefinition>>(ContentLoader.loadMap(path)).value
             val hover = MovementType.valueOf("HOVER")
-            // Fixed PC ground costs: small-rock is positive, never an impassable cell.
-            val expected = listOf(false, false, false, true, true, true, false, true)
+            // Decorative tiles (trees, large-rock, small-rock) are passable; large-cliff and empty GID 0 stay blocked.
+            val expected = listOf(false, false, false, true, false, false, false, true)
             assertEquals(expected, map.groundGids.map { GroundRules.blocked(map.tileSets, it, hover) })
             val terrain = PlanningTerrain.fromNoFog(map, hover)
             assertEquals(expected, (0..7).map { terrain.isBlocked(it, 0) })
-            assertEquals(listOf(false, true, true, true, true, true, false, true),
+            assertEquals(listOf(false, true, true, true, false, false, false, true),
                 (0..7).map { map.blocking.isBlocked(it, 0) })
         }
     }

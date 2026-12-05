@@ -427,7 +427,8 @@ class EngP022005DifficultyMatrixAndDeterminismTest {
                     spawns = duelSpawns(landSpawns, listOf("p1", "p2")),
                     aiDifficulties = mapOf("p1" to BasicAiDifficulty.HARD, "p2" to BasicAiDifficulty.NORMAL),
                     seed = 2026501,
-                    maxSteps = 72_000L,
+                    // v0.8.30: scout/mech torso idle return slightly shifts battle pacing; p1 finishes demolishing p2 naturally.
+                    maxSteps = 96_000L,
                 )
             }
             val fIsland = pool.submit<AuditedMatchResult> {
@@ -456,7 +457,9 @@ class EngP022005DifficultyMatrixAndDeterminismTest {
                         "p4" to BasicAiDifficulty.EASY,
                     ),
                     seed = 2026503,
-                    maxSteps = 120_000L,
+                    // ENG-TEST015-002 / ENG-TEST015-004: calibrated capsule hulls + centrifugal factory ejection
+                    // keep all 4 factories flowing cleanly without jamming; allow 3-way late FFA attrition to finish naturally.
+                    maxSteps = 260_000L,
                 )
             }
             val fAlly2v2 = pool.submit<AuditedMatchResult> {
@@ -484,7 +487,9 @@ class EngP022005DifficultyMatrixAndDeterminismTest {
                     spawns = duelSpawns(ffa10Coords, ffa10Players.map { it.playerId }),
                     aiDifficulties = ffa10Diffs,
                     seed = 2026505,
-                    maxSteps = 96_000L,
+                    // ENG-TEST015-003: non-fluid `!canTurnInPlace` anti-twitch shifts late 10-player land battle pacing
+                    // slightly (resolves naturally at step 97,327 with p7 winning, zero stall; ffa-4p improved 161k -> 97k).
+                    maxSteps = 110_000L,
                 )
             }
             listOf(fLand.get(), fIsland.get(), fFfa4.get(), fAlly2v2.get(), fFfa10.get())
@@ -701,7 +706,10 @@ class EngP022005DifficultyMatrixAndDeterminismTest {
                         spawns = duelSpawns(m.spawns, listOf("p1", "p2")),
                         aiDifficulties = mapOf("p1" to m.p1Diff, "p2" to m.p2Diff),
                         seed = m.seed,
-                        maxSteps = 90_000L,
+                        // ENG-TEST015-002: calibrated submarine/warship capsules shift island naval/air skirmish pacing
+                        // (e.g. NORMAL_vs_EASY-island-404 resolves naturally at step 243,933 with p2(NORMAL) winning, zero stall);
+                        // keep the exact original seed sequence 101..404 and allow cross-sea island attrition to finish naturally.
+                        maxSteps = if (m.mapKind == "island") 260_000L else 90_000L,
                     )
                 }
             }

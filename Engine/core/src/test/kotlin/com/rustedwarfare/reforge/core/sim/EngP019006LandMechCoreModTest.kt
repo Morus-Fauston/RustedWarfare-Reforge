@@ -96,7 +96,7 @@ class EngP019006LandMechCoreModTest {
             "mechFlame" to ExpectedUnitStats(4500.0, null, null, 0.0, 12000L, 0.0005f, 25.0, 25.0, 6000.0, MovementType.OVER_CLIFF, 0.6, 15, "喷火机甲", 170.0, 5.0, 0.0, 12f, true, false, false),
             "mechHeavyMissile" to ExpectedUnitStats(2500.0, 500f, 0.08f, 0.0, 8500L, 0.0006f, 22.0, 19.0, 3000.0, MovementType.OVER_CLIFF, 0.61, 15, "重型防空机械装甲", 310.0, 130.0, 200.0, 40f, true, true, false),
             "mechEngineer" to ExpectedUnitStats(2000.0, null, null, 0.0, 5000L, 0.0008f, 19.0, 19.0, 8000.0, MovementType.OVER_CLIFF, 0.85, 16, "机械师", 220.0, 90.0, 100.0, 40f, false, true, false),
-            "mechBunker" to ExpectedUnitStats(800.0, null, null, 0.0, 4500L, 0.0006f, 29.0, 29.0, 6000.0, MovementType.OVER_CLIFF, 0.4, 20, "移动炮塔", 200.0, 70.0, 0.0, 110f, true, false, false),
+            "mechBunker" to ExpectedUnitStats(800.0, null, null, 0.0, 4500L, 0.0006f, 21.0, 21.0, 6000.0, MovementType.OVER_CLIFF, 0.4, 20, "移动炮塔", 200.0, 70.0, 0.0, 110f, true, false, false),
             "mechBunkerDeployed" to ExpectedUnitStats(800.0, 500f, 0.15f, 0.0, null, null, 23.0, 23.0, 6000.0, MovementType.NONE, 0.0, 20, "移动炮塔", 240.0, 50.0, 0.0, 110f, true, false, false),
             "mechMissile" to ExpectedUnitStats(500.0, null, null, 0.0, 900L, 0.0017f, 13.0, 13.0, 3000.0, MovementType.LAND, 0.8, 15, "防空机甲", 190.0, 130.0, 70.0, 45f, false, true, false),
             "mechArtillery" to ExpectedUnitStats(500.0, null, null, 0.0, 1400L, 0.0006f, 23.0, 23.0, 6000.0, MovementType.OVER_CLIFF, 0.6, 20, "火炮机甲", 290.0, 220.0, 0.0, 100f, true, false, false),

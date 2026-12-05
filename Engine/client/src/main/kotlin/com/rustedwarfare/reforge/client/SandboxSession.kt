@@ -150,6 +150,21 @@ class SandboxSession(
             return fresh
         }
 
+    private var cachedLocalIncomeSampleId: String? = null
+    private var cachedLocalIncomePerSecond: Double? = null
+    override val localIncomePerSecond: Double?
+        get() {
+            if (!isOpen || isAllAiSpectator) return null
+            val curSampleId = latestFrame?.observation?.sampleId
+            if (curSampleId != null && curSampleId == cachedLocalIncomeSampleId) {
+                return cachedLocalIncomePerSecond
+            }
+            val fresh = context.observePlayerIncomePerSecond(context.world, localPlayerId)
+            cachedLocalIncomeSampleId = curSampleId
+            cachedLocalIncomePerSecond = fresh
+            return fresh
+        }
+
     /**
      * Switches live perspective in pure all-AI offline spectator mode (`ENG-P024-009`):
      * `null` = real-time full-map no-fog; non-null = authorized effective vision of that seat.

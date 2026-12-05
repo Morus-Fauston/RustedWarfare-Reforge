@@ -47,7 +47,9 @@ internal object UnitAttachments {
     ) {
         if (parent.exhibitionPedestal) return
         val layout = parent.definition.attachmentLayout ?: return
-        parent.openingFallSpeed = OPENING_FALL_SPEED
+        if (parent.height > 1.0) {
+            parent.openingFallSpeed = OPENING_FALL_SPEED
+        }
         parent.attachmentIds = layout.slots.asReversed().associate { slot ->
             val overrideId = slotOverrides[slot.number]?.takeIf {
                 input.unitDefinitions[it]?.attachmentModule != null

@@ -39,7 +39,7 @@
     "map": {
       "id": "map",
       "path": "../inputs/phase-six-a-sandbox/hjson/maps/phase-six-a.tmx",
-      "sha256": "4fa4ae4ebae8b5e099c34b958da16694bec891665e3e1d3bb7753bd6b39822b6"
+      "sha256": "7b2bffd2403608204548ce9c9ea4f353b1d99f600e93056c4d3e76c0f6080066"
     },
     "unitVariants": [
       {
@@ -18404,7 +18404,7 @@
     "files": {
       "assets/foundation.png": "8e7d231fcedf41052d83465e14df7c4682d0eca7d1c939924ecbc9bf082a5556",
       "assets/naval-ground.png": "9c32ebad05ee1c22011d8639a9f1674704967b0ed225b384726d11c654ed6cde",
-      "maps/phase-six-a.tmx": "4fa4ae4ebae8b5e099c34b958da16694bec891665e3e1d3bb7753bd6b39822b6",
+      "maps/phase-six-a.tmx": "7b2bffd2403608204548ce9c9ea4f353b1d99f600e93056c4d3e76c0f6080066",
       "package/extra/air-products/units/aa.png": "14412b91d518487ea5ed05ee7ad043b879df9689eecc4bc6c29dd169d82d0af7",
       "package/extra/air-products/units/aa_beam.png": "a7524383a4317023e464935457c63495d96af7eb4a8527aa736c8b5af24186f1",
       "package/extra/air-products/units/aa_beam_end.png": "bd154d7e34621f51bdfcc68d69cc122271f0a58f22af401e569f84db47623d03",

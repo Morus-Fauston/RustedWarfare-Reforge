@@ -48,7 +48,7 @@ internal object CoreUnitContentReader {
         "image_back_always_use_full_image", "image_shadow", "image_shield", "image_slotUi",
         "image_rotor", "rotorSpinRate", "image_arm1", "image_arm2",
         "image_wing_left", "image_wing_right", "afterburn_trail_image",
-        "imageScale", "turretImageScale", "shadowOffsetX", "shadowOffsetY",
+        "imageScale", "turretImageScale", "imageOffsetY", "shadowOffsetX", "shadowOffsetY",
         "animation_moving_start", "animation_moving_end", "animation_moving_speed", "dustEffect",
         "lock_body_rotation_with_main_turret", "lock_leg_rotation_with_main_turret",
     )
@@ -178,7 +178,7 @@ internal object CoreUnitContentReader {
         "maxTransportingUnits", "nukeOnDeathRange", "nukeOnDeathDamage",
         "attachmentParentSpeed", "attachmentParentSpeedPriority",
         "mechBodyTurnSpeed", "mechBodyTurnAcceleration", "mechBodyResetAngle", "mechBodyMaxTurn",
-        "total_frames", "imageScale", "turretImageScale", "shadowOffsetX", "shadowOffsetY", "rotorSpinRate",
+        "total_frames", "imageScale", "turretImageScale", "imageOffsetY", "shadowOffsetX", "shadowOffsetY", "rotorSpinRate",
         "animation_moving_start", "animation_moving_end", "animation_moving_speed",
         "turretSize", "turretTurnSpeed", "maxAttackRange", "shootDelay",
         "x", "y", "delay", "limitingRange", "limitingMinRange",
@@ -420,6 +420,7 @@ internal object CoreUnitContentReader {
             else -> invalid(ContentErrorCode.MISSING_REQUIRED_FIELD, "graphics", "image", reason = "Required unit image is missing")
         }
         val imageScale = number("graphics", "imageScale", 1.0, positive = true)
+        val imageOffsetY = number("graphics", "imageOffsetY", 0.0, signed = true)
         val sight = integer("core", "fogOfWarSightRange", 15)
         val maxHp = number("core", "maxHp", positive = true)
         val techLevel = integer("core", "techLevel", 1).also {
@@ -1458,7 +1459,17 @@ internal object CoreUnitContentReader {
             val bodyTurnAccel = number("core", "mechBodyTurnAcceleration", 1.0)
             val bodyResetAngle = number("core", "mechBodyResetAngle", 0.0)
             val bodyMaxTurn = number("core", "mechBodyMaxTurn", 180.0)
-            MechDefinition(MechBodyDefinition(bodyTurnSpeed, bodyTurnAccel, bodyResetAngle, bodyMaxTurn, 0.0, 0.0, 0.0, 0), legs, kind)
+            val lockBodyRotationWithMainTurret = optionalBoolean(
+                "graphics",
+                "lock_body_rotation_with_main_turret",
+                kind == MechKind.TWO_LEGGED,
+            )
+            MechDefinition(
+                MechBodyDefinition(bodyTurnSpeed, bodyTurnAccel, bodyResetAngle, bodyMaxTurn, 0.0, 0.0, 0.0, 0),
+                legs,
+                kind,
+                lockBodyRotationWithMainTurret,
+            )
         } else null
 
         val rotor = resolveImage("graphics", "image_rotor", optional = true)?.let {
@@ -1619,6 +1630,7 @@ internal object CoreUnitContentReader {
             arm1ImagePath = arm1Image,
             arm2ImagePath = arm2Image,
             arms = arms,
+            imageOffsetY = imageOffsetY,
         )
     }
 }

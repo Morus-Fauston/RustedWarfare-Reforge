@@ -1,5 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
+import org.junit.jupiter.api.Tag
+
 import com.badlogic.gdx.ApplicationAdapter
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
@@ -33,6 +35,7 @@ import kotlin.test.assertTrue
  * 2. Mid-detour live progress capture (~220 steps) confirming smooth corner-free passage with zero wedging.
  * 3. `PathfindingCorridor` multi-station real-GL capture with `F3+B/R` enabled confirming zero regression.
  */
+@Tag("gl-visual")
 class EngP025003GlNarrowGapCaptureTest {
 
     private fun saveCurrentFramebufferPng(target: Path, width: Int, height: Int) {

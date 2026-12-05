@@ -1,5 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
+import org.junit.jupiter.api.Tag
+
 import com.badlogic.gdx.ApplicationAdapter
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
@@ -33,6 +35,7 @@ import kotlin.test.assertTrue
  * 4. `R` quick-rebuild mode highlighting destroyed building ruins.
  * 5. `Alt+Right` cancel drag box & selected blueprint card + steady-state HUD zero-rebuild gate.
  */
+@Tag("gl-visual")
 class EngP024008GlBlueprintCaptureTest {
 
     private fun saveCurrentFramebufferPng(target: Path, width: Int, height: Int) {

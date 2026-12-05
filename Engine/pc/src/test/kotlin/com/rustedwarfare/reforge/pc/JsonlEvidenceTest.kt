@@ -195,7 +195,7 @@ class JsonlEvidenceTest {
         try {
             val root = stageLegacyEvidenceCopy(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-006/20261029-implementation-01/input", temporary.resolve("input"))
             val base = ControlledScenario.load(root)
-            val ground = base.map.tileSets.first { 2 in it.blockedTileIds }.firstGid
+            val ground = (base.map.tileSets.firstOrNull { 2 in it.blockedTileIds } ?: base.map.tileSets.first()).firstGid
             val scene = base.copy(map = com.rustedwarfare.reforge.core.content.MapDefinition(40, 25, 20, 20,
                 base.map.tileSets, IntArray(1000) { ground }, com.rustedwarfare.reforge.core.content.BlockingGrid(40, 25, BooleanArray(1000))),
                 units = listOf(
@@ -276,7 +276,7 @@ class JsonlEvidenceTest {
         try {
             val root = stageLegacyEvidenceCopy(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-006/20261029-implementation-01/input", temporary.resolve("input"))
             val base = ControlledScenario.load(root)
-            val tileset = base.map.tileSets.first { 2 in it.blockedTileIds }
+            val tileset = base.map.tileSets.firstOrNull { 2 in it.blockedTileIds } ?: base.map.tileSets.first()
             val scene = base.copy(map = com.rustedwarfare.reforge.core.content.MapDefinition(40, 25, 20, 20, base.map.tileSets,
                 IntArray(1000) { tileset.firstGid }, com.rustedwarfare.reforge.core.content.BlockingGrid(40, 25, BooleanArray(1000))),
                 units = listOf(UnitSpawn("worker", "p1", "builder", Position(120.0, 170.0), 90.0)),

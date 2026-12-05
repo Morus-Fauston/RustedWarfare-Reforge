@@ -1,6 +1,7 @@
 package com.rustedwarfare.reforge.core.ai
 
 import com.rustedwarfare.reforge.core.content.BuildingProfile
+import com.rustedwarfare.reforge.core.content.FactoryExitProfile
 import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.content.foundationMovementType
@@ -34,7 +35,8 @@ enum class AiPlacementRole {
  * Tunable geometric guardrails for [AiPlacementAdvisor].
  */
 data class AiPlacementConfig(
-    val factoryExitClearanceTiles: Int = 3,
+    val factoryExitClearanceTiles: Int = 5,
+    val seaAndExperimentalExitClearanceTiles: Int = 8,
     val minMainWaterCells: Int = WaterBodyAssessment.DEFAULT_MIN_MAIN_WATER_CELLS,
     val allyCourtesyRadiusTiles: Int = 24,
     val allyCourtesyRatio: Double = 0.80,
@@ -350,20 +352,33 @@ class AiPlacementAdvisor(
                     val activeTerrain = if (isWaterBuilding) waterTerrain else landTerrain
                     if (touchesGateThroat(activeTerrain, observation, preview.cells)) continue
 
-                    // Hard Constraint 1C: New non-air factories must keep an open exit outlet into their domain
+                    // Hard Constraint 1C: New non-air factories must keep an open SOUTH exit corridor into their domain
                     var southWaterOutletBonus = 0.0
                     if (isFactory) {
                         val exitMovement = resolveFactoryExitMovement(def, roster)
+                        val isExperimental = def.production.exitProfile == FactoryExitProfile.NATIVE_EXPERIMENTAL
                         if (exitMovement == MovementType.WATER) {
-                            val southOpen = hasClearSouthFactoryOutlet(observation, preview.cells, MovementType.WATER, forbiddenExitCells)
-                            if (!southOpen && !hasAnyCardinalWaterOutlet(observation, preview.cells, forbiddenExitCells)) {
+                            // ENG-TEST015-004: Sea factories ALWAYS launch ships southward to y+135px (~7 tiles);
+                            // never allow blocking the south dock even when east/west water is open.
+                            val southMinOpen = hasClearSouthFactoryOutlet(
+                                observation, preview.cells, MovementType.WATER, forbiddenExitCells,
+                                depthTiles = 5, allowFogBeyondDepth = 2,
+                            )
+                            if (!southMinOpen) continue
+                            val southDeepOpen = hasClearSouthFactoryOutlet(
+                                observation, preview.cells, MovementType.WATER, forbiddenExitCells,
+                                depthTiles = config.seaAndExperimentalExitClearanceTiles, allowFogBeyondDepth = 0,
+                            )
+                            southWaterOutletBonus = if (southDeepOpen) 120.0 else 30.0
+                        } else if (exitMovement != MovementType.AIR) {
+                            val reqDepth = if (isExperimental) 6 else 5
+                            if (!hasClearSouthFactoryOutlet(
+                                    observation, preview.cells, exitMovement, forbiddenExitCells,
+                                    depthTiles = reqDepth, poolHaloDepth = 3,
+                                )
+                            ) {
                                 continue
                             }
-                            if (southOpen) southWaterOutletBonus = 45.0
-                        } else if (exitMovement != MovementType.AIR &&
-                            !hasClearSouthFactoryOutlet(observation, preview.cells, exitMovement, forbiddenExitCells)
-                        ) {
-                            continue
                         }
                     }
 
@@ -541,26 +556,70 @@ class AiPlacementAdvisor(
         val (rawDx, rawDy) = unitDirectionOrDefault(factoryPosition, target, defaultX = 0.0, defaultY = 1.0)
         // Ground/naval units spawn at `(factory.x, factory.y + 5.0)` and must separate SOUTH from the building footprint
         // (`BuildingOverlapEscape`). Keep non-air factory rallies in the southern half-plane so SE/E bases never rally north into their own factory!
-        val (dx, dy) = if (moveType == MovementType.AIR || rawDy >= 0.35) {
+        val (baseDx, baseDy) = if (moveType == MovementType.AIR || rawDy >= 0.35) {
             rawDx to rawDy
         } else {
-            val southDy = 0.55
+            val southDy = 0.38
             val norm = hypot(rawDx, southDy)
             if (norm > 1e-6) (rawDx / norm) to (southDy / norm) else 0.0 to 1.0
         }
-
+        // Apply a small deterministic per-factory fan angle so multiple factories don't pile idle units
+        // onto the exact same doorway centerline.
         val fCol = AiDomainProfile.worldToCol(factoryPosition.x, tw, w)
         val fRow = AiDomainProfile.worldToRow(factoryPosition.y, th, h)
-        for (distTiles in 5..9) {
-            val candCol = (fCol + (dx * distTiles).roundToInt()).coerceIn(1, max(1, w - 2))
-            val candRow = (fRow + (dy * distTiles).roundToInt()).coerceIn(1, max(1, h - 2))
+        val fanSlot = ((fCol * 31 + fRow * 17) and 3) - 1 // -1, 0, 1, 2 -> symmetric mild fan
+        val fanAngle = when (fanSlot) {
+            -1 -> -0.18
+            1 -> 0.18
+            2 -> -0.10
+            else -> 0.10
+        }
+        val cosA = cos(fanAngle)
+        val sinA = sin(fanAngle)
+        val dx = baseDx * cosA - baseDy * sinA
+        val dy = (baseDx * sinA + baseDy * cosA).coerceAtLeast(if (moveType == MovementType.AIR) -1.0 else 0.35)
+        val normFan = hypot(dx, dy).coerceAtLeast(1e-6)
+        val rDx = dx / normFan
+        val rDy = dy / normFan
+
+        val isDeepOutletFactory = moveType == MovementType.WATER ||
+            def?.production?.exitProfile == FactoryExitProfile.NATIVE_EXPERIMENTAL
+        val distRange = if (isDeepOutletFactory) 9..12 else 6..9
+        for (distTiles in distRange) {
+            val candCol = (fCol + (rDx * distTiles).roundToInt()).coerceIn(1, max(1, w - 2))
+            val candRow = (fRow + (rDy * distTiles).roundToInt()).coerceIn(1, max(1, h - 2))
             if (moveType == MovementType.AIR ||
                 (!terrain.isBlocked(candCol, candRow) && !terrain.isGateThroat(candCol, candRow))
             ) {
                 return Position((candCol + 0.5) * tw, (candRow + 0.5) * th)
             }
         }
-        val fallbackRow = (fRow + config.factoryExitClearanceTiles + 2).coerceIn(0, max(0, h - 1))
+        // Secondary passable fallback: first preserve full exit depth straight south along the dock axis
+        // (crucial for coastal factories when the enemy-biased diagonal hits the nearby shoreline),
+        // then probe intermediate distances down to 4 tiles for narrow bays / tight islands.
+        if (moveType != MovementType.AIR) {
+            for (distTiles in distRange) {
+                val candRow = (fRow + distTiles).coerceIn(1, max(1, h - 2))
+                if (!terrain.isBlocked(fCol, candRow) && !terrain.isGateThroat(fCol, candRow)) {
+                    return Position((fCol + 0.5) * tw, (candRow + 0.5) * th)
+                }
+            }
+            for (distTiles in (distRange.first - 1) downTo 4) {
+                val candCol = (fCol + (rDx * distTiles).roundToInt()).coerceIn(1, max(1, w - 2))
+                val candRow = (fRow + (rDy * distTiles).roundToInt()).coerceIn(1, max(1, h - 2))
+                if (!terrain.isBlocked(candCol, candRow) && !terrain.isGateThroat(candCol, candRow)) {
+                    return Position((candCol + 0.5) * tw, (candRow + 0.5) * th)
+                }
+            }
+            for (distTiles in (distRange.first - 1) downTo 4) {
+                val candRow = (fRow + distTiles).coerceIn(1, max(1, h - 2))
+                if (!terrain.isBlocked(fCol, candRow) && !terrain.isGateThroat(fCol, candRow)) {
+                    return Position((fCol + 0.5) * tw, (candRow + 0.5) * th)
+                }
+            }
+        }
+        val fallbackDepth = if (isDeepOutletFactory) config.seaAndExperimentalExitClearanceTiles + 2 else config.factoryExitClearanceTiles + 2
+        val fallbackRow = (fRow + fallbackDepth).coerceIn(0, max(0, h - 1))
         return Position((fCol + 0.5) * tw, (fallbackRow + 0.5) * th)
     }
 
@@ -577,7 +636,19 @@ class AiPlacementAdvisor(
         val th = observation.tileHeight
         if (w <= 0 || h <= 0 || tw <= 0 || th <= 0) return protected
 
-        fun markFactoryFootprintExit(pos: Position, headingDeg: Double, bld: BuildingProfile) {
+        fun clearanceFor(def: UnitDefinition): Int {
+            val exitProfile = def.production?.exitProfile
+            return if (exitProfile == FactoryExitProfile.NATIVE_SEA ||
+                exitProfile == FactoryExitProfile.NATIVE_EXPERIMENTAL ||
+                def.foundationMovementType == MovementType.WATER
+            ) {
+                max(clearanceTiles, config.seaAndExperimentalExitClearanceTiles)
+            } else {
+                clearanceTiles
+            }
+        }
+
+        fun markFactoryFootprintExit(pos: Position, headingDeg: Double, bld: BuildingProfile, effectiveClearance: Int) {
             val placeFp = try {
                 ConstructionPlacement.footprint(w, h, tw, th, pos, bld.placementFootprint, bld.anchor, clipToMap = true).cells
             } catch (_: IllegalArgumentException) {
@@ -593,24 +664,24 @@ class AiPlacementAdvisor(
             val maxCol = placeFp.maxOf { it.first }
             val physMaxRow = physFp.maxOf { it.second }
             val placeMaxRow = placeFp.maxOf { it.second }
-            val exitEndRow = min(h - 1, max(placeMaxRow, physMaxRow + clearanceTiles))
+            val exitEndRow = min(h - 1, max(placeMaxRow, physMaxRow + effectiveClearance))
             val centerCol = (minCol + maxCol) / 2
             val mouthRow = (physMaxRow + 1).coerceAtMost(h - 1)
 
             // Stationary factories exit southward (+Y) immediately south of physical `footprint` (`physMaxRow + 1 .. exitEndRow`)
-            // plus a `clearanceTiles` Euclidean halo around `(centerCol, mouthRow)`.
+            // plus a radial clearance halo around `(centerCol, mouthRow)`.
             for (r in (physMaxRow + 1)..exitEndRow) {
                 for (c in max(0, minCol - 1)..min(w - 1, maxCol + 1)) {
                     protected.add(packCell(c, r))
                 }
             }
-            for (dr in -clearanceTiles..clearanceTiles) {
+            for (dr in -effectiveClearance..effectiveClearance) {
                 val r = mouthRow + dr
                 if (r !in 0 until h) continue
-                for (dc in -clearanceTiles..clearanceTiles) {
+                for (dc in -effectiveClearance..effectiveClearance) {
                     val c = centerCol + dc
                     if (c !in 0 until w) continue
-                    if (dc * dc + dr * dr <= clearanceTiles * clearanceTiles && r >= physMaxRow) {
+                    if (dc * dc + dr * dr <= effectiveClearance * effectiveClearance && r >= physMaxRow) {
                         protected.add(packCell(c, r))
                     }
                 }
@@ -622,7 +693,7 @@ class AiPlacementAdvisor(
                 val stepY = -cos(exitRad)
                 val baseC = AiDomainProfile.worldToCol(pos.x, tw, w)
                 val baseR = AiDomainProfile.worldToRow(pos.y, th, h)
-                for (step in 1..(clearanceTiles + 2)) {
+                for (step in 1..(effectiveClearance + 2)) {
                     val ec = (baseC + (stepX * step).roundToInt())
                     val er = (baseR + (stepY * step).roundToInt())
                     for (oy in -1..1) for (ox in -1..1) {
@@ -638,7 +709,7 @@ class AiPlacementAdvisor(
             if (!u.alive || !context.areAllies(u.ownerPlayerId)) continue
             val uDef = defs[u.typeId] ?: continue
             if (uDef.building != null && uDef.production != null) {
-                markFactoryFootprintExit(u.position, u.heading, uDef.building)
+                markFactoryFootprintExit(u.position, u.heading, uDef.building, clearanceFor(uDef))
             }
             if (u.ownerPlayerId == context.playerId) {
                 for (task in u.tasks) {
@@ -647,7 +718,7 @@ class AiPlacementAdvisor(
                     if (qDef.building != null && qDef.production != null) {
                         val qPos = task.target ?: continue
                         val snapped = ConstructionPlacement.snap(qPos, qDef.building.anchor)
-                        markFactoryFootprintExit(snapped, 0.0, qDef.building)
+                        markFactoryFootprintExit(snapped, 0.0, qDef.building, clearanceFor(qDef))
                     }
                 }
             }
@@ -714,38 +785,52 @@ class AiPlacementAdvisor(
         footprintCells: List<Pair<Int, Int>>,
         exitMovement: MovementType,
         forbiddenExitCells: Set<Long>,
+        depthTiles: Int = 5,
+        allowFogBeyondDepth: Int = 0,
+        poolHaloDepth: Int = depthTiles,
     ): Boolean {
         val w = observation.mapWidthTiles
         val h = observation.mapHeightTiles
         val minCol = footprintCells.minOf { it.first }
         val maxCol = footprintCells.maxOf { it.first }
         val maxRow = footprintCells.maxOf { it.second }
-        val centerCol = (minCol + maxCol) / 2
-        // Land factories spawn units targeting `factory.y + 90` (~4.5 tiles south). Keep the full exit corridor
-        // (`minCol..maxCol`, `maxRow+1..maxRow+4`) clear of buildings AND 1-tile halos of known resource pools
-        // (so a future 3x3 extractor on an adjacent pool never plugs the factory's south exit!).
+        if (maxRow + depthTiles >= h) return false
+        // Check full factory width (`minCol..maxCol`) across `depthTiles` rows south of the footprint.
+        // For sea factories this guarantees ships (length 68-140px) have a clear south launch lane while
+        // permitting unexplored fog beyond the immediate 2-tile verified dock mouth so corner islands stay playable.
         if (exitMovement == MovementType.WATER) {
-            if (maxRow + 2 >= h) return false
-            for (r in (maxRow + 1)..(maxRow + 2)) {
-                if (!observation.isCellKnown(centerCol, r)) return false
-                if (!observation.isKnownTerrainPassable(centerCol, r, exitMovement)) return false
-                if (observation.hasKnownAuthorizedBuildingCell(centerCol, r)) return false
-                if (packCell(centerCol, r) in forbiddenExitCells) return false
+            for (dr in 1..depthTiles) {
+                val r = maxRow + dr
+                val requireKnown = allowFogBeyondDepth <= 0 || dr <= allowFogBeyondDepth
+                for (c in minCol..maxCol) {
+                    if (packCell(c, r) in forbiddenExitCells) return false
+                    if (observation.hasKnownAuthorizedBuildingCell(c, r)) return false
+                    if (!observation.isCellKnown(c, r)) {
+                        if (requireKnown) return false
+                        continue
+                    }
+                    if (!observation.isKnownTerrainPassable(c, r, exitMovement)) return false
+                }
             }
             return true
         }
-        if (maxRow + 4 >= h) return false
-        for (r in (maxRow + 1)..(maxRow + 4)) {
+        val terrainDepth = minOf(depthTiles, poolHaloDepth)
+        for (dr in 1..depthTiles) {
+            val r = maxRow + dr
             for (c in minCol..maxCol) {
-                if (!observation.isCellKnown(c, r)) return false
-                if (!observation.isKnownTerrainPassable(c, r, exitMovement)) return false
-                if (observation.hasKnownAuthorizedBuildingCell(c, r)) return false
                 if (packCell(c, r) in forbiddenExitCells) return false
-                // Guard 1-tile halo around known resource pools in O(1) (zero allocations) because extractors expand to 3x3
-                for (pdy in -1..1) {
-                    for (pdx in -1..1) {
-                        if (observation.hasKnownResourcePool(c + pdx, r + pdy)) return false
+                if (observation.hasKnownAuthorizedBuildingCell(c, r)) return false
+                if (dr <= terrainDepth) {
+                    if (!observation.isCellKnown(c, r)) return false
+                    if (!observation.isKnownTerrainPassable(c, r, exitMovement)) return false
+                    // Guard 1-tile halo around known resource pools in O(1) (zero allocations) because extractors expand to 3x3
+                    for (pdy in -1..1) {
+                        for (pdx in -1..1) {
+                            if (observation.hasKnownResourcePool(c + pdx, r + pdy)) return false
+                        }
                     }
+                } else if (observation.isCellKnown(c, r) && !observation.isKnownTerrainPassable(c, r, exitMovement)) {
+                    return false
                 }
             }
         }
@@ -772,33 +857,6 @@ class AiPlacementAdvisor(
             }
         }
         return false
-    }
-
-    private fun hasAnyCardinalWaterOutlet(
-        observation: PlayerObservation,
-        footprintCells: List<Pair<Int, Int>>,
-        forbiddenExitCells: Set<Long>,
-    ): Boolean {
-        val w = observation.mapWidthTiles
-        val h = observation.mapHeightTiles
-        val minCol = footprintCells.minOf { it.first }
-        val maxCol = footprintCells.maxOf { it.first }
-        val minRow = footprintCells.minOf { it.second }
-        val maxRow = footprintCells.maxOf { it.second }
-        val centerCol = (minCol + maxCol) / 2
-        val centerRow = (minRow + maxRow) / 2
-
-        fun clearWaterCell(c: Int, r: Int): Boolean =
-            c in 0 until w && r in 0 until h &&
-                observation.isCellKnown(c, r) &&
-                observation.isKnownTerrainPassable(c, r, MovementType.WATER) &&
-                !observation.hasKnownAuthorizedBuildingCell(c, r) &&
-                packCell(c, r) !in forbiddenExitCells
-
-        val northClear = clearWaterCell(centerCol, minRow - 1) && clearWaterCell(centerCol, minRow - 2)
-        val eastClear = clearWaterCell(maxCol + 1, centerRow) && clearWaterCell(maxCol + 2, centerRow)
-        val westClear = clearWaterCell(minCol - 1, centerRow) && clearWaterCell(minCol - 2, centerRow)
-        return northClear || eastClear || westClear
     }
 
     private fun touchesKnownLandShoreline(

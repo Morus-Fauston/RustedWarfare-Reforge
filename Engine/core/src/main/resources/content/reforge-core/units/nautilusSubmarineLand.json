@@ -46,7 +46,10 @@
     "targetHeightDrift": 0,
     "heightChangeRate": 0.005,
     "moveSlidingDir": 45,
-    "slowDeathFall": true
+    "slowDeathFall": true,
+    "collisionShape": "capsule",
+    "collisionLength": 86,
+    "collisionWidth": 34
   },
   "actions": [
     {

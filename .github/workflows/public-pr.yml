@@ -8,6 +8,10 @@ on:
         type: choice
         options: [parallel, serial]
         default: parallel
+      all_formats:
+        description: Execute all three-format scenario aliases instead of folding equivalents
+        type: boolean
+        default: false
 concurrency:
   group: public-pr-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -28,7 +32,12 @@ jobs:
         with:
           python-version: '3.13'
       - name: Complete public mechanism and short layer
-        run: python -B SimulationTest/ci/public_batch.py --kind pr --test-forks 2 --scenario-workers 4 --command-timeout 1200 --output SimulationTest/build/public-pr
+        env:
+          ALL_FORMATS: ${{ github.event_name == 'workflow_dispatch' && inputs.all_formats || false }}
+        run: >-
+          python -B SimulationTest/ci/public_batch.py --kind pr --test-forks 2 --scenario-workers 4
+          --command-timeout 1200 --output SimulationTest/build/public-pr
+          $(if [ "$ALL_FORMATS" = "true" ]; then printf '%s' '--all-formats'; fi)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
@@ -103,7 +112,11 @@ jobs:
           python-version: '3.13'
       - name: Freeze coverage and build the portable distribution
         id: prepare
-        run: python -B SimulationTest/ci/public_parallel.py prepare --output SimulationTest/build/public-parallel
+        env:
+          ALL_FORMATS: ${{ github.event_name == 'workflow_dispatch' && inputs.all_formats || false }}
+        run: >-
+          python -B SimulationTest/ci/public_parallel.py prepare --output SimulationTest/build/public-parallel
+          $(if [ "$ALL_FORMATS" = "true" ]; then printf '%s' '--all-formats'; fi)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: public-plan-${{ github.run_attempt }}
@@ -288,6 +301,7 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
+          ALL_FORMATS: ${{ github.event_name == 'workflow_dispatch' && inputs.all_formats || false }}
           PUBLIC_PLAN_SHA: ${{ needs.public-prepare.outputs.plan_sha }}
           PUBLIC_JOBS: >-
             {"prepare":"${{ needs.public-prepare.result }}","mechanism":"${{ needs.public-mechanisms.result }}","scenarios":"${{ needs.public-scenarios.result }}"}
@@ -299,6 +313,7 @@ jobs:
           python -B SimulationTest/ci/public_parallel.py summary
           --transfer SimulationTest/build/public-transfer --receipts SimulationTest/build/public-receipts
           --output SimulationTest/build/public-coverage
+          $(if [ "$ALL_FORMATS" = "true" ]; then printf '%s' '--all-formats'; fi)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

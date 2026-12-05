@@ -450,7 +450,13 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                 val next = if (prevView != null && prevView.effectiveAreaRef === effectiveArea) {
                     old.forkUnchanged(stepRuntime.world)
                 } else {
-                    old.projectedFromVisionArea(stepRuntime.world, effectiveArea, blocking, groundGids)
+                    old.projectedFromVisionArea(
+                        stepRuntime.world,
+                        effectiveArea,
+                        blocking,
+                        groundGids,
+                        input.map.staticLayerBlockMasks,
+                    )
                 }
                 nextStores[player] = next.store
                 if (next.changes.isNotEmpty()) {
@@ -462,8 +468,17 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                         if (change.after.visible && (
                                 (change.before.lastKnownBlocked != true && change.after.lastKnownBlocked == true) ||
                                     gTypes.any { type ->
-                                        !change.before.movementBlocked(type, input.map.tileSets) &&
+                                        val beforeBlocked = if (com.rustedwarfare.reforge.core.knowledge.TerrainLayerBlockMask.hasMask(change.beforeLayerMask)) {
+                                            com.rustedwarfare.reforge.core.knowledge.TerrainLayerBlockMask.isBlocked(change.beforeLayerMask, type)
+                                        } else {
+                                            change.before.movementBlocked(type, input.map.tileSets)
+                                        }
+                                        val afterBlocked = if (com.rustedwarfare.reforge.core.knowledge.TerrainLayerBlockMask.hasMask(change.afterLayerMask)) {
+                                            com.rustedwarfare.reforge.core.knowledge.TerrainLayerBlockMask.isBlocked(change.afterLayerMask, type)
+                                        } else {
                                             change.after.movementBlocked(type, input.map.tileSets)
+                                        }
+                                        !beforeBlocked && afterBlocked
                                     }
                                 )
                         ) {

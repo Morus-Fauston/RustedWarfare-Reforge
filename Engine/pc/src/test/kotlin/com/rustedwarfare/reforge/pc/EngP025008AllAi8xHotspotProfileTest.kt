@@ -1,5 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
+import org.junit.jupiter.api.Tag
+
 import com.badlogic.gdx.ApplicationAdapter
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
@@ -31,6 +33,7 @@ import kotlin.test.assertTrue
  * - `dropsBelow7_5x == 0`
  * - `meanActualMultiplier >= 7.75`
  */
+@Tag("gl-visual")
 class EngP025008AllAi8xHotspotProfileTest {
 
     @Suppress("UNCHECKED_CAST")

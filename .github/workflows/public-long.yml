@@ -9,6 +9,10 @@ on:
         type: choice
         options: [parallel, serial]
         default: parallel
+      all_formats:
+        description: Execute all three-format scenario aliases instead of folding equivalents
+        type: boolean
+        default: false
       pr:
         description: PR number for fixed candidate verification
         type: string
@@ -32,7 +36,11 @@ jobs:
         with:
           python-version: '3.13'
       - name: Complete public continuous long layer
-        run: python -B SimulationTest/ci/public_batch.py --kind long --output SimulationTest/build/public-long
+        env:
+          ALL_FORMATS: ${{ github.event_name == 'workflow_dispatch' && inputs.all_formats || false }}
+        run: >-
+          python -B SimulationTest/ci/public_batch.py --kind long --output SimulationTest/build/public-long
+          $(if [ "$ALL_FORMATS" = "true" ]; then printf '%s' '--all-formats'; fi)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
@@ -59,7 +67,11 @@ jobs:
           python-version: '3.13'
       - name: Freeze long coverage and build the portable distribution
         id: prepare
-        run: python -B SimulationTest/ci/public_parallel.py prepare --layer long --output SimulationTest/build/public-long-parallel
+        env:
+          ALL_FORMATS: ${{ github.event_name == 'workflow_dispatch' && inputs.all_formats || false }}
+        run: >-
+          python -B SimulationTest/ci/public_parallel.py prepare --layer long --output SimulationTest/build/public-long-parallel
+          $(if [ "$ALL_FORMATS" = "true" ]; then printf '%s' '--all-formats'; fi)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: public-long-plan-${{ github.run_attempt }}
@@ -175,6 +187,7 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
+          ALL_FORMATS: ${{ github.event_name == 'workflow_dispatch' && inputs.all_formats || false }}
           PUBLIC_PLAN_SHA: ${{ needs.public-long-prepare.outputs.plan_sha }}
           PUBLIC_JOBS: >-
             {"prepare":"${{ needs.public-long-prepare.result }}","scenarios":"${{ needs.public-long-scenarios.result }}"}
@@ -186,6 +199,7 @@ jobs:
           python -B SimulationTest/ci/public_parallel.py summary --layer long
           --transfer SimulationTest/build/public-long-transfer --receipts SimulationTest/build/public-long-receipts
           --output SimulationTest/build/public-long-coverage
+          $(if [ "$ALL_FORMATS" = "true" ]; then printf '%s' '--all-formats'; fi)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

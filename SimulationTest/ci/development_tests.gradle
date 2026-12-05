@@ -67,7 +67,14 @@ gradle.projectsEvaluated {
                 maxParallelForks = configuredForks
                 forkEvery = 0
                 maxHeapSize = '768m'
-                jvmArgs('-XX:MaxMetaspaceSize=160m', '-XX:ReservedCodeCacheSize=160m')
+                def requiredJvmArgs = ['-XX:MaxMetaspaceSize=160m', '-XX:ReservedCodeCacheSize=160m',
+                    '-XX:ActiveProcessorCount=2', '-XX:ParallelGCThreads=2',
+                    '-XX:ConcGCThreads=1', '-XX:CICompilerCount=2']
+                def existingJvmArgs = task.jvmArgs ?: []
+                def missingJvmArgs = requiredJvmArgs.findAll { !(it in existingJvmArgs) }
+                if (!missingJvmArgs.isEmpty()) {
+                    jvmArgs(missingJvmArgs)
+                }
                 outputs.upToDateWhen { false }
                 outputs.cacheIf { false }
                 if (plan.fixture != null) {

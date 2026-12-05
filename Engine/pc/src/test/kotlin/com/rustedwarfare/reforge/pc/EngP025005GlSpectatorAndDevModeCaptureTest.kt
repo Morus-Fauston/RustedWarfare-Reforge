@@ -1,5 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
+import org.junit.jupiter.api.Tag
+
 import com.badlogic.gdx.ApplicationAdapter
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
@@ -31,6 +33,7 @@ import kotlin.test.assertTrue
  * 3. `1920×1080` pure all-AI 2v2 spectator match: AI 1 mid-match elimination never triggers settlement popup,
  *    and full match end renders neutral `对局结束 · 队伍 X 获胜` report sheet with zero "self" highlight and neutral status colors.
  */
+@Tag("gl-visual")
 class EngP025005GlSpectatorAndDevModeCaptureTest {
 
     private fun saveCurrentFramebufferPng(target: Path, width: Int, height: Int) {

@@ -368,6 +368,7 @@ class SimulationContext internal constructor(
                     rules,
                     currentScenario.map.blocking,
                     currentScenario.map.groundGids,
+                    currentScenario.map.staticLayerBlockMasks,
                 )
             }
             knowledgeStores = pending
@@ -571,6 +572,10 @@ class SimulationContext internal constructor(
 
     fun observeSpectatorScoreboard(world: WorldHandle): List<SpectatorPlayerSummary> =
         observations.observeSpectatorScoreboard(world)
+
+    /** Authoritative net credits-per-second income for a single authorized player (`ENG-TEST015-002`). */
+    fun observePlayerIncomePerSecond(world: WorldHandle, playerId: String): Double =
+        observations.observePlayerIncomePerSecond(world, playerId)
 
     internal fun projectorCacheHitsForTest(playerId: String): Long = observations.projectorCacheHitsForTest(playerId)
 
@@ -910,6 +915,27 @@ class SimulationContext internal constructor(
                         stepUnitIterationScratch.clear()
                         stepUnitIterationScratchInUse = false
                     }
+                }
+                FactoryExit.applyCentrifugalFactoryEjection(
+                    map = currentScenario.map,
+                    buildingTerrain = steps.current.buildingTerrain,
+                    spatialIndex = spatialIndex,
+                    orderedUnits = orderedUnits(),
+                    units = units,
+                    delta = step.delta,
+                    canEjectInside = ::canEjectFromFactory,
+                    canDisplace = ::canDisplaceInContact,
+                ) { relocated ->
+                    spatialIndex.relocate(relocated)
+                    if (relocated.attachmentIds.isNotEmpty()) {
+                        for (cid in relocated.attachmentIds.values) {
+                            val child = units[cid] ?: continue
+                            val slot = child.attachment?.slot ?: continue
+                            UnitAttachments.synchronize(relocated, child, slot)
+                            spatialIndex.relocate(child)
+                        }
+                    }
+                    candidate.state.landingOccupancy.update(relocated)
                 }
                 val unitPlanNanos = loopTimers?.get(0) ?: 0L
                 val unitAvoidNanos = loopTimers?.get(1) ?: 0L
@@ -1658,15 +1684,17 @@ class SimulationContext internal constructor(
         }
     }
 
-    internal fun canDisplaceInContact(unit: MutableUnit): Boolean {
+    internal fun canEjectFromFactory(unit: MutableUnit): Boolean {
         val movement = UnitLocomotion.movement(unit)
         return unit.birthRemaining == 0f &&
-            !unit.holdPosition &&
             BuildingWork.isReady(unit) && movement.moveSpeed > 0.0 && movement.type != MovementType.NONE &&
             !unit.constructionWorking && unit.spiderBlink == null &&
             !CustomUnitActions.movementLocked(unit, matchRules.unitActionHead(unit)) &&
             unit.transportState?.unloading != true &&
             !isUnitBoardingFast(unit)
     }
+
+    internal fun canDisplaceInContact(unit: MutableUnit): Boolean =
+        !unit.holdPosition && canEjectFromFactory(unit)
 
 }

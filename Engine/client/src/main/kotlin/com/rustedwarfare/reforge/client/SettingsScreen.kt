@@ -386,6 +386,21 @@ class SettingsScreen(
         },
     )
 
+    // 3c. VIDEO (`空闲建造者提示`: 关 / 开, 默认关, ENG-TEST015-002)
+    val showIdleBuilderBadgeSegmented = SegmentedControl(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        options = listOf(false, true),
+        initialSelected = settingsStore.effective.showIdleBuilderBadge,
+        labelOf = { on -> UiStrings.get(if (on) "common.on" else "common.off") },
+        onSelected = { on ->
+            val updated = settingsStore.update { it.copy(showIdleBuilderBadge = on) }
+            onAudioOrControlsChanged(updated)
+        },
+    )
+
     // 4. CONTROLS (`操作`)
     val inputControlModeSegmented = SegmentedControl(
         skin = skin,
@@ -771,6 +786,7 @@ class SettingsScreen(
         panelShell.addActor(muteSegmented)
         panelShell.addActor(uiScaleSegmented)
         panelShell.addActor(healthBarModeSegmented)
+        panelShell.addActor(showIdleBuilderBadgeSegmented)
         panelShell.addActor(inputControlModeSegmented)
         panelShell.addActor(touchJoystickSegmented)
         panelShell.addActor(edgeScrollSegmented)
@@ -822,6 +838,7 @@ class SettingsScreen(
             packOptionsModal.syncSelectionsFromStore()
         }
         healthBarModeSegmented.setOptionsAndSelection(HealthBarDisplayMode.entries, eff.healthBarDisplayMode)
+        showIdleBuilderBadgeSegmented.setOptionsAndSelection(listOf(false, true), eff.showIdleBuilderBadge)
         inputControlModeSegmented.setOptionsAndSelection(InputControlMode.entries, eff.inputControlMode)
         touchJoystickSegmented.setOptionsAndSelection(listOf(false, true), eff.touchCameraJoystick)
         edgeScrollSegmented.setOptionsAndSelection(listOf(false, true), eff.windowEdgeScroll)
@@ -884,6 +901,7 @@ class SettingsScreen(
             muteSegmented,
             uiScaleSegmented,
             healthBarModeSegmented,
+            showIdleBuilderBadgeSegmented,
             inputControlModeSegmented,
             touchJoystickSegmented,
             edgeScrollSegmented,
@@ -914,8 +932,10 @@ class SettingsScreen(
             SettingsCategory.VIDEO -> {
                 uiScaleSegmented.isVisible = true
                 healthBarModeSegmented.isVisible = true
+                showIdleBuilderBadgeSegmented.isVisible = true
                 currentRowSpecs += "settings.uiScale" to uiScaleSegmented
                 currentRowSpecs += "settings.healthBarMode" to healthBarModeSegmented
+                currentRowSpecs += "settings.showIdleBuilderBadge" to showIdleBuilderBadgeSegmented
             }
             SettingsCategory.CONTROLS -> {
                 inputControlModeSegmented.isVisible = true
@@ -1046,6 +1066,7 @@ class SettingsScreen(
             SettingsCategory.VIDEO -> {
                 out += DrawnAction("settings-ui-scale", uiScaleSegmented, UiScaleConfirmModal.formatPercent(uiScaleSegmented.selected), enabled = true)
                 out += DrawnAction("settings-health-bar-mode", healthBarModeSegmented, healthBarModeSegmented.selected.localizedLabel(), enabled = true)
+                out += DrawnAction("settings-show-idle-builder-badge", showIdleBuilderBadgeSegmented, UiStrings.get(if (showIdleBuilderBadgeSegmented.selected) "common.on" else "common.off"), enabled = true)
             }
             SettingsCategory.CONTROLS -> {
                 out += DrawnAction("settings-input-control-mode", inputControlModeSegmented, inputControlModeSegmented.selected.localizedLabel(), enabled = true)

@@ -1,3 +1,87 @@
+v0.8.33 (2026-12-05 17:10)
+  修复: 新增静止工厂卡厂物理离心弹射（离中心越近推力越大，免疫 AI/玩家改令覆盖）：FactoryExit.applyCentrifugalFactoryEjection 与 SimulationContext 仅针对母厂自身产出单位（零迷雾敌厂泄漏、零 core/navigation 改动、零单位 ID 白名单）按二次中心峰值径向力（1.8x->0.4x，单步封顶 0.45 格 + 圆/零半径/胶囊连续地形扫掠防穿墙）推出厂内叠死或卡顿单位，核心区南向扇形分散、南口封死自动 360° 绕出，并支持由远及近最多 6 车径向门口推波；MutableUnit.stateFlags 新增 1-bit centrifugalEjecting 持续清净已触发单位并跳过零卡顿巡航出厂与孤立停止单车，同时严格校验建造/驻守/传送/上下船等移动守卫并全量同步 attachmentIds 子单位
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.33；补齐离心力梯度、6 车叠厂改令脱困、南口封死侧向零重叠脱困、modularSpider 附件同步及 holdPosition/建造者保护回归单测，并调宽 EngP022005 ffa-4p 步数上限至 260000（实跑 218448 步自然决胜）；通过全量无头 :core:test（1872 项）/:client:test（815 项）/:pc:test、quick_test.py --dev-ab（15/15）、public_check.py --kind short 全绿、test_platform_session_cli.py（4/4）、test_public_check.py（31/31）、双根 workspace_layout.py 及独立非作者审阅复核 APPROVE（0 Blocking / 0 Major / 0 Minor / 0 Note）
+
+====
+
+v0.8.32 (2026-12-05 15:15)
+  修复: 补齐 v0.8.30 装饰图块迁为 block-land 与水厂测距收口后的公共场景与契约同步以修复云端 CI：刷新 SimulationTest/public 下 92 份 JSON（86 份场景 + 6 份 OWNERSHIP.json）共 212 处已迁移 .tmx/.tsx 的 SHA-256 哈希，消除 5 个场景分片与 test_platform_session_cli.py 的 exitCode 64 失配；将 MotionV2CoreInputsTest 与同包 MotionV2CoreExecutionTest/MotionV2CoreQualificationTest 的内联障碍属性由 trees 迁为 block-land，消除 mechanisms-4 失败；同步自有夹具契约 dual-ship-production.json 的建厂首扣步号（188->189）
+  技术: 零 Engine 产品运行时改动；通过本地 public_check.py --kind short 全量公开短场景、MotionV2CoreInputsTest/ExecutionTest/QualificationTest、TestScenarioSeedParityTest、PublicScenarioTest、ThreeFormatScenarioEquivalenceTest、test_platform_session_cli.py（4/4）、test_public_check.py（31/31）、双根 workspace_layout.py 及独立非作者增量审阅定向复核 APPROVE（0 Blocking / 0 Major / 0 Minor）
+
+====
+
+v0.8.31 (2026-12-05 14:19)
+  修复: 全类型静止工厂一出场即硬挤弹出且绝不暂缓产兵：BuildingOverlapEscape/FactoryExit/CandidateStep/UnitContact/UnitMovementOrchestrator 将父厂脚印退出放行、重叠分离与门口友方静止单位让路推挤扩展至陆厂/机甲厂/实验厂全系（南墙内关闭 ORCA 防墙体锁死、出墙即恢复保持无集结扇形展平，同步修复 builtAxial 轴向重建 separatingBirthIds 同步与 analyticTerrainFraction 一致性）；CapsuleGeometry 补齐圆-胶囊退化与亚像素细缝纵轴逃逸豁免；UnitRegistration 在门口拥挤时赋予新生单位满初速并按实时建筑碰撞体贴合交错偏置出厂目标；AiPlacementAdvisor 移除东西向水域绕过漏洞，海厂/实验厂保护 8 格、陆厂/机甲厂保护 5 格正南出厂航道防双船厂纵向堵口，并优化安全集结点深度、确定性扇形与近岸正南回退
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.31；新增工厂堵门连续弹射、零保护重叠火炮脱困与双船厂选址下水回归单测并登记入公开套件；通过全量无头 :core:test（1869 项，含 AI 梯度 16/16 零停滞与导航护栏）/:client:test（815 项）/:pc:test（261 项）、quick_test.py --dev-ab（15/15 零漂移）、test_public_check.py（31/31）、双根 workspace_layout.py 及独立非作者代码整审定向复核 APPROVE（0 Blocking / 0 Major / 0 Minor）
+
+====
+
+v0.8.30 (2026-12-05 12:44)
+  修复: 收口水基建筑建造距离：BuildingWork 移除 waterFootprintBounds/effectiveWorkTargetPoint/routeWaterBuildingApproach 外沿叠加，prepareTarget 与 dispatch(BUILD) 统一按建筑中心测距并保留 +110 水基加成（builder 对 seaFactory 上限 85+110=195px）；TsxReader 将 trees、large-rock 与 unit=tree 全部转为非阻挡装饰性图块（保留 trees 元数据与视觉层，仅留 cliff/lava/block-land/water 等真实地形阻挡），同步将仓库 419 份自有 .tsx/.tmx 夹具障碍墙迁为 block-land 并刷新 7 份场景哈希；OrdinaryWeapon/NamedWeaponRuntime/CombatSimulation 解除移动单位空闲归位对 rotateWithBody==true 的限制并补判 slot.profile.idleSweep，MechDefinition/CoreUnitContentReader/MechState 显式解析 graphics.lock_body_rotation_with_main_turret，修复 scout、5 款双足机甲、mechLightning 及 lightGunship/missileAirship 移动不转向问题；DiagnosticSceneProjector 与 generate_showcase_html.py 恢复全部移动单位（含机甲）F3+B 朝向箭头（仅建筑与 MovementType.NONE 隐藏）
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.30；补齐水厂 195px 中心测距上限、全装饰图块可通行、scout/全锁定躯干机甲/modularSpider nanoTurret 归位与全移动单位箭头回归单测；通过全量无头 :core:test（1867 项）/:client:test（815 项）/:pc:test（261 项）、quick_test.py --dev-ab（15/15 零漂移）、test_generate_showcase_html.py（-W error 4/4）、双根 workspace_layout.py 及独立非作者代码审阅定向复核 APPROVE（0 Blocking / 0 Major / 0 Minor）
+
+====
+
+v0.8.29 (2026-12-05 11:26)
+  优化: 为 experimentalGunship 与 experimentalGunshipLanded 同步配置胶囊碰撞箱（collisionShape=capsule, collisionLength=92, collisionWidth=58，保留 radius=45，贴合原版 96x96 实心船体 94x60）；在 Decompile/tools/generate_showcase_html.py 解析全部 37 栋建筑 core.footprint 与 buildingToFootprintOffsetX/Y（与 ConstructionPlacement 20px 网格严格对齐），Tab 1 同时展示翠绿方形瓦片占地框、20px 格线、琥珀虚线受击半径圆及 fp WxH 标签
+  技术: 扩展 test_generate_showcase_html.py 覆盖 experimentalGunship 双形态胶囊与典型建筑占地像素几何；通过 test_generate_showcase_html.py（-W error 4/4）、重生本地展示板（capsuleUnitCount=23、node --check 零错）、核心 experimentalGunship/内容回归与 EngP021006PhaseEightPt3RendezvousTest 全绿、双根 workspace_layout.py 及独立非作者增量审阅 APPROVE（0 Blocking）
+
+====
+
+v0.8.28 (2026-12-05 09:24)
+  修复: 修复 SimulationTest/tools/host_memory_limits.py 中 WindowsCpuCapJob 在 Linux/Ubuntu 云端 CI 执行 mock 单测时触碰 Windows 专有 ctypes.wintypes 与 ctypes.get_last_error 的跨平台兼容问题：新增 _win_last_error() 在非 Windows 回退 0，并将 JOBOBJECT_CPU_RATE_CONTROL_INFORMATION 字段改为跨平台精确 4 字节 ctypes.c_uint32
+  技术: 在 test_host_memory_limits.py 补齐 _win_last_error 回退 0 校验，通过 test_host_memory_limits.py（9/9）、模拟 Ubuntu GITHUB_ACTIONS=true 校验、test_public_check.py（31/31）、双根 workspace_layout.py 及独立非作者增量审阅 APPROVE（0 Blocking）
+
+====
+
+v0.8.27 (2026-12-05 09:05)
+  新增: 落地纯 Python 标准库 4-Tab 本地离线 HTML 交互展示板生成器（Decompile/tools/generate_showcase_html.py，默认输出至 .gitignore 私有目录 TestLab/local/showcase/index.html，零第三方依赖/零外链）：Tab 1 展示全部 115 单位（含 core.image 兜底与下潜识别）可开关碰撞箱/缓冲圈/动态朝向箭头/十字线/网格/高度偏移、原版与自有双轨切换、实时滑块微调（单次 imageScale 与引擎严格对齐）与一键复制修正 JSON；Tab 2 展示全部 30 项世界/界面音效双轨试听；Tab 3/4 预留 data/{movement,ui}-showcase.json 可扩展槽位与按 soundIds 联动试听，全量采用 DOM textContent 与 safeMediaSrc 守卫防 XSS；新增配套单测 test_generate_showcase_html.py 并登记入 public_check.py 与 tooling.json
+  修复: host_memory_limits.allocate_module_test_forks 新增 max_concurrent_tasks（由 public_check/quick_test 透传 Gradle BuildService 并发上限 eco=1/balanced=2/full=3），按精确 Top-k 并发常驻 JVM 上界分配消除 balanced 档 :core:test 单 fork 900s 超时（public_batch 默认超时调至 1200s）；workflow.py 区分 _read_lock_record 的 missing 与 locked、对 Windows 瞬态 WinError 32 做有界重试且不掩盖永久 PermissionError、释放失败输出诊断告警，test_public_check.py 隔离合成锁目录并补齐回归单测
+  技术: ReforgeVersion.DISPLAY_VERSION 与版本断言升至 v0.8.27；重打桌面便携 .exe（v0.8.27-win64-internal，132.98 MiB）通过真 GL 冒烟与 modularSpider 零崩溃复测；完成全矩阵实测对照（balanced-pr 1306.77s/CPU均值33.0%/P95 62.4% vs full-pr 1054.18s/-19.3%，balanced-long 119.77s vs full-long 103.20s/-13.8% 全绿）、quick_test --dev-ab 15/15、:android:compileDebugKotlin :android:testDebugUnitTest、双根 workspace_layout.py 及独立非作者代码整审定向复核 APPROVE（0 Blocking / 0 Advisory）
+
+====
+
+v0.8.26 (2026-12-05 06:39)
+  修复: 定向解封 core/navigation 根治重型火炮等非水面非原地转向陆地胶囊（!movement.canTurnInPlace && movement.type != MovementType.WATER，零单位 ID 白名单、零扰动水面舰队与普通圆形坦克）侧后剐蹭前后抽搐三回路：回路 1 在 UnitNavigationState 新增原子可回滚的 directReverseGearCooldownUntilStep，BodyMotion.turn 落地 28 步最短驻留冷却并锚定未受 ORCA 扰动的 reverseIntentAim，对齐 UnitMovementOrchestrator 冷却期滞回阈值；回路 2 在 LinearThrottleAndKTurn 新增基于 WorldSpatialIndex.forEachInBoundsUnordered（零分配、零迷雾透视）与 CapsuleGeometry.clearance 对称几何的 RearUnitOccupancy 静态/不可推/过重/真停滞单位探测并覆盖平移与旋转步长扫掠，接入全部 4 处后方探测并在后方存在静态/重型阻挡时采用纯物理位移净空与禁止空转退还 gearReversalsUsed（冷却 48 步）；回路 3 在 UnitNavigationState 新增原子可回滚的 consecutiveContactRollbacks/startFloorBackoffUntilStep，仅对单位接触导致的曲率/平移归零回滚在连续>=2 次后阶梯压降 minStartFloor（0.35->0.18->0.08->0.0）并施加 6/12/20 步短窗退避，净空恢复或新指令立即归零
+  技术: 新增 EngTest015003ArtilleryCapsuleTwitchRegressionTest（4 项核心回归已登记入 content-movement-knowledge.json，覆盖 4 组侧后紧擦 360 步零抽搐、前后夹死静态/可推 360/600 步零无限退配额、开阔地/死胡同 K-Turn 不退化及位级确定性与 CandidateStep 原子回滚）与 @Tag("gl-visual") 真 GL 抓图类 EngTest015003GlArtilleryScrapeVisualCaptureTest；EngP022005 ffa-10p 步数上限调至 110_000L（实测 97,327 步自然完赛 p7 胜，ffa-4p 提速至 97,893 步，island-1v1/island-404 零漂移）；通过全量 :core:test（含 NavigationModuleArchitectureGuardTest/ExhibitionAndBayStressContractTest/PathfindingCorridorContractTest/EngP022005 全绿）、quick_test.py --dev-ab（15/15 零漂移，68.67s）、test_public_check.py（31/31）、双根 workspace_layout.py、独立视觉审阅 batch-01（APPROVED，0 Blocking）与独立非作者代码整审定向复核 APPROVE（0 Blocking）
+
+====
+
+v0.8.25 (2026-12-05 05:37)
+  优化: 像素级校准 14 个海军/潜艇/蜘蛛/移动炮塔碰撞箱（5 组圆形升级胶囊：nautilusSubmarine 三态 86x34、heavySub 56x26、attackSubmarine 40x12、experimentalSpider 82x56、modularSpider 106x76；6 艘战舰校准：heavyMissileShip 82x38、battleShip 68x17、heavyAAShip 68x26、missileShip 32x16、builderShip 28x16、experiementalCarrier 140x44；mechBunker 收紧至 r=21 且 mechBunkerDeployed 保持 23），新增声明式 graphics.imageOffsetY 并在 UnitSceneProjector 与 CompositeUnitIconBuilder 同步应用（experiementalCarrier imageOffsetY=-8.0 且顶层 7 门炮塔 y 同步偏移 -8.8）；局内默认关闭左上角空闲建造者徽标（showIdleBuilderBadge=false，设置页可切、`.` 快捷键独立）、侧栏基于共享真源展示 +$xx/s 收入（防重叠且颜色对齐 roundToInt）；BlueprintWorkScheduler 新增 Phase 5a/5b 动态均衡重分配与 30 步冷却（识别 bp-auto:/site-auto: 含落地 CONSTRUCT，自动由 3-0-0 分流至 1-1-1 且严格保护手动下单/加急/Shift 多任务）
+  修复: CollisionBoxView 按 -unit.height 同步偏移空军与潜艇 F3+B 碰撞箱几何（地面路线保持地平面）；DiagnosticSceneProjector 新增 showHeadingArrow 零硬编码隐藏圆形机甲/mechEngineer/mechBunker 误导箭头；UnitSceneProjector 新增 hoverBodyUsesUnitHeading 修复 combatEngineer 转向；TsxReader 仅移出单数 "tree" 硬阻挡（保留复数 "trees" 与 unit="tree"）并在保持 CellKnowledge 兼容前提下经 MapDefinition.staticLayerBlockMasks 与 KnowledgeCells 按需位图将已探明格 Ground+Items+PathingOverride 多层阻挡无泄密同步至有雾 PlanningTerrain
+  技术: 新增 EngTest015002CollisionTerrainAndSchedulerTest（6 项，含落地 bp-auto CONSTRUCT 分流与手动加急免疫）、EngTest015002F3BHeightHeadingAndHudTest（3 项，均已登记入公开套件）与 @Tag("gl-visual") 真 GL 抓图类 EngTest015002GlCollisionAndHudVisualCaptureTest；适配 EngP019006/007 基线并在 EngP022005 保留全部原种子 101..404（island-404 于 step=243,933 自然完赛 p2 胜、ffa-4p 于 step=161,665 自然完赛 p3 胜，HARD_vs_NORMAL 6/8、NORMAL_vs_EASY 8/8、stalled=[]）；通过全量 :core:test/:client:test/:pc:test、test_public_check.py（31/31）、quick_test.py --dev-ab（15/15 零漂移）、双根 workspace_layout.py、独立视觉审阅 batch-04（APPROVED，0 Blocking）与独立非作者代码整审复核 APPROVE（0 Blocking）
+
+====
+
+v0.8.24 (2026-12-05 03:53)
+  修复: 在 UnitRegistration.produced/sandbox/construction 动态注册入口补齐 attachmentLayout 单位的 UnitAttachments.initialize 调用，根治实验厂产出 modularSpider 必崩（NoSuchElementException Key 1）；UnitAttachments.initialize 仅对 height>1.0 赋予 openingFallSpeed 避免地面产兵弹跳且保持开局空投零漂移；SandboxCommandExecutor 放行底盘 /spawn modularSpider、保持裸 attachmentModule 拦截并补齐 applySandboxBatch 的 attachedUnitIds 原子回滚与 neededIds 溢出保护
+  新增: 为 WindowsLauncher 落地线程安全 PcCrashLogger，在 main 顶层 catch 与 Thread.setDefaultUncaughtExceptionHandler 写入 crash-latest.log（便携模式 userdata/RustedWarfare-Reforge/crash-latest.log，滚动保留 10 份时间戳归档）并在非后台模式 stderr 明确指向日志路径；新增 EngTest015001ModularSpiderProductionAndCatalogRegressionTest（覆盖 reforge:core 全部 76+ 产兵条目出厂+240 步移动、实验厂产出 modularSpider 6 槽位加装及 /spawn 批量回滚）与 EngTest015001WindowsCrashLogTest 并登记入公开套件
+  技术: 通过 L1 定向回归与全量 :core:test（417 类/1855 用例）、:client:test（218 类/812 用例）、:pc:test（68 类/261 用例）全绿零跳过、防漏登守卫与分片守恒、双根 workspace_layout.py 及独立非作者代码整审一次 APPROVE（0 Blocking）；严守 Engine/core/navigation 与 SimulationTest/public/inputs 零改动
+
+====
+
+v0.8.23 (2026-12-05 03:24)
+  优化: 物理合并 6 个超碎单单位 JUnit 家族（LandingCraft/HeavyMech/AmphibiousJet/AaBeam/MechFactory/SeaFactory 101->22 文件，91 个碎片类归并为 17 个扁平测试类，135 个 @Test 与 1509 处断言 100% 守恒）；折叠 PhaseFive/PhaseSixA/NavalProductionArchive 7 个 JUnit 三格式冗余壳类至单代表格式（PhaseFive 保留 json+mixed）；删除 12 个重叠工具单测与 3 个废弃 extra suite（archive-production/dual-ship-scene/development-air-production）；均衡 public_parallel mechanisms-1..4 分片（209/207/284/101<=400 严格守恒）并将 public_batch 默认 --command-timeout 调整为 900s
+  新增: 全量收口游离公开无头 JVM/Python 单测至 7 套公开套件（800 唯一公开 JVM 类 + test_platform_wait.py/test_group_replay_summary.py），私有控制与 3 个 PNG 视觉证据生成器明晰登记至 specialist-entries.json，并在 test_public_check.py 新增全仓防漏登守卫；为 Engine/pc 下全部 15 个真 GL 类标注 @Tag("gl-visual") 并在 Engine/pc/build.gradle.kts 实现条件排除（development.selection==null 且未传 -DincludeGlVisual=true 时排除，与 development_tests.gradle 零冲突）
+  技术: 通过全部公开机制组（group-0 core 1774/client 787/pc 236/tools 147、group-1 core 78/client 25/pc 5/tools 13、tooling 35 JVM + 34 Python/349 用例与其余 12 项 Python 单测全绿）、裸跑 :pc:test（67 类/259 用例零跳过且排除 15 个 gl-visual 类）及 -DincludeGlVisual=true 定向运行、:android:compileDebugKotlin :android:testDebugUnitTest、双根 workspace_layout.py 与独立非作者代码整审一次 APPROVE（0 Blocking）
+
+====
+
+v0.8.22 (2026-12-05 02:03)
+  优化: 按 D-108 软折叠 35 组短测与 8 组长测三格式冗余场景至 json 代表（public-short 163->93、public-long 33->17），零删除物理场景/契约/输入资产，明确保留 content-three-formats-{ini,json,hjson} 最小三格式冒烟与 3 条 phase-five-mixed-* 混编守卫，云端既有分片名零破坏
+  新增: 扩展 ThreeFormatScenarioEquivalenceTest 覆盖全部 68 组 Core/Session/Long/4 成员 mixed 家族的全字段加载等价与非单位资源 SHA-256 校验及负向篡改断言；在 public_check/public_batch/public_parallel 与 public-{pr,long}.yml 新增 --all-formats（workflow_dispatch all_formats）按需全量复跑开关并写入收据 allFormats
+  技术: 通过 ThreeFormatScenarioEquivalenceTest（68 组全绿）、SimulationTest/ci/test_*.py（83/83 全绿）及本机 balanced 档完整 public_batch --kind short（93/93，120.36s）与 --kind long（17/17，82.98s）；通过双根 workspace_layout.py 与独立非作者代码整审一次 APPROVE（0 Blocking）
+
+====
+
+v0.8.21 (2026-12-05 01:43)
+  新增: 统一 Python 与双根 Gradle 四档自适应测试强度调度（eco 45% / balanced 65% / full 85% / auto，插电默认 balanced、电池/节电/低可用内存自动退 eco，云端锁定 cloud），接入 quick_test/development_check/public_check/public_batch 的 --intensity 与 REFORGE_TEST_INTENSITY 并记录 intensityProfile/cpuCapApplied/cpuCapReason；落地 Windows 无强杀 Job Object CPU 硬封顶（不设 KILL_ON_JOB_CLOSE 保护热驻 Gradle Daemon，线程局部栈隔离并发子线程，异常静默降级）、子进程 BELOW_NORMAL 优先级（POSIX nice +10，formal 性能测试豁免）及常驻场景池 5s 动态防抖收缩与 scenario-execution.json 追溯
+  优化: 为全链路 JUnit 子 JVM 与场景 Worker 统一注入 ActiveProcessorCount=2/ParallelGCThreads=2/ConcGCThreads=1/CICompilerCount=2，双根 Gradle/Kotlin Daemon 补齐 GC/JIT 线程封顶，升级双根 Gradle 并发测试任务门控服务覆盖全内存档并对齐模块默认 forks，根治裸跑 gradlew test 爆起高并发 JVM 顶死主机
+  技术: 扩充并跑绿全部 118 项 Python 工具链与 CI 单测；本机实测 quick_test 热驻 Daemon 复用（cpuCapApplied=true）、Engine 构建配置校验及 balanced 档完整 public_batch --kind short 通过（系统 CPU 均值 28.2%、P95 40.9%、峰值 59.7%）；通过双根 workspace_layout.py 与独立非作者代码整审复核 APPROVE（0 Blocking）
+
+====
+
 v0.8.20 (2026-12-04 22:49)
   修复: 根治共享视野下海战图跨海误判、淘汰敌人残留锁死与跨海产线配额受阻：引入三态活跃敌方战区 AiTheatreConnectivity 与零透视共享锚点真源 AiActiveHostileAnchors（排除公开已淘汰席位并聚合活跃可见/记忆敌方建筑），接入战略/情报/选址/建造全链并按活跃签名即时刷新缓存；AiDomainProfile 改为严格已知陆地 BFS + 宽阔已知主海域阻隔射线两步零透视判据（解除已点亮敌岸绕过且保留窄河/陆桥防误杀）；纯跨海战区下各难度保底解锁至少 1 海厂 + 1 空厂并严格约束超配类别防封岸无限扩厂，配合非遇袭首厂攒钱保护且保持纯陆战与海岛难度梯度零漂移
   修复: 统一超图定人数外扩出生点的大厅预览、加载页与实机开局所见即所得一致：TmxSkirmishScenarioBuilder 抽取共享真源 resolveSyntheticSpawnPosition / resolveNormalizedSyntheticSpawn（统一角度与 3x3 陆基贴地），由 SkirmishLobbyScreen、MatchLoadingScreen（均带缓存）与实机构建三端共用并对齐 totalSpawns；同步补充 CONTEXT.md 领域术语并升级 ReforgeVersion.DISPLAY_VERSION 至 v0.8.20

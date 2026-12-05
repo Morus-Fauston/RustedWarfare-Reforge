@@ -46,8 +46,8 @@ class OverCliffWaterTerrainTest {
             </map>""") { path ->
             val map = assertIs<ContentResult.Success<MapDefinition>>(ContentLoader.loadMap(path)).value
             val type = MovementType.valueOf("OVER_CLIFF_WATER")
-            // DEC-P008-002 reviewed PC single-property passability table; small rocks are a cost.
-            val expected = listOf(false, false, false, false, false, true, true, false, true, true, true, true)
+            // Decorative tiles (trees, large-rock, small-rock) are passable; block-land, lava, lava-cliff stay blocked.
+            val expected = listOf(false, false, false, false, false, false, false, false, true, true, true, true)
             assertEquals(expected, map.groundGids.map { GroundRules.blocked(map.tileSets, it, type) })
             val terrain = PlanningTerrain.fromNoFog(map, type)
             assertEquals(expected, (0..11).map { terrain.isBlocked(it, 0) })

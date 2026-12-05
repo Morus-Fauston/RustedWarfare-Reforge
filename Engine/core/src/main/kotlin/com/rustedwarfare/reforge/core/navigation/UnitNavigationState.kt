@@ -177,6 +177,9 @@ internal data class UnitNavigationState(
     val forwardArcBlockedTicks: Int = 0,
     val directReverseBlocked: Boolean = false,
     val directReverseStallTicks: Int = 0,
+    val directReverseGearCooldownUntilStep: Long = 0L,
+    val consecutiveContactRollbacks: Int = 0,
+    val startFloorBackoffUntilStep: Long = 0L,
     val requestAudit: NavigationRequestAudit = NavigationRequestAudit.EMPTY,
 ) {
     fun withPathPoints(points: List<Position>): UnitNavigationState =
@@ -262,6 +265,9 @@ internal data class UnitNavigationState(
             forwardArcBlockedTicks = if (freshOrigin) 0 else forwardArcBlockedTicks,
             directReverseBlocked = if (freshOrigin) false else directReverseBlocked,
             directReverseStallTicks = if (freshOrigin) 0 else directReverseStallTicks,
+            directReverseGearCooldownUntilStep = if (freshOrigin) 0L else directReverseGearCooldownUntilStep,
+            consecutiveContactRollbacks = if (freshOrigin) 0 else consecutiveContactRollbacks,
+            startFloorBackoffUntilStep = if (freshOrigin) 0L else startFloorBackoffUntilStep,
         )
     }
 
@@ -295,6 +301,9 @@ internal data class UnitNavigationState(
         forwardArcBlockedTicks = 0,
         directReverseBlocked = false,
         directReverseStallTicks = 0,
+        directReverseGearCooldownUntilStep = 0L,
+        consecutiveContactRollbacks = 0,
+        startFloorBackoffUntilStep = 0L,
     )
 
     /** Pauses the physical route while keeping arrival history, terrain correction state, and request audit. */

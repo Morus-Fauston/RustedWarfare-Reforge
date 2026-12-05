@@ -378,7 +378,11 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             state.targetId = target.unitId
             if (target === manualTarget) OrdinaryWeapon.refreshOffset(contract.worldSeed, runtime.currentStepState.combatFrame, actorId, unit, target)
         }
-        if (weapon.idleSweep != null || weapon.rotateWithBody) {
+        val singleNamed = weapon.namedWeapons?.ordered?.singleOrNull()
+        if (weapon.idleSweep != null ||
+            (singleNamed?.resetTurret != false && unit.amphibiousState == null &&
+                (weapon.rotateWithBody || unit.definition.building == null))
+        ) {
             state.idleHold = maxOf(state.idleHold, 70f)
             if (weapon.idleSweep != null) state.idleBaseHeading = state.turretHeading
         }

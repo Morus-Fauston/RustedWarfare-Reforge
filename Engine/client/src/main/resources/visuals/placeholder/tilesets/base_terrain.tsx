@@ -4,7 +4,7 @@
  <tile id="4"><properties><property name="water" value=""/></properties></tile>
  <tile id="5"><properties><property name="water" value=""/></properties></tile>
  <tile id="6"><properties><property name="large-cliff" value=""/></properties></tile>
- <tile id="7"><properties><property name="large-rock" value=""/></properties></tile>
+ <tile id="7"><properties><property name="block-land" value=""/></properties></tile>
  <tile id="9"><properties><property name="lava" value=""/></properties></tile>
  <tile id="11"><properties><property name="water-bridge" value=""/></properties></tile>
  <tile id="12"><properties><property name="water-bridge" value=""/></properties></tile>

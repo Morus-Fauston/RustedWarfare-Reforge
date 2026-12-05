@@ -241,56 +241,15 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
         return maxOf(waterBonus, explicitBuildingBonus) + (task?.extraWorkRange?.toDouble() ?: 0.0)
     }
 
-    private fun waterFootprintBounds(
-        map: com.rustedwarfare.reforge.core.content.MapDefinition,
-        definition: UnitDefinition,
-        snappedCenter: Position,
-    ): DoubleArray? {
-        if (!isWaterFoundationBuilding(definition)) return null
-        val building = definition.building ?: return null
-        val shape = building.placementFootprint
-        val anchor = building.anchor
-        fun customCell(value: Double, offset: Float, tile: Int): Int {
-            val coordinate = ((value.toFloat() - offset) + 1f) * (1f / tile.toFloat())
-            return if (coordinate.isFinite()) coordinate.toInt() else 0
-        }
-        val col = if (anchor == null) MapBounds.cell(snappedCenter.x, map.tileWidth, map.widthTiles)
-        else customCell(snappedCenter.x, anchor.offsetX, map.tileWidth)
-        val row = if (anchor == null) MapBounds.cell(snappedCenter.y, map.tileHeight, map.heightTiles)
-        else customCell(snappedCenter.y, anchor.offsetY, map.tileHeight)
-        val rectLeft = (col + shape.left) * map.tileWidth.toDouble()
-        val rectRight = (col + shape.right + 1) * map.tileWidth.toDouble()
-        val rectTop = (row + shape.top) * map.tileHeight.toDouble()
-        val rectBottom = (row + shape.bottom + 1) * map.tileHeight.toDouble()
-        if (rectLeft > rectRight || rectTop > rectBottom) return null
-        return doubleArrayOf(rectLeft, rectRight, rectTop, rectBottom)
-    }
-
-    private fun effectiveWorkTargetPoint(
-        map: com.rustedwarfare.reforge.core.content.MapDefinition,
-        definition: UnitDefinition,
-        snappedCenter: Position,
-        rawCenter: Position,
-        from: Position,
-    ): Position {
-        if (!isWaterFoundationBuilding(definition)) return rawCenter
-        val bounds = waterFootprintBounds(map, definition, snappedCenter) ?: return snappedCenter
-        return Position(
-            from.x.coerceIn(bounds[0], bounds[1]),
-            from.y.coerceIn(bounds[2], bounds[3]),
-        )
-    }
-
     fun prepareTarget(worker: MutableUnit, target: MutableUnit, wasWorking: Boolean,
                       frame: BuildingWorkFrame): BuildingPreparation {
         // Native sea-factory a(worker) returns 110 for mobile and fixed workers alike;
-        // cross-shore water buildings additionally measure work reach to their outer footprint edge (SPEC §4.4.4).
+        // work reach is measured directly to the building center (no extra outer-footprint-edge extension).
         val activeTask = worker.tasks.firstOrNull()
         val bonus = workRangeBonus(worker, target.definition, activeTask)
-        val edgePoint = effectiveWorkTargetPoint(frame.input.map, target.definition, target.position, target.position, worker.position)
         if (nativeBay(worker)) {
             val range = 230.0 + bonus + if (wasWorking) 5.0 else 0.0
-            if (ScreenPlane.distanceSquared(worker.position, edgePoint) > range * range) {
+            if (ScreenPlane.distanceSquared(worker.position, target.position) > range * range) {
                 worker.taskQueue = worker.taskQueue.pop()
                 worker.constructionElapsed = 0f
                 worker.cancelRoute()
@@ -304,18 +263,14 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
         val profile = checkNotNull(worker.definition.builder)
         val baseRange = profile.range.toDouble() + bonus
         val range = baseRange + if (wasWorking) 5.0 else 0.0
-        if (ScreenPlane.distanceSquared(worker.position, edgePoint) > range * range) {
+        if (ScreenPlane.distanceSquared(worker.position, target.position) > range * range) {
             if (activeTask?.automaticRepair == true) {
                 worker.taskQueue = worker.taskQueue.pop()
                 worker.constructionElapsed = 0f
                 worker.cancelRoute()
                 return BuildingPreparation(false)
             }
-            val events = if (isWaterFoundationBuilding(target.definition)) {
-                routeWaterBuildingApproach(worker, frame.input.map, target.definition, target.position, target.position, baseRange, checkNotNull(activeTask), frame)
-            } else {
-                route(worker, target.position, baseRange, checkNotNull(activeTask), frame)
-            }
+            val events = route(worker, target.position, baseRange, checkNotNull(activeTask), frame)
             return BuildingPreparation(false, events)
         }
         worker.cancelRoute()
@@ -350,91 +305,6 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
         state.idleHold = 70f
         val origin = NamedWeaponRuntime.pivotSlot(worker, assembly, slot, state)
         return OrdinaryWeapon.turnTo(worker, ScreenPlane.desired(origin, target), frame.step.delta, state, slot.profile)
-    }
-
-    private fun routeWaterBuildingApproach(
-        worker: MutableUnit,
-        map: com.rustedwarfare.reforge.core.content.MapDefinition,
-        definition: UnitDefinition,
-        snappedCenter: Position,
-        fallbackTarget: Position,
-        baseRange: Double,
-        task: UnitTask,
-        frame: BuildingWorkFrame,
-    ): List<Event> {
-        val bounds = waterFootprintBounds(map, definition, snappedCenter)
-            ?: return route(worker, fallbackTarget, baseRange, task, frame)
-        val rectLeft = bounds[0]
-        val rectRight = bounds[1]
-        val rectTop = bounds[2]
-        val rectBottom = bounds[3]
-        val currentTarget = worker.moveTarget
-        if (currentTarget != null && worker.pathPoints.isNotEmpty() &&
-            currentTarget.x in (rectLeft - 1e-4)..(rectRight + 1e-4) &&
-            currentTarget.y in (rectTop - 1e-4)..(rectBottom + 1e-4)
-        ) {
-            worker.requestMovement(currentTarget)
-            return emptyList()
-        }
-        val midX = 0.5 * (rectLeft + rectRight)
-        val midY = 0.5 * (rectTop + rectBottom)
-        val clamped = Position(worker.position.x.coerceIn(rectLeft, rectRight), worker.position.y.coerceIn(rectTop, rectBottom))
-        val perimeterSamples = arrayOf(
-            Position(rectLeft, rectTop),
-            Position(rectRight, rectTop),
-            Position(rectLeft, rectBottom),
-            Position(rectRight, rectBottom),
-            Position(midX, rectTop),
-            Position(midX, rectBottom),
-            Position(rectLeft, midY),
-            Position(rectRight, midY),
-        ).sortedBy { ScreenPlane.distanceSquared(worker.position, it) }
-
-        val candidates = ArrayList<Position>(9)
-        candidates += clamped
-        for (sample in perimeterSamples) {
-            if (candidates.none { ScreenPlane.distanceSquared(it, sample) < 1.0 }) {
-                candidates += sample
-            }
-        }
-        for (anchor in candidates) {
-            when (val resolution = frame.access.path(worker, anchor, baseRange, task, frame.step.stepIndex)) {
-                BuildingRouteResolution.Pending -> {
-                    worker.requestMovement(anchor)
-                    return emptyList()
-                }
-                is BuildingRouteResolution.Ready -> {
-                    worker.requestMovement(anchor)
-                    val path = resolution.route
-                    val contract = task.motionContract ?: MotionContract.rangeApproach(
-                        center = anchor,
-                        range = baseRange,
-                        tracksRouteStall = true,
-                        enableLocalAvoidance = true,
-                    )
-                    worker.updateNavigation {
-                        it.bindCommandTarget(
-                            target = anchor,
-                            originMoveId = task.actionId,
-                            originAtStep = task.atStep,
-                            contract = contract,
-                        )
-                    }
-                    worker.adoptRoute(path.points, anchor, path.knowledgeRevision, path.buildingRevision)
-                    return emptyList()
-                }
-                BuildingRouteResolution.Unreachable -> continue
-            }
-        }
-        worker.requestMovement(clamped)
-        if (task.kind == UnitTaskKind.BUILD) {
-            worker.pauseRoute()
-            return emptyList()
-        }
-        worker.taskQueue = worker.taskQueue.pop()
-        worker.constructionElapsed = 0f
-        worker.cancelRoute()
-        return listOf(Event("path-unreachable", worker.unitId))
     }
 
     private fun route(worker: MutableUnit, target: Position, range: Double, task: UnitTask,
@@ -541,22 +411,10 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
         val order = checkNotNull(task.target)
         val targetTypeId = checkNotNull(task.buildingTypeId)
         val preDefinition = input.unitDefinitions[targetTypeId]
-        val preBuilding = preDefinition?.building ?: com.rustedwarfare.reforge.core.content.BuildingProfile(
-            com.rustedwarfare.reforge.core.content.BuildingFootprint(0, 0, 0, 0))
-        val snappedOrder = ConstructionPlacement.snap(order, preBuilding.anchor)
         val bonus = if (preDefinition != null) workRangeBonus(worker, preDefinition, task) else task.extraWorkRange.toDouble()
-        val edgePoint = if (preDefinition != null) {
-            effectiveWorkTargetPoint(input.map, preDefinition, snappedOrder, order, worker.position)
-        } else {
-            order
-        }
         val range = checkNotNull(worker.definition.builder).range.toDouble() + bonus
-        if (ScreenPlane.distanceSquared(worker.position, edgePoint) > range * range) {
-            val events = if (preDefinition != null && isWaterFoundationBuilding(preDefinition)) {
-                routeWaterBuildingApproach(worker, input.map, preDefinition, snappedOrder, order, range, task, frame)
-            } else {
-                route(worker, order, range, task, frame)
-            }
+        if (ScreenPlane.distanceSquared(worker.position, order) > range * range) {
+            val events = route(worker, order, range, task, frame)
             if (worker.moveTarget != null && worker.singleNodePathCount > 3) {
                 worker.taskQueue = worker.taskQueue.pop()
                 worker.constructionElapsed = 0f

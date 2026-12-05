@@ -6,7 +6,7 @@
     "map": {
       "id": "map",
       "path": "../inputs/three-format-economy/economy/json/maps/economy-chain.tmx",
-      "sha256": "e3fe055722418e2a37c5d33f7d117e8d4a0dbb88d2b267a58b8608a61999631d"
+      "sha256": "c83b8ef9b0674057ea167df2fb1516397b246fc30e58b0dc34f427b2425cc645"
     },
     "unitVariants": [
       {

@@ -272,6 +272,9 @@
     "moveAccelerationSpeed": 0,
     "moveDecelerationSpeed": 0,
     "maxTurnSpeed": 0,
-    "turnAcceleration": 0
+    "turnAcceleration": 0,
+    "collisionShape": "capsule",
+    "collisionLength": 92,
+    "collisionWidth": 58
   }
 }

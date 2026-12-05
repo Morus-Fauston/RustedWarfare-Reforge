@@ -69,4 +69,7 @@ interface MatchViewSnapshot {
 
     /** Live read-only per-seat economy/army summary (non-empty only in pure all-AI spectator mode). */
     val spectatorScoreboard: List<SpectatorPlayerSummary> get() = emptyList()
+
+    /** Authoritative net credits-per-second income for the active local player (`ENG-TEST015-002`). */
+    val localIncomePerSecond: Double? get() = null
 }

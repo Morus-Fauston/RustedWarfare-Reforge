@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "suiteId": "public.maintenance-defense.v1",
   "inputScope": "public",
-  "fixture": "inputs/content-movement-knowledge/P001-\u79fb\u52a8\u6c99\u76d2\u8f93\u5165",
+  "fixture": "inputs/content-movement-knowledge/P001-移动沙盒输入",
   "tests": {
     "client": [
       "com.rustedwarfare.reforge.client.BuildingMaintenanceTest",
@@ -45,7 +45,9 @@
       "com.rustedwarfare.reforge.core.sim.TurretCombatTest",
       "com.rustedwarfare.reforge.core.sim.TurretIdleTest",
       "com.rustedwarfare.reforge.core.sim.TurretLifecycleTest",
-      "com.rustedwarfare.reforge.core.sim.TurretProfileValidationTest"
+      "com.rustedwarfare.reforge.core.sim.TurretProfileValidationTest",
+      "com.rustedwarfare.reforge.core.sim.AuthoredMaintenanceTest",
+      "com.rustedwarfare.reforge.core.sim.AuthorMaintenanceRallyTest"
     ],
     "pc": [
       "com.rustedwarfare.reforge.pc.PointDefenseJsonlPairingTest"

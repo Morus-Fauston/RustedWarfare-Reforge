@@ -60,7 +60,10 @@
     "moveDecelerationSpeed": 0.015,
     "maxTurnSpeed": 0.4,
     "turnAcceleration": 0.1,
-    "reverseSpeedPercentage": 1
+    "reverseSpeedPercentage": 1,
+    "collisionShape": "capsule",
+    "collisionLength": 106,
+    "collisionWidth": 76
   },
   "canBuild_chassis": {
     "constructionTypes": "builder,hovercraft,c_turret_t1,c_turret_t1_artillery,extractorT1,fabricatorT1,landFactory,mechFactory,airFactory,seaFactory,laserDefence,repairbay,bomber",

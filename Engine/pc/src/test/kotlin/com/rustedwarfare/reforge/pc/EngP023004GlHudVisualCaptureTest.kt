@@ -1,5 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
+import org.junit.jupiter.api.Tag
+
 import com.badlogic.gdx.ApplicationAdapter
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
@@ -38,6 +40,7 @@ import kotlin.test.assertTrue
  *    - `06-ingame-hud-en-tooltip.png` (In-game HUD EN — hovered structured Tooltip & bilingual parity)
  *    - `07-post-match-settlement-8col.png` (Post-match 8-column settlement overlay)
  */
+@Tag("gl-visual")
 class EngP023004GlHudVisualCaptureTest {
 
     private fun saveCurrentFramebufferPng(target: Path, width: Int, height: Int) {

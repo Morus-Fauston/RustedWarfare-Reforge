@@ -18,7 +18,7 @@ class MotionV2CoreInputsTest {
         val png=directory.resolve("atlas.png")
         Files.write(png,ByteBuffer.allocate(24).putLong(0x89504e470d0a1a0auL.toLong()).putInt(13).putInt(0x49484452).putInt(40).putInt(20).array())
         val tsx=directory.resolve("tile.tsx")
-        Files.writeString(tsx,"""<tileset name="private" tilewidth="20" tileheight="20" tilecount="2" columns="2"><image source="atlas.png" width="40" height="20"/><tile id="1"><properties><property name="trees" value=""/></properties></tile></tileset>""")
+        Files.writeString(tsx,"""<tileset name="private" tilewidth="20" tileheight="20" tilecount="2" columns="2"><image source="atlas.png" width="40" height="20"/><tile id="1"><properties><property name="block-land" value=""/></properties></tile></tileset>""")
         val map=directory.resolve("map.tmx")
         Files.writeString(map,"""<map orientation="orthogonal" renderorder="right-down" width="3" height="2" tilewidth="20" tileheight="20"><tileset firstgid="1" source="tile.tsx"/><layer name="Ground" width="3" height="2"><data encoding="csv">1,2,1,2,1,2</data></layer></map>""")
         val unit=directory.resolve("unit.ini")
@@ -274,7 +274,7 @@ class MotionV2CoreInputsTest {
 
     @Test fun changed_inputs_keep_old_loaded_facts_and_new_objects_reflect_actual_truth_and_profile() {
         val f=fixture();val old=MotionV2CoreInputs.load(f.manifest,f.request)
-        Files.writeString(f.tsx,Files.readString(f.tsx).replace("<properties><property name=\"trees\" value=\"\"/></properties>",""))
+        Files.writeString(f.tsx,Files.readString(f.tsx).replace("<properties><property name=\"block-land\" value=\"\"/></properties>",""))
         Files.writeString(f.unit,Files.readString(f.unit).replace("radius: 1","radius: 2").replace("moveDecelerationSpeed: 0.17","moveDecelerationSpeed: 0.2"))
         assertTrue(old.verifyStable().isNotEmpty())
         assertEquals("010101",old.evidence.objectAt("terrain").text("bits"))

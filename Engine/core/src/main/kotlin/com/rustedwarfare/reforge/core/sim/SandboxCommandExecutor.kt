@@ -23,8 +23,11 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
         val input = checkNotNull(context.currentScenario)
         fun rejected(code: String) = SimulationError(code, "Sandbox spawn rejected: $code")
         val definition = input.unitDefinitions[command.typeId] ?: return rejected("unknown-type")
-        if (definition.attachmentLayout != null || definition.attachmentModule != null)
+        if (definition.attachmentModule != null)
             return rejected("opening-only-type")
+        val neededIds = 1L + (definition.attachmentLayout?.slots?.size?.toLong() ?: 0L)
+        if (state.nextObjectId > Long.MAX_VALUE - neededIds || state.lastBirthSerial > Long.MAX_VALUE - neededIds)
+            return rejected("deployment-identities-exhausted")
         if (id in state.units)
             return rejected("duplicate-unit-id")
         if (input.players.none { it.playerId == command.ownerPlayerId }) return rejected("unknown-owner")
@@ -224,15 +227,21 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
         val current = context.currentStepState
         // Registration updates only the new unit and replaces the registries and terrain it touches.
         val stagedUnits = LinkedHashMap(current.units)
-        val staged = current.copy(units = stagedUnits, spatialIndex = current.spatialIndex.fork(stagedUnits))
+        val stagedAttached = LinkedHashSet(current.attachedUnitIds)
+        val staged = current.copy(
+            units = stagedUnits,
+            spatialIndex = current.spatialIndex.fork(stagedUnits),
+            attachedUnitIds = stagedAttached,
+        )
         val generated = linkedMapOf<String, String>()
         val input = checkNotNull(context.currentScenario)
         for ((index, entry) in batch.entries.withIndex()) {
             val spawn = entry.spawn
             val id = UnitRegistration.sandboxBatchId(spawn.ownerPlayerId, request.generation, request.sequence, index)
+            val neededIds = 1L + (input.unitDefinitions[spawn.typeId]?.attachmentLayout?.slots?.size?.toLong() ?: 0L)
             val reason = validateSandboxSpawn(spawn, id, staged)?.code
                 ?: "deployment-identities-exhausted".takeIf {
-                    staged.nextObjectId == Long.MAX_VALUE || staged.lastBirthSerial == Long.MAX_VALUE
+                    staged.nextObjectId > Long.MAX_VALUE - neededIds || staged.lastBirthSerial > Long.MAX_VALUE - neededIds
                 }
             if (reason != null) return SandboxCommandReceipt(
                 request.sequence,
@@ -249,6 +258,7 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
         }
         current.units = staged.units
         current.spatialIndex = staged.spatialIndex
+        current.attachedUnitIds = staged.attachedUnitIds
         current.productionLedger = staged.productionLedger
         current.ordinaryUpgrades = staged.ordinaryUpgrades
         current.buildingTerrain = staged.buildingTerrain

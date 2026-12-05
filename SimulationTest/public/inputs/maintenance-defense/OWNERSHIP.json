@@ -12,27 +12,27 @@
     },
     {
       "path": "construction/maps/economy-chain.tmx",
-      "sha256": "e3fe055722418e2a37c5d33f7d117e8d4a0dbb88d2b267a58b8608a61999631d"
+      "sha256": "c83b8ef9b0674057ea167df2fb1516397b246fc30e58b0dc34f427b2425cc645"
     },
     {
       "path": "construction/maps/open.tmx",
-      "sha256": "4b4ca42e2cb8b7a58170244541bf240418e789d27158c86b8f7c43d5066cf067"
+      "sha256": "c32d8811fa3f7182a4db1eae18b2c615052ac61529d2b413e607bfa1a375d4e0"
     },
     {
       "path": "construction/maps/operating-chain.tmx",
-      "sha256": "bc06e32105e20b43fe4f7d884dfa822907fa1e107fbdbedfbf14f65fa6eeee93"
+      "sha256": "ad310ac29de5eec520d9f5bf626b28df630ce14faa8aa9d5e0626ce51a6928b6"
     },
     {
       "path": "construction/maps/p001-controlled.tmx",
-      "sha256": "9cf45093b7f711834b382f1b5b62147f41914abbd1643f3b9f4eb97b82086457"
+      "sha256": "d7b13688f8ffea5bc6e82b5098c49b5de951a089fc5579403cd40df500f34a6d"
     },
     {
       "path": "construction/maps/p005-sealed.tmx",
-      "sha256": "403134e730e4c25e9509f06073b4815bf917c9ca61eb55b05b9370ea150ebb5b"
+      "sha256": "d1c08115a03d2e2e69cbb2e17a183dd030ec1620dbf5283f69ba81e1f09a5e97"
     },
     {
       "path": "construction/maps/production-chain.tmx",
-      "sha256": "978c8484f0b16d9d36f881abd39239be9a9a297f7838bb3447b8297819f98c58"
+      "sha256": "8e85d46b061a44d1c1985275369bb3bafb20d766fd8207e3ad99226d1c381151"
     },
     {
       "path": "construction/units/base.png",
@@ -216,27 +216,27 @@
     },
     {
       "path": "maintenance/maps/economy-chain.tmx",
-      "sha256": "e3fe055722418e2a37c5d33f7d117e8d4a0dbb88d2b267a58b8608a61999631d"
+      "sha256": "c83b8ef9b0674057ea167df2fb1516397b246fc30e58b0dc34f427b2425cc645"
     },
     {
       "path": "maintenance/maps/open.tmx",
-      "sha256": "4b4ca42e2cb8b7a58170244541bf240418e789d27158c86b8f7c43d5066cf067"
+      "sha256": "c32d8811fa3f7182a4db1eae18b2c615052ac61529d2b413e607bfa1a375d4e0"
     },
     {
       "path": "maintenance/maps/operating-chain.tmx",
-      "sha256": "bc06e32105e20b43fe4f7d884dfa822907fa1e107fbdbedfbf14f65fa6eeee93"
+      "sha256": "ad310ac29de5eec520d9f5bf626b28df630ce14faa8aa9d5e0626ce51a6928b6"
     },
     {
       "path": "maintenance/maps/p001-controlled.tmx",
-      "sha256": "e7b573add256f503a66455520166a0160dc1536074d876b60345998ac6c5bfd2"
+      "sha256": "c449122b7c7d43a14a9c0a445752f720521e307fc97f322f21bedd43227a683c"
     },
     {
       "path": "maintenance/maps/p005-sealed.tmx",
-      "sha256": "403134e730e4c25e9509f06073b4815bf917c9ca61eb55b05b9370ea150ebb5b"
+      "sha256": "d1c08115a03d2e2e69cbb2e17a183dd030ec1620dbf5283f69ba81e1f09a5e97"
     },
     {
       "path": "maintenance/maps/production-chain.tmx",
-      "sha256": "978c8484f0b16d9d36f881abd39239be9a9a297f7838bb3447b8297819f98c58"
+      "sha256": "8e85d46b061a44d1c1985275369bb3bafb20d766fd8207e3ad99226d1c381151"
     },
     {
       "path": "maintenance/units/base.png",
@@ -364,19 +364,19 @@
     },
     {
       "path": "point-defense/maps/open.tmx",
-      "sha256": "4b4ca42e2cb8b7a58170244541bf240418e789d27158c86b8f7c43d5066cf067"
+      "sha256": "c32d8811fa3f7182a4db1eae18b2c615052ac61529d2b413e607bfa1a375d4e0"
     },
     {
       "path": "point-defense/maps/p001-controlled.tmx",
-      "sha256": "4b4ca42e2cb8b7a58170244541bf240418e789d27158c86b8f7c43d5066cf067"
+      "sha256": "c32d8811fa3f7182a4db1eae18b2c615052ac61529d2b413e607bfa1a375d4e0"
     },
     {
       "path": "point-defense/maps/p005-sealed.tmx",
-      "sha256": "403134e730e4c25e9509f06073b4815bf917c9ca61eb55b05b9370ea150ebb5b"
+      "sha256": "d1c08115a03d2e2e69cbb2e17a183dd030ec1620dbf5283f69ba81e1f09a5e97"
     },
     {
       "path": "point-defense/maps/production-chain.tmx",
-      "sha256": "978c8484f0b16d9d36f881abd39239be9a9a297f7838bb3447b8297819f98c58"
+      "sha256": "8e85d46b061a44d1c1985275369bb3bafb20d766fd8207e3ad99226d1c381151"
     },
     {
       "path": "point-defense/point-defense.properties",
@@ -436,19 +436,19 @@
     },
     {
       "path": "turret/maps/open.tmx",
-      "sha256": "4b4ca42e2cb8b7a58170244541bf240418e789d27158c86b8f7c43d5066cf067"
+      "sha256": "c32d8811fa3f7182a4db1eae18b2c615052ac61529d2b413e607bfa1a375d4e0"
     },
     {
       "path": "turret/maps/p001-controlled.tmx",
-      "sha256": "4b4ca42e2cb8b7a58170244541bf240418e789d27158c86b8f7c43d5066cf067"
+      "sha256": "c32d8811fa3f7182a4db1eae18b2c615052ac61529d2b413e607bfa1a375d4e0"
     },
     {
       "path": "turret/maps/p005-sealed.tmx",
-      "sha256": "403134e730e4c25e9509f06073b4815bf917c9ca61eb55b05b9370ea150ebb5b"
+      "sha256": "d1c08115a03d2e2e69cbb2e17a183dd030ec1620dbf5283f69ba81e1f09a5e97"
     },
     {
       "path": "turret/maps/production-chain.tmx",
-      "sha256": "978c8484f0b16d9d36f881abd39239be9a9a297f7838bb3447b8297819f98c58"
+      "sha256": "8e85d46b061a44d1c1985275369bb3bafb20d766fd8207e3ad99226d1c381151"
     },
     {
       "path": "turret/production.properties",

@@ -15,51 +15,64 @@ from public_check import test_concurrency, default_build_workers
 class DevelopmentSelectionTest(unittest.TestCase):
     def test_cloud_and_local_pool_decouple_gradle_workers_while_keeping_pc_serial(self):
         mods = {'core': [], 'client': [], 'tools': [], 'pc': []}
+        ac_kw = dict(avail_memory_gib=18.0, on_battery=False, power_saver=False)
         cloud = test_concurrency(mods, forks=4, workers=None, cloud=True, cpu_count=4)
         self.assertEqual(4, cloud['requested'])
         self.assertEqual(4, cloud['maxWorkers'])
         self.assertEqual({'core': 4, 'client': 4, 'tools': 4, 'pc': 1},
                          {k: v['maxParallelForks'] for k, v in cloud['modules'].items()})
         self.assertEqual(4, default_build_workers(None, cloud=True, cpu_count=24, memory_gib=32.0))
-        self.assertEqual(12, default_build_workers(None, cloud=False, cpu_count=24, memory_gib=32.0))
+        self.assertEqual(8, default_build_workers(None, cloud=False, cpu_count=24, memory_gib=32.0, **ac_kw))
+        self.assertEqual(12, default_build_workers(None, cloud=False, cpu_count=24, memory_gib=32.0, intensity='full', **ac_kw))
 
-        local_pool = test_concurrency(mods, forks=None, workers=None, cloud=False, cpu_count=24, memory_gib=32.0)
+        # Default auto on 32 GiB AC -> balanced (maxResidentJvms=4, maxConcurrentTestTasks=2, maxWorkers=6, forks=3)
+        balanced_pool = test_concurrency(mods, forks=None, workers=None, cloud=False, cpu_count=24, memory_gib=32.0, **ac_kw)
+        self.assertEqual(3, balanced_pool['requested'])
+        self.assertEqual(6, balanced_pool['maxWorkers'])
+        self.assertEqual('balanced', balanced_pool['memoryTier'])
+        self.assertEqual(65, balanced_pool['intensityProfile']['cpuCapPercent'])
+        self.assertEqual({'core': 2, 'client': 2, 'tools': 2, 'pc': 1},
+                         {k: v['maxParallelForks'] for k, v in balanced_pool['modules'].items()})
+        self.assertLessEqual(sum(sorted((v['maxParallelForks'] for v in balanced_pool['modules'].values()), reverse=True)[:2]), 4)
+
+        # Explicit full unlocks 8 resident JVMs across maxConcurrentTestTasks=3, 8 test workers, 4 forks
+        local_pool = test_concurrency(mods, forks=None, workers=None, cloud=False, cpu_count=24, memory_gib=32.0, intensity='full', **ac_kw)
         self.assertEqual(4, local_pool['requested'])
         self.assertEqual(8, local_pool['maxWorkers'])
-        self.assertEqual('high-ram', local_pool['memoryTier'])
-        self.assertEqual({'core': 3, 'client': 2, 'tools': 2, 'pc': 1},
+        self.assertEqual('full', local_pool['memoryTier'])
+        self.assertEqual({'core': 3, 'client': 3, 'tools': 2, 'pc': 1},
                          {k: v['maxParallelForks'] for k, v in local_pool['modules'].items()})
-        self.assertLessEqual(sum(v['maxParallelForks'] for v in local_pool['modules'].values()), 8)
+        self.assertLessEqual(sum(sorted((v['maxParallelForks'] for v in local_pool['modules'].values()), reverse=True)[:3]), 8)
 
         weighted_mods = {'core': ['C'] * 300, 'client': ['L'] * 80, 'tools': ['T'] * 50, 'pc': ['P'] * 20}
-        weighted = test_concurrency(weighted_mods, forks=None, workers=None, cloud=False, cpu_count=24, memory_gib=32.0)
+        weighted = test_concurrency(weighted_mods, forks=None, workers=None, cloud=False, cpu_count=24, memory_gib=32.0, intensity='full', **ac_kw)
         self.assertEqual(4, weighted['requested'])
-        self.assertEqual({'core': 4, 'client': 2, 'tools': 1, 'pc': 1},
+        self.assertEqual({'core': 4, 'client': 2, 'tools': 2, 'pc': 1},
                          {k: v['maxParallelForks'] for k, v in weighted['modules'].items()})
-        self.assertEqual(8, sum(v['maxParallelForks'] for v in weighted['modules'].values()))
+        self.assertEqual(8, sum(sorted((v['maxParallelForks'] for v in weighted['modules'].values()), reverse=True)[:3]))
 
-        local_three = test_concurrency(mods, forks=3, workers=None, cloud=False, cpu_count=12, memory_gib=32.0)
+        local_three = test_concurrency(mods, forks=3, workers=None, cloud=False, cpu_count=12, memory_gib=32.0, intensity='full', **ac_kw)
         self.assertEqual(3, local_three['requested'])
         self.assertEqual(6, local_three['maxWorkers'])
-        self.assertEqual({'core': 3, 'client': 2, 'tools': 2, 'pc': 1},
+        self.assertEqual({'core': 3, 'client': 3, 'tools': 2, 'pc': 1},
                          {k: v['maxParallelForks'] for k, v in local_three['modules'].items()})
-        self.assertLessEqual(sum(v['maxParallelForks'] for v in local_three['modules'].values()), 8)
+        self.assertLessEqual(sum(sorted((v['maxParallelForks'] for v in local_three['modules'].values()), reverse=True)[:3]), 8)
 
-        explicit = test_concurrency(mods, forks=4, workers=12, cloud=False, cpu_count=24, memory_gib=32.0)
+        explicit = test_concurrency(mods, forks=4, workers=12, cloud=False, cpu_count=24, memory_gib=32.0, intensity='full', **ac_kw)
         self.assertEqual(4, explicit['requested'])
         self.assertEqual(12, explicit['maxWorkers'])
-        self.assertEqual({'core': 3, 'client': 2, 'tools': 2, 'pc': 1},
+        self.assertEqual({'core': 3, 'client': 3, 'tools': 2, 'pc': 1},
                          {k: v['maxParallelForks'] for k, v in explicit['modules'].items()})
-        self.assertEqual(8, sum(v['maxParallelForks'] for v in explicit['modules'].values()))
+        self.assertEqual(8, sum(sorted((v['maxParallelForks'] for v in explicit['modules'].values()), reverse=True)[:3]))
 
-        high_explicit = test_concurrency(mods, forks=8, workers=16, cloud=False, cpu_count=24, memory_gib=32.0)
+        high_explicit = test_concurrency(mods, forks=8, workers=16, cloud=False, cpu_count=24, memory_gib=32.0, intensity='full', **ac_kw)
         self.assertEqual(8, high_explicit['requested'])
         self.assertEqual(16, high_explicit['maxWorkers'])
-        self.assertEqual({'core': 3, 'client': 2, 'tools': 2, 'pc': 1},
+        self.assertEqual({'core': 3, 'client': 3, 'tools': 2, 'pc': 1},
                          {k: v['maxParallelForks'] for k, v in high_explicit['modules'].items()})
-        self.assertEqual(8, sum(v['maxParallelForks'] for v in high_explicit['modules'].values()))
+        self.assertEqual(8, sum(sorted((v['maxParallelForks'] for v in high_explicit['modules'].values()), reverse=True)[:3]))
 
-        two_mods = test_concurrency({'core': [], 'client': []}, forks=4, workers=12, cloud=False, cpu_count=24, memory_gib=32.0)
+        two_mods = test_concurrency({'core': [], 'client': []}, forks=4, workers=12, cloud=False, cpu_count=24, memory_gib=32.0, intensity='full', **ac_kw)
         self.assertEqual({'core': 4, 'client': 4},
                          {k: v['maxParallelForks'] for k, v in two_mods['modules'].items()})
 
@@ -68,48 +81,49 @@ class DevelopmentSelectionTest(unittest.TestCase):
         from public_check import default_test_forks, memory_concurrency_limits
 
         mods = {'core': ['A'] * 100, 'client': ['B'] * 40, 'tools': ['C'] * 20, 'pc': ['D'] * 5}
-        # <= 12 GiB: strict 1-2 JVM clamp
-        low12 = test_concurrency(mods, forks=None, workers=None, cloud=False, cpu_count=16, memory_gib=12.0)
-        self.assertEqual('low-ram', low12['memoryTier'])
+        ac_kw = dict(avail_memory_gib=18.0, on_battery=False, power_saver=False)
+        # <= 12 GiB: eco tier with 12 GiB safety clamp
+        low12 = test_concurrency(mods, forks=None, workers=None, cloud=False, cpu_count=16, memory_gib=12.0, **ac_kw)
+        self.assertEqual('eco', low12['memoryTier'])
         self.assertEqual(1, low12['requested'])
         self.assertEqual(1, low12['maxWorkers'])
         self.assertEqual(2, low12['maxResidentJvms'])
-        self.assertEqual(2, default_build_workers(None, cloud=False, cpu_count=16, memory_gib=12.0))
-        self.assertEqual(2, default_scenario_workers('pr', None, cloud=False, cpu_count=16, memory_gib=12.0))
+        self.assertEqual(2, default_build_workers(None, cloud=False, cpu_count=16, memory_gib=12.0, **ac_kw))
+        self.assertEqual(2, default_scenario_workers('pr', None, cloud=False, cpu_count=16, memory_gib=12.0, **ac_kw))
 
-        # 16 GiB & 18 GiB (<= 18 GiB laptop tier): resident JVMs clamped to 3, scenario workers <= 2
-        for mem in (16.0, 18.0):
-            low = test_concurrency(mods, forks=None, workers=None, cloud=False, cpu_count=16, memory_gib=mem)
-            self.assertEqual('low-ram', low['memoryTier'])
-            self.assertEqual(2, low['requested'])
-            self.assertEqual(3, low['maxWorkers'])
-            self.assertEqual(3, low['maxResidentJvms'])
-            self.assertEqual(4, default_build_workers(None, cloud=False, cpu_count=16, memory_gib=mem))
-            self.assertEqual(2, default_scenario_workers('pr', None, cloud=False, cpu_count=16, memory_gib=mem))
-            self.assertEqual(2, default_scenario_workers('long', None, cloud=False, cpu_count=16, memory_gib=mem))
-            two_mod_low = test_concurrency({'core': ['A'] * 100, 'client': ['B'] * 40},
-                                           forks=None, workers=None, cloud=False, cpu_count=16, memory_gib=mem)
-            self.assertLessEqual(sum(v['maxParallelForks'] for v in two_mod_low['modules'].values()), 3)
+        # <= 16 GiB or battery/low-avail -> eco tier (45% CPU cap, <= 2 resident JVMs, <= 2 scenario workers)
+        low16 = test_concurrency(mods, forks=None, workers=None, cloud=False, cpu_count=16, memory_gib=16.0, **ac_kw)
+        self.assertEqual('eco', low16['memoryTier'])
+        self.assertEqual(45, low16['intensityProfile']['cpuCapPercent'])
+        self.assertEqual(2, low16['requested'])
+        self.assertEqual(3, low16['maxWorkers'])
+        self.assertEqual(2, low16['maxResidentJvms'])
+        self.assertEqual(4, default_build_workers(None, cloud=False, cpu_count=16, memory_gib=16.0, **ac_kw))
+        self.assertEqual(2, default_scenario_workers('pr', None, cloud=False, cpu_count=16, memory_gib=16.0, **ac_kw))
+        self.assertEqual(2, default_scenario_workers('long', None, cloud=False, cpu_count=16, memory_gib=16.0, **ac_kw))
 
-        # 24 GiB mid-tier
-        mid = test_concurrency(mods, forks=None, workers=None, cloud=False, cpu_count=16, memory_gib=24.0)
-        self.assertEqual('mid-ram', mid['memoryTier'])
-        self.assertEqual(3, mid['requested'])
-        self.assertEqual(6, mid['maxWorkers'])
-        self.assertEqual(6, mid['maxResidentJvms'])
-        self.assertLessEqual(sum(v['maxParallelForks'] for v in mid['modules'].values()), 6)
-        self.assertEqual(4, default_scenario_workers('pr', None, cloud=False, cpu_count=16, memory_gib=24.0))
+        # 32 GiB AC default -> balanced (65% CPU cap, 4 resident JVMs, 4 scenario workers)
+        bal = test_concurrency(mods, forks=None, workers=None, cloud=False, cpu_count=24, memory_gib=32.0, **ac_kw)
+        self.assertEqual('balanced', bal['memoryTier'])
+        self.assertEqual(65, bal['intensityProfile']['cpuCapPercent'])
+        self.assertEqual(3, bal['requested'])
+        self.assertEqual(6, bal['maxWorkers'])
+        self.assertEqual(4, bal['maxResidentJvms'])
+        self.assertEqual(8, default_build_workers(None, cloud=False, cpu_count=24, memory_gib=32.0, **ac_kw))
+        self.assertEqual(4, default_scenario_workers('pr', None, cloud=False, cpu_count=24, memory_gib=32.0, **ac_kw))
+        self.assertEqual(4, default_scenario_workers('long', None, cloud=False, cpu_count=24, memory_gib=32.0, **ac_kw))
 
-        # 32 GiB workstation tier: releases safe concurrency while capping resident JVMs <= 8
-        high = test_concurrency(mods, forks=None, workers=None, cloud=False, cpu_count=24, memory_gib=32.0)
-        self.assertEqual('high-ram', high['memoryTier'])
-        self.assertEqual(4, high['requested'])
-        self.assertEqual(8, high['maxWorkers'])
-        self.assertEqual(8, high['maxResidentJvms'])
-        self.assertEqual(12, default_build_workers(None, cloud=False, cpu_count=24, memory_gib=32.0))
-        self.assertEqual(8, default_scenario_workers('pr', None, cloud=False, cpu_count=24, memory_gib=32.0))
-        self.assertEqual(6, default_scenario_workers('long', None, cloud=False, cpu_count=24, memory_gib=32.0))
-        self.assertEqual(4, default_test_forks(cloud=False, cpu_count=24, memory_gib=32.0))
+        # 32 GiB explicit full -> full (85% CPU cap, 8 resident JVMs, 8/6 scenario workers)
+        full = test_concurrency(mods, forks=None, workers=None, cloud=False, cpu_count=24, memory_gib=32.0, intensity='full', **ac_kw)
+        self.assertEqual('full', full['memoryTier'])
+        self.assertEqual(85, full['intensityProfile']['cpuCapPercent'])
+        self.assertEqual(4, full['requested'])
+        self.assertEqual(8, full['maxWorkers'])
+        self.assertEqual(8, full['maxResidentJvms'])
+        self.assertEqual(12, default_build_workers(None, cloud=False, cpu_count=24, memory_gib=32.0, intensity='full', **ac_kw))
+        self.assertEqual(8, default_scenario_workers('pr', None, cloud=False, cpu_count=24, memory_gib=32.0, intensity='full', **ac_kw))
+        self.assertEqual(6, default_scenario_workers('long', None, cloud=False, cpu_count=24, memory_gib=32.0, intensity='full', **ac_kw))
+        self.assertEqual(4, default_test_forks(cloud=False, cpu_count=24, memory_gib=32.0, intensity='full', **ac_kw))
         self.assertEqual('cloud', memory_concurrency_limits(32.0, cloud=True)['tier'])
 
     def test_cli_fork_budget_is_bounded_explicit_and_listing_is_read_only(self):
@@ -137,20 +151,29 @@ class DevelopmentSelectionTest(unittest.TestCase):
                 ('public_check.py', public_check, ['--suite', 'production-combat', '--kind', 'pr']),
                 ('public_batch.py', public_batch, ['--kind', 'pr']),
             ]:
-                # Real subprocess CLI smoke for valid decoupled flags and invalid rejection (pin high-ram tier)
-                high_ram_env = dict(os.environ, REFORGE_HOST_MEMORY_GIB='32')
+                # Real subprocess CLI smoke for valid decoupled flags, --intensity, and invalid rejection
+                full_env = dict(os.environ, REFORGE_HOST_MEMORY_GIB='32', REFORGE_TEST_INTENSITY='full')
                 ok_proc = subprocess.run(
                     [sys.executable, '-B', str(ci/entry), *selection,
-                     '--test-forks', '2', '--gradle-workers', '6', '--list', '--output', str(output)],
-                    capture_output=True, text=True, encoding='utf8', env=high_ram_env,
+                     '--test-forks', '2', '--gradle-workers', '6', '--intensity', 'full', '--list', '--output', str(output)],
+                    capture_output=True, text=True, encoding='utf8', env=full_env,
                 )
                 self.assertEqual(0, ok_proc.returncode, entry + ok_proc.stderr)
-                budget = json.loads(ok_proc.stdout)['testConcurrency']
+                parsed_out = json.loads(ok_proc.stdout)
+                budget = parsed_out['testConcurrency']
+                self.assertEqual('full' if os.environ.get('GITHUB_ACTIONS') != 'true' else 'cloud',
+                                 parsed_out['intensityProfile']['effective'])
                 self.assertEqual(2, budget['requested'])
                 self.assertEqual(6, budget['maxWorkers'])
                 self.assertEqual(6, budget['gradleWorkers'])
                 self.assertEqual(1, budget['modules']['pc']['maxParallelForks'])
                 self.assertEqual(2, budget['modules']['tools']['maxParallelForks'])
+
+                bad_intensity = subprocess.run(
+                    [sys.executable, '-B', str(ci/entry), *selection, '--intensity', 'invalid-tier', '--output', str(output)],
+                    capture_output=True,
+                )
+                self.assertEqual(2, bad_intensity.returncode, entry)
 
                 bad_proc = subprocess.run(
                     [sys.executable, '-B', str(ci/entry), *selection, '--gradle-workers', '17', '--output', str(output)],
@@ -289,7 +312,7 @@ class DevelopmentSelectionTest(unittest.TestCase):
     def test_invalid_registry_or_warm_isolation_does_not_create_a_result(self):
         entry = Path(__file__).with_name('development_check.py')
         with tempfile.TemporaryDirectory(prefix='reforge-developer-invalid-') as temporary:
-            for suite, options in [('unknown', []), ('development-air-production', ['--isolated'])]:
+            for suite, options in [('unknown', []), ('production-combat', ['--isolated'])]:
                 output = Path(temporary)/suite
                 result = subprocess.run([sys.executable, '-B', str(entry), '--suite', suite,
                     '--output', str(output), *options], capture_output=True)

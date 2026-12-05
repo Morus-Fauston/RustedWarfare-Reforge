@@ -91,22 +91,22 @@ internal object BuildingOverlapEscape {
         requireExitOrderForSea: Boolean = true,
     ): Set<Pair<Int, Int>> {
         if (next == unit.position) return emptySet()
-        val seaCells = departingSeaFactoryCells(
+        val producerCells = departingProducerFootprintCells(
             map = map,
             unit = unit,
             producer = unit.productionOrigin?.let { units[it.producerId] },
             next = next,
             shape = shape,
-            requireExitOrder = requireExitOrderForSea,
+            requireExitOrderForSea = requireExitOrderForSea,
             buildingTerrain = buildingTerrain,
         )
         val reach = shape.boundingRadius
         if (buildingTerrain == null || reach <= 0.0) {
-            return seaCells
+            return producerCells
         }
         val start = unit.position
-        if (!touchesAnyBuildingTile(start, reach, map, buildingTerrain)) return seaCells
-        var released: MutableSet<Pair<Int, Int>>? = if (seaCells.isEmpty()) null else seaCells.toMutableSet()
+        if (!touchesAnyBuildingTile(start, reach, map, buildingTerrain)) return producerCells
+        var released: MutableSet<Pair<Int, Int>>? = if (producerCells.isEmpty()) null else producerCells.toMutableSet()
         forEachNearbyLiveBuilding(start, reach, map, buildingTerrain, spatialIndex, units) { other ->
             val building = checkNotNull(other.definition.building)
             val footprintCells = buildingTerrain.footprintCells(map, other.position, building.footprint, building.anchor)
@@ -160,6 +160,70 @@ internal object BuildingOverlapEscape {
         return CapsuleGeometry.overlapsAxisAlignedRect(
             unit.definition.movementCollision, unit.position, unit.heading, west, east, north, south,
         )
+    }
+
+    /**
+     * Releases ONLY [producer]'s own physical building footprint cells when [unit] was produced by
+     * [producer], still overlaps its footprint, and is moving/being pushed outward toward the south
+     * exit (or monotonically separating from the footprint). Works for sea, land, mech, experimental,
+     * and base factories alike while keeping underlying hard terrain and all other buildings solid.
+     */
+    fun departingProducerFootprintCells(
+        map: MapDefinition,
+        unit: MutableUnit,
+        producer: MutableUnit?,
+        next: Position,
+        shape: MovementCollisionShape,
+        requireExitOrderForSea: Boolean = false,
+        buildingTerrain: DynamicBuildingGrid? = null,
+    ): Set<Pair<Int, Int>> {
+        if (producer?.alive != true || next == unit.position) return emptySet()
+        val building = producer.definition.building ?: return emptySet()
+        val prod = producer.definition.production ?: return emptySet()
+        if (prod.exitProfile == FactoryExitProfile.NATIVE_SEA) {
+            return departingSeaFactoryCells(
+                map = map,
+                unit = unit,
+                producer = producer,
+                next = next,
+                shape = shape,
+                requireExitOrder = requireExitOrderForSea,
+                buildingTerrain = buildingTerrain,
+            )
+        }
+        if (unit.productionOrigin?.producerId != producer.unitId) return emptySet()
+        val start = unit.position
+        val fp = building.footprint
+        val anchor = building.anchor
+        val col = if (anchor == null) MapBounds.cell(producer.position.x, map.tileWidth, map.widthTiles)
+        else (((producer.position.x.toFloat() - anchor.offsetX) + 1f) * (1f / map.tileWidth.toFloat())).toInt()
+        val row = if (anchor == null) MapBounds.cell(producer.position.y, map.tileHeight, map.heightTiles)
+        else (((producer.position.y.toFloat() - anchor.offsetY) + 1f) * (1f / map.tileHeight.toFloat())).toInt()
+        val minC = (col + fp.left).coerceAtLeast(0)
+        val maxC = (col + fp.right).coerceAtMost(map.widthTiles - 1)
+        val minR = (row + fp.top).coerceAtLeast(0)
+        val maxR = (row + fp.bottom).coerceAtMost(map.heightTiles - 1)
+        if (minC > maxC || minR > maxR) return emptySet()
+        val west = minC.toDouble() * map.tileWidth
+        val east = (maxC + 1.0) * map.tileWidth
+        val north = minR.toDouble() * map.tileHeight
+        val south = (maxR + 1.0) * map.tileHeight
+        val boundR = shape.boundingRadius
+        if (start.x + boundR < west || start.x - boundR > east || start.y + boundR < north || start.y - boundR > south) {
+            return emptySet()
+        }
+        if (!CapsuleGeometry.overlapsAxisAlignedRect(shape, start, unit.heading, west, east, north, south)) {
+            return emptySet()
+        }
+        val notDriftingInward = (start.x in west..east) ||
+            (start.x < west && next.x <= start.x) ||
+            (start.x > east && next.x >= start.x)
+        val headingSouthOut = next.y > start.y && start.y >= producer.position.y - 10.0 && notDriftingInward
+        val separating = headingSouthOut ||
+            CapsuleGeometry.separatesFromAxisAlignedRect(shape, start, unit.heading, next, west, east, north, south)
+        if (!separating) return emptySet()
+        return buildingTerrain?.footprintCells(map, producer.position, building.footprint, building.anchor)
+            ?: pureFootprintCells(map, producer.position, building.footprint, building.anchor)
     }
 
     fun departingSeaFactoryCells(

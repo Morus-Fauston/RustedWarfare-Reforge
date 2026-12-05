@@ -34,7 +34,11 @@
       "com.rustedwarfare.reforge.testing.StreamTraceEvaluationTest",
       "com.rustedwarfare.reforge.testing.BatchScenarioWorkerParityTest",
       "com.rustedwarfare.reforge.testing.original.protocol.StrictRequestCodecTest",
-      "com.rustedwarfare.reforge.testing.cross.MotionV2CoreInputsTest"
+      "com.rustedwarfare.reforge.testing.cross.MotionV2CoreInputsTest",
+      "com.rustedwarfare.reforge.testing.ComparisonEvidenceTest",
+      "com.rustedwarfare.reforge.testing.DiagnosticContactSheetRendererTest",
+      "com.rustedwarfare.reforge.testing.MovementMicroProbeCliTest",
+      "com.rustedwarfare.reforge.testing.MovementMicroProbeTest"
     ]
   },
   "pythonTests": [
@@ -54,6 +58,7 @@
     "Decompile/tools/p003/test_original_dependency_layout.py",
     "Decompile/tools/p003/test_original_input_transform.py",
     "Decompile/tools/test_verify_dec_evidence.py",
+    "Decompile/tools/test_generate_showcase_html.py",
     "SimulationTest/tools/test_specialist_check.py",
     "SimulationTest/ci/test_python_check.py",
     "SimulationTest/ci/test_public_check.py",
@@ -69,6 +74,8 @@
     "SimulationTest/tools/test_action_layout.py",
     "SimulationTest/tools/test_live_hotspot_stress.py",
     "SimulationTest/tools/test_quick_test.py",
-    "SimulationTest/tools/test_host_memory_limits.py"
+    "SimulationTest/tools/test_host_memory_limits.py",
+    "SimulationTest/tools/test_platform_wait.py",
+    "SimulationTest/tools/test_group_replay_summary.py"
   ]
 }

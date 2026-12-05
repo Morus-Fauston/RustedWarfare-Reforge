@@ -157,6 +157,7 @@ internal class InGameMatchScreen(
         fontsProvider = fontsProvider,
         hotspotProfiler = hotspotProfiler,
         hudEvents = hudEvents,
+        showIdleBuilderBadgeProvider = { userSettingsProvider().showIdleBuilderBadge },
     )
     internal fun clearTouchPreviewIfReady() {
         if (actorsInitialized) {

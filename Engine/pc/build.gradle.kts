@@ -43,9 +43,22 @@ tasks.named<JavaExec>("run") {
 }
 
 tasks.test {
-    useJUnitPlatform()
+    useJUnitPlatform {
+        val includeGl = providers.systemProperty("includeGlVisual").orNull
+        val enableGlVisual = includeGl != null && !includeGl.equals("false", ignoreCase = true)
+        if (System.getProperty("development.selection") == null && !enableGlVisual) {
+            excludeTags("gl-visual")
+        }
+    }
     maxHeapSize = "768m"
-    jvmArgs("-XX:MaxMetaspaceSize=160m", "-XX:ReservedCodeCacheSize=160m")
+    jvmArgs(
+        "-XX:MaxMetaspaceSize=160m",
+        "-XX:ReservedCodeCacheSize=160m",
+        "-XX:ActiveProcessorCount=2",
+        "-XX:ParallelGCThreads=2",
+        "-XX:ConcGCThreads=1",
+        "-XX:CICompilerCount=2",
+    )
     // PC tests stay serial to avoid shared desktop/audio/resource-pack fixture contention.
     // Recycle the worker periodically so cumulative LWJGL3/GLFW/FreeType & Steam-pack tests stay within 768m.
     maxParallelForks = 1

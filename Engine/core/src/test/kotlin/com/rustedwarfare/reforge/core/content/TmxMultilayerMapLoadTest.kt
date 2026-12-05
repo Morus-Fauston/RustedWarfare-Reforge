@@ -194,8 +194,8 @@ class TmxMultilayerMapLoadTest {
             // 0 (gid 1): plain land
             // 1 (gid 2): water
             // 2 (gid 3): res_pool
-            // 3 (gid 4): large-rock (hard blocks land, hover, over-cliff, water)
-            // 4 (gid 5): unit=tree (visual tree + trees block: blocks land, hover, over-cliff, over-cliff-water)
+            // 3 (gid 4): large-rock (decorative non-blocking tile)
+            // 4 (gid 5): unit=tree (visual decorative tree, non-blocking)
             // 5 (gid 6): water-bridge
             // 6 (gid 7): unit=commandCenter, team=0
             // 7 (gid 8): customUnit=customMech, team=1
@@ -203,6 +203,7 @@ class TmxMultilayerMapLoadTest {
             // 9 (gid 10): block-buildings (only blocks foundation, NOT unit movement)
             // 10 (gid 11): lava
             // 11 (gid 12): large-cliff (blocks land & hover, passable to over-cliff)
+            // 12 (gid 13): block-land (hard terrain obstacle: blocks land, hover, over-cliff)
             val tmx = dir.resolve("multi.tmx")
             Files.writeString(
                 tmx,
@@ -221,6 +222,7 @@ class TmxMultilayerMapLoadTest {
                     <tile id="9"><properties><property name="block-buildings" value=""/></properties></tile>
                     <tile id="10"><properties><property name="lava" value=""/></properties></tile>
                     <tile id="11"><properties><property name="large-cliff" value=""/></properties></tile>
+                    <tile id="12"><properties><property name="block-land" value=""/></properties></tile>
                   </tileset>
                   <layer name="Ground" width="6" height="2">
                     <data encoding="csv">1,1,2,1,1,11,1,2,1,1,1,9</data>
@@ -229,7 +231,7 @@ class TmxMultilayerMapLoadTest {
                     <data encoding="csv">3,4,6,5,7,6,0,0,10,6,12,0</data>
                   </layer>
                   <layer name="PathingOverride" width="6" height="2">
-                    <data encoding="csv">0,0,0,0,0,0,4,1,0,0,0,0</data>
+                    <data encoding="csv">0,0,0,0,0,0,13,1,0,0,0,0</data>
                   </layer>
                   <layer name="set" width="6" height="2">
                     <data encoding="csv">4,4,4,4,4,4,4,4,4,4,4,4</data>
@@ -258,10 +260,10 @@ class TmxMultilayerMapLoadTest {
             assertFalse(map.blocking.isBlocked(0, 0))
             assertTrue(map.isFoundationBlocked(0, 0, MovementType.LAND))
 
-            // (1,0): large-rock on Items
-            assertTrue(map.blocking.isBlocked(1, 0))
-            assertTrue(map.hoverBlocking.isBlocked(1, 0))
-            assertTrue(map.overCliffBlocking.isBlocked(1, 0))
+            // (1,0): large-rock on Items -> decorative, passable for land/hover/over-cliff
+            assertFalse(map.blocking.isBlocked(1, 0))
+            assertFalse(map.hoverBlocking.isBlocked(1, 0))
+            assertFalse(map.overCliffBlocking.isBlocked(1, 0))
 
             // (2,0): water on Ground + water-bridge on Items -> passable to land & water, NOT liquid
             assertFalse(map.blocking.isBlocked(2, 0))
@@ -270,13 +272,13 @@ class TmxMultilayerMapLoadTest {
             assertFalse(map.isLiquid(2, 0))
             assertFalse(map.isOverWater(2, 0))
 
-            // (3,0): unit=tree on Items -> visual preserved, blocks land, hover, over-cliff, over-cliff-water (aligned with DEC-P008-002 trees)
+            // (3,0): unit=tree on Items -> visual preserved, decorative non-blocking across movement types
             val itemsVisual = map.visualLayers.single { it.kind == MapVisualLayerKind.ITEMS }
             assertEquals(5, itemsVisual.cleanGidAt(3))
-            assertTrue(map.blocking.isBlocked(3, 0))
-            assertTrue(map.hoverBlocking.isBlocked(3, 0))
-            assertTrue(map.overCliffBlocking.isBlocked(3, 0))
-            assertTrue(map.overCliffWaterBlocking.isBlocked(3, 0))
+            assertFalse(map.blocking.isBlocked(3, 0))
+            assertFalse(map.hoverBlocking.isBlocked(3, 0))
+            assertFalse(map.overCliffBlocking.isBlocked(3, 0))
+            assertFalse(map.overCliffWaterBlocking.isBlocked(3, 0))
 
             // (4,0): commandCenter on Items -> extracted as starting unit, cleared from Items visual layer
             assertEquals(0, itemsVisual.cleanGidAt(4))
@@ -286,9 +288,10 @@ class TmxMultilayerMapLoadTest {
             assertTrue(map.hoverBlocking.isBlocked(5, 0))
             assertTrue(map.overCliffBlocking.isBlocked(5, 0))
 
-            // (0,1): PathingOverride = large-rock
+            // (0,1): PathingOverride = block-land
             assertTrue(map.blocking.isBlocked(0, 1))
             assertTrue(map.hoverBlocking.isBlocked(0, 1))
+            assertTrue(map.overCliffBlocking.isBlocked(0, 1))
 
             // (1,1): Ground=water + PathingOverride=land -> land passable, water blocked, NOT liquid
             assertFalse(map.blocking.isBlocked(1, 1))
@@ -317,7 +320,8 @@ class TmxMultilayerMapLoadTest {
             val withBuilding = map.withDynamicObstacles(setOf(0 to 0))
             assertTrue(withBuilding.blocking.isBlocked(0, 0))
             assertTrue(withBuilding.hoverBlocking.isBlocked(0, 0))
-            assertTrue(withBuilding.hoverBlocking.isBlocked(1, 0), "Items rock must remain hover-blocked after dynamic obstacle overlay")
+            assertTrue(withBuilding.hoverBlocking.isBlocked(0, 1), "PathingOverride block-land must remain hover-blocked after dynamic obstacle overlay")
+            assertFalse(withBuilding.hoverBlocking.isBlocked(1, 0), "Decorative Items large-rock remains passable after unrelated dynamic obstacle overlay")
             assertFalse(withBuilding.blocking.isBlocked(2, 0), "Water-bridge must remain passable after unrelated dynamic obstacle overlay")
             assertFalse(withBuilding.isWater(2, 0))
             assertTrue(withBuilding.isResourcePool(0, 0))

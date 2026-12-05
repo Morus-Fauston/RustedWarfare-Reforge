@@ -61,7 +61,8 @@
     "imageScale": 1.1,
     "image": "../assets/experiementalCarrier/experiemental-carrier.png",
     "image_wreak": "../assets/experiementalCarrier/experiemental-carrier-dead.png",
-    "image_turret": "../assets/experiementalCarrier/turret-top-cannon.png"
+    "image_turret": "../assets/experiementalCarrier/turret-top-cannon.png",
+    "imageOffsetY": -8.0
   },
   "movement": {
     "movementType": "WATER",
@@ -74,8 +75,8 @@
     "linearThrottle": true,
     "reverseSpeedPercentage": 0.55,
     "collisionShape": "capsule",
-    "collisionLength": 148,
-    "collisionWidth": 40
+    "collisionLength": 140,
+    "collisionWidth": 44
   },
   "attack": {
     "canAttack": true,
@@ -92,7 +93,7 @@
     {
       "name": "flakPivotPoint",
       "x": 0,
-      "y": -19,
+      "y": -27.8,
       "canShoot": false,
       "shouldResetTurret": false,
       "idleSpin": 0.5,
@@ -142,7 +143,7 @@
       "name": "torpedos",
       "invisible": true,
       "x": 0,
-      "y": 0,
+      "y": -8.8,
       "idleDir": 0,
       "canAttackFlyingUnits": false,
       "canAttackLandUnits": false,
@@ -158,7 +159,7 @@
     {
       "name": "plasma1",
       "x": 17,
-      "y": -4,
+      "y": -12.8,
       "idleDir": 90,
       "idleDirReversing": 90,
       "limitingAngle": 120,
@@ -176,7 +177,7 @@
     {
       "name": "plasma2",
       "x": -17,
-      "y": -4,
+      "y": -12.8,
       "idleDir": -90,
       "idleDirReversing": -90,
       "limitingAngle": 120,
@@ -194,7 +195,7 @@
     {
       "name": "laserDefence",
       "x": 9,
-      "y": 4,
+      "y": -4.8,
       "canShoot": false,
       "invisible": true,
       "laserDefenceEnergyUse": 0.07,
@@ -206,7 +207,7 @@
     {
       "name": "antiNuke",
       "x": 0,
-      "y": -20,
+      "y": -28.8,
       "canShoot": false,
       "idleDir": 0,
       "invisible": true,
@@ -223,7 +224,7 @@
     {
       "name": "repairTurret",
       "x": -16,
-      "y": -32,
+      "y": -40.8,
       "canShoot": false,
       "invisible": true,
       "size": 0,

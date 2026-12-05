@@ -6,7 +6,7 @@
     "map": {
       "id": "map",
       "path": "../inputs/bunker-production/hjson/maps/bunker-actions.tmx",
-      "sha256": "b8738f55955570f3903ed872a92efb2480a8afd9b09a80eec153f10023a4e1aa"
+      "sha256": "ddbad66850d3ed931646284b0f7b1f1109ca5ce9a7442e5dcce9715ee817be7b"
     },
     "unitVariants": [
       {

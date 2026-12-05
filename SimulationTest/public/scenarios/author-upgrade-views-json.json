@@ -39,7 +39,7 @@
     "map": {
       "id": "map",
       "path": "../inputs/author-upgrade/json/maps/p001-controlled.tmx",
-      "sha256": "4b4ca42e2cb8b7a58170244541bf240418e789d27158c86b8f7c43d5066cf067"
+      "sha256": "c32d8811fa3f7182a4db1eae18b2c615052ac61529d2b413e607bfa1a375d4e0"
     },
     "unitVariants": [
       {

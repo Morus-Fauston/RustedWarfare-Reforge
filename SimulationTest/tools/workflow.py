@@ -17,6 +17,11 @@ from concurrent.futures import ThreadPoolExecutor
 import threading
 
 from workflow_inputs import sha, verify, prepare, freeze
+from host_memory_limits import (
+    apply_child_process_controls,
+    default_below_normal_priority,
+    subprocess_priority_options,
+)
 
 
 def save_json(path, value):
@@ -46,26 +51,32 @@ def canonical(path):
     return value.resolve()
 
 
-def execute_step(argv, cwd, output, timeout=600, expected=0, env=None, cwd_is_output=False):
+def execute_step(argv, cwd, output, timeout=600, expected=0, env=None, cwd_is_output=False,
+                 *, below_normal=None, job_object=None):
     """Run one process and return its preserved receipt."""
     output = canonical(output)
     if timeout <= 0:
         raise ValueError('Timeout must be positive')
     output.mkdir()  # A previous attempt is never overwritten.
     argv = [str(a) for a in argv]
+    use_below_normal = default_below_normal_priority() if below_normal is None else bool(below_normal)
     result = dict(argv=argv, cwd=str(Path(cwd).resolve()), expectedExitCode=expected,
                   timeoutSeconds=timeout, startedUnix=time.time(), exitCode=None,
-                  firstError=None, preservationErrors=[])
+                  firstError=None, preservationErrors=[],
+                  belowNormalPriority=use_below_normal, cpuCapApplied=False, cpuCapReason='not-started')
     proc = None
     try:
         with ExitStack() as stack:
             out = stack.enter_context((output/'stdout.log').open('xb'))
             err = stack.enter_context((output/'stderr.log').open('xb'))
             save_json(output/'start.json',result)
-            options = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {'start_new_session': True}
+            options = subprocess_priority_options(below_normal=use_below_normal)
             proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=out, stderr=err,
                                     shell=False, **options)
             result['pid'] = proc.pid
+            controls = apply_child_process_controls(proc.pid, job_object=job_object, below_normal=use_below_normal)
+            result['cpuCapApplied'] = controls['cpuCapApplied']
+            result['cpuCapReason'] = controls['cpuCapReason']
             try:
                 result['exitCode'] = proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
@@ -197,6 +208,10 @@ def lock_owner_alive(record):
 def _read_lock_record(path):
     try:
         raw = path.read_text(encoding='utf-8')
+    except FileNotFoundError:
+        return None, 'missing'
+    except PermissionError:
+        return None, 'locked'
     except OSError:
         return None, 'missing'
     if not raw.strip():
@@ -219,7 +234,7 @@ def _try_cleanup_orphan_lock(path):
     record, state = _read_lock_record(path)
     if state == 'missing':
         return True
-    if state == 'writing':
+    if state in ('writing', 'locked'):
         return False
     if state == 'ok' and lock_owner_alive(record):
         return False
@@ -291,6 +306,8 @@ def resources(names, formal=False, wait_seconds=0):
             item_budget = wait_budget if (name == HOST_HEAVY_LOCK and not formal) else 0.0
             wait_started = time.monotonic()
             next_log_at = wait_started
+            perm_retries = 0
+            max_perm_retries = 25 if item_budget > 0 else 10
             while True:
                 try:
                     with path.open('x', encoding='utf-8') as stream:
@@ -303,6 +320,17 @@ def resources(names, formal=False, wait_seconds=0):
                         }, stream)
                     owned.append(path)
                     break
+                except PermissionError:
+                    # Permanent directory ACL denial (lock file does not exist) must fail immediately;
+                    # transient Windows sharing violations (WinError 32 on an existing lock file) get
+                    # bounded retries without bypassing item_budget or spinning forever.
+                    if not path.exists():
+                        raise
+                    perm_retries += 1
+                    elapsed = time.monotonic() - wait_started
+                    if perm_retries > max_perm_retries or (item_budget > 0 and elapsed >= item_budget):
+                        raise
+                    time.sleep(0.02)
                 except FileExistsError:
                     if _try_cleanup_orphan_lock(path):
                         continue
@@ -325,7 +353,19 @@ def resources(names, formal=False, wait_seconds=0):
         yield
     finally:
         for path in reversed(owned):
-            path.unlink(missing_ok=True)
+            # Windows raises PermissionError (WinError 32) if a concurrent reader briefly holds
+            # the lock file during _read_lock_record; retry before giving up.
+            for _ in range(25):
+                try:
+                    path.unlink(missing_ok=True)
+                    break
+                except PermissionError:
+                    time.sleep(0.02)
+            else:
+                try:
+                    path.unlink(missing_ok=True)
+                except PermissionError as exc:
+                    print(f'[workflow-lock] Warning: failed to unlink {path}: {exc}', file=sys.stderr, flush=True)
 
 
 def run_jobs(jobs, output, workers=4):
@@ -551,7 +591,8 @@ def run_plan(plan, output, profile='quick', clean=False,prepare_only=False):
     env = dict(os.environ, GRADLE_USER_HOME=plan['gradleUserHome'])
 
     def step(name, argv, cwd, timeout=None):
-        receipt = execute_step(argv, cwd, output/name, timeout=timeout or plan.get('timeoutSeconds', 600), env=env)
+        receipt = execute_step(argv, cwd, output/name, timeout=timeout or plan.get('timeoutSeconds', 600),
+                               env=env, below_normal=default_below_normal_priority(formal=(profile == 'performance')))
         result['stages'].append({'name': name, **receipt})
         if 'preparation' in result:
             verify(plan['inputs'], root)

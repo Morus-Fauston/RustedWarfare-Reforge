@@ -254,6 +254,35 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
     }
 
     /**
+     * Authoritative per-second credits income for [playerId], summing all alive ready income-bearing
+     * units owned by [playerId] with the active match `incomeMultiplier` (`ENG-TEST015-002`).
+     * Single source of truth shared with [observeSpectatorScoreboard].
+     */
+    fun observePlayerIncomePerSecond(world: WorldHandle, playerId: String): Double {
+        context.checkKnowledgeWorld(world)
+        val input = checkNotNull(context.currentScenario)
+        val incomeMult = activeIncomeMultiplier(input)
+        var total = 0.0
+        for (unit in context.units.values) {
+            if (!unit.alive || unit.ownerPlayerId != playerId) continue
+            total += unitNetIncomePerSecond(unit, incomeMult)
+        }
+        return total
+    }
+
+    private fun activeIncomeMultiplier(input: Scenario): Float =
+        context.currentStepState.matchRuntime?.incomeMultiplier
+            ?: input.matchRulesContract?.incomeMultiplier
+            ?: 1.0f
+
+    private fun unitNetIncomePerSecond(unit: MutableUnit, incomeMult: Float): Double {
+        val inc = unit.definition.income ?: return 0.0
+        if (inc.period <= 0f || !BuildingWork.isReady(unit)) return 0.0
+        val eff = if (inc.credits > 0f && incomeMult != 1.0f) inc.credits * incomeMult else inc.credits
+        return eff.toDouble() * (60.0 / inc.period.toDouble())
+    }
+
+    /**
      * Read-only economy and army comparison scoreboard strictly gated to pure all-AI offline
      * spectator matches (zero [PlayerControl.LOCAL] seats) or finished matches (`ENG-P024-009` / `ADR-015`).
      */
@@ -275,9 +304,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             buildingCounts[p.playerId] = 0
             incomePerSec[p.playerId] = 0.0
         }
-        val incomeMult = context.currentStepState.matchRuntime?.incomeMultiplier
-            ?: input.matchRulesContract?.incomeMultiplier
-            ?: 1.0f
+        val incomeMult = activeIncomeMultiplier(input)
         for (unit in context.units.values) {
             if (!unit.alive) continue
             val owner = unit.ownerPlayerId
@@ -287,10 +314,9 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             } else {
                 mobileCounts[owner] = (mobileCounts[owner] ?: 0) + 1
             }
-            val inc = unit.definition.income
-            if (inc != null && inc.period > 0f && BuildingWork.isReady(unit)) {
-                val eff = if (inc.credits > 0f && incomeMult != 1.0f) inc.credits * incomeMult else inc.credits
-                incomePerSec[owner] = (incomePerSec[owner] ?: 0.0) + eff.toDouble() * (60.0 / inc.period.toDouble())
+            val unitInc = unitNetIncomePerSecond(unit, incomeMult)
+            if (unitInc != 0.0) {
+                incomePerSec[owner] = (incomePerSec[owner] ?: 0.0) + unitInc
             }
         }
         val ledger = context.productionLedger

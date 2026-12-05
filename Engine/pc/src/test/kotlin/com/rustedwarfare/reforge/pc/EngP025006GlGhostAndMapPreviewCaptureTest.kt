@@ -1,5 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
+import org.junit.jupiter.api.Tag
+
 import com.badlogic.gdx.ApplicationAdapter
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
@@ -35,6 +37,7 @@ import kotlin.test.assertTrue
  *    - Pending blueprints (`landFactory` unselected `alpha=0.42`, `c_turret_t1` selected `alpha=0.58`, `seaFactory` non-square 3x4 `footprint`);
  *    - Landed under-construction buildings (`landFactory` & `c_turret_t1`, faction blue `alpha=0.45` + progress bar).
  */
+@Tag("gl-visual")
 class EngP025006GlGhostAndMapPreviewCaptureTest {
 
     private fun saveCurrentFramebufferPng(target: Path, width: Int, height: Int) {

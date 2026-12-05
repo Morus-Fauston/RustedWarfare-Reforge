@@ -9,7 +9,7 @@ import org.w3c.dom.Element
 
 internal object TsxReader {
     private val blockingProperties = setOf(
-        "trees", "tree", "large-rock", "cliff", "large-cliff",
+        "cliff", "large-cliff",
         "small-cliff", "cliff-soft", "lava", "lava-cliff", "block-land",
     )
     private val defaultWaterImageNames = setOf("shallowwater.png", "water.png", "deepwater.png")
@@ -175,11 +175,8 @@ internal object TsxReader {
                     "unit" -> {
                         val trimmed = propertyValue.trim()
                         if (trimmed.equals("tree", ignoreCase = true)) {
-                            // Align with DEC-P008-002 / trees blocking semantics (blocks LAND, HOVER, OVER_CLIFF, OVER_CLIFF_WATER).
+                            // Decorative tree props do not catch unit movement; retain tree tile metadata only.
                             trees.add(id)
-                            blocked.add(id)
-                            hoverBlocked.add(id)
-                            overCliffBlocked.add(id)
                         } else if (trimmed.isNotEmpty()) {
                             unitName = trimmed
                             isCustomUnit = false
@@ -194,17 +191,15 @@ internal object TsxReader {
                     }
                     "team" -> teamValue = propertyValue.trim().takeIf { it.isNotEmpty() }
                     "type" -> variantType = propertyValue.trim().takeIf { it.isNotEmpty() }
-                    "randomRotate", "showFog", "small-rock" -> Unit
+                    "trees" -> trees.add(id)
+                    "randomRotate", "showFog", "small-rock", "large-rock", "tree" -> Unit
                     in blockingProperties -> {
-                        if (propertyName == "trees" || propertyName == "tree") {
-                            trees.add(id)
-                        }
                         blocked.add(id)
                         if (propertyName == "lava" || propertyName == "lava-cliff") lava.add(id)
-                        if (propertyName in setOf("trees", "tree", "large-rock", "large-cliff", "lava", "lava-cliff", "block-land")) {
+                        if (propertyName in setOf("large-cliff", "lava", "lava-cliff", "block-land")) {
                             hoverBlocked.add(id)
                         }
-                        if (propertyName in setOf("trees", "tree", "large-rock", "lava", "lava-cliff", "block-land")) {
+                        if (propertyName in setOf("lava", "lava-cliff", "block-land")) {
                             overCliffBlocked.add(id)
                         }
                     }

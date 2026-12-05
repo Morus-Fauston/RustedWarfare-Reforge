@@ -96,6 +96,8 @@ data class HudSpectatorSeatRow(
 
 data class HudSnapshot(
     val creditsText: String,
+    val incomePerSecond: Double? = null,
+    val incomeText: String? = null,
     val typeChips: HudTypeChipsSection? = null,
     val selectionCard: HudSelectionCardModel?,
     val cargoSection: HudCargoSection? = null,
@@ -108,6 +110,7 @@ data class HudSnapshot(
     val language: UiLanguage,
     val canSurrender: Boolean = false,
     val idleBuilderCount: Int = 0,
+    val showIdleBuilderBadge: Boolean = false,
     val hasAliveBuilder: Boolean = false,
     val globalBuildPanelOpen: Boolean = false,
     val selectedBlueprintId: String? = null,
@@ -129,6 +132,13 @@ object HudSidebarProjection {
 
     /** Formats credits with thousands separator (e.g. "$1,450"). */
     fun formatCredits(amount: Long): String = HudFormatters.formatPrice(amount)
+
+    /** Formats net per-second credits income (`+24/s`, `+0/s`, `-5/s`; compact omits `/s`). */
+    fun formatIncomePerSecond(incomePerSecond: Double, compact: Boolean = false): String {
+        val rounded = if (incomePerSecond.isFinite()) incomePerSecond.roundToInt() else 0
+        val core = if (rounded >= 0) "+$rounded" else "$rounded"
+        return if (compact) core else "$core/s"
+    }
 
     /** Formats a player display title for non-local units (e.g. "玩家 2 · 敌方" / "AI 2 · 盟友" / "Player 2 · Enemy"). */
     fun formatForeignOwnerSubtitle(
@@ -155,6 +165,7 @@ object HudSidebarProjection {
         activeRate: OfflineRate,
         language: UiLanguage = UiStrings.currentLanguage,
         globalBuildPanelOpen: Boolean = false,
+        showIdleBuilderBadge: Boolean = false,
     ): HudSnapshot {
         val obs = session.observation
         val isSpectator = session.isAllAiSpectator
@@ -181,6 +192,12 @@ object HudSidebarProjection {
             } else {
                 formatCredits(balance)
             }
+            val incomeRate = if (isSpectator) {
+                spectatorViewId?.let { vid -> session.spectatorScoreboard.firstOrNull { it.playerId == vid }?.incomePerSecond }
+            } else {
+                session.localIncomePerSecond
+            }
+            val incomeLabel = incomeRate?.let { formatIncomePerSecond(it) }
             val bpCard = if (!isSpectator && selBp != null && !globalBuildPanelOpen) {
                 val upgraded = selBp.desiredTypeId != selBp.rootTypeId
                 HudSelectionCardModel(
@@ -198,6 +215,8 @@ object HudSidebarProjection {
             } else null
             return HudSnapshot(
                 creditsText = creditsLabel,
+                incomePerSecond = incomeRate,
+                incomeText = incomeLabel,
                 typeChips = null,
                 selectionCard = bpCard,
                 cargoSection = null,
@@ -209,6 +228,7 @@ object HudSidebarProjection {
                 language = language,
                 canSurrender = session.canSurrender,
                 idleBuilderCount = idleBuilders,
+                showIdleBuilderBadge = !isSpectator && showIdleBuilderBadge,
                 hasAliveBuilder = hasBuilder,
                 globalBuildPanelOpen = !isSpectator && globalBuildPanelOpen,
                 selectedBlueprintId = selBp?.blueprintId,
@@ -242,10 +262,18 @@ object HudSidebarProjection {
         } else {
             formatCredits(balance)
         }
+        val incomeRate = if (isSpectator) {
+            inspectedOwnerId?.let { oid -> session.spectatorScoreboard.firstOrNull { it.playerId == oid }?.incomePerSecond }
+        } else {
+            session.localIncomePerSecond
+        }
+        val incomeLabel = incomeRate?.let { formatIncomePerSecond(it) }
 
         if (primary == null) {
             return HudSnapshot(
                 creditsText = creditsLabel,
+                incomePerSecond = incomeRate,
+                incomeText = incomeLabel,
                 typeChips = null,
                 selectionCard = null,
                 cargoSection = null,
@@ -257,6 +285,7 @@ object HudSidebarProjection {
                 language = language,
                 canSurrender = session.canSurrender,
                 idleBuilderCount = if (isSpectator) 0 else idleBuilders,
+                showIdleBuilderBadge = !isSpectator && showIdleBuilderBadge,
                 hasAliveBuilder = !isSpectator && hasBuilder,
                 globalBuildPanelOpen = !isSpectator && globalBuildPanelOpen,
                 selectedBlueprintId = null,
@@ -425,6 +454,8 @@ object HudSidebarProjection {
 
         return HudSnapshot(
             creditsText = creditsLabel,
+            incomePerSecond = incomeRate,
+            incomeText = incomeLabel,
             typeChips = typeChips,
             selectionCard = card,
             cargoSection = cargoSection,
@@ -437,6 +468,7 @@ object HudSidebarProjection {
             language = language,
             canSurrender = session.canSurrender,
             idleBuilderCount = if (isSpectator) 0 else idleBuilders,
+            showIdleBuilderBadge = !isSpectator && showIdleBuilderBadge,
             hasAliveBuilder = !isSpectator && hasBuilder,
             globalBuildPanelOpen = false,
             selectedBlueprintId = null,

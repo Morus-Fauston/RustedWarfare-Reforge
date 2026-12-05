@@ -24,10 +24,11 @@ class OverCliffTerrainTest {
             <layer name="Ground" width="7" height="1"><data encoding="csv">1,2,3,4,5,6,7</data></layer>
             </map>""") { path ->
             val map = assertIs<ContentResult.Success<MapDefinition>>(ContentLoader.loadMap(path)).value
-            assertEquals(listOf(false, false, true, false, false, false, true),
+            // Decorative 'trees' does not block OVER_CLIFF, so large-cliff + trees remains a passable cliff.
+            assertEquals(listOf(false, false, true, true, false, false, true),
                 map.groundGids.map { GroundRules.cliff(map.tileSets, it) })
             val occupied = MapDefinition(7, 1, 20, 20, map.tileSets, map.groundGids, map.blocking, setOf(0 to 0))
-            assertEquals(listOf(true, false, false, true, true, true, true),
+            assertEquals(listOf(true, false, false, false, true, true, true),
                 (0..6).map { PlanningTerrain.fromNoFog(occupied, MovementType.OVER_CLIFF).isBlocked(it, 0) })
             assertFalse(GroundRules.cliff(map.tileSets, 0))
             assertFalse(GroundRules.cliff(map.tileSets, 999))
@@ -71,8 +72,8 @@ class OverCliffTerrainTest {
             </map>""") { path ->
             val map = assertIs<ContentResult.Success<MapDefinition>>(ContentLoader.loadMap(path)).value
             val type = MovementType.valueOf("OVER_CLIFF")
-            // Reviewed PC terrain-cost static table, including positive small-rock cost.
-            val expected = listOf(false, true, false, false, false, true, true, false, true, true, true, true)
+            // Decorative tiles (trees, large-rock, small-rock) are passable; water, block-land, lava, lava-cliff stay blocked.
+            val expected = listOf(false, true, false, false, false, false, false, false, true, true, true, true)
             assertEquals(expected, map.groundGids.map { GroundRules.blocked(map.tileSets, it, type) })
             val terrain = PlanningTerrain.fromNoFog(map, type)
             assertEquals(expected, (0..11).map { terrain.isBlocked(it, 0) })

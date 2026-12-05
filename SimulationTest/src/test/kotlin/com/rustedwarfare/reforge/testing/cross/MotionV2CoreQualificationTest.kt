@@ -16,7 +16,7 @@ class MotionV2CoreQualificationTest {
     private fun fixture(actor:String="p1"):Fixture {
         val fixtures=MotionV2CoreInputsTest().apply { directory=Files.createDirectory(this@MotionV2CoreQualificationTest.directory.resolve(UUID.randomUUID().toString())) }
         val input=fixtures.fixture()
-        Files.writeString(input.tsx,Files.readString(input.tsx).replace("<properties><property name=\"trees\" value=\"\"/></properties>",""))
+        Files.writeString(input.tsx,Files.readString(input.tsx).replace("<properties><property name=\"block-land\" value=\"\"/></properties>",""))
         fixtures.refresh(input)
         val run=readObject(input.request).required("runId")
         fun command(sequence:Int,q:Double,action:String,target:JsonElement)=obj("actorPlayerId" to s(if(sequence==1)actor else"p1"),"unitId" to s("u1"),

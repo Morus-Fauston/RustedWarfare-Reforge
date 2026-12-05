@@ -38,7 +38,7 @@ class MultilayerConstructionPreviewTest {
         // 2 (gid 3): deep water (water)
         // 3 (gid 4): res_pool (Items overlay)
         // 4 (gid 5): water-bridge (Items overlay over water)
-        // 5 (gid 6): large-rock (Items obstacle)
+        // 5 (gid 6): block-land (Items hard terrain obstacle)
         // 6 (gid 7): pathing override grass (land)
         // 7 (gid 8): pathing override cliff (blocked for land)
         val tsx = """
@@ -49,7 +49,7 @@ class MultilayerConstructionPreviewTest {
              <tile id="2"><properties><property name="water" value=""/></properties></tile>
              <tile id="3"><properties><property name="res_pool" value=""/></properties></tile>
              <tile id="4"><properties><property name="water-bridge" value=""/></properties></tile>
-             <tile id="5"><properties><property name="large-rock" value=""/></properties></tile>
+             <tile id="5"><properties><property name="block-land" value=""/></properties></tile>
              <tile id="7"><properties><property name="large-cliff" value=""/></properties></tile>
             </tileset>
         """.trimIndent()
@@ -75,7 +75,7 @@ class MultilayerConstructionPreviewTest {
         // Items layer water-bridge patch across shallow water: cols 15..19, rows 4..8 (5x5 bridge for 3x3 turret/factory check)
         for (r in 4..8) for (c in 15..19) items[r * w + c] = 5
 
-        // Items layer large-rock obstacle at (8, 12) — ground underneath is grass (gid 1)
+        // Items layer block-land obstacle at (8, 12) — ground underneath is grass (gid 1)
         items[12 * w + 8] = 6
 
         // PathingOverride: turn grass at (5, 16) into cliff (gid 8), and turn deep water at (25, 15..18) into passable land (gid 7)
