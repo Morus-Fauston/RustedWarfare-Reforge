@@ -128,11 +128,15 @@ class GenerateShowcaseHtmlTest(unittest.TestCase):
 
             self.assertEqual(by_id["mechBunker"]["collisionShape"], "circle")
             self.assertAlmostEqual(by_id["mechBunker"]["radius"], 21.0)
-            # Bipedal circular mechs suppress misleading heading arrow per ENG-TEST015-002
-            self.assertFalse(by_id["mechBunker"]["showHeadingArrow"])
-            self.assertFalse(by_id["mechGun"]["showHeadingArrow"])
-            self.assertFalse(by_id["mechMinigun"]["showHeadingArrow"])
-            self.assertFalse(by_id["mechEngineer"]["showHeadingArrow"])
+            # All mobile units (including mechs) show heading arrows; only static buildings / MovementType.NONE suppress them
+            self.assertTrue(by_id["mechBunker"]["showHeadingArrow"])
+            self.assertTrue(by_id["mechGun"]["showHeadingArrow"])
+            self.assertTrue(by_id["mechMinigun"]["showHeadingArrow"])
+            self.assertTrue(by_id["mechEngineer"]["showHeadingArrow"])
+            self.assertTrue(by_id["scout"]["showHeadingArrow"])
+            self.assertFalse(by_id["commandCenter"]["showHeadingArrow"])
+            self.assertFalse(by_id["seaFactory"]["showHeadingArrow"])
+            self.assertFalse(by_id["mechBunkerDeployed"]["showHeadingArrow"])
 
             # Every unit must have a valid copied built-in body sprite
             for u in units:

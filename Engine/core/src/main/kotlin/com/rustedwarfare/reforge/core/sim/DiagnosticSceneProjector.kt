@@ -218,7 +218,8 @@ object DiagnosticSceneProjector {
             val arrived = unit.unitId in arrivedUnitIds || (unit.moveArrival != null && unit.moveTarget == null)
             val stalled = unit.unitId in stalledUnitIds
             val def = definitions[unit.typeId]
-            val showHeadingArrow = shape !is MovementCollisionShape.Circle || def?.mech == null
+            val showHeadingArrow = def?.building == null &&
+                def?.movement?.type != com.rustedwarfare.reforge.core.content.MovementType.NONE
 
             DiagnosticUnitPrimitive(
                 unitId = unit.unitId,

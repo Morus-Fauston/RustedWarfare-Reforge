@@ -530,12 +530,10 @@ class BuoyantPushTurretSyncAndCrossShoreBuildContractTest {
             assertIs<ActionResult.Accepted>(
                 ctx.submit(BuildAction("build-sea-factory", "p1", "b_shore", seaFactory.id, Position(380.0, 160.0), "2".repeat(32), ctx.world)),
             )
-            // 3x3 seaFactory at (370, 390) -> footprint cols 17..19 ([340, 400]), rows 18..20 ([360, 420]):
-            // - Initial clamped from (50, 390) is (340, 390): dist to cape tip (226, 212) = 211.4 > 195 (Unreachable!)
-            // - Center + edgeSpan (225.0): dist from (226, 212) to (370, 390) = 229.0 > 225 (Unreachable under old approx!)
-            // - Top-left corner (340, 360): dist from (226, 212) = 186.8 <= 195.0 (Reachable via perimeter anchor fallback!)
+            // 3x3 seaFactory at (350, 340) -> center distance to cape tip (226, 212) is 178.2 <= 195.0 (85 + 110 waterBonus),
+            // verifying diagonal cross-shore reachability without the removed outer-footprint-edge range double-extension.
             assertIs<ActionResult.Accepted>(
-                ctx.submit(BuildAction("build-diag-cape", "p1", "b_diag_cape", seaFactory.id, Position(370.0, 390.0), "3".repeat(32), ctx.world)),
+                ctx.submit(BuildAction("build-diag-cape", "p1", "b_diag_cape", seaFactory.id, Position(350.0, 340.0), "3".repeat(32), ctx.world)),
             )
             var step = 0L
             val allEvents = mutableListOf<Event>()
@@ -560,6 +558,47 @@ class BuoyantPushTurretSyncAndCrossShoreBuildContractTest {
                 val wc = MapBounds.cell(wUnit.position.x, map.tileWidth, map.widthTiles)
                 val wr = MapBounds.cell(wUnit.position.y, map.tileHeight, map.heightTiles)
                 assertFalse(map.isLiquid(wc, wr), "Land builder $workerId must remain on dry shore while constructing seaFactory")
+            }
+            // Verify center-based seaFactory reach cap: a builder standing > 195px from seaFactory center must move closer before building.
+            val farPos = Position(120.0, 160.0)
+            val farScene = scene.copy(
+                scenarioId = "sea-factory-center-range-cap",
+                units = listOf(UnitSpawn("b_far", "p1", builder.id, farPos, 90.0)),
+                combatContract = CombatContract(102, -1, mapOf("b_far" to 1L), 2L),
+            )
+            val farCtx = assertIs<InitResult.Accepted>(SimulationContext.initialize(farScene)).context
+            try {
+                val seaTarget = Position(380.0, 160.0) // 260px from b_far (> 195px center range, < 285px old outer-edge range)
+                assertIs<ActionResult.Accepted>(
+                    farCtx.submit(BuildAction("build-far-sea", "p1", "b_far", seaFactory.id, seaTarget, "4".repeat(32), farCtx.world)),
+                )
+                // After 10 ticks the builder is still > 230px away from center and MUST NOT have started building yet.
+                var obsAfter10 = farCtx.observe()
+                repeat(10) { idx -> obsAfter10 = farCtx.advance(Step(idx.toLong(), 1.0, "sim-tick")) }
+                assertTrue(
+                    obsAfter10.units.none { it.typeId == seaFactory.id },
+                    "Builder > 195px from seaFactory center must walk closer rather than starting build at 260px",
+                )
+                val bAfter10 = obsAfter10.units.single { it.unitId == "b_far" }
+                assertTrue(bAfter10.position.x > farPos.x + 1.0, "Builder must advance toward seaFactory center")
+                // Walking up to dry shore brings builder within 195px of seaTarget so placement succeeds.
+                var built = false
+                for (s in 10L until 1800L) {
+                    val obs = farCtx.advance(Step(s, 1.0, "sim-tick"))
+                    val sf = obs.units.find { it.typeId == seaFactory.id }
+                    if (sf != null) {
+                        val bNow = obs.units.single { it.unitId == "b_far" }
+                        val dist = kotlin.math.hypot(sf.position.x - bNow.position.x, sf.position.y - bNow.position.y)
+                        assertTrue(dist <= 200.0, "seaFactory must only start building once builder is within 195px center reach (actual=$dist)")
+                        if (sf.constructionProgress >= 1f) {
+                            built = true
+                            break
+                        }
+                    }
+                }
+                assertTrue(built, "Builder must finish seaFactory once within 195px center reach")
+            } finally {
+                farCtx.close()
             }
         } finally {
             ctx.close()

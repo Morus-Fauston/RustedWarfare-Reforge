@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.8.30 (2026-12-05 12:44)
+
+### 修复
+
+- **收口水基建筑建造距离（移除外沿双重叠加）**：在 `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/BuildingWork.kt` 移除 `waterFootprintBounds`、`effectiveWorkTargetPoint` 与 `routeWaterBuildingApproach` 的外沿额外延伸，使 `prepareTarget` 与 `dispatch(BUILD)` 统一以建筑中心测距并保留原有 `+110.0` 水基加成（`builder` 距 `seaFactory` 中心上限收口为 `85 + 110 = 195px`，施工滞回 `200px`），消除陆地建造者从约 14 格远隔空建水厂的现象。
+- **全部装饰性地图图块不再卡脚**：在 `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/content/internal/TsxReader.kt` 将 `"trees"`、`"large-rock"` 与 `"unit"="tree"` 转为非阻挡装饰性图块（保留 `trees` 元数据与视觉渲染层，不再写入 `blocked`/`hoverBlocked`/`overCliffBlocked`），仅保留真实地形硬障碍（`cliff`/`large-cliff`/`small-cliff`/`cliff-soft`/`lava`/`lava-cliff`/`block-land`/`water`）；按项目开发期约定同步将仓库内 419 份自有 `.tsx`/`.tmx` 测试夹具与内置 Demo 图集的障碍墙瓦片统一更新为 `block-land` 并同步刷新 7 份场景 JSON 哈希（不修改 `.scratch/` 历史保全证据）。
+- **修复 `scout`、全锁定躯干机甲与部分空军移动时躯干/主炮塔卡死不转向**：
+  - 在 `OrdinaryWeapon.kt`、`NamedWeaponRuntime.kt` 与 `CombatSimulation.kt` 统一解除空闲归位及 `idleHold` 对 `rotateWithBody == true` 的不当限制，对非建筑、非两栖变形体的可移动单位在 `resetTurret != false` 时平滑归位至 `unit.heading + idle`，同步在 `NamedWeaponRuntime.idleSlot` 补判 `slot.profile.idleSweep` 保护自带扫视的 `mechGun` 不重复转向；
+  - 在 `MechDefinition.kt`、`CoreUnitContentReader.kt`、`MechState.kt` 与 `OrdinaryWeapon.kt` 显式解析 `graphics.lock_body_rotation_with_main_turret`（默认 `kind == TWO_LEGGED`），使四足 `mechLightning` 躯干跟随主炮塔转向而 `mechBunker`/`mechHeavyMissile`/`mechEngineer` 保持底盘对齐，解决 `scout`、`mechMinigun`/`mechMissile`/`mechArtillery`/`mechLaser`/`mechFlame`/`mechLightning` 及 `lightGunship`/`missileAirship` 移动时不转向的问题。
+- **恢复全移动单位（含机甲）`F3+B` 朝向箭头**：在 `DiagnosticSceneProjector.kt` 与 `Decompile/tools/generate_showcase_html.py`（Python 数据与 JS 渲染规则）恢复所有可移动单位（包括全部机甲）的 `showHeadingArrow`，仅对建筑与 `MovementType.NONE` 静止形态隐藏。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步升至 `v0.8.30`；在 `BuoyantPushTurretSyncAndCrossShoreBuildContractTest`、`EngTest015002CollisionTerrainAndSchedulerTest`、`EngTest015002F3BHeightHeadingAndHudTest`、`HoverTerrainTest`/`OverCliff*TerrainTest`/`TmxMultilayerMapLoadTest`/`MultilayerConstructionPreviewTest`、`JsonlEvidenceTest`、`PhaseSixATechnologyChainTest`、`EngP022005DifficultyMatrixAndDeterminismTest` 与 `test_generate_showcase_html.py` 补齐 195px 水厂中心上限、全部装饰图块可通行、`scout`/6 款锁定躯干机甲/`modularSpider` `nanoTurret` 归位与移动单位 `F3+B` 箭头回归测试；通过全量无头 `:core:test`（1,867 项）、`:client:test`（815 项）、`:pc:test`（261 项）、`quick_test.py --dev-ab`（15/15 零漂移）、`test_generate_showcase_html.py`（`-W error` 4/4）、双根 `workspace_layout.py` 及独立非作者代码整审与返修定向复核 `APPROVE`（0 Blocking / 0 Major / 0 Minor）。
+
+---
+
 ## v0.8.29 (2026-12-05 11:26)
 
 ### 优化

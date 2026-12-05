@@ -106,7 +106,7 @@ class PhaseSixATechnologyChainTest {
 
             construct("repairbay", Position(250.0, 290.0))
             construct("laserDefence", Position(140.0, 290.0))
-            construct("fabricatorT1", Position(350.0, 270.0))
+            construct("fabricatorT1", Position(350.0, 390.0))
             construct("antiNukeLauncherC", Position(135.0, 400.0))
             construct("nukeLauncherC", Position(510.0, 480.0))
             assertTrue(session.phaseSixOwned().map { it.typeId }.containsAll(setOf("c_tank", "hoverTank",

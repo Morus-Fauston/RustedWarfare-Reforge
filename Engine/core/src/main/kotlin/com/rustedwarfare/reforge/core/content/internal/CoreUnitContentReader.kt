@@ -1459,7 +1459,17 @@ internal object CoreUnitContentReader {
             val bodyTurnAccel = number("core", "mechBodyTurnAcceleration", 1.0)
             val bodyResetAngle = number("core", "mechBodyResetAngle", 0.0)
             val bodyMaxTurn = number("core", "mechBodyMaxTurn", 180.0)
-            MechDefinition(MechBodyDefinition(bodyTurnSpeed, bodyTurnAccel, bodyResetAngle, bodyMaxTurn, 0.0, 0.0, 0.0, 0), legs, kind)
+            val lockBodyRotationWithMainTurret = optionalBoolean(
+                "graphics",
+                "lock_body_rotation_with_main_turret",
+                kind == MechKind.TWO_LEGGED,
+            )
+            MechDefinition(
+                MechBodyDefinition(bodyTurnSpeed, bodyTurnAccel, bodyResetAngle, bodyMaxTurn, 0.0, 0.0, 0.0, 0),
+                legs,
+                kind,
+                lockBodyRotationWithMainTurret,
+            )
         } else null
 
         val rotor = resolveImage("graphics", "image_rotor", optional = true)?.let {

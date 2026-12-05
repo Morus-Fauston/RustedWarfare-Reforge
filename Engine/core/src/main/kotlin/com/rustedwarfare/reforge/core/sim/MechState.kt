@@ -111,7 +111,7 @@ internal object MechMotion {
     }
 
     fun pose(unit: MutableUnit): MechPose? = unit.mechState?.let { state ->
-        val bodyAligned = unit.definition.mech?.kind != MechKind.TWO_LEGGED
+        val bodyAligned = unit.definition.mech?.lockBodyRotationWithMainTurret != true
         MechPose(if (bodyAligned) unit.heading else unit.combat?.turretHeading ?: ScreenPlane.normalize(state.bodyAngle + 90.0),
             if (bodyAligned) unit.angularVelocity else unit.combat?.angularVelocity ?: state.angularVelocity, state.reversing,
             checkNotNull(unit.definition.mech).legs.mapIndexed { index, definition ->

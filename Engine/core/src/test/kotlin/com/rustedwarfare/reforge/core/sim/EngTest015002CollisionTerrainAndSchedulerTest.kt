@@ -139,67 +139,71 @@ class EngTest015002CollisionTerrainAndSchedulerTest {
     }
 
     @Test
-    fun diagnosticShowHeadingArrowSuppressesCircularMechsAndKeepsCapsulesAndVehicles() {
+    fun diagnosticShowHeadingArrowShowsAllMobileUnitsIncludingMechsAndHidesImmobileBuildings() {
         val defs = loadCoreDefinitions()
         val unitTypes = listOf(
             "mechGun", "mechArtillery", "mechLaser", "mechLightning", "mechMinigun", "mechFlame",
             "mechMissile", "mechHeavyMissile", "mechEngineer", "mechBunker",
             "experimentalSpider", "modularSpider", "nautilusSubmarine", "experiementalCarrier",
-            "combatEngineer", "hoverTank", "heavyTank", "gunShip",
+            "combatEngineer", "hoverTank", "heavyTank", "gunShip", "scout",
+            "mechBunkerDeployed",
         )
         val spawns = unitTypes.mapIndexed { idx, typeId ->
             UnitSpawn("u$idx", "p1", typeId, Position(100.0 + (idx % 6) * 140.0, 100.0 + (idx / 6) * 140.0), 0.0)
         }
         val scenario = buildScenario("eng-test015-002-arrows", openFlatMap(80, 60), defs, spawns)
         val accepted = assertIs<InitResult.Accepted>(SimulationContext.initialize(scenario))
-        val diag = DiagnosticSceneProjector.projectFrame(accepted.context.observe(), defs)
-        val byType = diag.units.associateBy { it.typeId }
+        try {
+            val diag = DiagnosticSceneProjector.projectFrame(accepted.context.observe(), defs)
+            val byType = diag.units.associateBy { it.typeId }
 
-        val hiddenArrowMechs = listOf(
-            "mechGun", "mechArtillery", "mechLaser", "mechLightning", "mechMinigun",
-            "mechFlame", "mechMissile", "mechHeavyMissile", "mechEngineer", "mechBunker",
-        )
-        for (id in hiddenArrowMechs) {
-            assertFalse(
-                assertNotNull(byType[id], "Missing diagnostic unit $id").showHeadingArrow,
-                "$id is a circular mech/turret-rotated chassis and must suppress F3+B heading arrow",
+            val shownMobileUnits = listOf(
+                "mechGun", "mechArtillery", "mechLaser", "mechLightning", "mechMinigun",
+                "mechFlame", "mechMissile", "mechHeavyMissile", "mechEngineer", "mechBunker",
+                "experimentalSpider", "modularSpider", "nautilusSubmarine", "experiementalCarrier",
+                "combatEngineer", "hoverTank", "heavyTank", "gunShip", "scout",
             )
-        }
-        val shownArrowUnits = listOf(
-            "experimentalSpider", "modularSpider", "nautilusSubmarine", "experiementalCarrier",
-            "combatEngineer", "hoverTank", "heavyTank", "gunShip",
-        )
-        for (id in shownArrowUnits) {
-            assertTrue(
-                assertNotNull(byType[id], "Missing diagnostic unit $id").showHeadingArrow,
-                "$id must display F3+B heading arrow",
+            for (id in shownMobileUnits) {
+                assertTrue(
+                    assertNotNull(byType[id], "Missing diagnostic unit $id").showHeadingArrow,
+                    "$id is mobile and must display F3+B heading arrow",
+                )
+            }
+            assertEquals(
+                null,
+                byType["mechBunkerDeployed"],
+                "mechBunkerDeployed has MovementType.NONE and is excluded from mobile collision-box diagnostics",
             )
+        } finally {
+            accepted.context.close()
         }
     }
 
     @Test
-    fun tsxSingularTreeIsPassableNoOpWhilePluralTreesAndUnitTreeStayBlocked() {
+    fun tsxAllDecorativeTilesArePassableWhileRealTerrainBarriersStayBlocked() {
         val tmp = createTempDirectory("eng-test015-002-tsx")
         try {
-            writeMinimalPng(tmp.resolve("tiles.png"), 100, 20)
+            writeMinimalPng(tmp.resolve("tiles.png"), 140, 20)
             val tsx = """
                 <?xml version="1.0" encoding="UTF-8"?>
-                <tileset name="deco" tilewidth="20" tileheight="20" tilecount="5" columns="5">
-                 <image source="tiles.png" width="100" height="20"/>
+                <tileset name="deco" tilewidth="20" tileheight="20" tilecount="7" columns="7">
+                 <image source="tiles.png" width="140" height="20"/>
                  <tile id="0"><properties><property name="tree" value=""/></properties></tile>
                  <tile id="1"><properties><property name="small-rock" value=""/></properties></tile>
                  <tile id="2"><properties><property name="trees" value=""/></properties></tile>
                  <tile id="3"><properties><property name="unit" value="tree"/></properties></tile>
                  <tile id="4"><properties><property name="large-rock" value=""/></properties></tile>
+                 <tile id="5"><properties><property name="block-land" value=""/></properties></tile>
+                 <tile id="6"><properties><property name="lava" value=""/></properties></tile>
                 </tileset>
             """.trimIndent()
             Files.writeString(tmp.resolve("deco.tsx"), tsx)
             val tmx = """
                 <?xml version="1.0" encoding="UTF-8"?>
-                <map version="1.0" orientation="orthogonal" width="5" height="1" tilewidth="20" tileheight="20">
+                <map version="1.0" orientation="orthogonal" width="7" height="1" tilewidth="20" tileheight="20">
                  <tileset firstgid="1" source="deco.tsx"/>
-                 <layer name="Ground" width="5" height="1">
-                  <data encoding="csv">1,2,3,4,5</data>
+                 <layer name="Ground" width="7" height="1">
+                  <data encoding="csv">1,2,3,4,5,6,7</data>
                  </layer>
                 </map>
             """.trimIndent()
@@ -207,15 +211,15 @@ class EngTest015002CollisionTerrainAndSchedulerTest {
             Files.writeString(tmxPath, tmx)
 
             val map = assertIs<ContentResult.Success<MapDefinition>>(ContentLoader.loadMap(tmxPath)).value
-            for (col in listOf(0, 1)) {
+            for (col in listOf(0, 1, 2, 3, 4)) {
                 for (mv in listOf(MovementType.LAND, MovementType.HOVER, MovementType.OVER_CLIFF, MovementType.OVER_CLIFF_WATER)) {
-                    assertFalse(map.blockingFor(mv).isBlocked(col, 0), "col=$col must be passable for $mv")
+                    assertFalse(map.blockingFor(mv).isBlocked(col, 0), "Decorative tile col=$col must be passable for $mv")
                 }
-                assertFalse(map.isFoundationBlocked(col, 0, MovementType.LAND), "col=$col must be buildable")
+                assertFalse(map.isFoundationBlocked(col, 0, MovementType.LAND), "Decorative tile col=$col must be buildable")
             }
-            for (col in listOf(2, 3, 4)) {
+            for (col in listOf(5, 6)) {
                 for (mv in listOf(MovementType.LAND, MovementType.HOVER, MovementType.OVER_CLIFF, MovementType.OVER_CLIFF_WATER)) {
-                    assertTrue(map.blockingFor(mv).isBlocked(col, 0), "col=$col must block $mv")
+                    assertTrue(map.blockingFor(mv).isBlocked(col, 0), "Real barrier col=$col must block $mv")
                 }
             }
         } finally {
@@ -232,8 +236,8 @@ class EngTest015002CollisionTerrainAndSchedulerTest {
                 <?xml version="1.0" encoding="UTF-8"?>
                 <tileset name="mix" tilewidth="20" tileheight="20" tilecount="3" columns="3">
                  <image source="tiles.png" width="60" height="20"/>
-                 <tile id="1"><properties><property name="large-rock" value=""/></properties></tile>
-                 <tile id="2"><properties><property name="trees" value=""/></properties></tile>
+                 <tile id="1"><properties><property name="block-land" value=""/></properties></tile>
+                 <tile id="2"><properties><property name="lava" value=""/></properties></tile>
                 </tileset>
             """.trimIndent()
             Files.writeString(tmp.resolve("mix.tsx"), tsx)
@@ -241,8 +245,8 @@ class EngTest015002CollisionTerrainAndSchedulerTest {
             val h = 10
             val groundCsv = (0 until w * h).joinToString(",") { "1" }
             val itemsGrid = IntArray(w * h)
-            itemsGrid[5 * w + 4] = 2 // large-rock on Items layer near unit at (2,5)
-            itemsGrid[5 * w + 22] = 3 // trees on Items layer deep in unexplored fog
+            itemsGrid[5 * w + 4] = 2 // block-land on Items layer near unit at (2,5)
+            itemsGrid[5 * w + 22] = 3 // lava on Items layer deep in unexplored fog
             val itemsCsv = itemsGrid.joinToString(",")
             val tmx = """
                 <?xml version="1.0" encoding="UTF-8"?>
@@ -566,5 +570,67 @@ class EngTest015002CollisionTerrainAndSchedulerTest {
         )
         assertEquals("manual-construct-rush", b1.tasks.singleOrNull()?.actionId, "Manual CONSTRUCT rush must never be stolen")
         assertEquals("manual-construct-rush-2", b2.tasks.singleOrNull()?.actionId, "Manual CONSTRUCT rush #2 must never be stolen")
+    }
+
+    @Test
+    fun scoutAndTorsoLockedMechsSmoothlyRotateTurretAndBodyTowardMovementHeading() {
+        val defs = loadCoreDefinitions()
+        val unitTypes = listOf(
+            "scout",
+            "mechMinigun",
+            "mechMissile",
+            "mechArtillery",
+            "mechLaser",
+            "mechFlame",
+            "mechLightning",
+            "modularSpider",
+            "lightGunship",
+            "missileAirship",
+        )
+        // Verify mechLightning explicitly parses lock_body_rotation_with_main_turret=true while mechBunker stays false.
+        assertEquals(true, defs.getValue("mechLightning").mech?.lockBodyRotationWithMainTurret)
+        assertEquals(false, defs.getValue("mechBunker").mech?.lockBodyRotationWithMainTurret)
+
+        val spawns = unitTypes.mapIndexed { idx, typeId ->
+            UnitSpawn("u_$typeId", "p1", typeId, Position(140.0, 140.0 + idx * 140.0), 180.0)
+        }
+        val scenario = buildScenario("eng-test015-002-torso-turn", openFlatMap(60, 80), defs, spawns)
+        val accepted = assertIs<InitResult.Accepted>(SimulationContext.initialize(scenario))
+        val ctx = accepted.context
+        try {
+            // Deflect modularSpider's slot-0 nanoTurret sideways to verify idle return still works despite body.turnSpeed > 0.
+            ctx.currentStepState.units.getValue("u_modularSpider").namedWeaponSlots!!.first().turretHeading = 270.0
+            val world = ctx.world
+            for ((idx, typeId) in unitTypes.withIndex()) {
+                assertIs<ActionResult.Accepted>(
+                    ctx.submit(MoveAction("mv-$typeId", "p1", "u_$typeId", Position(760.0, 140.0 + idx * 140.0), world)),
+                )
+            }
+            var obs = ctx.observe()
+            for (s in 0L until 180L) {
+                obs = ctx.advance(Step(s, 1.0, "sim-tick"))
+            }
+            val byId = obs.units.associateBy { it.unitId }
+            for (typeId in unitTypes) {
+                val u = assertNotNull(byId["u_$typeId"], "Missing unit u_$typeId")
+                assertTrue(u.position.x > 160.0, "$typeId must advance East (pos=${u.position})")
+                val headingDelta = kotlin.math.abs(ScreenPlane.difference(90.0, u.heading))
+                assertTrue(headingDelta < 25.0, "$typeId heading must point East (~90°, actual=${u.heading})")
+                val turretDelta = kotlin.math.abs(ScreenPlane.difference(u.heading, u.turretHeading))
+                assertTrue(
+                    turretDelta < 20.0,
+                    "$typeId main turret must return to movement heading instead of freezing at 180° (heading=${u.heading}, turret=${u.turretHeading})",
+                )
+                u.mechPose?.let { pose ->
+                    val torsoDelta = kotlin.math.abs(ScreenPlane.difference(u.heading, pose.forwardHeading))
+                    assertTrue(
+                        torsoDelta < 20.0,
+                        "$typeId mech torso forwardHeading must track movement heading (heading=${u.heading}, torso=${pose.forwardHeading})",
+                    )
+                }
+            }
+        } finally {
+            ctx.close()
+        }
     }
 }

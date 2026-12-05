@@ -325,8 +325,8 @@ def collect_units(
         )
         can_dive = bool(mov.get("canDive", False)) or submerged_height < 0.0 or target_height < 0.0 or has_dive_action
         is_mech = bool(data.get("legs") or data.get("arm"))
-        # Exact ENG-TEST015-002 rule: hide heading arrow on circular mechs/mechEngineer/mechBunker & static buildings.
-        show_heading_arrow = (not is_building) and (mtype != "NONE") and (collision_shape == "capsule" or not is_mech)
+        # Show heading arrow on all mobile units (including mechs); hide only on immobile buildings / MovementType.NONE.
+        show_heading_arrow = (not is_building) and (mtype != "NONE")
         default_height = submerged_height if (can_dive and submerged_height < 0.0) else target_height
 
         # Built-in layers (some v2 units declare image under core instead of graphics)
@@ -1237,7 +1237,7 @@ def render_html(payload: dict[str, Any]) -> str:
   function getUnitEffective(u) {{
     const ed = state.edits[u.id];
     const eff = ed ? Object.assign({{}}, u, ed) : Object.assign({{}}, u);
-    eff.showHeadingArrow = (!eff.isBuilding) && (eff.movementType !== 'NONE') && (eff.collisionShape === 'capsule' || !eff.isMech);
+    eff.showHeadingArrow = (!eff.isBuilding) && (eff.movementType !== 'NONE');
     return eff;
   }}
 

@@ -97,6 +97,7 @@ class EngTest015002F3BHeightHeadingAndHudTest {
                 UnitSpawn("air1", "p1", "c_interceptor", Position(260.0, 260.0), 45.0),
                 UnitSpawn("sub1", "p1", "heavySub", Position(420.0, 260.0), 90.0, initialSubmarineSurfaced = false),
                 UnitSpawn("mech1", "p1", "mechGun", Position(580.0, 260.0), 0.0),
+                UnitSpawn("bunkerDep1", "p1", "mechBunkerDeployed", Position(740.0, 260.0), 0.0),
             ),
             waterTiles = true,
         )
@@ -124,7 +125,9 @@ class EngTest015002F3BHeightHeadingAndHudTest {
             assertTrue(subDrawing.showHeadingArrow, "Capsule submarine keeps directional arrow")
 
             val mechDrawing = drawings.getValue("mech1")
-            assertFalse(mechDrawing.showHeadingArrow, "Bipedal mech suppresses misleading F3+B heading arrow")
+            assertTrue(mechDrawing.showHeadingArrow, "Mobile mech keeps F3+B heading arrow")
+
+            assertFalse("bunkerDep1" in drawings, "Immobile MovementType.NONE unit is excluded from mobile collision-box overlay")
         } finally {
             session.close()
         }
@@ -139,6 +142,9 @@ class EngTest015002F3BHeightHeadingAndHudTest {
             spawns = listOf(
                 UnitSpawn("carrier1", "p1", "experiementalCarrier", Position(300.0, 300.0), 90.0),
                 UnitSpawn("eng1", "p1", "combatEngineer", Position(450.0, 300.0), 0.0),
+                UnitSpawn("scout1", "p1", "scout", Position(450.0, 420.0), 180.0),
+                UnitSpawn("mechMini1", "p1", "mechMinigun", Position(450.0, 540.0), 180.0),
+                UnitSpawn("mechLight1", "p1", "mechLightning", Position(450.0, 660.0), 180.0),
             ),
         )
         val session = SandboxSession(scenario)
@@ -146,7 +152,16 @@ class EngTest015002F3BHeightHeadingAndHudTest {
             session.select(Position(450.0, 300.0))
             assertEquals("eng1", session.selectedId, "Must select combatEngineer before issuing move")
             session.move(Position(680.0, 520.0))
-            repeat(40) { session.tick() }
+            session.select(Position(450.0, 420.0))
+            assertEquals("scout1", session.selectedId, "Must select scout before issuing move")
+            session.move(Position(820.0, 420.0))
+            session.select(Position(450.0, 540.0))
+            assertEquals("mechMini1", session.selectedId, "Must select mechMinigun before issuing move")
+            session.move(Position(820.0, 540.0))
+            session.select(Position(450.0, 660.0))
+            assertEquals("mechLight1", session.selectedId, "Must select mechLightning before issuing move")
+            session.move(Position(820.0, 660.0))
+            repeat(120) { session.tick() }
 
             val proj = MapProjection(1000.0, 1000.0, MapArea(0.0, 0.0, 1000.0, 1000.0), fillViewport = true)
             val scene = UnitSceneProjector.projectScene(session.observation, session.renderResources, proj)
@@ -167,6 +182,17 @@ class EngTest015002F3BHeightHeadingAndHudTest {
             assertTrue(pEng.definition.hoverBodyUsesUnitHeading, "combatEngineer must use unit.heading for hover body")
             assertTrue(kotlin.math.abs(pEng.unit.heading) > 20.0, "combatEngineer must turn toward movement target")
             assertEquals(-pEng.unit.heading.toFloat(), pEng.bodyRotation, 1e-2f, "combatEngineer sprite rotation must follow unit.heading")
+
+            // Scout, mechMinigun, and mechLightning must rotate bodyRotation toward East (~-90°) rather than staying frozen at -180°
+            for (unitId in listOf("scout1", "mechMini1", "mechLight1")) {
+                val p = projectedById.getValue(unitId)
+                val bodyHeading = ((-p.bodyRotation.toDouble() % 360.0) + 360.0) % 360.0
+                val diffEast = kotlin.math.abs(((90.0 - bodyHeading + 540.0) % 360.0) - 180.0)
+                assertTrue(
+                    diffEast < 25.0,
+                    "$unitId projected bodyRotation must point East (~90°, actual bodyHeading=$bodyHeading, raw=${p.bodyRotation})",
+                )
+            }
         } finally {
             session.close()
         }

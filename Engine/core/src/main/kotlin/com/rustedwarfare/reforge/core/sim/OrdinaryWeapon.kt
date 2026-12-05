@@ -161,7 +161,7 @@ internal object OrdinaryWeapon {
                 diff
             } else turn
             state.turretHeading = ScreenPlane.normalize(state.turretHeading + applied)
-            if (state === unit.combat && unit.definition.mech?.kind == MechKind.TWO_LEGGED)
+            if (state === unit.combat && unit.definition.mech?.lockBodyRotationWithMainTurret == true)
                 unit.mechState?.let { unit.mechState = it.copy(bodyAngle = it.bodyAngle + applied) }
         }
         return ScreenPlane.difference(heading, state.turretHeading)
@@ -175,7 +175,8 @@ internal object OrdinaryWeapon {
             if (unit.namedWeaponSlots != null) return
             val singleNamed = weapon.namedWeapons?.ordered?.singleOrNull()
             val shouldReturn = singleNamed?.idleDirectionReversing != null ||
-                (weapon.rotateWithBody && singleNamed?.resetTurret != false && unit.amphibiousState == null)
+                (singleNamed?.resetTurret != false && unit.amphibiousState == null &&
+                    (weapon.rotateWithBody || unit.definition.building == null))
             if (!shouldReturn) return
             if (state.idleHold != 0f) {
                 state.idleHold = maxOf(0f, state.idleHold - delta.toFloat())

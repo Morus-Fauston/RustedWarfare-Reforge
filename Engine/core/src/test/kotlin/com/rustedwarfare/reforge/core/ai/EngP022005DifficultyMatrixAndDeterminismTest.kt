@@ -427,7 +427,8 @@ class EngP022005DifficultyMatrixAndDeterminismTest {
                     spawns = duelSpawns(landSpawns, listOf("p1", "p2")),
                     aiDifficulties = mapOf("p1" to BasicAiDifficulty.HARD, "p2" to BasicAiDifficulty.NORMAL),
                     seed = 2026501,
-                    maxSteps = 72_000L,
+                    // v0.8.30: scout/mech torso idle return slightly shifts battle pacing; p1 finishes demolishing p2 naturally.
+                    maxSteps = 96_000L,
                 )
             }
             val fIsland = pool.submit<AuditedMatchResult> {

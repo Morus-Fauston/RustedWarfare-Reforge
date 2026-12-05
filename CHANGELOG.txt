@@ -1,3 +1,9 @@
+v0.8.30 (2026-12-05 12:44)
+  修复: 收口水基建筑建造距离：BuildingWork 移除 waterFootprintBounds/effectiveWorkTargetPoint/routeWaterBuildingApproach 外沿叠加，prepareTarget 与 dispatch(BUILD) 统一按建筑中心测距并保留 +110 水基加成（builder 对 seaFactory 上限 85+110=195px）；TsxReader 将 trees、large-rock 与 unit=tree 全部转为非阻挡装饰性图块（保留 trees 元数据与视觉层，仅留 cliff/lava/block-land/water 等真实地形阻挡），同步将仓库 419 份自有 .tsx/.tmx 夹具障碍墙迁为 block-land 并刷新 7 份场景哈希；OrdinaryWeapon/NamedWeaponRuntime/CombatSimulation 解除移动单位空闲归位对 rotateWithBody==true 的限制并补判 slot.profile.idleSweep，MechDefinition/CoreUnitContentReader/MechState 显式解析 graphics.lock_body_rotation_with_main_turret，修复 scout、5 款双足机甲、mechLightning 及 lightGunship/missileAirship 移动不转向问题；DiagnosticSceneProjector 与 generate_showcase_html.py 恢复全部移动单位（含机甲）F3+B 朝向箭头（仅建筑与 MovementType.NONE 隐藏）
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.30；补齐水厂 195px 中心测距上限、全装饰图块可通行、scout/全锁定躯干机甲/modularSpider nanoTurret 归位与全移动单位箭头回归单测；通过全量无头 :core:test（1867 项）/:client:test（815 项）/:pc:test（261 项）、quick_test.py --dev-ab（15/15 零漂移）、test_generate_showcase_html.py（-W error 4/4）、双根 workspace_layout.py 及独立非作者代码审阅定向复核 APPROVE（0 Blocking / 0 Major / 0 Minor）
+
+====
+
 v0.8.29 (2026-12-05 11:26)
   优化: 为 experimentalGunship 与 experimentalGunshipLanded 同步配置胶囊碰撞箱（collisionShape=capsule, collisionLength=92, collisionWidth=58，保留 radius=45，贴合原版 96x96 实心船体 94x60）；在 Decompile/tools/generate_showcase_html.py 解析全部 37 栋建筑 core.footprint 与 buildingToFootprintOffsetX/Y（与 ConstructionPlacement 20px 网格严格对齐），Tab 1 同时展示翠绿方形瓦片占地框、20px 格线、琥珀虚线受击半径圆及 fp WxH 标签
   技术: 扩展 test_generate_showcase_html.py 覆盖 experimentalGunship 双形态胶囊与典型建筑占地像素几何；通过 test_generate_showcase_html.py（-W error 4/4）、重生本地展示板（capsuleUnitCount=23、node --check 零错）、核心 experimentalGunship/内容回归与 EngP021006PhaseEightPt3RendezvousTest 全绿、双根 workspace_layout.py 及独立非作者增量审阅 APPROVE（0 Blocking）

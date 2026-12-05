@@ -10,7 +10,8 @@ enum class MechKind(val legCount: Int, internal val movingLegLimit: Int) {
 
 /** Finite LAND gait metadata; the kind distinguishes the two qualified representatives. */
 class MechDefinition(val body: MechBodyDefinition, legs: List<MechLegDefinition>,
-    val kind: MechKind = MechKind.TWO_LEGGED) {
+    val kind: MechKind = MechKind.TWO_LEGGED,
+    val lockBodyRotationWithMainTurret: Boolean = (kind == MechKind.TWO_LEGGED)) {
     val legs: List<MechLegDefinition> = Collections.unmodifiableList(ArrayList(legs))
     internal val neighbours: List<List<Int>> = this.legs.mapIndexed { index, leg ->
         val distances = this.legs.map { other ->

@@ -149,7 +149,9 @@ internal object NamedWeaponRuntime {
             if (weapon.projectile.beam != null) {
                 state.offset = if (hasBeamOffsets) frame.beamOffsets[definition.name] ?: Position(0.0, 0.0) else Position(0.0, 0.0)
             }
-            if (weapon.idleSweep != null || (definition.resetTurret && unit.amphibiousState == null && rotateWithBody)) {
+            if (weapon.idleSweep != null ||
+                (definition.resetTurret && unit.amphibiousState == null && (rotateWithBody || unit.definition.building == null))
+            ) {
                 state.idleHold = maxOf(state.idleHold, 70f)
                 if (weapon.idleSweep != null) state.idleBaseHeading = state.turretHeading
             }
@@ -356,14 +358,15 @@ internal object NamedWeaponRuntime {
     /** Finite ordinary idle direction, separate from the legacy mech sweep/body animation. */
     private fun idleSlot(unit: MutableUnit, assembly: WeaponAssembly, slot: AssembledWeapon, state: MutableCombat, delta: Double) {
         val weapon = slot.definition
-        weapon.idleSweep?.let { sweep ->
+        (weapon.idleSweep ?: slot.profile.idleSweep)?.let { sweep ->
             if (sweep.onlyWhenStationary && OrdinaryWeapon.moving(unit) && weapon.resetTurret) {
                 OrdinaryWeapon.turnTo(unit, state.idleBaseHeading, delta, state, slot.profile)
             }
             return
         }
         val shouldReturn = weapon.idleDirectionReversing != null ||
-            (weapon.resetTurret && unit.amphibiousState == null && checkNotNull(unit.definition.combat).rotateWithBody)
+            (weapon.resetTurret && unit.amphibiousState == null &&
+                (checkNotNull(unit.definition.combat).rotateWithBody || unit.definition.building == null))
         if (!shouldReturn) return
         if (state.idleHold != 0f) {
             state.idleHold = maxOf(0f, state.idleHold - delta.toFloat())
