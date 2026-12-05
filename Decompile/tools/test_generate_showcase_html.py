@@ -101,6 +101,26 @@ class GenerateShowcaseHtmlTest(unittest.TestCase):
             self.assertAlmostEqual(by_id["heavyArtillery"]["collisionLength"], 44.0)
             self.assertAlmostEqual(by_id["heavyArtillery"]["collisionWidth"], 32.0)
 
+            for eg_id in ("experimentalGunship", "experimentalGunshipLanded"):
+                self.assertEqual(by_id[eg_id]["collisionShape"], "capsule")
+                self.assertAlmostEqual(by_id[eg_id]["collisionLength"], 92.0)
+                self.assertAlmostEqual(by_id[eg_id]["collisionWidth"], 58.0)
+
+            # Building tile footprint geometry matches ConstructionPlacement 20px grid
+            cc_fp = by_id["commandCenter"]["buildingFootprint"]
+            self.assertIsNotNone(cc_fp)
+            self.assertEqual((cc_fp["cols"], cc_fp["rows"]), (3, 3))
+            self.assertAlmostEqual(cc_fp["minX"], -30.0)
+            self.assertAlmostEqual(cc_fp["width"], 60.0)
+            tur_fp = by_id["c_turret_t1"]["buildingFootprint"]
+            self.assertEqual((tur_fp["cols"], tur_fp["rows"]), (2, 2))
+            self.assertAlmostEqual(tur_fp["minX"], -20.0)
+            self.assertAlmostEqual(tur_fp["width"], 40.0)
+            sea_fp = by_id["seaFactory"]["buildingFootprint"]
+            self.assertEqual((sea_fp["cols"], sea_fp["rows"]), (3, 4))
+            self.assertAlmostEqual(sea_fp["minY"], -30.0)
+            self.assertAlmostEqual(sea_fp["height"], 80.0)
+
             self.assertEqual(by_id["nautilusSubmarine"]["collisionShape"], "capsule")
             self.assertAlmostEqual(by_id["nautilusSubmarine"]["collisionLength"], 86.0)
             self.assertAlmostEqual(by_id["nautilusSubmarine"]["collisionWidth"], 34.0)

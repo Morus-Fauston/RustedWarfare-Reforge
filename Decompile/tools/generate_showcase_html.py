@@ -399,6 +399,40 @@ def collect_units(
                     "original": o_tur,
                 })
 
+        # Building tile footprint (matches ConstructionPlacement.snap/footprint 20px grid)
+        building_footprint = None
+        raw_fp = core.get("footprint")
+        if is_building and isinstance(raw_fp, str):
+            parts = [p.strip() for p in raw_fp.split(",")]
+            if len(parts) == 4:
+                try:
+                    fp_l, fp_t, fp_r, fp_b = (int(v) for v in parts)
+                    raw_off_x = core.get("buildingToFootprintOffsetX")
+                    raw_off_y = core.get("buildingToFootprintOffsetY")
+                    if raw_off_x is None and raw_off_y is None:
+                        off_x, off_y = 10.0, 10.0
+                    else:
+                        off_x = float(raw_off_x) if raw_off_x is not None else 0.0
+                        off_y = float(raw_off_y) if raw_off_y is not None else 0.0
+                    cols = max(1, fp_r - fp_l + 1)
+                    rows = max(1, fp_b - fp_t + 1)
+                    building_footprint = {
+                        "left": fp_l,
+                        "top": fp_t,
+                        "right": fp_r,
+                        "bottom": fp_b,
+                        "offX": off_x,
+                        "offY": off_y,
+                        "cols": cols,
+                        "rows": rows,
+                        "minX": fp_l * 20.0 - off_x,
+                        "minY": fp_t * 20.0 - off_y,
+                        "width": cols * 20.0,
+                        "height": rows * 20.0,
+                    }
+                except ValueError:
+                    building_footprint = None
+
         category = _classify_unit(data, unit_id)
         records.append({
             "id": unit_id,
@@ -412,6 +446,7 @@ def collect_units(
             "mass": float(core.get("mass", 0.0)),
             "techLevel": int(core.get("techLevel", 1)),
             "isBuilding": is_building,
+            "buildingFootprint": building_footprint,
             "isMech": is_mech,
             "movementType": mtype,
             "moveSpeed": float(mov.get("moveSpeed", 0.0)),
@@ -1335,14 +1370,39 @@ def render_html(payload: dict[str, Any]) -> str:
       }}
     }}
 
-    // Collision shape
+    // Collision shape (buildings also draw authoritative square tile footprint in emerald)
     if (ov.collision) {{
+      if (u.buildingFootprint) {{
+        const fp = u.buildingFootprint;
+        const rx = fp.minX * zoom;
+        const ry = fp.minY * zoom;
+        const rw = fp.width * zoom;
+        const rh = fp.height * zoom;
+        ctx.save();
+        ctx.fillStyle = 'rgba(52,211,153,0.10)';
+        ctx.fillRect(rx, ry, rw, rh);
+        ctx.strokeStyle = 'rgba(52,211,153,0.32)';
+        ctx.lineWidth = 1;
+        for (let c = 1; c < fp.cols; c++) {{
+          const gx = rx + c * 20 * zoom;
+          ctx.beginPath(); ctx.moveTo(gx, ry); ctx.lineTo(gx, ry + rh); ctx.stroke();
+        }}
+        for (let r = 1; r < fp.rows; r++) {{
+          const gy = ry + r * 20 * zoom;
+          ctx.beginPath(); ctx.moveTo(rx, gy); ctx.lineTo(rx + rw, gy); ctx.stroke();
+        }}
+        ctx.strokeStyle = '#34d399';
+        ctx.lineWidth = 1.8;
+        ctx.strokeRect(rx, ry, rw, rh);
+        ctx.restore();
+      }}
       if (u.collisionShape === 'capsule') {{
         drawCapsule(ctx, u.collisionLength * zoom, u.collisionWidth * zoom, '#f5b841', 1.8, false);
       }} else {{
         ctx.save();
-        ctx.strokeStyle = '#f5b841';
-        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = u.buildingFootprint ? 'rgba(245,184,65,0.72)' : '#f5b841';
+        ctx.lineWidth = u.buildingFootprint ? 1.3 : 1.8;
+        if (u.buildingFootprint) ctx.setLineDash([4, 3]);
         ctx.beginPath();
         ctx.arc(0, 0, u.radius * zoom, 0, Math.PI * 2);
         ctx.stroke();
@@ -1478,6 +1538,14 @@ def render_html(payload: dict[str, Any]) -> str:
         ? `capsule ${{eff.collisionLength}}×${{eff.collisionWidth}}`
         : `circle r=${{eff.radius}}`;
       specRow.appendChild(shapeTag);
+      if (u.buildingFootprint) {{
+        const fpTag = document.createElement('span');
+        fpTag.className = 'tag';
+        fpTag.style.borderColor = '#34d399';
+        fpTag.style.color = '#34d399';
+        fpTag.textContent = `fp ${{u.buildingFootprint.cols}}×${{u.buildingFootprint.rows}}`;
+        specRow.appendChild(fpTag);
+      }}
       if (eff.imageOffsetY !== 0) {{
         const offTag = document.createElement('span');
         offTag.className = 'tag offset';

@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.8.29 (2026-12-05 11:26)
+
+### 优化
+
+- **补齐实验悬浮型气垫船双形态胶囊碰撞箱并增强展示板建筑瓦片占地可视化**：
+  - 按原版 96×96 实心船体像素（94×60）为 `experimentalGunship.json` 与 `experimentalGunshipLanded.json` 同步配置 `collisionShape = "capsule"`、`collisionLength = 92`、`collisionWidth = 58`（保留 `radius = 45`）；
+  - 在 `Decompile/tools/generate_showcase_html.py` 解析全部 37 栋建筑的 `core.footprint` 与 `buildingToFootprintOffsetX/Y`（与引擎 `ConstructionPlacement` 20px 瓦片格严格对齐），在 Tab 1 展示板以翠绿方形瓦片框 + 20px 内格线叠加显示建筑真实移动阻挡占地（同时以琥珀虚线保留圆形受击/交互半径，卡片新增 `fp W×H` 标签）。
+
+### 技术
+
+- 在 `Decompile/tools/test_generate_showcase_html.py` 补齐 `experimentalGunship*` 胶囊尺寸与 `commandCenter`/`c_turret_t1`/`seaFactory` 建筑占地像素断言；通过 `test_generate_showcase_html.py`（`-W error` 4/4）、重生本地展示板（`capsuleUnitCount: 23`、零缺失、`node --check` 退出码 0）、`quick_test.py` 核心 `experimentalGunship`/内容回归与 `EngP021006PhaseEightPt3RendezvousTest` 全绿、双根 `workspace_layout.py` 及独立非作者增量审阅 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.8.28 (2026-12-05 09:24)
 
 ### 修复

@@ -265,6 +265,9 @@
     "moveSlidingMode": true,
     "moveIgnoringBody": true,
     "moveSlidingDir": 180,
-    "slowDeathFall": true
+    "slowDeathFall": true,
+    "collisionShape": "capsule",
+    "collisionLength": 92,
+    "collisionWidth": 58
   }
 }
