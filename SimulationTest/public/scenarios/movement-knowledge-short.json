@@ -6,7 +6,7 @@
     "map": {
       "id": "public.corridor",
       "path": "../inputs/movement-knowledge/corridor.tmx",
-      "sha256": "611d860611ea8384c34bc54b96c517fd386341e3d69f8f632fd49a6891bb436a"
+      "sha256": "c33ecc36ca661b9bc331df16827c52366dcc6e62a7b7bbca8ddd2d2fcdd0daf1"
     },
     "unitVariant": {
       "id": "public.knowledge-walker",

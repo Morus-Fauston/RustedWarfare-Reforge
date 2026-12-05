@@ -1,3 +1,9 @@
+v0.8.32 (2026-12-05 15:15)
+  修复: 补齐 v0.8.30 装饰图块迁为 block-land 与水厂测距收口后的公共场景与契约同步以修复云端 CI：刷新 SimulationTest/public 下 92 份 JSON（86 份场景 + 6 份 OWNERSHIP.json）共 212 处已迁移 .tmx/.tsx 的 SHA-256 哈希，消除 5 个场景分片与 test_platform_session_cli.py 的 exitCode 64 失配；将 MotionV2CoreInputsTest 与同包 MotionV2CoreExecutionTest/MotionV2CoreQualificationTest 的内联障碍属性由 trees 迁为 block-land，消除 mechanisms-4 失败；同步自有夹具契约 dual-ship-production.json 的建厂首扣步号（188->189）
+  技术: 零 Engine 产品运行时改动；通过本地 public_check.py --kind short 全量公开短场景、MotionV2CoreInputsTest/ExecutionTest/QualificationTest、TestScenarioSeedParityTest、PublicScenarioTest、ThreeFormatScenarioEquivalenceTest、test_platform_session_cli.py（4/4）、test_public_check.py（31/31）、双根 workspace_layout.py 及独立非作者增量审阅定向复核 APPROVE（0 Blocking / 0 Major / 0 Minor）
+
+====
+
 v0.8.31 (2026-12-05 14:19)
   修复: 全类型静止工厂一出场即硬挤弹出且绝不暂缓产兵：BuildingOverlapEscape/FactoryExit/CandidateStep/UnitContact/UnitMovementOrchestrator 将父厂脚印退出放行、重叠分离与门口友方静止单位让路推挤扩展至陆厂/机甲厂/实验厂全系（南墙内关闭 ORCA 防墙体锁死、出墙即恢复保持无集结扇形展平，同步修复 builtAxial 轴向重建 separatingBirthIds 同步与 analyticTerrainFraction 一致性）；CapsuleGeometry 补齐圆-胶囊退化与亚像素细缝纵轴逃逸豁免；UnitRegistration 在门口拥挤时赋予新生单位满初速并按实时建筑碰撞体贴合交错偏置出厂目标；AiPlacementAdvisor 移除东西向水域绕过漏洞，海厂/实验厂保护 8 格、陆厂/机甲厂保护 5 格正南出厂航道防双船厂纵向堵口，并优化安全集结点深度、确定性扇形与近岸正南回退
   技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.31；新增工厂堵门连续弹射、零保护重叠火炮脱困与双船厂选址下水回归单测并登记入公开套件；通过全量无头 :core:test（1869 项，含 AI 梯度 16/16 零停滞与导航护栏）/:client:test（815 项）/:pc:test（261 项）、quick_test.py --dev-ab（15/15 零漂移）、test_public_check.py（31/31）、双根 workspace_layout.py 及独立非作者代码整审定向复核 APPROVE（0 Blocking / 0 Major / 0 Minor）

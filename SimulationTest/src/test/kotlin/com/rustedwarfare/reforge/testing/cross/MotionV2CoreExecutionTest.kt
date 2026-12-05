@@ -10,7 +10,7 @@ class MotionV2CoreExecutionTest {
     private fun scenario():Scenario {
         val fixtures=MotionV2CoreInputsTest().apply { directory=Files.createTempDirectory("eng017-execution-") }
         val f=fixtures.fixture()
-        Files.writeString(f.tsx,Files.readString(f.tsx).replace("<properties><property name=\"trees\" value=\"\"/></properties>",""))
+        Files.writeString(f.tsx,Files.readString(f.tsx).replace("<properties><property name=\"block-land\" value=\"\"/></properties>",""))
         fixtures.refresh(f);val loaded=MotionV2CoreInputs.load(f.manifest,f.request)
         return Scenario("private.execution",loaded.map,mapOf("tank" to loaded.unit),listOf(Player("p1",PlayerControl.LOCAL)),
             listOf(UnitSpawn("u1","p1","tank",Position(10.0,10.0),90.0)),

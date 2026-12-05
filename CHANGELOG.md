@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.8.32 (2026-12-05 15:15)
+
+### 修复
+
+- **补齐 `v0.8.30` 装饰图块迁为 `block-land` 与水厂测距收口后的公共场景哈希与契约同步（修复 PR #32 云端 CI 失败）**：
+  - 全量刷新 `SimulationTest/public` 下受 `v0.8.30`（`ea0c27a4`）419 份自有 `.tsx`/`.tmx` 迁移影响的 92 份 JSON 共 212 处 SHA-256 哈希（86 份 `scenarios/*.json` 91 处 + 6 份 `inputs/*/OWNERSHIP.json` 121 处，100% 严格对应已迁移的 `.tmx`/`.tsx` 文件且与 Git blob 字节一致，零残留旧哈希），消除云端 5 个公开场景分片（`content-three-formats`、`other-short`、`production-1/2/3`）及 `mechanisms-1`（`test_platform_session_cli.py`）的 `exitCode: 64` 输入身份失配失败；
+  - 将 `MotionV2CoreInputsTest.kt`（第 21、277 行）及同包调用方 `MotionV2CoreExecutionTest.kt`（第 13 行）、`MotionV2CoreQualificationTest.kt`（第 19 行）的内联合成障碍瓦片属性由已改为非阻挡的 `"trees"` 统一更新为 `"block-land"`，消除 `mechanisms-4` 失败与同包障碍清除失效隐患；
+  - 同步更新自有夹具契约 `SimulationTest/public/contracts/dual-ship-production.json` 的 `first-charge` 与 `birthStepIndex`（`188 -> 189`，匹配 `v0.8.30` 水基建筑中心测距收口后建造者多行进 1 步落桩的真实节拍）。
+
+### 技术
+
+- 零 `Engine/` 产品运行时代码改动；通过本地全量 `public_check.py --kind short`（全部公开短场景 `passed`）、`MotionV2CoreInputsTest` / `MotionV2CoreExecutionTest` / `MotionV2CoreQualificationTest` / `TestScenarioSeedParityTest` / `PublicScenarioTest` / `ThreeFormatScenarioEquivalenceTest`、`test_platform_session_cli.py`（4/4）、`test_public_check.py`（31/31）、双根 `workspace_layout.py` 及独立非作者增量审阅与定向复核 `APPROVE`（0 Blocking / 0 Major / 0 Minor）。
+
+---
+
 ## v0.8.31 (2026-12-05 14:19)
 
 ### 修复

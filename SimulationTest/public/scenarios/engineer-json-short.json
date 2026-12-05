@@ -6,7 +6,7 @@
     "map": {
       "id": "map",
       "path": "../inputs/mech-engineer-production/json/maps/p001-controlled.tmx",
-      "sha256": "6532de9226a4446656fe02384b884c0146baab362d0ab49736cc739bf5c7d016"
+      "sha256": "040b197be177d2d63db7bc038c2b7dc2a75596daadf49455f158cd1ee9983848"
     },
     "unitVariants": [
       {

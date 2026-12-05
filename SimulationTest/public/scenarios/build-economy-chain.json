@@ -6,7 +6,7 @@
     "map": {
       "id": "map",
       "path": "../inputs/build-economy/upgrades/maps/operating-chain.tmx",
-      "sha256": "bc06e32105e20b43fe4f7d884dfa822907fa1e107fbdbedfbf14f65fa6eeee93"
+      "sha256": "ad310ac29de5eec520d9f5bf626b28df630ce14faa8aa9d5e0626ce51a6928b6"
     },
     "unitVariants": [
       {

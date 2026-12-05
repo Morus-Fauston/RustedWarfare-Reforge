@@ -6,7 +6,7 @@
     "map": {
       "id": "map",
       "path": "../inputs/three-format-production/production/hjson/maps/production-chain.tmx",
-      "sha256": "978c8484f0b16d9d36f881abd39239be9a9a297f7838bb3447b8297819f98c58"
+      "sha256": "8e85d46b061a44d1c1985275369bb3bafb20d766fd8207e3ad99226d1c381151"
     },
     "unitVariants": [
       {
