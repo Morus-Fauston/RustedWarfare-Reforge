@@ -211,10 +211,10 @@ internal object CombatTargetQuery {
             if (!candidate.alive || candidate.carriedBy != null || candidate.health == null) return@forEachInAllLayersCenterBoxUnordered
             if (candidate.ownerPlayerId == actorOwner) return@forEachInAllLayersCenterBoxUnordered
             if (actorTeam != null && teamId(candidate, players) == actorTeam) return@forEachInAllLayersCenterBoxUnordered
-            if (!isVisibleInVision(candidate, map, vision)) return@forEachInAllLayersCenterBoxUnordered
-            if (!canAttackAirCategory(actor, candidate, map)) return@forEachInAllLayersCenterBoxUnordered
             val distance = ScreenPlane.distanceSquared(actor.position, candidate.position)
             if (!(distance < rangeSquared)) return@forEachInAllLayersCenterBoxUnordered
+            if (!isVisibleInVision(candidate, map, vision)) return@forEachInAllLayersCenterBoxUnordered
+            if (!canAttackAirCategory(actor, candidate, map)) return@forEachInAllLayersCenterBoxUnordered
             val armed = candidate.definition.combat != null
             val curChosen = chosen
             val better = if (curChosen == null) {

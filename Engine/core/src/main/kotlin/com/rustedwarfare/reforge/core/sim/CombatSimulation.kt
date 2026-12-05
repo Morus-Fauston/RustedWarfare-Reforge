@@ -306,7 +306,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             return
         }
         if (unit.namedWeaponSlots != null) {
-            updateNamedWeapons(unit, delta, preferredTarget)
+            updateNamedWeapons(unit, delta, preferredTarget, hasAnyHostileOnMap)
             return
         }
         val state = unit.combat ?: return
@@ -391,31 +391,40 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         fireWeapon(unit, target, state, weapon)
     }
 
-    private fun updateNamedWeapons(unit: MutableUnit, delta: Double, preferredTarget: MutableUnit?) {
+    private fun updateNamedWeapons(
+        unit: MutableUnit,
+        delta: Double,
+        preferredTarget: MutableUnit?,
+        hasAnyHostileOnMap: Boolean = true,
+    ) {
         val input = checkNotNull(runtime.currentScenario)
         val contract = checkNotNull(input.combatContract)
         val globalRange = UnitCombat.range(unit)
         val patrol = unit.tasks.firstOrNull()?.kind == UnitTaskKind.PATROL
         val ownerBoxes = stepOwnerBounds
         val skipSpatialScan = !patrol && preferredTarget == null && unit.attackCommand == null &&
-            ownerBoxes != null && runtime.currentStepState.units.size == stepInitialUnitCount && run {
-                val range = globalRange + 64.0
-                val ux = unit.position.x
-                val uy = unit.position.y
-                val ownId = unit.ownerPlayerId
-                val ownTeam = CombatTargetQuery.teamId(unit, input.players)
-                val teams = if (ownTeam != null) teamsByPlayer(input.players) else emptyMap()
-                var anyHostileBoxInRange = false
-                for ((otherOwner, box) in ownerBoxes) {
-                    if (otherOwner == ownId) continue
-                    if (ownTeam != null && teams[otherOwner] == ownTeam) continue
-                    if (ux >= box[0] - range && ux <= box[1] + range && uy >= box[2] - range && uy <= box[3] + range) {
-                        anyHostileBoxInRange = true
-                        break
+            ownerBoxes != null && (
+                !hasAnyHostileOnMap || (
+                    runtime.currentStepState.units.size == stepInitialUnitCount && run {
+                        val range = globalRange + 64.0
+                        val ux = unit.position.x
+                        val uy = unit.position.y
+                        val ownId = unit.ownerPlayerId
+                        val ownTeam = CombatTargetQuery.teamId(unit, input.players)
+                        val teams = if (ownTeam != null) teamsByPlayer(input.players) else emptyMap()
+                        var anyHostileBoxInRange = false
+                        for ((otherOwner, box) in ownerBoxes) {
+                            if (otherOwner == ownId) continue
+                            if (ownTeam != null && teams[otherOwner] == ownTeam) continue
+                            if (ux >= box[0] - range && ux <= box[1] + range && uy >= box[2] - range && uy <= box[3] + range) {
+                                anyHostileBoxInRange = true
+                                break
+                            }
+                        }
+                        !anyHostileBoxInRange
                     }
-                }
-                !anyHostileBoxInRange
-            }
+                )
+            )
         val vision = runtime.visionFor(unit.ownerPlayerId)
         val scratch = namedWeaponCandidateScratch
         scratch.clear()
@@ -423,10 +432,13 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             if (!skipSpatialScan) {
                 val actorOwner = unit.ownerPlayerId
                 val actorTeam = CombatTargetQuery.teamId(unit, input.players)
-                runtime.currentStepState.spatialIndex.forEachInAllLayersCenterBoxUnordered(unit.position, globalRange + 1e-6) { candidate ->
+                val maxBoxRange = globalRange + 1e-6
+                val maxRangeSq = maxBoxRange * maxBoxRange
+                runtime.currentStepState.spatialIndex.forEachInAllLayersCenterBoxUnordered(unit.position, maxBoxRange) { candidate ->
                     if (!candidate.alive || candidate.carriedBy != null || candidate.health == null) return@forEachInAllLayersCenterBoxUnordered
                     if (candidate.ownerPlayerId == actorOwner) return@forEachInAllLayersCenterBoxUnordered
                     if (actorTeam != null && CombatTargetQuery.teamId(candidate, input.players) == actorTeam) return@forEachInAllLayersCenterBoxUnordered
+                    if (ScreenPlane.distanceSquared(unit.position, candidate.position) > maxRangeSq) return@forEachInAllLayersCenterBoxUnordered
                     if (!CombatTargetQuery.isVisibleInVision(candidate, input.map, vision)) return@forEachInAllLayersCenterBoxUnordered
                     scratch.add(candidate)
                 }

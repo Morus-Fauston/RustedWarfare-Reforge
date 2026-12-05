@@ -1,3 +1,9 @@
+v0.8.38 (2026-12-06 01:11)
+  体验优化: 攻坚七席后期混战 AI、战斗视野与客户端渲染热路径：AiSessionHost/WorldObservationBuilder/PlayerObservationProjector 落地轻量权威 AI 直构观测，纯 AI 非渲染步全图 UI 物化归零且严守迷雾隔离与余额零 Map 分配；PlayerObservation.previewConstruction 引入惰性空间格位索引将选址冲突降维至 O(K*F)；AiReachabilityAndGeometry 新增海军 maxSnapRing=16 同拍正向选点缓存并保留精确平局裁决；CombatSimulation/CombatTargetQuery 补齐零敌短路、四角超距剪枝与距离前置；MatchRuleEngine/BlueprintWorkScheduler/SimulationContext 落地视野未跨格零分配快径、修复 advanceUpgrade 无升级单位每步空转 relocate、纯 AI 无蓝图 O(1) 早退与单单位步进能力守卫；BattlefieldOverlayRenderer 合并 drawBlink 与 MECH_FLAME 遍历并消除蓝图虚线嵌套扫描
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.38；新增 EngP026005AiCombatAndVisionPerfTest（5 项，登记入 content-movement-knowledge.json）并校准 EngP022005 岛图步数上限至 300000（零种子与断言削弱）；7 席混战真 GL 复测 4x 稳 4.0006x/60.0 FPS/0 慢帧（frameWork p95 -9.1%/max -14.3%、sim.combat max -40.2%、sim.vision max -40.4%、render.entities -16.3%/-21.0%）、8x 稳 8.0007x/60.0 FPS/0 慢帧；通过全量无头 :core:test（1891 项）/:client:test/:pc:test、quick_test.py --dev-ab（15/15 零漂移）、test_public_check.py（31/31）、双根 workspace_layout.py 及独立非作者代码整审 R02 定向复核 APPROVE
+
+====
+
 v0.8.37 (2026-12-06 00:11)
   体验优化: 攻坚 500 单位绕岛与双向穿插导航/物理热路径：NavigationGuidance 流场缓存升级弹性池（32/64、空闲优先淘汰）与 2-slot 地形缓存无分配 advanceP1Budget 及 pinhole 间隙早退；TacticalTaskDriver 落地大编队 ATTACK_MOVE 前方走廊保流场（延迟置位 tacticalCombatTargetId）与追击 6 步节流；WorldSpatialIndex 新增每层 64x64 占用位图与紧凑直寻址跨步复用 FrozenCellTable；MovementPlanningCoordinator 剪除异组移动 forkCopy 风暴；NarrowPassage 单组同向守卫与惰性窄缝排序扫描、DriverPassageSurvey 去协程零分配状态机；LocomotionModule 复用缩放与开阔水域零分配快径、UnitContact 单遍合并硬/软接触扫桶与 ThreadLocal 退出清零（严格保持 48 步与 hypot/除法 ULP 精度）
   修复: 根治大图记忆迷雾下前锋揭雾反复归零重置未完成流场导致后排大部队饥饿的缺陷（markChangedTerrainDirty 波前外变化保留 intact 波前、波前内按单调截断 cCut 保留上游重推前沿）；校准真 GL 500 单位绕岛/穿插剖面基准为无迷雾并加装全员移动下限断言

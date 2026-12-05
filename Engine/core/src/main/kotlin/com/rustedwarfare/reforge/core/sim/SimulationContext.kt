@@ -1144,13 +1144,15 @@ class SimulationContext internal constructor(
             matchRules.updateConstruction(unit, currentScenario, step)
             if (planT0 != 0L && loopTimers != null) loopTimers[0] += (System.nanoTime() - planT0).coerceAtLeast(0L)
         }
-        buildingWork.advanceAutomatic(unit, currentScenario, step.delta) {
-            checkNotNull(missileTargets).repairCandidates(
-                unit.position.x.toFloat(),
-                unit.position.y.toFloat(),
-                BuildingWork.automaticRange(unit),
-                units,
-            )
+        if (unit.definition.maintenance != null || unit.definition.authoredMaintenance != null || unit.definition.builder != null) {
+            buildingWork.advanceAutomatic(unit, currentScenario, step.delta) {
+                checkNotNull(missileTargets).repairCandidates(
+                    unit.position.x.toFloat(),
+                    unit.position.y.toFloat(),
+                    BuildingWork.automaticRange(unit),
+                    units,
+                )
+            }
         }
         val factoryWork = unit.definition.production != null
         val factoryActionAtHead = factoryWork && matchRules.unitActionHead(unit) != null
@@ -1164,7 +1166,7 @@ class SimulationContext internal constructor(
             matchRules.advanceUpgrade(unit)
             if (unit.autoUpgradeChain.isNotEmpty()) matchRules.advanceAutoUpgradeChain(unit)
         }
-        if (BuildingWork.isReady(unit)) matchRules.advanceIncome(unit, step.delta.toFloat())
+        if (unit.definition.income != null && BuildingWork.isReady(unit)) matchRules.advanceIncome(unit, step.delta.toFloat())
         if (!constructionActivity) {
             tacticalTasks.advanceTacticalTasks(unit, currentScenario, step, candidate, previousRequest, loopTimers)
         }
@@ -1208,38 +1210,40 @@ class SimulationContext internal constructor(
             }
             combat.updatePointDefense(unit, step.delta)
             combat.updateProjectileInterception(unit, currentScenario)
-            if (unit.definition.energy?.dieOnZero != true) WeaponEnergy.advance(unit, step.delta)
-            val queueBeforeAction = if (actionForm.customActions != null) matchRules.unitActionQueue(unit) else emptyList()
-            val actionCompleted = (!factoryWork || factoryActionAtHead) && matchRules.withUnitActionQueue(unit) {
-                CustomUnitActions.advanceQueue(
-                    unit,
-                    currentScenario.unitDefinitions,
-                    step.delta,
-                    steps.current.actionClock,
-                    steps.current,
-                    currentScenario.map,
-                ) { launch, target ->
-                    combat.launchScoutPayload(unit, launch.turretName, target, launch.payloadUnitTypeId)
-                }
-            }
-            if (actionCompleted) pendingEvents += Event("unit-action-completed", unit.unitId)
-            if (actionForm !== unit.definition) {
-                spatialIndex.relocate(unit)
-                if (actionLayerBefore == ContactLayer.SUBMERGED && UnitContact.layer(unit) == ContactLayer.SURFACE) {
-                    val posBeforeDepen = unit.position
-                    if (!BuoyantDepenetration.depenetrateOnSurface(unit, units, spatialIndex, currentScenario.map, buildingTerrain)) {
-                        unit.height = actionHeightBefore
-                        spatialIndex.relocate(unit)
-                        val blocked = Event("movement-blocked", unit.unitId)
-                        if (blocked !in pendingEvents) pendingEvents += blocked
-                    } else if (unit.position != posBeforeDepen) {
-                        combat.expandStepOwnerBounds(unit.ownerPlayerId, unit.position)
+            if (unit.definition.energy?.dieOnZero != true && unit.definition.energy != null) WeaponEnergy.advance(unit, step.delta)
+            if (actionForm.customActions != null) {
+                val queueBeforeAction = matchRules.unitActionQueue(unit)
+                val actionCompleted = (!factoryWork || factoryActionAtHead) && matchRules.withUnitActionQueue(unit) {
+                    CustomUnitActions.advanceQueue(
+                        unit,
+                        currentScenario.unitDefinitions,
+                        step.delta,
+                        steps.current.actionClock,
+                        steps.current,
+                        currentScenario.map,
+                    ) { launch, target ->
+                        combat.launchScoutPayload(unit, launch.turretName, target, launch.payloadUnitTypeId)
                     }
                 }
-                productionLedger = CustomUnitActions.reconcilePostConversion(
-                    unit, actionForm, currentScenario.unitDefinitions, queueBeforeAction, actionCompleted, productionLedger)
+                if (actionCompleted) pendingEvents += Event("unit-action-completed", unit.unitId)
+                if (actionForm !== unit.definition) {
+                    spatialIndex.relocate(unit)
+                    if (actionLayerBefore == ContactLayer.SUBMERGED && UnitContact.layer(unit) == ContactLayer.SURFACE) {
+                        val posBeforeDepen = unit.position
+                        if (!BuoyantDepenetration.depenetrateOnSurface(unit, units, spatialIndex, currentScenario.map, buildingTerrain)) {
+                            unit.height = actionHeightBefore
+                            spatialIndex.relocate(unit)
+                            val blocked = Event("movement-blocked", unit.unitId)
+                            if (blocked !in pendingEvents) pendingEvents += blocked
+                        } else if (unit.position != posBeforeDepen) {
+                            combat.expandStepOwnerBounds(unit.ownerPlayerId, unit.position)
+                        }
+                    }
+                    productionLedger = CustomUnitActions.reconcilePostConversion(
+                        unit, actionForm, currentScenario.unitDefinitions, queueBeforeAction, actionCompleted, productionLedger)
+                }
+                CustomUnitActions.constrain(unit, step.delta, matchRules.unitActionHead(unit))
             }
-            CustomUnitActions.constrain(unit, step.delta, matchRules.unitActionHead(unit))
         }
         val avoidPoseT0 = if (trackAvoid) System.nanoTime() else 0L
         if (unit.definition.blink != null && unit.blinkCooldownUntil > blinkCooldown) {
@@ -1343,21 +1347,23 @@ class SimulationContext internal constructor(
         if (BuildingWork.isReady(unit) && !unit.exhibitionPedestal) {
             combat.advanceWeaponCooldown(unit, step.delta)
             if (!economicBuilding && !factoryWork && !unit.immortalTarget) {
-                matchRules.advanceUpgrade(unit)
+                if (unit.definition.upgrades != null) matchRules.advanceUpgrade(unit)
                 if (unit.autoUpgradeChain.isNotEmpty()) matchRules.advanceAutoUpgradeChain(unit)
             }
             val beforeAutomatic = unit.definition
-            val autoQueueBefore = if (beforeAutomatic.customActions != null) matchRules.unitActionQueue(unit) else emptyList()
-            if (!unit.exhibitionKeepAlive && !unit.immortalTarget && matchRules.withUnitActionQueue(unit) {
-                    CustomUnitActions.advanceAutomatic(unit, currentScenario.unitDefinitions, currentScenario.map, step.delta)
+            if (beforeAutomatic.customActions != null && !unit.exhibitionKeepAlive && !unit.immortalTarget) {
+                val autoQueueBefore = matchRules.unitActionQueue(unit)
+                if (matchRules.withUnitActionQueue(unit) {
+                        CustomUnitActions.advanceAutomatic(unit, currentScenario.unitDefinitions, currentScenario.map, step.delta)
+                    }
+                ) {
+                    if (beforeAutomatic !== unit.definition) {
+                        spatialIndex.relocate(unit)
+                        productionLedger = CustomUnitActions.reconcilePostConversion(
+                            unit, beforeAutomatic, currentScenario.unitDefinitions, autoQueueBefore, false, productionLedger)
+                    }
+                    pendingEvents += Event("unit-action-automatic", unit.unitId)
                 }
-            ) {
-                if (beforeAutomatic !== unit.definition) {
-                    spatialIndex.relocate(unit)
-                    productionLedger = CustomUnitActions.reconcilePostConversion(
-                        unit, beforeAutomatic, currentScenario.unitDefinitions, autoQueueBefore, false, productionLedger)
-                }
-                pendingEvents += Event("unit-action-automatic", unit.unitId)
             }
             combat.regenerateHealth(unit, step.delta.toFloat())
         }

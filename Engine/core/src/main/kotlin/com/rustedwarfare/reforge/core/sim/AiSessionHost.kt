@@ -283,24 +283,22 @@ internal class AiSessionHost(private val context: SimulationContext) {
             list.add(ActiveAiSeatExecution(pid, controller, runController, playerPolicies))
         }
         val seatsToRun = activeSeats ?: return
-        val (sharedBaselineObs, sharedCommitted) = context.observations.captureBaselineForAiControllers()
         context.observations.materializeRetainedSnapshotsBeforeInPlaceMutation()
-        val sharedOwners = context.observations.buildActionResultOwners(sharedBaselineObs, sharedCommitted)
-        val (sharedReclaimed, sharedNativePlacements) = context.observations.buildUnitVisibilityMetadata()
-        // Pre-project every qualifying AI seat's PlayerObservation BEFORE executing any seat's onStep/policy
-        // so immediate actions submitted by an earlier seat (e.g. CancelConstructionAction, attachment offset,
-        // or SurrenderAction) never leak into or tear a later seat's step-start observation.
+        val (sharedEvents, sharedResults, sharedOwners) = context.observations.collectAiBatchEventsAndResults()
+        val (sharedReclaimed, _) = context.observations.buildUnitVisibilityMetadata()
+        // Pre-project every qualifying AI seat's lightweight PlayerObservation directly from authoritative
+        // step state (zero full-map UI Observation materialization) BEFORE executing any seat's onStep/policy
+        // so immediate actions submitted by an earlier seat never leak into or tear a later seat's observation.
         for (seatIdx in 0 until seatsToRun.size) {
             val seat = seatsToRun[seatIdx]
-            seat.baselineObservation = context.observations.observePlayerWithBaseline(
+            seat.baselineObservation = context.observations.observeAiSeatDirectly(
                 world = handle,
                 input = input,
                 playerId = seat.playerId,
-                observation = sharedBaselineObs,
-                committed = sharedCommitted,
-                owners = sharedOwners,
+                rawEvents = sharedEvents,
+                rawActionResults = sharedResults,
+                actionResultOwners = sharedOwners,
                 reclaimedOwners = sharedReclaimed,
-                nativeTransportPlacements = sharedNativePlacements,
             )
         }
         inAiBatchSubmission = true

@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.8.38 (2026-12-06 01:11)
+
+### 体验优化
+
+- **解耦多席 AI 调度与全图 UI 级观测物化**：
+  - `AiSessionHost`、`WorldObservationBuilder` 与 `PlayerObservationProjector` 落地轻量权威 AI 直构观测（`observeAiSeatDirectly` / `observeDirectForAi`），仅按当前待调度 AI 席位的有效视野裁剪并单次构造已脱敏的 `UnitObservation`（严守迷雾隔离与事件/动作结果所有权边界，不污染外部 `cachedObservation`），纯 AI 非渲染步全图 UI 物化降至零并消除无用 `LinkedHashMap` 余额封装；
+  - `PlayerObservation.previewConstruction` 引入按定义校验的惰性空间格位索引（预建可见建筑、排队建造格与己方蓝图格 `Long` 压缩索引），将 AI 选址与建造预览冲突检查由全图线性扫描 $O(K \times U)$ 降维为 $O(K \times F)$ 查表并保持队列替换与建造者隔离语义完全一致；
+  - `AiReachabilityAndGeometry` 新增海军/两栖跨岸目标 `maxSnapRing = 16` 同拍正向选点缓存，同拍多艘战舰瞄准同一沿海目标仅扫一次 `33×33` 格并按各自位置重放精确平局裁决。
+- **收敛后期 60Hz 战斗索敌、视野投影、单单位推进与客户端覆盖层渲染热路径**：
+  - `CombatSimulation.updateNamedWeapons` 补齐零敌方短路与四角超距剪枝，`CombatTargetQuery.nearestEnemyInSpatialIndex` 将低成本平方距离判定前置至视野与防空类型判定之前；
+  - `MatchRuleEngine.prepareAutomaticKnowledge` 为无临时视野且全部单位未跨视野格的步数提供零分配快径，`advanceUpgrade` 修复无升级能力单位每步无条件调用 `spatialIndex.relocate` 的隐藏热开销；`BlueprintWorkScheduler` 对无蓝图纯 AI 局 $O(1)$ 早退；`SimulationContext.advanceSingleUnitInStep` 为维护/收入/能量/自定义动作补齐能力守卫消除每步捕获 lambda 分配；
+  - `BattlefieldOverlayRenderer` 将 `drawBlink` 状态更新与 `MECH_FLAME` 弹道筛选合并进 `drawOverlay` 主循环（独立调用保留回退），`drawTacticalWireframes` 预索引建造者映射消除蓝图虚线 $O(B \times U)$ 嵌套遍历。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言同步升至 `v0.8.38`；新增核心单测 `EngP026005AiCombatAndVisionPerfTest`（5 项，已登记入 `SimulationTest/public/suites/content-movement-knowledge.json`，覆盖 AI 轻量直构零 UI 物化与迷雾隔离、同拍逐字段等价、`previewConstruction` 空间索引等价、海军同拍选点缓存与静止视野/命名武器回归）；校准 `EngP022005DifficultyMatrixAndDeterminismTest` 岛图步数上限至 `300_000L`（实测 `island-204` 于 271,073 步自然完胜，全部原种子与胜率/确定性断言保持不变）；
+- 本机实图 7 席混战真 GL 复测：`4×` 稳跑 `4.0006× / 60.0 FPS / 0 慢帧`，`frameWorkMs p95 8.28 → 7.53 ms (-9.1%) / max 20.49 → 17.56 ms (-14.3%)`，`sim.combat max -40.2%`、`sim.vision max -40.4%`、`render.entities -16.3% / -21.0%`，`8×` 稳跑 `8.0007× / 60.0 FPS / 0 慢帧`；
+- 通过全量无头 `:core:test`（1,891 项）、`:client:test`、`:pc:test`、`quick_test.py --dev-ab`（15/15 零漂移）、`test_public_check.py`（31/31）、双根 `workspace_layout.py` 及独立非作者代码整审 R02 定向复核 `APPROVE`（0 Blocking / 0 Advisory）。
+
+---
+
 ## v0.8.37 (2026-12-06 00:11)
 
 ### 体验优化

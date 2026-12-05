@@ -316,6 +316,87 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         if (unitVisionCache.size > stepRuntime.currentStepState.units.size * 2 + 64) {
             unitVisionCache.keys.retainAll(stepRuntime.currentStepState.units.keys)
         }
+        // Zero-allocation unchanged-vision fast path (`ENG-P026-005`): when no temporary vision is active
+        // and every live unit's quantized vision source matches `prevVisionState.sourcesById` verbatim,
+        // bypass ArrayList/HashMap allocations and `AutomaticVision.projectPreQuantized` completely.
+        val prevById = prevVisionState?.sourcesById
+        if (prevSnapshots != null && prevById != null && state.temporaryVision.isEmpty() &&
+            prevVisionState.geometry == geometry &&
+            prevVisionState.players == input.players &&
+            prevVisionState.sharing == rules.shareAlliedVision
+        ) {
+            var matchedOldCount = 0
+            var anyDiff = false
+            for (unit in stepRuntime.currentStepState.units.values) {
+                if (!unit.alive || unit.carriedBy != null) continue
+                val radius = unit.definition.fogOfWarSightRange
+                if (radius <= 0) continue
+                val xBits = unit.position.x.toRawBits()
+                val yBits = unit.position.y.toRawBits()
+                val cached = unitVisionCache[unit.unitId]
+                val entry: CachedUnitVision
+                val qs = if (cached != null &&
+                    cached.geometry == geometry &&
+                    cached.xBits == xBits &&
+                    cached.yBits == yBits &&
+                    cached.radius == radius &&
+                    cached.owner == unit.ownerPlayerId
+                ) {
+                    entry = cached
+                    cached.quantized
+                } else {
+                    val computed = QuantizedVisionSource.fromCoordinates(
+                        owner = unit.ownerPlayerId,
+                        worldX = unit.position.x,
+                        worldY = unit.position.y,
+                        radiusTiles = radius,
+                        geometry = geometry,
+                    )
+                    if (cached != null) {
+                        cached.owner = unit.ownerPlayerId
+                        cached.xBits = xBits
+                        cached.yBits = yBits
+                        cached.radius = radius
+                        cached.geometry = geometry
+                        cached.quantized = computed
+                        entry = cached
+                    } else {
+                        entry = CachedUnitVision(
+                            sourceKey = "u:${unit.unitId}",
+                            owner = unit.ownerPlayerId,
+                            xBits = xBits,
+                            yBits = yBits,
+                            radius = radius,
+                            geometry = geometry,
+                            quantized = computed,
+                        )
+                        unitVisionCache[unit.unitId] = entry
+                    }
+                    computed
+                }
+                if (qs != null) {
+                    val oldQs = prevById[entry.sourceKey]
+                    if (oldQs == null || (oldQs !== qs && oldQs != qs)) {
+                        anyDiff = true
+                        break
+                    }
+                    matchedOldCount++
+                }
+            }
+            if (!anyDiff && matchedOldCount == prevById.size) {
+                val nextStores = LinkedHashMap<String, PlayerTerrainKnowledge>(input.players.size * 2)
+                try {
+                    for (pi in 0 until input.players.size) {
+                        val id = input.players[pi].playerId
+                        nextStores[id] = oldStores.getValue(id).forkUnchanged(stepRuntime.world).store
+                    }
+                    return AutomaticKnowledgeCommit(nextStores, prevSnapshots, emptyMap(), prevVisionState)
+                } catch (failure: Exception) {
+                    nextStores.values.forEach { it.close() }
+                    throw failure
+                }
+            }
+        }
         val expectedCount = stepRuntime.currentStepState.units.size + state.temporaryVision.size
         val quantized = ArrayList<QuantizedVisionSource>(expectedCount)
         val sourcesById = HashMap<String, QuantizedVisionSource>((expectedCount * 4) / 3 + 4)
@@ -815,9 +896,16 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
     }
 
     fun advanceUpgrade(unit: MutableUnit) {
+        if (unit.definition.upgrades == null) return
         val upgrades = stepRuntime.currentStepState.ordinaryUpgrades ?: return
-        stepRuntime.currentStepState.pendingEvents += applyUpgradeChange(upgrades.advance(unit, checkNotNull(stepRuntime.currentStepState.productionLedger)))
-        stepRuntime.currentStepState.spatialIndex.relocate(unit)
+        val defBefore = unit.definition
+        val events = applyUpgradeChange(upgrades.advance(unit, checkNotNull(stepRuntime.currentStepState.productionLedger)))
+        if (events.isNotEmpty()) {
+            stepRuntime.currentStepState.pendingEvents += events
+        }
+        if (unit.definition !== defBefore) {
+            stepRuntime.currentStepState.spatialIndex.relocate(unit)
+        }
     }
 
     fun applyProduction(action: Action, unit: MutableUnit, typeId: String, nonce: String?): ActionResult {
