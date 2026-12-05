@@ -133,15 +133,17 @@ interface AiCommandSink {
 
 /**
  * Optional per-unit-type skill hook for deciding when an individual unit triggers custom unit
- * actions using strictly fog-filtered [PlayerObservation].
+ * actions using strictly fog-filtered lightweight [PlayerObservation] (purely visual UI fields
+ * such as `projectiles`, `projectileEvents`, `weapons`, and animation `*Pose` records are omitted
+ * per `ADR-022`).
  */
 fun interface UnitSkillPolicy {
     fun decideAction(observation: PlayerObservation, unit: UnitObservation, sink: AiCommandSink)
 }
 
 /**
- * Pluggable seat-level AI controller consuming strictly fog-filtered [PlayerObservation] and
- * submitting ordinary authorized commands through [AiCommandSink].
+ * Pluggable seat-level AI controller consuming strictly fog-filtered lightweight [PlayerObservation]
+ * and submitting ordinary authorized commands through [AiCommandSink].
  */
 interface AiController {
     val id: String
@@ -154,6 +156,12 @@ interface AiController {
      */
     fun shouldRun(stepIndex: Long): Boolean = true
 
+    /**
+     * Seat-level decision callback. Purely visual UI payloads (`projectiles`, `projectileEvents`,
+     * `weapons`, `mechPose`, `waterPose`, `hoverPose`, `flightPose`) are omitted in the lightweight
+     * AI view per `ADR-022`; rely on authoritative gameplay fields (`units`, `unitDefinitions`,
+     * `authorizedTerrain`, `factoryQueues`, `upgradeQueues`, `credits`, `events`, `actionResults`).
+     */
     fun onStep(observation: PlayerObservation, sink: AiCommandSink)
 
     fun onMatchEnd() = Unit

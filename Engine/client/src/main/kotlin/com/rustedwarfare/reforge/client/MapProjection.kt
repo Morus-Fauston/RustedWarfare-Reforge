@@ -228,32 +228,46 @@ class MapProjection(
         applyZoomTowardAnchor(zoom, anchor, uiX, uiY, keepCenter)
     }
 
-    fun panBy(uiDx: Double, uiDy: Double) {
-        if (!uiDx.isFinite() || !uiDy.isFinite()) return
-        cancelSmoothZoom()
-        centerOn(Position(camera.center.x - uiDx / scale, camera.center.y + uiDy / scale))
+    private fun shiftSmoothZoomAnchor(dx: Double, dy: Double) {
+        if (!smoothZoomActive || smoothKeepCenter) return
+        if (dx == 0.0 && dy == 0.0) return
+        // Preserve full clamped camera displacement without clipping to [0, worldWidth/Height] so
+        // overscrollFence edge pans with off-center cursors never rubber-band inward on stepSmoothZoom.
+        smoothAnchorWorld = Position(
+            smoothAnchorWorld.x + dx,
+            smoothAnchorWorld.y + dy,
+        )
     }
 
-    fun centerOn(position: Position) {
+    fun panBy(uiDx: Double, uiDy: Double) {
+        if (!uiDx.isFinite() || !uiDy.isFinite()) return
+        centerOn(Position(camera.center.x - uiDx / scale, camera.center.y + uiDy / scale), cancelZoom = false)
+    }
+
+    fun centerOn(position: Position, cancelZoom: Boolean = false) {
         if (!position.x.isFinite() || !position.y.isFinite()) return
-        cancelSmoothZoom()
-        camera = camera.copy(center = clamp(position, camera.zoom))
+        val prevCenter = camera.center
+        if (cancelZoom) cancelSmoothZoom()
+        val nextCenter = clamp(position, camera.zoom)
+        camera = camera.copy(center = nextCenter)
+        if (!cancelZoom) {
+            shiftSmoothZoomAnchor(nextCenter.x - prevCenter.x, nextCenter.y - prevCenter.y)
+        }
     }
 
     /**
      * Centers [worldPos] at the exact middle of the main visible battlefield area
      * `(mapArea.width - sidebarRightInset) * 0.5, mapArea.height * 0.5`.
      */
-    fun centerBattlefieldOn(worldPos: Position) {
+    fun centerBattlefieldOn(worldPos: Position, cancelZoom: Boolean = false) {
         if (!worldPos.x.isFinite() || !worldPos.y.isFinite()) return
-        cancelSmoothZoom()
         if (!overscrollFenceEnabled || sidebarRightInset <= 0.0) {
-            centerOn(worldPos)
+            centerOn(worldPos, cancelZoom = cancelZoom)
             return
         }
         val clampedX = worldPos.x.coerceIn(0.0, worldWidth)
         val clampedY = worldPos.y.coerceIn(0.0, worldHeight)
-        centerOn(Position(clampedX + (sidebarRightInset * 0.5) / scale, clampedY))
+        centerOn(Position(clampedX + (sidebarRightInset * 0.5) / scale, clampedY), cancelZoom = cancelZoom)
     }
 
     fun restoreCamera(state: MapCamera) {

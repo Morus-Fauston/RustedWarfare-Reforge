@@ -85,6 +85,7 @@ internal object Transport {
         check(passenger.unitId !in state.passengerIds && passenger.producerId == carrier.unitId)
         carrier.transportState = state.copy(passengerIds = immutable(state.passengerIds + passenger.unitId))
         passenger.carriedBy = carrier.unitId
+        passenger.factoryExitPhasing = false
     }
 
     /** Custom dA uses strict excess; normal load admission still checks the incoming cost. */
@@ -386,6 +387,7 @@ internal object Transport {
         val state = checkNotNull(carrier.transportState)
         carrier.transportState = state.copy(passengerIds = immutable(state.passengerIds + passenger.unitId))
         passenger.carriedBy = carrier.unitId
+        passenger.factoryExitPhasing = false
         finishOrder(actor)
         return TransportChange(event = Event("unit-loaded", carrier.unitId), boardedUnitId = passenger.unitId)
     }

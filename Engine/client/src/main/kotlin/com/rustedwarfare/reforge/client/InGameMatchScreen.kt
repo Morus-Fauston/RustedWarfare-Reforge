@@ -443,6 +443,14 @@ internal class InGameMatchScreen(
                     false
                 }
             },
+            cameraActive = {
+                !isHostPaused() && session != null && !hudMenuOpen && !inMatchSettingsOpen &&
+                    !settlementOverlay.blocksBattlefieldInput
+            },
+            onPartialShortFunds = {
+                hudEvents.pushWarning(UiStrings.get("noFunds"))
+                onHudDirty()
+            },
             onAudioCue = { cue -> uiAudio.play(cue) },
             onOrderAttackCue = { uiAudio.playOrderAttackAlternating() },
         )
@@ -584,7 +592,7 @@ internal class InGameMatchScreen(
                         HudQueueKind.UPGRADE -> {
                             val key = slot.upgradeActionKey
                             if (key != null) {
-                                active.cancelUpgrade(key)
+                                active.cancelUpgrade(key, singleUnitOnly = true)
                                 uiAudio.play(ClientUiSoundCue.UI_QUEUE_REMOVE)
                                 onHudDirty()
                             }
@@ -635,7 +643,9 @@ internal class InGameMatchScreen(
             addListener(object : InputListener() {
                 private var owned = false
                 private fun locate(x: Float, y: Float, dragging: Boolean) {
-                    if (isHostPaused() || stage.keyboardFocus is TextField || settlementOverlay.blocksBattlefieldInput) return
+                    if (isHostPaused() || hudMenuOpen || inMatchSettingsOpen ||
+                        stage.keyboardFocus is TextField || settlementOverlay.blocksBattlefieldInput
+                    ) return
                     val g = graphics ?: return
                     val areaRect = g.minimap.area
                     val target = g.minimap.locate(areaRect.left + x, areaRect.bottom + y, dragging) ?: return
@@ -664,8 +674,20 @@ internal class InGameMatchScreen(
                 override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
                     if (owned && pointer == 0) locate(x, y, true)
                 }
-                override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) { owned = false }
-                override fun scrolled(event: InputEvent, x: Float, y: Float, amountX: Float, amountY: Float) = true
+                override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
+                    owned = false
+                    if ((x < 0f || x > width || y < 0f || y > height) && stage.scrollFocus === this@apply) {
+                        stage.scrollFocus = null
+                    }
+                }
+                override fun scrolled(event: InputEvent, x: Float, y: Float, amountX: Float, amountY: Float): Boolean {
+                    if (!isHostPaused() && !hudMenuOpen && !inMatchSettingsOpen &&
+                        stage.keyboardFocus !is TextField && !settlementOverlay.blocksBattlefieldInput
+                    ) {
+                        mapInput.scrollMainBattlefieldCenter(amountY)
+                    }
+                    return true
+                }
             })
         }.also(stage::addActor)
 
@@ -898,6 +920,7 @@ internal class InGameMatchScreen(
                 scenario, generationEvidence, effectiveOptions,
                 generation = generation, cameraCues = cameraCues,
                 singleSelectionButtons = loaded.contentPack?.singleSelectionButtons.orEmpty(),
+                catalogAutoDrive = loaded.catalogEntry,
             )
             pendingSession.prewarmNavigationTerrains()
             if (touchControls && pendingSession.options.cameraJoystickEnabled) {
@@ -1070,6 +1093,7 @@ internal class InGameMatchScreen(
                 closeCommandConsole(generation)
                 cancelInput(generation)
             },
+            onCameraPanned = { mapInput.refreshDragOverlayAfterCameraChange() },
             onHudDirty = onHudDirty,
         )
 
@@ -1101,7 +1125,9 @@ internal class InGameMatchScreen(
         batch.projectionMatrix = battlefieldCamera.combined
         shapes.projectionMatrix = battlefieldCamera.combined
         if (g.projection.hasPendingSmoothZoom) {
-            g.projection.stepSmoothZoom(Gdx.graphics.deltaTime.toDouble())
+            if (g.projection.stepSmoothZoom(Gdx.graphics.deltaTime.toDouble())) {
+                mapInput.refreshDragOverlayAfterCameraChange()
+            }
         }
         val altHeld = Gdx.input != null &&
             (Gdx.input.isKeyPressed(Input.Keys.ALT_LEFT) || Gdx.input.isKeyPressed(Input.Keys.ALT_RIGHT))
@@ -1745,7 +1771,7 @@ internal class InGameMatchScreen(
         if (messageFeedOverlay.hit(point.x, point.y, true) != null) return false
         if (settlementOverlay.hit(point.x, point.y, true) != null) return false
         val hit = stage.hit(point.x, point.y, true)
-        return hit == null || hit === stage.root
+        return hit == null || hit === stage.root || hudOverlay.isPauseOnlyScrimActor(hit)
     }
 
     companion object {

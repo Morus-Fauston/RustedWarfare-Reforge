@@ -96,9 +96,6 @@
     "canDive": true,
     "surfaceHeight": 1.0,
     "submergedHeight": -8.0,
-    "submergedSpeed": 0.45,
-    "collisionShape": "capsule",
-    "collisionLength": 40,
-    "collisionWidth": 12
+    "submergedSpeed": 0.45
   }
 }

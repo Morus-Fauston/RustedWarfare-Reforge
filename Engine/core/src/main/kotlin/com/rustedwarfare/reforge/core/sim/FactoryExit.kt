@@ -242,7 +242,7 @@ internal object FactoryExit {
             if (!fac.alive || fac.reclaimed || fac.carriedBy != null) continue
             val building = fac.definition.building ?: continue
             val production = fac.definition.production ?: continue
-            if (production.exitProfile == FactoryExitProfile.NATIVE_SEA) continue
+            val isNativeSea = production.exitProfile == FactoryExitProfile.NATIVE_SEA
 
             val facCells = buildingTerrain.footprintCells(map, fac.position, building.footprint, building.anchor)
             if (facCells.isEmpty()) continue
@@ -308,6 +308,13 @@ internal object FactoryExit {
                 val maxSpeed = UnitLocomotion.effectiveMaximumSpeed(u, movement)
                 if (maxSpeed <= 0.0) continue
                 val overlapsFac = CapsuleGeometry.overlapsAxisAlignedRect(shape, u.position, u.heading, west, east, north, south)
+                // For sea factories, only resolve post-exit apron residual overlap (never disturb nominal sea dock choreography).
+                if (isNativeSea && (overlapsFac || !u.centrifugalEjecting)) continue
+                // Units actively driving out under one-way factory-exit phasing do not need centrifugal hijacking;
+                // only eject phasing units that were stopped or genuinely stalled inside.
+                if (u.factoryExitPhasing && overlapsFac && u.moveTarget != null &&
+                    u.stalledRouteTicks < 2L && u.terrainCorrectionTime < 2.0
+                ) continue
                 // Outside the factory footprint, ONLY separate residual overlap for units actively emerging
                 // from centrifugal ejection OR genuinely stalled in contact in the doorway apron (never
                 // perturb normally-exited units that merely graze a passing peer for 1 tick with zero stall).
@@ -330,6 +337,7 @@ internal object FactoryExit {
                     if (other !== u && other.alive && !other.reclaimed &&
                         other.carriedBy == null && other.attachment == null &&
                         other.definition.building == null && other.birthRemaining == 0f &&
+                        (overlapsFac || !other.factoryExitPhasing) &&
                         UnitContact.layer(other) == uLayer &&
                         UnitContact.posesOverlap(shape, u.position, u.heading, other.definition.movementCollision, other.position, other.heading)
                     ) {
@@ -399,8 +407,30 @@ internal object FactoryExit {
                 if (!overlapsFac) {
                     val rLen = hypot(repX, repY)
                     if (rLen > 1e-6) {
-                        baseDirX = repX / rLen
-                        baseDirY = repY / rLen
+                        var ox = repX / rLen
+                        var oy = repY / rLen
+                        // Never steer an apron unit back toward its producer footprint center when
+                        // separating from a doorway blocker positioned outside the exit mouth:
+                        // remove the inward component along (rx, ry) while keeping the full tangential separation.
+                        if (dist > 1e-6) {
+                            val outX = rx / dist
+                            val outY = ry / dist
+                            val inwardDot = ox * outX + oy * outY
+                            if (inwardDot < 0.0) {
+                                ox = ox - inwardDot * outX + outX * 0.15
+                                oy = oy - inwardDot * outY + outY * 0.15
+                                val bLen = hypot(ox, oy)
+                                if (bLen > 1e-6) {
+                                    ox /= bLen
+                                    oy /= bLen
+                                } else {
+                                    val a = CENTRIFUGAL_FAN_ANGLES[unitSeed % CENTRIFUGAL_FAN_ANGLES.size]
+                                    ox = sin(a); oy = cos(a)
+                                }
+                            }
+                        }
+                        baseDirX = ox
+                        baseDirY = oy
                     } else if (dist > 1e-6) {
                         baseDirX = rx / dist
                         baseDirY = ry / dist
@@ -454,6 +484,7 @@ internal object FactoryExit {
                         // inside the core (dist < 8.0) allow full-360° probes so walled-in units can still escape north.
                         if (overlapsFac && dist >= 8.0 && rot != 0.0 && candDist < dist - 0.5) continue
                         if (!MapBounds.containsHull(map, cand, u.heading, shape)) continue
+                        if (!overlapsFac && CapsuleGeometry.overlapsAxisAlignedRect(shape, cand, u.heading, west, east, north, south)) continue
                         if (!canSweepTo(shape, u.position, cand, u.heading, leavingGrid)) continue
                         if (!UnitAttachments.containsAdjustedSlots(units, u, map, cand)) continue
 
@@ -465,9 +496,10 @@ internal object FactoryExit {
                             cand.x - peerScanR, cand.x + peerScanR,
                             cand.y - peerScanR, cand.y + peerScanR,
                         ) { other ->
+                            val ignoreOtherPhasing = other.factoryExitPhasing && (!overlapsFac || other.moveTarget != null)
                             if (other !== u && other.alive && !other.reclaimed &&
                                 other.carriedBy == null && other.attachment == null &&
-                                other.definition.building == null && UnitContact.layer(other) == uLayer &&
+                                other.definition.building == null && !ignoreOtherPhasing && UnitContact.layer(other) == uLayer &&
                                 UnitContact.posesOverlap(shape, cand, u.heading, other.definition.movementCollision, other.position, other.heading)
                             ) {
                                 val wasAlreadyOverlapping = UnitContact.posesOverlap(
@@ -482,8 +514,15 @@ internal object FactoryExit {
                                     val prevPeerDist = hypot(u.position.x - other.position.x, u.position.y - other.position.y)
                                     val nextPeerDist = hypot(cand.x - other.position.x, cand.y - other.position.y)
                                     if (!overlapsFac) {
-                                        // Apron residual pair separation: strictly require pairwise separation increase
-                                        if (nextPeerDist <= prevPeerDist + 1e-6) {
+                                        val otherDist = hypot(other.position.x - cx, other.position.y - cy)
+                                        if (otherDist >= dist - 1.0 &&
+                                            displacedBlockers?.contains(other.unitId) != true &&
+                                            canDisplace(other)
+                                        ) {
+                                            // Outer doorway blocker overlapped upon exiting factory phasing: push it radially outward too.
+                                            newBlockers.add(other)
+                                        } else if (nextPeerDist <= prevPeerDist + 1e-6) {
+                                            // Apron residual pair separation: strictly require pairwise separation increase.
                                             blockedByNonDisplaceable = true
                                             return@forEachInBoundsUnordered true
                                         }
@@ -514,6 +553,9 @@ internal object FactoryExit {
                         if (newBlockers.isEmpty()) {
                             u.position = cand
                             u.centrifugalEjecting = true
+                            if (u.factoryExitPhasing) {
+                                BuildingOverlapEscape.refreshFactoryExitPhasing(map, buildingTerrain, units, u)
+                            }
                             if (u.nav.consecutiveContactRollbacks != 0 || u.nav.startFloorBackoffUntilStep != 0L) {
                                 u.nav = u.nav.copy(consecutiveContactRollbacks = 0, startFloorBackoffUntilStep = 0L)
                             }
@@ -558,7 +600,7 @@ internal object FactoryExit {
                             ) { nextPeer ->
                                 if (nextPeer.unitId !in waveSet && nextPeer.alive && !nextPeer.reclaimed &&
                                     nextPeer.carriedBy == null && nextPeer.attachment == null &&
-                                    nextPeer.definition.building == null && UnitContact.layer(nextPeer) == uLayer &&
+                                    nextPeer.definition.building == null && !nextPeer.factoryExitPhasing && UnitContact.layer(nextPeer) == uLayer &&
                                     UnitContact.posesOverlap(curShape, probePos, cur.heading, nextPeer.definition.movementCollision, nextPeer.position, nextPeer.heading) &&
                                     !UnitContact.posesOverlap(curShape, cur.position, cur.heading, nextPeer.definition.movementCollision, nextPeer.position, nextPeer.heading)
                                 ) {
@@ -616,7 +658,15 @@ internal object FactoryExit {
                                 if (!MapBounds.containsHull(map, bCand, b.heading, bShape)) continue
                                 if (!canSweepTo(bShape, b.position, bCand, b.heading, bGrid)) continue
                                 if (!UnitAttachments.containsAdjustedSlots(units, b, map, bCand)) continue
-                                if (UnitContact.posesOverlap(shape, cand, u.heading, bShape, bCand, b.heading)) continue
+                                if (UnitContact.posesOverlap(shape, cand, u.heading, bShape, bCand, b.heading)) {
+                                    val wasAlreadyOverlappingU = UnitContact.posesOverlap(
+                                        shape, u.position, u.heading, bShape, b.position, b.heading,
+                                    )
+                                    if (!wasAlreadyOverlappingU) continue
+                                    val prevDistUB = hypot(b.position.x - u.position.x, b.position.y - u.position.y)
+                                    val nextDistUB = hypot(bCand.x - cand.x, bCand.y - cand.y)
+                                    if (nextDistUB <= prevDistUB + 1e-6) continue
+                                }
                                 var hitsOther = false
                                 val bScan = bShape.boundingRadius + 56.0
                                 spatialIndex.forEachInBoundsUnordered(
@@ -626,7 +676,7 @@ internal object FactoryExit {
                                 ) { third ->
                                     if (third !== u && third !== b && third.alive && !third.reclaimed &&
                                         third.carriedBy == null && third.attachment == null &&
-                                        third.definition.building == null && UnitContact.layer(third) == uLayer
+                                        third.definition.building == null && !third.factoryExitPhasing && UnitContact.layer(third) == uLayer
                                     ) {
                                         val thirdPos = plannedPos[third.unitId] ?: third.position
                                         if (UnitContact.posesOverlap(bShape, bCand, b.heading, third.definition.movementCollision, thirdPos, third.heading)) {
@@ -675,6 +725,9 @@ internal object FactoryExit {
                             }
                             u.position = cand
                             u.centrifugalEjecting = true
+                            if (u.factoryExitPhasing) {
+                                BuildingOverlapEscape.refreshFactoryExitPhasing(map, buildingTerrain, units, u)
+                            }
                             if (u.nav.consecutiveContactRollbacks != 0 || u.nav.startFloorBackoffUntilStep != 0L) {
                                 u.nav = u.nav.copy(consecutiveContactRollbacks = 0, startFloorBackoffUntilStep = 0L)
                             }

@@ -402,11 +402,37 @@ class EngP024009SpectatorFeelAndAndroidKbMouseTest {
         assertTrue(abs(map.x(worldBefore.x) - uiCursorX) < 1.5, "Anchored world point must stay locked under cursor")
         assertTrue(abs(map.y(worldBefore.y) - uiCursorY) < 1.5)
 
-        // panBy immediately cancels pending smooth zoom
+        // ENG-P026-002: panBy keeps pending smooth zoom active and shifts its world anchor orthogonally (zero rubber-band)
+        map.restoreCamera(MapCamera(Position(1000.0, 1000.0), zoom = 2.0))
+        map.requestSmoothZoomAt(uiCursorX, uiCursorY, scroll = -3.0)
+        var baseSteps = 0
+        while (map.hasPendingSmoothZoom && baseSteps < 80) {
+            map.stepSmoothZoom(1.0 / 60.0)
+            baseSteps++
+        }
+        val zoomOnlyCenter = map.camera.center
+        val zoomOnlyFinalZoom = map.camera.zoom
+
+        map.restoreCamera(MapCamera(Position(1000.0, 1000.0), zoom = 2.0))
         map.requestSmoothZoomAt(uiCursorX, uiCursorY, scroll = -3.0)
         assertTrue(map.hasPendingSmoothZoom)
-        map.panBy(12.0, 0.0)
-        assertFalse(map.hasPendingSmoothZoom)
+        val centerBeforePan = map.camera.center
+        map.panBy(-48.0, 0.0)
+        assertTrue(map.hasPendingSmoothZoom, "panBy must preserve pending smooth zoom")
+        val panDeltaWorldX = map.camera.center.x - centerBeforePan.x
+        assertTrue(panDeltaWorldX > 0.0, "panBy(-48, 0) must move camera center right")
+        var panZoomSteps = 0
+        while (map.hasPendingSmoothZoom && panZoomSteps < 80) {
+            map.stepSmoothZoom(1.0 / 60.0)
+            panZoomSteps++
+        }
+        assertFalse(map.hasPendingSmoothZoom, "Smooth zoom must finish cleanly after concurrent pan")
+        assertTrue(abs(map.camera.zoom - zoomOnlyFinalZoom) < 1e-4, "Smooth zoom target must be reached identically despite panBy")
+        assertTrue(
+            abs(map.camera.center.x - (zoomOnlyCenter.x + panDeltaWorldX)) < 1e-3,
+            "Final camera X must equal zoom-only center + pan delta with zero rubber-band " +
+                "(expected=${zoomOnlyCenter.x + panDeltaWorldX}, actual=${map.camera.center.x})",
+        )
 
         // SandboxInput.scrolled falls back to liveScreenPointerProvider when pointerPosition == null
         val pack = loadPhaseSevenPack()

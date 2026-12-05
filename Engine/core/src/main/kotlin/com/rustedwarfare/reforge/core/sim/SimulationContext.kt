@@ -791,7 +791,7 @@ class SimulationContext internal constructor(
                     }
                 }
                 if (trafficSeparationEnabled && candidate.state.pendingFlowStart.isNotEmpty()) {
-                    var fastStartedAny = false
+                    var fastStartedUnits: ArrayList<MutableUnit>? = null
                     val pendingIds = candidate.state.pendingFlowStart.toList()
                     for (uid in pendingIds) {
                         val u = units[uid]
@@ -854,7 +854,8 @@ class SimulationContext internal constructor(
                             )
                             candidate.state.landingOccupancy.update(u)
                             pendingEvents += Event("movement-started", u.unitId)
-                            fastStartedAny = true
+                            val started = fastStartedUnits ?: ArrayList<MutableUnit>(16).also { fastStartedUnits = it }
+                            started.add(u)
                         } else if (candidate.state.flowFields.isUnreachableInCompletedField(u, uTerrain)) {
                             candidate.state.pendingFlowStart.remove(uid)
                             candidate.state.movePlanning.enqueue(
@@ -866,13 +867,14 @@ class SimulationContext internal constructor(
                             )
                         }
                     }
-                    if (fastStartedAny) {
+                    val startedList = fastStartedUnits
+                    if (startedList != null) {
                         if (prof != null) {
                             val now = System.nanoTime()
                             prof.addNanos(SimHotspotStage.NAV_FLOW, now - phaseMark)
                             phaseMark = now
                         }
-                        spatialIndex.beginStep(canDisplace = ::canDisplaceInContact)
+                        spatialIndex.refreshFrozenUnits(startedList, canDisplace = ::canDisplaceInContact)
                         if (prof != null) {
                             val now = System.nanoTime()
                             prof.addNanos(SimHotspotStage.SIM_CONTACT, now - phaseMark)
@@ -1031,6 +1033,7 @@ class SimulationContext internal constructor(
             combat.processDeath(unit)
         }
         if (!unit.alive) {
+            unit.factoryExitPhasing = false
             AmphibiousJetMotion.advanceCorpse(unit, currentScenario.map, step.delta)
             WaterBody.advanceCorpse(unit, currentScenario.map, step.delta)
             HoverMotion.advanceCorpse(unit, currentScenario.map, step.delta)
@@ -1048,7 +1051,13 @@ class SimulationContext internal constructor(
             AaBeamGunship.advanceCorpse(unit, currentScenario.map, step.delta)
             return
         }
-        if (unit.carriedBy != null) return
+        if (unit.carriedBy != null) {
+            unit.factoryExitPhasing = false
+            return
+        }
+        if (unit.factoryExitPhasing) {
+            BuildingOverlapEscape.refreshFactoryExitPhasing(currentScenario.map, steps.current.buildingTerrain, units, unit)
+        }
         val hBeforeFall = unit.height
         UnitAttachments.advanceOpeningFall(unit, step.delta.toFloat())
         if (unit.height != hBeforeFall) spatialIndex.relocate(unit)
@@ -1127,20 +1136,25 @@ class SimulationContext internal constructor(
                 }
             }
         }
-        if (unit.carriedBy != null) return
+        if (unit.carriedBy != null) {
+            unit.factoryExitPhasing = false
+            return
+        }
         unit.snapshotDispatchWindow()
         if ((unit.definition.builder != null || unit.definition.maintenance != null) && BuildingWork.isReady(unit)) {
             val planT0 = if (loopTimers != null && constructionActivity) System.nanoTime() else 0L
             matchRules.updateConstruction(unit, currentScenario, step)
             if (planT0 != 0L && loopTimers != null) loopTimers[0] += (System.nanoTime() - planT0).coerceAtLeast(0L)
         }
-        buildingWork.advanceAutomatic(unit, currentScenario, step.delta) {
-            checkNotNull(missileTargets).repairCandidates(
-                unit.position.x.toFloat(),
-                unit.position.y.toFloat(),
-                BuildingWork.automaticRange(unit),
-                units,
-            )
+        if (unit.definition.maintenance != null || unit.definition.authoredMaintenance != null || unit.definition.builder != null) {
+            buildingWork.advanceAutomatic(unit, currentScenario, step.delta) {
+                checkNotNull(missileTargets).repairCandidates(
+                    unit.position.x.toFloat(),
+                    unit.position.y.toFloat(),
+                    BuildingWork.automaticRange(unit),
+                    units,
+                )
+            }
         }
         val factoryWork = unit.definition.production != null
         val factoryActionAtHead = factoryWork && matchRules.unitActionHead(unit) != null
@@ -1154,7 +1168,7 @@ class SimulationContext internal constructor(
             matchRules.advanceUpgrade(unit)
             if (unit.autoUpgradeChain.isNotEmpty()) matchRules.advanceAutoUpgradeChain(unit)
         }
-        if (BuildingWork.isReady(unit)) matchRules.advanceIncome(unit, step.delta.toFloat())
+        if (unit.definition.income != null && BuildingWork.isReady(unit)) matchRules.advanceIncome(unit, step.delta.toFloat())
         if (!constructionActivity) {
             tacticalTasks.advanceTacticalTasks(unit, currentScenario, step, candidate, previousRequest, loopTimers)
         }
@@ -1198,38 +1212,40 @@ class SimulationContext internal constructor(
             }
             combat.updatePointDefense(unit, step.delta)
             combat.updateProjectileInterception(unit, currentScenario)
-            if (unit.definition.energy?.dieOnZero != true) WeaponEnergy.advance(unit, step.delta)
-            val queueBeforeAction = if (actionForm.customActions != null) matchRules.unitActionQueue(unit) else emptyList()
-            val actionCompleted = (!factoryWork || factoryActionAtHead) && matchRules.withUnitActionQueue(unit) {
-                CustomUnitActions.advanceQueue(
-                    unit,
-                    currentScenario.unitDefinitions,
-                    step.delta,
-                    steps.current.actionClock,
-                    steps.current,
-                    currentScenario.map,
-                ) { launch, target ->
-                    combat.launchScoutPayload(unit, launch.turretName, target, launch.payloadUnitTypeId)
-                }
-            }
-            if (actionCompleted) pendingEvents += Event("unit-action-completed", unit.unitId)
-            if (actionForm !== unit.definition) {
-                spatialIndex.relocate(unit)
-                if (actionLayerBefore == ContactLayer.SUBMERGED && UnitContact.layer(unit) == ContactLayer.SURFACE) {
-                    val posBeforeDepen = unit.position
-                    if (!BuoyantDepenetration.depenetrateOnSurface(unit, units, spatialIndex, currentScenario.map, buildingTerrain)) {
-                        unit.height = actionHeightBefore
-                        spatialIndex.relocate(unit)
-                        val blocked = Event("movement-blocked", unit.unitId)
-                        if (blocked !in pendingEvents) pendingEvents += blocked
-                    } else if (unit.position != posBeforeDepen) {
-                        combat.expandStepOwnerBounds(unit.ownerPlayerId, unit.position)
+            if (unit.definition.energy?.dieOnZero != true && unit.definition.energy != null) WeaponEnergy.advance(unit, step.delta)
+            if (actionForm.customActions != null) {
+                val queueBeforeAction = matchRules.unitActionQueue(unit)
+                val actionCompleted = (!factoryWork || factoryActionAtHead) && matchRules.withUnitActionQueue(unit) {
+                    CustomUnitActions.advanceQueue(
+                        unit,
+                        currentScenario.unitDefinitions,
+                        step.delta,
+                        steps.current.actionClock,
+                        steps.current,
+                        currentScenario.map,
+                    ) { launch, target ->
+                        combat.launchScoutPayload(unit, launch.turretName, target, launch.payloadUnitTypeId)
                     }
                 }
-                productionLedger = CustomUnitActions.reconcilePostConversion(
-                    unit, actionForm, currentScenario.unitDefinitions, queueBeforeAction, actionCompleted, productionLedger)
+                if (actionCompleted) pendingEvents += Event("unit-action-completed", unit.unitId)
+                if (actionForm !== unit.definition) {
+                    spatialIndex.relocate(unit)
+                    if (actionLayerBefore == ContactLayer.SUBMERGED && UnitContact.layer(unit) == ContactLayer.SURFACE) {
+                        val posBeforeDepen = unit.position
+                        if (!BuoyantDepenetration.depenetrateOnSurface(unit, units, spatialIndex, currentScenario.map, buildingTerrain)) {
+                            unit.height = actionHeightBefore
+                            spatialIndex.relocate(unit)
+                            val blocked = Event("movement-blocked", unit.unitId)
+                            if (blocked !in pendingEvents) pendingEvents += blocked
+                        } else if (unit.position != posBeforeDepen) {
+                            combat.expandStepOwnerBounds(unit.ownerPlayerId, unit.position)
+                        }
+                    }
+                    productionLedger = CustomUnitActions.reconcilePostConversion(
+                        unit, actionForm, currentScenario.unitDefinitions, queueBeforeAction, actionCompleted, productionLedger)
+                }
+                CustomUnitActions.constrain(unit, step.delta, matchRules.unitActionHead(unit))
             }
-            CustomUnitActions.constrain(unit, step.delta, matchRules.unitActionHead(unit))
         }
         val avoidPoseT0 = if (trackAvoid) System.nanoTime() else 0L
         if (unit.definition.blink != null && unit.blinkCooldownUntil > blinkCooldown) {
@@ -1260,6 +1276,9 @@ class SimulationContext internal constructor(
     ) {
         val prevPoseUnit = activePoseUnit
         val prevPoseScenario = activePoseScenario
+        val posBeforePose = unit.position
+        val heightBeforePose = unit.height
+        val carriedBeforePose = unit.carriedBy
         activePoseUnit = unit
         activePoseScenario = currentScenario
         try {
@@ -1318,7 +1337,9 @@ class SimulationContext internal constructor(
             activePoseUnit = prevPoseUnit
             activePoseScenario = prevPoseScenario
         }
-        spatialIndex.relocate(unit)
+        if (unit.position != posBeforePose || unit.height != heightBeforePose || unit.carriedBy != carriedBeforePose) {
+            spatialIndex.relocate(unit)
+        }
         if (!unit.exhibitionPedestal) {
             MechGait.advance(unit, step.delta)
             MechMotion.requireFinitePose(unit)
@@ -1328,21 +1349,23 @@ class SimulationContext internal constructor(
         if (BuildingWork.isReady(unit) && !unit.exhibitionPedestal) {
             combat.advanceWeaponCooldown(unit, step.delta)
             if (!economicBuilding && !factoryWork && !unit.immortalTarget) {
-                matchRules.advanceUpgrade(unit)
+                if (unit.definition.upgrades != null) matchRules.advanceUpgrade(unit)
                 if (unit.autoUpgradeChain.isNotEmpty()) matchRules.advanceAutoUpgradeChain(unit)
             }
             val beforeAutomatic = unit.definition
-            val autoQueueBefore = if (beforeAutomatic.customActions != null) matchRules.unitActionQueue(unit) else emptyList()
-            if (!unit.exhibitionKeepAlive && !unit.immortalTarget && matchRules.withUnitActionQueue(unit) {
-                    CustomUnitActions.advanceAutomatic(unit, currentScenario.unitDefinitions, currentScenario.map, step.delta)
+            if (beforeAutomatic.customActions != null && !unit.exhibitionKeepAlive && !unit.immortalTarget) {
+                val autoQueueBefore = matchRules.unitActionQueue(unit)
+                if (matchRules.withUnitActionQueue(unit) {
+                        CustomUnitActions.advanceAutomatic(unit, currentScenario.unitDefinitions, currentScenario.map, step.delta)
+                    }
+                ) {
+                    if (beforeAutomatic !== unit.definition) {
+                        spatialIndex.relocate(unit)
+                        productionLedger = CustomUnitActions.reconcilePostConversion(
+                            unit, beforeAutomatic, currentScenario.unitDefinitions, autoQueueBefore, false, productionLedger)
+                    }
+                    pendingEvents += Event("unit-action-automatic", unit.unitId)
                 }
-            ) {
-                if (beforeAutomatic !== unit.definition) {
-                    spatialIndex.relocate(unit)
-                    productionLedger = CustomUnitActions.reconcilePostConversion(
-                        unit, beforeAutomatic, currentScenario.unitDefinitions, autoQueueBefore, false, productionLedger)
-                }
-                pendingEvents += Event("unit-action-automatic", unit.unitId)
             }
             combat.regenerateHealth(unit, step.delta.toFloat())
         }

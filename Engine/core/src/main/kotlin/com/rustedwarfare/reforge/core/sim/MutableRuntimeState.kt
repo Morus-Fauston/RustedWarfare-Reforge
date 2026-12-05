@@ -240,7 +240,7 @@ internal data class MutableUnit(
     val objectId: Long? = null,
     val updateKey: String = unitId,
     var birthRemaining: Float = 0f,
-    /** Packed per-unit boolean state flags (`bodyReversing`, `overLiquid`, `deathPending`, `holdPosition`, `centrifugalEjecting`). */
+    /** Packed per-unit boolean state flags (`bodyReversing`, `overLiquid`, `deathPending`, `holdPosition`, `centrifugalEjecting`, `factoryExitPhasing`). */
     var stateFlags: Int = 0,
     /** Custom instance j; retained when the normal locomotion-aim gate is closed. */
     var terrainSpeedMultiplier: Double = 1.0,
@@ -314,6 +314,17 @@ internal data class MutableUnit(
         get() = (stateFlags and FLAG_CENTRIFUGAL_EJECTING) != 0
         set(value) {
             stateFlags = if (value) stateFlags or FLAG_CENTRIFUGAL_EJECTING else stateFlags and FLAG_CENTRIFUGAL_EJECTING.inv()
+        }
+
+    /**
+     * One-way factory-exit phasing state (ADR-006 / ADR-022 / ENG-P026-001):
+     * Set exclusively at birth inside a stationary production building footprint; permanently cleared
+     * once the unit's collision hull clears its producer footprint (or producer/unit dies or is carried).
+     */
+    var factoryExitPhasing: Boolean
+        get() = (stateFlags and FLAG_FACTORY_EXIT_PHASING) != 0
+        set(value) {
+            stateFlags = if (value) stateFlags or FLAG_FACTORY_EXIT_PHASING else stateFlags and FLAG_FACTORY_EXIT_PHASING.inv()
         }
 
     private fun ensureSubmersible(): SubmersibleRuntime {
@@ -468,6 +479,7 @@ internal data class MutableUnit(
         const val FLAG_DEATH_PENDING: Int = 1 shl 2
         const val FLAG_HOLD_POSITION: Int = 1 shl 3
         const val FLAG_CENTRIFUGAL_EJECTING: Int = 1 shl 4
+        const val FLAG_FACTORY_EXIT_PHASING: Int = 1 shl 5
     }
 
     var submarineSurfaceIntent: Boolean

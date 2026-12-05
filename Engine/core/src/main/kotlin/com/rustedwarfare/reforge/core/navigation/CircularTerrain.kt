@@ -24,8 +24,7 @@ internal class CircularTerrain(
         }
         val bFrac = minOf(edge(start.x, dx, map.width), edge(start.y, dy, map.height))
         if (bFrac < 1.0 && (start.x + bFrac * dx != end.x || start.y + bFrac * dy != end.y)) return false
-        val length = hypot(dx, dy)
-        if (length == 0.0) return true
+        if (dx == 0.0 && dy == 0.0) return true
         val rounding = 4.0 * Math.ulp(maxOf(map.width, map.height, radius))
         val reach = radius - rounding
         if (reach <= 0.0) return true
@@ -35,8 +34,10 @@ internal class CircularTerrain(
         val maxX = maxOf(start.x, end.x) + radius
         val minY = minOf(start.y, end.y) - radius
         val maxY = maxOf(start.y, end.y) + radius
-        // O(words) open-interior bitmask fast path: zero cell scans when bounding box has no blocked tiles
+        // O(words) open-interior bitmask fast path: zero cell scans and zero hypot() when bounding box has no blocked tiles
         if (!map.anyBlockedPrim(minX, maxX, minY, maxY, ALWAYS_TRUE_CELL)) return true
+        val length = hypot(dx, dy)
+        if (length == 0.0) return true
         val drift = Position(dx, dy)
         val firstCol = kotlin.math.floor(minX / tw).toInt().coerceIn(0, map.columns - 1)
         val lastCol = kotlin.math.floor(maxX / tw).toInt().coerceIn(0, map.columns - 1)
@@ -144,9 +145,8 @@ internal class CircularTerrain(
         }
         var fraction = minOf(edge(start.x, dx, map.width), edge(start.y, dy, map.height))
         if (fraction == 0.0) return start
-        val far = Position(start.x + fraction * dx, start.y + fraction * dy)
-        val length = hypot(dx, dy)
-        if (length == 0.0) return end
+        val far = if (fraction == 1.0) end else Position(start.x + fraction * dx, start.y + fraction * dy)
+        if (dx == 0.0 && dy == 0.0) return end
         val rounding = 4.0 * Math.ulp(maxOf(map.width, map.height, radius))
         val reach = radius - rounding
         if (reach <= 0.0) return far
@@ -156,8 +156,10 @@ internal class CircularTerrain(
         val maxX = maxOf(start.x, far.x) + radius
         val minY = minOf(start.y, far.y) - radius
         val maxY = maxOf(start.y, far.y) + radius
-        // O(words) open-interior bitmask fast path: skips corridor walk completely on open water/land
+        // O(words) open-interior bitmask fast path: skips hypot() and corridor walk completely on open water/land
         if (!map.anyBlockedPrim(minX, maxX, minY, maxY, ALWAYS_TRUE_CELL)) return far
+        val length = hypot(dx, dy)
+        if (length == 0.0) return end
         val drift = Position(dx, dy)
         val vx = dx / length
         val vy = dy / length

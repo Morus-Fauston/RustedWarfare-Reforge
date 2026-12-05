@@ -40,6 +40,7 @@ data class DiagnosticUnitPrimitive(
     val windowDisplacement: Double?,
     val height: Double = 0.0,
     val showHeadingArrow: Boolean = true,
+    val factoryExitPhasing: Boolean = false,
 )
 
 data class DiagnosticGateLine(
@@ -243,6 +244,7 @@ object DiagnosticSceneProjector {
                 windowDisplacement = windowDisplacements[unit.unitId],
                 height = unit.height,
                 showHeadingArrow = showHeadingArrow,
+                factoryExitPhasing = unit.factoryExitPhasing,
             )
         }
 

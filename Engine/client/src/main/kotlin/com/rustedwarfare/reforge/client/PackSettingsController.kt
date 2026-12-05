@@ -63,8 +63,9 @@ internal class PackSettingsController(
                 skirmishLobbyState.selectMapEntry(realDefault)
                 if (outGameShell.screensInitialized) outGameShell.skirmishLobbyScreen.syncControlsFromState()
             }
-            if (catalogEntries.none { it.id == freeSandboxLobbyState.selectedMap.id }) {
-                freeSandboxLobbyState.selectMapEntry(realDefault)
+            val freeSandboxEntries = OutGameMapCatalog.entries(MapPickerFilter.FREE_SANDBOX)
+            if (freeSandboxEntries.none { it.id == freeSandboxLobbyState.selectedMap.id }) {
+                freeSandboxLobbyState.selectMapEntry(freeSandboxEntries.firstOrNull() ?: realDefault)
                 if (outGameShell.screensInitialized) outGameShell.testAndSandboxScreen.syncControlsFromState()
             }
         }

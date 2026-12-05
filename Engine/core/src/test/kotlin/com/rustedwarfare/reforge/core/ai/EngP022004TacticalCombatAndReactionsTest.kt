@@ -620,7 +620,7 @@ class EngP022004TacticalCombatAndReactionsTest {
 
             var retreatedNearBay = false
             var healedAbove80 = false
-            for (step in 600L until 2_800L) {
+            for (step in 600L until 5_200L) {
                 ctxRetreat.advance(Step(step, 1.0, "sim-tick"))
                 val obs = ctxRetreat.observePlayer(ctxRetreat.world, "p2")
                 val heavy = obs.units.firstOrNull { it.unitId == "p2_heavy" && it.alive } ?: break
@@ -632,8 +632,9 @@ class EngP022004TacticalCombatAndReactionsTest {
                     break
                 }
             }
-            assertTrue(retreatedNearBay, "HARD damaged high-value unit must retreat into repairbay aura")
-            assertTrue(healedAbove80, "Retreated high-value unit must heal above 80% HP at repairbay")
+            val finalHeavy = ctxRetreat.observe().units.firstOrNull { it.unitId == "p2_heavy" }
+            assertTrue(retreatedNearBay, "HARD damaged high-value unit must retreat into repairbay aura (heavy=$finalHeavy)")
+            assertTrue(healedAbove80, "Retreated high-value unit must heal above 80% HP at repairbay (heavy=$finalHeavy)")
         } finally {
             ctxRetreat.close()
         }

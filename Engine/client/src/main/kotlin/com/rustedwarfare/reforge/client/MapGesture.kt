@@ -59,6 +59,17 @@ class MapGesture(private val map: MapProjection) {
         return true
     }
 
+    /** Refreshes the world-space drag selection box after concurrent zoom or pan without breaking the gesture. */
+    fun refreshAfterCameraChange(x: Double = lastX, y: Double = lastY) {
+        val start = press ?: return
+        if (start.button == MapButton.SELECT && dragging) {
+            val end = map.clippedWorld(x, y) ?: return
+            box = start.world to end
+            lastX = x
+            lastY = y
+        }
+    }
+
     fun release(x: Double, y: Double): MapIntent? {
         val start = press ?: return null
         drag(x, y)

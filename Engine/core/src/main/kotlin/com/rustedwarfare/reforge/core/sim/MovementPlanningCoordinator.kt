@@ -165,24 +165,32 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
                 }
             }
             val out = ArrayList<MovePlanningOccupant>()
+            val ownR = observer.definition.movementCollision.boundingRadius
             for (i in 0 until candidates.size) {
                 val other = candidates[i]
                 if (other.unitId == observer.unitId || !UnitContact.shareLayer(observer, other) ||
                     !knowsRouteOccupant(observer, other)
                 ) continue
-                val addSegmentPeer = repair == null && landing != null &&
-                    (other.landingMember?.group !== landing.group || isParkedPeer(observer, other))
-                val reach = observer.definition.movementCollision.boundingRadius + other.definition.movementCollision.boundingRadius
+                val reach = ownR + other.definition.movementCollision.boundingRadius
                 val blocksTarget = !(context.canDisplaceInContact(other) && UnitContact.canPushMass(observer, other)) &&
                     ScreenPlane.distanceSquared(targetPos, other.position) <= reach * reach
+                val otherPendingMove = other.moveTarget == null &&
+                    (context.currentStepState.movePlanning.pending(other.unitId) || other.unitId in context.currentStepState.pendingFlowStart)
+                val otherIdle = other.moveTarget == null && !otherPendingMove
+                val parkedPeer = if (repair == null && landing != null) isParkedPeer(observer, other) else false
+                // MovePlanning.checkFirstSegment skips non-idle, non-fixed peers that belong to another active group;
+                // pruning them here avoids O(N^2) MutableUnit.forkCopy() storms when large cohorts cross or march.
+                val otherGroup = other.landingMember?.group
+                val skippedByFirstSegment = !otherIdle && !blocksTarget && otherGroup != null && otherGroup !== landing?.group
+                val addSegmentPeer = repair == null && landing != null &&
+                    (otherGroup !== landing.group || parkedPeer) &&
+                    !skippedByFirstSegment
                 if (!addSegmentPeer && !blocksTarget) continue
                 val copiedOther = other.forkCopy()
                 if (addSegmentPeer) {
-                    val otherPendingMove = other.moveTarget == null &&
-                        (context.currentStepState.movePlanning.pending(other.unitId) || other.unitId in context.currentStepState.pendingFlowStart)
                     segmentPeers += MovePlanningOccupant(
                         copiedOther, movePlanningPose(other),
-                        idle = other.moveTarget == null && !otherPendingMove, obstructsRoute = true,
+                        idle = otherIdle, obstructsRoute = true,
                     )
                 }
                 if (blocksTarget) {
@@ -447,12 +455,25 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
             }
             return
         }
-        val world = context.orderedUnits().toList()
-        val groups = world.filter { it.alive && it.landingMember != null }.groupBy { it.landingMember!!.group }
+        val groups = LinkedHashMap<GroupMoveRequest, ArrayList<MutableUnit>>()
+        for (u in context.orderedUnits()) {
+            if (!u.alive) continue
+            val g = u.landingMember?.group ?: continue
+            groups.getOrPut(g) { ArrayList() }.add(u)
+        }
         pools.keys.retainAll(groups.keys)
         for ((group, members) in groups) {
+            var hasDriving = false
+            for (i in 0 until members.size) {
+                val m = members[i]
+                val lm = m.landingMember!!
+                if (m.moveTarget != null && lm.claimed == null && !lm.parked) {
+                    hasDriving = true
+                    break
+                }
+            }
+            if (!hasDriving) continue
             val membersDriving = members.filter { it.moveTarget != null && it.landingMember!!.claimed == null && !it.landingMember!!.parked }
-            if (membersDriving.isEmpty()) continue
             val pool = pools.getOrPut(group) { SharedLandingSites.forGroup(map, group, members) }
             val survey = pool.mixedBays ?: continue
             if (!membersDriving.any { pool.near(it.position) }) continue
@@ -481,10 +502,20 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
                     members, bays, ::occupied, pool::near, { planningTerrainFor(it, map) },
                     context.pathPolicy, slice, pool::advanceExact,
                 ) { car ->
-                    world.filter { other ->
-                        other !== car && other.alive && UnitContact.shareLayer(car, other) &&
-                            (other.landingMember?.group !== group || isParkedPeer(car, other)) &&
-                            knowsRouteOccupant(car, other)
+                    val cl = UnitContact.layer(car)
+                    if (cl == null) emptyList() else {
+                        val layerUnits = context.spatialIndex.allInLayer(SpatialLayer.fromContact(cl))
+                        val peersOut = ArrayList<MutableUnit>()
+                        for (j in 0 until layerUnits.size) {
+                            val other = layerUnits[j]
+                            if (other !== car && other.alive && UnitContact.shareLayer(car, other) &&
+                                (other.landingMember?.group !== group || isParkedPeer(car, other)) &&
+                                knowsRouteOccupant(car, other)
+                            ) {
+                                peersOut.add(other)
+                            }
+                        }
+                        peersOut
                     }
                 }
             }
@@ -1506,6 +1537,9 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
 
         override fun canDisplaceInContact(unit: MutableUnit): Boolean =
             context.canDisplaceInContact(unit)
+
+        override val hasActiveFogVision: Boolean
+            get() = context.currentStepState.automaticVisionSnapshots != null
 
         override fun isVisibleTo(playerId: String, storedPosition: Position, nativeTransportPlacement: Boolean): Boolean =
             context.matchRules.isVisibleTo(playerId, storedPosition, nativeTransportPlacement)

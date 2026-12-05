@@ -102,14 +102,29 @@ internal class InGameHudOverlay(
     private val scrimActor = Actor().apply {
         touchable = Touchable.disabled
         addListener(object : InputListener() {
-            override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean = true
+            override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
+                val snap = snapshot
+                if (snap?.simPaused == true && !snap.menuOpen && button == Input.Buttons.MIDDLE) {
+                    return false
+                }
+                return true
+            }
             override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
                 if (pointer == 0 && button == Input.Buttons.LEFT && snapshot?.menuOpen == true) {
                     callbacks.onMenuResume()
                 }
             }
-            override fun scrolled(event: InputEvent, x: Float, y: Float, amountX: Float, amountY: Float): Boolean = true
+            override fun scrolled(event: InputEvent, x: Float, y: Float, amountX: Float, amountY: Float): Boolean {
+                val snap = snapshot
+                if (snap?.simPaused == true && !snap.menuOpen) return false
+                return true
+            }
         })
+    }
+
+    internal fun isPauseOnlyScrimActor(actor: Actor?): Boolean {
+        val snap = snapshot ?: return false
+        return actor === scrimActor && snap.simPaused && !snap.menuOpen
     }
 
     private val btnMenu = HitActor(onClick = { callbacks.onToggleMenu() })
@@ -601,7 +616,12 @@ internal class InGameHudOverlay(
 
     fun containsHudPoint(stageX: Float, stageY: Float): Boolean {
         val snap = snapshot ?: return false
-        if (snap.menuOpen || snap.simPaused) return true
+        if (snap.menuOpen) return true
+        if (snap.simPaused) {
+            val stageW = if (scrimActor.width > 0f) scrimActor.width else width
+            val stageH = if (scrimActor.height > 0f) scrimActor.height else height
+            if (HudOverlayLayoutEngine.computePauseCardRect(stageW, stageH).contains(stageX, stageY)) return true
+        }
         if (layout.containsSidebarPoint(stageX, stageY)) return true
         if (layout.systemBarRect.contains(stageX, stageY)) return true
         if (btnIdleBuilders.isVisible &&

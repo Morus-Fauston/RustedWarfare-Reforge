@@ -145,6 +145,8 @@ class SandboxInput(
         if (Gdx.input != null) Gdx.input.x to Gdx.input.y else null
     },
     private val smoothZoomEnabled: Boolean = true,
+    private val cameraActive: () -> Boolean = active,
+    private val onPartialShortFunds: () -> Unit = {},
 ) : InputAdapter() {
     private val touchControls: Boolean get() = touchControlsProvider()
     private var gesture: MapGesture? = null
@@ -608,7 +610,34 @@ class SandboxInput(
     }
 
     override fun touchDown(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
-        if (!active() || pointer != 0 || !insideViewport(screenX, screenY)) return false
+        if (pointer != 0 || !insideViewport(screenX, screenY)) return false
+        if (button == Input.Buttons.MIDDLE) {
+            if (!cameraActive() || editing() || touchControls || ownerButton != null) return false
+            val current = session() ?: return false
+            val map = projection() ?: return false
+            val ui = uiPoint(screenX, screenY) ?: return false
+            val world = map.toWorld(ui.x, ui.y)
+                ?: (if (map.overscrollFenceEnabled && map.groundPoint(ui.x, ui.y) != null) map.clippedWorld(ui.x, ui.y) else null)
+                ?: return false
+            pointerPosition = ui
+            evidence.record("pointer") {
+                mapOf(
+                    "screenX" to screenX, "screenY" to screenY,
+                    "uiX" to ui.x, "uiY" to ui.y, "world" to world.fields(), "button" to button,
+                    "selectionRevision" to current.selectionRevision, "selectionAtPress" to current.selectedIds.sorted(),
+                    "append" to shift(),
+                    "mode" to "pan",
+                    "typeId" to constructionTypeId,
+                    "targetUnitId" to current.commandTargetAt(world),
+                )
+            }
+            val started = MapGesture(map).takeIf { it.begin(ui.x, ui.y, MapButton.PAN, mode(), current.selectedIds) } ?: return false
+            gesture = started
+            ownerButton = button
+            changed()
+            return true
+        }
+        if (!active()) return false
         val st = reconciledState()
         val isAltDown = alt()
         if (button == Input.Buttons.RIGHT && !isAltDown && st !== TargetSelectionState.Idle) {
@@ -854,7 +883,8 @@ class SandboxInput(
 
     override fun touchDragged(screenX: Int, screenY: Int, pointer: Int): Boolean {
         if (pointer != 0 || ownerButton == null) return false
-        if (!active() || (ownerButton == Input.Buttons.MIDDLE && editing())) { cancel(); return true }
+        val panAllowed = ownerButton == Input.Buttons.MIDDLE && cameraActive() && !editing() && !touchControls
+        if ((!panAllowed && !active()) || (ownerButton == Input.Buttons.MIDDLE && !panAllowed)) { cancel(); return true }
         altRightPress?.let { press ->
             val ui = uiPoint(screenX, screenY) ?: return true
             pointerPosition = ui
@@ -903,6 +933,14 @@ class SandboxInput(
         if (pointer != 0 || ownerButton != button) return false
         val current = session()
         val ui = uiPoint(screenX, screenY)
+        if (button == Input.Buttons.MIDDLE) {
+            if (cameraActive() && !editing() && !touchControls && ui != null) {
+                gesture?.release(ui.x, ui.y)
+            }
+            cancelGesture()
+            changed()
+            return true
+        }
         if (!active() || current == null || ui == null) { cancel(); return true }
 
         altRightPress?.let { press ->
@@ -1381,8 +1419,49 @@ class SandboxInput(
         return false
     }
 
+    private fun isLeftSelectionDragActive(): Boolean =
+        ownerButton == Input.Buttons.LEFT &&
+            gesture != null &&
+            constructionPress == null &&
+            globalBlueprintPress == null &&
+            stampPastePress == null &&
+            reclaimPress == null &&
+            commandPress == null &&
+            groundActionPress == null &&
+            sandboxPress == null &&
+            tacticalPress == null &&
+            patrolPress == null &&
+            blueprintAreaPress == null &&
+            altRightPress == null
+
+    /** Refreshes active selection drag box after smooth zoom or keyboard/edge pan updates the projection. */
+    fun refreshDragOverlayAfterCameraChange() {
+        val ui = pointerPosition ?: return
+        if (isLeftSelectionDragActive()) {
+            gesture?.refreshAfterCameraChange(ui.x, ui.y)
+        }
+    }
+
+    /** Routes scroll events originating over the minimap into main battlefield center-anchored zoom (`ENG-P026-002`). */
+    fun scrollMainBattlefieldCenter(amountY: Float): Boolean {
+        if (!cameraActive() || editing() || touchControls) return false
+        val map = projection() ?: return false
+        val centerUi = map.mainBattlefieldCenterUi
+        val zoomSens = zoomSensitivityProvider().takeIf(Float::isFinite)
+            ?.coerceIn(UserSettings.MIN_SENSITIVITY, UserSettings.MAX_SENSITIVITY)?.toDouble() ?: 1.0
+        if (smoothZoomEnabled && Gdx.graphics != null) {
+            map.requestSmoothZoomAt(centerUi.x, centerUi.y, amountY.toDouble(), keepCenter = true, sensitivity = zoomSens)
+        } else {
+            map.zoomAt(centerUi.x, centerUi.y, amountY.toDouble(), keepCenter = true, sensitivity = zoomSens)
+        }
+        refreshDragOverlayAfterCameraChange()
+        recordCamera("zoom")
+        return true
+    }
+
     override fun scrolled(amountX: Float, amountY: Float): Boolean {
-        if (!active() || editing() || touchControls || ownerButton != null) return false
+        if (!cameraActive() || editing() || touchControls) return false
+        if (ownerButton != null && ownerButton != Input.Buttons.MIDDLE && !isLeftSelectionDragActive()) return false
         val map = projection() ?: return false
         val ui = pointerPosition
             ?: liveScreenPointerProvider()?.let { (sx, sy) ->
@@ -1402,6 +1481,9 @@ class SandboxInput(
             map.requestSmoothZoomAt(ui.x, ui.y, amountY.toDouble(), keepCenter = cameraFollowsUnit(), sensitivity = zoomSens)
         } else {
             map.zoomAt(ui.x, ui.y, amountY.toDouble(), keepCenter = cameraFollowsUnit(), sensitivity = zoomSens)
+        }
+        if (isLeftSelectionDragActive()) {
+            gesture?.refreshAfterCameraChange(ui.x, ui.y)
         }
         recordCamera("zoom")
         return true
@@ -1486,7 +1568,12 @@ class SandboxInput(
                 cancel()
                 heldActionKeys.add(keycode)
                 val res = current.upgrade(upg.actionKey)
-                if (res is ActionResult.Accepted) onAudioCue(ClientUiSoundCue.UI_QUEUE_ADD) else onAudioCue(ClientUiSoundCue.UI_ERROR)
+                if (res is ActionResult.Accepted) {
+                    onAudioCue(ClientUiSoundCue.UI_QUEUE_ADD)
+                    if (current.lastUpgradePartialShortFunds) onPartialShortFunds()
+                } else {
+                    onAudioCue(ClientUiSoundCue.UI_ERROR)
+                }
                 changed()
                 return true
             }

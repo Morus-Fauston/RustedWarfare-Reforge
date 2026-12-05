@@ -163,6 +163,51 @@ internal object BuildingOverlapEscape {
     }
 
     /**
+     * Evaluates and permanently clears one-way factory-exit phasing (`ADR-006` / `ENG-P026-001`)
+     * as soon as [unit] dies, is reclaimed/carried/attached, loses its live producer, or its
+     * collision hull completely exits its producer building footprint. Never sets the flag back to true.
+     */
+    fun refreshFactoryExitPhasing(
+        map: MapDefinition,
+        buildingTerrain: DynamicBuildingGrid?,
+        units: Map<String, MutableUnit>,
+        unit: MutableUnit,
+    ): Boolean {
+        if (!unit.factoryExitPhasing) return false
+        if (!unit.alive || unit.reclaimed || unit.carriedBy != null || unit.attachment != null) {
+            unit.factoryExitPhasing = false
+            return false
+        }
+        val producer = unit.productionOrigin?.let { units[it.producerId] }
+        if (producer == null || !producer.alive || producer.reclaimed ||
+            !overlapsProducerFootprint(map, buildingTerrain, unit, producer)
+        ) {
+            unit.factoryExitPhasing = false
+            return false
+        }
+        return true
+    }
+
+    /**
+     * Returns [producer]'s own footprint cells when [unit] is actively in one-way factory-exit phasing
+     * and still physically overlaps [producer]'s footprint (direction-agnostic, while underlying hard
+     * terrain and all external buildings remain strictly solid via [leavingGrid]).
+     */
+    fun phasingProducerFootprintCells(
+        map: MapDefinition,
+        buildingTerrain: DynamicBuildingGrid?,
+        unit: MutableUnit,
+        producer: MutableUnit?,
+    ): Set<Pair<Int, Int>> {
+        if (!unit.factoryExitPhasing || producer?.alive != true || producer.reclaimed) return emptySet()
+        if (unit.productionOrigin?.producerId != producer.unitId) return emptySet()
+        val building = producer.definition.building ?: return emptySet()
+        if (!overlapsProducerFootprint(map, buildingTerrain, unit, producer)) return emptySet()
+        return buildingTerrain?.footprintCells(map, producer.position, building.footprint, building.anchor)
+            ?: pureFootprintCells(map, producer.position, building.footprint, building.anchor)
+    }
+
+    /**
      * Releases ONLY [producer]'s own physical building footprint cells when [unit] was produced by
      * [producer], still overlaps its footprint, and is moving/being pushed outward toward the south
      * exit (or monotonically separating from the footprint). Works for sea, land, mech, experimental,
@@ -180,6 +225,10 @@ internal object BuildingOverlapEscape {
         if (producer?.alive != true || next == unit.position) return emptySet()
         val building = producer.definition.building ?: return emptySet()
         val prod = producer.definition.production ?: return emptySet()
+        if (unit.factoryExitPhasing && unit.productionOrigin?.producerId == producer.unitId) {
+            val phasingCells = phasingProducerFootprintCells(map, buildingTerrain, unit, producer)
+            if (phasingCells.isNotEmpty()) return phasingCells
+        }
         if (prod.exitProfile == FactoryExitProfile.NATIVE_SEA) {
             return departingSeaFactoryCells(
                 map = map,

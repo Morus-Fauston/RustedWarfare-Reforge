@@ -160,7 +160,7 @@ internal class PlayerObservationProjector(
      * - Patches only dirty 64-cell `KnowledgeCells` blocks and changed `BuildingKnowledge` cells on a cloned
      *   `IntArray`, eliminating 122,500 `Pair` allocations and 8x full-map static queries per revealed cell.
      */
-    private fun resolveAuthorizedTerrainMask(
+    internal fun resolveAuthorizedTerrainMask(
         knowledge: KnowledgeSnapshot?,
         buildingRevision: Long,
         authorizedBuildings: BuildingKnowledge?,
@@ -312,11 +312,134 @@ internal class PlayerObservationProjector(
         }
     }
 
-    private fun isVisible(vision: VisionSnapshot?, position: Position): Boolean {
+    internal fun isVisible(vision: VisionSnapshot?, position: Position): Boolean {
         if (vision == null) return true
         if (!MapBounds.contains(widthTiles.toDouble() * tileWidth, heightTiles.toDouble() * tileHeight, position, 0.0)) return false
         return vision.contains(MapBounds.cell(position.x, tileWidth, widthTiles), MapBounds.cell(position.y, tileHeight, heightTiles))
     }
+
+    /**
+     * Direct lightweight AI observation projection (`ENG-P026-005` / `ADR-022` / `ADR-019`).
+     * Bypasses full-world UI `Observation` materialization (`weapons`, `projectiles`, `workers`,
+     * `incomeStates`, unseen units, and redundant enemy `.copy(...)` allocations) while preserving
+     * exact fog isolation, unit/event/result filtering, and incremental COW terrain masks.
+     */
+    internal fun observeDirectForAi(
+        stepIndex: Long,
+        simulationTime: Double,
+        hasAdvanced: Boolean,
+        vision: VisionSnapshot?,
+        knowledge: KnowledgeSnapshot?,
+        buildingRevision: Long,
+        authorizedBuildings: BuildingKnowledge?,
+        visibleUnits: List<UnitObservation>,
+        visibleIds: Set<String>,
+        visibleById: Map<String, UnitObservation>,
+        rawEvents: List<Event>,
+        rawActionResults: List<ActionResult>,
+        actionResultOwners: IdentityHashMap<ActionResult, String>,
+        reclaimedOwners: Map<String, String>,
+        balance: Long?,
+        credits: Double?,
+        factoryQueues: List<FactoryQueueObservation>,
+        upgradeQueues: List<UpgradeQueueObservation>,
+        matchOutcome: MatchOutcomeObservation?,
+        ownBlueprints: List<ConstructionBlueprint>,
+        ownDestroyed: List<DestroyedBuildingRecord>,
+    ): PlayerObservation {
+        fun filterEvents(events: List<Event>): List<Event> {
+            if (events.isEmpty()) return emptyList()
+            var regular: ArrayList<Event>? = null
+            var combat: ArrayList<Event>? = null
+            for (i in 0 until events.size) {
+                val event = events[i]
+                val kind = event.kind
+                val allowed = if (kind in GLOBAL_MATCH_EVENT_KINDS) {
+                    true
+                } else if (kind == "building-reclaimed") {
+                    reclaimedOwners[event.unitId] == playerId
+                } else if (kind in BLUEPRINT_OWNER_ONLY_EVENT_KINDS) {
+                    ConstructionBlueprintPool.ownerOfBlueprintId(event.unitId) == playerId
+                } else {
+                    val uid = event.unitId
+                    uid != null && uid in visibleIds &&
+                        (!(kind.startsWith("production-") || kind.startsWith("upgrade-") || kind.startsWith("unit-action-") ||
+                            kind == "rally-set" || kind == "rally-cleared" ||
+                            kind in OWNER_ONLY_EVENT_KINDS) ||
+                            visibleById[uid]?.ownerPlayerId == playerId)
+                }
+                if (!allowed) continue
+                if (kind in COMBAT_CANONICAL_EVENT_KINDS) {
+                    val list = combat ?: ArrayList<Event>(4).also { combat = it }
+                    list.add(event)
+                } else {
+                    val list = regular ?: ArrayList<Event>(4).also { regular = it }
+                    list.add(event)
+                }
+            }
+            val regList = regular
+            val combList = combat
+            if (regList == null && combList == null) return emptyList()
+            if (combList == null) return regList!!
+            combList.sortWith(compareBy<Event> { it.kind }.thenBy { it.unitId })
+            if (regList == null) return combList
+            val combined = ArrayList<Event>(regList.size + combList.size)
+            combined.addAll(regList)
+            combined.addAll(combList)
+            return combined
+        }
+
+        val events = filterEvents(rawEvents)
+        val results: List<ActionResult> = if (rawActionResults.isEmpty()) {
+            emptyList()
+        } else {
+            var owned: ArrayList<ActionResult>? = null
+            for (i in 0 until rawActionResults.size) {
+                val r = rawActionResults[i]
+                if (actionResultOwners[r] == playerId) {
+                    val projected = if (r is ActionResult.Accepted) {
+                        ActionResult.Accepted(r.actionId, filterEvents(r.events), r.queuedForStep)
+                    } else {
+                        r
+                    }
+                    val list = owned ?: ArrayList<ActionResult>(4).also { owned = it }
+                    list.add(projected)
+                }
+            }
+            owned ?: emptyList()
+        }
+        val terrainMask = resolveAuthorizedTerrainMask(knowledge, buildingRevision, authorizedBuildings)
+        val aiRev = ++aiDirectRevision
+        return PlayerObservation(
+            sampleId = "${worldId}:$playerId:${if (hasAdvanced) "step$stepIndex" else "initial"}:${vision?.epoch ?: 0L}:ai$aiRev",
+            worldId = worldId,
+            scenarioId = scenarioId,
+            playerId = playerId,
+            stepIndex = stepIndex,
+            simulationTime = simulationTime,
+            vision = vision,
+            knowledge = knowledge,
+            units = visibleUnits,
+            events = events,
+            actionResults = results,
+            projectiles = emptyList(),
+            projectileEvents = emptyList(),
+            balance = balance,
+            factoryQueues = factoryQueues,
+            upgradeQueues = upgradeQueues,
+            credits = credits,
+            weapons = emptyList(),
+            matchOutcome = matchOutcome,
+            authorizedTerrain = terrainMask,
+            constructionBlueprints = ownBlueprints,
+            destroyedBuildings = ownDestroyed,
+        )
+    }
+
+    internal val isCommandCapableForAi: Boolean get() = commandControl
+    internal fun isFactoryType(typeId: String): Boolean = typeId in factoryTypes
+    internal fun isUpgradeType(typeId: String): Boolean = typeId in upgradeTypes
+    private var aiDirectRevision: Long = 0L
 
     fun observe(frame: PlayerObservationFrame): PlayerObservation {
         val observation = frame.current
@@ -364,7 +487,7 @@ internal class PlayerObservationProjector(
             if (it.ownerPlayerId != playerId) {
                 visible.add(
                     it.copy(
-                        moveTarget = null, moveArrival = null, cohortEscortYielding = false, holdPosition = false, pathPoints = emptyList(),
+                        moveTarget = null, moveArrival = null, cohortEscortYielding = false, holdPosition = false, factoryExitPhasing = false, pathPoints = emptyList(),
                         attackTargetId = null, cooldown = null, pointDefense = null, tasks = emptyList(),
                         constructionTargetId = null, transportExit = null, transport = null, unitActions = null,
                         attachmentOverview = null, factoryRally = null,

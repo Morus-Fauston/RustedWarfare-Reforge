@@ -11,6 +11,7 @@ import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.ProjectileAppearance
 import com.rustedwarfare.reforge.core.sim.UnitObservation
 import com.rustedwarfare.reforge.core.sim.UnitTaskKind
+import com.rustedwarfare.reforge.core.sim.VisibleProjectile
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -63,6 +64,8 @@ class BattlefieldOverlayRenderer internal constructor(
     private var blinkSample: String? = null
 
     private val selectedSlotsScratch = HashMap<String, Int?>()
+    private val frameFlameShotsScratch = ArrayList<VisibleProjectile>(16)
+    private var frameFlameShotsSampleId: String? = null
 
     fun clear() {
         impacts.clear()
@@ -74,6 +77,8 @@ class BattlefieldOverlayRenderer internal constructor(
         chargingBlinkIdsScratch.clear()
         blinkSample = null
         selectedSlotsScratch.clear()
+        frameFlameShotsScratch.clear()
+        frameFlameShotsSampleId = null
     }
 
     private fun setRgbColor(shapes: ShapeRenderer, rgb: Int, alpha: Float = 1f) {
@@ -201,8 +206,36 @@ class BattlefieldOverlayRenderer internal constructor(
 
         val units = obs.units
         val scaleF = projection.scale.toFloat()
+        val updateBlinkInPass = obs.sampleId != blinkSample
+        val stepIndex = obs.stepIndex
+        if (updateBlinkInPass) {
+            blinkSample = obs.sampleId
+            teleportedIdsScratch.clear()
+            val events = obs.events
+            for (ei in 0 until events.size) {
+                val ev = events[ei]
+                val evUnitId = ev.unitId
+                if (ev.kind == "teleported" && evUnitId != null) {
+                    teleportedIdsScratch.add(evUnitId)
+                }
+            }
+            chargingBlinkIdsScratch.clear()
+        }
+        val hasTeleported = updateBlinkInPass && teleportedIdsScratch.isNotEmpty()
         for (ui in 0 until units.size) {
             val unit = units[ui]
+            if (updateBlinkInPass) {
+                if (blinkChargeAction(unit) != null) {
+                    blinkOrigins[unit.unitId] = unit.position
+                    if (unit.alive) chargingBlinkIdsScratch.add(unit.unitId)
+                }
+                if (hasTeleported && unit.unitId in teleportedIdsScratch &&
+                    blinkFlashes[unit.unitId]?.step != stepIndex
+                ) {
+                    val origin = blinkOrigins.remove(unit.unitId) ?: unit.position
+                    blinkFlashes[unit.unitId] = BlinkFlash(origin, unit.position, stepIndex)
+                }
+            }
             val def = resources.units.getValue(unit.typeId)
             if (!def.isDrawn(unit)) continue
             val attachment = unit.attachment
@@ -353,6 +386,16 @@ class BattlefieldOverlayRenderer internal constructor(
             }
         }
         selectedSlotsScratch.clear()
+        if (updateBlinkInPass) {
+            if (blinkOrigins.isNotEmpty()) {
+                blinkOrigins.keys.retainAll(chargingBlinkIdsScratch)
+            }
+            if (blinkFlashes.isNotEmpty()) {
+                blinkFlashes.values.removeAll { stepIndex - it.step >= 36 }
+            }
+            teleportedIdsScratch.clear()
+            chargingBlinkIdsScratch.clear()
+        }
 
         construction?.let { preview ->
             shapes.color = when (preview.state) {
@@ -400,7 +443,7 @@ class BattlefieldOverlayRenderer internal constructor(
             shapes.line(x, y - cross, x, y + cross)
         }
 
-        drawBlink(shapes, obs)
+        drawBlink(shapes, obs, unitsById)
 
         val nukeEffects = nuclearPresentation.project(obs)
         for (ni in 0 until nukeEffects.size) {
@@ -439,13 +482,18 @@ class BattlefieldOverlayRenderer internal constructor(
         }
 
         val projectiles = obs.projectiles
+        frameFlameShotsScratch.clear()
+        frameFlameShotsSampleId = obs.sampleId
         if (projectiles.isNotEmpty()) {
             shapes.color = Color.YELLOW
             for (pi in 0 until projectiles.size) {
                 val projectile = projectiles[pi]
-                if (projectile.beam != null || specialVisuals.hasProjectileSprite(projectile)) continue
                 val appearance = projectile.appearance
-                if (appearance == ProjectileAppearance.MECH_FLAME) continue
+                if (appearance == ProjectileAppearance.MECH_FLAME) {
+                    frameFlameShotsScratch.add(projectile)
+                    continue
+                }
+                if (projectile.beam != null || specialVisuals.hasProjectileSprite(projectile)) continue
                 val areaRadius = projectile.areaRadius
                 val lightning = projectile.lightning
                 if (lightning != null) {
@@ -557,14 +605,23 @@ class BattlefieldOverlayRenderer internal constructor(
         if (flameParticles.isNotEmpty()) {
             flameParticles.values.removeAll { now - it.started > 350_000_000L }
         }
-        val projectiles = context.observation.projectiles
-        var hasFlameShot = false
-        for (i in 0 until projectiles.size) {
-            if (projectiles[i].appearance == ProjectileAppearance.MECH_FLAME) {
-                hasFlameShot = true
-                break
+        val obs = context.observation
+        val flameShots: List<VisibleProjectile>
+        if (frameFlameShotsSampleId == obs.sampleId) {
+            flameShots = frameFlameShotsScratch
+        } else {
+            val projectiles = obs.projectiles
+            frameFlameShotsScratch.clear()
+            for (i in 0 until projectiles.size) {
+                val shot = projectiles[i]
+                if (shot.appearance == ProjectileAppearance.MECH_FLAME) {
+                    frameFlameShotsScratch.add(shot)
+                }
             }
+            frameFlameShotsSampleId = obs.sampleId
+            flameShots = frameFlameShotsScratch
         }
+        val hasFlameShot = flameShots.isNotEmpty()
         if (!hasFlameShot && flameParticles.isEmpty()) return
 
         val scale = projection.scale.toFloat()
@@ -574,9 +631,8 @@ class BattlefieldOverlayRenderer internal constructor(
         shapes.begin(ShapeRenderer.ShapeType.Filled)
         try {
             if (hasFlameShot) {
-                for (i in 0 until projectiles.size) {
-                    val shot = projectiles[i]
-                    if (shot.appearance != ProjectileAppearance.MECH_FLAME) continue
+                for (i in 0 until flameShots.size) {
+                    val shot = flameShots[i]
                     if (!context.viewportBounds.containsPoint(shot.position.x, shot.position.y, 96.0)) continue
                     val x = projection.x(shot.position.x)
                     val y = projection.y(shot.position.y) + shot.height.toFloat() * scale
@@ -609,54 +665,19 @@ class BattlefieldOverlayRenderer internal constructor(
         it.name == "blinkQueued" || (it.name == "blink" && unit.attachmentOverview == null)
     }
 
-    private fun drawBlink(shapes: ShapeRenderer, observation: PlayerObservation) {
+    private fun drawBlink(
+        shapes: ShapeRenderer,
+        observation: PlayerObservation,
+        unitsById: Map<String, UnitObservation>,
+    ) {
         val step = observation.stepIndex
-        val units = observation.units
-        if (observation.sampleId != blinkSample) {
-            blinkSample = observation.sampleId
-            teleportedIdsScratch.clear()
-            val events = observation.events
-            for (ei in 0 until events.size) {
-                val ev = events[ei]
-                val evUnitId = ev.unitId
-                if (ev.kind == "teleported" && evUnitId != null) {
-                    teleportedIdsScratch.add(evUnitId)
-                }
-            }
-
-            chargingBlinkIdsScratch.clear()
-            for (ui in 0 until units.size) {
-                val unit = units[ui]
-                val charging = blinkChargeAction(unit) != null
-                if (charging) {
-                    blinkOrigins[unit.unitId] = unit.position
-                    if (unit.alive) chargingBlinkIdsScratch.add(unit.unitId)
-                }
-                if (teleportedIdsScratch.isNotEmpty() && unit.unitId in teleportedIdsScratch &&
-                    blinkFlashes[unit.unitId]?.step != step
-                ) {
-                    val origin = blinkOrigins.remove(unit.unitId) ?: unit.position
-                    blinkFlashes[unit.unitId] = BlinkFlash(origin, unit.position, step)
-                }
-            }
-            if (blinkOrigins.isNotEmpty()) {
-                blinkOrigins.keys.retainAll(chargingBlinkIdsScratch)
-            }
-            if (blinkFlashes.isNotEmpty()) {
-                blinkFlashes.values.removeAll { step - it.step >= 36 }
-            }
-            teleportedIdsScratch.clear()
-            chargingBlinkIdsScratch.clear()
-        }
-
         if (blinkOrigins.isEmpty() && blinkFlashes.isEmpty()) return
 
         if (blinkOrigins.isNotEmpty()) {
             shapes.setColor(0.07f, 0.93f, 0.95f, 1f)
             val scaleF = projection.scale.toFloat()
-            for (ui in 0 until units.size) {
-                val unit = units[ui]
-                if (!blinkOrigins.containsKey(unit.unitId)) continue
+            for (uid in blinkOrigins.keys) {
+                val unit = unitsById[uid] ?: continue
                 val charge = blinkChargeAction(unit) ?: continue
                 val radius = (24 + charge.progress * 25) * scaleF
                 val x = projection.x(unit.position.x)
@@ -879,6 +900,27 @@ class BattlefieldOverlayRenderer internal constructor(
                     val u = unitsById[id]
                     u != null && u.alive && u.ownerPlayerId == obs.playerId && session.isBuilderType(u.typeId)
                 }
+                // Pre-index assigned builders by blueprintId in a single O(U) pass instead of O(B * U) nested scans.
+                var buildersByBp: HashMap<String, ArrayList<UnitObservation>>? = null
+                if (selectedBpId != null || hasSelectedBuilder) {
+                    val map = HashMap<String, ArrayList<UnitObservation>>(blueprints.size * 2)
+                    val allUnits = obs.units
+                    for (ui in 0 until allUnits.size) {
+                        val u = allUnits[ui]
+                        if (!u.alive || u.ownerPlayerId != obs.playerId) continue
+                        val tasks = u.tasks
+                        if (tasks.isEmpty()) continue
+                        var seenSingleBp: String? = null
+                        for (ti in 0 until tasks.size) {
+                            val bpId = tasks[ti].blueprintId ?: continue
+                            if (bpId == seenSingleBp) continue
+                            if (seenSingleBp == null) seenSingleBp = bpId
+                            val list = map.getOrPut(bpId) { ArrayList(2) }
+                            if (u !in list) list.add(u)
+                        }
+                    }
+                    buildersByBp = map
+                }
                 for (i in 0 until blueprints.size) {
                     val bp = blueprints[i]
                     if (bp.ownerPlayerId != obs.playerId) continue
@@ -933,12 +975,11 @@ class BattlefieldOverlayRenderer internal constructor(
 
                     // Builder -> blueprint dashed assignment lines when a builder or this blueprint is selected
                     if (isSel || hasSelectedBuilder) {
-                        val allUnits = obs.units
-                        for (ui in 0 until allUnits.size) {
-                            val u = allUnits[ui]
-                            if (!u.alive || u.ownerPlayerId != obs.playerId) continue
-                            if (!isSel && u.unitId !in selectedSet) continue
-                            if (u.tasks.any { it.blueprintId == bp.blueprintId }) {
+                        val assigned = buildersByBp?.get(bp.blueprintId)
+                        if (assigned != null) {
+                            for (ai in 0 until assigned.size) {
+                                val u = assigned[ai]
+                                if (!isSel && u.unitId !in selectedSet) continue
                                 shapes.setColor(colors.amber.r, colors.amber.g, colors.amber.b, if (isSel) 0.92f else 0.72f)
                                 drawDashedLine(shapes, projection.x(u.position.x), projection.y(u.position.y), cx, cy, dashPx = 6f, gapPx = 4f)
                             }

@@ -596,6 +596,7 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
         if (paid.isActive(target.unitId)) paid = paid.destroyFactory(target.unitId)
         target.health = 0.0
         target.reclaimed = true
+        target.factoryExitPhasing = false
         target.attackCommand = null
         target.taskQueue = UnitTaskQueue()
         target.cancelRoute(clearRequested = true)
@@ -665,6 +666,7 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
         }
         target.health = 0.0
         target.reclaimed = true
+        target.factoryExitPhasing = false
         target.attackCommand = null
         target.taskQueue = UnitTaskQueue()
         target.cancelRoute(clearRequested = true)

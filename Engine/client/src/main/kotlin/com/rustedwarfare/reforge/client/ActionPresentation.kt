@@ -623,12 +623,30 @@ internal class ActionCatalogue(
             }
             selectionButton(viewAction, button, single)
         } + listOfNotNull(rally))
-        val profiles = ownPrimary?.takeUnless { it.constructionProgress < 1f &&
-            definitions.getValue(it.typeId).className == "AuthoredBuilding" }
-            ?.let { definitions.getValue(it.typeId).upgrades?.actions }.orEmpty()
-        val upgradeQueue = if (profiles.isEmpty()) null else view.upgradeQueues.firstOrNull { it.unitId == primary }
+        val primaryDefForUpgrade = ownPrimary?.let { definitions.getValue(it.typeId) }
+        val sameTypeUpgradeable = if (ownPrimary == null || primaryDefForUpgrade == null) emptyList() else {
+            val requiresCompletedBeforeUpgrade = primaryDefForUpgrade.className == "AuthoredBuilding" ||
+                primaryDefForUpgrade.production != null
+            ids.mapNotNull { id ->
+                val u = if (unitsById != null) unitsById[id] else view.units.firstOrNull { it.unitId == id }
+                u?.takeIf {
+                    controllable(it) && it.typeId == ownPrimary.typeId &&
+                        !(requiresCompletedBeforeUpgrade && it.constructionProgress < 1f)
+                }
+            }
+        }
+        val profiles = if (sameTypeUpgradeable.isEmpty()) emptyList() else primaryDefForUpgrade?.upgrades?.actions.orEmpty()
+        val upgradeQueuesByUnitId = if (profiles.isEmpty()) emptyMap() else view.upgradeQueues.associateBy { it.unitId }
+        val upgradeQueue = if (profiles.isEmpty()) null else upgradeQueuesByUnitId[primary]
         val upgrades = immutable(profiles.map { profile ->
-            val item = upgradeQueue?.items?.firstOrNull { it.actionKey == profile.actionKey }
+            val primaryItem = upgradeQueue?.items?.firstOrNull { it.actionKey == profile.actionKey }
+            val queuedItems = sameTypeUpgradeable.mapNotNull { u ->
+                upgradeQueuesByUnitId[u.unitId]?.items?.firstOrNull { it.actionKey == profile.actionKey }
+            }
+            val item = primaryItem ?: queuedItems.firstOrNull()
+            val queuedCount = queuedItems.size
+            val canTriggerAny = sameTypeUpgradeable.any { u -> upgradeQueuesByUnitId[u.unitId]?.items.isNullOrEmpty() }
+            val canCancelAny = queuedCount > 0
             val source = selected?.let { definitions.getValue(it.typeId) }
             val targetDef = definitions[profile.targetTypeId]
             val authoredEconomy = source?.className == "AuthoredEconomicBuilding"
@@ -661,9 +679,9 @@ internal class ActionCatalogue(
             }
             val affordable = affordable(view, profile.price)
             val cardText = if (kind == UpgradePresentationKind.ECONOMIC)
-                "U $title${if (item != null) " (1)" else ""}\n" +
+                "U $title${if (item != null) " ($queuedCount)" else ""}\n" +
                     (item?.let { "${(it.progress * 100f).toInt()}%" } ?: "\$${profile.price}")
-                else title + (item?.let { "\n(1) ${(it.progress * 100f).toInt()}%" } ?:
+                else title + (item?.let { "\n($queuedCount) ${(it.progress * 100f).toInt()}%" } ?:
                     if (profile.completionCredits == 0L) "\n\$${profile.price}" else "\n+\$${profile.completionCredits}")
             UpgradeActionView(
                 profile = profile,
@@ -680,6 +698,9 @@ internal class ActionCatalogue(
                 energyMax = effectiveEnergyMax(targetDef),
                 attackRange = maxAttackRange(targetDef),
                 dps = sustainedDps(targetDef),
+                canTriggerAny = canTriggerAny,
+                canCancelAny = canCancelAny,
+                queuedCount = queuedCount,
             ).withLazyTooltip {
                 val secondsStr = String.format(Locale.ROOT, "%.1f", durSec)
                 "$title (\$${profile.price})\n" + if (kind == UpgradePresentationKind.ECONOMIC)
@@ -692,7 +713,7 @@ internal class ActionCatalogue(
                         (if (affordable) "Left: queue" else "Insufficient funds") + "\nRight: cancel one"
                 else (if (kind == UpgradePresentationKind.FACTORY)
                     "${secondsStr}s\n" else "") +
-                    (item?.let { "Queue 1\n${(it.progress * 100f).toInt()}%\n" } ?: "") +
+                    (item?.let { "Queue $queuedCount\n${(it.progress * 100f).toInt()}%\n" } ?: "") +
                     "Left: upgrade\n" + (if (kind == UpgradePresentationKind.FACTORY) "Right: cancel one" else "Cancel: cancel one")
             }
         })
@@ -837,6 +858,9 @@ data class UpgradeActionView(
     val energyMax: Float? = null,
     val attackRange: Double? = null,
     val dps: Double? = null,
+    val canTriggerAny: Boolean = (progress == null),
+    val canCancelAny: Boolean = (progress != null),
+    val queuedCount: Int = if (progress != null) 1 else 0,
 ) {
     private var tooltipBuilder: (() -> String)? = null
     private var cachedTooltip: String? = null
@@ -1071,7 +1095,7 @@ internal fun ActionMenuView.battleActions(): List<BattleActionRow> = buildList {
         entry.affordable, "cancel-production:${entry.typeId}", entry.count > 0, hint = entry.tooltip,
         iconType = entry.typeId, progress = entry.progress))
     for (entry in upgrades) add(BattleActionRow("upgrade:${entry.actionKey}", entry.cardText.replace('\n', ' '),
-        entry.affordable && entry.progress == null, "cancel-upgrade:${entry.actionKey}", entry.progress != null, hint = entry.tooltip,
+        entry.affordable && entry.canTriggerAny, "cancel-upgrade:${entry.actionKey}", entry.canCancelAny, hint = entry.tooltip,
         iconType = entry.targetTypeId, progress = entry.progress))
     for (entry in unitActions) {
         val status = entry.progress?.let { " · ${(it * 100).toInt()}%" }.orEmpty()

@@ -58,13 +58,24 @@ internal class BlueprintWorkScheduler(private val context: SimulationContext) {
         }
         state.lastScheduledBlueprintRevision = pool.revision
 
+        var hasLocalPlayer = false
+        for (pi in 0 until input.players.size) {
+            if (input.players[pi].control == PlayerControl.LOCAL) {
+                hasLocalPlayer = true
+                break
+            }
+        }
+        if (pool.isEmpty() && !hasLocalPlayer) return
+
         var unfinishedByOwner: HashMap<String, ArrayList<MutableUnit>>? = null
-        for (unit in state.units.values) {
-            if (!unit.alive || unit.reclaimed || unit.carriedBy != null || unit.attachment != null) continue
-            if (unit.definition.building == null || unit.definition.siteConstruction == null) continue
-            if (unit.health == null || BuildingWork.isReady(unit)) continue
-            val mapByOwner = unfinishedByOwner ?: HashMap<String, ArrayList<MutableUnit>>(4).also { unfinishedByOwner = it }
-            mapByOwner.getOrPut(unit.ownerPlayerId) { ArrayList(4) }.add(unit)
+        if (hasLocalPlayer) {
+            for (unit in state.units.values) {
+                if (!unit.alive || unit.reclaimed || unit.carriedBy != null || unit.attachment != null) continue
+                if (unit.definition.building == null || unit.definition.siteConstruction == null) continue
+                if (unit.health == null || BuildingWork.isReady(unit)) continue
+                val mapByOwner = unfinishedByOwner ?: HashMap<String, ArrayList<MutableUnit>>(4).also { unfinishedByOwner = it }
+                mapByOwner.getOrPut(unit.ownerPlayerId) { ArrayList(4) }.add(unit)
+            }
         }
         if (pool.isEmpty() && unfinishedByOwner == null) return
 

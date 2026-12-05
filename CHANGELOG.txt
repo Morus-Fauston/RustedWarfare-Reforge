@@ -1,3 +1,44 @@
+v0.8.39 (2026-12-06 02:22)
+  体验优化: 收口大规模寻路与仿真残余热点：WorldSpatialIndex 落地双缓冲零分配回收（ping-pong 快照与候选步回滚严格隔离）、64x64 平铺直寻址表 flatBuckets、FrozenSpatialUnit 平铺坐标及快启增量刷新 refreshFrozenUnits（消除全图二次 beginStep）与 Top-K 距离平方下界剪枝；CandidateStep 跨步复用 UnitContact.Translations 并补齐 validate 单槽定义缓存，AuthorizedTerrainSpace 新增 2-slot 地形内联缓存；UnitDefinition 预计算碰撞半径，CircularTerrain 开阔水面跳过 hypot，UnitContact 同形硬软包络免二次扫掠，LocomotionModule 整圈开阔区快径与 LP 标量展平，NarrowPassage 复用 PassageAdmission 并去每单位 lambda，UnitMovementOrchestrator 以 ThreadLocal 复用地形槽并合并单次 nav.copy
+  [已知问题] 500 艘全员活船无迷雾 4x 触及单线程物理极限：非避碰 11 阶段已压至 2.94-3.35 ms/frame（nav.flow/sim.combat -82%~-91%、sim.forkCommit/sim.contact -65%~-66%、堆分配 -21%~-26%、Bench-B 1x 慢帧 133->5），但 60Hz 全精度 24 邻域 ORCA 单线程仍需 8.52-9.89 ms/step（4x 均速 Bench-A 1.02x / Bench-B 1.17x，60 FPS / 0 慢帧），严守单线程确定性红线未擅改多线程
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.39；新增 EngP026006ForkRecycleAndSpatialFastPathTest（5 项，登记入 content-movement-knowledge.json）；7 席混战真 GL 全线超额达标（1x=1.000x/60 FPS 均耗 -25.6%，4x=4.001x 堆分配 -12.5%，8x=8.001x/60 FPS/0 慢帧 堆分配 -7.7%、流场池 32 零驱逐），公开无头 Bench-A 15.214->11.801 ms/step(-22.4%)；通过 public_batch pr（7 套件 3388 JVM/393 Python/93 场景）与 long（17 长程场景）、quick_test.py --dev-ab（15/15 零漂移）、test_public_check.py（31/31）、Android 编译与单测、Windows 便携 .exe 异地真 GL 冒烟及独立非作者代码整审 APPROVE
+
+====
+
+v0.8.38 (2026-12-06 01:11)
+  体验优化: 攻坚七席后期混战 AI、战斗视野与客户端渲染热路径：AiSessionHost/WorldObservationBuilder/PlayerObservationProjector 落地轻量权威 AI 直构观测，纯 AI 非渲染步全图 UI 物化归零且严守迷雾隔离与余额零 Map 分配；PlayerObservation.previewConstruction 引入惰性空间格位索引将选址冲突降维至 O(K*F)；AiReachabilityAndGeometry 新增海军 maxSnapRing=16 同拍正向选点缓存并保留精确平局裁决；CombatSimulation/CombatTargetQuery 补齐零敌短路、四角超距剪枝与距离前置；MatchRuleEngine/BlueprintWorkScheduler/SimulationContext 落地视野未跨格零分配快径、修复 advanceUpgrade 无升级单位每步空转 relocate、纯 AI 无蓝图 O(1) 早退与单单位步进能力守卫；BattlefieldOverlayRenderer 合并 drawBlink 与 MECH_FLAME 遍历并消除蓝图虚线嵌套扫描
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.38；新增 EngP026005AiCombatAndVisionPerfTest（5 项，登记入 content-movement-knowledge.json）并校准 EngP022005 岛图步数上限至 300000（零种子与断言削弱）；7 席混战真 GL 复测 4x 稳 4.0006x/60.0 FPS/0 慢帧（frameWork p95 -9.1%/max -14.3%、sim.combat max -40.2%、sim.vision max -40.4%、render.entities -16.3%/-21.0%）、8x 稳 8.0007x/60.0 FPS/0 慢帧；通过全量无头 :core:test（1891 项）/:client:test/:pc:test、quick_test.py --dev-ab（15/15 零漂移）、test_public_check.py（31/31）、双根 workspace_layout.py 及独立非作者代码整审 R02 定向复核 APPROVE
+
+====
+
+v0.8.37 (2026-12-06 00:11)
+  体验优化: 攻坚 500 单位绕岛与双向穿插导航/物理热路径：NavigationGuidance 流场缓存升级弹性池（32/64、空闲优先淘汰）与 2-slot 地形缓存无分配 advanceP1Budget 及 pinhole 间隙早退；TacticalTaskDriver 落地大编队 ATTACK_MOVE 前方走廊保流场（延迟置位 tacticalCombatTargetId）与追击 6 步节流；WorldSpatialIndex 新增每层 64x64 占用位图与紧凑直寻址跨步复用 FrozenCellTable；MovementPlanningCoordinator 剪除异组移动 forkCopy 风暴；NarrowPassage 单组同向守卫与惰性窄缝排序扫描、DriverPassageSurvey 去协程零分配状态机；LocomotionModule 复用缩放与开阔水域零分配快径、UnitContact 单遍合并硬/软接触扫桶与 ThreadLocal 退出清零（严格保持 48 步与 hypot/除法 ULP 精度）
+  修复: 根治大图记忆迷雾下前锋揭雾反复归零重置未完成流场导致后排大部队饥饿的缺陷（markChangedTerrainDirty 波前外变化保留 intact 波前、波前内按单调截断 cCut 保留上游重推前沿）；校准真 GL 500 单位绕岛/穿插剖面基准为无迷雾并加装全员移动下限断言
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.37；新增 EngP026004MassNavPerfOptimizationTest（5 项，登记入 content-movement-knowledge.json）与真 GL 视觉抓图测试；公开无头 1800 步绕岛 15.214->11.419 ms/step(-24.9%)、双向穿插 9.838->7.561 ms/step(-23.1%)；通过全量无头 :core:test/:client:test/:pc:test、quick_test.py --dev-ab（15/15 零漂移）、test_public_check.py（31/31）、双根 workspace_layout.py、独立真 GL 视觉审阅 R02 APPROVED 及独立非作者代码整审 R04 APPROVE
+
+====
+
+v0.8.36 (2026-12-05 21:32)
+  新增: 落地双轨三工况大规模性能压测基建并冻结优化前 12 阶段基线：自建 100% 纯自有 200x160 Beach Landing 拓扑等价镜像图 maps/benchmarks/beach_landing_mirror.tmx（仅引用自有 base_terrain.tsx、零原版资产、与 MassNavBeachLandingBenchmark.buildMirrorMap 逐格零差异）；实现 Bench-A（500 单位单编队顺时针绕岛循环）与 Bench-B（250v250 同盟双向穿插，480 常规圆形快艇 + 20 保留大型胶囊战列舰，缓存镜像图且非换轮步 O(1) 零分配，自动续令按基准舰队前缀过滤并兼容自由沙盒部署建筑）；经 ScenarioCatalog.massBenchmarkEntries（严守 dev-ab 原 15 项零漂移）与 OutGameMapCatalog(FREE_SANDBOX) 暴露至游戏内「测试与沙盒」一键直开且保持 SKIRMISH 纯净，贯通 SandboxSession 自动驱令、PackSettingsController 选图保留及 MatchLaunchCoordinator 退局清理防劫持后续遭遇战；新增本机 Steam 实图真 GL 12 阶段热点剖面测试 EngP026003RealMapHotspotProfileTest（支持 [p2]Beach landing Bench-A/B 1x/4x 与 [p6]Shore to Shore Bench-C 7 席 AI 1x/4x/8x，无 Steam 优雅降级短烟雾）
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.36；Engine/core/build.gradle.kts 透传 eng.p026.* 属性；新增 EngP026003MassNavBenchmarkTest（登记入 content-movement-knowledge.json）与 EngP026003SandboxMassBenchmarkEntryTest（登记入 platform-basics.json）；通过全量无头 :core:test/:client:test/:pc:test、test_public_check.py（31/31）、双根 workspace_layout.py 及独立非作者代码整审 R02 复核 APPROVE（0 Blocking / 0 Advisory）
+
+====
+
+v0.8.35 (2026-12-05 20:21)
+  修复: 正交解耦相机平移与平滑缩放，MapProjection.panBy/centerOn/centerBattlefieldOn 保留活跃平滑缩放并按实际 clamp 位移同步偏移 smoothAnchorWorld（不裁切至世界矩形，消除 overscrollFence 贴边与小地图角落回弹）；SandboxInput 与 MapGesture 在中键拖拽和左键框选拖拽期间放行滚轮并随缩放/平移实时刷新选框零跳屏；小地图滚轮经 scrollMainBattlefieldCenter 透传驱动主战场缩放并在拖出松手清空粘滞 scrollFocus；拆分暂停态相机权限并贯通 InGameHudOverlay/InGameHudCoordinator/battlefieldAt 真实 Stage 链路，仅暂停态开放方向键/边缘/中键/光标锚点滚轮与小地图左键定位，同时 100% 阻断一切玩法选点、下令与快捷键
+  新增: 落地同种 typeId 多选同步升级与取消升级，MatchOrderDispatcher.upgrade/cancelUpgrade 按主选优先+unitId 升序批量提交同种对象（异种混选绝不跨类误升），余额不足按序部分成功提前终止且仅弹单次资金不足警告，右侧队列槽 singleUnitOnly=true 与生产队列对齐；ActionPresentation 与 ProductionBuildActionProjector 依据同种选中子集计算 canTriggerAny/canCancelAny/queuedCount，任意同种空闲可升时（含多分支炮塔主选已升级中）按钮保持可点且右键支持批量取消
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.35；更新 EngP024009 平移叠加平滑缩放正交断言，新增 EngP026002CameraDecouplingAndMultiUpgradeTest（6 项，覆盖四类平移缩放、真实 Stage 暂停态 HUD/层级仲裁与多选升级全场景，已登记入 platform-basics.json）；通过全量无头 :client:test（822 项）/:pc:test、test_public_check.py（31/31）、双根 workspace_layout.py 及独立非作者代码整审 R02 复核 APPROVE（0 Blocking / 0 Advisory）
+
+====
+
+v0.8.34 (2026-12-05 19:17)
+  调整: 收紧全库胶囊碰撞箱准入至 15 个中大型修长舰潜与实验巨兽，将 heavyTank/c_artillery/heavyArtillery/c_mammothTank/gunBoat/builderShip/missileShip/attackSubmarine 8 个高频可量产常规单位退回圆形并同步恢复原地转向与关闭线性油门（保留倒车等原有属性）
+  新增: 落地静止产兵建筑母厂脚印内出厂单向幽灵态（factoryExitPhasing 仅在 UnitRegistration.produced 置位，离厂/死亡/回收/装船/母厂销毁即永久清零永不重入），幽灵期间豁免母厂脚印与同层敌我移动阻挡碰撞及外部 ORCA 堵门刹停、严格保留硬地形/地图边界/外部建筑阻挡与正常受击索敌；正常视角完全不透明，仅 F3+B 以亮青色弧长等距虚线（#47E6FF）标示且敌方视角脱敏不泄露
+  修复: 修正 CapsuleGeometry.closestSpinePairInto 交叉脊线 vInt 与 checkV 两处 ax1->ay1 坐标笔误并展开端点投影消除 60Hz Ref$DoubleRef 分配；修复 RectangularTurn.firstEdgeLimit 贴边转向地图尺度 ULP 误判、UnitContact 流体杠杆逃逸支持轻推可动阻挡者并按被推单位包围盒独立校验零重叠且补齐 BFS 幽灵态豁免、Pathfinding.RangeSearch 起点动态阻挡支持经 segClear 校验的对角脱困
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.34；新增胶囊准入/脊线等价/有与无集结点堵门出厂幽灵态/硬地形受击/母厂销毁/大胶囊杠杆零重叠单测（登记入公开套件）与真 GL 视觉抓图测试；通过全量无头 :core:test/:client:test/:pc:test、quick_test.py --dev-ab（15/15 零漂移）、test_generate_showcase_html.py（4/4）、test_public_check.py（31/31）、双根 workspace_layout.py、独立真 GL 原版表现资源包视觉审阅 R03 APPROVED（0 Blocking）及独立非作者代码整审复核 APPROVE（0 Blocking / 0 Advisory）
+
+====
+
 v0.8.33 (2026-12-05 17:10)
   修复: 新增静止工厂卡厂物理离心弹射（离中心越近推力越大，免疫 AI/玩家改令覆盖）：FactoryExit.applyCentrifugalFactoryEjection 与 SimulationContext 仅针对母厂自身产出单位（零迷雾敌厂泄漏、零 core/navigation 改动、零单位 ID 白名单）按二次中心峰值径向力（1.8x->0.4x，单步封顶 0.45 格 + 圆/零半径/胶囊连续地形扫掠防穿墙）推出厂内叠死或卡顿单位，核心区南向扇形分散、南口封死自动 360° 绕出，并支持由远及近最多 6 车径向门口推波；MutableUnit.stateFlags 新增 1-bit centrifugalEjecting 持续清净已触发单位并跳过零卡顿巡航出厂与孤立停止单车，同时严格校验建造/驻守/传送/上下船等移动守卫并全量同步 attachmentIds 子单位
   技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.33；补齐离心力梯度、6 车叠厂改令脱困、南口封死侧向零重叠脱困、modularSpider 附件同步及 holdPosition/建造者保护回归单测，并调宽 EngP022005 ffa-4p 步数上限至 260000（实跑 218448 步自然决胜）；通过全量无头 :core:test（1872 项）/:client:test（815 项）/:pc:test、quick_test.py --dev-ab（15/15）、public_check.py --kind short 全绿、test_platform_session_cli.py（4/4）、test_public_check.py（31/31）、双根 workspace_layout.py 及独立非作者审阅复核 APPROVE（0 Blocking / 0 Major / 0 Minor / 0 Note）

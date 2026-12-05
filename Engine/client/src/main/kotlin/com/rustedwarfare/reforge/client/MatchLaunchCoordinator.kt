@@ -52,6 +52,7 @@ internal class MatchLaunchCoordinator(
     var lastSkirmishLaunchConfig: SkirmishLaunchConfig? = null
         private set
     var lobbyExplicitMapChosen: Boolean = false
+    private var catalogSelectedByFreeSandbox: Boolean = false
 
     private var loadingTipCounter: Int = 0
     private var loadingStartedNanos: Long = 0L
@@ -144,6 +145,10 @@ internal class MatchLaunchCoordinator(
             return true
         }
         recordSkirmishLaunch(config)
+        if (catalogSelectedByFreeSandbox && config.catalogSceneId == null && config.tmxPath != null) {
+            skirmishMapState.clear()
+            catalogSelectedByFreeSandbox = false
+        }
         val preserveControlledInputs = initialContent && !lobbyExplicitMapChosen && skirmishMapState.selected == null && skirmishMapState.selectedCatalog == null
         if (!preserveControlledInputs && skirmishMapState.selectedCatalog == null && config.tmxPath != null) {
             val origDir = currentOriginalDirectory()
@@ -159,6 +164,7 @@ internal class MatchLaunchCoordinator(
     fun applyCleanTestSceneLaunchOptions(followScriptedCamera: Boolean) {
         nextLoadFollowScriptedCamera = followScriptedCamera
         lastSkirmishLaunchConfig = null
+        catalogSelectedByFreeSandbox = false
         skirmishMapState.clear()
         if (launch.canEdit) {
             val opts = launch.configuration.options.copy(
@@ -192,7 +198,15 @@ internal class MatchLaunchCoordinator(
     fun launchFromFreeSandbox(config: SkirmishLaunchConfig) {
         nextLoadFollowScriptedCamera = true
         recordSkirmishLaunch(config)
-        if (config.tmxPath != null) {
+        if (config.catalogSceneId != null) {
+            skirmishMapState.selectCatalog(config.catalogSceneId)
+            catalogSelectedByFreeSandbox = skirmishMapState.selectedCatalog != null
+            if (skirmishMapState.hasSelection && testScenes.selected) {
+                testScenes.useCustomContent()
+                if (outGameShell.bridgeControlsInitialized) outGameShell.rootField.text = getCustomRootText()
+            }
+        } else if (config.tmxPath != null) {
+            catalogSelectedByFreeSandbox = false
             val origDir = currentOriginalDirectory()
             skirmishMapState.select(config.tmxPath, origDir, config.mapDisplayName)
             if (skirmishMapState.hasSelection && testScenes.selected) {
@@ -274,7 +288,8 @@ internal class MatchLaunchCoordinator(
                 ?: visualSettings?.let { settings -> { settings.prepareForContent(request.configuration.visuals, contentPack) } }
             val skirmishMapPath = request.configuration.skirmishMapPath
             val catalogId = request.configuration.catalogScenarioId
-            val catalogEntry = catalogId?.let(ScenarioCatalog::byId)
+            val catalogEntry = skirmishMapState.selectedCatalog?.entry?.takeIf { it.id == catalogId }
+                ?: catalogId?.let(ScenarioCatalog::byId)
             val testScenario = request.configuration.testScenario
             if (catalogEntry != null) {
                 loader.requestCatalogScenario(catalogEntry, activeRoot, contentPack, prepare)
@@ -362,6 +377,10 @@ internal class MatchLaunchCoordinator(
         val released = inGameScreen.hasSession
         val previousGeneration = generation
         closeMatchResources()
+        if (catalogSelectedByFreeSandbox) {
+            skirmishMapState.clear()
+            catalogSelectedByFreeSandbox = false
+        }
         launch.exit()
         launch.configure(launch.configuration.copy(options = launch.configuration.options.copy(deploymentEnabled = false)))
         if (outGameShell.bridgeControlsInitialized) outGameShell.deploymentBox.isChecked = false
