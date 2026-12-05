@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from contextlib import contextmanager
 
 
@@ -288,16 +289,19 @@ class PublicSelectionTest(unittest.TestCase):
                 selection=[plan],tasks=[':installDist'],executions=[dict(task=':installDist',failure=None)],
                 artifacts=artifact_identities([compiled])))
             entry=[sys.executable,'-B',str(ci/'public_check.py'),'--suite','owned-lock','--kind','pr']
+            lock_tmp=repo/'lock-tmp';lock_tmp.mkdir()
+            child_env={**os.environ,'TEMP':str(lock_tmp),'TMP':str(lock_tmp),'TMPDIR':str(lock_tmp)}
             accepted=repo/'accepted'
             result=subprocess.run(entry+['--output',str(accepted),'--distribution-receipt',str(receipt),
-                '--distribution-sha256',pin],capture_output=True,timeout=30)
+                '--distribution-sha256',pin],capture_output=True,timeout=30,env=child_env)
             self.assertEqual(0,result.returncode,result.stdout+result.stderr)
             measured=json.loads((accepted/'result.json').read_text(encoding='utf8'))
             self.assertEqual(1,measured['pythonCoverage'][0]['tests'])
             # A different live owner must still prevent the actual build phase.
             refused=repo/'refused'
-            with resources(['build:'+str(repo/'Engine'),'build:'+str(repo/'SimulationTest')]):
-                result=subprocess.run(entry+['--output',str(refused)],capture_output=True,timeout=30)
+            with mock.patch.object(tempfile,'gettempdir',return_value=str(lock_tmp)):
+                with resources(['build:'+str(repo/'Engine'),'build:'+str(repo/'SimulationTest')]):
+                    result=subprocess.run(entry+['--output',str(refused)],capture_output=True,timeout=30,env=child_env)
             self.assertNotEqual(0,result.returncode)
             saved=refused/'result.json'
             diagnostic=saved.read_text(encoding='utf8') if saved.exists() else (result.stdout+result.stderr).decode('utf8',errors='replace')

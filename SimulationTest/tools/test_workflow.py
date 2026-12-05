@@ -299,6 +299,65 @@ class WorkflowChecks(unittest.TestCase):
                     )
                 self.assertGreaterEqual(second['start'], first['end'] - 0.01)
 
+    def test_resources_retries_windows_transient_permission_error_on_unlink(self):
+        with tempfile.TemporaryDirectory() as temp:
+            real_unlink = Path.unlink
+            attempts = {'count': 0}
+
+            def flaky_unlink(path_self, missing_ok=False):
+                if path_self.name == 'host-heavy-verification.lock' and attempts['count'] < 2:
+                    attempts['count'] += 1
+                    raise PermissionError(32, 'sharing violation', str(path_self))
+                return real_unlink(path_self, missing_ok=missing_ok)
+
+            with patch.object(workflow.tempfile, 'gettempdir', return_value=temp), \
+                 patch.object(Path, 'unlink', flaky_unlink):
+                with workflow.resources([workflow.HOST_HEAVY_LOCK], wait_seconds=2):
+                    pass
+            self.assertEqual(2, attempts['count'])
+            self.assertFalse((Path(temp) / 'rw-reforge-workflow-locks' / 'host-heavy-verification.lock').exists())
+
+    def test_resources_retries_windows_transient_permission_error_on_open(self):
+        with tempfile.TemporaryDirectory() as temp:
+            lock_dir = Path(temp) / 'rw-reforge-workflow-locks'
+            lock_dir.mkdir(parents=True, exist_ok=True)
+            lock_file = lock_dir / 'host-heavy-verification.lock'
+            lock_file.write_text('{"pid": 999999}', encoding='utf-8')
+            real_open = Path.open
+            attempts = {'count': 0}
+
+            def flaky_open(path_self, mode='r', *args, **kwargs):
+                if path_self.name == 'host-heavy-verification.lock' and mode == 'x' and attempts['count'] < 2:
+                    attempts['count'] += 1
+                    raise PermissionError(32, 'sharing violation', str(path_self))
+                if path_self.name == 'host-heavy-verification.lock' and mode == 'x' and lock_file.exists():
+                    lock_file.unlink()
+                return real_open(path_self, mode, *args, **kwargs)
+
+            with patch.object(workflow.tempfile, 'gettempdir', return_value=temp), \
+                 patch.object(Path, 'open', flaky_open):
+                with workflow.resources([workflow.HOST_HEAVY_LOCK], wait_seconds=2):
+                    pass
+            self.assertEqual(2, attempts['count'])
+
+    def test_resources_raises_permanent_permission_error_without_spinning(self):
+        import time
+        with tempfile.TemporaryDirectory() as temp:
+            real_open = Path.open
+
+            def denied_open(path_self, mode='r', *args, **kwargs):
+                if path_self.name == 'host-heavy-verification.lock' and mode == 'x':
+                    raise PermissionError(13, 'Access is denied', str(path_self))
+                return real_open(path_self, mode, *args, **kwargs)
+
+            started = time.monotonic()
+            with patch.object(workflow.tempfile, 'gettempdir', return_value=temp), \
+                 patch.object(Path, 'open', denied_open):
+                with self.assertRaises(PermissionError):
+                    with workflow.resources([workflow.HOST_HEAVY_LOCK], wait_seconds=0):
+                        pass
+            self.assertLess(time.monotonic() - started, 1.0)
+
 
 if __name__ == '__main__':
     unittest.main()

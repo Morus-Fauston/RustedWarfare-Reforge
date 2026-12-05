@@ -312,6 +312,36 @@ class HostMemoryLimitsParityTest(unittest.TestCase):
                 self.assertEqual(stats, res['adaptiveThrottling'])
                 self.assertEqual(stats, saved['adaptiveThrottling'])
 
+    def test_allocate_module_test_forks_respects_max_concurrent_tasks_top_k_invariant(self):
+        weights = {'core': 410, 'client': 213, 'tools': 64, 'pc': 16}
+        # balanced: maxResidentJvms=4, maxConcurrentTestTasks=2, per_cap=3 -> top-2 concurrent JVMs <= 4
+        bal = host_memory_limits.allocate_module_test_forks(
+            weights, 3, is_cloud=False, max_resident_jvms=4, module_weights=weights, max_concurrent_tasks=2,
+        )
+        self.assertEqual({'core': 2, 'client': 2, 'tools': 2, 'pc': 1}, bal)
+        self.assertLessEqual(sum(sorted(bal.values(), reverse=True)[:2]), 4)
+
+        # full weighted: maxResidentJvms=8, maxConcurrentTestTasks=3, per_cap=4 -> core=4, client=3, tools=1, pc=1
+        full_w = host_memory_limits.allocate_module_test_forks(
+            weights, 4, is_cloud=False, max_resident_jvms=8, module_weights=weights, max_concurrent_tasks=3,
+        )
+        self.assertEqual({'core': 4, 'client': 3, 'tools': 1, 'pc': 1}, full_w)
+        self.assertLessEqual(sum(sorted(full_w.values(), reverse=True)[:3]), 8)
+
+        # full unweighted: round-robin by priority -> core=3, client=3, tools=2, pc=1 (top-3 == 8)
+        full_u = host_memory_limits.allocate_module_test_forks(
+            tuple(weights), 4, is_cloud=False, max_resident_jvms=8, max_concurrent_tasks=3,
+        )
+        self.assertEqual({'core': 3, 'client': 3, 'tools': 2, 'pc': 1}, full_u)
+        self.assertLessEqual(sum(sorted(full_u.values(), reverse=True)[:3]), 8)
+
+        # eco: maxResidentJvms=2, maxConcurrentTestTasks=1, per_cap=2 -> only 1 task runs at a time, top-1 == 2
+        eco = host_memory_limits.allocate_module_test_forks(
+            weights, 2, is_cloud=False, max_resident_jvms=2, module_weights=weights, max_concurrent_tasks=1,
+        )
+        self.assertEqual({'core': 2, 'client': 2, 'tools': 2, 'pc': 1}, eco)
+        self.assertLessEqual(sum(sorted(eco.values(), reverse=True)[:1]), 2)
+
     def test_shared_module_registered_in_public_source_closure(self):
         self.assertIn('host_memory_limits.py', public_check._EXPLICIT_TOOL_NAMES)
         self.assertIn('test_host_memory_limits.py', public_check._EXPLICIT_TOOL_NAMES)

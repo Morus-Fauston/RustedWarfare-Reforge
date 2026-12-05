@@ -88,7 +88,12 @@ _EXPLICIT_TOOL_NAMES = (
     'quick_test.py', 'test_quick_test.py',
     'group_replay_summary.py', 'test_group_replay_summary.py',
 )
-_EXPLICIT_DEC_TOOL_NAMES = ('verify_dec_evidence.py', 'test_verify_dec_evidence.py')
+_EXPLICIT_DEC_TOOL_NAMES = (
+    'verify_dec_evidence.py',
+    'test_verify_dec_evidence.py',
+    'generate_showcase_html.py',
+    'test_generate_showcase_html.py',
+)
 
 
 def _is_link(path_or_entry):
@@ -364,7 +369,11 @@ def test_concurrency(tests, forks=None, workers=None, *, cloud=None, cpu_count=N
     max_resident = limits['maxResidentJvms']
     per_module_cap = max(1, min(effective_forks, max_workers))
     allocated = allocate_module_test_forks(
-        tests, per_module_cap, is_cloud=is_cloud, max_resident_jvms=max_resident,
+        tests,
+        per_module_cap,
+        is_cloud=is_cloud,
+        max_resident_jvms=max_resident,
+        max_concurrent_tasks=limits['maxConcurrentTestTasks'],
     )
     non_pc = [m for m in tests if m != 'pc']
     module_entries = {}

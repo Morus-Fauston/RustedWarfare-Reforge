@@ -60,8 +60,9 @@ class QuickTestRunnerTest(unittest.TestCase):
             self.assertEqual(3, low_plan['gradleWorkers'])
             argv = low_plan['steps'][0]['argv']
             self.assertIn('-Preforge.test.intensity=eco', argv)
-            self.assertIn('-Pcore.test.maxParallelForks=1', argv)
-            self.assertIn('-Pclient.test.maxParallelForks=1', argv)
+            # eco enforces maxConcurrentTestTasks=1 & maxResidentJvms=2 -> top-1 concurrent JVMs = 2
+            self.assertIn('-Pcore.test.maxParallelForks=2', argv)
+            self.assertIn('-Pclient.test.maxParallelForks=2', argv)
             low_4core = quick_test.build_plan(
                 repo, core=['OpenGroundPlanningTest'], client=['ConstructionQTest'],
                 is_windows=False, cloud=False, memory_gib=16.0, cpu_count=4, **ac_kw,
@@ -137,8 +138,9 @@ class QuickTestRunnerTest(unittest.TestCase):
                 memory_gib=32.0,
             )
             all_argv = all_four['steps'][0]['argv']
+            # full tier enforces maxConcurrentTestTasks=3 & maxResidentJvms=8 -> top-3 concurrent JVMs = 3+3+2 = 8
             self.assertIn('-Pcore.test.maxParallelForks=3', all_argv)
-            self.assertIn('-Pclient.test.maxParallelForks=2', all_argv)
+            self.assertIn('-Pclient.test.maxParallelForks=3', all_argv)
             self.assertIn('-Ptools.test.maxParallelForks=2', all_argv)
 
             ci_dir = Path(__file__).resolve().parents[1] / 'ci'

@@ -25,52 +25,52 @@ class DevelopmentSelectionTest(unittest.TestCase):
         self.assertEqual(8, default_build_workers(None, cloud=False, cpu_count=24, memory_gib=32.0, **ac_kw))
         self.assertEqual(12, default_build_workers(None, cloud=False, cpu_count=24, memory_gib=32.0, intensity='full', **ac_kw))
 
-        # Default auto on 32 GiB AC -> balanced (maxResidentJvms=4, maxWorkers=6, forks=3)
+        # Default auto on 32 GiB AC -> balanced (maxResidentJvms=4, maxConcurrentTestTasks=2, maxWorkers=6, forks=3)
         balanced_pool = test_concurrency(mods, forks=None, workers=None, cloud=False, cpu_count=24, memory_gib=32.0, **ac_kw)
         self.assertEqual(3, balanced_pool['requested'])
         self.assertEqual(6, balanced_pool['maxWorkers'])
         self.assertEqual('balanced', balanced_pool['memoryTier'])
         self.assertEqual(65, balanced_pool['intensityProfile']['cpuCapPercent'])
-        self.assertEqual({'core': 1, 'client': 1, 'tools': 1, 'pc': 1},
+        self.assertEqual({'core': 2, 'client': 2, 'tools': 2, 'pc': 1},
                          {k: v['maxParallelForks'] for k, v in balanced_pool['modules'].items()})
-        self.assertLessEqual(sum(v['maxParallelForks'] for v in balanced_pool['modules'].values()), 4)
+        self.assertLessEqual(sum(sorted((v['maxParallelForks'] for v in balanced_pool['modules'].values()), reverse=True)[:2]), 4)
 
-        # Explicit full unlocks 8 resident JVMs, 8 test workers, 4 forks
+        # Explicit full unlocks 8 resident JVMs across maxConcurrentTestTasks=3, 8 test workers, 4 forks
         local_pool = test_concurrency(mods, forks=None, workers=None, cloud=False, cpu_count=24, memory_gib=32.0, intensity='full', **ac_kw)
         self.assertEqual(4, local_pool['requested'])
         self.assertEqual(8, local_pool['maxWorkers'])
         self.assertEqual('full', local_pool['memoryTier'])
-        self.assertEqual({'core': 3, 'client': 2, 'tools': 2, 'pc': 1},
+        self.assertEqual({'core': 3, 'client': 3, 'tools': 2, 'pc': 1},
                          {k: v['maxParallelForks'] for k, v in local_pool['modules'].items()})
-        self.assertLessEqual(sum(v['maxParallelForks'] for v in local_pool['modules'].values()), 8)
+        self.assertLessEqual(sum(sorted((v['maxParallelForks'] for v in local_pool['modules'].values()), reverse=True)[:3]), 8)
 
         weighted_mods = {'core': ['C'] * 300, 'client': ['L'] * 80, 'tools': ['T'] * 50, 'pc': ['P'] * 20}
         weighted = test_concurrency(weighted_mods, forks=None, workers=None, cloud=False, cpu_count=24, memory_gib=32.0, intensity='full', **ac_kw)
         self.assertEqual(4, weighted['requested'])
-        self.assertEqual({'core': 4, 'client': 2, 'tools': 1, 'pc': 1},
+        self.assertEqual({'core': 4, 'client': 2, 'tools': 2, 'pc': 1},
                          {k: v['maxParallelForks'] for k, v in weighted['modules'].items()})
-        self.assertEqual(8, sum(v['maxParallelForks'] for v in weighted['modules'].values()))
+        self.assertEqual(8, sum(sorted((v['maxParallelForks'] for v in weighted['modules'].values()), reverse=True)[:3]))
 
         local_three = test_concurrency(mods, forks=3, workers=None, cloud=False, cpu_count=12, memory_gib=32.0, intensity='full', **ac_kw)
         self.assertEqual(3, local_three['requested'])
         self.assertEqual(6, local_three['maxWorkers'])
-        self.assertEqual({'core': 3, 'client': 2, 'tools': 2, 'pc': 1},
+        self.assertEqual({'core': 3, 'client': 3, 'tools': 2, 'pc': 1},
                          {k: v['maxParallelForks'] for k, v in local_three['modules'].items()})
-        self.assertLessEqual(sum(v['maxParallelForks'] for v in local_three['modules'].values()), 8)
+        self.assertLessEqual(sum(sorted((v['maxParallelForks'] for v in local_three['modules'].values()), reverse=True)[:3]), 8)
 
         explicit = test_concurrency(mods, forks=4, workers=12, cloud=False, cpu_count=24, memory_gib=32.0, intensity='full', **ac_kw)
         self.assertEqual(4, explicit['requested'])
         self.assertEqual(12, explicit['maxWorkers'])
-        self.assertEqual({'core': 3, 'client': 2, 'tools': 2, 'pc': 1},
+        self.assertEqual({'core': 3, 'client': 3, 'tools': 2, 'pc': 1},
                          {k: v['maxParallelForks'] for k, v in explicit['modules'].items()})
-        self.assertEqual(8, sum(v['maxParallelForks'] for v in explicit['modules'].values()))
+        self.assertEqual(8, sum(sorted((v['maxParallelForks'] for v in explicit['modules'].values()), reverse=True)[:3]))
 
         high_explicit = test_concurrency(mods, forks=8, workers=16, cloud=False, cpu_count=24, memory_gib=32.0, intensity='full', **ac_kw)
         self.assertEqual(8, high_explicit['requested'])
         self.assertEqual(16, high_explicit['maxWorkers'])
-        self.assertEqual({'core': 3, 'client': 2, 'tools': 2, 'pc': 1},
+        self.assertEqual({'core': 3, 'client': 3, 'tools': 2, 'pc': 1},
                          {k: v['maxParallelForks'] for k, v in high_explicit['modules'].items()})
-        self.assertEqual(8, sum(v['maxParallelForks'] for v in high_explicit['modules'].values()))
+        self.assertEqual(8, sum(sorted((v['maxParallelForks'] for v in high_explicit['modules'].values()), reverse=True)[:3]))
 
         two_mods = test_concurrency({'core': [], 'client': []}, forks=4, workers=12, cloud=False, cpu_count=24, memory_gib=32.0, intensity='full', **ac_kw)
         self.assertEqual({'core': 4, 'client': 4},

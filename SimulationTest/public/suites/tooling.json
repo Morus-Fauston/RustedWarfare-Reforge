@@ -58,6 +58,7 @@
     "Decompile/tools/p003/test_original_dependency_layout.py",
     "Decompile/tools/p003/test_original_input_transform.py",
     "Decompile/tools/test_verify_dec_evidence.py",
+    "Decompile/tools/test_generate_showcase_html.py",
     "SimulationTest/tools/test_specialist_check.py",
     "SimulationTest/ci/test_python_check.py",
     "SimulationTest/ci/test_public_check.py",

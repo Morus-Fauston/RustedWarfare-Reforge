@@ -208,6 +208,10 @@ def lock_owner_alive(record):
 def _read_lock_record(path):
     try:
         raw = path.read_text(encoding='utf-8')
+    except FileNotFoundError:
+        return None, 'missing'
+    except PermissionError:
+        return None, 'locked'
     except OSError:
         return None, 'missing'
     if not raw.strip():
@@ -230,7 +234,7 @@ def _try_cleanup_orphan_lock(path):
     record, state = _read_lock_record(path)
     if state == 'missing':
         return True
-    if state == 'writing':
+    if state in ('writing', 'locked'):
         return False
     if state == 'ok' and lock_owner_alive(record):
         return False
@@ -302,6 +306,8 @@ def resources(names, formal=False, wait_seconds=0):
             item_budget = wait_budget if (name == HOST_HEAVY_LOCK and not formal) else 0.0
             wait_started = time.monotonic()
             next_log_at = wait_started
+            perm_retries = 0
+            max_perm_retries = 25 if item_budget > 0 else 10
             while True:
                 try:
                     with path.open('x', encoding='utf-8') as stream:
@@ -314,6 +320,17 @@ def resources(names, formal=False, wait_seconds=0):
                         }, stream)
                     owned.append(path)
                     break
+                except PermissionError:
+                    # Permanent directory ACL denial (lock file does not exist) must fail immediately;
+                    # transient Windows sharing violations (WinError 32 on an existing lock file) get
+                    # bounded retries without bypassing item_budget or spinning forever.
+                    if not path.exists():
+                        raise
+                    perm_retries += 1
+                    elapsed = time.monotonic() - wait_started
+                    if perm_retries > max_perm_retries or (item_budget > 0 and elapsed >= item_budget):
+                        raise
+                    time.sleep(0.02)
                 except FileExistsError:
                     if _try_cleanup_orphan_lock(path):
                         continue
@@ -336,7 +353,19 @@ def resources(names, formal=False, wait_seconds=0):
         yield
     finally:
         for path in reversed(owned):
-            path.unlink(missing_ok=True)
+            # Windows raises PermissionError (WinError 32) if a concurrent reader briefly holds
+            # the lock file during _read_lock_record; retry before giving up.
+            for _ in range(25):
+                try:
+                    path.unlink(missing_ok=True)
+                    break
+                except PermissionError:
+                    time.sleep(0.02)
+            else:
+                try:
+                    path.unlink(missing_ok=True)
+                except PermissionError as exc:
+                    print(f'[workflow-lock] Warning: failed to unlink {path}: {exc}', file=sys.stderr, flush=True)
 
 
 def run_jobs(jobs, output, workers=4):

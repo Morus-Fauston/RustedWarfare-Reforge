@@ -382,8 +382,9 @@ def allocate_module_test_forks(
     is_cloud=False,
     max_resident_jvms=MAX_LOCAL_TEST_JVMS,
     module_weights=None,
+    max_concurrent_tasks=None,
 ):
-    """Bound per-module test JVMs and, on local hosts, total resident JVMs across modules."""
+    """Bound per-module test JVMs and, on local hosts, peak concurrent resident JVMs across modules."""
     if isinstance(modules, dict) and module_weights is None:
         inferred = {m: len(classes) for m, classes in modules.items() if isinstance(classes, (list, tuple, set))}
         if any(inferred.values()):
@@ -404,27 +405,39 @@ def allocate_module_test_forks(
         for mod in non_pc:
             alloc[mod] = per_cap
         return alloc
-    budget = max(len(non_pc), int(max_resident_jvms) - alloc.get('pc', 0))
     for mod in non_pc:
         alloc[mod] = 1
-    remaining = budget - len(non_pc)
+    cap_jvms = max(len(non_pc) + alloc.get('pc', 0), int(max_resident_jvms))
+    if max_concurrent_tasks is None:
+        # Legacy callers assume all active modules may overlap simultaneously.
+        k = len(active)
+    else:
+        k = min(len(active), max(1, int(max_concurrent_tasks)))
+        cap_jvms = max(k, int(max_resident_jvms))
+
+    def can_increment(mod):
+        if alloc[mod] >= per_cap:
+            return False
+        trial = list(alloc.values())
+        trial.remove(alloc[mod])
+        trial.append(alloc[mod] + 1)
+        trial.sort(reverse=True)
+        return sum(trial[:k]) <= cap_jvms
+
     if module_weights and any(module_weights.get(mod, 0) > 0 for mod in non_pc):
-        while remaining > 0:
-            eligible = [mod for mod in non_pc if alloc[mod] < per_cap]
+        while True:
+            eligible = [mod for mod in non_pc if can_increment(mod)]
             if not eligible:
                 break
             best = max(eligible, key=lambda m: (module_weights.get(m, 0) / alloc[m], -non_pc.index(m)))
             alloc[best] += 1
-            remaining -= 1
         return alloc
-    while remaining > 0:
+
+    while True:
         progressed = False
         for mod in non_pc:
-            if remaining <= 0:
-                break
-            if alloc[mod] < per_cap:
+            if can_increment(mod):
                 alloc[mod] += 1
-                remaining -= 1
                 progressed = True
         if not progressed:
             break

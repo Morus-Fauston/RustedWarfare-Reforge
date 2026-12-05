@@ -211,7 +211,11 @@ def build_plan(repo, *, core=(), client=(), pc=(), tools=(), suites=(), dev_ab=F
     if test_tasks:
         per_module_cap = max(1, min(effective_forks, effective_gradle_workers))
         allocated = allocate_module_test_forks(
-            active_modules, per_module_cap, is_cloud=is_cloud, max_resident_jvms=profile['maxResidentJvms'],
+            active_modules,
+            per_module_cap,
+            is_cloud=is_cloud,
+            max_resident_jvms=profile['maxResidentJvms'],
+            max_concurrent_tasks=profile['maxConcurrentTestTasks'],
         )
         fork_props = [f'-P{mod}.test.maxParallelForks={allocated.get(mod, 1)}' for mod in ('core', 'client', 'tools')]
         argv = (

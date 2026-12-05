@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.8.27 (2026-12-05 09:05)
+
+### 新增
+
+- **纯 Python 标准库 4-Tab 本地离线 HTML 交互展示板生成器（`Decompile/tools/generate_showcase_html.py`）**：零第三方依赖、零外链请求，自动解析 `reforge-core` 全部 115 个单位（含 `core.image` 兜底与下潜动作识别）与全部 30 项核心音效（`#1~#21` 权威世界事件 + `#22~#30` 客户端界面/指令/警报音效），自动探测本地 Steam 原版资源并支持 `--public` 纯自有占位模式（覆盖旧目录时自动清理残留 `assets/original/`），默认输出至 `.gitignore` 私有目录 `TestLab/local/showcase/index.html`：
+  1. **Tab 1（115 单位 & 碰撞箱检阅板）**：分类筛选、即时搜索、1×–4× 缩放、原版/自有双轨一键切换、全局与单卡碰撞箱/缓冲圈/方向箭头（动态遵循 `ENG-TEST015-002` 双足机甲规则）/中心十字线/10px·20px 网格/空军与潜艇高度偏移 6 项开关，以及点击弹窗实时微调（`collisionShape`/`radius`/`collisionLength`/`collisionWidth`/`imageOffsetY`，与引擎单次 `imageScale` 偏移严格一致）与一键复制修正 JSON / 意见摘要；
+  2. **Tab 2（30 项世界/界面音效双轨试听板）**：按世界/界面分组提供原版与自有占位 `<audio>` 一键试听与音量调节；
+  3. **Tab 3 & Tab 4（多向移动 & 界面音效联动可扩展数据槽位）**：由 `data/movement-showcase.json` 与 `data/ui-showcase.json` 驱动（支持外部 JSON 载入与重生成保留，Tab 4 界面卡片支持按 `soundIds` 联动试听），全部动态渲染采用纯 DOM `.textContent` 与 `safeMediaSrc()` 协议/路径穿越守卫杜绝 DOM XSS。
+- 新增配套单测 `Decompile/tools/test_generate_showcase_html.py`（覆盖 `--public` 零原版路径泄漏、115/115 机身贴图与 30/30 音效完整性、DOM 防 XSS 与引擎同源偏移守卫、Tab 3/4 槽位保留、双轨回退清理与 PNG IHDR 解析），并登记入 `SimulationTest/ci/public_check.py` 与 `SimulationTest/public/suites/tooling.json`。
+
+### 修复
+
+- **多模块并发 Top-`k` 常驻 JVM 分配与 Windows 锁文件共享冲突加固**：
+  - 在 `host_memory_limits.allocate_module_test_forks` 新增 `max_concurrent_tasks` 参数并由 `public_check.py` / `quick_test.py` 传入 Gradle `BuildService` 的 `maxConcurrentTestTasks`（`eco=1 / balanced=2 / full=3`），以精确 Top-`k` 并发常驻 JVM 上界替代 4 模块同时重叠的保守假设，消除 `balanced` 档 `:core:test` 被压成单 fork 导致 900s 超时的问题（同时将 `public_batch.py` 默认单命令超时调至 `1200s`）；
+  - 在 `SimulationTest/tools/workflow.py` 区分 `_read_lock_record` 的 `FileNotFoundError` 与 `PermissionError`（`'locked'`），拆分 `open('x')` 的 `PermissionError` 分支使目录 ACL 拒绝立即抛出、Windows 瞬态 `WinError 32` 共享冲突在 `item_budget` 与次数上界内有界重试，并为 `finally` 释放补齐重试与失败告警；同步在 `test_public_check.py` 为合成仓库锁测试隔离临时目录，并在 `test_host_memory_limits.py` / `test_workflow.py` / `test_development_check.py` / `test_quick_test.py` 补齐回归测试。
+
+### 技术
+
+- 更新 `ReforgeVersion.DISPLAY_VERSION` 及对应客户端/PC 版本断言至 `v0.8.27`；重打桌面原生便携 `.exe`（`RustedWarfare-Reforge-v0.8.27-win64-internal`，132.98 MiB）通过离屏真 GL 冒烟与 `/spawn modularSpider` + `/spawn experimentalLandFactory` 推进至 `stepIndex=114` 零崩溃复测（`crashLatestExists=false`）；本地离线展示板（`115/115` 双轨贴图、`30/30` 双轨音效、`0` 缺失、`node --check` 零语法错）严格隔离在 `.gitignore` 内；
+- 完成全矩阵串行无争抢实测对照：`balanced-pr`（默认 `auto` 65% 上限，826 JUnit + 45 Py + 93 Short）PASS（`1306.77s`，CPU 均值 `33.0%` / P95 `62.4%`，内存峰值 `77.0%`）、`full-pr`（85% 上限）PASS（`1054.18s`，提速 `19.3%`，CPU 均值 `45.0%` / P95 `93.0%`，内存峰值 `81.0%`）、`balanced-long`（17 折叠长测）PASS（`119.77s`，CPU 均值 `36.7%` / P95 `53.8%` / 峰值 `63.9%`）、`full-long` PASS（`103.20s`，提速 `13.8%`）；`quick_test.py --dev-ab` 15/15 PASS（`74.66s`）、`:android:compileDebugKotlin :android:testDebugUnitTest` PASS（`43s`）、双根 `workspace_layout.py` 全绿；通过独立非作者代码整审定向复核 `APPROVE`（`0 Blocking / 0 Advisory`）。
+
+---
+
 ## v0.8.26 (2026-12-05 06:39)
 
 ### 修复
