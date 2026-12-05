@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.8.39 (2026-12-06 02:22)
+
+### 体验优化
+
+- **空间索引双缓冲回收、64×64 直寻址与增量快启刷新**：
+  - `WorldSpatialIndex` 新增 `prepareForRecycle()`、`entryPool` 与 `fork(forkedUnits, recycleFrom)` 双缓冲零分配回收（严格保持 ping-pong `cachedFrozen`/`altCachedFrozen` 与候选步失败回滚隔离），引入 64×64 平铺直寻址表 `flatBuckets`（全路径与 `buckets`/`occBits` 同步、越界与负格坐标自动退回哈希表）消除 `forEachInBoundsUnordered` 百万级查表；`FrozenSpatialUnit` 平铺 `posX`/`posY` 字段，并新增 `refreshFrozenUnits`（≤ 64 单位时局部增量刷新位置与锥界）配合 `SimulationContext` 消除快启阶段全图二次 `beginStep`；`queryFrozenTopKInto` 增补指针直判与环/边/格最近点距离平方数学下界剪枝；
+  - `CandidateStep` / `StepState` 贯通空间索引双缓冲回收与 `UnitContact.Translations` 跨步复用（提交及异常回滚均立即 `clearForRecycle()` 清空容器与捕获闭包），`StepState.validate` 引入单槽 `unitDefinitions` 缓存与零升降速快径，`publish` 空动作跳过 `toSet()`；`AuthorizedTerrainSpace` 落地 2-slot `(owner, movementType)` 无分配内联缓存。
+- **物理接触、地形快径与避碰热循环零装箱收口**：
+  - `UnitDefinition` 预计算不可变 `hardBoundingRadius`、`bufferBoundingRadius` 与 `hasExtraContactBuffer`；`CircularTerrain.canReach` / `resolve` 将零位移拦截与 `anyBlockedPrim` 前置于 `StrictMath.hypot`，开阔水面全量免 `hypot` 且遇阻挡位级等价；
+  - `UnitContact` 落地同形硬/软包络免二次冗余扫掠与 `recordOwnMotion` 短路跳过 `hypot`；`LocomotionModule` 新增 `allConnectedInRadius` 整圈开阔区快径、`bothCircles` 距离平方前置剪枝及 `solveLinearProgramWallAndDynPrimInto` 标量展平；`NarrowPassage` 跨步复用 `PassageAdmission`（`finally` 彻底清理）、去每单位 lambda 与同组早退；`UnitMovementOrchestrator` 以 `ThreadLocal<TerrainSlot>`（`try/finally` 清零）消除方法引用分配、延迟创建 `rearClearCheck` 并合并单步末尾 `unit.nav.copy`。
+
+### 已知问题
+
+- **500 艘全员活船无迷雾 `4×` 触及单线程物理极限**：经 3 轮定向攻坚，非避碰 11 个阶段合计已压降至 `2.94–3.35 ms/frame`（`nav.flow`/`sim.combat` 降 `82%–91%`、`sim.forkCommit`/`sim.contact` 降 `65%–66%`、堆分配率降 `21%–26%`、`Bench-B 1×` 慢帧由 `133` 降至 `5`），但 500 艘无迷雾全员活船单线程顺序执行 60Hz `TOP_K=24` 2D ORCA + 连续扫掠仍需 `8.52–9.89 ms/step`（占帧耗时 `74%–78%`），故 `4×` 有效倍速停于 Bench-A `1.02×`、Bench-B `1.17×`（`60 FPS / 0 慢帧`）；在未获维护者批准引入并行避碰架构前严守单线程确定性红线。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言同步升至 `v0.8.39`；新增核心单测 `EngP026006ForkRecycleAndSpatialFastPathTest`（5 项，已登记入 `SimulationTest/public/suites/content-movement-knowledge.json`，覆盖严格校验下 40 步双缓冲回收与注入失败回滚隔离、`flatBuckets` 一致性、`refreshFrozenUnits` 逐字段等价、220 单位暴力 Top-K 对照、`AuthorizedTerrainSpace` 隔离与双跑位级确定性）；
+- 终审实测复核：公开镜像图 1,800 步无头 Bench-A `15.214 → 11.801 ms/step (-22.4%)`、Bench-B `9.838 → 9.376 ms/step`；本机原版实图 7 席混战（Bench-C）全线超额达标，`1× = 1.000× / 60.0 FPS / 0 慢帧`（均耗 `-25.6%`）、`4× = 4.001×`（堆分配 `-12.5%`、流场池扩至 29 零驱逐）、`8× = 8.001× / 60.0 FPS / 0 慢帧`（堆分配 `-7.7%`、流场池扩至 32 零驱逐）；
+- 固定候选全矩阵门禁全绿：`public_batch --kind pr`（7 大套件 814 JVM 类 / 3,388 用例 / 393 Python 单测 / 93 场景）、`public_batch --kind long`（4 大长测套件 17 场景）、`quick_test.py --dev-ab`（15/15 零漂移）、`test_public_check.py`（31/31）、跨端 Android `:android:compileDebugKotlin :android:testDebugUnitTest`、Windows 原生 `.exe` 便携内测包中文+空格路径异地真 GL 冒烟（`stepIndex=16`、零 C 盘污染）及独立非作者代码整审 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.8.38 (2026-12-06 01:11)
 
 ### 体验优化

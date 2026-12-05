@@ -142,6 +142,30 @@ internal object UnitMovementOrchestrator {
     private val reusableCanPushPool = ThreadLocal.withInitial { ReusableCanPush() }
     private val reusableCanBufferPool = ThreadLocal.withInitial { ReusableCanBuffer() }
 
+    /** Zero-allocation lazy `PlanningTerrain` holder scoped to a single `computeSteeringAndArrival` call. */
+    private class TerrainSlot {
+        var host: UnitMovementHost? = null
+        var unit: MutableUnit? = null
+        var map: MapDefinition? = null
+        var cached: PlanningTerrain? = null
+        fun bind(host: UnitMovementHost, unit: MutableUnit, map: MapDefinition) {
+            this.host = host
+            this.unit = unit
+            this.map = map
+            this.cached = null
+        }
+        fun get(): PlanningTerrain =
+            cached ?: checkNotNull(host).planningTerrainFor(checkNotNull(unit), checkNotNull(map)).also { cached = it }
+        fun clear() {
+            host = null
+            unit = null
+            map = null
+            cached = null
+        }
+    }
+
+    private val terrainSlotPool = ThreadLocal.withInitial { TerrainSlot() }
+
     private data class SteeringIntent(
         val target: Position?,
         val speedTarget: Double,
@@ -327,9 +351,9 @@ internal object UnitMovementOrchestrator {
         } else null
         var maneuverLeg: ManeuverLeg? = null
         var avoidanceApplied = false
-        var cachedUnitTerrain: PlanningTerrain? = null
-        fun unitTerrain(): PlanningTerrain =
-            cachedUnitTerrain ?: host.planningTerrainFor(unit, map).also { cachedUnitTerrain = it }
+        val terrainSlot = terrainSlotPool.get()
+        terrainSlot.bind(host, unit, map)
+        try {
 
         val motionContract = unit.motionContract
         val goalGeometry = motionContract?.goal
@@ -359,7 +383,7 @@ internal object UnitMovementOrchestrator {
             val fraction = (((unit.position.x - first.x) * dx + (unit.position.y - first.y) * dy) / lengthSquared).coerceIn(0.0, 1.0)
             val projection = Position(first.x + fraction * dx, first.y + fraction * dy)
             return if (projection == first || host.continuationFits(
-                    unitTerrain(),
+                    terrainSlot.get(),
                     unit.position, projection, unit.heading, HullRoute.forUnit(unit, map),
                     host.routeRadius(unit), host.routeOccupancy(unit, includeMoving = true),
                 )
@@ -384,7 +408,7 @@ internal object UnitMovementOrchestrator {
                     val t = minOf(1.0, (passed + 2 * radius) / length)
                     val join = Position(first.x + t * dx, first.y + t * dy)
                     if (host.continuationFits(
-                            unitTerrain(), unit.position, join, unit.heading,
+                            terrainSlot.get(), unit.position, join, unit.heading,
                             HullRoute.forUnit(unit, map), host.routeRadius(unit), host.routeOccupancy(unit, includeMoving = true),
                         )
                     ) {
@@ -405,7 +429,7 @@ internal object UnitMovementOrchestrator {
             val withinTurn = unit.landingMember != null &&
                 StrictCapture.inside(ScreenPlane.distanceSquared(unit.position, first), contract.pathPointRadius)
             val canJoin = (point != first || withinTurn) && host.continuationFits(
-                unitTerrain(),
+                terrainSlot.get(),
                 unit.position, unit.pathPoints[1], unit.heading, HullRoute.forUnit(unit, map),
                 host.routeRadius(unit), host.routeOccupancy(unit, includeMoving = true),
             )
@@ -425,7 +449,7 @@ internal object UnitMovementOrchestrator {
         val approachingBoarding = motionContract?.isBoardingApproach == true
         if (target != null && !air && unit.birthRemaining == 0f && !approachingBuilding && !approachingRangeBand && !approachingBoarding) {
             val fogLogicalGoal = unit.nearestMoveTarget ?: unit.landingMember?.group?.click
-            if (fogLogicalGoal != null && unitTerrain().isClosedKnownIslandToFogPosition(unit.position, fogLogicalGoal)) {
+            if (fogLogicalGoal != null && terrainSlot.get().isClosedKnownIslandToFogPosition(unit.position, fogLogicalGoal)) {
                 val completedMoveId = unit.originMoveId
                 unit.cancelRoute()
                 host.onMotionArrivalCompleted(unit, completedMoveId)
@@ -516,7 +540,7 @@ internal object UnitMovementOrchestrator {
             unit.birthRemaining == 0f && unit.landingMember != null && !unit.landingMember!!.parked
         ) {
             val eval = evaluateTerminalLandingAndConvergence(
-                host, unit, map, movement, target, maximumSpeed, delta, ::unitTerrain,
+                host, unit, map, movement, target, maximumSpeed, delta, terrainSlot,
             )
             convergenceAdvice = eval.convergenceAdvice
             val td = eval.terminalDecision
@@ -533,21 +557,21 @@ internal object UnitMovementOrchestrator {
 
         if (narrowMouthStagingAim != null && target != null) {
             return steerNarrowMouthStaging(
-                host, unit, movement, target, narrowMouthStagingAim, maximumSpeed, delta, normalCompleted, ::unitTerrain,
+                host, unit, movement, target, narrowMouthStagingAim, maximumSpeed, delta, normalCompleted, terrainSlot,
             )
         }
 
         if (air) {
             return steerAirUnit(
                 host, unit, movement, motionContract, target, maximumSpeed, sliding, delta,
-                approachingBoarding, normalCompleted, ::unitTerrain,
+                approachingBoarding, normalCompleted, terrainSlot,
             )
         }
 
         if (target != null && followsManeuver && unit.pathPoints.isNotEmpty()) {
             return steerManeuverRoute(
                 host, unit, map, movement, motionContract, target, maneuverAim(), maximumSpeed, delta,
-                executionStep, reportsStop, terminalDecision, convergenceAdvice, normalCompleted, ::unitTerrain,
+                executionStep, reportsStop, terminalDecision, convergenceAdvice, normalCompleted, terrainSlot,
             )
         }
 
@@ -556,13 +580,13 @@ internal object UnitMovementOrchestrator {
                 host, unit, map, movement, motionContract, target, maximumSpeed, sliding, delta,
                 executionStep, routeContinuationSamples, approachingBuilding, approachingRangeBand,
                 approachingBoarding, rangeGoal, pointGoal, terminalDecision, convergenceAdvice,
-                normalCompleted, ::unitTerrain,
+                normalCompleted, terrainSlot,
             )
         }
 
         if (target == null && optimisticTarget != null) {
             return steerOptimisticTarget(
-                host, unit, map, movement, optimisticTarget, maximumSpeed, delta, normalCompleted, ::unitTerrain,
+                host, unit, map, movement, optimisticTarget, maximumSpeed, delta, normalCompleted, terrainSlot,
             )
         }
 
@@ -579,6 +603,9 @@ internal object UnitMovementOrchestrator {
             airSeparationVel = null,
             cohortEscortYielding = false,
         )
+        } finally {
+            terrainSlot.clear()
+        }
     }
 
     private data class TerminalEvaluation(
@@ -594,7 +621,7 @@ internal object UnitMovementOrchestrator {
         target: Position,
         maximumSpeed: Double,
         delta: Double,
-        unitTerrain: () -> PlanningTerrain,
+        terrainSlot: TerrainSlot,
     ): TerminalEvaluation {
         val lmCur = unit.landingMember ?: return TerminalEvaluation(null, CohortCoordinator.ConvergenceAdvice.NONE)
         val tHardR = maxOf(1.0, unit.definition.movementCollision.boundingRadius)
@@ -614,7 +641,7 @@ internal object UnitMovementOrchestrator {
             }
             return TerminalEvaluation(null, CohortCoordinator.ConvergenceAdvice.NONE)
         }
-        val tTerrain = unitTerrain()
+        val tTerrain = terrainSlot.get()
         val tPool = host.landingSitesFor(lmCur.group, map)
         val tInPocket = tPool?.pocketTopology(tTerrain)?.hasPocket == true
         val tHasLos: Boolean? = if (!tInPocket && gd <= 220.0 && lmCur.claimed == null &&
@@ -664,14 +691,14 @@ internal object UnitMovementOrchestrator {
         maximumSpeed: Double,
         delta: Double,
         normalCompleted: Boolean,
-        unitTerrain: () -> PlanningTerrain,
+        terrainSlot: TerrainSlot,
     ): SteeringIntent {
         unit.requestMovement(host.logicalRouteTarget(unit, target))
         unit.resetLocalProgress()
         if (unit.stalledRouteTicks != 0L || unit.nearTargetTime != 0.0) {
             unit.nav = unit.nav.copy(stalledRouteTicks = 0L, nearTargetTime = 0.0)
         }
-        val terrainForStage = unitTerrain()
+        val terrainForStage = terrainSlot.get()
         val stageDist = sqrt(ScreenPlane.distanceSquared(unit.position, narrowMouthStagingAim))
         val stageSpeedCap = minOf(maximumSpeed * 0.72, stageDist / maxOf(delta, 1.0))
         val stageSolve = LocomotionModule.solveGroundLocomotion(
@@ -731,7 +758,7 @@ internal object UnitMovementOrchestrator {
         delta: Double,
         approachingBoarding: Boolean,
         normalCompleted: Boolean,
-        unitTerrain: () -> PlanningTerrain,
+        terrainSlot: TerrainSlot,
     ): SteeringIntent {
         val contract = host.movementContract
         val faultHook = host.steeringFaultHook
@@ -787,7 +814,7 @@ internal object UnitMovementOrchestrator {
                 escortPacing = CohortCoordinator.evaluateEscortPacing(
                     host = host,
                     unit = unit,
-                    terrain = unitTerrain(),
+                    terrain = terrainSlot.get(),
                     goal = target,
                     maxSpeed = maximumSpeed,
                     remainingDistance = sqrt(d2),
@@ -831,7 +858,7 @@ internal object UnitMovementOrchestrator {
         terminalDecision: TerminalLanding.Decision?,
         convergenceAdvice: CohortCoordinator.ConvergenceAdvice,
         normalCompleted: Boolean,
-        unitTerrain: () -> PlanningTerrain,
+        terrainSlot: TerrainSlot,
     ): SteeringIntent {
         val contract = host.movementContract
         val faultHook = host.steeringFaultHook
@@ -860,7 +887,7 @@ internal object UnitMovementOrchestrator {
             unit.nearestMoveTarget == null && unit.pathPoints.size <= 1
         ) {
             host.landingSitesFor(unit.landingMember!!.group, map)?.slenderBerthPlan?.enRouteLaneAim(
-                unit, alignedManeuverTarget, unitTerrain(),
+                unit, alignedManeuverTarget, terrainSlot.get(),
             )
         } else null
         val maneuverDesired = terminalDecision?.flankAim ?: enRouteParallelAim ?: leg.target
@@ -869,7 +896,7 @@ internal object UnitMovementOrchestrator {
             escortPacing = CohortCoordinator.evaluateEscortPacing(
                 host = host,
                 unit = unit,
-                terrain = unitTerrain(),
+                terrain = terrainSlot.get(),
                 goal = target,
                 maxSpeed = maximumSpeed,
                 remainingDistance = Double.NaN,
@@ -908,7 +935,7 @@ internal object UnitMovementOrchestrator {
         ) LocomotionModule.solveGroundLocomotion(
             host = host,
             unit = unit,
-            terrain = unitTerrain(),
+            terrain = terrainSlot.get(),
             movement = movement,
             desiredTarget = maneuverDesired,
             baseSpeedTarget = maneuverBaseSpeed,
@@ -985,7 +1012,7 @@ internal object UnitMovementOrchestrator {
                 unit, fallbackAim, delta, allowReverse = allowManeuverReverse,
                 alignHeading = true, faultHook = faultHook,
                 rearClear = if (allowManeuverReverse) {
-                    { LinearThrottleAndKTurn.isRearClearForDirectReverse(unit, map, unitTerrain(), movement, target, maneuverRearOccupancy) }
+                    { LinearThrottleAndKTurn.isRearClearForDirectReverse(unit, map, terrainSlot.get(), movement, target, maneuverRearOccupancy) }
                 } else null,
                 executionStep = executionStep,
                 reverseIntentAim = fallbackAim,
@@ -1076,13 +1103,13 @@ internal object UnitMovementOrchestrator {
         terminalDecision: TerminalLanding.Decision?,
         convergenceAdvice: CohortCoordinator.ConvergenceAdvice,
         normalCompleted: Boolean,
-        unitTerrain: () -> PlanningTerrain,
+        terrainSlot: TerrainSlot,
     ): SteeringIntent {
         val contract = host.movementContract
         val faultHook = host.steeringFaultHook
         unit.requestMovement(host.logicalRouteTarget(unit, target))
         val temporaryBirth = unit.birthRemaining > 0f
-        val terrainForAvoid = unitTerrain()
+        val terrainForAvoid = terrainSlot.get()
         val turnDistance = when {
             !movement.canTurnInPlace -> maxOf(
                 contract.pathPointRadius,
@@ -1325,9 +1352,9 @@ internal object UnitMovementOrchestrator {
         val useOrdinaryBodyTurn = movement.type == MovementType.WATER ||
             !movement.canTurnInPlace ||
             (movement.reverseSpeedPercentage > 0.0 && !sliding && !movement.ignoringBody)
-        val rearClearCheck: () -> Boolean = {
-            LinearThrottleAndKTurn.isRearClearForDirectReverse(unit, map, terrainForAvoid, movement, target, rearUnitOccupancy)
-        }
+        val rearClearCheck: (() -> Boolean)? = if (movement.reverseSpeedPercentage > 0.0) {
+            { LinearThrottleAndKTurn.isRearClearForDirectReverse(unit, map, terrainForAvoid, movement, target, rearUnitOccupancy) }
+        } else null
         val diff = when {
             unit.mechState != null -> MechMotion.turn(
                 unit = unit,
@@ -1545,7 +1572,7 @@ internal object UnitMovementOrchestrator {
         maximumSpeed: Double,
         delta: Double,
         normalCompleted: Boolean,
-        unitTerrain: () -> PlanningTerrain,
+        terrainSlot: TerrainSlot,
     ): SteeringIntent {
         val differenceForSample = AcceleratedSteering.turn(unit, optimisticTarget, delta, host.steeringFaultHook)
         val cosFactor = kotlin.math.cos(Math.toRadians(kotlin.math.abs(differenceForSample).coerceAtMost(90.0)))
@@ -1558,7 +1585,7 @@ internal object UnitMovementOrchestrator {
         val clearanceRadius = UnitLocomotion.terrainPassabilityRadius(unit, map.tileWidth, map.tileHeight)
         val forwardClear = movement.type == MovementType.AIR ||
             PlanningSegmentClearance.allows(
-                unitTerrain(),
+                terrainSlot.get(),
                 UnitLocomotion.queryPosition(unit, map),
                 forwardProbe,
                 host.routeRadius(unit),
@@ -1956,20 +1983,24 @@ internal object UnitMovementOrchestrator {
             } else {
                 rectangle.resolve(checkNotNull(translationTerrain), unit.position, candidate)
             }
-            circle != null -> BuildingOverlapEscape.resolveCircleTranslation(
-                circle = circle,
-                collisionMap = heading.collisionMap,
-                hardGroundMap = map,
-                buildingTerrain = buildingTerrain,
-                spatialIndex = host.spatialIndex,
-                units = host.units,
-                unit = unit,
-                movementType = movement.type,
-                ordinaryGrid = checkNotNull(hullTerrain),
-                candidate = candidate,
-                shape = shape as MovementCollisionShape.Circle,
-                producerCells = producerCells,
-            )
+            circle != null -> if (buildingTerrain == null && producerCells.isEmpty()) {
+                circle.resolveWithSlide(checkNotNull(hullTerrain), unit.position, candidate)
+            } else {
+                BuildingOverlapEscape.resolveCircleTranslation(
+                    circle = circle,
+                    collisionMap = heading.collisionMap,
+                    hardGroundMap = map,
+                    buildingTerrain = buildingTerrain,
+                    spatialIndex = host.spatialIndex,
+                    units = host.units,
+                    unit = unit,
+                    movementType = movement.type,
+                    ordinaryGrid = checkNotNull(hullTerrain),
+                    candidate = candidate,
+                    shape = shape as MovementCollisionShape.Circle,
+                    producerCells = producerCells,
+                )
+            }
             air -> if (steering.airSeparationVel != null) {
                 val br = UnitLocomotion.boundaryRadius(unit)
                 Position(
@@ -2116,10 +2147,15 @@ internal object UnitMovementOrchestrator {
                 }
             }
         }
+        var nextNavProgressAnchorPos = unit.nav.progressAnchorPos
+        var nextNavProgressAnchorStep = unit.nav.progressAnchorStep
+        var navDirty = false
         if (unit.moveTarget != null && insideMap(resolved)) {
-            val anchor = unit.nav.progressAnchorPos
-            if (anchor == null || ScreenPlane.distanceSquared(resolved, anchor) >= 100.0) {
-                unit.nav = unit.nav.copy(progressAnchorPos = resolved, progressAnchorStep = executionStep)
+            val anchor = nextNavProgressAnchorPos
+            if (anchor == null || ((resolved.x - anchor.x) * (resolved.x - anchor.x) + (resolved.y - anchor.y) * (resolved.y - anchor.y)) >= 100.0) {
+                nextNavProgressAnchorPos = resolved
+                nextNavProgressAnchorStep = executionStep
+                navDirty = true
             }
         }
         translations.recordOwnMotion(
@@ -2128,6 +2164,9 @@ internal object UnitMovementOrchestrator {
         )
         val unitContactLimited = translation.supported || heading.legalHeading != heading.boundedHeading || resolved != boundedPosition || nonInPlaceClipped
         if (!insideMap(resolved)) {
+            if (navDirty) {
+                unit.nav = unit.nav.copy(progressAnchorPos = nextNavProgressAnchorPos, progressAnchorStep = nextNavProgressAnchorStep)
+            }
             host.blockAtMapBoundary(unit)
             recordMotion(boundedPosition, MotionTerrainDisposition.RESOLVED_OUTSIDE_MAP, unitContactLimited)
             return
@@ -2142,16 +2181,23 @@ internal object UnitMovementOrchestrator {
         val terrainCorrected = (!heading.leverShifted && heading.boundedHeading != heading.requestedHeading) || boundedPosition != candidate ||
             (nonInPlaceClipped && boundedPosition != candidate)
         val activeEscortYield = steering.cohortEscortYielding && !terrainCorrected && !unitContactLimited
-        if (unit.nav.cohortEscortYielding != activeEscortYield) {
-            unit.updateNavigation { it.withCohortEscortYielding(activeEscortYield) }
+        var nextEscortYield = unit.nav.cohortEscortYielding
+        if (nextEscortYield != activeEscortYield) {
+            nextEscortYield = activeEscortYield
+            navDirty = true
         }
+        var nextClipped = unit.routeTranslationClipped
+        var nextNear = unit.nearTargetTime
+        var nextStalled = unit.stalledRouteTicks
         if (unit.moveTarget != null && (nativeDeparture || tracksStall)) {
             val clipped = resolved != candidate
             val attemptedPoseChange = candidate != positionBefore || heading.requestedHeading != headingBefore
             val heldAtPriorPose = resolved == positionBefore && unit.heading == headingBefore
+            val dpx = resolved.x - positionBefore.x
+            val dpy = resolved.y - positionBefore.y
             val nearStaticAvoidance = rangeApproach && steering.avoidanceApplied && unit.pathPoints.isNotEmpty() &&
-                ScreenPlane.distanceSquared(resolved, positionBefore) < 0.0025 &&
-                unit.nav.progressAnchorStep >= 0L && (executionStep - unit.nav.progressAnchorStep) >= 45L
+                (dpx * dpx + dpy * dpy) < 0.0025 &&
+                nextNavProgressAnchorStep >= 0L && (executionStep - nextNavProgressAnchorStep) >= 45L
             val avoidanceBrakedStall = (steering.avoidanceApplied && heldAtPriorPose && unit.pathPoints.isNotEmpty()) ||
                 nearStaticAvoidance
             val stalled = if (activeEscortYield) {
@@ -2159,43 +2205,60 @@ internal object UnitMovementOrchestrator {
             } else if ((attemptedPoseChange && heldAtPriorPose && (terrainCorrected || unitContactLimited)) || avoidanceBrakedStall) {
                 unit.stalledRouteTicks + 1L
             } else 0L
-            val nextNear = if (clipped) 0.0 else unit.nearTargetTime
-            if (clipped != unit.routeTranslationClipped || nextNear != unit.nearTargetTime || stalled != unit.stalledRouteTicks) {
-                unit.nav = unit.nav.copy(
-                    routeTranslationClipped = clipped,
-                    nearTargetTime = nextNear,
-                    stalledRouteTicks = stalled,
-                )
+            val candidateNear = if (clipped) 0.0 else unit.nearTargetTime
+            if (clipped != nextClipped || candidateNear != nextNear || stalled != nextStalled) {
+                nextClipped = clipped
+                nextNear = candidateNear
+                nextStalled = stalled
+                navDirty = true
             }
         }
+        var nextTerrainCorr = unit.terrainCorrectionTime
+        var nextTerrainClear = unit.terrainClearSteps
+        var nextTerrainOnly = unit.terrainOnlyStall
+        var nextRepairBackoff = unit.repairBackoffStep
+        var nextRepairFailures = unit.repairConsecutiveFailures
         if (terrainCorrected || unitContactLimited) {
             host.pendingEvents += Event("movement-blocked", unit.unitId)
-            unit.nav = unit.nav.copy(
-                terrainCorrectionTime = unit.terrainCorrectionTime + delta,
-                terrainClearSteps = 0,
-                terrainOnlyStall = terrainCorrected && !unitContactLimited,
-            )
+            nextTerrainCorr = unit.terrainCorrectionTime + delta
+            nextTerrainClear = 0
+            nextTerrainOnly = terrainCorrected && !unitContactLimited
+            navDirty = true
         } else if (delta > 0.0) {
             val clearSteps = (unit.terrainClearSteps + 1).coerceAtMost(3)
             val cleared = clearSteps >= 3
-            val nextCorr = if (cleared) 0.0 else unit.terrainCorrectionTime
-            val nextOnly = if (cleared) false else unit.terrainOnlyStall
-            val nextBackoff = if (cleared) 0L else unit.repairBackoffStep
-            val nextFailures = if (cleared) 0 else unit.repairConsecutiveFailures
-            if (clearSteps != unit.terrainClearSteps ||
-                nextCorr != unit.terrainCorrectionTime ||
-                nextOnly != unit.terrainOnlyStall ||
-                nextBackoff != unit.repairBackoffStep ||
-                nextFailures != unit.repairConsecutiveFailures
+            val candCorr = if (cleared) 0.0 else unit.terrainCorrectionTime
+            val candOnly = if (cleared) false else unit.terrainOnlyStall
+            val candBackoff = if (cleared) 0L else unit.repairBackoffStep
+            val candFailures = if (cleared) 0 else unit.repairConsecutiveFailures
+            if (clearSteps != nextTerrainClear ||
+                candCorr != nextTerrainCorr ||
+                candOnly != nextTerrainOnly ||
+                candBackoff != nextRepairBackoff ||
+                candFailures != nextRepairFailures
             ) {
-                unit.nav = unit.nav.copy(
-                    terrainClearSteps = clearSteps,
-                    terrainCorrectionTime = nextCorr,
-                    terrainOnlyStall = nextOnly,
-                    repairBackoffStep = nextBackoff,
-                    repairConsecutiveFailures = nextFailures,
-                )
+                nextTerrainClear = clearSteps
+                nextTerrainCorr = candCorr
+                nextTerrainOnly = candOnly
+                nextRepairBackoff = candBackoff
+                nextRepairFailures = candFailures
+                navDirty = true
             }
+        }
+        if (navDirty) {
+            unit.nav = unit.nav.copy(
+                progressAnchorPos = nextNavProgressAnchorPos,
+                progressAnchorStep = nextNavProgressAnchorStep,
+                cohortEscortYielding = nextEscortYield,
+                routeTranslationClipped = nextClipped,
+                nearTargetTime = nextNear,
+                stalledRouteTicks = nextStalled,
+                terrainCorrectionTime = nextTerrainCorr,
+                terrainClearSteps = nextTerrainClear,
+                terrainOnlyStall = nextTerrainOnly,
+                repairBackoffStep = nextRepairBackoff,
+                repairConsecutiveFailures = nextRepairFailures,
+            )
         }
         val staticOrHeavyRearBlocked = if (integratedSpeed < -1e-5 && unitContactLimited && !terrainCorrected &&
             !movement.canTurnInPlace && movement.type != MovementType.WATER

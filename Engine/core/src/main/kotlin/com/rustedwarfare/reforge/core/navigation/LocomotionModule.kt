@@ -436,8 +436,10 @@ internal object LocomotionModule {
     ): Int {
         val w = terrain.widthTiles
         val h = terrain.heightTiles
-        val invTw = 1.0 / terrain.tileWidth
-        val invTh = 1.0 / terrain.tileHeight
+        val tw = terrain.tileWidth.toDouble()
+        val th = terrain.tileHeight.toDouble()
+        val invTw = 1.0 / tw
+        val invTh = 1.0 / th
         val ac = floor(unit.position.x * invTw).toInt().coerceIn(0, w - 1)
         val ar = floor(unit.position.y * invTh).toInt().coerceIn(0, h - 1)
         val aBlocked = terrain.isBlocked(ac, ar)
@@ -445,6 +447,10 @@ internal object LocomotionModule {
         val cf = if (!aBlocked) terrain.clearanceField() else null
         val aRings = if (!aBlocked && isSub1 && cf != null) cf.clearanceRingsAt(ar * w + ac) else 0
         val aComp = if (!aBlocked && cf != null && isSub1) cf.componentId(ac, ar, 1) else 0
+        val obsBuf = ownSnap?.bufferRadius ?: unit.definition.contactBufferCollision.boundingRadius
+        val maxCandDist = queryRadius + obsBuf + host.spatialIndex.frozenMaxBufferRadiusFor(spatialLayer)
+        val allConnectedInRadius = !aBlocked && isSub1 && cf != null && aRings > 1 &&
+            aRings > kotlin.math.ceil(maxCandDist / min(tw, th)).toInt() + 1
         val ownOwner = unit.ownerPlayerId
         val ownPhasing = unit.factoryExitPhasing
         val checkFog = host.hasActiveFogVision
@@ -465,9 +471,9 @@ internal object LocomotionModule {
             if (checkFog && candidate.ownerPlayerId != ownOwner &&
                 !host.isVisibleTo(ownOwner, candidate.position, candidate.nativeTransportPlacement)
             ) return@queryFrozenTopKInto false
-            if (aBlocked) return@queryFrozenTopKInto true
-            val bc = floor(candidate.position.x * invTw).toInt().coerceIn(0, w - 1)
-            val br = floor(candidate.position.y * invTh).toInt().coerceIn(0, h - 1)
+            if (allConnectedInRadius || aBlocked) return@queryFrozenTopKInto true
+            val bc = floor(candidate.posX * invTw).toInt().coerceIn(0, w - 1)
+            val br = floor(candidate.posY * invTh).toInt().coerceIn(0, h - 1)
             if (ac == bc && ar == br) return@queryFrozenTopKInto true
             if (aRings > 1 && max(abs(bc - ac), abs(br - ar)) < aRings) return@queryFrozenTopKInto true
             if (isSub1 && cf != null) {
@@ -497,16 +503,23 @@ internal object LocomotionModule {
         }
         val w = terrain.widthTiles
         val h = terrain.heightTiles
-        val invTw = 1.0 / terrain.tileWidth
-        val invTh = 1.0 / terrain.tileHeight
+        val tw = terrain.tileWidth.toDouble()
+        val th = terrain.tileHeight.toDouble()
+        val invTw = 1.0 / tw
+        val invTh = 1.0 / th
         val ac = floor(unit.position.x * invTw).toInt().coerceIn(0, w - 1)
         val ar = floor(unit.position.y * invTh).toInt().coerceIn(0, h - 1)
         val aBlocked = terrain.isBlocked(ac, ar)
         val isSub1 = !terrain.isSubdivided
         val cf = if (!aBlocked && isSub1) terrain.clearanceField() else null
+        val aRings = if (cf != null) cf.clearanceRingsAt(ar * w + ac) else 0
         val aComp = if (cf != null) cf.componentId(ac, ar, 1) else 0
+        val allConnectedInRadius = !aBlocked && cf != null && aRings > 1 &&
+            aRings > kotlin.math.ceil(opposingLookahead / min(tw, th)).toInt() + 1
         val ownOwner = unit.ownerPlayerId
         val checkFog = host.hasActiveFogVision
+        val ux = unit.position.x
+        val uy = unit.position.y
         return host.spatialIndex.queryFrozenTopKInto(
             observer = unit,
             layer = spatialLayer,
@@ -524,17 +537,18 @@ internal object LocomotionModule {
             if (spd <= 1e-7 || (desiredDir.x * candidate.velX + desiredDir.y * candidate.velY) / spd >= -0.25) {
                 return@queryFrozenTopKInto false
             }
-            val rx = candidate.position.x - unit.position.x
-            val ry = candidate.position.y - unit.position.y
+            val rx = candidate.posX - ux
+            val ry = candidate.posY - uy
             val fwd = rx * desiredDir.x + ry * desiredDir.y
             if (fwd < -hardRadius * 2.0) return@queryFrozenTopKInto false
             if (checkFog && candidate.ownerPlayerId != ownOwner &&
                 !host.isVisibleTo(ownOwner, candidate.position, candidate.nativeTransportPlacement)
             ) return@queryFrozenTopKInto false
-            if (aBlocked) return@queryFrozenTopKInto true
-            val bc = floor(candidate.position.x * invTw).toInt().coerceIn(0, w - 1)
-            val br = floor(candidate.position.y * invTh).toInt().coerceIn(0, h - 1)
+            if (allConnectedInRadius || aBlocked) return@queryFrozenTopKInto true
+            val bc = floor(candidate.posX * invTw).toInt().coerceIn(0, w - 1)
+            val br = floor(candidate.posY * invTh).toInt().coerceIn(0, h - 1)
             if (cf != null) {
+                if (aRings > 1 && max(abs(bc - ac), abs(br - ar)) < aRings) return@queryFrozenTopKInto true
                 if (cf.clearanceRingsAt(br * w + bc) == 0) return@queryFrozenTopKInto true
                 aComp != 0 && cf.componentId(bc, br, 1) == aComp
             } else {
@@ -559,9 +573,10 @@ internal object LocomotionModule {
         for (i in 0 until opposingCount) {
             val peer = checkNotNull(opposingBuf[i])
             if (ignoredContactUnitId != null && peer.unitId == ignoredContactUnitId) continue
-            val relPos = Vec2(peer.position.x - ownPos.x, peer.position.y - ownPos.y)
-            val forwardProj = relPos.dot(desiredDir)
-            val lateralOffset = relPos.dot(rightVec)
+            val rpx = peer.posX - ownPos.x
+            val rpy = peer.posY - ownPos.y
+            val forwardProj = rpx * desiredDir.x + rpy * desiredDir.y
+            val lateralOffset = rpx * rightVec.x + rpy * rightVec.y
             val combinedHard = hardRadius + peer.hardRadius
             val laneBand = max(combinedHard * 3.5, opposingLookahead * (0.28 + 0.30 * corridorOpenness))
             if (forwardProj > -combinedHard && forwardProj < opposingLookahead &&
@@ -635,8 +650,8 @@ internal object LocomotionModule {
             val p = checkNotNull(neighborsBuf[i])
             if (ignoredContactUnitId != null && p.unitId == ignoredContactUnitId) continue
             if (p.anchored) {
-                anchorSumX += p.position.x
-                anchorSumY += p.position.y
+                anchorSumX += p.posX
+                anchorSumY += p.posY
                 anchorCount++
             }
         }
@@ -676,25 +691,35 @@ internal object LocomotionModule {
 
             if (ignoredContactUnitId != null && peer.unitId == ignoredContactUnitId) continue
 
-            val relX = peer.position.x - ownPos.x
-            val relY = peer.position.y - ownPos.y
+            val relX = peer.posX - ownPos.x
+            val relY = peer.posY - ownPos.y
             val distSq = relX * relX + relY * relY
-            val dist = sqrt(distSq)
             val peerAnchored = peer.anchored
             val peerMoving = !peerAnchored
             val bothCircles = selfIsCircle && peer.collisionShape is MovementCollisionShape.Circle
             val combinedHard: Double
             val combinedComfort: Double
+            val dist: Double
+            val maxInteractDist: Double
             if (bothCircles) {
                 combinedHard = scale.hardRadius + peer.hardRadius
-                if (dist < combinedHard - 1e-4) {
-                    hasExistingHardOverlap = true
-                }
                 combinedComfort = max(
                     scale.comfortSpacing + peer.hardRadius * 1.15,
                     scale.bufferRadius + peer.bufferRadius + 0.15 * min(scale.hardRadius, peer.hardRadius),
                 )
+                maxInteractDist = if (peerAnchored) {
+                    max(combinedComfort * 2.5, combinedHard * 3.8)
+                } else {
+                    max(scale.perceptionRadius + peer.hardRadius, combinedComfort * 2.2)
+                }
+                if (distSq > maxInteractDist * maxInteractDist) continue
+                dist = sqrt(distSq)
+                if (dist > maxInteractDist) continue
+                if (dist < combinedHard - 1e-4) {
+                    hasExistingHardOverlap = true
+                }
             } else {
+                dist = sqrt(distSq)
                 val ps = peer.collisionShape
                 val peerCapR = when (ps) {
                     is MovementCollisionShape.Circle -> ps.radius
@@ -731,13 +756,13 @@ internal object LocomotionModule {
                 }
                 combinedHard = if (dist > 1e-4) (dist - capClear).coerceIn(minCapSum, maxBoundSum) else minCapSum
                 combinedComfort = combinedHard + comfortPad
+                maxInteractDist = if (peerAnchored) {
+                    max(combinedComfort * 2.5, combinedHard * 3.8)
+                } else {
+                    max(scale.perceptionRadius + peer.hardRadius, combinedComfort * 2.2)
+                }
+                if (dist > maxInteractDist) continue
             }
-            val maxInteractDist = if (peerAnchored) {
-                max(combinedComfort * 2.5, combinedHard * 3.8)
-            } else {
-                max(scale.perceptionRadius + peer.hardRadius, combinedComfort * 2.2)
-            }
-            if (dist > maxInteractDist) continue
             val peerVx = peer.velX
             val peerVy = peer.velY
             val peerSpeed = peer.velSpeed
@@ -754,8 +779,8 @@ internal object LocomotionModule {
             val sideBySideSpan = (selfHalfWidth + peerHalfWidth) * 2.0 + 4.0
             scratch.pairSpanState = if (localClearanceWorld < sideBySideSpan) 1 else 0 // 0=lazy, 1=false, 2=true
 
-            val ptgDx = peer.position.x - desiredTarget.x
-            val ptgDy = peer.position.y - desiredTarget.y
+            val ptgDx = peer.posX - desiredTarget.x
+            val ptgDy = peer.posY - desiredTarget.y
             val peerToGoal = sqrt(ptgDx * ptgDx + ptgDy * ptgDy)
             val peerVerySlow = peerAnchored || peerSpeed < 0.05 * maximumSpeed
 
@@ -1401,29 +1426,38 @@ internal object LocomotionModule {
         }
 
         val maxSepMag = maximumSpeed * (0.45 + 0.35 * corridorOpenness)
-        var clampedSep = if (rawSepLen > maxSepMag && rawSepLen > EPS) {
-            Vec2(sepX * (maxSepMag / rawSepLen), sepY * (maxSepMag / rawSepLen))
-        } else Vec2(sepX, sepY)
+        var clampedSepX: Double
+        var clampedSepY: Double
+        if (rawSepLen > maxSepMag && rawSepLen > EPS) {
+            val s = maxSepMag / rawSepLen
+            clampedSepX = sepX * s
+            clampedSepY = sepY * s
+        } else {
+            clampedSepX = sepX
+            clampedSepY = sepY
+        }
         val clampedRight = min(rightShift, maximumSpeed * (0.65 + 0.55 * corridorOpenness))
         val maxOvertake = maximumSpeed * (0.55 + 0.35 * corridorOpenness)
         val clampedOvertake = if (clampedRight > 0.15 * maximumSpeed && overtakeShift < 0.0) 0.0
         else clamp(overtakeShift, -maxOvertake, maxOvertake)
         if (clampedRight > 0.20 * maximumSpeed) {
-            val sepAlong = clampedSep.dot(desiredDir)
-            val sepLat = clampedSep.dot(rightVec)
+            val sepAlong = clampedSepX * desiredDir.x + clampedSepY * desiredDir.y
+            val sepLat = clampedSepX * rightVec.x + clampedSepY * rightVec.y
             if (sepLat < 0.0) {
-                clampedSep = desiredDir * sepAlong + rightVec * (sepLat * 0.22)
+                val dampedLat = sepLat * 0.22
+                clampedSepX = desiredDir.x * sepAlong + rightVec.x * dampedLat
+                clampedSepY = desiredDir.y * sepAlong + rightVec.y * dampedLat
             }
         }
 
         val totalLateralShift = clampedRight + clampedOvertake
-        var prefVel = Vec2(
-            basePrefVel.x + clampedSep.x + rightVec.x * totalLateralShift,
-            basePrefVel.y + clampedSep.y + rightVec.y * totalLateralShift,
-        )
-        val prefLen = prefVel.length()
+        var prefVx = basePrefVel.x + clampedSepX + rightVec.x * totalLateralShift
+        var prefVy = basePrefVel.y + clampedSepY + rightVec.y * totalLateralShift
+        val prefLen = sqrt(prefVx * prefVx + prefVy * prefVy)
         if (prefLen > maximumSpeed && prefLen > EPS) {
-            prefVel = prefVel * (maximumSpeed / prefLen)
+            val s = maximumSpeed / prefLen
+            prefVx *= s
+            prefVy *= s
         }
 
         // 4. Static terrain wall half-planes using the unit's unified terrain passability radius.
@@ -1450,31 +1484,31 @@ internal object LocomotionModule {
             outLines = wallLines,
         )
 
-        val numFixed = wallLines.size
-        val lpOut = solveLinearProgramWallAndDynPrim(
+        val used3dFallback = solveLinearProgramWallAndDynPrimInto(
             wallLines = wallLines,
             dynCount = dynCount,
             skipPushable = false,
             dynamicPushable = dynamicPushable,
             maxSpeed = maximumSpeed,
-            prefVel = prefVel,
+            prefVx = prefVx,
+            prefVy = prefVy,
             scratch = scratch,
         )
-        val vSolved = lpOut.velocity
+        var vFinalX = scratch.lpOutXY[0]
+        var vFinalY = scratch.lpOutXY[1]
 
         // Tangential LP-feasible nudge around stationary blocker arcs (pure tie-break, zero upper-command reads).
-        var vFinal = if (!hasExistingHardOverlap && vSolved.length() < 0.08 * maximumSpeed && desiredSpeed > 0.1 * maximumSpeed && terminalDockingWeight < 0.75) {
-            val worstDyn = if (lpOut.used3dFallback) {
+        if (!hasExistingHardOverlap && sqrt(vFinalX * vFinalX + vFinalY * vFinalY) < 0.08 * maximumSpeed && desiredSpeed > 0.1 * maximumSpeed && terminalDockingWeight < 0.75) {
+            val worstDyn = if (used3dFallback) {
                 var minM = Double.POSITIVE_INFINITY
                 for (i in 0 until dynCount) {
-                    val m = (vSolved.x - dynPx[i]) * dynNx[i] + (vSolved.y - dynPy[i]) * dynNy[i]
+                    val m = (vFinalX - dynPx[i]) * dynNx[i] + (vFinalY - dynPy[i]) * dynNy[i]
                     if (m < minM) minM = m
                 }
                 if (minM.isFinite()) minM else 0.0
             } else 0.0
             val prefSign = clusterOutwardSign
             val spd = min(desiredSpeed, maximumSpeed * 0.35)
-            var chosen: Vec2? = null
             for (cIdx in 0 until 6) {
                 val cand = when (cIdx) {
                     0 -> (desiredDir * 0.45 + rightVec * (0.89 * prefSign)).normalized() * spd
@@ -1485,12 +1519,12 @@ internal object LocomotionModule {
                     else -> (desiredDir * -0.25 - rightVec * (0.97 * prefSign)).normalized() * (spd * 0.8)
                 }
                 if (isCandidateLpFeasiblePrim(cand, wallLines, dynCount, dynPx, dynPy, dynNx, dynNy, worstDyn)) {
-                    chosen = cand
+                    vFinalX = cand.x
+                    vFinalY = cand.y
                     break
                 }
             }
-            chosen ?: vSolved
-        } else vSolved
+        }
 
         val stalledPushInTransit = (!finalPoint || distToTarget > scale.hardRadius * 6.0) &&
             unit.hardContactLimitedTicks >= 18L
@@ -1498,29 +1532,35 @@ internal object LocomotionModule {
             !stalledPushInTransit &&
             desiredSpeed > 0.1 * maximumSpeed &&
             terminalDockingWeight < 0.25 &&
-            vFinal.dot(desiredDir) < 0.18 * desiredSpeed
+            (vFinalX * desiredDir.x + vFinalY * desiredDir.y) < 0.18 * desiredSpeed
         ) {
-            val pushVel = solveLinearProgramWallAndDynPrim(
+            solveLinearProgramWallAndDynPrimInto(
                 wallLines = wallLines,
                 dynCount = dynCount,
                 skipPushable = true,
                 dynamicPushable = dynamicPushable,
                 maxSpeed = maximumSpeed,
-                prefVel = basePrefVel,
+                prefVx = basePrefVel.x,
+                prefVy = basePrefVel.y,
                 scratch = scratch,
-            ).velocity
-            if (pushVel.dot(desiredDir) > vFinal.dot(desiredDir) + 0.08 * maximumSpeed) {
-                vFinal = pushVel
+            )
+            val pushX = scratch.lpOutXY[0]
+            val pushY = scratch.lpOutXY[1]
+            if ((pushX * desiredDir.x + pushY * desiredDir.y) > (vFinalX * desiredDir.x + vFinalY * desiredDir.y) + 0.08 * maximumSpeed) {
+                vFinalX = pushX
+                vFinalY = pushY
             }
         }
 
-        if (hasDirectImmovableContact || (vFinal.length() <= 0.05 * maximumSpeed && lpOut.used3dFallback && hasExistingHardOverlap)) {
-            vFinal = solveLinearProgramScratch(
+        if (hasDirectImmovableContact || (sqrt(vFinalX * vFinalX + vFinalY * vFinalY) <= 0.05 * maximumSpeed && used3dFallback && hasExistingHardOverlap)) {
+            val fallback = solveLinearProgramScratch(
                 wallLines, 0, maximumSpeed, basePrefVel, scratch.projLines, scratch.lpOut,
             ).velocity
+            vFinalX = fallback.x
+            vFinalY = fallback.y
         }
 
-        val solvedSpeed = vFinal.length()
+        val solvedSpeed = sqrt(vFinalX * vFinalX + vFinalY * vFinalY)
         if (solvedSpeed <= EPS) {
             return SolveResult(
                 applied = true,
@@ -1530,12 +1570,13 @@ internal object LocomotionModule {
                 requestedFraction = 0.0,
                 neighborCount = neighborCount,
                 wallConstraintCount = wallLines.size,
-                used3dFallback = lpOut.used3dFallback,
+                used3dFallback = used3dFallback,
                 headingErrorDeg = 0.0,
                 nextAvoidHeadingDeg = unit.lastAvoidHeadingDeg,
             )
         }
 
+        val vFinal = Vec2(vFinalX, vFinalY)
         val rawTargetHeading = headingFromVector(vFinal)
         val prevAvoid = unit.lastAvoidHeadingDeg
         val travelHeading = if (unit.reversing) ScreenPlane.normalize(unit.heading + 180.0) else unit.heading
@@ -1584,7 +1625,7 @@ internal object LocomotionModule {
             requestedFraction = finalFraction,
             neighborCount = neighborCount,
             wallConstraintCount = wallLines.size,
-            used3dFallback = lpOut.used3dFallback,
+            used3dFallback = used3dFallback,
             headingErrorDeg = headingErrorAfterTurn,
             nextAvoidHeadingDeg = stabilizedHeading,
         )
@@ -1609,15 +1650,16 @@ internal object LocomotionModule {
         return true
     }
 
-    private fun solveLinearProgramWallAndDynPrim(
+    private fun solveLinearProgramWallAndDynPrimInto(
         wallLines: ArrayList<HalfPlane>,
         dynCount: Int,
         skipPushable: Boolean,
         dynamicPushable: BooleanArray,
         maxSpeed: Double,
-        prefVel: Vec2,
+        prefVx: Double,
+        prefVy: Double,
         scratch: Scratch,
-    ): LpResult {
+    ): Boolean {
         val px = scratch.lpPx; val py = scratch.lpPy
         val nx = scratch.lpNx; val ny = scratch.lpNy
         val dx = scratch.lpDx; val dy = scratch.lpDy
@@ -1645,19 +1687,19 @@ internal object LocomotionModule {
         val res = scratch.lpOutXY
         val lineFail = linearProgram2Prim(
             px, py, nx, ny, dx, dy, n, maxSpeed,
-            prefVel.x, prefVel.y, directionOpt = false,
-            tieX = prefVel.x, tieY = prefVel.y, outXY = res,
+            prefVx, prefVy, directionOpt = false,
+            tieX = prefVx, tieY = prefVy, outXY = res,
         )
         if (lineFail < n) {
             linearProgram3Prim(
                 px, py, nx, ny, dx, dy, n, numFixed, lineFail, maxSpeed,
-                prefVel.x, prefVel.y,
+                prefVx, prefVy,
                 scratch.projPx, scratch.projPy, scratch.projNx, scratch.projNy, scratch.projDx, scratch.projDy,
                 outXY = res,
             )
-            return LpResult(Vec2(res[0], res[1]), used3dFallback = true)
+            return true
         }
-        return LpResult(Vec2(res[0], res[1]), used3dFallback = false)
+        return false
     }
 
     /** Zero-allocation primitive ORCA half-plane writer mathematically identical to [buildDynamicOrcaPlane]. */

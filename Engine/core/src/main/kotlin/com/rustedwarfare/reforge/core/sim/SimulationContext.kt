@@ -791,7 +791,7 @@ class SimulationContext internal constructor(
                     }
                 }
                 if (trafficSeparationEnabled && candidate.state.pendingFlowStart.isNotEmpty()) {
-                    var fastStartedAny = false
+                    var fastStartedUnits: ArrayList<MutableUnit>? = null
                     val pendingIds = candidate.state.pendingFlowStart.toList()
                     for (uid in pendingIds) {
                         val u = units[uid]
@@ -854,7 +854,8 @@ class SimulationContext internal constructor(
                             )
                             candidate.state.landingOccupancy.update(u)
                             pendingEvents += Event("movement-started", u.unitId)
-                            fastStartedAny = true
+                            val started = fastStartedUnits ?: ArrayList<MutableUnit>(16).also { fastStartedUnits = it }
+                            started.add(u)
                         } else if (candidate.state.flowFields.isUnreachableInCompletedField(u, uTerrain)) {
                             candidate.state.pendingFlowStart.remove(uid)
                             candidate.state.movePlanning.enqueue(
@@ -866,13 +867,14 @@ class SimulationContext internal constructor(
                             )
                         }
                     }
-                    if (fastStartedAny) {
+                    val startedList = fastStartedUnits
+                    if (startedList != null) {
                         if (prof != null) {
                             val now = System.nanoTime()
                             prof.addNanos(SimHotspotStage.NAV_FLOW, now - phaseMark)
                             phaseMark = now
                         }
-                        spatialIndex.beginStep(canDisplace = ::canDisplaceInContact)
+                        spatialIndex.refreshFrozenUnits(startedList, canDisplace = ::canDisplaceInContact)
                         if (prof != null) {
                             val now = System.nanoTime()
                             prof.addNanos(SimHotspotStage.SIM_CONTACT, now - phaseMark)

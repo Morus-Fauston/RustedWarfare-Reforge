@@ -172,7 +172,7 @@ internal data class StepState(
         }
         return copy(
             units = forkedUnits,
-            spatialIndex = spatialIndex.fork(forkedUnits),
+            spatialIndex = spatialIndex.fork(forkedUnits, recycleFrom = recycleFrom?.spatialIndex),
             projectiles = forkedProjectiles,
             activeBeamsBySource = forkedBeams,
             interceptableDirty = true,
@@ -279,6 +279,7 @@ internal data class StepState(
         destroyedBuildingLog = DestroyedBuildingLog.EMPTY
         lastScheduledBlueprintRevision = -1L
         wreckDeathSteps.clear()
+        spatialIndex.prepareForRecycle()
     }
 
     fun validate(input: Scenario) {
@@ -316,10 +317,20 @@ internal data class StepState(
         }
         var previousKey: String? = null
         var anyVisMeta = false
+        var lastDefTypeId: String? = null
+        var lastDefValue: com.rustedwarfare.reforge.core.content.UnitDefinition? = null
         for (unit in units.values) {
             if (!anyVisMeta && (unit.reclaimed || unit.nativeTransportPlacement)) anyVisMeta = true
             UnitAttachments.validateCandidateUnit(this, unit)
-            require(input.unitDefinitions[unit.typeId] === unit.definition) { "Unit definition must remain registered" }
+            val expectedDef = if (unit.typeId == lastDefTypeId) {
+                lastDefValue
+            } else {
+                input.unitDefinitions[unit.typeId].also {
+                    lastDefTypeId = unit.typeId
+                    lastDefValue = it
+                }
+            }
+            require(expectedDef === unit.definition) { "Unit definition must remain registered" }
             require(unit.position.x.isFinite() && unit.position.y.isFinite() && unit.heading.isFinite() &&
                 unit.speed.isFinite() && unit.angularVelocity.isFinite() && unit.height.isFinite() &&
                 unit.health?.isFinite() != false) { "Unit candidate must remain finite" }
@@ -331,9 +342,11 @@ internal data class StepState(
                 "Flight timers and approach must remain finite"
             }
             require(unit.sinkSpeed.isFinite() && unit.sinkSpeed >= 0f) { "Water-body sink state must remain finite" }
-            val maxSubRate = SubmarineMotion.maxVerticalRate(unit.definition)
-            require(unit.submarineVerticalSpeed.isFinite() && unit.submarineVerticalSpeed in 0f..maxSubRate) {
-                "Submarine vertical speed must remain finite and bounded"
+            if (unit.submarineVerticalSpeed != 0f) {
+                val maxSubRate = SubmarineMotion.maxVerticalRate(unit.definition)
+                require(unit.submarineVerticalSpeed.isFinite() && unit.submarineVerticalSpeed in 0f..maxSubRate) {
+                    "Submarine vertical speed must remain finite and bounded"
+                }
             }
             val origin = unit.productionOrigin
             val birthDefinition = origin?.let { input.unitDefinitions[it.factoryTypeId] }
@@ -609,10 +622,13 @@ internal class CandidateSteps {
     var current: StepState = StepState()
         private set
     private var recycledState: StepState? = null
+    private var reusableTranslations: UnitContact.Translations? = null
 
     fun reset() {
         current = StepState()
         recycledState = null
+        reusableTranslations?.clearForRecycle()
+        reusableTranslations = null
     }
 
     fun advance(input: Scenario, step: Step, actions: List<Action>,
@@ -633,7 +649,9 @@ internal class CandidateSteps {
         val forkStart = if (profiler != null) System.nanoTime() else 0L
         val forkedState = previous.state.fork(planningRollback, recycleFrom = recycle)
         if (profiler != null) profiler.addNanos(SimHotspotStage.SIM_FORK_COMMIT, System.nanoTime() - forkStart)
-        val candidate = CandidateStep(forkedState, step)
+        val pooledTranslations = reusableTranslations
+        reusableTranslations = null
+        val candidate = CandidateStep(forkedState, step, pooledTranslations)
         current = candidate.state
         try {
             update(candidate)
@@ -645,6 +663,8 @@ internal class CandidateSteps {
                 previous.state.prepareForRecycle()
                 recycledState = previous.state
             }
+            candidate.translations.clearForRecycle()
+            reusableTranslations = candidate.translations
             if (profiler != null) {
                 profiler.addNanos(SimHotspotStage.SIM_FORK_COMMIT, System.nanoTime() - commitStart)
                 profiler.recordStepCompleted()
@@ -653,6 +673,8 @@ internal class CandidateSteps {
         } catch (failure: Exception) {
             current = previous.state
             recycledState = null
+            candidate.translations.clearForRecycle()
+            reusableTranslations = candidate.translations
             planningRollback.restore()
             candidate.abort()
             throw failure
@@ -661,14 +683,31 @@ internal class CandidateSteps {
 }
 
 /** Owns projected resources and the publication window, as well as the working state. */
-internal class CandidateStep(val state: StepState, private val step: Step) {
-    val translations = UnitContact.Translations(
-        delta = step.delta,
-        spatialIndex = state.spatialIndex,
-        isSeparatingBirth = FactoryExit::isFactoryDeparture,
-        containsAdjustedSlots = { moved, map, pos -> UnitAttachments.containsAdjustedSlots(state.units, moved, map, pos) },
-    ) { id ->
-        (state.movePlanning.pending(id) && !state.movePlanning.repairing(id)) || id in state.pendingFlowStart
+internal class CandidateStep(
+    val state: StepState,
+    private val step: Step,
+    recycledTranslations: UnitContact.Translations? = null,
+) {
+    val translations = if (recycledTranslations != null) {
+        recycledTranslations.reset(
+            delta = step.delta,
+            spatialIndex = state.spatialIndex,
+            isSeparatingBirth = FactoryExit::isFactoryDeparture,
+            containsAdjustedSlots = { moved, map, pos -> UnitAttachments.containsAdjustedSlots(state.units, moved, map, pos) },
+            movePending = { id ->
+                (state.movePlanning.pending(id) && !state.movePlanning.repairing(id)) || id in state.pendingFlowStart
+            },
+        )
+        recycledTranslations
+    } else {
+        UnitContact.Translations(
+            delta = step.delta,
+            spatialIndex = state.spatialIndex,
+            isSeparatingBirth = FactoryExit::isFactoryDeparture,
+            containsAdjustedSlots = { moved, map, pos -> UnitAttachments.containsAdjustedSlots(state.units, moved, map, pos) },
+        ) { id ->
+            (state.movePlanning.pending(id) && !state.movePlanning.repairing(id)) || id in state.pendingFlowStart
+        }
     }
     val stepStartNextObjectId: Long = state.nextObjectId
     val motionSamples = state.motionDiagnostics?.let { mutableListOf<MotionStepSample>() }
@@ -768,8 +807,10 @@ internal class CandidateStep(val state: StepState, private val step: Step) {
             state.buildingKnowledge = it.owners
             state.pendingBuildingDiscoveries = it.discoveries
         }
-        state.scheduledActions.removeAll(actions.toSet())
-        for (act in actions) state.scheduledActionGroups.remove(act)
+        if (actions.isNotEmpty()) {
+            state.scheduledActions.removeAll(actions.toSet())
+            for (act in actions) state.scheduledActionGroups.remove(act)
+        }
         if (state.queuedTaskGroups.isNotEmpty()) {
             val liveTaskIds = HashSet<String>(state.queuedTaskGroups.size * 2)
             for (u in state.units.values) {

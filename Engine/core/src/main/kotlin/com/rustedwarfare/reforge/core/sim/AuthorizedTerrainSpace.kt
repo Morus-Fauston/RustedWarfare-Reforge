@@ -42,16 +42,68 @@ internal class AuthorizedTerrainSpace private constructor(
     private val noFogPlanning: MutableMap<MovementType, CachedPlanningTerrain>,
     private val playerPlanning: MutableMap<PlayerPlanningKey, CachedPlanningTerrain>,
 ) {
+    // 2-slot allocation-free inline cache for hot `playerPlanning` lookups (`ENG-P026-006`).
+    private var slot0Owner: String? = null
+    private var slot0Type: MovementType? = null
+    private var slot0Entry: CachedPlanningTerrain? = null
+    private var slot1Owner: String? = null
+    private var slot1Type: MovementType? = null
+    private var slot1Entry: CachedPlanningTerrain? = null
+
     constructor() : this(HashMap(), HashMap())
 
     fun fork(): AuthorizedTerrainSpace = AuthorizedTerrainSpace(
         HashMap(noFogPlanning),
         HashMap(playerPlanning),
-    )
+    ).also {
+        it.slot0Owner = slot0Owner
+        it.slot0Type = slot0Type
+        it.slot0Entry = slot0Entry
+        it.slot1Owner = slot1Owner
+        it.slot1Type = slot1Type
+        it.slot1Entry = slot1Entry
+    }
 
     fun reset() {
         noFogPlanning.clear()
         playerPlanning.clear()
+        slot0Owner = null
+        slot0Type = null
+        slot0Entry = null
+        slot1Owner = null
+        slot1Type = null
+        slot1Entry = null
+    }
+
+    private fun lookupPlayerCached(owner: String, type: MovementType): CachedPlanningTerrain? {
+        if (slot0Type == type && slot0Owner == owner) return slot0Entry
+        if (slot1Type == type && slot1Owner == owner) return slot1Entry
+        val found = playerPlanning[PlayerPlanningKey(owner, type)]
+        if (found != null) {
+            slot1Owner = slot0Owner
+            slot1Type = slot0Type
+            slot1Entry = slot0Entry
+            slot0Owner = owner
+            slot0Type = type
+            slot0Entry = found
+        }
+        return found
+    }
+
+    private fun storePlayerCached(owner: String, type: MovementType, entry: CachedPlanningTerrain) {
+        playerPlanning[PlayerPlanningKey(owner, type)] = entry
+        if (slot0Type == type && slot0Owner == owner) {
+            slot0Entry = entry
+        } else if (slot1Type == type && slot1Owner == owner) {
+            slot1Entry = entry
+        } else {
+            slot1Owner = slot0Owner
+            slot1Type = slot0Type
+            slot1Entry = slot0Entry
+            slot0Owner = owner
+            slot0Type = type
+            slot0Entry = entry
+        }
     }
 
     internal fun isNoFogEmptyForTest(): Boolean = noFogPlanning.isEmpty()
@@ -116,8 +168,7 @@ internal class AuthorizedTerrainSpace private constructor(
         }
 
         val snapshot = if (usesKnowledge) checkNotNull(knowledgeStores[ownerPlayerId]).snapshot(activeWorld) else null
-        val key = PlayerPlanningKey(ownerPlayerId, movementType)
-        val cached = playerPlanning[key]?.takeIf { it.world === activeWorld && it.map === map }
+        val cached = lookupPlayerCached(ownerPlayerId, movementType)?.takeIf { it.world === activeWorld && it.map === map }
 
         val sameTerrainKnowledge = isSameTerrainKnowledge(snapshot, cached?.knowledge)
         val sameBuildings = cached != null && (cached.buildings === ownerBuildings || cached.buildings == ownerBuildings)
@@ -126,14 +177,14 @@ internal class AuthorizedTerrainSpace private constructor(
             onCacheHit()
             var entry = if (cached.knowledge !== snapshot) cached.copy(knowledge = snapshot) else cached
             if (!escaping && overlappedBuildingCells.isEmpty()) {
-                if (entry !== cached) playerPlanning[key] = entry
+                if (entry !== cached) storePlayerCached(ownerPlayerId, movementType, entry)
                 return entry.terrain
             }
             val resolvedGround = ensureGroundCaughtUp(entry, snapshot, map, movementType)
             if (resolvedGround !== entry.ground || entry.groundKnowledge !== snapshot) {
                 entry = entry.copy(ground = resolvedGround, groundKnowledge = snapshot)
             }
-            if (entry !== cached) playerPlanning[key] = entry
+            if (entry !== cached) storePlayerCached(ownerPlayerId, movementType, entry)
             return if (escaping) {
                 resolvedGround
             } else {
@@ -159,7 +210,7 @@ internal class AuthorizedTerrainSpace private constructor(
                 groundKnowledge = snapshot,
                 ground = ground,
             )
-            playerPlanning[key] = entry
+            storePlayerCached(ownerPlayerId, movementType, entry)
             return when {
                 escaping -> ground
                 overlappedBuildingCells.isEmpty() -> terrain
@@ -225,7 +276,7 @@ internal class AuthorizedTerrainSpace private constructor(
             groundKnowledge = nextGroundKnowledge,
             ground = nextGround,
         )
-        playerPlanning[key] = nextEntry
+        storePlayerCached(ownerPlayerId, movementType, nextEntry)
         return when {
             escaping -> checkNotNull(nextGround)
             overlappedBuildingCells.isEmpty() -> nextTerrain

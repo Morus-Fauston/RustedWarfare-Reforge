@@ -41,6 +41,9 @@ internal object UnitContact {
         return fixed / moving <= PROVISIONAL_PUSH_MASS_RATIO
     }
     private const val MAX_PUSH_DEPTH = 8
+    private val NEVER_SEPARATING_BIRTH: (MutableUnit) -> Boolean = { false }
+    private val ALWAYS_ADJUSTED_SLOTS: (MutableUnit, MapDefinition, Position) -> Boolean = { _, _, _ -> true }
+    private val NEVER_MOVE_PENDING: (String) -> Boolean = { false }
 
     private data class Contact(val fraction: Double, val blocker: MutableUnit)
     data class Adjustment(val unit: MutableUnit, val position: Position)
@@ -734,29 +737,65 @@ internal object UnitContact {
 
     /** Per-step settlement in the simulation's existing motion update order. */
     class Translations(
-        private val delta: Double,
-        private val spatialIndex: WorldSpatialIndex,
-        private val isSeparatingBirth: (MutableUnit) -> Boolean = { false },
-        private val containsAdjustedSlots: (MutableUnit, MapDefinition, Position) -> Boolean = { _, _, _ -> true },
-        private val movePending: (String) -> Boolean,
+        private var delta: Double,
+        private var spatialIndex: WorldSpatialIndex,
+        private var isSeparatingBirth: (MutableUnit) -> Boolean = { false },
+        private var containsAdjustedSlots: (MutableUnit, MapDefinition, Position) -> Boolean = { _, _, _ -> true },
+        private var movePending: (String) -> Boolean,
     ) {
+        internal fun reset(
+            delta: Double,
+            spatialIndex: WorldSpatialIndex,
+            isSeparatingBirth: (MutableUnit) -> Boolean,
+            containsAdjustedSlots: (MutableUnit, MapDefinition, Position) -> Boolean,
+            movePending: (String) -> Boolean,
+        ) {
+            clearForRecycle()
+            this.delta = delta
+            this.spatialIndex = spatialIndex
+            this.isSeparatingBirth = isSeparatingBirth
+            this.containsAdjustedSlots = containsAdjustedSlots
+            this.movePending = movePending
+        }
+
+        internal fun clearForRecycle() {
+            startingPositions.clear()
+            maximumSpeeds.clear()
+            settled.clear()
+            pushLimits.clear()
+            gatheringSupport = null
+            hardLimited.clear()
+            planningWait.clear()
+            ownProgress.clear()
+            pushedDisplacements.clear()
+            isSeparatingBirth = NEVER_SEPARATING_BIRTH
+            containsAdjustedSlots = ALWAYS_ADJUSTED_SLOTS
+            movePending = NEVER_MOVE_PENDING
+        }
+
         internal fun allowsAdjustedSlots(unit: MutableUnit, map: MapDefinition, pos: Position): Boolean =
             containsAdjustedSlots(unit, map, pos)
-        private val startingPositions = HashMap<String, Position>(256)
-        private val maximumSpeeds = HashMap<String, Double>(256)
+        private val startingPositions = HashMap<String, Position>(512)
+        private val maximumSpeeds = HashMap<String, Double>(64)
         private val settled = HashSet<String>(128)
         private val pushLimits = HashMap<String, Double>(32)
         private var gatheringSupport: Map<GatheringGoal, Set<String>>? = null
         private val hardLimited = HashSet<String>(64)
         private val planningWait = HashSet<String>(16)
         fun recordPlanningWait(unit: MutableUnit) { planningWait += unit.unitId }
-        private val ownProgress = HashSet<String>(256)
+        private val ownProgress = HashSet<String>(512)
         private val pushedDisplacements = HashMap<String, Position>(64)
 
         fun recordOwnMotion(unit: MutableUnit, before: Position, after: Position, turned: Boolean,
                             turnLimited: Boolean) {
-            val translated = distance(before, after) > positionRoundoff(before, after)
-            if (translated || turned) ownProgress += unit.unitId
+            val translated = if (turned) {
+                true
+            } else {
+                val adx = abs(after.x - before.x)
+                val ady = abs(after.y - before.y)
+                adx > 1e-6 || ady > 1e-6 || distance(before, after) > positionRoundoff(before, after)
+            }
+            if (translated) ownProgress += unit.unitId
             if (turnLimited) hardLimited += unit.unitId
         }
 
@@ -2440,11 +2479,11 @@ internal object UnitContact {
             val offsetX = start.x - otherCenter.x
             val offsetY = start.y - otherCenter.y
             val otherShape = other.definition.movementCollision
-            val otherReach = boundingRadius(otherShape)
+            val otherReach = other.definition.hardBoundingRadius
             val reach = ownReach + otherReach
             if (abs(offsetX) > reach + sweepX || abs(offsetY) > reach + sweepY) return@forEachInBoundsUnordered false
             if (ignoredIds.isNotEmpty() && other.unitId in ignoredIds) return@forEachInBoundsUnordered false
-            if (layer(other) != layer) return@forEachInBoundsUnordered false
+            if (other.definition.building != null || other.attachment != null) return@forEachInBoundsUnordered false
             val limit = if (ownCircle != null && otherShape is MovementCollisionShape.Circle) {
                 if (offsetX * driftX + offsetY * driftY >= 0.0) return@forEachInBoundsUnordered false
                 val rounding = 4.0 * Math.ulp(maxOf(ownReach, otherReach))
@@ -2707,11 +2746,11 @@ internal object UnitContact {
             val offsetX = start.x - otherCenter.x
             val offsetY = start.y - otherCenter.y
             val otherShape = other.definition.movementCollision
-            val otherReach = boundingRadius(otherShape)
+            val otherReach = other.definition.hardBoundingRadius
             val reach = ownReach + otherReach
             if (abs(offsetX) > reach + sweepX || abs(offsetY) > reach + sweepY) return@forEachInBoundsUnordered false
             if (ignoredIds.isNotEmpty() && other.unitId in ignoredIds) return@forEachInBoundsUnordered false
-            if (layer(other) != layer) return@forEachInBoundsUnordered false
+            if (other.definition.building != null || other.attachment != null) return@forEachInBoundsUnordered false
             val limit = if (ownCircle != null && otherShape is MovementCollisionShape.Circle) {
                 if (offsetX * driftX + offsetY * driftY >= 0.0) return@forEachInBoundsUnordered false
                 val rounding = 4.0 * Math.ulp(maxOf(ownReach, otherReach))
@@ -2826,19 +2865,19 @@ internal object UnitContact {
             minX, maxX, minY, maxY,
             useBufferRadius = true,
         ) { other ->
-            if (unit !== other && !other.factoryExitPhasing && layer(other) == layer) {
+            if (unit !== other && !other.factoryExitPhasing && other.definition.building == null && other.attachment == null) {
                 val otherCenter = other.position
                 val offsetX = start.x - otherCenter.x
                 val offsetY = start.y - otherCenter.y
                 val absOx = abs(offsetX)
                 val absOy = abs(offsetY)
                 val otherBufShape = other.definition.contactBufferCollision
-                val otherBufReach = boundingRadius(otherBufShape)
+                val otherBufReach = other.definition.bufferBoundingRadius
                 val bufReach = ownBufReach + otherBufReach
                 if (absOx <= bufReach + sweepX && absOy <= bufReach + sweepY) {
                     // 1. Check hard contact if within hard AABB
                     val otherHardShape = other.definition.movementCollision
-                    val otherHardReach = boundingRadius(otherHardShape)
+                    val otherHardReach = other.definition.hardBoundingRadius
                     val hardReach = ownHardReach + otherHardReach
                     if (absOx <= hardReach + sweepX && absOy <= hardReach + sweepY) {
                         val hLimit = if (ownHardCircle && otherHardShape is MovementCollisionShape.Circle) {
@@ -2909,8 +2948,10 @@ internal object UnitContact {
                         }
                     }
 
-                    // 2. Track soft (buffered) contact only while no hard contact has been found
-                    if (hardList == null && (canBuffer == null || canBuffer(other))) {
+                    // 2. Track soft (buffered) contact only while no hard contact has been found.
+                    // When both units have identical hard and buffer shapes, step 1 already proved hLimit == 1.0
+                    // on the exact same geometry so sLimit is mathematically guaranteed to be 1.0.
+                    if (hardList == null && (ownHardShape !== ownBufShape || otherHardShape !== otherBufShape) && (canBuffer == null || canBuffer(other))) {
                         val sLimit = if (ownBufCircle && otherBufShape is MovementCollisionShape.Circle) {
                             if (offsetX * driftX + offsetY * driftY >= 0.0) 1.0 else {
                                 val rounding = 4.0 * Math.ulp(maxOf(ownBufReach, otherBufReach))
