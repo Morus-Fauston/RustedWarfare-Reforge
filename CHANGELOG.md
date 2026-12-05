@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.8.37 (2026-12-06 00:11)
+
+### 体验优化
+
+- **大规模群体寻路弹性流场池与接战保流场节流**：
+  - `NavigationGuidance` 流场缓存池升级为弹性上限（默认 32、全活跃订阅时弹性扩至 64），优先淘汰无活跃订阅者的空闲已完成流场，消除多席位多域对局缓存驱逐雪崩；`advanceP1Budget` 改用瞬态原始订阅计数、2-slot `(ownerId, MovementType)` 地形内联缓存与数组化遍历，消除每步 500× 临时键对象与装箱分配；`alignSingleTilePinholeAim` 补充 `clearanceRingsAt > 3` 数学等价早退；
+  - `TacticalTaskDriver` 落地大编队（≥ 4 单位）`ATTACK_MOVE` 中远距前方 ±35° 走廊保流场（并延迟置位 `tacticalCombatTargetId` 避免远距目标提前阵亡误触发取消路线）及 ≥ 8 单位近距追击 6 步重算节流，根治百单位接敌同拍退出流场引爆 A* 风暴。
+- **空间索引占用位图与导航/物理热路径零泄漏降维**：
+  - `WorldSpatialIndex` 活索引新增每层 `64×64` 占用位图跳过全空桶（含退化空盒保护与 `fork()` 空桶清位），`FrozenCellTable` 引入紧凑包围盒直寻址数组并跨步增量清零复用（保持 `fork()` 绝对隔离）；
+  - `MovementPlanningCoordinator` 剪除首段规划必跳过的异组移动单位消除 $O(N^2)$ `MutableUnit.forkCopy()` 风暴，共享落点改查层索引；`NarrowPassage` 增加单组同向守卫并将对向扫描惰性化至真实窄缝触发时的连续数组插入排序与二分扫查；`DriverPassageSurvey.Scan` 去除协程 `sequence` 改为零分配原始状态机；
+  - `LocomotionModule` 复用可变 `KinematicScale`、内联圆形半宽并新增开阔水域零分配快径（严守 `TOP_K=24/8` 与精确除法）；`UnitContact` 展平单/多接触扫桶并合并硬/软单遍扫描（严守 48 步 `lastLegalFraction` 与 `hypot` ULP 精度），`UnitMovementOrchestrator` 复用的 `ThreadLocal` 判定器与接触结果在作用域退出时强制清零防内存泄漏；`CircularTerrain`、`LinearThrottleAndKTurn` 与 `SimulationContext` 补充开阔全通复用、常规单位早退与仅位姿变动重定位。
+
+### 修复
+
+- **根治大图战争迷雾下未完成流场被前锋揭雾反复归零重置导致的后排饥饿**：
+  - 现象：在 `200×160` 大图开启记忆迷雾并发令 500 艘船绕岛时，前锋十余艘船每推进揭雾即触发 `NavigationGuidance.markChangedTerrainDirty` 在 `!field.liveValid` 分支整场归零重算，导致后排 ~480 艘船长时原地不动；
+  - 修复：波前外未扩及格的变化直接保留 intact 波前（同步递增重建计数保持快启契约），波前内变化改用单调截断 `cCut` 保留严格上游并重推前沿进堆；同步校准真 GL 绕岛/双向穿插剖面基准为无迷雾并加装 `moved >= 400/500` 强守卫。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言同步升至 `v0.8.37`；新增核心单测 `EngP026004MassNavPerfOptimizationTest`（5 项，已登记入 `SimulationTest/public/suites/content-movement-knowledge.json`）与真 GL 视觉抓图测试 `EngP026004MassNavVisualCaptureTest`；
+- 公开轨无头 1,800 步 500 单位绕岛单步均值 `15.214 → 11.419 ms/step (-24.9%)`，双向穿插 `9.838 → 7.561 ms/step (-23.1%)`；真 GL 500/500 全员活跃复测收敛 `nav.flow`（`0.09–0.13 ms`）、`sim.contact`（`0.14–0.15 ms`）与 `nav.plan`（`0.75–0.80 ms`），`nav.avoid` 残余深度降维按计划由后续版本收口；
+- 通过全量无头 `:core:test`（1,887 项）、`:client:test`、`:pc:test`、`quick_test.py --dev-ab`（15/15 零漂移）、`test_public_check.py`（31/31）、双根 `workspace_layout.py`、独立真 GL 原版表现素材视觉审阅 R02 `APPROVED`（0 Blocking）及独立非作者代码整审 R04 `APPROVE`（0 Blocking / 0 Advisory）。
+
+---
+
 ## v0.8.36 (2026-12-05 21:32)
 
 ### 新增

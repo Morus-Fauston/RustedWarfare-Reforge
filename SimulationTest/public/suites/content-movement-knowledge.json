@@ -88,6 +88,7 @@
       "com.rustedwarfare.reforge.core.sim.EngP025003HeavyCapsuleNarrowGapTest",
       "com.rustedwarfare.reforge.core.sim.EngP026001CapsuleTighteningAndFactoryPhasingTest",
       "com.rustedwarfare.reforge.core.sim.EngP026003MassNavBenchmarkTest",
+      "com.rustedwarfare.reforge.core.sim.EngP026004MassNavPerfOptimizationTest",
       "com.rustedwarfare.reforge.core.sim.EngTest015002CollisionTerrainAndSchedulerTest",
       "com.rustedwarfare.reforge.core.sim.EngTest015004FactoryEjectionAndAiOutletTest",
       "com.rustedwarfare.reforge.core.sim.ExhibitionAndBayStressContractTest",

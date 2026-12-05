@@ -1,3 +1,10 @@
+v0.8.37 (2026-12-06 00:11)
+  体验优化: 攻坚 500 单位绕岛与双向穿插导航/物理热路径：NavigationGuidance 流场缓存升级弹性池（32/64、空闲优先淘汰）与 2-slot 地形缓存无分配 advanceP1Budget 及 pinhole 间隙早退；TacticalTaskDriver 落地大编队 ATTACK_MOVE 前方走廊保流场（延迟置位 tacticalCombatTargetId）与追击 6 步节流；WorldSpatialIndex 新增每层 64x64 占用位图与紧凑直寻址跨步复用 FrozenCellTable；MovementPlanningCoordinator 剪除异组移动 forkCopy 风暴；NarrowPassage 单组同向守卫与惰性窄缝排序扫描、DriverPassageSurvey 去协程零分配状态机；LocomotionModule 复用缩放与开阔水域零分配快径、UnitContact 单遍合并硬/软接触扫桶与 ThreadLocal 退出清零（严格保持 48 步与 hypot/除法 ULP 精度）
+  修复: 根治大图记忆迷雾下前锋揭雾反复归零重置未完成流场导致后排大部队饥饿的缺陷（markChangedTerrainDirty 波前外变化保留 intact 波前、波前内按单调截断 cCut 保留上游重推前沿）；校准真 GL 500 单位绕岛/穿插剖面基准为无迷雾并加装全员移动下限断言
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.37；新增 EngP026004MassNavPerfOptimizationTest（5 项，登记入 content-movement-knowledge.json）与真 GL 视觉抓图测试；公开无头 1800 步绕岛 15.214->11.419 ms/step(-24.9%)、双向穿插 9.838->7.561 ms/step(-23.1%)；通过全量无头 :core:test/:client:test/:pc:test、quick_test.py --dev-ab（15/15 零漂移）、test_public_check.py（31/31）、双根 workspace_layout.py、独立真 GL 视觉审阅 R02 APPROVED 及独立非作者代码整审 R04 APPROVE
+
+====
+
 v0.8.36 (2026-12-05 21:32)
   新增: 落地双轨三工况大规模性能压测基建并冻结优化前 12 阶段基线：自建 100% 纯自有 200x160 Beach Landing 拓扑等价镜像图 maps/benchmarks/beach_landing_mirror.tmx（仅引用自有 base_terrain.tsx、零原版资产、与 MassNavBeachLandingBenchmark.buildMirrorMap 逐格零差异）；实现 Bench-A（500 单位单编队顺时针绕岛循环）与 Bench-B（250v250 同盟双向穿插，480 常规圆形快艇 + 20 保留大型胶囊战列舰，缓存镜像图且非换轮步 O(1) 零分配，自动续令按基准舰队前缀过滤并兼容自由沙盒部署建筑）；经 ScenarioCatalog.massBenchmarkEntries（严守 dev-ab 原 15 项零漂移）与 OutGameMapCatalog(FREE_SANDBOX) 暴露至游戏内「测试与沙盒」一键直开且保持 SKIRMISH 纯净，贯通 SandboxSession 自动驱令、PackSettingsController 选图保留及 MatchLaunchCoordinator 退局清理防劫持后续遭遇战；新增本机 Steam 实图真 GL 12 阶段热点剖面测试 EngP026003RealMapHotspotProfileTest（支持 [p2]Beach landing Bench-A/B 1x/4x 与 [p6]Shore to Shore Bench-C 7 席 AI 1x/4x/8x，无 Steam 优雅降级短烟雾）
   技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.36；Engine/core/build.gradle.kts 透传 eng.p026.* 属性；新增 EngP026003MassNavBenchmarkTest（登记入 content-movement-knowledge.json）与 EngP026003SandboxMassBenchmarkEntryTest（登记入 platform-basics.json）；通过全量无头 :core:test/:client:test/:pc:test、test_public_check.py（31/31）、双根 workspace_layout.py 及独立非作者代码整审 R02 复核 APPROVE（0 Blocking / 0 Advisory）

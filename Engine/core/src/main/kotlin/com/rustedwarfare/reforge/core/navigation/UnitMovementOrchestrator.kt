@@ -83,6 +83,7 @@ internal interface UnitMovementHost {
     )
     fun knowsRouteOccupant(unit: MutableUnit, other: MutableUnit): Boolean
     fun canDisplaceInContact(unit: MutableUnit): Boolean
+    val hasActiveFogVision: Boolean get() = true
     fun isVisibleTo(playerId: String, storedPosition: Position, nativeTransportPlacement: Boolean = false): Boolean
     fun isParkedPeer(mover: MutableUnit, other: MutableUnit): Boolean
     fun blockAtMapBoundary(unit: MutableUnit)
@@ -109,6 +110,38 @@ internal interface UnitMovementHost {
  * 4. Terrain sweep, unit-contact resolution, spatial-index sync, and motion-sample recording
  */
 internal object UnitMovementOrchestrator {
+    private class ReusableCanPush : (MutableUnit, MutableUnit) -> Boolean {
+        var host: UnitMovementHost? = null
+        var mover: MutableUnit? = null
+        fun clear() {
+            host = null
+            mover = null
+        }
+        override fun invoke(pusher: MutableUnit, blocker: MutableUnit): Boolean {
+            val h = checkNotNull(host)
+            val m = checkNotNull(mover)
+            return h.canDisplaceInContact(blocker) && !(m.landingMember != null &&
+                blocker.ownerPlayerId == m.ownerPlayerId &&
+                blocker.landingMember?.parked == true &&
+                blocker.landingMember?.group === m.landingMember?.group) &&
+                !h.isLoadingPairAtContact(pusher, blocker)
+        }
+    }
+
+    private class ReusableCanBuffer : (MutableUnit) -> Boolean {
+        var host: UnitMovementHost? = null
+        var ownerId: String = ""
+        fun clear() {
+            host = null
+            ownerId = ""
+        }
+        override fun invoke(blocker: MutableUnit): Boolean =
+            checkNotNull(host).isVisibleTo(ownerId, blocker.position, blocker.nativeTransportPlacement)
+    }
+
+    private val reusableCanPushPool = ThreadLocal.withInitial { ReusableCanPush() }
+    private val reusableCanBufferPool = ThreadLocal.withInitial { ReusableCanBuffer() }
+
     private data class SteeringIntent(
         val target: Position?,
         val speedTarget: Double,
@@ -1764,7 +1797,9 @@ internal object UnitMovementOrchestrator {
         }
         var leverShiftDist = 0.0
         if (heading.leverShifted && heading.postTurnCenter != unit.position) {
-            leverShiftDist = hypot(heading.postTurnCenter.x - unit.position.x, heading.postTurnCenter.y - unit.position.y)
+            val ldx = heading.postTurnCenter.x - unit.position.x
+            val ldy = heading.postTurnCenter.y - unit.position.y
+            leverShiftDist = sqrt(ldx * ldx + ldy * ldy)
             unit.position = heading.postTurnCenter
             host.spatialIndex.relocate(unit)
             if (unit.attachmentOffsets.isNotEmpty()) {
@@ -1782,7 +1817,7 @@ internal object UnitMovementOrchestrator {
                 ScreenPlane.displacement(ScreenPlane.desired(unit.position, it), abs(speedTarget))
             } ?: Position(0.0, 0.0)
             unit.flightVelocity = FlightMotion.velocity(movement, unit.flightVelocity, desiredVelocity, requestedFraction, delta, maximumSpeed)
-            unit.speed = hypot(unit.flightVelocity.x, unit.flightVelocity.y)
+            unit.speed = sqrt(unit.flightVelocity.x * unit.flightVelocity.x + unit.flightVelocity.y * unit.flightVelocity.y)
             // Apply lightweight Boids soft-separation drift directly to airborne displacement (like non-sliding
             // aircraft) so low-acceleration helicopters (moveAccelerationSpeed=0.03) still spread apart smoothly
             // at shared rally points without overshooting or piling into overlapping clusters.
@@ -1792,7 +1827,7 @@ internal object UnitMovementOrchestrator {
                 val dx = unit.flightVelocity.x * delta + airSep.x * delta * sepGain
                 val dy = unit.flightVelocity.y * delta + airSep.y * delta * sepGain
                 val maxStep = maximumSpeed * delta
-                val len = hypot(dx, dy)
+                val len = sqrt(dx * dx + dy * dy)
                 if (len > maxStep && len > 1e-9) Position(dx * (maxStep / len), dy * (maxStep / len))
                 else Position(dx, dy)
             } else {
@@ -1843,7 +1878,7 @@ internal object UnitMovementOrchestrator {
                 val dx = baseDisp.x + airSep.x * delta * 0.65
                 val dy = baseDisp.y + airSep.y * delta * 0.65
                 val maxStep = maximumSpeed * delta
-                val len = hypot(dx, dy)
+                val len = sqrt(dx * dx + dy * dy)
                 if (len > maxStep && len > 1e-9) Position(dx * (maxStep / len), dy * (maxStep / len))
                 else Position(dx, dy)
             } else baseDisp
@@ -1851,7 +1886,7 @@ internal object UnitMovementOrchestrator {
         val displacement = if (leverShiftDist > 0.0) {
             val stepCap = maxOf(maximumSpeed * delta * 1.15, 0.75 * delta)
             val remAllowance = (stepCap - leverShiftDist).coerceAtLeast(0.0)
-            val rawLen = hypot(rawDisplacement.x, rawDisplacement.y)
+            val rawLen = sqrt(rawDisplacement.x * rawDisplacement.x + rawDisplacement.y * rawDisplacement.y)
             if (rawLen > remAllowance && rawLen > 1e-9) {
                 val s = remAllowance / rawLen
                 Position(rawDisplacement.x * s, rawDisplacement.y * s)
@@ -1960,19 +1995,25 @@ internal object UnitMovementOrchestrator {
         val tracksStall = unit.motionContract?.tracksRouteStall == true
         val rangeApproach = unit.motionContract?.isRangeBand == true
         val contactMap = host.buildingTerrain?.collisionMap ?: map
-        val canPush: ((MutableUnit, MutableUnit) -> Boolean)? = if (unit.birthRemaining == 0f && insideMap(boundedPosition)) {
-            { pusher, blocker ->
-                host.canDisplaceInContact(blocker) && !(unit.landingMember != null &&
-                    blocker.ownerPlayerId == unit.ownerPlayerId &&
-                    blocker.landingMember?.parked == true &&
-                    blocker.landingMember?.group === unit.landingMember?.group) &&
-                    !host.isLoadingPairAtContact(pusher, blocker)
+        val canPush: ReusableCanPush? = if (unit.birthRemaining == 0f && insideMap(boundedPosition)) {
+            reusableCanPushPool.get().also {
+                it.host = host
+                it.mover = unit
             }
         } else null
-        val translation = translations.resolve(
-            unit, boundedPosition, contactMap, host.units, canPush, map, heading.forwardTurnEscape,
-        ) { blocker ->
-            host.isVisibleTo(unit.ownerPlayerId, blocker.position, blocker.nativeTransportPlacement)
+        val canBuffer: ReusableCanBuffer? = if (host.hasActiveFogVision) {
+            reusableCanBufferPool.get().also {
+                it.host = host
+                it.ownerId = unit.ownerPlayerId
+            }
+        } else null
+        val translation = try {
+            translations.resolve(
+                unit, boundedPosition, contactMap, host.units, canPush, map, heading.forwardTurnEscape, canBuffer,
+            )
+        } finally {
+            canPush?.clear()
+            canBuffer?.clear()
         }
         var resolved = translation.position
         val bodyTurnedTurret = true
@@ -1986,7 +2027,9 @@ internal object UnitMovementOrchestrator {
             unit.angularVelocity = 0.0
             unit.flightVelocity = Position(0.0, 0.0)
         } else if (!movement.canTurnInPlace && !heading.leverShifted) {
-            val rawMovedDist = hypot(resolved.x - positionBefore.x, resolved.y - positionBefore.y)
+            val mdx = resolved.x - positionBefore.x
+            val mdy = resolved.y - positionBefore.y
+            val rawMovedDist = sqrt(mdx * mdx + mdy * mdy)
             if (rawMovedDist <= 1e-6) {
                 if (resolved != positionBefore || candidate != positionBefore || unit.heading != headingBefore) {
                     nonInPlaceClipped = candidate != positionBefore || heading.requestedHeading != headingBefore
@@ -2035,7 +2078,9 @@ internal object UnitMovementOrchestrator {
                                 UnitContact.poseFits(hull, it, clampedHeading, sweepTerrain)
                             }
                         } else reSwept
-                        val reMoved = hypot(reLegal.x - positionBefore.x, reLegal.y - positionBefore.y)
+                        val rmdx = reLegal.x - positionBefore.x
+                        val rmdy = reLegal.y - positionBefore.y
+                        val reMoved = sqrt(rmdx * rmdx + rmdy * rmdy)
                         val reUnitTurnOk = UnitContact.turn(unit, hull, unit.heading, clampedHeading, host.spatialIndex) == clampedHeading
                         if (reMoved > 1e-6 && reUnitTurnOk) {
                             val reMaxTurn = if (maximumSpeed > 1e-9) movement.maxTurnSpeed * (reMoved / maximumSpeed) else 0.0
@@ -2171,7 +2216,9 @@ internal object UnitMovementOrchestrator {
         // U-bend maneuvers), and immediately release damping once clear movement resumes.
         if (!movement.canTurnInPlace && movement.type != MovementType.WATER) {
             val contactRollbackZeroed = translation.supported || nonInPlaceUnitClipped
-            val stepMovedDist = hypot(resolved.x - positionBefore.x, resolved.y - positionBefore.y)
+            val smdx = resolved.x - positionBefore.x
+            val smdy = resolved.y - positionBefore.y
+            val stepMovedDist = sqrt(smdx * smdx + smdy * smdy)
             if (contactRollbackZeroed) {
                 val nextRollbacks = (unit.nav.consecutiveContactRollbacks + 1).coerceAtMost(8)
                 val backoffTicks = when (nextRollbacks) {

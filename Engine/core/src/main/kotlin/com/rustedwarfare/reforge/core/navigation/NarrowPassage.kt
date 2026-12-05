@@ -114,6 +114,8 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
         var subCount = 0
         var surfRefX = 0.0; var surfRefY = 0.0; var surfHasRef = false; var surfAllCodir = true
         var subRefX = 0.0; var subRefY = 0.0; var subHasRef = false; var subAllCodir = true
+        var surfSingleGroupMove = true; var surfGroupOwner: String? = null; var surfGroupMoveId: String? = null
+        var subSingleGroupMove = true; var subGroupOwner: String? = null; var subGroupMoveId: String? = null
         for (idx in 0 until nEligible) {
             val u = eligibleList[idx]
             val cl = UnitContact.layer(u) ?: continue
@@ -141,6 +143,14 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
             if (cl == ContactLayer.SURFACE) {
                 eLayer[idx] = 0
                 surfIndices[surfCount++] = idx
+                if (surfSingleGroupMove) {
+                    if (surfGroupOwner == null) {
+                        surfGroupOwner = u.ownerPlayerId
+                        surfGroupMoveId = u.originMoveId
+                    } else if (u.ownerPlayerId != surfGroupOwner || u.originMoveId != surfGroupMoveId) {
+                        surfSingleGroupMove = false
+                    }
+                }
                 if (surfAllCodir) {
                     if (!surfHasRef) {
                         if (glen > 1e-6) {
@@ -154,6 +164,14 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
             } else {
                 eLayer[idx] = 1
                 subIndices[subCount++] = idx
+                if (subSingleGroupMove) {
+                    if (subGroupOwner == null) {
+                        subGroupOwner = u.ownerPlayerId
+                        subGroupMoveId = u.originMoveId
+                    } else if (u.ownerPlayerId != subGroupOwner || u.originMoveId != subGroupMoveId) {
+                        subSingleGroupMove = false
+                    }
+                }
                 if (subAllCodir) {
                     if (!subHasRef) {
                         if (glen > 1e-6) {
@@ -167,6 +185,32 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
             }
         }
         val safeDelta = if (step.delta.isFinite()) step.delta.coerceIn(0.0, 10.0) else 1.0
+        // Lazy X-sorted layer sweep cache: built AT MOST ONCE per layer only if some unit actually reaches
+        // a non-wideBay candidate tile that needs DriverPassageSurvey. On open bays/straits (e.g. Beach Landing),
+        // zero sorting and zero opposing-mover scans ever run.
+        var surfSorted = false
+        var surfMaxR = 0.0
+        var subSorted = false
+        var subMaxR = 0.0
+        fun ensureSortedByX(indices: IntArray, count: Int): Double {
+            var maxR = 0.0
+            for (i in 0 until count) {
+                val r = eR[indices[i]]
+                if (r > maxR) maxR = r
+            }
+            // Insertion sort on indices by eX[idx]: nearly sorted across ticks -> O(N) best case, zero allocation.
+            for (i in 1 until count) {
+                val keyIdx = indices[i]
+                val keyX = eX[keyIdx]
+                var j = i - 1
+                while (j >= 0 && eX[indices[j]] > keyX) {
+                    indices[j + 1] = indices[j]
+                    j--
+                }
+                indices[j + 1] = keyIdx
+            }
+            return maxR
+        }
         for (idx in 0 until nEligible) {
             val unit = eligibleList[idx]
             val type = UnitLocomotion.movement(unit).type
@@ -191,29 +235,12 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
                 }
             }
             val layerCode = eLayer[idx]
-            val layerCodir = when (layerCode) {
-                0 -> surfAllCodir
-                1 -> subAllCodir
+            val layerSkipsOpposing = when (layerCode) {
+                0 -> surfAllCodir || surfSingleGroupMove
+                1 -> subAllCodir || subSingleGroupMove
                 else -> true
             }
-            val allowSurvey = unit.passageEntry != null ||
-                entranceTracker[unit.unitId]?.surveyWidth != null ||
-                (!layerCodir && layerCode >= 0 && hasNearbyOpposingMoverFast(
-                    unitIdx = idx,
-                    unit = unit,
-                    eligibleList = eligibleList,
-                    layerIndices = if (layerCode == 0) surfIndices else subIndices,
-                    layerCount = if (layerCode == 0) surfCount else subCount,
-                    eX = eX,
-                    eY = eY,
-                    eR = eR,
-                    eDirX = eDirX,
-                    eDirY = eDirY,
-                    eAimX = eAimX,
-                    eAimY = eAimY,
-                    safeDelta = safeDelta,
-                    knows = knows,
-                ))
+            val forceSurvey = unit.passageEntry != null || entranceTracker[unit.unitId]?.surveyWidth != null
             val next = approach(
                 unit = unit,
                 terrain = terrain,
@@ -223,7 +250,37 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
                 budget = budget,
                 entranceTracker = entranceTracker,
                 ruledOut = ruledOut,
-                allowSurvey = allowSurvey,
+                allowSurvey = forceSurvey || !layerSkipsOpposing,
+                lazyAllowSurvey = if (forceSurvey || layerSkipsOpposing || layerCode < 0) null else {
+                    {
+                        val indices = if (layerCode == 0) surfIndices else subIndices
+                        val count = if (layerCode == 0) surfCount else subCount
+                        val maxLayerR = if (layerCode == 0) {
+                            if (!surfSorted) { surfMaxR = ensureSortedByX(indices, count); surfSorted = true }
+                            surfMaxR
+                        } else {
+                            if (!subSorted) { subMaxR = ensureSortedByX(indices, count); subSorted = true }
+                            subMaxR
+                        }
+                        hasNearbyOpposingMoverSortedX(
+                            unitIdx = idx,
+                            unit = unit,
+                            eligibleList = eligibleList,
+                            sortedIndices = indices,
+                            layerCount = count,
+                            maxLayerR = maxLayerR,
+                            eX = eX,
+                            eY = eY,
+                            eR = eR,
+                            eDirX = eDirX,
+                            eDirY = eDirY,
+                            eAimX = eAimX,
+                            eAimY = eAimY,
+                            safeDelta = safeDelta,
+                            knows = knows,
+                        )
+                    }
+                },
             )
             if (next != null) {
                 proposals[unit.unitId] = next
@@ -282,26 +339,59 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
         for (unit in units) if (unit.passageEntry != null) unit.updateNavigation { it.withPassageEntry(null) }
         val waiting = HashSet<String>()
         val byPassage = (proposals.values + additional).groupBy { it.entry.passage }
+        val side0 = ArrayList<Approach>()
+        val side1 = ArrayList<Approach>()
         for (approaches in byPassage.values) {
-            val hasOpposingSingleLaneContention = approaches.size >= 2 && approaches.any { a ->
-                approaches.any { b ->
-                    a.entry.side != b.entry.side &&
-                        a.width + b.width > a.entry.passage.width &&
-                        UnitContact.shareLayer(a.unit, b.unit) &&
-                        knows(a.unit, b.unit) &&
-                        knows(b.unit, a.unit)
+            side0.clear()
+            side1.clear()
+            var maxW0 = 0.0
+            var maxW1 = 0.0
+            for (i in 0 until approaches.size) {
+                val a = approaches[i]
+                if (a.entry.side == 0) {
+                    side0.add(a)
+                    if (a.width > maxW0) maxW0 = a.width
+                } else {
+                    side1.add(a)
+                    if (a.width > maxW1) maxW1 = a.width
+                }
+            }
+            val passageWidth = approaches[0].entry.passage.width
+            var hasOpposingSingleLaneContention = false
+            if (side0.isNotEmpty() && side1.isNotEmpty() && maxW0 + maxW1 > passageWidth) {
+                outer@ for (i in 0 until side0.size) {
+                    val a = side0[i]
+                    if (a.width + maxW1 <= passageWidth) continue
+                    for (j in 0 until side1.size) {
+                        val b = side1[j]
+                        if (a.width + b.width > passageWidth &&
+                            UnitContact.shareLayer(a.unit, b.unit) &&
+                            knows(a.unit, b.unit) &&
+                            knows(b.unit, a.unit)
+                        ) {
+                            hasOpposingSingleLaneContention = true
+                            break@outer
+                        }
+                    }
                 }
             }
 
-            for (own in approaches) {
+            for (i in 0 until approaches.size) {
+                val own = approaches[i]
                 if (hasOpposingSingleLaneContention) {
-                    val blocked = approaches.any { other ->
-                        other.entry.side != own.entry.side &&
-                            own.width + other.width > own.entry.passage.width &&
+                    val opposing = if (own.entry.side == 0) side1 else side0
+                    var blocked = false
+                    for (j in 0 until opposing.size) {
+                        val other = opposing[j]
+                        if (own.width + other.width > passageWidth &&
                             UnitContact.shareLayer(own.unit, other.unit) &&
                             knows(own.unit, other.unit) &&
                             knows(other.unit, own.unit) &&
                             priority.compare(other, own) < 0
+                        ) {
+                            blocked = true
+                            break
+                        }
                     }
                     val updated = own.entry.copy(
                         admitted = !blocked,
@@ -343,12 +433,13 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
      * `spatialIndex.forEachInBoundsUnordered` bounds (`ox + or >= ux - reach && ox - or <= ux + reach && ...`)
      * without repeated spatial-grid hash lookups, non-mover visits, or per-pair `sqrt` recomputations.
      */
-    private fun hasNearbyOpposingMoverFast(
+    private fun hasNearbyOpposingMoverSortedX(
         unitIdx: Int,
         unit: MutableUnit,
         eligibleList: ArrayList<MutableUnit>,
-        layerIndices: IntArray,
+        sortedIndices: IntArray,
         layerCount: Int,
+        maxLayerR: Double,
         eX: DoubleArray,
         eY: DoubleArray,
         eR: DoubleArray,
@@ -371,12 +462,23 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
         val maxX = ux + reach
         val minY = uy - reach
         val maxY = uy + reach
+        val xSearchLo = minX - maxLayerR
+        val xSearchHi = maxX + maxLayerR
+        // Binary search first index with eX[sortedIndices[lo]] >= xSearchLo
+        var lo = 0
+        var hi = layerCount
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (eX[sortedIndices[mid]] < xSearchLo) lo = mid + 1 else hi = mid
+        }
         val uOwner = unit.ownerPlayerId
         val uMoveId = unit.originMoveId
-        for (k in 0 until layerCount) {
-            val oIdx = layerIndices[k]
-            if (oIdx == unitIdx) continue
+        var k = lo
+        while (k < layerCount) {
+            val oIdx = sortedIndices[k++]
             val ox = eX[oIdx]
+            if (ox > xSearchHi) break
+            if (oIdx == unitIdx) continue
             val or = eR[oIdx]
             if (ox + or < minX || ox - or > maxX) continue
             val oy = eY[oIdx]
@@ -442,6 +544,7 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
         required: PassageEntry? = null,
         ruledOut: MutableMap<String, Double>? = null,
         allowSurvey: Boolean = true,
+        lazyAllowSurvey: (() -> Boolean)? = null,
     ): Approach? {
         val tile = maxOf(terrain.tileWidth, terrain.tileHeight).toDouble()
         val minTile = minOf(terrain.tileWidth, terrain.tileHeight).toDouble()
@@ -477,6 +580,8 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
         val localWidth = if (!allowSurvey) null else if (required != null) required.surveyWidth else driverWidth.takeIf {
             shape is MovementCollisionShape.Circle && it < twoHullWidth && it > minTile
         }
+        // 0 = undecided (call lazyAllowSurvey on first candidate tile), 1 = allowed, -1 = denied
+        var surveyDecision = if (localWidth == null) -1 else if (lazyAllowSurvey == null) 1 else 0
         var masked = false
         var lastColumn = Int.MIN_VALUE
         var lastRow = Int.MIN_VALUE
@@ -486,7 +591,7 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
         for (target in unit.pathPoints) {
             val dx = target.x - from.x
             val dy = target.y - from.y
-            val length = hypot(dx, dy)
+            val length = kotlin.math.sqrt(dx * dx + dy * dy)
             if (length == 0.0) continue
             val limit = minOf(length, horizon - distance)
             val samples = ceil(limit / increment).toInt().coerceAtLeast(1)
@@ -520,7 +625,12 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
                     }
                     localWidth == null -> null
                     required == null && tileInfo?.wideBay == true -> null
-                    else -> survey.at(terrain, column, row, localWidth, budget)
+                    else -> {
+                        if (surveyDecision == 0) {
+                            surveyDecision = if (lazyAllowSurvey!!()) 1 else -1
+                        }
+                        if (surveyDecision > 0) survey.at(terrain, column, row, localWidth, budget) else null
+                    }
                 } ?: continue
                 val seen = checked ?: HashSet<NarrowPassage>(4).also { checked = it }
                 if (!seen.add(passage) || (required?.let { it.passage != passage } ?: (passage.width < width))) continue
@@ -556,7 +666,7 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
                 return Approach(unit, previous.copy(entered = inside), width)
             }
         }
-        if (localWidth != null && !masked && !survey.shortOfBudget) ruledOut?.put(unit.unitId, localWidth)
+        if (localWidth != null && surveyDecision > 0 && !masked && !survey.shortOfBudget) ruledOut?.put(unit.unitId, localWidth)
         return null
     }
 

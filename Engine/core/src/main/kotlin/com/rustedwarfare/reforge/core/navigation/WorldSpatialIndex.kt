@@ -280,7 +280,7 @@ internal class LongObjectTable<V : Any>(initialCapacity: Int = 64) {
  * - Zero `Long` boxing on `headOf(key)` or `prepend(key, unitIdx)`
  * - `O(touchedSlots)` `reset()` at `beginStep()` without clearing untouched table capacity
  */
-private class FrozenCellTable(initialCapacity: Int = 128) {
+private class FrozenCellTable(initialCapacity: Int = 32) {
     private var cap: Int = pow2(initialCapacity)
     private var mask: Int = cap - 1
     private var shift: Int = 64 - Integer.numberOfTrailingZeros(cap)
@@ -288,12 +288,32 @@ private class FrozenCellTable(initialCapacity: Int = 128) {
     private var heads: IntArray = IntArray(cap) { -1 }
     private var tails: IntArray = IntArray(cap) { -1 }
     private var touched: IntArray = IntArray(cap)
+    private var flatHeads: IntArray? = null
+    private var flatActive: Boolean = false
+    private var flatTouched: IntArray = IntArray(0)
+    private var flatMinX: Int = 0
+    private var flatMinY: Int = 0
+    private var flatSpanX: Int = 0
+    private var flatSpanY: Int = 0
     var touchedCount: Int = 0
         private set
 
     fun isEmpty(): Boolean = touchedCount == 0
 
     fun reset() {
+        if (flatActive) {
+            val fh = flatHeads
+            if (fh != null) {
+                for (i in 0 until touchedCount) {
+                    fh[flatTouched[i]] = -1
+                }
+            }
+            flatActive = false
+            flatSpanX = 0
+            flatSpanY = 0
+            touchedCount = 0
+            return
+        }
         for (i in 0 until touchedCount) {
             val slot = touched[i]
             keys[slot] = EMPTY_KEY
@@ -303,8 +323,56 @@ private class FrozenCellTable(initialCapacity: Int = 128) {
         touchedCount = 0
     }
 
+    fun beginFlat(minX: Int, minY: Int, spanX: Int, spanY: Int, expectedBuckets: Int) {
+        flatMinX = minX
+        flatMinY = minY
+        flatSpanX = spanX
+        flatSpanY = spanY
+        val needed = spanX * spanY
+        val existing = flatHeads
+        if (existing == null || existing.size < needed) {
+            flatHeads = IntArray(needed) { -1 }
+        }
+        flatActive = true
+        if (flatTouched.size < expectedBuckets) {
+            flatTouched = IntArray(max(16, expectedBuckets))
+        }
+        touchedCount = 0
+    }
+
+    fun setFlatBucketHead(cx: Int, cy: Int, headIdx: Int) {
+        val fh = checkNotNull(flatHeads)
+        val slot = (cy - flatMinY) * flatSpanX + (cx - flatMinX)
+        if (fh[slot] < 0) {
+            if (touchedCount == flatTouched.size) flatTouched = flatTouched.copyOf(max(16, flatTouched.size shl 1))
+            flatTouched[touchedCount++] = slot
+        }
+        fh[slot] = headIdx
+    }
+
+    fun headOfXY(cx: Int, cy: Int): Int {
+        if (touchedCount == 0) return -1
+        if (flatActive) {
+            val fh = flatHeads!!
+            val dx = cx - flatMinX
+            val dy = cy - flatMinY
+            if (dx < 0 || dx >= flatSpanX || dy < 0 || dy >= flatSpanY) return -1
+            return fh[dy * flatSpanX + dx]
+        }
+        return headOf((cx.toLong() shl 32) or (cy.toLong() and 0xFFFFFFFFL))
+    }
+
     fun headOf(key: Long): Int {
         if (touchedCount == 0) return -1
+        if (flatActive) {
+            val fh = flatHeads!!
+            val cx = (key shr 32).toInt()
+            val cy = key.toInt()
+            val dx = cx - flatMinX
+            val dy = cy - flatMinY
+            if (dx < 0 || dx >= flatSpanX || dy < 0 || dy >= flatSpanY) return -1
+            return fh[dy * flatSpanX + dx]
+        }
         var idx = hashIndex(key)
         while (true) {
             val k = keys[idx]
@@ -339,9 +407,18 @@ private class FrozenCellTable(initialCapacity: Int = 128) {
         }
     }
 
-    fun headAtTouched(index: Int): Int = heads[touched[index]]
+    fun headAtTouched(index: Int): Int =
+        if (flatActive) flatHeads!![flatTouched[index]] else heads[touched[index]]
 
     inline fun forEachHead(visitor: (headIdx: Int) -> Unit) {
+        if (flatActive) {
+            val fh = flatHeads!!
+            for (i in 0 until touchedCount) {
+                val h = fh[flatTouched[i]]
+                if (h >= 0) visitor(h)
+            }
+            return
+        }
         for (i in 0 until touchedCount) {
             val h = heads[touched[i]]
             if (h >= 0) visitor(h)
@@ -397,6 +474,7 @@ private class FrozenCellTable(initialCapacity: Int = 128) {
 internal class WorldSpatialIndex private constructor(
     private val cellSize: Double,
     private val buckets: Array<LongObjectTable<ArrayList<MutableUnit>>>,
+    private val occBits: Array<LongArray>,
     private val entries: HashMap<String, Entry>,
     private val maxHardRadius: DoubleArray,
     private val maxBufferRadius: DoubleArray,
@@ -440,6 +518,7 @@ internal class WorldSpatialIndex private constructor(
     constructor(cellSize: Double = DEFAULT_CELL_SIZE) : this(
         cellSize = cellSize,
         buckets = Array(LAYER_COUNT) { LongObjectTable(64) },
+        occBits = Array(LAYER_COUNT) { LongArray(OCC_DIM) },
         entries = HashMap(),
         maxHardRadius = DoubleArray(LAYER_COUNT),
         maxBufferRadius = DoubleArray(LAYER_COUNT),
@@ -450,16 +529,26 @@ internal class WorldSpatialIndex private constructor(
     fun hasExtraBuffer(layer: SpatialLayer): Boolean = extraBufferCount[layer.ordinal] > 0
 
     fun fork(forkedUnits: Map<String, MutableUnit>): WorldSpatialIndex {
+        val nextOccBits = Array(LAYER_COUNT) { li -> occBits[li].copyOf() }
         val nextBuckets = Array(LAYER_COUNT) { layerIdx ->
             val src = buckets[layerIdx]
             val dst = LongObjectTable<ArrayList<MutableUnit>>(max(16, (src.size * 4) / 3 + 2))
+            val bits = nextOccBits[layerIdx]
             src.forEachEntry { key, list ->
                 val cloned = ArrayList<MutableUnit>(list.size)
                 for (i in 0 until list.size) {
                     val mapped = forkedUnits[list[i].unitId]
                     if (mapped != null) cloned.add(mapped)
                 }
-                if (cloned.isNotEmpty()) dst[key] = cloned
+                if (cloned.isNotEmpty()) {
+                    dst[key] = cloned
+                } else {
+                    val cx = (key shr 32).toInt()
+                    val cy = key.toInt()
+                    if ((cx or cy) >= 0 && cx < OCC_DIM && cy < OCC_DIM) {
+                        bits[cy] = bits[cy] and (1L shl cx).inv()
+                    }
+                }
             }
             dst
         }
@@ -483,6 +572,7 @@ internal class WorldSpatialIndex private constructor(
         return WorldSpatialIndex(
             cellSize = cellSize,
             buckets = nextBuckets,
+            occBits = nextOccBits,
             entries = nextEntries,
             maxHardRadius = maxHardRadius.copyOf(),
             maxBufferRadius = maxBufferRadius.copyOf(),
@@ -497,6 +587,7 @@ internal class WorldSpatialIndex private constructor(
                 if (bucketListPool.size < 256) bucketListPool.addLast(list)
             }
             buckets[layerIdx].clear()
+            occBits[layerIdx].fill(0L)
             maxHardRadius[layerIdx] = 0.0
             maxBufferRadius[layerIdx] = 0.0
             extraBufferCount[layerIdx] = 0
@@ -627,7 +718,29 @@ internal class WorldSpatialIndex private constructor(
         for (li in 0 until LAYER_COUNT) {
             val layerEnum = SpatialLayer.entries[li]
             val dstTable = frozenTables[li]
-            buckets[li].forEachEntry { key, liveList ->
+            val srcBuckets = buckets[li]
+            if (srcBuckets.isEmpty()) continue
+            var minCx = Int.MAX_VALUE
+            var maxCx = Int.MIN_VALUE
+            var minCy = Int.MAX_VALUE
+            var maxCy = Int.MIN_VALUE
+            srcBuckets.forEachEntry { key, _ ->
+                val cx = (key shr 32).toInt()
+                val cy = key.toInt()
+                if (cx < minCx) minCx = cx
+                if (cx > maxCx) maxCx = cx
+                if (cy < minCy) minCy = cy
+                if (cy > maxCy) maxCy = cy
+            }
+            val spanXL = maxCx.toLong() - minCx.toLong() + 1L
+            val spanYL = maxCy.toLong() - minCy.toLong() + 1L
+            val useFlat = minCx <= maxCx && spanXL in 1L..256L && spanYL in 1L..256L && spanXL * spanYL <= 16_384L
+            if (useFlat) {
+                dstTable.beginFlat(minCx, minCy, spanXL.toInt(), spanYL.toInt(), srcBuckets.size)
+            }
+            srcBuckets.forEachEntry { key, liveList ->
+                var bucketHead = -1
+                var bucketPrev = -1
                 for (i in 0 until liveList.size) {
                     val u = liveList[i]
                     val shape = u.definition.movementCollision
@@ -732,7 +845,13 @@ internal class WorldSpatialIndex private constructor(
                     }
                     if (idx >= frozenUnits.size) ensureFrozenCapacity(idx + 1)
                     frozenUnits[idx] = snap
-                    dstTable.append(key, idx, frozenNextInCell)
+                    if (useFlat) {
+                        frozenNextInCell[idx] = -1
+                        if (bucketHead < 0) bucketHead = idx else frozenNextInCell[bucketPrev] = idx
+                        bucketPrev = idx
+                    } else {
+                        dstTable.append(key, idx, frozenNextInCell)
+                    }
                     if (entry != null) {
                         entry.frozenEpoch = epoch
                         entry.frozenIndex = idx
@@ -754,6 +873,9 @@ internal class WorldSpatialIndex private constructor(
                         frozenMovingCount[li] = mc + 1
                     }
                     idx++
+                }
+                if (useFlat && bucketHead >= 0) {
+                    dstTable.setFlatBucketHead((key shr 32).toInt(), key.toInt(), bucketHead)
                 }
             }
         }
@@ -862,11 +984,12 @@ internal class WorldSpatialIndex private constructor(
         includeBufferPadding: Boolean = false,
         outUnits: Array<FrozenSpatialUnit?>,
         outDistSq: DoubleArray,
+        observerSnap: FrozenSpatialUnit? = null,
         visible: (FrozenSpatialUnit) -> Boolean,
     ): Int {
         if (limit <= 0 || radius < 0.0 || !radius.isFinite()) return 0
         ensureFrozenReady()
-        val obsSnap = frozenUnit(observer.unitId)
+        val obsSnap = observerSnap ?: frozenUnit(observer.unitId)
         val ox = obsSnap?.position?.x ?: observer.position.x
         val oy = obsSnap?.position?.y ?: observer.position.y
         val li = layer.ordinal
@@ -905,7 +1028,7 @@ internal class WorldSpatialIndex private constructor(
                 }
                 if (r == 0) {
                     if (ccx in x0..x1 && ccy in y0..y1) {
-                        var cur = frozenHeadAt(li, packKeyOf(ccx, ccy))
+                        var cur = frozenHeadAtXY(li, ccx, ccy)
                         while (cur >= 0) {
                             val candidate = frozenUnitAt(cur)
                             cur = frozenNextAt(cur)
@@ -932,7 +1055,7 @@ internal class WorldSpatialIndex private constructor(
                     val topY = ccy - r
                     if (topY in y0..y1) {
                         for (cx in rMinX..rMaxX) {
-                            var cur = frozenHeadAt(li, packKeyOf(cx, topY))
+                            var cur = frozenHeadAtXY(li, cx, topY)
                             while (cur >= 0) {
                                 val candidate = frozenUnitAt(cur)
                                 cur = frozenNextAt(cur)
@@ -955,7 +1078,7 @@ internal class WorldSpatialIndex private constructor(
                     val botY = ccy + r
                     if (botY in y0..y1) {
                         for (cx in rMinX..rMaxX) {
-                            var cur = frozenHeadAt(li, packKeyOf(cx, botY))
+                            var cur = frozenHeadAtXY(li, cx, botY)
                             while (cur >= 0) {
                                 val candidate = frozenUnitAt(cur)
                                 cur = frozenNextAt(cur)
@@ -980,7 +1103,7 @@ internal class WorldSpatialIndex private constructor(
                     val leftX = ccx - r
                     if (leftX in x0..x1 && innerMinY <= innerMaxY) {
                         for (cy in innerMinY..innerMaxY) {
-                            var cur = frozenHeadAt(li, packKeyOf(leftX, cy))
+                            var cur = frozenHeadAtXY(li, leftX, cy)
                             while (cur >= 0) {
                                 val candidate = frozenUnitAt(cur)
                                 cur = frozenNextAt(cur)
@@ -1003,7 +1126,7 @@ internal class WorldSpatialIndex private constructor(
                     val rightX = ccx + r
                     if (rightX in x0..x1 && innerMinY <= innerMaxY) {
                         for (cy in innerMinY..innerMaxY) {
-                            var cur = frozenHeadAt(li, packKeyOf(rightX, cy))
+                            var cur = frozenHeadAtXY(li, rightX, cy)
                             while (cur >= 0) {
                                 val candidate = frozenUnitAt(cur)
                                 cur = frozenNextAt(cur)
@@ -1050,7 +1173,7 @@ internal class WorldSpatialIndex private constructor(
         } else {
             for (cx in x0..x1) {
                 for (cy in y0..y1) {
-                    var cur = frozenHeadAt(li, packKeyOf(cx, cy))
+                    var cur = frozenHeadAtXY(li, cx, cy)
                     while (cur >= 0) {
                         val candidate = frozenUnitAt(cur)
                         cur = frozenNextAt(cur)
@@ -1112,6 +1235,7 @@ internal class WorldSpatialIndex private constructor(
     @PublishedApi internal fun frozenTouchedHeadAt(li: Int, index: Int): Int = frozenTables[li].headAtTouched(index)
     @PublishedApi internal fun frozenMaxBufferFor(li: Int): Double = frozenMaxBufferRadius[li]
     @PublishedApi internal fun frozenHeadAt(li: Int, key: Long): Int = frozenTables[li].headOf(key)
+    @PublishedApi internal fun frozenHeadAtXY(li: Int, cx: Int, cy: Int): Int = frozenTables[li].headOfXY(cx, cy)
     @PublishedApi internal fun frozenUnitAt(idx: Int): FrozenSpatialUnit = checkNotNull(frozenUnits[idx])
     @PublishedApi internal fun frozenNextAt(idx: Int): Int = frozenNextInCell[idx]
 
@@ -1136,7 +1260,7 @@ internal class WorldSpatialIndex private constructor(
         }
         val uBuf = scratchTopUnits
         val dBuf = scratchTopDistSq
-        val count = queryFrozenTopKInto(observer, layer, radius, limit, includeBufferPadding, uBuf, dBuf, visible)
+        val count = queryFrozenTopKInto(observer, layer, radius, limit, includeBufferPadding, uBuf, dBuf, observerSnap = null, visible = visible)
         if (count == 0) return emptyList()
         val result = ArrayList<FrozenSpatialUnit>(count)
         for (i in 0 until count) {
@@ -1191,7 +1315,7 @@ internal class WorldSpatialIndex private constructor(
         } else {
             for (cx in x0..x1) {
                 for (cy in y0..y1) {
-                    var cur = table.headOf(packKey(cx, cy))
+                    var cur = table.headOfXY(cx, cy)
                     while (cur >= 0) {
                         val u = checkNotNull(frozenUnits[cur])
                         cur = frozenNextInCell[cur]
@@ -1284,7 +1408,7 @@ internal class WorldSpatialIndex private constructor(
     ) {
         val li = layer.ordinal
         val layerMap = bucketsFor(li)
-        if (layerMap.isEmpty()) return
+        if (layerMap.isEmpty() || minX > maxX || minY > maxY) return
         val pad = maxRadiusFor(li, useBufferRadius)
         val x0 = cellCoordOf(minX - pad)
         val x1 = cellCoordOf(maxX + pad)
@@ -1309,6 +1433,30 @@ internal class WorldSpatialIndex private constructor(
             }
             return
         }
+        val rowBits = occBitsFor(li)
+        if (x0 in 0..x1 && x1 < OCC_DIM && y0 in 0..y1 && y1 < OCC_DIM) {
+            val len = x1 - x0 + 1
+            val xMask = if (len >= 64) -1L else ((1L shl len) - 1L) shl x0
+            for (cy in y0..y1) {
+                var bits = rowBits[cy] and xMask
+                while (bits != 0L) {
+                    val cx = java.lang.Long.numberOfTrailingZeros(bits)
+                    bits = bits and (bits - 1L)
+                    val list = layerMap[packKeyOf(cx, cy)] ?: continue
+                    for (i in 0 until list.size) {
+                        val u = list[i]
+                        val r = if (useBufferRadius) u.definition.contactBufferCollision.boundingRadius
+                        else u.definition.movementCollision.boundingRadius
+                        if (u.position.x + r >= minX && u.position.x - r <= maxX &&
+                            u.position.y + r >= minY && u.position.y - r <= maxY
+                        ) {
+                            if (visitor(u)) return
+                        }
+                    }
+                }
+            }
+            return
+        }
         for (cx in x0..x1) {
             for (cy in y0..y1) {
                 val list = layerMap[packKeyOf(cx, cy)] ?: continue
@@ -1327,6 +1475,7 @@ internal class WorldSpatialIndex private constructor(
     }
 
     @PublishedApi internal fun bucketsFor(li: Int): LongObjectTable<ArrayList<MutableUnit>> = buckets[li]
+    @PublishedApi internal fun occBitsFor(li: Int): LongArray = occBits[li]
     @PublishedApi internal fun maxRadiusFor(li: Int, useBufferRadius: Boolean): Double =
         if (useBufferRadius) maxBufferRadius[li] else maxHardRadius[li]
     @PublishedApi internal fun cellCoordOf(v: Double): Int = floor(v / cellSize).toInt()
@@ -1516,6 +1665,11 @@ internal class WorldSpatialIndex private constructor(
 
     private fun addToBucket(layerIndex: Int, key: Long, unit: MutableUnit) {
         val bucket = buckets[layerIndex].getOrPut(key) {
+            val cx = (key shr 32).toInt()
+            val cy = key.toInt()
+            if (cx in 0 until OCC_DIM && cy in 0 until OCC_DIM) {
+                occBits[layerIndex][cy] = occBits[layerIndex][cy] or (1L shl cx)
+            }
             bucketListPool.removeLastOrNull() ?: ArrayList(4)
         }
         var idx = bucket.size
@@ -1536,6 +1690,11 @@ internal class WorldSpatialIndex private constructor(
         }
         if (bucket.isEmpty()) {
             layerMap.remove(key)
+            val cx = (key shr 32).toInt()
+            val cy = key.toInt()
+            if (cx in 0 until OCC_DIM && cy in 0 until OCC_DIM) {
+                occBits[layerIndex][cy] = occBits[layerIndex][cy] and (1L shl cx).inv()
+            }
             if (bucketListPool.size < 256) bucketListPool.addLast(bucket)
         }
     }
@@ -1545,6 +1704,7 @@ internal class WorldSpatialIndex private constructor(
 
     companion object {
         const val DEFAULT_CELL_SIZE = 96.0
+        @PublishedApi internal const val OCC_DIM = 64
         private val LAYER_COUNT = SpatialLayer.entries.size
 
         private val UNIT_KEY_COMPARATOR = Comparator<MutableUnit> { a, b -> a.updateKey.compareTo(b.updateKey) }

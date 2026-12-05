@@ -144,7 +144,7 @@ internal class CircularTerrain(
         }
         var fraction = minOf(edge(start.x, dx, map.width), edge(start.y, dy, map.height))
         if (fraction == 0.0) return start
-        val far = Position(start.x + fraction * dx, start.y + fraction * dy)
+        val far = if (fraction == 1.0) end else Position(start.x + fraction * dx, start.y + fraction * dy)
         val length = hypot(dx, dy)
         if (length == 0.0) return end
         val rounding = 4.0 * Math.ulp(maxOf(map.width, map.height, radius))

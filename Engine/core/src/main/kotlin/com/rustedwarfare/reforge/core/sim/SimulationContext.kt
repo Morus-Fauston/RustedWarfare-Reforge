@@ -1270,6 +1270,9 @@ class SimulationContext internal constructor(
     ) {
         val prevPoseUnit = activePoseUnit
         val prevPoseScenario = activePoseScenario
+        val posBeforePose = unit.position
+        val heightBeforePose = unit.height
+        val carriedBeforePose = unit.carriedBy
         activePoseUnit = unit
         activePoseScenario = currentScenario
         try {
@@ -1328,7 +1331,9 @@ class SimulationContext internal constructor(
             activePoseUnit = prevPoseUnit
             activePoseScenario = prevPoseScenario
         }
-        spatialIndex.relocate(unit)
+        if (unit.position != posBeforePose || unit.height != heightBeforePose || unit.carriedBy != carriedBeforePose) {
+            spatialIndex.relocate(unit)
+        }
         if (!unit.exhibitionPedestal) {
             MechGait.advance(unit, step.delta)
             MechMotion.requireFinitePose(unit)

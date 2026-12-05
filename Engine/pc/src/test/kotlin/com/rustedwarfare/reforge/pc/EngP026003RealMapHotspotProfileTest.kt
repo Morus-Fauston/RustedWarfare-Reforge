@@ -103,6 +103,8 @@ class EngP026003RealMapHotspotProfileTest {
         var minMult = Double.POSITIVE_INFINITY
         var finalStep = 0L
         var peakLiveUnits = 0
+        var movedUnitsCount = 0
+        var initialPosByUnitId: Map<String, com.rustedwarfare.reforge.core.sim.Position>? = null
         var maxFrameMs = 0.0
         var totalWallSec = 0.0
 
@@ -209,6 +211,10 @@ class EngP026003RealMapHotspotProfileTest {
                                                     lobby.assignSeatTeam(seatIdx, seatIdx % 2)
                                                     lobby.assignSeatSpawnPoint(seatIdx, seatIdx + 1)
                                                 }
+                                            } else {
+                                                // Bench-A / Bench-B sandbox presets run with full map visibility
+                                                // so all 500 naval units immediately engage the benchmark course.
+                                                bootstrap.skirmishLobbyState.fogMode = SkirmishFogMode.NONE
                                             }
                                             phase = 1; countdown = 3
                                         }
@@ -227,6 +233,7 @@ class EngP026003RealMapHotspotProfileTest {
                                         }
                                         val sess = bootstrap.activeMatchSession
                                         if (sess != null && sess.isOpen) {
+                                            initialPosByUnitId = sess.observation.units.associate { it.unitId to it.position }
                                             if (rate != 1) {
                                                 clickUiButton(bootstrap, "set-speed:$rate")
                                             }
@@ -274,6 +281,15 @@ class EngP026003RealMapHotspotProfileTest {
 
                                         val finished = sess == null || sess.isMatchFinished
                                         if (finished || stepIdx >= maxSteps || wallSec >= maxWallSec) {
+                                            val startPositions = initialPosByUnitId
+                                            if (sess != null && startPositions != null) {
+                                                movedUnitsCount = sess.observation.units.count { u ->
+                                                    val p0 = startPositions[u.unitId] ?: return@count false
+                                                    val dx = u.position.x - p0.x
+                                                    val dy = u.position.y - p0.y
+                                                    dx * dx + dy * dy >= 64.0
+                                                }
+                                            }
                                             Gdx.app.exit()
                                         }
                                     }
@@ -325,14 +341,20 @@ class EngP026003RealMapHotspotProfileTest {
             appendLine(
                 String.format(
                     Locale.ROOT,
-                    "meanMult=%.3fx | minMult=%.3fx | meanFps=%.1f | frameMs(p50=%.2f p95=%.2f p99=%.2f max=%.2f) | peakLive=%d",
-                    res.meanMult, res.minMult, res.meanFps, res.p50FrameMs, res.p95FrameMs, res.p99FrameMs, res.maxFrameMs, res.peakLiveUnits,
+                    "meanMult=%.3fx | minMult=%.3fx | meanFps=%.1f | frameMs(p50=%.2f p95=%.2f p99=%.2f max=%.2f) | peakLive=%d | moved=%d",
+                    res.meanMult, res.minMult, res.meanFps, res.p50FrameMs, res.p95FrameMs, res.p99FrameMs, res.maxFrameMs, res.peakLiveUnits, movedUnitsCount,
                 ),
             )
             appendLine()
             pacingLines.forEach(::appendLine)
         }
         Files.writeString(pacingPath, report, StandardCharsets.UTF_8)
+        if (!configureSevenSeatAi && finalStep >= 200L) {
+            assertTrue(
+                movedUnitsCount >= 400,
+                "$caseId@${rate}x expected >= 400/500 units to actively move by step $finalStep, got moved=$movedUnitsCount",
+            )
+        }
         return res
     }
 
