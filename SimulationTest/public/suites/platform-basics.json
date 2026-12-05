@@ -72,6 +72,7 @@
       "com.rustedwarfare.reforge.client.EngP024009SpectatorFeelAndAndroidKbMouseTest",
       "com.rustedwarfare.reforge.client.EngP025001WreckFadeProjectorTest",
       "com.rustedwarfare.reforge.client.EngP025005SpectatorIdentityAndDevModeTest",
+      "com.rustedwarfare.reforge.client.EngP026002CameraDecouplingAndMultiUpgradeTest",
       "com.rustedwarfare.reforge.client.EngTest015002F3BHeightHeadingAndHudTest",
       "com.rustedwarfare.reforge.client.MatchPlayerColorsTest",
       "com.rustedwarfare.reforge.client.PhaseSevenPackAndDebugDenoiseTest",

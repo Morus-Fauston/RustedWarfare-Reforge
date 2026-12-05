@@ -468,6 +468,7 @@ class SandboxSession(
 
     val lastCommandBatch: SelectionCommandBatch? get() = orderDispatcher.lastCommandBatch
     val lastProductionPartialShortFunds: Boolean get() = orderDispatcher.lastProductionPartialShortFunds
+    val lastUpgradePartialShortFunds: Boolean get() = orderDispatcher.lastUpgradePartialShortFunds
     override fun hasPendingUnload(unitId: String?): Boolean = orderDispatcher.hasPendingUnload(unitId)
     override fun canTargetUnload(): Boolean = orderDispatcher.canTargetUnload()
     val moveArrivalMarker: MoveArrival? get() = orderDispatcher.moveArrivalMarker
@@ -564,7 +565,8 @@ class SandboxSession(
     val economicUpgradeTooltip: String?
         get() = actionMenu.upgrades.singleOrNull()?.takeIf { it.kind == UpgradePresentationKind.ECONOMIC }?.tooltip
     fun upgrade(actionKey: String): ActionResult? = orderDispatcher.upgrade(actionKey)
-    fun cancelUpgrade(actionKey: String): ActionResult? = orderDispatcher.cancelUpgrade(actionKey)
+    fun cancelUpgrade(actionKey: String, singleUnitOnly: Boolean = false): ActionResult? =
+        orderDispatcher.cancelUpgrade(actionKey, singleUnitOnly = singleUnitOnly)
     override fun canCancelConstruction(): Boolean = orderDispatcher.canCancelConstruction()
     fun cancelConstruction(): ActionResult? = orderDispatcher.cancelConstruction()
 

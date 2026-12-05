@@ -171,18 +171,17 @@ internal object ProductionBuildActionProjector {
         language: UiLanguage,
         out: MutableList<HudActionKeyModel>,
     ) {
-        val hasActiveUpgradeQueue = menu.upgradeQueue?.items?.isNotEmpty() == true
         val hasMultiBranchUpgrade = menu.upgrades.size > 1
         for (upg in menu.upgrades) {
             val lack = (upg.price - balance).coerceAtLeast(0L)
-            val queued = upg.progress != null
-            val branchLocked = hasMultiBranchUpgrade && !queued && hasActiveUpgradeQueue
-            val shortFunds = !branchLocked && !upg.affordable && !queued && lack > 0L
+            val queued = upg.canCancelAny
+            val branchLocked = hasMultiBranchUpgrade && !upg.canTriggerAny && !queued
+            val shortFunds = !branchLocked && upg.canTriggerAny && !upg.affordable && lack > 0L
             val state = when {
                 branchLocked -> HudActionKeyState.DISABLED
-                queued -> HudActionKeyState.READY
+                !upg.canTriggerAny && queued -> HudActionKeyState.READY
                 shortFunds -> HudActionKeyState.SHORT_FUNDS
-                upg.affordable -> HudActionKeyState.READY
+                upg.canTriggerAny && upg.affordable -> HudActionKeyState.READY
                 else -> HudActionKeyState.DISABLED
             }
             val hotkey = if (!touchControls && upg.kind == UpgradePresentationKind.ECONOMIC) "U" else null
@@ -203,10 +202,10 @@ internal object ProductionBuildActionProjector {
                 priceText = if (branchLocked) null else formattedPrice,
                 noteText = if (branchLocked) UiStrings.get("branchTaken", language) else null,
                 hotkeyLabel = hotkey,
-                queueBadgeCount = 0,
+                queueBadgeCount = if (upg.queuedCount > 1) upg.queuedCount else 0,
                 progress = upg.progress,
                 state = state,
-                enabled = !branchLocked && upg.affordable && !queued,
+                enabled = !branchLocked && upg.canTriggerAny && upg.affordable,
                 cancelEnabled = queued,
                 isTargetAction = false,
                 attachmentContext = null,

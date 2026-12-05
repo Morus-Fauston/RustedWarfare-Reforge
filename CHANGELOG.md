@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.8.35 (2026-12-05 20:21)
+
+### 修复
+
+- **正交解耦相机平移与平滑缩放，彻底消除移动视角时滚轮失效与松手回弹**：
+  - `MapProjection.panBy`、`centerOn` 与 `centerBattlefieldOn` 默认不再调用 `cancelSmoothZoom()`，改为在活跃平滑缩放（`smoothZoomActive && !smoothKeepCenter`）期间按实际 clamp 后的世界位移完整同步偏移 `smoothAnchorWorld`（不裁切至 `[0, worldWidth/Height]`，避免 `overscrollFence` 贴边平移叠加偏心光标缩放或点击小地图角落时向内橡皮筋回弹）；仅 `restoreCamera`、`zoomAt` 与显式 `cancelZoom = true` 取消平滑缩放；
+  - `SandboxInput.scrolled` 与 `MapGesture.refreshAfterCameraChange` 在中键拖拽平移与左键框选拖拽期间放行滚轮缩放（严格排除 11 类战术/建造/蓝图/沙盒/Alt-Right 拖拽状态），同步联动 `InGameMatchScreen.renderBattlefieldAndChrome` 平滑缩放步进与 `InGameSimulationDriver` 键盘/边缘平移实时刷新世界空间选框终点，杜绝松手跳屏；
+  - `InGameMatchScreen` 小地图 `minimapActor.scrolled` 不再死吞滚轮，改为经 `SandboxInput.scrollMainBattlefieldCenter` 驱动主战场中心平滑缩放，且小地图拖拽出界松手时主动清空粘滞的 `stage.scrollFocus`；同步在 `minimapActor.locate` 补齐 `hudMenuOpen || inMatchSettingsOpen` 守卫。
+- **补全对局暂停态相机操控闭环并严格锁死玩法指令**：
+  - 拆分 `SandboxInput` 的 `cameraActive`（不含 `!stepClock.isPaused`）与 `active`（保留 `!stepClock.isPaused`），并在真实 `Stage` 输入链（`InGameHudOverlay.scrimActor` / `containsHudPoint` / `isPauseOnlyScrimActor`、`InGameHudCoordinator.syncZOrderActors` 与 `InGameMatchScreen.battlefieldAt`）中区分「仅对局暂停」与「菜单模态」：仅暂停态放行中键拖拽、光标锚点滚轮、方向键/边缘平移及小地图左键定位与滚轮缩放，同时对左键选点/框选、右键下令、小地图右键下令及全部玩法快捷键保持 100% 阻断；不新增键盘 `+`/`-` 缩放绑定，不改变 `W/A/S/D`。
+
+### 新增
+
+- **同种 `typeId` 多选同步升级与批量取消升级**：
+  - `MatchOrderDispatcher.upgrade` 与 `cancelUpgrade`（对齐 `produce` / `cancelProduction` 批量模式）严格筛选选中集合中与主选 `typeId` 完全一致、存活、己方可控且满足完工条件（对齐核心 `MatchRuleEngine.applyUpgrade`）的全部对象，按「主选优先 + `unitId` 升序」批量提交 `UpgradeAction` / `CancelUpgradeAction`（异种混选绝不跨类误升）；
+  - 余额不足时前置校验剩余资金提前终止并置位 `lastUpgradePartialShortFunds`，通过 `HudCommandDispatcher` 与快捷键 `U`（`SandboxInput.onPartialShortFunds`）精确弹出单次「资金不足」提示，零重复核心拒绝报错刷屏；右侧单对象队列栏升级槽取消经 `singleUnitOnly = true` 与生产队列槽保持一致，主按钮右键保持同种批量取消；
+  - `ActionPresentation`（`UpgradeActionView.canTriggerAny / canCancelAny / queuedCount`）与 `ProductionBuildActionProjector` 联动同种选中子集状态：只要任意一台同种对象空闲可升（即使主选已在升级中或多分支炮塔主选已选定分支），升级按钮即保持可点，取消按钮亦准确反映同种在升状态与多台计数角标。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步升至 `v0.8.35`；更新 `EngP024009SpectatorFeelAndAndroidKbMouseTest` 的平移叠加平滑缩放正交断言；新增客户端回归 `EngP026002CameraDecouplingAndMultiUpgradeTest`（6 项：方向键/边缘+`overscrollFence` 贴边/小地图角落零回弹、中键拖拽即时与 `smoothZoomEnabled = true` 多帧缩放、左键框选叠加缩放、小地图拖拽+滚轮透传、暂停态 `SandboxInput` 与真实 `Stage`/`InGameHudOverlay`/`InGameHudCoordinator` 输入与层级仲裁、同种多选同步升级/余额不足部分成功单次提示/批量与单台取消/多分支主选升级中补升及异种混选隔离，已登记入 `SimulationTest/public/suites/platform-basics.json`）。
+- 通过全量无头 `:client:test`（822 项）、`:pc:test`、`test_public_check.py`（31/31）、双根 `workspace_layout.py` 及独立全新上下文非作者代码整审 R02 复核 `APPROVE`（0 Blocking / 0 Advisory）。
+
+---
+
 ## v0.8.34 (2026-12-05 19:17)
 
 ### 调整

@@ -143,6 +143,7 @@ internal class InGameSimulationDriver(
         onTakeOverCamera: (String) -> Unit,
         onReleaseSounds: () -> Unit,
         onSettlementBannerOpened: () -> Unit,
+        onCameraPanned: () -> Unit = {},
         onHudDirty: () -> Unit,
     ): Boolean {
         val profilingMatchFrame = current != null && !paused && !loading && !ignoreNextHostFrame
@@ -240,6 +241,7 @@ internal class InGameSimulationDriver(
                         if (uiDx != 0.0 || uiDy != 0.0) {
                             onTakeOverCamera("keyboard-or-edge-pan")
                             map.panBy(uiDx, uiDy)
+                            onCameraPanned()
                             evidence.record("camera") {
                                 mapOf("reason" to "keyboard-or-edge-pan", "center" to map.camera.center.fields(), "zoom" to map.camera.zoom)
                             }
