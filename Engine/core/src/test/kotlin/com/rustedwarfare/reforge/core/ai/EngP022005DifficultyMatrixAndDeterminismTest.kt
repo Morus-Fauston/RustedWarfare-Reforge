@@ -457,9 +457,9 @@ class EngP022005DifficultyMatrixAndDeterminismTest {
                         "p4" to BasicAiDifficulty.EASY,
                     ),
                     seed = 2026503,
-                    // ENG-TEST015-002: calibrated naval/spider capsule hulls + dynamic builder rebalancing
-                    // shift multi-way land battle pacing so ffa-4p resolves naturally at step 161,665 (p3 wins, zero stall).
-                    maxSteps = 180_000L,
+                    // ENG-TEST015-002 / ENG-TEST015-004: calibrated capsule hulls + centrifugal factory ejection
+                    // keep all 4 factories flowing cleanly without jamming; allow 3-way late FFA attrition to finish naturally.
+                    maxSteps = 260_000L,
                 )
             }
             val fAlly2v2 = pool.submit<AuditedMatchResult> {

@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.8.33 (2026-12-05 17:10)
+
+### 修复
+
+- **静止工厂卡厂物理离心弹射（离中心越近推力越大，免疫 AI/玩家改令覆盖）**：
+  - **现象与根因**：在实机 AI 对战中，当工厂出厂初期（`birthRemaining` 归零后）AI 或玩家下达新移动/停止指令覆盖 `originMoveId`（脱离 `production-exit:` 前缀）时，原有依赖 `isFactoryDeparture` 的放行与分离路径失效，导致重坦、火炮等多车在陆厂等静止产兵建筑内部同心堆叠卡死；
+  - **物理离心推挤机制**：在 `FactoryExit.applyCentrifugalFactoryEjection`（挂接于 `SimulationContext` 每步单位推进之后、`combat.updateProjectiles` 之前，零 `core/navigation` 改动与零单位 ID 白名单）对卡在自身母厂（`productionOrigin.producerId == fac.unitId`，杜绝迷雾隐藏敌厂泄漏）内的非空军/非原生海厂产出单位施加中心峰值径向离心力——距工厂中心越近推力越强（二次衰减 `centerProximity = (1 - normDist)^2`，中心 `1.8×` 移速平滑衰减至外沿 `0.4×`，单步封顶 `0.45 × tileSize`）；核心区按确定性南向扇形（`±0.72 rad`）分散出厂，正南被外部建筑或崖壁封死时自动 360° 探路侧向/北向脱困，同时仅释放母厂自身占地格并执行连续地形扫掠（圆/零半径精确穿格/胶囊），严格防止穿墙或切入外部建筑；
+  - **门口阻挡推波与状态机守卫**：在 `MutableUnit.stateFlags` 新增 1-bit `FLAG_CENTRIFUGAL_EJECTING` 持续护送已触发离心弹射的单位直至完全离开母厂与残余同伴重叠，同时跳过正常全速巡航出厂单位及无重叠孤立停止单车；遇到门口可推动阻挡单位时按由远及近顺序发起最多 6 车径向推波腾出通道（同 tick 单车至多挪动一次、不加深既有第三方重叠），并严格守卫 `BuildingWork.isReady`、`moveSpeed > 0`、`!constructionWorking`、`!holdPosition`（厂外围裙与推波）、`spiderBlink == null`、`!movementLocked`、`!unloading`、`!isUnitBoardingFast` 及全部 `attachmentIds` 子单位同步。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 与版本断言同步升至 `v0.8.33`；在 `EngTest015004FactoryEjectionAndAiOutletTest` 补齐离心力中心梯度校验、6 车同心叠厂含 AI/停止改令与东南角重坦堵门脱困、正南外部建筑封死侧向零重叠脱困、`modularSpider` 6 槽位附件同步及 `holdPosition`/施工建造者保护回归单测；`EngP022005` `ffa-4p` 步数上限调至 `260_000L`（实跑于 step 218,448 自然决胜，零停滞）。
+- 通过全量无头 `:core:test`（1,872 项，含 `EngP022005` 梯度 16/16 `HARD 7/8, NORMAL 8/8`、多图 5/5 与确定性 2/2）、`:client:test`（815 项）、`:pc:test`、`quick_test.py --dev-ab`（15/15 零漂移）、`public_check.py --kind short`（全量公开短场景 `passed`）、`test_platform_session_cli.py`（4/4）、`test_public_check.py`（31/31）、双根 `workspace_layout.py` 及独立非作者代码整审与多轮复核 `APPROVE`（0 Blocking / 0 Major / 0 Minor / 0 Note）。
+
+---
+
 ## v0.8.32 (2026-12-05 15:15)
 
 ### 修复

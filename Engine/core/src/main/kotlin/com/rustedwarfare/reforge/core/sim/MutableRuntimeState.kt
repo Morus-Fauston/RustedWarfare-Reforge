@@ -240,7 +240,7 @@ internal data class MutableUnit(
     val objectId: Long? = null,
     val updateKey: String = unitId,
     var birthRemaining: Float = 0f,
-    /** Packed per-unit boolean state flags (`bodyReversing`, `overLiquid`, `deathPending`, `holdPosition`). */
+    /** Packed per-unit boolean state flags (`bodyReversing`, `overLiquid`, `deathPending`, `holdPosition`, `centrifugalEjecting`). */
     var stateFlags: Int = 0,
     /** Custom instance j; retained when the normal locomotion-aim gate is closed. */
     var terrainSpeedMultiplier: Double = 1.0,
@@ -307,6 +307,13 @@ internal data class MutableUnit(
         get() = (stateFlags and FLAG_HOLD_POSITION) != 0
         set(value) {
             stateFlags = if (value) stateFlags or FLAG_HOLD_POSITION else stateFlags and FLAG_HOLD_POSITION.inv()
+        }
+
+    /** True while this unit is actively being cleared out of its producer footprint by radial centrifugal ejection. */
+    var centrifugalEjecting: Boolean
+        get() = (stateFlags and FLAG_CENTRIFUGAL_EJECTING) != 0
+        set(value) {
+            stateFlags = if (value) stateFlags or FLAG_CENTRIFUGAL_EJECTING else stateFlags and FLAG_CENTRIFUGAL_EJECTING.inv()
         }
 
     private fun ensureSubmersible(): SubmersibleRuntime {
@@ -460,6 +467,7 @@ internal data class MutableUnit(
         const val FLAG_OVER_LIQUID: Int = 1 shl 1
         const val FLAG_DEATH_PENDING: Int = 1 shl 2
         const val FLAG_HOLD_POSITION: Int = 1 shl 3
+        const val FLAG_CENTRIFUGAL_EJECTING: Int = 1 shl 4
     }
 
     var submarineSurfaceIntent: Boolean

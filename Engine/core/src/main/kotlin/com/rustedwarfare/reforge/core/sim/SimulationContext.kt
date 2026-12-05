@@ -916,6 +916,27 @@ class SimulationContext internal constructor(
                         stepUnitIterationScratchInUse = false
                     }
                 }
+                FactoryExit.applyCentrifugalFactoryEjection(
+                    map = currentScenario.map,
+                    buildingTerrain = steps.current.buildingTerrain,
+                    spatialIndex = spatialIndex,
+                    orderedUnits = orderedUnits(),
+                    units = units,
+                    delta = step.delta,
+                    canEjectInside = ::canEjectFromFactory,
+                    canDisplace = ::canDisplaceInContact,
+                ) { relocated ->
+                    spatialIndex.relocate(relocated)
+                    if (relocated.attachmentIds.isNotEmpty()) {
+                        for (cid in relocated.attachmentIds.values) {
+                            val child = units[cid] ?: continue
+                            val slot = child.attachment?.slot ?: continue
+                            UnitAttachments.synchronize(relocated, child, slot)
+                            spatialIndex.relocate(child)
+                        }
+                    }
+                    candidate.state.landingOccupancy.update(relocated)
+                }
                 val unitPlanNanos = loopTimers?.get(0) ?: 0L
                 val unitAvoidNanos = loopTimers?.get(1) ?: 0L
                 combat.updateProjectiles(step.delta, candidate.stepStartNextObjectId)
@@ -1663,15 +1684,17 @@ class SimulationContext internal constructor(
         }
     }
 
-    internal fun canDisplaceInContact(unit: MutableUnit): Boolean {
+    internal fun canEjectFromFactory(unit: MutableUnit): Boolean {
         val movement = UnitLocomotion.movement(unit)
         return unit.birthRemaining == 0f &&
-            !unit.holdPosition &&
             BuildingWork.isReady(unit) && movement.moveSpeed > 0.0 && movement.type != MovementType.NONE &&
             !unit.constructionWorking && unit.spiderBlink == null &&
             !CustomUnitActions.movementLocked(unit, matchRules.unitActionHead(unit)) &&
             unit.transportState?.unloading != true &&
             !isUnitBoardingFast(unit)
     }
+
+    internal fun canDisplaceInContact(unit: MutableUnit): Boolean =
+        !unit.holdPosition && canEjectFromFactory(unit)
 
 }

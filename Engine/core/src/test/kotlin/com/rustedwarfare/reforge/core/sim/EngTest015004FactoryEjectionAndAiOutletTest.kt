@@ -427,4 +427,309 @@ class EngTest015004FactoryEjectionAndAiOutletTest {
             ctx.close()
         }
     }
+
+    @Test
+    fun centrifugalFactoryEjectionForcePeaksAtCenterAndEjectsSixConcentricUnitsEvenWhenOrdersOverriddenOrStopped() {
+        val defs = loadCoreDefinitions()
+        val map = openLandMap(50, 50)
+        // Part A: verify radial centrifugal force strictly decreases with distance from factory center.
+        val centerFacPos = Position(210.0, 210.0)
+        val edgeFacPos = Position(510.0, 210.0)
+        val gradSpawns = listOf(
+            UnitSpawn("fac_c", "p1", "landFactoryT2", centerFacPos, 0.0),
+            UnitSpawn("fac_e", "p1", "landFactoryT2", edgeFacPos, 0.0),
+        )
+        val gradCtx = assertIs<InitResult.Accepted>(
+            SimulationContext.initialize(buildScenario("eng-test015-004-centrifugal-grad", map, defs, gradSpawns)),
+        ).context
+        try {
+            val facC = gradCtx.currentStepState.units.getValue("fac_c")
+            val facE = gradCtx.currentStepState.units.getValue("fac_e")
+            val uCenter = UnitRegistration.produced(
+                state = gradCtx.currentStepState,
+                input = gradCtx.currentScenario!!,
+                factory = facC,
+                completed = ProductionCompletion("fac_c", "p1", "heavyTank", "0".repeat(31) + "1"),
+                map = map,
+                world = gradCtx.world,
+            )
+            uCenter.position = Position(centerFacPos.x, centerFacPos.y + 4.0)
+            uCenter.birthRemaining = 0f
+            uCenter.centrifugalEjecting = true
+            gradCtx.currentStepState.spatialIndex.relocate(uCenter)
+            val uEdge = UnitRegistration.produced(
+                state = gradCtx.currentStepState,
+                input = gradCtx.currentScenario!!,
+                factory = facE,
+                completed = ProductionCompletion("fac_e", "p1", "heavyTank", "0".repeat(31) + "2"),
+                map = map,
+                world = gradCtx.world,
+            )
+            uEdge.position = Position(edgeFacPos.x, edgeFacPos.y + 28.0)
+            uEdge.birthRemaining = 0f
+            uEdge.centrifugalEjecting = true
+            gradCtx.currentStepState.spatialIndex.relocate(uEdge)
+            assertIs<ActionResult.Accepted>(gradCtx.submit(StopAction("stop-c", "p1", uCenter.unitId, gradCtx.world)))
+            assertIs<ActionResult.Accepted>(gradCtx.submit(StopAction("stop-e", "p1", uEdge.unitId, gradCtx.world)))
+
+            val cBefore = uCenter.position
+            val eBefore = uEdge.position
+            gradCtx.advance(Step(0L, 1.0, "sim-tick"))
+            val cAfter = gradCtx.currentStepState.units.getValue(uCenter.unitId).position
+            val eAfter = gradCtx.currentStepState.units.getValue(uEdge.unitId).position
+            val cDisp = hypot(cAfter.x - cBefore.x, cAfter.y - cBefore.y)
+            val eDisp = hypot(eAfter.x - eBefore.x, eAfter.y - eBefore.y)
+            assertTrue(cDisp > 0.5, "Center-trapped unit must receive strong outward centrifugal push: cDisp=$cDisp")
+            assertTrue(eDisp > 0.1, "Edge-trapped unit must still receive outward centrifugal push: eDisp=$eDisp")
+            assertTrue(
+                cDisp > eDisp * 1.4,
+                "Centrifugal force must be strictly stronger closer to factory center: cDisp=$cDisp vs eDisp=$eDisp",
+            )
+        } finally {
+            gradCtx.close()
+        }
+
+        // Part B: exact screenshot scenario — 6 mixed units stacked concentrically inside landFactoryT2 with
+        // birthRemaining=0, AI-overridden/stopped/north orders, and a heavyTank parked at the SE doorway corner.
+        val facPos = Position(310.0, 210.0)
+        val spawns = listOf(
+            UnitSpawn("fac1", "p1", "landFactoryT2", facPos, 0.0),
+            UnitSpawn("door_heavy", "p1", "heavyTank", Position(326.0, 252.0), 120.0),
+        )
+        val ctx = assertIs<InitResult.Accepted>(
+            SimulationContext.initialize(buildScenario("eng-test015-004-centrifugal-6stack", map, defs, spawns)),
+        ).context
+        try {
+            val fac = ctx.currentStepState.units.getValue("fac1")
+            val stackTypes = listOf("c_artillery", "heavyTank", "c_laserTank", "c_tank", "hoverTank", "heavyTank")
+            val stackIds = mutableListOf<String>()
+            stackTypes.forEachIndexed { idx, typeId ->
+                val born = UnitRegistration.produced(
+                    state = ctx.currentStepState,
+                    input = ctx.currentScenario!!,
+                    factory = fac,
+                    completed = ProductionCompletion("fac1", "p1", typeId, "e".repeat(30) + "%02d".format(idx)),
+                    map = map,
+                    world = ctx.world,
+                )
+                born.birthRemaining = 0f
+                stackIds += born.unitId
+            }
+            // Overwrite orders to simulate AI/player interference wiping `production-exit:`!
+            assertIs<ActionResult.Accepted>(ctx.submit(StopAction("stop-0", "p1", stackIds[0], ctx.world)))
+            assertIs<ActionResult.Accepted>(ctx.submit(MoveAction("north-1", "p1", stackIds[1], Position(310.0, 80.0), ctx.world)))
+            assertIs<ActionResult.Accepted>(ctx.submit(StopAction("stop-2", "p1", stackIds[2], ctx.world)))
+            assertIs<ActionResult.Accepted>(ctx.submit(MoveAction("west-3", "p1", stackIds[3], Position(120.0, 210.0), ctx.world)))
+
+            for (step in 0L until 200L) {
+                ctx.advance(Step(step, 1.0, "sim-tick"))
+            }
+            val allMobile = (stackIds + "door_heavy").map { ctx.currentStepState.units.getValue(it) }
+            for (id in stackIds) {
+                val u = ctx.currentStepState.units.getValue(id)
+                assertFalse(
+                    BuildingOverlapEscape.overlapsProducerFootprint(map, ctx.buildingTerrain, u, fac),
+                    "Centrifugal force must eject ${u.typeId} ($id) completely clear of factory within 200 ticks (pos=${u.position}, spd=${u.speed})",
+                )
+            }
+            for (i in allMobile.indices) {
+                for (j in i + 1 until allMobile.size) {
+                    val a = allMobile[i]
+                    val b = allMobile[j]
+                    assertFalse(
+                        UnitContact.posesOverlap(
+                            a.definition.movementCollision, a.position, a.heading,
+                            b.definition.movementCollision, b.position, b.heading,
+                        ),
+                        "Ejected units must have zero residual overlap: ${a.unitId}@${a.position} vs ${b.unitId}@${b.position}",
+                    )
+                }
+            }
+        } finally {
+            ctx.close()
+        }
+    }
+
+    @Test
+    fun centrifugalFactoryEjectionEscapesSidewaysWhenSouthDoorwaySealedByExternalBuilding() {
+        val defs = loadCoreDefinitions()
+        val map = openLandMap(40, 40)
+        val facPos = Position(310.0, 210.0)
+        // Seal the south doorway with another factory directly below (south edge of fac1 is y=240; fac2 occupies y=240..300).
+        val wallFacPos = Position(310.0, 270.0)
+        val spawns = listOf(
+            UnitSpawn("fac1", "p1", "landFactoryT2", facPos, 0.0),
+            UnitSpawn("wall_fac", "p1", "landFactoryT2", wallFacPos, 0.0),
+        )
+        val ctx = assertIs<InitResult.Accepted>(
+            SimulationContext.initialize(buildScenario("eng-test015-004-sealed-south", map, defs, spawns)),
+        ).context
+        try {
+            val fac1 = ctx.currentStepState.units.getValue("fac1")
+            val wallFac = ctx.currentStepState.units.getValue("wall_fac")
+            val ids = listOf("heavyTank", "c_artillery", "c_tank").mapIndexed { idx, typeId ->
+                val born = UnitRegistration.produced(
+                    state = ctx.currentStepState,
+                    input = ctx.currentScenario!!,
+                    factory = fac1,
+                    completed = ProductionCompletion("fac1", "p1", typeId, "f".repeat(30) + "%02d".format(idx)),
+                    map = map,
+                    world = ctx.world,
+                )
+                born.birthRemaining = 0f
+                assertIs<ActionResult.Accepted>(ctx.submit(StopAction("s-$idx", "p1", born.unitId, ctx.world)))
+                born.unitId
+            }
+            for (step in 0L until 200L) {
+                ctx.advance(Step(step, 1.0, "sim-tick"))
+            }
+            val escaped = ids.map { ctx.currentStepState.units.getValue(it) }
+            for (u in escaped) {
+                assertFalse(
+                    BuildingOverlapEscape.overlapsProducerFootprint(map, ctx.buildingTerrain, u, fac1),
+                    "Unit ${u.typeId} (${u.unitId}) must escape fac1 via open sides when south is walled (pos=${u.position})",
+                )
+                assertFalse(
+                    BuildingOverlapEscape.overlapsProducerFootprint(map, ctx.buildingTerrain, u, wallFac),
+                    "Centrifugal ejection must NEVER clip into external blocking building wall_fac (pos=${u.position})",
+                )
+            }
+            for (i in escaped.indices) {
+                for (j in i + 1 until escaped.size) {
+                    val a = escaped[i]
+                    val b = escaped[j]
+                    assertFalse(
+                        UnitContact.posesOverlap(
+                            a.definition.movementCollision, a.position, a.heading,
+                            b.definition.movementCollision, b.position, b.heading,
+                        ),
+                        "Sideways-escaped units must settle with zero mutual hull overlap: ${a.unitId}@${a.position} vs ${b.unitId}@${b.position}",
+                    )
+                }
+            }
+        } finally {
+            ctx.close()
+        }
+    }
+
+    @Test
+    fun centrifugalFactoryEjectionSyncsAttachedChildrenAndRespectsApronHoldPositionAndConstructingUnits() {
+        val defs = loadCoreDefinitions()
+        val map = openLandMap(50, 50)
+
+        // Part A: modularSpider (6 default attachmentIds, empty attachmentOffsets) ejected from experimentalLandFactory
+        // MUST keep every attached child synchronized with UnitAttachments.position(parent, slot).
+        val spiderFacPos = Position(310.0, 210.0)
+        val spiderCtx = assertIs<InitResult.Accepted>(
+            SimulationContext.initialize(
+                buildScenario(
+                    "eng-test015-004-centrifugal-attachments",
+                    map,
+                    defs,
+                    listOf(UnitSpawn("exp_fac", "p1", "experimentalLandFactory", spiderFacPos, 0.0)),
+                ),
+            ),
+        ).context
+        try {
+            val fac = spiderCtx.currentStepState.units.getValue("exp_fac")
+            val spider = UnitRegistration.produced(
+                state = spiderCtx.currentStepState,
+                input = spiderCtx.currentScenario!!,
+                factory = fac,
+                completed = ProductionCompletion("exp_fac", "p1", "modularSpider", "7".repeat(32)),
+                map = map,
+                world = spiderCtx.world,
+            )
+            spider.birthRemaining = 0f
+            val spiderPeer = UnitRegistration.produced(
+                state = spiderCtx.currentStepState,
+                input = spiderCtx.currentScenario!!,
+                factory = fac,
+                completed = ProductionCompletion("exp_fac", "p1", "heavyTank", "6".repeat(32)),
+                map = map,
+                world = spiderCtx.world,
+            )
+            spiderPeer.birthRemaining = 0f
+            assertTrue(spider.attachmentIds.isNotEmpty(), "modularSpider must have default attached children")
+            assertTrue(spider.attachmentOffsets.isEmpty(), "modularSpider default slots have empty attachmentOffsets")
+            assertIs<ActionResult.Accepted>(spiderCtx.submit(StopAction("stop-spider", "p1", spider.unitId, spiderCtx.world)))
+            assertIs<ActionResult.Accepted>(spiderCtx.submit(StopAction("stop-peer", "p1", spiderPeer.unitId, spiderCtx.world)))
+
+            val startPos = spider.position
+            for (step in 0L until 8L) {
+                spiderCtx.advance(Step(step, 1.0, "sim-tick"))
+                val curParent = spiderCtx.currentStepState.units.getValue(spider.unitId)
+                for (cid in curParent.attachmentIds.values) {
+                    val child = spiderCtx.currentStepState.units.getValue(cid)
+                    val slot = assertNotNull(child.attachment).slot
+                    val expected = UnitAttachments.position(curParent, slot)
+                    val err = hypot(child.position.x - expected.x, child.position.y - expected.y)
+                    assertTrue(
+                        err <= 1e-6,
+                        "Attached child $cid must stay synced on step $step after centrifugal push (err=$err, child=${child.position}, expected=$expected)",
+                    )
+                }
+            }
+            val endParent = spiderCtx.currentStepState.units.getValue(spider.unitId)
+            assertTrue(
+                hypot(endParent.position.x - startPos.x, endParent.position.y - startPos.y) > 2.0,
+                "Stopped modularSpider inside factory must be pushed outward (start=$startPos, end=${endParent.position})",
+            )
+        } finally {
+            spiderCtx.close()
+        }
+
+        // Part B: holdPosition unit & actively constructing builder in the doorway apron must NOT be displaced.
+        val facPos = Position(310.0, 210.0)
+        val holdPos = Position(310.0, 255.0)
+        val builderPos = Position(335.0, 255.0)
+        val guardCtx = assertIs<InitResult.Accepted>(
+            SimulationContext.initialize(
+                buildScenario(
+                    "eng-test015-004-centrifugal-guards",
+                    map,
+                    defs,
+                    listOf(
+                        UnitSpawn("fac1", "p1", "landFactoryT2", facPos, 0.0),
+                        UnitSpawn("hold_tank", "p1", "heavyTank", holdPos, 180.0),
+                        UnitSpawn("busy_builder", "p1", "builder", builderPos, 180.0),
+                    ),
+                ),
+            ),
+        ).context
+        try {
+            val fac = guardCtx.currentStepState.units.getValue("fac1")
+            val holdTank = guardCtx.currentStepState.units.getValue("hold_tank")
+            val busyBuilder = guardCtx.currentStepState.units.getValue("busy_builder")
+            holdTank.holdPosition = true
+            busyBuilder.constructionWorking = true
+
+            val born = UnitRegistration.produced(
+                state = guardCtx.currentStepState,
+                input = guardCtx.currentScenario!!,
+                factory = fac,
+                completed = ProductionCompletion("fac1", "p1", "heavyTank", "8".repeat(32)),
+                map = map,
+                world = guardCtx.world,
+            )
+            born.birthRemaining = 0f
+            // Leave born's natural south production-exit MOVE intact so it genuinely jams against hold_tank & busy_builder.
+            for (step in 0L until 180L) {
+                // Keep builder marked as actively constructing across ticks to verify centrifugal guard.
+                guardCtx.currentStepState.units.getValue("busy_builder").constructionWorking = true
+                guardCtx.advance(Step(step, 1.0, "sim-tick"))
+            }
+            val holdAfter = guardCtx.currentStepState.units.getValue("hold_tank").position
+            val builderAfter = guardCtx.currentStepState.units.getValue("busy_builder").position
+            assertEquals(holdPos, holdAfter, "holdPosition unit in doorway apron must NOT be pushed by centrifugal ejection")
+            assertEquals(builderPos, builderAfter, "Actively constructing builder in doorway apron must NOT be pushed by centrifugal ejection")
+            val bornAfter = guardCtx.currentStepState.units.getValue(born.unitId)
+            assertFalse(
+                BuildingOverlapEscape.overlapsProducerFootprint(map, guardCtx.buildingTerrain, bornAfter, fac),
+                "Produced heavyTank must route around holdPosition/constructing doorway units and still clear factory (pos=${bornAfter.position})",
+            )
+        } finally {
+            guardCtx.close()
+        }
+    }
 }

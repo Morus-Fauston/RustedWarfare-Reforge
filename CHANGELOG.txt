@@ -1,3 +1,9 @@
+v0.8.33 (2026-12-05 17:10)
+  修复: 新增静止工厂卡厂物理离心弹射（离中心越近推力越大，免疫 AI/玩家改令覆盖）：FactoryExit.applyCentrifugalFactoryEjection 与 SimulationContext 仅针对母厂自身产出单位（零迷雾敌厂泄漏、零 core/navigation 改动、零单位 ID 白名单）按二次中心峰值径向力（1.8x->0.4x，单步封顶 0.45 格 + 圆/零半径/胶囊连续地形扫掠防穿墙）推出厂内叠死或卡顿单位，核心区南向扇形分散、南口封死自动 360° 绕出，并支持由远及近最多 6 车径向门口推波；MutableUnit.stateFlags 新增 1-bit centrifugalEjecting 持续清净已触发单位并跳过零卡顿巡航出厂与孤立停止单车，同时严格校验建造/驻守/传送/上下船等移动守卫并全量同步 attachmentIds 子单位
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.33；补齐离心力梯度、6 车叠厂改令脱困、南口封死侧向零重叠脱困、modularSpider 附件同步及 holdPosition/建造者保护回归单测，并调宽 EngP022005 ffa-4p 步数上限至 260000（实跑 218448 步自然决胜）；通过全量无头 :core:test（1872 项）/:client:test（815 项）/:pc:test、quick_test.py --dev-ab（15/15）、public_check.py --kind short 全绿、test_platform_session_cli.py（4/4）、test_public_check.py（31/31）、双根 workspace_layout.py 及独立非作者审阅复核 APPROVE（0 Blocking / 0 Major / 0 Minor / 0 Note）
+
+====
+
 v0.8.32 (2026-12-05 15:15)
   修复: 补齐 v0.8.30 装饰图块迁为 block-land 与水厂测距收口后的公共场景与契约同步以修复云端 CI：刷新 SimulationTest/public 下 92 份 JSON（86 份场景 + 6 份 OWNERSHIP.json）共 212 处已迁移 .tmx/.tsx 的 SHA-256 哈希，消除 5 个场景分片与 test_platform_session_cli.py 的 exitCode 64 失配；将 MotionV2CoreInputsTest 与同包 MotionV2CoreExecutionTest/MotionV2CoreQualificationTest 的内联障碍属性由 trees 迁为 block-land，消除 mechanisms-4 失败；同步自有夹具契约 dual-ship-production.json 的建厂首扣步号（188->189）
   技术: 零 Engine 产品运行时改动；通过本地 public_check.py --kind short 全量公开短场景、MotionV2CoreInputsTest/ExecutionTest/QualificationTest、TestScenarioSeedParityTest、PublicScenarioTest、ThreeFormatScenarioEquivalenceTest、test_platform_session_cli.py（4/4）、test_public_check.py（31/31）、双根 workspace_layout.py 及独立非作者增量审阅定向复核 APPROVE（0 Blocking / 0 Major / 0 Minor）
