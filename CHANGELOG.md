@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.8.28 (2026-12-05 09:24)
+
+### 修复
+
+- **修复 `WindowsCpuCapJob` 在 Linux/Ubuntu 云端 CI 跑 mock 单测时的跨平台 `ctypes` 兼容性**：在 `SimulationTest/tools/host_memory_limits.py` 新增 `_win_last_error()` 安全封装（在 Windows 保留 `ctypes.get_last_error()`、在 POSIX/Linux 优雅回退 `0`），并将 `JOBOBJECT_CPU_RATE_CONTROL_INFORMATION` 字段由 `ctypes.wintypes.DWORD` 替换为跨平台精确 4 字节 `ctypes.c_uint32`，消除 PR #32 云端 `mechanisms-1`（Ubuntu Runner）执行 `test_host_memory_limits.py` 时的 `ctypes.wintypes` / `ctypes.get_last_error` 失败。
+
+### 技术
+
+- 在 `SimulationTest/tools/test_host_memory_limits.py` 补齐 `_win_last_error` 回退 `0` 的路径校验，通过 `test_host_memory_limits.py`（9/9）、模拟 Ubuntu `GITHUB_ACTIONS=true` 无 `wintypes`/`get_last_error` 验证、`test_public_check.py`（31/31）、双根 `workspace_layout.py` 及独立非作者代码增量审阅 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.8.27 (2026-12-05 09:05)
 
 ### 新增

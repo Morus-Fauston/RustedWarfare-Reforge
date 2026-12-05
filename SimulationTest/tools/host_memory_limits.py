@@ -473,6 +473,13 @@ def _load_windows_job_kernel32():
     return kernel32
 
 
+def _win_last_error():
+    import ctypes
+
+    getter = getattr(ctypes, 'get_last_error', None)
+    return int(getter()) if callable(getter) else 0
+
+
 class WindowsCpuCapJob:
     """Windows Job Object enforcing CPU_RATE_CONTROL_HARD_CAP without KILL_ON_JOB_CLOSE.
 
@@ -512,19 +519,18 @@ class WindowsCpuCapJob:
         handle = None
         try:
             import ctypes
-            from ctypes import wintypes
 
             class JOBOBJECT_CPU_RATE_CONTROL_INFORMATION(ctypes.Structure):
                 _fields_ = [
-                    ('ControlFlags', wintypes.DWORD),
-                    ('CpuRate', wintypes.DWORD),
+                    ('ControlFlags', ctypes.c_uint32),
+                    ('CpuRate', ctypes.c_uint32),
                 ]
 
             loader = kernel32_loader or _load_windows_job_kernel32
             k32 = loader()
             handle = k32.CreateJobObjectW(None, None)
             if not handle:
-                err = ctypes.get_last_error()
+                err = _win_last_error()
                 self.reason = f'create-job-failed:{err}'
                 return
             info = JOBOBJECT_CPU_RATE_CONTROL_INFORMATION(
@@ -538,7 +544,7 @@ class WindowsCpuCapJob:
                 ctypes.sizeof(info),
             )
             if not ok:
-                err = ctypes.get_last_error()
+                err = _win_last_error()
                 k32.CloseHandle(handle)
                 handle = None
                 self.reason = f'set-cpu-rate-failed:{err}'
@@ -569,7 +575,7 @@ class WindowsCpuCapJob:
                 self.PROCESS_SET_QUOTA | self.PROCESS_TERMINATE, False, int(pid)
             )
             if not proc_handle:
-                err = ctypes.get_last_error()
+                err = _win_last_error()
                 self.assign_failures += 1
                 self.last_assign_error = f'open-process-failed:{err}'
                 return False
@@ -579,7 +585,7 @@ class WindowsCpuCapJob:
                     self.assigned_count += 1
                     self.last_assign_error = None
                 else:
-                    err = ctypes.get_last_error()
+                    err = _win_last_error()
                     self.assign_failures += 1
                     self.last_assign_error = f'assign-process-failed:{err}'
                 return ok

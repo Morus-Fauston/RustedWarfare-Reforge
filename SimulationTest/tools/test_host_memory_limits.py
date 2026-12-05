@@ -140,10 +140,12 @@ class HostMemoryLimitsParityTest(unittest.TestCase):
         self.assertEqual('no-cap-requested', no_cap.reason)
 
         # Simulated SetInformationJobObject failure closes handle and degrades cleanly
+        # (also verify POSIX/Linux runners lacking ctypes.get_last_error still report set-cpu-rate-failed:0)
         fake_k32 = mock.MagicMock()
         fake_k32.CreateJobObjectW.return_value = 999
         fake_k32.SetInformationJobObject.return_value = 0
-        failed_job = host_memory_limits.WindowsCpuCapJob(65, is_windows=True, kernel32_loader=lambda: fake_k32)
+        with mock.patch.object(host_memory_limits, '_win_last_error', return_value=0):
+            failed_job = host_memory_limits.WindowsCpuCapJob(65, is_windows=True, kernel32_loader=lambda: fake_k32)
         self.assertFalse(failed_job.applied)
         self.assertTrue(failed_job.reason.startswith('set-cpu-rate-failed:'))
         fake_k32.CloseHandle.assert_called_once_with(999)

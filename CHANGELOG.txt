@@ -1,3 +1,9 @@
+v0.8.28 (2026-12-05 09:24)
+  修复: 修复 SimulationTest/tools/host_memory_limits.py 中 WindowsCpuCapJob 在 Linux/Ubuntu 云端 CI 执行 mock 单测时触碰 Windows 专有 ctypes.wintypes 与 ctypes.get_last_error 的跨平台兼容问题：新增 _win_last_error() 在非 Windows 回退 0，并将 JOBOBJECT_CPU_RATE_CONTROL_INFORMATION 字段改为跨平台精确 4 字节 ctypes.c_uint32
+  技术: 在 test_host_memory_limits.py 补齐 _win_last_error 回退 0 校验，通过 test_host_memory_limits.py（9/9）、模拟 Ubuntu GITHUB_ACTIONS=true 校验、test_public_check.py（31/31）、双根 workspace_layout.py 及独立非作者增量审阅 APPROVE（0 Blocking）
+
+====
+
 v0.8.27 (2026-12-05 09:05)
   新增: 落地纯 Python 标准库 4-Tab 本地离线 HTML 交互展示板生成器（Decompile/tools/generate_showcase_html.py，默认输出至 .gitignore 私有目录 TestLab/local/showcase/index.html，零第三方依赖/零外链）：Tab 1 展示全部 115 单位（含 core.image 兜底与下潜识别）可开关碰撞箱/缓冲圈/动态朝向箭头/十字线/网格/高度偏移、原版与自有双轨切换、实时滑块微调（单次 imageScale 与引擎严格对齐）与一键复制修正 JSON；Tab 2 展示全部 30 项世界/界面音效双轨试听；Tab 3/4 预留 data/{movement,ui}-showcase.json 可扩展槽位与按 soundIds 联动试听，全量采用 DOM textContent 与 safeMediaSrc 守卫防 XSS；新增配套单测 test_generate_showcase_html.py 并登记入 public_check.py 与 tooling.json
   修复: host_memory_limits.allocate_module_test_forks 新增 max_concurrent_tasks（由 public_check/quick_test 透传 Gradle BuildService 并发上限 eco=1/balanced=2/full=3），按精确 Top-k 并发常驻 JVM 上界分配消除 balanced 档 :core:test 单 fork 900s 超时（public_batch 默认超时调至 1200s）；workflow.py 区分 _read_lock_record 的 missing 与 locked、对 Windows 瞬态 WinError 32 做有界重试且不掩盖永久 PermissionError、释放失败输出诊断告警，test_public_check.py 隔离合成锁目录并补齐回归单测
