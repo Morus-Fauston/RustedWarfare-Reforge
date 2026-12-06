@@ -626,18 +626,19 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                 }
             }
             if (enemy != null) {
-                if (unit.tacticalCombatTargetId != enemy.unitId) {
-                    unit.tacticalCombatTargetId = enemy.unitId
-                    unit.lastAttackPathAttemptStep = null
-                }
-                stepState.movePlanning.cancel(unit.unitId)
-                stepState.pendingFlowStart.remove(unit.unitId)
                 val bomber = unit.definition.attackMovement == AttackMovementProfile.BOMBER
                 val compositeRange = unit.definition.mech?.kind == MechKind.FOUR_LEGGED
                 val stopRange = maxOf(12.0, weaponRange - 4.0)
-                if (!bomber && ScreenPlane.distanceSquared(unit.position, enemy.position) <= stopRange * stopRange &&
+                val enemyDistSq = ScreenPlane.distanceSquared(unit.position, enemy.position)
+                if (!bomber && enemyDistSq <= stopRange * stopRange &&
                     (!compositeRange || NamedWeaponRuntime.inRange(unit, enemy, input.players, map))
                 ) {
+                    if (unit.tacticalCombatTargetId != enemy.unitId) {
+                        unit.tacticalCombatTargetId = enemy.unitId
+                        unit.lastAttackPathAttemptStep = null
+                    }
+                    stepState.movePlanning.cancel(unit.unitId)
+                    stepState.pendingFlowStart.remove(unit.unitId)
                     val hadLanding = unit.landingMember != null
                     if (unit.moveTarget != null) {
                         unit.cancelRoute()
@@ -650,6 +651,55 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                     }
                     return
                 }
+                // ADR-022 / ENG-P026-004: Preserve shared flow-field guidance during medium/long-range ATTACK_MOVE
+                // closing when the enemy lies roughly ahead along our active march direction, preventing hundreds of
+                // units from abandoning the shared flow field on the same tick and triggering an A* pursuit storm.
+                // Keep tacticalCombatTargetId unset while holding the shared flow field so an early ally kill
+                // never triggers an unnecessary cancelRoute() on the still-valid shared march.
+                val lm = unit.landingMember
+                val activeMarchTarget = unit.moveTarget
+                if (!bomber && context.trafficSeparationEnabled &&
+                    lm != null && lm.claimed == null && !lm.parked &&
+                    activeMarchTarget != null &&
+                    lm.group.members.size >= ChunkedFlowFieldAdapter.MIN_GROUP_SIZE
+                ) {
+                    val holdFlowMinDist = maxOf(weaponRange * 1.45, 160.0)
+                    if (enemyDistSq > holdFlowMinDist * holdFlowMinDist) {
+                        val edx = enemy.position.x - unit.position.x
+                        val edy = enemy.position.y - unit.position.y
+                        val mdx = activeMarchTarget.x - unit.position.x
+                        val mdy = activeMarchTarget.y - unit.position.y
+                        val eLenSq = edx * edx + edy * edy
+                        val mLenSq = mdx * mdx + mdy * mdy
+                        val dot = edx * mdx + edy * mdy
+                        // cos(35 deg) ~= 0.819 -> cos^2 >= 0.67
+                        if (dot > 0.0 && dot * dot >= 0.67 * eLenSq * mLenSq &&
+                            stepState.flowFields.fieldForUnit(unit, context.planningTerrainFor(unit, map)) != null
+                        ) {
+                            return
+                        }
+                    }
+                }
+                val targetChanged = unit.tacticalCombatTargetId != enemy.unitId
+                if (targetChanged) {
+                    unit.tacticalCombatTargetId = enemy.unitId
+                    unit.lastAttackPathAttemptStep = null
+                }
+                // Throttle collective pursuit replanning for large ATTACK_MOVE cohorts once a route is already active.
+                val savedGroup = stepState.queuedTaskGroups[task.actionId]
+                val lastAttempt = unit.lastAttackPathAttemptStep
+                if (!targetChanged && !bomber &&
+                    savedGroup != null && savedGroup.members.size >= 8 &&
+                    activeMarchTarget != null &&
+                    unit.originMoveId == "${task.actionId}:engage" &&
+                    lastAttempt != null &&
+                    step.stepIndex - lastAttempt < 6L &&
+                    !stepState.movePlanning.hasPendingTactical(unit.unitId)
+                ) {
+                    return
+                }
+                stepState.movePlanning.cancel(unit.unitId)
+                stepState.pendingFlowStart.remove(unit.unitId)
                 val dest = if (bomber) FlightMotion.bomberAttackDestination(unit, enemy.position, map) else enemy.position
                 val approachRange = if (bomber || enemy.definition.building == null) 0.0 else maxOf(0.0, weaponRange - 8.0)
                 steerTacticalApproach(

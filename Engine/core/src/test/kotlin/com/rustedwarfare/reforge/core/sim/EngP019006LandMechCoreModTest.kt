@@ -156,13 +156,14 @@ class EngP019006LandMechCoreModTest {
             }
         }
 
-        // Verify ADR-018 elongated tracked land units capsule/linearThrottle/reverseSpeedPercentage
-        for (elongated in listOf("c_mammothTank", "heavyArtillery", "c_artillery", "heavyTank")) {
-            val def = defs.getValue(elongated)
-            assertIs<MovementCollisionShape.Capsule>(def.movementCollision, "Expected capsule on $elongated")
-            assertFalse(def.movement.canTurnInPlace, "Expected canTurnInPlace=false on $elongated")
-            assertTrue(def.movement.effectiveLinearThrottle, "Expected effectiveLinearThrottle=true on $elongated")
-            assertTrue(def.movement.reverseSpeedPercentage in 0.5..0.6, "Expected slow reverse on $elongated")
+        // ENG-P026-001 (ADR-022 / ADR-018 local revision): high-frequency mass-produced land units revert to circular
+        // collision with canTurnInPlace=true and linearThrottle=false for large-group pathing fluidity.
+        for (reverted in listOf("c_mammothTank", "heavyArtillery", "c_artillery", "heavyTank")) {
+            val def = defs.getValue(reverted)
+            assertIs<MovementCollisionShape.Circle>(def.movementCollision, "Expected circle on $reverted under ENG-P026-001")
+            assertTrue(def.movement.canTurnInPlace, "Expected canTurnInPlace=true on $reverted")
+            assertFalse(def.movement.effectiveLinearThrottle, "Expected effectiveLinearThrottle=false on $reverted")
+            assertTrue(def.movement.reverseSpeedPercentage in 0.5..0.6, "Expected reverseSpeedPercentage retained on $reverted")
         }
 
         // Verify heavyArtillery PD & mechLaser energy & overrideAndReplace mappings

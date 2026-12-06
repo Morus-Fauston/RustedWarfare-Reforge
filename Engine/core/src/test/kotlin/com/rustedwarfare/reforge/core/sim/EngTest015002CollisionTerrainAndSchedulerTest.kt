@@ -100,14 +100,11 @@ class EngTest015002CollisionTerrainAndSchedulerTest {
             "nautilusSubmarineSurface" to (86.0 to 34.0),
             "nautilusSubmarineLand" to (86.0 to 34.0),
             "heavySub" to (56.0 to 26.0),
-            "attackSubmarine" to (40.0 to 12.0),
             "experimentalSpider" to (82.0 to 56.0),
             "modularSpider" to (106.0 to 76.0),
             "heavyMissileShip" to (82.0 to 38.0),
             "battleShip" to (68.0 to 17.0),
             "heavyAAShip" to (68.0 to 26.0),
-            "missileShip" to (32.0 to 16.0),
-            "builderShip" to (28.0 to 16.0),
             "experiementalCarrier" to (140.0 to 44.0),
         )
         for ((unitId, dims) in expectedCapsules) {
@@ -118,6 +115,15 @@ class EngTest015002CollisionTerrainAndSchedulerTest {
             )
             assertEquals(dims.first, rect.length, 1e-6, "$unitId capsule length mismatch")
             assertEquals(dims.second, rect.width, 1e-6, "$unitId capsule width mismatch")
+        }
+        for (revertedId in listOf("attackSubmarine", "missileShip", "builderShip", "gunBoat", "heavyTank", "c_artillery", "heavyArtillery", "c_mammothTank")) {
+            val def = assertNotNull(defs[revertedId], "Missing unit $revertedId")
+            assertIs<MovementCollisionShape.Circle>(
+                def.movementCollision,
+                "$revertedId must use circular collision shape under ENG-P026-001",
+            )
+            assertTrue(def.movement.canTurnInPlace, "$revertedId must restore canTurnInPlace = true")
+            assertFalse(def.movement.effectiveLinearThrottle, "$revertedId must disable linearThrottle")
         }
 
         val mechBunker = assertNotNull(defs["mechBunker"])

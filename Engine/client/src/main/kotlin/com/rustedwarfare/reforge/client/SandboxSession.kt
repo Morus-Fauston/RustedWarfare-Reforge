@@ -94,6 +94,7 @@ class SandboxSession(
     val generation: Long = 1L,
     cameraCues: List<OfflineCameraCue> = emptyList(),
     singleSelectionButtons: Map<String, SingleSelectionButton> = emptyMap(),
+    private val catalogAutoDrive: ScenarioCatalogEntry? = null,
 ) : MatchViewSnapshot, AutoCloseable {
     constructor(
         scenario: Scenario,
@@ -468,6 +469,7 @@ class SandboxSession(
 
     val lastCommandBatch: SelectionCommandBatch? get() = orderDispatcher.lastCommandBatch
     val lastProductionPartialShortFunds: Boolean get() = orderDispatcher.lastProductionPartialShortFunds
+    val lastUpgradePartialShortFunds: Boolean get() = orderDispatcher.lastUpgradePartialShortFunds
     override fun hasPendingUnload(unitId: String?): Boolean = orderDispatcher.hasPendingUnload(unitId)
     override fun canTargetUnload(): Boolean = orderDispatcher.canTargetUnload()
     val moveArrivalMarker: MoveArrival? get() = orderDispatcher.moveArrivalMarker
@@ -511,6 +513,9 @@ class SandboxSession(
                 val controller = BasicAiControllerFactory.create(difficulty)
                 context.registerAiController(commandWorld, player.playerId, controller)
                 registeredAiControllers[player.playerId] = controller.id
+            }
+            if (catalogAutoDrive?.autoIssueOrdersInLiveSandbox == true) {
+                catalogAutoDrive.issueOrders(context)
             }
             val initial = makeFrame()
             latestFrame = initial
@@ -564,7 +569,8 @@ class SandboxSession(
     val economicUpgradeTooltip: String?
         get() = actionMenu.upgrades.singleOrNull()?.takeIf { it.kind == UpgradePresentationKind.ECONOMIC }?.tooltip
     fun upgrade(actionKey: String): ActionResult? = orderDispatcher.upgrade(actionKey)
-    fun cancelUpgrade(actionKey: String): ActionResult? = orderDispatcher.cancelUpgrade(actionKey)
+    fun cancelUpgrade(actionKey: String, singleUnitOnly: Boolean = false): ActionResult? =
+        orderDispatcher.cancelUpgrade(actionKey, singleUnitOnly = singleUnitOnly)
     override fun canCancelConstruction(): Boolean = orderDispatcher.canCancelConstruction()
     fun cancelConstruction(): ActionResult? = orderDispatcher.cancelConstruction()
 
@@ -691,6 +697,9 @@ class SandboxSession(
     private var hasUnpublishedStep = false
 
     fun tick(publishRenderFrame: Boolean) {
+        if (catalogAutoDrive?.autoIssueOrdersInLiveSandbox == true) {
+            catalogAutoDrive.onStep(context, nextStep)
+        }
         val effectivePublish = publishRenderFrame || requiresPerStepObservation(false)
         commandHost.advance(Step(nextStep, 1.0, "sim-tick"), materializeObservation = effectivePublish)
         nextStep++

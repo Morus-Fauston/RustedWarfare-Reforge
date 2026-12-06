@@ -350,6 +350,96 @@ class PlayerObservation internal constructor(
     fun hasKnownAuthorizedBuildingCell(column: Int, row: Int): Boolean =
         authorizedTerrain?.hasKnownAuthorizedBuildingCell(column, row) ?: false
 
+    @Transient
+    @Volatile
+    private var cachedPlacementIndex: PlacementOccupancyIndex? = null
+
+    private class PlacementOccupancyIndex(
+        val defsRef: Map<String, com.rustedwarfare.reforge.core.content.UnitDefinition>,
+        val visibleBuildingCells: HashSet<Long>,
+        val queuedBuildCellsByBuilder: HashMap<Long, ArrayList<String>>,
+        val ownBlueprintCells: HashSet<Long>,
+    )
+
+    private fun packPlacementCell(col: Int, row: Int): Long =
+        (col.toLong() shl 32) or (row.toLong() and 0xffffffffL)
+
+    private fun resolvePlacementIndex(
+        wTiles: Int,
+        hTiles: Int,
+        tw: Int,
+        th: Int,
+        unitDefinitions: Map<String, com.rustedwarfare.reforge.core.content.UnitDefinition>,
+    ): PlacementOccupancyIndex {
+        cachedPlacementIndex?.let { existing ->
+            if (existing.defsRef === unitDefinitions) return existing
+        }
+        val buildingCells = HashSet<Long>(64)
+        val queuedByCell = HashMap<Long, ArrayList<String>>(16)
+        val blueprintCells = HashSet<Long>(32)
+
+        fun addFootprintCells(
+            point: Position,
+            building: com.rustedwarfare.reforge.core.content.BuildingProfile,
+            target: HashSet<Long>,
+        ) {
+            val cells = try {
+                ConstructionPlacement.footprint(wTiles, hTiles, tw, th, point, building.placementFootprint, building.anchor).cells
+            } catch (_: IllegalArgumentException) {
+                return
+            }
+            for (i in 0 until cells.size) {
+                val c = cells[i]
+                target.add(packPlacementCell(c.first, c.second))
+            }
+        }
+
+        for (ui in 0 until units.size) {
+            val unit = units[ui]
+            if (!unit.alive) continue
+            val bld = unitDefinitions[unit.typeId]?.building
+            if (bld != null) {
+                addFootprintCells(unit.position, bld, buildingCells)
+            }
+            if (unit.ownerPlayerId == playerId) {
+                val tasks = unit.tasks
+                for (ti in 0 until tasks.size) {
+                    val task = tasks[ti]
+                    if (task.kind != UnitTaskKind.BUILD) continue
+                    val qType = task.buildingTypeId ?: continue
+                    val qBuilding = unitDefinitions[qType]?.building ?: continue
+                    val qPos = task.snappedBuildPosition(unitDefinitions) ?: task.target ?: continue
+                    val qCells = try {
+                        ConstructionPlacement.footprint(wTiles, hTiles, tw, th, qPos, qBuilding.placementFootprint, qBuilding.anchor).cells
+                    } catch (_: IllegalArgumentException) {
+                        continue
+                    }
+                    for (ci in 0 until qCells.size) {
+                        val c = qCells[ci]
+                        val key = packPlacementCell(c.first, c.second)
+                        val owners = queuedByCell.getOrPut(key) { ArrayList(2) }
+                        if (unit.unitId !in owners) owners.add(unit.unitId)
+                    }
+                }
+            }
+        }
+
+        for (bi in 0 until constructionBlueprints.size) {
+            val bp = constructionBlueprints[bi]
+            if (bp.ownerPlayerId != playerId) continue
+            val desiredDef = unitDefinitions[bp.desiredTypeId]
+            val rootDef = unitDefinitions[bp.rootTypeId]
+            desiredDef?.building?.let { addFootprintCells(bp.position, it, blueprintCells) }
+            if (rootDef !== desiredDef) {
+                rootDef?.building?.let { addFootprintCells(bp.position, it, blueprintCells) }
+            }
+        }
+
+        return PlacementOccupancyIndex(unitDefinitions, buildingCells, queuedByCell, blueprintCells).also {
+            cachedPlacementIndex = it
+        }
+    }
+
     /**
      * Single-source fog-safe construction placement preview shared by the client HUD and seat AI controllers.
      *
@@ -417,76 +507,42 @@ class PlayerObservation internal constructor(
                 blocked = true
             }
         }
-        val candidateSet = if (candidate.size > 4) candidate.toHashSet() else null
-        fun inCandidate(cell: Pair<Int, Int>): Boolean =
-            if (candidateSet != null) cell in candidateSet else cell in candidate
-
-        val candReachX = ConstructionPlacement.centerReach(
-            tw, building.placementFootprint.left, building.placementFootprint.right, building.anchor?.offsetX,
-        )
-        val candReachY = ConstructionPlacement.centerReach(
-            th, building.placementFootprint.top, building.placementFootprint.bottom, building.anchor?.offsetY,
-        )
-
         if (!blocked && candidate.isNotEmpty()) {
-            val overlapsVisibleBuilding = units.any { unit ->
-                if (!unit.alive) return@any false
-                val bld = unitDefinitions[unit.typeId]?.building ?: return@any false
-                val reachX = candReachX + ConstructionPlacement.centerReach(
-                    tw, bld.placementFootprint.left, bld.placementFootprint.right, bld.anchor?.offsetX,
-                )
-                if (kotlin.math.abs(unit.position.x - position.x) > reachX) return@any false
-                val reachY = candReachY + ConstructionPlacement.centerReach(
-                    th, bld.placementFootprint.top, bld.placementFootprint.bottom, bld.anchor?.offsetY,
-                )
-                if (kotlin.math.abs(unit.position.y - position.y) > reachY) return@any false
-                cells(unit.position, bld).any(::inCandidate)
-            }
-            if (overlapsVisibleBuilding) blocked = true
-        }
-        if (!blocked && checkQueuedSelfOverlap && candidate.isNotEmpty()) {
-            val overlapsOwnQueuedBuild = units.any { unit ->
-                unit.alive && unit.ownerPlayerId == playerId &&
-                    (!replacingConstructorQueue || unit.unitId !in constructorUnitIds) &&
-                    unit.tasks.any { task ->
-                        if (task.kind != UnitTaskKind.BUILD) return@any false
-                        val qType = task.buildingTypeId ?: return@any false
-                        val qBuilding = unitDefinitions[qType]?.building ?: return@any false
-                        val qPos = task.snappedBuildPosition(unitDefinitions) ?: task.target ?: return@any false
-                        val reachX = candReachX + ConstructionPlacement.centerReach(
-                            tw, qBuilding.placementFootprint.left, qBuilding.placementFootprint.right, qBuilding.anchor?.offsetX,
-                        )
-                        if (kotlin.math.abs(qPos.x - position.x) > reachX) return@any false
-                        val reachY = candReachY + ConstructionPlacement.centerReach(
-                            th, qBuilding.placementFootprint.top, qBuilding.placementFootprint.bottom, qBuilding.anchor?.offsetY,
-                        )
-                        if (kotlin.math.abs(qPos.y - position.y) > reachY) return@any false
-                        cells(qPos, qBuilding).any(::inCandidate)
+            val idx = resolvePlacementIndex(wTiles, hTiles, tw, th, unitDefinitions)
+            if (idx.visibleBuildingCells.isNotEmpty()) {
+                for (ci in 0 until candidate.size) {
+                    val c = candidate[ci]
+                    if (packPlacementCell(c.first, c.second) in idx.visibleBuildingCells) {
+                        blocked = true
+                        break
                     }
+                }
             }
-            if (overlapsOwnQueuedBuild) blocked = true
-        }
-        if (!blocked && checkQueuedSelfOverlap && candidate.isNotEmpty() && constructionBlueprints.isNotEmpty()) {
-            fun blueprintOverlaps(bpPos: Position, bpDef: com.rustedwarfare.reforge.core.content.UnitDefinition?): Boolean {
-                val bpBuilding = bpDef?.building ?: return false
-                val reachX = candReachX + ConstructionPlacement.centerReach(
-                    tw, bpBuilding.placementFootprint.left, bpBuilding.placementFootprint.right, bpBuilding.anchor?.offsetX,
-                )
-                if (kotlin.math.abs(bpPos.x - position.x) > reachX) return false
-                val reachY = candReachY + ConstructionPlacement.centerReach(
-                    th, bpBuilding.placementFootprint.top, bpBuilding.placementFootprint.bottom, bpBuilding.anchor?.offsetY,
-                )
-                if (kotlin.math.abs(bpPos.y - position.y) > reachY) return false
-                return cells(bpPos, bpBuilding).any(::inCandidate)
+            if (!blocked && checkQueuedSelfOverlap && idx.queuedBuildCellsByBuilder.isNotEmpty()) {
+                outerQueued@ for (ci in 0 until candidate.size) {
+                    val c = candidate[ci]
+                    val builders = idx.queuedBuildCellsByBuilder[packPlacementCell(c.first, c.second)] ?: continue
+                    if (!replacingConstructorQueue) {
+                        blocked = true
+                        break@outerQueued
+                    }
+                    for (bi in 0 until builders.size) {
+                        if (builders[bi] !in constructorUnitIds) {
+                            blocked = true
+                            break@outerQueued
+                        }
+                    }
+                }
             }
-            val overlapsOwnBlueprint = constructionBlueprints.any { bp ->
-                if (bp.ownerPlayerId != playerId) return@any false
-                val desiredDef = unitDefinitions[bp.desiredTypeId]
-                val rootDef = unitDefinitions[bp.rootTypeId]
-                blueprintOverlaps(bp.position, desiredDef) ||
-                    (rootDef !== desiredDef && blueprintOverlaps(bp.position, rootDef))
+            if (!blocked && checkQueuedSelfOverlap && idx.ownBlueprintCells.isNotEmpty()) {
+                for (ci in 0 until candidate.size) {
+                    val c = candidate[ci]
+                    if (packPlacementCell(c.first, c.second) in idx.ownBlueprintCells) {
+                        blocked = true
+                        break
+                    }
+                }
             }
-            if (overlapsOwnBlueprint) blocked = true
         }
         if (definition.building == null) {
             val constructors = units.filter { unit ->

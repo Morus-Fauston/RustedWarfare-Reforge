@@ -440,7 +440,8 @@ class EngP022005DifficultyMatrixAndDeterminismTest {
                     spawns = duelSpawns(islandSpawns, listOf("p1", "p2")),
                     aiDifficulties = mapOf("p1" to BasicAiDifficulty.HARD, "p2" to BasicAiDifficulty.NORMAL),
                     seed = 2026502,
-                    maxSteps = 72_000L,
+                    // ENG-P026-001: small naval units reverting to circular turn-in-place slightly shifts island mirror pacing.
+                    maxSteps = 110_000L,
                 )
             }
             val fFfa4 = pool.submit<AuditedMatchResult> {
@@ -475,7 +476,9 @@ class EngP022005DifficultyMatrixAndDeterminismTest {
                         "p4" to BasicAiDifficulty.EASY,
                     ),
                     seed = 2026504,
-                    maxSteps = 72_000L,
+                    // ENG-P026-001: returning 8 mass-produced regular units to circles shifts 2v2 battle pacing slightly
+                    // (p1 CC already at 102 HP at step 72,000 with p3 units closing in).
+                    maxSteps = 100_000L,
                 )
             }
             val fFfa10 = pool.submit<AuditedMatchResult> {
@@ -706,10 +709,11 @@ class EngP022005DifficultyMatrixAndDeterminismTest {
                         spawns = duelSpawns(m.spawns, listOf("p1", "p2")),
                         aiDifficulties = mapOf("p1" to m.p1Diff, "p2" to m.p2Diff),
                         seed = m.seed,
-                        // ENG-TEST015-002: calibrated submarine/warship capsules shift island naval/air skirmish pacing
-                        // (e.g. NORMAL_vs_EASY-island-404 resolves naturally at step 243,933 with p2(NORMAL) winning, zero stall);
-                        // keep the exact original seed sequence 101..404 and allow cross-sea island attrition to finish naturally.
-                        maxSteps = if (m.mapKind == "island") 260_000L else 90_000L,
+                        // ENG-TEST015-002 / ENG-P026-004: calibrated capsules + elastic flow-field & ATTACK_MOVE corridor
+                        // pacing shift cross-sea island attrition timing (e.g. HARD_vs_NORMAL-island-204 resolves naturally
+                        // at step 271,073 with p2(HARD) winning 48 vs 0, zero stall); keep the exact original seed sequence
+                        // 101..404 and allow cross-sea island attrition to finish naturally.
+                        maxSteps = if (m.mapKind == "island") 300_000L else 90_000L,
                     )
                 }
             }

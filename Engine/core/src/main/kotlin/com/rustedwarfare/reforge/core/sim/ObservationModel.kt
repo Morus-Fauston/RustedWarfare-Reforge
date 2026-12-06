@@ -133,6 +133,7 @@ data class UnitObservation(
     val moveArrival: MoveArrival? = null,
     val cohortEscortYielding: Boolean = false,
     val holdPosition: Boolean = false,
+    val factoryExitPhasing: Boolean = false,
     val diedAtStep: Long? = null,
 )
 

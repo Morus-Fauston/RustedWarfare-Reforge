@@ -56,6 +56,9 @@ internal object HudCommandDispatcher {
                 val res = if (cancel) session.cancelUpgrade(arg) else session.upgrade(arg)
                 if (res is ActionResult.Accepted) {
                     uiAudio?.play(if (cancel) ClientUiSoundCue.UI_QUEUE_REMOVE else ClientUiSoundCue.UI_QUEUE_ADD)
+                    if (!cancel && session.lastUpgradePartialShortFunds) {
+                        hudEvents?.pushWarning(UiStrings.get("noFunds"))
+                    }
                 } else {
                     uiAudio?.play(ClientUiSoundCue.UI_ERROR)
                 }

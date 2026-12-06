@@ -85,7 +85,8 @@ internal class InGameHudCoordinator(
         val generation: Long,
         val settlementBlocksInput: Boolean,
         val settlementVisible: Boolean,
-        val hudModalOpen: Boolean,
+        val hudMenuOpen: Boolean,
+        val simPaused: Boolean,
         val debugOpen: Boolean,
         val actionCommonVisible: Boolean,
         val actionScrollVisible: Boolean,
@@ -556,22 +557,70 @@ internal class InGameHudCoordinator(
         hudActionPanel: HudActionPanel,
         hudConsole: HudSandboxConsole,
         settingsActor: Actor?,
+    ) = syncZOrderActors(
+        stage = stage,
+        hasSession = current != null,
+        sessionId = sessionId,
+        generation = generation,
+        settlementBlocks = settlementBlocks,
+        hudMenuOpen = hudMenuOpen,
+        simPaused = simPaused,
+        inMatchSettingsOpen = inMatchSettingsOpen,
+        debugOpen = debugOpen,
+        showConsole = showConsole,
+        hudOverlay = hudOverlay,
+        cameraJoystickArea = cameraJoystickArea,
+        minimapActor = minimapActor,
+        hudDebugOverlay = hudDebugOverlay,
+        hudGroupBar = hudGroupBar,
+        messageFeedOverlay = messageFeedOverlay,
+        settlementOverlay = settlementOverlay,
+        actionCommonActor = hudActionPanel.commonActor,
+        actionScrollActor = hudActionPanel.scrollActor,
+        actionFloatingActor = hudActionPanel.floatingActor,
+        hudConsole = hudConsole,
+        settingsActor = settingsActor,
+    )
+
+    internal fun syncZOrderActors(
+        stage: Stage,
+        hasSession: Boolean,
+        sessionId: Int,
+        generation: Long,
+        settlementBlocks: Boolean,
+        hudMenuOpen: Boolean,
+        simPaused: Boolean,
+        inMatchSettingsOpen: Boolean,
+        debugOpen: Boolean,
+        showConsole: Boolean,
+        hudOverlay: Actor,
+        cameraJoystickArea: Actor,
+        minimapActor: Actor,
+        hudDebugOverlay: Actor,
+        hudGroupBar: Actor,
+        messageFeedOverlay: Actor,
+        settlementOverlay: Actor,
+        actionCommonActor: Actor,
+        actionScrollActor: Actor,
+        actionFloatingActor: Actor,
+        hudConsole: Actor,
+        settingsActor: Actor?,
     ) {
-        if (current == null) {
+        if (!hasSession) {
             lastZOrderKey = null
             return
         }
-        val hudModalOpen = hudMenuOpen || simPaused
         val settingsVisible = inMatchSettingsOpen && settingsActor != null && settingsActor.isVisible
         val zKey = HudZOrderKey(
             sessionIdentity = sessionId,
             generation = generation,
             settlementBlocksInput = settlementBlocks,
             settlementVisible = settlementOverlay.isVisible,
-            hudModalOpen = hudModalOpen,
+            hudMenuOpen = hudMenuOpen,
+            simPaused = simPaused,
             debugOpen = debugOpen,
-            actionCommonVisible = hudActionPanel.commonActor.isVisible,
-            actionScrollVisible = hudActionPanel.scrollActor.isVisible,
+            actionCommonVisible = actionCommonActor.isVisible,
+            actionScrollVisible = actionScrollActor.isVisible,
             showConsole = showConsole,
             settingsModalVisible = settingsVisible,
         )
@@ -593,17 +642,20 @@ internal class InGameHudCoordinator(
             consider(hudGroupBar)
             consider(messageFeedOverlay)
             consider(settlementOverlay)
-            consider(hudActionPanel.commonActor)
-            consider(hudActionPanel.scrollActor)
-            consider(hudActionPanel.floatingActor)
+            consider(actionCommonActor)
+            consider(actionScrollActor)
+            consider(actionFloatingActor)
             consider(hudConsole)
             return maxZ
         }
 
         if (settlementBlocks) {
             bringAbove(settlementOverlay, maxInGameZIndexExcluding(settlementOverlay))
-        } else if (hudModalOpen) {
+        } else if (hudMenuOpen) {
             bringAbove(hudOverlay, maxInGameZIndexExcluding(hudOverlay))
+        } else if (simPaused) {
+            val z = bringAbove(hudOverlay, maxInGameZIndexExcluding(hudOverlay))
+            bringAbove(minimapActor, z)
         } else {
             var z = hudOverlay.zIndex
             z = bringAbove(minimapActor, z)
@@ -611,9 +663,9 @@ internal class InGameHudCoordinator(
             z = bringAbove(hudGroupBar, z)
             z = bringAbove(messageFeedOverlay, z)
             if (settlementOverlay.isVisible) z = bringAbove(settlementOverlay, z)
-            if (hudActionPanel.commonActor.isVisible) z = bringAbove(hudActionPanel.commonActor, z)
-            if (hudActionPanel.scrollActor.isVisible) z = bringAbove(hudActionPanel.scrollActor, z)
-            z = bringAbove(hudActionPanel.floatingActor, z)
+            if (actionCommonActor.isVisible) z = bringAbove(actionCommonActor, z)
+            if (actionScrollActor.isVisible) z = bringAbove(actionScrollActor, z)
+            z = bringAbove(actionFloatingActor, z)
             if (showConsole) bringAbove(hudConsole, z)
         }
         if (settingsVisible) {

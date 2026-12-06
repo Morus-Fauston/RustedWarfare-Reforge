@@ -97,9 +97,10 @@ class GenerateShowcaseHtmlTest(unittest.TestCase):
             self.assertAlmostEqual(carrier["imageOffsetY"], -8.0)
             self.assertTrue(carrier["showHeadingArrow"])
 
-            self.assertEqual(by_id["heavyArtillery"]["collisionShape"], "capsule")
-            self.assertAlmostEqual(by_id["heavyArtillery"]["collisionLength"], 44.0)
-            self.assertAlmostEqual(by_id["heavyArtillery"]["collisionWidth"], 32.0)
+            self.assertEqual(receipt["capsuleUnitCount"], 15)
+
+            self.assertEqual(by_id["heavyArtillery"]["collisionShape"], "circle")
+            self.assertAlmostEqual(by_id["heavyArtillery"]["radius"], 19.0)
 
             for eg_id in ("experimentalGunship", "experimentalGunshipLanded"):
                 self.assertEqual(by_id[eg_id]["collisionShape"], "capsule")

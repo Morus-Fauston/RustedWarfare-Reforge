@@ -531,7 +531,10 @@ internal object LinearThrottleAndKTurn {
         executionStep: Long = 0L,
         staticOrHeavyRearBlocked: Boolean = false,
     ) {
-        val movedDist = hypot(resolvedPosition.x - positionBefore.x, resolvedPosition.y - positionBefore.y)
+        if (!unit.reversing && (movement.canTurnInPlace || movement.reverseSpeedPercentage <= 0.0)) return
+        val mdx = resolvedPosition.x - positionBefore.x
+        val mdy = resolvedPosition.y - positionBefore.y
+        val movedDist = kotlin.math.sqrt(mdx * mdx + mdy * mdy)
         val turnedDeg = abs(ScreenPlane.difference(resolvedHeading, headingBefore))
         val active = unit.nav.kTurnState
         if (unit.reversing && active == null && !unit.nav.directReverseBlocked) {

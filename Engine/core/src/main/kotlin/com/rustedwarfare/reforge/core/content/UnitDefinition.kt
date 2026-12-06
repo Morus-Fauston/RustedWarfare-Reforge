@@ -258,6 +258,9 @@ class UnitDefinition(
         (p.ground?.areaRadius ?: p.splash?.radius ?: 0f).toDouble()
     val movementCollision: MovementCollisionShape = movementCollision ?: MovementCollisionShape.Circle(radius)
     internal val contactBufferCollision = this.movementCollision.contactBufferOutline()
+    internal val hardBoundingRadius: Double = this.movementCollision.boundingRadius
+    internal val bufferBoundingRadius: Double = this.contactBufferCollision.boundingRadius
+    internal val hasExtraContactBuffer: Boolean = this.contactBufferCollision != this.movementCollision
     internal val locomotionStates: SubmersibleLocomotion?
         get() = amphibiousJet?.locomotion ?: submarine?.locomotion
     /** Pure data-driven submersible profile for both native markers and Phase VI-B custom submarines. */

@@ -56,71 +56,190 @@ internal class DriverPassageSurvey private constructor(
     }
 
     /** Pure work can survive a discarded step. The journaled cursor pays again before the
-     * answer can affect gameplay, including on a different retry of the same failed step. */
+     * answer can affect gameplay, including on a different retry of the same failed step.
+     * Zero-coroutine primitive state machine matching the exact 1-work-per-tile-read budget schedule. */
     private class Scan(val query: Query) {
-        // Borrow the map key only while advancing. A suspended iterator may outlive its terrain.
-        private var activeTerrain: PlanningTerrain? = null
-        private val terrain: PlanningTerrain get() = checkNotNull(activeTerrain)
         var throat: List<PassageCell> = emptyList()
         var produced = 0
         var finished = false
         var result: NarrowPassage? = null
-        private var iterator: Iterator<Unit>? = sequence {
-            for (horizontal in listOf(true, false)) {
-                val along = if (horizontal) query.x else query.y
-                val cross = if (horizontal) query.y else query.x
-                val pitch = if (horizontal) terrain.tileHeight else terrain.tileWidth
-                suspend fun SequenceScope<Unit>.open(a: Int, b: Int): Boolean {
-                    yield(Unit)
-                    val x = if (horizontal) a else b
-                    val y = if (horizontal) b else a
-                    return x in 0 until terrain.widthTiles && y in 0 until terrain.heightTiles && !terrain.isBlocked(x, y)
-                }
-                if (!open(along, cross)) break
-                var lo = cross
-                var hi = cross
-                while ((hi - lo + 1.0) * pitch < query.width && open(along, lo - 1)) lo--
-                while ((hi - lo + 1.0) * pitch < query.width && open(along, hi + 1)) hi++
-                val clearance = (hi - lo + 1.0) * pitch
-                if (clearance >= query.width) continue
-                suspend fun SequenceScope<Unit>.mouth(direction: Int): Int? {
-                    var station = along + direction
-                    while (true) {
-                        for (b in lo..hi) if (!open(station, b)) return null
-                        if (open(station, lo - 1) || open(station, hi + 1)) return station
-                        station += direction
+
+        private var phase: Int = 0 // 0=init-axis, 1=lo, 2=hi, 3=mouth-scan, 4=mouth-flank-lo, 5=mouth-flank-hi, 6=build-cells, 7=done
+        private var axisIndex: Int = 0 // 0=horizontal, 1=vertical
+        private var along: Int = 0
+        private var cross: Int = 0
+        private var pitch: Double = 0.0
+        private var lo: Int = 0
+        private var hi: Int = 0
+        private var clearance: Double = 0.0
+        private var mouthDir: Int = -1
+        private var station: Int = 0
+        private var scanB: Int = 0
+        private var firstStation: Int = 0
+        private var endStation: Int = 0
+        private var buildA: Int = 0
+        private var buildB: Int = 0
+        private var cells: LinkedHashSet<PassageCell>? = null
+        private var index: ArrayList<PassageCell>? = null
+        private var cellHash: Int = 0
+
+        private fun isOpen(terrain: PlanningTerrain, horizontal: Boolean, a: Int, b: Int): Boolean {
+            val x = if (horizontal) a else b
+            val y = if (horizontal) b else a
+            return x in 0 until terrain.widthTiles && y in 0 until terrain.heightTiles && !terrain.isBlocked(x, y)
+        }
+
+        private fun nextAxisOrFinish() {
+            if (axisIndex == 0) {
+                axisIndex = 1
+                phase = 0
+            } else {
+                phase = 7
+            }
+        }
+
+        fun next(terrain: PlanningTerrain) {
+            produced++
+            while (true) {
+                val horizontal = axisIndex == 0
+                when (phase) {
+                    0 -> {
+                        along = if (horizontal) query.x else query.y
+                        cross = if (horizontal) query.y else query.x
+                        pitch = if (horizontal) terrain.tileHeight.toDouble() else terrain.tileWidth.toDouble()
+                        lo = cross
+                        hi = cross
+                        if (!isOpen(terrain, horizontal, along, cross)) {
+                            phase = 7
+                        } else {
+                            phase = 1
+                        }
+                        return
+                    }
+                    1 -> {
+                        if ((hi - lo + 1.0) * pitch < query.width) {
+                            val ok = isOpen(terrain, horizontal, along, lo - 1)
+                            if (ok) lo-- else phase = 2
+                            return
+                        }
+                        phase = 2
+                    }
+                    2 -> {
+                        if ((hi - lo + 1.0) * pitch < query.width) {
+                            val ok = isOpen(terrain, horizontal, along, hi + 1)
+                            if (ok) {
+                                hi++
+                                return
+                            }
+                            clearance = (hi - lo + 1.0) * pitch
+                            if (clearance >= query.width) {
+                                nextAxisOrFinish()
+                            } else {
+                                mouthDir = -1
+                                station = along - 1
+                                scanB = lo
+                                phase = 3
+                            }
+                            return
+                        }
+                        clearance = (hi - lo + 1.0) * pitch
+                        if (clearance >= query.width) {
+                            nextAxisOrFinish()
+                        } else {
+                            mouthDir = -1
+                            station = along - 1
+                            scanB = lo
+                            phase = 3
+                        }
+                    }
+                    3 -> {
+                        val ok = isOpen(terrain, horizontal, station, scanB)
+                        if (!ok) {
+                            nextAxisOrFinish()
+                        } else if (scanB < hi) {
+                            scanB++
+                        } else {
+                            phase = 4
+                        }
+                        return
+                    }
+                    4 -> {
+                        val ok = isOpen(terrain, horizontal, station, lo - 1)
+                        if (ok) {
+                            onMouthFound(terrain, horizontal)
+                        } else {
+                            phase = 5
+                        }
+                        return
+                    }
+                    5 -> {
+                        val ok = isOpen(terrain, horizontal, station, hi + 1)
+                        if (ok) {
+                            onMouthFound(terrain, horizontal)
+                        } else {
+                            station += mouthDir
+                            scanB = lo
+                            phase = 3
+                        }
+                        return
+                    }
+                    6 -> {
+                        if (buildA < endStation) {
+                            val cell = if (horizontal) PassageCell(buildA, buildB) else PassageCell(buildB, buildA)
+                            checkNotNull(cells).add(cell)
+                            checkNotNull(index).add(cell)
+                            cellHash += cell.hashCode()
+                            if (buildB < hi) {
+                                buildB++
+                            } else {
+                                buildA++
+                                buildB = lo
+                            }
+                            return
+                        }
+                        val size = if (horizontal) terrain.tileWidth else terrain.tileHeight
+                        val o1 = PassageOpening(horizontal, -1, firstStation.toDouble() * size, lo.toDouble() * pitch, (hi + 1.0) * pitch)
+                        val o2 = PassageOpening(horizontal, 1, endStation.toDouble() * size, lo.toDouble() * pitch, (hi + 1.0) * pitch)
+                        throat = checkNotNull(index)
+                        result = NarrowPassage(checkNotNull(cells), listOf(o1, o2), clearance, terrain.tileWidth, terrain.tileHeight, cellHash)
+                        cells = null
+                        index = null
+                        phase = 7
+                    }
+                    else -> {
+                        finished = true
+                        return
                     }
                 }
-                val first = (mouth(-1) ?: continue) + 1
-                val end = mouth(1) ?: continue
-                val cells = linkedSetOf<PassageCell>()
-                val index = mutableListOf<PassageCell>()
-                var cellHash = 0
-                for (a in first until end) for (b in lo..hi) {
-                    yield(Unit)
-                    val cell = if (horizontal) PassageCell(a, b) else PassageCell(b, a)
-                    cells.add(cell)
-                    index.add(cell)
-                    cellHash += cell.hashCode()
-                }
-                val size = if (horizontal) terrain.tileWidth else terrain.tileHeight
-                fun opening(outward: Int, station: Int) = PassageOpening(horizontal, outward, station.toDouble() * size,
-                    lo.toDouble() * pitch, (hi + 1.0) * pitch)
-                throat = index
-                result = NarrowPassage(cells, listOf(opening(-1, first), opening(1, end)), clearance,
-                    terrain.tileWidth, terrain.tileHeight, cellHash)
-                break
             }
-        }.iterator()
+        }
 
-        fun next(snapshot: PlanningTerrain) {
-            val work = checkNotNull(iterator)
-            activeTerrain = snapshot
-            try {
-                if (work.hasNext()) work.next() else { finished = true; iterator = null }
-                produced++
-            } finally {
-                activeTerrain = null
+        private fun onMouthFound(terrain: PlanningTerrain, horizontal: Boolean) {
+            if (mouthDir == -1) {
+                firstStation = station + 1
+                mouthDir = 1
+                station = along + 1
+                scanB = lo
+                phase = 3
+            } else {
+                endStation = station
+                cells = LinkedHashSet()
+                index = ArrayList()
+                cellHash = 0
+                buildA = firstStation
+                buildB = lo
+                if (buildA >= endStation) {
+                    val size = if (horizontal) terrain.tileWidth else terrain.tileHeight
+                    val o1 = PassageOpening(horizontal, -1, firstStation.toDouble() * size, lo.toDouble() * pitch, (hi + 1.0) * pitch)
+                    val o2 = PassageOpening(horizontal, 1, endStation.toDouble() * size, lo.toDouble() * pitch, (hi + 1.0) * pitch)
+                    throat = checkNotNull(index)
+                    result = NarrowPassage(checkNotNull(cells), listOf(o1, o2), clearance, terrain.tileWidth, terrain.tileHeight, cellHash)
+                    cells = null
+                    index = null
+                    phase = 7
+                } else {
+                    phase = 6
+                }
             }
         }
     }

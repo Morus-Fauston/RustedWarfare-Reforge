@@ -20,7 +20,8 @@ data class LoadedSandbox(val scenario: Scenario, val visuals: PreparedVisualAsse
                          val playerColorOverrides: Map<String, Int> = emptyMap(),
                          val seatDisplayNames: Map<String, String> = emptyMap(),
                          val seatAiDifficulties: Map<String, SkirmishAiDifficulty> = emptyMap(),
-                         val unitLocalizedTexts: Map<String, LocalizedUnitText> = LocalizedMetadata.readUnitTexts(contentSources, inputRoot))
+                         val unitLocalizedTexts: Map<String, LocalizedUnitText> = LocalizedMetadata.readUnitTexts(contentSources, inputRoot),
+                         val catalogEntry: com.rustedwarfare.reforge.core.sim.ScenarioCatalogEntry? = null)
 
 /** The render thread alone consumes results. Cancelled jobs never publish a world or own GL resources. */
 class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?) : AutoCloseable {
@@ -92,6 +93,7 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
                 contentPack = effectivePack,
                 preparationTiming = SandboxPreparationTiming(startedNanos, scenarioPreparedNanos, visualsPreparedNanos, System.nanoTime()),
                 startupNotices = notices,
+                catalogEntry = entry,
             )
         } }
     }

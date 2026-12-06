@@ -180,28 +180,36 @@ internal object CapsuleGeometry {
             }
         }
         var bestDistSq = Double.POSITIVE_INFINITY
-        fun evalAtU(u: Double) {
-            val px = offX + ax1 * u
-            val py = offY + ay1 * u
-            val v = (px * ax2 + py * ay2).coerceIn(-hs2, hs2)
-            val dx = px - ax2 * v
-            val dy = py - ay2 * v
-            val d2 = dx * dx + dy * dy
+        // Unrolled endpoint projections (zero Ref$DoubleRef allocation on 60Hz hot paths).
+        run {
+            val u1 = -hs1
+            val px1 = offX + ax1 * u1; val py1 = offY + ay1 * u1
+            val v1 = (px1 * ax2 + py1 * ay2).coerceIn(-hs2, hs2)
+            val dx1 = px1 - ax2 * v1; val dy1 = py1 - ay2 * v1
+            val d1 = dx1 * dx1 + dy1 * dy1
+            if (d1 < bestDistSq) bestDistSq = d1
+
+            val u2 = hs1
+            val px2 = offX + ax1 * u2; val py2 = offY + ay1 * u2
+            val v2 = (px2 * ax2 + py2 * ay2).coerceIn(-hs2, hs2)
+            val dx2 = px2 - ax2 * v2; val dy2 = py2 - ay2 * v2
+            val d2 = dx2 * dx2 + dy2 * dy2
             if (d2 < bestDistSq) bestDistSq = d2
+
+            val v3 = -hs2
+            val qx3 = ax2 * v3 - offX; val qy3 = ay2 * v3 - offY
+            val u3 = (qx3 * ax1 + qy3 * ay1).coerceIn(-hs1, hs1)
+            val dx3 = offX + ax1 * u3 - ax2 * v3; val dy3 = offY + ay1 * u3 - ay2 * v3
+            val d3 = dx3 * dx3 + dy3 * dy3
+            if (d3 < bestDistSq) bestDistSq = d3
+
+            val v4 = hs2
+            val qx4 = ax2 * v4 - offX; val qy4 = ay2 * v4 - offY
+            val u4 = (qx4 * ax1 + qy4 * ay1).coerceIn(-hs1, hs1)
+            val dx4 = offX + ax1 * u4 - ax2 * v4; val dy4 = offY + ay1 * u4 - ay2 * v4
+            val d4 = dx4 * dx4 + dy4 * dy4
+            if (d4 < bestDistSq) bestDistSq = d4
         }
-        fun evalAtV(v: Double) {
-            val qx = ax2 * v - offX
-            val qy = ay2 * v - offY
-            val u = (qx * ax1 + qy * ay1).coerceIn(-hs1, hs1)
-            val dx = offX + ax1 * u - ax2 * v
-            val dy = offY + ay1 * u - ay2 * v
-            val d2 = dx * dx + dy * dy
-            if (d2 < bestDistSq) bestDistSq = d2
-        }
-        evalAtU(-hs1)
-        evalAtU(hs1)
-        evalAtV(-hs2)
-        evalAtV(hs2)
         return sqrt(bestDistSq) - rSum
     }
 
@@ -256,7 +264,7 @@ internal object CapsuleGeometry {
         val absDenom = abs(denom)
         if (absDenom > 1e-12) {
             val uInt = (rx * ay2 - ry * ax2) / denom
-            val vInt = (rx * ax1 - ry * ax1) / denom
+            val vInt = (rx * ay1 - ry * ax1) / denom
             if (abs(uInt) <= hs1 && abs(vInt) <= hs2) {
                 val ix = c1x + ax1 * uInt
                 val iy = c1y + ay1 * uInt
@@ -288,38 +296,36 @@ internal object CapsuleGeometry {
             bestV = vMid
         }
 
-        fun checkU(u: Double) {
-            val p1x = c1x + ax1 * u
-            val p1y = c1y + ay1 * u
-            val v = ((p1x - c2x) * ax2 + (p1y - c2y) * ay2).coerceIn(-hs2, hs2)
-            val dx = p1x - (c2x + ax2 * v)
-            val dy = p1y - (c2y + ay2 * v)
-            val d2 = dx * dx + dy * dy
-            if (d2 + 1e-18 < bestDistSq) {
-                bestDistSq = d2
-                bestU = u
-                bestV = v
-            }
-        }
+        // Unrolled endpoint checks (fixes checkV ay1 typo and avoids Ref$DoubleRef allocation on 60Hz hot paths).
+        run {
+            val u1 = -hs1
+            val p1x1 = c1x + ax1 * u1; val p1y1 = c1y + ay1 * u1
+            val v1 = ((p1x1 - c2x) * ax2 + (p1y1 - c2y) * ay2).coerceIn(-hs2, hs2)
+            val dx1 = p1x1 - (c2x + ax2 * v1); val dy1 = p1y1 - (c2y + ay2 * v1)
+            val d1 = dx1 * dx1 + dy1 * dy1
+            if (d1 + 1e-18 < bestDistSq) { bestDistSq = d1; bestU = u1; bestV = v1 }
 
-        fun checkV(v: Double) {
-            val p2x = c2x + ax2 * v
-            val p2y = c2y + ay2 * v
-            val u = ((p2x - c1x) * ax1 + (p2y - c1y) * ay1).coerceIn(-hs1, hs1)
-            val dx = (c1x + ax1 * u) - p2x
-            val dy = (c1y + ax1 * u) - p2y
-            val d2 = dx * dx + dy * dy
-            if (d2 + 1e-18 < bestDistSq) {
-                bestDistSq = d2
-                bestU = u
-                bestV = v
-            }
-        }
+            val u2 = hs1
+            val p1x2 = c1x + ax1 * u2; val p1y2 = c1y + ay1 * u2
+            val v2 = ((p1x2 - c2x) * ax2 + (p1y2 - c2y) * ay2).coerceIn(-hs2, hs2)
+            val dx2 = p1x2 - (c2x + ax2 * v2); val dy2 = p1y2 - (c2y + ay2 * v2)
+            val d2 = dx2 * dx2 + dy2 * dy2
+            if (d2 + 1e-18 < bestDistSq) { bestDistSq = d2; bestU = u2; bestV = v2 }
 
-        checkU(-hs1)
-        checkU(hs1)
-        checkV(-hs2)
-        checkV(hs2)
+            val v3 = -hs2
+            val p2x3 = c2x + ax2 * v3; val p2y3 = c2y + ay2 * v3
+            val u3 = ((p2x3 - c1x) * ax1 + (p2y3 - c1y) * ay1).coerceIn(-hs1, hs1)
+            val dx3 = (c1x + ax1 * u3) - p2x3; val dy3 = (c1y + ay1 * u3) - p2y3
+            val d3 = dx3 * dx3 + dy3 * dy3
+            if (d3 + 1e-18 < bestDistSq) { bestDistSq = d3; bestU = u3; bestV = v3 }
+
+            val v4 = hs2
+            val p2x4 = c2x + ax2 * v4; val p2y4 = c2y + ay2 * v4
+            val u4 = ((p2x4 - c1x) * ax1 + (p2y4 - c1y) * ay1).coerceIn(-hs1, hs1)
+            val dx4 = (c1x + ax1 * u4) - p2x4; val dy4 = (c1y + ay1 * u4) - p2y4
+            val d4 = dx4 * dx4 + dy4 * dy4
+            if (d4 + 1e-18 < bestDistSq) { bestDistSq = d4; bestU = u4; bestV = v4 }
+        }
 
         out4[0] = c1x + ax1 * bestU
         out4[1] = c1y + ay1 * bestU

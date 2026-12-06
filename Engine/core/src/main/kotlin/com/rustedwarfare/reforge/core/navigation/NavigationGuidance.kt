@@ -398,6 +398,9 @@ internal class ChunkedFlowFieldAdapter private constructor(
         // Reusable per-field sparse congestion refresh buffers (zero 350x350 full-map scans)
         var activeCongestionCells: IntArray = EMPTY_INT_ARRAY
         var activeCongestionCount: Int = 0
+        // Ephemeral per-call counter used strictly inside advanceP1Budget (never persisted across steps)
+        @Transient
+        var pendingSubs: Int = 0
 
         fun addActiveCongestionCell(idx: Int) {
             for (i in 0 until activeCongestionCount) {
@@ -817,13 +820,24 @@ internal class ChunkedFlowFieldAdapter private constructor(
             removeAndRecycle(k)
         }
 
+        // Elastic flow-field cache pool (ENG-P026-004 / ADR-022):
+        // Raise steady-state baseline capacity to MAX_CACHED_FIELDS (32) and elastically grow up to
+        // HARD_MAX_CACHED_FIELDS (64) when all cached fields have active subscribers, eliminating LRU
+        // thrashing & A* fallback storms in 6-10 seat multi-domain matches while staying bounded.
         while (fields.size >= MAX_CACHED_FIELDS) {
-            val lru = fields.entries.filter { it.value.activeSubscribers == 0 && it.value.completed }.minByOrNull { it.value.lastAccessStep }?.key
+            val inactiveLru = fields.entries.filter { it.value.activeSubscribers == 0 && it.value.completed }.minByOrNull { it.value.lastAccessStep }?.key
                 ?: fields.entries.filter { it.value.activeSubscribers == 0 }.minByOrNull { it.value.lastAccessStep }?.key
-                ?: fields.entries.filter { it.value.completed }.minByOrNull { it.value.lastAccessStep }?.key
+            if (inactiveLru != null) {
+                removeAndRecycle(inactiveLru)
+                continue
+            }
+            if (fields.size < HARD_MAX_CACHED_FIELDS) {
+                break
+            }
+            val activeLru = fields.entries.filter { it.value.completed }.minByOrNull { it.value.lastAccessStep }?.key
                 ?: fields.entries.minByOrNull { it.value.lastAccessStep }?.key
                 ?: break
-            removeAndRecycle(lru)
+            removeAndRecycle(activeLru)
         }
 
         val chunksX = (terrain.widthTiles + CHUNK_SIZE - 1) / CHUNK_SIZE
@@ -885,19 +899,22 @@ internal class ChunkedFlowFieldAdapter private constructor(
         return field
     }
 
-    private fun matchStandaloneUnitField(
+    private fun matchStandaloneUnitFieldFromList(
         unit: MutableUnit,
         movementType: MovementType,
         terrain: PlanningTerrain,
+        fieldList: ArrayList<ChunkedField>,
     ): ChunkedField? {
         val target = unit.moveTarget ?: unit.motionContract?.goal?.anchor ?: return null
         val tCol = floor(target.x / terrain.tileWidth).toInt().coerceIn(0, terrain.widthTiles - 1)
         val tRow = floor(target.y / terrain.tileHeight).toInt().coerceIn(0, terrain.heightTiles - 1)
         val unitRadius = max(1.0, flowPassabilityRadius(unit, terrain.tileWidth, terrain.tileHeight))
         val band = clearanceBandFor(terrain, unitRadius)
-        for (field in fields.values) {
-            if (field.key.ownerId != unit.ownerPlayerId || field.key.movementType != movementType || field.key.clearanceBand != band) continue
-            if (field.key.goalCol == tCol && field.key.goalRow == tRow) return field
+        for (i in 0 until fieldList.size) {
+            val field = fieldList[i]
+            val k = field.key
+            if (k.ownerId != unit.ownerPlayerId || k.movementType != movementType || k.clearanceBand != band) continue
+            if (k.goalCol == tCol && k.goalRow == tRow) return field
             val effCol = floor(field.effectiveGoalWorld.x / terrain.tileWidth).toInt().coerceIn(0, terrain.widthTiles - 1)
             val effRow = floor(field.effectiveGoalWorld.y / terrain.tileHeight).toInt().coerceIn(0, terrain.heightTiles - 1)
             if (effCol == tCol && effRow == tRow) return field
@@ -915,8 +932,25 @@ internal class ChunkedFlowFieldAdapter private constructor(
     ): Int {
         if (fields.isEmpty() || maxExpansions <= 0) return 0
 
-        val latestTerrains = HashMap<Pair<String, MovementType>, PlanningTerrain>(4)
-        val subscriberCounts = HashMap<FieldKey, Int>(fields.size)
+        val fieldList = ArrayList<ChunkedField>(fields.size)
+        var hasLargeField = false
+        for (f in fields.values) {
+            f.pendingSubs = 0
+            fieldList.add(f)
+            if (f.cellCount > 16_384) hasLargeField = true
+        }
+
+        // 2-slot inline cache covers 1-2 active (owner, movementType) pairs with zero Pair/HashMap allocations;
+        // spills lazily to HashMap only when 3+ combinations appear in the same step (e.g. multi-seat Bench-C).
+        var cachedOwner0: String? = null
+        var cachedType0: MovementType? = null
+        var cachedTerrain0: PlanningTerrain? = null
+        var cachedOwner1: String? = null
+        var cachedType1: MovementType? = null
+        var cachedTerrain1: PlanningTerrain? = null
+        var extraTerrains: HashMap<Pair<String, MovementType>, PlanningTerrain>? = null
+        var anySubscribed = false
+
         for (unit in units) {
             if (!unit.alive || unit.carriedBy != null || unit.attachment != null) continue
             val hasPendingMove = unit.moveTarget != null ||
@@ -926,18 +960,34 @@ internal class ChunkedFlowFieldAdapter private constructor(
             if (!hasPendingMove) continue
             val mType = UnitLocomotion.movement(unit).type
             if (mType == MovementType.AIR || mType == MovementType.NONE) continue
-            val pair = unit.ownerPlayerId to mType
-            val latestTerrain = latestTerrains.getOrPut(pair) { terrainLookup(unit, mType) }
-            val subscribedField = fieldForUnit(unit, latestTerrain) ?: matchStandaloneUnitField(unit, mType, latestTerrain)
+            val ownerId = unit.ownerPlayerId
+            val latestTerrain = when {
+                cachedType0 === mType && cachedOwner0 == ownerId -> cachedTerrain0!!
+                cachedType1 === mType && cachedOwner1 == ownerId -> cachedTerrain1!!
+                cachedTerrain0 == null -> terrainLookup(unit, mType).also {
+                    cachedOwner0 = ownerId; cachedType0 = mType; cachedTerrain0 = it
+                }
+                cachedTerrain1 == null -> terrainLookup(unit, mType).also {
+                    cachedOwner1 = ownerId; cachedType1 = mType; cachedTerrain1 = it
+                }
+                else -> {
+                    val map = extraTerrains ?: HashMap<Pair<String, MovementType>, PlanningTerrain>(8).also { extraTerrains = it }
+                    map.getOrPut(ownerId to mType) { terrainLookup(unit, mType) }
+                }
+            }
+            val subscribedField = fieldForUnitFromList(unit, latestTerrain, fieldList)
+                ?: matchStandaloneUnitFieldFromList(unit, mType, latestTerrain, fieldList)
             if (subscribedField != null) {
-                subscriberCounts[subscribedField.key] = (subscriberCounts[subscribedField.key] ?: 0) + 1
+                subscribedField.pendingSubs++
+                anySubscribed = true
             }
         }
 
-        val maxShadowRebuildsPerStep = if (fields.values.any { it.cellCount > 16_384 }) 1 else Int.MAX_VALUE
+        val maxShadowRebuildsPerStep = if (hasLargeField) 1 else Int.MAX_VALUE
         var shadowRebuildsStarted = 0
-        for (field in fields.values) {
-            val nextSubs = subscriberCounts[field.key] ?: 0
+        for (i in 0 until fieldList.size) {
+            val field = fieldList[i]
+            val nextSubs = field.pendingSubs
             if (field.activeSubscribers != nextSubs) {
                 val fKey = field.key
                 val prevSubs = field.activeSubscribers
@@ -945,7 +995,12 @@ internal class ChunkedFlowFieldAdapter private constructor(
                 field.activeSubscribers = nextSubs
             }
             if (nextSubs > 0) {
-                val latestTerrain = latestTerrains[field.key.ownerId to field.key.movementType]
+                val k = field.key
+                val latestTerrain = when {
+                    cachedType0 === k.movementType && cachedOwner0 == k.ownerId -> cachedTerrain0
+                    cachedType1 === k.movementType && cachedOwner1 == k.ownerId -> cachedTerrain1
+                    else -> extraTerrains?.get(k.ownerId to k.movementType)
+                }
                 if (latestTerrain != null && field.terrain !== latestTerrain) {
                     if (shadowRebuildsStarted < maxShadowRebuildsPerStep) {
                         val wasShadow = field.shadowActive
@@ -963,7 +1018,7 @@ internal class ChunkedFlowFieldAdapter private constructor(
 
         if (stepIndex - lastCongestionStep >= CONGESTION_REFRESH_INTERVAL) {
             recordCongestionStepMutation()
-            val deferredMore = if (subscriberCounts.isNotEmpty()) {
+            val deferredMore = if (anySubscribed) {
                 val budget = if (maxShadowRebuildsPerStep == Int.MAX_VALUE) {
                     Int.MAX_VALUE
                 } else {
@@ -982,40 +1037,48 @@ internal class ChunkedFlowFieldAdapter private constructor(
 
         var used = 0
         val hasUnitContext = units.isNotEmpty()
-        val liveFields = ArrayList<ChunkedField>(4)
-        val shadowFields = ArrayList<ChunkedField>(4)
-        for (f in fields.values) {
+        var liveFields: ArrayList<ChunkedField>? = null
+        var shadowFields: ArrayList<ChunkedField>? = null
+        for (i in 0 until fieldList.size) {
+            val f = fieldList[i]
             if (hasUnitContext && f.activeSubscribers <= 0) continue
-            if (!f.completed && f.heapSize > 0) liveFields.add(f)
-            else if (f.shadowActive && f.shadowHeapSize > 0) shadowFields.add(f)
+            if (!f.completed && f.heapSize > 0) {
+                (liveFields ?: ArrayList<ChunkedField>(4).also { liveFields = it }).add(f)
+            } else if (f.shadowActive && f.shadowHeapSize > 0) {
+                (shadowFields ?: ArrayList<ChunkedField>(4).also { shadowFields = it }).add(f)
+            }
         }
-        if (liveFields.isEmpty() && shadowFields.isEmpty()) return 0
-        if (liveFields.isNotEmpty()) {
-            val perLive = max(128, maxExpansions / liveFields.size)
-            for (field in liveFields) {
+        if (liveFields == null && shadowFields == null) return 0
+        if (liveFields != null) {
+            val list = liveFields
+            val perLive = max(128, maxExpansions / list.size)
+            for (i in 0 until list.size) {
                 if (used >= maxExpansions) break
                 val slice = min(perLive, maxExpansions - used)
-                used += expandFieldWithRollback(field, slice)
+                used += expandFieldWithRollback(list[i], slice)
             }
             if (used < maxExpansions) {
-                for (field in liveFields) {
+                for (i in 0 until list.size) {
                     if (used >= maxExpansions) break
+                    val field = list[i]
                     if (field.heapSize > 0) used += expandFieldWithRollback(field, maxExpansions - used)
                 }
             }
         }
-        if (shadowFields.isNotEmpty() && used < maxExpansions) {
+        if (shadowFields != null && used < maxExpansions) {
+            val list = shadowFields
             val shadowCap = min(shadowMaxExpansions, maxExpansions - used)
             var shadowUsed = 0
-            val perShadow = max(128, shadowCap / shadowFields.size)
-            for (field in shadowFields) {
+            val perShadow = max(128, shadowCap / list.size)
+            for (i in 0 until list.size) {
                 if (shadowUsed >= shadowCap) break
                 val slice = min(perShadow, shadowCap - shadowUsed)
-                shadowUsed += expandFieldWithRollback(field, slice)
+                shadowUsed += expandFieldWithRollback(list[i], slice)
             }
             if (shadowUsed < shadowCap) {
-                for (field in shadowFields) {
+                for (i in 0 until list.size) {
                     if (shadowUsed >= shadowCap) break
+                    val field = list[i]
                     if (field.shadowHeapSize > 0) shadowUsed += expandFieldWithRollback(field, shadowCap - shadowUsed)
                 }
             }
@@ -1073,6 +1136,7 @@ internal class ChunkedFlowFieldAdapter private constructor(
         val deltaCells = precomputedDeltaCells
 
         var anyDirty = false
+        var anyTouchedBuilt = false
         var anyCongActive = field.anyCongestionActive
         var minAffectedCost = INF_COST_F
         var dirtyChunks: BooleanArray? = null
@@ -1153,6 +1217,7 @@ internal class ChunkedFlowFieldAdapter private constructor(
                                     if (nC < minAffectedCost) minAffectedCost = nC
                                 }
                             }
+                            if (touchesBuilt) anyTouchedBuilt = true
                             if (!touchesBuilt && field.liveValid && !penCleared) {
                                 // Flipped cell lies entirely outside both live and shadow cost basins (e.g.
                                 // newly revealed fog on a disconnected island) — zero field invalidation needed!
@@ -1254,6 +1319,7 @@ internal class ChunkedFlowFieldAdapter private constructor(
                                 if (nC < minAffectedCost) minAffectedCost = nC
                             }
                         }
+                        if (touchesBuilt) anyTouchedBuilt = true
                         if (!touchesBuilt && field.liveValid && !penCleared) {
                             continue
                         }
@@ -1297,6 +1363,9 @@ internal class ChunkedFlowFieldAdapter private constructor(
             return
         }
 
+        val prevLiveCostForCut = field.cost
+        val prevLiveDirXForCut = field.dirX
+        val prevLiveDirYForCut = field.dirY
         // Zero-clone rollback path across ALL flow-field states (`!liveValid`, `liveValid && !shadowActive`,
         // and `liveValid && shadowActive`): instead of calling `copyForRollback()` (`3.19 MB` per field on
         // `350x350`), detach any buffer triplet about to be overwritten into pooled `FloatArray`s so the
@@ -1457,7 +1526,80 @@ internal class ChunkedFlowFieldAdapter private constructor(
         }
 
         if (!field.liveValid) {
-            // Still in initial live build: restart cleanly from seeds on the updated terrain (pure monotonic, zero stale heap entries).
+            // Still in initial live build: preserve strictly-upstream cells via the pure monotonic cut-cost
+            // invariant (or keep the entire intact wavefront when flipped cells lie strictly outside it)
+            // so large-map fog reveals by vanguard units never reset an expanding wavefront back to 0%
+            // and starve rear units in `pendingFlowStart`.
+            val resolvedSeed = resolveSeedCell(field)
+            val goalIntact = !field.goalWasNearestFallback &&
+                !field.hasReusedMask &&
+                resolvedSeed != null &&
+                resolvedSeed.first == field.key.goalCol &&
+                resolvedSeed.second == field.key.goalRow
+            if (goalIntact && !anyTouchedBuilt && field.heapSize > 0) {
+                if (field.cost !== prevLiveCostForCut) {
+                    System.arraycopy(prevLiveCostForCut, 0, field.cost, 0, field.cellCount)
+                    System.arraycopy(prevLiveDirXForCut, 0, field.dirX, 0, field.cellCount)
+                    System.arraycopy(prevLiveDirYForCut, 0, field.dirY, 0, field.cellCount)
+                }
+                return
+            }
+            val canPreserveUpstream = goalIntact &&
+                minAffectedCost < INF_COST_F &&
+                minAffectedCost > BASE_STEP_COST * 2.5f
+            if (canPreserveUpstream) {
+                val cCut = max(0f, minAffectedCost - BASE_STEP_COST * 1.5f)
+                val req = field.requiredRings
+                val dstCost = field.cost
+                val dstDirX = field.dirX
+                val dstDirY = field.dirY
+                val sameArr = dstCost === prevLiveCostForCut
+                for (i in 0 until field.cellCount) {
+                    val c = prevLiveCostForCut[i]
+                    if (c < cCut && newCf.clearanceRingsAt(i) >= req) {
+                        if (!sameArr) {
+                            dstCost[i] = c
+                            dstDirX[i] = prevLiveDirXForCut[i]
+                            dstDirY[i] = prevLiveDirYForCut[i]
+                        }
+                    } else {
+                        dstCost[i] = INF_COST_F
+                        dstDirX[i] = 0f
+                        dstDirY[i] = 0f
+                    }
+                }
+                field.clearHeap()
+                var pushed = 0
+                for (r in 0 until h) {
+                    val base = r * w
+                    for (c in 0 until w) {
+                        val idx = base + c
+                        val own = dstCost[idx]
+                        if (own >= cCut) continue
+                        var frontier = false
+                        for (d in 0 until 4) {
+                            val nc = c + ORTHO_DX[d]
+                            val nr = r + ORTHO_DY[d]
+                            if (nc in 0 until w && nr in 0 until h) {
+                                val nIdx = nr * w + nc
+                                if (newCf.clearanceRingsAt(nIdx) >= req && dstCost[nIdx] >= INF_COST_F) {
+                                    frontier = true
+                                    break
+                                }
+                            }
+                        }
+                        if (frontier) {
+                            field.pushHeap(idx, own)
+                            pushed++
+                        }
+                    }
+                }
+                if (pushed == 0) {
+                    seedGoalCells(field, intoShadow = false)
+                }
+                return
+            }
+            // Goal changed or obstacle directly touched the goal halo: restart cleanly from seeds.
             field.cost.fill(INF_COST_F)
             field.dirX.fill(0f)
             field.dirY.fill(0f)
@@ -1637,6 +1779,80 @@ internal class ChunkedFlowFieldAdapter private constructor(
         field.completed = true
         field.chunkDirty.fill(false)
         field.chunkBuilt.fill(true)
+    }
+
+    private fun fieldForUnitFromList(
+        unit: MutableUnit,
+        terrain: PlanningTerrain,
+        fieldList: ArrayList<ChunkedField>,
+    ): ChunkedField? {
+        val n = fieldList.size
+        if (n == 0) return null
+        val group = unit.landingMember?.group ?: return null
+        if (!group.flowFieldEligible) return null
+        val movement = UnitLocomotion.movement(unit)
+        if (movement.type == MovementType.AIR || movement.type == MovementType.NONE) return null
+        val unitRadius = max(1.0, flowPassabilityRadius(unit, terrain.tileWidth, terrain.tileHeight))
+        val sharedEscortRadius = if (group.traversalMode == TraversalMode.COHORT_ESCORT) {
+            group.sharedCorridorRadiusByMovement[movement.type]
+        } else null
+        val effectiveRadius = if (sharedEscortRadius != null) max(unitRadius, sharedEscortRadius) else unitRadius
+        val band = clearanceBandFor(terrain, effectiveRadius)
+        val goalCol = floor(group.click.x / terrain.tileWidth).toInt().coerceIn(0, terrain.widthTiles - 1)
+        val goalRow = floor(group.click.y / terrain.tileHeight).toInt().coerceIn(0, terrain.heightTiles - 1)
+        val maxGroupR = max(effectiveRadius, group.maxRadiusByMovement[movement.type] ?: effectiveRadius)
+        val wantYieldWide = sharedEscortRadius == null && maxGroupR > effectiveRadius * 1.45 && band == 1
+        val uCol = floor(unit.position.x / terrain.tileWidth).toInt().coerceIn(0, terrain.widthTiles - 1)
+        val uRow = floor(unit.position.y / terrain.tileHeight).toInt().coerceIn(0, terrain.heightTiles - 1)
+
+        var baseField: ChunkedField? = null
+        var hasNonZeroCompForGoal = false
+        val ownerId = unit.ownerPlayerId
+        val mvType = movement.type
+        for (i in 0 until n) {
+            val f = fieldList[i]
+            val k = f.key
+            if (k.goalCol == goalCol &&
+                k.goalRow == goalRow &&
+                k.clearanceBand == band &&
+                k.movementType == mvType &&
+                k.smallYieldsWideCorridor == wantYieldWide &&
+                k.ownerId == ownerId
+            ) {
+                if (k.sourceComponentId == 0) {
+                    baseField = f
+                } else {
+                    hasNonZeroCompForGoal = true
+                }
+            }
+        }
+        if (!hasNonZeroCompForGoal) {
+            val found = baseField ?: return null
+            val uIdx = uRow * found.width + uCol
+            if (uIdx in 0 until found.cellCount && found.cost[uIdx] < INF_COST_F) {
+                return found
+            }
+            val srcComp = resolveSourceComponent(terrain, effectiveRadius, goalCol, goalRow, uCol, uRow)
+            return if (srcComp == 0) found else null
+        }
+
+        val srcComp = resolveSourceComponent(terrain, effectiveRadius, goalCol, goalRow, uCol, uRow)
+        if (srcComp == 0) return baseField
+        for (i in 0 until n) {
+            val f = fieldList[i]
+            val k = f.key
+            if (k.sourceComponentId == srcComp &&
+                k.goalCol == goalCol &&
+                k.goalRow == goalRow &&
+                k.clearanceBand == band &&
+                k.movementType == mvType &&
+                k.smallYieldsWideCorridor == wantYieldWide &&
+                k.ownerId == ownerId
+            ) {
+                return f
+            }
+        }
+        return null
     }
 
     /**
@@ -1849,7 +2065,9 @@ internal class ChunkedFlowFieldAdapter private constructor(
         }
 
         val remainingWorld = (cellCost / BASE_STEP_COST) * minTile
-        val goalDist = hypot(field.effectiveGoalWorld.x - unit.position.x, field.effectiveGoalWorld.y - unit.position.y)
+        val goalDx0 = field.effectiveGoalWorld.x - unit.position.x
+        val goalDy0 = field.effectiveGoalWorld.y - unit.position.y
+        val goalDist = hypot(goalDx0, goalDy0)
         val terrainHull = UnitLocomotion.terrainHull(unit, terrain)
         val routeR = host.routeRadius(unit)
 
@@ -1917,10 +2135,12 @@ internal class ChunkedFlowFieldAdapter private constructor(
                         descentAim
                     } else {
                         val ownCenter = Position((idx % w + 0.5) * tw, (idx / w + 0.5) * th)
-                        val od = hypot(ownCenter.x - unit.position.x, ownCenter.y - unit.position.y)
+                        val odx = ownCenter.x - unit.position.x
+                        val ody = ownCenter.y - unit.position.y
+                        val od = hypot(odx, ody)
                         if (od > 1.5 && segmentClearWithHull(terrain, terrainHull, unit.position, ownCenter, routeR, unitRadius)) {
-                            vx = (ownCenter.x - unit.position.x) / od
-                            vy = (ownCenter.y - unit.position.y) / od
+                            vx = odx / od
+                            vy = ody / od
                             ownCenter
                         } else {
                             fallbackAim
@@ -2054,9 +2274,12 @@ internal class ChunkedFlowFieldAdapter private constructor(
         if (field.requiredRings > 1) return null
         val w = field.width
         val h = field.height
+        val cf = terrain.clearanceField()
+        // A 1-tile pinhole always has clearanceRings == 1; 2 orthogonal steps reduce clearanceRings by at most 2,
+        // so any open-space cell with clearanceRings > 3 is mathematically guaranteed to have no pinhole within 2 hops.
+        if (cf.clearanceRingsAt(startRow * w + startCol) > 3) return null
         val tw = terrain.tileWidth.toDouble()
         val th = terrain.tileHeight.toDouble()
-        val cf = terrain.clearanceField()
 
         // Walk up to 2 orthogonal steepest-descent steps to detect an imminent or current 1-tile pinhole.
         var curC = startCol
@@ -3127,7 +3350,8 @@ internal class ChunkedFlowFieldAdapter private constructor(
     companion object {
         internal const val CHUNK_SIZE: Int = 16
         internal const val MIN_GROUP_SIZE: Int = 4
-        internal const val MAX_CACHED_FIELDS: Int = 12
+        internal const val MAX_CACHED_FIELDS: Int = 32
+        internal const val HARD_MAX_CACHED_FIELDS: Int = 64
         internal const val INF_COST_F: Float = 1_000_000_000f
         internal const val INF_COST: Int = 1_000_000_000
         internal const val BASE_STEP_COST: Float = 10.0f

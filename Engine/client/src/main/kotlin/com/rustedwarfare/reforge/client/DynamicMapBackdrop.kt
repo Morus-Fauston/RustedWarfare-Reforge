@@ -115,6 +115,23 @@ object OutGameMapCatalog {
         }
     }
 
+    private val massSandboxEntriesCache: List<MapPickerEntry> by lazy {
+        com.rustedwarfare.reforge.core.sim.ScenarioCatalog.massBenchmarkEntries().map { entry ->
+            val mapDef = entry.buildMap()
+            MapPickerEntry(
+                id = "sandbox:${entry.id}",
+                slug = entry.id,
+                titleKeyOrRaw = entry.displayName,
+                isTranslationKey = false,
+                tmxPath = null,
+                catalogSceneId = entry.id,
+                mapDefinition = mapDef,
+                spawnPointsNormalized = listOf(0.14f to 0.50f, 0.86f to 0.50f),
+                explicitMaxPlayers = entry.playerCount.coerceIn(2, 10),
+            )
+        }
+    }
+
     fun entries(
         filter: MapPickerFilter = MapPickerFilter.SKIRMISH,
         originalDirectory: Path? = defaultOriginalDirectory,
@@ -122,7 +139,8 @@ object OutGameMapCatalog {
     ): List<MapPickerEntry> {
         val all = ensureEntries(originalDirectory, userMapsDirectory)
         return when (filter) {
-            MapPickerFilter.SKIRMISH, MapPickerFilter.FREE_SANDBOX, MapPickerFilter.ALL -> all
+            MapPickerFilter.SKIRMISH -> all
+            MapPickerFilter.FREE_SANDBOX, MapPickerFilter.ALL -> massSandboxEntriesCache + all
         }
     }
 

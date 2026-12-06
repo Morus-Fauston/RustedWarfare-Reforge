@@ -22,12 +22,34 @@ internal class AiReachabilityAndGeometry {
         val fogCoastal: Boolean,
     )
 
+    private data class SnapPositiveCacheKey(
+        val moveType: MovementType,
+        val componentId: Int,
+        val targetXBits: Long,
+        val targetYBits: Long,
+        val fogCoastal: Boolean,
+        val unitRadiusBits: Long,
+    )
+
+    private class SnapCandidatePoint(
+        val position: Position,
+        val targetDistSq: Double,
+    )
+
+    private class SnapPositiveCacheEntry(
+        val shoreCandidates: List<SnapCandidatePoint>,
+        val clearCandidates: List<SnapCandidatePoint>,
+    )
+
     private val factoryExitWaitSinceStep = LinkedHashMap<String, Long>()
     private var cacheStepIndex: Long = Long.MIN_VALUE
     private val stepNavCache = java.util.EnumMap<MovementType, com.rustedwarfare.reforge.core.navigation.AuthorizedNavigationTerrain>(MovementType::class.java)
     private val stepUnitCompCache = HashMap<String, Int>(64)
     private val stepUnreachableCache = HashSet<UnreachableCacheKey>(128)
+    private val stepSnapPositiveCache = HashMap<SnapPositiveCacheKey, SnapPositiveCacheEntry>(64)
     internal var lastStepSnapRingScans: Int = 0
+        private set
+    internal var lastStepSnapCacheHits: Int = 0
         private set
 
     fun beginStep(stepIndex: Long) {
@@ -35,7 +57,9 @@ internal class AiReachabilityAndGeometry {
         stepNavCache.clear()
         stepUnitCompCache.clear()
         stepUnreachableCache.clear()
+        stepSnapPositiveCache.clear()
         lastStepSnapRingScans = 0
+        lastStepSnapCacheHits = 0
     }
 
     private fun ensureStepCache(stepIndex: Long) {
@@ -50,7 +74,9 @@ internal class AiReachabilityAndGeometry {
         stepNavCache.clear()
         stepUnitCompCache.clear()
         stepUnreachableCache.clear()
+        stepSnapPositiveCache.clear()
         lastStepSnapRingScans = 0
+        lastStepSnapCacheHits = 0
     }
 
     fun resolveUnitComponentId(
@@ -143,13 +169,70 @@ internal class AiReachabilityAndGeometry {
         val negKey = UnreachableCacheKey(moveType, compId, tCol, tRow, fogCoastalSnapRequired)
         if (negKey in stepUnreachableCache) return null
 
+        val weaponRange = context.unitIntrospections[unit.typeId]?.effectiveMaxAttackRange ?: 180.0
+        val comfortableReachSq = max(120.0, weaponRange - 35.0).let { it * it }
+
+        fun selectFromCandidates(
+            entry: SnapPositiveCacheEntry,
+            unitPos: Position,
+            reachSq: Double,
+        ): Position? {
+            var bestClearPos: Position? = null
+            var bestClearTargetDistSq = Double.POSITIVE_INFINITY
+            var bestClearUnitDistSq = Double.POSITIVE_INFINITY
+            for (i in 0 until entry.clearCandidates.size) {
+                val c = entry.clearCandidates[i]
+                val uDistSq = (c.position.x - unitPos.x) * (c.position.x - unitPos.x) +
+                    (c.position.y - unitPos.y) * (c.position.y - unitPos.y)
+                if (c.targetDistSq < bestClearTargetDistSq - 1e-6 ||
+                    (c.targetDistSq <= bestClearTargetDistSq + 1e-6 && uDistSq < bestClearUnitDistSq)
+                ) {
+                    bestClearTargetDistSq = c.targetDistSq
+                    bestClearUnitDistSq = uDistSq
+                    bestClearPos = c.position
+                }
+            }
+            var bestShorePos: Position? = null
+            var bestShoreTargetDistSq = Double.POSITIVE_INFINITY
+            var bestShoreUnitDistSq = Double.POSITIVE_INFINITY
+            for (i in 0 until entry.shoreCandidates.size) {
+                val c = entry.shoreCandidates[i]
+                val uDistSq = (c.position.x - unitPos.x) * (c.position.x - unitPos.x) +
+                    (c.position.y - unitPos.y) * (c.position.y - unitPos.y)
+                if (c.targetDistSq < bestShoreTargetDistSq - 1e-6 ||
+                    (c.targetDistSq <= bestShoreTargetDistSq + 1e-6 && uDistSq < bestShoreUnitDistSq)
+                ) {
+                    bestShoreTargetDistSq = c.targetDistSq
+                    bestShoreUnitDistSq = uDistSq
+                    bestShorePos = c.position
+                }
+            }
+            if (bestClearPos != null && (bestClearTargetDistSq <= reachSq || bestShorePos == null)) {
+                return bestClearPos
+            }
+            return bestShorePos
+        }
+
+        val posKey = SnapPositiveCacheKey(
+            moveType = moveType,
+            componentId = compId,
+            targetXBits = clampedX.toRawBits(),
+            targetYBits = clampedY.toRawBits(),
+            fogCoastal = fogCoastalSnapRequired,
+            unitRadiusBits = unitRadius.toRawBits(),
+        )
+        stepSnapPositiveCache[posKey]?.let { cached ->
+            lastStepSnapCacheHits++
+            return selectFromCandidates(cached, unit.position, comfortableReachSq)
+        }
+
         // Select the Euclidean-nearest reachable cell within `maxSnapRing` (16 tiles for coastal naval bombardment,
         // 8 tiles for ground/hover). Always prefer already-explored passable cells (`requireKnown = true`) first so
         // snapping off a blocked coastal/inland building never picks unexplored black-fog land on the far side of an island!
+        // Cache all near-minimum tied cells (within 2e-6 tolerance) for the current tick so every sibling ship targeting
+        // the same coastal structure reuses the 33x33 scan with bit-exact tie-breaking (`ENG-P026-005`).
         lastStepSnapRingScans++
         val maxSnapRing = if (moveType == MovementType.WATER) 16 else 8
-        val weaponRange = context.unitIntrospections[unit.typeId]?.effectiveMaxAttackRange ?: 180.0
-        val comfortableReachSq = max(120.0, weaponRange - 35.0).let { it * it }
         val minRow = max(0, tRow - maxSnapRing)
         val maxRow = kotlin.math.min(h - 1, tRow + maxSnapRing)
         val minCol = max(0, tCol - maxSnapRing)
@@ -158,12 +241,10 @@ internal class AiReachabilityAndGeometry {
         for (pass in 0..1) {
             val requireKnown = pass == 0
             if (!requireKnown && fogCoastalSnapRequired) break
-            var bestClearPos: Position? = null
-            var bestClearTargetDistSq = Double.POSITIVE_INFINITY
-            var bestClearUnitDistSq = Double.POSITIVE_INFINITY
-            var bestShorePos: Position? = null
-            var bestShoreTargetDistSq = Double.POSITIVE_INFINITY
-            var bestShoreUnitDistSq = Double.POSITIVE_INFINITY
+            var minClearDistSq = Double.POSITIVE_INFINITY
+            var clearTies: ArrayList<SnapCandidatePoint>? = null
+            var minShoreDistSq = Double.POSITIVE_INFINITY
+            var shoreTies: ArrayList<SnapCandidatePoint>? = null
 
             for (nr in minRow..maxRow) {
                 for (nc in minCol..maxCol) {
@@ -179,33 +260,45 @@ internal class AiReachabilityAndGeometry {
                     val cx = nc * tw + tw * 0.5
                     val cy = nr * th + th * 0.5
                     val targetDistSq = (cx - clampedX) * (cx - clampedX) + (cy - clampedY) * (cy - clampedY)
-                    val unitDistSq = (cx - unit.position.x) * (cx - unit.position.x) + (cy - unit.position.y) * (cy - unit.position.y)
+                    val qualifiesShore = targetDistSq <= minShoreDistSq + 2e-6
+                    val qualifiesClear = targetDistSq <= minClearDistSq + 2e-6 && nav.allowsDiskClearance(nc, nr, unitRadius)
+                    if (!qualifiesShore && !qualifiesClear) continue
 
-                    if (targetDistSq < bestShoreTargetDistSq - 1e-6 ||
-                        (targetDistSq <= bestShoreTargetDistSq + 1e-6 && unitDistSq < bestShoreUnitDistSq)
-                    ) {
-                        bestShoreTargetDistSq = targetDistSq
-                        bestShoreUnitDistSq = unitDistSq
-                        bestShorePos = Position(cx, cy)
+                    val pt = SnapCandidatePoint(Position(cx, cy), targetDistSq)
+                    if (qualifiesShore) {
+                        if (targetDistSq < minShoreDistSq - 2e-6) {
+                            minShoreDistSq = targetDistSq
+                            val list = shoreTies ?: ArrayList<SnapCandidatePoint>(4).also { shoreTies = it }
+                            list.clear()
+                            list.add(pt)
+                        } else {
+                            if (targetDistSq < minShoreDistSq) minShoreDistSq = targetDistSq
+                            val list = shoreTies ?: ArrayList<SnapCandidatePoint>(4).also { shoreTies = it }
+                            list.add(pt)
+                        }
                     }
-
-                    if (nav.allowsDiskClearance(nc, nr, unitRadius)) {
-                        if (targetDistSq < bestClearTargetDistSq - 1e-6 ||
-                            (targetDistSq <= bestClearTargetDistSq + 1e-6 && unitDistSq < bestClearUnitDistSq)
-                        ) {
-                            bestClearTargetDistSq = targetDistSq
-                            bestClearUnitDistSq = unitDistSq
-                            bestClearPos = Position(cx, cy)
+                    if (qualifiesClear) {
+                        if (targetDistSq < minClearDistSq - 2e-6) {
+                            minClearDistSq = targetDistSq
+                            val list = clearTies ?: ArrayList<SnapCandidatePoint>(4).also { clearTies = it }
+                            list.clear()
+                            list.add(pt)
+                        } else {
+                            if (targetDistSq < minClearDistSq) minClearDistSq = targetDistSq
+                            val list = clearTies ?: ArrayList<SnapCandidatePoint>(4).also { clearTies = it }
+                            list.add(pt)
                         }
                     }
                 }
             }
 
-            if (bestClearPos != null && (bestClearTargetDistSq <= comfortableReachSq || bestShorePos == null)) {
-                return bestClearPos
-            }
-            if (bestShorePos != null) {
-                return bestShorePos
+            if (clearTies != null || shoreTies != null) {
+                val entry = SnapPositiveCacheEntry(
+                    shoreCandidates = shoreTies ?: emptyList(),
+                    clearCandidates = clearTies ?: emptyList(),
+                )
+                stepSnapPositiveCache[posKey] = entry
+                return selectFromCandidates(entry, unit.position, comfortableReachSq)
             }
         }
         stepUnreachableCache.add(negKey)

@@ -45,6 +45,7 @@ class BootstrapScreen(
     val userSettingsStore: UserSettingsStore? = null,
     private val hotspotSummaryPath: Path? = null,
     val isAndroidPlatform: Boolean = touchControls,
+    private val initialCatalogEntryOverride: com.rustedwarfare.reforge.core.sim.ScenarioCatalogEntry? = null,
 ) : ApplicationAdapter() {
     @Volatile
     private var externalPointerOrKeyboardConnected: Boolean = false
@@ -857,7 +858,11 @@ class BootstrapScreen(
                     it.refresh()
                 }
             }
-            if (!skirmishMapState.hasSelection && initialCatalogSceneId != null) {
+            if (!skirmishMapState.hasSelection && initialCatalogEntryOverride != null) {
+                if (skirmishMapState.selectCatalog(initialCatalogEntryOverride)) {
+                    it.refresh()
+                }
+            } else if (!skirmishMapState.hasSelection && initialCatalogSceneId != null) {
                 if (skirmishMapState.selectCatalog(initialCatalogSceneId)) {
                     it.refresh()
                 }
@@ -1080,6 +1085,17 @@ class BootstrapScreen(
 
     internal val currentSelectedSkirmishMapPathForTest: Path?
         get() = skirmishMapState.selected?.path
+
+    internal val currentSelectedCatalogIdForTest: String?
+        get() = skirmishMapState.selectedCatalog?.entry?.id
+
+    internal fun launchFromFreeSandboxForTest(config: SkirmishLaunchConfig = freeSandboxLobbyState.buildLaunchConfig()) {
+        launchCoordinator.launchFromFreeSandbox(config)
+    }
+
+    internal fun syncOutGameMapCatalogDirectoriesForTest() {
+        packSettings.syncOutGameMapCatalogDirectories()
+    }
 
     internal fun recordSkirmishLaunchForTest(config: SkirmishLaunchConfig) {
         launchCoordinator.recordSkirmishLaunch(config)

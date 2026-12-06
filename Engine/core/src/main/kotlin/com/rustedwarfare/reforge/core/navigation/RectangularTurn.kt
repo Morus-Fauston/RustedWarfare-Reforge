@@ -44,10 +44,6 @@ internal object RectangularTurn {
         return n
     }
 
-    private fun crossingLimit(sine: Double, cosine: Double, threshold: Double, tolerateRoundoff: Boolean): Double =
-        if (tolerateRoundoff) threshold + 4.0 * Math.ulp(maxOf(abs(threshold), abs(sine), abs(cosine)))
-        else threshold
-
     private fun addCrossingPoints(
         sine: Double,
         cosine: Double,
@@ -114,6 +110,7 @@ internal object RectangularTurn {
         halfSeg: Double,
         edgeLimit: Double,
         isX: Boolean,
+        mapScale: Double,
         scratch: Scratch,
     ): Double {
         val splits = scratch.splits
@@ -125,7 +122,9 @@ internal object RectangularTurn {
             if (q > 0.0 && q < limit) splits[sn++] = q
         }
         splits[sn++] = limit
+        val startExtent = halfSeg * abs(if (isX) sin(start) else cos(start))
         val threshold = max(0.0, edgeLimit)
+        val roundoff = 2.0 * Math.ulp(maxOf(mapScale, halfSeg))
         for (i in 0 until sn - 1) {
             val low = splits[i]
             val high = splits[i + 1]
@@ -140,7 +139,7 @@ internal object RectangularTurn {
                 sCoef = 0.0
                 cCoef = halfSeg * (if (cos(middle) >= 0.0) 1.0 else -1.0)
             }
-            val lim = crossingLimit(sCoef, cCoef, threshold, tolerateRoundoff = true)
+            val lim = max(threshold + roundoff, startExtent + 2.0 * Math.ulp(halfSeg))
             scratch.crossSin[0] = sCoef
             scratch.crossCos[0] = cCoef
             scratch.crossLim[0] = lim
@@ -270,10 +269,10 @@ internal object RectangularTurn {
         if (needsEdgeX || needsEdgeY) {
             val quadCount = computeQuadrants(startRad, changeRad, scratch.quadrants)
             if (needsEdgeX) {
-                fraction = firstEdgeLimit(startRad, changeRad, quadCount, fraction, halfSeg, edgeX, isX = true, scratch)
+                fraction = firstEdgeLimit(startRad, changeRad, quadCount, fraction, halfSeg, edgeX, isX = true, map.width, scratch)
             }
             if (needsEdgeY && fraction > 0.0) {
-                fraction = firstEdgeLimit(startRad, changeRad, quadCount, fraction, halfSeg, edgeY, isX = false, scratch)
+                fraction = firstEdgeLimit(startRad, changeRad, quadCount, fraction, halfSeg, edgeY, isX = false, map.height, scratch)
             }
         }
 

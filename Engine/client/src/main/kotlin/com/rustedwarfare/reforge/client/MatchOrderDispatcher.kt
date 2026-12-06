@@ -91,6 +91,9 @@ internal class MatchOrderDispatcher(
     var lastProductionPartialShortFunds: Boolean = false
         private set
 
+    var lastUpgradePartialShortFunds: Boolean = false
+        private set
+
     private var arrivalCommandStep = 0L
     private val pendingUnloadTargets = LinkedHashMap<String, Position>()
     private val immobileMoveMembers = mutableSetOf<String>()
@@ -590,15 +593,122 @@ internal class MatchOrderDispatcher(
         )
     }
 
-    fun upgrade(actionKey: String): ActionResult? =
-        host.actionMenu.upgrades.map { it.profile }.firstOrNull { it.actionKey == actionKey }?.let {
-            host.submitAction(UpgradeAction(host.nextActionId(), host.localPlayerId, checkNotNull(host.selectedId), it.actionKey, host.world))
+    private fun selectedSameTypeUpgradeTargetIds(actionKey: String): List<String> {
+        if (!host.isOpen) return emptyList()
+        val primary = host.selectedId ?: return emptyList()
+        val primaryUnit = host.frame.unitsById[primary] ?: return emptyList()
+        val primaryTypeId = primaryUnit.typeId
+        val primaryDef = host.scenario.unitDefinitions[primaryTypeId] ?: return emptyList()
+        if (primaryDef.upgrades?.actions?.none { it.actionKey == actionKey } != false) return emptyList()
+        val requiresCompletedBeforeUpgrade = primaryDef.className == "AuthoredBuilding" ||
+            primaryDef.production != null
+        val eligible = ArrayList<String>(host.selectedIds.size)
+        for (id in host.selectedIds) {
+            val unit = host.frame.unitsById[id] ?: continue
+            if (!unit.alive || !host.isControllable(unit) || unit.typeId != primaryTypeId) continue
+            if (requiresCompletedBeforeUpgrade && unit.constructionProgress < 1f) continue
+            eligible += id
         }
+        eligible.sortWith(compareBy<String> { if (it == primary) 0 else 1 }.thenBy { it })
+        return eligible
+    }
 
-    fun cancelUpgrade(actionKey: String): ActionResult? =
-        host.actionMenu.upgrades.map { it.profile }.firstOrNull { it.actionKey == actionKey }?.let {
-            host.submitAction(CancelUpgradeAction(host.nextActionId(), host.localPlayerId, checkNotNull(host.selectedId), it.actionKey, host.world))
+    fun upgrade(actionKey: String): ActionResult? {
+        lastUpgradePartialShortFunds = false
+        val profile = host.actionMenu.upgrades.map { it.profile }.firstOrNull { it.actionKey == actionKey } ?: return null
+        val sameTypeIds = selectedSameTypeUpgradeTargetIds(profile.actionKey)
+        if (sameTypeIds.isEmpty()) {
+            val fallback = host.selectedId ?: return null
+            return host.submitAction(UpgradeAction(host.nextActionId(), host.localPlayerId, fallback, profile.actionKey, host.world))
         }
+        val queuesByUnitId = host.observation.upgradeQueues.associateBy { it.unitId }
+        val idleTargets = sameTypeIds.filter { uid -> queuesByUnitId[uid]?.items.isNullOrEmpty() }
+        if (idleTargets.isEmpty()) {
+            return host.submitAction(
+                UpgradeAction(host.nextActionId(), host.localPlayerId, sameTypeIds.first(), profile.actionKey, host.world),
+            )
+        }
+        if (idleTargets.size == 1) {
+            return host.submitAction(
+                UpgradeAction(host.nextActionId(), host.localPlayerId, idleTargets.first(), profile.actionKey, host.world),
+            )
+        }
+        var lastAccepted: ActionResult? = null
+        var firstRejected: ActionResult? = null
+        var acceptedCount = 0
+        var shortFundsCount = 0
+        val upgradePrice = profile.price
+        var remainingFunds: Long? = host.observation.balance ?: host.observation.credits?.toLong()
+        val batchMulti = !host.evidence.capturesObservations
+        for (uid in idleTargets) {
+            if (acceptedCount > 0 && upgradePrice > 0L && remainingFunds != null && remainingFunds < upgradePrice) {
+                shortFundsCount++
+                break
+            }
+            val res = host.submitAction(
+                UpgradeAction(host.nextActionId(), host.localPlayerId, uid, profile.actionKey, host.world),
+                deferPublish = batchMulti,
+            )
+            when (res) {
+                is ActionResult.Accepted -> {
+                    acceptedCount++
+                    lastAccepted = res
+                    if (remainingFunds != null) {
+                        remainingFunds -= upgradePrice
+                    }
+                }
+                is ActionResult.Rejected -> {
+                    if (firstRejected == null) firstRejected = res
+                    if (res.error.code == "insufficient-funds") {
+                        shortFundsCount++
+                        break
+                    }
+                }
+            }
+        }
+        if (batchMulti) {
+            host.publishFrameNow()
+        }
+        if (acceptedCount > 0 && shortFundsCount > 0) {
+            lastUpgradePartialShortFunds = true
+            host.updateFeedback("insufficient-funds", rejected = true)
+            return lastAccepted
+        }
+        if (acceptedCount > 0) {
+            host.updateFeedback("upgrade-queued", rejected = false)
+            return lastAccepted
+        }
+        return firstRejected
+    }
+
+    fun cancelUpgrade(actionKey: String, singleUnitOnly: Boolean = false): ActionResult? {
+        val profile = host.actionMenu.upgrades.map { it.profile }.firstOrNull { it.actionKey == actionKey } ?: return null
+        val sameTypeIds = selectedSameTypeUpgradeTargetIds(profile.actionKey)
+        if (singleUnitOnly || sameTypeIds.size <= 1) {
+            val uid = host.selectedId?.takeIf { it in sameTypeIds } ?: sameTypeIds.firstOrNull() ?: host.selectedId ?: return null
+            return host.submitAction(CancelUpgradeAction(host.nextActionId(), host.localPlayerId, uid, profile.actionKey, host.world))
+        }
+        val queuesByUnitId = host.observation.upgradeQueues.associateBy { it.unitId }
+        val queuedTargets = sameTypeIds.filter { uid ->
+            queuesByUnitId[uid]?.items?.any { it.actionKey == profile.actionKey } == true
+        }
+        val targets = queuedTargets.ifEmpty { listOf(sameTypeIds.first()) }
+        var lastAccepted: ActionResult? = null
+        var lastResult: ActionResult? = null
+        val batchMulti = targets.size > 1 && !host.evidence.capturesObservations
+        for (uid in targets) {
+            val res = host.submitAction(
+                CancelUpgradeAction(host.nextActionId(), host.localPlayerId, uid, profile.actionKey, host.world),
+                deferPublish = batchMulti,
+            )
+            lastResult = res
+            if (res is ActionResult.Accepted) lastAccepted = res
+        }
+        if (batchMulti) {
+            host.publishFrameNow()
+        }
+        return lastAccepted ?: lastResult
+    }
 
     fun canCancelConstruction(): Boolean {
         if (!host.isOpen) return false

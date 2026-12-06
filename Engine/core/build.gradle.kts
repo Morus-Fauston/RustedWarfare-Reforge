@@ -91,4 +91,7 @@ tasks.test {
         "repo.root",
         System.getProperty("repo.root") ?: repoRoot.absolutePath,
     )
+    System.getProperties().stringPropertyNames()
+        .filter { it.startsWith("eng.p026.") }
+        .forEach { key -> System.getProperty(key)?.let { systemProperty(key, it) } }
 }
