@@ -1,3 +1,9 @@
+v0.8.41 (2026-12-08 00:08)
+  体验优化: 完成世界战斗与爆炸 #1~#21 全部音效的 CC0 1.0 分层混音换装：逐条在线页核验 21 份 Freesound CC0 1.0 真实物理干声（归档私有 evidence/UI-P005-002/raw/，公开仓零原始大包污染），新建可复现确定性混音管线 Decompile/tools/build_cc0_sfx.py（配单测 test_build_cc0_sfx.py），结合物理瞬态/腔体质感层与干净低频 Sub/谐波层重制全部 21 份 44100 Hz 单声道 16-bit PCM WAV（851,524 字节，peak 0.76~0.90，|mean|<=0.000001，首尾采样全 0），经多轮亲耳听审消除电子滑哨与混浊拖尾
+  技术: 新建公开溯源台账 Engine/client/src/main/resources/sounds/THIRD_PARTY_AUDIO.md（完整登记 #1~#21 全部 CC0 1.0 来源、作者、规范 URL、核验日期、混音构成与 SHA-256），同步 PcBaseSoundResources.kt 哈希并将 ReforgeVersion.DISPLAY_VERSION 升至 v0.8.41；通过 2x 逐字节确定性核验、test_build_cc0_sfx.py（2/2）、全量无头 :client:test（830 项）/:pc:test（262 项）、双根 workspace_layout.py、主仓固定展示板预刷新及独立非作者代码/合规与 21/21 全量原生听觉盲审 APPROVE（0 Blocking）
+
+====
+
 v0.8.40 (2026-12-07 23:41)
   新增: 扩展客户端本地音效域至 #22~#36（全仓 36 事件，严守 Engine/core 零改动与 ADR-017 双域隔离）：新增 ui-tab-switch/ui-modal-open/ui-modal-close/ui-match-start/ui-match-victory/ui-match-defeat 6 项事件及对应过渡期 44100 Hz 单声道 16-bit PCM WAV 并统一全仓 36 份内建 WAV 至 44100 Hz（pc-original-resources-profile.json 保持 30 条原样）；将 ClientUiAudioRouter 提升至 BootstrapScreen 宿主全生命周期常驻共享并贯通外部包部分覆盖下 #31~#36 逐事件静默回退至 BundledUiSoundCache；完成局外全屏幕/标准控件/三类弹窗与局内菜单/消息历史/观战视角/全局建造面板及 MatchSettlementOverlay 上升沿单次结算音频接线（人类胜/败/淘汰与全 AI 观战中立分流），严格落实现场零 hover 发声、文本输入零发声、音量滑块连续拖拽零发声且松手/离散点击 180ms 节流试听及隐藏桥接/程序化同步零误播三项红线
   技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.40；新增 UiP005001AudioContractAndWiringTest（登记入 platform-basics.json）与 WeightedSoundPackCompositionTest 外部包回退断言，同步 9 处既有 36 音效 / 44100 Hz 契约测试；通过全量无头 :client:test（830 项）/:pc:test（262 项）及返修复测、双根 workspace_layout.py 与独立非作者代码整审定向复核 APPROVE（0 Blocking）

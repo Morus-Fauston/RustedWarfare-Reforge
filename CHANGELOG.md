@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.8.41 (2026-12-08 00:08)
+
+### 体验优化
+
+- **世界战斗与爆炸 `#1~#21` 全部音效完成 `CC0 1.0` 分层混音换装**：
+  - 严格锁定 Freesound `CC0 1.0 Universal` 逐条在线页核验白名单，采集 21 份真实物理军火、火箭推进、重炮/机枪/高炮、爆炸坍塌、高压电火花与甲壳脆裂干声（仅归档于私有 `evidence/UI-P005-002/raw/`，公开仓零原始大包污染）；
+  - 新建确定性分层混音构建器 `Decompile/tools/build_cc0_sfx.py`（配单测 `test_build_cc0_sfx.py`），通过「`CC0` 物理瞬态/腔体质感层 + 纯代码生成干净低频 Sub/谐波层」与 RBJ 二阶滤波、紧致防齐射混浊包络、去直流偏置与首尾余弦微淡入淡出，逐字节确定性重制全部 `#1~#21`（`tank-fire`、`naval-main-fire`、`naval-missile-fire`、`nuke-launch`、`nuke-explode`、`cannon-fire`、`gun-fire`、`autocannon-fire`、`heavy-autocannon-fire`、`flak-cannon-fire`、`missile-hit`、`plasma-fire`、`heavy-plasma-fire`、`lightning-burst`、`laser-deflect-charge`、`point-defense-intercept`、`unit-explode`、`unit-explode-small`、`building-explode`、`bug-die`、`bug-attack`）为 Canonical 44 字节头部 `44100 Hz` 单声道 16-bit PCM WAV（`851,524` 字节，`peak ∈ [0.76, 0.90]`，`|mean| <= 0.000001`，首尾采样全 `0`），经亲耳多轮听审消除电子滑哨与白噪吹风感。
+
+### 技术
+
+- 新建公开合规溯源台账 `Engine/client/src/main/resources/sounds/THIRD_PARTY_AUDIO.md`（完整登记 `#1~#21` 全部 21 条外部 `CC0 1.0` 采样标题、作者、规范详情页 URL、核验日期、混音构成与成品 SHA-256），同步更新 `PcBaseSoundResources.kt` 全量哈希并将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言升至 `v0.8.41`；
+- 验证与审阅：`Engine/core` 零改动、双根 `workspace_layout.py` 全绿、`test_build_cc0_sfx.py`（2/2）与 2× 逐字节确定性复现通过、全量无头 `:client:test`（830 项）与 `:pc:test`（262 项）全绿、维护者固定展示板 `TestLab/local/showcase/index.html` 已原地预刷新，独立全新上下文非作者代码/合规与 21/21 全量原生听觉盲审 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.8.40 (2026-12-07 23:41)
 
 ### 新增
