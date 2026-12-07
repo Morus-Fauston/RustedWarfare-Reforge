@@ -1,10 +1,10 @@
 # Third-Party Audio Provenance (CC0 1.0 Public Domain)
 
-本文件记录 `RustedWarfare-Reforge` 内置自由音效库（`Engine/client/src/main/resources/sounds/*.wav`）所采用的全部外部音频底材来源、作者、原始链接、`CC0 1.0 Universal` 许可证核验日期、可复现混音构成与最终成品 WAV 的 SHA-256 校验值。
+本文件记录 `RustedWarfare-Reforge` 内置自由音效库（`Engine/client/src/main/resources/sounds/*.wav`，全量 36 项）所采用的全部外部音频底材来源、作者、原始链接、`CC0 1.0 Universal` 许可证核验日期、可复现混音构成与最终成品 WAV 的 SHA-256 校验值。
 
-- **合规红线**：本项目内置音效仅使用经逐条在线页面核验的 **`CC0 1.0 Universal`（公有领域奉献）** 采样及项目自有确定性 DSP 代码合成层；不含任何 `CC-BY`、`CC-BY-SA`、`CC-BY-NC` 或专有商业素材。
-- **构建与复现**：所有成品 WAV 均由 `Decompile/tools/build_cc0_sfx.py` 确定性编译为 Canonical 44 字节头部 `44100 Hz` 单声道 `16-bit PCM WAV`（满足 `0.35 <= peak <= 0.92`、`|mean| < 0.002` 及首尾归零防咔哒不变式）。
-- **分批状态**：`#1 ~ #21` 世界战斗与爆炸音效已于 `UI-P005-002` 完成 `CC0` 换装与逐条核验；`#22 ~ #36` 战术指令与界面音效将于 `UI-P005-003` 续接补全。
+- **合规红线**：本项目内置 36 份音效仅使用经逐条在线详情页核验的 **`CC0 1.0 Universal`（公有领域奉献）** 采样及项目自有确定性 DSP 代码合成层；不含任何 `CC-BY`、`CC-BY-SA`、`CC-BY-NC` 或专有商业素材。
+- **构建与复现**：所有 36 份成品 WAV 均由 `Decompile/tools/build_cc0_sfx.py` 确定性编译为 Canonical 44 字节头部 `44100 Hz` 单声道 `16-bit PCM WAV`（满足 `0.35 <= peak <= 0.92`、`|mean| < 0.002`、首尾采样 `|sample| <= 4` 防咔哒及总打包体积 `<= 2.0 MiB` 硬门禁）。
+- **收口状态**：全量 36 项（`#1 ~ #21` 世界战斗与爆炸 + `#22 ~ #36` 战术指令、全域界面与终局结算）均已完成 `CC0 1.0` 分层混音换装与逐条核验。
 
 ## 一、世界战斗与爆炸音效（`#1 ~ #21`）
 
@@ -32,28 +32,63 @@
 | 20 | `reforge:events/bug-die` | `bug-die.wav` | Crack and Crunch by Aurelon (`fs:422623`, by `Aurelon`, https://freesound.org/people/Aurelon/sounds/422623/)<br>Crack_of_branch_2.wav by deleted_user_2104797 (`fs:144945`, by `deleted_user_2104797`, https://freesound.org/people/deleted_user_2104797/sounds/144945/) | CC0 1.0 (`2026-12-07`) | Chitin carapace fracture & crunch (fs:422623 + pitched fs:144945) + dampened 150->48 Hz organic thump | `fe7a9d02c29fc64d4dfbc0556e29180eb6c8f027e8fc99807a123b8553b7f62f` |
 | 21 | `reforge:events/bug-attack` | `bug-attack.wav` | Crack_of_branch_2.wav by deleted_user_2104797 (`fs:144945`, by `deleted_user_2104797`, https://freesound.org/people/deleted_user_2104797/sounds/144945/)<br>Crack and Crunch by Aurelon (`fs:422623`, by `Aurelon`, https://freesound.org/people/Aurelon/sounds/422623/) | CC0 1.0 (`2026-12-07`) | Crisp chitin mandible snap (fs:144945 pitched 1.22x) + high-freq carapace scrape (fs:422623) + quick impact thump | `0a2c597b32a11b57adf649c602e12c4900a394ed2cd687d182269cef1fa656f2` |
 
-## 二、外部原始采样唯一汇总清单（21 条 Freesound `CC0 1.0`）
+## 二、客户端本地战术指令、全域界面与终局结算音效（`#22 ~ #36`）
 
-| Freesound ID | 原始标题 | 上传者 | 原始详情页 | 许可证 | 核验日期 |
-| --- | --- | --- | --- | --- | --- |
-| `fs:441373` | Heavy Artillery Shot by LilMati | `LilMati` | https://freesound.org/people/LilMati/sounds/441373/ | CC0 1.0 Universal | `2026-12-07` |
-| `fs:127845` | Tank fire Mixed.wav by GaryQ | `GaryQ` | https://freesound.org/people/GaryQ/sounds/127845/ | CC0 1.0 Universal | `2026-12-07` |
-| `fs:448002` | cannon.mp3 by Kneeling | `Kneeling` | https://freesound.org/people/Kneeling/sounds/448002/ | CC0 1.0 Universal | `2026-12-07` |
-| `fs:521377` | Rocket Launch by Jarusca | `Jarusca` | https://freesound.org/people/Jarusca/sounds/521377/ | CC0 1.0 Universal | `2026-12-07` |
-| `fs:184274` | Launching Anti-Tank Missiles.flac by qubodup | `qubodup` | https://freesound.org/people/qubodup/sounds/184274/ | CC0 1.0 Universal | `2026-12-07` |
-| `fs:366088` | Huge Explosion Part 2 - Impact by bevibeldesign | `bevibeldesign` | https://freesound.org/people/bevibeldesign/sounds/366088/ | CC0 1.0 Universal | `2026-12-07` |
-| `fs:760509` | Astronomical Explosion by SamsterBirdies | `SamsterBirdies` | https://freesound.org/people/SamsterBirdies/sounds/760509/ | CC0 1.0 Universal | `2026-12-07` |
-| `fs:46655` | carbine single.wav by cognito perceptu | `cognito perceptu` | https://freesound.org/people/cognito%20perceptu/sounds/46655/ | CC0 1.0 Universal | `2026-12-07` |
-| `fs:632821` | Gunshot.wav by Cloud-10 | `Cloud-10` | https://freesound.org/people/Cloud-10/sounds/632821/ | CC0 1.0 Universal | `2026-12-07` |
-| `fs:854186` | Autocannon Three Shot Burst by qubodup | `qubodup` | https://freesound.org/people/qubodup/sounds/854186/ | CC0 1.0 Universal | `2026-12-07` |
-| `fs:609587` | Grenade Explosion SFX (medium-sized, meaty, realistic) by unfa | `unfa` | https://freesound.org/people/unfa/sounds/609587/ | CC0 1.0 Universal | `2026-12-07` |
-| `fs:182429` | Explosion by qubodup | `qubodup` | https://freesound.org/people/qubodup/sounds/182429/ | CC0 1.0 Universal | `2026-12-07` |
-| `fs:703247` | Big falling debris (crash) by xkeril | `xkeril` | https://freesound.org/people/xkeril/sounds/703247/ | CC0 1.0 Universal | `2026-12-07` |
-| `fs:703248` | Fall debris (crash) by xkeril | `xkeril` | https://freesound.org/people/xkeril/sounds/703248/ | CC0 1.0 Universal | `2026-12-07` |
-| `fs:752035` | Bullet-scifi by Bachsambora | `Bachsambora` | https://freesound.org/people/Bachsambora/sounds/752035/ | CC0 1.0 Universal | `2026-12-07` |
-| `fs:151243` | Charged laser by LegoLunatic | `LegoLunatic` | https://freesound.org/people/LegoLunatic/sounds/151243/ | CC0 1.0 Universal | `2026-12-07` |
-| `fs:351807` | Laser Charging by plasterbrain | `plasterbrain` | https://freesound.org/people/plasterbrain/sounds/351807/ | CC0 1.0 Universal | `2026-12-07` |
-| `fs:512471` | Electric zap.wav by michael_grinnell | `michael_grinnell` | https://freesound.org/people/michael_grinnell/sounds/512471/ | CC0 1.0 Universal | `2026-12-07` |
-| `fs:189630` | Spark by elliott.klein | `elliott.klein` | https://freesound.org/people/elliott.klein/sounds/189630/ | CC0 1.0 Universal | `2026-12-07` |
-| `fs:422623` | Crack and Crunch by Aurelon | `Aurelon` | https://freesound.org/people/Aurelon/sounds/422623/ | CC0 1.0 Universal | `2026-12-07` |
-| `fs:144945` | Crack_of_branch_2.wav by deleted_user_2104797 | `deleted_user_2104797` | https://freesound.org/people/deleted_user_2104797/sounds/144945/ | CC0 1.0 Universal | `2026-12-07` |
+| # | 事件 ID (`reforge:events/*`) | 内置文件名 | 所用 `CC0 1.0` 原始采样（标题 / 作者 / 原始链接） | 许可证与核验日期 | 混音构成摘要 | 成品 SHA-256 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 22 | `reforge:events/order-move` | `order-move.wav` | Suction hood button by TiesWijnen (`fs:456032`, by `TiesWijnen`, https://freesound.org/people/TiesWijnen/sounds/456032/)<br>Walkie Talkie - Roger Beep by bruce965 (`fs:321906`, by `bruce965`, https://freesound.org/people/bruce965/sounds/321906/) | CC0 1.0 (`2026-12-08`) | Tactile PTT micro-click (fs:456032) + clean tactical radio double-tap confirm (fs:321906) | `4aa7bfa907364dc9be2b48e87c7d59675a3875ec6af1a407de4cff7d25f78e36` |
+| 23 | `reforge:events/order-attack` | `order-attack.wav` | Switch Flip #1 by IanStarGem (`fs:278205`, by `IanStarGem`, https://freesound.org/people/IanStarGem/sounds/278205/)<br>Walkie Talkie famous beep by SEF7 (`fs:701326`, by `SEF7`, https://freesound.org/people/SEF7/sounds/701326/) | CC0 1.0 (`2026-12-08`) | Military toggle lock (fs:278205) + Cobra radio fire-control chirp A (fs:701326) + tight lock punch | `10475dd9c7d81b12432edff72b4578e5894758202344da2f51fe65b302031837` |
+| 24 | `reforge:events/order-attack-alt` | `order-attack-alt.wav` | Metallic_Click by BlondPanda (`fs:778444`, by `BlondPanda`, https://freesound.org/people/BlondPanda/sounds/778444/)<br>Walkie Talkie famous beep by SEF7 (`fs:701326`, by `SEF7`, https://freesound.org/people/SEF7/sounds/701326/) | CC0 1.0 (`2026-12-08`) | Metallic detent click (fs:778444) + pitch-varied Cobra radio lock chirp B (fs:701326 pitched 0.89x) | `ea1c16c1e60e8dd1d6727511b4b66b38fa0f24f7c3c98b3b2e70ad2f96c7d32b` |
+| 25 | `reforge:events/ui-click` | `ui-click.wav` | Suction hood button by TiesWijnen (`fs:456032`, by `TiesWijnen`, https://freesound.org/people/TiesWijnen/sounds/456032/)<br>Switch Flip #1 by IanStarGem (`fs:278205`, by `IanStarGem`, https://freesound.org/people/IanStarGem/sounds/278205/) | CC0 1.0 (`2026-12-08`) | Precision micro-switch click (fs:456032 softened 3.5-5kHz) + subtle warm chassis body (fs:278205) | `943daf80878c7bf6daf80b14a6c3a50ac4141552edda6929084b131c41836eb8` |
+| 26 | `reforge:events/ui-queue-add` | `ui-queue-add.wav` | Switch Flip #1 by IanStarGem (`fs:278205`, by `IanStarGem`, https://freesound.org/people/IanStarGem/sounds/278205/)<br>Walkie Talkie - Roger Beep by bruce965 (`fs:321906`, by `bruce965`, https://freesound.org/people/bruce965/sounds/321906/) | CC0 1.0 (`2026-12-08`) | Micro-mechanical snap-in (fs:278205) + soft upward fifth confirmation cue (fs:321906 + warm D5->A5) | `fd55f3b3f012974b6ccc603c860e161fde376a89a0bbf111324169bca397e798` |
+| 27 | `reforge:events/ui-queue-remove` | `ui-queue-remove.wav` | Metallic_Click by BlondPanda (`fs:778444`, by `BlondPanda`, https://freesound.org/people/BlondPanda/sounds/778444/)<br>Metallic latch release.wav by Crinkem (`fs:481789`, by `Crinkem`, https://freesound.org/people/Crinkem/sounds/481789/) | CC0 1.0 (`2026-12-08`) | Metallic detent release (fs:778444 + fs:481789) + soft downward fifth cancel tone (F#5->B4) | `16a4863023e1cc22002c90290b44123bb572dbe62f3c4bc01d474acbac371390` |
+| 28 | `reforge:events/ui-error` | `ui-error.wav` | 000101_0579S3 079-081 004-044.wav by Gerent (`fs:669142`, by `Gerent`, https://freesound.org/people/Gerent/sounds/669142/)<br>Mechanical switch (latch) 02 by xkeril (`fs:815493`, by `xkeril`, https://freesound.org/people/xkeril/sounds/815493/) | CC0 1.0 (`2026-12-08`) | Restrained low dual-thud mechanical block (double-tapped LPF fs:669142 + fs:815493) + muted 205/162 Hz low pulse | `19dcc612b0664fcfac51217ae52e398e19508e7222df5af55637c03506812f80` |
+| 29 | `reforge:events/alert-warning` | `alert-warning.wav` | walkie_talkie_beep.wav by 3questionmarks (`fs:612722`, by `3questionmarks`, https://freesound.org/people/3questionmarks/sounds/612722/)<br>One hit (sonar inspired) by xkeril (`fs:736851`, by `xkeril`, https://freesound.org/people/xkeril/sounds/736851/) | CC0 1.0 (`2026-12-08`) | Tactical radio squelch onset (fs:612722) + metallic sonar accent (fs:736851) + dual-pulse 620/930 Hz radar alert | `0798a6918363bfc9375a0ece44dfa165eda8566217f931717aada11b2507896d` |
+| 30 | `reforge:events/ui-message` | `ui-message.wav` | Roger_beep_rus by stano458 (`fs:842282`, by `stano458`, https://freesound.org/people/stano458/sounds/842282/)<br>walkie_talkie_beep.wav by 3questionmarks (`fs:612722`, by `3questionmarks`, https://freesound.org/people/3questionmarks/sounds/612722/) | CC0 1.0 (`2026-12-08`) | Clean military teletype radio tone (fs:842282 pitched 1.18x) + subtle radio squelch texture (fs:612722) | `cd9d9fe8017c329530f4530175ff5f4da4448906d63e782a1e29dfed27e29ee9` |
+| 31 | `reforge:events/ui-tab-switch` | `ui-tab-switch.wav` | button click by rydra_wong (`fs:622060`, by `rydra_wong`, https://freesound.org/people/rydra_wong/sounds/622060/) | CC0 1.0 (`2026-12-08`) | Ultra-light precision rotary/toggle micro-tick (fs:622060 LPF 4.6kHz, softer & shorter than ui-click) | `ba8e64803979f3728efb7693f1244e21293ff8d46f51a4b856326806a0837993` |
+| 32 | `reforge:events/ui-modal-open` | `ui-modal-open.wav` | Metallic latch release.wav by Crinkem (`fs:481789`, by `Crinkem`, https://freesound.org/people/Crinkem/sounds/481789/)<br>Switch Flip #1 by IanStarGem (`fs:278205`, by `IanStarGem`, https://freesound.org/people/IanStarGem/sounds/278205/) | CC0 1.0 (`2026-12-08`) | Precision metallic hatch unlock slide (fs:481789 pitched 1.15x + fs:278205) + light upward panel resonance | `de8ec740cedc160b63a8982694eb8f69f29a3bb9209ca02417da8ffd634725fb` |
+| 33 | `reforge:events/ui-modal-close` | `ui-modal-close.wav` | Mechanical switch (latch) 02 by xkeril (`fs:815493`, by `xkeril`, https://freesound.org/people/xkeril/sounds/815493/)<br>Metallic latch release.wav by Crinkem (`fs:481789`, by `Crinkem`, https://freesound.org/people/Crinkem/sounds/481789/) | CC0 1.0 (`2026-12-08`) | Solid tactical panel latch shut (fs:815493 pitched 1.18x + fs:481789) + damped downward close thud | `d8b955ba3a7c6ece6b4d05cc4c362c75e68ac03e062d73567f90196cc9aa0c9d` |
+| 34 | `reforge:events/ui-match-start` | `ui-match-start.wav` | Lock - strong door by Vrymaa (`fs:734641`, by `Vrymaa`, https://freesound.org/people/Vrymaa/sounds/734641/)<br>Mechanical switch (latch) 02 by xkeril (`fs:815493`, by `xkeril`, https://freesound.org/people/xkeril/sounds/815493/)<br>Walkie Talkie - Roger Beep by bruce965 (`fs:321906`, by `bruce965`, https://freesound.org/people/bruce965/sounds/321906/) | CC0 1.0 (`2026-12-08`) | Heavy armored bolt lock (fs:734641 + fs:815493) + tactical radio ready confirm (fs:321906) + chest lock sub | `65270225cb990396f98a6bacd551c02b0f2a72621b7611a26c044fac92d19094` |
+| 35 | `reforge:events/ui-match-victory` | `ui-match-victory.wav` | One hit (sonar inspired) by xkeril (`fs:736851`, by `xkeril`, https://freesound.org/people/xkeril/sounds/736851/)<br>Mechanical switch (latch) 02 by xkeril (`fs:815493`, by `xkeril`, https://freesound.org/people/xkeril/sounds/815493/) | CC0 1.0 (`2026-12-08`) | Austere modern military metallic sonar triumph resonance (fs:736851 + fs:815493 latch) + restrained D4/A4/D5 shimmer | `d297f781ab1f824a7f629491017477954747581321090e468f2c2c0c846e3c25` |
+| 36 | `reforge:events/ui-match-defeat` | `ui-match-defeat.wav` | Machine Shutdown by PatrickLieberkind (`fs:207321`, by `PatrickLieberkind`, https://freesound.org/people/PatrickLieberkind/sounds/207321/)<br>sci fi device powers down by squidge316 (`fs:443465`, by `squidge316`, https://freesound.org/people/squidge316/sounds/443465/) | CC0 1.0 (`2026-12-08`) | Industrial reactor spin-down (fs:207321 pitched 2.15x) + tactical terminal power-off (fs:443465) + 165->44 Hz drop | `34ac7f5caa1d21f65ff27dd930e89a8f6ab863bb07fce85be6011a6b5aa269be` |
+
+## 三、外部原始采样唯一汇总清单（36 条 Freesound `CC0 1.0`）
+
+| Freesound ID | 批次 | 原始标题 | 上传者 | 原始详情页 | 许可证 | 核验日期 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `fs:441373` | `UI-P005-002` | Heavy Artillery Shot by LilMati | `LilMati` | https://freesound.org/people/LilMati/sounds/441373/ | CC0 1.0 Universal | `2026-12-07` |
+| `fs:127845` | `UI-P005-002` | Tank fire Mixed.wav by GaryQ | `GaryQ` | https://freesound.org/people/GaryQ/sounds/127845/ | CC0 1.0 Universal | `2026-12-07` |
+| `fs:448002` | `UI-P005-002` | cannon.mp3 by Kneeling | `Kneeling` | https://freesound.org/people/Kneeling/sounds/448002/ | CC0 1.0 Universal | `2026-12-07` |
+| `fs:521377` | `UI-P005-002` | Rocket Launch by Jarusca | `Jarusca` | https://freesound.org/people/Jarusca/sounds/521377/ | CC0 1.0 Universal | `2026-12-07` |
+| `fs:184274` | `UI-P005-002` | Launching Anti-Tank Missiles.flac by qubodup | `qubodup` | https://freesound.org/people/qubodup/sounds/184274/ | CC0 1.0 Universal | `2026-12-07` |
+| `fs:366088` | `UI-P005-002` | Huge Explosion Part 2 - Impact by bevibeldesign | `bevibeldesign` | https://freesound.org/people/bevibeldesign/sounds/366088/ | CC0 1.0 Universal | `2026-12-07` |
+| `fs:760509` | `UI-P005-002` | Astronomical Explosion by SamsterBirdies | `SamsterBirdies` | https://freesound.org/people/SamsterBirdies/sounds/760509/ | CC0 1.0 Universal | `2026-12-07` |
+| `fs:46655` | `UI-P005-002` | carbine single.wav by cognito perceptu | `cognito perceptu` | https://freesound.org/people/cognito%20perceptu/sounds/46655/ | CC0 1.0 Universal | `2026-12-07` |
+| `fs:632821` | `UI-P005-002` | Gunshot.wav by Cloud-10 | `Cloud-10` | https://freesound.org/people/Cloud-10/sounds/632821/ | CC0 1.0 Universal | `2026-12-07` |
+| `fs:854186` | `UI-P005-002` | Autocannon Three Shot Burst by qubodup | `qubodup` | https://freesound.org/people/qubodup/sounds/854186/ | CC0 1.0 Universal | `2026-12-07` |
+| `fs:609587` | `UI-P005-002` | Grenade Explosion SFX (medium-sized, meaty, realistic) by unfa | `unfa` | https://freesound.org/people/unfa/sounds/609587/ | CC0 1.0 Universal | `2026-12-07` |
+| `fs:182429` | `UI-P005-002` | Explosion by qubodup | `qubodup` | https://freesound.org/people/qubodup/sounds/182429/ | CC0 1.0 Universal | `2026-12-07` |
+| `fs:703247` | `UI-P005-002` | Big falling debris (crash) by xkeril | `xkeril` | https://freesound.org/people/xkeril/sounds/703247/ | CC0 1.0 Universal | `2026-12-07` |
+| `fs:703248` | `UI-P005-002` | Fall debris (crash) by xkeril | `xkeril` | https://freesound.org/people/xkeril/sounds/703248/ | CC0 1.0 Universal | `2026-12-07` |
+| `fs:752035` | `UI-P005-002` | Bullet-scifi by Bachsambora | `Bachsambora` | https://freesound.org/people/Bachsambora/sounds/752035/ | CC0 1.0 Universal | `2026-12-07` |
+| `fs:151243` | `UI-P005-002` | Charged laser by LegoLunatic | `LegoLunatic` | https://freesound.org/people/LegoLunatic/sounds/151243/ | CC0 1.0 Universal | `2026-12-07` |
+| `fs:351807` | `UI-P005-002` | Laser Charging by plasterbrain | `plasterbrain` | https://freesound.org/people/plasterbrain/sounds/351807/ | CC0 1.0 Universal | `2026-12-07` |
+| `fs:512471` | `UI-P005-002` | Electric zap.wav by michael_grinnell | `michael_grinnell` | https://freesound.org/people/michael_grinnell/sounds/512471/ | CC0 1.0 Universal | `2026-12-07` |
+| `fs:189630` | `UI-P005-002` | Spark by elliott.klein | `elliott.klein` | https://freesound.org/people/elliott.klein/sounds/189630/ | CC0 1.0 Universal | `2026-12-07` |
+| `fs:422623` | `UI-P005-002` | Crack and Crunch by Aurelon | `Aurelon` | https://freesound.org/people/Aurelon/sounds/422623/ | CC0 1.0 Universal | `2026-12-07` |
+| `fs:144945` | `UI-P005-002` | Crack_of_branch_2.wav by deleted_user_2104797 | `deleted_user_2104797` | https://freesound.org/people/deleted_user_2104797/sounds/144945/ | CC0 1.0 Universal | `2026-12-07` |
+| `fs:456032` | `UI-P005-003` | Suction hood button by TiesWijnen | `TiesWijnen` | https://freesound.org/people/TiesWijnen/sounds/456032/ | CC0 1.0 Universal | `2026-12-08` |
+| `fs:622060` | `UI-P005-003` | button click by rydra_wong | `rydra_wong` | https://freesound.org/people/rydra_wong/sounds/622060/ | CC0 1.0 Universal | `2026-12-08` |
+| `fs:278205` | `UI-P005-003` | Switch Flip #1 by IanStarGem | `IanStarGem` | https://freesound.org/people/IanStarGem/sounds/278205/ | CC0 1.0 Universal | `2026-12-08` |
+| `fs:778444` | `UI-P005-003` | Metallic_Click by BlondPanda | `BlondPanda` | https://freesound.org/people/BlondPanda/sounds/778444/ | CC0 1.0 Universal | `2026-12-08` |
+| `fs:481789` | `UI-P005-003` | Metallic latch release.wav by Crinkem | `Crinkem` | https://freesound.org/people/Crinkem/sounds/481789/ | CC0 1.0 Universal | `2026-12-08` |
+| `fs:815493` | `UI-P005-003` | Mechanical switch (latch) 02 by xkeril | `xkeril` | https://freesound.org/people/xkeril/sounds/815493/ | CC0 1.0 Universal | `2026-12-08` |
+| `fs:734641` | `UI-P005-003` | Lock - strong door by Vrymaa | `Vrymaa` | https://freesound.org/people/Vrymaa/sounds/734641/ | CC0 1.0 Universal | `2026-12-08` |
+| `fs:669142` | `UI-P005-003` | 000101_0579S3 079-081 004-044.wav by Gerent | `Gerent` | https://freesound.org/people/Gerent/sounds/669142/ | CC0 1.0 Universal | `2026-12-08` |
+| `fs:321906` | `UI-P005-003` | Walkie Talkie - Roger Beep by bruce965 | `bruce965` | https://freesound.org/people/bruce965/sounds/321906/ | CC0 1.0 Universal | `2026-12-08` |
+| `fs:701326` | `UI-P005-003` | Walkie Talkie famous beep by SEF7 | `SEF7` | https://freesound.org/people/SEF7/sounds/701326/ | CC0 1.0 Universal | `2026-12-08` |
+| `fs:612722` | `UI-P005-003` | walkie_talkie_beep.wav by 3questionmarks | `3questionmarks` | https://freesound.org/people/3questionmarks/sounds/612722/ | CC0 1.0 Universal | `2026-12-08` |
+| `fs:842282` | `UI-P005-003` | Roger_beep_rus by stano458 | `stano458` | https://freesound.org/people/stano458/sounds/842282/ | CC0 1.0 Universal | `2026-12-08` |
+| `fs:736851` | `UI-P005-003` | One hit (sonar inspired) by xkeril | `xkeril` | https://freesound.org/people/xkeril/sounds/736851/ | CC0 1.0 Universal | `2026-12-08` |
+| `fs:207321` | `UI-P005-003` | Machine Shutdown by PatrickLieberkind | `PatrickLieberkind` | https://freesound.org/people/PatrickLieberkind/sounds/207321/ | CC0 1.0 Universal | `2026-12-08` |
+| `fs:443465` | `UI-P005-003` | sci fi device powers down by squidge316 | `squidge316` | https://freesound.org/people/squidge316/sounds/443465/ | CC0 1.0 Universal | `2026-12-08` |

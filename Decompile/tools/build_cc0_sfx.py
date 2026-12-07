@@ -160,7 +160,86 @@ WORLD_CUE_SPECS: Tuple[CueSpec, ...] = (
     ),
 )
 
-ALL_CUE_SPECS: Tuple[CueSpec, ...] = WORLD_CUE_SPECS
+# Formal UI-P005 §3.1(2) client-local UI, command, alert & settlement specifications (#22 ~ #36)
+UI_CUE_SPECS: Tuple[CueSpec, ...] = (
+    CueSpec(
+        22, "reforge:events/order-move", "order-move.wav", "ui", 70, 105, 0.66, 2.0, 8.0,
+        ("fs:456032", "fs:321906"),
+        "Tactile PTT micro-click (fs:456032) + clean tactical radio double-tap confirm (fs:321906)",
+    ),
+    CueSpec(
+        23, "reforge:events/order-attack", "order-attack.wav", "ui", 85, 125, 0.72, 2.0, 9.0,
+        ("fs:278205", "fs:701326"),
+        "Military toggle lock (fs:278205) + Cobra radio fire-control chirp A (fs:701326) + tight lock punch",
+    ),
+    CueSpec(
+        24, "reforge:events/order-attack-alt", "order-attack-alt.wav", "ui", 90, 130, 0.72, 2.0, 9.0,
+        ("fs:778444", "fs:701326"),
+        "Metallic detent click (fs:778444) + pitch-varied Cobra radio lock chirp B (fs:701326 pitched 0.89x)",
+    ),
+    CueSpec(
+        25, "reforge:events/ui-click", "ui-click.wav", "ui", 30, 48, 0.58, 2.0, 6.0,
+        ("fs:456032", "fs:278205"),
+        "Precision micro-switch click (fs:456032 softened 3.5-5kHz) + subtle warm chassis body (fs:278205)",
+    ),
+    CueSpec(
+        26, "reforge:events/ui-queue-add", "ui-queue-add.wav", "ui", 55, 80, 0.64, 2.0, 8.0,
+        ("fs:278205", "fs:321906"),
+        "Micro-mechanical snap-in (fs:278205) + soft upward fifth confirmation cue (fs:321906 + warm D5->A5)",
+    ),
+    CueSpec(
+        27, "reforge:events/ui-queue-remove", "ui-queue-remove.wav", "ui", 55, 80, 0.62, 2.0, 8.0,
+        ("fs:778444", "fs:481789"),
+        "Metallic detent release (fs:778444 + fs:481789) + soft downward fifth cancel tone (F#5->B4)",
+    ),
+    CueSpec(
+        28, "reforge:events/ui-error", "ui-error.wav", "ui", 130, 185, 0.70, 2.0, 10.0,
+        ("fs:669142", "fs:815493"),
+        "Restrained low dual-thud mechanical block (double-tapped LPF fs:669142 + fs:815493) + muted 205/162 Hz low pulse",
+    ),
+    CueSpec(
+        29, "reforge:events/alert-warning", "alert-warning.wav", "ui", 300, 420, 0.80, 3.0, 12.0,
+        ("fs:612722", "fs:736851"),
+        "Tactical radio squelch onset (fs:612722) + metallic sonar accent (fs:736851) + dual-pulse 620/930 Hz radar alert",
+    ),
+    CueSpec(
+        30, "reforge:events/ui-message", "ui-message.wav", "ui", 90, 135, 0.62, 2.0, 10.0,
+        ("fs:842282", "fs:612722"),
+        "Clean military teletype radio tone (fs:842282 pitched 1.18x) + subtle radio squelch texture (fs:612722)",
+    ),
+    CueSpec(
+        31, "reforge:events/ui-tab-switch", "ui-tab-switch.wav", "ui", 22, 36, 0.48, 2.0, 5.0,
+        ("fs:622060",),
+        "Ultra-light precision rotary/toggle micro-tick (fs:622060 LPF 4.6kHz, softer & shorter than ui-click)",
+    ),
+    CueSpec(
+        32, "reforge:events/ui-modal-open", "ui-modal-open.wav", "ui", 62, 95, 0.64, 2.0, 9.0,
+        ("fs:481789", "fs:278205"),
+        "Precision metallic hatch unlock slide (fs:481789 pitched 1.15x + fs:278205) + light upward panel resonance",
+    ),
+    CueSpec(
+        33, "reforge:events/ui-modal-close", "ui-modal-close.wav", "ui", 58, 90, 0.60, 2.0, 9.0,
+        ("fs:815493", "fs:481789"),
+        "Solid tactical panel latch shut (fs:815493 pitched 1.18x + fs:481789) + damped downward close thud",
+    ),
+    CueSpec(
+        34, "reforge:events/ui-match-start", "ui-match-start.wav", "ui", 240, 330, 0.78, 2.5, 12.0,
+        ("fs:734641", "fs:815493", "fs:321906"),
+        "Heavy armored bolt lock (fs:734641 + fs:815493) + tactical radio ready confirm (fs:321906) + chest lock sub",
+    ),
+    CueSpec(
+        35, "reforge:events/ui-match-victory", "ui-match-victory.wav", "ui", 560, 760, 0.82, 3.0, 15.0,
+        ("fs:736851", "fs:815493"),
+        "Austere modern military metallic sonar triumph resonance (fs:736851 + fs:815493 latch) + restrained D4/A4/D5 shimmer",
+    ),
+    CueSpec(
+        36, "reforge:events/ui-match-defeat", "ui-match-defeat.wav", "ui", 560, 760, 0.80, 3.0, 15.0,
+        ("fs:207321", "fs:443465"),
+        "Industrial reactor spin-down (fs:207321 pitched 2.15x) + tactical terminal power-off (fs:443465) + 165->44 Hz drop",
+    ),
+)
+
+ALL_CUE_SPECS: Tuple[CueSpec, ...] = WORLD_CUE_SPECS + UI_CUE_SPECS
 
 
 # ---------------------------------------------------------------------------
@@ -827,6 +906,256 @@ WORLD_BUILDERS: Dict[str, Callable[[RawSampleBank], np.ndarray]] = {
 
 
 # ---------------------------------------------------------------------------
+# Client-local UI, tactical command, alert & settlement recipes (#22 ~ #36)
+# ---------------------------------------------------------------------------
+
+def _tone_pip(dur_ms: float, freq_hz: float, harm2: float = 0.12, attack_ms: float = 3.0, tau_ms: float = 28.0) -> np.ndarray:
+    n = max(1, int(round(dur_ms * SAMPLE_RATE / 1000.0)))
+    t = np.arange(n, dtype=np.float64) / SAMPLE_RATE
+    t_ms = t * 1000.0
+    sig = np.sin(2.0 * math.pi * freq_hz * t) + harm2 * np.sin(4.0 * math.pi * freq_hz * t)
+    env = np.exp(-t_ms / max(2.0, tau_ms))
+    atk_n = max(1, int(round(attack_ms * SAMPLE_RATE / 1000.0)))
+    if atk_n > 1:
+        env[:atk_n] *= 0.5 * (1.0 - np.cos(math.pi * np.arange(atk_n, dtype=np.float64) / atk_n))
+    return lowpass(sig * env, 4200.0)
+
+
+def build_order_move(bank: RawSampleBank) -> np.ndarray:
+    dur = 86.0
+    out = _buf(dur)
+    click = bandpass(slice_ms(bank.get("fs:456032"), 178.0, 34.0, rate=1.08), 280.0, 4800.0) * exp_decay(int(round(34.0 * SAMPLE_RATE / 1000.0)), 14.0)
+    r1 = bandpass(slice_ms(bank.get("fs:321906"), 4.0, 36.0, rate=1.18), 650.0, 3600.0) * exp_decay(int(round(36.0 * SAMPLE_RATE / 1000.0)), 18.0)
+    r2 = bandpass(slice_ms(bank.get("fs:321906"), 4.0, 38.0, rate=1.32), 650.0, 3800.0) * exp_decay(int(round(38.0 * SAMPLE_RATE / 1000.0)), 19.0)
+    place(out, click, 0.0, 0.72)
+    place(out, r1, 6.0, 0.52)
+    place(out, r2, 42.0, 0.44)
+    return out
+
+
+def build_order_attack(bank: RawSampleBank) -> np.ndarray:
+    dur = 106.0
+    out = _buf(dur)
+    sw = bandpass(slice_ms(bank.get("fs:278205"), 28.0, 52.0, rate=1.05), 240.0, 5200.0) * exp_decay(int(round(52.0 * SAMPLE_RATE / 1000.0)), 22.0)
+    rad = bandpass(slice_ms(bank.get("fs:701326"), 8.0, 92.0, rate=1.12), 620.0, 4000.0) * exp_decay(int(round(92.0 * SAMPLE_RATE / 1000.0)), 44.0)
+    punch = synth_pitch_drop(46.0, 280.0, 138.0, 18.0, 18.0, harm2=0.10)
+    place(out, sw, 0.0, 0.80)
+    place(out, rad, 10.0, 0.56)
+    place(out, punch, 0.0, 0.42)
+    return out
+
+
+def build_order_attack_alt(bank: RawSampleBank) -> np.ndarray:
+    dur = 112.0
+    out = _buf(dur)
+    sw = bandpass(slice_ms(bank.get("fs:778444"), 148.0, 56.0, rate=1.0), 260.0, 4800.0) * exp_decay(int(round(56.0 * SAMPLE_RATE / 1000.0)), 24.0)
+    rad = bandpass(slice_ms(bank.get("fs:701326"), 8.0, 96.0, rate=0.89), 560.0, 3800.0) * exp_decay(int(round(96.0 * SAMPLE_RATE / 1000.0)), 48.0)
+    punch = synth_pitch_drop(50.0, 248.0, 122.0, 20.0, 20.0, harm2=0.12)
+    place(out, sw, 0.0, 0.80)
+    place(out, rad, 10.0, 0.58)
+    place(out, punch, 0.0, 0.44)
+    return out
+
+
+def build_ui_click(bank: RawSampleBank) -> np.ndarray:
+    dur = 38.0
+    out = _buf(dur)
+    # Crisp micro-switch click with gentle 3.5-5 kHz de-harshing for marathon clicking comfort
+    a = bandpass(slice_ms(bank.get("fs:456032"), 178.0, dur, rate=1.02), 220.0, 5200.0)
+    a = peaking_eq(a, 4000.0, -3.5, 1.2) * exp_decay(len(out), 15.0)
+    b = bandpass(slice_ms(bank.get("fs:278205"), 28.0, 30.0, rate=1.12), 180.0, 2600.0) * exp_decay(int(round(30.0 * SAMPLE_RATE / 1000.0)), 12.0)
+    place(out, a, 0.0, 0.88)
+    place(out, b, 0.0, 0.36)
+    return out
+
+
+def build_ui_queue_add(bank: RawSampleBank) -> np.ndarray:
+    dur = 68.0
+    out = _buf(dur)
+    snap = bandpass(slice_ms(bank.get("fs:278205"), 28.0, 42.0, rate=1.10), 240.0, 4800.0) * exp_decay(int(round(42.0 * SAMPLE_RATE / 1000.0)), 16.0)
+    rad = bandpass(slice_ms(bank.get("fs:321906"), 6.0, 46.0, rate=1.22), 700.0, 3500.0) * exp_decay(int(round(46.0 * SAMPLE_RATE / 1000.0)), 22.0)
+    p1 = _tone_pip(28.0, 587.33, harm2=0.08, attack_ms=2.5, tau_ms=18.0)
+    p2 = _tone_pip(36.0, 880.00, harm2=0.06, attack_ms=2.5, tau_ms=22.0)
+    place(out, snap, 0.0, 0.80)
+    place(out, rad, 14.0, 0.34)
+    place(out, p1, 6.0, 0.28)
+    place(out, p2, 30.0, 0.34)
+    return out
+
+
+def build_ui_queue_remove(bank: RawSampleBank) -> np.ndarray:
+    dur = 68.0
+    out = _buf(dur)
+    det = bandpass(slice_ms(bank.get("fs:778444"), 148.0, 44.0, rate=0.96), 220.0, 4400.0) * exp_decay(int(round(44.0 * SAMPLE_RATE / 1000.0)), 18.0)
+    rel = bandpass(slice_ms(bank.get("fs:481789"), 190.0, 44.0, rate=1.08), 260.0, 3800.0) * exp_decay(int(round(44.0 * SAMPLE_RATE / 1000.0)), 18.0)
+    p1 = _tone_pip(28.0, 740.00, harm2=0.08, attack_ms=2.5, tau_ms=16.0)
+    p2 = _tone_pip(36.0, 493.88, harm2=0.08, attack_ms=2.5, tau_ms=22.0)
+    place(out, det, 0.0, 0.74)
+    place(out, rel, 12.0, 0.44)
+    place(out, p1, 6.0, 0.24)
+    place(out, p2, 30.0, 0.32)
+    return out
+
+
+def build_ui_error(bank: RawSampleBank) -> np.ndarray:
+    dur = 156.0
+    out = _buf(dur)
+    # Restrained low mechanical dual-thud block (zero piercing square buzzer!)
+    th1 = bandpass(slice_ms(bank.get("fs:669142"), 725.0, 66.0, rate=0.92), 90.0, 1600.0) * exp_decay(int(round(66.0 * SAMPLE_RATE / 1000.0)), 28.0)
+    th2 = bandpass(slice_ms(bank.get("fs:669142"), 725.0, 74.0, rate=0.82), 80.0, 1400.0) * exp_decay(int(round(74.0 * SAMPLE_RATE / 1000.0)), 34.0)
+    latch = bandpass(slice_ms(bank.get("fs:815493"), 148.0, 42.0, rate=0.86), 140.0, 2200.0) * exp_decay(int(round(42.0 * SAMPLE_RATE / 1000.0)), 18.0)
+    t1 = lowpass(_tone_pip(62.0, 205.0, harm2=0.18, attack_ms=3.0, tau_ms=32.0), 680.0)
+    t2 = lowpass(_tone_pip(78.0, 162.0, harm2=0.18, attack_ms=3.0, tau_ms=42.0), 620.0)
+    place(out, th1, 0.0, 0.76)
+    place(out, latch, 0.0, 0.40)
+    place(out, t1, 4.0, 0.50)
+    place(out, th2, 74.0, 0.78)
+    place(out, t2, 76.0, 0.56)
+    return out
+
+
+def build_alert_warning(bank: RawSampleBank) -> np.ndarray:
+    dur = 360.0
+    out = _buf(dur)
+    # High-readability dual-pulse tactical radar warning (urgent yet non-piercing)
+    sq = bandpass(slice_ms(bank.get("fs:612722"), 685.0, 110.0, rate=1.0), 800.0, 3600.0) * exp_decay(int(round(110.0 * SAMPLE_RATE / 1000.0)), 45.0)
+    ping1 = bandpass(slice_ms(bank.get("fs:736851"), 0.0, 140.0, rate=1.75), 550.0, 3400.0) * exp_decay(int(round(140.0 * SAMPLE_RATE / 1000.0)), 58.0)
+    ping2 = bandpass(slice_ms(bank.get("fs:736851"), 0.0, 160.0, rate=1.88), 550.0, 3500.0) * exp_decay(int(round(160.0 * SAMPLE_RATE / 1000.0)), 68.0)
+    pulse1 = _tone_pip(135.0, 622.25, harm2=0.14, attack_ms=5.0, tau_ms=64.0) + 0.42 * _tone_pip(135.0, 932.33, harm2=0.06, attack_ms=5.0, tau_ms=58.0)
+    pulse2 = _tone_pip(155.0, 622.25, harm2=0.14, attack_ms=5.0, tau_ms=72.0) + 0.46 * _tone_pip(155.0, 932.33, harm2=0.06, attack_ms=5.0, tau_ms=64.0)
+    place(out, sq, 0.0, 0.34)
+    place(out, ping1, 4.0, 0.58)
+    place(out, pulse1, 4.0, 0.52)
+    place(out, ping2, 184.0, 0.62)
+    place(out, pulse2, 184.0, 0.58)
+    return out
+
+
+def build_ui_message(bank: RawSampleBank) -> np.ndarray:
+    dur = 112.0
+    out = _buf(dur)
+    # Clean military teletype / radio notification cue
+    rad = bandpass(slice_ms(bank.get("fs:842282"), 0.0, dur, rate=1.18), 620.0, 3700.0) * exp_decay(len(out), 58.0)
+    sq = bandpass(slice_ms(bank.get("fs:612722"), 685.0, 56.0, rate=1.12), 700.0, 3400.0) * exp_decay(int(round(56.0 * SAMPLE_RATE / 1000.0)), 22.0)
+    pip = _tone_pip(64.0, 698.46, harm2=0.06, attack_ms=4.0, tau_ms=34.0)
+    place(out, rad, 0.0, 0.72)
+    place(out, sq, 0.0, 0.32)
+    place(out, pip, 26.0, 0.28)
+    return out
+
+
+def build_ui_tab_switch(bank: RawSampleBank) -> np.ndarray:
+    dur = 28.0
+    out = _buf(dur)
+    # Ultra-light, short precision rotary/toggle tick (softer & shorter than ui-click)
+    tick = bandpass(slice_ms(bank.get("fs:622060"), 178.0, dur, rate=1.12), 260.0, 4600.0)
+    tick = peaking_eq(tick, 3800.0, -4.0, 1.2) * exp_decay(len(out), 10.5)
+    place(out, tick, 0.0, 0.90)
+    return out
+
+
+def build_ui_modal_open(bank: RawSampleBank) -> np.ndarray:
+    dur = 78.0
+    out = _buf(dur)
+    # Precision Sony PCM-A10 metallic hatch unlock slide + gentle upward mechanical cue
+    latch = bandpass(slice_ms(bank.get("fs:481789"), 158.0, dur, rate=1.16), 240.0, 5400.0) * exp_decay(len(out), 36.0)
+    sw = bandpass(slice_ms(bank.get("fs:278205"), 28.0, 42.0, rate=1.22), 300.0, 4200.0) * exp_decay(int(round(42.0 * SAMPLE_RATE / 1000.0)), 16.0)
+    rise = lowpass(synth_pitch_rise(68.0, 340.0, 520.0, harm2=0.08, attack_ms=6.0, release_ms=24.0), 2200.0)
+    place(out, latch, 0.0, 0.84)
+    place(out, sw, 0.0, 0.38)
+    place(out, rise, 8.0, 0.26)
+    return out
+
+
+def build_ui_modal_close(bank: RawSampleBank) -> np.ndarray:
+    dur = 72.0
+    out = _buf(dur)
+    # Solid tactical panel latch shut + damped downward settle
+    shut = bandpass(slice_ms(bank.get("fs:815493"), 146.0, dur, rate=1.18), 160.0, 4600.0) * exp_decay(len(out), 32.0)
+    latch = bandpass(slice_ms(bank.get("fs:481789"), 195.0, 46.0, rate=0.86), 200.0, 3600.0) * exp_decay(int(round(46.0 * SAMPLE_RATE / 1000.0)), 18.0)
+    drop = lowpass(synth_pitch_drop(60.0, 360.0, 210.0, 26.0, 24.0, harm2=0.08), 1600.0)
+    place(out, shut, 0.0, 0.84)
+    place(out, latch, 8.0, 0.42)
+    place(out, drop, 4.0, 0.28)
+    return out
+
+
+def build_ui_match_start(bank: RawSampleBank) -> np.ndarray:
+    dur = 285.0
+    out = _buf(dur)
+    # Heavy armored bolt lock + mechanical latch engage + tactical radio ready confirmation
+    bolt = highpass(slice_ms(bank.get("fs:734641"), 885.0, 175.0, rate=1.0), 80.0) * exp_decay(int(round(175.0 * SAMPLE_RATE / 1000.0)), 80.0)
+    latch = bandpass(slice_ms(bank.get("fs:815493"), 146.0, 95.0, rate=0.92), 180.0, 5200.0) * exp_decay(int(round(95.0 * SAMPLE_RATE / 1000.0)), 42.0)
+    rad = bandpass(slice_ms(bank.get("fs:321906"), 2.0, 130.0, rate=1.0), 650.0, 3800.0) * exp_decay(int(round(130.0 * SAMPLE_RATE / 1000.0)), 64.0)
+    sub = synth_pitch_drop(160.0, 148.0, 54.0, 58.0, 62.0, harm2=0.14)
+    confirm = _tone_pip(140.0, 440.0, harm2=0.10, attack_ms=6.0, tau_ms=68.0) + 0.55 * _tone_pip(140.0, 659.25, harm2=0.06, attack_ms=10.0, tau_ms=62.0)
+    place(out, bolt, 0.0, 0.82)
+    place(out, latch, 24.0, 0.54)
+    place(out, sub, 0.0, 0.56)
+    place(out, rad, 118.0, 0.52)
+    place(out, confirm, 122.0, 0.34)
+    return out
+
+
+def build_ui_match_victory(bank: RawSampleBank) -> np.ndarray:
+    dur = 660.0
+    out = _buf(dur)
+    # Austere modern military metallic sonar triumph resonance (cold, steel, restrained)
+    sonar = highpass(slice_ms(bank.get("fs:736851"), 0.0, dur, rate=1.0), 60.0) * exp_decay(len(out), 290.0)
+    latch = bandpass(slice_ms(bank.get("fs:815493"), 146.0, 95.0, rate=0.95), 220.0, 5200.0) * exp_decay(int(round(95.0 * SAMPLE_RATE / 1000.0)), 38.0)
+    # Restrained ascending D4 -> A4 + D5 metallic harmonic shimmer (non-cheesy)
+    chord_a = _tone_pip(460.0, 293.66, harm2=0.12, attack_ms=10.0, tau_ms=210.0)
+    chord_b = _tone_pip(480.0, 440.00, harm2=0.10, attack_ms=12.0, tau_ms=220.0)
+    chord_c = _tone_pip(420.0, 587.33, harm2=0.06, attack_ms=16.0, tau_ms=190.0)
+    sub = synth_pitch_drop(260.0, 146.83, 73.42, 110.0, 120.0, harm2=0.12)
+    place(out, latch, 0.0, 0.42)
+    place(out, sonar, 8.0, 0.86)
+    place(out, sub, 8.0, 0.38)
+    place(out, chord_a, 14.0, 0.30)
+    place(out, chord_b, 95.0, 0.36)
+    place(out, chord_c, 185.0, 0.28)
+    return out
+
+
+def build_ui_match_defeat(bank: RawSampleBank) -> np.ndarray:
+    dur = 660.0
+    out = _buf(dur)
+    # Heavy industrial reactor spin-down + tactical terminal power-off
+    mach = highpass(slice_ms(bank.get("fs:207321"), 0.0, dur, rate=2.15), 42.0)
+    mach = lowpass(mach, 3400.0) * exp_decay(len(out), 300.0)
+    dev = bandpass(slice_ms(bank.get("fs:443465"), 10.0, dur, rate=1.85), 110.0, 2600.0) * exp_decay(len(out), 270.0)
+    drop = synth_pitch_drop(560.0, 165.0, 44.0, 260.0, 240.0, harm2=0.16, attack_ms=8.0)
+    place(out, mach, 0.0, 0.82)
+    place(out, dev, 12.0, 0.56)
+    place(out, drop, 0.0, 0.58)
+    return out
+
+
+UI_BUILDERS: Dict[str, Callable[[RawSampleBank], np.ndarray]] = {
+    "order-move.wav": build_order_move,
+    "order-attack.wav": build_order_attack,
+    "order-attack-alt.wav": build_order_attack_alt,
+    "ui-click.wav": build_ui_click,
+    "ui-queue-add.wav": build_ui_queue_add,
+    "ui-queue-remove.wav": build_ui_queue_remove,
+    "ui-error.wav": build_ui_error,
+    "alert-warning.wav": build_alert_warning,
+    "ui-message.wav": build_ui_message,
+    "ui-tab-switch.wav": build_ui_tab_switch,
+    "ui-modal-open.wav": build_ui_modal_open,
+    "ui-modal-close.wav": build_ui_modal_close,
+    "ui-match-start.wav": build_ui_match_start,
+    "ui-match-victory.wav": build_ui_match_victory,
+    "ui-match-defeat.wav": build_ui_match_defeat,
+}
+
+ALL_BUILDERS: Dict[str, Callable[[RawSampleBank], np.ndarray]] = {
+    **WORLD_BUILDERS,
+    **UI_BUILDERS,
+}
+
+
+# ---------------------------------------------------------------------------
 # Verification & CLI
 # ---------------------------------------------------------------------------
 
@@ -890,13 +1219,14 @@ def build_scope(
     results: List[Dict[str, object]] = []
     seen_hashes = set()
     for spec in specs:
-        builder = WORLD_BUILDERS[spec.filename]
+        builder = ALL_BUILDERS[spec.filename]
         raw_mix = builder(bank)
         pcm = finalize_pcm16(
             raw_mix,
             target_peak=spec.target_peak,
             fade_in_ms=spec.fade_in_ms,
             fade_out_ms=spec.fade_out_ms,
+            sat_drive=1.15 if spec.scope == "world" else 1.06,
         )
         wav_bytes = encode_canonical_wav(pcm)
         meta = verify_wav_bytes(wav_bytes, spec)
@@ -922,7 +1252,7 @@ def default_raw_dirs(repo_root: Path) -> List[Path]:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Build deterministic CC0 layered WAV sound effects (UI-P005)")
-    ap.add_argument("--scope", choices=("world", "all"), default="world")
+    ap.add_argument("--scope", choices=("world", "ui", "all"), default="all")
     ap.add_argument("--raw-dir", action="append", default=[], help="Directory containing verified CC0 raw samples")
     ap.add_argument("--out-dir", type=Path, default=None, help="Output directory for compiled WAVs")
     ap.add_argument("--manifest-out", type=Path, default=None, help="Optional JSON manifest output path")
@@ -932,7 +1262,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     repo_root = Path(__file__).resolve().parents[2]
     out_dir = args.out_dir or (repo_root / "Engine" / "client" / "src" / "main" / "resources" / "sounds")
-    specs = WORLD_CUE_SPECS if args.scope == "world" else ALL_CUE_SPECS
+    if args.scope == "world":
+        specs = WORLD_CUE_SPECS
+    elif args.scope == "ui":
+        specs = UI_CUE_SPECS
+    else:
+        specs = ALL_CUE_SPECS
 
     if args.verify_only:
         records = []

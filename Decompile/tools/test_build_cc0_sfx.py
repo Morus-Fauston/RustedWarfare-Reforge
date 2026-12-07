@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for Decompile/tools/build_cc0_sfx.py (UI-P005-002)."""
+"""Unit tests for Decompile/tools/build_cc0_sfx.py (UI-P005)."""
 from __future__ import annotations
 
 import math
@@ -33,8 +33,8 @@ def _write_synthetic_raw_wav(path: Path, seed: int, duration_sec: float = 5.0) -
 
 
 class BuildCc0SfxTest(unittest.TestCase):
-    def test_world_build_is_byte_deterministic_and_passes_all_invariants(self) -> None:
-        all_sources = sorted({src for spec in sfx.WORLD_CUE_SPECS for src in spec.sources})
+    def test_all_36_cues_are_byte_deterministic_and_pass_all_invariants(self) -> None:
+        all_sources = sorted({src for spec in sfx.ALL_CUE_SPECS for src in spec.sources})
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             raw_dir = root / "raw"
@@ -45,13 +45,15 @@ class BuildCc0SfxTest(unittest.TestCase):
 
             out_a = root / "out_a"
             out_b = root / "out_b"
-            res_a = sfx.build_scope(sfx.WORLD_CUE_SPECS, sfx.RawSampleBank([raw_dir]), out_a)
-            res_b = sfx.build_scope(sfx.WORLD_CUE_SPECS, sfx.RawSampleBank([raw_dir]), out_b)
+            res_a = sfx.build_scope(sfx.ALL_CUE_SPECS, sfx.RawSampleBank([raw_dir]), out_a)
+            res_b = sfx.build_scope(sfx.ALL_CUE_SPECS, sfx.RawSampleBank([raw_dir]), out_b)
 
-            self.assertEqual(21, len(res_a))
+            self.assertEqual(36, len(res_a))
             self.assertEqual([r["sha256"] for r in res_a], [r["sha256"] for r in res_b])
-            self.assertEqual(21, len({r["sha256"] for r in res_a}))
-            for spec in sfx.WORLD_CUE_SPECS:
+            self.assertEqual(36, len({r["sha256"] for r in res_a}))
+            total_bytes = sum(int(r["bytes"]) for r in res_a)
+            self.assertLessEqual(total_bytes, sfx.MAX_TOTAL_BYTES)
+            for spec in sfx.ALL_CUE_SPECS:
                 bytes_a = (out_a / spec.filename).read_bytes()
                 bytes_b = (out_b / spec.filename).read_bytes()
                 self.assertEqual(bytes_a, bytes_b, f"Non-deterministic output for {spec.filename}")

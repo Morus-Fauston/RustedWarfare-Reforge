@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
  * UI-P004-006 standalone compliance contract test:
  * - Zero dependency on private `.scratch` paths (safe for public clone CI).
  * - Verifies all 127 deduplicated Phase 6B PNGs, 49 unitBindings in `visuals/placeholder/manifest.json`,
- *   and all 30 bundled 16-bit PCM WAV sound events in `sounds/sounds.json`.
+ *   and all 36 bundled 44100 Hz 16-bit PCM WAV sound events in `sounds/sounds.json` & `THIRD_PARTY_AUDIO.md`.
  */
 class UiP004Phase6BAssetsAndSoundsTest {
 
@@ -324,7 +324,7 @@ class UiP004Phase6BAssetsAndSoundsTest {
         val manifest = ResourceSoundManifest.read(soundsJsonBytes, "bundled/sounds.json")
         assertEquals(36, manifest.sounds.size, "Expected 36 sound declarations in sounds.json")
 
-        val wavShaSet = mutableSetOf<String>()
+        val wavShaByFile = linkedMapOf<String, String>()
         var totalWavBytes = 0L
         for (eventId in expected36SoundEventIds) {
             val soundKey = ResourceId.parse("reforge:sounds/$eventId")
@@ -337,7 +337,8 @@ class UiP004Phase6BAssetsAndSoundsTest {
             val wavBytes = readResourceBytes("/sounds/${soundDecl.file}")
             totalWavBytes += wavBytes.size
             val sha = sha256Hex(wavBytes)
-            assertTrue(wavShaSet.add(sha), "Duplicate WAV SHA-256 detected for ${soundDecl.file}")
+            assertFalse(sha in wavShaByFile.values, "Duplicate WAV SHA-256 detected for ${soundDecl.file}")
+            wavShaByFile[soundDecl.file] = sha
 
             // Parse and validate standard 44-byte RIFF/WAVE 16-bit PCM header
             assertTrue(wavBytes.size > 44, "WAV file too short: ${soundDecl.file}")
@@ -394,8 +395,40 @@ class UiP004Phase6BAssetsAndSoundsTest {
             assertTrue(abs(meanNorm) < 0.002, "WAV ${soundDecl.file} |mean|=${abs(meanNorm)} must be < 0.002 (zero DC offset)")
             assertTrue(abs(firstSample) <= 4 && abs(lastSample) <= 4, "WAV ${soundDecl.file} endpoints ($firstSample, $lastSample) must converge to 0")
         }
-        assertEquals(36, wavShaSet.size, "All 36 bundled WAVs must have mutually distinct SHA-256 digests")
+        assertEquals(36, wavShaByFile.size, "All 36 bundled WAVs must have mutually distinct SHA-256 digests")
         assertTrue(totalWavBytes <= 2L * 1024L * 1024L, "Total bundled WAV size $totalWavBytes must be <= 2.0 MiB")
+
+        // Bidirectional provenance gate: THIRD_PARTY_AUDIO.md must register all 36 WAVs with exact SHA-256 & CC0/PD license
+        val ledgerText = readResourceBytes("/sounds/THIRD_PARTY_AUDIO.md").toString(Charsets.UTF_8)
+        val rowRegex = Regex(
+            """^\|\s*(\d+)\s*\|\s*`(reforge:events/[a-z0-9-]+)`\s*\|\s*`([a-z0-9-]+\.wav)`\s*\|\s*(.+?)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*\|\s*`([0-9a-f]{64})`\s*\|$""",
+        )
+        val ledgerByFile = linkedMapOf<String, Pair<String, String>>()
+        for (line in ledgerText.lineSequence()) {
+            val m = rowRegex.matchEntire(line.trim()) ?: continue
+            val eventId = m.groupValues[2]
+            val fileName = m.groupValues[3]
+            val sourcesCell = m.groupValues[4]
+            val licenseCell = m.groupValues[5]
+            val shaCell = m.groupValues[7]
+            assertEquals("reforge:events/${fileName.removeSuffix(".wav")}", eventId, "Ledger event/file mismatch for $fileName")
+            assertTrue(
+                licenseCell.contains("CC0 1.0", ignoreCase = true) || licenseCell.contains("Public Domain", ignoreCase = true),
+                "Ledger row for $fileName must declare CC0 1.0 or Public Domain, got: $licenseCell",
+            )
+            assertTrue(
+                sourcesCell.contains("https://freesound.org/", ignoreCase = true) ||
+                    sourcesCell.contains("Public Domain", ignoreCase = true),
+                "Ledger row for $fileName must cite a verified CC0/Public Domain source URL",
+            )
+            assertFalse(fileName in ledgerByFile, "Duplicate ledger row for $fileName")
+            ledgerByFile[fileName] = eventId to shaCell
+        }
+        assertEquals(36, ledgerByFile.size, "THIRD_PARTY_AUDIO.md must register all 36 bundled WAVs")
+        for ((fileName, actualSha) in wavShaByFile) {
+            val entry = assertNotNull(ledgerByFile[fileName], "Missing THIRD_PARTY_AUDIO.md entry for $fileName")
+            assertEquals(actualSha, entry.second, "THIRD_PARTY_AUDIO.md SHA-256 mismatch for $fileName")
+        }
 
         // Verify legacy secondary gameplay aliases remain bound to valid bundled sounds
         for (alias in listOf(

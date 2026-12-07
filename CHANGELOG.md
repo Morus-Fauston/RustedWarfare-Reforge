@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.8.42 (2026-12-08 00:31)
+
+### 体验优化
+
+- **客户端本地战术指令、全域界面与终局结算 `#22~#36` 全部 15 项完成 `CC0 1.0` 微机械重制**：
+  - 逐条在线页核验 15 份 Freesound `CC0 1.0 Universal` 精密微动开关、旋钮轻触、金属舱盖锁扣、装甲门栓、战术对讲机提示、声呐金属共鸣与工业停机降频干声（归档私有 `evidence/UI-P005-003/raw/`），扩充 `Decompile/tools/build_cc0_sfx.py` 支持全量 36 项确定性编译（`--scope world|ui|all`）；
+  - 重制 `#22 order-move`、`#23 order-attack`、`#24 order-attack-alt`、`#25 ui-click`、`#26 ui-queue-add`、`#27 ui-queue-remove`、`#28 ui-error`、`#29 alert-warning`、`#30 ui-message`、`#31 ui-tab-switch`、`#32 ui-modal-open`、`#33 ui-modal-close`、`#34 ui-match-start`、`#35 ui-match-victory` 与 `#36 ui-match-defeat`（全仓 36 份 `44100 Hz` 单声道 16-bit PCM WAV 总计 `1,106,996` 字节 = `1.056 MiB <= 2.0 MiB`，`peak ∈ [0.48, 0.90]`，`|mean| <= 1e-6`，首尾采样全 `0`），严控 3~5 kHz 齿音并清晰拉开轻触拨片、微动点击、排单上下行、舱锁开闭、重闭锁出征与冷峻终局收束层次感。
+
+### 技术
+
+- 补齐全量 36 项公开溯源台账 `Engine/client/src/main/resources/sounds/THIRD_PARTY_AUDIO.md`（表一/表二全 36 项映射 + 表三 36 条唯一 Freesound `CC0 1.0` 源），同步更新 `sounds/README.md`、`PcBaseSoundResources.kt` 36 项哈希并将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言升至 `v0.8.42`；
+- 收紧 `UiP004Phase6BAssetsAndSoundsTest` 增加 `THIRD_PARTY_AUDIO.md` 36 项成品 SHA-256 与 `CC0 1.0 / Public Domain` 许可证双向校验门禁；升级 `Decompile/tools/generate_showcase_html.py` 与 `test_generate_showcase_html.py` 支持全 36 音效（Tab 2 `#1~#30` 原版 vs 自有 `CC0` 双轨 + `#31~#36` Reforge 扩展单轨、Tab 4 `#22~#36` 快捷试听与 `uiSlot.screens[*].image` 存在性校验）；
+- 验证与审阅：`Engine/core` 零改动、双根 `workspace_layout.py` 全绿、36 项 2× 逐字节确定性复现通过、`test_build_cc0_sfx.py` + `test_generate_showcase_html.py`（6/6，`-W error`）全绿、主仓固定展示板刷新为 `soundCount=36 / missingAssets=[]`、全量无头 `:client:test`（830 项）与 `:pc:test`（262 项）全绿，独立全新上下文非作者代码/全 36 项合规与 15/15 原生听觉盲审首轮 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.8.41 (2026-12-08 00:08)
 
 ### 体验优化
