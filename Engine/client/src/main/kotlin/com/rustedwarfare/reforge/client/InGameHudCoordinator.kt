@@ -83,6 +83,12 @@ internal class InGameHudCoordinator(
         val touchSingleDragMode: TouchSingleDragMode = TouchSingleDragMode.PAN,
         val hasControllableSelection: Boolean = false,
         val hasActiveTargetState: Boolean = false,
+        val touchPlacementVisible: Boolean = false,
+        val touchPlacementSupportsContinue: Boolean = false,
+        val touchPlacementSupportsLine: Boolean = false,
+        val touchPlacementLineActive: Boolean = false,
+        val touchPlacementCanClearRally: Boolean = false,
+        val touchPlacementConfirmValid: Boolean = false,
     )
 
     private data class HudZOrderKey(
@@ -96,6 +102,7 @@ internal class InGameHudCoordinator(
         val actionCommonVisible: Boolean,
         val actionScrollVisible: Boolean,
         val touchLeftVisible: Boolean = false,
+        val touchPlacementVisible: Boolean = false,
         val showConsole: Boolean,
         val settingsModalVisible: Boolean,
     )
@@ -203,6 +210,7 @@ internal class InGameHudCoordinator(
         settingsActor: Actor?,
         onCloseCommandConsole: (Long) -> Unit,
         touchLeftControls: TouchHudLeftControls? = null,
+        touchPlacementBar: TouchPlacementActionBar? = null,
         userSettings: UserSettings = UserSettings(),
     ) {
         cameraJoystickArea.isVisible = joystickActive
@@ -298,6 +306,8 @@ internal class InGameHudCoordinator(
                 blueprintStampPreview = mapInput.blueprintStampPreview,
                 blueprintRebuildMode = mapInput.blueprintRebuildMode,
                 blueprintCancelAreaMode = mapInput.blueprintCancelAreaMode,
+                linePlacementPreview = mapInput.touchLinePlacementPreview,
+                lineModeActive = mapInput.touchPlacementLineModeActive,
             )
         } else null
 
@@ -312,6 +322,13 @@ internal class InGameHudCoordinator(
         val settlementBlocks = settlementOverlay.blocksBattlefieldInput
         val groupBarVisible = hudChromeVisible && !paused && !hudMenuOpen && !stepClock.isPaused &&
             !settlementBlocks && effectiveHudSnap?.isAllAiSpectator != true
+        val touchPlacementBarVisible = hudChromeVisible && !paused && !hudMenuOpen && !stepClock.isPaused &&
+            !settlementBlocks && effectiveHudSnap?.isAllAiSpectator != true && mapInput.isTouchPlacementMode
+        val touchPlacementSupportsContinue = mapInput.touchPlacementSupportsContinue
+        val touchPlacementSupportsLine = mapInput.touchPlacementSupportsLine
+        val touchPlacementLineActive = mapInput.touchPlacementLineModeActive
+        val touchPlacementCanClearRally = mapInput.touchPlacementCanClearRally
+        val touchPlacementConfirmValid = mapInput.touchPlacementConfirmValid
         val debugOpen = development && debugLayerState.enabled && hudChromeVisible
         val sessionId = if (current != null) System.identityHashCode(current) else 0
         val themeId = System.identityHashCode(uiThemeProvider.currentTheme())
@@ -352,6 +369,12 @@ internal class InGameHudCoordinator(
             touchSingleDragMode = userSettings.touchSingleFingerDragMode,
             hasControllableSelection = current?.hasControllableSelection() == true,
             hasActiveTargetState = hasActiveTargetState,
+            touchPlacementVisible = touchPlacementBarVisible,
+            touchPlacementSupportsContinue = touchPlacementSupportsContinue,
+            touchPlacementSupportsLine = touchPlacementSupportsLine,
+            touchPlacementLineActive = touchPlacementLineActive,
+            touchPlacementCanClearRally = touchPlacementCanClearRally,
+            touchPlacementConfirmValid = touchPlacementConfirmValid,
         )
 
         val selectionToken = currentSelectionToken(current, mapInput.modeRevision)
@@ -433,6 +456,19 @@ internal class InGameHudCoordinator(
                 hasControllableSelection = current?.hasControllableSelection() == true,
                 hasActiveTargetState = hasActiveTargetState,
                 settings = userSettings,
+                language = lang,
+            )
+            touchPlacementBar?.update(
+                visible = touchPlacementBarVisible,
+                touchControls = touchControls,
+                stageWidth = stageWidth,
+                stageHeight = stageHeight,
+                sidebarLeftX = prelimLayout.sidebarLeft,
+                supportsContinue = touchPlacementSupportsContinue,
+                supportsLine = touchPlacementSupportsLine,
+                lineModeActive = touchPlacementLineActive,
+                canClearRally = touchPlacementCanClearRally,
+                confirmValid = touchPlacementConfirmValid,
                 language = lang,
             )
             val bottomFeedClearance = when {
@@ -553,6 +589,7 @@ internal class InGameHudCoordinator(
             hudConsole = hudConsole,
             settingsActor = settingsActor,
             touchLeftControls = touchLeftControls,
+            touchPlacementBar = touchPlacementBar,
         )
     }
 
@@ -593,6 +630,7 @@ internal class InGameHudCoordinator(
         hudConsole: HudSandboxConsole,
         settingsActor: Actor?,
         touchLeftControls: Actor? = null,
+        touchPlacementBar: Actor? = null,
     ) = syncZOrderActors(
         stage = stage,
         hasSession = current != null,
@@ -617,6 +655,7 @@ internal class InGameHudCoordinator(
         hudConsole = hudConsole,
         settingsActor = settingsActor,
         touchLeftControls = touchLeftControls,
+        touchPlacementBar = touchPlacementBar,
     )
 
     internal fun syncZOrderActors(
@@ -643,6 +682,7 @@ internal class InGameHudCoordinator(
         hudConsole: Actor,
         settingsActor: Actor?,
         touchLeftControls: Actor? = null,
+        touchPlacementBar: Actor? = null,
     ) {
         if (!hasSession) {
             lastZOrderKey = null
@@ -660,6 +700,7 @@ internal class InGameHudCoordinator(
             actionCommonVisible = actionCommonActor.isVisible,
             actionScrollVisible = actionScrollActor.isVisible,
             touchLeftVisible = touchLeftControls?.isVisible == true,
+            touchPlacementVisible = touchPlacementBar?.isVisible == true,
             showConsole = showConsole,
             settingsModalVisible = settingsVisible,
         )
@@ -685,6 +726,7 @@ internal class InGameHudCoordinator(
             consider(actionScrollActor)
             consider(actionFloatingActor)
             touchLeftControls?.let(::consider)
+            touchPlacementBar?.let(::consider)
             consider(hudConsole)
             return maxZ
         }
@@ -703,6 +745,9 @@ internal class InGameHudCoordinator(
             z = bringAbove(hudGroupBar, z)
             if (touchLeftControls != null && touchLeftControls.isVisible) {
                 z = bringAbove(touchLeftControls, z)
+            }
+            if (touchPlacementBar != null && touchPlacementBar.isVisible) {
+                z = bringAbove(touchPlacementBar, z)
             }
             z = bringAbove(messageFeedOverlay, z)
             if (settlementOverlay.isVisible) z = bringAbove(settlementOverlay, z)

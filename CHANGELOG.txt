@@ -1,3 +1,9 @@
+v0.8.42-touch (2026-12-08 01:48)
+  新增: 落地原版两段式触控放置状态机 TouchPlacementController 与右下角 56x56 操作栏 TouchPlacementActionBar：建造/全局蓝图/复合粘贴/范围与集结技能进入即在视口中心生成虚影不盲落，单指拖动带 +26 ref 上方偏置，支持 1.33s/24 ref 近点复点快捷确认及 [连排][清除][×][✓][+] 按模式精准显隐（+ 连续建造与 ✓ 收尾保建造队列与建造者选区，FORCE_DESKTOP 下 100% 隐藏）；实现足迹感知密排算法 sampleLinePlacement（复用核心预览校验，1x1 与 3x3 横/竖/斜零重叠、自动跳过红格）与双预设消歧（CLASSIC 双指直拉连线不误缩放，MODERN 保双指捏合缩放且双指看图不毁已锁定整排并清复点窗、右下「连排」单指划排锁定）；升级顶部目标卡实时展示「已排 N 座（合法 M）· 预计 $总价」、底栏自适应双行防叠字、去除触控放置键鼠文案并补齐 ✓/− 预加载与 HudSyncSlice 合法座数追踪
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.42-touch（Engine/core 与音效资产零改动）；新增 UiP006003TwoStageAndLinePlacementTest（4 项，登记入 platform-basics.json）及 @Tag("gl-visual") 真 GL 抓图测试 UiP006003GlTouchPlacementVisualCaptureTest；通过全量无头 :client:test/:pc:test/:android:testDebugUnitTest、test_public_check.py（31/31）、workspace_layout.py、GOV-09 三态真 OpenGL 原版资源目视门禁（3/3 PASS）及独立非作者代码与视觉整审 R02 复核 APPROVE（0 Blocking / 0 Advisory）
+
+====
+
 v0.8.41-touch (2026-12-08 00:49)
   新增: 落地参数化双预设战场手势引擎 TouchBattlefieldGestureController 与左侧控件 TouchHudLeftControls：MODERN 支持双指中点锚定捏合缩放与平移（首指抬起即冻结防跳变，松手 180ms 抑制）、单指拖图/反转框选、0.25s 空地长按圆环起框及按需自动回弹「框选」胶囊；CLASSIC 支持双指对角框选与左侧 8 ref 视觉/44 ref 命中对数缩放滑条；浮现自动复位「队列」胶囊（左手按住并发追加路径/加减选或单击锁态换选复位）并动态右移左下消息流防重叠；以 smartTouchTap/touchLongPressInspect 彻底替换 SandboxSession.tap()，实现点敌集火/查敌、运输机登乘装载（防自登乘）、工兵催建续建修理并同步移动混选非工兵、双击同屏同类、纯工厂设集结及 0.40s 长按改选；补齐共用命令行一次性「编队」（cohortEscort=true 含小地图）、选中卡右上角 36x36「×」清选区与顶部「全军」「基地」按钮，桌面/外接键鼠 100% 隐藏全部触控专属控件
   技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.41-touch（Engine/core 与音效资产零改动）；新增 UiP006002GesturesSmartTapAndHudTest（9 项，登记入 SimulationTest/public/suites/platform-basics.json）并更新 TouchSessionTest/UiP006001TouchOwnershipAndPresetTest；通过全量无头 :client:test/:pc:test/:android:testDebugUnitTest、test_public_check.py（31/31）、workspace_layout.py 及独立非作者代码整审 R02 复核 APPROVE（0 Blocking / 0 Advisory）

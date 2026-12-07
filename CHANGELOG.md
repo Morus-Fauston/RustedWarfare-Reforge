@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.8.42-touch (2026-12-08 01:48)
+
+### 新增
+
+- **原版两段式触控放置与右下角确认操作栏**：
+  - 新增 `TouchPlacementController` 状态机，为工兵建造、全局蓝图放置、复合蓝图粘贴及范围/集结点技能（`setRally` 等）提供“进入即在视口中心生成虚影预览、绝不盲落”的两段式放置流程：单指拖动自带手指上方 `+26 ref` 防遮挡偏置且松手保持预览；合法虚影支持原版 `1.33s / 24 ref` 近点重复轻点快捷确认（`+` 连续态下保持连续）；连续放置后以 `✓` 收尾或连排提交均追加队列且保留建造者选区，不抹掉已有建造任务；
+  - 新增 `TouchPlacementActionBar` 渲染紧贴右侧栏左缘、距底 `8 ref` 的 `56×56 ref`（间距 `8 ref`）操作栏，按模式精确排布 `[连排]`、`[清除]`（`setRally` 已有集结点时显示）、`[×]`、`[✓]`、`[+]`（技能与集结点自动隐藏 `+` 与 `连排`）；接入多指 `TouchPointerOwnership` 与完整取消/暂停清理，在桌面端及外接键鼠（`FORCE_DESKTOP`）下 100% 隐藏且禁用交互。
+- **足迹感知密排连线放置与双预设消歧**：
+  - 实现 `TouchPlacementController.sampleLinePlacement`，严格复用核心 `previewConstruction`/`previewBlueprint` 校验与真实占地足迹（`placementFootprint ?: footprint`），确保 1×1 与 3×3 建筑横/竖/斜向紧密排布零格子重叠、自动跳过红格继续排布并在 `BattlefieldOverlayRenderer`/`TacticalBattlefieldOverlay` 渲染整排分层虚影与绿/红占地网格；
+  - 落地双预设连线消歧：`CLASSIC` 预设双指直拉战场直接连线排布且不误触发缩放；`MODERN` 预设双指继续保留捏合缩放与平移，并延迟连排起点至拖动阈值与双指接管清理复点窗（确保双指看图不破坏已锁定整排也不在 1.33s 内误确认旧位），通过右下角 `[连排]` 开关单指划出整排并松手锁定；
+  - 升级 `TargetModeCardProjector` 与 `HudActionKeyRenderer`/`HudActionGridLayout`：连排态顶部卡实时展示 `已排 N 座（合法 M）· 预计 $总价`，底栏依据实测宽度自适应折为双行杜绝叠字，并彻底替换触控放置态键鼠文案；`UiStrings.preloadCharacters()` 补齐 `✓` 与 `−`（U+2212）字形预加载，`HudSyncSlice` 同步追踪连排总座数与合法座数。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言同步升至 `v0.8.42-touch`（严守 `Engine/core` 与音效资产零改动）；新增无头单测 `UiP006003TwoStageAndLinePlacementTest`（4 项，已登记入 `SimulationTest/public/suites/platform-basics.json`）及真 GL 视觉抓图测试 `UiP006003GlTouchPlacementVisualCaptureTest`（`@Tag("gl-visual")`）；
+- 通过全量无头 `:client:test`、`:pc:test`、`:android:testDebugUnitTest`、`test_public_check.py`（31/31）、`workspace_layout.py`、GOV-09 三态真 OpenGL 原版素材实窗截图目视门禁（`01`/`02`/`03` 均 PASS）及独立非作者代码与视觉整审 R02 定向复核 `APPROVE`（0 Blocking / 0 Advisory）。
+
+---
+
 ## v0.8.41-touch (2026-12-08 00:49)
 
 ### 新增

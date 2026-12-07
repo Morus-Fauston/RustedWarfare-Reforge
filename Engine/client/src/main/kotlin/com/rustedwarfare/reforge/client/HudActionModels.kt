@@ -577,6 +577,8 @@ object HudActionProjection {
         blueprintStampPreview: BlueprintStampPreview? = null,
         blueprintRebuildMode: Boolean = false,
         blueprintCancelAreaMode: Boolean = false,
+        linePlacementPreview: TouchLinePlacementPreview? = null,
+        lineModeActive: Boolean = false,
     ): HudTargetModeCardModel? = TargetModeCardProjector.project(
         session = session,
         constructionTypeId = constructionTypeId,
@@ -599,5 +601,7 @@ object HudActionProjection {
         blueprintStampPreview = blueprintStampPreview,
         blueprintRebuildMode = blueprintRebuildMode,
         blueprintCancelAreaMode = blueprintCancelAreaMode,
+        linePlacementPreview = linePlacementPreview,
+        lineModeActive = lineModeActive,
     )
 }

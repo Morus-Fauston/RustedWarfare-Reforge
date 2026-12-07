@@ -169,6 +169,7 @@ internal class InGameMatchScreen(
             hudActionPanel.cancelActivePresses(clearPreview = true)
             hudGroupBar.cancelHold()
             touchLeftControls.cancelActivePresses()
+            touchPlacementBar.cancelActivePresses()
             mapInput.cancelTouchOwnership()
         }
     }
@@ -215,6 +216,7 @@ internal class InGameMatchScreen(
                     this@InGameMatchScreen.hudGroupBar.cancelHold()
                     this@InGameMatchScreen.hudActionPanel.cancelActivePresses(clearPreview = false)
                     this@InGameMatchScreen.touchLeftControls.cancelActivePresses()
+                    this@InGameMatchScreen.touchPlacementBar.cancelActivePresses()
                     this@InGameMatchScreen.mapInput.cancelTouchOwnership()
                 }
             }
@@ -283,6 +285,8 @@ internal class InGameMatchScreen(
         private set
     lateinit var touchLeftControls: TouchHudLeftControls
         private set
+    lateinit var touchPlacementBar: TouchPlacementActionBar
+        private set
     lateinit var mapInput: SandboxInput
         private set
     private lateinit var commandField: TextField
@@ -309,6 +313,9 @@ internal class InGameMatchScreen(
         val simRate: OfflineRate,
         val constructionTypeId: String?,
         val placementState: PlacementState?,
+        val touchPlacementLineActive: Boolean = false,
+        val touchLinePreviewCount: Int = 0,
+        val touchLineValidCount: Int = 0,
         val groundActionName: String?,
         val sandboxPick: SandboxPick?,
         val debugLayerState: HudDebugLayerState,
@@ -324,6 +331,7 @@ internal class InGameMatchScreen(
     fun buildHudSyncSlice(): HudSyncSlice {
         val current = session
         val selected = current?.unitById(current.selectedId)
+        val linePreviewForSync = if (actorsInitialized) mapInput.touchLinePlacementPreview else null
         return HudSyncSlice(
             selectedId = current?.selectedId,
             selectedTypeId = selected?.typeId,
@@ -343,6 +351,9 @@ internal class InGameMatchScreen(
             simRate = stepClock.rate,
             constructionTypeId = if (actorsInitialized) mapInput.constructionTypeId else null,
             placementState = if (actorsInitialized) mapInput.constructionPreview?.state else null,
+            touchPlacementLineActive = if (actorsInitialized) mapInput.touchPlacementLineModeActive else false,
+            touchLinePreviewCount = linePreviewForSync?.totalCount ?: 0,
+            touchLineValidCount = linePreviewForSync?.validCount ?: 0,
             groundActionName = if (actorsInitialized) mapInput.groundActionName else null,
             sandboxPick = if (actorsInitialized) mapInput.sandboxPick else null,
             debugLayerState = debugLayerState,
@@ -487,6 +498,10 @@ internal class InGameMatchScreen(
             onOrderAttackCue = { uiAudio.playOrderAttackAlternating() },
             touchOwnership = touchOwnership,
             touchSettingsProvider = userSettingsProvider,
+            onPlacementWarning = { msg ->
+                hudEvents.pushWarning(msg)
+                onHudDirty()
+            },
         )
         hudOverlay = InGameHudOverlay(
             skin = skin,
@@ -857,6 +872,34 @@ internal class InGameMatchScreen(
             projectionProvider = { graphics?.projection },
             cameraTakeover = { reason -> takeOverCamera(reason) },
             onStateMutated = onHudDirty,
+        ).also(stage::addActor)
+
+        touchPlacementBar = TouchPlacementActionBar(
+            skin = skin,
+            fontsProvider = fontsProvider,
+            fallbackFontProvider = fallbackFontProvider,
+            themeProvider = uiThemeProvider,
+            touchOwnership = touchOwnership,
+            onCancel = {
+                mapInput.cancelTouchPlacement()
+                onHudDirty()
+            },
+            onConfirm = {
+                mapInput.confirmTouchPlacement(keepMode = false)
+                onHudDirty()
+            },
+            onContinue = {
+                mapInput.confirmTouchPlacement(keepMode = true)
+                onHudDirty()
+            },
+            onToggleLine = {
+                mapInput.toggleTouchLinePlacement()
+                onHudDirty()
+            },
+            onClearRally = {
+                mapInput.clearTouchRally()
+                onHudDirty()
+            },
         ).also(stage::addActor)
 
         hudActionPanel = HudActionPanel(
@@ -1233,16 +1276,19 @@ internal class InGameMatchScreen(
                 hotspotProfiler.addClientStageNanos(HotspotStage.RENDER_TERRAIN, System.nanoTime() - terStart)
             }
             val entStart = if (profilingMatchFrame) System.nanoTime() else 0L
-            g.drawEntities(batch, current.frame, mapInput.constructionPreview, current.selectedIds)
+            val linePreviewItems = mapInput.touchLinePlacementPreview?.items.orEmpty()
+            val singlePreviewForRender = if (linePreviewItems.size > 1) null else mapInput.constructionPreview
+            g.drawEntities(batch, current.frame, singlePreviewForRender, current.selectedIds)
             TacticalBattlefieldOverlay.drawConstructionGhosts(
                 batch = batch,
                 session = current,
                 projection = g.projection,
-                activePreview = mapInput.constructionPreview,
+                activePreview = singlePreviewForRender,
                 spriteProvider = { g.unitBodyRegion(it) },
                 stampPreview = mapInput.blueprintStampPreview,
                 rebuildMode = mapInput.blueprintRebuildMode,
                 ghostDrawer = g.createBuildingGhostDrawer(batch),
+                linePreviews = if (linePreviewItems.size > 1) linePreviewItems else emptyList(),
             )
             batch.end()
             mapInput.groundActionPreview?.takeIf { it.areaRadius > 0.0 }?.let { preview ->
@@ -1256,7 +1302,7 @@ internal class InGameMatchScreen(
             shapes.begin(ShapeRenderer.ShapeType.Line)
             g.drawOverlay(
                 shapes, current.frame, current.selectedIds, mapInput.box,
-                mapInput.constructionPreview, mapInput.groundActionPreview,
+                singlePreviewForRender, mapInput.groundActionPreview,
                 current.selectedId.takeUnless { touchControls },
                 drawLegacyRallyAndPatrol = false,
                 alwaysShowHealthBars = alwaysShowHealthBars,
@@ -1265,12 +1311,13 @@ internal class InGameMatchScreen(
                 shapes = shapes,
                 session = current,
                 projection = g.projection,
-                constructionPreview = mapInput.constructionPreview,
+                constructionPreview = singlePreviewForRender,
                 theme = uiThemeProvider.currentTheme(),
                 stampPreview = mapInput.blueprintStampPreview,
                 rebuildMode = mapInput.blueprintRebuildMode,
                 blueprintDragBox = mapInput.blueprintDragBox,
                 blueprintDragBoxKind = mapInput.blueprintDragBoxKind,
+                linePreviews = if (linePreviewItems.size > 1) linePreviewItems else emptyList(),
             )
             mapInput.sandboxPickPreview?.let { g.drawSandboxPick(shapes, current.frame, it) }
             if (effectiveDeveloperMode && debugLayerState.enabled) {
@@ -1424,6 +1471,7 @@ internal class InGameMatchScreen(
             settingsActor = settingsActor,
             onCloseCommandConsole = ::closeCommandConsole,
             touchLeftControls = touchLeftControls,
+            touchPlacementBar = touchPlacementBar,
             userSettings = userSettingsProvider(),
         )
     }
@@ -1441,6 +1489,7 @@ internal class InGameMatchScreen(
             entries += hudActionPanel.drawnActions()
             entries += hudGroupBar.drawnActions()
             entries += touchLeftControls.drawnActions()
+            entries += touchPlacementBar.drawnActions()
             entries += settlementOverlay.drawnActions()
         }
         return entries
@@ -1452,6 +1501,7 @@ internal class InGameMatchScreen(
         for (da in hudActionPanel.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in hudGroupBar.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in touchLeftControls.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
+        for (da in touchPlacementBar.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in settlementOverlay.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
     }
 
@@ -1736,6 +1786,7 @@ internal class InGameMatchScreen(
             hudGroupBar.cancelHold()
             hudActionPanel.cancelActivePresses()
             touchLeftControls.cancelActivePresses()
+            touchPlacementBar.cancelActivePresses()
             mapInput.cancel()
         }
     }
@@ -1887,6 +1938,7 @@ internal class InGameMatchScreen(
         if (hudActionPanel.containsPoint(point.x, point.y) || hudActionPanel.isPointInTouchPreviewCard(point.x, point.y)) return false
         if (hudGroupBar.containsPoint(point.x, point.y)) return false
         if (touchLeftControls.containsPoint(point.x, point.y)) return false
+        if (touchPlacementBar.containsPoint(point.x, point.y)) return false
         if (hudConsole.containsPoint(point.x, point.y)) return false
         if (messageFeedOverlay.hit(point.x, point.y, true) != null) return false
         if (settlementOverlay.hit(point.x, point.y, true) != null) return false

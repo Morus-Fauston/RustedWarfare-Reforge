@@ -155,10 +155,12 @@ class SandboxInput(
     private val onPartialShortFunds: () -> Unit = {},
     internal val touchOwnership: TouchPointerOwnership = TouchPointerOwnership(clockMillis),
     private val touchSettingsProvider: () -> UserSettings = { UserSettings() },
+    private val onPlacementWarning: (String) -> Unit = {},
 ) : InputAdapter() {
     private val touchControls: Boolean get() = touchControlsProvider()
     internal val touchGestures: TouchBattlefieldGestureController =
         TouchBattlefieldGestureController(touchOwnership, touchSettingsProvider, clockMillis)
+    internal val touchPlacement: TouchPlacementController = TouchPlacementController(clockMillis)
     private var lastTouchQueueSelectionRev: Long = -1L
     private var lastTouchOwnTypeId: String? = null
     private var lastTouchOwnMillis: Long = -1L
@@ -364,6 +366,7 @@ class SandboxInput(
             return
         }
         targetState = TargetSelectionState.Idle
+        touchPlacement.reset()
         modeRevision++
         cancelGesture()
         when (prev) {
@@ -393,8 +396,78 @@ class SandboxInput(
             cancelGesture()
         }
         targetState = next
+        if (touchControls && isTouchPlacementState(next)) {
+            val supportsLine = next is TargetSelectionState.Construction || next is TargetSelectionState.GlobalBlueprintPlacement
+            touchPlacement.enterModeAtViewportCenter(projection(), supportsLine = supportsLine)
+        } else {
+            touchPlacement.reset()
+        }
         modeRevision++
     }
+
+    private fun isTouchPlacementState(st: TargetSelectionState): Boolean =
+        st is TargetSelectionState.Construction ||
+            st is TargetSelectionState.GlobalBlueprintPlacement ||
+            st is TargetSelectionState.BlueprintStampPaste ||
+            st is TargetSelectionState.GroundAction
+
+    val isTouchPlacementMode: Boolean
+        get() = touchControls && isTouchPlacementState(reconciledState())
+
+    val touchPlacementSupportsContinue: Boolean
+        get() = when (reconciledState()) {
+            is TargetSelectionState.Construction,
+            is TargetSelectionState.GlobalBlueprintPlacement,
+            is TargetSelectionState.BlueprintStampPaste,
+            -> touchControls
+            else -> false
+        }
+
+    val touchPlacementSupportsLine: Boolean
+        get() = when (reconciledState()) {
+            is TargetSelectionState.Construction,
+            is TargetSelectionState.GlobalBlueprintPlacement,
+            -> touchControls
+            else -> false
+        }
+
+    val touchPlacementLineModeActive: Boolean
+        get() = touchPlacementSupportsLine && touchPlacement.lineModeActive
+
+    val touchPlacementCanClearRally: Boolean
+        get() {
+            if (!touchControls) return false
+            val st = reconciledState() as? TargetSelectionState.GroundAction ?: return false
+            if (st.name != "setRally") return false
+            return st.session.actionMenu.unitActions.any { it.name == "setRally" && it.hasExistingRally }
+        }
+
+    val touchLinePlacementPreview: TouchLinePlacementPreview?
+        get() {
+            if (!touchControls || !touchPlacement.hasActiveLineSegment) return null
+            return when (val st = reconciledState()) {
+                is TargetSelectionState.Construction -> touchPlacement.computeLinePreview(st.session, st.typeId, isBlueprint = false)
+                is TargetSelectionState.GlobalBlueprintPlacement -> {
+                    val effType = if (st.forceBaseTier) st.session.resolveBaseTierTypeId(st.desiredTypeId) else st.desiredTypeId
+                    touchPlacement.computeLinePreview(st.session, effType, isBlueprint = true)
+                }
+                else -> null
+            }
+        }
+
+    val touchPlacementConfirmValid: Boolean
+        get() {
+            if (!touchControls) return false
+            val line = touchLinePlacementPreview
+            if (line != null) return line.validCount > 0
+            return when (val st = reconciledState()) {
+                is TargetSelectionState.Construction -> constructionPreview?.state == PlacementState.CLEAR
+                is TargetSelectionState.GlobalBlueprintPlacement -> constructionPreview?.let { it.state != PlacementState.BLOCKED } == true
+                is TargetSelectionState.BlueprintStampPaste -> (blueprintStampPreview?.validCount ?: 0) > 0
+                is TargetSelectionState.GroundAction -> groundActionPreview?.valid == true
+                else -> false
+            }
+        }
 
     val hasActiveTargetState: Boolean
         get() = reconciledState() !== TargetSelectionState.Idle
@@ -455,17 +528,27 @@ class SandboxInput(
     val groundActionPreview: GroundActionPreview?
         get() {
             val name = groundActionName ?: return null
-            val ui = pointerPosition ?: return null
-            val map = projection() ?: return null
-            val world = (if (name == "blink") map.groundPoint(ui.x, ui.y) else map.toWorld(ui.x, ui.y)) ?: return null
+            val world = if (touchControls) {
+                touchPlacement.stagedWorld ?: pointerPosition?.let { ui ->
+                    projection()?.let { map -> if (name == "blink") map.groundPoint(ui.x, ui.y) else map.toWorld(ui.x, ui.y) }
+                }
+            } else {
+                val ui = pointerPosition ?: return null
+                val map = projection() ?: return null
+                if (name == "blink") map.groundPoint(ui.x, ui.y) else map.toWorld(ui.x, ui.y)
+            } ?: return null
             return session()?.previewGroundAction(name, world)
         }
 
     val constructionPreview: ConstructionPreview?
         get() {
             val st = reconciledState()
-            val ui = pointerPosition ?: return null
-            val world = projection()?.toWorld(ui.x, ui.y) ?: return null
+            val world = if (touchControls && (st is TargetSelectionState.Construction || st is TargetSelectionState.GlobalBlueprintPlacement)) {
+                touchPlacement.stagedWorld ?: pointerPosition?.let { ui -> projection()?.toWorld(ui.x, ui.y) }
+            } else {
+                val ui = pointerPosition ?: return null
+                projection()?.toWorld(ui.x, ui.y)
+            } ?: return null
             return when (st) {
                 is TargetSelectionState.Construction -> st.session.previewConstruction(st.typeId, world)
                 is TargetSelectionState.GlobalBlueprintPlacement -> {
@@ -509,8 +592,12 @@ class SandboxInput(
     val blueprintStampPreview: BlueprintStampPreview?
         get() {
             val st = reconciledState() as? TargetSelectionState.BlueprintStampPaste ?: return null
-            val ui = pointerPosition ?: return null
-            val world = projection()?.toWorld(ui.x, ui.y) ?: return null
+            val world = if (touchControls) {
+                touchPlacement.stagedWorld ?: pointerPosition?.let { ui -> projection()?.toWorld(ui.x, ui.y) }
+            } else {
+                val ui = pointerPosition ?: return null
+                projection()?.toWorld(ui.x, ui.y)
+            } ?: return null
             return st.session.previewBlueprintStamp(st.template, world, st.forceBaseTier)
         }
 
@@ -734,10 +821,22 @@ class SandboxInput(
                     val mapNow = projection()
                     val curState = reconciledState()
                     cancelGesture()
-                    if (cur != null && mapNow != null &&
-                        (curState === TargetSelectionState.Idle || touchSettingsProvider().touchControlPreset == TouchControlPreset.MODERN)
-                    ) {
-                        touchGestures.beginDual(mapNow, uiPoint, cur.selectedIds.toSet())
+                    if (cur != null && mapNow != null) {
+                        val isClassicLineState = touchSettingsProvider().touchControlPreset == TouchControlPreset.CLASSIC &&
+                            (curState is TargetSelectionState.Construction || curState is TargetSelectionState.GlobalBlueprintPlacement)
+                        if (isClassicLineState) {
+                            val pts = touchOwnership.activeBattlefieldPointers()
+                            if (pts.size >= 2) {
+                                val uiA = uiPoint(pts[0].screenX, pts[0].screenY)
+                                val uiB = uiPoint(pts[1].screenX, pts[1].screenY)
+                                if (uiA != null && uiB != null) {
+                                    touchPlacement.beginClassicDualLine(pts[0].pointerId, uiA, pts[1].pointerId, uiB, mapNow)
+                                }
+                            }
+                        } else if (curState === TargetSelectionState.Idle || touchSettingsProvider().touchControlPreset == TouchControlPreset.MODERN) {
+                            touchPlacement.onDualGestureTakeover()
+                            touchGestures.beginDual(mapNow, uiPoint, cur.selectedIds.toSet())
+                        }
                     }
                     changed()
                     return true
@@ -779,6 +878,27 @@ class SandboxInput(
         val ui = uiPoint(screenX, screenY) ?: run {
             if (touchControls && button == Input.Buttons.LEFT) touchOwnership.releaseBattlefield(pointer)
             return false
+        }
+
+        if (touchControls && button == Input.Buttons.LEFT && isTouchPlacementState(st)) {
+            val allowUnclamped = st is TargetSelectionState.GroundAction && st.name == "blink"
+            val supportsLine = st is TargetSelectionState.Construction || st is TargetSelectionState.GlobalBlueprintPlacement
+            val ok = touchPlacement.onSingleDown(
+                pointerId = pointer,
+                ui = ui,
+                map = map,
+                supportsLine = supportsLine,
+                allowUnclampedGround = allowUnclamped,
+            )
+            if (!ok) {
+                touchOwnership.releaseBattlefield(pointer)
+                return false
+            }
+            ownerButton = button
+            ownerPointer = pointer
+            pointerPosition = ui
+            changed()
+            return true
         }
 
         if (st is TargetSelectionState.GroundAction && st.name == "blink" && button == Input.Buttons.LEFT && map.groundPoint(ui.x, ui.y) != null) {
@@ -1070,7 +1190,25 @@ class SandboxInput(
                 if (!updated) return false
                 val ui = uiPoint(screenX, screenY)
                 val map = projection()
-                if (ui != null && map != null && touchGestures.dragDual(pointer, ui, map, cameraTakeover)) {
+                if (ui != null && map != null) {
+                    if (touchPlacement.isDualLineActive) {
+                        if (touchPlacement.dragClassicDualLine(pointer, ui, map)) changed()
+                        return true
+                    }
+                    if (touchGestures.dragDual(pointer, ui, map, cameraTakeover)) {
+                        changed()
+                    }
+                }
+                return true
+            }
+            if (updated && isTouchPlacementMode && ownerPointer == pointer) {
+                val ui = uiPoint(screenX, screenY) ?: return true
+                val map = projection() ?: return true
+                val st = reconciledState()
+                pointerPosition = ui
+                val allowUnclamped = st is TargetSelectionState.GroundAction && st.name == "blink"
+                val supportsLine = st is TargetSelectionState.Construction || st is TargetSelectionState.GlobalBlueprintPlacement
+                if (touchPlacement.onSingleDrag(pointer, ui, map, supportsLine, allowUnclamped)) {
                     changed()
                 }
                 return true
@@ -1135,6 +1273,14 @@ class SandboxInput(
         if (touchControls && button == Input.Buttons.LEFT) {
             val bfRelease = touchOwnership.releaseBattlefield(pointer)
             if (bfRelease.released && bfRelease.wasDualActive) {
+                if (touchPlacement.isDualLineActive) {
+                    touchPlacement.releaseClassicDualLine(pointer, bfRelease.remainingCount)
+                    if (bfRelease.remainingCount <= 0) {
+                        cancelGesture()
+                    }
+                    changed()
+                    return true
+                }
                 val current = session()
                 touchGestures.releaseDual(pointer, bfRelease.remainingCount) { start, end, mode, selAtStart ->
                     if (current != null && current.isOpen) {
@@ -1154,6 +1300,29 @@ class SandboxInput(
                 if (bfRelease.remainingCount <= 0) {
                     cancelGesture()
                 }
+                changed()
+                return true
+            }
+            if (bfRelease.released && isTouchPlacementMode && ownerPointer == pointer) {
+                val map = projection()
+                val ui = uiPoint(screenX, screenY) ?: pointerPosition
+                val st = reconciledState()
+                if (active() && map != null && ui != null && isTouchPlacementState(st)) {
+                    val allowUnclamped = st is TargetSelectionState.GroundAction && st.name == "blink"
+                    val supportsLine = st is TargetSelectionState.Construction || st is TargetSelectionState.GlobalBlueprintPlacement
+                    val lift = touchPlacement.onSingleUp(
+                        pointerId = pointer,
+                        ui = ui,
+                        map = map,
+                        supportsLine = supportsLine,
+                        previewCurrentlyValid = touchPlacementConfirmValid,
+                        allowUnclampedGround = allowUnclamped,
+                    )
+                    if (lift == TouchPlacementLiftResult.REPEAT_TAP_CONFIRM) {
+                        confirmTouchPlacement(keepMode = touchPlacement.continuousSticky)
+                    }
+                }
+                cancelGesture()
                 changed()
                 return true
             }
@@ -2200,6 +2369,208 @@ class SandboxInput(
         return true
     }
 
+    /** Confirms the active two-stage touch placement preview (single ghost, line row, stamp, or ground skill). */
+    fun confirmTouchPlacement(keepMode: Boolean): Boolean {
+        if (!touchControls || !active()) return false
+        val current = session() ?: return false
+        val st = reconciledState()
+        val effectiveKeep = keepMode && touchPlacementSupportsContinue
+        when (st) {
+            is TargetSelectionState.Construction -> {
+                val line = touchLinePlacementPreview
+                if (line != null) {
+                    val valid = line.validItems
+                    if (valid.isEmpty()) {
+                        onPlacementWarning(UiStrings.get("touch.linePlaceAllBlocked"))
+                        onAudioCue(ClientUiSoundCue.UI_ERROR)
+                        changed()
+                        return false
+                    }
+                    var totalAdded = 0
+                    val baseAppend = shift() || effectiveKeep || touchPlacement.continuousSticky
+                    for (idx in valid.indices) {
+                        current.build(
+                            typeId = st.typeId,
+                            position = valid[idx].position,
+                            append = baseAppend || idx > 0,
+                            checkQueuedSelfOverlap = true,
+                            clearSelectionOnSingle = false,
+                        )
+                        totalAdded += current.lastCommandBatch?.added ?: 0
+                    }
+                    if (totalAdded > 0) {
+                        if (shift()) touchGestures.markQueueConsumed()
+                        onAudioCue(ClientUiSoundCue.UI_QUEUE_ADD)
+                        if (effectiveKeep) {
+                            touchPlacement.onContinuousCommitted()
+                        } else {
+                            exitCurrentTargetState()
+                        }
+                        changed()
+                        return true
+                    }
+                    onPlacementWarning(UiStrings.get("placeBlocked"))
+                    onAudioCue(ClientUiSoundCue.UI_ERROR)
+                    changed()
+                    return false
+                }
+                val preview = constructionPreview
+                if (preview == null || preview.state != PlacementState.CLEAR) {
+                    val msgKey = if (preview?.state == PlacementState.UNEXPLORED) "unexploredArea" else "placeBlocked"
+                    onPlacementWarning(UiStrings.get(msgKey))
+                    onAudioCue(ClientUiSoundCue.UI_ERROR)
+                    changed()
+                    return false
+                }
+                val append = shift() || effectiveKeep || touchPlacement.continuousSticky
+                current.build(
+                    typeId = st.typeId,
+                    position = preview.position,
+                    append = append,
+                    checkQueuedSelfOverlap = true,
+                    clearSelectionOnSingle = false,
+                )
+                val added = current.lastCommandBatch?.added ?: 0
+                if (added > 0) {
+                    if (shift()) touchGestures.markQueueConsumed()
+                    onAudioCue(ClientUiSoundCue.UI_QUEUE_ADD)
+                    if (effectiveKeep) {
+                        touchPlacement.onContinuousCommitted()
+                    } else {
+                        exitCurrentTargetState()
+                    }
+                    changed()
+                    return true
+                }
+                onPlacementWarning(UiStrings.get("placeBlocked"))
+                onAudioCue(ClientUiSoundCue.UI_ERROR)
+                changed()
+                return false
+            }
+            is TargetSelectionState.GlobalBlueprintPlacement -> {
+                val effType = if (st.forceBaseTier) current.resolveBaseTierTypeId(st.desiredTypeId) else st.desiredTypeId
+                val line = touchLinePlacementPreview
+                val requests = if (line != null) {
+                    line.validItems.map {
+                        BlueprintPlacementRequest(effType, it.position, BlueprintRecruitmentScope.GLOBAL_PLAN)
+                    }
+                } else {
+                    val preview = constructionPreview
+                    if (preview != null && preview.state != PlacementState.BLOCKED) {
+                        listOf(BlueprintPlacementRequest(effType, preview.position, BlueprintRecruitmentScope.GLOBAL_PLAN))
+                    } else {
+                        emptyList()
+                    }
+                }
+                if (requests.isEmpty()) {
+                    onPlacementWarning(UiStrings.get(if (line != null) "touch.linePlaceAllBlocked" else "placeBlocked"))
+                    onAudioCue(ClientUiSoundCue.UI_ERROR)
+                    changed()
+                    return false
+                }
+                val res = current.placeBlueprints(requests)
+                if (res is ActionResult.Accepted) {
+                    onAudioCue(ClientUiSoundCue.UI_QUEUE_ADD)
+                    if (effectiveKeep) {
+                        touchPlacement.onContinuousCommitted()
+                    } else {
+                        exitCurrentTargetState()
+                    }
+                    changed()
+                    return true
+                }
+                onPlacementWarning(UiStrings.get("placeBlocked"))
+                onAudioCue(ClientUiSoundCue.UI_ERROR)
+                changed()
+                return false
+            }
+            is TargetSelectionState.BlueprintStampPaste -> {
+                val preview = blueprintStampPreview
+                val placements = preview?.toPlacementRequests().orEmpty()
+                if (placements.isEmpty()) {
+                    onPlacementWarning(UiStrings.get("placeBlocked"))
+                    onAudioCue(ClientUiSoundCue.UI_ERROR)
+                    changed()
+                    return false
+                }
+                val res = current.placeBlueprints(placements)
+                if (res is ActionResult.Accepted) {
+                    onAudioCue(ClientUiSoundCue.UI_QUEUE_ADD)
+                    if (effectiveKeep) {
+                        touchPlacement.onContinuousCommitted()
+                    } else {
+                        exitCurrentTargetState()
+                    }
+                    changed()
+                    return true
+                }
+                onPlacementWarning(UiStrings.get("placeBlocked"))
+                onAudioCue(ClientUiSoundCue.UI_ERROR)
+                changed()
+                return false
+            }
+            is TargetSelectionState.GroundAction -> {
+                val preview = groundActionPreview
+                if (preview == null || !preview.valid) {
+                    val reason = preview?.rejection?.let { UiStrings.rejectionReason(it) } ?: UiStrings.get("blocked")
+                    preview?.rejection?.let { current.groundTargetRejected(it) }
+                    onPlacementWarning(reason)
+                    onAudioCue(ClientUiSoundCue.UI_ERROR)
+                    changed()
+                    return false
+                }
+                val res = if (st.name == "transport-unload-target") {
+                    current.unloadAt(preview.position, append = shift())
+                } else {
+                    current.unitAction(st.name, target = preview.position)
+                }
+                if (res is ActionResult.Accepted) {
+                    if (shift()) touchGestures.markQueueConsumed()
+                    onAudioCue(if (st.name == "launchNuke") ClientUiSoundCue.ORDER_ATTACK_ALT else ClientUiSoundCue.ORDER_MOVE)
+                    exitCurrentTargetState()
+                    changed()
+                    return true
+                }
+                onPlacementWarning(UiStrings.get("blocked"))
+                onAudioCue(ClientUiSoundCue.UI_ERROR)
+                changed()
+                return false
+            }
+            else -> return false
+        }
+    }
+
+    fun cancelTouchPlacement(): Boolean {
+        if (!isTouchPlacementMode) return false
+        exitCurrentTargetState()
+        onAudioCue(ClientUiSoundCue.UI_CLICK)
+        changed()
+        return true
+    }
+
+    fun toggleTouchLinePlacement(): Boolean {
+        if (!touchPlacementSupportsLine) return false
+        val enabled = touchPlacement.toggleLineMode(supportsLine = true)
+        onAudioCue(ClientUiSoundCue.UI_CLICK)
+        changed()
+        return enabled
+    }
+
+    fun clearTouchRally(): Boolean {
+        if (!touchPlacementCanClearRally) return false
+        val current = session() ?: return false
+        val res = current.unitAction("setRally", cancelQueued = true)
+        if (res is ActionResult.Accepted) {
+            onAudioCue(ClientUiSoundCue.UI_QUEUE_REMOVE)
+            exitCurrentTargetState()
+            changed()
+            return true
+        }
+        onAudioCue(ClientUiSoundCue.UI_ERROR)
+        changed()
+        return false
+    }
+
     fun cancelAttackMove() {
         if (!attackMoveMode) return
         exitCurrentTargetState()
@@ -2393,6 +2764,7 @@ class SandboxInput(
 
     override fun touchCancelled(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
         touchGestures.clearAll()
+        touchPlacement.cancelActivePointerOnly()
         touchOwnership.clearAll()
         cancelGesture()
         changed()
@@ -2401,12 +2773,14 @@ class SandboxInput(
 
     fun cancelTouchOwnership() {
         touchGestures.clearAll()
+        touchPlacement.cancelActivePointerOnly()
         touchOwnership.clearAll()
         cancelGesture()
     }
 
     private fun cancelGesture() {
         touchGestures.cancelBattlefieldGesturesOnly()
+        touchPlacement.cancelActivePointerOnly()
         gesture?.cancel()
         gesture = null
         patrolPress = null
@@ -2429,6 +2803,7 @@ class SandboxInput(
 
     fun cancel() {
         touchGestures.clearAll()
+        touchPlacement.reset()
         touchOwnership.clearAll()
         exitCurrentTargetState()
         if (globalBuildPanelOpen) {

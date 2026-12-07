@@ -386,6 +386,7 @@ internal class MatchOrderDispatcher(
         position: Position,
         append: Boolean = false,
         checkQueuedSelfOverlap: Boolean = false,
+        clearSelectionOnSingle: Boolean = !append,
     ): ActionResult? {
         lastCommandBatch = null
         if (!hasSelectedConstructor(typeId)) return null
@@ -411,7 +412,7 @@ internal class MatchOrderDispatcher(
                 append = append,
             )
         }
-        if (!append && checkNotNull(lastCommandBatch).accepted > 0) host.clearSelection()
+        if (clearSelectionOnSingle && checkNotNull(lastCommandBatch).accepted > 0) host.clearSelection()
         return result
     }
 

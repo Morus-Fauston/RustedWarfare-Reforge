@@ -27,6 +27,8 @@ internal object TargetModeCardProjector {
         blueprintStampPreview: BlueprintStampPreview? = null,
         blueprintRebuildMode: Boolean = false,
         blueprintCancelAreaMode: Boolean = false,
+        linePlacementPreview: TouchLinePlacementPreview? = null,
+        lineModeActive: Boolean = false,
     ): HudTargetModeCardModel? {
         if (constructionTypeId == null &&
             globalBlueprintDesiredTypeId == null &&
@@ -46,6 +48,12 @@ internal object TargetModeCardProjector {
             return null
         }
         val cancelHint = UiStrings.get("cancelHint", language)
+        val buildHint = if (touchControls) {
+            UiStrings.get(if (lineModeActive) "touch.placeHintLine" else "touch.placeHintBuild", language)
+        } else {
+            UiStrings.get("placeKey", language)
+        }
+        val skillHint = if (touchControls) UiStrings.get("touch.placeHintSkill", language) else cancelHint
         val pickActionHint = UiStrings.get(if (touchControls) "pickTargetTouch" else "pickTarget", language)
         val tierHint = UiStrings.get(if (blueprintForceBaseTier) "bp.tierBaseOnly" else "bp.tierUpgraded", language)
 
@@ -59,19 +67,35 @@ internal object TargetModeCardProjector {
             val priceText = session.siteConstructionPrice(shownType)?.let { HudFormatters.formatPrice(it) }
             val hasUpgradedChoice = session.isUpgradedBlueprintTarget(globalBlueprintDesiredTypeId)
             val desc = if (hasUpgradedChoice) tierHint else session.localizedUnitDescription(shownType, language)
-            val (status, warn) = when (constructionPreview?.state) {
-                PlacementState.CLEAR -> UiStrings.get("placeOk", language) to false
-                PlacementState.BLOCKED -> "▲ " + UiStrings.get("placeBlocked", language) to true
-                PlacementState.UNEXPLORED -> UiStrings.get("placeOk", language) to false
-                null -> pickActionHint to false
+            val line = linePlacementPreview?.takeIf { it.totalCount > 1 }
+            val (status, warn, rightVal) = if (line != null) {
+                Triple(
+                    UiStrings.format(
+                        "touch.linePlaceStats",
+                        "TOTAL" to line.totalCount,
+                        "VALID" to line.validCount,
+                        "COST" to HudFormatters.formatPrice(line.totalEstimatedCost),
+                        language = language,
+                    ),
+                    line.validCount == 0,
+                    "${line.validCount}/${line.totalCount}",
+                )
+            } else {
+                val (s, w) = when (constructionPreview?.state) {
+                    PlacementState.CLEAR -> UiStrings.get("placeOk", language) to false
+                    PlacementState.BLOCKED -> "▲ " + UiStrings.get("placeBlocked", language) to true
+                    PlacementState.UNEXPLORED -> UiStrings.get("placeOk", language) to false
+                    null -> pickActionHint to false
+                }
+                Triple(s, w, priceText)
             }
             return HudTargetModeCardModel(
                 title = title,
-                rightValue = priceText,
+                rightValue = rightVal,
                 description = desc,
                 statusText = status,
                 statusIsWarning = warn,
-                cancelHint = UiStrings.get("placeKey", language),
+                cancelHint = buildHint,
             )
         }
 
@@ -88,7 +112,7 @@ internal object TargetModeCardProjector {
                 description = desc,
                 statusText = tierHint,
                 statusIsWarning = blueprintStampPreview.validCount == 0,
-                cancelHint = cancelHint,
+                cancelHint = buildHint,
             )
         }
 
@@ -132,19 +156,35 @@ internal object TargetModeCardProjector {
             val title = session.localizedUnitTitle(constructionTypeId, language, panel = false)
             val priceText = action?.let { HudFormatters.formatPrice(it.price) }
             val desc = session.localizedUnitDescription(constructionTypeId, language)
-            val (status, warn) = when (constructionPreview?.state) {
-                PlacementState.CLEAR -> UiStrings.get("placeOk", language) to false
-                PlacementState.BLOCKED -> "▲ " + UiStrings.get("placeBlocked", language) to true
-                PlacementState.UNEXPLORED -> "▲ " + UiStrings.get("unexploredArea", language) to true
-                null -> pickActionHint to false
+            val line = linePlacementPreview?.takeIf { it.totalCount > 1 }
+            val (status, warn, rightVal) = if (line != null) {
+                Triple(
+                    UiStrings.format(
+                        "touch.linePlaceStats",
+                        "TOTAL" to line.totalCount,
+                        "VALID" to line.validCount,
+                        "COST" to HudFormatters.formatPrice(line.totalEstimatedCost),
+                        language = language,
+                    ),
+                    line.validCount == 0,
+                    "${line.validCount}/${line.totalCount}",
+                )
+            } else {
+                val (s, w) = when (constructionPreview?.state) {
+                    PlacementState.CLEAR -> UiStrings.get("placeOk", language) to false
+                    PlacementState.BLOCKED -> "▲ " + UiStrings.get("placeBlocked", language) to true
+                    PlacementState.UNEXPLORED -> "▲ " + UiStrings.get("unexploredArea", language) to true
+                    null -> pickActionHint to false
+                }
+                Triple(s, w, priceText)
             }
             return HudTargetModeCardModel(
                 title = title,
-                rightValue = priceText,
+                rightValue = rightVal,
                 description = desc,
                 statusText = status,
                 statusIsWarning = warn,
-                cancelHint = UiStrings.get("placeKey", language),
+                cancelHint = buildHint,
             )
         }
 
@@ -230,7 +270,7 @@ internal object TargetModeCardProjector {
                 description = UiStrings.get("unloadTargetDesc", language),
                 statusText = pickActionHint,
                 statusIsWarning = false,
-                cancelHint = cancelHint,
+                cancelHint = skillHint,
             )
         }
 
@@ -268,7 +308,7 @@ internal object TargetModeCardProjector {
                 description = desc,
                 statusText = status,
                 statusIsWarning = warn,
-                cancelHint = cancelHint,
+                cancelHint = skillHint,
             )
         }
 

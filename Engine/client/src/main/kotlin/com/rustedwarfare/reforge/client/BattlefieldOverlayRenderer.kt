@@ -744,13 +744,15 @@ class BattlefieldOverlayRenderer internal constructor(
             stampPreview: BlueprintStampPreview? = null,
             rebuildMode: Boolean = false,
             ghostDrawer: BuildingGhostBatchDrawer? = null,
+            linePreviews: List<ConstructionPreview> = emptyList(),
         ) {
             val obs = session.observation
             val blueprints = obs.constructionBlueprints
             val ruins = obs.destroyedBuildings
-            val showQueuedGhosts = activePreview != null || session.hasSelectedQueuedBuildTasks()
+            val hasLine = linePreviews.isNotEmpty()
+            val showQueuedGhosts = activePreview != null || hasLine || session.hasSelectedQueuedBuildTasks()
             val ghosts = if (showQueuedGhosts) session.queuedBuildGhostViews() else emptyList()
-            if (ghosts.isEmpty() && blueprints.isEmpty() && ruins.isEmpty() && stampPreview == null) return
+            if (ghosts.isEmpty() && blueprints.isEmpty() && ruins.isEmpty() && stampPreview == null && !hasLine) return
 
             val origPacked = batch.packedColor
             val selectedBpId = session.selectedBlueprintId
@@ -828,6 +830,17 @@ class BattlefieldOverlayRenderer internal constructor(
                         }
                     }
                 }
+                // 5. Touch line placement multi-building ghosts (`UI-P006-003`): green valid / amber fog / red blocked
+                if (hasLine) {
+                    for (i in 0 until linePreviews.size) {
+                        val item = linePreviews[i]
+                        val tint = BuildingGhostProjection.tintForPlacementState(item.state)
+                        val drawn = ghostDrawer?.drawGhost(item.typeId, item.position, obs.playerId, tint) == true
+                        if (!drawn) {
+                            drawFallbackBody(item.typeId, item.position, tint, session.unitDisplayRadius(item.typeId))
+                        }
+                    }
+                }
             } finally {
                 ghostDrawer?.end()
                 batch.packedColor = origPacked
@@ -844,6 +857,7 @@ class BattlefieldOverlayRenderer internal constructor(
             rebuildMode: Boolean = false,
             blueprintDragBox: Pair<Position, Position>? = null,
             blueprintDragBoxKind: BlueprintDragBoxKind? = null,
+            linePreviews: List<ConstructionPreview> = emptyList(),
         ) {
             val gl = Gdx.gl
             // Avoid synchronous glIsEnabled(GL_BLEND) GPU driver readback stall (`ENG-P023-003`).
@@ -993,6 +1007,21 @@ class BattlefieldOverlayRenderer internal constructor(
                 val items = stampPreview.items
                 for (i in 0 until items.size) {
                     val item = items[i]
+                    when (item.state) {
+                        PlacementState.CLEAR -> shapes.setColor(0.35f, 0.96f, 0.45f, 0.92f)
+                        PlacementState.UNEXPLORED -> shapes.setColor(1.0f, 0.82f, 0.30f, 0.92f)
+                        PlacementState.BLOCKED -> shapes.setColor(1.0f, 0.30f, 0.30f, 0.94f)
+                    }
+                    for ((col, row) in item.cells) {
+                        shapes.rect(projection.x(col * tw), projection.y((row + 1) * th), cellDrawW, cellDrawH)
+                    }
+                }
+            }
+
+            // 3b. Touch line placement footprint cells (green valid / amber fog / red blocked)
+            if (linePreviews.isNotEmpty()) {
+                for (i in 0 until linePreviews.size) {
+                    val item = linePreviews[i]
                     when (item.state) {
                         PlacementState.CLEAR -> shapes.setColor(0.35f, 0.96f, 0.45f, 0.92f)
                         PlacementState.UNEXPLORED -> shapes.setColor(1.0f, 0.82f, 0.30f, 0.92f)

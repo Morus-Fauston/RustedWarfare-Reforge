@@ -556,7 +556,8 @@ class SandboxSession(
         position: Position,
         append: Boolean = false,
         checkQueuedSelfOverlap: Boolean = false,
-    ): ActionResult? = orderDispatcher.build(typeId, position, append, checkQueuedSelfOverlap)
+        clearSelectionOnSingle: Boolean = !append,
+    ): ActionResult? = orderDispatcher.build(typeId, position, append, checkQueuedSelfOverlap, clearSelectionOnSingle)
 
     @JvmOverloads
     fun previewConstruction(

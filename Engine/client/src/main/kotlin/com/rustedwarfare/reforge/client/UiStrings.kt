@@ -631,6 +631,16 @@ object UiStrings {
         "touch.shortcut.base" to "基地",
         "touch.zoomSlider.label" to "缩放",
         "touch.clearSelection" to "取消选区",
+        "touch.place.cancel" to "取消",
+        "touch.place.confirm" to "放置",
+        "touch.place.continue" to "连续",
+        "touch.place.line" to "连排",
+        "touch.place.clearRally" to "清除",
+        "touch.placeHintBuild" to "拖动预览 · 点 ✓ 放置 · 点 + 连续",
+        "touch.placeHintLine" to "单指划出整排 · 点 ✓ 放置 · 点 + 连续",
+        "touch.placeHintSkill" to "拖动预览 · 点 ✓ 确认 · 点 × 取消",
+        "touch.linePlaceStats" to "已排 {TOTAL} 座（合法 {VALID}）· 预计 {COST}",
+        "touch.linePlaceAllBlocked" to "当前预览无合法位置",
         "settings.healthBarMode" to "血条显示",
         "settings.healthBarMode.onDemand" to "按需",
         "settings.healthBarMode.always" to "始终",
@@ -1232,6 +1242,16 @@ object UiStrings {
         "touch.shortcut.base" to "Base",
         "touch.zoomSlider.label" to "Zoom",
         "touch.clearSelection" to "Deselect",
+        "touch.place.cancel" to "Cancel",
+        "touch.place.confirm" to "Place",
+        "touch.place.continue" to "More",
+        "touch.place.line" to "Line",
+        "touch.place.clearRally" to "Clear",
+        "touch.placeHintBuild" to "Drag preview · Tap ✓ place · Tap + continue",
+        "touch.placeHintLine" to "Drag to draw row · Tap ✓ place · Tap + continue",
+        "touch.placeHintSkill" to "Drag preview · Tap ✓ confirm · Tap × cancel",
+        "touch.linePlaceStats" to "{TOTAL} queued ({VALID} valid) · Est. {COST}",
+        "touch.linePlaceAllBlocked" to "No valid placement position",
         "settings.healthBarMode" to "Health Bars",
         "settings.healthBarMode.onDemand" to "On Demand",
         "settings.healthBarMode.always" to "Always",
@@ -1298,7 +1318,7 @@ object UiStrings {
     fun preloadCharacters(extraContentStrings: Iterable<String> = emptyList()): String {
         val chars = LinkedHashSet<Char>(1024)
         for (c in 32..126) chars.add(c.toChar())
-        for (c in "≡×·▲▼◀▶←©◆●○—…“”‘’：，。！？（）【】《》＋－＄％°、；") chars.add(c)
+        for (c in "≡×✓−·▲▼◀▶←©◆●○—…“”‘’：，。！？（）【】《》＋－＄％°、；") chars.add(c)
         for (v in tableZh.values) for (c in v) if (!c.isISOControl()) chars.add(c)
         for (v in tableEn.values) for (c in v) if (!c.isISOControl()) chars.add(c)
         for (extra in extraContentStrings) for (c in extra) if (!c.isISOControl()) chars.add(c)

@@ -167,10 +167,12 @@ internal object HudActionGridLayout {
         systemBarRightX: Float,
         systemBarBottomY: Float,
         descLineCount: Int,
+        extraFooterRows: Int = 0,
     ): Rectangle {
         val cardW = UiTokens.PLACEMENT_CARD_WIDTH
         val padV = 9f
-        val cardH = padV * 2f + 20f + (if (descLineCount > 0) 4f + descLineCount * 16f + 6f else 6f) + 22f
+        val footerH = 22f + extraFooterRows.coerceAtLeast(0) * 16f
+        val cardH = padV * 2f + 20f + (if (descLineCount > 0) 4f + descLineCount * 16f + 6f else 6f) + footerH
 
         val battlefieldW = (stageWidth - UiTokens.SIDEBAR_WIDTH).coerceAtLeast(cardW + 16f)
         val centeredX = (battlefieldW - cardW) * 0.5f

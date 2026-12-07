@@ -327,6 +327,14 @@ internal class HudActionKeyRenderer(
         return rect
     }
 
+    private fun needsStackedTargetCardFooter(card: HudTargetModeCardModel, innerW: Float): Boolean {
+        if (card.statusText.isBlank() || card.cancelHint.isBlank()) return false
+        val font = smallFont()
+        val statusW = drawPrimitives.measureWidth(font, card.statusText)
+        val hintW = drawPrimitives.measureWidth(font, card.cancelHint)
+        return statusW + hintW + 12f > innerW
+    }
+
     fun computeTargetModeCardBounds(
         card: HudTargetModeCardModel,
         stageWidth: Float,
@@ -336,12 +344,14 @@ internal class HudActionKeyRenderer(
     ): Rectangle {
         val innerW = UiTokens.PLACEMENT_CARD_WIDTH - 24f
         val descLines = if (card.description.isNotBlank()) drawPrimitives.wrapText(smallFont(), card.description, innerW, 2) else emptyList()
+        val stackedFooter = needsStackedTargetCardFooter(card, innerW)
         return HudActionGridLayout.computeTargetModeCardBounds(
             stageWidth = stageWidth,
             stageHeight = stageHeight,
             systemBarRightX = systemBarRightX,
             systemBarBottomY = systemBarBottomY,
             descLineCount = descLines.size,
+            extraFooterRows = if (stackedFooter) 1 else 0,
         )
     }
 
@@ -360,12 +370,14 @@ internal class HudActionKeyRenderer(
         val cardW = UiTokens.PLACEMENT_CARD_WIDTH
         val innerW = cardW - padH * 2f
         val descLines = if (card.description.isNotBlank()) drawPrimitives.wrapText(smallFont(), card.description, innerW, 2) else emptyList()
+        val stackedFooter = needsStackedTargetCardFooter(card, innerW)
         val bounds = HudActionGridLayout.computeTargetModeCardBounds(
             stageWidth = stageWidth,
             stageHeight = stageHeight,
             systemBarRightX = systemBarRightX,
             systemBarBottomY = systemBarBottomY,
             descLineCount = descLines.size,
+            extraFooterRows = if (stackedFooter) 1 else 0,
         )
         val cardX = bounds.x
         val cardY = bounds.y
@@ -388,10 +400,19 @@ internal class HudActionKeyRenderer(
             cy -= 16f
         }
 
-        val footerY = cardY + padV + 7f
-        drawPrimitives.fillRect(batch, white, cardX + padH, footerY + 11f, innerW, 1f, colors.hair, alpha)
         val statusColor = if (card.statusIsWarning) colors.amber else colors.value
-        drawPrimitives.drawTextLeft(batch, smallFont(), card.statusText, cardX + padH, footerY, statusColor, alpha)
-        drawPrimitives.drawTextRight(batch, smallFont(), card.cancelHint, cardX + cardW - padH, footerY, colors.dim, alpha)
+        val footerFont = smallFont()
+        if (stackedFooter) {
+            val statusY = cardY + padV + 23f
+            val hintY = cardY + padV + 7f
+            drawPrimitives.fillRect(batch, white, cardX + padH, statusY + 11f, innerW, 1f, colors.hair, alpha)
+            drawPrimitives.drawTextLeft(batch, footerFont, drawPrimitives.ellipsize(footerFont, card.statusText, innerW), cardX + padH, statusY, statusColor, alpha)
+            drawPrimitives.drawTextLeft(batch, footerFont, drawPrimitives.ellipsize(footerFont, card.cancelHint, innerW), cardX + padH, hintY, colors.dim, alpha)
+        } else {
+            val footerY = cardY + padV + 7f
+            drawPrimitives.fillRect(batch, white, cardX + padH, footerY + 11f, innerW, 1f, colors.hair, alpha)
+            drawPrimitives.drawTextLeft(batch, footerFont, card.statusText, cardX + padH, footerY, statusColor, alpha)
+            drawPrimitives.drawTextRight(batch, footerFont, card.cancelHint, cardX + cardW - padH, footerY, colors.dim, alpha)
+        }
     }
 }
