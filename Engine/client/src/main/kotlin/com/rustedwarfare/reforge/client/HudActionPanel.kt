@@ -185,30 +185,33 @@ internal class HudActionPanel(
         var hovered: Boolean = false
             private set
         private var pressActive = false
+        private var capturedPointer = -1
         private var pressOwnerToken: Any? = null
 
         fun cancelPress() {
             pressActive = false
+            capturedPointer = -1
             pressOwnerToken = null
         }
 
         init {
             addListener(object : InputListener() {
                 override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-                    if (pointer != 0 || button != Input.Buttons.LEFT || model == null) return false
+                    if ((!panel.touchControls && pointer != 0) || capturedPointer != -1 || button != Input.Buttons.LEFT || model == null) return false
                     panel.onSyncBeforeRelease()
                     if (!panel.activeGuard() || model == null) return false
+                    capturedPointer = pointer
                     pressActive = true
                     pressOwnerToken = panel.activeSelectionToken
                     return true
                 }
 
                 override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
+                    if (pointer != capturedPointer || button != Input.Buttons.LEFT) return
                     val wasPressed = pressActive
                     val ownerToken = pressOwnerToken
                     cancelPress()
                     if (!wasPressed || event.isTouchFocusCancel) return
-                    if (pointer != 0 || button != Input.Buttons.LEFT) return
                     if (x !in 0f..width || y !in 0f..height) return
                     panel.onSyncBeforeRelease()
                     val m = model ?: return
@@ -252,12 +255,14 @@ internal class HudActionPanel(
         private var pressStageX = 0f
         private var pressStageY = 0f
         private var pressButton = -1
+        private var capturedPointer = -1
         private var pressOwnerToken: Any? = null
         private var pressModelId: String? = null
 
         fun cancelPress() {
             pressed = false
             pressButton = -1
+            capturedPointer = -1
             pressOwnerToken = null
             pressModelId = null
         }
@@ -265,7 +270,7 @@ internal class HudActionPanel(
         init {
             addListener(object : InputListener() {
                 override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-                    if (pointer != 0) return false
+                    if ((!panel.touchControls && pointer != 0) || capturedPointer != -1) return false
                     if (button != Input.Buttons.LEFT && button != Input.Buttons.RIGHT) return false
                     panel.onSyncBeforeRelease()
                     if (!panel.activeGuard()) return false
@@ -276,6 +281,7 @@ internal class HudActionPanel(
                     ) {
                         return false
                     }
+                    capturedPointer = pointer
                     pressStageX = event.stageX
                     pressStageY = event.stageY
                     pressButton = button
@@ -286,14 +292,14 @@ internal class HudActionPanel(
                 }
 
                 override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
-                    if (pointer != 0 || !pressed) return
+                    if (pointer != capturedPointer || !pressed) return
                     val dx = event.stageX - pressStageX
                     val dy = event.stageY - pressStageY
                     if (dx * dx + dy * dy > 144f) cancelPress()
                 }
 
                 override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
-                    if (pointer != 0 || button != pressButton) return
+                    if (pointer != capturedPointer || button != pressButton) return
                     val wasPressed = pressed
                     val ownerToken = pressOwnerToken
                     val modelId = pressModelId
@@ -375,20 +381,23 @@ internal class HudActionPanel(
         private var pressStageX = 0f
         private var pressStageY = 0f
         private var pressActive = false
+        private var capturedPointer = -1
         private var pressOwnerToken: Any? = null
 
         fun cancelPress() {
             pressActive = false
+            capturedPointer = -1
             pressOwnerToken = null
         }
 
         init {
             addListener(object : InputListener() {
                 override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-                    if (pointer != 0 || button != Input.Buttons.LEFT) return false
+                    if ((!panel.touchControls && pointer != 0) || capturedPointer != -1 || button != Input.Buttons.LEFT) return false
                     panel.onSyncBeforeRelease()
                     if (!panel.activeGuard()) return false
                     if (!panel.hitsInsideScroll(event.stageX, event.stageY)) return false
+                    capturedPointer = pointer
                     pressStageX = event.stageX
                     pressStageY = event.stageY
                     pressOwnerToken = panel.activeSelectionToken
@@ -397,14 +406,14 @@ internal class HudActionPanel(
                 }
 
                 override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
-                    if (pointer != 0 || !pressActive) return
+                    if (pointer != capturedPointer || !pressActive) return
                     val dx = event.stageX - pressStageX
                     val dy = event.stageY - pressStageY
                     if (dx * dx + dy * dy > 144f) cancelPress()
                 }
 
                 override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
-                    if (pointer != 0 || button != Input.Buttons.LEFT || !pressActive) return
+                    if (pointer != capturedPointer || button != Input.Buttons.LEFT || !pressActive) return
                     val ownerToken = pressOwnerToken
                     cancelPress()
                     if (event.isTouchFocusCancel) return

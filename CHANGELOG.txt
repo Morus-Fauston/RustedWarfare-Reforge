@@ -1,3 +1,10 @@
+v0.8.40-touch (2026-12-07 23:59)
+  新增: 引入多指触点所有权分配器 TouchPointerOwnership（双指战场池、第 3+ 指隔离、双指松手 180ms 单击抑制及取消/暂停/缩放/热切全量清零）；在 UserSettingsStore 与设置操作页正交落地 TouchControlPreset（现代触控/经典原版）、单指拖动模式与左侧缩放滑条持久化（新装摇杆默认关闭且兼容旧配置）；主菜单新增仅触控生效且未选择时触发一次的双卡预设引导弹窗（桌面与外接键鼠静默跳过）
+  修复: 废除 SandboxInput/HudActionPanel/HudControlGroupBar/InGameHudOverlay/小地图等 6 处触控单指 pointer!=0 硬锁（保留桌面主指针零破坏）并加固摇杆重入保护；清零 BootstrapScreen/MatchLaunchCoordinator/OutGameShellModule/MainMenuScreen 构造期静态 touchControls 残留，全面切至运行时动态 effectiveTouchControls 热同步
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.40-touch（Engine/core 与音效资产零改动）；新增 UiP006001TouchOwnershipAndPresetTest（11 项，登记入 platform-basics.json）；通过全量无头 :client:test/:pc:test/:android:testDebugUnitTest、test_public_check.py（31/31）、workspace_layout.py 及独立非作者代码整审复核 APPROVE（0 Blocking）
+
+====
+
 v0.8.39 (2026-12-06 02:22)
   体验优化: 收口大规模寻路与仿真残余热点：WorldSpatialIndex 落地双缓冲零分配回收（ping-pong 快照与候选步回滚严格隔离）、64x64 平铺直寻址表 flatBuckets、FrozenSpatialUnit 平铺坐标及快启增量刷新 refreshFrozenUnits（消除全图二次 beginStep）与 Top-K 距离平方下界剪枝；CandidateStep 跨步复用 UnitContact.Translations 并补齐 validate 单槽定义缓存，AuthorizedTerrainSpace 新增 2-slot 地形内联缓存；UnitDefinition 预计算碰撞半径，CircularTerrain 开阔水面跳过 hypot，UnitContact 同形硬软包络免二次扫掠，LocomotionModule 整圈开阔区快径与 LP 标量展平，NarrowPassage 复用 PassageAdmission 并去每单位 lambda，UnitMovementOrchestrator 以 ThreadLocal 复用地形槽并合并单次 nav.copy
   [已知问题] 500 艘全员活船无迷雾 4x 触及单线程物理极限：非避碰 11 阶段已压至 2.94-3.35 ms/frame（nav.flow/sim.combat -82%~-91%、sim.forkCommit/sim.contact -65%~-66%、堆分配 -21%~-26%、Bench-B 1x 慢帧 133->5），但 60Hz 全精度 24 邻域 ORCA 单线程仍需 8.52-9.89 ms/step（4x 均速 Bench-A 1.02x / Bench-B 1.17x，60 FPS / 0 慢帧），严守单线程确定性红线未擅改多线程

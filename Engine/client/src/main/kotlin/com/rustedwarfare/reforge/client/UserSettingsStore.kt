@@ -84,6 +84,48 @@ enum class HealthBarDisplayMode(val code: String, val labelKey: String) {
 }
 
 /**
+ * Orthogonal touch gesture preset active only when `effectiveTouchControls == true` (`ADR-023` / `UI-P006-001`):
+ * - [MODERN]: pinch-to-zoom + dual-finger pan, single-finger pan (customizable), long-press/button box-select,
+ *   zoom slider off by default.
+ * - [CLASSIC]: original Rusted Warfare Android habits — single-finger pan, dual-finger diagonal box-select,
+ *   left-edge classic vertical zoom slider on by default, dual-finger line placement.
+ */
+enum class TouchControlPreset(val code: String, val labelKey: String) {
+    MODERN("modern", "settings.touchPreset.modern"),
+    CLASSIC("classic", "settings.touchPreset.classic"),
+    ;
+
+    fun defaultZoomSliderEnabled(): Boolean = this == CLASSIC
+
+    fun localizedLabel(language: UiLanguage = UiStrings.currentLanguage): String =
+        UiStrings.get(labelKey, language)
+
+    companion object {
+        fun fromCodeOrDefault(raw: String?, default: TouchControlPreset = MODERN): TouchControlPreset {
+            val norm = raw?.trim()?.lowercase() ?: return default
+            return entries.firstOrNull { it.code == norm } ?: default
+        }
+    }
+}
+
+/** Single-finger idle battlefield drag behavior under touch controls (`ADR-023` §4.3). */
+enum class TouchSingleDragMode(val code: String, val labelKey: String) {
+    PAN("pan", "settings.touchDragMode.pan"),
+    BOX_SELECT("box_select", "settings.touchDragMode.boxSelect"),
+    ;
+
+    fun localizedLabel(language: UiLanguage = UiStrings.currentLanguage): String =
+        UiStrings.get(labelKey, language)
+
+    companion object {
+        fun fromCodeOrDefault(raw: String?, default: TouchSingleDragMode = PAN): TouchSingleDragMode {
+            val norm = raw?.trim()?.lowercase() ?: return default
+            return entries.firstOrNull { it.code == norm } ?: default
+        }
+    }
+}
+
+/**
  * Immutable cross-platform user preferences persisted to platform-private `settings.json`
  * (Phase VIII Spec §7.2, ADR-014 & UI Supplement §7–§8).
  */
@@ -96,8 +138,13 @@ data class UserSettings(
     val muted: Boolean = false,
     /** Manual UI scale multiplier layered on top of [UiScale] nonlinear baseline (`0.75..1.50`). */
     val uiScaleMultiplier: Float = 1.0f,
-    val touchCameraJoystick: Boolean = true,
+    /** New-install default is `false` per ADR-023 §4.3; legacy configs explicitly specifying `true` are preserved on load. */
+    val touchCameraJoystick: Boolean = false,
     val inputControlMode: InputControlMode = InputControlMode.AUTO,
+    val touchControlPreset: TouchControlPreset = TouchControlPreset.MODERN,
+    val touchPresetChosen: Boolean = false,
+    val touchSingleFingerDragMode: TouchSingleDragMode = TouchSingleDragMode.PAN,
+    val touchZoomSliderEnabled: Boolean = touchControlPreset.defaultZoomSliderEnabled(),
     val healthBarDisplayMode: HealthBarDisplayMode = HealthBarDisplayMode.ON_DEMAND,
     val showIdleBuilderBadge: Boolean = false,
     val cameraPanSensitivity: Float = 1.0f,
@@ -161,6 +208,14 @@ data class UserSettings(
         val nextTheme = if (cleanPack == BASE_RESOURCE_PACK_ID) BuiltInUiThemeId.DARK else themeId
         return copy(themeId = nextTheme, resourcePackOptions = nextOuter).normalized()
     }
+
+    /** Applies a [TouchControlPreset] together with its linked default gesture parameters (`ADR-023` §4.2–§4.4). */
+    fun withTouchPreset(preset: TouchControlPreset, markChosen: Boolean = true): UserSettings = copy(
+        touchControlPreset = preset,
+        touchPresetChosen = touchPresetChosen || markChosen,
+        touchSingleFingerDragMode = TouchSingleDragMode.PAN,
+        touchZoomSliderEnabled = preset.defaultZoomSliderEnabled(),
+    ).normalized()
 
     fun normalized(): UserSettings {
         val cleanRes = normalizePackStack(
@@ -391,6 +446,10 @@ class UserSettingsStore(
                 .add("uiScaleMultiplier", roundFloat(s.uiScaleMultiplier))
                 .add("touchCameraJoystick", s.touchCameraJoystick)
                 .add("inputControlMode", s.inputControlMode.code)
+                .add("touchControlPreset", s.touchControlPreset.code)
+                .add("touchPresetChosen", s.touchPresetChosen)
+                .add("touchSingleFingerDragMode", s.touchSingleFingerDragMode.code)
+                .add("touchZoomSliderEnabled", s.touchZoomSliderEnabled)
                 .add("healthBarDisplayMode", s.healthBarDisplayMode.code)
                 .add("showIdleBuilderBadge", s.showIdleBuilderBadge)
                 .add("cameraPanSensitivity", roundFloat(s.cameraPanSensitivity))
@@ -489,6 +548,16 @@ class UserSettingsStore(
                 BuiltInUiThemeId.fromCodeOrDefault(norm, BuiltInUiThemeId.DARK)
             } ?: BuiltInUiThemeId.DARK
 
+            val touchPreset = root.get("touchControlPreset")?.let { v ->
+                require(v.isString) { "Expected string for 'touchControlPreset'" }
+                TouchControlPreset.fromCodeOrDefault(v.asString(), TouchControlPreset.MODERN)
+            } ?: TouchControlPreset.MODERN
+
+            val touchSingleDragMode = root.get("touchSingleFingerDragMode")?.let { v ->
+                require(v.isString) { "Expected string for 'touchSingleFingerDragMode'" }
+                TouchSingleDragMode.fromCodeOrDefault(v.asString(), TouchSingleDragMode.PAN)
+            } ?: TouchSingleDragMode.PAN
+
             return UserSettings(
                 schemaVersion = UserSettings.CURRENT_SCHEMA_VERSION,
                 language = language,
@@ -496,11 +565,15 @@ class UserSettingsStore(
                 sfxVolume = optFloat("sfxVolume", 1.0f),
                 muted = optBoolean("muted", false),
                 uiScaleMultiplier = optFloat("uiScaleMultiplier", 1.0f),
-                touchCameraJoystick = optBoolean("touchCameraJoystick", true),
+                touchCameraJoystick = optBoolean("touchCameraJoystick", false),
                 inputControlMode = root.get("inputControlMode")?.let { v ->
                     require(v.isString) { "Expected string for 'inputControlMode'" }
                     InputControlMode.fromCodeOrDefault(v.asString(), InputControlMode.AUTO)
                 } ?: InputControlMode.AUTO,
+                touchControlPreset = touchPreset,
+                touchPresetChosen = optBoolean("touchPresetChosen", false),
+                touchSingleFingerDragMode = touchSingleDragMode,
+                touchZoomSliderEnabled = optBoolean("touchZoomSliderEnabled", touchPreset.defaultZoomSliderEnabled()),
                 healthBarDisplayMode = root.get("healthBarDisplayMode")?.let { v ->
                     require(v.isString) { "Expected string for 'healthBarDisplayMode'" }
                     HealthBarDisplayMode.fromCodeOrDefault(v.asString(), HealthBarDisplayMode.ON_DEMAND)

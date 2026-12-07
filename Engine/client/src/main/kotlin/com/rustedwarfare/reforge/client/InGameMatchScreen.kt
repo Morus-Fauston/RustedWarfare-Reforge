@@ -125,6 +125,8 @@ internal class InGameMatchScreen(
     private var scriptedCamera: OfflineCameraController? = null
     private var suspendedCamera: MapCamera? = null
     private val cameraJoystick = FixedCameraJoystick()
+    internal val touchOwnership = TouchPointerOwnership()
+    private var minimapCapturedPointer: Int = -1
 
     val hudEvents = HudEventStream()
     var hudMenuOpen = false
@@ -160,10 +162,25 @@ internal class InGameMatchScreen(
         showIdleBuilderBadgeProvider = { userSettingsProvider().showIdleBuilderBadge },
     )
     internal fun clearTouchPreviewIfReady() {
+        touchOwnership.clearAll()
+        minimapCapturedPointer = -1
+        clearCameraJoystick("touch-mode-change", host.activeGeneration)
         if (actorsInitialized) {
-            hudActionPanel.clearTouchPreview()
+            hudActionPanel.cancelActivePresses(clearPreview = true)
+            hudGroupBar.cancelHold()
+            mapInput.cancelTouchOwnership()
         }
     }
+
+    internal fun attachSessionForHeadlessTest(nextSession: SandboxSession?) {
+        session = nextSession
+    }
+
+    internal val cameraJoystickPointerForTest: Int?
+        get() = cameraJoystick.pointer
+
+    internal val minimapCapturedPointerForTest: Int
+        get() = minimapCapturedPointer
 
     internal val shortcutRouter = InGameShortcutRouter(
         object : InGameShortcutHost {
@@ -190,6 +207,15 @@ internal class InGameMatchScreen(
             override fun cameraJoystickActive(paused: Boolean): Boolean = this@InGameMatchScreen.cameraJoystickActive(paused)
             override fun clearCameraJoystick(event: String, generation: Long, systemPointer: Int?) =
                 this@InGameMatchScreen.clearCameraJoystick(event, generation, systemPointer)
+            override fun clearAllTouchOwnershipOnSystemCancel(generation: Long) {
+                this@InGameMatchScreen.touchOwnership.clearAll()
+                this@InGameMatchScreen.minimapCapturedPointer = -1
+                if (this@InGameMatchScreen.actorsInitialized) {
+                    this@InGameMatchScreen.hudGroupBar.cancelHold()
+                    this@InGameMatchScreen.hudActionPanel.cancelActivePresses(clearPreview = false)
+                    this@InGameMatchScreen.mapInput.cancelTouchOwnership()
+                }
+            }
             override fun toggleDebugLayer(generation: Long) = this@InGameMatchScreen.toggleDebugLayer(generation)
             override fun toggleDebugSubLayer(layer: String, generation: Long) = this@InGameMatchScreen.toggleDebugSubLayer(layer, generation)
             override fun openCommandConsole(generation: Long, swallowKeyTyped: Boolean) =
@@ -453,6 +479,7 @@ internal class InGameMatchScreen(
             },
             onAudioCue = { cue -> uiAudio.play(cue) },
             onOrderAttackCue = { uiAudio.playOrderAttackAlternating() },
+            touchOwnership = touchOwnership,
         )
         hudOverlay = InGameHudOverlay(
             skin = skin,
@@ -615,11 +642,15 @@ internal class InGameMatchScreen(
 
                 override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
                     if (!cameraJoystickActive(isHostPaused()) || button != Input.Buttons.LEFT) return false
+                    if (cameraJoystick.pointer != null) return false
+                    if (!touchOwnership.claim(pointer, TouchPointerOwner.JOYSTICK)) return false
                     if (cameraJoystick.press(pointer, horizontal(x), vertical(y))) {
                         takeCameraFromJoystick()
                         recordCameraJoystick("pressed", pointer, activeGenerationProvider())
+                        return true
                     }
-                    return true
+                    touchOwnership.release(pointer)
+                    return false
                 }
 
                 override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
@@ -631,7 +662,10 @@ internal class InGameMatchScreen(
 
                 override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
                     if (event.isTouchFocusCancel) clearCameraJoystick("focus-cancel", activeGenerationProvider())
-                    else if (cameraJoystick.release(pointer)) recordCameraJoystick("released", pointer, activeGenerationProvider())
+                    else if (cameraJoystick.release(pointer)) {
+                        touchOwnership.release(pointer)
+                        recordCameraJoystick("released", pointer, activeGenerationProvider())
+                    }
                 }
             })
             stage.addActor(area)
@@ -641,7 +675,6 @@ internal class InGameMatchScreen(
             val area = if (touchControls) MapArea(752.0, 456.0, 176.0, 112.0) else SandboxGraphics.DESKTOP_MINIMAP_AREA
             setBounds(area.left.toFloat(), area.bottom.toFloat(), area.width.toFloat(), area.height.toFloat())
             addListener(object : InputListener() {
-                private var owned = false
                 private fun locate(x: Float, y: Float, dragging: Boolean) {
                     if (isHostPaused() || hudMenuOpen || inMatchSettingsOpen ||
                         stage.keyboardFocus is TextField || settlementOverlay.blocksBattlefieldInput
@@ -656,10 +689,13 @@ internal class InGameMatchScreen(
                     }
                 }
                 override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-                    if (pointer != 0 || session == null || isHostPaused()) return false
+                    if (session == null || isHostPaused()) return false
                     if (button == Input.Buttons.LEFT) {
-                        owned = true
+                        if (minimapCapturedPointer != -1) return false
+                        if (touchControls && !touchOwnership.claim(pointer, TouchPointerOwner.HUD_CONTROL)) return false
+                        minimapCapturedPointer = pointer
                         locate(x, y, false)
+                        return true
                     } else if (button == Input.Buttons.RIGHT && !touchControls) {
                         val g = graphics ?: return true
                         val areaRect = g.minimap.area
@@ -668,14 +704,18 @@ internal class InGameMatchScreen(
                             mapInput.dispatchMinimapRightClick(target)
                             onHudDirty()
                         }
+                        return true
                     }
-                    return true
+                    return false
                 }
                 override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
-                    if (owned && pointer == 0) locate(x, y, true)
+                    if (minimapCapturedPointer == pointer) locate(x, y, true)
                 }
                 override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
-                    owned = false
+                    if (minimapCapturedPointer == pointer) {
+                        minimapCapturedPointer = -1
+                        if (touchControls) touchOwnership.release(pointer)
+                    }
                     if ((x < 0f || x > width || y < 0f || y > height) && stage.scrollFocus === this@apply) {
                         stage.scrollFocus = null
                     }
@@ -1613,6 +1653,8 @@ internal class InGameMatchScreen(
     }
 
     fun cancelInput(generation: Long = 0L) {
+        touchOwnership.clearAll()
+        minimapCapturedPointer = -1
         clearCameraJoystick("input-cancel", generation)
         shortcutRouter.resetKeyState()
         if (actorsInitialized) {
@@ -1718,6 +1760,7 @@ internal class InGameMatchScreen(
 
     private fun clearCameraJoystick(event: String, generation: Long, systemPointer: Int? = null) {
         val held = cameraJoystick.pointer
+        if (held != null) touchOwnership.release(held)
         if (cameraJoystick.cancel() || systemPointer != null) recordCameraJoystick(event, held, generation, systemPointer)
     }
 

@@ -68,8 +68,19 @@ class BootstrapScreen(
         externalPointerOrKeyboardConnected = connected
         val nextEffective = effectiveTouchControls
         if (prevEffective != nextEffective) {
-            if (!nextEffective) {
-                inGameScreen.clearTouchPreviewIfReady()
+            inGameScreen.clearTouchPreviewIfReady()
+            if (launch.canEdit) {
+                launch.configure(
+                    launch.configuration.copy(
+                        options = launch.configuration.options.copy(
+                            deploymentEnabled = development && !nextEffective,
+                            cameraJoystickEnabled = effectiveSettingsStore.effective.touchCameraJoystick,
+                        ),
+                    ),
+                )
+            }
+            if (outGameShell.screensInitialized) {
+                mainMenuScreen.syncModalInteractiveState()
             }
             outGameShell.invalidate()
             if (presentationReady) {
@@ -132,8 +143,8 @@ class BootstrapScreen(
         SandboxConfiguration(
             initialRoot.toAbsolutePath().normalize(),
             SandboxOptions(
-                deploymentEnabled = development && !touchControls,
-                cameraJoystickEnabled = userSettingsStore?.effective?.touchCameraJoystick ?: true,
+                deploymentEnabled = development && !effectiveTouchControls,
+                cameraJoystickEnabled = effectiveSettingsStore.effective.touchCameraJoystick,
             ),
             visualState?.selection ?: VisualAssetSelection(),
         ),
@@ -194,7 +205,7 @@ class BootstrapScreen(
     )
 
     private var uiMetrics: UiMetrics =
-        UiScale.metrics(960, 640, touchControls, userScaleMultiplier = themeController.userScaleMultiplier)
+        UiScale.metrics(960, 640, effectiveTouchControls, userScaleMultiplier = themeController.userScaleMultiplier)
 
     val currentBuiltInThemeId: BuiltInUiThemeId get() = themeController.activeBuiltInThemeId
     val currentUiTheme: UiTheme get() = themeController.activeUiTheme
@@ -224,7 +235,7 @@ class BootstrapScreen(
         initialRoot = initialRoot,
         initialContent = initialContent,
         development = development,
-        touchControls = touchControls,
+        touchControlsProvider = { effectiveTouchControls },
         evidence = evidence,
         visualSettings = visualSettings,
         visualState = visualState,
@@ -352,7 +363,7 @@ class BootstrapScreen(
             uiMetrics = UiScale.metricsFromDensity(
                 initW,
                 initH,
-                touchControls,
+                effectiveTouchControls,
                 initPpc,
                 initPpi,
                 themeController.userScaleMultiplier,
@@ -459,7 +470,7 @@ class BootstrapScreen(
         outGameShell.createEarlyBridgeActors(
             skin = skin,
             stage = stage,
-            touchControls = touchControls,
+            touchControlsProvider = { effectiveTouchControls },
             initialRootFieldText = testScenes.choice?.root?.toString() ?: customRootText,
             initialOptions = launch.configuration.options,
             canEditLaunch = { launch.canEdit },
@@ -513,7 +524,24 @@ class BootstrapScreen(
             fontsProvider = { themeController.fontSet },
             fallbackFontProvider = { themeController.fallbackFont ?: skin.getFont("default") },
             scaleProvider = { uiMetrics.scale },
-            touchControls = touchControls,
+            touchControlsProvider = { effectiveTouchControls },
+            touchPresetChosenProvider = { effectiveSettingsStore.effective.touchPresetChosen },
+            onChooseTouchPreset = { preset ->
+                val updated = effectiveSettingsStore.update { it.withTouchPreset(preset, markChosen = true) }
+                if (outGameShell.screensInitialized) {
+                    settingsScreen.syncControlsFromStore()
+                    mainMenuScreen.syncModalInteractiveState()
+                }
+                if (effectiveTouchControls && launch.canEdit) {
+                    launch.configure(
+                        launch.configuration.copy(
+                            options = launch.configuration.options.copy(cameraJoystickEnabled = updated.touchCameraJoystick),
+                        ),
+                    )
+                }
+                outGameShell.invalidate()
+                if (presentationReady) updateHud()
+            },
             onSelectSkirmish = { showStartupPage(StartupPage.SETUP) },
             onSelectSandbox = { showStartupPage(StartupPage.DEVELOPMENT) },
             onSelectSettings = {
@@ -525,7 +553,7 @@ class BootstrapScreen(
                 openSettingsPage(StartupPage.RESOURCES)
             },
             onSelectQuit = {
-                if (touchControls) {
+                if (effectiveTouchControls) {
                     appShell.handleBackKey(requireMainMenuExitConfirm = true)
                     mainMenuScreen.syncModalInteractiveState()
                     outGameShell.invalidate()
@@ -703,16 +731,20 @@ class BootstrapScreen(
             onCommitUiScale = { mult -> setUserScaleMultiplier(mult, persist = false) },
             onRevertUiScale = { mult -> setUserScaleMultiplier(mult, persist = false) },
             onAudioOrControlsChanged = { updated ->
-                if (effectiveTouchControls && launch.canEdit) {
+                if (launch.canEdit) {
                     launch.configure(
                         launch.configuration.copy(
-                            options = launch.configuration.options.copy(cameraJoystickEnabled = updated.touchCameraJoystick),
+                            options = launch.configuration.options.copy(
+                                deploymentEnabled = development && !effectiveTouchControls,
+                                cameraJoystickEnabled = updated.touchCameraJoystick,
+                            ),
                         ),
                     )
                     if (outGameShell.bridgeControlsInitialized) outGameShell.cameraJoystickBox.isChecked = updated.touchCameraJoystick
                 }
-                if (!effectiveTouchControls) {
-                    inGameScreen.clearTouchPreviewIfReady()
+                inGameScreen.clearTouchPreviewIfReady()
+                if (outGameShell.screensInitialized) {
+                    mainMenuScreen.syncModalInteractiveState()
                 }
                 outGameShell.invalidate()
                 if (presentationReady) {

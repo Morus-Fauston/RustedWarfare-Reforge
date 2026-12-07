@@ -15,7 +15,7 @@ internal class MatchLaunchCoordinator(
     private val initialRoot: Path,
     private val initialContent: Boolean,
     private val development: Boolean,
-    private val touchControls: Boolean,
+    private val touchControlsProvider: () -> Boolean,
     private val evidence: ClientEvidence,
     private val visualSettings: VisualAssetSettings?,
     private val visualState: VisualAssetSettingsSession?,
@@ -41,6 +41,8 @@ internal class MatchLaunchCoordinator(
     private val unfocusStageIfReady: () -> Unit,
     private val updateHud: () -> Unit,
 ) {
+    private val touchControls: Boolean get() = touchControlsProvider()
+
     private data class ContentCandidate(val root: Path, val content: ContentPackChoice?)
 
     private val loader = SandboxLoader()

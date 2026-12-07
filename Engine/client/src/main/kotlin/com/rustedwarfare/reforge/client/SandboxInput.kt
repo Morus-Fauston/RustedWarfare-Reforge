@@ -147,10 +147,12 @@ class SandboxInput(
     private val smoothZoomEnabled: Boolean = true,
     private val cameraActive: () -> Boolean = active,
     private val onPartialShortFunds: () -> Unit = {},
+    internal val touchOwnership: TouchPointerOwnership = TouchPointerOwnership(clockMillis),
 ) : InputAdapter() {
     private val touchControls: Boolean get() = touchControlsProvider()
     private var gesture: MapGesture? = null
     private var ownerButton: Int? = null
+    private var ownerPointer: Int? = null
     private var pointerPosition: Position? = null
 
     internal var targetState: TargetSelectionState = TargetSelectionState.Idle
@@ -610,7 +612,7 @@ class SandboxInput(
     }
 
     override fun touchDown(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
-        if (pointer != 0 || !insideViewport(screenX, screenY)) return false
+        if (pointer < 0 || (!touchControls && pointer != 0) || !insideViewport(screenX, screenY)) return false
         if (button == Input.Buttons.MIDDLE) {
             if (!cameraActive() || editing() || touchControls || ownerButton != null) return false
             val current = session() ?: return false
@@ -634,10 +636,23 @@ class SandboxInput(
             val started = MapGesture(map).takeIf { it.begin(ui.x, ui.y, MapButton.PAN, mode(), current.selectedIds) } ?: return false
             gesture = started
             ownerButton = button
+            ownerPointer = pointer
             changed()
             return true
         }
         if (!active()) return false
+        if (touchControls && button == Input.Buttons.LEFT) {
+            when (touchOwnership.claimBattlefield(pointer, screenX, screenY)) {
+                BattlefieldClaimResult.REJECTED_OWNED_BY_OTHER,
+                BattlefieldClaimResult.IGNORED_EXTRA_FINGER -> return false
+                BattlefieldClaimResult.DUAL_ENTERED -> {
+                    cancelGesture()
+                    changed()
+                    return true
+                }
+                BattlefieldClaimResult.SINGLE -> Unit
+            }
+        }
         val st = reconciledState()
         val isAltDown = alt()
         if (button == Input.Buttons.RIGHT && !isAltDown && st !== TargetSelectionState.Idle) {
@@ -657,15 +672,28 @@ class SandboxInput(
             changed()
             return true
         }
-        if (ownerButton != null) return false
-        val current = session() ?: return false
-        val map = projection() ?: return false
-        val ui = uiPoint(screenX, screenY) ?: return false
+        if (ownerButton != null) {
+            if (touchControls && button == Input.Buttons.LEFT) touchOwnership.releaseBattlefield(pointer)
+            return false
+        }
+        val current = session() ?: run {
+            if (touchControls && button == Input.Buttons.LEFT) touchOwnership.releaseBattlefield(pointer)
+            return false
+        }
+        val map = projection() ?: run {
+            if (touchControls && button == Input.Buttons.LEFT) touchOwnership.releaseBattlefield(pointer)
+            return false
+        }
+        val ui = uiPoint(screenX, screenY) ?: run {
+            if (touchControls && button == Input.Buttons.LEFT) touchOwnership.releaseBattlefield(pointer)
+            return false
+        }
 
         if (st is TargetSelectionState.GroundAction && st.name == "blink" && button == Input.Buttons.LEFT && map.groundPoint(ui.x, ui.y) != null) {
             pointerPosition = ui
             groundActionPress = st
             ownerButton = button
+            ownerPointer = pointer
             changed()
             return true
         }
@@ -676,7 +704,10 @@ class SandboxInput(
             } else {
                 null
             }
-            ?: return false
+            ?: run {
+                if (touchControls && button == Input.Buttons.LEFT) touchOwnership.releaseBattlefield(pointer)
+                return false
+            }
 
         // ENG-P024-008: Alt + Right-Click/Drag handles blueprint cancellation in ANY state on drag,
         // single-click blueprint cancel in empty/placement/builders-only states, and preserves Phase VII SP
@@ -700,16 +731,21 @@ class SandboxInput(
                 commandFallback = fallbackCmd,
             )
             ownerButton = button
+            ownerPointer = pointer
             changed()
             return true
         }
 
         if (st is TargetSelectionState.SandboxPickMode && button == Input.Buttons.LEFT) {
-            if (!canTargetAt(screenX, screenY)) return false
+            if (!canTargetAt(screenX, screenY)) {
+                if (touchControls) touchOwnership.releaseBattlefield(pointer)
+                return false
+            }
             if (st.receipt?.status == SandboxCommandStatus.QUEUED) return true
             val target = sandboxTarget(st, world)
             sandboxPress = SandboxPress(st, target)
             ownerButton = button
+            ownerPointer = pointer
             pointerPosition = ui
             gesture = MapGesture(map).also { check(it.begin(ui.x, ui.y, MapButton.SELECT, SelectionMode.REPLACE, emptySet())) }
             evidence.record("sandbox-pick-press") {
@@ -730,6 +766,7 @@ class SandboxInput(
         if (st is TargetSelectionState.GroundAction && button == Input.Buttons.LEFT) {
             groundActionPress = st
             ownerButton = button
+            ownerPointer = pointer
             changed()
             return true
         }
@@ -763,12 +800,14 @@ class SandboxInput(
             is TargetSelectionState.Maintenance -> if (button == Input.Buttons.LEFT) {
                 reclaimPress = ReclaimPress(st, maintenanceTargetAt(current, st.repair, world), append)
                 ownerButton = button
+                ownerPointer = pointer
                 changed()
                 return true
             }
             is TargetSelectionState.Construction -> if (button == Input.Buttons.LEFT) {
                 constructionPress = ConstructionPress(st, append)
                 ownerButton = button
+                ownerPointer = pointer
                 changed()
                 return true
             }
@@ -785,6 +824,7 @@ class SandboxInput(
                 )
                 gesture = MapGesture(map).also { check(it.begin(ui.x, ui.y, MapButton.SELECT, SelectionMode.REPLACE, emptySet())) }
                 ownerButton = button
+                ownerPointer = pointer
                 changed()
                 return true
             }
@@ -801,6 +841,7 @@ class SandboxInput(
                 )
                 gesture = MapGesture(map).also { check(it.begin(ui.x, ui.y, MapButton.SELECT, SelectionMode.REPLACE, emptySet())) }
                 ownerButton = button
+                ownerPointer = pointer
                 changed()
                 return true
             }
@@ -817,42 +858,49 @@ class SandboxInput(
                 )
                 gesture = MapGesture(map).also { check(it.begin(ui.x, ui.y, MapButton.SELECT, SelectionMode.REPLACE, emptySet())) }
                 ownerButton = button
+                ownerPointer = pointer
                 changed()
                 return true
             }
             is TargetSelectionState.Patrol -> if (button == Input.Buttons.LEFT) {
                 patrolPress = PatrolPress(current.selectedIds.toSet(), st.pointCount > 0 || append, cohortEscort = alt())
                 ownerButton = button
+                ownerPointer = pointer
                 changed()
                 return true
             }
             is TargetSelectionState.GlobalBlueprintPlacement -> if (button == Input.Buttons.LEFT) {
                 globalBlueprintPress = GlobalBlueprintPress(st, append)
                 ownerButton = button
+                ownerPointer = pointer
                 changed()
                 return true
             }
             is TargetSelectionState.BlueprintStampPaste -> if (button == Input.Buttons.LEFT) {
                 stampPastePress = StampPastePress(st, append)
                 ownerButton = button
+                ownerPointer = pointer
                 changed()
                 return true
             }
             is TargetSelectionState.BlueprintCopyArea -> if (button == Input.Buttons.LEFT) {
                 blueprintAreaPress = BlueprintAreaPress(current, BlueprintDragBoxKind.COPY_AREA, ui, world, ui, world)
                 ownerButton = button
+                ownerPointer = pointer
                 changed()
                 return true
             }
             is TargetSelectionState.BlueprintRebuild -> if (button == Input.Buttons.LEFT) {
                 blueprintAreaPress = BlueprintAreaPress(current, BlueprintDragBoxKind.REBUILD_AREA, ui, world, ui, world)
                 ownerButton = button
+                ownerPointer = pointer
                 changed()
                 return true
             }
             is TargetSelectionState.BlueprintCancelArea -> if (button == Input.Buttons.LEFT) {
                 blueprintAreaPress = BlueprintAreaPress(current, BlueprintDragBoxKind.CANCEL_AREA, ui, world, ui, world)
                 ownerButton = button
+                ownerPointer = pointer
                 changed()
                 return true
             }
@@ -860,6 +908,9 @@ class SandboxInput(
         }
 
         if (touchControls) {
+            if (button == Input.Buttons.LEFT && touchOwnership.isSingleTapSuppressed()) {
+                return true
+            }
             if (button == Input.Buttons.LEFT) current.tap(world) else current.command(world)
             changed()
             return true
@@ -877,12 +928,19 @@ class SandboxInput(
         }
         gesture = started
         ownerButton = button
+        ownerPointer = pointer
         changed()
         return true
     }
 
     override fun touchDragged(screenX: Int, screenY: Int, pointer: Int): Boolean {
-        if (pointer != 0 || ownerButton == null) return false
+        if (touchControls && touchOwnership.isDualBattlefieldActive) {
+            return touchOwnership.updateBattlefield(pointer, screenX, screenY)
+        }
+        if (touchControls) {
+            touchOwnership.updateBattlefield(pointer, screenX, screenY)
+        }
+        if (ownerPointer != pointer || ownerButton == null) return false
         val panAllowed = ownerButton == Input.Buttons.MIDDLE && cameraActive() && !editing() && !touchControls
         if ((!panAllowed && !active()) || (ownerButton == Input.Buttons.MIDDLE && !panAllowed)) { cancel(); return true }
         altRightPress?.let { press ->
@@ -929,8 +987,19 @@ class SandboxInput(
     }
 
     override fun touchUp(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
+        if (touchControls && button == Input.Buttons.LEFT) {
+            val bfRelease = touchOwnership.releaseBattlefield(pointer)
+            if (bfRelease.released && bfRelease.wasDualActive) {
+                cancelGesture()
+                changed()
+                return true
+            }
+            if (bfRelease.released && ownerPointer == null && ownerButton == null) {
+                return true
+            }
+        }
         if (targetState is TargetSelectionState.Maintenance && reconciledState() !is TargetSelectionState.Maintenance) return false
-        if (pointer != 0 || ownerButton != button) return false
+        if (ownerPointer != pointer || ownerButton != button) return false
         val current = session()
         val ui = uiPoint(screenX, screenY)
         if (button == Input.Buttons.MIDDLE) {
@@ -1997,6 +2066,18 @@ class SandboxInput(
         evidence.record("camera") { mapOf("reason" to reason, "center" to map.camera.center.fields(), "zoom" to map.camera.zoom) }
     }
 
+    override fun touchCancelled(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
+        touchOwnership.clearAll()
+        cancelGesture()
+        changed()
+        return false
+    }
+
+    fun cancelTouchOwnership() {
+        touchOwnership.clearAll()
+        cancelGesture()
+    }
+
     private fun cancelGesture() {
         gesture?.cancel()
         gesture = null
@@ -2012,12 +2093,14 @@ class SandboxInput(
         globalBlueprintPress = null
         stampPastePress = null
         ownerButton = null
+        ownerPointer = null
         pointerPosition = null
         selectShiftAtPress = false
         selectControlAtPress = false
     }
 
     fun cancel() {
+        touchOwnership.clearAll()
         exitCurrentTargetState()
         if (globalBuildPanelOpen) {
             globalBuildPanelOpen = false

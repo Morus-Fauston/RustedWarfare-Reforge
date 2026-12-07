@@ -38,6 +38,7 @@ internal interface InGameShortcutHost {
     val commandField: TextField
     fun cameraJoystickActive(paused: Boolean): Boolean
     fun clearCameraJoystick(event: String, generation: Long, systemPointer: Int? = null)
+    fun clearAllTouchOwnershipOnSystemCancel(generation: Long) {}
     fun toggleDebugLayer(generation: Long)
     fun toggleDebugSubLayer(layer: String, generation: Long)
     fun openCommandConsole(generation: Long, swallowKeyTyped: Boolean)
@@ -100,14 +101,16 @@ internal class InGameShortcutRouter(
         onOutGameKeyDown: (Int) -> Boolean,
     ): InputProcessor = object : InputAdapter() {
         override fun touchCancelled(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
+            val gen = activeGenerationProvider()
             if (host.cameraJoystickActive(isHostPaused())) {
-                host.clearCameraJoystick("system-cancel", activeGenerationProvider(), pointer)
+                host.clearCameraJoystick("system-cancel", gen, pointer)
             }
+            host.clearAllTouchOwnershipOnSystemCancel(gen)
             return false
         }
 
         override fun touchDown(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
-            if (host.touchControls && pointer == 0 && host.actorsInitialized && host.hudActionPanel.hasTouchPreview) {
+            if (host.touchControls && host.actorsInitialized && host.hudActionPanel.hasTouchPreview) {
                 val pt = host.stage.screenToStageCoordinates(Vector2(screenX.toFloat(), screenY.toFloat()))
                 if (host.hudActionPanel.isPointInTouchPreviewCard(pt.x, pt.y)) {
                     return true
@@ -116,7 +119,7 @@ internal class InGameShortcutRouter(
                     host.hudActionPanel.clearTouchPreview()
                 }
             }
-            if (host.messageStreamState.historyOpen && pointer == 0 && button == Input.Buttons.LEFT && host.actorsInitialized) {
+            if (host.messageStreamState.historyOpen && button == Input.Buttons.LEFT && host.actorsInitialized) {
                 val pt = host.stage.screenToStageCoordinates(Vector2(screenX.toFloat(), screenY.toFloat()))
                 if (host.messageFeedOverlay.hit(pt.x, pt.y, true) == null) {
                     host.messageStreamState.closeHistory()

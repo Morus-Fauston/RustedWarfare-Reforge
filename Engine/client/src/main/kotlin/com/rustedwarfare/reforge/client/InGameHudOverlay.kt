@@ -101,16 +101,22 @@ internal class InGameHudOverlay(
 
     private val scrimActor = Actor().apply {
         touchable = Touchable.disabled
+        var capturedPointer = -1
         addListener(object : InputListener() {
             override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
                 val snap = snapshot
                 if (snap?.simPaused == true && !snap.menuOpen && button == Input.Buttons.MIDDLE) {
                     return false
                 }
+                if (capturedPointer == -1) {
+                    capturedPointer = pointer
+                }
                 return true
             }
             override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
-                if (pointer == 0 && button == Input.Buttons.LEFT && snapshot?.menuOpen == true) {
+                if (pointer != capturedPointer) return
+                capturedPointer = -1
+                if (!event.isTouchFocusCancel && button == Input.Buttons.LEFT && snapshot?.menuOpen == true) {
                     callbacks.onMenuResume()
                 }
             }
@@ -848,6 +854,7 @@ internal class InGameHudOverlay(
             private set
         private var pressedDown: Boolean = false
         private var pressedButton: Int = -1
+        private var capturedPointer: Int = -1
         private var pressElapsedSec: Float = 0f
         private var longPressTriggered: Boolean = false
         private var ctrlAtPress: Boolean = false
@@ -857,7 +864,8 @@ internal class InGameHudOverlay(
             touchable = Touchable.disabled
             addListener(object : InputListener() {
                 override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-                    if (pointer != 0 || (button != Input.Buttons.LEFT && button != Input.Buttons.RIGHT)) return false
+                    if (capturedPointer != -1 || (button != Input.Buttons.LEFT && button != Input.Buttons.RIGHT)) return false
+                    capturedPointer = pointer
                     pressedDown = true
                     pressedButton = button
                     pressElapsedSec = 0f
@@ -868,23 +876,25 @@ internal class InGameHudOverlay(
                 }
 
                 override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
-                    if (pointer == 0 && (x < 0f || y < 0f || x > width || y > height)) {
+                    if (pointer == capturedPointer && (x < 0f || y < 0f || x > width || y > height)) {
                         pressedDown = false
                     }
                 }
 
                 override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
+                    if (pointer != capturedPointer) return
                     val wasLongPressed = longPressTriggered
                     val wasPressed = pressedDown && pressedButton == button
                     val wasCtrl = ctrlAtPress
                     val wasShift = shiftAtPress
                     pressedDown = false
                     pressedButton = -1
+                    capturedPointer = -1
                     pressElapsedSec = 0f
                     longPressTriggered = false
                     ctrlAtPress = false
                     shiftAtPress = false
-                    if (pointer != 0 || !wasPressed || wasLongPressed) return
+                    if (event.isTouchFocusCancel || !wasPressed || wasLongPressed) return
                     if (x < 0f || y < 0f || x > width || y > height) return
                     if (button == Input.Buttons.RIGHT) {
                         onRightClickOrLongPress()
@@ -927,6 +937,7 @@ internal class InGameHudOverlay(
             hovered = false
             pressedDown = false
             pressedButton = -1
+            capturedPointer = -1
             pressElapsedSec = 0f
             longPressTriggered = false
             ctrlAtPress = false
@@ -943,6 +954,7 @@ internal class InGameHudOverlay(
     ) : Actor() {
         var hovered: Boolean = false
             private set
+        private var capturedPointer: Int = -1
 
         init {
             touchable = Touchable.disabled
@@ -950,11 +962,16 @@ internal class InGameHudOverlay(
                 private fun acceptedButton(button: Int): Boolean =
                     button == Input.Buttons.LEFT || (acceptRightClick && button == Input.Buttons.RIGHT)
 
-                override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean =
-                    pointer == 0 && acceptedButton(button)
+                override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
+                    if (capturedPointer != -1 || !acceptedButton(button)) return false
+                    capturedPointer = pointer
+                    return true
+                }
 
                 override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
-                    if (pointer == 0 && acceptedButton(button) && x >= 0f && y >= 0f && x <= width && y <= height) {
+                    if (pointer != capturedPointer) return
+                    capturedPointer = -1
+                    if (!event.isTouchFocusCancel && acceptedButton(button) && x >= 0f && y >= 0f && x <= width && y <= height) {
                         onClick()
                     }
                 }
@@ -977,6 +994,7 @@ internal class InGameHudOverlay(
 
         fun disable() {
             hovered = false
+            capturedPointer = -1
             isVisible = false
             touchable = Touchable.disabled
             setBounds(0f, 0f, 0f, 0f)

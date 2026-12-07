@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.8.40-touch (2026-12-07 23:59)
+
+### 新增
+
+- **多指触点所有权分配器与并发触控底座**：
+  - 新增 `TouchPointerOwnership` 独立管理每个触点的归属类别（HUD 控件 / 摇杆 / 缩放滑条 / 情景胶囊 / 战场单指 / 战场双指），支持左手按住镜头摇杆或左侧控件时右手自由操作战场、小地图、右侧动作键与编组槽；
+  - 战场活跃触点池封顶 2 指并忽略第 3+ 根触点（不打断既有双指会话），任意双指松手自动激活 `180ms` 单击抑制窗防止误触发战场移动或清选区，并在 `touchCancelled`、`Stage.cancelTouchFocus()`、`pause()`、`resize()` 与外设热切换瞬间统一清零所有活跃指针。
+- **正交双触控预设持久化与首次启动双卡引导**：
+  - 在 `UserSettingsStore` 新增 `TouchControlPreset`（`现代触控` / `经典原版`）、`TouchSingleDragMode`（`平移镜头` / `框选单位`）、`touchPresetChosen` 与 `touchZoomSliderEnabled`（默认随预设联动：现代关闭、经典开启），同时将新装 `touchCameraJoystick` 默认调整为关闭并向后兼容老配置文件的显式读取；
+  - 在「设置 → 操作」补齐触控操作预设、触控单指拖动、左侧缩放滑条及自适应紧凑行高布局；
+  - 在主菜单落地「现代触控 vs 经典原版」首次触控双卡引导弹窗，仅在触控模式生效且尚未选过预设时弹出一次，桌面端与外接键鼠启动静默跳过，选定后立即持久化并关闭。
+
+### 修复
+
+- **废除全仓单指针硬锁与外设热切换静态残留**：
+  - 解除 `SandboxInput`、`HudActionPanel`、`HudControlGroupBar`、`InGameHudOverlay`（含类型芯片、系统按钮与菜单遮罩）及小地图交互中对 `pointer != 0` 的单指硬锁（桌面键鼠模式继续严格保持主指针语义零破坏），并加固摇杆重入保护防止同指重入或次指误触剥离活跃摇杆所有权；
+  - 清零 `BootstrapScreen`、`MatchLaunchCoordinator`、`OutGameShellModule` 与 `MainMenuScreen` 中的构造期静态 `touchControls` 引用残留，统一改读运行时动态 `effectiveTouchControls`，确保 Android 热插拔外接键鼠或切换输入模式时所有入口与首次引导弹窗即时同步。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言同步升至 `v0.8.40-touch`（并行触控专项修饰号段，严守 `Engine/core` 与音效资产零改动）；新增无头单测 `UiP006001TouchOwnershipAndPresetTest`（11 项，已登记入 `SimulationTest/public/suites/platform-basics.json`）；
+- 通过全量无头 `:client:test`、`:pc:test`、`:android:testDebugUnitTest`、`test_public_check.py`（31/31）、`workspace_layout.py` 及独立非作者代码整审复核 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.8.39 (2026-12-06 02:22)
 
 ### 体验优化

@@ -172,8 +172,8 @@ internal class HudControlGroupBar(
         init {
             addListener(object : InputListener() {
                 override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-                    if (pointer != 0 || button != Input.Buttons.LEFT) return false
-                    if (touchControls && !allowTouchHold()) return false
+                    if (pressPointer != -1 || button != Input.Buttons.LEFT) return false
+                    if (touchControls && (!allowTouchHold() || (holdingGroupIndex != null && holdingGroupIndex != model.groupIndex))) return false
                     pressPointer = pointer
                     pressStageX = event.stageX
                     pressStageY = event.stageY

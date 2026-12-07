@@ -225,6 +225,8 @@ class UiP004SettingsAndPacksTest {
 
         // 4. Controls -> joystick, edge scroll, pan & zoom sensitivities
         screen.selectCategory(SettingsCategory.CONTROLS)
+        screen.touchJoystickSegmented.select(true)
+        assertTrue(UserSettingsStore(settingsFile).effective.touchCameraJoystick)
         screen.touchJoystickSegmented.select(false)
         screen.edgeScrollSegmented.select(false)
         screen.panSensitivitySlider.setValueAndNotify(1.50f)
