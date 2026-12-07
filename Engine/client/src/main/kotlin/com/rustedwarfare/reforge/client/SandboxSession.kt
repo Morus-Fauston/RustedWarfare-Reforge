@@ -478,6 +478,7 @@ class SandboxSession(
     val lastUpgradePartialShortFunds: Boolean get() = orderDispatcher.lastUpgradePartialShortFunds
     override fun hasPendingUnload(unitId: String?): Boolean = orderDispatcher.hasPendingUnload(unitId)
     override fun canTargetUnload(): Boolean = orderDispatcher.canTargetUnload()
+    internal val hasRallyCapableFactorySelected: Boolean get() = orderDispatcher.hasRallyCapableFactorySelected()
     val moveArrivalMarker: MoveArrival? get() = orderDispatcher.moveArrivalMarker
     internal val selectedMoveArrivals: List<MoveArrival> get() = orderDispatcher.selectedArrivals
     val playerFeedback: String get() = orderDispatcher.playerFeedback

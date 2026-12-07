@@ -514,9 +514,9 @@ class UiP006001TouchOwnershipAndPresetTest {
             isAndroidPlatform = true,
         )
         try {
-            // Initially Android pure touch -> effectiveTouchControls=true, deploymentEnabled=false
+            // Initially Android pure touch -> effectiveTouchControls=true; dev mode allows touch console (`UI-P006-005`)
             assertTrue(screen.effectiveTouchControls)
-            assertFalse(screen.currentLaunchOptionsForTest.deploymentEnabled)
+            assertTrue(screen.currentLaunchOptionsForTest.deploymentEnabled)
 
             // Attach external mouse/keyboard -> dynamically switches to desktop mode!
             screen.setExternalPointerOrKeyboardConnected(true)
@@ -526,7 +526,7 @@ class UiP006001TouchOwnershipAndPresetTest {
             // Detach external mouse/keyboard -> returns to touch mode dynamically
             screen.setExternalPointerOrKeyboardConnected(false)
             assertTrue(screen.effectiveTouchControls)
-            assertFalse(screen.currentLaunchOptionsForTest.deploymentEnabled)
+            assertTrue(screen.currentLaunchOptionsForTest.deploymentEnabled)
         } finally {
             screen.dispose()
         }

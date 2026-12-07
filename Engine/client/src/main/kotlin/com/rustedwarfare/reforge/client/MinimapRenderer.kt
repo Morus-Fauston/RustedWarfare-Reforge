@@ -97,7 +97,15 @@ internal class MinimapRenderer(
         return tex
     }
 
-    fun drawMinimap(shapes: ShapeRenderer, frame: SandboxFrame, batch: SpriteBatch? = null) {
+    fun drawMinimap(
+        shapes: ShapeRenderer,
+        frame: SandboxFrame,
+        batch: SpriteBatch? = null,
+        pulseWorld: com.rustedwarfare.reforge.core.sim.Position? = null,
+        pulseProgress: Float = -1f,
+        holdWorld: com.rustedwarfare.reforge.core.sim.Position? = null,
+        holdProgress: Float = -1f,
+    ) {
         val area = minimap.area
         val well = minimapWellArea
         if (batch != null) {
@@ -183,6 +191,20 @@ internal class MinimapRenderer(
         val vy2 = minimap.y(topLeft.y).coerceIn(vy1 + 1f, (area.bottom + area.height).toFloat() - 1f)
         shapes.setColor(0.95f, 0.98f, 0.96f, 1f)
         shapes.rect(vx1, vy1, vx2 - vx1, vy2 - vy1)
+        if (holdWorld != null && holdProgress > 0f) {
+            val hx = minimap.x(holdWorld.x).coerceIn(area.left.toFloat() + 2f, (area.left + area.width).toFloat() - 2f)
+            val hy = minimap.y(holdWorld.y).coerceIn(area.bottom.toFloat() + 2f, (area.bottom + area.height).toFloat() - 2f)
+            val radius = 4f + 8f * holdProgress.coerceIn(0f, 1f)
+            shapes.setColor(0.90f, 0.67f, 0.18f, 1f)
+            shapes.circle(hx, hy, radius, 16)
+        }
+        if (pulseWorld != null && pulseProgress in 0f..1f) {
+            val px = minimap.x(pulseWorld.x).coerceIn(area.left.toFloat() + 2f, (area.left + area.width).toFloat() - 2f)
+            val py = minimap.y(pulseWorld.y).coerceIn(area.bottom.toFloat() + 2f, (area.bottom + area.height).toFloat() - 2f)
+            val radius = 3f + 16f * pulseProgress
+            shapes.setColor(0.86f, 0.35f, 0.13f, (1f - pulseProgress).coerceIn(0f, 1f))
+            shapes.circle(px, py, radius, 20)
+        }
         shapes.end()
     }
 

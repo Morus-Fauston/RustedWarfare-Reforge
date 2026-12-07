@@ -133,7 +133,7 @@ internal class MatchLaunchCoordinator(
         if (launch.canEdit) {
             val updatedOpts = config.applyToSandboxOptions(
                 launch.configuration.options,
-                allowSandboxDeployment = (config.isFreeSandbox || config.moreRules.developerMode || development) && !touchControls,
+                allowSandboxDeployment = config.isFreeSandbox || config.moreRules.developerMode || development,
             )
             launch.configure(launch.configuration.copy(options = updatedOpts))
             outGameShell.syncBridgeOptions(updatedOpts)
@@ -172,7 +172,7 @@ internal class MatchLaunchCoordinator(
             val opts = launch.configuration.options.copy(
                 mode = SandboxMode.NO_FOG,
                 shareAlliedVision = false,
-                deploymentEnabled = development && !touchControls,
+                deploymentEnabled = development,
                 developerMode = true,
                 nukesEnabled = true,
                 localPlayerId = null,

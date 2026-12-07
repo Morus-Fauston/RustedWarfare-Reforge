@@ -188,7 +188,7 @@ internal class TouchHudLeftControls(
         ).coerceAtLeast(120f)
         val bottomLimitY = when {
             joystickActive -> 202f
-            groupBarVisible -> 70f
+            groupBarVisible -> 88f
             else -> 16f
         }.coerceAtMost((topLimitY - 96f).coerceAtLeast(16f))
         val availH = (topLimitY - bottomLimitY).coerceAtLeast(88f)

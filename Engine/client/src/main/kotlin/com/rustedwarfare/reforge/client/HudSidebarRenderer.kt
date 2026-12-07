@@ -46,6 +46,8 @@ internal class HudSidebarRenderer(
         globalBuildHovered: Boolean = false,
         showTouchClearButton: Boolean = false,
         clearButtonHovered: Boolean = false,
+        touchControls: Boolean = false,
+        chipLongPressProgress: (Int) -> Float = { 0f },
     ) {
         val railH = (layout.sidebarTop - layout.sidebarBottom).coerceAtLeast(0f)
         if (railH <= 0f) return
@@ -68,7 +70,7 @@ internal class HudSidebarRenderer(
         glyphLayout.setText(smallFont(), fundsLabel)
         val fundsLabelRightX = cr.x + padH + glyphLayout.width
         val creditsRightX = if (snap.hasAliveBuilder) {
-            val btnSize = 24f
+            val btnSize = UiTokens.globalBuildButtonSize(touchControls)
             val bx = cr.x + cr.width - padH - btnSize
             val by = cr.y + (cr.height - btnSize) * 0.5f
             val bg = when {
@@ -81,7 +83,7 @@ internal class HudSidebarRenderer(
             drawPrimitives.strokeRect(batch, white, bx, by, btnSize, btnSize, border, alpha)
             val icon = commandIconProvider("rw-build")
             if (icon != null) {
-                val iconSz = 15f
+                val iconSz = if (touchControls) 20f else 15f
                 val tint = if (snap.globalBuildPanelOpen) colors.well else colors.dim
                 batch.setColor(tint.r, tint.g, tint.b, alpha)
                 batch.draw(icon, bx + (btnSize - iconSz) * 0.5f, by + (btnSize - iconSz) * 0.5f, iconSz, iconSz)
@@ -146,7 +148,7 @@ internal class HudSidebarRenderer(
         val chipsRect = layout.typeChipsRect
         if (chips != null && chipsRect != null) {
             drawPrimitives.fillRect(batch, white, layout.sidebarLeft + 1f, chipsRect.y + chipsRect.height, layout.sidebarWidth - 1f, 1f, colors.hair, alpha)
-            drawTypeChips(batch, white, chips, chipsRect, isChipHovered, alpha)
+            drawTypeChips(batch, white, chips, chipsRect, isChipHovered, alpha, touchControls, chipLongPressProgress)
         }
 
         val card = snap.selectionCard
@@ -174,7 +176,7 @@ internal class HudSidebarRenderer(
         val qRect = layout.queueRect
         if (queue != null && qRect != null) {
             drawPrimitives.fillRect(batch, white, layout.sidebarLeft + 1f, qRect.y + qRect.height, layout.sidebarWidth - 1f, 1f, colors.hair, alpha)
-            drawQueueSection(batch, white, queue, qRect, snap.language, isQueueSlotHovered, alpha)
+            drawQueueSection(batch, white, queue, qRect, snap.language, isQueueSlotHovered, alpha, touchControls)
         }
 
         if (externalActionsH > 0f && snap.showActionsSection) {
@@ -189,19 +191,29 @@ internal class HudSidebarRenderer(
         rect: Rectangle,
         isChipHovered: (Int) -> Boolean,
         alpha: Float,
+        touchControls: Boolean = false,
+        chipLongPressProgress: (Int) -> Float = { 0f },
     ) {
-        val count = HudOverlayLayoutEngine.populateTypeChipRects(rect, section, cachedTypeChipRects)
+        val count = HudOverlayLayoutEngine.populateTypeChipRects(rect, section, cachedTypeChipRects, touchControls)
         section.chips.forEachIndexed { idx, chip ->
             if (idx >= count) return@forEachIndexed
             val r = cachedTypeChipRects[idx]
+            val holdRatio = if (touchControls) chipLongPressProgress(idx).coerceIn(0f, 1f) else 0f
             val bg = when {
                 chip.isPrimary -> colors.value
                 isChipHovered(idx) -> colors.cellHover
                 else -> colors.well
             }
-            val border = if (chip.isPrimary) colors.value else colors.line
+            val border = when {
+                holdRatio > 0.01f -> colors.amber
+                chip.isPrimary -> colors.value
+                else -> colors.line
+            }
             val fg = if (chip.isPrimary) colors.well else colors.text
             drawPrimitives.fillRect(batch, white, r.x, r.y, r.width, r.height, bg, alpha)
+            if (holdRatio > 0.01f) {
+                drawPrimitives.fillRect(batch, white, r.x + 1f, r.y + 1f, (r.width - 2f) * holdRatio, 3f, colors.amber, alpha)
+            }
             drawPrimitives.strokeRect(batch, white, r.x, r.y, r.width, r.height, border, alpha)
             val icon = unitIconProvider(chip.typeId)
             val iconSz = 16f
@@ -466,12 +478,13 @@ internal class HudSidebarRenderer(
         lang: UiLanguage,
         isQueueSlotHovered: (Int) -> Boolean,
         alpha: Float,
+        touchControls: Boolean = false,
     ) {
         val padH = UiTokens.SIDEBAR_PAD_H
-        val centerY = rect.y + rect.height * 0.5f
-        drawPrimitives.drawTextLeft(batch, smallFont(), UiStrings.get(queue.labelKey, lang), rect.x + padH, centerY, colors.dim, alpha)
+        val headerY = if (touchControls) rect.y + rect.height - 10f else rect.y + rect.height * 0.5f
+        drawPrimitives.drawTextLeft(batch, smallFont(), UiStrings.get(queue.labelKey, lang), rect.x + padH, headerY, colors.dim, alpha)
 
-        HudOverlayLayoutEngine.populateQueueSlotRects(rect, lang, cachedQueueSlotRects)
+        HudOverlayLayoutEngine.populateQueueSlotRects(rect, lang, cachedQueueSlotRects, touchControls)
         queue.slots.forEachIndexed { idx, slot ->
             val sr = cachedQueueSlotRects.getOrNull(idx) ?: return@forEachIndexed
             val sx = sr.x
@@ -540,7 +553,7 @@ internal class HudSidebarRenderer(
         }
 
         queue.progressPercent?.let { pct ->
-            drawPrimitives.drawTextRight(batch, countMonoFont(), "$pct%", rect.x + rect.width - padH, centerY, colors.text, alpha)
+            drawPrimitives.drawTextRight(batch, countMonoFont(), "$pct%", rect.x + rect.width - padH, headerY, colors.text, alpha)
         }
     }
 }

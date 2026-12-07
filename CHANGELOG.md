@@ -1,5 +1,32 @@
 # Changelog
 
+## v0.8.44-touch (2026-12-08 03:41)
+
+### 新增
+
+- **触控控制编组 10 槽动态顺延、双击居中与全目标态互斥**：
+  - 升级 `HudControlGroupBar` 与 `HudControlGroupLogic`：保留 1/2/3 常驻编组槽与三段长按语义，当当前全部可见槽位非空时在最右侧自动顺延露出 1 个虚线空槽直达 `0`（10 组全可达），超宽时支持单指横向轻滑与 `ScissorStack` 裁剪及左右溢出提示边条，并在滑移/取消路径完整释放 `TouchPointerOwnership`；
+  - `InGameMatchScreen` 接通 `700ms` 双击非空编组槽自动居中镜头，并将 `allowTouchHold` 统一收口为 `!mapInput.hasActiveTargetState`，彻底阻断全部 14 种目标态（含 5 种蓝图态与沙盒点选态）下的长按编组误触发。
+- **小地图三态触控交互**：
+  - 升级 `InGameMatchScreen`、`SandboxInput` 与 `MinimapRenderer`/`SandboxGraphics`：常态轻点/拖移流畅看图；目标模式下（攻移/编队/巡逻/守卫/集结/核弹/卸货等）触控轻点抬手直接向该世界坐标下达指令并绽放脉冲波纹（拖动 `>8 ref` 自动切回拖图、滑出自动取消，且加装 `TextField` 输入焦点守卫防误触）；常态静止长按 `0.35s` 展示蓄力圆环并跨图下达移动/纯工厂集结令（兼容左侧「队列」追加，拖动即取消长按）；桌面端左右键原语义 100% 保持不变。
+- **消息流/结算表触控拖滑、10 席观战条横滑与开发模式触控工具**：
+  - `MatchMessageFeed` 在触控态新增 `36×36 ref` 极简历史展开按钮（桌面端 100% 隐藏），历史面板与 `MatchSettlementOverlay` 8 列结算表全面接入单指竖向拖滑翻页（拖滑超过阈值抑制坐标跳转，并抽取 `cancelHitOverlayDrag()`/`cancelActivePresses()` 在隐藏/收起/系统取消路径清零拖动状态与指针所有权防死锁）；
+  - `InGameHudOverlay` 与 `HudInMatchModalRenderer` 放大触控态观战视角条与对比表，窄屏 10 席支持单指横滑与 `ScissorStack` 裁剪，并通过独立 `spectatorPerspectiveGroup.hit()` 裁剪区守卫杜绝半截越界观战按钮偷吃系统条或侧栏点击；
+  - 对局开启开发者模式时，顶部触控系统条在「调试」旁新增 `指令台` 按钮，解除 `BootstrapScreen`、`MatchLaunchCoordinator`、`HudSandboxConsole` 与 `SandboxInput.beginSandboxPick` 对触控态的硬阻断（调起/收起系统软键盘、触控点选部署工具接入右下 `[×]` 取消栏与 `[执行]`/`[×]` 按钮，开启指令台时自动隐藏左下实时消息流防重叠）；`HudDebugOverlay` 补齐 `[H]` 热点剖析 `28 ref` 触控热区。
+- **全量 `UiTokens` §12.1 触控热区升级与左下防重叠**：
+  - 按规格 §12.1 统一升级触控态顶部系统条（`36`）、资金行（`44`）与全局建造钮（`36×36`）、类型芯片（`36` + 长按琥珀色进度描边）、队列行（`64` 堆叠 5×`40×40` 槽位）与调试子层行（`28`），并上抬左侧滑条/胶囊避让区与消息流底距确保开启左下摇杆 + 编组栏 + 消息流 + 左侧控件零重叠；桌面端全部 `UiTokens` 尺寸 100% 原值不变。
+
+### 修复
+
+- **彻底根治 Android `BACK` 键穿透强退对局缺陷**：移除 `BootstrapScreen` 中绕过快捷键路由器直调 `launchCoordinator.leaveMatch()` 的危险兜底；所有局内 `Input.Keys.BACK` 统一经 `InGameShortcutRouter` 安全退栈（补齐 `SettlementOverlayPhase.BANNER` 2s 横幅按 `BACK` 跳至结算表、`commandConsoleOpen` 仅关指令台、`touchPreview` 仅关预览卡与空态呼出暂停菜单），局内零穿透。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言同步升至 `v0.8.44-touch`（严守 `Engine/core` 与音效资产零改动）；新增无头单测 `UiP006005GroupsMinimapScrollBackAndTokensTest`（4 项含 B-1/B-2 全量回归，登记入 `SimulationTest/public/suites/platform-basics.json`）及真 GL 视觉抓图测试 `UiP006005GlOverlapSpectatorConsoleVisualCaptureTest`（`@Tag("gl-visual")`），同步更新 `UiHudDebugLayerAndConsoleTest` 与 `UiP006001TouchOwnershipAndPresetTest` 对齐开发模式触控解锁；
+- 通过全量无头 `:client:test`、`:pc:test`、`:android:testDebugUnitTest`、`test_public_check.py`（31/31）、`workspace_layout.py`、GOV-09 五态真 OpenGL 原版素材实窗截图目视门禁（`01`–`05` 均 PASS）及独立非作者代码与视觉整审 R02 定向复核 `APPROVE`（0 Blocking / 0 Advisory）。
+
+---
+
 ## v0.8.43-touch (2026-12-08 02:36)
 
 ### 新增

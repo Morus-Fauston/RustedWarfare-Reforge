@@ -419,6 +419,7 @@ class SandboxInput(
             is TargetSelectionState.BlueprintCopyArea,
             is TargetSelectionState.BlueprintRebuild,
             is TargetSelectionState.BlueprintCancelArea,
+            is TargetSelectionState.SandboxPickMode,
             -> true
             else -> false
         }
@@ -680,7 +681,7 @@ class SandboxInput(
 
     internal fun beginSandboxPick(mode: SandboxPick): Boolean {
         val current = session() ?: return false
-        if (!active() || editing() || touchControls || !current.canDeploy) return false
+        if (!active() || editing() || !current.canDeploy) return false
         cancel()
         enterTargetState(TargetSelectionState.SandboxPickMode(current, mode))
         evidence.record("sandbox-pick-mode") {
@@ -719,6 +720,163 @@ class SandboxInput(
 
     private fun submitMaintenance(current: SandboxSession, repair: Boolean, target: String, append: Boolean) =
         if (repair) current.repair(target, append) else current.reclaim(target, append)
+
+    /**
+     * True when the currently active target mode accepts a direct world coordinate tap on the minimap
+     * (`UI-P006-005` Spec §10.2: attack-move / formation-move / patrol / guard / ground actions such as setRally, launchNuke, unload).
+     */
+    val hasMinimapTargetAction: Boolean
+        get() = when (reconciledState()) {
+            is TargetSelectionState.AttackMove,
+            is TargetSelectionState.FormationMove,
+            is TargetSelectionState.Patrol,
+            is TargetSelectionState.Guard,
+            is TargetSelectionState.GroundAction,
+            -> true
+            else -> false
+        }
+
+    /**
+     * Dispatches the active target-mode order directly to [worldTarget] tapped on the minimap (`UI-P006-005`).
+     * Returns `true` if a target mode consumed the tap (regardless of whether the core accepted it), `false` if not in a minimap-targetable mode.
+     */
+    fun dispatchMinimapTargetTap(worldTarget: Position): Boolean {
+        val current = session() ?: return false
+        if (current.isAllAiSpectator || !active() || !current.isOpen) return false
+        val st = reconciledState()
+        val append = shift()
+        return when (st) {
+            is TargetSelectionState.AttackMove -> {
+                val res = current.attackMove(worldTarget, append = append, cohortEscort = false, members = current.selectedIds)
+                val accepted = current.lastCommandBatch?.accepted ?: if (res is ActionResult.Accepted) 1 else 0
+                if (accepted > 0) {
+                    if (touchControls && touchGestures.queueActive) touchGestures.markQueueConsumed()
+                    onAudioCue(ClientUiSoundCue.ORDER_ATTACK_ALT)
+                    if (!append) exitCurrentTargetState()
+                } else {
+                    onAudioCue(ClientUiSoundCue.UI_ERROR)
+                }
+                changed()
+                true
+            }
+            is TargetSelectionState.FormationMove -> {
+                val res = current.move(worldTarget, cohortEscort = true, append = append)
+                val accepted = current.lastCommandBatch?.accepted ?: if (res is ActionResult.Accepted) 1 else 0
+                if (accepted > 0) {
+                    if (touchControls && touchGestures.queueActive) touchGestures.markQueueConsumed()
+                    onAudioCue(ClientUiSoundCue.ORDER_MOVE)
+                    exitCurrentTargetState()
+                } else {
+                    onAudioCue(ClientUiSoundCue.UI_ERROR)
+                }
+                changed()
+                true
+            }
+            is TargetSelectionState.Patrol -> {
+                val res = current.patrol(worldTarget, append = st.pointCount > 0 || append, members = current.selectedIds, cohortEscort = false)
+                if (res != null) {
+                    if (touchControls && touchGestures.queueActive) touchGestures.markQueueConsumed()
+                    targetState = st.copy(pointCount = st.pointCount + 1)
+                    onAudioCue(ClientUiSoundCue.ORDER_MOVE)
+                } else {
+                    onAudioCue(ClientUiSoundCue.UI_ERROR)
+                }
+                changed()
+                true
+            }
+            is TargetSelectionState.Guard -> {
+                val res = current.guard(targetPosition = worldTarget, append = append, cohortEscort = false, members = current.selectedIds)
+                val accepted = current.lastCommandBatch?.accepted ?: if (res is ActionResult.Accepted) 1 else 0
+                if (accepted > 0) {
+                    if (touchControls && touchGestures.queueActive) touchGestures.markQueueConsumed()
+                    onAudioCue(ClientUiSoundCue.ORDER_MOVE)
+                    if (!append) exitCurrentTargetState()
+                } else {
+                    onAudioCue(ClientUiSoundCue.UI_ERROR)
+                }
+                changed()
+                true
+            }
+            is TargetSelectionState.GroundAction -> {
+                val res = if (st.name == "transport-unload-target") {
+                    current.unloadAt(worldTarget, append = append)
+                } else {
+                    val preview = current.previewGroundAction(st.name, worldTarget)
+                    if (preview == null || !preview.valid) {
+                        val reason = preview?.rejection?.let { UiStrings.rejectionReason(it) } ?: UiStrings.get("blocked")
+                        preview?.rejection?.let { current.groundTargetRejected(it) }
+                        onPlacementWarning(reason)
+                        onAudioCue(ClientUiSoundCue.UI_ERROR)
+                        changed()
+                        return true
+                    }
+                    current.unitAction(st.name, target = preview.position)
+                }
+                val accepted = res is ActionResult.Accepted
+                if (accepted) {
+                    onAudioCue(
+                        when (st.name) {
+                            "launchNuke" -> ClientUiSoundCue.ORDER_ATTACK
+                            else -> ClientUiSoundCue.ORDER_MOVE
+                        },
+                    )
+                    touchPlacement.reset()
+                    exitCurrentTargetState()
+                } else {
+                    onAudioCue(ClientUiSoundCue.UI_ERROR)
+                }
+                changed()
+                true
+            }
+            else -> false
+        }
+    }
+
+    /**
+     * Normal-state `0.35s` stationary long-press on the minimap (`UI-P006-005` Spec §10.2):
+     * issues cross-map Move (respecting the left `队列` modifier) or Set-Rally for pure rally-capable factories.
+     */
+    fun dispatchMinimapLongPressOrder(worldTarget: Position): Boolean {
+        val current = session() ?: return false
+        if (current.isAllAiSpectator || !active() || !current.isOpen) return false
+        if (reconciledState() !== TargetSelectionState.Idle) return false
+        if (current.selectedIds.isEmpty()) return false
+        val unitsById = current.frame.unitsById
+        val selectedOwn = current.selectedIds.mapNotNull { unitsById[it] }.filter { it.alive && it.ownerPlayerId == current.localPlayerId }
+        if (selectedOwn.isEmpty()) return false
+        val anyMobile = selectedOwn.any { !current.isBuilding(it.typeId) }
+        if (!anyMobile) {
+            if (!current.hasRallyCapableFactorySelected) return false
+            val res = current.unitAction("setRally", target = worldTarget)
+            val ok = res is ActionResult.Accepted
+            onAudioCue(if (ok) ClientUiSoundCue.ORDER_MOVE else ClientUiSoundCue.UI_ERROR)
+            changed()
+            return ok
+        }
+        val append = shift()
+        val res = current.move(worldTarget, cohortEscort = false, append = append)
+        val accepted = current.lastCommandBatch?.accepted ?: if (res is ActionResult.Accepted) 1 else 0
+        if (accepted > 0) {
+            if (touchControls && touchGestures.queueActive) touchGestures.markQueueConsumed()
+            onAudioCue(ClientUiSoundCue.ORDER_MOVE)
+        } else {
+            onAudioCue(ClientUiSoundCue.UI_ERROR)
+        }
+        changed()
+        return accepted > 0
+    }
+
+    /** True when the current selection can receive a minimap long-press move or set-rally order. */
+    fun canDispatchMinimapLongPressOrder(): Boolean {
+        val current = session() ?: return false
+        if (current.isAllAiSpectator || !active() || !current.isOpen) return false
+        if (reconciledState() !== TargetSelectionState.Idle) return false
+        if (current.selectedIds.isEmpty()) return false
+        val unitsById = current.frame.unitsById
+        val selectedOwn = current.selectedIds.mapNotNull { unitsById[it] }.filter { it.alive && it.ownerPlayerId == current.localPlayerId }
+        if (selectedOwn.isEmpty()) return false
+        return selectedOwn.any { !current.isBuilding(it.typeId) } || current.hasRallyCapableFactorySelected
+    }
 
     /**
      * Right-click pathfinding on the HUD minimap (`ENG-P018-007`):
@@ -968,7 +1126,10 @@ class SandboxInput(
                 if (touchControls) touchOwnership.releaseBattlefield(pointer)
                 return false
             }
-            if (st.receipt?.status == SandboxCommandStatus.QUEUED) return true
+            if (st.receipt?.status == SandboxCommandStatus.QUEUED) {
+                if (touchControls) touchOwnership.releaseBattlefield(pointer)
+                return true
+            }
             val target = sandboxTarget(st, world)
             sandboxPress = SandboxPress(st, target)
             ownerButton = button

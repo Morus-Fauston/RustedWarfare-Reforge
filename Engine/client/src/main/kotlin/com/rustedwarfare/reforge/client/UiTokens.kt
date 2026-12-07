@@ -65,6 +65,26 @@ object UiTokens {
     const val GROUP_CELL_H_PC: Float = 40f
     const val GROUP_CELL_W_TOUCH: Float = 50f
     const val GROUP_CELL_H_TOUCH: Float = 50f
+    const val SYSTEM_BAR_HEIGHT_PC: Float = 28f
+    const val SYSTEM_BAR_HEIGHT_TOUCH: Float = 36f
+    const val CREDITS_ROW_HEIGHT_PC: Float = 38f
+    const val CREDITS_ROW_HEIGHT_TOUCH: Float = 44f
+    const val GLOBAL_BUILD_BTN_PC: Float = 24f
+    const val GLOBAL_BUILD_BTN_TOUCH: Float = 36f
+    const val TOUCH_CLEAR_BTN_SIZE: Float = 36f
+    const val TYPE_CHIP_H_PC: Float = 26f
+    const val TYPE_CHIP_H_TOUCH: Float = 36f
+    const val QUEUE_SLOT_SIZE_PC: Float = 24f
+    const val QUEUE_SLOT_SIZE_TOUCH: Float = 40f
+    const val QUEUE_ROW_HEIGHT_PC: Float = 42f
+    const val QUEUE_ROW_HEIGHT_TOUCH: Float = 64f
+    const val DEBUG_SUBLAYER_ROW_H_PC: Float = 17f
+    const val DEBUG_SUBLAYER_ROW_H_TOUCH: Float = 28f
+    const val FEED_HISTORY_BTN_TOUCH: Float = 36f
+    const val SPECTATOR_HEADER_H_PC: Float = 24f
+    const val SPECTATOR_HEADER_H_TOUCH: Float = 34f
+    const val SPECTATOR_ROW_H_PC: Float = 22f
+    const val SPECTATOR_ROW_H_TOUCH: Float = 32f
     const val TOOLTIP_WIDTH: Float = 248f
     const val PLACEMENT_CARD_WIDTH: Float = 300f
     const val MENU_PANEL_WIDTH: Float = 214f
@@ -76,6 +96,13 @@ object UiTokens {
     fun actionKeyHeight(touch: Boolean): Float = if (touch) ACTION_KEY_HEIGHT_TOUCH else ACTION_KEY_HEIGHT_PC
     fun commonKeyHeight(touch: Boolean): Float = if (touch) COMMON_KEY_HEIGHT_TOUCH else COMMON_KEY_HEIGHT_PC
     fun slotKeyHeight(touch: Boolean): Float = if (touch) SLOT_KEY_HEIGHT_TOUCH else SLOT_KEY_HEIGHT_PC
+    fun systemBarHeight(touch: Boolean): Float = if (touch) SYSTEM_BAR_HEIGHT_TOUCH else SYSTEM_BAR_HEIGHT_PC
+    fun creditsRowHeight(touch: Boolean): Float = if (touch) CREDITS_ROW_HEIGHT_TOUCH else CREDITS_ROW_HEIGHT_PC
+    fun globalBuildButtonSize(touch: Boolean): Float = if (touch) GLOBAL_BUILD_BTN_TOUCH else GLOBAL_BUILD_BTN_PC
+    fun typeChipHeight(touch: Boolean): Float = if (touch) TYPE_CHIP_H_TOUCH else TYPE_CHIP_H_PC
+    fun queueSlotSize(touch: Boolean): Float = if (touch) QUEUE_SLOT_SIZE_TOUCH else QUEUE_SLOT_SIZE_PC
+    fun queueRowHeight(touch: Boolean): Float = if (touch) QUEUE_ROW_HEIGHT_TOUCH else QUEUE_ROW_HEIGHT_PC
+    fun debugSublayerRowHeight(touch: Boolean): Float = if (touch) DEBUG_SUBLAYER_ROW_H_TOUCH else DEBUG_SUBLAYER_ROW_H_PC
 
     // --- §3.3 Typography Reference Sizes (reference units) ---
     /** Credits value (mono) */

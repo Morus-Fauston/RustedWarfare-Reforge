@@ -73,7 +73,7 @@ class BootstrapScreen(
                 launch.configure(
                     launch.configuration.copy(
                         options = launch.configuration.options.copy(
-                            deploymentEnabled = development && !nextEffective,
+                            deploymentEnabled = development,
                             cameraJoystickEnabled = effectiveSettingsStore.effective.touchCameraJoystick,
                         ),
                     ),
@@ -143,7 +143,7 @@ class BootstrapScreen(
         SandboxConfiguration(
             initialRoot.toAbsolutePath().normalize(),
             SandboxOptions(
-                deploymentEnabled = development && !effectiveTouchControls,
+                deploymentEnabled = development,
                 cameraJoystickEnabled = effectiveSettingsStore.effective.touchCameraJoystick,
             ),
             visualState?.selection ?: VisualAssetSelection(),
@@ -438,8 +438,8 @@ class BootstrapScreen(
                 object : InputAdapter() {
                     override fun keyDown(keycode: Int): Boolean {
                         if (!isAndroidPlatform || keycode != Input.Keys.BACK) return false
+                        // Never bypass InGameShortcutRouter to leave a match abruptly on BACK (`UI-P006-005`).
                         if (inGameScreen.hasSession) {
-                            launchCoordinator.leaveMatch()
                             return true
                         }
                         if (::stage.isInitialized && UnifiedDropdown.closeAllOpenDropdowns(stage)) {
@@ -735,7 +735,7 @@ class BootstrapScreen(
                     launch.configure(
                         launch.configuration.copy(
                             options = launch.configuration.options.copy(
-                                deploymentEnabled = development && !effectiveTouchControls,
+                                deploymentEnabled = development,
                                 cameraJoystickEnabled = updated.touchCameraJoystick,
                             ),
                         ),
@@ -1419,6 +1419,10 @@ class BootstrapScreen(
 
     fun beginGlobalBlueprintPlacementForAutomation(typeId: String): Boolean =
         inGameScreen.beginGlobalBlueprintPlacementForAutomation(typeId)
+
+    fun pushMessageFeedForAutomation(bodyText: String, worldPos: com.rustedwarfare.reforge.core.sim.Position? = null) {
+        inGameScreen.pushMessageFeedForAutomation(bodyText, worldPos)
+    }
 
     fun worldToScreenForAutomation(worldX: Double, worldY: Double): Pair<Int, Int>? =
         inGameScreen.worldToScreenForAutomation(worldX, worldY)

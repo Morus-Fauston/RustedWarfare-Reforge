@@ -250,9 +250,9 @@ class UiHudDebugLayerAndConsoleTest {
                 textFieldFocused = false,
             ),
         )
-        // Blocked when text field focused, touch controls active, non-development, menu open, or deployment disabled
+        // Blocked when text field focused, non-development, menu open, or deployment disabled; allowed in touch development mode (`UI-P006-005`)
         assertFalse(HudSandboxConsole.canOpenConsole(true, false, false, false, false, false, true, true))
-        assertFalse(HudSandboxConsole.canOpenConsole(true, false, false, false, false, true, true, false))
+        assertTrue(HudSandboxConsole.canOpenConsole(true, false, false, false, false, true, true, false))
         assertFalse(HudSandboxConsole.canOpenConsole(false, false, false, false, false, false, true, false))
         assertFalse(HudSandboxConsole.canOpenConsole(true, false, false, false, true, false, true, false))
         assertFalse(HudSandboxConsole.canOpenConsole(true, false, false, false, false, false, false, false))

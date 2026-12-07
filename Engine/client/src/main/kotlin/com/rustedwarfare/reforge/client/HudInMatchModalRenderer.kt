@@ -37,6 +37,7 @@ internal class HudInMatchModalRenderer(
         val rate4: Actor,
         val rate8: Actor,
         val debug: Actor,
+        val console: Actor? = null,
     )
 
     data class MenuRowItem(
@@ -57,6 +58,8 @@ internal class HudInMatchModalRenderer(
         showDebugButton: Boolean,
         debugActive: Boolean,
         alpha: Float,
+        showConsoleButton: Boolean = false,
+        consoleActive: Boolean = false,
     ) {
         drawPrimitives.fillRect(batch, white, barRect.x, barRect.y, barRect.width, barRect.height, colors.rail, alpha)
 
@@ -68,14 +71,19 @@ internal class HudInMatchModalRenderer(
             bodyFont(), active = snap.simPaused, drawRightSep = true, alpha = alpha,
         )
         val showRate8 = snap.isAllAiSpectator && actors.rate8.isVisible && actors.rate8.width > 0f
+        val consoleActor = actors.console
+        val hasConsole = showConsoleButton && consoleActor != null && consoleActor.isVisible && consoleActor.width > 0f
         drawSystemCell(batch, white, actors.rate1, "1×", countMonoFont(), active = snap.activeRate == OfflineRate.NORMAL, drawRightSep = true, alpha = alpha)
         drawSystemCell(batch, white, actors.rate2, "2×", countMonoFont(), active = snap.activeRate == OfflineRate.DOUBLE, drawRightSep = true, alpha = alpha)
-        drawSystemCell(batch, white, actors.rate4, "4×", countMonoFont(), active = snap.activeRate == OfflineRate.QUADRUPLE, drawRightSep = showRate8 || showDebugButton, alpha = alpha)
+        drawSystemCell(batch, white, actors.rate4, "4×", countMonoFont(), active = snap.activeRate == OfflineRate.QUADRUPLE, drawRightSep = showRate8 || showDebugButton || hasConsole, alpha = alpha)
         if (showRate8) {
-            drawSystemCell(batch, white, actors.rate8, "8×", countMonoFont(), active = snap.activeRate == OfflineRate.OCTUPLE, drawRightSep = showDebugButton, alpha = alpha)
+            drawSystemCell(batch, white, actors.rate8, "8×", countMonoFont(), active = snap.activeRate == OfflineRate.OCTUPLE, drawRightSep = showDebugButton || hasConsole, alpha = alpha)
         }
         if (showDebugButton) {
-            drawSystemCell(batch, white, actors.debug, UiStrings.get("debugBtn", lang), bodyFont(), active = debugActive, drawRightSep = false, alpha = alpha)
+            drawSystemCell(batch, white, actors.debug, UiStrings.get("debugBtn", lang), bodyFont(), active = debugActive, drawRightSep = hasConsole, alpha = alpha)
+        }
+        if (hasConsole && consoleActor != null) {
+            drawSystemCell(batch, white, consoleActor, UiStrings.get("consoleBtn", lang), bodyFont(), active = consoleActive, drawRightSep = false, alpha = alpha)
         }
 
         drawPrimitives.strokeRect(batch, white, barRect.x, barRect.y, barRect.width, barRect.height, colors.line, alpha)
@@ -91,62 +99,90 @@ internal class HudInMatchModalRenderer(
         seatActors: List<Actor>,
         touchControls: Boolean,
         alpha: Float,
+        scrollOffsetX: Float = 0f,
+        maxScrollX: Float = 0f,
+        stage: com.badlogic.gdx.scenes.scene2d.Stage? = null,
     ) {
         if (!snap.isAllAiSpectator || barRect.width <= 0f || barRect.height <= 0f) return
         drawPrimitives.fillRect(batch, white, barRect.x, barRect.y, barRect.width, barRect.height, colors.rail, alpha)
 
-        val allLabel = if (touchControls) {
-            UiStrings.get("spectator.allMap", snap.language)
+        val clipNeeded = touchControls && maxScrollX > 0.5f && stage != null
+        val pushed = if (clipNeeded) {
+            batch.flush()
+            val sc = Rectangle()
+            stage.calculateScissors(barRect, sc)
+            com.badlogic.gdx.scenes.scene2d.utils.ScissorStack.pushScissors(sc)
         } else {
-            "${UiStrings.get("spectator.allMap", snap.language)} (`)"
+            false
         }
-        drawSystemCell(
-            batch = batch,
-            white = white,
-            actor = allActor,
-            text = allLabel,
-            font = bodyFont(),
-            active = snap.spectatorViewPlayerId == null,
-            drawRightSep = snap.spectatorSeats.isNotEmpty(),
-            alpha = alpha,
-        )
+        try {
+            val allLabel = if (touchControls) {
+                UiStrings.get("spectator.allMap", snap.language)
+            } else {
+                "${UiStrings.get("spectator.allMap", snap.language)} (`)"
+            }
+            if (allActor.x + allActor.width > barRect.x && allActor.x < barRect.x + barRect.width) {
+                drawSystemCell(
+                    batch = batch,
+                    white = white,
+                    actor = allActor,
+                    text = allLabel,
+                    font = bodyFont(),
+                    active = snap.spectatorViewPlayerId == null,
+                    drawRightSep = snap.spectatorSeats.isNotEmpty(),
+                    alpha = alpha,
+                )
+            }
 
-        val seats = snap.spectatorSeats
-        for (i in seats.indices) {
-            if (i >= seatActors.size) break
-            val seat = seats[i]
-            val actor = seatActors[i]
-            if (!actor.isVisible || actor.width <= 0f) continue
-            if (seat.activePerspective) {
-                drawPrimitives.fillRect(batch, white, actor.x, actor.y, actor.width, actor.height, colors.solid, alpha)
-                drawPrimitives.fillRect(batch, white, actor.x, actor.y, actor.width, 2f, colors.rust, alpha)
+            val seats = snap.spectatorSeats
+            for (i in seats.indices) {
+                if (i >= seatActors.size) break
+                val seat = seats[i]
+                val actor = seatActors[i]
+                if (!actor.isVisible || actor.width <= 0f) continue
+                if (actor.x + actor.width <= barRect.x || actor.x >= barRect.x + barRect.width) continue
+                if (seat.activePerspective) {
+                    drawPrimitives.fillRect(batch, white, actor.x, actor.y, actor.width, actor.height, colors.solid, alpha)
+                    drawPrimitives.fillRect(batch, white, actor.x, actor.y, actor.width, 2f, colors.rust, alpha)
+                }
+                scratchColor.set(
+                    ((seat.colorRgb ushr 16) and 0xFF) / 255f,
+                    ((seat.colorRgb ushr 8) and 0xFF) / 255f,
+                    (seat.colorRgb and 0xFF) / 255f,
+                    if (seat.eliminated) 0.40f else 1f,
+                )
+                val sw = 8f
+                val sx = actor.x + 6f
+                val sy = actor.y + (actor.height - sw) * 0.5f
+                drawPrimitives.fillRect(batch, white, sx, sy, sw, sw, scratchColor, alpha)
+                val fg = when {
+                    seat.eliminated -> colors.dim
+                    seat.activePerspective -> colors.boneHi
+                    else -> colors.value
+                }
+                drawPrimitives.drawTextLeft(
+                    batch,
+                    countMonoFont(),
+                    seat.slotNumber.toString(),
+                    sx + sw + 4f,
+                    actor.y + actor.height * 0.5f,
+                    fg,
+                    alpha,
+                )
+                if (i < seats.lastIndex) {
+                    drawPrimitives.fillRect(batch, white, actor.x + actor.width - 1f, actor.y + 4f, 1f, actor.height - 8f, colors.hair, alpha)
+                }
             }
-            scratchColor.set(
-                ((seat.colorRgb ushr 16) and 0xFF) / 255f,
-                ((seat.colorRgb ushr 8) and 0xFF) / 255f,
-                (seat.colorRgb and 0xFF) / 255f,
-                if (seat.eliminated) 0.40f else 1f,
-            )
-            val sw = 8f
-            val sx = actor.x + 6f
-            val sy = actor.y + (actor.height - sw) * 0.5f
-            drawPrimitives.fillRect(batch, white, sx, sy, sw, sw, scratchColor, alpha)
-            val fg = when {
-                seat.eliminated -> colors.dim
-                seat.activePerspective -> colors.boneHi
-                else -> colors.value
+            if (pushed) batch.flush()
+        } finally {
+            if (pushed) com.badlogic.gdx.scenes.scene2d.utils.ScissorStack.popScissors()
+        }
+        if (touchControls && maxScrollX > 0.5f) {
+            if (scrollOffsetX > 1f) {
+                drawPrimitives.fillRect(batch, white, barRect.x + 1f, barRect.y + 3f, 3f, barRect.height - 6f, colors.rust, alpha * 0.9f)
             }
-            drawPrimitives.drawTextLeft(
-                batch,
-                countMonoFont(),
-                seat.slotNumber.toString(),
-                sx + sw + 4f,
-                actor.y + actor.height * 0.5f,
-                fg,
-                alpha,
-            )
-            if (i < seats.lastIndex) {
-                drawPrimitives.fillRect(batch, white, actor.x + actor.width - 1f, actor.y + 4f, 1f, actor.height - 8f, colors.hair, alpha)
+            if (scrollOffsetX < maxScrollX - 1f) {
+                drawPrimitives.fillRect(batch, white, barRect.x + barRect.width - 4f, barRect.y + 3f, 3f, barRect.height - 6f, colors.rust, alpha * 0.9f)
             }
         }
         drawPrimitives.strokeRect(batch, white, barRect.x, barRect.y, barRect.width, barRect.height, colors.line, alpha)

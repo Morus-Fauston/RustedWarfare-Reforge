@@ -69,6 +69,7 @@ internal class InGameHudCoordinator(
         val canSurrender: Boolean,
         val showIdleBuilderBadge: Boolean,
         val showTouchDebugBtn: Boolean,
+        val showTouchConsoleBtn: Boolean = false,
         val debugOpen: Boolean,
         val debugHotspots: Boolean,
         val showConsole: Boolean,
@@ -251,6 +252,7 @@ internal class InGameHudCoordinator(
         val worldH = graphics?.projection?.worldHeight ?: 1000.0
 
         val showTouchDebugBtn = development && touchControls && hudChromeVisible
+        val showTouchConsoleBtn = development && touchControls && hudChromeVisible && current.canDeploy
         hudEvents.setCameraFollowing(scriptedCamera?.followsUnit == true)
 
         val activeBlueprintOrConstruction = mapInput.constructionTypeId ?: mapInput.globalBlueprintEffectiveTypeId
@@ -367,6 +369,7 @@ internal class InGameHudCoordinator(
             canSurrender = effectiveHudSnap?.canSurrender == true,
             showIdleBuilderBadge = effectiveHudSnap?.showIdleBuilderBadge == true,
             showTouchDebugBtn = showTouchDebugBtn,
+            showTouchConsoleBtn = showTouchConsoleBtn,
             debugOpen = debugOpen,
             debugHotspots = debugOpen && debugLayerState.showHotspots,
             showConsole = showConsole,
@@ -403,6 +406,7 @@ internal class InGameHudCoordinator(
                 minimapWellH = minimapWellH,
                 snapshot = effectiveHudSnap,
                 externalActionsH = 0f,
+                touchControls = touchControls,
             )
             val sysBarRect = hudOverlay.measureSystemBarBounds(
                 stageHeight = sh,
@@ -410,6 +414,7 @@ internal class InGameHudCoordinator(
                 showTouchDebugButton = showTouchDebugBtn,
                 out = scratchSysBarRect,
                 maxRightX = prelimLayout.sidebarLeft - 8f,
+                showTouchConsoleButton = showTouchConsoleBtn,
             )
             hudActionPanel.update(
                 stageWidth = stageWidth,
@@ -426,12 +431,18 @@ internal class InGameHudCoordinator(
                 systemBarRightX = if (hudChromeVisible) sysBarRect.x + sysBarRect.width else 0f,
                 systemBarBottomY = if (hudChromeVisible) sysBarRect.y else 0f,
             )
+            val groupMaxRightX = if (touchPlacementBarVisible) {
+                (prelimLayout.sidebarLeft - 220f).coerceAtLeast(UiTokens.SCREEN_MARGIN + 180f)
+            } else {
+                prelimLayout.sidebarLeft - 8f
+            }
             hudGroupBar.update(
                 visible = groupBarVisible,
                 joystickVisible = !inMatchSettingsOpen && joystickActive,
                 countOf = { idx -> current?.groupCount(idx) ?: 0 },
                 lang = lang,
                 groupCountsRevision = current?.groupCountsRevision ?: 0L,
+                maxRightX = groupMaxRightX,
             )
             settlementOverlay.updateLayout(
                 stageWidth = stageWidth,
@@ -488,6 +499,7 @@ internal class InGameHudCoordinator(
             )
             val bottomFeedClearance = when {
                 joystickActive -> 196f
+                hudGroupBar.isVisible && touchControls -> 90f
                 hudGroupBar.isVisible -> 56f
                 else -> 12f
             }
@@ -497,7 +509,7 @@ internal class InGameHudCoordinator(
                 stageHeight = stageHeight,
                 bottomClearanceY = bottomFeedClearance,
                 sidebarLeftX = prelimLayout.sidebarLeft,
-                visible = hudChromeVisible && !paused && !hudMenuOpen && !settlementBlocks,
+                visible = hudChromeVisible && !paused && !hudMenuOpen && !settlementBlocks && !showConsole,
                 lang = lang,
                 leftClearanceX = leftFeedClearance,
             )
@@ -514,6 +526,8 @@ internal class InGameHudCoordinator(
                 debugLayerEnabled = debugOpen,
                 noticesStartBelowY = noticesBelowY,
                 debugOverlayBottomY = debugBottomY,
+                showTouchConsoleButton = showTouchConsoleBtn,
+                consoleOpen = showConsole,
             )
         } else {
             hudActionPanel.syncModels(
@@ -523,12 +537,18 @@ internal class InGameHudCoordinator(
                 language = lang,
                 selectionToken = selectionToken,
             )
+            val groupMaxRightX = if (touchPlacementBarVisible) {
+                (hudOverlay.layout.sidebarLeft - 220f).coerceAtLeast(UiTokens.SCREEN_MARGIN + 180f)
+            } else {
+                hudOverlay.layout.sidebarLeft - 8f
+            }
             hudGroupBar.update(
                 visible = groupBarVisible,
                 joystickVisible = !inMatchSettingsOpen && joystickActive,
                 countOf = { idx -> current?.groupCount(idx) ?: 0 },
                 lang = lang,
                 groupCountsRevision = current?.groupCountsRevision ?: 0L,
+                maxRightX = groupMaxRightX,
             )
             if (settlementOverlay.phase != SettlementOverlayPhase.HIDDEN || settlementOverlay.surrenderConfirmOpen) {
                 settlementOverlay.updateLayout(
@@ -542,6 +562,7 @@ internal class InGameHudCoordinator(
             }
             val bottomFeedClearance = when {
                 joystickActive -> 196f
+                hudGroupBar.isVisible && touchControls -> 90f
                 hudGroupBar.isVisible -> 56f
                 else -> 12f
             }
@@ -551,7 +572,7 @@ internal class InGameHudCoordinator(
                 stageHeight = stageHeight,
                 bottomClearanceY = bottomFeedClearance,
                 sidebarLeftX = hudOverlay.layout.sidebarLeft,
-                visible = hudChromeVisible && !paused && !hudMenuOpen && !settlementBlocks,
+                visible = hudChromeVisible && !paused && !hudMenuOpen && !settlementBlocks && !showConsole,
                 lang = lang,
                 leftClearanceX = leftFeedClearance,
             )
@@ -579,6 +600,7 @@ internal class InGameHudCoordinator(
                 eventStream = hudEvents,
                 debugLayerEnabled = debugOpen,
                 noticesStartBelowY = noticesBelowY,
+                consoleOpen = showConsole,
             )
         }
 
@@ -816,7 +838,7 @@ internal class InGameHudCoordinator(
             cursorWorld = lastCursorWorld,
             hotspotLines = if (debugLayerState.showHotspots) hotspotProfiler.formatOverlayLines() else emptyList(),
         )
-        val snap = HudDebugProjection.project(current, graphics?.projection, debugLayerState, metrics, stageWidth)
+        val snap = HudDebugProjection.project(current, graphics?.projection, debugLayerState, metrics, stageWidth, touchControls = touchControls)
         hudDebugOverlay.update(stageWidth, stageHeight, sysBarBottomY, snap)
     }
 

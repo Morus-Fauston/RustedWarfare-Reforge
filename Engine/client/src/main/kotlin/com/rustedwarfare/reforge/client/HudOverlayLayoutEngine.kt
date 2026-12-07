@@ -36,6 +36,7 @@ internal object HudOverlayLayoutEngine {
         minimapWellH: Float,
         snapshot: HudSnapshot?,
         externalActionsH: Float,
+        touchControls: Boolean = false,
     ): HudOverlayLayout {
         val sideW = UiTokens.SIDEBAR_WIDTH.coerceAtMost((stageW - UiTokens.SCREEN_MARGIN * 2f).coerceAtLeast(160f))
         val sideLeft = (stageW - sideW).coerceAtLeast(0f)
@@ -45,7 +46,8 @@ internal object HudOverlayLayoutEngine {
         val minimapRect = Rectangle(sideLeft, top - mmH, sideW, mmH)
 
         var cursorY = minimapRect.y
-        val creditsRect = Rectangle(sideLeft, cursorY - CREDITS_ROW_HEIGHT, sideW, CREDITS_ROW_HEIGHT)
+        val creditsRowH = UiTokens.creditsRowHeight(touchControls)
+        val creditsRect = Rectangle(sideLeft, cursorY - creditsRowH, sideW, creditsRowH)
         cursorY = creditsRect.y
 
         var typeChipsRect: Rectangle? = null
@@ -56,9 +58,10 @@ internal object HudOverlayLayoutEngine {
 
         val chips = snapshot?.typeChips
         if (chips != null && chips.chips.isNotEmpty()) {
+            val chipH = UiTokens.typeChipHeight(touchControls)
             val totalBadges = chips.chips.size + if (chips.overflowCount > 0) 1 else 0
             val rows = typeChipRowCount(sideW, totalBadges)
-            val chipsH = TYPE_CHIPS_PAD_V * 2f + rows * TYPE_CHIP_H + (rows - 1).coerceAtLeast(0) * TYPE_CHIP_GAP
+            val chipsH = TYPE_CHIPS_PAD_V * 2f + rows * chipH + (rows - 1).coerceAtLeast(0) * TYPE_CHIP_GAP
             typeChipsRect = Rectangle(sideLeft, cursorY - chipsH, sideW, chipsH)
             cursorY = typeChipsRect.y
         }
@@ -86,7 +89,8 @@ internal object HudOverlayLayoutEngine {
 
         val queue = snapshot?.queueSection
         if (queue != null) {
-            queueRect = Rectangle(sideLeft, cursorY - QUEUE_ROW_HEIGHT, sideW, QUEUE_ROW_HEIGHT)
+            val qRowH = UiTokens.queueRowHeight(touchControls)
+            queueRect = Rectangle(sideLeft, cursorY - qRowH, sideW, qRowH)
             cursorY = queueRect.y
         }
 
@@ -94,6 +98,7 @@ internal object HudOverlayLayoutEngine {
         val maxActionsH = (actionsTopY - UiTokens.SCREEN_MARGIN).coerceAtLeast(0f)
         val usedActionsH = if (snapshot?.showActionsSection == true) externalActionsH.coerceIn(0f, maxActionsH) else 0f
         val sidebarBottom = (actionsTopY - usedActionsH).coerceAtLeast(UiTokens.SCREEN_MARGIN)
+        val sysBarH = UiTokens.systemBarHeight(touchControls)
 
         return HudOverlayLayout(
             sidebarLeft = sideLeft,
@@ -109,7 +114,7 @@ internal object HudOverlayLayoutEngine {
             queueRect = queueRect,
             actionsTopY = actionsTopY,
             actionsMaxHeight = maxActionsH,
-            systemBarRect = Rectangle(UiTokens.SCREEN_MARGIN, stageH - UiTokens.SCREEN_MARGIN - SYSTEM_BAR_HEIGHT, 240f, SYSTEM_BAR_HEIGHT),
+            systemBarRect = Rectangle(UiTokens.SCREEN_MARGIN, stageH - UiTokens.SCREEN_MARGIN - sysBarH, 240f, sysBarH),
         )
     }
 
@@ -120,10 +125,10 @@ internal object HudOverlayLayoutEngine {
         return (badgeCount + perRow - 1) / perRow
     }
 
-    fun computeTypeChipRects(sectionRect: Rectangle, section: HudTypeChipsSection): List<Rectangle> {
+    fun computeTypeChipRects(sectionRect: Rectangle, section: HudTypeChipsSection, touchControls: Boolean = false): List<Rectangle> {
         val total = section.chips.size + if (section.overflowCount > 0) 1 else 0
         val out = Array(total) { Rectangle() }
-        populateTypeChipRects(sectionRect, section, out)
+        populateTypeChipRects(sectionRect, section, out, touchControls)
         return out.asList()
     }
 
@@ -131,32 +136,50 @@ internal object HudOverlayLayoutEngine {
         sectionRect: Rectangle,
         section: HudTypeChipsSection,
         out: Array<Rectangle>,
+        touchControls: Boolean = false,
     ): Int {
+        val chipH = UiTokens.typeChipHeight(touchControls)
         val total = minOf(out.size, section.chips.size + if (section.overflowCount > 0) 1 else 0)
         val innerLeft = sectionRect.x + UiTokens.SIDEBAR_PAD_H
         val innerRight = sectionRect.x + sectionRect.width - UiTokens.SIDEBAR_PAD_H
         var cx = innerLeft
-        var cy = sectionRect.y + sectionRect.height - TYPE_CHIPS_PAD_V - TYPE_CHIP_H
+        var cy = sectionRect.y + sectionRect.height - TYPE_CHIPS_PAD_V - chipH
         for (i in 0 until total) {
             val w = if (i < section.chips.size) TYPE_CHIP_W else 34f
             if (cx > innerLeft && cx + w > innerRight + 0.5f) {
                 cx = innerLeft
-                cy -= (TYPE_CHIP_H + TYPE_CHIP_GAP)
+                cy -= (chipH + TYPE_CHIP_GAP)
             }
-            out[i].set(cx, cy, w, TYPE_CHIP_H)
+            out[i].set(cx, cy, w, chipH)
             cx += w + TYPE_CHIP_GAP
         }
         return total
     }
 
-    fun computeQueueSlotRects(rect: Rectangle, lang: UiLanguage, slotCount: Int = 5): List<Rectangle> {
+    fun computeQueueSlotRects(rect: Rectangle, lang: UiLanguage, slotCount: Int = 5, touchControls: Boolean = false): List<Rectangle> {
         val out = Array(slotCount) { Rectangle() }
-        populateQueueSlotRects(rect, lang, out)
+        populateQueueSlotRects(rect, lang, out, touchControls)
         return out.asList()
     }
 
-    fun populateQueueSlotRects(rect: Rectangle, lang: UiLanguage, out: Array<Rectangle>) {
+    fun populateQueueSlotRects(rect: Rectangle, lang: UiLanguage, out: Array<Rectangle>, touchControls: Boolean = false) {
         val padH = UiTokens.SIDEBAR_PAD_H
+        if (touchControls) {
+            // Spec §12.1: 5× 40×40 ref slots placed below compact header row (`5*40 + 4*3 = 212` fits 232 sidebar).
+            val slotGap = 3f
+            val innerW = (rect.width - padH * 2f).coerceAtLeast(100f)
+            val count = out.size.coerceAtLeast(1)
+            val slotSize = minOf(UiTokens.QUEUE_SLOT_SIZE_TOUCH, (innerW - (count - 1) * slotGap) / count)
+            val totalW = count * slotSize + (count - 1) * slotGap
+            val startX = rect.x + (rect.width - totalW) * 0.5f
+            val slotY = rect.y + 5f
+            var sx = startX
+            for (i in out.indices) {
+                out[i].set(sx, slotY, slotSize, slotSize)
+                sx += slotSize + slotGap
+            }
+            return
+        }
         val centerY = rect.y + rect.height * 0.5f
         val labelColW = if (lang == UiLanguage.EN) 44f else 30f
         val slotSize = if (lang == UiLanguage.EN) 22f else QUEUE_SLOT_SIZE

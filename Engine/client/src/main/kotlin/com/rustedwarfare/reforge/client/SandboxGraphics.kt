@@ -641,8 +641,15 @@ class SandboxGraphics private constructor(
     fun drawFlameEffects(shapes: ShapeRenderer, frame: SandboxFrame) =
         overlayRenderer.drawFlameEffects(shapes, frameContext(frame))
 
-    fun drawMinimap(shapes: ShapeRenderer, frame: SandboxFrame, batch: SpriteBatch? = null) =
-        minimapRenderer.drawMinimap(shapes, frame, batch)
+    fun drawMinimap(
+        shapes: ShapeRenderer,
+        frame: SandboxFrame,
+        batch: SpriteBatch? = null,
+        pulseWorld: com.rustedwarfare.reforge.core.sim.Position? = null,
+        pulseProgress: Float = -1f,
+        holdWorld: com.rustedwarfare.reforge.core.sim.Position? = null,
+        holdProgress: Float = -1f,
+    ) = minimapRenderer.drawMinimap(shapes, frame, batch, pulseWorld, pulseProgress, holdWorld, holdProgress)
 
     override fun close() {
         var failure: Exception? = null

@@ -127,6 +127,27 @@ internal class InGameMatchScreen(
     private val cameraJoystick = FixedCameraJoystick()
     internal val touchOwnership = TouchPointerOwnership()
     private var minimapCapturedPointer: Int = -1
+    private var minimapTouchPressX: Float = 0f
+    private var minimapTouchPressY: Float = 0f
+    private var minimapTouchPressWorld: Position? = null
+    private var minimapTouchHoldElapsed: Float = 0f
+    private var minimapTouchDragging: Boolean = false
+    private var minimapTouchLongPressFired: Boolean = false
+    private var minimapPulseWorld: Position? = null
+    private var minimapPulseElapsed: Float = -1f
+
+    private fun resetMinimapTouchState() {
+        minimapCapturedPointer = -1
+        minimapTouchPressWorld = null
+        minimapTouchHoldElapsed = 0f
+        minimapTouchDragging = false
+        minimapTouchLongPressFired = false
+    }
+
+    private fun triggerMinimapPulse(world: Position) {
+        minimapPulseWorld = world
+        minimapPulseElapsed = 0f
+    }
 
     val hudEvents = HudEventStream()
     var hudMenuOpen = false
@@ -163,13 +184,15 @@ internal class InGameMatchScreen(
     )
     internal fun clearTouchPreviewIfReady() {
         touchOwnership.clearAll()
-        minimapCapturedPointer = -1
+        resetMinimapTouchState()
         clearCameraJoystick("touch-mode-change", host.activeGeneration)
         if (actorsInitialized) {
             hudActionPanel.cancelActivePresses(clearPreview = true)
             hudGroupBar.cancelHold()
             touchLeftControls.cancelActivePresses()
             touchPlacementBar.cancelActivePresses()
+            messageFeedOverlay.cancelActivePresses()
+            settlementOverlay.cancelActivePresses()
             mapInput.cancelTouchOwnership()
         }
     }
@@ -211,12 +234,14 @@ internal class InGameMatchScreen(
                 this@InGameMatchScreen.clearCameraJoystick(event, generation, systemPointer)
             override fun clearAllTouchOwnershipOnSystemCancel(generation: Long) {
                 this@InGameMatchScreen.touchOwnership.clearAll()
-                this@InGameMatchScreen.minimapCapturedPointer = -1
+                this@InGameMatchScreen.resetMinimapTouchState()
                 if (this@InGameMatchScreen.actorsInitialized) {
                     this@InGameMatchScreen.hudGroupBar.cancelHold()
                     this@InGameMatchScreen.hudActionPanel.cancelActivePresses(clearPreview = false)
                     this@InGameMatchScreen.touchLeftControls.cancelActivePresses()
                     this@InGameMatchScreen.touchPlacementBar.cancelActivePresses()
+                    this@InGameMatchScreen.messageFeedOverlay.cancelActivePresses()
+                    this@InGameMatchScreen.settlementOverlay.cancelActivePresses()
                     this@InGameMatchScreen.mapInput.cancelTouchOwnership()
                 }
             }
@@ -591,6 +616,28 @@ internal class InGameMatchScreen(
                     }
                 }
 
+                override fun onToggleConsole() {
+                    val gen = activeGenerationProvider()
+                    if (!effectiveDeveloperMode || !touchControls || session?.isOpen != true || session?.canDeploy != true) return
+                    if (commandConsoleOpen) {
+                        uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        closeCommandConsole(gen)
+                    } else if (HudSandboxConsole.canOpenConsole(
+                            development = effectiveDeveloperMode,
+                            commandConsoleOpen = commandConsoleOpen,
+                            appPaused = isHostPaused(),
+                            loading = isHostLoading(),
+                            hudMenuOpen = hudMenuOpen || inMatchSettingsOpen,
+                            touchControls = touchControls,
+                            canDeploy = session?.canDeploy == true,
+                            textFieldFocused = stage.keyboardFocus is TextField,
+                        )
+                    ) {
+                        uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        openCommandConsole(gen, swallowKeyTyped = false)
+                    }
+                }
+
                 override fun onSelectPrimaryType(typeId: String) {
                     val active = session ?: return
                     if (active.selectPrimaryByType(typeId)) {
@@ -737,17 +784,59 @@ internal class InGameMatchScreen(
             stage.addActor(area)
         }
 
-        minimapActor = Actor().apply {
+        minimapActor = object : Actor() {
+            override fun act(delta: Float) {
+                super.act(delta)
+                val dt = delta.takeIf { it.isFinite() && it > 0f } ?: 0f
+                if (minimapPulseElapsed >= 0f) {
+                    minimapPulseElapsed += dt
+                    if (minimapPulseElapsed >= MINIMAP_PULSE_DURATION_SEC) {
+                        minimapPulseElapsed = -1f
+                        minimapPulseWorld = null
+                    }
+                }
+                if (touchControls &&
+                    minimapCapturedPointer != -1 &&
+                    !minimapTouchDragging &&
+                    !minimapTouchLongPressFired
+                ) {
+                    val world = minimapTouchPressWorld
+                    if (world != null &&
+                        !isHostPaused() && !hudMenuOpen && !inMatchSettingsOpen &&
+                        !stepClock.isPaused && stage.keyboardFocus !is TextField &&
+                        !settlementOverlay.blocksBattlefieldInput &&
+                        !mapInput.hasMinimapTargetAction &&
+                        mapInput.canDispatchMinimapLongPressOrder()
+                    ) {
+                        minimapTouchHoldElapsed += dt
+                        if (minimapTouchHoldElapsed >= MINIMAP_LONG_PRESS_SEC) {
+                            minimapTouchLongPressFired = true
+                            if (mapInput.dispatchMinimapLongPressOrder(world)) {
+                                triggerMinimapPulse(world)
+                            }
+                            onHudDirty()
+                        }
+                    } else {
+                        minimapTouchHoldElapsed = 0f
+                    }
+                }
+            }
+        }.apply {
             val area = if (touchControls) MapArea(752.0, 456.0, 176.0, 112.0) else SandboxGraphics.DESKTOP_MINIMAP_AREA
             setBounds(area.left.toFloat(), area.bottom.toFloat(), area.width.toFloat(), area.height.toFloat())
             addListener(object : InputListener() {
+                private fun worldAt(x: Float, y: Float, dragging: Boolean): Position? {
+                    val g = graphics ?: return null
+                    val areaRect = g.minimap.area
+                    return g.minimap.locate(areaRect.left + x, areaRect.bottom + y, dragging)
+                }
+
                 private fun locate(x: Float, y: Float, dragging: Boolean) {
                     if (isHostPaused() || hudMenuOpen || inMatchSettingsOpen ||
                         stage.keyboardFocus is TextField || settlementOverlay.blocksBattlefieldInput
                     ) return
                     val g = graphics ?: return
-                    val areaRect = g.minimap.area
-                    val target = g.minimap.locate(areaRect.left + x, areaRect.bottom + y, dragging) ?: return
+                    val target = worldAt(x, y, dragging) ?: return
                     takeOverCamera("minimap")
                     g.projection.centerOn(target)
                     evidence.record("camera") {
@@ -758,7 +847,18 @@ internal class InGameMatchScreen(
                     if (session == null || isHostPaused()) return false
                     if (button == Input.Buttons.LEFT) {
                         if (minimapCapturedPointer != -1) return false
-                        if (touchControls && !touchOwnership.claim(pointer, TouchPointerOwner.HUD_CONTROL)) return false
+                        if (touchControls) {
+                            if (!touchOwnership.claim(pointer, TouchPointerOwner.HUD_CONTROL)) return false
+                            minimapCapturedPointer = pointer
+                            minimapTouchPressX = x
+                            minimapTouchPressY = y
+                            minimapTouchHoldElapsed = 0f
+                            minimapTouchDragging = false
+                            minimapTouchLongPressFired = false
+                            val world = worldAt(x, y, false)
+                            minimapTouchPressWorld = world
+                            return true
+                        }
                         minimapCapturedPointer = pointer
                         locate(x, y, false)
                         return true
@@ -775,12 +875,50 @@ internal class InGameMatchScreen(
                     return false
                 }
                 override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
-                    if (minimapCapturedPointer == pointer) locate(x, y, true)
+                    if (minimapCapturedPointer != pointer) return
+                    if (!touchControls) {
+                        locate(x, y, true)
+                        return
+                    }
+                    if (minimapTouchLongPressFired) return
+                    if (!minimapTouchDragging) {
+                        val dx = x - minimapTouchPressX
+                        val dy = y - minimapTouchPressY
+                        if (dx * dx + dy * dy > MINIMAP_DRAG_CANCEL_SQ) {
+                            minimapTouchDragging = true
+                            minimapTouchHoldElapsed = 0f
+                            locate(x, y, true)
+                        }
+                    } else {
+                        locate(x, y, true)
+                    }
                 }
                 override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
                     if (minimapCapturedPointer == pointer) {
-                        minimapCapturedPointer = -1
+                        val shouldHandleTouchTap = touchControls &&
+                            !event.isTouchFocusCancel &&
+                            !minimapTouchDragging &&
+                            !minimapTouchLongPressFired &&
+                            x in 0f..width &&
+                            y in 0f..height
+                        resetMinimapTouchState()
                         if (touchControls) touchOwnership.release(pointer)
+                        if (shouldHandleTouchTap) {
+                            val world = worldAt(x, y, false)
+                            if (world != null &&
+                                !isHostPaused() && !hudMenuOpen && !inMatchSettingsOpen &&
+                                !stepClock.isPaused && stage.keyboardFocus !is TextField &&
+                                !settlementOverlay.blocksBattlefieldInput &&
+                                mapInput.hasMinimapTargetAction
+                            ) {
+                                if (mapInput.dispatchMinimapTargetTap(world)) {
+                                    triggerMinimapPulse(world)
+                                    onHudDirty()
+                                }
+                            } else {
+                                locate(x, y, false)
+                            }
+                        }
                     }
                     if ((x < 0f || x > width || y < 0f || y > height) && stage.scrollFocus === this@apply) {
                         stage.scrollFocus = null
@@ -806,6 +944,7 @@ internal class InGameMatchScreen(
             onToggleRoutes = { toggleDebugSubLayer("routes", activeGenerationProvider()) },
             onToggleDetails = { toggleDebugSubLayer("details", activeGenerationProvider()) },
             onToggleGrid = { toggleDebugSubLayer("grid", activeGenerationProvider()) },
+            onToggleHotspots = { toggleDebugSubLayer("hotspots", activeGenerationProvider()) },
             themeProvider = uiThemeProvider,
         ).also(stage::addActor)
 
@@ -824,10 +963,12 @@ internal class InGameMatchScreen(
                 hudActionPanel.clearTouchPreview()
                 when (outcome) {
                     TouchGroupReleaseOutcome.RECALL -> {
-                        owner.recallGroup(index, additive = false)?.let { center ->
+                        val additive = mapInput.shift()
+                        if (additive && mapInput.touchGestures.queueActive) mapInput.touchGestures.markQueueConsumed()
+                        owner.recallGroup(index, additive = additive)?.let { center ->
                             graphics?.projection?.let { map ->
                                 takeOverCamera("group")
-                                map.centerOn(center)
+                                map.centerBattlefieldOn(center)
                             }
                         }
                     }
@@ -837,7 +978,7 @@ internal class InGameMatchScreen(
                         owner.recallGroup(index, additive = false)?.let { center ->
                             graphics?.projection?.let { map ->
                                 takeOverCamera("group")
-                                map.centerOn(center)
+                                map.centerBattlefieldOn(center)
                             }
                         }
                     }
@@ -849,11 +990,10 @@ internal class InGameMatchScreen(
             hasSelection = { session?.selectedIds?.isNotEmpty() == true },
             allowTouchHold = {
                 !isHostPaused() && !hudMenuOpen && !inMatchSettingsOpen && !stepClock.isPaused &&
-                    mapInput.constructionTypeId == null && !mapInput.reclaimMode &&
-                    !mapInput.repairMode && !mapInput.patrolMode && !mapInput.attackMoveMode &&
-                    !mapInput.guardMode && !mapInput.formationMoveMode && mapInput.groundActionName == null
+                    !settlementOverlay.blocksBattlefieldInput && !mapInput.hasActiveTargetState
             },
             themeProvider = uiThemeProvider,
+            touchOwnership = touchOwnership,
         ).also(stage::addActor)
 
         messageFeedOverlay = MatchMessageFeedOverlay(
@@ -874,6 +1014,12 @@ internal class InGameMatchScreen(
                 onHudDirty()
             },
             themeProvider = uiThemeProvider,
+            touchControlsProvider = { touchControls },
+            touchOwnership = touchOwnership,
+            onHistoryToggled = {
+                uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                onHudDirty()
+            },
         ).also(stage::addActor)
 
         stage.addActor(settlementOverlay)
@@ -991,6 +1137,9 @@ internal class InGameMatchScreen(
                 beginPickedCommand(SandboxPick.parseHealth(commandField.text), "Enter a signed health amount", activeGenerationProvider())
             },
             themeProvider = uiThemeProvider,
+            touchControlsProvider = { touchControls },
+            onSubmitCommand = { shortcutRouter.host.submitCommandConsoleLine() },
+            onCloseConsole = { closeCommandConsole(activeGenerationProvider()) },
         ).also(stage::addActor)
 
         commandConsoleOpen = false
@@ -1403,7 +1552,19 @@ internal class InGameMatchScreen(
         shapes.projectionMatrix = viewport.camera.combined
         if (!inMatchSettingsOpen) {
             val miniStart = if (profilingMatchFrame) System.nanoTime() else 0L
-            g.drawMinimap(shapes, current.frame, batch)
+            val pulseProgress = if (minimapPulseElapsed >= 0f) (minimapPulseElapsed / MINIMAP_PULSE_DURATION_SEC).coerceIn(0f, 1f) else -1f
+            val holdProgress = if (touchControls && minimapCapturedPointer != -1 && !minimapTouchDragging && !minimapTouchLongPressFired && minimapTouchHoldElapsed > 0.04f) {
+                (minimapTouchHoldElapsed / MINIMAP_LONG_PRESS_SEC).coerceIn(0f, 1f)
+            } else -1f
+            g.drawMinimap(
+                shapes = shapes,
+                frame = current.frame,
+                batch = batch,
+                pulseWorld = minimapPulseWorld,
+                pulseProgress = pulseProgress,
+                holdWorld = if (holdProgress > 0f) minimapTouchPressWorld else null,
+                holdProgress = holdProgress,
+            )
             if (profilingMatchFrame) hotspotProfiler.addClientStageNanos(HotspotStage.RENDER_MINIMAP, System.nanoTime() - miniStart)
             if (cameraJoystickActive(paused)) drawCameraJoystick(shapes)
         }
@@ -1515,6 +1676,7 @@ internal class InGameMatchScreen(
         if (current != null) {
             entries += hudActionPanel.drawnActions()
             entries += hudGroupBar.drawnActions()
+            entries += messageFeedOverlay.drawnActions()
             entries += touchLeftControls.drawnActions()
             entries += touchPlacementBar.drawnActions()
             entries += settlementOverlay.drawnActions()
@@ -1525,8 +1687,15 @@ internal class InGameMatchScreen(
     fun registerAutomationButtons(registerActor: (String, Actor, Boolean) -> Unit) {
         if (!actorsInitialized || session?.isOpen != true) return
         for (da in hudOverlay.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
+        if (effectiveDeveloperMode && debugLayerState.enabled) {
+            for (da in hudDebugOverlay.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
+        }
+        if (effectiveDeveloperMode && commandConsoleOpen && session?.canDeploy == true) {
+            for (da in hudConsole.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
+        }
         for (da in hudActionPanel.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in hudGroupBar.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
+        for (da in messageFeedOverlay.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in touchLeftControls.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in touchPlacementBar.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in settlementOverlay.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
@@ -1631,6 +1800,17 @@ internal class InGameMatchScreen(
 
     fun beginGlobalBlueprintPlacementForAutomation(typeId: String): Boolean =
         if (actorsInitialized) mapInput.beginGlobalBlueprintPlacement(typeId) else false
+
+    fun pushMessageFeedForAutomation(bodyText: String, worldPos: Position? = null) {
+        val step = session?.observation?.stepIndex ?: 0L
+        messageStreamState.pushEntry(
+            stepIndex = step,
+            bodyText = bodyText,
+            category = MatchFeedCategory.MILESTONE_UNIT_PRODUCED,
+            worldJump = worldPos,
+        )
+        onHudDirty()
+    }
 
     fun worldToScreenForAutomation(worldX: Double, worldY: Double): Pair<Int, Int>? {
         val proj = graphics?.projection ?: return null
@@ -1806,7 +1986,7 @@ internal class InGameMatchScreen(
 
     fun cancelInput(generation: Long = 0L) {
         touchOwnership.clearAll()
-        minimapCapturedPointer = -1
+        resetMinimapTouchState()
         clearCameraJoystick("input-cancel", generation)
         shortcutRouter.resetKeyState()
         if (actorsInitialized) {
@@ -1814,6 +1994,8 @@ internal class InGameMatchScreen(
             hudActionPanel.cancelActivePresses()
             touchLeftControls.cancelActivePresses()
             touchPlacementBar.cancelActivePresses()
+            messageFeedOverlay.cancelActivePresses()
+            settlementOverlay.cancelActivePresses()
             mapInput.cancel()
         }
     }
@@ -1826,6 +2008,9 @@ internal class InGameMatchScreen(
         commandPickError = null
         commandField.text = ""
         stage.keyboardFocus = commandField
+        if (touchControls) {
+            Gdx.input?.setOnscreenKeyboardVisible(true)
+        }
         onHudDirty()
         evidence.record("sandbox-console") { mapOf("generation" to generation, "open" to true) }
     }
@@ -1836,6 +2021,9 @@ internal class InGameMatchScreen(
         commandConsoleOpen = false
         if (actorsInitialized && stage.keyboardFocus === commandField) {
             stage.keyboardFocus = null
+        }
+        if (touchControls) {
+            Gdx.input?.setOnscreenKeyboardVisible(false)
         }
         onHudDirty()
         evidence.record("sandbox-console") { mapOf("generation" to generation, "open" to false) }
@@ -2058,5 +2246,9 @@ internal class InGameMatchScreen(
                 mapOf("x" to (c + 0.5) * map.tileWidth, "y" to (r + 0.5) * map.tileHeight)
             }
         }
+
+        private const val MINIMAP_LONG_PRESS_SEC: Float = 0.35f
+        private const val MINIMAP_PULSE_DURATION_SEC: Float = 0.55f
+        private const val MINIMAP_DRAG_CANCEL_SQ: Float = 64f
     }
 }

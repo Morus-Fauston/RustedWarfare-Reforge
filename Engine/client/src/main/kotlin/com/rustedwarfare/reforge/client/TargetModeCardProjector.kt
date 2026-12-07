@@ -343,7 +343,7 @@ internal object TargetModeCardProjector {
                 description = desc,
                 statusText = pickActionHint,
                 statusIsWarning = false,
-                cancelHint = cancelHint,
+                cancelHint = if (touchControls) areaBarCancelHint else cancelHint,
             )
         }
 

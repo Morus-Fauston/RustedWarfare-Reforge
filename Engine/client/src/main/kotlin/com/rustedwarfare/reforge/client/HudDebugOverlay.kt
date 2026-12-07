@@ -96,6 +96,7 @@ object HudDebugProjection {
         state: HudDebugLayerState,
         metrics: HudDebugFrameMetrics,
         stageWidth: Float,
+        touchControls: Boolean = false,
     ): HudDebugOverlaySnapshot {
         val obs = session.observation
         val diag = session.diagnosticScene
@@ -122,7 +123,7 @@ object HudDebugProjection {
             String.format(Locale.ROOT, "camera %d, %d · zoom %.2f", camX, camY, camZoom),
             cursorLine,
             "units visible $visibleAlive / $totalVisibleUnits · projectiles $projectiles",
-            buildLayersLine(state),
+            buildLayersLine(state, showHotspotsToggle = touchControls),
             "LEGEND", // Rendered with yellow, stalled-red & cyan swatch squares by HudDebugOverlay
         )
 
@@ -148,12 +149,17 @@ object HudDebugProjection {
         )
     }
 
-    fun buildLayersLine(state: HudDebugLayerState): String {
+    fun buildLayersLine(state: HudDebugLayerState, showHotspotsToggle: Boolean = false): String {
         val b = if (state.showBoxes) "ON" else "off"
         val r = if (state.showRoutes) "ON" else "off"
         val d = if (state.showDetails) "ON" else "off"
         val g = if (state.showGrid) "ON" else "off"
-        val suffix = if (state.showHotspots) " · [H] hotspots ON" else ""
+        val h = if (state.showHotspots) "ON" else "off"
+        val suffix = when {
+            showHotspotsToggle -> " · [H] hotspots $h"
+            state.showHotspots -> " · [H] hotspots ON"
+            else -> ""
+        }
         return "layers [B] boxes $b · [R] routes $r · [D] details $d · [G] grid $g$suffix"
     }
 
@@ -256,6 +262,7 @@ internal class HudDebugOverlay(
     private val onToggleRoutes: () -> Unit,
     private val onToggleDetails: () -> Unit = {},
     private val onToggleGrid: () -> Unit,
+    private val onToggleHotspots: () -> Unit = {},
     private val themeProvider: UiThemeProvider = UiThemeProvider { UiTheme.DEFAULT },
 ) : Group() {
     internal constructor(
@@ -267,6 +274,7 @@ internal class HudDebugOverlay(
         onToggleRoutes: () -> Unit,
         onToggleDetails: () -> Unit = {},
         onToggleGrid: () -> Unit,
+        onToggleHotspots: () -> Unit = {},
         themeProvider: UiThemeProvider = UiThemeProvider { UiTheme.DEFAULT },
     ) : this(
         skin = skin,
@@ -277,6 +285,7 @@ internal class HudDebugOverlay(
         onToggleRoutes = onToggleRoutes,
         onToggleDetails = onToggleDetails,
         onToggleGrid = onToggleGrid,
+        onToggleHotspots = onToggleHotspots,
         themeProvider = themeProvider,
     )
 
@@ -297,6 +306,7 @@ internal class HudDebugOverlay(
     private val btnToggleRoutes = LayerHitActor(onToggleRoutes).also(::addActor)
     private val btnToggleDetails = LayerHitActor(onToggleDetails).also(::addActor)
     private val btnToggleGrid = LayerHitActor(onToggleGrid).also(::addActor)
+    private val btnToggleHotspots = LayerHitActor(onToggleHotspots).also(::addActor)
 
     init {
         isVisible = false
@@ -304,14 +314,21 @@ internal class HudDebugOverlay(
     }
 
     private class LayerHitActor(private val onClick: () -> Unit) : Actor() {
+        private var capturedPtr: Int = -1
+
         init {
             touchable = Touchable.disabled
             addListener(object : InputListener() {
-                override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean =
-                    pointer == 0 && button == Input.Buttons.LEFT
+                override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
+                    if (capturedPtr != -1 || button != Input.Buttons.LEFT) return false
+                    capturedPtr = pointer
+                    return true
+                }
 
                 override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
-                    if (pointer == 0 && button == Input.Buttons.LEFT && x in 0f..width && y in 0f..height && !event.isTouchFocusCancel) {
+                    if (pointer != capturedPtr) return
+                    capturedPtr = -1
+                    if (button == Input.Buttons.LEFT && x in 0f..width && y in 0f..height && !event.isTouchFocusCancel) {
                         onClick()
                     }
                 }
@@ -324,10 +341,13 @@ internal class HudDebugOverlay(
         }
 
         fun disable() {
+            capturedPtr = -1
             touchable = Touchable.disabled
             setBounds(0f, 0f, 0f, 0f)
         }
     }
+
+    private fun layersRowHeight(): Float = UiTokens.debugSublayerRowHeight(touchControls)
 
     fun update(
         stageWidth: Float,
@@ -343,20 +363,22 @@ internal class HudDebugOverlay(
         if (snap == null) {
             isVisible = false
             leftColumnBottomY = systemBarBottomY
-            btnToggleBoxes.disable(); btnToggleRoutes.disable(); btnToggleDetails.disable(); btnToggleGrid.disable()
+            btnToggleBoxes.disable(); btnToggleRoutes.disable(); btnToggleDetails.disable(); btnToggleGrid.disable(); btnToggleHotspots.disable()
             return
         }
         isVisible = true
         leftTopY = systemBarBottomY - 6f
 
+        val layersExtraH = (layersRowHeight() - ROW_H).coerceAtLeast(0f)
         val totalLeftRows = snap.leftLines.size + snap.hotspotLines.size + if (snap.stacked) snap.rightLines.size else 0
-        leftColumnBottomY = leftTopY - totalLeftRows * (ROW_H + ROW_GAP) - if (snap.hotspotLines.isNotEmpty()) 4f else 0f
+        leftColumnBottomY = leftTopY - totalLeftRows * (ROW_H + ROW_GAP) - layersExtraH - if (snap.hotspotLines.isNotEmpty()) 4f else 0f
 
         // Position touch sub-layer toggle hitboxes on the "layers" row (index 7)
         if (touchControls) {
             val font = monoFont()
             val layersRowIdx = 7
-            val rowY = leftTopY - (layersRowIdx + 1) * ROW_H - layersRowIdx * ROW_GAP
+            val layersH = layersRowHeight()
+            val rowY = leftTopY - layersRowIdx * (ROW_H + ROW_GAP) - layersH
             val baseX = UiTokens.SCREEN_MARGIN + PAD_X
             val prefix = "layers "
             val segB = "[B] boxes ${if (snap.showBoxes) "ON" else "off"}"
@@ -364,6 +386,7 @@ internal class HudDebugOverlay(
             val segR = "[R] routes ${if (snap.showRoutes) "ON" else "off"}"
             val segD = "[D] details ${if (snap.showDetails) "ON" else "off"}"
             val segG = "[G] grid ${if (snap.showGrid) "ON" else "off"}"
+            val segH = "[H] hotspots ${if (snap.showHotspots) "ON" else "off"}"
 
             val sepW = textWidth(font, sep)
             val xB = baseX + textWidth(font, prefix)
@@ -374,13 +397,16 @@ internal class HudDebugOverlay(
             val wD = textWidth(font, segD)
             val xG = xD + wD + sepW
             val wG = textWidth(font, segG)
+            val xH = xG + wG + sepW
+            val wH = textWidth(font, segH)
 
-            btnToggleBoxes.setActive(xB - 4f, rowY - 2f, wB + 8f, ROW_H + 4f)
-            btnToggleRoutes.setActive(xR - 4f, rowY - 2f, wR + 8f, ROW_H + 4f)
-            btnToggleDetails.setActive(xD - 4f, rowY - 2f, wD + 8f, ROW_H + 4f)
-            btnToggleGrid.setActive(xG - 4f, rowY - 2f, wG + 8f, ROW_H + 4f)
+            btnToggleBoxes.setActive(xB - 4f, rowY, wB + 8f, layersH)
+            btnToggleRoutes.setActive(xR - 4f, rowY, wR + 8f, layersH)
+            btnToggleDetails.setActive(xD - 4f, rowY, wD + 8f, layersH)
+            btnToggleGrid.setActive(xG - 4f, rowY, wG + 8f, layersH)
+            btnToggleHotspots.setActive(xH - 4f, rowY, wH + 8f, layersH)
         } else {
-            btnToggleBoxes.disable(); btnToggleRoutes.disable(); btnToggleDetails.disable(); btnToggleGrid.disable()
+            btnToggleBoxes.disable(); btnToggleRoutes.disable(); btnToggleDetails.disable(); btnToggleGrid.disable(); btnToggleHotspots.disable()
         }
     }
 
@@ -391,6 +417,7 @@ internal class HudDebugOverlay(
             DrawnAction("debug-sublayer-routes", btnToggleRoutes, "Routes", enabled = btnToggleRoutes.touchable == Touchable.enabled),
             DrawnAction("debug-sublayer-details", btnToggleDetails, "Details", enabled = btnToggleDetails.touchable == Touchable.enabled),
             DrawnAction("debug-sublayer-grid", btnToggleGrid, "Grid", enabled = btnToggleGrid.touchable == Touchable.enabled),
+            DrawnAction("debug-sublayer-hotspots", btnToggleHotspots, "Hotspots", enabled = btnToggleHotspots.touchable == Touchable.enabled),
         )
     }
 
@@ -405,14 +432,15 @@ internal class HudDebugOverlay(
         // 1. Left column (top-left below system bar)
         val combinedLeft = if (snap.stacked) snap.leftLines + snap.rightLines else snap.leftLines
         var cy = leftTopY
-        for (line in combinedLeft) {
-            val rowY = cy - ROW_H
+        combinedLeft.forEachIndexed { idx, line ->
+            val h = if (touchControls && idx == 7) layersRowHeight() else ROW_H
+            val rowY = cy - h
             if (line == "LEGEND") {
                 drawLegendRow(batch, white, font, UiTokens.SCREEN_MARGIN, rowY, alpha)
             } else {
-                drawMonoPillLeft(batch, white, font, line, UiTokens.SCREEN_MARGIN, rowY, alpha)
+                drawMonoPillLeft(batch, white, font, line, UiTokens.SCREEN_MARGIN, rowY, alpha, h)
             }
-            cy -= (ROW_H + ROW_GAP)
+            cy -= (h + ROW_GAP)
         }
         if (snap.hotspotLines.isNotEmpty()) {
             cy -= 4f
@@ -438,10 +466,10 @@ internal class HudDebugOverlay(
         super.draw(batch, parentAlpha)
     }
 
-    private fun drawMonoPillLeft(batch: Batch, white: TextureRegion, font: BitmapFont, text: String, x: Float, y: Float, alpha: Float) {
+    private fun drawMonoPillLeft(batch: Batch, white: TextureRegion, font: BitmapFont, text: String, x: Float, y: Float, alpha: Float, rowH: Float = ROW_H) {
         val w = ceil(textWidth(font, text) + PAD_X * 2f)
-        drawPrimitives.fillRect(batch, white, x, y, w, ROW_H, colors.debugBg, alpha)
-        drawPrimitives.drawTextLeft(batch, font, text, x + PAD_X, y + ROW_H * 0.5f, colors.debugText, alpha)
+        drawPrimitives.fillRect(batch, white, x, y, w, rowH, colors.debugBg, alpha)
+        drawPrimitives.drawTextLeft(batch, font, text, x + PAD_X, y + rowH * 0.5f, colors.debugText, alpha)
     }
 
     private fun drawMonoPillRight(batch: Batch, white: TextureRegion, font: BitmapFont, text: String, rightX: Float, y: Float, alpha: Float) {

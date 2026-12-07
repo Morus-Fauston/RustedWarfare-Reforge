@@ -245,6 +245,12 @@ internal class InGameShortcutRouter(
                         host.notifyHudDirty()
                         return true
                     }
+                    if (host.actorsInitialized && host.settlementOverlay.phase == SettlementOverlayPhase.BANNER) {
+                        host.settlementOverlay.skipBannerToExpanded()
+                        host.uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        host.notifyHudDirty()
+                        return true
+                    }
                     if (host.actorsInitialized && host.settlementOverlay.phase == SettlementOverlayPhase.EXPANDED) {
                         host.settlementOverlay.collapseToSpectate()
                         if (host.stage.scrollFocus === host.settlementOverlay.defaultScrollActor) {
@@ -273,6 +279,12 @@ internal class InGameShortcutRouter(
                         host.resumeFromPause(gen)
                         return true
                     }
+                    if (host.touchControls && host.actorsInitialized && host.hudActionPanel.hasTouchPreview) {
+                        host.hudActionPanel.clearTouchPreview()
+                        host.uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        host.notifyHudDirty()
+                        return true
+                    }
                     val hasActiveTargetMode = host.mapInput.hasActiveTargetState
                     if (hasActiveTargetMode && (host.isAndroidPlatform || host.touchControls) && keycode == Input.Keys.BACK) {
                         host.mapInput.cancel()
@@ -298,13 +310,16 @@ internal class InGameShortcutRouter(
                         host.notifyHudDirty()
                         return true
                     }
+                    if ((host.isAndroidPlatform || host.touchControls) && keycode == Input.Keys.BACK) {
+                        return true
+                    }
                 }
                 if (host.session == null && !isHostLoading()) {
                     return onOutGameKeyDown(keycode)
                 }
                 return false
             }
-            if (keycode == Input.Keys.ESCAPE) {
+            if (keycode == Input.Keys.ESCAPE || ((host.isAndroidPlatform || host.touchControls) && keycode == Input.Keys.BACK)) {
                 host.closeCommandConsole(gen)
                 host.notifyHudDirty()
                 return true
