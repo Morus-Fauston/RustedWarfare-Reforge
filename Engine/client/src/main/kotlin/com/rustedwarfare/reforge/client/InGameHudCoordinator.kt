@@ -504,6 +504,11 @@ internal class InGameHudCoordinator(
                 else -> 12f
             }
             val leftFeedClearance = touchLeftControls?.occupiedRightX?.let { it + 8f } ?: 12f
+            val feedMaxTopY = if (debugBottomY != null && debugBottomY < stageHeight) {
+                (debugBottomY - 10f).coerceAtLeast(bottomFeedClearance + MatchMessageFeedOverlay.ROW_HEIGHT + 8f)
+            } else {
+                (stageHeight - 56f).coerceAtLeast(bottomFeedClearance + MatchMessageFeedOverlay.ROW_HEIGHT + 8f)
+            }
             messageFeedOverlay.updateLayout(
                 stageWidth = stageWidth,
                 stageHeight = stageHeight,
@@ -512,6 +517,7 @@ internal class InGameHudCoordinator(
                 visible = hudChromeVisible && !paused && !hudMenuOpen && !settlementBlocks && !showConsole,
                 lang = lang,
                 leftClearanceX = leftFeedClearance,
+                maxTopY = feedMaxTopY,
             )
             val noticesBelowY = computeNoticesBelowY(debugOpen, hudDebugOverlay, settlementOverlay, hudOverlay)
             hudOverlay.update(
@@ -560,22 +566,6 @@ internal class InGameHudCoordinator(
                     lang = lang,
                 )
             }
-            val bottomFeedClearance = when {
-                joystickActive -> 196f
-                hudGroupBar.isVisible && touchControls -> 90f
-                hudGroupBar.isVisible -> 56f
-                else -> 12f
-            }
-            val leftFeedClearance = touchLeftControls?.occupiedRightX?.let { it + 8f } ?: 12f
-            messageFeedOverlay.updateLayout(
-                stageWidth = stageWidth,
-                stageHeight = stageHeight,
-                bottomClearanceY = bottomFeedClearance,
-                sidebarLeftX = hudOverlay.layout.sidebarLeft,
-                visible = hudChromeVisible && !paused && !hudMenuOpen && !settlementBlocks && !showConsole,
-                lang = lang,
-                leftClearanceX = leftFeedClearance,
-            )
             if (debugOpen) {
                 refreshDebugOverlay(
                     current = current,
@@ -594,6 +584,29 @@ internal class InGameHudCoordinator(
                     hudDebugOverlay = hudDebugOverlay,
                 )
             }
+            val bottomFeedClearance = when {
+                joystickActive -> 196f
+                hudGroupBar.isVisible && touchControls -> 90f
+                hudGroupBar.isVisible -> 56f
+                else -> 12f
+            }
+            val leftFeedClearance = touchLeftControls?.occupiedRightX?.let { it + 8f } ?: 12f
+            val fastDebugBottomY = if (debugOpen) hudDebugOverlay.leftColumnBottomY else null
+            val feedMaxTopY = if (fastDebugBottomY != null && fastDebugBottomY < stageHeight) {
+                (fastDebugBottomY - 10f).coerceAtLeast(bottomFeedClearance + MatchMessageFeedOverlay.ROW_HEIGHT + 8f)
+            } else {
+                (stageHeight - 56f).coerceAtLeast(bottomFeedClearance + MatchMessageFeedOverlay.ROW_HEIGHT + 8f)
+            }
+            messageFeedOverlay.updateLayout(
+                stageWidth = stageWidth,
+                stageHeight = stageHeight,
+                bottomClearanceY = bottomFeedClearance,
+                sidebarLeftX = hudOverlay.layout.sidebarLeft,
+                visible = hudChromeVisible && !paused && !hudMenuOpen && !settlementBlocks && !showConsole,
+                lang = lang,
+                leftClearanceX = leftFeedClearance,
+                maxTopY = feedMaxTopY,
+            )
             val noticesBelowY = computeNoticesBelowY(debugOpen, hudDebugOverlay, settlementOverlay, hudOverlay)
             hudOverlay.syncValues(
                 hudSnapshot = effectiveHudSnap,

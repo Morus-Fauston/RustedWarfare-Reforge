@@ -513,6 +513,7 @@ internal class MatchMessageFeedOverlay(
     private var feedLeft: Float = 12f
     private var textLeft: Float = 12f
     private var feedBottom: Float = 12f
+    private var feedMaxTopY: Float = Float.POSITIVE_INFINITY
     private var feedWidth: Float = 440f
     private var textWidth: Float = 440f
     private var language: UiLanguage = UiLanguage.ZH
@@ -688,6 +689,7 @@ internal class MatchMessageFeedOverlay(
         val stageHeight: Float,
         val leftClearanceX: Float,
         val bottomClearanceY: Float,
+        val maxTopY: Float,
         val sidebarLeftX: Float,
         val visible: Boolean,
         val touchControls: Boolean,
@@ -705,11 +707,12 @@ internal class MatchMessageFeedOverlay(
         visible: Boolean,
         lang: UiLanguage = UiStrings.currentLanguage,
         leftClearanceX: Float = 12f,
+        maxTopY: Float = Float.POSITIVE_INFINITY,
     ) {
         val curTouch = touchControls
         val hasEntries = state.allEntries.isNotEmpty()
         val sig = if (visible) state.visibleLayoutSignature() else 0L
-        val key = FeedLayoutKey(stageWidth, stageHeight, leftClearanceX, bottomClearanceY, sidebarLeftX, visible, curTouch, hasEntries, lang, sig)
+        val key = FeedLayoutKey(stageWidth, stageHeight, leftClearanceX, bottomClearanceY, maxTopY, sidebarLeftX, visible, curTouch, hasEntries, lang, sig)
         if (key == lastLayoutKey) return
         lastLayoutKey = key
 
@@ -731,6 +734,7 @@ internal class MatchMessageFeedOverlay(
         setBounds(0f, 0f, stageWidth, stageHeight)
         feedLeft = leftClearanceX.coerceAtLeast(12f)
         feedBottom = bottomClearanceY.coerceAtLeast(12f)
+        feedMaxTopY = maxTopY
         feedWidth = 440f.coerceAtMost((sidebarLeftX - feedLeft - 12f).coerceAtLeast(180f))
 
         val showToggleBtn = curTouch && (hasEntries || state.historyOpen)
@@ -793,16 +797,24 @@ internal class MatchMessageFeedOverlay(
     private fun findLinkAtStage(stageX: Float, stageY: Float): RenderedLinkHit? =
         linkHits.firstOrNull { it.rect.contains(stageX, stageY) }
 
+    private fun displayedRows(): List<MatchFeedEntry> {
+        val all = state.visibleEntries()
+        if (all.isEmpty() || !feedMaxTopY.isFinite()) return all
+        val availH = (feedMaxTopY - feedBottom - 8f).coerceAtLeast(ROW_HEIGHT)
+        val maxRows = (availH / ROW_HEIGHT).toInt().coerceAtLeast(1)
+        return if (all.size <= maxRows) all else all.takeLast(maxRows)
+    }
+
     private fun containsHistoryPanelPoint(stageX: Float, stageY: Float): Boolean {
         if (!state.historyOpen) return false
-        val rows = state.visibleEntries().size.coerceAtLeast(1)
+        val rows = displayedRows().size.coerceAtLeast(1)
         val totalH = rows * ROW_HEIGHT + 8f
         return stageX in textLeft..(textLeft + textWidth) && stageY in feedBottom..(feedBottom + totalH)
     }
 
     private fun rebuildLinkGeometries() {
         linkHits.clear()
-        val visibleRows = state.visibleEntries()
+        val visibleRows = displayedRows()
         if (visibleRows.isEmpty() && !state.historyOpen) return
         val font = bodyFont()
         val mFont = monoFont()
@@ -833,7 +845,7 @@ internal class MatchMessageFeedOverlay(
     }
 
     override fun draw(batch: Batch, parentAlpha: Float) {
-        val visibleRows = state.visibleEntries()
+        val visibleRows = displayedRows()
         val showBtn = historyToggleBtn.isVisible && touchControls
         if (visibleRows.isEmpty() && !showBtn) return
         rebuildLinkGeometries()

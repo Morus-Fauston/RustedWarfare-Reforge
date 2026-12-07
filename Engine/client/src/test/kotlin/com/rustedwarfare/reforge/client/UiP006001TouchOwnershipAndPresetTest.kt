@@ -17,7 +17,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -33,6 +32,15 @@ import java.nio.file.Path
  * 4. `BootstrapScreen` live `effectiveTouchControls` hot-swap with zero stale constructor-time references.
  */
 class UiP006001TouchOwnershipAndPresetTest {
+
+    private fun withTempDir(block: (Path) -> Unit) {
+        val dir = Files.createTempDirectory("ui-p006-001-")
+        try {
+            block(dir)
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
 
     private fun headlessFont(): BitmapFont =
         BitmapFont(
@@ -387,7 +395,7 @@ class UiP006001TouchOwnershipAndPresetTest {
     }
 
     @Test
-    fun `UserSettingsStore persists TouchControlPreset, drag mode, zoom slider, and preserves explicit legacy touchCameraJoystick`(@TempDir tempDir: Path) {
+    fun `UserSettingsStore persists TouchControlPreset, drag mode, zoom slider, and preserves explicit legacy touchCameraJoystick`() = withTempDir { tempDir ->
         val file = tempDir.resolve("settings.json")
         val freshStore = UserSettingsStore(file)
         val def = freshStore.effective
@@ -441,7 +449,7 @@ class UiP006001TouchOwnershipAndPresetTest {
     }
 
     @Test
-    fun `MainMenuScreen first-launch touch onboarding only shows when touch is active and preset unchosen, persists choice, and hides immediately on desktop hot-swap`(@TempDir tempDir: Path) {
+    fun `MainMenuScreen first-launch touch onboarding only shows when touch is active and preset unchosen, persists choice, and hides immediately on desktop hot-swap`() = withTempDir { tempDir ->
         val skin = headlessSkin()
         val font = headlessFont()
         val store = UserSettingsStore(tempDir.resolve("onboarding-settings.json"))
@@ -504,7 +512,7 @@ class UiP006001TouchOwnershipAndPresetTest {
     }
 
     @Test
-    fun `BootstrapScreen updates launch deploymentEnabled and effectiveTouchControls dynamically across external KB-mouse hot-swap`(@TempDir tempDir: Path) {
+    fun `BootstrapScreen updates launch deploymentEnabled and effectiveTouchControls dynamically across external KB-mouse hot-swap`() = withTempDir { tempDir ->
         val store = UserSettingsStore(tempDir.resolve("hotswap-settings.json"))
         val screen = BootstrapScreen(
             touchControls = true,
@@ -533,7 +541,7 @@ class UiP006001TouchOwnershipAndPresetTest {
     }
 
     @Test
-    fun `SettingsScreen CONTROLS tab exposes preset, drag mode, zoom slider and links preset selection`(@TempDir tempDir: Path) {
+    fun `SettingsScreen CONTROLS tab exposes preset, drag mode, zoom slider and links preset selection`() = withTempDir { tempDir ->
         val skin = headlessSkin()
         val font = headlessFont()
         val store = UserSettingsStore(tempDir.resolve("ctrl-settings.json"))

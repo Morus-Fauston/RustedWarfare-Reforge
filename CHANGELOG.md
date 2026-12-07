@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.8.45-touch (2026-12-08 04:47)
+
+### 优化与修复
+
+- **极限压测防重叠打磨（`F3 [H]` 热点剖面 × 展开消息历史）**：
+  - 为 `MatchMessageFeedOverlay.updateLayout` 新增 `maxTopY` 动态限高参数（纳入 `FeedLayoutKey` 缓存键），抽出 `displayedRows()` 统一约束绘制行数、暗底框高度、坐标超链接热区与历史面板命中区（始终保留最新条目在底行）；
+  - `InGameHudCoordinator` 慢/快双路径统一先刷新 `refreshDebugOverlay` 再以 `hudDebugOverlay.leftColumnBottomY - 10f` 作为 `maxTopY`，彻底消除 720p 下同时开启左下摇杆 + `F3 [H]` 热点剖析 + 展开消息历史时历史面板顶缘与 `F3 [H]` 末行轻触 8px 的视觉缺陷，桌面端零回归。
+- **公开批测测试签名兼容修复**：
+  - 将 `UiP006001TouchOwnershipAndPresetTest` 中 4 个带 `@TempDir tempDir: Path` 参数的 `@Test` 方法改为零参配合内部 `withTempDir` 临时目录管理（不改任何断言与生产逻辑），全面满足 `SimulationTest/ci/development_tests.gradle` 无参测试方法契约。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步冻结至 `v0.8.45-touch`（`UI-P006` 固定候选，严格沿用 `-touch` 并行短后缀序列 `v0.8.40-touch`–`v0.8.45-touch`，不侵占并行音效线无后缀号段）；新增 8 态真 GL 视觉终审测试 `UiP006006GlEightStateFinalVisualGateTest`（`@Tag("gl-visual")`）；
+- **固定候选跨端全矩阵验收全绿**：
+  - 无头回归：`:client:test` + `:pc:test` 全绿（7m 22s）、`public_batch.py --kind pr` 全 7 套件（`content-movement-knowledge`/`production-combat`/`build-economy`/`maintenance-defense`/`platform-basics`/`content-three-formats`/`tooling`）通过（`status: passed`，1243.3s）、`test_public_check.py` 31/31 OK；
+  - Android 端：`:android:testDebugUnitTest` + `:android:assembleDebug` + `:android:verifySandboxHostChecks`（59 directed-absence + 263 ownruns + 11 fixed-asset + 存储元数据检查全绿）通过，`verify_apk.py` 14/14 校验通过（`android-debug.apk`，`28,568,440` 字节，SHA-256 `6c7e4582...`）；
+  - 合规与红线：主仓与 `UI006` 工作树双根 `workspace_layout.py` 全绿；全分支相对 `origin/main` 对 `Engine/core/**` 与 `Engine/client/src/main/resources/sounds/**` 保持 **0 改动**；
+  - `GOV-09` 8 态真 OpenGL 原版素材实窗截图目视终审（引导双卡弹窗、现代作战群、经典滑条+双指框选、两段连线排布、`- 2 +` 预览卡、MDT 蓝图工具+顶部交互卡、摇杆+编组+`F3 [H]`+展开历史压测、外接键鼠 100% 隐藏触控 UI）经主开发与独立全新上下文非作者终审者亲自读图 **8/8 PASS**，终审结论 **`APPROVE`**（0 Blocking）。
+
+---
+
 ## v0.8.44-touch (2026-12-08 03:41)
 
 ### 新增

@@ -1,3 +1,9 @@
+v0.8.45-touch (2026-12-08 04:47)
+  修复: 为 MatchMessageFeedOverlay 与 InGameHudCoordinator 补齐 maxTopY 动态限高避让（慢/快双路径先刷新 F3 调试层再取 leftColumnBottomY - 10f，displayedRows() 统一同步绘制行数、暗底框、坐标链热区与历史拖拽区），彻底消除 720p 下同时开启摇杆 + F3 [H] 热点剖析 + 展开消息历史时的 8px 顶缘轻触（桌面零回归）；将 UiP006001TouchOwnershipAndPresetTest 中 4 个带 @TempDir 参数的 @Test 方法改为零参 withTempDir 助手以完全兼容 development_tests.gradle 无参测试方法契约
+  技术: 冻结 UI-P006 固定候选至 v0.8.45-touch（沿用 -touch 并行后缀序列 v0.8.40-touch~v0.8.45-touch，全分支 Engine/core/** 与音效资产 0 改动）；新增 8 态真 GL 视觉终审门禁测试 UiP006006GlEightStateFinalVisualGateTest（@Tag("gl-visual")）；固定候选全矩阵全绿：:client:test/:pc:test（7m22s）、:android:testDebugUnitTest/:android:assembleDebug/:android:verifySandboxHostChecks、verify_apk.py（14/14 PASS，28,568,440 字节，SHA-256 6c7e4582...）、public_batch.py --kind pr（7/7 套件 passed，1243.3s）、test_public_check.py（31/31 OK）、双根 workspace_layout.py 全绿；GOV-09 8 态真 OpenGL 原版素材目视终审 8/8 PASS（含外接键鼠 100% 隐藏触控 UI），独立非作者代码与视觉终审 APPROVE（0 Blocking）
+
+====
+
 v0.8.44-touch (2026-12-08 03:41)
   新增: 升级触控控制编组至 10 槽动态顺延（1/2/3 常驻全满后右侧自动顺延虚线空槽直达 0，超宽单指横滑与 ScissorStack 裁剪）、700ms 双击非空槽居中镜头并将 allowTouchHold 统一收口为 !mapInput.hasActiveTargetState（堵死 5 种蓝图态与沙盒点选误触）；落地小地图三态触控（常态轻点/拖移看图、目标态轻点抬手跨图下令含 TextField 守卫与拖图/滑出取消、常态静止长按 0.35s 蓄力环跨图发移动/纯工厂集结令并兼容队列）；补齐左下 36x36 消息历史钮（桌面 100% 隐藏）与消息历史/8 列结算表单指竖滑翻页（取消/隐藏/收起路径完整释放指针防死锁）、10 席观战条放大与横滑裁剪（spectatorPerspectiveGroup.hit 裁剪守卫防半截按钮越界偷吃点击）、开发模式触控顶部「指令台」钮与软键盘/沙盒点选解锁及 F3 [H] 28 ref 热点剖析热区；按规格 §12.1 升级全量 UiTokens 触控热区（系统条 36、建造钮 36x36、类型芯片 36 含长按描边、队列槽 40x40 堆叠布局、调试子层 28）并保障摇杆+编组+消息流+左侧滑条/胶囊零重叠（桌面 100% 零回归）
   修复: 根治 Android BACK 键穿透强退对局 Bug：移除 BootstrapScreen 绕过路由器直调 leaveMatch() 的危险兜底，所有局内 BACK 统一经 InGameShortcutRouter 安全退栈（覆盖 SettlementOverlayPhase.BANNER 跳至结算表、commandConsoleOpen 仅关指令台、touchPreview 关预览卡与空态开暂停菜单）
