@@ -48,6 +48,9 @@ class OutGameSlider(
     val stepSize: Float,
     initialValue: Float,
     private val valueFormatter: (Float) -> String,
+    private val soundSink: UiSoundSink = UiSoundSink.NONE,
+    private val clockMillis: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val previewThrottleMillis: Long = DEFAULT_PREVIEW_THROTTLE_MS,
     private val onValueChanged: (Float) -> Unit,
 ) : Actor() {
 
@@ -56,6 +59,7 @@ class OutGameSlider(
 
     var enabled: Boolean = true
     private var dragging = false
+    private var lastPreviewSoundMs: Long = Long.MIN_VALUE
     private val glyphLayout = GlyphLayout()
 
     init {
@@ -75,7 +79,13 @@ class OutGameSlider(
             }
 
             override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
-                if (pointer == 0) dragging = false
+                if (pointer == 0) {
+                    val wasDragging = dragging
+                    dragging = false
+                    if (wasDragging && enabled) {
+                        tryPlayPreviewSound()
+                    }
+                }
             }
         })
     }
@@ -90,7 +100,22 @@ class OutGameSlider(
         if (abs(snapped - value) > 1e-4f) {
             value = snapped
             onValueChanged(snapped)
+            if (!dragging) {
+                tryPlayPreviewSound()
+            }
         }
+    }
+
+    private fun tryPlayPreviewSound() {
+        val now = clockMillis()
+        if (lastPreviewSoundMs == Long.MIN_VALUE || now - lastPreviewSoundMs >= previewThrottleMillis) {
+            lastPreviewSoundMs = now
+            soundSink.play(ClientUiSoundCue.UI_CLICK)
+        }
+    }
+
+    companion object {
+        const val DEFAULT_PREVIEW_THROTTLE_MS: Long = 180L
     }
 
     private fun clampAndSnap(raw: Float): Float {
@@ -196,6 +221,8 @@ class SettingsScreen(
     private val onMoveContentPack: (packId: String, delta: Int) -> Unit = { _, _ -> },
     private val onSetContentPackEnabled: (packId: String, enabled: Boolean) -> Unit = { _, _ -> },
     private val onImportContentPackPath: (rawPath: String) -> Unit = {},
+    private val soundSink: UiSoundSink = UiSoundSink.NONE,
+    private val clockMillis: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : Group(), AutoCloseable {
 
     private val glyphLayout = GlyphLayout()
@@ -224,6 +251,7 @@ class SettingsScreen(
         themeProvider = themeProvider,
         fontsProvider = fontsProvider,
         fallbackFontProvider = fallbackFontProvider,
+        soundSink = soundSink,
         onBack = {
             if (uiScaleModal.isOpen) {
                 uiScaleModal.revertAndClose()
@@ -255,6 +283,7 @@ class SettingsScreen(
         options = listOf(UiLanguage.ZH, UiLanguage.EN),
         initialSelected = settingsStore.effective.language,
         labelOf = { lang -> UiStrings.get(if (lang == UiLanguage.ZH) "settings.lang.zh" else "settings.lang.en") },
+        soundSink = soundSink,
         onSelected = { lang ->
             UiStrings.currentLanguage = lang
             settingsStore.update { it.copy(language = lang) }
@@ -274,6 +303,8 @@ class SettingsScreen(
         stepSize = 0.05f,
         initialValue = settingsStore.effective.masterVolume,
         valueFormatter = { v -> "${(v * 100f).roundToInt()}%" },
+        soundSink = soundSink,
+        clockMillis = clockMillis,
         onValueChanged = { v ->
             val updated = settingsStore.update { it.copy(masterVolume = v) }
             onAudioOrControlsChanged(updated)
@@ -290,6 +321,8 @@ class SettingsScreen(
         stepSize = 0.05f,
         initialValue = settingsStore.effective.sfxVolume,
         valueFormatter = { v -> "${(v * 100f).roundToInt()}%" },
+        soundSink = soundSink,
+        clockMillis = clockMillis,
         onValueChanged = { v ->
             val updated = settingsStore.update { it.copy(sfxVolume = v) }
             onAudioOrControlsChanged(updated)
@@ -304,6 +337,7 @@ class SettingsScreen(
         options = listOf(false, true),
         initialSelected = settingsStore.effective.muted,
         labelOf = { muted -> UiStrings.get(if (muted) "common.on" else "common.off") },
+        soundSink = soundSink,
         onSelected = { muted ->
             val updated = settingsStore.update { it.copy(muted = muted) }
             onAudioOrControlsChanged(updated)
@@ -330,6 +364,7 @@ class SettingsScreen(
             uiScaleSegmented.setSelectedSilently(nearestPresetScale(reverted))
             onRevertUiScale(reverted)
         },
+        soundSink = soundSink,
     )
 
     init {
@@ -341,6 +376,8 @@ class SettingsScreen(
             options = UserSettings.STANDARD_UI_SCALE_PRESETS,
             initialSelected = nearestPresetScale(settingsStore.effective.uiScaleMultiplier),
             labelOf = { mult -> UiScaleConfirmModal.formatPercent(mult) },
+            soundSink = soundSink,
+            selectSound = null,
             onSelected = { nextScale ->
                 val prev = committedScaleBaseline
                 if (abs(nextScale - prev) <= 1e-3f) {
@@ -369,6 +406,7 @@ class SettingsScreen(
             onResetResourcePackOptions(packId)
             refreshPackLists()
         },
+        soundSink = soundSink,
     )
 
     // 3b. VIDEO (`血条显示`: 按需 / 始终, ENG-P024-009)
@@ -380,6 +418,7 @@ class SettingsScreen(
         options = HealthBarDisplayMode.entries,
         initialSelected = settingsStore.effective.healthBarDisplayMode,
         labelOf = { it.localizedLabel() },
+        soundSink = soundSink,
         onSelected = { mode ->
             val updated = settingsStore.update { it.copy(healthBarDisplayMode = mode) }
             onAudioOrControlsChanged(updated)
@@ -395,6 +434,7 @@ class SettingsScreen(
         options = listOf(false, true),
         initialSelected = settingsStore.effective.showIdleBuilderBadge,
         labelOf = { on -> UiStrings.get(if (on) "common.on" else "common.off") },
+        soundSink = soundSink,
         onSelected = { on ->
             val updated = settingsStore.update { it.copy(showIdleBuilderBadge = on) }
             onAudioOrControlsChanged(updated)
@@ -410,6 +450,7 @@ class SettingsScreen(
         options = InputControlMode.entries,
         initialSelected = settingsStore.effective.inputControlMode,
         labelOf = { it.localizedLabel() },
+        soundSink = soundSink,
         onSelected = { mode ->
             val updated = settingsStore.update { it.copy(inputControlMode = mode) }
             onAudioOrControlsChanged(updated)
@@ -424,6 +465,7 @@ class SettingsScreen(
         options = listOf(false, true),
         initialSelected = settingsStore.effective.touchCameraJoystick,
         labelOf = { on -> UiStrings.get(if (on) "common.on" else "common.off") },
+        soundSink = soundSink,
         onSelected = { on ->
             val updated = settingsStore.update { it.copy(touchCameraJoystick = on) }
             onAudioOrControlsChanged(updated)
@@ -438,6 +480,7 @@ class SettingsScreen(
         options = listOf(false, true),
         initialSelected = settingsStore.effective.windowEdgeScroll,
         labelOf = { on -> UiStrings.get(if (on) "common.on" else "common.off") },
+        soundSink = soundSink,
         onSelected = { on ->
             val updated = settingsStore.update { it.copy(windowEdgeScroll = on) }
             onAudioOrControlsChanged(updated)
@@ -454,6 +497,8 @@ class SettingsScreen(
         stepSize = 0.05f,
         initialValue = settingsStore.effective.cameraPanSensitivity,
         valueFormatter = { v -> String.format(Locale.ROOT, "%.2f×", v) },
+        soundSink = soundSink,
+        clockMillis = clockMillis,
         onValueChanged = { v ->
             val updated = settingsStore.update { it.copy(cameraPanSensitivity = v) }
             onAudioOrControlsChanged(updated)
@@ -470,6 +515,8 @@ class SettingsScreen(
         stepSize = 0.05f,
         initialValue = settingsStore.effective.cameraZoomSensitivity,
         valueFormatter = { v -> String.format(Locale.ROOT, "%.2f×", v) },
+        soundSink = soundSink,
+        clockMillis = clockMillis,
         onValueChanged = { v ->
             val updated = settingsStore.update { it.copy(cameraZoomSensitivity = v) }
             onAudioOrControlsChanged(updated)
@@ -490,6 +537,8 @@ class SettingsScreen(
             }
         },
         variant = OutGameButton.Variant.SECONDARY,
+        soundSink = soundSink,
+        disabledClickSound = ClientUiSoundCue.UI_ERROR,
         onClick = {
             if (!inMatchMode) {
                 val activeMgr = if (currentCategory == SettingsCategory.CONTENT_PACKS) contentPackManager else resourcePackManager
@@ -539,6 +588,7 @@ class SettingsScreen(
             onExtractOriginalResourcePath(raw)
             refreshPackLists()
         },
+        soundSink = soundSink,
     )
 
     val contentPackManager = DualColumnPackManagerView(
@@ -560,6 +610,7 @@ class SettingsScreen(
             onImportContentPackPath(raw)
             refreshPackLists()
         },
+        soundSink = soundSink,
     )
 
     // 7. ABOUT (`关于`) buttons & viewer modal
@@ -570,6 +621,8 @@ class SettingsScreen(
         fallbackFontProvider = fallbackFontProvider,
         labelProvider = { UiStrings.get("common.view") },
         variant = OutGameButton.Variant.SECONDARY,
+        soundSink = soundSink,
+        clickSound = null,
         onClick = { openAboutDocModal("settings.about.license", "settings.about.licenseBody") },
     )
 
@@ -580,6 +633,8 @@ class SettingsScreen(
         fallbackFontProvider = fallbackFontProvider,
         labelProvider = { UiStrings.get("common.view") },
         variant = OutGameButton.Variant.SECONDARY,
+        soundSink = soundSink,
+        clickSound = null,
         onClick = { openAboutDocModal("settings.about.thirdParty", "settings.about.thirdPartyBody") },
     )
 
@@ -590,6 +645,8 @@ class SettingsScreen(
         fallbackFontProvider = fallbackFontProvider,
         labelProvider = { UiStrings.get("common.confirm") },
         variant = OutGameButton.Variant.PRIMARY,
+        soundSink = soundSink,
+        clickSound = ClientUiSoundCue.UI_MODAL_CLOSE,
         onClick = { closeAboutDocModal() },
     )
 
@@ -861,6 +918,7 @@ class SettingsScreen(
     }
 
     private fun openAboutDocModal(titleKey: String, bodyKey: String) {
+        val wasOpen = aboutDocModalTitleKey != null
         aboutDocModalTitleKey = titleKey
         aboutDocModalBodyKey = bodyKey
         aboutDocModalActor.isVisible = true
@@ -873,6 +931,9 @@ class SettingsScreen(
         }
         if (width > 0f && height > 0f) {
             updateLayout(width, height)
+        }
+        if (!wasOpen) {
+            soundSink.play(ClientUiSoundCue.UI_MODAL_OPEN)
         }
     }
 
@@ -1122,6 +1183,9 @@ class SettingsScreen(
                     val wasPressed = pressed
                     pressed = false
                     if (wasPressed && x in 0f..width && y in 0f..height) {
+                        if (category != currentCategory) {
+                            soundSink.play(ClientUiSoundCue.UI_TAB_SWITCH)
+                        }
                         selectCategory(category)
                     }
                 }

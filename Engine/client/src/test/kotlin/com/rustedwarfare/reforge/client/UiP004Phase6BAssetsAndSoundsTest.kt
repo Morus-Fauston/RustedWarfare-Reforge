@@ -183,7 +183,7 @@ class UiP004Phase6BAssetsAndSoundsTest {
         "c_turret_t2_artillery", "c_turret_t2_flame", "c_turret_t2_lightning", "c_turret_t3_gun",
     )
 
-    private val expected30SoundEventIds = listOf(
+    private val expected36SoundEventIds = listOf(
         "tank-fire",
         "naval-main-fire",
         "naval-missile-fire",
@@ -214,6 +214,12 @@ class UiP004Phase6BAssetsAndSoundsTest {
         "ui-error",
         "alert-warning",
         "ui-message",
+        "ui-tab-switch",
+        "ui-modal-open",
+        "ui-modal-close",
+        "ui-match-start",
+        "ui-match-victory",
+        "ui-match-defeat",
     )
 
     @Test
@@ -310,16 +316,17 @@ class UiP004Phase6BAssetsAndSoundsTest {
     }
 
     @Test
-    fun `sounds manifest and all 30 bundled WAVs have valid PCM16 RIFF headers non-silence peak under 0_95 and distinct SHA-256`() {
-        assertEquals(30, expected30SoundEventIds.size)
-        assertEquals(30, expected30SoundEventIds.toSet().size)
+    fun `sounds manifest and all 36 bundled WAVs have valid 44100 Hz PCM16 RIFF headers peak window zero DC zero endpoints and distinct SHA-256`() {
+        assertEquals(36, expected36SoundEventIds.size)
+        assertEquals(36, expected36SoundEventIds.toSet().size)
 
         val soundsJsonBytes = readResourceBytes("/sounds/sounds.json")
         val manifest = ResourceSoundManifest.read(soundsJsonBytes, "bundled/sounds.json")
-        assertEquals(30, manifest.sounds.size, "Expected 30 sound declarations in sounds.json")
+        assertEquals(36, manifest.sounds.size, "Expected 36 sound declarations in sounds.json")
 
         val wavShaSet = mutableSetOf<String>()
-        for (eventId in expected30SoundEventIds) {
+        var totalWavBytes = 0L
+        for (eventId in expected36SoundEventIds) {
             val soundKey = ResourceId.parse("reforge:sounds/$eventId")
             val eventKey = ResourceId.parse("reforge:events/$eventId")
             val soundDecl = assertNotNull(manifest.sounds[soundKey], "Missing sound declaration: $soundKey")
@@ -328,6 +335,7 @@ class UiP004Phase6BAssetsAndSoundsTest {
             assertEquals(soundKey, eventDecl.sound, "Primary event $eventKey must map to $soundKey")
 
             val wavBytes = readResourceBytes("/sounds/${soundDecl.file}")
+            totalWavBytes += wavBytes.size
             val sha = sha256Hex(wavBytes)
             assertTrue(wavShaSet.add(sha), "Duplicate WAV SHA-256 detected for ${soundDecl.file}")
 
@@ -355,7 +363,7 @@ class UiP004Phase6BAssetsAndSoundsTest {
             assertEquals(16, fmtSize, "Expected 16-byte PCM fmt chunk in ${soundDecl.file}")
             assertEquals(1, audioFormat, "Expected PCM format (1) in ${soundDecl.file}")
             assertEquals(1, channels, "Expected mono (1 channel) in ${soundDecl.file}")
-            assertEquals(22050, sampleRate, "Expected 22050 Hz sample rate in ${soundDecl.file}")
+            assertEquals(44100, sampleRate, "Expected 44100 Hz sample rate in ${soundDecl.file}")
             assertEquals(sampleRate * channels * 2, byteRate, "ByteRate mismatch in ${soundDecl.file}")
             assertEquals(channels * 2, blockAlign, "BlockAlign mismatch in ${soundDecl.file}")
             assertEquals(16, bitsPerSample, "Expected 16-bit PCM in ${soundDecl.file}")
@@ -367,17 +375,27 @@ class UiP004Phase6BAssetsAndSoundsTest {
             var maxAbs = 0
             var minSample = Int.MAX_VALUE
             var maxSample = Int.MIN_VALUE
+            var sumSamples = 0.0
+            var firstSample = 0
+            var lastSample = 0
             for (i in 0 until sampleCount) {
                 val sample = buf.short.toInt()
+                if (i == 0) firstSample = sample
+                if (i == sampleCount - 1) lastSample = sample
+                sumSamples += sample
                 maxAbs = max(maxAbs, abs(sample))
                 if (sample < minSample) minSample = sample
                 if (sample > maxSample) maxSample = sample
             }
             val peak = maxAbs / 32768.0
+            val meanNorm = (sumSamples / sampleCount) / 32768.0
             assertTrue(minSample < 0 && maxSample > 0, "WAV ${soundDecl.file} must oscillate across zero (non-silent AC waveform)")
-            assertTrue(peak >= 0.25 && peak < 0.95, "WAV ${soundDecl.file} peak=$peak must satisfy 0.25 <= peak < 0.95")
+            assertTrue(peak in 0.35..0.92, "WAV ${soundDecl.file} peak=$peak must satisfy 0.35 <= peak <= 0.92")
+            assertTrue(abs(meanNorm) < 0.002, "WAV ${soundDecl.file} |mean|=${abs(meanNorm)} must be < 0.002 (zero DC offset)")
+            assertTrue(abs(firstSample) <= 4 && abs(lastSample) <= 4, "WAV ${soundDecl.file} endpoints ($firstSample, $lastSample) must converge to 0")
         }
-        assertEquals(30, wavShaSet.size, "All 30 bundled WAVs must have mutually distinct SHA-256 digests")
+        assertEquals(36, wavShaSet.size, "All 36 bundled WAVs must have mutually distinct SHA-256 digests")
+        assertTrue(totalWavBytes <= 2L * 1024L * 1024L, "Total bundled WAV size $totalWavBytes must be <= 2.0 MiB")
 
         // Verify legacy secondary gameplay aliases remain bound to valid bundled sounds
         for (alias in listOf(

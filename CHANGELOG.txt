@@ -1,3 +1,9 @@
+v0.8.40 (2026-12-07 23:41)
+  新增: 扩展客户端本地音效域至 #22~#36（全仓 36 事件，严守 Engine/core 零改动与 ADR-017 双域隔离）：新增 ui-tab-switch/ui-modal-open/ui-modal-close/ui-match-start/ui-match-victory/ui-match-defeat 6 项事件及对应过渡期 44100 Hz 单声道 16-bit PCM WAV 并统一全仓 36 份内建 WAV 至 44100 Hz（pc-original-resources-profile.json 保持 30 条原样）；将 ClientUiAudioRouter 提升至 BootstrapScreen 宿主全生命周期常驻共享并贯通外部包部分覆盖下 #31~#36 逐事件静默回退至 BundledUiSoundCache；完成局外全屏幕/标准控件/三类弹窗与局内菜单/消息历史/观战视角/全局建造面板及 MatchSettlementOverlay 上升沿单次结算音频接线（人类胜/败/淘汰与全 AI 观战中立分流），严格落实现场零 hover 发声、文本输入零发声、音量滑块连续拖拽零发声且松手/离散点击 180ms 节流试听及隐藏桥接/程序化同步零误播三项红线
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.40；新增 UiP005001AudioContractAndWiringTest（登记入 platform-basics.json）与 WeightedSoundPackCompositionTest 外部包回退断言，同步 9 处既有 36 音效 / 44100 Hz 契约测试；通过全量无头 :client:test（830 项）/:pc:test（262 项）及返修复测、双根 workspace_layout.py 与独立非作者代码整审定向复核 APPROVE（0 Blocking）
+
+====
+
 v0.8.39 (2026-12-06 02:22)
   体验优化: 收口大规模寻路与仿真残余热点：WorldSpatialIndex 落地双缓冲零分配回收（ping-pong 快照与候选步回滚严格隔离）、64x64 平铺直寻址表 flatBuckets、FrozenSpatialUnit 平铺坐标及快启增量刷新 refreshFrozenUnits（消除全图二次 beginStep）与 Top-K 距离平方下界剪枝；CandidateStep 跨步复用 UnitContact.Translations 并补齐 validate 单槽定义缓存，AuthorizedTerrainSpace 新增 2-slot 地形内联缓存；UnitDefinition 预计算碰撞半径，CircularTerrain 开阔水面跳过 hypot，UnitContact 同形硬软包络免二次扫掠，LocomotionModule 整圈开阔区快径与 LP 标量展平，NarrowPassage 复用 PassageAdmission 并去每单位 lambda，UnitMovementOrchestrator 以 ThreadLocal 复用地形槽并合并单次 nav.copy
   [已知问题] 500 艘全员活船无迷雾 4x 触及单线程物理极限：非避碰 11 阶段已压至 2.94-3.35 ms/frame（nav.flow/sim.combat -82%~-91%、sim.forkCommit/sim.contact -65%~-66%、堆分配 -21%~-26%、Bench-B 1x 慢帧 133->5），但 60Hz 全精度 24 邻域 ORCA 单线程仍需 8.52-9.89 ms/step（4x 均速 Bench-A 1.02x / Bench-B 1.17x，60 FPS / 0 慢帧），严守单线程确定性红线未擅改多线程

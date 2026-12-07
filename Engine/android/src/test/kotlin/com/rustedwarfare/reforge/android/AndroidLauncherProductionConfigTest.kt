@@ -124,6 +124,12 @@ class AndroidLauncherProductionConfigTest {
                 "reforge:events/ui-error",
                 "reforge:events/alert-warning",
                 "reforge:events/ui-message",
+                "reforge:events/ui-tab-switch",
+                "reforge:events/ui-modal-open",
+                "reforge:events/ui-modal-close",
+                "reforge:events/ui-match-start",
+                "reforge:events/ui-match-victory",
+                "reforge:events/ui-match-defeat",
             )) {
                 assertNotNull(sounds.resolve(ResourceId.parse(cueEvent)), "Expected Android bundled sound event $cueEvent")
             }

@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.8.40 (2026-12-07 23:41)
+
+### 新增
+
+- **客户端本地音效域扩展至 `#22~#36`（总计 36 事件）与全域 44100 Hz 采样基线**：
+  - 在严守 `Engine/core` 零改动与 ADR-017 双域隔离红线的前提下，将 `ClientUiSoundCue`、`sounds.json` 与 `PcBaseSoundResources` 扩展至全 36 项（`#1~#21` 世界战斗域 + `#22~#36` 客户端本地交互/指令/结算域），新增 `#31 ui-tab-switch`、`#32 ui-modal-open`、`#33 ui-modal-close`、`#34 ui-match-start`、`#35 ui-match-victory` 与 `#36 ui-match-defeat` 6 个独立音效事件与对应过渡期 `44100 Hz` 单声道 16-bit PCM WAV，并统一全仓 36 份内建 WAV 至 `44100 Hz`（严守 `[0.35, 0.92]` 峰值、零直流偏置与首尾归零不变式）；`pc-original-resources-profile.json` 保持 30 条原版音频原样不变。
+- **宿主常驻共享 `ClientUiAudioRouter`、全域局外/局内界面与结算边沿接线及外部包事件级回退**：
+  - 将 `ClientUiAudioRouter` 提升至 `BootstrapScreen` 宿主全生命周期常驻并通过 `ClientHostPort.uiAudio` 与 `InGameMatchScreen` 共享复用（离局/暂停仅调用 `releaseLoadedSounds()` 释放音频句柄而不断开路由，退至大厅自动回归内建音轨）；强化 `bindResolvedSounds` 实现外部/原版包仅覆盖 `#1~#30` 时 `#31~#36` 逐事件静默回退至 `BundledUiSoundCache` 并记录 `source` 证据字段；
+  - 贯通 `OutGameButton`、`SubPageTopBar`、`SegmentedControl`、`UnifiedDropdown`、`OutGameSlider`、`DualColumnPackManagerView`、`MatchSlotTableView`、`MainMenuScreen`、`MapPickerScreen`、`SkirmishLobbyScreen`、`TestAndSandboxScreen`、`MatchLoadingScreen`、`SettingsScreen`、三类弹窗及局内菜单/消息历史/观战视角/全局建造面板的精准差异化事件接线（消除 `uiScaleSegmented` 与弹窗同帧双声叠加及确认投降点击音重叠）；
+  - 将局内终局结算音频唯一收敛至 `MatchSettlementOverlay.stepAndObserve` 上升沿单次触发（人类胜利 `ui-match-victory`、人类战败/淘汰 `ui-match-defeat`、全 AI 观战结束与平局中性 `ui-modal-open`，折叠观战/重开战报/后续帧绝不重播），移除 `InGameSimulationDriver` 旧重复回调；
+  - 严守三项静音防刷屏红线：全仓 hover 零发声、`OutGameTextInput` 打字编辑全程零发声、`OutGameSlider` 连续拖拽零发声且松手/离散点击按实时新音量单次试听并 `>= 180 ms` 节流（0%/静音零发声），`OutGameShellModule` 隐藏自动化桥接与程序化状态同步零误播。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言同步升至 `v0.8.40`；新增回归单测 `UiP005001AudioContractAndWiringTest`（5 项，已登记入 `SimulationTest/public/suites/platform-basics.json`）并在 `WeightedSoundPackCompositionTest` 增补外部包部分覆盖下 `#31~#36` 回退 `reforge:base` 断言，同步更新 9 处既有 36 音效 / 44100 Hz 契约单测；
+- 验证与审阅：`Engine/core` 零改动、双根 `workspace_layout.py` 全绿、全量无头 `:client:test`（830 项）与 `:pc:test`（262 项）回归及返修复测全绿，独立全新上下文非作者代码整审与定向复核 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.8.39 (2026-12-06 02:22)
 
 ### 体验优化

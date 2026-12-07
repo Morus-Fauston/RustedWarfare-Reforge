@@ -22,6 +22,7 @@ internal interface ClientHostPort {
     val development: Boolean
     val evidence: ClientEvidence
     val soundFactory: PlaybackSoundFactory
+    val uiAudio: ClientUiAudioRouter? get() = null
     val hotspotProfiler: LiveHotspotProfiler
     val hotspotSummaryPath: Path?
 

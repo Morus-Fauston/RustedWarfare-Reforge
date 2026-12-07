@@ -199,6 +199,7 @@ class TestAndSandboxScreen(
     private val onStateMutated: () -> Unit = {},
     private val visualsProvider: () -> PreparedVisualAssets? = { null },
     private val originalDirectoryProvider: () -> Path? = { OutGameMapCatalog.defaultOriginalDirectory },
+    private val soundSink: UiSoundSink = UiSoundSink.NONE,
 ) : Group(), AutoCloseable {
 
     private val glyphLayout = GlyphLayout()
@@ -225,6 +226,7 @@ class TestAndSandboxScreen(
         themeProvider = themeProvider,
         fontsProvider = fontsProvider,
         fallbackFontProvider = fallbackFontProvider,
+        soundSink = soundSink,
         onBack = {
             UnifiedDropdown.closeAllOpenDropdowns(stage)
             stage?.unfocusAll()
@@ -246,6 +248,7 @@ class TestAndSandboxScreen(
         options = if (development) TestSandboxMode.entries else listOf(TestSandboxMode.FREE_SANDBOX),
         initialSelected = TestSandboxMode.FREE_SANDBOX,
         labelOf = { it.localizedLabel() },
+        soundSink = soundSink,
         onSelected = { mode ->
             selectMode(mode)
         },
@@ -259,6 +262,7 @@ class TestAndSandboxScreen(
         options = SkirmishFogMode.entries,
         initialSelected = freeSandboxState.fogMode,
         labelOf = { it.localizedLabel() },
+        soundSink = soundSink,
         onSelected = { mode ->
             freeSandboxState.fogMode = mode
             onStateMutated()
@@ -275,6 +279,7 @@ class TestAndSandboxScreen(
         initialSelected = freeSandboxState.startingCredits,
         labelOf = { it.localizedLabel() },
         useMonoFont = true,
+        soundSink = soundSink,
         onSelected = { credits ->
             freeSandboxState.startingCredits = credits
             onStateMutated()
@@ -289,6 +294,7 @@ class TestAndSandboxScreen(
         options = listOf(false, true),
         initialSelected = freeSandboxState.fastBuild,
         labelOf = { on -> UiStrings.get(if (on) "common.on" else "common.off") },
+        soundSink = soundSink,
         onSelected = { on ->
             freeSandboxState.fastBuild = on
             onStateMutated()
@@ -303,6 +309,7 @@ class TestAndSandboxScreen(
         options = SandboxCameraMode.entries,
         initialSelected = cameraMode,
         labelOf = { it.localizedLabel() },
+        soundSink = soundSink,
         onSelected = { selected ->
             cameraMode = selected
             onStateMutated()
@@ -317,6 +324,7 @@ class TestAndSandboxScreen(
         fontsProvider = fontsProvider,
         fallbackFontProvider = fallbackFontProvider,
         onStateChanged = { onStateMutated() },
+        soundSink = soundSink,
     )
 
     val freePreviewActor = TacticalBattlefieldPreviewActor(
@@ -348,6 +356,8 @@ class TestAndSandboxScreen(
         fallbackFontProvider = fallbackFontProvider,
         labelProvider = { UiStrings.get("lobby.selectMap") },
         variant = OutGameButton.Variant.SECONDARY,
+        soundSink = soundSink,
+        clickSound = ClientUiSoundCue.UI_MODAL_OPEN,
         onClick = {
             UnifiedDropdown.closeAllOpenDropdowns(stage)
             stage?.unfocusAll()
@@ -382,6 +392,8 @@ class TestAndSandboxScreen(
         fallbackFontProvider = fallbackFontProvider,
         labelProvider = { UiStrings.get("common.load") },
         variant = OutGameButton.Variant.SECONDARY,
+        soundSink = soundSink,
+        clickSound = null,
         onClick = { loadPathFromActiveInput() },
     )
 
@@ -398,15 +410,24 @@ class TestAndSandboxScreen(
             }
         },
         variant = OutGameButton.Variant.PRIMARY,
+        soundSink = soundSink,
+        clickSound = null,
+        disabledClickSound = ClientUiSoundCue.UI_ERROR,
         onClick = {
             UnifiedDropdown.closeAllOpenDropdowns(stage)
             stage?.unfocusAll()
             if (currentMode == TestSandboxMode.TEST_SCENES) {
                 if (canLoadSelectedTestScene()) {
+                    soundSink.play(ClientUiSoundCue.UI_MATCH_START)
                     onLoadTestScene(followScriptedCamera)
+                } else {
+                    soundSink.play(ClientUiSoundCue.UI_ERROR)
                 }
             } else if (canEnterFreeSandbox()) {
+                soundSink.play(ClientUiSoundCue.UI_MATCH_START)
                 onEnterFreeSandbox(freeSandboxState.buildLaunchConfig())
+            } else {
+                soundSink.play(ClientUiSoundCue.UI_ERROR)
             }
         },
     )
@@ -711,26 +732,40 @@ class TestAndSandboxScreen(
 
     fun loadPathFromActiveInput(): Boolean {
         if (currentMode == TestSandboxMode.TEST_SCENES) {
-            if (!development || !editable) return false
+            if (!development || !editable) {
+                soundSink.play(ClientUiSoundCue.UI_ERROR)
+                return false
+            }
             val raw = sceneJsonPathInput.text.trim()
-            if (raw.isEmpty()) return false
+            if (raw.isEmpty()) {
+                soundSink.play(ClientUiSoundCue.UI_ERROR)
+                return false
+            }
             localErrorNotice = null
             val parsedPath = runCatching { Paths.get(raw) }.getOrElse { err ->
                 localErrorNotice = err.message ?: UiStrings.get("fallback.unknownReason")
+                soundSink.play(ClientUiSoundCue.UI_ERROR)
                 onStateMutated()
                 return false
             }
             testScenes.choose(parsedPath)
             onTestSceneMutated()
-            return testScenes.choice != null && testScenes.error == null
+            val ok = testScenes.choice != null && testScenes.error == null
+            soundSink.play(if (ok) ClientUiSoundCue.UI_CLICK else ClientUiSoundCue.UI_ERROR)
+            return ok
         } else {
             val raw = freeTmxPathInput.text.trim()
-            if (raw.isEmpty()) return false
+            if (raw.isEmpty()) {
+                soundSink.play(ClientUiSoundCue.UI_ERROR)
+                return false
+            }
             val loaded = onLoadCustomTmxPath(raw)
             return if (loaded != null) {
+                soundSink.play(ClientUiSoundCue.UI_CLICK)
                 applySelectedMap(loaded)
                 true
             } else {
+                soundSink.play(ClientUiSoundCue.UI_ERROR)
                 localErrorNotice = statusMessageProvider()
                 onStateMutated()
                 false
@@ -1016,7 +1051,11 @@ class TestAndSandboxScreen(
                 }
 
                 override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-                    if (pointer != 0 || !spec.enabledProvider()) return false
+                    if (pointer != 0) return false
+                    if (!spec.enabledProvider()) {
+                        soundSink.play(ClientUiSoundCue.UI_ERROR)
+                        return false
+                    }
                     pressed = true
                     return true
                 }
@@ -1026,6 +1065,7 @@ class TestAndSandboxScreen(
                     val wasPressed = pressed
                     pressed = false
                     if (wasPressed && spec.enabledProvider() && x in 0f..width && y in 0f..height) {
+                        soundSink.play(ClientUiSoundCue.UI_CLICK)
                         spec.onTrigger()
                     }
                 }

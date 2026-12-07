@@ -90,6 +90,24 @@
     },
     "reforge:sounds/ui-message": {
       "file": "ui-message.wav"
+    },
+    "reforge:sounds/ui-tab-switch": {
+      "file": "ui-tab-switch.wav"
+    },
+    "reforge:sounds/ui-modal-open": {
+      "file": "ui-modal-open.wav"
+    },
+    "reforge:sounds/ui-modal-close": {
+      "file": "ui-modal-close.wav"
+    },
+    "reforge:sounds/ui-match-start": {
+      "file": "ui-match-start.wav"
+    },
+    "reforge:sounds/ui-match-victory": {
+      "file": "ui-match-victory.wav"
+    },
+    "reforge:sounds/ui-match-defeat": {
+      "file": "ui-match-defeat.wav"
     }
   },
   "events": {
@@ -182,6 +200,24 @@
     },
     "reforge:events/ui-message": {
       "sound": "reforge:sounds/ui-message"
+    },
+    "reforge:events/ui-tab-switch": {
+      "sound": "reforge:sounds/ui-tab-switch"
+    },
+    "reforge:events/ui-modal-open": {
+      "sound": "reforge:sounds/ui-modal-open"
+    },
+    "reforge:events/ui-modal-close": {
+      "sound": "reforge:sounds/ui-modal-close"
+    },
+    "reforge:events/ui-match-start": {
+      "sound": "reforge:sounds/ui-match-start"
+    },
+    "reforge:events/ui-match-victory": {
+      "sound": "reforge:sounds/ui-match-victory"
+    },
+    "reforge:events/ui-match-defeat": {
+      "sound": "reforge:sounds/ui-match-defeat"
     },
     "reforge:events/hover-fire": {
       "sound": "reforge:sounds/heavy-plasma-fire"

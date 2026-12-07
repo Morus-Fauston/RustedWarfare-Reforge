@@ -523,13 +523,13 @@ class EngP018007HotkeysWireframesSettlementAndFeedTest {
         )
         router.use { r ->
             r.bindResolvedSounds(null)
-            assertEquals(9, ClientUiSoundCue.entries.size)
+            assertEquals(15, ClientUiSoundCue.entries.size)
             for (cue in ClientUiSoundCue.entries) {
                 nowMs += 5_000L
                 assertTrue(r.play(cue), "Expected cue ${cue.eventId} to play")
                 assertEquals(1, r.playCountForTest(cue))
             }
-            assertEquals(9, r.totalPlayedCountForTest)
+            assertEquals(15, r.totalPlayedCountForTest)
 
             // Cooldown throttling: firing ALERT_WARNING, then firing again 100ms later is suppressed; after 2500ms it plays
             nowMs += 5_000L

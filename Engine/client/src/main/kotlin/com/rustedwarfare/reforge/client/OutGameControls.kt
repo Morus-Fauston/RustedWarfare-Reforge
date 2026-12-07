@@ -143,6 +143,9 @@ class OutGameButton(
     var labelProvider: () -> String,
     var variant: Variant = Variant.SECONDARY,
     var indicatorDotProvider: (() -> Boolean)? = null,
+    private val soundSink: UiSoundSink = UiSoundSink.NONE,
+    private val clickSound: ClientUiSoundCue? = ClientUiSoundCue.UI_CLICK,
+    private val disabledClickSound: ClientUiSoundCue? = null,
     private val onClick: () -> Unit,
 ) : Actor() {
 
@@ -173,7 +176,11 @@ class OutGameButton(
             }
 
             override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-                if (pointer != 0 || !enabled) return false
+                if (pointer != 0) return false
+                if (!enabled) {
+                    disabledClickSound?.let(soundSink::play)
+                    return false
+                }
                 pressed = true
                 return true
             }
@@ -183,6 +190,7 @@ class OutGameButton(
                 val wasPressed = pressed
                 pressed = false
                 if (wasPressed && enabled && x in 0f..width && y in 0f..height) {
+                    clickSound?.let(soundSink::play)
                     onClick()
                 }
             }
@@ -190,7 +198,12 @@ class OutGameButton(
     }
 
     fun triggerClick() {
-        if (enabled) onClick()
+        if (enabled) {
+            clickSound?.let(soundSink::play)
+            onClick()
+        } else {
+            disabledClickSound?.let(soundSink::play)
+        }
     }
 
     override fun draw(batch: Batch, parentAlpha: Float) {
@@ -336,6 +349,8 @@ class SegmentedControl<T>(
     options: List<T>,
     initialSelected: T,
     private val labelOf: (T) -> String,
+    private val soundSink: UiSoundSink = UiSoundSink.NONE,
+    private val selectSound: ClientUiSoundCue? = ClientUiSoundCue.UI_TAB_SWITCH,
     private val onSelected: (T) -> Unit,
 ) : Group() {
 
@@ -371,6 +386,7 @@ class SegmentedControl<T>(
         if (selected != value) {
             selected = value
             onSelected(value)
+            selectSound?.let(soundSink::play)
         }
     }
 
@@ -518,6 +534,7 @@ class UnifiedDropdown<T>(
     private val labelOf: (T) -> String,
     var tintColorProvider: (() -> Color?)? = null,
     private val useMonoFont: Boolean = false,
+    private val soundSink: UiSoundSink = UiSoundSink.NONE,
     private val onSelected: (T) -> Unit,
 ) : Actor() {
 
@@ -578,6 +595,7 @@ class UnifiedDropdown<T>(
         if (selected != value) {
             selected = value
             onSelected(value)
+            soundSink.play(ClientUiSoundCue.UI_TAB_SWITCH)
         }
     }
 
@@ -742,6 +760,7 @@ class UnifiedDropdown<T>(
         overlay.toFront()
         currentStage.keyboardFocus = backdropCatcher
         popupOverlay = overlay
+        soundSink.play(ClientUiSoundCue.UI_TAB_SWITCH)
     }
 
     private fun resolveFont(bold: Boolean, sampleText: String = ""): BitmapFont {

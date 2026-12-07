@@ -361,6 +361,7 @@ class MainMenuScreen(
     private val onSelectSandbox: () -> Unit,
     private val onSelectSettings: () -> Unit,
     private val onSelectQuit: () -> Unit,
+    private val soundSink: UiSoundSink = UiSoundSink.NONE,
 ) : Group(), AutoCloseable {
 
     enum class MenuItemKind(val labelKey: String, val actionId: String) {
@@ -401,11 +402,13 @@ class MainMenuScreen(
     private var confirmOkHovered = false
 
     val confirmCancelActor: Actor = ModalButtonActor(isPrimary = false, labelKey = "mainMenu.quitConfirmCancel") {
+        soundSink.play(ClientUiSoundCue.UI_MODAL_CLOSE)
         appShell.closeModal(AppShell.MODAL_EXIT_CONFIRM)
         syncModalInteractiveState()
     }
 
     val confirmOkActor: Actor = ModalButtonActor(isPrimary = true, labelKey = "mainMenu.quitConfirmOk") {
+        soundSink.play(ClientUiSoundCue.UI_CLICK)
         appShell.confirmExit()
         syncModalInteractiveState()
     }
@@ -464,6 +467,9 @@ class MainMenuScreen(
 
     fun triggerItem(kind: MenuItemKind) {
         selectedIndex = kind.ordinal
+        soundSink.play(
+            if (kind == MenuItemKind.QUIT && touchControls) ClientUiSoundCue.UI_MODAL_OPEN else ClientUiSoundCue.UI_CLICK,
+        )
         when (kind) {
             MenuItemKind.SKIRMISH -> onSelectSkirmish()
             MenuItemKind.SANDBOX -> onSelectSandbox()
@@ -478,6 +484,7 @@ class MainMenuScreen(
         if (appShell.exitConfirmVisible) {
             return when (keycode) {
                 Input.Keys.ENTER -> {
+                    soundSink.play(ClientUiSoundCue.UI_CLICK)
                     appShell.confirmExit()
                     true
                 }
@@ -487,10 +494,12 @@ class MainMenuScreen(
         return when (keycode) {
             Input.Keys.UP, Input.Keys.W -> {
                 selectMenuIndex(selectedIndex - 1)
+                soundSink.play(ClientUiSoundCue.UI_TAB_SWITCH)
                 true
             }
             Input.Keys.DOWN, Input.Keys.S -> {
                 selectMenuIndex(selectedIndex + 1)
+                soundSink.play(ClientUiSoundCue.UI_TAB_SWITCH)
                 true
             }
             Input.Keys.ENTER, Input.Keys.SPACE -> {

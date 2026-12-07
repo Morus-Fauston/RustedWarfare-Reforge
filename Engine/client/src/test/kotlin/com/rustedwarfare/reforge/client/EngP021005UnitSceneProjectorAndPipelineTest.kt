@@ -206,7 +206,7 @@ class EngP021005UnitSceneProjectorAndPipelineTest {
         )
         assertEquals(VisualSlotKey.LIGHTING_CHARGE, VisualSlotKey.resolveSharedEffect("lighting_charge.png"))
 
-        // Bundled #1..#30 sounds via pure in-memory adapter
+        // Bundled #1..#36 sounds via pure in-memory adapter
         val soundWritten = LinkedHashMap<String, ByteArray>()
         val soundSink = object : BundledVisualPipeline.ExtractedFileSink {
             override fun writeVerified(relativePath: String, bytes: ByteArray, expectedSha256: String): Path {
@@ -215,8 +215,8 @@ class EngP021005UnitSceneProjectorAndPipelineTest {
             }
         }
         val sounds = BundledVisualPipeline.extractBaseSounds(reader, soundSink)
-        assertEquals(30, sounds.sounds.size)
-        assertEquals(30, soundWritten.size)
+        assertEquals(36, sounds.sounds.size)
+        assertEquals(36, soundWritten.size)
 
         // CanonicalPcm16Wav round-trip & malformed rejection
         val pcm = ByteArray(160) { it.toByte() }

@@ -30,6 +30,7 @@ class MoreMatchSettingsModal(
     private val fontsProvider: () -> UiFontSet?,
     private val fallbackFontProvider: () -> BitmapFont,
     private val onRulesUpdated: () -> Unit,
+    private val soundSink: UiSoundSink = UiSoundSink.NONE,
 ) : Group() {
 
     private val glyphLayout = GlyphLayout()
@@ -41,6 +42,8 @@ class MoreMatchSettingsModal(
         fallbackFontProvider = fallbackFontProvider,
         labelProvider = { UiStrings.get("common.close") },
         variant = OutGameButton.Variant.SECONDARY,
+        soundSink = soundSink,
+        clickSound = ClientUiSoundCue.UI_MODAL_CLOSE,
         onClick = { dismiss() },
     )
 
@@ -51,6 +54,7 @@ class MoreMatchSettingsModal(
         fallbackFontProvider = fallbackFontProvider,
         labelProvider = { UiStrings.get("common.restoreDefault") },
         variant = OutGameButton.Variant.SECONDARY,
+        soundSink = soundSink,
         onClick = {
             lobbyState.restoreMoreRulesDefaults()
             syncFromState()
@@ -65,6 +69,8 @@ class MoreMatchSettingsModal(
         fallbackFontProvider = fallbackFontProvider,
         labelProvider = { UiStrings.get("common.confirm") },
         variant = OutGameButton.Variant.PRIMARY,
+        soundSink = soundSink,
+        clickSound = ClientUiSoundCue.UI_MODAL_CLOSE,
         onClick = { dismiss() },
     )
 
@@ -76,6 +82,7 @@ class MoreMatchSettingsModal(
         options = SkirmishIncomeMultiplier.entries,
         initialSelected = lobbyState.moreRules.incomeMultiplier,
         labelOf = { it.displayText },
+        soundSink = soundSink,
         onSelected = { chosen ->
             lobbyState.moreRules = lobbyState.moreRules.copy(incomeMultiplier = chosen)
             onRulesUpdated()
@@ -90,6 +97,7 @@ class MoreMatchSettingsModal(
         options = listOf(false, true),
         initialSelected = lobbyState.moreRules.sharedVision,
         labelOf = { if (it) UiStrings.get("common.on") else UiStrings.get("common.off") },
+        soundSink = soundSink,
         onSelected = { enabled ->
             lobbyState.moreRules = lobbyState.moreRules.copy(sharedVision = enabled)
             onRulesUpdated()
@@ -104,6 +112,7 @@ class MoreMatchSettingsModal(
         options = SkirmishSpawnAssignment.entries,
         initialSelected = lobbyState.moreRules.spawnAssignment,
         labelOf = { it.localizedLabel() },
+        soundSink = soundSink,
         onSelected = { chosen ->
             lobbyState.moreRules = lobbyState.moreRules.copy(spawnAssignment = chosen)
             onRulesUpdated()
@@ -118,6 +127,7 @@ class MoreMatchSettingsModal(
         options = SkirmishStartingUnits.entries,
         initialSelected = lobbyState.moreRules.startingUnits,
         labelOf = { it.localizedLabel() },
+        soundSink = soundSink,
         onSelected = { chosen ->
             lobbyState.moreRules = lobbyState.moreRules.copy(startingUnits = chosen)
             onRulesUpdated()
@@ -132,6 +142,7 @@ class MoreMatchSettingsModal(
         options = listOf(false, true),
         initialSelected = lobbyState.moreRules.noNukes,
         labelOf = { if (it) UiStrings.get("common.on") else UiStrings.get("common.off") },
+        soundSink = soundSink,
         onSelected = { disabled ->
             lobbyState.moreRules = lobbyState.moreRules.copy(noNukes = disabled)
             onRulesUpdated()
@@ -146,6 +157,7 @@ class MoreMatchSettingsModal(
         options = listOf(false, true),
         initialSelected = lobbyState.moreRules.developerMode,
         labelOf = { if (it) UiStrings.get("common.on") else UiStrings.get("common.off") },
+        soundSink = soundSink,
         onSelected = { enabled ->
             lobbyState.moreRules = lobbyState.moreRules.copy(developerMode = enabled)
             onRulesUpdated()
@@ -177,6 +189,7 @@ class MoreMatchSettingsModal(
                 if (!isVisible) return false
                 val insideCard = x in cardX..(cardX + cardW) && y in cardY..(cardY + cardH)
                 if (!insideCard) {
+                    soundSink.play(ClientUiSoundCue.UI_MODAL_CLOSE)
                     dismiss()
                 }
                 return true
@@ -195,6 +208,7 @@ class MoreMatchSettingsModal(
     }
 
     fun open() {
+        val wasVisible = isVisible
         UnifiedDropdown.closeAllOpenDropdowns(stage)
         stage?.unfocusAll()
         syncFromState()
@@ -206,6 +220,9 @@ class MoreMatchSettingsModal(
             onRulesUpdated()
         }
         toFront()
+        if (!wasVisible) {
+            soundSink.play(ClientUiSoundCue.UI_MODAL_OPEN)
+        }
     }
 
     fun dismiss() {
