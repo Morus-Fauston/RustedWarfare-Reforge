@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.8.41-touch (2026-12-08 00:49)
+
+### 新增
+
+- **参数化双预设战场手势引擎与经典左侧缩放滑条**：
+  - 新增 `TouchBattlefieldGestureController` 统一承接 `MODERN` 与 `CLASSIC` 双预设战场手势：`MODERN` 支持双指中点锚定平滑捏合缩放与双指平移（首指抬起即冻结防残留指跳变，松手带 `180ms` 点击抑制）、单指默认拖图（支持设置为直接拉框）及空地长按 `0.25s` 充电圆环起框；`CLASSIC` 支持单指拖图、双指对角矩形框选与左侧边缘竖向缩放滑条（视觉轨宽 `8 ref`、隐形防误触命中带宽 `44 ref`，接入 `MapProjection` 对数阻尼映射）；
+  - 新增 `TouchHudLeftControls` 渲染经典左侧缩放滑条及左侧中段最多 1–2 枚轻量情景胶囊：选中己方可控单位时浮现自动复位的 `队列`（`48×44 ref`，支持左手按住并发追加路径/加减选，也支持单击锁态并在换选/空选时自动复位），仅在 `MODERN` 单指拖图常态显示按需 `框选` 胶囊（按住或单次拉框自动回弹）；并在 `InGameHudCoordinator` / `MatchMessageFeed` 动态右移左下消息流起点避免任何重叠。
+- **上下文感知智能单点状态机**：
+  - 彻底替换 `SandboxSession.tap()` 为 `smartTouchTap()` 与 `touchLongPressInspect()`（附 `22 ref / scale` 触控宽松命中容差）：已选己方可控单位时按优先级自动消歧点敌集火（无武器单位自动切换查敌）、点己方运输机登乘/选运输机点己方装载（严格排除选区含运输机自身防自登乘）、工兵点待建蓝图/在建工地/受损建筑催建/续建/修理且混选非工兵同步移至该点、队列态 `TOGGLE` 加减选、`380ms / 24 ref` 双击选同屏同类、纯可设集结工厂点空地设集结与静态非工厂建筑/敌方点空地清空选区；`0.40s` 长按所有短点发令目标统一切换选中查看。
+- **极简少修饰键触控 HUD 与桌面零污染**：
+  - 多选 `>= 2` 个可移动作战单位时，右侧共用命令行在触控态动态呈现一次性 `编队` 命令（`TargetSelectionState.FormationMove`，点战场或小地图下发 `cohortEscort = true` 后自动退出）；
+  - 在右侧选中信息卡标题行右上角新增 `36×36 ref` 触控取消选区 `×` 按钮（文本与计数自动避让防遮挡），并在左上系统条紧挨闲置工兵徽章补齐 `全军`（`F2`）与 `基地`（`H`）快捷按钮；当 `effectiveTouchControls == false`（桌面端与外接键鼠）时 100% 隐藏全部触控专属控件与动作。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言同步升至 `v0.8.41-touch`（严守 `Engine/core` 与音效资产零改动）；新增无头单测 `UiP006002GesturesSmartTapAndHudTest`（9 项，已登记入 `SimulationTest/public/suites/platform-basics.json`）并同步更新 `TouchSessionTest` 与 `UiP006001TouchOwnershipAndPresetTest` 对齐触控抬手触发与智能单点语义；
+- 通过全量无头 `:client:test`、`:pc:test`、`:android:testDebugUnitTest`、`test_public_check.py`（31/31）、`workspace_layout.py` 及独立非作者代码整审 R02 复核 `APPROVE`（0 Blocking / 0 Advisory）。
+
+---
+
 ## v0.8.40-touch (2026-12-07 23:59)
 
 ### 新增

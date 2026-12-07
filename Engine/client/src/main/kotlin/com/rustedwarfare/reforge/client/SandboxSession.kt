@@ -433,8 +433,11 @@ class SandboxSession(
         BlueprintPlanningModel.resolveBaseTierTypeId(typeId, scenario.unitDefinitions)
     override fun isBlueprintPlaceableType(typeId: String): Boolean =
         BlueprintPlanningModel.isBlueprintPlaceableType(typeId, scenario.unitDefinitions)
-    fun blueprintAt(position: Position): com.rustedwarfare.reforge.core.sim.ConstructionBlueprint? =
-        if (!isOpen) null else BlueprintPlanningModel.blueprintAt(observation, scenario.unitDefinitions, position)
+    fun blueprintAt(
+        position: Position,
+        minWorldRadius: Double = 0.0,
+    ): com.rustedwarfare.reforge.core.sim.ConstructionBlueprint? =
+        if (!isOpen) null else BlueprintPlanningModel.blueprintAt(observation, scenario.unitDefinitions, position, minWorldRadius)
     fun destroyedRuinAt(position: Position): com.rustedwarfare.reforge.core.sim.DestroyedBuildingRecord? =
         if (!isOpen) null else BlueprintPlanningModel.destroyedRuinAt(observation, scenario.unitDefinitions, position)
     fun extractBlueprintStamp(a: Position, b: Position): BlueprintStampTemplate? =
@@ -632,6 +635,7 @@ class SandboxSession(
         orderDispatcher.move(position, cohortEscort, append)
     override val canAttackMove: Boolean get() = orderDispatcher.canAttackMove
     override val canGuard: Boolean get() = orderDispatcher.canGuard
+    override val canFormationMove: Boolean get() = orderDispatcher.canFormationMove
     override val canPatrol: Boolean get() = orderDispatcher.canPatrol
     override val canHoldPosition: Boolean get() = orderDispatcher.canHoldPosition
     override val isHoldPositionActive: Boolean get() = orderDispatcher.isHoldPositionActive
@@ -854,8 +858,145 @@ class SandboxSession(
 
     fun selectDeployedUnit(unitId: String): Boolean = selectionController.selectDeployedUnit(unitId)
 
+    fun clearSelection() = selectionController.clearSelection()
+
+    fun hasControllableSelection(): Boolean = !isAllAiSpectator && orderDispatcher.hasControllableSelection()
+
+    internal fun touchUnitAt(position: Position, minWorldRadius: Double = 0.0): String? =
+        selectionController.unitAt(position, selectionOnly = true, minWorldRadius = minWorldRadius)
+
+    /** True when a short touch tap on [target] would issue a smart command rather than select [target] (so 0.40s long-press inspects/re-selects it). */
+    internal fun isTouchInspectableCommandTarget(target: UnitObservation): Boolean {
+        if (!hasControllableSelection()) return false
+        if (target.ownerPlayerId != localPlayerId) return true
+        return orderDispatcher.canBoardOwnTransport(target) ||
+            orderDispatcher.hasSelectedTransportForUnit(target) ||
+            orderDispatcher.canMaintainOrResumeTarget(target)
+    }
+
+    /**
+     * Context-aware smart touch tap state machine (`ADR-023` §5 / `UI-P006-002`):
+     * Replaces legacy naive `tap()` with priority disambiguation across attack, transport boarding/loading,
+     * builder repair/resume/expedite-blueprint, own unit toggle/double-tap same-type, move/rally, blueprint
+     * selection, and empty-ground clear.
+     */
+    fun smartTouchTap(
+        position: Position,
+        append: Boolean = false,
+        minWorldRadius: Double = 0.0,
+        sameTypeViewportBounds: Pair<Position, Position>? = null,
+    ): SmartTouchTapOutcome {
+        if (!isOpen) return SmartTouchTapOutcome.NO_OP
+        val hitId = selectionController.unitAt(position, selectionOnly = true, minWorldRadius = minWorldRadius)
+        val hitUnit = hitId?.let { frame.unitsById[it]?.takeIf { u -> u.alive } }
+        val hitBp = if (hitUnit == null) blueprintAt(position, minWorldRadius = minWorldRadius) else null
+        val controllableSel = hasControllableSelection()
+
+        if (controllableSel) {
+            if (hitUnit != null) {
+                if (hitUnit.ownerPlayerId != localPlayerId) {
+                    if (!isAlliedPlayer(hitUnit.ownerPlayerId)) {
+                        if (orderDispatcher.hasArmedSelected()) {
+                            val res = orderDispatcher.commandSmartTarget(position, target = hitUnit, hitBlueprintId = null, append = append)
+                            val accepted = orderDispatcher.lastCommandBatch?.accepted ?: if (res is ActionResult.Accepted) 1 else 0
+                            return if (accepted > 0) SmartTouchTapOutcome.ATTACK_ORDERED else SmartTouchTapOutcome.ORDER_REJECTED
+                        }
+                        selectionController.selectUnitById(hitUnit.unitId, SelectionMode.REPLACE, position)
+                        return SmartTouchTapOutcome.SELECTED_UNIT
+                    }
+                    // Allied teammate: repair if eligible builder selected, else inspect
+                    if (orderDispatcher.canMaintainOrResumeTarget(hitUnit)) {
+                        val res = orderDispatcher.commandSmartTarget(position, target = hitUnit, hitBlueprintId = null, append = append)
+                        val accepted = orderDispatcher.lastCommandBatch?.accepted ?: if (res is ActionResult.Accepted) 1 else 0
+                        return if (accepted > 0) SmartTouchTapOutcome.ORDER_ISSUED else SmartTouchTapOutcome.ORDER_REJECTED
+                    }
+                    selectionController.selectUnitById(hitUnit.unitId, SelectionMode.REPLACE, position)
+                    return SmartTouchTapOutcome.SELECTED_UNIT
+                }
+                // Own unit hit while own controllable selection active
+                if (orderDispatcher.canBoardOwnTransport(hitUnit) ||
+                    orderDispatcher.hasSelectedTransportForUnit(hitUnit) ||
+                    orderDispatcher.canMaintainOrResumeTarget(hitUnit)
+                ) {
+                    val res = orderDispatcher.commandSmartTarget(position, target = hitUnit, hitBlueprintId = null, append = append)
+                    val accepted = orderDispatcher.lastCommandBatch?.accepted ?: if (res is ActionResult.Accepted) 1 else 0
+                    return if (accepted > 0) SmartTouchTapOutcome.ORDER_ISSUED else SmartTouchTapOutcome.ORDER_REJECTED
+                }
+                if (append) {
+                    selectionController.selectUnitById(hitUnit.unitId, SelectionMode.TOGGLE, position)
+                    return SmartTouchTapOutcome.SELECTED_UNIT
+                }
+                if (sameTypeViewportBounds != null) {
+                    val (tl, br) = sameTypeViewportBounds
+                    selectVisibleSameTypeInBounds(
+                        typeId = hitUnit.typeId,
+                        minX = tl.x,
+                        maxX = br.x,
+                        minY = tl.y,
+                        maxY = br.y,
+                        mode = SelectionMode.REPLACE,
+                    )
+                    return SmartTouchTapOutcome.SELECTED_SAME_TYPE
+                }
+                selectionController.selectUnitById(hitUnit.unitId, SelectionMode.REPLACE, position)
+                return SmartTouchTapOutcome.SELECTED_UNIT
+            }
+            if (hitBp != null) {
+                if (orderDispatcher.selectedExpediteBuilderIds().isNotEmpty()) {
+                    val res = orderDispatcher.commandSmartTarget(position, target = null, hitBlueprintId = hitBp.blueprintId, append = append)
+                    return if (res is ActionResult.Accepted) SmartTouchTapOutcome.ORDER_ISSUED else SmartTouchTapOutcome.ORDER_REJECTED
+                }
+                selectBlueprint(hitBp.blueprintId)
+                return SmartTouchTapOutcome.SELECTED_BLUEPRINT
+            }
+            // Empty ground with own controllable selection
+            if (orderDispatcher.hasMovableSelected() || orderDispatcher.hasRallyCapableFactorySelected()) {
+                val res = orderDispatcher.commandSmartTarget(position, target = null, hitBlueprintId = null, append = append)
+                val accepted = orderDispatcher.lastCommandBatch?.accepted ?: if (res is ActionResult.Accepted) 1 else 0
+                return if (accepted > 0) SmartTouchTapOutcome.ORDER_ISSUED else SmartTouchTapOutcome.ORDER_REJECTED
+            }
+            selectionController.clearSelection()
+            feedback = "No selection"
+            rejectedFeedback = false
+            return SmartTouchTapOutcome.CLEARED_SELECTION
+        }
+
+        // Empty selection or non-controllable (enemy / blueprint / spectator) selection
+        if (hitUnit != null) {
+            selectionController.selectUnitById(hitUnit.unitId, SelectionMode.REPLACE, position)
+            return SmartTouchTapOutcome.SELECTED_UNIT
+        }
+        if (hitBp != null) {
+            selectBlueprint(hitBp.blueprintId)
+            return SmartTouchTapOutcome.SELECTED_BLUEPRINT
+        }
+        if (selectedIds.isNotEmpty() || selectedBlueprintId != null) {
+            selectionController.clearSelection()
+            feedback = "No selection"
+            rejectedFeedback = false
+            return SmartTouchTapOutcome.CLEARED_SELECTION
+        }
+        return SmartTouchTapOutcome.NO_OP
+    }
+
+    /** Long-press (`0.40s`) inspect/re-select override for enemy units, own transports, and pending blueprints. */
+    fun touchLongPressInspect(position: Position, minWorldRadius: Double = 0.0): Boolean {
+        if (!isOpen) return false
+        val hitId = selectionController.unitAt(position, selectionOnly = true, minWorldRadius = minWorldRadius)
+        val hitUnit = hitId?.let { frame.unitsById[it]?.takeIf { u -> u.alive } }
+        if (hitUnit != null) {
+            selectionController.selectUnitById(hitUnit.unitId, SelectionMode.REPLACE, position)
+            return true
+        }
+        val hitBp = blueprintAt(position, minWorldRadius = minWorldRadius)
+        if (hitBp != null) {
+            return selectBlueprint(hitBp.blueprintId)
+        }
+        return false
+    }
+
     fun tap(position: Position) {
-        if (selectionController.unitAt(position, selectionOnly = true) != null) select(position) else move(position)
+        smartTouchTap(position)
     }
 
     fun selectBox(

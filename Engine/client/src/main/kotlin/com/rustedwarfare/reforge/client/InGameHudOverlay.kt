@@ -54,6 +54,9 @@ interface InGameHudCallbacks {
     fun onRemoveSelectedType(typeId: String) {}
     fun onSelectIdleBuilder() {}
     fun onToggleGlobalBuildPanel() {}
+    fun onClearSelection() {}
+    fun onSelectAllCombatUnits() {}
+    fun onFocusBase() {}
     fun onSelectSpectatorPerspective(playerId: String?) {}
     fun onToggleDebug() {}
     fun onCancelQueueSlot(kind: HudQueueKind, slot: HudQueueSlot, slotIndex: Int) {}
@@ -141,6 +144,9 @@ internal class InGameHudOverlay(
     private val btnRate8 = HitActor(onClick = { callbacks.onSelectRate(OfflineRate.OCTUPLE) })
     private val btnDebug = HitActor(onClick = { callbacks.onToggleDebug() })
     private val btnIdleBuilders = HitActor(onClick = { callbacks.onSelectIdleBuilder() })
+    private val btnTouchAllCombat = HitActor(onClick = { callbacks.onSelectAllCombatUnits() })
+    private val btnTouchFocusBase = HitActor(onClick = { callbacks.onFocusBase() })
+    private val btnTouchClearSelection = HitActor(onClick = { callbacks.onClearSelection() })
     private val btnGlobalBuild = HitActor(onClick = { callbacks.onToggleGlobalBuildPanel() })
 
     private var spectatorScoreboardCollapsed: Boolean = false
@@ -284,6 +290,9 @@ internal class InGameHudOverlay(
         addActor(btnRate8)
         addActor(btnDebug)
         addActor(btnIdleBuilders)
+        addActor(btnTouchAllCombat)
+        addActor(btnTouchFocusBase)
+        addActor(btnTouchClearSelection)
         addActor(btnGlobalBuild)
         addActor(btnSpectatorAll)
         btnSpectatorSeats.forEach(::addActor)
@@ -395,17 +404,55 @@ internal class InGameHudOverlay(
             systemBarRect = Rectangle(UiTokens.SCREEN_MARGIN, sysY, cx - UiTokens.SCREEN_MARGIN, SYSTEM_BAR_HEIGHT),
         )
         relayoutSpectatorChrome()
+        val maxBadgeRight = layout.sidebarLeft - 8f
+        var topExtraRightX = cx
         if (hudSnapshot.showIdleBuilderBadge && hudSnapshot.idleBuilderCount > 0 && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
             val badgeW = measureIdleBuilderBadgeWidth(hudSnapshot.idleBuilderCount, lang)
-            val badgeX = cx + 8f
-            val maxBadgeRight = layout.sidebarLeft - 8f
+            val badgeX = topExtraRightX + 8f
             if (badgeX + badgeW <= maxBadgeRight) {
                 btnIdleBuilders.setActiveBounds(badgeX, sysY, badgeW, SYSTEM_BAR_HEIGHT)
+                topExtraRightX = badgeX + badgeW
             } else {
                 btnIdleBuilders.disable()
             }
         } else {
             btnIdleBuilders.disable()
+        }
+
+        val touchMode = touchControlsProvider()
+        if (touchMode && !hudSnapshot.isAllAiSpectator && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
+            val allW = measureSystemCellWidth(UiStrings.get("touch.shortcut.allCombat", lang), bodyFont()).coerceAtLeast(36f)
+            val baseW = measureSystemCellWidth(UiStrings.get("touch.shortcut.base", lang), bodyFont()).coerceAtLeast(36f)
+            val allX = topExtraRightX + 6f
+            if (allX + allW <= maxBadgeRight) {
+                btnTouchAllCombat.setActiveBounds(allX, sysY, allW, SYSTEM_BAR_HEIGHT)
+                topExtraRightX = allX + allW
+            } else {
+                btnTouchAllCombat.disable()
+            }
+            val baseX = topExtraRightX + 6f
+            if (baseX + baseW <= maxBadgeRight) {
+                btnTouchFocusBase.setActiveBounds(baseX, sysY, baseW, SYSTEM_BAR_HEIGHT)
+                topExtraRightX = baseX + baseW
+            } else {
+                btnTouchFocusBase.disable()
+            }
+        } else {
+            btnTouchAllCombat.disable()
+            btnTouchFocusBase.disable()
+        }
+
+        val cardRect = layout.cardRect
+        if (touchMode && hudSnapshot.selectionCard != null && cardRect != null && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
+            val clearSz = 36f
+            btnTouchClearSelection.setActiveBounds(
+                cardRect.x + cardRect.width - clearSz,
+                cardRect.y + cardRect.height - clearSz,
+                clearSz,
+                clearSz,
+            )
+        } else {
+            btnTouchClearSelection.disable()
         }
 
         val bodyH = (layout.minimapRect.y - layout.sidebarBottom).coerceAtLeast(0f)
@@ -573,7 +620,9 @@ internal class InGameHudOverlay(
         sidebarBlocker.touchable = Touchable.disabled
         scrimActor.touchable = Touchable.disabled
         btnMenu.disable(); btnPause.disable()
-        btnRate1.disable(); btnRate2.disable(); btnRate4.disable(); btnRate8.disable(); btnDebug.disable(); btnIdleBuilders.disable(); btnGlobalBuild.disable()
+        btnRate1.disable(); btnRate2.disable(); btnRate4.disable(); btnRate8.disable(); btnDebug.disable()
+        btnIdleBuilders.disable(); btnTouchAllCombat.disable(); btnTouchFocusBase.disable(); btnTouchClearSelection.disable()
+        btnGlobalBuild.disable()
         btnSpectatorAll.disable(); btnSpectatorSeats.forEach { it.disable() }
         btnScoreboardToggle.disable(); btnScoreboardRows.forEach { it.disable() }
         spectatorPerspectiveBarRect.set(0f, 0f, 0f, 0f)
@@ -617,6 +666,12 @@ internal class InGameHudOverlay(
                 cx = badgeX + badgeW
             }
         }
+        if (touchControlsProvider() && !hudSnapshot.isAllAiSpectator && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
+            val allW = measureSystemCellWidth(UiStrings.get("touch.shortcut.allCombat", lang), bodyFont()).coerceAtLeast(36f)
+            if (cx + 6f + allW <= maxRightX) cx += 6f + allW
+            val baseW = measureSystemCellWidth(UiStrings.get("touch.shortcut.base", lang), bodyFont()).coerceAtLeast(36f)
+            if (cx + 6f + baseW <= maxRightX) cx += 6f + baseW
+        }
         return out.set(UiTokens.SCREEN_MARGIN, sysY, cx - UiTokens.SCREEN_MARGIN, SYSTEM_BAR_HEIGHT)
     }
 
@@ -633,6 +688,18 @@ internal class InGameHudOverlay(
         if (btnIdleBuilders.isVisible &&
             stageX >= btnIdleBuilders.x && stageX <= btnIdleBuilders.x + btnIdleBuilders.width &&
             stageY >= btnIdleBuilders.y && stageY <= btnIdleBuilders.y + btnIdleBuilders.height
+        ) {
+            return true
+        }
+        if (btnTouchAllCombat.isVisible &&
+            stageX >= btnTouchAllCombat.x && stageX <= btnTouchAllCombat.x + btnTouchAllCombat.width &&
+            stageY >= btnTouchAllCombat.y && stageY <= btnTouchAllCombat.y + btnTouchAllCombat.height
+        ) {
+            return true
+        }
+        if (btnTouchFocusBase.isVisible &&
+            stageX >= btnTouchFocusBase.x && stageX <= btnTouchFocusBase.x + btnTouchFocusBase.width &&
+            stageY >= btnTouchFocusBase.y && stageY <= btnTouchFocusBase.y + btnTouchFocusBase.height
         ) {
             return true
         }
@@ -684,6 +751,15 @@ internal class InGameHudOverlay(
                 val idleLabel = UiStrings.format("idleBuilders", "N" to snap.idleBuilderCount, language = lang)
                 list += DrawnAction("idle-builder-badge", btnIdleBuilders, idleLabel, enabled = true)
             }
+            if (btnTouchAllCombat.isVisible && btnTouchAllCombat.touchable == Touchable.enabled) {
+                list += DrawnAction("touch-all-combat", btnTouchAllCombat, UiStrings.get("touch.shortcut.allCombat", lang), enabled = true)
+            }
+            if (btnTouchFocusBase.isVisible && btnTouchFocusBase.touchable == Touchable.enabled) {
+                list += DrawnAction("touch-focus-base", btnTouchFocusBase, UiStrings.get("touch.shortcut.base", lang), enabled = true)
+            }
+            if (btnTouchClearSelection.isVisible && btnTouchClearSelection.touchable == Touchable.enabled) {
+                list += DrawnAction("touch-clear-selection", btnTouchClearSelection, UiStrings.get("touch.clearSelection", lang), enabled = true)
+            }
             if (snap.hasAliveBuilder && btnGlobalBuild.isVisible && btnGlobalBuild.touchable == Touchable.enabled) {
                 list += DrawnAction("toggle-global-build", btnGlobalBuild, UiStrings.get("bp.globalBuildTitle", lang), enabled = true)
             }
@@ -734,6 +810,8 @@ internal class InGameHudOverlay(
             isQueueSlotHovered = { idx -> queueSlotActors.getOrNull(idx)?.hovered == true },
             alpha = parentAlpha,
             globalBuildHovered = btnGlobalBuild.hovered,
+            showTouchClearButton = btnTouchClearSelection.isVisible && btnTouchClearSelection.touchable == Touchable.enabled,
+            clearButtonHovered = btnTouchClearSelection.hovered,
         )
         modalRenderer.drawNotices(
             batch = batch,
@@ -765,6 +843,26 @@ internal class InGameHudOverlay(
                     idleCount = snap.idleBuilderCount,
                     language = snap.language,
                     touchControls = touchControlsProvider(),
+                    alpha = parentAlpha,
+                )
+            }
+            if (btnTouchAllCombat.isVisible) {
+                modalRenderer.drawTouchShortcutPill(
+                    batch = batch,
+                    white = white,
+                    actor = btnTouchAllCombat,
+                    hovered = btnTouchAllCombat.hovered,
+                    label = UiStrings.get("touch.shortcut.allCombat", snap.language),
+                    alpha = parentAlpha,
+                )
+            }
+            if (btnTouchFocusBase.isVisible) {
+                modalRenderer.drawTouchShortcutPill(
+                    batch = batch,
+                    white = white,
+                    actor = btnTouchFocusBase,
+                    hovered = btnTouchFocusBase.hovered,
+                    label = UiStrings.get("touch.shortcut.base", snap.language),
                     alpha = parentAlpha,
                 )
             }
@@ -843,6 +941,12 @@ internal class InGameHudOverlay(
     internal fun typeChipActorForTest(index: Int): Actor = typeChipActors[index]
 
     internal fun idleBuilderBadgeActorForTest(): Actor = btnIdleBuilders
+
+    internal fun touchAllCombatActorForTest(): Actor = btnTouchAllCombat
+
+    internal fun touchFocusBaseActorForTest(): Actor = btnTouchFocusBase
+
+    internal fun touchClearSelectionActorForTest(): Actor = btnTouchClearSelection
 
     private class TypeChipActor(
         private val touchControlsProvider: () -> Boolean,

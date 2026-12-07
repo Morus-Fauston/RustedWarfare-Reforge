@@ -18,6 +18,7 @@ internal object UnitSpecialActionProjector {
         attackMoveMode: Boolean,
         patrolMode: Boolean,
         guardMode: Boolean,
+        formationMoveMode: Boolean = false,
     ): List<HudCommonCommandModel> {
         if (!session.canPatrol) return emptyList()
         return buildList {
@@ -39,6 +40,18 @@ internal object UnitSpecialActionProjector {
                         label = UiStrings.get("attackMove", language),
                         hotkey = if (touchControls) "" else "A",
                         active = attackMoveMode,
+                        enabled = true,
+                    ),
+                )
+            }
+            if (touchControls && session.canFormationMove) {
+                add(
+                    HudCommonCommandModel(
+                        id = "choose-formation-move",
+                        iconName = "rw-rally",
+                        label = UiStrings.get("formationMove", language),
+                        hotkey = "",
+                        active = formationMoveMode,
                         enabled = true,
                     ),
                 )

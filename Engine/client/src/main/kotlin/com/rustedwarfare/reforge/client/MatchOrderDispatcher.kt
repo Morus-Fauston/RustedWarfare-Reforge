@@ -747,6 +747,204 @@ internal class MatchOrderDispatcher(
             canMove(unit)
         }
 
+    val canFormationMove: Boolean
+        get() {
+            if (!host.isOpen || host.selectedIds.size < 2) return false
+            var count = 0
+            for (id in host.selectedIds) {
+                val unit = host.frame.unitsById[id] ?: continue
+                if (canMove(unit) && hasCombatWeapon(unit)) {
+                    count++
+                    if (count >= 2) return true
+                }
+            }
+            return false
+        }
+
+    fun hasControllableSelection(): Boolean = host.isOpen && host.selectedIds.any { id ->
+        val unit = host.frame.unitsById[id] ?: return@any false
+        host.isControllable(unit)
+    }
+
+    fun hasMovableSelected(): Boolean = host.isOpen && host.selectedIds.any { id ->
+        val unit = host.frame.unitsById[id] ?: return@any false
+        canMove(unit)
+    }
+
+    fun hasArmedSelected(): Boolean = host.isOpen && host.selectedIds.any { id ->
+        val unit = host.frame.unitsById[id] ?: return@any false
+        host.isControllable(unit) && hasCombatWeapon(unit)
+    }
+
+    fun hasRallyCapableFactorySelected(): Boolean = selectedRallyCapableFactoryIds().isNotEmpty()
+
+    fun canBoardOwnTransport(transport: UnitObservation): Boolean {
+        if (!host.isOpen || transport.transport == null) return false
+        if (transport.unitId in host.selectedIds) return false
+        return host.selectedIds.any { id ->
+            val u = host.frame.unitsById[id] ?: return@any false
+            canMove(u) && host.scenario.unitDefinitions[u.typeId]?.building == null
+        }
+    }
+
+    fun hasSelectedTransportForUnit(target: UnitObservation): Boolean {
+        if (!host.isOpen || target.unitId in host.selectedIds) return false
+        val targetDef = host.scenario.unitDefinitions[target.typeId] ?: return false
+        if (targetDef.building != null || targetDef.movement.type == MovementType.NONE) return false
+        return host.selectedIds.any { id ->
+            val u = host.frame.unitsById[id] ?: return@any false
+            host.isControllable(u) && u.transport != null
+        }
+    }
+
+    fun canMaintainOrResumeTarget(target: UnitObservation): Boolean {
+        if (!host.isOpen || target.unitId in host.selectedIds) return false
+        val hp = target.health
+        val maxHp = target.maxHealth
+        val needsRepairOrBuild = target.constructionProgress < 1f || (hp != null && maxHp != null && hp < maxHp)
+        if (!needsRepairOrBuild) return false
+        if (hasSelectedMaintainer() && maintenanceTarget(target, reclaim = false)) return true
+        if (target.ownerPlayerId == host.localPlayerId && target.constructionProgress < 1f &&
+            hasSelectedConstructor(target.typeId)
+        ) {
+            return true
+        }
+        return false
+    }
+
+    fun selectedExpediteBuilderIds(): List<String> {
+        if (!host.isOpen || host.selectedIds.isEmpty()) return emptyList()
+        return host.selectedIds.sorted().filter { id ->
+            val u = host.frame.unitsById[id] ?: return@filter false
+            host.isControllable(u) && u.carriedBy == null && u.attachment == null &&
+                u.constructionProgress >= 1f && host.scenario.unitDefinitions[u.typeId]?.builder != null
+        }
+    }
+
+    private fun dispatchNonBuilderMoversAndMergeBatch(
+        handledIds: Set<String>,
+        primaryBatch: SelectionCommandBatch?,
+        position: Position,
+        cohortEscort: Boolean,
+        append: Boolean,
+    ) {
+        val nonBuilderMovers = host.selectedIds.filterTo(LinkedHashSet()) { id ->
+            id !in handledIds && host.frame.unitsById[id]?.let(::canMove) == true
+        }
+        if (nonBuilderMovers.isEmpty()) return
+        val group = if (nonBuilderMovers.size > 1) host.requestGroupMove(nonBuilderMovers, position, cohortEscort) else null
+        dispatch(nonBuilderMovers, ::canMove, group) { id ->
+            MoveAction(host.nextActionId(), host.localPlayerId, id, position, host.world, cohortEscort = cohortEscort, append = append)
+        }
+        val moveBatch = lastCommandBatch
+        if (primaryBatch != null && moveBatch != null) {
+            lastCommandBatch = SelectionCommandBatch(
+                members = primaryBatch.members + moveBatch.members,
+                skipped = primaryBatch.skipped + moveBatch.skipped,
+            )
+        } else if (primaryBatch != null) {
+            lastCommandBatch = primaryBatch
+        }
+    }
+
+    fun commandSmartTarget(
+        position: Position,
+        target: UnitObservation?,
+        hitBlueprintId: String?,
+        append: Boolean = false,
+        cohortEscort: Boolean = false,
+    ): ActionResult? {
+        if (target != null && target.ownerPlayerId == host.localPlayerId) {
+            if (canBoardOwnTransport(target)) {
+                return dispatch(
+                    applicable = { u ->
+                        u.unitId != target.unitId && canMove(u) && host.scenario.unitDefinitions[u.typeId]?.building == null
+                    },
+                ) { actor ->
+                    LoadAction(host.nextActionId(), host.localPlayerId, actor, target.unitId, LoadDirection.INTO, host.world, append = append)
+                }
+            }
+            if (hasSelectedTransportForUnit(target)) {
+                return dispatch(
+                    applicable = { u -> host.isControllable(u) && u.transport != null },
+                ) { actor ->
+                    LoadAction(host.nextActionId(), host.localPlayerId, actor, target.unitId, LoadDirection.UP, host.world, append = append)
+                }
+            }
+        }
+        if (target != null && hasSelectedMaintainer() && maintenanceTarget(target, reclaim = false)) {
+            val hp = target.health
+            val maxHp = target.maxHealth
+            if (target.constructionProgress < 1f || (hp != null && maxHp != null && hp < maxHp)) {
+                val repairWorkers = host.selectedIds.filterTo(LinkedHashSet()) { id ->
+                    host.frame.unitsById[id]?.let { canMaintainTarget(it, target, reclaim = false) } == true
+                }
+                if (repairWorkers.isNotEmpty()) {
+                    val res = dispatch(
+                        selectionAtPress = repairWorkers,
+                        applicable = { worker -> canMaintainTarget(worker, target, reclaim = false) },
+                    ) { worker ->
+                        RepairUnitAction(host.nextActionId(), host.localPlayerId, worker, target.unitId, host.world, append = append)
+                    }
+                    dispatchNonBuilderMoversAndMergeBatch(repairWorkers, lastCommandBatch, position, cohortEscort, append)
+                    return res
+                }
+            }
+        }
+        if (target != null && target.ownerPlayerId == host.localPlayerId && target.constructionProgress < 1f &&
+            hasSelectedConstructor(target.typeId)
+        ) {
+            val resumeWorkers = host.selectedIds.filterTo(LinkedHashSet()) { id ->
+                val u = host.frame.unitsById[id] ?: return@filterTo false
+                host.isControllable(u) &&
+                    target.typeId in host.scenario.unitDefinitions.getValue(u.typeId).builder?.buildingTypeIds.orEmpty()
+            }
+            if (resumeWorkers.isNotEmpty()) {
+                val res = dispatch(selectionAtPress = resumeWorkers) { worker ->
+                    ResumeConstructionAction(host.nextActionId(), host.localPlayerId, worker, target.unitId, host.world, append = append)
+                }
+                dispatchNonBuilderMoversAndMergeBatch(resumeWorkers, lastCommandBatch, position, cohortEscort, append)
+                return res
+            }
+        }
+        if (target == null && hitBlueprintId != null && host.selectedIds.isNotEmpty()) {
+            val builderIds = selectedExpediteBuilderIds()
+            if (builderIds.isNotEmpty()) {
+                val expRes = expediteBlueprint(hitBlueprintId, builderIds, append = append)
+                dispatchNonBuilderMoversAndMergeBatch(builderIds.toSet(), null, position, cohortEscort, append)
+                return expRes
+            }
+        }
+        if (target != null && target.ownerPlayerId != host.localPlayerId) {
+            return dispatch { actor ->
+                AttackAction(host.nextActionId(), host.localPlayerId, actor, target.unitId, host.world, append = append)
+            }
+        }
+        val hasMovable = hasMovableSelected()
+        if (!hasMovable && target == null) {
+            val rallyFactories = selectedRallyCapableFactoryIds()
+            if (rallyFactories.isNotEmpty()) {
+                val batchMulti = rallyFactories.size > 1 && !host.evidence.capturesObservations
+                var lastAccepted: ActionResult? = null
+                var lastResult: ActionResult? = null
+                for (fid in rallyFactories) {
+                    val res = host.submitAction(
+                        UnitAction(host.nextActionId(), host.localPlayerId, fid, "setRally", host.world, cancelQueued = false, target = position),
+                        deferPublish = batchMulti,
+                    )
+                    lastResult = res
+                    if (res is ActionResult.Accepted) lastAccepted = res
+                }
+                if (batchMulti) host.publishFrameNow()
+                if (lastAccepted != null) {
+                    host.emitOrderRipple(position, OrderRippleKind.RALLY)
+                }
+                return lastAccepted ?: lastResult
+            }
+        }
+        return move(position, cohortEscort = cohortEscort, append = append)
+    }
+
     val canPatrol: Boolean
         get() = host.isOpen && host.selectedIds.any { id ->
             val unit = host.frame.unitsById[id] ?: return@any false

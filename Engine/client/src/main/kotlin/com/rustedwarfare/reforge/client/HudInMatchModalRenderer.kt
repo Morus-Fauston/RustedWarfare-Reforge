@@ -246,6 +246,23 @@ internal class HudInMatchModalRenderer(
         drawPrimitives.drawTextLeft(batch, bodyFont(), text, tx, actor.y + actor.height * 0.5f, colors.amber, alpha)
     }
 
+    /** Draws a compact touch-only top-bar quick action button (`全军(F2)` / `基地(H)`, `UI-P006-002`). */
+    fun drawTouchShortcutPill(
+        batch: Batch,
+        white: TextureRegion,
+        actor: Actor,
+        hovered: Boolean,
+        label: String,
+        alpha: Float,
+    ) {
+        if (!actor.isVisible || actor.width <= 0f) return
+        val bg = if (hovered) colors.solid else colors.rail
+        val border = if (hovered) colors.value else colors.line
+        drawPrimitives.fillRect(batch, white, actor.x, actor.y, actor.width, actor.height, bg, alpha)
+        drawPrimitives.strokeRect(batch, white, actor.x, actor.y, actor.width, actor.height, border, alpha)
+        drawPrimitives.drawTextCenter(batch, bodyFont(), label, actor.x + actor.width * 0.5f, actor.y + actor.height * 0.5f, colors.text, alpha)
+    }
+
     private fun drawSystemCell(
         batch: Batch,
         white: TextureRegion,

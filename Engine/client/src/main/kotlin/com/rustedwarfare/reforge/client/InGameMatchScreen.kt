@@ -168,6 +168,7 @@ internal class InGameMatchScreen(
         if (actorsInitialized) {
             hudActionPanel.cancelActivePresses(clearPreview = true)
             hudGroupBar.cancelHold()
+            touchLeftControls.cancelActivePresses()
             mapInput.cancelTouchOwnership()
         }
     }
@@ -213,6 +214,7 @@ internal class InGameMatchScreen(
                 if (this@InGameMatchScreen.actorsInitialized) {
                     this@InGameMatchScreen.hudGroupBar.cancelHold()
                     this@InGameMatchScreen.hudActionPanel.cancelActivePresses(clearPreview = false)
+                    this@InGameMatchScreen.touchLeftControls.cancelActivePresses()
                     this@InGameMatchScreen.mapInput.cancelTouchOwnership()
                 }
             }
@@ -279,6 +281,8 @@ internal class InGameMatchScreen(
         private set
     lateinit var cameraJoystickArea: Actor
         private set
+    lateinit var touchLeftControls: TouchHudLeftControls
+        private set
     lateinit var mapInput: SandboxInput
         private set
     private lateinit var commandField: TextField
@@ -297,6 +301,7 @@ internal class InGameMatchScreen(
         val patrolPoints: Int,
         val attackMoveMode: Boolean = false,
         val guardMode: Boolean = false,
+        val formationMoveMode: Boolean = false,
         val reclaimMode: Boolean,
         val repairMode: Boolean,
         val hudMenuOpen: Boolean,
@@ -330,6 +335,7 @@ internal class InGameMatchScreen(
             patrolPoints = if (actorsInitialized) mapInput.patrolPointCount else 0,
             attackMoveMode = if (actorsInitialized) mapInput.attackMoveMode else false,
             guardMode = if (actorsInitialized) mapInput.guardMoveModeForSync else false,
+            formationMoveMode = if (actorsInitialized) mapInput.formationMoveModeForSync else false,
             reclaimMode = if (actorsInitialized) mapInput.reclaimMode else false,
             repairMode = if (actorsInitialized) mapInput.repairMode else false,
             hudMenuOpen = hudMenuOpen,
@@ -480,6 +486,7 @@ internal class InGameMatchScreen(
             onAudioCue = { cue -> uiAudio.play(cue) },
             onOrderAttackCue = { uiAudio.playOrderAttackAlternating() },
             touchOwnership = touchOwnership,
+            touchSettingsProvider = userSettingsProvider,
         )
         hudOverlay = InGameHudOverlay(
             skin = skin,
@@ -596,6 +603,34 @@ internal class InGameMatchScreen(
                     if (mapInput.toggleGlobalBuildPanel()) {
                         onHudDirty()
                     }
+                }
+
+                override fun onClearSelection() {
+                    val active = session ?: return
+                    active.clearSelection()
+                    mapInput.cancel()
+                    uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                    onHudDirty()
+                }
+
+                override fun onSelectAllCombatUnits() {
+                    val active = session ?: return
+                    if (active.selectAllCombatUnits() > 0) {
+                        mapInput.cancel()
+                        uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        onHudDirty()
+                    }
+                }
+
+                override fun onFocusBase() {
+                    val active = session ?: return
+                    val pos = active.findHomeFocusPosition() ?: return
+                    graphics?.projection?.let { map ->
+                        takeOverCamera("home-focus")
+                        map.centerBattlefieldOn(pos)
+                    }
+                    uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                    onHudDirty()
                 }
 
                 override fun onSelectSpectatorPerspective(playerId: String?) {
@@ -785,7 +820,7 @@ internal class InGameMatchScreen(
                 !isHostPaused() && !hudMenuOpen && !inMatchSettingsOpen && !stepClock.isPaused &&
                     mapInput.constructionTypeId == null && !mapInput.reclaimMode &&
                     !mapInput.repairMode && !mapInput.patrolMode && !mapInput.attackMoveMode &&
-                    !mapInput.guardMode && mapInput.groundActionName == null
+                    !mapInput.guardMode && !mapInput.formationMoveMode && mapInput.groundActionName == null
             },
             themeProvider = uiThemeProvider,
         ).also(stage::addActor)
@@ -811,6 +846,18 @@ internal class InGameMatchScreen(
         ).also(stage::addActor)
 
         stage.addActor(settlementOverlay)
+
+        touchLeftControls = TouchHudLeftControls(
+            skin = skin,
+            fontsProvider = fontsProvider,
+            fallbackFontProvider = fallbackFontProvider,
+            themeProvider = uiThemeProvider,
+            touchOwnership = touchOwnership,
+            gesturesProvider = { mapInput.touchGestures },
+            projectionProvider = { graphics?.projection },
+            cameraTakeover = { reason -> takeOverCamera(reason) },
+            onStateMutated = onHudDirty,
+        ).also(stage::addActor)
 
         hudActionPanel = HudActionPanel(
             skin = skin,
@@ -1169,6 +1216,9 @@ internal class InGameMatchScreen(
                 mapInput.refreshDragOverlayAfterCameraChange()
             }
         }
+        if (actorsInitialized && touchControls && !paused && !hudMenuOpen && !inMatchSettingsOpen && !stepClock.isPaused) {
+            mapInput.tickTouchGestures(Gdx.graphics.deltaTime)
+        }
         val altHeld = Gdx.input != null &&
             (Gdx.input.isKeyPressed(Input.Keys.ALT_LEFT) || Gdx.input.isKeyPressed(Input.Keys.ALT_RIGHT))
         val alwaysShowHealthBars = altHeld ||
@@ -1247,6 +1297,27 @@ internal class InGameMatchScreen(
                 shapes.line(tx, ty, sx, sy)
                 shapes.color = Color.GREEN
                 shapes.circle(sx, sy, 7f)
+            }
+            if (actorsInitialized && touchControls) {
+                mapInput.touchLongPressRing?.let { ring ->
+                    val themeColors = uiThemeProvider.currentTheme().colors
+                    shapes.color = if (ring.isBoxCharge) themeColors.value else themeColors.amber
+                    val r = 16f + 10f * ring.progress
+                    val cx = ring.uiCenter.x.toFloat()
+                    val cy = ring.uiCenter.y.toFloat()
+                    val segments = 24
+                    val drawn = (segments * ring.progress).toInt().coerceAtLeast(1)
+                    var prevX = cx + r
+                    var prevY = cy
+                    for (i in 1..drawn) {
+                        val angle = (i.toDouble() / segments) * Math.PI * 2.0
+                        val nx = cx + (kotlin.math.cos(angle) * r).toFloat()
+                        val ny = cy + (kotlin.math.sin(angle) * r).toFloat()
+                        shapes.line(prevX, prevY, nx, ny)
+                        prevX = nx
+                        prevY = ny
+                    }
+                }
             }
             shapes.end()
             g.drawFlameEffects(shapes, current.frame)
@@ -1352,6 +1423,8 @@ internal class InGameMatchScreen(
             mapInput = mapInput,
             settingsActor = settingsActor,
             onCloseCommandConsole = ::closeCommandConsole,
+            touchLeftControls = touchLeftControls,
+            userSettings = userSettingsProvider(),
         )
     }
 
@@ -1367,6 +1440,7 @@ internal class InGameMatchScreen(
         if (current != null) {
             entries += hudActionPanel.drawnActions()
             entries += hudGroupBar.drawnActions()
+            entries += touchLeftControls.drawnActions()
             entries += settlementOverlay.drawnActions()
         }
         return entries
@@ -1377,6 +1451,7 @@ internal class InGameMatchScreen(
         for (da in hudOverlay.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in hudActionPanel.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in hudGroupBar.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
+        for (da in touchLeftControls.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in settlementOverlay.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
     }
 
@@ -1660,6 +1735,7 @@ internal class InGameMatchScreen(
         if (actorsInitialized) {
             hudGroupBar.cancelHold()
             hudActionPanel.cancelActivePresses()
+            touchLeftControls.cancelActivePresses()
             mapInput.cancel()
         }
     }
@@ -1810,6 +1886,7 @@ internal class InGameMatchScreen(
         if (hudOverlay.containsHudPoint(point.x, point.y)) return false
         if (hudActionPanel.containsPoint(point.x, point.y) || hudActionPanel.isPointInTouchPreviewCard(point.x, point.y)) return false
         if (hudGroupBar.containsPoint(point.x, point.y)) return false
+        if (touchLeftControls.containsPoint(point.x, point.y)) return false
         if (hudConsole.containsPoint(point.x, point.y)) return false
         if (messageFeedOverlay.hit(point.x, point.y, true) != null) return false
         if (settlementOverlay.hit(point.x, point.y, true) != null) return false

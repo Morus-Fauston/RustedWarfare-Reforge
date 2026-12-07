@@ -44,6 +44,8 @@ internal class HudSidebarRenderer(
         isQueueSlotHovered: (Int) -> Boolean,
         alpha: Float,
         globalBuildHovered: Boolean = false,
+        showTouchClearButton: Boolean = false,
+        clearButtonHovered: Boolean = false,
     ) {
         val railH = (layout.sidebarTop - layout.sidebarBottom).coerceAtLeast(0f)
         if (railH <= 0f) return
@@ -151,7 +153,7 @@ internal class HudSidebarRenderer(
         val cardRect = layout.cardRect
         if (card != null && cardRect != null) {
             drawPrimitives.fillRect(batch, white, layout.sidebarLeft + 1f, cardRect.y + cardRect.height, layout.sidebarWidth - 1f, 1f, colors.hair, alpha)
-            drawSelectionCard(batch, white, card, cardRect, snap.language, alpha)
+            drawSelectionCard(batch, white, card, cardRect, snap.language, alpha, showTouchClearButton, clearButtonHovered)
         }
 
         val cargo = snap.cargoSection
@@ -333,6 +335,8 @@ internal class HudSidebarRenderer(
         rect: Rectangle,
         lang: UiLanguage,
         alpha: Float,
+        showTouchClearButton: Boolean = false,
+        clearButtonHovered: Boolean = false,
     ) {
         val leftPad = if (card.isEnemyOrNeutral) 14f else UiTokens.SIDEBAR_PAD_H
         if (card.isEnemyOrNeutral) {
@@ -359,13 +363,28 @@ internal class HudSidebarRenderer(
         }
 
         val rightEdge = rect.x + rect.width - UiTokens.SIDEBAR_PAD_H
+        val headerRightEdge = if (showTouchClearButton) {
+            val btnSz = 36f
+            val bx = rect.x + rect.width - btnSz
+            val by = rect.y + rect.height - btnSz
+            val visSz = 26f
+            val vx = bx + (btnSz - visSz) * 0.5f
+            val vy = by + (btnSz - visSz) * 0.5f
+            val bg = if (clearButtonHovered) colors.cellHover else colors.well
+            drawPrimitives.fillRect(batch, white, vx, vy, visSz, visSz, bg, alpha)
+            drawPrimitives.strokeRect(batch, white, vx, vy, visSz, visSz, colors.line, alpha)
+            drawPrimitives.drawTextCenter(batch, titleFont(), "×", vx + visSz * 0.5f, vy + visSz * 0.5f + 0.5f, colors.text, alpha)
+            bx - 4f
+        } else {
+            rightEdge
+        }
         val countFont = if (card.countText.startsWith("×")) countMonoFont() else smallFont()
         glyphLayout.setText(countFont, card.countText)
         val countW = glyphLayout.width
-        drawPrimitives.drawTextRight(batch, countFont, card.countText, rightEdge, topY - 8f, colors.dim, alpha)
+        drawPrimitives.drawTextRight(batch, countFont, card.countText, headerRightEdge, topY - 8f, colors.dim, alpha)
 
         val textX = iconX + iconSize + 9f
-        val availNameW = (rightEdge - countW - 6f - textX).coerceAtLeast(40f)
+        val availNameW = (headerRightEdge - countW - 6f - textX).coerceAtLeast(40f)
         val nameToDraw = drawPrimitives.ellipsize(titleFont(), card.displayName, availNameW)
         val nameCenterY = if (card.subtitleText != null) iconY + iconSize * 0.68f else iconY + iconSize * 0.5f
         drawPrimitives.drawTextLeft(batch, titleFont(), nameToDraw, textX, nameCenterY, colors.text, alpha)
@@ -376,7 +395,7 @@ internal class HudSidebarRenderer(
                 card.subtitleIsIncome -> colors.value
                 else -> colors.dim
             }
-            val availSubW = (rightEdge - textX).coerceAtLeast(40f)
+            val availSubW = (headerRightEdge - textX).coerceAtLeast(40f)
             val subDraw = drawPrimitives.ellipsize(smallFont(), sub, availSubW)
             drawPrimitives.drawTextLeft(batch, smallFont(), subDraw, textX, iconY + iconSize * 0.25f, subColor, alpha)
         }

@@ -275,6 +275,7 @@ object HudActionProjection {
         language: UiLanguage = UiStrings.currentLanguage,
         attackMoveMode: Boolean = false,
         guardMode: Boolean = false,
+        formationMoveMode: Boolean = false,
         globalBuildPanelOpen: Boolean = false,
         blueprintRebuildMode: Boolean = false,
         blueprintCancelAreaMode: Boolean = false,
@@ -466,6 +467,7 @@ object HudActionProjection {
             attackMoveMode = attackMoveMode,
             patrolMode = patrolMode,
             guardMode = guardMode,
+            formationMoveMode = formationMoveMode,
         )
         val showCommon = commonCommands.isNotEmpty()
 
@@ -568,6 +570,7 @@ object HudActionProjection {
         language: UiLanguage = UiStrings.currentLanguage,
         attackMoveMode: Boolean = false,
         guardMode: Boolean = false,
+        formationMoveMode: Boolean = false,
         globalBlueprintDesiredTypeId: String? = null,
         blueprintForceBaseTier: Boolean = false,
         blueprintCopyMode: Boolean = false,
@@ -589,6 +592,7 @@ object HudActionProjection {
         language = language,
         attackMoveMode = attackMoveMode,
         guardMode = guardMode,
+        formationMoveMode = formationMoveMode,
         globalBlueprintDesiredTypeId = globalBlueprintDesiredTypeId,
         blueprintForceBaseTier = blueprintForceBaseTier,
         blueprintCopyMode = blueprintCopyMode,

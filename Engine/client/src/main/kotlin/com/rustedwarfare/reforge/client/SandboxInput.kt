@@ -54,6 +54,12 @@ internal sealed interface TargetSelectionState {
         val members: Set<String>,
     ) : TargetSelectionState
 
+    data class FormationMove(
+        val session: SandboxSession,
+        val revision: Long,
+        val members: Set<String>,
+    ) : TargetSelectionState
+
     data class Patrol(
         val session: SandboxSession,
         val revision: Long,
@@ -148,8 +154,15 @@ class SandboxInput(
     private val cameraActive: () -> Boolean = active,
     private val onPartialShortFunds: () -> Unit = {},
     internal val touchOwnership: TouchPointerOwnership = TouchPointerOwnership(clockMillis),
+    private val touchSettingsProvider: () -> UserSettings = { UserSettings() },
 ) : InputAdapter() {
     private val touchControls: Boolean get() = touchControlsProvider()
+    internal val touchGestures: TouchBattlefieldGestureController =
+        TouchBattlefieldGestureController(touchOwnership, touchSettingsProvider, clockMillis)
+    private var lastTouchQueueSelectionRev: Long = -1L
+    private var lastTouchOwnTypeId: String? = null
+    private var lastTouchOwnMillis: Long = -1L
+    private var lastTouchOwnUi: Position? = null
     private var gesture: MapGesture? = null
     private var ownerButton: Int? = null
     private var ownerPointer: Int? = null
@@ -174,7 +187,7 @@ class SandboxInput(
         val kind: TacticalPressKind,
         val wardIdAtPress: String?,
     )
-    private enum class TacticalPressKind { ATTACK_MOVE, GUARD, ATTACK_TARGET }
+    private enum class TacticalPressKind { ATTACK_MOVE, GUARD, ATTACK_TARGET, FORMATION_MOVE }
     private var tacticalPress: TacticalTargetPress? = null
 
     private data class CommandPress(
@@ -276,6 +289,11 @@ class SandboxInput(
                     exitCurrentTargetState()
                 }
             }
+            is TargetSelectionState.FormationMove -> {
+                if (!active() || current !== st.session || current.canFormationMove != true) {
+                    exitCurrentTargetState()
+                }
+            }
             is TargetSelectionState.Patrol -> {
                 if (!active() || current !== st.session || !current.isOpen) {
                     exitCurrentTargetState()
@@ -354,6 +372,7 @@ class SandboxInput(
             is TargetSelectionState.AttackTarget -> evidence.record("attack-target-mode") { mapOf("active" to false) }
             is TargetSelectionState.AttackMove -> evidence.record("attack-move-mode") { mapOf("active" to false) }
             is TargetSelectionState.Guard -> evidence.record("guard-mode") { mapOf("active" to false) }
+            is TargetSelectionState.FormationMove -> evidence.record("formation-move-mode") { mapOf("active" to false) }
             is TargetSelectionState.Patrol -> evidence.record("patrol-mode") { mapOf("active" to false, "pointCount" to prev.pointCount) }
             is TargetSelectionState.Maintenance -> evidence.record(if (prev.repair) "repair-mode" else "reclaim-mode") { mapOf("active" to false) }
             is TargetSelectionState.GroundAction -> evidence.record("ground-action-mode") { mapOf("active" to false, "actionName" to prev.name) }
@@ -407,8 +426,14 @@ class SandboxInput(
     val guardMode: Boolean
         get() = reconciledState() is TargetSelectionState.Guard
 
+    val formationMoveMode: Boolean
+        get() = reconciledState() is TargetSelectionState.FormationMove
+
     internal val guardMoveModeForSync: Boolean
         get() = (targetState as? TargetSelectionState.Guard) != null
+
+    internal val formationMoveModeForSync: Boolean
+        get() = (targetState as? TargetSelectionState.FormationMove) != null
 
     internal val sandboxPick: SandboxPick?
         get() = (reconciledState() as? TargetSelectionState.SandboxPickMode)?.mode
@@ -504,7 +529,52 @@ class SandboxInput(
         }
 
     val box: Pair<Position, Position>?
-        get() = gesture?.box.takeIf { sandboxPress == null && tacticalPress == null && blueprintAreaPress == null && altRightPress == null }
+        get() = touchGestures.activeSelectionBox()
+            ?: gesture?.box.takeIf { sandboxPress == null && tacticalPress == null && blueprintAreaPress == null && altRightPress == null }
+
+    internal val touchLongPressRing: TouchLongPressRingOverlay?
+        get() = if (touchControls) touchGestures.longPressRingOverlay() else null
+
+    /** Advances touch long-press timers and auto-resets locked `队列` modifier on selection changes. */
+    fun tickTouchGestures(deltaSeconds: Float) {
+        if (!touchControls) return
+        val current = session()
+        if (current != null && current.isOpen) {
+            reconcileTouchQueueOnSelectionChange(current)
+            val map = projection()
+            val minWorldRadius = if (map != null) {
+                TouchBattlefieldGestureController.TOUCH_TAP_SLOP_REF / map.scale.coerceAtLeast(1e-4)
+            } else {
+                0.0
+            }
+            if (touchGestures.tick(deltaSeconds) { world -> current.touchLongPressInspect(world, minWorldRadius) }) {
+                onAudioCue(ClientUiSoundCue.UI_CLICK)
+                reconcileTouchQueueOnSelectionChange(current)
+                changed()
+            }
+        } else {
+            touchGestures.onSelectionChanged(hasControllableSelection = false)
+        }
+    }
+
+    internal fun reconcileTouchQueueOnSelectionChange(current: SandboxSession?) {
+        if (current == null || !current.isOpen) {
+            lastTouchQueueSelectionRev = -1L
+            touchGestures.onSelectionChanged(hasControllableSelection = false)
+            return
+        }
+        val rev = current.selectionRevision
+        val controllable = current.hasControllableSelection()
+        if (!controllable) {
+            lastTouchQueueSelectionRev = rev
+            touchGestures.onSelectionChanged(hasControllableSelection = false)
+        } else if (lastTouchQueueSelectionRev != -1L && rev != lastTouchQueueSelectionRev) {
+            lastTouchQueueSelectionRev = rev
+            touchGestures.onSelectionChanged(hasControllableSelection = true)
+        } else {
+            lastTouchQueueSelectionRev = rev
+        }
+    }
 
     internal fun beginSandboxPick(mode: SandboxPick): Boolean {
         val current = session() ?: return false
@@ -532,7 +602,8 @@ class SandboxInput(
     private fun control() = pressed(Input.Keys.CONTROL_LEFT) || pressed(Input.Keys.CONTROL_RIGHT) ||
         Input.Keys.CONTROL_LEFT in heldModifiers || Input.Keys.CONTROL_RIGHT in heldModifiers
     internal fun shift() = pressed(Input.Keys.SHIFT_LEFT) || pressed(Input.Keys.SHIFT_RIGHT) ||
-        Input.Keys.SHIFT_LEFT in heldModifiers || Input.Keys.SHIFT_RIGHT in heldModifiers
+        Input.Keys.SHIFT_LEFT in heldModifiers || Input.Keys.SHIFT_RIGHT in heldModifiers ||
+        (touchControls && touchGestures.queueActive)
     internal fun alt() = pressed(Input.Keys.ALT_LEFT) || pressed(Input.Keys.ALT_RIGHT) ||
         Input.Keys.ALT_LEFT in heldModifiers || Input.Keys.ALT_RIGHT in heldModifiers
     private fun mode() = when {
@@ -596,6 +667,19 @@ class SandboxInput(
                 changed()
                 accepted > 0
             }
+            is TargetSelectionState.FormationMove -> {
+                val res = current.move(worldTarget, cohortEscort = true, append = append)
+                val accepted = current.lastCommandBatch?.accepted ?: if (res is ActionResult.Accepted) 1 else 0
+                if (accepted > 0) {
+                    if (touchControls && touchGestures.queueActive) touchGestures.markQueueConsumed()
+                    onAudioCue(ClientUiSoundCue.ORDER_MOVE)
+                    exitCurrentTargetState()
+                } else {
+                    onAudioCue(ClientUiSoundCue.UI_ERROR)
+                }
+                changed()
+                accepted > 0
+            }
             else -> {
                 if (st !== TargetSelectionState.Idle) exitCurrentTargetState()
                 val res = current.move(worldTarget, cohortEscort = escort, append = append)
@@ -646,7 +730,15 @@ class SandboxInput(
                 BattlefieldClaimResult.REJECTED_OWNED_BY_OTHER,
                 BattlefieldClaimResult.IGNORED_EXTRA_FINGER -> return false
                 BattlefieldClaimResult.DUAL_ENTERED -> {
+                    val cur = session()
+                    val mapNow = projection()
+                    val curState = reconciledState()
                     cancelGesture()
+                    if (cur != null && mapNow != null &&
+                        (curState === TargetSelectionState.Idle || touchSettingsProvider().touchControlPreset == TouchControlPreset.MODERN)
+                    ) {
+                        touchGestures.beginDual(mapNow, uiPoint, cur.selectedIds.toSet())
+                    }
                     changed()
                     return true
                 }
@@ -862,6 +954,23 @@ class SandboxInput(
                 changed()
                 return true
             }
+            is TargetSelectionState.FormationMove -> if (button == Input.Buttons.LEFT) {
+                tacticalPress = TacticalTargetPress(
+                    session = current,
+                    revision = current.selectionRevision,
+                    members = current.selectedIds.toSet(),
+                    modeRevision = modeRevision,
+                    append = append,
+                    cohortEscort = true,
+                    kind = TacticalPressKind.FORMATION_MOVE,
+                    wardIdAtPress = null,
+                )
+                gesture = MapGesture(map).also { check(it.begin(ui.x, ui.y, MapButton.SELECT, SelectionMode.REPLACE, emptySet())) }
+                ownerButton = button
+                ownerPointer = pointer
+                changed()
+                return true
+            }
             is TargetSelectionState.Patrol -> if (button == Input.Buttons.LEFT) {
                 patrolPress = PatrolPress(current.selectedIds.toSet(), st.pointCount > 0 || append, cohortEscort = alt())
                 ownerButton = button
@@ -908,10 +1017,31 @@ class SandboxInput(
         }
 
         if (touchControls) {
-            if (button == Input.Buttons.LEFT && touchOwnership.isSingleTapSuppressed()) {
+            if (button == Input.Buttons.LEFT) {
+                val minWorldRadius = TouchBattlefieldGestureController.TOUCH_TAP_SLOP_REF / map.scale.coerceAtLeast(1e-4)
+                val hitId = current.touchUnitAt(world, minWorldRadius)
+                val hitUnit = hitId?.let { current.unitById(it)?.takeIf { u -> u.alive } }
+                val hitBp = if (hitUnit == null) current.blueprintAt(world, minWorldRadius) else null
+                val startedOnEmptyGround = hitUnit == null && hitBp == null
+                val hasInspectableTarget = current.hasControllableSelection() &&
+                    (hitBp != null || (hitUnit != null && current.isTouchInspectableCommandTarget(hitUnit)))
+                touchGestures.beginSingleIdle(
+                    pointerId = pointer,
+                    screenX = screenX,
+                    screenY = screenY,
+                    ui = ui,
+                    world = world,
+                    startedOnEmptyGround = startedOnEmptyGround,
+                    hasInspectableTarget = hasInspectableTarget,
+                    selectionAtStart = current.selectedIds.toSet(),
+                )
+                ownerButton = button
+                ownerPointer = pointer
+                pointerPosition = ui
+                changed()
                 return true
             }
-            if (button == Input.Buttons.LEFT) current.tap(world) else current.command(world)
+            current.command(world)
             changed()
             return true
         }
@@ -934,11 +1064,26 @@ class SandboxInput(
     }
 
     override fun touchDragged(screenX: Int, screenY: Int, pointer: Int): Boolean {
-        if (touchControls && touchOwnership.isDualBattlefieldActive) {
-            return touchOwnership.updateBattlefield(pointer, screenX, screenY)
-        }
         if (touchControls) {
-            touchOwnership.updateBattlefield(pointer, screenX, screenY)
+            val updated = touchOwnership.updateBattlefield(pointer, screenX, screenY)
+            if (touchOwnership.isDualBattlefieldActive) {
+                if (!updated) return false
+                val ui = uiPoint(screenX, screenY)
+                val map = projection()
+                if (ui != null && map != null && touchGestures.dragDual(pointer, ui, map, cameraTakeover)) {
+                    changed()
+                }
+                return true
+            }
+            if (updated && touchGestures.hasActiveSingleOrDual && ownerPointer == pointer) {
+                val ui = uiPoint(screenX, screenY) ?: return true
+                val map = projection() ?: return true
+                pointerPosition = ui
+                if (touchGestures.dragSingleIdle(pointer, ui, map, cameraTakeover)) {
+                    changed()
+                }
+                return true
+            }
         }
         if (ownerPointer != pointer || ownerButton == null) return false
         val panAllowed = ownerButton == Input.Buttons.MIDDLE && cameraActive() && !editing() && !touchControls
@@ -990,6 +1135,57 @@ class SandboxInput(
         if (touchControls && button == Input.Buttons.LEFT) {
             val bfRelease = touchOwnership.releaseBattlefield(pointer)
             if (bfRelease.released && bfRelease.wasDualActive) {
+                val current = session()
+                touchGestures.releaseDual(pointer, bfRelease.remainingCount) { start, end, mode, selAtStart ->
+                    if (current != null && current.isOpen) {
+                        if (globalBuildPanelOpen) {
+                            globalBuildPanelOpen = false
+                            modeRevision++
+                        }
+                        current.selectBox(start, end, mode, selAtStart)
+                        if (mode == SelectionMode.ADD) {
+                            lastTouchQueueSelectionRev = current.selectionRevision
+                        } else {
+                            reconcileTouchQueueOnSelectionChange(current)
+                        }
+                        onAudioCue(ClientUiSoundCue.UI_CLICK)
+                    }
+                }
+                if (bfRelease.remainingCount <= 0) {
+                    cancelGesture()
+                }
+                changed()
+                return true
+            }
+            if (bfRelease.released && touchGestures.hasActiveSingleOrDual && ownerPointer == pointer) {
+                val current = session()
+                val map = projection()
+                val ui = uiPoint(screenX, screenY) ?: pointerPosition
+                if (active() && current != null && current.isOpen && map != null && ui != null) {
+                    touchGestures.releaseSingleIdle(
+                        pointerId = pointer,
+                        screenX = screenX,
+                        screenY = screenY,
+                        ui = ui,
+                        map = map,
+                        onCommitBox = { start, end, mode, selAtStart ->
+                            if (globalBuildPanelOpen) {
+                                globalBuildPanelOpen = false
+                                modeRevision++
+                            }
+                            current.selectBox(start, end, mode, selAtStart)
+                            if (mode == SelectionMode.ADD) {
+                                lastTouchQueueSelectionRev = current.selectionRevision
+                            } else {
+                                reconcileTouchQueueOnSelectionChange(current)
+                            }
+                            onAudioCue(ClientUiSoundCue.UI_CLICK)
+                        },
+                        onSmartTap = { tapWorld, sx, sy, qActive ->
+                            handleTouchSmartTap(current, map, tapWorld, ui, sx, sy, qActive)
+                        },
+                    )
+                }
                 cancelGesture()
                 changed()
                 return true
@@ -1292,6 +1488,7 @@ class SandboxInput(
                         TacticalPressKind.GUARD -> guardMode && current.canGuard
                         TacticalPressKind.ATTACK_MOVE -> attackMoveMode && current.canAttackMove
                         TacticalPressKind.ATTACK_TARGET -> attackTargetMode && current.selectedIds.isNotEmpty()
+                        TacticalPressKind.FORMATION_MOVE -> formationMoveMode && current.canFormationMove
                     }
             }
             if (point != null) {
@@ -1306,6 +1503,7 @@ class SandboxInput(
                             }
                             val acceptedCount = current.lastCommandBatch?.accepted ?: if (res is ActionResult.Accepted) 1 else 0
                             if (acceptedCount > 0) {
+                                if (touchControls && press.append) touchGestures.markQueueConsumed()
                                 onAudioCue(ClientUiSoundCue.ORDER_MOVE)
                                 if (!press.append) exitCurrentTargetState()
                             } else {
@@ -1317,8 +1515,20 @@ class SandboxInput(
                         val res = current.attackMove(point, append = press.append, cohortEscort = press.cohortEscort, members = press.members)
                         val acceptedCount = current.lastCommandBatch?.accepted ?: if (res is ActionResult.Accepted) 1 else 0
                         if (acceptedCount > 0) {
+                            if (touchControls && press.append) touchGestures.markQueueConsumed()
                             onAudioCue(ClientUiSoundCue.ORDER_ATTACK_ALT)
                             if (!press.append) exitCurrentTargetState()
+                        } else {
+                            onAudioCue(ClientUiSoundCue.UI_ERROR)
+                        }
+                    }
+                    TacticalPressKind.FORMATION_MOVE -> {
+                        val res = current.move(point, cohortEscort = true, append = press.append)
+                        val acceptedCount = current.lastCommandBatch?.accepted ?: if (res is ActionResult.Accepted) 1 else 0
+                        if (acceptedCount > 0) {
+                            if (touchControls && press.append) touchGestures.markQueueConsumed()
+                            onAudioCue(ClientUiSoundCue.ORDER_MOVE)
+                            exitCurrentTargetState()
                         } else {
                             onAudioCue(ClientUiSoundCue.UI_ERROR)
                         }
@@ -1407,6 +1617,106 @@ class SandboxInput(
         }
         evidence.record("map-release") { mapOf("button" to button, "intent" to intent?.javaClass?.simpleName, "selectedIds" to current.selectedIds.toList()) }
         cancelGesture(); changed(); return true
+    }
+
+    private fun handleTouchSmartTap(
+        current: SandboxSession,
+        map: MapProjection,
+        worldPos: Position,
+        uiPos: Position,
+        screenX: Int,
+        screenY: Int,
+        queueActive: Boolean,
+    ) {
+        if (!battlefieldAt(screenX, screenY)) return
+        val now = clockMillis()
+        val minWorldRadius = TouchBattlefieldGestureController.TOUCH_TAP_SLOP_REF / map.scale.coerceAtLeast(1e-4)
+        val hitId = current.touchUnitAt(worldPos, minWorldRadius)
+        val hitOwnUnit = hitId?.let { id ->
+            current.unitById(id)?.takeIf { it.alive && it.ownerPlayerId == current.localPlayerId }
+        }
+        val prevUi = lastTouchOwnUi
+        val isDoubleTapSameType = hitOwnUnit != null && !queueActive &&
+            lastTouchOwnMillis >= 0L && (now - lastTouchOwnMillis) in 0L..DOUBLE_CLICK_WINDOW_MS &&
+            hitOwnUnit.typeId == lastTouchOwnTypeId &&
+            prevUi != null &&
+            hypot(uiPos.x - prevUi.x, uiPos.y - prevUi.y) <= TouchBattlefieldGestureController.TOUCH_DOUBLE_TAP_SLOP_REF
+
+        val viewportBounds: Pair<Position, Position>? = if (isDoubleTapSameType) {
+            val bfRight = map.mapArea.left + (map.mapArea.width - map.sidebarRightInset.coerceAtLeast(0.0)).coerceAtLeast(1.0)
+            val topLeft = map.clippedWorld(map.mapArea.left, map.mapArea.bottom + map.mapArea.height)
+            val bottomRight = map.clippedWorld(bfRight, map.mapArea.bottom)
+            if (topLeft != null && bottomRight != null) topLeft to bottomRight else null
+        } else null
+
+        if (globalBuildPanelOpen && (hitId != null || current.blueprintAt(worldPos, minWorldRadius) != null)) {
+            globalBuildPanelOpen = false
+            modeRevision++
+        }
+
+        val outcome = current.smartTouchTap(
+            position = worldPos,
+            append = queueActive,
+            minWorldRadius = minWorldRadius,
+            sameTypeViewportBounds = viewportBounds,
+        )
+        when (outcome) {
+            SmartTouchTapOutcome.ATTACK_ORDERED -> {
+                lastTouchOwnMillis = -1L
+                lastTouchOwnTypeId = null
+                lastTouchOwnUi = null
+                onOrderAttackCue()
+            }
+            SmartTouchTapOutcome.ORDER_ISSUED -> {
+                lastTouchOwnMillis = -1L
+                lastTouchOwnTypeId = null
+                lastTouchOwnUi = null
+                onAudioCue(ClientUiSoundCue.ORDER_MOVE)
+            }
+            SmartTouchTapOutcome.ORDER_REJECTED -> {
+                lastTouchOwnMillis = -1L
+                lastTouchOwnTypeId = null
+                lastTouchOwnUi = null
+                onAudioCue(ClientUiSoundCue.UI_ERROR)
+            }
+            SmartTouchTapOutcome.SELECTED_SAME_TYPE -> {
+                lastTouchOwnMillis = -1L
+                lastTouchOwnTypeId = null
+                lastTouchOwnUi = null
+                onAudioCue(ClientUiSoundCue.UI_CLICK)
+            }
+            SmartTouchTapOutcome.SELECTED_UNIT -> {
+                if (hitOwnUnit != null && !queueActive) {
+                    lastTouchOwnTypeId = hitOwnUnit.typeId
+                    lastTouchOwnMillis = now
+                    lastTouchOwnUi = uiPos
+                } else {
+                    lastTouchOwnMillis = -1L
+                    lastTouchOwnTypeId = null
+                    lastTouchOwnUi = null
+                }
+                onAudioCue(ClientUiSoundCue.UI_CLICK)
+            }
+            SmartTouchTapOutcome.SELECTED_BLUEPRINT,
+            SmartTouchTapOutcome.CLEARED_SELECTION,
+            -> {
+                lastTouchOwnMillis = -1L
+                lastTouchOwnTypeId = null
+                lastTouchOwnUi = null
+                onAudioCue(ClientUiSoundCue.UI_CLICK)
+            }
+            SmartTouchTapOutcome.NO_OP -> {
+                lastTouchOwnMillis = -1L
+                lastTouchOwnTypeId = null
+                lastTouchOwnUi = null
+            }
+        }
+        if (queueActive && outcome == SmartTouchTapOutcome.SELECTED_UNIT && current.hasControllableSelection()) {
+            // Keep locked queue active across one-handed TOGGLE selection adjustments while controllable units remain
+            lastTouchQueueSelectionRev = current.selectionRevision
+        } else {
+            reconcileTouchQueueOnSelectionChange(current)
+        }
     }
 
     private fun handleSelectionClick(
@@ -1822,6 +2132,15 @@ class SandboxInput(
         return true
     }
 
+    fun beginFormationMove(): Boolean {
+        val current = session() ?: return false
+        if (!active() || editing() || !current.canFormationMove) return false
+        enterTargetState(TargetSelectionState.FormationMove(current, current.selectionRevision, current.selectedIds.toSet()))
+        evidence.record("formation-move-mode") { mapOf("active" to true) }
+        changed()
+        return true
+    }
+
     fun beginPatrol(): Boolean {
         val current = session() ?: return false
         if (!active() || editing() || !current.canPatrol) return false
@@ -1889,6 +2208,12 @@ class SandboxInput(
 
     fun cancelGuard() {
         if (!guardMode) return
+        exitCurrentTargetState()
+        changed()
+    }
+
+    fun cancelFormationMove() {
+        if (!formationMoveMode) return
         exitCurrentTargetState()
         changed()
     }
@@ -2067,6 +2392,7 @@ class SandboxInput(
     }
 
     override fun touchCancelled(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
+        touchGestures.clearAll()
         touchOwnership.clearAll()
         cancelGesture()
         changed()
@@ -2074,11 +2400,13 @@ class SandboxInput(
     }
 
     fun cancelTouchOwnership() {
+        touchGestures.clearAll()
         touchOwnership.clearAll()
         cancelGesture()
     }
 
     private fun cancelGesture() {
+        touchGestures.cancelBattlefieldGesturesOnly()
         gesture?.cancel()
         gesture = null
         patrolPress = null
@@ -2100,6 +2428,7 @@ class SandboxInput(
     }
 
     fun cancel() {
+        touchGestures.clearAll()
         touchOwnership.clearAll()
         exitCurrentTargetState()
         if (globalBuildPanelOpen) {

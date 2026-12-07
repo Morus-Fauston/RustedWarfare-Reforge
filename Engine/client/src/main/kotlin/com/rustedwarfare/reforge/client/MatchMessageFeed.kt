@@ -554,6 +554,7 @@ internal class MatchMessageFeedOverlay(
     private data class FeedLayoutKey(
         val stageWidth: Float,
         val stageHeight: Float,
+        val leftClearanceX: Float,
         val bottomClearanceY: Float,
         val sidebarLeftX: Float,
         val visible: Boolean,
@@ -569,9 +570,10 @@ internal class MatchMessageFeedOverlay(
         sidebarLeftX: Float,
         visible: Boolean,
         lang: UiLanguage = UiStrings.currentLanguage,
+        leftClearanceX: Float = 12f,
     ) {
         val sig = if (visible) state.visibleLayoutSignature() else 0L
-        val key = FeedLayoutKey(stageWidth, stageHeight, bottomClearanceY, sidebarLeftX, visible, lang, sig)
+        val key = FeedLayoutKey(stageWidth, stageHeight, leftClearanceX, bottomClearanceY, sidebarLeftX, visible, lang, sig)
         if (key == lastLayoutKey) return
         lastLayoutKey = key
 
@@ -583,7 +585,7 @@ internal class MatchMessageFeedOverlay(
             return
         }
         setBounds(0f, 0f, stageWidth, stageHeight)
-        feedLeft = 12f
+        feedLeft = leftClearanceX.coerceAtLeast(12f)
         feedBottom = bottomClearanceY.coerceAtLeast(12f)
         feedWidth = 440f.coerceAtMost((sidebarLeftX - feedLeft - 12f).coerceAtLeast(180f))
         rebuildLinkGeometries()

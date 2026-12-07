@@ -22,6 +22,7 @@ internal object HudCommandDispatcher {
                 session.stop()
             }
             "choose-attack-move" -> if (mapInput?.attackMoveMode == true) mapInput.cancelAttackMove() else mapInput?.beginAttackMove()
+            "choose-formation-move" -> if (mapInput?.formationMoveMode == true) mapInput.cancelFormationMove() else mapInput?.beginFormationMove()
             "choose-patrol" -> if (mapInput?.patrolMode == true) mapInput.cancelPatrol() else mapInput?.beginPatrol()
             "choose-guard" -> if (mapInput?.guardMode == true) mapInput.cancelGuard() else mapInput?.beginGuard()
             "hold-position" -> {

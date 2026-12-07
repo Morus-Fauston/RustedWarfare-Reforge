@@ -20,6 +20,7 @@ internal object TargetModeCardProjector {
         language: UiLanguage = UiStrings.currentLanguage,
         attackMoveMode: Boolean = false,
         guardMode: Boolean = false,
+        formationMoveMode: Boolean = false,
         globalBlueprintDesiredTypeId: String? = null,
         blueprintForceBaseTier: Boolean = false,
         blueprintCopyMode: Boolean = false,
@@ -37,6 +38,7 @@ internal object TargetModeCardProjector {
             !repairMode &&
             !attackMoveMode &&
             !guardMode &&
+            !formationMoveMode &&
             !patrolMode &&
             groundActionName == null &&
             sandboxPick == null
@@ -185,6 +187,17 @@ internal object TargetModeCardProjector {
                 title = UiStrings.get("guard", language),
                 rightValue = null,
                 description = UiStrings.get("guardDesc", language),
+                statusText = pickActionHint,
+                statusIsWarning = false,
+                cancelHint = cancelHint,
+            )
+        }
+
+        if (formationMoveMode) {
+            return HudTargetModeCardModel(
+                title = UiStrings.get("formationMove", language),
+                rightValue = null,
+                description = UiStrings.get("formationMoveDesc", language),
                 statusText = pickActionHint,
                 statusIsWarning = false,
                 cancelHint = cancelHint,

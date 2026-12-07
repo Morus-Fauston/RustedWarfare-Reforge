@@ -1,3 +1,9 @@
+v0.8.41-touch (2026-12-08 00:49)
+  新增: 落地参数化双预设战场手势引擎 TouchBattlefieldGestureController 与左侧控件 TouchHudLeftControls：MODERN 支持双指中点锚定捏合缩放与平移（首指抬起即冻结防跳变，松手 180ms 抑制）、单指拖图/反转框选、0.25s 空地长按圆环起框及按需自动回弹「框选」胶囊；CLASSIC 支持双指对角框选与左侧 8 ref 视觉/44 ref 命中对数缩放滑条；浮现自动复位「队列」胶囊（左手按住并发追加路径/加减选或单击锁态换选复位）并动态右移左下消息流防重叠；以 smartTouchTap/touchLongPressInspect 彻底替换 SandboxSession.tap()，实现点敌集火/查敌、运输机登乘装载（防自登乘）、工兵催建续建修理并同步移动混选非工兵、双击同屏同类、纯工厂设集结及 0.40s 长按改选；补齐共用命令行一次性「编队」（cohortEscort=true 含小地图）、选中卡右上角 36x36「×」清选区与顶部「全军」「基地」按钮，桌面/外接键鼠 100% 隐藏全部触控专属控件
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.41-touch（Engine/core 与音效资产零改动）；新增 UiP006002GesturesSmartTapAndHudTest（9 项，登记入 SimulationTest/public/suites/platform-basics.json）并更新 TouchSessionTest/UiP006001TouchOwnershipAndPresetTest；通过全量无头 :client:test/:pc:test/:android:testDebugUnitTest、test_public_check.py（31/31）、workspace_layout.py 及独立非作者代码整审 R02 复核 APPROVE（0 Blocking / 0 Advisory）
+
+====
+
 v0.8.40-touch (2026-12-07 23:59)
   新增: 引入多指触点所有权分配器 TouchPointerOwnership（双指战场池、第 3+ 指隔离、双指松手 180ms 单击抑制及取消/暂停/缩放/热切全量清零）；在 UserSettingsStore 与设置操作页正交落地 TouchControlPreset（现代触控/经典原版）、单指拖动模式与左侧缩放滑条持久化（新装摇杆默认关闭且兼容旧配置）；主菜单新增仅触控生效且未选择时触发一次的双卡预设引导弹窗（桌面与外接键鼠静默跳过）
   修复: 废除 SandboxInput/HudActionPanel/HudControlGroupBar/InGameHudOverlay/小地图等 6 处触控单指 pointer!=0 硬锁（保留桌面主指针零破坏）并加固摇杆重入保护；清零 BootstrapScreen/MatchLaunchCoordinator/OutGameShellModule/MainMenuScreen 构造期静态 touchControls 残留，全面切至运行时动态 effectiveTouchControls 热同步

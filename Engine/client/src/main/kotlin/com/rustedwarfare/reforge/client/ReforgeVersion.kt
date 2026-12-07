@@ -5,6 +5,6 @@ package com.rustedwarfare.reforge.client
  */
 object ReforgeVersion {
     const val PROJECT_TITLE: String = "RustedWarfare-Reforge"
-    const val DISPLAY_VERSION: String = "v0.8.40-touch"
+    const val DISPLAY_VERSION: String = "v0.8.41-touch"
     const val COPYRIGHT_NOTICE: String = "© Fauston Morus & Rust Tech"
 }

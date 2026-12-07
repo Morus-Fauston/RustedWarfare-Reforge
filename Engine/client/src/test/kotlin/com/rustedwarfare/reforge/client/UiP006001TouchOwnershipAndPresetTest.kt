@@ -151,8 +151,8 @@ class UiP006001TouchOwnershipAndPresetTest {
 
         // Right hand taps unit with pointer 1 -> must NOT be rejected by legacy pointer != 0 lock!
         assertTrue(input.touchDown(sx, sy, 1, Input.Buttons.LEFT))
-        assertTrue(unit.unitId in session.selectedIds, "Pointer 1 battlefield tap must select unit while pointer 0 holds joystick")
         assertTrue(input.touchUp(sx, sy, 1, Input.Buttons.LEFT))
+        assertTrue(unit.unitId in session.selectedIds, "Pointer 1 battlefield tap must select unit while pointer 0 holds joystick")
         assertEquals(TouchPointerOwner.JOYSTICK, ownership.ownerOf(0))
 
         // Dual battlefield touch followed by release triggers 180ms tap suppression

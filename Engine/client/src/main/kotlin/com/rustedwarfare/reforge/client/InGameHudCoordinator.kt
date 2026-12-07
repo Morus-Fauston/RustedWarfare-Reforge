@@ -78,6 +78,11 @@ internal class InGameHudCoordinator(
         val surrenderConfirmOpen: Boolean,
         val sidebarStructureSig: Long,
         val actionStructureSig: Long,
+        val touchControlPreset: TouchControlPreset = TouchControlPreset.MODERN,
+        val touchZoomSliderEnabled: Boolean = false,
+        val touchSingleDragMode: TouchSingleDragMode = TouchSingleDragMode.PAN,
+        val hasControllableSelection: Boolean = false,
+        val hasActiveTargetState: Boolean = false,
     )
 
     private data class HudZOrderKey(
@@ -90,6 +95,7 @@ internal class InGameHudCoordinator(
         val debugOpen: Boolean,
         val actionCommonVisible: Boolean,
         val actionScrollVisible: Boolean,
+        val touchLeftVisible: Boolean = false,
         val showConsole: Boolean,
         val settingsModalVisible: Boolean,
     )
@@ -196,6 +202,8 @@ internal class InGameHudCoordinator(
         mapInput: SandboxInput,
         settingsActor: Actor?,
         onCloseCommandConsole: (Long) -> Unit,
+        touchLeftControls: TouchHudLeftControls? = null,
+        userSettings: UserSettings = UserSettings(),
     ) {
         cameraJoystickArea.isVisible = joystickActive
         if (current?.canDeploy != true) onCloseCommandConsole(generation)
@@ -247,6 +255,7 @@ internal class InGameHudCoordinator(
                 touchControls = touchControls,
                 attackMoveMode = mapInput.attackMoveMode,
                 guardMode = mapInput.guardMode,
+                formationMoveMode = mapInput.formationMoveMode,
                 globalBuildPanelOpen = mapInput.globalBuildPanelOpen,
                 blueprintRebuildMode = mapInput.blueprintRebuildMode,
                 blueprintCancelAreaMode = mapInput.blueprintCancelAreaMode,
@@ -264,6 +273,7 @@ internal class InGameHudCoordinator(
             mapInput.patrolMode ||
             mapInput.attackMoveMode ||
             mapInput.guardMode ||
+            mapInput.formationMoveMode ||
             mapInput.groundActionName != null ||
             mapInput.sandboxPick != null
         val targetModeCard = if (hasActiveTargetState && !inMatchSettingsOpen && !paused && !hudMenuOpen && !stepClock.isPaused && current != null) {
@@ -281,6 +291,7 @@ internal class InGameHudCoordinator(
                 touchControls = touchControls,
                 attackMoveMode = mapInput.attackMoveMode,
                 guardMode = mapInput.guardMode,
+                formationMoveMode = mapInput.formationMoveMode,
                 globalBlueprintDesiredTypeId = mapInput.globalBlueprintDesiredTypeId,
                 blueprintForceBaseTier = mapInput.blueprintForceBaseTier,
                 blueprintCopyMode = mapInput.blueprintCopyMode,
@@ -336,6 +347,11 @@ internal class InGameHudCoordinator(
             surrenderConfirmOpen = settlementOverlay.surrenderConfirmOpen,
             sidebarStructureSig = computeSidebarStructureSignature(effectiveHudSnap),
             actionStructureSig = computeActionStructureSignature(actionListSnap),
+            touchControlPreset = userSettings.touchControlPreset,
+            touchZoomSliderEnabled = userSettings.touchZoomSliderEnabled,
+            touchSingleDragMode = userSettings.touchSingleFingerDragMode,
+            hasControllableSelection = current?.hasControllableSelection() == true,
+            hasActiveTargetState = hasActiveTargetState,
         )
 
         val selectionToken = currentSelectionToken(current, mapInput.modeRevision)
@@ -388,19 +404,6 @@ internal class InGameHudCoordinator(
                 session = if (hudChromeVisible) current else null,
                 lang = lang,
             )
-            val bottomFeedClearance = when {
-                joystickActive -> 196f
-                hudGroupBar.isVisible -> 56f
-                else -> 12f
-            }
-            messageFeedOverlay.updateLayout(
-                stageWidth = stageWidth,
-                stageHeight = stageHeight,
-                bottomClearanceY = bottomFeedClearance,
-                sidebarLeftX = prelimLayout.sidebarLeft,
-                visible = hudChromeVisible && !paused && !hudMenuOpen && !settlementBlocks,
-                lang = lang,
-            )
             refreshDebugOverlay(
                 current = current,
                 graphics = graphics,
@@ -418,6 +421,35 @@ internal class InGameHudCoordinator(
                 hudDebugOverlay = hudDebugOverlay,
             )
             val debugBottomY = if (debugOpen) hudDebugOverlay.leftColumnBottomY else null
+            touchLeftControls?.update(
+                visible = hudChromeVisible && !paused && !hudMenuOpen && !stepClock.isPaused && !settlementBlocks && effectiveHudSnap?.isAllAiSpectator != true,
+                touchControls = touchControls,
+                stageWidth = stageWidth,
+                stageHeight = stageHeight,
+                sysBarBottomY = sysBarRect.y,
+                debugBottomY = debugBottomY,
+                joystickActive = joystickActive,
+                groupBarVisible = groupBarVisible,
+                hasControllableSelection = current?.hasControllableSelection() == true,
+                hasActiveTargetState = hasActiveTargetState,
+                settings = userSettings,
+                language = lang,
+            )
+            val bottomFeedClearance = when {
+                joystickActive -> 196f
+                hudGroupBar.isVisible -> 56f
+                else -> 12f
+            }
+            val leftFeedClearance = touchLeftControls?.occupiedRightX?.let { it + 8f } ?: 12f
+            messageFeedOverlay.updateLayout(
+                stageWidth = stageWidth,
+                stageHeight = stageHeight,
+                bottomClearanceY = bottomFeedClearance,
+                sidebarLeftX = prelimLayout.sidebarLeft,
+                visible = hudChromeVisible && !paused && !hudMenuOpen && !settlementBlocks,
+                lang = lang,
+                leftClearanceX = leftFeedClearance,
+            )
             val noticesBelowY = computeNoticesBelowY(debugOpen, hudDebugOverlay, settlementOverlay, hudOverlay)
             hudOverlay.update(
                 stageWidth = stageWidth,
@@ -462,6 +494,7 @@ internal class InGameHudCoordinator(
                 hudGroupBar.isVisible -> 56f
                 else -> 12f
             }
+            val leftFeedClearance = touchLeftControls?.occupiedRightX?.let { it + 8f } ?: 12f
             messageFeedOverlay.updateLayout(
                 stageWidth = stageWidth,
                 stageHeight = stageHeight,
@@ -469,6 +502,7 @@ internal class InGameHudCoordinator(
                 sidebarLeftX = hudOverlay.layout.sidebarLeft,
                 visible = hudChromeVisible && !paused && !hudMenuOpen && !settlementBlocks,
                 lang = lang,
+                leftClearanceX = leftFeedClearance,
             )
             if (debugOpen) {
                 refreshDebugOverlay(
@@ -518,6 +552,7 @@ internal class InGameHudCoordinator(
             hudActionPanel = hudActionPanel,
             hudConsole = hudConsole,
             settingsActor = settingsActor,
+            touchLeftControls = touchLeftControls,
         )
     }
 
@@ -557,6 +592,7 @@ internal class InGameHudCoordinator(
         hudActionPanel: HudActionPanel,
         hudConsole: HudSandboxConsole,
         settingsActor: Actor?,
+        touchLeftControls: Actor? = null,
     ) = syncZOrderActors(
         stage = stage,
         hasSession = current != null,
@@ -580,6 +616,7 @@ internal class InGameHudCoordinator(
         actionFloatingActor = hudActionPanel.floatingActor,
         hudConsole = hudConsole,
         settingsActor = settingsActor,
+        touchLeftControls = touchLeftControls,
     )
 
     internal fun syncZOrderActors(
@@ -605,6 +642,7 @@ internal class InGameHudCoordinator(
         actionFloatingActor: Actor,
         hudConsole: Actor,
         settingsActor: Actor?,
+        touchLeftControls: Actor? = null,
     ) {
         if (!hasSession) {
             lastZOrderKey = null
@@ -621,6 +659,7 @@ internal class InGameHudCoordinator(
             debugOpen = debugOpen,
             actionCommonVisible = actionCommonActor.isVisible,
             actionScrollVisible = actionScrollActor.isVisible,
+            touchLeftVisible = touchLeftControls?.isVisible == true,
             showConsole = showConsole,
             settingsModalVisible = settingsVisible,
         )
@@ -645,6 +684,7 @@ internal class InGameHudCoordinator(
             consider(actionCommonActor)
             consider(actionScrollActor)
             consider(actionFloatingActor)
+            touchLeftControls?.let(::consider)
             consider(hudConsole)
             return maxZ
         }
@@ -661,6 +701,9 @@ internal class InGameHudCoordinator(
             z = bringAbove(minimapActor, z)
             if (debugOpen) z = bringAbove(hudDebugOverlay, z)
             z = bringAbove(hudGroupBar, z)
+            if (touchLeftControls != null && touchLeftControls.isVisible) {
+                z = bringAbove(touchLeftControls, z)
+            }
             z = bringAbove(messageFeedOverlay, z)
             if (settlementOverlay.isVisible) z = bringAbove(settlementOverlay, z)
             if (actionCommonActor.isVisible) z = bringAbove(actionCommonActor, z)
