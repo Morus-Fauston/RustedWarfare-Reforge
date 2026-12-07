@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.8.43 (2026-12-08 02:02)
+
+### 体验优化
+
+- **完成全仓 `CC0` 战术音效换装与全域界面音频收口专项（`UI-P005`）双端构建、双轨实窗验证与离线初验展示板实装**：
+  - 实窗打通纯自有默认包轨（主菜单 $\to$ 设置音频滑条/资源包 $\to$ 遭遇战大厅/更多设置弹窗/出征确认 $\to$ 局内实战 HUD 与全局建造规划面板 $\to$ 投降终局战败结算横幅，0 错误）与本机 Steam 原版完整资源包轨（实证局外 `ui-match-start` 走 `bundled-fallback`、局内 `#25 ui-click` 与 `#29 alert-warning` 走原版资源包覆盖、`#32 ui-modal-open` 与 `#36 ui-match-defeat` 事件级静默回退至 `reforge:base`，退回大厅干净释放全部 66 项外部音频句柄并恢复 `bundled-fallback`）；
+  - 抓取 5 张 `1280x720` 代表界面实窗截图（主菜单、遭遇战大厅、设置页音频与资源包入口、局内实战 HUD 与全局建造面板、终局 8 列结算横幅），原地刷新维护者固定初验入口 `TestLab/local/showcase/index.html`（Tab 2 全 36 音效双轨试听 + Tab 4 五大界面卡片与 `#22~#36` 全 15 条界面音效完整联动，`missingAssets=[]`）。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言同步升至 `v0.8.43`；在 `BootstrapScreen.automationStatus()` 补齐 `OutGameRoute.SETTINGS` 路由的 `uiButtons` 暴露以支持真 GL 自动化驱动设置页控件；新增 `@Tag("gl-visual")` 双轨实窗音频验证与 Tab 4 抓图套件 `UiP005004GlDualTrackAudioAndShowcaseCaptureTest`；
+- 固定候选全矩阵门禁全绿：`Engine/core` 零改动；Python 工具单测 6/6（`-W error`）；Android `:android:testDebugUnitTest` + `:android:assembleDebug` + `:android:verifySandboxHostChecks` + `verify_apk.py`（14 项全 PASS，APK `29,102,632` 字节完整打入 36 份 `44100 Hz` WAV/`sounds.json`/`THIRD_PARTY_AUDIO.md`，与 886 份原版受保护资源 0 哈希碰撞）；Windows 便携 `.exe` 公开打包与中文空格异地真 GL 冒烟通过（`104.99 MiB`，0 C 盘泄漏）；公开回归门禁 `public_batch.py --kind pr` 7 套件（含 45 份 Python 393 项及全量 JVM/PR 场景）全绿；双根 `workspace_layout.py` 全绿；独立全新上下文非作者期末整审（含 5 张 Tab 4 实图目视核验与四方 36 WAV 哈希审计）首轮 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.8.42 (2026-12-08 00:31)
 
 ### 体验优化

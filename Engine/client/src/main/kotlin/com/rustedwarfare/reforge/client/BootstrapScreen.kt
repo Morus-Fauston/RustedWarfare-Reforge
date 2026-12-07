@@ -1504,6 +1504,12 @@ class BootstrapScreen(
                             testAndSandboxScreen.primaryLaunchButton.enabled,
                         )
                     }
+                    appShell.currentRoute == OutGameRoute.SETTINGS && settingsScreen.isVisible -> {
+                        for (da in settingsScreen.drawnActions()) {
+                            if (da.button != "left") continue
+                            registerActor(da.actionId, da.actor, da.enabled)
+                        }
+                    }
                     else -> registerActor("start-match", outGameShell.startButton, !outGameShell.startButton.isDisabled && launchCoordinator.canStartMatch())
                 }
             }
