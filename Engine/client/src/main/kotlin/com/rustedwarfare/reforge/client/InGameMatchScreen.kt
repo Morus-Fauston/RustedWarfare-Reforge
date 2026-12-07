@@ -316,6 +316,14 @@ internal class InGameMatchScreen(
         val touchPlacementLineActive: Boolean = false,
         val touchLinePreviewCount: Int = 0,
         val touchLineValidCount: Int = 0,
+        val globalBuildPanelOpen: Boolean = false,
+        val blueprintCopyMode: Boolean = false,
+        val blueprintStampMode: Boolean = false,
+        val blueprintRebuildMode: Boolean = false,
+        val blueprintCancelAreaMode: Boolean = false,
+        val blueprintForceBaseTier: Boolean = false,
+        val destroyedRuinCount: Int = 0,
+        val constructionBlueprintCount: Int = 0,
         val groundActionName: String?,
         val sandboxPick: SandboxPick?,
         val debugLayerState: HudDebugLayerState,
@@ -354,6 +362,14 @@ internal class InGameMatchScreen(
             touchPlacementLineActive = if (actorsInitialized) mapInput.touchPlacementLineModeActive else false,
             touchLinePreviewCount = linePreviewForSync?.totalCount ?: 0,
             touchLineValidCount = linePreviewForSync?.validCount ?: 0,
+            globalBuildPanelOpen = if (actorsInitialized) mapInput.globalBuildPanelOpen else false,
+            blueprintCopyMode = if (actorsInitialized) mapInput.blueprintCopyMode else false,
+            blueprintStampMode = if (actorsInitialized) mapInput.blueprintStampMode else false,
+            blueprintRebuildMode = if (actorsInitialized) mapInput.blueprintRebuildMode else false,
+            blueprintCancelAreaMode = if (actorsInitialized) mapInput.blueprintCancelAreaMode else false,
+            blueprintForceBaseTier = if (actorsInitialized) mapInput.blueprintForceBaseTier else false,
+            destroyedRuinCount = current?.observation?.destroyedBuildings?.size ?: 0,
+            constructionBlueprintCount = current?.observation?.constructionBlueprints?.size ?: 0,
             groundActionName = if (actorsInitialized) mapInput.groundActionName else null,
             sandboxPick = if (actorsInitialized) mapInput.sandboxPick else null,
             debugLayerState = debugLayerState,
@@ -940,6 +956,17 @@ internal class InGameMatchScreen(
                     !hudMenuOpen && !inMatchSettingsOpen && !stepClock.isPaused && !settlementOverlay.blocksBattlefieldInput
             },
             onSyncBeforeRelease = { onHudDirty() },
+            touchOwnership = touchOwnership,
+            onToggleBlueprintTier = {
+                if (mapInput.toggleBlueprintForceBaseTier()) {
+                    uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                    onHudDirty()
+                }
+            },
+            onRebuildViewportRuins = {
+                mapInput.rebuildVisibleViewportRuins(forceBaseTier = mapInput.blueprintForceBaseTier)
+                onHudDirty()
+            },
         )
 
         commandField = TextField("", skin).also {
@@ -1935,7 +1962,10 @@ internal class InGameMatchScreen(
         if (settlementOverlay.blocksBattlefieldInput) return false
         val point = stage.screenToStageCoordinates(Vector2(screenX.toFloat(), screenY.toFloat()))
         if (hudOverlay.containsHudPoint(point.x, point.y)) return false
-        if (hudActionPanel.containsPoint(point.x, point.y) || hudActionPanel.isPointInTouchPreviewCard(point.x, point.y)) return false
+        if (hudActionPanel.containsPoint(point.x, point.y) ||
+            hudActionPanel.isPointInTouchPreviewCard(point.x, point.y) ||
+            hudActionPanel.isPointInTargetModeCard(point.x, point.y)
+        ) return false
         if (hudGroupBar.containsPoint(point.x, point.y)) return false
         if (touchLeftControls.containsPoint(point.x, point.y)) return false
         if (touchPlacementBar.containsPoint(point.x, point.y)) return false

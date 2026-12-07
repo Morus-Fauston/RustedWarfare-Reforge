@@ -414,6 +414,21 @@ class SandboxInput(
     val isTouchPlacementMode: Boolean
         get() = touchControls && isTouchPlacementState(reconciledState())
 
+    val isTouchAreaCancelBarMode: Boolean
+        get() = touchControls && when (reconciledState()) {
+            is TargetSelectionState.BlueprintCopyArea,
+            is TargetSelectionState.BlueprintRebuild,
+            is TargetSelectionState.BlueprintCancelArea,
+            -> true
+            else -> false
+        }
+
+    val showTouchPlacementBar: Boolean
+        get() = isTouchPlacementMode || isTouchAreaCancelBarMode
+
+    val touchPlacementSupportsConfirm: Boolean
+        get() = isTouchPlacementMode
+
     val touchPlacementSupportsContinue: Boolean
         get() = when (reconciledState()) {
             is TargetSelectionState.Construction,
@@ -1425,16 +1440,22 @@ class SandboxInput(
         blueprintAreaPress?.let { press ->
             val map = projection()
             val worldNow = map?.let { it.toWorld(ui.x, ui.y) ?: it.clippedWorld(ui.x, ui.y) } ?: press.worldCurrent
+            val minWorldRadius = if (touchControls && map != null) {
+                TouchBattlefieldGestureController.TOUCH_TAP_SLOP_REF / map.scale.coerceAtLeast(1e-4)
+            } else {
+                0.0
+            }
             val st = reconciledState()
             when (press.kind) {
                 BlueprintDragBoxKind.COPY_AREA -> if (st is TargetSelectionState.BlueprintCopyArea) {
                     val template = if (press.dragged) {
                         current.extractBlueprintStamp(press.worldStart, worldNow)
                     } else {
-                        val hitUnit = current.commandTargetAt(worldNow)?.let { id ->
+                        val hitId = if (touchControls) current.touchUnitAt(worldNow, minWorldRadius) else current.commandTargetAt(worldNow)
+                        val hitUnit = hitId?.let { id ->
                             current.unitById(id)?.takeIf { it.alive && it.ownerPlayerId == current.localPlayerId && current.isBuilding(it.typeId) }
                         }
-                        val hitBp = if (hitUnit == null) current.blueprintAt(worldNow) else null
+                        val hitBp = if (hitUnit == null) current.blueprintAt(worldNow, minWorldRadius) else null
                         val singleType = hitUnit?.typeId ?: hitBp?.desiredTypeId
                         if (singleType != null && current.isBlueprintPlaceableType(singleType)) {
                             BlueprintStampTemplate(listOf(BlueprintStampEntry(0.0, 0.0, singleType)))
@@ -1453,12 +1474,13 @@ class SandboxInput(
                         val areaMax = Position(maxOf(press.worldStart.x, worldNow.x), maxOf(press.worldStart.y, worldNow.y))
                         current.rebuildDestroyed(areaMin = areaMin, areaMax = areaMax, forceBaseTier = st.forceBaseTier)
                     } else {
-                        val hitRuin = current.destroyedRuinAt(worldNow)
+                        val hitRuin = current.destroyedRuinAt(worldNow, minWorldRadius)
                         hitRuin?.let { current.rebuildDestroyed(recordIds = setOf(it.recordId), forceBaseTier = st.forceBaseTier) }
                     }
                     if (res is ActionResult.Accepted) {
                         onAudioCue(ClientUiSoundCue.UI_QUEUE_ADD)
-                        if (!shift()) exitCurrentTargetState()
+                        val stayOpen = shift() || (touchControls && current.observation.destroyedBuildings.isNotEmpty())
+                        if (!stayOpen) exitCurrentTargetState()
                     } else {
                         onAudioCue(ClientUiSoundCue.UI_ERROR)
                     }
@@ -1469,7 +1491,7 @@ class SandboxInput(
                         val areaMax = Position(maxOf(press.worldStart.x, worldNow.x), maxOf(press.worldStart.y, worldNow.y))
                         current.cancelBlueprints(areaMin = areaMin, areaMax = areaMax)
                     } else {
-                        val hitBp = current.blueprintAt(worldNow)
+                        val hitBp = current.blueprintAt(worldNow, minWorldRadius)
                         hitBp?.let { current.cancelBlueprints(blueprintIds = setOf(it.blueprintId)) }
                     }
                     if (res is ActionResult.Accepted) {
@@ -2541,7 +2563,7 @@ class SandboxInput(
     }
 
     fun cancelTouchPlacement(): Boolean {
-        if (!isTouchPlacementMode) return false
+        if (!showTouchPlacementBar) return false
         exitCurrentTargetState()
         onAudioCue(ClientUiSoundCue.UI_CLICK)
         changed()

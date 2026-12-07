@@ -110,6 +110,7 @@ internal object ProductionBuildActionProjector {
                 cancelEnabled = prod.count > 0,
                 isTargetAction = false,
                 attachmentContext = null,
+                supportsTouchStepper = true,
             ).withLazyTooltip {
                 HudActionTooltipBuilder.buildProductionTooltip(session, prod, formattedPrice, shortFunds, lack, language)
             }

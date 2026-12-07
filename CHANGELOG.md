@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.8.43-touch (2026-12-08 02:36)
+
+### 新增
+
+- **原版 `- xx +` 触控动作预览卡与多厂同步连发**：
+  - 升级 `HudActionPanel`、`HudActionKeyRenderer`、`HudActionGridLayout` 与 `HudActionModels`（`supportsTouchStepper`）：右侧动作键触控单击展开浮层预览卡时，生产类及可排队弹药/库存技能（含 `queue=0` 核弹/反导制造，严禁非叠加开关误显）在卡底呈现 `[ − ]  xx  [ + ]`（`64×44 ref` 按钮，`-` 在队列为 0 时置灰），支持多选同型工厂同步加减，并实现两段长按自动连发（`>0.35s` 每 `140ms`、`>1.20s` 每 `80ms`，抬手/移出/取消/资金不足/不可用即时停发）；
+  - 升级类动作在卡底呈现触控按钮（未升级示 `执行升级`，升级中示 `取消升级`，多选部分升级并排呈现两键）；通过 `TapControlActor.cancelPress()` 统一释放 `TouchPointerOwnership` 防按钮死锁、修复 `syncModels` 早退跳过浮层热区同步，并调整 `InGameShortcutRouter` 使点预览卡内按钮不提前关卡、点外部自动关闭；同时过滤触控禁用态提示中的键鼠文案（`sanitizeTouchDisabledFootnote`）。
+- **MDT 蓝图工具全触控流与去键鼠文案**：
+  - 触控态开启全局蓝图面板时，右侧顶部固定共用命令行稳定暴露 `复制蓝图`（`blueprint-copy-area`）、`重建残迹`（`blueprint-rebuild`）与 `撤蓝图`（`blueprint-cancel-area`），不受滚动影响且 100% 保持桌面端 `exclusiveKeys` 原位零破坏；
+  - 扩展 `TargetModeCardProjector` 与 `HudActionPanel` 在所有蓝图放置/复制/粘贴/重建态顶部控制卡内嵌 `34 ref` 交互操作行，支持一键切换 `目标：高阶 ↔ 目标：纯T1` 及重建态 `重建视口全部`，`HudSyncSlice` 增补蓝图/残迹/待建蓝图计数即时同步；
+  - 区域复制/重建/撤蓝图态右下角操作栏（`TouchPlacementActionBar` `supportsConfirm = false`）仅显示 `[×]` 取消键；`BlueprintPlanningModel.destroyedRuinAt` 增加触控宽松命中半径，单点重建在仍有残迹时保持模式开启便于连点；全面清理全 14 种目标模式卡的 ZH/EN 键鼠文案（含核弹发射 `touch.launchNukeDesc` 与重建卡方位文案）。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言同步升至 `v0.8.43-touch`（严守 `Engine/core` 与音效资产零改动）；新增无头单测 `UiP006004PreviewCardAndMdtBlueprintTouchTest`（4 项含 R01 全量回归，已登记入 `SimulationTest/public/suites/platform-basics.json`）及真 GL 视觉抓图测试 `UiP006004GlPreviewCardAndMdtVisualCaptureTest`（`@Tag("gl-visual")`）；
+- 通过全量无头 `:client:test`、`:pc:test`、`:android:testDebugUnitTest`、`test_public_check.py`（31/31）、`workspace_layout.py`、GOV-09 四态真 OpenGL 原版素材实窗截图目视门禁（`01`/`02`/`03`/`04` 均 PASS）及独立非作者代码与视觉整审 R02 定向复核 `APPROVE`（0 Blocking / 0 Advisory）。
+
+---
+
 ## v0.8.42-touch (2026-12-08 01:48)
 
 ### 新增

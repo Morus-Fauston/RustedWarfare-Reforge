@@ -143,6 +143,7 @@ internal object HudActionGridLayout {
         descLineCount: Int,
         rowCount: Int,
         hasFootnote: Boolean,
+        touchControlRowHeight: Float = 0f,
     ): Rectangle {
         val tipW = UiTokens.TOOLTIP_WIDTH
         val padV = 10f
@@ -150,7 +151,8 @@ internal object HudActionGridLayout {
         val descH = if (descLineCount > 0) 6f + descLineCount * 16f + 6f else 4f
         val rowsH = if (rowCount > 0) 8f + rowCount * 17f else 0f
         val footH = if (hasFootnote) 10f + 15f else 0f
-        val tipH = padV * 2f + titleH + descH + rowsH + footH
+        val controlH = if (touchControlRowHeight > 0f) 10f + touchControlRowHeight else 0f
+        val tipH = padV * 2f + titleH + descH + rowsH + footH + controlH
 
         val tipX = (anchorLeft - UiTokens.SIDEBAR_PAD_H - 8f - tipW).coerceAtLeast(8f)
         val desiredBottom = hoveredKeyTopY - tipH
@@ -168,11 +170,13 @@ internal object HudActionGridLayout {
         systemBarBottomY: Float,
         descLineCount: Int,
         extraFooterRows: Int = 0,
+        interactiveRowHeight: Float = 0f,
     ): Rectangle {
         val cardW = UiTokens.PLACEMENT_CARD_WIDTH
         val padV = 9f
         val footerH = 22f + extraFooterRows.coerceAtLeast(0) * 16f
-        val cardH = padV * 2f + 20f + (if (descLineCount > 0) 4f + descLineCount * 16f + 6f else 6f) + footerH
+        val interactiveH = if (interactiveRowHeight > 0f) 8f + interactiveRowHeight else 0f
+        val cardH = padV * 2f + 20f + (if (descLineCount > 0) 4f + descLineCount * 16f + 6f else 6f) + footerH + interactiveH
 
         val battlefieldW = (stageWidth - UiTokens.SIDEBAR_WIDTH).coerceAtLeast(cardW + 16f)
         val centeredX = (battlefieldW - cardW) * 0.5f

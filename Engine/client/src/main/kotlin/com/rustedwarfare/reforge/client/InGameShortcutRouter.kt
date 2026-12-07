@@ -113,7 +113,8 @@ internal class InGameShortcutRouter(
             if (host.touchControls && host.actorsInitialized && host.hudActionPanel.hasTouchPreview) {
                 val pt = host.stage.screenToStageCoordinates(Vector2(screenX.toFloat(), screenY.toFloat()))
                 if (host.hudActionPanel.isPointInTouchPreviewCard(pt.x, pt.y)) {
-                    return true
+                    // Let Stage deliver the touch to interactive preview card controls (`- xx +`, Upgrade/Cancel)
+                    return false
                 }
                 if (!host.hudActionPanel.isPointOnExclusiveKey(pt.x, pt.y)) {
                     host.hudActionPanel.clearTouchPreview()

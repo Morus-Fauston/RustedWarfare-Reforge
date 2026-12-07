@@ -438,8 +438,11 @@ class SandboxSession(
         minWorldRadius: Double = 0.0,
     ): com.rustedwarfare.reforge.core.sim.ConstructionBlueprint? =
         if (!isOpen) null else BlueprintPlanningModel.blueprintAt(observation, scenario.unitDefinitions, position, minWorldRadius)
-    fun destroyedRuinAt(position: Position): com.rustedwarfare.reforge.core.sim.DestroyedBuildingRecord? =
-        if (!isOpen) null else BlueprintPlanningModel.destroyedRuinAt(observation, scenario.unitDefinitions, position)
+    fun destroyedRuinAt(
+        position: Position,
+        minWorldRadius: Double = 0.0,
+    ): com.rustedwarfare.reforge.core.sim.DestroyedBuildingRecord? =
+        if (!isOpen) null else BlueprintPlanningModel.destroyedRuinAt(observation, scenario.unitDefinitions, position, minWorldRadius)
     fun extractBlueprintStamp(a: Position, b: Position): BlueprintStampTemplate? =
         if (!isOpen) null else BlueprintPlanningModel.extractBlueprintStamp(observation, localPlayerId, scenario.unitDefinitions, a, b)
     fun previewBlueprintStamp(template: BlueprintStampTemplate, cursor: Position, forceBaseTier: Boolean): BlueprintStampPreview? =

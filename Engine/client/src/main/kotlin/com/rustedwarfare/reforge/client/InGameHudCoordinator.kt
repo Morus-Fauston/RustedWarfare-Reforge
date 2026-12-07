@@ -84,11 +84,13 @@ internal class InGameHudCoordinator(
         val hasControllableSelection: Boolean = false,
         val hasActiveTargetState: Boolean = false,
         val touchPlacementVisible: Boolean = false,
+        val touchPlacementSupportsConfirm: Boolean = false,
         val touchPlacementSupportsContinue: Boolean = false,
         val touchPlacementSupportsLine: Boolean = false,
         val touchPlacementLineActive: Boolean = false,
         val touchPlacementCanClearRally: Boolean = false,
         val touchPlacementConfirmValid: Boolean = false,
+        val targetCardInteractiveSig: Int = 0,
     )
 
     private data class HudZOrderKey(
@@ -265,6 +267,7 @@ internal class InGameHudCoordinator(
                 guardMode = mapInput.guardMode,
                 formationMoveMode = mapInput.formationMoveMode,
                 globalBuildPanelOpen = mapInput.globalBuildPanelOpen,
+                blueprintCopyMode = mapInput.blueprintCopyMode,
                 blueprintRebuildMode = mapInput.blueprintRebuildMode,
                 blueprintCancelAreaMode = mapInput.blueprintCancelAreaMode,
             )
@@ -323,12 +326,21 @@ internal class InGameHudCoordinator(
         val groupBarVisible = hudChromeVisible && !paused && !hudMenuOpen && !stepClock.isPaused &&
             !settlementBlocks && effectiveHudSnap?.isAllAiSpectator != true
         val touchPlacementBarVisible = hudChromeVisible && !paused && !hudMenuOpen && !stepClock.isPaused &&
-            !settlementBlocks && effectiveHudSnap?.isAllAiSpectator != true && mapInput.isTouchPlacementMode
+            !settlementBlocks && effectiveHudSnap?.isAllAiSpectator != true && mapInput.showTouchPlacementBar
+        val touchPlacementSupportsConfirm = mapInput.touchPlacementSupportsConfirm
         val touchPlacementSupportsContinue = mapInput.touchPlacementSupportsContinue
         val touchPlacementSupportsLine = mapInput.touchPlacementSupportsLine
         val touchPlacementLineActive = mapInput.touchPlacementLineModeActive
         val touchPlacementCanClearRally = mapInput.touchPlacementCanClearRally
         val touchPlacementConfirmValid = mapInput.touchPlacementConfirmValid
+        val targetCardInteractiveSig = targetModeCard?.let { c ->
+            var h = if (c.hasInteractiveTouchRow) 1 else 0
+            h = 31 * h + (c.blueprintTierActionLabel?.hashCode() ?: 0)
+            h = 31 * h + if (c.blueprintForceBaseTier) 1 else 0
+            h = 31 * h + if (c.showRebuildViewportAction) 1 else 0
+            h = 31 * h + if (c.rebuildViewportEnabled) 1 else 0
+            h
+        } ?: 0
         val debugOpen = development && debugLayerState.enabled && hudChromeVisible
         val sessionId = if (current != null) System.identityHashCode(current) else 0
         val themeId = System.identityHashCode(uiThemeProvider.currentTheme())
@@ -370,11 +382,13 @@ internal class InGameHudCoordinator(
             hasControllableSelection = current?.hasControllableSelection() == true,
             hasActiveTargetState = hasActiveTargetState,
             touchPlacementVisible = touchPlacementBarVisible,
+            touchPlacementSupportsConfirm = touchPlacementSupportsConfirm,
             touchPlacementSupportsContinue = touchPlacementSupportsContinue,
             touchPlacementSupportsLine = touchPlacementSupportsLine,
             touchPlacementLineActive = touchPlacementLineActive,
             touchPlacementCanClearRally = touchPlacementCanClearRally,
             touchPlacementConfirmValid = touchPlacementConfirmValid,
+            targetCardInteractiveSig = targetCardInteractiveSig,
         )
 
         val selectionToken = currentSelectionToken(current, mapInput.modeRevision)
@@ -470,6 +484,7 @@ internal class InGameHudCoordinator(
                 canClearRally = touchPlacementCanClearRally,
                 confirmValid = touchPlacementConfirmValid,
                 language = lang,
+                supportsConfirm = touchPlacementSupportsConfirm,
             )
             val bottomFeedClearance = when {
                 joystickActive -> 196f

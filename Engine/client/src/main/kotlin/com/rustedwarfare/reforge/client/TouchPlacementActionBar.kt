@@ -43,6 +43,7 @@ internal class TouchPlacementActionBar(
     private var showLine: Boolean = false
     private var lineActive: Boolean = false
     private var showClearRally: Boolean = false
+    private var showConfirm: Boolean = true
     private var showContinue: Boolean = false
     private var canConfirmValid: Boolean = false
 
@@ -131,6 +132,7 @@ internal class TouchPlacementActionBar(
         canClearRally: Boolean,
         confirmValid: Boolean,
         language: UiLanguage,
+        supportsConfirm: Boolean = true,
     ) {
         activeLanguage = language
         setBounds(0f, 0f, stageWidth.coerceAtLeast(1f), stageHeight.coerceAtLeast(1f))
@@ -142,7 +144,8 @@ internal class TouchPlacementActionBar(
         showLine = supportsLine
         lineActive = supportsLine && lineModeActive
         showClearRally = canClearRally
-        showContinue = supportsContinue
+        showConfirm = supportsConfirm
+        showContinue = supportsContinue && supportsConfirm
         canConfirmValid = confirmValid
 
         // Place buttons right-to-left flush against `sidebarLeftX - EDGE_MARGIN`, `EDGE_MARGIN` from bottom
@@ -166,7 +169,7 @@ internal class TouchPlacementActionBar(
 
         // Visual left-to-right order: [连排] [清除] [×] [✓] [+]
         placeRightToLeft(btnContinue, continueRect, showContinue)
-        placeRightToLeft(btnConfirm, confirmRect, true)
+        placeRightToLeft(btnConfirm, confirmRect, showConfirm)
         placeRightToLeft(btnCancel, cancelRect, true)
         placeRightToLeft(btnClearRally, clearRallyRect, showClearRally)
         placeRightToLeft(btnLine, lineRect, showLine)
@@ -180,6 +183,7 @@ internal class TouchPlacementActionBar(
         showLine = false
         lineActive = false
         showClearRally = false
+        showConfirm = false
         showContinue = false
         canConfirmValid = false
         barBounds.set(0f, 0f, 0f, 0f)
@@ -211,7 +215,7 @@ internal class TouchPlacementActionBar(
         if (showLine && lineRect.contains(stageX, stageY)) return true
         if (showClearRally && clearRallyRect.contains(stageX, stageY)) return true
         if (cancelRect.contains(stageX, stageY)) return true
-        if (confirmRect.contains(stageX, stageY)) return true
+        if (showConfirm && confirmRect.contains(stageX, stageY)) return true
         if (showContinue && continueRect.contains(stageX, stageY)) return true
         return false
     }
@@ -226,7 +230,9 @@ internal class TouchPlacementActionBar(
             out += DrawnAction("touch-place-clear-rally", btnClearRally, UiStrings.get("touch.place.clearRally", activeLanguage), enabled = true)
         }
         out += DrawnAction("touch-place-cancel", btnCancel, UiStrings.get("touch.place.cancel", activeLanguage), enabled = true)
-        out += DrawnAction("touch-place-confirm", btnConfirm, UiStrings.get("touch.place.confirm", activeLanguage), enabled = true)
+        if (showConfirm) {
+            out += DrawnAction("touch-place-confirm", btnConfirm, UiStrings.get("touch.place.confirm", activeLanguage), enabled = true)
+        }
         if (showContinue) {
             out += DrawnAction("touch-place-continue", btnContinue, UiStrings.get("touch.place.continue", activeLanguage), enabled = true)
         }
@@ -298,25 +304,27 @@ internal class TouchPlacementActionBar(
         )
 
         // [✓] Confirm
-        val confirmBg = when {
-            !canConfirmValid -> colors.cell
-            btnConfirm.pressed -> colors.boneHi
-            else -> colors.value
+        if (showConfirm) {
+            val confirmBg = when {
+                !canConfirmValid -> colors.cell
+                btnConfirm.pressed -> colors.boneHi
+                else -> colors.value
+            }
+            val confirmBorder = if (canConfirmValid) colors.boneHi else colors.amber
+            val confirmFg = if (canConfirmValid) colors.well else colors.amber
+            drawActionTile(
+                batch = batch,
+                white = white,
+                rect = confirmRect,
+                symbol = "✓",
+                caption = UiStrings.get("touch.place.confirm", activeLanguage),
+                bg = confirmBg,
+                border = confirmBorder,
+                fg = confirmFg,
+                doubleBorder = canConfirmValid,
+                alpha = parentAlpha,
+            )
         }
-        val confirmBorder = if (canConfirmValid) colors.boneHi else colors.amber
-        val confirmFg = if (canConfirmValid) colors.well else colors.amber
-        drawActionTile(
-            batch = batch,
-            white = white,
-            rect = confirmRect,
-            symbol = "✓",
-            caption = UiStrings.get("touch.place.confirm", activeLanguage),
-            bg = confirmBg,
-            border = confirmBorder,
-            fg = confirmFg,
-            doubleBorder = canConfirmValid,
-            alpha = parentAlpha,
-        )
 
         // [+] Continuous place
         if (showContinue) {

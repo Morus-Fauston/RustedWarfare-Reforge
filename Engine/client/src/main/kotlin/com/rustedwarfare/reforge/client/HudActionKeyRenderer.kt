@@ -5,6 +5,45 @@ import com.badlogic.gdx.graphics.g2d.BitmapFont
 import com.badlogic.gdx.graphics.g2d.TextureRegion
 import com.badlogic.gdx.math.Rectangle
 
+internal enum class TouchPreviewControlKind {
+    NONE,
+    QUANTITY_STEPPER,
+    UPGRADE_ACTION,
+}
+
+internal data class TouchPreviewCardLayout(
+    val cardRect: Rectangle,
+    val controlKind: TouchPreviewControlKind,
+    val minusRect: Rectangle? = null,
+    val plusRect: Rectangle? = null,
+    val execUpgradeRect: Rectangle? = null,
+    val cancelUpgradeRect: Rectangle? = null,
+)
+
+internal data class TouchPreviewCardVisualState(
+    val layout: TouchPreviewCardLayout,
+    val queueCount: Int,
+    val canDecrement: Boolean,
+    val canIncrement: Boolean,
+    val canExecUpgrade: Boolean,
+    val canCancelUpgrade: Boolean,
+    val minusPressed: Boolean = false,
+    val plusPressed: Boolean = false,
+    val execUpgradePressed: Boolean = false,
+    val cancelUpgradePressed: Boolean = false,
+)
+
+internal data class TargetModeCardLayout(
+    val cardRect: Rectangle,
+    val tierToggleRect: Rectangle? = null,
+    val rebuildViewportRect: Rectangle? = null,
+)
+
+internal data class TargetModeCardVisualState(
+    val tierPressed: Boolean = false,
+    val rebuildViewportPressed: Boolean = false,
+)
+
 /**
  * Thin GL rendering adapter for [HudActionPanel]: draws common command keys, attachment slots,
  * 2-column exclusive bone-white/dark keycaps, left-docked hover tooltips, and top-center target-mode
@@ -27,6 +66,7 @@ internal class HudActionKeyRenderer(
     fun keyBoldFont(): BitmapFont = fontsProvider()?.keyBold ?: fallbackFontProvider()
     fun smallFont(): BitmapFont = fontsProvider()?.small ?: fallbackFontProvider()
     fun smallMonoFont(): BitmapFont = fontsProvider()?.smallMono ?: fallbackFontProvider()
+    fun countMonoFont(): BitmapFont = fontsProvider()?.countMono ?: fallbackFontProvider()
 
     fun measureRequiredCommonButtonWidth(m: HudCommonCommandModel): Float {
         val iconW = if (commandIconProvider(m.iconName) != null) 17f else 0f
@@ -257,6 +297,83 @@ internal class HudActionKeyRenderer(
         batch.packedColor = orig
     }
 
+    fun classifyTouchPreviewControl(key: HudActionKeyModel?): TouchPreviewControlKind {
+        if (key == null || key.isTargetAction) return TouchPreviewControlKind.NONE
+        return when {
+            key.id.startsWith("produce:") || key.supportsTouchStepper -> TouchPreviewControlKind.QUANTITY_STEPPER
+            key.id.startsWith("upgrade:") -> TouchPreviewControlKind.UPGRADE_ACTION
+            else -> TouchPreviewControlKind.NONE
+        }
+    }
+
+    fun computeTouchPreviewCardLayout(
+        tip: HudActionTooltipModel,
+        key: HudActionKeyModel?,
+        anchorLeft: Float,
+        hoveredKeyTopY: Float,
+        stageHeight: Float,
+        touchControls: Boolean,
+    ): TouchPreviewCardLayout {
+        val padH = 12f
+        val padV = 10f
+        val innerW = UiTokens.TOOLTIP_WIDTH - padH * 2f
+        val descLines = if (tip.description.isNotBlank()) drawPrimitives.wrapText(smallFont(), tip.description, innerW, 3) else emptyList()
+        val controlKind = if (touchControls) classifyTouchPreviewControl(key) else TouchPreviewControlKind.NONE
+        val controlRowH = if (controlKind != TouchPreviewControlKind.NONE) TOUCH_PREVIEW_CONTROL_H else 0f
+        val rect = HudActionGridLayout.computeHoverTooltipBounds(
+            anchorLeft = anchorLeft,
+            hoveredKeyTopY = hoveredKeyTopY,
+            stageHeight = stageHeight,
+            descLineCount = descLines.size,
+            rowCount = tip.rows.size,
+            hasFootnote = tip.footnote.isNotBlank(),
+            touchControlRowHeight = controlRowH,
+        )
+        if (controlKind == TouchPreviewControlKind.NONE || key == null) {
+            return TouchPreviewCardLayout(rect, TouchPreviewControlKind.NONE)
+        }
+        val ctrlY = rect.y + padV
+        val ctrlLeft = rect.x + padH
+        return when (controlKind) {
+            TouchPreviewControlKind.QUANTITY_STEPPER -> {
+                val btnW = TOUCH_STEPPER_BTN_W
+                TouchPreviewCardLayout(
+                    cardRect = rect,
+                    controlKind = controlKind,
+                    minusRect = Rectangle(ctrlLeft, ctrlY, btnW, TOUCH_PREVIEW_CONTROL_H),
+                    plusRect = Rectangle(ctrlLeft + innerW - btnW, ctrlY, btnW, TOUCH_PREVIEW_CONTROL_H),
+                )
+            }
+            TouchPreviewControlKind.UPGRADE_ACTION -> {
+                val showCancel = key.cancelEnabled
+                val showExec = key.enabled || !showCancel
+                when {
+                    showCancel && showExec -> {
+                        val gap = 8f
+                        val halfW = (innerW - gap) * 0.5f
+                        TouchPreviewCardLayout(
+                            cardRect = rect,
+                            controlKind = controlKind,
+                            cancelUpgradeRect = Rectangle(ctrlLeft, ctrlY, halfW, TOUCH_PREVIEW_CONTROL_H),
+                            execUpgradeRect = Rectangle(ctrlLeft + halfW + gap, ctrlY, halfW, TOUCH_PREVIEW_CONTROL_H),
+                        )
+                    }
+                    showCancel -> TouchPreviewCardLayout(
+                        cardRect = rect,
+                        controlKind = controlKind,
+                        cancelUpgradeRect = Rectangle(ctrlLeft, ctrlY, innerW, TOUCH_PREVIEW_CONTROL_H),
+                    )
+                    else -> TouchPreviewCardLayout(
+                        cardRect = rect,
+                        controlKind = controlKind,
+                        execUpgradeRect = Rectangle(ctrlLeft, ctrlY, innerW, TOUCH_PREVIEW_CONTROL_H),
+                    )
+                }
+            }
+            TouchPreviewControlKind.NONE -> TouchPreviewCardLayout(rect, TouchPreviewControlKind.NONE)
+        }
+    }
+
     fun drawHoverTooltip(
         batch: Batch,
         white: TextureRegion,
@@ -267,12 +384,13 @@ internal class HudActionKeyRenderer(
         touchControls: Boolean,
         activeLanguage: UiLanguage,
         alpha: Float,
+        touchControlVisual: TouchPreviewCardVisualState? = null,
     ): Rectangle {
         val padH = 12f
         val padV = 10f
         val innerW = UiTokens.TOOLTIP_WIDTH - padH * 2f
         val descLines = if (tip.description.isNotBlank()) drawPrimitives.wrapText(smallFont(), tip.description, innerW, 3) else emptyList()
-        val rect = HudActionGridLayout.computeHoverTooltipBounds(
+        val rect = touchControlVisual?.layout?.cardRect ?: HudActionGridLayout.computeHoverTooltipBounds(
             anchorLeft = anchorLeft,
             hoveredKeyTopY = hoveredKeyTopY,
             stageHeight = stageHeight,
@@ -319,10 +437,123 @@ internal class HudActionKeyRenderer(
 
         if (tip.footnote.isNotBlank()) {
             cy -= 4f
-            val isTouchHint = touchControls && tip.footnote == UiStrings.get("touchPreviewHint", activeLanguage)
-            val footColor = if (isTouchHint) colors.rust else colors.dim
-            val footFont = if (isTouchHint) keyBoldFont() else smallFont()
+            val isTouchHint = touchControls && (
+                tip.footnote == UiStrings.get("touchPreviewHint", activeLanguage) ||
+                    tip.footnote == UiStrings.get("touch.preview.stepperHint", activeLanguage)
+                )
+            val footColor = if (isTouchHint) colors.value else colors.dim
+            val footFont = if (isTouchHint && touchControlVisual == null) keyBoldFont() else smallFont()
             drawPrimitives.drawTextLeft(batch, footFont, drawPrimitives.ellipsize(footFont, tip.footnote, innerW), tipX + padH, cy, footColor, alpha)
+        }
+
+        if (touchControls && touchControlVisual != null && touchControlVisual.layout.controlKind != TouchPreviewControlKind.NONE) {
+            val layout = touchControlVisual.layout
+            val ctrlTop = tipY + padV + TOUCH_PREVIEW_CONTROL_H
+            drawPrimitives.fillRect(batch, white, tipX + padH, ctrlTop + 5f, innerW, 1f, colors.hair, alpha)
+            when (layout.controlKind) {
+                TouchPreviewControlKind.QUANTITY_STEPPER -> {
+                    layout.minusRect?.let { r ->
+                        val bg = when {
+                            !touchControlVisual.canDecrement -> colors.well
+                            touchControlVisual.minusPressed -> theme.outGame.dangerHoverBg
+                            else -> colors.cell
+                        }
+                        val border = if (touchControlVisual.canDecrement) colors.line else colors.hair
+                        val fg = when {
+                            !touchControlVisual.canDecrement -> colors.dim
+                            touchControlVisual.minusPressed -> theme.outGame.dangerHoverFg
+                            else -> colors.boneHi
+                        }
+                        drawPrimitives.fillRect(batch, white, r.x, r.y, r.width, r.height, bg, alpha)
+                        drawPrimitives.strokeRect(batch, white, r.x, r.y, r.width, r.height, border, alpha)
+                        drawPrimitives.drawTextCenter(batch, tooltipTitleFont(), "−", r.x + r.width * 0.5f, r.y + r.height * 0.5f, fg, alpha)
+                    }
+                    // Center total queued count readout (`xx`)
+                    val countBgX = (layout.minusRect?.let { it.x + it.width + 6f } ?: (tipX + padH))
+                    val countBgRight = (layout.plusRect?.x?.minus(6f) ?: (tipX + tipW - padH))
+                    val countW = (countBgRight - countBgX).coerceAtLeast(24f)
+                    val countY = tipY + padV
+                    drawPrimitives.fillRect(batch, white, countBgX, countY, countW, TOUCH_PREVIEW_CONTROL_H, colors.well, alpha)
+                    drawPrimitives.strokeRect(batch, white, countBgX, countY, countW, TOUCH_PREVIEW_CONTROL_H, colors.hair, alpha)
+                    val countColor = if (touchControlVisual.queueCount > 0) colors.amber else colors.dim
+                    drawPrimitives.drawTextCenter(
+                        batch,
+                        countMonoFont(),
+                        touchControlVisual.queueCount.toString(),
+                        countBgX + countW * 0.5f,
+                        countY + TOUCH_PREVIEW_CONTROL_H * 0.5f,
+                        countColor,
+                        alpha,
+                    )
+                    layout.plusRect?.let { r ->
+                        val bg = when {
+                            !touchControlVisual.canIncrement -> colors.well
+                            touchControlVisual.plusPressed -> colors.rust
+                            else -> colors.bone
+                        }
+                        val border = when {
+                            !touchControlVisual.canIncrement -> colors.hair
+                            touchControlVisual.plusPressed -> colors.amber
+                            else -> colors.boneHi
+                        }
+                        val fg = when {
+                            !touchControlVisual.canIncrement -> colors.dim
+                            touchControlVisual.plusPressed -> colors.well
+                            else -> colors.ink
+                        }
+                        drawPrimitives.fillRect(batch, white, r.x, r.y, r.width, r.height, bg, alpha)
+                        drawPrimitives.strokeRect(batch, white, r.x, r.y, r.width, r.height, border, alpha)
+                        drawPrimitives.drawTextCenter(batch, tooltipTitleFont(), "+", r.x + r.width * 0.5f, r.y + r.height * 0.5f, fg, alpha)
+                    }
+                }
+                TouchPreviewControlKind.UPGRADE_ACTION -> {
+                    layout.cancelUpgradeRect?.let { r ->
+                        val bg = if (touchControlVisual.cancelUpgradePressed) theme.outGame.dangerHoverBg else theme.outGame.dangerBg
+                        val fg = if (touchControlVisual.cancelUpgradePressed) theme.outGame.dangerHoverFg else theme.outGame.dangerFg
+                        drawPrimitives.fillRect(batch, white, r.x, r.y, r.width, r.height, bg, alpha)
+                        drawPrimitives.strokeRect(batch, white, r.x, r.y, r.width, r.height, colors.foe, alpha)
+                        drawPrimitives.drawTextCenter(
+                            batch,
+                            commandFont(),
+                            drawPrimitives.ellipsize(commandFont(), UiStrings.get("touch.preview.cancelUpgrade", activeLanguage), r.width - 10f),
+                            r.x + r.width * 0.5f,
+                            r.y + r.height * 0.5f,
+                            fg,
+                            alpha,
+                        )
+                    }
+                    layout.execUpgradeRect?.let { r ->
+                        val enabled = touchControlVisual.canExecUpgrade
+                        val bg = when {
+                            !enabled -> colors.well
+                            touchControlVisual.execUpgradePressed -> colors.rust
+                            else -> colors.bone
+                        }
+                        val border = when {
+                            !enabled -> colors.hair
+                            touchControlVisual.execUpgradePressed -> colors.amber
+                            else -> colors.boneHi
+                        }
+                        val fg = when {
+                            !enabled -> colors.dim
+                            touchControlVisual.execUpgradePressed -> colors.well
+                            else -> colors.ink
+                        }
+                        drawPrimitives.fillRect(batch, white, r.x, r.y, r.width, r.height, bg, alpha)
+                        drawPrimitives.strokeRect(batch, white, r.x, r.y, r.width, r.height, border, alpha)
+                        drawPrimitives.drawTextCenter(
+                            batch,
+                            commandFont(),
+                            drawPrimitives.ellipsize(commandFont(), UiStrings.get("touch.preview.execUpgrade", activeLanguage), r.width - 10f),
+                            r.x + r.width * 0.5f,
+                            r.y + r.height * 0.5f,
+                            fg,
+                            alpha,
+                        )
+                    }
+                }
+                TouchPreviewControlKind.NONE -> Unit
+            }
         }
         return rect
     }
@@ -335,25 +566,63 @@ internal class HudActionKeyRenderer(
         return statusW + hintW + 12f > innerW
     }
 
-    fun computeTargetModeCardBounds(
+    fun computeTargetModeCardLayout(
         card: HudTargetModeCardModel,
         stageWidth: Float,
         stageHeight: Float,
         systemBarRightX: Float,
         systemBarBottomY: Float,
-    ): Rectangle {
-        val innerW = UiTokens.PLACEMENT_CARD_WIDTH - 24f
+    ): TargetModeCardLayout {
+        val padH = 12f
+        val padV = 9f
+        val innerW = UiTokens.PLACEMENT_CARD_WIDTH - padH * 2f
         val descLines = if (card.description.isNotBlank()) drawPrimitives.wrapText(smallFont(), card.description, innerW, 2) else emptyList()
         val stackedFooter = needsStackedTargetCardFooter(card, innerW)
-        return HudActionGridLayout.computeTargetModeCardBounds(
+        val interactiveH = if (card.hasInteractiveTouchRow) TARGET_CARD_INTERACTIVE_H else 0f
+        val bounds = HudActionGridLayout.computeTargetModeCardBounds(
             stageWidth = stageWidth,
             stageHeight = stageHeight,
             systemBarRightX = systemBarRightX,
             systemBarBottomY = systemBarBottomY,
             descLineCount = descLines.size,
             extraFooterRows = if (stackedFooter) 1 else 0,
+            interactiveRowHeight = interactiveH,
         )
+        if (!card.hasInteractiveTouchRow) {
+            return TargetModeCardLayout(cardRect = bounds)
+        }
+        val rowY = bounds.y + padV
+        val rowX = bounds.x + padH
+        val hasTier = card.blueprintTierActionLabel != null
+        val hasRebuild = card.showRebuildViewportAction
+        return when {
+            hasTier && hasRebuild -> {
+                val gap = 8f
+                val halfW = (innerW - gap) * 0.5f
+                TargetModeCardLayout(
+                    cardRect = bounds,
+                    tierToggleRect = Rectangle(rowX, rowY, halfW, TARGET_CARD_INTERACTIVE_H),
+                    rebuildViewportRect = Rectangle(rowX + halfW + gap, rowY, halfW, TARGET_CARD_INTERACTIVE_H),
+                )
+            }
+            hasTier -> TargetModeCardLayout(
+                cardRect = bounds,
+                tierToggleRect = Rectangle(rowX, rowY, innerW, TARGET_CARD_INTERACTIVE_H),
+            )
+            else -> TargetModeCardLayout(
+                cardRect = bounds,
+                rebuildViewportRect = Rectangle(rowX, rowY, innerW, TARGET_CARD_INTERACTIVE_H),
+            )
+        }
     }
+
+    fun computeTargetModeCardBounds(
+        card: HudTargetModeCardModel,
+        stageWidth: Float,
+        stageHeight: Float,
+        systemBarRightX: Float,
+        systemBarBottomY: Float,
+    ): Rectangle = computeTargetModeCardLayout(card, stageWidth, stageHeight, systemBarRightX, systemBarBottomY).cardRect
 
     fun drawTargetModeCard(
         batch: Batch,
@@ -364,6 +633,7 @@ internal class HudActionKeyRenderer(
         systemBarRightX: Float,
         systemBarBottomY: Float,
         alpha: Float,
+        visualState: TargetModeCardVisualState = TargetModeCardVisualState(),
     ) {
         val padH = 12f
         val padV = 9f
@@ -371,14 +641,8 @@ internal class HudActionKeyRenderer(
         val innerW = cardW - padH * 2f
         val descLines = if (card.description.isNotBlank()) drawPrimitives.wrapText(smallFont(), card.description, innerW, 2) else emptyList()
         val stackedFooter = needsStackedTargetCardFooter(card, innerW)
-        val bounds = HudActionGridLayout.computeTargetModeCardBounds(
-            stageWidth = stageWidth,
-            stageHeight = stageHeight,
-            systemBarRightX = systemBarRightX,
-            systemBarBottomY = systemBarBottomY,
-            descLineCount = descLines.size,
-            extraFooterRows = if (stackedFooter) 1 else 0,
-        )
+        val layout = computeTargetModeCardLayout(card, stageWidth, stageHeight, systemBarRightX, systemBarBottomY)
+        val bounds = layout.cardRect
         val cardX = bounds.x
         val cardY = bounds.y
         val cardH = bounds.height
@@ -400,19 +664,83 @@ internal class HudActionKeyRenderer(
             cy -= 16f
         }
 
+        val interactiveLift = if (card.hasInteractiveTouchRow) TARGET_CARD_INTERACTIVE_H + 8f else 0f
         val statusColor = if (card.statusIsWarning) colors.amber else colors.value
         val footerFont = smallFont()
         if (stackedFooter) {
-            val statusY = cardY + padV + 23f
-            val hintY = cardY + padV + 7f
+            val statusY = cardY + padV + interactiveLift + 23f
+            val hintY = cardY + padV + interactiveLift + 7f
             drawPrimitives.fillRect(batch, white, cardX + padH, statusY + 11f, innerW, 1f, colors.hair, alpha)
             drawPrimitives.drawTextLeft(batch, footerFont, drawPrimitives.ellipsize(footerFont, card.statusText, innerW), cardX + padH, statusY, statusColor, alpha)
             drawPrimitives.drawTextLeft(batch, footerFont, drawPrimitives.ellipsize(footerFont, card.cancelHint, innerW), cardX + padH, hintY, colors.dim, alpha)
         } else {
-            val footerY = cardY + padV + 7f
+            val footerY = cardY + padV + interactiveLift + 7f
             drawPrimitives.fillRect(batch, white, cardX + padH, footerY + 11f, innerW, 1f, colors.hair, alpha)
             drawPrimitives.drawTextLeft(batch, footerFont, card.statusText, cardX + padH, footerY, statusColor, alpha)
             drawPrimitives.drawTextRight(batch, footerFont, card.cancelHint, cardX + cardW - padH, footerY, colors.dim, alpha)
         }
+
+        layout.tierToggleRect?.let { r ->
+            val label = card.blueprintTierActionLabel.orEmpty()
+            val isBaseOnly = card.blueprintForceBaseTier
+            val bg = when {
+                visualState.tierPressed -> colors.cellHover
+                isBaseOnly -> colors.rust
+                else -> colors.cell
+            }
+            val border = if (isBaseOnly) colors.amber else colors.value
+            val fg = if (isBaseOnly) colors.well else colors.boneHi
+            drawPrimitives.fillRect(batch, white, r.x, r.y, r.width, r.height, bg, alpha)
+            drawPrimitives.strokeRect(batch, white, r.x, r.y, r.width, r.height, border, alpha)
+            if (isBaseOnly) {
+                drawPrimitives.strokeRect(batch, white, r.x + 1f, r.y + 1f, r.width - 2f, r.height - 2f, border, alpha)
+            }
+            drawPrimitives.drawTextCenter(
+                batch,
+                commandFont(),
+                drawPrimitives.ellipsize(commandFont(), label, r.width - 10f),
+                r.x + r.width * 0.5f,
+                r.y + r.height * 0.5f,
+                fg,
+                alpha,
+            )
+        }
+
+        layout.rebuildViewportRect?.let { r ->
+            val label = card.rebuildViewportLabel.orEmpty()
+            val enabled = card.rebuildViewportEnabled
+            val bg = when {
+                !enabled -> colors.well
+                visualState.rebuildViewportPressed -> colors.rust
+                else -> colors.bone
+            }
+            val border = when {
+                !enabled -> colors.hair
+                visualState.rebuildViewportPressed -> colors.amber
+                else -> colors.boneHi
+            }
+            val fg = when {
+                !enabled -> colors.dim
+                visualState.rebuildViewportPressed -> colors.well
+                else -> colors.ink
+            }
+            drawPrimitives.fillRect(batch, white, r.x, r.y, r.width, r.height, bg, alpha)
+            drawPrimitives.strokeRect(batch, white, r.x, r.y, r.width, r.height, border, alpha)
+            drawPrimitives.drawTextCenter(
+                batch,
+                commandFont(),
+                drawPrimitives.ellipsize(commandFont(), label, r.width - 10f),
+                r.x + r.width * 0.5f,
+                r.y + r.height * 0.5f,
+                fg,
+                alpha,
+            )
+        }
+    }
+
+    companion object {
+        const val TOUCH_PREVIEW_CONTROL_H: Float = 44f
+        const val TOUCH_STEPPER_BTN_W: Float = 64f
+        const val TARGET_CARD_INTERACTIVE_H: Float = 34f
     }
 }

@@ -56,6 +56,7 @@ data class HudActionKeyModel(
     val cancelEnabled: Boolean,
     val isTargetAction: Boolean,
     val attachmentContext: Pair<String, String>?,
+    val supportsTouchStepper: Boolean = false,
 ) {
     private var tooltipSupplier: (() -> HudActionTooltipModel)? = null
     private var cachedTooltipModel: HudActionTooltipModel? = null
@@ -194,7 +195,15 @@ data class HudTargetModeCardModel(
     val statusText: String,
     val statusIsWarning: Boolean,
     val cancelHint: String,
-)
+    val blueprintTierActionLabel: String? = null,
+    val blueprintForceBaseTier: Boolean = false,
+    val showRebuildViewportAction: Boolean = false,
+    val rebuildViewportLabel: String? = null,
+    val rebuildViewportEnabled: Boolean = false,
+) {
+    val hasInteractiveTouchRow: Boolean
+        get() = blueprintTierActionLabel != null || showRebuildViewportAction
+}
 
 /**
  * Facade coordinating domain projectors ([ProductionBuildActionProjector], [UnitSpecialActionProjector],
@@ -277,68 +286,99 @@ object HudActionProjection {
         guardMode: Boolean = false,
         formationMoveMode: Boolean = false,
         globalBuildPanelOpen: Boolean = false,
+        blueprintCopyMode: Boolean = false,
         blueprintRebuildMode: Boolean = false,
         blueprintCancelAreaMode: Boolean = false,
     ): HudActionListSnapshot {
         val obs = session.observation
         val balance = session.actionMenu.balance ?: session.actionMenu.credits?.toLong() ?: obs.balance ?: obs.credits?.toLong() ?: 0L
 
-        // 1. Explicit global build panel (`B`, ENG-P024-008): dynamic union of alive builders + Rebuild / Erase-Plan buttons
+        // 1. Explicit global build panel (`B`, ENG-P024-008 / UI-P006-004): dynamic union of alive builders + MDT tools
         if (globalBuildPanelOpen) {
             val catalog = session.globalConstructionActions
             if (catalog.isEmpty()) return EMPTY_SNAPSHOT
-            val keys = ArrayList<HudActionKeyModel>(catalog.size + 2)
-            val rebuildTitle = UiStrings.get("bp.rebuildBtn", language)
-            keys += HudActionKeyModel(
-                id = "blueprint-rebuild",
-                cancelId = null,
-                title = rebuildTitle,
-                unitIconTypeId = null,
-                commandIconName = "rw-repair",
-                priceText = null,
-                noteText = null,
-                hotkeyLabel = if (touchControls) null else "R",
-                queueBadgeCount = obs.destroyedBuildings.size,
-                progress = null,
-                state = if (blueprintRebuildMode) HudActionKeyState.ACTIVE_MODE else HudActionKeyState.READY,
-                enabled = true,
-                cancelEnabled = false,
-                isTargetAction = true,
-                attachmentContext = null,
-            ).withLazyTooltip {
-                HudActionTooltipModel(
+            val keys = ArrayList<HudActionKeyModel>(catalog.size + 3)
+            val touchTools = if (touchControls) {
+                listOf(
+                    HudCommonCommandModel(
+                        id = "blueprint-copy-area",
+                        iconName = "rw-build",
+                        label = UiStrings.get("bp.copyAreaBtn", language),
+                        hotkey = "",
+                        active = blueprintCopyMode,
+                        enabled = true,
+                    ),
+                    HudCommonCommandModel(
+                        id = "blueprint-rebuild",
+                        iconName = "rw-repair",
+                        label = UiStrings.get("bp.rebuildBtn", language),
+                        hotkey = "",
+                        active = blueprintRebuildMode,
+                        enabled = true,
+                    ),
+                    HudCommonCommandModel(
+                        id = "blueprint-cancel-area",
+                        iconName = "rw-cancel",
+                        label = UiStrings.get("bp.cancelAreaBtn", language),
+                        hotkey = "",
+                        active = blueprintCancelAreaMode,
+                        enabled = true,
+                    ),
+                )
+            } else {
+                val rebuildTitle = UiStrings.get("bp.rebuildBtn", language)
+                keys += HudActionKeyModel(
+                    id = "blueprint-rebuild",
+                    cancelId = null,
                     title = rebuildTitle,
+                    unitIconTypeId = null,
+                    commandIconName = "rw-repair",
                     priceText = null,
-                    description = UiStrings.get("bp.rebuildBtnDesc", language),
-                    rows = emptyList(),
-                    footnote = UiStrings.get("leftTarget", language),
-                )
-            }
-            val eraseTitle = UiStrings.get("bp.cancelAreaBtn", language)
-            keys += HudActionKeyModel(
-                id = "blueprint-cancel-area",
-                cancelId = null,
-                title = eraseTitle,
-                unitIconTypeId = null,
-                commandIconName = "rw-cancel",
-                priceText = null,
-                noteText = null,
-                hotkeyLabel = null,
-                queueBadgeCount = obs.constructionBlueprints.size,
-                progress = null,
-                state = if (blueprintCancelAreaMode) HudActionKeyState.ACTIVE_MODE else HudActionKeyState.READY,
-                enabled = true,
-                cancelEnabled = false,
-                isTargetAction = true,
-                attachmentContext = null,
-            ).withLazyTooltip {
-                HudActionTooltipModel(
+                    noteText = null,
+                    hotkeyLabel = "R",
+                    queueBadgeCount = obs.destroyedBuildings.size,
+                    progress = null,
+                    state = if (blueprintRebuildMode) HudActionKeyState.ACTIVE_MODE else HudActionKeyState.READY,
+                    enabled = true,
+                    cancelEnabled = false,
+                    isTargetAction = true,
+                    attachmentContext = null,
+                ).withLazyTooltip {
+                    HudActionTooltipModel(
+                        title = rebuildTitle,
+                        priceText = null,
+                        description = UiStrings.get("bp.rebuildBtnDesc", language),
+                        rows = emptyList(),
+                        footnote = UiStrings.get("leftTarget", language),
+                    )
+                }
+                val eraseTitle = UiStrings.get("bp.cancelAreaBtn", language)
+                keys += HudActionKeyModel(
+                    id = "blueprint-cancel-area",
+                    cancelId = null,
                     title = eraseTitle,
+                    unitIconTypeId = null,
+                    commandIconName = "rw-cancel",
                     priceText = null,
-                    description = UiStrings.get("bp.cancelAreaBtnDesc", language),
-                    rows = emptyList(),
-                    footnote = UiStrings.get("leftTarget", language),
-                )
+                    noteText = null,
+                    hotkeyLabel = null,
+                    queueBadgeCount = obs.constructionBlueprints.size,
+                    progress = null,
+                    state = if (blueprintCancelAreaMode) HudActionKeyState.ACTIVE_MODE else HudActionKeyState.READY,
+                    enabled = true,
+                    cancelEnabled = false,
+                    isTargetAction = true,
+                    attachmentContext = null,
+                ).withLazyTooltip {
+                    HudActionTooltipModel(
+                        title = eraseTitle,
+                        priceText = null,
+                        description = UiStrings.get("bp.cancelAreaBtnDesc", language),
+                        rows = emptyList(),
+                        footnote = UiStrings.get("leftTarget", language),
+                    )
+                }
+                emptyList()
             }
             for (build in catalog) {
                 val active = activeConstructionTypeId == build.typeId
@@ -368,8 +408,8 @@ object HudActionProjection {
                 }
             }
             return HudActionListSnapshot(
-                showCommonBar = false,
-                commonCommands = emptyList(),
+                showCommonBar = touchTools.isNotEmpty(),
+                commonCommands = touchTools,
                 ownerSubtitle = UiStrings.get("bp.globalBuildTitle", language),
                 attachmentSlots = emptyList(),
                 exclusiveKeys = keys,

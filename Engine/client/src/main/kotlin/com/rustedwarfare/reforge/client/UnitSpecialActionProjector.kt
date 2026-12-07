@@ -499,9 +499,15 @@ internal object UnitSpecialActionProjector {
             val useCmdIcon = act.iconTypeId == null ||
                 act.name in setOf("reclaim", "cancel", "isEnabled", "isDisabled", "blink", "blinkQueued", "buildNuke", "buildAntiNuke", "launchNuke")
             val effectiveProgress = act.progress ?: if (blockedByEnergy) energyRechargeRatio else null
+            val isQueueableStepper = isStockBuild || (
+                !isToggleAction && !act.groundTargeted && !act.isModuleCancel && !act.isModuleReclaim &&
+                    act.upgradeTargetTypeId == null && act.installTargetTypeId == null &&
+                    (act.name == "addBlink" || act.stockpileLimit != null)
+                )
+            val effectiveCancelId = if (act.cancellable || isQueueableStepper) "cancel-unit-action:${act.name}" else null
             out += HudActionKeyModel(
                 id = "unit-action:${act.name}",
-                cancelId = if (act.cancellable) "cancel-unit-action:${act.name}" else null,
+                cancelId = effectiveCancelId,
                 title = localizedTitle,
                 unitIconTypeId = if (useCmdIcon) null else act.iconTypeId,
                 commandIconName = if (useCmdIcon) HudActionProjection.commandIconForAction(act.name) else null,
@@ -515,6 +521,7 @@ internal object UnitSpecialActionProjector {
                 cancelEnabled = act.cancellable,
                 isTargetAction = act.groundTargeted,
                 attachmentContext = act.attachmentContext,
+                supportsTouchStepper = isQueueableStepper,
             ).withLazyTooltip {
                 HudActionTooltipBuilder.buildUnitActionTooltip(
                     session = session,

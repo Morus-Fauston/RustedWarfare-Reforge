@@ -93,6 +93,7 @@
       "com.rustedwarfare.reforge.client.UiP006001TouchOwnershipAndPresetTest",
       "com.rustedwarfare.reforge.client.UiP006002GesturesSmartTapAndHudTest",
       "com.rustedwarfare.reforge.client.UiP006003TwoStageAndLinePlacementTest",
+      "com.rustedwarfare.reforge.client.UiP006004PreviewCardAndMdtBlueprintTouchTest",
       "com.rustedwarfare.reforge.client.UiThemeAndOverlayTest"
     ],
     "pc": [

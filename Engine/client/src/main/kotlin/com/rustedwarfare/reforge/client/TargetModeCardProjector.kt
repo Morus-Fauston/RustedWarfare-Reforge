@@ -47,7 +47,8 @@ internal object TargetModeCardProjector {
         ) {
             return null
         }
-        val cancelHint = UiStrings.get("cancelHint", language)
+        val cancelHint = UiStrings.get(if (touchControls) "touch.cancelHint" else "cancelHint", language)
+        val areaBarCancelHint = UiStrings.get(if (touchControls) "touch.cancelHintBar" else "cancelHint", language)
         val buildHint = if (touchControls) {
             UiStrings.get(if (lineModeActive) "touch.placeHintLine" else "touch.placeHintBuild", language)
         } else {
@@ -55,7 +56,11 @@ internal object TargetModeCardProjector {
         }
         val skillHint = if (touchControls) UiStrings.get("touch.placeHintSkill", language) else cancelHint
         val pickActionHint = UiStrings.get(if (touchControls) "pickTargetTouch" else "pickTarget", language)
-        val tierHint = UiStrings.get(if (blueprintForceBaseTier) "bp.tierBaseOnly" else "bp.tierUpgraded", language)
+        val tierHint = if (touchControls) {
+            UiStrings.get(if (blueprintForceBaseTier) "touch.bp.tierBaseOnly" else "touch.bp.tierUpgraded", language)
+        } else {
+            UiStrings.get(if (blueprintForceBaseTier) "bp.tierBaseOnly" else "bp.tierUpgraded", language)
+        }
 
         if (globalBlueprintDesiredTypeId != null) {
             val shownType = constructionPreview?.typeId ?: if (blueprintForceBaseTier) {
@@ -66,7 +71,7 @@ internal object TargetModeCardProjector {
             val title = session.localizedUnitTitle(shownType, language, panel = false)
             val priceText = session.siteConstructionPrice(shownType)?.let { HudFormatters.formatPrice(it) }
             val hasUpgradedChoice = session.isUpgradedBlueprintTarget(globalBlueprintDesiredTypeId)
-            val desc = if (hasUpgradedChoice) tierHint else session.localizedUnitDescription(shownType, language)
+            val desc = if (hasUpgradedChoice && !touchControls) tierHint else session.localizedUnitDescription(shownType, language)
             val line = linePlacementPreview?.takeIf { it.totalCount > 1 }
             val (status, warn, rightVal) = if (line != null) {
                 Triple(
@@ -96,12 +101,14 @@ internal object TargetModeCardProjector {
                 statusText = status,
                 statusIsWarning = warn,
                 cancelHint = buildHint,
+                blueprintTierActionLabel = if (touchControls) tierHint else null,
+                blueprintForceBaseTier = blueprintForceBaseTier,
             )
         }
 
         if (blueprintStampPreview != null) {
             val desc = UiStrings.format(
-                "bp.stampPasteDesc",
+                if (touchControls) "touch.bp.stampPasteDesc" else "bp.stampPasteDesc",
                 "OK" to blueprintStampPreview.validCount,
                 "SKIP" to blueprintStampPreview.blockedCount,
                 language = language,
@@ -113,6 +120,8 @@ internal object TargetModeCardProjector {
                 statusText = tierHint,
                 statusIsWarning = blueprintStampPreview.validCount == 0,
                 cancelHint = buildHint,
+                blueprintTierActionLabel = if (touchControls) tierHint else null,
+                blueprintForceBaseTier = blueprintForceBaseTier,
             )
         }
 
@@ -120,10 +129,12 @@ internal object TargetModeCardProjector {
             return HudTargetModeCardModel(
                 title = UiStrings.get("bp.copyAreaTitle", language),
                 rightValue = null,
-                description = UiStrings.get("bp.copyAreaDesc", language),
+                description = UiStrings.get(if (touchControls) "touch.bp.copyAreaDesc" else "bp.copyAreaDesc", language),
                 statusText = tierHint,
                 statusIsWarning = false,
-                cancelHint = cancelHint,
+                cancelHint = areaBarCancelHint,
+                blueprintTierActionLabel = if (touchControls) tierHint else null,
+                blueprintForceBaseTier = blueprintForceBaseTier,
             )
         }
 
@@ -132,10 +143,15 @@ internal object TargetModeCardProjector {
             return HudTargetModeCardModel(
                 title = UiStrings.get("bp.rebuildModeTitle", language),
                 rightValue = if (ruinCount > 0) "×$ruinCount" else null,
-                description = UiStrings.get("bp.rebuildModeDesc", language),
+                description = UiStrings.get(if (touchControls) "touch.bp.rebuildModeDesc" else "bp.rebuildModeDesc", language),
                 statusText = tierHint,
                 statusIsWarning = ruinCount == 0,
-                cancelHint = cancelHint,
+                cancelHint = areaBarCancelHint,
+                blueprintTierActionLabel = if (touchControls) tierHint else null,
+                blueprintForceBaseTier = blueprintForceBaseTier,
+                showRebuildViewportAction = touchControls,
+                rebuildViewportLabel = if (touchControls) UiStrings.get("touch.bp.rebuildViewportBtn", language) else null,
+                rebuildViewportEnabled = ruinCount > 0,
             )
         }
 
@@ -144,10 +160,10 @@ internal object TargetModeCardProjector {
             return HudTargetModeCardModel(
                 title = UiStrings.get("bp.cancelAreaTitle", language),
                 rightValue = if (bpCount > 0) "×$bpCount" else null,
-                description = UiStrings.get("bp.cancelAreaDesc", language),
+                description = UiStrings.get(if (touchControls) "touch.bp.cancelAreaDesc" else "bp.cancelAreaDesc", language),
                 statusText = pickActionHint,
                 statusIsWarning = false,
-                cancelHint = cancelHint,
+                cancelHint = areaBarCancelHint,
             )
         }
 
@@ -226,7 +242,7 @@ internal object TargetModeCardProjector {
             return HudTargetModeCardModel(
                 title = UiStrings.get("guard", language),
                 rightValue = null,
-                description = UiStrings.get("guardDesc", language),
+                description = UiStrings.get(if (touchControls) "touch.guardDesc" else "guardDesc", language),
                 statusText = pickActionHint,
                 statusIsWarning = false,
                 cancelHint = cancelHint,
@@ -253,7 +269,7 @@ internal object TargetModeCardProjector {
             return HudTargetModeCardModel(
                 title = UiStrings.get("patrol", language),
                 rightValue = countText,
-                description = UiStrings.get("patrolDesc", language),
+                description = UiStrings.get(if (touchControls) "touch.patrolDesc" else "patrolDesc", language),
                 statusText = pickActionHint,
                 statusIsWarning = false,
                 cancelHint = cancelHint,
@@ -296,7 +312,7 @@ internal object TargetModeCardProjector {
                 else -> pickActionHint to false
             }
             val desc = when (groundActionName) {
-                "launchNuke" -> UiStrings.get("launchNukeDesc", language)
+                "launchNuke" -> UiStrings.get(if (touchControls) "touch.launchNukeDesc" else "launchNukeDesc", language)
                 "setRally" -> UiStrings.get(if (action?.hasExistingRally == true) "rallyDescSet" else "rallyDescChoose", language)
                 "blink" -> UiStrings.get("blinkSlotDesc", language)
                 "launchScoutBot" -> UiStrings.get("scoutBotDesc", language)
@@ -318,7 +334,7 @@ internal object TargetModeCardProjector {
                     val unitName = session.localizedUnitTitle(sandboxPick.setup.typeId, language, panel = false)
                     UiStrings.get("pick.spawn", language) to "$unitName (${sandboxPick.setup.ownerPlayerId})"
                 }
-                SandboxPick.Destroy -> UiStrings.get("pick.destroy", language) to UiStrings.get("pickDestroyDesc", language)
+                SandboxPick.Destroy -> UiStrings.get("pick.destroy", language) to UiStrings.get(if (touchControls) "touch.pickDestroyDesc" else "pickDestroyDesc", language)
                 is SandboxPick.Health -> UiStrings.get("pick.health", language) to "${if (sandboxPick.amount >= 0) "+" else ""}${sandboxPick.amount}"
             }
             return HudTargetModeCardModel(

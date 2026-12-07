@@ -1,3 +1,9 @@
+v0.8.43-touch (2026-12-08 02:36)
+  新增: 升级原版「- xx +」触控动作预览卡：HudActionPanel/HudActionKeyRenderer/HudActionModels（supportsTouchStepper）在生产及可排队弹药/库存技能（含 queue=0 核弹/反导，严禁非叠加开关误显）展开卡底呈现 64x44 [−] xx [+]，支持多厂同步加减与两段长按自动连发（>0.35s@140ms / >1.20s@80ms，松手/移出/取消/资金不足即时停发），升级项展示执行/取消升级（多选部分升级并排两键），TapControlActor.cancelPress() 释放指针所有权防死锁并过滤触控禁用态键鼠提示；打通 MDT 蓝图全触控流：触控全局蓝图面板顶部共用命令行固定暴露「复制蓝图」「重建残迹」「撤蓝图」（桌面 exclusiveKeys 100% 零破坏），顶部目标卡内嵌 34 ref 交互栏提供「目标：高阶↔纯T1」切换与「重建视口全部」，区域复制/重建/撤蓝图右下仅显 [×] 取消键且触控重建带宽松命中并自动保态连点，全面清理全 14 种目标模式卡 ZH/EN 键鼠文案
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.43-touch（Engine/core 与音效资产零改动）；新增 UiP006004PreviewCardAndMdtBlueprintTouchTest（4 项含 R01 回归，登记入 platform-basics.json）及 @Tag("gl-visual") 真 GL 抓图测试 UiP006004GlPreviewCardAndMdtVisualCaptureTest；通过全量无头 :client:test/:pc:test/:android:testDebugUnitTest、test_public_check.py（31/31）、workspace_layout.py、GOV-09 四态真 OpenGL 原版资源目视门禁（4/4 PASS）及独立非作者代码与视觉整审 R02 复核 APPROVE（0 Blocking / 0 Advisory）
+
+====
+
 v0.8.42-touch (2026-12-08 01:48)
   新增: 落地原版两段式触控放置状态机 TouchPlacementController 与右下角 56x56 操作栏 TouchPlacementActionBar：建造/全局蓝图/复合粘贴/范围与集结技能进入即在视口中心生成虚影不盲落，单指拖动带 +26 ref 上方偏置，支持 1.33s/24 ref 近点复点快捷确认及 [连排][清除][×][✓][+] 按模式精准显隐（+ 连续建造与 ✓ 收尾保建造队列与建造者选区，FORCE_DESKTOP 下 100% 隐藏）；实现足迹感知密排算法 sampleLinePlacement（复用核心预览校验，1x1 与 3x3 横/竖/斜零重叠、自动跳过红格）与双预设消歧（CLASSIC 双指直拉连线不误缩放，MODERN 保双指捏合缩放且双指看图不毁已锁定整排并清复点窗、右下「连排」单指划排锁定）；升级顶部目标卡实时展示「已排 N 座（合法 M）· 预计 $总价」、底栏自适应双行防叠字、去除触控放置键鼠文案并补齐 ✓/− 预加载与 HudSyncSlice 合法座数追踪
   技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.42-touch（Engine/core 与音效资产零改动）；新增 UiP006003TwoStageAndLinePlacementTest（4 项，登记入 platform-basics.json）及 @Tag("gl-visual") 真 GL 抓图测试 UiP006003GlTouchPlacementVisualCaptureTest；通过全量无头 :client:test/:pc:test/:android:testDebugUnitTest、test_public_check.py（31/31）、workspace_layout.py、GOV-09 三态真 OpenGL 原版资源目视门禁（3/3 PASS）及独立非作者代码与视觉整审 R02 复核 APPROVE（0 Blocking / 0 Advisory）
