@@ -55,6 +55,8 @@ internal class BattlefieldEffectsOverlayRenderer(
     private val chargingBlinkIdsScratch = HashSet<String>()
     private var blinkSample: String? = null
 
+    private val engineeringFx = EngineeringFxRenderer(resources, projection)
+
     private val frameFlameShotsScratch = ArrayList<VisibleProjectile>(16)
     private var frameFlameShotsSampleId: String? = null
 
@@ -69,6 +71,7 @@ internal class BattlefieldEffectsOverlayRenderer(
         blinkSample = null
         frameFlameShotsScratch.clear()
         frameFlameShotsSampleId = null
+        engineeringFx.clear()
     }
 
     internal fun beginBlinkUpdatePass(obs: PlayerObservation): Boolean {
@@ -116,18 +119,12 @@ internal class BattlefieldEffectsOverlayRenderer(
         chargingBlinkIdsScratch.clear()
     }
 
-    /** Draws active builder/repair/reclaim engineering line segment inside the Line pass. */
-    internal fun drawBuilderWorkBeam(
+    internal fun drawEngineeringFx(
         shapes: ShapeRenderer,
-        unit: UnitObservation,
-        center: Position,
-        x: Float,
-        y: Float,
-        target: UnitObservation,
-    ) {
-        shapes.color = if (unit.tasks.firstOrNull()?.kind == UnitTaskKind.RECLAIM) Color.RED else Color.BLUE
-        shapes.line(x, y, projection.x(target.position.x), projection.y(target.position.y))
-    }
+        context: BattlefieldFrameContext,
+        deltaSec: Float,
+        paused: Boolean,
+    ) = engineeringFx.drawEngineeringFx(shapes, context, deltaSec, paused)
 
     /** Draws blink, nuclear, projectile wireframes, impacts, and defense/nano beams inside the Line pass. */
     internal fun drawCombatAndBeamOverlays(shapes: ShapeRenderer, context: BattlefieldFrameContext) {
@@ -384,15 +381,6 @@ internal class BattlefieldEffectsOverlayRenderer(
             shapes.color = Color.CYAN
             for (bi in 0 until defBeams.size) {
                 val beam = defBeams[bi]
-                if (!viewport.intersectsSegment(beam.start.x, beam.start.y, beam.end.x, beam.end.y, 64.0)) continue
-                shapes.line(projection.x(beam.start.x), projection.y(beam.start.y), projection.x(beam.end.x), projection.y(beam.end.y))
-            }
-        }
-        val nBeams = resources.nanoBeams(frame)
-        if (nBeams.isNotEmpty()) {
-            shapes.color = Color.GREEN
-            for (bi in 0 until nBeams.size) {
-                val beam = nBeams[bi]
                 if (!viewport.intersectsSegment(beam.start.x, beam.start.y, beam.end.x, beam.end.y, 64.0)) continue
                 shapes.line(projection.x(beam.start.x), projection.y(beam.start.y), projection.x(beam.end.x), projection.y(beam.end.y))
             }

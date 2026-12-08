@@ -59,13 +59,15 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
         }
         val altHeld = Gdx.input != null &&
             (Gdx.input.isKeyPressed(Input.Keys.ALT_LEFT) || Gdx.input.isKeyPressed(Input.Keys.ALT_RIGHT))
-        val alwaysShowHealthBars = altHeld ||
-            screen.userSettingsProvider().healthBarDisplayMode == HealthBarDisplayMode.ALWAYS
+        val settings = screen.userSettingsProvider()
+        val alwaysShowHealthBars = altHeld || settings.healthBarDisplayMode == HealthBarDisplayMode.ALWAYS
+        val simFrozen = paused || screen.stepClock.isPaused || screen.hudMenuOpen || screen.inMatchSettingsOpen
+        val frameDt = Gdx.graphics.deltaTime
         if (ScissorStack.pushScissors(clip)) try {
             val terStart = if (profilingMatchFrame) System.nanoTime() else 0L
             TacticalBattlefieldOverlay.drawOutOfBoundsVoidAndMapFogBase(shapes, g.projection)
             batch.begin()
-            g.drawTerrain(batch, current.frame)
+            g.drawTerrain(batch, current.frame, settings.fogEffectMode, paused = simFrozen, deltaSec = frameDt)
             if (profilingMatchFrame) {
                 batch.flush()
                 screen.hotspotProfiler.addClientStageNanos(HotspotStage.RENDER_TERRAIN, System.nanoTime() - terStart)
@@ -162,6 +164,7 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
                 }
             }
             shapes.end()
+            g.drawEngineeringFx(shapes, current.frame, deltaSec = frameDt, paused = simFrozen)
             g.drawFlameEffects(shapes, current.frame)
             if (profilingMatchFrame) screen.hotspotProfiler.addClientStageNanos(HotspotStage.RENDER_ENTITIES, System.nanoTime() - entStart)
         } finally {

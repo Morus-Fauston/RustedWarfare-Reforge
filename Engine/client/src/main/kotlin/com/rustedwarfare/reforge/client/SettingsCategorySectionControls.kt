@@ -155,6 +155,21 @@ internal class SettingsCategorySectionControls(
         },
     )
 
+    val fogEffectModeSegmented = SegmentedControl(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        options = FogEffectMode.entries,
+        initialSelected = settingsStore.effective.fogEffectMode,
+        labelOf = { it.localizedLabel() },
+        soundSink = soundSink,
+        onSelected = { mode ->
+            val updated = settingsStore.update { it.copy(fogEffectMode = mode) }
+            onAudioOrControlsChanged(updated)
+        },
+    )
+
     val showIdleBuilderBadgeSegmented = SegmentedControl(
         skin = skin,
         themeProvider = themeProvider,
@@ -309,6 +324,7 @@ internal class SettingsCategorySectionControls(
         parent.addActor(minimapDockSegmented)
         parent.addActor(displaySafeAreaAvoidanceSegmented)
         parent.addActor(healthBarModeSegmented)
+        parent.addActor(fogEffectModeSegmented)
         parent.addActor(showIdleBuilderBadgeSegmented)
         parent.addActor(inputControlModeSegmented)
         parent.addActor(touchPresetSegmented)
@@ -329,6 +345,7 @@ internal class SettingsCategorySectionControls(
         minimapDockSegmented.isVisible = false
         displaySafeAreaAvoidanceSegmented.isVisible = false
         healthBarModeSegmented.isVisible = false
+        fogEffectModeSegmented.isVisible = false
         showIdleBuilderBadgeSegmented.isVisible = false
         inputControlModeSegmented.isVisible = false
         touchPresetSegmented.isVisible = false
@@ -349,6 +366,7 @@ internal class SettingsCategorySectionControls(
         minimapDockSegmented.setOptionsAndSelection(MinimapDockPosition.entries, eff.effectiveMinimapDockPosition(activeFormFactor))
         displaySafeAreaAvoidanceSegmented.setOptionsAndSelection(listOf(false, true), eff.displaySafeAreaAvoidance)
         healthBarModeSegmented.setOptionsAndSelection(HealthBarDisplayMode.entries, eff.healthBarDisplayMode)
+        fogEffectModeSegmented.setOptionsAndSelection(FogEffectMode.entries, eff.fogEffectMode)
         showIdleBuilderBadgeSegmented.setOptionsAndSelection(listOf(false, true), eff.showIdleBuilderBadge)
         inputControlModeSegmented.setOptionsAndSelection(InputControlMode.entries, eff.inputControlMode)
         touchPresetSegmented.setOptionsAndSelection(TouchControlPreset.entries, eff.touchControlPreset)
@@ -384,12 +402,14 @@ internal class SettingsCategorySectionControls(
                 minimapDockSegmented.isVisible = true
                 displaySafeAreaAvoidanceSegmented.isVisible = true
                 healthBarModeSegmented.isVisible = true
+                fogEffectModeSegmented.isVisible = true
                 showIdleBuilderBadgeSegmented.isVisible = true
                 outRows += "settings.uiScale" to uiScaleSegmented
                 outRows += "settings.hudDensity" to hudLayoutDensitySegmented
                 outRows += "settings.minimapDock" to minimapDockSegmented
                 outRows += "settings.displaySafeAreaAvoidance" to displaySafeAreaAvoidanceSegmented
                 outRows += "settings.healthBarMode" to healthBarModeSegmented
+                outRows += "settings.fogEffect" to fogEffectModeSegmented
                 outRows += "settings.showIdleBuilderBadge" to showIdleBuilderBadgeSegmented
             }
             SettingsCategory.CONTROLS -> {
@@ -434,6 +454,7 @@ internal class SettingsCategorySectionControls(
                 out += DrawnAction("settings-minimap-dock", minimapDockSegmented, minimapDockSegmented.selected.localizedLabel(), enabled = true)
                 out += DrawnAction("settings-display-safe-area-avoidance", displaySafeAreaAvoidanceSegmented, UiStrings.get(if (displaySafeAreaAvoidanceSegmented.selected) "common.on" else "common.off"), enabled = true)
                 out += DrawnAction("settings-health-bar-mode", healthBarModeSegmented, healthBarModeSegmented.selected.localizedLabel(), enabled = true)
+                out += DrawnAction("settings-fog-effect", fogEffectModeSegmented, fogEffectModeSegmented.selected.localizedLabel(), enabled = true)
                 out += DrawnAction("settings-show-idle-builder-badge", showIdleBuilderBadgeSegmented, UiStrings.get(if (showIdleBuilderBadgeSegmented.selected) "common.on" else "common.off"), enabled = true)
             }
             SettingsCategory.CONTROLS -> {

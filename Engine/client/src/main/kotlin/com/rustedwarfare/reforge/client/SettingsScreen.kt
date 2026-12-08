@@ -142,6 +142,7 @@ class SettingsScreen(
     val minimapDockSegmented: SegmentedControl<MinimapDockPosition> get() = sectionControls.minimapDockSegmented
     val displaySafeAreaAvoidanceSegmented: SegmentedControl<Boolean> get() = sectionControls.displaySafeAreaAvoidanceSegmented
     val healthBarModeSegmented: SegmentedControl<HealthBarDisplayMode> get() = sectionControls.healthBarModeSegmented
+    val fogEffectModeSegmented: SegmentedControl<FogEffectMode> get() = sectionControls.fogEffectModeSegmented
     val showIdleBuilderBadgeSegmented: SegmentedControl<Boolean> get() = sectionControls.showIdleBuilderBadgeSegmented
     val inputControlModeSegmented: SegmentedControl<InputControlMode> get() = sectionControls.inputControlModeSegmented
     val touchPresetSegmented: SegmentedControl<TouchControlPreset> get() = sectionControls.touchPresetSegmented

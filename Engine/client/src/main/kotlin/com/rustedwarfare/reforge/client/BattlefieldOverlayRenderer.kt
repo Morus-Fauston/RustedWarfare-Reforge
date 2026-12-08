@@ -172,21 +172,11 @@ class BattlefieldOverlayRenderer internal constructor(
             if (attachment?.empty == true && !showSlot) continue
             val isSelected = MatchPlayerColors.shouldDrawSelectionRing(unit.unitId, selectedIds)
 
-            // Check construction line before culling unit body so cross-viewport builder lines never clip.
             val ringRgb = if (unit.alive) resources.selectionRingColorRgb(obs.playerId, unit.ownerPlayerId) else DARK_GRAY_RGB
             val center = unit.displayedBodyPosition()
             val x = projection.x(center.x)
             val y = projection.y(center.y)
             if (!x.isFinite() || !y.isFinite()) continue
-
-            unit.constructionTargetId?.let { targetId ->
-                val target = unitsById[targetId]
-                if (target != null && target.alive &&
-                    viewport.intersectsSegment(center.x, center.y, target.position.x, target.position.y, 64.0)
-                ) {
-                    effectsRenderer.drawBuilderWorkBeam(shapes, unit, center, x, y, target)
-                }
-            }
 
             // Selected units draw patrol/path/repair overlays even if currently off-screen; unselected off-screen units cull fast.
             if (!isSelected && !showSlot && !context.isUnitInViewport(unit, def)) {
@@ -375,6 +365,13 @@ class BattlefieldOverlayRenderer internal constructor(
             shapes.rect(minOf(x1, x2), minOf(y1, y2), abs(x1 - x2), abs(y1 - y2))
         }
     }
+
+    internal fun drawEngineeringFx(
+        shapes: ShapeRenderer,
+        context: BattlefieldFrameContext,
+        deltaSec: Float,
+        paused: Boolean,
+    ) = effectsRenderer.drawEngineeringFx(shapes, context, deltaSec, paused)
 
     internal fun drawFlameEffects(shapes: ShapeRenderer, context: BattlefieldFrameContext) =
         effectsRenderer.drawFlameEffects(shapes, context)

@@ -168,6 +168,23 @@ enum class MinimapDockPosition(val code: String, val labelKey: String) {
     }
 }
 
+/** Battlefield war-fog visual rendering mode (`DYNAMIC_MIST` default on PC & Android; `SMOOTH` fallback). */
+enum class FogEffectMode(val code: String, val labelKey: String) {
+    DYNAMIC_MIST("dynamic_mist", "settings.fogEffect.dynamicMist"),
+    SMOOTH("smooth", "settings.fogEffect.smooth"),
+    ;
+
+    fun localizedLabel(language: UiLanguage = UiStrings.currentLanguage): String =
+        UiStrings.get(labelKey, language)
+
+    companion object {
+        fun fromCodeOrDefault(raw: String?, default: FogEffectMode = DYNAMIC_MIST): FogEffectMode {
+            val norm = raw?.trim()?.lowercase() ?: return default
+            return entries.firstOrNull { it.code == norm } ?: default
+        }
+    }
+}
+
 /**
  * Immutable cross-platform user preferences persisted to platform-private `settings.json`
  * (Phase VIII Spec §7.2, ADR-014 & UI Supplement §7–§8).
@@ -189,6 +206,7 @@ data class UserSettings(
     val touchSingleFingerDragMode: TouchSingleDragMode = TouchSingleDragMode.PAN,
     val touchZoomSliderEnabled: Boolean = touchControlPreset.defaultZoomSliderEnabled(),
     val healthBarDisplayMode: HealthBarDisplayMode = HealthBarDisplayMode.ON_DEMAND,
+    val fogEffectMode: FogEffectMode = FogEffectMode.DYNAMIC_MIST,
     val showIdleBuilderBadge: Boolean = false,
     /** Explicit HUD density override; `null` resolves to `COMPACT` on `PHONE` and `STANDARD` on `TABLET`/`DESKTOP` (`ADR-023` §6). */
     val hudLayoutDensity: HudLayoutDensity? = null,
@@ -512,6 +530,7 @@ class UserSettingsStore(
                 .add("touchSingleFingerDragMode", s.touchSingleFingerDragMode.code)
                 .add("touchZoomSliderEnabled", s.touchZoomSliderEnabled)
                 .add("healthBarDisplayMode", s.healthBarDisplayMode.code)
+                .add("fogEffectMode", s.fogEffectMode.code)
                 .add("showIdleBuilderBadge", s.showIdleBuilderBadge)
                 .apply {
                     s.hudLayoutDensity?.let { add("hudLayoutDensity", it.code) }
@@ -644,6 +663,10 @@ class UserSettingsStore(
                     require(v.isString) { "Expected string for 'healthBarDisplayMode'" }
                     HealthBarDisplayMode.fromCodeOrDefault(v.asString(), HealthBarDisplayMode.ON_DEMAND)
                 } ?: HealthBarDisplayMode.ON_DEMAND,
+                fogEffectMode = root.get("fogEffectMode")?.let { v ->
+                    require(v.isString) { "Expected string for 'fogEffectMode'" }
+                    FogEffectMode.fromCodeOrDefault(v.asString(), FogEffectMode.DYNAMIC_MIST)
+                } ?: FogEffectMode.DYNAMIC_MIST,
                 showIdleBuilderBadge = optBoolean("showIdleBuilderBadge", false),
                 hudLayoutDensity = root.get("hudLayoutDensity")?.let { v ->
                     require(v.isString) { "Expected string for 'hudLayoutDensity'" }

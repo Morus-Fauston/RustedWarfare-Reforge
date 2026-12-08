@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.8.58 (2026-12-09 05:06)
+
+### 新增
+
+- **GLES 2.0 单 Pass 双档战争迷雾特效与设置项**：
+  - 新增 [FogEffectShader.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/FogEffectShader.kt) 与 `FogEffectMode`（`DYNAMIC_MIST` 默认开启 / `SMOOTH` 平滑羽化设置可选），升级 [TerrainCacheRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/TerrainCacheRenderer.kt) 迷雾遮罩纹理为 `Linear` 双线性过滤与 `ClampToEdge` 环绕，消除方块状迷雾锯齿；
+  - 动态薄雾采用零 FBO 单 Pass GLES 2.0 / GLSL 100 着色器渲染双层缓动薄雾，严格保证可见区零遮挡、暂停时云雾静止，着色器不支持或编译失败时静默降级至平滑羽化模式且不每帧重试；
+  - 在 [UserSettingsStore.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/UserSettingsStore.kt)、[UiStrings.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/UiStrings.kt) 与 [SettingsCategorySectionControls.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SettingsCategorySectionControls.kt) 落地「迷雾效果：动态薄雾 / 平滑羽化」中英双语设置项及 JSON 持久化。
+- **三色复合纳米建造光束、扫动焊点与限流微火花**：
+  - 新增 [EngineeringFxRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/EngineeringFxRenderer.kt) 并接入 [SandboxGraphics.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxGraphics.kt) 与 [InGameMatchRenderPipeline.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchRenderPipeline.kt)，彻底移除 [BattlefieldOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldOverlayRenderer.kt) 与 [BattlefieldEffectsOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldEffectsOverlayRenderer.kt) 中旧版单像素裸线；
+  - 准确区分建造（青绿/翠绿 + 未建完建筑自下而上施工扫光线）、修理（天蓝/冰青）与回收/拆除（工业铁锈橙 `#DC5A22`）三态复合光束（外晕/中层/亮芯），叠加沿目标体表扫动的脉冲焊点与固定容量零 GC 限流微火花池（暂停严格冻结）。
+- **客户端已探索迷雾建筑残影冷灰禁选渲染**：
+  - 在 [SandboxGraphics.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxGraphics.kt) 活体单位层之前绘制 `observation.fogBuildingGhosts`，通过 `FOG_GHOST_FRAGMENT_SHADER` 剥离敌方阵营色为半透明冷灰单色轮廓，零血条、零进度条、零地面投影且严格隔离点选与框选。
+
+### 技术
+
+- 新增客户端单测 [UiP008005FogBeamAndGhostClientTest.kt](Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/UiP008005FogBeamAndGhostClientTest.kt)（登记至公开套件）、Android GLES 2.0 词法单测 [UiP008005FogAndGhostShaderGles2Test.kt](Engine/android/src/test/kotlin/com/rustedwarfare/reforge/android/UiP008005FogAndGhostShaderGles2Test.kt) 与 PC 真 OpenGL 5 态视觉验证用例 [UiP008005GlFogBeamsAndGhostVisualTest.kt](Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/UiP008005GlFogBeamsAndGhostVisualTest.kt)；
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步至 `v0.8.58`，通过全量 `:client:test`、`:pc:test`、`:android:testDebugUnitTest`、`:android:assembleDebug`、公开套件注册守卫与真 OpenGL 5 态验证。
+
+---
+
 ## v0.8.57 (2026-12-09 04:25)
 
 ### 新增
