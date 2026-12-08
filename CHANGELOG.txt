@@ -1,3 +1,12 @@
+v0.8.51 (2026-12-09 00:22)
+  新增: 落地确定性官方应用图标编译管线（Decompile/tools/build_app_icons.py）与三端 26 份公开图标资产
+  - 以单一解析几何真源生成客户端 SVG/PNG、Windows 7 帧主图标与带琥珀金 >_ 角标的控制台图标（含两档光学 LOD）
+  - 产出 Android 108dp 纯矢量 Adaptive/Monochrome 图标层（严格落入 66dp 安全圆）与 5 档 DPI 方形/圆形 Legacy 位图
+  - 配套单元测试 test_build_app_icons.py 覆盖逐字节确定性、--check 漂移检测、ICO 7 帧解析与安全区校验
+  技术: 通过 build_app_icons.py --check 零漂移校验与零警告图标单元测试
+
+====
+
 v0.8.50 (2026-12-08 23:44)
   新增: 提供 Android APK 一键打包脚本（Decompile/tools/package_android_apk.py 与 一键打包安卓版.bat）
   - 双击默认自动探测原版资源打包私用原版资源包版，传 --public 产出洁净自有公开分发版，支持 --install 一键推送安装

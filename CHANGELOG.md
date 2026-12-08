@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.8.51 (2026-12-09 00:22)
+
+### 新增
+
+- **确定性官方应用图标编译管线与跨端公开图标资产**：
+  - 新增 [build_app_icons.py](Decompile/tools/build_app_icons.py)，以单一解析几何真源（14° 右倾硬核几何斜体断桥 `R` + 左侧等斜率平行三色单条、淬火深冷钢底盘与冷钢切边）确定性编译生成客户端、Windows 与 Android 三层共 26 份公开图标资产，支持 `--check` 逐字节防漂移校验与 `--preview-sheet` 接触表导出；
+  - 内建两档光学 LOD（`>= 32px` 标准档与 `16px`/`24px` 微尺寸通透档），并生成完整包含 `16/24/32/48/64/128/256` 全部 7 帧的 `app-icon.ico` 与带右下琥珀金 `>_` 终端角标（`16px` 自动退化为琥珀金实心角块）的 `app-console.ico`；
+  - 产出 Android `108dp` 纯矢量 Adaptive Icon（`background` / `foreground` / Android 13+ `monochrome` 单色主题层，全顶点严格落入中心 `66dp` 安全圆内）及 `mdpi` 至 `xxxhdpi` 五档方形/圆形 Legacy 位图兜底；
+  - 新增跨平台单元测试 [test_build_app_icons.py](Decompile/tools/test_build_app_icons.py)，覆盖连续两次生成逐字节确定性、`--check` 漂移与缺失检测、双 `.ico` 7 帧解析与视觉差异、全部 PNG 通道尺寸及 Android 矢量安全区校验。
+
+### 技术
+
+- 通过 `build_app_icons.py --check` 零漂移校验与图标构建单元测试（零警告），核心模拟模块零改动。
+
+---
+
 ## v0.8.50 (2026-12-08 23:44)
 
 ### 新增
