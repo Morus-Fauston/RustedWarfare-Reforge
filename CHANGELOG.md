@@ -1,5 +1,66 @@
 # Changelog
 
+## v0.8.53 (2026-12-09 01:22)
+
+### 新增
+
+- **Android 自适应与单色启动图标正式实装及 APK 合规强校验**：
+  - 更新 [AndroidManifest.xml](Engine/android/src/main/AndroidManifest.xml) 声明 `android:icon="@mipmap/ic_launcher"` 与 `android:roundIcon="@mipmap/ic_launcher_round"`，彻底清退系统默认占位图标；
+  - 升级 [verify_apk.py](Engine/android/tools/verify_apk.py) 与 Android 一键打包器 [package_android_apk.py](Decompile/tools/package_android_apk.py)，在公开版与私用原版资源包版 APK 打包流程中强校验全部 15 份 Adaptive / Monochrome / 5 档 DPI 启动器图标及 `aapt2` badging 生效，并在公开校验中核验 APK 资源对受保护原版资源指纹库零哈希碰撞；
+  - 补齐 Android 清单与启动器资源单元测试及打包/验包 Python 负向用例。
+
+### 调整
+
+- **Android 手机默认 HUD 布局回归经典标准密度并补齐首次触控引导提示**：
+  - 将 `UserSettings.effectiveHudLayoutDensity(DeviceFormFactor)` 在手机形态下的默认值由「紧凑」回调至「标准」（三端默认一致，保留「设置 → 画面」中手动切换「紧凑」布局选项）；
+  - 在主菜单首次触控预设引导弹窗（`MainMenuScreen` / `UiStrings`）底部增补一行双语可选提示，告知小屏手机玩家可在「设置 → 画面」中选用「紧凑」HUD 布局，并同步调高弹窗高度保持间距舒适零重叠。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步至 `v0.8.53`；补充首次触控引导双语真 GL 截图测试，通过图标零漂移校验、全套工具单测、客户端/PC/Android 单元测试与宿主检查、双端一键打包器端到端实测（含双 `.exe` PE 图标检验与中文空格异地真 GL 冒烟、公开 `.apk` 构建与 `verify_apk.py` 零碰撞校验）及公开 PR 批量门禁。
+
+---
+
+## v0.8.52 (2026-12-09 00:44)
+
+### 新增
+
+- **PC 窗口与任务栏多尺寸官方图标**：
+  - 在 `WindowsLauncher.kt`（`demo` 与 `sandbox` 启动配置）中通过 `setWindowIcon` 接入 `16/32/64/128` 多尺寸 classpath PNG 窗口图标组，替换默认窗口占位图标，并补齐资源可解码与配置绑定单元测试。
+- **Windows 绿色便携包双 `.exe` 专属 `.ico` 绑定与 PE 图标检验**：
+  - 升级 [package_portable_windows.py](Decompile/tools/package_portable_windows.py)（由 [一键打包绿色版.bat](Decompile/tools/一键打包绿色版.bat) 自动透传），将 `app-icon.ico` 与带右下角琥珀金 `>_` 徽标的 `app-console.ico` 暂存至 ASCII 临时目录分别绑定至 `jpackage --icon` 与 `console-launcher.properties`（正斜杠路径防转义）；
+  - 内建纯标准库 PE/PE32+ 资源解析检验，确认双 `.exe` 均嵌入完整 7 帧非默认图标且主程序与控制台图标互异。
+
+### 体验优化
+
+- **设置页内置基础包同源矢量徽标换装**：
+  - 升级 `DualColumnPackManagerView` 中内置基础表现包（`reforge:base`）与内置核心玩法包（`reforge:core`）的 `44×44` 默认徽标为同源 `4×4` 超采样斜体 `R` 矢量徽标：`reforge:base` 采用深冷钢底配三色平行左斜条，`reforge:core` 采用深冷钢测绘蓝图网格底配纯琥珀金左斜条，在暗黑、骨白与纯白三套主题下均可清晰区分。
+- **公开门面徽标与离线检阅展示板 `favicon`**：
+  - 根 [README.md](README.md) 题头嵌入公开相对路径官方徽标；
+  - 升级 [generate_showcase_html.py](Decompile/tools/generate_showcase_html.py) 从公开 `app-icon.svg` 自动内联 Base64 SVG `favicon` Data URI。
+
+### 技术
+
+- 补齐窗口图标解码、双包徽标像素分色、PE 资源表解析、Showcase `favicon` 校验及三主题真 GL 截图单测，通过全量客户端/PC 单元测试、打包与展示板 Python 单元测试及套件注册守卫。
+
+---
+
+## v0.8.51 (2026-12-09 00:22)
+
+### 新增
+
+- **确定性官方应用图标编译管线与跨端公开图标资产**：
+  - 新增 [build_app_icons.py](Decompile/tools/build_app_icons.py)，以单一解析几何真源（14° 右倾硬核几何斜体断桥 `R` + 左侧等斜率平行三色单条、淬火深冷钢底盘与冷钢切边）确定性编译生成客户端、Windows 与 Android 三层共 26 份公开图标资产，支持 `--check` 逐字节防漂移校验与 `--preview-sheet` 接触表导出；
+  - 内建两档光学 LOD（`>= 32px` 标准档与 `16px`/`24px` 微尺寸通透档），并生成完整包含 `16/24/32/48/64/128/256` 全部 7 帧的 `app-icon.ico` 与带右下琥珀金 `>_` 终端角标（`16px` 自动退化为琥珀金实心角块）的 `app-console.ico`；
+  - 产出 Android `108dp` 纯矢量 Adaptive Icon（`background` / `foreground` / Android 13+ `monochrome` 单色主题层，全顶点严格落入中心 `66dp` 安全圆内）及 `mdpi` 至 `xxxhdpi` 五档方形/圆形 Legacy 位图兜底；
+  - 新增跨平台单元测试 [test_build_app_icons.py](Decompile/tools/test_build_app_icons.py)，覆盖连续两次生成逐字节确定性、`--check` 漂移与缺失检测、双 `.ico` 7 帧解析与视觉差异、全部 PNG 通道尺寸及 Android 矢量安全区校验。
+
+### 技术
+
+- 通过 `build_app_icons.py --check` 零漂移校验与图标构建单元测试（零警告），核心模拟模块零改动。
+
+---
+
 ## v0.8.50 (2026-12-08 23:44)
 
 ### 新增

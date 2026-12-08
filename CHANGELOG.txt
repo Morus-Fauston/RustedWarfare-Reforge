@@ -1,3 +1,34 @@
+v0.8.53 (2026-12-09 01:22)
+  新增: 正式实装 Android 自适应/单色启动图标并强化 APK 图标与纯净性校验
+  - AndroidManifest.xml 切换为 @mipmap/ic_launcher 与 @mipmap/ic_launcher_round，彻底清退系统默认占位图标
+  - 升级 verify_apk.py 与 package_android_apk.py，强校验 15 份官方启动器图标入包、badging 生效及对受保护原版资源零哈希碰撞
+  调整: Android 手机默认 HUD 密度回归标准经典布局并在首次触控引导弹窗补齐紧凑布局提示
+  - UserSettings 手机形态默认采用标准 HUD 布局，保留画面设置中手动切换紧凑布局的能力
+  - 首次触控预设引导弹窗底部增补双语可选「紧凑」HUD 布局提示并调整弹窗高度防重叠
+  技术: 升级版本至 v0.8.53，通过双端一键打包器端到端实测（.exe PE 图标与真 GL 冒烟、.apk 校验）、跨端单测与公开 PR 批量门禁
+
+====
+
+v0.8.52 (2026-12-09 00:44)
+  新增: 接通 PC 窗口多尺寸官方图标与 Windows 绿色便携包双 .exe 专属 .ico 绑定
+  - WindowsLauncher 两条启动分支统一注入 16/32/64/128 多尺寸窗口图标组，替换默认图标
+  - package_portable_windows.py 经 ASCII 临时目录为主程序与控制台 .exe 分别绑定专属 .ico 并内建 PE 7 帧图标校验
+  体验优化: 换装设置页内置双包同源矢量徽标并补齐门面与展示板品牌徽标
+  - DualColumnPackManagerView 升级 reforge:base（三色左斜条）与 reforge:core（测绘蓝图网格底+纯琥珀金左条）超采样徽标
+  - 根 README 题头嵌入公开官方徽标，离线检阅展示板内联 SVG favicon Data URI
+  技术: 补齐窗口图标、PE 解析、双包像素、Showcase favicon 与三主题真 GL 截图测试，通过全量客户端/PC 与工具单测
+
+====
+
+v0.8.51 (2026-12-09 00:22)
+  新增: 落地确定性官方应用图标编译管线（Decompile/tools/build_app_icons.py）与三端 26 份公开图标资产
+  - 以单一解析几何真源生成客户端 SVG/PNG、Windows 7 帧主图标与带琥珀金 >_ 角标的控制台图标（含两档光学 LOD）
+  - 产出 Android 108dp 纯矢量 Adaptive/Monochrome 图标层（严格落入 66dp 安全圆）与 5 档 DPI 方形/圆形 Legacy 位图
+  - 配套单元测试 test_build_app_icons.py 覆盖逐字节确定性、--check 漂移检测、ICO 7 帧解析与安全区校验
+  技术: 通过 build_app_icons.py --check 零漂移校验与零警告图标单元测试
+
+====
+
 v0.8.50 (2026-12-08 23:44)
   新增: 提供 Android APK 一键打包脚本（Decompile/tools/package_android_apk.py 与 一键打包安卓版.bat）
   - 双击默认自动探测原版资源打包私用原版资源包版，传 --public 产出洁净自有公开分发版，支持 --install 一键推送安装

@@ -17,6 +17,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import package_android_apk as pkg  # noqa: E402
 
 
+def _add_fake_launcher_icons(zf: zipfile.ZipFile, *, skip: str | None = None) -> None:
+    entries = [
+        "res/mipmap-anydpi-v26/ic_launcher.xml",
+        "res/mipmap-anydpi-v26/ic_launcher_round.xml",
+        "res/drawable/ic_launcher_background.xml",
+        "res/drawable/ic_launcher_foreground.xml",
+        "res/drawable/ic_launcher_monochrome.xml",
+    ]
+    for density in pkg.EXPECTED_LAUNCHER_MIPMAP_DENSITIES:
+        entries.append(f"res/mipmap-{density}-v4/ic_launcher.png")
+        entries.append(f"res/mipmap-{density}-v4/ic_launcher_round.png")
+    for name in entries:
+        if name == skip:
+            continue
+        zf.writestr(name, b"<xml/>" if name.endswith(".xml") else b"\x89PNG\r\n\x1a\n")
+
+
 def _make_fake_nested_original_zip(include_manifest: bool = True) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as nested:
@@ -110,23 +127,35 @@ class PackageAndroidApkTest(unittest.TestCase):
         )
         self.assertIn(f"-PprivateOriginalVisualsDir={stage}", priv_cmd)
 
-    def test_validate_apk_archive_enforces_public_purity_and_nested_manifest(self) -> None:
+    def test_validate_apk_archive_enforces_public_purity_icons_and_nested_manifest(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             pub_apk = root / "public.apk"
             with zipfile.ZipFile(pub_apk, "w") as zf:
                 for i in range(pkg.EXPECTED_MIN_WAV_COUNT):
                     zf.writestr(f"sounds/s{i:02d}.wav", b"RIFF")
+                _add_fake_launcher_icons(zf)
             pub_info = pkg.validate_apk_archive(pub_apk, expect_original=False)
             self.assertFalse(pub_info["has_bundled_original_visuals"])
             self.assertEqual(pub_info["wav_count"], pkg.EXPECTED_MIN_WAV_COUNT)
+            self.assertEqual(pub_info["launcher_icon_entries"], 15)
             with self.assertRaises(RuntimeError):
                 pkg.validate_apk_archive(pub_apk, expect_original=True)
+
+            # Missing even a single monochrome/adaptive icon must fail validation
+            missing_icon_apk = root / "missing-mono.apk"
+            with zipfile.ZipFile(missing_icon_apk, "w") as zf:
+                for i in range(pkg.EXPECTED_MIN_WAV_COUNT):
+                    zf.writestr(f"sounds/s{i:02d}.wav", b"RIFF")
+                _add_fake_launcher_icons(zf, skip="res/drawable/ic_launcher_monochrome.xml")
+            with self.assertRaises(RuntimeError):
+                pkg.validate_apk_archive(missing_icon_apk, expect_original=False)
 
             priv_apk = root / "private.apk"
             with zipfile.ZipFile(priv_apk, "w") as zf:
                 for i in range(pkg.EXPECTED_MIN_WAV_COUNT):
                     zf.writestr(f"sounds/s{i:02d}.wav", b"RIFF")
+                _add_fake_launcher_icons(zf)
                 zf.writestr(pkg.BUNDLED_ORIGINAL_ZIP_ENTRY, _make_fake_nested_original_zip(include_manifest=True))
                 zf.writestr(pkg.BUNDLED_ORIGINAL_SHA_ENTRY, b"deadbeef\n")
             priv_info = pkg.validate_apk_archive(priv_apk, expect_original=True)
@@ -138,10 +167,107 @@ class PackageAndroidApkTest(unittest.TestCase):
             with zipfile.ZipFile(bad_nested, "w") as zf:
                 for i in range(pkg.EXPECTED_MIN_WAV_COUNT):
                     zf.writestr(f"sounds/s{i:02d}.wav", b"RIFF")
+                _add_fake_launcher_icons(zf)
                 zf.writestr(pkg.BUNDLED_ORIGINAL_ZIP_ENTRY, _make_fake_nested_original_zip(include_manifest=False))
                 zf.writestr(pkg.BUNDLED_ORIGINAL_SHA_ENTRY, b"deadbeef\n")
             with self.assertRaises(RuntimeError):
                 pkg.validate_apk_archive(bad_nested, expect_original=True)
+
+    def test_verify_apk_badging_rejects_legacy_sym_def_app_icon_and_requires_ic_launcher(self) -> None:
+        good_out = (
+            "package: name='com.rustedwarfare.reforge.android' versionCode='85300' versionName='0.8.53'\n"
+            "application-icon-160:'res/mipmap-mdpi-v4/ic_launcher.png'\n"
+            "application-icon-65534:'res/mipmap-anydpi-v26/ic_launcher.xml'\n"
+        )
+        with mock.patch.object(
+            pkg.subprocess,
+            "run",
+            return_value=subprocess.CompletedProcess(["aapt2"], 0, stdout=good_out, stderr=""),
+        ):
+            line = pkg.verify_apk_badging(Path("aapt2"), Path("app.apk"), 85300, "0.8.53")
+            self.assertIn("versionCode='85300'", line)
+
+        bad_legacy_out = (
+            "package: name='com.rustedwarfare.reforge.android' versionCode='85300' versionName='0.8.53'\n"
+            "application-icon-160:'@android:drawable/sym_def_app_icon'\n"
+        )
+        with mock.patch.object(
+            pkg.subprocess,
+            "run",
+            return_value=subprocess.CompletedProcess(["aapt2"], 0, stdout=bad_legacy_out, stderr=""),
+        ):
+            with self.assertRaises(RuntimeError):
+                pkg.verify_apk_badging(Path("aapt2"), Path("app.apk"), 85300, "0.8.53")
+
+    def test_verify_apk_enforces_s1_icons_and_zero_original_protected_hash_collisions(self) -> None:
+        import importlib.util
+
+        repo_root = Path(__file__).resolve().parents[2]
+        verify_path = repo_root / "Engine" / "android" / "tools" / "verify_apk.py"
+        spec = importlib.util.spec_from_file_location("verify_apk_mod", verify_path)
+        assert spec is not None and spec.loader is not None
+        verify_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(verify_mod)
+
+        protected = verify_mod.load_protected_original_hashes(repo_root)
+        self.assertGreaterEqual(len(protected), 886)
+
+        good_badging = (
+            "package: name='com.rustedwarfare.reforge.android' versionCode='85300' versionName='0.8.53'\n"
+            "launchable-activity: name='com.rustedwarfare.reforge.android.AndroidLauncher'\n"
+            "application-icon-160:'res/mipmap-mdpi-v4/ic_launcher.png'\n"
+            "application-icon-65534:'res/mipmap-anydpi-v26/ic_launcher.xml'\n"
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "test.apk"
+            with zipfile.ZipFile(apk, "w") as zf:
+                zf.writestr(
+                    "classes.dex",
+                    b"Lcom/rustedwarfare/reforge/android/AndroidLauncher;"
+                    b"Lcom/rustedwarfare/reforge/client/BootstrapScreen;"
+                    b"Lcom/rustedwarfare/reforge/core/CoreRuntime;",
+                )
+                zf.writestr("com/badlogic/gdx/utils/lsans-15.fnt", b"fnt")
+                zf.writestr("com/badlogic/gdx/utils/lsans-15.png", b"png")
+                zf.writestr("assets/licenses/Apache-2.0.txt", b"apache")
+                zf.writestr("assets/licenses/THIRD-PARTY-NOTICES.txt", b"notices")
+                for phase in ("P001-移动沙盒输入", "P002-知识沙盒输入"):
+                    for asset in ("maps/p001-controlled.tmx", "assets/ground.png", "assets/rock.png", "assets/unit.png"):
+                        zf.writestr(f"assets/p001/TestLab/local/{phase}/{asset}", b"owned")
+                for abi in ("armeabi-v7a", "arm64-v8a", "x86", "x86_64"):
+                    zf.writestr(f"lib/{abi}/libgdx.so", b"so")
+                _add_fake_launcher_icons(zf)
+
+            with mock.patch.object(
+                verify_mod.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(["aapt2"], 0, stdout=good_badging, stderr=""),
+            ):
+                res = verify_mod.verify(apk, Path("aapt2"), repo_root=repo_root)
+                self.assertTrue(res["passed"], res)
+                self.assertTrue(res["checks"]["official_launcher_icon_badging"])
+                self.assertTrue(res["checks"]["official_adaptive_and_monochrome_icons"])
+                self.assertTrue(res["checks"]["official_legacy_mipmap_icons"])
+                self.assertTrue(res["checks"]["zero_original_protected_hash_collisions"])
+                self.assertEqual(res["originalHashCollisions"], [])
+
+            # Inject a fake collision entry whose hash matches a protected original asset
+            sample_hash = next(iter(protected))
+            with mock.patch.object(
+                verify_mod.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(["aapt2"], 0, stdout=good_badging, stderr=""),
+            ), mock.patch.object(
+                verify_mod,
+                "load_protected_original_hashes",
+                return_value=protected | {pkg.sha256_bytes(b"owned")},
+            ):
+                bad_res = verify_mod.verify(apk, Path("aapt2"), repo_root=repo_root)
+                self.assertFalse(bad_res["passed"])
+                self.assertFalse(bad_res["checks"]["zero_original_protected_hash_collisions"])
+                self.assertGreater(len(bad_res["originalHashCollisions"]), 0)
+            self.assertTrue(len(sample_hash) == 64)
 
     def test_main_validates_before_copy_and_restores_clean_build_plus_stops_daemon_on_failure(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -172,6 +298,7 @@ class PackageAndroidApkTest(unittest.TestCase):
                     with zipfile.ZipFile(built_apk, "w") as zf:
                         for i in range(pkg.EXPECTED_MIN_WAV_COUNT):
                             zf.writestr(f"sounds/s{i:02d}.wav", b"RIFF")
+                        _add_fake_launcher_icons(zf)
                 return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
             with (
