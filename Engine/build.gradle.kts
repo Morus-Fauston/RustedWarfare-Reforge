@@ -6,6 +6,7 @@ import org.gradle.api.tasks.testing.Test
 plugins {
     kotlin("jvm") version "2.3.20" apply false
     id("com.android.application") version "9.1.1" apply false
+    id("dev.detekt") version "2.0.0-alpha.7" apply false
 }
 
 group = "com.rustedwarfare.reforge"
@@ -75,6 +76,34 @@ if (maxConcurrentTestTasks != null) {
     subprojects {
         tasks.withType<Test>().configureEach {
             usesService(lowMemoryTestGate)
+        }
+    }
+}
+
+val detektConfigDir = rootProject.projectDir.resolve("config/detekt")
+val detektConfigFile = detektConfigDir.resolve("detekt.yml")
+
+subprojects {
+    apply(plugin = "dev.detekt")
+    extensions.configure<dev.detekt.gradle.extensions.DetektExtension>("detekt") {
+        buildUponDefaultConfig.set(false)
+        allRules.set(false)
+        parallel.set(true)
+        if (detektConfigFile.isFile) {
+            config.setFrom(detektConfigFile)
+        }
+        val moduleBaseline = detektConfigDir.resolve("baseline-${project.name}.xml")
+        if (project.name != "research" && moduleBaseline.isFile) {
+            baseline.set(moduleBaseline)
+        }
+        source.setFrom(
+            files("src/main/kotlin", "src/main/java").filter { it.isDirectory },
+        )
+    }
+    if (project.name != "research") {
+        val moduleBaseline = detektConfigDir.resolve("baseline-${project.name}.xml")
+        tasks.withType<dev.detekt.gradle.DetektCreateBaselineTask>().configureEach {
+            baseline.set(moduleBaseline)
         }
     }
 }

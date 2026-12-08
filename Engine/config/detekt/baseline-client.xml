@@ -1,0 +1,11 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>LargeClass:BootstrapScreen.kt:BootstrapScreen : ApplicationAdapter</ID>
+    <ID>LargeClass:InGameMatchScreen.kt:InGameMatchScreen</ID>
+    <ID>LargeClass:MatchOrderDispatcher.kt:MatchOrderDispatcher</ID>
+    <ID>LargeClass:SandboxInput.kt:SandboxInput : InputAdapter</ID>
+    <ID>LargeClass:UiStrings.kt:UiStrings</ID>
+  </CurrentIssues>
+</SmellBaseline>

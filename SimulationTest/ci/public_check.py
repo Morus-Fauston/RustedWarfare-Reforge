@@ -68,7 +68,9 @@ _EXPLICIT_TOOL_NAMES = (
     'afterburn_scenarios.py', 'test_afterburn_platform.py',
     'aa_beam_fixture.py', 'aa_beam_scenarios.py', 'test_aa_beam_archive.py',
     'air_transport_fixture.py', 'air_transport_scenarios.py',
-    'platform_scenario.py', 'test_platform_scenario.py', 'platform_wait.py', 'test_platform_wait.py',
+    'platform_scenario.py', 'platform_scenario_contracts.py', 'platform_scenario_history_checks.py',
+    'platform_scenario_unit_history.py', 'platform_scenario_history_compare.py', 'platform_scenario_archive.py',
+    'test_platform_scenario.py', 'platform_wait.py', 'test_platform_wait.py',
     'test_platform_session_cli.py', 'test_named_weapon_platform.py', 'test_submarine_platform.py',
     'test_amphibious_platform.py', 'test_transport_platform.py',
     'bomber_fixture.py', 'bomber_scenarios.py', 'workflow_scenarios.py', 'test_workflow_scenarios.py',
@@ -249,8 +251,17 @@ def verify_scenario_sources(repo, case, expected):
     check(public/case['contract'])
     document = json.loads(data)
     if case.get('backend') == 'session':
-        for name in ('platform_scenario.py', 'spider_platform.py', 'nuclear_platform.py',
-                     'production_session_assertions.py'):
+        for name in (
+            'platform_scenario.py',
+            'platform_scenario_contracts.py',
+            'platform_scenario_history_checks.py',
+            'platform_scenario_unit_history.py',
+            'platform_scenario_history_compare.py',
+            'platform_scenario_archive.py',
+            'spider_platform.py',
+            'nuclear_platform.py',
+            'production_session_assertions.py',
+        ):
             script = repo/'SimulationTest/tools'/name
             if digest(script) != expected.get(script.relative_to(repo).as_posix()):
                 raise ValueError('Public Session comparator changed: '+name)

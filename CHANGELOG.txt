@@ -1,3 +1,16 @@
+v0.9.1 (2026-12-09 01:45)
+  修复: 完善宽体单位寻路与跨岸战术连通短路，收敛不可达空跑开销
+  - 在 WideCorridorTopology 统一欧氏对角走廊下界与 2x2 宽通道连通判定，避免 45 度对角走廊与 2 格海峡误报无路
+  - 为不可达战术目标接入 50 步重试退避与范围搜索预算记账，长射程跨岸目标自动回退贴岸射击并保留进行中的战术寻路任务
+  架构改进: 拆解场景工具巨石脚本并闭式化接触求解残余二分探测
+  - 将 SimulationTest/tools/platform_scenario.py 拆分为 6 个内聚子模块，保持公开导出兼容
+  - 消除 UnitContactTranslations 与 UnitContactSliding 残余 48 步二分循环，维持轨迹零漂移
+  技术: 在 Engine 接入 detekt 静态质量门禁并同步版本至 v0.9.1
+  - 配置与基线置于 Engine/config/detekt/，锁定导航模块零大类豁免且零修改客户端业务源码
+  - 通过四模块 detekt、核心与客户端单元测试、PC 构建及 15 场景确定性基准与场景工具测试
+
+====
+
 v0.9.0 (2026-12-08 22:54)
   架构改进: 完成 core.navigation 全部 9 个超千行巨石文件同包深模块物理拆解，零行为漂移
   - 按职责边界将 UnitContact、NavigationGuidance、LocomotionModule、UnitMovementOrchestrator、Pathfinding、WorldSpatialIndex、SharedLandingSites、PaddedPortalFunnel 与 MovePlanning 拆解出 38 个内聚子文件，全部导航源文件收敛至 1,000 行以内

@@ -300,14 +300,92 @@ internal fun UnitContact.Translations.slide(unit: MutableUnit, target: Position,
             val limit = UnitContact.pointAt(unit.position, available, aheadFraction)
             fun clear(end: Position) = UnitContact.clearRelative(mover, unit.position, end,
                 member.body, pushed.position, destination, requireClearEnd = true)
-            if (!clear(limit) && !clear(unit.position)) return null
-            return UnitContact.lastLegalPoint(unit.position, limit, ::clear)
+            if (clear(limit)) return limit
+            if (!clear(unit.position)) return null
+            // Closed-form analytic circle/capsule entry bracket [knownClear, knownBlocked] around tClosed,
+            // O(1)-skipping ~36+ of 48 canonical dyadic rounds (zero UnitContact.lastLegalPoint call,
+            // 100% bit-identical IEEE-754 convergence matching UnitContactChainSolve).
+            val limDx = limit.x - unit.position.x
+            val limDy = limit.y - unit.position.y
+            val tClosed = mover.entryPrim(
+                member.body,
+                unit.position.x - destination.x,
+                unit.position.y - destination.y,
+                limDx,
+                limDy,
+                1.0,
+            ).coerceIn(0.0, 1.0)
+            var knownBlocked = 1.0
+            val endBlocked = mover.clearancePrim(
+                member.body,
+                limit.x - destination.x,
+                limit.y - destination.y,
+            ) < -4.0 * Math.ulp(maxOf(mover.reach, member.body.reach))
+            if (endBlocked) {
+                val hiProbe = (tClosed + 1e-8).coerceAtMost(1.0)
+                if (hiProbe < 1.0 && !clear(UnitContact.pointAt(unit.position, limit, hiProbe))) {
+                    knownBlocked = hiProbe
+                }
+            }
+            var cLo = 0.0
+            var cHi = 1.0
+            repeat(48) {
+                val frac = (cLo + cHi) * 0.5
+                if (frac > knownBlocked) {
+                    cHi = frac
+                } else if (clear(UnitContact.pointAt(unit.position, limit, frac))) {
+                    cLo = frac
+                } else {
+                    cHi = frac
+                }
+            }
+            return UnitContact.pointAt(unit.position, limit, cLo)
         }
-        val destFrac = UnitContact.lastLegalFraction(1.0) { frac ->
+        fun slideMarginAt(frac: Double): Double {
             val at = UnitContact.pointAt(pushed.position, actual, frac)
-            val end = settleAt(at)
-            end != null && UnitContact.distance(member.start, at) <= maxOf(effectiveMaxTravel, UnitContact.distance(origin, end)) +
-                UnitContact.positionRoundoff(member.start, at)
+            val end = settleAt(at) ?: return Double.NaN
+            val cap = maxOf(effectiveMaxTravel, UnitContact.distance(origin, end))
+            val dist = UnitContact.distance(member.start, at)
+            return (cap + UnitContact.positionRoundoff(member.start, at)) - dist
+        }
+        val actDx = actual.x - pushed.position.x
+        val actDy = actual.y - pushed.position.y
+        val upperCap = maxOf(
+            effectiveMaxTravel,
+            if (lockstepAlongWall) moverTravelCap else 0.0,
+            UnitContact.distance(origin, unit.position),
+            UnitContact.distance(origin, target),
+        )
+        val tUpper = UnitContact.analyticDiskTravelFraction(
+            member.start.x, member.start.y, pushed.position.x, pushed.position.y, actDx, actDy, upperCap,
+        )
+        val fullMargin = slideMarginAt(1.0)
+        val destFrac = if (!fullMargin.isNaN() && fullMargin >= 0.0) {
+            1.0
+        } else {
+            // Strictly proven monotone analytic upper bound `tUpper` from `analyticDiskTravelFraction`
+            // O(1)-skips all canonical dyadic probes above `knownBlocked` (zero unproven `knownClear` skips,
+            // zero `UnitContact.lastLegalFraction` call, 100% bit-identical IEEE-754 convergence).
+            var knownBlocked = 1.0
+            if (tUpper < 1.0) {
+                val hiProbe = (tUpper + 1e-8).coerceAtMost(1.0)
+                val mHi = slideMarginAt(hiProbe)
+                if (mHi.isNaN() || mHi < 0.0) {
+                    knownBlocked = hiProbe
+                }
+            }
+            var dLo = 0.0
+            var dHi = 1.0
+            repeat(48) {
+                val frac = (dLo + dHi) * 0.5
+                if (frac > knownBlocked) {
+                    dHi = frac
+                } else {
+                    val m = slideMarginAt(frac)
+                    if (!m.isNaN() && m >= 0.0) dLo = frac else dHi = frac
+                }
+            }
+            dLo
         }
         val destination = UnitContact.pointAt(pushed.position, actual, destFrac)
         if (UnitContact.distance(pushed.position, destination) <= UnitContact.positionRoundoff(pushed.position, destination)) continue

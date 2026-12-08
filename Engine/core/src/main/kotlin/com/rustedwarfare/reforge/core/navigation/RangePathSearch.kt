@@ -106,7 +106,7 @@ internal class RangePathSearch(
         activeCache = cache
         while (!finished && budget.take(1)) {
             when (phase) {
-                ClearanceAStarPolicy.SearchPhase.START -> initialize(cache)
+                ClearanceAStarPolicy.SearchPhase.START -> initialize(cache, budget)
                 ClearanceAStarPolicy.SearchPhase.SEARCH -> expandOne()
                 ClearanceAStarPolicy.SearchPhase.RECONSTRUCT -> reconstructStep()
                 ClearanceAStarPolicy.SearchPhase.SIMPLIFY -> simplifyStep()
@@ -199,7 +199,7 @@ internal class RangePathSearch(
         return goal.takeIf(::poseClear)
     }
 
-    private fun initialize(cache: PathClearanceCache?) {
+    private fun initialize(cache: PathClearanceCache?, budget: PathWorkBudget? = null) {
         if (counters != null) counters.actualSearchCalls++
         if (!MapBounds.contains(width, height, start, boundR) || PlanningCenterTerrain.intersects(map, start, boundR)) {
             return complete()
@@ -244,16 +244,68 @@ internal class RangePathSearch(
                 }
             }
         }
+        val useTwoByTwo = map.usesTwoByTwoForHalfWidth(terrainR) &&
+            map.twoByTwoComponentId(startCellCol, startCellRow) > 0
+        val rawReqRings = map.safeStrictRingsForHalfWidth(terrainR)
+        val effRings = if (!useTwoByTwo && rawReqRings >= 2 && map.clearanceRings(startCellCol, startCellRow) >= rawReqRings) {
+            rawReqRings
+        } else {
+            1
+        }
+        val boundsPadTiles = if (useTwoByTwo || effRings >= 2) 1 else 0
+        val minCompDistSq = if (useTwoByTwo) {
+            map.twoByTwoBoundsMinDistSq(startCellCol, startCellRow, target, padTiles = boundsPadTiles)
+        } else {
+            map.componentBoundsMinDistSq(
+                startCellCol,
+                startCellRow,
+                effRings,
+                target,
+                padTiles = boundsPadTiles,
+            )
+        }
+        if (minCompDistSq != null && minCompDistSq >= rangeSq) {
+            return complete()
+        }
         if (occupancy == null) {
-            val minGoalCol = kotlin.math.floor((target.x - range) / tw).toInt().coerceIn(0, w - 1)
-            val maxGoalCol = kotlin.math.floor((target.x + range) / tw).toInt().coerceIn(0, w - 1)
-            val minGoalRow = kotlin.math.floor((target.y - range) / th).toInt().coerceIn(0, h - 1)
-            val maxGoalRow = kotlin.math.floor((target.y + range) / th).toInt().coerceIn(0, h - 1)
+            val compBox = if (useTwoByTwo) {
+                map.twoByTwoBoundsColsRows(startCellCol, startCellRow, padTiles = boundsPadTiles)
+            } else {
+                map.componentBoundsColsRows(startCellCol, startCellRow, effRings, padTiles = boundsPadTiles)
+            }
+            val rawMinCol = kotlin.math.floor((target.x - range) / tw).toInt().coerceIn(0, w - 1)
+            val rawMaxCol = kotlin.math.floor((target.x + range) / tw).toInt().coerceIn(0, w - 1)
+            val rawMinRow = kotlin.math.floor((target.y - range) / th).toInt().coerceIn(0, h - 1)
+            val rawMaxRow = kotlin.math.floor((target.y + range) / th).toInt().coerceIn(0, h - 1)
+            val minGoalCol = if (compBox != null) maxOf(rawMinCol, compBox[0]) else rawMinCol
+            val maxGoalCol = if (compBox != null) minOf(rawMaxCol, compBox[1]) else rawMaxCol
+            val minGoalRow = if (compBox != null) maxOf(rawMinRow, compBox[2]) else rawMinRow
+            val maxGoalRow = if (compBox != null) minOf(rawMaxRow, compBox[3]) else rawMaxRow
+            val startEffComp = if (useTwoByTwo) {
+                map.twoByTwoComponentId(startCellCol, startCellRow)
+            } else {
+                map.componentId(startCellCol, startCellRow, effRings)
+            }
             var hasConnectedStance = false
+            var scannedCells = 0
             for (r in minGoalRow..maxGoalRow) {
                 if (hasConnectedStance) break
                 for (c in minGoalCol..maxGoalCol) {
-                    if (!map.isCellConnected(startCellCol, startCellRow, c, r)) continue
+                    if ((++scannedCells and 63) == 0) {
+                        budget?.take(1)
+                    }
+                    val connected = when {
+                        useTwoByTwo -> startEffComp > 0 && map.twoByTwoComponentId(c, r) == startEffComp
+                        effRings <= 1 -> map.isCellConnected(startCellCol, startCellRow, c, r)
+                        else -> startEffComp > 0 && (
+                            map.componentId(c, r, effRings) == startEffComp ||
+                                (c > 0 && map.componentId(c - 1, r, effRings) == startEffComp) ||
+                                (c + 1 < w && map.componentId(c + 1, r, effRings) == startEffComp) ||
+                                (r > 0 && map.componentId(c, r - 1, effRings) == startEffComp) ||
+                                (r + 1 < h && map.componentId(c, r + 1, effRings) == startEffComp)
+                            )
+                    }
+                    if (!connected) continue
                     if (cellGoal(c, r) != null) {
                         hasConnectedStance = true
                         break

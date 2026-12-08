@@ -51,14 +51,18 @@ class BuildingAttackApproachTest {
         try {
             c.enablePathDiagnostics(c.world)
             assertIs<ActionResult.Accepted>(c.submit(AttackAction("unreachable", "p1", "a", "t", c.world)))
+            var unreachableEvents = 0
             repeat(20) {
                 val frame = c.advance(Step(it.toLong(), 1.0, "sim-tick"))
-                assertTrue(frame.events.any { e -> e.kind == "path-unreachable" && e.unitId == "a" })
+                if (frame.events.any { e -> e.kind == "path-unreachable" && e.unitId == "a" }) unreachableEvents++
                 assertEquals(Position(100.0, 200.0), frame.units.single { u -> u.unitId == "a" }.position)
                 assertTrue(frame.projectileEvents.isEmpty())
             }
+            assertEquals(1, unreachableEvents, "Single ATTACK unreachable emits path-unreachable once then backs off for 50 steps")
             assertEquals(700.0, c.observe().units.single { it.unitId == "t" }.health)
-            assertTrue(c.drainPathDiagnostics(c.world).all { it.actualSearchCalls == 1L })
+            val samples = c.drainPathDiagnostics(c.world)
+            assertEquals(1, samples.size)
+            assertTrue(samples.all { it.actualSearchCalls == 1L })
         } finally { c.close() }
     }
 

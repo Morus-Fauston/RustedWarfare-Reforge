@@ -1,0 +1,61 @@
+# Detekt static code quality gate for RustedWarfare-Reforge Engine modules.
+# Focuses on structural complexity, monolith prevention (LargeClass), and high-signal potential bugs
+# without enforcing formatting/ktlint rewrites across unrelated client code.
+
+config:
+  validation: true
+  warningsAsErrors: false
+
+complexity:
+  active: true
+  LargeClass:
+    active: true
+    allowedLines: 950
+  TooManyFunctions:
+    active: false
+  LongMethod:
+    active: false
+  CyclomaticComplexMethod:
+    active: false
+  NestedBlockDepth:
+    active: true
+    allowedDepth: 7
+  ComplexCondition:
+    active: false
+  LongParameterList:
+    active: false
+
+potential-bugs:
+  active: true
+  EqualsWithHashCodeExist:
+    active: true
+  UnconditionalJumpStatementInLoop:
+    active: true
+  UnreachableCode:
+    active: true
+
+empty-blocks:
+  active: true
+  EmptyCatchBlock:
+    active: true
+    allowedExceptionNameRegex: "_|(ignore|expected).*"
+  EmptyFunctionBlock:
+    active: false
+
+exceptions:
+  active: false
+
+naming:
+  active: false
+
+performance:
+  active: false
+
+style:
+  active: false
+
+coroutines:
+  active: false
+
+comments:
+  active: false

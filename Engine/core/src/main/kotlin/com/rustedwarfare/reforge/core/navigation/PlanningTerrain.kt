@@ -7,6 +7,7 @@ import com.rustedwarfare.reforge.core.content.waterBlocked
 import com.rustedwarfare.reforge.core.content.GroundRules
 import com.rustedwarfare.reforge.core.knowledge.KnowledgeSnapshot
 import com.rustedwarfare.reforge.core.knowledge.CellKnowledge
+import com.rustedwarfare.reforge.core.sim.Position
 
 class PlanningException(val code: String, message: String) : IllegalArgumentException(message)
 
@@ -183,6 +184,120 @@ class PlanningTerrain private constructor(
     override fun componentId(column: Int, row: Int, minRings: Int): Int {
         if (column !in 0 until widthTiles || row !in 0 until heightTiles) return 0
         return clearanceField().componentId(column / subdivision, row / subdivision, minRings)
+    }
+
+    internal fun safeStrictRingsForHalfWidth(corridorHalfWidth: Double): Int =
+        WideCorridorTopology.safeStrictRingsForHalfWidth(tileWidth, tileHeight, isSubdivided, corridorHalfWidth)
+
+    internal fun usesTwoByTwoForHalfWidth(corridorHalfWidth: Double): Boolean =
+        WideCorridorTopology.usesTwoByTwoForHalfWidth(tileWidth, tileHeight, isSubdivided, corridorHalfWidth)
+
+    /**
+     * O(1) squared Euclidean distance from [target] to the world-space axis-aligned bounding box
+     * of the [minRings] connected component containing `(startCol, startRow)`, inflated outward
+     * by [padTiles] base tiles. Returns `null` if `(startCol, startRow)` is not in a [minRings] component.
+     */
+    internal fun componentBoundsMinDistSq(
+        startCol: Int,
+        startRow: Int,
+        minRings: Int,
+        target: Position,
+        padTiles: Int = 0,
+    ): Double? {
+        if (startCol !in 0 until widthTiles || startRow !in 0 until heightTiles) return null
+        val field = clearanceField()
+        val table = field.componentTableFor(minRings)
+        val compId = table.get((startRow / subdivision) * field.width + (startCol / subdivision))
+        if (compId <= 0 || compId > table.maxId) return null
+        return WideCorridorTopology.boundsMinDistSq(
+            table, compId, field.width, field.height, tileWidth, tileHeight, subdivision, target, padTiles,
+        )
+    }
+
+    /**
+     * Returns the base-grid cell bounds `(minCol, maxCol, minRow, maxRow)` of the [minRings]
+     * component containing `(startCol, startRow)`, or `null` if none.
+     */
+    internal fun componentBoundsColsRows(
+        startCol: Int,
+        startRow: Int,
+        minRings: Int,
+        padTiles: Int = 0,
+    ): IntArray? {
+        if (startCol !in 0 until widthTiles || startRow !in 0 until heightTiles) return null
+        val field = clearanceField()
+        val table = field.componentTableFor(minRings)
+        val compId = table.get((startRow / subdivision) * field.width + (startCol / subdivision))
+        if (compId <= 0 || compId > table.maxId) return null
+        return WideCorridorTopology.boundsColsRows(
+            table, compId, field.width, field.height, widthTiles, heightTiles, subdivision, padTiles,
+        )
+    }
+
+    @Volatile
+    private var lazyTwoByTwoComponents: TerrainClearanceField.ComponentTable? = null
+
+    private fun ensureTwoByTwoComponents(): TerrainClearanceField.ComponentTable {
+        lazyTwoByTwoComponents?.let { return it }
+        synchronized(clearanceLock) {
+            lazyTwoByTwoComponents?.let { return it }
+            val built = WideCorridorTopology.buildTwoByTwoComponentTable(
+                widthTiles / subdivision,
+                heightTiles / subdivision,
+                blockedBits,
+            )
+            lazyTwoByTwoComponents = built
+            return built
+        }
+    }
+
+    /**
+     * O(1) 4-connected component ID on the 2x2-passable-quad corridor graph (every unit whose
+     * continuous diameter exceeds `maxTile` must traverse cells belonging to at least one 2x2 clear quad).
+     */
+    internal fun twoByTwoComponentId(column: Int, row: Int): Int {
+        if (column !in 0 until widthTiles || row !in 0 until heightTiles) return 0
+        val w = widthTiles / subdivision
+        return ensureTwoByTwoComponents().get((row / subdivision) * w + (column / subdivision))
+    }
+
+    internal fun isWideCorridor2Connected(startCol: Int, startRow: Int, goalCol: Int, goalRow: Int): Boolean {
+        val sc = twoByTwoComponentId(startCol, startRow)
+        if (sc == 0) return false
+        return sc == twoByTwoComponentId(goalCol, goalRow)
+    }
+
+    internal fun twoByTwoBoundsMinDistSq(
+        startCol: Int,
+        startRow: Int,
+        target: Position,
+        padTiles: Int = 0,
+    ): Double? {
+        if (startCol !in 0 until widthTiles || startRow !in 0 until heightTiles) return null
+        val w = widthTiles / subdivision
+        val h = heightTiles / subdivision
+        val table = ensureTwoByTwoComponents()
+        val compId = table.get((startRow / subdivision) * w + (startCol / subdivision))
+        if (compId <= 0 || compId > table.maxId) return null
+        return WideCorridorTopology.boundsMinDistSq(
+            table, compId, w, h, tileWidth, tileHeight, subdivision, target, padTiles,
+        )
+    }
+
+    internal fun twoByTwoBoundsColsRows(
+        startCol: Int,
+        startRow: Int,
+        padTiles: Int = 0,
+    ): IntArray? {
+        if (startCol !in 0 until widthTiles || startRow !in 0 until heightTiles) return null
+        val w = widthTiles / subdivision
+        val h = heightTiles / subdivision
+        val table = ensureTwoByTwoComponents()
+        val compId = table.get((startRow / subdivision) * w + (startCol / subdivision))
+        if (compId <= 0 || compId > table.maxId) return null
+        return WideCorridorTopology.boundsColsRows(
+            table, compId, w, h, widthTiles, heightTiles, subdivision, padTiles,
+        )
     }
 
     internal fun gateThroatBits(): TopologyBitMask {

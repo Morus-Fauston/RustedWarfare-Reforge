@@ -235,17 +235,55 @@ internal class ClearPathSearch(
         if (!nearest && policy.usesDefaultCenterClearance && !useDepartureLattice) {
             val (goalCol, goalRow) = checkNotNull(goal)
             if (hull !is RectangularDeparture) {
-                if (!map.isCellConnected(startCell.first, startCell.second, goalCol, goalRow) &&
-                    !canUseDepartureLattice()) {
+                val baseDisconnected = !map.isCellConnected(startCell.first, startCell.second, goalCol, goalRow)
+                val reqRings = map.safeStrictRingsForHalfWidth(corridorHalfWidth)
+                val useTwoByTwo = map.usesTwoByTwoForHalfWidth(corridorHalfWidth)
+                val bandDisconnected = !baseDisconnected && reqRings >= 2 &&
+                    !usesCorridorFunnel &&
+                    map.clearanceRings(startCell.first, startCell.second) >= reqRings &&
+                    map.clearanceRings(goalCol, goalRow) >= reqRings &&
+                    !map.isConnected(startCell.first, startCell.second, goalCol, goalRow, reqRings)
+                val corridorDisconnected = !baseDisconnected && !bandDisconnected &&
+                    useTwoByTwo &&
+                    map.twoByTwoComponentId(startCell.first, startCell.second) > 0 &&
+                    map.twoByTwoComponentId(goalCol, goalRow) > 0 &&
+                    !map.isWideCorridor2Connected(startCell.first, startCell.second, goalCol, goalRow)
+                if ((baseDisconnected || bandDisconnected || corridorDisconnected) &&
+                    !canUseDepartureLattice()
+                ) {
                     return complete()
                 }
             } else if (!map.isBlocked(startCell.first, startCell.second) &&
-                !map.isBlocked(goalCol, goalRow) &&
-                !map.isCellConnected(startCell.first, startCell.second, goalCol, goalRow) &&
-                !hull.canLeverAt(start) &&
-                !canUseDepartureLattice()
+                !map.isBlocked(goalCol, goalRow)
             ) {
-                return complete()
+                val baseDisconnected = !map.isCellConnected(startCell.first, startCell.second, goalCol, goalRow)
+                val rectReqRings = map.safeStrictRingsForHalfWidth(corridorHalfWidth)
+                val useTwoByTwo = map.usesTwoByTwoForHalfWidth(corridorHalfWidth)
+                val wideDisconnected = !baseDisconnected && rectReqRings >= 2 &&
+                    map.clearanceRings(startCell.first, startCell.second) >= rectReqRings &&
+                    map.clearanceRings(goalCol, goalRow) >= rectReqRings &&
+                    !map.isConnected(startCell.first, startCell.second, goalCol, goalRow, rectReqRings)
+                val shallowGapDisconnected = !baseDisconnected && !wideDisconnected &&
+                    useTwoByTwo &&
+                    map.twoByTwoComponentId(startCell.first, startCell.second) > 0 &&
+                    map.twoByTwoComponentId(goalCol, goalRow) > 0 &&
+                    !map.isWideCorridor2Connected(startCell.first, startCell.second, goalCol, goalRow)
+                if ((baseDisconnected || wideDisconnected || shallowGapDisconnected) &&
+                    !hull.canLeverAt(start) &&
+                    !canUseDepartureLattice()
+                ) {
+                    return complete()
+                }
+                // When preferWideCorridor is requested but no rings>=2 corridor exists, bypass the futile
+                // wide-corridor funnel immediately and fall back directly to full pose-space A*.
+                if (preferWideCorridor && usesCorridorFunnel && !map.isSubdivided &&
+                    map.clearanceRings(startCell.first, startCell.second) >= 2 &&
+                    map.clearanceRings(goalCol, goalRow) >= 2 &&
+                    !map.isConnected(startCell.first, startCell.second, goalCol, goalRow, 2)
+                ) {
+                    usesCorridorFunnel = false
+                    usesPrimitiveFrontier = false
+                }
             }
         }
         if (!nearest && !checkEverySegment && cache?.reuseApproach == true) phase = ClearanceAStarPolicy.SearchPhase.APPROACH

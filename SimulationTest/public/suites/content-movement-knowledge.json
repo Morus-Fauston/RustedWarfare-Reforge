@@ -91,6 +91,7 @@
       "com.rustedwarfare.reforge.core.sim.EngP026004MassNavPerfOptimizationTest",
       "com.rustedwarfare.reforge.core.sim.EngP026005AiCombatAndVisionPerfTest",
       "com.rustedwarfare.reforge.core.sim.EngP026006ForkRecycleAndSpatialFastPathTest",
+      "com.rustedwarfare.reforge.core.sim.EngP027002TacticalConnectivityAndDetektTest",
       "com.rustedwarfare.reforge.core.sim.EngTest015002CollisionTerrainAndSchedulerTest",
       "com.rustedwarfare.reforge.core.sim.EngTest015004FactoryEjectionAndAiOutletTest",
       "com.rustedwarfare.reforge.core.sim.ExhibitionAndBayStressContractTest",

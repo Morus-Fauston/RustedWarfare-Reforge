@@ -63,8 +63,36 @@ internal fun UnitContact.Translations.resolveImpl(unit: MutableUnit, requested: 
     if (unit.position == requested) return UnitContact.Translation(requested)
     val origin = startingPositions.getOrPut(unit.unitId) { unit.position }
     val ownLimit = pushLimits[unit.unitId]?.let { maxOf(maximumTravel(unit), it) }
-    val target = if (ownLimit == null) requested else
-        UnitContact.lastLegalPoint(unit.position, requested) { UnitContact.distance(origin, it) <= ownLimit + UnitContact.positionRoundoff(origin, it) }
+    val target = if (ownLimit == null) {
+        requested
+    } else {
+        val rawT = UnitContact.analyticDiskTravelFraction(
+            origin.x, origin.y, unit.position.x, unit.position.y,
+            requested.x - unit.position.x, requested.y - unit.position.y,
+            ownLimit,
+        )
+        if (rawT >= 1.0) {
+            requested
+        } else if (rawT <= 0.0) {
+            unit.position
+        } else {
+            // Match exact 48-bit dyadic lower-bound precision in O(1) without repeat(48) bisection,
+            // guarding power-of-2 coordinate boundary roundoff shifts with a bounded local retreat.
+            val scale = 281474976710656.0 // 2^48
+            val invScale = 1.0 / scale
+            var q = kotlin.math.floor(rawT * scale)
+            var clipped = UnitContact.pointAt(unit.position, requested, q * invScale)
+            var step = 1.0
+            var retries = 0
+            while (UnitContact.exceedsDistancePrim(origin.x, origin.y, clipped.x, clipped.y, ownLimit) && q > 0.0 && retries < 8) {
+                q = (q - step).coerceAtLeast(0.0)
+                clipped = UnitContact.pointAt(unit.position, requested, q * invScale)
+                step *= 2.0
+                retries++
+            }
+            clipped
+        }
+    }
     val moverMass = if (canPush == null || unit.unitId in settled) null else UnitContact.positiveMass(unit)
     val contactLayerForMerge = if (canPush != null && moverMass != null) UnitContact.layer(unit) else null
     val mayNeedSoftContact = contactLayerForMerge != null && (
