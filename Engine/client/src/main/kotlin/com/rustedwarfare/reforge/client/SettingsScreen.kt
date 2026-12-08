@@ -9,176 +9,15 @@ import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.badlogic.gdx.scenes.scene2d.InputListener
 import com.badlogic.gdx.scenes.scene2d.Touchable
 import com.badlogic.gdx.scenes.scene2d.ui.Skin
-import java.nio.file.Files
-import java.nio.file.Path
-import java.nio.file.Paths
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Seven top-level settings categories in [SettingsScreen] (UI Supplement §7 & `UI-P004-005`).
- */
-enum class SettingsCategory(val labelKey: String, val navActionId: String) {
-    GENERAL("settings.nav.general", "settings-nav-general"),
-    AUDIO("settings.nav.audio", "settings-nav-audio"),
-    VIDEO("settings.nav.video", "settings-nav-video"),
-    CONTROLS("settings.nav.controls", "settings-nav-controls"),
-    RESOURCE_PACKS("settings.nav.resourcePacks", "resource-tab"),
-    CONTENT_PACKS("settings.nav.contentPacks", "content-tab"),
-    ABOUT("settings.nav.about", "settings-nav-about"),
-    ;
-
-    fun localizedLabel(language: UiLanguage = UiStrings.currentLanguage): String =
-        UiStrings.get(labelKey, language)
-}
-
-/**
- * Theme-driven constructivist horizontal slider (`0%..100%` or `0.25×..3.00×`, UI Supplement §7).
- */
-class OutGameSlider(
-    private val skin: Skin,
-    private val themeProvider: UiThemeProvider,
-    private val fontsProvider: () -> UiFontSet?,
-    private val fallbackFontProvider: () -> BitmapFont,
-    val minValue: Float,
-    val maxValue: Float,
-    val stepSize: Float,
-    initialValue: Float,
-    private val valueFormatter: (Float) -> String,
-    private val soundSink: UiSoundSink = UiSoundSink.NONE,
-    private val clockMillis: () -> Long = { System.nanoTime() / 1_000_000L },
-    private val previewThrottleMillis: Long = DEFAULT_PREVIEW_THROTTLE_MS,
-    private val onValueChanged: (Float) -> Unit,
-) : Actor() {
-
-    var value: Float = clampAndSnap(initialValue)
-        private set
-
-    var enabled: Boolean = true
-    private var dragging = false
-    private var capturedPointer = -1
-    private var lastPreviewSoundMs: Long = Long.MIN_VALUE
-    private val glyphLayout = GlyphLayout()
-
-    init {
-        touchable = Touchable.enabled
-        addListener(object : InputListener() {
-            override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-                if (capturedPointer != -1 || !enabled) return false
-                capturedPointer = pointer
-                dragging = true
-                updateFromLocalX(x)
-                return true
-            }
-
-            override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
-                if (pointer == capturedPointer && dragging && enabled) {
-                    updateFromLocalX(x)
-                }
-            }
-
-            override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
-                if (pointer == capturedPointer) {
-                    val wasDragging = dragging
-                    dragging = false
-                    capturedPointer = -1
-                    if (wasDragging && enabled && !event.isTouchFocusCancel) {
-                        tryPlayPreviewSound()
-                    }
-                }
-            }
-        })
-    }
-
-    fun setValueSilently(next: Float) {
-        value = clampAndSnap(next)
-    }
-
-    fun setValueAndNotify(next: Float) {
-        if (!enabled) return
-        val snapped = clampAndSnap(next)
-        if (abs(snapped - value) > 1e-4f) {
-            value = snapped
-            onValueChanged(snapped)
-            if (!dragging) {
-                tryPlayPreviewSound()
-            }
-        }
-    }
-
-    private fun tryPlayPreviewSound() {
-        val now = clockMillis()
-        if (lastPreviewSoundMs == Long.MIN_VALUE || now - lastPreviewSoundMs >= previewThrottleMillis) {
-            lastPreviewSoundMs = now
-            soundSink.play(ClientUiSoundCue.UI_CLICK)
-        }
-    }
-
-    companion object {
-        const val DEFAULT_PREVIEW_THROTTLE_MS: Long = 180L
-    }
-
-    private fun clampAndSnap(raw: Float): Float {
-        val clamped = raw.takeIf(Float::isFinite)?.coerceIn(minValue, maxValue) ?: minValue
-        if (stepSize <= 0f) return clamped
-        val steps = ((clamped - minValue) / stepSize).roundToInt()
-        return (minValue + steps * stepSize).coerceIn(minValue, maxValue)
-    }
-
-    private fun updateFromLocalX(localX: Float) {
-        val readoutW = 54f
-        val trackW = max(40f, width - readoutW - 12f)
-        val frac = (localX / trackW).coerceIn(0f, 1f)
-        setValueAndNotify(minValue + frac * (maxValue - minValue))
-    }
-
-    override fun draw(batch: Batch, parentAlpha: Float) {
-        val saved = batch.packedColor
-        val theme = themeProvider.currentTheme()
-        val white = skin.getRegion("white")
-
-        val readoutW = 54f
-        val trackW = max(40f, width - readoutW - 12f)
-        val trackH = 6f
-        val trackY = y + (height - trackH) * 0.5f
-
-        OutGameDraw.fillRect(batch, white, x, trackY, trackW, trackH, theme.colors.well, parentAlpha)
-        val frac = ((value - minValue) / (maxValue - minValue).coerceAtLeast(1e-5f)).coerceIn(0f, 1f)
-        val fillW = (trackW * frac).roundToInt().toFloat()
-        if (fillW > 0f) {
-            OutGameDraw.fillRect(batch, white, x, trackY, fillW, trackH, theme.colors.value, parentAlpha)
-        }
-        OutGameDraw.strokeRect(batch, white, x, trackY, trackW, trackH, 1f, theme.colors.line, parentAlpha)
-
-        val thumbW = 12f
-        val thumbH = 20f
-        val thumbX = (x + fillW - thumbW * 0.5f).coerceIn(x, x + trackW - thumbW)
-        val thumbY = y + (height - thumbH) * 0.5f
-        OutGameDraw.fillRect(batch, white, thumbX, thumbY, thumbW, thumbH, theme.outGame.primaryBg, parentAlpha)
-        OutGameDraw.fillRect(batch, white, thumbX, thumbY, thumbW, 2f, theme.outGame.primaryBevel, parentAlpha)
-
-        val valFont = fontsProvider()?.countMono ?: fontsProvider()?.smallMono ?: fallbackFontProvider()
-        val text = valueFormatter(value)
-        glyphLayout.setText(valFont, text)
-        val prev = valFont.color.cpy()
-        valFont.setColor(theme.colors.text.r, theme.colors.text.g, theme.colors.text.b, theme.colors.text.a * parentAlpha)
-        valFont.draw(batch, text, x + width - glyphLayout.width, y + (height + glyphLayout.height) * 0.5f)
-        valFont.color = prev
-
-        batch.packedColor = saved
-    }
-}
-
-/**
- * Unified 7-category Settings screen (`设置`, UI Supplement §7–§8 & `UI-P004-005`).
- *
- * Supports both:
- * - Out-of-game page (`OutGameRoute.SETTINGS`, `inMatchMode = false`)
- * - In-match centered modal overlay (`≡ 菜单 → 设置`, `inMatchMode = true`, locking `资源包` & `内容包`
- *   while allowing instant live language, audio, theme, UI scale, and control updates).
+ * Unified 7-category Settings screen supporting both out-of-game navigation (`inMatchMode = false`)
+ * and in-match modal overlay (`inMatchMode = true`, locking resource & content pack mutation while
+ * allowing instant live language, audio, theme, UI scale, video, and control updates).
  */
 class SettingsScreen(
     private val skin: Skin,
@@ -231,7 +70,6 @@ class SettingsScreen(
     private val soundSink: UiSoundSink = UiSoundSink.NONE,
     private val clockMillis: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : Group(), AutoCloseable {
-
     private val glyphLayout = GlyphLayout()
 
     var currentCategory: SettingsCategory = SettingsCategory.GENERAL
@@ -281,77 +119,40 @@ class SettingsScreen(
 
     private val navActors = SettingsCategory.entries.map { cat -> NavRowActor(cat) }
 
-    // 1. GENERAL (`常规`)
-    val languageSegmented = SegmentedControl(
+    internal val sectionControls = SettingsCategorySectionControls(
         skin = skin,
+        settingsStore = settingsStore,
         themeProvider = themeProvider,
         fontsProvider = fontsProvider,
         fallbackFontProvider = fallbackFontProvider,
-        options = listOf(UiLanguage.ZH, UiLanguage.EN),
-        initialSelected = settingsStore.effective.language,
-        labelOf = { lang -> UiStrings.get(if (lang == UiLanguage.ZH) "settings.lang.zh" else "settings.lang.en") },
-        soundSink = soundSink,
-        onSelected = { lang ->
-            UiStrings.currentLanguage = lang
-            settingsStore.update { it.copy(language = lang) }
-            onLanguageChanged(lang)
-            refreshPackLists()
-        },
-    )
-
-    // 2. AUDIO (`音频`)
-    val masterVolumeSlider = OutGameSlider(
-        skin = skin,
-        themeProvider = themeProvider,
-        fontsProvider = fontsProvider,
-        fallbackFontProvider = fallbackFontProvider,
-        minValue = 0f,
-        maxValue = 1f,
-        stepSize = 0.05f,
-        initialValue = settingsStore.effective.masterVolume,
-        valueFormatter = { v -> "${(v * 100f).roundToInt()}%" },
+        formFactorProvider = formFactorProvider,
         soundSink = soundSink,
         clockMillis = clockMillis,
-        onValueChanged = { v ->
-            val updated = settingsStore.update { it.copy(masterVolume = v) }
-            onAudioOrControlsChanged(updated)
-        },
+        onLanguageChanged = onLanguageChanged,
+        onRefreshPackLists = ::refreshPackLists,
+        onAudioOrControlsChanged = onAudioOrControlsChanged,
     )
 
-    val sfxVolumeSlider = OutGameSlider(
-        skin = skin,
-        themeProvider = themeProvider,
-        fontsProvider = fontsProvider,
-        fallbackFontProvider = fallbackFontProvider,
-        minValue = 0f,
-        maxValue = 1f,
-        stepSize = 0.05f,
-        initialValue = settingsStore.effective.sfxVolume,
-        valueFormatter = { v -> "${(v * 100f).roundToInt()}%" },
-        soundSink = soundSink,
-        clockMillis = clockMillis,
-        onValueChanged = { v ->
-            val updated = settingsStore.update { it.copy(sfxVolume = v) }
-            onAudioOrControlsChanged(updated)
-        },
-    )
+    // Exposed section controls (delegated to sectionControls to keep stable public API).
+    val languageSegmented: SegmentedControl<UiLanguage> get() = sectionControls.languageSegmented
+    val masterVolumeSlider: OutGameSlider get() = sectionControls.masterVolumeSlider
+    val sfxVolumeSlider: OutGameSlider get() = sectionControls.sfxVolumeSlider
+    val muteSegmented: SegmentedControl<Boolean> get() = sectionControls.muteSegmented
+    val hudLayoutDensitySegmented: SegmentedControl<HudLayoutDensity> get() = sectionControls.hudLayoutDensitySegmented
+    val minimapDockSegmented: SegmentedControl<MinimapDockPosition> get() = sectionControls.minimapDockSegmented
+    val displaySafeAreaAvoidanceSegmented: SegmentedControl<Boolean> get() = sectionControls.displaySafeAreaAvoidanceSegmented
+    val healthBarModeSegmented: SegmentedControl<HealthBarDisplayMode> get() = sectionControls.healthBarModeSegmented
+    val showIdleBuilderBadgeSegmented: SegmentedControl<Boolean> get() = sectionControls.showIdleBuilderBadgeSegmented
+    val inputControlModeSegmented: SegmentedControl<InputControlMode> get() = sectionControls.inputControlModeSegmented
+    val touchPresetSegmented: SegmentedControl<TouchControlPreset> get() = sectionControls.touchPresetSegmented
+    val touchSingleDragModeSegmented: SegmentedControl<TouchSingleDragMode> get() = sectionControls.touchSingleDragModeSegmented
+    val touchZoomSliderSegmented: SegmentedControl<Boolean> get() = sectionControls.touchZoomSliderSegmented
+    val touchJoystickSegmented: SegmentedControl<Boolean> get() = sectionControls.touchJoystickSegmented
+    val edgeScrollSegmented: SegmentedControl<Boolean> get() = sectionControls.edgeScrollSegmented
+    val panSensitivitySlider: OutGameSlider get() = sectionControls.panSensitivitySlider
+    val zoomSensitivitySlider: OutGameSlider get() = sectionControls.zoomSensitivitySlider
 
-    val muteSegmented = SegmentedControl(
-        skin = skin,
-        themeProvider = themeProvider,
-        fontsProvider = fontsProvider,
-        fallbackFontProvider = fallbackFontProvider,
-        options = listOf(false, true),
-        initialSelected = settingsStore.effective.muted,
-        labelOf = { muted -> UiStrings.get(if (muted) "common.on" else "common.off") },
-        soundSink = soundSink,
-        onSelected = { muted ->
-            val updated = settingsStore.update { it.copy(muted = muted) }
-            onAudioOrControlsChanged(updated)
-        },
-    )
-
-    // 3. VIDEO (`画面`) — declare `uiScaleModal` with explicit type before `uiScaleSegmented`
+    // VIDEO UI scale segmented control paired with confirmation modal.
     val uiScaleSegmented: SegmentedControl<Float>
 
     val uiScaleModal: UiScaleConfirmModal = UiScaleConfirmModal(
@@ -416,215 +217,7 @@ class SettingsScreen(
         soundSink = soundSink,
     )
 
-    // 3b. VIDEO (`局内 HUD 样式` & `小地图位置`, ADR-023 §6)
-    val hudLayoutDensitySegmented = SegmentedControl(
-        skin = skin,
-        themeProvider = themeProvider,
-        fontsProvider = fontsProvider,
-        fallbackFontProvider = fallbackFontProvider,
-        options = HudLayoutDensity.entries,
-        initialSelected = settingsStore.effective.effectiveHudLayoutDensity(formFactorProvider()),
-        labelOf = { it.localizedLabel() },
-        soundSink = soundSink,
-        onSelected = { density ->
-            val updated = settingsStore.update { it.copy(hudLayoutDensity = density) }
-            onAudioOrControlsChanged(updated)
-        },
-    )
-
-    val minimapDockSegmented = SegmentedControl(
-        skin = skin,
-        themeProvider = themeProvider,
-        fontsProvider = fontsProvider,
-        fallbackFontProvider = fallbackFontProvider,
-        options = MinimapDockPosition.entries,
-        initialSelected = settingsStore.effective.effectiveMinimapDockPosition(formFactorProvider()),
-        labelOf = { it.localizedLabel() },
-        soundSink = soundSink,
-        onSelected = { dock ->
-            val updated = settingsStore.update { it.copy(minimapDockPosition = dock) }
-            onAudioOrControlsChanged(updated)
-        },
-    )
-
-    // 3b. VIDEO (`屏幕安全区避让`: 关 / 开, 默认关, ADR-023 §6)
-    val displaySafeAreaAvoidanceSegmented = SegmentedControl(
-        skin = skin,
-        themeProvider = themeProvider,
-        fontsProvider = fontsProvider,
-        fallbackFontProvider = fallbackFontProvider,
-        options = listOf(false, true),
-        initialSelected = settingsStore.effective.displaySafeAreaAvoidance,
-        labelOf = { on -> UiStrings.get(if (on) "common.on" else "common.off") },
-        soundSink = soundSink,
-        onSelected = { on ->
-            val updated = settingsStore.update { it.copy(displaySafeAreaAvoidance = on) }
-            onAudioOrControlsChanged(updated)
-        },
-    )
-
-    // 3c. VIDEO (`血条显示`: 按需 / 始终, ENG-P024-009)
-    val healthBarModeSegmented = SegmentedControl(
-        skin = skin,
-        themeProvider = themeProvider,
-        fontsProvider = fontsProvider,
-        fallbackFontProvider = fallbackFontProvider,
-        options = HealthBarDisplayMode.entries,
-        initialSelected = settingsStore.effective.healthBarDisplayMode,
-        labelOf = { it.localizedLabel() },
-        soundSink = soundSink,
-        onSelected = { mode ->
-            val updated = settingsStore.update { it.copy(healthBarDisplayMode = mode) }
-            onAudioOrControlsChanged(updated)
-        },
-    )
-
-    // 3c. VIDEO (`空闲建造者提示`: 关 / 开, 默认关, ENG-TEST015-002)
-    val showIdleBuilderBadgeSegmented = SegmentedControl(
-        skin = skin,
-        themeProvider = themeProvider,
-        fontsProvider = fontsProvider,
-        fallbackFontProvider = fallbackFontProvider,
-        options = listOf(false, true),
-        initialSelected = settingsStore.effective.showIdleBuilderBadge,
-        labelOf = { on -> UiStrings.get(if (on) "common.on" else "common.off") },
-        soundSink = soundSink,
-        onSelected = { on ->
-            val updated = settingsStore.update { it.copy(showIdleBuilderBadge = on) }
-            onAudioOrControlsChanged(updated)
-        },
-    )
-
-    // 4. CONTROLS (`操作`)
-    val inputControlModeSegmented = SegmentedControl(
-        skin = skin,
-        themeProvider = themeProvider,
-        fontsProvider = fontsProvider,
-        fallbackFontProvider = fallbackFontProvider,
-        options = InputControlMode.entries,
-        initialSelected = settingsStore.effective.inputControlMode,
-        labelOf = { it.localizedLabel() },
-        soundSink = soundSink,
-        onSelected = { mode ->
-            val updated = settingsStore.update { it.copy(inputControlMode = mode) }
-            onAudioOrControlsChanged(updated)
-        },
-    )
-
-    val touchPresetSegmented = SegmentedControl(
-        skin = skin,
-        themeProvider = themeProvider,
-        fontsProvider = fontsProvider,
-        fallbackFontProvider = fallbackFontProvider,
-        options = TouchControlPreset.entries,
-        initialSelected = settingsStore.effective.touchControlPreset,
-        labelOf = { it.localizedLabel() },
-        soundSink = soundSink,
-        onSelected = { preset ->
-            val updated = settingsStore.update { it.withTouchPreset(preset, markChosen = true) }
-            touchSingleDragModeSegmented.setOptionsAndSelection(TouchSingleDragMode.entries, updated.touchSingleFingerDragMode)
-            touchZoomSliderSegmented.setOptionsAndSelection(listOf(false, true), updated.touchZoomSliderEnabled)
-            onAudioOrControlsChanged(updated)
-        },
-    )
-
-    val touchSingleDragModeSegmented = SegmentedControl(
-        skin = skin,
-        themeProvider = themeProvider,
-        fontsProvider = fontsProvider,
-        fallbackFontProvider = fallbackFontProvider,
-        options = TouchSingleDragMode.entries,
-        initialSelected = settingsStore.effective.touchSingleFingerDragMode,
-        labelOf = { it.localizedLabel() },
-        soundSink = soundSink,
-        onSelected = { dragMode ->
-            val updated = settingsStore.update { it.copy(touchSingleFingerDragMode = dragMode) }
-            onAudioOrControlsChanged(updated)
-        },
-    )
-
-    val touchZoomSliderSegmented = SegmentedControl(
-        skin = skin,
-        themeProvider = themeProvider,
-        fontsProvider = fontsProvider,
-        fallbackFontProvider = fallbackFontProvider,
-        options = listOf(false, true),
-        initialSelected = settingsStore.effective.touchZoomSliderEnabled,
-        labelOf = { on -> UiStrings.get(if (on) "common.on" else "common.off") },
-        soundSink = soundSink,
-        onSelected = { on ->
-            val updated = settingsStore.update { it.copy(touchZoomSliderEnabled = on) }
-            onAudioOrControlsChanged(updated)
-        },
-    )
-
-    val touchJoystickSegmented = SegmentedControl(
-        skin = skin,
-        themeProvider = themeProvider,
-        fontsProvider = fontsProvider,
-        fallbackFontProvider = fallbackFontProvider,
-        options = listOf(false, true),
-        initialSelected = settingsStore.effective.touchCameraJoystick,
-        labelOf = { on -> UiStrings.get(if (on) "common.on" else "common.off") },
-        soundSink = soundSink,
-        onSelected = { on ->
-            val updated = settingsStore.update { it.copy(touchCameraJoystick = on) }
-            onAudioOrControlsChanged(updated)
-        },
-    )
-
-    val edgeScrollSegmented = SegmentedControl(
-        skin = skin,
-        themeProvider = themeProvider,
-        fontsProvider = fontsProvider,
-        fallbackFontProvider = fallbackFontProvider,
-        options = listOf(false, true),
-        initialSelected = settingsStore.effective.windowEdgeScroll,
-        labelOf = { on -> UiStrings.get(if (on) "common.on" else "common.off") },
-        soundSink = soundSink,
-        onSelected = { on ->
-            val updated = settingsStore.update { it.copy(windowEdgeScroll = on) }
-            onAudioOrControlsChanged(updated)
-        },
-    )
-
-    val panSensitivitySlider = OutGameSlider(
-        skin = skin,
-        themeProvider = themeProvider,
-        fontsProvider = fontsProvider,
-        fallbackFontProvider = fallbackFontProvider,
-        minValue = UserSettings.MIN_SENSITIVITY,
-        maxValue = UserSettings.MAX_SENSITIVITY,
-        stepSize = 0.05f,
-        initialValue = settingsStore.effective.cameraPanSensitivity,
-        valueFormatter = { v -> String.format(Locale.ROOT, "%.2f×", v) },
-        soundSink = soundSink,
-        clockMillis = clockMillis,
-        onValueChanged = { v ->
-            val updated = settingsStore.update { it.copy(cameraPanSensitivity = v) }
-            onAudioOrControlsChanged(updated)
-        },
-    )
-
-    val zoomSensitivitySlider = OutGameSlider(
-        skin = skin,
-        themeProvider = themeProvider,
-        fontsProvider = fontsProvider,
-        fallbackFontProvider = fallbackFontProvider,
-        minValue = UserSettings.MIN_SENSITIVITY,
-        maxValue = UserSettings.MAX_SENSITIVITY,
-        stepSize = 0.05f,
-        initialValue = settingsStore.effective.cameraZoomSensitivity,
-        valueFormatter = { v -> String.format(Locale.ROOT, "%.2f×", v) },
-        soundSink = soundSink,
-        clockMillis = clockMillis,
-        onValueChanged = { v ->
-            val updated = settingsStore.update { it.copy(cameraZoomSensitivity = v) }
-            onAudioOrControlsChanged(updated)
-        },
-    )
-
-    // 5 & 6. Dual-column pack managers (`资源包` & `内容包`) + top-right `打开目录` button
+    // Dual-column pack managers + top-right folder button.
     val openFolderButton = OutGameButton(
         skin = skin,
         themeProvider = themeProvider,
@@ -714,7 +307,7 @@ class SettingsScreen(
         soundSink = soundSink,
     )
 
-    // 7. ABOUT (`关于`) buttons & viewer modal
+    // ABOUT buttons & viewer modal.
     val viewLicenseButton = OutGameButton(
         skin = skin,
         themeProvider = themeProvider,
@@ -788,104 +381,26 @@ class SettingsScreen(
         }
 
         override fun draw(batch: Batch, parentAlpha: Float) {
-            val saved = batch.packedColor
-            val theme = themeProvider.currentTheme()
-            val white = skin.getRegion("white")
-            val ox = x
-            val oy = y
-            val shW = panelShell.width
-            val shH = panelShell.height
-
-            // Left navigation rail background & right 1px divider (no bottom-left filler box per §7!)
-            OutGameDraw.fillRect(batch, white, ox + 1f, oy + 1f, navRailW - 1f, shH - 2f, theme.outGame.railSolid, parentAlpha)
-            OutGameDraw.fillRect(batch, white, ox + navRailW, oy + 1f, 1f, shH - 2f, theme.colors.line, parentAlpha)
-
-            // Right pane heading (`常规 / 音频 / 画面 / 操作 / 资源包 / 内容包 / 关于`) + 1px bottom line
-            val rightStartX = ox + navRailW + mainPadX
-            val hdFont = fontsProvider()?.sectionTitle ?: fontsProvider()?.title ?: fallbackFontProvider()
-            val prevHd = hdFont.color.cpy()
-            hdFont.setColor(theme.colors.boneHi.r, theme.colors.boneHi.g, theme.colors.boneHi.b, theme.colors.boneHi.a * parentAlpha)
-            hdFont.draw(batch, currentCategory.localizedLabel(), rightStartX, oy + paneHeaderBottomY + 26f)
-            hdFont.color = prevHd
-            OutGameDraw.fillRect(batch, white, rightStartX, oy + paneHeaderBottomY, mainInnerW, 1f, theme.colors.line, parentAlpha)
-
-            // Setting rows (`常规 / 音频 / 画面 / 操作`): strictly label + control + 1px hair divider, NO sub-row captions!
-            if (currentRowSpecs.isNotEmpty()) {
-                val rowFont = fontsProvider()?.title ?: fontsProvider()?.body ?: fallbackFontProvider()
-                val rowH = currentRowH
-                var rowTopY = oy + paneHeaderBottomY
-                currentRowSpecs.forEachIndexed { idx, (labelKey, _) ->
-                    val rowBottomY = rowTopY - rowH
-                    if (idx < currentRowSpecs.lastIndex) {
-                        OutGameDraw.fillRect(batch, white, rightStartX, rowBottomY, mainInnerW, 1f, theme.colors.hair, parentAlpha)
-                    }
-                    val label = UiStrings.get(labelKey)
-                    glyphLayout.setText(rowFont, label)
-                    val prev = rowFont.color.cpy()
-                    rowFont.setColor(theme.colors.text.r, theme.colors.text.g, theme.colors.text.b, theme.colors.text.a * parentAlpha)
-                    rowFont.draw(batch, label, rightStartX, rowBottomY + (rowH + glyphLayout.height) * 0.5f)
-                    rowFont.color = prev
-                    rowTopY = rowBottomY
-                }
-            } else if (currentCategory == SettingsCategory.ABOUT) {
-                val kvH = 46f
-                val bodyFont = fontsProvider()?.body ?: fallbackFontProvider()
-                val monoFont = fontsProvider()?.creditsMono ?: fontsProvider()?.countMono ?: bodyFont
-                val prevB = bodyFont.color.cpy()
-                bodyFont.setColor(theme.colors.text.r, theme.colors.text.g, theme.colors.text.b, theme.colors.text.a * parentAlpha)
-
-                // KV Row 1: `当前版本` -> `v0.6.4`
-                val r1Bottom = oy + paneHeaderBottomY - kvH
-                OutGameDraw.fillRect(batch, white, rightStartX, r1Bottom, mainInnerW, 1f, theme.colors.hair, parentAlpha)
-                val verLbl = UiStrings.get("settings.about.version")
-                glyphLayout.setText(bodyFont, verLbl)
-                bodyFont.draw(batch, verLbl, rightStartX, r1Bottom + (kvH + glyphLayout.height) * 0.5f)
-
-                val prevM = monoFont.color.cpy()
-                val strong = theme.outGame.textStrong
-                monoFont.setColor(strong.r, strong.g, strong.b, strong.a * parentAlpha)
-                glyphLayout.setText(monoFont, ReforgeVersion.DISPLAY_VERSION)
-                monoFont.draw(batch, ReforgeVersion.DISPLAY_VERSION, rightStartX + mainInnerW - glyphLayout.width, r1Bottom + (kvH + glyphLayout.height) * 0.5f)
-                monoFont.color = prevM
-
-                // KV Row 2: `开源许可证`
-                val r2Bottom = r1Bottom - kvH
-                OutGameDraw.fillRect(batch, white, rightStartX, r2Bottom, mainInnerW, 1f, theme.colors.hair, parentAlpha)
-                val licLbl = UiStrings.get("settings.about.license")
-                glyphLayout.setText(bodyFont, licLbl)
-                bodyFont.draw(batch, licLbl, rightStartX, r2Bottom + (kvH + glyphLayout.height) * 0.5f)
-
-                // KV Row 3: `第三方开源组件与素材声明`
-                val r3Bottom = r2Bottom - kvH
-                OutGameDraw.fillRect(batch, white, rightStartX, r3Bottom, mainInnerW, 1f, theme.colors.hair, parentAlpha)
-                val tpLbl = UiStrings.get("settings.about.thirdParty")
-                glyphLayout.setText(bodyFont, tpLbl)
-                bodyFont.draw(batch, tpLbl, rightStartX, r3Bottom + (kvH + glyphLayout.height) * 0.5f)
-                bodyFont.color = prevB
-
-                // Unofficial Project Notice Box (`.decl-box`)
-                val boxTopY = r3Bottom - 16f
-                val boxH = 98f
-                val boxY = boxTopY - boxH
-                OutGameDraw.fillRect(batch, white, rightStartX, boxY, mainInnerW, boxH, theme.colors.well, parentAlpha)
-                OutGameDraw.strokeRect(batch, white, rightStartX, boxY, mainInnerW, boxH, 1f, theme.colors.line, parentAlpha)
-
-                val boldFont = fontsProvider()?.command ?: bodyFont
-                val prevBold = boldFont.color.cpy()
-                boldFont.setColor(theme.colors.text.r, theme.colors.text.g, theme.colors.text.b, theme.colors.text.a * parentAlpha)
-                boldFont.draw(batch, UiStrings.get("settings.about.unofficialTitle"), rightStartX + 14f, boxY + boxH - 16f)
-                boldFont.color = prevBold
-
-                val prevDim = bodyFont.color.cpy()
-                bodyFont.setColor(theme.colors.dim.r, theme.colors.dim.g, theme.colors.dim.b, theme.colors.dim.a * parentAlpha)
-                val lines = OutGameDraw.wrapTextCjk(bodyFont, UiStrings.get("settings.about.unofficialBody"), mainInnerW - 28f, glyphLayout)
-                lines.take(3).forEachIndexed { idx, line ->
-                    bodyFont.draw(batch, line, rightStartX + 14f, boxY + boxH - 42f - idx * 21f)
-                }
-                bodyFont.color = prevDim
-            }
-
-            batch.packedColor = saved
+            SettingsScreenRenderer.drawPanelInterior(
+                batch = batch,
+                skin = skin,
+                theme = themeProvider.currentTheme(),
+                fontsProvider = fontsProvider,
+                fallbackFontProvider = fallbackFontProvider,
+                glyphLayout = glyphLayout,
+                ox = x,
+                oy = y,
+                shW = panelShell.width,
+                shH = panelShell.height,
+                navRailW = navRailW,
+                mainPadX = mainPadX,
+                mainInnerW = mainInnerW,
+                paneHeaderBottomY = paneHeaderBottomY,
+                currentCategory = currentCategory,
+                currentRowSpecs = currentRowSpecs,
+                currentRowH = currentRowH,
+                parentAlpha = parentAlpha,
+            )
         }
     }
 
@@ -901,36 +416,19 @@ class SettingsScreen(
         override fun draw(batch: Batch, parentAlpha: Float) {
             val tKey = aboutDocModalTitleKey ?: return
             val bKey = aboutDocModalBodyKey ?: return
-            val saved = batch.packedColor
-            val theme = themeProvider.currentTheme()
-            val white = skin.getRegion("white")
-
-            OutGameDraw.fillRect(batch, white, 0f, 0f, width, height, theme.outGame.modalScrim, parentAlpha)
-            val mw = min(560f, width - 64f)
-            val mh = 220f
-            val mx = ((width - mw) * 0.5f).roundToInt().toFloat()
-            val my = ((height - mh) * 0.5f).roundToInt().toFloat()
-            OutGameDraw.fillRect(batch, white, mx, my, mw, mh, theme.colors.solid, parentAlpha)
-            OutGameDraw.fillRect(batch, white, mx + 1f, my + mh - 42f, mw - 2f, 41f, theme.outGame.railSolid, parentAlpha)
-            OutGameDraw.fillRect(batch, white, mx + 1f, my + mh - 42f, mw - 2f, 1f, theme.colors.line, parentAlpha)
-            OutGameDraw.strokeRect(batch, white, mx, my, mw, mh, 1f, theme.colors.line, parentAlpha)
-
-            val hdFont = fontsProvider()?.sectionTitle ?: fallbackFontProvider()
-            val prevHd = hdFont.color.cpy()
-            hdFont.setColor(theme.colors.boneHi.r, theme.colors.boneHi.g, theme.colors.boneHi.b, theme.colors.boneHi.a * parentAlpha)
-            hdFont.draw(batch, UiStrings.get(tKey), mx + 20f, my + mh - 14f)
-            hdFont.color = prevHd
-
-            val bodyFont = fontsProvider()?.body ?: fallbackFontProvider()
-            val prevB = bodyFont.color.cpy()
-            bodyFont.setColor(theme.colors.text.r, theme.colors.text.g, theme.colors.text.b, theme.colors.text.a * parentAlpha)
-            val lines = OutGameDraw.wrapTextCjk(bodyFont, UiStrings.get(bKey), mw - 40f, glyphLayout)
-            lines.take(4).forEachIndexed { idx, line ->
-                bodyFont.draw(batch, line, mx + 20f, my + mh - 64f - idx * 22f)
-            }
-            bodyFont.color = prevB
-
-            batch.packedColor = saved
+            SettingsScreenRenderer.drawAboutDocModal(
+                batch = batch,
+                skin = skin,
+                theme = themeProvider.currentTheme(),
+                fontsProvider = fontsProvider,
+                fallbackFontProvider = fallbackFontProvider,
+                glyphLayout = glyphLayout,
+                titleKey = tKey,
+                bodyKey = bKey,
+                width = width,
+                height = height,
+                parentAlpha = parentAlpha,
+            )
         }
     }
 
@@ -938,25 +436,7 @@ class SettingsScreen(
         setTransform(false)
         panelShell.addActor(panelInteriorActor)
         navActors.forEach(panelShell::addActor)
-
-        panelShell.addActor(languageSegmented)
-        panelShell.addActor(masterVolumeSlider)
-        panelShell.addActor(sfxVolumeSlider)
-        panelShell.addActor(muteSegmented)
-        panelShell.addActor(uiScaleSegmented)
-        panelShell.addActor(hudLayoutDensitySegmented)
-        panelShell.addActor(minimapDockSegmented)
-        panelShell.addActor(displaySafeAreaAvoidanceSegmented)
-        panelShell.addActor(healthBarModeSegmented)
-        panelShell.addActor(showIdleBuilderBadgeSegmented)
-        panelShell.addActor(inputControlModeSegmented)
-        panelShell.addActor(touchPresetSegmented)
-        panelShell.addActor(touchSingleDragModeSegmented)
-        panelShell.addActor(touchZoomSliderSegmented)
-        panelShell.addActor(touchJoystickSegmented)
-        panelShell.addActor(edgeScrollSegmented)
-        panelShell.addActor(panSensitivitySlider)
-        panelShell.addActor(zoomSensitivitySlider)
+        sectionControls.attachTo(panelShell, uiScaleSegmented)
         panelShell.addActor(openFolderButton)
         panelShell.addActor(resourcePackManager)
         panelShell.addActor(contentPackManager)
@@ -992,30 +472,13 @@ class SettingsScreen(
     fun syncControlsFromStore() {
         val eff = settingsStore.effective
         committedScaleBaseline = eff.uiScaleMultiplier
-        languageSegmented.setOptionsAndSelection(listOf(UiLanguage.ZH, UiLanguage.EN), eff.language)
-        masterVolumeSlider.setValueSilently(eff.masterVolume)
-        sfxVolumeSlider.setValueSilently(eff.sfxVolume)
-        muteSegmented.setOptionsAndSelection(listOf(false, true), eff.muted)
         if (!uiScaleModal.isOpen) {
             uiScaleSegmented.setOptionsAndSelection(UserSettings.STANDARD_UI_SCALE_PRESETS, nearestPresetScale(eff.uiScaleMultiplier))
         }
         if (packOptionsModal.isOpen) {
             packOptionsModal.syncSelectionsFromStore()
         }
-        val activeFormFactor = formFactorProvider()
-        hudLayoutDensitySegmented.setOptionsAndSelection(HudLayoutDensity.entries, eff.effectiveHudLayoutDensity(activeFormFactor))
-        minimapDockSegmented.setOptionsAndSelection(MinimapDockPosition.entries, eff.effectiveMinimapDockPosition(activeFormFactor))
-        displaySafeAreaAvoidanceSegmented.setOptionsAndSelection(listOf(false, true), eff.displaySafeAreaAvoidance)
-        healthBarModeSegmented.setOptionsAndSelection(HealthBarDisplayMode.entries, eff.healthBarDisplayMode)
-        showIdleBuilderBadgeSegmented.setOptionsAndSelection(listOf(false, true), eff.showIdleBuilderBadge)
-        inputControlModeSegmented.setOptionsAndSelection(InputControlMode.entries, eff.inputControlMode)
-        touchPresetSegmented.setOptionsAndSelection(TouchControlPreset.entries, eff.touchControlPreset)
-        touchSingleDragModeSegmented.setOptionsAndSelection(TouchSingleDragMode.entries, eff.touchSingleFingerDragMode)
-        touchZoomSliderSegmented.setOptionsAndSelection(listOf(false, true), eff.touchZoomSliderEnabled)
-        touchJoystickSegmented.setOptionsAndSelection(listOf(false, true), eff.touchCameraJoystick)
-        edgeScrollSegmented.setOptionsAndSelection(listOf(false, true), eff.windowEdgeScroll)
-        panSensitivitySlider.setValueSilently(eff.cameraPanSensitivity)
-        zoomSensitivitySlider.setValueSilently(eff.cameraZoomSensitivity)
+        sectionControls.syncFromStore(eff, formFactorProvider())
         refreshPackLists()
         syncCategoryVisibility()
     }
@@ -1070,79 +533,21 @@ class SettingsScreen(
     }
 
     private fun syncCategoryVisibility() {
-        val allControls = listOf(
-            languageSegmented,
-            masterVolumeSlider,
-            sfxVolumeSlider,
-            muteSegmented,
-            uiScaleSegmented,
-            hudLayoutDensitySegmented,
-            minimapDockSegmented,
-            displaySafeAreaAvoidanceSegmented,
-            healthBarModeSegmented,
-            showIdleBuilderBadgeSegmented,
-            inputControlModeSegmented,
-            touchPresetSegmented,
-            touchSingleDragModeSegmented,
-            touchZoomSliderSegmented,
-            touchJoystickSegmented,
-            edgeScrollSegmented,
-            panSensitivitySlider,
-            zoomSensitivitySlider,
-            openFolderButton,
-            resourcePackManager,
-            contentPackManager,
-            viewLicenseButton,
-            viewThirdPartyButton,
-        )
-        allControls.forEach { it.isVisible = false }
+        sectionControls.hideAll()
+        uiScaleSegmented.isVisible = false
+        openFolderButton.isVisible = false
+        resourcePackManager.isVisible = false
+        contentPackManager.isVisible = false
+        viewLicenseButton.isVisible = false
+        viewThirdPartyButton.isVisible = false
         currentRowSpecs.clear()
 
         when (currentCategory) {
-            SettingsCategory.GENERAL -> {
-                languageSegmented.isVisible = true
-                currentRowSpecs += "settings.language" to languageSegmented
-            }
-            SettingsCategory.AUDIO -> {
-                masterVolumeSlider.isVisible = true
-                sfxVolumeSlider.isVisible = true
-                muteSegmented.isVisible = true
-                currentRowSpecs += "settings.masterVolume" to masterVolumeSlider
-                currentRowSpecs += "settings.sfxVolume" to sfxVolumeSlider
-                currentRowSpecs += "settings.mute" to muteSegmented
-            }
-            SettingsCategory.VIDEO -> {
-                uiScaleSegmented.isVisible = true
-                hudLayoutDensitySegmented.isVisible = true
-                minimapDockSegmented.isVisible = true
-                displaySafeAreaAvoidanceSegmented.isVisible = true
-                healthBarModeSegmented.isVisible = true
-                showIdleBuilderBadgeSegmented.isVisible = true
-                currentRowSpecs += "settings.uiScale" to uiScaleSegmented
-                currentRowSpecs += "settings.hudDensity" to hudLayoutDensitySegmented
-                currentRowSpecs += "settings.minimapDock" to minimapDockSegmented
-                currentRowSpecs += "settings.displaySafeAreaAvoidance" to displaySafeAreaAvoidanceSegmented
-                currentRowSpecs += "settings.healthBarMode" to healthBarModeSegmented
-                currentRowSpecs += "settings.showIdleBuilderBadge" to showIdleBuilderBadgeSegmented
-            }
-            SettingsCategory.CONTROLS -> {
-                inputControlModeSegmented.isVisible = true
-                touchPresetSegmented.isVisible = true
-                touchSingleDragModeSegmented.isVisible = true
-                touchZoomSliderSegmented.isVisible = true
-                touchJoystickSegmented.isVisible = true
-                edgeScrollSegmented.isVisible = true
-                panSensitivitySlider.isVisible = true
-                zoomSensitivitySlider.isVisible = true
-                currentRowSpecs += "settings.inputControlMode" to inputControlModeSegmented
-                currentRowSpecs += "settings.touchPreset" to touchPresetSegmented
-                currentRowSpecs += "settings.touchDragMode" to touchSingleDragModeSegmented
-                currentRowSpecs += "settings.touchZoomSlider" to touchZoomSliderSegmented
-                currentRowSpecs += "settings.touchJoystick" to touchJoystickSegmented
-                currentRowSpecs += "settings.edgeScroll" to edgeScrollSegmented
-                currentRowSpecs += "settings.panSensitivity" to panSensitivitySlider
-                currentRowSpecs += "settings.zoomSensitivity" to zoomSensitivitySlider
-            }
+            SettingsCategory.GENERAL,
+            SettingsCategory.AUDIO,
+            SettingsCategory.VIDEO,
+            SettingsCategory.CONTROLS,
+            -> sectionControls.activateCategoryRows(currentCategory, uiScaleSegmented, currentRowSpecs)
             SettingsCategory.RESOURCE_PACKS -> {
                 openFolderButton.isVisible = true
                 openFolderButton.enabled = !inMatchMode
@@ -1251,32 +656,11 @@ class SettingsScreen(
             out += DrawnAction(nav.category.navActionId, nav, nav.category.localizedLabel(), enabled = true)
         }
         when (currentCategory) {
-            SettingsCategory.GENERAL -> {
-                out += DrawnAction("settings-language", languageSegmented, settingsStore.effective.language.code, enabled = true)
-            }
-            SettingsCategory.AUDIO -> {
-                out += DrawnAction("settings-master-volume", masterVolumeSlider, "${(masterVolumeSlider.value * 100f).roundToInt()}%", enabled = true)
-                out += DrawnAction("settings-sfx-volume", sfxVolumeSlider, "${(sfxVolumeSlider.value * 100f).roundToInt()}%", enabled = true)
-                out += DrawnAction("settings-mute", muteSegmented, UiStrings.get(if (muteSegmented.selected) "common.on" else "common.off"), enabled = true)
-            }
-            SettingsCategory.VIDEO -> {
-                out += DrawnAction("settings-ui-scale", uiScaleSegmented, UiScaleConfirmModal.formatPercent(uiScaleSegmented.selected), enabled = true)
-                out += DrawnAction("settings-hud-density", hudLayoutDensitySegmented, hudLayoutDensitySegmented.selected.localizedLabel(), enabled = true)
-                out += DrawnAction("settings-minimap-dock", minimapDockSegmented, minimapDockSegmented.selected.localizedLabel(), enabled = true)
-                out += DrawnAction("settings-display-safe-area-avoidance", displaySafeAreaAvoidanceSegmented, UiStrings.get(if (displaySafeAreaAvoidanceSegmented.selected) "common.on" else "common.off"), enabled = true)
-                out += DrawnAction("settings-health-bar-mode", healthBarModeSegmented, healthBarModeSegmented.selected.localizedLabel(), enabled = true)
-                out += DrawnAction("settings-show-idle-builder-badge", showIdleBuilderBadgeSegmented, UiStrings.get(if (showIdleBuilderBadgeSegmented.selected) "common.on" else "common.off"), enabled = true)
-            }
-            SettingsCategory.CONTROLS -> {
-                out += DrawnAction("settings-input-control-mode", inputControlModeSegmented, inputControlModeSegmented.selected.localizedLabel(), enabled = true)
-                out += DrawnAction("settings-touch-preset", touchPresetSegmented, touchPresetSegmented.selected.localizedLabel(), enabled = true)
-                out += DrawnAction("settings-touch-drag-mode", touchSingleDragModeSegmented, touchSingleDragModeSegmented.selected.localizedLabel(), enabled = true)
-                out += DrawnAction("settings-touch-zoom-slider", touchZoomSliderSegmented, UiStrings.get(if (touchZoomSliderSegmented.selected) "common.on" else "common.off"), enabled = true)
-                out += DrawnAction("settings-touch-joystick", touchJoystickSegmented, UiStrings.get(if (touchJoystickSegmented.selected) "common.on" else "common.off"), enabled = true)
-                out += DrawnAction("settings-edge-scroll", edgeScrollSegmented, UiStrings.get(if (edgeScrollSegmented.selected) "common.on" else "common.off"), enabled = true)
-                out += DrawnAction("settings-pan-sensitivity", panSensitivitySlider, String.format(Locale.ROOT, "%.2f×", panSensitivitySlider.value), enabled = true)
-                out += DrawnAction("settings-zoom-sensitivity", zoomSensitivitySlider, String.format(Locale.ROOT, "%.2f×", zoomSensitivitySlider.value), enabled = true)
-            }
+            SettingsCategory.GENERAL,
+            SettingsCategory.AUDIO,
+            SettingsCategory.VIDEO,
+            SettingsCategory.CONTROLS,
+            -> sectionControls.appendCategoryDrawnActions(currentCategory, uiScaleSegmented, out)
             SettingsCategory.RESOURCE_PACKS -> {
                 out += DrawnAction("settings-open-resource-dir", openFolderButton, openFolderButton.labelProvider(), enabled = openFolderButton.enabled)
                 out += resourcePackManager.drawnActions()
@@ -1348,7 +732,6 @@ class SettingsScreen(
             }
             OutGameDraw.fillRect(batch, white, x, y, width, 1f, theme.colors.hair, parentAlpha)
             if (isActive) {
-                // Strictly ONLY left 3px vertical `rust` indicator bar + background (no right dot or number per §7!)
                 OutGameDraw.fillRect(batch, white, x, y, 3f, height, theme.colors.rust, parentAlpha)
             }
 
@@ -1373,57 +756,10 @@ class SettingsScreen(
         fun nearestPresetScale(raw: Float): Float =
             UserSettings.STANDARD_UI_SCALE_PRESETS.minByOrNull { abs(it - raw) } ?: 1.0f
 
-        fun defaultBuiltInResourceEntries(language: UiLanguage = UiStrings.currentLanguage): List<DualColumnPackEntry> {
-            val baseMeta = BuiltInResourcePacks.forSource(VisualAssetSource.PLACEHOLDER)
-            return listOf(
-                DualColumnPackEntry(
-                    id = UserSettings.BASE_RESOURCE_PACK_ID,
-                    title = LocalizedMetadata.resourcePackName(baseMeta, language),
-                    subtitle = LocalizedMetadata.resourcePackDescription(baseMeta, language),
-                    enabled = true,
-                    lockedBottom = true,
-                    canEnable = false,
-                    badgeStyle = PackIconBadgeStyle.BASE_RESOURCE,
-                    options = baseMeta.options,
-                ),
-            )
-        }
+        fun defaultBuiltInResourceEntries(language: UiLanguage = UiStrings.currentLanguage): List<DualColumnPackEntry> =
+            SettingsScreenRenderer.defaultBuiltInResourceEntries(language)
 
-        fun defaultBuiltInContentEntries(language: UiLanguage = UiStrings.currentLanguage): List<DualColumnPackEntry> {
-            val baseId = UserSettings.DEFAULT_BASE_CONTENT_PACK_ID
-            val sixAId = "phase-six-a.json"
-            val sixARoot = listOf(
-                Paths.get("SimulationTest/public/inputs/phase-six-a-sandbox/json/package"),
-                Paths.get("test-scenarios/inputs/phase-six-a-sandbox/json/package"),
-                Paths.get("../SimulationTest/public/inputs/phase-six-a-sandbox/json/package"),
-            ).firstOrNull { Files.isRegularFile(it.resolve("pack.json")) }
-
-            return buildList {
-                if (sixARoot != null) {
-                    add(
-                        DualColumnPackEntry(
-                            id = sixAId,
-                            title = LocalizedMetadata.contentPackName(sixAId, "Phase VI-A Sandbox Pack", sixARoot, language),
-                            subtitle = LocalizedMetadata.contentPackDescription(sixAId, sixAId, sixARoot, language),
-                            enabled = false,
-                            lockedBottom = false,
-                            canEnable = true,
-                            badgeStyle = PackIconBadgeStyle.CUSTOM_CONTENT,
-                        ),
-                    )
-                }
-                add(
-                    DualColumnPackEntry(
-                        id = baseId,
-                        title = LocalizedMetadata.contentPackName(baseId, "Phase VII Sandbox Pack", null, language),
-                        subtitle = LocalizedMetadata.contentPackDescription(baseId, baseId, null, language),
-                        enabled = true,
-                        lockedBottom = true,
-                        canEnable = false,
-                        badgeStyle = PackIconBadgeStyle.BASE_CONTENT,
-                    ),
-                )
-            }
-        }
+        fun defaultBuiltInContentEntries(language: UiLanguage = UiStrings.currentLanguage): List<DualColumnPackEntry> =
+            SettingsScreenRenderer.defaultBuiltInContentEntries(language)
     }
 }

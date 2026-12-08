@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.8.56 (2026-12-09 03:42)
+
+### 架构改进
+
+- **客户端六大准巨石同包深模块拆解（零行为变更与零包迁移）**：
+  - **应用启动壳**：将 [BootstrapScreen.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BootstrapScreen.kt) 由 1,870 行拆薄至 938 行，拆出 [BootstrapOutGameFactory.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BootstrapOutGameFactory.kt)（局外主菜单/大厅/设置/选图装配）与 [BootstrapEvidenceAndAutomation.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BootstrapEvidenceAndAutomation.kt)（图形表现创建/恢复/卸载、帧后证据与自动化状态快照）；
+  - **指令派发器**：将 [MatchOrderDispatcher.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MatchOrderDispatcher.kt) 由 1,431 行拆薄至 927 行，拆出 [MatchProductionAndConstructionDispatcher.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MatchProductionAndConstructionDispatcher.kt)（生产/取消生产、升级/取消升级、建造/修理/回收与蓝图放置取消加急重建）；
+  - **右侧指令面板**：将 [HudActionPanel.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/HudActionPanel.kt) 由 1,423 行拆薄至 956 行，拆出 [HudActionFloatingCardsController.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/HudActionFloatingCardsController.kt)（悬停说明浮卡、触控长按连发预览、目标切换浮卡与指针所有权托管）；
+  - **设置页面**：将 [SettingsScreen.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SettingsScreen.kt) 由 1,429 行拆薄至 765 行，拆出 [SettingsScreenWidgets.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SettingsScreenWidgets.kt)（分类标签、`OutGameSlider` 与面板/关于文档渲染器）与 [SettingsCategorySectionControls.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SettingsCategorySectionControls.kt)（画面/音频/操作控件分区构建与布局，延续主题全量驱动零硬编码色彩约束）；
+  - **局内 HUD 叠层**：将 [InGameHudOverlay.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameHudOverlay.kt) 由 1,357 行拆薄至 954 行，拆出 [InGameHudHitActors.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameHudHitActors.kt)（单位类型徽章/命中热区 Actor 与全 AI 观战视角条/计分板控制器）；
+  - **战场覆盖层渲染器**：将 [BattlefieldOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldOverlayRenderer.kt) 由 1,345 行拆薄至 443 行，拆出 [BattlefieldEffectsOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldEffectsOverlayRenderer.kt)（施工光束、弹道/防御/纳米光束、火焰与指令波纹特效）与 [BattlefieldTacticalOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldTacticalOverlayRenderer.kt)（建造蓝图虚影、射程圈与战术线框）。
+
+### 技术
+
+- 扩展 [ClientMonolithLineCountGuardTest.kt](Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/ClientMonolithLineCountGuardTest.kt) 锁定客户端全部 24 份拆解源码物理行数均 `<= 1,000` 行，并加固稳定包路径守卫对 `package ` 声明行的匹配；
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步至 `v0.8.56`，通过全量 `:client:test`、`:pc:test`（无头全集）、`:android:testDebugUnitTest` 及公开套件注册守卫回归。
+
+---
+
 ## v0.8.55 (2026-12-09 03:12)
 
 ### 架构改进

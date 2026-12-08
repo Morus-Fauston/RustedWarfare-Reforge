@@ -31,6 +31,21 @@ class ClientMonolithLineCountGuardTest {
             "InGameMatchActorFactory.kt",
             "InGameMatchRenderPipeline.kt",
             "InGameMatchLifecycleController.kt",
+            "BootstrapScreen.kt",
+            "BootstrapOutGameFactory.kt",
+            "BootstrapEvidenceAndAutomation.kt",
+            "MatchOrderDispatcher.kt",
+            "MatchProductionAndConstructionDispatcher.kt",
+            "HudActionPanel.kt",
+            "HudActionFloatingCardsController.kt",
+            "SettingsScreen.kt",
+            "SettingsScreenWidgets.kt",
+            "SettingsCategorySectionControls.kt",
+            "InGameHudOverlay.kt",
+            "InGameHudHitActors.kt",
+            "BattlefieldOverlayRenderer.kt",
+            "BattlefieldEffectsOverlayRenderer.kt",
+            "BattlefieldTacticalOverlayRenderer.kt",
         )
         val violations = mutableListOf<String>()
         for (fileName in guardedFiles) {
@@ -54,8 +69,10 @@ class ClientMonolithLineCountGuardTest {
         for (name in listOf("CollisionBoxView.kt", "ReforgeVersion.kt")) {
             val file = clientDir.resolve(name)
             assertTrue(Files.isRegularFile(file), "Expected stable file in com.rustedwarfare.reforge.client: $name")
-            val firstLine = Files.readAllLines(file).firstOrNull()?.trim()
-            assertEquals("package com.rustedwarfare.reforge.client", firstLine, "$name must keep its package path")
+            val packageLine = Files.readAllLines(file)
+                .map { it.trim() }
+                .firstOrNull { it.startsWith("package ") }
+            assertEquals("package com.rustedwarfare.reforge.client", packageLine, "$name must keep its package path")
         }
     }
 }

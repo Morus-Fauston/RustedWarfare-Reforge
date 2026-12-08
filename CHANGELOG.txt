@@ -1,3 +1,11 @@
+v0.8.56 (2026-12-09 03:42)
+  架构改进: 同包深模块拆薄客户端六个超长源码文件（零行为变更与零包迁移）
+  - BootstrapScreen、MatchOrderDispatcher、HudActionPanel、SettingsScreen、InGameHudOverlay 与 BattlefieldOverlayRenderer 全部拆薄至 443~956 行，并建立工程特效、射程圈与设置分区独立协作者边界
+  - 新增 BootstrapOutGameFactory、BootstrapEvidenceAndAutomation、MatchProductionAndConstructionDispatcher、HudActionFloatingCardsController、SettingsScreenWidgets、SettingsCategorySectionControls、InGameHudHitActors、BattlefieldEffectsOverlayRenderer 与 BattlefieldTacticalOverlayRenderer
+  技术: 扩展 ClientMonolithLineCountGuardTest 锁定全部 24 份客户端拆解文件 <= 1,000 行上限并同步版本至 v0.8.56，通过全量 client/pc/android 单元测试与公开套件注册守卫回归
+
+====
+
 v0.8.55 (2026-12-09 03:12)
   架构改进: 同包深模块拆薄客户端战场输入与对局主屏双巨石（零行为变更与零包迁移）
   - SandboxInput 拆出 SandboxInputTargetState、SandboxInputPointerRouter、SandboxInputReleaseHandler 与 SandboxInputKeyAndTouchPlacement，收敛至 870 行
