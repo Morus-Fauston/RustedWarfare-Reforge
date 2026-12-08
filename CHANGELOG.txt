@@ -1,3 +1,13 @@
+v0.9.4 (2026-12-09 07:48)
+  功能与内容: 恢复 8 个常规量产单位胶囊软壳、升级 15 个大型舰潜巨兽内缩胶囊刚核并落地 F3+B 三层线框分层可视化
+  - 恢复 heavyTank、c_artillery、heavyArtillery、c_mammothTank、gunBoat、builderShip、missileShip 与 attackSubmarine 为内切圆刚核 + 100% 胶囊强软壳（保持原地转向与瞬时油门），并在玩家群移与工厂集结双入口 100% 准入分块共享流场
+  - 新增可选声明式 hardCoreShape（circle/capsule）与精确 125% 呼吸外框 weakSoftBreathingOutline()，将 15 个大型舰潜与实验巨兽统一配置为 68%–72% 同心内缩胶囊刚核 + 100% 强软壳并保留既有航线质感
+  - 升级 DiagnosticSceneProjector 与 CollisionBoxView 实现 F3+B 三层线框分层绘制（默认 100% 暖黄主实线 + 珊瑚橙内缩刚核细线，选中或详情态按需叠加 125% 淡青呼吸虚线，同心外墙自动抑制重合内圈，保留出厂幽灵态虚线）并同步展示板工具
+  技术: 新增全库 23 胶囊回归与三层线框单测及真 GL 抓图验证，同步版本至 v0.9.4
+  - 通过四模块 detekt、全量 :core:test（1,924 项）、:client:test、:pc:test、展示板单测（4/4）、15 场景确定性基准二次复跑零漂移校验及 1920x1080 真 GL 15 帧可视化核验
+
+====
+
 v0.9.3 (2026-12-09 05:25)
   架构改进: 清退旧位移 softContact 推挤链，落地 100% 硬地形连续扫掠与单位间三层渐进软碰撞包络
   - 移除 UnitContact 与 UnitMovementIntegration 中旧位移 softContact 缓冲推挤链及 WorldSpatialIndex 冗余计数，静态地形与建筑扫掠继续严格按 100% 物理外壳执行零穿透守卫；保留 100% 外壳登船触发并统一确定性解析登船目标

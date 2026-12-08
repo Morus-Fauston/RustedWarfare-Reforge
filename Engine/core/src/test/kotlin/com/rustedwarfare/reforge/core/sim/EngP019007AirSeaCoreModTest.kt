@@ -171,7 +171,8 @@ class EngP019007AirSeaCoreModTest {
         }
         for (smallShipId in listOf("gunBoat", "builderShip", "missileShip", "attackSubmarine")) {
             val d = defs.getValue(smallShipId)
-            assertIs<MovementCollisionShape.Circle>(d.movementCollision, "$smallShipId must revert to circle under ENG-P026-001")
+            assertIs<MovementCollisionShape.Capsule>(d.movementCollision, "$smallShipId must restore capsule strong-soft shell under ENG-P027-005")
+            assertIs<MovementCollisionShape.Circle>(d.hardCoreCollision, "$smallShipId must use inscribed circle rigid core under ENG-P027-005")
             assertTrue(d.movement.canTurnInPlace, "$smallShipId must set canTurnInPlace=true")
             assertFalse(d.movement.effectiveLinearThrottle, "$smallShipId must disable linearThrottle")
         }

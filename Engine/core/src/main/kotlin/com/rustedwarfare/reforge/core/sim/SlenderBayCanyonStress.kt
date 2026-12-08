@@ -745,24 +745,8 @@ object SlenderBayCanyonStress {
         return errs
     }
 
-    private fun coreShape(unit: DiagnosticUnitPrimitive): MovementCollisionShape {
-        val shape = unit.shape
-        val canTurnInPlace = unit.unitId.startsWith("s1-fallback-ship-") ||
-            unit.unitId.startsWith("produced:") ||
-            unit.unitId.startsWith("s4-") ||
-            unit.unitId.startsWith("s5-surf-")
-        return when (shape) {
-            is MovementCollisionShape.Circle -> MovementCollisionShape.Circle(shape.radius * com.rustedwarfare.reforge.core.content.DEFAULT_HARD_CORE_SCALE)
-            is MovementCollisionShape.Rectangle -> if (canTurnInPlace) {
-                MovementCollisionShape.Circle(shape.capRadius * com.rustedwarfare.reforge.core.content.DEFAULT_HARD_CORE_SCALE)
-            } else {
-                MovementCollisionShape.Rectangle(
-                    shape.length * com.rustedwarfare.reforge.core.content.DEFAULT_HARD_CORE_SCALE,
-                    shape.width * com.rustedwarfare.reforge.core.content.DEFAULT_HARD_CORE_SCALE,
-                )
-            }
-        }
-    }
+    private fun coreShape(unit: DiagnosticUnitPrimitive): MovementCollisionShape =
+        unit.hardCoreShape ?: unit.shape
 
     internal fun hardCorePenetrationDepth(a: DiagnosticUnitPrimitive, b: DiagnosticUnitPrimitive): Double =
         (-CapsuleGeometry.clearance(coreShape(a), a.center, a.heading, coreShape(b), b.center, b.heading)).coerceAtLeast(0.0)

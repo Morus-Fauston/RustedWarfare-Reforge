@@ -37,8 +37,10 @@ class EngP026003MassNavBenchmarkTest {
         val defs = coreDefinitions()
         val scenario = entry.buildScenario(defs)
         assertEquals(500, scenario.units.size, "${entry.id} must spawn exactly 500 units")
-        val capsuleCount = scenario.units.count { scenario.unitDefinitions.getValue(it.typeId).movementCollision is MovementCollisionShape.Capsule }
-        assertEquals(20, capsuleCount, "${entry.id} must mix 20 capital capsules + 480 regular circular craft")
+        val capsuleHardCoreCount = scenario.units.count { scenario.unitDefinitions.getValue(it.typeId).hardCoreCollision is MovementCollisionShape.Capsule }
+        val circleHardCoreCount = scenario.units.count { scenario.unitDefinitions.getValue(it.typeId).hardCoreCollision is MovementCollisionShape.Circle }
+        assertEquals(20, capsuleHardCoreCount, "${entry.id} must mix 20 capital shrunk-capsule-core warships")
+        assertEquals(480, circleHardCoreCount, "${entry.id} must mix 480 regular inscribed-circle-core craft")
 
         val init = SimulationContext.initialize(scenario)
         assertTrue(init is InitResult.Accepted, "${entry.id} failed to initialize: $init")

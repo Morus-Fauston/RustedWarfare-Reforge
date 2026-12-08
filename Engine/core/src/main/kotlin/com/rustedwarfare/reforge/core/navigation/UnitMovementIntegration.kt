@@ -185,10 +185,19 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
             unit.landingMember?.claimed == maneuverLeg.target && ScreenPlane.distanceSquared(unit.position, maneuverLeg.target) <=
             unit.definition.movementCollision.boundingRadius * unit.definition.movementCollision.boundingRadius)
     ) maneuverLeg.position(unit.heading, unit.speed * delta)
-    else if (maneuverLeg != null && unit.definition.movementCollision is MovementCollisionShape.Circle) {
-        if (maneuverLeg.aligned(unit.heading) &&
-            ScreenPlane.distanceSquared(unit.position, maneuverLeg.target) <= unit.speed * delta * unit.speed * delta
-        ) maneuverLeg.target else Position(unit.position.x + displacement.x, unit.position.y + displacement.y)
+    else if (maneuverLeg != null && (unit.definition.movementCollision is MovementCollisionShape.Circle ||
+            (unit.definition.hardCoreCollision is MovementCollisionShape.Circle && movement.type != MovementType.WATER))
+    ) {
+        val snapDist = if (unit.definition.movementCollision is MovementCollisionShape.Circle) {
+            if (maneuverLeg.aligned(unit.heading)) unit.speed * delta else -1.0
+        } else {
+            maxOf(unit.speed * delta, 0.5)
+        }
+        if (snapDist >= 0.0 && ScreenPlane.distanceSquared(unit.position, maneuverLeg.target) <= snapDist * snapDist) {
+            maneuverLeg.target
+        } else {
+            Position(unit.position.x + displacement.x, unit.position.y + displacement.y)
+        }
     } else if (heading.forwardTurnEscape || heading.sailClearOfBank || heading.leverShifted) Position(unit.position.x + displacement.x, unit.position.y + displacement.y)
     else maneuverLeg?.position(unit.heading, unit.speed * delta)
         ?: Position(unit.position.x + displacement.x, unit.position.y + displacement.y)

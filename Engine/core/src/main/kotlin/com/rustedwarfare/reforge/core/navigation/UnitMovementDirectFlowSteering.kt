@@ -425,16 +425,17 @@ internal fun UnitMovementOrchestrator.steerDirectOrFlowUnit(
         unit.recordAvoidHeading(locSolve.nextAvoidHeadingDeg)
         val effectiveHeading = if (unit.reversing) ScreenPlane.normalize(unit.heading + 180.0) else unit.heading
         val postTurnErr = abs(ScreenPlane.difference(locSolve.targetHeadingDeg, effectiveHeading))
-        val isRect = unit.definition.movementCollision is MovementCollisionShape.Rectangle
+        val isSlenderNonInPlace = unit.definition.movementCollision is MovementCollisionShape.Rectangle &&
+            !movement.canTurnInPlace
         val cosThrottle = when {
             movement.ignoringBody || postTurnErr <= 12.0 -> 1.0
             postTurnErr >= 95.0 -> 0.0
             else -> {
                 val c = kotlin.math.cos(Math.toRadians((postTurnErr - 12.0) * (90.0 / 83.0)))
-                if (isRect) c * c else maxOf(0.0, c)
+                if (isSlenderNonInPlace) c * c else maxOf(0.0, c)
             }
         }
-        val effectiveThrottle = if ((isRect || (finalPoint && movement.maxTurnSpeed < 1.4)) && distanceOnlyFraction > 1e-6) {
+        val effectiveThrottle = if ((isSlenderNonInPlace || (finalPoint && movement.maxTurnSpeed < 1.4)) && distanceOnlyFraction > 1e-6) {
             val nativeTurnFrac = ReferencePropulsion.targetFraction(
                 movement, unit.speed, d2,
                 if (movement.ignoringBody) 0.0 else postTurnErr, applyFinalStopCurve, effectiveStopRadius,

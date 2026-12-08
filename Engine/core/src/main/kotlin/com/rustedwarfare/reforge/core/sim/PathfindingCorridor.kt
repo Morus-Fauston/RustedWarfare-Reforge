@@ -1060,13 +1060,6 @@ object PathfindingCorridor {
         }
 
         // Global invariant 2 (ADR-024 §2.2 / I-2): Zero illegal same-layer inner rigid-core penetrations (> 0.5px) after surfacing/exit window (step >= 90)
-        fun coreShape(shape: MovementCollisionShape): MovementCollisionShape = when (shape) {
-            is MovementCollisionShape.Circle -> MovementCollisionShape.Circle(shape.radius * com.rustedwarfare.reforge.core.content.DEFAULT_HARD_CORE_SCALE)
-            is MovementCollisionShape.Rectangle -> MovementCollisionShape.Rectangle(
-                shape.length * com.rustedwarfare.reforge.core.content.DEFAULT_HARD_CORE_SCALE,
-                shape.width * com.rustedwarfare.reforge.core.content.DEFAULT_HARD_CORE_SCALE,
-            )
-        }
         for (frame in seq.frames) {
             if (frame.stepIndex < 90L) continue
             val mobile = frame.units
@@ -1074,7 +1067,7 @@ object PathfindingCorridor {
                 val a = mobile[i]
                 if (a.unitId.startsWith("produced:") && (a.center.y in 880.0..1045.0 || a.center.y in 1140.0..1265.0)) continue
                 val aSub = a.height < -1.5
-                val ca = coreShape(a.shape)
+                val ca = a.hardCoreShape ?: a.shape
                 for (j in i + 1 until mobile.size) {
                     val b = mobile[j]
                     if (b.unitId.startsWith("produced:") && (b.center.y in 880.0..1045.0 || b.center.y in 1140.0..1265.0)) continue
@@ -1082,7 +1075,8 @@ object PathfindingCorridor {
                     if (aSub != bSub) continue
                     if (abs(a.center.y - b.center.y) > a.boundingRadius + b.boundingRadius + 4.0) continue
                     if (abs(a.center.x - b.center.x) > a.boundingRadius + b.boundingRadius + 4.0) continue
-                    val pen = (-CapsuleGeometry.clearance(ca, a.center, a.heading, coreShape(b.shape), b.center, b.heading)).coerceAtLeast(0.0)
+                    val cb = b.hardCoreShape ?: b.shape
+                    val pen = (-CapsuleGeometry.clearance(ca, a.center, a.heading, cb, b.center, b.heading)).coerceAtLeast(0.0)
                     if (pen > 0.5) {
                         errs += "Hard-core capsule penetration (${String.format("%.2f", pen)}px > 0.5px) between ${a.unitId} and ${b.unitId} at step=${frame.stepIndex}"
                         return errs

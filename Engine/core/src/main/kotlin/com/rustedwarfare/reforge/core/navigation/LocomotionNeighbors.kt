@@ -321,8 +321,12 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
         val peerAx = spineAx[peerSlot]
         val peerAy = spineAy[peerSlot]
         val pairStrict = selfStrictWall || soa.isStrictExteriorWall(peerSlot)
-        val effSelfCoreScale = if (pairStrict) 1.0 else selfHardCoreScale
-        val effPeerCoreScale = if (pairStrict) 1.0 else soa.hardCoreScale[peerSlot]
+        val peerSameGroupParked = (selfIsCircle || selfCircleCore) && peerAnchored && protectedClusterKey != null &&
+            neighborCount <= 2 && corridorOpenness >= 0.85 &&
+            soa.parkedClusterKeys[peerSlot] === protectedClusterKey
+        val enforceFullShell = pairStrict || peerSameGroupParked
+        val effSelfCoreScale = if (enforceFullShell) 1.0 else selfHardCoreScale
+        val effPeerCoreScale = if (enforceFullShell) 1.0 else soa.hardCoreScale[peerSlot]
         val bothCircles = selfIsCircle && !soa.isCapsule(peerSlot)
         val combinedHard: Double
         val combinedCoreHard: Double
@@ -386,11 +390,11 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
                 max(scale.perceptionRadius + peerHard, combinedComfort * 2.2)
             }
             if (dist > maxInteractDist) continue
-            val selfCoreHs = if (pairStrict) selfHs else if (selfCircleCore) 0.0 else selfHs * effSelfCoreScale
+            val selfCoreHs = if (enforceFullShell) selfHs else if (selfCircleCore) 0.0 else selfHs * effSelfCoreScale
             val selfCoreCapR = selfCapR * effSelfCoreScale
-            val peerCoreHs = soa.coreHalfSpine(peerSlot, pairStrict)
-            val peerCoreCapR = soa.coreCapRadius(peerSlot, pairStrict)
-            val coreClearance = if (pairStrict) surfaceClearance else UnifiedCapsuleKernel.signedClearance(
+            val peerCoreHs = soa.coreHalfSpine(peerSlot, enforceFullShell)
+            val peerCoreCapR = soa.coreCapRadius(peerSlot, enforceFullShell)
+            val coreClearance = if (enforceFullShell) surfaceClearance else UnifiedCapsuleKernel.signedClearance(
                 -relX, -relY,
                 selfAx, selfAy, selfCoreHs, selfCoreCapR,
                 peerAx, peerAy, peerCoreHs, peerCoreCapR,
@@ -522,8 +526,8 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
             pairStrict = pairStrict,
             selfCapR = selfCapR,
             peerCapR = peerCapR,
-            selfCoreScale = effSelfCoreScale,
-            peerCoreScale = effPeerCoreScale,
+            selfCoreScale = if (pairStrict) 1.0 else selfHardCoreScale,
+            peerCoreScale = if (pairStrict) 1.0 else soa.hardCoreScale[peerSlot],
             ownVx = ownVel.x,
             ownVy = ownVel.y,
             peerVx = peerVx,

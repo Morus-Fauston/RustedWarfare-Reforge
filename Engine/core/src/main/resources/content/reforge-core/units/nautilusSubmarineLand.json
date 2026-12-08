@@ -49,7 +49,9 @@
     "slowDeathFall": true,
     "collisionShape": "capsule",
     "collisionLength": 86,
-    "collisionWidth": 34
+    "collisionWidth": 34,
+    "hardCoreScale": 0.7,
+    "hardCoreShape": "capsule"
   },
   "actions": [
     {

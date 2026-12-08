@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.9.4 (2026-12-09 07:48)
+
+### 功能与内容
+
+- **恢复 8 个常规量产单位胶囊软壳并接入 100% 共享流场**：
+  - 将 `heavyTank`（36×26）、`c_artillery`（44×30）、`heavyArtillery`（44×32）、`c_mammothTank`（50×36）、`gunBoat`（24×13）、`builderShip`（28×16）、`missileShip`（32×16）与 `attackSubmarine`（40×12）升级为旋转不变内切圆刚核 + `100%` 胶囊强软壳配置，保持原地转向（`canTurnInPlace = true`）与瞬时油门（`linearThrottle = false`）；
+  - 在 `CommandDispatcher`（编队群移与工厂集结双入口）、`CohortCoordinator`、`UnitMovementDirectFlowSteering`、`UnitMovementSteering`、`UnitMovementIntegration`、`MovementPlanningCoordinator` 与 `LocomotionNeighbors` 中统一区分可原地转向圆核胶囊与非原地转向/线油门修长舰体，确保 8 个常规胶囊群移与出厂集结 100% 准入分块共享流场且保持开阔地落位间隔。
+- **升级 15 个大型舰潜与实验巨兽内缩胶囊刚核**：
+  - 在 `UnitDefinition` 与内容解析层（`MovementCollisionContent`、`CoreUnitContentReader`、`CombatContentReader`、`AuthoredRoleContentReader`、`IniReader`）新增可选声明式字段 `hardCoreShape`（`"circle"` / `"capsule"`）与精确闵可夫斯基 `weakSoftBreathingOutline()`（`125%`）；
+  - 将 `battleShip`、`heavyBattleship`、`heavyAAShip`、`heavyMissileShip`、`experiementalCarrier`、`c_experimentalTank`、`experimentalHoverTank`、`heavySub`、`nautilusSubmarine`（三态）、`experimentalGunship`（双态）、`experimentalSpider` 与 `modularSpider` 共 15 个大型胶囊单位升级为 `68%–72%` 同心内缩胶囊刚核 + `100%` 胶囊强软壳，保留既有航线转向与油门手感；统一 `PathfindingCorridor` 与 `SlenderBayCanyonStress` 直接消费投影刚核几何。
+- **`F3+B` 三层碰撞包络分层可视化与展示板同步**：
+  - 在 `DiagnosticSceneProjector` 与 `CollisionBoxView` 落地三层包络渲染：默认 `F3+B` 显示 `100%` 强软外轮廓暖黄主实线与内缩刚核珊瑚橙细实线（`strictExteriorWall` 同心退化自动抑制重合内圈），仅在选中单位或开启详情子层时叠加 `125%` 弱软呼吸区淡青虚线，并保持出厂幽灵态 `#47E6FF` 虚线；同步更新 `Decompile/tools/generate_showcase_html.py` 与单元测试。
+
+### 技术
+
+- **测试、实窗核验与版本同步**：新增 `EngP027005CapsuleRegressionAndWireframeTest`（7 项测试，登记至 `SimulationTest/public/suites/content-movement-knowledge.json`）与 `@Tag("gl-visual")` 抓图用例 `EngP027005GlThreeTierWireframeVisualCaptureTest`，并同步更新既有单元测试断言与 `ReforgeVersion.DISPLAY_VERSION` 至 `v0.9.4`；通过四模块 `detekt`、全量 `:core:test`（1,924 项）、`:client:test`、`:pc:test`、`test_generate_showcase_html.py`（4/4）、15 场景移动确定性基准二次复跑零漂移校验及 1920×1080 真 GL 15 帧可视化核验。
+
+---
+
 ## v0.9.3 (2026-12-09 05:25)
 
 ### 架构改进

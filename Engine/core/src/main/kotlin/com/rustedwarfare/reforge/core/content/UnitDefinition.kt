@@ -447,6 +447,7 @@ data class MovementProfile(
     val linearThrottle: Boolean? = null,
     val hardCoreScale: Double? = null,
     val strictExteriorWall: Boolean = false,
+    val hardCoreShape: HardCoreShapeMode? = null,
 ) {
     /** Four-stage linear throttle & remaining-arc braking (SPEC §4.2.1): enabled for explicit flags and non-in-place turners. */
     val effectiveLinearThrottle: Boolean
@@ -491,6 +492,9 @@ const val UNIT_CONTACT_BUFFER_WIDTH = 2.0
 const val DEFAULT_HARD_CORE_SCALE = 0.70
 const val WEAK_SOFT_BREATHING_SCALE = 1.25
 
+/** Optional explicit shape override for a capsule unit's inner rigid core (`ADR-024 §2.2`). */
+enum class HardCoreShapeMode { CIRCLE, CAPSULE }
+
 private fun computeHardCoreCollision(
     shape: MovementCollisionShape,
     movement: MovementProfile,
@@ -499,11 +503,27 @@ private fun computeHardCoreCollision(
     if (movement.strictExteriorWall || scale >= 1.0 - 1e-9) return shape
     return when (shape) {
         is MovementCollisionShape.Circle -> MovementCollisionShape.Circle(shape.radius * scale)
-        is MovementCollisionShape.Capsule -> if (movement.canTurnInPlace) {
-            MovementCollisionShape.Circle(shape.capRadius * scale)
-        } else {
-            MovementCollisionShape.Capsule(shape.length * scale, shape.width * scale)
+        is MovementCollisionShape.Capsule -> when (movement.hardCoreShape) {
+            HardCoreShapeMode.CIRCLE -> MovementCollisionShape.Circle(shape.capRadius * scale)
+            HardCoreShapeMode.CAPSULE -> MovementCollisionShape.Capsule(shape.length * scale, shape.width * scale)
+            null -> if (movement.canTurnInPlace) {
+                MovementCollisionShape.Circle(shape.capRadius * scale)
+            } else {
+                MovementCollisionShape.Capsule(shape.length * scale, shape.width * scale)
+            }
         }
+    }
+}
+
+/** Tier-3 weak-soft breathing zone outline (`125%`, matching `SoftContactEnvelope` per-unit breathing pad). */
+fun MovementCollisionShape.weakSoftBreathingOutline(): MovementCollisionShape = when (this) {
+    is MovementCollisionShape.Circle -> copy(radius = radius * WEAK_SOFT_BREATHING_SCALE)
+    is MovementCollisionShape.Capsule -> {
+        val extra = capRadius * (WEAK_SOFT_BREATHING_SCALE - 1.0)
+        copy(
+            length = length + 2.0 * extra,
+            width = width + 2.0 * extra,
+        )
     }
 }
 

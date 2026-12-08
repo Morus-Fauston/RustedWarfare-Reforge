@@ -1343,7 +1343,7 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
         val visible = unit.routeOccupantIds.mapNotNull { id ->
             context.units[id]?.takeIf {
                 knowsRouteOccupant(unit, it) &&
-                    (includeMoving || unit.definition.movementCollision !is MovementCollisionShape.Circle || it.moveTarget == null)
+                    (includeMoving || unit.definition.hardCoreCollision !is MovementCollisionShape.Circle || it.moveTarget == null)
             }
         }
         return UnitContact.routeAround(unit, visible)

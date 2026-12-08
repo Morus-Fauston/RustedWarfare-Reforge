@@ -101,10 +101,10 @@ class EngP026001CapsuleTighteningAndFactoryPhasingTest {
     )
 
     @Test
-    fun corePackHasExact15CapsuleUnitsAnd8RevertedCircularUnits() {
+    fun corePackHasExact23CapsuleUnitsComprising15LargeAnd8RegularInPlaceCapsules() {
         val defs = loadCoreDefinitions()
 
-        val retainedCapsules = setOf(
+        val largeCapsules = setOf(
             "heavySub",
             "heavyMissileShip",
             "heavyAAShip",
@@ -121,7 +121,7 @@ class EngP026001CapsuleTighteningAndFactoryPhasingTest {
             "experimentalSpider",
             "modularSpider",
         )
-        val revertedCircles = setOf(
+        val regularRestoredCapsules = setOf(
             "heavyTank",
             "c_artillery",
             "heavyArtillery",
@@ -137,21 +137,41 @@ class EngP026001CapsuleTighteningAndFactoryPhasingTest {
             .mapTo(linkedSetOf()) { it.id }
 
         assertEquals(
-            retainedCapsules,
+            largeCapsules + regularRestoredCapsules,
             actualCapsules,
-            "Built-in core pack capsule whitelist must match ENG-P026-001 exact 15 units",
+            "Built-in core pack capsule whitelist must match ENG-P027-005 exact 15 large + 8 regular units",
         )
-        assertEquals(15, actualCapsules.size)
+        assertEquals(23, actualCapsules.size)
 
-        for (id in revertedCircles) {
-            val def = assertNotNull(defs[id], "Missing reverted unit $id")
-            val circle = assertIs<MovementCollisionShape.Circle>(
+        for (id in regularRestoredCapsules) {
+            val def = assertNotNull(defs[id], "Missing restored regular capsule unit $id")
+            val cap = assertIs<MovementCollisionShape.Capsule>(
                 def.movementCollision,
-                "$id must use circular collision shape",
+                "$id must use 100% capsule strong-soft shell",
             )
-            assertEquals(def.radius, circle.radius, 1e-6, "$id circle radius must match core.radius")
-            assertTrue(def.movement.canTurnInPlace, "$id must restore canTurnInPlace = true")
-            assertFalse(def.movement.effectiveLinearThrottle, "$id must disable linearThrottle")
+            val core = assertIs<MovementCollisionShape.Circle>(
+                def.hardCoreCollision,
+                "$id must use rotation-invariant inscribed circle rigid core",
+            )
+            assertTrue(def.effectiveHardCoreScale in 0.65..0.75, "$id hardCoreScale must be in [0.65, 0.75]")
+            assertEquals(cap.capRadius * def.effectiveHardCoreScale, core.radius, 1e-6)
+            assertTrue(def.movement.canTurnInPlace, "$id must keep canTurnInPlace = true")
+            assertFalse(def.movement.effectiveLinearThrottle, "$id must keep linearThrottle = false")
+        }
+
+        for (id in largeCapsules) {
+            val def = assertNotNull(defs[id], "Missing large capsule unit $id")
+            val cap = assertIs<MovementCollisionShape.Capsule>(
+                def.movementCollision,
+                "$id must use 100% capsule strong-soft shell",
+            )
+            val core = assertIs<MovementCollisionShape.Capsule>(
+                def.hardCoreCollision,
+                "$id must use shrunk capsule rigid core",
+            )
+            assertTrue(def.effectiveHardCoreScale in 0.65..0.75, "$id hardCoreScale must be in [0.65, 0.75]")
+            assertEquals(cap.length * def.effectiveHardCoreScale, core.length, 1e-6)
+            assertEquals(cap.width * def.effectiveHardCoreScale, core.width, 1e-6)
         }
     }
 

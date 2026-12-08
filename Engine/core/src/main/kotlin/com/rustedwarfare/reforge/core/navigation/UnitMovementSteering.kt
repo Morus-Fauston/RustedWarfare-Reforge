@@ -402,7 +402,9 @@ internal fun UnitMovementOrchestrator.steerManeuverRoute(
             speedTarget = if (abs(rawTarget) > escortPacing.speedCap) sign(rawTarget) * escortPacing.speedCap else rawTarget
             if (maximumSpeed > 0.0) requestedFraction = speedTarget / maximumSpeed
             if (!wasAligned || unit.reversing) maneuverLeg = null
-        } else if (unit.definition.movementCollision is MovementCollisionShape.Circle) {
+        } else if (unit.definition.movementCollision is MovementCollisionShape.Circle ||
+            (unit.definition.hardCoreCollision is MovementCollisionShape.Circle && movement.type != MovementType.WATER)
+        ) {
             val distanceSquared = ScreenPlane.distanceSquared(unit.position, leg.target)
             val difference = ScreenPlane.difference(ScreenPlane.desired(unit.position, leg.target), unit.heading)
             val maneuverStopRadius = if (reportsStop) 0.0 else contract.targetRadius

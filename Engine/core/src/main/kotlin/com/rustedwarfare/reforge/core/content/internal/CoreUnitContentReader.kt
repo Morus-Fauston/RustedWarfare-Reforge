@@ -461,6 +461,7 @@ internal object CoreUnitContentReader {
         } else null
         val hardCoreScale = MovementCollisionContent.readHardCoreScale(path, loaded)
         val strictExteriorWall = MovementCollisionContent.readStrictExteriorWall(path, loaded)
+        val hardCoreShape = MovementCollisionContent.readHardCoreShape(path, loaded)
         val wingLeftImage = resolveImage("graphics", "image_wing_left", optional = true)
         val wingRightImage = resolveImage("graphics", "image_wing_right", optional = true)
         if ((wingLeftImage == null) != (wingRightImage == null)) {
@@ -564,6 +565,7 @@ internal object CoreUnitContentReader {
             linearThrottle = linearThrottle,
             hardCoreScale = hardCoreScale,
             strictExteriorWall = strictExteriorWall,
+            hardCoreShape = hardCoreShape,
         )
 
         val isBuilding = optionalBoolean("core", "isBuilding", false)

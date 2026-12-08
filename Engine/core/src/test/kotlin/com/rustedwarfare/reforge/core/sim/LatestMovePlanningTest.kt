@@ -176,7 +176,9 @@ class LatestMovePlanningTest {
             map.tileSets, gids, BlockingGrid(w, h, BooleanArray(w * h)))
         val baseShip = WaterTestScene.unit(MovementType.WATER)
         val ship = UnitDefinition(baseShip.id, baseShip.className, 21.0, 21.0, baseShip.totalFrames,
-            baseShip.imagePath, baseShip.imageScale, baseShip.movement, emptySet(),
+            baseShip.imagePath, baseShip.imageScale,
+            baseShip.movement.copy(hardCoreShape = com.rustedwarfare.reforge.core.content.HardCoreShapeMode.CAPSULE),
+            emptySet(),
             movementCollision = MovementCollisionShape.Rectangle(42.0, 16.0), mass = 20_000.0)
         val scene = WaterTestScene.scenario(channelMap, MovementType.WATER, Position(475.0, 140.0)).copy(
             unitDefinitions = mapOf(ship.id to ship),

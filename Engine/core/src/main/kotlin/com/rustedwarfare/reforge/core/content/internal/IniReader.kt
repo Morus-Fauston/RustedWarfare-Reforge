@@ -10,7 +10,8 @@ internal object IniReader {
         "movement" to setOf("movementType", "moveSpeed", "moveAccelerationSpeed", "moveDecelerationSpeed",
             "maxTurnSpeed", "turnAcceleration", "moveSlidingMode", "moveIgnoringBody",
             "reverseSpeedPercentage", "canTurnInPlace", "linearThrottle",
-            MovementCollisionContent.hardCoreScaleField, MovementCollisionContent.strictExteriorWallField),
+            MovementCollisionContent.hardCoreScaleField, MovementCollisionContent.strictExteriorWallField,
+            MovementCollisionContent.hardCoreShapeField),
     )
     private val retained = mapOf(
         "core" to setOf("displayLocaleKey", "price", "maxHp", "techLevel", "buildSpeed", "isBio", "softCollisionOnAll"),
@@ -74,12 +75,13 @@ internal object IniReader {
         }
         val hardCoreScale = MovementCollisionContent.readHardCoreScale(path, content)
         val strictExteriorWall = MovementCollisionContent.readStrictExteriorWall(path, content)
+        val hardCoreShape = MovementCollisionContent.readHardCoreShape(path, content)
         return UnitDefinition(id, className, number("core", "radius", true), number("core", "displayRadius", true),
             frames, image, scale, MovementProfile(MovementType.LAND, number("movement", "moveSpeed"),
                 number("movement", "moveAccelerationSpeed"), number("movement", "moveDecelerationSpeed"),
                 number("movement", "maxTurnSpeed"), number("movement", "turnAcceleration"), false, false,
                 reverseSpeedPercentage = reverse, canTurnInPlace = canTurnInPlace, linearThrottle = linearThrottle,
-                hardCoreScale = hardCoreScale, strictExteriorWall = strictExteriorWall),
+                hardCoreScale = hardCoreScale, strictExteriorWall = strictExteriorWall, hardCoreShape = hardCoreShape),
             sections.flatMap { (section, fields) -> fields.keys.filter { it in retained[section].orEmpty() } }.toSet(), sight,
             mass = content.mass(path, movable = true))
     }

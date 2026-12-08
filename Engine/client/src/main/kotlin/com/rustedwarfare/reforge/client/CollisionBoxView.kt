@@ -27,10 +27,12 @@ internal data class CollisionBoxDrawing(
     val stalledHighlight: Boolean,
     val showHeadingArrow: Boolean = true,
     val factoryExitPhasing: Boolean = false,
+    val hardCoreCorners: List<Position> = emptyList(),
+    val hardCoreRadius: Double? = null,
 )
 
 /**
- * Pure per-unit F3 render decision (UI-P002-002) used by [CollisionBoxView.draw] and unit tests.
+ * Pure per-unit F3 render decision (UI-P002-002 / ENG-P027-005) used by [CollisionBoxView.draw] and unit tests.
  */
 internal data class CollisionBoxUnitRenderPlan(
     val unitId: String,
@@ -41,6 +43,8 @@ internal data class CollisionBoxUnitRenderPlan(
     val drawRoute: Boolean,
     val routeAlpha: Float,
     val factoryExitPhasing: Boolean = false,
+    val drawHardCore: Boolean = false,
+    val drawBreathingZone: Boolean = false,
 )
 
 /**
@@ -51,6 +55,11 @@ internal object CollisionBoxView {
     fun project(session: SandboxSession, projection: MapProjection): List<CollisionBoxDrawing> {
         fun screen(point: Position) = Position(projection.x(point.x).toDouble(), projection.y(point.y).toDouble())
         return session.diagnosticScene.units.map { unit -> toDrawing(unit, projection, ::screen) }
+    }
+
+    internal fun hasDistinctHardCore(body: CollisionBoxDrawing): Boolean {
+        val coreR = body.hardCoreRadius ?: return false
+        return !(body.hardCoreCorners.isEmpty() == body.corners.isEmpty() && kotlin.math.abs(coreR - body.bound) < 0.6)
     }
 
     /** Computes deterministic render flags for every projected unit under the active F3 sub-layers. */
@@ -72,6 +81,8 @@ internal object CollisionBoxView {
             drawRoute = showRoutes && hasActiveRoute,
             routeAlpha = if (selected) SELECTED_ROUTE_ALPHA else UNSELECTED_ROUTE_ALPHA,
             factoryExitPhasing = body.factoryExitPhasing,
+            drawHardCore = showBoxes && !body.factoryExitPhasing && hasDistinctHardCore(body),
+            drawBreathingZone = showBoxes && (selected || showDetails) && body.bufferRadius != null,
         )
     }
 
@@ -140,6 +151,8 @@ internal object CollisionBoxView {
             stalledHighlight = unit.stalledHighlight,
             showHeadingArrow = unit.showHeadingArrow,
             factoryExitPhasing = unit.factoryExitPhasing,
+            hardCoreCorners = unit.hardCoreCorners.map(::bodyScreen),
+            hardCoreRadius = unit.hardCoreRadius?.let { it * projection.scale },
         )
     }
 
@@ -196,16 +209,20 @@ internal object CollisionBoxView {
             val y = center.y.toFloat()
             val radius = body.bound.toFloat()
 
-            if (plan.drawSecondaryDetails) {
-                // Contact buffer outline
+            if (plan.drawBreathingZone) {
+                // Tier-3 weak-soft breathing zone (125%): faint arc-length dashed outline, selected or F3+D only.
                 body.bufferRadius?.let { bufferRadius ->
-                    shapes.color = BUFFER_COLOR
-                    if (body.bufferCorners.isEmpty()) shapes.circle(x, y, bufferRadius.toFloat(), CIRCLE_SEGMENTS)
-                    else body.bufferCorners.forEachIndexed { i, point -> line(point, body.bufferCorners[(i + 1) % body.bufferCorners.size]) }
+                    shapes.color = BREATHING_ZONE_COLOR
+                    val breathPts = polyOrCirclePoints(body.center, body.bufferCorners, bufferRadius)
+                    drawDashedClosedPolyLine(shapes, breathPts, BREATHING_DASH_LEN, BREATHING_GAP_LEN)
                 }
-                // Coarse bounding circle
-                shapes.color = COARSE_BOUND_COLOR
-                shapes.circle(x, y, radius, CIRCLE_SEGMENTS)
+            }
+            if (plan.drawSecondaryDetails) {
+                // Subtle coarse bounding reference for non-circular units only
+                if (body.corners.isNotEmpty()) {
+                    shapes.color = COARSE_BOUND_COLOR
+                    shapes.circle(x, y, radius, CIRCLE_SEGMENTS)
+                }
                 // Velocity vector
                 body.velocityTip?.let { vTip ->
                     shapes.color = VELOCITY_COLOR
@@ -252,6 +269,9 @@ internal object CollisionBoxView {
                             else -> HARD_HULL_COLOR
                         }
                         drawOutlinedHardHull(shapes, body, innerColor, dashed = plan.factoryExitPhasing)
+                        if (plan.drawHardCore) {
+                            drawOutlinedHardCore(shapes, body)
+                        }
                         if (body.showHeadingArrow) {
                             drawOutlinedExteriorArrow(shapes, body, innerColor)
                         }
@@ -266,20 +286,23 @@ internal object CollisionBoxView {
         }
     }
 
-    private fun drawOutlinedHardHull(shapes: ShapeRenderer, body: CollisionBoxDrawing, innerColor: Color, dashed: Boolean = false) {
-        val outerWidth = HARD_HULL_OUTER_WIDTH
-        val innerWidth = HARD_HULL_INNER_WIDTH
-        val pts = if (body.corners.size >= 3) {
-            body.corners
+    private fun polyOrCirclePoints(center: Position, corners: List<Position>, radius: Double): List<Position> =
+        if (corners.size >= 3) {
+            corners
         } else {
-            val cx = body.center.x.toFloat()
-            val cy = body.center.y.toFloat()
-            val r = body.bound.toFloat().coerceAtLeast(2f)
+            val cx = center.x
+            val cy = center.y
+            val r = radius.coerceAtLeast(1.5)
             List(CIRCLE_SEGMENTS) { i ->
                 val a = 2.0 * PI * i / CIRCLE_SEGMENTS
                 Position(cx + r * cos(a), cy + r * sin(a))
             }
         }
+
+    private fun drawOutlinedHardHull(shapes: ShapeRenderer, body: CollisionBoxDrawing, innerColor: Color, dashed: Boolean = false) {
+        val outerWidth = HARD_HULL_OUTER_WIDTH
+        val innerWidth = HARD_HULL_INNER_WIDTH
+        val pts = polyOrCirclePoints(body.center, body.corners, body.bound)
         if (dashed) {
             shapes.color = OUTLINE_BLACK
             drawDashedClosedPolyStroke(shapes, pts, outerWidth)
@@ -290,6 +313,52 @@ internal object CollisionBoxView {
             drawClosedPolyStroke(shapes, pts, outerWidth)
             shapes.color = innerColor
             drawClosedPolyStroke(shapes, pts, innerWidth)
+        }
+    }
+
+    private fun drawOutlinedHardCore(shapes: ShapeRenderer, body: CollisionBoxDrawing) {
+        val coreR = body.hardCoreRadius ?: return
+        if (!hasDistinctHardCore(body)) return
+        val pts = polyOrCirclePoints(body.center, body.hardCoreCorners, coreR)
+        shapes.color = HARD_CORE_OUTLINE_DARK
+        drawClosedPolyStroke(shapes, pts, HARD_CORE_OUTER_WIDTH)
+        shapes.color = HARD_CORE_COLOR
+        drawClosedPolyStroke(shapes, pts, HARD_CORE_INNER_WIDTH)
+    }
+
+    private fun drawDashedClosedPolyLine(
+        shapes: ShapeRenderer,
+        pts: List<Position>,
+        dashLen: Double,
+        gapLen: Double,
+    ) {
+        if (pts.size < 2) return
+        val cycleLen = dashLen + gapLen
+        var phase = 0.0
+        for (i in pts.indices) {
+            val a = pts[i]
+            val b = pts[(i + 1) % pts.size]
+            val dx = b.x - a.x
+            val dy = b.y - a.y
+            val segLen = hypot(dx, dy)
+            if (segLen <= 1e-6) continue
+            val ux = dx / segLen
+            val uy = dy / segLen
+            var walked = 0.0
+            while (walked < segLen - 1e-6) {
+                val inDash = phase < dashLen
+                val remInState = if (inDash) dashLen - phase else cycleLen - phase
+                val step = minOf(remInState, segLen - walked)
+                if (inDash && step > 0.25) {
+                    val sx = (a.x + ux * walked).toFloat()
+                    val sy = (a.y + uy * walked).toFloat()
+                    val ex = (a.x + ux * (walked + step)).toFloat()
+                    val ey = (a.y + uy * (walked + step)).toFloat()
+                    shapes.line(sx, sy, ex, ey)
+                }
+                walked += step
+                phase = (phase + step) % cycleLen
+            }
         }
     }
 
@@ -398,17 +467,23 @@ internal object CollisionBoxView {
     private const val GUIDANCE_ARROW_EXTRA_WORLD = 14.0
     private const val HARD_HULL_OUTER_WIDTH = 4.2f
     private const val HARD_HULL_INNER_WIDTH = 2.2f
+    private const val HARD_CORE_OUTER_WIDTH = 2.4f
+    private const val HARD_CORE_INNER_WIDTH = 1.25f
+    private const val BREATHING_DASH_LEN = 5.0
+    private const val BREATHING_GAP_LEN = 4.5
     private const val ARROW_OUTER_WIDTH = 3.8f
     private const val ARROW_INNER_WIDTH = 2.0f
     internal const val SELECTED_ROUTE_ALPHA = 1.0f
     internal const val UNSELECTED_ROUTE_ALPHA = 0.35f
 
     private val OUTLINE_BLACK = Color(0.05f, 0.05f, 0.05f, 0.96f)
-    private val HARD_HULL_COLOR = Color(0.949f, 0.788f, 0.420f, 1.0f) // #F2C96B warm yellow
+    private val HARD_HULL_COLOR = Color(0.949f, 0.788f, 0.420f, 1.0f) // #F2C96B warm yellow (Tier-2 100% strong-soft hull)
+    private val HARD_CORE_OUTLINE_DARK = Color(0.08f, 0.04f, 0.02f, 0.80f)
+    private val HARD_CORE_COLOR = Color(1.0f, 0.48f, 0.22f, 0.90f) // #FF7A38 fine coral-orange (Tier-1 inner rigid core)
     private val FACTORY_EXIT_PHASING_COLOR = Color(0.28f, 0.90f, 1.0f, 1.0f) // #47E6FF cyan dashed (ADR-006 / ENG-P026-001)
     private val STALLED_COLOR = Color(1.0f, 0.161f, 0.161f, 1.0f)      // #FF2929 bright red
-    private val COARSE_BOUND_COLOR = Color(0.30f, 0.88f, 0.96f, 0.72f)
-    private val BUFFER_COLOR = Color(0.42f, 0.85f, 0.98f, 0.55f)
+    private val COARSE_BOUND_COLOR = Color(0.30f, 0.88f, 0.96f, 0.24f)
+    private val BREATHING_ZONE_COLOR = Color(0.42f, 0.85f, 0.98f, 0.48f) // Tier-3 125% weak-soft breathing zone faint dash
     private val VELOCITY_COLOR = Color(0.24f, 0.96f, 0.42f, 0.92f)
     private val GUIDANCE_COLOR = Color(1.0f, 0.90f, 0.18f, 0.92f)
     private val ROUTE_COLOR = Color(0.35f, 0.90f, 1.0f, 1.0f)

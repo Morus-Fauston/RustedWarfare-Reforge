@@ -1,6 +1,7 @@
 package com.rustedwarfare.reforge.core.content.internal
 
 import com.rustedwarfare.reforge.core.content.ContentErrorCode
+import com.rustedwarfare.reforge.core.content.HardCoreShapeMode
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import com.rustedwarfare.reforge.core.content.reject
 import java.nio.file.Path
@@ -9,6 +10,7 @@ internal object MovementCollisionContent {
     const val shapeField = "collisionShape"
     const val hardCoreScaleField = "hardCoreScale"
     const val strictExteriorWallField = "strictExteriorWall"
+    const val hardCoreShapeField = "hardCoreShape"
     private const val radiusField = "collisionRadius"
     private const val lengthField = "collisionLength"
     private const val widthField = "collisionWidth"
@@ -16,7 +18,8 @@ internal object MovementCollisionContent {
     val fields = dimensions + shapeField
     val softContactNumericFields = setOf(hardCoreScaleField)
     val softContactBooleanFields = setOf(strictExteriorWallField)
-    val softContactFields = softContactNumericFields + softContactBooleanFields
+    val softContactTextFields = setOf(hardCoreShapeField)
+    val softContactFields = softContactNumericFields + softContactBooleanFields + softContactTextFields
 
     fun readHardCoreScale(path: Path, source: UnitSourceReader.EffectiveSections): Double? {
         val raw = source.values["movement"]?.get(hardCoreScaleField) ?: return null
@@ -36,6 +39,18 @@ internal object MovementCollisionContent {
             else -> reject(
                 ContentErrorCode.MALFORMED_SYNTAX, path, "movement", strictExteriorWallField, raw,
                 reason = "Expected boolean",
+            )
+        }
+    }
+
+    fun readHardCoreShape(path: Path, source: UnitSourceReader.EffectiveSections): HardCoreShapeMode? {
+        val raw = source.values["movement"]?.get(hardCoreShapeField) ?: return null
+        return when (raw) {
+            "circle" -> HardCoreShapeMode.CIRCLE
+            "capsule" -> HardCoreShapeMode.CAPSULE
+            else -> reject(
+                ContentErrorCode.MALFORMED_SYNTAX, path, "movement", hardCoreShapeField, raw,
+                reason = "Expected circle or capsule",
             )
         }
     }

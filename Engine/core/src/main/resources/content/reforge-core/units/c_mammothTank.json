@@ -99,6 +99,12 @@
     "turnAcceleration": 0.15,
     "moveSlidingMode": false,
     "moveIgnoringBody": false,
-    "reverseSpeedPercentage": 0.55
+    "reverseSpeedPercentage": 0.55,
+    "canTurnInPlace": true,
+    "linearThrottle": false,
+    "collisionShape": "capsule",
+    "collisionLength": 50,
+    "collisionWidth": 36,
+    "hardCoreScale": 0.72
   }
 }

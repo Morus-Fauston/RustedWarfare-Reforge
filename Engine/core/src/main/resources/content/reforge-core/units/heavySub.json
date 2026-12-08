@@ -113,6 +113,8 @@
     "submergedSpeed": 0.85,
     "collisionShape": "capsule",
     "collisionLength": 56,
-    "collisionWidth": 26
+    "collisionWidth": 26,
+    "hardCoreScale": 0.7,
+    "hardCoreShape": "capsule"
   }
 }

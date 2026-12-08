@@ -313,12 +313,36 @@ def collect_units(
             collision_shape = "circle"
         col_len = float(mov.get("collisionLength", radius * 2.0))
         col_wid = float(mov.get("collisionWidth", radius * 2.0))
+        is_building = bool(core.get("isBuilding", False))
+        strict_exterior_wall = bool(mov.get("strictExteriorWall", False))
+        hard_core_scale = 1.0 if strict_exterior_wall else float(mov.get("hardCoreScale", 0.70))
+        hard_core_shape_override = str(mov.get("hardCoreShape", "")).lower()
+        can_turn_in_place = bool(mov.get("canTurnInPlace", True))
+        if collision_shape == "capsule":
+            cap_radius = min(col_len, col_wid) * 0.5
+            breathing_padding = cap_radius * 0.25 if not is_building else 0.0
+            if strict_exterior_wall or hard_core_scale >= 1.0 - 1e-9:
+                hc_shape, hc_r, hc_len, hc_wid = "capsule", cap_radius, col_len, col_wid
+            elif hard_core_shape_override == "capsule" or (not hard_core_shape_override and not can_turn_in_place):
+                hc_shape = "capsule"
+                hc_len = col_len * hard_core_scale
+                hc_wid = col_wid * hard_core_scale
+                hc_r = min(hc_len, hc_wid) * 0.5
+            else:
+                hc_shape = "circle"
+                hc_r = cap_radius * hard_core_scale
+                hc_len = hc_r * 2.0
+                hc_wid = hc_r * 2.0
+        else:
+            breathing_padding = radius * 0.25 if not is_building else 0.0
+            hc_shape = "circle"
+            hc_r = radius * hard_core_scale
+            hc_len = hc_r * 2.0
+            hc_wid = hc_r * 2.0
         image_scale = float(gfx.get("imageScale", 1.0))
         image_offset_y = float(gfx.get("imageOffsetY", 0.0))
         total_frames = max(1, int(gfx.get("total_frames", 1)))
         mtype = str(mov.get("movementType", "NONE")).upper()
-        is_building = bool(core.get("isBuilding", False))
-        can_turn_in_place = bool(mov.get("canTurnInPlace", True))
         target_height = float(mov.get("targetHeight", 0.0))
         surface_height = float(mov.get("surfaceHeight", 0.0))
         submerged_height = float(mov.get("submergedHeight", 0.0))
@@ -466,7 +490,13 @@ def collect_units(
             "collisionShape": collision_shape,
             "collisionLength": col_len,
             "collisionWidth": col_wid,
-            "bufferPadding": 4.0 if not is_building else 0.0,
+            "hardCoreScale": hard_core_scale,
+            "strictExteriorWall": strict_exterior_wall,
+            "hardCoreShape": hc_shape,
+            "hardCoreRadius": hc_r,
+            "hardCoreLength": hc_len,
+            "hardCoreWidth": hc_wid,
+            "bufferPadding": breathing_padding,
             "imageScale": image_scale,
             "imageOffsetY": image_offset_y,
             "totalFrames": total_frames,
@@ -1413,6 +1443,19 @@ def render_html(payload: dict[str, Any]) -> str:
         ctx.arc(0, 0, u.radius * zoom, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
+      }}
+      if (!u.buildingFootprint && !u.strictExteriorWall && u.hardCoreScale < 0.999) {{
+        if (u.hardCoreShape === 'capsule') {{
+          drawCapsule(ctx, u.hardCoreLength * zoom, u.hardCoreWidth * zoom, 'rgba(255,122,56,0.9)', 1.25, false);
+        }} else {{
+          ctx.save();
+          ctx.strokeStyle = 'rgba(255,122,56,0.9)';
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.arc(0, 0, u.hardCoreRadius * zoom, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }}
       }}
     }}
 
