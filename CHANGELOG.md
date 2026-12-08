@@ -1,5 +1,40 @@
 # Changelog
 
+## v0.8.46-touch (2026-12-08 21:27)
+
+### 修复
+
+- **Android 对局加载至约 80% 回退大厅**：
+  - 现象：在 Android 端点击遭遇战开始对局后，加载至约 80% 退出加载并返回大厅；
+  - 根因：`GdxPlaybackSoundFactory.load` 直接以裸 `FileHandle(sound.path.toFile())` 调用 `Gdx.audio.newSound`，在 Android 后端触发 `ClassCastException: FileHandle cannot be cast to AndroidFileHandle`；
+  - 修复：改为优先通过 `Gdx.files?.absolute(...)` 构造平台原生句柄（同步统一 `UiTheme` 与 `RealBiomeMapPreviewSynthesizer` 绝对路径读取），并补充平台句柄回归测试。
+- **Android 8–15（ART）运行期 Java 11+/16+ 标准库缺失崩溃**：
+  - 现象：Android 15 首次保存设置时抛出 `NoSuchMethodError: Files.writeString`，API 26–33 扫描地图与清理临时文件亦存在 `Stream.toList()`、`InputStream.readNBytes` 与 `Path.of` 缺失风险；
+  - 修复：新增 `AndroidCompatIo.kt`，将客户端与 Android 启动路径中的 `Files.readString`/`Files.writeString`/`InputStream.readNBytes`/`Path.of`/`Stream.toList()` 统一替换为 Android API 26+ 兼容实现。
+- **Android 横屏刘海/挖孔黑边**：新增 `ReforgeTheme`（含 API 28 `shortEdges` 与 API 30 `always`）及 `AndroidLauncher` 边到边窗口配置，消除横屏侧边黑区。
+
+### 新增
+
+- **正交「画面」HUD 布局设置与平台默认分叉**：
+  - 在 `UserSettingsStore` 与「设置 → 画面」新增**局内 HUD 样式**（`标准` / `紧凑`）与**小地图位置**（`侧栏顶部` / `侧栏左侧`），桌面端默认保持原有标准纵排零改动，触控端默认启用紧凑布局并支持局内热切；
+  - 小地图停靠至侧栏左侧时右侧整列专供指令区，动作预览卡与悬停提示自动优先锚定于左置小地图正下方避让，并完整阻断点击穿透。
+- **可选本地视觉资源包打包与版本覆写属性**：为 Android Gradle 构建提供默认空跑（公开构建 0 额外文件）的 `-PprivateOriginalVisualsDir` 与 `-PandroidVersionCode/Name` 本地参数，并通过单流 ZIP + SHA-256 印章支持快速解包。
+
+### 体验优化
+
+- **Android 冷启动提速**：默认内置基础包与可选资源包解包引入 O(1) SHA-256 印章跳过重复逐文件哈希，局外 `.tmx` 地图目录改为线程安全惰性解析（`MapPickerEntry.lazyTmx`），显著缩短冷启动黑屏等待。
+- **移动端紧凑右侧栏与低缩放支持**：
+  - 将触控自动缩放最小物理键高托底由 `8.0mm` 下调至 `5.8mm`，并将手动界面缩放下限放宽至 `65%`（新增 `70%` 档位）；
+  - 紧凑样式下资金行去左侧文字标签并压缩至 `30 ref`，选中信息卡将血量条融入名称下方且收入紧跟名称右侧（护盾/能量/建造进度下排），队列回归单行（5 小槽与百分比同行并纵向吃满触控热区），双列动作卡压缩为 `42 ref` 左图右双行；移除触控 `- N +` 预览卡上方冗长提示小字。
+- **6 战术按钮双端稳定 2×3 排布**：收紧 3 列共用命令键紧凑测量与图标/热键间距，使「停止 / 攻击移动 / 编队 / 巡逻 / 守卫 / 坚守」在桌面与移动端均完整呈现 2 排×3 列。
+- **触控左下竖排三键与底中 `编组 #X` 提示**：控制编组槽保留于左下角原位，将 `[框选] / [队列] / [消息]` 对齐竖排于编组槽正上方并自动收拢；取消编组槽顶部常驻灰条，改为按住编组槽时于战场正中底部弹出实时 `编组 #X · 松手存入 / 追加 / 替换整组` 提示。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 同步至 `v0.8.46-touch`；补充 Android 音频句柄与紧凑 HUD / 左置小地图回归测试，通过 `:client:test`、`:android:testDebugUnitTest`、`:android:assembleDebug`、`:android:verifySandboxHostChecks` 及公开版 APK 校验（`no_original_sandbox_assets: true`）。
+
+---
+
 ## v0.8.45-touch (2026-12-08 04:47)
 
 ### 优化与修复

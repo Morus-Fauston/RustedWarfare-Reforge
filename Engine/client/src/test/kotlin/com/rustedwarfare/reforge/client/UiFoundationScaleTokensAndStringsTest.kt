@@ -74,19 +74,115 @@ class UiFoundationScaleTokensAndStringsTest {
     }
 
     @Test
-    fun touchScalePrefersPpcYAndEnforces8mmMinimumActionKeyHeightFloor() {
+    fun touchScalePrefersPpcYAndEnforcesCompactTouchMinimumActionKeyHeightFloor() {
         // High-DPI phone: ppcY = 173.23 px/cm (17.323 px/mm, equivalent to 440 ppi)
         val highDpi = UiScale.metricsFromDensity(1920, 1080, touch = true, ppcY = 173.23f, ppiY = 160f)
-        val expectedTouch = (8f * 17.323f) / 58f
+        val expectedTouch = (UiScale.TOUCH_MIN_KEY_MM * 17.323f) / 58f
         assertEquals(expectedTouch, highDpi.scale, 1e-3f)
         assertTrue(highDpi.scale > UiScale.computeBaseScale(1920, 1080))
         val physicalKeyMm = (UiTokens.ACTION_KEY_HEIGHT_TOUCH * highDpi.scale) / 17.323f
-        assertTrue(physicalKeyMm >= 7.99f, "Touch action key physical height must be >= 8mm, got $physicalKeyMm")
+        assertTrue(physicalKeyMm >= UiScale.TOUCH_MIN_KEY_MM - 0.01f, "Touch action key physical height must be >= ${UiScale.TOUCH_MIN_KEY_MM}mm, got $physicalKeyMm")
 
-        // Low-DPI large tablet (2560x1600 at 220 ppi): nonlinear base (~1.655) > sTouch (~1.195) -> keeps shared base scale
+        // Manual UI scale allows down to 0.65f (70% preset supported)
+        val lowScale = UiScale.metricsFromDensity(1920, 1080, touch = true, ppcY = 173.23f, userScaleMultiplier = 0.65f)
+        assertEquals(expectedTouch * 0.65f, lowScale.scale, 1e-3f)
+
+        // Low-DPI large tablet (2560x1600 at 220 ppi): nonlinear base (~1.655) > sTouch -> keeps shared base scale
         val expectedTabletBase = Math.pow(1600.0 / 640.0, 0.55).toFloat()
         val tablet = UiScale.metrics(2560, 1600, touch = true, ppi = 220f)
         assertEquals(expectedTabletBase, tablet.scale, 1e-4f)
+    }
+
+    @Test
+    fun compactHudAndDetachedMinimapDefaultsAndGeometryFollowAdr023Section6() {
+        val defaultSettings = UserSettings()
+        assertEquals(HudLayoutDensity.STANDARD, defaultSettings.effectiveHudLayoutDensity(touchControls = false))
+        assertEquals(HudLayoutDensity.COMPACT, defaultSettings.effectiveHudLayoutDensity(touchControls = true))
+        assertEquals(MinimapDockPosition.SIDEBAR_TOP, defaultSettings.effectiveMinimapDockPosition(touchControls = false))
+        assertEquals(MinimapDockPosition.SIDEBAR_LEFT, defaultSettings.effectiveMinimapDockPosition(touchControls = true))
+
+        val parsed = UserSettingsStore.parseJson(
+            UserSettingsStore.serializeJson(
+                defaultSettings.copy(
+                    uiScaleMultiplier = 0.70f,
+                    hudLayoutDensity = HudLayoutDensity.COMPACT,
+                    minimapDockPosition = MinimapDockPosition.SIDEBAR_LEFT,
+                ),
+            ).toByteArray(Charsets.UTF_8),
+        )
+        assertEquals(0.70f, parsed.uiScaleMultiplier, 1e-4f)
+        assertEquals(HudLayoutDensity.COMPACT, parsed.hudLayoutDensity)
+        assertEquals(MinimapDockPosition.SIDEBAR_LEFT, parsed.minimapDockPosition)
+
+        val snap = HudSnapshot(
+            creditsText = "$4,000",
+            incomePerSecond = 27.0,
+            incomeText = "+27/s",
+            typeChips = null,
+            selectionCard = HudSelectionCardModel(
+                unitId = "u1",
+                typeId = "commandCenter",
+                displayName = "指挥中心",
+                countText = "×1",
+                subtitleText = "+$18",
+                subtitleIsWarning = false,
+                subtitleIsIncome = true,
+                isEnemyOrNeutral = false,
+                ownerStripeRgb = null,
+                statBars = listOf(
+                    HudStatBar("hp", "4000", "/4000", 1f, HudStatStyle.NORMAL),
+                ),
+            ),
+            cargoSection = null,
+            stockpileSection = null,
+            queueSection = HudQueueSection(
+                labelKey = "queue",
+                slots = List(5) { HudQueueSlot(null, null, 0) },
+                progressPercent = 54,
+                kind = HudQueueKind.PRODUCTION,
+            ),
+            showActionsSection = true,
+            menuOpen = false,
+            simPaused = false,
+            activeRate = OfflineRate.NORMAL,
+            language = UiLanguage.ZH,
+            hasAliveBuilder = true,
+        )
+        val detachedLayout = HudOverlayLayoutEngine.computeLayout(
+            stageW = 1000f,
+            stageH = 560f,
+            minimapWellH = 232f,
+            snapshot = snap,
+            externalActionsH = 200f,
+            touchControls = true,
+            compact = true,
+            minimapDock = MinimapDockPosition.SIDEBAR_LEFT,
+        )
+        // Detached minimap sits immediately left of sidebar top edge; right sidebar body starts at stageH.
+        assertEquals(detachedLayout.sidebarLeft - detachedLayout.minimapRect.width, detachedLayout.minimapRect.x, 1e-3f)
+        assertEquals(560f, detachedLayout.minimapRect.y + detachedLayout.minimapRect.height, 1e-3f)
+        assertEquals(560f, detachedLayout.sidebarBodyTop, 1e-3f)
+        assertEquals(560f, detachedLayout.creditsRect.y + detachedLayout.creditsRect.height, 1e-3f)
+        assertEquals(UiTokens.CREDITS_ROW_HEIGHT_COMPACT, detachedLayout.creditsRect.height, 1e-3f)
+        assertEquals(UiTokens.QUEUE_ROW_HEIGHT_COMPACT, detachedLayout.queueRect!!.height, 1e-3f)
+        assertTrue(detachedLayout.cardRect!!.height < 52f, "Compact 1-bar card should merge HP under name, got ${detachedLayout.cardRect.height}")
+        assertTrue(detachedLayout.actionsMaxHeight > 400f, "Detached minimap + compact rail should free >400 ref for actions, got ${detachedLayout.actionsMaxHeight}")
+
+        // Tooltip avoids detached minimap bottom edge when room exists below it.
+        val tipBounds = HudActionGridLayout.computeHoverTooltipBounds(
+            anchorLeft = detachedLayout.sidebarLeft + UiTokens.SIDEBAR_PAD_H,
+            hoveredKeyTopY = 520f,
+            stageHeight = 560f,
+            descLineCount = 2,
+            rowCount = 4,
+            hasFootnote = false,
+            touchControlRowHeight = 44f,
+            detachedMinimapBottomY = detachedLayout.minimapRect.y,
+        )
+        assertTrue(
+            tipBounds.y + tipBounds.height <= detachedLayout.minimapRect.y - 5.5f,
+            "Preview card should dock below detached minimap when space permits: tipTop=${tipBounds.y + tipBounds.height}, mmY=${detachedLayout.minimapRect.y}",
+        )
     }
 
     @Test

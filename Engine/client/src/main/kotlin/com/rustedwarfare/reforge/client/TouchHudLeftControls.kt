@@ -151,6 +151,7 @@ internal class TouchHudLeftControls(
         hasActiveTargetState: Boolean,
         settings: UserSettings,
         language: UiLanguage,
+        capsulesBottomY: Float? = null,
     ) {
         activeLanguage = language
         setBounds(0f, 0f, stageWidth.coerceAtLeast(1f), stageHeight.coerceAtLeast(1f))
@@ -187,10 +188,10 @@ internal class TouchHudLeftControls(
             debugBottomY?.minus(12f) ?: Float.MAX_VALUE,
         ).coerceAtLeast(120f)
         val bottomLimitY = when {
-            joystickActive -> 202f
-            groupBarVisible -> 88f
-            else -> 16f
-        }.coerceAtMost((topLimitY - 96f).coerceAtLeast(16f))
+            joystickActive -> 200f
+            groupBarVisible -> 66f
+            else -> 14f
+        }.coerceAtMost((topLimitY - 96f).coerceAtLeast(14f))
         val availH = (topLimitY - bottomLimitY).coerceAtLeast(88f)
 
         val leftX = UiTokens.SCREEN_MARGIN
@@ -206,30 +207,29 @@ internal class TouchHudLeftControls(
             disableActor(sliderActor, sliderRect)
         }
 
-        val capsuleX = if (showSlider) leftX + SLIDER_HIT_WIDTH + 8f else leftX
+        // Stack [框选] above [队列] directly at bottom-left above [消息] & control groups (`ADR-023` §6 / Touch Spec §13.5).
+        val capsuleX = if (showSlider) leftX + SLIDER_HIT_WIDTH + 6f else leftX
         val capsuleCount = (if (showBoxCapsule) 1 else 0) + (if (showQueueCapsule) 1 else 0)
         if (capsuleCount > 0) {
-            val totalH = capsuleCount * CAPSULE_HEIGHT + (capsuleCount - 1) * CAPSULE_GAP
-            var topY = (bottomLimitY + (availH + totalH) * 0.5f)
-                .coerceIn(bottomLimitY + totalH, topLimitY)
-            if (showBoxCapsule) {
-                val by = topY - CAPSULE_HEIGHT
-                boxRect.set(capsuleX, by, CAPSULE_WIDTH, CAPSULE_HEIGHT)
-                boxActor.setBounds(boxRect.x, boxRect.y, boxRect.width, boxRect.height)
-                boxActor.isVisible = true
-                boxActor.touchable = Touchable.enabled
-                topY = by - CAPSULE_GAP
-            } else {
-                disableActor(boxActor, boxRect)
-            }
+            val baseStackY = (capsulesBottomY ?: bottomLimitY)
+                .coerceIn(bottomLimitY, (topLimitY - capsuleCount * CAPSULE_HEIGHT - (capsuleCount - 1) * CAPSULE_GAP).coerceAtLeast(bottomLimitY))
+            var curY = baseStackY
             if (showQueueCapsule) {
-                val qy = topY - CAPSULE_HEIGHT
-                queueRect.set(capsuleX, qy, CAPSULE_WIDTH, CAPSULE_HEIGHT)
+                queueRect.set(capsuleX, curY, CAPSULE_WIDTH, CAPSULE_HEIGHT)
                 queueActor.setBounds(queueRect.x, queueRect.y, queueRect.width, queueRect.height)
                 queueActor.isVisible = true
                 queueActor.touchable = Touchable.enabled
+                curY += CAPSULE_HEIGHT + CAPSULE_GAP
             } else {
                 disableActor(queueActor, queueRect)
+            }
+            if (showBoxCapsule) {
+                boxRect.set(capsuleX, curY, CAPSULE_WIDTH, CAPSULE_HEIGHT)
+                boxActor.setBounds(boxRect.x, boxRect.y, boxRect.width, boxRect.height)
+                boxActor.isVisible = true
+                boxActor.touchable = Touchable.enabled
+            } else {
+                disableActor(boxActor, boxRect)
             }
         } else {
             disableActor(boxActor, boxRect)

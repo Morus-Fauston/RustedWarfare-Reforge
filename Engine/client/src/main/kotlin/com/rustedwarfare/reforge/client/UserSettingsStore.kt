@@ -8,6 +8,7 @@ import java.nio.charset.CharacterCodingException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.util.UUID
 
@@ -126,6 +127,48 @@ enum class TouchSingleDragMode(val code: String, val labelKey: String) {
 }
 
 /**
+ * In-match HUD information density (`ADR-023` §6 / Touch Spec §13.2):
+ * - [STANDARD]: desktop default preserving full spacing, labels, and standalone stat rows.
+ * - [COMPACT]: mobile default trading chrome padding for denser unit cards, single-row queue, and shorter action keys.
+ */
+enum class HudLayoutDensity(val code: String, val labelKey: String) {
+    STANDARD("standard", "settings.hudDensity.standard"),
+    COMPACT("compact", "settings.hudDensity.compact"),
+    ;
+
+    fun localizedLabel(language: UiLanguage = UiStrings.currentLanguage): String =
+        UiStrings.get(labelKey, language)
+
+    companion object {
+        fun fromCodeOrNull(raw: String?): HudLayoutDensity? {
+            val norm = raw?.trim()?.lowercase() ?: return null
+            return entries.firstOrNull { it.code == norm }
+        }
+    }
+}
+
+/**
+ * In-match minimap dock position relative to the right command sidebar (`ADR-023` §6 / Touch Spec §13.2):
+ * - [SIDEBAR_TOP]: desktop default stacked above credits & command rail.
+ * - [SIDEBAR_LEFT]: mobile default docked immediately left of the sidebar top edge so the full right rail is dedicated to commands.
+ */
+enum class MinimapDockPosition(val code: String, val labelKey: String) {
+    SIDEBAR_TOP("sidebar_top", "settings.minimapDock.sidebarTop"),
+    SIDEBAR_LEFT("sidebar_left", "settings.minimapDock.sidebarLeft"),
+    ;
+
+    fun localizedLabel(language: UiLanguage = UiStrings.currentLanguage): String =
+        UiStrings.get(labelKey, language)
+
+    companion object {
+        fun fromCodeOrNull(raw: String?): MinimapDockPosition? {
+            val norm = raw?.trim()?.lowercase() ?: return null
+            return entries.firstOrNull { it.code == norm }
+        }
+    }
+}
+
+/**
  * Immutable cross-platform user preferences persisted to platform-private `settings.json`
  * (Phase VIII Spec §7.2, ADR-014 & UI Supplement §7–§8).
  */
@@ -147,6 +190,10 @@ data class UserSettings(
     val touchZoomSliderEnabled: Boolean = touchControlPreset.defaultZoomSliderEnabled(),
     val healthBarDisplayMode: HealthBarDisplayMode = HealthBarDisplayMode.ON_DEMAND,
     val showIdleBuilderBadge: Boolean = false,
+    /** Explicit HUD density override; `null` resolves to `COMPACT` on touch and `STANDARD` on desktop (`ADR-023` §6). */
+    val hudLayoutDensity: HudLayoutDensity? = null,
+    /** Explicit minimap dock override; `null` resolves to `SIDEBAR_LEFT` on touch and `SIDEBAR_TOP` on desktop (`ADR-023` §6). */
+    val minimapDockPosition: MinimapDockPosition? = null,
     val cameraPanSensitivity: Float = 1.0f,
     val cameraZoomSensitivity: Float = 1.0f,
     val windowEdgeScroll: Boolean = true,
@@ -209,6 +256,12 @@ data class UserSettings(
         return copy(themeId = nextTheme, resourcePackOptions = nextOuter).normalized()
     }
 
+    fun effectiveHudLayoutDensity(touchControls: Boolean): HudLayoutDensity =
+        hudLayoutDensity ?: if (touchControls) HudLayoutDensity.COMPACT else HudLayoutDensity.STANDARD
+
+    fun effectiveMinimapDockPosition(touchControls: Boolean): MinimapDockPosition =
+        minimapDockPosition ?: if (touchControls) MinimapDockPosition.SIDEBAR_LEFT else MinimapDockPosition.SIDEBAR_TOP
+
     /** Applies a [TouchControlPreset] together with its linked default gesture parameters (`ADR-023` §4.2–§4.4). */
     fun withTouchPreset(preset: TouchControlPreset, markChosen: Boolean = true): UserSettings = copy(
         touchControlPreset = preset,
@@ -268,11 +321,11 @@ data class UserSettings(
         const val BASE_RESOURCE_PACK_ID: String = "reforge:base"
         const val BASE_THEME_OPTION_ID: String = "theme"
         const val DEFAULT_BASE_CONTENT_PACK_ID: String = DefaultBaseContentPack.ID
-        const val MIN_UI_SCALE_MULTIPLIER: Float = 0.75f
+        const val MIN_UI_SCALE_MULTIPLIER: Float = 0.65f
         const val MAX_UI_SCALE_MULTIPLIER: Float = 1.50f
         const val MIN_SENSITIVITY: Float = 0.25f
         const val MAX_SENSITIVITY: Float = 3.00f
-        val STANDARD_UI_SCALE_PRESETS: List<Float> = listOf(0.85f, 1.00f, 1.10f, 1.25f)
+        val STANDARD_UI_SCALE_PRESETS: List<Float> = listOf(0.70f, 0.85f, 1.00f, 1.10f, 1.25f)
 
         /** Ensures [pinnedBottomId] is always present exactly once as the last (lowest-priority) element. */
         fun normalizePackStack(rawHighToLow: List<String>, pinnedBottomId: String): List<String> {
@@ -358,7 +411,7 @@ class UserSettingsStore(
             return effective
         }
         saved = try {
-            val bytes = Files.newInputStream(target).use { it.readNBytes(MAX_SETTINGS_BYTES + 1) }
+            val bytes = Files.newInputStream(target).use { it.readUpToBytes(MAX_SETTINGS_BYTES + 1) }
             require(bytes.size <= MAX_SETTINGS_BYTES) { "settings.json exceeds $MAX_SETTINGS_BYTES bytes" }
             parseJson(bytes)
         } catch (failure: Exception) {
@@ -402,7 +455,7 @@ class UserSettingsStore(
         val tmp = parent.resolve("settings-${UUID.randomUUID()}.tmp")
         try {
             val json = serializeJson(settings)
-            Files.writeString(tmp, json, Charsets.UTF_8)
+            writeUtf8Text(tmp, json)
             try {
                 Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             } catch (_: AtomicMoveNotSupportedException) {
@@ -423,9 +476,9 @@ class UserSettingsStore(
             userHome: String = System.getProperty("user.home"),
         ): Path {
             val base = if (!localAppData.isNullOrBlank()) {
-                Path.of(localAppData)
+                Paths.get(localAppData)
             } else {
-                Path.of(userHome).resolve("AppData/Local")
+                Paths.get(userHome).resolve("AppData/Local")
             }
             return base.resolve("RustedWarfare-Reforge").resolve(SETTINGS_FILE_NAME).toAbsolutePath().normalize()
         }
@@ -452,6 +505,10 @@ class UserSettingsStore(
                 .add("touchZoomSliderEnabled", s.touchZoomSliderEnabled)
                 .add("healthBarDisplayMode", s.healthBarDisplayMode.code)
                 .add("showIdleBuilderBadge", s.showIdleBuilderBadge)
+                .apply {
+                    s.hudLayoutDensity?.let { add("hudLayoutDensity", it.code) }
+                    s.minimapDockPosition?.let { add("minimapDockPosition", it.code) }
+                }
                 .add("cameraPanSensitivity", roundFloat(s.cameraPanSensitivity))
                 .add("cameraZoomSensitivity", roundFloat(s.cameraZoomSensitivity))
                 .add("windowEdgeScroll", s.windowEdgeScroll)
@@ -579,6 +636,14 @@ class UserSettingsStore(
                     HealthBarDisplayMode.fromCodeOrDefault(v.asString(), HealthBarDisplayMode.ON_DEMAND)
                 } ?: HealthBarDisplayMode.ON_DEMAND,
                 showIdleBuilderBadge = optBoolean("showIdleBuilderBadge", false),
+                hudLayoutDensity = root.get("hudLayoutDensity")?.let { v ->
+                    require(v.isString) { "Expected string for 'hudLayoutDensity'" }
+                    HudLayoutDensity.fromCodeOrNull(v.asString())
+                },
+                minimapDockPosition = root.get("minimapDockPosition")?.let { v ->
+                    require(v.isString) { "Expected string for 'minimapDockPosition'" }
+                    MinimapDockPosition.fromCodeOrNull(v.asString())
+                },
                 cameraPanSensitivity = optFloat("cameraPanSensitivity", 1.0f),
                 cameraZoomSensitivity = optFloat("cameraZoomSensitivity", 1.0f),
                 windowEdgeScroll = optBoolean("windowEdgeScroll", true),

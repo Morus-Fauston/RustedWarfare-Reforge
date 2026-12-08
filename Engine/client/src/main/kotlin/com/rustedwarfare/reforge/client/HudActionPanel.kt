@@ -143,6 +143,8 @@ internal class HudActionPanel(
     private var lastTouchPreviewLayout: TouchPreviewCardLayout? = null
     private var lastTargetCardLayout: TargetModeCardLayout? = null
     private var activeLanguage: UiLanguage = UiLanguage.ZH
+    private var compactLayout: Boolean = false
+    private var detachedMinimapBottomY: Float? = null
 
     // Long-press auto-repeat state for touch preview card `-` / `+` buttons (`UI-P006-004`, Spec §8)
     private enum class PreviewRepeatKind { PLUS, MINUS }
@@ -392,6 +394,7 @@ internal class HudActionPanel(
                 w = width,
                 h = height,
                 alpha = parentAlpha,
+                compact = panel.compactLayout,
             )
         }
     }
@@ -522,7 +525,7 @@ internal class HudActionPanel(
         val rawTip = snapshot.resolveTooltip(keyId, allowSlot = false) ?: return null
         val controlKind = keyRenderer.classifyTouchPreviewControl(keyModel)
         val touchFoot = when (controlKind) {
-            TouchPreviewControlKind.QUANTITY_STEPPER -> UiStrings.get("touch.preview.stepperHint", activeLanguage)
+            TouchPreviewControlKind.QUANTITY_STEPPER -> ""
             TouchPreviewControlKind.UPGRADE_ACTION -> ""
             TouchPreviewControlKind.NONE -> if (keyModel.enabled) {
                 UiStrings.get("touchPreviewHint", activeLanguage)
@@ -548,6 +551,7 @@ internal class HudActionPanel(
             hoveredKeyTopY = anchorKeyTop,
             stageHeight = stageH,
             touchControls = true,
+            detachedMinimapBottomY = detachedMinimapBottomY,
         )
         return Triple(keyModel, tipToDraw, layout)
     }
@@ -893,6 +897,7 @@ internal class HudActionPanel(
                             if (rawTip != null) {
                                 lastPopupRect = keyRenderer.drawHoverTooltip(
                                     batch, white, rawTip, anchorLeft, hoveredKeyTopY, stageH, false, activeLanguage, parentAlpha,
+                                    detachedMinimapBottomY = detachedMinimapBottomY,
                                 )
                             }
                         }
@@ -1129,8 +1134,12 @@ internal class HudActionPanel(
         selectionToken: Any? = primaryUnitId,
         systemBarRightX: Float = 0f,
         systemBarBottomY: Float = 0f,
+        compactLayout: Boolean = false,
+        detachedMinimapBottomY: Float? = null,
     ) {
         layoutRecomputeCountForTest++
+        this.compactLayout = compactLayout
+        this.detachedMinimapBottomY = detachedMinimapBottomY
         if (activeSelectionToken != selectionToken) {
             activeSelectionToken = selectionToken
             cancelActivePresses(clearPreview = false)
@@ -1181,7 +1190,7 @@ internal class HudActionPanel(
         anchorWidth = (sidebarWidth - UiTokens.SIDEBAR_PAD_H * 2f).coerceAtLeast(140f)
         anchorMaxHeight = actionsMaxHeight.coerceAtLeast(0f)
 
-        val padV = UiTokens.SIDEBAR_PAD_V
+        val padV = if (compactLayout) UiTokens.SIDEBAR_PAD_V_COMPACT else UiTokens.SIDEBAR_PAD_V
         var cursorY = anchorTopY - padV
 
         val commonCmds = if (actionSnapshot.showCommonBar) actionSnapshot.commonCommands else emptyList()
@@ -1189,7 +1198,7 @@ internal class HudActionPanel(
             HudActionGridLayout.computeCommonCommandGrid(
                 commands = commonCmds,
                 availWidth = anchorWidth,
-                keyHeight = UiTokens.commonKeyHeight(touchControls),
+                keyHeight = UiTokens.commonKeyHeight(touchControls, compactLayout),
                 gap = UiTokens.KEY_GAP,
                 touchControls = touchControls,
                 measureRequiredWidth = keyRenderer::measureRequiredCommonButtonWidth,
@@ -1236,6 +1245,7 @@ internal class HudActionPanel(
                 availForScroll = cursorY - UiTokens.SCREEN_MARGIN - padV,
                 touchControls = touchControls,
                 scrollbarWidth = SCROLLBAR_W,
+                compact = compactLayout,
             )
             gridContentW = grid.gridContentWidth
             gridContentH = grid.gridContentHeight

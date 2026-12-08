@@ -896,15 +896,16 @@ class UiP006005GroupsMinimapScrollBackAndTokensTest {
                 settings = classicSettings,
                 language = UiLanguage.ZH,
             )
-            val groupWithHint = Rectangle(UiTokens.SCREEN_MARGIN, UiTokens.SCREEN_MARGIN, 320f, 50f + 4f + 20f)
+            // §13.5: resting hold-hint pill above group bar was moved to bottom-center; group bar occupies pure 50 ref height (`8..58`).
+            val groupBarOnly = Rectangle(UiTokens.SCREEN_MARGIN, UiTokens.SCREEN_MARGIN, 320f, 50f)
             val leftRectsOff = leftControls.drawnActions().map { Rectangle(it.actor.x, it.actor.y, it.actor.width, it.actor.height) }
             assertTrue(leftRectsOff.isNotEmpty())
             for (r in leftRectsOff) {
-                assertFalse(r.overlaps(groupWithHint), "Left control $r must not overlap group bar + hint pill $groupWithHint")
+                assertFalse(r.overlaps(groupBarOnly), "Left control $r must not overlap group bar $groupBarOnly")
             }
             val feedClearLeft = (leftControls.occupiedRightX ?: 4f) + 8f
-            val feedRectOff = Rectangle(feedClearLeft, 90f, 360f, 132f)
-            assertFalse(feedRectOff.overlaps(groupWithHint), "Message feed must sit cleanly above group hint pill")
+            val feedRectOff = Rectangle(feedClearLeft, 66f, 360f, 132f)
+            assertFalse(feedRectOff.overlaps(groupBarOnly), "Message feed must sit cleanly above group bar")
             for (r in leftRectsOff) {
                 assertFalse(r.overlaps(feedRectOff), "Message feed $feedRectOff must not overlap left control $r")
             }

@@ -18,6 +18,7 @@ import com.rustedwarfare.reforge.core.sim.ScenarioCatalogEntry
 import com.rustedwarfare.reforge.core.sim.ScenarioCategory
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.Paths
 
 /**
  * Unified selection state for `.tmx` skirmish maps AND `ScenarioCatalog` built-in/benchmark scenarios
@@ -90,7 +91,7 @@ class SkirmishMapSelectionState {
             return false
         }
         val parsed = try {
-            Path.of(trimmed)
+            Paths.get(trimmed)
         } catch (e: java.nio.file.InvalidPathException) {
             error = "Invalid TMX path: ${e.message ?: trimmed}"
             return false

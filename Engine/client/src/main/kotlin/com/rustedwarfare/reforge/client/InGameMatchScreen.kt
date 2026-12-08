@@ -1279,8 +1279,7 @@ internal class InGameMatchScreen(
             }
             evidence.recordLoadReady(generation, loaded)
             onCompleteLaunchGeneration()
-            loadedGraphics.updateMinimapAspect(viewport.screenWidth, viewport.screenHeight, viewport.worldWidth, viewport.worldHeight)
-            syncMinimapActorBounds(loadedGraphics)
+            syncMinimapDock(loadedGraphics, viewport)
             graphics = loadedGraphics
             activeVisuals = loaded.visuals
             onRememberVisualsAndTheme(loaded)
@@ -1625,6 +1624,12 @@ internal class InGameMatchScreen(
         settingsActor: Actor? = null,
     ) {
         if (!actorsInitialized) return
+        graphics?.let { g ->
+            val dock = effectiveMinimapDock()
+            if (dock != lastAppliedMinimapDock) {
+                syncMinimapDock(g)
+            }
+        }
         hudCoordinator.updateHud(
             stage = stage,
             stageWidth = stageWidth,
@@ -1862,8 +1867,7 @@ internal class InGameMatchScreen(
     fun onResize(viewport: ScreenViewport, battlefieldWidth: Float, battlefieldHeight: Float) {
         graphics?.let { g ->
             applyProjectionViewportMetrics(g.projection, viewport, battlefieldWidth, battlefieldHeight)
-            g.updateMinimapAspect(viewport.screenWidth, viewport.screenHeight, viewport.worldWidth, viewport.worldHeight)
-            syncMinimapActorBounds(g)
+            syncMinimapDock(g, viewport)
         }
     }
 
@@ -1890,8 +1894,7 @@ internal class InGameMatchScreen(
             SandboxGraphics.load(bound, activeRoot, fullBattlefield = true, uiTheme = activeUiTheme)
         }
         graphics?.let { g ->
-            g.updateMinimapAspect(viewport.screenWidth, viewport.screenHeight, viewport.worldWidth, viewport.worldHeight)
-            syncMinimapActorBounds(g)
+            syncMinimapDock(g, viewport)
             val map = g.projection
             applyProjectionViewportMetrics(map, viewport, battlefieldWidth, battlefieldHeight)
             suspendedCamera?.let(map::restoreCamera)
@@ -2137,6 +2140,18 @@ internal class InGameMatchScreen(
         shapes.circle(x, y, radius, 40)
         shapes.end()
         Gdx.gl.glDisable(GL20.GL_BLEND)
+    }
+
+    private var lastAppliedMinimapDock: MinimapDockPosition? = null
+
+    private fun effectiveMinimapDock(): MinimapDockPosition =
+        userSettingsProvider().effectiveMinimapDockPosition(touchControls)
+
+    private fun syncMinimapDock(g: SandboxGraphics, viewport: com.badlogic.gdx.utils.viewport.Viewport = stage.viewport) {
+        val dock = effectiveMinimapDock()
+        lastAppliedMinimapDock = dock
+        g.updateMinimapAspect(viewport.screenWidth, viewport.screenHeight, viewport.worldWidth, viewport.worldHeight, dock)
+        syncMinimapActorBounds(g)
     }
 
     private fun syncMinimapActorBounds(g: SandboxGraphics) {

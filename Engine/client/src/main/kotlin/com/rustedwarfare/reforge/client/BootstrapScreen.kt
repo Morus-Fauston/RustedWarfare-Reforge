@@ -776,6 +776,7 @@ class BootstrapScreen(
             onMoveContentPack = { packId, delta -> packSettings.moveSettingsContentPack(packId, delta) },
             onSetContentPackEnabled = { packId, enabled -> packSettings.setSettingsContentPackEnabled(packId, enabled) },
             onImportContentPackPath = { rawPath -> packSettings.importContentPackPath(rawPath) },
+            touchControlsProvider = { effectiveTouchControls },
         ).also {
             it.isVisible = false
             stage.addActor(it)

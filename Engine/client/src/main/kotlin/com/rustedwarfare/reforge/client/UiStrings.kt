@@ -324,9 +324,10 @@ object UiStrings {
         "done" to "{NAME} 生产完成",
         "damage" to "单位受到攻击",
         "holdGroup" to "按住保存编组",
-        "groupHintHold" to "松手调用/存入",
-        "groupHintAppend" to "松手追加编组",
-        "groupHintReplace" to "松手替换整组",
+        "groupHintHold" to "编组 #{N} · 松手调用/存入",
+        "groupHintSave" to "编组 #{N} · 松手存入",
+        "groupHintAppend" to "编组 #{N} · 松手追加",
+        "groupHintReplace" to "编组 #{N} · 松手替换整组",
         "cool" to "冷却 {N} 秒",
         "empty" to "空",
         "readout" to "实际 {ACTUAL}× · 积压 {BACKLOG}",
@@ -668,6 +669,12 @@ object UiStrings {
         "settings.healthBarMode.onDemand" to "按需",
         "settings.healthBarMode.always" to "始终",
         "settings.showIdleBuilderBadge" to "空闲建造者提示",
+        "settings.hudDensity" to "局内 HUD 样式",
+        "settings.hudDensity.standard" to "标准",
+        "settings.hudDensity.compact" to "紧凑",
+        "settings.minimapDock" to "小地图位置",
+        "settings.minimapDock.sidebarTop" to "侧栏顶部",
+        "settings.minimapDock.sidebarLeft" to "侧栏左侧",
     )
 
     private val tableEn: Map<String, String> = mapOf(
@@ -958,9 +965,10 @@ object UiStrings {
         "done" to "{NAME} complete",
         "damage" to "Unit under attack",
         "holdGroup" to "Hold to save group",
-        "groupHintHold" to "Release: recall / save",
-        "groupHintAppend" to "Release: append group",
-        "groupHintReplace" to "Release: replace group",
+        "groupHintHold" to "Group #{N} · Release: recall / save",
+        "groupHintSave" to "Group #{N} · Release: save",
+        "groupHintAppend" to "Group #{N} · Release: append",
+        "groupHintReplace" to "Group #{N} · Release: replace",
         "cool" to "Cooldown {N}s",
         "empty" to "Empty",
         "readout" to "actual {ACTUAL}× · backlog {BACKLOG}",
@@ -1302,6 +1310,12 @@ object UiStrings {
         "settings.healthBarMode.onDemand" to "On Demand",
         "settings.healthBarMode.always" to "Always",
         "settings.showIdleBuilderBadge" to "Idle Builder Badge",
+        "settings.hudDensity" to "In-Match HUD Style",
+        "settings.hudDensity.standard" to "Standard",
+        "settings.hudDensity.compact" to "Compact",
+        "settings.minimapDock" to "Minimap Position",
+        "settings.minimapDock.sidebarTop" to "Sidebar Top",
+        "settings.minimapDock.sidebarLeft" to "Sidebar Left",
     )
 
     /** Returns the exact registered translation for [key] in [language], or `null` if unregistered. */

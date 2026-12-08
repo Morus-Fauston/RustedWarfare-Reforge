@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.client
 
+import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.graphics.Pixmap
 import com.badlogic.gdx.utils.GdxNativesLoader
@@ -390,7 +391,8 @@ object RealBiomeMapPreviewSynthesizer {
 
     private fun sampleTilesetWithPixmap(key: TilesetPaletteKey): CachedTilesetColors? {
         val pixmap = try {
-            Pixmap(FileHandle(key.imagePath.toFile()))
+            val normalized = key.imagePath.toAbsolutePath().normalize()
+            Pixmap(Gdx.files?.absolute(normalized.toString()) ?: FileHandle(normalized.toFile()))
         } catch (_: Throwable) {
             // Gracefully falls back when LibGDX natives are unavailable (e.g. Android host JVM unit tests)
             // or an individual tileset image is corrupt/unreadable.

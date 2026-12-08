@@ -44,18 +44,24 @@ internal class MinimapRenderer(
     val lastScanCellVisits: Int
         get() = minimapSync?.lastScanCellVisits ?: 0
 
-    fun updateAspect(screenWidth: Int, screenHeight: Int, stageWidth: Float, stageHeight: Float) {
+    fun updateAspect(
+        screenWidth: Int,
+        screenHeight: Int,
+        stageWidth: Float,
+        stageHeight: Float,
+        minimapDock: MinimapDockPosition = MinimapDockPosition.SIDEBAR_TOP,
+    ) {
         if (screenWidth <= 0 || screenHeight <= 0 || stageWidth <= 0f || stageHeight <= 0f) return
         val pxPerUnitX = screenWidth.toDouble() / stageWidth.toDouble()
         val pxPerUnitY = screenHeight.toDouble() / stageHeight.toDouble()
         val sideW = UiTokens.SIDEBAR_WIDTH.coerceAtMost((stageWidth - UiTokens.SCREEN_MARGIN * 2f).coerceAtLeast(160f))
         val wellH = HudSidebarProjection.minimapHeightRef(projection.worldWidth, projection.worldHeight, sideW)
-            .coerceAtMost((stageHeight * 0.45f).coerceAtLeast(80f))
+        val rect = HudOverlayLayoutEngine.computeMinimapRect(stageWidth, stageHeight, sideW, wellH, minimapDock)
         val wellBounds = MapArea(
-            left = (stageWidth - sideW).coerceAtLeast(0f).toDouble(),
-            bottom = (stageHeight - wellH).coerceAtLeast(0f).toDouble(),
-            width = sideW.toDouble(),
-            height = wellH.toDouble(),
+            left = rect.x.toDouble(),
+            bottom = rect.y.toDouble(),
+            width = rect.width.toDouble(),
+            height = rect.height.toDouble(),
         )
         minimapWellArea = wellBounds
         minimap.updateArea(Minimap.fitCentered(wellBounds, projection.worldWidth, projection.worldHeight, pxPerUnitX, pxPerUnitY))

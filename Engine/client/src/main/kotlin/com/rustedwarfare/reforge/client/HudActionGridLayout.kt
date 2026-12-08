@@ -92,9 +92,10 @@ internal object HudActionGridLayout {
         availForScroll: Float,
         touchControls: Boolean,
         scrollbarWidth: Float = HudActionPanel.SCROLLBAR_W,
+        compact: Boolean = false,
     ): ExclusiveGridLayout {
         val slotH = if (touchControls) UiTokens.SLOT_KEY_HEIGHT_TOUCH else UiTokens.SLOT_KEY_HEIGHT_PC
-        val keyH = UiTokens.actionKeyHeight(touchControls)
+        val keyH = UiTokens.actionKeyHeight(touchControls, compact)
         val gap = UiTokens.KEY_GAP
         val slotRows = if (slotCount > 0) (slotCount + 2) / 3 else 0
         val slotsBlockH = if (slotRows > 0) slotRows * slotH + (slotRows - 1) * gap else 0f
@@ -144,6 +145,7 @@ internal object HudActionGridLayout {
         rowCount: Int,
         hasFootnote: Boolean,
         touchControlRowHeight: Float = 0f,
+        detachedMinimapBottomY: Float? = null,
     ): Rectangle {
         val tipW = UiTokens.TOOLTIP_WIDTH
         val padV = 10f
@@ -155,10 +157,18 @@ internal object HudActionGridLayout {
         val tipH = padV * 2f + titleH + descH + rowsH + footH + controlH
 
         val tipX = (anchorLeft - UiTokens.SIDEBAR_PAD_H - 8f - tipW).coerceAtLeast(8f)
+        val screenMaxTop = stageHeight - UiTokens.SCREEN_MARGIN
+        val preferredMaxTop = if (detachedMinimapBottomY != null &&
+            detachedMinimapBottomY - 6f - UiTokens.SCREEN_MARGIN >= tipH
+        ) {
+            detachedMinimapBottomY - 6f
+        } else {
+            screenMaxTop
+        }
         val desiredBottom = hoveredKeyTopY - tipH
         val tipY = desiredBottom.coerceIn(
             UiTokens.SCREEN_MARGIN,
-            (stageHeight - UiTokens.SCREEN_MARGIN - tipH).coerceAtLeast(UiTokens.SCREEN_MARGIN),
+            (preferredMaxTop - tipH).coerceAtLeast(UiTokens.SCREEN_MARGIN),
         )
         return Rectangle(tipX, tipY, tipW, tipH)
     }

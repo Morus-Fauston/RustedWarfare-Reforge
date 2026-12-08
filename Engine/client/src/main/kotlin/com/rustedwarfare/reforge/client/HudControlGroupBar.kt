@@ -168,6 +168,7 @@ internal class HudControlGroupBar(
     private var lastAppliedVisible: Boolean? = null
     private var lastAppliedTouchControls: Boolean? = null
     private var lastAppliedMaxRightX: Float = Float.NaN
+    private var battlefieldRightX: Float = 720f
     private val clipAreaScratch = Rectangle()
     private val clipScissorScratch = Rectangle()
 
@@ -313,7 +314,13 @@ internal class HudControlGroupBar(
         lang: UiLanguage = UiStrings.currentLanguage,
         groupCountsRevision: Long = -1L,
         maxRightX: Float = Float.POSITIVE_INFINITY,
+        battlefieldRightX: Float = 0f,
     ) {
+        if (battlefieldRightX > 0f) {
+            this.battlefieldRightX = battlefieldRightX
+        } else if (maxRightX.isFinite()) {
+            this.battlefieldRightX = maxRightX + 8f
+        }
         val curTouch = touchControls
         if (groupCountsRevision >= 0L &&
             visible == lastAppliedVisible &&
@@ -482,28 +489,43 @@ internal class HudControlGroupBar(
     }
 
     private fun drawTouchHintPill(batch: Batch, alpha: Float) {
+        val groupIdx = holdingGroupIndex ?: return
         val white = skin.getRegion("white")
         val orig = batch.packedColor
-        val stage = if (holdingGroupIndex != null) HudControlGroupLogic.holdStage(holdingElapsedSec) else TouchGroupHoldStage.NONE
-        val text = UiStrings.get(HudControlGroupLogic.hintKeyForStage(stage), language)
-        val font = smallFont()
-        val w = drawPrimitives.measureWidth(font, text) + 12f
-        val h = HINT_H
-        val x = barBounds.x
-        val y = barBounds.y + barBounds.height + 4f
-        val borderColor = when (stage) {
+        val holdStage = HudControlGroupLogic.holdStage(holdingElapsedSec)
+        val heldSlot = slots.firstOrNull { it.groupIndex == groupIdx }
+        val key = when {
+            holdStage == TouchGroupHoldStage.SHORT && heldSlot?.empty == true && hasSelection() -> "groupHintSave"
+            else -> HudControlGroupLogic.hintKeyForStage(holdStage)
+        }
+        val text = UiStrings.format(key, "N" to groupIdx, language = language)
+        val font = fontsProvider()?.command ?: smallFont()
+        val w = drawPrimitives.measureWidth(font, text) + 20f
+        val h = BOTTOM_CENTER_HINT_H
+        val centerX = (battlefieldRightX * 0.5f).coerceAtLeast(w * 0.5f + UiTokens.SCREEN_MARGIN)
+        val x = (centerX - w * 0.5f).coerceIn(
+            UiTokens.SCREEN_MARGIN,
+            (battlefieldRightX - w - UiTokens.SCREEN_MARGIN).coerceAtLeast(UiTokens.SCREEN_MARGIN),
+        )
+        val overlapsBar = x < barBounds.x + barBounds.width + 8f
+        val y = if (overlapsBar) {
+            barBounds.y + barBounds.height + 10f
+        } else {
+            barBounds.y + (barBounds.height - h) * 0.5f
+        }
+        val borderColor = when (holdStage) {
             TouchGroupHoldStage.APPEND -> colors.value
             TouchGroupHoldStage.REPLACE -> colors.amber
-            else -> colors.line
+            else -> colors.rust
         }
-        val textColor = when (stage) {
+        val textColor = when (holdStage) {
             TouchGroupHoldStage.REPLACE -> colors.amber
             TouchGroupHoldStage.APPEND -> colors.value
             else -> colors.text
         }
-        drawPrimitives.fillRect(batch, white, x, y, w, h, colors.rail, alpha)
-        drawPrimitives.strokeRect(batch, white, x, y, w, h, borderColor, alpha)
-        drawPrimitives.drawTextLeft(batch, font, text, x + 6f, y + h * 0.5f, textColor, alpha)
+        drawPrimitives.fillRect(batch, white, x, y, w, h, colors.solid, alpha * 0.95f)
+        drawPrimitives.strokeRectInset(batch, white, x, y, w, h, 1.5f, borderColor, alpha)
+        drawPrimitives.drawTextCenter(batch, font, text, x + w * 0.5f, y + h * 0.5f, textColor, alpha)
         batch.packedColor = orig
     }
 
@@ -576,6 +598,7 @@ internal class HudControlGroupBar(
         const val CELL_GAP: Float = 4f
         const val TOUCH_LEFT_WITH_JOYSTICK: Float = 160f
         const val HINT_H: Float = 20f
+        const val BOTTOM_CENTER_HINT_H: Float = 28f
 
     }
 }

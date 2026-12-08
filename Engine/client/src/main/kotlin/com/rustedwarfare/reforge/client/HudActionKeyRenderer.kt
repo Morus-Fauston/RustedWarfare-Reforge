@@ -69,14 +69,15 @@ internal class HudActionKeyRenderer(
     fun countMonoFont(): BitmapFont = fontsProvider()?.countMono ?: fallbackFontProvider()
 
     fun measureRequiredCommonButtonWidth(m: HudCommonCommandModel): Float {
-        val iconW = if (commandIconProvider(m.iconName) != null) 17f else 0f
-        glyphLayout.setText(commandFont(), m.label)
+        // Measure against compact 3-column metrics so 4-CJK commands (e.g. "攻击移动") fit cleanly in 3+3 grids on both PC & Touch.
+        val iconW = if (commandIconProvider(m.iconName) != null) 13f else 0f
+        glyphLayout.setText(smallFont(), m.label)
         val labelW = glyphLayout.width
         val hkW = if (m.hotkey.isNotEmpty()) {
             glyphLayout.setText(smallMonoFont(), m.hotkey)
-            glyphLayout.width + 4f
+            glyphLayout.width + 3f
         } else 0f
-        return iconW + labelW + hkW + 8f
+        return iconW + labelW + hkW + 4f
     }
 
     fun drawCommonKey(
@@ -107,29 +108,34 @@ internal class HudActionKeyRenderer(
 
         val cy = y + h * 0.5f + 0.5f
         val iconRegion = commandIconProvider(m.iconName)
-        val iconSz = 13f
+        val narrowCell = w <= 76f
+        val iconSz = if (narrowCell) 11f else 13f
+        val iconGap = if (narrowCell) 2f else 4f
+        val sidePad = if (narrowCell) 2f else 4f
+        val labelFont = if (narrowCell) smallFont() else commandFont()
+        val hkGap = if (narrowCell) 2f else 4f
         val hasHk = m.hotkey.isNotEmpty()
         val hkW = if (hasHk) {
             glyphLayout.setText(smallMonoFont(), m.hotkey)
-            glyphLayout.width + 4f
+            glyphLayout.width + hkGap
         } else 0f
-        val iconAndGapW = if (iconRegion != null) iconSz + 4f else 0f
-        val maxLabelW = (w - 8f - iconAndGapW - hkW).coerceAtLeast(16f)
-        val labelDraw = drawPrimitives.ellipsize(commandFont(), m.label, maxLabelW)
-        glyphLayout.setText(commandFont(), labelDraw)
+        val iconAndGapW = if (iconRegion != null) iconSz + iconGap else 0f
+        val maxLabelW = (w - sidePad * 2f - iconAndGapW - hkW).coerceAtLeast(16f)
+        val labelDraw = drawPrimitives.ellipsize(labelFont, m.label, maxLabelW)
+        glyphLayout.setText(labelFont, labelDraw)
         val labelW = glyphLayout.width
         val totalContentW = iconAndGapW + labelW + hkW
-        var cx = x + ((w - totalContentW) * 0.5f).coerceAtLeast(4f)
+        var cx = x + ((w - totalContentW) * 0.5f).coerceAtLeast(sidePad)
 
         if (iconRegion != null) {
             batch.setColor(fg.r, fg.g, fg.b, fg.a * alpha)
             batch.draw(iconRegion, cx, cy - iconSz * 0.5f, iconSz, iconSz)
-            cx += iconSz + 4f
+            cx += iconSz + iconGap
         }
-        drawPrimitives.drawTextLeft(batch, commandFont(), labelDraw, cx, cy, fg, alpha)
+        drawPrimitives.drawTextLeft(batch, labelFont, labelDraw, cx, cy, fg, alpha)
         if (hasHk) {
             val hkColor = if (m.active) colors.ink else colors.dim
-            drawPrimitives.drawTextLeft(batch, smallMonoFont(), m.hotkey, cx + labelW + 4f, cy - 0.5f, hkColor, alpha * 0.85f)
+            drawPrimitives.drawTextLeft(batch, smallMonoFont(), m.hotkey, cx + labelW + hkGap, cy - 0.5f, hkColor, alpha * 0.85f)
         }
     }
 
@@ -199,6 +205,7 @@ internal class HudActionKeyRenderer(
         w: Float,
         h: Float,
         alpha: Float,
+        compact: Boolean = false,
     ) {
         val orig = batch.packedColor
         val isPressed = pressed && m.enabled
@@ -224,6 +231,70 @@ internal class HudActionKeyRenderer(
             drawPrimitives.strokeRectInset(batch, white, x + 1f, y + 1f, w - 2f, h - 2f, 2f, colors.rust, alpha)
         } else if (m.state == HudActionKeyState.READY && hovered) {
             drawPrimitives.strokeRectInset(batch, white, x + 1f, y + 1f, w - 2f, h - 2f, 2f, colors.ink, alpha)
+        }
+
+        if (compact) {
+            // Compact 2-column card (`ADR-023` §6): left centered icon + right 2-row (title on top, price & queue badge below).
+            val iconPadL = 5f
+            val iconBox = 26f
+            val unitReg = m.unitIconTypeId?.let(unitIconProvider)
+            if (unitReg != null) {
+                val asp = unitReg.regionWidth.toFloat() / unitReg.regionHeight.coerceAtLeast(1).toFloat()
+                val dw = if (asp >= 1f) iconBox else iconBox * asp
+                val dh = if (asp >= 1f) iconBox / asp else iconBox
+                if (isBone) {
+                    batch.setColor(1f, 1f, 1f, alpha)
+                } else {
+                    batch.setColor(colors.disabledUnitTint.r, colors.disabledUnitTint.g, colors.disabledUnitTint.b, colors.disabledUnitTint.a * alpha)
+                }
+                batch.draw(unitReg, x + iconPadL + (iconBox - dw) * 0.5f, y + (h - dh) * 0.5f, dw, dh)
+            } else {
+                val cmdName = m.commandIconName ?: "rw-info"
+                val cmdReg = commandIconProvider(cmdName)
+                if (cmdReg != null) {
+                    val sz = 20f
+                    val icColor = if (isBone) colors.ink else colors.disabledIcon
+                    batch.setColor(icColor.r, icColor.g, icColor.b, icColor.a * alpha)
+                    batch.draw(cmdReg, x + iconPadL + (iconBox - sz) * 0.5f, y + (h - sz) * 0.5f, sz, sz)
+                }
+            }
+            val textX = x + iconPadL + iconBox + 4f
+            val rightX = x + w - 5f
+            val availTitleW = (rightX - textX).coerceAtLeast(24f)
+            val titleDraw = drawPrimitives.ellipsize(keyBoldFont(), m.title, availTitleW)
+            drawPrimitives.drawTextLeft(batch, keyBoldFont(), titleDraw, textX, y + h * 0.69f, fg, alpha)
+
+            var bottomRightLimit = rightX
+            if (m.queueBadgeCount > 0) {
+                val badgeText = m.queueBadgeCount.toString()
+                glyphLayout.setText(smallMonoFont(), badgeText)
+                val bw = (glyphLayout.width + 6f).coerceAtLeast(15f)
+                val bh = 14f
+                val bx = rightX - bw
+                val by = y + 5f
+                drawPrimitives.fillRect(batch, white, bx, by, bw, bh, colors.rust, alpha)
+                drawPrimitives.drawTextCenter(batch, smallMonoFont(), badgeText, bx + bw * 0.5f, by + bh * 0.5f, colors.queueCountBadgeText, alpha)
+                bottomRightLimit = bx - 3f
+            }
+            val subY = y + h * 0.27f
+            if (m.priceText != null) {
+                val priceStr = if (m.state == HudActionKeyState.SHORT_FUNDS) "▲${m.priceText}" else m.priceText
+                val priceColor = if (m.state == HudActionKeyState.SHORT_FUNDS) colors.amber else fg
+                val pDraw = drawPrimitives.ellipsize(smallMonoFont(), priceStr, (bottomRightLimit - textX).coerceAtLeast(20f))
+                drawPrimitives.drawTextLeft(batch, smallMonoFont(), pDraw, textX, subY, priceColor, alpha)
+            } else if (m.noteText != null) {
+                val noteColor = if (isBone) colors.noteInk else colors.dim
+                val nDraw = drawPrimitives.ellipsize(smallFont(), m.noteText, (bottomRightLimit - textX).coerceAtLeast(20f))
+                drawPrimitives.drawTextLeft(batch, smallFont(), nDraw, textX, subY, noteColor, alpha)
+            }
+            m.progress?.let { p ->
+                val pw = w * p.coerceIn(0f, 1f)
+                if (pw > 0.5f) {
+                    drawPrimitives.fillRect(batch, white, x, y, pw, 3f, colors.rust, alpha)
+                }
+            }
+            batch.packedColor = orig
+            return
         }
 
         val iconPadL = 7f
@@ -313,6 +384,7 @@ internal class HudActionKeyRenderer(
         hoveredKeyTopY: Float,
         stageHeight: Float,
         touchControls: Boolean,
+        detachedMinimapBottomY: Float? = null,
     ): TouchPreviewCardLayout {
         val padH = 12f
         val padV = 10f
@@ -328,6 +400,7 @@ internal class HudActionKeyRenderer(
             rowCount = tip.rows.size,
             hasFootnote = tip.footnote.isNotBlank(),
             touchControlRowHeight = controlRowH,
+            detachedMinimapBottomY = detachedMinimapBottomY,
         )
         if (controlKind == TouchPreviewControlKind.NONE || key == null) {
             return TouchPreviewCardLayout(rect, TouchPreviewControlKind.NONE)
@@ -385,6 +458,7 @@ internal class HudActionKeyRenderer(
         activeLanguage: UiLanguage,
         alpha: Float,
         touchControlVisual: TouchPreviewCardVisualState? = null,
+        detachedMinimapBottomY: Float? = null,
     ): Rectangle {
         val padH = 12f
         val padV = 10f
@@ -397,6 +471,7 @@ internal class HudActionKeyRenderer(
             descLineCount = descLines.size,
             rowCount = tip.rows.size,
             hasFootnote = tip.footnote.isNotBlank(),
+            detachedMinimapBottomY = detachedMinimapBottomY,
         )
         val tipX = rect.x
         val tipY = rect.y

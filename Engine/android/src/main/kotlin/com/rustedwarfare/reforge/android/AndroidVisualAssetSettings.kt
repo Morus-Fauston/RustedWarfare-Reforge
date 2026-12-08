@@ -6,6 +6,7 @@ import com.rustedwarfare.reforge.client.BundledVisualPipeline
 import com.rustedwarfare.reforge.client.ContentPackChoice
 import com.rustedwarfare.reforge.client.PreparedVisualAssets
 import com.rustedwarfare.reforge.client.ResourceImageComposer
+import com.rustedwarfare.reforge.client.ResourceImagePreparation
 import com.rustedwarfare.reforge.client.ResourcePackMetadata
 import com.rustedwarfare.reforge.client.ResourceSoundComposer
 import com.rustedwarfare.reforge.client.UiTheme
@@ -29,17 +30,26 @@ import java.nio.file.StandardCopyOption
 class AndroidVisualAssetSettings(
     private val userSettingsStore: UserSettingsStore,
     private val cacheRoot: Path,
+    private val bundledOriginalVisualsRoot: Path? = null,
 ) : VisualAssetSettings {
 
-    override val availableResourcePacks: List<ResourcePackMetadata> = listOf(
-        BuiltInResourcePacks.forSource(VisualAssetSource.PLACEHOLDER),
-    )
+    private val hasBundledOriginal: Boolean
+        get() = bundledOriginalVisualsRoot != null &&
+            Files.isRegularFile(bundledOriginalVisualsRoot.resolve("manifest.json"))
+
+    override val availableResourcePacks: List<ResourcePackMetadata> =
+        if (hasBundledOriginal) {
+            BuiltInResourcePacks.all
+        } else {
+            listOf(BuiltInResourcePacks.forSource(VisualAssetSource.PLACEHOLDER))
+        }
 
     override val initialError: String? = null
 
     override val initialSelection: VisualAssetSelection
         get() = VisualAssetSelection(
-            source = VisualAssetSource.PLACEHOLDER,
+            source = if (hasBundledOriginal) VisualAssetSource.ORIGINAL else VisualAssetSource.PLACEHOLDER,
+            originalDirectory = bundledOriginalVisualsRoot?.takeIf { hasBundledOriginal },
         ).let { sel ->
             val opts = userSettingsStore.effective.allEffectivePackOptions()
             var cur = sel
@@ -69,13 +79,32 @@ class AndroidVisualAssetSettings(
         preparationStatus = "Preparing built-in visuals and audio..."
         try {
             val checked = content?.revalidate()
-            val normalizedSelection = selection.copy(source = VisualAssetSource.PLACEHOLDER)
-            val placeholderBase = buildPlaceholderVisuals(normalizedSelection)
+            val useOriginal = hasBundledOriginal && selection.source == VisualAssetSource.ORIGINAL
+            val normalizedSelection = selection.copy(
+                source = if (useOriginal) VisualAssetSource.ORIGINAL else VisualAssetSource.PLACEHOLDER,
+                originalDirectory = bundledOriginalVisualsRoot?.takeIf { hasBundledOriginal },
+            )
+            val placeholderBase = buildPlaceholderVisuals(normalizedSelection.copy(source = VisualAssetSource.PLACEHOLDER))
             val composedBase = BundledVisualPipeline.composeBaseLayer(placeholderBase, checked)
+            val bundledOriginal = if (useOriginal) {
+                buildBundledOriginalVisuals(normalizedSelection, requireNotNull(bundledOriginalVisualsRoot))
+            } else {
+                null
+            }
+            val originalLayers = if (bundledOriginal != null) {
+                listOf(
+                    ResourceImagePreparation.baseLayer(
+                        bundledOriginal,
+                        BuiltInResourcePacks.forSource(VisualAssetSource.ORIGINAL),
+                    ),
+                )
+            } else {
+                emptyList()
+            }
             val baseSounds = cachedBaseSounds
             val images = ResourceImageComposer.compose(
                 composedBase.baseImages.withSounds(baseSounds.sounds, baseSounds.events),
-                emptyList(),
+                originalLayers,
             )
             val sounds = ResourceSoundComposer.compose(images)
             val chosenTheme = BuiltInUiThemeId.fromCodeOrDefault(
@@ -87,7 +116,11 @@ class AndroidVisualAssetSettings(
                 base = UiTheme.builtIn(chosenTheme),
             )
             return composedBase.base
-                .withConfiguration(normalizedSelection, composedBase.base.profileId, composedBase.base.identity)
+                .withConfiguration(
+                    normalizedSelection,
+                    bundledOriginal?.profileId ?: composedBase.base.profileId,
+                    bundledOriginal?.identity ?: composedBase.base.identity,
+                )
                 .withResourceImages(images)
                 .withResourceSounds(sounds)
                 .withUiTheme(composedTheme, UiThemeAssetResolver(emptyList()), emptyList())
@@ -112,6 +145,31 @@ class AndroidVisualAssetSettings(
     }
 
     override fun loadSavedSelection(): VisualAssetSelection = initialSelection
+
+    private fun buildBundledOriginalVisuals(selection: VisualAssetSelection, root: Path): PreparedVisualAssets {
+        val normRoot = root.toAbsolutePath().normalize()
+        val manifestBytes = Files.readAllBytes(normRoot.resolve("manifest.json"))
+        val manifest = BundledVisualPipeline.parsePlaceholderManifest(manifestBytes)
+        val outputsById = LinkedHashMap<String, Path>(manifest.files.size * 2 + 2)
+        for (entry in manifest.files) {
+            val path = normRoot.resolve(entry.resource).normalize()
+            require(path.startsWith(normRoot) && Files.isRegularFile(path)) {
+                "Missing bundled original visual file: ${entry.resource}"
+            }
+            outputsById[entry.id] = path
+        }
+        return BundledVisualPipeline.buildPreparedPlaceholderVisuals(
+            selection = selection,
+            manifest = manifest,
+            outputsById = outputsById,
+            identity = manifest.manifestSha256,
+            validate = {
+                for (file in outputsById.values) {
+                    check(Files.isRegularFile(file)) { "Missing bundled original visual: $file" }
+                }
+            },
+        )
+    }
 
     private fun buildPlaceholderVisuals(selection: VisualAssetSelection): PreparedVisualAssets {
         val extracted = cachedPlaceholder
@@ -150,9 +208,10 @@ class AndroidVisualAssetSettings(
             if (!Files.isDirectory(root)) return
             runCatching {
                 Files.walk(root).use { stream ->
-                    stream.filter { p ->
+                    val stale = stream.filter { p ->
                         Files.isRegularFile(p) && p.fileName?.toString()?.contains(".tmp-") == true
-                    }.toList().forEach { Files.deleteIfExists(it) }
+                    }.collect(java.util.stream.Collectors.toList())
+                    stale.forEach { Files.deleteIfExists(it) }
                 }
             }
         }

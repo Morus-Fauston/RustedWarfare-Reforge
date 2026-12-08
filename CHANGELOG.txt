@@ -1,3 +1,17 @@
+v0.8.46-touch (2026-12-08 21:27)
+  修复: 解决 Android 实机兼容与对局加载崩溃问题
+  - 修复 GdxPlaybackSoundFactory 传裸 FileHandle 导致 Android 加载至约 80% 抛出 ClassCastException 回退大厅的问题
+  - 新增 AndroidCompatIo 替换客户端与启动链路中的 Files.readString/writeString、readNBytes、Path.of 与 Stream.toList，消除 Android 8-15 ART NoSuchMethodError
+  - 配置 Android 刘海/挖孔屏边到边主题与窗口属性，消除横屏侧边黑区
+  新增: 在画面设置中新增正交的局内 HUD 样式（标准/紧凑）与小地图位置（侧栏顶部/侧栏左侧），并支持本地可选资源包与版本号 Gradle 属性（默认公开构建零改动）
+  体验优化: 缩短 Android 冷启动并重构移动端紧凑 HUD
+  - 为内置基础包安装引入 O(1) SHA-256 印章并将局外 .tmx 地图改为惰性解析，显著缩短冷启动等待
+  - 下调触控自动缩放托底至 5.8mm 并将手动缩放下限放宽至 65%（含 70% 档），紧凑右侧栏压扁资金/选中卡/单行队列/42 ref 动作卡并移除 - N + 上方冗长小字
+  - 收紧 3 列战术键紧凑测量使 6 键双端稳定呈 2x3，左下 [框选/队列/消息] 对齐竖排于编组槽上方，长按编组改于战场正中底部弹出「编组 #X」实时提示
+  技术: 升级版本至 v0.8.46-touch，补充 Android 音频句柄与紧凑 HUD 单测，通过 client/android 单元测试、宿主校验及公开 APK 校验
+
+====
+
 v0.8.45-touch (2026-12-08 04:47)
   修复: 为 MatchMessageFeedOverlay 与 InGameHudCoordinator 补齐 maxTopY 动态限高避让（慢/快双路径先刷新 F3 调试层再取 leftColumnBottomY - 10f，displayedRows() 统一同步绘制行数、暗底框、坐标链热区与历史拖拽区），彻底消除 720p 下同时开启摇杆 + F3 [H] 热点剖析 + 展开消息历史时的 8px 顶缘轻触（桌面零回归）；将 UiP006001TouchOwnershipAndPresetTest 中 4 个带 @TempDir 参数的 @Test 方法改为零参 withTempDir 助手以完全兼容 development_tests.gradle 无参测试方法契约
   技术: 冻结 UI-P006 固定候选至 v0.8.45-touch（沿用 -touch 并行后缀序列 v0.8.40-touch~v0.8.45-touch，全分支 Engine/core/** 与音效资产 0 改动）；新增 8 态真 GL 视觉终审门禁测试 UiP006006GlEightStateFinalVisualGateTest（@Tag("gl-visual")）；固定候选全矩阵全绿：:client:test/:pc:test（7m22s）、:android:testDebugUnitTest/:android:assembleDebug/:android:verifySandboxHostChecks、verify_apk.py（14/14 PASS，28,568,440 字节，SHA-256 6c7e4582...）、public_batch.py --kind pr（7/7 套件 passed，1243.3s）、test_public_check.py（31/31 OK）、双根 workspace_layout.py 全绿；GOV-09 8 态真 OpenGL 原版素材目视终审 8/8 PASS（含外接键鼠 100% 隐藏触控 UI），独立非作者代码与视觉终审 APPROVE（0 Blocking）

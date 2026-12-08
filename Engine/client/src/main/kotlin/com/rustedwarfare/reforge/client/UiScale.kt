@@ -54,7 +54,7 @@ object UiScale {
     const val LARGE_WINDOW_EXPONENT: Double = 0.55
     const val MIN_LINEAR_PROPORTION_FLOOR: Float = 0.50f
     const val TOUCH_ACTION_KEY_HEIGHT_REF: Float = 58f
-    const val TOUCH_MIN_KEY_MM: Float = 8f
+    const val TOUCH_MIN_KEY_MM: Float = 5.8f
     /** Scale change threshold for triggering font atlas rebuild. */
     const val FONT_REBUILD_EPSILON: Float = 0.02f
     /** Debounce window (seconds) after window resize drag settles before rebuilding FreeType fonts. */
@@ -113,7 +113,7 @@ object UiScale {
             ppiY > 0f -> ppiY / 25.4f
             else -> 0f
         }
-        val safeMultiplier = userScaleMultiplier.takeIf(Float::isFinite)?.coerceIn(0.75f, 1.50f) ?: 1.0f
+        val safeMultiplier = userScaleMultiplier.takeIf(Float::isFinite)?.coerceIn(UserSettings.MIN_UI_SCALE_MULTIPLIER, UserSettings.MAX_UI_SCALE_MULTIPLIER) ?: 1.0f
         val effectiveScale = (computeScaleFromPxPerMm(widthPixels, heightPixels, touch, pxPerMm) * safeMultiplier)
             .coerceAtLeast(MIN_SCALE_FLOOR)
         return UiMetrics(

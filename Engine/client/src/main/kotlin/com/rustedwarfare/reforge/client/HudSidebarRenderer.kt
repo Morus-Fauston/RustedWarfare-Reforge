@@ -51,26 +51,38 @@ internal class HudSidebarRenderer(
     ) {
         val railH = (layout.sidebarTop - layout.sidebarBottom).coerceAtLeast(0f)
         if (railH <= 0f) return
+        val compact = layout.compact
 
-        val bodyH = (layout.minimapRect.y - layout.sidebarBottom).coerceAtLeast(0f)
+        val bodyTop = layout.sidebarBodyTop
+        val bodyH = (bodyTop - layout.sidebarBottom).coerceAtLeast(0f)
         if (bodyH > 0f) {
             drawPrimitives.fillRect(batch, white, layout.sidebarLeft, layout.sidebarBottom, layout.sidebarWidth, bodyH, colors.rail, alpha)
         }
         drawPrimitives.fillRect(batch, white, layout.sidebarLeft, layout.sidebarBottom, 1f, railH, colors.line, alpha)
         drawPrimitives.fillRect(batch, white, layout.sidebarLeft, layout.sidebarBottom, layout.sidebarWidth, 1f, colors.line, alpha)
-        drawPrimitives.fillRect(batch, white, layout.sidebarLeft, layout.minimapRect.y, layout.sidebarWidth, 1f, colors.line, alpha)
+        if (layout.minimapDock == MinimapDockPosition.SIDEBAR_LEFT) {
+            val mm = layout.minimapRect
+            drawPrimitives.fillRect(batch, white, mm.x, mm.y, 1f, mm.height, colors.line, alpha)
+            drawPrimitives.fillRect(batch, white, mm.x, mm.y, mm.width, 1f, colors.line, alpha)
+        } else {
+            drawPrimitives.fillRect(batch, white, layout.sidebarLeft, layout.minimapRect.y, layout.sidebarWidth, 1f, colors.line, alpha)
+        }
 
         val cr = layout.creditsRect
         val padH = UiTokens.SIDEBAR_PAD_H
-        val fundsLabel = UiStrings.get("funds", snap.language)
-        drawPrimitives.drawTextLeft(
-            batch, smallFont(), fundsLabel,
-            cr.x + padH, cr.y + cr.height * 0.5f, colors.dim, alpha,
-        )
-        glyphLayout.setText(smallFont(), fundsLabel)
-        val fundsLabelRightX = cr.x + padH + glyphLayout.width
+        val fundsLabelRightX = if (compact) {
+            cr.x + padH - 6f
+        } else {
+            val fundsLabel = UiStrings.get("funds", snap.language)
+            drawPrimitives.drawTextLeft(
+                batch, smallFont(), fundsLabel,
+                cr.x + padH, cr.y + cr.height * 0.5f, colors.dim, alpha,
+            )
+            glyphLayout.setText(smallFont(), fundsLabel)
+            cr.x + padH + glyphLayout.width
+        }
         val creditsRightX = if (snap.hasAliveBuilder) {
-            val btnSize = UiTokens.globalBuildButtonSize(touchControls)
+            val btnSize = UiTokens.globalBuildButtonSize(touchControls, compact)
             val bx = cr.x + cr.width - padH - btnSize
             val by = cr.y + (cr.height - btnSize) * 0.5f
             val bg = when {
@@ -83,7 +95,11 @@ internal class HudSidebarRenderer(
             drawPrimitives.strokeRect(batch, white, bx, by, btnSize, btnSize, border, alpha)
             val icon = commandIconProvider("rw-build")
             if (icon != null) {
-                val iconSz = if (touchControls) 20f else 15f
+                val iconSz = when {
+                    compact -> 16f
+                    touchControls -> 20f
+                    else -> 15f
+                }
                 val tint = if (snap.globalBuildPanelOpen) colors.well else colors.dim
                 batch.setColor(tint.r, tint.g, tint.b, alpha)
                 batch.draw(icon, bx + (btnSize - iconSz) * 0.5f, by + (btnSize - iconSz) * 0.5f, iconSz, iconSz)
@@ -98,12 +114,47 @@ internal class HudSidebarRenderer(
         val isNumericCredits = snap.creditsText.startsWith("$") ||
             snap.creditsText.startsWith("-") ||
             snap.creditsText.firstOrNull()?.isDigit() == true
-        val creditsFont = if (isNumericCredits) creditsMonoFont() else titleFont()
+        val creditsFont = when {
+            compact && isNumericCredits -> countMonoFont()
+            isNumericCredits -> creditsMonoFont()
+            else -> titleFont()
+        }
         val creditsColor = if (isNumericCredits) colors.text else colors.amber
         val cy = cr.y + cr.height * 0.5f + 1f
         val incRate = snap.incomePerSecond
         val fullIncText = if (isNumericCredits) snap.incomeText?.takeIf { it.isNotBlank() } else null
-        if (fullIncText != null && incRate != null) {
+        if (compact) {
+            // Compact credits row: left-aligned $amount, right-aligned +income/s before build button.
+            if (fullIncText != null && incRate != null) {
+                val incFont = smallMonoFont()
+                val roundedInc = kotlin.math.round(incRate).toInt()
+                val incColor = when {
+                    roundedInc > 0 -> colors.value
+                    roundedInc < 0 -> colors.amber
+                    else -> colors.dim
+                }
+                glyphLayout.setText(creditsFont, snap.creditsText)
+                val creditsW = glyphLayout.width
+                val leftX = cr.x + padH
+                val gap = 4f
+                glyphLayout.setText(incFont, fullIncText)
+                val fullIncW = glyphLayout.width
+                val chosenIncText = when {
+                    leftX + creditsW + gap + fullIncW <= creditsRightX -> fullIncText
+                    else -> {
+                        val compactInc = HudSidebarProjection.formatIncomePerSecond(incRate, compact = true)
+                        glyphLayout.setText(incFont, compactInc)
+                        if (leftX + creditsW + gap + glyphLayout.width <= creditsRightX) compactInc else null
+                    }
+                }
+                drawPrimitives.drawTextLeft(batch, creditsFont, snap.creditsText, leftX, cy, creditsColor, alpha)
+                if (chosenIncText != null) {
+                    drawPrimitives.drawTextRight(batch, incFont, chosenIncText, creditsRightX, cy, incColor, alpha)
+                }
+            } else {
+                drawPrimitives.drawTextLeft(batch, creditsFont, snap.creditsText, cr.x + padH, cy, creditsColor, alpha)
+            }
+        } else if (fullIncText != null && incRate != null) {
             val incFont = smallMonoFont()
             val roundedInc = kotlin.math.round(incRate).toInt()
             val incColor = when {
@@ -148,14 +199,14 @@ internal class HudSidebarRenderer(
         val chipsRect = layout.typeChipsRect
         if (chips != null && chipsRect != null) {
             drawPrimitives.fillRect(batch, white, layout.sidebarLeft + 1f, chipsRect.y + chipsRect.height, layout.sidebarWidth - 1f, 1f, colors.hair, alpha)
-            drawTypeChips(batch, white, chips, chipsRect, isChipHovered, alpha, touchControls, chipLongPressProgress)
+            drawTypeChips(batch, white, chips, chipsRect, isChipHovered, alpha, touchControls, compact, chipLongPressProgress)
         }
 
         val card = snap.selectionCard
         val cardRect = layout.cardRect
         if (card != null && cardRect != null) {
             drawPrimitives.fillRect(batch, white, layout.sidebarLeft + 1f, cardRect.y + cardRect.height, layout.sidebarWidth - 1f, 1f, colors.hair, alpha)
-            drawSelectionCard(batch, white, card, cardRect, snap.language, alpha, showTouchClearButton, clearButtonHovered)
+            drawSelectionCard(batch, white, card, cardRect, snap.language, alpha, showTouchClearButton, clearButtonHovered, compact)
         }
 
         val cargo = snap.cargoSection
@@ -176,7 +227,7 @@ internal class HudSidebarRenderer(
         val qRect = layout.queueRect
         if (queue != null && qRect != null) {
             drawPrimitives.fillRect(batch, white, layout.sidebarLeft + 1f, qRect.y + qRect.height, layout.sidebarWidth - 1f, 1f, colors.hair, alpha)
-            drawQueueSection(batch, white, queue, qRect, snap.language, isQueueSlotHovered, alpha, touchControls)
+            drawQueueSection(batch, white, queue, qRect, snap.language, isQueueSlotHovered, alpha, touchControls, compact)
         }
 
         if (externalActionsH > 0f && snap.showActionsSection) {
@@ -192,9 +243,10 @@ internal class HudSidebarRenderer(
         isChipHovered: (Int) -> Boolean,
         alpha: Float,
         touchControls: Boolean = false,
+        compact: Boolean = false,
         chipLongPressProgress: (Int) -> Float = { 0f },
     ) {
-        val count = HudOverlayLayoutEngine.populateTypeChipRects(rect, section, cachedTypeChipRects, touchControls)
+        val count = HudOverlayLayoutEngine.populateTypeChipRects(rect, section, cachedTypeChipRects, touchControls, compact)
         section.chips.forEachIndexed { idx, chip ->
             if (idx >= count) return@forEachIndexed
             val r = cachedTypeChipRects[idx]
@@ -349,6 +401,7 @@ internal class HudSidebarRenderer(
         alpha: Float,
         showTouchClearButton: Boolean = false,
         clearButtonHovered: Boolean = false,
+        compact: Boolean = false,
     ) {
         val leftPad = if (card.isEnemyOrNeutral) 14f else UiTokens.SIDEBAR_PAD_H
         if (card.isEnemyOrNeutral) {
@@ -356,8 +409,9 @@ internal class HudSidebarRenderer(
             drawPrimitives.fillRect(batch, white, rect.x + 1f, rect.y, 4f, rect.height, stripeColor, alpha)
         }
 
-        val topY = rect.y + rect.height - UiTokens.SIDEBAR_PAD_V
-        val iconSize = UiTokens.ICON_BOX_SIZE
+        val padV = if (compact) UiTokens.SIDEBAR_PAD_V_COMPACT else UiTokens.SIDEBAR_PAD_V
+        val topY = rect.y + rect.height - padV
+        val iconSize = if (compact) UiTokens.ICON_BOX_SIZE_COMPACT else UiTokens.ICON_BOX_SIZE
         val iconX = rect.x + leftPad
         val iconY = topY - iconSize
 
@@ -366,7 +420,7 @@ internal class HudSidebarRenderer(
 
         val iconRegion = unitIconProvider(card.typeId)
         if (iconRegion != null) {
-            val maxIcon = 28f
+            val maxIcon = if (compact) 24f else 28f
             val aspect = iconRegion.regionWidth.toFloat() / iconRegion.regionHeight.coerceAtLeast(1).toFloat()
             val drawW = if (aspect >= 1f) maxIcon else maxIcon * aspect
             val drawH = if (aspect >= 1f) maxIcon / aspect else maxIcon
@@ -376,26 +430,152 @@ internal class HudSidebarRenderer(
 
         val rightEdge = rect.x + rect.width - UiTokens.SIDEBAR_PAD_H
         val headerRightEdge = if (showTouchClearButton) {
-            val btnSz = 36f
+            val btnSz = if (compact) UiTokens.TOUCH_CLEAR_BTN_SIZE_COMPACT else UiTokens.TOUCH_CLEAR_BTN_SIZE
             val bx = rect.x + rect.width - btnSz
             val by = rect.y + rect.height - btnSz
-            val visSz = 26f
+            val visSz = if (compact) 22f else 26f
             val vx = bx + (btnSz - visSz) * 0.5f
             val vy = by + (btnSz - visSz) * 0.5f
             val bg = if (clearButtonHovered) colors.cellHover else colors.well
             drawPrimitives.fillRect(batch, white, vx, vy, visSz, visSz, bg, alpha)
             drawPrimitives.strokeRect(batch, white, vx, vy, visSz, visSz, colors.line, alpha)
             drawPrimitives.drawTextCenter(batch, titleFont(), "×", vx + visSz * 0.5f, vy + visSz * 0.5f + 0.5f, colors.text, alpha)
-            bx - 4f
+            bx - 3f
         } else {
             rightEdge
         }
         val countFont = if (card.countText.startsWith("×")) countMonoFont() else smallFont()
         glyphLayout.setText(countFont, card.countText)
         val countW = glyphLayout.width
+        val textX = iconX + iconSize + (if (compact) 7f else 9f)
+
+        if (compact) {
+            // Compact card (`ADR-023` §6): Row 1 = Name + inline income + ×N + ×; Row 2 = HP bar + value under name; extra bars below.
+            val nameY = iconY + iconSize * 0.74f
+            drawPrimitives.drawTextRight(batch, countFont, card.countText, headerRightEdge, nameY, colors.dim, alpha)
+            val rightLimit = headerRightEdge - countW - 4f
+            val sub = card.subtitleText?.takeIf { it.isNotBlank() }
+            if (sub != null) {
+                val subFont = smallFont()
+                val subColor = when {
+                    card.subtitleIsWarning -> colors.amber
+                    card.subtitleIsIncome -> colors.value
+                    else -> colors.dim
+                }
+                glyphLayout.setText(subFont, sub)
+                val subW = glyphLayout.width
+                val maxNameW = (rightLimit - textX - subW - 5f).coerceAtLeast(36f)
+                val nameToDraw = drawPrimitives.ellipsize(titleFont(), card.displayName, maxNameW)
+                drawPrimitives.drawTextLeft(batch, titleFont(), nameToDraw, textX, nameY, colors.text, alpha)
+                glyphLayout.setText(titleFont(), nameToDraw)
+                val subX = textX + glyphLayout.width + 5f
+                if (subX + 12f < rightLimit) {
+                    val subDraw = drawPrimitives.ellipsize(subFont, sub, (rightLimit - subX).coerceAtLeast(12f))
+                    drawPrimitives.drawTextLeft(batch, subFont, subDraw, subX, nameY - 0.5f, subColor, alpha)
+                }
+            } else {
+                val availNameW = (rightLimit - textX).coerceAtLeast(40f)
+                val nameToDraw = drawPrimitives.ellipsize(titleFont(), card.displayName, availNameW)
+                drawPrimitives.drawTextLeft(batch, titleFont(), nameToDraw, textX, nameY, colors.text, alpha)
+            }
+
+            val primaryBar = card.statBars.firstOrNull()
+            if (primaryBar != null) {
+                val hpY = iconY + iconSize * 0.22f
+                val valColor = if (primaryBar.style == HudStatStyle.WARNING_AMBER) colors.amber else colors.text
+                val fillColor = when (primaryBar.style) {
+                    HudStatStyle.PROGRESS_RUST -> colors.rust
+                    HudStatStyle.WARNING_AMBER -> colors.amber
+                    HudStatStyle.NORMAL -> colors.value
+                }
+                val capFont = captionMonoFont()
+                val maxW = if (primaryBar.maxText.isNotEmpty()) {
+                    glyphLayout.setText(capFont, primaryBar.maxText)
+                    glyphLayout.width
+                } else 0f
+                glyphLayout.setText(smallMonoFont(), primaryBar.currentText)
+                val curW = glyphLayout.width
+                val totalValW = curW + (if (maxW > 0f) maxW + 1f else 0f)
+                val barW = (rightEdge - totalValW - 5f - textX).coerceAtLeast(28f)
+                val barH = UiTokens.COMPACT_STAT_BAR_HEIGHT
+                val barY = hpY - barH * 0.5f
+                drawPrimitives.fillRect(batch, white, textX, barY, barW, barH, colors.well, alpha)
+                val innerW = (barW - 2f).coerceAtLeast(0f)
+                val fillW = innerW * primaryBar.ratio.coerceIn(0f, 1f)
+                if (fillW > 0.5f) {
+                    drawPrimitives.fillRect(batch, white, textX + 1f, barY + 1f, fillW, barH - 2f, fillColor, alpha)
+                }
+                for (q in 1..3) {
+                    val tickX = textX + barW * (q * 0.25f)
+                    drawPrimitives.fillRect(batch, white, tickX, barY + 1f, 1f, barH - 2f, colors.well, alpha)
+                }
+                drawPrimitives.strokeRect(batch, white, textX, barY, barW, barH, colors.line, alpha)
+                if (primaryBar.maxText.isNotEmpty()) {
+                    drawPrimitives.drawTextRight(batch, capFont, primaryBar.maxText, rightEdge, hpY - 0.5f, colors.dim, alpha)
+                    drawPrimitives.drawTextRight(batch, smallMonoFont(), primaryBar.currentText, rightEdge - maxW - 1f, hpY, valColor, alpha)
+                } else {
+                    drawPrimitives.drawTextRight(batch, smallMonoFont(), primaryBar.currentText, rightEdge, hpY, valColor, alpha)
+                }
+            }
+
+            if (card.statBars.size > 1) {
+                val extraBars = card.statBars.drop(1)
+                val rowLeft = rect.x + leftPad
+                val rowRight = rightEdge
+                val labelColW = if (lang == UiLanguage.EN) 38f else 28f
+                val colGap = 5f
+                val measuredValW = extraBars.maxOfOrNull { b ->
+                    glyphLayout.setText(smallMonoFont(), b.currentText)
+                    val cw = glyphLayout.width
+                    val mw = if (b.maxText.isNotEmpty()) {
+                        glyphLayout.setText(captionMonoFont(), b.maxText)
+                        glyphLayout.width + 1f
+                    } else 0f
+                    cw + mw
+                } ?: 0f
+                val valColW = maxOf(56f, measuredValW)
+                val barX = rowLeft + labelColW + colGap
+                val barW = (rowRight - valColW - colGap - barX).coerceAtLeast(32f)
+                val barH = UiTokens.COMPACT_STAT_BAR_HEIGHT
+                var rowCenterY = iconY - 5f - HudOverlayLayoutEngine.COMPACT_STAT_ROW_H * 0.5f
+                for (bar in extraBars) {
+                    val labelColor = if (bar.style == HudStatStyle.WARNING_AMBER) colors.amber else colors.dim
+                    val valColor = if (bar.style == HudStatStyle.WARNING_AMBER) colors.amber else colors.text
+                    val fillColor = when (bar.style) {
+                        HudStatStyle.PROGRESS_RUST -> colors.rust
+                        HudStatStyle.WARNING_AMBER -> colors.amber
+                        HudStatStyle.NORMAL -> colors.value
+                    }
+                    drawPrimitives.drawTextLeft(batch, smallFont(), UiStrings.get(bar.labelKey, lang), rowLeft, rowCenterY, labelColor, alpha)
+                    val barY = rowCenterY - barH * 0.5f
+                    drawPrimitives.fillRect(batch, white, barX, barY, barW, barH, colors.well, alpha)
+                    val innerW = (barW - 2f).coerceAtLeast(0f)
+                    val fillW = innerW * bar.ratio.coerceIn(0f, 1f)
+                    if (fillW > 0.5f) {
+                        drawPrimitives.fillRect(batch, white, barX + 1f, barY + 1f, fillW, barH - 2f, fillColor, alpha)
+                    }
+                    for (q in 1..3) {
+                        val tickX = barX + barW * (q * 0.25f)
+                        drawPrimitives.fillRect(batch, white, tickX, barY + 1f, 1f, barH - 2f, colors.well, alpha)
+                    }
+                    drawPrimitives.strokeRect(batch, white, barX, barY, barW, barH, colors.line, alpha)
+                    if (bar.maxText.isNotEmpty()) {
+                        val capFont = captionMonoFont()
+                        glyphLayout.setText(capFont, bar.maxText)
+                        val maxW = glyphLayout.width
+                        drawPrimitives.drawTextRight(batch, capFont, bar.maxText, rowRight, rowCenterY - 0.5f, colors.dim, alpha)
+                        drawPrimitives.drawTextRight(batch, smallMonoFont(), bar.currentText, rowRight - maxW - 1f, rowCenterY, valColor, alpha)
+                    } else {
+                        drawPrimitives.drawTextRight(batch, smallMonoFont(), bar.currentText, rowRight, rowCenterY, valColor, alpha)
+                    }
+                    rowCenterY -= (HudOverlayLayoutEngine.COMPACT_STAT_ROW_H + HudOverlayLayoutEngine.COMPACT_STAT_ROW_GAP)
+                }
+            }
+            return
+        }
+
         drawPrimitives.drawTextRight(batch, countFont, card.countText, headerRightEdge, topY - 8f, colors.dim, alpha)
 
-        val textX = iconX + iconSize + 9f
         val availNameW = (headerRightEdge - countW - 6f - textX).coerceAtLeast(40f)
         val nameToDraw = drawPrimitives.ellipsize(titleFont(), card.displayName, availNameW)
         val nameCenterY = if (card.subtitleText != null) iconY + iconSize * 0.68f else iconY + iconSize * 0.5f
@@ -479,12 +659,13 @@ internal class HudSidebarRenderer(
         isQueueSlotHovered: (Int) -> Boolean,
         alpha: Float,
         touchControls: Boolean = false,
+        compact: Boolean = false,
     ) {
         val padH = UiTokens.SIDEBAR_PAD_H
-        val headerY = if (touchControls) rect.y + rect.height - 10f else rect.y + rect.height * 0.5f
+        val headerY = if (touchControls && !compact) rect.y + rect.height - 10f else rect.y + rect.height * 0.5f
         drawPrimitives.drawTextLeft(batch, smallFont(), UiStrings.get(queue.labelKey, lang), rect.x + padH, headerY, colors.dim, alpha)
 
-        HudOverlayLayoutEngine.populateQueueSlotRects(rect, lang, cachedQueueSlotRects, touchControls)
+        HudOverlayLayoutEngine.populateQueueSlotRects(rect, lang, cachedQueueSlotRects, touchControls, compact)
         queue.slots.forEachIndexed { idx, slot ->
             val sr = cachedQueueSlotRects.getOrNull(idx) ?: return@forEachIndexed
             val sx = sr.x

@@ -92,6 +92,9 @@ internal class InGameHudCoordinator(
         val touchPlacementCanClearRally: Boolean = false,
         val touchPlacementConfirmValid: Boolean = false,
         val targetCardInteractiveSig: Int = 0,
+        val compactLayout: Boolean = false,
+        val minimapDock: MinimapDockPosition = MinimapDockPosition.SIDEBAR_TOP,
+        val feedHistoryBtnVisible: Boolean = false,
     )
 
     private data class HudZOrderKey(
@@ -347,6 +350,10 @@ internal class InGameHudCoordinator(
         val sessionId = if (current != null) System.identityHashCode(current) else 0
         val themeId = System.identityHashCode(uiThemeProvider.currentTheme())
         val fontsId = System.identityHashCode(fontsProvider())
+        val compactLayout = userSettings.effectiveHudLayoutDensity(touchControls) == HudLayoutDensity.COMPACT
+        val minimapDock = userSettings.effectiveMinimapDockPosition(touchControls)
+        val feedVisible = hudChromeVisible && !paused && !hudMenuOpen && !settlementBlocks && !showConsole
+        val feedHistoryBtnVisible = messageFeedOverlay.willShowHistoryButton(touchControls, feedVisible)
 
         val layoutKey = HudLayoutDirtyKey(
             sessionIdentity = sessionId,
@@ -392,6 +399,9 @@ internal class InGameHudCoordinator(
             touchPlacementCanClearRally = touchPlacementCanClearRally,
             touchPlacementConfirmValid = touchPlacementConfirmValid,
             targetCardInteractiveSig = targetCardInteractiveSig,
+            compactLayout = compactLayout,
+            minimapDock = minimapDock,
+            feedHistoryBtnVisible = feedHistoryBtnVisible,
         )
 
         val selectionToken = currentSelectionToken(current, mapInput.modeRevision)
@@ -407,13 +417,20 @@ internal class InGameHudCoordinator(
                 snapshot = effectiveHudSnap,
                 externalActionsH = 0f,
                 touchControls = touchControls,
+                compact = compactLayout,
+                minimapDock = minimapDock,
             )
+            val sysBarMaxRightX = if (minimapDock == MinimapDockPosition.SIDEBAR_LEFT) {
+                prelimLayout.minimapRect.x - 8f
+            } else {
+                prelimLayout.sidebarLeft - 8f
+            }
             val sysBarRect = hudOverlay.measureSystemBarBounds(
                 stageHeight = sh,
                 hudSnapshot = effectiveHudSnap,
                 showTouchDebugButton = showTouchDebugBtn,
                 out = scratchSysBarRect,
-                maxRightX = prelimLayout.sidebarLeft - 8f,
+                maxRightX = sysBarMaxRightX,
                 showTouchConsoleButton = showTouchConsoleBtn,
             )
             hudActionPanel.update(
@@ -430,6 +447,8 @@ internal class InGameHudCoordinator(
                 selectionToken = selectionToken,
                 systemBarRightX = if (hudChromeVisible) sysBarRect.x + sysBarRect.width else 0f,
                 systemBarBottomY = if (hudChromeVisible) sysBarRect.y else 0f,
+                compactLayout = compactLayout,
+                detachedMinimapBottomY = if (minimapDock == MinimapDockPosition.SIDEBAR_LEFT) prelimLayout.minimapRect.y else null,
             )
             val groupMaxRightX = if (touchPlacementBarVisible) {
                 (prelimLayout.sidebarLeft - 220f).coerceAtLeast(UiTokens.SCREEN_MARGIN + 180f)
@@ -443,6 +462,7 @@ internal class InGameHudCoordinator(
                 lang = lang,
                 groupCountsRevision = current?.groupCountsRevision ?: 0L,
                 maxRightX = groupMaxRightX,
+                battlefieldRightX = prelimLayout.sidebarLeft,
             )
             settlementOverlay.updateLayout(
                 stageWidth = stageWidth,
@@ -469,6 +489,35 @@ internal class InGameHudCoordinator(
                 hudDebugOverlay = hudDebugOverlay,
             )
             val debugBottomY = if (debugOpen) hudDebugOverlay.leftColumnBottomY else null
+            val hasTouchSlider = touchControls && userSettings.touchZoomSliderEnabled
+            val touchColumnX = if (hasTouchSlider) UiTokens.SCREEN_MARGIN + TouchHudLeftControls.SLIDER_HIT_WIDTH + 6f else UiTokens.SCREEN_MARGIN
+            val bottomFeedClearance = when {
+                joystickActive -> 200f
+                hudGroupBar.isVisible && touchControls -> 66f
+                hudGroupBar.isVisible -> 56f
+                else -> 12f
+            }
+            val leftFeedClearance = if (touchControls) touchColumnX else 12f
+            val feedMaxTopY = if (debugBottomY != null && debugBottomY < stageHeight) {
+                (debugBottomY - 10f).coerceAtLeast(bottomFeedClearance + MatchMessageFeedOverlay.ROW_HEIGHT + 8f)
+            } else {
+                (stageHeight - 56f).coerceAtLeast(bottomFeedClearance + MatchMessageFeedOverlay.ROW_HEIGHT + 8f)
+            }
+            messageFeedOverlay.updateLayout(
+                stageWidth = stageWidth,
+                stageHeight = stageHeight,
+                bottomClearanceY = bottomFeedClearance,
+                sidebarLeftX = prelimLayout.sidebarLeft,
+                visible = feedVisible,
+                lang = lang,
+                leftClearanceX = leftFeedClearance,
+                maxTopY = feedMaxTopY,
+            )
+            val capsulesBottomY = if (touchControls && messageFeedOverlay.isHistoryButtonVisible) {
+                bottomFeedClearance + TouchHudLeftControls.CAPSULE_HEIGHT + TouchHudLeftControls.CAPSULE_GAP
+            } else {
+                bottomFeedClearance
+            }
             touchLeftControls?.update(
                 visible = hudChromeVisible && !paused && !hudMenuOpen && !stepClock.isPaused && !settlementBlocks && effectiveHudSnap?.isAllAiSpectator != true,
                 touchControls = touchControls,
@@ -482,6 +531,7 @@ internal class InGameHudCoordinator(
                 hasActiveTargetState = hasActiveTargetState,
                 settings = userSettings,
                 language = lang,
+                capsulesBottomY = capsulesBottomY,
             )
             touchPlacementBar?.update(
                 visible = touchPlacementBarVisible,
@@ -496,28 +546,6 @@ internal class InGameHudCoordinator(
                 confirmValid = touchPlacementConfirmValid,
                 language = lang,
                 supportsConfirm = touchPlacementSupportsConfirm,
-            )
-            val bottomFeedClearance = when {
-                joystickActive -> 196f
-                hudGroupBar.isVisible && touchControls -> 90f
-                hudGroupBar.isVisible -> 56f
-                else -> 12f
-            }
-            val leftFeedClearance = touchLeftControls?.occupiedRightX?.let { it + 8f } ?: 12f
-            val feedMaxTopY = if (debugBottomY != null && debugBottomY < stageHeight) {
-                (debugBottomY - 10f).coerceAtLeast(bottomFeedClearance + MatchMessageFeedOverlay.ROW_HEIGHT + 8f)
-            } else {
-                (stageHeight - 56f).coerceAtLeast(bottomFeedClearance + MatchMessageFeedOverlay.ROW_HEIGHT + 8f)
-            }
-            messageFeedOverlay.updateLayout(
-                stageWidth = stageWidth,
-                stageHeight = stageHeight,
-                bottomClearanceY = bottomFeedClearance,
-                sidebarLeftX = prelimLayout.sidebarLeft,
-                visible = hudChromeVisible && !paused && !hudMenuOpen && !settlementBlocks && !showConsole,
-                lang = lang,
-                leftClearanceX = leftFeedClearance,
-                maxTopY = feedMaxTopY,
             )
             val noticesBelowY = computeNoticesBelowY(debugOpen, hudDebugOverlay, settlementOverlay, hudOverlay)
             hudOverlay.update(
@@ -534,6 +562,8 @@ internal class InGameHudCoordinator(
                 debugOverlayBottomY = debugBottomY,
                 showTouchConsoleButton = showTouchConsoleBtn,
                 consoleOpen = showConsole,
+                compactLayout = compactLayout,
+                minimapDock = minimapDock,
             )
         } else {
             hudActionPanel.syncModels(
@@ -555,6 +585,7 @@ internal class InGameHudCoordinator(
                 lang = lang,
                 groupCountsRevision = current?.groupCountsRevision ?: 0L,
                 maxRightX = groupMaxRightX,
+                battlefieldRightX = hudOverlay.layout.sidebarLeft,
             )
             if (settlementOverlay.phase != SettlementOverlayPhase.HIDDEN || settlementOverlay.surrenderConfirmOpen) {
                 settlementOverlay.updateLayout(
@@ -584,13 +615,15 @@ internal class InGameHudCoordinator(
                     hudDebugOverlay = hudDebugOverlay,
                 )
             }
+            val hasTouchSlider = touchControls && userSettings.touchZoomSliderEnabled
+            val touchColumnX = if (hasTouchSlider) UiTokens.SCREEN_MARGIN + TouchHudLeftControls.SLIDER_HIT_WIDTH + 6f else UiTokens.SCREEN_MARGIN
             val bottomFeedClearance = when {
-                joystickActive -> 196f
-                hudGroupBar.isVisible && touchControls -> 90f
+                joystickActive -> 200f
+                hudGroupBar.isVisible && touchControls -> 66f
                 hudGroupBar.isVisible -> 56f
                 else -> 12f
             }
-            val leftFeedClearance = touchLeftControls?.occupiedRightX?.let { it + 8f } ?: 12f
+            val leftFeedClearance = if (touchControls) touchColumnX else 12f
             val fastDebugBottomY = if (debugOpen) hudDebugOverlay.leftColumnBottomY else null
             val feedMaxTopY = if (fastDebugBottomY != null && fastDebugBottomY < stageHeight) {
                 (fastDebugBottomY - 10f).coerceAtLeast(bottomFeedClearance + MatchMessageFeedOverlay.ROW_HEIGHT + 8f)
@@ -602,7 +635,7 @@ internal class InGameHudCoordinator(
                 stageHeight = stageHeight,
                 bottomClearanceY = bottomFeedClearance,
                 sidebarLeftX = hudOverlay.layout.sidebarLeft,
-                visible = hudChromeVisible && !paused && !hudMenuOpen && !settlementBlocks && !showConsole,
+                visible = feedVisible,
                 lang = lang,
                 leftClearanceX = leftFeedClearance,
                 maxTopY = feedMaxTopY,

@@ -13,6 +13,8 @@ internal object HudOverlayLayoutEngine {
     const val CREDITS_ROW_HEIGHT: Float = 38f
     const val STAT_ROW_H: Float = 14f
     const val STAT_ROW_GAP: Float = 4f
+    const val COMPACT_STAT_ROW_H: Float = 12f
+    const val COMPACT_STAT_ROW_GAP: Float = 3f
     const val TYPE_CHIPS_PAD_V: Float = 7f
     const val TYPE_CHIP_H: Float = 26f
     const val TYPE_CHIP_W: Float = 46f
@@ -30,6 +32,28 @@ internal object HudOverlayLayoutEngine {
     const val PAUSE_CARD_W: Float = 196f
     const val PAUSE_CARD_H: Float = 112f
 
+    fun computeMinimapRect(
+        stageW: Float,
+        stageH: Float,
+        sideW: Float,
+        minimapWellH: Float,
+        minimapDock: MinimapDockPosition = MinimapDockPosition.SIDEBAR_TOP,
+    ): Rectangle {
+        val sideLeft = (stageW - sideW).coerceAtLeast(0f)
+        if (minimapDock == MinimapDockPosition.SIDEBAR_LEFT) {
+            val detachedW = minOf(
+                UiTokens.DETACHED_MINIMAP_WIDTH,
+                (sideLeft - UiTokens.SCREEN_MARGIN * 2f).coerceAtLeast(96f),
+            )
+            val scaledH = if (sideW > 1f) minimapWellH * (detachedW / sideW) else detachedW
+            val mmH = scaledH.coerceIn(detachedW * 0.5f, detachedW).coerceAtMost((stageH * 0.38f).coerceAtLeast(76f))
+            val mmLeft = (sideLeft - detachedW).coerceAtLeast(UiTokens.SCREEN_MARGIN)
+            return Rectangle(mmLeft, stageH - mmH, detachedW, mmH)
+        }
+        val mmH = minimapWellH.coerceIn(sideW * 0.5f, sideW).coerceAtMost((stageH * 0.45f).coerceAtLeast(80f))
+        return Rectangle(sideLeft, stageH - mmH, sideW, mmH)
+    }
+
     fun computeLayout(
         stageW: Float,
         stageH: Float,
@@ -37,16 +61,17 @@ internal object HudOverlayLayoutEngine {
         snapshot: HudSnapshot?,
         externalActionsH: Float,
         touchControls: Boolean = false,
+        compact: Boolean = false,
+        minimapDock: MinimapDockPosition = MinimapDockPosition.SIDEBAR_TOP,
     ): HudOverlayLayout {
         val sideW = UiTokens.SIDEBAR_WIDTH.coerceAtMost((stageW - UiTokens.SCREEN_MARGIN * 2f).coerceAtLeast(160f))
         val sideLeft = (stageW - sideW).coerceAtLeast(0f)
         val top = stageH
 
-        val mmH = minimapWellH.coerceIn(sideW * 0.5f, sideW).coerceAtMost((stageH * 0.45f).coerceAtLeast(80f))
-        val minimapRect = Rectangle(sideLeft, top - mmH, sideW, mmH)
+        val minimapRect = computeMinimapRect(stageW, stageH, sideW, minimapWellH, minimapDock)
 
-        var cursorY = minimapRect.y
-        val creditsRowH = UiTokens.creditsRowHeight(touchControls)
+        var cursorY = if (minimapDock == MinimapDockPosition.SIDEBAR_LEFT) top else minimapRect.y
+        val creditsRowH = UiTokens.creditsRowHeight(touchControls, compact)
         val creditsRect = Rectangle(sideLeft, cursorY - creditsRowH, sideW, creditsRowH)
         cursorY = creditsRect.y
 
@@ -58,38 +83,50 @@ internal object HudOverlayLayoutEngine {
 
         val chips = snapshot?.typeChips
         if (chips != null && chips.chips.isNotEmpty()) {
-            val chipH = UiTokens.typeChipHeight(touchControls)
+            val chipH = UiTokens.typeChipHeight(touchControls, compact)
+            val padV = if (compact) 5f else TYPE_CHIPS_PAD_V
             val totalBadges = chips.chips.size + if (chips.overflowCount > 0) 1 else 0
             val rows = typeChipRowCount(sideW, totalBadges)
-            val chipsH = TYPE_CHIPS_PAD_V * 2f + rows * chipH + (rows - 1).coerceAtLeast(0) * TYPE_CHIP_GAP
+            val chipsH = padV * 2f + rows * chipH + (rows - 1).coerceAtLeast(0) * TYPE_CHIP_GAP
             typeChipsRect = Rectangle(sideLeft, cursorY - chipsH, sideW, chipsH)
             cursorY = typeChipsRect.y
         }
 
         val card = snapshot?.selectionCard
         if (card != null) {
-            val statsCount = card.statBars.size
-            val statsH = if (statsCount > 0) 8f + statsCount * STAT_ROW_H + (statsCount - 1) * STAT_ROW_GAP else 0f
-            val cardH = UiTokens.SIDEBAR_PAD_V * 2f + UiTokens.ICON_BOX_SIZE + statsH
+            val cardH = if (compact) {
+                // Primary HP bar is merged under unit name alongside the 34x34 icon; only extra bars (shield/energy/build) stack below.
+                val extraStats = (card.statBars.size - 1).coerceAtLeast(0)
+                val extraH = if (extraStats > 0) {
+                    5f + extraStats * COMPACT_STAT_ROW_H + (extraStats - 1) * COMPACT_STAT_ROW_GAP
+                } else 0f
+                UiTokens.SIDEBAR_PAD_V_COMPACT * 2f + UiTokens.ICON_BOX_SIZE_COMPACT + extraH
+            } else {
+                val statsCount = card.statBars.size
+                val statsH = if (statsCount > 0) 8f + statsCount * STAT_ROW_H + (statsCount - 1) * STAT_ROW_GAP else 0f
+                UiTokens.SIDEBAR_PAD_V * 2f + UiTokens.ICON_BOX_SIZE + statsH
+            }
             cardRect = Rectangle(sideLeft, cursorY - cardH, sideW, cardH)
             cursorY = cardRect.y
         }
 
         val cargo = snapshot?.cargoSection
         if (cargo != null) {
-            cargoRect = Rectangle(sideLeft, cursorY - CARGO_ROW_HEIGHT, sideW, CARGO_ROW_HEIGHT)
+            val cargoH = if (compact) 32f else CARGO_ROW_HEIGHT
+            cargoRect = Rectangle(sideLeft, cursorY - cargoH, sideW, cargoH)
             cursorY = cargoRect.y
         }
 
         val stockpile = snapshot?.stockpileSection
         if (stockpile != null) {
-            stockpileRect = Rectangle(sideLeft, cursorY - STOCKPILE_ROW_HEIGHT, sideW, STOCKPILE_ROW_HEIGHT)
+            val stockH = if (compact) 30f else STOCKPILE_ROW_HEIGHT
+            stockpileRect = Rectangle(sideLeft, cursorY - stockH, sideW, stockH)
             cursorY = stockpileRect.y
         }
 
         val queue = snapshot?.queueSection
         if (queue != null) {
-            val qRowH = UiTokens.queueRowHeight(touchControls)
+            val qRowH = UiTokens.queueRowHeight(touchControls, compact)
             queueRect = Rectangle(sideLeft, cursorY - qRowH, sideW, qRowH)
             cursorY = queueRect.y
         }
@@ -115,6 +152,8 @@ internal object HudOverlayLayoutEngine {
             actionsTopY = actionsTopY,
             actionsMaxHeight = maxActionsH,
             systemBarRect = Rectangle(UiTokens.SCREEN_MARGIN, stageH - UiTokens.SCREEN_MARGIN - sysBarH, 240f, sysBarH),
+            minimapDock = minimapDock,
+            compact = compact,
         )
     }
 
@@ -125,10 +164,15 @@ internal object HudOverlayLayoutEngine {
         return (badgeCount + perRow - 1) / perRow
     }
 
-    fun computeTypeChipRects(sectionRect: Rectangle, section: HudTypeChipsSection, touchControls: Boolean = false): List<Rectangle> {
+    fun computeTypeChipRects(
+        sectionRect: Rectangle,
+        section: HudTypeChipsSection,
+        touchControls: Boolean = false,
+        compact: Boolean = false,
+    ): List<Rectangle> {
         val total = section.chips.size + if (section.overflowCount > 0) 1 else 0
         val out = Array(total) { Rectangle() }
-        populateTypeChipRects(sectionRect, section, out, touchControls)
+        populateTypeChipRects(sectionRect, section, out, touchControls, compact)
         return out.asList()
     }
 
@@ -137,13 +181,15 @@ internal object HudOverlayLayoutEngine {
         section: HudTypeChipsSection,
         out: Array<Rectangle>,
         touchControls: Boolean = false,
+        compact: Boolean = false,
     ): Int {
-        val chipH = UiTokens.typeChipHeight(touchControls)
+        val chipH = UiTokens.typeChipHeight(touchControls, compact)
+        val padV = if (compact) 5f else TYPE_CHIPS_PAD_V
         val total = minOf(out.size, section.chips.size + if (section.overflowCount > 0) 1 else 0)
         val innerLeft = sectionRect.x + UiTokens.SIDEBAR_PAD_H
         val innerRight = sectionRect.x + sectionRect.width - UiTokens.SIDEBAR_PAD_H
         var cx = innerLeft
-        var cy = sectionRect.y + sectionRect.height - TYPE_CHIPS_PAD_V - chipH
+        var cy = sectionRect.y + sectionRect.height - padV - chipH
         for (i in 0 until total) {
             val w = if (i < section.chips.size) TYPE_CHIP_W else 34f
             if (cx > innerLeft && cx + w > innerRight + 0.5f) {
@@ -156,16 +202,28 @@ internal object HudOverlayLayoutEngine {
         return total
     }
 
-    fun computeQueueSlotRects(rect: Rectangle, lang: UiLanguage, slotCount: Int = 5, touchControls: Boolean = false): List<Rectangle> {
+    fun computeQueueSlotRects(
+        rect: Rectangle,
+        lang: UiLanguage,
+        slotCount: Int = 5,
+        touchControls: Boolean = false,
+        compact: Boolean = false,
+    ): List<Rectangle> {
         val out = Array(slotCount) { Rectangle() }
-        populateQueueSlotRects(rect, lang, out, touchControls)
+        populateQueueSlotRects(rect, lang, out, touchControls, compact)
         return out.asList()
     }
 
-    fun populateQueueSlotRects(rect: Rectangle, lang: UiLanguage, out: Array<Rectangle>, touchControls: Boolean = false) {
+    fun populateQueueSlotRects(
+        rect: Rectangle,
+        lang: UiLanguage,
+        out: Array<Rectangle>,
+        touchControls: Boolean = false,
+        compact: Boolean = false,
+    ) {
         val padH = UiTokens.SIDEBAR_PAD_H
-        if (touchControls) {
-            // Spec §12.1: 5× 40×40 ref slots placed below compact header row (`5*40 + 4*3 = 212` fits 232 sidebar).
+        if (touchControls && !compact) {
+            // Standard touch: 5× 40×40 ref slots placed below compact header row.
             val slotGap = 3f
             val innerW = (rect.width - padH * 2f).coerceAtLeast(100f)
             val count = out.size.coerceAtLeast(1)
@@ -180,10 +238,20 @@ internal object HudOverlayLayoutEngine {
             }
             return
         }
+        // Single-row layout: used by PC standard AND compact HUD (label + 5 compact slots + % on same row).
         val centerY = rect.y + rect.height * 0.5f
-        val labelColW = if (lang == UiLanguage.EN) 44f else 30f
-        val slotSize = if (lang == UiLanguage.EN) 22f else QUEUE_SLOT_SIZE
-        val slotGap = if (lang == UiLanguage.EN) 3f else 4f
+        val labelColW = when {
+            compact && lang == UiLanguage.EN -> 36f
+            lang == UiLanguage.EN -> 44f
+            compact -> 26f
+            else -> 30f
+        }
+        val slotSize = when {
+            compact -> UiTokens.QUEUE_SLOT_SIZE_COMPACT
+            lang == UiLanguage.EN -> 22f
+            else -> QUEUE_SLOT_SIZE
+        }
+        val slotGap = if (compact || lang == UiLanguage.EN) 3f else 4f
         val slotY = centerY - slotSize * 0.5f
         var sx = rect.x + padH + labelColW + slotGap
         for (i in out.indices) {

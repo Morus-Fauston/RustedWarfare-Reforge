@@ -681,6 +681,12 @@ internal class MatchMessageFeedOverlay(
 
     internal fun historyToggleActorForTest(): Actor = historyToggleBtn
 
+    internal val isHistoryButtonVisible: Boolean
+        get() = isVisible && historyToggleBtn.isVisible && historyToggleBtn.touchable == Touchable.enabled
+
+    internal fun willShowHistoryButton(curTouch: Boolean, overlayVisible: Boolean): Boolean =
+        overlayVisible && curTouch && (state.allEntries.isNotEmpty() || state.historyOpen)
+
     private fun bodyFont(): BitmapFont = fontsProvider()?.body ?: fallbackFontProvider()
     private fun monoFont(): BitmapFont = fontsProvider()?.smallMono ?: fallbackFontProvider()
 
@@ -732,20 +738,21 @@ internal class MatchMessageFeedOverlay(
             cancelHitOverlayDrag()
         }
         setBounds(0f, 0f, stageWidth, stageHeight)
-        feedLeft = leftClearanceX.coerceAtLeast(12f)
+        feedLeft = if (curTouch) leftClearanceX.coerceAtLeast(UiTokens.SCREEN_MARGIN) else leftClearanceX.coerceAtLeast(12f)
         feedBottom = bottomClearanceY.coerceAtLeast(12f)
         feedMaxTopY = maxTopY
         feedWidth = 440f.coerceAtMost((sidebarLeftX - feedLeft - 12f).coerceAtLeast(180f))
 
         val showToggleBtn = curTouch && (hasEntries || state.historyOpen)
         if (showToggleBtn) {
-            val sz = UiTokens.FEED_HISTORY_BTN_TOUCH
-            historyBtnRect.set(feedLeft, feedBottom, sz, sz)
+            val btnW = TouchHudLeftControls.CAPSULE_WIDTH
+            val btnH = TouchHudLeftControls.CAPSULE_HEIGHT
+            historyBtnRect.set(feedLeft, feedBottom, btnW, btnH)
             historyToggleBtn.setBounds(historyBtnRect.x, historyBtnRect.y, historyBtnRect.width, historyBtnRect.height)
             historyToggleBtn.isVisible = true
             historyToggleBtn.touchable = Touchable.enabled
-            textLeft = feedLeft + sz + 6f
-            textWidth = (feedWidth - sz - 6f).coerceAtLeast(140f)
+            textLeft = feedLeft + btnW + 8f
+            textWidth = (feedWidth - btnW - 8f).coerceAtLeast(140f)
         } else {
             historyToggleBtn.cancelPress()
             historyToggleBtn.isVisible = false

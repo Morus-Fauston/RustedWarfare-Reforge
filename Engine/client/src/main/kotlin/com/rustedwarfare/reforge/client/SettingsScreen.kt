@@ -201,6 +201,7 @@ class SettingsScreen(
     private val onMoveContentPack: (packId: String, delta: Int) -> Unit = { _, _ -> },
     private val onSetContentPackEnabled: (packId: String, enabled: Boolean) -> Unit = { _, _ -> },
     private val onImportContentPackPath: (rawPath: String) -> Unit = {},
+    private val touchControlsProvider: () -> Boolean = { false },
 ) : Group(), AutoCloseable {
 
     private val glyphLayout = GlyphLayout()
@@ -376,7 +377,36 @@ class SettingsScreen(
         },
     )
 
-    // 3b. VIDEO (`血条显示`: 按需 / 始终, ENG-P024-009)
+    // 3b. VIDEO (`局内 HUD 样式` & `小地图位置`, ADR-023 §6)
+    val hudLayoutDensitySegmented = SegmentedControl(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        options = HudLayoutDensity.entries,
+        initialSelected = settingsStore.effective.effectiveHudLayoutDensity(touchControlsProvider()),
+        labelOf = { it.localizedLabel() },
+        onSelected = { density ->
+            val updated = settingsStore.update { it.copy(hudLayoutDensity = density) }
+            onAudioOrControlsChanged(updated)
+        },
+    )
+
+    val minimapDockSegmented = SegmentedControl(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        options = MinimapDockPosition.entries,
+        initialSelected = settingsStore.effective.effectiveMinimapDockPosition(touchControlsProvider()),
+        labelOf = { it.localizedLabel() },
+        onSelected = { dock ->
+            val updated = settingsStore.update { it.copy(minimapDockPosition = dock) }
+            onAudioOrControlsChanged(updated)
+        },
+    )
+
+    // 3c. VIDEO (`血条显示`: 按需 / 始终, ENG-P024-009)
     val healthBarModeSegmented = SegmentedControl(
         skin = skin,
         themeProvider = themeProvider,
@@ -835,6 +865,8 @@ class SettingsScreen(
         panelShell.addActor(sfxVolumeSlider)
         panelShell.addActor(muteSegmented)
         panelShell.addActor(uiScaleSegmented)
+        panelShell.addActor(hudLayoutDensitySegmented)
+        panelShell.addActor(minimapDockSegmented)
         panelShell.addActor(healthBarModeSegmented)
         panelShell.addActor(showIdleBuilderBadgeSegmented)
         panelShell.addActor(inputControlModeSegmented)
@@ -890,6 +922,8 @@ class SettingsScreen(
         if (packOptionsModal.isOpen) {
             packOptionsModal.syncSelectionsFromStore()
         }
+        hudLayoutDensitySegmented.setOptionsAndSelection(HudLayoutDensity.entries, eff.effectiveHudLayoutDensity(touchControlsProvider()))
+        minimapDockSegmented.setOptionsAndSelection(MinimapDockPosition.entries, eff.effectiveMinimapDockPosition(touchControlsProvider()))
         healthBarModeSegmented.setOptionsAndSelection(HealthBarDisplayMode.entries, eff.healthBarDisplayMode)
         showIdleBuilderBadgeSegmented.setOptionsAndSelection(listOf(false, true), eff.showIdleBuilderBadge)
         inputControlModeSegmented.setOptionsAndSelection(InputControlMode.entries, eff.inputControlMode)
@@ -956,6 +990,8 @@ class SettingsScreen(
             sfxVolumeSlider,
             muteSegmented,
             uiScaleSegmented,
+            hudLayoutDensitySegmented,
+            minimapDockSegmented,
             healthBarModeSegmented,
             showIdleBuilderBadgeSegmented,
             inputControlModeSegmented,
@@ -990,9 +1026,13 @@ class SettingsScreen(
             }
             SettingsCategory.VIDEO -> {
                 uiScaleSegmented.isVisible = true
+                hudLayoutDensitySegmented.isVisible = true
+                minimapDockSegmented.isVisible = true
                 healthBarModeSegmented.isVisible = true
                 showIdleBuilderBadgeSegmented.isVisible = true
                 currentRowSpecs += "settings.uiScale" to uiScaleSegmented
+                currentRowSpecs += "settings.hudDensity" to hudLayoutDensitySegmented
+                currentRowSpecs += "settings.minimapDock" to minimapDockSegmented
                 currentRowSpecs += "settings.healthBarMode" to healthBarModeSegmented
                 currentRowSpecs += "settings.showIdleBuilderBadge" to showIdleBuilderBadgeSegmented
             }
@@ -1132,6 +1172,8 @@ class SettingsScreen(
             }
             SettingsCategory.VIDEO -> {
                 out += DrawnAction("settings-ui-scale", uiScaleSegmented, UiScaleConfirmModal.formatPercent(uiScaleSegmented.selected), enabled = true)
+                out += DrawnAction("settings-hud-density", hudLayoutDensitySegmented, hudLayoutDensitySegmented.selected.localizedLabel(), enabled = true)
+                out += DrawnAction("settings-minimap-dock", minimapDockSegmented, minimapDockSegmented.selected.localizedLabel(), enabled = true)
                 out += DrawnAction("settings-health-bar-mode", healthBarModeSegmented, healthBarModeSegmented.selected.localizedLabel(), enabled = true)
                 out += DrawnAction("settings-show-idle-builder-badge", showIdleBuilderBadgeSegmented, UiStrings.get(if (showIdleBuilderBadgeSegmented.selected) "common.on" else "common.off"), enabled = true)
             }

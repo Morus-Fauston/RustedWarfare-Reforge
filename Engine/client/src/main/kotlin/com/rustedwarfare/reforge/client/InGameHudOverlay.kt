@@ -34,7 +34,12 @@ data class HudOverlayLayout(
     val actionsTopY: Float,
     val actionsMaxHeight: Float,
     val systemBarRect: Rectangle,
+    val minimapDock: MinimapDockPosition = MinimapDockPosition.SIDEBAR_TOP,
+    val compact: Boolean = false,
 ) {
+    val sidebarBodyTop: Float
+        get() = if (minimapDock == MinimapDockPosition.SIDEBAR_LEFT) sidebarTop else minimapRect.y
+
     fun containsSidebarPoint(x: Float, y: Float): Boolean =
         x >= sidebarLeft && x <= sidebarLeft + sidebarWidth && y >= sidebarBottom && y <= sidebarTop
 }
@@ -391,6 +396,8 @@ internal class InGameHudOverlay(
         debugOverlayBottomY: Float? = null,
         showTouchConsoleButton: Boolean = false,
         consoleOpen: Boolean = false,
+        compactLayout: Boolean = false,
+        minimapDock: MinimapDockPosition = MinimapDockPosition.SIDEBAR_TOP,
     ) {
         layoutRecomputeCountForTest++
         stageW = stageWidth.coerceAtLeast(1f)
@@ -417,6 +424,8 @@ internal class InGameHudOverlay(
             snapshot = hudSnapshot,
             externalActionsH = externalActionsH,
             touchControls = touchMode,
+            compact = compactLayout,
+            minimapDock = minimapDock,
         )
 
         if (hudSnapshot == null) {
@@ -463,7 +472,11 @@ internal class InGameHudOverlay(
             systemBarRect = Rectangle(UiTokens.SCREEN_MARGIN, sysY, cx - UiTokens.SCREEN_MARGIN, sysBarH),
         )
         relayoutSpectatorChrome()
-        val maxBadgeRight = layout.sidebarLeft - 8f
+        val maxBadgeRight = if (layout.minimapDock == MinimapDockPosition.SIDEBAR_LEFT) {
+            layout.minimapRect.x - 8f
+        } else {
+            layout.sidebarLeft - 8f
+        }
         var topExtraRightX = cx
         if (hudSnapshot.showIdleBuilderBadge && hudSnapshot.idleBuilderCount > 0 && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
             val badgeW = measureIdleBuilderBadgeWidth(hudSnapshot.idleBuilderCount, lang)
@@ -502,7 +515,7 @@ internal class InGameHudOverlay(
 
         val cardRect = layout.cardRect
         if (touchMode && hudSnapshot.selectionCard != null && cardRect != null && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
-            val clearSz = UiTokens.TOUCH_CLEAR_BTN_SIZE
+            val clearSz = if (compactLayout) UiTokens.TOUCH_CLEAR_BTN_SIZE_COMPACT else UiTokens.TOUCH_CLEAR_BTN_SIZE
             btnTouchClearSelection.setActiveBounds(
                 cardRect.x + cardRect.width - clearSz,
                 cardRect.y + cardRect.height - clearSz,
@@ -513,7 +526,7 @@ internal class InGameHudOverlay(
             btnTouchClearSelection.disable()
         }
 
-        val bodyH = (layout.minimapRect.y - layout.sidebarBottom).coerceAtLeast(0f)
+        val bodyH = (layout.sidebarBodyTop - layout.sidebarBottom).coerceAtLeast(0f)
         if (bodyH > 0f) {
             sidebarBlocker.setBounds(layout.sidebarLeft, layout.sidebarBottom, layout.sidebarWidth, bodyH)
             sidebarBlocker.touchable = Touchable.enabled
@@ -522,12 +535,14 @@ internal class InGameHudOverlay(
         }
         if (hudSnapshot.hasAliveBuilder && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
             val cr = layout.creditsRect
-            val btnSize = UiTokens.globalBuildButtonSize(touchMode)
+            val btnSize = UiTokens.globalBuildButtonSize(touchMode, compactLayout)
+            val hitW = if (compactLayout && touchMode) maxOf(btnSize, 32f) else btnSize
+            val hitH = if (compactLayout && touchMode) cr.height else btnSize
             btnGlobalBuild.setActiveBounds(
-                cr.x + cr.width - UiTokens.SIDEBAR_PAD_H - btnSize,
-                cr.y + (cr.height - btnSize) * 0.5f,
-                btnSize,
-                btnSize,
+                cr.x + cr.width - UiTokens.SIDEBAR_PAD_H - hitW,
+                cr.y + (cr.height - hitH) * 0.5f,
+                hitW,
+                hitH,
             )
         } else {
             btnGlobalBuild.disable()
@@ -536,7 +551,7 @@ internal class InGameHudOverlay(
         val chipsSection = hudSnapshot.typeChips
         val chipsRect = layout.typeChipsRect
         cachedTypeChipRectCount = if (chipsSection != null && chipsRect != null) {
-            HudOverlayLayoutEngine.populateTypeChipRects(chipsRect, chipsSection, cachedTypeChipRects, touchMode)
+            HudOverlayLayoutEngine.populateTypeChipRects(chipsRect, chipsSection, cachedTypeChipRects, touchMode, compactLayout)
         } else 0
         if (chipsSection != null && chipsRect != null && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
             typeChipActors.forEachIndexed { idx, actor ->
@@ -554,14 +569,18 @@ internal class InGameHudOverlay(
         val queueSection = hudSnapshot.queueSection
         val queueRect = layout.queueRect
         if (queueRect != null) {
-            HudOverlayLayoutEngine.populateQueueSlotRects(queueRect, lang, cachedQueueSlotRects, touchMode)
+            HudOverlayLayoutEngine.populateQueueSlotRects(queueRect, lang, cachedQueueSlotRects, touchMode, compactLayout)
         }
         if (queueSection != null && queueRect != null && !hudSnapshot.menuOpen && !hudSnapshot.simPaused && !hudSnapshot.isAllAiSpectator) {
             queueSlotActors.forEachIndexed { idx, actor ->
                 val slot = queueSection.slots.getOrNull(idx)
                 val r = cachedQueueSlotRects.getOrNull(idx)
                 if (slot != null && slot.typeId != null && r != null) {
-                    actor.setActiveBounds(r.x, r.y, r.width, r.height)
+                    if (compactLayout && touchMode) {
+                        actor.setActiveBounds(r.x, queueRect.y, r.width, queueRect.height)
+                    } else {
+                        actor.setActiveBounds(r.x, r.y, r.width, r.height)
+                    }
                 } else {
                     actor.disable()
                 }
@@ -802,6 +821,7 @@ internal class InGameHudOverlay(
             if (HudOverlayLayoutEngine.computePauseCardRect(stageW, stageH).contains(stageX, stageY)) return true
         }
         if (layout.containsSidebarPoint(stageX, stageY)) return true
+        if (layout.minimapRect.contains(stageX, stageY)) return true
         if (layout.systemBarRect.contains(stageX, stageY)) return true
         if (btnIdleBuilders.isVisible &&
             stageX >= btnIdleBuilders.x && stageX <= btnIdleBuilders.x + btnIdleBuilders.width &&
@@ -1307,7 +1327,11 @@ internal class InGameHudOverlay(
             snapshot: HudSnapshot?,
             externalActionsH: Float,
             touchControls: Boolean = false,
-        ): HudOverlayLayout = HudOverlayLayoutEngine.computeLayout(stageW, stageH, minimapWellH, snapshot, externalActionsH, touchControls)
+            compact: Boolean = false,
+            minimapDock: MinimapDockPosition = MinimapDockPosition.SIDEBAR_TOP,
+        ): HudOverlayLayout = HudOverlayLayoutEngine.computeLayout(
+            stageW, stageH, minimapWellH, snapshot, externalActionsH, touchControls, compact, minimapDock,
+        )
 
         internal fun typeChipRowCount(sidebarWidth: Float, badgeCount: Int): Int =
             HudOverlayLayoutEngine.typeChipRowCount(sidebarWidth, badgeCount)

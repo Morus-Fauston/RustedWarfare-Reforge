@@ -427,7 +427,7 @@ object LocalizedMetadata {
     }
 
     private fun readBoundedUtf8(file: Path, maxBytes: Int = 64 * 1024): String? = runCatching {
-        val bytes = Files.newInputStream(file).use { it.readNBytes(maxBytes + 1) }
+        val bytes = Files.newInputStream(file).use { it.readUpToBytes(maxBytes + 1) }
         if (bytes.size > maxBytes) return null
         Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
     }.recoverCatching { err ->

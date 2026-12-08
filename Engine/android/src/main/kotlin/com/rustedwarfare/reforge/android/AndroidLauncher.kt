@@ -66,8 +66,32 @@ class AndroidLauncher : AndroidApplication() {
         inputManager = null
     }
 
+    private fun applyDisplayCutoutEdgeToEdge() {
+        val win = window ?: return
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            val desiredMode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else {
+                android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            val attrs = win.attributes
+            if (attrs.layoutInDisplayCutoutMode != desiredMode) {
+                attrs.layoutInDisplayCutoutMode = desiredMode
+                win.attributes = attrs
+            }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            applyDisplayCutoutEdgeToEdge()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        applyDisplayCutoutEdgeToEdge()
         val canonicalFilesDir = filesDir.canonicalFile
         val runsParent = File(getExternalFilesDir(null) ?: canonicalFilesDir, "runs")
         try {
@@ -76,6 +100,10 @@ class AndroidLauncher : AndroidApplication() {
             val defaultBaseRoot = AndroidDefaultBasePackAssets.install(
                 assets = assets,
                 destinationRoot = File(canonicalFilesDir, "default-base-pack"),
+            )
+            val bundledOriginalRoot = AndroidBundledOriginalVisualsAssets.installIfPresent(
+                assets = assets,
+                destinationRoot = File(canonicalFilesDir, "bundled-original-visuals"),
             )
             val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
             val srcIntent = intent
@@ -91,6 +119,7 @@ class AndroidLauncher : AndroidApplication() {
                 flushEachObservationExtra = srcIntent?.getBooleanExtra(EXTRA_FLUSH_EACH_OBSERVATION, false) == true,
                 openSetupExtra = srcIntent?.getBooleanExtra(EXTRA_OPEN_SETUP, false) == true,
                 useLegacySandboxRootExtra = srcIntent?.getBooleanExtra(EXTRA_USE_LEGACY_SANDBOX_ROOT, false) == true,
+                bundledOriginalVisualsRoot = bundledOriginalRoot,
             )
             evidence = plan.androidEvidence
             plan.androidEvidence?.record("launch") {
