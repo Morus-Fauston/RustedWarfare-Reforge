@@ -41,7 +41,7 @@ class GenerateShowcaseHtmlTest(unittest.TestCase):
             self.assertFalse(receipt["hasOriginalAssets"])
             self.assertEqual(receipt["missingAssets"], [])
             self.assertGreaterEqual(receipt["unitCount"], 112)
-            self.assertEqual(receipt["soundCount"], 30)
+            self.assertEqual(receipt["soundCount"], 36)
             self.assertGreaterEqual(receipt["capsuleUnitCount"], 12)
 
             index_html = (out_dir / "index.html").read_text(encoding="utf-8")
@@ -70,7 +70,7 @@ class GenerateShowcaseHtmlTest(unittest.TestCase):
             self.assertIsNotNone(m, "Embedded showcase-data JSON block must be present and well-formed")
             embedded = json.loads(m.group(1).replace("<\\/", "</"))
             self.assertEqual(embedded["meta"]["unitCount"], receipt["unitCount"])
-            self.assertEqual(embedded["meta"]["soundCount"], 30)
+            self.assertEqual(embedded["meta"]["soundCount"], 36)
             self.assertTrue(embedded["meta"]["publicOnly"])
             self.assertFalse(embedded["meta"]["hasOriginalAssets"])
 
@@ -81,10 +81,10 @@ class GenerateShowcaseHtmlTest(unittest.TestCase):
             ui_slot = json.loads((out_dir / "data" / "ui-showcase.json").read_text(encoding="utf-8"))
 
             self.assertEqual(len(units), receipt["unitCount"])
-            self.assertEqual(len(sounds), 30)
+            self.assertEqual(len(sounds), 36)
             self.assertEqual(sum(1 for s in sounds if s["group"] == "world"), 21)
-            self.assertEqual(sum(1 for s in sounds if s["group"] == "ui"), 9)
-            self.assertEqual(len(ui_slot["linkedUiSounds"]), 9)
+            self.assertEqual(sum(1 for s in sounds if s["group"] == "ui"), 15)
+            self.assertEqual(len(ui_slot["linkedUiSounds"]), 15)
             self.assertEqual(mv_slot["schemaVersion"], 1)
 
             # Spot-check ENG-TEST015-002 calibrated units and arrow-suppression rules
@@ -167,11 +167,14 @@ class GenerateShowcaseHtmlTest(unittest.TestCase):
                 "title": "自定义界面槽",
                 "screens": [{"id": "main-menu", "title": "主菜单", "image": "assets/ui/main.png", "soundIds": ["reforge:events/ui-click"]}],
             }
+            (out_dir / "assets" / "ui").mkdir(parents=True, exist_ok=True)
+            (out_dir / "assets" / "ui" / "main.png").write_bytes(_make_minimal_png(64, 48))
             (data_dir / "movement-showcase.json").write_text(json.dumps(custom_mv, ensure_ascii=False), encoding="utf-8")
             (data_dir / "ui-showcase.json").write_text(json.dumps(custom_ui, ensure_ascii=False), encoding="utf-8")
 
             receipt = gsh.generate_showcase(repo=REPO_ROOT, output_dir=out_dir, public_only=True)
             self.assertEqual(receipt["status"], "ok")
+            self.assertEqual(receipt["missingAssets"], [])
 
             reloaded_mv = json.loads((data_dir / "movement-showcase.json").read_text(encoding="utf-8"))
             reloaded_ui = json.loads((data_dir / "ui-showcase.json").read_text(encoding="utf-8"))
@@ -179,7 +182,13 @@ class GenerateShowcaseHtmlTest(unittest.TestCase):
             self.assertEqual(reloaded_mv["items"][0]["id"], "sample-1")
             self.assertEqual(len(reloaded_ui["screens"]), 1)
             self.assertEqual(reloaded_ui["screens"][0]["id"], "main-menu")
-            self.assertEqual(len(reloaded_ui["linkedUiSounds"]), 9)
+            self.assertEqual(len(reloaded_ui["linkedUiSounds"]), 15)
+
+            # Missing uiSlot.screens[*].image must be detected in missingAssets
+            (out_dir / "assets" / "ui" / "main.png").unlink()
+            broken_receipt = gsh.generate_showcase(repo=REPO_ROOT, output_dir=out_dir, public_only=True)
+            self.assertEqual(broken_receipt["status"], "missing-assets")
+            self.assertIn("assets/ui/main.png", broken_receipt["missingAssets"])
 
     def test_dual_track_with_synthetic_original_assets_directory(self) -> None:
         with tempfile.TemporaryDirectory(prefix="reforge-showcase-dual-") as tmp:

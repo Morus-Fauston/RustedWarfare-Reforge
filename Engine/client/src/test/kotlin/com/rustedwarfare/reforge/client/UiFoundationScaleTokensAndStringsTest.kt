@@ -221,8 +221,9 @@ class UiFoundationScaleTokensAndStringsTest {
         )
         assertEquals(96f / 1.45f, leftCutoutCurved.left, 0.2f)
         assertTrue(leftCutoutCurved.right in 22f..40f, "Expected rounded-corner right inset ~30 ref, got ${leftCutoutCurved.right}")
-        assertTrue(leftCutoutCurved.top in 6f..14f, "Expected mild top corner cushion, got ${leftCutoutCurved.top}")
-        assertTrue(leftCutoutCurved.bottom in 6f..14f, "Expected mild bottom corner cushion, got ${leftCutoutCurved.bottom}")
+        // Option A: rounded corners apply purely horizontal clearance; top/bottom stay 0 unless a physical vertical cutout exists.
+        assertEquals(0f, leftCutoutCurved.top, 1e-4f)
+        assertEquals(0f, leftCutoutCurved.bottom, 1e-4f)
 
         // 3. 180°-rotated right-side cutout is intentionally IGNORED on the right edge (`UI-P006-008`)
         val rotatedStraightRight = DisplaySafeInsets.fromPhysicalPixels(
@@ -240,8 +241,9 @@ class UiFoundationScaleTokensAndStringsTest {
         )
         assertEquals(leftCutoutCurved.right, rotatedCurvedRight.right, 1e-4f)
 
-        // 4. HUD overlay layout insets right content by safeRight while rail background reaches physical stageW
-        val safe = DisplaySafeInsets(left = 48f, right = 28f, top = 10f, bottom = 10f)
+        // 4. HUD overlay layout insets right content by safeRight while rail background reaches physical stageW,
+        //    and top minimap sits 100% flush to physical top edge when safeTop == 0 (landscape phone).
+        val safe = DisplaySafeInsets(left = 48f, right = 28f, top = 0f, bottom = 0f)
         val layout = HudOverlayLayoutEngine.computeLayout(
             stageW = 1200f,
             stageH = 600f,
@@ -257,11 +259,11 @@ class UiFoundationScaleTokensAndStringsTest {
         assertEquals(UiTokens.SIDEBAR_WIDTH + 28f, layout.sidebarTotalWidth, 1e-3f)
         assertEquals(28f, layout.safeRightInset, 1e-3f)
         assertTrue(layout.containsSidebarPoint(1199f, 500f), "Sidebar rail must extend flush to physical right edge")
-        assertEquals(600f - 10f, layout.minimapRect.y + layout.minimapRect.height, 1e-3f)
+        assertEquals(600f, layout.minimapRect.y + layout.minimapRect.height, 1e-3f)
         assertEquals(48f + UiTokens.SCREEN_MARGIN, layout.systemBarRect.x, 1e-3f)
-        assertEquals(600f - 10f - UiTokens.SCREEN_MARGIN, layout.systemBarRect.y + layout.systemBarRect.height, 1e-3f)
+        assertEquals(600f - UiTokens.SCREEN_MARGIN, layout.systemBarRect.y + layout.systemBarRect.height, 1e-3f)
 
-        // 5. Target-mode card avoids safeTop and detached SIDEBAR_LEFT minimap
+        // 5. Target-mode card avoids detached SIDEBAR_LEFT minimap while honoring horizontal safe insets
         val detachedLeft = 1200f - 28f - UiTokens.SIDEBAR_WIDTH - UiTokens.DETACHED_MINIMAP_WIDTH
         val targetCard = HudActionGridLayout.computeTargetModeCardBounds(
             stageWidth = 1200f,
@@ -273,42 +275,7 @@ class UiFoundationScaleTokensAndStringsTest {
             battlefieldRightX = detachedLeft,
         )
         assertTrue(targetCard.x + targetCard.width <= detachedLeft - UiTokens.SCREEN_MARGIN + 0.5f)
-        assertTrue(targetCard.y + targetCard.height <= 600f - safe.top - UiTokens.SCREEN_MARGIN + 0.5f)
-
-        // 6. Out-game top bar & panel shell honor DisplaySafeInsets while preserving exact desktop zero-inset bounds
-        withHeadlessGdx {
-            val skin = com.badlogic.gdx.scenes.scene2d.ui.Skin()
-            val font = com.badlogic.gdx.graphics.g2d.BitmapFont(com.badlogic.gdx.graphics.g2d.BitmapFont.BitmapFontData(), com.badlogic.gdx.graphics.g2d.TextureRegion(), true)
-            val topBar = SubPageTopBar(skin, "skirmish.title", OutGameWidthMode.FULL_INSET, { UiTheme.DEFAULT }, { null }, { font }, {})
-            val shell = OutGamePanelShell(skin, OutGameWidthMode.FULL_INSET, { UiTheme.DEFAULT })
-            topBar.updateBounds(1280f, 720f, DisplaySafeInsets.ZERO)
-            shell.updateShellBounds(1280f, 720f, DisplaySafeInsets.ZERO)
-            assertEquals(24f, topBar.x, 1e-3f)
-            assertEquals(1280f - 48f, topBar.width, 1e-3f)
-            assertEquals(24f, shell.x, 1e-3f)
-            assertEquals(20f, shell.y, 1e-3f)
-
-            topBar.updateBounds(1280f, 720f, safe)
-            shell.updateShellBounds(1280f, 720f, safe)
-            assertEquals(48f + 12f, topBar.x, 1e-3f)
-            assertEquals(1280f - (48f + 12f) - (28f + 12f), topBar.width, 1e-3f)
-            assertEquals(720f - 10f - 12f - 36f, topBar.y, 1e-3f)
-            assertEquals(48f + 12f, shell.x, 1e-3f)
-            assertEquals(20f + 10f, shell.y, 1e-3f)
-            assertEquals(720f - (56f + 10f) - (20f + 10f), shell.height, 1e-3f)
-
-            // MatchLoadingScreen internal re-layout without explicit safeInsets preserves cached safeInsets (`UI-P006-008`)
-            val loadingScreen = MatchLoadingScreen(skin, { UiTheme.DEFAULT }, { null }, { font }, {})
-            loadingScreen.updateLayout(1280f, 720f, safe)
-            assertEquals(48f + 12f, loadingScreen.cancelButton.x, 1e-3f)
-            assertEquals(720f - 10f - 46f, loadingScreen.cancelButton.y, 1e-3f)
-            loadingScreen.updateLayout(1280f, 720f)
-            assertEquals(48f + 12f, loadingScreen.cancelButton.x, 1e-3f)
-            assertEquals(720f - 10f - 46f, loadingScreen.cancelButton.y, 1e-3f)
-            loadingScreen.close()
-            skin.dispose()
-            font.dispose()
-        }
+        assertTrue(targetCard.y + targetCard.height <= 600f - UiTokens.SCREEN_MARGIN + 0.5f)
     }
 
     @Test

@@ -43,7 +43,7 @@ class EngP021006PhaseEightPt3RendezvousTest {
         assertEquals("reforge-core", DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH)
         assertEquals("reforge:core", UserSettings.DEFAULT_BASE_CONTENT_PACK_ID)
         assertEquals(listOf("reforge:core"), UserSettings().enabledContentPacks)
-        assertEquals("v0.8.47-touch", ReforgeVersion.DISPLAY_VERSION)
+        assertEquals("v0.8.48", ReforgeVersion.DISPLAY_VERSION)
         assertEquals("核心基础内容包", LocalizedMetadata.contentPackName("reforge:core", DefaultBaseContentPack.DISPLAY_FALLBACK_NAME, null, UiLanguage.ZH))
         assertEquals("Reforge Core Content Pack", LocalizedMetadata.contentPackName("reforge:core", DefaultBaseContentPack.DISPLAY_FALLBACK_NAME, null, UiLanguage.EN))
 
@@ -171,7 +171,7 @@ class EngP021006PhaseEightPt3RendezvousTest {
                 }
             }
             val extracted = BundledVisualPipeline.extractBaseSounds(reader, sink)
-            assertEquals(30, extracted.sounds.size, "Must bundle all 30 sounds (#1..#21 world + #22..#30 local UI)")
+            assertEquals(36, extracted.sounds.size, "Must bundle all 36 sounds (#1..#21 world + #22..#36 local UI)")
 
             val worldEvents = listOf(
                 "reforge:events/tank-fire",
@@ -198,7 +198,7 @@ class EngP021006PhaseEightPt3RendezvousTest {
             )
             assertEquals(21, worldEvents.size)
             val localEvents = ClientUiSoundCue.entries.map { it.eventId }
-            assertEquals(9, localEvents.size)
+            assertEquals(15, localEvents.size)
             assertTrue((worldEvents.toSet() intersect localEvents.toSet()).isEmpty(), "World and local sound domains must remain strictly disjoint")
 
             val baseLayer = ResourceImageLayer(
@@ -251,7 +251,7 @@ class EngP021006PhaseEightPt3RendezvousTest {
                     assertTrue(router.play(cue), "ClientUiAudioRouter must play local cue $cue")
                 }
             }
-            assertEquals(9, playedLocal)
+            assertEquals(15, playedLocal)
         } finally {
             tmpDir.toFile().deleteRecursively()
         }

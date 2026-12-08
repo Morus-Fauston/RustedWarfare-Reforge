@@ -305,9 +305,9 @@ class SkirmishLobbyScreen(
     private val onConfigMutated: () -> Unit = {},
     private val visualsProvider: () -> PreparedVisualAssets? = { null },
     private val originalDirectoryProvider: () -> Path? = { OutGameMapCatalog.defaultOriginalDirectory },
+    private val soundSink: UiSoundSink = UiSoundSink.NONE,
 ) : Group(), AutoCloseable {
 
-    private var activeSafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
     private val glyphLayout = GlyphLayout()
     private var localErrorNotice: String? = null
 
@@ -318,6 +318,7 @@ class SkirmishLobbyScreen(
         themeProvider = themeProvider,
         fontsProvider = fontsProvider,
         fallbackFontProvider = fallbackFontProvider,
+        soundSink = soundSink,
         onBack = {
             UnifiedDropdown.closeAllOpenDropdowns(stage)
             stage?.unfocusAll()
@@ -339,6 +340,7 @@ class SkirmishLobbyScreen(
         options = SkirmishWinMode.entries,
         initialSelected = lobbyState.winMode,
         labelOf = { it.localizedLabel() },
+        soundSink = soundSink,
         onSelected = { mode ->
             lobbyState.updateWinMode(mode)
             onConfigMutated()
@@ -353,6 +355,7 @@ class SkirmishLobbyScreen(
         options = SkirmishFogMode.entries,
         initialSelected = lobbyState.fogMode,
         labelOf = { it.localizedLabel() },
+        soundSink = soundSink,
         onSelected = { mode ->
             lobbyState.fogMode = mode
             onConfigMutated()
@@ -369,6 +372,7 @@ class SkirmishLobbyScreen(
         initialSelected = lobbyState.startingCredits,
         labelOf = { it.localizedLabel() },
         useMonoFont = true,
+        soundSink = soundSink,
         onSelected = { credits ->
             lobbyState.startingCredits = credits
             onConfigMutated()
@@ -383,6 +387,8 @@ class SkirmishLobbyScreen(
         labelProvider = { UiStrings.get("lobby.moreSettings") },
         variant = OutGameButton.Variant.SECONDARY,
         indicatorDotProvider = { lobbyState.moreRules.hasNonDefault },
+        soundSink = soundSink,
+        clickSound = null,
         onClick = { moreSettingsModal.open() },
     )
 
@@ -394,6 +400,7 @@ class SkirmishLobbyScreen(
         labelProvider = { UiStrings.get("lobby.spectatorToggle") },
         variant = OutGameButton.Variant.SECONDARY,
         indicatorDotProvider = { lobbyState.spectatorMode },
+        soundSink = soundSink,
         onClick = {
             lobbyState.toggleSpectatorMode()
             slotTableView.syncRows(forceRebuild = true)
@@ -410,6 +417,7 @@ class SkirmishLobbyScreen(
         fallbackFontProvider = fallbackFontProvider,
         onStateChanged = { onConfigMutated() },
         isOnlineMultiplayer = false,
+        soundSink = soundSink,
     )
 
     val previewActor = TacticalBattlefieldPreviewActor(
@@ -422,6 +430,7 @@ class SkirmishLobbyScreen(
         maxSpawnsProvider = { lobbyState.availableSpawnCount },
         onSpawnPointClicked = { spawnIdx ->
             if (lobbyState.clickSpawnPointOnPreview(spawnIdx)) {
+                soundSink.play(ClientUiSoundCue.UI_CLICK)
                 slotTableView.syncRows(forceRebuild = false)
                 onConfigMutated()
             }
@@ -437,6 +446,8 @@ class SkirmishLobbyScreen(
         fallbackFontProvider = fallbackFontProvider,
         labelProvider = { UiStrings.get("lobby.selectMap") },
         variant = OutGameButton.Variant.SECONDARY,
+        soundSink = soundSink,
+        clickSound = ClientUiSoundCue.UI_MODAL_OPEN,
         onClick = {
             UnifiedDropdown.closeAllOpenDropdowns(stage)
             stage?.unfocusAll()
@@ -463,6 +474,8 @@ class SkirmishLobbyScreen(
         fallbackFontProvider = fallbackFontProvider,
         labelProvider = { UiStrings.get("common.load") },
         variant = OutGameButton.Variant.SECONDARY,
+        soundSink = soundSink,
+        clickSound = null,
         onClick = { loadTmxFromInput() },
     )
 
@@ -475,11 +488,17 @@ class SkirmishLobbyScreen(
             if (lobbyState.spectatorMode) UiStrings.get("lobby.startSpectate") else UiStrings.get("lobby.startMatch")
         },
         variant = OutGameButton.Variant.PRIMARY,
+        soundSink = soundSink,
+        clickSound = null,
+        disabledClickSound = ClientUiSoundCue.UI_ERROR,
         onClick = {
             UnifiedDropdown.closeAllOpenDropdowns(stage)
             stage?.unfocusAll()
             if (canStartProvider()) {
+                soundSink.play(ClientUiSoundCue.UI_MATCH_START)
                 onStartMatch(lobbyState.buildLaunchConfig())
+            } else {
+                soundSink.play(ClientUiSoundCue.UI_ERROR)
             }
         },
     )
@@ -492,6 +511,7 @@ class SkirmishLobbyScreen(
         fontsProvider = fontsProvider,
         fallbackFontProvider = fallbackFontProvider,
         onRulesUpdated = { onConfigMutated() },
+        soundSink = soundSink,
     )
 
     // Cached layout coordinates inside panelShell
@@ -606,12 +626,17 @@ class SkirmishLobbyScreen(
 
     fun loadTmxFromInput(): Boolean {
         val raw = tmxPathInput.text.trim()
-        if (raw.isEmpty()) return false
+        if (raw.isEmpty()) {
+            soundSink.play(ClientUiSoundCue.UI_ERROR)
+            return false
+        }
         val loaded = onLoadCustomTmxPath(raw)
         return if (loaded != null) {
+            soundSink.play(ClientUiSoundCue.UI_CLICK)
             applySelectedMap(loaded)
             true
         } else {
+            soundSink.play(ClientUiSoundCue.UI_ERROR)
             localErrorNotice = statusMessageProvider()
             onConfigMutated()
             false
@@ -628,15 +653,10 @@ class SkirmishLobbyScreen(
         }
     }
 
-    fun updateLayout(
-        stageWidth: Float,
-        stageHeight: Float,
-        safeInsets: DisplaySafeInsets = activeSafeInsets,
-    ) {
-        activeSafeInsets = safeInsets
+    fun updateLayout(stageWidth: Float, stageHeight: Float) {
         setBounds(0f, 0f, stageWidth, stageHeight)
-        topBar.updateBounds(stageWidth, stageHeight, safeInsets)
-        panelShell.updateShellBounds(stageWidth, stageHeight, safeInsets)
+        topBar.updateBounds(stageWidth, stageHeight)
+        panelShell.updateShellBounds(stageWidth, stageHeight)
         moreSettingsModal.updateModalBounds(stageWidth, stageHeight)
 
         startMatchButton.enabled = canStartProvider()

@@ -34,6 +34,7 @@ class UiScaleConfirmModal(
     private val fallbackFontProvider: () -> BitmapFont,
     private val onConfirmKeep: (confirmedScale: Float) -> Unit,
     private val onRevertScale: (revertedScale: Float) -> Unit,
+    private val soundSink: UiSoundSink = UiSoundSink.NONE,
 ) : Group() {
 
     private val glyphLayout = GlyphLayout()
@@ -63,6 +64,8 @@ class UiScaleConfirmModal(
         fallbackFontProvider = fallbackFontProvider,
         labelProvider = { UiStrings.get("settings.scaleModal.revert") },
         variant = OutGameButton.Variant.SECONDARY,
+        soundSink = soundSink,
+        clickSound = ClientUiSoundCue.UI_MODAL_CLOSE,
         onClick = { revertAndClose() },
     )
 
@@ -73,6 +76,8 @@ class UiScaleConfirmModal(
         fallbackFontProvider = fallbackFontProvider,
         labelProvider = { UiStrings.get("settings.scaleModal.keep") },
         variant = OutGameButton.Variant.PRIMARY,
+        soundSink = soundSink,
+        clickSound = ClientUiSoundCue.UI_MODAL_CLOSE,
         onClick = { confirmKeepAndClose() },
     )
 
@@ -171,6 +176,7 @@ class UiScaleConfirmModal(
     }
 
     fun open(previous: Float, proposed: Float) {
+        val wasOpen = isVisible
         previousScale = previous
         proposedScale = proposed
         remainingSeconds = AUTO_REVERT_SECONDS
@@ -188,6 +194,9 @@ class UiScaleConfirmModal(
             updateModalBounds(width, height)
         }
         toFront()
+        if (!wasOpen) {
+            soundSink.play(ClientUiSoundCue.UI_MODAL_OPEN)
+        }
     }
 
     fun confirmKeepAndClose() {

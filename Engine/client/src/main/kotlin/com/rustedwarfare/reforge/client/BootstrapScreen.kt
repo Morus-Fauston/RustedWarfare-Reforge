@@ -103,9 +103,8 @@ class BootstrapScreen(
         if (rawDisplayInsetsPx == raw) return
         rawDisplayInsetsPx = raw
         val nextSafe = recomputeDisplaySafeInsets()
-        if (presentationReady && nextSafe) {
+        if (presentationReady && nextSafe && inGameScreen.hasSession) {
             inGameScreen.onResize(viewport, battlefieldWidth, battlefieldHeight)
-            outGameShell.invalidate()
             updateHud()
         }
     }
@@ -173,6 +172,12 @@ class BootstrapScreen(
 
     internal val hotspotProfiler = LiveHotspotProfiler()
     internal val outGameShell = OutGameShellModule()
+    internal val uiAudio: ClientUiAudioRouter = ClientUiAudioRouter(
+        soundFactory = soundFactory,
+        effectiveVolumeProvider = { effectiveAudioVolumeMultiplier() },
+        evidence = evidence,
+    )
+    private val outGameSoundSink: UiSoundSink = uiAudio.asSoundSink()
 
     private val viewport = ScreenViewport()
     private val battlefieldCamera = OrthographicCamera()
@@ -214,6 +219,7 @@ class BootstrapScreen(
         override val development: Boolean get() = this@BootstrapScreen.development
         override val evidence: ClientEvidence get() = this@BootstrapScreen.evidence
         override val soundFactory: PlaybackSoundFactory get() = this@BootstrapScreen.soundFactory
+        override val uiAudio: ClientUiAudioRouter get() = this@BootstrapScreen.uiAudio
         override val hotspotProfiler: LiveHotspotProfiler get() = this@BootstrapScreen.hotspotProfiler
         override val hotspotSummaryPath: Path? get() = this@BootstrapScreen.hotspotSummaryPath
         override val isHostPaused: Boolean get() = paused
@@ -477,11 +483,13 @@ class BootstrapScreen(
                 activeGenerationProvider = { launchCoordinator.generation },
                 onOutGameEscapeOrBack = {
                     if (::stage.isInitialized && UnifiedDropdown.closeAllOpenDropdowns(stage)) {
+                        uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
                         outGameShell.invalidate()
                         if (presentationReady) updateHud()
                         true
                     } else {
                         val action = appShell.handleBackKey(requireMainMenuExitConfirm = isAndroidPlatform)
+                        playOutGameBackKeySound(action)
                         if (presentationReady) {
                             outGameShell.invalidate()
                             updateHud()
@@ -510,9 +518,12 @@ class BootstrapScreen(
                             return true
                         }
                         if (::stage.isInitialized && UnifiedDropdown.closeAllOpenDropdowns(stage)) {
+                            uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
                             return true
                         }
-                        return appShell.handleBackKey(requireMainMenuExitConfirm = true) != BackKeyAction.NONE
+                        val action = appShell.handleBackKey(requireMainMenuExitConfirm = true)
+                        playOutGameBackKeySound(action)
+                        return action != BackKeyAction.NONE
                     }
                 },
                 inGameScreen.mapInput,
@@ -629,6 +640,7 @@ class BootstrapScreen(
                     Gdx.app?.exit()
                 }
             },
+            soundSink = outGameSoundSink,
         ).also {
             stage.addActor(it)
             created += { it.close() }
@@ -660,6 +672,7 @@ class BootstrapScreen(
             customTmxErrorProvider = { skirmishMapState.error ?: currentLobbyStatusMessage() },
             visualsProvider = { inGameScreen.activeVisuals ?: visualState?.latestPreparedAssets },
             originalDirectoryProvider = { packSettings.currentOriginalDirectory() },
+            soundSink = outGameSoundSink,
         ).also {
             stage.addActor(it)
             created += { it.close() }
@@ -703,6 +716,7 @@ class BootstrapScreen(
             },
             visualsProvider = { inGameScreen.activeVisuals ?: visualState?.latestPreparedAssets },
             originalDirectoryProvider = { packSettings.currentOriginalDirectory() },
+            soundSink = outGameSoundSink,
         ).also {
             stage.addActor(it)
             created += { it.close() }
@@ -748,6 +762,7 @@ class BootstrapScreen(
             },
             visualsProvider = { inGameScreen.activeVisuals ?: visualState?.latestPreparedAssets },
             originalDirectoryProvider = { packSettings.currentOriginalDirectory() },
+            soundSink = outGameSoundSink,
         ).also {
             stage.addActor(it)
             created += { it.close() }
@@ -760,6 +775,7 @@ class BootstrapScreen(
             onCancelLoading = { launchCoordinator.leaveMatch() },
             visualsProvider = { inGameScreen.activeVisuals ?: visualState?.latestPreparedAssets },
             originalDirectoryProvider = { packSettings.currentOriginalDirectory() },
+            soundSink = outGameSoundSink,
         ).also {
             it.isVisible = false
             stage.addActor(it)
@@ -845,6 +861,7 @@ class BootstrapScreen(
             onImportContentPackPath = { rawPath -> packSettings.importContentPackPath(rawPath) },
             touchControlsProvider = { effectiveTouchControls },
             formFactorProvider = { effectiveDeviceFormFactor },
+            soundSink = outGameSoundSink,
         ).also {
             it.isVisible = false
             stage.addActor(it)
@@ -1078,6 +1095,16 @@ class BootstrapScreen(
     private fun effectiveAudioVolumeMultiplier(): Float {
         val eff = effectiveSettingsStore.effective
         return if (eff.muted) 0f else (eff.masterVolume * eff.sfxVolume).coerceIn(0f, 1f)
+    }
+
+    private fun playOutGameBackKeySound(action: BackKeyAction) {
+        when (action) {
+            BackKeyAction.CLOSED_MODAL,
+            BackKeyAction.POPPED_ROUTE,
+            BackKeyAction.CANCELLED_LOADING -> uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
+            BackKeyAction.PROMPTED_EXIT_CONFIRM -> uiAudio.play(ClientUiSoundCue.UI_MODAL_OPEN)
+            BackKeyAction.NONE, BackKeyAction.EXIT_APP -> Unit
+        }
     }
 
     private fun openInMatchSettings() {
@@ -1476,7 +1503,6 @@ class BootstrapScreen(
             qualifiedFailureMessage = launchCoordinator.qualifiedFailureMessage,
             checkingContentInFlight = launchCoordinator.checkingContentInFlight,
             canStartMatch = launchCoordinator.canStartMatch(),
-            safeInsets = displaySafeInsets,
             deviceFormFactor = effectiveDeviceFormFactor,
         )
         inGameScreen.syncHud(
@@ -1582,6 +1608,12 @@ class BootstrapScreen(
                             testAndSandboxScreen.primaryLaunchButton,
                             testAndSandboxScreen.primaryLaunchButton.enabled,
                         )
+                    }
+                    appShell.currentRoute == OutGameRoute.SETTINGS && settingsScreen.isVisible -> {
+                        for (da in settingsScreen.drawnActions()) {
+                            if (da.button != "left") continue
+                            registerActor(da.actionId, da.actor, da.enabled)
+                        }
                     }
                     else -> registerActor("start-match", outGameShell.startButton, !outGameShell.startButton.isDisabled && launchCoordinator.canStartMatch())
                 }

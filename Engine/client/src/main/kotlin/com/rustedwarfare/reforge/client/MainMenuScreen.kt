@@ -363,6 +363,7 @@ class MainMenuScreen(
     private val onSelectSandbox: () -> Unit,
     private val onSelectSettings: () -> Unit,
     private val onSelectQuit: () -> Unit,
+    private val soundSink: UiSoundSink = UiSoundSink.NONE,
 ) : Group(), AutoCloseable {
     constructor(
         skin: Skin,
@@ -377,6 +378,7 @@ class MainMenuScreen(
         onSelectSandbox: () -> Unit,
         onSelectSettings: () -> Unit,
         onSelectQuit: () -> Unit,
+        soundSink: UiSoundSink = UiSoundSink.NONE,
     ) : this(
         skin = skin,
         appShell = appShell,
@@ -392,9 +394,8 @@ class MainMenuScreen(
         onSelectSandbox = onSelectSandbox,
         onSelectSettings = onSelectSettings,
         onSelectQuit = onSelectQuit,
+        soundSink = soundSink,
     )
-
-    private var activeSafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
 
     val touchPresetOnboardingVisible: Boolean
         get() = touchControlsProvider() && !touchPresetChosenProvider() && !appShell.exitConfirmVisible
@@ -437,11 +438,13 @@ class MainMenuScreen(
     private var confirmOkHovered = false
 
     val confirmCancelActor: Actor = ModalButtonActor(isPrimary = false, labelKey = "mainMenu.quitConfirmCancel") {
+        soundSink.play(ClientUiSoundCue.UI_MODAL_CLOSE)
         appShell.closeModal(AppShell.MODAL_EXIT_CONFIRM)
         syncModalInteractiveState()
     }
 
     val confirmOkActor: Actor = ModalButtonActor(isPrimary = true, labelKey = "mainMenu.quitConfirmOk") {
+        soundSink.play(ClientUiSoundCue.UI_CLICK)
         appShell.confirmExit()
         syncModalInteractiveState()
     }
@@ -479,6 +482,7 @@ class MainMenuScreen(
     fun rowActorForTest(index: Int): Actor = rowActors[index]
 
     fun chooseTouchPreset(preset: TouchControlPreset) {
+        soundSink.play(ClientUiSoundCue.UI_CLICK)
         onChooseTouchPreset(preset)
         syncModalInteractiveState()
     }
@@ -554,6 +558,9 @@ class MainMenuScreen(
 
     fun triggerItem(kind: MenuItemKind) {
         selectedIndex = kind.ordinal
+        soundSink.play(
+            if (kind == MenuItemKind.QUIT && touchControlsProvider()) ClientUiSoundCue.UI_MODAL_OPEN else ClientUiSoundCue.UI_CLICK,
+        )
         when (kind) {
             MenuItemKind.SKIRMISH -> onSelectSkirmish()
             MenuItemKind.SANDBOX -> onSelectSandbox()
@@ -571,6 +578,7 @@ class MainMenuScreen(
         if (appShell.exitConfirmVisible) {
             return when (keycode) {
                 Input.Keys.ENTER -> {
+                    soundSink.play(ClientUiSoundCue.UI_CLICK)
                     appShell.confirmExit()
                     true
                 }
@@ -580,10 +588,12 @@ class MainMenuScreen(
         return when (keycode) {
             Input.Keys.UP, Input.Keys.W -> {
                 selectMenuIndex(selectedIndex - 1)
+                soundSink.play(ClientUiSoundCue.UI_TAB_SWITCH)
                 true
             }
             Input.Keys.DOWN, Input.Keys.S -> {
                 selectMenuIndex(selectedIndex + 1)
+                soundSink.play(ClientUiSoundCue.UI_TAB_SWITCH)
                 true
             }
             Input.Keys.ENTER, Input.Keys.SPACE -> {
@@ -594,20 +604,13 @@ class MainMenuScreen(
         }
     }
 
-    fun updateLayout(
-        stageWidth: Float,
-        stageHeight: Float,
-        safeInsets: DisplaySafeInsets = activeSafeInsets,
-    ) {
-        activeSafeInsets = safeInsets
+    fun updateLayout(stageWidth: Float, stageHeight: Float) {
         setBounds(0f, 0f, stageWidth, stageHeight)
         val compact = (stageHeight / 720f).coerceIn(0.80f, 1f)
-        val baseLeft = if (stageWidth < 1020f) 34f else 44f
-        val leftX = maxOf(baseLeft, safeInsets.left.coerceAtLeast(0f) + 16f)
+        val leftX = if (stageWidth < 1020f) 34f else 44f
         val colWidth = if (stageWidth < 1020f) 332f else 360f
         val rowHeight = (66f * compact).roundToInt().toFloat().coerceIn(52f, 68f)
-        val baseBottom = (46f * compact).roundToInt().toFloat().coerceAtLeast(32f)
-        val menuBottom = maxOf(baseBottom, safeInsets.bottom.coerceAtLeast(0f) + 16f)
+        val menuBottom = (46f * compact).roundToInt().toFloat().coerceAtLeast(32f)
 
         val count = rowActors.size
         for (i in 0 until count) {
@@ -683,16 +686,14 @@ class MainMenuScreen(
         val theme = themeProvider.currentTheme()
         val white = skin.getRegion("white")
         val compact = (height / 720f).coerceIn(0.80f, 1f)
-        val baseRight = if (width < 1020f) 34f else 44f
-        val rightEdge = width - maxOf(baseRight, activeSafeInsets.right.coerceAtLeast(0f) + 16f)
+        val rightEdge = width - (if (width < 1020f) 34f else 44f)
 
         // 1. Top-right frameless project title + right-aligned version
         val heroFont = fontsProvider()?.heroMono ?: fontsProvider()?.subPageTitle ?: fallbackFontProvider()
         val verFont = fontsProvider()?.subHeroMono ?: fontsProvider()?.smallMono ?: fallbackFontProvider()
         val titleText = ReforgeVersion.PROJECT_TITLE
         glyphLayout.setText(heroFont, titleText)
-        val titleTopInset = maxOf((38f * compact).roundToInt().toFloat(), activeSafeInsets.top.coerceAtLeast(0f) + 16f)
-        val titleTopY = height - titleTopInset
+        val titleTopY = height - (38f * compact).roundToInt().toFloat()
         val titleX = rightEdge - glyphLayout.width
         val prevHeroCol = heroFont.color.cpy()
         heroFont.setColor(theme.colors.boneHi.r, theme.colors.boneHi.g, theme.colors.boneHi.b, theme.colors.boneHi.a * parentAlpha)
@@ -711,7 +712,7 @@ class MainMenuScreen(
         val copyFont = fontsProvider()?.small ?: fallbackFontProvider()
         val copyText = ReforgeVersion.COPYRIGHT_NOTICE
         glyphLayout.setText(copyFont, copyText)
-        val copyBottomY = maxOf((30f * compact).roundToInt().toFloat(), activeSafeInsets.bottom.coerceAtLeast(0f) + 16f) + glyphLayout.height
+        val copyBottomY = (30f * compact).roundToInt().toFloat() + glyphLayout.height
         val copyX = rightEdge - glyphLayout.width
         val prevCopyCol = copyFont.color.cpy()
         if (theme.outGame.panelShadow.a > 0.25f) {

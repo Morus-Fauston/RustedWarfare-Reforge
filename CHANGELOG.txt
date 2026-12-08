@@ -1,3 +1,14 @@
+v0.8.48 (2026-12-08 22:47)
+  调整: 将安全区避让收口为纯局内水平圆角与左侧挖孔避让
+  - 横屏圆角不再增加上下额外留白，右侧栏顶置小地图紧贴物理顶边，右侧仍仅避让圆角
+  - 移除主菜单、大厅、选图、设置、沙盒与加载页等局外界面安全区偏移，仅保留局内 HUD 边缘控件避让
+  体验优化: 合入主线全套 CC0 1.0 战术音效与界面交互音效
+  - 同步 36 条开源战场/界面音频与双池隔离 UI 音频路由，修复切入加载时开局提示音被截断问题
+  - 为设置页触控/画面分段开关与首次触控预设引导补齐点击音效，兼容多指滑条与预览节流
+  技术: 同步主线并将版本递增至 v0.8.48，通过客户端、Android 单测与宿主校验、PC 音效测试及音频工具测试
+
+====
+
 v0.8.47-touch (2026-12-08 22:18)
   新增: 落地物理圆角/挖孔安全区自动避让与三端设备形态默认矩阵
   - 自动读取 Android DisplayCutout（API 28+）与四角 RoundedCorner 物理半径（API 31+）换算为逻辑安全边距，战场与背景保持边到边铺满
@@ -59,6 +70,37 @@ v0.8.40-touch (2026-12-07 23:59)
   新增: 引入多指触点所有权分配器 TouchPointerOwnership（双指战场池、第 3+ 指隔离、双指松手 180ms 单击抑制及取消/暂停/缩放/热切全量清零）；在 UserSettingsStore 与设置操作页正交落地 TouchControlPreset（现代触控/经典原版）、单指拖动模式与左侧缩放滑条持久化（新装摇杆默认关闭且兼容旧配置）；主菜单新增仅触控生效且未选择时触发一次的双卡预设引导弹窗（桌面与外接键鼠静默跳过）
   修复: 废除 SandboxInput/HudActionPanel/HudControlGroupBar/InGameHudOverlay/小地图等 6 处触控单指 pointer!=0 硬锁（保留桌面主指针零破坏）并加固摇杆重入保护；清零 BootstrapScreen/MatchLaunchCoordinator/OutGameShellModule/MainMenuScreen 构造期静态 touchControls 残留，全面切至运行时动态 effectiveTouchControls 热同步
   技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.40-touch（Engine/core 与音效资产零改动）；新增 UiP006001TouchOwnershipAndPresetTest（11 项，登记入 platform-basics.json）；通过全量无头 :client:test/:pc:test/:android:testDebugUnitTest、test_public_check.py（31/31）、workspace_layout.py 及独立非作者代码整审复核 APPROVE（0 Blocking）
+
+====
+
+v0.8.44 (2026-12-08 19:55)
+  体验优化: 完成全仓 36 项 CC0 音效 R2 听觉优先精修（16 项升级重混）：释放 tank-fire/cannon-fire/missile-hit 自然开阔战场回荡长尾并换用持续高压电弧 lightning-burst；plasma-fire/heavy-plasma-fire/point-defense-intercept 彻底剥离火药改用纯科幻能量采样，laser-deflect-charge 换用安静平滑能量偏折 fs:560124 去噪去异响；ui-click 改为圆润微触，ui-queue-add/remove 取消高音旋律改为同源偏背景暗色轻按，alert-warning 改用低频指挥室双响告警，ui-modal-open/close 改为与 ui-click 同家族极轻柔两连微触，ui-match-victory/defeat 重制为对称现代军事铜管和弦收束（全 36 份 44100 Hz WAV 总计 1,824,588 字节 = 1.740 MiB）
+  修复: 根治点击「开始对局」瞬间 ui-match-start.wav 被同帧截断缺陷——将 ClientUiAudioRouter 拆分为局外常驻内建池 bundledLoadedByPath 与局内资源包池 matchLoadedByPath，InGameMatchScreen.closeMatchResources() 改为调用 releaseMatchSounds() 仅释放外部包句柄（bindResolvedSounds() 亦不掐断局外内建音轨），releaseLoadedSounds() 保留 Android pause 全量释放语义
+  技术: ReforgeVersion.DISPLAY_VERSION 及两处版本断言升至 v0.8.44；同步 build_cc0_sfx.py、THIRD_PARTY_AUDIO.md（全 36 项 / 43 条唯一 Freesound CC0 1.0 源）、sounds/README.md、PcBaseSoundResources.kt 与 UiP004Phase6BAssetsAndSoundsTest（工程防呆体积上限放宽至 <= 6.0 MiB），并在 UiP005001AudioContractAndWiringTest 补齐 ui-match-start 防截断单测；通过 Engine/core 零改动、Python 6/6（-W error）、主仓 Showcase v0.8.44 刷新（missingAssets=[]）、全量 :client:test/:pc:test、Android 编译/单测/verify_apk.py（36 WAV 完整入包，对 886 份原版受保护资源 0 哈希碰撞）、双根 workspace_layout.py 及独立非作者代码与合规整审 R02 复核 APPROVE（0 Blocking）
+
+====
+
+v0.8.43 (2026-12-08 02:02)
+  体验优化: 完成全仓 CC0 战术音效换装与全域界面音频收口专项（UI-P005）期末双端构建、双轨实窗核验与离线初验展示板实装：实窗验证纯自有默认包轨全链路音频（0 错误）与本机 Steam 原版完整资源包轨（实证局外 ui-match-start 走 bundled-fallback、局内 #25 ui-click/#29 alert-warning 走原版包覆盖、#32 ui-modal-open/#36 ui-match-defeat 事件级回退 reforge:base，退回大厅释放 66 项句柄恢复 bundled-fallback）；抓取 5 张 1280x720 代表界面实窗截图并原地刷新维护者固定初验入口 TestLab/local/showcase/index.html（Tab 2 全 36 音效双轨试听 + Tab 4 五大界面卡片与 #22~#36 全 15 条界面音效完整联动，missingAssets=[]）
+  技术: ReforgeVersion.DISPLAY_VERSION 及两处版本断言升至 v0.8.43；BootstrapScreen.automationStatus() 补齐 OutGameRoute.SETTINGS 路由 uiButtons 暴露；新增 @Tag("gl-visual") 双轨实窗音频与抓图测试 UiP005004GlDualTrackAudioAndShowcaseCaptureTest；固定候选全矩阵通过 Engine/core 零改动、Python 工具单测 6/6（-W error）、Android 编译/单测/verifySandboxHostChecks/verify_apk.py（36 份 44100 Hz WAV 与 THIRD_PARTY_AUDIO.md 完整入包，对 886 份原版受保护资源 0 哈希碰撞）、Windows 便携 .exe 公开打包与中文空格异地真 GL 冒烟（104.99 MiB，0 C 盘泄漏）、public_batch.py --kind pr 7 套件（含 45 份 Python 393 项及全量 JVM/PR 场景）、双根 workspace_layout.py 及独立非作者期末整审首轮 APPROVE（0 Blocking）
+
+====
+
+v0.8.42 (2026-12-08 00:31)
+  体验优化: 完成客户端本地战术指令、全域界面与终局结算 #22~#36 共 15 项微机械 CC0 1.0 分层混音重制：逐条核验 15 份 Freesound CC0 1.0 微动开关/旋钮/金属舱锁/装甲门栓/对讲机/声呐共鸣/工业停机干声（归档私有 evidence/UI-P005-003/raw/），扩展 build_cc0_sfx.py 支持全量 36 项确定性编译（全仓 36 份 44100 Hz 单声道 16-bit PCM WAV 总计 1,106,996 字节 = 1.056 MiB <= 2.0 MiB，peak 0.48~0.90，|mean|<=1e-6，首尾采样全 0），严控 3~5 kHz 齿音并完整拉开拨片轻触/微动点击/排单上下行/舱锁开闭/重闭锁出征/冷峻胜负终局层次感
+  技术: 补齐全量 36 项公开溯源台账 THIRD_PARTY_AUDIO.md（含 36 条唯一 Freesound CC0 1.0 来源）并同步 sounds/README.md、PcBaseSoundResources.kt 36 项哈希及 ReforgeVersion.DISPLAY_VERSION 至 v0.8.42；收紧 UiP004Phase6BAssetsAndSoundsTest 增加 THIRD_PARTY_AUDIO.md 36 项 SHA-256 与 CC0/PD 双向硬门禁；升级 generate_showcase_html.py 与 test_generate_showcase_html.py 支持全 36 音效双轨/扩展单轨与 Tab 4 uiSlot.screens[*].image 存在性校验；通过全 36 项 2x 确定性复现、Python 6/6（-W error）、主仓固定展示板 36 音效刷新（missingAssets=[]）、全量无头 :client:test（830 项）/:pc:test（262 项）、双根 workspace_layout.py 及独立非作者代码/36 项合规与 15/15 原生听觉盲审首轮 APPROVE（0 Blocking）
+
+====
+
+v0.8.41 (2026-12-08 00:08)
+  体验优化: 完成世界战斗与爆炸 #1~#21 全部音效的 CC0 1.0 分层混音换装：逐条在线页核验 21 份 Freesound CC0 1.0 真实物理干声（归档私有 evidence/UI-P005-002/raw/，公开仓零原始大包污染），新建可复现确定性混音管线 Decompile/tools/build_cc0_sfx.py（配单测 test_build_cc0_sfx.py），结合物理瞬态/腔体质感层与干净低频 Sub/谐波层重制全部 21 份 44100 Hz 单声道 16-bit PCM WAV（851,524 字节，peak 0.76~0.90，|mean|<=0.000001，首尾采样全 0），经多轮亲耳听审消除电子滑哨与混浊拖尾
+  技术: 新建公开溯源台账 Engine/client/src/main/resources/sounds/THIRD_PARTY_AUDIO.md（完整登记 #1~#21 全部 CC0 1.0 来源、作者、规范 URL、核验日期、混音构成与 SHA-256），同步 PcBaseSoundResources.kt 哈希并将 ReforgeVersion.DISPLAY_VERSION 升至 v0.8.41；通过 2x 逐字节确定性核验、test_build_cc0_sfx.py（2/2）、全量无头 :client:test（830 项）/:pc:test（262 项）、双根 workspace_layout.py、主仓固定展示板预刷新及独立非作者代码/合规与 21/21 全量原生听觉盲审 APPROVE（0 Blocking）
+
+====
+
+v0.8.40 (2026-12-07 23:41)
+  新增: 扩展客户端本地音效域至 #22~#36（全仓 36 事件，严守 Engine/core 零改动与 ADR-017 双域隔离）：新增 ui-tab-switch/ui-modal-open/ui-modal-close/ui-match-start/ui-match-victory/ui-match-defeat 6 项事件及对应过渡期 44100 Hz 单声道 16-bit PCM WAV 并统一全仓 36 份内建 WAV 至 44100 Hz（pc-original-resources-profile.json 保持 30 条原样）；将 ClientUiAudioRouter 提升至 BootstrapScreen 宿主全生命周期常驻共享并贯通外部包部分覆盖下 #31~#36 逐事件静默回退至 BundledUiSoundCache；完成局外全屏幕/标准控件/三类弹窗与局内菜单/消息历史/观战视角/全局建造面板及 MatchSettlementOverlay 上升沿单次结算音频接线（人类胜/败/淘汰与全 AI 观战中立分流），严格落实现场零 hover 发声、文本输入零发声、音量滑块连续拖拽零发声且松手/离散点击 180ms 节流试听及隐藏桥接/程序化同步零误播三项红线
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.40；新增 UiP005001AudioContractAndWiringTest（登记入 platform-basics.json）与 WeightedSoundPackCompositionTest 外部包回退断言，同步 9 处既有 36 音效 / 44100 Hz 契约测试；通过全量无头 :client:test（830 项）/:pc:test（262 项）及返修复测、双根 workspace_layout.py 与独立非作者代码整审定向复核 APPROVE（0 Blocking）
 
 ====
 

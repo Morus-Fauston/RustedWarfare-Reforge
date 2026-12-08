@@ -39,6 +39,7 @@ class MatchSlotTableView(
     private val fallbackFontProvider: () -> BitmapFont,
     private val onStateChanged: () -> Unit,
     private val isOnlineMultiplayer: Boolean = false,
+    private val soundSink: UiSoundSink = UiSoundSink.NONE,
 ) : Group() {
 
     private val glyphLayout = GlyphLayout()
@@ -50,6 +51,7 @@ class MatchSlotTableView(
         fallbackFontProvider = fallbackFontProvider,
         labelProvider = { UiStrings.get("lobby.ffa") },
         variant = OutGameButton.Variant.SECONDARY,
+        soundSink = soundSink,
         onClick = {
             lobbyState.applyFreeForAllTeams()
             syncRows(forceRebuild = false)
@@ -64,6 +66,7 @@ class MatchSlotTableView(
         fallbackFontProvider = fallbackFontProvider,
         labelProvider = { UiStrings.get("lobby.twoTeams") },
         variant = OutGameButton.Variant.SECONDARY,
+        soundSink = soundSink,
         onClick = {
             lobbyState.applyTwoTeamsSplit()
             syncRows(forceRebuild = false)
@@ -80,6 +83,7 @@ class MatchSlotTableView(
             if (lobbyState.freeSandboxMode) UiStrings.get("lobby.addSandboxSeat") else UiStrings.get("lobby.addAi")
         },
         variant = OutGameButton.Variant.DASHED_ADD,
+        soundSink = soundSink,
         onClick = {
             if (lobbyState.addAiSeat() != null) {
                 syncRows(forceRebuild = true)
@@ -346,6 +350,7 @@ class MatchSlotTableView(
 
                     override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
                         if (pointer == 0 && enabled && x in 0f..width && y in 0f..height) {
+                            soundSink.play(ClientUiSoundCue.UI_CLICK)
                             lobbyState.cycleSeatColor(seatIndex)
                             onStateChanged()
                         }
@@ -397,6 +402,7 @@ class MatchSlotTableView(
                     options = opts,
                     initialSelected = initVal,
                     labelOf = { it.localizedLabel() },
+                    soundSink = soundSink,
                     onSelected = { chosen ->
                         lobbyState.assignSeatAiDifficulty(seatIndex, chosen)
                         onStateChanged()
@@ -420,6 +426,7 @@ class MatchSlotTableView(
                 seat?.let { themeProvider.currentTheme().palettes.teamColor(it.teamIndex) }
             },
             useMonoFont = true,
+            soundSink = soundSink,
             onSelected = { chosenTeam ->
                 lobbyState.assignSeatTeam(seatIndex, chosenTeam)
                 onStateChanged()
@@ -440,6 +447,7 @@ class MatchSlotTableView(
                 seat?.let { themeProvider.currentTheme().palettes.playerColor(it.colorIndex) }
             },
             useMonoFont = true,
+            soundSink = soundSink,
             onSelected = { chosenSpawn ->
                 lobbyState.assignSeatSpawnPoint(seatIndex, chosenSpawn)
                 // Another row's spawn may have swapped! Sync all dropdown values cleanly.
@@ -458,6 +466,8 @@ class MatchSlotTableView(
                     if (isOnlineMultiplayer) UiStrings.get("lobby.action.kick") else UiStrings.get("lobby.action.remove")
                 },
                 variant = OutGameButton.Variant.DANGER,
+                soundSink = soundSink,
+                disabledClickSound = ClientUiSoundCue.UI_ERROR,
                 onClick = {
                     if (lobbyState.removeOrKickSeat(seatIndex)) {
                         syncRows(forceRebuild = true)
@@ -472,6 +482,8 @@ class MatchSlotTableView(
                 fallbackFontProvider = fallbackFontProvider,
                 labelProvider = { UiStrings.get("lobby.action.remove") },
                 variant = OutGameButton.Variant.DANGER,
+                soundSink = soundSink,
+                disabledClickSound = ClientUiSoundCue.UI_ERROR,
                 onClick = {
                     if (lobbyState.removeOrKickSeat(seatIndex)) {
                         syncRows(forceRebuild = true)

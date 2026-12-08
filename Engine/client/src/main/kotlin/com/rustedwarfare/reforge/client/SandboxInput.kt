@@ -2251,14 +2251,14 @@ class SandboxInput(
         if (current.isAllAiSpectator) {
             if (keycode == Input.Keys.GRAVE || keycode == Input.Keys.NUM_0) {
                 if (current.setSpectatorPerspective(null)) {
-                    onAudioCue(ClientUiSoundCue.UI_CLICK)
+                    onAudioCue(ClientUiSoundCue.UI_TAB_SWITCH)
                     changed()
                 }
                 return true
             }
             InGameHotkeyRegistry.controlGroupIndex(keycode)?.let { slotNum ->
                 if (current.setSpectatorPerspectiveBySlot(slotNum - 1)) {
-                    onAudioCue(ClientUiSoundCue.UI_CLICK)
+                    onAudioCue(ClientUiSoundCue.UI_TAB_SWITCH)
                     changed()
                 }
                 return true
@@ -2791,7 +2791,7 @@ class SandboxInput(
         if (globalBuildPanelOpen) {
             globalBuildPanelOpen = false
             modeRevision++
-            onAudioCue(ClientUiSoundCue.UI_CLICK)
+            onAudioCue(ClientUiSoundCue.UI_MODAL_CLOSE)
             changed()
             return true
         }
@@ -2799,7 +2799,7 @@ class SandboxInput(
         if (reconciledState() !== TargetSelectionState.Idle) exitCurrentTargetState()
         globalBuildPanelOpen = true
         modeRevision++
-        onAudioCue(ClientUiSoundCue.UI_CLICK)
+        onAudioCue(ClientUiSoundCue.UI_MODAL_OPEN)
         changed()
         return true
     }

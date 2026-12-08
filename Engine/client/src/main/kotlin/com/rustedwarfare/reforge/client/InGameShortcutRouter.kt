@@ -124,6 +124,7 @@ internal class InGameShortcutRouter(
                 val pt = host.stage.screenToStageCoordinates(Vector2(screenX.toFloat(), screenY.toFloat()))
                 if (host.messageFeedOverlay.hit(pt.x, pt.y, true) == null) {
                     host.messageStreamState.closeHistory()
+                    host.uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
                     host.notifyHudDirty()
                 }
             }
@@ -217,7 +218,7 @@ internal class InGameShortcutRouter(
                         if (host.actorsInitialized) {
                             host.stage.scrollFocus = host.messageFeedOverlay.defaultScrollActor
                         }
-                        host.uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        host.uiAudio.play(ClientUiSoundCue.UI_MODAL_OPEN)
                         host.notifyHudDirty()
                         return true
                     }
@@ -228,6 +229,7 @@ internal class InGameShortcutRouter(
                     }
                     if (host.inMatchSettingsOpen) {
                         if (host.closeOutGameDropdowns()) {
+                            host.uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
                             host.notifyHudDirty()
                             return true
                         }
@@ -236,12 +238,13 @@ internal class InGameShortcutRouter(
                         } else {
                             host.closeInMatchSettings()
                         }
+                        host.uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
                         host.notifyHudDirty()
                         return true
                     }
                     if (host.actorsInitialized && host.settlementOverlay.surrenderConfirmOpen) {
                         host.settlementOverlay.closeSurrenderConfirm()
-                        host.uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        host.uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
                         host.notifyHudDirty()
                         return true
                     }
@@ -256,7 +259,7 @@ internal class InGameShortcutRouter(
                         if (host.stage.scrollFocus === host.settlementOverlay.defaultScrollActor) {
                             host.stage.scrollFocus = null
                         }
-                        host.uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        host.uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
                         host.notifyHudDirty()
                         return true
                     }
@@ -265,13 +268,13 @@ internal class InGameShortcutRouter(
                         if (host.actorsInitialized && host.stage.scrollFocus === host.messageFeedOverlay.defaultScrollActor) {
                             host.stage.scrollFocus = null
                         }
-                        host.uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        host.uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
                         host.notifyHudDirty()
                         return true
                     }
                     if (host.hudMenuOpen) {
                         host.setHudMenuOpen(false)
-                        host.uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        host.uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
                         host.notifyHudDirty()
                         return true
                     }
@@ -293,7 +296,7 @@ internal class InGameShortcutRouter(
                     }
                     if (!hasActiveTargetMode && host.mapInput.globalBuildPanelOpen) {
                         host.mapInput.closeGlobalBuildPanel()
-                        host.uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        host.uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
                         host.notifyHudDirty()
                         return true
                     }
@@ -306,7 +309,7 @@ internal class InGameShortcutRouter(
                     if (!hasActiveTargetMode && (!host.actorsInitialized || host.settlementOverlay.phase != SettlementOverlayPhase.BANNER)) {
                         host.setHudMenuOpen(true)
                         host.cancelInput()
-                        host.uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        host.uiAudio.play(ClientUiSoundCue.UI_MODAL_OPEN)
                         host.notifyHudDirty()
                         return true
                     }

@@ -162,4 +162,36 @@ class WeightedSoundPackCompositionTest {
             prepared.verifyForPublication()
         }
     }
+
+    @Test fun external_pack_overriding_legacy_events_retains_extended_ui_events_31_to_36_from_reforge_base() {
+        ResourceImagePackApplicationFixture().use { fixture ->
+            val backend = fixture.backend()
+            val legacyOverride = pack(fixture, backend, "legacy-ext", """
+                "reforge:events/ui-click":{"candidates":[{"sound":"owned:sounds/legacy-ext-a"}]},
+                "reforge:events/order-move":{"candidates":[{"sound":"owned:sounds/legacy-ext-b"}]}
+            """.trimIndent())
+            val selected = backend.initialSelection.copy(packs = ResourcePackSelection(
+                listOf(legacyOverride.catalogEntry),
+                listOf(legacyOverride.metadata.id.value),
+            ))
+            val prepared = backend.prepare(selected)
+            val sounds = assertNotNull(prepared.resolvedSounds)
+            assertEquals("owned:legacy-ext", sounds.eventProviders[ResourceId.parse("reforge:events/ui-click")])
+            assertEquals("owned:legacy-ext", sounds.eventProviders[ResourceId.parse("reforge:events/order-move")])
+            for (extendedId in listOf(
+                "reforge:events/ui-tab-switch",
+                "reforge:events/ui-modal-open",
+                "reforge:events/ui-modal-close",
+                "reforge:events/ui-match-start",
+                "reforge:events/ui-match-victory",
+                "reforge:events/ui-match-defeat",
+            )) {
+                val id = ResourceId.parse(extendedId)
+                assertEquals("reforge:base", sounds.eventProviders[id], "Extended UI cue $extendedId must fall back to reforge:base")
+                val chosen = assertNotNull(sounds.choose(id, 0L))
+                assertNotNull(sounds.sounds[chosen.sound], "Prepared sound must exist for $extendedId")
+            }
+            prepared.verifyForPublication()
+        }
+    }
 }

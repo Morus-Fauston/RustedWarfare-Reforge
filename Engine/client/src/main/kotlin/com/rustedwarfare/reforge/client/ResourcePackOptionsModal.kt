@@ -32,6 +32,7 @@ class ResourcePackOptionsModal(
     private val optionValuesProvider: (packId: String) -> Map<String, String>,
     private val onSelectOption: (packId: String, optionId: String, value: String) -> Unit,
     private val onResetDefaults: (packId: String) -> Unit,
+    private val soundSink: UiSoundSink = UiSoundSink.NONE,
 ) : Group() {
 
     private sealed class OptionControlSlot(
@@ -121,6 +122,8 @@ class ResourcePackOptionsModal(
         fallbackFontProvider = fallbackFontProvider,
         labelProvider = { UiStrings.get("common.close") },
         variant = OutGameButton.Variant.SECONDARY,
+        soundSink = soundSink,
+        clickSound = ClientUiSoundCue.UI_MODAL_CLOSE,
         onClick = { dismiss() },
     )
 
@@ -131,6 +134,7 @@ class ResourcePackOptionsModal(
         fallbackFontProvider = fallbackFontProvider,
         labelProvider = { UiStrings.get("common.restoreDefault") },
         variant = OutGameButton.Variant.SECONDARY,
+        soundSink = soundSink,
         onClick = {
             val entry = currentEntry ?: return@OutGameButton
             onResetDefaults(entry.id)
@@ -145,6 +149,8 @@ class ResourcePackOptionsModal(
         fallbackFontProvider = fallbackFontProvider,
         labelProvider = { UiStrings.get("common.confirm") },
         variant = OutGameButton.Variant.PRIMARY,
+        soundSink = soundSink,
+        clickSound = ClientUiSoundCue.UI_MODAL_CLOSE,
         onClick = { dismiss() },
     )
 
@@ -158,6 +164,7 @@ class ResourcePackOptionsModal(
                 if (!isOpen || pointer != 0) return false
                 val insideCard = x >= cardX && x <= cardX + cardW && y >= cardY && y <= cardY + cardH
                 if (!insideCard) {
+                    soundSink.play(ClientUiSoundCue.UI_MODAL_CLOSE)
                     dismiss()
                 }
                 return true
@@ -179,6 +186,7 @@ class ResourcePackOptionsModal(
 
     fun open(entry: DualColumnPackEntry, inMatch: Boolean) {
         if (entry.options.isEmpty()) return
+        val wasOpen = isOpen
         UnifiedDropdown.closeAllOpenDropdowns(stage)
         currentEntry = entry
         inMatchMode = inMatch
@@ -191,6 +199,9 @@ class ResourcePackOptionsModal(
         }
         if (width > 0f && height > 0f) {
             updateModalBounds(width, height)
+        }
+        if (!wasOpen) {
+            soundSink.play(ClientUiSoundCue.UI_MODAL_OPEN)
         }
     }
 
@@ -234,6 +245,7 @@ class ResourcePackOptionsModal(
                         options = listOf("false", "true"),
                         initialSelected = initialVal,
                         labelOf = { v -> UiStrings.get(if (v == "true") "common.on" else "common.off") },
+                        soundSink = soundSink,
                         onSelected = { chosen ->
                             onSelectOption(entry.id, opt.id, chosen)
                         },
@@ -250,6 +262,7 @@ class ResourcePackOptionsModal(
                         options = values,
                         initialSelected = initialVal,
                         labelOf = { v -> opt.choices.firstOrNull { it.value == v }?.localizedLabel() ?: v },
+                        soundSink = soundSink,
                         onSelected = { chosen ->
                             onSelectOption(entry.id, opt.id, chosen)
                         },
@@ -268,6 +281,7 @@ class ResourcePackOptionsModal(
                         initialSelected = initialVal,
                         labelOf = { v -> opt.choices.firstOrNull { it.value == v }?.localizedLabel() ?: v },
                         useMonoFont = false,
+                        soundSink = soundSink,
                         onSelected = { chosen ->
                             onSelectOption(entry.id, opt.id, chosen)
                         },

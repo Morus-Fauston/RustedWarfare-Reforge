@@ -203,6 +203,7 @@ class SubPageTopBar(
     private val themeProvider: UiThemeProvider,
     private val fontsProvider: () -> UiFontSet?,
     private val fallbackFontProvider: () -> BitmapFont,
+    private val soundSink: UiSoundSink = UiSoundSink.NONE,
     private val onBack: () -> Unit,
 ) : Group() {
     private val glyphLayout = GlyphLayout()
@@ -253,6 +254,7 @@ class SubPageTopBar(
                 val wasPressed = backPressed
                 backPressed = false
                 if (wasPressed && x in 0f..width && y in 0f..height) {
+                    soundSink.play(ClientUiSoundCue.UI_MODAL_CLOSE)
                     onBack()
                 }
             }
@@ -264,18 +266,12 @@ class SubPageTopBar(
         addActor(backButtonActor)
     }
 
-    fun updateBounds(
-        stageWidth: Float,
-        stageHeight: Float,
-        safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
-    ) {
-        val baseInset = widthMode.horizontalInset(stageWidth)
-        val insetLeft = max(baseInset, safeInsets.left.coerceAtLeast(0f) + 12f)
-        val insetRight = max(baseInset, safeInsets.right.coerceAtLeast(0f) + 12f)
-        val barW = max(120f, stageWidth - insetLeft - insetRight)
+    fun updateBounds(stageWidth: Float, stageHeight: Float) {
+        val inset = widthMode.horizontalInset(stageWidth)
+        val barW = max(120f, stageWidth - inset * 2f)
         val barH = 36f
-        val barY = stageHeight - safeInsets.top.coerceAtLeast(0f) - 12f - barH
-        setBounds(insetLeft, barY, barW, barH)
+        val barY = stageHeight - 12f - barH
+        setBounds(inset, barY, barW, barH)
 
         val font = fontsProvider()?.command ?: fallbackFontProvider()
         glyphLayout.setText(font, UiStrings.get("nav.back"))
@@ -315,19 +311,13 @@ open class OutGamePanelShell(
         setTransform(false)
     }
 
-    fun updateShellBounds(
-        stageWidth: Float,
-        stageHeight: Float,
-        safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
-    ) {
-        val baseInset = widthMode.horizontalInset(stageWidth)
-        val insetLeft = max(baseInset, safeInsets.left.coerceAtLeast(0f) + 12f)
-        val insetRight = max(baseInset, safeInsets.right.coerceAtLeast(0f) + 12f)
-        val shellW = max(200f, stageWidth - insetLeft - insetRight)
-        val topOffset = 56f + safeInsets.top.coerceAtLeast(0f)
-        val bottomOffset = 20f + safeInsets.bottom.coerceAtLeast(0f)
+    fun updateShellBounds(stageWidth: Float, stageHeight: Float) {
+        val inset = widthMode.horizontalInset(stageWidth)
+        val shellW = max(200f, stageWidth - inset * 2f)
+        val topOffset = 56f
+        val bottomOffset = 20f
         val shellH = max(160f, stageHeight - topOffset - bottomOffset)
-        setBounds(insetLeft, bottomOffset, shellW, shellH)
+        setBounds(inset, bottomOffset, shellW, shellH)
     }
 
     override fun draw(batch: Batch, parentAlpha: Float) {

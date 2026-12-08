@@ -78,6 +78,7 @@ class DualColumnPackManagerView(
     private val onOpenPackOptions: (DualColumnPackEntry) -> Unit = {},
     private val onImportPath: (rawPath: String) -> Unit = {},
     private val onExtractOriginalPath: (rawPath: String) -> Unit = {},
+    private val soundSink: UiSoundSink = UiSoundSink.NONE,
 ) : Group(), AutoCloseable {
 
     enum class ArrowDir { UP, DOWN, LEFT, RIGHT }
@@ -130,6 +131,9 @@ class DualColumnPackManagerView(
         fallbackFontProvider = fallbackFontProvider,
         labelProvider = { UiStrings.get("settings.packs.importBtn") },
         variant = OutGameButton.Variant.SECONDARY,
+        soundSink = soundSink,
+        clickSound = null,
+        disabledClickSound = ClientUiSoundCue.UI_ERROR,
         onClick = { triggerImport() },
     )
 
@@ -141,10 +145,16 @@ class DualColumnPackManagerView(
             fallbackFontProvider = fallbackFontProvider,
             labelProvider = { UiStrings.get("settings.packs.extractBtn") },
             variant = OutGameButton.Variant.SECONDARY,
+            soundSink = soundSink,
+            clickSound = null,
+            disabledClickSound = ClientUiSoundCue.UI_ERROR,
             onClick = {
                 val raw = pathInput.text.trim()
                 if (raw.isNotEmpty() && !inMatchMode && !busy) {
+                    soundSink.play(ClientUiSoundCue.UI_CLICK)
                     onExtractOriginalPath(raw)
+                } else {
+                    soundSink.play(ClientUiSoundCue.UI_ERROR)
                 }
             },
         )
@@ -315,7 +325,10 @@ class DualColumnPackManagerView(
     private fun triggerImport() {
         val raw = pathInput.text.trim()
         if (raw.isNotEmpty() && !inMatchMode && !busy) {
+            soundSink.play(ClientUiSoundCue.UI_CLICK)
             onImportPath(raw)
+        } else {
+            soundSink.play(ClientUiSoundCue.UI_ERROR)
         }
     }
 
@@ -629,18 +642,18 @@ class DualColumnPackManagerView(
         } else null
 
         private val upActor: IconSquareButton? = if (inEnabledColumn && !entry.lockedBottom) {
-            IconSquareButton(ArrowDir.UP) { onMovePriority(entry.id, -1) }
+            IconSquareButton(ArrowDir.UP, ClientUiSoundCue.UI_CLICK) { onMovePriority(entry.id, -1) }
         } else null
 
         private val downActor: IconSquareButton? = if (inEnabledColumn && !entry.lockedBottom) {
-            IconSquareButton(ArrowDir.DOWN) { onMovePriority(entry.id, +1) }
+            IconSquareButton(ArrowDir.DOWN, ClientUiSoundCue.UI_CLICK) { onMovePriority(entry.id, +1) }
         } else null
 
         private val transferActor: IconSquareButton? = if (!entry.lockedBottom) {
             if (inEnabledColumn) {
-                IconSquareButton(ArrowDir.RIGHT) { onSetPackEnabled(entry.id, false) }
+                IconSquareButton(ArrowDir.RIGHT, ClientUiSoundCue.UI_QUEUE_REMOVE) { onSetPackEnabled(entry.id, false) }
             } else {
-                IconSquareButton(ArrowDir.LEFT) { onSetPackEnabled(entry.id, true) }
+                IconSquareButton(ArrowDir.LEFT, ClientUiSoundCue.UI_QUEUE_ADD) { onSetPackEnabled(entry.id, true) }
             }
         } else null
 
@@ -791,7 +804,11 @@ class DualColumnPackManagerView(
                 }
 
                 override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-                    if (pointer != 0 || !enabled) return false
+                    if (pointer != 0) return false
+                    if (!enabled) {
+                        soundSink.play(ClientUiSoundCue.UI_ERROR)
+                        return false
+                    }
                     pressed = true
                     return true
                 }
@@ -808,7 +825,10 @@ class DualColumnPackManagerView(
         }
 
         fun triggerClick(): Boolean {
-            if (!enabled) return false
+            if (!enabled) {
+                soundSink.play(ClientUiSoundCue.UI_ERROR)
+                return false
+            }
             onClick()
             return true
         }
@@ -851,6 +871,7 @@ class DualColumnPackManagerView(
 
     private inner class IconSquareButton(
         private val dir: ArrowDir,
+        private val clickCue: ClientUiSoundCue,
         private val onClick: () -> Unit,
     ) : Actor() {
         var enabled: Boolean = true
@@ -869,7 +890,11 @@ class DualColumnPackManagerView(
                 }
 
                 override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-                    if (pointer != 0 || !enabled) return false
+                    if (pointer != 0) return false
+                    if (!enabled) {
+                        soundSink.play(ClientUiSoundCue.UI_ERROR)
+                        return false
+                    }
                     pressed = true
                     return true
                 }
@@ -879,6 +904,7 @@ class DualColumnPackManagerView(
                     val wasPressed = pressed
                     pressed = false
                     if (wasPressed && enabled && x in 0f..width && y in 0f..height) {
+                        soundSink.play(clickCue)
                         onClick()
                     }
                 }
@@ -886,7 +912,11 @@ class DualColumnPackManagerView(
         }
 
         fun triggerClick(): Boolean {
-            if (!enabled) return false
+            if (!enabled) {
+                soundSink.play(ClientUiSoundCue.UI_ERROR)
+                return false
+            }
+            soundSink.play(clickCue)
             onClick()
             return true
         }

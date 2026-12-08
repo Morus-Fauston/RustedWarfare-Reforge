@@ -11,7 +11,7 @@ class NavalBaseSoundTest {
             val event = ResourceId.parse("reforge:events/$name")
             val mapping = assertNotNull(ready.events[event], "Missing owned fallback event: $name")
             val sound = ready.sounds.getValue(mapping.sound)
-            assertTrue(sound.frames > 0 && sound.sampleRate == 22050 && sound.channels == 1)
+            assertTrue(sound.frames > 0 && sound.sampleRate == 44100 && sound.channels == 1)
             assertTrue(Files.isRegularFile(sound.path))
             sound.sha256
         }

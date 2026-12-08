@@ -71,12 +71,14 @@ data class DisplaySafeInsets(
 
         /**
          * Converts physical Android `DisplayCutout` and `RoundedCorner` pixel readings into logical Stage
-         * reference units using active [scale].
+         * reference units using active [scale] for in-game edge controls.
          *
-         * Policy (`UI-P006-008`):
-         * - Left, top, and bottom clear both physical cutouts and rounded corners;
-         * - Right edge clears ONLY physical right rounded corners (intentionally ignores `cutoutRightPx`
-         *   so 180°-rotated right cutouts do not over-compress the right command sidebar).
+         * Policy (Option A / `ADR-023` §6):
+         * - Pure horizontal avoidance for rounded corners (zero vertical corner padding in landscape so
+         *   top/bottom height and right-sidebar top minimap stay 100% flush with zero wasted strip);
+         * - Left edge clears both physical left cutouts and left rounded corners;
+         * - Right edge clears ONLY physical right rounded corners (intentionally ignores `cutoutRightPx`);
+         * - Top/bottom remain `0` unless an actual physical top/bottom display cutout is reported.
          */
         fun fromPhysicalPixels(
             raw: RawDisplayInsetsPx,
@@ -85,28 +87,20 @@ data class DisplaySafeInsets(
         ): DisplaySafeInsets {
             if (scale <= 0f || !scale.isFinite()) return ZERO
             val marginPx = edgeMarginRef.coerceAtLeast(0f) * scale
-            val topCornerR = maxOf(raw.cornerTopLeftRadiusPx, raw.cornerTopRightRadiusPx).coerceAtLeast(0)
-            val bottomCornerR = maxOf(raw.cornerBottomLeftRadiusPx, raw.cornerBottomRightRadiusPx).coerceAtLeast(0)
+            val safeTopPx = raw.cutoutTopPx.coerceAtLeast(0).toFloat()
+            val safeBottomPx = raw.cutoutBottomPx.coerceAtLeast(0).toFloat()
 
-            val topCornerClearPx = if (topCornerR > 0) maxOf(marginPx * 0.75f, topCornerR * 0.14f) else 0f
-            val bottomCornerClearPx = if (bottomCornerR > 0) maxOf(marginPx * 0.75f, bottomCornerR * 0.14f) else 0f
-
-            val safeTopPx = maxOf(raw.cutoutTopPx.coerceAtLeast(0).toFloat(), topCornerClearPx)
-            val safeBottomPx = maxOf(raw.cutoutBottomPx.coerceAtLeast(0).toFloat(), bottomCornerClearPx)
-
-            // Left widgets sit at least `marginPx + safeTopPx/safeBottomPx` from vertical edges.
             val leftCornerClearPx = maxOf(
                 roundedCornerHorizontalClearancePx(raw.cornerTopLeftRadiusPx, safeTopPx + marginPx),
                 roundedCornerHorizontalClearancePx(raw.cornerBottomLeftRadiusPx, safeBottomPx + marginPx),
             )
-            // Right sidebar top/bottom content sits at `safeTopPx` / `safeBottomPx + marginPx`.
             val rightCornerClearPx = maxOf(
-                roundedCornerHorizontalClearancePx(raw.cornerTopRightRadiusPx, safeTopPx),
+                roundedCornerHorizontalClearancePx(raw.cornerTopRightRadiusPx, safeTopPx + marginPx),
                 roundedCornerHorizontalClearancePx(raw.cornerBottomRightRadiusPx, safeBottomPx + marginPx),
             )
 
             val safeLeftPx = maxOf(raw.cutoutLeftPx.coerceAtLeast(0).toFloat(), leftCornerClearPx)
-            // Right edge intentionally ignores raw.cutoutRightPx per UI-P006-008.
+            // Right edge intentionally ignores raw.cutoutRightPx.
             val safeRightPx = rightCornerClearPx
 
             return DisplaySafeInsets(

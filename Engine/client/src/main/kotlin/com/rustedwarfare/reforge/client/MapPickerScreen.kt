@@ -42,9 +42,8 @@ class MapPickerScreen(
     private val customTmxErrorProvider: () -> String? = { null },
     private val visualsProvider: () -> PreparedVisualAssets? = { null },
     private val originalDirectoryProvider: () -> java.nio.file.Path? = { OutGameMapCatalog.defaultOriginalDirectory },
+    private val soundSink: UiSoundSink = UiSoundSink.NONE,
 ) : Group(), AutoCloseable {
-
-    private var activeSafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
 
     var selectedMapId: String = OutGameMapCatalog.defaultEntry().id
         private set
@@ -84,6 +83,7 @@ class MapPickerScreen(
         themeProvider = themeProvider,
         fontsProvider = fontsProvider,
         fallbackFontProvider = fallbackFontProvider,
+        soundSink = soundSink,
         onBack = { cancel() },
     )
 
@@ -103,6 +103,7 @@ class MapPickerScreen(
             if (customTmxExpanded) "$base ▲" else "$base ▼"
         },
         variant = OutGameButton.Variant.SECONDARY,
+        soundSink = soundSink,
         onClick = {
             customTmxExpanded = !customTmxExpanded
             if (!customTmxExpanded) customTmxError = null
@@ -128,6 +129,8 @@ class MapPickerScreen(
         fallbackFontProvider = fallbackFontProvider,
         labelProvider = { UiStrings.get("common.load") },
         variant = OutGameButton.Variant.PRIMARY,
+        soundSink = soundSink,
+        clickSound = null,
         onClick = { loadCustomTmxFromInput() },
     )
 
@@ -159,9 +162,13 @@ class MapPickerScreen(
     fun loadCustomTmxFromInput(): Boolean {
         val loader = onLoadCustomTmxPath ?: return false
         val raw = customTmxPathInput.text.trim()
-        if (raw.isEmpty()) return false
+        if (raw.isEmpty()) {
+            soundSink.play(ClientUiSoundCue.UI_ERROR)
+            return false
+        }
         val loaded = loader.invoke(raw)
         return if (loaded != null) {
+            soundSink.play(ClientUiSoundCue.UI_CLICK)
             customTmxError = null
             selectedMapId = loaded.id
             val cb = selectionCallback
@@ -170,6 +177,7 @@ class MapPickerScreen(
             onNavigateClose()
             true
         } else {
+            soundSink.play(ClientUiSoundCue.UI_ERROR)
             customTmxError = customTmxErrorProvider() ?: UiStrings.get("fallback.unknownReason")
             false
         }
@@ -292,17 +300,12 @@ class MapPickerScreen(
 
     fun visibleEntries(): List<MapPickerEntry> = entries
 
-    fun updateLayout(
-        stageWidth: Float,
-        stageHeight: Float,
-        safeInsets: DisplaySafeInsets = activeSafeInsets,
-    ) {
-        activeSafeInsets = safeInsets
+    fun updateLayout(stageWidth: Float, stageHeight: Float) {
         lastLayoutWidth = stageWidth
         lastLayoutHeight = stageHeight
         setBounds(0f, 0f, stageWidth, stageHeight)
-        topBar.updateBounds(stageWidth, stageHeight, safeInsets)
-        panelShell.updateShellBounds(stageWidth, stageHeight, safeInsets)
+        topBar.updateBounds(stageWidth, stageHeight)
+        panelShell.updateShellBounds(stageWidth, stageHeight)
 
         val theme = themeProvider.currentTheme()
         if (lastAppliedScrollTheme !== theme && scrollPane != null) {
@@ -485,6 +488,7 @@ class MapPickerScreen(
                     val wasPressed = pressed
                     pressed = false
                     if (wasPressed && x in 0f..width && y in 0f..height) {
+                        soundSink.play(ClientUiSoundCue.UI_CLICK)
                         selectMap(entry.id)
                     }
                 }
