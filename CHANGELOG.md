@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.8.52 (2026-12-09 00:44)
+
+### 新增
+
+- **PC 窗口与任务栏多尺寸官方图标**：
+  - 在 `WindowsLauncher.kt`（`demo` 与 `sandbox` 启动配置）中通过 `setWindowIcon` 接入 `16/32/64/128` 多尺寸 classpath PNG 窗口图标组，替换默认窗口占位图标，并补齐资源可解码与配置绑定单元测试。
+- **Windows 绿色便携包双 `.exe` 专属 `.ico` 绑定与 PE 图标检验**：
+  - 升级 [package_portable_windows.py](Decompile/tools/package_portable_windows.py)（由 [一键打包绿色版.bat](Decompile/tools/一键打包绿色版.bat) 自动透传），将 `app-icon.ico` 与带右下角琥珀金 `>_` 徽标的 `app-console.ico` 暂存至 ASCII 临时目录分别绑定至 `jpackage --icon` 与 `console-launcher.properties`（正斜杠路径防转义）；
+  - 内建纯标准库 PE/PE32+ 资源解析检验，确认双 `.exe` 均嵌入完整 7 帧非默认图标且主程序与控制台图标互异。
+
+### 体验优化
+
+- **设置页内置基础包同源矢量徽标换装**：
+  - 升级 `DualColumnPackManagerView` 中内置基础表现包（`reforge:base`）与内置核心玩法包（`reforge:core`）的 `44×44` 默认徽标为同源 `4×4` 超采样斜体 `R` 矢量徽标：`reforge:base` 采用深冷钢底配三色平行左斜条，`reforge:core` 采用深冷钢测绘蓝图网格底配纯琥珀金左斜条，在暗黑、骨白与纯白三套主题下均可清晰区分。
+- **公开门面徽标与离线检阅展示板 `favicon`**：
+  - 根 [README.md](README.md) 题头嵌入公开相对路径官方徽标；
+  - 升级 [generate_showcase_html.py](Decompile/tools/generate_showcase_html.py) 从公开 `app-icon.svg` 自动内联 Base64 SVG `favicon` Data URI。
+
+### 技术
+
+- 补齐窗口图标解码、双包徽标像素分色、PE 资源表解析、Showcase `favicon` 校验及三主题真 GL 截图单测，通过全量客户端/PC 单元测试、打包与展示板 Python 单元测试及套件注册守卫。
+
+---
+
 ## v0.8.51 (2026-12-09 00:22)
 
 ### 新增

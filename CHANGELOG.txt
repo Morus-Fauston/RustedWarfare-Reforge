@@ -1,3 +1,14 @@
+v0.8.52 (2026-12-09 00:44)
+  新增: 接通 PC 窗口多尺寸官方图标与 Windows 绿色便携包双 .exe 专属 .ico 绑定
+  - WindowsLauncher 两条启动分支统一注入 16/32/64/128 多尺寸窗口图标组，替换默认图标
+  - package_portable_windows.py 经 ASCII 临时目录为主程序与控制台 .exe 分别绑定专属 .ico 并内建 PE 7 帧图标校验
+  体验优化: 换装设置页内置双包同源矢量徽标并补齐门面与展示板品牌徽标
+  - DualColumnPackManagerView 升级 reforge:base（三色左斜条）与 reforge:core（测绘蓝图网格底+纯琥珀金左条）超采样徽标
+  - 根 README 题头嵌入公开官方徽标，离线检阅展示板内联 SVG favicon Data URI
+  技术: 补齐窗口图标、PE 解析、双包像素、Showcase favicon 与三主题真 GL 截图测试，通过全量客户端/PC 与工具单测
+
+====
+
 v0.8.51 (2026-12-09 00:22)
   新增: 落地确定性官方应用图标编译管线（Decompile/tools/build_app_icons.py）与三端 26 份公开图标资产
   - 以单一解析几何真源生成客户端 SVG/PNG、Windows 7 帧主图标与带琥珀金 >_ 角标的控制台图标（含两档光学 LOD）

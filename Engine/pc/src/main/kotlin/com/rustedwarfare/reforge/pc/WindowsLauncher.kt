@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.pc
 
+import com.badlogic.gdx.Files as GdxFiles
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration
 import com.rustedwarfare.reforge.client.BootstrapScreen
@@ -18,6 +19,22 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+
+internal object PcWindowIcons {
+    val CLASSPATH_ICON_PATHS: List<String> = listOf(
+        "icons/app-icon-16.png",
+        "icons/app-icon-32.png",
+        "icons/app-icon-64.png",
+        "icons/app-icon-128.png",
+    )
+
+    fun applyTo(config: Lwjgl3ApplicationConfiguration) {
+        config.setWindowIcon(
+            GdxFiles.FileType.Classpath,
+            *CLASSPATH_ICON_PATHS.toTypedArray(),
+        )
+    }
+}
 
 internal object PcCrashLogger {
     const val LATEST_FILE_NAME: String = "crash-latest.log"
@@ -137,6 +154,7 @@ fun main(args: Array<String>) {
             DemoEvidence(output).use { evidence ->
                 val config = Lwjgl3ApplicationConfiguration().apply {
                     setTitle(options.title)
+                    PcWindowIcons.applyTo(this)
                     setWindowedMode(1200, 893)
                     setWindowSizeLimits(900, 670, -1, -1)
                     setForegroundFPS(60); useVsync(true); disableAudio(true)
@@ -159,6 +177,7 @@ fun main(args: Array<String>) {
             val evidence = sink ?: ClientEvidence.NONE
             val config = Lwjgl3ApplicationConfiguration().apply {
                 setTitle(options.title)
+                PcWindowIcons.applyTo(this)
                 if (options.backgroundInput) {
                     setWindowedMode(options.backgroundWidth, options.backgroundHeight)
                     setInitialVisible(false)

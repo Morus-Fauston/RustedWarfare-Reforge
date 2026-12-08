@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="Engine/client/src/main/resources/icons/app-icon-128.png" alt="RustedWarfare-Reforge Official Icon" width="72" height="72">
+</p>
+
 # RustedWarfare-Reforge
 
 > **Independent Kotlin RTS Engine & Client (`v0.8.18` · `1.0 RC` Candidate)**  
