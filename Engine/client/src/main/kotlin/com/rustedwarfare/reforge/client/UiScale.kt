@@ -38,7 +38,8 @@ data class RawDisplayInsetsPx(
 
 /**
  * Logical Stage reference-unit safe-area margins (`ADR-023` §6 / `UI-P006-008`).
- * Battlefield & backdrops stay 100% edge-to-edge; interactive HUD chrome & out-game panels inset cleanly inside these bounds.
+ * Battlefield & backdrops stay 100% edge-to-edge; when opt-in safe-area avoidance is enabled,
+ * in-game HUD edge controls inset cleanly inside these bounds.
  */
 data class DisplaySafeInsets(
     val left: Float = 0f,
@@ -51,7 +52,7 @@ data class DisplaySafeInsets(
     companion object {
         val ZERO: DisplaySafeInsets = DisplaySafeInsets()
         const val MAX_SAFE_LEFT_REF: Float = 120f
-        const val MAX_SAFE_RIGHT_REF: Float = 64f
+        const val MAX_SAFE_RIGHT_REF: Float = 16f
         const val MAX_SAFE_VERTICAL_REF: Float = 48f
 
         /**
@@ -100,12 +101,14 @@ data class DisplaySafeInsets(
             )
 
             val safeLeftPx = maxOf(raw.cutoutLeftPx.coerceAtLeast(0).toFloat(), leftCornerClearPx)
-            // Right edge intentionally ignores raw.cutoutRightPx.
-            val safeRightPx = rightCornerClearPx
+            // Right edge intentionally ignores raw.cutoutRightPx and subtracts the sidebar's built-in
+            // horizontal inner padding (`SIDEBAR_PAD_H`) so enabling safe-area avoidance never creates
+            // a wide dead grey band along the right sidebar edge.
+            val netRightRef = ((rightCornerClearPx / scale) - UiTokens.SIDEBAR_PAD_H).coerceIn(0f, MAX_SAFE_RIGHT_REF)
 
             return DisplaySafeInsets(
                 left = (safeLeftPx / scale).coerceIn(0f, MAX_SAFE_LEFT_REF),
-                right = (safeRightPx / scale).coerceIn(0f, MAX_SAFE_RIGHT_REF),
+                right = netRightRef,
                 top = (safeTopPx / scale).coerceIn(0f, MAX_SAFE_VERTICAL_REF),
                 bottom = (safeBottomPx / scale).coerceIn(0f, MAX_SAFE_VERTICAL_REF),
             )

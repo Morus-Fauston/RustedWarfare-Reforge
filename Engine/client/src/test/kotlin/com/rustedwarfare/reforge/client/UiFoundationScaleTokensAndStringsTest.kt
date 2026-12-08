@@ -204,10 +204,19 @@ class UiFoundationScaleTokensAndStringsTest {
 
     @Test
     fun displaySafeInsetsClearsCornersAndLeftCutoutWhileIgnoringRotatedRightCutout() {
-        // 1. Straight desktop / non-cutout screen produces exact zero insets
+        // 1. Safe-area avoidance defaults to OFF (`false`) and round-trips cleanly via UserSettingsStore
+        assertFalse(UserSettings().displaySafeAreaAvoidance)
+        val roundTripped = UserSettingsStore.parseJson(
+            UserSettingsStore.serializeJson(UserSettings(displaySafeAreaAvoidance = true)).toByteArray(Charsets.UTF_8),
+        )
+        assertTrue(roundTripped.displaySafeAreaAvoidance)
+
+        // Straight desktop / non-cutout screen produces exact zero insets
         assertEquals(DisplaySafeInsets.ZERO, DisplaySafeInsets.fromPhysicalPixels(RawDisplayInsetsPx.ZERO, scale = 1.5f))
 
-        // 2. Curved flagship phone with left punch-hole (96px) + 88px corner radii @ scale 1.45
+        // 2. Curved flagship phone with left punch-hole (96px) + 88px corner radii @ scale 1.45:
+        //    right inset deducts built-in SIDEBAR_PAD_H (10 ref) and caps at MAX_SAFE_RIGHT_REF (16 ref)
+        //    so enabling avoidance never creates a wide grey dead band beside the right sidebar.
         val leftCutoutCurved = DisplaySafeInsets.fromPhysicalPixels(
             RawDisplayInsetsPx(
                 cutoutLeftPx = 96,
@@ -220,10 +229,25 @@ class UiFoundationScaleTokensAndStringsTest {
             scale = 1.45f,
         )
         assertEquals(96f / 1.45f, leftCutoutCurved.left, 0.2f)
-        assertTrue(leftCutoutCurved.right in 22f..40f, "Expected rounded-corner right inset ~30 ref, got ${leftCutoutCurved.right}")
+        assertEquals(DisplaySafeInsets.MAX_SAFE_RIGHT_REF, leftCutoutCurved.right, 1e-4f)
         // Option A: rounded corners apply purely horizontal clearance; top/bottom stay 0 unless a physical vertical cutout exists.
         assertEquals(0f, leftCutoutCurved.top, 1e-4f)
         assertEquals(0f, leftCutoutCurved.bottom, 1e-4f)
+
+        // Mild corner radii fully absorbed by sidebar's own SIDEBAR_PAD_H produce 0 extra right inset
+        val mildCorner = DisplaySafeInsets.fromPhysicalPixels(
+            RawDisplayInsetsPx(cornerTopRightRadiusPx = 44, cornerBottomRightRadiusPx = 44),
+            scale = 1.45f,
+        )
+        assertEquals(0f, mildCorner.right, 1e-4f)
+
+        // Physical vertical cutouts are still honored and capped at MAX_SAFE_VERTICAL_REF
+        val verticalCutout = DisplaySafeInsets.fromPhysicalPixels(
+            RawDisplayInsetsPx(cutoutTopPx = 45, cutoutBottomPx = 120),
+            scale = 1.5f,
+        )
+        assertEquals(30f, verticalCutout.top, 1e-4f)
+        assertEquals(DisplaySafeInsets.MAX_SAFE_VERTICAL_REF, verticalCutout.bottom, 1e-4f)
 
         // 3. 180°-rotated right-side cutout is intentionally IGNORED on the right edge (`UI-P006-008`)
         val rotatedStraightRight = DisplaySafeInsets.fromPhysicalPixels(

@@ -675,6 +675,7 @@ object UiStrings {
         "settings.minimapDock" to "小地图位置",
         "settings.minimapDock.sidebarTop" to "侧栏顶部",
         "settings.minimapDock.sidebarLeft" to "侧栏左侧",
+        "settings.displaySafeAreaAvoidance" to "屏幕安全区避让",
     )
 
     private val tableEn: Map<String, String> = mapOf(
@@ -1316,6 +1317,7 @@ object UiStrings {
         "settings.minimapDock" to "Minimap Position",
         "settings.minimapDock.sidebarTop" to "Sidebar Top",
         "settings.minimapDock.sidebarLeft" to "Sidebar Left",
+        "settings.displaySafeAreaAvoidance" to "Safe-Area Inset",
     )
 
     /** Returns the exact registered translation for [key] in [language], or `null` if unregistered. */

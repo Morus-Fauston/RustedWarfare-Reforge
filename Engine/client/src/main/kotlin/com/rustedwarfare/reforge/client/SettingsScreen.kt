@@ -447,6 +447,22 @@ class SettingsScreen(
         },
     )
 
+    // 3b. VIDEO (`屏幕安全区避让`: 关 / 开, 默认关, ADR-023 §6)
+    val displaySafeAreaAvoidanceSegmented = SegmentedControl(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        options = listOf(false, true),
+        initialSelected = settingsStore.effective.displaySafeAreaAvoidance,
+        labelOf = { on -> UiStrings.get(if (on) "common.on" else "common.off") },
+        soundSink = soundSink,
+        onSelected = { on ->
+            val updated = settingsStore.update { it.copy(displaySafeAreaAvoidance = on) }
+            onAudioOrControlsChanged(updated)
+        },
+    )
+
     // 3c. VIDEO (`血条显示`: 按需 / 始终, ENG-P024-009)
     val healthBarModeSegmented = SegmentedControl(
         skin = skin,
@@ -930,6 +946,7 @@ class SettingsScreen(
         panelShell.addActor(uiScaleSegmented)
         panelShell.addActor(hudLayoutDensitySegmented)
         panelShell.addActor(minimapDockSegmented)
+        panelShell.addActor(displaySafeAreaAvoidanceSegmented)
         panelShell.addActor(healthBarModeSegmented)
         panelShell.addActor(showIdleBuilderBadgeSegmented)
         panelShell.addActor(inputControlModeSegmented)
@@ -988,6 +1005,7 @@ class SettingsScreen(
         val activeFormFactor = formFactorProvider()
         hudLayoutDensitySegmented.setOptionsAndSelection(HudLayoutDensity.entries, eff.effectiveHudLayoutDensity(activeFormFactor))
         minimapDockSegmented.setOptionsAndSelection(MinimapDockPosition.entries, eff.effectiveMinimapDockPosition(activeFormFactor))
+        displaySafeAreaAvoidanceSegmented.setOptionsAndSelection(listOf(false, true), eff.displaySafeAreaAvoidance)
         healthBarModeSegmented.setOptionsAndSelection(HealthBarDisplayMode.entries, eff.healthBarDisplayMode)
         showIdleBuilderBadgeSegmented.setOptionsAndSelection(listOf(false, true), eff.showIdleBuilderBadge)
         inputControlModeSegmented.setOptionsAndSelection(InputControlMode.entries, eff.inputControlMode)
@@ -1060,6 +1078,7 @@ class SettingsScreen(
             uiScaleSegmented,
             hudLayoutDensitySegmented,
             minimapDockSegmented,
+            displaySafeAreaAvoidanceSegmented,
             healthBarModeSegmented,
             showIdleBuilderBadgeSegmented,
             inputControlModeSegmented,
@@ -1096,11 +1115,13 @@ class SettingsScreen(
                 uiScaleSegmented.isVisible = true
                 hudLayoutDensitySegmented.isVisible = true
                 minimapDockSegmented.isVisible = true
+                displaySafeAreaAvoidanceSegmented.isVisible = true
                 healthBarModeSegmented.isVisible = true
                 showIdleBuilderBadgeSegmented.isVisible = true
                 currentRowSpecs += "settings.uiScale" to uiScaleSegmented
                 currentRowSpecs += "settings.hudDensity" to hudLayoutDensitySegmented
                 currentRowSpecs += "settings.minimapDock" to minimapDockSegmented
+                currentRowSpecs += "settings.displaySafeAreaAvoidance" to displaySafeAreaAvoidanceSegmented
                 currentRowSpecs += "settings.healthBarMode" to healthBarModeSegmented
                 currentRowSpecs += "settings.showIdleBuilderBadge" to showIdleBuilderBadgeSegmented
             }
@@ -1242,6 +1263,7 @@ class SettingsScreen(
                 out += DrawnAction("settings-ui-scale", uiScaleSegmented, UiScaleConfirmModal.formatPercent(uiScaleSegmented.selected), enabled = true)
                 out += DrawnAction("settings-hud-density", hudLayoutDensitySegmented, hudLayoutDensitySegmented.selected.localizedLabel(), enabled = true)
                 out += DrawnAction("settings-minimap-dock", minimapDockSegmented, minimapDockSegmented.selected.localizedLabel(), enabled = true)
+                out += DrawnAction("settings-display-safe-area-avoidance", displaySafeAreaAvoidanceSegmented, UiStrings.get(if (displaySafeAreaAvoidanceSegmented.selected) "common.on" else "common.off"), enabled = true)
                 out += DrawnAction("settings-health-bar-mode", healthBarModeSegmented, healthBarModeSegmented.selected.localizedLabel(), enabled = true)
                 out += DrawnAction("settings-show-idle-builder-badge", showIdleBuilderBadgeSegmented, UiStrings.get(if (showIdleBuilderBadgeSegmented.selected) "common.on" else "common.off"), enabled = true)
             }

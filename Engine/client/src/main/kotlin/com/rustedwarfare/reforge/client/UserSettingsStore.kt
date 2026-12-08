@@ -194,6 +194,8 @@ data class UserSettings(
     val hudLayoutDensity: HudLayoutDensity? = null,
     /** Explicit minimap dock override; `null` resolves to `SIDEBAR_TOP` on all platforms (`PHONE`/`TABLET`/`DESKTOP`) (`ADR-023` §6). */
     val minimapDockPosition: MinimapDockPosition? = null,
+    /** Opt-in in-game HUD display cutout / rounded-corner horizontal avoidance (`ADR-023` §6); default `false` for full edge-to-edge layout. */
+    val displaySafeAreaAvoidance: Boolean = false,
     val cameraPanSensitivity: Float = 1.0f,
     val cameraZoomSensitivity: Float = 1.0f,
     val windowEdgeScroll: Boolean = true,
@@ -518,6 +520,7 @@ class UserSettingsStore(
                     s.hudLayoutDensity?.let { add("hudLayoutDensity", it.code) }
                     s.minimapDockPosition?.let { add("minimapDockPosition", it.code) }
                 }
+                .add("displaySafeAreaAvoidance", s.displaySafeAreaAvoidance)
                 .add("cameraPanSensitivity", roundFloat(s.cameraPanSensitivity))
                 .add("cameraZoomSensitivity", roundFloat(s.cameraZoomSensitivity))
                 .add("windowEdgeScroll", s.windowEdgeScroll)
@@ -653,6 +656,7 @@ class UserSettingsStore(
                     require(v.isString) { "Expected string for 'minimapDockPosition'" }
                     MinimapDockPosition.fromCodeOrNull(v.asString())
                 },
+                displaySafeAreaAvoidance = optBoolean("displaySafeAreaAvoidance", false),
                 cameraPanSensitivity = optFloat("cameraPanSensitivity", 1.0f),
                 cameraZoomSensitivity = optFloat("cameraZoomSensitivity", 1.0f),
                 windowEdgeScroll = optBoolean("windowEdgeScroll", true),

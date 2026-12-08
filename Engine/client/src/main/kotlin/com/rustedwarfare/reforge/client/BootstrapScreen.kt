@@ -110,7 +110,11 @@ class BootstrapScreen(
     }
 
     private fun recomputeDisplaySafeInsets(): Boolean {
-        val next = DisplaySafeInsets.fromPhysicalPixels(rawDisplayInsetsPx, uiMetrics.scale)
+        val next = if (effectiveSettingsStore.effective.displaySafeAreaAvoidance) {
+            DisplaySafeInsets.fromPhysicalPixels(rawDisplayInsetsPx, uiMetrics.scale)
+        } else {
+            DisplaySafeInsets.ZERO
+        }
         if (next == displaySafeInsets) return false
         displaySafeInsets = next
         return true
@@ -830,6 +834,7 @@ class BootstrapScreen(
                     mainMenuScreen.syncModalInteractiveState()
                 }
                 outGameShell.invalidate()
+                recomputeDisplaySafeInsets()
                 if (presentationReady) {
                     if (Gdx.graphics != null && Gdx.graphics.width > 0 && Gdx.graphics.height > 0) {
                         resize(Gdx.graphics.width, Gdx.graphics.height)
