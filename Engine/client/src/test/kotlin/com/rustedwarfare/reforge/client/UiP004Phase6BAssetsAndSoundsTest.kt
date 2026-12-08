@@ -396,7 +396,7 @@ class UiP004Phase6BAssetsAndSoundsTest {
             assertTrue(abs(firstSample) <= 4 && abs(lastSample) <= 4, "WAV ${soundDecl.file} endpoints ($firstSample, $lastSample) must converge to 0")
         }
         assertEquals(36, wavShaByFile.size, "All 36 bundled WAVs must have mutually distinct SHA-256 digests")
-        assertTrue(totalWavBytes <= 2L * 1024L * 1024L, "Total bundled WAV size $totalWavBytes must be <= 2.0 MiB")
+        assertTrue(totalWavBytes <= 6L * 1024L * 1024L, "Total bundled WAV size $totalWavBytes must be <= 6.0 MiB")
 
         // Bidirectional provenance gate: THIRD_PARTY_AUDIO.md must register all 36 WAVs with exact SHA-256 & CC0/PD license
         val ledgerText = readResourceBytes("/sounds/THIRD_PARTY_AUDIO.md").toString(Charsets.UTF_8)

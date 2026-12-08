@@ -62,7 +62,8 @@ internal class ClientUiAudioRouter(
     private val randomTicket: (Long) -> Long = { bound -> if (bound <= 1L) 0L else Random.Default.nextLong(bound) },
 ) : AutoCloseable {
     private var resolvedSounds: ResolvedResourceSounds? = null
-    private val loadedByPath = LinkedHashMap<Path, PlaybackSound>()
+    private val matchLoadedByPath = LinkedHashMap<Path, PlaybackSound>()
+    private val bundledLoadedByPath = LinkedHashMap<Path, PlaybackSound>()
     private val fallbackPreparedByCue = LinkedHashMap<ClientUiSoundCue, PreparedResourceSound>()
     private val lastPlayedByGroup = HashMap<String, Long>()
     private val playCounts = LinkedHashMap<ClientUiSoundCue, Int>()
@@ -73,10 +74,10 @@ internal class ClientUiAudioRouter(
     fun playCountForTest(cue: ClientUiSoundCue): Int = playCounts[cue] ?: 0
     fun asSoundSink(): UiSoundSink = UiSoundSink { cue -> play(cue) }
 
-    /** Binds (or refreshes) the active match's resolved resource-pack sound stack. */
+    /** Binds (or refreshes) the active match's resolved resource-pack sound stack without cutting off active out-of-game bundled cues (e.g. `UI_MATCH_START`). */
     fun bindResolvedSounds(resources: ResolvedResourceSounds?) {
         if (closed) return
-        closeLoadedSoundsOnly()
+        closeMatchLoadedSoundsOnly()
         resolvedSounds = resources
         if (!canLoadBackend()) return
         if (resources != null) {
@@ -85,23 +86,23 @@ internal class ClientUiAudioRouter(
                 if (event != null && event.totalWeight > 0L) {
                     for (cand in event.candidates) {
                         val prep = resources.sounds[cand.sound] ?: continue
-                        if (prep.path !in loadedByPath) {
-                            runCatching { soundFactory.load(prep) }.onSuccess { loadedByPath[prep.path] = it }
+                        if (prep.path !in matchLoadedByPath) {
+                            runCatching { soundFactory.load(prep) }.onSuccess { matchLoadedByPath[prep.path] = it }
                         }
                     }
                 } else {
                     ensureFallbackBundledPrepared()
                     val fallback = fallbackPreparedByCue[cue] ?: continue
-                    if (fallback.path !in loadedByPath) {
-                        runCatching { soundFactory.load(fallback) }.onSuccess { loadedByPath[fallback.path] = it }
+                    if (fallback.path !in bundledLoadedByPath) {
+                        runCatching { soundFactory.load(fallback) }.onSuccess { bundledLoadedByPath[fallback.path] = it }
                     }
                 }
             }
         } else {
             ensureFallbackBundledPrepared()
             for ((_, prep) in fallbackPreparedByCue) {
-                if (prep.path !in loadedByPath) {
-                    runCatching { soundFactory.load(prep) }.onSuccess { loadedByPath[prep.path] = it }
+                if (prep.path !in bundledLoadedByPath) {
+                    runCatching { soundFactory.load(prep) }.onSuccess { bundledLoadedByPath[prep.path] = it }
                 }
             }
         }
@@ -126,9 +127,10 @@ internal class ClientUiAudioRouter(
 
         val (prepared, sourceKind) = choosePreparedSoundWithSource(cue) ?: return false
         if (!canLoadBackend()) return false
-        val soundObj = loadedByPath[prepared.path] ?: runCatching { soundFactory.load(prepared) }
+        val targetPool = if (sourceKind == "bundled-fallback") bundledLoadedByPath else matchLoadedByPath
+        val soundObj = targetPool[prepared.path] ?: runCatching { soundFactory.load(prepared) }
             .getOrNull()
-            ?.also { loadedByPath[prepared.path] = it }
+            ?.also { targetPool[prepared.path] = it }
             ?: return false
 
         val finalVolume = (cue.defaultVolume * gain).coerceIn(0f, 1f)
@@ -180,27 +182,45 @@ internal class ClientUiAudioRouter(
         fallbackPreparedByCue.putAll(extracted)
     }
 
-    private fun closeLoadedSoundsOnly() {
-        for (snd in loadedByPath.values) {
+    private fun closeMatchLoadedSoundsOnly() {
+        for (snd in matchLoadedByPath.values) {
             runCatching { snd.stop() }
             runCatching { snd.close() }
         }
-        loadedByPath.clear()
+        matchLoadedByPath.clear()
+    }
+
+    private fun closeAllLoadedSounds() {
+        closeMatchLoadedSoundsOnly()
+        for (snd in bundledLoadedByPath.values) {
+            runCatching { snd.stop() }
+            runCatching { snd.close() }
+        }
+        bundledLoadedByPath.clear()
     }
 
     /**
-     * Releases loaded `PlaybackSound` handles on match exit or Android `pause()` without permanently
+     * Releases only match-scoped resource-pack sound handles on match exit or new-match launch,
+     * preserving active out-of-game bundled cues (such as `UI_MATCH_START`) so they never get cut off mid-playback.
+     */
+    fun releaseMatchSounds() {
+        closeMatchLoadedSoundsOnly()
+        resolvedSounds = null
+    }
+
+    /**
+     * Releases all loaded `PlaybackSound` handles on Android `pause()` without permanently
      * closing this router, so subsequent matches or `resume()` (`bindResolvedSounds`) continue playing.
      */
     fun releaseLoadedSounds() {
-        closeLoadedSoundsOnly()
+        closeAllLoadedSounds()
         resolvedSounds = null
     }
 
     override fun close() {
         if (closed) return
         closed = true
-        closeLoadedSoundsOnly()
+        closeAllLoadedSounds()
         resolvedSounds = null
     }
 

@@ -2,7 +2,7 @@
 """Deterministic CC0 layered sound-effect builder for RustedWarfare-Reforge (UI-P005).
 
 Combines verified CC0 1.0 / Public Domain physical dry recordings (archived privately under
-`.scratch/.../evidence/UI-P005-002/raw` and `evidence/UI-P005-003/raw`) with clean
+`.scratch/.../evidence/UI-P005-002/raw`, `evidence/UI-P005-003/raw`, and `evidence/UI-P005-R2/raw`) with clean
 procedural sub-bass / harmonic / transient layers into canonical 44100 Hz mono 16-bit PCM WAVs
 meeting all UI-P005 §3.3 acoustic and binary invariants:
   - 44-byte canonical RIFF/WAVE header (PCM16, 1 channel, 44100 Hz, zero extra chunks)
@@ -33,7 +33,7 @@ PEAK_MIN = 0.35
 PEAK_MAX = 0.92
 MEAN_MAX = 0.002
 ENDPOINT_MAX = 4
-MAX_TOTAL_BYTES = 2 * 1024 * 1024
+MAX_TOTAL_BYTES = 6 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -54,9 +54,9 @@ class CueSpec:
 # Formal UI-P005 §3.1(1) world combat & explosion specifications (#1 ~ #21)
 WORLD_CUE_SPECS: Tuple[CueSpec, ...] = (
     CueSpec(
-        1, "reforge:events/tank-fire", "tank-fire.wav", "world", 200, 280, 0.85, 2.0, 12.0,
+        1, "reforge:events/tank-fire", "tank-fire.wav", "world", 750, 1800, 0.86, 2.0, 22.0,
         ("fs:127845", "fs:441373"),
-        "Tank cannon muzzle blast (fs:127845 + fs:441373 onset transient) + 180->58 Hz clean chest sub",
+        "Full tank cannon blast with natural open-field reverberant tail (fs:127845 + fs:441373 onset) + 175->52 Hz chest sub",
     ),
     CueSpec(
         2, "reforge:events/naval-main-fire", "naval-main-fire.wav", "world", 380, 520, 0.88, 2.5, 14.0,
@@ -79,9 +79,9 @@ WORLD_CUE_SPECS: Tuple[CueSpec, ...] = (
         "Sharp flash transient (fs:609587) + seismic impact & thunder collapse (fs:366088 + fs:760509) + 90->26 Hz sub dive",
     ),
     CueSpec(
-        6, "reforge:events/cannon-fire", "cannon-fire.wav", "world", 260, 360, 0.84, 2.0, 12.0,
-        ("fs:441373", "fs:127845"),
-        "Long-barrel howitzer bore blast (fs:441373 pitched 0.88x) + metallic breech recoil (fs:127845) + 155->52 Hz sub",
+        6, "reforge:events/cannon-fire", "cannon-fire.wav", "world", 950, 2100, 0.86, 2.0, 26.0,
+        ("fs:448002", "fs:441373"),
+        "Long-barrel heavy howitzer blast with full valley echo tail (fs:448002 pitched 0.90x + fs:441373 bore punch) + 145->46 Hz sub",
     ),
     CueSpec(
         7, "reforge:events/gun-fire", "gun-fire.wav", "world", 65, 95, 0.78, 2.0, 7.0,
@@ -104,34 +104,34 @@ WORLD_CUE_SPECS: Tuple[CueSpec, ...] = (
         "Hollow flak airburst puff (LPF fs:441373 + 160->68 Hz thud) + crisp shrapnel scatter (fs:609587 pitched 1.18x)",
     ),
     CueSpec(
-        11, "reforge:events/missile-hit", "missile-hit.wav", "world", 180, 250, 0.84, 2.0, 11.0,
+        11, "reforge:events/missile-hit", "missile-hit.wav", "world", 550, 1050, 0.85, 2.0, 20.0,
         ("fs:609587", "fs:182429"),
-        "Compact HEAT warhead detonation (fs:609587 + fs:182429) + 190->58 Hz armor impact punch",
+        "Full meaty warhead impact & rolling blast tail (fs:609587 + fs:182429) + 180->50 Hz impact sub",
     ),
     CueSpec(
-        12, "reforge:events/plasma-fire", "plasma-fire.wav", "world", 150, 210, 0.78, 2.0, 10.0,
-        ("fs:752035", "fs:189630"),
-        "Focused EM plasma pulse (fs:752035 pitched 1.22x) + HV ionization snap (fs:189630) + smooth resonant decay",
+        12, "reforge:events/plasma-fire", "plasma-fire.wav", "world", 420, 1050, 0.80, 2.0, 18.0,
+        ("fs:194312", "fs:214990"),
+        "Pure sci-fi plasma/laser pulse blast with ionized descending energy tail (fs:194312 + fs:214990, zero gunpowder)",
     ),
     CueSpec(
-        13, "reforge:events/heavy-plasma-fire", "heavy-plasma-fire.wav", "world", 230, 320, 0.84, 2.5, 12.0,
-        ("fs:752035", "fs:151243"),
-        "Deep magnetic plasma discharge (fs:752035 pitched 0.84x + fs:151243 beam blast) + 240->52 Hz containment sub",
+        13, "reforge:events/heavy-plasma-fire", "heavy-plasma-fire.wav", "world", 380, 750, 0.84, 2.5, 16.0,
+        ("fs:500546", "fs:646831", "fs:214990"),
+        "Heavy magnetic-containment plasma cannon discharge (fs:500546 + fs:646831 force-field resonance + pitched fs:214990 beam)",
     ),
     CueSpec(
-        14, "reforge:events/lightning-burst", "lightning-burst.wav", "world", 210, 300, 0.82, 2.0, 12.0,
-        ("fs:189630", "fs:512471"),
-        "Real 2-12 kHz HV arc snap (double-layered fs:189630) + crackling zap texture (fs:512471) + 150->54 Hz EM thump",
+        14, "reforge:events/lightning-burst", "lightning-burst.wav", "world", 580, 1050, 0.83, 2.0, 18.0,
+        ("fs:160421", "fs:396240", "fs:189630"),
+        "Sustained high-voltage electrical arc crackle (fs:160421 + fs:396240 welding sparks + fs:189630 snap onset)",
     ),
     CueSpec(
-        15, "reforge:events/laser-deflect-charge", "laser-deflect-charge.wav", "world", 180, 240, 0.76, 3.0, 10.0,
-        ("fs:351807", "fs:151243"),
-        "Compact upward capacitor charge (time-compressed fs:351807 + fs:151243 shimmer) + clean harmonic pair",
+        15, "reforge:events/laser-deflect-charge", "laser-deflect-charge.wav", "world", 180, 380, 0.56, 5.0, 20.0,
+        ("fs:560124", "fs:702771"),
+        "Clean calm energy shield deflection pulse (tightened fs:560124 + subtle soft fs:702771 shimmer, zero weird pitch bend)",
     ),
     CueSpec(
-        16, "reforge:events/point-defense-intercept", "point-defense-intercept.wav", "world", 140, 220, 0.80, 2.0, 10.0,
-        ("fs:189630", "fs:609587"),
-        "Sharp PD laser intercept snap (fs:189630 pitched 1.22x + fast chirp) + mid-air warhead neutralization pop (fs:609587)",
+        16, "reforge:events/point-defense-intercept", "point-defense-intercept.wav", "world", 90, 180, 0.72, 2.0, 10.0,
+        ("fs:414888", "fs:214990"),
+        "Pure crisp high-frequency point-defense laser snip (fs:414888 + high-band fs:214990 energy zap, zero explosive grit)",
     ),
     CueSpec(
         17, "reforge:events/unit-explode", "unit-explode.wav", "world", 420, 600, 0.86, 2.0, 14.0,
@@ -178,19 +178,19 @@ UI_CUE_SPECS: Tuple[CueSpec, ...] = (
         "Metallic detent click (fs:778444) + pitch-varied Cobra radio lock chirp B (fs:701326 pitched 0.89x)",
     ),
     CueSpec(
-        25, "reforge:events/ui-click", "ui-click.wav", "ui", 30, 48, 0.58, 2.0, 6.0,
-        ("fs:456032", "fs:278205"),
-        "Precision micro-switch click (fs:456032 softened 3.5-5kHz) + subtle warm chassis body (fs:278205)",
+        25, "reforge:events/ui-click", "ui-click.wav", "ui", 50, 115, 0.54, 2.0, 10.0,
+        ("fs:528561", "fs:478197"),
+        "Smooth rounded tactical terminal click (fs:528561 + subtle warm damped body fs:478197, zero harsh plastic spike)",
     ),
     CueSpec(
-        26, "reforge:events/ui-queue-add", "ui-queue-add.wav", "ui", 55, 80, 0.64, 2.0, 8.0,
-        ("fs:278205", "fs:321906"),
-        "Micro-mechanical snap-in (fs:278205) + soft upward fifth confirmation cue (fs:321906 + warm D5->A5)",
+        26, "reforge:events/ui-queue-add", "ui-queue-add.wav", "ui", 40, 80, 0.50, 2.0, 8.0,
+        ("fs:456032", "fs:528561"),
+        "Clean background-recessed soft tactile queue add (low-passed fs:456032 + subtle warm fs:528561, zero synth glide)",
     ),
     CueSpec(
-        27, "reforge:events/ui-queue-remove", "ui-queue-remove.wav", "ui", 55, 80, 0.62, 2.0, 8.0,
-        ("fs:778444", "fs:481789"),
-        "Metallic detent release (fs:778444 + fs:481789) + soft downward fifth cancel tone (F#5->B4)",
+        27, "reforge:events/ui-queue-remove", "ui-queue-remove.wav", "ui", 38, 75, 0.46, 2.0, 8.0,
+        ("fs:456032", "fs:478197"),
+        "Paired darker background queue cancel (softly down-pitched fs:456032 + muted fs:478197, zero synth glide)",
     ),
     CueSpec(
         28, "reforge:events/ui-error", "ui-error.wav", "ui", 130, 185, 0.70, 2.0, 10.0,
@@ -198,9 +198,9 @@ UI_CUE_SPECS: Tuple[CueSpec, ...] = (
         "Restrained low dual-thud mechanical block (double-tapped LPF fs:669142 + fs:815493) + muted 205/162 Hz low pulse",
     ),
     CueSpec(
-        29, "reforge:events/alert-warning", "alert-warning.wav", "ui", 300, 420, 0.80, 3.0, 12.0,
-        ("fs:612722", "fs:736851"),
-        "Tactical radio squelch onset (fs:612722) + metallic sonar accent (fs:736851) + dual-pulse 620/930 Hz radar alert",
+        29, "reforge:events/alert-warning", "alert-warning.wav", "ui", 320, 720, 0.78, 4.0, 18.0,
+        ("fs:582912",),
+        "Command-bridge low authoritative tactical dual-pulse warning (fs:582912 low alarm, urgent yet non-piercing)",
     ),
     CueSpec(
         30, "reforge:events/ui-message", "ui-message.wav", "ui", 90, 135, 0.62, 2.0, 10.0,
@@ -213,14 +213,14 @@ UI_CUE_SPECS: Tuple[CueSpec, ...] = (
         "Ultra-light precision rotary/toggle micro-tick (fs:622060 LPF 4.6kHz, softer & shorter than ui-click)",
     ),
     CueSpec(
-        32, "reforge:events/ui-modal-open", "ui-modal-open.wav", "ui", 62, 95, 0.64, 2.0, 9.0,
-        ("fs:481789", "fs:278205"),
-        "Precision metallic hatch unlock slide (fs:481789 pitched 1.15x + fs:278205) + light upward panel resonance",
+        32, "reforge:events/ui-modal-open", "ui-modal-open.wav", "ui", 65, 120, 0.52, 2.0, 10.0,
+        ("fs:622060", "fs:528561"),
+        "Clean soft two-step tactile panel open (subtle fs:622060 lead-in + rounded fs:528561 landing, zero whoosh/glide)",
     ),
     CueSpec(
-        33, "reforge:events/ui-modal-close", "ui-modal-close.wav", "ui", 58, 90, 0.60, 2.0, 9.0,
-        ("fs:815493", "fs:481789"),
-        "Solid tactical panel latch shut (fs:815493 pitched 1.18x + fs:481789) + damped downward close thud",
+        33, "reforge:events/ui-modal-close", "ui-modal-close.wav", "ui", 60, 115, 0.48, 2.0, 10.0,
+        ("fs:528561", "fs:622060"),
+        "Mirrored soft two-step panel close (warmer down-pitched fs:528561 + quiet damped fs:622060 tuck, zero reversal)",
     ),
     CueSpec(
         34, "reforge:events/ui-match-start", "ui-match-start.wav", "ui", 240, 330, 0.78, 2.5, 12.0,
@@ -228,14 +228,14 @@ UI_CUE_SPECS: Tuple[CueSpec, ...] = (
         "Heavy armored bolt lock (fs:734641 + fs:815493) + tactical radio ready confirm (fs:321906) + chest lock sub",
     ),
     CueSpec(
-        35, "reforge:events/ui-match-victory", "ui-match-victory.wav", "ui", 560, 760, 0.82, 3.0, 15.0,
-        ("fs:736851", "fs:815493"),
-        "Austere modern military metallic sonar triumph resonance (fs:736851 + fs:815493 latch) + restrained D4/A4/D5 shimmer",
+        35, "reforge:events/ui-match-victory", "ui-match-victory.wav", "ui", 1200, 2500, 0.84, 8.0, 35.0,
+        ("fs:336725",),
+        "Austere modern military triumphant major brass horn chord resolution (fs:336725 trimmed cleanly with warm clarity)",
     ),
     CueSpec(
-        36, "reforge:events/ui-match-defeat", "ui-match-defeat.wav", "ui", 560, 760, 0.80, 3.0, 15.0,
-        ("fs:207321", "fs:443465"),
-        "Industrial reactor spin-down (fs:207321 pitched 2.15x) + tactical terminal power-off (fs:443465) + 165->44 Hz drop",
+        36, "reforge:events/ui-match-defeat", "ui-match-defeat.wav", "ui", 1200, 2600, 0.82, 10.0, 40.0,
+        ("fs:725204", "fs:501030"),
+        "Somber low military brass defeat impact & fading dark battle horn tail (fs:725204 + fs:501030, symmetrical with #35)",
     ),
 )
 
@@ -547,18 +547,21 @@ def _buf(dur_ms: float) -> np.ndarray:
 
 
 def build_tank_fire(bank: RawSampleBank) -> np.ndarray:
-    dur = 250.0
+    dur = 1480.0
     out = _buf(dur)
-    # Layer A: Tank cannon shockwave & breech blast
-    a = highpass(slice_ms(bank.get("fs:127845"), 2.0, dur, rate=1.0), 105.0)
-    a = peaking_eq(a, 2400.0, 2.5, 1.0) * exp_decay(len(a), 115.0)
-    # Layer B: Punchy front muzzle crack
-    b = highpass(slice_ms(bank.get("fs:441373"), 0.0, 145.0, rate=1.05), 220.0) * exp_decay(int(round(145.0 * SAMPLE_RATE / 1000.0)), 52.0)
-    # Layer C: Clean 180 -> 58 Hz chest sub punch
-    c = synth_pitch_drop(190.0, 180.0, 58.0, 62.0, 68.0, harm2=0.14)
-    place(out, a, 0.0, 0.85)
-    place(out, b, 0.0, 0.55)
-    place(out, c, 0.0, 0.62)
+    # Layer A: Full authentic tank cannon shockwave + natural open-field decaying echo tail
+    a = highpass(slice_ms(bank.get("fs:127845"), 2.0, dur, rate=1.0), 48.0)
+    a = peaking_eq(a, 2200.0, 2.0, 1.0)
+    # Gentle tail taper only near the end so open-field reverb breathes naturally
+    t_ms = np.arange(len(a), dtype=np.float64) * (1000.0 / SAMPLE_RATE)
+    a = a * np.where(t_ms > 920.0, np.exp(-(t_ms - 920.0) / 360.0), 1.0)
+    # Layer B: Punchy front muzzle crack transient
+    b = highpass(slice_ms(bank.get("fs:441373"), 0.0, 260.0, rate=1.02), 180.0) * exp_decay(int(round(260.0 * SAMPLE_RATE / 1000.0)), 90.0)
+    # Layer C: Clean 175 -> 52 Hz chest sub punch
+    c = synth_pitch_drop(280.0, 175.0, 52.0, 95.0, 115.0, harm2=0.14)
+    place(out, a, 0.0, 0.94)
+    place(out, b, 0.0, 0.48)
+    place(out, c, 0.0, 0.56)
     return out
 
 
@@ -632,17 +635,19 @@ def build_nuke_explode(bank: RawSampleBank) -> np.ndarray:
 
 
 def build_cannon_fire(bank: RawSampleBank) -> np.ndarray:
-    dur = 310.0
+    dur = 1750.0
     out = _buf(dur)
-    # Layer A: Long-barrel howitzer bore pressure blast
-    a = highpass(slice_ms(bank.get("fs:441373"), 0.0, dur, rate=0.88), 85.0) * exp_decay(len(out), 150.0)
-    # Layer B: Metallic breech recoil & barrel ring
-    b = bandpass(slice_ms(bank.get("fs:127845"), 28.0, 270.0, rate=1.06), 340.0, 5200.0) * exp_decay(int(round(270.0 * SAMPLE_RATE / 1000.0)), 110.0)
-    # Layer C: Bore pressure 155 -> 52 Hz sub
-    c = synth_pitch_drop(235.0, 155.0, 52.0, 82.0, 88.0, harm2=0.16)
-    place(out, a, 0.0, 0.86)
-    place(out, b, 8.0, 0.50)
-    place(out, c, 0.0, 0.65)
+    # Layer A: Long-barrel heavy artillery cannon with full reverberant valley echo tail
+    a = highpass(slice_ms(bank.get("fs:448002"), 135.0, dur, rate=0.90), 42.0)
+    t_ms = np.arange(len(a), dtype=np.float64) * (1000.0 / SAMPLE_RATE)
+    a = a * np.where(t_ms > 1050.0, np.exp(-(t_ms - 1050.0) / 420.0), 1.0)
+    # Layer B: Sharp long-barrel bore pressure crack at onset
+    b = highpass(slice_ms(bank.get("fs:441373"), 0.0, 380.0, rate=0.86), 110.0) * exp_decay(int(round(380.0 * SAMPLE_RATE / 1000.0)), 145.0)
+    # Layer C: Deep bore pressure 145 -> 46 Hz sub
+    c = synth_pitch_drop(360.0, 145.0, 46.0, 125.0, 145.0, harm2=0.16)
+    place(out, a, 0.0, 0.92)
+    place(out, b, 0.0, 0.62)
+    place(out, c, 0.0, 0.60)
     return out
 
 
@@ -707,98 +712,102 @@ def build_flak_cannon_fire(bank: RawSampleBank) -> np.ndarray:
 
 
 def build_missile_hit(bank: RawSampleBank) -> np.ndarray:
-    dur = 220.0
+    dur = 860.0
     out = _buf(dur)
-    # Layer A: Compact HEAT warhead blast + sharp shatter
-    a = highpass(slice_ms(bank.get("fs:609587"), 0.0, dur, rate=1.06), 140.0) * exp_decay(len(out), 92.0)
-    # Layer B: Real ordnance explosion body
-    b = bandpass(slice_ms(bank.get("fs:182429"), 15.0, 195.0, rate=1.18), 160.0, 5600.0) * exp_decay(int(round(195.0 * SAMPLE_RATE / 1000.0)), 80.0)
-    # Layer C: 190 -> 58 Hz armor impact impulse
-    c = synth_pitch_drop(140.0, 190.0, 58.0, 44.0, 50.0, harm2=0.15)
-    place(out, a, 0.0, 0.84)
-    place(out, b, 0.0, 0.56)
-    place(out, c, 0.0, 0.62)
+    # Layer A: Full meaty warhead blast with natural rolling decay tail
+    a = highpass(slice_ms(bank.get("fs:609587"), 0.0, dur, rate=0.98), 52.0)
+    t_ms = np.arange(len(a), dtype=np.float64) * (1000.0 / SAMPLE_RATE)
+    a = a * np.where(t_ms > 460.0, np.exp(-(t_ms - 460.0) / 230.0), 1.0)
+    # Layer B: Real ordnance explosion rumble body
+    b = bandpass(slice_ms(bank.get("fs:182429"), 8.0, 780.0, rate=1.04), 80.0, 4800.0) * exp_decay(int(round(780.0 * SAMPLE_RATE / 1000.0)), 320.0)
+    # Layer C: 180 -> 50 Hz solid armor impact sub
+    c = synth_pitch_drop(280.0, 180.0, 50.0, 95.0, 110.0, harm2=0.15)
+    place(out, a, 0.0, 0.90)
+    place(out, b, 0.0, 0.54)
+    place(out, c, 0.0, 0.58)
     return out
 
 
 def build_plasma_fire(bank: RawSampleBank) -> np.ndarray:
-    dur = 185.0
+    dur = 780.0
     out = _buf(dur)
-    # Layer A: Focused electromagnetic pulse body (clean, tight, military)
-    a = bandpass(slice_ms(bank.get("fs:752035"), 155.0, dur, rate=1.22), 180.0, 6200.0) * exp_decay(len(out), 72.0)
-    # Layer B: Real HV spark ionization crackle at onset + crisp beam edge
-    b = bandpass(slice_ms(bank.get("fs:189630"), 18.0, 90.0, rate=1.18), 1400.0, 7400.0) * exp_decay(int(round(90.0 * SAMPLE_RATE / 1000.0)), 28.0)
-    # Layer C: Restrained warm energy core pulse (no arcade pew)
-    c = synth_pitch_drop(140.0, 460.0, 140.0, 38.0, 48.0, harm2=0.14, attack_ms=2.0)
-    place(out, a, 0.0, 0.84)
-    place(out, b, 0.0, 0.48)
-    place(out, c, 0.0, 0.34)
+    # Layer A: Pure sci-fi laser/plasma cannon shot with rich descending ionized energy tail (zero gunpowder)
+    a = bandpass(slice_ms(bank.get("fs:194312"), 0.0, dur, rate=1.08), 140.0, 9200.0)
+    t_ms = np.arange(len(a), dtype=np.float64) * (1000.0 / SAMPLE_RATE)
+    a = a * np.where(t_ms > 320.0, np.exp(-(t_ms - 320.0) / 230.0), 1.0)
+    # Layer B: Crisp Star-Wars-style sci-fi plasma bolt onset from fs:214990 (2nd crisp bolt at 2200ms)
+    b = bandpass(slice_ms(bank.get("fs:214990"), 2200.0, 260.0, rate=1.05), 260.0, 8800.0) * exp_decay(int(round(260.0 * SAMPLE_RATE / 1000.0)), 95.0)
+    # Layer C: Smooth descending ionized plasma core sweep (1150 -> 195 Hz)
+    c = synth_pitch_drop(260.0, 1150.0, 195.0, 62.0, 88.0, harm2=0.18, attack_ms=2.0)
+    place(out, a, 0.0, 0.88)
+    place(out, b, 0.0, 0.56)
+    place(out, c, 0.0, 0.28)
     return out
 
 
 def build_heavy_plasma_fire(bank: RawSampleBank) -> np.ndarray:
-    dur = 275.0
+    dur = 580.0
     out = _buf(dur)
-    # Layer A: Deep magnetic plasma jet discharge
-    a = bandpass(slice_ms(bank.get("fs:752035"), 145.0, dur, rate=0.84), 80.0, 5200.0) * exp_decay(len(out), 130.0)
-    # Layer B: High-energy beam blast burst from fs:151243 (4490ms peak)
-    b = bandpass(slice_ms(bank.get("fs:151243"), 4490.0, 250.0, rate=1.05), 240.0, 5800.0) * exp_decay(int(round(250.0 * SAMPLE_RATE / 1000.0)), 110.0)
-    # Layer C: Deep magnetic containment 240 -> 52 Hz drop
-    c = synth_pitch_drop(220.0, 240.0, 52.0, 80.0, 88.0, harm2=0.18)
-    place(out, a, 0.0, 0.80)
-    place(out, b, 0.0, 0.56)
-    place(out, c, 0.0, 0.62)
+    # Layer A: Heavy sci-fi laser cannon discharge core (fs:500546 main energy beam body, clearly energy not kinetic)
+    a = bandpass(slice_ms(bank.get("fs:500546"), 720.0, dur, rate=0.92), 110.0, 7800.0) * exp_decay(len(out), 290.0)
+    # Layer B: Deep pitched sci-fi plasma bolt onset (fs:214990 pitched down 0.64x for heavy energy thump)
+    b = bandpass(slice_ms(bank.get("fs:214990"), 2200.0, 380.0, rate=0.64), 120.0, 6400.0) * exp_decay(int(round(380.0 * SAMPLE_RATE / 1000.0)), 145.0)
+    # Layer C: Sci-fi magnetic force-field impact resonance (fs:646831)
+    c = bandpass(slice_ms(bank.get("fs:646831"), 0.0, 520.0, rate=1.18), 140.0, 5200.0) * exp_decay(int(round(520.0 * SAMPLE_RATE / 1000.0)), 190.0)
+    # Layer D: Heavy magnetic containment plasma sweep (680 -> 95 Hz) with resonant harmonic
+    d = synth_pitch_drop(340.0, 680.0, 95.0, 92.0, 125.0, harm2=0.22, attack_ms=3.0)
+    place(out, a, 0.0, 0.72)
+    place(out, b, 0.0, 0.82)
+    place(out, c, 0.0, 0.48)
+    place(out, d, 0.0, 0.42)
     return out
 
 
 def build_lightning_burst(bank: RawSampleBank) -> np.ndarray:
-    dur = 255.0
+    dur = 840.0
     out = _buf(dur)
-    # Layer A: Real 2-12 kHz HV bug-zapper spark (primary + staggered micro-arc)
-    s1 = bandpass(slice_ms(bank.get("fs:189630"), 16.0, 150.0, rate=1.0), 1400.0, 11500.0) * exp_decay(int(round(150.0 * SAMPLE_RATE / 1000.0)), 52.0)
-    s2 = bandpass(slice_ms(bank.get("fs:189630"), 16.0, 140.0, rate=0.86), 1200.0, 9800.0) * exp_decay(int(round(140.0 * SAMPLE_RATE / 1000.0)), 58.0)
-    # Layer B: Electric arc zap crackle body
-    b = bandpass(slice_ms(bank.get("fs:512471"), 6.0, 220.0, rate=1.02), 750.0, 9200.0) * exp_decay(int(round(220.0 * SAMPLE_RATE / 1000.0)), 96.0)
-    # Layer C: Short electromagnetic grounding sub thump
-    c = synth_pitch_drop(125.0, 155.0, 54.0, 42.0, 46.0, harm2=0.12)
-    place(out, s1, 0.0, 0.85)
-    place(out, s2, 34.0, 0.52)
-    place(out, b, 4.0, 0.64)
-    place(out, c, 0.0, 0.54)
+    # Layer A: Real sustained high-voltage electrical shock/arc crackle (fs:160421)
+    a = bandpass(slice_ms(bank.get("fs:160421"), 18.0, dur, rate=1.0), 280.0, 11000.0)
+    t_ms = np.arange(len(a), dtype=np.float64) * (1000.0 / SAMPLE_RATE)
+    a = a * np.where(t_ms > 420.0, np.exp(-(t_ms - 420.0) / 210.0), 1.0)
+    # Layer B: Real welding electric sparks sizzling arc tail (fs:396240)
+    b = bandpass(slice_ms(bank.get("fs:396240"), 140.0, 780.0, rate=1.08), 1200.0, 11500.0) * exp_decay(int(round(780.0 * SAMPLE_RATE / 1000.0)), 320.0)
+    # Layer C: Razor-sharp HV spark onset crack (fs:189630) + brief electromagnetic grounding thump
+    s = bandpass(slice_ms(bank.get("fs:189630"), 16.0, 145.0, rate=1.0), 1400.0, 11500.0) * exp_decay(int(round(145.0 * SAMPLE_RATE / 1000.0)), 50.0)
+    sub = synth_pitch_drop(160.0, 160.0, 52.0, 55.0, 60.0, harm2=0.14)
+    place(out, a, 0.0, 0.88)
+    place(out, b, 20.0, 0.52)
+    place(out, s, 0.0, 0.68)
+    place(out, sub, 0.0, 0.44)
     return out
 
 
 def build_laser_deflect_charge(bank: RawSampleBank) -> np.ndarray:
-    dur = 210.0
+    dur = 310.0
     out = _buf(dur)
-    # Layer A: Restrained crystalline energy turbine ramp from fs:151243 (natural rate, zero slide-whistle)
-    a = bandpass(slice_ms(bank.get("fs:151243"), 3850.0, dur, rate=1.35), 650.0, 5800.0)
-    # Layer B: Subtle capacitor texture from fs:351807 (mild rate 1.6x, low-mid filtered)
-    b = bandpass(slice_ms(bank.get("fs:351807"), 120.0, dur, rate=1.60), 340.0, 3200.0)
-    # Layer C: Crisp subtle fifth-interval crystalline lattice lock-in + micro spark tick
-    c1 = synth_pitch_rise(dur, 440.0, 587.0, harm2=0.10, attack_ms=16.0, release_ms=34.0)
-    c2 = synth_pitch_rise(dur, 660.0, 880.0, harm2=0.06, attack_ms=24.0, release_ms=34.0)
-    place(out, a, 0.0, 0.78)
-    place(out, b, 0.0, 0.44)
-    place(out, c1, 0.0, 0.24)
-    place(out, c2, 0.0, 0.16)
+    # Layer A: Clean, non-invasive sci-fi energy deflection sweep (fs:560124 onset at 115ms, accelerated 2.25x for crisp RTS pacing)
+    a = bandpass(slice_ms(bank.get("fs:560124"), 115.0, dur, rate=2.25), 140.0, 5600.0)
+    t_ms = np.arange(len(a), dtype=np.float64) * (1000.0 / SAMPLE_RATE)
+    a = a * np.where(t_ms > 190.0, np.exp(-(t_ms - 190.0) / 65.0), 1.0)
+    # Layer B: Subtle smooth force-field shimmer underneath (fs:702771 softened, zero harshness, zero sine wobble)
+    b = bandpass(slice_ms(bank.get("fs:702771"), 260.0, dur, rate=1.15), 240.0, 3200.0) * exp_decay(len(out), 110.0)
+    place(out, a, 0.0, 0.94)
+    place(out, b, 0.0, 0.22)
     return out
 
 
 def build_point_defense_intercept(bank: RawSampleBank) -> np.ndarray:
-    dur = 175.0
+    dur = 130.0
     out = _buf(dur)
-    # Layer A: Razor-sharp real HV spark intercept snap (no arcade laser pew!)
-    a = bandpass(slice_ms(bank.get("fs:189630"), 16.0, 95.0, rate=1.22), 1200.0, 9000.0) * exp_decay(int(round(95.0 * SAMPLE_RATE / 1000.0)), 28.0)
-    # Layer B: Ultra-tight 22ms focused energy beam click
-    beam = synth_pitch_drop(26.0, 2100.0, 760.0, 12.0, 10.0, harm2=0.08, attack_ms=1.0)
-    # Layer C: Staggered +28ms mid-air warhead neutralization pop & shock snap
-    pop = bandpass(slice_ms(bank.get("fs:609587"), 0.0, 142.0, rate=1.32), 420.0, 6200.0) * exp_decay(int(round(142.0 * SAMPLE_RATE / 1000.0)), 48.0)
-    thump = synth_pitch_drop(88.0, 195.0, 72.0, 28.0, 30.0, harm2=0.10)
-    place(out, a, 0.0, 0.86)
-    place(out, beam, 0.0, 0.20)
-    place(out, pop, 28.0, 0.82)
-    place(out, thump, 28.0, 0.46)
+    # Layer A: Pure ultra-crisp sci-fi laser snip (fs:414888, zero explosion grit)
+    a = bandpass(slice_ms(bank.get("fs:414888"), 0.0, 110.0, rate=1.08), 420.0, 9600.0) * exp_decay(int(round(110.0 * SAMPLE_RATE / 1000.0)), 44.0)
+    # Layer B: High-band laser beam deflection zap from fs:214990 (pitched 1.48x for tight point-defense feel)
+    b = bandpass(slice_ms(bank.get("fs:214990"), 2200.0, 120.0, rate=1.48), 900.0, 10200.0) * exp_decay(int(round(120.0 * SAMPLE_RATE / 1000.0)), 42.0)
+    # Layer C: Clean rapid laser intercept chirp (2400 -> 620 Hz)
+    c = synth_pitch_drop(68.0, 2400.0, 620.0, 20.0, 24.0, harm2=0.10, attack_ms=1.5)
+    place(out, a, 0.0, 0.76)
+    place(out, b, 0.0, 0.68)
+    place(out, c, 0.0, 0.28)
     return out
 
 
@@ -958,42 +967,35 @@ def build_order_attack_alt(bank: RawSampleBank) -> np.ndarray:
 
 
 def build_ui_click(bank: RawSampleBank) -> np.ndarray:
-    dur = 38.0
+    dur = 78.0
     out = _buf(dur)
-    # Crisp micro-switch click with gentle 3.5-5 kHz de-harshing for marathon clicking comfort
-    a = bandpass(slice_ms(bank.get("fs:456032"), 178.0, dur, rate=1.02), 220.0, 5200.0)
-    a = peaking_eq(a, 4000.0, -3.5, 1.2) * exp_decay(len(out), 15.0)
-    b = bandpass(slice_ms(bank.get("fs:278205"), 28.0, 30.0, rate=1.12), 180.0, 2600.0) * exp_decay(int(round(30.0 * SAMPLE_RATE / 1000.0)), 12.0)
+    # Smooth, rounded tactical terminal click (fs:528561 softened + warm low body fs:478197)
+    a = bandpass(slice_ms(bank.get("fs:528561"), 0.0, dur, rate=0.92), 160.0, 3400.0) * exp_decay(len(out), 32.0)
+    b = bandpass(slice_ms(bank.get("fs:478197"), 2.0, 48.0, rate=0.95), 140.0, 2200.0) * exp_decay(int(round(48.0 * SAMPLE_RATE / 1000.0)), 18.0)
     place(out, a, 0.0, 0.88)
-    place(out, b, 0.0, 0.36)
+    place(out, b, 0.0, 0.34)
     return out
 
 
 def build_ui_queue_add(bank: RawSampleBank) -> np.ndarray:
-    dur = 68.0
+    dur = 54.0
     out = _buf(dur)
-    snap = bandpass(slice_ms(bank.get("fs:278205"), 28.0, 42.0, rate=1.10), 240.0, 4800.0) * exp_decay(int(round(42.0 * SAMPLE_RATE / 1000.0)), 16.0)
-    rad = bandpass(slice_ms(bank.get("fs:321906"), 6.0, 46.0, rate=1.22), 700.0, 3500.0) * exp_decay(int(round(46.0 * SAMPLE_RATE / 1000.0)), 22.0)
-    p1 = _tone_pip(28.0, 587.33, harm2=0.08, attack_ms=2.5, tau_ms=18.0)
-    p2 = _tone_pip(36.0, 880.00, harm2=0.06, attack_ms=2.5, tau_ms=22.0)
-    place(out, snap, 0.0, 0.80)
-    place(out, rad, 14.0, 0.34)
-    place(out, p1, 6.0, 0.28)
-    place(out, p2, 30.0, 0.34)
+    # Clean, natural, background-recessed tactile mechanical tap (zero bright melody, zero weird synth glide)
+    tap = bandpass(slice_ms(bank.get("fs:456032"), 178.0, dur, rate=0.94), 150.0, 2500.0) * exp_decay(len(out), 21.0)
+    warm = bandpass(slice_ms(bank.get("fs:528561"), 0.0, 46.0, rate=0.88), 140.0, 1800.0) * exp_decay(int(round(46.0 * SAMPLE_RATE / 1000.0)), 18.0)
+    place(out, tap, 0.0, 0.88)
+    place(out, warm, 2.0, 0.28)
     return out
 
 
 def build_ui_queue_remove(bank: RawSampleBank) -> np.ndarray:
-    dur = 68.0
+    dur = 48.0
     out = _buf(dur)
-    det = bandpass(slice_ms(bank.get("fs:778444"), 148.0, 44.0, rate=0.96), 220.0, 4400.0) * exp_decay(int(round(44.0 * SAMPLE_RATE / 1000.0)), 18.0)
-    rel = bandpass(slice_ms(bank.get("fs:481789"), 190.0, 44.0, rate=1.08), 260.0, 3800.0) * exp_decay(int(round(44.0 * SAMPLE_RATE / 1000.0)), 18.0)
-    p1 = _tone_pip(28.0, 740.00, harm2=0.08, attack_ms=2.5, tau_ms=16.0)
-    p2 = _tone_pip(36.0, 493.88, harm2=0.08, attack_ms=2.5, tau_ms=22.0)
-    place(out, det, 0.0, 0.74)
-    place(out, rel, 12.0, 0.44)
-    place(out, p1, 6.0, 0.24)
-    place(out, p2, 30.0, 0.32)
+    # Exact same physical switch family as #26, gently darker & softer for natural cancel pairing
+    tap = bandpass(slice_ms(bank.get("fs:456032"), 178.0, dur, rate=0.78), 120.0, 1700.0) * exp_decay(len(out), 18.0)
+    dark = bandpass(slice_ms(bank.get("fs:478197"), 2.0, 38.0, rate=0.86), 110.0, 1400.0) * exp_decay(int(round(38.0 * SAMPLE_RATE / 1000.0)), 15.0)
+    place(out, tap, 0.0, 0.88)
+    place(out, dark, 2.0, 0.26)
     return out
 
 
@@ -1015,19 +1017,21 @@ def build_ui_error(bank: RawSampleBank) -> np.ndarray:
 
 
 def build_alert_warning(bank: RawSampleBank) -> np.ndarray:
-    dur = 360.0
+    dur = 540.0
     out = _buf(dur)
-    # High-readability dual-pulse tactical radar warning (urgent yet non-piercing)
-    sq = bandpass(slice_ms(bank.get("fs:612722"), 685.0, 110.0, rate=1.0), 800.0, 3600.0) * exp_decay(int(round(110.0 * SAMPLE_RATE / 1000.0)), 45.0)
-    ping1 = bandpass(slice_ms(bank.get("fs:736851"), 0.0, 140.0, rate=1.75), 550.0, 3400.0) * exp_decay(int(round(140.0 * SAMPLE_RATE / 1000.0)), 58.0)
-    ping2 = bandpass(slice_ms(bank.get("fs:736851"), 0.0, 160.0, rate=1.88), 550.0, 3500.0) * exp_decay(int(round(160.0 * SAMPLE_RATE / 1000.0)), 68.0)
-    pulse1 = _tone_pip(135.0, 622.25, harm2=0.14, attack_ms=5.0, tau_ms=64.0) + 0.42 * _tone_pip(135.0, 932.33, harm2=0.06, attack_ms=5.0, tau_ms=58.0)
-    pulse2 = _tone_pip(155.0, 622.25, harm2=0.14, attack_ms=5.0, tau_ms=72.0) + 0.46 * _tone_pip(155.0, 932.33, harm2=0.06, attack_ms=5.0, tau_ms=64.0)
-    place(out, sq, 0.0, 0.34)
-    place(out, ping1, 4.0, 0.58)
-    place(out, pulse1, 4.0, 0.52)
-    place(out, ping2, 184.0, 0.62)
-    place(out, pulse2, 184.0, 0.58)
+    # Authoritative command-bridge low dual-pulse tactical warning (clear two-beat pulse, warm yet unmistakable)
+    src = bank.get("fs:582912")
+    p1 = bandpass(slice_ms(src, 10.0, 210.0, rate=1.18), 110.0, 2800.0)
+    p1 = peaking_eq(p1, 680.0, 3.0, 1.1) * exp_decay(int(round(210.0 * SAMPLE_RATE / 1000.0)), 115.0)
+    p2 = bandpass(slice_ms(src, 10.0, 285.0, rate=1.18), 110.0, 2800.0)
+    p2 = peaking_eq(p2, 680.0, 3.5, 1.1) * exp_decay(int(round(285.0 * SAMPLE_RATE / 1000.0)), 145.0)
+    # Subtle warm command-horn core harmonic reinforcement (311 Hz Eb4 + 466 Hz Bb4, restrained)
+    h1 = lowpass(_tone_pip(180.0, 311.13, harm2=0.16, attack_ms=8.0, tau_ms=95.0) + 0.35 * _tone_pip(180.0, 466.16, harm2=0.08, attack_ms=10.0, tau_ms=85.0), 1800.0)
+    h2 = lowpass(_tone_pip(240.0, 311.13, harm2=0.16, attack_ms=8.0, tau_ms=125.0) + 0.38 * _tone_pip(240.0, 466.16, harm2=0.08, attack_ms=10.0, tau_ms=115.0), 1800.0)
+    place(out, p1, 0.0, 0.88)
+    place(out, h1, 6.0, 0.36)
+    place(out, p2, 235.0, 0.94)
+    place(out, h2, 240.0, 0.40)
     return out
 
 
@@ -1055,28 +1059,24 @@ def build_ui_tab_switch(bank: RawSampleBank) -> np.ndarray:
 
 
 def build_ui_modal_open(bank: RawSampleBank) -> np.ndarray:
-    dur = 78.0
+    dur = 88.0
     out = _buf(dur)
-    # Precision Sony PCM-A10 metallic hatch unlock slide + gentle upward mechanical cue
-    latch = bandpass(slice_ms(bank.get("fs:481789"), 158.0, dur, rate=1.16), 240.0, 5400.0) * exp_decay(len(out), 36.0)
-    sw = bandpass(slice_ms(bank.get("fs:278205"), 28.0, 42.0, rate=1.22), 300.0, 4200.0) * exp_decay(int(round(42.0 * SAMPLE_RATE / 1000.0)), 16.0)
-    rise = lowpass(synth_pitch_rise(68.0, 340.0, 520.0, harm2=0.08, attack_ms=6.0, release_ms=24.0), 2200.0)
-    place(out, latch, 0.0, 0.84)
-    place(out, sw, 0.0, 0.38)
-    place(out, rise, 8.0, 0.26)
+    # Clean, natural two-step soft tactile panel open (same warm family as ui-click, zero whoosh/glide)
+    lead = bandpass(slice_ms(bank.get("fs:622060"), 178.0, 32.0, rate=0.95), 200.0, 2800.0) * exp_decay(int(round(32.0 * SAMPLE_RATE / 1000.0)), 13.0)
+    land = bandpass(slice_ms(bank.get("fs:528561"), 0.0, 62.0, rate=1.06), 180.0, 3200.0) * exp_decay(int(round(62.0 * SAMPLE_RATE / 1000.0)), 26.0)
+    place(out, lead, 0.0, 0.46)
+    place(out, land, 26.0, 0.90)
     return out
 
 
 def build_ui_modal_close(bank: RawSampleBank) -> np.ndarray:
-    dur = 72.0
+    dur = 82.0
     out = _buf(dur)
-    # Solid tactical panel latch shut + damped downward settle
-    shut = bandpass(slice_ms(bank.get("fs:815493"), 146.0, dur, rate=1.18), 160.0, 4600.0) * exp_decay(len(out), 32.0)
-    latch = bandpass(slice_ms(bank.get("fs:481789"), 195.0, 46.0, rate=0.86), 200.0, 3600.0) * exp_decay(int(round(46.0 * SAMPLE_RATE / 1000.0)), 18.0)
-    drop = lowpass(synth_pitch_drop(60.0, 360.0, 210.0, 26.0, 24.0, harm2=0.08), 1600.0)
-    place(out, shut, 0.0, 0.84)
-    place(out, latch, 8.0, 0.42)
-    place(out, drop, 4.0, 0.28)
+    # Mirrored clean two-step soft tactile panel close (warmer landing -> darker quiet tuck, zero reversal)
+    lead = bandpass(slice_ms(bank.get("fs:528561"), 0.0, 56.0, rate=0.82), 140.0, 2000.0) * exp_decay(int(round(56.0 * SAMPLE_RATE / 1000.0)), 23.0)
+    tuck = bandpass(slice_ms(bank.get("fs:622060"), 178.0, 34.0, rate=0.78), 140.0, 1550.0) * exp_decay(int(round(34.0 * SAMPLE_RATE / 1000.0)), 14.0)
+    place(out, lead, 0.0, 0.86)
+    place(out, tuck, 24.0, 0.42)
     return out
 
 
@@ -1098,36 +1098,30 @@ def build_ui_match_start(bank: RawSampleBank) -> np.ndarray:
 
 
 def build_ui_match_victory(bank: RawSampleBank) -> np.ndarray:
-    dur = 660.0
+    dur = 2150.0
     out = _buf(dur)
-    # Austere modern military metallic sonar triumph resonance (cold, steel, restrained)
-    sonar = highpass(slice_ms(bank.get("fs:736851"), 0.0, dur, rate=1.0), 60.0) * exp_decay(len(out), 290.0)
-    latch = bandpass(slice_ms(bank.get("fs:815493"), 146.0, 95.0, rate=0.95), 220.0, 5200.0) * exp_decay(int(round(95.0 * SAMPLE_RATE / 1000.0)), 38.0)
-    # Restrained ascending D4 -> A4 + D5 metallic harmonic shimmer (non-cheesy)
-    chord_a = _tone_pip(460.0, 293.66, harm2=0.12, attack_ms=10.0, tau_ms=210.0)
-    chord_b = _tone_pip(480.0, 440.00, harm2=0.10, attack_ms=12.0, tau_ms=220.0)
-    chord_c = _tone_pip(420.0, 587.33, harm2=0.06, attack_ms=16.0, tau_ms=190.0)
-    sub = synth_pitch_drop(260.0, 146.83, 73.42, 110.0, 120.0, harm2=0.12)
-    place(out, latch, 0.0, 0.42)
-    place(out, sonar, 8.0, 0.86)
-    place(out, sub, 8.0, 0.38)
-    place(out, chord_a, 14.0, 0.30)
-    place(out, chord_b, 95.0, 0.36)
-    place(out, chord_c, 185.0, 0.28)
+    # Modern military triumphant brass horn chord resolution (fs:336725 clean full cadence)
+    horn = highpass(slice_ms(bank.get("fs:336725"), 12.0, dur, rate=1.0), 38.0)
+    horn = peaking_eq(horn, 2800.0, 1.5, 1.0)
+    t_ms = np.arange(len(horn), dtype=np.float64) * (1000.0 / SAMPLE_RATE)
+    horn = horn * np.where(t_ms > 1550.0, np.exp(-(t_ms - 1550.0) / 360.0), 1.0)
+    place(out, horn, 0.0, 1.0)
     return out
 
 
 def build_ui_match_defeat(bank: RawSampleBank) -> np.ndarray:
-    dur = 660.0
+    dur = 2250.0
     out = _buf(dur)
-    # Heavy industrial reactor spin-down + tactical terminal power-off
-    mach = highpass(slice_ms(bank.get("fs:207321"), 0.0, dur, rate=2.15), 42.0)
-    mach = lowpass(mach, 3400.0) * exp_decay(len(out), 300.0)
-    dev = bandpass(slice_ms(bank.get("fs:443465"), 10.0, dur, rate=1.85), 110.0, 2600.0) * exp_decay(len(out), 270.0)
-    drop = synth_pitch_drop(560.0, 165.0, 44.0, 260.0, 240.0, harm2=0.16, attack_ms=8.0)
-    place(out, mach, 0.0, 0.82)
-    place(out, dev, 12.0, 0.56)
-    place(out, drop, 0.0, 0.58)
+    # Somber low military brass defeat impact (fs:725204) + dark descending battle horn tail (fs:501030)
+    hit = highpass(slice_ms(bank.get("fs:725204"), 10.0, dur, rate=1.0), 36.0)
+    hit = lowpass(hit, 4600.0)
+    t_ms = np.arange(len(hit), dtype=np.float64) * (1000.0 / SAMPLE_RATE)
+    hit = hit * np.where(t_ms > 1450.0, np.exp(-(t_ms - 1450.0) / 420.0), 1.0)
+    horn = bandpass(slice_ms(bank.get("fs:501030"), 140.0, 1850.0, rate=0.92), 65.0, 2600.0)
+    th_ms = np.arange(len(horn), dtype=np.float64) * (1000.0 / SAMPLE_RATE)
+    horn = horn * np.clip(th_ms / 240.0, 0.0, 1.0) * np.where(th_ms > 1100.0, np.exp(-(th_ms - 1100.0) / 420.0), 1.0)
+    place(out, hit, 0.0, 0.92)
+    place(out, horn, 320.0, 0.42)
     return out
 
 
@@ -1242,8 +1236,10 @@ def build_scope(
 def default_raw_dirs(repo_root: Path) -> List[Path]:
     # Support both main repo and sibling worktree locating private evidence raw samples
     candidates = [
+        repo_root / ".scratch" / "开发票据" / "界面专项" / "P005-全仓CC0音效与界面音频收口" / "evidence" / "UI-P005-R2" / "raw",
         repo_root / ".scratch" / "开发票据" / "界面专项" / "P005-全仓CC0音效与界面音频收口" / "evidence" / "UI-P005-002" / "raw",
         repo_root / ".scratch" / "开发票据" / "界面专项" / "P005-全仓CC0音效与界面音频收口" / "evidence" / "UI-P005-003" / "raw",
+        repo_root.parent / "RustedWarfare-Reforge" / ".scratch" / "开发票据" / "界面专项" / "P005-全仓CC0音效与界面音频收口" / "evidence" / "UI-P005-R2" / "raw",
         repo_root.parent / "RustedWarfare-Reforge" / ".scratch" / "开发票据" / "界面专项" / "P005-全仓CC0音效与界面音频收口" / "evidence" / "UI-P005-002" / "raw",
         repo_root.parent / "RustedWarfare-Reforge" / ".scratch" / "开发票据" / "界面专项" / "P005-全仓CC0音效与界面音频收口" / "evidence" / "UI-P005-003" / "raw",
     ]

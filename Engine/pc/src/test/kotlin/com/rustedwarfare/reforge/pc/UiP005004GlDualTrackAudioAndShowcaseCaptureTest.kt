@@ -545,7 +545,7 @@ class UiP005004GlDualTrackAudioAndShowcaseCaptureTest {
                         4 -> {
                             val sPhase = bootstrap.automationStatus()["settlementPhase"]
                             if (sPhase == "EXPANDED") {
-                                // Return to lobby via real settlement button -> releaseLoadedSounds() restores bundled-fallback
+                                // Return to lobby via real settlement button -> releaseMatchSounds() restores bundled-fallback
                                 clickUiButton(bootstrap, "settlement-lobby")
                                 wait = 0
                                 phase = 5
