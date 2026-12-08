@@ -1,3 +1,12 @@
+v0.9.0 (2026-12-08 22:54)
+  架构改进: 完成 core.navigation 全部 9 个超千行巨石文件同包深模块物理拆解，零行为漂移
+  - 按职责边界将 UnitContact、NavigationGuidance、LocomotionModule、UnitMovementOrchestrator、Pathfinding、WorldSpatialIndex、SharedLandingSites、PaddedPortalFunnel 与 MovePlanning 拆解出 38 个内聚子文件，全部导航源文件收敛至 1,000 行以内
+  - 保留全部既有公开与包外窄接口、候选步回滚语义与确定性推进顺序
+  技术: 补齐导航文件体量上限及 Locomotion/Pathfinding/UnitMovement 全族静态守卫，同步版本至 v0.9.0
+  - 通过全量 :core:test、:client/:pc/:android 编译与 15 场景移动确定性基准零漂移校验
+
+====
+
 v0.8.44 (2026-12-08 19:55)
   体验优化: 完成全仓 36 项 CC0 音效 R2 听觉优先精修（16 项升级重混）：释放 tank-fire/cannon-fire/missile-hit 自然开阔战场回荡长尾并换用持续高压电弧 lightning-burst；plasma-fire/heavy-plasma-fire/point-defense-intercept 彻底剥离火药改用纯科幻能量采样，laser-deflect-charge 换用安静平滑能量偏折 fs:560124 去噪去异响；ui-click 改为圆润微触，ui-queue-add/remove 取消高音旋律改为同源偏背景暗色轻按，alert-warning 改用低频指挥室双响告警，ui-modal-open/close 改为与 ui-click 同家族极轻柔两连微触，ui-match-victory/defeat 重制为对称现代军事铜管和弦收束（全 36 份 44100 Hz WAV 总计 1,824,588 字节 = 1.740 MiB）
   修复: 根治点击「开始对局」瞬间 ui-match-start.wav 被同帧截断缺陷——将 ClientUiAudioRouter 拆分为局外常驻内建池 bundledLoadedByPath 与局内资源包池 matchLoadedByPath，InGameMatchScreen.closeMatchResources() 改为调用 releaseMatchSounds() 仅释放外部包句柄（bindResolvedSounds() 亦不掐断局外内建音轨），releaseLoadedSounds() 保留 Android pause 全量释放语义

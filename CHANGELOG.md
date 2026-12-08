@@ -1,5 +1,35 @@
 # Changelog
 
+## v0.9.0 (2026-12-08 22:54)
+
+### 架构改进
+
+- **导航核心超大文件同包深模块物理拆解**：
+  - 将 `core.navigation` 包内全部 9 个超千行源文件（含 `UnitContact`、`NavigationGuidance`、`LocomotionModule`、`UnitMovementOrchestrator`、`Pathfinding`、`WorldSpatialIndex`、`SharedLandingSites`、`PaddedPortalFunnel`、`MovePlanning`）按职责边界同包物理拆解为 38 个高内聚子文件，全部导航源文件收敛至 `<= 1,000` 行以内；
+  - 保留全部既有公开与包外窄接口签名、候选步 `fork(rollback)` 语义及确定性推进顺序，实现零寻路/物理行为变更，为后续运动学数据结构重排与软碰撞演进扫清巨石障碍。
+
+### 技术
+
+- **架构与体量守卫加固**：在 `NavigationModuleArchitectureGuardTest` 补齐 `core.navigation` 全量源文件 `<= 1,000` 行上限断言，并将 `Locomotion*` 零上层特判、`Pathfinding` 家族零 `ThreadLocal` 前沿状态与 `UnitMovement*` 零伪推进距离静态守卫扩展至全部拆解子文件；
+- **版本与验证**：将 `ReforgeVersion.DISPLAY_VERSION` 及两处客户端/PC 版本断言同步升至 `v0.9.0`；全量通过 `:core:test`、`:client`/`:pc`/`:android` 编译、移动机制与 15 场景确定性基准零漂移校验。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `Engine/core/.../navigation/UnitContact*.kt` | 将 `UnitContact.kt` 按旋转扫掠、平移推链、链式求解、贴壁滑行、聚集辅助与扫掠查询拆分为 9 个内聚文件 |
+| `Engine/core/.../navigation/NavigationGuidance.kt`, `ChunkedFlowField*.kt` | 将流场数据模型、适配器主控、脏块重算、梯度采样、波前推进与拥塞反馈拆分为 7 个文件 |
+| `Engine/core/.../navigation/Locomotion*.kt` | 将局部避碰按主入口、近邻采样、转向收口、半平面构造、线性规划求解及净空/空军分离拆分为 6 个文件 |
+| `Engine/core/.../navigation/UnitMovement*.kt` | 将移动编排按宿主契约、主控、常规/流场转向与接触积分拆分为 5 个文件 |
+| `Engine/core/.../navigation/Pathfinding*.kt`, `ClearPathSearch*.kt`, `RangePathSearch.kt`, `HullRoutes.kt` | 将 A* 搜索契约、精确/范围搜索状态机与船体路径拆分为 6 个文件 |
+| `Engine/core/.../navigation/WorldSpatial*.kt`, `SpatialContainers.kt` | 将空间索引容器、步初快照与实时查询拆分为 4 个文件 |
+| `Engine/core/.../navigation/SharedLandingSites.kt`, `PocketTopology.kt`, `SlenderParallelBerthPlan.kt`, `TerminalLanding*.kt` | 将共享落点、袋状拓扑、平行泊位与终点停稳探针拆分为 5 个文件 |
+| `Engine/core/.../navigation/MovePlanning*.kt`, `PaddedPortalFunnel*.kt` | 拆分移动规划模型/作业状态机与漏斗几何辅助为 5 个文件 |
+| `Engine/core/.../navigation/NavigationModuleArchitectureGuardTest.kt` | 新增全量导航文件 `<= 1,000` 行上限与拆解家族静态守卫 |
+| `Engine/client/.../ReforgeVersion.kt`, 两处版本断言测试 | 同步显示版本至 `v0.9.0` |
+
+---
+
 ## v0.8.44 (2026-12-08 19:55)
 
 ### 体验优化
