@@ -1,3 +1,13 @@
+v0.8.60 (2026-12-09 06:46)
+  新增: 补齐根目录 Apache-2.0 LICENSE 与 NOTICE，并落地版本号单源防漂移守卫
+  - 在仓库根目录新增标准 Apache-2.0 正文 LICENSE 与配套 NOTICE（Copyright 2026 Fauston Morus 及独立净室非关联声明）
+  - 修改 Engine/build.gradle.kts 第 12 行单行正则直读 ReforgeVersion.DISPLAY_VERSION，消除构建版本滞留 0.1.0-SNAPSHOT 漂移
+  - 新增公开门面、版本同步与 GLES 2.0 着色器可移植性守卫单测并登记至公开测试套件
+  调整: 同步 README.md 至 v0.8.60（更新快捷键、Apache-2.0 与素材排除边界），并在 AGENTS.md 顶部补充公开克隆目录边界说明
+  技术: 新增 PC 真 OpenGL 大地图动态薄雾与工程特效性能门禁测试，通过公开 PR 全套件回归、15 场景确定性基准、Windows 便携 .exe 冒烟及 Android Debug APK 构建与 verify_apk 校验
+
+====
+
 v0.8.59 (2026-12-09 05:51)
   新增: 落地语义射程视野圈、小地图战略投影与敌我三色、告警快跳及 Alt+右键 擦残迹接线
   - 新增零 ID 硬编码的 TacticalRangeClassifier，为建造预放置与选中态绘制对地/空/海/侦察语义圈，并经线段裁剪向小地图同步投影长程战略建筑范围

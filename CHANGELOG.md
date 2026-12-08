@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.8.60 (2026-12-09 06:46)
+
+### 新增
+
+- **公开仓库 Apache-2.0 许可与版权归属声明**：
+  - 在仓库根目录新增标准 Apache License, Version 2.0 完整正文 [LICENSE](LICENSE)（第 1–9 条至 `END OF TERMS AND CONDITIONS`，无未填占位符）与配套第 4(d) 条 [NOTICE](NOTICE)（声明维护者个人版权归属 `Copyright 2026 Fauston Morus`、独立净室实现与非关联边界，以及用户自备原版资产排除声明）。
+- **版本号单源防漂移与门面守卫**：
+  - 修改 [Engine/build.gradle.kts](Engine/build.gradle.kts) 第 12 行在配置期单行正则直读 [ReforgeVersion.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/ReforgeVersion.kt) 的 `DISPLAY_VERSION`（去除前导 `v`），消除构建脚本长期滞留 `0.1.0-SNAPSHOT` 漂移；
+  - 新增客户端守卫单测 [UiP008007StorefrontAndVersionSyncGuardTest.kt](Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/UiP008007StorefrontAndVersionSyncGuardTest.kt)（已登记至公开测试套件），锁定根目录 `LICENSE` / `NOTICE`、`Engine/build.gradle.kts` 解析版本、`README.md` 题头版本与许可边界、`AGENTS.md` 公开可读说明及 GLES 2.0 迷雾着色器可移植性。
+
+### 调整
+
+- **公开文档与快捷键同步**：
+  - 更新 [README.md](README.md) 题头版本至 `v0.8.60`，同步 `Backspace` 告警快跳、`Alt+F` 小地图敌我三色切换与 `Alt+右键` 删蓝图优先兼擦残迹说明，并在目录导览与第 7 节补充 Apache-2.0、`LICENSE`/`NOTICE`、`THIRD_PARTY_AUDIO.md` 与用户自备原版素材排除边界；
+  - 在 [AGENTS.md](AGENTS.md) 顶部增补公开克隆读者说明，标注本地协作与证据目录由 `.gitignore` 排除且不含于公开克隆，同时完整保留既有工作流索引链接。
+
+### 技术
+
+- 新增 PC 真 OpenGL 大地图性能门禁测试 [UiP008007GlLargeMapMistAndFxPerfTest.kt](Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/UiP008007GlLargeMapMistAndFxPerfTest.kt)，实测默认动态薄雾 + 多工兵并发施工/修理/回收特效在大地图 `1x` / `4x` 帧耗表现无回退；
+- 将 `ReforgeVersion.DISPLAY_VERSION` 与版本断言同步至 `v0.8.60`，通过公开 PR 全套件回归、15 场景确定性基准与 `--dev-ab` 微基准、Windows 便携 `.exe` 公开打包与异地中文空格真 OpenGL 冒烟，以及 Android Debug APK 构建、宿主机沙盒校验与 `verify_apk.py` 打包合约校验。
+
+---
+
 ## v0.8.59 (2026-12-09 05:51)
 
 ### 新增
