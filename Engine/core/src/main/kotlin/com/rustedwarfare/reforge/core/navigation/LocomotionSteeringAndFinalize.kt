@@ -25,20 +25,22 @@ import kotlin.math.sqrt
 internal fun LocomotionModule.resolvePairCanPass(
     scratch: LocomotionModule.Scratch,
     terrain: PlanningTerrain,
-    peerPos: Position,
+    peerX: Double,
+    peerY: Double,
     rightVec: LocomotionModule.Vec2,
     sideBySideSpan: Double,
 ): Boolean {
     val s = scratch.pairSpanState
     if (s != 0) return s == 2
-    val ok = peerHasTransverseSpan(terrain, peerPos, rightVec, sideBySideSpan)
+    val ok = peerHasTransverseSpan(terrain, peerX, peerY, rightVec, sideBySideSpan)
     scratch.pairSpanState = if (ok) 2 else 1
     return ok
 }
 
 internal fun LocomotionModule.peerHasTransverseSpan(
     terrain: PlanningTerrain,
-    peerPos: Position,
+    peerX: Double,
+    peerY: Double,
     rightVec: LocomotionModule.Vec2,
     sideBySideSpan: Double,
 ): Boolean {
@@ -49,8 +51,8 @@ internal fun LocomotionModule.peerHasTransverseSpan(
     val neededRings = kotlin.math.ceil(halfSpan / minTile).toInt() + 2
     val w = terrain.widthTiles
     val h = terrain.heightTiles
-    val pCol = floor(peerPos.x / tw).toInt().coerceIn(0, w - 1)
-    val pRow = floor(peerPos.y / th).toInt().coerceIn(0, h - 1)
+    val pCol = floor(peerX / tw).toInt().coerceIn(0, w - 1)
+    val pRow = floor(peerY / th).toInt().coerceIn(0, h - 1)
     val margin = halfSpan + minTile
     val worldW = w * tw
     val worldH = h * th
@@ -58,8 +60,8 @@ internal fun LocomotionModule.peerHasTransverseSpan(
     val isSub1 = cf.width == w && cf.height == h
     val centerRings = if (isSub1) cf.clearanceRingsAt(pRow * w + pCol) else terrain.clearanceRings(pCol, pRow)
     if (centerRings >= neededRings &&
-        peerPos.x > margin && peerPos.x < worldW - margin &&
-        peerPos.y > margin && peerPos.y < worldH - margin
+        peerX > margin && peerX < worldW - margin &&
+        peerY > margin && peerY < worldH - margin
     ) {
         return true
     }
@@ -68,16 +70,16 @@ internal fun LocomotionModule.peerHasTransverseSpan(
     val capReach = minTile * 5.0
     val fwdX = rightVec.y
     val fwdY = -rightVec.x
-    val bx = peerPos.x - fwdX * minTile
-    val by = peerPos.y - fwdY * minTile
-    val lHere = estimateSideClearAtXY(terrain, cf, isSub1, peerPos.x, peerPos.y, rightVec, -1.0, capReach)
-    val rHere = estimateSideClearAtXY(terrain, cf, isSub1, peerPos.x, peerPos.y, rightVec, 1.0, capReach)
+    val bx = peerX - fwdX * minTile
+    val by = peerY - fwdY * minTile
+    val lHere = estimateSideClearAtXY(terrain, cf, isSub1, peerX, peerY, rightVec, -1.0, capReach)
+    val rHere = estimateSideClearAtXY(terrain, cf, isSub1, peerX, peerY, rightVec, 1.0, capReach)
     val lBehind = estimateSideClearAtXY(terrain, cf, isSub1, bx, by, rightVec, -1.0, capReach)
     val rBehind = estimateSideClearAtXY(terrain, cf, isSub1, bx, by, rightVec, 1.0, capReach)
     if (min(lHere, lBehind) + min(rHere, rBehind) >= sideBySideSpan) return true
     if (max(lHere, lBehind) + max(rHere, rBehind) < sideBySideSpan) return false
-    val ax = peerPos.x + fwdX * minTile
-    val ay = peerPos.y + fwdY * minTile
+    val ax = peerX + fwdX * minTile
+    val ay = peerY + fwdY * minTile
     val lAhead = estimateSideClearAtXY(terrain, cf, isSub1, ax, ay, rightVec, -1.0, capReach)
     val rAhead = estimateSideClearAtXY(terrain, cf, isSub1, ax, ay, rightVec, 1.0, capReach)
     val medLeft = max(min(lBehind, lHere), min(max(lBehind, lHere), lAhead))
@@ -91,8 +93,9 @@ internal fun LocomotionModule.shouldDeferNeighborToContact(
     terrain: PlanningTerrain,
     contactLayer: ContactLayer,
     scale: LocomotionModule.KinematicScale,
-    selfMass: Double?,
-    peer: FrozenSpatialUnit,
+    selfMassPrim: Double,
+    soa: NavStepSoA,
+    peerSlot: Int,
     peerAnchored: Boolean,
     peerMoving: Boolean,
     peerVerySlow: Boolean,
@@ -119,16 +122,18 @@ internal fun LocomotionModule.shouldDeferNeighborToContact(
     terminalDockingWeight: Double,
     neighborCount: Int,
 ): Int {
+    val peerX = soa.posX[peerSlot]
+    val peerY = soa.posY[peerSlot]
     if (peerAnchored && fwdDot > 0.0 && latAbs < combinedHard &&
         (unit.hardContactLimitedTicks < 18L || localClearanceWorld < selfHalfWidth * 2.2) &&
-        !resolvePairCanPass(scratch, terrain, peer.position, rightVec, sideBySideSpan)
+        !resolvePairCanPass(scratch, terrain, peerX, peerY, rightVec, sideBySideSpan)
     ) {
         return 1
     }
     if (corridorOpenness <= 0.05 &&
         fwdDot > 0.0 && latAbs < combinedHard * 1.25 &&
         peerMoving && peerSpeed > LocomotionModule.EPS && abs((peerVx * desiredDir.x + peerVy * desiredDir.y) / peerSpeed) < 0.35 &&
-        !resolvePairCanPass(scratch, terrain, peer.position, rightVec, sideBySideSpan)
+        !resolvePairCanPass(scratch, terrain, peerX, peerY, rightVec, sideBySideSpan)
     ) {
         return 1
     }
@@ -141,26 +146,27 @@ internal fun LocomotionModule.shouldDeferNeighborToContact(
             return 1
         }
     }
-    val peerMass = peer.mass
-    val heavyDominance = selfMass != null && peerMass != null &&
-        (selfMass >= peerMass * 8.0 || (dist <= combinedHard * 1.05 && selfMass >= peerMass * 3.0))
+    val peerMass = soa.mass[peerSlot]
+    val peerDisplaceable = soa.isDisplaceable(peerSlot)
+    val heavyDominance = selfMassPrim > 0.0 && peerMass > 0.0 &&
+        (selfMassPrim >= peerMass * 8.0 || (dist <= combinedHard * 1.05 && selfMassPrim >= peerMass * 3.0))
     if (heavyDominance && fwdDot > 0.0 && latAbs < combinedHard * 0.45 &&
-        canPushMassFrozen(selfMass, peerMass) && peer.displaceableInContact
+        canPushMassPrim(selfMassPrim, peerMass) && peerDisplaceable
     ) {
         return 1
     }
     if (peerAnchored && contactLayer == ContactLayer.SUBMERGED && neighborCount == 1 &&
         fwdDot > 0.0 && latAbs < combinedHard * 0.25 &&
-        canPushMassFrozen(selfMass, peerMass) && peer.displaceableInContact
+        canPushMassPrim(selfMassPrim, peerMass) && peerDisplaceable
     ) {
         return 1
     }
-    if (peerVerySlow && fwdDot > 0.0 && latAbs <= scale.hardRadius * 0.12 && peer.hasAttachments) {
+    if (peerVerySlow && fwdDot > 0.0 && latAbs <= scale.hardRadius * 0.12 && soa.hasAttachments(peerSlot)) {
         return 1
     }
     // Direct bow-on contact (already touching at dist <= 1.005 * combinedHard): defer to ADR-009 UnitContact.
     if (peerAnchored && dist <= combinedHard * 1.005 && fwdDot > 0.0 && latAbs < combinedHard * 0.35 && !isRangedPursuer) {
-        return if (!peer.displaceableInContact) 2 else 1
+        return if (!peerDisplaceable) 2 else 1
     }
     if (!clusterPerimeterPeer) {
         if (finalPoint && peerVerySlow && !isRangedPursuer && peerToGoal <= combinedHard + 6.0) {
@@ -191,7 +197,8 @@ internal fun LocomotionModule.computeOvertakeAndFlankShift(
     terrain: PlanningTerrain,
     scale: LocomotionModule.KinematicScale,
     ownPos: Position,
-    peer: FrozenSpatialUnit,
+    soa: NavStepSoA,
+    peerSlot: Int,
     peerVx: Double,
     peerVy: Double,
     peerSpeed: Double,
@@ -219,11 +226,14 @@ internal fun LocomotionModule.computeOvertakeAndFlankShift(
     clusterOutwardSign: Double,
     engagementArcCenter: Position?,
     engagementArcRadius: Double,
-    neighborsBuf: Array<FrozenSpatialUnit?>,
+    neighborSlots: IntArray,
     neighborCount: Int,
     ignoredContactUnitId: String?,
 ): Double {
     var shift = 0.0
+    val peerX = soa.posX[peerSlot]
+    val peerY = soa.posY[peerSlot]
+    val peerId = soa.unitIds[peerSlot]!!
     if (!clusterPerimeterPeer && dockingFade > 0.25) {
         val peerAlongSpeed = peerVx * desiredDir.x + peerVy * desiredDir.y
         val closingRate = desiredSpeed - peerAlongSpeed
@@ -232,14 +242,14 @@ internal fun LocomotionModule.computeOvertakeAndFlankShift(
         val overtakeHorizon = min(distToTarget, max(combinedHard * 5.0, max(0.1, closingRate) * scale.timeHorizon * 1.65))
         val overtakeLatLimit = if (peerVerySlow) combinedHard * 1.15 else (selfHalfWidth + peerHalfWidth) * 1.35 + 4.0
         if (wantsPass && fwdDot > 0.0 && fwdDot < overtakeHorizon && latAbs < overtakeLatLimit &&
-            resolvePairCanPass(scratch, terrain, peer.position, rightVec, sideBySideSpan)
+            resolvePairCanPass(scratch, terrain, peerX, peerY, rightVec, sideBySideSpan)
         ) {
             val passClear = peerHalfWidth + selfHalfWidth + max(4.0, selfHalfWidth * 0.45)
             val checkR = max(0.0, scale.terrainRadius * 0.92)
-            val rpX = peer.position.x + rightVec.x * passClear
-            val rpY = peer.position.y + rightVec.y * passClear
-            val lpX = peer.position.x - rightVec.x * passClear
-            val lpY = peer.position.y - rightVec.y * passClear
+            val rpX = peerX + rightVec.x * passClear
+            val rpY = peerY + rightVec.y * passClear
+            val lpX = peerX - rightVec.x * passClear
+            val lpY = peerY - rightVec.y * passClear
             // Exact open-interior fast path: if ownPos clearance rings exceed the full probe reach and both
             // probes lie safely inside map bounds, both probes and connecting segments are guaranteed clear.
             val minTile = min(terrain.tileWidth, terrain.tileHeight).toDouble()
@@ -261,13 +271,11 @@ internal fun LocomotionModule.computeOvertakeAndFlankShift(
                 rightTerrainClear = true
                 leftTerrainClear = true
                 if (isRangedPursuer) {
-                    val rightProbe = Position(rpX, rpY)
-                    val leftProbe = Position(lpX, lpY)
-                    rightFree = isProbeClearOfAnchoredPeers(
-                        rightProbe, peer.unitId, selfHalfWidth, neighborsBuf, neighborCount, ignoredContactUnitId,
+                    rightFree = isProbeClearOfAnchoredPeersSoa(
+                        rpX, rpY, peerSlot, selfHalfWidth, soa, neighborSlots, neighborCount, ignoredContactUnitId,
                     )
-                    leftFree = isProbeClearOfAnchoredPeers(
-                        leftProbe, peer.unitId, selfHalfWidth, neighborsBuf, neighborCount, ignoredContactUnitId,
+                    leftFree = isProbeClearOfAnchoredPeersSoa(
+                        lpX, lpY, peerSlot, selfHalfWidth, soa, neighborSlots, neighborCount, ignoredContactUnitId,
                     )
                 } else {
                     rightFree = true
@@ -281,13 +289,13 @@ internal fun LocomotionModule.computeOvertakeAndFlankShift(
                 leftTerrainClear = isPointClearOnTerrain(terrain, leftProbe, checkR) &&
                     PlanningSegmentClearance.allowsClearance(terrain, ownPos, leftProbe, checkR)
                 rightFree = if (isRangedPursuer) {
-                    rightTerrainClear && isProbeClearOfAnchoredPeers(
-                        rightProbe, peer.unitId, selfHalfWidth, neighborsBuf, neighborCount, ignoredContactUnitId,
+                    rightTerrainClear && isProbeClearOfAnchoredPeersSoa(
+                        rpX, rpY, peerSlot, selfHalfWidth, soa, neighborSlots, neighborCount, ignoredContactUnitId,
                     )
                 } else rightTerrainClear
                 leftFree = if (isRangedPursuer) {
-                    leftTerrainClear && isProbeClearOfAnchoredPeers(
-                        leftProbe, peer.unitId, selfHalfWidth, neighborsBuf, neighborCount, ignoredContactUnitId,
+                    leftTerrainClear && isProbeClearOfAnchoredPeersSoa(
+                        lpX, lpY, peerSlot, selfHalfWidth, soa, neighborSlots, neighborCount, ignoredContactUnitId,
                     )
                 } else leftTerrainClear
             }
@@ -312,7 +320,7 @@ internal fun LocomotionModule.computeOvertakeAndFlankShift(
     }
 
     if (engagementArcCenter != null && engagementArcRadius > scale.hardRadius * 4.0 &&
-        peer.ownerPlayerId == unit.ownerPlayerId
+        soa.ownerPlayerIds[peerSlot] == unit.ownerPlayerId
     ) {
         val dxE = engagementArcCenter.x - ownPos.x
         val dyE = engagementArcCenter.y - ownPos.y
@@ -322,16 +330,18 @@ internal fun LocomotionModule.computeOvertakeAndFlankShift(
             (peerAnchored || peerSpeed < 0.25 * maximumSpeed)
         ) {
             val passClear = peerHalfWidth + selfHalfWidth + max(4.0, selfHalfWidth * 0.45)
-            val rightProbe = Position(peer.position.x + rightVec.x * passClear, peer.position.y + rightVec.y * passClear)
-            val leftProbe = Position(peer.position.x - rightVec.x * passClear, peer.position.y - rightVec.y * passClear)
+            val rpX = peerX + rightVec.x * passClear
+            val rpY = peerY + rightVec.y * passClear
+            val lpX = peerX - rightVec.x * passClear
+            val lpY = peerY - rightVec.y * passClear
             val checkR = max(0.0, scale.terrainRadius * 0.92)
-            val rightTerrainClear = isPointClearOnTerrain(terrain, rightProbe, checkR)
-            val leftTerrainClear = isPointClearOnTerrain(terrain, leftProbe, checkR)
-            val rightFree = rightTerrainClear && isProbeClearOfAnchoredPeers(
-                rightProbe, peer.unitId, selfHalfWidth, neighborsBuf, neighborCount, ignoredContactUnitId,
+            val rightTerrainClear = isPointClearOnTerrain(terrain, rpX, rpY, checkR)
+            val leftTerrainClear = isPointClearOnTerrain(terrain, lpX, lpY, checkR)
+            val rightFree = rightTerrainClear && isProbeClearOfAnchoredPeersSoa(
+                rpX, rpY, peerSlot, selfHalfWidth, soa, neighborSlots, neighborCount, ignoredContactUnitId,
             )
-            val leftFree = leftTerrainClear && isProbeClearOfAnchoredPeers(
-                leftProbe, peer.unitId, selfHalfWidth, neighborsBuf, neighborCount, ignoredContactUnitId,
+            val leftFree = leftTerrainClear && isProbeClearOfAnchoredPeersSoa(
+                lpX, lpY, peerSlot, selfHalfWidth, soa, neighborSlots, neighborCount, ignoredContactUnitId,
             )
             val fanSign = when {
                 rightFree && !leftFree -> 1.0

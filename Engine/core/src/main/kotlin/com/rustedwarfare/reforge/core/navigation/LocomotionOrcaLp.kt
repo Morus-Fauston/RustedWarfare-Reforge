@@ -367,10 +367,80 @@ internal fun LocomotionModule.linearProgram3(
     }
 }
 
+internal fun LocomotionModule.canPushMassPrim(selfMass: Double, peerMass: Double): Boolean =
+    selfMass > 0.0 && peerMass > 0.0 && peerMass / selfMass <= 8.0
+
 internal fun LocomotionModule.canPushMassFrozen(selfMass: Double?, peerMass: Double?): Boolean {
     if (selfMass == null || !selfMass.isFinite() || selfMass <= 0.0) return false
     if (peerMass == null || !peerMass.isFinite() || peerMass <= 0.0) return false
     return peerMass / selfMass <= 8.0
+}
+
+internal fun LocomotionModule.isProbeClearOfAnchoredPeersSoa(
+    probeX: Double,
+    probeY: Double,
+    currentPeerSlot: Int,
+    selfHalfWidth: Double,
+    soa: NavStepSoA,
+    neighborSlots: IntArray,
+    neighborCount: Int,
+    ignoredContactUnitId: String?,
+): Boolean {
+    val ids = soa.unitIds
+    val posX = soa.posX
+    val posY = soa.posY
+    val hardR = soa.hardRadius
+    for (i in 0 until neighborCount) {
+        val otherSlot = neighborSlots[i]
+        if (otherSlot == currentPeerSlot) continue
+        if (ignoredContactUnitId != null && ids[otherSlot] == ignoredContactUnitId) continue
+        if (!soa.isAnchored(otherSlot)) continue
+        val dx = probeX - posX[otherSlot]
+        val dy = probeY - posY[otherSlot]
+        val minSep = selfHalfWidth + hardR[otherSlot] * 0.95
+        if (dx * dx + dy * dy < minSep * minSep) return false
+    }
+    return true
+}
+
+internal fun LocomotionModule.computeResponsibilitySoa(
+    selfMassPrim: Double,
+    selfRadius: Double,
+    selfMove: MovementProfile,
+    soa: NavStepSoA,
+    peerSlot: Int,
+    peerAnchored: Boolean,
+): Double {
+    if (peerAnchored) return 1.0
+    val peerHard = soa.hardRadius[peerSlot]
+    val selfMass = if (selfMassPrim > 0.0) selfMassPrim else (selfRadius * selfRadius * 50.0)
+    val rawPeerMass = soa.mass[peerSlot]
+    val peerMass = if (rawPeerMass > 0.0) rawPeerMass else (peerHard * peerHard * 50.0)
+    val selfArea = max(1.0, selfRadius * selfRadius)
+    val peerArea = max(1.0, peerHard * peerHard)
+    val selfAgility = max(0.2, selfMove.moveSpeed * max(0.5, selfMove.maxTurnSpeed))
+    val peerAgility = max(0.2, soa.moveSpeed[peerSlot] * max(0.5, soa.maxTurnSpeed[peerSlot]))
+    val selfWeight = sqrt(max(1.0, selfMass) * selfArea) / sqrt(selfAgility)
+    val peerWeight = sqrt(max(1.0, peerMass) * peerArea) / sqrt(peerAgility)
+    if (selfWeight + peerWeight <= LocomotionModule.EPS) return 0.5
+    val ratio = peerWeight / (selfWeight + peerWeight)
+    return clamp(0.10 + 0.80 * ratio, 0.10, 0.90)
+}
+
+internal fun LocomotionModule.frozenVelocitySoa(
+    soa: NavStepSoA,
+    slot: Int,
+    unit: MutableUnit?,
+    movement: MovementProfile? = null,
+): LocomotionModule.Vec2 {
+    if (slot >= 0) {
+        return if (soa.isSlidingMode(slot)) {
+            LocomotionModule.Vec2(soa.flightVelX[slot], soa.flightVelY[slot])
+        } else {
+            LocomotionModule.Vec2.fromHeading(soa.heading[slot], soa.speed[slot])
+        }
+    }
+    return frozenVelocity(null, unit, movement)
 }
 
 internal fun LocomotionModule.isProbeClearOfAnchoredPeers(

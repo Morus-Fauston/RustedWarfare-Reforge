@@ -39,17 +39,19 @@ internal fun WorldSpatialIndex.beginStepImpl(
     }
     for (p in 0 until parkedGroupCount) parkedGroupKeys[p] = null
     parkedGroupCount = 0
+    if (removedFrozenSlots.isNotEmpty()) removedFrozenSlots.clear()
     val prevCount = frozenCount
     ensureFrozenCapacity(max(16, entries.size))
     val epoch = if (frozenEpoch == Int.MAX_VALUE) {
         for (e in entries.values) e.frozenEpoch = 0
+        if (frozenUnitEpoch.isNotEmpty()) frozenUnitEpoch.fill(0)
         1
     } else frozenEpoch + 1
     frozenEpoch = epoch
 
+    val dstSoa = ensureSoa(max(16, entries.size))
     var idx = 0
     for (li in 0 until WorldSpatialIndex.LAYER_COUNT) {
-        val layerEnum = SpatialLayer.entries[li]
         val dstTable = frozenTables[li]
         val srcBuckets = buckets[li]
         if (srcBuckets.isEmpty()) continue
@@ -71,6 +73,7 @@ internal fun WorldSpatialIndex.beginStepImpl(
         if (useFlat) {
             dstTable.beginFlat(minCx, minCy, spanXL.toInt(), spanYL.toInt(), srcBuckets.size)
         }
+        val layerByte = li.toByte()
         srcBuckets.forEachEntry { key, liveList ->
             var bucketHead = -1
             var bucketPrev = -1
@@ -91,12 +94,13 @@ internal fun WorldSpatialIndex.beginStepImpl(
                 val hasAtt = u.attachmentOffsets.isNotEmpty()
                 val parkedGroup = if (u.landingMember?.parked == true) u.landingMember?.group else null
                 if (parkedGroup != null) markGroupHasParked(parkedGroup)
+                val fv = u.flightVelocity
                 val preVelX: Double
                 val preVelY: Double
                 val preVelSpeed: Double
-                if (mv.slidingMode || u.flightVelocity.x != 0.0 || u.flightVelocity.y != 0.0) {
-                    preVelX = u.flightVelocity.x
-                    preVelY = u.flightVelocity.y
+                if (mv.slidingMode || fv.x != 0.0 || fv.y != 0.0) {
+                    preVelX = fv.x
+                    preVelY = fv.y
                     preVelSpeed = kotlin.math.sqrt(preVelX * preVelX + preVelY * preVelY)
                 } else if (u.speed != 0.0) {
                     val vRad = Math.toRadians(u.heading)
@@ -108,80 +112,46 @@ internal fun WorldSpatialIndex.beginStepImpl(
                     preVelY = 0.0
                     preVelSpeed = 0.0
                 }
-                val entry = entries[u.unitId]
-                val prior = entry?.cachedFrozen
-                val snap = if (prior != null) {
-                    prior.unitId = u.unitId
-                    prior.updateKey = u.updateKey
-                    prior.ownerPlayerId = u.ownerPlayerId
-                    prior.layer = layerEnum
-                    prior.position = u.position
-                    prior.heading = u.heading
-                    prior.speed = u.speed
-                    prior.flightVelocity = u.flightVelocity
-                    prior.hardRadius = hard
-                    prior.bufferRadius = buf
-                    prior.nativeTransportPlacement = u.nativeTransportPlacement
-                    prior.moving = movingNow
-                    prior.anchored = anchoredNow
-                    prior.displaceableInContact = displaceableNow
-                    prior.hasMoveOrder = hasOrder
-                    prior.collisionShape = shape
-                    prior.mass = u.definition.mass
-                    prior.moveSpeed = mv.moveSpeed
-                    prior.maxTurnSpeed = mv.maxTurnSpeed
-                    prior.slidingMode = mv.slidingMode
-                    prior.hasAttachments = hasAtt
-                    prior.definitionRadius = u.definition.radius
-                    prior.height = u.height
-                    prior.flightTargetHeight = flightTargetH
-                    prior.parkedClusterKey = parkedGroup
-                    prior.activeClusterKey = u.landingMember?.group
-                    prior.velX = preVelX
-                    prior.velY = preVelY
-                    prior.velSpeed = preVelSpeed
-                    prior.factoryExitPhasing = u.factoryExitPhasing
-                    prior.posX = u.position.x
-                    prior.posY = u.position.y
-                    prior
-                } else {
-                    FrozenSpatialUnit(
-                        unitId = u.unitId,
-                        updateKey = u.updateKey,
-                        ownerPlayerId = u.ownerPlayerId,
-                        layer = layerEnum,
-                        position = u.position,
-                        heading = u.heading,
-                        speed = u.speed,
-                        flightVelocity = u.flightVelocity,
-                        hardRadius = hard,
-                        bufferRadius = buf,
-                        nativeTransportPlacement = u.nativeTransportPlacement,
-                        moving = movingNow,
-                        anchored = anchoredNow,
-                        displaceableInContact = displaceableNow,
-                        hasMoveOrder = hasOrder,
-                        collisionShape = shape,
-                        mass = u.definition.mass,
-                        moveSpeed = mv.moveSpeed,
-                        maxTurnSpeed = mv.maxTurnSpeed,
-                        slidingMode = mv.slidingMode,
-                        hasAttachments = hasAtt,
-                        definitionRadius = u.definition.radius,
-                        height = u.height,
-                        flightTargetHeight = flightTargetH,
-                        parkedClusterKey = parkedGroup,
-                        activeClusterKey = u.landingMember?.group,
-                        velX = preVelX,
-                        velY = preVelY,
-                        velSpeed = preVelSpeed,
-                        factoryExitPhasing = u.factoryExitPhasing,
-                        posX = u.position.x,
-                        posY = u.position.y,
-                    ).also { if (entry != null) entry.cachedFrozen = it }
-                }
-                if (idx >= frozenUnits.size) ensureFrozenCapacity(idx + 1)
-                frozenUnits[idx] = snap
+                if (idx >= frozenNextInCell.size) ensureFrozenCapacity(idx + 1)
+                val pos = u.position
+                dstSoa.posX[idx] = pos.x
+                dstSoa.posY[idx] = pos.y
+                dstSoa.heading[idx] = u.heading
+                dstSoa.speed[idx] = u.speed
+                dstSoa.flightVelX[idx] = fv.x
+                dstSoa.flightVelY[idx] = fv.y
+                dstSoa.velX[idx] = preVelX
+                dstSoa.velY[idx] = preVelY
+                dstSoa.velSpeed[idx] = preVelSpeed
+                dstSoa.writeGeometry(idx, shape, u.heading)
+                dstSoa.hardRadius[idx] = hard
+                dstSoa.bufferRadius[idx] = buf
+                dstSoa.hardCoreScale[idx] = 1.0
+                dstSoa.definitionRadius[idx] = u.definition.radius
+                dstSoa.height[idx] = u.height
+                dstSoa.flightTargetHeight[idx] = flightTargetH
+                dstSoa.writeMass(idx, u.definition.mass)
+                dstSoa.moveSpeed[idx] = mv.moveSpeed
+                dstSoa.maxTurnSpeed[idx] = mv.maxTurnSpeed
+                dstSoa.layer[idx] = layerByte
+                dstSoa.flags[idx] = NavStepSoA.packFlags(
+                    moving = movingNow,
+                    anchored = anchoredNow,
+                    displaceable = displaceableNow,
+                    hasMoveOrder = hasOrder,
+                    slidingMode = mv.slidingMode,
+                    hasAttachments = hasAtt,
+                    factoryExitPhasing = u.factoryExitPhasing,
+                    nativeTransportPlacement = u.nativeTransportPlacement,
+                    isCapsule = shape is MovementCollisionShape.Rectangle,
+                )
+                dstSoa.unitIds[idx] = u.unitId
+                dstSoa.updateKeys[idx] = u.updateKey
+                dstSoa.ownerPlayerIds[idx] = u.ownerPlayerId
+                dstSoa.parkedClusterKeys[idx] = parkedGroup
+                dstSoa.activeClusterKeys[idx] = u.landingMember?.group
+                dstSoa.collisionShapes[idx] = shape
+                dstSoa.positions[idx] = pos
                 if (useFlat) {
                     frozenNextInCell[idx] = -1
                     if (bucketHead < 0) bucketHead = idx else frozenNextInCell[bucketPrev] = idx
@@ -189,6 +159,7 @@ internal fun WorldSpatialIndex.beginStepImpl(
                 } else {
                     dstTable.append(key, idx, frozenNextInCell)
                 }
+                val entry = entries[u.unitId]
                 if (entry != null) {
                     entry.frozenEpoch = epoch
                     entry.frozenIndex = idx
@@ -216,9 +187,15 @@ internal fun WorldSpatialIndex.beginStepImpl(
             }
         }
     }
-    for (stale in idx until prevCount) {
+    val clearEnd = min(prevCount, frozenUnits.size)
+    for (stale in idx until clearEnd) {
         frozenUnits[stale] = null
+        frozenUnitEpoch[stale] = 0
     }
+    if (idx < dstSoa.count) {
+        dstSoa.clearTrailingRefs(idx, dstSoa.count)
+    }
+    dstSoa.count = idx
     for (li in 0 until WorldSpatialIndex.LAYER_COUNT) {
         val md = frozenConeMinDot[li].coerceIn(-1.0, 1.0)
         frozenConeMinDot[li] = md
@@ -242,6 +219,7 @@ internal fun WorldSpatialIndex.refreshFrozenUnitsImpl(
         beginStep(captureFrozen = true, canDisplace = canDisplace)
         return
     }
+    val dstSoa = soaSnapshot()
     var coneDirty = false
     for (i in 0 until changedUnits.size) {
         val u = changedUnits[i]
@@ -251,11 +229,7 @@ internal fun WorldSpatialIndex.refreshFrozenUnitsImpl(
             beginStep(captureFrozen = true, canDisplace = canDisplace)
             return
         }
-        val snap = frozenUnits[entry.frozenIndex]
-        if (snap == null) {
-            beginStep(captureFrozen = true, canDisplace = canDisplace)
-            return
-        }
+        val slot = entry.frozenIndex
         val shape = u.definition.movementCollision
         val hard = shape.boundingRadius
         val buf = u.definition.contactBufferCollision.boundingRadius
@@ -264,12 +238,13 @@ internal fun WorldSpatialIndex.refreshFrozenUnitsImpl(
         val anchoredNow = computeStepStartAnchored(u, movingNow, hard)
         val displaceableNow = canDisplace?.invoke(u) ?: true
         val mv = UnitLocomotion.movement(u)
+        val fv = u.flightVelocity
         val preVelX: Double
         val preVelY: Double
         val preVelSpeed: Double
-        if (mv.slidingMode || u.flightVelocity.x != 0.0 || u.flightVelocity.y != 0.0) {
-            preVelX = u.flightVelocity.x
-            preVelY = u.flightVelocity.y
+        if (mv.slidingMode || fv.x != 0.0 || fv.y != 0.0) {
+            preVelX = fv.x
+            preVelY = fv.y
             preVelSpeed = kotlin.math.sqrt(preVelX * preVelX + preVelY * preVelY)
         } else if (u.speed != 0.0) {
             val vRad = Math.toRadians(u.heading)
@@ -281,31 +256,42 @@ internal fun WorldSpatialIndex.refreshFrozenUnitsImpl(
             preVelY = 0.0
             preVelSpeed = 0.0
         }
-        val wasMovingWithVel = snap.moving && snap.velSpeed > 1e-6
+        val wasMovingWithVel = dstSoa.isMoving(slot) && dstSoa.velSpeed[slot] > 1e-6
         val nowMovingWithVel = movingNow && preVelSpeed > 1e-6
         if (wasMovingWithVel != nowMovingWithVel ||
-            (nowMovingWithVel && (snap.velX != preVelX || snap.velY != preVelY))
+            (nowMovingWithVel && (dstSoa.velX[slot] != preVelX || dstSoa.velY[slot] != preVelY))
         ) {
             coneDirty = true
         }
-        snap.position = u.position
-        snap.posX = u.position.x
-        snap.posY = u.position.y
-        snap.heading = u.heading
-        snap.speed = u.speed
-        snap.flightVelocity = u.flightVelocity
-        snap.hardRadius = hard
-        snap.bufferRadius = buf
-        snap.moving = movingNow
-        snap.anchored = anchoredNow
-        snap.displaceableInContact = displaceableNow
-        snap.hasMoveOrder = hasOrder
-        snap.parkedClusterKey = if (u.landingMember?.parked == true) u.landingMember?.group else null
-        snap.activeClusterKey = u.landingMember?.group
-        snap.velX = preVelX
-        snap.velY = preVelY
-        snap.velSpeed = preVelSpeed
-        snap.factoryExitPhasing = u.factoryExitPhasing
+        val pos = u.position
+        dstSoa.posX[slot] = pos.x
+        dstSoa.posY[slot] = pos.y
+        dstSoa.positions[slot] = pos
+        dstSoa.heading[slot] = u.heading
+        dstSoa.speed[slot] = u.speed
+        dstSoa.flightVelX[slot] = fv.x
+        dstSoa.flightVelY[slot] = fv.y
+        dstSoa.writeGeometry(slot, shape, u.heading)
+        dstSoa.hardRadius[slot] = hard
+        dstSoa.bufferRadius[slot] = buf
+        dstSoa.flags[slot] = NavStepSoA.packFlags(
+            moving = movingNow,
+            anchored = anchoredNow,
+            displaceable = displaceableNow,
+            hasMoveOrder = hasOrder,
+            slidingMode = mv.slidingMode,
+            hasAttachments = dstSoa.hasAttachments(slot),
+            factoryExitPhasing = u.factoryExitPhasing,
+            nativeTransportPlacement = u.nativeTransportPlacement,
+            isCapsule = shape is MovementCollisionShape.Rectangle,
+        )
+        dstSoa.parkedClusterKeys[slot] = if (u.landingMember?.parked == true) u.landingMember?.group else null
+        dstSoa.activeClusterKeys[slot] = u.landingMember?.group
+        dstSoa.collisionShapes[slot] = shape
+        dstSoa.velX[slot] = preVelX
+        dstSoa.velY[slot] = preVelY
+        dstSoa.velSpeed[slot] = preVelSpeed
+        if (slot < frozenUnitEpoch.size) frozenUnitEpoch[slot] = 0
     }
     if (coneDirty) {
         for (li in 0 until WorldSpatialIndex.LAYER_COUNT) {
@@ -316,11 +302,11 @@ internal fun WorldSpatialIndex.refreshFrozenUnitsImpl(
             frozenConeSinMax[li] = 0.0
         }
         for (k in 0 until frozenCount) {
-            val s = frozenUnits[k] ?: continue
-            if (s.moving && s.velSpeed > 1e-6) {
-                val li = s.layer.ordinal
-                val hx = s.velX / s.velSpeed
-                val hy = s.velY / s.velSpeed
+            val spd = dstSoa.velSpeed[k]
+            if (dstSoa.isMoving(k) && spd > 1e-6) {
+                val li = dstSoa.layer[k].toInt()
+                val hx = dstSoa.velX[k] / spd
+                val hy = dstSoa.velY[k] / spd
                 val mc = frozenMovingCount[li]
                 if (mc == 0) {
                     frozenConeRefX[li] = hx
@@ -398,11 +384,8 @@ internal fun WorldSpatialIndex.markGroupHasParkedImpl(group: Any) {
 }
 
 internal fun WorldSpatialIndex.frozenUnitImpl(unitId: String): FrozenSpatialUnit? {
-    if (!frozenValid) return null
-    val entry = entries[unitId] ?: return null
-    return if (entry.frozenEpoch == frozenEpoch && entry.frozenIndex in 0 until frozenCount) {
-        frozenUnits[entry.frozenIndex]
-    } else null
+    val slot = navSlotOf(unitId)
+    return if (slot >= 0) materializeFrozenUnitAt(slot) else null
 }
 
 /** Returns all step-start frozen snapshots in [layer] in deterministic [updateKey] order. */
@@ -414,7 +397,7 @@ internal fun WorldSpatialIndex.frozenLayerUnitsImpl(layer: SpatialLayer): List<F
     table.forEachHead { headIdx ->
         var cur = headIdx
         while (cur >= 0) {
-            out.add(checkNotNull(frozenUnits[cur]))
+            out.add(materializeFrozenUnitAt(cur))
             cur = frozenNextInCell[cur]
         }
     }

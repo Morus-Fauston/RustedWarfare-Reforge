@@ -34,7 +34,9 @@ internal fun ChunkedFlowFieldAdapter.updateObstructedQueueCongestion(
 ): Pair<Int, Boolean> {
     if (maxShadowRebuilds <= 0) return 0 to true
     var startedShadowRebuilds = 0
-    val frozenUnits = spatialIndex.frozenLayerUnits(SpatialLayer.SURFACE)
+    val soa = if (spatialIndex.frozenValid) spatialIndex.soaSnapshot() else null
+    val soaCount = soa?.count ?: 0
+    val surfaceLayerByte = SpatialLayer.SURFACE.ordinal.toByte()
     for (field in fields.values) {
         if (field.activeSubscribers <= 0 || !field.liveValid || field.shadowActive) continue
         if (startedShadowRebuilds >= maxShadowRebuilds) {
@@ -47,63 +49,75 @@ internal fun ChunkedFlowFieldAdapter.updateObstructedQueueCongestion(
         val throatMask = field.gateThroatMask
         var obstructedByCell: HashMap<Int, Int>? = null
 
-        for (i in 0 until frozenUnits.size) {
-            val u = frozenUnits[i]
-            if (u.ownerPlayerId != field.key.ownerId) continue
-            if (!u.hasMoveOrder) continue
-            val col = floor(u.position.x / tw).toInt()
-            val row = floor(u.position.y / th).toInt()
-            if (col !in 0 until w || row !in 0 until h) continue
-            val idx = row * w + col
-            if (field.cost[idx] >= ChunkedFlowFieldAdapter.INF_COST_F) continue
+        if (soa != null) {
+            val layerArr = soa.layer
+            val owners = soa.ownerPlayerIds
+            val posX = soa.posX
+            val posY = soa.posY
+            val flightVelX = soa.flightVelX
+            val flightVelY = soa.flightVelY
+            val headings = soa.heading
+            val speeds = soa.speed
+            val moveSpeeds = soa.moveSpeed
+            val targetOwner = field.key.ownerId
+            for (slot in 0 until soaCount) {
+                if (layerArr[slot] != surfaceLayerByte) continue
+                if (owners[slot] != targetOwner) continue
+                if (!soa.hasMoveOrder(slot)) continue
+                val col = floor(posX[slot] / tw).toInt()
+                val row = floor(posY[slot] / th).toInt()
+                if (col !in 0 until w || row !in 0 until h) continue
+                val idx = row * w + col
+                if (field.cost[idx] >= ChunkedFlowFieldAdapter.INF_COST_F) continue
 
-            val fx = field.dirX[idx].toDouble()
-            val fy = field.dirY[idx].toDouble()
-            val fLen = hypot(fx, fy)
-            if (fLen < 1e-4) continue
-            val nfx = fx / fLen
-            val nfy = fy / fLen
+                val fx = field.dirX[idx].toDouble()
+                val fy = field.dirY[idx].toDouble()
+                val fLen = hypot(fx, fy)
+                if (fLen < 1e-4) continue
+                val nfx = fx / fLen
+                val nfy = fy / fLen
 
-            val vx: Double
-            val vy: Double
-            if (u.slidingMode) {
-                vx = u.flightVelocity.x
-                vy = u.flightVelocity.y
-            } else {
-                val rad = Math.toRadians(u.heading)
-                vx = sin(rad) * u.speed
-                vy = -cos(rad) * u.speed
-            }
-            val fwdSpeed = vx * nfx + vy * nfy
-            val speedMag = hypot(vx, vy)
-            val freeFlowThreshold = ChunkedFlowFieldAdapter.FREE_FLOW_SPEED_FRACTION * max(0.2, u.moveSpeed)
+                val vx: Double
+                val vy: Double
+                if (soa.isSlidingMode(slot)) {
+                    vx = flightVelX[slot]
+                    vy = flightVelY[slot]
+                } else {
+                    val rad = Math.toRadians(headings[slot])
+                    vx = sin(rad) * speeds[slot]
+                    vy = -cos(rad) * speeds[slot]
+                }
+                val fwdSpeed = vx * nfx + vy * nfy
+                val speedMag = hypot(vx, vy)
+                val freeFlowThreshold = ChunkedFlowFieldAdapter.FREE_FLOW_SPEED_FRACTION * max(0.2, moveSpeeds[slot])
 
-            // Smooth free-flowing vehicles making >= 55% forward progress along flow pay ZERO congestion toll.
-            if (fwdSpeed >= freeFlowThreshold) continue
-            // Fast-moving vehicles already moving away from the flow direction do not represent a forward gate queue.
-            if (speedMag >= freeFlowThreshold && (vx * nfx + vy * nfy) / speedMag < -0.25) continue
+                // Smooth free-flowing vehicles making >= 55% forward progress along flow pay ZERO congestion toll.
+                if (fwdSpeed >= freeFlowThreshold) continue
+                // Fast-moving vehicles already moving away from the flow direction do not represent a forward gate queue.
+                if (speedMag >= freeFlowThreshold && (vx * nfx + vy * nfy) / speedMag < -0.25) continue
 
-            // Attribute this obstructed unit to AT MOST ONE gate throat cell (either current cell or
-            // the first constricted throat cell within 4 tiles downstream along flow, stopping at walls).
-            var targetGateIdx = -1
-            if (throatMask[idx]) {
-                targetGateIdx = idx
-            } else {
-                for (ahead in 1..4) {
-                    val gc = (col + kotlin.math.round(nfx * ahead).toInt()).coerceIn(0, w - 1)
-                    val gr = (row + kotlin.math.round(nfy * ahead).toInt()).coerceIn(0, h - 1)
-                    if (field.terrain.isBlocked(gc, gr)) break
-                    val gIdx = gr * w + gc
-                    if (throatMask[gIdx] && field.cost[gIdx] < ChunkedFlowFieldAdapter.INF_COST_F) {
-                        targetGateIdx = gIdx
-                        break
+                // Attribute this obstructed unit to AT MOST ONE gate throat cell (either current cell or
+                // the first constricted throat cell within 4 tiles downstream along flow, stopping at walls).
+                var targetGateIdx = -1
+                if (throatMask[idx]) {
+                    targetGateIdx = idx
+                } else {
+                    for (ahead in 1..4) {
+                        val gc = (col + kotlin.math.round(nfx * ahead).toInt()).coerceIn(0, w - 1)
+                        val gr = (row + kotlin.math.round(nfy * ahead).toInt()).coerceIn(0, h - 1)
+                        if (field.terrain.isBlocked(gc, gr)) break
+                        val gIdx = gr * w + gc
+                        if (throatMask[gIdx] && field.cost[gIdx] < ChunkedFlowFieldAdapter.INF_COST_F) {
+                            targetGateIdx = gIdx
+                            break
+                        }
                     }
                 }
-            }
-            if (targetGateIdx >= 0) {
-                val weight = if (u.hardRadius >= 10.0) 2 else 1
-                val map = obstructedByCell ?: LinkedHashMap<Int, Int>(8).also { obstructedByCell = it }
-                map[targetGateIdx] = (map[targetGateIdx] ?: 0) + weight
+                if (targetGateIdx >= 0) {
+                    val weight = if (soa.hardRadius[slot] >= 10.0) 2 else 1
+                    val map = obstructedByCell ?: LinkedHashMap<Int, Int>(8).also { obstructedByCell = it }
+                    map[targetGateIdx] = (map[targetGateIdx] ?: 0) + weight
+                }
             }
         }
 

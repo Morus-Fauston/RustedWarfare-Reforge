@@ -449,6 +449,7 @@ internal data class MutableUnit(
         builderRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
         attachmentRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
         specialRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
+        nav.markShared()
         val isAlive = alive
         val clonedCombat = if (isAlive) combat?.copy() else combat
         val clonedNamed = if (isAlive) {

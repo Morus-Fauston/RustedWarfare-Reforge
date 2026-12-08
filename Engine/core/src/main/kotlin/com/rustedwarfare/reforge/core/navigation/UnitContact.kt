@@ -268,24 +268,18 @@ internal object UnitContact {
             containsAdjustedSlots: (MutableUnit, MapDefinition, Position) -> Boolean,
             movePending: (String) -> Boolean,
         ) {
-            clearForRecycle()
             this.delta = delta
             this.spatialIndex = spatialIndex
             this.isSeparatingBirth = isSeparatingBirth
             this.containsAdjustedSlots = containsAdjustedSlots
             this.movePending = movePending
+            gatheringSupport = null
+            slotState.reset(spatialIndex)
         }
 
         internal fun clearForRecycle() {
-            startingPositions.clear()
-            maximumSpeeds.clear()
-            settled.clear()
-            pushLimits.clear()
+            slotState.clearForRecycle()
             gatheringSupport = null
-            hardLimited.clear()
-            planningWait.clear()
-            ownProgress.clear()
-            pushedDisplacements.clear()
             isSeparatingBirth = NEVER_SEPARATING_BIRTH
             containsAdjustedSlots = ALWAYS_ADJUSTED_SLOTS
             movePending = NEVER_MOVE_PENDING
@@ -293,16 +287,41 @@ internal object UnitContact {
 
         internal fun allowsAdjustedSlots(unit: MutableUnit, map: MapDefinition, pos: Position): Boolean =
             containsAdjustedSlots(unit, map, pos)
-        internal val startingPositions = HashMap<String, Position>(512)
-        internal val maximumSpeeds = HashMap<String, Double>(64)
-        internal val settled = HashSet<String>(128)
-        internal val pushLimits = HashMap<String, Double>(32)
+
+        internal val slotState = ContactSlotState(256).also { it.reset(spatialIndex) }
         internal var gatheringSupport: Map<GatheringGoal, Set<String>>? = null
-        internal val hardLimited = HashSet<String>(64)
-        internal val planningWait = HashSet<String>(16)
-        fun recordPlanningWait(unit: MutableUnit) { planningWait += unit.unitId }
-        internal val ownProgress = HashSet<String>(512)
-        internal val pushedDisplacements = HashMap<String, Position>(64)
+
+        internal fun slotOf(unitId: String, createIfMissing: Boolean = true): Int =
+            slotState.slotOf(unitId, spatialIndex, createIfMissing)
+
+        internal fun startPositionOf(unit: MutableUnit): Position =
+            slotState.getOrPutStartPosition(slotOf(unit.unitId, createIfMissing = true), unit.position)
+
+        internal fun recordStartIfAbsent(unit: MutableUnit) {
+            slotState.putStartPositionIfAbsent(slotOf(unit.unitId, createIfMissing = true), unit.position)
+        }
+
+        internal fun effectiveOwnLimitOf(unit: MutableUnit): Double {
+            val slot = slotOf(unit.unitId, createIfMissing = false)
+            if (slot < 0 || !slotState.hasPushLimit(slot)) return Double.NaN
+            return maxOf(maximumTravel(unit), slotState.getPushLimit(slot))
+        }
+
+        internal fun setPushLimit(unitId: String, value: Double) {
+            slotState.setPushLimit(slotOf(unitId, createIfMissing = true), value)
+        }
+
+        internal fun markSettled(unitId: String) {
+            slotState.markSettled(slotOf(unitId, createIfMissing = true))
+        }
+
+        internal fun markHardLimited(unitId: String) {
+            slotState.markHardLimited(slotOf(unitId, createIfMissing = true))
+        }
+
+        fun recordPlanningWait(unit: MutableUnit) {
+            slotState.markPlanningWait(slotOf(unit.unitId, createIfMissing = true))
+        }
 
         fun recordOwnMotion(unit: MutableUnit, before: Position, after: Position, turned: Boolean,
                             turnLimited: Boolean) {
@@ -313,27 +332,33 @@ internal object UnitContact {
                 val ady = abs(after.y - before.y)
                 adx > 1e-6 || ady > 1e-6 || distance(before, after) > positionRoundoff(before, after)
             }
-            if (translated) ownProgress += unit.unitId
-            if (turnLimited) hardLimited += unit.unitId
+            if (translated || turnLimited) {
+                val slot = slotOf(unit.unitId, createIfMissing = true)
+                if (translated) slotState.markOwnProgress(slot)
+                if (turnLimited) slotState.markHardLimited(slot)
+            }
         }
 
-        fun isSettled(unitId: String): Boolean = unitId in settled
+        fun isSettled(unitId: String): Boolean {
+            val slot = slotOf(unitId, createIfMissing = false)
+            return slot >= 0 && slotState.isSettled(slot)
+        }
 
         fun recordRotationalSweep(pusher: MutableUnit, adjustments: List<Adjustment>) {
             if (adjustments.isEmpty()) return
-            startingPositions.putIfAbsent(pusher.unitId, pusher.position)
+            recordStartIfAbsent(pusher)
             for (adj in adjustments) {
-                startingPositions.putIfAbsent(adj.unit.unitId, adj.unit.position)
-                recordPush(adj.unit, adj.position)
-                settled += adj.unit.unitId
-                pushLimits[adj.unit.unitId] = 0.0
+                val slot = slotOf(adj.unit.unitId, createIfMissing = true)
+                slotState.putStartPositionIfAbsent(slot, adj.unit.position)
+                slotState.addPushedDisplacement(slot, adj.position.x - adj.unit.position.x, adj.position.y - adj.unit.position.y)
+                slotState.markSettled(slot)
+                slotState.setPushLimit(slot, 0.0)
             }
         }
 
         fun recordPush(unit: MutableUnit, destination: Position) {
-            val prior = pushedDisplacements[unit.unitId] ?: Position(0.0, 0.0)
-            pushedDisplacements[unit.unitId] = Position(prior.x + destination.x - unit.position.x,
-                prior.y + destination.y - unit.position.y)
+            val slot = slotOf(unit.unitId, createIfMissing = true)
+            slotState.addPushedDisplacement(slot, destination.x - unit.position.x, destination.y - unit.position.y)
         }
 
         /** Settle after every mover so a later push cannot masquerade as this unit's own progress. */
@@ -341,15 +366,20 @@ internal object UnitContact {
             occupancy?.update(units)
             for (unit in units) {
                 val active = unit.moveTarget != null && unit.motionContract?.tracksHardContactLimit == true
-                val nextHardTicks = when {
-                    !active -> 0
-                    unit.unitId in planningWait -> unit.hardContactLimitedTicks
-                    unit.unitId in hardLimited -> unit.hardContactLimitedTicks + 1
-                    unit.unitId in pushedDisplacements && unit.unitId !in ownProgress -> unit.hardContactLimitedTicks
-                    else -> 0
+                val nextHardTicks = if (!active) {
+                    0L
+                } else {
+                    val slot = slotOf(unit.unitId, createIfMissing = false)
+                    when {
+                        slot < 0 -> 0L
+                        slotState.isPlanningWait(slot) -> unit.hardContactLimitedTicks
+                        slotState.isHardLimited(slot) -> unit.hardContactLimitedTicks + 1L
+                        slotState.hasPushedDisplacement(slot) && !slotState.hasOwnProgress(slot) -> unit.hardContactLimitedTicks
+                        else -> 0L
+                    }
                 }
                 if (nextHardTicks != unit.hardContactLimitedTicks) {
-                    unit.updateNavigation { it.withHardContactLimitedTicks(nextHardTicks) }
+                    unit.mutateNavHot { it.hardContactLimitedTicks = nextHardTicks }
                 }
             }
             if (samples != null) {
@@ -357,10 +387,12 @@ internal object UnitContact {
                 for (index in samples.indices) {
                     val sample = samples[index]
                     val body = byId.getValue(sample.unitId)
+                    val slot = slotOf(sample.unitId, createIfMissing = false)
+                    val pushedDisp = if (slot >= 0) slotState.getPushedDisplacement(slot) else Position(0.0, 0.0)
                     samples[index] = sample.copy(hardContactLimitedTicks = body.hardContactLimitedTicks,
                         landingClaim = body.landingMember?.claimed, landingIngress = null,
                         landingParked = body.landingMember?.parked == true,
-                        pushedDisplacement = pushedDisplacements[sample.unitId] ?: Position(0.0, 0.0))
+                        pushedDisplacement = pushedDisp)
                 }
             }
         }
@@ -380,7 +412,11 @@ internal object UnitContact {
             if (movement.type != MovementType.OVER_CLIFF && movement.type != MovementType.OVER_CLIFF_WATER) {
                 return UnitLocomotion.effectiveMaximumSpeed(unit, movement)
             }
-            return maximumSpeeds.getOrPut(unit.unitId) { UnitLocomotion.effectiveMaximumSpeed(unit, movement) }
+            val slot = slotOf(unit.unitId, createIfMissing = true)
+            if (slotState.hasMaxSpeed(slot)) return slotState.getMaxSpeed(slot)
+            val computed = UnitLocomotion.effectiveMaximumSpeed(unit, movement)
+            slotState.setMaxSpeed(slot, computed)
+            return computed
         }
 
         internal fun maximumTravel(unit: MutableUnit): Double =

@@ -19,7 +19,7 @@ import kotlin.math.PI
 
 internal fun PushResolutionContext.transferRatio(pusher: MutableUnit, blocker: MutableUnit): Double? {
     val ratio = UnitContact.positiveMass(blocker)?.div(moverMass) ?: return null
-    if (blocker.unitId in translations.settled || support?.contains(blocker.unitId) == true || !canPush(pusher, blocker)) return null
+    if (translations.isSettled(blocker.unitId) || support?.contains(blocker.unitId) == true || !canPush(pusher, blocker)) return null
     return ratio.takeIf { it <= UnitContact.PROVISIONAL_PUSH_MASS_RATIO }
 }
 
@@ -316,7 +316,7 @@ internal fun PushResolutionContext.buildPushChain(usePairwiseNormal: Boolean): B
                 if (ratio == null || member.depth == UnitContact.MAX_PUSH_DEPTH) {
                     if (offset < fShare) {
                         fShare = offset
-                        pin = member.takeIf { next.blocker.unitId !in translations.settled && support?.contains(next.blocker.unitId) != true }
+                        pin = member.takeIf { !translations.isSettled(next.blocker.unitId) && support?.contains(next.blocker.unitId) != true }
                         pinImmov = pin != null && ratio == null
                     }
                     continue

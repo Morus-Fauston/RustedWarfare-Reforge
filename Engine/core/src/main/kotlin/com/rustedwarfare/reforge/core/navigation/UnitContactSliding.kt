@@ -145,7 +145,8 @@ internal fun UnitContact.Translations.capsuleGrazingTangentSlip(
     val motionType = UnitLocomotion.movement(unit).type
     val terrain = if (motionType != MovementType.AIR) motionType else if (unit.flightLandedInWater) MovementType.WATER else MovementType.LAND
     val grid = HullTerrainGrid.authoritative(map, terrain)
-    val limit = pushLimits[unit.unitId]?.let { maxOf(maximumTravel(unit), it) }
+    val limitVal = effectiveOwnLimitOf(unit)
+    val limit: Double? = if (limitVal.isNaN()) null else limitVal
     val ignoredOther = setOf(other.unitId)
     val actual = analyticSlidePoint(
         unit, clipped, wanted, origin, limit, ownShape, body,
@@ -209,7 +210,8 @@ internal fun UnitContact.Translations.parkedPeerTangentSlide(
     val body = UnitContact.Body(unit.definition.movementCollision, unit.heading)
     val terrain = UnitLocomotion.movement(unit).type
     val grid = HullTerrainGrid.authoritative(map, terrain)
-    val limit = pushLimits[unit.unitId]?.let { maxOf(maximumTravel(unit), it) }
+    val limitVal = effectiveOwnLimitOf(unit)
+    val limit: Double? = if (limitVal.isNaN()) null else limitVal
     val actual = analyticSlidePoint(
         unit, unit.position, wanted, origin, limit, unit.definition.movementCollision, body,
         map, terrain, grid, ground, unitsById,
@@ -251,7 +253,8 @@ internal fun UnitContact.Translations.slide(unit: MutableUnit, target: Position,
     val unitTerrain = if (unitMotion != MovementType.AIR) unitMotion
         else if (unit.flightLandedInWater) MovementType.WATER else MovementType.LAND
     val unitGrid by lazy(LazyThreadSafetyMode.NONE) { HullTerrainGrid.authoritative(map, unitTerrain) }
-    val moverTravelCap = pushLimits[unit.unitId]?.let { maxOf(maximumTravel(unit), it) } ?: maximumTravel(unit)
+    val moverLimitVal = effectiveOwnLimitOf(unit)
+    val moverTravelCap = if (moverLimitVal.isNaN()) maximumTravel(unit) else moverLimitVal
     val requireClearRect = unit.nearestMoveTarget != null &&
         unit.definition.movementCollision is MovementCollisionShape.Rectangle
     val ignoredPushed = setOf(pushed.unitId)
@@ -405,7 +408,7 @@ internal fun UnitContact.Translations.constrainedLink(
     val terrain = if (motion != MovementType.AIR) motion
         else if (pushed.flightLandedInWater) MovementType.WATER else MovementType.LAND
     val selfTravel = if (!sameProducer && !allowIdleYield && pushed.moveTarget == null && pushed.birthRemaining <= 0f) 0.0 else maximumTravel(pushed)
-    return ConstrainedLink(link, startingPositions.getOrPut(pushed.unitId) { pushed.position }, selfTravel,
+    return ConstrainedLink(link, startPositionOf(pushed), selfTravel,
         UnitContact.Body(pushed.definition.movementCollision, pushed.heading), terrain, HullTerrainGrid.authoritative(map, terrain))
 }
 

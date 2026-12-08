@@ -45,11 +45,14 @@ internal class WorldSpatialIndex private constructor(
     private val bucketListPool: ArrayDeque<ArrayList<MutableUnit>> = ArrayDeque(64)
     private val entryPool: ArrayDeque<Entry> = ArrayDeque(64)
 
-    // Reusable frozen snapshot buffers (isolated per WorldSpatialIndex instance; never shared across fork)
+    // Reusable frozen snapshot buffers (strictly owned per WorldSpatialIndex instance; reused ONLY via fork(recycleFrom))
     internal var frozenValid: Boolean = false
     internal var frozenEpoch: Int = 1
     internal var frozenCount: Int = 0
-    internal var frozenUnits: Array<FrozenSpatialUnit?> = arrayOfNulls(64)
+    internal var soa: NavStepSoA? = null
+    internal val removedFrozenSlots: HashMap<String, Int> = HashMap(4)
+    internal var frozenUnits: Array<FrozenSpatialUnit?> = EMPTY_FROZEN_UNITS
+    internal var frozenUnitEpoch: IntArray = EMPTY_INT_ARRAY
     internal var frozenNextInCell: IntArray = IntArray(64) { -1 }
     internal val frozenTables: Array<FrozenCellTable> = Array(LAYER_COUNT) { FrozenCellTable(32) }
     internal val frozenMaxHardRadius: DoubleArray = DoubleArray(LAYER_COUNT)
@@ -63,9 +66,10 @@ internal class WorldSpatialIndex private constructor(
     internal var parkedGroupKeys: Array<Any?> = arrayOfNulls(16)
     internal var parkedGroupCount: Int = 0
 
-    // Scratch buffers for allocation-free Top-K queries when callers use queryFrozenTopK
-    private var scratchTopUnits: Array<FrozenSpatialUnit?> = arrayOfNulls(32)
-    private var scratchTopDistSq: DoubleArray = DoubleArray(32)
+    // Scratch buffers allocated lazily ONLY when cold FrozenSpatialUnit API is invoked
+    private var scratchTopUnits: Array<FrozenSpatialUnit?> = EMPTY_FROZEN_UNITS
+    private var scratchTopDistSq: DoubleArray = EMPTY_DOUBLE_ARRAY
+    @PublishedApi internal var scratchTopSlots: IntArray = EMPTY_INT_ARRAY
 
     constructor(cellSize: Double = DEFAULT_CELL_SIZE) : this(
         cellSize = cellSize,
@@ -238,7 +242,9 @@ internal class WorldSpatialIndex private constructor(
             entries = nextEntries,
             maxHardRadius = maxHardRadius.copyOf(),
             maxBufferRadius = maxBufferRadius.copyOf(),
-        ).also { System.arraycopy(extraBufferCount, 0, it.extraBufferCount, 0, LAYER_COUNT) }
+        ).also {
+            System.arraycopy(extraBufferCount, 0, it.extraBufferCount, 0, LAYER_COUNT)
+        }
     }
 
     /** Rebuilds the live buckets from an authoritative unit collection. */
@@ -294,7 +300,16 @@ internal class WorldSpatialIndex private constructor(
             addToBucket(layer.ordinal, key, unit)
             if (buf > hard + 1e-9) extraBufferCount[layer.ordinal]++
         } else {
-            entries[unit.unitId] = Entry(unit, layer, key, hard, buf)
+            val restoredSlot = if (frozenValid && removedFrozenSlots.isNotEmpty()) removedFrozenSlots.remove(unit.unitId) else null
+            entries[unit.unitId] = Entry(
+                unit = unit,
+                layer = layer,
+                cellKey = key,
+                hardRadius = hard,
+                bufferRadius = buf,
+                frozenEpoch = if (restoredSlot != null) frozenEpoch else 0,
+                frozenIndex = restoredSlot ?: -1,
+            )
             addToBucket(layer.ordinal, key, unit)
             if (buf > hard + 1e-9) extraBufferCount[layer.ordinal]++
         }
@@ -306,9 +321,12 @@ internal class WorldSpatialIndex private constructor(
     /** Updates a unit's cell or layer membership after a coordinate, height, alive, or cargo mutation. */
     fun relocate(unit: MutableUnit) = insert(unit)
 
-    /** Removes a unit from the live spatial index. */
+    /** Removes a unit from the live spatial index while preserving its current step-start `navSlot` lookup. */
     fun remove(unitId: String) {
         val existing = entries.remove(unitId) ?: return
+        if (frozenValid && existing.frozenEpoch == frozenEpoch && existing.frozenIndex in 0 until frozenCount) {
+            removedFrozenSlots[unitId] = existing.frozenIndex
+        }
         val li = existing.layer.ordinal
         if (existing.bufferRadius > existing.hardRadius + 1e-9) extraBufferCount[li]--
         removeFromBucket(li, existing.cellKey, existing.unit)
@@ -336,16 +354,79 @@ internal class WorldSpatialIndex private constructor(
     internal fun invalidateFrozen() {
         frozenValid = false
         for (li in 0 until LAYER_COUNT) frozenTables[li].reset()
-        for (i in 0 until frozenCount) frozenUnits[i] = null
+        val fLen = min(frozenCount, frozenUnits.size)
+        for (i in 0 until fLen) {
+            frozenUnits[i] = null
+            frozenUnitEpoch[i] = 0
+        }
+        soa?.let { s ->
+            s.clearTrailingRefs(0, s.count)
+            s.count = 0
+        }
+        if (removedFrozenSlots.isNotEmpty()) removedFrozenSlots.clear()
         frozenCount = 0
     }
 
+    internal fun ensureSoa(required: Int): NavStepSoA {
+        val existing = soa
+        if (existing != null) {
+            existing.ensureCapacity(required)
+            return existing
+        }
+        return NavStepSoA(max(64, required)).also { soa = it }
+    }
+
     internal fun ensureFrozenCapacity(required: Int) {
-        if (required <= frozenUnits.size) return
-        var cap = frozenUnits.size
+        ensureSoa(required)
+        if (required <= frozenNextInCell.size) return
+        var cap = max(64, frozenNextInCell.size)
         while (cap < required) cap = cap shl 1
-        frozenUnits = frozenUnits.copyOf(cap)
         frozenNextInCell = frozenNextInCell.copyOf(cap)
+    }
+
+    @PublishedApi internal fun navSlotOf(unitId: String): Int {
+        if (!frozenValid) return -1
+        val entry = entries[unitId]
+        if (entry != null) {
+            return if (entry.frozenEpoch == frozenEpoch && entry.frozenIndex in 0 until frozenCount) {
+                entry.frozenIndex
+            } else -1
+        }
+        if (removedFrozenSlots.isNotEmpty()) {
+            val removedSlot = removedFrozenSlots[unitId]
+            if (removedSlot != null && removedSlot in 0 until frozenCount) return removedSlot
+        }
+        return -1
+    }
+
+    @PublishedApi internal fun soaSnapshot(): NavStepSoA = ensureSoa(max(16, frozenCount))
+
+    @PublishedApi internal fun materializeFrozenUnitAt(slot: Int): FrozenSpatialUnit {
+        if (slot >= frozenUnits.size) {
+            var cap = max(64, frozenUnits.size)
+            while (cap <= slot) cap = cap shl 1
+            frozenUnits = frozenUnits.copyOf(cap)
+            frozenUnitEpoch = frozenUnitEpoch.copyOf(cap)
+        }
+        val existing = frozenUnits[slot]
+        if (existing != null && frozenUnitEpoch[slot] == frozenEpoch) return existing
+        val s = soaSnapshot()
+        val id = s.unitIds[slot]
+        val entry = if (id != null) entries[id] else null
+        val snap = s.populateFrozenUnit(slot, entry?.cachedFrozen)
+        if (entry != null) entry.cachedFrozen = snap
+        frozenUnits[slot] = snap
+        frozenUnitEpoch[slot] = frozenEpoch
+        return snap
+    }
+
+    @PublishedApi internal fun ensureScratchTopSlots(limit: Int): IntArray {
+        if (limit > scratchTopSlots.size) {
+            var cap = max(32, scratchTopSlots.size)
+            while (cap < limit) cap = cap shl 1
+            scratchTopSlots = IntArray(cap)
+        }
+        return scratchTopSlots
     }
 
 
@@ -372,8 +453,8 @@ internal class WorldSpatialIndex private constructor(
     fun frozenLayerUnits(layer: SpatialLayer): List<FrozenSpatialUnit> = frozenLayerUnitsImpl(layer)
 
     /**
-     * Zero-allocation Top-K query into caller-provided [outUnits] and [outDistSq] (each length >= [limit]).
-     * Returns the number of matched neighbors `count in 0..limit`, sorted strictly by `(distSq, updateKey)`.
+     * Cold/test Top-K adapter populating [FrozenSpatialUnit] outputs by delegating to
+     * [queryFrozenSlotsTopKInto] over the contiguous primitive [NavStepSoA] snapshot.
      */
     inline fun queryFrozenTopKInto(
         observer: MutableUnit,
@@ -388,255 +469,22 @@ internal class WorldSpatialIndex private constructor(
     ): Int {
         if (limit <= 0 || radius < 0.0 || !radius.isFinite()) return 0
         ensureFrozenReady()
-        val obsSnap = observerSnap ?: frozenUnit(observer.unitId)
-        val ox = obsSnap?.posX ?: observer.position.x
-        val oy = obsSnap?.posY ?: observer.position.y
-        val li = layer.ordinal
-        if (isFrozenLayerEmpty(li)) return 0
-
-        val obsBuf = obsSnap?.bufferRadius ?: observer.definition.contactBufferCollision.boundingRadius
-        val baseRadius = if (includeBufferPadding) radius + obsBuf else radius
-        val fixedMaxDistSq = if (!includeBufferPadding) radius * radius else 0.0
-        val pad = if (includeBufferPadding) obsBuf + frozenMaxBufferFor(li) else 0.0
-        val searchR = radius + pad
-        val x0 = cellCoordOf(ox - searchR)
-        val x1 = cellCoordOf(ox + searchR)
-        val y0 = cellCoordOf(oy - searchR)
-        val y1 = cellCoordOf(oy + searchR)
-        val obsId = observer.unitId
-
-        var count = 0
-        var worstDist = Double.POSITIVE_INFINITY
-        val fUnits = frozenUnitsArray()
-        val fNext = frozenNextArray()
-        val spanX = x1.toLong() - x0.toLong() + 1L
-        val spanY = y1.toLong() - y0.toLong() + 1L
-        val touchedBuckets = frozenBucketCount(li)
-        if (spanX <= 16L && spanY <= 16L) {
-            // Exact center-out Chebyshev ring expansion with mathematically sound ring, edge, and per-cell
-            // lower-bound distance pruning: once `count == limit`, any ring/edge/cell whose closest point
-            // to `(ox, oy)` strictly exceeds `worstDist` cannot contain a nearer unit.
-            val ccx = cellCoordOf(ox)
-            val ccy = cellCoordOf(oy)
-            val cs = bucketCellSize()
-            val maxR = max(max(ccx - x0, x1 - ccx), max(ccy - y0, y1 - ccy))
-            var r = 0
-            while (r <= maxR) {
-                if (r > 0 && count == limit) {
-                    val gRight = (ccx + r) * cs - ox
-                    val gLeft = ox - (ccx - r + 1) * cs
-                    val gDown = (ccy + r) * cs - oy
-                    val gUp = oy - (ccy - r + 1) * cs
-                    val minGap = min(min(gRight, gLeft), min(gDown, gUp))
-                    if (minGap > 0.0 && minGap * minGap > worstDist) break
-                }
-                if (r == 0) {
-                    if (ccx in x0..x1 && ccy in y0..y1) {
-                        var cur = frozenHeadAtXY(li, ccx, ccy)
-                        while (cur >= 0) {
-                            val candidate = fUnits[cur]!!
-                            cur = fNext[cur]
-                            if (candidate === obsSnap || (obsSnap == null && candidate.unitId == obsId)) continue
-                            val dx = candidate.posX - ox
-                            val dy = candidate.posY - oy
-                            val distSq = dx * dx + dy * dy
-                            if (distSq > worstDist) continue
-                            if (includeBufferPadding) {
-                                val maxDist = baseRadius + candidate.bufferRadius
-                                if (distSq > maxDist * maxDist) continue
-                            } else if (distSq > fixedMaxDistSq) continue
-                            if (distSq == worstDist && count == limit && candidate.updateKey >= outUnits[limit - 1]!!.updateKey) continue
-                            if (!visible(candidate)) continue
-                            count = insertTopK(candidate, distSq, count, limit, outUnits, outDistSq)
-                            if (count == limit) worstDist = outDistSq[limit - 1]
-                        }
-                    }
-                } else {
-                    val rMinX = max(x0, ccx - r)
-                    val rMaxX = min(x1, ccx + r)
-                    val rMinY = max(y0, ccy - r)
-                    val rMaxY = min(y1, ccy + r)
-                    val topY = ccy - r
-                    if (topY in y0..y1) {
-                        val dyEdge = oy - (topY + 1) * cs
-                        val dyEdgeSq = if (dyEdge > 0.0) dyEdge * dyEdge else 0.0
-                        if (dyEdgeSq <= worstDist) {
-                            for (cx in rMinX..rMaxX) {
-                                if (count == limit) {
-                                    val cLoX = cx * cs
-                                    val cHiX = cLoX + cs
-                                    val dxC = if (ox < cLoX) cLoX - ox else if (ox > cHiX) ox - cHiX else 0.0
-                                    if (dxC * dxC + dyEdgeSq > worstDist) continue
-                                }
-                                var cur = frozenHeadAtXY(li, cx, topY)
-                                while (cur >= 0) {
-                                    val candidate = fUnits[cur]!!
-                                    cur = fNext[cur]
-                                    if (candidate === obsSnap || (obsSnap == null && candidate.unitId == obsId)) continue
-                                    val dx = candidate.posX - ox
-                                    val dy = candidate.posY - oy
-                                    val distSq = dx * dx + dy * dy
-                                    if (distSq > worstDist) continue
-                                    if (includeBufferPadding) {
-                                        val maxDist = baseRadius + candidate.bufferRadius
-                                        if (distSq > maxDist * maxDist) continue
-                                    } else if (distSq > fixedMaxDistSq) continue
-                                    if (distSq == worstDist && count == limit && candidate.updateKey >= outUnits[limit - 1]!!.updateKey) continue
-                                    if (!visible(candidate)) continue
-                                    count = insertTopK(candidate, distSq, count, limit, outUnits, outDistSq)
-                                    if (count == limit) worstDist = outDistSq[limit - 1]
-                                }
-                            }
-                        }
-                    }
-                    val botY = ccy + r
-                    if (botY in y0..y1) {
-                        val dyEdge = botY * cs - oy
-                        val dyEdgeSq = if (dyEdge > 0.0) dyEdge * dyEdge else 0.0
-                        if (dyEdgeSq <= worstDist) {
-                            for (cx in rMinX..rMaxX) {
-                                if (count == limit) {
-                                    val cLoX = cx * cs
-                                    val cHiX = cLoX + cs
-                                    val dxC = if (ox < cLoX) cLoX - ox else if (ox > cHiX) ox - cHiX else 0.0
-                                    if (dxC * dxC + dyEdgeSq > worstDist) continue
-                                }
-                                var cur = frozenHeadAtXY(li, cx, botY)
-                                while (cur >= 0) {
-                                    val candidate = fUnits[cur]!!
-                                    cur = fNext[cur]
-                                    if (candidate === obsSnap || (obsSnap == null && candidate.unitId == obsId)) continue
-                                    val dx = candidate.posX - ox
-                                    val dy = candidate.posY - oy
-                                    val distSq = dx * dx + dy * dy
-                                    if (distSq > worstDist) continue
-                                    if (includeBufferPadding) {
-                                        val maxDist = baseRadius + candidate.bufferRadius
-                                        if (distSq > maxDist * maxDist) continue
-                                    } else if (distSq > fixedMaxDistSq) continue
-                                    if (distSq == worstDist && count == limit && candidate.updateKey >= outUnits[limit - 1]!!.updateKey) continue
-                                    if (!visible(candidate)) continue
-                                    count = insertTopK(candidate, distSq, count, limit, outUnits, outDistSq)
-                                    if (count == limit) worstDist = outDistSq[limit - 1]
-                                }
-                            }
-                        }
-                    }
-                    val innerMinY = max(rMinY, topY + 1)
-                    val innerMaxY = min(rMaxY, botY - 1)
-                    val leftX = ccx - r
-                    if (leftX in x0..x1 && innerMinY <= innerMaxY) {
-                        val dxEdge = ox - (leftX + 1) * cs
-                        val dxEdgeSq = if (dxEdge > 0.0) dxEdge * dxEdge else 0.0
-                        if (dxEdgeSq <= worstDist) {
-                            for (cy in innerMinY..innerMaxY) {
-                                if (count == limit) {
-                                    val cLoY = cy * cs
-                                    val cHiY = cLoY + cs
-                                    val dyC = if (oy < cLoY) cLoY - oy else if (oy > cHiY) oy - cHiY else 0.0
-                                    if (dxEdgeSq + dyC * dyC > worstDist) continue
-                                }
-                                var cur = frozenHeadAtXY(li, leftX, cy)
-                                while (cur >= 0) {
-                                    val candidate = fUnits[cur]!!
-                                    cur = fNext[cur]
-                                    if (candidate === obsSnap || (obsSnap == null && candidate.unitId == obsId)) continue
-                                    val dx = candidate.posX - ox
-                                    val dy = candidate.posY - oy
-                                    val distSq = dx * dx + dy * dy
-                                    if (distSq > worstDist) continue
-                                    if (includeBufferPadding) {
-                                        val maxDist = baseRadius + candidate.bufferRadius
-                                        if (distSq > maxDist * maxDist) continue
-                                    } else if (distSq > fixedMaxDistSq) continue
-                                    if (distSq == worstDist && count == limit && candidate.updateKey >= outUnits[limit - 1]!!.updateKey) continue
-                                    if (!visible(candidate)) continue
-                                    count = insertTopK(candidate, distSq, count, limit, outUnits, outDistSq)
-                                    if (count == limit) worstDist = outDistSq[limit - 1]
-                                }
-                            }
-                        }
-                    }
-                    val rightX = ccx + r
-                    if (rightX in x0..x1 && innerMinY <= innerMaxY) {
-                        val dxEdge = rightX * cs - ox
-                        val dxEdgeSq = if (dxEdge > 0.0) dxEdge * dxEdge else 0.0
-                        if (dxEdgeSq <= worstDist) {
-                            for (cy in innerMinY..innerMaxY) {
-                                if (count == limit) {
-                                    val cLoY = cy * cs
-                                    val cHiY = cLoY + cs
-                                    val dyC = if (oy < cLoY) cLoY - oy else if (oy > cHiY) oy - cHiY else 0.0
-                                    if (dxEdgeSq + dyC * dyC > worstDist) continue
-                                }
-                                var cur = frozenHeadAtXY(li, rightX, cy)
-                                while (cur >= 0) {
-                                    val candidate = fUnits[cur]!!
-                                    cur = fNext[cur]
-                                    if (candidate === obsSnap || (obsSnap == null && candidate.unitId == obsId)) continue
-                                    val dx = candidate.posX - ox
-                                    val dy = candidate.posY - oy
-                                    val distSq = dx * dx + dy * dy
-                                    if (distSq > worstDist) continue
-                                    if (includeBufferPadding) {
-                                        val maxDist = baseRadius + candidate.bufferRadius
-                                        if (distSq > maxDist * maxDist) continue
-                                    } else if (distSq > fixedMaxDistSq) continue
-                                    if (distSq == worstDist && count == limit && candidate.updateKey >= outUnits[limit - 1]!!.updateKey) continue
-                                    if (!visible(candidate)) continue
-                                    count = insertTopK(candidate, distSq, count, limit, outUnits, outDistSq)
-                                    if (count == limit) worstDist = outDistSq[limit - 1]
-                                }
-                            }
-                        }
-                    }
-                }
-                r++
-            }
-        } else if (spanX > 256L || spanY > 256L || spanX * spanY > touchedBuckets.toLong()) {
-            for (bi in 0 until touchedBuckets) {
-                var cur = frozenTouchedHeadAt(li, bi)
-                while (cur >= 0) {
-                    val candidate = fUnits[cur]!!
-                    cur = fNext[cur]
-                    if (candidate === obsSnap || (obsSnap == null && candidate.unitId == obsId)) continue
-                    val dx = candidate.posX - ox
-                    val dy = candidate.posY - oy
-                    val distSq = dx * dx + dy * dy
-                    if (distSq > worstDist) continue
-                    if (includeBufferPadding) {
-                        val maxDist = baseRadius + candidate.bufferRadius
-                        if (distSq > maxDist * maxDist) continue
-                    } else if (distSq > fixedMaxDistSq) continue
-                    if (distSq == worstDist && count == limit && candidate.updateKey >= outUnits[limit - 1]!!.updateKey) continue
-                    if (!visible(candidate)) continue
-                    count = insertTopK(candidate, distSq, count, limit, outUnits, outDistSq)
-                    if (count == limit) worstDist = outDistSq[limit - 1]
-                }
-            }
-        } else {
-            for (cx in x0..x1) {
-                for (cy in y0..y1) {
-                    var cur = frozenHeadAtXY(li, cx, cy)
-                    while (cur >= 0) {
-                        val candidate = fUnits[cur]!!
-                        cur = fNext[cur]
-                        if (candidate === obsSnap || (obsSnap == null && candidate.unitId == obsId)) continue
-                        val dx = candidate.posX - ox
-                        val dy = candidate.posY - oy
-                        val distSq = dx * dx + dy * dy
-                        if (distSq > worstDist) continue
-                        if (includeBufferPadding) {
-                            val maxDist = baseRadius + candidate.bufferRadius
-                            if (distSq > maxDist * maxDist) continue
-                        } else if (distSq > fixedMaxDistSq) continue
-                        if (distSq == worstDist && count == limit && candidate.updateKey >= outUnits[limit - 1]!!.updateKey) continue
-                        if (!visible(candidate)) continue
-                        count = insertTopK(candidate, distSq, count, limit, outUnits, outDistSq)
-                        if (count == limit) worstDist = outDistSq[limit - 1]
-                    }
-                }
-            }
+        val slots = ensureScratchTopSlots(limit)
+        val obsSlot = if (observerSnap != null) navSlotOf(observerSnap.unitId) else navSlotOf(observer.unitId)
+        val count = queryFrozenSlotsTopKInto(
+            observer = observer,
+            layer = layer,
+            radius = radius,
+            limit = limit,
+            includeBufferPadding = includeBufferPadding,
+            outSlots = slots,
+            outDistSq = outDistSq,
+            observerSlot = obsSlot,
+        ) { _, slot ->
+            visible(materializeFrozenUnitAt(slot))
+        }
+        for (i in 0 until count) {
+            outUnits[i] = materializeFrozenUnitAt(slots[i])
         }
         return count
     }
@@ -683,7 +531,7 @@ internal class WorldSpatialIndex private constructor(
     @PublishedApi internal fun frozenHeadAtXY(li: Int, cx: Int, cy: Int): Int = frozenTables[li].headOfXY(cx, cy)
     @PublishedApi internal fun frozenUnitsArray(): Array<FrozenSpatialUnit?> = frozenUnits
     @PublishedApi internal fun frozenNextArray(): IntArray = frozenNextInCell
-    @PublishedApi internal fun frozenUnitAt(idx: Int): FrozenSpatialUnit = checkNotNull(frozenUnits[idx])
+    @PublishedApi internal fun frozenUnitAt(idx: Int): FrozenSpatialUnit = materializeFrozenUnitAt(idx)
     @PublishedApi internal fun frozenNextAt(idx: Int): Int = frozenNextInCell[idx]
 
     /**
@@ -700,7 +548,7 @@ internal class WorldSpatialIndex private constructor(
     ): List<FrozenSpatialUnit> {
         if (limit <= 0 || radius < 0.0 || !radius.isFinite()) return emptyList()
         if (limit > scratchTopUnits.size) {
-            var cap = scratchTopUnits.size
+            var cap = max(32, scratchTopUnits.size)
             while (cap < limit) cap = cap shl 1
             scratchTopUnits = arrayOfNulls(cap)
             scratchTopDistSq = DoubleArray(cap)
@@ -956,6 +804,9 @@ internal class WorldSpatialIndex private constructor(
         const val DEFAULT_CELL_SIZE = 96.0
         @PublishedApi internal const val OCC_DIM = 64
         internal val LAYER_COUNT = SpatialLayer.entries.size
+        private val EMPTY_FROZEN_UNITS: Array<FrozenSpatialUnit?> = emptyArray()
+        private val EMPTY_INT_ARRAY: IntArray = IntArray(0)
+        private val EMPTY_DOUBLE_ARRAY: DoubleArray = DoubleArray(0)
 
         internal val UNIT_KEY_COMPARATOR = Comparator<MutableUnit> { a, b -> a.updateKey.compareTo(b.updateKey) }
         internal val FROZEN_KEY_COMPARATOR = Comparator<FrozenSpatialUnit> { a, b -> a.updateKey.compareTo(b.updateKey) }

@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.9.2 (2026-12-09 03:08)
+
+### 架构改进
+
+- **导航域步初热态 SoA 平铺与零对象解引用查询**：
+  - 新增 `NavStepSoA` 与 `WorldSpatialSoaQueries`，将步初空间快照的位姿、速度、胶囊脊轴与半脊长、半径、质量、图层与位掩码拍平为预分配连续原生数组（`DoubleArray`/`IntArray`/`ByteArray`），并在 `LocomotionModule`、`LocomotionNeighbors`、`LocomotionSteeringAndFinalize`、`LocomotionClearanceAndAir`、`LocomotionOrcaLp` 与 `ChunkedFlowFieldCongestion` 中全面改按紧凑整数槽位 `navSlot` 索引，消除 60Hz 局部避碰与流场拥堵循环中的 `FrozenSpatialUnit` 对象解引用；
+  - 仅在可安全回收的 `WorldSpatialIndex.fork(recycleFrom != null)` 路径复用既有 `NavStepSoA`，无回收源的多代/多分支 `fork(null)` 保持严格独立分配，确保树搜索与回滚隔离安全。
+- **退化胶囊无分支几何核**：
+  - 新增 `UnifiedCapsuleKernel`，将圆形统一编码为 `halfSpine = 0.0` 的退化胶囊，采用 2D 克莱姆法则提供无分支的 `signedClearance`、`closestSpinePairInto` 与 `transverseHalfWidth` 算子，避免近平行 `det^2` 浮点抵消并在随机与边界位姿下与既有解析公式保持数值等价。
+- **导航热计数器去 `copy()` 与接触解算零哈希化**：
+  - 为 `UnitNavigationState` 的 18 个高频热标量引入步内 COW 所有权守卫、零分配 `@JvmInline value class HotEditor` 写入通道与编译期直写拦截，配合 `MutableUnit.forkCopy()` 共享失效钩子在保持双向快照与回滚隔离的同时消除逐子步 `data class.copy()`；
+  - 新增 `ContactSlotState`，以按 `navSlot` 索引的周期戳原生数组替代 `UnitContact.Translations` 内部全部 8 个 `String` 哈希容器并实现 O(1) 步初清空，同时支持步内单位移除与冻结周期变更时的冷槽平滑回退。
+
+### 技术
+
+- **测试与版本同步**：新增 `EngP027003HotStateSoAAndKernelTest`（覆盖退化胶囊等价性、多代/兄弟 `fork(null)` 隔离、双向 COW、步内移除与周期变更退化、500 船微基准）并登记至 `SimulationTest/public/suites/content-movement-knowledge.json`；同步显示版本与版本断言至 `v0.9.2`；通过四模块 `detekt`、全量 `:core:test`（1,911 项）、客户端与 PC 构建及 15 场景移动确定性基准零漂移校验。
+
+---
+
 ## v0.9.1 (2026-12-09 01:45)
 
 ### 修复

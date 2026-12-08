@@ -61,8 +61,9 @@ internal fun UnitContact.Translations.resolveImpl(unit: MutableUnit, requested: 
     }
     if (support != null && unit.unitId in support) return UnitContact.Translation(unit.position, supported = true)
     if (unit.position == requested) return UnitContact.Translation(requested)
-    val origin = startingPositions.getOrPut(unit.unitId) { unit.position }
-    val ownLimit = pushLimits[unit.unitId]?.let { maxOf(maximumTravel(unit), it) }
+    val origin = startPositionOf(unit)
+    val ownLimitVal = effectiveOwnLimitOf(unit)
+    val ownLimit: Double? = if (ownLimitVal.isNaN()) null else ownLimitVal
     val target = if (ownLimit == null) {
         requested
     } else {
@@ -93,7 +94,7 @@ internal fun UnitContact.Translations.resolveImpl(unit: MutableUnit, requested: 
             clipped
         }
     }
-    val moverMass = if (canPush == null || unit.unitId in settled) null else UnitContact.positiveMass(unit)
+    val moverMass = if (canPush == null || isSettled(unit.unitId)) null else UnitContact.positiveMass(unit)
     val contactLayerForMerge = if (canPush != null && moverMass != null) UnitContact.layer(unit) else null
     val mayNeedSoftContact = contactLayerForMerge != null && (
         unit.definition.contactBufferCollision != unit.definition.movementCollision ||
@@ -110,7 +111,7 @@ internal fun UnitContact.Translations.resolveImpl(unit: MutableUnit, requested: 
     } else {
         hardContacts = UnitContact.translationContacts(unit, target, spatialIndex, simultaneous = moverMass != null)
     }
-    if (hardContacts.isNotEmpty() || target != requested) hardLimited += unit.unitId
+    if (hardContacts.isNotEmpty() || target != requested) markHardLimited(unit.unitId)
     val hardFraction = hardContacts.minOfOrNull { it.fraction } ?: 1.0
     val clipped = UnitContact.pointAt(unit.position, target, hardFraction)
     if (canPush == null || moverMass == null) {
@@ -147,7 +148,7 @@ internal fun UnitContact.Translations.resolveImpl(unit: MutableUnit, requested: 
         if (ownIsCapsule || blockerIsCapsule) {
             val bMass = UnitContact.positiveMass(primaryBlocker)
             val unpushable = bMass == null || bMass / moverMass > UnitContact.PROVISIONAL_PUSH_MASS_RATIO ||
-                primaryBlocker.unitId in settled || support?.contains(primaryBlocker.unitId) == true ||
+                isSettled(primaryBlocker.unitId) || support?.contains(primaryBlocker.unitId) == true ||
                 !canPush(unit, primaryBlocker)
             val nToBlocker = CapsuleGeometry.contactNormalFirstToSecond(
                 unit.definition.movementCollision, clipped, unit.heading,
@@ -452,10 +453,11 @@ internal fun PushResolutionContext.resolvePush(): UnitContact.Translation {
         else -> UnitContact.Translation(clipped)
     }
     if (translation.displaced.isEmpty()) return translation
-    translations.settled += unit.unitId
+    translations.markSettled(unit.unitId)
+    val distMoved = UnitContact.distance(origin, translation.position)
     for (adjustment in translation.displaced) {
-        translations.settled += adjustment.unit.unitId
-        translations.pushLimits[adjustment.unit.unitId] = UnitContact.distance(origin, translation.position)
+        translations.markSettled(adjustment.unit.unitId)
+        translations.setPushLimit(adjustment.unit.unitId, distMoved)
     }
     return translation
 }

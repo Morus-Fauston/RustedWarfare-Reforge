@@ -38,20 +38,24 @@ internal fun WorldSpatialIndex.queryFrozenBoundsImpl(
     val out = ArrayList<FrozenSpatialUnit>()
     val spanX = x1.toLong() - x0.toLong() + 1L
     val spanY = y1.toLong() - y0.toLong() + 1L
+    val soa = soaSnapshot()
+    val posX = soa.posX
+    val posY = soa.posY
+    val radArr = if (useBufferRadius) soa.bufferRadius else soa.hardRadius
     if (!minX.isFinite() || !maxX.isFinite() || !minY.isFinite() || !maxY.isFinite() ||
         spanX > 256L || spanY > 256L || spanX * spanY > table.touchedCount.toLong() * 4L + 16L
     ) {
         table.forEachHead { head ->
             var cur = head
             while (cur >= 0) {
-                val u = checkNotNull(frozenUnits[cur])
-                cur = frozenNextInCell[cur]
-                val r = if (useBufferRadius) u.bufferRadius else u.hardRadius
-                if (u.position.x + r >= minX && u.position.x - r <= maxX &&
-                    u.position.y + r >= minY && u.position.y - r <= maxY &&
-                    visible(u)
+                val slot = cur
+                cur = frozenNextInCell[slot]
+                val r = radArr[slot]
+                if (posX[slot] + r >= minX && posX[slot] - r <= maxX &&
+                    posY[slot] + r >= minY && posY[slot] - r <= maxY
                 ) {
-                    out.add(u)
+                    val u = materializeFrozenUnitAt(slot)
+                    if (visible(u)) out.add(u)
                 }
             }
         }
@@ -60,14 +64,14 @@ internal fun WorldSpatialIndex.queryFrozenBoundsImpl(
             for (cy in y0..y1) {
                 var cur = table.headOfXY(cx, cy)
                 while (cur >= 0) {
-                    val u = checkNotNull(frozenUnits[cur])
-                    cur = frozenNextInCell[cur]
-                    val r = if (useBufferRadius) u.bufferRadius else u.hardRadius
-                    if (u.position.x + r >= minX && u.position.x - r <= maxX &&
-                        u.position.y + r >= minY && u.position.y - r <= maxY &&
-                        visible(u)
+                    val slot = cur
+                    cur = frozenNextInCell[slot]
+                    val r = radArr[slot]
+                    if (posX[slot] + r >= minX && posX[slot] - r <= maxX &&
+                        posY[slot] + r >= minY && posY[slot] - r <= maxY
                     ) {
-                        out.add(u)
+                        val u = materializeFrozenUnitAt(slot)
+                        if (visible(u)) out.add(u)
                     }
                 }
             }

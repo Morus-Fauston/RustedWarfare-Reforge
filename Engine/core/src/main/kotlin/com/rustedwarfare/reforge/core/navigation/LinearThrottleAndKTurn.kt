@@ -547,10 +547,10 @@ internal object LinearThrottleAndKTurn {
             }
             val latchBlocked = nextRevStall >= 2
             if (nextRevStall != unit.nav.directReverseStallTicks || latchBlocked) {
-                unit.nav = unit.nav.copy(
-                    directReverseStallTicks = nextRevStall,
-                    directReverseBlocked = latchBlocked,
-                )
+                unit.mutateNavHot {
+                    it.directReverseStallTicks = nextRevStall
+                    it.directReverseBlocked = latchBlocked
+                }
             }
         }
         if (movement.canTurnInPlace || movement.reverseSpeedPercentage <= 0.0) return
@@ -613,7 +613,7 @@ internal object LinearThrottleAndKTurn {
             unit.nav.forwardArcBlockedTicks
         }
         if (nextBlocked != unit.nav.forwardArcBlockedTicks) {
-            unit.nav = unit.nav.copy(forwardArcBlockedTicks = nextBlocked)
+            unit.mutateNavHot { it.forwardArcBlockedTicks = nextBlocked }
         }
     }
 

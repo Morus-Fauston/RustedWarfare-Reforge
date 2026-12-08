@@ -355,34 +355,41 @@ internal fun LocomotionModule.solveAirSoftSeparation(
     val hardR = max(6.0, max(unit.definition.radius, unit.definition.movementCollision.boundingRadius))
     val sepRadius = max(hardR * 4.0, 56.0)
     val scratch = LocomotionModule.scratchPool.get()
-    val airBuf = scratch.airPeers
-    val neighborCount = host.spatialIndex.queryFrozenTopKInto(
+    host.spatialIndex.ensureFrozenReady()
+    val soa = host.spatialIndex.soaSnapshot()
+    val ownSlot = host.spatialIndex.navSlotOf(unit.unitId)
+    val airSlots = scratch.airPeerSlots
+    val ownOwner = unit.ownerPlayerId
+    val neighborCount = host.spatialIndex.queryFrozenSlotsTopKInto(
         observer = unit,
         layer = SpatialLayer.AIR,
         radius = sepRadius,
         limit = 16,
         includeBufferPadding = false,
-        outUnits = airBuf,
+        outSlots = airSlots,
         outDistSq = scratch.airDistSq,
-    ) { candidate ->
-        candidate.ownerPlayerId == unit.ownerPlayerId
+        observerSlot = ownSlot,
+    ) { s, slot ->
+        s.ownerPlayerIds[slot] == ownOwner
     }
     if (neighborCount == 0) return null
 
-    val ownSnap = host.spatialIndex.frozenUnit(unit.unitId)
-    val ownPos = ownSnap?.position ?: unit.position
+    val ownX = if (ownSlot >= 0) soa.posX[ownSlot] else unit.position.x
+    val ownY = if (ownSlot >= 0) soa.posY[ownSlot] else unit.position.y
     var pushX = 0.0
     var pushY = 0.0
     var maxOverlapRatio = 0.0
     var count = 0
 
     for (i in 0 until neighborCount) {
-        val peer = checkNotNull(airBuf[i])
-        airBuf[i] = null
-        if (peer.flightTargetHeight > 0.0 && peer.height < peer.flightTargetHeight * 0.5) continue
-        val peerR = max(6.0, max(peer.definitionRadius, peer.hardRadius))
-        val dx = ownPos.x - peer.position.x
-        val dy = ownPos.y - peer.position.y
+        val pSlot = airSlots[i]
+        val fth = soa.flightTargetHeight[pSlot]
+        if (fth > 0.0 && soa.height[pSlot] < fth * 0.5) continue
+        val peerR = max(6.0, max(soa.definitionRadius[pSlot], soa.hardRadius[pSlot]))
+        val px = soa.posX[pSlot]
+        val py = soa.posY[pSlot]
+        val dx = ownX - px
+        val dy = ownY - py
         val dist = hypot(dx, dy)
         val combinedHard = hardR + peerR
         val comfort = max(combinedHard + 8.0, combinedHard * 1.25)
@@ -390,21 +397,25 @@ internal fun LocomotionModule.solveAirSoftSeparation(
         val closeness = clamp((comfort - dist) / max(1.0, comfort), 0.0, 1.0)
         val overlapRatio = if (dist < combinedHard + 4.0) clamp((combinedHard + 4.0 - dist) / max(1.0, combinedHard), 0.0, 1.0) else 0.0
         if (overlapRatio > maxOverlapRatio) maxOverlapRatio = overlapRatio
-        val dir = if (dist > 1e-4) {
-            LocomotionModule.Vec2(dx / dist, dy / dist)
+        val dirX: Double
+        val dirY: Double
+        if (dist > 1e-4) {
+            dirX = dx / dist
+            dirY = dy / dist
         } else {
-            val slot = (stableTieHash(unit.updateKey) * 137.508) % 360.0
-            val rad = Math.toRadians(slot)
-            LocomotionModule.Vec2(cos(rad), sin(rad))
+            val slotAngle = (stableTieHash(unit.updateKey) * 137.508) % 360.0
+            val rad = Math.toRadians(slotAngle)
+            dirX = cos(rad)
+            dirY = sin(rad)
         }
         val rallyFactor = if (desiredTarget != null) {
-            val ownGoalDist = hypot(ownPos.x - desiredTarget.x, ownPos.y - desiredTarget.y)
-            val peerGoalDist = hypot(peer.position.x - desiredTarget.x, peer.position.y - desiredTarget.y)
+            val ownGoalDist = hypot(ownX - desiredTarget.x, ownY - desiredTarget.y)
+            val peerGoalDist = hypot(px - desiredTarget.x, py - desiredTarget.y)
             if (ownGoalDist + hardR * 0.25 < peerGoalDist && overlapRatio <= 0.0) 0.35 else 1.0
         } else 1.0
         val w = (closeness * (0.55 + 0.75 * closeness) + overlapRatio * 2.4) * rallyFactor
-        pushX += dir.x * w
-        pushY += dir.y * w
+        pushX += dirX * w
+        pushY += dirY * w
         count++
     }
     if (count == 0) return null
@@ -432,50 +443,57 @@ internal fun LocomotionModule.isAirRallyRingArrived(
     val outerRing = max(hardR * 12.0, 140.0)
     if (distToTarget > outerRing) return false
     val scratch = LocomotionModule.scratchPool.get()
-    val airBuf = scratch.airPeers
-    val peerCount = host.spatialIndex.queryFrozenTopKInto(
+    host.spatialIndex.ensureFrozenReady()
+    val soa = host.spatialIndex.soaSnapshot()
+    val ownSlot = host.spatialIndex.navSlotOf(unit.unitId)
+    val airSlots = scratch.airPeerSlots
+    val ownOwner = unit.ownerPlayerId
+    val peerCount = host.spatialIndex.queryFrozenSlotsTopKInto(
         observer = unit,
         layer = SpatialLayer.AIR,
         radius = outerRing + hardR * 3.0,
         limit = 24,
         includeBufferPadding = false,
-        outUnits = airBuf,
+        outSlots = airSlots,
         outDistSq = scratch.airDistSq,
-    ) { candidate ->
-        candidate.ownerPlayerId == unit.ownerPlayerId
+        observerSlot = ownSlot,
+    ) { s, slot ->
+        s.ownerPlayerIds[slot] == ownOwner
     }
     if (peerCount == 0) return false
     var innerCount = 0
     var closestPeerDistToTarget = Double.POSITIVE_INFINITY
     var nearestPeerClearRatio = Double.POSITIVE_INFINITY
     var blockingPeerAhead = false
-    val ownSnap = host.spatialIndex.frozenUnit(unit.unitId)
-    val ownPos = ownSnap?.position ?: unit.position
-    val toTargetX = target.x - ownPos.x
-    val toTargetY = target.y - ownPos.y
+    val ownX = if (ownSlot >= 0) soa.posX[ownSlot] else unit.position.x
+    val ownY = if (ownSlot >= 0) soa.posY[ownSlot] else unit.position.y
+    val toTargetX = target.x - ownX
+    val toTargetY = target.y - ownY
     val toTargetLen = max(1e-4, hypot(toTargetX, toTargetY))
     val maxSpeed = max(0.5, UnitLocomotion.effectiveMaximumSpeed(unit, UnitLocomotion.movement(unit)))
-    val ownAirVel = frozenVelocity(ownSnap, unit)
+    val ownAirVel = frozenVelocitySoa(soa, ownSlot, unit)
     val closingSpeed = (ownAirVel.x * toTargetX + ownAirVel.y * toTargetY) / toTargetLen
     for (i in 0 until peerCount) {
-        val peer = checkNotNull(airBuf[i])
-        airBuf[i] = null
-        if (peer.flightTargetHeight > 0.0 && peer.height < peer.flightTargetHeight * 0.5) continue
-        val peerR = max(6.0, max(peer.definitionRadius, peer.hardRadius))
-        val peerDistToTarget = hypot(peer.position.x - target.x, peer.position.y - target.y)
+        val pSlot = airSlots[i]
+        val fth = soa.flightTargetHeight[pSlot]
+        if (fth > 0.0 && soa.height[pSlot] < fth * 0.5) continue
+        val peerR = max(6.0, max(soa.definitionRadius[pSlot], soa.hardRadius[pSlot]))
+        val px = soa.posX[pSlot]
+        val py = soa.posY[pSlot]
+        val peerDistToTarget = hypot(px - target.x, py - target.y)
         if (peerDistToTarget < closestPeerDistToTarget) closestPeerDistToTarget = peerDistToTarget
-        val peerArrived = !peer.hasMoveOrder
+        val peerArrived = !soa.hasMoveOrder(pSlot)
         if (peerDistToTarget < distToTarget - hardR * 0.15) {
             innerCount++
         }
-        val pairDist = hypot(peer.position.x - ownPos.x, peer.position.y - ownPos.y)
+        val pairDist = hypot(px - ownX, py - ownY)
         val combinedHard = hardR + peerR
         val ratio = pairDist / max(1.0, combinedHard)
         if (ratio < nearestPeerClearRatio) nearestPeerClearRatio = ratio
         val comfort = max(combinedHard + 14.0, combinedHard * 1.50)
         if (pairDist < comfort) {
-            val fwd = ((peer.position.x - ownPos.x) * toTargetX + (peer.position.y - ownPos.y) * toTargetY) / toTargetLen
-            val peerSpd = hypot(peer.flightVelocity.x, peer.flightVelocity.y)
+            val fwd = ((px - ownX) * toTargetX + (py - ownY) * toTargetY) / toTargetLen
+            val peerSpd = hypot(soa.flightVelX[pSlot], soa.flightVelY[pSlot])
             if (fwd > 0.0 && (peerArrived || peerSpd < 0.35 * maxSpeed)) {
                 blockingPeerAhead = true
             }

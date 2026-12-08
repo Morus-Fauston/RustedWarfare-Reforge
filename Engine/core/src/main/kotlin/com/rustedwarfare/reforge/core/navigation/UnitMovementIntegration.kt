@@ -422,7 +422,10 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
     val unitContactLimited = translation.supported || heading.legalHeading != heading.boundedHeading || resolved != boundedPosition || nonInPlaceClipped
     if (!insideMap(resolved)) {
         if (navDirty) {
-            unit.nav = unit.nav.copy(progressAnchorPos = nextNavProgressAnchorPos, progressAnchorStep = nextNavProgressAnchorStep)
+            unit.mutateNavHot {
+                it.progressAnchorPos = nextNavProgressAnchorPos
+                it.progressAnchorStep = nextNavProgressAnchorStep
+            }
         }
         host.blockAtMapBoundary(unit)
         recordMotion(boundedPosition, MotionTerrainDisposition.RESOLVED_OUTSIDE_MAP, unitContactLimited)
@@ -503,19 +506,19 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
         }
     }
     if (navDirty) {
-        unit.nav = unit.nav.copy(
-            progressAnchorPos = nextNavProgressAnchorPos,
-            progressAnchorStep = nextNavProgressAnchorStep,
-            cohortEscortYielding = nextEscortYield,
-            routeTranslationClipped = nextClipped,
-            nearTargetTime = nextNear,
-            stalledRouteTicks = nextStalled,
-            terrainCorrectionTime = nextTerrainCorr,
-            terrainClearSteps = nextTerrainClear,
-            terrainOnlyStall = nextTerrainOnly,
-            repairBackoffStep = nextRepairBackoff,
-            repairConsecutiveFailures = nextRepairFailures,
-        )
+        unit.mutateNavHot {
+            it.progressAnchorPos = nextNavProgressAnchorPos
+            it.progressAnchorStep = nextNavProgressAnchorStep
+            it.cohortEscortYielding = nextEscortYield
+            it.routeTranslationClipped = nextClipped
+            it.nearTargetTime = nextNear
+            it.stalledRouteTicks = nextStalled
+            it.terrainCorrectionTime = nextTerrainCorr
+            it.terrainClearSteps = nextTerrainClear
+            it.terrainOnlyStall = nextTerrainOnly
+            it.repairBackoffStep = nextRepairBackoff
+            it.repairConsecutiveFailures = nextRepairFailures
+        }
     }
     val staticOrHeavyRearBlocked = if (integratedSpeed < -1e-5 && unitContactLimited && !terrainCorrected &&
         !movement.canTurnInPlace && movement.type != MovementType.WATER
@@ -553,18 +556,18 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
                 unit.nav.startFloorBackoffUntilStep
             }
             if (nextRollbacks != unit.nav.consecutiveContactRollbacks || nextBackoff != unit.nav.startFloorBackoffUntilStep) {
-                unit.nav = unit.nav.copy(
-                    consecutiveContactRollbacks = nextRollbacks,
-                    startFloorBackoffUntilStep = nextBackoff,
-                )
+                unit.mutateNavHot {
+                    it.consecutiveContactRollbacks = nextRollbacks
+                    it.startFloorBackoffUntilStep = nextBackoff
+                }
             }
         } else if (stepMovedDist >= 0.05 && !unitContactLimited &&
             (unit.nav.consecutiveContactRollbacks != 0 || unit.nav.startFloorBackoffUntilStep != 0L)
         ) {
-            unit.nav = unit.nav.copy(
-                consecutiveContactRollbacks = 0,
-                startFloorBackoffUntilStep = 0L,
-            )
+            unit.mutateNavHot {
+                it.consecutiveContactRollbacks = 0
+                it.startFloorBackoffUntilStep = 0L
+            }
         }
     }
     LinearThrottleAndKTurn.recordPostStepProgress(

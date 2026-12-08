@@ -63,7 +63,7 @@ internal object UnitMovementOrchestrator {
             LocomotionModule.computeNarrowMouthStagingAim(host, unit, host.planningTerrainFor(unit, map))
         } else null
         if (gateMovementLockOrWait(host, unit, movement, delta, executionStep, movePlanning, translations, motionSamples, passageWaiting && narrowMouthStagingAim == null, departureWaiting)) {
-            if (unit.nav.cohortEscortYielding) unit.updateNavigation { it.withCohortEscortYielding(false) }
+            if (unit.nav.cohortEscortYielding) unit.mutateNavHot { it.cohortEscortYielding = false }
             return
         }
 
@@ -83,7 +83,7 @@ internal object UnitMovementOrchestrator {
             host, unit, map, movement, maximumSpeed, air, sliding, delta, executionStep, movePlanning, pendingFlowStart, routeContinuationSamples, narrowMouthStagingAim,
         )
         if (steering.abortedForContinuation) {
-            if (unit.nav.cohortEscortYielding) unit.updateNavigation { it.withCohortEscortYielding(false) }
+            if (unit.nav.cohortEscortYielding) unit.mutateNavHot { it.cohortEscortYielding = false }
             return
         }
 
@@ -146,7 +146,10 @@ internal object UnitMovementOrchestrator {
             unit.flightVelocity = Position(0.0, 0.0)
             unit.resetLocalProgress()
             if (unit.stalledRouteTicks != 0L || unit.nearTargetTime != 0.0) {
-                unit.nav = unit.nav.copy(stalledRouteTicks = 0L, nearTargetTime = 0.0)
+                unit.mutateNavHot {
+                    it.stalledRouteTicks = 0L
+                    it.nearTargetTime = 0.0
+                }
             }
             unit.movementState = MovementState.MOVING
             return true
@@ -303,7 +306,7 @@ internal object UnitMovementOrchestrator {
         if (target != null && allowsArrivalCapture) {
             val commandDistanceSquared = ScreenPlane.distanceSquared(unit.position, target)
             if (commandDistanceSquared < 1681.0) {
-                unit.updateNavigation { it.withNearTargetTime(it.nearTargetTime + delta) }
+                unit.mutateNavHot { it.nearTargetTime += delta }
             }
             val completionRadius = when {
                 !air && unit.landingMember != null -> 0.000001

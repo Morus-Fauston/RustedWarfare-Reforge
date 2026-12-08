@@ -1,3 +1,13 @@
+v0.9.2 (2026-12-09 03:08)
+  架构改进: 完成导航域步初热态 SoA 平铺、无分支退化胶囊核与接触解算零哈希化，零物理漂移
+  - 新增 NavStepSoA 与 WorldSpatialSoaQueries，将步初空间快照、近邻 Top-K 与流场拥堵采样切换为按 navSlot 索引的连续原生数组，多代与多分支 fork(null) 严格隔离不共享缓冲区
+  - 新增 UnifiedCapsuleKernel，以 2D 克莱姆法则实现圆=零脊长退化胶囊的统一无分支最近净距与横向半宽计算
+  - 为 UnitNavigationState 热标量引入步内双向 COW 与 HotEditor 编译守卫以消除逐子步 copy()，并以 ContactSlotState 周期戳数组替代 UnitContact.Translations 全部 8 个 String 哈希表
+  技术: 新增 EngP027003HotStateSoAAndKernelTest 并同步版本至 v0.9.2
+  - 通过四模块 detekt、全量 :core:test（1,911 项）、客户端与 PC 构建及 15 场景确定性基准零漂移校验
+
+====
+
 v0.9.1 (2026-12-09 01:45)
   修复: 完善宽体单位寻路与跨岸战术连通短路，收敛不可达空跑开销
   - 在 WideCorridorTopology 统一欧氏对角走廊下界与 2x2 宽通道连通判定，避免 45 度对角走廊与 2 格海峡误报无路

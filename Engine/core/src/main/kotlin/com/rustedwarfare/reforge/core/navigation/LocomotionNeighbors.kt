@@ -25,7 +25,8 @@ import kotlin.math.sqrt
 internal fun LocomotionModule.queryVisibleNeighbors(
     host: UnitMovementHost,
     unit: MutableUnit,
-    ownSnap: FrozenSpatialUnit?,
+    ownSlot: Int,
+    soa: NavStepSoA,
     terrain: PlanningTerrain,
     spatialLayer: SpatialLayer,
     queryRadius: Double,
@@ -45,40 +46,40 @@ internal fun LocomotionModule.queryVisibleNeighbors(
     val cf = if (!aBlocked) terrain.clearanceField() else null
     val aRings = if (!aBlocked && isSub1 && cf != null) cf.clearanceRingsAt(ar * w + ac) else 0
     val aComp = if (!aBlocked && cf != null && isSub1) cf.componentId(ac, ar, 1) else 0
-    val obsBuf = ownSnap?.bufferRadius ?: unit.definition.contactBufferCollision.boundingRadius
+    val obsBuf = if (ownSlot >= 0) soa.bufferRadius[ownSlot] else unit.definition.contactBufferCollision.boundingRadius
     val maxCandDist = queryRadius + obsBuf + host.spatialIndex.frozenMaxBufferRadiusFor(spatialLayer)
     val allConnectedInRadius = !aBlocked && isSub1 && cf != null && aRings > 1 &&
         aRings > kotlin.math.ceil(maxCandDist / min(tw, th)).toInt() + 1
     val ownOwner = unit.ownerPlayerId
     val ownPhasing = unit.factoryExitPhasing
     val checkFog = host.hasActiveFogVision
-    return host.spatialIndex.queryFrozenTopKInto(
+    return host.spatialIndex.queryFrozenSlotsTopKInto(
         observer = unit,
         layer = spatialLayer,
         radius = queryRadius,
         limit = LocomotionModule.TOP_K_NEIGHBORS,
         includeBufferPadding = true,
-        outUnits = scratch.neighbors,
+        outSlots = scratch.neighborSlots,
         outDistSq = scratch.neighborsDistSq,
-        observerSnap = ownSnap,
-    ) { candidate ->
-        if (candidate.hardRadius <= 0.0 || candidate.factoryExitPhasing) return@queryFrozenTopKInto false
-        if (ownPhasing && (protectedClusterKey == null || candidate.activeClusterKey !== protectedClusterKey)) {
-            return@queryFrozenTopKInto false
+        observerSlot = ownSlot,
+    ) { s, slot ->
+        if (s.hardRadius[slot] <= 0.0 || s.isFactoryExitPhasing(slot)) return@queryFrozenSlotsTopKInto false
+        if (ownPhasing && (protectedClusterKey == null || s.activeClusterKeys[slot] !== protectedClusterKey)) {
+            return@queryFrozenSlotsTopKInto false
         }
-        if (checkFog && candidate.ownerPlayerId != ownOwner &&
-            !host.isVisibleTo(ownOwner, candidate.position, candidate.nativeTransportPlacement)
-        ) return@queryFrozenTopKInto false
-        if (allConnectedInRadius || aBlocked) return@queryFrozenTopKInto true
-        val bc = floor(candidate.posX * invTw).toInt().coerceIn(0, w - 1)
-        val br = floor(candidate.posY * invTh).toInt().coerceIn(0, h - 1)
-        if (ac == bc && ar == br) return@queryFrozenTopKInto true
-        if (aRings > 1 && max(abs(bc - ac), abs(br - ar)) < aRings) return@queryFrozenTopKInto true
+        if (checkFog && s.ownerPlayerIds[slot] != ownOwner &&
+            !host.isVisibleTo(ownOwner, s.positions[slot]!!, s.isNativeTransportPlacement(slot))
+        ) return@queryFrozenSlotsTopKInto false
+        if (allConnectedInRadius || aBlocked) return@queryFrozenSlotsTopKInto true
+        val bc = floor(s.posX[slot] * invTw).toInt().coerceIn(0, w - 1)
+        val br = floor(s.posY[slot] * invTh).toInt().coerceIn(0, h - 1)
+        if (ac == bc && ar == br) return@queryFrozenSlotsTopKInto true
+        if (aRings > 1 && max(abs(bc - ac), abs(br - ar)) < aRings) return@queryFrozenSlotsTopKInto true
         if (isSub1 && cf != null) {
-            if (cf.clearanceRingsAt(br * w + bc) == 0) return@queryFrozenTopKInto true
+            if (cf.clearanceRingsAt(br * w + bc) == 0) return@queryFrozenSlotsTopKInto true
             aComp != 0 && cf.componentId(bc, br, 1) == aComp
         } else {
-            if (terrain.isBlocked(bc, br)) return@queryFrozenTopKInto true
+            if (terrain.isBlocked(bc, br)) return@queryFrozenSlotsTopKInto true
             terrain.isCellConnected(ac, ar, bc, br)
         }
     }
@@ -87,7 +88,8 @@ internal fun LocomotionModule.queryVisibleNeighbors(
 internal fun LocomotionModule.queryOpposingLookahead(
     host: UnitMovementHost,
     unit: MutableUnit,
-    ownSnap: FrozenSpatialUnit?,
+    ownSlot: Int,
+    soa: NavStepSoA,
     terrain: PlanningTerrain,
     spatialLayer: SpatialLayer,
     opposingLookahead: Double,
@@ -118,39 +120,39 @@ internal fun LocomotionModule.queryOpposingLookahead(
     val checkFog = host.hasActiveFogVision
     val ux = unit.position.x
     val uy = unit.position.y
-    return host.spatialIndex.queryFrozenTopKInto(
+    return host.spatialIndex.queryFrozenSlotsTopKInto(
         observer = unit,
         layer = spatialLayer,
         radius = opposingLookahead,
         limit = LocomotionModule.TOP_K_OPPOSING,
         includeBufferPadding = false,
-        outUnits = scratch.opposing,
+        outSlots = scratch.opposingSlots,
         outDistSq = scratch.opposingDistSq,
-        observerSnap = ownSnap,
-    ) { candidate ->
-        if (candidate.hardRadius <= 0.0 || candidate.factoryExitPhasing || !candidate.moving || candidate.speed <= 0.12 * maximumSpeed) {
-            return@queryFrozenTopKInto false
+        observerSlot = ownSlot,
+    ) { s, slot ->
+        if (s.hardRadius[slot] <= 0.0 || s.isFactoryExitPhasing(slot) || !s.isMoving(slot) || s.speed[slot] <= 0.12 * maximumSpeed) {
+            return@queryFrozenSlotsTopKInto false
         }
-        val spd = candidate.velSpeed
-        if (spd <= 1e-7 || (desiredDir.x * candidate.velX + desiredDir.y * candidate.velY) / spd >= -0.25) {
-            return@queryFrozenTopKInto false
+        val spd = s.velSpeed[slot]
+        if (spd <= 1e-7 || (desiredDir.x * s.velX[slot] + desiredDir.y * s.velY[slot]) / spd >= -0.25) {
+            return@queryFrozenSlotsTopKInto false
         }
-        val rx = candidate.posX - ux
-        val ry = candidate.posY - uy
+        val rx = s.posX[slot] - ux
+        val ry = s.posY[slot] - uy
         val fwd = rx * desiredDir.x + ry * desiredDir.y
-        if (fwd < -hardRadius * 2.0) return@queryFrozenTopKInto false
-        if (checkFog && candidate.ownerPlayerId != ownOwner &&
-            !host.isVisibleTo(ownOwner, candidate.position, candidate.nativeTransportPlacement)
-        ) return@queryFrozenTopKInto false
-        if (allConnectedInRadius || aBlocked) return@queryFrozenTopKInto true
-        val bc = floor(candidate.posX * invTw).toInt().coerceIn(0, w - 1)
-        val br = floor(candidate.posY * invTh).toInt().coerceIn(0, h - 1)
+        if (fwd < -hardRadius * 2.0) return@queryFrozenSlotsTopKInto false
+        if (checkFog && s.ownerPlayerIds[slot] != ownOwner &&
+            !host.isVisibleTo(ownOwner, s.positions[slot]!!, s.isNativeTransportPlacement(slot))
+        ) return@queryFrozenSlotsTopKInto false
+        if (allConnectedInRadius || aBlocked) return@queryFrozenSlotsTopKInto true
+        val bc = floor(s.posX[slot] * invTw).toInt().coerceIn(0, w - 1)
+        val br = floor(s.posY[slot] * invTh).toInt().coerceIn(0, h - 1)
         if (cf != null) {
-            if (aRings > 1 && max(abs(bc - ac), abs(br - ar)) < aRings) return@queryFrozenTopKInto true
-            if (cf.clearanceRingsAt(br * w + bc) == 0) return@queryFrozenTopKInto true
+            if (aRings > 1 && max(abs(bc - ac), abs(br - ar)) < aRings) return@queryFrozenSlotsTopKInto true
+            if (cf.clearanceRingsAt(br * w + bc) == 0) return@queryFrozenSlotsTopKInto true
             aComp != 0 && cf.componentId(bc, br, 1) == aComp
         } else {
-            samePassableComponent(terrain, unit.position, candidate.position)
+            samePassableComponent(terrain, unit.position, s.positions[slot]!!)
         }
     }
 }
@@ -164,18 +166,23 @@ internal fun LocomotionModule.computeOpposingRightShift(
     corridorOpenness: Double,
     maximumSpeed: Double,
     ignoredContactUnitId: String?,
-    opposingBuf: Array<FrozenSpatialUnit?>,
+    soa: NavStepSoA,
+    opposingSlots: IntArray,
     opposingCount: Int,
 ): Double {
     var oppAccum = 0.0
+    val posX = soa.posX
+    val posY = soa.posY
+    val hardR = soa.hardRadius
+    val ids = soa.unitIds
     for (i in 0 until opposingCount) {
-        val peer = checkNotNull(opposingBuf[i])
-        if (ignoredContactUnitId != null && peer.unitId == ignoredContactUnitId) continue
-        val rpx = peer.posX - ownPos.x
-        val rpy = peer.posY - ownPos.y
+        val slot = opposingSlots[i]
+        if (ignoredContactUnitId != null && ids[slot] == ignoredContactUnitId) continue
+        val rpx = posX[slot] - ownPos.x
+        val rpy = posY[slot] - ownPos.y
         val forwardProj = rpx * desiredDir.x + rpy * desiredDir.y
         val lateralOffset = rpx * rightVec.x + rpy * rightVec.y
-        val combinedHard = hardRadius + peer.hardRadius
+        val combinedHard = hardRadius + hardR[slot]
         val laneBand = max(combinedHard * 3.5, opposingLookahead * (0.28 + 0.30 * corridorOpenness))
         if (forwardProj > -combinedHard && forwardProj < opposingLookahead &&
             lateralOffset > -laneBand * 0.55 && lateralOffset < laneBand
@@ -194,6 +201,11 @@ internal fun LocomotionModule.computeOpposingRightShift(
 
 internal fun LocomotionModule.evaluateNeighborsIntoScratch(
     unit: MutableUnit,
+    soa: NavStepSoA,
+    selfAx: Double,
+    selfAy: Double,
+    selfHs: Double,
+    selfCapR: Double,
     terrain: PlanningTerrain,
     movement: MovementProfile,
     contactLayer: ContactLayer,
@@ -223,7 +235,7 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
     neighborCount: Int,
     scratch: LocomotionModule.Scratch,
 ) {
-    val neighborsBuf = scratch.neighbors
+    val neighborSlots = scratch.neighborSlots
     val isRangedPursuer = engagementArcCenter != null && engagementArcRadius > scale.hardRadius * 4.0
 
     var sepX = 0.0
@@ -238,6 +250,22 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
     val dynamicPushable = scratch.dynamicPushable
     scratch.dynCount = 0
 
+    val posX = soa.posX
+    val posY = soa.posY
+    val ids = soa.unitIds
+    val keys = soa.updateKeys
+    val hardR = soa.hardRadius
+    val bufR = soa.bufferRadius
+    val spineAx = soa.spineAx
+    val spineAy = soa.spineAy
+    val halfSpine = soa.halfSpine
+    val capRadius = soa.capRadius
+    val velX = soa.velX
+    val velY = soa.velY
+    val velSpeed = soa.velSpeed
+    val headings = soa.heading
+    val masses = soa.mass
+
     // Pure geometric centroid of nearby stationary obstacles from step-start frozen snapshot (zero allocation,
     // zero mutable peer reads, zero upper-command state) so tangential symmetry-breaking always peels outward
     // around the free perimeter of an obstacle cluster.
@@ -245,11 +273,11 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
     var anchorSumY = 0.0
     var anchorCount = 0
     for (i in 0 until neighborCount) {
-        val p = checkNotNull(neighborsBuf[i])
-        if (ignoredContactUnitId != null && p.unitId == ignoredContactUnitId) continue
-        if (p.anchored) {
-            anchorSumX += p.posX
-            anchorSumY += p.posY
+        val pSlot = neighborSlots[i]
+        if (ignoredContactUnitId != null && ids[pSlot] == ignoredContactUnitId) continue
+        if (soa.isAnchored(pSlot)) {
+            anchorSumX += posX[pSlot]
+            anchorSumY += posY[pSlot]
             anchorCount++
         }
     }
@@ -264,87 +292,63 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
         else -> if ((stableTieHash(unit.updateKey) and 1L) == 0L) -1.0 else 1.0
     }
 
-    val selfMass = unit.definition.mass
-
-    val selfCollision = unit.definition.movementCollision
-    val selfIsCircle = selfCollision is MovementCollisionShape.Circle
-    val selfAx: Double
-    val selfAy: Double
-    val selfHs: Double
-    val selfCapR: Double
-    when (selfCollision) {
-        is MovementCollisionShape.Circle -> {
-            selfAx = 1.0; selfAy = 0.0; selfHs = 0.0; selfCapR = selfCollision.radius
-        }
-        is MovementCollisionShape.Rectangle -> {
-            selfAx = CapsuleGeometry.spineAxisX(selfCollision, unit.heading)
-            selfAy = CapsuleGeometry.spineAxisY(selfCollision, unit.heading)
-            selfHs = selfCollision.halfSegment
-            selfCapR = selfCollision.capRadius
-        }
-    }
+    val rawSelfMass = unit.definition.mass
+    val selfMassPrim = if (rawSelfMass != null && rawSelfMass.isFinite() && rawSelfMass > 0.0) rawSelfMass else 0.0
+    val selfIsCircle = unit.definition.movementCollision is MovementCollisionShape.Circle
 
     for (i in 0 until neighborCount) {
-        val peer = checkNotNull(neighborsBuf[i])
+        val peerSlot = neighborSlots[i]
+        val peerId = ids[peerSlot]!!
+        if (ignoredContactUnitId != null && peerId == ignoredContactUnitId) continue
 
-        if (ignoredContactUnitId != null && peer.unitId == ignoredContactUnitId) continue
-
-        val relX = peer.posX - ownPos.x
-        val relY = peer.posY - ownPos.y
+        val peerX = posX[peerSlot]
+        val peerY = posY[peerSlot]
+        val relX = peerX - ownPos.x
+        val relY = peerY - ownPos.y
         val distSq = relX * relX + relY * relY
-        val peerAnchored = peer.anchored
+        val peerAnchored = soa.isAnchored(peerSlot)
         val peerMoving = !peerAnchored
-        val bothCircles = selfIsCircle && peer.collisionShape is MovementCollisionShape.Circle
+        val peerHard = hardR[peerSlot]
+        val peerBuf = bufR[peerSlot]
+        val peerCapR = capRadius[peerSlot]
+        val peerHs = halfSpine[peerSlot]
+        val peerAx = spineAx[peerSlot]
+        val peerAy = spineAy[peerSlot]
+        val bothCircles = selfIsCircle && !soa.isCapsule(peerSlot)
         val combinedHard: Double
         val combinedComfort: Double
         val dist: Double
         val maxInteractDist: Double
         if (bothCircles) {
-            combinedHard = scale.hardRadius + peer.hardRadius
+            combinedHard = scale.hardRadius + peerHard
             combinedComfort = max(
-                scale.comfortSpacing + peer.hardRadius * 1.15,
-                scale.bufferRadius + peer.bufferRadius + 0.15 * min(scale.hardRadius, peer.hardRadius),
+                scale.comfortSpacing + peerHard * 1.15,
+                scale.bufferRadius + peerBuf + 0.15 * min(scale.hardRadius, peerHard),
             )
             maxInteractDist = if (peerAnchored) {
                 max(combinedComfort * 2.5, combinedHard * 3.8)
             } else {
-                max(scale.perceptionRadius + peer.hardRadius, combinedComfort * 2.2)
+                max(scale.perceptionRadius + peerHard, combinedComfort * 2.2)
             }
             if (distSq > maxInteractDist * maxInteractDist) continue
             dist = sqrt(distSq)
             if (dist > maxInteractDist) continue
-            if (dist < combinedHard - 1e-4) {
+            if (dist - combinedHard < -1e-4) {
                 hasExistingHardOverlap = true
             }
         } else {
             dist = sqrt(distSq)
-            val ps = peer.collisionShape
-            val peerCapR = when (ps) {
-                is MovementCollisionShape.Circle -> ps.radius
-                is MovementCollisionShape.Rectangle -> ps.capRadius
-            }
             val minCapSum = max(1.0, selfCapR + peerCapR)
-            val maxBoundSum = scale.hardRadius + peer.hardRadius
+            val maxBoundSum = scale.hardRadius + peerHard
             val comfortPad = max(6.0, 4.0 + 0.35 * minCapSum)
-            // Upper bound on `maxInteractDist` (since `combinedHard <= maxBoundSum` and `capClear >= dist - maxBoundSum`):
-            // if `dist` strictly exceeds this bound, `hasExistingHardOverlap` is false and the peer is skipped.
             val upperComfort = maxBoundSum + comfortPad
             val upperInteract = if (peerAnchored) {
                 max(upperComfort * 2.5, maxBoundSum * 3.8)
             } else {
-                max(scale.perceptionRadius + peer.hardRadius, upperComfort * 2.2)
+                max(scale.perceptionRadius + peerHard, upperComfort * 2.2)
             }
             if (dist > upperInteract) continue
-            val peerAx: Double; val peerAy: Double; val peerHs: Double
-            when (ps) {
-                is MovementCollisionShape.Circle -> { peerAx = 1.0; peerAy = 0.0; peerHs = 0.0 }
-                is MovementCollisionShape.Rectangle -> {
-                    peerAx = CapsuleGeometry.spineAxisX(ps, peer.heading)
-                    peerAy = CapsuleGeometry.spineAxisY(ps, peer.heading)
-                    peerHs = ps.halfSegment
-                }
-            }
-            val capClear = CapsuleGeometry.clearancePrim(
+            val capClear = UnifiedCapsuleKernel.signedClearance(
                 -relX, -relY,
                 selfAx, selfAy, selfHs, selfCapR,
                 peerAx, peerAy, peerHs, peerCapR,
@@ -357,28 +361,23 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
             maxInteractDist = if (peerAnchored) {
                 max(combinedComfort * 2.5, combinedHard * 3.8)
             } else {
-                max(scale.perceptionRadius + peer.hardRadius, combinedComfort * 2.2)
+                max(scale.perceptionRadius + peerHard, combinedComfort * 2.2)
             }
             if (dist > maxInteractDist) continue
         }
-        val peerVx = peer.velX
-        val peerVy = peer.velY
-        val peerSpeed = peer.velSpeed
+        val peerVx = velX[peerSlot]
+        val peerVy = velY[peerSlot]
+        val peerSpeed = velSpeed[peerSlot]
 
         val fwdDot = relX * desiredDir.x + relY * desiredDir.y
         val latSigned = relX * rightVec.x + relY * rightVec.y
         val latAbs = abs(latSigned)
-        val peerShape = peer.collisionShape
-        val peerHalfWidth = if (peerShape is MovementCollisionShape.Circle) {
-            peerShape.radius
-        } else {
-            transverseHalfWidth(peerShape, peer.heading, rightVec)
-        }
+        val peerHalfWidth = UnifiedCapsuleKernel.transverseHalfWidth(peerAx, peerAy, peerHs, peerCapR, rightVec.x, rightVec.y)
         val sideBySideSpan = (selfHalfWidth + peerHalfWidth) * 2.0 + 4.0
         scratch.pairSpanState = if (localClearanceWorld < sideBySideSpan) 1 else 0 // 0=lazy, 1=false, 2=true
 
-        val ptgDx = peer.posX - desiredTarget.x
-        val ptgDy = peer.posY - desiredTarget.y
+        val ptgDx = peerX - desiredTarget.x
+        val ptgDy = peerY - desiredTarget.y
         val peerToGoal = sqrt(ptgDx * ptgDx + ptgDy * ptgDy)
         val peerVerySlow = peerAnchored || peerSpeed < 0.05 * maximumSpeed
 
@@ -386,7 +385,7 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
         // stragglers inside the lane per ADR-009 (even while they are being displaced backward!), while preserving
         // full 2D ORCA car-following behind same-lane codirectional front vehicles and all static terrain wall half-planes.
         if (isAdmittedSingleLane) {
-            val pRad = Math.toRadians(peer.heading)
+            val pRad = Math.toRadians(headings[peerSlot])
             val peerOpposing = (sin(pRad) * desiredDir.x - cos(pRad) * desiredDir.y) < 0.15 ||
                 (peerMoving && (peerVx * desiredDir.x + peerVy * desiredDir.y) < -0.10)
             val skipPinnedAnchor = peerVerySlow &&
@@ -399,9 +398,10 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
             }
         }
 
+        val peerDisplaceable = soa.isDisplaceable(peerSlot)
         // Pure geometric cluster-perimeter vs isolated-contact classification (identical for single & group moves!):
         val clusterPerimeterPeer = peerAnchored && !isRangedPursuer && (
-            !peer.displaceableInContact ||
+            !peerDisplaceable ||
                 anchorCount >= 2 ||
                 (!finalPoint && dist > combinedHard * 1.03 && distToTarget <= scale.hardRadius * 12.0)
             )
@@ -411,8 +411,9 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
             terrain = terrain,
             contactLayer = contactLayer,
             scale = scale,
-            selfMass = selfMass,
-            peer = peer,
+            selfMassPrim = selfMassPrim,
+            soa = soa,
+            peerSlot = peerSlot,
             peerAnchored = peerAnchored,
             peerMoving = peerMoving,
             peerVerySlow = peerVerySlow,
@@ -444,12 +445,12 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
             continue
         }
 
-        val ownWeight = computeResponsibility(selfMass, scale.hardRadius, movement, peer, peerAnchored)
+        val ownWeight = computeResponsibilitySoa(selfMassPrim, scale.hardRadius, movement, soa, peerSlot, peerAnchored)
 
         // --- Boids soft separation ---
         val pairOpenness = if (corridorOpenness >= 0.35) {
             corridorOpenness
-        } else if (resolvePairCanPass(scratch, terrain, peer.position, rightVec, sideBySideSpan)) {
+        } else if (resolvePairCanPass(scratch, terrain, peerX, peerY, rightVec, sideBySideSpan)) {
             0.35
         } else {
             corridorOpenness
@@ -473,6 +474,7 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
             softRange = min(softRange, max(combinedHard * 1.005, peerToGoal - 0.5))
         }
 
+        val peerUpdateKey = keys[peerSlot]!!
         if (dist < softRange && baseApproachFade > 0.02) {
             val awayX: Double
             val awayY: Double
@@ -480,7 +482,7 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
                 awayX = -relX / dist
                 awayY = -relY / dist
             } else {
-                val angle = if (unit.updateKey < peer.updateKey) 0.0 else PI
+                val angle = if (unit.updateKey < peerUpdateKey) 0.0 else PI
                 awayX = cos(angle)
                 awayY = sin(angle)
             }
@@ -496,7 +498,7 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
                 0.0
             } else along * alongWeight
             val rawEffLateral = if (clusterPerimeterPeer && dist >= combinedHard && abs(lateral) < 0.25 &&
-                resolvePairCanPass(scratch, terrain, peer.position, rightVec, sideBySideSpan)
+                resolvePairCanPass(scratch, terrain, peerX, peerY, rightVec, sideBySideSpan)
             ) {
                 clusterOutwardSign * 0.75
             } else lateral
@@ -516,7 +518,7 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
                 val headOnCos = (peerVx * desiredDir.x + peerVy * desiredDir.y) / peerSpeed
                 val headOnRange = max(combinedHard * 11.0, (maximumSpeed + peerSpeed) * scale.timeHorizon * 1.45)
                 if (headOnCos < -0.20 && fwdDot > -combinedHard * 0.8 && fwdDot < headOnRange &&
-                    resolvePairCanPass(scratch, terrain, peer.position, rightVec, sideBySideSpan)
+                    resolvePairCanPass(scratch, terrain, peerX, peerY, rightVec, sideBySideSpan)
                 ) {
                     val laneMargin = combinedComfort * (1.85 + 2.15 * pairOpenness)
                     if (latSigned > -laneMargin && latSigned < laneMargin * 1.15) {
@@ -537,7 +539,8 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
             terrain = terrain,
             scale = scale,
             ownPos = ownPos,
-            peer = peer,
+            soa = soa,
+            peerSlot = peerSlot,
             peerVx = peerVx,
             peerVy = peerVy,
             peerSpeed = peerSpeed,
@@ -565,7 +568,7 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
             clusterOutwardSign = clusterOutwardSign,
             engagementArcCenter = engagementArcCenter,
             engagementArcRadius = engagementArcRadius,
-            neighborsBuf = neighborsBuf,
+            neighborSlots = neighborSlots,
             neighborCount = neighborCount,
             ignoredContactUnitId = ignoredContactUnitId,
         )
@@ -575,7 +578,7 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
         if (clusterPerimeterPeer && dist > combinedHard * 1.85) continue
         if (corridorOpenness <= 0.05 && latAbs < combinedHard * 1.25 &&
             peerMoving && peerSpeed > LocomotionModule.EPS && abs((peerVx * desiredDir.x + peerVy * desiredDir.y) / peerSpeed) < 0.35 &&
-            !resolvePairCanPass(scratch, terrain, peer.position, rightVec, sideBySideSpan)
+            !resolvePairCanPass(scratch, terrain, peerX, peerY, rightVec, sideBySideSpan)
         ) {
             continue
         }
@@ -612,25 +615,25 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
                 desDirX = desiredDir.x,
                 desDirY = desiredDir.y,
                 peerMoving = peerMoving,
-                tieBreakSign = if (unit.updateKey < peer.updateKey) 1.0 else -1.0,
+                tieBreakSign = if (unit.updateKey < peerUpdateKey) 1.0 else -1.0,
                 outIdx = lineIdx,
                 scratch = scratch,
             )
         } else false
         if (addedOrca) {
             val sameClusterParked = protectedClusterKey != null &&
-                peer.parkedClusterKey === protectedClusterKey
+                soa.parkedClusterKeys[peerSlot] === protectedClusterKey
             val canPushPeerBase = peerAnchored &&
-                peer.displaceableInContact &&
+                peerDisplaceable &&
                 !sameClusterParked &&
-                canPushMassFrozen(selfMass, peer.mass)
+                canPushMassPrim(selfMassPrim, masses[peerSlot])
             val peerWallPinned = if (canPushPeerBase) {
-                val probeDist = peer.hardRadius + 6.0
+                val probeDist = peerHard + 6.0
                 !isPointClearOnTerrain(
                     terrain,
-                    peer.position.x + desiredDir.x * probeDist,
-                    peer.position.y + desiredDir.y * probeDist,
-                    max(1.0, peer.hardRadius * 0.85),
+                    peerX + desiredDir.x * probeDist,
+                    peerY + desiredDir.y * probeDist,
+                    max(1.0, peerHard * 0.85),
                 )
             } else false
             val isPushableStationary = canPushPeerBase && !peerWallPinned

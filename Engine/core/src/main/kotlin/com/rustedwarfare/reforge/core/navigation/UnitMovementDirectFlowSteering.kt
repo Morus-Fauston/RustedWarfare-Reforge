@@ -97,7 +97,7 @@ internal fun UnitMovementOrchestrator.steerDirectOrFlowUnit(
             }
             unit.speed = 0.0
             unit.flightVelocity = Position(0.0, 0.0)
-            unit.updateNavigation { it.withStalledRouteTicks(0L) }
+            if (unit.stalledRouteTicks != 0L) unit.mutateNavHot { it.stalledRouteTicks = 0L }
             unit.movementState = MovementState.MOVING
             return SteeringIntent(target, 0.0, 0.0, null, null, false, 0.0, normalCompleted, abortedForContinuation = true)
         }

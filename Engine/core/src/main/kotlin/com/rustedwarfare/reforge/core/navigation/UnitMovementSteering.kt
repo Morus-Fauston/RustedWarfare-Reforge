@@ -51,7 +51,10 @@ internal fun UnitMovementOrchestrator.steerNarrowMouthStaging(
     unit.requestMovement(host.logicalRouteTarget(unit, target))
     unit.resetLocalProgress()
     if (unit.stalledRouteTicks != 0L || unit.nearTargetTime != 0.0) {
-        unit.nav = unit.nav.copy(stalledRouteTicks = 0L, nearTargetTime = 0.0)
+        unit.mutateNavHot {
+            it.stalledRouteTicks = 0L
+            it.nearTargetTime = 0.0
+        }
     }
     val terrainForStage = terrainSlot.get()
     val stageDist = sqrt(ScreenPlane.distanceSquared(unit.position, narrowMouthStagingAim))

@@ -163,11 +163,11 @@ internal object LocomotionModule {
 
     internal class Scratch {
         val scale: KinematicScale = KinematicScale()
-        val neighbors: Array<FrozenSpatialUnit?> = arrayOfNulls(TOP_K_NEIGHBORS)
+        val neighborSlots: IntArray = IntArray(TOP_K_NEIGHBORS)
         val neighborsDistSq: DoubleArray = DoubleArray(TOP_K_NEIGHBORS)
-        val opposing: Array<FrozenSpatialUnit?> = arrayOfNulls(TOP_K_OPPOSING)
+        val opposingSlots: IntArray = IntArray(TOP_K_OPPOSING)
         val opposingDistSq: DoubleArray = DoubleArray(TOP_K_OPPOSING)
-        val airPeers: Array<FrozenSpatialUnit?> = arrayOfNulls(24)
+        val airPeerSlots: IntArray = IntArray(24)
         val airDistSq: DoubleArray = DoubleArray(24)
         val wallCands: Array<WallCand> = Array(49) { WallCand() }
         val wallLines: ArrayList<HalfPlane> = ArrayList(16)
@@ -271,9 +271,11 @@ internal object LocomotionModule {
             admittedEntry.passage.width < 3.6 * scale.hardRadius &&
             admittedOutletDepth < scale.hardRadius * 0.5
 
-        val ownSnap = host.spatialIndex.frozenUnit(unit.unitId)
+        host.spatialIndex.ensureFrozenReady()
+        val soa = host.spatialIndex.soaSnapshot()
+        val ownSlot = host.spatialIndex.navSlotOf(unit.unitId)
         val queryRadius = scale.perceptionRadius + scale.hardRadius * 2.0
-        val neighborCount = queryVisibleNeighbors(host, unit, ownSnap, terrain, spatialLayer, queryRadius, protectedClusterKey, scratch)
+        val neighborCount = queryVisibleNeighbors(host, unit, ownSlot, soa, terrain, spatialLayer, queryRadius, protectedClusterKey, scratch)
 
         // Bounded closing-time opposing-flow lookahead query (fog-of-war isolated, capped to avoid map-wide scans).
         val opposingLookahead = clamp(
@@ -282,42 +284,65 @@ internal object LocomotionModule {
             max(185.0, scale.hardRadius * 24.0),
         )
         val opposingCount = if (!unit.factoryExitPhasing && distToTarget > scale.hardRadius * 4.0 && dockingFade > 0.25) {
-            queryOpposingLookahead(host, unit, ownSnap, terrain, spatialLayer, opposingLookahead, maximumSpeed, desiredDir, scale.hardRadius, scratch)
+            queryOpposingLookahead(host, unit, ownSlot, soa, terrain, spatialLayer, opposingLookahead, maximumSpeed, desiredDir, scale.hardRadius, scratch)
         } else 0
 
         if (neighborCount == 0 && opposingCount == 0) {
             return passthrough(unit, desiredTarget, baseSpeedTarget, maximumSpeed)
         }
 
+        val ownPosX = if (ownSlot >= 0) soa.posX[ownSlot] else unit.position.x
+        val ownPosY = if (ownSlot >= 0) soa.posY[ownSlot] else unit.position.y
+        val ownPos = if (ownSlot >= 0) (soa.positions[ownSlot] ?: unit.position) else unit.position
+        val selfAx: Double
+        val selfAy: Double
+        val selfHs: Double
+        val selfCapR: Double
+        if (ownSlot >= 0) {
+            selfAx = soa.spineAx[ownSlot]
+            selfAy = soa.spineAy[ownSlot]
+            selfHs = soa.halfSpine[ownSlot]
+            selfCapR = soa.capRadius[ownSlot]
+        } else when (collision) {
+            is MovementCollisionShape.Circle -> {
+                selfAx = 1.0; selfAy = 0.0; selfHs = 0.0; selfCapR = collision.radius
+            }
+            is MovementCollisionShape.Rectangle -> {
+                selfAx = CapsuleGeometry.spineAxisX(collision, unit.heading)
+                selfAy = CapsuleGeometry.spineAxisY(collision, unit.heading)
+                selfHs = collision.halfSegment
+                selfCapR = collision.capRadius
+            }
+        }
+
         if (collision is MovementCollisionShape.Rectangle && protectedClusterKey == null && opposingCount == 0) {
-            val ownCheckPos = ownSnap?.position ?: unit.position
-            val chkRight = Vec2(-desiredDir.y, desiredDir.x)
+            val chkRightX = -desiredDir.y
+            val chkRightY = desiredDir.x
             var activePeer = false
+            val neighborSlots = scratch.neighborSlots
             for (i in 0 until neighborCount) {
-                val p = scratch.neighbors[i] ?: continue
-                if (!p.anchored) {
+                val pSlot = neighborSlots[i]
+                if (!soa.isAnchored(pSlot)) {
                     activePeer = true
                     break
                 }
-                val clr = CapsuleGeometry.clearance(collision, ownCheckPos, unit.heading, p.collisionShape, p.position, p.heading)
-                val latAbs = abs((p.position.x - ownCheckPos.x) * chkRight.x + (p.position.y - ownCheckPos.y) * chkRight.y)
-                val pCapR = when (val ps = p.collisionShape) {
-                    is MovementCollisionShape.Circle -> ps.radius
-                    is MovementCollisionShape.Rectangle -> ps.capRadius
-                }
-                if (clr <= 6.0 && latAbs > collision.capRadius + pCapR * 0.5) {
+                val clr = UnifiedCapsuleKernel.signedClearance(
+                    ownPosX - soa.posX[pSlot], ownPosY - soa.posY[pSlot],
+                    selfAx, selfAy, selfHs, selfCapR,
+                    soa.spineAx[pSlot], soa.spineAy[pSlot], soa.halfSpine[pSlot], soa.capRadius[pSlot],
+                )
+                val latAbs = abs((soa.posX[pSlot] - ownPosX) * chkRightX + (soa.posY[pSlot] - ownPosY) * chkRightY)
+                if (clr <= 6.0 && latAbs > selfCapR + soa.capRadius[pSlot] * 0.5) {
                     activePeer = true
                     break
                 }
             }
             if (!activePeer) {
-                for (i in 0 until neighborCount) scratch.neighbors[i] = null
                 return passthrough(unit, desiredTarget, baseSpeedTarget, maximumSpeed)
             }
         }
 
-        val ownPos = ownSnap?.position ?: unit.position
-        val ownVel = frozenVelocity(ownSnap, unit, movement)
+        val ownVel = frozenVelocitySoa(soa, ownSlot, unit, movement)
         val desiredSpeed = clamp(abs(baseSpeedTarget), 0.0, maximumSpeed)
         val basePrefVel = desiredDir * desiredSpeed
         val rightVec = Vec2(-desiredDir.y, desiredDir.x) // 90 deg CW (right-hand in ScreenPlane x-right, y-down)
@@ -328,7 +353,7 @@ internal object LocomotionModule {
         val localClearanceWorld = estimateTransverseClearanceWorldWithSides(terrain, ownPos, rightVec, scratch)
         val leftWallClear = scratch.ownLeftClear
         val rightWallClear = scratch.ownRightClear
-        val selfHalfWidth = transverseHalfWidth(collision, unit.heading, rightVec)
+        val selfHalfWidth = UnifiedCapsuleKernel.transverseHalfWidth(selfAx, selfAy, selfHs, selfCapR, rightVec.x, rightVec.y)
         val singleLaneWidth = max(min(terrain.tileWidth, terrain.tileHeight).toDouble() * 1.15, 3.2 * selfHalfWidth)
         val wideOpenWidth = max(singleLaneWidth + 16.0, 5.8 * selfHalfWidth)
         val corridorOpenness = clamp(
@@ -339,6 +364,11 @@ internal object LocomotionModule {
 
         evaluateNeighborsIntoScratch(
             unit = unit,
+            soa = soa,
+            selfAx = selfAx,
+            selfAy = selfAy,
+            selfHs = selfHs,
+            selfCapR = selfCapR,
             terrain = terrain,
             movement = movement,
             contactLayer = contactLayer,
@@ -380,16 +410,12 @@ internal object LocomotionModule {
                 corridorOpenness = corridorOpenness,
                 maximumSpeed = maximumSpeed,
                 ignoredContactUnitId = ignoredContactUnitId,
-                opposingBuf = scratch.opposing,
+                soa = soa,
+                opposingSlots = scratch.opposingSlots,
                 opposingCount = opposingCount,
             )
             if (oppShift > scratch.rightShift) scratch.rightShift = oppShift
         }
-
-        val neighborsBuf = scratch.neighbors
-        val opposingBuf = scratch.opposing
-        for (i in 0 until neighborCount) neighborsBuf[i] = null
-        for (i in 0 until opposingCount) opposingBuf[i] = null
 
         return finalizeGroundLocomotion(
             unit = unit,
