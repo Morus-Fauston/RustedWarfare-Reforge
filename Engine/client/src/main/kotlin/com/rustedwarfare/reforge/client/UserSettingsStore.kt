@@ -190,9 +190,9 @@ data class UserSettings(
     val touchZoomSliderEnabled: Boolean = touchControlPreset.defaultZoomSliderEnabled(),
     val healthBarDisplayMode: HealthBarDisplayMode = HealthBarDisplayMode.ON_DEMAND,
     val showIdleBuilderBadge: Boolean = false,
-    /** Explicit HUD density override; `null` resolves to `COMPACT` on touch and `STANDARD` on desktop (`ADR-023` §6). */
+    /** Explicit HUD density override; `null` resolves to `COMPACT` on `PHONE` and `STANDARD` on `TABLET`/`DESKTOP` (`ADR-023` §6). */
     val hudLayoutDensity: HudLayoutDensity? = null,
-    /** Explicit minimap dock override; `null` resolves to `SIDEBAR_LEFT` on touch and `SIDEBAR_TOP` on desktop (`ADR-023` §6). */
+    /** Explicit minimap dock override; `null` resolves to `SIDEBAR_TOP` on all platforms (`PHONE`/`TABLET`/`DESKTOP`) (`ADR-023` §6). */
     val minimapDockPosition: MinimapDockPosition? = null,
     val cameraPanSensitivity: Float = 1.0f,
     val cameraZoomSensitivity: Float = 1.0f,
@@ -256,11 +256,20 @@ data class UserSettings(
         return copy(themeId = nextTheme, resourcePackOptions = nextOuter).normalized()
     }
 
+    fun effectiveHudLayoutDensity(formFactor: DeviceFormFactor): HudLayoutDensity =
+        hudLayoutDensity ?: when (formFactor) {
+            DeviceFormFactor.PHONE -> HudLayoutDensity.COMPACT
+            DeviceFormFactor.TABLET, DeviceFormFactor.DESKTOP -> HudLayoutDensity.STANDARD
+        }
+
     fun effectiveHudLayoutDensity(touchControls: Boolean): HudLayoutDensity =
-        hudLayoutDensity ?: if (touchControls) HudLayoutDensity.COMPACT else HudLayoutDensity.STANDARD
+        effectiveHudLayoutDensity(if (touchControls) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP)
+
+    fun effectiveMinimapDockPosition(formFactor: DeviceFormFactor): MinimapDockPosition =
+        minimapDockPosition ?: MinimapDockPosition.SIDEBAR_TOP
 
     fun effectiveMinimapDockPosition(touchControls: Boolean): MinimapDockPosition =
-        minimapDockPosition ?: if (touchControls) MinimapDockPosition.SIDEBAR_LEFT else MinimapDockPosition.SIDEBAR_TOP
+        effectiveMinimapDockPosition(if (touchControls) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP)
 
     /** Applies a [TouchControlPreset] together with its linked default gesture parameters (`ADR-023` §4.2–§4.4). */
     fun withTouchPreset(preset: TouchControlPreset, markChosen: Boolean = true): UserSettings = copy(

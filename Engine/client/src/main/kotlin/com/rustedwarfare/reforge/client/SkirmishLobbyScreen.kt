@@ -307,6 +307,7 @@ class SkirmishLobbyScreen(
     private val originalDirectoryProvider: () -> Path? = { OutGameMapCatalog.defaultOriginalDirectory },
 ) : Group(), AutoCloseable {
 
+    private var activeSafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
     private val glyphLayout = GlyphLayout()
     private var localErrorNotice: String? = null
 
@@ -627,10 +628,15 @@ class SkirmishLobbyScreen(
         }
     }
 
-    fun updateLayout(stageWidth: Float, stageHeight: Float) {
+    fun updateLayout(
+        stageWidth: Float,
+        stageHeight: Float,
+        safeInsets: DisplaySafeInsets = activeSafeInsets,
+    ) {
+        activeSafeInsets = safeInsets
         setBounds(0f, 0f, stageWidth, stageHeight)
-        topBar.updateBounds(stageWidth, stageHeight)
-        panelShell.updateShellBounds(stageWidth, stageHeight)
+        topBar.updateBounds(stageWidth, stageHeight, safeInsets)
+        panelShell.updateShellBounds(stageWidth, stageHeight, safeInsets)
         moreSettingsModal.updateModalBounds(stageWidth, stageHeight)
 
         startMatchButton.enabled = canStartProvider()

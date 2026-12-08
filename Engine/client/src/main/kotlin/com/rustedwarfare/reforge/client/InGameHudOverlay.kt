@@ -36,12 +36,16 @@ data class HudOverlayLayout(
     val systemBarRect: Rectangle,
     val minimapDock: MinimapDockPosition = MinimapDockPosition.SIDEBAR_TOP,
     val compact: Boolean = false,
+    val safeRightInset: Float = 0f,
 ) {
+    val sidebarTotalWidth: Float
+        get() = sidebarWidth + safeRightInset
+
     val sidebarBodyTop: Float
         get() = if (minimapDock == MinimapDockPosition.SIDEBAR_LEFT) sidebarTop else minimapRect.y
 
     fun containsSidebarPoint(x: Float, y: Float): Boolean =
-        x >= sidebarLeft && x <= sidebarLeft + sidebarWidth && y >= sidebarBottom && y <= sidebarTop
+        x >= sidebarLeft && x <= sidebarLeft + sidebarTotalWidth && y >= sidebarBottom && y <= sidebarTop
 }
 
 /** Callbacks triggered by [InGameHudOverlay] interactive controls. */
@@ -100,6 +104,7 @@ internal class InGameHudOverlay(
     private var consoleActive: Boolean = false
     private var debugLeftColumnBottomY: Float? = null
     private var noticeTopYOverride: Float? = null
+    private var activeSafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
 
     var layout: HudOverlayLayout = computeLayout(
         stageW = 960f,
@@ -398,10 +403,12 @@ internal class InGameHudOverlay(
         consoleOpen: Boolean = false,
         compactLayout: Boolean = false,
         minimapDock: MinimapDockPosition = MinimapDockPosition.SIDEBAR_TOP,
+        safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
     ) {
         layoutRecomputeCountForTest++
         stageW = stageWidth.coerceAtLeast(1f)
         stageH = stageHeight.coerceAtLeast(1f)
+        activeSafeInsets = safeInsets
         snapshot = hudSnapshot
         notices = eventStream.visibleNotices()
         cameraFollowing = eventStream.cameraFollowing
@@ -426,6 +433,7 @@ internal class InGameHudOverlay(
             touchControls = touchMode,
             compact = compactLayout,
             minimapDock = minimapDock,
+            safeInsets = safeInsets,
         )
 
         if (hudSnapshot == null) {
@@ -434,7 +442,8 @@ internal class InGameHudOverlay(
         }
 
         val sysBarH = UiTokens.systemBarHeight(touchMode)
-        val sysTop = stageH - UiTokens.SCREEN_MARGIN
+        val sysLeft = safeInsets.left.coerceAtLeast(0f) + UiTokens.SCREEN_MARGIN
+        val sysTop = stageH - safeInsets.top.coerceAtLeast(0f) - UiTokens.SCREEN_MARGIN
         val sysY = sysTop - sysBarH
         val lang = hudSnapshot.language
         val wMenu = measureSystemCellWidth(UiStrings.get("menu", lang), bodyFont())
@@ -444,7 +453,7 @@ internal class InGameHudOverlay(
         val wRate2 = measureSystemCellWidth("2×", countMonoFont())
         val wRate4 = measureSystemCellWidth("4×", countMonoFont())
 
-        var cx = UiTokens.SCREEN_MARGIN
+        var cx = sysLeft
         btnMenu.setActiveBounds(cx, sysY, wMenu, sysBarH); cx += wMenu
         btnPause.setActiveBounds(cx, sysY, wPause, sysBarH); cx += wPause
         btnRate1.setActiveBounds(cx, sysY, wRate1, sysBarH); cx += wRate1
@@ -469,7 +478,7 @@ internal class InGameHudOverlay(
             btnConsole.disable()
         }
         layout = layout.copy(
-            systemBarRect = Rectangle(UiTokens.SCREEN_MARGIN, sysY, cx - UiTokens.SCREEN_MARGIN, sysBarH),
+            systemBarRect = Rectangle(sysLeft, sysY, cx - sysLeft, sysBarH),
         )
         relayoutSpectatorChrome()
         val maxBadgeRight = if (layout.minimapDock == MinimapDockPosition.SIDEBAR_LEFT) {
@@ -526,9 +535,9 @@ internal class InGameHudOverlay(
             btnTouchClearSelection.disable()
         }
 
-        val bodyH = (layout.sidebarBodyTop - layout.sidebarBottom).coerceAtLeast(0f)
-        if (bodyH > 0f) {
-            sidebarBlocker.setBounds(layout.sidebarLeft, layout.sidebarBottom, layout.sidebarWidth, bodyH)
+        val railBlockerH = (layout.sidebarTop - layout.sidebarBottom).coerceAtLeast(0f)
+        if (railBlockerH > 0f) {
+            sidebarBlocker.setBounds(layout.sidebarLeft, layout.sidebarBottom, layout.sidebarTotalWidth, railBlockerH)
             sidebarBlocker.touchable = Touchable.enabled
         } else {
             sidebarBlocker.touchable = Touchable.disabled
@@ -536,8 +545,9 @@ internal class InGameHudOverlay(
         if (hudSnapshot.hasAliveBuilder && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
             val cr = layout.creditsRect
             val btnSize = UiTokens.globalBuildButtonSize(touchMode, compactLayout)
-            val hitW = if (compactLayout && touchMode) maxOf(btnSize, 32f) else btnSize
-            val hitH = if (compactLayout && touchMode) cr.height else btnSize
+            // Keep visual PC-crisp (`24×24` in STANDARD, `26×26` in COMPACT) while expanding touch hitboxes to row height.
+            val hitW = if (touchMode) maxOf(btnSize, 34f) else btnSize
+            val hitH = if (touchMode) cr.height else btnSize
             btnGlobalBuild.setActiveBounds(
                 cr.x + cr.width - UiTokens.SIDEBAR_PAD_H - hitW,
                 cr.y + (cr.height - hitH) * 0.5f,
@@ -576,7 +586,7 @@ internal class InGameHudOverlay(
                 val slot = queueSection.slots.getOrNull(idx)
                 val r = cachedQueueSlotRects.getOrNull(idx)
                 if (slot != null && slot.typeId != null && r != null) {
-                    if (compactLayout && touchMode) {
+                    if (touchMode) {
                         actor.setActiveBounds(r.x, queueRect.y, r.width, queueRect.height)
                     } else {
                         actor.setActiveBounds(r.x, r.y, r.width, r.height)
@@ -596,7 +606,7 @@ internal class InGameHudOverlay(
         if (hudSnapshot.menuOpen) {
             val menuTop = layout.systemBarRect.y - 6f
             val rowW = UiTokens.MENU_PANEL_WIDTH - MENU_PAD * 2f
-            val rowX = UiTokens.SCREEN_MARGIN + MENU_PAD
+            val rowX = layout.systemBarRect.x + MENU_PAD
             var ry = menuTop - MENU_PAD - MENU_ROW_H
             btnMenuResume.setActiveBounds(rowX, ry, rowW, MENU_ROW_H); ry -= (MENU_ROW_H + MENU_ROW_GAP)
             btnMenuRestart.setActiveBounds(rowX, ry, rowW, MENU_ROW_H); ry -= (MENU_ROW_H + MENU_ROW_GAP)
@@ -690,15 +700,15 @@ internal class InGameHudOverlay(
         }
 
         // Collapsible economy & forces comparison panel below the top-left system bar
-        val panelW = 292f.coerceAtMost((layout.sidebarLeft - UiTokens.SCREEN_MARGIN * 2f).coerceAtLeast(220f))
+        val panelX = sysRect.x
+        val panelW = 292f.coerceAtMost((layout.sidebarLeft - panelX - UiTokens.SCREEN_MARGIN).coerceAtLeast(220f))
         val headerH = if (touchMode) UiTokens.SPECTATOR_HEADER_H_TOUCH else UiTokens.SPECTATOR_HEADER_H_PC
         val rowH = if (touchMode) UiTokens.SPECTATOR_ROW_H_TOUCH else UiTokens.SPECTATOR_ROW_H_PC
         val bodyRows = if (spectatorScoreboardCollapsed) 0 else seats.size.coerceAtMost(btnScoreboardRows.size)
         val panelH = headerH + bodyRows * rowH + if (bodyRows > 0) 2f else 0f
-        val panelX = UiTokens.SCREEN_MARGIN
         val dbgBottom = if (debugActive) debugLeftColumnBottomY else null
         val panelTop = if (dbgBottom != null) minOf(sysY - 6f, dbgBottom - 6f) else (sysY - 6f)
-        val panelY = (panelTop - panelH).coerceAtLeast(UiTokens.SCREEN_MARGIN)
+        val panelY = (panelTop - panelH).coerceAtLeast(activeSafeInsets.bottom.coerceAtLeast(0f) + UiTokens.SCREEN_MARGIN)
         spectatorScoreboardRect.set(panelX, panelY, panelW, panelH)
         btnScoreboardToggle.setActiveBounds(panelX, panelY + panelH - headerH, panelW, headerH)
         for (i in btnScoreboardRows.indices) {
@@ -771,17 +781,19 @@ internal class InGameHudOverlay(
         out: Rectangle = Rectangle(),
         maxRightX: Float = Float.POSITIVE_INFINITY,
         showTouchConsoleButton: Boolean = false,
+        safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
     ): Rectangle {
         val sh = stageHeight.coerceAtLeast(1f)
         val touchMode = touchControlsProvider()
         val sysBarH = UiTokens.systemBarHeight(touchMode)
-        val sysTop = sh - UiTokens.SCREEN_MARGIN
+        val sysLeft = safeInsets.left.coerceAtLeast(0f) + UiTokens.SCREEN_MARGIN
+        val sysTop = sh - safeInsets.top.coerceAtLeast(0f) - UiTokens.SCREEN_MARGIN
         val sysY = sysTop - sysBarH
         if (hudSnapshot == null) {
-            return out.set(UiTokens.SCREEN_MARGIN, sysY, 0f, sysBarH)
+            return out.set(sysLeft, sysY, 0f, sysBarH)
         }
         val lang = hudSnapshot.language
-        var cx = UiTokens.SCREEN_MARGIN
+        var cx = sysLeft
         cx += measureSystemCellWidth(UiStrings.get("menu", lang), bodyFont())
         cx += measureSystemCellWidth(UiStrings.get(if (hudSnapshot.simPaused) "resume" else "pause", lang), bodyFont())
         cx += measureSystemCellWidth("1×", countMonoFont())
@@ -809,7 +821,7 @@ internal class InGameHudOverlay(
             val baseW = measureSystemCellWidth(UiStrings.get("touch.shortcut.base", lang), bodyFont()).coerceAtLeast(36f)
             if (cx + 6f + baseW <= maxRightX) cx += 6f + baseW
         }
-        return out.set(UiTokens.SCREEN_MARGIN, sysY, cx - UiTokens.SCREEN_MARGIN, sysBarH)
+        return out.set(sysLeft, sysY, cx - sysLeft, sysBarH)
     }
 
     fun containsHudPoint(stageX: Float, stageY: Float): Boolean {
@@ -965,6 +977,8 @@ internal class InGameHudOverlay(
             cameraFollowing = cameraFollowing,
             notices = notices,
             alpha = parentAlpha,
+            leftX = layout.systemBarRect.x,
+            maxRightX = layout.sidebarLeft - 8f,
         )
         if (!snap.menuOpen && !snap.simPaused) {
             modalRenderer.drawSystemBar(
@@ -1071,7 +1085,7 @@ internal class InGameHudOverlay(
                 add(HudInMatchModalRenderer.MenuRowItem(btnMenuBack, btnMenuBack.hovered, "←", UiStrings.get("menu.backToStart", lang), null, danger = false))
                 add(HudInMatchModalRenderer.MenuRowItem(btnMenuSettings, btnMenuSettings.hovered, "⚙", UiStrings.get("menu.settings", lang), null, danger = false))
             }
-            modalRenderer.drawMenuPanel(batch, white, layout.systemBarRect.y, snap.canSurrender, rows, parentAlpha)
+            modalRenderer.drawMenuPanel(batch, white, layout.systemBarRect.y, snap.canSurrender, rows, parentAlpha, panelLeftX = layout.systemBarRect.x)
         } else if (snap.simPaused) {
             modalRenderer.drawPauseCard(batch, white, stageW, stageH, snap.language, btnPauseResume, btnPauseResume.hovered, parentAlpha)
         }
@@ -1329,8 +1343,9 @@ internal class InGameHudOverlay(
             touchControls: Boolean = false,
             compact: Boolean = false,
             minimapDock: MinimapDockPosition = MinimapDockPosition.SIDEBAR_TOP,
+            safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
         ): HudOverlayLayout = HudOverlayLayoutEngine.computeLayout(
-            stageW, stageH, minimapWellH, snapshot, externalActionsH, touchControls, compact, minimapDock,
+            stageW, stageH, minimapWellH, snapshot, externalActionsH, touchControls, compact, minimapDock, safeInsets,
         )
 
         internal fun typeChipRowCount(sidebarWidth: Float, badgeCount: Int): Int =

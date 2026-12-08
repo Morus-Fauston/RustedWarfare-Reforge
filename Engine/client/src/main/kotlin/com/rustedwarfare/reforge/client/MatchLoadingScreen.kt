@@ -173,6 +173,8 @@ class MatchLoadingScreen(
     private val originalDirectoryProvider: () -> java.nio.file.Path? = { OutGameMapCatalog.defaultOriginalDirectory },
 ) : Group(), AutoCloseable {
 
+    private var activeSafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
+
     private data class ThumbTexKey(
         val mapId: String,
         val widthTiles: Int,
@@ -565,14 +567,25 @@ class MatchLoadingScreen(
         }
     }
 
-    fun updateLayout(stageWidth: Float, stageHeight: Float) {
+    fun updateLayout(
+        stageWidth: Float,
+        stageHeight: Float,
+        safeInsets: DisplaySafeInsets = activeSafeInsets,
+    ) {
+        activeSafeInsets = safeInsets
         setBounds(0f, 0f, stageWidth, stageHeight)
         briefingCardActor.setBounds(0f, 0f, stageWidth, stageHeight)
 
-        cardW = min(880f, max(640f, stageWidth - 48f)).roundToInt().toFloat()
-        cardH = min(428f, max(376f, stageHeight - 112f)).roundToInt().toFloat()
-        cardX = ((stageWidth - cardW) * 0.5f).roundToInt().toFloat()
-        cardY = ((stageHeight - cardH) * 0.5f).roundToInt().toFloat()
+        val safeLeft = safeInsets.left.coerceAtLeast(0f)
+        val safeRight = safeInsets.right.coerceAtLeast(0f)
+        val safeTop = safeInsets.top.coerceAtLeast(0f)
+        val safeBottom = safeInsets.bottom.coerceAtLeast(0f)
+        val availW = (stageWidth - safeLeft - safeRight).coerceAtLeast(320f)
+        val availH = (stageHeight - safeTop - safeBottom).coerceAtLeast(320f)
+        cardW = min(880f, max(640f.coerceAtMost(availW - 24f), availW - 48f)).roundToInt().toFloat()
+        cardH = min(428f, max(376f.coerceAtMost(availH - 64f), availH - 112f)).roundToInt().toFloat()
+        cardX = (safeLeft + (availW - cardW) * 0.5f).roundToInt().toFloat()
+        cardY = (safeBottom + (availH - cardH) * 0.5f).roundToInt().toFloat()
 
         loadingWordAnchorX = cardX + 20f
         val ldFont = fontsProvider()?.subPageTitle ?: fontsProvider()?.creditsMono ?: fallbackFontProvider()
@@ -586,7 +599,7 @@ class MatchLoadingScreen(
         val btnFont = fontsProvider()?.command ?: fallbackFontProvider()
         glyphLayout.setText(btnFont, UiStrings.get("loading.cancelBtn"))
         val cancelW = max(86f, (glyphLayout.width + 28f).roundToInt().toFloat())
-        cancelButton.setBounds(24f, stageHeight - 46f, cancelW, 32f)
+        cancelButton.setBounds(max(24f, safeLeft + 12f), stageHeight - safeTop - 46f, cancelW, 32f)
     }
 
     internal fun drawnActions(): List<DrawnAction> {

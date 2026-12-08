@@ -1626,7 +1626,8 @@ internal class InGameMatchScreen(
         if (!actorsInitialized) return
         graphics?.let { g ->
             val dock = effectiveMinimapDock()
-            if (dock != lastAppliedMinimapDock) {
+            val safeInsets = host.currentSafeInsets()
+            if (dock != lastAppliedMinimapDock || safeInsets != lastAppliedSafeInsets) {
                 syncMinimapDock(g)
             }
         }
@@ -1666,6 +1667,8 @@ internal class InGameMatchScreen(
             touchLeftControls = touchLeftControls,
             touchPlacementBar = touchPlacementBar,
             userSettings = userSettingsProvider(),
+            deviceFormFactor = host.deviceFormFactor,
+            safeInsets = host.currentSafeInsets(),
         )
     }
 
@@ -1840,7 +1843,10 @@ internal class InGameMatchScreen(
         battlefieldWidth: Float,
         battlefieldHeight: Float,
     ) {
-        val sideW = UiTokens.SIDEBAR_WIDTH.coerceAtMost((viewport.worldWidth - UiTokens.SCREEN_MARGIN * 2f).coerceAtLeast(160f)).toDouble()
+        val safeInsets = host.currentSafeInsets()
+        val sideW = UiTokens.SIDEBAR_WIDTH.coerceAtMost(
+            (viewport.worldWidth - safeInsets.left.coerceAtLeast(0f) - safeInsets.right.coerceAtLeast(0f) - UiTokens.SCREEN_MARGIN * 2f).coerceAtLeast(160f),
+        ).toDouble() + safeInsets.right.coerceAtLeast(0f).toDouble()
         val pxPerUi = if (battlefieldWidth > 0f && viewport.screenWidth > 0) {
             viewport.screenWidth.toDouble() / battlefieldWidth.toDouble()
         } else 1.0
@@ -2143,14 +2149,17 @@ internal class InGameMatchScreen(
     }
 
     private var lastAppliedMinimapDock: MinimapDockPosition? = null
+    private var lastAppliedSafeInsets: DisplaySafeInsets? = null
 
     private fun effectiveMinimapDock(): MinimapDockPosition =
-        userSettingsProvider().effectiveMinimapDockPosition(touchControls)
+        userSettingsProvider().effectiveMinimapDockPosition(host.deviceFormFactor)
 
     private fun syncMinimapDock(g: SandboxGraphics, viewport: com.badlogic.gdx.utils.viewport.Viewport = stage.viewport) {
         val dock = effectiveMinimapDock()
+        val safeInsets = host.currentSafeInsets()
         lastAppliedMinimapDock = dock
-        g.updateMinimapAspect(viewport.screenWidth, viewport.screenHeight, viewport.worldWidth, viewport.worldHeight, dock)
+        lastAppliedSafeInsets = safeInsets
+        g.updateMinimapAspect(viewport.screenWidth, viewport.screenHeight, viewport.worldWidth, viewport.worldHeight, dock, safeInsets)
         syncMinimapActorBounds(g)
     }
 

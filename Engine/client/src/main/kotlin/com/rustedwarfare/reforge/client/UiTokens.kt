@@ -49,6 +49,7 @@ object UiTokens {
     val DEBUG_TEXT: Color get() = UiTheme.DEFAULT.colors.debugText.cpy()
 
     // --- §3.2 Dimension Tokens (structural layout constants in reference units at short edge = 640) ---
+    // Per `UI-P006-008` / `ADR-023` §6, `STANDARD` density strictly unifies to exact PC dimensions across PC, Tablet, and Phone.
     const val SIDEBAR_WIDTH: Float = 232f
     const val DETACHED_MINIMAP_WIDTH: Float = 160f
     const val SCREEN_MARGIN: Float = 8f
@@ -56,13 +57,13 @@ object UiTokens {
     const val SIDEBAR_PAD_V: Float = 8f
     const val SIDEBAR_PAD_V_COMPACT: Float = 6f
     const val ACTION_KEY_HEIGHT_PC: Float = 52f
-    const val ACTION_KEY_HEIGHT_TOUCH: Float = 58f
+    const val ACTION_KEY_HEIGHT_TOUCH: Float = 52f
     const val ACTION_KEY_HEIGHT_COMPACT: Float = 42f
     const val COMMON_KEY_HEIGHT_PC: Float = 28f
-    const val COMMON_KEY_HEIGHT_TOUCH: Float = 34f
+    const val COMMON_KEY_HEIGHT_TOUCH: Float = 28f
     const val COMMON_KEY_HEIGHT_COMPACT: Float = 30f
     const val SLOT_KEY_HEIGHT_PC: Float = 40f
-    const val SLOT_KEY_HEIGHT_TOUCH: Float = 46f
+    const val SLOT_KEY_HEIGHT_TOUCH: Float = 40f
     const val KEY_GAP: Float = 5f
     const val KEY_RADIUS: Float = 4f
     const val GROUP_CELL_W_PC: Float = 44f
@@ -72,21 +73,21 @@ object UiTokens {
     const val SYSTEM_BAR_HEIGHT_PC: Float = 28f
     const val SYSTEM_BAR_HEIGHT_TOUCH: Float = 36f
     const val CREDITS_ROW_HEIGHT_PC: Float = 38f
-    const val CREDITS_ROW_HEIGHT_TOUCH: Float = 44f
+    const val CREDITS_ROW_HEIGHT_TOUCH: Float = 38f
     const val CREDITS_ROW_HEIGHT_COMPACT: Float = 30f
     const val GLOBAL_BUILD_BTN_PC: Float = 24f
-    const val GLOBAL_BUILD_BTN_TOUCH: Float = 36f
+    const val GLOBAL_BUILD_BTN_TOUCH: Float = 24f
     const val GLOBAL_BUILD_BTN_COMPACT: Float = 26f
     const val TOUCH_CLEAR_BTN_SIZE: Float = 36f
     const val TOUCH_CLEAR_BTN_SIZE_COMPACT: Float = 30f
     const val TYPE_CHIP_H_PC: Float = 26f
-    const val TYPE_CHIP_H_TOUCH: Float = 36f
+    const val TYPE_CHIP_H_TOUCH: Float = 26f
     const val TYPE_CHIP_H_COMPACT: Float = 28f
     const val QUEUE_SLOT_SIZE_PC: Float = 24f
-    const val QUEUE_SLOT_SIZE_TOUCH: Float = 40f
+    const val QUEUE_SLOT_SIZE_TOUCH: Float = 24f
     const val QUEUE_SLOT_SIZE_COMPACT: Float = 24f
     const val QUEUE_ROW_HEIGHT_PC: Float = 42f
-    const val QUEUE_ROW_HEIGHT_TOUCH: Float = 64f
+    const val QUEUE_ROW_HEIGHT_TOUCH: Float = 42f
     const val QUEUE_ROW_HEIGHT_COMPACT: Float = 34f
     const val DEBUG_SUBLAYER_ROW_H_PC: Float = 17f
     const val DEBUG_SUBLAYER_ROW_H_TOUCH: Float = 28f
@@ -105,43 +106,22 @@ object UiTokens {
     const val ICON_BOX_SIZE_COMPACT: Float = 34f
     const val RESERVE_SQUARE_SIZE: Float = 14f
 
-    fun actionKeyHeight(touch: Boolean, compact: Boolean = false): Float = when {
-        compact -> ACTION_KEY_HEIGHT_COMPACT
-        touch -> ACTION_KEY_HEIGHT_TOUCH
-        else -> ACTION_KEY_HEIGHT_PC
-    }
-    fun commonKeyHeight(touch: Boolean, compact: Boolean = false): Float = when {
-        compact -> COMMON_KEY_HEIGHT_COMPACT
-        touch -> COMMON_KEY_HEIGHT_TOUCH
-        else -> COMMON_KEY_HEIGHT_PC
-    }
-    fun slotKeyHeight(touch: Boolean): Float = if (touch) SLOT_KEY_HEIGHT_TOUCH else SLOT_KEY_HEIGHT_PC
+    fun actionKeyHeight(touch: Boolean, compact: Boolean = false): Float =
+        if (compact) ACTION_KEY_HEIGHT_COMPACT else ACTION_KEY_HEIGHT_PC
+    fun commonKeyHeight(touch: Boolean, compact: Boolean = false): Float =
+        if (compact) COMMON_KEY_HEIGHT_COMPACT else COMMON_KEY_HEIGHT_PC
+    fun slotKeyHeight(touch: Boolean): Float = SLOT_KEY_HEIGHT_PC
     fun systemBarHeight(touch: Boolean): Float = if (touch) SYSTEM_BAR_HEIGHT_TOUCH else SYSTEM_BAR_HEIGHT_PC
-    fun creditsRowHeight(touch: Boolean, compact: Boolean = false): Float = when {
-        compact -> CREDITS_ROW_HEIGHT_COMPACT
-        touch -> CREDITS_ROW_HEIGHT_TOUCH
-        else -> CREDITS_ROW_HEIGHT_PC
-    }
-    fun globalBuildButtonSize(touch: Boolean, compact: Boolean = false): Float = when {
-        compact -> GLOBAL_BUILD_BTN_COMPACT
-        touch -> GLOBAL_BUILD_BTN_TOUCH
-        else -> GLOBAL_BUILD_BTN_PC
-    }
-    fun typeChipHeight(touch: Boolean, compact: Boolean = false): Float = when {
-        compact -> TYPE_CHIP_H_COMPACT
-        touch -> TYPE_CHIP_H_TOUCH
-        else -> TYPE_CHIP_H_PC
-    }
-    fun queueSlotSize(touch: Boolean, compact: Boolean = false): Float = when {
-        compact -> QUEUE_SLOT_SIZE_COMPACT
-        touch -> QUEUE_SLOT_SIZE_TOUCH
-        else -> QUEUE_SLOT_SIZE_PC
-    }
-    fun queueRowHeight(touch: Boolean, compact: Boolean = false): Float = when {
-        compact -> QUEUE_ROW_HEIGHT_COMPACT
-        touch -> QUEUE_ROW_HEIGHT_TOUCH
-        else -> QUEUE_ROW_HEIGHT_PC
-    }
+    fun creditsRowHeight(touch: Boolean, compact: Boolean = false): Float =
+        if (compact) CREDITS_ROW_HEIGHT_COMPACT else CREDITS_ROW_HEIGHT_PC
+    fun globalBuildButtonSize(touch: Boolean, compact: Boolean = false): Float =
+        if (compact) GLOBAL_BUILD_BTN_COMPACT else GLOBAL_BUILD_BTN_PC
+    fun typeChipHeight(touch: Boolean, compact: Boolean = false): Float =
+        if (compact) TYPE_CHIP_H_COMPACT else TYPE_CHIP_H_PC
+    fun queueSlotSize(touch: Boolean, compact: Boolean = false): Float =
+        if (compact) QUEUE_SLOT_SIZE_COMPACT else QUEUE_SLOT_SIZE_PC
+    fun queueRowHeight(touch: Boolean, compact: Boolean = false): Float =
+        if (compact) QUEUE_ROW_HEIGHT_COMPACT else QUEUE_ROW_HEIGHT_PC
     fun debugSublayerRowHeight(touch: Boolean): Float = if (touch) DEBUG_SUBLAYER_ROW_H_TOUCH else DEBUG_SUBLAYER_ROW_H_PC
 
     // --- §3.3 Typography Reference Sizes (reference units) ---

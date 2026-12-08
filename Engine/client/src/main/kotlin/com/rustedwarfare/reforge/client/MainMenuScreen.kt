@@ -394,6 +394,8 @@ class MainMenuScreen(
         onSelectQuit = onSelectQuit,
     )
 
+    private var activeSafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
+
     val touchPresetOnboardingVisible: Boolean
         get() = touchControlsProvider() && !touchPresetChosenProvider() && !appShell.exitConfirmVisible
 
@@ -592,13 +594,20 @@ class MainMenuScreen(
         }
     }
 
-    fun updateLayout(stageWidth: Float, stageHeight: Float) {
+    fun updateLayout(
+        stageWidth: Float,
+        stageHeight: Float,
+        safeInsets: DisplaySafeInsets = activeSafeInsets,
+    ) {
+        activeSafeInsets = safeInsets
         setBounds(0f, 0f, stageWidth, stageHeight)
         val compact = (stageHeight / 720f).coerceIn(0.80f, 1f)
-        val leftX = if (stageWidth < 1020f) 34f else 44f
+        val baseLeft = if (stageWidth < 1020f) 34f else 44f
+        val leftX = maxOf(baseLeft, safeInsets.left.coerceAtLeast(0f) + 16f)
         val colWidth = if (stageWidth < 1020f) 332f else 360f
         val rowHeight = (66f * compact).roundToInt().toFloat().coerceIn(52f, 68f)
-        val menuBottom = (46f * compact).roundToInt().toFloat().coerceAtLeast(32f)
+        val baseBottom = (46f * compact).roundToInt().toFloat().coerceAtLeast(32f)
+        val menuBottom = maxOf(baseBottom, safeInsets.bottom.coerceAtLeast(0f) + 16f)
 
         val count = rowActors.size
         for (i in 0 until count) {
@@ -674,14 +683,16 @@ class MainMenuScreen(
         val theme = themeProvider.currentTheme()
         val white = skin.getRegion("white")
         val compact = (height / 720f).coerceIn(0.80f, 1f)
-        val rightEdge = width - (if (width < 1020f) 34f else 44f)
+        val baseRight = if (width < 1020f) 34f else 44f
+        val rightEdge = width - maxOf(baseRight, activeSafeInsets.right.coerceAtLeast(0f) + 16f)
 
         // 1. Top-right frameless project title + right-aligned version
         val heroFont = fontsProvider()?.heroMono ?: fontsProvider()?.subPageTitle ?: fallbackFontProvider()
         val verFont = fontsProvider()?.subHeroMono ?: fontsProvider()?.smallMono ?: fallbackFontProvider()
         val titleText = ReforgeVersion.PROJECT_TITLE
         glyphLayout.setText(heroFont, titleText)
-        val titleTopY = height - (38f * compact).roundToInt().toFloat()
+        val titleTopInset = maxOf((38f * compact).roundToInt().toFloat(), activeSafeInsets.top.coerceAtLeast(0f) + 16f)
+        val titleTopY = height - titleTopInset
         val titleX = rightEdge - glyphLayout.width
         val prevHeroCol = heroFont.color.cpy()
         heroFont.setColor(theme.colors.boneHi.r, theme.colors.boneHi.g, theme.colors.boneHi.b, theme.colors.boneHi.a * parentAlpha)
@@ -700,7 +711,7 @@ class MainMenuScreen(
         val copyFont = fontsProvider()?.small ?: fallbackFontProvider()
         val copyText = ReforgeVersion.COPYRIGHT_NOTICE
         glyphLayout.setText(copyFont, copyText)
-        val copyBottomY = (30f * compact).roundToInt().toFloat() + glyphLayout.height
+        val copyBottomY = maxOf((30f * compact).roundToInt().toFloat(), activeSafeInsets.bottom.coerceAtLeast(0f) + 16f) + glyphLayout.height
         val copyX = rightEdge - glyphLayout.width
         val prevCopyCol = copyFont.color.cpy()
         if (theme.outGame.panelShadow.a > 0.25f) {

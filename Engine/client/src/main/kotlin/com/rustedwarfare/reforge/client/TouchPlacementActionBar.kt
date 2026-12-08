@@ -133,6 +133,7 @@ internal class TouchPlacementActionBar(
         confirmValid: Boolean,
         language: UiLanguage,
         supportsConfirm: Boolean = true,
+        safeBottom: Float = 0f,
     ) {
         activeLanguage = language
         setBounds(0f, 0f, stageWidth.coerceAtLeast(1f), stageHeight.coerceAtLeast(1f))
@@ -148,8 +149,8 @@ internal class TouchPlacementActionBar(
         showContinue = supportsContinue && supportsConfirm
         canConfirmValid = confirmValid
 
-        // Place buttons right-to-left flush against `sidebarLeftX - EDGE_MARGIN`, `EDGE_MARGIN` from bottom
-        val y = EDGE_MARGIN
+        // Place buttons right-to-left flush against `sidebarLeftX - EDGE_MARGIN`, `safeBottom + EDGE_MARGIN` from bottom
+        val y = safeBottom.coerceAtLeast(0f) + EDGE_MARGIN
         var rightX = (sidebarLeftX - EDGE_MARGIN).coerceAtLeast(BUTTON_SIZE + EDGE_MARGIN)
         var minLeftX = rightX
 

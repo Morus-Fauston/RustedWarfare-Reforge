@@ -50,13 +50,16 @@ internal class MinimapRenderer(
         stageWidth: Float,
         stageHeight: Float,
         minimapDock: MinimapDockPosition = MinimapDockPosition.SIDEBAR_TOP,
+        safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
     ) {
         if (screenWidth <= 0 || screenHeight <= 0 || stageWidth <= 0f || stageHeight <= 0f) return
         val pxPerUnitX = screenWidth.toDouble() / stageWidth.toDouble()
         val pxPerUnitY = screenHeight.toDouble() / stageHeight.toDouble()
-        val sideW = UiTokens.SIDEBAR_WIDTH.coerceAtMost((stageWidth - UiTokens.SCREEN_MARGIN * 2f).coerceAtLeast(160f))
+        val sideW = UiTokens.SIDEBAR_WIDTH.coerceAtMost(
+            (stageWidth - safeInsets.left.coerceAtLeast(0f) - safeInsets.right.coerceAtLeast(0f) - UiTokens.SCREEN_MARGIN * 2f).coerceAtLeast(160f),
+        )
         val wellH = HudSidebarProjection.minimapHeightRef(projection.worldWidth, projection.worldHeight, sideW)
-        val rect = HudOverlayLayoutEngine.computeMinimapRect(stageWidth, stageHeight, sideW, wellH, minimapDock)
+        val rect = HudOverlayLayoutEngine.computeMinimapRect(stageWidth, stageHeight, sideW, wellH, minimapDock, safeInsets)
         val wellBounds = MapArea(
             left = rect.x.toDouble(),
             bottom = rect.y.toDouble(),

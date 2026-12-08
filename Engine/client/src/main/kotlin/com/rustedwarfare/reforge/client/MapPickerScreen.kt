@@ -44,6 +44,8 @@ class MapPickerScreen(
     private val originalDirectoryProvider: () -> java.nio.file.Path? = { OutGameMapCatalog.defaultOriginalDirectory },
 ) : Group(), AutoCloseable {
 
+    private var activeSafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
+
     var selectedMapId: String = OutGameMapCatalog.defaultEntry().id
         private set
 
@@ -290,12 +292,17 @@ class MapPickerScreen(
 
     fun visibleEntries(): List<MapPickerEntry> = entries
 
-    fun updateLayout(stageWidth: Float, stageHeight: Float) {
+    fun updateLayout(
+        stageWidth: Float,
+        stageHeight: Float,
+        safeInsets: DisplaySafeInsets = activeSafeInsets,
+    ) {
+        activeSafeInsets = safeInsets
         lastLayoutWidth = stageWidth
         lastLayoutHeight = stageHeight
         setBounds(0f, 0f, stageWidth, stageHeight)
-        topBar.updateBounds(stageWidth, stageHeight)
-        panelShell.updateShellBounds(stageWidth, stageHeight)
+        topBar.updateBounds(stageWidth, stageHeight, safeInsets)
+        panelShell.updateShellBounds(stageWidth, stageHeight, safeInsets)
 
         val theme = themeProvider.currentTheme()
         if (lastAppliedScrollTheme !== theme && scrollPane != null) {

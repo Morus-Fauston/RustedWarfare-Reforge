@@ -834,19 +834,19 @@ class UiP006005GroupsMinimapScrollBackAndTokensTest {
             hasAliveBuilder = true,
         )
 
-        // 1. Touch mode meets every Spec §12.1 minimum dimension & fits strictly inside 232 sidebar
+        // 1. Touch STANDARD mode unifies to exact PC right-rail dimensions (`UI-P006-008`), keeping touch system bar height & clear button
         val touchLayout = HudOverlayLayoutEngine.computeLayout(1280f, 720f, 160f, snap, 180f, touchControls = true)
         assertEquals(36f, touchLayout.systemBarRect.height)
-        assertEquals(44f, touchLayout.creditsRect.height)
-        assertEquals(36f, UiTokens.globalBuildButtonSize(true))
+        assertEquals(38f, touchLayout.creditsRect.height)
+        assertEquals(24f, UiTokens.globalBuildButtonSize(true))
         assertEquals(36f, UiTokens.TOUCH_CLEAR_BTN_SIZE)
         val touchChipRects = HudOverlayLayoutEngine.computeTypeChipRects(touchLayout.typeChipsRect!!, sampleChips, touchControls = true)
-        assertTrue(touchChipRects.all { it.height >= 36f })
+        assertTrue(touchChipRects.all { it.height == 26f })
         val touchQueueRects = HudOverlayLayoutEngine.computeQueueSlotRects(touchLayout.queueRect!!, UiLanguage.ZH, 5, touchControls = true)
         assertEquals(5, touchQueueRects.size)
         for (r in touchQueueRects) {
-            assertEquals(40f, r.width, "Each touch queue slot must be 40 ref wide")
-            assertEquals(40f, r.height, "Each touch queue slot must be 40 ref tall")
+            assertEquals(24f, r.width, "Unified STANDARD single-row queue slot must be 24 ref wide")
+            assertEquals(24f, r.height, "Unified STANDARD single-row queue slot must be 24 ref tall")
             assertTrue(r.x >= touchLayout.sidebarLeft && r.x + r.width <= touchLayout.sidebarLeft + touchLayout.sidebarWidth, "Queue slot must stay inside sidebar")
         }
 

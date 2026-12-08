@@ -328,10 +328,13 @@ internal class HudInMatchModalRenderer(
         cameraFollowing: Boolean,
         notices: List<HudNoticeItem>,
         alpha: Float,
+        leftX: Float = UiTokens.SCREEN_MARGIN,
+        maxRightX: Float = stageW - UiTokens.SIDEBAR_WIDTH - 16f,
     ) {
         var ny = startY - 8f
-        val x = UiTokens.SCREEN_MARGIN
+        val x = leftX
         val font = bodyFont()
+        val maxNoticeW = (maxRightX - x).coerceAtLeast(120f)
 
         if (cameraFollowing) {
             val text = UiStrings.get("following", snap.language)
@@ -359,7 +362,7 @@ internal class HudInMatchModalRenderer(
 
             val displayText = if (item.kind == HudNoticeKind.WARNING) "▲ ${item.text}" else item.text
             glyphLayout.setText(font, displayText)
-            val w = (glyphLayout.width + 10f + 7f + 8f + 10f).coerceAtMost(stageW - UiTokens.SIDEBAR_WIDTH - 24f)
+            val w = (glyphLayout.width + 10f + 7f + 8f + 10f).coerceAtMost(maxNoticeW)
             val h = HudOverlayLayoutEngine.NOTICE_H
             ny -= h
 
@@ -383,8 +386,9 @@ internal class HudInMatchModalRenderer(
         canSurrender: Boolean,
         rows: List<MenuRowItem>,
         alpha: Float,
+        panelLeftX: Float = UiTokens.SCREEN_MARGIN,
     ) {
-        val panelRect = HudOverlayLayoutEngine.computeMenuPanelRect(systemBarBottomY, canSurrender)
+        val panelRect = HudOverlayLayoutEngine.computeMenuPanelRect(systemBarBottomY, canSurrender, panelLeftX)
         drawPrimitives.fillRect(batch, white, panelRect.x, panelRect.y, panelRect.width, panelRect.height, colors.solid, alpha)
         drawPrimitives.strokeRect(batch, white, panelRect.x, panelRect.y, panelRect.width, panelRect.height, colors.popupBorder, alpha)
 

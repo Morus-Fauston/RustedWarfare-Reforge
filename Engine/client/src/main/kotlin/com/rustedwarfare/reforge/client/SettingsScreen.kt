@@ -202,8 +202,12 @@ class SettingsScreen(
     private val onSetContentPackEnabled: (packId: String, enabled: Boolean) -> Unit = { _, _ -> },
     private val onImportContentPackPath: (rawPath: String) -> Unit = {},
     private val touchControlsProvider: () -> Boolean = { false },
+    private val formFactorProvider: () -> DeviceFormFactor = {
+        if (touchControlsProvider()) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP
+    },
 ) : Group(), AutoCloseable {
 
+    private var activeSafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
     private val glyphLayout = GlyphLayout()
 
     var currentCategory: SettingsCategory = SettingsCategory.GENERAL
@@ -384,7 +388,7 @@ class SettingsScreen(
         fontsProvider = fontsProvider,
         fallbackFontProvider = fallbackFontProvider,
         options = HudLayoutDensity.entries,
-        initialSelected = settingsStore.effective.effectiveHudLayoutDensity(touchControlsProvider()),
+        initialSelected = settingsStore.effective.effectiveHudLayoutDensity(formFactorProvider()),
         labelOf = { it.localizedLabel() },
         onSelected = { density ->
             val updated = settingsStore.update { it.copy(hudLayoutDensity = density) }
@@ -398,7 +402,7 @@ class SettingsScreen(
         fontsProvider = fontsProvider,
         fallbackFontProvider = fallbackFontProvider,
         options = MinimapDockPosition.entries,
-        initialSelected = settingsStore.effective.effectiveMinimapDockPosition(touchControlsProvider()),
+        initialSelected = settingsStore.effective.effectiveMinimapDockPosition(formFactorProvider()),
         labelOf = { it.localizedLabel() },
         onSelected = { dock ->
             val updated = settingsStore.update { it.copy(minimapDockPosition = dock) }
@@ -922,8 +926,9 @@ class SettingsScreen(
         if (packOptionsModal.isOpen) {
             packOptionsModal.syncSelectionsFromStore()
         }
-        hudLayoutDensitySegmented.setOptionsAndSelection(HudLayoutDensity.entries, eff.effectiveHudLayoutDensity(touchControlsProvider()))
-        minimapDockSegmented.setOptionsAndSelection(MinimapDockPosition.entries, eff.effectiveMinimapDockPosition(touchControlsProvider()))
+        val activeFormFactor = formFactorProvider()
+        hudLayoutDensitySegmented.setOptionsAndSelection(HudLayoutDensity.entries, eff.effectiveHudLayoutDensity(activeFormFactor))
+        minimapDockSegmented.setOptionsAndSelection(MinimapDockPosition.entries, eff.effectiveMinimapDockPosition(activeFormFactor))
         healthBarModeSegmented.setOptionsAndSelection(HealthBarDisplayMode.entries, eff.healthBarDisplayMode)
         showIdleBuilderBadgeSegmented.setOptionsAndSelection(listOf(false, true), eff.showIdleBuilderBadge)
         inputControlModeSegmented.setOptionsAndSelection(InputControlMode.entries, eff.inputControlMode)
@@ -1071,13 +1076,18 @@ class SettingsScreen(
         }
     }
 
-    fun updateLayout(stageWidth: Float, stageHeight: Float) {
+    fun updateLayout(
+        stageWidth: Float,
+        stageHeight: Float,
+        safeInsets: DisplaySafeInsets = activeSafeInsets,
+    ) {
+        activeSafeInsets = safeInsets
         setBounds(0f, 0f, stageWidth, stageHeight)
         inMatchBackdropActor.isVisible = inMatchMode
         inMatchBackdropActor.setBounds(0f, 0f, stageWidth, stageHeight)
 
-        topBar.updateBounds(stageWidth, stageHeight)
-        panelShell.updateShellBounds(stageWidth, stageHeight)
+        topBar.updateBounds(stageWidth, stageHeight, safeInsets)
+        panelShell.updateShellBounds(stageWidth, stageHeight, safeInsets)
         packOptionsModal.updateModalBounds(stageWidth, stageHeight)
         uiScaleModal.updateModalBounds(stageWidth, stageHeight)
 

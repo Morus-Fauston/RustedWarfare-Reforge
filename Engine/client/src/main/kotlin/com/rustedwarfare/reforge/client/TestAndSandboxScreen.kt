@@ -202,6 +202,7 @@ class TestAndSandboxScreen(
 ) : Group(), AutoCloseable {
 
     private val glyphLayout = GlyphLayout()
+    private var activeSafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
     private var localErrorNotice: String? = null
     var editable: Boolean = true
         set(value) {
@@ -797,10 +798,15 @@ class TestAndSandboxScreen(
         }
     }
 
-    fun updateLayout(stageWidth: Float, stageHeight: Float) {
+    fun updateLayout(
+        stageWidth: Float,
+        stageHeight: Float,
+        safeInsets: DisplaySafeInsets = activeSafeInsets,
+    ) {
+        activeSafeInsets = safeInsets
         setBounds(0f, 0f, stageWidth, stageHeight)
-        topBar.updateBounds(stageWidth, stageHeight)
-        panelShell.updateShellBounds(stageWidth, stageHeight)
+        topBar.updateBounds(stageWidth, stageHeight, safeInsets)
+        panelShell.updateShellBounds(stageWidth, stageHeight, safeInsets)
         syncModeVisibility()
         syncInteractiveState()
 

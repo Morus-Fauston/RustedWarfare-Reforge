@@ -56,7 +56,8 @@ class SandboxGraphics private constructor(
         stageWidth: Float,
         stageHeight: Float,
         minimapDock: MinimapDockPosition = MinimapDockPosition.SIDEBAR_TOP,
-    ) = minimapRenderer.updateAspect(screenWidth, screenHeight, stageWidth, stageHeight, minimapDock)
+        safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
+    ) = minimapRenderer.updateAspect(screenWidth, screenHeight, stageWidth, stageHeight, minimapDock, safeInsets)
 
     private val scratchRegion = TextureRegion()
     private val batchByOwnerScratch = LinkedHashMap<Int, ArrayList<UnitSceneProjector.ProjectedUnit>>(8)

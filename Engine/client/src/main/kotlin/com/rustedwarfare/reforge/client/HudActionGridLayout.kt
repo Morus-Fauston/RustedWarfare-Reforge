@@ -94,7 +94,7 @@ internal object HudActionGridLayout {
         scrollbarWidth: Float = HudActionPanel.SCROLLBAR_W,
         compact: Boolean = false,
     ): ExclusiveGridLayout {
-        val slotH = if (touchControls) UiTokens.SLOT_KEY_HEIGHT_TOUCH else UiTokens.SLOT_KEY_HEIGHT_PC
+        val slotH = UiTokens.slotKeyHeight(touchControls)
         val keyH = UiTokens.actionKeyHeight(touchControls, compact)
         val gap = UiTokens.KEY_GAP
         val slotRows = if (slotCount > 0) (slotCount + 2) / 3 else 0
@@ -146,6 +146,7 @@ internal object HudActionGridLayout {
         hasFootnote: Boolean,
         touchControlRowHeight: Float = 0f,
         detachedMinimapBottomY: Float? = null,
+        safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
     ): Rectangle {
         val tipW = UiTokens.TOOLTIP_WIDTH
         val padV = 10f
@@ -156,19 +157,21 @@ internal object HudActionGridLayout {
         val controlH = if (touchControlRowHeight > 0f) 10f + touchControlRowHeight else 0f
         val tipH = padV * 2f + titleH + descH + rowsH + footH + controlH
 
-        val tipX = (anchorLeft - UiTokens.SIDEBAR_PAD_H - 8f - tipW).coerceAtLeast(8f)
-        val screenMaxTop = stageHeight - UiTokens.SCREEN_MARGIN
+        val minLeft = safeInsets.left.coerceAtLeast(0f) + UiTokens.SCREEN_MARGIN
+        val minBottom = safeInsets.bottom.coerceAtLeast(0f) + UiTokens.SCREEN_MARGIN
+        val tipX = (anchorLeft - UiTokens.SIDEBAR_PAD_H - 8f - tipW).coerceAtLeast(minLeft)
+        val screenMaxTop = stageHeight - safeInsets.top.coerceAtLeast(0f) - UiTokens.SCREEN_MARGIN
         val preferredMaxTop = if (detachedMinimapBottomY != null &&
-            detachedMinimapBottomY - 6f - UiTokens.SCREEN_MARGIN >= tipH
+            detachedMinimapBottomY - 6f - minBottom >= tipH
         ) {
-            detachedMinimapBottomY - 6f
+            minOf(screenMaxTop, detachedMinimapBottomY - 6f)
         } else {
             screenMaxTop
         }
         val desiredBottom = hoveredKeyTopY - tipH
         val tipY = desiredBottom.coerceIn(
-            UiTokens.SCREEN_MARGIN,
-            (preferredMaxTop - tipH).coerceAtLeast(UiTokens.SCREEN_MARGIN),
+            minBottom,
+            (preferredMaxTop - tipH).coerceAtLeast(minBottom),
         )
         return Rectangle(tipX, tipY, tipW, tipH)
     }
@@ -181,6 +184,8 @@ internal object HudActionGridLayout {
         descLineCount: Int,
         extraFooterRows: Int = 0,
         interactiveRowHeight: Float = 0f,
+        safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
+        battlefieldRightX: Float? = null,
     ): Rectangle {
         val cardW = UiTokens.PLACEMENT_CARD_WIDTH
         val padV = 9f
@@ -188,20 +193,28 @@ internal object HudActionGridLayout {
         val interactiveH = if (interactiveRowHeight > 0f) 8f + interactiveRowHeight else 0f
         val cardH = padV * 2f + 20f + (if (descLineCount > 0) 4f + descLineCount * 16f + 6f else 6f) + footerH + interactiveH
 
-        val battlefieldW = (stageWidth - UiTokens.SIDEBAR_WIDTH).coerceAtLeast(cardW + 16f)
-        val centeredX = (battlefieldW - cardW) * 0.5f
-        val minSafeX = if (systemBarRightX > 0f) maxOf(UiTokens.SCREEN_MARGIN, systemBarRightX + 12f) else UiTokens.SCREEN_MARGIN
-        val maxSafeX = (battlefieldW - cardW - UiTokens.SCREEN_MARGIN).coerceAtLeast(UiTokens.SCREEN_MARGIN)
+        val safeLeft = safeInsets.left.coerceAtLeast(0f)
+        val safeRight = safeInsets.right.coerceAtLeast(0f)
+        val safeTop = safeInsets.top.coerceAtLeast(0f)
+        val safeBottom = safeInsets.bottom.coerceAtLeast(0f)
+        val minMarginX = safeLeft + UiTokens.SCREEN_MARGIN
+        val bfRight = battlefieldRightX ?: (stageWidth - safeRight - UiTokens.SIDEBAR_WIDTH)
+        val effectiveRight = bfRight.coerceAtLeast(minMarginX + cardW + UiTokens.SCREEN_MARGIN)
+        val centeredX = (safeLeft + effectiveRight - cardW) * 0.5f
+        val minSafeX = if (systemBarRightX > 0f) maxOf(minMarginX, systemBarRightX + 12f) else minMarginX
+        val maxSafeX = (effectiveRight - cardW - UiTokens.SCREEN_MARGIN).coerceAtLeast(minMarginX)
         val fitsBesideSystemBar = minSafeX <= maxSafeX
         val cardX = if (fitsBesideSystemBar) {
             centeredX.coerceIn(minSafeX, maxSafeX)
         } else {
-            centeredX.coerceIn(UiTokens.SCREEN_MARGIN, maxSafeX)
+            centeredX.coerceIn(minMarginX, maxSafeX)
         }
+        val topLimitY = stageHeight - safeTop - UiTokens.SCREEN_MARGIN
+        val bottomLimitY = safeBottom + UiTokens.SCREEN_MARGIN
         val cardY = if (fitsBesideSystemBar || systemBarBottomY <= 0f) {
-            stageHeight - UiTokens.SCREEN_MARGIN - cardH
+            (topLimitY - cardH).coerceAtLeast(bottomLimitY)
         } else {
-            (systemBarBottomY - 8f - cardH).coerceAtLeast(UiTokens.SCREEN_MARGIN)
+            (systemBarBottomY - 8f - cardH).coerceAtLeast(bottomLimitY)
         }
         return Rectangle(cardX, cardY, cardW, cardH)
     }

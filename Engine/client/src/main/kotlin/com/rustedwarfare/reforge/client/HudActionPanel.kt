@@ -145,6 +145,8 @@ internal class HudActionPanel(
     private var activeLanguage: UiLanguage = UiLanguage.ZH
     private var compactLayout: Boolean = false
     private var detachedMinimapBottomY: Float? = null
+    private var targetCardRightLimitX: Float? = null
+    private var activeSafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
 
     // Long-press auto-repeat state for touch preview card `-` / `+` buttons (`UI-P006-004`, Spec §8)
     private enum class PreviewRepeatKind { PLUS, MINUS }
@@ -552,6 +554,7 @@ internal class HudActionPanel(
             stageHeight = stageH,
             touchControls = true,
             detachedMinimapBottomY = detachedMinimapBottomY,
+            safeInsets = activeSafeInsets,
         )
         return Triple(keyModel, tipToDraw, layout)
     }
@@ -783,14 +786,22 @@ internal class HudActionPanel(
     private fun syncFloatingInteractiveBounds() {
         val card = targetCard
         if (card != null && touchControls && card.hasInteractiveTouchRow) {
-            val layout = keyRenderer.computeTargetModeCardLayout(card, stageW, stageH, systemBarRightX, systemBarBottomY)
+            val layout = keyRenderer.computeTargetModeCardLayout(
+                card, stageW, stageH, systemBarRightX, systemBarBottomY,
+                safeInsets = activeSafeInsets,
+                battlefieldRightX = targetCardRightLimitX,
+            )
             lastTargetCardLayout = layout
             placeControlActor(targetCardBlockerActor, layout.cardRect)
             placeControlActor(targetTierToggleActor, layout.tierToggleRect)
             placeControlActor(targetRebuildViewportActor, layout.rebuildViewportRect)
         } else {
             lastTargetCardLayout = if (card != null) {
-                keyRenderer.computeTargetModeCardLayout(card, stageW, stageH, systemBarRightX, systemBarBottomY)
+                keyRenderer.computeTargetModeCardLayout(
+                    card, stageW, stageH, systemBarRightX, systemBarBottomY,
+                    safeInsets = activeSafeInsets,
+                    battlefieldRightX = targetCardRightLimitX,
+                )
             } else null
             placeControlActor(targetCardBlockerActor, null)
             placeControlActor(targetTierToggleActor, null)
@@ -844,6 +855,8 @@ internal class HudActionPanel(
                         tierPressed = targetTierPressed,
                         rebuildViewportPressed = targetRebuildPressed,
                     ),
+                    safeInsets = activeSafeInsets,
+                    battlefieldRightX = targetCardRightLimitX,
                 )
             }
             if (touchControls) {
@@ -898,6 +911,7 @@ internal class HudActionPanel(
                                 lastPopupRect = keyRenderer.drawHoverTooltip(
                                     batch, white, rawTip, anchorLeft, hoveredKeyTopY, stageH, false, activeLanguage, parentAlpha,
                                     detachedMinimapBottomY = detachedMinimapBottomY,
+                                    safeInsets = activeSafeInsets,
                                 )
                             }
                         }
@@ -1136,10 +1150,14 @@ internal class HudActionPanel(
         systemBarBottomY: Float = 0f,
         compactLayout: Boolean = false,
         detachedMinimapBottomY: Float? = null,
+        safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
+        targetCardRightLimitX: Float? = null,
     ) {
         layoutRecomputeCountForTest++
         this.compactLayout = compactLayout
         this.detachedMinimapBottomY = detachedMinimapBottomY
+        this.activeSafeInsets = safeInsets
+        this.targetCardRightLimitX = targetCardRightLimitX ?: sidebarLeft
         if (activeSelectionToken != selectionToken) {
             activeSelectionToken = selectionToken
             cancelActivePresses(clearPreview = false)
@@ -1242,7 +1260,7 @@ internal class HudActionPanel(
                 slotCount = slots.size,
                 keyCount = keys.size,
                 anchorWidth = anchorWidth,
-                availForScroll = cursorY - UiTokens.SCREEN_MARGIN - padV,
+                availForScroll = cursorY - UiTokens.SCREEN_MARGIN - activeSafeInsets.bottom.coerceAtLeast(0f) - padV,
                 touchControls = touchControls,
                 scrollbarWidth = SCROLLBAR_W,
                 compact = compactLayout,
@@ -1370,7 +1388,11 @@ internal class HudActionPanel(
     }
 
     internal fun computeTargetModeCardBounds(card: HudTargetModeCardModel): Rectangle =
-        keyRenderer.computeTargetModeCardBounds(card, stageW, stageH, systemBarRightX, systemBarBottomY)
+        keyRenderer.computeTargetModeCardBounds(
+            card, stageW, stageH, systemBarRightX, systemBarBottomY,
+            safeInsets = activeSafeInsets,
+            battlefieldRightX = targetCardRightLimitX,
+        )
 
     companion object {
         const val SCROLLBAR_W: Float = 6f

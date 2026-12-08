@@ -152,6 +152,7 @@ internal class TouchHudLeftControls(
         settings: UserSettings,
         language: UiLanguage,
         capsulesBottomY: Float? = null,
+        safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
     ) {
         activeLanguage = language
         setBounds(0f, 0f, stageWidth.coerceAtLeast(1f), stageHeight.coerceAtLeast(1f))
@@ -183,18 +184,20 @@ internal class TouchHudLeftControls(
         }
         isVisible = true
 
+        val safeLeft = safeInsets.left.coerceAtLeast(0f)
+        val safeBottom = safeInsets.bottom.coerceAtLeast(0f)
         val topLimitY = minOf(
             sysBarBottomY - 12f,
             debugBottomY?.minus(12f) ?: Float.MAX_VALUE,
-        ).coerceAtLeast(120f)
-        val bottomLimitY = when {
+        ).coerceAtLeast(safeBottom + 120f)
+        val bottomLimitY = (safeBottom + when {
             joystickActive -> 200f
             groupBarVisible -> 66f
             else -> 14f
-        }.coerceAtMost((topLimitY - 96f).coerceAtLeast(14f))
+        }).coerceAtMost((topLimitY - 96f).coerceAtLeast(safeBottom + 14f))
         val availH = (topLimitY - bottomLimitY).coerceAtLeast(88f)
 
-        val leftX = UiTokens.SCREEN_MARGIN
+        val leftX = safeLeft + UiTokens.SCREEN_MARGIN
         if (showSlider) {
             val sliderH = minOf(SLIDER_MAX_HEIGHT, availH).coerceAtLeast(88f)
             val sliderY = (bottomLimitY + (availH - sliderH) * 0.5f)

@@ -168,6 +168,8 @@ internal class HudControlGroupBar(
     private var lastAppliedVisible: Boolean? = null
     private var lastAppliedTouchControls: Boolean? = null
     private var lastAppliedMaxRightX: Float = Float.NaN
+    private var lastAppliedSafeLeft: Float = 0f
+    private var lastAppliedSafeBottom: Float = 0f
     private var battlefieldRightX: Float = 720f
     private val clipAreaScratch = Rectangle()
     private val clipScissorScratch = Rectangle()
@@ -315,6 +317,8 @@ internal class HudControlGroupBar(
         groupCountsRevision: Long = -1L,
         maxRightX: Float = Float.POSITIVE_INFINITY,
         battlefieldRightX: Float = 0f,
+        safeLeft: Float = 0f,
+        safeBottom: Float = 0f,
     ) {
         if (battlefieldRightX > 0f) {
             this.battlefieldRightX = battlefieldRightX
@@ -322,13 +326,17 @@ internal class HudControlGroupBar(
             this.battlefieldRightX = maxRightX + 8f
         }
         val curTouch = touchControls
+        val cleanSafeLeft = safeLeft.coerceAtLeast(0f)
+        val cleanSafeBottom = safeBottom.coerceAtLeast(0f)
         if (groupCountsRevision >= 0L &&
             visible == lastAppliedVisible &&
             joystickVisible == lastAppliedJoystickVisible &&
             curTouch == lastAppliedTouchControls &&
             lang == language &&
             groupCountsRevision == lastAppliedGroupRevision &&
-            maxRightX == lastAppliedMaxRightX
+            maxRightX == lastAppliedMaxRightX &&
+            cleanSafeLeft == lastAppliedSafeLeft &&
+            cleanSafeBottom == lastAppliedSafeBottom
         ) {
             return
         }
@@ -338,6 +346,8 @@ internal class HudControlGroupBar(
         lastAppliedTouchControls = curTouch
         lastAppliedGroupRevision = groupCountsRevision
         lastAppliedMaxRightX = maxRightX
+        lastAppliedSafeLeft = cleanSafeLeft
+        lastAppliedSafeBottom = cleanSafeBottom
         if (touchModeChanged && !curTouch) {
             cancelHold()
             scrollOffsetX = 0f
@@ -400,9 +410,9 @@ internal class HudControlGroupBar(
             }
         }
 
-        lastLayoutLeftX = if (touchControls && joystickVisible) TOUCH_LEFT_WITH_JOYSTICK else UiTokens.SCREEN_MARGIN
+        lastLayoutLeftX = cleanSafeLeft + if (touchControls && joystickVisible) TOUCH_LEFT_WITH_JOYSTICK else UiTokens.SCREEN_MARGIN
         lastLayoutMaxRightX = maxRightX
-        val bottomY = UiTokens.SCREEN_MARGIN
+        val bottomY = cleanSafeBottom + UiTokens.SCREEN_MARGIN
         val cellW = if (touchControls) TOUCH_CELL_SIZE else PC_CELL_W
         val cellH = if (touchControls) TOUCH_CELL_SIZE else PC_CELL_H
         val gap = CELL_GAP
@@ -419,7 +429,7 @@ internal class HudControlGroupBar(
     }
 
     private fun positionSlotActors() {
-        val bottomY = UiTokens.SCREEN_MARGIN
+        val bottomY = lastAppliedSafeBottom + UiTokens.SCREEN_MARGIN
         val cellW = if (touchControls) TOUCH_CELL_SIZE else PC_CELL_W
         val cellH = if (touchControls) TOUCH_CELL_SIZE else PC_CELL_H
         val gap = CELL_GAP
@@ -502,10 +512,11 @@ internal class HudControlGroupBar(
         val font = fontsProvider()?.command ?: smallFont()
         val w = drawPrimitives.measureWidth(font, text) + 20f
         val h = BOTTOM_CENTER_HINT_H
-        val centerX = (battlefieldRightX * 0.5f).coerceAtLeast(w * 0.5f + UiTokens.SCREEN_MARGIN)
+        val minX = lastAppliedSafeLeft + UiTokens.SCREEN_MARGIN
+        val centerX = ((lastAppliedSafeLeft + battlefieldRightX) * 0.5f).coerceAtLeast(w * 0.5f + minX)
         val x = (centerX - w * 0.5f).coerceIn(
-            UiTokens.SCREEN_MARGIN,
-            (battlefieldRightX - w - UiTokens.SCREEN_MARGIN).coerceAtLeast(UiTokens.SCREEN_MARGIN),
+            minX,
+            (battlefieldRightX - w - UiTokens.SCREEN_MARGIN).coerceAtLeast(minX),
         )
         val overlapsBar = x < barBounds.x + barBounds.width + 8f
         val y = if (overlapsBar) {

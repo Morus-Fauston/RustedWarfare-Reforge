@@ -50,6 +50,16 @@ class BootstrapScreen(
     @Volatile
     private var externalPointerOrKeyboardConnected: Boolean = false
 
+    @Volatile
+    private var platformDeviceFormFactor: DeviceFormFactor =
+        if (isAndroidPlatform) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP
+
+    @Volatile
+    private var rawDisplayInsetsPx: RawDisplayInsetsPx = RawDisplayInsetsPx.ZERO
+
+    var displaySafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
+        private set
+
     /**
      * Runtime effective touch-controls flag (`ENG-P024-009` / `ADR-020`):
      * separates static [isAndroidPlatform] from live input mode (`AUTO` / `FORCE_TOUCH` / `FORCE_DESKTOP`)
@@ -60,6 +70,52 @@ class BootstrapScreen(
             isAndroidPlatform = isAndroidPlatform,
             hasExternalPointerOrKeyboard = externalPointerOrKeyboardConnected,
         )
+
+    /**
+     * Runtime effective screen form factor (`UI-P006-008` / `ADR-023` §6):
+     * - `DESKTOP` whenever `effectiveTouchControls == false` (PC or Android with external mouse/keyboard);
+     * - `TABLET` on Android touch devices with `smallestScreenWidthDp >= 600`;
+     * - `PHONE` on Android touch devices with `smallestScreenWidthDp < 600`.
+     */
+    val effectiveDeviceFormFactor: DeviceFormFactor
+        get() = if (!effectiveTouchControls) DeviceFormFactor.DESKTOP else platformDeviceFormFactor
+
+    /** Thread-safe hook invoked by `AndroidLauncher` on launch and `onConfigurationChanged` (foldables). */
+    fun setPlatformDeviceFormFactor(factor: DeviceFormFactor) {
+        val resolved = if (isAndroidPlatform) factor else DeviceFormFactor.DESKTOP
+        if (platformDeviceFormFactor == resolved) return
+        platformDeviceFormFactor = resolved
+        if (outGameShell.screensInitialized) {
+            settingsScreen.syncControlsFromStore()
+        }
+        if (presentationReady) {
+            if (Gdx.graphics != null && Gdx.graphics.width > 0 && Gdx.graphics.height > 0) {
+                resize(Gdx.graphics.width, Gdx.graphics.height)
+            } else {
+                outGameShell.invalidate()
+                updateHud()
+            }
+        }
+    }
+
+    /** Thread-safe hook invoked by `AndroidLauncher` (`OnApplyWindowInsetsListener`) with raw physical cutout & corner radii. */
+    fun setRawDisplayInsetsPx(raw: RawDisplayInsetsPx) {
+        if (rawDisplayInsetsPx == raw) return
+        rawDisplayInsetsPx = raw
+        val nextSafe = recomputeDisplaySafeInsets()
+        if (presentationReady && nextSafe) {
+            inGameScreen.onResize(viewport, battlefieldWidth, battlefieldHeight)
+            outGameShell.invalidate()
+            updateHud()
+        }
+    }
+
+    private fun recomputeDisplaySafeInsets(): Boolean {
+        val next = DisplaySafeInsets.fromPhysicalPixels(rawDisplayInsetsPx, uiMetrics.scale)
+        if (next == displaySafeInsets) return false
+        displaySafeInsets = next
+        return true
+    }
 
     /** Thread-safe hook invoked by `AndroidLauncher` (`InputDeviceListener`) on device attach/detach. */
     fun setExternalPointerOrKeyboardConnected(connected: Boolean) {
@@ -81,6 +137,7 @@ class BootstrapScreen(
             }
             if (outGameShell.screensInitialized) {
                 mainMenuScreen.syncModalInteractiveState()
+                settingsScreen.syncControlsFromStore()
             }
             outGameShell.invalidate()
             if (presentationReady) {
@@ -152,6 +209,7 @@ class BootstrapScreen(
 
     internal val hostPort: ClientHostPort = object : ClientHostPort {
         override val touchControls: Boolean get() = this@BootstrapScreen.effectiveTouchControls
+        override val deviceFormFactor: DeviceFormFactor get() = this@BootstrapScreen.effectiveDeviceFormFactor
         override val isAndroidPlatform: Boolean get() = this@BootstrapScreen.isAndroidPlatform
         override val development: Boolean get() = this@BootstrapScreen.development
         override val evidence: ClientEvidence get() = this@BootstrapScreen.evidence
@@ -168,6 +226,7 @@ class BootstrapScreen(
         override fun commandIcon(name: String): com.badlogic.gdx.graphics.g2d.TextureRegion? = themeController.commandIcons?.icon(name)
         override fun effectiveAudioVolume(): Float = effectiveAudioVolumeMultiplier()
         override fun currentUserSettings(): UserSettings = effectiveSettingsStore.effective
+        override fun currentSafeInsets(): DisplaySafeInsets = this@BootstrapScreen.displaySafeInsets
         override fun isTouchCameraJoystickEnabled(activeSession: SandboxSession?): Boolean =
             effectiveTouchControls && (
                 if (userSettingsStore != null) {
@@ -205,7 +264,13 @@ class BootstrapScreen(
     )
 
     private var uiMetrics: UiMetrics =
-        UiScale.metrics(960, 640, effectiveTouchControls, userScaleMultiplier = themeController.userScaleMultiplier)
+        UiScale.metrics(
+            960,
+            640,
+            effectiveTouchControls,
+            userScaleMultiplier = themeController.userScaleMultiplier,
+            formFactor = effectiveDeviceFormFactor,
+        )
 
     val currentBuiltInThemeId: BuiltInUiThemeId get() = themeController.activeBuiltInThemeId
     val currentUiTheme: UiTheme get() = themeController.activeUiTheme
@@ -367,7 +432,9 @@ class BootstrapScreen(
                 initPpc,
                 initPpi,
                 themeController.userScaleMultiplier,
+                formFactor = effectiveDeviceFormFactor,
             )
+            recomputeDisplaySafeInsets()
             viewport.unitsPerPixel = 1f / uiMetrics.scale
             viewport.update(initW, initH, true)
             battlefieldCamera.setToOrtho(false, viewport.worldWidth, viewport.worldHeight)
@@ -777,6 +844,7 @@ class BootstrapScreen(
             onSetContentPackEnabled = { packId, enabled -> packSettings.setSettingsContentPackEnabled(packId, enabled) },
             onImportContentPackPath = { rawPath -> packSettings.importContentPackPath(rawPath) },
             touchControlsProvider = { effectiveTouchControls },
+            formFactorProvider = { effectiveDeviceFormFactor },
         ).also {
             it.isVisible = false
             stage.addActor(it)
@@ -1408,6 +1476,8 @@ class BootstrapScreen(
             qualifiedFailureMessage = launchCoordinator.qualifiedFailureMessage,
             checkingContentInFlight = launchCoordinator.checkingContentInFlight,
             canStartMatch = launchCoordinator.canStartMatch(),
+            safeInsets = displaySafeInsets,
+            deviceFormFactor = effectiveDeviceFormFactor,
         )
         inGameScreen.syncHud(
             stageWidth = viewport.worldWidth,
@@ -1565,7 +1635,9 @@ class BootstrapScreen(
                 ppc,
                 ppi,
                 themeController.userScaleMultiplier,
+                formFactor = effectiveDeviceFormFactor,
             )
+            recomputeDisplaySafeInsets()
             viewport.unitsPerPixel = 1f / uiMetrics.scale
             viewport.update(width, height, true)
             battlefieldCamera.setToOrtho(false, viewport.worldWidth, viewport.worldHeight)

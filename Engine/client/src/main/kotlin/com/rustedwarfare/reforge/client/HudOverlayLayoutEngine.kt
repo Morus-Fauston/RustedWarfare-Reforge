@@ -38,20 +38,25 @@ internal object HudOverlayLayoutEngine {
         sideW: Float,
         minimapWellH: Float,
         minimapDock: MinimapDockPosition = MinimapDockPosition.SIDEBAR_TOP,
+        safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
     ): Rectangle {
-        val sideLeft = (stageW - sideW).coerceAtLeast(0f)
+        val safeLeft = safeInsets.left.coerceAtLeast(0f)
+        val safeRight = safeInsets.right.coerceAtLeast(0f)
+        val safeTop = safeInsets.top.coerceAtLeast(0f)
+        val sideLeft = (stageW - safeRight - sideW).coerceAtLeast(0f)
+        val topAnchor = (stageH - safeTop).coerceAtLeast(80f)
         if (minimapDock == MinimapDockPosition.SIDEBAR_LEFT) {
             val detachedW = minOf(
                 UiTokens.DETACHED_MINIMAP_WIDTH,
-                (sideLeft - UiTokens.SCREEN_MARGIN * 2f).coerceAtLeast(96f),
+                (sideLeft - safeLeft - UiTokens.SCREEN_MARGIN * 2f).coerceAtLeast(96f),
             )
             val scaledH = if (sideW > 1f) minimapWellH * (detachedW / sideW) else detachedW
-            val mmH = scaledH.coerceIn(detachedW * 0.5f, detachedW).coerceAtMost((stageH * 0.38f).coerceAtLeast(76f))
-            val mmLeft = (sideLeft - detachedW).coerceAtLeast(UiTokens.SCREEN_MARGIN)
-            return Rectangle(mmLeft, stageH - mmH, detachedW, mmH)
+            val mmH = scaledH.coerceIn(detachedW * 0.5f, detachedW).coerceAtMost((topAnchor * 0.38f).coerceAtLeast(76f))
+            val mmLeft = (sideLeft - detachedW).coerceAtLeast(safeLeft + UiTokens.SCREEN_MARGIN)
+            return Rectangle(mmLeft, topAnchor - mmH, detachedW, mmH)
         }
-        val mmH = minimapWellH.coerceIn(sideW * 0.5f, sideW).coerceAtMost((stageH * 0.45f).coerceAtLeast(80f))
-        return Rectangle(sideLeft, stageH - mmH, sideW, mmH)
+        val mmH = minimapWellH.coerceIn(sideW * 0.5f, sideW).coerceAtMost((topAnchor * 0.45f).coerceAtLeast(80f))
+        return Rectangle(sideLeft, topAnchor - mmH, sideW, mmH)
     }
 
     fun computeLayout(
@@ -63,14 +68,21 @@ internal object HudOverlayLayoutEngine {
         touchControls: Boolean = false,
         compact: Boolean = false,
         minimapDock: MinimapDockPosition = MinimapDockPosition.SIDEBAR_TOP,
+        safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
     ): HudOverlayLayout {
-        val sideW = UiTokens.SIDEBAR_WIDTH.coerceAtMost((stageW - UiTokens.SCREEN_MARGIN * 2f).coerceAtLeast(160f))
-        val sideLeft = (stageW - sideW).coerceAtLeast(0f)
+        val safeLeft = safeInsets.left.coerceAtLeast(0f)
+        val safeRight = safeInsets.right.coerceAtLeast(0f)
+        val safeTop = safeInsets.top.coerceAtLeast(0f)
+        val safeBottom = safeInsets.bottom.coerceAtLeast(0f)
+        val sideW = UiTokens.SIDEBAR_WIDTH.coerceAtMost((stageW - safeLeft - safeRight - UiTokens.SCREEN_MARGIN * 2f).coerceAtLeast(160f))
+        val sideLeft = (stageW - safeRight - sideW).coerceAtLeast(0f)
         val top = stageH
+        val contentTop = (stageH - safeTop).coerceAtLeast(80f)
+        val bottomFloor = UiTokens.SCREEN_MARGIN + safeBottom
 
-        val minimapRect = computeMinimapRect(stageW, stageH, sideW, minimapWellH, minimapDock)
+        val minimapRect = computeMinimapRect(stageW, stageH, sideW, minimapWellH, minimapDock, safeInsets)
 
-        var cursorY = if (minimapDock == MinimapDockPosition.SIDEBAR_LEFT) top else minimapRect.y
+        var cursorY = if (minimapDock == MinimapDockPosition.SIDEBAR_LEFT) contentTop else minimapRect.y
         val creditsRowH = UiTokens.creditsRowHeight(touchControls, compact)
         val creditsRect = Rectangle(sideLeft, cursorY - creditsRowH, sideW, creditsRowH)
         cursorY = creditsRect.y
@@ -132,10 +144,12 @@ internal object HudOverlayLayoutEngine {
         }
 
         val actionsTopY = cursorY
-        val maxActionsH = (actionsTopY - UiTokens.SCREEN_MARGIN).coerceAtLeast(0f)
+        val maxActionsH = (actionsTopY - bottomFloor).coerceAtLeast(0f)
         val usedActionsH = if (snapshot?.showActionsSection == true) externalActionsH.coerceIn(0f, maxActionsH) else 0f
-        val sidebarBottom = (actionsTopY - usedActionsH).coerceAtLeast(UiTokens.SCREEN_MARGIN)
+        val sidebarBottom = (actionsTopY - usedActionsH).coerceAtLeast(bottomFloor)
         val sysBarH = UiTokens.systemBarHeight(touchControls)
+        val sysLeft = safeLeft + UiTokens.SCREEN_MARGIN
+        val sysY = stageH - safeTop - UiTokens.SCREEN_MARGIN - sysBarH
 
         return HudOverlayLayout(
             sidebarLeft = sideLeft,
@@ -151,9 +165,10 @@ internal object HudOverlayLayoutEngine {
             queueRect = queueRect,
             actionsTopY = actionsTopY,
             actionsMaxHeight = maxActionsH,
-            systemBarRect = Rectangle(UiTokens.SCREEN_MARGIN, stageH - UiTokens.SCREEN_MARGIN - sysBarH, 240f, sysBarH),
+            systemBarRect = Rectangle(sysLeft, sysY, 240f, sysBarH),
             minimapDock = minimapDock,
             compact = compact,
+            safeRightInset = (stageW - (sideLeft + sideW)).coerceAtLeast(0f),
         )
     }
 
@@ -222,23 +237,8 @@ internal object HudOverlayLayoutEngine {
         compact: Boolean = false,
     ) {
         val padH = UiTokens.SIDEBAR_PAD_H
-        if (touchControls && !compact) {
-            // Standard touch: 5× 40×40 ref slots placed below compact header row.
-            val slotGap = 3f
-            val innerW = (rect.width - padH * 2f).coerceAtLeast(100f)
-            val count = out.size.coerceAtLeast(1)
-            val slotSize = minOf(UiTokens.QUEUE_SLOT_SIZE_TOUCH, (innerW - (count - 1) * slotGap) / count)
-            val totalW = count * slotSize + (count - 1) * slotGap
-            val startX = rect.x + (rect.width - totalW) * 0.5f
-            val slotY = rect.y + 5f
-            var sx = startX
-            for (i in out.indices) {
-                out[i].set(sx, slotY, slotSize, slotSize)
-                sx += slotSize + slotGap
-            }
-            return
-        }
-        // Single-row layout: used by PC standard AND compact HUD (label + 5 compact slots + % on same row).
+        // Unified single-row layout: `STANDARD` matches PC (`42 ref` row, `24×24` slots) across PC/Tablet/Phone;
+        // `COMPACT` uses `34 ref` row (`24×24` slots). Touch expands invisible slot hitboxes vertically in `InGameHudOverlay`.
         val centerY = rect.y + rect.height * 0.5f
         val labelColW = when {
             compact && lang == UiLanguage.EN -> 36f
@@ -282,11 +282,15 @@ internal object HudOverlayLayoutEngine {
         out.set(bx, by, badgeW, badgeH)
     }
 
-    fun computeMenuPanelRect(systemBarBottomY: Float, canSurrender: Boolean): Rectangle {
+    fun computeMenuPanelRect(
+        systemBarBottomY: Float,
+        canSurrender: Boolean,
+        panelLeftX: Float = UiTokens.SCREEN_MARGIN,
+    ): Rectangle {
         val rows = if (canSurrender) 5f else 4f
         val panelW = UiTokens.MENU_PANEL_WIDTH
         val panelH = MENU_PAD * 2f + MENU_ROW_H * rows + MENU_ROW_GAP * (rows - 1f)
-        val panelX = UiTokens.SCREEN_MARGIN
+        val panelX = panelLeftX
         val panelY = systemBarBottomY - 6f - panelH
         return Rectangle(panelX, panelY, panelW, panelH)
     }

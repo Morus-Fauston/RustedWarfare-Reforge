@@ -80,26 +80,43 @@ class UiFoundationScaleTokensAndStringsTest {
         val expectedTouch = (UiScale.TOUCH_MIN_KEY_MM * 17.323f) / 58f
         assertEquals(expectedTouch, highDpi.scale, 1e-3f)
         assertTrue(highDpi.scale > UiScale.computeBaseScale(1920, 1080))
-        val physicalKeyMm = (UiTokens.ACTION_KEY_HEIGHT_TOUCH * highDpi.scale) / 17.323f
-        assertTrue(physicalKeyMm >= UiScale.TOUCH_MIN_KEY_MM - 0.01f, "Touch action key physical height must be >= ${UiScale.TOUCH_MIN_KEY_MM}mm, got $physicalKeyMm")
+        val physicalKeyMm = (UiScale.TOUCH_ACTION_KEY_HEIGHT_REF * highDpi.scale) / 17.323f
+        assertTrue(physicalKeyMm >= UiScale.TOUCH_MIN_KEY_MM - 0.01f, "Touch action key reference height must be >= ${UiScale.TOUCH_MIN_KEY_MM}mm, got $physicalKeyMm")
 
         // Manual UI scale allows down to 0.65f (70% preset supported)
         val lowScale = UiScale.metricsFromDensity(1920, 1080, touch = true, ppcY = 173.23f, userScaleMultiplier = 0.65f)
         assertEquals(expectedTouch * 0.65f, lowScale.scale, 1e-3f)
 
-        // Low-DPI large tablet (2560x1600 at 220 ppi): nonlinear base (~1.655) > sTouch -> keeps shared base scale
-        val expectedTabletBase = Math.pow(1600.0 / 640.0, 0.55).toFloat()
-        val tablet = UiScale.metrics(2560, 1600, touch = true, ppi = 220f)
-        assertEquals(expectedTabletBase, tablet.scale, 1e-4f)
+        // 11-inch tablet (2560x1600 @ 275 ppi): 1.10 × max(base, 8.0mm floor) -> base wins
+        val base2560 = UiScale.computeBaseScale(2560, 1600)
+        val tablet11 = UiScale.metrics(2560, 1600, touch = true, ppi = 275f, formFactor = DeviceFormFactor.TABLET)
+        assertEquals(DeviceFormFactor.TABLET, tablet11.formFactor)
+        assertEquals(base2560 * 1.10f, tablet11.scale, 1e-4f)
+
+        // High-PPI compact tablet (2560x1600 @ 400 ppi): sTabletFloor > base -> 1.10 × sTabletFloor
+        val pxPerMm400 = 400f / 25.4f
+        val expectedHighPpiTablet = 1.10f * ((UiScale.TABLET_MIN_KEY_MM * pxPerMm400) / UiScale.TOUCH_ACTION_KEY_HEIGHT_REF)
+        val highPpiTablet = UiScale.metrics(2560, 1600, touch = true, ppi = 400f, formFactor = DeviceFormFactor.TABLET)
+        assertTrue(expectedHighPpiTablet > base2560 * 1.10f)
+        assertEquals(expectedHighPpiTablet, highPpiTablet.scale, 1e-4f)
+
+        // External mouse/keyboard takeover (touch = false) collapses formFactor to DESKTOP & restores base scale
+        val tabletWithMouse = UiScale.metrics(2560, 1600, touch = false, ppi = 275f, formFactor = DeviceFormFactor.TABLET)
+        assertEquals(DeviceFormFactor.DESKTOP, tabletWithMouse.formFactor)
+        assertEquals(base2560, tabletWithMouse.scale, 1e-4f)
     }
 
     @Test
     fun compactHudAndDetachedMinimapDefaultsAndGeometryFollowAdr023Section6() {
         val defaultSettings = UserSettings()
-        assertEquals(HudLayoutDensity.STANDARD, defaultSettings.effectiveHudLayoutDensity(touchControls = false))
-        assertEquals(HudLayoutDensity.COMPACT, defaultSettings.effectiveHudLayoutDensity(touchControls = true))
-        assertEquals(MinimapDockPosition.SIDEBAR_TOP, defaultSettings.effectiveMinimapDockPosition(touchControls = false))
-        assertEquals(MinimapDockPosition.SIDEBAR_LEFT, defaultSettings.effectiveMinimapDockPosition(touchControls = true))
+        assertEquals(HudLayoutDensity.STANDARD, defaultSettings.effectiveHudLayoutDensity(DeviceFormFactor.DESKTOP))
+        assertEquals(HudLayoutDensity.STANDARD, defaultSettings.effectiveHudLayoutDensity(DeviceFormFactor.TABLET))
+        assertEquals(HudLayoutDensity.COMPACT, defaultSettings.effectiveHudLayoutDensity(DeviceFormFactor.PHONE))
+        // All three platforms default to SIDEBAR_TOP (`UI-P006-008`)
+        assertEquals(MinimapDockPosition.SIDEBAR_TOP, defaultSettings.effectiveMinimapDockPosition(DeviceFormFactor.DESKTOP))
+        assertEquals(MinimapDockPosition.SIDEBAR_TOP, defaultSettings.effectiveMinimapDockPosition(DeviceFormFactor.TABLET))
+        assertEquals(MinimapDockPosition.SIDEBAR_TOP, defaultSettings.effectiveMinimapDockPosition(DeviceFormFactor.PHONE))
+        assertEquals(MinimapDockPosition.SIDEBAR_TOP, defaultSettings.effectiveMinimapDockPosition(touchControls = true))
 
         val parsed = UserSettingsStore.parseJson(
             UserSettingsStore.serializeJson(
@@ -186,6 +203,115 @@ class UiFoundationScaleTokensAndStringsTest {
     }
 
     @Test
+    fun displaySafeInsetsClearsCornersAndLeftCutoutWhileIgnoringRotatedRightCutout() {
+        // 1. Straight desktop / non-cutout screen produces exact zero insets
+        assertEquals(DisplaySafeInsets.ZERO, DisplaySafeInsets.fromPhysicalPixels(RawDisplayInsetsPx.ZERO, scale = 1.5f))
+
+        // 2. Curved flagship phone with left punch-hole (96px) + 88px corner radii @ scale 1.45
+        val leftCutoutCurved = DisplaySafeInsets.fromPhysicalPixels(
+            RawDisplayInsetsPx(
+                cutoutLeftPx = 96,
+                cutoutRightPx = 0,
+                cornerTopLeftRadiusPx = 88,
+                cornerTopRightRadiusPx = 88,
+                cornerBottomLeftRadiusPx = 88,
+                cornerBottomRightRadiusPx = 88,
+            ),
+            scale = 1.45f,
+        )
+        assertEquals(96f / 1.45f, leftCutoutCurved.left, 0.2f)
+        assertTrue(leftCutoutCurved.right in 22f..40f, "Expected rounded-corner right inset ~30 ref, got ${leftCutoutCurved.right}")
+        assertTrue(leftCutoutCurved.top in 6f..14f, "Expected mild top corner cushion, got ${leftCutoutCurved.top}")
+        assertTrue(leftCutoutCurved.bottom in 6f..14f, "Expected mild bottom corner cushion, got ${leftCutoutCurved.bottom}")
+
+        // 3. 180°-rotated right-side cutout is intentionally IGNORED on the right edge (`UI-P006-008`)
+        val rotatedStraightRight = DisplaySafeInsets.fromPhysicalPixels(
+            RawDisplayInsetsPx(cutoutRightPx = 110),
+            scale = 1.5f,
+        )
+        assertEquals(0f, rotatedStraightRight.right, 1e-4f)
+        val rotatedCurvedRight = DisplaySafeInsets.fromPhysicalPixels(
+            RawDisplayInsetsPx(
+                cutoutRightPx = 110,
+                cornerTopRightRadiusPx = 88,
+                cornerBottomRightRadiusPx = 88,
+            ),
+            scale = 1.45f,
+        )
+        assertEquals(leftCutoutCurved.right, rotatedCurvedRight.right, 1e-4f)
+
+        // 4. HUD overlay layout insets right content by safeRight while rail background reaches physical stageW
+        val safe = DisplaySafeInsets(left = 48f, right = 28f, top = 10f, bottom = 10f)
+        val layout = HudOverlayLayoutEngine.computeLayout(
+            stageW = 1200f,
+            stageH = 600f,
+            minimapWellH = 160f,
+            snapshot = null,
+            externalActionsH = 0f,
+            touchControls = true,
+            compact = true,
+            minimapDock = MinimapDockPosition.SIDEBAR_TOP,
+            safeInsets = safe,
+        )
+        assertEquals(1200f - 28f - UiTokens.SIDEBAR_WIDTH, layout.sidebarLeft, 1e-3f)
+        assertEquals(UiTokens.SIDEBAR_WIDTH + 28f, layout.sidebarTotalWidth, 1e-3f)
+        assertEquals(28f, layout.safeRightInset, 1e-3f)
+        assertTrue(layout.containsSidebarPoint(1199f, 500f), "Sidebar rail must extend flush to physical right edge")
+        assertEquals(600f - 10f, layout.minimapRect.y + layout.minimapRect.height, 1e-3f)
+        assertEquals(48f + UiTokens.SCREEN_MARGIN, layout.systemBarRect.x, 1e-3f)
+        assertEquals(600f - 10f - UiTokens.SCREEN_MARGIN, layout.systemBarRect.y + layout.systemBarRect.height, 1e-3f)
+
+        // 5. Target-mode card avoids safeTop and detached SIDEBAR_LEFT minimap
+        val detachedLeft = 1200f - 28f - UiTokens.SIDEBAR_WIDTH - UiTokens.DETACHED_MINIMAP_WIDTH
+        val targetCard = HudActionGridLayout.computeTargetModeCardBounds(
+            stageWidth = 1200f,
+            stageHeight = 600f,
+            systemBarRightX = 340f,
+            systemBarBottomY = layout.systemBarRect.y,
+            descLineCount = 1,
+            safeInsets = safe,
+            battlefieldRightX = detachedLeft,
+        )
+        assertTrue(targetCard.x + targetCard.width <= detachedLeft - UiTokens.SCREEN_MARGIN + 0.5f)
+        assertTrue(targetCard.y + targetCard.height <= 600f - safe.top - UiTokens.SCREEN_MARGIN + 0.5f)
+
+        // 6. Out-game top bar & panel shell honor DisplaySafeInsets while preserving exact desktop zero-inset bounds
+        withHeadlessGdx {
+            val skin = com.badlogic.gdx.scenes.scene2d.ui.Skin()
+            val font = com.badlogic.gdx.graphics.g2d.BitmapFont(com.badlogic.gdx.graphics.g2d.BitmapFont.BitmapFontData(), com.badlogic.gdx.graphics.g2d.TextureRegion(), true)
+            val topBar = SubPageTopBar(skin, "skirmish.title", OutGameWidthMode.FULL_INSET, { UiTheme.DEFAULT }, { null }, { font }, {})
+            val shell = OutGamePanelShell(skin, OutGameWidthMode.FULL_INSET, { UiTheme.DEFAULT })
+            topBar.updateBounds(1280f, 720f, DisplaySafeInsets.ZERO)
+            shell.updateShellBounds(1280f, 720f, DisplaySafeInsets.ZERO)
+            assertEquals(24f, topBar.x, 1e-3f)
+            assertEquals(1280f - 48f, topBar.width, 1e-3f)
+            assertEquals(24f, shell.x, 1e-3f)
+            assertEquals(20f, shell.y, 1e-3f)
+
+            topBar.updateBounds(1280f, 720f, safe)
+            shell.updateShellBounds(1280f, 720f, safe)
+            assertEquals(48f + 12f, topBar.x, 1e-3f)
+            assertEquals(1280f - (48f + 12f) - (28f + 12f), topBar.width, 1e-3f)
+            assertEquals(720f - 10f - 12f - 36f, topBar.y, 1e-3f)
+            assertEquals(48f + 12f, shell.x, 1e-3f)
+            assertEquals(20f + 10f, shell.y, 1e-3f)
+            assertEquals(720f - (56f + 10f) - (20f + 10f), shell.height, 1e-3f)
+
+            // MatchLoadingScreen internal re-layout without explicit safeInsets preserves cached safeInsets (`UI-P006-008`)
+            val loadingScreen = MatchLoadingScreen(skin, { UiTheme.DEFAULT }, { null }, { font }, {})
+            loadingScreen.updateLayout(1280f, 720f, safe)
+            assertEquals(48f + 12f, loadingScreen.cancelButton.x, 1e-3f)
+            assertEquals(720f - 10f - 46f, loadingScreen.cancelButton.y, 1e-3f)
+            loadingScreen.updateLayout(1280f, 720f)
+            assertEquals(48f + 12f, loadingScreen.cancelButton.x, 1e-3f)
+            assertEquals(720f - 10f - 46f, loadingScreen.cancelButton.y, 1e-3f)
+            loadingScreen.close()
+            skin.dispose()
+            font.dispose()
+        }
+    }
+
+    @Test
     fun screenViewportBattlefieldCoordinateMappingAndResizePreserveUniformProjection() {
         for ((w, h) in listOf(960 to 640, 1920 to 1080, 2560 to 1080)) {
             val metrics = UiScale.metrics(w, h, touch = false)
@@ -235,9 +361,16 @@ class UiFoundationScaleTokensAndStringsTest {
         assertEquals(10f, UiTokens.SIDEBAR_PAD_H)
         assertEquals(8f, UiTokens.SIDEBAR_PAD_V)
         assertEquals(52f, UiTokens.actionKeyHeight(touch = false))
-        assertEquals(58f, UiTokens.actionKeyHeight(touch = true))
+        assertEquals(52f, UiTokens.actionKeyHeight(touch = true))
+        assertEquals(42f, UiTokens.actionKeyHeight(touch = true, compact = true))
         assertEquals(28f, UiTokens.commonKeyHeight(touch = false))
-        assertEquals(34f, UiTokens.commonKeyHeight(touch = true))
+        assertEquals(28f, UiTokens.commonKeyHeight(touch = true))
+        assertEquals(30f, UiTokens.commonKeyHeight(touch = true, compact = true))
+        assertEquals(40f, UiTokens.slotKeyHeight(touch = false))
+        assertEquals(40f, UiTokens.slotKeyHeight(touch = true))
+        assertEquals(38f, UiTokens.creditsRowHeight(touch = true, compact = false))
+        assertEquals(42f, UiTokens.queueRowHeight(touch = true, compact = false))
+        assertEquals(24f, UiTokens.queueSlotSize(touch = true, compact = false))
         assertEquals(5f, UiTokens.KEY_GAP)
         assertEquals(4f, UiTokens.KEY_RADIUS)
         assertEquals(74f, UiTokens.STAT_VALUE_COL_WIDTH)

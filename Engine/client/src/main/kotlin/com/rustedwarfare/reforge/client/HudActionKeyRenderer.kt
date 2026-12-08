@@ -385,6 +385,7 @@ internal class HudActionKeyRenderer(
         stageHeight: Float,
         touchControls: Boolean,
         detachedMinimapBottomY: Float? = null,
+        safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
     ): TouchPreviewCardLayout {
         val padH = 12f
         val padV = 10f
@@ -401,6 +402,7 @@ internal class HudActionKeyRenderer(
             hasFootnote = tip.footnote.isNotBlank(),
             touchControlRowHeight = controlRowH,
             detachedMinimapBottomY = detachedMinimapBottomY,
+            safeInsets = safeInsets,
         )
         if (controlKind == TouchPreviewControlKind.NONE || key == null) {
             return TouchPreviewCardLayout(rect, TouchPreviewControlKind.NONE)
@@ -459,6 +461,7 @@ internal class HudActionKeyRenderer(
         alpha: Float,
         touchControlVisual: TouchPreviewCardVisualState? = null,
         detachedMinimapBottomY: Float? = null,
+        safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
     ): Rectangle {
         val padH = 12f
         val padV = 10f
@@ -472,6 +475,7 @@ internal class HudActionKeyRenderer(
             rowCount = tip.rows.size,
             hasFootnote = tip.footnote.isNotBlank(),
             detachedMinimapBottomY = detachedMinimapBottomY,
+            safeInsets = safeInsets,
         )
         val tipX = rect.x
         val tipY = rect.y
@@ -647,6 +651,8 @@ internal class HudActionKeyRenderer(
         stageHeight: Float,
         systemBarRightX: Float,
         systemBarBottomY: Float,
+        safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
+        battlefieldRightX: Float? = null,
     ): TargetModeCardLayout {
         val padH = 12f
         val padV = 9f
@@ -662,6 +668,8 @@ internal class HudActionKeyRenderer(
             descLineCount = descLines.size,
             extraFooterRows = if (stackedFooter) 1 else 0,
             interactiveRowHeight = interactiveH,
+            safeInsets = safeInsets,
+            battlefieldRightX = battlefieldRightX,
         )
         if (!card.hasInteractiveTouchRow) {
             return TargetModeCardLayout(cardRect = bounds)
@@ -697,7 +705,9 @@ internal class HudActionKeyRenderer(
         stageHeight: Float,
         systemBarRightX: Float,
         systemBarBottomY: Float,
-    ): Rectangle = computeTargetModeCardLayout(card, stageWidth, stageHeight, systemBarRightX, systemBarBottomY).cardRect
+        safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
+        battlefieldRightX: Float? = null,
+    ): Rectangle = computeTargetModeCardLayout(card, stageWidth, stageHeight, systemBarRightX, systemBarBottomY, safeInsets, battlefieldRightX).cardRect
 
     fun drawTargetModeCard(
         batch: Batch,
@@ -709,6 +719,8 @@ internal class HudActionKeyRenderer(
         systemBarBottomY: Float,
         alpha: Float,
         visualState: TargetModeCardVisualState = TargetModeCardVisualState(),
+        safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
+        battlefieldRightX: Float? = null,
     ) {
         val padH = 12f
         val padV = 9f
@@ -716,7 +728,7 @@ internal class HudActionKeyRenderer(
         val innerW = cardW - padH * 2f
         val descLines = if (card.description.isNotBlank()) drawPrimitives.wrapText(smallFont(), card.description, innerW, 2) else emptyList()
         val stackedFooter = needsStackedTargetCardFooter(card, innerW)
-        val layout = computeTargetModeCardLayout(card, stageWidth, stageHeight, systemBarRightX, systemBarBottomY)
+        val layout = computeTargetModeCardLayout(card, stageWidth, stageHeight, systemBarRightX, systemBarBottomY, safeInsets, battlefieldRightX)
         val bounds = layout.cardRect
         val cardX = bounds.x
         val cardY = bounds.y

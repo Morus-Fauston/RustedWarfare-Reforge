@@ -296,6 +296,7 @@ internal class HudDebugOverlay(
     private var stageW: Float = 960f
     private var stageH: Float = 640f
     private var leftTopY: Float = 596f
+    private var activeSafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
     private val drawPrimitives = HudDrawPrimitives()
 
     /** Bottom Y (in stage coordinates) of the rendered left column (including stacked right column on narrow screens). */
@@ -354,9 +355,11 @@ internal class HudDebugOverlay(
         stageHeight: Float,
         systemBarBottomY: Float,
         snap: HudDebugOverlaySnapshot?,
+        safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
     ) {
         stageW = stageWidth.coerceAtLeast(1f)
         stageH = stageHeight.coerceAtLeast(1f)
+        activeSafeInsets = safeInsets
         snapshot = snap
         touchable = if (touchControls) Touchable.childrenOnly else Touchable.disabled
         setBounds(0f, 0f, stageW, stageH)
@@ -379,7 +382,7 @@ internal class HudDebugOverlay(
             val layersRowIdx = 7
             val layersH = layersRowHeight()
             val rowY = leftTopY - layersRowIdx * (ROW_H + ROW_GAP) - layersH
-            val baseX = UiTokens.SCREEN_MARGIN + PAD_X
+            val baseX = activeSafeInsets.left.coerceAtLeast(0f) + UiTokens.SCREEN_MARGIN + PAD_X
             val prefix = "layers "
             val segB = "[B] boxes ${if (snap.showBoxes) "ON" else "off"}"
             val sep = " · "
@@ -430,15 +433,16 @@ internal class HudDebugOverlay(
         val font = monoFont()
 
         // 1. Left column (top-left below system bar)
+        val leftX = activeSafeInsets.left.coerceAtLeast(0f) + UiTokens.SCREEN_MARGIN
         val combinedLeft = if (snap.stacked) snap.leftLines + snap.rightLines else snap.leftLines
         var cy = leftTopY
         combinedLeft.forEachIndexed { idx, line ->
             val h = if (touchControls && idx == 7) layersRowHeight() else ROW_H
             val rowY = cy - h
             if (line == "LEGEND") {
-                drawLegendRow(batch, white, font, UiTokens.SCREEN_MARGIN, rowY, alpha)
+                drawLegendRow(batch, white, font, leftX, rowY, alpha)
             } else {
-                drawMonoPillLeft(batch, white, font, line, UiTokens.SCREEN_MARGIN, rowY, alpha, h)
+                drawMonoPillLeft(batch, white, font, line, leftX, rowY, alpha, h)
             }
             cy -= (h + ROW_GAP)
         }
@@ -446,15 +450,15 @@ internal class HudDebugOverlay(
             cy -= 4f
             for (line in snap.hotspotLines) {
                 val rowY = cy - ROW_H
-                drawMonoPillLeft(batch, white, font, line, UiTokens.SCREEN_MARGIN, rowY, alpha)
+                drawMonoPillLeft(batch, white, font, line, leftX, rowY, alpha)
                 cy -= (ROW_H + ROW_GAP)
             }
         }
 
-        // 2. Right column (right-aligned to left of sidebar, top=8) when not stacked
+        // 2. Right column (right-aligned to left of sidebar, top=safeTop+8) when not stacked
         if (!snap.stacked && snap.rightLines.isNotEmpty()) {
-            val rightEdge = stageW - UiTokens.SIDEBAR_WIDTH - UiTokens.SCREEN_MARGIN
-            var ry = stageH - UiTokens.SCREEN_MARGIN
+            val rightEdge = stageW - activeSafeInsets.right.coerceAtLeast(0f) - UiTokens.SIDEBAR_WIDTH - UiTokens.SCREEN_MARGIN
+            var ry = stageH - activeSafeInsets.top.coerceAtLeast(0f) - UiTokens.SCREEN_MARGIN
             for (line in snap.rightLines) {
                 val rowY = ry - ROW_H
                 drawMonoPillRight(batch, white, font, line, rightEdge, rowY, alpha)

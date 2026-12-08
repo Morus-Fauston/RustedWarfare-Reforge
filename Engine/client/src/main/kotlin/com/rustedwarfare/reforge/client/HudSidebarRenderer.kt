@@ -52,20 +52,32 @@ internal class HudSidebarRenderer(
         val railH = (layout.sidebarTop - layout.sidebarBottom).coerceAtLeast(0f)
         if (railH <= 0f) return
         val compact = layout.compact
+        val totalRailW = layout.sidebarTotalWidth
 
         val bodyTop = layout.sidebarBodyTop
         val bodyH = (bodyTop - layout.sidebarBottom).coerceAtLeast(0f)
         if (bodyH > 0f) {
-            drawPrimitives.fillRect(batch, white, layout.sidebarLeft, layout.sidebarBottom, layout.sidebarWidth, bodyH, colors.rail, alpha)
+            drawPrimitives.fillRect(batch, white, layout.sidebarLeft, layout.sidebarBottom, totalRailW, bodyH, colors.rail, alpha)
+        }
+        // Fill safe-top / safe-right gutter around the top minimap so the rail background stays flush to physical screen edges.
+        if (layout.minimapDock == MinimapDockPosition.SIDEBAR_TOP) {
+            val mm = layout.minimapRect
+            val topStripH = (layout.sidebarTop - (mm.y + mm.height)).coerceAtLeast(0f)
+            if (topStripH > 0.25f) {
+                drawPrimitives.fillRect(batch, white, layout.sidebarLeft, mm.y + mm.height, totalRailW, topStripH, colors.rail, alpha)
+            }
+            if (layout.safeRightInset > 0.25f) {
+                drawPrimitives.fillRect(batch, white, layout.sidebarLeft + layout.sidebarWidth, mm.y, layout.safeRightInset, mm.height, colors.rail, alpha)
+            }
         }
         drawPrimitives.fillRect(batch, white, layout.sidebarLeft, layout.sidebarBottom, 1f, railH, colors.line, alpha)
-        drawPrimitives.fillRect(batch, white, layout.sidebarLeft, layout.sidebarBottom, layout.sidebarWidth, 1f, colors.line, alpha)
+        drawPrimitives.fillRect(batch, white, layout.sidebarLeft, layout.sidebarBottom, totalRailW, 1f, colors.line, alpha)
         if (layout.minimapDock == MinimapDockPosition.SIDEBAR_LEFT) {
             val mm = layout.minimapRect
             drawPrimitives.fillRect(batch, white, mm.x, mm.y, 1f, mm.height, colors.line, alpha)
             drawPrimitives.fillRect(batch, white, mm.x, mm.y, mm.width, 1f, colors.line, alpha)
         } else {
-            drawPrimitives.fillRect(batch, white, layout.sidebarLeft, layout.minimapRect.y, layout.sidebarWidth, 1f, colors.line, alpha)
+            drawPrimitives.fillRect(batch, white, layout.sidebarLeft, layout.minimapRect.y, totalRailW, 1f, colors.line, alpha)
         }
 
         val cr = layout.creditsRect
@@ -95,11 +107,7 @@ internal class HudSidebarRenderer(
             drawPrimitives.strokeRect(batch, white, bx, by, btnSize, btnSize, border, alpha)
             val icon = commandIconProvider("rw-build")
             if (icon != null) {
-                val iconSz = when {
-                    compact -> 16f
-                    touchControls -> 20f
-                    else -> 15f
-                }
+                val iconSz = if (compact) 16f else 15f
                 val tint = if (snap.globalBuildPanelOpen) colors.well else colors.dim
                 batch.setColor(tint.r, tint.g, tint.b, alpha)
                 batch.draw(icon, bx + (btnSize - iconSz) * 0.5f, by + (btnSize - iconSz) * 0.5f, iconSz, iconSz)
@@ -198,40 +206,40 @@ internal class HudSidebarRenderer(
         val chips = snap.typeChips
         val chipsRect = layout.typeChipsRect
         if (chips != null && chipsRect != null) {
-            drawPrimitives.fillRect(batch, white, layout.sidebarLeft + 1f, chipsRect.y + chipsRect.height, layout.sidebarWidth - 1f, 1f, colors.hair, alpha)
+            drawPrimitives.fillRect(batch, white, layout.sidebarLeft + 1f, chipsRect.y + chipsRect.height, totalRailW - 1f, 1f, colors.hair, alpha)
             drawTypeChips(batch, white, chips, chipsRect, isChipHovered, alpha, touchControls, compact, chipLongPressProgress)
         }
 
         val card = snap.selectionCard
         val cardRect = layout.cardRect
         if (card != null && cardRect != null) {
-            drawPrimitives.fillRect(batch, white, layout.sidebarLeft + 1f, cardRect.y + cardRect.height, layout.sidebarWidth - 1f, 1f, colors.hair, alpha)
+            drawPrimitives.fillRect(batch, white, layout.sidebarLeft + 1f, cardRect.y + cardRect.height, totalRailW - 1f, 1f, colors.hair, alpha)
             drawSelectionCard(batch, white, card, cardRect, snap.language, alpha, showTouchClearButton, clearButtonHovered, compact)
         }
 
         val cargo = snap.cargoSection
         val cargoRect = layout.cargoRect
         if (cargo != null && cargoRect != null) {
-            drawPrimitives.fillRect(batch, white, layout.sidebarLeft + 1f, cargoRect.y + cargoRect.height, layout.sidebarWidth - 1f, 1f, colors.hair, alpha)
+            drawPrimitives.fillRect(batch, white, layout.sidebarLeft + 1f, cargoRect.y + cargoRect.height, totalRailW - 1f, 1f, colors.hair, alpha)
             drawCargoSection(batch, white, cargo, cargoRect, snap.language, alpha)
         }
 
         val stockpile = snap.stockpileSection
         val stockpileRect = layout.stockpileRect
         if (stockpile != null && stockpileRect != null) {
-            drawPrimitives.fillRect(batch, white, layout.sidebarLeft + 1f, stockpileRect.y + stockpileRect.height, layout.sidebarWidth - 1f, 1f, colors.hair, alpha)
+            drawPrimitives.fillRect(batch, white, layout.sidebarLeft + 1f, stockpileRect.y + stockpileRect.height, totalRailW - 1f, 1f, colors.hair, alpha)
             drawStockpileSection(batch, white, stockpile, stockpileRect, snap.language, alpha)
         }
 
         val queue = snap.queueSection
         val qRect = layout.queueRect
         if (queue != null && qRect != null) {
-            drawPrimitives.fillRect(batch, white, layout.sidebarLeft + 1f, qRect.y + qRect.height, layout.sidebarWidth - 1f, 1f, colors.hair, alpha)
+            drawPrimitives.fillRect(batch, white, layout.sidebarLeft + 1f, qRect.y + qRect.height, totalRailW - 1f, 1f, colors.hair, alpha)
             drawQueueSection(batch, white, queue, qRect, snap.language, isQueueSlotHovered, alpha, touchControls, compact)
         }
 
         if (externalActionsH > 0f && snap.showActionsSection) {
-            drawPrimitives.fillRect(batch, white, layout.sidebarLeft + 1f, layout.actionsTopY, layout.sidebarWidth - 1f, 1f, colors.hair, alpha)
+            drawPrimitives.fillRect(batch, white, layout.sidebarLeft + 1f, layout.actionsTopY, totalRailW - 1f, 1f, colors.hair, alpha)
         }
     }
 
@@ -662,7 +670,7 @@ internal class HudSidebarRenderer(
         compact: Boolean = false,
     ) {
         val padH = UiTokens.SIDEBAR_PAD_H
-        val headerY = if (touchControls && !compact) rect.y + rect.height - 10f else rect.y + rect.height * 0.5f
+        val headerY = rect.y + rect.height * 0.5f
         drawPrimitives.drawTextLeft(batch, smallFont(), UiStrings.get(queue.labelKey, lang), rect.x + padH, headerY, colors.dim, alpha)
 
         HudOverlayLayoutEngine.populateQueueSlotRects(rect, lang, cachedQueueSlotRects, touchControls, compact)

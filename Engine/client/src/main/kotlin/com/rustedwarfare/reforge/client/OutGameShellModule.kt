@@ -94,9 +94,11 @@ internal class OutGameShellModule {
         val page: Page,
         val stageWidth: Float,
         val stageHeight: Float,
+        val safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
         val themeIdentity: Int,
         val fontsIdentity: Int,
         val touchControls: Boolean,
+        val deviceFormFactor: DeviceFormFactor = if (touchControls) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP,
         val testSceneSelected: Boolean,
         val testSceneError: String?,
         val packBusy: Boolean,
@@ -333,6 +335,8 @@ internal class OutGameShellModule {
         qualifiedFailureMessage: String?,
         checkingContentInFlight: Boolean,
         canStartMatch: Boolean,
+        safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
+        deviceFormFactor: DeviceFormFactor = if (touchControls) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP,
     ) {
         if (!screensInitialized || !bridgeControlsInitialized) return
         val hasSession = currentSession != null
@@ -350,9 +354,11 @@ internal class OutGameShellModule {
                 page = page,
                 stageWidth = stageWidth,
                 stageHeight = stageHeight,
+                safeInsets = safeInsets,
                 themeIdentity = themeIdentity,
                 fontsIdentity = fontsIdentity,
                 touchControls = touchControls,
+                deviceFormFactor = deviceFormFactor,
                 testSceneSelected = false,
                 testSceneError = null,
                 packBusy = false,
@@ -379,9 +385,11 @@ internal class OutGameShellModule {
                 page = page,
                 stageWidth = stageWidth,
                 stageHeight = stageHeight,
+                safeInsets = safeInsets,
                 themeIdentity = themeIdentity,
                 fontsIdentity = fontsIdentity,
                 touchControls = touchControls,
+                deviceFormFactor = deviceFormFactor,
                 testSceneSelected = testScenes.selected,
                 testSceneError = testScenes.error,
                 packBusy = packState.busy,
@@ -419,35 +427,35 @@ internal class OutGameShellModule {
 
         mainMenuScreen.isVisible = home
         if (home) {
-            mainMenuScreen.updateLayout(stageWidth, stageHeight)
+            mainMenuScreen.updateLayout(stageWidth, stageHeight, safeInsets)
             mainMenuScreen.toFront()
         }
         mapPickerScreen.isVisible = mapPicking
         if (mapPicking) {
-            mapPickerScreen.updateLayout(stageWidth, stageHeight)
+            mapPickerScreen.updateLayout(stageWidth, stageHeight, safeInsets)
             mapPickerScreen.toFront()
         }
         skirmishLobbyScreen.isVisible = setup
         if (setup) {
-            skirmishLobbyScreen.updateLayout(stageWidth, stageHeight)
+            skirmishLobbyScreen.updateLayout(stageWidth, stageHeight, safeInsets)
             skirmishLobbyScreen.toFront()
             UnifiedDropdown.bringOpenDropdownsToFront(stage)
         }
         devTestScenesRelay.isVisible = setup && development && evidenceEnabled
         if (devTestScenesRelay.isVisible) {
-            devTestScenesRelay.setBounds(stageWidth - 18f, stageHeight - 18f, 14f, 14f)
+            devTestScenesRelay.setBounds(stageWidth - safeInsets.right.coerceAtLeast(0f) - 18f, stageHeight - safeInsets.top.coerceAtLeast(0f) - 18f, 14f, 14f)
             devTestScenesRelay.toFront()
         }
         testAndSandboxScreen.isVisible = sandboxPage
         if (sandboxPage) {
             testAndSandboxScreen.editable = editable
-            testAndSandboxScreen.updateLayout(stageWidth, stageHeight)
+            testAndSandboxScreen.updateLayout(stageWidth, stageHeight, safeInsets)
             testAndSandboxScreen.toFront()
             UnifiedDropdown.bringOpenDropdownsToFront(stage)
         }
         matchLoadingScreen.isVisible = loadingActive
         if (loadingActive) {
-            matchLoadingScreen.updateLayout(stageWidth, stageHeight)
+            matchLoadingScreen.updateLayout(stageWidth, stageHeight, safeInsets)
             matchLoadingScreen.toFront()
         }
         val showSettingsOverlay = settingsPage || (hasSession && inMatchSettingsOpen)
@@ -457,7 +465,7 @@ internal class OutGameShellModule {
             settingsScreen.resourcePackManager.busy = visualState?.let { it.busy && !it.isPreviewBusy } == true
             settingsScreen.contentPackManager.busy = packState.busy
             settingsScreen.refreshPackLists()
-            settingsScreen.updateLayout(stageWidth, stageHeight)
+            settingsScreen.updateLayout(stageWidth, stageHeight, safeInsets)
             if (!hasSession) {
                 settingsScreen.toFront()
                 UnifiedDropdown.bringOpenDropdownsToFront(stage)
