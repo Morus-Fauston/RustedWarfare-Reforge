@@ -1,6 +1,7 @@
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.Property
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.OutputDirectory
@@ -17,6 +18,9 @@ import org.gradle.api.tasks.JavaExec
 import org.gradle.jvm.toolchain.JavaLanguageVersion
 import org.gradle.jvm.toolchain.JavaToolchainService
 import java.security.MessageDigest
+import java.util.zip.Deflater
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 plugins {
     id("com.android.application")
@@ -188,6 +192,62 @@ abstract class StageDefaultBaseContentAssets : DefaultTask() {
     }
 }
 
+/**
+ * Opt-in local maintainer staging task for private original visual/map test APKs.
+ * Default public builds leave `privateOriginalVisualsDir` unset and stage 0 files.
+ */
+abstract class StagePrivateOriginalVisualsAssets : DefaultTask() {
+    @get:Input
+    abstract val sourceDirPath: Property<String>
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun stage() {
+        val outRoot = outputDirectory.get().asFile.toPath().toAbsolutePath().normalize()
+        if (Files.exists(outRoot, LinkOption.NOFOLLOW_LINKS)) {
+            Files.walk(outRoot).use { stream ->
+                stream.sorted(Comparator.reverseOrder()).forEach { p ->
+                    if (p != outRoot) Files.deleteIfExists(p)
+                }
+            }
+        }
+        Files.createDirectories(outRoot)
+        val rawPath = sourceDirPath.get().trim()
+        if (rawPath.isEmpty()) return
+        val sourceRoot = Path.of(rawPath).toAbsolutePath().normalize()
+        require(Files.isDirectory(sourceRoot)) { "Missing privateOriginalVisualsDir: $sourceRoot" }
+        val sourceFiles = Files.walk(sourceRoot).use { stream ->
+            stream.filter { Files.isRegularFile(it) }
+                .sorted()
+                .toList()
+        }
+        require(sourceFiles.isNotEmpty()) { "Empty privateOriginalVisualsDir: $sourceRoot" }
+        val zipFile = outRoot.resolve("bundled-original-visuals.zip")
+        val md = MessageDigest.getInstance("SHA-256")
+        ZipOutputStream(Files.newOutputStream(zipFile).buffered(65_536)).use { zos ->
+            zos.setLevel(Deflater.BEST_SPEED)
+            for (src in sourceFiles) {
+                val rel = sourceRoot.relativize(src).toString().replace('\\', '/')
+                require(!rel.contains("..") && !rel.endsWith("/game-lib.jar")) {
+                    "Illegal private original visual path: $rel"
+                }
+                val bytes = Files.readAllBytes(src)
+                md.update(rel.toByteArray(Charsets.UTF_8))
+                md.update(0)
+                md.update(bytes)
+                val entry = ZipEntry(rel).apply { time = 0L }
+                zos.putNextEntry(entry)
+                zos.write(bytes)
+                zos.closeEntry()
+            }
+        }
+        val bundleSha = md.digest().joinToString("") { "%02x".format(it) }
+        Files.writeString(outRoot.resolve("bundled-original-visuals.sha256"), bundleSha + "\n", Charsets.UTF_8)
+    }
+}
+
 android {
     namespace = "com.rustedwarfare.reforge.android"
     compileSdk = 34
@@ -209,8 +269,8 @@ android {
         applicationId = "com.rustedwarfare.reforge.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = providers.gradleProperty("androidVersionCode").orNull?.toIntOrNull() ?: 1
+        versionName = providers.gradleProperty("androidVersionName").orNull?.takeIf { it.isNotBlank() } ?: "0.1.0"
         testInstrumentationRunner = "com.rustedwarfare.reforge.android.XmlSecurityInstrumentation"
     }
 
@@ -250,12 +310,22 @@ val stageDefaultBaseContentAssets by tasks.registering(StageDefaultBaseContentAs
     outputDirectory.set(layout.buildDirectory.dir("default-base-content-assets"))
 }
 
+val stagePrivateOriginalVisuals by tasks.registering(StagePrivateOriginalVisualsAssets::class) {
+    sourceDirPath.set(providers.gradleProperty("privateOriginalVisualsDir").orElse(""))
+    outputDirectory.set(layout.buildDirectory.dir("private-original-visuals-assets"))
+    outputs.upToDateWhen { false }
+}
+
 androidComponents {
     onVariants(selector().all()) { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(stageSandboxAssets, StageSandboxAssets::outputDirectory)
         variant.sources.assets?.addGeneratedSourceDirectory(
             stageDefaultBaseContentAssets,
             StageDefaultBaseContentAssets::outputDirectory,
+        )
+        variant.sources.assets?.addGeneratedSourceDirectory(
+            stagePrivateOriginalVisuals,
+            StagePrivateOriginalVisualsAssets::outputDirectory,
         )
         variant.sources.jniLibs?.addGeneratedSourceDirectory(
             extractGdxAndroidNatives,

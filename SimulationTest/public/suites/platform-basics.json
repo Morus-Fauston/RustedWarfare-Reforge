@@ -91,6 +91,11 @@
       "com.rustedwarfare.reforge.client.UiHudSkeletonAndEventsTest",
       "com.rustedwarfare.reforge.client.UiP004PackOptionsAndRealMapsTest",
       "com.rustedwarfare.reforge.client.UiP005001AudioContractAndWiringTest",
+      "com.rustedwarfare.reforge.client.UiP006001TouchOwnershipAndPresetTest",
+      "com.rustedwarfare.reforge.client.UiP006002GesturesSmartTapAndHudTest",
+      "com.rustedwarfare.reforge.client.UiP006003TwoStageAndLinePlacementTest",
+      "com.rustedwarfare.reforge.client.UiP006004PreviewCardAndMdtBlueprintTouchTest",
+      "com.rustedwarfare.reforge.client.UiP006005GroupsMinimapScrollBackAndTokensTest",
       "com.rustedwarfare.reforge.client.UiThemeAndOverlayTest"
     ],
     "pc": [

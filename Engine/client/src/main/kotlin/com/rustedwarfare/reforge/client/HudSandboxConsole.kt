@@ -34,8 +34,12 @@ internal class HudSandboxConsole(
     private val onPickDestroy: () -> Unit,
     private val onPickHealth: () -> Unit,
     private val themeProvider: UiThemeProvider = UiThemeProvider { UiTheme.DEFAULT },
+    private val touchControlsProvider: () -> Boolean = { false },
+    private val onSubmitCommand: () -> Unit = {},
+    private val onCloseConsole: () -> Unit = {},
 ) : Group() {
     private val colors: UiThemeColors get() = themeProvider.currentTheme().colors
+    private val touchControls: Boolean get() = touchControlsProvider()
     private var appliedFieldTheme: UiTheme? = null
 
     private val glyphLayout = GlyphLayout()
@@ -50,14 +54,20 @@ internal class HudSandboxConsole(
     ) : Actor() {
         var hovered: Boolean = false
             private set
+        private var capturedPtr: Int = -1
 
         init {
             addListener(object : InputListener() {
-                override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean =
-                    pointer == 0 && button == Input.Buttons.LEFT
+                override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
+                    if (capturedPtr != -1 || button != Input.Buttons.LEFT) return false
+                    capturedPtr = pointer
+                    return true
+                }
 
                 override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
-                    if (pointer == 0 && button == Input.Buttons.LEFT && x in 0f..width && y in 0f..height && !event.isTouchFocusCancel) {
+                    if (pointer != capturedPtr) return
+                    capturedPtr = -1
+                    if (button == Input.Buttons.LEFT && x in 0f..width && y in 0f..height && !event.isTouchFocusCancel) {
                         onClick()
                     }
                 }
@@ -70,6 +80,11 @@ internal class HudSandboxConsole(
                     if (pointer == -1) hovered = false
                 }
             })
+        }
+
+        fun resetPointer() {
+            capturedPtr = -1
+            hovered = false
         }
     }
 
@@ -86,6 +101,8 @@ internal class HudSandboxConsole(
         PickChipActor("sandbox-pick-health", "pick.health", onPickHealth),
         PickChipActor("sandbox-pick-repeat", "pick.repeat", onPickSpawnRepeat),
     )
+    private val btnTouchRun = PickChipActor("sandbox-command-run", "touch.consoleRun", onSubmitCommand)
+    private val btnTouchClose = PickChipActor("sandbox-command-close", "close", onCloseConsole)
 
     init {
         isVisible = false
@@ -93,6 +110,8 @@ internal class HudSandboxConsole(
         touchable = Touchable.childrenOnly
         addActor(bgBlocker)
         pickButtons.forEach(::addActor)
+        addActor(btnTouchRun)
+        addActor(btnTouchClose)
         addActor(field)
     }
 
@@ -108,10 +127,20 @@ internal class HudSandboxConsole(
         isVisible = open
         if (!open) {
             panelRect.set(0f, 0f, 0f, 0f)
+            pickButtons.forEach { it.resetPointer() }
+            btnTouchRun.resetPointer()
+            btnTouchClose.resetPointer()
+            btnTouchRun.isVisible = false
+            btnTouchRun.touchable = Touchable.disabled
+            btnTouchClose.isVisible = false
+            btnTouchClose.touchable = Touchable.disabled
             return
         }
 
-        val rect = computePanelRect(stageWidth, feedbackLineCount = feedbackLines.size)
+        val curTouch = touchControls
+        val pickH = if (curTouch) TOUCH_PICK_H else PICK_H
+        val inputH = if (curTouch) TOUCH_INPUT_H else INPUT_H
+        val rect = computePanelRect(stageWidth, feedbackLineCount = feedbackLines.size, touchControls = curTouch)
         val x = rect.x
         val y = rect.y
         val w = rect.width
@@ -128,19 +157,42 @@ internal class HudSandboxConsole(
         // Top pick chips row
         val chipFont = bodyFont()
         var px = innerX
-        val pickY = topY - PICK_H
+        val pickY = topY - pickH
+        val closeW = if (curTouch) 36f else 0f
+        val chipsMaxRight = if (curTouch) (innerX + innerW - closeW - 6f) else (innerX + innerW)
         for (btn in pickButtons) {
             val label = labelFor(btn.labelKey, lang)
             glyphLayout.setText(chipFont, label)
             val bw = ceil(glyphLayout.width + 20f).coerceAtLeast(52f)
-            btn.setBounds(px, pickY, bw, PICK_H)
-            px += bw + 5f
+            val clampedW = bw.coerceAtMost((chipsMaxRight - px).coerceAtLeast(36f))
+            btn.setBounds(px, pickY, clampedW, pickH)
+            px += clampedW + 5f
+        }
+        if (curTouch) {
+            btnTouchClose.setBounds(innerX + innerW - closeW, pickY, closeW, pickH)
+            btnTouchClose.isVisible = true
+            btnTouchClose.touchable = Touchable.enabled
+        } else {
+            btnTouchClose.isVisible = false
+            btnTouchClose.touchable = Touchable.disabled
+            btnTouchClose.setBounds(0f, 0f, 0f, 0f)
         }
 
         // Middle command TextField (styled with dark well background + monospace font)
-        val inputY = pickY - GAP - INPUT_H
+        val inputY = pickY - GAP - inputH
         syncFieldStyle()
-        field.setBounds(innerX, inputY, innerW, INPUT_H)
+        if (curTouch) {
+            val runW = 60f
+            field.setBounds(innerX, inputY, (innerW - runW - 6f).coerceAtLeast(120f), inputH)
+            btnTouchRun.setBounds(innerX + innerW - runW, inputY, runW, inputH)
+            btnTouchRun.isVisible = true
+            btnTouchRun.touchable = Touchable.enabled
+        } else {
+            field.setBounds(innerX, inputY, innerW, inputH)
+            btnTouchRun.isVisible = false
+            btnTouchRun.touchable = Touchable.disabled
+            btnTouchRun.setBounds(0f, 0f, 0f, 0f)
+        }
     }
 
     fun containsPoint(stageX: Float, stageY: Float): Boolean =
@@ -152,6 +204,12 @@ internal class HudSandboxConsole(
         list += DrawnAction("sandbox-command-input", field, field.text, enabled = true)
         for (btn in pickButtons) {
             list += DrawnAction(btn.actionId, btn, labelFor(btn.labelKey, language), enabled = true)
+        }
+        if (touchControls && btnTouchRun.isVisible) {
+            list += DrawnAction(btnTouchRun.actionId, btnTouchRun, labelFor(btnTouchRun.labelKey, language), enabled = true)
+        }
+        if (touchControls && btnTouchClose.isVisible) {
+            list += DrawnAction(btnTouchClose.actionId, btnTouchClose, "×", enabled = true)
         }
         return list
     }
@@ -198,6 +256,16 @@ internal class HudSandboxConsole(
             fillRect(batch, white, btn.x, btn.y, btn.width, btn.height, bg, alpha)
             drawTextCenter(batch, chipFont, labelFor(btn.labelKey, language), btn.x + btn.width * 0.5f, btn.y + btn.height * 0.5f, colors.text, alpha)
         }
+        if (touchControls && btnTouchClose.isVisible) {
+            fillRect(batch, white, btnTouchClose.x, btnTouchClose.y, btnTouchClose.width, btnTouchClose.height, colors.cell, alpha)
+            strokeRect(batch, white, btnTouchClose.x, btnTouchClose.y, btnTouchClose.width, btnTouchClose.height, colors.line, alpha)
+            drawTextCenter(batch, chipFont, "×", btnTouchClose.x + btnTouchClose.width * 0.5f, btnTouchClose.y + btnTouchClose.height * 0.5f, colors.text, alpha)
+        }
+        if (touchControls && btnTouchRun.isVisible) {
+            fillRect(batch, white, btnTouchRun.x, btnTouchRun.y, btnTouchRun.width, btnTouchRun.height, colors.bone, alpha)
+            strokeRect(batch, white, btnTouchRun.x, btnTouchRun.y, btnTouchRun.width, btnTouchRun.height, colors.line, alpha)
+            drawTextCenter(batch, chipFont, labelFor(btnTouchRun.labelKey, language), btnTouchRun.x + btnTouchRun.width * 0.5f, btnTouchRun.y + btnTouchRun.height * 0.5f, colors.ink, alpha)
+        }
 
         // Draw TextField (via super.draw) and stroke its well border
         super.draw(batch, parentAlpha)
@@ -213,7 +281,8 @@ internal class HudSandboxConsole(
                 lineTopCenterY -= FEEDBACK_H
             }
         }
-        drawTextLeft(batch, smallFont(), UiStrings.get("escClose", language), innerX, panelRect.y + PAD + FOOT_H * 0.5f, colors.dim, alpha)
+        val footKey = if (touchControls) "touch.consoleHint" else "escClose"
+        drawTextLeft(batch, smallFont(), UiStrings.get(footKey, language), innerX, panelRect.y + PAD + FOOT_H * 0.5f, colors.dim, alpha)
 
         batch.packedColor = orig
     }
@@ -271,39 +340,43 @@ internal class HudSandboxConsole(
         fun isConsoleOpenChar(character: Char): Boolean =
             character == '/' || character == '、'
 
-        /** Shared eligibility check for opening the sandbox console (allowed while match is paused). */
+        /** Shared eligibility check for opening the sandbox console (allowed while match is paused; touch unlocked in `UI-P006-005`). */
         fun canOpenConsole(
             development: Boolean,
             commandConsoleOpen: Boolean,
             appPaused: Boolean,
             loading: Boolean,
             hudMenuOpen: Boolean,
-            touchControls: Boolean,
+            @Suppress("UNUSED_PARAMETER") touchControls: Boolean,
             canDeploy: Boolean,
             textFieldFocused: Boolean,
         ): Boolean = development && !commandConsoleOpen && !appPaused && !loading &&
-            !hudMenuOpen && !touchControls && canDeploy && !textFieldFocused
+            !hudMenuOpen && canDeploy && !textFieldFocused
 
         fun parseFeedbackLines(feedback: String): List<String> =
             feedback.lineSequence().map { it.trimEnd() }.filter { it.isNotEmpty() }.take(MAX_FEEDBACK_LINES).toList()
 
-        fun computePanelRect(stageWidth: Float, hasFeedback: Boolean): Rectangle =
-            computePanelRect(stageWidth, feedbackLineCount = if (hasFeedback) 1 else 0)
+        fun computePanelRect(stageWidth: Float, hasFeedback: Boolean, touchControls: Boolean = false): Rectangle =
+            computePanelRect(stageWidth, feedbackLineCount = if (hasFeedback) 1 else 0, touchControls = touchControls)
 
-        fun computePanelRect(stageWidth: Float, feedbackLineCount: Int): Rectangle {
+        fun computePanelRect(stageWidth: Float, feedbackLineCount: Int, touchControls: Boolean = false): Rectangle {
             val lines = feedbackLineCount.coerceIn(0, MAX_FEEDBACK_LINES)
             val bfWidth = (stageWidth - UiTokens.SIDEBAR_WIDTH).coerceAtLeast(320f)
             val w = CONSOLE_WIDTH.coerceAtMost(bfWidth - 16f)
+            val pickH = if (touchControls) TOUCH_PICK_H else PICK_H
+            val inputH = if (touchControls) TOUCH_INPUT_H else INPUT_H
             val feedbackBlockH = if (lines > 0) (lines * FEEDBACK_H + 4f) else 0f
-            val h = PAD * 2f + PICK_H + GAP + INPUT_H + GAP + FOOT_H + feedbackBlockH
+            val h = PAD * 2f + pickH + GAP + inputH + GAP + FOOT_H + feedbackBlockH
             val x = ((bfWidth - w) * 0.5f).coerceAtLeast(UiTokens.SCREEN_MARGIN)
-            val y = UiTokens.SCREEN_MARGIN
+            val y = if (touchControls) 94f else UiTokens.SCREEN_MARGIN
             return Rectangle(x, y, w, h)
         }
         private const val PAD: Float = 8f
         private const val GAP: Float = 6f
         private const val PICK_H: Float = 26f
+        private const val TOUCH_PICK_H: Float = 34f
         private const val INPUT_H: Float = 30f
+        private const val TOUCH_INPUT_H: Float = 36f
         private const val FOOT_H: Float = 15f
         private const val FEEDBACK_H: Float = 15f
         private const val MAX_FEEDBACK_LINES: Int = 8

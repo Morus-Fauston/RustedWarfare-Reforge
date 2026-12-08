@@ -734,7 +734,7 @@ class LiveHotspotProfiler(
         if (parent != null) Files.createDirectories(parent)
         val tmp = path.resolveSibling("${path.fileName}.tmp-${System.nanoTime()}")
         try {
-            Files.writeString(tmp, toSummaryJson(summary))
+            writeUtf8Text(tmp, toSummaryJson(summary))
             Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
             Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING)

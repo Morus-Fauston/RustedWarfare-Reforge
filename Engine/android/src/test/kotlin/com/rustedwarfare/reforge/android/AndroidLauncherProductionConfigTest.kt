@@ -256,4 +256,45 @@ class AndroidLauncherProductionConfigTest {
             }
         }
     }
+
+    @Test
+    fun bundledOriginalVisualsLoaderIsAbsentByDefaultAndPreparesWhenPresent() {
+        val tempRoot = Files.createTempDirectory("android-bundled-orig-test-")
+        try {
+            val missing = AndroidBundledOriginalVisualsAssets.installFromStreamsIfPresent(
+                destinationRoot = tempRoot.resolve("none"),
+                openAsset = { null },
+            )
+            assertNull(missing, "Default public APK without bundled-original-visuals must return null")
+
+            val store = com.rustedwarfare.reforge.client.UserSettingsStore(tempRoot.resolve("settings.json"))
+            val defaultSettings = AndroidVisualAssetSettings(store, tempRoot.resolve("cache-default"), null)
+            assertEquals(
+                listOf(com.rustedwarfare.reforge.client.VisualAssetSource.PLACEHOLDER.resourcePackId),
+                defaultSettings.availableResourcePacks.map { it.id.value },
+            )
+            assertEquals(com.rustedwarfare.reforge.client.VisualAssetSource.PLACEHOLDER, defaultSettings.initialSelection.source)
+
+            val envDir = System.getenv("TEST_PRIVATE_ORIGINAL_VISUALS_DIR")?.takeIf { it.isNotBlank() }?.let(Path::of)
+            if (envDir != null && Files.isRegularFile(envDir.resolve("manifest.json"))) {
+                val origSettings = AndroidVisualAssetSettings(store, tempRoot.resolve("cache-orig"), envDir)
+                assertTrue(
+                    origSettings.availableResourcePacks.any { it.id.value == com.rustedwarfare.reforge.client.VisualAssetSource.ORIGINAL.resourcePackId },
+                )
+                assertEquals(com.rustedwarfare.reforge.client.VisualAssetSource.ORIGINAL, origSettings.initialSelection.source)
+                val prepared = origSettings.prepare(origSettings.initialSelection)
+                assertTrue(prepared.profileId.startsWith("rw.pc."), "Expected PC mapped original profileId, got ${prepared.profileId}")
+                val resolved = prepared.resolvedImages
+                assertNotNull(resolved)
+                assertTrue(
+                    resolved!!.providers.values.count { it == com.rustedwarfare.reforge.client.VisualAssetSource.ORIGINAL.resourcePackId } >= 100,
+                    "Expected >=100 original resource providers, got ${resolved.providers.values.count { it == com.rustedwarfare.reforge.client.VisualAssetSource.ORIGINAL.resourcePackId }}",
+                )
+            }
+        } finally {
+            Files.walk(tempRoot).use { s ->
+                s.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+            }
+        }
+    }
 }

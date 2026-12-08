@@ -50,6 +50,16 @@ class BootstrapScreen(
     @Volatile
     private var externalPointerOrKeyboardConnected: Boolean = false
 
+    @Volatile
+    private var platformDeviceFormFactor: DeviceFormFactor =
+        if (isAndroidPlatform) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP
+
+    @Volatile
+    private var rawDisplayInsetsPx: RawDisplayInsetsPx = RawDisplayInsetsPx.ZERO
+
+    var displaySafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
+        private set
+
     /**
      * Runtime effective touch-controls flag (`ENG-P024-009` / `ADR-020`):
      * separates static [isAndroidPlatform] from live input mode (`AUTO` / `FORCE_TOUCH` / `FORCE_DESKTOP`)
@@ -61,6 +71,55 @@ class BootstrapScreen(
             hasExternalPointerOrKeyboard = externalPointerOrKeyboardConnected,
         )
 
+    /**
+     * Runtime effective screen form factor (`UI-P006-008` / `ADR-023` §6):
+     * - `DESKTOP` whenever `effectiveTouchControls == false` (PC or Android with external mouse/keyboard);
+     * - `TABLET` on Android touch devices with `smallestScreenWidthDp >= 600`;
+     * - `PHONE` on Android touch devices with `smallestScreenWidthDp < 600`.
+     */
+    val effectiveDeviceFormFactor: DeviceFormFactor
+        get() = if (!effectiveTouchControls) DeviceFormFactor.DESKTOP else platformDeviceFormFactor
+
+    /** Thread-safe hook invoked by `AndroidLauncher` on launch and `onConfigurationChanged` (foldables). */
+    fun setPlatformDeviceFormFactor(factor: DeviceFormFactor) {
+        val resolved = if (isAndroidPlatform) factor else DeviceFormFactor.DESKTOP
+        if (platformDeviceFormFactor == resolved) return
+        platformDeviceFormFactor = resolved
+        if (outGameShell.screensInitialized) {
+            settingsScreen.syncControlsFromStore()
+        }
+        if (presentationReady) {
+            if (Gdx.graphics != null && Gdx.graphics.width > 0 && Gdx.graphics.height > 0) {
+                resize(Gdx.graphics.width, Gdx.graphics.height)
+            } else {
+                outGameShell.invalidate()
+                updateHud()
+            }
+        }
+    }
+
+    /** Thread-safe hook invoked by `AndroidLauncher` (`OnApplyWindowInsetsListener`) with raw physical cutout & corner radii. */
+    fun setRawDisplayInsetsPx(raw: RawDisplayInsetsPx) {
+        if (rawDisplayInsetsPx == raw) return
+        rawDisplayInsetsPx = raw
+        val nextSafe = recomputeDisplaySafeInsets()
+        if (presentationReady && nextSafe && inGameScreen.hasSession) {
+            inGameScreen.onResize(viewport, battlefieldWidth, battlefieldHeight)
+            updateHud()
+        }
+    }
+
+    private fun recomputeDisplaySafeInsets(): Boolean {
+        val next = if (effectiveSettingsStore.effective.displaySafeAreaAvoidance) {
+            DisplaySafeInsets.fromPhysicalPixels(rawDisplayInsetsPx, uiMetrics.scale)
+        } else {
+            DisplaySafeInsets.ZERO
+        }
+        if (next == displaySafeInsets) return false
+        displaySafeInsets = next
+        return true
+    }
+
     /** Thread-safe hook invoked by `AndroidLauncher` (`InputDeviceListener`) on device attach/detach. */
     fun setExternalPointerOrKeyboardConnected(connected: Boolean) {
         if (externalPointerOrKeyboardConnected == connected) return
@@ -68,8 +127,20 @@ class BootstrapScreen(
         externalPointerOrKeyboardConnected = connected
         val nextEffective = effectiveTouchControls
         if (prevEffective != nextEffective) {
-            if (!nextEffective) {
-                inGameScreen.clearTouchPreviewIfReady()
+            inGameScreen.clearTouchPreviewIfReady()
+            if (launch.canEdit) {
+                launch.configure(
+                    launch.configuration.copy(
+                        options = launch.configuration.options.copy(
+                            deploymentEnabled = development,
+                            cameraJoystickEnabled = effectiveSettingsStore.effective.touchCameraJoystick,
+                        ),
+                    ),
+                )
+            }
+            if (outGameShell.screensInitialized) {
+                mainMenuScreen.syncModalInteractiveState()
+                settingsScreen.syncControlsFromStore()
             }
             outGameShell.invalidate()
             if (presentationReady) {
@@ -138,8 +209,8 @@ class BootstrapScreen(
         SandboxConfiguration(
             initialRoot.toAbsolutePath().normalize(),
             SandboxOptions(
-                deploymentEnabled = development && !touchControls,
-                cameraJoystickEnabled = userSettingsStore?.effective?.touchCameraJoystick ?: true,
+                deploymentEnabled = development,
+                cameraJoystickEnabled = effectiveSettingsStore.effective.touchCameraJoystick,
             ),
             visualState?.selection ?: VisualAssetSelection(),
         ),
@@ -147,6 +218,7 @@ class BootstrapScreen(
 
     internal val hostPort: ClientHostPort = object : ClientHostPort {
         override val touchControls: Boolean get() = this@BootstrapScreen.effectiveTouchControls
+        override val deviceFormFactor: DeviceFormFactor get() = this@BootstrapScreen.effectiveDeviceFormFactor
         override val isAndroidPlatform: Boolean get() = this@BootstrapScreen.isAndroidPlatform
         override val development: Boolean get() = this@BootstrapScreen.development
         override val evidence: ClientEvidence get() = this@BootstrapScreen.evidence
@@ -164,6 +236,7 @@ class BootstrapScreen(
         override fun commandIcon(name: String): com.badlogic.gdx.graphics.g2d.TextureRegion? = themeController.commandIcons?.icon(name)
         override fun effectiveAudioVolume(): Float = effectiveAudioVolumeMultiplier()
         override fun currentUserSettings(): UserSettings = effectiveSettingsStore.effective
+        override fun currentSafeInsets(): DisplaySafeInsets = this@BootstrapScreen.displaySafeInsets
         override fun isTouchCameraJoystickEnabled(activeSession: SandboxSession?): Boolean =
             effectiveTouchControls && (
                 if (userSettingsStore != null) {
@@ -201,7 +274,13 @@ class BootstrapScreen(
     )
 
     private var uiMetrics: UiMetrics =
-        UiScale.metrics(960, 640, touchControls, userScaleMultiplier = themeController.userScaleMultiplier)
+        UiScale.metrics(
+            960,
+            640,
+            effectiveTouchControls,
+            userScaleMultiplier = themeController.userScaleMultiplier,
+            formFactor = effectiveDeviceFormFactor,
+        )
 
     val currentBuiltInThemeId: BuiltInUiThemeId get() = themeController.activeBuiltInThemeId
     val currentUiTheme: UiTheme get() = themeController.activeUiTheme
@@ -231,7 +310,7 @@ class BootstrapScreen(
         initialRoot = initialRoot,
         initialContent = initialContent,
         development = development,
-        touchControls = touchControls,
+        touchControlsProvider = { effectiveTouchControls },
         evidence = evidence,
         visualSettings = visualSettings,
         visualState = visualState,
@@ -359,11 +438,13 @@ class BootstrapScreen(
             uiMetrics = UiScale.metricsFromDensity(
                 initW,
                 initH,
-                touchControls,
+                effectiveTouchControls,
                 initPpc,
                 initPpi,
                 themeController.userScaleMultiplier,
+                formFactor = effectiveDeviceFormFactor,
             )
+            recomputeDisplaySafeInsets()
             viewport.unitsPerPixel = 1f / uiMetrics.scale
             viewport.update(initW, initH, true)
             battlefieldCamera.setToOrtho(false, viewport.worldWidth, viewport.worldHeight)
@@ -436,8 +517,8 @@ class BootstrapScreen(
                 object : InputAdapter() {
                     override fun keyDown(keycode: Int): Boolean {
                         if (!isAndroidPlatform || keycode != Input.Keys.BACK) return false
+                        // Never bypass InGameShortcutRouter to leave a match abruptly on BACK (`UI-P006-005`).
                         if (inGameScreen.hasSession) {
-                            launchCoordinator.leaveMatch()
                             return true
                         }
                         if (::stage.isInitialized && UnifiedDropdown.closeAllOpenDropdowns(stage)) {
@@ -471,7 +552,7 @@ class BootstrapScreen(
         outGameShell.createEarlyBridgeActors(
             skin = skin,
             stage = stage,
-            touchControls = touchControls,
+            touchControlsProvider = { effectiveTouchControls },
             initialRootFieldText = testScenes.choice?.root?.toString() ?: customRootText,
             initialOptions = launch.configuration.options,
             canEditLaunch = { launch.canEdit },
@@ -525,7 +606,24 @@ class BootstrapScreen(
             fontsProvider = { themeController.fontSet },
             fallbackFontProvider = { themeController.fallbackFont ?: skin.getFont("default") },
             scaleProvider = { uiMetrics.scale },
-            touchControls = touchControls,
+            touchControlsProvider = { effectiveTouchControls },
+            touchPresetChosenProvider = { effectiveSettingsStore.effective.touchPresetChosen },
+            onChooseTouchPreset = { preset ->
+                val updated = effectiveSettingsStore.update { it.withTouchPreset(preset, markChosen = true) }
+                if (outGameShell.screensInitialized) {
+                    settingsScreen.syncControlsFromStore()
+                    mainMenuScreen.syncModalInteractiveState()
+                }
+                if (effectiveTouchControls && launch.canEdit) {
+                    launch.configure(
+                        launch.configuration.copy(
+                            options = launch.configuration.options.copy(cameraJoystickEnabled = updated.touchCameraJoystick),
+                        ),
+                    )
+                }
+                outGameShell.invalidate()
+                if (presentationReady) updateHud()
+            },
             onSelectSkirmish = { showStartupPage(StartupPage.SETUP) },
             onSelectSandbox = { showStartupPage(StartupPage.DEVELOPMENT) },
             onSelectSettings = {
@@ -537,7 +635,7 @@ class BootstrapScreen(
                 openSettingsPage(StartupPage.RESOURCES)
             },
             onSelectQuit = {
-                if (touchControls) {
+                if (effectiveTouchControls) {
                     appShell.handleBackKey(requireMainMenuExitConfirm = true)
                     mainMenuScreen.syncModalInteractiveState()
                     outGameShell.invalidate()
@@ -720,18 +818,23 @@ class BootstrapScreen(
             onCommitUiScale = { mult -> setUserScaleMultiplier(mult, persist = false) },
             onRevertUiScale = { mult -> setUserScaleMultiplier(mult, persist = false) },
             onAudioOrControlsChanged = { updated ->
-                if (effectiveTouchControls && launch.canEdit) {
+                if (launch.canEdit) {
                     launch.configure(
                         launch.configuration.copy(
-                            options = launch.configuration.options.copy(cameraJoystickEnabled = updated.touchCameraJoystick),
+                            options = launch.configuration.options.copy(
+                                deploymentEnabled = development,
+                                cameraJoystickEnabled = updated.touchCameraJoystick,
+                            ),
                         ),
                     )
                     if (outGameShell.bridgeControlsInitialized) outGameShell.cameraJoystickBox.isChecked = updated.touchCameraJoystick
                 }
-                if (!effectiveTouchControls) {
-                    inGameScreen.clearTouchPreviewIfReady()
+                inGameScreen.clearTouchPreviewIfReady()
+                if (outGameShell.screensInitialized) {
+                    mainMenuScreen.syncModalInteractiveState()
                 }
                 outGameShell.invalidate()
+                recomputeDisplaySafeInsets()
                 if (presentationReady) {
                     if (Gdx.graphics != null && Gdx.graphics.width > 0 && Gdx.graphics.height > 0) {
                         resize(Gdx.graphics.width, Gdx.graphics.height)
@@ -761,6 +864,8 @@ class BootstrapScreen(
             onMoveContentPack = { packId, delta -> packSettings.moveSettingsContentPack(packId, delta) },
             onSetContentPackEnabled = { packId, enabled -> packSettings.setSettingsContentPackEnabled(packId, enabled) },
             onImportContentPackPath = { rawPath -> packSettings.importContentPackPath(rawPath) },
+            touchControlsProvider = { effectiveTouchControls },
+            formFactorProvider = { effectiveDeviceFormFactor },
             soundSink = outGameSoundSink,
         ).also {
             it.isVisible = false
@@ -1403,6 +1508,7 @@ class BootstrapScreen(
             qualifiedFailureMessage = launchCoordinator.qualifiedFailureMessage,
             checkingContentInFlight = launchCoordinator.checkingContentInFlight,
             canStartMatch = launchCoordinator.canStartMatch(),
+            deviceFormFactor = effectiveDeviceFormFactor,
         )
         inGameScreen.syncHud(
             stageWidth = viewport.worldWidth,
@@ -1415,6 +1521,10 @@ class BootstrapScreen(
 
     fun beginGlobalBlueprintPlacementForAutomation(typeId: String): Boolean =
         inGameScreen.beginGlobalBlueprintPlacementForAutomation(typeId)
+
+    fun pushMessageFeedForAutomation(bodyText: String, worldPos: com.rustedwarfare.reforge.core.sim.Position? = null) {
+        inGameScreen.pushMessageFeedForAutomation(bodyText, worldPos)
+    }
 
     fun worldToScreenForAutomation(worldX: Double, worldY: Double): Pair<Int, Int>? =
         inGameScreen.worldToScreenForAutomation(worldX, worldY)
@@ -1562,7 +1672,9 @@ class BootstrapScreen(
                 ppc,
                 ppi,
                 themeController.userScaleMultiplier,
+                formFactor = effectiveDeviceFormFactor,
             )
+            recomputeDisplaySafeInsets()
             viewport.unitsPerPixel = 1f / uiMetrics.scale
             viewport.update(width, height, true)
             battlefieldCamera.setToOrtho(false, viewport.worldWidth, viewport.worldHeight)

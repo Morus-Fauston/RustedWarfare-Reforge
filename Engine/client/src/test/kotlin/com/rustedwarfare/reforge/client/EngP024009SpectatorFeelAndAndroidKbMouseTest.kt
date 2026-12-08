@@ -687,6 +687,8 @@ class EngP024009SpectatorFeelAndAndroidKbMouseTest {
             assertTrue(androidScreen.isAndroidPlatform)
             assertTrue(androidScreen.effectiveTouchControls)
             assertTrue(androidScreen.hostPort.touchControls)
+            assertFalse(androidScreen.hostPort.isTouchCameraJoystickEnabled(null), "New-install joystick default is off per ADR-023")
+            store.update { it.copy(touchCameraJoystick = true) }
             assertTrue(androidScreen.hostPort.isTouchCameraJoystickEnabled(null))
 
             // Attaching external mouse/keyboard immediately switches to desktop controls & hides joystick

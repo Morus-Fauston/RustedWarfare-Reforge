@@ -17,6 +17,8 @@ import java.nio.file.Path
 internal interface ClientHostPort {
     /** Runtime effective touch-controls flag (switches live when Android external keyboard/mouse attaches, `ENG-P024-009`). */
     val touchControls: Boolean
+    /** Runtime effective screen form factor (`DESKTOP` / `PHONE` / `TABLET`, `UI-P006-008`). */
+    val deviceFormFactor: DeviceFormFactor get() = if (touchControls) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP
     /** Static platform identity for Android system back-key, GL context rebuild, and storage rules. */
     val isAndroidPlatform: Boolean get() = false
     val development: Boolean
@@ -36,6 +38,7 @@ internal interface ClientHostPort {
     fun commandIcon(name: String): TextureRegion?
     fun effectiveAudioVolume(): Float
     fun currentUserSettings(): UserSettings = UserSettings()
+    fun currentSafeInsets(): DisplaySafeInsets = DisplaySafeInsets.ZERO
     fun isTouchCameraJoystickEnabled(activeSession: SandboxSession?): Boolean
 
     /** Optional Stage actor for the in-match settings modal when [InGameMatchScreen.inMatchSettingsOpen] is true. */

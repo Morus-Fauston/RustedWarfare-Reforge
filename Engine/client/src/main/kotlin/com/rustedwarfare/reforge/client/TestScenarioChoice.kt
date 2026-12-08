@@ -7,6 +7,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.nio.file.Paths
 import java.security.MessageDigest
 
 /** The public core scenario is also the menu/session seed. Expectations live in a separate contract. */
@@ -27,7 +28,7 @@ class TestScenarioChoice private constructor(val seed: Path, val root: Path, val
             val seed = path.toAbsolutePath().normalize()
             val hash = ordinaryHash(seed)
             require(Files.size(seed) <= 2 * 1024 * 1024) { "TEST_SCENE_INVALID: Seed exceeds its input limit" }
-            val document = JsonReader().parse(Files.readString(seed))
+            val document = JsonReader().parse(readUtf8Text(seed))
             require(document.getInt("schemaVersion") == 1 && document.getString("kind") == "scenario" &&
                 document.get("testScene").getInt("formatVersion") == 1) { "TEST_SCENE_INVALID: Unsupported scenario seed" }
             verifyIntents(document)
@@ -35,7 +36,7 @@ class TestScenarioChoice private constructor(val seed: Path, val root: Path, val
             val root = (inputOverride ?: seed.parent.resolve(document.getString("inputs"))).toAbsolutePath().normalize()
             require(Files.isDirectory(root, NOFOLLOW_LINKS) && root.toRealPath() == root) { "TEST_SCENE_INVALID: Missing ordinary input root: $root" }
             fun file(name: String): Path {
-                val relative = Path.of(name)
+                val relative = Paths.get(name)
                 require(!relative.isAbsolute && relative.none { it.toString() == ".." } && name.isNotBlank()) { "TEST_SCENE_INVALID: Input path escapes the paired inputs" }
                 return root.resolve(relative).normalize().also {
                     require(it.startsWith(root) && it.toRealPath() == it) { "TEST_SCENE_INVALID: Missing or linked paired file: $it" }

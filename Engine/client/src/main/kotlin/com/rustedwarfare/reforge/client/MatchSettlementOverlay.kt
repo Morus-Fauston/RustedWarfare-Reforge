@@ -83,10 +83,54 @@ internal class MatchSettlementOverlay(
     private var activeSession: SandboxSession? = null
     private var language: UiLanguage = UiLanguage.ZH
 
+    private var modalDragPointer: Int = -1
+    private var modalDragLastY: Float = 0f
+    private var modalDragAccumY: Float = 0f
+
+    fun cancelActivePresses() {
+        modalDragPointer = -1
+        modalDragAccumY = 0f
+    }
+
+    internal fun modalBlockerActorForTest(): Actor = modalBlocker
+
     private val modalBlocker = Actor().apply {
         touchable = Touchable.disabled
         addListener(object : InputListener() {
-            override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean = true
+            override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
+                if (phase == SettlementOverlayPhase.EXPANDED && button == Input.Buttons.LEFT && modalDragPointer == -1) {
+                    modalDragPointer = pointer
+                    modalDragLastY = y
+                    modalDragAccumY = 0f
+                }
+                return true
+            }
+            override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
+                if (phase != SettlementOverlayPhase.EXPANDED || pointer != modalDragPointer) return
+                val dy = y - modalDragLastY
+                modalDragLastY = y
+                modalDragAccumY += dy
+                val step = ROW_H.coerceAtLeast(18f)
+                val rows = activeSession?.matchOutcome?.playerStats?.size ?: 0
+                val maxScroll = (rows - MAX_VISIBLE_SEAT_ROWS).coerceAtLeast(0)
+                if (maxScroll <= 0) {
+                    modalDragAccumY = 0f
+                    return
+                }
+                while (modalDragAccumY >= step) {
+                    rowScrollIndex = (rowScrollIndex + 1).coerceIn(0, maxScroll)
+                    modalDragAccumY -= step
+                }
+                while (modalDragAccumY <= -step) {
+                    rowScrollIndex = (rowScrollIndex - 1).coerceIn(0, maxScroll)
+                    modalDragAccumY += step
+                }
+            }
+            override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
+                if (pointer == modalDragPointer) {
+                    cancelActivePresses()
+                }
+            }
             override fun scrolled(event: InputEvent, x: Float, y: Float, amountX: Float, amountY: Float): Boolean {
                 if (phase == SettlementOverlayPhase.EXPANDED) {
                     val rows = activeSession?.matchOutcome?.playerStats?.size ?: 0
@@ -149,6 +193,7 @@ internal class MatchSettlementOverlay(
         get() = surrenderConfirmOpen || phase == SettlementOverlayPhase.BANNER || phase == SettlementOverlayPhase.EXPANDED
 
     fun reset() {
+        cancelActivePresses()
         phase = SettlementOverlayPhase.HIDDEN
         bannerElapsedSec = 0f
         surrenderConfirmOpen = false
@@ -174,9 +219,18 @@ internal class MatchSettlementOverlay(
 
     fun collapseToSpectate(): Boolean {
         if (phase != SettlementOverlayPhase.EXPANDED && phase != SettlementOverlayPhase.BANNER) return false
+        cancelActivePresses()
         phase = SettlementOverlayPhase.COLLAPSED
         syncHitActors()
         onSpectateChosen()
+        return true
+    }
+
+    fun skipBannerToExpanded(): Boolean {
+        if (phase != SettlementOverlayPhase.BANNER) return false
+        bannerElapsedSec = BANNER_DURATION_SEC
+        phase = SettlementOverlayPhase.EXPANDED
+        syncHitActors()
         return true
     }
 
@@ -188,6 +242,7 @@ internal class MatchSettlementOverlay(
 
     /** Test/capture helper allowing deterministic snapshotting of the 2s banner or report sheet. */
     internal fun forcePhaseForAutomation(targetPhase: SettlementOverlayPhase, bannerProgressSec: Float = 1.24f) {
+        if (targetPhase != SettlementOverlayPhase.EXPANDED) cancelActivePresses()
         phase = targetPhase
         bannerElapsedSec = bannerProgressSec.coerceIn(0f, BANNER_DURATION_SEC)
         syncHitActors()

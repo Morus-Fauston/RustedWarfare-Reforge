@@ -12,6 +12,8 @@ import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.badlogic.gdx.scenes.scene2d.InputListener
 import com.badlogic.gdx.scenes.scene2d.Touchable
 import com.badlogic.gdx.scenes.scene2d.ui.Skin
+import com.badlogic.gdx.scenes.scene2d.utils.ScissorStack
+import kotlin.math.abs
 
 /**
  * Pure control-group slot projection & touch 3-stage hold state machine (HUD Spec §10 & DEC-P011-001).
@@ -65,6 +67,14 @@ object HudControlGroupLogic {
                 }
             }
         }
+        // UI-P006-005: when all currently visible touch slots are non-empty, append 1 dashed empty slot on the right up to 10 groups (`4..9, 0`).
+        if (touchControls && out.isNotEmpty() && out.all { !it.empty } && out.size < GROUP_ORDER.size) {
+            val shown = out.mapTo(HashSet(out.size)) { it.groupIndex }
+            val nextEmpty = GROUP_ORDER.firstOrNull { it !in shown }
+            if (nextEmpty != null) {
+                out += HudControlGroupSlotModel(groupIndex = nextEmpty, memberCount = 0, empty = true)
+            }
+        }
         return out
     }
 
@@ -114,6 +124,7 @@ internal class HudControlGroupBar(
     private val hasSelection: () -> Boolean,
     private val allowTouchHold: () -> Boolean,
     private val themeProvider: UiThemeProvider = UiThemeProvider { UiTheme.DEFAULT },
+    private val touchOwnership: TouchPointerOwnership? = null,
 ) : Group() {
     internal constructor(
         skin: Skin,
@@ -148,10 +159,23 @@ internal class HudControlGroupBar(
     private var holdingElapsedSec: Float = 0f
     private var barBounds: Rectangle = Rectangle()
     private var visibleBar: Boolean = false
+    private var scrollOffsetX: Float = 0f
+    private var contentWidth: Float = 0f
+    private var lastLayoutLeftX: Float = UiTokens.SCREEN_MARGIN
+    private var lastLayoutMaxRightX: Float = Float.POSITIVE_INFINITY
     private var lastAppliedGroupRevision: Long = -1L
     private var lastAppliedJoystickVisible: Boolean? = null
     private var lastAppliedVisible: Boolean? = null
     private var lastAppliedTouchControls: Boolean? = null
+    private var lastAppliedMaxRightX: Float = Float.NaN
+    private var lastAppliedSafeLeft: Float = 0f
+    private var lastAppliedSafeBottom: Float = 0f
+    private var battlefieldRightX: Float = 720f
+    private val clipAreaScratch = Rectangle()
+    private val clipScissorScratch = Rectangle()
+
+    val scrollOffsetXForTest: Float get() = scrollOffsetX
+    val maxScrollX: Float get() = (contentWidth - barBounds.width).coerceAtLeast(0f)
 
     private inner class GroupSlotActor(var model: HudControlGroupSlotModel) : Actor() {
         var hovered: Boolean = false
@@ -161,22 +185,33 @@ internal class HudControlGroupBar(
         private var pressPointer: Int = -1
         private var pressStageX: Float = 0f
         private var pressStageY: Float = 0f
+        private var lastDragStageX: Float = 0f
+        private var swipingBar: Boolean = false
         private var startedTouchHold: Boolean = false
 
         fun cancelPress() {
+            val ptr = pressPointer
             pressed = false
             pressPointer = -1
+            swipingBar = false
             startedTouchHold = false
+            if (ptr != -1 && touchControls) {
+                touchOwnership?.release(ptr)
+            }
         }
 
         init {
             addListener(object : InputListener() {
                 override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-                    if (pointer != 0 || button != Input.Buttons.LEFT) return false
-                    if (touchControls && !allowTouchHold()) return false
+                    if (pressPointer != -1 || button != Input.Buttons.LEFT) return false
+                    if (!touchControls && pointer != 0) return false
+                    if (touchControls && (!allowTouchHold() || (holdingGroupIndex != null && holdingGroupIndex != model.groupIndex))) return false
+                    if (touchControls && touchOwnership != null && !touchOwnership.claim(pointer, TouchPointerOwner.HUD_CONTROL)) return false
                     pressPointer = pointer
                     pressStageX = event.stageX
                     pressStageY = event.stageY
+                    lastDragStageX = event.stageX
+                    swipingBar = false
                     pressed = true
                     if (touchControls) {
                         startedTouchHold = true
@@ -187,23 +222,38 @@ internal class HudControlGroupBar(
                 }
 
                 override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
-                    if (pointer != pressPointer || !pressed) return
+                    if (pointer != pressPointer) return
                     val dx = event.stageX - pressStageX
                     val dy = event.stageY - pressStageY
+                    if (touchControls && maxScrollX > 0.5f && (swipingBar || (abs(dx) > 10f && abs(dx) >= abs(dy)))) {
+                        if (!swipingBar) {
+                            swipingBar = true
+                            pressed = false
+                            cancelHoldIfOwner()
+                        }
+                        val stepDx = event.stageX - lastDragStageX
+                        lastDragStageX = event.stageX
+                        scrollOffsetX = (scrollOffsetX - stepDx).coerceIn(0f, maxScrollX)
+                        positionSlotActors()
+                        return
+                    }
+                    lastDragStageX = event.stageX
+                    if (!pressed) return
                     if (dx * dx + dy * dy > 256f || x < -8f || y < -8f || x > width + 8f || y > height + 8f) {
                         cancelHoldIfOwner()
-                        cancelPress()
+                        pressed = false
                     }
                 }
 
                 override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
                     if (pointer != pressPointer) return
+                    val wasSwiping = swipingBar
                     val wasPressed = pressed
                     val hadValidHold = startedTouchHold && holdingGroupIndex == model.groupIndex
                     val elapsed = if (hadValidHold) holdingElapsedSec else -1f
                     cancelHoldIfOwner()
                     cancelPress()
-                    if (!wasPressed || event.isTouchFocusCancel) return
+                    if (wasSwiping || !wasPressed || event.isTouchFocusCancel) return
                     if (x < 0f || y < 0f || x > width || y > height) return
                     if (touchControls) {
                         if (!hadValidHold || !allowTouchHold()) return
@@ -265,14 +315,28 @@ internal class HudControlGroupBar(
         countOf: (Int) -> Int,
         lang: UiLanguage = UiStrings.currentLanguage,
         groupCountsRevision: Long = -1L,
+        maxRightX: Float = Float.POSITIVE_INFINITY,
+        battlefieldRightX: Float = 0f,
+        safeLeft: Float = 0f,
+        safeBottom: Float = 0f,
     ) {
+        if (battlefieldRightX > 0f) {
+            this.battlefieldRightX = battlefieldRightX
+        } else if (maxRightX.isFinite()) {
+            this.battlefieldRightX = maxRightX + 8f
+        }
         val curTouch = touchControls
+        val cleanSafeLeft = safeLeft.coerceAtLeast(0f)
+        val cleanSafeBottom = safeBottom.coerceAtLeast(0f)
         if (groupCountsRevision >= 0L &&
             visible == lastAppliedVisible &&
             joystickVisible == lastAppliedJoystickVisible &&
             curTouch == lastAppliedTouchControls &&
             lang == language &&
-            groupCountsRevision == lastAppliedGroupRevision
+            groupCountsRevision == lastAppliedGroupRevision &&
+            maxRightX == lastAppliedMaxRightX &&
+            cleanSafeLeft == lastAppliedSafeLeft &&
+            cleanSafeBottom == lastAppliedSafeBottom
         ) {
             return
         }
@@ -281,8 +345,12 @@ internal class HudControlGroupBar(
         lastAppliedJoystickVisible = joystickVisible
         lastAppliedTouchControls = curTouch
         lastAppliedGroupRevision = groupCountsRevision
+        lastAppliedMaxRightX = maxRightX
+        lastAppliedSafeLeft = cleanSafeLeft
+        lastAppliedSafeBottom = cleanSafeBottom
         if (touchModeChanged && !curTouch) {
             cancelHold()
+            scrollOffsetX = 0f
         }
         visibleBar = visible
         language = lang
@@ -290,6 +358,8 @@ internal class HudControlGroupBar(
             isVisible = false
             cancelHold()
             barBounds.set(0f, 0f, 0f, 0f)
+            contentWidth = 0f
+            scrollOffsetX = 0f
             return
         }
 
@@ -299,6 +369,8 @@ internal class HudControlGroupBar(
             slots = emptyList()
             cancelHold()
             barBounds.set(0f, 0f, 0f, 0f)
+            contentWidth = 0f
+            scrollOffsetX = 0f
             return
         }
 
@@ -338,19 +410,51 @@ internal class HudControlGroupBar(
             }
         }
 
-        val leftX = if (touchControls && joystickVisible) TOUCH_LEFT_WITH_JOYSTICK else UiTokens.SCREEN_MARGIN
-        val bottomY = UiTokens.SCREEN_MARGIN
+        lastLayoutLeftX = cleanSafeLeft + if (touchControls && joystickVisible) TOUCH_LEFT_WITH_JOYSTICK else UiTokens.SCREEN_MARGIN
+        lastLayoutMaxRightX = maxRightX
+        val bottomY = cleanSafeBottom + UiTokens.SCREEN_MARGIN
         val cellW = if (touchControls) TOUCH_CELL_SIZE else PC_CELL_W
         val cellH = if (touchControls) TOUCH_CELL_SIZE else PC_CELL_H
         val gap = CELL_GAP
-
-        nextSlots.forEachIndexed { idx, s ->
-            val actor = slotActors[s.groupIndex] ?: return@forEachIndexed
-            actor.setBounds(leftX + idx * (cellW + gap), bottomY, cellW, cellH)
-            actor.touchable = Touchable.enabled
+        contentWidth = nextSlots.size * cellW + (nextSlots.size - 1).coerceAtLeast(0) * gap
+        val availW = if (touchControls && maxRightX.isFinite()) {
+            (maxRightX - lastLayoutLeftX).coerceAtLeast(cellW)
+        } else {
+            contentWidth
         }
-        val totalW = nextSlots.size * cellW + (nextSlots.size - 1).coerceAtLeast(0) * gap
-        barBounds.set(leftX, bottomY, totalW, cellH)
+        val viewW = minOf(contentWidth, availW)
+        barBounds.set(lastLayoutLeftX, bottomY, viewW, cellH)
+        scrollOffsetX = scrollOffsetX.coerceIn(0f, maxScrollX)
+        positionSlotActors()
+    }
+
+    private fun positionSlotActors() {
+        val bottomY = lastAppliedSafeBottom + UiTokens.SCREEN_MARGIN
+        val cellW = if (touchControls) TOUCH_CELL_SIZE else PC_CELL_W
+        val cellH = if (touchControls) TOUCH_CELL_SIZE else PC_CELL_H
+        val gap = CELL_GAP
+        val viewLeft = barBounds.x
+        val viewRight = barBounds.x + barBounds.width
+        slots.forEachIndexed { idx, s ->
+            val actor = slotActors[s.groupIndex] ?: return@forEachIndexed
+            val ax = lastLayoutLeftX + idx * (cellW + gap) - scrollOffsetX
+            actor.setBounds(ax, bottomY, cellW, cellH)
+            val inView = ax + cellW > viewLeft + 1f && ax < viewRight - 1f
+            actor.touchable = if (inView) Touchable.enabled else Touchable.disabled
+        }
+    }
+
+    override fun hit(x: Float, y: Float, touchable: Boolean): Actor? {
+        if (!isVisible || !visibleBar || slots.isEmpty()) return null
+        if (touchControls && !barBounds.contains(x, y)) return null
+        return super.hit(x, y, touchable)
+    }
+
+    fun barBoundsForTest(): Rectangle = Rectangle(barBounds)
+
+    fun setScrollOffsetForTest(offset: Float) {
+        scrollOffsetX = offset.coerceIn(0f, maxScrollX)
+        positionSlotActors()
     }
 
     fun containsPoint(stageX: Float, stageY: Float): Boolean =
@@ -366,35 +470,73 @@ internal class HudControlGroupBar(
 
     override fun draw(batch: Batch, parentAlpha: Float) {
         if (!isVisible || !visibleBar || slots.isEmpty()) return
-        super.draw(batch, parentAlpha)
+        val needsClip = touchControls && maxScrollX > 0.5f && stage != null
+        if (needsClip) {
+            batch.flush()
+            clipAreaScratch.set(barBounds.x, barBounds.y, barBounds.width, barBounds.height)
+            stage.calculateScissors(clipAreaScratch, clipScissorScratch)
+            if (ScissorStack.pushScissors(clipScissorScratch)) {
+                super.draw(batch, parentAlpha)
+                batch.flush()
+                ScissorStack.popScissors()
+            }
+            val white = skin.getRegion("white")
+            val orig = batch.packedColor
+            val alpha = parentAlpha * color.a
+            if (scrollOffsetX > 1f) {
+                drawPrimitives.fillRect(batch, white, barBounds.x, barBounds.y + 4f, 3f, barBounds.height - 8f, colors.rust, alpha * 0.85f)
+            }
+            if (scrollOffsetX < maxScrollX - 1f) {
+                drawPrimitives.fillRect(batch, white, barBounds.x + barBounds.width - 3f, barBounds.y + 4f, 3f, barBounds.height - 8f, colors.rust, alpha * 0.85f)
+            }
+            batch.packedColor = orig
+        } else {
+            super.draw(batch, parentAlpha)
+        }
         if (touchControls) {
             drawTouchHintPill(batch, parentAlpha * color.a)
         }
     }
 
     private fun drawTouchHintPill(batch: Batch, alpha: Float) {
+        val groupIdx = holdingGroupIndex ?: return
         val white = skin.getRegion("white")
         val orig = batch.packedColor
-        val stage = if (holdingGroupIndex != null) HudControlGroupLogic.holdStage(holdingElapsedSec) else TouchGroupHoldStage.NONE
-        val text = UiStrings.get(HudControlGroupLogic.hintKeyForStage(stage), language)
-        val font = smallFont()
-        val w = drawPrimitives.measureWidth(font, text) + 12f
-        val h = HINT_H
-        val x = barBounds.x
-        val y = barBounds.y + barBounds.height + 4f
-        val borderColor = when (stage) {
+        val holdStage = HudControlGroupLogic.holdStage(holdingElapsedSec)
+        val heldSlot = slots.firstOrNull { it.groupIndex == groupIdx }
+        val key = when {
+            holdStage == TouchGroupHoldStage.SHORT && heldSlot?.empty == true && hasSelection() -> "groupHintSave"
+            else -> HudControlGroupLogic.hintKeyForStage(holdStage)
+        }
+        val text = UiStrings.format(key, "N" to groupIdx, language = language)
+        val font = fontsProvider()?.command ?: smallFont()
+        val w = drawPrimitives.measureWidth(font, text) + 20f
+        val h = BOTTOM_CENTER_HINT_H
+        val minX = lastAppliedSafeLeft + UiTokens.SCREEN_MARGIN
+        val centerX = ((lastAppliedSafeLeft + battlefieldRightX) * 0.5f).coerceAtLeast(w * 0.5f + minX)
+        val x = (centerX - w * 0.5f).coerceIn(
+            minX,
+            (battlefieldRightX - w - UiTokens.SCREEN_MARGIN).coerceAtLeast(minX),
+        )
+        val overlapsBar = x < barBounds.x + barBounds.width + 8f
+        val y = if (overlapsBar) {
+            barBounds.y + barBounds.height + 10f
+        } else {
+            barBounds.y + (barBounds.height - h) * 0.5f
+        }
+        val borderColor = when (holdStage) {
             TouchGroupHoldStage.APPEND -> colors.value
             TouchGroupHoldStage.REPLACE -> colors.amber
-            else -> colors.line
+            else -> colors.rust
         }
-        val textColor = when (stage) {
+        val textColor = when (holdStage) {
             TouchGroupHoldStage.REPLACE -> colors.amber
             TouchGroupHoldStage.APPEND -> colors.value
             else -> colors.text
         }
-        drawPrimitives.fillRect(batch, white, x, y, w, h, colors.rail, alpha)
-        drawPrimitives.strokeRect(batch, white, x, y, w, h, borderColor, alpha)
-        drawPrimitives.drawTextLeft(batch, font, text, x + 6f, y + h * 0.5f, textColor, alpha)
+        drawPrimitives.fillRect(batch, white, x, y, w, h, colors.solid, alpha * 0.95f)
+        drawPrimitives.strokeRectInset(batch, white, x, y, w, h, 1.5f, borderColor, alpha)
+        drawPrimitives.drawTextCenter(batch, font, text, x + w * 0.5f, y + h * 0.5f, textColor, alpha)
         batch.packedColor = orig
     }
 
@@ -467,6 +609,7 @@ internal class HudControlGroupBar(
         const val CELL_GAP: Float = 4f
         const val TOUCH_LEFT_WITH_JOYSTICK: Float = 160f
         const val HINT_H: Float = 20f
+        const val BOTTOM_CENTER_HINT_H: Float = 28f
 
     }
 }

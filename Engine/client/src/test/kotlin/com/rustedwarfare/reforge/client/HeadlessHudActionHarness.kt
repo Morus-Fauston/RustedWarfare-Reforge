@@ -289,7 +289,7 @@ private object HeadlessStubApplication : Application {
     override fun removeLifecycleListener(listener: LifecycleListener?) = Unit
 }
 
-private class HeadlessNoOpBatch : Batch {
+internal class HeadlessNoOpBatch : Batch {
     private val colorVal = Color(1f, 1f, 1f, 1f)
     private val proj = Matrix4()
     private val trans = Matrix4()

@@ -15,7 +15,7 @@ internal class MatchLaunchCoordinator(
     private val initialRoot: Path,
     private val initialContent: Boolean,
     private val development: Boolean,
-    private val touchControls: Boolean,
+    private val touchControlsProvider: () -> Boolean,
     private val evidence: ClientEvidence,
     private val visualSettings: VisualAssetSettings?,
     private val visualState: VisualAssetSettingsSession?,
@@ -41,6 +41,8 @@ internal class MatchLaunchCoordinator(
     private val unfocusStageIfReady: () -> Unit,
     private val updateHud: () -> Unit,
 ) {
+    private val touchControls: Boolean get() = touchControlsProvider()
+
     private data class ContentCandidate(val root: Path, val content: ContentPackChoice?)
 
     private val loader = SandboxLoader()
@@ -131,7 +133,7 @@ internal class MatchLaunchCoordinator(
         if (launch.canEdit) {
             val updatedOpts = config.applyToSandboxOptions(
                 launch.configuration.options,
-                allowSandboxDeployment = (config.isFreeSandbox || config.moreRules.developerMode || development) && !touchControls,
+                allowSandboxDeployment = config.isFreeSandbox || config.moreRules.developerMode || development,
             )
             launch.configure(launch.configuration.copy(options = updatedOpts))
             outGameShell.syncBridgeOptions(updatedOpts)
@@ -170,7 +172,7 @@ internal class MatchLaunchCoordinator(
             val opts = launch.configuration.options.copy(
                 mode = SandboxMode.NO_FOG,
                 shareAlliedVision = false,
-                deploymentEnabled = development && !touchControls,
+                deploymentEnabled = development,
                 developerMode = true,
                 nukesEnabled = true,
                 localPlayerId = null,

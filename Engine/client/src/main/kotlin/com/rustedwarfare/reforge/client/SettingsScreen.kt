@@ -59,6 +59,7 @@ class OutGameSlider(
 
     var enabled: Boolean = true
     private var dragging = false
+    private var capturedPointer = -1
     private var lastPreviewSoundMs: Long = Long.MIN_VALUE
     private val glyphLayout = GlyphLayout()
 
@@ -66,23 +67,25 @@ class OutGameSlider(
         touchable = Touchable.enabled
         addListener(object : InputListener() {
             override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-                if (pointer != 0 || !enabled) return false
+                if (capturedPointer != -1 || !enabled) return false
+                capturedPointer = pointer
                 dragging = true
                 updateFromLocalX(x)
                 return true
             }
 
             override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
-                if (pointer == 0 && dragging && enabled) {
+                if (pointer == capturedPointer && dragging && enabled) {
                     updateFromLocalX(x)
                 }
             }
 
             override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
-                if (pointer == 0) {
+                if (pointer == capturedPointer) {
                     val wasDragging = dragging
                     dragging = false
-                    if (wasDragging && enabled) {
+                    capturedPointer = -1
+                    if (wasDragging && enabled && !event.isTouchFocusCancel) {
                         tryPlayPreviewSound()
                     }
                 }
@@ -221,6 +224,10 @@ class SettingsScreen(
     private val onMoveContentPack: (packId: String, delta: Int) -> Unit = { _, _ -> },
     private val onSetContentPackEnabled: (packId: String, enabled: Boolean) -> Unit = { _, _ -> },
     private val onImportContentPackPath: (rawPath: String) -> Unit = {},
+    private val touchControlsProvider: () -> Boolean = { false },
+    private val formFactorProvider: () -> DeviceFormFactor = {
+        if (touchControlsProvider()) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP
+    },
     private val soundSink: UiSoundSink = UiSoundSink.NONE,
     private val clockMillis: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : Group(), AutoCloseable {
@@ -409,7 +416,54 @@ class SettingsScreen(
         soundSink = soundSink,
     )
 
-    // 3b. VIDEO (`血条显示`: 按需 / 始终, ENG-P024-009)
+    // 3b. VIDEO (`局内 HUD 样式` & `小地图位置`, ADR-023 §6)
+    val hudLayoutDensitySegmented = SegmentedControl(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        options = HudLayoutDensity.entries,
+        initialSelected = settingsStore.effective.effectiveHudLayoutDensity(formFactorProvider()),
+        labelOf = { it.localizedLabel() },
+        soundSink = soundSink,
+        onSelected = { density ->
+            val updated = settingsStore.update { it.copy(hudLayoutDensity = density) }
+            onAudioOrControlsChanged(updated)
+        },
+    )
+
+    val minimapDockSegmented = SegmentedControl(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        options = MinimapDockPosition.entries,
+        initialSelected = settingsStore.effective.effectiveMinimapDockPosition(formFactorProvider()),
+        labelOf = { it.localizedLabel() },
+        soundSink = soundSink,
+        onSelected = { dock ->
+            val updated = settingsStore.update { it.copy(minimapDockPosition = dock) }
+            onAudioOrControlsChanged(updated)
+        },
+    )
+
+    // 3b. VIDEO (`屏幕安全区避让`: 关 / 开, 默认关, ADR-023 §6)
+    val displaySafeAreaAvoidanceSegmented = SegmentedControl(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        options = listOf(false, true),
+        initialSelected = settingsStore.effective.displaySafeAreaAvoidance,
+        labelOf = { on -> UiStrings.get(if (on) "common.on" else "common.off") },
+        soundSink = soundSink,
+        onSelected = { on ->
+            val updated = settingsStore.update { it.copy(displaySafeAreaAvoidance = on) }
+            onAudioOrControlsChanged(updated)
+        },
+    )
+
+    // 3c. VIDEO (`血条显示`: 按需 / 始终, ENG-P024-009)
     val healthBarModeSegmented = SegmentedControl(
         skin = skin,
         themeProvider = themeProvider,
@@ -453,6 +507,53 @@ class SettingsScreen(
         soundSink = soundSink,
         onSelected = { mode ->
             val updated = settingsStore.update { it.copy(inputControlMode = mode) }
+            onAudioOrControlsChanged(updated)
+        },
+    )
+
+    val touchPresetSegmented = SegmentedControl(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        options = TouchControlPreset.entries,
+        initialSelected = settingsStore.effective.touchControlPreset,
+        labelOf = { it.localizedLabel() },
+        soundSink = soundSink,
+        onSelected = { preset ->
+            val updated = settingsStore.update { it.withTouchPreset(preset, markChosen = true) }
+            touchSingleDragModeSegmented.setOptionsAndSelection(TouchSingleDragMode.entries, updated.touchSingleFingerDragMode)
+            touchZoomSliderSegmented.setOptionsAndSelection(listOf(false, true), updated.touchZoomSliderEnabled)
+            onAudioOrControlsChanged(updated)
+        },
+    )
+
+    val touchSingleDragModeSegmented = SegmentedControl(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        options = TouchSingleDragMode.entries,
+        initialSelected = settingsStore.effective.touchSingleFingerDragMode,
+        labelOf = { it.localizedLabel() },
+        soundSink = soundSink,
+        onSelected = { dragMode ->
+            val updated = settingsStore.update { it.copy(touchSingleFingerDragMode = dragMode) }
+            onAudioOrControlsChanged(updated)
+        },
+    )
+
+    val touchZoomSliderSegmented = SegmentedControl(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        options = listOf(false, true),
+        initialSelected = settingsStore.effective.touchZoomSliderEnabled,
+        labelOf = { on -> UiStrings.get(if (on) "common.on" else "common.off") },
+        soundSink = soundSink,
+        onSelected = { on ->
+            val updated = settingsStore.update { it.copy(touchZoomSliderEnabled = on) }
             onAudioOrControlsChanged(updated)
         },
     )
@@ -654,6 +755,7 @@ class SettingsScreen(
     private var mainPadX = 26f
     private var mainInnerW = 600f
     private var paneHeaderBottomY = 0f
+    private var currentRowH = 52f
     private val currentRowSpecs = ArrayList<Pair<String, Actor>>()
 
     private val inMatchBackdropActor = object : Actor() {
@@ -710,7 +812,7 @@ class SettingsScreen(
             // Setting rows (`常规 / 音频 / 画面 / 操作`): strictly label + control + 1px hair divider, NO sub-row captions!
             if (currentRowSpecs.isNotEmpty()) {
                 val rowFont = fontsProvider()?.title ?: fontsProvider()?.body ?: fallbackFontProvider()
-                val rowH = 52f
+                val rowH = currentRowH
                 var rowTopY = oy + paneHeaderBottomY
                 currentRowSpecs.forEachIndexed { idx, (labelKey, _) ->
                     val rowBottomY = rowTopY - rowH
@@ -842,9 +944,15 @@ class SettingsScreen(
         panelShell.addActor(sfxVolumeSlider)
         panelShell.addActor(muteSegmented)
         panelShell.addActor(uiScaleSegmented)
+        panelShell.addActor(hudLayoutDensitySegmented)
+        panelShell.addActor(minimapDockSegmented)
+        panelShell.addActor(displaySafeAreaAvoidanceSegmented)
         panelShell.addActor(healthBarModeSegmented)
         panelShell.addActor(showIdleBuilderBadgeSegmented)
         panelShell.addActor(inputControlModeSegmented)
+        panelShell.addActor(touchPresetSegmented)
+        panelShell.addActor(touchSingleDragModeSegmented)
+        panelShell.addActor(touchZoomSliderSegmented)
         panelShell.addActor(touchJoystickSegmented)
         panelShell.addActor(edgeScrollSegmented)
         panelShell.addActor(panSensitivitySlider)
@@ -894,9 +1002,16 @@ class SettingsScreen(
         if (packOptionsModal.isOpen) {
             packOptionsModal.syncSelectionsFromStore()
         }
+        val activeFormFactor = formFactorProvider()
+        hudLayoutDensitySegmented.setOptionsAndSelection(HudLayoutDensity.entries, eff.effectiveHudLayoutDensity(activeFormFactor))
+        minimapDockSegmented.setOptionsAndSelection(MinimapDockPosition.entries, eff.effectiveMinimapDockPosition(activeFormFactor))
+        displaySafeAreaAvoidanceSegmented.setOptionsAndSelection(listOf(false, true), eff.displaySafeAreaAvoidance)
         healthBarModeSegmented.setOptionsAndSelection(HealthBarDisplayMode.entries, eff.healthBarDisplayMode)
         showIdleBuilderBadgeSegmented.setOptionsAndSelection(listOf(false, true), eff.showIdleBuilderBadge)
         inputControlModeSegmented.setOptionsAndSelection(InputControlMode.entries, eff.inputControlMode)
+        touchPresetSegmented.setOptionsAndSelection(TouchControlPreset.entries, eff.touchControlPreset)
+        touchSingleDragModeSegmented.setOptionsAndSelection(TouchSingleDragMode.entries, eff.touchSingleFingerDragMode)
+        touchZoomSliderSegmented.setOptionsAndSelection(listOf(false, true), eff.touchZoomSliderEnabled)
         touchJoystickSegmented.setOptionsAndSelection(listOf(false, true), eff.touchCameraJoystick)
         edgeScrollSegmented.setOptionsAndSelection(listOf(false, true), eff.windowEdgeScroll)
         panSensitivitySlider.setValueSilently(eff.cameraPanSensitivity)
@@ -961,9 +1076,15 @@ class SettingsScreen(
             sfxVolumeSlider,
             muteSegmented,
             uiScaleSegmented,
+            hudLayoutDensitySegmented,
+            minimapDockSegmented,
+            displaySafeAreaAvoidanceSegmented,
             healthBarModeSegmented,
             showIdleBuilderBadgeSegmented,
             inputControlModeSegmented,
+            touchPresetSegmented,
+            touchSingleDragModeSegmented,
+            touchZoomSliderSegmented,
             touchJoystickSegmented,
             edgeScrollSegmented,
             panSensitivitySlider,
@@ -992,19 +1113,31 @@ class SettingsScreen(
             }
             SettingsCategory.VIDEO -> {
                 uiScaleSegmented.isVisible = true
+                hudLayoutDensitySegmented.isVisible = true
+                minimapDockSegmented.isVisible = true
+                displaySafeAreaAvoidanceSegmented.isVisible = true
                 healthBarModeSegmented.isVisible = true
                 showIdleBuilderBadgeSegmented.isVisible = true
                 currentRowSpecs += "settings.uiScale" to uiScaleSegmented
+                currentRowSpecs += "settings.hudDensity" to hudLayoutDensitySegmented
+                currentRowSpecs += "settings.minimapDock" to minimapDockSegmented
+                currentRowSpecs += "settings.displaySafeAreaAvoidance" to displaySafeAreaAvoidanceSegmented
                 currentRowSpecs += "settings.healthBarMode" to healthBarModeSegmented
                 currentRowSpecs += "settings.showIdleBuilderBadge" to showIdleBuilderBadgeSegmented
             }
             SettingsCategory.CONTROLS -> {
                 inputControlModeSegmented.isVisible = true
+                touchPresetSegmented.isVisible = true
+                touchSingleDragModeSegmented.isVisible = true
+                touchZoomSliderSegmented.isVisible = true
                 touchJoystickSegmented.isVisible = true
                 edgeScrollSegmented.isVisible = true
                 panSensitivitySlider.isVisible = true
                 zoomSensitivitySlider.isVisible = true
                 currentRowSpecs += "settings.inputControlMode" to inputControlModeSegmented
+                currentRowSpecs += "settings.touchPreset" to touchPresetSegmented
+                currentRowSpecs += "settings.touchDragMode" to touchSingleDragModeSegmented
+                currentRowSpecs += "settings.touchZoomSlider" to touchZoomSliderSegmented
                 currentRowSpecs += "settings.touchJoystick" to touchJoystickSegmented
                 currentRowSpecs += "settings.edgeScroll" to edgeScrollSegmented
                 currentRowSpecs += "settings.panSensitivity" to panSensitivitySlider
@@ -1064,9 +1197,11 @@ class SettingsScreen(
         paneHeaderBottomY = shH - 54f
 
         if (currentRowSpecs.isNotEmpty()) {
-            val rowH = 52f
+            val availableH = (paneHeaderBottomY - 12f).coerceAtLeast(160f)
+            val rowH = (availableH / currentRowSpecs.size.toFloat()).coerceIn(38f, 52f).roundToInt().toFloat()
+            currentRowH = rowH
             val ctrlW = min(280f, mainInnerW * 0.48f).roundToInt().toFloat()
-            val ctrlH = 32f
+            val ctrlH = min(32f, rowH - 8f)
             var rowTopY = paneHeaderBottomY
             for ((_, ctrl) in currentRowSpecs) {
                 val rowBottomY = rowTopY - rowH
@@ -1126,11 +1261,17 @@ class SettingsScreen(
             }
             SettingsCategory.VIDEO -> {
                 out += DrawnAction("settings-ui-scale", uiScaleSegmented, UiScaleConfirmModal.formatPercent(uiScaleSegmented.selected), enabled = true)
+                out += DrawnAction("settings-hud-density", hudLayoutDensitySegmented, hudLayoutDensitySegmented.selected.localizedLabel(), enabled = true)
+                out += DrawnAction("settings-minimap-dock", minimapDockSegmented, minimapDockSegmented.selected.localizedLabel(), enabled = true)
+                out += DrawnAction("settings-display-safe-area-avoidance", displaySafeAreaAvoidanceSegmented, UiStrings.get(if (displaySafeAreaAvoidanceSegmented.selected) "common.on" else "common.off"), enabled = true)
                 out += DrawnAction("settings-health-bar-mode", healthBarModeSegmented, healthBarModeSegmented.selected.localizedLabel(), enabled = true)
                 out += DrawnAction("settings-show-idle-builder-badge", showIdleBuilderBadgeSegmented, UiStrings.get(if (showIdleBuilderBadgeSegmented.selected) "common.on" else "common.off"), enabled = true)
             }
             SettingsCategory.CONTROLS -> {
                 out += DrawnAction("settings-input-control-mode", inputControlModeSegmented, inputControlModeSegmented.selected.localizedLabel(), enabled = true)
+                out += DrawnAction("settings-touch-preset", touchPresetSegmented, touchPresetSegmented.selected.localizedLabel(), enabled = true)
+                out += DrawnAction("settings-touch-drag-mode", touchSingleDragModeSegmented, touchSingleDragModeSegmented.selected.localizedLabel(), enabled = true)
+                out += DrawnAction("settings-touch-zoom-slider", touchZoomSliderSegmented, UiStrings.get(if (touchZoomSliderSegmented.selected) "common.on" else "common.off"), enabled = true)
                 out += DrawnAction("settings-touch-joystick", touchJoystickSegmented, UiStrings.get(if (touchJoystickSegmented.selected) "common.on" else "common.off"), enabled = true)
                 out += DrawnAction("settings-edge-scroll", edgeScrollSegmented, UiStrings.get(if (edgeScrollSegmented.selected) "common.on" else "common.off"), enabled = true)
                 out += DrawnAction("settings-pan-sensitivity", panSensitivitySlider, String.format(Locale.ROOT, "%.2f×", panSensitivitySlider.value), enabled = true)
@@ -1160,6 +1301,7 @@ class SettingsScreen(
     private inner class NavRowActor(val category: SettingsCategory) : Actor() {
         private var hovered = false
         private var pressed = false
+        private var capturedPointer = -1
 
         init {
             touchable = Touchable.enabled
@@ -1173,16 +1315,18 @@ class SettingsScreen(
                 }
 
                 override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-                    if (pointer != 0) return false
+                    if (capturedPointer != -1) return false
+                    capturedPointer = pointer
                     pressed = true
                     return true
                 }
 
                 override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
-                    if (pointer != 0) return
+                    if (pointer != capturedPointer) return
                     val wasPressed = pressed
                     pressed = false
-                    if (wasPressed && x in 0f..width && y in 0f..height) {
+                    capturedPointer = -1
+                    if (wasPressed && !event.isTouchFocusCancel && x in 0f..width && y in 0f..height) {
                         if (category != currentCategory) {
                             soundSink.play(ClientUiSoundCue.UI_TAB_SWITCH)
                         }

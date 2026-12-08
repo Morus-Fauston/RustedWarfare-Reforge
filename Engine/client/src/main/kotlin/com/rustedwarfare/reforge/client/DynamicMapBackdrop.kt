@@ -14,7 +14,9 @@ import com.rustedwarfare.reforge.core.content.ContentResult
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.Paths
 import java.util.Locale
+import java.util.stream.Collectors
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -37,23 +39,149 @@ enum class MapPickerFilter {
 /**
  * Immutable playable `.tmx` map entry consumed by [MapPickerScreen], Skirmish Lobby, Free Sandbox, and Match Loading card.
  */
-data class MapPickerEntry(
+class MapPickerEntry private constructor(
     val id: String,
     val slug: String,
     val titleKeyOrRaw: String,
     val isTranslationKey: Boolean,
     val tmxPath: Path?,
-    val catalogSceneId: String? = null,
-    val mapDefinition: MapDefinition,
-    val spawnPointsNormalized: List<Pair<Float, Float>>,
-    val thumbnailPath: Path? = null,
-    val explicitMaxPlayers: Int? = null,
+    val catalogSceneId: String?,
+    private val eagerMapDefinition: MapDefinition?,
+    private val mapDefinitionLoader: (() -> MapDefinition)?,
+    private val eagerSpawnPointsNormalized: List<Pair<Float, Float>>?,
+    private val spawnPointsLoader: ((MapDefinition) -> List<Pair<Float, Float>>)?,
+    val thumbnailPath: Path?,
+    val explicitMaxPlayers: Int?,
 ) {
+    constructor(
+        id: String,
+        slug: String,
+        titleKeyOrRaw: String,
+        isTranslationKey: Boolean,
+        tmxPath: Path?,
+        catalogSceneId: String? = null,
+        mapDefinition: MapDefinition,
+        spawnPointsNormalized: List<Pair<Float, Float>>,
+        thumbnailPath: Path? = null,
+        explicitMaxPlayers: Int? = null,
+    ) : this(
+        id = id,
+        slug = slug,
+        titleKeyOrRaw = titleKeyOrRaw,
+        isTranslationKey = isTranslationKey,
+        tmxPath = tmxPath,
+        catalogSceneId = catalogSceneId,
+        eagerMapDefinition = mapDefinition,
+        mapDefinitionLoader = null,
+        eagerSpawnPointsNormalized = spawnPointsNormalized,
+        spawnPointsLoader = null,
+        thumbnailPath = thumbnailPath,
+        explicitMaxPlayers = explicitMaxPlayers,
+    )
+
+    private val lazyMap: MapDefinition by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        eagerMapDefinition ?: checkNotNull(mapDefinitionLoader).invoke()
+    }
+
+    private val lazySpawns: List<Pair<Float, Float>> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        eagerSpawnPointsNormalized ?: checkNotNull(spawnPointsLoader).invoke(lazyMap)
+    }
+
+    val mapDefinition: MapDefinition
+        get() = eagerMapDefinition ?: lazyMap
+
+    val spawnPointsNormalized: List<Pair<Float, Float>>
+        get() = eagerSpawnPointsNormalized ?: lazySpawns
+
     val maxPlayers: Int
         get() = (explicitMaxPlayers ?: spawnPointsNormalized.size).coerceIn(2, 10)
 
     fun localizedTitle(language: UiLanguage = UiStrings.currentLanguage): String =
         if (isTranslationKey) UiStrings.get(titleKeyOrRaw, language) else titleKeyOrRaw
+
+    fun copy(
+        id: String = this.id,
+        slug: String = this.slug,
+        titleKeyOrRaw: String = this.titleKeyOrRaw,
+        isTranslationKey: Boolean = this.isTranslationKey,
+        tmxPath: Path? = this.tmxPath,
+        catalogSceneId: String? = this.catalogSceneId,
+        mapDefinition: MapDefinition? = null,
+        spawnPointsNormalized: List<Pair<Float, Float>>? = null,
+        thumbnailPath: Path? = this.thumbnailPath,
+        explicitMaxPlayers: Int? = this.explicitMaxPlayers,
+    ): MapPickerEntry = MapPickerEntry(
+        id = id,
+        slug = slug,
+        titleKeyOrRaw = titleKeyOrRaw,
+        isTranslationKey = isTranslationKey,
+        tmxPath = tmxPath,
+        catalogSceneId = catalogSceneId,
+        eagerMapDefinition = mapDefinition ?: this.eagerMapDefinition,
+        mapDefinitionLoader = if (mapDefinition != null) null else this.mapDefinitionLoader,
+        eagerSpawnPointsNormalized = spawnPointsNormalized ?: this.eagerSpawnPointsNormalized,
+        spawnPointsLoader = if (spawnPointsNormalized != null) null else this.spawnPointsLoader,
+        thumbnailPath = thumbnailPath,
+        explicitMaxPlayers = explicitMaxPlayers,
+    )
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is MapPickerEntry) return false
+        return id == other.id &&
+            slug == other.slug &&
+            titleKeyOrRaw == other.titleKeyOrRaw &&
+            isTranslationKey == other.isTranslationKey &&
+            tmxPath == other.tmxPath &&
+            catalogSceneId == other.catalogSceneId &&
+            thumbnailPath == other.thumbnailPath &&
+            explicitMaxPlayers == other.explicitMaxPlayers
+    }
+
+    override fun hashCode(): Int {
+        var result = id.hashCode()
+        result = 31 * result + slug.hashCode()
+        result = 31 * result + titleKeyOrRaw.hashCode()
+        result = 31 * result + isTranslationKey.hashCode()
+        result = 31 * result + (tmxPath?.hashCode() ?: 0)
+        result = 31 * result + (catalogSceneId?.hashCode() ?: 0)
+        result = 31 * result + (thumbnailPath?.hashCode() ?: 0)
+        result = 31 * result + (explicitMaxPlayers ?: 0)
+        return result
+    }
+
+    override fun toString(): String =
+        "MapPickerEntry(id='$id', title='$titleKeyOrRaw', maxPlayers=$maxPlayers, tmxPath=$tmxPath)"
+
+    companion object {
+        internal fun lazyTmx(
+            id: String,
+            slug: String,
+            titleKeyOrRaw: String,
+            tmxPath: Path,
+            thumbnailPath: Path?,
+            explicitMaxPlayers: Int,
+            fallbackRoots: List<Path>,
+        ): MapPickerEntry = MapPickerEntry(
+            id = id,
+            slug = slug,
+            titleKeyOrRaw = titleKeyOrRaw,
+            isTranslationKey = false,
+            tmxPath = tmxPath,
+            catalogSceneId = null,
+            eagerMapDefinition = null,
+            mapDefinitionLoader = {
+                when (val res = ContentLoader.loadMap(tmxPath, fallbackRoots)) {
+                    is ContentResult.Success -> res.value
+                    is ContentResult.Failure -> error("Failed to load skirmish map $tmxPath: ${res.error.describe()}")
+                }
+            },
+            eagerSpawnPointsNormalized = null,
+            spawnPointsLoader = { map -> OutGameMapCatalog.extractNormalizedSpawns(map, explicitMaxPlayers) },
+            thumbnailPath = thumbnailPath,
+            explicitMaxPlayers = explicitMaxPlayers,
+        )
+    }
 }
 
 /**
@@ -159,7 +287,7 @@ object OutGameMapCatalog {
         val list = ensureEntries(originalDirectory, userMapsDirectory)
         list.firstOrNull { it.id.equals(norm, ignoreCase = true) || it.slug.equals(norm, ignoreCase = true) }
             ?.let { return it }
-        val asPath = runCatching { Path.of(norm).toAbsolutePath().normalize() }.getOrNull()
+        val asPath = runCatching { Paths.get(norm).toAbsolutePath().normalize() }.getOrNull()
         if (asPath != null) {
             list.firstOrNull { it.tmxPath?.toAbsolutePath()?.normalize() == asPath }?.let { return it }
         }
@@ -295,25 +423,39 @@ object OutGameMapCatalog {
         val tmxFiles = Files.list(dir).use { stream ->
             stream.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".tmx", ignoreCase = true) }
                 .sorted(Comparator.comparing { it.fileName.toString().lowercase(Locale.ROOT) })
-                .toList()
+                .collect(Collectors.toList())
         }
         val out = ArrayList<MapPickerEntry>(tmxFiles.size)
         val usedIds = HashSet<String>()
         for (tmx in tmxFiles) {
             val normPath = tmx.toAbsolutePath().normalize()
-            val loaded = when (val res = ContentLoader.loadMap(normPath, fallbackRoots)) {
-                is ContentResult.Success -> res.value
-                is ContentResult.Failure -> continue
-            }
             val stem = normPath.fileName.toString().removeSuffix(".tmx")
             val meta = parseMapStemMetadata(stem)
-            val spawns = extractNormalizedSpawns(loaded, meta.playerCountHint)
-            val maxP = (meta.playerCountHint ?: spawns.size).coerceIn(2, 10)
             var candidateId = "$idPrefix:${meta.slug}"
             var suffix = 2
             while (!usedIds.add(candidateId)) {
                 candidateId = "$idPrefix:${meta.slug}_${suffix++}"
             }
+            // Fast lazy catalog path for official original skirmish maps with explicit player-count hint in stem:
+            // avoids parsing 48 full TMX tilemaps synchronously on the UI thread at startup (saves ~6-10s on Android).
+            if (idPrefix == "orig" && meta.playerCountHint != null) {
+                out += MapPickerEntry.lazyTmx(
+                    id = candidateId,
+                    slug = meta.slug,
+                    titleKeyOrRaw = meta.cleanTitle,
+                    tmxPath = normPath,
+                    thumbnailPath = resolveSiblingMapThumbnail(normPath),
+                    explicitMaxPlayers = meta.playerCountHint.coerceIn(2, 10),
+                    fallbackRoots = fallbackRoots,
+                )
+                continue
+            }
+            val loaded = when (val res = ContentLoader.loadMap(normPath, fallbackRoots)) {
+                is ContentResult.Success -> res.value
+                is ContentResult.Failure -> continue
+            }
+            val spawns = extractNormalizedSpawns(loaded, meta.playerCountHint)
+            val maxP = (meta.playerCountHint ?: spawns.size).coerceIn(2, 10)
             out += MapPickerEntry(
                 id = candidateId,
                 slug = meta.slug,

@@ -7,7 +7,9 @@ import com.badlogic.gdx.files.FileHandle
 object GdxPlaybackSoundFactory : PlaybackSoundFactory {
     override fun load(sound: PreparedResourceSound): PlaybackSound {
         val backend = checkNotNull(Gdx.audio) { "Audio backend is unavailable" }
-        val loaded = backend.newSound(FileHandle(sound.path.toFile()))
+        val normalized = sound.path.toAbsolutePath().normalize()
+        val handle = Gdx.files?.absolute(normalized.toString()) ?: FileHandle(normalized.toFile())
+        val loaded = backend.newSound(handle)
         return object : PlaybackSound {
             override fun play(volume: Float, pitch: Float): Long = loaded.play(volume, pitch, 0f)
             override fun stop() = loaded.stop()

@@ -32,16 +32,22 @@ class TouchSessionTest {
         }
     }
 
-    @Test fun `touch switches selection and the core rejects foreign move and stop`() {
+    @Test fun `touch inspects enemy and clears on empty tap while the core rejects foreign move and stop`() {
         SandboxSession(ControlledScenario.load(root)).use { session ->
             session.tap(Position(110.0, 110.0))
-            session.tap(Position(510.0, 310.0))
-            val before = session.observation.units
-            session.tap(Position(550.0, 310.0))
+            assertEquals("u1", session.selectedId)
+            // Long-press inspect switches selection to enemy unit u2 for inspection (UI-P006-002 / Spec §5)
+            assertTrue(session.touchLongPressInspect(Position(510.0, 310.0)))
             assertEquals("u2", session.selectedId)
-            assertEquals("not-owner", session.feedback)
+            val before = session.observation.units
+            // Direct core move/stop against foreign unit must still be strictly rejected as not-owner
+            assertEquals("not-owner", assertIs<ActionResult.Rejected>(session.move(Position(550.0, 310.0))).error.code)
             assertEquals(before, session.observation.units)
             assertEquals("not-owner", assertIs<ActionResult.Rejected>(session.stop()).error.code)
+            assertEquals(before, session.observation.units)
+            // Tapping empty ground while only an enemy unit is selected clears selection cleanly
+            session.tap(Position(550.0, 310.0))
+            assertNull(session.selectedId)
             assertEquals(before, session.observation.units)
         }
     }

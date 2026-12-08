@@ -50,8 +50,14 @@ class SandboxGraphics private constructor(
     val minimapWellArea: MapArea get() = minimapRenderer.minimapWellArea
     val minimap: Minimap get() = minimapRenderer.minimap
 
-    fun updateMinimapAspect(screenWidth: Int, screenHeight: Int, stageWidth: Float, stageHeight: Float) =
-        minimapRenderer.updateAspect(screenWidth, screenHeight, stageWidth, stageHeight)
+    fun updateMinimapAspect(
+        screenWidth: Int,
+        screenHeight: Int,
+        stageWidth: Float,
+        stageHeight: Float,
+        minimapDock: MinimapDockPosition = MinimapDockPosition.SIDEBAR_TOP,
+        safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
+    ) = minimapRenderer.updateAspect(screenWidth, screenHeight, stageWidth, stageHeight, minimapDock, safeInsets)
 
     private val scratchRegion = TextureRegion()
     private val batchByOwnerScratch = LinkedHashMap<Int, ArrayList<UnitSceneProjector.ProjectedUnit>>(8)
@@ -641,8 +647,15 @@ class SandboxGraphics private constructor(
     fun drawFlameEffects(shapes: ShapeRenderer, frame: SandboxFrame) =
         overlayRenderer.drawFlameEffects(shapes, frameContext(frame))
 
-    fun drawMinimap(shapes: ShapeRenderer, frame: SandboxFrame, batch: SpriteBatch? = null) =
-        minimapRenderer.drawMinimap(shapes, frame, batch)
+    fun drawMinimap(
+        shapes: ShapeRenderer,
+        frame: SandboxFrame,
+        batch: SpriteBatch? = null,
+        pulseWorld: com.rustedwarfare.reforge.core.sim.Position? = null,
+        pulseProgress: Float = -1f,
+        holdWorld: com.rustedwarfare.reforge.core.sim.Position? = null,
+        holdProgress: Float = -1f,
+    ) = minimapRenderer.drawMinimap(shapes, frame, batch, pulseWorld, pulseProgress, holdWorld, holdProgress)
 
     override fun close() {
         var failure: Exception? = null

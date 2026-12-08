@@ -301,4 +301,57 @@ class SoundPlaybackTest {
             session.consumeSounds(zoomedIn)
         }
     }
+
+    @Test fun gdx_playback_sound_factory_uses_platform_gdx_files_absolute_handle_for_android_audio() {
+        val prevAudio = com.badlogic.gdx.Gdx.audio
+        val prevFiles = com.badlogic.gdx.Gdx.files
+        val sound = resources().sounds.getValue(soundId)
+        val expectedNormalized = sound.path.toAbsolutePath().normalize().toString()
+        val sentinelHandle = object : com.badlogic.gdx.files.FileHandle(sound.path.toFile()) {}
+        var capturedAbsolutePath: String? = null
+        var receivedHandle: com.badlogic.gdx.files.FileHandle? = null
+        val stubSound = java.lang.reflect.Proxy.newProxyInstance(
+            com.badlogic.gdx.audio.Sound::class.java.classLoader,
+            arrayOf(com.badlogic.gdx.audio.Sound::class.java),
+        ) { _, method, _ ->
+            when (method.name) {
+                "play" -> 1L
+                else -> null
+            }
+        } as com.badlogic.gdx.audio.Sound
+        val stubFiles = java.lang.reflect.Proxy.newProxyInstance(
+            com.badlogic.gdx.Files::class.java.classLoader,
+            arrayOf(com.badlogic.gdx.Files::class.java),
+        ) { _, method, args ->
+            if (method.name == "absolute") {
+                capturedAbsolutePath = args?.get(0) as? String
+                sentinelHandle
+            } else {
+                error("Unexpected Files call: ${method.name}")
+            }
+        } as com.badlogic.gdx.Files
+        val stubAudio = java.lang.reflect.Proxy.newProxyInstance(
+            com.badlogic.gdx.Audio::class.java.classLoader,
+            arrayOf(com.badlogic.gdx.Audio::class.java),
+        ) { _, method, args ->
+            if (method.name == "newSound") {
+                receivedHandle = args?.get(0) as? com.badlogic.gdx.files.FileHandle
+                stubSound
+            } else {
+                error("Unexpected Audio call: ${method.name}")
+            }
+        } as com.badlogic.gdx.Audio
+        try {
+            com.badlogic.gdx.Gdx.files = stubFiles
+            com.badlogic.gdx.Gdx.audio = stubAudio
+            GdxPlaybackSoundFactory.load(sound).use { playback ->
+                assertEquals(1L, playback.play(0.5f, 1.0f))
+            }
+            assertEquals(expectedNormalized, capturedAbsolutePath)
+            assertSame(sentinelHandle, receivedHandle, "Android DefaultAndroidAudio.newSound requires the platform FileHandle returned by Gdx.files.absolute(...)")
+        } finally {
+            com.badlogic.gdx.Gdx.audio = prevAudio
+            com.badlogic.gdx.Gdx.files = prevFiles
+        }
+    }
 }

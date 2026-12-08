@@ -177,6 +177,18 @@ internal class SelectionController(
         }
     }
 
+    fun selectUnitById(unitId: String?, mode: SelectionMode = SelectionMode.REPLACE, world: Position? = null) {
+        selectAt(unitId, mode)
+        host.evidence.record("selection") {
+            mapOf(
+                "selectedId" to selectedId,
+                "selectedIds" to selectedIds.sorted(),
+                "selectionRevision" to selectionRevision,
+                "world" to world?.fields(),
+            )
+        }
+    }
+
     fun selectPrimary(unitId: String): Boolean {
         if (!host.isOpen || unitId !in selectedIds) return false
         val changed = selection.setPrimary(unitId)
@@ -504,6 +516,7 @@ internal class SelectionController(
         position: Position,
         selectionOnly: Boolean = false,
         eligible: (UnitObservation) -> Boolean = { true },
+        minWorldRadius: Double = 0.0,
     ): String? = host.observation.units.asSequence()
         .filter { unit ->
             unit.alive && host.scenario.unitDefinitions.getValue(unit.typeId).attachmentModule
@@ -516,7 +529,7 @@ internal class SelectionController(
             unit to (dx * dx + dy * dy)
         }
         .filter { (unit, distance) ->
-            val radius = host.renderResources.units.getValue(unit.typeId).displayRadius
+            val radius = maxOf(host.renderResources.units.getValue(unit.typeId).displayRadius, minWorldRadius)
             distance <= radius * radius
         }
         .sortedWith(compareBy<Pair<UnitObservation, Double>> { it.second }.thenBy { it.first.unitId })
