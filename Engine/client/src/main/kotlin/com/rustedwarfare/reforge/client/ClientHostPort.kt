@@ -38,6 +38,7 @@ internal interface ClientHostPort {
     fun commandIcon(name: String): TextureRegion?
     fun effectiveAudioVolume(): Float
     fun currentUserSettings(): UserSettings = UserSettings()
+    fun updateUserSettings(transform: (UserSettings) -> UserSettings) = Unit
     fun currentSafeInsets(): DisplaySafeInsets = DisplaySafeInsets.ZERO
     fun isTouchCameraJoystickEnabled(activeSession: SandboxSession?): Boolean
 

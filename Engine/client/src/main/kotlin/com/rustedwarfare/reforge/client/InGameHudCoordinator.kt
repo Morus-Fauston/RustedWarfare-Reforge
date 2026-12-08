@@ -222,6 +222,7 @@ internal class InGameHudCoordinator(
         userSettings: UserSettings = UserSettings(),
         deviceFormFactor: DeviceFormFactor = if (touchControls) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP,
         safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
+        minimapColorToggleActor: Actor? = null,
     ) {
         cameraJoystickArea.isVisible = joystickActive
         cameraJoystickArea.setPosition(
@@ -704,6 +705,7 @@ internal class InGameHudCoordinator(
             settingsActor = settingsActor,
             touchLeftControls = touchLeftControls,
             touchPlacementBar = touchPlacementBar,
+            minimapColorToggleActor = minimapColorToggleActor,
         )
     }
 
@@ -745,6 +747,7 @@ internal class InGameHudCoordinator(
         settingsActor: Actor?,
         touchLeftControls: Actor? = null,
         touchPlacementBar: Actor? = null,
+        minimapColorToggleActor: Actor? = null,
     ) = syncZOrderActors(
         stage = stage,
         hasSession = current != null,
@@ -770,6 +773,7 @@ internal class InGameHudCoordinator(
         settingsActor = settingsActor,
         touchLeftControls = touchLeftControls,
         touchPlacementBar = touchPlacementBar,
+        minimapColorToggleActor = minimapColorToggleActor,
     )
 
     internal fun syncZOrderActors(
@@ -797,6 +801,7 @@ internal class InGameHudCoordinator(
         settingsActor: Actor?,
         touchLeftControls: Actor? = null,
         touchPlacementBar: Actor? = null,
+        minimapColorToggleActor: Actor? = null,
     ) {
         if (!hasSession) {
             lastZOrderKey = null
@@ -832,6 +837,7 @@ internal class InGameHudCoordinator(
             consider(hudOverlay)
             consider(cameraJoystickArea)
             consider(minimapActor)
+            minimapColorToggleActor?.let(::consider)
             consider(hudDebugOverlay)
             consider(hudGroupBar)
             consider(messageFeedOverlay)
@@ -851,10 +857,16 @@ internal class InGameHudCoordinator(
             bringAbove(hudOverlay, maxInGameZIndexExcluding(hudOverlay))
         } else if (simPaused) {
             val z = bringAbove(hudOverlay, maxInGameZIndexExcluding(hudOverlay))
-            bringAbove(minimapActor, z)
+            val mz = bringAbove(minimapActor, z)
+            if (minimapColorToggleActor != null && minimapColorToggleActor.isVisible) {
+                bringAbove(minimapColorToggleActor, mz)
+            }
         } else {
             var z = hudOverlay.zIndex
             z = bringAbove(minimapActor, z)
+            if (minimapColorToggleActor != null && minimapColorToggleActor.isVisible) {
+                z = bringAbove(minimapColorToggleActor, z)
+            }
             if (debugOpen) z = bringAbove(hudDebugOverlay, z)
             z = bringAbove(hudGroupBar, z)
             if (touchLeftControls != null && touchLeftControls.isVisible) {

@@ -182,7 +182,14 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
             ) {
                 (screen.minimapTouchHoldElapsed / InGameMatchScreen.MINIMAP_LONG_PRESS_SEC).coerceIn(0f, 1f)
             } else -1f
-            g.drawMinimap(
+            val linePreviewItems = screen.mapInput.touchLinePlacementPreview?.items.orEmpty()
+            val singlePreviewForRender = if (linePreviewItems.size > 1) null else screen.mapInput.constructionPreview
+            val strategicProjections = BattlefieldTacticalOverlayRenderer.collectMinimapStrategicProjections(current, singlePreviewForRender)
+            val effectiveViewerId = when {
+                !current.isAllAiSpectator -> current.localPlayerId
+                else -> current.spectatorViewPlayerId
+            }
+            g.drawMinimapEnhanced(
                 shapes = shapes,
                 frame = current.frame,
                 batch = batch,
@@ -190,6 +197,10 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
                 pulseProgress = pulseProgress,
                 holdWorld = if (holdProgress > 0f) screen.minimapTouchPressWorld else null,
                 holdProgress = holdProgress,
+                colorMode = settings.minimapColorMode,
+                viewerPlayerId = effectiveViewerId,
+                isAlliedProvider = { pid -> current.isAlliedPlayer(pid) },
+                strategicProjections = strategicProjections,
             )
             if (profilingMatchFrame) screen.hotspotProfiler.addClientStageNanos(HotspotStage.RENDER_MINIMAP, System.nanoTime() - miniStart)
             if (screen.cameraJoystickActive(paused)) drawCameraJoystick(shapes)

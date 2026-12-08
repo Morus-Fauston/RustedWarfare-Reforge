@@ -242,6 +242,9 @@ class BootstrapScreen(
         override fun commandIcon(name: String): com.badlogic.gdx.graphics.g2d.TextureRegion? = themeController.commandIcons?.icon(name)
         override fun effectiveAudioVolume(): Float = effectiveAudioVolumeMultiplier()
         override fun currentUserSettings(): UserSettings = effectiveSettingsStore.effective
+        override fun updateUserSettings(transform: (UserSettings) -> UserSettings) {
+            effectiveSettingsStore.update(transform)
+        }
         override fun currentSafeInsets(): DisplaySafeInsets = this@BootstrapScreen.displaySafeInsets
         override fun isTouchCameraJoystickEnabled(activeSession: SandboxSession?): Boolean =
             effectiveTouchControls && (

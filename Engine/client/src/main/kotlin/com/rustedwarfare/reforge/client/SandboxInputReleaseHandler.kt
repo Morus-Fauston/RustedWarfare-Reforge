@@ -167,10 +167,29 @@ internal class SandboxInputReleaseHandler(
         val worldNow = map?.let { it.toWorld(ui.x, ui.y) ?: it.clippedWorld(ui.x, ui.y) } ?: press.worldCurrent
         press.worldCurrent = worldNow
         if (press.dragged) {
-            // Alt + Right-Drag: batch-cancel own pending blueprints inside rectangle in ANY state (never affects completed buildings)
+            // Alt + Right-Drag: prioritize cancelling pending blueprints inside rectangle; if none hit
+            // (or explicitly in R rebuild mode with no blueprint hit), erase stale own destroyed building records.
             val areaMin = Position(minOf(press.worldStart.x, worldNow.x), minOf(press.worldStart.y, worldNow.y))
             val areaMax = Position(maxOf(press.worldStart.x, worldNow.x), maxOf(press.worldStart.y, worldNow.y))
-            val res = current.cancelBlueprints(areaMin = areaMin, areaMax = areaMax)
+            val hasHitBlueprint = current.observation.constructionBlueprints.any { bp ->
+                bp.ownerPlayerId == current.localPlayerId &&
+                    bp.position.x in areaMin.x..areaMax.x &&
+                    bp.position.y in areaMin.y..areaMax.y
+            }
+            val res = if (hasHitBlueprint) {
+                current.cancelBlueprints(areaMin = areaMin, areaMax = areaMax)
+            } else {
+                val hasHitRuin = current.observation.destroyedBuildings.any { r ->
+                    r.ownerPlayerId == current.localPlayerId &&
+                        r.position.x in areaMin.x..areaMax.x &&
+                        r.position.y in areaMin.y..areaMax.y
+                }
+                if (hasHitRuin) {
+                    current.eraseDestroyedRecords(areaMin = areaMin, areaMax = areaMax)
+                } else {
+                    current.cancelBlueprints(areaMin = areaMin, areaMax = areaMax)
+                }
+            }
             if (res is ActionResult.Accepted) input.onAudioCue(ClientUiSoundCue.UI_QUEUE_REMOVE)
         } else {
             val allowSingleClickCancel = press.stateAtPress is TargetSelectionState.Construction ||
@@ -185,20 +204,26 @@ internal class SandboxInputReleaseHandler(
                 val res = current.cancelBlueprints(blueprintIds = setOf(hitBp.blueprintId))
                 if (res is ActionResult.Accepted) input.onAudioCue(ClientUiSoundCue.UI_QUEUE_REMOVE)
             } else {
-                // Preserve Alt+Right-Click cohort formation escort when combat units are selected.
-                press.commandFallback?.let { fb ->
-                    if (input.canTargetAt(screenX, screenY) && current === fb.session && current.isOpen &&
-                        current.selectionRevision == fb.revision && current.selectedIds == fb.members &&
-                        input.modeRevision == fb.modeRevision && current.commandTargetAt(worldNow) == fb.targetId
-                    ) {
-                        val targetUnit = fb.targetId?.let { tid -> current.observation.units.firstOrNull { it.unitId == tid } }
-                        val isEnemyTarget = targetUnit != null && targetUnit.ownerPlayerId != current.localPlayerId
-                        val res = current.command(worldNow, fb.append, cohortEscort = true)
-                        val accepted = current.lastCommandBatch?.accepted ?: if (res is ActionResult.Accepted) 1 else 0
-                        if (accepted > 0) {
-                            if (isEnemyTarget) input.notifyOrderAttackCue() else input.onAudioCue(ClientUiSoundCue.ORDER_MOVE)
-                        } else if (fb.members.isNotEmpty()) {
-                            input.onAudioCue(ClientUiSoundCue.UI_ERROR)
+                val hitRuin = if (allowSingleClickCancel) current.destroyedRuinAt(worldNow) else null
+                if (hitRuin != null) {
+                    val res = current.eraseDestroyedRecords(recordIds = setOf(hitRuin.recordId))
+                    if (res is ActionResult.Accepted) input.onAudioCue(ClientUiSoundCue.UI_QUEUE_REMOVE)
+                } else {
+                    // Preserve Alt+Right-Click cohort formation escort when combat units are selected.
+                    press.commandFallback?.let { fb ->
+                        if (input.canTargetAt(screenX, screenY) && current === fb.session && current.isOpen &&
+                            current.selectionRevision == fb.revision && current.selectedIds == fb.members &&
+                            input.modeRevision == fb.modeRevision && current.commandTargetAt(worldNow) == fb.targetId
+                        ) {
+                            val targetUnit = fb.targetId?.let { tid -> current.observation.units.firstOrNull { it.unitId == tid } }
+                            val isEnemyTarget = targetUnit != null && targetUnit.ownerPlayerId != current.localPlayerId
+                            val res = current.command(worldNow, fb.append, cohortEscort = true)
+                            val accepted = current.lastCommandBatch?.accepted ?: if (res is ActionResult.Accepted) 1 else 0
+                            if (accepted > 0) {
+                                if (isEnemyTarget) input.notifyOrderAttackCue() else input.onAudioCue(ClientUiSoundCue.ORDER_MOVE)
+                            } else if (fb.members.isNotEmpty()) {
+                                input.onAudioCue(ClientUiSoundCue.UI_ERROR)
+                            }
                         }
                     }
                 }

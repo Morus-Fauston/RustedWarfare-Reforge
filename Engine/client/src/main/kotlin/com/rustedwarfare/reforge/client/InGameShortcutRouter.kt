@@ -52,6 +52,8 @@ internal interface InGameShortcutHost {
     fun hasActiveShellModal(): Boolean
     fun closeShellModal()
     fun closeInMatchSettings()
+    fun toggleMinimapColorMode() = Unit
+    fun jumpToRecentAlert(): Boolean = false
     fun notifyHudDirty()
 }
 
@@ -62,6 +64,10 @@ internal interface InGameShortcutHost {
  */
 internal class InGameShortcutRouter(
     internal val host: InGameShortcutHost,
+    private val altPressedProvider: () -> Boolean = {
+        Gdx.input != null &&
+            (Gdx.input.isKeyPressed(Input.Keys.ALT_LEFT) || Gdx.input.isKeyPressed(Input.Keys.ALT_RIGHT))
+    },
 ) {
     private var f3Held = false
     private var f3ComboUsed = false
@@ -211,6 +217,13 @@ internal class InGameShortcutRouter(
                 ) {
                     if (keycode == Input.Keys.SPACE && host.session?.isMatchFinished != true) {
                         host.togglePauseInternal(gen)
+                        return true
+                    }
+                    if (keycode == Input.Keys.BACKSPACE) {
+                        if (host.jumpToRecentAlert()) return true
+                    }
+                    if (altPressedProvider() && keycode == Input.Keys.F) {
+                        host.toggleMinimapColorMode()
                         return true
                     }
                     if ((keycode == Input.Keys.T || keycode == Input.Keys.ENTER) && !host.messageStreamState.historyOpen) {

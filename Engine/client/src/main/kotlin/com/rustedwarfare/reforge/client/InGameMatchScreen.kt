@@ -122,6 +122,7 @@ internal class InGameMatchScreen(
     internal var minimapTouchLongPressFired: Boolean = false
     internal var minimapPulseWorld: Position? = null
     internal var minimapPulseElapsed: Float = -1f
+    internal var cancelMinimapColorTogglePress: () -> Unit = {}
 
     internal fun resetMinimapTouchState() {
         minimapCapturedPointer = -1
@@ -178,6 +179,7 @@ internal class InGameMatchScreen(
     internal fun clearTouchPreviewIfReady() {
         touchOwnership.clearAll()
         resetMinimapTouchState()
+        cancelMinimapColorTogglePress()
         clearCameraJoystick("touch-mode-change", host.activeGeneration)
         if (actorsInitialized) {
             hudActionPanel.cancelActivePresses(clearPreview = true)
@@ -228,6 +230,7 @@ internal class InGameMatchScreen(
             override fun clearAllTouchOwnershipOnSystemCancel(generation: Long) {
                 this@InGameMatchScreen.touchOwnership.clearAll()
                 this@InGameMatchScreen.resetMinimapTouchState()
+                this@InGameMatchScreen.cancelMinimapColorTogglePress()
                 if (this@InGameMatchScreen.actorsInitialized) {
                     this@InGameMatchScreen.hudGroupBar.cancelHold()
                     this@InGameMatchScreen.hudActionPanel.cancelActivePresses(clearPreview = false)
@@ -262,6 +265,8 @@ internal class InGameMatchScreen(
             override fun hasActiveShellModal(): Boolean = host.hasActiveShellModal()
             override fun closeShellModal() = host.closeShellModal()
             override fun closeInMatchSettings() = host.closeInMatchSettings()
+            override fun toggleMinimapColorMode() = this@InGameMatchScreen.toggleMinimapColorMode()
+            override fun jumpToRecentAlert(): Boolean = this@InGameMatchScreen.jumpToRecentAlert()
             override fun notifyHudDirty() = host.notifyHudStateMutated()
         },
     )
@@ -298,6 +303,8 @@ internal class InGameMatchScreen(
     lateinit var settlementOverlay: MatchSettlementOverlay
         internal set
     lateinit var minimapActor: Actor
+        internal set
+    lateinit var minimapColorToggleActor: Actor
         internal set
     lateinit var cameraJoystickArea: Actor
         internal set
@@ -574,6 +581,11 @@ internal class InGameMatchScreen(
                 syncMinimapDock(g)
             }
         }
+        minimapColorToggleActor.isVisible = session != null && !inMatchSettingsOpen && !hudMenuOpen &&
+            !settlementOverlay.blocksBattlefieldInput
+        if (minimapColorToggleActor.isVisible) {
+            graphics?.let { syncMinimapActorBounds(it) }
+        }
         hudCoordinator.updateHud(
             stage = stage,
             stageWidth = stageWidth,
@@ -612,7 +624,30 @@ internal class InGameMatchScreen(
             userSettings = userSettingsProvider(),
             deviceFormFactor = host.deviceFormFactor,
             safeInsets = host.currentSafeInsets(),
+            minimapColorToggleActor = minimapColorToggleActor,
         )
+    }
+
+    internal fun toggleMinimapColorMode() {
+        var nextMode = userSettingsProvider().minimapColorMode.toggled()
+        host.updateUserSettings { cur ->
+            nextMode = cur.minimapColorMode.toggled()
+            cur.copy(minimapColorMode = nextMode)
+        }
+        hudEvents.pushInfo(nextMode.localizedLabel())
+        uiAudio.play(ClientUiSoundCue.UI_CLICK)
+        onHudDirty()
+    }
+
+    internal fun jumpToRecentAlert(): Boolean {
+        val target = messageStreamState.nextAlertJumpPosition() ?: return false
+        val map = graphics?.projection ?: return false
+        takeOverCamera("alert-jump")
+        map.centerBattlefieldOn(target)
+        triggerMinimapPulse(target)
+        uiAudio.play(ClientUiSoundCue.UI_CLICK)
+        onHudDirty()
+        return true
     }
 
     fun drawnActions(paused: Boolean): List<DrawnAction> = lifecycleController.drawnActions(paused)
@@ -745,6 +780,7 @@ internal class InGameMatchScreen(
     fun cancelInput(generation: Long = 0L) {
         touchOwnership.clearAll()
         resetMinimapTouchState()
+        cancelMinimapColorTogglePress()
         clearCameraJoystick("input-cancel", generation)
         shortcutRouter.resetKeyState()
         if (actorsInitialized) {
@@ -823,6 +859,11 @@ internal class InGameMatchScreen(
         if (!actorsInitialized) return
         val area = g.minimap.area
         minimapActor.setBounds(area.left.toFloat(), area.bottom.toFloat(), area.width.toFloat(), area.height.toFloat())
+        val btnSize = if (touchControls) 30f else 22f
+        val well = g.minimapWellArea
+        val bx = (well.left + well.width).toFloat() - btnSize - 4f
+        val by = well.bottom.toFloat() + 4f
+        minimapColorToggleActor.setBounds(bx, by, btnSize, btnSize)
     }
 
     internal fun battlefieldAt(screenX: Int, screenY: Int): Boolean =

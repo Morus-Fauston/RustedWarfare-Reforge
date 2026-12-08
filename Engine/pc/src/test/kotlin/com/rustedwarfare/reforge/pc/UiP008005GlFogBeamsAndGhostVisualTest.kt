@@ -61,7 +61,7 @@ class UiP008005GlFogBeamsAndGhostVisualTest {
 
     @Test
     fun realGlDualModeFogThreeColorBeamsAndGhostVisualCapture() {
-        assertEquals("v0.8.58", ReforgeVersion.DISPLAY_VERSION)
+        assertEquals("v0.8.59", ReforgeVersion.DISPLAY_VERSION)
         val captureDir = (System.getProperty("ui.p008.005.capture.dir") ?: System.getenv("UI_P008_005_CAPTURE_DIR"))
             ?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
         val winW = 1280

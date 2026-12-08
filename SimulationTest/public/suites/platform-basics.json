@@ -98,7 +98,8 @@
       "com.rustedwarfare.reforge.client.UiP006005GroupsMinimapScrollBackAndTokensTest",
       "com.rustedwarfare.reforge.client.UiThemeAndOverlayTest",
       "com.rustedwarfare.reforge.client.ClientMonolithLineCountGuardTest",
-      "com.rustedwarfare.reforge.client.UiP008005FogBeamAndGhostClientTest"
+      "com.rustedwarfare.reforge.client.UiP008005FogBeamAndGhostClientTest",
+      "com.rustedwarfare.reforge.client.UiP008006RangeMinimapAlertAndPreviewTest"
     ],
     "pc": [
       "com.rustedwarfare.reforge.pc.VisualAssetPreparationTest",

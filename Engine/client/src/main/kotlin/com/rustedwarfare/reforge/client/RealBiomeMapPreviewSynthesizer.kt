@@ -231,23 +231,33 @@ object RealBiomeMapPreviewSynthesizer {
             }
         }
 
-        // High-readability golden mineral pool markers (crisp dark border + bright gold core + highlight)
-        val markerHalf = (min(outW, outH) / 52).coerceIn(2, 6)
+        // Compact golden mineral pool markers (~60% of legacy size: 1px dark outline, min 4x4 px >= 3x3 px, shine only when half >= 2)
+        val markerHalf = computeResourcePoolMarkerHalf(outW, outH)
+        val sz = markerHalf * 2
         for (row in 0 until mapH) {
             for (col in 0 until mapW) {
                 if (!map.isResourcePool(col, row)) continue
                 val cx = (((col + 0.5f) / mapW.toFloat()) * outW.toFloat()).roundToInt()
                 val cy = (((row + 0.5f) / mapH.toFloat()) * outH.toFloat()).roundToInt()
-                val sz = markerHalf * 2
                 fillRect(outBuf, outW, outH, cx - markerHalf - 1, cy - markerHalf - 1, sz + 2, sz + 2, ORE_BORDER_RGBA)
                 fillRect(outBuf, outW, outH, cx - markerHalf, cy - markerHalf, sz, sz, ORE_FILL_RGBA)
-                val shine = (markerHalf / 2).coerceAtLeast(1)
-                fillRect(outBuf, outW, outH, cx - markerHalf + 1, cy - markerHalf + 1, shine, shine, ORE_SHINE_RGBA)
+                if (markerHalf >= 2) {
+                    val shine = (markerHalf / 2).coerceAtLeast(1)
+                    fillRect(outBuf, outW, outH, cx - markerHalf + 1, cy - markerHalf + 1, shine, shine, ORE_SHINE_RGBA)
+                }
             }
         }
 
         return SynthesizedPreviewBuffer(outW, outH, outBuf, usedTilesetSampling = true)
     }
+
+    /**
+     * Computes the inner half-size (in preview pixels) for golden resource pool markers, scaled
+     * down to ~60% of the legacy `(minEdge / 52).coerceIn(2, 6)` footprint while guaranteeing
+     * `>= 3x3` px readability (including 1px dark border -> `>= 4x4` px) on small map cards.
+     */
+    internal fun computeResourcePoolMarkerHalf(outW: Int, outH: Int): Int =
+        (min(outW, outH) / 86).coerceIn(1, 3)
 
     /** Synthesizes a LibGDX [Pixmap] with exact map aspect ratio; caller owns disposal. */
     fun renderPreviewPixmap(

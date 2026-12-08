@@ -464,6 +464,107 @@ internal object BattlefieldTacticalOverlayRenderer {
         }
     }
 
+    internal fun collectMinimapStrategicProjections(
+        session: SandboxSession,
+        constructionPreview: ConstructionPreview?,
+    ): List<MinimapStrategicProjection> {
+        val out = ArrayList<MinimapStrategicProjection>(4)
+        val tileWidth = session.observation.tileWidth.coerceAtLeast(1)
+        if (constructionPreview != null) {
+            val def = session.unitDefinitionForView(constructionPreview.typeId)
+            if (def != null) {
+                out.addAll(
+                    TacticalRangeClassifier.strategicMinimapProjections(
+                        def = def,
+                        center = constructionPreview.position,
+                        tileWidth = tileWidth,
+                        isPlacementPreview = true,
+                    ),
+                )
+            }
+        }
+        val selectedSet = session.selectedIds
+        if (selectedSet.isNotEmpty()) {
+            val unitsById = session.frame.unitsById
+            val selectedUnits = ArrayList<UnitObservation>(selectedSet.size)
+            for (selId in selectedSet) {
+                val u = unitsById[selId]
+                if (u != null && u.alive) selectedUnits.add(u)
+            }
+            val rangeUnits = filterRangeCircleUnits(selectedUnits, session.selectedId)
+            for (i in 0 until rangeUnits.size) {
+                val unit = rangeUnits[i]
+                val def = session.unitDefinitionForView(unit.typeId) ?: continue
+                out.addAll(
+                    TacticalRangeClassifier.strategicMinimapProjections(
+                        def = def,
+                        center = unit.position,
+                        tileWidth = tileWidth,
+                        isPlacementPreview = false,
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    private fun applySemanticRingColor(
+        shapes: ShapeRenderer,
+        kind: SemanticRangeKind,
+        alpha: Float,
+        blockedPreview: Boolean,
+        isOwnUnit: Boolean,
+        colors: UiThemeColors,
+    ) {
+        if (blockedPreview && kind != SemanticRangeKind.SIGHT_RECON) {
+            shapes.setColor(colors.foe.r, colors.foe.g, colors.foe.b, alpha)
+            return
+        }
+        if (!isOwnUnit && kind != SemanticRangeKind.SIGHT_RECON) {
+            shapes.setColor(colors.foe.r, colors.foe.g, colors.foe.b, alpha)
+            return
+        }
+        when (kind) {
+            SemanticRangeKind.GROUND_GENERAL -> shapes.setColor(0.95f, 0.84f, 0.56f, alpha)
+            SemanticRangeKind.AIR_ONLY -> shapes.setColor(0.30f, 0.82f, 1.00f, alpha)
+            SemanticRangeKind.SEA_ASW_ONLY -> shapes.setColor(0.28f, 0.54f, 0.98f, alpha)
+            SemanticRangeKind.SIGHT_RECON -> shapes.setColor(0.84f, 0.89f, 0.94f, alpha * 0.62f)
+            SemanticRangeKind.REPAIR_SUPPORT -> shapes.setColor(0.42f, 0.88f, 0.96f, alpha)
+        }
+    }
+
+    private fun drawSemanticRingList(
+        shapes: ShapeRenderer,
+        cx: Float,
+        cy: Float,
+        scale: Double,
+        rings: List<SemanticRangeRing>,
+        alpha: Float,
+        blockedPreview: Boolean,
+        isOwnUnit: Boolean,
+        colors: UiThemeColors,
+        segments: Int,
+    ) {
+        for (i in 0 until rings.size) {
+            val ring = rings[i]
+            val maxPx = (ring.maxRadiusWorld * scale).toFloat()
+            if (maxPx <= 1f) continue
+            applySemanticRingColor(shapes, ring.kind, alpha, blockedPreview, isOwnUnit, colors)
+            if (ring.dashed) {
+                drawDashedCircle(shapes, cx, cy, maxPx, 7f, 6f, twoSegmentArc = false)
+            } else {
+                shapes.circle(cx, cy, maxPx, segments)
+            }
+            if (ring.minRadiusWorld > 0.0) {
+                val minPx = (ring.minRadiusWorld * scale).toFloat()
+                if (minPx > 1f) {
+                    shapes.setColor(colors.amber.r, colors.amber.g, colors.amber.b, alpha * 0.82f)
+                    drawDashedCircle(shapes, cx, cy, minPx, 7f, 5f, twoSegmentArc = false)
+                }
+            }
+        }
+    }
+
     private fun drawConstructionPreviewRangeCircle(
         shapes: ShapeRenderer,
         session: SandboxSession,
@@ -472,17 +573,35 @@ internal object BattlefieldTacticalOverlayRenderer {
         colors: UiThemeColors,
     ) {
         if (constructionPreview == null) return
-        val rangePair = session.typeAttackOrRepairRange(constructionPreview.typeId) ?: return
-        if (rangePair.second <= 0.0) return
+        val def = session.unitDefinitionForView(constructionPreview.typeId)
+        val repairFallback = session.typeAttackOrRepairRange(constructionPreview.typeId)?.second
+        val rings = if (def != null) {
+            TacticalRangeClassifier.classifyRings(
+                def = def,
+                tileWidth = session.observation.tileWidth,
+                isPlacementPreview = true,
+                repairRangeWorld = repairFallback,
+            )
+        } else {
+            val pair = session.typeAttackOrRepairRange(constructionPreview.typeId) ?: return
+            if (pair.second <= 0.0) return
+            listOf(SemanticRangeRing(SemanticRangeKind.GROUND_GENERAL, pair.second, minRadiusWorld = pair.first))
+        }
+        if (rings.isEmpty()) return
         val cx = projection.x(constructionPreview.position.x)
         val cy = projection.y(constructionPreview.position.y)
-        val ringCol = if (constructionPreview.state == PlacementState.BLOCKED) colors.foe else colors.rust
-        shapes.setColor(ringCol.r, ringCol.g, ringCol.b, 0.78f)
-        shapes.circle(cx, cy, (rangePair.second * projection.scale).toFloat(), 112)
-        if (rangePair.first > 0.0) {
-            shapes.setColor(colors.amber.r, colors.amber.g, colors.amber.b, 0.62f)
-            drawDashedCircle(shapes, cx, cy, (rangePair.first * projection.scale).toFloat(), 8f, 6f, twoSegmentArc = false)
-        }
+        drawSemanticRingList(
+            shapes = shapes,
+            cx = cx,
+            cy = cy,
+            scale = projection.scale,
+            rings = rings,
+            alpha = 0.76f,
+            blockedPreview = constructionPreview.state == PlacementState.BLOCKED,
+            isOwnUnit = true,
+            colors = colors,
+            segments = 112,
+        )
     }
 
     private fun drawSelectedUnitsRangeCircles(
@@ -495,22 +614,41 @@ internal object BattlefieldTacticalOverlayRenderer {
         colors: UiThemeColors,
     ) {
         val rangeUnits = filterRangeCircleUnits(selectedUnits, primaryId)
+        val tileWidth = session.observation.tileWidth
         for (ri in 0 until rangeUnits.size) {
             val unit = rangeUnits[ri]
-            val rangePair = session.unitAttackRange(unit) ?: continue
-            if (rangePair.second <= 0.0) continue
+            val def = session.unitDefinitionForView(unit.typeId)
+            val fallbackPair = session.unitAttackRange(unit)
+            val rings = if (def != null) {
+                TacticalRangeClassifier.classifyRings(
+                    def = def,
+                    tileWidth = tileWidth,
+                    isPlacementPreview = false,
+                    repairRangeWorld = if (def.canAttackUnits) null else fallbackPair?.second,
+                )
+            } else if (fallbackPair != null && fallbackPair.second > 0.0) {
+                listOf(SemanticRangeRing(SemanticRangeKind.GROUND_GENERAL, fallbackPair.second, minRadiusWorld = fallbackPair.first))
+            } else {
+                emptyList()
+            }
+            if (rings.isEmpty()) continue
             val isPrimary = unit.unitId == primaryId || rangeUnits.size == 1
             val isOwn = unit.ownerPlayerId == viewerPlayerId
-            val baseCol = if (isOwn) colors.value else colors.foe
-            val ringAlpha = if (isPrimary) 0.56f else 0.28f
+            val ringAlpha = if (isPrimary) 0.58f else 0.30f
             val ux = projection.x(unit.position.x)
             val uy = projection.y(unit.position.y)
-            shapes.setColor(baseCol.r, baseCol.g, baseCol.b, ringAlpha)
-            shapes.circle(ux, uy, (rangePair.second * projection.scale).toFloat(), 96)
-            if (rangePair.first > 0.0) {
-                shapes.setColor(colors.amber.r, colors.amber.g, colors.amber.b, ringAlpha * 0.85f)
-                drawDashedCircle(shapes, ux, uy, (rangePair.first * projection.scale).toFloat(), 7f, 5f, twoSegmentArc = false)
-            }
+            drawSemanticRingList(
+                shapes = shapes,
+                cx = ux,
+                cy = uy,
+                scale = projection.scale,
+                rings = rings,
+                alpha = ringAlpha,
+                blockedPreview = false,
+                isOwnUnit = isOwn,
+                colors = colors,
+                segments = 96,
+            )
         }
     }
 

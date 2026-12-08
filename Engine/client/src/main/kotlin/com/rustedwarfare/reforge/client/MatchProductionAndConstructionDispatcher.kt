@@ -8,6 +8,7 @@ import com.rustedwarfare.reforge.core.sim.CancelConstructionAction
 import com.rustedwarfare.reforge.core.sim.CancelProductionAction
 import com.rustedwarfare.reforge.core.sim.CancelUpgradeAction
 import com.rustedwarfare.reforge.core.sim.ConstructionPreviewState
+import com.rustedwarfare.reforge.core.sim.EraseDestroyedRecordAction
 import com.rustedwarfare.reforge.core.sim.ExpediteBlueprintAction
 import com.rustedwarfare.reforge.core.sim.PlaceBlueprintAction
 import com.rustedwarfare.reforge.core.sim.Position
@@ -392,6 +393,25 @@ internal class MatchProductionAndConstructionDispatcher(
                 areaMin = areaMin,
                 areaMax = areaMax,
                 forceBaseTier = forceBaseTier,
+                world = host.world,
+            ),
+        )
+    }
+
+    fun eraseDestroyedRecords(
+        recordIds: Set<String> = emptySet(),
+        areaMin: Position? = null,
+        areaMax: Position? = null,
+    ): ActionResult? {
+        if (!host.isOpen) return null
+        if (recordIds.isEmpty() && (areaMin == null || areaMax == null)) return null
+        return host.submitAction(
+            EraseDestroyedRecordAction(
+                actionId = host.nextActionId(),
+                actorPlayerId = host.localPlayerId,
+                recordIds = recordIds,
+                areaMin = areaMin,
+                areaMax = areaMax,
                 world = host.world,
             ),
         )

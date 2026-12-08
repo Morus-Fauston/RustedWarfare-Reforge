@@ -246,6 +246,12 @@ internal class MatchOrderDispatcher(
         forceBaseTier: Boolean = false,
     ): ActionResult? = productionAndConstruction.rebuildDestroyed(recordIds, areaMin, areaMax, forceBaseTier)
 
+    fun eraseDestroyedRecords(
+        recordIds: Set<String> = emptySet(),
+        areaMin: Position? = null,
+        areaMax: Position? = null,
+    ): ActionResult? = productionAndConstruction.eraseDestroyedRecords(recordIds, areaMin, areaMax)
+
     /**
      * Three-state `Delete` semantic handler:
      * 1. Selected own blueprint -> instant cancel.

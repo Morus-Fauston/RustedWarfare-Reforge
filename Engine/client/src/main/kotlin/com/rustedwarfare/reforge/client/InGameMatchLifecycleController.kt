@@ -309,6 +309,12 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         entries += DrawnAction("camera-joystick-area", screen.cameraJoystickArea, "Camera joystick", enabled = screen.cameraJoystickActive(paused))
         if (screen.effectiveDeveloperMode && screen.commandConsoleOpen && current?.canDeploy == true) entries += screen.hudConsole.drawnActions()
         entries += DrawnAction("minimap", screen.minimapActor, "Minimap", enabled = current != null)
+        entries += DrawnAction(
+            "minimap-color-mode-toggle",
+            screen.minimapColorToggleActor,
+            screen.userSettingsProvider().minimapColorMode.localizedLabel(),
+            enabled = current != null && screen.minimapColorToggleActor.isVisible,
+        )
         if (current != null) {
             entries += screen.hudActionPanel.drawnActions()
             entries += screen.hudGroupBar.drawnActions()
@@ -335,6 +341,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         for (da in screen.touchLeftControls.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in screen.touchPlacementBar.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in screen.settlementOverlay.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
+        registerActor("minimap-color-mode-toggle", screen.minimapColorToggleActor, screen.minimapColorToggleActor.isVisible)
     }
 
     fun applyProjectionViewportMetrics(

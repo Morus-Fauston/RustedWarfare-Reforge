@@ -730,7 +730,41 @@ class SandboxGraphics private constructor(
         pulseProgress: Float = -1f,
         holdWorld: com.rustedwarfare.reforge.core.sim.Position? = null,
         holdProgress: Float = -1f,
-    ) = minimapRenderer.drawMinimap(shapes, frame, batch, pulseWorld, pulseProgress, holdWorld, holdProgress)
+    ) = minimapRenderer.drawMinimap(
+        shapes = shapes,
+        frame = frame,
+        batch = batch,
+        pulseWorld = pulseWorld,
+        pulseProgress = pulseProgress,
+        holdWorld = holdWorld,
+        holdProgress = holdProgress,
+    )
+
+    internal fun drawMinimapEnhanced(
+        shapes: ShapeRenderer,
+        frame: SandboxFrame,
+        batch: SpriteBatch? = null,
+        pulseWorld: com.rustedwarfare.reforge.core.sim.Position? = null,
+        pulseProgress: Float = -1f,
+        holdWorld: com.rustedwarfare.reforge.core.sim.Position? = null,
+        holdProgress: Float = -1f,
+        colorMode: MinimapColorMode = MinimapColorMode.FACTION,
+        viewerPlayerId: String? = null,
+        isAlliedProvider: (String) -> Boolean = { false },
+        strategicProjections: List<MinimapStrategicProjection> = emptyList(),
+    ) = minimapRenderer.drawMinimap(
+        shapes = shapes,
+        frame = frame,
+        batch = batch,
+        pulseWorld = pulseWorld,
+        pulseProgress = pulseProgress,
+        holdWorld = holdWorld,
+        holdProgress = holdProgress,
+        colorMode = colorMode,
+        viewerPlayerId = viewerPlayerId,
+        isAlliedProvider = isAlliedProvider,
+        strategicProjections = strategicProjections,
+    )
 
     override fun close() {
         var failure: Exception? = null

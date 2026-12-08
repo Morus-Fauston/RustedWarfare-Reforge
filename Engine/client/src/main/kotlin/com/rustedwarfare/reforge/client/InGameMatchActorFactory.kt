@@ -2,6 +2,7 @@ package com.rustedwarfare.reforge.client
 
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
+import com.badlogic.gdx.graphics.g2d.Batch
 import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.badlogic.gdx.scenes.scene2d.InputListener
@@ -142,6 +143,7 @@ internal class InGameMatchActorFactory(private val screen: InGameMatchScreen) {
 
         screen.cameraJoystickArea = createCameraJoystickActor(stage, isHostPaused, activeGenerationProvider)
         screen.minimapActor = createMinimapActor(stage, isHostPaused)
+        screen.minimapColorToggleActor = createMinimapColorToggleActor(skin, stage, isHostPaused)
 
         screen.hudDebugOverlay = HudDebugOverlay(
             skin = skin,
@@ -693,6 +695,107 @@ internal class InGameMatchActorFactory(private val screen: InGameMatchScreen) {
                 return true
             }
         })
+    }.also(stage::addActor)
+
+    private fun createMinimapColorToggleActor(
+        skin: Skin,
+        stage: Stage,
+        isHostPaused: () -> Boolean,
+    ): Actor = object : Actor() {
+        private var hovered = false
+        private var pressed = false
+        private var capturedPointer = -1
+
+        init {
+            screen.cancelMinimapColorTogglePress = {
+                val ptr = capturedPointer
+                pressed = false
+                capturedPointer = -1
+                if (ptr != -1 && screen.touchControls) {
+                    screen.touchOwnership.release(ptr)
+                }
+            }
+            addListener(object : InputListener() {
+                override fun enter(event: InputEvent, x: Float, y: Float, pointer: Int, fromActor: Actor?) {
+                    if (pointer == -1) hovered = true
+                }
+
+                override fun exit(event: InputEvent, x: Float, y: Float, pointer: Int, toActor: Actor?) {
+                    if (pointer == -1) hovered = false
+                }
+
+                override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
+                    if (button != Input.Buttons.LEFT || screen.session == null || isHostPaused() ||
+                        screen.hudMenuOpen || screen.inMatchSettingsOpen || screen.settlementOverlay.blocksBattlefieldInput
+                    ) return false
+                    if (capturedPointer != -1) return false
+                    if (screen.touchControls && !screen.touchOwnership.claim(pointer, TouchPointerOwner.HUD_CONTROL)) {
+                        return false
+                    }
+                    capturedPointer = pointer
+                    pressed = true
+                    event.stop()
+                    return true
+                }
+
+                override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
+                    if (capturedPointer != pointer) return
+                    val wasPressed = pressed
+                    pressed = false
+                    capturedPointer = -1
+                    if (screen.touchControls) screen.touchOwnership.release(pointer)
+                    event.stop()
+                    if (wasPressed && !event.isTouchFocusCancel && x in 0f..width && y in 0f..height) {
+                        screen.toggleMinimapColorMode()
+                    }
+                }
+            })
+        }
+
+        override fun draw(batch: Batch, parentAlpha: Float) {
+            if (!isVisible || width <= 0f || height <= 0f) return
+            val saved = batch.packedColor
+            val theme = screen.uiThemeProvider.currentTheme()
+            val white = skin.getRegion("white")
+            val isFriendFoe = screen.userSettingsProvider().minimapColorMode == MinimapColorMode.FRIEND_FOE
+            val bg = if (pressed || hovered) theme.colors.cellHover else theme.colors.solid
+            val border = if (isFriendFoe) theme.colors.rust else theme.colors.line
+            batch.setColor(bg.r, bg.g, bg.b, 0.88f * parentAlpha)
+            batch.draw(white, x, y, width, height)
+            batch.setColor(border.r, border.g, border.b, 0.96f * parentAlpha)
+            batch.draw(white, x, y, width, 1f)
+            batch.draw(white, x, y + height - 1f, width, 1f)
+            batch.draw(white, x, y, 1f, height)
+            batch.draw(white, x + width - 1f, y, 1f, height)
+
+            val pad = (width * 0.20f).coerceAtLeast(3f)
+            val innerW = (width - pad * 2f).coerceAtLeast(4f)
+            val innerH = (height - pad * 2f).coerceAtLeast(4f)
+            if (isFriendFoe) {
+                // 3 horizontal tactical bars: self green, ally blue, enemy red
+                val barH = ((innerH - 2f) / 3f).coerceAtLeast(2f)
+                val gap = ((innerH - barH * 3f) * 0.5f).coerceAtLeast(1f)
+                batch.setColor(0.18f, 0.92f, 0.38f, parentAlpha)
+                batch.draw(white, x + pad, y + pad + (barH + gap) * 2f, innerW, barH)
+                batch.setColor(0.23f, 0.61f, 1.00f, parentAlpha)
+                batch.draw(white, x + pad, y + pad + barH + gap, innerW, barH)
+                batch.setColor(0.95f, 0.24f, 0.24f, parentAlpha)
+                batch.draw(white, x + pad, y + pad, innerW, barH)
+            } else {
+                // 2x2 multi-faction color grid
+                val cellW = ((innerW - 2f) * 0.5f).coerceAtLeast(2f)
+                val cellH = ((innerH - 2f) * 0.5f).coerceAtLeast(2f)
+                batch.setColor(0.95f, 0.75f, 0.25f, parentAlpha)
+                batch.draw(white, x + pad, y + pad + cellH + 2f, cellW, cellH)
+                batch.setColor(0.28f, 0.72f, 0.98f, parentAlpha)
+                batch.draw(white, x + pad + cellW + 2f, y + pad + cellH + 2f, cellW, cellH)
+                batch.setColor(0.84f, 0.42f, 0.92f, parentAlpha)
+                batch.draw(white, x + pad, y + pad, cellW, cellH)
+                batch.setColor(0.32f, 0.88f, 0.62f, parentAlpha)
+                batch.draw(white, x + pad + cellW + 2f, y + pad, cellW, cellH)
+            }
+            batch.packedColor = saved
+        }
     }.also(stage::addActor)
 
     private fun createGroupBarActor(skin: Skin, stage: Stage, isHostPaused: () -> Boolean): HudControlGroupBar =

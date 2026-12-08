@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.8.59 (2026-12-09 05:51)
+
+### 新增
+
+- **建造预放置与选中态语义射程/视野圈及小地图战略投影**：
+  - 新增纯能力自省分类器 [TacticalRangeClassifier.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/TacticalRangeClassifier.kt)（零单位 ID 硬编码），接入 [BattlefieldTacticalOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldTacticalOverlayRenderer.kt) 与 [MinimapRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MinimapRenderer.kt)；
+  - 建造选址悬停与选中态统一按语义分色绘制：对地/通用主射程（浅琥珀金白细线 + 最小射程虚线）、纯对空（青蓝细线）、纯对海/反潜（海蓝/靛青细线）与侦察/雷达视野圈（极淡灰白虚线，仅作用于侦察/雷达建筑，普通作战单位不画视野圈且多选遵守上限裁剪）；
+  - 依据武器射程、核武/反导能力或高视野阈值自动识别长程战略设施，在选中或建造预放置悬停时同步经 Liang-Barsky 线段裁剪投影对应语义圆圈至小地图视口内，严防越界。
+- **小地图敌我三色切换、告警快跳与同区冷却合并**：
+  - 在 [UserSettingsStore.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/UserSettingsStore.kt)、[MinimapRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MinimapRenderer.kt)、[InGameMatchActorFactory.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchActorFactory.kt) 与 [InGameHudCoordinator.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameHudCoordinator.kt) 落地「阵营本色（默认）/ 敌我三色（己绿/友蓝/敌红/中立灰白）」切换与持久化，提供小地图右下角紧凑图标切换钮（与小地图多指触控隔离且跨暂停/菜单保序）及桌面快捷键 `Alt+F`；
+  - 在 [MatchMessageFeed.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MatchMessageFeed.kt) 与 [InGameShortcutRouter.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameShortcutRouter.kt) 新增桌面 `Backspace` 告警快跳（与 `SPACE` 暂停零冲突，支持短窗连按倒序轮巡最近带坐标告警）与同区 6 格 6 秒同类受击告警冷却合并。
+- **`Alt+右键` 擦除陈旧己方已毁建筑残迹消歧接线**：
+  - 在 [SandboxInputReleaseHandler.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxInputReleaseHandler.kt)、[MatchProductionAndConstructionDispatcher.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MatchProductionAndConstructionDispatcher.kt) 与 [SandboxSession.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxSession.kt) 接入 `EraseDestroyedRecordAction`；保留作战部队编队行进优先，擦除路径优先取消命中的待建蓝图，未命中蓝图或在 `R` 重建模式下擦除命中的陈旧己方已毁建筑残迹。
+
+### 调整
+
+- **大厅与选图地图预览资源井缩至约 60%**：
+  - 调整 [RealBiomeMapPreviewSynthesizer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/RealBiomeMapPreviewSynthesizer.kt) 金色资源井标记半宽至约 60%（保留 1px 暗描边与小卡片最小 `>= 3×3 px` 可读保底，仅 `markerHalf >= 2` 绘制高光），提升遭遇战大厅大图预览与选图网格卡片的地貌留白与辨识度。
+
+### 技术
+
+- 新增客户端无头单测 [UiP008006RangeMinimapAlertAndPreviewTest.kt](Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/UiP008006RangeMinimapAlertAndPreviewTest.kt)（含纯 CPU 像素缓冲断言、Z-order 与快捷键契约验证，已登记至公开套件）与 PC 真 OpenGL 5 态视觉验证用例 [UiP008006GlRangeMinimapAndPreviewVisualTest.kt](Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/UiP008006GlRangeMinimapAndPreviewVisualTest.kt)；
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步至 `v0.8.59`，通过全量 `:client:test`、`:pc:test`、`:android:testDebugUnitTest`、公开套件注册守卫与真 OpenGL 5 态验证。
+
+---
+
 ## v0.8.58 (2026-12-09 05:06)
 
 ### 新增
