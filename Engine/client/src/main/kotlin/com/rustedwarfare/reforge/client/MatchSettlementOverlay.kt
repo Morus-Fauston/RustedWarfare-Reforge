@@ -49,6 +49,7 @@ internal class MatchSettlementOverlay(
     private val onConfirmSurrender: () -> Unit,
     private val onUiClickSound: () -> Unit = {},
     private val themeProvider: UiThemeProvider = UiThemeProvider { UiTheme.DEFAULT },
+    private val soundSink: UiSoundSink = UiSoundSink.NONE,
 ) : Group() {
     private val theme: UiTheme get() = themeProvider.currentTheme()
     private val colors: UiThemeColors get() = theme.colors
@@ -98,28 +99,35 @@ internal class MatchSettlementOverlay(
         })
     }
 
+    private fun emitUiSound(cue: ClientUiSoundCue) {
+        if (soundSink !== UiSoundSink.NONE) {
+            soundSink.play(cue)
+        } else {
+            onUiClickSound()
+        }
+    }
+
     private val btnSpectate = ModalButtonActor {
-        onUiClickSound()
+        emitUiSound(ClientUiSoundCue.UI_MODAL_CLOSE)
         collapseToSpectate()
     }
     private val btnRestart = ModalButtonActor {
-        onUiClickSound()
+        emitUiSound(ClientUiSoundCue.UI_CLICK)
         onRestartMatch()
     }
     private val btnBackToLobby = ModalButtonActor {
-        onUiClickSound()
+        emitUiSound(ClientUiSoundCue.UI_CLICK)
         onReturnToLobby()
     }
     private val btnReopenReport = ModalButtonActor {
-        onUiClickSound()
+        emitUiSound(ClientUiSoundCue.UI_MODAL_OPEN)
         reopenExpanded()
     }
     private val btnCancelSurrender = ModalButtonActor {
-        onUiClickSound()
+        emitUiSound(ClientUiSoundCue.UI_MODAL_CLOSE)
         closeSurrenderConfirm()
     }
     private val btnConfirmSurrender = ModalButtonActor {
-        onUiClickSound()
         surrenderConfirmOpen = false
         syncHitActors()
         onConfirmSurrender()
@@ -204,13 +212,16 @@ internal class MatchSettlementOverlay(
                 phase = SettlementOverlayPhase.BANNER
                 bannerElapsedSec = 0f
                 rowScrollIndex = 0
-                onBannerTriggered(resolveTone(session, outcome))
+                val tone = resolveTone(session, outcome)
+                soundSink.play(audioCueForBannerTone(tone))
+                onBannerTriggered(tone)
             } else if (!outcome.isFinished && !session.isAllAiSpectator && session.isLocalPlayerEliminated && !localEliminationTriggered) {
                 localEliminationTriggered = true
                 surrenderConfirmOpen = false
                 phase = SettlementOverlayPhase.BANNER
                 bannerElapsedSec = 0f
                 rowScrollIndex = 0
+                soundSink.play(audioCueForBannerTone(SettlementBannerTone.ELIMINATED))
                 onBannerTriggered(SettlementBannerTone.ELIMINATED)
             }
         }
@@ -856,5 +867,12 @@ internal class MatchSettlementOverlay(
         private const val SUM_ROW_H: Float = 32f
         private const val FOOT_H: Float = 52f
         private const val FOOT_BTN_H: Float = 34f
+
+        /** Maps rising-edge settlement banner tones to `#32/#35/#36` client cues (`UI-P005-001` §3.2). */
+        fun audioCueForBannerTone(tone: SettlementBannerTone): ClientUiSoundCue = when (tone) {
+            SettlementBannerTone.VICTORY -> ClientUiSoundCue.UI_MATCH_VICTORY
+            SettlementBannerTone.DEFEAT, SettlementBannerTone.ELIMINATED -> ClientUiSoundCue.UI_MATCH_DEFEAT
+            SettlementBannerTone.SPECTATOR_END, SettlementBannerTone.DRAW -> ClientUiSoundCue.UI_MODAL_OPEN
+        }
     }
 }

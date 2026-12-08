@@ -7,8 +7,8 @@ strictly isolated inside .gitignore so private original assets are never committ
            contact buffer, heading arrow (matching ENG-TEST015-002 mech arrow suppression), crosshair,
            10px/20px pixel grid, height-offset comparison, dual-track asset toggle (Original vs Built-in),
            and live interactive slider tuning + one-click Copy Corrected JSON / Feedback Summary.
-  - Tab 2: All 30 core sounds (#1-#21 authoritative world events + #22-#30 client UI/order/alert sounds)
-           with dual-track native <audio> playback and global volume control.
+  - Tab 2: All 36 core sounds (#1-#21 authoritative world events + #22-#36 client UI/order/alert/settlement sounds)
+           with dual-track native <audio> playback (#1-#30 original vs CC0, #31-#36 Reforge extended) and global volume control.
   - Tab 3: Extensible multi-directional movement showcase slot driven by data/movement-showcase.json.
   - Tab 4: Extensible UI screen & sound-cue linkage slot driven by data/ui-showcase.json.
 
@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-# Canonical 30 core sound events in exact #1..#30 order (21 world + 9 UI/command/alert).
+# Canonical 36 core sound events in exact #1..#36 order (21 world + 15 UI/command/alert/settlement).
 SOUND_CATALOG_META: list[tuple[int, str, str, str, str]] = [
     # (index, event_id, group, title_zh, trigger_zh)
     (1, "reforge:events/tank-fire", "world", "坦克主炮开火", "主战坦克、轻/重坦及常规火炮射击"),
@@ -59,6 +59,12 @@ SOUND_CATALOG_META: list[tuple[int, str, str, str, str]] = [
     (28, "reforge:events/ui-error", "ui", "操作无效/资金不足", "资金不足、选址非法或指令被拒绝提示"),
     (29, "reforge:events/alert-warning", "ui", "战略/遇袭警报", "基地遇袭、核弹来袭或关键警告"),
     (30, "reforge:events/ui-message", "ui", "系统消息提示", "聊天消息、淘汰播报与局内系统通知"),
+    (31, "reforge:events/ui-tab-switch", "ui", "页签/分段/下拉切换", "顶栏/侧栏页签、SegmentedControl、UnifiedDropdown 展开选定与观战视角热切"),
+    (32, "reforge:events/ui-modal-open", "ui", "弹窗/面板展开", "打开二级弹窗、暂停菜单、全局建造面板及全 AI 观战终局中性收束"),
+    (33, "reforge:events/ui-modal-close", "ui", "弹窗关闭/返回退栈", "关闭二级弹窗、收起建造面板、点击返回按钮与 ESC 退栈"),
+    (34, "reforge:events/ui-match-start", "ui", "开始对局出征确认", "遭遇战大厅与测试沙盒点击「开始对局」通过校验进入加载"),
+    (35, "reforge:events/ui-match-victory", "ui", "终局胜利凯旋收束", "人类对局终局结算横幅首次弹出且判定胜利"),
+    (36, "reforge:events/ui-match-defeat", "ui", "终局战败/淘汰收束", "人类对局终局结算横幅首次弹出且判定战败或被淘汰"),
 ]
 
 DEFAULT_STEAM_CANDIDATES = (
@@ -537,7 +543,7 @@ def build_default_ui_slot(sounds: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "schemaVersion": 1,
         "title": "客户端界面 & 提示音效联动槽位",
-        "description": "将主菜单、遭遇战大厅、设置页与局内 HUD 截图放入 assets/ui/ 并在本 JSON 的 screens 数组登记后，即可与 #22~#30 界面音效联动试听。",
+        "description": "将主菜单、遭遇战大厅、设置页、局内 HUD 与终局结算截图放入 assets/ui/ 并在本 JSON 的 screens 数组登记后，即可与 #22~#36 界面音效联动试听。",
         "screens": [],
         "linkedUiSounds": [
             {
@@ -1039,7 +1045,7 @@ def render_html(payload: dict[str, Any]) -> str:
       <thead><tr><th style="width:48px">#</th><th style="width:230px">事件 ID</th><th style="width:160px">中文名称</th><th>触发场景</th><th style="width:230px">双轨一键试听</th></tr></thead>
       <tbody id="soundWorldBody"></tbody>
     </table>
-    <h2 class="sound-group-title">二、客户端本地界面 / 指令 / 警报音效（#22 ~ #30）</h2>
+    <h2 class="sound-group-title">二、客户端本地界面 / 指令 / 警报 / 结算音效（#22 ~ #36）</h2>
     <table class="sound-table">
       <thead><tr><th style="width:48px">#</th><th style="width:230px">事件 ID</th><th style="width:160px">中文名称</th><th>触发场景</th><th style="width:230px">双轨一键试听</th></tr></thead>
       <tbody id="soundUiBody"></tbody>
@@ -1070,7 +1076,7 @@ def render_html(payload: dict[str, Any]) -> str:
       </div>
       <div class="slot-grid" id="uiScreenGrid"></div>
     </div>
-    <h3 style="margin:12px 0 8px;font-size:13px;color:var(--muted);">已联动界面音效快捷试听（#22 ~ #30）</h3>
+    <h3 style="margin:12px 0 8px;font-size:13px;color:var(--muted);">已联动界面音效快捷试听（#22 ~ #36）</h3>
     <div class="slot-grid" id="uiSoundQuickGrid"></div>
   </section>
 </main>
@@ -1700,14 +1706,14 @@ def render_html(payload: dict[str, Any]) -> str:
       actionTd.style.gap = '6px';
       const origBtn = document.createElement('button');
       origBtn.className = 'play-btn orig';
-      origBtn.textContent = '▶ 原版音效';
+      origBtn.textContent = s.index > 30 ? 'Reforge 扩展' : '▶ 原版音效';
       origBtn.disabled = !s.originalFile;
       origBtn.onclick = () => playAudio(s.originalFile, `#${{s.index}} ${{s.titleZh}} (原版)`);
       const builtBtn = document.createElement('button');
       builtBtn.className = 'play-btn';
-      builtBtn.textContent = '▶ 自有占位';
+      builtBtn.textContent = '▶ 自有 CC0';
       builtBtn.disabled = !s.builtinFile;
-      builtBtn.onclick = () => playAudio(s.builtinFile, `#${{s.index}} ${{s.titleZh}} (自有)`);
+      builtBtn.onclick = () => playAudio(s.builtinFile, `#${{s.index}} ${{s.titleZh}} (自有 CC0)`);
       actionTd.appendChild(origBtn);
       actionTd.appendChild(builtBtn);
       tr.appendChild(tdIdx);
@@ -1886,14 +1892,14 @@ def render_html(payload: dict[str, Any]) -> str:
       row.style.gap = '6px';
       const b1 = document.createElement('button');
       b1.className = 'play-btn orig';
-      b1.textContent = '▶ 原版';
+      b1.textContent = s.index > 30 ? 'Reforge 扩展' : '▶ 原版';
       b1.disabled = !s.originalFile;
       b1.onclick = () => playAudio(s.originalFile, `#${{s.index}} ${{s.titleZh}} (原版)`);
       const b2 = document.createElement('button');
       b2.className = 'play-btn';
-      b2.textContent = '▶ 自有';
+      b2.textContent = '▶ 自有 CC0';
       b2.disabled = !s.builtinFile;
-      b2.onclick = () => playAudio(s.builtinFile, `#${{s.index}} ${{s.titleZh}} (自有)`);
+      b2.onclick = () => playAudio(s.builtinFile, `#${{s.index}} ${{s.titleZh}} (自有 CC0)`);
       row.appendChild(b1); row.appendChild(b2);
       div.appendChild(head);
       div.appendChild(trigEl);
@@ -2103,6 +2109,11 @@ def generate_showcase(
             rel = s.get(key)
             if rel and not (output_dir / rel).is_file():
                 missing_assets.append(rel)
+    for sc in ui_slot.get("screens", []):
+        if isinstance(sc, dict):
+            img_rel = sc.get("image")
+            if img_rel and not (output_dir / img_rel).is_file():
+                missing_assets.append(str(img_rel))
 
     return {
         "status": "ok" if not missing_assets else "missing-assets",

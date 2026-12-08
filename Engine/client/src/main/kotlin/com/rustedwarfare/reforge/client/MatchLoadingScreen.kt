@@ -171,6 +171,7 @@ class MatchLoadingScreen(
     private val onCancelLoading: () -> Unit,
     private val visualsProvider: () -> PreparedVisualAssets? = { null },
     private val originalDirectoryProvider: () -> java.nio.file.Path? = { OutGameMapCatalog.defaultOriginalDirectory },
+    private val soundSink: UiSoundSink = UiSoundSink.NONE,
 ) : Group(), AutoCloseable {
 
     private data class ThumbTexKey(
@@ -243,6 +244,8 @@ class MatchLoadingScreen(
         fallbackFontProvider = fallbackFontProvider,
         labelProvider = { UiStrings.get("loading.cancelBtn") },
         variant = OutGameButton.Variant.SECONDARY,
+        soundSink = soundSink,
+        clickSound = ClientUiSoundCue.UI_MODAL_CLOSE,
         onClick = onCancelLoading,
     )
 

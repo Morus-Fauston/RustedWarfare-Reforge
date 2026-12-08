@@ -260,15 +260,8 @@ internal class InGameSimulationDriver(
             if (actorsInitialized && hudActionPanel != null && settlementOverlay != null && stage != null) {
                 hudActionPanel.tickEffects(dt)
                 val prevPhase = settlementOverlay.phase
-                settlementOverlay.stepAndObserve(current, dt) { tone ->
+                settlementOverlay.stepAndObserve(current, dt) {
                     onSettlementBannerOpened()
-                    uiAudio.play(
-                        if (tone == SettlementBannerTone.VICTORY || tone == SettlementBannerTone.DRAW || tone == SettlementBannerTone.SPECTATOR_END) {
-                            ClientUiSoundCue.UI_MESSAGE
-                        } else {
-                            ClientUiSoundCue.ALERT_WARNING
-                        },
-                    )
                 }
                 if (settlementOverlay.phase != prevPhase) {
                     if (settlementOverlay.phase == SettlementOverlayPhase.EXPANDED) {

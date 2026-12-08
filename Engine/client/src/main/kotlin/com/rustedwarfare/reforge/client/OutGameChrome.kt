@@ -203,6 +203,7 @@ class SubPageTopBar(
     private val themeProvider: UiThemeProvider,
     private val fontsProvider: () -> UiFontSet?,
     private val fallbackFontProvider: () -> BitmapFont,
+    private val soundSink: UiSoundSink = UiSoundSink.NONE,
     private val onBack: () -> Unit,
 ) : Group() {
     private val glyphLayout = GlyphLayout()
@@ -253,6 +254,7 @@ class SubPageTopBar(
                 val wasPressed = backPressed
                 backPressed = false
                 if (wasPressed && x in 0f..width && y in 0f..height) {
+                    soundSink.play(ClientUiSoundCue.UI_MODAL_CLOSE)
                     onBack()
                 }
             }

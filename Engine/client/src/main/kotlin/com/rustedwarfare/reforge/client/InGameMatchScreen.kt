@@ -116,7 +116,7 @@ internal class InGameMatchScreen(
         private set
     var activeVisuals: PreparedVisualAssets? = null
     private var sounds: SoundPlayback? = null
-    internal val uiAudio: ClientUiAudioRouter = ClientUiAudioRouter(
+    internal val uiAudio: ClientUiAudioRouter = host.uiAudio ?: ClientUiAudioRouter(
         soundFactory = soundFactory,
         effectiveVolumeProvider = effectiveAudioVolumeProvider,
         evidence = evidence,
@@ -376,20 +376,13 @@ internal class InGameMatchScreen(
                     closeCommandConsole(activeGenerationProvider())
                     cancelInput(activeGenerationProvider())
                     cur.surrender()
-                    settlementOverlay.stepAndObserve(cur, 0f) { tone ->
-                        uiAudio.play(
-                            if (tone == SettlementBannerTone.VICTORY || tone == SettlementBannerTone.DRAW || tone == SettlementBannerTone.SPECTATOR_END) {
-                                ClientUiSoundCue.UI_MESSAGE
-                            } else {
-                                ClientUiSoundCue.ALERT_WARNING
-                            },
-                        )
-                    }
+                    settlementOverlay.stepAndObserve(cur, 0f)
                     onHudDirty()
                 }
             },
             onUiClickSound = { uiAudio.play(ClientUiSoundCue.UI_CLICK) },
             themeProvider = uiThemeProvider,
+            soundSink = uiAudio.asSoundSink(),
         )
         mapInput = SandboxInput(
             { session },
@@ -436,7 +429,7 @@ internal class InGameMatchScreen(
             onOpenMessageHistory = {
                 if (!messageStreamState.historyOpen) {
                     messageStreamState.openHistory()
-                    uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                    uiAudio.play(ClientUiSoundCue.UI_MODAL_OPEN)
                     onHudDirty()
                     true
                 } else {
@@ -470,7 +463,7 @@ internal class InGameMatchScreen(
                         closeCommandConsole(activeGenerationProvider())
                         cancelInput()
                     }
-                    uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                    uiAudio.play(if (hudMenuOpen) ClientUiSoundCue.UI_MODAL_OPEN else ClientUiSoundCue.UI_MODAL_CLOSE)
                     onHudDirty()
                 }
 
@@ -490,7 +483,7 @@ internal class InGameMatchScreen(
 
                 override fun onMenuResume() {
                     hudMenuOpen = false
-                    uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                    uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
                     onHudDirty()
                 }
 
@@ -502,20 +495,22 @@ internal class InGameMatchScreen(
 
                 override fun onMenuSurrender() {
                     hudMenuOpen = false
-                    uiAudio.play(ClientUiSoundCue.UI_CLICK)
-                    settlementOverlay.openSurrenderConfirm()
+                    if (session?.canSurrender == true) {
+                        uiAudio.play(ClientUiSoundCue.UI_MODAL_OPEN)
+                        settlementOverlay.openSurrenderConfirm()
+                    }
                     onHudDirty()
                 }
 
                 override fun onMenuBackToStart() {
                     hudMenuOpen = false
-                    uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                    uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
                     onRequestLeaveMatch()
                 }
 
                 override fun onMenuSettings() {
                     hudMenuOpen = false
-                    uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                    uiAudio.play(ClientUiSoundCue.UI_MODAL_OPEN)
                     onOpenInMatchSettings()
                 }
 
@@ -574,7 +569,7 @@ internal class InGameMatchScreen(
                 override fun onSelectSpectatorPerspective(playerId: String?) {
                     val current = session ?: return
                     if (current.setSpectatorPerspective(playerId)) {
-                        uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        uiAudio.play(ClientUiSoundCue.UI_TAB_SWITCH)
                         onHudDirty()
                     }
                 }

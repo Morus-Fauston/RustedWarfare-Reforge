@@ -1,5 +1,70 @@
 # Changelog
 
+## v0.8.43 (2026-12-08 02:02)
+
+### 体验优化
+
+- **完成全仓 `CC0` 战术音效换装与全域界面音频收口专项（`UI-P005`）双端构建、双轨实窗验证与离线初验展示板实装**：
+  - 实窗打通纯自有默认包轨（主菜单 $\to$ 设置音频滑条/资源包 $\to$ 遭遇战大厅/更多设置弹窗/出征确认 $\to$ 局内实战 HUD 与全局建造规划面板 $\to$ 投降终局战败结算横幅，0 错误）与本机 Steam 原版完整资源包轨（实证局外 `ui-match-start` 走 `bundled-fallback`、局内 `#25 ui-click` 与 `#29 alert-warning` 走原版资源包覆盖、`#32 ui-modal-open` 与 `#36 ui-match-defeat` 事件级静默回退至 `reforge:base`，退回大厅干净释放全部 66 项外部音频句柄并恢复 `bundled-fallback`）；
+  - 抓取 5 张 `1280x720` 代表界面实窗截图（主菜单、遭遇战大厅、设置页音频与资源包入口、局内实战 HUD 与全局建造面板、终局 8 列结算横幅），原地刷新维护者固定初验入口 `TestLab/local/showcase/index.html`（Tab 2 全 36 音效双轨试听 + Tab 4 五大界面卡片与 `#22~#36` 全 15 条界面音效完整联动，`missingAssets=[]`）。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言同步升至 `v0.8.43`；在 `BootstrapScreen.automationStatus()` 补齐 `OutGameRoute.SETTINGS` 路由的 `uiButtons` 暴露以支持真 GL 自动化驱动设置页控件；新增 `@Tag("gl-visual")` 双轨实窗音频验证与 Tab 4 抓图套件 `UiP005004GlDualTrackAudioAndShowcaseCaptureTest`；
+- 固定候选全矩阵门禁全绿：`Engine/core` 零改动；Python 工具单测 6/6（`-W error`）；Android `:android:testDebugUnitTest` + `:android:assembleDebug` + `:android:verifySandboxHostChecks` + `verify_apk.py`（14 项全 PASS，APK `29,102,632` 字节完整打入 36 份 `44100 Hz` WAV/`sounds.json`/`THIRD_PARTY_AUDIO.md`，与 886 份原版受保护资源 0 哈希碰撞）；Windows 便携 `.exe` 公开打包与中文空格异地真 GL 冒烟通过（`104.99 MiB`，0 C 盘泄漏）；公开回归门禁 `public_batch.py --kind pr` 7 套件（含 45 份 Python 393 项及全量 JVM/PR 场景）全绿；双根 `workspace_layout.py` 全绿；独立全新上下文非作者期末整审（含 5 张 Tab 4 实图目视核验与四方 36 WAV 哈希审计）首轮 `APPROVE`（0 Blocking）。
+
+---
+
+## v0.8.42 (2026-12-08 00:31)
+
+### 体验优化
+
+- **客户端本地战术指令、全域界面与终局结算 `#22~#36` 全部 15 项完成 `CC0 1.0` 微机械重制**：
+  - 逐条在线页核验 15 份 Freesound `CC0 1.0 Universal` 精密微动开关、旋钮轻触、金属舱盖锁扣、装甲门栓、战术对讲机提示、声呐金属共鸣与工业停机降频干声（归档私有 `evidence/UI-P005-003/raw/`），扩充 `Decompile/tools/build_cc0_sfx.py` 支持全量 36 项确定性编译（`--scope world|ui|all`）；
+  - 重制 `#22 order-move`、`#23 order-attack`、`#24 order-attack-alt`、`#25 ui-click`、`#26 ui-queue-add`、`#27 ui-queue-remove`、`#28 ui-error`、`#29 alert-warning`、`#30 ui-message`、`#31 ui-tab-switch`、`#32 ui-modal-open`、`#33 ui-modal-close`、`#34 ui-match-start`、`#35 ui-match-victory` 与 `#36 ui-match-defeat`（全仓 36 份 `44100 Hz` 单声道 16-bit PCM WAV 总计 `1,106,996` 字节 = `1.056 MiB <= 2.0 MiB`，`peak ∈ [0.48, 0.90]`，`|mean| <= 1e-6`，首尾采样全 `0`），严控 3~5 kHz 齿音并清晰拉开轻触拨片、微动点击、排单上下行、舱锁开闭、重闭锁出征与冷峻终局收束层次感。
+
+### 技术
+
+- 补齐全量 36 项公开溯源台账 `Engine/client/src/main/resources/sounds/THIRD_PARTY_AUDIO.md`（表一/表二全 36 项映射 + 表三 36 条唯一 Freesound `CC0 1.0` 源），同步更新 `sounds/README.md`、`PcBaseSoundResources.kt` 36 项哈希并将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言升至 `v0.8.42`；
+- 收紧 `UiP004Phase6BAssetsAndSoundsTest` 增加 `THIRD_PARTY_AUDIO.md` 36 项成品 SHA-256 与 `CC0 1.0 / Public Domain` 许可证双向校验门禁；升级 `Decompile/tools/generate_showcase_html.py` 与 `test_generate_showcase_html.py` 支持全 36 音效（Tab 2 `#1~#30` 原版 vs 自有 `CC0` 双轨 + `#31~#36` Reforge 扩展单轨、Tab 4 `#22~#36` 快捷试听与 `uiSlot.screens[*].image` 存在性校验）；
+- 验证与审阅：`Engine/core` 零改动、双根 `workspace_layout.py` 全绿、36 项 2× 逐字节确定性复现通过、`test_build_cc0_sfx.py` + `test_generate_showcase_html.py`（6/6，`-W error`）全绿、主仓固定展示板刷新为 `soundCount=36 / missingAssets=[]`、全量无头 `:client:test`（830 项）与 `:pc:test`（262 项）全绿，独立全新上下文非作者代码/全 36 项合规与 15/15 原生听觉盲审首轮 `APPROVE`（0 Blocking）。
+
+---
+
+## v0.8.41 (2026-12-08 00:08)
+
+### 体验优化
+
+- **世界战斗与爆炸 `#1~#21` 全部音效完成 `CC0 1.0` 分层混音换装**：
+  - 严格锁定 Freesound `CC0 1.0 Universal` 逐条在线页核验白名单，采集 21 份真实物理军火、火箭推进、重炮/机枪/高炮、爆炸坍塌、高压电火花与甲壳脆裂干声（仅归档于私有 `evidence/UI-P005-002/raw/`，公开仓零原始大包污染）；
+  - 新建确定性分层混音构建器 `Decompile/tools/build_cc0_sfx.py`（配单测 `test_build_cc0_sfx.py`），通过「`CC0` 物理瞬态/腔体质感层 + 纯代码生成干净低频 Sub/谐波层」与 RBJ 二阶滤波、紧致防齐射混浊包络、去直流偏置与首尾余弦微淡入淡出，逐字节确定性重制全部 `#1~#21`（`tank-fire`、`naval-main-fire`、`naval-missile-fire`、`nuke-launch`、`nuke-explode`、`cannon-fire`、`gun-fire`、`autocannon-fire`、`heavy-autocannon-fire`、`flak-cannon-fire`、`missile-hit`、`plasma-fire`、`heavy-plasma-fire`、`lightning-burst`、`laser-deflect-charge`、`point-defense-intercept`、`unit-explode`、`unit-explode-small`、`building-explode`、`bug-die`、`bug-attack`）为 Canonical 44 字节头部 `44100 Hz` 单声道 16-bit PCM WAV（`851,524` 字节，`peak ∈ [0.76, 0.90]`，`|mean| <= 0.000001`，首尾采样全 `0`），经亲耳多轮听审消除电子滑哨与白噪吹风感。
+
+### 技术
+
+- 新建公开合规溯源台账 `Engine/client/src/main/resources/sounds/THIRD_PARTY_AUDIO.md`（完整登记 `#1~#21` 全部 21 条外部 `CC0 1.0` 采样标题、作者、规范详情页 URL、核验日期、混音构成与成品 SHA-256），同步更新 `PcBaseSoundResources.kt` 全量哈希并将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言升至 `v0.8.41`；
+- 验证与审阅：`Engine/core` 零改动、双根 `workspace_layout.py` 全绿、`test_build_cc0_sfx.py`（2/2）与 2× 逐字节确定性复现通过、全量无头 `:client:test`（830 项）与 `:pc:test`（262 项）全绿、维护者固定展示板 `TestLab/local/showcase/index.html` 已原地预刷新，独立全新上下文非作者代码/合规与 21/21 全量原生听觉盲审 `APPROVE`（0 Blocking）。
+
+---
+
+## v0.8.40 (2026-12-07 23:41)
+
+### 新增
+
+- **客户端本地音效域扩展至 `#22~#36`（总计 36 事件）与全域 44100 Hz 采样基线**：
+  - 在严守 `Engine/core` 零改动与 ADR-017 双域隔离红线的前提下，将 `ClientUiSoundCue`、`sounds.json` 与 `PcBaseSoundResources` 扩展至全 36 项（`#1~#21` 世界战斗域 + `#22~#36` 客户端本地交互/指令/结算域），新增 `#31 ui-tab-switch`、`#32 ui-modal-open`、`#33 ui-modal-close`、`#34 ui-match-start`、`#35 ui-match-victory` 与 `#36 ui-match-defeat` 6 个独立音效事件与对应过渡期 `44100 Hz` 单声道 16-bit PCM WAV，并统一全仓 36 份内建 WAV 至 `44100 Hz`（严守 `[0.35, 0.92]` 峰值、零直流偏置与首尾归零不变式）；`pc-original-resources-profile.json` 保持 30 条原版音频原样不变。
+- **宿主常驻共享 `ClientUiAudioRouter`、全域局外/局内界面与结算边沿接线及外部包事件级回退**：
+  - 将 `ClientUiAudioRouter` 提升至 `BootstrapScreen` 宿主全生命周期常驻并通过 `ClientHostPort.uiAudio` 与 `InGameMatchScreen` 共享复用（离局/暂停仅调用 `releaseLoadedSounds()` 释放音频句柄而不断开路由，退至大厅自动回归内建音轨）；强化 `bindResolvedSounds` 实现外部/原版包仅覆盖 `#1~#30` 时 `#31~#36` 逐事件静默回退至 `BundledUiSoundCache` 并记录 `source` 证据字段；
+  - 贯通 `OutGameButton`、`SubPageTopBar`、`SegmentedControl`、`UnifiedDropdown`、`OutGameSlider`、`DualColumnPackManagerView`、`MatchSlotTableView`、`MainMenuScreen`、`MapPickerScreen`、`SkirmishLobbyScreen`、`TestAndSandboxScreen`、`MatchLoadingScreen`、`SettingsScreen`、三类弹窗及局内菜单/消息历史/观战视角/全局建造面板的精准差异化事件接线（消除 `uiScaleSegmented` 与弹窗同帧双声叠加及确认投降点击音重叠）；
+  - 将局内终局结算音频唯一收敛至 `MatchSettlementOverlay.stepAndObserve` 上升沿单次触发（人类胜利 `ui-match-victory`、人类战败/淘汰 `ui-match-defeat`、全 AI 观战结束与平局中性 `ui-modal-open`，折叠观战/重开战报/后续帧绝不重播），移除 `InGameSimulationDriver` 旧重复回调；
+  - 严守三项静音防刷屏红线：全仓 hover 零发声、`OutGameTextInput` 打字编辑全程零发声、`OutGameSlider` 连续拖拽零发声且松手/离散点击按实时新音量单次试听并 `>= 180 ms` 节流（0%/静音零发声），`OutGameShellModule` 隐藏自动化桥接与程序化状态同步零误播。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言同步升至 `v0.8.40`；新增回归单测 `UiP005001AudioContractAndWiringTest`（5 项，已登记入 `SimulationTest/public/suites/platform-basics.json`）并在 `WeightedSoundPackCompositionTest` 增补外部包部分覆盖下 `#31~#36` 回退 `reforge:base` 断言，同步更新 9 处既有 36 音效 / 44100 Hz 契约单测；
+- 验证与审阅：`Engine/core` 零改动、双根 `workspace_layout.py` 全绿、全量无头 `:client:test`（830 项）与 `:pc:test`（262 项）回归及返修复测全绿，独立全新上下文非作者代码整审与定向复核 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.8.39 (2026-12-06 02:22)
 
 ### 体验优化

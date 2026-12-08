@@ -11,7 +11,7 @@ class NuclearBaseSoundTest {
             val event = assertNotNull(ready.events[ResourceId.parse("reforge:events/$name")])
             val sound = ready.sounds.getValue(event.sound)
             assertTrue(Files.isRegularFile(sound.path))
-            assertEquals(22050, sound.sampleRate)
+            assertEquals(44100, sound.sampleRate)
             assertEquals(1, sound.channels)
             assertTrue(sound.frames >= 4410)
             sound.sha256

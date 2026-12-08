@@ -8,11 +8,13 @@ import java.security.MessageDigest
 import kotlin.random.Random
 
 /**
- * Client-local UI & command audio router for `#22 ~ #30` cues (`ENG-P018-007` & `ADR-017`).
+ * Client-local UI, command & settlement audio router for `#22 ~ #36` cues (`ENG-P018-007`, `UI-P005-001` & `ADR-017`).
  *
  * Strictly confined to the client presentation layer — zero events or state ever enter `Engine/core`
- * simulation steps. Respects [effectiveVolumeProvider] (`0f` when muted, else `masterVolume * sfxVolume`)
- * and enforces per-category cooldown throttling so multi-unit commands or sustained attacks never clip.
+ * simulation steps. Respects [effectiveVolumeProvider] (`0f` when muted, else `masterVolume * sfxVolume`),
+ * enforces per-category cooldown throttling, serves out-of-game UI directly from bundled owned WAVs with
+ * zero heavy resource-pack retention, and falls back event-by-event to bundled WAVs whenever a mounted
+ * external/original pack omits `#31 ~ #36`.
  */
 enum class ClientUiSoundCue(
     val eventId: String,
@@ -30,9 +32,26 @@ enum class ClientUiSoundCue(
     UI_ERROR("reforge:events/ui-error", "sounds/ui-error.wav", 0.75f, 260L, "error"),
     ALERT_WARNING("reforge:events/alert-warning", "sounds/alert-warning.wav", 0.85f, 2400L, "alert"),
     UI_MESSAGE("reforge:events/ui-message", "sounds/ui-message.wav", 0.70f, 220L, "message"),
+    UI_TAB_SWITCH("reforge:events/ui-tab-switch", "sounds/ui-tab-switch.wav", 0.55f, 35L, "tab"),
+    UI_MODAL_OPEN("reforge:events/ui-modal-open", "sounds/ui-modal-open.wav", 0.66f, 80L, "modal"),
+    UI_MODAL_CLOSE("reforge:events/ui-modal-close", "sounds/ui-modal-close.wav", 0.64f, 80L, "modal"),
+    UI_MATCH_START("reforge:events/ui-match-start", "sounds/ui-match-start.wav", 0.80f, 500L, "launch"),
+    UI_MATCH_VICTORY("reforge:events/ui-match-victory", "sounds/ui-match-victory.wav", 0.82f, 1500L, "settlement"),
+    UI_MATCH_DEFEAT("reforge:events/ui-match-defeat", "sounds/ui-match-defeat.wav", 0.80f, 1500L, "settlement"),
     ;
 
     val resourceId: ResourceId = ResourceId.parse(eventId)
+}
+
+/**
+ * Lightweight UI sound feedback sink injected into out-of-game controls, screens, and modals (`UI-P005-001`).
+ */
+fun interface UiSoundSink {
+    fun play(cue: ClientUiSoundCue)
+
+    companion object {
+        val NONE: UiSoundSink = UiSoundSink { _ -> }
+    }
 }
 
 internal class ClientUiAudioRouter(
@@ -52,6 +71,7 @@ internal class ClientUiAudioRouter(
 
     val totalPlayedCountForTest: Int get() = playCounts.values.sum()
     fun playCountForTest(cue: ClientUiSoundCue): Int = playCounts[cue] ?: 0
+    fun asSoundSink(): UiSoundSink = UiSoundSink { cue -> play(cue) }
 
     /** Binds (or refreshes) the active match's resolved resource-pack sound stack. */
     fun bindResolvedSounds(resources: ResolvedResourceSounds?) {
@@ -61,11 +81,19 @@ internal class ClientUiAudioRouter(
         if (!canLoadBackend()) return
         if (resources != null) {
             for (cue in ClientUiSoundCue.entries) {
-                val event = resources.events[cue.resourceId] ?: continue
-                for (cand in event.candidates) {
-                    val prep = resources.sounds[cand.sound] ?: continue
-                    if (prep.path !in loadedByPath) {
-                        runCatching { soundFactory.load(prep) }.onSuccess { loadedByPath[prep.path] = it }
+                val event = resources.events[cue.resourceId]
+                if (event != null && event.totalWeight > 0L) {
+                    for (cand in event.candidates) {
+                        val prep = resources.sounds[cand.sound] ?: continue
+                        if (prep.path !in loadedByPath) {
+                            runCatching { soundFactory.load(prep) }.onSuccess { loadedByPath[prep.path] = it }
+                        }
+                    }
+                } else {
+                    ensureFallbackBundledPrepared()
+                    val fallback = fallbackPreparedByCue[cue] ?: continue
+                    if (fallback.path !in loadedByPath) {
+                        runCatching { soundFactory.load(fallback) }.onSuccess { loadedByPath[fallback.path] = it }
                     }
                 }
             }
@@ -96,10 +124,7 @@ internal class ClientUiAudioRouter(
             return false
         }
 
-        val prepared = choosePreparedSound(cue)
-        if (prepared == null) {
-            return false
-        }
+        val (prepared, sourceKind) = choosePreparedSoundWithSource(cue) ?: return false
         if (!canLoadBackend()) return false
         val soundObj = loadedByPath[prepared.path] ?: runCatching { soundFactory.load(prepared) }
             .getOrNull()
@@ -117,6 +142,7 @@ internal class ClientUiAudioRouter(
                 "eventId" to cue.eventId,
                 "volume" to finalVolume,
                 "voice" to voice,
+                "source" to sourceKind,
             )
         }
         return true
@@ -129,19 +155,23 @@ internal class ClientUiAudioRouter(
     private fun canLoadBackend(): Boolean =
         soundFactory !== GdxPlaybackSoundFactory || Gdx.audio != null
 
-    private fun choosePreparedSound(cue: ClientUiSoundCue): PreparedResourceSound? {
+    private fun choosePreparedSoundWithSource(cue: ClientUiSoundCue): Pair<PreparedResourceSound, String>? {
         val res = resolvedSounds
         if (res != null) {
             val table = res.events[cue.resourceId]
             if (table != null && table.totalWeight > 0L) {
                 val chosen = res.choose(cue.resourceId, randomTicket(table.totalWeight))
                 if (chosen != null) {
-                    res.sounds[chosen.sound]?.let { return it }
+                    res.sounds[chosen.sound]?.let { prep ->
+                        val provider = res.eventProviders[cue.resourceId] ?: "resolved-pack"
+                        return prep to provider
+                    }
                 }
             }
         }
         ensureFallbackBundledPrepared()
-        return fallbackPreparedByCue[cue]
+        val fallback = fallbackPreparedByCue[cue] ?: return null
+        return fallback to "bundled-fallback"
     }
 
     private fun ensureFallbackBundledPrepared() {
