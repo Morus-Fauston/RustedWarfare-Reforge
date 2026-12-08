@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.8.54 (2026-12-09 02:40)
+
+### 架构改进
+
+- **核心命令分发器同包深模块拆解**：
+  - 将 [CommandDispatcher.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/CommandDispatcher.kt) 由 1,796 行拆薄至 771 行，保持既有公开/内部签名与事务隔离不变；
+  - 拆出 [PlayerBlueprintCommandHandler.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/PlayerBlueprintCommandHandler.kt)（玩家级全局待建蓝图放置、取消、加急与已毁建筑重建命令处理）与 [MovementCommandHandoff.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MovementCommandHandoff.kt)（战术/移动命令应用、点进激活、工厂集结交接与路径修补）。
+- **战斗弹体结算核心同包深模块拆解**：
+  - 将 [CombatSimulation.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/CombatSimulation.kt) 由 1,565 行拆薄至 824 行，拆出 [CombatProjectileSettlement.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/CombatProjectileSettlement.kt) 承接弹体推进、导弹重索敌、区域/溅射伤害、死亡结算与弹体观测投影；
+  - 完整保留 `StepRuntimeAccess` 窄依赖边界、零分配空间索引热路径、缓冲池复用于 `resetCaches()` 级联清理与候选步回滚确定性。
+- **测试轨迹比较器同包深模块拆解**：
+  - 将 [TraceComparator.kt](SimulationTest/src/main/kotlin/com/rustedwarfare/reforge/testing/TraceComparator.kt) 由 1,860 行拆薄至 481 行，拆出 [TraceStreamValidation.kt](SimulationTest/src/main/kotlin/com/rustedwarfare/reforge/testing/TraceStreamValidation.kt)（单趟流式头尾校验、主体记录与玩家观测核验）与 [TraceSampleValidators.kt](SimulationTest/src/main/kotlin/com/rustedwarfare/reforge/testing/TraceSampleValidators.kt)（各兵种/运载/建造/弹体/任务样本校验器），保持外部调用接口与精确判定结果零变化。
+
+### 技术
+
+- 新增静态行数防反弹与热路径守卫单测 [MonolithLineCountGuardTest.kt](Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/MonolithLineCountGuardTest.kt) 并登记至公开测试套件，锁死上述拆解目标及协作者物理行数均 `<= 1,000` 行；
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步至 `v0.8.54`，通过全量核心单元测试、公开工具与轨迹校验测试套件、套件注册守卫及 15 场景确定性基准零漂移回归。
+
+---
+
 ## v0.8.53 (2026-12-09 01:22)
 
 ### 新增

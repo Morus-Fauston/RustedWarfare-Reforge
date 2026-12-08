@@ -1,3 +1,12 @@
+v0.8.54 (2026-12-09 02:40)
+  架构改进: 同包深模块拆薄核心与测试三个超长源码文件（零行为变更与零包迁移）
+  - CommandDispatcher 拆出 PlayerBlueprintCommandHandler 与 MovementCommandHandoff，收敛至 771 行
+  - CombatSimulation 拆出 CombatProjectileSettlement，收敛至 824 行并守住 StepRuntimeAccess 窄接口与热路径零分配不变量
+  - TraceComparator 拆出 TraceStreamValidation 与 TraceSampleValidators，收敛至 481 行并保持外部签名与精确判定等价
+  技术: 新增 MonolithLineCountGuardTest 锁定拆解文件 <= 1,000 行上限并同步版本至 v0.8.54，通过全量核心单测、公开工具套件与 15 场景确定性回归
+
+====
+
 v0.8.53 (2026-12-09 01:22)
   新增: 正式实装 Android 自适应/单色启动图标并强化 APK 图标与纯净性校验
   - AndroidManifest.xml 切换为 @mipmap/ic_launcher 与 @mipmap/ic_launcher_round，彻底清退系统默认占位图标
