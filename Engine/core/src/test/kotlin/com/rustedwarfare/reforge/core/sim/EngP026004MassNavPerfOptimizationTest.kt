@@ -360,89 +360,28 @@ class EngP026004MassNavPerfOptimizationTest {
             updateKey = id,
             health = tankDef.maximumHealth,
         )
-        val hardR = tankDef.movementCollision.boundingRadius
-        val bufR = tankDef.contactBufferCollision.boundingRadius
-        assertTrue(bufR > hardR, "Expected contactBufferCollision to expand beyond hard radius ($hardR -> $bufR)")
+        val hardCoreR = tankDef.hardCoreCollision.boundingRadius
         val mover = realTank("mover", 100.0, 100.0)
-        val hardBlocker = realTank("hard-1", 100.0 + hardR * 2.0 + 4.0, 100.0)
-        val softBlocker = realTank("soft-1", 100.0, 100.0 + bufR * 2.0 + 0.5)
-        val allUnitsA = listOf(mover, hardBlocker, softBlocker)
+        val hardBlocker = realTank("hard-1", 100.0 + hardCoreR * 2.0 + 4.0, 100.0)
+        val allUnitsA = listOf(mover, hardBlocker)
         val unitsByIdA = allUnitsA.associateBy { it.unitId }
         val spatialA = WorldSpatialIndex().also { it.syncAll(allUnitsA) }
         val resolvedHard = UnitContact.Translations(delta = 1.0, spatialIndex = spatialA, movePending = { false }).resolve(
             unit = mover,
-            requested = Position(100.0 + hardR * 2.0 + 10.0, 100.0),
+            requested = Position(100.0 + hardCoreR * 2.0 + 10.0, 100.0),
             map = map,
             unitsById = unitsByIdA,
             canPush = { _, _ -> false },
             ground = map,
-            canBuffer = { it.unitId == "soft-1" },
         )
-        assertTrue(resolvedHard.position.x <= 104.01, "Expected hard contact stop before x=104, got ${resolvedHard.position}")
+        assertTrue(resolvedHard.position.x <= 104.01, "Expected hard-core contact stop before x=104, got ${resolvedHard.position}")
         assertTrue(
             !UnitContact.posesOverlap(
-                mover.definition.movementCollision, resolvedHard.position, mover.heading,
-                hardBlocker.definition.movementCollision, hardBlocker.position, hardBlocker.heading,
+                mover.definition.hardCoreCollision, resolvedHard.position, mover.heading,
+                hardBlocker.definition.hardCoreCollision, hardBlocker.position, hardBlocker.heading,
             ),
-            "Resolved position must not overlap hard blocker",
+            "Resolved position must not overlap hard-core blocker",
         )
-
-        // Case B: Soft-only contact (no hard collision along travel) exercises merged soft path + canBuffer predicate vs null
-        val moverSoft = realTank("mover-s", 100.0, 100.0)
-        val softPeerX = 100.0 + bufR * 2.0 + 0.5
-        val softPeer = realTank("soft-peer", softPeerX, 100.0)
-        val reqSoftX = 100.0 + (bufR - hardR) * 1.5
-        val unitsB = listOf(moverSoft, softPeer)
-        val byIdB = unitsB.associateBy { it.unitId }
-        val spatialB = WorldSpatialIndex().also { it.syncAll(unitsB) }
-
-        val withNullCanBuffer = UnitContact.Translations(delta = 1.0, spatialIndex = spatialB, movePending = { false }).resolve(
-            unit = moverSoft,
-            requested = Position(reqSoftX, 100.0),
-            map = map,
-            unitsById = byIdB,
-            canPush = { _, _ -> true },
-            ground = map,
-            canBuffer = null,
-        )
-        val withAcceptingCanBuffer = UnitContact.Translations(delta = 1.0, spatialIndex = spatialB, movePending = { false }).resolve(
-            unit = moverSoft,
-            requested = Position(reqSoftX, 100.0),
-            map = map,
-            unitsById = byIdB,
-            canPush = { _, _ -> true },
-            ground = map,
-            canBuffer = { it.unitId == "soft-peer" },
-        )
-        val withRejectingCanBuffer = UnitContact.Translations(delta = 1.0, spatialIndex = spatialB, movePending = { false }).resolve(
-            unit = moverSoft,
-            requested = Position(reqSoftX, 100.0),
-            map = map,
-            unitsById = byIdB,
-            canPush = { _, _ -> true },
-            ground = map,
-            canBuffer = { false },
-        )
-        assertEquals(
-            withNullCanBuffer.position,
-            withAcceptingCanBuffer.position,
-            "Merged soft contact with accepting canBuffer must match canBuffer=null",
-        )
-        assertEquals(
-            withNullCanBuffer.displaced.map { it.unit.unitId to it.position },
-            withAcceptingCanBuffer.displaced.map { it.unit.unitId to it.position },
-            "Merged soft displacement must match between canBuffer=null and accepting predicate",
-        )
-        assertTrue(
-            withAcceptingCanBuffer.displaced.isNotEmpty() || withAcceptingCanBuffer.position.x < reqSoftX,
-            "Soft contact must engage peer buffer (displace or clip)",
-        )
-        assertEquals(
-            Position(reqSoftX, 100.0),
-            withRejectingCanBuffer.position,
-            "Rejecting canBuffer predicate must skip invisible soft buffer contact",
-        )
-        assertTrue(withRejectingCanBuffer.displaced.isEmpty(), "Rejecting canBuffer must not displace filtered peer")
 
         // Coroutine-free DriverPassageSurvey respects exact 1-tile-per-budget stepping & rollback
         val blocked = BooleanArray(w * h) { idx ->

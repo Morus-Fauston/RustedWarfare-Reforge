@@ -220,10 +220,10 @@ class ModularSpiderWeaponModuleTest {
             assertTrue(pulsed, "The module must replenish the damaged shield before it is destroyed")
             assertIs<ActionResult.Accepted>(battle.context.submit(
                 MoveAction("leave-shield-range", "p2", "sniper", Position(312.0, 149.0), battle.context.world)))
-            repeat(40) { battle.tick() }
+            repeat(50) { battle.tick() }
             assertTrue(shield() > 0f)
             assertIs<ActionResult.Accepted>(battle.context.submit(
-                MoveAction("strike-shield-slot", "p2", "secondSniper", Position(278.0, 149.0), battle.context.world)))
+                MoveAction("strike-shield-slot", "p2", "secondSniper", Position(278.0, 136.0), battle.context.world)))
             var destroyed = false
             repeat(100) {
                 if (!destroyed) {

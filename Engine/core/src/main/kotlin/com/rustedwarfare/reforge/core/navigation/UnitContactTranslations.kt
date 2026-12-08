@@ -33,7 +33,6 @@ internal class PushResolutionContext(
     internal val moverMass: Double,
     internal val hardFraction: Double,
     internal val clipped: Position,
-    internal val softContact: UnitContact.Contact?,
     internal val contacts: List<UnitContact.Contact>,
     internal val pressureTravel: Double,
     internal val drift: Position,
@@ -45,15 +44,18 @@ internal class PushResolutionContext(
     internal var departingFactory: Boolean = false
     internal var clearingFactoryDoorway: Boolean = false
     internal lateinit var rootBody: UnitContact.Body
+    internal lateinit var rootCoreBody: UnitContact.Body
     internal var separatingBirthIds: Set<String> = emptySet()
     internal var rootTerrain: MovementType = MovementType.LAND
     internal var cachedRootGrid: HullTerrainGrid? = null
+
+    internal fun rootPairBodyFor(other: MutableUnit): UnitContact.Body =
+        if (unit.definition.strictExteriorWall || other.definition.strictExteriorWall) rootBody else rootCoreBody
 }
 
 internal fun UnitContact.Translations.resolveImpl(unit: MutableUnit, requested: Position, map: MapDefinition,
             unitsById: Map<String, MutableUnit>, canPush: ((MutableUnit, MutableUnit) -> Boolean)?,
-            ground: MapDefinition, freeBlockedTurn: Boolean = false,
-            canBuffer: ((MutableUnit) -> Boolean)? = null): UnitContact.Translation {
+            ground: MapDefinition, freeBlockedTurn: Boolean = false): UnitContact.Translation {
     if (unit.factoryExitPhasing) return UnitContact.Translation(requested)
     val support = if (canPush == null) null else UnitContact.gatheringGoal(unit, movePending)?.let { goal ->
         val bodies = gatheringSupport ?: UnitContact.supportedGatherings(spatialIndex, movePending).also { gatheringSupport = it }
@@ -95,22 +97,7 @@ internal fun UnitContact.Translations.resolveImpl(unit: MutableUnit, requested: 
         }
     }
     val moverMass = if (canPush == null || isSettled(unit.unitId)) null else UnitContact.positiveMass(unit)
-    val contactLayerForMerge = if (canPush != null && moverMass != null) UnitContact.layer(unit) else null
-    val mayNeedSoftContact = contactLayerForMerge != null && (
-        unit.definition.contactBufferCollision != unit.definition.movementCollision ||
-            spatialIndex.hasExtraBuffer(SpatialLayer.fromContact(contactLayerForMerge))
-        )
-    val hardContacts: List<UnitContact.Contact>
-    var precomputedSoft: UnitContact.Contact? = null
-    if (mayNeedSoftContact) {
-        val merged = UnitContact.translationHardAndSoftContacts(unit, target, spatialIndex, canBuffer)
-        hardContacts = merged.hard
-        precomputedSoft = merged.soft
-        merged.hard = emptyList()
-        merged.soft = null
-    } else {
-        hardContacts = UnitContact.translationContacts(unit, target, spatialIndex, simultaneous = moverMass != null)
-    }
+    val hardContacts = UnitContact.translationContacts(unit, target, spatialIndex, simultaneous = moverMass != null)
     if (hardContacts.isNotEmpty() || target != requested) markHardLimited(unit.unitId)
     val hardFraction = hardContacts.minOfOrNull { it.fraction } ?: 1.0
     val clipped = UnitContact.pointAt(unit.position, target, hardFraction)
@@ -120,39 +107,25 @@ internal fun UnitContact.Translations.resolveImpl(unit: MutableUnit, requested: 
         }
         return UnitContact.Translation(clipped)
     }
-    val canHaveSoftContact = hardContacts.isEmpty() && mayNeedSoftContact
-    val softContact = if (canHaveSoftContact) precomputedSoft
-        ?: if (freeBlockedTurn) {
-            val contactLayer = UnitContact.layer(unit)
-            val bufRadius = UnitContact.boundingRadius(unit.definition.contactBufferCollision)
-            val nearby = if (contactLayer == null) emptyList() else spatialIndex.queryBounds(
-                SpatialLayer.fromContact(contactLayer),
-                target.x - bufRadius, target.x + bufRadius,
-                target.y - bufRadius, target.y + bufRadius,
-                useBufferRadius = true,
-            )
-            nearby.firstOrNull { other -> other !== unit && !other.factoryExitPhasing && UnitContact.shareLayer(unit, other) && (canBuffer == null || canBuffer(other)) &&
-                UnitContact.distance(target, other.position) < UnitContact.distance(unit.position, other.position) &&
-                UnitContact.bufferPressure(unit, other, target) > 0.0
-            }?.let { UnitContact.Contact(0.0, it) }
-        } else null else null
-    val contacts = if (softContact == null) hardContacts else listOf(softContact)
+    val contacts = hardContacts
     if (contacts.isEmpty()) return UnitContact.Translation(target)
     for (contact in contacts) {
         parkedPeerTangentSlide(unit, target, origin, contact.blocker, unitsById, map, ground)?.let { return it }
     }
-    if (softContact == null && !freeBlockedTurn && contacts.size == 1) {
+    if (!freeBlockedTurn && contacts.size == 1) {
         val primaryBlocker = contacts[0].blocker
-        val ownIsCapsule = unit.definition.movementCollision is MovementCollisionShape.Rectangle
-        val blockerIsCapsule = primaryBlocker.definition.movementCollision is MovementCollisionShape.Rectangle
+        val ownPairShape = unit.definition.pairHardCoreShape(primaryBlocker.definition)
+        val blockerPairShape = primaryBlocker.definition.pairHardCoreShape(unit.definition)
+        val ownIsCapsule = ownPairShape is MovementCollisionShape.Rectangle
+        val blockerIsCapsule = blockerPairShape is MovementCollisionShape.Rectangle
         if (ownIsCapsule || blockerIsCapsule) {
             val bMass = UnitContact.positiveMass(primaryBlocker)
             val unpushable = bMass == null || bMass / moverMass > UnitContact.PROVISIONAL_PUSH_MASS_RATIO ||
                 isSettled(primaryBlocker.unitId) || support?.contains(primaryBlocker.unitId) == true ||
                 !canPush(unit, primaryBlocker)
             val nToBlocker = CapsuleGeometry.contactNormalFirstToSecond(
-                unit.definition.movementCollision, clipped, unit.heading,
-                primaryBlocker.definition.movementCollision, primaryBlocker.position, primaryBlocker.heading,
+                ownPairShape, clipped, unit.heading,
+                blockerPairShape, primaryBlocker.position, primaryBlocker.heading,
             )
             val remX = target.x - unit.position.x
             val remY = target.y - unit.position.y
@@ -165,8 +138,7 @@ internal fun UnitContact.Translations.resolveImpl(unit: MutableUnit, requested: 
             }
         }
     }
-    val pressureTravel = if (softContact == null) 1.0 - hardFraction
-        else (1.0 - softContact.fraction) * UnitContact.bufferPressure(unit, softContact.blocker, target)
+    val pressureTravel = 1.0 - hardFraction
     if (pressureTravel == 0.0) return UnitContact.Translation(clipped)
     val drift = UnitContact.subtract(target, unit.position)
     val driftLen = hypot(drift.x, drift.y)
@@ -190,7 +162,6 @@ internal fun UnitContact.Translations.resolveImpl(unit: MutableUnit, requested: 
         moverMass = moverMass,
         hardFraction = hardFraction,
         clipped = clipped,
-        softContact = softContact,
         contacts = contacts,
         pressureTravel = pressureTravel,
         drift = drift,
@@ -261,7 +232,6 @@ internal fun PushResolutionContext.resolvePush(): UnitContact.Translation {
     // Triggered when a circle or capsule pusher presses idle units in a >= 2-body compressed stack
     // near-collinearly; strictly bypassed for isolated 1-on-1 pairs to preserve exact mass-transfer contracts.
     val allIdleBodies = useSheetPhysics &&
-        softContact == null &&
         contacts.size == 1 &&
         members.all { link ->
             link.unit.moveTarget == null && !translations.movePending(link.unit.unitId)
@@ -302,6 +272,7 @@ internal fun PushResolutionContext.resolvePush(): UnitContact.Translation {
         )
     }
     rootBody = UnitContact.Body(unit.definition.movementCollision, unit.heading)
+    rootCoreBody = UnitContact.Body(unit.definition.hardCoreCollision, unit.heading)
 
     separatingBirthIds = collectSeparatingBirthIds(chain)
 
@@ -376,7 +347,7 @@ internal fun PushResolutionContext.resolvePush(): UnitContact.Translation {
             }
         }
     }
-    if (!buckledApplied && useSheetPhysics && softContact == null &&
+    if (!buckledApplied && useSheetPhysics &&
         requestedShare < pressureShare * 0.25 && unit.hardContactLimitedTicks >= 2L &&
         members.any { it.unit.moveTarget == null && !translations.movePending(it.unit.unitId) }
     ) {
@@ -421,8 +392,7 @@ internal fun PushResolutionContext.resolvePush(): UnitContact.Translation {
 
     fun moverEnd(share: Double): Position = when {
         separatingBirthIds.isNotEmpty() -> clipped
-        softContact == null -> UnitContact.offsetAlong(clipped, chosenRootDrift, share)
-        else -> UnitContact.offsetAlong(target, drift, -members.sumOf { it.massRatio * it.travel(share) })
+        else -> UnitContact.offsetAlong(clipped, chosenRootDrift, share)
     }
     val actualShare = chosenShare
     // Sliding under forward pressure can clear a grazing hull where an axial push cannot.
@@ -434,7 +404,7 @@ internal fun PushResolutionContext.resolvePush(): UnitContact.Translation {
     val chokedWallIdle = axialTranslation != null &&
         slideMember.link.unit.moveTarget == null && !translations.movePending(slideMember.link.unit.unitId) &&
         UnitContact.distance(unit.position, axialTranslation.position) <= 1e-6
-    val chokedSlide = if (sideRelease == null && softContact == null &&
+    val chokedSlide = if (sideRelease == null &&
         (axialTranslation == null || chokedWallIdle) &&
         (requestedShare > 0.0 || pinned != null)
     ) {

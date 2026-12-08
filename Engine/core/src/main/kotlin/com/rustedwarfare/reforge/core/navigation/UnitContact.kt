@@ -137,6 +137,18 @@ internal object UnitContact {
         if (unit.factoryExitPhasing || other.factoryExitPhasing) return false
         val layer = layer(unit) ?: return false
         if (layer(other) != layer) return false
+        val a = Body(unit.definition.pairHardCoreShape(other.definition), unit.heading)
+        val b = Body(other.definition.pairHardCoreShape(unit.definition), other.heading)
+        val roundoff = 4.0 * Math.ulp(maxOf(abs(unit.position.x), abs(unit.position.y),
+            abs(other.position.x), abs(other.position.y), a.reach, b.reach))
+        return a.clearance(b, subtract(unit.position, other.position)) <= roundoff
+    }
+
+    /** Full 100% physical-hull contact predicate used by transport boarding interactions. */
+    fun inHullContact(unit: MutableUnit, other: MutableUnit): Boolean {
+        if (unit.factoryExitPhasing || other.factoryExitPhasing) return false
+        val layer = layer(unit) ?: return false
+        if (layer(other) != layer) return false
         val a = Body(unit.definition.movementCollision, unit.heading)
         val b = Body(other.definition.movementCollision, other.heading)
         val roundoff = 4.0 * Math.ulp(maxOf(abs(unit.position.x), abs(unit.position.y),
@@ -161,19 +173,20 @@ internal object UnitContact {
              units: Collection<MutableUnit>): Double {
         if (from == requested || unit.factoryExitPhasing) return requested
         val layer = layer(unit) ?: return requested
-        val radius = boundingRadius(shape)
         var heading = requested
         for (other in units) {
             if (unit === other || other.factoryExitPhasing || layer(other) != layer) continue
+            val pairOwn = unit.definition.pairHardCoreShape(other.definition)
+            val ownRect = pairOwn as? MovementCollisionShape.Rectangle ?: continue
             val offset = subtract(other.position, unit.position)
-            val otherShape = other.definition.movementCollision
-            val reach = radius + boundingRadius(otherShape)
+            val otherShape = other.definition.pairHardCoreShape(unit.definition)
+            val reach = boundingRadius(ownRect) + boundingRadius(otherShape)
             if (abs(offset.x) > reach || abs(offset.y) > reach) continue
             val limit = when (otherShape) {
-                is MovementCollisionShape.Circle -> RectangularTurn.againstCircle(shape, otherShape.radius, offset, from, heading)
-                is MovementCollisionShape.Rectangle -> RectangularTurn.againstRectangle(shape, otherShape, negate(offset), other.heading, from, heading)
+                is MovementCollisionShape.Circle -> RectangularTurn.againstCircle(ownRect, otherShape.radius, offset, from, heading)
+                is MovementCollisionShape.Rectangle -> RectangularTurn.againstRectangle(ownRect, otherShape, negate(offset), other.heading, from, heading)
             }
-            heading = safeTurnEndpoint(shape, otherShape, negate(offset), other.heading, from, limit)
+            heading = safeTurnEndpoint(ownRect, otherShape, negate(offset), other.heading, from, limit)
             if (heading == from) return from
         }
         return heading
@@ -405,11 +418,13 @@ internal object UnitContact {
             canPush: ((MutableUnit, MutableUnit) -> Boolean)?,
             ground: MapDefinition,
             freeBlockedTurn: Boolean = false,
-            canBuffer: ((MutableUnit) -> Boolean)? = null,
-        ): Translation = resolveImpl(unit, requested, map, unitsById, canPush, ground, freeBlockedTurn, canBuffer)
+        ): Translation = resolveImpl(unit, requested, map, unitsById, canPush, ground, freeBlockedTurn)
 
         fun maximumSpeed(unit: MutableUnit, movement: MovementProfile): Double {
-            if (movement.type != MovementType.OVER_CLIFF && movement.type != MovementType.OVER_CLIFF_WATER) {
+            if (movement.type != MovementType.OVER_CLIFF &&
+                movement.type != MovementType.OVER_CLIFF_WATER &&
+                unit.definition.effectiveWaterLandSpeed == null
+            ) {
                 return UnitLocomotion.effectiveMaximumSpeed(unit, movement)
             }
             val slot = slotOf(unit.unitId, createIfMissing = true)

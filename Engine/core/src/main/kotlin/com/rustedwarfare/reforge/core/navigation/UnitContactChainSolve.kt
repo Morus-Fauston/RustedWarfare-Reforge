@@ -26,7 +26,7 @@ internal fun PushResolutionContext.collectSeparatingBirthIds(links: List<Constra
         val other = member.link.unit
         val sameProducer = producerId != null && other.productionOrigin?.producerId == producerId
         if ((sameProducer || clearingFactoryDoorway) &&
-            rootBody.overlaps(member.body, UnitContact.subtract(unit.position, other.position))
+            rootPairBodyFor(other).overlaps(member.pairBodyFor(unit), UnitContact.subtract(unit.position, other.position))
         ) {
             if (ids == null) ids = HashSet(links.size)
             ids.add(other.unitId)
@@ -53,30 +53,10 @@ internal fun PushResolutionContext.solveSubChain(
     val destY = DoubleArray(mCount)
     val requireClearEndRect = unit.nearestMoveTarget != null &&
         unit.definition.movementCollision is MovementCollisionShape.Rectangle
-    fun moverEndX(share: Double): Double = when {
-        separatingBirthIds.isNotEmpty() -> clipped.x
-        softContact == null -> clipped.x + rootMoveDrift.x * share
-        else -> {
-            var sum = 0.0
-            for (i in 0 until mCount) {
-                val lnk = subChain[i].link
-                sum += lnk.massRatio * lnk.travel(share)
-            }
-            target.x - drift.x * sum
-        }
-    }
-    fun moverEndY(share: Double): Double = when {
-        separatingBirthIds.isNotEmpty() -> clipped.y
-        softContact == null -> clipped.y + rootMoveDrift.y * share
-        else -> {
-            var sum = 0.0
-            for (i in 0 until mCount) {
-                val lnk = subChain[i].link
-                sum += lnk.massRatio * lnk.travel(share)
-            }
-            target.y - drift.y * sum
-        }
-    }
+    fun moverEndX(share: Double): Double =
+        if (separatingBirthIds.isNotEmpty()) clipped.x else clipped.x + rootMoveDrift.x * share
+    fun moverEndY(share: Double): Double =
+        if (separatingBirthIds.isNotEmpty()) clipped.y else clipped.y + rootMoveDrift.y * share
     var failKind = 0
     var failIdx = -1
     var hintMember = -1
@@ -87,7 +67,7 @@ internal fun PushResolutionContext.solveSubChain(
         val endY = moverEndY(share)
         val end = if (endX == unit.position.x && endY == unit.position.y) unit.position else Position(endX, endY)
         val moverTravel = UnitContact.distance(origin, end)
-        if (softContact == null && end != unit.position) {
+        if (end != unit.position) {
             if (ownLimit != null && UnitContact.exceedsDistancePrim(origin.x, origin.y, endX, endY, ownLimit)) {
                 failKind = 1; return false
             }
@@ -128,7 +108,7 @@ internal fun PushResolutionContext.solveSubChain(
                 }
             }
         }
-        if (end != unit.position && softContact == null) {
+        if (end != unit.position) {
             val rootGrid = rootTerrainGrid()
             if (!translations.containsAdjustedSlots(unit, map, end)) {
                 failKind = 9; return false
@@ -163,8 +143,8 @@ internal fun PushResolutionContext.solveSubChain(
                 }
             }
             if (!UnitContact.clearRelativePrim(
-                    rootBody, unit.position.x, unit.position.y, endX, endY,
-                    member.body, movedPos.x, movedPos.y, dx, dy,
+                    rootPairBodyFor(moved), unit.position.x, unit.position.y, endX, endY,
+                    member.pairBodyFor(unit), movedPos.x, movedPos.y, dx, dy,
                     requireClearEnd = requireClearEndRect,
                     allowExistingOverlap = separatingBirthIds.isNotEmpty() && moved.unitId in separatingBirthIds,
                 )
@@ -176,7 +156,9 @@ internal fun PushResolutionContext.solveSubChain(
                 val eStart = earlier.link.unit.position
                 val eEndX = destX[j]
                 val eEndY = destY[j]
-                val rSum = earlier.body.reach + member.body.reach
+                val earlierPairBody = earlier.pairBodyFor(moved)
+                val memberPairBody = member.pairBodyFor(earlier.link.unit)
+                val rSum = earlierPairBody.reach + memberPairBody.reach
                 if (maxOf(eStart.x, eEndX) + rSum < minOf(movedPos.x, dx) ||
                     minOf(eStart.x, eEndX) - rSum > maxOf(movedPos.x, dx) ||
                     maxOf(eStart.y, eEndY) + rSum < minOf(movedPos.y, dy) ||
@@ -186,8 +168,8 @@ internal fun PushResolutionContext.solveSubChain(
                     earlier.link.unit.productionOrigin?.producerId == producerId &&
                     moved.productionOrigin?.producerId == producerId
                 if (!UnitContact.clearRelativePrim(
-                        earlier.body, eStart.x, eStart.y, eEndX, eEndY,
-                        member.body, movedPos.x, movedPos.y, dx, dy,
+                        earlierPairBody, eStart.x, eStart.y, eEndX, eEndY,
+                        memberPairBody, movedPos.x, movedPos.y, dx, dy,
                         allowExistingOverlap = allowChainOverlap,
                     )
                 ) {
@@ -214,9 +196,9 @@ internal fun PushResolutionContext.solveSubChain(
     if (rootConstantEnd && failIdx < 0 && (failKind == 2 || failKind == 3 || failKind == 9)) {
         return 0.0 to emptyList()
     }
-    val rootIsRay = !rootConstantEnd && softContact == null && (clipped == unit.position || rootMoveDrift == drift)
+    val rootIsRay = !rootConstantEnd && (clipped == unit.position || rootMoveDrift == drift)
     val rootBaseShare = if (clipped == unit.position) 0.0 else hardFraction
-    val allZeroOffset = softContact == null && subChain.all { it.link.contactOffset == 0.0 }
+    val allZeroOffset = subChain.all { it.link.contactOffset == 0.0 }
     val strictlyMonotonic = allZeroOffset && rootIsRay &&
         origin == unit.position &&
         subChain.all { it.start == it.link.unit.position }

@@ -182,7 +182,8 @@ class AttachmentSlotOffsetTest {
                 val a = match.unit("alpha").position
                 val b = match.unit("beta").position
                 val distance = kotlin.math.hypot(b.x - a.x, b.y - a.y)
-                assertTrue(distance >= 97.999999, "Parent bodies overlap by ${98.0 - distance}")
+                val minCoreDist = 98.0 * com.rustedwarfare.reforge.core.content.DEFAULT_HARD_CORE_SCALE
+                assertTrue(distance >= minCoreDist - 1e-5, "Parent hard cores overlap by ${minCoreDist - distance}")
                 if (!touchedBody && distance <= 98.001 &&
                     frame.events.any { it.kind == "movement-blocked" && it.unitId == "beta" }) {
                     touchedBody = true

@@ -92,7 +92,7 @@ class CollisionBoxViewTest {
             totalFrames = hull.totalFrames,
             imagePath = hull.imagePath,
             imageScale = hull.imageScale,
-            movement = hull.movement,
+            movement = hull.movement.copy(strictExteriorWall = true),
             retainedUnconsumed = hull.retainedUnconsumed,
             fogOfWarSightRange = hull.fogOfWarSightRange,
             movementCollision = hull.movementCollision,

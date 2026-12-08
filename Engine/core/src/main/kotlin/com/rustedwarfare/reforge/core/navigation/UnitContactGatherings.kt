@@ -98,8 +98,18 @@ internal data class ChainLink(
 ) {
     fun travel(share: Double): Double = (share - contactOffset).coerceAtLeast(0.0)
 }
-internal data class ConstrainedLink(val link: ChainLink, val start: Position, val maxTravel: Double, val body: UnitContact.Body,
-                                   val terrain: MovementType, val grid: HullTerrainGrid)
+internal data class ConstrainedLink(
+    val link: ChainLink,
+    val start: Position,
+    val maxTravel: Double,
+    val body: UnitContact.Body,
+    val coreBody: UnitContact.Body,
+    val terrain: MovementType,
+    val grid: HullTerrainGrid,
+) {
+    fun pairBodyFor(other: MutableUnit): UnitContact.Body =
+        if (link.unit.definition.strictExteriorWall || other.definition.strictExteriorWall) body else coreBody
+}
 
 internal fun UnitContact.positiveMass(unit: MutableUnit): Double? = unit.definition.mass?.takeIf { it.isFinite() && it > 0.0 }
 
@@ -124,28 +134,6 @@ internal fun UnitContact.shareForPressure(pressure: Double, members: List<ChainL
         share = weightedPressure / relativeMass
     }
     return share
-}
-
-internal fun UnitContact.bufferPressure(unit: MutableUnit, blocker: MutableUnit, target: Position): Double {
-    val first = unit.definition.movementCollision
-    val second = blocker.definition.movementCollision
-    val firstBuf = unit.definition.contactBufferCollision
-    val secondBuf = blocker.definition.contactBufferCollision
-    if (first is MovementCollisionShape.Circle && second is MovementCollisionShape.Circle &&
-        firstBuf is MovementCollisionShape.Circle && secondBuf is MovementCollisionShape.Circle
-    ) {
-        val d = hypot(target.x - blocker.position.x, target.y - blocker.position.y)
-        val bufferGap = d - (firstBuf.radius + secondBuf.radius)
-        if (bufferGap >= 0.0) return 0.0
-        val hardGap = d - (first.radius + second.radius)
-        return -bufferGap / (hardGap.coerceAtLeast(0.0) - bufferGap)
-    }
-    val offset = subtract(target, blocker.position)
-    val hardGap = UnitContact.Body(first, unit.heading).clearance(UnitContact.Body(second, blocker.heading), offset)
-    val bufferGap = UnitContact.Body(firstBuf, unit.heading)
-        .clearance(UnitContact.Body(secondBuf, blocker.heading), offset)
-    if (bufferGap >= 0.0) return 0.0
-    return -bufferGap / (hardGap.coerceAtLeast(0.0) - bufferGap)
 }
 
 internal fun UnitContact.clearRelative(first: UnitContact.Body, start: Position, end: Position,

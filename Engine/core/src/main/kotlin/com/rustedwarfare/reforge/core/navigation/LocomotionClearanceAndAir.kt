@@ -327,7 +327,11 @@ internal fun LocomotionModule.alignNarrowMouthReentryAim(
     val turnLead = abs(unit.speed) * 1.65
     val clearance = min(halfSpan * 0.45, baseClearance + turnLead)
     if (abs(across - mid) <= clearance) return plannedAim
-    val anchorDepth = max(shape.radius * 1.15, min(depth, shape.radius * 1.8 + 4.0))
+    val anchorDepth = if (abs(across - mid) > shape.radius * 0.75) {
+        max(shape.radius * 2.35 + 4.0, min(depth, shape.radius * 2.8 + 4.0))
+    } else {
+        max(shape.radius * 1.15, min(depth, shape.radius * 1.8 + 4.0))
+    }
     val anchorPlane = mouth.plane + mouth.outward * anchorDepth
     return if (mouth.horizontal) Position(anchorPlane, mid) else Position(mid, anchorPlane)
 }

@@ -202,11 +202,12 @@ internal object LinearThrottleAndKTurn {
         to: Position,
         toHeading: Double,
         occ: RearUnitOccupancy?,
+        useHardCore: Boolean = true,
     ): Boolean {
         if (occ == null) return true
-        val moverShape = occ.mover.definition.movementCollision
+        val moverDef = occ.mover.definition
         val layer = UnitContact.layer(occ.mover)?.let(SpatialLayer::fromContact) ?: return true
-        val reach = UnitContact.boundingRadius(moverShape) + 48.0
+        val reach = UnitContact.boundingRadius(moverDef.movementCollision) + 48.0
         val minX = minOf(from.x, to.x) - reach
         val maxX = maxOf(from.x, to.x) + reach
         val minY = minOf(from.y, to.y) - reach
@@ -220,7 +221,8 @@ internal object LinearThrottleAndKTurn {
         occ.spatialIndex.forEachInBoundsUnordered(layer, minX, maxX, minY, maxY) { other ->
             if (blocked) return@forEachInBoundsUnordered true
             if (!isBlockingRearUnit(occ.mover, other, occ.isKnown, occ.canDisplace)) return@forEachInBoundsUnordered false
-            val otherShape = other.definition.movementCollision
+            val moverShape = if (useHardCore) moverDef.pairHardCoreShape(other.definition) else moverDef.movementCollision
+            val otherShape = if (useHardCore) other.definition.pairHardCoreShape(moverDef) else other.definition.movementCollision
             val curClear = CapsuleGeometry.clearance(moverShape, from, fromHeading, otherShape, other.position, other.heading)
             val floorClear = minOf(0.0, curClear) - 1e-4
             for (s in 1..samples) {
@@ -245,17 +247,18 @@ internal object LinearThrottleAndKTurn {
         to: Position,
         heading: Double,
         occ: RearUnitOccupancy?,
+        useHardCore: Boolean = true,
     ): Position {
         if (occ == null) return to
         val segDist = hypot(to.x - from.x, to.y - from.y)
         if (segDist <= 1e-6) return to
-        if (isPoseOrSegmentClearOfRearUnits(shape, from, heading, to, heading, occ)) return to
+        if (isPoseOrSegmentClearOfRearUnits(shape, from, heading, to, heading, occ, useHardCore)) return to
         var lo = 0.0
         var hi = 1.0
         for (i in 0 until 8) {
             val mid = (lo + hi) * 0.5
             val probe = Position(from.x + (to.x - from.x) * mid, from.y + (to.y - from.y) * mid)
-            if (isPoseOrSegmentClearOfRearUnits(shape, from, heading, probe, heading, occ)) {
+            if (isPoseOrSegmentClearOfRearUnits(shape, from, heading, probe, heading, occ, useHardCore)) {
                 lo = mid
             } else {
                 hi = mid
@@ -275,13 +278,13 @@ internal object LinearThrottleAndKTurn {
         val probeDist = maxOf(8.0, hullLen * 0.25)
         val backStep = ScreenPlane.displacement(ScreenPlane.normalize(unit.heading + 180.0), probeDist)
         val backPos = Position(unit.position.x + backStep.x, unit.position.y + backStep.y)
-        if (!isPoseOrSegmentClearOfRearUnits(shape, unit.position, unit.heading, backPos, unit.heading, occ)) {
+        if (!isPoseOrSegmentClearOfRearUnits(shape, unit.position, unit.heading, backPos, unit.heading, occ, useHardCore = false)) {
             return true
         }
         val yawLeft = ScreenPlane.normalize(unit.heading - 4.0)
         val yawRight = ScreenPlane.normalize(unit.heading + 4.0)
-        return !isPoseOrSegmentClearOfRearUnits(shape, unit.position, unit.heading, backPos, yawLeft, occ) &&
-            !isPoseOrSegmentClearOfRearUnits(shape, unit.position, unit.heading, backPos, yawRight, occ)
+        return !isPoseOrSegmentClearOfRearUnits(shape, unit.position, unit.heading, backPos, yawLeft, occ, useHardCore = false) &&
+            !isPoseOrSegmentClearOfRearUnits(shape, unit.position, unit.heading, backPos, yawRight, occ, useHardCore = false)
     }
 
     /**
@@ -474,9 +477,9 @@ internal object LinearThrottleAndKTurn {
         val closeRearUnitBlocked = hasStaticOrHeavyRearBlocker(unit, map, rearUnitOccupancy)
         val asternClearDist = if (closeRearUnitBlocked) {
             maxOf(
-                measureAsternClearance(shape, grid, unit.position, unit.heading, maxOf(18.0, hullLen * 1.55), rearUnitOccupancy),
-                scoreReverseArcClearance(shape, grid, unit.position, unit.heading, +1.0, rMin, hullLen, rearUnitOccupancy, includeTurnBonus = false),
-                scoreReverseArcClearance(shape, grid, unit.position, unit.heading, -1.0, rMin, hullLen, rearUnitOccupancy, includeTurnBonus = false),
+                measureAsternClearance(shape, grid, unit.position, unit.heading, maxOf(18.0, hullLen * 1.55), rearUnitOccupancy, useHardCore = false),
+                scoreReverseArcClearance(shape, grid, unit.position, unit.heading, +1.0, rMin, hullLen, rearUnitOccupancy, includeTurnBonus = false, useHardCore = false),
+                scoreReverseArcClearance(shape, grid, unit.position, unit.heading, -1.0, rMin, hullLen, rearUnitOccupancy, includeTurnBonus = false, useHardCore = false),
             )
         } else {
             maxOf(
@@ -667,6 +670,7 @@ internal object LinearThrottleAndKTurn {
         hullLen: Double,
         occ: RearUnitOccupancy? = null,
         includeTurnBonus: Boolean = true,
+        useHardCore: Boolean = true,
     ): Double {
         val totalArc = maxOf(24.0, hullLen * 0.95)
         val samples = 4
@@ -679,7 +683,7 @@ internal object LinearThrottleAndKTurn {
             val stepVec = ScreenPlane.displacement(ScreenPlane.normalize(curHeading + 180.0), ds)
             val candPos = Position(curPos.x + stepVec.x, curPos.y + stepVec.y)
             val terrainMoved = resolveTerrainStep(shape, grid, curPos, candPos, curHeading)
-            val movedPos = clampSegmentAgainstRearUnits(shape, curPos, terrainMoved, curHeading, occ)
+            val movedPos = clampSegmentAgainstRearUnits(shape, curPos, terrainMoved, curHeading, occ, useHardCore)
             val stepMoved = hypot(movedPos.x - curPos.x, movedPos.y - curPos.y)
             if (stepMoved < ds * 0.35) break
             curPos = movedPos
@@ -687,7 +691,7 @@ internal object LinearThrottleAndKTurn {
             val terrainHeading = if (shape is MovementCollisionShape.Rectangle) {
                 RectangularTurn.resolve(grid, shape, curPos, curHeading, candHeading)
             } else candHeading
-            val nextHeading = if (isPoseOrSegmentClearOfRearUnits(shape, curPos, curHeading, curPos, terrainHeading, occ)) {
+            val nextHeading = if (isPoseOrSegmentClearOfRearUnits(shape, curPos, curHeading, curPos, terrainHeading, occ, useHardCore)) {
                 terrainHeading
             } else {
                 curHeading
@@ -751,11 +755,12 @@ internal object LinearThrottleAndKTurn {
         heading: Double,
         maxDist: Double,
         occ: RearUnitOccupancy? = null,
+        useHardCore: Boolean = true,
     ): Double {
         val backVec = ScreenPlane.displacement(ScreenPlane.normalize(heading + 180.0), maxDist)
         val cand = Position(pos.x + backVec.x, pos.y + backVec.y)
         val terrainResolved = resolveTerrainStep(shape, grid, pos, cand, heading)
-        val resolved = clampSegmentAgainstRearUnits(shape, pos, terrainResolved, heading, occ)
+        val resolved = clampSegmentAgainstRearUnits(shape, pos, terrainResolved, heading, occ, useHardCore)
         return hypot(resolved.x - pos.x, resolved.y - pos.y)
     }
 

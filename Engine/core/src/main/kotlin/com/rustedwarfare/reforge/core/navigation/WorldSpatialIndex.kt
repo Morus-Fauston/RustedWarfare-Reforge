@@ -62,7 +62,6 @@ internal class WorldSpatialIndex private constructor(
     internal val frozenConeRefY: DoubleArray = DoubleArray(LAYER_COUNT)
     internal val frozenConeMinDot: DoubleArray = DoubleArray(LAYER_COUNT)
     internal val frozenConeSinMax: DoubleArray = DoubleArray(LAYER_COUNT)
-    internal val extraBufferCount: IntArray = IntArray(LAYER_COUNT)
     internal var parkedGroupKeys: Array<Any?> = arrayOfNulls(16)
     internal var parkedGroupCount: Int = 0
 
@@ -82,8 +81,6 @@ internal class WorldSpatialIndex private constructor(
     )
 
     fun isEmpty(): Boolean = entries.isEmpty()
-
-    fun hasExtraBuffer(layer: SpatialLayer): Boolean = extraBufferCount[layer.ordinal] > 0
 
     fun frozenMaxBufferRadiusFor(layer: SpatialLayer): Double =
         if (frozenValid) frozenMaxBufferRadius[layer.ordinal] else maxBufferRadius[layer.ordinal]
@@ -110,7 +107,6 @@ internal class WorldSpatialIndex private constructor(
             occBits[li].fill(0L)
             maxHardRadius[li] = 0.0
             maxBufferRadius[li] = 0.0
-            extraBufferCount[li] = 0
         }
         if (entries.isNotEmpty()) {
             for (e in entries.values) {
@@ -133,7 +129,6 @@ internal class WorldSpatialIndex private constructor(
                 System.arraycopy(occBits[li], 0, out.occBits[li], 0, OCC_DIM)
                 out.maxHardRadius[li] = maxHardRadius[li]
                 out.maxBufferRadius[li] = maxBufferRadius[li]
-                out.extraBufferCount[li] = extraBufferCount[li]
                 val src = buckets[li]
                 val dst = out.buckets[li]
                 val dstFlat = out.flatBuckets[li]
@@ -242,9 +237,7 @@ internal class WorldSpatialIndex private constructor(
             entries = nextEntries,
             maxHardRadius = maxHardRadius.copyOf(),
             maxBufferRadius = maxBufferRadius.copyOf(),
-        ).also {
-            System.arraycopy(extraBufferCount, 0, it.extraBufferCount, 0, LAYER_COUNT)
-        }
+        )
     }
 
     /** Rebuilds the live buckets from an authoritative unit collection. */
@@ -264,7 +257,6 @@ internal class WorldSpatialIndex private constructor(
             occBits[layerIdx].fill(0L)
             maxHardRadius[layerIdx] = 0.0
             maxBufferRadius[layerIdx] = 0.0
-            extraBufferCount[layerIdx] = 0
         }
         entries.clear()
         invalidateFrozen()
@@ -282,7 +274,7 @@ internal class WorldSpatialIndex private constructor(
         }
         val key = cellKey(unit.position.x, unit.position.y)
         val hard = unit.definition.movementCollision.boundingRadius
-        val buf = unit.definition.contactBufferCollision.boundingRadius
+        val buf = unit.definition.bufferBoundingRadius
         val existing = entries[unit.unitId]
         if (existing != null) {
             if (existing.unit === unit && existing.layer == layer && existing.cellKey == key &&
@@ -290,7 +282,6 @@ internal class WorldSpatialIndex private constructor(
             ) {
                 return
             }
-            if (existing.bufferRadius > existing.hardRadius + 1e-9) extraBufferCount[existing.layer.ordinal]--
             removeFromBucket(existing.layer.ordinal, existing.cellKey, existing.unit)
             existing.unit = unit
             existing.layer = layer
@@ -298,7 +289,6 @@ internal class WorldSpatialIndex private constructor(
             existing.hardRadius = hard
             existing.bufferRadius = buf
             addToBucket(layer.ordinal, key, unit)
-            if (buf > hard + 1e-9) extraBufferCount[layer.ordinal]++
         } else {
             val restoredSlot = if (frozenValid && removedFrozenSlots.isNotEmpty()) removedFrozenSlots.remove(unit.unitId) else null
             entries[unit.unitId] = Entry(
@@ -311,7 +301,6 @@ internal class WorldSpatialIndex private constructor(
                 frozenIndex = restoredSlot ?: -1,
             )
             addToBucket(layer.ordinal, key, unit)
-            if (buf > hard + 1e-9) extraBufferCount[layer.ordinal]++
         }
         val li = layer.ordinal
         if (hard > maxHardRadius[li]) maxHardRadius[li] = hard
@@ -328,7 +317,6 @@ internal class WorldSpatialIndex private constructor(
             removedFrozenSlots[unitId] = existing.frozenIndex
         }
         val li = existing.layer.ordinal
-        if (existing.bufferRadius > existing.hardRadius + 1e-9) extraBufferCount[li]--
         removeFromBucket(li, existing.cellKey, existing.unit)
         if (existing.hardRadius >= maxHardRadius[li] || existing.bufferRadius >= maxBufferRadius[li]) {
             recomputeMaxRadii(li)
@@ -342,7 +330,7 @@ internal class WorldSpatialIndex private constructor(
             for (i in 0 until list.size) {
                 val u = list[i]
                 val h = u.definition.movementCollision.boundingRadius
-                val b = u.definition.contactBufferCollision.boundingRadius
+                val b = u.definition.bufferBoundingRadius
                 if (h > mh) mh = h
                 if (b > mb) mb = b
             }

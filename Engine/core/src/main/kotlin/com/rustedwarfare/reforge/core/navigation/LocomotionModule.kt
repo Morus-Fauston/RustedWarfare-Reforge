@@ -114,7 +114,7 @@ internal object LocomotionModule {
         ): KinematicScale {
             val hard = max(1.0, unit.definition.movementCollision.boundingRadius)
             val terrainR = max(0.0, UnitLocomotion.terrainPassabilityRadius(unit, tileWidth, tileHeight))
-            val buf = max(hard, unit.definition.contactBufferCollision.boundingRadius)
+            val buf = max(hard, unit.definition.bufferBoundingRadius)
             val vMax = max(0.05, maxSpeed)
             val turnDeg = max(0.2, movement.maxTurnSpeed)
             val decel = max(0.02, movement.moveDecelerationSpeed) * vMax
@@ -199,8 +199,11 @@ internal object LocomotionModule {
         val lpOutXY: DoubleArray = DoubleArray(2)
         val lpOut: Array<Vec2> = Array(1) { Vec2.ZERO }
         // Reusable scalar accumulators for split solveGroundLocomotion phases (zero allocation)
+        val spinePairOut: DoubleArray = DoubleArray(4)
         var sepX: Double = 0.0
         var sepY: Double = 0.0
+        var strongSepX: Double = 0.0
+        var strongSepY: Double = 0.0
         var rightShift: Double = 0.0
         var overtakeShift: Double = 0.0
         var activeDynamicConstraints: Int = 0

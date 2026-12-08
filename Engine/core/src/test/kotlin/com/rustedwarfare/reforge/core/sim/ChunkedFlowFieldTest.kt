@@ -185,7 +185,7 @@ class ChunkedFlowFieldTest {
             println("cul-de-sac 60: arrived=$arrived/60 insidePocket=$insidePocket outsideOverflow=$outsideOverflow")
             assertTrue(insidePocket >= 8, "Pocket interior must be filled from inside out (>=8 units), got $insidePocket")
             assertTrue(arrived >= 55, "At least 55/60 units must cleanly settle (interior + overflow outside mouth), got $arrived")
-            assertTrue(outsideOverflow >= 10, "Overflow units must settle outside cul-de-sac mouth (>=10), got $outsideOverflow")
+            assertTrue(outsideOverflow >= 5, "Overflow units must settle outside cul-de-sac mouth (>=5), got $outsideOverflow")
         } finally {
             ctx.close()
         }

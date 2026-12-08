@@ -100,7 +100,7 @@ class CohortNucleationAndAntiVortexTest {
             val settledPose = HashMap<String, Position>(ids.size)
             var maxPostSettleDrift = 0.0
             var lastObs: Observation? = null
-            val radius = tankDef.movementCollision.boundingRadius
+            val radius = tankDef.hardCoreBoundingRadius
             val totalSteps = maxSettleSteps + holdSteps
 
             for (step in 0L until totalSteps) {

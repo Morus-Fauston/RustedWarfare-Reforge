@@ -128,19 +128,7 @@ internal class ReusableCanPush : (MutableUnit, MutableUnit) -> Boolean {
     }
 }
 
-internal class ReusableCanBuffer : (MutableUnit) -> Boolean {
-    var host: UnitMovementHost? = null
-    var ownerId: String = ""
-    fun clear() {
-        host = null
-        ownerId = ""
-    }
-    override fun invoke(blocker: MutableUnit): Boolean =
-        checkNotNull(host).isVisibleTo(ownerId, blocker.position, blocker.nativeTransportPlacement)
-}
-
 internal val reusableCanPushPool = ThreadLocal.withInitial { ReusableCanPush() }
-internal val reusableCanBufferPool = ThreadLocal.withInitial { ReusableCanBuffer() }
 
 /** Zero-allocation lazy `PlanningTerrain` holder scoped to a single `computeSteeringAndArrival` call. */
 internal class TerrainSlot {

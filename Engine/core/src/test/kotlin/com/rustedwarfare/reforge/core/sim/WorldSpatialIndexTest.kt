@@ -252,8 +252,8 @@ class WorldSpatialIndexTest {
         // radius = 26.0 -> radius + candBuf = 38.0 (47+38=85 -> cell 1 only!),
         // whereas radius + obsBuf + candBuf = 26 + 12 + 12 = 50.0 (47+50=97 -> reaches cell 2, dist = 49.5 <= 50.0!).
         val obs = testUnit("obs", "p1", 47.0, 20.0, radius = 10.0)
-        val cand = testUnit("cand", "p2", 96.5, 20.0, radius = 10.0)
-        val tooFar = testUnit("far", "p2", 97.5, 20.0, radius = 10.0)
+        val cand = testUnit("cand", "p2", 97.5, 20.0, radius = 10.0)
+        val tooFar = testUnit("far", "p2", 98.5, 20.0, radius = 10.0)
         index.insert(obs)
         index.insert(cand)
         index.insert(tooFar)

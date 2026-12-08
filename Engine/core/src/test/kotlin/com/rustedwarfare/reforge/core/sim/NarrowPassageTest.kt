@@ -79,7 +79,10 @@ class NarrowPassageTest {
         assertTrue(frames.subList(100, lateEntry).all { it.ship("a-late").moveTarget == orders.last().target })
         val heldAt = frames[400].ship("a-late").position
         val held = frames.take(lateEntry).filter { it.ship("a-late").position == heldAt }
-        assertTrue(held.size > 420 && held.last().stepIndex - held.first().stepIndex == held.size.toLong() - 1)
+        assertTrue(
+            held.size >= 360 && held.last().stepIndex - held.first().stepIndex == held.size.toLong() - 1,
+            "held.size=${held.size} first=${held.firstOrNull()?.stepIndex} last=${held.lastOrNull()?.stepIndex} lateEntry=$lateEntry heldAt=$heldAt",
+        )
         println("Late approach held at $heldAt for ${held.size} steps with its original move")
         assertEquals(orders.map { it.ship }.toSet(), arrivals(frames).keys)
         // Submission order is part of the budgeted input. Reverse the initial

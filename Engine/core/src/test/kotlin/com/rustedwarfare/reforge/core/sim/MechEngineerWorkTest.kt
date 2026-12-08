@@ -576,8 +576,9 @@ class MechEngineerWorkTest {
                 steeredClear = steeredClear || kotlin.math.abs(approaching.position.y - engineer.position.y) >= 1.0 ||
                     approaching.position.x > engineer.position.x
                 assertEquals(engineer.position, worker.position)
+                val coreSum = (engineerRadius + builderRadius) * com.rustedwarfare.reforge.core.content.DEFAULT_HARD_CORE_SCALE
                 assertTrue(ScreenPlane.distanceSquared(approaching.position, worker.position) >=
-                    (engineerRadius + builderRadius) * (engineerRadius + builderRadius) - 1e-8)
+                    coreSum * coreSum - 1e-8)
                 assertTrue(contact.construction!!.workers.single { it.unitId == "engineer" }.working)
             }
             assertTrue(advanced && steeredClear, "The move must advance and steer around the working engineer without pushing it")

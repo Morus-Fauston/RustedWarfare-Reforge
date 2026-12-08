@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.9.3 (2026-12-09 05:25)
+
+### 架构改进
+
+- **清退旧位移 `softContact` 推挤链并保留 100% 硬地形连续扫掠**：
+  - 彻底移除 `UnitContact`、`UnitContactSweepQueries`、`UnitContactQueryHelpers`、`UnitContactChainSolve`、`UnitContactTranslations`、`UnitMovementIntegration` 与 `UnitMovementHost` 中基于位移的旧 `softContact` 缓冲推挤链及 `WorldSpatialIndex` 无用缓冲计数，所有静态地形、建筑与地图边界扫掠继续严格按 `100%` `movementCollision` 执行零穿透守卫；
+  - 保留 `UnitContact.inHullContact`（`100%` 物理外壳）供运输单位登船触发使用，并在 `UnitMovementSteering` 与 `UnitMovementDirectFlowSteering` 中通过共享的 `resolveDeterministicBoardingTargetId` 全量按距与 `updateKey` 确定性解析登船目标，消除未排序桶早停风险。
+- **单位间三层渐进软碰撞包络与 `strictExteriorWall` 非对称刚性外墙契约**：
+  - 在 `UnitDefinition` 与内容解析层（`MovementCollisionContent`、`CoreUnitContentReader`、`CombatContentReader`、`AuthoredRoleContentReader`、`IniReader`）新增声明式 `hardCoreScale`（默认 `0.70`，范围 `(0.0, 1.0]`）与 `strictExteriorWall`（默认 `false`），按 `hardCoreCollision` / `pairHardCoreShape` 区分圆形内缩、原地转向胶囊内切圆刚核与长轴胶囊内缩刚核，任一方声明 `strictExteriorWall = true` 时双边自动退化为 `100%` 刚性外壁；
+  - 新增 `SoftContactEnvelope` 并接入 `LocomotionNeighbors` 与 `LocomotionSteeringAndFinalize`，基于单次闭式表面净距 `d` 统一驱动三层包络：内缩刚核与动态 `ORCA`（`combinedCoreHard`）及 `UnitContact` 完全对齐零重叠，强软分离壳（`d < 0`）施加受 `maximumSpeed` 钳制的渐进回弹与相对法向靠近阻尼且绝不锁定转向角，弱软呼吸区（`0 <= d < 0.25 * (r1 + r2)`）按 `< 1.6x` 窄喉与终局停稳死区平滑衰减并在停稳后保持零抖动静置；
+  - 同步优化 `TerminalLanding` 刚核侧翼探测回退、`LocomotionClearanceAndAir` 单车道入口排队重对齐及 `LinearThrottleAndKTurn` 后方静态重型单位与侧擦刚核分离判定。
+
+### 技术
+
+- **测试与版本同步**：新增 `EngP027004ThreeTierSoftContactTest`（覆盖声明解析与非法参数拒绝、三层包络刚度/阻尼/窄喉/停稳/外墙退化、悬崖堵门爆兵与窄峡高密硬地形零穿透、12v12 对冲刚核零重叠与可观测静置及 `strictExteriorWall` 零侵入、原地转向胶囊软壳内自由转向、以及 `hardCoreScale = 1.0` 下 SoA 与 `UnitDefinition` 刚核对齐）并登记至 `SimulationTest/public/suites/content-movement-knowledge.json`；同步显示版本与版本断言至 `v0.9.3`；通过四模块 `detekt`、全量 `:core:test`（1,917 项）、客户端与 PC 构建及 15 场景移动确定性基准二次复跑零漂移校验。
+
+---
+
 ## v0.9.2 (2026-12-09 03:08)
 
 ### 架构改进

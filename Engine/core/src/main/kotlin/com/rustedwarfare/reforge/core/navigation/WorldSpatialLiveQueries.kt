@@ -110,7 +110,7 @@ internal fun WorldSpatialIndex.queryBoundsImpl(
         layerMap.forEachValue { list ->
             for (i in 0 until list.size) {
                 val u = list[i]
-                val r = if (useBufferRadius) u.definition.contactBufferCollision.boundingRadius
+                val r = if (useBufferRadius) u.definition.bufferBoundingRadius
                 else u.definition.movementCollision.boundingRadius
                 if (u.position.x + r >= minX && u.position.x - r <= maxX &&
                     u.position.y + r >= minY && u.position.y - r <= maxY
@@ -125,7 +125,7 @@ internal fun WorldSpatialIndex.queryBoundsImpl(
                 val list = layerMap[WorldSpatialIndex.packKey(cx, cy)] ?: continue
                 for (i in 0 until list.size) {
                     val u = list[i]
-                    val r = if (useBufferRadius) u.definition.contactBufferCollision.boundingRadius
+                    val r = if (useBufferRadius) u.definition.bufferBoundingRadius
                     else u.definition.movementCollision.boundingRadius
                     if (u.position.x + r >= minX && u.position.x - r <= maxX &&
                         u.position.y + r >= minY && u.position.y - r <= maxY

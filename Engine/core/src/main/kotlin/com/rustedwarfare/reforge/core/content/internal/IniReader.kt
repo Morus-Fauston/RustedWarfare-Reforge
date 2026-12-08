@@ -9,7 +9,8 @@ internal object IniReader {
         "graphics" to setOf("total_frames", "image", "imageScale"),
         "movement" to setOf("movementType", "moveSpeed", "moveAccelerationSpeed", "moveDecelerationSpeed",
             "maxTurnSpeed", "turnAcceleration", "moveSlidingMode", "moveIgnoringBody",
-            "reverseSpeedPercentage", "canTurnInPlace", "linearThrottle"),
+            "reverseSpeedPercentage", "canTurnInPlace", "linearThrottle",
+            MovementCollisionContent.hardCoreScaleField, MovementCollisionContent.strictExteriorWallField),
     )
     private val retained = mapOf(
         "core" to setOf("displayLocaleKey", "price", "maxHp", "techLevel", "buildSpeed", "isBio", "softCollisionOnAll"),
@@ -71,11 +72,14 @@ internal object IniReader {
             "false" -> false
             else -> reject(ContentErrorCode.MALFORMED_SYNTAX, path, "movement", "linearThrottle", raw, "Expected boolean")
         }
+        val hardCoreScale = MovementCollisionContent.readHardCoreScale(path, content)
+        val strictExteriorWall = MovementCollisionContent.readStrictExteriorWall(path, content)
         return UnitDefinition(id, className, number("core", "radius", true), number("core", "displayRadius", true),
             frames, image, scale, MovementProfile(MovementType.LAND, number("movement", "moveSpeed"),
                 number("movement", "moveAccelerationSpeed"), number("movement", "moveDecelerationSpeed"),
                 number("movement", "maxTurnSpeed"), number("movement", "turnAcceleration"), false, false,
-                reverseSpeedPercentage = reverse, canTurnInPlace = canTurnInPlace, linearThrottle = linearThrottle),
+                reverseSpeedPercentage = reverse, canTurnInPlace = canTurnInPlace, linearThrottle = linearThrottle,
+                hardCoreScale = hardCoreScale, strictExteriorWall = strictExteriorWall),
             sections.flatMap { (section, fields) -> fields.keys.filter { it in retained[section].orEmpty() } }.toSet(), sight,
             mass = content.mass(path, movable = true))
     }

@@ -48,8 +48,9 @@ class MixedLandingTest {
                 assertTrue(frame.units.all { it.moveArrival != null })
                 val aPos = frame.units.single { it.unitId == "a" }.position
                 val bPos = frame.units.single { it.unitId == "b" }.position
-                assertTrue(ScreenPlane.distanceSquared(aPos, bPos) >= 24.0 * 24.0 - 1e-3,
-                    "Mixed radii settled cleanly without overlap: $aPos vs $bPos")
+                val minCore = 24.0 * com.rustedwarfare.reforge.core.content.DEFAULT_HARD_CORE_SCALE
+                assertTrue(ScreenPlane.distanceSquared(aPos, bPos) >= minCore * minCore - 1e-3,
+                    "Mixed radii settled cleanly without hard-core overlap: $aPos vs $bPos")
                 true
             }
         }

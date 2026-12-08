@@ -192,9 +192,15 @@ class RouteContinuationTest {
             val start = Position(450.0, 190.0)
             val occupied = Position(510.0, 190.0)
             val target = Position(570.0, 190.0)
-            val scene = WaterTestScene.scenario(map, MovementType.WATER, start).copy(units = listOf(
-                UnitSpawn("mover", "p1", "water-test", start, 90.0),
-                UnitSpawn("occupant", "p2", "water-test", occupied, 0.0)))
+            val baseScene = WaterTestScene.scenario(map, MovementType.WATER, start)
+            val strictShip = baseScene.unitDefinitions.getValue("water-test").withStrictExteriorWall()
+            val scene = baseScene.copy(
+                unitDefinitions = baseScene.unitDefinitions + ("water-test" to strictShip),
+                units = listOf(
+                    UnitSpawn("mover", "p1", "water-test", start, 90.0),
+                    UnitSpawn("occupant", "p2", "water-test", occupied, 0.0),
+                ),
+            )
             val context = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
             try {
                 context.enablePathDiagnostics(context.world)
@@ -220,9 +226,15 @@ class RouteContinuationTest {
         WaterTestScene.withCorridor(dryBarrier = false) { map ->
             val goal = Position(10.0, 30.0)
             val start = Position(10.0, 110.0)
-            val scene = WaterTestScene.scenario(map, MovementType.WATER, start).copy(units = listOf(
-                UnitSpawn("mover", "p1", "water-test", start, 0.0),
-                UnitSpawn("occupant", "p2", "water-test", Position(10.0, 70.0), 0.0)))
+            val baseScene = WaterTestScene.scenario(map, MovementType.WATER, start)
+            val strictShip = baseScene.unitDefinitions.getValue("water-test").withStrictExteriorWall()
+            val scene = baseScene.copy(
+                unitDefinitions = baseScene.unitDefinitions + ("water-test" to strictShip),
+                units = listOf(
+                    UnitSpawn("mover", "p1", "water-test", start, 0.0),
+                    UnitSpawn("occupant", "p2", "water-test", Position(10.0, 70.0), 0.0),
+                ),
+            )
             val context = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
             try {
                 context.enablePathDiagnostics(context.world)

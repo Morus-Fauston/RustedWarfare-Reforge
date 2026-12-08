@@ -219,7 +219,8 @@ internal fun UnitMovementOrchestrator.steerDirectOrFlowUnit(
         escortPacing.speedCap,
     )
     val explicitAttackTargetId = unit.attackCommand?.targetUnitId
-    val ignoredTargetId = explicitAttackTargetId ?: unit.primaryCombatTargetId
+    val boardingTargetId = resolveDeterministicBoardingTargetId(host, unit)
+    val ignoredTargetId = explicitAttackTargetId ?: unit.primaryCombatTargetId ?: boardingTargetId
     val visibleCombatTarget = explicitAttackTargetId?.let { host.units[it] }?.takeIf {
         it.alive && host.isVisibleTo(unit.ownerPlayerId, it.position, it.nativeTransportPlacement)
     }

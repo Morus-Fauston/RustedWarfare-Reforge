@@ -287,7 +287,7 @@ internal class SharedLandingSites(
             var largest = 0.0
             var second = 0.0
             for (car in members) {
-                val radius = car.definition.contactBufferCollision.boundingRadius
+                val radius = car.definition.bufferBoundingRadius
                 if (radius >= largest) {
                     second = largest
                     largest = radius

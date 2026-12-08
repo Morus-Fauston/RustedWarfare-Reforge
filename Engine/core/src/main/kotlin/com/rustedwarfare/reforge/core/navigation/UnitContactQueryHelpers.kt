@@ -19,93 +19,40 @@ import kotlin.math.PI
 
 internal fun UnitContact.translationContact(unit: MutableUnit, requested: Position, spatialIndex: WorldSpatialIndex,
                                shifted: UnitContact.Adjustment? = null, ignoredIds: Set<String> = emptySet(),
-                               buffered: Boolean = false, included: ((MutableUnit) -> Boolean)? = null): UnitContact.Contact? {
+                               included: ((MutableUnit) -> Boolean)? = null): UnitContact.Contact? {
     val start = unit.position
     if (start == requested || unit.factoryExitPhasing) return null
     val layer = layer(unit) ?: return null
-    val ownShape = if (buffered) unit.definition.contactBufferCollision else unit.definition.movementCollision
-    val ownReach = boundingRadius(ownShape)
+    val searchReach = unit.definition.hardBoundingRadius
     val driftX = requested.x - start.x
     val driftY = requested.y - start.y
     val driftLenSq = driftX * driftX + driftY * driftY
-    var ownInit = false
-    var ownAx = 1.0
-    var ownAy = 0.0
-    var ownHs = 0.0
-    var ownCapR = ownReach
     val sweepX = abs(driftX)
     val sweepY = abs(driftY)
     var fraction = 1.0
     var bestSingle: UnitContact.Contact? = null
-    val minX = minOf(start.x, requested.x) - ownReach
-    val maxX = maxOf(start.x, requested.x) + ownReach
-    val minY = minOf(start.y, requested.y) - ownReach
-    val maxY = maxOf(start.y, requested.y) + ownReach
+    val minX = minOf(start.x, requested.x) - searchReach
+    val maxX = maxOf(start.x, requested.x) + searchReach
+    val minY = minOf(start.y, requested.y) - searchReach
+    val maxY = maxOf(start.y, requested.y) + searchReach
     val shiftedUnit = shifted?.unit
     var sawShifted = false
     val hasIgnored = ignoredIds.isNotEmpty()
     spatialIndex.forEachInBoundsUnordered(
         SpatialLayer.fromContact(layer),
         minX, maxX, minY, maxY,
-        useBufferRadius = buffered,
+        useBufferRadius = false,
     ) { other ->
         if (unit !== other && !other.factoryExitPhasing) {
             if (other === shiftedUnit) sawShifted = true
-            val otherCenter = if (shiftedUnit === other) shifted.position else other.position
-            val offsetX = start.x - otherCenter.x
-            val offsetY = start.y - otherCenter.y
-            val otherShape = if (buffered) other.definition.contactBufferCollision else other.definition.movementCollision
-            val otherReach = boundingRadius(otherShape)
-            val reach = ownReach + otherReach
-            if (abs(offsetX) <= reach + sweepX && abs(offsetY) <= reach + sweepY &&
-                (!hasIgnored || other.unitId !in ignoredIds) &&
+            if ((!hasIgnored || other.unitId !in ignoredIds) &&
                 layer(other) == layer && (included == null || included(other))
             ) {
-                val limit = if (ownShape is MovementCollisionShape.Circle && otherShape is MovementCollisionShape.Circle) {
-                    if (offsetX * driftX + offsetY * driftY >= 0.0) 1.0 else {
-                        val rounding = 4.0 * Math.ulp(maxOf(ownReach, otherReach))
-                        sweepDiskEntryPrim(offsetX, offsetY, driftX, driftY, (ownReach + otherReach - rounding).coerceAtLeast(0.0), 1.0)
-                    }
-                } else {
-                    val reachSq = reach * reach
-                    val dotOD = offsetX * driftX + offsetY * driftY
-                    val distSq0 = offsetX * offsetX + offsetY * offsetY
-                    val mayHit = if (dotOD >= 0.0) distSq0 <= reachSq
-                    else if (driftLenSq > 0.0) {
-                        val t = (-dotOD / driftLenSq).coerceAtMost(1.0)
-                        val px = offsetX + driftX * t
-                        val py = offsetY + driftY * t
-                        px * px + py * py <= reachSq
-                    } else distSq0 <= reachSq
-                    if (!mayHit) 1.0 else {
-                        if (!ownInit) {
-                            ownInit = true
-                            if (ownShape is MovementCollisionShape.Rectangle) {
-                                ownAx = CapsuleGeometry.spineAxisX(ownShape, unit.heading)
-                                ownAy = CapsuleGeometry.spineAxisY(ownShape, unit.heading)
-                                ownHs = ownShape.halfSegment
-                                ownCapR = ownShape.capRadius
-                            }
-                        }
-                        val otherAx: Double; val otherAy: Double; val otherHs: Double; val otherCapR: Double
-                        when (otherShape) {
-                            is MovementCollisionShape.Circle -> { otherAx = 1.0; otherAy = 0.0; otherHs = 0.0; otherCapR = otherShape.radius }
-                            is MovementCollisionShape.Rectangle -> {
-                                otherAx = CapsuleGeometry.spineAxisX(otherShape, other.heading)
-                                otherAy = CapsuleGeometry.spineAxisY(otherShape, other.heading)
-                                otherHs = otherShape.halfSegment
-                                otherCapR = otherShape.capRadius
-                            }
-                        }
-                        val rounding = 4.0 * Math.ulp(maxOf(ownReach, otherReach))
-                        CapsuleGeometry.sweepEntryPrim(
-                            offsetX, offsetY, driftX, driftY,
-                            ownAx, ownAy, ownHs, ownCapR,
-                            otherAx, otherAy, otherHs, otherCapR,
-                            rounding, 1.0,
-                        )
-                    }
-                }
+                val otherCenter = if (shiftedUnit === other) shifted.position else other.position
+                val limit = pairHardCoreSweepFraction(
+                    unit, other, start.x - otherCenter.x, start.y - otherCenter.y,
+                    driftX, driftY, driftLenSq, sweepX, sweepY,
+                )
                 if (limit < 1.0) {
                     val current = bestSingle
                     if (current == null || limit < fraction ||
@@ -124,52 +71,16 @@ internal fun UnitContact.translationContact(unit: MutableUnit, requested: Positi
         layer(shiftedUnit) == layer && (included == null || included(shiftedUnit))
     ) {
         val otherCenter = shifted.position
-        val offsetX = start.x - otherCenter.x
-        val offsetY = start.y - otherCenter.y
-        val otherShape = if (buffered) shiftedUnit.definition.contactBufferCollision else shiftedUnit.definition.movementCollision
-        val otherReach = boundingRadius(otherShape)
-        val reach = ownReach + otherReach
-        if (abs(offsetX) <= reach + sweepX && abs(offsetY) <= reach + sweepY) {
-            val limit = if (ownShape is MovementCollisionShape.Circle && otherShape is MovementCollisionShape.Circle) {
-                if (offsetX * driftX + offsetY * driftY >= 0.0) 1.0 else {
-                    val rounding = 4.0 * Math.ulp(maxOf(ownReach, otherReach))
-                    sweepDiskEntryPrim(offsetX, offsetY, driftX, driftY, (ownReach + otherReach - rounding).coerceAtLeast(0.0), 1.0)
-                }
-            } else {
-                if (!ownInit) {
-                    ownInit = true
-                    if (ownShape is MovementCollisionShape.Rectangle) {
-                        ownAx = CapsuleGeometry.spineAxisX(ownShape, unit.heading)
-                        ownAy = CapsuleGeometry.spineAxisY(ownShape, unit.heading)
-                        ownHs = ownShape.halfSegment
-                        ownCapR = ownShape.capRadius
-                    }
-                }
-                val otherAx: Double; val otherAy: Double; val otherHs: Double; val otherCapR: Double
-                when (otherShape) {
-                    is MovementCollisionShape.Circle -> { otherAx = 1.0; otherAy = 0.0; otherHs = 0.0; otherCapR = otherShape.radius }
-                    is MovementCollisionShape.Rectangle -> {
-                        otherAx = CapsuleGeometry.spineAxisX(otherShape, shiftedUnit.heading)
-                        otherAy = CapsuleGeometry.spineAxisY(otherShape, shiftedUnit.heading)
-                        otherHs = otherShape.halfSegment
-                        otherCapR = otherShape.capRadius
-                    }
-                }
-                val rounding = 4.0 * Math.ulp(maxOf(ownReach, otherReach))
-                CapsuleGeometry.sweepEntryPrim(
-                    offsetX, offsetY, driftX, driftY,
-                    ownAx, ownAy, ownHs, ownCapR,
-                    otherAx, otherAy, otherHs, otherCapR,
-                    rounding, 1.0,
-                )
-            }
-            if (limit < 1.0) {
-                val current = bestSingle
-                if (current == null || limit < fraction ||
-                    (limit == fraction && shiftedUnit.updateKey < current.blocker.updateKey)
-                ) {
-                    bestSingle = UnitContact.Contact(limit, shiftedUnit)
-                }
+        val limit = pairHardCoreSweepFraction(
+            unit, shiftedUnit, start.x - otherCenter.x, start.y - otherCenter.y,
+            driftX, driftY, driftLenSq, sweepX, sweepY,
+        )
+        if (limit < 1.0) {
+            val current = bestSingle
+            if (current == null || limit < fraction ||
+                (limit == fraction && shiftedUnit.updateKey < current.blocker.updateKey)
+            ) {
+                bestSingle = UnitContact.Contact(limit, shiftedUnit)
             }
         }
     }
@@ -178,99 +89,46 @@ internal fun UnitContact.translationContact(unit: MutableUnit, requested: Positi
 
 internal fun UnitContact.translationContacts(unit: MutableUnit, requested: Position, spatialIndex: WorldSpatialIndex,
                                 shifted: UnitContact.Adjustment? = null, ignoredIds: Set<String> = emptySet(),
-                                buffered: Boolean = false, included: ((MutableUnit) -> Boolean)? = null,
+                                included: ((MutableUnit) -> Boolean)? = null,
                                 simultaneous: Boolean = false): List<UnitContact.Contact> {
     if (!simultaneous) {
-        val single = translationContact(unit, requested, spatialIndex, shifted, ignoredIds, buffered, included)
+        val single = translationContact(unit, requested, spatialIndex, shifted, ignoredIds, included)
         return if (single != null) listOf(single) else emptyList()
     }
     val start = unit.position
     if (start == requested || unit.factoryExitPhasing) return emptyList()
     val layer = layer(unit) ?: return emptyList()
-    val ownShape = if (buffered) unit.definition.contactBufferCollision else unit.definition.movementCollision
-    val ownReach = boundingRadius(ownShape)
+    val searchReach = unit.definition.hardBoundingRadius
     val driftX = requested.x - start.x
     val driftY = requested.y - start.y
     val driftLenSq = driftX * driftX + driftY * driftY
-    var ownInit = false
-    var ownAx = 1.0
-    var ownAy = 0.0
-    var ownHs = 0.0
-    var ownCapR = ownReach
     val sweepX = abs(driftX)
     val sweepY = abs(driftY)
     val length = hypot(driftX, driftY)
     var fraction = 1.0
     var contacts: ArrayList<UnitContact.Contact>? = null
-    val minX = minOf(start.x, requested.x) - ownReach
-    val maxX = maxOf(start.x, requested.x) + ownReach
-    val minY = minOf(start.y, requested.y) - ownReach
-    val maxY = maxOf(start.y, requested.y) + ownReach
+    val minX = minOf(start.x, requested.x) - searchReach
+    val maxX = maxOf(start.x, requested.x) + searchReach
+    val minY = minOf(start.y, requested.y) - searchReach
+    val maxY = maxOf(start.y, requested.y) + searchReach
     val shiftedUnit = shifted?.unit
     var sawShifted = false
     val hasIgnored = ignoredIds.isNotEmpty()
     spatialIndex.forEachInBoundsUnordered(
         SpatialLayer.fromContact(layer),
         minX, maxX, minY, maxY,
-        useBufferRadius = buffered,
+        useBufferRadius = false,
     ) { other ->
         if (unit !== other && !other.factoryExitPhasing) {
             if (other === shiftedUnit) sawShifted = true
-            val otherCenter = if (shiftedUnit === other) shifted.position else other.position
-            val offsetX = start.x - otherCenter.x
-            val offsetY = start.y - otherCenter.y
-            val otherShape = if (buffered) other.definition.contactBufferCollision else other.definition.movementCollision
-            val otherReach = boundingRadius(otherShape)
-            val reach = ownReach + otherReach
-            if (abs(offsetX) <= reach + sweepX && abs(offsetY) <= reach + sweepY &&
-                (!hasIgnored || other.unitId !in ignoredIds) &&
+            if ((!hasIgnored || other.unitId !in ignoredIds) &&
                 layer(other) == layer && (included == null || included(other))
             ) {
-                val limit = if (ownShape is MovementCollisionShape.Circle && otherShape is MovementCollisionShape.Circle) {
-                    if (offsetX * driftX + offsetY * driftY >= 0.0) 1.0 else {
-                        val rounding = 4.0 * Math.ulp(maxOf(ownReach, otherReach))
-                        sweepDiskEntryPrim(offsetX, offsetY, driftX, driftY, (ownReach + otherReach - rounding).coerceAtLeast(0.0), 1.0)
-                    }
-                } else {
-                    val reachSq = reach * reach
-                    val dotOD = offsetX * driftX + offsetY * driftY
-                    val distSq0 = offsetX * offsetX + offsetY * offsetY
-                    val mayHit = if (dotOD >= 0.0) distSq0 <= reachSq
-                    else if (driftLenSq > 0.0) {
-                        val t = (-dotOD / driftLenSq).coerceAtMost(1.0)
-                        val px = offsetX + driftX * t
-                        val py = offsetY + driftY * t
-                        px * px + py * py <= reachSq
-                    } else distSq0 <= reachSq
-                    if (!mayHit) 1.0 else {
-                        if (!ownInit) {
-                            ownInit = true
-                            if (ownShape is MovementCollisionShape.Rectangle) {
-                                ownAx = CapsuleGeometry.spineAxisX(ownShape, unit.heading)
-                                ownAy = CapsuleGeometry.spineAxisY(ownShape, unit.heading)
-                                ownHs = ownShape.halfSegment
-                                ownCapR = ownShape.capRadius
-                            }
-                        }
-                        val otherAx: Double; val otherAy: Double; val otherHs: Double; val otherCapR: Double
-                        when (otherShape) {
-                            is MovementCollisionShape.Circle -> { otherAx = 1.0; otherAy = 0.0; otherHs = 0.0; otherCapR = otherShape.radius }
-                            is MovementCollisionShape.Rectangle -> {
-                                otherAx = CapsuleGeometry.spineAxisX(otherShape, other.heading)
-                                otherAy = CapsuleGeometry.spineAxisY(otherShape, other.heading)
-                                otherHs = otherShape.halfSegment
-                                otherCapR = otherShape.capRadius
-                            }
-                        }
-                        val rounding = 4.0 * Math.ulp(maxOf(ownReach, otherReach))
-                        CapsuleGeometry.sweepEntryPrim(
-                            offsetX, offsetY, driftX, driftY,
-                            ownAx, ownAy, ownHs, ownCapR,
-                            otherAx, otherAy, otherHs, otherCapR,
-                            rounding, 1.0,
-                        )
-                    }
-                }
+                val otherCenter = if (shiftedUnit === other) shifted.position else other.position
+                val limit = pairHardCoreSweepFraction(
+                    unit, other, start.x - otherCenter.x, start.y - otherCenter.y,
+                    driftX, driftY, driftLenSq, sweepX, sweepY,
+                )
                 if (limit < 1.0) {
                     val list = contacts ?: ArrayList<UnitContact.Contact>(4).also { contacts = it }
                     val tol = positionRoundoff(start, otherCenter)
@@ -302,66 +160,30 @@ internal fun UnitContact.translationContacts(unit: MutableUnit, requested: Posit
         layer(shiftedUnit) == layer && (included == null || included(shiftedUnit))
     ) {
         val otherCenter = shifted.position
-        val offsetX = start.x - otherCenter.x
-        val offsetY = start.y - otherCenter.y
-        val otherShape = if (buffered) shiftedUnit.definition.contactBufferCollision else shiftedUnit.definition.movementCollision
-        val otherReach = boundingRadius(otherShape)
-        val reach = ownReach + otherReach
-        if (abs(offsetX) <= reach + sweepX && abs(offsetY) <= reach + sweepY) {
-            val limit = if (ownShape is MovementCollisionShape.Circle && otherShape is MovementCollisionShape.Circle) {
-                if (offsetX * driftX + offsetY * driftY >= 0.0) 1.0 else {
-                    val rounding = 4.0 * Math.ulp(maxOf(ownReach, otherReach))
-                    sweepDiskEntryPrim(offsetX, offsetY, driftX, driftY, (ownReach + otherReach - rounding).coerceAtLeast(0.0), 1.0)
-                }
-            } else {
-                if (!ownInit) {
-                    ownInit = true
-                    if (ownShape is MovementCollisionShape.Rectangle) {
-                        ownAx = CapsuleGeometry.spineAxisX(ownShape, unit.heading)
-                        ownAy = CapsuleGeometry.spineAxisY(ownShape, unit.heading)
-                        ownHs = ownShape.halfSegment
-                        ownCapR = ownShape.capRadius
+        val limit = pairHardCoreSweepFraction(
+            unit, shiftedUnit, start.x - otherCenter.x, start.y - otherCenter.y,
+            driftX, driftY, driftLenSq, sweepX, sweepY,
+        )
+        if (limit < 1.0) {
+            val list = contacts ?: ArrayList<UnitContact.Contact>(4).also { contacts = it }
+            val tol = positionRoundoff(start, otherCenter)
+            if (list.isEmpty()) {
+                fraction = limit
+                list.add(UnitContact.Contact(limit, shiftedUnit))
+            } else if (limit < fraction) {
+                fraction = limit
+                var wi = 0
+                for (ri in 0 until list.size) {
+                    val existing = list[ri]
+                    val c = if (shiftedUnit === existing.blocker) shifted.position else existing.blocker.position
+                    if ((existing.fraction - fraction) * length <= positionRoundoff(start, c)) {
+                        list[wi++] = existing
                     }
                 }
-                val otherAx: Double; val otherAy: Double; val otherHs: Double; val otherCapR: Double
-                when (otherShape) {
-                    is MovementCollisionShape.Circle -> { otherAx = 1.0; otherAy = 0.0; otherHs = 0.0; otherCapR = otherShape.radius }
-                    is MovementCollisionShape.Rectangle -> {
-                        otherAx = CapsuleGeometry.spineAxisX(otherShape, shiftedUnit.heading)
-                        otherAy = CapsuleGeometry.spineAxisY(otherShape, shiftedUnit.heading)
-                        otherHs = otherShape.halfSegment
-                        otherCapR = otherShape.capRadius
-                    }
-                }
-                val rounding = 4.0 * Math.ulp(maxOf(ownReach, otherReach))
-                CapsuleGeometry.sweepEntryPrim(
-                    offsetX, offsetY, driftX, driftY,
-                    ownAx, ownAy, ownHs, ownCapR,
-                    otherAx, otherAy, otherHs, otherCapR,
-                    rounding, 1.0,
-                )
-            }
-            if (limit < 1.0) {
-                val list = contacts ?: ArrayList<UnitContact.Contact>(4).also { contacts = it }
-                val tol = positionRoundoff(start, otherCenter)
-                if (list.isEmpty()) {
-                    fraction = limit
-                    list.add(UnitContact.Contact(limit, shiftedUnit))
-                } else if (limit < fraction) {
-                    fraction = limit
-                    var wi = 0
-                    for (ri in 0 until list.size) {
-                        val existing = list[ri]
-                        val c = if (shiftedUnit === existing.blocker) shifted.position else existing.blocker.position
-                        if ((existing.fraction - fraction) * length <= positionRoundoff(start, c)) {
-                            list[wi++] = existing
-                        }
-                    }
-                    while (list.size > wi) list.removeAt(list.size - 1)
-                    list.add(UnitContact.Contact(limit, shiftedUnit))
-                } else if ((limit - fraction) * length <= tol) {
-                    list.add(UnitContact.Contact(limit, shiftedUnit))
-                }
+                while (list.size > wi) list.removeAt(list.size - 1)
+                list.add(UnitContact.Contact(limit, shiftedUnit))
+            } else if ((limit - fraction) * length <= tol) {
+                list.add(UnitContact.Contact(limit, shiftedUnit))
             }
         }
     }
@@ -592,10 +414,11 @@ internal fun UnitContact.canChangeHeightImpl(unit: MutableUnit, requested: Doubl
         val otherLayer = layer(other) ?: continue
         if (otherLayer != target && !(crossesSurface && otherLayer == ContactLayer.SURFACE)) continue
         val offset = subtract(pose, other.position)
-        val shape = other.definition.movementCollision
-        val reach = body.reach + boundingRadius(shape)
+        val ownPairBody = UnitContact.Body(unit.definition.pairHardCoreShape(other.definition), unit.heading)
+        val otherPairShape = other.definition.pairHardCoreShape(unit.definition)
+        val reach = ownPairBody.reach + boundingRadius(otherPairShape)
         if (abs(offset.x) > reach || abs(offset.y) > reach) continue
-        if (body.overlaps(UnitContact.Body(shape, other.heading), offset)) return false
+        if (ownPairBody.overlaps(UnitContact.Body(otherPairShape, other.heading), offset)) return false
     }
     val buildingCells = buildings?.cells.orEmpty()
     if (current != null && (target != ContactLayer.SURFACE || buildingCells.isEmpty())) return true

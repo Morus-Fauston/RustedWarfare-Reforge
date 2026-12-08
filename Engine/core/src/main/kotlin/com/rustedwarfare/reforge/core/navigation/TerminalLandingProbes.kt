@@ -68,6 +68,7 @@ internal fun TerminalLanding.probeFlank(
     probeStep: Double,
     distDeltaCap: Double,
     inwardWeight: Double = 0.352,
+    useHardCoreGap: Boolean = false,
 ): Pair<Position, Double>? {
     val tx = if (sign < 0) -gdy else gdy
     val ty = if (sign < 0) gdx else -gdx
@@ -99,7 +100,12 @@ internal fun TerminalLanding.probeFlank(
         val otherR = max(1.0, other.definition.movementCollision.boundingRadius)
         val stationaryOrPinned = other.moveTarget == null || abs(other.speed) <= 0.08 * max(0.2, UnitLocomotion.movement(other).moveSpeed)
         if (!stationaryOrPinned) return@forEachInBoundsUnordered false
-        val minGap = hardR + otherR + 0.75
+        val minGap = if (useHardCoreGap) {
+            unit.definition.pairHardCoreShape(other.definition).boundingRadius +
+                other.definition.pairHardCoreShape(unit.definition).boundingRadius + 0.75
+        } else {
+            hardR + otherR + 0.75
+        }
         if (ScreenPlane.distanceSquared(probe, other.position) < minGap * minGap) {
             blocked = true
             return@forEachInBoundsUnordered true
@@ -288,11 +294,13 @@ internal fun TerminalLanding.canSettleAtPose(
         if (other === unit || !other.alive) continue
         if (!UnitContact.shareLayer(unit, other)) continue
         if (other.moveTarget == null) {
+            val ownCore = unit.definition.pairHardCoreShape(other.definition)
+            val otherCore = other.definition.pairHardCoreShape(unit.definition)
             val clearance = UnitContact.poseClearance(
-                ownShape, unit.position, unit.heading,
-                other.definition.movementCollision, other.position, other.heading,
+                ownCore, unit.position, unit.heading,
+                otherCore, other.position, other.heading,
             )
-            val tangencyEps = max(1e-6, 16.0 * Math.ulp(maxOf(abs(unit.position.x), abs(unit.position.y), ownR, other.definition.movementCollision.boundingRadius)))
+            val tangencyEps = max(1e-6, 16.0 * Math.ulp(maxOf(abs(unit.position.x), abs(unit.position.y), ownCore.boundingRadius, otherCore.boundingRadius)))
             if (clearance < -tangencyEps) return false
         }
     }

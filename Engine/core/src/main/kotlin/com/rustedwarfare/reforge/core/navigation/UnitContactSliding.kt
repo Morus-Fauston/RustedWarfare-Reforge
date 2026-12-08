@@ -120,15 +120,15 @@ internal fun UnitContact.Translations.capsuleGrazingTangentSlip(
     map: MapDefinition,
     ground: MapDefinition,
 ): UnitContact.Translation? {
-    val ownShape = unit.definition.movementCollision
-    val otherShape = other.definition.movementCollision
-    if (ownShape !is MovementCollisionShape.Rectangle && otherShape !is MovementCollisionShape.Rectangle) return null
+    val ownPairShape = unit.definition.pairHardCoreShape(other.definition)
+    val otherPairShape = other.definition.pairHardCoreShape(unit.definition)
+    if (ownPairShape !is MovementCollisionShape.Rectangle && otherPairShape !is MovementCollisionShape.Rectangle) return null
     val remX = target.x - clipped.x
     val remY = target.y - clipped.y
     val remLen = hypot(remX, remY)
     if (remLen <= UnitContact.positionRoundoff(clipped, target)) return null
     // Outward normal on `unit` (pointing away from `other`)
-    val toOther = CapsuleGeometry.contactNormalFirstToSecond(ownShape, clipped, unit.heading, otherShape, other.position, other.heading)
+    val toOther = CapsuleGeometry.contactNormalFirstToSecond(ownPairShape, clipped, unit.heading, otherPairShape, other.position, other.heading)
     val nx = -toOther.x
     val ny = -toOther.y
     val into = remX * nx + remY * ny
@@ -139,9 +139,10 @@ internal fun UnitContact.Translations.capsuleGrazingTangentSlip(
     val tangY = remY - ny * into
     val tangLen = hypot(tangX, tangY)
     if (tangLen <= maxOf(1e-5, remLen * 0.35)) return null
-    val epsNudge = maxOf(1e-5, 8.0 * Math.ulp(maxOf(abs(clipped.x), abs(clipped.y), ownShape.boundingRadius, otherShape.boundingRadius)))
+    val epsNudge = maxOf(1e-5, 8.0 * Math.ulp(maxOf(abs(clipped.x), abs(clipped.y), ownPairShape.boundingRadius, otherPairShape.boundingRadius)))
     val wanted = Position(clipped.x + tangX + nx * epsNudge, clipped.y + tangY + ny * epsNudge)
-    val body = UnitContact.Body(ownShape, unit.heading)
+    val terrainShape = unit.definition.movementCollision
+    val terrainBody = UnitContact.Body(terrainShape, unit.heading)
     val motionType = UnitLocomotion.movement(unit).type
     val terrain = if (motionType != MovementType.AIR) motionType else if (unit.flightLandedInWater) MovementType.WATER else MovementType.LAND
     val grid = HullTerrainGrid.authoritative(map, terrain)
@@ -149,10 +150,10 @@ internal fun UnitContact.Translations.capsuleGrazingTangentSlip(
     val limit: Double? = if (limitVal.isNaN()) null else limitVal
     val ignoredOther = setOf(other.unitId)
     val actual = analyticSlidePoint(
-        unit, clipped, wanted, origin, limit, ownShape, body,
+        unit, clipped, wanted, origin, limit, terrainShape, terrainBody,
         map, terrain, grid, ground, unitsById, ignoredIds = ignoredOther,
     ) { point ->
-        !UnitContact.posesOverlap(ownShape, point, unit.heading, otherShape, other.position, other.heading)
+        !UnitContact.posesOverlap(ownPairShape, point, unit.heading, otherPairShape, other.position, other.heading)
     }
     return if (UnitContact.distance(unit.position, actual) > UnitContact.distance(unit.position, clipped) + UnitContact.positionRoundoff(clipped, actual)) {
         UnitContact.Translation(actual)
@@ -169,8 +170,10 @@ internal fun UnitContact.Translations.parkedPeerTangentSlide(
     unitsById: Map<String, MutableUnit>, map: MapDefinition, ground: MapDefinition,
 ): UnitContact.Translation? {
     if (unit.moveTarget == null || other.moveTarget != null || movePending(other.unitId)) return null
-    val bothCircles = unit.definition.movementCollision is MovementCollisionShape.Circle &&
-        other.definition.movementCollision is MovementCollisionShape.Circle
+    val ownPairShape = unit.definition.pairHardCoreShape(other.definition)
+    val otherPairShape = other.definition.pairHardCoreShape(unit.definition)
+    val bothCircles = ownPairShape is MovementCollisionShape.Circle &&
+        otherPairShape is MovementCollisionShape.Circle
     val parkedPeer = unit.landingMember != null &&
         other.landingMember?.group === unit.landingMember?.group &&
         other.landingMember?.parked == true
@@ -190,8 +193,8 @@ internal fun UnitContact.Translations.parkedPeerTangentSlide(
         tangent = Position(-raw.y / separation, raw.x / separation)
     } else {
         val toOther = CapsuleGeometry.contactNormalFirstToSecond(
-            unit.definition.movementCollision, unit.position, unit.heading,
-            other.definition.movementCollision, other.position, other.heading,
+            ownPairShape, unit.position, unit.heading,
+            otherPairShape, other.position, other.heading,
         )
         val normal = Position(-toOther.x, -toOther.y)
         val normalDotDrift = normal.x * drift.x + normal.y * drift.y
@@ -249,6 +252,8 @@ internal fun UnitContact.Translations.slide(unit: MutableUnit, target: Position,
     candidates += SlideCandidate(UnitContact.offsetAlong(pushed.position, side, -stepMag), charge = chargeMass, lockstepAlongWall = false)
     candidates += SlideCandidate(UnitContact.offsetAlong(pushed.position, side, stepMag), charge = chargeMass, lockstepAlongWall = false)
     val mover = UnitContact.Body(unit.definition.movementCollision, unit.heading)
+    val moverPair = UnitContact.Body(unit.definition.pairHardCoreShape(pushed.definition), unit.heading)
+    val pushedPair = member.pairBodyFor(unit)
     val unitMotion = UnitLocomotion.movement(unit).type
     val unitTerrain = if (unitMotion != MovementType.AIR) unitMotion
         else if (unit.flightLandedInWater) MovementType.WATER else MovementType.LAND
@@ -280,11 +285,11 @@ internal fun UnitContact.Translations.slide(unit: MutableUnit, target: Position,
                 val coEnd = Position(unit.position.x + delta.x, unit.position.y + delta.y)
                 if (!UnitContact.exceedsDistancePrim(origin.x, origin.y, coEnd.x, coEnd.y, moverTravelCap) &&
                     containsAdjustedSlots(unit, map, coEnd) &&
-                    UnitContact.clearRelative(mover, unit.position, coEnd, member.body, pushed.position, destination,
+                    UnitContact.clearRelative(moverPair, unit.position, coEnd, pushedPair, pushed.position, destination,
                         requireClearEnd = requireClearRect) &&
                     UnitContact.clearsTerrain(unit, unit.definition.movementCollision, mover, coEnd, map, unitTerrain, unitGrid, ground, unitsById) &&
                     !UnitContact.anyTranslationContact(unit, coEnd, spatialIndex, ignoredIds = ignoredPushed) &&
-                    UnitContact.singleUnitContactFraction(unit, mover, coEnd, pushed, member.body, destination) >= 1.0
+                    UnitContact.singleUnitContactFraction(unit, moverPair, coEnd, pushed, pushedPair, destination) >= 1.0
                 ) {
                     return coEnd
                 }
@@ -293,16 +298,16 @@ internal fun UnitContact.Translations.slide(unit: MutableUnit, target: Position,
             val available = UnitContact.offsetAlong(target, drift, -cost)
             val availScale = 1.0 - cost
             val aheadFraction = if (!charge) {
-                val pFrac = UnitContact.singleUnitContactFraction(unit, mover, available, pushed, member.body, destination)
+                val pFrac = UnitContact.singleUnitContactFraction(unit, moverPair, available, pushed, pushedPair, destination)
                 minOf(othersContact?.fraction ?: 1.0, pFrac)
             } else if (availScale > 0.0 && (othersContact == null || othersContact.fraction > availScale + 1e-6)) {
-                UnitContact.singleUnitContactFraction(unit, mover, available, pushed, member.body, destination)
+                UnitContact.singleUnitContactFraction(unit, moverPair, available, pushed, pushedPair, destination)
             } else {
                 UnitContact.translationContact(unit, available, spatialIndex, shifted = UnitContact.Adjustment(pushed, destination))?.fraction ?: 1.0
             }
             val limit = UnitContact.pointAt(unit.position, available, aheadFraction)
-            fun clear(end: Position) = UnitContact.clearRelative(mover, unit.position, end,
-                member.body, pushed.position, destination, requireClearEnd = true)
+            fun clear(end: Position) = UnitContact.clearRelative(moverPair, unit.position, end,
+                pushedPair, pushed.position, destination, requireClearEnd = true)
             if (clear(limit)) return limit
             if (!clear(unit.position)) return null
             // Closed-form analytic circle/capsule entry bracket [knownClear, knownBlocked] around tClosed,
@@ -310,8 +315,8 @@ internal fun UnitContact.Translations.slide(unit: MutableUnit, target: Position,
             // 100% bit-identical IEEE-754 convergence matching UnitContactChainSolve).
             val limDx = limit.x - unit.position.x
             val limDy = limit.y - unit.position.y
-            val tClosed = mover.entryPrim(
-                member.body,
+            val tClosed = moverPair.entryPrim(
+                pushedPair,
                 unit.position.x - destination.x,
                 unit.position.y - destination.y,
                 limDx,
@@ -319,11 +324,11 @@ internal fun UnitContact.Translations.slide(unit: MutableUnit, target: Position,
                 1.0,
             ).coerceIn(0.0, 1.0)
             var knownBlocked = 1.0
-            val endBlocked = mover.clearancePrim(
-                member.body,
+            val endBlocked = moverPair.clearancePrim(
+                pushedPair,
                 limit.x - destination.x,
                 limit.y - destination.y,
-            ) < -4.0 * Math.ulp(maxOf(mover.reach, member.body.reach))
+            ) < -4.0 * Math.ulp(maxOf(moverPair.reach, pushedPair.reach))
             if (endBlocked) {
                 val hiProbe = (tClosed + 1e-8).coerceAtMost(1.0)
                 if (hiProbe < 1.0 && !clear(UnitContact.pointAt(unit.position, limit, hiProbe))) {
@@ -408,7 +413,14 @@ internal fun UnitContact.Translations.constrainedLink(
     val terrain = if (motion != MovementType.AIR) motion
         else if (pushed.flightLandedInWater) MovementType.WATER else MovementType.LAND
     val selfTravel = if (!sameProducer && !allowIdleYield && pushed.moveTarget == null && pushed.birthRemaining <= 0f) 0.0 else maximumTravel(pushed)
-    return ConstrainedLink(link, startPositionOf(pushed), selfTravel,
-        UnitContact.Body(pushed.definition.movementCollision, pushed.heading), terrain, HullTerrainGrid.authoritative(map, terrain))
+    return ConstrainedLink(
+        link,
+        startPositionOf(pushed),
+        selfTravel,
+        UnitContact.Body(pushed.definition.movementCollision, pushed.heading),
+        UnitContact.Body(pushed.definition.hardCoreCollision, pushed.heading),
+        terrain,
+        HullTerrainGrid.authoritative(map, terrain),
+    )
 }
 

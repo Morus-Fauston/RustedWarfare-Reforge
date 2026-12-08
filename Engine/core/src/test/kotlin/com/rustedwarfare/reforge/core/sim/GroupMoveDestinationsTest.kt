@@ -43,8 +43,8 @@ class GroupMoveDestinationsTest {
             val settled = awaitAllArrived(context, listOf("a", "z"), maxSteps = 2000)
             val posA = settled.ship("a").position
             val posZ = settled.ship("z").position
-            assertTrue(ScreenPlane.distanceSquared(posA, posZ) >= 12.0 * 12.0 - 1e-5,
-                "Settled water units must maintain zero hard overlap: $posA / $posZ")
+            assertTrue(ScreenPlane.distanceSquared(posA, posZ) >= 70.56 - 1e-5,
+                "Settled water units must maintain zero hard-core overlap: $posA / $posZ")
         } finally {
             context.close()
         }
@@ -74,10 +74,10 @@ class GroupMoveDestinationsTest {
                 val units = ids.map { settled.ship(it) }
                 for (i in units.indices) for (j in i + 1 until units.size) {
                     val clearance = UnitContact.poseClearance(
-                        cruiser.movementCollision, units[i].position, units[i].heading,
-                        cruiser.movementCollision, units[j].position, units[j].heading,
+                        cruiser.hardCoreCollision, units[i].position, units[i].heading,
+                        cruiser.hardCoreCollision, units[j].position, units[j].heading,
                     )
-                    assertTrue(clearance >= -1e-4, "Rectangular naval fleet must settle with zero overlap ($click): $clearance")
+                    assertTrue(clearance >= -1e-4, "Rectangular naval fleet must settle with zero hard-core overlap ($click): $clearance")
                 }
             } finally {
                 context.close()

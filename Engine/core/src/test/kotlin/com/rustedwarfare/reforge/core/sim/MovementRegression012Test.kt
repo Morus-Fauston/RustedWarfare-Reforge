@@ -177,7 +177,7 @@ class MovementRegression012Test {
         val tankBase = base.unitDefinitions.getValue("tank")
         // Slow pusher (speed 0.55, mass 6000) vs fast-capable idle cluster units (speed 1.65, mass 3000)
         // so any bug using maximumTravel(pushed)=1.65 instead of selfTravel=0.0 immediately exceeds pusherDisp!
-        val slowPusher = simpleTank(tankBase, id = "slowPusher", radius = 6.0, speed = 0.55, mass = 6000.0)
+        val slowPusher = simpleTank(tankBase, id = "slowPusher", radius = 6.0, speed = 0.55, mass = 6000.0).withStrictExteriorWall()
         val fastCluster = simpleTank(tankBase, id = "fastCluster", radius = 6.0, speed = 1.65, mass = 3000.0)
         val w = 32
         val h = 20

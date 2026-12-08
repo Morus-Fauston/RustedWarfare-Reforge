@@ -24,13 +24,12 @@ internal fun PushResolutionContext.transferRatio(pusher: MutableUnit, blocker: M
 }
 
 internal fun PushResolutionContext.pairwiseNormalDrift(pusher: MutableUnit, pushed: MutableUnit, incomingDrift: Position): Position {
-    if (softContact != null) {
-        return incomingDrift
-    }
     val inLen = hypot(incomingDrift.x, incomingDrift.y)
     if (inLen <= 1e-12) return incomingDrift
-    val bothCircles = pusher.definition.movementCollision is MovementCollisionShape.Circle &&
-        pushed.definition.movementCollision is MovementCollisionShape.Circle
+    val pusherShape = pusher.definition.pairHardCoreShape(pushed.definition)
+    val pushedShape = pushed.definition.pairHardCoreShape(pusher.definition)
+    val bothCircles = pusherShape is MovementCollisionShape.Circle &&
+        pushedShape is MovementCollisionShape.Circle
     val nx: Double
     val ny: Double
     if (bothCircles) {
@@ -42,8 +41,8 @@ internal fun PushResolutionContext.pairwiseNormalDrift(pusher: MutableUnit, push
         ny = ry / rLen
     } else {
         val n = CapsuleGeometry.contactNormalFirstToSecond(
-            pusher.definition.movementCollision, pusher.position, pusher.heading,
-            pushed.definition.movementCollision, pushed.position, pushed.heading,
+            pusherShape, pusher.position, pusher.heading,
+            pushedShape, pushed.position, pushed.heading,
         )
         nx = n.x
         ny = n.y
@@ -228,10 +227,6 @@ internal fun PushResolutionContext.buildPushChain(usePairwiseNormal: Boolean): B
                 val driftX = endX - start.x
                 val driftY = endY - start.y
                 val segLen = hypot(driftX, driftY)
-                val ownShape = member.unit.definition.movementCollision
-                val ownReach = UnitContact.boundingRadius(ownShape)
-                var ownInit = false
-                var ownAx = 1.0; var ownAy = 0.0; var ownHs = 0.0; var ownCapR = ownReach
                 val driftLen = hypot(member.pushDrift.x, member.pushDrift.y)
                 var minFrac = 1.0
                 var k = cur
@@ -245,7 +240,9 @@ internal fun PushResolutionContext.buildPushChain(usePairwiseNormal: Boolean): B
                     val other = h.blocker
                     val offsetX = start.x - other.position.x
                     val offsetY = start.y - other.position.y
-                    val otherShape = other.definition.movementCollision
+                    val ownShape = member.unit.definition.pairHardCoreShape(other.definition)
+                    val ownReach = UnitContact.boundingRadius(ownShape)
+                    val otherShape = other.definition.pairHardCoreShape(member.unit.definition)
                     val otherReach = UnitContact.boundingRadius(otherShape)
                     val limit = if (ownShape is MovementCollisionShape.Circle && otherShape is MovementCollisionShape.Circle) {
                         if (offsetX * driftX + offsetY * driftY >= 0.0) 1.0
@@ -254,9 +251,12 @@ internal fun PushResolutionContext.buildPushChain(usePairwiseNormal: Boolean): B
                             UnitContact.sweepDiskEntryPrim(offsetX, offsetY, driftX, driftY, (ownReach + otherReach - rounding).coerceAtLeast(0.0), 1.0)
                         }
                     } else {
-                        if (!ownInit) {
-                            ownInit = true
-                            if (ownShape is MovementCollisionShape.Rectangle) {
+                        val ownAx: Double; val ownAy: Double; val ownHs: Double; val ownCapR: Double
+                        when (ownShape) {
+                            is MovementCollisionShape.Circle -> {
+                                ownAx = 1.0; ownAy = 0.0; ownHs = 0.0; ownCapR = ownShape.radius
+                            }
+                            is MovementCollisionShape.Rectangle -> {
                                 ownAx = CapsuleGeometry.spineAxisX(ownShape, member.unit.heading)
                                 ownAy = CapsuleGeometry.spineAxisY(ownShape, member.unit.heading)
                                 ownHs = ownShape.halfSegment

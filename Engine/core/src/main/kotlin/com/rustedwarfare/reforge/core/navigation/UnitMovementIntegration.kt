@@ -289,19 +289,12 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
             it.mover = unit
         }
     } else null
-    val canBuffer: ReusableCanBuffer? = if (host.hasActiveFogVision) {
-        reusableCanBufferPool.get().also {
-            it.host = host
-            it.ownerId = unit.ownerPlayerId
-        }
-    } else null
     val translation = try {
         translations.resolve(
-            unit, boundedPosition, contactMap, host.units, canPush, map, heading.forwardTurnEscape, canBuffer,
+            unit, boundedPosition, contactMap, host.units, canPush, map, heading.forwardTurnEscape,
         )
     } finally {
         canPush?.clear()
-        canBuffer?.clear()
     }
     var resolved = translation.position
     val bodyTurnedTurret = true

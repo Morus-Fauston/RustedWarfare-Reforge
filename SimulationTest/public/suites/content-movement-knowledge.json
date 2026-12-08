@@ -72,6 +72,7 @@
       "com.rustedwarfare.reforge.core.navigation.EngP023005PlanningTerrainIncrementalCacheTest",
       "com.rustedwarfare.reforge.core.navigation.EngP025008NavigationHotspotEquivalenceTest",
       "com.rustedwarfare.reforge.core.navigation.EngP027003HotStateSoAAndKernelTest",
+      "com.rustedwarfare.reforge.core.navigation.EngP027004ThreeTierSoftContactTest",
       "com.rustedwarfare.reforge.core.navigation.EngTest015003ArtilleryCapsuleTwitchRegressionTest",
       "com.rustedwarfare.reforge.core.navigation.TerrainClearanceAndPrimitiveKernelTest",
       "com.rustedwarfare.reforge.core.sim.BottleneckContractABTest",

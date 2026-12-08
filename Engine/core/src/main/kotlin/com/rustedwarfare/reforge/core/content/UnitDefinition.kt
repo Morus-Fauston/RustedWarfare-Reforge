@@ -257,10 +257,27 @@ class UnitDefinition(
     private fun projectileSplashRadius(p: ProjectileProfile): Double =
         (p.ground?.areaRadius ?: p.splash?.radius ?: 0f).toDouble()
     val movementCollision: MovementCollisionShape = movementCollision ?: MovementCollisionShape.Circle(radius)
-    internal val contactBufferCollision = this.movementCollision.contactBufferOutline()
+    val effectiveHardCoreScale: Double = movement.effectiveHardCoreScale
+    val strictExteriorWall: Boolean get() = movement.strictExteriorWall
+    /**
+     * Unit-vs-unit inner rigid core shape (`ADR-024 §2.2` / `ENG-P027-004`):
+     * - `strictExteriorWall == true` or `effectiveHardCoreScale >= 1.0`: `100%` [movementCollision]
+     * - Circle: shrunk circle `radius * effectiveHardCoreScale`
+     * - Capsule + `canTurnInPlace == true`: rotation-invariant inscribed circle `capRadius * effectiveHardCoreScale`
+     * - Capsule + `canTurnInPlace == false`: shrunk capsule `(length * scale, width * scale)`
+     * Static terrain and buildings ALWAYS use `100%` [movementCollision].
+     */
+    val hardCoreCollision: MovementCollisionShape = computeHardCoreCollision(this.movementCollision, movement)
     internal val hardBoundingRadius: Double = this.movementCollision.boundingRadius
-    internal val bufferBoundingRadius: Double = this.contactBufferCollision.boundingRadius
-    internal val hasExtraContactBuffer: Boolean = this.contactBufferCollision != this.movementCollision
+    internal val hardCoreBoundingRadius: Double = this.hardCoreCollision.boundingRadius
+    internal val bufferBoundingRadius: Double = this.movementCollision.boundingRadius * WEAK_SOFT_BREATHING_SCALE
+
+    /**
+     * Effective rigid-core shape for a pairwise unit-vs-unit contact check:
+     * when EITHER unit declares [strictExteriorWall], both degrade to `100%` [movementCollision].
+     */
+    fun pairHardCoreShape(other: UnitDefinition): MovementCollisionShape =
+        if (strictExteriorWall || other.strictExteriorWall) movementCollision else hardCoreCollision
     internal val locomotionStates: SubmersibleLocomotion?
         get() = amphibiousJet?.locomotion ?: submarine?.locomotion
     /** Pure data-driven submersible profile for both native markers and Phase VI-B custom submarines. */
@@ -428,10 +445,16 @@ data class MovementProfile(
     val sinksInWaterOnDeath: Boolean? = null,
     val canTurnInPlace: Boolean = true,
     val linearThrottle: Boolean? = null,
+    val hardCoreScale: Double? = null,
+    val strictExteriorWall: Boolean = false,
 ) {
     /** Four-stage linear throttle & remaining-arc braking (SPEC §4.2.1): enabled for explicit flags and non-in-place turners. */
     val effectiveLinearThrottle: Boolean
         get() = linearThrottle ?: !canTurnInPlace
+
+    /** Effective inner rigid-core scale in `(0.0, 1.0]` (`1.0` when [strictExteriorWall] is enabled). */
+    val effectiveHardCoreScale: Double
+        get() = if (strictExteriorWall) 1.0 else (hardCoreScale ?: DEFAULT_HARD_CORE_SCALE).coerceIn(1e-6, 1.0)
 }
 
 /** Physical dimensions in map coordinates, independent of selection and weapon targeting. */
@@ -465,6 +488,24 @@ sealed interface MovementCollisionShape {
 }
 
 const val UNIT_CONTACT_BUFFER_WIDTH = 2.0
+const val DEFAULT_HARD_CORE_SCALE = 0.70
+const val WEAK_SOFT_BREATHING_SCALE = 1.25
+
+private fun computeHardCoreCollision(
+    shape: MovementCollisionShape,
+    movement: MovementProfile,
+): MovementCollisionShape {
+    val scale = movement.effectiveHardCoreScale
+    if (movement.strictExteriorWall || scale >= 1.0 - 1e-9) return shape
+    return when (shape) {
+        is MovementCollisionShape.Circle -> MovementCollisionShape.Circle(shape.radius * scale)
+        is MovementCollisionShape.Capsule -> if (movement.canTurnInPlace) {
+            MovementCollisionShape.Circle(shape.capRadius * scale)
+        } else {
+            MovementCollisionShape.Capsule(shape.length * scale, shape.width * scale)
+        }
+    }
+}
 
 /** Outline used for unit-to-unit buffer contact; terrain keeps the original hard shape. */
 fun MovementCollisionShape.contactBufferOutline(): MovementCollisionShape = when (this) {

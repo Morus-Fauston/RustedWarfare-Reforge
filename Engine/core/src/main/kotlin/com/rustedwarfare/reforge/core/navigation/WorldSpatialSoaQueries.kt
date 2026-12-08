@@ -32,7 +32,7 @@ internal inline fun WorldSpatialIndex.queryFrozenSlotsTopKInto(
     val li = layer.ordinal
     if (isFrozenLayerEmpty(li)) return 0
 
-    val obsBuf = if (obsSlot >= 0) soa.bufferRadius[obsSlot] else observer.definition.contactBufferCollision.boundingRadius
+    val obsBuf = if (obsSlot >= 0) soa.bufferRadius[obsSlot] else observer.definition.bufferBoundingRadius
     val baseRadius = if (includeBufferPadding) radius + obsBuf else radius
     val fixedMaxDistSq = if (!includeBufferPadding) radius * radius else 0.0
     val pad = if (includeBufferPadding) obsBuf + frozenMaxBufferFor(li) else 0.0

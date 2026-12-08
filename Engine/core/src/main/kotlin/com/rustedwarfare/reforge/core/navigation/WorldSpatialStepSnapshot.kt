@@ -81,7 +81,7 @@ internal fun WorldSpatialIndex.beginStepImpl(
                 val u = liveList[i]
                 val shape = u.definition.movementCollision
                 val hard = shape.boundingRadius
-                val buf = u.definition.contactBufferCollision.boundingRadius
+                val buf = u.definition.bufferBoundingRadius
                 if (hard > maxHardRadius[li]) maxHardRadius[li] = hard
                 if (buf > maxBufferRadius[li]) maxBufferRadius[li] = buf
                 if (u.attachment != null || u.definition.building != null) continue
@@ -126,7 +126,7 @@ internal fun WorldSpatialIndex.beginStepImpl(
                 dstSoa.writeGeometry(idx, shape, u.heading)
                 dstSoa.hardRadius[idx] = hard
                 dstSoa.bufferRadius[idx] = buf
-                dstSoa.hardCoreScale[idx] = 1.0
+                dstSoa.hardCoreScale[idx] = u.definition.effectiveHardCoreScale
                 dstSoa.definitionRadius[idx] = u.definition.radius
                 dstSoa.height[idx] = u.height
                 dstSoa.flightTargetHeight[idx] = flightTargetH
@@ -134,6 +134,8 @@ internal fun WorldSpatialIndex.beginStepImpl(
                 dstSoa.moveSpeed[idx] = mv.moveSpeed
                 dstSoa.maxTurnSpeed[idx] = mv.maxTurnSpeed
                 dstSoa.layer[idx] = layerByte
+                val strictWall = u.definition.strictExteriorWall
+                val isCap = shape is MovementCollisionShape.Rectangle
                 dstSoa.flags[idx] = NavStepSoA.packFlags(
                     moving = movingNow,
                     anchored = anchoredNow,
@@ -143,7 +145,9 @@ internal fun WorldSpatialIndex.beginStepImpl(
                     hasAttachments = hasAtt,
                     factoryExitPhasing = u.factoryExitPhasing,
                     nativeTransportPlacement = u.nativeTransportPlacement,
-                    isCapsule = shape is MovementCollisionShape.Rectangle,
+                    isCapsule = isCap,
+                    strictExteriorWall = strictWall,
+                    circleHardCore = isCap && u.definition.hardCoreCollision is MovementCollisionShape.Circle,
                 )
                 dstSoa.unitIds[idx] = u.unitId
                 dstSoa.updateKeys[idx] = u.updateKey
@@ -232,7 +236,7 @@ internal fun WorldSpatialIndex.refreshFrozenUnitsImpl(
         val slot = entry.frozenIndex
         val shape = u.definition.movementCollision
         val hard = shape.boundingRadius
-        val buf = u.definition.contactBufferCollision.boundingRadius
+        val buf = u.definition.bufferBoundingRadius
         val hasOrder = u.moveTarget != null
         val movingNow = hasOrder || u.speed != 0.0
         val anchoredNow = computeStepStartAnchored(u, movingNow, hard)
@@ -274,6 +278,9 @@ internal fun WorldSpatialIndex.refreshFrozenUnitsImpl(
         dstSoa.writeGeometry(slot, shape, u.heading)
         dstSoa.hardRadius[slot] = hard
         dstSoa.bufferRadius[slot] = buf
+        dstSoa.hardCoreScale[slot] = u.definition.effectiveHardCoreScale
+        val strictWall = u.definition.strictExteriorWall
+        val isCap = shape is MovementCollisionShape.Rectangle
         dstSoa.flags[slot] = NavStepSoA.packFlags(
             moving = movingNow,
             anchored = anchoredNow,
@@ -283,7 +290,9 @@ internal fun WorldSpatialIndex.refreshFrozenUnitsImpl(
             hasAttachments = dstSoa.hasAttachments(slot),
             factoryExitPhasing = u.factoryExitPhasing,
             nativeTransportPlacement = u.nativeTransportPlacement,
-            isCapsule = shape is MovementCollisionShape.Rectangle,
+            isCapsule = isCap,
+            strictExteriorWall = strictWall,
+            circleHardCore = isCap && u.definition.hardCoreCollision is MovementCollisionShape.Circle,
         )
         dstSoa.parkedClusterKeys[slot] = if (u.landingMember?.parked == true) u.landingMember?.group else null
         dstSoa.activeClusterKeys[slot] = u.landingMember?.group

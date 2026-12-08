@@ -152,6 +152,13 @@ internal class NavStepSoA(initialCapacity: Int = 64) {
     fun isNativeTransportPlacement(slot: Int): Boolean = (flags[slot] and FLAG_NATIVE_TRANSPORT) != 0
     fun isCapsule(slot: Int): Boolean = (flags[slot] and FLAG_IS_CAPSULE) != 0
     fun isStrictExteriorWall(slot: Int): Boolean = (flags[slot] and FLAG_STRICT_EXTERIOR_WALL) != 0
+    fun isCircleHardCore(slot: Int): Boolean = (flags[slot] and FLAG_CIRCLE_HARD_CORE) != 0
+
+    fun coreHalfSpine(slot: Int, pairStrict: Boolean): Double =
+        if (pairStrict) halfSpine[slot] else if (isCircleHardCore(slot)) 0.0 else halfSpine[slot] * hardCoreScale[slot]
+
+    fun coreCapRadius(slot: Int, pairStrict: Boolean): Double =
+        if (pairStrict) capRadius[slot] else capRadius[slot] * hardCoreScale[slot]
 
     /** Cold/test adapter populating or creating a [FrozenSpatialUnit] from SoA slot [slot]. */
     fun populateFrozenUnit(slot: Int, target: FrozenSpatialUnit?): FrozenSpatialUnit {
@@ -244,6 +251,7 @@ internal class NavStepSoA(initialCapacity: Int = 64) {
         const val FLAG_NATIVE_TRANSPORT: Int = 1 shl 7
         const val FLAG_IS_CAPSULE: Int = 1 shl 8
         const val FLAG_STRICT_EXTERIOR_WALL: Int = 1 shl 9
+        const val FLAG_CIRCLE_HARD_CORE: Int = 1 shl 10
 
         fun packFlags(
             moving: Boolean,
@@ -256,6 +264,7 @@ internal class NavStepSoA(initialCapacity: Int = 64) {
             nativeTransportPlacement: Boolean,
             isCapsule: Boolean,
             strictExteriorWall: Boolean = false,
+            circleHardCore: Boolean = false,
         ): Int {
             var bits = 0
             if (moving) bits = bits or FLAG_MOVING
@@ -268,6 +277,7 @@ internal class NavStepSoA(initialCapacity: Int = 64) {
             if (nativeTransportPlacement) bits = bits or FLAG_NATIVE_TRANSPORT
             if (isCapsule) bits = bits or FLAG_IS_CAPSULE
             if (strictExteriorWall) bits = bits or FLAG_STRICT_EXTERIOR_WALL
+            if (circleHardCore) bits = bits or FLAG_CIRCLE_HARD_CORE
             return bits
         }
     }

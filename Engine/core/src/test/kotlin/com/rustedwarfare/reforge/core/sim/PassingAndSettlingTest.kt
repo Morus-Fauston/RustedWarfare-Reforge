@@ -438,7 +438,7 @@ class PassingAndSettlingTest {
         val source = WaterTestScene.unit(MovementType.WATER)
         return UnitDefinition("passing-hull", source.className, source.radius, source.displayRadius,
             source.totalFrames, source.imagePath, source.imageScale,
-            source.movement.copy(maxTurnSpeed = 90.0, turnAcceleration = 0.0), emptySet(),
+            source.movement.copy(maxTurnSpeed = 90.0, turnAcceleration = 0.0, strictExteriorWall = true), emptySet(),
             fogOfWarSightRange = 15, movementCollision = shape, mass = 3000.0)
     }
 

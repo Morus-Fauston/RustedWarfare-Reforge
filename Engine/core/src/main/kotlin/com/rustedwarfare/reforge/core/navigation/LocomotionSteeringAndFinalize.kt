@@ -383,6 +383,8 @@ internal fun LocomotionModule.finalizeGroundLocomotion(
 ): LocomotionModule.SolveResult {
     val sepX = scratch.sepX
     val sepY = scratch.sepY
+    val strongSepX = scratch.strongSepX
+    val strongSepY = scratch.strongSepY
     val rightShift = scratch.rightShift
     val overtakeShift = scratch.overtakeShift
     val activeDynamicConstraints = scratch.activeDynamicConstraints
@@ -397,7 +399,10 @@ internal fun LocomotionModule.finalizeGroundLocomotion(
     val dynamicPushable = scratch.dynamicPushable
 
     val rawSepLen = sqrt(sepX * sepX + sepY * sepY)
-    if (activeDynamicConstraints == 0 && rawSepLen <= LocomotionModule.EPS && rightShift <= LocomotionModule.EPS && abs(overtakeShift) <= LocomotionModule.EPS) {
+    val rawStrongLen = sqrt(strongSepX * strongSepX + strongSepY * strongSepY)
+    if (activeDynamicConstraints == 0 && rawSepLen <= LocomotionModule.EPS && rawStrongLen <= LocomotionModule.EPS &&
+        rightShift <= LocomotionModule.EPS && abs(overtakeShift) <= LocomotionModule.EPS
+    ) {
         return passthrough(unit, desiredTarget, baseSpeedTarget, maximumSpeed)
     }
 
@@ -411,6 +416,16 @@ internal fun LocomotionModule.finalizeGroundLocomotion(
     } else {
         clampedSepX = sepX
         clampedSepY = sepY
+    }
+    val clampedStrongX: Double
+    val clampedStrongY: Double
+    if (rawStrongLen > maximumSpeed && rawStrongLen > LocomotionModule.EPS) {
+        val s = maximumSpeed / rawStrongLen
+        clampedStrongX = strongSepX * s
+        clampedStrongY = strongSepY * s
+    } else {
+        clampedStrongX = strongSepX
+        clampedStrongY = strongSepY
     }
     val clampedRight = min(rightShift, maximumSpeed * (0.65 + 0.55 * corridorOpenness))
     val maxOvertake = maximumSpeed * (0.55 + 0.35 * corridorOpenness)
@@ -427,8 +442,8 @@ internal fun LocomotionModule.finalizeGroundLocomotion(
     }
 
     val totalLateralShift = clampedRight + clampedOvertake
-    var prefVx = basePrefVel.x + clampedSepX + rightVec.x * totalLateralShift
-    var prefVy = basePrefVel.y + clampedSepY + rightVec.y * totalLateralShift
+    var prefVx = basePrefVel.x + clampedSepX + clampedStrongX + rightVec.x * totalLateralShift
+    var prefVy = basePrefVel.y + clampedSepY + clampedStrongY + rightVec.y * totalLateralShift
     val prefLen = sqrt(prefVx * prefVx + prefVy * prefVy)
     if (prefLen > maximumSpeed && prefLen > LocomotionModule.EPS) {
         val s = maximumSpeed / prefLen

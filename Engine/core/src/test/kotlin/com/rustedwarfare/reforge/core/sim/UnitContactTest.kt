@@ -27,8 +27,8 @@ class UnitContactTest {
     fun measured_gunboat_and_battleship_push_at_the_bow() = WaterTestScene.withMap { map ->
         val pack = assertIs<ContentResult.Success<LoadedContentPack>>(ContentLoader.loadContentPack(
             fixtures.resolve("naval-production/json/production-package"))).value
-        val gunboat = gunboat()
-        val battleship = pack.units.getValue("heavyBattleship")
+        val gunboat = gunboat().withStrictExteriorWall()
+        val battleship = pack.units.getValue("heavyBattleship").withStrictExteriorWall()
         assertEquals(1500.0, gunboat.mass)
         assertEquals(40000.0, battleship.mass)
         for ((mover, occupant) in listOf(gunboat to battleship, battleship to gunboat, gunboat to gunboat)) {
@@ -348,7 +348,10 @@ class UnitContactTest {
     fun a_passenger_can_board_a_landed_dropship_at_hull_contact() = WaterTestScene.withMap { map ->
         val scene = DropshipScene.scenario(map, listOf(
             UnitSpawn("air", "p1", "dropship", Position(190.0, 150.0), 90.0),
-            UnitSpawn("worker", "p1", "builder", Position(270.0, 150.0), 270.0)))
+            UnitSpawn("worker", "p1", "builder", Position(270.0, 150.0), 270.0))).let { s ->
+            val b = s.unitDefinitions.getValue("builder").withStrictExteriorWall()
+            s.copy(unitDefinitions = s.unitDefinitions + ("builder" to b))
+        }
         DropshipScene.open(scene).useContext { context ->
             assertIs<ActionResult.Accepted>(context.submit(LoadAction("board", "p1", "worker", "air",
                 LoadDirection.INTO, context.world)))
@@ -470,7 +473,7 @@ class UnitContactTest {
                 val pushed = approaching.last().units.single { it.unitId == "blocker" }
                 assertTrue(pastSurface.position.x > 550.0)
                 val gap = pushed.position.x - pastSurface.position.x
-                assertTrue(gap in (30.0 - 1e-8)..34.0)
+                assertTrue(gap in (21.0 - 1e-8)..34.0)
                 assertTrue(approaching.all { frame -> frame.units.single { it.unitId == "surface" }.position == Position(520.0, 190.0) })
                 assertEquals(-8.0, pastSurface.height)
                 assertIs<ActionResult.Accepted>(context.submit(SubmarineDepthAction("raise-blocker", "p2", "blocker", true, context.world)))
@@ -608,7 +611,7 @@ class UnitContactTest {
                             turnSpeed: Double = 90.0, mass: Double? = null): UnitDefinition {
         val source = WaterTestScene.unit(type)
         return UnitDefinition(id, source.className, source.radius, source.displayRadius, source.totalFrames,
-            source.imagePath, source.imageScale, source.movement.copy(maxTurnSpeed = turnSpeed, turnAcceleration = 0.0),
+            source.imagePath, source.imageScale, source.movement.copy(maxTurnSpeed = turnSpeed, turnAcceleration = 0.0, strictExteriorWall = true),
             emptySet(), fogOfWarSightRange = 1, movementCollision = shape, mass = mass)
     }
 

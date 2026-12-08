@@ -188,10 +188,10 @@ class EngTest015004FactoryEjectionAndAiOutletTest {
                     val b = producedUnits[j]
                     assertFalse(
                         UnitContact.posesOverlap(
-                            a.definition.movementCollision, a.position, a.heading,
-                            b.definition.movementCollision, b.position, b.heading,
+                            a.definition.pairHardCoreShape(b.definition), a.position, a.heading,
+                            b.definition.pairHardCoreShape(a.definition), b.position, b.heading,
                         ),
-                        "Produced units must settle with zero mutual hull overlap: ${a.unitId}@${a.position} vs ${b.unitId}@${b.position}",
+                        "Produced units must settle with zero mutual hard-core overlap: ${a.unitId}@${a.position} vs ${b.unitId}@${b.position}",
                     )
                 }
             }
@@ -538,10 +538,10 @@ class EngTest015004FactoryEjectionAndAiOutletTest {
                     val b = allMobile[j]
                     assertFalse(
                         UnitContact.posesOverlap(
-                            a.definition.movementCollision, a.position, a.heading,
-                            b.definition.movementCollision, b.position, b.heading,
+                            a.definition.pairHardCoreShape(b.definition), a.position, a.heading,
+                            b.definition.pairHardCoreShape(a.definition), b.position, b.heading,
                         ),
-                        "Ejected units must have zero residual overlap: ${a.unitId}@${a.position} vs ${b.unitId}@${b.position}",
+                        "Ejected units must have zero residual rigid-core overlap: ${a.unitId}@${a.position} vs ${b.unitId}@${b.position}",
                     )
                 }
             }

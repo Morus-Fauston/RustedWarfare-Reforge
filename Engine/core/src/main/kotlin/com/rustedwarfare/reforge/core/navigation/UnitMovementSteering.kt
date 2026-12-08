@@ -240,7 +240,8 @@ internal fun UnitMovementOrchestrator.steerManeuverRoute(
         if (terminalDecision?.inClusterZone == true && terminalDecision.flankAim == null) 0.72 else 0.0,
         if (terminalDecision?.flankAim == null) convergenceAdvice.dockingWeightFloor else 0.0,
     )
-    val ignoredTargetId = unit.attackCommand?.targetUnitId ?: unit.primaryCombatTargetId
+    val boardingTargetId = resolveDeterministicBoardingTargetId(host, unit)
+    val ignoredTargetId = unit.attackCommand?.targetUnitId ?: unit.primaryCombatTargetId ?: boardingTargetId
     val enRouteParallelAim = if (terminalDecision?.flankAim == null && unit.landingMember != null &&
         unit.nearestMoveTarget == null && unit.pathPoints.size <= 1
     ) {
@@ -519,6 +520,46 @@ internal fun UnitMovementOrchestrator.settleSaturationOverflow(
     unit.movementState = MovementState.IDLE
     if (arrival != null) host.pendingEvents += Event("movement-nearest-reached", unit.unitId)
     return SteeringIntent(null, 0.0, 0.0, null, null, false, 0.0, normalCompleted = true)
+}
+
+/**
+ * Deterministically resolves the boarding partner ID to ignore during local avoidance
+ * when [unit] is executing a boarding approach (`motionContract.isBoardingApproach == true`).
+ *
+ * Scans ALL candidates in bounds without early-exit (independent of unordered spatial bucket order),
+ * selecting the nearest candidate to `unit.moveTarget ?: unit.position` with ties broken by ascending `updateKey`.
+ */
+internal fun UnitMovementOrchestrator.resolveDeterministicBoardingTargetId(
+    host: UnitMovementHost,
+    unit: MutableUnit,
+): String? {
+    if (unit.motionContract?.isBoardingApproach != true) return null
+    val bLayer = UnitContact.layer(unit) ?: return null
+    val anchor = unit.moveTarget ?: unit.position
+    val scanR = unit.definition.hardBoundingRadius + 64.0
+    var bestId: String? = null
+    var bestKey: String? = null
+    var bestDistSq = Double.POSITIVE_INFINITY
+    host.spatialIndex.forEachInBoundsUnordered(
+        SpatialLayer.fromContact(bLayer),
+        anchor.x - scanR, anchor.x + scanR, anchor.y - scanR, anchor.y + scanR,
+    ) { other ->
+        if (other !== unit && other.alive && host.isLoadingPairAtContact(unit, other)) {
+            val dx = other.position.x - anchor.x
+            val dy = other.position.y - anchor.y
+            val distSq = dx * dx + dy * dy
+            val better = bestId == null ||
+                distSq < bestDistSq - 1e-9 ||
+                (abs(distSq - bestDistSq) <= 1e-9 && other.updateKey < bestKey!!)
+            if (better) {
+                bestId = other.unitId
+                bestKey = other.updateKey
+                bestDistSq = distSq
+            }
+        }
+        false
+    }
+    return bestId
 }
 
 /** Phase 3: Hull turn terrain/attachment/contact clamping and escape probing. */

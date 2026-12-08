@@ -716,7 +716,7 @@ object SlenderBayCanyonStress {
             errs += "Expected 0 >2s stalls across slender-bay-canyon-stress, got maxStalled=$maxStalled at step=${worst.stepIndex} [$stalledDetails]"
         }
 
-        // 8. Zero illegal hard capsule penetrations on the same contact layer after initial tight-pack/surfacing separation window (step >= 90)
+        // 8. Zero illegal inner rigid-core penetrations on the same contact layer after initial tight-pack/surfacing separation window (step >= 90)
         for (frame in seq.frames) {
             if (frame.stepIndex < 90L) continue
             val mobileUnits = frame.units.filter { u -> !u.unitId.startsWith("s1-reserve-") }
@@ -732,9 +732,11 @@ object SlenderBayCanyonStress {
                     // Band isolation check: units in different bands are separated by > 40px walls, skip fast
                     if (kotlin.math.abs(a.center.y - b.center.y) > a.boundingRadius + b.boundingRadius + 4.0) continue
                     if (kotlin.math.abs(a.center.x - b.center.x) > a.boundingRadius + b.boundingRadius + 4.0) continue
-                    val pen = capsulePenetrationDepth(a, b)
-                    if (pen > 3.5) {
-                        errs += "Hard capsule penetration (${String.format("%.2f", pen)}px > 3.5px) between ${a.unitId} and ${b.unitId} at step=${frame.stepIndex}"
+                    val pen = hardCorePenetrationDepth(a, b)
+                    val surfacingGrace = (a.unitId == "s5-sub" || b.unitId == "s5-sub") && frame.stepIndex < 220L
+                    val limit = if (surfacingGrace) 3.5 else 0.5
+                    if (pen > limit) {
+                        errs += "Hard-core capsule penetration (${String.format("%.2f", pen)}px > ${limit}px) between ${a.unitId} and ${b.unitId} at step=${frame.stepIndex}"
                         return errs
                     }
                 }
@@ -742,6 +744,28 @@ object SlenderBayCanyonStress {
         }
         return errs
     }
+
+    private fun coreShape(unit: DiagnosticUnitPrimitive): MovementCollisionShape {
+        val shape = unit.shape
+        val canTurnInPlace = unit.unitId.startsWith("s1-fallback-ship-") ||
+            unit.unitId.startsWith("produced:") ||
+            unit.unitId.startsWith("s4-") ||
+            unit.unitId.startsWith("s5-surf-")
+        return when (shape) {
+            is MovementCollisionShape.Circle -> MovementCollisionShape.Circle(shape.radius * com.rustedwarfare.reforge.core.content.DEFAULT_HARD_CORE_SCALE)
+            is MovementCollisionShape.Rectangle -> if (canTurnInPlace) {
+                MovementCollisionShape.Circle(shape.capRadius * com.rustedwarfare.reforge.core.content.DEFAULT_HARD_CORE_SCALE)
+            } else {
+                MovementCollisionShape.Rectangle(
+                    shape.length * com.rustedwarfare.reforge.core.content.DEFAULT_HARD_CORE_SCALE,
+                    shape.width * com.rustedwarfare.reforge.core.content.DEFAULT_HARD_CORE_SCALE,
+                )
+            }
+        }
+    }
+
+    internal fun hardCorePenetrationDepth(a: DiagnosticUnitPrimitive, b: DiagnosticUnitPrimitive): Double =
+        (-CapsuleGeometry.clearance(coreShape(a), a.center, a.heading, coreShape(b), b.center, b.heading)).coerceAtLeast(0.0)
 
     internal fun capsulePenetrationDepth(a: DiagnosticUnitPrimitive, b: DiagnosticUnitPrimitive): Double =
         (-CapsuleGeometry.clearance(a.shape, a.center, a.heading, b.shape, b.center, b.heading)).coerceAtLeast(0.0)

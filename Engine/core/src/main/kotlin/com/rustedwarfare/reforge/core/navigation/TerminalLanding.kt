@@ -187,10 +187,13 @@ internal object TerminalLanding {
         // For no-rally factory fan units still clear of their own outer fan slot, do not hijack steering
         // while they are actively moving toward their assigned fan slot; only engage settling once inside
         // their own slot neighborhood or genuinely slowed/stalled outside the factory doorway.
-        if (isFactoryFan && isCircle && !inNoParkingCorridor && distToGoal > max(28.0, hardR * 4.5) &&
-            abs(unit.speed) > max(0.25, 0.35 * maxSpeed)
+        if (isFactoryFan && isCircle && !inNoParkingCorridor &&
+            distToGoal > max(28.0, hardR * 4.5) && abs(unit.speed) > max(0.25, 0.35 * maxSpeed)
         ) {
-            return Decision(flankAim = null, settleNow = false, inClusterZone = false, updatedMember = member)
+            val progressedFan = updateRadialProgressTicks(member, distToGoal, delta)
+            if (progressedFan.lowProgressTicks < HIGH_SPEED_STALL_TICKS * 2) {
+                return Decision(flankAim = null, settleNow = false, inClusterZone = false, updatedMember = progressedFan)
+            }
         }
         var cachedPoseLegal: Boolean? = null
         fun poseLegalNow(): Boolean = cachedPoseLegal ?: canSettleAtPose(
@@ -434,6 +437,14 @@ internal object TerminalLanding {
                     host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
                     spatialLayer, goal, distToGoal, gdx, gdy, sign = -1, probeStep = probeStep,
                     distDeltaCap = flankDistAllowance, inwardWeight = 0.0,
+                ) ?: probeFlank(
+                    host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
+                    spatialLayer, goal, distToGoal, gdx, gdy, sign = -1, probeStep = probeStep,
+                    distDeltaCap = flankDistAllowance, inwardWeight = 0.22, useHardCoreGap = true,
+                ) ?: probeFlank(
+                    host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
+                    spatialLayer, goal, distToGoal, gdx, gdy, sign = -1, probeStep = probeStep,
+                    distDeltaCap = flankDistAllowance, inwardWeight = 0.0, useHardCoreGap = true,
                 )
                 isFactoryFan -> probeFlank(
                     host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
@@ -452,6 +463,14 @@ internal object TerminalLanding {
                     host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
                     spatialLayer, goal, distToGoal, gdx, gdy, sign = -1, probeStep = probeStep,
                     distDeltaCap = flankDistAllowance, inwardWeight = 0.0,
+                ) ?: probeFlank(
+                    host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
+                    spatialLayer, goal, distToGoal, gdx, gdy, sign = -1, probeStep = probeStep,
+                    distDeltaCap = flankDistAllowance, inwardWeight = -0.22, useHardCoreGap = true,
+                ) ?: probeFlank(
+                    host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
+                    spatialLayer, goal, distToGoal, gdx, gdy, sign = -1, probeStep = probeStep,
+                    distDeltaCap = flankDistAllowance, inwardWeight = 0.0, useHardCoreGap = true,
                 )
                 inExteriorOverflow -> probeFlank(
                     host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
@@ -462,11 +481,19 @@ internal object TerminalLanding {
                     host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
                     spatialLayer, goal, distToGoal, gdx, gdy, sign = -1, probeStep = probeStep,
                     distDeltaCap = flankDistAllowance, inwardWeight = 0.352,
+                ) ?: probeFlank(
+                    host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
+                    spatialLayer, goal, distToGoal, gdx, gdy, sign = -1, probeStep = probeStep,
+                    distDeltaCap = flankDistAllowance, inwardWeight = 0.352, useHardCoreGap = true,
                 ) ?: if (distToGoal > hardR * 3.5) {
                     probeFlank(
                         host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
                         spatialLayer, goal, distToGoal, gdx, gdy, sign = -1, probeStep = probeStep,
                         distDeltaCap = hardR * 0.45, inwardWeight = 0.12,
+                    ) ?: probeFlank(
+                        host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
+                        spatialLayer, goal, distToGoal, gdx, gdy, sign = -1, probeStep = probeStep,
+                        distDeltaCap = hardR * 0.45, inwardWeight = 0.12, useHardCoreGap = true,
                     )
                 } else null
             }
@@ -483,6 +510,14 @@ internal object TerminalLanding {
                     host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
                     spatialLayer, goal, distToGoal, gdx, gdy, sign = +1, probeStep = probeStep,
                     distDeltaCap = flankDistAllowance, inwardWeight = 0.0,
+                ) ?: probeFlank(
+                    host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
+                    spatialLayer, goal, distToGoal, gdx, gdy, sign = +1, probeStep = probeStep,
+                    distDeltaCap = flankDistAllowance, inwardWeight = 0.22, useHardCoreGap = true,
+                ) ?: probeFlank(
+                    host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
+                    spatialLayer, goal, distToGoal, gdx, gdy, sign = +1, probeStep = probeStep,
+                    distDeltaCap = flankDistAllowance, inwardWeight = 0.0, useHardCoreGap = true,
                 )
                 isFactoryFan -> probeFlank(
                     host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
@@ -501,6 +536,14 @@ internal object TerminalLanding {
                     host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
                     spatialLayer, goal, distToGoal, gdx, gdy, sign = +1, probeStep = probeStep,
                     distDeltaCap = flankDistAllowance, inwardWeight = 0.0,
+                ) ?: probeFlank(
+                    host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
+                    spatialLayer, goal, distToGoal, gdx, gdy, sign = +1, probeStep = probeStep,
+                    distDeltaCap = flankDistAllowance, inwardWeight = -0.22, useHardCoreGap = true,
+                ) ?: probeFlank(
+                    host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
+                    spatialLayer, goal, distToGoal, gdx, gdy, sign = +1, probeStep = probeStep,
+                    distDeltaCap = flankDistAllowance, inwardWeight = 0.0, useHardCoreGap = true,
                 )
                 inExteriorOverflow -> probeFlank(
                     host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
@@ -511,11 +554,19 @@ internal object TerminalLanding {
                     host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
                     spatialLayer, goal, distToGoal, gdx, gdy, sign = +1, probeStep = probeStep,
                     distDeltaCap = flankDistAllowance, inwardWeight = 0.352,
+                ) ?: probeFlank(
+                    host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
+                    spatialLayer, goal, distToGoal, gdx, gdy, sign = +1, probeStep = probeStep,
+                    distDeltaCap = flankDistAllowance, inwardWeight = 0.352, useHardCoreGap = true,
                 ) ?: if (distToGoal > hardR * 3.5) {
                     probeFlank(
                         host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
                         spatialLayer, goal, distToGoal, gdx, gdy, sign = +1, probeStep = probeStep,
                         distDeltaCap = hardR * 0.45, inwardWeight = 0.12,
+                    ) ?: probeFlank(
+                        host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
+                        spatialLayer, goal, distToGoal, gdx, gdy, sign = +1, probeStep = probeStep,
+                        distDeltaCap = hardR * 0.45, inwardWeight = 0.12, useHardCoreGap = true,
                     )
                 } else null
             }
@@ -559,8 +610,9 @@ internal object TerminalLanding {
 
         // 5. Anti-throat-plugging contagious settling & Cul-de-sac Stage A Saturation Overflow Cascade:
         val lowSpeed = abs(unit.speed) <= max(0.22, 0.35 * maxSpeed)
-        val throatSaturatedExit = !inNoParkingCorridor && inThroat && chosenAim == null &&
-            (lowSpeed || frontBlockedByStationary) && updated.lowProgressTicks >= THROAT_DEADLOCK_SETTLE_TICKS
+        val throatSaturatedExit = inThroat && chosenAim == null &&
+            (lowSpeed || frontBlockedByStationary || inNoParkingCorridor) &&
+            updated.lowProgressTicks >= THROAT_DEADLOCK_SETTLE_TICKS
         val overflowCascadeReady = overflowCrossCorner && !inThroat && (
             (frontBlockedByStationary && (lowSpeed || updated.lowProgressTicks >= 8L)) ||
                 updated.lowProgressTicks >= OVERFLOW_STALL_TICKS
@@ -570,8 +622,8 @@ internal object TerminalLanding {
                 ((lowSpeed || frontBlockedByStationary) && updated.lowProgressTicks >= SETTLE_STALL_TICKS) ||
                 updated.lowProgressTicks >= HIGH_SPEED_STALL_TICKS
             )
-        val readyToSettle = !inNoParkingCorridor && connectedToSettledCore && poseLegal &&
-            (openSettleReady || overflowCascadeReady || throatSaturatedExit)
+        val readyToSettle = connectedToSettledCore && poseLegal &&
+            ((!inNoParkingCorridor && (openSettleReady || overflowCascadeReady)) || throatSaturatedExit)
         return Decision(
             flankAim = if (readyToSettle) null else chosenAim,
             settleNow = readyToSettle,

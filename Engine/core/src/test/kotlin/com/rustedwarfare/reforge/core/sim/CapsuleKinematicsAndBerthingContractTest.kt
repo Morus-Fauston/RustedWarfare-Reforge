@@ -154,11 +154,14 @@ class CapsuleKinematicsAndBerthingContractTest {
             )
             for (j in i + 1 until mobile.size) {
                 val b = mobile[j]
-                val sb = defs.getValue(b.typeId).movementCollision
-                val clr = UnitContact.poseClearance(sa, a.position, a.heading, sb, b.position, b.heading)
+                val defA = defs.getValue(a.typeId)
+                val defB = defs.getValue(b.typeId)
+                val ca = defA.pairHardCoreShape(defB)
+                val cb = defB.pairHardCoreShape(defA)
+                val clr = UnitContact.poseClearance(ca, a.position, a.heading, cb, b.position, b.heading)
                 assertTrue(
                     clr >= -1e-3,
-                    "Step ${frame.stepIndex}: hard capsule overlap between ${a.unitId} and ${b.unitId} (clearance=$clr)",
+                    "Step ${frame.stepIndex}: hard-core overlap between ${a.unitId} and ${b.unitId} (clearance=$clr)",
                 )
             }
         }
@@ -315,6 +318,7 @@ class CapsuleKinematicsAndBerthingContractTest {
             for (blockerOwner in listOf("p1", "p2")) {
                 val map = openArenaMap(medium = medium)
                 val heavy = slenderUnit("flagship", medium, length = 84.0, width = 20.0, mass = 42_000.0, moveSpeed = 1.0, turnSpeed = 3.0)
+                    .withStrictExteriorWall()
                 val light = lightCircleUnit("boat", medium, radius = 6.0, mass = 1_500.0)
                 val defs = mapOf(heavy.id to heavy, light.id to light)
                 // Flagship at (400, 320) facing East (90°): bow tip at x=442, stern tip at x=358.

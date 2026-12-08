@@ -7,11 +7,38 @@ import java.nio.file.Path
 
 internal object MovementCollisionContent {
     const val shapeField = "collisionShape"
+    const val hardCoreScaleField = "hardCoreScale"
+    const val strictExteriorWallField = "strictExteriorWall"
     private const val radiusField = "collisionRadius"
     private const val lengthField = "collisionLength"
     private const val widthField = "collisionWidth"
     val dimensions = setOf(radiusField, lengthField, widthField)
     val fields = dimensions + shapeField
+    val softContactNumericFields = setOf(hardCoreScaleField)
+    val softContactBooleanFields = setOf(strictExteriorWallField)
+    val softContactFields = softContactNumericFields + softContactBooleanFields
+
+    fun readHardCoreScale(path: Path, source: UnitSourceReader.EffectiveSections): Double? {
+        val raw = source.values["movement"]?.get(hardCoreScaleField) ?: return null
+        val parsed = raw.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 && it <= 1.0 }
+            ?: reject(
+                ContentErrorCode.MALFORMED_SYNTAX, path, "movement", hardCoreScaleField, raw,
+                reason = "Expected hardCoreScale in (0.0, 1.0]",
+            )
+        return parsed
+    }
+
+    fun readStrictExteriorWall(path: Path, source: UnitSourceReader.EffectiveSections): Boolean {
+        val raw = source.values["movement"]?.get(strictExteriorWallField) ?: return false
+        return when (raw) {
+            "true" -> true
+            "false" -> false
+            else -> reject(
+                ContentErrorCode.MALFORMED_SYNTAX, path, "movement", strictExteriorWallField, raw,
+                reason = "Expected boolean",
+            )
+        }
+    }
 
     fun read(path: Path, source: UnitSourceReader.EffectiveSections, defaultRadius: Double): MovementCollisionShape =
         readDeclared(path, source) ?: MovementCollisionShape.Circle(defaultRadius)
