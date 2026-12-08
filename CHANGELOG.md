@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.8.55 (2026-12-09 03:12)
+
+### 架构改进
+
+- **客户端战场输入状态机同包深模块拆解**：
+  - 将 [SandboxInput.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxInput.kt) 由 3,005 行拆薄至 870 行，保持既有公开/内部构造、属性、输入消费返回值与触控所有权契约零变化；
+  - 拆出 [SandboxInputTargetState.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxInputTargetState.kt)（目标选择状态机、按压记录数据结构与小地图三态转发桥）、[SandboxInputPointerRouter.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxInputPointerRouter.kt)（指针按下/拖拽/悬停、桌面点击选区、触控智能点按与滚轮缩放路由）、[SandboxInputReleaseHandler.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxInputReleaseHandler.kt)（`Alt+右键` 消歧、蓝图区域/印章、建造与战术目标释放提交）及 [SandboxInputKeyAndTouchPlacement.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxInputKeyAndTouchPlacement.kt)（热键、编队、吸管取样、视口重建与两段式触控放置确认）。
+- **对局主屏宿主同包深模块拆解**：
+  - 将 [InGameMatchScreen.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchScreen.kt) 由 2,273 行拆薄至 864 行，完整保留主/次构造器、`HudSyncSlice` 脏检门禁与释放顺序不变量；
+  - 拆出 [InGameMatchActorFactory.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchActorFactory.kt)（Scene2D HUD/小地图/相机摇杆/指令面板/控制台装配）、[InGameMatchRenderPipeline.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchRenderPipeline.kt)（战场与模态层渲染管线及自动化快照构建）及 [InGameMatchLifecycleController.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchLifecycleController.kt)（对局激活、字体预热、恢复重建、调试层/控制台控制与有序资源回收）。
+
+### 技术
+
+- 新增客户端行数防反弹与稳定包路径守卫单测 [ClientMonolithLineCountGuardTest.kt](Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/ClientMonolithLineCountGuardTest.kt) 并登记至公开测试套件，锁死上述 9 份客户端源码物理行数均 `<= 1,000` 行；
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步至 `v0.8.55`，通过全量 `:client:test`、`:pc:test`（非 GL 无头全集）、`:android:testDebugUnitTest` 及公开套件注册守卫回归。
+
+---
+
 ## v0.8.54 (2026-12-09 02:40)
 
 ### 架构改进

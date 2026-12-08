@@ -1,3 +1,11 @@
+v0.8.55 (2026-12-09 03:12)
+  架构改进: 同包深模块拆薄客户端战场输入与对局主屏双巨石（零行为变更与零包迁移）
+  - SandboxInput 拆出 SandboxInputTargetState、SandboxInputPointerRouter、SandboxInputReleaseHandler 与 SandboxInputKeyAndTouchPlacement，收敛至 870 行
+  - InGameMatchScreen 拆出 InGameMatchActorFactory、InGameMatchRenderPipeline 与 InGameMatchLifecycleController，收敛至 864 行，守住 HUD 脏检、触控所有权与资源释放顺序不变量
+  技术: 新增 ClientMonolithLineCountGuardTest 锁定 9 份客户端拆解文件 <= 1,000 行上限并同步版本至 v0.8.55，通过全量 client/pc/android 单元测试与公开套件注册守卫回归
+
+====
+
 v0.8.54 (2026-12-09 02:40)
   架构改进: 同包深模块拆薄核心与测试三个超长源码文件（零行为变更与零包迁移）
   - CommandDispatcher 拆出 PlayerBlueprintCommandHandler 与 MovementCommandHandoff，收敛至 771 行

@@ -96,7 +96,8 @@
       "com.rustedwarfare.reforge.client.UiP006003TwoStageAndLinePlacementTest",
       "com.rustedwarfare.reforge.client.UiP006004PreviewCardAndMdtBlueprintTouchTest",
       "com.rustedwarfare.reforge.client.UiP006005GroupsMinimapScrollBackAndTokensTest",
-      "com.rustedwarfare.reforge.client.UiThemeAndOverlayTest"
+      "com.rustedwarfare.reforge.client.UiThemeAndOverlayTest",
+      "com.rustedwarfare.reforge.client.ClientMonolithLineCountGuardTest"
     ],
     "pc": [
       "com.rustedwarfare.reforge.pc.VisualAssetPreparationTest",
