@@ -1,3 +1,11 @@
+v0.8.57 (2026-12-09 04:25)
+  新增: 在核心观测与命令层落地迷雾建筑残影只读冻结快照与擦除己方已毁建筑残迹通道
+  - 新增 FogBuildingGhost 与不可变写时复制 FogBuildingGhostMemory，在基础迷雾与经典战争迷雾下仅冻结静态外观字段（零血量/进度泄漏、重获视野刷新、稳态零分配、全 AI 全图与终局视角零污染）
+  - 新增 EraseDestroyedRecordAction 与区域擦除通道，支持单条/批量清理己方陈旧已毁重建记录，严格属主隔离、候选步原子回滚且与瞬态战场残骸解耦
+  技术: 新增核心契约单测并登记至公开测试套件，同步版本至 v0.8.57，通过全量 core/client/pc 单元测试、公开套件注册守卫与 15 场景确定性基准回归
+
+====
+
 v0.8.56 (2026-12-09 03:42)
   架构改进: 同包深模块拆薄客户端六个超长源码文件（零行为变更与零包迁移）
   - BootstrapScreen、MatchOrderDispatcher、HudActionPanel、SettingsScreen、InGameHudOverlay 与 BattlefieldOverlayRenderer 全部拆薄至 443~956 行，并建立工程特效、射程圈与设置分区独立协作者边界

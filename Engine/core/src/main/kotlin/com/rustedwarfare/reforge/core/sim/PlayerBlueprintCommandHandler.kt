@@ -15,7 +15,8 @@ internal class PlayerBlueprintCommandHandler(
         action is PlaceBlueprintAction ||
             action is CancelBlueprintAction ||
             action is ExpediteBlueprintAction ||
-            action is RebuildDestroyedAction
+            action is RebuildDestroyedAction ||
+            action is EraseDestroyedRecordAction
 
     fun validateEnvelope(action: Action): SimulationError? = when (action) {
         is PlaceBlueprintAction -> {
@@ -64,6 +65,19 @@ internal class PlayerBlueprintCommandHandler(
                 null
             }
         }
+        is EraseDestroyedRecordAction -> {
+            val hasArea = action.areaMin != null || action.areaMax != null
+            if (hasArea && (action.areaMin == null || action.areaMax == null ||
+                    !action.areaMin.x.isFinite() || !action.areaMin.y.isFinite() ||
+                    !action.areaMax.x.isFinite() || !action.areaMax.y.isFinite())
+            ) {
+                SimulationError("invalid-area", "Erase area bounds must both be supplied and finite")
+            } else if (action.recordIds.isEmpty() && !hasArea) {
+                SimulationError("invalid-erase-destroyed-request", "Supply destroyed record IDs or an erase area")
+            } else {
+                null
+            }
+        }
         else -> null
     }
 
@@ -77,6 +91,7 @@ internal class PlayerBlueprintCommandHandler(
         is CancelBlueprintAction -> applyCancelBlueprintAction(action, actor.playerId, stepState)
         is ExpediteBlueprintAction -> applyExpediteBlueprintAction(action, actor.playerId, currentScenario, stepState)
         is RebuildDestroyedAction -> applyRebuildDestroyedAction(action, actor.playerId, currentScenario, stepState)
+        is EraseDestroyedRecordAction -> applyEraseDestroyedRecordAction(action, actor.playerId, stepState)
         else -> error("Unexpected player blueprint action: $action")
     }
 
@@ -388,6 +403,38 @@ internal class PlayerBlueprintCommandHandler(
         val (nextLog, _) = stepState.destroyedBuildingLog.removeByIds(ownerPlayerId, consumedRecordIds)
         stepState.destroyedBuildingLog = nextLog
         val events = created.map { Event("blueprint-placed", it.blueprintId) }
+        return ActionResult.Accepted(action.actionId, events)
+    }
+
+    private fun applyEraseDestroyedRecordAction(
+        action: EraseDestroyedRecordAction,
+        ownerPlayerId: String,
+        stepState: StepState,
+    ): ActionResult {
+        var log = stepState.destroyedBuildingLog
+        val removed = ArrayList<DestroyedBuildingRecord>()
+        if (action.recordIds.isNotEmpty()) {
+            val (next, byIdRemoved) = log.removeByIds(ownerPlayerId, action.recordIds)
+            log = next
+            removed.addAll(byIdRemoved)
+        }
+        if (action.areaMin != null && action.areaMax != null) {
+            val (next, areaRemoved) = log.removeInArea(
+                ownerPlayerId,
+                action.areaMin.x,
+                action.areaMin.y,
+                action.areaMax.x,
+                action.areaMax.y,
+            )
+            log = next
+            removed.addAll(areaRemoved)
+        }
+        if (removed.isEmpty()) {
+            // Uniform rejection without leaking whether another player owns any supplied record ID.
+            return dispatcher.reject(action, "destroyed-record-not-found", "No matching destroyed building records found")
+        }
+        stepState.destroyedBuildingLog = log
+        val events = removed.map { Event("destroyed-record-erased", it.recordId) }
         return ActionResult.Accepted(action.actionId, events)
     }
 

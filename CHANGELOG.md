@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.8.57 (2026-12-09 04:25)
+
+### 新增
+
+- **核心层迷雾建筑残影只读冻结快照**：
+  - 新增 [FogBuildingGhostMemory.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/FogBuildingGhostMemory.kt) 及只读快照类型 `FogBuildingGhost`，并在 `PlayerObservation` 中暴露 `fogBuildingGhosts`，覆盖全部具备已探索灰雾记忆的迷雾规则（基础迷雾与经典战争迷雾），无迷雾及全黑重雾档位保持零残影；
+  - 快照严格仅冻结非己方静态建筑的标识、定义类型、归属玩家、世界坐标、朝向与规范化占地格，严禁暴露实时血量、护盾、建造/升级进度或实时行为状态；视野外建筑受损、被毁或被替换期间残影保持完全冻结，仅在对应占地格重获有效视野确认清空或更新时才同步清除/刷新；
+  - 复用 `MatchRuleEngine` 可复写零分配缓冲（`FogGhostAdvanceScratch`）并在帧末主动清空单元强引用，稳态下保持零堆分配；全 AI 全图观战与终局复盘视角保持零残影污染，切换至参战玩家视角时严格服从该玩家知识快照。
+- **核心层擦除陈旧己方已毁建筑残迹通道**：
+  - 新增玩家级指令 `EraseDestroyedRecordAction`（[Commands.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/Commands.kt)）与 `DestroyedBuildingLog.removeInArea` / `ownerOfRecordId`（[DestroyedBuildingLog.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/DestroyedBuildingLog.kt)），接入 `CommandDispatcher` / `PlayerBlueprintCommandHandler`；
+  - 支持按记录 ID 或世界矩形区域单条/批量精确擦除己方陈旧已毁重建记录，越权擦除他人记录统一拒绝且不泄露存在性，`destroyed-record-erased` 事件严格按属主过滤，候选步失败时原子回滚，且与瞬态战场残骸实体完全解耦。
+
+### 技术
+
+- 新增核心无头契约单测 [UiP008004FogGhostAndEraseDestroyedTest.kt](Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/UiP008004FogGhostAndEraseDestroyedTest.kt) 并登记至公开测试套件；
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步至 `v0.8.57`，通过全量 `:core:test`、`:client:test`、`:pc:test`（无头全集）、公开套件注册守卫与 15 场景确定性基准零漂移回归。
+
+---
+
 ## v0.8.56 (2026-12-09 03:42)
 
 ### 架构改进

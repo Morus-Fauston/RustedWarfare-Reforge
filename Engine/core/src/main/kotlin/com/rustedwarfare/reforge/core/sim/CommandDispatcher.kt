@@ -396,7 +396,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             return reject(action, "immobile-unit", "Unit cannot move")
         }
         val rawResult: ActionResult = when (action) {
-            is SurrenderAction, is PlaceBlueprintAction, is CancelBlueprintAction, is ExpediteBlueprintAction, is RebuildDestroyedAction ->
+            is SurrenderAction, is PlaceBlueprintAction, is CancelBlueprintAction, is ExpediteBlueprintAction, is RebuildDestroyedAction, is EraseDestroyedRecordAction ->
                 error("Player-level action is handled before unit resolution")
             is UnitAction -> applyUnitAction(action, unit, currentScenario, stepState, executionStep)
             is UnloadAction -> applyUnloadAction(action, unit, currentScenario, stepState)

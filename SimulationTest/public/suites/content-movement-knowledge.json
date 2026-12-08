@@ -119,6 +119,7 @@
       "com.rustedwarfare.reforge.core.sim.StalledMovePlanningTest",
       "com.rustedwarfare.reforge.core.sim.StepMovePlanningTest",
       "com.rustedwarfare.reforge.core.sim.MonolithLineCountGuardTest",
+      "com.rustedwarfare.reforge.core.sim.UiP008004FogGhostAndEraseDestroyedTest",
       "com.rustedwarfare.reforge.core.sim.UnitNavigationStateTest",
       "com.rustedwarfare.reforge.core.sim.WorldSpatialIndexTest"
     ],

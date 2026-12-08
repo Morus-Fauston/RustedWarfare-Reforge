@@ -135,6 +135,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
     private val survivingPlayersScratch = HashSet<String>(16)
     private val newlyEliminatedScratch = ArrayList<Pair<MutablePlayerMatchStats, MatchEliminationReason>>(4)
     private val activeTeamsScratch = LinkedHashSet<String>(8)
+    private val fogGhostAdvanceScratch = FogGhostAdvanceScratch()
     internal var buildingSeatRebuildsCountForTest: Long = 0L
         private set
 
@@ -153,6 +154,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         buildingTerrainSyncedUnitCount = -1
         buildingTerrainSyncedRef = null
         unitVisionCache.clear()
+        fogGhostAdvanceScratch.reset()
         buildingSeatRebuildsCountForTest = 0L
     }
 
@@ -390,7 +392,15 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                         val id = input.players[pi].playerId
                         nextStores[id] = oldStores.getValue(id).forkUnchanged(stepRuntime.world).store
                     }
-                    return AutomaticKnowledgeCommit(nextStores, prevSnapshots, emptyMap(), prevVisionState)
+                    val nextGhosts = FogBuildingGhostMemory.advance(
+                        previous = state.fogBuildingGhosts,
+                        rules = rules,
+                        input = input,
+                        units = state.units,
+                        views = prevSnapshots,
+                        scratch = fogGhostAdvanceScratch,
+                    )
+                    return AutomaticKnowledgeCommit(nextStores, prevSnapshots, emptyMap(), prevVisionState, fogBuildingGhosts = nextGhosts)
                 } catch (failure: Exception) {
                     nextStores.values.forEach { it.close() }
                     throw failure
@@ -479,7 +489,15 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                     val id = player.playerId
                     nextStores[id] = oldStores.getValue(id).forkUnchanged(stepRuntime.world).store
                 }
-                return AutomaticKnowledgeCommit(nextStores, prevSnapshots, emptyMap(), vision.state)
+                val nextGhosts = FogBuildingGhostMemory.advance(
+                    previous = state.fogBuildingGhosts,
+                    rules = rules,
+                    input = input,
+                    units = state.units,
+                    views = prevSnapshots,
+                    scratch = fogGhostAdvanceScratch,
+                )
+                return AutomaticKnowledgeCommit(nextStores, prevSnapshots, emptyMap(), vision.state, fogBuildingGhosts = nextGhosts)
             } catch (failure: Exception) {
                 nextStores.values.forEach { it.close() }
                 throw failure
@@ -571,7 +589,16 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                 }
             }
             val frozenChanged = changedKnowledgePlayers?.let { Collections.unmodifiableSet(it) } ?: emptySet()
-            return AutomaticKnowledgeCommit(nextStores, Collections.unmodifiableMap(resolvedViews), discoveries, vision.state, frozenChanged)
+            val frozenViews = Collections.unmodifiableMap(resolvedViews)
+            val nextGhosts = FogBuildingGhostMemory.advance(
+                previous = state.fogBuildingGhosts,
+                rules = rules,
+                input = input,
+                units = state.units,
+                views = frozenViews,
+                scratch = fogGhostAdvanceScratch,
+            )
+            return AutomaticKnowledgeCommit(nextStores, frozenViews, discoveries, vision.state, frozenChanged, nextGhosts)
         } catch (failure: Exception) {
             nextStores.values.forEach { it.close() }
             throw failure
@@ -583,6 +610,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         stepRuntime.currentStepState.knowledgeStores = next.stores
         stepRuntime.currentStepState.automaticVisionSnapshots = next.views
         stepRuntime.currentStepState.automaticVisionState = next.visionState
+        stepRuntime.currentStepState.fogBuildingGhosts = next.fogBuildingGhosts
         stepRuntime.currentStepState.pendingKnowledgeDiscoveries.clear()
         stepRuntime.currentStepState.pendingKnowledgeDiscoveries.putAll(next.discoveries)
     }
