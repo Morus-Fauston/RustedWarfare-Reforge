@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.8.50 (2026-12-08 23:44)
+
+### 新增
+
+- **Android APK 一键打包脚本（支持原版资源包版与洁净自有分发版）**：
+  - 新增 [package_android_apk.py](Decompile/tools/package_android_apk.py) 与 Windows 快捷入口 [一键打包安卓版.bat](Decompile/tools/一键打包安卓版.bat)，自动探测 Android SDK、`aapt2` 与 `ReforgeVersion.kt` 版本号并推算严格递增的 `versionCode`（默认输出至桌面 `%USERPROFILE%\Desktop\`，支持 `--output` 与 `--install` 一键 `adb install -r`）；
+  - 双击 `.bat` 自动探测本机原版资源目录并默认打包私用原版资源包版（含原版单位/地形贴图与遭遇战地图校验，先验包后发布，并自动清理临时目录、恢复工作区洁净公开 `android-debug.apk` 与停止 Gradle Daemon）；传入 `--public` 则强制产出洁净自有公开分发版并通过 `verify_apk.py` 校验；
+  - 新增纯 Python 跨平台单元测试 [test_package_android_apk.py](Decompile/tools/test_package_android_apk.py)，覆盖版本递增、Android SDK/aapt2 解析、公开包纯净性、异常恢复及 `.bat` 安全参数透传。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 同步至 `v0.8.50`；通过 Android 打包脚本单元测试、公开/原版双模式端到端构建实测、版本断言回归与 PC 测试编译。
+
+---
+
 ## v0.8.49 (2026-12-08 23:23)
 
 ### 调整
