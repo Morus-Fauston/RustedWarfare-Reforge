@@ -297,4 +297,37 @@ class AndroidLauncherProductionConfigTest {
             }
         }
     }
+
+    @Test
+    fun androidManifestDeclaresOfficialAdaptiveAndRoundLauncherIconsWithoutSystemPlaceholder() {
+        val repo = locateRepoRoot()
+        val manifestPath = repo.resolve("Engine/android/src/main/AndroidManifest.xml")
+        val manifest = String(Files.readAllBytes(manifestPath), Charsets.UTF_8)
+        assertTrue(manifest.contains("""android:icon="@mipmap/ic_launcher""""), "Missing @mipmap/ic_launcher in AndroidManifest.xml")
+        assertTrue(manifest.contains("""android:roundIcon="@mipmap/ic_launcher_round""""), "Missing @mipmap/ic_launcher_round in AndroidManifest.xml")
+        assertFalse(manifest.contains("sym_def_app_icon"), "AndroidManifest.xml must not reference sym_def_app_icon")
+
+        val resDir = repo.resolve("Engine/android/src/main/res")
+        val requiredResources = listOf(
+            "drawable/ic_launcher_background.xml",
+            "drawable/ic_launcher_foreground.xml",
+            "drawable/ic_launcher_monochrome.xml",
+            "mipmap-anydpi-v26/ic_launcher.xml",
+            "mipmap-anydpi-v26/ic_launcher_round.xml",
+            "mipmap-mdpi/ic_launcher.png",
+            "mipmap-mdpi/ic_launcher_round.png",
+            "mipmap-hdpi/ic_launcher.png",
+            "mipmap-hdpi/ic_launcher_round.png",
+            "mipmap-xhdpi/ic_launcher.png",
+            "mipmap-xhdpi/ic_launcher_round.png",
+            "mipmap-xxhdpi/ic_launcher.png",
+            "mipmap-xxhdpi/ic_launcher_round.png",
+            "mipmap-xxxhdpi/ic_launcher.png",
+            "mipmap-xxxhdpi/ic_launcher_round.png",
+        )
+        for (rel in requiredResources) {
+            val f = resDir.resolve(rel)
+            assertTrue(Files.isRegularFile(f) && Files.size(f) > 0, "Missing Android official icon resource: $rel")
+        }
+    }
 }

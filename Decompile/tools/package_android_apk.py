@@ -44,6 +44,16 @@ BUNDLED_ORIGINAL_SHA_ENTRY = "assets/bundled-original-visuals.sha256"
 EXPECTED_MIN_WAV_COUNT = 36
 MAX_ANDROID_VERSION_CODE = 2_100_000_000
 
+EXPECTED_LAUNCHER_ADAPTIVE_XMLS = (
+    ("mipmap-anydpi-v26", "ic_launcher.xml"),
+    ("mipmap-anydpi-v26", "ic_launcher_round.xml"),
+    ("drawable", "ic_launcher_background.xml"),
+    ("drawable", "ic_launcher_foreground.xml"),
+    ("drawable", "ic_launcher_monochrome.xml"),
+)
+EXPECTED_LAUNCHER_MIPMAP_DENSITIES = ("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi")
+EXPECTED_LAUNCHER_MIPMAP_NAMES = ("ic_launcher.png", "ic_launcher_round.png")
+
 
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -401,6 +411,11 @@ def build_gradle_command(
     return cmd
 
 
+def _has_packaged_res(names: set[str], folder_prefix: str, filename: str) -> bool:
+    pat = re.compile(rf"^res/{re.escape(folder_prefix)}(?:-[^/]+)?/{re.escape(filename)}$")
+    return any(pat.match(n) for n in names)
+
+
 def validate_apk_archive(apk_path: Path, *, expect_original: bool) -> dict[str, Any]:
     if not apk_path.is_file():
         raise RuntimeError(f"APK file not found: {apk_path}")
@@ -409,6 +424,20 @@ def validate_apk_archive(apk_path: Path, *, expect_original: bool) -> dict[str, 
         has_orig_zip = BUNDLED_ORIGINAL_ZIP_ENTRY in names
         has_orig_sha = BUNDLED_ORIGINAL_SHA_ENTRY in names
         wav_count = sum(1 for n in names if n.startswith("sounds/") and n.endswith(".wav"))
+
+        missing_icons: list[str] = []
+        for folder, fname in EXPECTED_LAUNCHER_ADAPTIVE_XMLS:
+            if not _has_packaged_res(names, folder, fname):
+                missing_icons.append(f"res/{folder}/{fname}")
+        for density in EXPECTED_LAUNCHER_MIPMAP_DENSITIES:
+            for fname in EXPECTED_LAUNCHER_MIPMAP_NAMES:
+                if not _has_packaged_res(names, f"mipmap-{density}", fname):
+                    missing_icons.append(f"res/mipmap-{density}/{fname}")
+        if missing_icons:
+            raise RuntimeError(
+                f"APK missing official S1 launcher icon resource(s): {missing_icons[:6]} (total missing={len(missing_icons)})"
+            )
+
         if expect_original:
             if not has_orig_zip or not has_orig_sha:
                 raise RuntimeError(
@@ -432,6 +461,8 @@ def validate_apk_archive(apk_path: Path, *, expect_original: bool) -> dict[str, 
         "sha256": sha256_file(apk_path),
         "has_bundled_original_visuals": has_orig_zip,
         "wav_count": wav_count,
+        "launcher_icon_entries": len(EXPECTED_LAUNCHER_ADAPTIVE_XMLS)
+        + len(EXPECTED_LAUNCHER_MIPMAP_DENSITIES) * len(EXPECTED_LAUNCHER_MIPMAP_NAMES),
     }
 
 
@@ -450,13 +481,18 @@ def verify_apk_badging(
         timeout=120,
         check=True,
     )
-    first_line = next((ln for ln in proc.stdout.splitlines() if ln.startswith("package:")), "")
+    lines = proc.stdout.splitlines()
+    first_line = next((ln for ln in lines if ln.startswith("package:")), "")
     if f"name='{EXPECTED_PACKAGE_ID}'" not in first_line:
         raise RuntimeError(f"Unexpected APK package line: {first_line}")
     if expected_version_code is not None and f"versionCode='{expected_version_code}'" not in first_line:
         raise RuntimeError(f"Expected versionCode='{expected_version_code}', got: {first_line}")
     if expected_version_name is not None and f"versionName='{expected_version_name}'" not in first_line:
         raise RuntimeError(f"Expected versionName='{expected_version_name}', got: {first_line}")
+    if "sym_def_app_icon" in proc.stdout:
+        raise RuntimeError("APK still references legacy Android default @android:drawable/sym_def_app_icon")
+    if not any(ln.startswith("application-icon") and "ic_launcher" in ln for ln in lines):
+        raise RuntimeError("APK badging missing official ic_launcher application-icon entries")
     return first_line
 
 

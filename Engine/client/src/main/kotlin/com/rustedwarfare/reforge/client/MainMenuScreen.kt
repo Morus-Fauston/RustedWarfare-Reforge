@@ -475,7 +475,7 @@ class MainMenuScreen(
     private var onboardingModalX = 0f
     private var onboardingModalY = 0f
     private var onboardingModalW = 620f
-    private var onboardingModalH = 276f
+    private var onboardingModalH = 312f
     private var lastSyncedModalOpen: Boolean? = null
     private var lastSyncedOnboardingOpen: Boolean? = null
 
@@ -532,7 +532,7 @@ class MainMenuScreen(
         }
 
         onboardingModalW = min(640f, stageW - 48f)
-        onboardingModalH = min(286f, stageH - 48f)
+        onboardingModalH = min(312f, stageH - 48f)
         onboardingModalX = (stageW - onboardingModalW) * 0.5f
         onboardingModalY = (stageH - onboardingModalH) * 0.5f
         onboardingModernCardActor.isVisible = onboardingOpen
@@ -543,8 +543,8 @@ class MainMenuScreen(
             val padX = 24f
             val cardGap = 16f
             val cardW = ((onboardingModalW - padX * 2f - cardGap) * 0.5f).coerceAtLeast(120f)
-            val cardY = onboardingModalY + 48f
-            val cardH = (onboardingModalH - 118f).coerceAtLeast(112f)
+            val cardY = onboardingModalY + 68f
+            val cardH = (onboardingModalH - 138f).coerceAtLeast(112f)
             onboardingModernCardActor.setBounds(onboardingModalX + padX, cardY, cardW, cardH)
             onboardingClassicCardActor.setBounds(onboardingModalX + padX + cardW + cardGap, cardY, cardW, cardH)
             onboardingModernCardActor.toFront()
@@ -770,14 +770,22 @@ class MainMenuScreen(
 
             val hintFont = fontsProvider()?.small ?: fallbackFontProvider()
             val hintText = UiStrings.get("touchOnboarding.footerHint")
-            glyphLayout.setText(hintFont, hintText)
+            val compactHudHintText = UiStrings.get("touchOnboarding.compactHudHint")
             val prevHintCol = hintFont.color.cpy()
             hintFont.setColor(theme.colors.dim.r, theme.colors.dim.g, theme.colors.dim.b, theme.colors.dim.a * parentAlpha)
+            glyphLayout.setText(hintFont, hintText)
             hintFont.draw(
                 batch,
                 hintText,
                 onboardingModalX + (onboardingModalW - glyphLayout.width) * 0.5f,
-                onboardingModalY + 28f,
+                onboardingModalY + 48f,
+            )
+            glyphLayout.setText(hintFont, compactHudHintText)
+            hintFont.draw(
+                batch,
+                compactHudHintText,
+                onboardingModalX + (onboardingModalW - glyphLayout.width) * 0.5f,
+                onboardingModalY + 26f,
             )
             hintFont.color = prevHintCol
         }

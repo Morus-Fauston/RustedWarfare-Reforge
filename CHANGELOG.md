@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.8.53 (2026-12-09 01:22)
+
+### 新增
+
+- **Android 自适应与单色启动图标正式实装及 APK 合规强校验**：
+  - 更新 [AndroidManifest.xml](Engine/android/src/main/AndroidManifest.xml) 声明 `android:icon="@mipmap/ic_launcher"` 与 `android:roundIcon="@mipmap/ic_launcher_round"`，彻底清退系统默认占位图标；
+  - 升级 [verify_apk.py](Engine/android/tools/verify_apk.py) 与 Android 一键打包器 [package_android_apk.py](Decompile/tools/package_android_apk.py)，在公开版与私用原版资源包版 APK 打包流程中强校验全部 15 份 Adaptive / Monochrome / 5 档 DPI 启动器图标及 `aapt2` badging 生效，并在公开校验中核验 APK 资源对受保护原版资源指纹库零哈希碰撞；
+  - 补齐 Android 清单与启动器资源单元测试及打包/验包 Python 负向用例。
+
+### 调整
+
+- **Android 手机默认 HUD 布局回归经典标准密度并补齐首次触控引导提示**：
+  - 将 `UserSettings.effectiveHudLayoutDensity(DeviceFormFactor)` 在手机形态下的默认值由「紧凑」回调至「标准」（三端默认一致，保留「设置 → 画面」中手动切换「紧凑」布局选项）；
+  - 在主菜单首次触控预设引导弹窗（`MainMenuScreen` / `UiStrings`）底部增补一行双语可选提示，告知小屏手机玩家可在「设置 → 画面」中选用「紧凑」HUD 布局，并同步调高弹窗高度保持间距舒适零重叠。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步至 `v0.8.53`；补充首次触控引导双语真 GL 截图测试，通过图标零漂移校验、全套工具单测、客户端/PC/Android 单元测试与宿主检查、双端一键打包器端到端实测（含双 `.exe` PE 图标检验与中文空格异地真 GL 冒烟、公开 `.apk` 构建与 `verify_apk.py` 零碰撞校验）及公开 PR 批量门禁。
+
+---
+
 ## v0.8.52 (2026-12-09 00:44)
 
 ### 新增

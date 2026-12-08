@@ -259,10 +259,7 @@ data class UserSettings(
     }
 
     fun effectiveHudLayoutDensity(formFactor: DeviceFormFactor): HudLayoutDensity =
-        hudLayoutDensity ?: when (formFactor) {
-            DeviceFormFactor.PHONE -> HudLayoutDensity.COMPACT
-            DeviceFormFactor.TABLET, DeviceFormFactor.DESKTOP -> HudLayoutDensity.STANDARD
-        }
+        hudLayoutDensity ?: HudLayoutDensity.STANDARD
 
     fun effectiveHudLayoutDensity(touchControls: Boolean): HudLayoutDensity =
         effectiveHudLayoutDensity(if (touchControls) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP)

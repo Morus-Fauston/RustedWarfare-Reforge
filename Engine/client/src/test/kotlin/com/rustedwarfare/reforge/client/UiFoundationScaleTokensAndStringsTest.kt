@@ -111,7 +111,15 @@ class UiFoundationScaleTokensAndStringsTest {
         val defaultSettings = UserSettings()
         assertEquals(HudLayoutDensity.STANDARD, defaultSettings.effectiveHudLayoutDensity(DeviceFormFactor.DESKTOP))
         assertEquals(HudLayoutDensity.STANDARD, defaultSettings.effectiveHudLayoutDensity(DeviceFormFactor.TABLET))
-        assertEquals(HudLayoutDensity.COMPACT, defaultSettings.effectiveHudLayoutDensity(DeviceFormFactor.PHONE))
+        assertEquals(HudLayoutDensity.STANDARD, defaultSettings.effectiveHudLayoutDensity(DeviceFormFactor.PHONE))
+        assertEquals(HudLayoutDensity.STANDARD, defaultSettings.effectiveHudLayoutDensity(touchControls = true))
+        assertEquals(
+            HudLayoutDensity.COMPACT,
+            defaultSettings.copy(hudLayoutDensity = HudLayoutDensity.COMPACT).effectiveHudLayoutDensity(DeviceFormFactor.PHONE),
+        )
+        // First-launch touch preset onboarding includes bilingual optional compact HUD hint
+        assertTrue(UiStrings.getOrNull("touchOnboarding.compactHudHint", UiLanguage.ZH)?.contains("紧凑") == true)
+        assertTrue(UiStrings.getOrNull("touchOnboarding.compactHudHint", UiLanguage.EN)?.contains("Compact") == true)
         // All three platforms default to SIDEBAR_TOP (`UI-P006-008`)
         assertEquals(MinimapDockPosition.SIDEBAR_TOP, defaultSettings.effectiveMinimapDockPosition(DeviceFormFactor.DESKTOP))
         assertEquals(MinimapDockPosition.SIDEBAR_TOP, defaultSettings.effectiveMinimapDockPosition(DeviceFormFactor.TABLET))
