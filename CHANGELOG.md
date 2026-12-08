@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.8.44 (2026-12-08 19:55)
+
+### 体验优化
+
+- **完成全仓 36 项 `CC0` 音效 R2 听觉优先精修（16 项升级重混）**：
+  - 放宽炮击与电弧自然尾音：`#1 tank-fire`（`1480 ms`）、`#6 cannon-fire`（`1750 ms`）、`#11 missile-hit`（`860 ms`）释放真实开阔战场回荡与滚雷衰减尾音，`#14 lightning-burst`（`840 ms`）换用持续真实高压电弧 `fs:160421` 与电焊火花 `fs:396240`；
+  - 纯科幻能量武器家族重塑：`#12 plasma-fire`（`780 ms`）、`#13 heavy-plasma-fire`（`580 ms`）与 `#16 point-defense-intercept`（`130 ms`）彻底剥离火药与爆炸底材，改用纯科幻射线/重型激光炮/力场共振采样；`#15 laser-deflect-charge`（`310 ms`, peak `0.56`）换用安静平滑的能量偏折采样 `fs:560124` + `fs:702771`，彻底去除刺耳底噪与异响；
+  - 圆润低疲劳界面与对称军事铜管终局：`#25 ui-click` 改用圆润微触 `fs:528561`；`#26 ui-queue-add` / `#27 ui-queue-remove` 取消高音旋律改为同源偏背景暗色物理微按；`#29 alert-warning`（`540 ms`）换用沉稳指挥室低频双响告警 `fs:582912`；`#32 ui-modal-open` / `#33 ui-modal-close` 告别金属抽屉锁与滑哨改用与 `ui-click` 同家族的极轻柔两连微触；`#35 ui-match-victory`（`2150 ms`）与 `#36 ui-match-defeat`（`2250 ms`）重制为对称的现代军事大调/暗色低音铜管收束（全仓 36 份 `44100 Hz` 单声道 WAV 总计 `1,824,588` 字节 = `1.740 MiB`）。
+
+### 修复
+
+- **修复点击「开始对局」瞬间 `ui-match-start.wav` 被同帧截断的音频生命周期缺陷**：
+  - 将 `ClientUiAudioRouter` 音频句柄池拆分为局外常驻内建池（`bundledLoadedByPath`）与局内外部资源包池（`matchLoadedByPath`），新增 `releaseMatchSounds()` 供 `InGameMatchScreen.closeMatchResources()` 在离局/开新局时仅释放外部包句柄（`bindResolvedSounds()` 亦不停止/关闭常驻局外内建句柄），`releaseLoadedSounds()` 保留 Android `pause()` 全量释放语义，确保 `ui-match-start.wav` 全程 100% 完整播放不被掐断。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言同步升至 `v0.8.44`；同步 `Decompile/tools/build_cc0_sfx.py`、`THIRD_PARTY_AUDIO.md`（全 36 项 / 43 条唯一在线核验 Freesound `CC0 1.0` 来源）、`sounds/README.md`、`PcBaseSoundResources.kt` 与 `UiP004Phase6BAssetsAndSoundsTest`（工程防呆总包上限放宽至 `<= 6.0 MiB`），并在 `UiP005001AudioContractAndWiringTest` 补齐 `ui-match-start` 防截断回归测试；
+- 验证与审阅：`Engine/core` 零改动；Python 工具单测 6/6（`-W error`）与主仓固定展示板 `v0.8.44` 刷新（`soundCount=36`, `missingAssets=[]`）全绿；全量 `:client:test` + `:pc:test` 全绿；Android `:android:testDebugUnitTest` + `:android:assembleDebug` + `verify_apk.py` 14 项全绿（对 886 份原版受保护资源 0 哈希碰撞）；独立全新上下文非作者代码与合规整审 R02 复核 `APPROVE`（0 Blocking）。
+
+---
+
 ## v0.8.43 (2026-12-08 02:02)
 
 ### 体验优化

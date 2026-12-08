@@ -322,10 +322,31 @@ class UiP005001AudioContractAndWiringTest {
                 assertEquals(cue.defaultResourceRelPath.substringAfterLast('/'), rec.fileName)
             }
 
-            // Releasing loaded sounds drops external pack handles and returns all 15 cues to bundled-fallback
+            // Releasing match sounds drops external pack handles without stopping/closing active bundled UI cues (e.g. UI_MATCH_START)
+            harness.advance(3_000L)
+            assertTrue(r.play(ClientUiSoundCue.UI_MATCH_START))
+            val matchStartClosedBefore = harness.closedHandles.count { it.fileName.toString() == "ui-match-start.wav" }
             val closedBefore = harness.closedHandles.size
+            r.releaseMatchSounds()
+            assertTrue(harness.closedHandles.size > closedBefore, "releaseMatchSounds must close external match handles")
+            assertEquals(
+                matchStartClosedBefore,
+                harness.closedHandles.count { it.fileName.toString() == "ui-match-start.wav" },
+                "releaseMatchSounds must NOT stop/close active bundled ui-match-start.wav handle",
+            )
+            // Re-binding a new match's resolved sounds must also preserve bundled ui-match-start.wav playback
+            r.bindResolvedSounds(partialExternal)
+            assertEquals(
+                matchStartClosedBefore,
+                harness.closedHandles.count { it.fileName.toString() == "ui-match-start.wav" },
+                "bindResolvedSounds must NOT cut off active bundled ui-match-start.wav handle",
+            )
+            // Full releaseLoadedSounds (Android pause) releases all handles and keeps router reusable
             r.releaseLoadedSounds()
-            assertTrue(harness.closedHandles.size > closedBefore, "releaseLoadedSounds must close loaded handles")
+            assertTrue(
+                harness.closedHandles.count { it.fileName.toString() == "ui-match-start.wav" } > matchStartClosedBefore,
+                "releaseLoadedSounds must release bundled handles on Android pause",
+            )
             harness.clearRecorded()
             harness.advance(3_000L)
             assertTrue(r.play(ClientUiSoundCue.UI_CLICK))

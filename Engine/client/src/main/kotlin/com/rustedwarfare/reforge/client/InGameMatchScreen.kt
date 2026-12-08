@@ -1592,7 +1592,7 @@ internal class InGameMatchScreen(
         suspendedCamera = null
         activeVisuals = null
         matchStartupNotices = emptyList()
-        listOf<() -> Unit>({ closingSounds?.close() }, { uiAudio.releaseLoadedSounds() }, { closingSession?.close() }, { closingGraphics?.close() }).forEach { cleanup ->
+        listOf<() -> Unit>({ closingSounds?.close() }, { uiAudio.releaseMatchSounds() }, { closingSession?.close() }, { closingGraphics?.close() }).forEach { cleanup ->
             try {
                 cleanup()
             } catch (failure: Exception) {
