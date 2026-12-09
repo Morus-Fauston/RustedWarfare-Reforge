@@ -47,7 +47,7 @@ def execute_command(output, name, argv, cwd, timeout):
 
 _SOURCE_TREE_ROOTS = (
     'Engine/core/src', 'Engine/client/src', 'Engine/pc/src', 'Engine/android/src', 'Engine/android/tools',
-    'Engine/research/src', 'Engine/research/python',
+    'Engine/research/src', 'Engine/research/python', 'Engine/config/detekt',
     'SimulationTest/src/main', 'SimulationTest/src/test', '.github/workflows',
     'SimulationTest/public', 'SimulationTest/fixtures/record-chain',
     'SimulationTest/ci', 'SimulationTest/gradle', 'Engine/gradle',
@@ -293,7 +293,139 @@ def verify_scenario_sources(repo, case, expected):
 MODULES = {'tools': (':test', 'build/test-results/test'),
            'core': (':core:test', 'build/core/test-results/test'),
            'client': (':client:test', 'build/client/test-results/test'),
-           'pc': (':pc:test', 'build/pc/test-results/test')}
+           'pc': (':pc:test', 'build/pc/test-results/test'),
+           'research': (':research:test', 'build/research/test-results/test')}
+
+
+_NON_HEADLESS_OR_TEST_JAR_PREFIXES = (
+    'junit-', 'kotlin-test', 'opentest4j-', 'apiguardian-',
+    'client', 'pc', 'simulation-test', 'gdx', 'lwjgl', 'kotlinx-serialization',
+)
+_HEADLESS_RESEARCH_EXTERNAL_JAR_RE = re.compile(r'^(hjson|kotlin-stdlib|annotations)(-|\.)')
+
+
+def filter_pure_research_runtime_classpath(raw_entries):
+    """Retain only pure headless :research/:core main outputs and headless stdlib/hjson dependencies."""
+    filtered = []
+    seen = set()
+    for entry in raw_entries:
+        if not entry:
+            continue
+        p = Path(entry)
+        norm = p.as_posix()
+        if norm.endswith(('/classes/kotlin/test', '/classes/java/test', '/resources/test')):
+            continue
+        if p.suffix.lower() == '.jar' and p.name.lower().startswith(_NON_HEADLESS_OR_TEST_JAR_PREFIXES):
+            continue
+        resolved = str(p.resolve())
+        if resolved not in seen and p.exists():
+            seen.add(resolved)
+            filtered.append(resolved)
+    return filtered
+
+
+def prepare_research_worker_classpath(
+    repo,
+    *,
+    effective_records=(),
+    session_distribution=None,
+    lock_already_held=False,
+    lock_wait_seconds=0,
+    host_lock=False,
+    build_workers=None,
+    intensity=None,
+    timeout=600,
+    output=None,
+    cold=False,
+):
+    """Unconditionally overwrite Engine/research/build/research-worker.classpath from current build outputs."""
+    repo = Path(repo)
+    cp_file = repo / 'Engine/research/build/research-worker.classpath'
+
+    # 1. Prefer exact resolved classpath from this invocation's :research:test task (works in --isolated too).
+    for eff in (effective_records or ()):
+        if not isinstance(eff, dict):
+            continue
+        for row in eff.get('tests', ()):
+            if row.get('task') == ':research:test' and row.get('testClasspath'):
+                entries = filter_pure_research_runtime_classpath(row['testClasspath'])
+                if entries:
+                    cp_file.parent.mkdir(parents=True, exist_ok=True)
+                    cp_file.write_text(os.pathsep.join(entries), encoding='utf8')
+                    return cp_file
+
+    # 2. Next, assemble from verified precompiled/built SimulationTest/build/{research,core} + pure headless JARs.
+    sim_build = repo / 'SimulationTest/build'
+    research_jars = sorted((sim_build / 'research/libs').glob('*.jar')) if (sim_build / 'research/libs').is_dir() else []
+    research_dirs = [
+        d for d in (sim_build / 'research/classes/kotlin/main', sim_build / 'research/resources/main') if d.is_dir()
+    ]
+    core_jars = sorted((sim_build / 'core/libs').glob('*.jar')) if (sim_build / 'core/libs').is_dir() else []
+    core_dirs = [
+        d for d in (sim_build / 'core/classes/kotlin/main', sim_build / 'core/resources/main') if d.is_dir()
+    ]
+    dist_libs = (
+        (Path(session_distribution) / 'lib')
+        if session_distribution is not None
+        else (sim_build / 'install/simulation-test/lib')
+    )
+    ext_jars = (
+        [p for p in sorted(dist_libs.glob('*.jar')) if _HEADLESS_RESEARCH_EXTERNAL_JAR_RE.match(p.name)]
+        if dist_libs.is_dir()
+        else []
+    )
+    has_research = bool(research_jars or research_dirs)
+    has_core = bool(core_jars or core_dirs)
+    has_hjson = any(p.name.startswith('hjson') for p in ext_jars)
+    has_stdlib = any(p.name.startswith('kotlin-stdlib') for p in ext_jars)
+    if has_research and has_core and has_hjson and has_stdlib:
+        entries = filter_pure_research_runtime_classpath(
+            [*(research_jars or research_dirs), *(core_jars or core_dirs), *ext_jars]
+        )
+        cp_file.parent.mkdir(parents=True, exist_ok=True)
+        cp_file.write_text(os.pathsep.join(entries), encoding='utf8')
+        return cp_file
+
+    # 3. Fallback: materialize via SimulationTest/gradlew :research:writeWorkerClasspath under build lock
+    #    (never invokes Engine root project, avoiding :android SDK evaluation on headless hosts).
+    from contextlib import nullcontext
+    sys.path.insert(0, str(REPO / 'SimulationTest/tools'))
+    from workflow import resources
+
+    project = repo / 'SimulationTest'
+    wrapper = [str(project / 'gradlew.bat')] if os.name == 'nt' else ['sh', str(project / 'gradlew')]
+    profile = resolve_test_intensity(requested=intensity)
+    workers_val = default_build_workers(build_workers, intensity=intensity)
+    daemon_flag = '--no-daemon' if (cold or os.environ.get('GITHUB_ACTIONS') == 'true') else '--daemon'
+    argv = wrapper + [
+        ':research:writeWorkerClasspath',
+        daemon_flag,
+        '--console=plain',
+        '--max-workers=' + str(workers_val),
+        '-Preforge.test.intensity=' + profile['effective'],
+    ]
+    lock_names = (['host:heavy-verification'] if host_lock else []) + [
+        'build:' + str(repo / 'Engine'), 'build:' + str(repo / 'SimulationTest'),
+    ]
+    lock_ctx = (
+        nullcontext()
+        if lock_already_held
+        else (resources(lock_names, wait_seconds=lock_wait_seconds) if host_lock else resources(lock_names))
+    )
+    step_out = (Path(output) if output is not None else (sim_build / 'tmp-worker-cp'))
+    step_out.mkdir(parents=True, exist_ok=True)
+    with lock_ctx:
+        measured = execute_command(step_out, 'research-worker-classpath', argv, project, timeout)
+    if not measured['passed']:
+        raise RuntimeError('Failed to materialize :research:writeWorkerClasspath under SimulationTest')
+    generated = sim_build / 'research/research-worker.classpath'
+    raw = generated.read_text(encoding='utf8').strip().split(os.pathsep)
+    entries = filter_pure_research_runtime_classpath(raw)
+    if not entries:
+        raise RuntimeError('Materialized :research:writeWorkerClasspath produced an empty classpath')
+    cp_file.parent.mkdir(parents=True, exist_ok=True)
+    cp_file.write_text(os.pathsep.join(entries), encoding='utf8')
+    return cp_file
 
 
 def test_forks(value):
@@ -547,7 +679,8 @@ def build_shared_distribution(repo, output, source, command_timeout_seconds=600,
     kind = 'pr' if preparation_plan is not None else (kind or 'long')
     if preparation_plan is not None:
         modules = sorted({m for row in preparation_plan['suites'] for m in row['plan']['tests']})
-        tasks = [(':testClasses' if m == 'tools' else ':'+m+':testClasses') for m in modules] + [':installDist']
+        extra_prep = [':research:writeWorkerClasspath'] if 'research' in modules else []
+        tasks = [(':testClasses' if m == 'tools' else ':'+m+':testClasses') for m in modules] + extra_prep + [':installDist']
         control = dict(mode='prepare', tasks={}, modules=modules, preparationTasks=tasks,
                        repo=str(repo.resolve()), output=str(output.resolve()),
                        testForks=effective_forks, gradleWorkers=build_workers)
@@ -769,6 +902,19 @@ def run(repo, output, plan, prepared_distribution=None, command_timeout_seconds=
                 if prepared_distribution is None:
                     distribution = project/'build/install/simulation-test'
                     fixed_files = measure_check('package', lambda: package_files(distribution)) if plan['scenarios'] else None
+                if not scenarios_only and 'Engine/research/python/tests/test_rwre_client.py' in plan.get('pythonTests', ()):
+                    eff_rec = result.get('testExecution', {}).get('tests', {}).get('effective')
+                    prepare_research_worker_classpath(
+                        repo,
+                        effective_records=[eff_rec] if eff_rec else (),
+                        session_distribution=distribution,
+                        lock_already_held=True,
+                        build_workers=effective_gradle_workers,
+                        intensity=locked_intensity,
+                        timeout=command_timeout_seconds,
+                        output=output,
+                        cold=(prepared_distribution is None),
+                    )
             result['pythonCoverage'] = []
             for index, relative in enumerate([] if scenarios_only else plan.get('pythonTests', [])):
                 name = 'python-' + str(index) + '-' + Path(relative).stem

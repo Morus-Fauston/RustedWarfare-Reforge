@@ -31,6 +31,19 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.13'
+      - name: Restore Gradle wrapper and dependency cache (read-only)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/jars-*
+            ~/.gradle/caches/*-kotlin-dsl*
+            ~/.gradle/wrapper/dists
+            !~/.gradle/caches/**/*.lock
+            !~/.gradle/caches/**/gc.properties
+          key: gradle-ro-v1-${{ runner.os }}-${{ hashFiles('Engine/gradle/wrapper/gradle-wrapper.properties', 'SimulationTest/gradle/wrapper/gradle-wrapper.properties', 'Engine/**/*.gradle.kts', 'SimulationTest/**/*.gradle.kts', 'Engine/gradle.properties', 'SimulationTest/gradle.properties') }}
+          restore-keys: |
+            gradle-ro-v1-${{ runner.os }}-
       - name: Complete public mechanism and short layer
         env:
           ALL_FORMATS: ${{ github.event_name == 'workflow_dispatch' && inputs.all_formats || false }}
@@ -110,6 +123,20 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.13'
+      - name: Restore Gradle wrapper and dependency cache
+        id: gradle-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/jars-*
+            ~/.gradle/caches/*-kotlin-dsl*
+            ~/.gradle/wrapper/dists
+            !~/.gradle/caches/**/*.lock
+            !~/.gradle/caches/**/gc.properties
+          key: gradle-ro-v1-${{ runner.os }}-${{ hashFiles('Engine/gradle/wrapper/gradle-wrapper.properties', 'SimulationTest/gradle/wrapper/gradle-wrapper.properties', 'Engine/**/*.gradle.kts', 'SimulationTest/**/*.gradle.kts', 'Engine/gradle.properties', 'SimulationTest/gradle.properties') }}
+          restore-keys: |
+            gradle-ro-v1-${{ runner.os }}-
       - name: Freeze coverage and build the portable distribution
         id: prepare
         env:
@@ -117,6 +144,18 @@ jobs:
         run: >-
           python -B SimulationTest/ci/public_parallel.py prepare --output SimulationTest/build/public-parallel
           $(if [ "$ALL_FORMATS" = "true" ]; then printf '%s' '--all-formats'; fi)
+      - name: Save Gradle cache on trusted main branch only
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-matched-key != steps.gradle-cache.outputs.cache-primary-key
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/jars-*
+            ~/.gradle/caches/*-kotlin-dsl*
+            ~/.gradle/wrapper/dists
+            !~/.gradle/caches/**/*.lock
+            !~/.gradle/caches/**/gc.properties
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: public-plan-${{ github.run_attempt }}
@@ -129,6 +168,12 @@ jobs:
           if-no-files-found: error
           compression-level: 0
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: public-test-build-${{ github.run_attempt }}
+          path: SimulationTest/build/public-parallel/transfer/test-build.tar
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: public-prepare-evidence-${{ github.run_attempt }}
@@ -136,6 +181,7 @@ jobs:
             SimulationTest/build/public-parallel/build
             SimulationTest/build/public-parallel/preparation.json
             SimulationTest/build/public-parallel/gradle-version*
+            SimulationTest/build/public-parallel/engine-detekt*
             !SimulationTest/build/public-parallel/build/package/**
           if-no-files-found: error
   public-mechanisms:
@@ -166,6 +212,19 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.13'
+      - name: Restore Gradle wrapper and dependency cache (read-only)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/jars-*
+            ~/.gradle/caches/*-kotlin-dsl*
+            ~/.gradle/wrapper/dists
+            !~/.gradle/caches/**/*.lock
+            !~/.gradle/caches/**/gc.properties
+          key: gradle-ro-v1-${{ runner.os }}-${{ hashFiles('Engine/gradle/wrapper/gradle-wrapper.properties', 'SimulationTest/gradle/wrapper/gradle-wrapper.properties', 'Engine/**/*.gradle.kts', 'SimulationTest/**/*.gradle.kts', 'Engine/gradle.properties', 'SimulationTest/gradle.properties') }}
+          restore-keys: |
+            gradle-ro-v1-${{ runner.os }}-
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: public-plan-${{ github.run_attempt }}
@@ -173,6 +232,10 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: public-distribution-${{ github.run_attempt }}
+          path: SimulationTest/build/public-transfer
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: public-test-build-${{ github.run_attempt }}
           path: SimulationTest/build/public-transfer
       - name: Run assigned JVM methods and Python scripts
         id: run

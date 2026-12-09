@@ -1,3 +1,14 @@
+v0.9.14 (2026-12-10 04:40)
+  调整: 接入云端受控 Gradle 缓存与预编译测试产物下发复用，并落地 :research/detekt 入网与两阶段 LPT 贪心均衡分片
+  - 在 public-pr.yml 与 public-long.yml 配置只读恢复与仅限 main 分支写入的受控 Gradle 缓存，在 public-prepare 前置执行 5 模块 detekt 快检并将 Engine/config/detekt 纳入公开防篡改源码闭包
+  - 在 public-prepare 打包封印 SHA-256 的预编译 test-build.tar 供下游机制分片验签后零重编直跑测试，精简短场景分片冗余下载步骤
+  - 将 :Engine:research JUnit/Python 单测与纯标准库双端打包单测纳入 SimulationTest 公开套件与封印缓存复用，每次以当次构建产物无条件覆写纯净无头 research-worker.classpath
+  - 新增 public_mechanism_timings.json 并将 allocate_mechanisms 升级为两阶段 LPT 贪心均衡分桶（先均衡串行 :pc:test 再均衡并行 JUnit/Python，支持短名回退与模块中位数权重，保持 0 漏跑 0 重复守恒）
+  技术: 同步版本至 v0.9.14 并完成分片端到端零重编守恒演练
+  - 同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.14，通过全 5 模块 detekt、SimulationTest/ci 与科研桥接全部 Python 单测及 prepare -> shard -> summary 端到端演练
+
+====
+
 v0.9.13 (2026-12-10 03:38)
   调整: 完成核心单测类级快慢物理分层、消除同点堆叠病态开销并清退重复微基准壳
   - 将 8 组长步数大规模重压拆为独立 @Tag("heavy-bench") 的 *HeavyStressTest 类，在原公开测试类完整保留迷雾防侧漏、物理安全不变量、1/2/4/8T 滚动 SHA-256 确定性与玩法规则快契约

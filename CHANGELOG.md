@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.9.14 (2026-12-10 04:40)
+
+### 调整
+
+- **云端 CI 受控 Gradle 缓存、`public-prepare` 预编译下发复用与 `detekt` 前置快检**：
+  - 在 `.github/workflows/public-pr.yml` 与 `.github/workflows/public-long.yml` 接入物理分离的受控 Gradle 依赖与 Wrapper 缓存：所有构建与测试任务通过 `actions/cache/restore` 只读恢复缓存，仅在受信 `main` 分支的非 PR 运行中通过 `actions/cache/save` 写入缓存，杜绝未受信 PR 污染共享缓存且保持工具链用户配置快照纯净；
+  - 在 `SimulationTest/ci/public_parallel.py` `prepare` 阶段前置运行 5 模块 `Engine detekt` 静态检查（违规即刻快速失败免扇出下游分片），并将 `Engine/config/detekt` 纳入公开源码防篡改闭包与隔离副本拷贝范围；
+  - 在 `prepare` 阶段一次性预编译全模块主类与测试类产物打包为 `test-build.tar`（排除一切测试结果目录，在 `plan.json` 封印逐文件 `SHA-256` 清单与归档摘要），下游 `mechanisms-*` 分片验签解包后直接通过 `development_tests.gradle` `precompiled` 模式零重编运行测试，彻底消除多分片重复冷编译开销。
+- **`:Engine:research` 公测闭环纳管与两阶段 LPT 实测耗时贪心均衡分片**：
+  - 在 `SimulationTest/settings.gradle.kts`、`public_check.py`、`tooling.json` 及游离单测守卫正式接入 `:Engine:research` JUnit 单测、`Engine/research/python/tests` 及纯标准库双端打包单测，同步对齐 `public_distribution.py` 封印缓存复用列表，并在执行科研 Python 单测前无条件以当次构建产物覆写纯净无头 `research-worker.classpath`（零图形后端依赖混入）；
+  - 新增实测耗时权重表 `SimulationTest/ci/public_mechanism_timings.json`，将 `allocate_mechanisms` 由按 `:core` 类名奇偶盲切与 Python 测试单分片死绑升级为两阶段 LPT（Longest Processing Time First）确定性贪心均衡分桶：先均衡单核串行 `:pc:test` 权重再均衡并行 JUnit 与 Python 脚本权重，支持类名短名回退匹配、未知新类模块中位数默认权重与全名稳定字典序决胜，并严格保持全分片方法级与脚本级覆盖 `0` 漏跑、`0` 重复守恒。
+
+### 技术
+
+- **版本同步与端到端分片演练**：同步 `ReforgeVersion`、`ResearchStateHash`、`CITATION.cff`、`README.md` 及版本断言单测至 `v0.9.14`；通过全 5 模块 `detekt`、`SimulationTest/ci` 全部 Python 单元测试（含 LPT 短名回退、预编译防篡改、工作流缓存权限静态守卫与纯净无头 classpath 覆写回归单测）、`:Engine:research` JUnit/Python 单测，以及 `public_parallel.py` `prepare -> 清空编译产物 -> shard -> summary` 端到端零重编守恒演练。
+
+---
+
 ## v0.9.13 (2026-12-10 03:38)
 
 ### 调整

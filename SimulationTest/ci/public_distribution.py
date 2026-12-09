@@ -308,7 +308,8 @@ def try_reuse_sealed_cache(cache_dir, output_dir, source, toolchain=None, *, kin
         if not prep or record.get('kind') != 'pr':
             return None, 'pr-preparation-missing'
         modules = sorted({m for row in preparation_plan['suites'] for m in row['plan']['tests']})
-        expected_tasks = [(':testClasses' if m == 'tools' else ':' + m + ':testClasses') for m in modules] + [':installDist']
+        extra_prep = [':research:writeWorkerClasspath'] if 'research' in modules else []
+        expected_tasks = [(':testClasses' if m == 'tools' else ':' + m + ':testClasses') for m in modules] + extra_prep + [':installDist']
         expected_selection = [r['plan'] for r in preparation_plan['suites']]
         if (prep.get('repo') != str(Path(repo).resolve())
                 or prep.get('tasks') != expected_tasks
