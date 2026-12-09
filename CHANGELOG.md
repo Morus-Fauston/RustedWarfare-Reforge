@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.9.8 (2026-12-09 12:58)
+
+### 功能与内容
+
+- **Track C 三级动作步进环境 `ResearchEnvironment` 与零拷贝原生扁平观测缓冲**：
+  - 在 `:Engine:research` 新增 `ResearchEnvironment`（`reset(seed, scenarioId, config)` / `step(frameSkip, actions)`），严格分离供被测 Agent 消费的迷雾受限视图 `PlayerAuthorizedObservation` 与仅供离线评分支配的 `OmniscientEvalMetrics`；支持原子动作（移动、攻击移动、指定攻击、生产、建造、停止、原地固守）、共享流场编队群令（`GroupMove` / `GroupAttackMove`）与全局待建蓝图（`PlaceBlueprint` / `CancelBlueprint`）三级动作空间；
+  - 精确统计步级与累计非法指令拒绝次数及原因分布，并在提交前对全部主体指令执行战争迷雾授权守卫（对黑雾隐藏敌方 ID 与不存在 ID 统一归类为 `unknown-unit`，消除 `not-owner` 存在性旁路，同时阻止越权攻击黑雾隐藏目标）；修正 `maxSteps = 1` 与首步 `hasAdvancedSteps` 终局判定边界；
+  - 新增 `FlatObservationBuffer`（连续原生 `FloatArray` 单位特征矩阵、`IntArray` 地形知识格编码含无雾场景阻挡映射及 `DoubleArray` 标量指标），供 `JPype` 零拷贝映射 `numpy.ndarray` 与跨语言校验使用。
+- **零第三方编译依赖的 `ResearchWorkerDaemon`（JSONL 常驻守护流）与纯标准库 Python 客户端**：
+  - 新增 `ResearchWorkerDaemon`（支持 `ping`、`list_scenarios`、`reset`、`step`、`batch_eval` 与 `close`/`shutdown`，`main()` 防御性隔离 `System.out` 至 `System.err`，统一 `\n` 行尾并在 EOF 或管道断开时零僵尸干净退出）及 `:research:writeWorkerClasspath` Gradle 任务；
+  - 在 `Engine/research/python/rwre_client/` 新增纯 Python 标准库客户端 `RwreResearchClient`（内置后台守护线程持续排空 `stderr` 环形缓冲防止管道死锁、解耦 `shutdown` 与无条件进程回收并在 `close()` 注销 `atexit` 回调根除引用泄漏、开启严格 JSON `allow_nan=False`，并附可选 `attach_jpype_env` 零拷贝辅助入口）。
+- **100% 纯自有 `RWRE-Bench v1` 公开题库与学术引用门面**：
+  - 新增 `RwreBenchV1`，仅依托内置自有 `reforge:core` 内容包与程序化地图提供 6 个公开确定性基准场景（`Nav-Bench` 双门分流/海岛海峡、`Micro-Bench` 装甲微操/合成兵种涉滩、`Macro-Bench` 陆战/双岛经济迷雾遭遇战）与 6 档冻结内置对手池（`IDLE`、`RANDOM_LEGAL`、`SCRIPTED_RUSH`、`REFORGE_BASIC_EASY`/`NORMAL`/`HARD`）；
+  - 在仓库根目录新增 CFF 1.2.0 规范 `CITATION.cff`，并在根 `README.md` 末尾追加科研评测基准与 BibTeX 引用指引小节。
+
+### 技术
+
+- **测试与版本同步**：新增 `EngP027009TrackCEnvAndRwreBenchTest`（5 项测试，覆盖三级动作、迷雾存在性旁路防护、非法指令拒绝分类、`maxSteps = 1` / `batch_eval(steps = 1)`、无雾地形阻挡编码、全 6 场景与 6 对手确定性及 JSONL 错误恢复）与 `Engine/research/python/tests/test_rwre_client.py`（4 项纯标准库跨进程测试，覆盖三级动作、扁平缓冲形状校验、批量跑批确定性、异常/EOF/`stdin` 预关零僵尸退出与 `NaN` 拦截）；同步显示版本与版本断言至 `v0.9.8`；通过 5 模块 `detekt`（含 `:research` 零基线）、`:research:test`（15/15）、`:client:test`、`:pc:test`（262/262）及 `python -B -W error` 跨进程测试。
+
+---
+
 ## v0.9.7 (2026-12-09 12:41)
 
 ### 功能与内容

@@ -179,3 +179,34 @@ $env:REFORGE_HOST_MEMORY_GIB = "16"
   - Android physical device testing with external USB/Bluetooth mouse & keyboard hot-plug is verified via JVM unit tests, host checks, and desktop Android-simulation GL captures; device-specific OEM quirks may still vary.
 - **Third-Party Open-Source Components**: Built with Kotlin & Kotlin Standard Library (Apache 2.0), libGDX & gdx-freetype (Apache 2.0), LWJGL 3 (BSD-3-Clause), `org.hjson:hjson` (MIT), `kotlinx-serialization-json` (Apache 2.0), and JUnit 5 (EPL 2.0). Full bundled notice files are packaged in the PC and Android distributions.
 - **Affiliation Notice**: This project is an independent clean-room reimplementation and is not affiliated with or endorsed by Corroding Games.
+
+---
+
+## 8. Research Benchmark & Citation / 科研评测基准与学术引用
+
+RustedWarfare-Reforge ships a pure-headless, zero-OpenGL research module (`:Engine:research`) together with **`RWRE-Bench v1`** (100% self-owned Apache-2.0 procedural maps + built-in `reforge:core` unit pack, zero commercial asset dependency):
+
+- **Track A (Kinematics & Multi-Agent Navigation)**: Pluggable `LocalAvoidancePolicy` / `FlowCostModulator`, public 2D/3D `OrcaLinearProgram`, 4-dimension metrics (`KinematicsMetrics`), `ExperimentManifest.json`, and compact deterministic micro-replays (`CompactMicroReplay`).
+- **Track B (Imperfect-Information Search & Tournaments)**: Physically fog-scrubbed `SimulationContext.forkForForwardSearch` (zero hidden-enemy leak & zero parent-world pollution), `ForwardSearchRolloutEvaluator`, and multi-seed side-swapping Round-Robin / Elo `TournamentRunner`.
+- **Track C (Cross-Language RL / Planning Environment)**: `ResearchEnvironment` with 3-tier action space (atomic commands, shared flow-field group orders, global construction blueprints), strict `PlayerAuthorizedObservation` vs `OmniscientEvalMetrics` separation, illegal-command rejection accounting, zero-copy primitive `FlatObservationBuffer` (`FloatArray`/`IntArray`/`DoubleArray`), and the zero-dependency Python stdlib JSONL client in `Engine/research/python/`.
+
+```bash
+# Run headless Kotlin research tests & materialize worker classpath
+./Engine/gradlew -p Engine :research:test :research:writeWorkerClasspath
+
+# Run pure standard-library Python bridge verification
+python -B -m unittest discover -s Engine/research/python/tests
+```
+
+If you use RustedWarfare-Reforge or `RWRE-Bench v1` in academic work, please cite using [`CITATION.cff`](CITATION.cff) or:
+
+```bibtex
+@software{morus_rustedwarfare_reforge,
+  author  = {Morus, Fauston and {Rust Tech}},
+  title   = {RustedWarfare-Reforge: Headless Deterministic RTS Kinematics and Multi-Agent Research Platform},
+  version = {0.9.8},
+  year    = {2026},
+  license = {Apache-2.0},
+  url     = {https://github.com/Morus-Fauston/RustedWarfare-Reforge}
+}
+```

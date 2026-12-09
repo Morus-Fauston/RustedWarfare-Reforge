@@ -1,3 +1,13 @@
+v0.9.8 (2026-12-09 12:58)
+  功能与内容: 落地 Track C 三级动作步进环境 ResearchEnvironment、Python JSONL/JPype 双模桥接、纯自有 RWRE-Bench v1 公开题库与学术引用门面
+  - 在 :Engine:research 新增 ResearchEnvironment（严格分离迷雾受限 PlayerAuthorizedObservation 与离线 OmniscientEvalMetrics），支持原子指令、编队流场群令与全局待建蓝图三级动作空间，内置迷雾存在性旁路防护与非法指令拒绝统计，并提供面向 JPype 零拷贝映射的连续原生 FlatObservationBuffer
+  - 新增 stdin/stdout JSONL 常驻守护进程 ResearchWorkerDaemon（stdout 防御隔离、EOF/断管零僵尸退出）与 Engine/research/python/ 纯标准库客户端 RwreResearchClient（后台排空 stderr 防死锁、close 注销 atexit 与无条件子进程回收、allow_nan=False）及可选 JPype 零拷贝入口
+  - 新增 100% 纯自有 Apache-2.0 公开基准套件 RWRE-Bench v1（Nav-Bench / Micro-Bench / Macro-Bench 共 6 场景与 6 档冻结对手池）、根目录 CITATION.cff 及 README.md 末尾科研基准与 BibTeX 引用小节
+  技术: 新增 Track C Kotlin/Python 跨进程单测并同步版本至 v0.9.8
+  - 新增 EngP027009TrackCEnvAndRwreBenchTest（5 项测试）与 Engine/research/python/tests/test_rwre_client.py（4 项纯标准库测试），通过 5 模块 detekt、:research:test（15 项）、:client:test、:pc:test（262 项）及 python -B -W error 跨进程验证
+
+====
+
 v0.9.7 (2026-12-09 12:41)
   功能与内容: 落地迷雾安全前向搜索克隆 forkForForwardSearch（不完全信息防作弊隔离）与多随机种子对称换边循环赛/Elo 运行器
   - 在 :core 新增 FogSafeSearchFork 与 SimulationContext.forkForForwardSearch，基于视角玩家及共享视野盟友有效视野物理抹除黑雾外敌方单位、未探测水下潜艇、未知建筑、隐藏敌方资金/队列/蓝图/残骸/统计与探索记忆，并对可见敌军全子运行时私有态执行白名单清洗

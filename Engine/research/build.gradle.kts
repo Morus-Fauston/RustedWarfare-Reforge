@@ -45,3 +45,16 @@ tasks.test {
     val repoRoot = rootProject.projectDir.parentFile
     systemProperty("repo.root", System.getProperty("repo.root") ?: repoRoot.absolutePath)
 }
+
+tasks.register("writeWorkerClasspath") {
+    dependsOn(tasks.named("jar"))
+    val runtimeCp = sourceSets.main.get().runtimeClasspath
+    val outFile = layout.buildDirectory.file("research-worker.classpath")
+    inputs.property("classpath", provider { runtimeCp.asPath })
+    outputs.file(outFile)
+    doLast {
+        val target = outFile.get().asFile
+        target.parentFile.mkdirs()
+        target.writeText(runtimeCp.asPath, Charsets.UTF_8)
+    }
+}
