@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.9.11 (2026-12-10 00:14)
+
+### 功能与内容
+
+- **无状态全时常驻黄圈（100% 物理外轮廓）双向对称软推挤**：
+  - 在 `core/navigation` 新增无状态模块 `PostArrivalSoftHullRelaxation` 并于步末接入：对任意无位移油门（`moveTarget == null`）的非空中可动单位，只要与同层驻停邻体或同阵营慢速抵近在途队友（只读排斥源，绝不横移在途单位）存在黄圈重叠，即基于 `UnifiedCapsuleKernel` 精确胶囊/圆最近点法线与质量反比权重计算冻结快照对称位移，并按外圈先退确定性序（重叠邻体数升序、候选位移降序、`updateKey` 升序）依次落盘，消除颗粒拱堵滞；
+  - 仅排除纯物理与固定例外（建筑、未存活/回收、装载/挂件、出生与出厂穿模期、`holdPosition`、`strictExteriorWall`、建造施工/动作/闪现锁死与展览台靶车），站桩接敌索敌开火时照常生效并对射程内开火单位执行射程圆弧切向投影钳制（裁除超出射程安全余量的背离径向分量、保留沿弧横向铺开与向内分量），自然展开弧形火力线且不被后排推出射程；
+  - 每步严格经过 100% 硬地形连续扫掠、刚核零重叠裁剪（`canPush = null`）与局部二次重叠势能严格单调下降保护，无需状态机计时器即可保证有限收敛、收敛后严格零抖动及跨线程逐比特一致。
+
+### 体验优化
+
+- **移动期软分离偏航解耦、墙距连续斜坡与黄圈边界平滑**：
+  - 在 `LocomotionSteeringAndFinalize` 仅对软分离速度（`clampedSep + clampedStrong`，不限制主动超车/分流 `totalLateralShift`）按 `(desiredDir, rightVec)` 正交分解：逆向纵向仅平滑压低前向期望速率而不反向翻转，横向软偏航钳制在 `<= 0.42 * max(baseFwd, 0.15 * vMax)`（约 22.8°），消除侧后黄圈挤压猛掰车头触发 `absErr >= 95°` 熄火自锁；
+  - 在 `SoftContactEnvelope` 将墙距侧向衰减由硬阈值改为连续线性斜坡（`1.05w..1.90w`），柔化 `d = 0` 初段线性刚度（`0.90`）并提高深压二次项（`2.40`），同时让法向闭合阻尼擦边即平滑激活（`0.35 -> 1.0`）吸收擦边乒乓，`ORCA` 动态刚性半径仍严格对齐内缩刚核。
+
+### 调整
+
+- **两阶段停稳契约、测试靶车锚定与公开长链余额同步**：
+  - 正面升级 `CohortNucleationAndAntiVortexTest` 等群移停稳契约为两阶段验证（有限弹性散开窗口消除黄圈重叠 + 收敛后连续 600 步严格零漂移），同步 `PathfindingCorridor` `s7-pack` 初始非重叠间距、固定靶测试夹具锚定标记、`EngP021004CombatHotPathBenchmarkAndDeterminismTest` 战斗基线哈希及 `SimulationTest/public/contracts/maintenance-defense-chain.json` 6 处围攻后余额基线（锁定输入夹具零改动）。
+
+### 技术
+
+- **单测、版本同步与全矩阵回归**：新增 `EngP027012PostArrivalSymmetricRelaxationTest`（6 项测试，覆盖圆/胶囊混编散开与 600 步零漂移、质量反比唤醒、常驻出生重叠与站桩开火弧线、墙距斜坡与擦边阻尼、射程边缘不被推出射程及 `1T/4T/8T` 逐比特一致）并登记至公开套件清单；同步 `ReforgeVersion`、`ResearchStateHash`、`CITATION.cff`、`README.md` 及测试版本断言至 `v0.9.11`；通过 5 模块 `detekt`、全模块单元测试、Python 跨进程与公测检查、公开短测与长测套件、42 组无头四维基准对比与跨线程逐比特校验、Android Debug APK 构建隔离校验及真 GL 视觉核验。
+
+---
+
 ## v0.9.10 (2026-12-09 21:33)
 
 ### 调整

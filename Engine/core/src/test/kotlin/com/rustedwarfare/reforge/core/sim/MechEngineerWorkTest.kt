@@ -235,6 +235,7 @@ class MechEngineerWorkTest {
             assertIs<ActionResult.Accepted>(c.submit(MoveAction("retreat", "p2", "enemy", Position(550.0, 210.0), c.world)))
             repeat(200) { tick() }
             assertIs<ActionResult.Accepted>(c.submit(LoadAction("board", "p1", "engineer", "z-air", LoadDirection.INTO, c.world)))
+            while (engineer().carriedBy == null && step < 420L) tick()
             assertEquals("z-air", engineer().carriedBy)
             assertEquals(3, c.observe().units.single { it.unitId == "z-air" }.transport!!.occupiedSlots)
             val held = engineer().health

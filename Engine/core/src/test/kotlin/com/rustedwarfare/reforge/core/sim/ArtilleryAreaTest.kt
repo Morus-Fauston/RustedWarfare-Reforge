@@ -14,7 +14,10 @@ class ArtilleryAreaTest {
         economyContract = EconomyContract(base.players.associate { it.playerId to 1750L }))
 
     private fun impact(scene: Scenario): Observation {
-        val c = assertIs<InitResult.Accepted>(SimulationContext.initialize(identified(scene))).context
+        val anchored = scene.copy(
+            units = scene.units.map { if (it.typeId == "dummy") it.copy(exhibitionHoldPosition = true) else it },
+        )
+        val c = assertIs<InitResult.Accepted>(SimulationContext.initialize(identified(anchored))).context
         try {
             assertIs<ActionResult.Accepted>(c.submit(AttackAction("fixed-target", "p1", "t", "z", c.world)))
             return c.advance(Step(0, 1.0, "sim-tick"))

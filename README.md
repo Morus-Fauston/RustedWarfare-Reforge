@@ -4,7 +4,7 @@
 
 # RustedWarfare-Reforge
 
-> **Independent Kotlin RTS Engine & Client (`v0.9.10` · `1.0 RC` Candidate)**  
+> **Independent Kotlin RTS Engine & Client (`v0.9.11` · `1.0 RC` Candidate)**  
 > 独立 Kotlin 即时战略引擎与多端客户端——不依赖任何原版运行时，离线本地权威模拟，支持外部内容包与可选用户自备素材。
 
 ---
@@ -216,7 +216,7 @@ If you use RustedWarfare-Reforge or `RWRE-Bench v1` in academic work, please cit
 @software{morus_rustedwarfare_reforge,
   author  = {Morus, Fauston and {Rust Tech}},
   title   = {RustedWarfare-Reforge: Headless Deterministic RTS Kinematics and Multi-Agent Research Platform},
-  version = {0.9.10},
+  version = {0.9.11},
   year    = {2026},
   license = {Apache-2.0},
   url     = {https://github.com/Morus-Fauston/RustedWarfare-Reforge}

@@ -1069,6 +1069,29 @@ class SimulationContext internal constructor(
                     }
                     candidate.state.landingOccupancy.update(relocated)
                 }
+                PostArrivalSoftHullRelaxation.relaxStep(
+                    host = movementPlanning.movementHost,
+                    orderedUnits = orderedUnits(),
+                    units = units,
+                    map = currentScenario.map,
+                    collisionMap = steps.current.buildingTerrain?.collisionMap ?: currentScenario.map,
+                    hasBuildingTerrain = steps.current.buildingTerrain != null,
+                    spatialIndex = spatialIndex,
+                    translations = candidate.translations,
+                    delta = step.delta,
+                ) { relocated ->
+                    spatialIndex.relocate(relocated)
+                    if (relocated.attachmentIds.isNotEmpty()) {
+                        for (cid in relocated.attachmentIds.values) {
+                            val child = units[cid] ?: continue
+                            val slot = child.attachment?.slot ?: continue
+                            UnitAttachments.synchronize(relocated, child, slot)
+                            spatialIndex.relocate(child)
+                        }
+                    }
+                    candidate.state.landingOccupancy.update(relocated)
+                    combat.expandStepOwnerBounds(relocated.ownerPlayerId, relocated.position)
+                }
                 val unitPlanNanos = loopTimers?.get(0) ?: 0L
                 val unitAvoidNanos = loopTimers?.get(1) ?: 0L
                 combat.updateProjectiles(step.delta, candidate.stepStartNextObjectId)

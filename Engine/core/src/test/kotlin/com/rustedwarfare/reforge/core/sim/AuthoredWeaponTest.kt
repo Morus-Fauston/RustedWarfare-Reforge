@@ -155,9 +155,9 @@ class AuthoredWeaponTest {
                     speedSpread = speedSpread, resolveAtSnapshot = true), ground)
                 val target = passive(unit, "target", 2000.0)
                 val spawns = listOf(UnitSpawn("actor", "p1", id, Position(170.0, 170.0), 90.0),
-                    UnitSpawn("target", "p2", target.id, Position(245.0, 170.0), 270.0),
-                    UnitSpawn("outer", "p2", target.id, Position(245.0, 222.0), 270.0),
-                    UnitSpawn("ally", "p1", target.id, Position(245.0, 165.0), 270.0))
+                    UnitSpawn("target", "p2", target.id, Position(245.0, 170.0), 270.0, exhibitionHoldPosition = true),
+                    UnitSpawn("outer", "p2", target.id, Position(245.0, 222.0), 270.0, exhibitionHoldPosition = true),
+                    UnitSpawn("ally", "p1", target.id, Position(245.0, 165.0), 270.0, exhibitionHoldPosition = true))
                 val context = NuclearScene.open(weaponScene(map, listOf(unit, target), spawns))
                 try {
                     assertIs<ActionResult.Accepted>(context.submit(AttackAction("fire", "p1", "actor", "target", context.world)))

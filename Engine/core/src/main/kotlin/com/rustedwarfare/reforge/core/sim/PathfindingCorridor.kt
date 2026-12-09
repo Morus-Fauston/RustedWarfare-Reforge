@@ -742,9 +742,9 @@ object PathfindingCorridor {
                     )
                 )
             }
-            add(UnitSpawn("s7-pack-0", "p1", lightBoatId, Position(624.0, 1780.0), 90.0, pacifistShowcase = true))
-            add(UnitSpawn("s7-pack-1", "p1", lightBoatId, Position(624.0, 1800.0), 90.0, pacifistShowcase = true))
-            add(UnitSpawn("s7-pack-2", "p1", lightBoatId, Position(638.0, 1790.0), 90.0, pacifistShowcase = true))
+            add(UnitSpawn("s7-pack-0", "p1", lightBoatId, Position(624.0, 1774.0), 90.0, pacifistShowcase = true))
+            add(UnitSpawn("s7-pack-1", "p1", lightBoatId, Position(624.0, 1806.0), 90.0, pacifistShowcase = true))
+            add(UnitSpawn("s7-pack-2", "p1", lightBoatId, Position(662.0, 1790.0), 90.0, pacifistShowcase = true))
 
             // 7D: 3 slender 84x20 capital ships in parallel lanes -> S-channel -> 180° U-bend -> North-aligned parallel berths
             add(UnitSpawn("s7-fleet-0", "p1", battleshipId, Position(1460.0, 1595.0), 90.0, pacifistShowcase = true))

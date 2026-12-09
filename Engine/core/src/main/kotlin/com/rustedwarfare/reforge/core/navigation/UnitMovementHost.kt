@@ -95,6 +95,7 @@ internal interface UnitMovementHost {
     fun approachSpeed(current: Double, target: Double, maxDelta: Double): Double
     fun isUnitReadyForMotion(unit: MutableUnit): Boolean
     fun isMovementActionLocked(unit: MutableUnit): Boolean
+    fun isUnitIdleForSoftRelaxation(unit: MutableUnit): Boolean = true
     fun isNativeSeaDeparture(unit: MutableUnit): Boolean
     fun combatWeaponRange(unit: MutableUnit): Double?
     fun recordMotionGate(unit: MutableUnit, active: Boolean)

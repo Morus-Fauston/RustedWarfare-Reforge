@@ -256,9 +256,9 @@ class EngP021004CombatHotPathBenchmarkAndDeterminismTest {
         )
 
         assertEquals(
-            "fca52cb2e9bb99f75cbaa49956d943488165faea441002c025c13df95619c7ae",
+            "0fb5cdfa0071d2edae2002aa8794cbc92b6c9f825ddedcd432e5b7ce1251ec79",
             finalHash,
-            "140-step full combat state SHA-256 must match pre-refactor v0.6.37 golden baseline bit-for-bit",
+            "140-step full combat state SHA-256 must match golden baseline bit-for-bit",
         )
         assertTrue(maxActiveProjectiles >= 500, "Expected >= 500 peak active projectiles, got $maxActiveProjectiles (fired=$totalFiredEvents)")
         assertEquals((warmupSteps + measuredSteps).toLong() * observeRepeatsPerStep, context.projectorCacheHitsForTest("p0"))

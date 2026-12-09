@@ -452,8 +452,26 @@ internal fun LocomotionModule.finalizeGroundLocomotion(
     }
 
     val totalLateralShift = clampedRight + clampedOvertake
-    var prefVx = basePrefVel.x + clampedSepX + clampedStrongX + rightVec.x * totalLateralShift
-    var prefVy = basePrefVel.y + clampedSepY + clampedStrongY + rightVec.y * totalLateralShift
+    // Decompose ONLY soft separation (`clampedSep + clampedStrong`, leaving active overtake/lane
+    // `totalLateralShift` unrestricted) along `(desiredDir, rightVec)`:
+    // - Opposing longitudinal soft push smoothly reduces forward desired speed without ever flipping
+    //   `prefVel` backward (> 90 deg), and lateral soft deflection is bounded to `<= 0.42 * max(baseFwd, 0.15 * vMax)`
+    //   (~22.8 deg), preventing side/rear yellow-hull pressure from yanking heading into `absErr >= 95 deg` stall lock.
+    val baseFwd = max(0.0, basePrefVel.x * desiredDir.x + basePrefVel.y * desiredDir.y)
+    val baseLat = basePrefVel.x * rightVec.x + basePrefVel.y * rightVec.y
+    val softX = clampedSepX + clampedStrongX
+    val softY = clampedSepY + clampedStrongY
+    val softFwd = softX * desiredDir.x + softY * desiredDir.y
+    val softLat = softX * rightVec.x + softY * rightVec.y
+    val effFwd = if (baseFwd > LocomotionModule.EPS) {
+        max(baseFwd * 0.20, baseFwd + softFwd)
+    } else {
+        max(0.0, softFwd)
+    }
+    val maxSoftLat = 0.42 * max(baseFwd, 0.15 * maximumSpeed)
+    val clampedSoftLat = softLat.coerceIn(-maxSoftLat, maxSoftLat)
+    var prefVx = desiredDir.x * effFwd + rightVec.x * (baseLat + clampedSoftLat + totalLateralShift)
+    var prefVy = desiredDir.y * effFwd + rightVec.y * (baseLat + clampedSoftLat + totalLateralShift)
     val prefLen = sqrt(prefVx * prefVx + prefVy * prefVy)
     if (prefLen > maximumSpeed && prefLen > LocomotionModule.EPS) {
         val s = maximumSpeed / prefLen

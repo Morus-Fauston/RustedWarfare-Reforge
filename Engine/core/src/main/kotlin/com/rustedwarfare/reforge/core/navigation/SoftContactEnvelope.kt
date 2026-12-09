@@ -23,13 +23,21 @@ internal object SoftContactEnvelope {
     const val BREATHING_FRACTION: Double = 0.25
     const val NARROW_THROAT_FULL_RATIO: Double = 1.6
     const val NARROW_THROAT_ZERO_RATIO: Double = 1.25
-    const val WEAK_SOFT_STIFFNESS: Double = 0.18
-    const val STRONG_SOFT_LINEAR: Double = 1.45
-    const val STRONG_SOFT_QUAD: Double = 1.85
+    const val WEAK_SOFT_STIFFNESS: Double = 0.22
+    const val STRONG_SOFT_LINEAR: Double = 0.90
+    const val STRONG_SOFT_QUAD: Double = 2.40
     const val STRONG_SOFT_STIFFNESS: Double = STRONG_SOFT_LINEAR
     const val STRONG_SOFT_DAMPING: Double = 0.60
+    const val STRONG_SOFT_EDGE_DAMP_FLOOR: Double = 0.35
+    const val WALL_RAMP_MIN_RATIO: Double = 1.05
+    const val WALL_RAMP_SPAN_RATIO: Double = 0.85
     /** Uniform continuous scalar damping opposing-normal pushback against already-stationary peers. */
     const val ANCHORED_OPPOSING_ALONG_SCALE: Double = 0.40
+
+    private fun wallLateralScale(wallClear: Double, selfHalfWidth: Double): Double {
+        val span = max(1e-6, selfHalfWidth * WALL_RAMP_SPAN_RATIO)
+        return ((wallClear - selfHalfWidth * WALL_RAMP_MIN_RATIO) / span).coerceIn(0.0, 1.0)
+    }
 
     /**
      * Evaluates both strong-soft (`d < 0`) and weak-soft (`0 <= d < dBreath`) contributions from a
@@ -93,16 +101,17 @@ internal object SoftContactEnvelope {
             val stiffFactor = STRONG_SOFT_LINEAR * alpha + STRONG_SOFT_QUAD * alpha * alpha
             val springMag = stiffFactor * (0.55 + 0.45 * ownWeight) * maximumSpeed
             val vRelN = (ownVx - peerVx) * awayX + (ownVy - peerVy) * awayY
-            val dampRamp = min(1.0, alpha * 2.0)
+            // Smooth edge-grazing damping activates immediately on entering d < 0 to absorb grazing ping-pong.
+            val dampRamp = STRONG_SOFT_EDGE_DAMP_FLOOR + (1.0 - STRONG_SOFT_EDGE_DAMP_FLOOR) * min(1.0, alpha * 4.0)
             val dampMag = if (vRelN < 0.0) min(maximumSpeed * 0.75, -STRONG_SOFT_DAMPING * vRelN) * dampRamp else 0.0
             val pairMag = min(maximumSpeed, springMag + dampMag)
             val alongS = awayX * desiredDirX + awayY * desiredDirY
             val effAlongS = if (peerAnchored && alongS < 0.0) alongS * ANCHORED_OPPOSING_ALONG_SCALE else alongS
             val rawLatS = awayX * rightVecX + awayY * rightVecY
             val effLatS = when {
-                rawLatS < 0.0 && leftWallClear < selfHalfWidth * 2.1 -> 0.0
-                rawLatS > 0.0 && rightWallClear < selfHalfWidth * 2.1 -> 0.0
-                else -> rawLatS
+                rawLatS < 0.0 -> rawLatS * wallLateralScale(leftWallClear, selfHalfWidth)
+                rawLatS > 0.0 -> rawLatS * wallLateralScale(rightWallClear, selfHalfWidth)
+                else -> 0.0
             }
             scratch.strongSepX += (desiredDirX * effAlongS + rightVecX * effLatS) * pairMag
             scratch.strongSepY += (desiredDirY * effAlongS + rightVecY * effLatS) * pairMag
@@ -133,9 +142,9 @@ internal object SoftContactEnvelope {
             clusterOutwardSign * 0.75
         } else lateral
         val effLateral = when {
-            rawEffLateral < 0.0 && leftWallClear < selfHalfWidth * 2.1 -> 0.0
-            rawEffLateral > 0.0 && rightWallClear < selfHalfWidth * 2.1 -> 0.0
-            else -> rawEffLateral
+            rawEffLateral < 0.0 -> rawEffLateral * wallLateralScale(leftWallClear, selfHalfWidth)
+            rawEffLateral > 0.0 -> rawEffLateral * wallLateralScale(rightWallClear, selfHalfWidth)
+            else -> 0.0
         }
         scratch.sepX += (desiredDirX * effAlong + rightVecX * (effLateral * lateralGain)) * sepGain
         scratch.sepY += (desiredDirY * effAlong + rightVecY * (effLateral * lateralGain)) * sepGain

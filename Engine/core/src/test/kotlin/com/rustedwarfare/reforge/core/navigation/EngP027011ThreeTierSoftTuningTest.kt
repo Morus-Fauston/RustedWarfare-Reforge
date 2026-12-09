@@ -189,32 +189,60 @@ class EngP027011ThreeTierSoftTuningTest {
                     ctx.submitGroupMove(MoveAction("mv-${u.unitId}", "p1", u.unitId, target, ctx.world), group),
                 )
             }
-            val settledSnapshot = HashMap<String, Position>()
+            val prevPos = HashMap<String, Position>()
+            val convergedSnapshot = HashMap<String, Position>()
+            var allArrivedStep = -1
+            var allConvergedStep = -1
+            var zeroMotionStreak = 0
             var maxPostSettleDrift = 0.0
             var finalObs = ctx.advance(Step(0L, 1.0, "sim-tick"))
-            for (s in 1 until 720) {
+            for (mu in ctx.orderedUnits()) prevPos[mu.unitId] = mu.position
+            for (s in 1 until 820) {
                 finalObs = ctx.advance(Step(s.toLong(), 1.0, "sim-tick"))
+                var allIdle = true
+                var maxStepDisp = 0.0
                 for (mu in ctx.orderedUnits()) {
                     assertTrue(
                         UnitContact.poseFits(terrainShape, mu.position, mu.heading, landGrid),
                         "I-1 violation at step $s for ${mu.unitId}",
                     )
-                    if (mu.moveTarget == null && abs(mu.speed) <= 1e-4) {
-                        val anchor = settledSnapshot.putIfAbsent(mu.unitId, mu.position)
-                        if (anchor != null) {
-                            val drift = hypot(mu.position.x - anchor.x, mu.position.y - anchor.y)
-                            if (drift > maxPostSettleDrift) maxPostSettleDrift = drift
+                    if (mu.moveTarget != null || abs(mu.speed) > 1e-4) allIdle = false
+                    val pp = prevPos.put(mu.unitId, mu.position)
+                    if (pp != null) {
+                        val disp = hypot(mu.position.x - pp.x, mu.position.y - pp.y)
+                        if (disp > maxStepDisp) maxStepDisp = disp
+                    }
+                }
+                if (allArrivedStep < 0 && allIdle) allArrivedStep = s
+                if (allArrivedStep >= 0 && allConvergedStep < 0) {
+                    if (allIdle && maxStepDisp <= 1e-6) {
+                        zeroMotionStreak++
+                        if (zeroMotionStreak >= 2) {
+                            allConvergedStep = s
+                            for (mu in ctx.orderedUnits()) convergedSnapshot[mu.unitId] = mu.position
                         }
+                    } else {
+                        zeroMotionStreak = 0
+                    }
+                } else if (allConvergedStep >= 0) {
+                    for (mu in ctx.orderedUnits()) {
+                        val anchor = convergedSnapshot[mu.unitId] ?: continue
+                        val drift = hypot(mu.position.x - anchor.x, mu.position.y - anchor.y)
+                        if (drift > maxPostSettleDrift) maxPostSettleDrift = drift
                     }
                 }
             }
 
             assertEquals(0, ctx.orderedUnits().count { it.moveTarget != null }, "All 20 tanks must settle cleanly to IDLE")
+            assertTrue(
+                allConvergedStep in allArrivedStep..(allArrivedStep + 70),
+                "Post-arrival elastic relaxation must converge within finite window: arrived=$allArrivedStep converged=$allConvergedStep",
+            )
             assertEquals(
                 0.0,
                 maxPostSettleDrift,
                 1e-9,
-                "Settled IDLE units must hold strictly stationary with 0 post-settle drift; drift=$maxPostSettleDrift",
+                "Converged IDLE units must hold strictly stationary with 0 post-settle drift; drift=$maxPostSettleDrift",
             )
             val units = finalObs.units
             var worstCoreClr = Double.POSITIVE_INFINITY
@@ -234,11 +262,13 @@ class EngP027011ThreeTierSoftTuningTest {
             ctx.close()
         }
 
-        // Static spawned units & holdPosition must never self-drift, and cliff-edge landing stays 100% I-1 safe
+        // holdPosition unit stays strictly anchored while overlapped free neighbor springs cleanly to yellow tangency,
+        // and non-overlapping stationary units hold exact 0.0 self-drift.
         val r = tankDef.movementCollision.boundingRadius
         val openMap = makeMap(24, 20)
         val pA = Position(200.0, 200.0)
         val pB = Position(200.0 + r * 1.55, 200.0)
+        val pC = Position(320.0, 200.0)
         val staticScene = ScenarioCatalog.baseScenario(
             id = "eng-p027-011-static-zero-drift",
             map = openMap,
@@ -246,6 +276,7 @@ class EngP027011ThreeTierSoftTuningTest {
             units = listOf(
                 UnitSpawn("a", "p1", "c_tank", pA, 0.0),
                 UnitSpawn("b", "p1", "c_tank", pB, 0.0),
+                UnitSpawn("c", "p1", "c_tank", pC, 0.0),
             ),
             worldSeed = 20270112L,
             players = listOf(Player("p1", PlayerControl.LOCAL)),
@@ -256,8 +287,11 @@ class EngP027011ThreeTierSoftTuningTest {
             for (s in 0 until 80) {
                 val obs = staticCtx.advance(Step(s.toLong(), 1.0, "sim-tick"))
                 assertEquals(pA, obs.units.single { it.unitId == "a" }.position, "holdPosition unit drifted at step $s")
-                assertEquals(pB, obs.units.single { it.unitId == "b" }.position, "Static unit self-drifted at step $s")
+                assertEquals(pC, obs.units.single { it.unitId == "c" }.position, "Non-overlapping idle unit drifted at step $s")
             }
+            val posB = staticCtx.orderedUnits().single { it.unitId == "b" }.position
+            val clrAB = hypot(posB.x - pA.x, posB.y - pA.y) - 2.0 * r
+            assertTrue(clrAB >= -0.35, "Overlapped free unit must separate smoothly from holdPosition anchor: clrAB=$clrAB")
         } finally {
             staticCtx.close()
         }

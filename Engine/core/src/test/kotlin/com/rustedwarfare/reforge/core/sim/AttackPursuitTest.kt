@@ -62,7 +62,8 @@ class AttackPursuitTest {
                 original.totalFrames, original.imagePath, original.imageScale, original.movement, original.retainedUnconsumed, 1)
             return base.copy(unitDefinitions = base.unitDefinitions + ("spotter" to spotter),
                 players = base.players + Player("p3", PlayerControl.NONE, "one"),
-                units = base.units + UnitSpawn("spotter", "p3", "spotter", Position(530.0, 210.0), 0.0),
+                units = base.units.map { if (it.unitId == "b") it.copy(exhibitionHoldPosition = true) else it } +
+                    UnitSpawn("spotter", "p3", "spotter", Position(530.0, 210.0), 0.0, exhibitionHoldPosition = true),
                 combatContract = checkNotNull(base.combatContract).copy(unitObjectIds = mapOf("a" to 8L, "b" to 9L, "spotter" to 10L)))
         }
         val scenes = listOf("p001-controlled.tmx", "p005-sealed.tmx").map(::scene)
