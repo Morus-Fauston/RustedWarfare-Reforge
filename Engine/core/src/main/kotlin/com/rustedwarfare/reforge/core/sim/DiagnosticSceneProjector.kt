@@ -4,7 +4,7 @@ import com.rustedwarfare.reforge.core.navigation.*
 
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import com.rustedwarfare.reforge.core.content.UnitDefinition
-import com.rustedwarfare.reforge.core.content.contactBufferOutline
+import com.rustedwarfare.reforge.core.content.weakSoftBreathingOutline
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -41,6 +41,9 @@ data class DiagnosticUnitPrimitive(
     val height: Double = 0.0,
     val showHeadingArrow: Boolean = true,
     val factoryExitPhasing: Boolean = false,
+    val hardCoreShape: MovementCollisionShape? = null,
+    val hardCoreCorners: List<Position> = emptyList(),
+    val hardCoreRadius: Double? = null,
 )
 
 data class DiagnosticGateLine(
@@ -213,12 +216,13 @@ object DiagnosticSceneProjector {
                     if (shape.length >= shape.width) shape.length / 2.0 else shape.capRadius
             }
             val hasContact = hasContactLayerForView(unit, definitions)
-            val buffer = if (hasContact) shape.contactBufferOutline() else null
+            val def = definitions[unit.typeId]
+            val hardCore = if (hasContact) def?.hardCoreCollision else null
+            val buffer = if (hasContact) shape.weakSoftBreathingOutline() else null
             val velocity = computeVelocityVector(unit, forwardX, forwardY)
             val guidance = computeGuidanceDirection(unit)
             val arrived = unit.unitId in arrivedUnitIds || (unit.moveArrival != null && unit.moveTarget == null)
             val stalled = unit.unitId in stalledUnitIds
-            val def = definitions[unit.typeId]
             val showHeadingArrow = def?.building == null &&
                 def?.movement?.type != com.rustedwarfare.reforge.core.content.MovementType.NONE
 
@@ -245,6 +249,9 @@ object DiagnosticSceneProjector {
                 height = unit.height,
                 showHeadingArrow = showHeadingArrow,
                 factoryExitPhasing = unit.factoryExitPhasing,
+                hardCoreShape = hardCore,
+                hardCoreCorners = hardCore?.let(::corners).orEmpty(),
+                hardCoreRadius = hardCore?.boundingRadius,
             )
         }
 

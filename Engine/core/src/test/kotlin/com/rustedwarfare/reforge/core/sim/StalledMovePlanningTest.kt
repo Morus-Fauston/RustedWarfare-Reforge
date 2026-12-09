@@ -159,7 +159,7 @@ class StalledMovePlanningTest {
         WaterTestScene.withCorridor(dryBarrier = false) { map ->
             val original = WaterTestScene.unit(MovementType.WATER)
             val anchor = UnitDefinition("anchor", original.className, original.radius, original.displayRadius,
-                original.totalFrames, original.imagePath, original.imageScale, original.movement.copy(moveSpeed = 0.0), emptySet())
+                original.totalFrames, original.imagePath, original.imageScale, original.movement.copy(moveSpeed = 0.0, strictExteriorWall = true), emptySet())
             val scene = WaterTestScene.scenario(map, MovementType.WATER, Position(10.0, 100.0)).copy(
                 unitDefinitions = mapOf(original.id to original, anchor.id to anchor), units = listOf(
                     UnitSpawn("mover", "p1", original.id, Position(10.0, 100.0), 0.0),
@@ -239,7 +239,7 @@ class StalledMovePlanningTest {
         val original = WaterTestScene.unit(MovementType.LAND)
         return UnitDefinition(id, original.className, original.radius, original.displayRadius, original.totalFrames,
             original.imagePath, original.imageScale, original.movement.copy(moveSpeed = speed,
-                moveAccelerationSpeed = 1.0, moveDecelerationSpeed = 1.0, maxTurnSpeed = 90.0, turnAcceleration = 0.0),
+                moveAccelerationSpeed = 1.0, moveDecelerationSpeed = 1.0, maxTurnSpeed = 90.0, turnAcceleration = 0.0, strictExteriorWall = true),
             emptySet(), mass = mass)
     }
 }

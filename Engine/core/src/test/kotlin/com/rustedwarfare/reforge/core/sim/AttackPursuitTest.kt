@@ -33,15 +33,21 @@ class AttackPursuitTest {
         try {
             context.enablePathDiagnostics(context.world)
             context.submit(AttackAction("attack", "p1", "a", "b", context.world))
-            repeat(5) { step ->
+            // Step 0 runs one O(1) UNREACHABLE search, then single-ATTACK enters a 50-step backoff
+            // (steps 1..50 issue 0 redundant searches while preserving attack intent), and step 51 retries once.
+            for (step in 0..51) {
                 val unit = context.advance(Step(step.toLong(), 1.0, "sim-tick")).units.single { it.unitId == "a" }
                 assertEquals("b", unit.attackTargetId)
                 assertNull(unit.moveTarget)
                 assertEquals(Position(110.0, 210.0), unit.position)
                 val samples = context.drainPathDiagnostics(context.world)
-                assertEquals(1, samples.size)
-                assertEquals("UNREACHABLE", samples.single().outcome.name)
-                assertEquals(step.toLong(), samples.single().executionStep)
+                if (step == 0 || step == 51) {
+                    assertEquals(1, samples.size, "Expected 1 search at step $step")
+                    assertEquals("UNREACHABLE", samples.single().outcome.name)
+                    assertEquals(step.toLong(), samples.single().executionStep)
+                } else {
+                    assertEquals(0, samples.size, "Expected backoff with 0 searches at step $step")
+                }
             }
         } finally { context.close() }
     }
@@ -56,7 +62,8 @@ class AttackPursuitTest {
                 original.totalFrames, original.imagePath, original.imageScale, original.movement, original.retainedUnconsumed, 1)
             return base.copy(unitDefinitions = base.unitDefinitions + ("spotter" to spotter),
                 players = base.players + Player("p3", PlayerControl.NONE, "one"),
-                units = base.units + UnitSpawn("spotter", "p3", "spotter", Position(530.0, 210.0), 0.0),
+                units = base.units.map { if (it.unitId == "b") it.copy(exhibitionHoldPosition = true) else it } +
+                    UnitSpawn("spotter", "p3", "spotter", Position(530.0, 210.0), 0.0, exhibitionHoldPosition = true),
                 combatContract = checkNotNull(base.combatContract).copy(unitObjectIds = mapOf("a" to 8L, "b" to 9L, "spotter" to 10L)))
         }
         val scenes = listOf("p001-controlled.tmx", "p005-sealed.tmx").map(::scene)

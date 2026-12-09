@@ -37,6 +37,7 @@ class PriorityPlanningSchedulerTest {
         turn: Double = 12.0,
         radius: Double = 6.0,
         mass: Double = 3000.0,
+        strictExteriorWall: Boolean = false,
     ): UnitDefinition {
         val base = TestContentFactory.openScenario().unitDefinitions.getValue("tank")
         return UnitDefinition(
@@ -57,6 +58,7 @@ class PriorityPlanningSchedulerTest {
                 ignoringBody = false,
                 slidingMode = false,
                 reverseSpeedPercentage = 0.0,
+                strictExteriorWall = strictExteriorWall,
             ),
             retainedUnconsumed = emptySet(),
             movementCollision = MovementCollisionShape.Circle(radius),
@@ -351,7 +353,7 @@ class PriorityPlanningSchedulerTest {
             c == 8 && r in 8..12 // rock pillar at x in [160, 180), y in [160, 260)
         }
         val connMap = MapDefinition(40, 30, 20, 20, emptyList(), IntArray(40 * 30), BlockingGrid(40, 30, connBlocked))
-        val heavyPusher = fastTank("pusher", speed = 2.0, turn = 90.0, radius = 6.0, mass = 12000.0)
+        val heavyPusher = fastTank("pusher", speed = 2.0, turn = 90.0, radius = 6.0, mass = 12000.0, strictExteriorWall = true)
         val slowRunner = fastTank("runner", speed = 0.05, turn = 90.0, radius = 6.0, mass = 3000.0)
         val connScenario = base.copy(
             map = connMap,

@@ -427,7 +427,7 @@ internal object Transport {
         val squared = x * x + y * y
         val centerInRange = if (into) squared < 441f else squared <= 441f
         // A valid order can finish at hull contact before the native center threshold.
-        return centerInRange || (allowHullContact && UnitContact.inContact(passenger, carrier))
+        return centerInRange || (allowHullContact && UnitContact.inHullContact(passenger, carrier))
     }
 
     private fun finishOrder(actor: MutableUnit) {

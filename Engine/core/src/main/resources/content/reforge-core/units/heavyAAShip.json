@@ -111,6 +111,7 @@
     "reverseSpeedPercentage": 0.6,
     "collisionShape": "capsule",
     "collisionLength": 68,
-    "collisionWidth": 26
+    "collisionWidth": 26,
+    "hardCoreScale": 0.7
   }
 }

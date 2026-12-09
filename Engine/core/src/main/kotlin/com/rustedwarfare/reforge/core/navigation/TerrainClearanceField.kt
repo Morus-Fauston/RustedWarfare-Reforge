@@ -156,6 +156,9 @@ internal class TerrainClearanceField private constructor(
         return componentsForRings(minRings).get(row * width + col)
     }
 
+    internal fun componentTableFor(minRings: Int): ComponentTable =
+        if (minRings <= 1) ensureBaseComponents() else componentsForRings(minRings)
+
     /**
      * Conservative O(1) 4-connected reachability test between `(startCol, startRow)` and
      * `(goalCol, goalRow)` on the base passability graph (`clearance >= 1`) or wider ring band.

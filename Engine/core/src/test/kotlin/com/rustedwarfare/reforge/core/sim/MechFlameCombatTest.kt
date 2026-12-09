@@ -160,14 +160,14 @@ class MechFlameCombatTest {
         val aim = Position(255.0, 145.0)
         val point = Position(274.5, (145f + 10.6f).toDouble())
         fun target(id: String, type: UnitDefinition, dx: Double) =
-            UnitSpawn(id, "p2", type.id, Position(point.x + dx, point.y), 90.0)
+            UnitSpawn(id, "p2", type.id, Position(point.x + dx, point.y), 90.0, exhibitionHoldPosition = true)
         val spawns = listOf(UnitSpawn("flame", "p1", flame.id, Position(140.0, 145.0), 90.0),
-            UnitSpawn("aim", "p2", plain.id, aim, 90.0), target("center", plain, 0.0),
+            UnitSpawn("aim", "p2", plain.id, aim, 90.0, exhibitionHoldPosition = true), target("center", plain, 0.0),
             target("half", plain, 30.0), target("edge", plain, 60.0), target("outside", plain, 60.125),
             target("shield", shielded, 0.0), target("plate", plated, 0.0),
             target("small-shield", depleted, 60.0), target("minimum", heavy, 0.0),
             target("below-minimum", heavy, 60.0),
-            UnitSpawn("friendly", "p1", plain.id, point, 90.0))
+            UnitSpawn("friendly", "p1", plain.id, point, 90.0, exhibitionHoldPosition = true))
         val scenario = WaterTestScene.scenario(map, MovementType.LAND, spawns.first().position).copy(
             unitDefinitions = listOf(flame, plain, shielded, plated, depleted, heavy).associateBy { it.id }, units = spawns,
             combatContract = CombatContract(12345, -1, spawns.mapIndexed { i, spawn -> spawn.unitId to i + 8L }.toMap(), 8L + spawns.size))

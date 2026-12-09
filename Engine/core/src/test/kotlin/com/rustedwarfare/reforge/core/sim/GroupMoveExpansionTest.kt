@@ -41,8 +41,8 @@ class GroupMoveExpansionTest {
             for (step in 0L..1200L) {
                 val frame = context.advance(Step(step, 1.0, "sim-tick"))
                 for (i in frame.units.indices) for (j in i + 1 until frame.units.size) {
-                    assertTrue(ScreenPlane.distanceSquared(frame.units[i].position, frame.units[j].position) >= 144.0 - 1e-6,
-                        "Zero hard overlap at step $step")
+                    assertTrue(ScreenPlane.distanceSquared(frame.units[i].position, frame.units[j].position) >= 70.56 - 1e-6,
+                        "Zero hard-core overlap at step $step")
                 }
                 if (frame.units.all { it.moveTarget == null && it.moveArrival != null }) {
                     settledFrame = frame
@@ -84,8 +84,8 @@ class GroupMoveExpansionTest {
             for (step in 0L..800L) {
                 val frame = context.advance(Step(step, 1.0, "sim-tick"))
                 for (i in frame.units.indices) for (j in i + 1 until frame.units.size) {
-                    assertTrue(ScreenPlane.distanceSquared(frame.units[i].position, frame.units[j].position) >= 144.0 - 1e-6,
-                        "Zero hard overlap at step $step")
+                    assertTrue(ScreenPlane.distanceSquared(frame.units[i].position, frame.units[j].position) >= 70.56 - 1e-6,
+                        "Zero hard-core overlap at step $step")
                 }
                 if (frame.units.all { it.moveTarget == null && it.moveArrival != null }) {
                     settled = frame
@@ -252,8 +252,8 @@ class GroupMoveExpansionTest {
                 val points = planned.units.map { it.position }
                 assertTrue(points.any { ScreenPlane.distanceSquared(it, click) > 60.0 * 60.0 })
                 for (a in points.indices) for (b in 0 until a) {
-                    assertTrue(sqrt(ScreenPlane.distanceSquared(points[a], points[b])) >= 38.0 - 1e-7,
-                        "Two radius-19 hulls must settle with zero hard overlap: ${points[a]} / ${points[b]}")
+                    assertTrue(sqrt(ScreenPlane.distanceSquared(points[a], points[b])) >= 26.6 - 1e-7,
+                        "Two radius-19 hulls must settle with zero hard-core overlap: ${points[a]} / ${points[b]}")
                 }
                 val work = context.drainPlanningWorkDiagnostics(context.world)
                 assertTrue(work.size > 1)

@@ -151,11 +151,15 @@ internal data class UnitNavigationState(
     val originAtStep: Long? = null,
     val lastPlannedKnowledgeRevision: Long = -1L,
     val lastPlannedBuildingRevision: Long = -1L,
-    val nearTargetTime: Double = 0.0,
+    @set:Deprecated(DIRECT_MUTATION_MSG, level = DeprecationLevel.ERROR)
+    var nearTargetTime: Double = 0.0,
     val routeContinuation: RouteContinuation? = null,
-    val stalledRouteTicks: Long = 0L,
-    val hardContactLimitedTicks: Long = 0L,
-    val routeTranslationClipped: Boolean = false,
+    @set:Deprecated(DIRECT_MUTATION_MSG, level = DeprecationLevel.ERROR)
+    var stalledRouteTicks: Long = 0L,
+    @set:Deprecated(DIRECT_MUTATION_MSG, level = DeprecationLevel.ERROR)
+    var hardContactLimitedTicks: Long = 0L,
+    @set:Deprecated(DIRECT_MUTATION_MSG, level = DeprecationLevel.ERROR)
+    var routeTranslationClipped: Boolean = false,
     val followsManeuverRoute: Boolean = false,
     val maneuverTurnWaypoint: Position? = null,
     val lastManeuverContactRepair: Long? = null,
@@ -164,24 +168,126 @@ internal data class UnitNavigationState(
     val landingMember: LandingMember? = null,
     val indexedLandingBody: LandingOccupancy.IndexedBody? = null,
     val adoptedRouteRevision: Long = 0L,
-    val terrainCorrectionTime: Double = 0.0,
-    val terrainClearSteps: Int = 0,
-    val terrainOnlyStall: Boolean = false,
+    @set:Deprecated(DIRECT_MUTATION_MSG, level = DeprecationLevel.ERROR)
+    var terrainCorrectionTime: Double = 0.0,
+    @set:Deprecated(DIRECT_MUTATION_MSG, level = DeprecationLevel.ERROR)
+    var terrainClearSteps: Int = 0,
+    @set:Deprecated(DIRECT_MUTATION_MSG, level = DeprecationLevel.ERROR)
+    var terrainOnlyStall: Boolean = false,
     val optimisticSteerTarget: Position? = null,
-    val cohortEscortYielding: Boolean = false,
-    val repairBackoffStep: Long = 0L,
-    val repairConsecutiveFailures: Int = 0,
-    val progressAnchorPos: Position? = null,
-    val progressAnchorStep: Long = -1L,
+    @set:Deprecated(DIRECT_MUTATION_MSG, level = DeprecationLevel.ERROR)
+    var cohortEscortYielding: Boolean = false,
+    @set:Deprecated(DIRECT_MUTATION_MSG, level = DeprecationLevel.ERROR)
+    var repairBackoffStep: Long = 0L,
+    @set:Deprecated(DIRECT_MUTATION_MSG, level = DeprecationLevel.ERROR)
+    var repairConsecutiveFailures: Int = 0,
+    @set:Deprecated(DIRECT_MUTATION_MSG, level = DeprecationLevel.ERROR)
+    var progressAnchorPos: Position? = null,
+    @set:Deprecated(DIRECT_MUTATION_MSG, level = DeprecationLevel.ERROR)
+    var progressAnchorStep: Long = -1L,
     val kTurnState: ReactiveKTurnState? = null,
-    val forwardArcBlockedTicks: Int = 0,
-    val directReverseBlocked: Boolean = false,
-    val directReverseStallTicks: Int = 0,
-    val directReverseGearCooldownUntilStep: Long = 0L,
-    val consecutiveContactRollbacks: Int = 0,
-    val startFloorBackoffUntilStep: Long = 0L,
+    @set:Deprecated(DIRECT_MUTATION_MSG, level = DeprecationLevel.ERROR)
+    var forwardArcBlockedTicks: Int = 0,
+    @set:Deprecated(DIRECT_MUTATION_MSG, level = DeprecationLevel.ERROR)
+    var directReverseBlocked: Boolean = false,
+    @set:Deprecated(DIRECT_MUTATION_MSG, level = DeprecationLevel.ERROR)
+    var directReverseStallTicks: Int = 0,
+    @set:Deprecated(DIRECT_MUTATION_MSG, level = DeprecationLevel.ERROR)
+    var directReverseGearCooldownUntilStep: Long = 0L,
+    @set:Deprecated(DIRECT_MUTATION_MSG, level = DeprecationLevel.ERROR)
+    var consecutiveContactRollbacks: Int = 0,
+    @set:Deprecated(DIRECT_MUTATION_MSG, level = DeprecationLevel.ERROR)
+    var startFloorBackoffUntilStep: Long = 0L,
     val requestAudit: NavigationRequestAudit = NavigationRequestAudit.EMPTY,
 ) {
+    /**
+     * Step-epoch COW ownership guard (`ENG-P027-003`): defaults to [SHARED_EPOCH] (`-1L`) on
+     * [EMPTY] and every newly copied instance, and is invalidated via [markShared] on every
+     * [MutableUnit.forkCopy]. Hot scalar counters mutate in-place ONLY when
+     * `ownerEpoch == unit.copyEpoch && ownerUnit === unit`, eliminating per-substep
+     * `data class.copy()` churn while preserving strict bidirectional `forkCopy` / `.copy()` /
+     * rollback isolation.
+     */
+    private var ownerEpoch: Long = SHARED_EPOCH
+    private var ownerUnit: MutableUnit? = null
+
+    internal fun markShared() {
+        ownerEpoch = SHARED_EPOCH
+        ownerUnit = null
+    }
+
+    internal fun isOwnedBy(unit: MutableUnit): Boolean =
+        ownerEpoch == unit.copyEpoch && ownerUnit === unit
+
+    internal fun cloneForUnit(unit: MutableUnit): UnitNavigationState =
+        copy().also {
+            it.ownerEpoch = unit.copyEpoch
+            it.ownerUnit = unit
+        }
+
+    /**
+     * Zero-allocation controlled write handle passed exclusively to [MutableUnit.mutateNavHot]
+     * after COW ownership is verified, making direct external writes to hot `var` fields a
+     * compile-time error so [EMPTY] and shared snapshots cannot be accidentally mutated.
+     */
+    @JvmInline
+    @Suppress("DEPRECATION_ERROR")
+    internal value class HotEditor internal constructor(private val state: UnitNavigationState) {
+        var nearTargetTime: Double
+            get() = state.nearTargetTime
+            set(value) { state.nearTargetTime = value }
+        var stalledRouteTicks: Long
+            get() = state.stalledRouteTicks
+            set(value) { state.stalledRouteTicks = value }
+        var hardContactLimitedTicks: Long
+            get() = state.hardContactLimitedTicks
+            set(value) { state.hardContactLimitedTicks = value }
+        var routeTranslationClipped: Boolean
+            get() = state.routeTranslationClipped
+            set(value) { state.routeTranslationClipped = value }
+        var terrainCorrectionTime: Double
+            get() = state.terrainCorrectionTime
+            set(value) { state.terrainCorrectionTime = value }
+        var terrainClearSteps: Int
+            get() = state.terrainClearSteps
+            set(value) { state.terrainClearSteps = value }
+        var terrainOnlyStall: Boolean
+            get() = state.terrainOnlyStall
+            set(value) { state.terrainOnlyStall = value }
+        var cohortEscortYielding: Boolean
+            get() = state.cohortEscortYielding
+            set(value) { state.cohortEscortYielding = value }
+        var repairBackoffStep: Long
+            get() = state.repairBackoffStep
+            set(value) { state.repairBackoffStep = value }
+        var repairConsecutiveFailures: Int
+            get() = state.repairConsecutiveFailures
+            set(value) { state.repairConsecutiveFailures = value }
+        var progressAnchorPos: Position?
+            get() = state.progressAnchorPos
+            set(value) { state.progressAnchorPos = value }
+        var progressAnchorStep: Long
+            get() = state.progressAnchorStep
+            set(value) { state.progressAnchorStep = value }
+        var forwardArcBlockedTicks: Int
+            get() = state.forwardArcBlockedTicks
+            set(value) { state.forwardArcBlockedTicks = value }
+        var directReverseBlocked: Boolean
+            get() = state.directReverseBlocked
+            set(value) { state.directReverseBlocked = value }
+        var directReverseStallTicks: Int
+            get() = state.directReverseStallTicks
+            set(value) { state.directReverseStallTicks = value }
+        var directReverseGearCooldownUntilStep: Long
+            get() = state.directReverseGearCooldownUntilStep
+            set(value) { state.directReverseGearCooldownUntilStep = value }
+        var consecutiveContactRollbacks: Int
+            get() = state.consecutiveContactRollbacks
+            set(value) { state.consecutiveContactRollbacks = value }
+        var startFloorBackoffUntilStep: Long
+            get() = state.startFloorBackoffUntilStep
+            set(value) { state.startFloorBackoffUntilStep = value }
+    }
     fun withPathPoints(points: List<Position>): UnitNavigationState =
         copy(pathPoints = immutableList(points))
 
@@ -456,9 +562,26 @@ internal data class UnitNavigationState(
         if (cohortEscortYielding == yielding) this else copy(cohortEscortYielding = yielding)
 
     companion object {
+        private const val DIRECT_MUTATION_MSG =
+            "Do not mutate UnitNavigationState hot fields directly; use MutableUnit.mutateNavHot { ... }."
+        internal const val SHARED_EPOCH: Long = -1L
         val EMPTY = UnitNavigationState()
 
         private fun <T> immutableList(items: List<T>): List<T> =
             if (items.isEmpty()) emptyList() else Collections.unmodifiableList(ArrayList(items))
     }
+}
+
+/**
+ * Mutates hot per-step scalar counters in [MutableUnit.nav] in-place when already owned by
+ * this unit's current `copyEpoch`, cloning once per step via COW otherwise.
+ */
+internal inline fun MutableUnit.mutateNavHot(mutate: (UnitNavigationState.HotEditor) -> Unit) {
+    val cur = nav
+    val owned = if (cur.isOwnedBy(this)) {
+        cur
+    } else {
+        cur.cloneForUnit(this).also { nav = it }
+    }
+    mutate(UnitNavigationState.HotEditor(owned))
 }

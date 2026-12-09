@@ -8,7 +8,9 @@ internal object AuthoredRoleContentReader {
     private val graphics = setOf("image", "image_wreak")
     private val motion = setOf("movementType", "moveSpeed", "moveAccelerationSpeed", "moveDecelerationSpeed",
         "maxTurnSpeed", "turnAcceleration", "hoverHeight", "hoverDrift", "hoverStep", "hoverPeriod",
-        "targetHeight", "heightChangeRate", "reverseSpeedPercentage", "canTurnInPlace", "linearThrottle")
+        "targetHeight", "heightChangeRate", "reverseSpeedPercentage", "canTurnInPlace", "linearThrottle",
+        MovementCollisionContent.hardCoreScaleField, MovementCollisionContent.strictExteriorWallField,
+        MovementCollisionContent.hardCoreShapeField)
     private val nanoNumbers = setOf("nanoRange", "nanoRepairSpeed", "nanoBuildSpeed", "nanoTurnSpeed")
     private val nanoFlags = setOf("canRepairUnits", "canRepairBuildings", "canReclaim", "autoRepair")
     private val nanoLists = setOf("constructionTypes", "nanoConstructionTypes")
@@ -19,8 +21,10 @@ internal object AuthoredRoleContentReader {
         fields = base.fields + ("roles" to roles), numericFields = base.numericFields + nanoNumbers + "productionSpeed",
         booleanFields = base.booleanFields + nanoFlags, textFields = base.textFields + nanoLists + "productionTypes")
     private val actions = setOf("convertTo", "buildSpeed", "highPriorityQueue", "ignoreFactorySpeed", "cannotMove")
-    private val strings = nanoLists + setOf("name", "image", "image_wreak", "movementType", "productionTypes", "convertTo")
-    private val flags = nanoFlags + setOf("highPriorityQueue", "ignoreFactorySpeed", "cannotMove", "canTurnInPlace", "linearThrottle")
+    private val strings = nanoLists + setOf("name", "image", "image_wreak", "movementType", "productionTypes", "convertTo",
+        MovementCollisionContent.hardCoreShapeField)
+    private val flags = nanoFlags + setOf("highPriorityQueue", "ignoreFactorySpeed", "cannotMove", "canTurnInPlace", "linearThrottle",
+        MovementCollisionContent.strictExteriorWallField)
     private val schema = UnitContentSchema(mapOf("core" to core, "graphics" to graphics, "movement" to motion,
         "roles" to roles, "action_1" to actions), (core + motion + roles + actions) - strings - flags, flags, strings,
         dynamicWeapons = false, dynamicActions = true, structuredAbilities = true, blinkAbility = true,
@@ -75,11 +79,16 @@ internal object AuthoredRoleContentReader {
                 "false" -> false
                 else -> bad("movement", "linearThrottle", "Expected boolean")
             }
+            val hardCoreScale = MovementCollisionContent.readHardCoreScale(path, loaded)
+            val strictExteriorWall = MovementCollisionContent.readStrictExteriorWall(path, loaded)
+            val hardCoreShape = MovementCollisionContent.readHardCoreShape(path, loaded)
             val locomotion = MovementProfile(movement, move("moveSpeed",0.0), move("moveAccelerationSpeed",0.0),
                 move("moveDecelerationSpeed",0.0), move("maxTurnSpeed",0.0), move("turnAcceleration",0.0),
                 sliding, sliding, reverseSpeedPercentage = reversePct, flight = flight, hover = hover,
-                canTurnInPlace = canTurnInPlace, linearThrottle = linearThrottle)
-            if (stopped && locomotion != MovementProfile(MovementType.NONE,0.0,0.0,0.0,0.0,0.0,false,false))
+                canTurnInPlace = canTurnInPlace, linearThrottle = linearThrottle,
+                hardCoreScale = hardCoreScale, strictExteriorWall = strictExteriorWall, hardCoreShape = hardCoreShape)
+            if (stopped && locomotion != MovementProfile(MovementType.NONE,0.0,0.0,0.0,0.0,0.0,false,false,
+                    hardCoreScale = hardCoreScale, strictExteriorWall = strictExteriorWall, hardCoreShape = hardCoreShape))
                 bad("movement", "moveSpeed", "An immobile form requires zero locomotion")
             val nano = readRoles(loaded, ::bad, ::finite, ::bool)
             val transport = TransportContent.read(path, loaded)

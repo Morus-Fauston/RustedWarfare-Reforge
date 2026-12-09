@@ -34,8 +34,8 @@ class NavigationModuleArchitectureGuardTest {
         val navDir = coreRoot.resolve("src/main/kotlin/com/rustedwarfare/reforge/core/navigation")
         assertTrue(Files.isDirectory(navDir), "core.navigation package directory must exist")
 
-        val ktFiles = Files.list(navDir).use { stream ->
-            stream.filter { it.toString().endsWith(".kt") }.sorted().toList()
+        val ktFiles = Files.walk(navDir).use { stream ->
+            stream.filter { Files.isRegularFile(it) && it.toString().endsWith(".kt") }.sorted().toList()
         }
         assertTrue(ktFiles.size >= 30, "core.navigation must consolidate navigation & pathing files (found ${ktFiles.size})")
 
@@ -162,6 +162,108 @@ class NavigationModuleArchitectureGuardTest {
             )
             for (literal in forbiddenUnitIdLiterals) {
                 assertFalse(literal in runtimeOnly, "$name runtime methods must not hardcode unit ID literal $literal")
+            }
+        }
+    }
+
+    @Test
+    fun core_navigation_files_stay_within_1000_line_deep_module_cap() {
+        val coreRoot = resolveCoreModuleRoot()
+        val navDir = coreRoot.resolve("src/main/kotlin/com/rustedwarfare/reforge/core/navigation")
+        assertTrue(Files.isDirectory(navDir), "core.navigation package directory must exist")
+
+        val maxLines = 1_000
+        val oversized = mutableListOf<String>()
+        Files.walk(navDir).use { stream ->
+            stream.filter { Files.isRegularFile(it) && it.toString().endsWith(".kt") }.sorted().forEach { file ->
+                val lineCount = Files.readAllLines(file).size
+                if (lineCount > maxLines) {
+                    oversized += "${navDir.relativize(file)}: $lineCount lines (limit $maxLines)"
+                }
+            }
+        }
+        assertTrue(
+            oversized.isEmpty(),
+            "All core.navigation source files must stay <= $maxLines lines, but found:\n${oversized.joinToString("\n")}",
+        )
+    }
+
+    @Test
+    fun locomotion_split_files_contain_zero_upper_command_special_casing() {
+        val coreRoot = resolveCoreModuleRoot()
+        val navDir = coreRoot.resolve("src/main/kotlin/com/rustedwarfare/reforge/core/navigation")
+        val forbidden = listOf(
+            "landingMember",
+            "groupMoveReservation",
+            "nearestMoveTarget",
+            "attackCommand",
+            "primaryCombatTargetId",
+            "sameLandingGroup",
+            "allowContactPush",
+            "host.units",
+        )
+        val locFiles = Files.list(navDir).use { stream ->
+            stream.filter { it.fileName.toString().startsWith("Locomotion") && it.toString().endsWith(".kt") }.sorted().toList()
+        }
+        assertTrue(locFiles.size >= 5, "Expected decomposed Locomotion*.kt family, found ${locFiles.size}")
+        for (file in locFiles) {
+            val codeOnly = stripComments(Files.readString(file))
+            for (token in forbidden) {
+                assertFalse(
+                    token in codeOnly,
+                    "${file.fileName} must not reference upper-command or mutable-peer token '$token'",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun pathfinding_split_files_retain_zero_unbudgeted_thread_local_frontier_state() {
+        val coreRoot = resolveCoreModuleRoot()
+        val navDir = coreRoot.resolve("src/main/kotlin/com/rustedwarfare/reforge/core/navigation")
+        val pathfindingFamily = listOf(
+            "Pathfinding.kt",
+            "PathfindingContracts.kt",
+            "ClearPathSearch.kt",
+            "ClearPathSearchExpand.kt",
+            "RangePathSearch.kt",
+            "HullRoutes.kt",
+        )
+        for (name in pathfindingFamily) {
+            val file = navDir.resolve(name)
+            assertTrue(Files.isRegularFile(file), "Expected pathfinding family file in core/navigation: $name")
+            val codeOnly = stripComments(Files.readString(file))
+            assertFalse(
+                "ThreadLocal" in codeOnly,
+                "$name must not retain unbudgeted ThreadLocal frontier state",
+            )
+        }
+    }
+
+    @Test
+    fun unit_movement_split_files_contain_zero_fabricated_propulsion_or_local_motion_remnants() {
+        val coreRoot = resolveCoreModuleRoot()
+        val navDir = coreRoot.resolve("src/main/kotlin/com/rustedwarfare/reforge/core/navigation")
+        val forbidden = listOf(
+            "maxOf(d2",
+            "maxOf(propulsionDistance",
+            "maxOf(distanceSquared",
+            "maxOf(fallbackDistSq",
+            "LocalMotion",
+        )
+        val movementFiles = Files.walk(navDir).use { stream ->
+            stream.filter { Files.isRegularFile(it) && it.fileName.toString().startsWith("UnitMovement") && it.toString().endsWith(".kt") }
+                .sorted()
+                .toList()
+        }
+        assertTrue(movementFiles.size >= 5, "Expected decomposed UnitMovement*.kt family, found ${movementFiles.size}")
+        for (file in movementFiles) {
+            val codeOnly = stripComments(Files.readString(file))
+            for (token in forbidden) {
+                assertFalse(
+                    token in codeOnly,
+                    "${file.fileName} must contain zero fabricated propulsion distances or LocalMotion remnants: $token",
+                )
             }
         }
     }

@@ -428,10 +428,10 @@ class EngP025008NavigationHotspotEquivalenceTest {
                     for (j in i + 1 until units.size) {
                         val a = units[i]; val b = units[j]
                         val clr = CapsuleGeometry.clearance(
-                            shipShape, a.position, a.heading,
-                            shipShape, b.position, b.heading,
+                            a.definition.hardCoreCollision, a.position, a.heading,
+                            b.definition.hardCoreCollision, b.position, b.heading,
                         )
-                        assertTrue(clr >= -1e-4, "Zero overlap violated between ${a.unitId} and ${b.unitId}: clr=$clr")
+                        assertTrue(clr >= -1e-4, "Zero hard-core overlap violated between ${a.unitId} and ${b.unitId}: clr=$clr")
                     }
                 }
             }

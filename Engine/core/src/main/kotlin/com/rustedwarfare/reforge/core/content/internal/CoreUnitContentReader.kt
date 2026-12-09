@@ -101,7 +101,7 @@ internal object CoreUnitContentReader {
         "hoverHeight", "hoverDrift", "hoverStep", "hoverPeriod",
         "canDive", "submergedHeight", "surfaceHeight", "submergedSpeed", "submergedTurnSpeed",
         "fastVerticalRate", "fineVerticalRate", "verticalAcceleration", "divingChangesRoute", "diveRequiresOverWater",
-    ) + MovementCollisionContent.fields
+    ) + MovementCollisionContent.fields + MovementCollisionContent.softContactFields
 
     private val aiSectionFields = setOf(
         "buildPriority", "upgradedFrom", "maxEachBase", "maxGlobal",
@@ -210,7 +210,7 @@ internal object CoreUnitContentReader {
         "recommendedInEachBasePriorityIfUnmet", "recommendedInEachBaseNum", "addCredits",
         "resourceAmount", "resourceAmount_setValue", "refundCredits", "setBuilt", "ammoLimit", "blinkDuration",
         "slotNumber", "attachmentSlot", "attachmentX", "attachmentY",
-    ) + MovementCollisionContent.dimensions + AiHintContent.numericFields
+    ) + MovementCollisionContent.dimensions + MovementCollisionContent.softContactNumericFields + AiHintContent.numericFields
 
     private val booleanFields = setOf(
         "dont_load", "isBio", "isBuilding", "placeOnlyOnResPool", "startShieldAtZero", "shieldDirectional", "directionalShield",
@@ -227,6 +227,7 @@ internal object CoreUnitContentReader {
         "instant", "instantReuseLast", "lightingEffect", "laserEffect", "flameWeapon", "largeHitEffect",
         "teleportSource", "shouldRevealFog",
         "moveSlidingMode", "moveIgnoringBody", "canTurnInPlace", "linearThrottle", "slowDeathFall",
+        MovementCollisionContent.strictExteriorWallField,
         "canDive", "divingChangesRoute", "diveRequiresOverWater",
         "favourOppositeSideNeighbours", "dust_effect", "dustEffect", "lockMovement", "drawUnderUnits", "hidden",
         "canPlayerCancel", "allowMultipleInQueue", "cannotMove", "highPriorityQueue", "ignoreFactorySpeed", "isVisible",
@@ -458,6 +459,9 @@ internal object CoreUnitContentReader {
         val linearThrottle = if (movSec?.containsKey("linearThrottle") == true) {
             optionalBoolean("movement", "linearThrottle", false)
         } else null
+        val hardCoreScale = MovementCollisionContent.readHardCoreScale(path, loaded)
+        val strictExteriorWall = MovementCollisionContent.readStrictExteriorWall(path, loaded)
+        val hardCoreShape = MovementCollisionContent.readHardCoreShape(path, loaded)
         val wingLeftImage = resolveImage("graphics", "image_wing_left", optional = true)
         val wingRightImage = resolveImage("graphics", "image_wing_right", optional = true)
         if ((wingLeftImage == null) != (wingRightImage == null)) {
@@ -559,6 +563,9 @@ internal object CoreUnitContentReader {
             shortReverseDistance = shortReverseDistance,
             canTurnInPlace = canTurnInPlace,
             linearThrottle = linearThrottle,
+            hardCoreScale = hardCoreScale,
+            strictExteriorWall = strictExteriorWall,
+            hardCoreShape = hardCoreShape,
         )
 
         val isBuilding = optionalBoolean("core", "isBuilding", false)

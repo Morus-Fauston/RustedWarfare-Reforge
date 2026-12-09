@@ -41,6 +41,12 @@
     "moveDecelerationSpeed": 0.1,
     "maxTurnSpeed": 1.9,
     "turnAcceleration": 0.12,
-    "reverseSpeedPercentage": 0.55
+    "reverseSpeedPercentage": 0.55,
+    "canTurnInPlace": true,
+    "linearThrottle": false,
+    "collisionShape": "capsule",
+    "collisionLength": 28,
+    "collisionWidth": 16,
+    "hardCoreScale": 0.75
   }
 }

@@ -403,6 +403,30 @@ class PlayerTerrainKnowledge private constructor(
         return KnowledgeProjection(next, emptyList())
     }
 
+    /**
+     * Deep-clones this knowledge store onto an independent [targetWorld] capability for fog-safe
+     * forward-search clones (`ENG-P027-008`). Mutating or closing the returned store never affects
+     * the parent world.
+     */
+    internal fun cloneForWorld(targetWorld: WorldHandle): PlayerTerrainKnowledge {
+        check(!closed) { "Knowledge store is closed" }
+        // Read-only extraction: after the O(Δ) updateFromVisionArea fast path, `visibleIndices` is null
+        // while the live visible set resides in `lastVisionArea.cellIndices`. Never mutate `this`.
+        val copiedVisible = (visibleIndices ?: lastVisionArea?.cellIndices)?.copyOf() ?: EMPTY_INDICES
+        return PlayerTerrainKnowledge(
+            world = targetWorld,
+            playerId = playerId,
+            width = width,
+            height = height,
+            rules = rules,
+            initialCells = cells,
+            initialRevision = 0L,
+            initialVisibleIndices = copiedVisible,
+            initialTerrainRevision = 0L,
+            initialLastVisionArea = null,
+        )
+    }
+
     internal fun projected(world: WorldHandle, visibleTerrain: List<VisibleTerrainCell>): KnowledgeProjection {
         checkAccess(world)
         // accept replaces the list atomically; neither this store nor the projection mutates it.

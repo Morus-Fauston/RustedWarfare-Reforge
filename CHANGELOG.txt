@@ -1,3 +1,134 @@
+v0.9.11 (2026-12-10 00:14)
+  功能与内容: 落地无状态全时常驻黄圈双向对称软推挤、外圈先退排序与驻停开火射程圆弧钳制
+  - 新增 PostArrivalSoftHullRelaxation，对无位移油门的非空中可动单位常驻开启双向对称黄圈阻尼推开（含同阵营慢速在途队友只读排斥源），按外圈先退确定性序落盘并受硬地形扫掠、刚核裁剪与局部势能单调下降保护，零状态机计时器即可有限收敛且零无限微抖动
+  - 接敌驻停开火时保持软推挤开启并执行射程圆弧切向投影钳制，自然展开弧形火力线且绝不被后排推出有效射程
+  体验优化: 解耦移动期软分离偏航、墙距改为连续线性斜坡并柔化黄圈边界
+  - 在 LocomotionSteeringAndFinalize 对软分离速度正交分解并钳制横向偏航至约 22.8°、禁反向翻转，消除侧后挤压猛掰车头引发的熄火自锁
+  - 在 SoftContactEnvelope 以连续线性斜坡替代墙距硬断崖，柔化 d = 0 初段刚度并强化深压二次项与擦边闭合阻尼吸能，ORCA 刚性半径仍严格对齐内缩刚核
+  调整: 正面升级两阶段停稳契约、同步固定靶测试夹具与公开长链余额基线
+  - 升级群移停稳测试为两阶段契约（黄圈散开后连续 600 步严格零漂移），同步寻路回廊初始编队间距、固定靶测试锚定标记、战斗基线哈希与 maintenance-defense-chain 6 处围攻后余额基线（锁定输入夹具零改动）
+  技术: 新增常驻软推挤契约单测、同步版本至 v0.9.11 并完成全矩阵跨端回归
+  - 新增 EngP027012PostArrivalSymmetricRelaxationTest 并登记至公开套件清单，同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.11
+  - 通过 5 模块 detekt、全模块单元测试、Python 测试、公开短/长测套件、42 组无头四维基准与多核逐比特校验、Android Debug APK 构建隔离校验及真 GL 视觉核验
+
+====
+
+v0.9.10 (2026-12-09 21:33)
+  调整: 重调三层渐进软碰撞刚度、阻尼与外圈衰减，并同步公开长链余额基线
+  - 在 SoftContactEnvelope 移除 Tier 2 强软停靠衰减，改用连续二次渐进刚度叠加法向闭合阻尼，并对停靠邻体迎头分量施加统一连续标量系数（保留完整侧向回弹），零场景特判、零外挂松弛器
+  - 将 Tier 3 外圈弱软刚度收紧至 0.18（保留窄道与停稳衰减），并在 LocomotionSteeringAndFinalize 中随 Tier 2 强软激活平滑消退至 0.0
+  - 保留全部功能断言且零改动锁定输入夹具，同步 maintenance-defense-chain 合同中 6 处围攻后余额基线（统一偏移 -4.5）
+  技术: 新增三层软碰撞调优单测、同步版本至 v0.9.10 并完成全矩阵跨端回归
+  - 新增 EngP027011ThreeTierSoftTuningTest 覆盖曲线、贴岸停稳零漂移与多核逐比特一致，同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.10
+  - 通过全模块 detekt、全模块单元测试、Python 跨进程测试、公开短/长测套件、多核逐比特基线矩阵、Android Debug APK 构建隔离校验及真 GL 视觉核验
+
+====
+
+v0.9.9 (2026-12-09 17:27)
+  功能与内容: 新增多配置运动学横向基线跑批器 Pt1BaselineMatrixRunner
+  - 在 :Engine:research 新增无头横向基线与多核扩展跑批器及命令行入口，支持 500 船绕岛、500 船双向穿插与 7 席海陆空遭遇战 7 组配置同口径对比，自动校验跨线程逐比特 SHA-256 一致性并导出 manifest.json、summary.csv、headless-pacing.csv 与 metrics.jsonl.gz
+  修复: 补强贴岸 ULP 退回、非原地转向刚核防重叠与多核求解器线程退出同步
+  - 在 UnitMovementIntegration 补齐平移解析后的 1-ULP 合法位姿退回及非原地转向贴岸重算分支的单位接触裁剪与位姿转向检查，消除 500 船绕角极小穿透与舰艏刚核重叠
+  - 在 DeterministicShardedAvoidanceSolver.close() 使用 AtomicBoolean 原子关闭并显式 join 全部工作线程根除高负载退出竞态；在 UnitContact.turn 与 UnitContactSweepQueries 补充圆刚核零分配快径与 AABB 提前裁剪
+  调整: 同步公开自检长链 maintenance-defense-chain 的敌方防线坐标与 6 处围攻后余额基线
+  - 保留全部战斗、建造、维修、回收与退款功能断言且零改动锁定输入夹具，适配三层渐进软碰撞下的围攻与绕行时序
+  技术: 新增基线矩阵单测、同步版本至 v0.9.9 并完成全矩阵跨端回归
+  - 新增 EngP027010Pt1BaselineMatrixTest 并同步 ReforgeVersion、ResearchStateHash、CITATION.cff、README.md 至 v0.9.9
+  - 通过 5 模块 detekt、全模块单元测试、Python 工具与跨进程客户端单测、公开短/长测套件、Android Debug APK 构建与隔离校验及 Windows 便携构建异地真 GL 冒烟
+
+====
+
+v0.9.8 (2026-12-09 12:58)
+  功能与内容: 落地 Track C 三级动作步进环境 ResearchEnvironment、Python JSONL/JPype 双模桥接、纯自有 RWRE-Bench v1 公开题库与学术引用门面
+  - 在 :Engine:research 新增 ResearchEnvironment（严格分离迷雾受限 PlayerAuthorizedObservation 与离线 OmniscientEvalMetrics），支持原子指令、编队流场群令与全局待建蓝图三级动作空间，内置迷雾存在性旁路防护与非法指令拒绝统计，并提供面向 JPype 零拷贝映射的连续原生 FlatObservationBuffer
+  - 新增 stdin/stdout JSONL 常驻守护进程 ResearchWorkerDaemon（stdout 防御隔离、EOF/断管零僵尸退出）与 Engine/research/python/ 纯标准库客户端 RwreResearchClient（后台排空 stderr 防死锁、close 注销 atexit 与无条件子进程回收、allow_nan=False）及可选 JPype 零拷贝入口
+  - 新增 100% 纯自有 Apache-2.0 公开基准套件 RWRE-Bench v1（Nav-Bench / Micro-Bench / Macro-Bench 共 6 场景与 6 档冻结对手池）、根目录 CITATION.cff 及 README.md 末尾科研基准与 BibTeX 引用小节
+  技术: 新增 Track C Kotlin/Python 跨进程单测并同步版本至 v0.9.8
+  - 新增 EngP027009TrackCEnvAndRwreBenchTest（5 项测试）与 Engine/research/python/tests/test_rwre_client.py（4 项纯标准库测试），通过 5 模块 detekt、:research:test（15 项）、:client:test、:pc:test（262 项）及 python -B -W error 跨进程验证
+
+====
+
+v0.9.7 (2026-12-09 12:41)
+  功能与内容: 落地迷雾安全前向搜索克隆 forkForForwardSearch（不完全信息防作弊隔离）与多随机种子对称换边循环赛/Elo 运行器
+  - 在 :core 新增 FogSafeSearchFork 与 SimulationContext.forkForForwardSearch，基于视角玩家及共享视野盟友有效视野物理抹除黑雾外敌方单位、未探测水下潜艇、未知建筑、隐藏敌方资金/队列/蓝图/残骸/统计与探索记忆，并对可见敌军全子运行时私有态执行白名单清洗
+  - 规范重编号保留实体、脱敏拓扑排序弹道（保留跨字典序反导拦截弹）、重映射授权蓝图与建造任务 nonce、替换独立 searchSeed 与清洗隐式 PRNG 状态、从零重建空间索引/建筑地形/流场/知识副本，并对 determinizationHook 注入执行建筑防重叠/血量/非模块化底盘强校验，确保主世界零污染
+  - 在 :Engine:research 新增 ForwardSearchRolloutEvaluator 与 TournamentRunner，支持多种子对称换边 Round-Robin 循环赛、零和 Elo、Wilson 95% 置信区间及 Locale.US 规范 ExperimentManifest/CSV/Markdown/JSON 报表导出
+  技术: 新增高强度黑雾反侧漏与循环赛单测并同步版本至 v0.9.7
+  - 新增 EngP027008FogSafeSearchForkTest（9 项对抗测试，覆盖黑雾 6 维差异 120 步逐比特一致、逆序蓝图与可见敌军私密态清洗、增量视野回暗、假设建筑重规划、反导拦截弹保留与 150 步主世界零污染）与 EngP027008TrackBTournamentAndSearchTest（2 项测试）
+  - 通过 5 模块 detekt、:research:test（10 项）、全量 :core:test（1,938 项）、:client:test（830 项）、:pc:test（262 项）及 15 场景确定性基准二次复跑零漂移校验
+
+====
+
+v0.9.6 (2026-12-09 09:31)
+  功能与内容: 新建纯无头科研子模块 :Engine:research，开放运动学双插拔评测口、四维指标采集与紧凑确定性微录像
+  - 注册独立无头子模块 :research（仅依赖 :core 与轻量 JSON 库，零 OpenGL/libGDX/Android 依赖且不被 client/pc/android 引用，接入 detekt 零基线豁免）
+  - 在 :core 开放公开 OrcaLinearProgram（2D/3D RVO2 半平面纯数学求解与退化输入清洗）、ReadOnlyNavSoAView 只读标量快照、LocalAvoidancePolicy、FlowCostModulator 与 KinematicsSafetySampler，默认挂载与直接运行 :core 逐比特等价且零开销
+  - 在 :research 实现多随机种子批量运行器 KinematicsExperimentRunner、4 维运动学指标采集器（耗时/LP、T_50/T_90/T_100 与三态门户双航道流量比、零穿透/零刚核违约硬断言与强软压缩比、停滞率与线加速度 Jerk/角速度翻转率）、ExperimentManifest.json、Locale.US 规范 summary.csv/metrics.jsonl 及数 KB 紧凑微录像重放器
+  技术: 新增科研平台与 Track A 契约单测并同步版本至 v0.9.6
+  - 通过 5 模块 detekt（含 :research 零基线）、:research:test（8 项）、全量 :core:test（1,929 项）、:client:test（830 项）、:pc:test（262 项）及 Gradle 依赖隔离校验
+
+====
+
+v0.9.5 (2026-12-09 08:54)
+  架构改进: 落地步初只读 SoA 多核确定性分片避碰求解、开阔区自适应 ORCA 邻域缩放与公开正交实验开关
+  - 新增 DeterministicShardedAvoidanceSolver，基于步初冻结只读 NavStepSoA 按 navSlot 升序分片并发求解并同步屏障后顺序消费；消费端按位校验位姿、高度、接触层、地形与移动配置指纹，步内变异平滑回退且关闭与切换线程数零残留线程
+  - 在 LocomotionModule 与 LocomotionNeighbors 落地开阔巡航区自适应 ORCA 邻域缩放快径，仅在远离岸墙、自由巡航且确认无对向流时将 Top-K 邻域降至 min(orcaMaxNeighbors, 8)，双向对冲与拥堵队列保持完整邻域阶数
+  - 在 SimulationContracts 新增公开正交 KinematicsExperimentConfig（7 项解耦开关与 6 组预设）与 EnvelopeMode（THREE_TIER_PROGRESSIVE/STRICT_HARD_HULL），全链路透传严格外廓、流场拥堵与空军软分离开关
+  技术: 新增多核确定性与正交基线矩阵单测并同步版本至 v0.9.5
+  - 新增 EngP027006MultiCoreSoaAndConfigTest（5 项测试，覆盖 500 船与三阵营迷雾混战 1/2/4/8 线程 1,000 步逐拍 SHA-256 一致、10 组基线对比、双向流场对冲守卫、胶囊严格外廓分离与运行期切线程/建建筑确定性）
+  - 通过四模块 detekt、全量 :core:test（1,929 项）、:client:test（830 项）、:pc:test（262 项）及 15 场景确定性基准二次复跑零漂移校验
+
+====
+
+v0.9.4 (2026-12-09 07:48)
+  功能与内容: 恢复 8 个常规量产单位胶囊软壳、升级 15 个大型舰潜巨兽内缩胶囊刚核并落地 F3+B 三层线框分层可视化
+  - 恢复 heavyTank、c_artillery、heavyArtillery、c_mammothTank、gunBoat、builderShip、missileShip 与 attackSubmarine 为内切圆刚核 + 100% 胶囊强软壳（保持原地转向与瞬时油门），并在玩家群移与工厂集结双入口 100% 准入分块共享流场
+  - 新增可选声明式 hardCoreShape（circle/capsule）与精确 125% 呼吸外框 weakSoftBreathingOutline()，将 15 个大型舰潜与实验巨兽统一配置为 68%–72% 同心内缩胶囊刚核 + 100% 强软壳并保留既有航线质感
+  - 升级 DiagnosticSceneProjector 与 CollisionBoxView 实现 F3+B 三层线框分层绘制（默认 100% 暖黄主实线 + 珊瑚橙内缩刚核细线，选中或详情态按需叠加 125% 淡青呼吸虚线，同心外墙自动抑制重合内圈，保留出厂幽灵态虚线）并同步展示板工具
+  技术: 新增全库 23 胶囊回归与三层线框单测及真 GL 抓图验证，同步版本至 v0.9.4
+  - 通过四模块 detekt、全量 :core:test（1,924 项）、:client:test、:pc:test、展示板单测（4/4）、15 场景确定性基准二次复跑零漂移校验及 1920x1080 真 GL 15 帧可视化核验
+
+====
+
+v0.9.3 (2026-12-09 05:25)
+  架构改进: 清退旧位移 softContact 推挤链，落地 100% 硬地形连续扫掠与单位间三层渐进软碰撞包络
+  - 移除 UnitContact 与 UnitMovementIntegration 中旧位移 softContact 缓冲推挤链及 WorldSpatialIndex 冗余计数，静态地形与建筑扫掠继续严格按 100% 物理外壳执行零穿透守卫；保留 100% 外壳登船触发并统一确定性解析登船目标
+  - 在 UnitDefinition 与内容解析层新增 hardCoreScale 与 strictExteriorWall 声明，支持圆/内切圆/内缩胶囊刚核及任一方外墙声明时的非对称 100% 刚性退化，SoA、动态 ORCA 与 UnitContact 刚核口径完全统一
+  - 新增 SoftContactEnvelope，基于单次闭式净距驱动内缩刚核、强软阻尼回弹（不锁转向角、幅值受最大速度钳制）与弱软呼吸区（窄喉与终局停稳死区衰减，停稳零抖动），并同步收口终局侧翼探测、单车道入口重对齐与后方刚核判定
+  技术: 新增 EngP027004ThreeTierSoftContactTest 并同步版本至 v0.9.3
+  - 通过四模块 detekt、全量 :core:test（1,917 项）、客户端与 PC 构建及 15 场景确定性基准二次复跑零漂移校验
+
+====
+
+v0.9.2 (2026-12-09 03:08)
+  架构改进: 完成导航域步初热态 SoA 平铺、无分支退化胶囊核与接触解算零哈希化，零物理漂移
+  - 新增 NavStepSoA 与 WorldSpatialSoaQueries，将步初空间快照、近邻 Top-K 与流场拥堵采样切换为按 navSlot 索引的连续原生数组，多代与多分支 fork(null) 严格隔离不共享缓冲区
+  - 新增 UnifiedCapsuleKernel，以 2D 克莱姆法则实现圆=零脊长退化胶囊的统一无分支最近净距与横向半宽计算
+  - 为 UnitNavigationState 热标量引入步内双向 COW 与 HotEditor 编译守卫以消除逐子步 copy()，并以 ContactSlotState 周期戳数组替代 UnitContact.Translations 全部 8 个 String 哈希表
+  技术: 新增 EngP027003HotStateSoAAndKernelTest 并同步版本至 v0.9.2
+  - 通过四模块 detekt、全量 :core:test（1,911 项）、客户端与 PC 构建及 15 场景确定性基准零漂移校验
+
+====
+
+v0.9.1 (2026-12-09 01:45)
+  修复: 完善宽体单位寻路与跨岸战术连通短路，收敛不可达空跑开销
+  - 在 WideCorridorTopology 统一欧氏对角走廊下界与 2x2 宽通道连通判定，避免 45 度对角走廊与 2 格海峡误报无路
+  - 为不可达战术目标接入 50 步重试退避与范围搜索预算记账，长射程跨岸目标自动回退贴岸射击并保留进行中的战术寻路任务
+  架构改进: 拆解场景工具巨石脚本并闭式化接触求解残余二分探测
+  - 将 SimulationTest/tools/platform_scenario.py 拆分为 6 个内聚子模块，保持公开导出兼容
+  - 消除 UnitContactTranslations 与 UnitContactSliding 残余 48 步二分循环，维持轨迹零漂移
+  技术: 在 Engine 接入 detekt 静态质量门禁并同步版本至 v0.9.1
+  - 配置与基线置于 Engine/config/detekt/，锁定导航模块零大类豁免且零修改客户端业务源码
+  - 通过四模块 detekt、核心与客户端单元测试、PC 构建及 15 场景确定性基准与场景工具测试
+
+====
+
+v0.9.0 (2026-12-08 22:54)
+  架构改进: 完成 core.navigation 全部 9 个超千行巨石文件同包深模块物理拆解，零行为漂移
+  - 按职责边界将 UnitContact、NavigationGuidance、LocomotionModule、UnitMovementOrchestrator、Pathfinding、WorldSpatialIndex、SharedLandingSites、PaddedPortalFunnel 与 MovePlanning 拆解出 38 个内聚子文件，全部导航源文件收敛至 1,000 行以内
+  - 保留全部既有公开与包外窄接口、候选步回滚语义与确定性推进顺序
+  技术: 补齐导航文件体量上限及 Locomotion/Pathfinding/UnitMovement 全族静态守卫，同步版本至 v0.9.0
+  - 通过全量 :core:test、:client/:pc/:android 编译与 15 场景移动确定性基准零漂移校验
 v0.8.61 (2026-12-09 17:06)
   修复: 修复 Windows 任务栏图标回退、未建好建筑提前开大视野及核弹飞行缺弹体问题
   - PcWindowIcons 补齐 16..256 全 7 档 DPI 图标，在 ShowWindow 前同步 Win32 窗口类 GCL_HICON/GCL_HICONSM 并在首帧重播 WM_SETICON，修复 Windows 11 任务栏显示默认白窗图标问题

@@ -76,7 +76,7 @@ class SharedLandingClaimsTest {
             ctx.advance(Step(step++, 1.0, "sim-tick"))
             val body = com.rustedwarfare.reforge.core.content.UnitDefinition(tank.id, tank.className,
                 10.0, tank.displayRadius, tank.totalFrames, tank.imagePath, tank.imageScale,
-                tank.movement, tank.retainedUnconsumed, mass = 100.0)
+                tank.movement.copy(strictExteriorWall = true), tank.retainedUnconsumed, mass = 100.0)
             fun resolved(order: GroupMoveRequest?): Position {
                 val rest = parked.copy(definition = body, position = Position(119.0, 207.0))
                 val mover = MutableUnit("probe", "p1", "tank", body, Position(100.0, 200.0), 90.0)
@@ -87,7 +87,7 @@ class SharedLandingClaimsTest {
                 val units = listOf(mover, rest)
                 val spatial = WorldSpatialIndex().apply { syncAll(units) }
                 return UnitContact.Translations(1.0, spatial) { false }.resolve(mover, Position(102.0, 200.0),
-                    map, units.associateBy { it.unitId }, { _, _ -> true }, map) { true }.position
+                    map, units.associateBy { it.unitId }, { _, _ -> true }, map).position
             }
             assertEquals(resolved(null), resolved(old))
             assertNotEquals(resolved(null), resolved(current))
@@ -109,7 +109,7 @@ class SharedLandingClaimsTest {
         val source = scene.unitDefinitions.getValue("tank")
         val tank = com.rustedwarfare.reforge.core.content.UnitDefinition(source.id, source.className,
             10.0, source.displayRadius, source.totalFrames, source.imagePath, source.imageScale,
-            source.movement, source.retainedUnconsumed, mass = 100.0)
+            source.movement.copy(strictExteriorWall = true), source.retainedUnconsumed, mass = 100.0)
         val click = Position(400.0, 200.0)
         val world = WorldHandle("contact")
         fun order() = GroupMoveRequest(world, null, "p1", click, setOf("moving", "parked"))
@@ -130,7 +130,7 @@ class SharedLandingClaimsTest {
             val units = listOf(moving, resting)
             val spatial = WorldSpatialIndex().apply { syncAll(units) }
             return UnitContact.Translations(1.0, spatial) { false }.resolve(moving, Position(102.0, 200.0), map,
-                units.associateBy { it.unitId }, { _, _ -> true }, map) { true }.position
+                units.associateBy { it.unitId }, { _, _ -> true }, map).position
         }
         val idle = translate(null)
         assertEquals(idle, translate(order()))
@@ -222,7 +222,7 @@ class SharedLandingClaimsTest {
                 val samples = context.drainMotionDiagnostics(context.world)
                 val claims = samples.mapNotNull { it.landingClaim }
                 assertEquals(claims.size, claims.distinct().size, "duplicate claims at step $tick")
-                val minDist = opening.unitDefinitions.getValue("tank").movementCollision.boundingRadius * 2.0
+                val minDist = opening.unitDefinitions.getValue("tank").hardCoreBoundingRadius * 2.0
                 for (i in frame.units.indices) for (j in i + 1 until frame.units.size) {
                     assertTrue(ScreenPlane.distanceSquared(frame.units[i].position, frame.units[j].position) >= minDist * minDist - 1e-6,
                         "Zero hard overlap between competing orders at step $tick")

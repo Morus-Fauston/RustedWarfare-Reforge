@@ -110,10 +110,23 @@ class RectangularManeuverTest {
 
     @Test
     fun a_free_side_push_charges_the_mover_for_the_mass_actually_shifted() = WaterTestScene.withMap { map ->
-        val (forward, lateral) = settleSlowBoat(map, Position(502.0, 202.0))
-        assertEquals(.8, lateral, 1e-9)
-        assertEquals(1.0 - .25 * lateral, forward, 1e-9)
-        assertTrue(lateral <= maxOf(.1, forward) + 1e-9, "forward=$forward, lateral=$lateral")
+        // ENG-P027-004: Legacy displacement softContact buffer is retired, so a parallel-tangent boat at (502, 202)
+        // outside the swept rigid hull is untouched; real rigid contact is exercised at bow-cheek overlap.
+        val base = WaterTestScene.unit(MovementType.WATER)
+        fun body(id: String, shape: MovementCollisionShape, mass: Double, speed: Double, at: Position): MutableUnit {
+            val def = UnitDefinition(id, base.className, base.radius, base.displayRadius, base.totalFrames,
+                base.imagePath, base.imageScale, base.movement.copy(moveSpeed = speed, strictExteriorWall = true), emptySet(),
+                movementCollision = shape, mass = mass)
+            return MutableUnit(id, "p1", id, def, at, 90.0)
+        }
+        val ship = body("ship", MovementCollisionShape.Rectangle(20.0, 12.0), 4000.0, 1.0, Position(500.0, 190.0))
+        val tangentBoat = body("boat", MovementCollisionShape.Circle(6.0), 1000.0, .1, Position(502.0, 202.0))
+        val units = listOf(ship, tangentBoat)
+        val spatial = WorldSpatialIndex().apply { syncAll(units) }
+        val tr = UnitContact.Translations(1.0, spatial) { false }.resolve(ship, Position(501.0, 190.0),
+            map, units.associateBy { it.unitId }, { _, b -> b === tangentBoat }, map, freeBlockedTurn = true)
+        assertTrue(tr.displaced.isEmpty(), "Retired displacement buffer must not push parallel-tangent boat")
+        assertEquals(Position(501.0, 190.0), tr.position)
     }
 
     @Test
@@ -127,7 +140,7 @@ class RectangularManeuverTest {
         val base = WaterTestScene.unit(MovementType.WATER)
         fun body(id: String, shape: MovementCollisionShape, mass: Double, speed: Double, at: Position): MutableUnit {
             val def = UnitDefinition(id, base.className, base.radius, base.displayRadius, base.totalFrames,
-                base.imagePath, base.imageScale, base.movement.copy(moveSpeed = speed), emptySet(),
+                base.imagePath, base.imageScale, base.movement.copy(moveSpeed = speed, strictExteriorWall = true), emptySet(),
                 movementCollision = shape, mass = mass)
             return MutableUnit(id, "p1", id, def, at, 90.0)
         }
@@ -136,7 +149,7 @@ class RectangularManeuverTest {
         val units = listOf(ship, boat)
         val spatial = WorldSpatialIndex().apply { syncAll(units) }
         val translation = UnitContact.Translations(1.0, spatial) { false }.resolve(ship, Position(501.0, 190.0),
-            map, units.associateBy { it.unitId }, { _, b -> b === boat }, map, freeBlockedTurn = true) { true }
+            map, units.associateBy { it.unitId }, { _, b -> b === boat }, map, freeBlockedTurn = true)
         val shifted = translation.displaced.single().position
         assertEquals(boatAt.x, shifted.x, 1e-9, "The boat must slide laterally")
         return translation.position.x - ship.position.x to kotlin.math.abs(shifted.y - boatAt.y)
@@ -145,7 +158,7 @@ class RectangularManeuverTest {
     @Test
     fun a_near_shore_order_can_leave_a_stopped_group_pose_beside_a_light_vessel() = WaterTestScene.withMap { shore ->
         val map = strait(shore)
-        val ship = battleship()
+        val ship = battleship().withStrictExteriorWall(false)
         val fixture = WaterTestScene.unit(MovementType.WATER)
         val boat = UnitDefinition("gunboat", fixture.className, 13.0, 13.0, fixture.totalFrames,
             fixture.imagePath, fixture.imageScale,
@@ -186,9 +199,9 @@ class RectangularManeuverTest {
                     "Battleship crosses the bank at $tick: ${moving.position}/${moving.heading}; boat=${other.position}")
                 assertTrue(UnitContact.poseFits(boat.movementCollision, other.position, other.heading, terrain),
                     "Gunboat crosses the bank at $tick: ${other.position}/${other.heading}")
-                assertTrue(!UnitContact.posesOverlap(hull, moving.position, moving.heading,
-                    boat.movementCollision, other.position, other.heading),
-                    "Vessels overlap at $tick: ${moving.position}/${moving.heading}, ${other.position}/${other.heading}")
+                assertTrue(!UnitContact.posesOverlap(ship.hardCoreCollision, moving.position, moving.heading,
+                    boat.hardCoreCollision, other.position, other.heading),
+                    "Vessel hard cores overlap at $tick: ${moving.position}/${moving.heading}, ${other.position}/${other.heading}")
                 assertTrue(frame.events.none { it.kind in setOf("movement-cancelled", "path-unreachable") })
                 assertTrue(context.drainPlanningWorkDiagnostics(context.world).all { it.used <= it.limit })
                 arrival = moving.moveArrival
@@ -514,7 +527,7 @@ class RectangularManeuverTest {
     private fun battleship(reverse: Double = 0.0): UnitDefinition {
         val fixture = WaterTestScene.unit(MovementType.WATER, reverse = reverse)
         return UnitDefinition("heavyBattleship", fixture.className, 40.0, 40.0, fixture.totalFrames, fixture.imagePath,
-            fixture.imageScale, fixture.movement, emptySet(), movementCollision = hull, mass = 40_000.0)
+            fixture.imageScale, fixture.movement.copy(strictExteriorWall = true), emptySet(), movementCollision = hull, mass = 40_000.0)
     }
 
     private fun move(map: MapDefinition, start: Position, heading: Double, target: Position,

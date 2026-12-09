@@ -193,7 +193,7 @@ internal class MovementCommandHandoff(
         val optMovement = UnitLocomotion.movement(unit)
         val optShape = unit.definition.movementCollision
         if (emitOptimisticSteer && optMovement.type != MovementType.NONE && unit.birthRemaining <= 0f &&
-            optShape is MovementCollisionShape.Circle
+            (optShape is MovementCollisionShape.Circle || unit.definition.hardCoreCollision is MovementCollisionShape.Circle)
         ) {
             val dx = target.x - unit.position.x
             val dy = target.y - unit.position.y
@@ -261,8 +261,8 @@ internal class MovementCommandHandoff(
             val uRow = MapBounds.cell(unit.position.y, currentScenario.map.tileHeight, currentScenario.map.heightTiles)
             val gCol = MapBounds.cell(group.click.x, currentScenario.map.tileWidth, currentScenario.map.widthTiles)
             val gRow = MapBounds.cell(group.click.y, currentScenario.map.tileHeight, currentScenario.map.heightTiles)
-            val isRectUnit = unit.definition.movementCollision is MovementCollisionShape.Rectangle
-            val rectInOpenWater = !isRectUnit ||
+            val isSlenderNonInPlace = isSlenderNonInPlaceHull(unit)
+            val rectInOpenWater = !isSlenderNonInPlace ||
                 terrain.clearanceField().clearanceRings(uCol, uRow) >= ChunkedFlowFieldAdapter.clearanceBandFor(terrain, terrainR)
             val srcComp = stepState.flowFields.resolveSourceComponent(terrain, terrainR, gCol, gRow, uCol, uRow)
             val flowField = if (rectInOpenWater) stepState.flowFields.ensureFieldForGroup(
@@ -561,8 +561,8 @@ internal class MovementCommandHandoff(
         val uRow = MapBounds.cell(unit.position.y, map.tileHeight, map.heightTiles)
         val gCol = MapBounds.cell(rally.x, map.tileWidth, map.widthTiles)
         val gRow = MapBounds.cell(rally.y, map.tileHeight, map.heightTiles)
-        val isRectUnit = unit.definition.movementCollision is MovementCollisionShape.Rectangle
-        val rectInOpenWater = !isRectUnit ||
+        val isSlenderNonInPlace = isSlenderNonInPlaceHull(unit)
+        val rectInOpenWater = !isSlenderNonInPlace ||
             terrain.clearanceField().clearanceRings(uCol, uRow) >= ChunkedFlowFieldAdapter.clearanceBandFor(terrain, terrainR)
         val srcComp = candidate.state.flowFields.resolveSourceComponent(terrain, terrainR, gCol, gRow, uCol, uRow)
         val maxGroupR = maxOf(terrainR, rallyGroup.maxRadiusByMovement[movement.type] ?: terrainR)
@@ -663,4 +663,9 @@ internal class MovementCommandHandoff(
             }
         }
     }
+
+    private fun isSlenderNonInPlaceHull(unit: MutableUnit): Boolean =
+        unit.definition.movementCollision is MovementCollisionShape.Rectangle &&
+            (unit.definition.hardCoreCollision !is MovementCollisionShape.Circle ||
+                unit.definition.movement.effectiveLinearThrottle)
 }

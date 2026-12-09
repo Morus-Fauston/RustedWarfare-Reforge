@@ -398,7 +398,7 @@ internal object CohortCoordinator {
         if (member.group.noParkingCorridor != null) return ConvergenceAdvice.NONE
         if (inConfinedPocket) return ConvergenceAdvice.NONE
         if (!hasTerrainLosToGoal) return ConvergenceAdvice.NONE
-        if (unit.definition.movementCollision !is MovementCollisionShape.Circle) return ConvergenceAdvice.NONE
+        if (unit.definition.hardCoreCollision !is MovementCollisionShape.Circle) return ConvergenceAdvice.NONE
         val layer = UnitContact.layer(unit) ?: return ConvergenceAdvice.NONE
 
         val groupSize = max(1, member.group.members.size)

@@ -124,7 +124,7 @@ class BottleneckContractABTest {
                             val d = hypot(
                                 obs.units[i].position.x - obs.units[j].position.x,
                                 obs.units[i].position.y - obs.units[j].position.y,
-                            ) - 16.0
+                            ) - 16.0 * com.rustedwarfare.reforge.core.content.DEFAULT_HARD_CORE_SCALE
                             minPairGap = min(minPairGap, d)
                         }
                     }
@@ -301,7 +301,7 @@ class BottleneckContractABTest {
                             val d = hypot(
                                 obs.units[i].position.x - obs.units[j].position.x,
                                 obs.units[i].position.y - obs.units[j].position.y,
-                            ) - 16.0
+                            ) - 16.0 * com.rustedwarfare.reforge.core.content.DEFAULT_HARD_CORE_SCALE
                             minPairGap = min(minPairGap, d)
                         }
                     }

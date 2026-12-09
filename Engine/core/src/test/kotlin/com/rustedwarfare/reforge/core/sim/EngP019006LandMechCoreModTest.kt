@@ -156,14 +156,15 @@ class EngP019006LandMechCoreModTest {
             }
         }
 
-        // ENG-P026-001 (ADR-022 / ADR-018 local revision): high-frequency mass-produced land units revert to circular
-        // collision with canTurnInPlace=true and linearThrottle=false for large-group pathing fluidity.
-        for (reverted in listOf("c_mammothTank", "heavyArtillery", "c_artillery", "heavyTank")) {
-            val def = defs.getValue(reverted)
-            assertIs<MovementCollisionShape.Circle>(def.movementCollision, "Expected circle on $reverted under ENG-P026-001")
-            assertTrue(def.movement.canTurnInPlace, "Expected canTurnInPlace=true on $reverted")
-            assertFalse(def.movement.effectiveLinearThrottle, "Expected effectiveLinearThrottle=false on $reverted")
-            assertTrue(def.movement.reverseSpeedPercentage in 0.5..0.6, "Expected reverseSpeedPercentage retained on $reverted")
+        // ENG-P027-005 (ADR-024 §2.2): 4 regular land units restore 100% capsule strong-soft shell with
+        // rotation-invariant inscribed circle rigid core, keeping canTurnInPlace=true and linearThrottle=false.
+        for (restored in listOf("c_mammothTank", "heavyArtillery", "c_artillery", "heavyTank")) {
+            val def = defs.getValue(restored)
+            assertIs<MovementCollisionShape.Capsule>(def.movementCollision, "Expected capsule strong-soft shell on $restored under ENG-P027-005")
+            assertIs<MovementCollisionShape.Circle>(def.hardCoreCollision, "Expected inscribed circle rigid core on $restored under ENG-P027-005")
+            assertTrue(def.movement.canTurnInPlace, "Expected canTurnInPlace=true on $restored")
+            assertFalse(def.movement.effectiveLinearThrottle, "Expected effectiveLinearThrottle=false on $restored")
+            assertTrue(def.movement.reverseSpeedPercentage in 0.5..0.6, "Expected reverseSpeedPercentage retained on $restored")
         }
 
         // Verify heavyArtillery PD & mechLaser energy & overrideAndReplace mappings

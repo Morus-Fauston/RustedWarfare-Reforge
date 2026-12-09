@@ -222,10 +222,10 @@ class EngTest015003ArtilleryCapsuleTwitchRegressionTest {
             for (bid in blockerIds) {
                 val blocker = ctx.currentStepState.units.getValue(bid)
                 val clr = CapsuleGeometry.clearance(
-                    unit.definition.movementCollision,
+                    unit.definition.pairHardCoreShape(blocker.definition),
                     unit.position,
                     unit.heading,
-                    blocker.definition.movementCollision,
+                    blocker.definition.pairHardCoreShape(unit.definition),
                     blocker.position,
                     blocker.heading,
                 )

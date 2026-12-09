@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+title: "RustedWarfare-Reforge: Headless Deterministic RTS Kinematics & Multi-Agent Research Platform"
+message: "If you use RustedWarfare-Reforge, :Engine:research, or RWRE-Bench v1 in your research, please cite this software using the metadata below."
+type: software
+authors:
+  - family-names: "Morus"
+    given-names: "Fauston"
+  - name: "Rust Tech"
+repository-code: "https://github.com/Morus-Fauston/RustedWarfare-Reforge"
+url: "https://github.com/Morus-Fauston/RustedWarfare-Reforge"
+license: "Apache-2.0"
+version: "0.9.11"
+date-released: "2026-12-09"
+abstract: >-
+  An independent clean-room Kotlin/JVM real-time strategy engine featuring deterministic
+  hot-state SoA multi-core kinematics, three-tier progressive soft contact, fog-safe
+  forward-search state cloning, and the pure-headless :Engine:research platform with
+  RWRE-Bench v1 (Nav-Bench, Micro-Bench, and Macro-Bench) for reproducible RTS AI research.
+keywords:
+  - real-time-strategy
+  - multi-agent-navigation
+  - deterministic-simulation
+  - imperfect-information-games
+  - reinforcement-learning-benchmark
+  - kotlin

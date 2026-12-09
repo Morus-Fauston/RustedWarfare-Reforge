@@ -5,6 +5,7 @@ import com.rustedwarfare.reforge.core.ai.UnitSkillPolicy
 import com.rustedwarfare.reforge.core.content.FactoryExitProfile
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MechKind
+import com.rustedwarfare.reforge.core.content.MovementProfile
 import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.TransportProfile
 import com.rustedwarfare.reforge.core.knowledge.*
@@ -17,6 +18,7 @@ class SimulationContext internal constructor(
     internal val routePreparationBudget: (Long) -> Int = { 8 },
     internal val pathPolicy: ClearanceAStarPolicy = ClearanceAStarPolicy.DEFAULT,
     internal val steeringFaultHook: ((MutableUnit) -> Unit)? = null,
+    initialKinematicsConfig: KinematicsExperimentConfig = KinematicsExperimentConfig.DEFAULT,
 ) {
     private val steps = CandidateSteps()
     internal val currentStepState: StepState get() = steps.current
@@ -99,6 +101,107 @@ class SimulationContext internal constructor(
     internal val blueprintScheduler = BlueprintWorkScheduler(this)
 
     internal var trafficSeparationEnabled = true
+    var kinematicsConfig: KinematicsExperimentConfig = initialKinematicsConfig
+        private set
+    internal var localAvoidancePolicy: LocalAvoidancePolicy? = null
+        private set
+    internal var flowCostModulator: FlowCostModulator? = null
+        private set
+    val totalLp2dCount: Long get() = steps.current.lp2dCount
+    val totalLp3dFallbackCount: Long get() = steps.current.lp3dFallbackCount
+    private var shardedAvoidanceSolver: DeterministicShardedAvoidanceSolver? = null
+    internal val shardedAvoidancePreparedCount: Long get() = shardedAvoidanceSolver?.totalPreparedCount ?: 0L
+    internal val shardedAvoidanceHitCount: Long get() = shardedAvoidanceSolver?.totalHitCount ?: 0L
+    internal val shardedAvoidanceMissCount: Long get() = shardedAvoidanceSolver?.totalMissCount ?: 0L
+    internal val shardedAvoidanceParallelBatches: Long get() = shardedAvoidanceSolver?.totalParallelBatches ?: 0L
+    internal val shardedAvoidanceFirstMiss: String? get() = shardedAvoidanceSolver?.firstMissDiagnostic
+
+    fun configureKinematics(config: KinematicsExperimentConfig) {
+        val prevThreads = kinematicsConfig.avoidanceThreads
+        kinematicsConfig = config
+        if (!closed) {
+            spatialIndex.forceStrictHardHull = config.envelopeMode == EnvelopeMode.STRICT_HARD_HULL
+        }
+        if (prevThreads != config.avoidanceThreads) {
+            shardedAvoidanceSolver?.close()
+            shardedAvoidanceSolver = null
+        }
+    }
+
+    /**
+     * Installs or clears a Track A pluggable [LocalAvoidancePolicy] (`ADR-024 §2.4`).
+     * Passing `null` or [LocalAvoidancePolicy.DEFAULT] restores the built-in solver with zero overhead.
+     */
+    fun setLocalAvoidancePolicy(policy: LocalAvoidancePolicy?) {
+        localAvoidancePolicy = if (policy === LocalAvoidancePolicy.DEFAULT) null else policy
+    }
+
+    /**
+     * Installs or clears a Track A pluggable [FlowCostModulator] (`ADR-024 §2.4`).
+     * Passing `null` or [FlowCostModulator.NONE] restores unweighted Eikonal costs with zero overhead.
+     */
+    fun setFlowCostModulator(modulator: FlowCostModulator?) {
+        val effective = if (modulator === FlowCostModulator.NONE) null else modulator
+        flowCostModulator = effective
+        if (!closed) {
+            flowFields.flowCostModulator = effective
+        }
+    }
+
+    internal fun recordLpSolve(used3dFallback: Boolean) {
+        steps.current.lp2dCount++
+        if (used3dFallback) steps.current.lp3dFallbackCount++
+    }
+
+    /**
+     * Samples authoritative hard-terrain penetration, pairwise rigid-core overlap, strong-soft
+     * elastic compression, and cumulative 2D/3D LP counts for Track A 4D metrics (`ENG-P027-007`).
+     */
+    fun sampleKinematicsSafetyMetrics(): KinematicsSafetySnapshot =
+        KinematicsSafetySampler.sample(this)
+
+    private fun activeShardedAvoidanceSolver(): DeterministicShardedAvoidanceSolver? {
+        val threads = kinematicsConfig.avoidanceThreads
+        if (threads <= 1) return null
+        val existing = shardedAvoidanceSolver
+        if (existing != null && existing.threadCount == threads.coerceAtMost(DeterministicShardedAvoidanceSolver.MAX_SOLVER_THREADS)) {
+            return existing
+        }
+        existing?.close()
+        return DeterministicShardedAvoidanceSolver(threads).also { shardedAvoidanceSolver = it }
+    }
+
+    internal fun consumePreSolvedAvoidance(
+        host: UnitMovementHost,
+        unit: MutableUnit,
+        terrain: PlanningTerrain,
+        movement: MovementProfile,
+        desiredTarget: Position,
+        baseSpeedTarget: Double,
+        maximumSpeed: Double,
+        finalPoint: Boolean,
+        delta: Double,
+        terminalDockingWeight: Double,
+        ignoredContactUnitId: String?,
+        engagementArcCenter: Position?,
+        engagementArcRadius: Double,
+        protectedClusterKey: Any?,
+    ): LocomotionModule.SolveResult? = shardedAvoidanceSolver?.consume(
+        host = host,
+        unit = unit,
+        terrain = terrain,
+        movement = movement,
+        desiredTarget = desiredTarget,
+        baseSpeedTarget = baseSpeedTarget,
+        maximumSpeed = maximumSpeed,
+        finalPoint = finalPoint,
+        delta = delta,
+        terminalDockingWeight = terminalDockingWeight,
+        ignoredContactUnitId = ignoredContactUnitId,
+        engagementArcCenter = engagementArcCenter,
+        engagementArcRadius = engagementArcRadius,
+        protectedClusterKey = protectedClusterKey,
+    )
     internal val trafficSeparationInterventions: Long get() = steps.current.separationInterventions
     val materializedObservationCount: Long get() = observations.materializedObservationCount
     internal val planningTerrainCacheHits: Long get() = movementPlanning.planningTerrainCacheHits
@@ -170,6 +273,8 @@ class SimulationContext internal constructor(
     internal var hasAdvanced: Boolean
         get() = steps.current.hasAdvanced
         private set(value) { steps.current.hasAdvanced = value }
+    /** True once at least one simulation step has been committed on this open world. */
+    val hasAdvancedSteps: Boolean get() = steps.current.hasAdvanced
     internal var activeAdvancingStepIndex: Long? = null
     internal val currentRecordingStepIndex: Long
         get() = activeAdvancingStepIndex ?: stepIndex
@@ -344,7 +449,10 @@ class SimulationContext internal constructor(
             return true
         }
 
-        fun initialize(scenario: Scenario): InitResult = SimulationContext().initializeInternal(scenario)
+        fun initialize(
+            scenario: Scenario,
+            kinematicsConfig: KinematicsExperimentConfig = KinematicsExperimentConfig.DEFAULT,
+        ): InitResult = SimulationContext(initialKinematicsConfig = kinematicsConfig).initializeInternal(scenario)
     }
 
     fun initialize(scenario: Scenario): InitResult = initializeInternal(scenario)
@@ -444,6 +552,8 @@ class SimulationContext internal constructor(
     fun close(): CloseResult {
         if (closed) return CloseResult.AlreadyClosed
         closed = true
+        shardedAvoidanceSolver?.close()
+        shardedAvoidanceSolver = null
         knowledgeStores?.values?.forEach { it.close() }
         knowledgeRules = null
         activeWorld = null
@@ -755,6 +865,7 @@ class SimulationContext internal constructor(
                     phaseMark = now
                 }
                 val activeOwners = combat.beginStepOwnerBounds(units.values)
+                spatialIndex.forceStrictHardHull = kinematicsConfig.envelopeMode == EnvelopeMode.STRICT_HARD_HULL
                 spatialIndex.beginStep(canDisplace = ::canDisplaceInContact)
                 if (prof != null) {
                     val now = System.nanoTime()
@@ -772,6 +883,7 @@ class SimulationContext internal constructor(
                         stepIndex = step.stepIndex,
                         maxExpansions = p1Budget,
                         shadowMaxExpansions = shadowBudget,
+                        enableGateCongestion = kinematicsConfig.enableFlowGateCongestion,
                     )
                     val diagList = candidate.state.pathDiagnostics
                     if (diagList != null) {
@@ -899,7 +1011,24 @@ class SimulationContext internal constructor(
                 } else {
                     orderedUnits().toList()
                 }
+                val activeSolver = activeShardedAvoidanceSolver()
                 try {
+                    if (activeSolver != null) {
+                        val preSolveT0 = if (loopTimers != null) System.nanoTime() else 0L
+                        activeSolver.preSolveStep(
+                            host = movementPlanning.movementHost,
+                            units = stepUnitsSnapshot,
+                            map = currentScenario.map,
+                            delta = step.delta,
+                            executionStep = step.stepIndex,
+                            translations = candidate.translations,
+                            passageWaiting = passageWaiting,
+                            departureWaiting = seaDepartureWaiting,
+                        )
+                        if (preSolveT0 != 0L && loopTimers != null) {
+                            loopTimers[1] += (System.nanoTime() - preSolveT0).coerceAtLeast(0L)
+                        }
+                    }
                     for (ui in 0 until stepUnitsSnapshot.size) {
                         advanceSingleUnitInStep(
                             unit = stepUnitsSnapshot[ui],
@@ -913,6 +1042,7 @@ class SimulationContext internal constructor(
                         )
                     }
                 } finally {
+                    activeSolver?.clearStepBuffer()
                     if (reuseIterScratch) {
                         stepUnitIterationScratch.clear()
                         stepUnitIterationScratchInUse = false
@@ -938,6 +1068,29 @@ class SimulationContext internal constructor(
                         }
                     }
                     candidate.state.landingOccupancy.update(relocated)
+                }
+                PostArrivalSoftHullRelaxation.relaxStep(
+                    host = movementPlanning.movementHost,
+                    orderedUnits = orderedUnits(),
+                    units = units,
+                    map = currentScenario.map,
+                    collisionMap = steps.current.buildingTerrain?.collisionMap ?: currentScenario.map,
+                    hasBuildingTerrain = steps.current.buildingTerrain != null,
+                    spatialIndex = spatialIndex,
+                    translations = candidate.translations,
+                    delta = step.delta,
+                ) { relocated ->
+                    spatialIndex.relocate(relocated)
+                    if (relocated.attachmentIds.isNotEmpty()) {
+                        for (cid in relocated.attachmentIds.values) {
+                            val child = units[cid] ?: continue
+                            val slot = child.attachment?.slot ?: continue
+                            UnitAttachments.synchronize(relocated, child, slot)
+                            spatialIndex.relocate(child)
+                        }
+                    }
+                    candidate.state.landingOccupancy.update(relocated)
+                    combat.expandStepOwnerBounds(relocated.ownerPlayerId, relocated.position)
                 }
                 val unitPlanNanos = loopTimers?.get(0) ?: 0L
                 val unitAvoidNanos = loopTimers?.get(1) ?: 0L
@@ -1418,6 +1571,9 @@ class SimulationContext internal constructor(
         )
         passageAdmission = PassageAdmission(nextScenario.unitDefinitions.values)
         steps.reset()
+        spatialIndex.forceStrictHardHull = kinematicsConfig.envelopeMode == EnvelopeMode.STRICT_HARD_HULL
+        spatialIndex.teamByPlayerId = nextScenario.players.associate { it.playerId to (it.teamId ?: it.playerId) }
+        flowFields.flowCostModulator = flowCostModulator
         matchRules.resetCaches()
         matchRules.initializeMatchRuntime(nextScenario)
         aiSession.onWorldInitializing(nextScenario)
@@ -1719,5 +1875,68 @@ class SimulationContext internal constructor(
 
     internal fun canDisplaceInContact(unit: MutableUnit): Boolean =
         !unit.holdPosition && canEjectFromFactory(unit)
+
+    /**
+     * Creates an independent, fog-safe headless forward-search clone rooted at [perspectivePlayerId]'s
+     * authorized information set (`ADR-024 §2.4` / `ENG-P027-008`).
+     *
+     * All enemy units outside effective vision, unrevealed submerged enemy submarines, unseen enemy
+     * buildings, hidden enemy credits/production queues/blueprints/wrecks/stats, visible-enemy
+     * private internals, and authoritative global counters & PRNG seed are physically scrubbed and
+     * replaced with a deterministic search state bound to [searchSeed]. Mutating or stepping the
+     * returned clone never affects this world.
+     *
+     * **Note on [MatchWinMode.STANDARD] / [MatchWinMode.ELIMINATION]**: if all hostile survival
+     * pivots/units are concealed in fog and no hypothesized enemy structures are supplied via
+     * [determinizationHook], stepping the scrubbed clone will immediately eliminate the hidden
+     * opponent on step 1. Imperfect-information search callers (e.g. IS-MCTS / RHEA) operating under
+     * non-sandbox win rules should sample hypothesized enemy bases in fog via [determinizationHook].
+     */
+    fun forkForForwardSearch(
+        perspectivePlayerId: String,
+        searchSeed: Int,
+        determinizationHook: ((SearchForkDeterminizationBuilder) -> Unit)? = null,
+    ): SimulationContext = FogSafeSearchFork.fork(
+        parent = this,
+        perspectivePlayerId = perspectivePlayerId,
+        searchSeed = searchSeed,
+        determinizationHook = determinizationHook,
+    )
+
+    internal fun installForkedSearchState(
+        forkedScenario: Scenario,
+        forkedWorldHandle: WorldHandle,
+        forkedState: StepState,
+        forkedKnowledgeRules: KnowledgeRules?,
+        inheritedTrafficSeparation: Boolean,
+        inheritedLocalAvoidancePolicy: LocalAvoidancePolicy?,
+        inheritedFlowCostModulator: FlowCostModulator?,
+    ) {
+        worldGeneration = 1L
+        activeWorld = forkedWorldHandle
+        scenario = forkedScenario
+        passageAdmission = PassageAdmission(forkedScenario.unitDefinitions.values)
+        trafficSeparationEnabled = inheritedTrafficSeparation
+        localAvoidancePolicy = inheritedLocalAvoidancePolicy
+        flowCostModulator = inheritedFlowCostModulator
+        forkedState.flowFields.flowCostModulator = inheritedFlowCostModulator
+        forkedState.spatialIndex.forceStrictHardHull = kinematicsConfig.envelopeMode == EnvelopeMode.STRICT_HARD_HULL
+        forkedState.spatialIndex.teamByPlayerId =
+            forkedScenario.players.associate { it.playerId to (it.teamId ?: it.playerId) }
+        steps.installState(forkedState)
+        knowledgeRules = forkedKnowledgeRules
+        matchRules.resetCaches()
+        combat.resetCaches()
+        observations.reset()
+        actionIds.clear()
+        clearStepBoardingIndex()
+        aiSession.onWorldInitializing(forkedScenario)
+        closed = false
+        if (forkedScenario.automaticVision != null && forkedState.knowledgeStores != null) {
+            matchRules.prepareAutomaticKnowledge()?.let { matchRules.commitAutomaticKnowledge(it) }
+        }
+        matchRules.prepareBuildings(automaticVisionSnapshots)?.let { matchRules.commitBuildings(it) }
+        aiSession.registerDefaultControllers(forkedWorldHandle, forkedScenario)
+    }
 
 }

@@ -74,6 +74,8 @@ internal data class StepState(
     var landingOccupancy: LandingOccupancy = LandingOccupancy(),
     var landingsShortOfBudget: Boolean = false,
     var separationInterventions: Long = 0,
+    var lp2dCount: Long = 0,
+    var lp3dFallbackCount: Long = 0,
     var landingSites: MutableMap<GroupMoveRequest, SharedLandingSites> = mutableMapOf(),
     var factoryStagingGroups: MutableMap<String, GroupMoveRequest> = HashMap(),
     var factoryRallyGroups: MutableMap<String, GroupMoveRequest> = HashMap(),
@@ -630,6 +632,14 @@ internal class CandidateSteps {
 
     fun reset() {
         current = StepState()
+        recycledState = null
+        reusableTranslations?.clearForRecycle()
+        reusableTranslations = null
+    }
+
+    /** Installs a freshly constructed fog-scrubbed [StepState] on an independent search clone. */
+    internal fun installState(state: StepState) {
+        current = state
         recycledState = null
         reusableTranslations?.clearForRecycle()
         reusableTranslations = null

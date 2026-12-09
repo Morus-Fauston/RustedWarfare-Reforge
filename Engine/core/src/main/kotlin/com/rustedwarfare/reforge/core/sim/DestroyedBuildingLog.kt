@@ -167,6 +167,47 @@ internal class DestroyedBuildingLog private constructor(
         return rebuildOwner(ownerPlayerId, emptyList(), existing).first
     }
 
+    /**
+     * Retains only wreck records owned by [authorizedOwners] and renumbers every retained entry
+     * sequentially from `1L` so cross-player enemy wreck counts can never leak via
+     * [DestroyedBuildingRecord.recordId] or [nextSequence].
+     */
+    internal fun retainOwnersCanonical(authorizedOwners: Set<String>): DestroyedBuildingLog {
+        val nextByOwner = LinkedHashMap<String, List<DestroyedBuildingRecord>>()
+        val nextById = LinkedHashMap<String, DestroyedBuildingRecord>()
+        var seq = 0L
+        for (owner in byOwner.keys.sorted()) {
+            if (owner !in authorizedOwners) continue
+            val list = byOwner[owner] ?: continue
+            if (list.isEmpty()) continue
+            val sorted = list.sortedWith(
+                compareBy<DestroyedBuildingRecord> { it.destroyedAtStep }
+                    .thenBy { it.position.x.toRawBits() }
+                    .thenBy { it.position.y.toRawBits() }
+                    .thenBy { it.typeId }
+                    .thenBy { it.recordId },
+            )
+            val renumbered = ArrayList<DestroyedBuildingRecord>(sorted.size)
+            for (i in 0 until sorted.size) {
+                val rec = sorted[i]
+                seq += 1L
+                val newId = formatRecordId(owner, seq)
+                val updated = rec.copy(recordId = newId)
+                renumbered.add(updated)
+                nextById[newId] = updated
+            }
+            nextByOwner[owner] = Collections.unmodifiableList(renumbered)
+        }
+        if (nextById.isEmpty()) return EMPTY
+        return DestroyedBuildingLog(
+            revision = 0L,
+            nextSequence = seq,
+            maxPerPlayer = maxPerPlayer,
+            byOwner = Collections.unmodifiableMap(nextByOwner),
+            byId = Collections.unmodifiableMap(nextById),
+        )
+    }
+
     private fun rebuildOwner(
         ownerPlayerId: String,
         kept: List<DestroyedBuildingRecord>,

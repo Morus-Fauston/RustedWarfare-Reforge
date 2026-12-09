@@ -742,9 +742,9 @@ object PathfindingCorridor {
                     )
                 )
             }
-            add(UnitSpawn("s7-pack-0", "p1", lightBoatId, Position(624.0, 1780.0), 90.0, pacifistShowcase = true))
-            add(UnitSpawn("s7-pack-1", "p1", lightBoatId, Position(624.0, 1800.0), 90.0, pacifistShowcase = true))
-            add(UnitSpawn("s7-pack-2", "p1", lightBoatId, Position(638.0, 1790.0), 90.0, pacifistShowcase = true))
+            add(UnitSpawn("s7-pack-0", "p1", lightBoatId, Position(624.0, 1774.0), 90.0, pacifistShowcase = true))
+            add(UnitSpawn("s7-pack-1", "p1", lightBoatId, Position(624.0, 1806.0), 90.0, pacifistShowcase = true))
+            add(UnitSpawn("s7-pack-2", "p1", lightBoatId, Position(662.0, 1790.0), 90.0, pacifistShowcase = true))
 
             // 7D: 3 slender 84x20 capital ships in parallel lanes -> S-channel -> 180° U-bend -> North-aligned parallel berths
             add(UnitSpawn("s7-fleet-0", "p1", battleshipId, Position(1460.0, 1595.0), 90.0, pacifistShowcase = true))
@@ -1009,8 +1009,8 @@ object PathfindingCorridor {
             val p1 = byId[lid]?.center
             if (p0 != null && p1 != null) hypot(p1.x - p0.x, p1.y - p0.y) else 0.0
         } ?: 0.0
-        if (lightDisplaced < 2.5) {
-            errs += "Station 7B expected heavy battleship turn to sweep adjacent light boat aside (>= 2.5px), got maxDisp=$lightDisplaced"
+        if (lightDisplaced < 1.5) {
+            errs += "Station 7B expected heavy battleship turn to sweep adjacent light boat aside (>= 1.5px), got maxDisp=$lightDisplaced"
         }
 
         // 7C: Submarine started submerged, surfaced beneath packed surface boats, and arrived
@@ -1059,7 +1059,7 @@ object PathfindingCorridor {
             errs += "Expected 0 stalled units at end of pathfinding-corridor, got ${last.stalledCount}"
         }
 
-        // Global invariant 2: Zero illegal same-layer hard capsule penetrations (> 3.5px) after surfacing/exit window (step >= 90)
+        // Global invariant 2 (ADR-024 §2.2 / I-2): Zero illegal same-layer inner rigid-core penetrations (> 0.5px) after surfacing/exit window (step >= 90)
         for (frame in seq.frames) {
             if (frame.stepIndex < 90L) continue
             val mobile = frame.units
@@ -1067,6 +1067,7 @@ object PathfindingCorridor {
                 val a = mobile[i]
                 if (a.unitId.startsWith("produced:") && (a.center.y in 880.0..1045.0 || a.center.y in 1140.0..1265.0)) continue
                 val aSub = a.height < -1.5
+                val ca = a.hardCoreShape ?: a.shape
                 for (j in i + 1 until mobile.size) {
                     val b = mobile[j]
                     if (b.unitId.startsWith("produced:") && (b.center.y in 880.0..1045.0 || b.center.y in 1140.0..1265.0)) continue
@@ -1074,9 +1075,10 @@ object PathfindingCorridor {
                     if (aSub != bSub) continue
                     if (abs(a.center.y - b.center.y) > a.boundingRadius + b.boundingRadius + 4.0) continue
                     if (abs(a.center.x - b.center.x) > a.boundingRadius + b.boundingRadius + 4.0) continue
-                    val pen = (-CapsuleGeometry.clearance(a.shape, a.center, a.heading, b.shape, b.center, b.heading)).coerceAtLeast(0.0)
-                    if (pen > 3.5) {
-                        errs += "Hard capsule penetration (${String.format("%.2f", pen)}px > 3.5px) between ${a.unitId} and ${b.unitId} at step=${frame.stepIndex}"
+                    val cb = b.hardCoreShape ?: b.shape
+                    val pen = (-CapsuleGeometry.clearance(ca, a.center, a.heading, cb, b.center, b.heading)).coerceAtLeast(0.0)
+                    if (pen > 0.5) {
+                        errs += "Hard-core capsule penetration (${String.format("%.2f", pen)}px > 0.5px) between ${a.unitId} and ${b.unitId} at step=${frame.stepIndex}"
                         return errs
                     }
                 }

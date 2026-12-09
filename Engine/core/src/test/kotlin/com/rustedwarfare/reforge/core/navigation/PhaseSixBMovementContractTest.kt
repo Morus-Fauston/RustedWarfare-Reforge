@@ -149,7 +149,8 @@ class PhaseSixBMovementContractTest {
                 val pairs = listOf(g1 to g2, g1 to g3, g2 to g3)
                 for ((a, b) in pairs) {
                     val dist = hypot(a.position.x - b.position.x, a.position.y - b.position.y)
-                    assertTrue(dist >= 75.5, "Radius-38 giants ${a.unitId}/${b.unitId} must not penetrate (dist=$dist at tick $tick)")
+                    val minCore = 76.0 * com.rustedwarfare.reforge.core.content.DEFAULT_HARD_CORE_SCALE
+                    assertTrue(dist >= minCore - 0.5, "Radius-38 giants ${a.unitId}/${b.unitId} must not penetrate hard cores (dist=$dist at tick $tick)")
                 }
                 if (g1.moveTarget == null && g2.moveTarget == null && tick > 200L) break
             }

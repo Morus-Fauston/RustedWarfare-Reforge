@@ -206,6 +206,8 @@ class UnitYieldTest {
 
     @Test
     fun deeper_buffer_contact_pushes_farther_before_the_hard_shapes_touch() = WaterTestScene.withMap { map ->
+        // ENG-P027-004 / ADR-024 §2.2: Legacy displacement-layer softContact buffer push chain is retired.
+        // Under strictExteriorWall = true, clear positive gaps (3.5, 2.0, 1.0) produce zero premature displacement push.
         val mover = movable("mover-hull", MovementType.WATER)
         val blocker = movable("blocker-hull", MovementType.WATER)
         val start = Position(500.0, 190.0)
@@ -223,10 +225,7 @@ class UnitYieldTest {
                 samples += pushed.position.x - occupied.x
             }
         }
-        println("Pre-contact displacements for gaps 3.5, 2.0, 1.0: $samples")
-        assertTrue(samples.first() > 0.0)
-        assertTrue(samples.zipWithNext().all { (shallower, deeper) -> deeper > shallower })
-        assertTrue(samples.all { it <= .7 })
+        assertTrue(samples.all { it == 0.0 }, "Retired displacement softContact must not prematurely push across clear gaps: $samples")
     }
 
     @Test
@@ -647,7 +646,7 @@ class UnitYieldTest {
         val source = WaterTestScene.unit(type)
         return UnitDefinition(id, source.className, source.radius, source.displayRadius, source.totalFrames,
             source.imagePath, source.imageScale, source.movement.copy(moveSpeed = speed, moveAccelerationSpeed = 1.0,
-                moveDecelerationSpeed = 1.0), source.retainedUnconsumed, movementCollision = shape, mass = mass)
+                moveDecelerationSpeed = 1.0, strictExteriorWall = true), source.retainedUnconsumed, movementCollision = shape, mass = mass)
     }
 
     private fun move(context: SimulationContext, id: String, target: Position) {

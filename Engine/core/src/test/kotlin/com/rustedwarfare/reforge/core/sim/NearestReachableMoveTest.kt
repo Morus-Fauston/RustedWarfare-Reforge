@@ -21,7 +21,7 @@ class NearestReachableMoveTest {
         val mover = UnitDefinition("tank", source.className, 6.0, source.displayRadius, source.totalFrames,
             source.imagePath, source.imageScale, source.movement, emptySet(), mass = 1000.0)
         val holder = UnitDefinition("holder", source.className, 6.0, source.displayRadius, source.totalFrames,
-            source.imagePath, source.imageScale, source.movement.copy(moveSpeed = 0.0), emptySet(), mass = 1000.0)
+            source.imagePath, source.imageScale, source.movement.copy(moveSpeed = 0.0, strictExteriorWall = true), emptySet(), mass = 1000.0)
         val scene = base.copy(map = MapDefinition(4, 4, 20, 20, emptyList(), IntArray(16),
             BlockingGrid(4, 4, BooleanArray(16))), unitDefinitions = mapOf("tank" to mover, "holder" to holder),
             units = listOf(UnitSpawn("mover", "p1", "tank", Position(10.0, 10.0), 90.0),

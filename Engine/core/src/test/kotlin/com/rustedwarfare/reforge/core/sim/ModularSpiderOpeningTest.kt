@@ -155,6 +155,8 @@ class ModularSpiderOpeningTest {
             for ((index, point) in witnessPositions.withIndex()) {
                 val context = start(map, 3000L, enemyDamage = 1.0, fogWitness = point)
                 try {
+                    context.submit(HoldPositionAction("hold-spider", "p1", "spider", context.world))
+                    context.submit(HoldPositionAction("hold-witness", "p2", "witness", context.world))
                     fun ownerSlot() = context.observePlayer(context.world, "p1").units.single { it.unitId == "spider" }
                         .attachmentOverview!!.slots.first()
                     fun enemy() = context.observePlayer(context.world, "p2")

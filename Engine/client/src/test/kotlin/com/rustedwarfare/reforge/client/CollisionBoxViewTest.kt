@@ -2,8 +2,9 @@ package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.content.ContentLoader
 import com.rustedwarfare.reforge.core.content.ContentResult
+import com.rustedwarfare.reforge.core.content.DEFAULT_HARD_CORE_SCALE
 import com.rustedwarfare.reforge.core.content.LoadedContentPack
-import com.rustedwarfare.reforge.core.content.UNIT_CONTACT_BUFFER_WIDTH
+import com.rustedwarfare.reforge.core.content.WEAK_SOFT_BREATHING_SCALE
 import com.rustedwarfare.reforge.core.content.UnitDefinition
 import java.nio.file.Path
 import com.rustedwarfare.reforge.core.sim.ActionResult
@@ -27,13 +28,16 @@ class CollisionBoxViewTest {
         SandboxSession(scenario).use { session ->
             val projection = MapProjection(600.0, 400.0)
             val starting = CollisionBoxView.project(session, projection).single { it.unitId == "a" }
-            assertEquals(starting.bound + UNIT_CONTACT_BUFFER_WIDTH * projection.scale, assertNotNull(starting.bufferRadius), .001)
+            assertEquals(starting.bound * WEAK_SOFT_BREATHING_SCALE, assertNotNull(starting.bufferRadius), .001)
+            assertEquals(starting.bound * DEFAULT_HARD_CORE_SCALE, assertNotNull(starting.hardCoreRadius), .001)
             repeat(100) { session.tick() }
             assertTrue(session.observation.units.single { it.unitId == "a" }.height >= 4.0)
             val flying = CollisionBoxView.project(session, projection).single { it.unitId == "a" }
             assertEquals(starting.bound, flying.bound)
             assertNull(flying.bufferRadius)
+            assertNull(flying.hardCoreRadius)
             assertTrue(flying.bufferCorners.isEmpty())
+            assertTrue(flying.hardCoreCorners.isEmpty())
         }
     }
 
@@ -50,9 +54,14 @@ class CollisionBoxViewTest {
             assertEquals(Position(500.0, 300.0), first.center)
             assertEquals(102.0, first.corners.maxOf { it.x } - first.corners.minOf { it.x }, .001)
             assertEquals(20.0, first.corners.maxOf { it.y } - first.corners.minOf { it.y }, .001)
-            val totalBuffer = 2 * UNIT_CONTACT_BUFFER_WIDTH
-            assertEquals(102.0 + totalBuffer, first.bufferCorners.maxOf { it.x } - first.bufferCorners.minOf { it.x }, .001)
-            assertEquals(20.0 + totalBuffer, first.bufferCorners.maxOf { it.y } - first.bufferCorners.minOf { it.y }, .001)
+            val breathingExtra = 10.0 * (WEAK_SOFT_BREATHING_SCALE - 1.0)
+            assertEquals(102.0 + 2.0 * breathingExtra, first.bufferCorners.maxOf { it.x } - first.bufferCorners.minOf { it.x }, .001)
+            assertEquals(20.0 + 2.0 * breathingExtra, first.bufferCorners.maxOf { it.y } - first.bufferCorners.minOf { it.y }, .001)
+            assertEquals(hull.hardCoreCollision.boundingRadius, assertNotNull(first.hardCoreRadius), .001)
+            if (hull.hardCoreCollision is com.rustedwarfare.reforge.core.content.MovementCollisionShape.Capsule) {
+                assertEquals(102.0 * DEFAULT_HARD_CORE_SCALE, first.hardCoreCorners.maxOf { it.x } - first.hardCoreCorners.minOf { it.x }, .001)
+                assertEquals(20.0 * DEFAULT_HARD_CORE_SCALE, first.hardCoreCorners.maxOf { it.y } - first.hardCoreCorners.minOf { it.y }, .001)
+            }
             assertEquals(51.0, first.bound, .001)
             assertTrue(first.headingTip.x > first.center.x)
             assertEquals(first.center.y, first.headingTip.y, .001)
@@ -75,8 +84,10 @@ class CollisionBoxViewTest {
             assertEquals(Position(projection.x(secondGoal.x).toDouble(), projection.y(secondGoal.y).toDouble()), next.target)
             assertEquals(current.pathPoints.map { Position(projection.x(it.x).toDouble(), projection.y(it.y).toDouble()) }, next.route)
             assertEquals(51.0 * projection.scale, next.bound, .001)
-            assertEquals((51.0 + UNIT_CONTACT_BUFFER_WIDTH) * projection.scale,
+            assertEquals((51.0 + breathingExtra) * projection.scale,
                 assertNotNull(next.bufferRadius), .001)
+            assertEquals(hull.hardCoreCollision.boundingRadius * projection.scale,
+                assertNotNull(next.hardCoreRadius), .001)
         }
     }
 
@@ -92,7 +103,7 @@ class CollisionBoxViewTest {
             totalFrames = hull.totalFrames,
             imagePath = hull.imagePath,
             imageScale = hull.imageScale,
-            movement = hull.movement,
+            movement = hull.movement.copy(strictExteriorWall = true),
             retainedUnconsumed = hull.retainedUnconsumed,
             fogOfWarSightRange = hull.fogOfWarSightRange,
             movementCollision = hull.movementCollision,
@@ -139,14 +150,14 @@ class CollisionBoxViewTest {
         }
     }
 
-    @Test fun plan_units_propagates_factory_exit_phasing_for_f3b_debug_rendering() {
+    @Test fun plan_units_enforces_three_tier_f3b_wireframe_hierarchy_and_factory_exit_phasing() {
         val phasing = CollisionBoxDrawing(
             unitId = "u-phasing",
             center = Position(100.0, 100.0),
             corners = emptyList(),
             bound = 15.0,
             bufferCorners = emptyList(),
-            bufferRadius = 21.0,
+            bufferRadius = 18.75,
             headingTip = Position(100.0, 115.0),
             velocityTip = null,
             guidanceTip = null,
@@ -155,17 +166,60 @@ class CollisionBoxViewTest {
             stalledHighlight = false,
             showHeadingArrow = true,
             factoryExitPhasing = true,
+            hardCoreCorners = emptyList(),
+            hardCoreRadius = 10.5,
         )
         val solid = phasing.copy(unitId = "u-solid", factoryExitPhasing = false)
-        val plans = CollisionBoxView.planUnits(
+
+        // Default F3+B (unselected, showDetails=false): 100% hull + inner rigid core ON; 125% breathing zone OFF; phasing suppresses rigid core.
+        val defaultPlans = CollisionBoxView.planUnits(
             drawings = listOf(phasing, solid),
             selectedIds = emptySet(),
             showBoxes = true,
             showRoutes = false,
             showDetails = false,
         )
-        assertEquals(2, plans.size)
-        assertTrue(plans[0].factoryExitPhasing, "Phasing newborn must carry factoryExitPhasing=true into F3+B plan")
-        assertEquals(false, plans[1].factoryExitPhasing, "Solid unit must carry factoryExitPhasing=false")
+        assertEquals(2, defaultPlans.size)
+        assertTrue(defaultPlans[0].factoryExitPhasing, "Phasing newborn must carry factoryExitPhasing=true into F3+B plan")
+        assertEquals(false, defaultPlans[0].drawHardCore, "Phasing newborn keeps clean #47E6FF dashed hull without rigid-core clutter")
+        assertEquals(false, defaultPlans[0].drawBreathingZone, "Unselected unit must not draw 125% breathing ring by default")
+        assertEquals(false, defaultPlans[1].factoryExitPhasing, "Solid unit must carry factoryExitPhasing=false")
+        assertTrue(defaultPlans[1].drawHardHullAndArrow, "Default F3+B must draw 100% strong-soft outline")
+        assertTrue(defaultPlans[1].drawHardCore, "Default F3+B must draw inner rigid-core fine solid line")
+        assertEquals(false, defaultPlans[1].drawBreathingZone, "Default unselected F3+B must suppress 125% breathing dashed ring")
+
+        // Selected unit: enables 125% breathing dashed ring only for selected unit.
+        val selectedPlans = CollisionBoxView.planUnits(
+            drawings = listOf(phasing, solid),
+            selectedIds = setOf("u-solid"),
+            showBoxes = true,
+            showRoutes = false,
+            showDetails = false,
+        )
+        assertEquals(false, selectedPlans[0].drawBreathingZone)
+        assertTrue(selectedPlans[1].drawBreathingZone, "Selected unit must enable 125% weak-soft breathing dashed ring")
+        assertTrue(selectedPlans[1].drawHardCore)
+
+        // F3+D (showDetails=true): enables 125% breathing dashed ring for all units with contact layers.
+        val detailPlans = CollisionBoxView.planUnits(
+            drawings = listOf(phasing, solid),
+            selectedIds = emptySet(),
+            showBoxes = true,
+            showRoutes = false,
+            showDetails = true,
+        )
+        assertTrue(detailPlans[0].drawBreathingZone)
+        assertTrue(detailPlans[1].drawBreathingZone)
+
+        // strictExteriorWall == true makes hardCore coincident with 100% hull -> suppress redundant inner stroke in planUnits.
+        val strictWall = solid.copy(unitId = "u-strict", hardCoreRadius = solid.bound)
+        val strictPlans = CollisionBoxView.planUnits(
+            drawings = listOf(strictWall),
+            selectedIds = emptySet(),
+            showBoxes = true,
+            showRoutes = false,
+            showDetails = false,
+        )
+        assertEquals(false, strictPlans.single().drawHardCore, "Coincident strictExteriorWall rigid core must be suppressed in planUnits")
     }
 }

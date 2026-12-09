@@ -30,7 +30,7 @@ internal object CombatContentReader {
             "ballistic_delaymove_height", "ballistic_height", "autoTargetingOnDeadTarget") + InstantWeaponContent.fields,
         "movement" to setOf("movementType", "moveSpeed", "moveAccelerationSpeed", "moveDecelerationSpeed",
             "maxTurnSpeed", "turnAcceleration", "moveSlidingMode", "moveIgnoringBody",
-            "reverseSpeedPercentage", "canTurnInPlace", "linearThrottle") + MovementCollisionContent.fields,
+            "reverseSpeedPercentage", "canTurnInPlace", "linearThrottle") + MovementCollisionContent.fields + MovementCollisionContent.softContactFields,
     )
     private val retained = mapOf(
         "core" to setOf("isBio", "softCollisionOnAll", "displayLocaleKey"),
@@ -47,14 +47,15 @@ internal object CombatContentReader {
         "warmup", "warmupCallDownRate", "warmupShootDelayTransfer", "canAttackMaxAngle", "turnSpeed",
         "limitingAngle", "idleDir", "idleDirReversing", "barrelY", "size", "barrelX", "barrelOffsetX_onOddShots",
         "recoilOffset", "recoilOutTime", "recoilReturnTime", "ballistic_delaymove_height", "ballistic_height",
-        "shieldDamage", "shieldDefection", "buildingDamage", "reverseSpeedPercentage") + MovementCollisionContent.dimensions + AiHintContent.numericFields
+        "shieldDamage", "shieldDefection", "buildingDamage", "reverseSpeedPercentage") + MovementCollisionContent.dimensions + MovementCollisionContent.softContactNumericFields + AiHintContent.numericFields
     private val booleanFields = setOf("isBio", "canAttack", "canAttackFlyingUnits", "canAttackLandUnits",
         "canAttackUnderwaterUnits", "canShoot", "moveSlidingMode", "moveIgnoringBody", "canTurnInPlace", "linearThrottle",
+        MovementCollisionContent.strictExteriorWallField,
         "dont_load", "turretMultiTargeting", "turretRotateWithBody",
         "warmupNoReset", "slave", "ballistic", "autoTargetingOnDeadTarget", "initialWeaponFlagZero") + InstantWeaponContent.booleans
     private val textFields = setOf("name", "overrideAndReplace", "class", "displayLocaleKey",
         "image", "image_wreak", "image_turret", "movementType", "projectile", "attachedTo", "linkDelayWithTurret", "canAttackCondition",
-        "beamImage", "beamStartImage", "beamEndImage", MovementCollisionContent.shapeField) + AiHintContent.textFields
+        "beamImage", "beamStartImage", "beamEndImage", MovementCollisionContent.shapeField) + MovementCollisionContent.softContactTextFields + AiHintContent.textFields
 
     private fun sectionKind(section: String): String = when {
         section.startsWith("turret_") -> "turret_1"
@@ -475,7 +476,10 @@ internal object CombatContentReader {
                 if (air || heavy) integer("movement", "moveSlidingDir") else -1, flight,
                 if (hover && !deployedBlink) HoverProfile() else null,
                 canTurnInPlace = canTurnInPlace,
-                linearThrottle = linearThrottle),
+                linearThrottle = linearThrottle,
+                hardCoreScale = MovementCollisionContent.readHardCoreScale(path, loaded),
+                strictExteriorWall = MovementCollisionContent.readStrictExteriorWall(path, loaded),
+                hardCoreShape = MovementCollisionContent.readHardCoreShape(path, loaded)),
             sections.flatMap { (s, values) -> values.keys.filter { it in retained[sectionKind(s)].orEmpty() } }.toSet(), sight, profile,
             build = BuildProfile(price, buildRate), mech = gait, rotor = rotor, reclaimPrice = reclaimPrice,
             building = if (stationary) BuildingProfile(BuildingFootprint(0, 0, 0, 0)) else null,

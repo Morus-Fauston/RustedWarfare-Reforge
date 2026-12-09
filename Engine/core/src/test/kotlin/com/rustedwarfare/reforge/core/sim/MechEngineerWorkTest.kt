@@ -235,6 +235,7 @@ class MechEngineerWorkTest {
             assertIs<ActionResult.Accepted>(c.submit(MoveAction("retreat", "p2", "enemy", Position(550.0, 210.0), c.world)))
             repeat(200) { tick() }
             assertIs<ActionResult.Accepted>(c.submit(LoadAction("board", "p1", "engineer", "z-air", LoadDirection.INTO, c.world)))
+            while (engineer().carriedBy == null && step < 420L) tick()
             assertEquals("z-air", engineer().carriedBy)
             assertEquals(3, c.observe().units.single { it.unitId == "z-air" }.transport!!.occupiedSlots)
             val held = engineer().health
@@ -576,8 +577,9 @@ class MechEngineerWorkTest {
                 steeredClear = steeredClear || kotlin.math.abs(approaching.position.y - engineer.position.y) >= 1.0 ||
                     approaching.position.x > engineer.position.x
                 assertEquals(engineer.position, worker.position)
+                val coreSum = (engineerRadius + builderRadius) * com.rustedwarfare.reforge.core.content.DEFAULT_HARD_CORE_SCALE
                 assertTrue(ScreenPlane.distanceSquared(approaching.position, worker.position) >=
-                    (engineerRadius + builderRadius) * (engineerRadius + builderRadius) - 1e-8)
+                    coreSum * coreSum - 1e-8)
                 assertTrue(contact.construction!!.workers.single { it.unitId == "engineer" }.working)
             }
             assertTrue(advanced && steeredClear, "The move must advance and steer around the working engineer without pushing it")

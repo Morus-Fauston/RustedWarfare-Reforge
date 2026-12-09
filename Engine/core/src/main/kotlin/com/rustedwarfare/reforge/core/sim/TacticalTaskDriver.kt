@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.content.AttackMovementProfile
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MaintenanceProfile
 import com.rustedwarfare.reforge.core.content.MechKind
+import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.siteConstruction
 import com.rustedwarfare.reforge.core.navigation.*
@@ -214,7 +215,14 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
         }
         val destination = if (bomber) FlightMotion.bomberAttackDestination(unit, target.position, map) else target.position
         unit.requestMovement(destination)
-        val targetRange = if (bomber || target.definition.building == null) 0.0 else weapon.attackRange
+        val minTile = minOf(map.tileWidth, map.tileHeight).toDouble()
+        val targetRange = when {
+            bomber -> 0.0
+            target.definition.building != null -> weapon.attackRange
+            weapon.attackRange > minTile && isDestinationDisconnected(unit, map, destination) ->
+                maxOf(0.0, weapon.attackRange - 8.0)
+            else -> 0.0
+        }
         val routeEnd = unit.moveTarget
         val reusable = if (routeEnd != null && unit.pathPoints.isNotEmpty()) {
             if (unit.birthRemaining > 0f || bomber) {
@@ -234,7 +242,8 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
             }
         } else false
         if (reusable) return
-        if (unit.lastAttackPathAttemptStep == executionStep && !context.currentStepState.movePlanning.hasPendingTactical(unit.unitId)) return
+        val lastAttempt = unit.lastAttackPathAttemptStep
+        if (lastAttempt != null && executionStep <= lastAttempt && !context.currentStepState.movePlanning.hasPendingTactical(unit.unitId)) return
 
         if (unit.birthRemaining > 0f) {
             unit.lastAttackPathAttemptStep = executionStep
@@ -282,7 +291,12 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
         when (res) {
             TacticalRouteResolution.Pending -> Unit
             is TacticalRouteResolution.Unreachable -> {
-                unit.lastAttackPathAttemptStep = executionStep
+                val disconnected = isDestinationDisconnected(unit, map, destination, attackRange = targetRange)
+                unit.lastAttackPathAttemptStep = if (disconnected) {
+                    executionStep + UNREACHABLE_BACKOFF_STEPS
+                } else {
+                    executionStep
+                }
                 unit.cancelRoute()
                 if (unit.tasks.size > 1 && unit.tasks.firstOrNull()?.kind == UnitTaskKind.ATTACK) {
                     unit.attackCommand = null
@@ -541,7 +555,7 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
         return when (res) {
             TacticalRouteResolution.Pending -> true
             is TacticalRouteResolution.Unreachable -> {
-                val disconnected = allowUnreachableBackoff && isDestinationDisconnected(unit, map, destination)
+                val disconnected = allowUnreachableBackoff && isDestinationDisconnected(unit, map, destination, attackRange = targetRange)
                 unit.lastAttackPathAttemptStep = if (disconnected) {
                     executionStep + UNREACHABLE_BACKOFF_STEPS
                 } else {
@@ -698,10 +712,26 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                 ) {
                     return
                 }
-                stepState.movePlanning.cancel(unit.unitId)
+                if (targetChanged || !stepState.movePlanning.hasPendingTactical(unit.unitId)) {
+                    stepState.movePlanning.cancel(unit.unitId)
+                }
                 stepState.pendingFlowStart.remove(unit.unitId)
                 val dest = if (bomber) FlightMotion.bomberAttackDestination(unit, enemy.position, map) else enemy.position
-                val approachRange = if (bomber || enemy.definition.building == null) 0.0 else maxOf(0.0, weaponRange - 8.0)
+                val minTile = minOf(map.tileWidth, map.tileHeight).toDouble()
+                val crossBankRange = maxOf(0.0, weaponRange - 8.0)
+                val crossBankFallback = !bomber &&
+                    enemy.definition.building == null &&
+                    weaponRange > minTile &&
+                    enemy.definition.movement.type != MovementType.AIR &&
+                    enemy.definition.movement.type == unit.definition.movement.type &&
+                    isDestinationDisconnected(unit, map, dest) &&
+                    !isOutsideComponentAttackRange(unit, map, dest, crossBankRange)
+                val approachRange = when {
+                    bomber -> 0.0
+                    enemy.definition.building != null -> crossBankRange
+                    crossBankFallback -> crossBankRange
+                    else -> 0.0
+                }
                 steerTacticalApproach(
                     unit = unit,
                     originMoveId = "${task.actionId}:engage",
@@ -1226,17 +1256,36 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
      * passable cell in the same connected terrain component as [unit]. Prevents false backoff when
      * targeting a reachable building whose center tile is blocked by its own footprint.
      */
-    private fun isDestinationDisconnected(
+    private fun corridorHalfWidthOf(unit: MutableUnit): Double = when (val shape = unit.definition.movementCollision) {
+        is MovementCollisionShape.Rectangle -> minOf(shape.length, shape.width) * 0.5
+        is MovementCollisionShape.Circle -> shape.radius
+    }
+
+    /**
+     * O(1) bounding-box range pre-check: returns true when [destination] lies strictly beyond
+     * [attackRange] from the entire bounding box of [unit]'s connected navigable component.
+     */
+    private fun isOutsideComponentAttackRange(
         unit: MutableUnit,
         map: MapDefinition,
         destination: Position,
+        attackRange: Double,
     ): Boolean {
+        if (attackRange <= 0.0) return false
         val terrain = context.planningTerrainFor(unit, map)
         val w = terrain.widthTiles
         val h = terrain.heightTiles
         val uCol = MapBounds.cell(unit.position.x, terrain.tileWidth, w)
         val uRow = MapBounds.cell(unit.position.y, terrain.tileHeight, h)
-        var startComp = terrain.componentId(uCol, uRow, 1)
+        val corridorHalfW = corridorHalfWidthOf(unit)
+        val useTwoByTwo = terrain.usesTwoByTwoForHalfWidth(corridorHalfW)
+        val effRings = terrain.safeStrictRingsForHalfWidth(corridorHalfW)
+        fun compAt(c: Int, r: Int): Int =
+            if (useTwoByTwo) terrain.twoByTwoComponentId(c, r) else terrain.componentId(c, r, effRings)
+
+        var startCol = uCol
+        var startRow = uRow
+        var startComp = compAt(uCol, uRow)
         if (startComp == 0) {
             outer@ for (dy in -2..2) {
                 val nr = uRow + dy
@@ -1244,9 +1293,61 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                 for (dx in -2..2) {
                     val nc = uCol + dx
                     if (nc !in 0 until w) continue
-                    val c = terrain.componentId(nc, nr, 1)
+                    val c = compAt(nc, nr)
                     if (c != 0) {
                         startComp = c
+                        startCol = nc
+                        startRow = nr
+                        break@outer
+                    }
+                }
+            }
+        }
+        if (startComp == 0) return false
+        val padTiles = if (effRings >= 2 || useTwoByTwo) 1 else 0
+        val minDistSq = if (useTwoByTwo) {
+            terrain.twoByTwoBoundsMinDistSq(startCol, startRow, destination, padTiles = padTiles)
+        } else {
+            terrain.componentBoundsMinDistSq(startCol, startRow, effRings, destination, padTiles = padTiles)
+        }
+        return minDistSq != null && minDistSq >= attackRange * attackRange
+    }
+
+    private fun isDestinationDisconnected(
+        unit: MutableUnit,
+        map: MapDefinition,
+        destination: Position,
+        attackRange: Double = 0.0,
+    ): Boolean {
+        if (attackRange > 0.0 && isOutsideComponentAttackRange(unit, map, destination, attackRange)) {
+            return true
+        }
+        val terrain = context.planningTerrainFor(unit, map)
+        val w = terrain.widthTiles
+        val h = terrain.heightTiles
+        val uCol = MapBounds.cell(unit.position.x, terrain.tileWidth, w)
+        val uRow = MapBounds.cell(unit.position.y, terrain.tileHeight, h)
+        val corridorHalfW = corridorHalfWidthOf(unit)
+        val useTwoByTwo = terrain.usesTwoByTwoForHalfWidth(corridorHalfW)
+        val effRings = terrain.safeStrictRingsForHalfWidth(corridorHalfW)
+        fun compAt(c: Int, r: Int): Int =
+            if (useTwoByTwo) terrain.twoByTwoComponentId(c, r) else terrain.componentId(c, r, effRings)
+
+        var startCol = uCol
+        var startRow = uRow
+        var startComp = compAt(uCol, uRow)
+        if (startComp == 0) {
+            outer@ for (dy in -2..2) {
+                val nr = uRow + dy
+                if (nr !in 0 until h) continue
+                for (dx in -2..2) {
+                    val nc = uCol + dx
+                    if (nc !in 0 until w) continue
+                    val c = compAt(nc, nr)
+                    if (c != 0) {
+                        startComp = c
+                        startCol = nc
+                        startRow = nr
                         break@outer
                     }
                 }
@@ -1255,7 +1356,31 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
         if (startComp == 0) return false
         val dCol = MapBounds.cell(destination.x, terrain.tileWidth, w)
         val dRow = MapBounds.cell(destination.y, terrain.tileHeight, h)
-        if (terrain.componentId(dCol, dRow, 1) == startComp) return false
+        val destBlocked = terrain.isBlocked(dCol, dRow)
+        if (!destBlocked) {
+            val startBaseComp = terrain.componentId(startCol, startRow, 1)
+            val destBaseComp = terrain.componentId(dCol, dRow, 1)
+            if (startBaseComp > 0 && destBaseComp > 0 && startBaseComp != destBaseComp) {
+                return true
+            }
+            val destComp = compAt(dCol, dRow)
+            if (destComp == startComp) return false
+            if (destComp > 0) return true
+            val minR = maxOf(0, dRow - 1)
+            val maxR = minOf(h - 1, dRow + 1)
+            val minC = maxOf(0, dCol - 1)
+            val maxC = minOf(w - 1, dCol + 1)
+            for (nr in minR..maxR) {
+                for (nc in minC..maxC) {
+                    if (compAt(nc, nr) == startComp &&
+                        (destBaseComp == 0 || terrain.componentId(nc, nr, 1) == destBaseComp)
+                    ) {
+                        return false
+                    }
+                }
+            }
+            return true
+        }
         val perimeterRadius = 4
         val minRow = maxOf(0, dRow - perimeterRadius)
         val maxRow = minOf(h - 1, dRow + perimeterRadius)
@@ -1263,7 +1388,7 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
         val maxCol = minOf(w - 1, dCol + perimeterRadius)
         for (nr in minRow..maxRow) {
             for (nc in minCol..maxCol) {
-                if (terrain.componentId(nc, nr, 1) == startComp) return false
+                if (compAt(nc, nr) == startComp) return false
             }
         }
         return true

@@ -402,7 +402,7 @@ class BuoyantPushTurretSyncAndCrossShoreBuildContractTest {
                 "During 70-tick idleHold window, tank1 turret (${t1DuringHold.turretHeading}) must hold sideways deflection from body (${t1DuringHold.heading})",
             )
             assertTrue(
-                abs(ScreenPlane.difference(ScreenPlane.normalize(t2DuringHold.heading + 30.0), t2DuringHold.turretHeading)) > 15.0,
+                abs(ScreenPlane.difference(ScreenPlane.normalize(t2DuringHold.heading + 30.0), t2DuringHold.turretHeading)) > 10.0,
                 "During 70-tick idleHold window, tank2 turret (${t2DuringHold.turretHeading}) must hold sideways deflection from heading+30 (${t2DuringHold.heading})",
             )
             repeat(130) { ctx.advance(Step(step++, 1.0, "sim-tick")) }

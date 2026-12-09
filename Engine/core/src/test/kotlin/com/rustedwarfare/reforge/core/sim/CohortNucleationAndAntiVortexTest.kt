@@ -43,9 +43,12 @@ class CohortNucleationAndAntiVortexTest {
         val settledCount: Int,
         val firstNucleationStep: Long,
         val allSettledStep: Long,
+        val allConvergedStep: Long,
+        val relaxWindowTicks: Long,
         val maxCumSweepRad: Double,
         val maxPostSettleDrift: Double,
         val minPairClearance: Double,
+        val finalMinYellowClearance: Double,
         val maxDistFromGoal: Double,
     )
 
@@ -96,17 +99,22 @@ class CohortNucleationAndAntiVortexTest {
 
             var firstNucleationStep = -1L
             var allSettledStep = -1L
+            var allConvergedStep = -1L
+            var zeroMotionStreak = 0
             var minPairClearance = Double.POSITIVE_INFINITY
+            val prevPositions = HashMap<String, Position>(ids.size)
             val settledPose = HashMap<String, Position>(ids.size)
             var maxPostSettleDrift = 0.0
             var lastObs: Observation? = null
-            val radius = tankDef.movementCollision.boundingRadius
-            val totalSteps = maxSettleSteps + holdSteps
+            val radius = tankDef.hardCoreBoundingRadius
+            val hullRadius = tankDef.movementCollision.boundingRadius
+            val totalSteps = maxSettleSteps + 80L + holdSteps
 
             for (step in 0L until totalSteps) {
                 val obs = ctx.advance(Step(step, 1.0, "sim-tick"))
                 lastObs = obs
                 var settledNow = 0
+                var maxStepDisp = 0.0
                 for (u in obs.units) {
                     val d = hypot(u.position.x - goal.x, u.position.y - goal.y)
                     val ang = atan2(u.position.y - goal.y, u.position.x - goal.x)
@@ -119,6 +127,11 @@ class CohortNucleationAndAntiVortexTest {
                         cumSweep[u.unitId] = cumSweep.getValue(u.unitId) + dAng
                     }
                     prevAngle[u.unitId] = ang
+                    val pp = prevPositions.put(u.unitId, u.position)
+                    if (pp != null) {
+                        val disp = hypot(u.position.x - pp.x, u.position.y - pp.y)
+                        if (disp > maxStepDisp) maxStepDisp = disp
+                    }
                     if (u.moveTarget == null && abs(u.speed) <= 1e-4) {
                         settledNow++
                     }
@@ -128,15 +141,28 @@ class CohortNucleationAndAntiVortexTest {
                 }
                 if (allSettledStep < 0L && settledNow == ids.size) {
                     allSettledStep = step
-                    for (u in obs.units) settledPose[u.unitId] = u.position
-                } else if (allSettledStep >= 0L) {
+                }
+                // Two-stage settling contract (ENG-P027-012):
+                // Stage 1: bounded post-arrival yellow-hull elastic relaxation window;
+                // Stage 2: once all units reach 2 consecutive zero-motion steps, strict zero drift for >= holdSteps.
+                if (allSettledStep >= 0L && allConvergedStep < 0L) {
+                    if (settledNow == ids.size && maxStepDisp <= 1e-6) {
+                        zeroMotionStreak++
+                        if (zeroMotionStreak >= 2) {
+                            allConvergedStep = step
+                            for (u in obs.units) settledPose[u.unitId] = u.position
+                        }
+                    } else {
+                        zeroMotionStreak = 0
+                    }
+                } else if (allConvergedStep >= 0L) {
                     for (u in obs.units) {
                         val sp = settledPose[u.unitId] ?: continue
                         val drift = hypot(u.position.x - sp.x, u.position.y - sp.y)
                         if (drift > maxPostSettleDrift) maxPostSettleDrift = drift
                     }
                 }
-                if (step % 5L == 0L || allSettledStep == step) {
+                if (step % 5L == 0L || allSettledStep == step || allConvergedStep == step) {
                     for (i in obs.units.indices) {
                         for (j in i + 1 until obs.units.size) {
                             val gap = hypot(
@@ -147,7 +173,7 @@ class CohortNucleationAndAntiVortexTest {
                         }
                     }
                 }
-                if (allSettledStep >= 0L && step >= allSettledStep + holdSteps) {
+                if (allConvergedStep >= 0L && step >= allConvergedStep + holdSteps) {
                     break
                 }
             }
@@ -155,14 +181,30 @@ class CohortNucleationAndAntiVortexTest {
             val finalSettled = finalUnits.count { it.moveTarget == null && abs(it.speed) <= 1e-4 }
             val maxDist = finalUnits.maxOf { hypot(it.position.x - goal.x, it.position.y - goal.y) }
             val maxSweep = cumSweep.values.maxOf { abs(it) }
+            var finalMinYellow = Double.POSITIVE_INFINITY
+            for (i in finalUnits.indices) {
+                for (j in i + 1 until finalUnits.size) {
+                    val gap = hypot(
+                        finalUnits[i].position.x - finalUnits[j].position.x,
+                        finalUnits[i].position.y - finalUnits[j].position.y,
+                    ) - 2.0 * hullRadius
+                    if (gap < finalMinYellow) finalMinYellow = gap
+                }
+            }
+            val relaxTicks = if (allSettledStep >= 0L && allConvergedStep >= allSettledStep) {
+                allConvergedStep - allSettledStep
+            } else -1L
             return ConvergenceMetrics(
                 total = ids.size,
                 settledCount = finalSettled,
                 firstNucleationStep = firstNucleationStep,
                 allSettledStep = allSettledStep,
+                allConvergedStep = allConvergedStep,
+                relaxWindowTicks = relaxTicks,
                 maxCumSweepRad = maxSweep,
                 maxPostSettleDrift = maxPostSettleDrift,
                 minPairClearance = minPairClearance,
+                finalMinYellowClearance = finalMinYellow,
                 maxDistFromGoal = maxDist,
             )
         } finally {
@@ -215,7 +257,9 @@ class CohortNucleationAndAntiVortexTest {
         assertTrue(m.firstNucleationStep in 1L..450L, "First lead tank must nucleate on arrival wave: $m")
         assertTrue(m.allSettledStep in 1L..900L, "All 19 tanks must settle quickly without orbiting: $m")
         assertTrue(m.maxCumSweepRad < PI * 1.2, "Zero full-orbit vortex allowed (maxCumSweepRad=${m.maxCumSweepRad}): $m")
-        assertTrue(m.maxPostSettleDrift <= 0.05, "Settled formation must remain stationary for >= 600 steps: $m")
+        assertTrue(m.relaxWindowTicks in 0L..120L, "Post-arrival yellow-hull relaxation must converge within finite window: $m")
+        assertTrue(m.finalMinYellowClearance >= -0.60, "Open-ground yellow-hull overlap must relax cleanly: $m")
+        assertEquals(0.0, m.maxPostSettleDrift, 1e-9, "Converged formation must remain strictly stationary for >= 600 steps: $m")
         assertTrue(m.minPairClearance >= -0.05, "Zero hard overlap allowed: $m")
     }
 
@@ -263,7 +307,9 @@ class CohortNucleationAndAntiVortexTest {
         assertTrue(m.firstNucleationStep in 1L..80L, "Lead tank inside basin must nucleate almost immediately: $m")
         assertTrue(m.allSettledStep in 1L..650L, "All 19 basin tanks must settle rapidly: $m")
         assertTrue(m.maxCumSweepRad < PI * 1.2, "Zero full-orbit vortex allowed (maxCumSweepRad=${m.maxCumSweepRad}): $m")
-        assertTrue(m.maxPostSettleDrift <= 0.05, "Settled formation must remain stationary for >= 600 steps: $m")
+        assertTrue(m.relaxWindowTicks in 0L..120L, "Post-arrival yellow-hull relaxation must converge within finite window: $m")
+        assertTrue(m.finalMinYellowClearance >= -0.60, "Open-ground yellow-hull overlap must relax cleanly: $m")
+        assertEquals(0.0, m.maxPostSettleDrift, 1e-9, "Converged formation must remain strictly stationary for >= 600 steps: $m")
         assertTrue(m.minPairClearance >= -0.05, "Zero hard overlap allowed: $m")
     }
 
@@ -292,7 +338,9 @@ class CohortNucleationAndAntiVortexTest {
         assertTrue(m.firstNucleationStep in 1L..250L, "First nucleation must occur on arrival wave: $m")
         assertTrue(m.allSettledStep in 1L..650L, "All 24 tanks must settle promptly without vortex: $m")
         assertTrue(m.maxCumSweepRad < PI * 1.0, "Zero orbiting sweep in head-on convergence (maxCumSweepRad=${m.maxCumSweepRad}): $m")
-        assertTrue(m.maxPostSettleDrift <= 0.05, "Settled formation must remain stationary for >= 600 steps: $m")
+        assertTrue(m.relaxWindowTicks in 0L..120L, "Post-arrival yellow-hull relaxation must converge within finite window: $m")
+        assertTrue(m.finalMinYellowClearance >= -0.60, "Open-ground yellow-hull overlap must relax cleanly: $m")
+        assertEquals(0.0, m.maxPostSettleDrift, 1e-9, "Converged formation must remain strictly stationary for >= 600 steps: $m")
         assertTrue(m.minPairClearance >= -0.05, "Zero hard overlap allowed: $m")
     }
 
@@ -332,7 +380,9 @@ class CohortNucleationAndAntiVortexTest {
         assertTrue(m.firstNucleationStep in 1L..350L, "First nucleation must happen on initial wave: $m")
         assertTrue(m.allSettledStep in 1L..950L, "All 40 tanks must settle promptly: $m")
         assertTrue(m.maxCumSweepRad < PI * 1.5, "Zero full-orbit vortex in 4-way convergence (maxCumSweepRad=${m.maxCumSweepRad}): $m")
-        assertTrue(m.maxPostSettleDrift <= 0.05, "Settled formation must hold stationary >= 600 steps: $m")
+        assertTrue(m.relaxWindowTicks in 0L..120L, "Post-arrival yellow-hull relaxation must converge within finite window: $m")
+        assertTrue(m.finalMinYellowClearance >= -0.60, "Open-ground yellow-hull overlap must relax cleanly: $m")
+        assertEquals(0.0, m.maxPostSettleDrift, 1e-9, "Converged formation must hold strictly stationary >= 600 steps: $m")
         assertTrue(m.minPairClearance >= -0.05, "Zero hard overlap allowed: $m")
     }
 
@@ -365,7 +415,9 @@ class CohortNucleationAndAntiVortexTest {
         assertTrue(m.firstNucleationStep in 1L..320L, "First concentric wave must nucleate immediately: $m")
         assertTrue(m.allSettledStep in 1L..1050L, "All 50 tanks must finish settling promptly: $m")
         assertTrue(m.maxCumSweepRad < PI * 1.5, "Zero full-orbit vortex on concentric open-50 (maxCumSweepRad=${m.maxCumSweepRad}): $m")
-        assertTrue(m.maxPostSettleDrift <= 0.05, "Settled formation must hold stationary >= 600 steps: $m")
+        assertTrue(m.relaxWindowTicks in 0L..120L, "Post-arrival yellow-hull relaxation must converge within finite window: $m")
+        assertTrue(m.finalMinYellowClearance >= -0.60, "Open-ground yellow-hull overlap must relax cleanly: $m")
+        assertEquals(0.0, m.maxPostSettleDrift, 1e-9, "Converged formation must hold strictly stationary >= 600 steps: $m")
         assertTrue(m.minPairClearance >= -0.05, "Zero hard overlap allowed: $m")
     }
 
@@ -402,7 +454,9 @@ class CohortNucleationAndAntiVortexTest {
         assertTrue(m.firstNucleationStep in 1L..90L, "Lead tank must nucleate promptly without orbiting: $m")
         assertTrue(m.allSettledStep in 1L..450L, "All 16 tanks must settle rapidly: $m")
         assertTrue(m.maxCumSweepRad < PI * 1.0, "Tangential orbit must damp out in < half-turn (maxCumSweepRad=${m.maxCumSweepRad}): $m")
-        assertTrue(m.maxPostSettleDrift <= 0.05, "Settled formation must hold stationary >= 600 steps: $m")
+        assertTrue(m.relaxWindowTicks in 0L..120L, "Post-arrival yellow-hull relaxation must converge within finite window: $m")
+        assertTrue(m.finalMinYellowClearance >= -0.60, "Open-ground yellow-hull overlap must relax cleanly: $m")
+        assertEquals(0.0, m.maxPostSettleDrift, 1e-9, "Converged formation must hold strictly stationary >= 600 steps: $m")
         assertTrue(m.minPairClearance >= -0.05, "Zero hard overlap allowed: $m")
     }
 }

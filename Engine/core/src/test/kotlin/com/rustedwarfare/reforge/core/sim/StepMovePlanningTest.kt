@@ -220,7 +220,7 @@ class StepMovePlanningTest {
             val base = shipScene(map)
             val old = base.unitDefinitions.getValue("water-test")
             val ship = UnitDefinition(old.id, old.className, old.radius, old.displayRadius, old.totalFrames,
-                old.imagePath, old.imageScale, old.movement.copy(moveAccelerationSpeed = 1.0, moveDecelerationSpeed = 1.0),
+                old.imagePath, old.imageScale, old.movement.copy(moveAccelerationSpeed = 1.0, moveDecelerationSpeed = 1.0, strictExteriorWall = true),
                 emptySet(), mass = 3000.0)
             val a = base.units.first { it.unitId == "a" }.position
             val scene = base.copy(unitDefinitions = mapOf(ship.id to ship), units = base.units +

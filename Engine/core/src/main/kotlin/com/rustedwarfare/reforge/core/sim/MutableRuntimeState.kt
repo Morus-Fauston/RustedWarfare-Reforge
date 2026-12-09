@@ -417,6 +417,15 @@ internal data class MutableUnit(
         return cur
     }
 
+    /** COW-isolated origin scrubber for fog-safe forward-search clones (`ENG-P027-008`). */
+    internal fun clearOriginsForFork(clearProduction: Boolean, clearScout: Boolean) {
+        val cur = specialRuntime ?: return
+        if ((!clearProduction || cur.productionOrigin == null) && (!clearScout || cur.scoutOrigin == null)) return
+        val owned = ensureSpecial()
+        if (clearProduction) owned.productionOrigin = null
+        if (clearScout) owned.scoutOrigin = null
+    }
+
     /** Returns an epoch-isolated mutable [MutablePointDefense] for in-place energy/exhaustion writes. */
     internal fun ensureMutablePointDefense(): MutablePointDefense? {
         if (specialRuntime?.pointDefense == null) return null
@@ -449,6 +458,7 @@ internal data class MutableUnit(
         builderRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
         attachmentRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
         specialRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
+        nav.markShared()
         val isAlive = alive
         val clonedCombat = if (isAlive) combat?.copy() else combat
         val clonedNamed = if (isAlive) {
