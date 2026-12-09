@@ -28,29 +28,52 @@ class UiP008007StorefrontAndVersionSyncGuardTest {
         error("Could not locate repository root from ${Path.of("").toAbsolutePath()}")
     }
 
-    @Test
-    fun `root LICENSE and NOTICE match Apache-2_0 and personal copyright contract`() {
-        val root = findRepoRoot()
-        val licenseFile = root.resolve("LICENSE")
-        val noticeFile = root.resolve("NOTICE")
-        assertTrue(Files.isRegularFile(licenseFile), "Missing root LICENSE file")
-        assertTrue(Files.isRegularFile(noticeFile), "Missing root NOTICE file")
+    private fun readNormalizedUtf8(file: Path): String =
+        normalizeLineEndings(Files.readString(file, StandardCharsets.UTF_8))
 
-        val licenseText = Files.readString(licenseFile, StandardCharsets.UTF_8)
-        assertTrue("Apache License" in licenseText, "LICENSE must declare Apache License")
-        assertTrue("Version 2.0, January 2004" in licenseText, "LICENSE must declare Version 2.0, January 2004")
-        assertTrue("END OF TERMS AND CONDITIONS" in licenseText, "LICENSE must include full Sections 1-9")
-        assertFalse("[yyyy]" in licenseText, "LICENSE must not retain unfilled [yyyy] placeholder")
-        assertFalse("[name of copyright owner]" in licenseText, "LICENSE must not retain unfilled copyright placeholder")
+    private fun normalizeLineEndings(raw: String): String =
+        raw.replace("\r\n", "\n").replace('\r', '\n')
 
-        val noticeText = Files.readString(noticeFile, StandardCharsets.UTF_8)
+    private fun assertValidNoticeContent(rawNoticeText: String) {
+        val noticeText = normalizeLineEndings(rawNoticeText)
         assertTrue("Copyright 2026 Fauston Morus" in noticeText, "NOTICE must declare personal Copyright 2026 Fauston Morus")
         assertTrue("Apache License, Version 2.0" in noticeText, "NOTICE must reference Apache License, Version 2.0")
         assertTrue("not\naffiliated" in noticeText || "not affiliated" in noticeText, "NOTICE must include non-affiliation notice")
     }
 
     @Test
-    fun `gradle build version, README header, and ReforgeVersion stay strictly synchronized`() {
+    fun `root gitattributes, LICENSE, and NOTICE match cross-platform line-ending and Apache-2_0 contract`() {
+        val root = findRepoRoot()
+        val gitattributesFile = root.resolve(".gitattributes")
+        val licenseFile = root.resolve("LICENSE")
+        val noticeFile = root.resolve("NOTICE")
+        assertTrue(Files.isRegularFile(gitattributesFile), "Missing root .gitattributes file")
+        assertTrue(Files.isRegularFile(licenseFile), "Missing root LICENSE file")
+        assertTrue(Files.isRegularFile(noticeFile), "Missing root NOTICE file")
+
+        val gitattributesText = readNormalizedUtf8(gitattributesFile)
+        assertTrue("* text=auto eol=lf" in gitattributesText, ".gitattributes must default text files to LF")
+        assertTrue("*.bat text eol=crlf" in gitattributesText, ".gitattributes must preserve CRLF for .bat")
+        assertTrue("*.cmd text eol=crlf" in gitattributesText, ".gitattributes must preserve CRLF for .cmd")
+        assertTrue("*.png binary" in gitattributesText && "*.wav binary" in gitattributesText, ".gitattributes must mark binary assets")
+
+        val licenseText = readNormalizedUtf8(licenseFile)
+        assertTrue("Apache License" in licenseText, "LICENSE must declare Apache License")
+        assertTrue("Version 2.0, January 2004" in licenseText, "LICENSE must declare Version 2.0, January 2004")
+        assertTrue("END OF TERMS AND CONDITIONS" in licenseText, "LICENSE must include full Sections 1-9")
+        assertFalse("[yyyy]" in licenseText, "LICENSE must not retain unfilled [yyyy] placeholder")
+        assertFalse("[name of copyright owner]" in licenseText, "LICENSE must not retain unfilled copyright placeholder")
+
+        val rawNotice = Files.readString(noticeFile, StandardCharsets.UTF_8)
+        assertValidNoticeContent(rawNotice)
+        // Explicitly verify Windows core.autocrlf=true (\r\n) checkout compatibility
+        val simulatedCrlfNotice = normalizeLineEndings(rawNotice).replace("\n", "\r\n")
+        assertTrue("\r\n" in simulatedCrlfNotice)
+        assertValidNoticeContent(simulatedCrlfNotice)
+    }
+
+    @Test
+    fun `gradle build version, README header, CITATION_cff, and ReforgeVersion stay strictly synchronized`() {
         val root = findRepoRoot()
         val expectedDisplayVersion = ReforgeVersion.DISPLAY_VERSION
         val expectedGradleVersion = expectedDisplayVersion.removePrefix("v")
@@ -61,16 +84,15 @@ class UiP008007StorefrontAndVersionSyncGuardTest {
 
         val engineBuildFile = root.resolve("Engine/build.gradle.kts")
         assertTrue(Files.isRegularFile(engineBuildFile), "Missing Engine/build.gradle.kts")
-        val buildLines = Files.readAllLines(engineBuildFile, StandardCharsets.UTF_8)
+        val buildLines = readNormalizedUtf8(engineBuildFile).lines()
         assertTrue(buildLines.size >= 12, "Engine/build.gradle.kts unexpectedly short")
         val line12 = buildLines[11].trim()
         assertFalse("0.1.0-SNAPSHOT" in line12, "Engine/build.gradle.kts line 12 must not hardcode 0.1.0-SNAPSHOT")
         assertTrue(line12.startsWith("version = "), "Engine/build.gradle.kts line 12 must define version = ...")
         assertTrue("ReforgeVersion.kt" in line12, "Engine/build.gradle.kts line 12 must read ReforgeVersion.kt")
 
-        val versionSource = Files.readString(
+        val versionSource = readNormalizedUtf8(
             root.resolve("Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/ReforgeVersion.kt"),
-            StandardCharsets.UTF_8,
         )
         val parsedGradleVersion = Regex("""DISPLAY_VERSION\s*:\s*String\s*=\s*"v?([^"]+)"""")
             .find(versionSource)
@@ -82,7 +104,7 @@ class UiP008007StorefrontAndVersionSyncGuardTest {
             "Engine/build.gradle.kts regex extraction must match ReforgeVersion.DISPLAY_VERSION without leading 'v'",
         )
 
-        val readmeText = Files.readString(root.resolve("README.md"), StandardCharsets.UTF_8)
+        val readmeText = readNormalizedUtf8(root.resolve("README.md"))
         val readmeHeaderVersion = Regex("""\(`(v\d+\.\d+\.\d+)`\s*·\s*`1\.0 RC`""").find(readmeText)?.groupValues?.get(1)
         assertNotNull(readmeHeaderVersion, "README.md header must declare version label (`vX.Y.Z` · `1.0 RC`)")
         assertEquals(
@@ -90,15 +112,59 @@ class UiP008007StorefrontAndVersionSyncGuardTest {
             readmeHeaderVersion,
             "README.md header version ($readmeHeaderVersion) drifted from ReforgeVersion.DISPLAY_VERSION ($expectedDisplayVersion)",
         )
+        val readmeBibtexVersion = Regex("""version\s*=\s*\{([^}]+)\}""").find(readmeText)?.groupValues?.get(1)?.trim()
+        assertEquals(
+            expectedGradleVersion,
+            readmeBibtexVersion,
+            "README.md BibTeX version ($readmeBibtexVersion) drifted from ReforgeVersion ($expectedGradleVersion)",
+        )
         assertTrue("Apache-2.0" in readmeText && "LICENSE" in readmeText && "NOTICE" in readmeText)
         assertTrue("THIRD_PARTY_AUDIO.md" in readmeText)
         assertTrue("excluded from this repository's Apache-2.0 license" in readmeText)
+
+        val citationFile = root.resolve("CITATION.cff")
+        assertTrue(Files.isRegularFile(citationFile), "Missing root CITATION.cff file")
+        val citationText = readNormalizedUtf8(citationFile)
+        assertTrue(
+            Regex("""(?m)^cff-version:\s*1\.2\.0\s*$""").containsMatchIn(citationText),
+            "CITATION.cff must declare cff-version: 1.2.0",
+        )
+        val citationVersion = Regex("""(?m)^version:\s*"?([^"\n]+)"?\s*$""").find(citationText)?.groupValues?.get(1)?.trim()
+        assertEquals(
+            expectedGradleVersion,
+            citationVersion,
+            "CITATION.cff version ($citationVersion) drifted from ReforgeVersion.DISPLAY_VERSION ($expectedGradleVersion)",
+        )
+        assertTrue(
+            Regex("""(?m)^\s*-\s*family-names:\s*"Sun"\s*$""").containsMatchIn(citationText),
+            "CITATION.cff must declare verified author family-names: \"Sun\"",
+        )
+        assertTrue(
+            Regex("""(?m)^\s*given-names:\s*"Sijie"\s*$""").containsMatchIn(citationText),
+            "CITATION.cff must declare verified author given-names: \"Sijie\"",
+        )
+        assertTrue(
+            Regex("""(?m)^\s*alias:\s*"Fauston Morus"\s*$""").containsMatchIn(citationText),
+            "CITATION.cff must preserve software copyright alias \"Fauston Morus\"",
+        )
+        assertTrue(
+            "https://orcid.org/0009-0005-4950-8125" in citationText,
+            "CITATION.cff must declare verified ORCID https://orcid.org/0009-0005-4950-8125",
+        )
+        assertTrue(
+            "Nanjing Forestry University" in citationText,
+            "CITATION.cff must declare verified affiliation Nanjing Forestry University",
+        )
+        assertFalse(
+            "@" in citationText,
+            "CITATION.cff must not contain any '@' email character",
+        )
     }
 
     @Test
     fun `root AGENTS_md documents private directory boundaries while preserving internal workflow links`() {
         val root = findRepoRoot()
-        val agentsText = Files.readString(root.resolve("AGENTS.md"), StandardCharsets.UTF_8)
+        val agentsText = readNormalizedUtf8(root.resolve("AGENTS.md"))
         val topHeaderWindow = agentsText.lines().take(12).joinToString("\n")
         assertTrue("Docs/" in topHeaderWindow, "AGENTS.md top notice must mention Docs/")
         assertTrue(".scratch/" in topHeaderWindow, "AGENTS.md top notice must mention .scratch/")

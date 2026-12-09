@@ -1,3 +1,17 @@
+v0.9.12 (2026-12-10 02:25)
+  新增: 落地根 .gitattributes 跨平台换行符规范与 CITATION.cff 学术署名及版本单源守卫
+  - 新增根 .gitattributes 统一文本源码 LF 行尾、保留批处理脚本 CRLF 并声明二进制资产，消除 Windows core.autocrlf=true 检出行尾漂移
+  - 按 CFF 1.2.0 更新 CITATION.cff 与 README.md 学术引用署名及 ORCID，并在门面守卫单测补齐行尾归一化与版本号单源同步校验
+  修复: 加固 Windows 便携包 --smoke-test 主菜单路由跳转
+  - 在 package_portable_windows.py 支持自动消解首次触控引导弹窗并以 1.0s 节流重试点击遭遇战入口直至大厅就绪
+  调整: 实装 <= 16.5 GiB 双因子物理内存硬钳制并补录公开源码快照闭包
+  - 在 host_memory_limits.py 与 Engine/SimulationTest 双根 Gradle（含 :Engine:research）落地基于总内存与可用内存的驻留测试 JVM 硬上限及单因子覆盖传感器隔离，保持高内存主机满速不变
+  - 将 Engine/research 与 Decompile/tools 公开打包、图标及音效构建脚本纳入 public_check.py 公开源码快照追踪，并刷新 README.md 并发保护说明
+  技术: 同步版本至 v0.9.12 并完成静态与单元回归
+  - 同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.12，通过全 5 模块 detekt、门面与科研模块单测及全部 Python 工具链单测
+
+====
+
 v0.9.11 (2026-12-10 00:14)
   功能与内容: 落地无状态全时常驻黄圈双向对称软推挤、外圈先退排序与驻停开火射程圆弧钳制
   - 新增 PostArrivalSoftHullRelaxation，对无位移油门的非空中可动单位常驻开启双向对称黄圈阻尼推开（含同阵营慢速在途队友只读排斥源），按外圈先退确定性序落盘并受硬地形扫掠、刚核裁剪与局部势能单调下降保护，零状态机计时器即可有限收敛且零无限微抖动

@@ -779,8 +779,20 @@ class PublicSelectionTest(unittest.TestCase):
         py_names = python_source_closure(REPO)
         self.assertTrue(py_names.issubset(names))
         for p in names:
-            if p.startswith(('SimulationTest/ci/', 'SimulationTest/tools/', 'Decompile/tools/')) and p.endswith('.py'):
+            if p.startswith(('SimulationTest/ci/', 'SimulationTest/tools/', 'Decompile/tools/', 'Engine/research/python/')) and p.endswith('.py'):
                 self.assertIn(p, py_names)
+        # Verify :Engine:research and all 8 packaging/icon/audio build scripts & unit tests are tracked
+        self.assertIn('Engine/research/build.gradle.kts', names)
+        self.assertTrue(any(p.startswith('Engine/research/src/') for p in names))
+        self.assertIn('Engine/research/python/tests/test_rwre_client.py', py_names)
+        for dec_script in (
+            'package_portable_windows.py', 'test_package_portable_windows.py',
+            'package_android_apk.py', 'test_package_android_apk.py',
+            'build_app_icons.py', 'test_build_app_icons.py',
+            'build_cc0_sfx.py', 'test_build_cc0_sfx.py',
+        ):
+            self.assertIn('Decompile/tools/' + dec_script, names)
+            self.assertIn('Decompile/tools/' + dec_script, py_names)
 
     def test_portable_corner_and_failure_preservation_mechanisms_are_not_left_out(self):
         from contextlib import redirect_stdout

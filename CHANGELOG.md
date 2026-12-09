@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.9.12 (2026-12-10 02:25)
+
+### 新增
+
+- **跨平台换行符规范 `.gitattributes` 与学术引用单源守卫**：
+  - 在仓库根目录新增 `.gitattributes`，统一文本源码检出行尾为 `LF`、保留 Windows 批处理脚本（`*.bat` / `*.cmd`）为 `CRLF` 并显式声明图像、音频、字体与归档二进制资产，避免 Windows `core.autocrlf=true` 检出引发门面文本与矢量图标哈希漂移；
+  - 按 CFF 1.2.0 规范更新根 `CITATION.cff` 与 `README.md` 学术引用署名信息（含认证 ORCID 与机构署名，零个人邮箱暴露），并在 `UiP008007StorefrontAndVersionSyncGuardTest` 补齐 `\r\n` 行尾归一化及 `CITATION.cff` / `README.md` 版本号与 `ReforgeVersion.DISPLAY_VERSION` 的单源防漂移校验。
+
+### 修复
+
+- **Windows 便携包 `--smoke-test` 主菜单路由加固**：
+  - 在 `Decompile/tools/package_portable_windows.py` 抽离 `advance_main_menu_to_skirmish_lobby`，支持在触控/二合一设备上自动消解首次触控引导弹窗，并以 `1.0s` 节流重试点击 `skirmish-setup` 直至进入遭遇战大厅出现 `start-match`，消除舞台重排吞点引发的等待超时。
+
+### 调整
+
+- **`<= 16.5 GiB` 主机双因子物理内存硬钳制与公开源码快照补录**：
+  - 在 `SimulationTest/tools/host_memory_limits.py` 与 `Engine` / `SimulationTest` 双根 Gradle 构建配置（含 `:Engine:research`）统一将低内存自动回退阈值校准至 `16.5 GiB`，并施加基于总物理内存与实时可用物理内存的双因子驻留测试 JVM 硬上限（`<= 16.5 GiB` 主机强制单并发测试任务与 `<= 3` 构建 Worker，单设合成总内存覆盖时自动隔离宿主实时可用内存传感器，支持 `-Preforge.allow.memory.overcommit=true` 显式放开，`>= 31 GiB` 工作站保持满速不变），同步更新 `README.md` 并发保护说明；
+  - 在 `SimulationTest/ci/public_check.py` 将 `Engine/research`（源码、Python 客户端与构建脚本）以及 `Decompile/tools` 下 8 个公开打包、应用图标与音效构建脚本及单测纳入公开源码快照闭包追踪。
+
+### 技术
+
+- **版本同步与回归验证**：同步 `ReforgeVersion`、`ResearchStateHash`、`CITATION.cff`、`README.md` 及版本断言单测至 `v0.9.12`；通过全 5 模块 `detekt` 静态检查、客户端门面单源守卫与 `:Engine:research` 单元测试，以及构建工具与公测选择 Python 单元测试。
+
+---
+
 ## v0.9.11 (2026-12-10 00:14)
 
 ### 功能与内容

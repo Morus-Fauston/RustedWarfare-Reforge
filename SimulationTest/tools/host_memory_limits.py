@@ -17,13 +17,13 @@ import threading
 MAX_LOCAL_TEST_JVMS = 8
 LOW_MEMORY_THRESHOLD_GIB = 18.0
 HIGH_MEMORY_THRESHOLD_GIB = 28.0
-AUTO_ECO_TOTAL_MEMORY_GIB = 16.0
+AUTO_ECO_TOTAL_MEMORY_GIB = 16.5
 AUTO_ECO_AVAIL_MEMORY_GIB = 8.0
 THROTTLE_DOWN_AVAIL_MEMORY_GIB = 4.0
 THROTTLE_DOWN_MEMORY_LOAD_PERCENT = 88
 THROTTLE_UP_AVAIL_MEMORY_GIB = 10.0
 
-_MODULE_FORK_PRIORITY = ('core', 'client', 'tools')
+_MODULE_FORK_PRIORITY = ('core', 'client', 'research', 'tools')
 
 INTENSITY_MODES = ('eco', 'balanced', 'full', 'auto')
 INTENSITY_PROFILES = {
@@ -185,6 +185,11 @@ def detect_memory_status():
 
     if total_override is not None:
         total_gib = total_override
+        if avail_override is None:
+            # Isolate synthetic total-RAM overrides from the live host's fluctuating free-RAM sensor.
+            avail_gib = None
+            if load_override is None:
+                load_pct = None
     if avail_override is not None:
         avail_gib = avail_override
     if load_override is not None:
@@ -265,6 +270,25 @@ def detect_power_status():
     return dict(onBattery=on_battery, powerSaver=bool(power_saver))
 
 
+def allow_memory_overcommit(overcommit=None):
+    """Return True only when explicit memory overcommit opt-in is active."""
+    if overcommit is not None:
+        return bool(overcommit)
+    return _parse_bool_env('REFORGE_ALLOW_MEMORY_OVERCOMMIT') is True
+
+
+def compute_hard_max_resident_jvms(total_gib, avail_gib):
+    """Dual-factor physical RAM clamp: clamp(min(floor((total-8)/1.25), floor((avail-2)/1.15)), 1, 8)."""
+    caps = []
+    if total_gib is not None:
+        caps.append(math.floor((float(total_gib) - 8.0) / 1.25))
+    if avail_gib is not None:
+        caps.append(math.floor((float(avail_gib) - 2.0) / 1.15))
+    if not caps:
+        return MAX_LOCAL_TEST_JVMS
+    return max(1, min(MAX_LOCAL_TEST_JVMS, min(caps)))
+
+
 def resolve_test_intensity(
     requested=None,
     *,
@@ -274,15 +298,26 @@ def resolve_test_intensity(
     memory_load_percent=None,
     on_battery=None,
     power_saver=None,
+    allow_overcommit=None,
 ):
     """Resolve effective test intensity profile from CLI/env and live host sensors."""
     is_cloud = (os.environ.get('GITHUB_ACTIONS') == 'true') if cloud is None else bool(cloud)
     req_mode = normalize_test_intensity(requested)
+    overcommit = allow_memory_overcommit(allow_overcommit)
 
-    need_mem = (memory_gib is None) or (avail_memory_gib is None) or (memory_load_percent is None)
+    synthetic_total_only = (
+        memory_gib is not None
+        and avail_memory_gib is None
+        and _parse_float_env('REFORGE_HOST_AVAIL_MEMORY_GIB', allow_zero=True) is None
+    )
+    need_mem = (memory_gib is None) or (not synthetic_total_only and (avail_memory_gib is None or memory_load_percent is None))
     mem_status = detect_memory_status() if need_mem else {}
     total_mem = round(float(memory_gib), 2) if memory_gib is not None else mem_status.get('totalGiB')
-    avail_mem = round(float(avail_memory_gib), 2) if avail_memory_gib is not None else mem_status.get('availGiB')
+    avail_mem = (
+        round(float(avail_memory_gib), 2)
+        if avail_memory_gib is not None
+        else (None if synthetic_total_only else mem_status.get('availGiB'))
+    )
     mem_load = int(memory_load_percent) if memory_load_percent is not None else mem_status.get('memoryLoadPercent')
 
     need_power = (on_battery is None) or (power_saver is None)
@@ -314,10 +349,23 @@ def resolve_test_intensity(
             reason = 'ac-default-balanced'
 
     spec = dict(INTENSITY_PROFILES[effective])
-    if effective == 'eco' and total_mem is not None and total_mem <= 12.0:
-        spec['maxTestForks'] = min(spec['maxTestForks'], 1)
-        spec['maxBuildWorkers'] = min(spec['maxBuildWorkers'], 2)
-        spec['maxTestWorkers'] = min(spec['maxTestWorkers'], 2)
+    hard_max_jvms = (
+        MAX_LOCAL_TEST_JVMS
+        if (is_cloud or overcommit)
+        else compute_hard_max_resident_jvms(total_mem, avail_mem)
+    )
+    if not is_cloud and not overcommit:
+        spec['maxResidentJvms'] = min(spec['maxResidentJvms'], hard_max_jvms)
+        spec['maxTestForks'] = min(spec['maxTestForks'], hard_max_jvms)
+        if total_mem is not None and total_mem <= AUTO_ECO_TOTAL_MEMORY_GIB:
+            spec['maxConcurrentTestTasks'] = 1
+            per_mod_cap = 1 if (total_mem <= 12.0 or (avail_mem is not None and avail_mem < 9.0)) else 2
+            worker_cap = 2 if total_mem <= 12.0 else 3
+            spec['maxTestForks'] = min(spec['maxTestForks'], per_mod_cap)
+            spec['maxResidentJvms'] = min(spec['maxResidentJvms'], 2, hard_max_jvms)
+            spec['maxBuildWorkers'] = min(spec['maxBuildWorkers'], worker_cap)
+            spec['maxTestWorkers'] = min(spec['maxTestWorkers'], worker_cap)
+            spec['maxScenarioWorkers'] = min(spec['maxScenarioWorkers'], 2)
 
     return dict(
         requested=req_mode,
@@ -329,6 +377,8 @@ def resolve_test_intensity(
         memoryLoadPercent=mem_load,
         onBattery=battery,
         powerSaver=saver,
+        allowMemoryOvercommit=overcommit,
+        hardMaxResidentJvms=hard_max_jvms,
         **spec,
     )
 
@@ -362,6 +412,7 @@ def memory_concurrency_limits(
     memory_load_percent=None,
     on_battery=None,
     power_saver=None,
+    allow_overcommit=None,
 ):
     """Map host sensors and requested intensity to safe JVM/worker caps keeping net memory <= 9.5 GB."""
     return resolve_test_intensity(
@@ -372,6 +423,7 @@ def memory_concurrency_limits(
         memory_load_percent=memory_load_percent,
         on_battery=on_battery,
         power_saver=power_saver,
+        allow_overcommit=allow_overcommit,
     )
 
 

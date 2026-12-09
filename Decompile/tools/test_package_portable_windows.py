@@ -261,6 +261,81 @@ class PackagePortableWindowsTest(unittest.TestCase):
             pkg._remove_tree_force(dst)
             self.assertFalse(dst.exists())
 
+    def test_advance_main_menu_dismisses_touch_onboarding_and_retries_skirmish_with_throttle(self) -> None:
+        now = [0.0]
+        sent_actions: list[dict[str, object]] = []
+        phase = ["onboarding"]
+        skirmish_clicks = [0]
+
+        def fake_clock() -> float:
+            return now[0]
+
+        def fake_sleep(dt: float) -> None:
+            now[0] += dt
+
+        def fake_send(payload: dict[str, object]) -> dict[str, object]:
+            sent_actions.append(dict(payload))
+            if payload["action"] == "click":
+                if int(payload["x"]) == 410:
+                    phase[0] = "main_menu"
+                elif int(payload["x"]) == 640:
+                    skirmish_clicks[0] += 1
+                    # First click simulated as swallowed by stage relayout; second click enters lobby
+                    if skirmish_clicks[0] >= 2:
+                        phase[0] = "lobby"
+                return {"ok": True}
+            if phase[0] == "onboarding":
+                return {
+                    "generation": 1,
+                    "visualBusy": False,
+                    "canStart": False,
+                    "uiButtons": {
+                        "touch-onboarding-modern": {"x": 410, "y": 520},
+                        "touch-onboarding-classic": {"x": 860, "y": 520},
+                    },
+                }
+            if phase[0] == "main_menu":
+                return {
+                    "generation": 2,
+                    "visualBusy": False,
+                    "canStart": False,
+                    "uiButtons": {"skirmish-setup": {"x": 640, "y": 360}},
+                }
+            return {
+                "generation": 3,
+                "visualBusy": False,
+                "canStart": True,
+                "uiButtons": {"start-match": {"x": 1520, "y": 940}},
+            }
+
+        gen, start_btn = pkg.advance_main_menu_to_skirmish_lobby(
+            fake_send,
+            timeout_sec=10.0,
+            retry_interval_sec=1.0,
+            poll_interval_sec=0.25,
+            clock_fn=fake_clock,
+            sleep_fn=fake_sleep,
+        )
+        self.assertEqual(gen, 3)
+        self.assertEqual(start_btn, {"x": 1520, "y": 940})
+        clicks = [a for a in sent_actions if a["action"] == "click"]
+        # 1 click on touch-onboarding-modern + 2 throttled clicks on skirmish-setup (>= 1.0s apart)
+        self.assertEqual([(c["x"], c["y"]) for c in clicks], [(410, 520), (640, 360), (640, 360)])
+
+        # Timeout diagnostic reports lastButtons cleanly
+        now_timeout = [0.0]
+
+        def stuck_send(_payload: dict[str, object]) -> dict[str, object]:
+            return {"generation": 1, "visualBusy": True, "canStart": False, "uiButtons": {"skirmish-setup": {"x": 1, "y": 2}}}
+
+        with self.assertRaisesRegex(TimeoutError, "skirmish-setup"):
+            pkg.advance_main_menu_to_skirmish_lobby(
+                stuck_send,
+                timeout_sec=1.0,
+                clock_fn=lambda: now_timeout[0],
+                sleep_fn=lambda dt: now_timeout.__setitem__(0, now_timeout[0] + dt),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

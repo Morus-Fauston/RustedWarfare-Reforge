@@ -347,6 +347,115 @@ class HostMemoryLimitsParityTest(unittest.TestCase):
     def test_shared_module_registered_in_public_source_closure(self):
         self.assertIn('host_memory_limits.py', public_check._EXPLICIT_TOOL_NAMES)
         self.assertIn('test_host_memory_limits.py', public_check._EXPLICIT_TOOL_NAMES)
+        self.assertIn('research', host_memory_limits._MODULE_FORK_PRIORITY)
+
+    def test_dual_factor_physical_memory_hard_clamp_15_8_16_2_32_0_and_low_avail(self):
+        # 1) 15.8 GiB & 16.2 GiB (16 GB hosts with BIOS/iGPU carve-out or cloud slight over-report):
+        #    auto -> eco; even explicit balanced/full clamps maxConcurrentTestTasks=1, maxBuildWorkers<=3, resident<=2
+        for total_gib in (15.8, 16.2):
+            auto_hi_avail = host_memory_limits.resolve_test_intensity(
+                'auto', cloud=False, memory_gib=total_gib, avail_memory_gib=10.5, on_battery=False, power_saver=False,
+            )
+            self.assertEqual('eco', auto_hi_avail['effective'])
+            self.assertEqual('low-total-memory', auto_hi_avail['reason'])
+            self.assertEqual(1, auto_hi_avail['maxConcurrentTestTasks'])
+            self.assertEqual(2, auto_hi_avail['maxTestForks'])
+            self.assertEqual(2, auto_hi_avail['maxResidentJvms'])
+            self.assertEqual(3, auto_hi_avail['maxBuildWorkers'])
+
+            # Explicit full on <= 16.5 GiB with moderate avail (< 9.0 GiB) clamps perModuleMaxForks to 1
+            full_mid_avail = host_memory_limits.resolve_test_intensity(
+                'full', cloud=False, memory_gib=total_gib, avail_memory_gib=8.2, on_battery=False, power_saver=False,
+            )
+            self.assertEqual('full', full_mid_avail['effective'])
+            self.assertEqual(1, full_mid_avail['maxConcurrentTestTasks'])
+            self.assertEqual(1, full_mid_avail['maxTestForks'])
+            self.assertLessEqual(full_mid_avail['maxResidentJvms'], 2)
+            self.assertEqual(3, full_mid_avail['maxBuildWorkers'])
+            self.assertEqual(2, full_mid_avail['maxScenarioWorkers'])
+
+            # Severely low availGiB (2.8 GiB) clamps hardMaxResidentJvms to 1
+            full_low_avail = host_memory_limits.resolve_test_intensity(
+                'full', cloud=False, memory_gib=total_gib, avail_memory_gib=2.8, on_battery=False, power_saver=False,
+            )
+            self.assertEqual(1, full_low_avail['hardMaxResidentJvms'])
+            self.assertEqual(1, full_low_avail['maxResidentJvms'])
+            self.assertEqual(1, full_low_avail['maxTestForks'])
+            self.assertEqual(1, full_low_avail['maxConcurrentTestTasks'])
+
+        # 2) 32.0 GiB workstation: healthy availGiB keeps balanced=4 / full=8 with zero slowdown;
+        #    low availGiB (4.0 GiB -> floor((4.0-2.0)/1.15) == 1) clamps resident JVMs via avail factor
+        bal_32 = host_memory_limits.resolve_test_intensity(
+            'auto', cloud=False, memory_gib=32.0, avail_memory_gib=18.0, on_battery=False, power_saver=False,
+        )
+        self.assertEqual('balanced', bal_32['effective'])
+        self.assertEqual(8, bal_32['hardMaxResidentJvms'])
+        self.assertEqual(4, bal_32['maxResidentJvms'])
+        self.assertEqual(2, bal_32['maxConcurrentTestTasks'])
+        self.assertEqual(8, bal_32['maxBuildWorkers'])
+
+        full_32 = host_memory_limits.resolve_test_intensity(
+            'full', cloud=False, memory_gib=32.0, avail_memory_gib=18.0, on_battery=False, power_saver=False,
+        )
+        self.assertEqual('full', full_32['effective'])
+        self.assertEqual(8, full_32['hardMaxResidentJvms'])
+        self.assertEqual(8, full_32['maxResidentJvms'])
+        self.assertEqual(3, full_32['maxConcurrentTestTasks'])
+        self.assertEqual(4, full_32['maxTestForks'])
+        self.assertEqual(12, full_32['maxBuildWorkers'])
+
+        full_32_low_avail = host_memory_limits.resolve_test_intensity(
+            'full', cloud=False, memory_gib=32.0, avail_memory_gib=4.0, on_battery=False, power_saver=False,
+        )
+        self.assertEqual(1, full_32_low_avail['hardMaxResidentJvms'])
+        self.assertEqual(1, full_32_low_avail['maxResidentJvms'])
+        self.assertEqual(1, full_32_low_avail['maxTestForks'])
+
+        # 3) Explicit overcommit opt-in bypasses physical clamp
+        overcommit_16 = host_memory_limits.resolve_test_intensity(
+            'full', cloud=False, memory_gib=16.2, avail_memory_gib=4.0,
+            on_battery=False, power_saver=False, allow_overcommit=True,
+        )
+        self.assertTrue(overcommit_16['allowMemoryOvercommit'])
+        self.assertEqual(8, overcommit_16['maxResidentJvms'])
+        self.assertEqual(3, overcommit_16['maxConcurrentTestTasks'])
+        self.assertEqual(12, overcommit_16['maxBuildWorkers'])
+
+        # 4) Single-factor REFORGE_HOST_MEMORY_GIB override without REFORGE_HOST_AVAIL_MEMORY_GIB
+        #    must isolate synthetic total RAM from live host available-RAM sensors
+        env_without_avail = {
+            k: v for k, v in os.environ.items()
+            if k not in ('REFORGE_HOST_AVAIL_MEMORY_GIB', 'REFORGE_HOST_MEMORY_LOAD_PERCENT')
+        }
+        env_without_avail.update({
+            'REFORGE_HOST_MEMORY_GIB': '32',
+            'REFORGE_HOST_ON_BATTERY': '0',
+            'REFORGE_HOST_POWER_SAVER': '0',
+            'REFORGE_TEST_INTENSITY': 'full',
+        })
+        with mock.patch.dict(os.environ, env_without_avail, clear=True):
+            mem_only = host_memory_limits.detect_memory_status()
+            self.assertEqual(32.0, mem_only['totalGiB'])
+            self.assertIsNone(mem_only['availGiB'])
+            resolved_only = host_memory_limits.resolve_test_intensity(cloud=False)
+            self.assertEqual('full', resolved_only['effective'])
+            self.assertEqual(8, resolved_only['hardMaxResidentJvms'])
+            self.assertEqual(8, resolved_only['maxResidentJvms'])
+
+        # 5) Verify dual-root Gradle scripts share the 16.5 GiB threshold, dual-factor formula, and overcommit opt-in
+        repo_root = TOOLS_DIR.parents[1]
+        for rel in (
+            'Engine/build.gradle.kts',
+            'Engine/core/build.gradle.kts',
+            'Engine/client/build.gradle.kts',
+            'Engine/research/build.gradle.kts',
+            'SimulationTest/build.gradle.kts',
+        ):
+            script_text = (repo_root / rel).read_text(encoding='utf8')
+            self.assertIn('16.5', script_text, f'{rel} missing <= 16.5 GiB threshold')
+            self.assertIn('1.25', script_text, f'{rel} missing (totalGiB - 8.0) / 1.25 factor')
+            self.assertIn('1.15', script_text, f'{rel} missing (availGiB - 2.0) / 1.15 factor')
+            self.assertIn('reforge.allow.memory.overcommit', script_text, f'{rel} missing overcommit opt-in')
 
 
 if __name__ == '__main__':

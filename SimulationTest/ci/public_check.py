@@ -47,13 +47,14 @@ def execute_command(output, name, argv, cwd, timeout):
 
 _SOURCE_TREE_ROOTS = (
     'Engine/core/src', 'Engine/client/src', 'Engine/pc/src', 'Engine/android/src', 'Engine/android/tools',
+    'Engine/research/src', 'Engine/research/python',
     'SimulationTest/src/main', 'SimulationTest/src/test', '.github/workflows',
     'SimulationTest/public', 'SimulationTest/fixtures/record-chain',
     'SimulationTest/ci', 'SimulationTest/gradle', 'Engine/gradle',
 )
 _EXPLICIT_BUILD_FILES = (
     'Engine/core/build.gradle.kts', 'Engine/client/build.gradle.kts',
-    'Engine/pc/build.gradle.kts', 'SimulationTest/build.gradle.kts',
+    'Engine/pc/build.gradle.kts', 'Engine/research/build.gradle.kts', 'SimulationTest/build.gradle.kts',
     'Engine/build.gradle.kts', 'Engine/settings.gradle.kts', 'Engine/gradle.properties',
     'Engine/gradlew', 'Engine/gradlew.bat', 'Engine/android/build.gradle.kts',
     'SimulationTest/settings.gradle.kts', 'SimulationTest/gradle.properties',
@@ -95,6 +96,14 @@ _EXPLICIT_DEC_TOOL_NAMES = (
     'test_verify_dec_evidence.py',
     'generate_showcase_html.py',
     'test_generate_showcase_html.py',
+    'package_portable_windows.py',
+    'test_package_portable_windows.py',
+    'package_android_apk.py',
+    'test_package_android_apk.py',
+    'build_app_icons.py',
+    'test_build_app_icons.py',
+    'build_cc0_sfx.py',
+    'test_build_cc0_sfx.py',
 )
 
 
@@ -212,6 +221,7 @@ def python_source_closure(repo):
     """Public closure restricted to Python mechanism directories (avoids scanning 7,110+ input assets)."""
     repo = Path(repo)
     names = {p.relative_to(repo).as_posix() for p in _walk_regular_files(repo / 'SimulationTest/ci')}
+    names.update(p.relative_to(repo).as_posix() for p in _walk_regular_files(repo / 'Engine/research/python'))
     for path in [repo / 'SimulationTest/tools' / name for name in _EXPLICIT_TOOL_NAMES] + [
         repo / 'Decompile/tools' / name for name in _EXPLICIT_DEC_TOOL_NAMES
     ]:
@@ -446,7 +456,10 @@ def plan_suite(repo, name, kind, public_sources=None, *, all_formats=False):
     if python_tests and public_sources is None:
         public_sources = python_source_closure(repo)
     if (not isinstance(python_tests, list) or any(not isinstance(p, str) or p not in (public_sources or set()) or
-            not re.fullmatch(r'(SimulationTest/(tools|ci)|Decompile/tools(/p003)?)/test_[a-z0-9_]+\.py', p)
+            not re.fullmatch(
+                r'(SimulationTest/(tools|ci)|Decompile/tools(/p003)?|Engine/research/python/tests)/test_[a-z0-9_]+\.py',
+                p,
+            )
             for p in python_tests) or len(python_tests) != len(set(python_tests))):
         raise ValueError('Python test must name a unique public mechanism file')
     scenarios = []
