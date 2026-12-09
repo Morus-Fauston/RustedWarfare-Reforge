@@ -8,9 +8,8 @@ plugins {
     id("com.android.application") version "9.1.1" apply false
     id("dev.detekt") version "2.0.0-alpha.7" apply false
 }
-
 group = "com.rustedwarfare.reforge"
-version = "0.1.0-SNAPSHOT"
+version = Regex("""DISPLAY_VERSION\s*:\s*String\s*=\s*"v?([^"]+)"""").find(file("client/src/main/kotlin/com/rustedwarfare/reforge/client/ReforgeVersion.kt").readText())?.groupValues?.get(1) ?: error("Missing DISPLAY_VERSION in ReforgeVersion.kt")
 
 /**
  * Shared adaptive intensity Gradle BuildService capping concurrent `Test` tasks across subprojects

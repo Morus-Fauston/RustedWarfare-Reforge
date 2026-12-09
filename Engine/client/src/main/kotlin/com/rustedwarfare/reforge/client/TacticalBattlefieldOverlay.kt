@@ -42,6 +42,7 @@ internal object TacticalBattlefieldOverlay {
         stampPreview: BlueprintStampPreview? = null,
         rebuildMode: Boolean = false,
         ghostDrawer: BuildingGhostBatchDrawer? = null,
+        linePreviews: List<ConstructionPreview> = emptyList(),
     ) = BattlefieldOverlayRenderer.drawConstructionGhosts(
         batch = batch,
         session = session,
@@ -51,6 +52,7 @@ internal object TacticalBattlefieldOverlay {
         stampPreview = stampPreview,
         rebuildMode = rebuildMode,
         ghostDrawer = ghostDrawer,
+        linePreviews = linePreviews,
     )
 
     fun drawTacticalWireframes(
@@ -63,6 +65,7 @@ internal object TacticalBattlefieldOverlay {
         rebuildMode: Boolean = false,
         blueprintDragBox: Pair<Position, Position>? = null,
         blueprintDragBoxKind: BlueprintDragBoxKind? = null,
+        linePreviews: List<ConstructionPreview> = emptyList(),
     ) = BattlefieldOverlayRenderer.drawTacticalWireframes(
         shapes = shapes,
         session = session,
@@ -73,5 +76,6 @@ internal object TacticalBattlefieldOverlay {
         rebuildMode = rebuildMode,
         blueprintDragBox = blueprintDragBox,
         blueprintDragBoxKind = blueprintDragBoxKind,
+        linePreviews = linePreviews,
     )
 }

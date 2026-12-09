@@ -4,6 +4,7 @@ import org.hjson.JsonArray
 import org.hjson.JsonValue
 import org.hjson.JsonObject
 import java.nio.file.Path
+import java.nio.file.Paths
 
 /** Strict JSON setting payloads; filesystem work and atomic publication belong to the platform. */
 object ResourcePackSelectionCodec {
@@ -24,7 +25,7 @@ object ResourcePackSelectionCodec {
                     value.asString().none(Char::isISOControl)) { "Expected catalog $key string" }
                 return value.asString()
             }
-            ResourcePackCatalogEntry(text("id"), Path.of(text("manifest")), text("identity"))
+            ResourcePackCatalogEntry(text("id"), Paths.get(text("manifest")), text("identity"))
         }
         val order = JsonValue.readJSON(enabled)
         require(order.isArray) { "Expected enabled resource pack array" }

@@ -86,9 +86,10 @@ class MatchMessageStreamState(
     private val ownLauncherStockpiles = HashMap<String, Int>()
     private var initializedFromFirstFrame = false
 
-    private data class RegionalAlertStamp(val position: Position, val elapsedSec: Float, val isBuilding: Boolean)
-    private val recentDamageAlerts = ArrayList<RegionalAlertStamp>()
     private var totalElapsedSec: Float = 0f
+    private var lastAlertJumpAtSec: Float = -100f
+    private var lastAlertJumpIndex: Int = -1
+    private var lastAlertJumpRevision: Long = -1L
     var entriesRevision: Long = 0L
         private set
 
@@ -104,9 +105,11 @@ class MatchMessageStreamState(
         knownCompletedOwnBuildings.clear()
         seenNuclearProjectileTokens.clear()
         ownLauncherStockpiles.clear()
-        recentDamageAlerts.clear()
         initializedFromFirstFrame = false
         totalElapsedSec = 0f
+        lastAlertJumpAtSec = -100f
+        lastAlertJumpIndex = -1
+        lastAlertJumpRevision = -1L
         entriesRevision++
     }
 
@@ -131,9 +134,39 @@ class MatchMessageStreamState(
     fun update(deltaSeconds: Float) {
         val dt = deltaSeconds.takeIf { it.isFinite() && it > 0f } ?: return
         totalElapsedSec += dt
-        if (recentDamageAlerts.isNotEmpty()) {
-            recentDamageAlerts.removeAll { totalElapsedSec - it.elapsedSec > DAMAGE_ALERT_COOLDOWN_SEC }
+    }
+
+    /**
+     * Resolves the world jump target for desktop `Backspace` quick-jump (`D-127 §3.5`).
+     * Repeated presses within [ALERT_JUMP_CYCLE_WINDOW_SEC] cycle reverse-chronologically through
+     * recent alerts carrying world coordinates; new alerts or window expiry reset to the newest.
+     */
+    fun nextAlertJumpPosition(nowElapsedSec: Float = totalElapsedSec): Position? {
+        val candidates = ArrayList<Position>(ALERT_JUMP_MAX_CYCLE)
+        // Prefer alert entries with world coordinates; fall back to any coordinate-bearing system entry.
+        for (i in entries.indices.reversed()) {
+            val e = entries[i]
+            val pos = e.worldJump ?: continue
+            if (e.isAlert) {
+                candidates.add(pos)
+                if (candidates.size >= ALERT_JUMP_MAX_CYCLE) break
+            }
         }
+        if (candidates.isEmpty()) {
+            for (i in entries.indices.reversed()) {
+                val pos = entries[i].worldJump ?: continue
+                candidates.add(pos)
+                if (candidates.size >= ALERT_JUMP_MAX_CYCLE) break
+            }
+        }
+        if (candidates.isEmpty()) return null
+        val withinWindow = lastAlertJumpRevision == entriesRevision &&
+            (nowElapsedSec - lastAlertJumpAtSec) in 0f..ALERT_JUMP_CYCLE_WINDOW_SEC
+        val nextIdx = if (withinWindow) (lastAlertJumpIndex + 1) % candidates.size else 0
+        lastAlertJumpAtSec = nowElapsedSec
+        lastAlertJumpIndex = nextIdx
+        lastAlertJumpRevision = entriesRevision
+        return candidates[nextIdx]
     }
 
     fun visibleLayoutSignature(): Long {
@@ -195,7 +228,38 @@ class MatchMessageStreamState(
         unitTypeIdForMerge: String? = null,
         unitBaseTitle: String? = null,
         language: UiLanguage = UiStrings.currentLanguage,
+        mergeTileWidth: Int = 20,
     ): MatchFeedEntry {
+        // 6.0s same-zone (~6 tiles) under-attack alert cooldown coalescing (refreshes timestamp & count)
+        val isUnderAttack = category == MatchFeedCategory.ALERT_BASE_UNDER_ATTACK ||
+            category == MatchFeedCategory.ALERT_UNIT_UNDER_ATTACK
+        if (isUnderAttack && worldJump != null) {
+            val mergeRadiusWorld = DAMAGE_ALERT_RADIUS_TILES * mergeTileWidth.coerceAtLeast(1).toDouble()
+            val existingIdx = entries.indexOfLast { prev ->
+                val prevPos = prev.worldJump
+                prev.category == category &&
+                    prevPos != null &&
+                    prev.ageSecondsAt(totalElapsedSec) <= DAMAGE_ALERT_COOLDOWN_SEC &&
+                    hypot(prevPos.x - worldJump.x, prevPos.y - worldJump.y) <= mergeRadiusWorld
+            }
+            if (existingIdx >= 0) {
+                val prev = entries[existingIdx]
+                val nextCount = prev.mergeCount + 1
+                val baseBody = prev.bodyText.substringBefore(" ×")
+                val updated = prev.copy(
+                    stepIndex = stepIndex,
+                    bodyText = "$baseBody ×$nextCount",
+                    worldJump = worldJump,
+                    mergeCount = nextCount,
+                    createdAtSec = totalElapsedSec,
+                )
+                entries.removeAt(existingIdx)
+                entries.add(updated)
+                entriesRevision++
+                return updated
+            }
+        }
+
         // 3.0s same-type unit production coalescing (e.g. "轻型坦克 ×3 生产完成")
         if (category == MatchFeedCategory.MILESTONE_UNIT_PRODUCED && unitTypeIdForMerge != null && unitBaseTitle != null) {
             val existingIdx = entries.indexOfLast {
@@ -400,22 +464,19 @@ class MatchMessageStreamState(
                         // In-viewport mobile skirmish already visible to player -> avoid noisy alert spam
                         continue
                     }
-                    val recentlyAlertedNearby = recentDamageAlerts.any { stamp ->
-                        stamp.isBuilding == isBuilding &&
-                            hypot(stamp.position.x - victim.position.x, stamp.position.y - victim.position.y) <= DAMAGE_ALERT_RADIUS_WORLD
-                    }
-                    if (!recentlyAlertedNearby) {
-                        recentDamageAlerts.add(RegionalAlertStamp(victim.position, totalElapsedSec, isBuilding))
-                        val key = if (isBuilding) "feed.baseAttacked" else "feed.unitAttacked"
-                        pushEntry(
-                            stepIndex = obs.stepIndex,
-                            bodyText = UiStrings.get(key, language),
-                            category = if (isBuilding) MatchFeedCategory.ALERT_BASE_UNDER_ATTACK else MatchFeedCategory.ALERT_UNIT_UNDER_ATTACK,
-                            worldJump = victim.position,
-                            isAlert = true,
-                            senderLabel = sysTag,
-                            language = language,
-                        )
+                    val alertCategory = if (isBuilding) MatchFeedCategory.ALERT_BASE_UNDER_ATTACK else MatchFeedCategory.ALERT_UNIT_UNDER_ATTACK
+                    val key = if (isBuilding) "feed.baseAttacked" else "feed.unitAttacked"
+                    val pushed = pushEntry(
+                        stepIndex = obs.stepIndex,
+                        bodyText = UiStrings.get(key, language),
+                        category = alertCategory,
+                        worldJump = victim.position,
+                        isAlert = true,
+                        senderLabel = sysTag,
+                        language = language,
+                        mergeTileWidth = obs.tileWidth,
+                    )
+                    if (pushed.mergeCount == 1) {
                         audioRouter?.play(ClientUiSoundCue.ALERT_WARNING)
                     }
                 }
@@ -472,8 +533,11 @@ class MatchMessageStreamState(
         const val LIVE_FADE_SEC: Float = 1.5f
         const val LIVE_TOTAL_DURATION_SEC: Float = LIVE_HOLD_SEC + LIVE_FADE_SEC
         const val PRODUCTION_MERGE_WINDOW_SEC: Float = 3.0f
-        const val DAMAGE_ALERT_COOLDOWN_SEC: Float = 20.0f
-        const val DAMAGE_ALERT_RADIUS_WORLD: Double = 360.0
+        const val DAMAGE_ALERT_COOLDOWN_SEC: Float = 6.0f
+        const val DAMAGE_ALERT_RADIUS_TILES: Double = 6.0
+        const val DAMAGE_ALERT_RADIUS_WORLD: Double = DAMAGE_ALERT_RADIUS_TILES * 20.0
+        const val ALERT_JUMP_CYCLE_WINDOW_SEC: Float = 3.5f
+        const val ALERT_JUMP_MAX_CYCLE: Int = 6
 
         fun alphaForAge(ageSeconds: Float, historyOpen: Boolean): Float {
             if (historyOpen) return 1f
@@ -498,32 +562,149 @@ internal class MatchMessageFeedOverlay(
     private val tileSizeProvider: () -> Pair<Int, Int>,
     private val onJumpToWorld: (Position) -> Unit,
     private val themeProvider: UiThemeProvider = UiThemeProvider { UiTheme.DEFAULT },
+    private val touchControlsProvider: () -> Boolean = { false },
+    private val touchOwnership: TouchPointerOwnership? = null,
+    private val onHistoryToggled: () -> Unit = {},
 ) : Group() {
     private val colors: UiThemeColors get() = themeProvider.currentTheme().colors
     private val outGame: UiThemeOutGameColors get() = themeProvider.currentTheme().outGame
     private val drawPrimitives = HudDrawPrimitives()
+    private val touchControls: Boolean get() = touchControlsProvider()
 
     private data class RenderedLinkHit(val rect: Rectangle, val entryId: Long, val worldTarget: Position)
     private val linkHits = ArrayList<RenderedLinkHit>(12)
     private var hoveredEntryId: Long? = null
     private var feedLeft: Float = 12f
+    private var textLeft: Float = 12f
     private var feedBottom: Float = 12f
+    private var feedMaxTopY: Float = Float.POSITIVE_INFINITY
     private var feedWidth: Float = 440f
+    private var textWidth: Float = 440f
     private var language: UiLanguage = UiLanguage.ZH
+    private val historyBtnRect = Rectangle()
+
+    private val historyToggleBtn = object : Actor() {
+        var pressed: Boolean = false
+            private set
+        private var capturedPtr: Int = -1
+
+        fun cancelPress() {
+            val ptr = capturedPtr
+            capturedPtr = -1
+            pressed = false
+            if (ptr != -1 && touchControls) touchOwnership?.release(ptr)
+        }
+
+        init {
+            touchable = Touchable.disabled
+            isVisible = false
+            addListener(object : InputListener() {
+                override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
+                    if (!touchControls || capturedPtr != -1 || button != Input.Buttons.LEFT) return false
+                    if (touchOwnership != null && !touchOwnership.claim(pointer, TouchPointerOwner.HUD_CONTROL)) return false
+                    capturedPtr = pointer
+                    pressed = true
+                    return true
+                }
+
+                override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
+                    if (pointer != capturedPtr) return
+                    val wasPressed = pressed
+                    cancelPress()
+                    if (!wasPressed || event.isTouchFocusCancel) return
+                    if (x in 0f..width && y in 0f..height) {
+                        if (state.historyOpen) state.closeHistory() else state.openHistory()
+                        lastLayoutKey = null
+                        onHistoryToggled()
+                    }
+                }
+            })
+        }
+    }
+
+    private var hitDragPointer: Int = -1
+    private var hitPressStageX: Float = 0f
+    private var hitPressStageY: Float = 0f
+    private var hitLastDragY: Float = 0f
+    private var hitDragAccumY: Float = 0f
+    private var hitDragged: Boolean = false
+
+    private fun cancelHitOverlayDrag() {
+        val ptr = hitDragPointer
+        hitDragPointer = -1
+        hitDragAccumY = 0f
+        hitDragged = false
+        if (ptr != -1) {
+            touchOwnership?.release(ptr)
+        }
+    }
 
     private val hitOverlay = Actor().apply {
         touchable = Touchable.disabled
         addListener(object : InputListener() {
             override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-                if (pointer != 0 || button != Input.Buttons.LEFT) return false
+                if (button != Input.Buttons.LEFT) return false
+                if (!touchControls && pointer != 0) return false
                 val stagePtX = this@MatchMessageFeedOverlay.x + x
                 val stagePtY = this@MatchMessageFeedOverlay.y + y
                 val link = findLinkAtStage(stagePtX, stagePtY)
-                if (link != null) {
-                    onJumpToWorld(link.worldTarget)
-                    return true
+                if (!touchControls) {
+                    if (link != null) {
+                        onJumpToWorld(link.worldTarget)
+                        return true
+                    }
+                    return state.historyOpen && containsHistoryPanelPoint(stagePtX, stagePtY)
                 }
-                return state.historyOpen && containsHistoryPanelPoint(stagePtX, stagePtY)
+                val inPanel = state.historyOpen && containsHistoryPanelPoint(stagePtX, stagePtY)
+                if (link == null && !inPanel) return false
+                if (hitDragPointer != -1) return false
+                if (touchOwnership != null && !touchOwnership.claim(pointer, TouchPointerOwner.HUD_CONTROL)) return false
+                hitDragPointer = pointer
+                hitPressStageX = stagePtX
+                hitPressStageY = stagePtY
+                hitLastDragY = stagePtY
+                hitDragAccumY = 0f
+                hitDragged = false
+                return true
+            }
+
+            override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
+                if (!touchControls || pointer != hitDragPointer) return
+                val stagePtX = this@MatchMessageFeedOverlay.x + x
+                val stagePtY = this@MatchMessageFeedOverlay.y + y
+                if (!hitDragged && hypot((stagePtX - hitPressStageX).toDouble(), (stagePtY - hitPressStageY).toDouble()) > 8.0) {
+                    hitDragged = true
+                }
+                if (state.historyOpen && hitDragged) {
+                    val dy = stagePtY - hitLastDragY
+                    hitLastDragY = stagePtY
+                    hitDragAccumY += dy
+                    // Dragging down reveals older entries (higher scrollOffset); dragging up moves toward newest.
+                    while (hitDragAccumY <= -ROW_HEIGHT) {
+                        state.scrollHistory(1)
+                        hitDragAccumY += ROW_HEIGHT
+                        lastLayoutKey = null
+                    }
+                    while (hitDragAccumY >= ROW_HEIGHT) {
+                        state.scrollHistory(-1)
+                        hitDragAccumY -= ROW_HEIGHT
+                        lastLayoutKey = null
+                    }
+                } else {
+                    hitLastDragY = stagePtY
+                }
+            }
+
+            override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
+                if (!touchControls || pointer != hitDragPointer) return
+                val wasDragged = hitDragged
+                cancelHitOverlayDrag()
+                if (event.isTouchFocusCancel || wasDragged) return
+                val stagePtX = this@MatchMessageFeedOverlay.x + x
+                val stagePtY = this@MatchMessageFeedOverlay.y + y
+                findLinkAtStage(stagePtX, stagePtY)?.let { link ->
+                    onJumpToWorld(link.worldTarget)
+                }
             }
 
             override fun mouseMoved(event: InputEvent, x: Float, y: Float): Boolean {
@@ -546,7 +727,29 @@ internal class MatchMessageFeedOverlay(
         isTransform = false
         touchable = Touchable.childrenOnly
         addActor(hitOverlay)
+        addActor(historyToggleBtn)
     }
+
+    fun cancelActivePresses() {
+        historyToggleBtn.cancelPress()
+        cancelHitOverlayDrag()
+    }
+
+    fun drawnActions(): List<DrawnAction> {
+        if (!isVisible || !touchControls || !historyToggleBtn.isVisible || historyToggleBtn.touchable != Touchable.enabled) {
+            return emptyList()
+        }
+        val label = UiStrings.get(if (state.historyOpen) "touch.feedClose" else "touch.feedHistory", language)
+        return listOf(DrawnAction("message-feed-history-toggle", historyToggleBtn, label, enabled = true))
+    }
+
+    internal fun historyToggleActorForTest(): Actor = historyToggleBtn
+
+    internal val isHistoryButtonVisible: Boolean
+        get() = isVisible && historyToggleBtn.isVisible && historyToggleBtn.touchable == Touchable.enabled
+
+    internal fun willShowHistoryButton(curTouch: Boolean, overlayVisible: Boolean): Boolean =
+        overlayVisible && curTouch && (state.allEntries.isNotEmpty() || state.historyOpen)
 
     private fun bodyFont(): BitmapFont = fontsProvider()?.body ?: fallbackFontProvider()
     private fun monoFont(): BitmapFont = fontsProvider()?.smallMono ?: fallbackFontProvider()
@@ -554,9 +757,13 @@ internal class MatchMessageFeedOverlay(
     private data class FeedLayoutKey(
         val stageWidth: Float,
         val stageHeight: Float,
+        val leftClearanceX: Float,
         val bottomClearanceY: Float,
+        val maxTopY: Float,
         val sidebarLeftX: Float,
         val visible: Boolean,
+        val touchControls: Boolean,
+        val hasAnyEntries: Boolean,
         val lang: UiLanguage,
         val visibleSig: Long,
     )
@@ -569,23 +776,56 @@ internal class MatchMessageFeedOverlay(
         sidebarLeftX: Float,
         visible: Boolean,
         lang: UiLanguage = UiStrings.currentLanguage,
+        leftClearanceX: Float = 12f,
+        maxTopY: Float = Float.POSITIVE_INFINITY,
     ) {
+        val curTouch = touchControls
+        val hasEntries = state.allEntries.isNotEmpty()
         val sig = if (visible) state.visibleLayoutSignature() else 0L
-        val key = FeedLayoutKey(stageWidth, stageHeight, bottomClearanceY, sidebarLeftX, visible, lang, sig)
+        val key = FeedLayoutKey(stageWidth, stageHeight, leftClearanceX, bottomClearanceY, maxTopY, sidebarLeftX, visible, curTouch, hasEntries, lang, sig)
         if (key == lastLayoutKey) return
         lastLayoutKey = key
 
         language = lang
         isVisible = visible
         if (!visible) {
+            cancelHitOverlayDrag()
             hitOverlay.touchable = Touchable.disabled
+            historyToggleBtn.cancelPress()
+            historyToggleBtn.isVisible = false
+            historyToggleBtn.touchable = Touchable.disabled
+            historyBtnRect.set(0f, 0f, 0f, 0f)
             linkHits.clear()
             return
         }
+        if (!curTouch && hitDragPointer != -1) {
+            cancelHitOverlayDrag()
+        }
         setBounds(0f, 0f, stageWidth, stageHeight)
-        feedLeft = 12f
+        feedLeft = if (curTouch) leftClearanceX.coerceAtLeast(UiTokens.SCREEN_MARGIN) else leftClearanceX.coerceAtLeast(12f)
         feedBottom = bottomClearanceY.coerceAtLeast(12f)
+        feedMaxTopY = maxTopY
         feedWidth = 440f.coerceAtMost((sidebarLeftX - feedLeft - 12f).coerceAtLeast(180f))
+
+        val showToggleBtn = curTouch && (hasEntries || state.historyOpen)
+        if (showToggleBtn) {
+            val btnW = TouchHudLeftControls.CAPSULE_WIDTH
+            val btnH = TouchHudLeftControls.CAPSULE_HEIGHT
+            historyBtnRect.set(feedLeft, feedBottom, btnW, btnH)
+            historyToggleBtn.setBounds(historyBtnRect.x, historyBtnRect.y, historyBtnRect.width, historyBtnRect.height)
+            historyToggleBtn.isVisible = true
+            historyToggleBtn.touchable = Touchable.enabled
+            textLeft = feedLeft + btnW + 8f
+            textWidth = (feedWidth - btnW - 8f).coerceAtLeast(140f)
+        } else {
+            historyToggleBtn.cancelPress()
+            historyToggleBtn.isVisible = false
+            historyToggleBtn.touchable = Touchable.disabled
+            historyBtnRect.set(0f, 0f, 0f, 0f)
+            textLeft = feedLeft
+            textWidth = feedWidth
+        }
+
         rebuildLinkGeometries()
 
         val hasInteractive = state.historyOpen || linkHits.isNotEmpty()
@@ -599,6 +839,9 @@ internal class MatchMessageFeedOverlay(
 
     override fun hit(x: Float, y: Float, touchable: Boolean): Actor? {
         if (!isVisible) return null
+        if (historyToggleBtn.isVisible && historyToggleBtn.touchable == Touchable.enabled && historyBtnRect.contains(x, y)) {
+            return historyToggleBtn
+        }
         if (findLinkAtStage(x, y) != null) return hitOverlay
         if (state.historyOpen && containsHistoryPanelPoint(x, y)) return hitOverlay
         return null
@@ -625,16 +868,24 @@ internal class MatchMessageFeedOverlay(
     private fun findLinkAtStage(stageX: Float, stageY: Float): RenderedLinkHit? =
         linkHits.firstOrNull { it.rect.contains(stageX, stageY) }
 
+    private fun displayedRows(): List<MatchFeedEntry> {
+        val all = state.visibleEntries()
+        if (all.isEmpty() || !feedMaxTopY.isFinite()) return all
+        val availH = (feedMaxTopY - feedBottom - 8f).coerceAtLeast(ROW_HEIGHT)
+        val maxRows = (availH / ROW_HEIGHT).toInt().coerceAtLeast(1)
+        return if (all.size <= maxRows) all else all.takeLast(maxRows)
+    }
+
     private fun containsHistoryPanelPoint(stageX: Float, stageY: Float): Boolean {
         if (!state.historyOpen) return false
-        val rows = state.visibleEntries().size.coerceAtLeast(1)
+        val rows = displayedRows().size.coerceAtLeast(1)
         val totalH = rows * ROW_HEIGHT + 8f
-        return stageX in feedLeft..(feedLeft + feedWidth) && stageY in feedBottom..(feedBottom + totalH)
+        return stageX in textLeft..(textLeft + textWidth) && stageY in feedBottom..(feedBottom + totalH)
     }
 
     private fun rebuildLinkGeometries() {
         linkHits.clear()
-        val visibleRows = state.visibleEntries()
+        val visibleRows = displayedRows()
         if (visibleRows.isEmpty() && !state.historyOpen) return
         val font = bodyFont()
         val mFont = monoFont()
@@ -650,10 +901,10 @@ internal class MatchMessageFeedOverlay(
                 val prefixW = drawPrimitives.measureWidth(font, prefix)
                 val coordStr = item.coordinateLabel(tw, th).orEmpty()
                 val linkW = drawPrimitives.measureWidth(mFont, coordStr)
-                val maxBodyW = (feedWidth - prefixW - linkW - 14f).coerceAtLeast(40f)
+                val maxBodyW = (textWidth - prefixW - linkW - 14f).coerceAtLeast(40f)
                 val body = drawPrimitives.ellipsize(font, item.bodyText, maxBodyW)
                 val bodyW = drawPrimitives.measureWidth(font, body)
-                val linkX = feedLeft + prefixW + bodyW + 6f
+                val linkX = textLeft + prefixW + bodyW + 6f
                 linkHits += RenderedLinkHit(
                     rect = Rectangle(linkX - 2f, rowY, linkW + 6f, ROW_HEIGHT),
                     entryId = item.id,
@@ -665,8 +916,9 @@ internal class MatchMessageFeedOverlay(
     }
 
     override fun draw(batch: Batch, parentAlpha: Float) {
-        val visibleRows = state.visibleEntries()
-        if (visibleRows.isEmpty()) return
+        val visibleRows = displayedRows()
+        val showBtn = historyToggleBtn.isVisible && touchControls
+        if (visibleRows.isEmpty() && !showBtn) return
         rebuildLinkGeometries()
         val white = skin.getRegion("white")
         val origColor = batch.packedColor
@@ -674,6 +926,28 @@ internal class MatchMessageFeedOverlay(
         val mFont = monoFont()
         val (tw, th) = tileSizeProvider()
         val nowSec = state.elapsedSeconds
+
+        if (showBtn) {
+            val r = historyBtnRect
+            val active = state.historyOpen
+            val bg = when {
+                active -> colors.rust
+                historyToggleBtn.pressed -> colors.cell
+                else -> colors.rail
+            }
+            val border = if (active) colors.rust else colors.line
+            val fg = if (active) colors.well else colors.text
+            drawPrimitives.fillRect(batch, white, r.x, r.y, r.width, r.height, bg, parentAlpha)
+            drawPrimitives.strokeRect(batch, white, r.x, r.y, r.width, r.height, border, parentAlpha)
+            val btnLabel = if (active) "×" else UiStrings.get("touch.feedHistory", language)
+            drawPrimitives.drawTextCenter(batch, fontsProvider()?.small ?: fallbackFontProvider(), btnLabel, r.x + r.width * 0.5f, r.y + r.height * 0.5f, fg, parentAlpha)
+        }
+
+        if (state.historyOpen && visibleRows.isNotEmpty() && touchControls) {
+            val totalH = visibleRows.size * ROW_HEIGHT + 8f
+            drawPrimitives.fillRect(batch, white, textLeft - 4f, feedBottom - 2f, textWidth + 8f, totalH, colors.rail, parentAlpha * 0.72f)
+            drawPrimitives.strokeRect(batch, white, textLeft - 4f, feedBottom - 2f, textWidth + 8f, totalH, colors.line, parentAlpha * 0.8f)
+        }
 
         var rowY = feedBottom
         // Pure borderless shadowed lines in BOTH live pop-up and T history view (UI Supplement §10.2 & §11)
@@ -691,17 +965,17 @@ internal class MatchMessageFeedOverlay(
                 item.source == MatchMessageSource.CHAT -> outGame.ally
                 else -> colors.disabledText
             }
-            val prefixW = drawPrimitives.drawShadowedTextLeft(batch, font, prefix, feedLeft, cy, tagColor, itemAlpha)
+            val prefixW = drawPrimitives.drawShadowedTextLeft(batch, font, prefix, textLeft, cy, tagColor, itemAlpha)
 
             val coordStr = item.coordinateLabel(tw, th)
             val linkW = if (coordStr != null) drawPrimitives.measureWidth(mFont, coordStr) else 0f
-            val maxBodyW = (feedWidth - prefixW - (if (coordStr != null) linkW + 10f else 0f)).coerceAtLeast(40f)
+            val maxBodyW = (textWidth - prefixW - (if (coordStr != null) linkW + 10f else 0f)).coerceAtLeast(40f)
             val bodyDraw = drawPrimitives.ellipsize(font, item.bodyText, maxBodyW)
             val bodyColor = if (item.isAlert) colors.debugLegendHard else colors.debugText
-            val bodyW = drawPrimitives.drawShadowedTextLeft(batch, font, bodyDraw, feedLeft + prefixW, cy, bodyColor, itemAlpha)
+            val bodyW = drawPrimitives.drawShadowedTextLeft(batch, font, bodyDraw, textLeft + prefixW, cy, bodyColor, itemAlpha)
 
             if (coordStr != null) {
-                val lx = feedLeft + prefixW + bodyW + 6f
+                val lx = textLeft + prefixW + bodyW + 6f
                 val isHovered = hoveredEntryId == item.id
                 // Theme-bound engineering amber gold for coordinate hyperlinks, debugText on hover (UI Supplement §2.1)
                 val linkColor = if (isHovered) colors.debugText else colors.debugLegendHard

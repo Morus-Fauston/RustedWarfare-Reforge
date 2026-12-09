@@ -18,6 +18,7 @@ Zero third-party dependencies, zero external build toolchain.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import shutil
@@ -590,13 +591,30 @@ def build_default_ui_slot(sounds: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def render_html(payload: dict[str, Any]) -> str:
+OFFICIAL_APP_ICON_SVG_REL = Path("Engine/client/src/main/resources/icons/app-icon.svg")
+
+
+def load_inline_favicon_data_uri(repo: Path) -> str:
+    """Load the public S1 SVG icon and encode it as an inline Data URI for HTML favicon."""
+    svg_path = repo / OFFICIAL_APP_ICON_SVG_REL
+    if not svg_path.is_file():
+        return ""
+    encoded = base64.b64encode(svg_path.read_bytes()).decode("ascii")
+    return f"data:image/svg+xml;base64,{encoded}"
+
+
+def render_html(payload: dict[str, Any], favicon_data_uri: str = "") -> str:
     data_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+    favicon_tag = (
+        f'\n<link rel="icon" type="image/svg+xml" href="{favicon_data_uri}">'
+        if favicon_data_uri
+        else ""
+    )
     return f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1">{favicon_tag}
 <title>RustedWarfare-Reforge · 本地离线交互检阅展示板</title>
 <style>
   :root {{
@@ -2130,7 +2148,8 @@ def generate_showcase(
     mv_json_path.write_text(json.dumps(movement_slot, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     ui_json_path.write_text(json.dumps(ui_slot, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    html = render_html(payload)
+    favicon_data_uri = load_inline_favicon_data_uri(repo)
+    html = render_html(payload, favicon_data_uri=favicon_data_uri)
     index_path = output_dir / "index.html"
     index_path.write_text(html, encoding="utf-8")
 

@@ -22,11 +22,21 @@ internal object HudCommandDispatcher {
                 session.stop()
             }
             "choose-attack-move" -> if (mapInput?.attackMoveMode == true) mapInput.cancelAttackMove() else mapInput?.beginAttackMove()
+            "choose-formation-move" -> if (mapInput?.formationMoveMode == true) mapInput.cancelFormationMove() else mapInput?.beginFormationMove()
             "choose-patrol" -> if (mapInput?.patrolMode == true) mapInput.cancelPatrol() else mapInput?.beginPatrol()
             "choose-guard" -> if (mapInput?.guardMode == true) mapInput.cancelGuard() else mapInput?.beginGuard()
             "hold-position" -> {
                 mapInput?.cancel()
                 session.holdPosition()
+            }
+            "blueprint-copy-area" -> {
+                if (mapInput?.blueprintCopyMode == true) mapInput.cancel() else mapInput?.beginBlueprintCopyArea()
+            }
+            "blueprint-rebuild" -> {
+                if (mapInput?.blueprintRebuildMode == true) mapInput.cancel() else mapInput?.beginBlueprintRebuild()
+            }
+            "blueprint-cancel-area" -> {
+                if (mapInput?.blueprintCancelAreaMode == true) mapInput.cancel() else mapInput?.beginBlueprintCancelArea()
             }
         }
     }
@@ -75,6 +85,9 @@ internal object HudCommandDispatcher {
             "cancel-selected-blueprint" -> {
                 val res = session.cancelBlueprints(blueprintIds = setOf(arg))
                 if (res is ActionResult.Accepted) uiAudio?.play(ClientUiSoundCue.UI_QUEUE_REMOVE)
+            }
+            "blueprint-copy-area" -> {
+                if (mapInput?.beginBlueprintCopyArea() == true) uiAudio?.play(ClientUiSoundCue.UI_CLICK)
             }
             "blueprint-rebuild" -> {
                 if (mapInput?.beginBlueprintRebuild() == true) uiAudio?.play(ClientUiSoundCue.UI_CLICK)

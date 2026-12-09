@@ -356,13 +356,49 @@ class MainMenuScreen(
     private val fontsProvider: () -> UiFontSet?,
     private val fallbackFontProvider: () -> BitmapFont,
     private val scaleProvider: () -> Float,
-    private val touchControls: Boolean = false,
+    private val touchControlsProvider: () -> Boolean = { false },
+    private val touchPresetChosenProvider: () -> Boolean = { true },
+    private val onChooseTouchPreset: (TouchControlPreset) -> Unit = {},
     private val onSelectSkirmish: () -> Unit,
     private val onSelectSandbox: () -> Unit,
     private val onSelectSettings: () -> Unit,
     private val onSelectQuit: () -> Unit,
     private val soundSink: UiSoundSink = UiSoundSink.NONE,
 ) : Group(), AutoCloseable {
+    constructor(
+        skin: Skin,
+        appShell: AppShell,
+        themeProvider: UiThemeProvider,
+        assetResolverProvider: () -> UiThemeAssetResolver,
+        fontsProvider: () -> UiFontSet?,
+        fallbackFontProvider: () -> BitmapFont,
+        scaleProvider: () -> Float,
+        touchControls: Boolean,
+        onSelectSkirmish: () -> Unit,
+        onSelectSandbox: () -> Unit,
+        onSelectSettings: () -> Unit,
+        onSelectQuit: () -> Unit,
+        soundSink: UiSoundSink = UiSoundSink.NONE,
+    ) : this(
+        skin = skin,
+        appShell = appShell,
+        themeProvider = themeProvider,
+        assetResolverProvider = assetResolverProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        scaleProvider = scaleProvider,
+        touchControlsProvider = { touchControls },
+        touchPresetChosenProvider = { true },
+        onChooseTouchPreset = {},
+        onSelectSkirmish = onSelectSkirmish,
+        onSelectSandbox = onSelectSandbox,
+        onSelectSettings = onSelectSettings,
+        onSelectQuit = onSelectQuit,
+        soundSink = soundSink,
+    )
+
+    val touchPresetOnboardingVisible: Boolean
+        get() = touchControlsProvider() && !touchPresetChosenProvider() && !appShell.exitConfirmVisible
 
     enum class MenuItemKind(val labelKey: String, val actionId: String) {
         SKIRMISH("mainMenu.skirmish", "skirmish-setup"),
@@ -413,13 +449,43 @@ class MainMenuScreen(
         syncModalInteractiveState()
     }
 
+    // First-launch touch preset onboarding cards (`ADR-023` §4.4 / `UI-P006-001`)
+    val onboardingModernCardActor: Actor = TouchPresetCardActor(
+        preset = TouchControlPreset.MODERN,
+        recommended = true,
+        titleKey = "touchOnboarding.modernTitle",
+        descKey = "touchOnboarding.modernDesc",
+    ) {
+        chooseTouchPreset(TouchControlPreset.MODERN)
+    }
+
+    val onboardingClassicCardActor: Actor = TouchPresetCardActor(
+        preset = TouchControlPreset.CLASSIC,
+        recommended = false,
+        titleKey = "touchOnboarding.classicTitle",
+        descKey = "touchOnboarding.classicDesc",
+    ) {
+        chooseTouchPreset(TouchControlPreset.CLASSIC)
+    }
+
     private var modalCardX = 0f
     private var modalCardY = 0f
     private var modalCardW = 380f
     private var modalCardH = 152f
+    private var onboardingModalX = 0f
+    private var onboardingModalY = 0f
+    private var onboardingModalW = 620f
+    private var onboardingModalH = 312f
     private var lastSyncedModalOpen: Boolean? = null
+    private var lastSyncedOnboardingOpen: Boolean? = null
 
     fun rowActorForTest(index: Int): Actor = rowActors[index]
+
+    fun chooseTouchPreset(preset: TouchControlPreset) {
+        soundSink.play(ClientUiSoundCue.UI_CLICK)
+        onChooseTouchPreset(preset)
+        syncModalInteractiveState()
+    }
 
     init {
         setTransform(false)
@@ -431,26 +497,31 @@ class MainMenuScreen(
         }
         addActor(confirmCancelActor)
         addActor(confirmOkActor)
+        addActor(onboardingModernCardActor)
+        addActor(onboardingClassicCardActor)
         updateLayout(960f, 640f)
     }
 
     fun syncModalInteractiveState() {
         val stageW = width.takeIf { it > 0f } ?: 960f
         val stageH = height.takeIf { it > 0f } ?: 640f
-        val modalOpen = appShell.exitConfirmVisible
-        lastSyncedModalOpen = modalOpen
+        val exitOpen = appShell.exitConfirmVisible
+        val onboardingOpen = touchPresetOnboardingVisible
+        val anyModalOpen = exitOpen || onboardingOpen
+        lastSyncedModalOpen = exitOpen
+        lastSyncedOnboardingOpen = onboardingOpen
         for (row in rowActors) {
-            row.touchable = if (modalOpen) Touchable.disabled else Touchable.enabled
+            row.touchable = if (anyModalOpen) Touchable.disabled else Touchable.enabled
         }
         modalCardW = min(400f, stageW - 48f)
         modalCardH = 152f
         modalCardX = (stageW - modalCardW) * 0.5f
         modalCardY = (stageH - modalCardH) * 0.5f
-        confirmCancelActor.isVisible = modalOpen
-        confirmOkActor.isVisible = modalOpen
-        confirmCancelActor.touchable = if (modalOpen) Touchable.enabled else Touchable.disabled
-        confirmOkActor.touchable = if (modalOpen) Touchable.enabled else Touchable.disabled
-        if (modalOpen) {
+        confirmCancelActor.isVisible = exitOpen
+        confirmOkActor.isVisible = exitOpen
+        confirmCancelActor.touchable = if (exitOpen) Touchable.enabled else Touchable.disabled
+        confirmOkActor.touchable = if (exitOpen) Touchable.enabled else Touchable.disabled
+        if (exitOpen) {
             val btnW = 104f
             val btnH = 36f
             val footY = modalCardY + 18f
@@ -458,6 +529,26 @@ class MainMenuScreen(
             confirmCancelActor.setBounds(confirmOkActor.x - 10f - btnW, footY, btnW, btnH)
             confirmCancelActor.toFront()
             confirmOkActor.toFront()
+        }
+
+        onboardingModalW = min(640f, stageW - 48f)
+        onboardingModalH = min(312f, stageH - 48f)
+        onboardingModalX = (stageW - onboardingModalW) * 0.5f
+        onboardingModalY = (stageH - onboardingModalH) * 0.5f
+        onboardingModernCardActor.isVisible = onboardingOpen
+        onboardingClassicCardActor.isVisible = onboardingOpen
+        onboardingModernCardActor.touchable = if (onboardingOpen) Touchable.enabled else Touchable.disabled
+        onboardingClassicCardActor.touchable = if (onboardingOpen) Touchable.enabled else Touchable.disabled
+        if (onboardingOpen) {
+            val padX = 24f
+            val cardGap = 16f
+            val cardW = ((onboardingModalW - padX * 2f - cardGap) * 0.5f).coerceAtLeast(120f)
+            val cardY = onboardingModalY + 68f
+            val cardH = (onboardingModalH - 138f).coerceAtLeast(112f)
+            onboardingModernCardActor.setBounds(onboardingModalX + padX, cardY, cardW, cardH)
+            onboardingClassicCardActor.setBounds(onboardingModalX + padX + cardW + cardGap, cardY, cardW, cardH)
+            onboardingModernCardActor.toFront()
+            onboardingClassicCardActor.toFront()
         }
     }
 
@@ -468,7 +559,7 @@ class MainMenuScreen(
     fun triggerItem(kind: MenuItemKind) {
         selectedIndex = kind.ordinal
         soundSink.play(
-            if (kind == MenuItemKind.QUIT && touchControls) ClientUiSoundCue.UI_MODAL_OPEN else ClientUiSoundCue.UI_CLICK,
+            if (kind == MenuItemKind.QUIT && touchControlsProvider()) ClientUiSoundCue.UI_MODAL_OPEN else ClientUiSoundCue.UI_CLICK,
         )
         when (kind) {
             MenuItemKind.SKIRMISH -> onSelectSkirmish()
@@ -481,6 +572,9 @@ class MainMenuScreen(
 
     fun handleKeyDown(keycode: Int): Boolean {
         if (!isVisible) return false
+        if (touchPresetOnboardingVisible) {
+            return false
+        }
         if (appShell.exitConfirmVisible) {
             return when (keycode) {
                 Input.Keys.ENTER -> {
@@ -535,7 +629,7 @@ class MainMenuScreen(
     }
 
     override fun act(delta: Float) {
-        if (lastSyncedModalOpen != appShell.exitConfirmVisible) {
+        if (lastSyncedModalOpen != appShell.exitConfirmVisible || lastSyncedOnboardingOpen != touchPresetOnboardingVisible) {
             syncModalInteractiveState()
         }
         super.act(delta)
@@ -585,7 +679,7 @@ class MainMenuScreen(
     }
 
     override fun draw(batch: Batch, parentAlpha: Float) {
-        if (lastSyncedModalOpen != appShell.exitConfirmVisible) {
+        if (lastSyncedModalOpen != appShell.exitConfirmVisible || lastSyncedOnboardingOpen != touchPresetOnboardingVisible) {
             syncModalInteractiveState()
         }
         val savedColor = batch.packedColor
@@ -631,43 +725,88 @@ class MainMenuScreen(
         copyFont.color = prevCopyCol
 
         // 3. Draw logo & menu rows
-        if (!appShell.exitConfirmVisible) {
+        if (!appShell.exitConfirmVisible && !touchPresetOnboardingVisible) {
             batch.packedColor = savedColor
             super.draw(batch, parentAlpha)
             return
         }
 
-        // When exit confirmation modal is active, draw menu underneath then modal scrim + dialog card on top
+        // When exit confirmation or first-launch touch preset modal is active, draw menu underneath then modal scrim + dialog card on top
         logoActor.draw(batch, parentAlpha)
         for (row in rowActors) row.draw(batch, parentAlpha)
 
-        OutGameDraw.fillRect(batch, white, 0f, 0f, width, height, theme.outGame.modalScrim, parentAlpha)
-        OutGameDraw.fillRect(batch, white, modalCardX, modalCardY, modalCardW, modalCardH, theme.colors.solid, parentAlpha)
-        OutGameDraw.strokeRect(batch, white, modalCardX, modalCardY, modalCardW, modalCardH, 1f, theme.colors.line, parentAlpha)
-        OutGameDraw.fillRect(batch, white, modalCardX, modalCardY + modalCardH - 3f, modalCardW, 3f, theme.colors.rust, parentAlpha)
+        if (appShell.exitConfirmVisible) {
+            OutGameDraw.fillRect(batch, white, 0f, 0f, width, height, theme.outGame.modalScrim, parentAlpha)
+            OutGameDraw.fillRect(batch, white, modalCardX, modalCardY, modalCardW, modalCardH, theme.colors.solid, parentAlpha)
+            OutGameDraw.strokeRect(batch, white, modalCardX, modalCardY, modalCardW, modalCardH, 1f, theme.colors.line, parentAlpha)
+            OutGameDraw.fillRect(batch, white, modalCardX, modalCardY + modalCardH - 3f, modalCardW, 3f, theme.colors.rust, parentAlpha)
 
-        val modalFont = fontsProvider()?.sectionTitle ?: fontsProvider()?.title ?: fallbackFontProvider()
-        val prompt = UiStrings.get("mainMenu.quitConfirmTitle")
-        glyphLayout.setText(modalFont, prompt)
-        val prevModalCol = modalFont.color.cpy()
-        modalFont.setColor(theme.colors.boneHi.r, theme.colors.boneHi.g, theme.colors.boneHi.b, theme.colors.boneHi.a * parentAlpha)
-        modalFont.draw(batch, prompt, modalCardX + 24f, modalCardY + modalCardH - 36f)
-        modalFont.color = prevModalCol
+            val modalFont = fontsProvider()?.sectionTitle ?: fontsProvider()?.title ?: fallbackFontProvider()
+            val prompt = UiStrings.get("mainMenu.quitConfirmTitle")
+            glyphLayout.setText(modalFont, prompt)
+            val prevModalCol = modalFont.color.cpy()
+            modalFont.setColor(theme.colors.boneHi.r, theme.colors.boneHi.g, theme.colors.boneHi.b, theme.colors.boneHi.a * parentAlpha)
+            modalFont.draw(batch, prompt, modalCardX + 24f, modalCardY + modalCardH - 36f)
+            modalFont.color = prevModalCol
 
-        confirmCancelActor.draw(batch, parentAlpha)
-        confirmOkActor.draw(batch, parentAlpha)
+            confirmCancelActor.draw(batch, parentAlpha)
+            confirmOkActor.draw(batch, parentAlpha)
+        } else if (touchPresetOnboardingVisible) {
+            OutGameDraw.fillRect(batch, white, 0f, 0f, width, height, theme.outGame.modalScrim, parentAlpha)
+            OutGameDraw.fillRect(batch, white, onboardingModalX, onboardingModalY, onboardingModalW, onboardingModalH, theme.colors.solid, parentAlpha)
+            OutGameDraw.strokeRect(batch, white, onboardingModalX, onboardingModalY, onboardingModalW, onboardingModalH, 1f, theme.colors.line, parentAlpha)
+            OutGameDraw.fillRect(batch, white, onboardingModalX, onboardingModalY + onboardingModalH - 3f, onboardingModalW, 3f, theme.colors.rust, parentAlpha)
+
+            val modalFont = fontsProvider()?.sectionTitle ?: fontsProvider()?.title ?: fallbackFontProvider()
+            val titleText = UiStrings.get("touchOnboarding.title")
+            glyphLayout.setText(modalFont, titleText)
+            val prevModalCol = modalFont.color.cpy()
+            modalFont.setColor(theme.colors.boneHi.r, theme.colors.boneHi.g, theme.colors.boneHi.b, theme.colors.boneHi.a * parentAlpha)
+            modalFont.draw(batch, titleText, onboardingModalX + 24f, onboardingModalY + onboardingModalH - 22f)
+            modalFont.color = prevModalCol
+
+            onboardingModernCardActor.draw(batch, parentAlpha)
+            onboardingClassicCardActor.draw(batch, parentAlpha)
+
+            val hintFont = fontsProvider()?.small ?: fallbackFontProvider()
+            val hintText = UiStrings.get("touchOnboarding.footerHint")
+            val compactHudHintText = UiStrings.get("touchOnboarding.compactHudHint")
+            val prevHintCol = hintFont.color.cpy()
+            hintFont.setColor(theme.colors.dim.r, theme.colors.dim.g, theme.colors.dim.b, theme.colors.dim.a * parentAlpha)
+            glyphLayout.setText(hintFont, hintText)
+            hintFont.draw(
+                batch,
+                hintText,
+                onboardingModalX + (onboardingModalW - glyphLayout.width) * 0.5f,
+                onboardingModalY + 48f,
+            )
+            glyphLayout.setText(hintFont, compactHudHintText)
+            hintFont.draw(
+                batch,
+                compactHudHintText,
+                onboardingModalX + (onboardingModalW - glyphLayout.width) * 0.5f,
+                onboardingModalY + 26f,
+            )
+            hintFont.color = prevHintCol
+        }
         batch.packedColor = savedColor
     }
 
     internal fun drawnActions(): List<DrawnAction> {
         if (!isVisible) return emptyList()
-        if (lastSyncedModalOpen != appShell.exitConfirmVisible) {
+        if (lastSyncedModalOpen != appShell.exitConfirmVisible || lastSyncedOnboardingOpen != touchPresetOnboardingVisible) {
             syncModalInteractiveState()
         }
         if (appShell.exitConfirmVisible) {
             return listOf(
                 DrawnAction("exit-confirm-cancel", confirmCancelActor, UiStrings.get("mainMenu.quitConfirmCancel"), enabled = true),
                 DrawnAction("exit-confirm-ok", confirmOkActor, UiStrings.get("mainMenu.quitConfirmOk"), enabled = true),
+            )
+        }
+        if (touchPresetOnboardingVisible) {
+            return listOf(
+                DrawnAction("touch-onboarding-modern", onboardingModernCardActor, UiStrings.get("touchOnboarding.modernTitle"), enabled = true),
+                DrawnAction("touch-onboarding-classic", onboardingClassicCardActor, UiStrings.get("touchOnboarding.classicTitle"), enabled = true),
             )
         }
         return rowActors.map { row ->
@@ -688,28 +827,33 @@ class MainMenuScreen(
         val kind: MenuItemKind,
     ) : Actor() {
         private var pressed = false
+        private var capturedPointer = -1
 
         init {
             touchable = Touchable.enabled
             addListener(object : InputListener() {
                 override fun enter(event: InputEvent, x: Float, y: Float, pointer: Int, fromActor: Actor?) {
-                    if (pointer == -1 && !appShell.exitConfirmVisible) {
+                    if (pointer == -1 && !appShell.exitConfirmVisible && !touchPresetOnboardingVisible) {
                         selectedIndex = index
                     }
                 }
 
                 override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-                    if (pointer != 0 || appShell.exitConfirmVisible) return false
+                    if (capturedPointer != -1 || appShell.exitConfirmVisible || touchPresetOnboardingVisible) return false
+                    capturedPointer = pointer
                     selectedIndex = index
                     pressed = true
                     return true
                 }
 
                 override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
-                    if (pointer != 0) return
+                    if (pointer != capturedPointer) return
                     val wasPressed = pressed
                     pressed = false
-                    if (wasPressed && !appShell.exitConfirmVisible && x in 0f..width && y in 0f..height) {
+                    capturedPointer = -1
+                    if (wasPressed && !event.isTouchFocusCancel && !appShell.exitConfirmVisible && !touchPresetOnboardingVisible &&
+                        x in 0f..width && y in 0f..height
+                    ) {
                         triggerItem(kind)
                     }
                 }
@@ -779,6 +923,7 @@ class MainMenuScreen(
     ) : Actor() {
         private var hovered = false
         private var pressed = false
+        private var capturedPointer = -1
 
         init {
             touchable = Touchable.enabled
@@ -792,16 +937,18 @@ class MainMenuScreen(
                 }
 
                 override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-                    if (pointer != 0) return false
+                    if (capturedPointer != -1) return false
+                    capturedPointer = pointer
                     pressed = true
                     return true
                 }
 
                 override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
-                    if (pointer != 0) return
+                    if (pointer != capturedPointer) return
                     val wasPressed = pressed
                     pressed = false
-                    if (wasPressed && x in 0f..width && y in 0f..height) onClick()
+                    capturedPointer = -1
+                    if (wasPressed && !event.isTouchFocusCancel && x in 0f..width && y in 0f..height) onClick()
                 }
             })
         }
@@ -831,6 +978,98 @@ class MainMenuScreen(
             font.setColor(fg.r, fg.g, fg.b, fg.a * parentAlpha)
             font.draw(batch, text, x + (width - glyphLayout.width) * 0.5f, y + (height + glyphLayout.height) * 0.5f)
             font.color = prev
+            batch.packedColor = saved
+        }
+    }
+
+    private inner class TouchPresetCardActor(
+        val preset: TouchControlPreset,
+        private val recommended: Boolean,
+        private val titleKey: String,
+        private val descKey: String,
+        private val onClick: () -> Unit,
+    ) : Actor() {
+        private var hovered = false
+        private var pressed = false
+        private var capturedPointer = -1
+
+        init {
+            touchable = Touchable.enabled
+            addListener(object : InputListener() {
+                override fun enter(event: InputEvent, x: Float, y: Float, pointer: Int, fromActor: Actor?) {
+                    if (pointer == -1) hovered = true
+                }
+
+                override fun exit(event: InputEvent, x: Float, y: Float, pointer: Int, toActor: Actor?) {
+                    if (pointer == -1) hovered = false
+                }
+
+                override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
+                    if (capturedPointer != -1) return false
+                    capturedPointer = pointer
+                    pressed = true
+                    return true
+                }
+
+                override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
+                    if (pointer != capturedPointer) return
+                    val wasPressed = pressed
+                    pressed = false
+                    capturedPointer = -1
+                    if (wasPressed && !event.isTouchFocusCancel && x in 0f..width && y in 0f..height) {
+                        onClick()
+                    }
+                }
+            })
+        }
+
+        override fun draw(batch: Batch, parentAlpha: Float) {
+            val saved = batch.packedColor
+            val theme = themeProvider.currentTheme()
+            val white = skin.getRegion("white")
+            val bg = when {
+                pressed || hovered -> theme.colors.cellHover
+                else -> theme.colors.cell
+            }
+            val border = if (recommended || hovered) theme.colors.rust else theme.colors.line
+            OutGameDraw.fillRect(batch, white, x, y, width, height, bg, parentAlpha)
+            OutGameDraw.strokeRect(batch, white, x, y, width, height, if (recommended) 2f else 1f, border, parentAlpha)
+            if (recommended) {
+                OutGameDraw.fillRect(batch, white, x, y + height - 3f, width, 3f, theme.colors.rust, parentAlpha)
+            }
+
+            val pad = 16f
+            val titleFont = fontsProvider()?.sectionTitle ?: fontsProvider()?.title ?: fallbackFontProvider()
+            val titleText = UiStrings.get(titleKey)
+            glyphLayout.setText(titleFont, titleText)
+            val prevTitleCol = titleFont.color.cpy()
+            titleFont.setColor(theme.colors.boneHi.r, theme.colors.boneHi.g, theme.colors.boneHi.b, theme.colors.boneHi.a * parentAlpha)
+            titleFont.draw(batch, titleText, x + pad, y + height - 22f)
+            titleFont.color = prevTitleCol
+
+            if (recommended) {
+                val badgeFont = fontsProvider()?.small ?: fallbackFontProvider()
+                val badgeText = UiStrings.get("touchOnboarding.recommended")
+                glyphLayout.setText(badgeFont, badgeText)
+                val bw = glyphLayout.width + 14f
+                val bh = 20f
+                val bx = x + width - pad - bw
+                val by = y + height - 38f
+                OutGameDraw.fillRect(batch, white, bx, by, bw, bh, theme.colors.rust, parentAlpha)
+                val prevBadgeCol = badgeFont.color.cpy()
+                badgeFont.setColor(theme.outGame.primaryFg.r, theme.outGame.primaryFg.g, theme.outGame.primaryFg.b, theme.outGame.primaryFg.a * parentAlpha)
+                badgeFont.draw(batch, badgeText, bx + 7f, by + (bh + glyphLayout.height) * 0.5f)
+                badgeFont.color = prevBadgeCol
+            }
+
+            val descFont = fontsProvider()?.body ?: fallbackFontProvider()
+            val lines = OutGameDraw.wrapTextCjk(descFont, UiStrings.get(descKey), (width - pad * 2f).coerceAtLeast(80f), glyphLayout)
+            val prevDescCol = descFont.color.cpy()
+            descFont.setColor(theme.colors.text.r, theme.colors.text.g, theme.colors.text.b, theme.colors.text.a * parentAlpha)
+            lines.take(4).forEachIndexed { idx, line ->
+                descFont.draw(batch, line, x + pad, y + height - 58f - idx * 22f)
+            }
+            descFont.color = prevDescCol
             batch.packedColor = saved
         }
     }

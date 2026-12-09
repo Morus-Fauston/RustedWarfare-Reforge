@@ -50,8 +50,14 @@ class SandboxGraphics private constructor(
     val minimapWellArea: MapArea get() = minimapRenderer.minimapWellArea
     val minimap: Minimap get() = minimapRenderer.minimap
 
-    fun updateMinimapAspect(screenWidth: Int, screenHeight: Int, stageWidth: Float, stageHeight: Float) =
-        minimapRenderer.updateAspect(screenWidth, screenHeight, stageWidth, stageHeight)
+    fun updateMinimapAspect(
+        screenWidth: Int,
+        screenHeight: Int,
+        stageWidth: Float,
+        stageHeight: Float,
+        minimapDock: MinimapDockPosition = MinimapDockPosition.SIDEBAR_TOP,
+        safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
+    ) = minimapRenderer.updateAspect(screenWidth, screenHeight, stageWidth, stageHeight, minimapDock, safeInsets)
 
     private val scratchRegion = TextureRegion()
     private val batchByOwnerScratch = LinkedHashMap<Int, ArrayList<UnitSceneProjector.ProjectedUnit>>(8)
@@ -75,6 +81,7 @@ class SandboxGraphics private constructor(
     private val specialVisuals = UnitSpecialVisualRenderer(projection)
     private val overlayRenderer = BattlefieldOverlayRenderer(resources, projection, specialVisuals, nuclearPresentation)
     private var playerColorShader: ShaderProgram? = null
+    private var fogGhostShader: ShaderProgram? = null
 
     internal fun frameContext(frame: SandboxFrame): BattlefieldFrameContext {
         val bounds = ViewportWorldBounds.fromProjection(projection)
@@ -144,6 +151,7 @@ class SandboxGraphics private constructor(
                 }
                 BattlefieldAtlasLoader.loadAll(resources, root, activeGids, uiTheme, graphics.specialVisuals, graphics.atlases)
                 graphics.playerColorShader = MatchPlayerColors.createPlayerColorShader()
+                graphics.fogGhostShader = FogEffectShader.compileFogGhostShader()
                 return graphics
             } catch (failure: Exception) {
                 try { graphics.close() } catch (cleanup: Exception) { failure.addSuppressed(cleanup) }
@@ -162,7 +170,72 @@ class SandboxGraphics private constructor(
         drawEntities(batch, frame, construction, selectedIds)
     }
 
-    fun drawTerrain(batch: SpriteBatch, frame: SandboxFrame) = terrainRenderer.drawTerrain(batch, frame)
+    fun drawTerrain(
+        batch: SpriteBatch,
+        frame: SandboxFrame,
+        fogEffectMode: FogEffectMode = FogEffectMode.DYNAMIC_MIST,
+        paused: Boolean = false,
+        deltaSec: Float = 0f,
+    ) = terrainRenderer.drawTerrain(batch, frame, fogEffectMode, paused, deltaSec)
+
+    private fun resolveGhostLayerRegion(typeId: String, slot: UnitImageSlot, weaponName: String?): TextureRegion? = when (slot) {
+        UnitImageSlot.BACK -> atlases.backs[typeId]
+        UnitImageSlot.BODY -> atlases.units[typeId]
+        UnitImageSlot.ARM1, UnitImageSlot.ARM2 -> atlases.wings[typeId to slot]
+        UnitImageSlot.TURRET -> weaponName?.let { atlases.namedTurrets[typeId to it] } ?: atlases.turrets[typeId]
+        UnitImageSlot.ROTOR -> atlases.rotors[typeId]
+        else -> atlases.units[typeId]
+    }
+
+    /**
+     * Draws explored-fog static enemy building ghosts as translucent cold-grey monochrome silhouettes
+     * with strictly zero faction color, zero shadows, zero health bars, and zero progress bars.
+     */
+    private fun drawFogBuildingGhosts(batch: SpriteBatch, ctx: BattlefieldFrameContext) {
+        val ghosts = ctx.observation.fogBuildingGhosts
+        if (ghosts.isEmpty()) return
+        val shader = fogGhostShader
+        if (shader != null) {
+            batch.shader = shader
+            batch.setColor(0.92f, 0.96f, 1.0f, 0.62f)
+        } else {
+            batch.setColor(0.50f, 0.56f, 0.63f, 0.58f)
+        }
+        try {
+            for (gi in 0 until ghosts.size) {
+                val ghost = ghosts[gi]
+                val def = resources.units[ghost.typeId] ?: continue
+                val pad = kotlin.math.max(96.0, def.displayRadius * 4.0)
+                if (!ctx.viewportBounds.containsPoint(ghost.position.x, ghost.position.y, pad)) continue
+                val layers = BuildingGhostProjection.projectLayers(def, ghost.position, projection) { slot, weaponName ->
+                    resolveGhostLayerRegion(ghost.typeId, slot, weaponName)?.let { it.regionWidth to it.regionHeight }
+                }
+                for (li in 0 until layers.size) {
+                    val layer = layers[li]
+                    val region = resolveGhostLayerRegion(ghost.typeId, layer.slot, layer.weaponName) ?: continue
+                    val w = layer.drawWidth
+                    val h = layer.drawHeight
+                    batch.draw(
+                        region,
+                        layer.centerX - w / 2f,
+                        layer.centerY - h / 2f,
+                        w / 2f,
+                        h / 2f,
+                        w,
+                        h,
+                        1f,
+                        1f,
+                        layer.rotation,
+                    )
+                }
+            }
+        } finally {
+            if (shader != null && batch.shader === shader) {
+                batch.shader = null
+            }
+            batch.color = Color.WHITE
+        }
+    }
 
     fun drawEntities(
         batch: SpriteBatch,
@@ -172,6 +245,7 @@ class SandboxGraphics private constructor(
     ) {
         val ctx = frameContext(frame)
         batch.color = Color.WHITE
+        drawFogBuildingGhosts(batch, ctx)
         val trails = afterburnTrails.project(frame.observation, resources, ctx.unitsById)
         for (ti in 0 until trails.size) {
             val drawing = trails[ti]
@@ -638,11 +712,59 @@ class SandboxGraphics private constructor(
         )
     }
 
+    fun drawEngineeringFx(
+        shapes: ShapeRenderer,
+        frame: SandboxFrame,
+        deltaSec: Float,
+        paused: Boolean,
+    ) = overlayRenderer.drawEngineeringFx(shapes, frameContext(frame), deltaSec, paused)
+
     fun drawFlameEffects(shapes: ShapeRenderer, frame: SandboxFrame) =
         overlayRenderer.drawFlameEffects(shapes, frameContext(frame))
 
-    fun drawMinimap(shapes: ShapeRenderer, frame: SandboxFrame, batch: SpriteBatch? = null) =
-        minimapRenderer.drawMinimap(shapes, frame, batch)
+    fun drawMinimap(
+        shapes: ShapeRenderer,
+        frame: SandboxFrame,
+        batch: SpriteBatch? = null,
+        pulseWorld: com.rustedwarfare.reforge.core.sim.Position? = null,
+        pulseProgress: Float = -1f,
+        holdWorld: com.rustedwarfare.reforge.core.sim.Position? = null,
+        holdProgress: Float = -1f,
+    ) = minimapRenderer.drawMinimap(
+        shapes = shapes,
+        frame = frame,
+        batch = batch,
+        pulseWorld = pulseWorld,
+        pulseProgress = pulseProgress,
+        holdWorld = holdWorld,
+        holdProgress = holdProgress,
+    )
+
+    internal fun drawMinimapEnhanced(
+        shapes: ShapeRenderer,
+        frame: SandboxFrame,
+        batch: SpriteBatch? = null,
+        pulseWorld: com.rustedwarfare.reforge.core.sim.Position? = null,
+        pulseProgress: Float = -1f,
+        holdWorld: com.rustedwarfare.reforge.core.sim.Position? = null,
+        holdProgress: Float = -1f,
+        colorMode: MinimapColorMode = MinimapColorMode.FACTION,
+        viewerPlayerId: String? = null,
+        isAlliedProvider: (String) -> Boolean = { false },
+        strategicProjections: List<MinimapStrategicProjection> = emptyList(),
+    ) = minimapRenderer.drawMinimap(
+        shapes = shapes,
+        frame = frame,
+        batch = batch,
+        pulseWorld = pulseWorld,
+        pulseProgress = pulseProgress,
+        holdWorld = holdWorld,
+        holdProgress = holdProgress,
+        colorMode = colorMode,
+        viewerPlayerId = viewerPlayerId,
+        isAlliedProvider = isAlliedProvider,
+        strategicProjections = strategicProjections,
+    )
 
     override fun close() {
         var failure: Exception? = null
@@ -658,6 +780,10 @@ class SandboxGraphics private constructor(
             try { sp.dispose() } catch (error: Exception) { record(error) }
         }
         playerColorShader = null
+        fogGhostShader?.let { sp ->
+            try { sp.dispose() } catch (error: Exception) { record(error) }
+        }
+        fogGhostShader = null
         cachedFrameContext = null
         overlayRenderer.clear()
         specialVisuals.clear()

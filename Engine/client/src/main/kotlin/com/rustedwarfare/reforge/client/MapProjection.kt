@@ -228,6 +228,60 @@ class MapProjection(
         applyZoomTowardAnchor(zoom, anchor, uiX, uiY, keepCenter)
     }
 
+    /** Directly sets absolute zoom while keeping the world point under ([uiX], [uiY]) anchored (used by touch pinch). */
+    fun setZoomPreservingAnchor(
+        targetZoom: Double,
+        uiX: Double,
+        uiY: Double,
+        keepCenter: Boolean = false,
+    ) {
+        if (!targetZoom.isFinite() || targetZoom <= 0.0) return
+        val anchor = resolveZoomAnchor(uiX, uiY) ?: return
+        val clamped = targetZoom.coerceIn(minZoom, maxZoom)
+        cancelSmoothZoom()
+        applyZoomTowardAnchor(clamped, anchor, uiX, uiY, keepCenter)
+    }
+
+    /** Queues damped smooth convergence to an absolute [targetZoom] (used by classic touch vertical zoom slider). */
+    fun requestSmoothZoomAbsolute(
+        targetZoom: Double,
+        uiX: Double = mainBattlefieldCenterUi.x,
+        uiY: Double = mainBattlefieldCenterUi.y,
+        keepCenter: Boolean = true,
+    ) {
+        if (!targetZoom.isFinite() || targetZoom <= 0.0) return
+        val anchor = resolveZoomAnchor(uiX, uiY) ?: camera.center
+        val nextTarget = targetZoom.coerceIn(minZoom, maxZoom)
+        smoothTargetZoom = nextTarget
+        smoothAnchorWorld = anchor
+        smoothAnchorUiX = uiX
+        smoothAnchorUiY = uiY
+        smoothKeepCenter = keepCenter
+        smoothZoomActive = abs(nextTarget - camera.zoom) > 1e-5
+        if (!smoothZoomActive) {
+            applyZoomTowardAnchor(nextTarget, anchor, uiX, uiY, keepCenter)
+        }
+    }
+
+    /** Logarithmic `[0f..1f]` slider fraction for the active zoom value (linear feel across wide zoom ranges). */
+    val normalizedZoomSliderFraction: Float
+        get() {
+            val lo = minZoom.coerceAtLeast(1e-4)
+            val hi = maxZoom.coerceAtLeast(lo + 1e-4)
+            val cur = (if (smoothZoomActive) smoothTargetZoom else camera.zoom).coerceIn(lo, hi)
+            val denom = kotlin.math.ln(hi / lo)
+            if (!denom.isFinite() || denom <= 1e-6) return 0f
+            return (kotlin.math.ln(cur / lo) / denom).toFloat().coerceIn(0f, 1f)
+        }
+
+    /** Inverse logarithmic mapping from `[0f..1f]` zoom slider fraction back to absolute zoom factor. */
+    fun zoomFromSliderFraction(fraction: Float): Double {
+        val lo = minZoom.coerceAtLeast(1e-4)
+        val hi = maxZoom.coerceAtLeast(lo + 1e-4)
+        val t = fraction.takeIf(Float::isFinite)?.coerceIn(0f, 1f)?.toDouble() ?: 0.0
+        return (lo * (hi / lo).pow(t)).coerceIn(lo, hi)
+    }
+
     private fun shiftSmoothZoomAnchor(dx: Double, dy: Double) {
         if (!smoothZoomActive || smoothKeepCenter) return
         if (dx == 0.0 && dy == 0.0) return

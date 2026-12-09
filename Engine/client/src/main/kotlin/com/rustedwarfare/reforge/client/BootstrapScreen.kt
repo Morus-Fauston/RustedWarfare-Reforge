@@ -2,21 +2,19 @@ package com.rustedwarfare.reforge.client
 
 import com.badlogic.gdx.ApplicationAdapter
 import com.badlogic.gdx.Gdx
-import com.badlogic.gdx.Input
-import com.badlogic.gdx.InputAdapter
-import com.badlogic.gdx.InputMultiplexer
 import com.badlogic.gdx.graphics.GL20
 import com.badlogic.gdx.graphics.OrthographicCamera
 import com.badlogic.gdx.graphics.g2d.BitmapFont
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer
-import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.Stage
 import com.badlogic.gdx.scenes.scene2d.ui.Skin
 import com.badlogic.gdx.utils.viewport.ScreenViewport
+import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.SandboxCommand
 import com.rustedwarfare.reforge.core.sim.SandboxCommandReceipt
+import com.rustedwarfare.reforge.core.sim.ScenarioCatalogEntry
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -45,15 +43,38 @@ class BootstrapScreen(
     val userSettingsStore: UserSettingsStore? = null,
     private val hotspotSummaryPath: Path? = null,
     val isAndroidPlatform: Boolean = touchControls,
-    private val initialCatalogEntryOverride: com.rustedwarfare.reforge.core.sim.ScenarioCatalogEntry? = null,
+    private val initialCatalogEntryOverride: ScenarioCatalogEntry? = null,
 ) : ApplicationAdapter() {
+    internal enum class StartupPage { HOME, SETUP, CONTENT, RESOURCES, DEVELOPMENT, MAPS }
+
+    internal val clientEvidence: ClientEvidence get() = evidence
+    internal val developmentFlag: Boolean get() = development
+    internal val initialContentFlag: Boolean get() = initialContent
+    internal val selectDefaultTestScenarioFlag: Boolean get() = selectDefaultTestScenario
+    internal val testScenarioSeedPath: Path? get() = testScenarioSeed
+    internal val alternateStartSeedPath: Path? get() = alternateStartSeed
+    internal val cameraStartSeedPath: Path? get() = cameraStartSeed
+    internal val initialSkirmishMapPath: Path? get() = initialSkirmishMap
+    internal val initialCatalogSceneIdValue: String? get() = initialCatalogSceneId
+    internal val initialCatalogEntryOverrideValue: ScenarioCatalogEntry? get() = initialCatalogEntryOverride
+
     @Volatile
     private var externalPointerOrKeyboardConnected: Boolean = false
 
+    @Volatile
+    private var platformDeviceFormFactor: DeviceFormFactor =
+        if (isAndroidPlatform) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP
+
+    @Volatile
+    private var rawDisplayInsetsPx: RawDisplayInsetsPx = RawDisplayInsetsPx.ZERO
+
+    var displaySafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
+        private set
+
     /**
-     * Runtime effective touch-controls flag (`ENG-P024-009` / `ADR-020`):
-     * separates static [isAndroidPlatform] from live input mode (`AUTO` / `FORCE_TOUCH` / `FORCE_DESKTOP`)
-     * so attaching an external mouse/keyboard on Android immediately hides all touch UI.
+     * Runtime effective touch-controls flag: separates static [isAndroidPlatform] from live input
+     * mode (`AUTO` / `FORCE_TOUCH` / `FORCE_DESKTOP`) so attaching an external mouse/keyboard on
+     * Android immediately hides touch UI.
      */
     val effectiveTouchControls: Boolean
         get() = effectiveSettingsStore.effective.inputControlMode.resolveTouchControls(
@@ -61,15 +82,71 @@ class BootstrapScreen(
             hasExternalPointerOrKeyboard = externalPointerOrKeyboardConnected,
         )
 
-    /** Thread-safe hook invoked by `AndroidLauncher` (`InputDeviceListener`) on device attach/detach. */
+    /** Runtime effective screen form factor (`DESKTOP`, `TABLET`, or `PHONE`). */
+    val effectiveDeviceFormFactor: DeviceFormFactor
+        get() = if (!effectiveTouchControls) DeviceFormFactor.DESKTOP else platformDeviceFormFactor
+
+    /** Thread-safe hook invoked by Android host on launch and configuration changes (foldables). */
+    fun setPlatformDeviceFormFactor(factor: DeviceFormFactor) {
+        val resolved = if (isAndroidPlatform) factor else DeviceFormFactor.DESKTOP
+        if (platformDeviceFormFactor == resolved) return
+        platformDeviceFormFactor = resolved
+        if (outGameShell.screensInitialized) {
+            settingsScreen.syncControlsFromStore()
+        }
+        if (presentationReady) {
+            if (Gdx.graphics != null && Gdx.graphics.width > 0 && Gdx.graphics.height > 0) {
+                resize(Gdx.graphics.width, Gdx.graphics.height)
+            } else {
+                outGameShell.invalidate()
+                updateHud()
+            }
+        }
+    }
+
+    /** Thread-safe hook invoked by Android host with raw physical cutout and corner radii. */
+    fun setRawDisplayInsetsPx(raw: RawDisplayInsetsPx) {
+        if (rawDisplayInsetsPx == raw) return
+        rawDisplayInsetsPx = raw
+        val nextSafe = recomputeDisplaySafeInsets()
+        if (presentationReady && nextSafe && inGameScreen.hasSession) {
+            inGameScreen.onResize(viewport, battlefieldWidth, battlefieldHeight)
+            updateHud()
+        }
+    }
+
+    internal fun recomputeDisplaySafeInsets(): Boolean {
+        val next = if (effectiveSettingsStore.effective.displaySafeAreaAvoidance) {
+            DisplaySafeInsets.fromPhysicalPixels(rawDisplayInsetsPx, uiMetrics.scale)
+        } else {
+            DisplaySafeInsets.ZERO
+        }
+        if (next == displaySafeInsets) return false
+        displaySafeInsets = next
+        return true
+    }
+
+    /** Thread-safe hook invoked by Android host on external input device attach/detach. */
     fun setExternalPointerOrKeyboardConnected(connected: Boolean) {
         if (externalPointerOrKeyboardConnected == connected) return
         val prevEffective = effectiveTouchControls
         externalPointerOrKeyboardConnected = connected
         val nextEffective = effectiveTouchControls
         if (prevEffective != nextEffective) {
-            if (!nextEffective) {
-                inGameScreen.clearTouchPreviewIfReady()
+            inGameScreen.clearTouchPreviewIfReady()
+            if (launch.canEdit) {
+                launch.configure(
+                    launch.configuration.copy(
+                        options = launch.configuration.options.copy(
+                            deploymentEnabled = development,
+                            cameraJoystickEnabled = effectiveSettingsStore.effective.touchCameraJoystick,
+                        ),
+                    ),
+                )
+            }
+            if (outGameShell.screensInitialized) {
+                mainMenuScreen.syncModalInteractiveState()
+                settingsScreen.syncControlsFromStore()
             }
             outGameShell.invalidate()
             if (presentationReady) {
@@ -81,15 +158,15 @@ class BootstrapScreen(
         }
     }
 
-    private enum class StartupPage { HOME, SETUP, CONTENT, RESOURCES, DEVELOPMENT, MAPS }
+    internal lateinit var batch: SpriteBatch
+    internal lateinit var shapes: ShapeRenderer
+    internal lateinit var skin: Skin
+    internal lateinit var stage: Stage
+    internal fun isStageInitialized(): Boolean = ::stage.isInitialized
+    internal fun isSkinInitialized(): Boolean = ::skin.isInitialized
 
-    private lateinit var batch: SpriteBatch
-    private lateinit var shapes: ShapeRenderer
-    private lateinit var skin: Skin
-    private lateinit var stage: Stage
-
-    private var ephemeralSettingsDir: Path? = null
-    private val effectiveSettingsStore: UserSettingsStore by lazy {
+    internal var ephemeralSettingsDir: Path? = null
+    internal val effectiveSettingsStore: UserSettingsStore by lazy {
         userSettingsStore ?: run {
             val dir = Files.createTempDirectory("rwre-ephemeral-settings-").toAbsolutePath().normalize()
             ephemeralSettingsDir = dir
@@ -97,11 +174,11 @@ class BootstrapScreen(
         }
     }
 
-    private val visualState = visualSettings?.let {
+    internal val visualState = visualSettings?.let {
         VisualAssetSettingsSession(it, userSettingsStore?.effective?.allEffectivePackOptions().orEmpty())
     }
-    private val packState = ContentPackSelectionSession()
-    private var outGameControlIcons: OutGameControlIcons? = null
+    internal val packState = ContentPackSelectionSession()
+    internal var outGameControlIcons: OutGameControlIcons? = null
 
     internal val hotspotProfiler = LiveHotspotProfiler()
     internal val outGameShell = OutGameShellModule()
@@ -110,36 +187,36 @@ class BootstrapScreen(
         effectiveVolumeProvider = { effectiveAudioVolumeMultiplier() },
         evidence = evidence,
     )
-    private val outGameSoundSink: UiSoundSink = uiAudio.asSoundSink()
+    internal val outGameSoundSink: UiSoundSink = uiAudio.asSoundSink()
 
-    private val viewport = ScreenViewport()
-    private val battlefieldCamera = OrthographicCamera()
-    private val battlefieldWidth: Float get() = battlefieldCamera.viewportWidth.takeIf { it > 0f } ?: viewport.worldWidth
-    private val battlefieldHeight: Float get() = battlefieldCamera.viewportHeight.takeIf { it > 0f } ?: viewport.worldHeight
+    internal val viewport = ScreenViewport()
+    internal val battlefieldCamera = OrthographicCamera()
+    internal val battlefieldWidth: Float get() = battlefieldCamera.viewportWidth.takeIf { it > 0f } ?: viewport.worldWidth
+    internal val battlefieldHeight: Float get() = battlefieldCamera.viewportHeight.takeIf { it > 0f } ?: viewport.worldHeight
 
-    private var paused = false
-    private var presentationReady = false
+    internal var paused = false
+    internal var presentationReady = false
     private var disposed = false
-    private var menuDrawn = false
-    private var menuEpoch = 0L
-    private var lastStartAvailable: Boolean? = null
-    private var firstDrawnGeneration: Long? = null
-    private var lastReportedPreparationStatus: String? = null
-    private val drawnActionLayout = DrawnActionLayout()
+    internal var menuDrawn = false
+    internal var menuEpoch = 0L
+    internal var lastStartAvailable: Boolean? = null
+    internal var firstDrawnGeneration: Long? = null
+    internal var lastReportedPreparationStatus: String? = null
+    internal val drawnActionLayout = DrawnActionLayout()
 
     val skirmishLobbyState: SkirmishLobbyState = SkirmishLobbyState()
     val freeSandboxLobbyState: SkirmishLobbyState = SkirmishLobbyState(freeSandboxMode = true)
-    private val testScenes = TestScenarioMenu().apply {
+    internal val testScenes = TestScenarioMenu().apply {
         if (development && selectDefaultTestScenario) choose(requireNotNull(testScenarioSeed))
     }
-    private val skirmishMapState = SkirmishMapSelectionState()
-    private var customRootText = if (initialContent) initialRoot.toAbsolutePath().normalize().toString() else ""
-    private val launch = SandboxLaunchState(
+    internal val skirmishMapState = SkirmishMapSelectionState()
+    internal var customRootText = if (initialContent) initialRoot.toAbsolutePath().normalize().toString() else ""
+    internal val launch = SandboxLaunchState(
         SandboxConfiguration(
             initialRoot.toAbsolutePath().normalize(),
             SandboxOptions(
-                deploymentEnabled = development && !touchControls,
-                cameraJoystickEnabled = userSettingsStore?.effective?.touchCameraJoystick ?: true,
+                deploymentEnabled = development,
+                cameraJoystickEnabled = effectiveSettingsStore.effective.touchCameraJoystick,
             ),
             visualState?.selection ?: VisualAssetSelection(),
         ),
@@ -147,6 +224,7 @@ class BootstrapScreen(
 
     internal val hostPort: ClientHostPort = object : ClientHostPort {
         override val touchControls: Boolean get() = this@BootstrapScreen.effectiveTouchControls
+        override val deviceFormFactor: DeviceFormFactor get() = this@BootstrapScreen.effectiveDeviceFormFactor
         override val isAndroidPlatform: Boolean get() = this@BootstrapScreen.isAndroidPlatform
         override val development: Boolean get() = this@BootstrapScreen.development
         override val evidence: ClientEvidence get() = this@BootstrapScreen.evidence
@@ -164,6 +242,10 @@ class BootstrapScreen(
         override fun commandIcon(name: String): com.badlogic.gdx.graphics.g2d.TextureRegion? = themeController.commandIcons?.icon(name)
         override fun effectiveAudioVolume(): Float = effectiveAudioVolumeMultiplier()
         override fun currentUserSettings(): UserSettings = effectiveSettingsStore.effective
+        override fun updateUserSettings(transform: (UserSettings) -> UserSettings) {
+            effectiveSettingsStore.update(transform)
+        }
+        override fun currentSafeInsets(): DisplaySafeInsets = this@BootstrapScreen.displaySafeInsets
         override fun isTouchCameraJoystickEnabled(activeSession: SandboxSession?): Boolean =
             effectiveTouchControls && (
                 if (userSettingsStore != null) {
@@ -192,7 +274,7 @@ class BootstrapScreen(
 
     internal val inGameScreen = InGameMatchScreen(hostPort)
 
-    private val themeController = ClientThemeAndFontController(
+    internal val themeController = ClientThemeAndFontController(
         userSettingsStore = userSettingsStore,
         effectiveSettingsStoreProvider = { effectiveSettingsStore },
         visualState = visualState,
@@ -200,8 +282,14 @@ class BootstrapScreen(
         activeVisualsProvider = { inGameScreen.activeVisuals },
     )
 
-    private var uiMetrics: UiMetrics =
-        UiScale.metrics(960, 640, touchControls, userScaleMultiplier = themeController.userScaleMultiplier)
+    internal var uiMetrics: UiMetrics =
+        UiScale.metrics(
+            960,
+            640,
+            effectiveTouchControls,
+            userScaleMultiplier = themeController.userScaleMultiplier,
+            formFactor = effectiveDeviceFormFactor,
+        )
 
     val currentBuiltInThemeId: BuiltInUiThemeId get() = themeController.activeBuiltInThemeId
     val currentUiTheme: UiTheme get() = themeController.activeUiTheme
@@ -214,7 +302,7 @@ class BootstrapScreen(
     val matchLoadingScreen: MatchLoadingScreen get() = outGameShell.matchLoadingScreen
     val settingsScreen: SettingsScreen get() = outGameShell.settingsScreen
 
-    private var startupPage = if (openSetup) StartupPage.SETUP else StartupPage.HOME
+    internal var startupPage = if (openSetup) StartupPage.SETUP else StartupPage.HOME
     private var settingsBack = startupPage
     private var activeSettingsPage: StartupPage = StartupPage.RESOURCES
     private var syncingShellRoute = false
@@ -227,11 +315,11 @@ class BootstrapScreen(
         onRequestExitApp = { Gdx.app?.exit() },
     )
 
-    private val launchCoordinator: MatchLaunchCoordinator = MatchLaunchCoordinator(
+    internal val launchCoordinator: MatchLaunchCoordinator = MatchLaunchCoordinator(
         initialRoot = initialRoot,
         initialContent = initialContent,
         development = development,
-        touchControls = touchControls,
+        touchControlsProvider = { effectiveTouchControls },
         evidence = evidence,
         visualSettings = visualSettings,
         visualState = visualState,
@@ -270,7 +358,7 @@ class BootstrapScreen(
         updateHud = { updateHud() },
     )
 
-    private val packSettings: PackSettingsController = PackSettingsController(
+    internal val packSettings: PackSettingsController = PackSettingsController(
         userSettingsStore = userSettingsStore,
         effectiveSettingsStoreProvider = { effectiveSettingsStore },
         visualSettings = visualSettings,
@@ -325,6 +413,9 @@ class BootstrapScreen(
         },
     )
 
+    internal val outGameFactory = BootstrapOutGameFactory(this)
+    private val evidenceAndAutomation = BootstrapEvidenceAndAutomation(this)
+
     init {
         packSettings.syncOutGameMapCatalogDirectories()
     }
@@ -341,602 +432,8 @@ class BootstrapScreen(
         inGameScreen.deploymentReceipt(sequence)
 
     override fun create() {
-        createPresentation()
+        evidenceAndAutomation.createPresentation()
         updateHud()
-    }
-
-    private fun createPresentation() {
-        packSettings.syncOutGameMapCatalogDirectories()
-        outGameShell.invalidate()
-        lastReportedPreparationStatus = null
-        drawnActionLayout.invalidate()
-        val created = mutableListOf<() -> Unit>()
-        try {
-            val initW = Gdx.graphics?.width?.takeIf { it > 0 } ?: 960
-            val initH = Gdx.graphics?.height?.takeIf { it > 0 } ?: 640
-            val initPpc = Gdx.graphics?.ppcY?.takeIf { it > 0f } ?: 0f
-            val initPpi = Gdx.graphics?.ppiY?.takeIf { it > 0f } ?: 0f
-            uiMetrics = UiScale.metricsFromDensity(
-                initW,
-                initH,
-                touchControls,
-                initPpc,
-                initPpi,
-                themeController.userScaleMultiplier,
-            )
-            viewport.unitsPerPixel = 1f / uiMetrics.scale
-            viewport.update(initW, initH, true)
-            battlefieldCamera.setToOrtho(false, viewport.worldWidth, viewport.worldHeight)
-            batch = SpriteBatch(8191).also {
-                it.setBlendFunctionSeparate(
-                    GL20.GL_SRC_ALPHA,
-                    GL20.GL_ONE_MINUS_SRC_ALPHA,
-                    GL20.GL_ONE,
-                    GL20.GL_ONE_MINUS_SRC_ALPHA,
-                )
-                created += { it.dispose() }
-            }
-            shapes = ShapeRenderer().also { created += { it.dispose() } }
-            skin = themeController.initializePresentationFontsAndSkin(
-                scale = uiMetrics.scale,
-                preloadStrings = collectFontPreloadStrings(),
-                createdCleanups = created,
-            )
-            stage = Stage(viewport, batch).also { created += { it.dispose() } }
-
-            buildOutGameScreensAndPanels(created)
-            themeController.loadInitialCommandIcons(created)
-
-            inGameScreen.createActors(
-                skin = skin,
-                stage = stage,
-                viewport = viewport,
-                battlefieldWidthProvider = { battlefieldWidth },
-                battlefieldHeightProvider = { battlefieldHeight },
-                isHostPaused = { paused },
-                isHostLoading = { launchCoordinator.loading },
-                activeGenerationProvider = { launchCoordinator.generation },
-            )
-            val preStageProcessor = inGameScreen.createPreStageInputProcessor(
-                viewport = viewport,
-                battlefieldWidthProvider = { battlefieldWidth },
-                battlefieldHeightProvider = { battlefieldHeight },
-                isHostPaused = { paused },
-                isHostLoading = { launchCoordinator.loading },
-                activeGenerationProvider = { launchCoordinator.generation },
-                onOutGameEscapeOrBack = {
-                    if (::stage.isInitialized && UnifiedDropdown.closeAllOpenDropdowns(stage)) {
-                        uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
-                        outGameShell.invalidate()
-                        if (presentationReady) updateHud()
-                        true
-                    } else {
-                        val action = appShell.handleBackKey(requireMainMenuExitConfirm = isAndroidPlatform)
-                        playOutGameBackKeySound(action)
-                        if (presentationReady) {
-                            outGameShell.invalidate()
-                            updateHud()
-                        }
-                        action != BackKeyAction.NONE
-                    }
-                },
-                onOutGameKeyDown = { keycode ->
-                    if (outGameShell.screensInitialized && mainMenuScreen.isVisible && mainMenuScreen.handleKeyDown(keycode)) {
-                        outGameShell.invalidate()
-                        updateHud()
-                        true
-                    } else {
-                        false
-                    }
-                },
-            )
-            Gdx.input.inputProcessor = InputMultiplexer(
-                preStageProcessor,
-                stage,
-                object : InputAdapter() {
-                    override fun keyDown(keycode: Int): Boolean {
-                        if (!isAndroidPlatform || keycode != Input.Keys.BACK) return false
-                        if (inGameScreen.hasSession) {
-                            launchCoordinator.leaveMatch()
-                            return true
-                        }
-                        if (::stage.isInitialized && UnifiedDropdown.closeAllOpenDropdowns(stage)) {
-                            uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
-                            return true
-                        }
-                        val action = appShell.handleBackKey(requireMainMenuExitConfirm = true)
-                        playOutGameBackKeySound(action)
-                        return action != BackKeyAction.NONE
-                    }
-                },
-                inGameScreen.mapInput,
-            )
-            if (isAndroidPlatform) Gdx.input.setCatchKey(Input.Keys.BACK, true)
-            if (userSettingsStore != null && !initialContent && !selectDefaultTestScenario) {
-                packSettings.syncPrimaryContentPackFromSettingsStack()
-                packSettings.reconcileSavedResourcePacksOnStartup()
-            }
-            resize(Gdx.graphics.width, Gdx.graphics.height)
-            presentationReady = true
-        } catch (failure: Exception) {
-            Gdx.input.inputProcessor = null
-            created.asReversed().forEach { cleanup ->
-                try { cleanup() } catch (error: Exception) { failure.addSuppressed(error) }
-            }
-            throw failure
-        }
-    }
-
-    private fun buildOutGameScreensAndPanels(created: MutableList<() -> Unit>) {
-        outGameShell.createEarlyBridgeActors(
-            skin = skin,
-            stage = stage,
-            touchControls = touchControls,
-            initialRootFieldText = testScenes.choice?.root?.toString() ?: customRootText,
-            initialOptions = launch.configuration.options,
-            canEditLaunch = { launch.canEdit },
-            onConfigureOptions = { transform ->
-                launch.configure(launch.configuration.copy(options = transform(launch.configuration.options)))
-            },
-            onRootFieldEdited = { text ->
-                if (!testScenes.selected) customRootText = text
-                outGameShell.invalidate()
-                updateHud()
-            },
-            onLeaveMatch = { launchCoordinator.leaveMatch() },
-        )
-        outGameShell.dynamicMapBackdrop = DynamicMapBackdrop(
-            skin = skin,
-            themeProvider = themeController.uiThemeProvider,
-            activeMapProvider = {
-                val selectedTmx = skirmishMapState.selected
-                val selectedCat = skirmishMapState.selectedCatalog
-                when {
-                    appShell.currentRoute == OutGameRoute.LOADING && outGameShell.screensInitialized && matchLoadingScreen.currentSummary != null -> {
-                        val s = checkNotNull(matchLoadingScreen.currentSummary)
-                        s.mapId to s.mapDefinition
-                    }
-                    appShell.currentRoute == OutGameRoute.TEST_AND_SANDBOX && outGameShell.screensInitialized -> {
-                        if (testAndSandboxScreen.currentMode == TestSandboxMode.TEST_SCENES && testScenes.choice != null) {
-                            val ch = checkNotNull(testScenes.choice)
-                            ch.id to ch.scenario.map
-                        } else {
-                            freeSandboxLobbyState.selectedMap.id to freeSandboxLobbyState.selectedMap.mapDefinition
-                        }
-                    }
-                    selectedTmx != null -> selectedTmx.path.toString() to selectedTmx.map
-                    selectedCat != null -> selectedCat.entry.id to selectedCat.map
-                    else -> skirmishLobbyState.selectedMap.id to skirmishLobbyState.selectedMap.mapDefinition
-                }
-            },
-            deepScrimProvider = {
-                appShell.currentRoute != OutGameRoute.MAIN_MENU && appShell.currentRoute != OutGameRoute.LOADING
-            },
-        ).also {
-            stage.addActor(it)
-            it.zIndex = 0
-            created += { it.close() }
-        }
-        outGameShell.mainMenuScreen = MainMenuScreen(
-            skin = skin,
-            appShell = appShell,
-            themeProvider = themeController.uiThemeProvider,
-            assetResolverProvider = { themeController.activeThemeAssetResolver },
-            fontsProvider = { themeController.fontSet },
-            fallbackFontProvider = { themeController.fallbackFont ?: skin.getFont("default") },
-            scaleProvider = { uiMetrics.scale },
-            touchControls = touchControls,
-            onSelectSkirmish = { showStartupPage(StartupPage.SETUP) },
-            onSelectSandbox = { showStartupPage(StartupPage.DEVELOPMENT) },
-            onSelectSettings = {
-                if (outGameShell.screensInitialized) {
-                    settingsScreen.inMatchMode = false
-                    settingsScreen.selectCategory(SettingsCategory.GENERAL)
-                    settingsScreen.syncControlsFromStore()
-                }
-                openSettingsPage(StartupPage.RESOURCES)
-            },
-            onSelectQuit = {
-                if (touchControls) {
-                    appShell.handleBackKey(requireMainMenuExitConfirm = true)
-                    mainMenuScreen.syncModalInteractiveState()
-                    outGameShell.invalidate()
-                    if (presentationReady) updateHud()
-                } else {
-                    Gdx.app?.exit()
-                }
-            },
-            soundSink = outGameSoundSink,
-        ).also {
-            stage.addActor(it)
-            created += { it.close() }
-        }
-        val createdControlIcons = OutGameControlIcons()
-        outGameControlIcons = createdControlIcons
-        created += {
-            createdControlIcons.close()
-            if (outGameControlIcons === createdControlIcons) outGameControlIcons = null
-        }
-        outGameShell.mapPickerScreen = MapPickerScreen(
-            skin = skin,
-            themeProvider = themeController.uiThemeProvider,
-            fontsProvider = { themeController.fontSet },
-            fallbackFontProvider = { themeController.fallbackFont ?: skin.getFont("default") },
-            onNavigateOpen = { showStartupPage(StartupPage.MAPS) },
-            onNavigateClose = { appShell.handleBackKey(requireMainMenuExitConfirm = false) },
-            onLoadCustomTmxPath = { rawPath ->
-                val origDir = packSettings.currentOriginalDirectory()
-                if (skirmishMapState.selectPath(rawPath, origDir)) {
-                    launchCoordinator.lobbyExplicitMapChosen = true
-                    val sel = checkNotNull(skirmishMapState.selected)
-                    OutGameMapCatalog.findByIdOrPath(sel.path.toString())
-                        ?: OutGameMapCatalog.entryFromCustomTmx(sel.path, sel.displayName, sel.map)
-                } else {
-                    null
-                }
-            },
-            customTmxErrorProvider = { skirmishMapState.error ?: currentLobbyStatusMessage() },
-            visualsProvider = { inGameScreen.activeVisuals ?: visualState?.latestPreparedAssets },
-            originalDirectoryProvider = { packSettings.currentOriginalDirectory() },
-            soundSink = outGameSoundSink,
-        ).also {
-            stage.addActor(it)
-            created += { it.close() }
-        }
-        outGameShell.skirmishLobbyScreen = SkirmishLobbyScreen(
-            skin = skin,
-            appShell = appShell,
-            lobbyState = skirmishLobbyState,
-            themeProvider = themeController.uiThemeProvider,
-            iconsProvider = { outGameControlIcons },
-            fontsProvider = { themeController.fontSet },
-            fallbackFontProvider = { themeController.fallbackFont ?: skin.getFont("default") },
-            canStartProvider = { launchCoordinator.canStartFromSkirmishLobby() },
-            statusMessageProvider = { currentLobbyStatusMessage() },
-            onNavigateBack = { appShell.handleBackKey(requireMainMenuExitConfirm = false) },
-            onOpenMapPicker = { currentId, onChosen ->
-                openMapPicker(currentId, MapPickerFilter.SKIRMISH) { chosen ->
-                    launchCoordinator.lobbyExplicitMapChosen = true
-                    chosen.tmxPath?.let { tmx ->
-                        skirmishMapState.select(tmx, packSettings.currentOriginalDirectory(), chosen.localizedTitle())
-                    }
-                    onChosen(chosen)
-                }
-            },
-            onLoadCustomTmxPath = { rawPath ->
-                val origDir = packSettings.currentOriginalDirectory()
-                if (skirmishMapState.selectPath(rawPath, origDir)) {
-                    launchCoordinator.lobbyExplicitMapChosen = true
-                    val sel = checkNotNull(skirmishMapState.selected)
-                    OutGameMapCatalog.findByIdOrPath(sel.path.toString())
-                        ?: OutGameMapCatalog.entryFromCustomTmx(sel.path, sel.displayName, sel.map)
-                } else {
-                    null
-                }
-            },
-            onStartMatch = { config -> launchCoordinator.launchFromSkirmishLobby(config) },
-            onConfigMutated = {
-                launchCoordinator.loadError = null
-                outGameShell.invalidate()
-                if (presentationReady) updateHud()
-            },
-            visualsProvider = { inGameScreen.activeVisuals ?: visualState?.latestPreparedAssets },
-            originalDirectoryProvider = { packSettings.currentOriginalDirectory() },
-            soundSink = outGameSoundSink,
-        ).also {
-            stage.addActor(it)
-            created += { it.close() }
-        }
-        outGameShell.testAndSandboxScreen = TestAndSandboxScreen(
-            skin = skin,
-            freeSandboxState = freeSandboxLobbyState,
-            testScenes = testScenes,
-            development = development,
-            testScenarioSeed = testScenarioSeed,
-            alternateStartSeed = alternateStartSeed,
-            cameraStartSeed = cameraStartSeed,
-            themeProvider = themeController.uiThemeProvider,
-            iconsProvider = { outGameControlIcons },
-            fontsProvider = { themeController.fontSet },
-            fallbackFontProvider = { themeController.fallbackFont ?: skin.getFont("default") },
-            canStartBaseProvider = { visualState?.canStart != false && packState.canStart },
-            canStartTestSceneProvider = { visualState?.canStart != false },
-            statusMessageProvider = { currentLobbyStatusMessage() },
-            onNavigateBack = { appShell.handleBackKey(requireMainMenuExitConfirm = false) },
-            onOpenMapPicker = { currentId, onChosen ->
-                openMapPicker(currentId, MapPickerFilter.FREE_SANDBOX, onChosen)
-            },
-            onLoadCustomTmxPath = { rawPath ->
-                val origDir = packSettings.currentOriginalDirectory()
-                val probe = SkirmishMapSelectionState()
-                if (probe.selectPath(rawPath, origDir)) {
-                    val sel = checkNotNull(probe.selected)
-                    OutGameMapCatalog.findByIdOrPath(sel.path.toString())
-                        ?: OutGameMapCatalog.entryFromCustomTmx(sel.path, sel.displayName, sel.map)
-                } else {
-                    launchCoordinator.loadError = probe.error
-                    null
-                }
-            },
-            onTestSceneMutated = { onTestSceneSelectionChanged() },
-            onEnterFreeSandbox = { config -> launchCoordinator.launchFromFreeSandbox(config) },
-            onLoadTestScene = { followScriptedCamera -> launchCoordinator.launchFromTestScenes(followScriptedCamera) },
-            onStateMutated = {
-                launchCoordinator.loadError = null
-                outGameShell.invalidate()
-                if (presentationReady) updateHud()
-            },
-            visualsProvider = { inGameScreen.activeVisuals ?: visualState?.latestPreparedAssets },
-            originalDirectoryProvider = { packSettings.currentOriginalDirectory() },
-            soundSink = outGameSoundSink,
-        ).also {
-            stage.addActor(it)
-            created += { it.close() }
-        }
-        outGameShell.matchLoadingScreen = MatchLoadingScreen(
-            skin = skin,
-            themeProvider = themeController.uiThemeProvider,
-            fontsProvider = { themeController.fontSet },
-            fallbackFontProvider = { themeController.fallbackFont ?: skin.getFont("default") },
-            onCancelLoading = { launchCoordinator.leaveMatch() },
-            visualsProvider = { inGameScreen.activeVisuals ?: visualState?.latestPreparedAssets },
-            originalDirectoryProvider = { packSettings.currentOriginalDirectory() },
-            soundSink = outGameSoundSink,
-        ).also {
-            it.isVisible = false
-            stage.addActor(it)
-            created += { it.close() }
-        }
-        outGameShell.settingsScreen = SettingsScreen(
-            skin = skin,
-            appShell = appShell,
-            settingsStore = effectiveSettingsStore,
-            themeProvider = themeController.uiThemeProvider,
-            iconsProvider = { outGameControlIcons },
-            fontsProvider = { themeController.fontSet },
-            fallbackFontProvider = { themeController.fallbackFont ?: skin.getFont("default") },
-            showExtractOriginalButton = visualState?.supportsOriginalResourceExtraction == true || visualState?.supportsOriginalImageExtraction == true,
-            resourcePacksProvider = { packSettings.buildSettingsResourcePackEntries() },
-            contentPacksProvider = { packSettings.buildSettingsContentPackEntries() },
-            resourceStatusProvider = {
-                val err = visualState?.error
-                val msg = err ?: (if (visualState?.busy == true && !visualState.isPreviewBusy) visualState.operationLabel else null)
-                msgOrNull(msg) to (err != null)
-            },
-            contentStatusProvider = {
-                val err = packState.error ?: packState.compositionError
-                msgOrNull(err) to (err != null)
-            },
-            onNavigateBack = {
-                if (inGameScreen.inMatchSettingsOpen) {
-                    closeInMatchSettings()
-                } else {
-                    appShell.handleBackKey(requireMainMenuExitConfirm = false)
-                }
-            },
-            onLanguageChanged = { lang -> setLanguage(lang, persist = false) },
-            onThemeChanged = { themeId -> setBuiltInTheme(themeId, persist = false) },
-            onPreviewUiScale = { mult -> setUserScaleMultiplier(mult, persist = false) },
-            onCommitUiScale = { mult -> setUserScaleMultiplier(mult, persist = false) },
-            onRevertUiScale = { mult -> setUserScaleMultiplier(mult, persist = false) },
-            onAudioOrControlsChanged = { updated ->
-                if (effectiveTouchControls && launch.canEdit) {
-                    launch.configure(
-                        launch.configuration.copy(
-                            options = launch.configuration.options.copy(cameraJoystickEnabled = updated.touchCameraJoystick),
-                        ),
-                    )
-                    if (outGameShell.bridgeControlsInitialized) outGameShell.cameraJoystickBox.isChecked = updated.touchCameraJoystick
-                }
-                if (!effectiveTouchControls) {
-                    inGameScreen.clearTouchPreviewIfReady()
-                }
-                outGameShell.invalidate()
-                if (presentationReady) {
-                    if (Gdx.graphics != null && Gdx.graphics.width > 0 && Gdx.graphics.height > 0) {
-                        resize(Gdx.graphics.width, Gdx.graphics.height)
-                    }
-                    updateHud()
-                }
-            },
-            onOpenResourceFolder = {
-                val dir = effectiveSettingsStore.file.parent?.resolve("resource-packs")
-                    ?: Paths.get("resource-packs").toAbsolutePath().normalize()
-                runCatching { Files.createDirectories(dir) }
-                dir.toString()
-            },
-            onOpenContentFolder = {
-                val dir = effectiveSettingsStore.file.parent?.resolve("content-packs")
-                    ?: launchCoordinator.activeRoot.toAbsolutePath().normalize()
-                runCatching { Files.createDirectories(dir) }
-                dir.toString()
-            },
-            onMoveResourcePack = { packId, delta -> packSettings.moveSettingsResourcePack(packId, delta) },
-            onSetResourcePackEnabled = { packId, enabled -> packSettings.setSettingsResourcePackEnabled(packId, enabled) },
-            onGetResourcePackOptionValues = { packId -> effectiveSettingsStore.effective.optionsForPack(packId) },
-            onSetResourcePackOption = { packId, optionId, value -> packSettings.setSettingsResourcePackOption(packId, optionId, value) },
-            onResetResourcePackOptions = { packId -> packSettings.resetSettingsResourcePackOptions(packId) },
-            onImportResourcePackPath = { rawPath -> packSettings.importResourcePackPath(rawPath) },
-            onExtractOriginalResourcePath = { rawPath -> packSettings.extractOriginalResourcePath(rawPath) },
-            onMoveContentPack = { packId, delta -> packSettings.moveSettingsContentPack(packId, delta) },
-            onSetContentPackEnabled = { packId, enabled -> packSettings.setSettingsContentPackEnabled(packId, enabled) },
-            onImportContentPackPath = { rawPath -> packSettings.importContentPackPath(rawPath) },
-            soundSink = outGameSoundSink,
-        ).also {
-            it.isVisible = false
-            stage.addActor(it)
-            created += { it.close() }
-        }
-        outGameShell.createLateBridgeActors(
-            skin = skin,
-            stage = stage,
-            alternateStartSeedPresent = alternateStartSeed != null,
-            onOpenDevTestScenes = {
-                testAndSandboxScreen.selectMode(TestSandboxMode.TEST_SCENES)
-                openSettingsPage(StartupPage.DEVELOPMENT)
-            },
-            onRetryContentQualification = {
-                launchCoordinator.resetContentQualification()
-                launchCoordinator.refreshContentQualification()
-                updateHud()
-            },
-            onOpenSetup = { showStartupPage(StartupPage.SETUP) },
-            onNavigateBack = { appShell.handleBackKey(requireMainMenuExitConfirm = false) },
-            onQuitApp = { Gdx.app.exit() },
-            onStartMatch = { launchCoordinator.requestLoad() },
-            onOpenResourcesTab = { openSettingsPage(StartupPage.RESOURCES) },
-            onOpenContentTab = {
-                if (testScenes.selected) {
-                    testScenes.useCustomContent()
-                    outGameShell.rootField.text = customRootText
-                }
-                openSettingsPage(StartupPage.CONTENT)
-            },
-            onOpenDevelopmentTab = { openSettingsPage(StartupPage.DEVELOPMENT) },
-            onOpenSkirmishMapsTab = {
-                openMapPicker(
-                    currentMapId = skirmishMapState.selected?.path?.fileName?.toString()?.removeSuffix(".tmx")
-                        ?: OutGameMapCatalog.defaultEntry().id,
-                    filter = MapPickerFilter.SKIRMISH,
-                ) { chosen ->
-                    val tmx = chosen.tmxPath
-                    if (tmx != null) {
-                        skirmishMapState.select(tmx, packSettings.currentOriginalDirectory(), chosen.localizedTitle())
-                        if (skirmishMapState.hasSelection && testScenes.selected) {
-                            testScenes.useCustomContent()
-                            outGameShell.rootField.text = customRootText
-                        }
-                        recordSkirmishMapChoiceEvidence()
-                        launchCoordinator.loadError = null
-                        outGameShell.invalidate()
-                        updateHud()
-                    }
-                }
-            },
-        )
-        outGameShell.visualPanel = visualState?.let { state ->
-            VisualAssetSettingsPanel(
-                state,
-                skin,
-                contentChoice = { testScenes.choice?.content ?: packState.choice() },
-            ) {
-                packSettings.onVisualPanelChanged(state, evidence)
-            }.also { it.setBounds(150f, 114f, 660f, 440f); stage.addActor(it) }
-        }
-        outGameShell.packPanel = ContentPackPanel(packState, skin) {
-            packSettings.onContentPackPanelChanged(evidence)
-        }.also { it.setBounds(150f, 114f, 660f, 440f); stage.addActor(it) }
-        val discoveredSandboxSeeds = buildList {
-            testScenarioSeed?.let { add("Command Center" to it) }
-            alternateStartSeed?.let { add("Modular Spider" to it) }
-            cameraStartSeed?.let { add("Camera Demo" to it) }
-        }
-        outGameShell.skirmishMapPanel = SkirmishMapPanel(
-            skirmishMapState,
-            skin,
-            originalDirectoryProvider = { packSettings.currentOriginalDirectory() },
-            themeProvider = themeController.uiThemeProvider,
-            sandboxPresetSeeds = discoveredSandboxSeeds,
-            onSelectSandboxSeed = { seed ->
-                testScenes.choose(seed)
-                if (testScenes.selected) {
-                    if (!outGameShell.rootField.isDisabled) customRootText = outGameShell.rootField.text
-                    testScenes.choice?.let { outGameShell.rootField.text = it.root.toString() }
-                }
-            },
-            onClearSandboxSeed = {
-                if (testScenes.selected) {
-                    testScenes.useCustomContent()
-                    outGameShell.rootField.text = customRootText
-                }
-            },
-            onChanged = {
-                if (skirmishMapState.hasSelection && testScenes.selected) {
-                    testScenes.useCustomContent()
-                    outGameShell.rootField.text = customRootText
-                }
-                recordSkirmishMapChoiceEvidence()
-                launchCoordinator.loadError = null
-                outGameShell.invalidate()
-                updateHud()
-            },
-            visualsProvider = { inGameScreen.activeVisuals ?: visualState?.latestPreparedAssets },
-        ).also {
-            it.setBounds(150f, 114f, 660f, 440f)
-            stage.addActor(it)
-            initialSkirmishMap?.let { preselected ->
-                if (skirmishMapState.select(preselected, packSettings.currentOriginalDirectory())) {
-                    launchCoordinator.lobbyExplicitMapChosen = true
-                    skirmishMapState.selected?.let { sel ->
-                        val entry = OutGameMapCatalog.findByIdOrPath(sel.path.toString())
-                            ?: OutGameMapCatalog.entryFromCustomTmx(sel.path, sel.displayName, sel.map)
-                        skirmishLobbyState.selectMapEntry(entry)
-                        if (outGameShell.screensInitialized) skirmishLobbyScreen.syncControlsFromState()
-                    }
-                    it.refresh()
-                }
-            }
-            if (!skirmishMapState.hasSelection && initialCatalogEntryOverride != null) {
-                if (skirmishMapState.selectCatalog(initialCatalogEntryOverride)) {
-                    it.refresh()
-                }
-            } else if (!skirmishMapState.hasSelection && initialCatalogSceneId != null) {
-                if (skirmishMapState.selectCatalog(initialCatalogSceneId)) {
-                    it.refresh()
-                }
-            }
-        }
-        outGameShell.testScenePanel = TestScenarioPanel(testScenes, testScenarioSeed, alternateStartSeed, cameraStartSeed, skin) {
-            onTestSceneSelectionChanged()
-        }.also { it.setBounds(150f, 114f, 660f, 440f); stage.addActor(it) }
-    }
-
-    private fun currentLobbyStatusMessage(): String? =
-        launchCoordinator.loadError
-            ?: skirmishMapState.error
-            ?: packState.error
-            ?: packState.compositionError
-            ?: visualState?.error
-            ?: (if (visualState?.canStart == false) visualState.operationLabel else null)
-
-    private fun onTestSceneSelectionChanged() {
-        if (visualState?.busy == true) visualState.cancel()
-        if (testScenes.selected) {
-            launchCoordinator.lobbyExplicitMapChosen = false
-            skirmishMapState.clear()
-            if (outGameShell.bridgeControlsInitialized && !outGameShell.rootField.isDisabled) {
-                customRootText = outGameShell.rootField.text
-            }
-            testScenes.choice?.let { if (outGameShell.bridgeControlsInitialized) outGameShell.rootField.text = it.root.toString() }
-        } else if (outGameShell.bridgeControlsInitialized) {
-            outGameShell.rootField.text = customRootText
-        }
-        val selected = testScenes.choice
-        evidence.record("test-scenario-choice") {
-            mapOf(
-                "selected" to testScenes.selected,
-                "id" to selected?.id,
-                "seed" to selected?.seed?.toString(),
-                "inputRoot" to selected?.root?.toString(),
-                "unitId" to selected?.content?.unitId,
-                "error" to testScenes.error,
-            )
-        }
-        launchCoordinator.loadError = null
-        outGameShell.invalidate()
-        if (presentationReady) updateHud()
-    }
-
-    private fun recordSkirmishMapChoiceEvidence() {
-        evidence.record("skirmish-map-choice") {
-            mapOf(
-                "selected" to skirmishMapState.hasSelection,
-                "path" to skirmishMapState.selected?.path?.toString(),
-                "catalogSceneId" to skirmishMapState.selectedCatalog?.entry?.id,
-                "displayName" to skirmishMapState.activeDisplayName,
-                "error" to skirmishMapState.error,
-            )
-        }
     }
 
     fun setBuiltInTheme(themeId: BuiltInUiThemeId, persist: Boolean = true) {
@@ -980,7 +477,7 @@ class BootstrapScreen(
         }
     }
 
-    private fun collectFontPreloadStrings(): List<String> = buildList {
+    internal fun collectFontPreloadStrings(): List<String> = buildList {
         val activeSession = inGameScreen.session
         activeSession?.renderResources?.units?.keys?.forEach(::add)
         activeSession?.actionMenu?.let { menu ->
@@ -990,14 +487,12 @@ class BootstrapScreen(
         skirmishMapState.activeDisplayName?.let(::add)
     }
 
-    private fun msgOrNull(raw: String?): String? = raw?.takeIf { it.isNotBlank() }
-
     private fun effectiveAudioVolumeMultiplier(): Float {
         val eff = effectiveSettingsStore.effective
         return if (eff.muted) 0f else (eff.masterVolume * eff.sfxVolume).coerceIn(0f, 1f)
     }
 
-    private fun playOutGameBackKeySound(action: BackKeyAction) {
+    internal fun playOutGameBackKeySound(action: BackKeyAction) {
         when (action) {
             BackKeyAction.CLOSED_MODAL,
             BackKeyAction.POPPED_ROUTE,
@@ -1020,7 +515,7 @@ class BootstrapScreen(
         if (presentationReady) updateHud()
     }
 
-    private fun closeInMatchSettings() {
+    internal fun closeInMatchSettings() {
         if (!inGameScreen.inMatchSettingsOpen) return
         if (outGameShell.screensInitialized) {
             settingsScreen.dismissAllModals()
@@ -1146,7 +641,7 @@ class BootstrapScreen(
         config: SkirmishLaunchConfig = skirmishLobbyState.buildLaunchConfig(),
     ): Boolean = launchCoordinator.prepareSkirmishLobbyLaunchOptions(config)
 
-    private fun showStartupPage(value: StartupPage) {
+    internal fun showStartupPage(value: StartupPage) {
         if (launchCoordinator.loading || inGameScreen.hasSession) return
         if (outGameShell.bridgeControlsInitialized) outGameShell.modeBox.hideList()
         outGameShell.packPanel?.closeLists()
@@ -1188,15 +683,9 @@ class BootstrapScreen(
         currentMapId: String?,
         filter: MapPickerFilter = MapPickerFilter.SKIRMISH,
         onMapSelected: (MapPickerEntry) -> Unit,
-    ) {
-        val extraCustom = skirmishMapState.selected?.let { sel ->
-            val known = OutGameMapCatalog.findByIdOrPath(sel.path.toString())
-            if (known == null) listOf(OutGameMapCatalog.entryFromCustomTmx(sel.path, sel.displayName, sel.map)) else emptyList()
-        }.orEmpty()
-        mapPickerScreen.open(currentMapId, filter, extraCustom, onMapSelected)
-    }
+    ) = outGameFactory.openMapPicker(currentMapId, filter, onMapSelected)
 
-    private fun openSettingsPage(value: StartupPage) {
+    internal fun openSettingsPage(value: StartupPage) {
         if (startupPage == StartupPage.HOME || startupPage == StartupPage.SETUP || startupPage == StartupPage.DEVELOPMENT) {
             settingsBack = startupPage
         }
@@ -1248,114 +737,10 @@ class BootstrapScreen(
         inGameScreen.renderModalLayerAndEndFrame(batch, viewport, profilingMatchFrame, hudDrawStart)
 
         launchCoordinator.loadingDrawn = launchCoordinator.loading
-        recordPostFrameEvidence(System.nanoTime())
+        evidenceAndAutomation.recordPostFrameEvidence(System.nanoTime())
     }
 
-    private fun recordPostFrameEvidence(drawnNanos: Long) {
-        val current = inGameScreen.session
-        val isLoading = launchCoordinator.loading
-        val activeGen = launchCoordinator.generation
-        if (current == null && !isLoading && launch.canEdit && outGameShell.screensInitialized && outGameShell.bridgeControlsInitialized) {
-            val lobbyActive = startupPage == StartupPage.SETUP && skirmishLobbyScreen.isVisible
-            val sandboxActive = startupPage == StartupPage.DEVELOPMENT && testAndSandboxScreen.isVisible
-            val startActor: Actor = when {
-                lobbyActive -> skirmishLobbyScreen.startMatchButton
-                sandboxActive -> testAndSandboxScreen.primaryLaunchButton
-                else -> outGameShell.startButton
-            }
-            val available = when {
-                lobbyActive -> skirmishLobbyScreen.startMatchButton.isVisible && skirmishLobbyScreen.startMatchButton.enabled
-                sandboxActive -> testAndSandboxScreen.primaryLaunchButton.isVisible && testAndSandboxScreen.primaryLaunchButton.enabled
-                else -> outGameShell.startButton.isVisible && !outGameShell.startButton.isDisabled
-            }
-            if (!menuDrawn) {
-                menuEpoch++
-                evidence.record("startup-menu-drawn") {
-                    mapOf(
-                        "menuEpoch" to menuEpoch, "drawnNanos" to drawnNanos,
-                        "canStart" to available, "visualBusy" to visualState?.busy,
-                        "boundary" to "Stage draw submitted; native pixels are separate evidence",
-                    )
-                }
-                menuDrawn = true
-                lastStartAvailable = null
-            }
-            if (lastStartAvailable != available) {
-                val stageBottomLeft = startActor.localToStageCoordinates(Vector2(0f, 0f))
-                evidence.record("start-availability") {
-                    mapOf(
-                        "menuEpoch" to menuEpoch, "drawnNanos" to drawnNanos,
-                        "canStart" to available, "visualBusy" to visualState?.busy,
-                        "actionId" to "start-match",
-                        "bounds" to mapOf(
-                            "x" to stageBottomLeft.x, "y" to stageBottomLeft.y,
-                            "width" to startActor.width, "height" to startActor.height,
-                        ),
-                    )
-                }
-                lastStartAvailable = available
-            }
-        } else if (current != null && !isLoading && firstDrawnGeneration != activeGen) {
-            evidence.record("load-first-frame-drawn") {
-                mapOf(
-                    "generation" to activeGen, "drawnNanos" to drawnNanos,
-                    "boundary" to "World and Stage draw submitted; native pixels/input receipts are separate evidence",
-                )
-            }
-            firstDrawnGeneration = activeGen
-        }
-        recordDrawnActions(drawnNanos)
-    }
-
-    private fun recordDrawnActions(drawnNanos: Long) {
-        if (evidence === ClientEvidence.NONE) return
-        val current = inGameScreen.session
-        val entries = mutableListOf<DrawnAction>()
-        outGameShell.collectDrawnActions(
-            entries = entries,
-            currentSession = current,
-            loading = launchCoordinator.loading,
-            development = development,
-        )
-        entries += inGameScreen.drawnActions(paused)
-
-        val selected = current?.selectedIds.orEmpty()
-        val projection = inGameScreen.graphics?.projection?.let { map ->
-            val stagePerWorldX = viewport.worldWidth.toDouble() / battlefieldWidth
-            mapOf(
-                "worldWidth" to map.worldWidth, "worldHeight" to map.worldHeight,
-                "left" to map.left * stagePerWorldX, "bottom" to map.bottom,
-                "scale" to map.scale, "scaleX" to map.scale * stagePerWorldX,
-                "areaLeft" to map.mapArea.left * stagePerWorldX, "areaBottom" to map.mapArea.bottom,
-                "areaWidth" to map.mapArea.width * stagePerWorldX, "areaHeight" to map.mapArea.height,
-            )
-        }
-        val selectedTypes = if (current != null && selected.isNotEmpty()) {
-            buildMap(selected.size) {
-                for (id in selected) {
-                    current.unitById(id)?.typeId?.let { put(id, it) }
-                }
-            }
-        } else {
-            emptyMap()
-        }
-        val frame = ActionLayoutFrame(
-            inputGeneration, current?.selectionRevision ?: 0, selected.toList(),
-            selectedTypes,
-            menuEpoch,
-            mapOf(
-                "width" to Gdx.graphics.width, "height" to Gdx.graphics.height,
-                "screenX" to viewport.screenX, "screenY" to viewport.screenY,
-                "screenWidth" to viewport.screenWidth, "screenHeight" to viewport.screenHeight,
-            ),
-            projection, viewport.worldWidth, viewport.worldHeight,
-        )
-        drawnActionLayout.afterDraw(stage.root, frame, entries, drawnNanos)?.let { layoutFields ->
-            evidence.record("action-layout") { layoutFields }
-        }
-    }
-
-    private fun updateHud() {
+    internal fun updateHud() {
         if (!presentationReady) return
         val current = inGameScreen.session
         val prepStatus = visualState?.preparationStatus
@@ -1403,6 +788,7 @@ class BootstrapScreen(
             qualifiedFailureMessage = launchCoordinator.qualifiedFailureMessage,
             checkingContentInFlight = launchCoordinator.checkingContentInFlight,
             canStartMatch = launchCoordinator.canStartMatch(),
+            deviceFormFactor = effectiveDeviceFormFactor,
         )
         inGameScreen.syncHud(
             stageWidth = viewport.worldWidth,
@@ -1415,6 +801,10 @@ class BootstrapScreen(
 
     fun beginGlobalBlueprintPlacementForAutomation(typeId: String): Boolean =
         inGameScreen.beginGlobalBlueprintPlacementForAutomation(typeId)
+
+    fun pushMessageFeedForAutomation(bodyText: String, worldPos: Position? = null) {
+        inGameScreen.pushMessageFeedForAutomation(bodyText, worldPos)
+    }
 
     fun worldToScreenForAutomation(worldX: Double, worldY: Double): Pair<Int, Int>? =
         inGameScreen.worldToScreenForAutomation(worldX, worldY)
@@ -1437,7 +827,7 @@ class BootstrapScreen(
     fun pushMatchFeedEntry(
         bodyText: String,
         category: MatchFeedCategory,
-        worldJump: com.rustedwarfare.reforge.core.sim.Position? = null,
+        worldJump: Position? = null,
         isAlert: Boolean = false,
         language: UiLanguage = UiStrings.currentLanguage,
     ) {
@@ -1452,103 +842,7 @@ class BootstrapScreen(
         )
     }
 
-    fun automationStatus(): Map<String, Any?> {
-        val current = inGameScreen.session?.takeIf { it.isOpen }
-        val w = Gdx.graphics?.width ?: 1
-        val h = Gdx.graphics?.height ?: 1
-        val uiButtons = linkedMapOf<String, Map<String, Int>>()
-        if (presentationReady && ::stage.isInitialized) {
-            fun registerActor(id: String, actor: Actor, enabled: Boolean) {
-                if (!enabled || actor.stage == null || actor.width <= 0f || actor.height <= 0f) return
-                var parent: Actor? = actor
-                while (parent != null) {
-                    if (!parent.isVisible) return
-                    parent = parent.parent
-                }
-                val stageCenter = actor.localToStageCoordinates(Vector2(actor.width * 0.5f, actor.height * 0.5f))
-                val screenPt = stage.stageToScreenCoordinates(stageCenter)
-                val sx = kotlin.math.round(screenPt.x).toInt().coerceIn(0, (w - 1).coerceAtLeast(0))
-                val sy = kotlin.math.round(screenPt.y).toInt().coerceIn(0, (h - 1).coerceAtLeast(0))
-                uiButtons[id] = mapOf("x" to sx, "y" to sy)
-            }
-            if (current == null && outGameShell.screensInitialized && outGameShell.bridgeControlsInitialized) {
-                val mainMenuActive = appShell.currentRoute == OutGameRoute.MAIN_MENU && mainMenuScreen.isVisible
-                val lobbyActive = startupPage == StartupPage.SETUP && skirmishLobbyScreen.isVisible
-                val sandboxActive = startupPage == StartupPage.DEVELOPMENT && testAndSandboxScreen.isVisible
-                when {
-                    mainMenuActive -> {
-                        for (da in mainMenuScreen.drawnActions()) {
-                            if (da.button != "left") continue
-                            registerActor(da.actionId, da.actor, da.enabled)
-                        }
-                    }
-                    lobbyActive -> {
-                        for (da in skirmishLobbyScreen.drawnActions()) {
-                            if (da.actionId == "start-match" || da.button != "left") continue
-                            registerActor(da.actionId, da.actor, da.enabled)
-                        }
-                        registerActor(
-                            "start-match",
-                            skirmishLobbyScreen.startMatchButton,
-                            skirmishLobbyScreen.startMatchButton.enabled && launchCoordinator.canStartFromSkirmishLobby(),
-                        )
-                    }
-                    sandboxActive -> {
-                        for (da in testAndSandboxScreen.drawnActions()) {
-                            if (da.actionId == "start-match" || da.button != "left") continue
-                            registerActor(da.actionId, da.actor, da.enabled)
-                        }
-                        registerActor(
-                            "start-match",
-                            testAndSandboxScreen.primaryLaunchButton,
-                            testAndSandboxScreen.primaryLaunchButton.enabled,
-                        )
-                    }
-                    appShell.currentRoute == OutGameRoute.SETTINGS && settingsScreen.isVisible -> {
-                        for (da in settingsScreen.drawnActions()) {
-                            if (da.button != "left") continue
-                            registerActor(da.actionId, da.actor, da.enabled)
-                        }
-                    }
-                    else -> registerActor("start-match", outGameShell.startButton, !outGameShell.startButton.isDisabled && launchCoordinator.canStartMatch())
-                }
-            }
-            inGameScreen.registerAutomationButtons(::registerActor)
-        }
-        val inGameSnap = inGameScreen.buildAutomationSnapshot(presentationReady, viewport, battlefieldWidth, battlefieldHeight)
-        val lobbyCanStart = startupPage == StartupPage.SETUP && outGameShell.screensInitialized && skirmishLobbyScreen.isVisible &&
-            skirmishLobbyScreen.startMatchButton.enabled && launchCoordinator.canStartFromSkirmishLobby()
-        val legacyCanStart = outGameShell.bridgeControlsInitialized && outGameShell.startButton.isVisible &&
-            !outGameShell.startButton.isDisabled && launchCoordinator.canStartMatch()
-        return mapOf(
-            "canStart" to (current == null && !launchCoordinator.loading && (lobbyCanStart || legacyCanStart)),
-            "visualBusy" to (visualState?.busy == true),
-            "loading" to launchCoordinator.loading,
-            "hasSession" to inGameSnap["hasSession"],
-            "loadError" to launchCoordinator.loadError,
-            "startupNotice" to (if (outGameShell.bridgeControlsInitialized) outGameShell.startupStatus.text.toString().takeIf { it.isNotEmpty() } else null),
-            "stepIndex" to inGameSnap["stepIndex"],
-            "rate" to inGameSnap["rate"],
-            "actualMultiplier" to inGameSnap["actualMultiplier"],
-            "pendingSteps" to inGameSnap["pendingSteps"],
-            "selectedCount" to inGameSnap["selectedCount"],
-            "p1AliveCount" to inGameSnap["p1AliveCount"],
-            "keyF3" to Input.Keys.F3,
-            "keyH" to Input.Keys.H,
-            "debugLayer" to inGameSnap["debugLayer"],
-            "visualAssets" to inGameSnap["visualAssets"],
-            "camera" to inGameSnap["camera"],
-            "settlementPhase" to inGameSnap["settlementPhase"],
-            "surrenderConfirmOpen" to inGameSnap["surrenderConfirmOpen"],
-            "commandConsoleOpen" to inGameSnap["commandConsoleOpen"],
-            "effectiveDeveloperMode" to inGameSnap["effectiveDeveloperMode"],
-            "messageFeedCount" to inGameSnap["messageFeedCount"],
-            "worldToScreen" to inGameSnap["worldToScreen"],
-            "uiButtons" to uiButtons,
-            "p1Entities" to inGameSnap["p1Entities"],
-            "passableLandAnchors" to inGameSnap["passableLandAnchors"],
-        )
-    }
+    fun automationStatus(): Map<String, Any?> = evidenceAndAutomation.automationStatus()
 
     override fun resize(width: Int, height: Int) {
         cancelInput()
@@ -1562,7 +856,9 @@ class BootstrapScreen(
                 ppc,
                 ppi,
                 themeController.userScaleMultiplier,
+                formFactor = effectiveDeviceFormFactor,
             )
+            recomputeDisplaySafeInsets()
             viewport.unitsPerPixel = 1f / uiMetrics.scale
             viewport.update(width, height, true)
             battlefieldCamera.setToOrtho(false, viewport.worldWidth, viewport.worldHeight)
@@ -1591,115 +887,19 @@ class BootstrapScreen(
         inGameScreen.onPause(launchCoordinator.generation)
         cancelStageFocusAndDropdowns()
         if (isAndroidPlatform) {
-            releasePresentation()
+            evidenceAndAutomation.releasePresentation()
         }
         evidence.record("pause") { emptyMap() }
     }
 
     override fun resume() {
         if (disposed) return
-        try {
-            inGameScreen.activeVisuals?.verify()
-        } catch (failure: Exception) {
-            paused = true
-            launchCoordinator.visualRecoveryFailed = true
-            launchCoordinator.loadError = failure.message ?: failure.toString()
-            evidence.recordFailure("visual-assets-recovery-failed", failure)
-            updateHud()
-            return
-        }
-        if (launchCoordinator.visualRecoveryFailed) {
-            launchCoordinator.visualRecoveryFailed = false
-            launchCoordinator.loadError = null
-            updateHud()
-        }
-        if (isAndroidPlatform && !presentationReady) {
-            try {
-                createPresentation()
-                inGameScreen.recreateTouchGraphicsAfterResume(
-                    originalDirectory = packSettings.currentOriginalDirectory(),
-                    activeRoot = launchCoordinator.activeRoot,
-                    activeUiTheme = themeController.activeUiTheme,
-                    viewport = viewport,
-                    battlefieldWidth = battlefieldWidth,
-                    battlefieldHeight = battlefieldHeight,
-                )
-                updateHud()
-            } catch (failure: Exception) {
-                preserveFailure(failure) { launchCoordinator.leaveMatch() }
-                preserveFailure(failure) { releasePresentation() }
-                preserveFailure(failure) { launchCoordinator.failLoad(failure) }
-                throw failure
-            }
-        }
-        try {
-            inGameScreen.ensureSoundsAfterResume(launchCoordinator.generation)
-        } catch (failure: Exception) {
-            paused = true
-            launchCoordinator.loadError = failure.message ?: failure.toString()
-            evidence.recordFailure("sound-recovery-failed", failure)
-            updateHud()
-            return
-        }
-        paused = false
-        inGameScreen.onResumed(launchCoordinator.generation)
-        evidence.record("resume") { emptyMap() }
+        evidenceAndAutomation.resumeHost()
     }
 
     fun destroyPausedHost() {
         check(!presentationReady || disposed) { "Release presentation on the GL thread before Android host destruction" }
         dispose()
-    }
-
-    private fun releasePresentation() {
-        if (!presentationReady) return
-        cancelInput()
-        presentationReady = false
-        Gdx.input.inputProcessor = null
-        val closingGraphics = inGameScreen.releaseGraphicsAndSoundsForPresentationDispose()
-        val closingThemeRes = themeController.detachPresentationResources()
-        val closingControlIcons = outGameControlIcons
-        outGameControlIcons = null
-        val closingVisualPanel = outGameShell.visualPanel
-        val closingPackPanel = outGameShell.packPanel
-        val closingTestScenePanel = outGameShell.testScenePanel
-        val closingSkirmishMapPanel = outGameShell.skirmishMapPanel
-        outGameShell.resetForPresentationDispose()
-        listOf<() -> Unit>(
-            { closingGraphics?.close() },
-            { closingThemeRes.commandIcons?.close() },
-            { closingControlIcons?.close() },
-            { if (outGameShell.screensInitialized) outGameShell.dynamicMapBackdrop.close() },
-            { if (outGameShell.screensInitialized) mainMenuScreen.close() },
-            { if (outGameShell.screensInitialized) mapPickerScreen.close() },
-            { if (outGameShell.screensInitialized) skirmishLobbyScreen.close() },
-            { if (outGameShell.screensInitialized) testAndSandboxScreen.close() },
-            { if (outGameShell.screensInitialized) matchLoadingScreen.close() },
-            { if (outGameShell.screensInitialized) settingsScreen.close() },
-            { closingVisualPanel?.close() },
-            { closingPackPanel?.close() },
-            { closingTestScenePanel?.close() },
-            { closingSkirmishMapPanel?.close() },
-            { stage.dispose() },
-            {
-                if (::skin.isInitialized && skin.has("default-font", BitmapFont::class.java)) {
-                    skin.remove("default-font", BitmapFont::class.java)
-                }
-                skin.dispose()
-            },
-            { closingThemeRes.fontSet?.close() },
-            { closingThemeRes.fallbackFont?.dispose() },
-            { shapes.dispose() },
-            { batch.dispose() },
-        ).forEach { cleanup ->
-            try {
-                cleanup()
-            } catch (failure: Exception) {
-                evidence.recordFailure("cleanup-error", failure)
-                Gdx.app.error("p001-presentation", "Cleanup failed", failure)
-            }
-        }
-        evidence.record("presentation-released") { emptyMap() }
     }
 
     private fun cancelStageFocusAndDropdowns() {
@@ -1710,26 +910,9 @@ class BootstrapScreen(
         }
     }
 
-    private fun cancelInput() {
+    internal fun cancelInput() {
         inGameScreen.cancelInput(launchCoordinator.generation)
         cancelStageFocusAndDropdowns()
-    }
-
-    private fun cleanupEphemeralSettingsDir() {
-        val dir = ephemeralSettingsDir ?: return
-        ephemeralSettingsDir = null
-        if (!Files.exists(dir)) return
-        val normDir = dir.toAbsolutePath().normalize()
-        runCatching {
-            Files.walk(normDir).use { stream ->
-                stream.sorted(Comparator.reverseOrder()).forEach { entry ->
-                    val normEntry = entry.toAbsolutePath().normalize()
-                    if (normEntry.startsWith(normDir)) {
-                        Files.deleteIfExists(normEntry)
-                    }
-                }
-            }
-        }
     }
 
     override fun dispose() {
@@ -1741,9 +924,9 @@ class BootstrapScreen(
             { launchCoordinator.close() },
             { visualState?.close() },
             { packState.close() },
-            { releasePresentation() },
+            { evidenceAndAutomation.releasePresentation() },
             { inGameScreen.closeUiAudioFinal() },
-            { cleanupEphemeralSettingsDir() },
+            { evidenceAndAutomation.cleanupEphemeralSettingsDir() },
             { TilesetAtlasResolver.clearExtractedCache() },
             { ClientUiAudioRouter.BundledUiSoundCache.clearCache() },
         ).forEach { cleanup ->

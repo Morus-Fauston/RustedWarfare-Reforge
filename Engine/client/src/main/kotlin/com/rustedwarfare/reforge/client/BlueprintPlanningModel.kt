@@ -254,6 +254,7 @@ object BlueprintPlanningModel {
         observation: PlayerObservation,
         definitions: Map<String, UnitDefinition>,
         worldPos: Position,
+        minWorldRadius: Double = 0.0,
     ): ConstructionBlueprint? {
         val bps = observation.constructionBlueprints
         if (bps.isEmpty() || !worldPos.x.isFinite() || !worldPos.y.isFinite()) return null
@@ -271,7 +272,7 @@ object BlueprintPlanningModel {
             if (bp.ownerPlayerId != observation.playerId) continue
             val def = definitions[bp.desiredTypeId] ?: definitions[bp.rootTypeId]
             val building = def?.building
-            val radius = (def?.displayRadius ?: 20.0).coerceAtLeast(16.0)
+            val radius = maxOf((def?.displayRadius ?: 20.0).coerceAtLeast(16.0), minWorldRadius)
             var hit = false
             if (building != null && wTiles > 0 && hTiles > 0) {
                 val cells = try {
@@ -332,6 +333,7 @@ object BlueprintPlanningModel {
         observation: PlayerObservation,
         definitions: Map<String, UnitDefinition>,
         worldPos: Position,
+        minWorldRadius: Double = 0.0,
     ): DestroyedBuildingRecord? {
         val wrecks = observation.destroyedBuildings
         if (wrecks.isEmpty() || !worldPos.x.isFinite() || !worldPos.y.isFinite()) return null
@@ -349,7 +351,7 @@ object BlueprintPlanningModel {
             if (wreck.ownerPlayerId != observation.playerId) continue
             val def = definitions[wreck.typeId]
             val building = def?.building
-            val radius = (def?.displayRadius ?: 20.0).coerceAtLeast(18.0)
+            val radius = maxOf((def?.displayRadius ?: 20.0).coerceAtLeast(18.0), minWorldRadius)
             var hit = false
             if (building != null && wTiles > 0 && hTiles > 0) {
                 val cells = try {

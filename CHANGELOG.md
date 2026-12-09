@@ -208,6 +208,478 @@
 | `Engine/core/.../navigation/MovePlanning*.kt`, `PaddedPortalFunnel*.kt` | 拆分移动规划模型/作业状态机与漏斗几何辅助为 5 个文件 |
 | `Engine/core/.../navigation/NavigationModuleArchitectureGuardTest.kt` | 新增全量导航文件 `<= 1,000` 行上限与拆解家族静态守卫 |
 | `Engine/client/.../ReforgeVersion.kt`, 两处版本断言测试 | 同步显示版本至 `v0.9.0` |
+## v0.8.61 (2026-12-09 17:06)
+
+### 修复
+
+- **Windows 任务栏图标同步与全档 DPI 图标绑定**：
+  - 在 [WindowsLauncher.kt](Engine/pc/src/main/kotlin/com/rustedwarfare/reforge/pc/WindowsLauncher.kt) 将 `PcWindowIcons` 扩展为完整 7 档 DPI 图标（`16/24/32/48/64/128/256`），并通过 `Lwjgl3WindowAdapter.created` 在窗口显示前将 GLFW 创建的新图标句柄同步写入 Win32 窗口类 `GCL_HICON` / `GCL_HICONSM`、在首帧重播 `WM_SETICON`，修复 Windows 11 任务栏启动期间回退缓存通用白窗占位图标的问题。
+- **未建好建筑战争迷雾视野限缩**：
+  - 在 [MatchRuleEngine.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MatchRuleEngine.kt) 视野不变快径与全量投影路径统一通过 `effectiveFogSightRange` 校验建筑建造进度，未完工建筑（`constructionProgress < 1f`）视野上限限制为 `minOf(fullSight, 15)`，避免瞭望塔等高视野建筑在刚放置地基时即提前展开 `34`/`44` 格全视野，并在完工瞬间触发缓存刷新立即开雾。
+- **核弹与反核弹飞行实体弹体渲染及高空视口裁剪**：
+  - 在 [BattlefieldEffectsOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldEffectsOverlayRenderer.kt) 实心渲染通道（绘制于尾烟层之上）新增核弹与反核弹多级实体弹体渲染（地面投影阴影、垂直起飞至巡航平滑姿态旋转、双红警戒环/反核识别环、尾翼与动态喷口尾焰），替代旧版易被烟迹遮蔽的 1px 线框回退；
+  - 同步在 [BattlefieldEffectsOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldEffectsOverlayRenderer.kt) 与 [UnitSpecialVisualRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/UnitSpecialVisualRenderer.kt) 将 `projectile.height` 纳入视口裁剪边距，避免高空巡航弹体在地面投影移出底边时被提前裁掉。
+
+### 技术
+
+- 新增核心单测 [UiP008008UnderConstructionSightTest.kt](Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/UiP008008UnderConstructionSightTest.kt) 与客户端单测 [UiP008008NuclearMissileVisualTest.kt](Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/UiP008008NuclearMissileVisualTest.kt)（均已登记至公开测试套件），更新 [WindowsLaunchOptionsTest.kt](Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/WindowsLaunchOptionsTest.kt)，并新增 PC 真 OpenGL 3 态视觉验证用例 [UiP008008GlWatchtowerSightAndNukeBodyVisualTest.kt](Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/UiP008008GlWatchtowerSightAndNukeBodyVisualTest.kt)；
+- 同步 `ReforgeVersion.DISPLAY_VERSION`、`README.md` 及测试断言至 `v0.8.61`，通过全量 `:core:test`、`:client:test`、`:pc:test`、`:android:testDebugUnitTest`、公开套件守卫与真 OpenGL 视觉验证。
+
+---
+
+## v0.8.60 (2026-12-09 06:46)
+
+### 新增
+
+- **公开仓库 Apache-2.0 许可与版权归属声明**：
+  - 在仓库根目录新增标准 Apache License, Version 2.0 完整正文 [LICENSE](LICENSE)（第 1–9 条至 `END OF TERMS AND CONDITIONS`，无未填占位符）与配套第 4(d) 条 [NOTICE](NOTICE)（声明维护者个人版权归属 `Copyright 2026 Fauston Morus`、独立净室实现与非关联边界，以及用户自备原版资产排除声明）。
+- **版本号单源防漂移与门面守卫**：
+  - 修改 [Engine/build.gradle.kts](Engine/build.gradle.kts) 第 12 行在配置期单行正则直读 [ReforgeVersion.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/ReforgeVersion.kt) 的 `DISPLAY_VERSION`（去除前导 `v`），消除构建脚本长期滞留 `0.1.0-SNAPSHOT` 漂移；
+  - 新增客户端守卫单测 [UiP008007StorefrontAndVersionSyncGuardTest.kt](Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/UiP008007StorefrontAndVersionSyncGuardTest.kt)（已登记至公开测试套件），锁定根目录 `LICENSE` / `NOTICE`、`Engine/build.gradle.kts` 解析版本、`README.md` 题头版本与许可边界、`AGENTS.md` 公开可读说明及 GLES 2.0 迷雾着色器可移植性。
+
+### 调整
+
+- **公开文档与快捷键同步**：
+  - 更新 [README.md](README.md) 题头版本至 `v0.8.60`，同步 `Backspace` 告警快跳、`Alt+F` 小地图敌我三色切换与 `Alt+右键` 删蓝图优先兼擦残迹说明，并在目录导览与第 7 节补充 Apache-2.0、`LICENSE`/`NOTICE`、`THIRD_PARTY_AUDIO.md` 与用户自备原版素材排除边界；
+  - 在 [AGENTS.md](AGENTS.md) 顶部增补公开克隆读者说明，标注本地协作与证据目录由 `.gitignore` 排除且不含于公开克隆，同时完整保留既有工作流索引链接。
+
+### 技术
+
+- 新增 PC 真 OpenGL 大地图性能门禁测试 [UiP008007GlLargeMapMistAndFxPerfTest.kt](Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/UiP008007GlLargeMapMistAndFxPerfTest.kt)，实测默认动态薄雾 + 多工兵并发施工/修理/回收特效在大地图 `1x` / `4x` 帧耗表现无回退；
+- 将 `ReforgeVersion.DISPLAY_VERSION` 与版本断言同步至 `v0.8.60`，通过公开 PR 全套件回归、15 场景确定性基准与 `--dev-ab` 微基准、Windows 便携 `.exe` 公开打包与异地中文空格真 OpenGL 冒烟，以及 Android Debug APK 构建、宿主机沙盒校验与 `verify_apk.py` 打包合约校验。
+
+---
+
+## v0.8.59 (2026-12-09 05:51)
+
+### 新增
+
+- **建造预放置与选中态语义射程/视野圈及小地图战略投影**：
+  - 新增纯能力自省分类器 [TacticalRangeClassifier.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/TacticalRangeClassifier.kt)（零单位 ID 硬编码），接入 [BattlefieldTacticalOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldTacticalOverlayRenderer.kt) 与 [MinimapRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MinimapRenderer.kt)；
+  - 建造选址悬停与选中态统一按语义分色绘制：对地/通用主射程（浅琥珀金白细线 + 最小射程虚线）、纯对空（青蓝细线）、纯对海/反潜（海蓝/靛青细线）与侦察/雷达视野圈（极淡灰白虚线，仅作用于侦察/雷达建筑，普通作战单位不画视野圈且多选遵守上限裁剪）；
+  - 依据武器射程、核武/反导能力或高视野阈值自动识别长程战略设施，在选中或建造预放置悬停时同步经 Liang-Barsky 线段裁剪投影对应语义圆圈至小地图视口内，严防越界。
+- **小地图敌我三色切换、告警快跳与同区冷却合并**：
+  - 在 [UserSettingsStore.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/UserSettingsStore.kt)、[MinimapRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MinimapRenderer.kt)、[InGameMatchActorFactory.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchActorFactory.kt) 与 [InGameHudCoordinator.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameHudCoordinator.kt) 落地「阵营本色（默认）/ 敌我三色（己绿/友蓝/敌红/中立灰白）」切换与持久化，提供小地图右下角紧凑图标切换钮（与小地图多指触控隔离且跨暂停/菜单保序）及桌面快捷键 `Alt+F`；
+  - 在 [MatchMessageFeed.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MatchMessageFeed.kt) 与 [InGameShortcutRouter.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameShortcutRouter.kt) 新增桌面 `Backspace` 告警快跳（与 `SPACE` 暂停零冲突，支持短窗连按倒序轮巡最近带坐标告警）与同区 6 格 6 秒同类受击告警冷却合并。
+- **`Alt+右键` 擦除陈旧己方已毁建筑残迹消歧接线**：
+  - 在 [SandboxInputReleaseHandler.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxInputReleaseHandler.kt)、[MatchProductionAndConstructionDispatcher.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MatchProductionAndConstructionDispatcher.kt) 与 [SandboxSession.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxSession.kt) 接入 `EraseDestroyedRecordAction`；保留作战部队编队行进优先，擦除路径优先取消命中的待建蓝图，未命中蓝图或在 `R` 重建模式下擦除命中的陈旧己方已毁建筑残迹。
+
+### 调整
+
+- **大厅与选图地图预览资源井缩至约 60%**：
+  - 调整 [RealBiomeMapPreviewSynthesizer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/RealBiomeMapPreviewSynthesizer.kt) 金色资源井标记半宽至约 60%（保留 1px 暗描边与小卡片最小 `>= 3×3 px` 可读保底，仅 `markerHalf >= 2` 绘制高光），提升遭遇战大厅大图预览与选图网格卡片的地貌留白与辨识度。
+
+### 技术
+
+- 新增客户端无头单测 [UiP008006RangeMinimapAlertAndPreviewTest.kt](Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/UiP008006RangeMinimapAlertAndPreviewTest.kt)（含纯 CPU 像素缓冲断言、Z-order 与快捷键契约验证，已登记至公开套件）与 PC 真 OpenGL 5 态视觉验证用例 [UiP008006GlRangeMinimapAndPreviewVisualTest.kt](Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/UiP008006GlRangeMinimapAndPreviewVisualTest.kt)；
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步至 `v0.8.59`，通过全量 `:client:test`、`:pc:test`、`:android:testDebugUnitTest`、公开套件注册守卫与真 OpenGL 5 态验证。
+
+---
+
+## v0.8.58 (2026-12-09 05:06)
+
+### 新增
+
+- **GLES 2.0 单 Pass 双档战争迷雾特效与设置项**：
+  - 新增 [FogEffectShader.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/FogEffectShader.kt) 与 `FogEffectMode`（`DYNAMIC_MIST` 默认开启 / `SMOOTH` 平滑羽化设置可选），升级 [TerrainCacheRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/TerrainCacheRenderer.kt) 迷雾遮罩纹理为 `Linear` 双线性过滤与 `ClampToEdge` 环绕，消除方块状迷雾锯齿；
+  - 动态薄雾采用零 FBO 单 Pass GLES 2.0 / GLSL 100 着色器渲染双层缓动薄雾，严格保证可见区零遮挡、暂停时云雾静止，着色器不支持或编译失败时静默降级至平滑羽化模式且不每帧重试；
+  - 在 [UserSettingsStore.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/UserSettingsStore.kt)、[UiStrings.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/UiStrings.kt) 与 [SettingsCategorySectionControls.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SettingsCategorySectionControls.kt) 落地「迷雾效果：动态薄雾 / 平滑羽化」中英双语设置项及 JSON 持久化。
+- **三色复合纳米建造光束、扫动焊点与限流微火花**：
+  - 新增 [EngineeringFxRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/EngineeringFxRenderer.kt) 并接入 [SandboxGraphics.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxGraphics.kt) 与 [InGameMatchRenderPipeline.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchRenderPipeline.kt)，彻底移除 [BattlefieldOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldOverlayRenderer.kt) 与 [BattlefieldEffectsOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldEffectsOverlayRenderer.kt) 中旧版单像素裸线；
+  - 准确区分建造（青绿/翠绿 + 未建完建筑自下而上施工扫光线）、修理（天蓝/冰青）与回收/拆除（工业铁锈橙 `#DC5A22`）三态复合光束（外晕/中层/亮芯），叠加沿目标体表扫动的脉冲焊点与固定容量零 GC 限流微火花池（暂停严格冻结）。
+- **客户端已探索迷雾建筑残影冷灰禁选渲染**：
+  - 在 [SandboxGraphics.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxGraphics.kt) 活体单位层之前绘制 `observation.fogBuildingGhosts`，通过 `FOG_GHOST_FRAGMENT_SHADER` 剥离敌方阵营色为半透明冷灰单色轮廓，零血条、零进度条、零地面投影且严格隔离点选与框选。
+
+### 技术
+
+- 新增客户端单测 [UiP008005FogBeamAndGhostClientTest.kt](Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/UiP008005FogBeamAndGhostClientTest.kt)（登记至公开套件）、Android GLES 2.0 词法单测 [UiP008005FogAndGhostShaderGles2Test.kt](Engine/android/src/test/kotlin/com/rustedwarfare/reforge/android/UiP008005FogAndGhostShaderGles2Test.kt) 与 PC 真 OpenGL 5 态视觉验证用例 [UiP008005GlFogBeamsAndGhostVisualTest.kt](Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/UiP008005GlFogBeamsAndGhostVisualTest.kt)；
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步至 `v0.8.58`，通过全量 `:client:test`、`:pc:test`、`:android:testDebugUnitTest`、`:android:assembleDebug`、公开套件注册守卫与真 OpenGL 5 态验证。
+
+---
+
+## v0.8.57 (2026-12-09 04:25)
+
+### 新增
+
+- **核心层迷雾建筑残影只读冻结快照**：
+  - 新增 [FogBuildingGhostMemory.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/FogBuildingGhostMemory.kt) 及只读快照类型 `FogBuildingGhost`，并在 `PlayerObservation` 中暴露 `fogBuildingGhosts`，覆盖全部具备已探索灰雾记忆的迷雾规则（基础迷雾与经典战争迷雾），无迷雾及全黑重雾档位保持零残影；
+  - 快照严格仅冻结非己方静态建筑的标识、定义类型、归属玩家、世界坐标、朝向与规范化占地格，严禁暴露实时血量、护盾、建造/升级进度或实时行为状态；视野外建筑受损、被毁或被替换期间残影保持完全冻结，仅在对应占地格重获有效视野确认清空或更新时才同步清除/刷新；
+  - 复用 `MatchRuleEngine` 可复写零分配缓冲（`FogGhostAdvanceScratch`）并在帧末主动清空单元强引用，稳态下保持零堆分配；全 AI 全图观战与终局复盘视角保持零残影污染，切换至参战玩家视角时严格服从该玩家知识快照。
+- **核心层擦除陈旧己方已毁建筑残迹通道**：
+  - 新增玩家级指令 `EraseDestroyedRecordAction`（[Commands.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/Commands.kt)）与 `DestroyedBuildingLog.removeInArea` / `ownerOfRecordId`（[DestroyedBuildingLog.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/DestroyedBuildingLog.kt)），接入 `CommandDispatcher` / `PlayerBlueprintCommandHandler`；
+  - 支持按记录 ID 或世界矩形区域单条/批量精确擦除己方陈旧已毁重建记录，越权擦除他人记录统一拒绝且不泄露存在性，`destroyed-record-erased` 事件严格按属主过滤，候选步失败时原子回滚，且与瞬态战场残骸实体完全解耦。
+
+### 技术
+
+- 新增核心无头契约单测 [UiP008004FogGhostAndEraseDestroyedTest.kt](Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/UiP008004FogGhostAndEraseDestroyedTest.kt) 并登记至公开测试套件；
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步至 `v0.8.57`，通过全量 `:core:test`、`:client:test`、`:pc:test`（无头全集）、公开套件注册守卫与 15 场景确定性基准零漂移回归。
+
+---
+
+## v0.8.56 (2026-12-09 03:42)
+
+### 架构改进
+
+- **客户端六大准巨石同包深模块拆解（零行为变更与零包迁移）**：
+  - **应用启动壳**：将 [BootstrapScreen.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BootstrapScreen.kt) 由 1,870 行拆薄至 938 行，拆出 [BootstrapOutGameFactory.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BootstrapOutGameFactory.kt)（局外主菜单/大厅/设置/选图装配）与 [BootstrapEvidenceAndAutomation.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BootstrapEvidenceAndAutomation.kt)（图形表现创建/恢复/卸载、帧后证据与自动化状态快照）；
+  - **指令派发器**：将 [MatchOrderDispatcher.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MatchOrderDispatcher.kt) 由 1,431 行拆薄至 927 行，拆出 [MatchProductionAndConstructionDispatcher.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MatchProductionAndConstructionDispatcher.kt)（生产/取消生产、升级/取消升级、建造/修理/回收与蓝图放置取消加急重建）；
+  - **右侧指令面板**：将 [HudActionPanel.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/HudActionPanel.kt) 由 1,423 行拆薄至 956 行，拆出 [HudActionFloatingCardsController.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/HudActionFloatingCardsController.kt)（悬停说明浮卡、触控长按连发预览、目标切换浮卡与指针所有权托管）；
+  - **设置页面**：将 [SettingsScreen.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SettingsScreen.kt) 由 1,429 行拆薄至 765 行，拆出 [SettingsScreenWidgets.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SettingsScreenWidgets.kt)（分类标签、`OutGameSlider` 与面板/关于文档渲染器）与 [SettingsCategorySectionControls.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SettingsCategorySectionControls.kt)（画面/音频/操作控件分区构建与布局，延续主题全量驱动零硬编码色彩约束）；
+  - **局内 HUD 叠层**：将 [InGameHudOverlay.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameHudOverlay.kt) 由 1,357 行拆薄至 954 行，拆出 [InGameHudHitActors.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameHudHitActors.kt)（单位类型徽章/命中热区 Actor 与全 AI 观战视角条/计分板控制器）；
+  - **战场覆盖层渲染器**：将 [BattlefieldOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldOverlayRenderer.kt) 由 1,345 行拆薄至 443 行，拆出 [BattlefieldEffectsOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldEffectsOverlayRenderer.kt)（施工光束、弹道/防御/纳米光束、火焰与指令波纹特效）与 [BattlefieldTacticalOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldTacticalOverlayRenderer.kt)（建造蓝图虚影、射程圈与战术线框）。
+
+### 技术
+
+- 扩展 [ClientMonolithLineCountGuardTest.kt](Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/ClientMonolithLineCountGuardTest.kt) 锁定客户端全部 24 份拆解源码物理行数均 `<= 1,000` 行，并加固稳定包路径守卫对 `package ` 声明行的匹配；
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步至 `v0.8.56`，通过全量 `:client:test`、`:pc:test`（无头全集）、`:android:testDebugUnitTest` 及公开套件注册守卫回归。
+
+---
+
+## v0.8.55 (2026-12-09 03:12)
+
+### 架构改进
+
+- **客户端战场输入状态机同包深模块拆解**：
+  - 将 [SandboxInput.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxInput.kt) 由 3,005 行拆薄至 870 行，保持既有公开/内部构造、属性、输入消费返回值与触控所有权契约零变化；
+  - 拆出 [SandboxInputTargetState.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxInputTargetState.kt)（目标选择状态机、按压记录数据结构与小地图三态转发桥）、[SandboxInputPointerRouter.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxInputPointerRouter.kt)（指针按下/拖拽/悬停、桌面点击选区、触控智能点按与滚轮缩放路由）、[SandboxInputReleaseHandler.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxInputReleaseHandler.kt)（`Alt+右键` 消歧、蓝图区域/印章、建造与战术目标释放提交）及 [SandboxInputKeyAndTouchPlacement.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxInputKeyAndTouchPlacement.kt)（热键、编队、吸管取样、视口重建与两段式触控放置确认）。
+- **对局主屏宿主同包深模块拆解**：
+  - 将 [InGameMatchScreen.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchScreen.kt) 由 2,273 行拆薄至 864 行，完整保留主/次构造器、`HudSyncSlice` 脏检门禁与释放顺序不变量；
+  - 拆出 [InGameMatchActorFactory.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchActorFactory.kt)（Scene2D HUD/小地图/相机摇杆/指令面板/控制台装配）、[InGameMatchRenderPipeline.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchRenderPipeline.kt)（战场与模态层渲染管线及自动化快照构建）及 [InGameMatchLifecycleController.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchLifecycleController.kt)（对局激活、字体预热、恢复重建、调试层/控制台控制与有序资源回收）。
+
+### 技术
+
+- 新增客户端行数防反弹与稳定包路径守卫单测 [ClientMonolithLineCountGuardTest.kt](Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/ClientMonolithLineCountGuardTest.kt) 并登记至公开测试套件，锁死上述 9 份客户端源码物理行数均 `<= 1,000` 行；
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步至 `v0.8.55`，通过全量 `:client:test`、`:pc:test`（非 GL 无头全集）、`:android:testDebugUnitTest` 及公开套件注册守卫回归。
+
+---
+
+## v0.8.54 (2026-12-09 02:40)
+
+### 架构改进
+
+- **核心命令分发器同包深模块拆解**：
+  - 将 [CommandDispatcher.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/CommandDispatcher.kt) 由 1,796 行拆薄至 771 行，保持既有公开/内部签名与事务隔离不变；
+  - 拆出 [PlayerBlueprintCommandHandler.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/PlayerBlueprintCommandHandler.kt)（玩家级全局待建蓝图放置、取消、加急与已毁建筑重建命令处理）与 [MovementCommandHandoff.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MovementCommandHandoff.kt)（战术/移动命令应用、点进激活、工厂集结交接与路径修补）。
+- **战斗弹体结算核心同包深模块拆解**：
+  - 将 [CombatSimulation.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/CombatSimulation.kt) 由 1,565 行拆薄至 824 行，拆出 [CombatProjectileSettlement.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/CombatProjectileSettlement.kt) 承接弹体推进、导弹重索敌、区域/溅射伤害、死亡结算与弹体观测投影；
+  - 完整保留 `StepRuntimeAccess` 窄依赖边界、零分配空间索引热路径、缓冲池复用于 `resetCaches()` 级联清理与候选步回滚确定性。
+- **测试轨迹比较器同包深模块拆解**：
+  - 将 [TraceComparator.kt](SimulationTest/src/main/kotlin/com/rustedwarfare/reforge/testing/TraceComparator.kt) 由 1,860 行拆薄至 481 行，拆出 [TraceStreamValidation.kt](SimulationTest/src/main/kotlin/com/rustedwarfare/reforge/testing/TraceStreamValidation.kt)（单趟流式头尾校验、主体记录与玩家观测核验）与 [TraceSampleValidators.kt](SimulationTest/src/main/kotlin/com/rustedwarfare/reforge/testing/TraceSampleValidators.kt)（各兵种/运载/建造/弹体/任务样本校验器），保持外部调用接口与精确判定结果零变化。
+
+### 技术
+
+- 新增静态行数防反弹与热路径守卫单测 [MonolithLineCountGuardTest.kt](Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/MonolithLineCountGuardTest.kt) 并登记至公开测试套件，锁死上述拆解目标及协作者物理行数均 `<= 1,000` 行；
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步至 `v0.8.54`，通过全量核心单元测试、公开工具与轨迹校验测试套件、套件注册守卫及 15 场景确定性基准零漂移回归。
+
+---
+
+## v0.8.53 (2026-12-09 01:22)
+
+### 新增
+
+- **Android 自适应与单色启动图标正式实装及 APK 合规强校验**：
+  - 更新 [AndroidManifest.xml](Engine/android/src/main/AndroidManifest.xml) 声明 `android:icon="@mipmap/ic_launcher"` 与 `android:roundIcon="@mipmap/ic_launcher_round"`，彻底清退系统默认占位图标；
+  - 升级 [verify_apk.py](Engine/android/tools/verify_apk.py) 与 Android 一键打包器 [package_android_apk.py](Decompile/tools/package_android_apk.py)，在公开版与私用原版资源包版 APK 打包流程中强校验全部 15 份 Adaptive / Monochrome / 5 档 DPI 启动器图标及 `aapt2` badging 生效，并在公开校验中核验 APK 资源对受保护原版资源指纹库零哈希碰撞；
+  - 补齐 Android 清单与启动器资源单元测试及打包/验包 Python 负向用例。
+
+### 调整
+
+- **Android 手机默认 HUD 布局回归经典标准密度并补齐首次触控引导提示**：
+  - 将 `UserSettings.effectiveHudLayoutDensity(DeviceFormFactor)` 在手机形态下的默认值由「紧凑」回调至「标准」（三端默认一致，保留「设置 → 画面」中手动切换「紧凑」布局选项）；
+  - 在主菜单首次触控预设引导弹窗（`MainMenuScreen` / `UiStrings`）底部增补一行双语可选提示，告知小屏手机玩家可在「设置 → 画面」中选用「紧凑」HUD 布局，并同步调高弹窗高度保持间距舒适零重叠。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步至 `v0.8.53`；补充首次触控引导双语真 GL 截图测试，通过图标零漂移校验、全套工具单测、客户端/PC/Android 单元测试与宿主检查、双端一键打包器端到端实测（含双 `.exe` PE 图标检验与中文空格异地真 GL 冒烟、公开 `.apk` 构建与 `verify_apk.py` 零碰撞校验）及公开 PR 批量门禁。
+
+---
+
+## v0.8.52 (2026-12-09 00:44)
+
+### 新增
+
+- **PC 窗口与任务栏多尺寸官方图标**：
+  - 在 `WindowsLauncher.kt`（`demo` 与 `sandbox` 启动配置）中通过 `setWindowIcon` 接入 `16/32/64/128` 多尺寸 classpath PNG 窗口图标组，替换默认窗口占位图标，并补齐资源可解码与配置绑定单元测试。
+- **Windows 绿色便携包双 `.exe` 专属 `.ico` 绑定与 PE 图标检验**：
+  - 升级 [package_portable_windows.py](Decompile/tools/package_portable_windows.py)（由 [一键打包绿色版.bat](Decompile/tools/一键打包绿色版.bat) 自动透传），将 `app-icon.ico` 与带右下角琥珀金 `>_` 徽标的 `app-console.ico` 暂存至 ASCII 临时目录分别绑定至 `jpackage --icon` 与 `console-launcher.properties`（正斜杠路径防转义）；
+  - 内建纯标准库 PE/PE32+ 资源解析检验，确认双 `.exe` 均嵌入完整 7 帧非默认图标且主程序与控制台图标互异。
+
+### 体验优化
+
+- **设置页内置基础包同源矢量徽标换装**：
+  - 升级 `DualColumnPackManagerView` 中内置基础表现包（`reforge:base`）与内置核心玩法包（`reforge:core`）的 `44×44` 默认徽标为同源 `4×4` 超采样斜体 `R` 矢量徽标：`reforge:base` 采用深冷钢底配三色平行左斜条，`reforge:core` 采用深冷钢测绘蓝图网格底配纯琥珀金左斜条，在暗黑、骨白与纯白三套主题下均可清晰区分。
+- **公开门面徽标与离线检阅展示板 `favicon`**：
+  - 根 [README.md](README.md) 题头嵌入公开相对路径官方徽标；
+  - 升级 [generate_showcase_html.py](Decompile/tools/generate_showcase_html.py) 从公开 `app-icon.svg` 自动内联 Base64 SVG `favicon` Data URI。
+
+### 技术
+
+- 补齐窗口图标解码、双包徽标像素分色、PE 资源表解析、Showcase `favicon` 校验及三主题真 GL 截图单测，通过全量客户端/PC 单元测试、打包与展示板 Python 单元测试及套件注册守卫。
+
+---
+
+## v0.8.51 (2026-12-09 00:22)
+
+### 新增
+
+- **确定性官方应用图标编译管线与跨端公开图标资产**：
+  - 新增 [build_app_icons.py](Decompile/tools/build_app_icons.py)，以单一解析几何真源（14° 右倾硬核几何斜体断桥 `R` + 左侧等斜率平行三色单条、淬火深冷钢底盘与冷钢切边）确定性编译生成客户端、Windows 与 Android 三层共 26 份公开图标资产，支持 `--check` 逐字节防漂移校验与 `--preview-sheet` 接触表导出；
+  - 内建两档光学 LOD（`>= 32px` 标准档与 `16px`/`24px` 微尺寸通透档），并生成完整包含 `16/24/32/48/64/128/256` 全部 7 帧的 `app-icon.ico` 与带右下琥珀金 `>_` 终端角标（`16px` 自动退化为琥珀金实心角块）的 `app-console.ico`；
+  - 产出 Android `108dp` 纯矢量 Adaptive Icon（`background` / `foreground` / Android 13+ `monochrome` 单色主题层，全顶点严格落入中心 `66dp` 安全圆内）及 `mdpi` 至 `xxxhdpi` 五档方形/圆形 Legacy 位图兜底；
+  - 新增跨平台单元测试 [test_build_app_icons.py](Decompile/tools/test_build_app_icons.py)，覆盖连续两次生成逐字节确定性、`--check` 漂移与缺失检测、双 `.ico` 7 帧解析与视觉差异、全部 PNG 通道尺寸及 Android 矢量安全区校验。
+
+### 技术
+
+- 通过 `build_app_icons.py --check` 零漂移校验与图标构建单元测试（零警告），核心模拟模块零改动。
+
+---
+
+## v0.8.50 (2026-12-08 23:44)
+
+### 新增
+
+- **Android APK 一键打包脚本（支持原版资源包版与洁净自有分发版）**：
+  - 新增 [package_android_apk.py](Decompile/tools/package_android_apk.py) 与 Windows 快捷入口 [一键打包安卓版.bat](Decompile/tools/一键打包安卓版.bat)，自动探测 Android SDK、`aapt2` 与 `ReforgeVersion.kt` 版本号并推算严格递增的 `versionCode`（默认输出至桌面 `%USERPROFILE%\Desktop\`，支持 `--output` 与 `--install` 一键 `adb install -r`）；
+  - 双击 `.bat` 自动探测本机原版资源目录并默认打包私用原版资源包版（含原版单位/地形贴图与遭遇战地图校验，先验包后发布，并自动清理临时目录、恢复工作区洁净公开 `android-debug.apk` 与停止 Gradle Daemon）；传入 `--public` 则强制产出洁净自有公开分发版并通过 `verify_apk.py` 校验；
+  - 新增纯 Python 跨平台单元测试 [test_package_android_apk.py](Decompile/tools/test_package_android_apk.py)，覆盖版本递增、Android SDK/aapt2 解析、公开包纯净性、异常恢复及 `.bat` 安全参数透传。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 同步至 `v0.8.50`；通过 Android 打包脚本单元测试、公开/原版双模式端到端构建实测、版本断言回归与 PC 测试编译。
+
+---
+
+## v0.8.49 (2026-12-08 23:23)
+
+### 调整
+
+- **屏幕安全区避让改为「设置 → 画面」可选开关且默认关闭**：
+  - 在 `UserSettings` 与「设置 → 画面」中新增 `屏幕安全区避让`（`关 / 开`），全平台默认关闭（`false`），使所有设备默认保持 100% 满屏贴边零留白；切换开关后实时生效。
+  - 当用户手动开启安全区避让时，右侧圆角额外避让扣除右侧栏固有的 `10 ref` 水平内边距并将上限收紧至 `16 ref`，消除此前在大圆角手机右侧出现整条宽灰边的问题。
+
+### 修复
+
+- **公开 CI 机制测试分片 15 分钟命令超时**：
+  - 现象：云端 `public-mechanisms (mechanisms-2)` 作业在 Runner 性能波动时运行至约 15 分 08 秒触发单命令超时失败；
+  - 根因：`SimulationTest/ci/public_parallel.py` 将仅 900 秒的 `COLD_BUILD_TIMEOUT` 复用于单个机制分片测试执行，与工作流 30 分钟作业上限不匹配；
+  - 修复：拆分独立的 `MECHANISM_COMMAND_TIMEOUT = 1500`（25 分钟）供机制分片执行使用，为作业前后下载与产物上传保留 5 分钟余量。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 同步至 `v0.8.49`；补充安全区避让默认关闭、持久化往返、右侧克制封顶及纵向物理挖孔单元测试，通过公开 CI 工具自测、客户端与 Android 单元测试及 PC 测试编译。
+
+---
+
+## v0.8.48 (2026-12-08 22:47)
+
+### 调整
+
+- **安全区避让收口为纯局内水平圆角/左侧挖孔避让**：
+  - 将 `DisplaySafeInsets` 圆角换算简化为纯水平弦长避让：横屏下 `top` 与 `bottom` 仅反映真实物理上下挖孔（常规横屏手机保持 `0`），使右侧栏顶置小地图 100% 紧贴屏幕上沿、消除顶部多余空隙；右侧仍仅避让物理圆角并忽略倒转 180° 后的右侧挖孔；
+  - 撤除局外界面（主菜单、遭遇战大厅、选图页、设置页、测试与沙盒页及对局加载页）的额外安全区偏移，恢复桌面与移动端统一的原有外框排版；局内 HUD 顶部系统条、左下竖排控件、消息流、编组条、摇杆、右侧栏与悬浮提示继续保持水平安全区避让。
+
+### 体验优化
+
+- **合入主线全套 CC0 1.0 战术音效与全链路界面音效反馈**：
+  - 同步主线新增与重制的 36 条 CC0 1.0 开源音频资产（覆盖陆海空/防空/激光/核武等战场音效及点击、切页、弹窗、开局与胜负提示音）及音频署名说明；
+  - 接入内置与对局双池隔离的 UI 音频路由，避免进入加载页时提前掐断开局提示音，并同步为设置页触控/画面分段开关与首次触控预设引导卡补齐点击音效，同时保留多指触控滑条防护与 180ms 预览节流。
+
+### 技术
+
+- 合入最新主线并恢复无后缀版本序列，将 `ReforgeVersion.DISPLAY_VERSION` 同步至 `v0.8.48`；更新纯水平安全区与版本号断言测试，通过客户端、Android 单元测试与宿主校验、PC 音效及测试编译和音频工具测试。
+
+---
+
+## v0.8.47-touch (2026-12-08 22:18)
+
+### 新增
+
+- **Android 物理圆角与挖孔安全区自动避让（`DisplaySafeInsets`）**：
+  - `AndroidLauncher` 自动监听 `WindowInsets`，在 API 28+ 读取 `DisplayCutout`、在 API 31+ 读取四角 `RoundedCorner` 物理半径，按精确圆弧弦长公式换算为逻辑参考安全边距（桌面端与无圆角直屏为 `0`，不增手动滑条），并统一投递至 GL 线程；
+  - 战场与局外动态地图背景保持 100% 边到边铺满（零黑边）；局内顶部系统条、下拉菜单、事件通知、观战条、调试覆盖、左下竖排三键（框选 / 队列 / 消息）、消息流、底左编组条及底中编组提示、固定镜头摇杆、右下放置栏、悬浮提示与目标模式卡同步避让圆角与左侧挖孔；
+  - 右侧指令栏底色与遮挡区仍贴物理右边缘（无右侧缝隙），内容区左移避让右侧圆角（刻意忽略 180° 倒转后的右侧挖孔，避免过度挤压指令栏），并同步更新相机视口 `sidebarRightInset` 与小地图视框；
+  - 局外主菜单、遭遇战大厅、设置页、选图页、测试与沙盒页及对局加载页全面接入安全区避让，内部交互重排保持已缓存安全区边距不退回零值。
+- **三端设备屏幕形态分级（`DeviceFormFactor`）与 11 英寸平板基准**：
+  - 引入独立于触控开关的 `DeviceFormFactor`（`PHONE` / `TABLET` / `DESKTOP`）：Android 端按 `smallestScreenWidthDp >= 600` 自动识别平板、`< 600` 识别手机，外接键鼠接管时自动归入 `DESKTOP`；
+  - 手机默认采用紧凑 HUD 样式与 `max(base, 5.8mm)` 缩放；平板（以 11 英寸为基准）默认采用与桌面一致的标准 HUD 样式与 `1.10 × max(base, 8.0mm)` 缩放并保留全部触控辅助交互；桌面与外接键鼠保持原标准样式与 `base` 缩放且 100% 隐藏触控控件；
+  - 补充 `AndroidManifest.xml` 的 `smallestScreenSize|density` 配置变更声明并在 `onConfigurationChanged` 热刷新形态与设置页分段控件，避免折叠屏展开/合起或密度切换时销毁重建 Activity。
+
+### 调整
+
+- **三端默认小地图位置统一回归侧栏顶部**：手机、平板与桌面默认小地图位置均调整为「侧栏顶部」（`SIDEBAR_TOP`），「侧栏左侧」（`SIDEBAR_LEFT`）继续保留于「设置 → 画面」供按需切换；同时修复左置小地图模式下顶部目标模式卡与小地图的横向避让。
+- **废除旧版 Android 臃肿标准 UI，标准模式严格统一 PC 尺寸**：
+  - 标准 HUD 样式（`STANDARD`）在桌面、平板与手机上严格采用统一的 PC 标准右侧栏尺寸（资金栏 `38`、全局建造视觉 `24×24`、类型芯片 `26`、单行队列 `42` 与 `24×24` 槽位、双列动作卡 `52`、共用战术键 `28`、槽位键 `40`），移除旧版 `64 ref` 两行大队列与 `58 ref` 臃肿动作卡；
+  - 触控模式下全局建造按钮与单行队列槽位自动纵向扩展隐形触控热区至整行高度，兼顾视觉紧凑与点按容错。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 同步至 `v0.8.47-touch`；新增安全区弦长换算、三端形态默认矩阵、平板 `1.10×` 缩放及局外安全区保留单测，通过 `:client:test`、`:android:testDebugUnitTest`、`:android:verifySandboxHostChecks`、公开版 APK 校验（`no_original_sandbox_assets: true`）与 Android 15 平板/手机热切实机验证。
+
+---
+
+## v0.8.46-touch (2026-12-08 21:27)
+
+### 修复
+
+- **Android 对局加载至约 80% 回退大厅**：
+  - 现象：在 Android 端点击遭遇战开始对局后，加载至约 80% 退出加载并返回大厅；
+  - 根因：`GdxPlaybackSoundFactory.load` 直接以裸 `FileHandle(sound.path.toFile())` 调用 `Gdx.audio.newSound`，在 Android 后端触发 `ClassCastException: FileHandle cannot be cast to AndroidFileHandle`；
+  - 修复：改为优先通过 `Gdx.files?.absolute(...)` 构造平台原生句柄（同步统一 `UiTheme` 与 `RealBiomeMapPreviewSynthesizer` 绝对路径读取），并补充平台句柄回归测试。
+- **Android 8–15（ART）运行期 Java 11+/16+ 标准库缺失崩溃**：
+  - 现象：Android 15 首次保存设置时抛出 `NoSuchMethodError: Files.writeString`，API 26–33 扫描地图与清理临时文件亦存在 `Stream.toList()`、`InputStream.readNBytes` 与 `Path.of` 缺失风险；
+  - 修复：新增 `AndroidCompatIo.kt`，将客户端与 Android 启动路径中的 `Files.readString`/`Files.writeString`/`InputStream.readNBytes`/`Path.of`/`Stream.toList()` 统一替换为 Android API 26+ 兼容实现。
+- **Android 横屏刘海/挖孔黑边**：新增 `ReforgeTheme`（含 API 28 `shortEdges` 与 API 30 `always`）及 `AndroidLauncher` 边到边窗口配置，消除横屏侧边黑区。
+
+### 新增
+
+- **正交「画面」HUD 布局设置与平台默认分叉**：
+  - 在 `UserSettingsStore` 与「设置 → 画面」新增**局内 HUD 样式**（`标准` / `紧凑`）与**小地图位置**（`侧栏顶部` / `侧栏左侧`），桌面端默认保持原有标准纵排零改动，触控端默认启用紧凑布局并支持局内热切；
+  - 小地图停靠至侧栏左侧时右侧整列专供指令区，动作预览卡与悬停提示自动优先锚定于左置小地图正下方避让，并完整阻断点击穿透。
+- **可选本地视觉资源包打包与版本覆写属性**：为 Android Gradle 构建提供默认空跑（公开构建 0 额外文件）的 `-PprivateOriginalVisualsDir` 与 `-PandroidVersionCode/Name` 本地参数，并通过单流 ZIP + SHA-256 印章支持快速解包。
+
+### 体验优化
+
+- **Android 冷启动提速**：默认内置基础包与可选资源包解包引入 O(1) SHA-256 印章跳过重复逐文件哈希，局外 `.tmx` 地图目录改为线程安全惰性解析（`MapPickerEntry.lazyTmx`），显著缩短冷启动黑屏等待。
+- **移动端紧凑右侧栏与低缩放支持**：
+  - 将触控自动缩放最小物理键高托底由 `8.0mm` 下调至 `5.8mm`，并将手动界面缩放下限放宽至 `65%`（新增 `70%` 档位）；
+  - 紧凑样式下资金行去左侧文字标签并压缩至 `30 ref`，选中信息卡将血量条融入名称下方且收入紧跟名称右侧（护盾/能量/建造进度下排），队列回归单行（5 小槽与百分比同行并纵向吃满触控热区），双列动作卡压缩为 `42 ref` 左图右双行；移除触控 `- N +` 预览卡上方冗长提示小字。
+- **6 战术按钮双端稳定 2×3 排布**：收紧 3 列共用命令键紧凑测量与图标/热键间距，使「停止 / 攻击移动 / 编队 / 巡逻 / 守卫 / 坚守」在桌面与移动端均完整呈现 2 排×3 列。
+- **触控左下竖排三键与底中 `编组 #X` 提示**：控制编组槽保留于左下角原位，将 `[框选] / [队列] / [消息]` 对齐竖排于编组槽正上方并自动收拢；取消编组槽顶部常驻灰条，改为按住编组槽时于战场正中底部弹出实时 `编组 #X · 松手存入 / 追加 / 替换整组` 提示。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 同步至 `v0.8.46-touch`；补充 Android 音频句柄与紧凑 HUD / 左置小地图回归测试，通过 `:client:test`、`:android:testDebugUnitTest`、`:android:assembleDebug`、`:android:verifySandboxHostChecks` 及公开版 APK 校验（`no_original_sandbox_assets: true`）。
+
+---
+
+## v0.8.45-touch (2026-12-08 04:47)
+
+### 优化与修复
+
+- **极限压测防重叠打磨（`F3 [H]` 热点剖面 × 展开消息历史）**：
+  - 为 `MatchMessageFeedOverlay.updateLayout` 新增 `maxTopY` 动态限高参数（纳入 `FeedLayoutKey` 缓存键），抽出 `displayedRows()` 统一约束绘制行数、暗底框高度、坐标超链接热区与历史面板命中区（始终保留最新条目在底行）；
+  - `InGameHudCoordinator` 慢/快双路径统一先刷新 `refreshDebugOverlay` 再以 `hudDebugOverlay.leftColumnBottomY - 10f` 作为 `maxTopY`，彻底消除 720p 下同时开启左下摇杆 + `F3 [H]` 热点剖析 + 展开消息历史时历史面板顶缘与 `F3 [H]` 末行轻触 8px 的视觉缺陷，桌面端零回归。
+- **公开批测测试签名兼容修复**：
+  - 将 `UiP006001TouchOwnershipAndPresetTest` 中 4 个带 `@TempDir tempDir: Path` 参数的 `@Test` 方法改为零参配合内部 `withTempDir` 临时目录管理（不改任何断言与生产逻辑），全面满足 `SimulationTest/ci/development_tests.gradle` 无参测试方法契约。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步冻结至 `v0.8.45-touch`（`UI-P006` 固定候选，严格沿用 `-touch` 并行短后缀序列 `v0.8.40-touch`–`v0.8.45-touch`，不侵占并行音效线无后缀号段）；新增 8 态真 GL 视觉终审测试 `UiP006006GlEightStateFinalVisualGateTest`（`@Tag("gl-visual")`）；
+- **固定候选跨端全矩阵验收全绿**：
+  - 无头回归：`:client:test` + `:pc:test` 全绿（7m 22s）、`public_batch.py --kind pr` 全 7 套件（`content-movement-knowledge`/`production-combat`/`build-economy`/`maintenance-defense`/`platform-basics`/`content-three-formats`/`tooling`）通过（`status: passed`，1243.3s）、`test_public_check.py` 31/31 OK；
+  - Android 端：`:android:testDebugUnitTest` + `:android:assembleDebug` + `:android:verifySandboxHostChecks`（59 directed-absence + 263 ownruns + 11 fixed-asset + 存储元数据检查全绿）通过，`verify_apk.py` 14/14 校验通过（`android-debug.apk`，`28,568,440` 字节，SHA-256 `6c7e4582...`）；
+  - 合规与红线：主仓与 `UI006` 工作树双根 `workspace_layout.py` 全绿；全分支相对 `origin/main` 对 `Engine/core/**` 与 `Engine/client/src/main/resources/sounds/**` 保持 **0 改动**；
+  - `GOV-09` 8 态真 OpenGL 原版素材实窗截图目视终审（引导双卡弹窗、现代作战群、经典滑条+双指框选、两段连线排布、`- 2 +` 预览卡、MDT 蓝图工具+顶部交互卡、摇杆+编组+`F3 [H]`+展开历史压测、外接键鼠 100% 隐藏触控 UI）经主开发与独立全新上下文非作者终审者亲自读图 **8/8 PASS**，终审结论 **`APPROVE`**（0 Blocking）。
+
+---
+
+## v0.8.44-touch (2026-12-08 03:41)
+
+### 新增
+
+- **触控控制编组 10 槽动态顺延、双击居中与全目标态互斥**：
+  - 升级 `HudControlGroupBar` 与 `HudControlGroupLogic`：保留 1/2/3 常驻编组槽与三段长按语义，当当前全部可见槽位非空时在最右侧自动顺延露出 1 个虚线空槽直达 `0`（10 组全可达），超宽时支持单指横向轻滑与 `ScissorStack` 裁剪及左右溢出提示边条，并在滑移/取消路径完整释放 `TouchPointerOwnership`；
+  - `InGameMatchScreen` 接通 `700ms` 双击非空编组槽自动居中镜头，并将 `allowTouchHold` 统一收口为 `!mapInput.hasActiveTargetState`，彻底阻断全部 14 种目标态（含 5 种蓝图态与沙盒点选态）下的长按编组误触发。
+- **小地图三态触控交互**：
+  - 升级 `InGameMatchScreen`、`SandboxInput` 与 `MinimapRenderer`/`SandboxGraphics`：常态轻点/拖移流畅看图；目标模式下（攻移/编队/巡逻/守卫/集结/核弹/卸货等）触控轻点抬手直接向该世界坐标下达指令并绽放脉冲波纹（拖动 `>8 ref` 自动切回拖图、滑出自动取消，且加装 `TextField` 输入焦点守卫防误触）；常态静止长按 `0.35s` 展示蓄力圆环并跨图下达移动/纯工厂集结令（兼容左侧「队列」追加，拖动即取消长按）；桌面端左右键原语义 100% 保持不变。
+- **消息流/结算表触控拖滑、10 席观战条横滑与开发模式触控工具**：
+  - `MatchMessageFeed` 在触控态新增 `36×36 ref` 极简历史展开按钮（桌面端 100% 隐藏），历史面板与 `MatchSettlementOverlay` 8 列结算表全面接入单指竖向拖滑翻页（拖滑超过阈值抑制坐标跳转，并抽取 `cancelHitOverlayDrag()`/`cancelActivePresses()` 在隐藏/收起/系统取消路径清零拖动状态与指针所有权防死锁）；
+  - `InGameHudOverlay` 与 `HudInMatchModalRenderer` 放大触控态观战视角条与对比表，窄屏 10 席支持单指横滑与 `ScissorStack` 裁剪，并通过独立 `spectatorPerspectiveGroup.hit()` 裁剪区守卫杜绝半截越界观战按钮偷吃系统条或侧栏点击；
+  - 对局开启开发者模式时，顶部触控系统条在「调试」旁新增 `指令台` 按钮，解除 `BootstrapScreen`、`MatchLaunchCoordinator`、`HudSandboxConsole` 与 `SandboxInput.beginSandboxPick` 对触控态的硬阻断（调起/收起系统软键盘、触控点选部署工具接入右下 `[×]` 取消栏与 `[执行]`/`[×]` 按钮，开启指令台时自动隐藏左下实时消息流防重叠）；`HudDebugOverlay` 补齐 `[H]` 热点剖析 `28 ref` 触控热区。
+- **全量 `UiTokens` §12.1 触控热区升级与左下防重叠**：
+  - 按规格 §12.1 统一升级触控态顶部系统条（`36`）、资金行（`44`）与全局建造钮（`36×36`）、类型芯片（`36` + 长按琥珀色进度描边）、队列行（`64` 堆叠 5×`40×40` 槽位）与调试子层行（`28`），并上抬左侧滑条/胶囊避让区与消息流底距确保开启左下摇杆 + 编组栏 + 消息流 + 左侧控件零重叠；桌面端全部 `UiTokens` 尺寸 100% 原值不变。
+
+### 修复
+
+- **彻底根治 Android `BACK` 键穿透强退对局缺陷**：移除 `BootstrapScreen` 中绕过快捷键路由器直调 `launchCoordinator.leaveMatch()` 的危险兜底；所有局内 `Input.Keys.BACK` 统一经 `InGameShortcutRouter` 安全退栈（补齐 `SettlementOverlayPhase.BANNER` 2s 横幅按 `BACK` 跳至结算表、`commandConsoleOpen` 仅关指令台、`touchPreview` 仅关预览卡与空态呼出暂停菜单），局内零穿透。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言同步升至 `v0.8.44-touch`（严守 `Engine/core` 与音效资产零改动）；新增无头单测 `UiP006005GroupsMinimapScrollBackAndTokensTest`（4 项含 B-1/B-2 全量回归，登记入 `SimulationTest/public/suites/platform-basics.json`）及真 GL 视觉抓图测试 `UiP006005GlOverlapSpectatorConsoleVisualCaptureTest`（`@Tag("gl-visual")`），同步更新 `UiHudDebugLayerAndConsoleTest` 与 `UiP006001TouchOwnershipAndPresetTest` 对齐开发模式触控解锁；
+- 通过全量无头 `:client:test`、`:pc:test`、`:android:testDebugUnitTest`、`test_public_check.py`（31/31）、`workspace_layout.py`、GOV-09 五态真 OpenGL 原版素材实窗截图目视门禁（`01`–`05` 均 PASS）及独立非作者代码与视觉整审 R02 定向复核 `APPROVE`（0 Blocking / 0 Advisory）。
+
+---
+
+## v0.8.43-touch (2026-12-08 02:36)
+
+### 新增
+
+- **原版 `- xx +` 触控动作预览卡与多厂同步连发**：
+  - 升级 `HudActionPanel`、`HudActionKeyRenderer`、`HudActionGridLayout` 与 `HudActionModels`（`supportsTouchStepper`）：右侧动作键触控单击展开浮层预览卡时，生产类及可排队弹药/库存技能（含 `queue=0` 核弹/反导制造，严禁非叠加开关误显）在卡底呈现 `[ − ]  xx  [ + ]`（`64×44 ref` 按钮，`-` 在队列为 0 时置灰），支持多选同型工厂同步加减，并实现两段长按自动连发（`>0.35s` 每 `140ms`、`>1.20s` 每 `80ms`，抬手/移出/取消/资金不足/不可用即时停发）；
+  - 升级类动作在卡底呈现触控按钮（未升级示 `执行升级`，升级中示 `取消升级`，多选部分升级并排呈现两键）；通过 `TapControlActor.cancelPress()` 统一释放 `TouchPointerOwnership` 防按钮死锁、修复 `syncModels` 早退跳过浮层热区同步，并调整 `InGameShortcutRouter` 使点预览卡内按钮不提前关卡、点外部自动关闭；同时过滤触控禁用态提示中的键鼠文案（`sanitizeTouchDisabledFootnote`）。
+- **MDT 蓝图工具全触控流与去键鼠文案**：
+  - 触控态开启全局蓝图面板时，右侧顶部固定共用命令行稳定暴露 `复制蓝图`（`blueprint-copy-area`）、`重建残迹`（`blueprint-rebuild`）与 `撤蓝图`（`blueprint-cancel-area`），不受滚动影响且 100% 保持桌面端 `exclusiveKeys` 原位零破坏；
+  - 扩展 `TargetModeCardProjector` 与 `HudActionPanel` 在所有蓝图放置/复制/粘贴/重建态顶部控制卡内嵌 `34 ref` 交互操作行，支持一键切换 `目标：高阶 ↔ 目标：纯T1` 及重建态 `重建视口全部`，`HudSyncSlice` 增补蓝图/残迹/待建蓝图计数即时同步；
+  - 区域复制/重建/撤蓝图态右下角操作栏（`TouchPlacementActionBar` `supportsConfirm = false`）仅显示 `[×]` 取消键；`BlueprintPlanningModel.destroyedRuinAt` 增加触控宽松命中半径，单点重建在仍有残迹时保持模式开启便于连点；全面清理全 14 种目标模式卡的 ZH/EN 键鼠文案（含核弹发射 `touch.launchNukeDesc` 与重建卡方位文案）。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言同步升至 `v0.8.43-touch`（严守 `Engine/core` 与音效资产零改动）；新增无头单测 `UiP006004PreviewCardAndMdtBlueprintTouchTest`（4 项含 R01 全量回归，已登记入 `SimulationTest/public/suites/platform-basics.json`）及真 GL 视觉抓图测试 `UiP006004GlPreviewCardAndMdtVisualCaptureTest`（`@Tag("gl-visual")`）；
+- 通过全量无头 `:client:test`、`:pc:test`、`:android:testDebugUnitTest`、`test_public_check.py`（31/31）、`workspace_layout.py`、GOV-09 四态真 OpenGL 原版素材实窗截图目视门禁（`01`/`02`/`03`/`04` 均 PASS）及独立非作者代码与视觉整审 R02 定向复核 `APPROVE`（0 Blocking / 0 Advisory）。
+
+---
+
+## v0.8.42-touch (2026-12-08 01:48)
+
+### 新增
+
+- **原版两段式触控放置与右下角确认操作栏**：
+  - 新增 `TouchPlacementController` 状态机，为工兵建造、全局蓝图放置、复合蓝图粘贴及范围/集结点技能（`setRally` 等）提供“进入即在视口中心生成虚影预览、绝不盲落”的两段式放置流程：单指拖动自带手指上方 `+26 ref` 防遮挡偏置且松手保持预览；合法虚影支持原版 `1.33s / 24 ref` 近点重复轻点快捷确认（`+` 连续态下保持连续）；连续放置后以 `✓` 收尾或连排提交均追加队列且保留建造者选区，不抹掉已有建造任务；
+  - 新增 `TouchPlacementActionBar` 渲染紧贴右侧栏左缘、距底 `8 ref` 的 `56×56 ref`（间距 `8 ref`）操作栏，按模式精确排布 `[连排]`、`[清除]`（`setRally` 已有集结点时显示）、`[×]`、`[✓]`、`[+]`（技能与集结点自动隐藏 `+` 与 `连排`）；接入多指 `TouchPointerOwnership` 与完整取消/暂停清理，在桌面端及外接键鼠（`FORCE_DESKTOP`）下 100% 隐藏且禁用交互。
+- **足迹感知密排连线放置与双预设消歧**：
+  - 实现 `TouchPlacementController.sampleLinePlacement`，严格复用核心 `previewConstruction`/`previewBlueprint` 校验与真实占地足迹（`placementFootprint ?: footprint`），确保 1×1 与 3×3 建筑横/竖/斜向紧密排布零格子重叠、自动跳过红格继续排布并在 `BattlefieldOverlayRenderer`/`TacticalBattlefieldOverlay` 渲染整排分层虚影与绿/红占地网格；
+  - 落地双预设连线消歧：`CLASSIC` 预设双指直拉战场直接连线排布且不误触发缩放；`MODERN` 预设双指继续保留捏合缩放与平移，并延迟连排起点至拖动阈值与双指接管清理复点窗（确保双指看图不破坏已锁定整排也不在 1.33s 内误确认旧位），通过右下角 `[连排]` 开关单指划出整排并松手锁定；
+  - 升级 `TargetModeCardProjector` 与 `HudActionKeyRenderer`/`HudActionGridLayout`：连排态顶部卡实时展示 `已排 N 座（合法 M）· 预计 $总价`，底栏依据实测宽度自适应折为双行杜绝叠字，并彻底替换触控放置态键鼠文案；`UiStrings.preloadCharacters()` 补齐 `✓` 与 `−`（U+2212）字形预加载，`HudSyncSlice` 同步追踪连排总座数与合法座数。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言同步升至 `v0.8.42-touch`（严守 `Engine/core` 与音效资产零改动）；新增无头单测 `UiP006003TwoStageAndLinePlacementTest`（4 项，已登记入 `SimulationTest/public/suites/platform-basics.json`）及真 GL 视觉抓图测试 `UiP006003GlTouchPlacementVisualCaptureTest`（`@Tag("gl-visual")`）；
+- 通过全量无头 `:client:test`、`:pc:test`、`:android:testDebugUnitTest`、`test_public_check.py`（31/31）、`workspace_layout.py`、GOV-09 三态真 OpenGL 原版素材实窗截图目视门禁（`01`/`02`/`03` 均 PASS）及独立非作者代码与视觉整审 R02 定向复核 `APPROVE`（0 Blocking / 0 Advisory）。
+
+---
+
+## v0.8.41-touch (2026-12-08 00:49)
+
+### 新增
+
+- **参数化双预设战场手势引擎与经典左侧缩放滑条**：
+  - 新增 `TouchBattlefieldGestureController` 统一承接 `MODERN` 与 `CLASSIC` 双预设战场手势：`MODERN` 支持双指中点锚定平滑捏合缩放与双指平移（首指抬起即冻结防残留指跳变，松手带 `180ms` 点击抑制）、单指默认拖图（支持设置为直接拉框）及空地长按 `0.25s` 充电圆环起框；`CLASSIC` 支持单指拖图、双指对角矩形框选与左侧边缘竖向缩放滑条（视觉轨宽 `8 ref`、隐形防误触命中带宽 `44 ref`，接入 `MapProjection` 对数阻尼映射）；
+  - 新增 `TouchHudLeftControls` 渲染经典左侧缩放滑条及左侧中段最多 1–2 枚轻量情景胶囊：选中己方可控单位时浮现自动复位的 `队列`（`48×44 ref`，支持左手按住并发追加路径/加减选，也支持单击锁态并在换选/空选时自动复位），仅在 `MODERN` 单指拖图常态显示按需 `框选` 胶囊（按住或单次拉框自动回弹）；并在 `InGameHudCoordinator` / `MatchMessageFeed` 动态右移左下消息流起点避免任何重叠。
+- **上下文感知智能单点状态机**：
+  - 彻底替换 `SandboxSession.tap()` 为 `smartTouchTap()` 与 `touchLongPressInspect()`（附 `22 ref / scale` 触控宽松命中容差）：已选己方可控单位时按优先级自动消歧点敌集火（无武器单位自动切换查敌）、点己方运输机登乘/选运输机点己方装载（严格排除选区含运输机自身防自登乘）、工兵点待建蓝图/在建工地/受损建筑催建/续建/修理且混选非工兵同步移至该点、队列态 `TOGGLE` 加减选、`380ms / 24 ref` 双击选同屏同类、纯可设集结工厂点空地设集结与静态非工厂建筑/敌方点空地清空选区；`0.40s` 长按所有短点发令目标统一切换选中查看。
+- **极简少修饰键触控 HUD 与桌面零污染**：
+  - 多选 `>= 2` 个可移动作战单位时，右侧共用命令行在触控态动态呈现一次性 `编队` 命令（`TargetSelectionState.FormationMove`，点战场或小地图下发 `cohortEscort = true` 后自动退出）；
+  - 在右侧选中信息卡标题行右上角新增 `36×36 ref` 触控取消选区 `×` 按钮（文本与计数自动避让防遮挡），并在左上系统条紧挨闲置工兵徽章补齐 `全军`（`F2`）与 `基地`（`H`）快捷按钮；当 `effectiveTouchControls == false`（桌面端与外接键鼠）时 100% 隐藏全部触控专属控件与动作。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言同步升至 `v0.8.41-touch`（严守 `Engine/core` 与音效资产零改动）；新增无头单测 `UiP006002GesturesSmartTapAndHudTest`（9 项，已登记入 `SimulationTest/public/suites/platform-basics.json`）并同步更新 `TouchSessionTest` 与 `UiP006001TouchOwnershipAndPresetTest` 对齐触控抬手触发与智能单点语义；
+- 通过全量无头 `:client:test`、`:pc:test`、`:android:testDebugUnitTest`、`test_public_check.py`（31/31）、`workspace_layout.py` 及独立非作者代码整审 R02 复核 `APPROVE`（0 Blocking / 0 Advisory）。
+
+---
+
+## v0.8.40-touch (2026-12-07 23:59)
+
+### 新增
+
+- **多指触点所有权分配器与并发触控底座**：
+  - 新增 `TouchPointerOwnership` 独立管理每个触点的归属类别（HUD 控件 / 摇杆 / 缩放滑条 / 情景胶囊 / 战场单指 / 战场双指），支持左手按住镜头摇杆或左侧控件时右手自由操作战场、小地图、右侧动作键与编组槽；
+  - 战场活跃触点池封顶 2 指并忽略第 3+ 根触点（不打断既有双指会话），任意双指松手自动激活 `180ms` 单击抑制窗防止误触发战场移动或清选区，并在 `touchCancelled`、`Stage.cancelTouchFocus()`、`pause()`、`resize()` 与外设热切换瞬间统一清零所有活跃指针。
+- **正交双触控预设持久化与首次启动双卡引导**：
+  - 在 `UserSettingsStore` 新增 `TouchControlPreset`（`现代触控` / `经典原版`）、`TouchSingleDragMode`（`平移镜头` / `框选单位`）、`touchPresetChosen` 与 `touchZoomSliderEnabled`（默认随预设联动：现代关闭、经典开启），同时将新装 `touchCameraJoystick` 默认调整为关闭并向后兼容老配置文件的显式读取；
+  - 在「设置 → 操作」补齐触控操作预设、触控单指拖动、左侧缩放滑条及自适应紧凑行高布局；
+  - 在主菜单落地「现代触控 vs 经典原版」首次触控双卡引导弹窗，仅在触控模式生效且尚未选过预设时弹出一次，桌面端与外接键鼠启动静默跳过，选定后立即持久化并关闭。
+
+### 修复
+
+- **废除全仓单指针硬锁与外设热切换静态残留**：
+  - 解除 `SandboxInput`、`HudActionPanel`、`HudControlGroupBar`、`InGameHudOverlay`（含类型芯片、系统按钮与菜单遮罩）及小地图交互中对 `pointer != 0` 的单指硬锁（桌面键鼠模式继续严格保持主指针语义零破坏），并加固摇杆重入保护防止同指重入或次指误触剥离活跃摇杆所有权；
+  - 清零 `BootstrapScreen`、`MatchLaunchCoordinator`、`OutGameShellModule` 与 `MainMenuScreen` 中的构造期静态 `touchControls` 引用残留，统一改读运行时动态 `effectiveTouchControls`，确保 Android 热插拔外接键鼠或切换输入模式时所有入口与首次引导弹窗即时同步。
+
+### 技术
+
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言同步升至 `v0.8.40-touch`（并行触控专项修饰号段，严守 `Engine/core` 与音效资产零改动）；新增无头单测 `UiP006001TouchOwnershipAndPresetTest`（11 项，已登记入 `SimulationTest/public/suites/platform-basics.json`）；
+- 通过全量无头 `:client:test`、`:pc:test`、`:android:testDebugUnitTest`、`test_public_check.py`（31/31）、`workspace_layout.py` 及独立非作者代码整审复核 `APPROVE`（0 Blocking）。
 
 ---
 

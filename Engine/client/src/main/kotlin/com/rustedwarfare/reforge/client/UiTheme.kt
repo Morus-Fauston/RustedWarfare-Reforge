@@ -228,7 +228,12 @@ class UiThemeAssetResolver(
 
     fun resolve(relativePath: String): FileHandle {
         val hit = resolveOverridePath(relativePath)
-        return if (hit != null) FileHandle(hit.toFile()) else classpathResolver(relativePath)
+        return if (hit != null) {
+            val normalized = hit.toAbsolutePath().normalize()
+            Gdx.files?.absolute(normalized.toString()) ?: FileHandle(normalized.toFile())
+        } else {
+            classpathResolver(relativePath)
+        }
     }
 
     /** Pure JVM inspection helper (no GL / Gdx.files required) for testing override resolution order. */
@@ -766,7 +771,7 @@ object UiThemeComposer {
         val patches = mutableListOf<UiThemePatch>()
         for (root in packRootsHighToLow) {
             val themeFile = resolveSafeRegularFile(root, PACK_THEME_FILE, strictError = true) ?: continue
-            val bytes = Files.newInputStream(themeFile).use { it.readNBytes(MAX_THEME_BYTES + 1) }
+            val bytes = Files.newInputStream(themeFile).use { it.readUpToBytes(MAX_THEME_BYTES + 1) }
             if (bytes.size > MAX_THEME_BYTES) {
                 throw IllegalArgumentException("UI_THEME_INVALID: $themeFile: Theme exceeds 512 KiB limit")
             }

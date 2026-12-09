@@ -24,6 +24,7 @@ import os
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -49,6 +50,10 @@ CONSOLE_LAUNCHER_NAME = f"{APP_NAME}-Console"
 CONSOLE_EXE_NAME = f"{CONSOLE_LAUNCHER_NAME}.exe"
 MAIN_CLASS = "com.rustedwarfare.reforge.pc.WindowsLauncherKt"
 PORTABLE_MARKER_FILE = "portable.mode"
+
+MAIN_ICON_REL = Path("Engine/pc/src/main/resources/icons/app-icon.ico")
+CONSOLE_ICON_REL = Path("Engine/pc/src/main/resources/icons/app-console.ico")
+EXPECTED_ICO_SIZES = (16, 24, 32, 48, 64, 128, 256)
 
 ORIGINAL_SUBDIRS = ("assets", "res")
 ORIGINAL_REQUIRED_FILE = "game-lib.jar"
@@ -210,6 +215,24 @@ def build_jlink_runtime(jdk_home: Path, runtime_dir: Path) -> None:
         raise RuntimeError(f"jlink runtime missing launcher binary: {javaw}")
 
 
+def format_console_launcher_properties(console_icon_path: Path | None = None) -> str:
+    """Format jpackage --add-launcher properties using forward slashes so Java Properties never eats backslashes."""
+    lines = ["win-console=true"]
+    if console_icon_path is not None:
+        lines.append(f"icon={console_icon_path.resolve().as_posix()}")
+    return "\n".join(lines) + "\n"
+
+
+def resolve_app_icons(repo: Path) -> tuple[Path, Path]:
+    main_icon = (repo / MAIN_ICON_REL).resolve()
+    console_icon = (repo / CONSOLE_ICON_REL).resolve()
+    if not main_icon.is_file():
+        raise RuntimeError(f"Missing official main Windows icon: {main_icon}")
+    if not console_icon.is_file():
+        raise RuntimeError(f"Missing official console Windows icon: {console_icon}")
+    return main_icon, console_icon
+
+
 def build_jpackage_command(
     jpackage_bin: Path,
     dest_dir: Path,
@@ -218,8 +241,9 @@ def build_jpackage_command(
     main_jar: str,
     app_version: str,
     console_props_path: Path,
+    icon_path: Path | None = None,
 ) -> list[str]:
-    return [
+    cmd = [
         str(jpackage_bin),
         "--type",
         "app-image",
@@ -256,6 +280,9 @@ def build_jpackage_command(
         "--add-launcher",
         f"{CONSOLE_LAUNCHER_NAME}={console_props_path}",
     ]
+    if icon_path is not None:
+        cmd.extend(["--icon", str(icon_path)])
+    return cmd
 
 
 def build_jpackage_app_image(
@@ -269,6 +296,7 @@ def build_jpackage_app_image(
     if not lib_src.is_dir():
         raise RuntimeError(f"Missing :pc:installDist output: {lib_src} (remove --skip-gradle-build to build)")
     main_jar = find_main_jar(lib_src)
+    main_icon_src, console_icon_src = resolve_app_icons(repo)
     ext = ".exe" if os.name == "nt" else ""
     jpackage_bin = jdk_home / "bin" / f"jpackage{ext}"
     app_version = format_jpackage_app_version(display_version)
@@ -283,10 +311,19 @@ def build_jpackage_app_image(
 
         build_jlink_runtime(jdk_home, staging_runtime)
 
-        print(f"[3/6] Staging PC jars ({main_jar}) and invoking jpackage --type app-image ...")
+        print(f"[3/6] Staging PC jars ({main_jar}) + dual .ico icons and invoking jpackage --type app-image ...")
         shutil.copytree(lib_src, staging_input)
+        staged_main_icon = stage_root / "app-icon.ico"
+        staged_console_icon = stage_root / "app-console.ico"
+        shutil.copy2(main_icon_src, staged_main_icon)
+        shutil.copy2(console_icon_src, staged_console_icon)
+
         console_props = stage_root / "console-launcher.properties"
-        console_props.write_text("win-console=true\n", encoding="utf-8")
+        console_props.write_text(
+            format_console_launcher_properties(staged_console_icon),
+            encoding="utf-8",
+            newline="\n",
+        )
 
         cmd = build_jpackage_command(
             jpackage_bin=jpackage_bin,
@@ -296,6 +333,7 @@ def build_jpackage_app_image(
             main_jar=main_jar,
             app_version=app_version,
             console_props_path=console_props,
+            icon_path=staged_main_icon,
         )
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode != 0:
@@ -309,6 +347,7 @@ def build_jpackage_app_image(
                     main_jar=main_jar,
                     app_version="1.0.0",
                     console_props_path=console_props,
+                    icon_path=staged_main_icon,
                 )
                 if (staging_dest / APP_NAME).exists():
                     _remove_tree_force(staging_dest / APP_NAME)
@@ -408,7 +447,165 @@ def write_portable_metadata_and_readme(target_dir: Path, version: str, include_o
     (target_dir / "启动说明.txt").write_text(readme_text, encoding="utf-8", newline="")
 
 
-def validate_bundle_structure(target_dir: Path, include_original: bool) -> None:
+def _parse_ico_frame_hashes(ico_path: Path) -> set[str]:
+    """Return SHA-256 digests of raw image payloads embedded inside an .ico file."""
+    data = ico_path.read_bytes()
+    if len(data) < 6:
+        raise ValueError(f"Invalid ICO file (too short): {ico_path}")
+    reserved, img_type, count = struct.unpack_from("<HHH", data, 0)
+    if reserved != 0 or img_type != 1 or len(data) < 6 + count * 16:
+        raise ValueError(f"Invalid ICO header: {ico_path}")
+    digests: set[str] = set()
+    for idx in range(count):
+        _w, _h, _cc, _res, _pl, _bpp, size_res, img_off = struct.unpack_from("<BBBBHHII", data, 6 + idx * 16)
+        if img_off + size_res > len(data):
+            raise ValueError(f"ICO entry {idx} out of bounds: {ico_path}")
+        digests.add(hashlib.sha256(data[img_off : img_off + size_res]).hexdigest())
+    return digests
+
+
+def _icon_payload_dimensions(payload: bytes) -> tuple[int, int] | None:
+    if payload.startswith(b"\x89PNG\r\n\x1a\n") and len(payload) >= 24:
+        w, h = struct.unpack_from(">II", payload, 16)
+        return int(w), int(h)
+    if len(payload) >= 16:
+        bi_size, bi_w, bi_h = struct.unpack_from("<Iii", payload, 0)
+        if bi_size >= 40 and bi_w > 0 and bi_h != 0:
+            return int(bi_w), int(abs(bi_h) // 2)
+    return None
+
+
+def extract_pe_icon_resources(exe_path: Path) -> dict[str, Any]:
+    """Pure-stdlib Windows PE/PE32+ resource parser extracting RT_GROUP_ICON (14) and RT_ICON (3) entries."""
+    data = exe_path.read_bytes()
+    if len(data) < 0x40 or data[:2] != b"MZ":
+        raise RuntimeError(f"Not a valid Windows PE executable: {exe_path}")
+    pe_off = struct.unpack_from("<I", data, 0x3C)[0]
+    if pe_off + 24 > len(data) or data[pe_off : pe_off + 4] != b"PE\x00\x00":
+        raise RuntimeError(f"Invalid PE signature in executable: {exe_path}")
+
+    _machine, num_sections, _ts, _sym, _nsym, opt_hdr_size, _chars = struct.unpack_from(
+        "<HHIIIHH", data, pe_off + 4
+    )
+    opt_off = pe_off + 24
+    if opt_off + opt_hdr_size > len(data):
+        raise RuntimeError(f"Truncated PE optional header: {exe_path}")
+    magic = struct.unpack_from("<H", data, opt_off)[0]
+    if magic == 0x20B:  # PE32+
+        dd_off = opt_off + 112
+    elif magic == 0x10B:  # PE32
+        dd_off = opt_off + 96
+    else:
+        raise RuntimeError(f"Unsupported PE optional header magic 0x{magic:x}: {exe_path}")
+
+    # Resource directory is DataDirectory[2]
+    rsrc_rva, rsrc_size = struct.unpack_from("<II", data, dd_off + 2 * 8)
+    if rsrc_rva == 0 or rsrc_size == 0:
+        return {"groupIconCount": 0, "iconCount": 0, "sizes": [], "frameHashes": [], "combinedSha256": ""}
+
+    sections: list[tuple[int, int, int, int]] = []
+    sec_table_off = opt_off + opt_hdr_size
+    for i in range(num_sections):
+        so = sec_table_off + i * 40
+        vsize, vrva, raw_size, raw_ptr = struct.unpack_from("<IIII", data, so + 8)
+        sections.append((vrva, max(vsize, raw_size), raw_ptr, raw_size))
+
+    def rva_to_off(rva: int) -> int:
+        for vrva, span, raw_ptr, raw_size in sections:
+            if vrva <= rva < vrva + span:
+                rel = rva - vrva
+                if rel < raw_size:
+                    return raw_ptr + rel
+        raise RuntimeError(f"Unable to map PE RVA 0x{rva:x} in {exe_path}")
+
+    rsrc_base = rva_to_off(rsrc_rva)
+    icon_payloads: list[bytes] = []
+    group_icon_count = 0
+
+    def walk_dir(dir_off: int, depth: int, res_type: int | None) -> None:
+        nonlocal group_icon_count
+        if dir_off + 16 > len(data):
+            return
+        _ch, _td, _maj, _min, num_named, num_id = struct.unpack_from("<IIHHHH", data, dir_off)
+        total = num_named + num_id
+        entry_base = dir_off + 16
+        for idx in range(total):
+            eo = entry_base + idx * 8
+            if eo + 8 > len(data):
+                break
+            name_or_id, off_to_data = struct.unpack_from("<II", data, eo)
+            cur_type = res_type if depth > 0 else (None if (name_or_id & 0x80000000) else name_or_id)
+            if off_to_data & 0x80000000:
+                walk_dir(rsrc_base + (off_to_data & 0x7FFFFFFF), depth + 1, cur_type)
+            else:
+                leaf_off = rsrc_base + off_to_data
+                if leaf_off + 16 > len(data):
+                    continue
+                data_rva, data_size, _cp, _res = struct.unpack_from("<IIII", data, leaf_off)
+                if cur_type == 14:  # RT_GROUP_ICON
+                    group_icon_count += 1
+                elif cur_type == 3:  # RT_ICON
+                    file_off = rva_to_off(data_rva)
+                    icon_payloads.append(data[file_off : file_off + data_size])
+
+    walk_dir(rsrc_base, 0, None)
+    sizes = sorted(
+        dim[0] for payload in icon_payloads if (dim := _icon_payload_dimensions(payload)) is not None and dim[0] == dim[1]
+    )
+    frame_hashes = [hashlib.sha256(p).hexdigest() for p in icon_payloads]
+    combined = hashlib.sha256("".join(sorted(frame_hashes)).encode("ascii")).hexdigest() if frame_hashes else ""
+    return {
+        "groupIconCount": group_icon_count,
+        "iconCount": len(icon_payloads),
+        "sizes": sizes,
+        "frameHashes": frame_hashes,
+        "combinedSha256": combined,
+    }
+
+
+def validate_bundle_exe_icons(target_dir: Path, repo: Path | None = None) -> dict[str, Any]:
+    """Verify both packaged .exe launchers embed distinct non-default official S1 PE icon resources."""
+    main_info = extract_pe_icon_resources(target_dir / MAIN_EXE_NAME)
+    console_info = extract_pe_icon_resources(target_dir / CONSOLE_EXE_NAME)
+    for label, info in ((MAIN_EXE_NAME, main_info), (CONSOLE_EXE_NAME, console_info)):
+        if info["groupIconCount"] < 1:
+            raise RuntimeError(f"{label} missing RT_GROUP_ICON PE resource")
+        if tuple(info["sizes"]) != EXPECTED_ICO_SIZES:
+            raise RuntimeError(
+                f"{label} expected PE icon sizes {list(EXPECTED_ICO_SIZES)}, got {info['sizes']}"
+            )
+    if main_info["combinedSha256"] == console_info["combinedSha256"]:
+        raise RuntimeError(
+            f"{MAIN_EXE_NAME} and {CONSOLE_EXE_NAME} share identical PE icons; expected distinct console badge icon"
+        )
+    if repo is not None:
+        main_src, console_src = resolve_app_icons(repo)
+        expected_main_hashes = _parse_ico_frame_hashes(main_src)
+        expected_console_hashes = _parse_ico_frame_hashes(console_src)
+        if set(main_info["frameHashes"]) != expected_main_hashes:
+            raise RuntimeError(f"{MAIN_EXE_NAME} PE RT_ICON frames do not match {MAIN_ICON_REL}")
+        if set(console_info["frameHashes"]) != expected_console_hashes:
+            raise RuntimeError(f"{CONSOLE_EXE_NAME} PE RT_ICON frames do not match {CONSOLE_ICON_REL}")
+    return {
+        "mainExe": {
+            "sizes": main_info["sizes"],
+            "combinedSha256": main_info["combinedSha256"],
+        },
+        "consoleExe": {
+            "sizes": console_info["sizes"],
+            "combinedSha256": console_info["combinedSha256"],
+        },
+        "distinct": True,
+    }
+
+
+def validate_bundle_structure(
+    target_dir: Path,
+    include_original: bool,
+    *,
+    check_pe_icons: bool = False,
+    repo: Path | None = None,
+) -> dict[str, Any] | None:
     main_exe = target_dir / MAIN_EXE_NAME
     console_exe = target_dir / CONSOLE_EXE_NAME
     if not main_exe.is_file():
@@ -426,6 +623,9 @@ def validate_bundle_structure(target_dir: Path, include_original: bool) -> None:
         raise RuntimeError(f"Portable bundle must contain ZERO .bat launchers, found: {bat_files}")
     if include_original and not (target_dir / "Rusted Warfare" / ORIGINAL_REQUIRED_FILE).is_file():
         raise RuntimeError("Internal bundle missing Rusted Warfare/game-lib.jar")
+    if check_pe_icons:
+        return validate_bundle_exe_icons(target_dir, repo=repo)
+    return None
 
 
 def _bridge_send(
@@ -732,7 +932,12 @@ def main(argv: list[str] | None = None) -> int:
     if include_original:
         orig_info = copy_original_assets(args.original_assets, target_dir)
     write_portable_metadata_and_readme(target_dir, version, include_original)
-    validate_bundle_structure(target_dir, include_original)
+    exe_icons_info = validate_bundle_structure(
+        target_dir,
+        include_original,
+        check_pe_icons=(os.name == "nt"),
+        repo=repo,
+    )
 
     zip_info: dict[str, Any] = {"skipped": True}
     zip_path: Path | None = None
@@ -758,6 +963,7 @@ def main(argv: list[str] | None = None) -> int:
         "totalBytes": total_bytes,
         "totalMiB": round(total_bytes / (1024 * 1024), 2),
         "originalAssets": orig_info,
+        "exeIcons": exe_icons_info,
         "smokeTest": smoke_info,
         "zip": zip_info,
     }

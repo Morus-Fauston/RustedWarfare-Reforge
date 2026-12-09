@@ -106,6 +106,33 @@ internal class DestroyedBuildingLog private constructor(
         return rebuildOwner(ownerPlayerId, kept, removed)
     }
 
+    fun removeInArea(
+        ownerPlayerId: String,
+        minX: Double,
+        minY: Double,
+        maxX: Double,
+        maxY: Double,
+    ): Pair<DestroyedBuildingLog, List<DestroyedBuildingRecord>> {
+        val existing = byOwner[ownerPlayerId] ?: return this to emptyList()
+        if (existing.isEmpty()) return this to emptyList()
+        val loX = minOf(minX, maxX)
+        val hiX = maxOf(minX, maxX)
+        val loY = minOf(minY, maxY)
+        val hiY = maxOf(minY, maxY)
+        val removed = ArrayList<DestroyedBuildingRecord>()
+        val kept = ArrayList<DestroyedBuildingRecord>(existing.size)
+        for (i in 0 until existing.size) {
+            val rec = existing[i]
+            if (rec.position.x in loX..hiX && rec.position.y in loY..hiY) {
+                removed.add(rec)
+            } else {
+                kept.add(rec)
+            }
+        }
+        if (removed.isEmpty()) return this to emptyList()
+        return rebuildOwner(ownerPlayerId, kept, removed)
+    }
+
     fun removeOverlappingCells(
         ownerPlayerId: String,
         occupiedCells: Set<Pair<Int, Int>>,
@@ -245,5 +272,13 @@ internal class DestroyedBuildingLog private constructor(
 
         fun formatRecordId(ownerPlayerId: String, sequence: Long): String =
             "$RECORD_ID_PREFIX$ownerPlayerId:$sequence"
+
+        fun ownerOfRecordId(recordId: String?): String? {
+            if (recordId == null || !recordId.startsWith(RECORD_ID_PREFIX)) return null
+            val rest = recordId.substring(RECORD_ID_PREFIX.length)
+            val sep = rest.lastIndexOf(':')
+            if (sep <= 0) return null
+            return rest.substring(0, sep)
+        }
     }
 }

@@ -66,7 +66,7 @@ object ControlledScenario {
         val marker = root.resolve("construction.properties")
         require(Files.isRegularFile(marker, NOFOLLOW_LINKS) && !Files.isSymbolicLink(marker) &&
             marker.toRealPath() == root.toRealPath().resolve("construction.properties")) { "$marker: expected ordinary in-root file" }
-        val variant = when (Files.readString(marker).trim().replace("\r\n", "\n")) {
+        val variant = when (readUtf8Text(marker).trim().replace("\r\n", "\n")) {
             "format=rw-reforge.construction-sandbox.v1\nvariant=command-center-start" -> "start"
             "format=rw-reforge.construction-sandbox.v1\nvariant=command-center-defense" -> "defense"
             "format=rw-reforge.construction-sandbox.v1\nvariant=factory-construction" -> "factory"
@@ -143,7 +143,7 @@ object ControlledScenario {
         val marker = root.resolve("patrol.properties")
         require(Files.isRegularFile(marker, NOFOLLOW_LINKS) && !Files.isSymbolicLink(marker) &&
             marker.toRealPath() == root.toRealPath().resolve("patrol.properties")) { "$marker: expected ordinary in-root file" }
-        require(Files.readString(marker).trim().replace("\r\n", "\n") ==
+        require(readUtf8Text(marker).trim().replace("\r\n", "\n") ==
             "format=rw-reforge.patrol-sandbox.v1\nvariant=patrol-return") { "$marker: unsupported fixed patrol fixture" }
         val base = loadProduction(root, content)
         val tank = base.unitDefinitions.getValue("c_tank")
@@ -164,7 +164,7 @@ object ControlledScenario {
         val marker = root.resolve("upgrade.properties")
         require(Files.isRegularFile(marker, NOFOLLOW_LINKS) && !Files.isSymbolicLink(marker) &&
             marker.toRealPath() == root.toRealPath().resolve("upgrade.properties")) { "$marker: expected ordinary in-root file" }
-        require(Files.readString(marker).trim().replace("\r\n", "\n") ==
+        require(readUtf8Text(marker).trim().replace("\r\n", "\n") ==
             "format=rw-reforge.upgrade-sandbox.v1\nvariant=two-branches") { "$marker: unsupported fixed upgrade fixture" }
         val base = loadProduction(root, content)
         fun tower(name: String, enabled: Boolean = false) = readTurret(root, name, content, enabled)
@@ -185,7 +185,7 @@ object ControlledScenario {
         val marker = root.resolve("point-defense.properties")
         require(Files.isRegularFile(marker, NOFOLLOW_LINKS) && !Files.isSymbolicLink(marker) &&
             marker.toRealPath() == root.toRealPath().resolve("point-defense.properties")) { "$marker: expected ordinary in-root file" }
-        require(Files.readString(marker).trim().replace("\r\n", "\n") ==
+        require(readUtf8Text(marker).trim().replace("\r\n", "\n") ==
             "format=rw-reforge.point-defense-sandbox.v1\nvariant=level-one") { "$marker: unsupported fixed defense fixture" }
         val base = loadProduction(root, content)
         checkCancellation()
@@ -205,7 +205,7 @@ object ControlledScenario {
         val marker = root.resolve("turret.properties")
         require(Files.isRegularFile(marker, NOFOLLOW_LINKS) && !Files.isSymbolicLink(marker) &&
             marker.toRealPath() == root.toRealPath().resolve("turret.properties")) { "$marker: expected ordinary in-root file" }
-        require(Files.readString(marker).trim().replace("\r\n", "\n") ==
+        require(readUtf8Text(marker).trim().replace("\r\n", "\n") ==
             "format=rw-reforge.turret-sandbox.v1\nvariant=basic-turret") { "$marker: unsupported fixed turret fixture" }
         val base = loadProduction(root, content)
         checkCancellation()
@@ -222,7 +222,7 @@ object ControlledScenario {
         val file = root.resolve("production.properties")
         require(Files.isRegularFile(file, NOFOLLOW_LINKS) && !Files.isSymbolicLink(file) &&
             file.toRealPath() == root.toRealPath().resolve("production.properties")) { "$file: expected ordinary in-root file" }
-        require(Files.readString(file).trim().replace("\r\n", "\n") ==
+        require(readUtf8Text(file).trim().replace("\r\n", "\n") ==
             "format=rw-reforge.production-sandbox.v1\nvariant=production") { "$file: unsupported fixed production fixture" }
         val map = when (val result = ContentLoader.loadMap(root.resolve("maps/p001-controlled.tmx"))) {
             is ContentResult.Success -> result.value
@@ -248,7 +248,7 @@ object ControlledScenario {
         val file = root.resolve("combat.properties")
         require(Files.isRegularFile(file, NOFOLLOW_LINKS) && !Files.isSymbolicLink(file) &&
             file.toRealPath() == root.toRealPath().resolve("combat.properties")) { "$file: expected ordinary in-root file" }
-        val text = Files.readString(file).trim()
+        val text = readUtf8Text(file).trim()
         require(text == "format=rw-reforge.combat-sandbox.v1") { "$file: unsupported fixed combat fixture" }
         val map = when (val result = ContentLoader.loadMap(root.resolve("maps/p001-controlled.tmx"))) {
             is ContentResult.Success -> result.value

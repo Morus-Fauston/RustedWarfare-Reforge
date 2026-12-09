@@ -303,6 +303,21 @@ data class RebuildDestroyedAction(
 ) : Action
 
 /**
+ * Removes stale own destroyed-building rebuild records by explicit IDs and/or world-space bounding rectangle.
+ * Strictly owner-isolated and completely decoupled from transient battlefield wreck entities.
+ */
+data class EraseDestroyedRecordAction(
+    override val actionId: String,
+    override val actorPlayerId: String,
+    val recordIds: Set<String> = emptySet(),
+    val areaMin: Position? = null,
+    val areaMax: Position? = null,
+    override val world: WorldHandle,
+    override val atStep: Long? = null,
+    override val unitId: String = "",
+) : Action
+
+/**
  * Anchors a mobile unit in place: cancels routes/tasks, prevents friendly contact displacement,
  * and allows firing only at visible hostiles within weapon range without chasing (`ENG-P024-004`).
  */

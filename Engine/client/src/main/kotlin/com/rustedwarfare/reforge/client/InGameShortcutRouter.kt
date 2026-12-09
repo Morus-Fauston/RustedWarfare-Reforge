@@ -38,6 +38,7 @@ internal interface InGameShortcutHost {
     val commandField: TextField
     fun cameraJoystickActive(paused: Boolean): Boolean
     fun clearCameraJoystick(event: String, generation: Long, systemPointer: Int? = null)
+    fun clearAllTouchOwnershipOnSystemCancel(generation: Long) {}
     fun toggleDebugLayer(generation: Long)
     fun toggleDebugSubLayer(layer: String, generation: Long)
     fun openCommandConsole(generation: Long, swallowKeyTyped: Boolean)
@@ -51,6 +52,8 @@ internal interface InGameShortcutHost {
     fun hasActiveShellModal(): Boolean
     fun closeShellModal()
     fun closeInMatchSettings()
+    fun toggleMinimapColorMode() = Unit
+    fun jumpToRecentAlert(): Boolean = false
     fun notifyHudDirty()
 }
 
@@ -61,6 +64,10 @@ internal interface InGameShortcutHost {
  */
 internal class InGameShortcutRouter(
     internal val host: InGameShortcutHost,
+    private val altPressedProvider: () -> Boolean = {
+        Gdx.input != null &&
+            (Gdx.input.isKeyPressed(Input.Keys.ALT_LEFT) || Gdx.input.isKeyPressed(Input.Keys.ALT_RIGHT))
+    },
 ) {
     private var f3Held = false
     private var f3ComboUsed = false
@@ -100,23 +107,26 @@ internal class InGameShortcutRouter(
         onOutGameKeyDown: (Int) -> Boolean,
     ): InputProcessor = object : InputAdapter() {
         override fun touchCancelled(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
+            val gen = activeGenerationProvider()
             if (host.cameraJoystickActive(isHostPaused())) {
-                host.clearCameraJoystick("system-cancel", activeGenerationProvider(), pointer)
+                host.clearCameraJoystick("system-cancel", gen, pointer)
             }
+            host.clearAllTouchOwnershipOnSystemCancel(gen)
             return false
         }
 
         override fun touchDown(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
-            if (host.touchControls && pointer == 0 && host.actorsInitialized && host.hudActionPanel.hasTouchPreview) {
+            if (host.touchControls && host.actorsInitialized && host.hudActionPanel.hasTouchPreview) {
                 val pt = host.stage.screenToStageCoordinates(Vector2(screenX.toFloat(), screenY.toFloat()))
                 if (host.hudActionPanel.isPointInTouchPreviewCard(pt.x, pt.y)) {
-                    return true
+                    // Let Stage deliver the touch to interactive preview card controls (`- xx +`, Upgrade/Cancel)
+                    return false
                 }
                 if (!host.hudActionPanel.isPointOnExclusiveKey(pt.x, pt.y)) {
                     host.hudActionPanel.clearTouchPreview()
                 }
             }
-            if (host.messageStreamState.historyOpen && pointer == 0 && button == Input.Buttons.LEFT && host.actorsInitialized) {
+            if (host.messageStreamState.historyOpen && button == Input.Buttons.LEFT && host.actorsInitialized) {
                 val pt = host.stage.screenToStageCoordinates(Vector2(screenX.toFloat(), screenY.toFloat()))
                 if (host.messageFeedOverlay.hit(pt.x, pt.y, true) == null) {
                     host.messageStreamState.closeHistory()
@@ -209,6 +219,13 @@ internal class InGameShortcutRouter(
                         host.togglePauseInternal(gen)
                         return true
                     }
+                    if (keycode == Input.Keys.BACKSPACE) {
+                        if (host.jumpToRecentAlert()) return true
+                    }
+                    if (altPressedProvider() && keycode == Input.Keys.F) {
+                        host.toggleMinimapColorMode()
+                        return true
+                    }
                     if ((keycode == Input.Keys.T || keycode == Input.Keys.ENTER) && !host.messageStreamState.historyOpen) {
                         host.messageStreamState.openHistory()
                         if (host.actorsInitialized) {
@@ -244,6 +261,12 @@ internal class InGameShortcutRouter(
                         host.notifyHudDirty()
                         return true
                     }
+                    if (host.actorsInitialized && host.settlementOverlay.phase == SettlementOverlayPhase.BANNER) {
+                        host.settlementOverlay.skipBannerToExpanded()
+                        host.uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        host.notifyHudDirty()
+                        return true
+                    }
                     if (host.actorsInitialized && host.settlementOverlay.phase == SettlementOverlayPhase.EXPANDED) {
                         host.settlementOverlay.collapseToSpectate()
                         if (host.stage.scrollFocus === host.settlementOverlay.defaultScrollActor) {
@@ -272,6 +295,12 @@ internal class InGameShortcutRouter(
                         host.resumeFromPause(gen)
                         return true
                     }
+                    if (host.touchControls && host.actorsInitialized && host.hudActionPanel.hasTouchPreview) {
+                        host.hudActionPanel.clearTouchPreview()
+                        host.uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                        host.notifyHudDirty()
+                        return true
+                    }
                     val hasActiveTargetMode = host.mapInput.hasActiveTargetState
                     if (hasActiveTargetMode && (host.isAndroidPlatform || host.touchControls) && keycode == Input.Keys.BACK) {
                         host.mapInput.cancel()
@@ -297,13 +326,16 @@ internal class InGameShortcutRouter(
                         host.notifyHudDirty()
                         return true
                     }
+                    if ((host.isAndroidPlatform || host.touchControls) && keycode == Input.Keys.BACK) {
+                        return true
+                    }
                 }
                 if (host.session == null && !isHostLoading()) {
                     return onOutGameKeyDown(keycode)
                 }
                 return false
             }
-            if (keycode == Input.Keys.ESCAPE) {
+            if (keycode == Input.Keys.ESCAPE || ((host.isAndroidPlatform || host.touchControls) && keycode == Input.Keys.BACK)) {
                 host.closeCommandConsole(gen)
                 host.notifyHudDirty()
                 return true

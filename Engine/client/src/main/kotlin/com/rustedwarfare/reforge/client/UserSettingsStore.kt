@@ -8,6 +8,7 @@ import java.nio.charset.CharacterCodingException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.util.UUID
 
@@ -84,6 +85,129 @@ enum class HealthBarDisplayMode(val code: String, val labelKey: String) {
 }
 
 /**
+ * Orthogonal touch gesture preset active only when `effectiveTouchControls == true` (`ADR-023` / `UI-P006-001`):
+ * - [MODERN]: pinch-to-zoom + dual-finger pan, single-finger pan (customizable), long-press/button box-select,
+ *   zoom slider off by default.
+ * - [CLASSIC]: original Rusted Warfare Android habits — single-finger pan, dual-finger diagonal box-select,
+ *   left-edge classic vertical zoom slider on by default, dual-finger line placement.
+ */
+enum class TouchControlPreset(val code: String, val labelKey: String) {
+    MODERN("modern", "settings.touchPreset.modern"),
+    CLASSIC("classic", "settings.touchPreset.classic"),
+    ;
+
+    fun defaultZoomSliderEnabled(): Boolean = this == CLASSIC
+
+    fun localizedLabel(language: UiLanguage = UiStrings.currentLanguage): String =
+        UiStrings.get(labelKey, language)
+
+    companion object {
+        fun fromCodeOrDefault(raw: String?, default: TouchControlPreset = MODERN): TouchControlPreset {
+            val norm = raw?.trim()?.lowercase() ?: return default
+            return entries.firstOrNull { it.code == norm } ?: default
+        }
+    }
+}
+
+/** Single-finger idle battlefield drag behavior under touch controls (`ADR-023` §4.3). */
+enum class TouchSingleDragMode(val code: String, val labelKey: String) {
+    PAN("pan", "settings.touchDragMode.pan"),
+    BOX_SELECT("box_select", "settings.touchDragMode.boxSelect"),
+    ;
+
+    fun localizedLabel(language: UiLanguage = UiStrings.currentLanguage): String =
+        UiStrings.get(labelKey, language)
+
+    companion object {
+        fun fromCodeOrDefault(raw: String?, default: TouchSingleDragMode = PAN): TouchSingleDragMode {
+            val norm = raw?.trim()?.lowercase() ?: return default
+            return entries.firstOrNull { it.code == norm } ?: default
+        }
+    }
+}
+
+/**
+ * In-match HUD information density (`ADR-023` §6 / Touch Spec §13.2):
+ * - [STANDARD]: desktop default preserving full spacing, labels, and standalone stat rows.
+ * - [COMPACT]: mobile default trading chrome padding for denser unit cards, single-row queue, and shorter action keys.
+ */
+enum class HudLayoutDensity(val code: String, val labelKey: String) {
+    STANDARD("standard", "settings.hudDensity.standard"),
+    COMPACT("compact", "settings.hudDensity.compact"),
+    ;
+
+    fun localizedLabel(language: UiLanguage = UiStrings.currentLanguage): String =
+        UiStrings.get(labelKey, language)
+
+    companion object {
+        fun fromCodeOrNull(raw: String?): HudLayoutDensity? {
+            val norm = raw?.trim()?.lowercase() ?: return null
+            return entries.firstOrNull { it.code == norm }
+        }
+    }
+}
+
+/**
+ * In-match minimap dock position relative to the right command sidebar (`ADR-023` §6 / Touch Spec §13.2):
+ * - [SIDEBAR_TOP]: desktop default stacked above credits & command rail.
+ * - [SIDEBAR_LEFT]: mobile default docked immediately left of the sidebar top edge so the full right rail is dedicated to commands.
+ */
+enum class MinimapDockPosition(val code: String, val labelKey: String) {
+    SIDEBAR_TOP("sidebar_top", "settings.minimapDock.sidebarTop"),
+    SIDEBAR_LEFT("sidebar_left", "settings.minimapDock.sidebarLeft"),
+    ;
+
+    fun localizedLabel(language: UiLanguage = UiStrings.currentLanguage): String =
+        UiStrings.get(labelKey, language)
+
+    companion object {
+        fun fromCodeOrNull(raw: String?): MinimapDockPosition? {
+            val norm = raw?.trim()?.lowercase() ?: return null
+            return entries.firstOrNull { it.code == norm }
+        }
+    }
+}
+
+/** Battlefield war-fog visual rendering mode (`DYNAMIC_MIST` default on PC & Android; `SMOOTH` fallback). */
+enum class FogEffectMode(val code: String, val labelKey: String) {
+    DYNAMIC_MIST("dynamic_mist", "settings.fogEffect.dynamicMist"),
+    SMOOTH("smooth", "settings.fogEffect.smooth"),
+    ;
+
+    fun localizedLabel(language: UiLanguage = UiStrings.currentLanguage): String =
+        UiStrings.get(labelKey, language)
+
+    companion object {
+        fun fromCodeOrDefault(raw: String?, default: FogEffectMode = DYNAMIC_MIST): FogEffectMode {
+            val norm = raw?.trim()?.lowercase() ?: return default
+            return entries.firstOrNull { it.code == norm } ?: default
+        }
+    }
+}
+
+/** Minimap unit/building color presentation mode (`FACTION` default; `FRIEND_FOE` 3-color tactical toggle). */
+enum class MinimapColorMode(val code: String, val labelKey: String) {
+    FACTION("faction", "minimap.colorMode.faction"),
+    FRIEND_FOE("friend_foe", "minimap.colorMode.friendFoe"),
+    ;
+
+    fun toggled(): MinimapColorMode = when (this) {
+        FACTION -> FRIEND_FOE
+        FRIEND_FOE -> FACTION
+    }
+
+    fun localizedLabel(language: UiLanguage = UiStrings.currentLanguage): String =
+        UiStrings.get(labelKey, language)
+
+    companion object {
+        fun fromCodeOrDefault(raw: String?, default: MinimapColorMode = FACTION): MinimapColorMode {
+            val norm = raw?.trim()?.lowercase() ?: return default
+            return entries.firstOrNull { it.code == norm } ?: default
+        }
+    }
+}
+
+/**
  * Immutable cross-platform user preferences persisted to platform-private `settings.json`
  * (Phase VIII Spec §7.2, ADR-014 & UI Supplement §7–§8).
  */
@@ -96,10 +220,23 @@ data class UserSettings(
     val muted: Boolean = false,
     /** Manual UI scale multiplier layered on top of [UiScale] nonlinear baseline (`0.75..1.50`). */
     val uiScaleMultiplier: Float = 1.0f,
-    val touchCameraJoystick: Boolean = true,
+    /** New-install default is `false` per ADR-023 §4.3; legacy configs explicitly specifying `true` are preserved on load. */
+    val touchCameraJoystick: Boolean = false,
     val inputControlMode: InputControlMode = InputControlMode.AUTO,
+    val touchControlPreset: TouchControlPreset = TouchControlPreset.MODERN,
+    val touchPresetChosen: Boolean = false,
+    val touchSingleFingerDragMode: TouchSingleDragMode = TouchSingleDragMode.PAN,
+    val touchZoomSliderEnabled: Boolean = touchControlPreset.defaultZoomSliderEnabled(),
     val healthBarDisplayMode: HealthBarDisplayMode = HealthBarDisplayMode.ON_DEMAND,
+    val fogEffectMode: FogEffectMode = FogEffectMode.DYNAMIC_MIST,
+    val minimapColorMode: MinimapColorMode = MinimapColorMode.FACTION,
     val showIdleBuilderBadge: Boolean = false,
+    /** Explicit HUD density override; `null` resolves to `COMPACT` on `PHONE` and `STANDARD` on `TABLET`/`DESKTOP` (`ADR-023` §6). */
+    val hudLayoutDensity: HudLayoutDensity? = null,
+    /** Explicit minimap dock override; `null` resolves to `SIDEBAR_TOP` on all platforms (`PHONE`/`TABLET`/`DESKTOP`) (`ADR-023` §6). */
+    val minimapDockPosition: MinimapDockPosition? = null,
+    /** Opt-in in-game HUD display cutout / rounded-corner horizontal avoidance (`ADR-023` §6); default `false` for full edge-to-edge layout. */
+    val displaySafeAreaAvoidance: Boolean = false,
     val cameraPanSensitivity: Float = 1.0f,
     val cameraZoomSensitivity: Float = 1.0f,
     val windowEdgeScroll: Boolean = true,
@@ -162,6 +299,26 @@ data class UserSettings(
         return copy(themeId = nextTheme, resourcePackOptions = nextOuter).normalized()
     }
 
+    fun effectiveHudLayoutDensity(formFactor: DeviceFormFactor): HudLayoutDensity =
+        hudLayoutDensity ?: HudLayoutDensity.STANDARD
+
+    fun effectiveHudLayoutDensity(touchControls: Boolean): HudLayoutDensity =
+        effectiveHudLayoutDensity(if (touchControls) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP)
+
+    fun effectiveMinimapDockPosition(formFactor: DeviceFormFactor): MinimapDockPosition =
+        minimapDockPosition ?: MinimapDockPosition.SIDEBAR_TOP
+
+    fun effectiveMinimapDockPosition(touchControls: Boolean): MinimapDockPosition =
+        effectiveMinimapDockPosition(if (touchControls) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP)
+
+    /** Applies a [TouchControlPreset] together with its linked default gesture parameters (`ADR-023` §4.2–§4.4). */
+    fun withTouchPreset(preset: TouchControlPreset, markChosen: Boolean = true): UserSettings = copy(
+        touchControlPreset = preset,
+        touchPresetChosen = touchPresetChosen || markChosen,
+        touchSingleFingerDragMode = TouchSingleDragMode.PAN,
+        touchZoomSliderEnabled = preset.defaultZoomSliderEnabled(),
+    ).normalized()
+
     fun normalized(): UserSettings {
         val cleanRes = normalizePackStack(
             enabledResourcePacks.filterNot { it.trim().startsWith("ui-theme:") },
@@ -213,11 +370,11 @@ data class UserSettings(
         const val BASE_RESOURCE_PACK_ID: String = "reforge:base"
         const val BASE_THEME_OPTION_ID: String = "theme"
         const val DEFAULT_BASE_CONTENT_PACK_ID: String = DefaultBaseContentPack.ID
-        const val MIN_UI_SCALE_MULTIPLIER: Float = 0.75f
+        const val MIN_UI_SCALE_MULTIPLIER: Float = 0.65f
         const val MAX_UI_SCALE_MULTIPLIER: Float = 1.50f
         const val MIN_SENSITIVITY: Float = 0.25f
         const val MAX_SENSITIVITY: Float = 3.00f
-        val STANDARD_UI_SCALE_PRESETS: List<Float> = listOf(0.85f, 1.00f, 1.10f, 1.25f)
+        val STANDARD_UI_SCALE_PRESETS: List<Float> = listOf(0.70f, 0.85f, 1.00f, 1.10f, 1.25f)
 
         /** Ensures [pinnedBottomId] is always present exactly once as the last (lowest-priority) element. */
         fun normalizePackStack(rawHighToLow: List<String>, pinnedBottomId: String): List<String> {
@@ -303,7 +460,7 @@ class UserSettingsStore(
             return effective
         }
         saved = try {
-            val bytes = Files.newInputStream(target).use { it.readNBytes(MAX_SETTINGS_BYTES + 1) }
+            val bytes = Files.newInputStream(target).use { it.readUpToBytes(MAX_SETTINGS_BYTES + 1) }
             require(bytes.size <= MAX_SETTINGS_BYTES) { "settings.json exceeds $MAX_SETTINGS_BYTES bytes" }
             parseJson(bytes)
         } catch (failure: Exception) {
@@ -347,7 +504,7 @@ class UserSettingsStore(
         val tmp = parent.resolve("settings-${UUID.randomUUID()}.tmp")
         try {
             val json = serializeJson(settings)
-            Files.writeString(tmp, json, Charsets.UTF_8)
+            writeUtf8Text(tmp, json)
             try {
                 Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             } catch (_: AtomicMoveNotSupportedException) {
@@ -368,9 +525,9 @@ class UserSettingsStore(
             userHome: String = System.getProperty("user.home"),
         ): Path {
             val base = if (!localAppData.isNullOrBlank()) {
-                Path.of(localAppData)
+                Paths.get(localAppData)
             } else {
-                Path.of(userHome).resolve("AppData/Local")
+                Paths.get(userHome).resolve("AppData/Local")
             }
             return base.resolve("RustedWarfare-Reforge").resolve(SETTINGS_FILE_NAME).toAbsolutePath().normalize()
         }
@@ -391,8 +548,19 @@ class UserSettingsStore(
                 .add("uiScaleMultiplier", roundFloat(s.uiScaleMultiplier))
                 .add("touchCameraJoystick", s.touchCameraJoystick)
                 .add("inputControlMode", s.inputControlMode.code)
+                .add("touchControlPreset", s.touchControlPreset.code)
+                .add("touchPresetChosen", s.touchPresetChosen)
+                .add("touchSingleFingerDragMode", s.touchSingleFingerDragMode.code)
+                .add("touchZoomSliderEnabled", s.touchZoomSliderEnabled)
                 .add("healthBarDisplayMode", s.healthBarDisplayMode.code)
+                .add("fogEffectMode", s.fogEffectMode.code)
+                .add("minimapColorMode", s.minimapColorMode.code)
                 .add("showIdleBuilderBadge", s.showIdleBuilderBadge)
+                .apply {
+                    s.hudLayoutDensity?.let { add("hudLayoutDensity", it.code) }
+                    s.minimapDockPosition?.let { add("minimapDockPosition", it.code) }
+                }
+                .add("displaySafeAreaAvoidance", s.displaySafeAreaAvoidance)
                 .add("cameraPanSensitivity", roundFloat(s.cameraPanSensitivity))
                 .add("cameraZoomSensitivity", roundFloat(s.cameraZoomSensitivity))
                 .add("windowEdgeScroll", s.windowEdgeScroll)
@@ -489,6 +657,16 @@ class UserSettingsStore(
                 BuiltInUiThemeId.fromCodeOrDefault(norm, BuiltInUiThemeId.DARK)
             } ?: BuiltInUiThemeId.DARK
 
+            val touchPreset = root.get("touchControlPreset")?.let { v ->
+                require(v.isString) { "Expected string for 'touchControlPreset'" }
+                TouchControlPreset.fromCodeOrDefault(v.asString(), TouchControlPreset.MODERN)
+            } ?: TouchControlPreset.MODERN
+
+            val touchSingleDragMode = root.get("touchSingleFingerDragMode")?.let { v ->
+                require(v.isString) { "Expected string for 'touchSingleFingerDragMode'" }
+                TouchSingleDragMode.fromCodeOrDefault(v.asString(), TouchSingleDragMode.PAN)
+            } ?: TouchSingleDragMode.PAN
+
             return UserSettings(
                 schemaVersion = UserSettings.CURRENT_SCHEMA_VERSION,
                 language = language,
@@ -496,16 +674,37 @@ class UserSettingsStore(
                 sfxVolume = optFloat("sfxVolume", 1.0f),
                 muted = optBoolean("muted", false),
                 uiScaleMultiplier = optFloat("uiScaleMultiplier", 1.0f),
-                touchCameraJoystick = optBoolean("touchCameraJoystick", true),
+                touchCameraJoystick = optBoolean("touchCameraJoystick", false),
                 inputControlMode = root.get("inputControlMode")?.let { v ->
                     require(v.isString) { "Expected string for 'inputControlMode'" }
                     InputControlMode.fromCodeOrDefault(v.asString(), InputControlMode.AUTO)
                 } ?: InputControlMode.AUTO,
+                touchControlPreset = touchPreset,
+                touchPresetChosen = optBoolean("touchPresetChosen", false),
+                touchSingleFingerDragMode = touchSingleDragMode,
+                touchZoomSliderEnabled = optBoolean("touchZoomSliderEnabled", touchPreset.defaultZoomSliderEnabled()),
                 healthBarDisplayMode = root.get("healthBarDisplayMode")?.let { v ->
                     require(v.isString) { "Expected string for 'healthBarDisplayMode'" }
                     HealthBarDisplayMode.fromCodeOrDefault(v.asString(), HealthBarDisplayMode.ON_DEMAND)
                 } ?: HealthBarDisplayMode.ON_DEMAND,
+                fogEffectMode = root.get("fogEffectMode")?.let { v ->
+                    require(v.isString) { "Expected string for 'fogEffectMode'" }
+                    FogEffectMode.fromCodeOrDefault(v.asString(), FogEffectMode.DYNAMIC_MIST)
+                } ?: FogEffectMode.DYNAMIC_MIST,
+                minimapColorMode = root.get("minimapColorMode")?.let { v ->
+                    require(v.isString) { "Expected string for 'minimapColorMode'" }
+                    MinimapColorMode.fromCodeOrDefault(v.asString(), MinimapColorMode.FACTION)
+                } ?: MinimapColorMode.FACTION,
                 showIdleBuilderBadge = optBoolean("showIdleBuilderBadge", false),
+                hudLayoutDensity = root.get("hudLayoutDensity")?.let { v ->
+                    require(v.isString) { "Expected string for 'hudLayoutDensity'" }
+                    HudLayoutDensity.fromCodeOrNull(v.asString())
+                },
+                minimapDockPosition = root.get("minimapDockPosition")?.let { v ->
+                    require(v.isString) { "Expected string for 'minimapDockPosition'" }
+                    MinimapDockPosition.fromCodeOrNull(v.asString())
+                },
+                displaySafeAreaAvoidance = optBoolean("displaySafeAreaAvoidance", false),
                 cameraPanSensitivity = optFloat("cameraPanSensitivity", 1.0f),
                 cameraZoomSensitivity = optFloat("cameraZoomSensitivity", 1.0f),
                 windowEdgeScroll = optBoolean("windowEdgeScroll", true),

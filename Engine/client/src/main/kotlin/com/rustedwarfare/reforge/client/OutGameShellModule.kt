@@ -96,6 +96,8 @@ internal class OutGameShellModule {
         val stageHeight: Float,
         val themeIdentity: Int,
         val fontsIdentity: Int,
+        val touchControls: Boolean,
+        val deviceFormFactor: DeviceFormFactor = if (touchControls) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP,
         val testSceneSelected: Boolean,
         val testSceneError: String?,
         val packBusy: Boolean,
@@ -130,7 +132,7 @@ internal class OutGameShellModule {
     fun createEarlyBridgeActors(
         skin: Skin,
         stage: Stage,
-        touchControls: Boolean,
+        touchControlsProvider: () -> Boolean,
         initialRootFieldText: String,
         initialOptions: SandboxOptions,
         canEditLaunch: () -> Boolean,
@@ -144,7 +146,7 @@ internal class OutGameShellModule {
             it.setOnlyFontChars(false)
             it.setBounds(752f, 312f, 176f, 34f)
             stage.addActor(it)
-            it.isDisabled = touchControls
+            it.isDisabled = touchControlsProvider()
             it.addListener(object : ChangeListener() {
                 override fun changed(event: ChangeEvent, actor: Actor) {
                     onRootFieldEdited(it.text)
@@ -204,7 +206,7 @@ internal class OutGameShellModule {
             it.isChecked = initialOptions.cameraJoystickEnabled
             it.addListener(object : ChangeListener() {
                 override fun changed(event: ChangeEvent, actor: Actor) {
-                    if (touchControls && canEditLaunch()) {
+                    if (touchControlsProvider() && canEditLaunch()) {
                         onConfigureOptions { opts -> opts.copy(cameraJoystickEnabled = cameraJoystickBox.isChecked) }
                     }
                 }
@@ -332,6 +334,7 @@ internal class OutGameShellModule {
         qualifiedFailureMessage: String?,
         checkingContentInFlight: Boolean,
         canStartMatch: Boolean,
+        deviceFormFactor: DeviceFormFactor = if (touchControls) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP,
     ) {
         if (!screensInitialized || !bridgeControlsInitialized) return
         val hasSession = currentSession != null
@@ -351,6 +354,8 @@ internal class OutGameShellModule {
                 stageHeight = stageHeight,
                 themeIdentity = themeIdentity,
                 fontsIdentity = fontsIdentity,
+                touchControls = touchControls,
+                deviceFormFactor = deviceFormFactor,
                 testSceneSelected = false,
                 testSceneError = null,
                 packBusy = false,
@@ -379,6 +384,8 @@ internal class OutGameShellModule {
                 stageHeight = stageHeight,
                 themeIdentity = themeIdentity,
                 fontsIdentity = fontsIdentity,
+                touchControls = touchControls,
+                deviceFormFactor = deviceFormFactor,
                 testSceneSelected = testScenes.selected,
                 testSceneError = testScenes.error,
                 packBusy = packState.busy,

@@ -256,4 +256,78 @@ class AndroidLauncherProductionConfigTest {
             }
         }
     }
+
+    @Test
+    fun bundledOriginalVisualsLoaderIsAbsentByDefaultAndPreparesWhenPresent() {
+        val tempRoot = Files.createTempDirectory("android-bundled-orig-test-")
+        try {
+            val missing = AndroidBundledOriginalVisualsAssets.installFromStreamsIfPresent(
+                destinationRoot = tempRoot.resolve("none"),
+                openAsset = { null },
+            )
+            assertNull(missing, "Default public APK without bundled-original-visuals must return null")
+
+            val store = com.rustedwarfare.reforge.client.UserSettingsStore(tempRoot.resolve("settings.json"))
+            val defaultSettings = AndroidVisualAssetSettings(store, tempRoot.resolve("cache-default"), null)
+            assertEquals(
+                listOf(com.rustedwarfare.reforge.client.VisualAssetSource.PLACEHOLDER.resourcePackId),
+                defaultSettings.availableResourcePacks.map { it.id.value },
+            )
+            assertEquals(com.rustedwarfare.reforge.client.VisualAssetSource.PLACEHOLDER, defaultSettings.initialSelection.source)
+
+            val envDir = System.getenv("TEST_PRIVATE_ORIGINAL_VISUALS_DIR")?.takeIf { it.isNotBlank() }?.let(Path::of)
+            if (envDir != null && Files.isRegularFile(envDir.resolve("manifest.json"))) {
+                val origSettings = AndroidVisualAssetSettings(store, tempRoot.resolve("cache-orig"), envDir)
+                assertTrue(
+                    origSettings.availableResourcePacks.any { it.id.value == com.rustedwarfare.reforge.client.VisualAssetSource.ORIGINAL.resourcePackId },
+                )
+                assertEquals(com.rustedwarfare.reforge.client.VisualAssetSource.ORIGINAL, origSettings.initialSelection.source)
+                val prepared = origSettings.prepare(origSettings.initialSelection)
+                assertTrue(prepared.profileId.startsWith("rw.pc."), "Expected PC mapped original profileId, got ${prepared.profileId}")
+                val resolved = prepared.resolvedImages
+                assertNotNull(resolved)
+                assertTrue(
+                    resolved!!.providers.values.count { it == com.rustedwarfare.reforge.client.VisualAssetSource.ORIGINAL.resourcePackId } >= 100,
+                    "Expected >=100 original resource providers, got ${resolved.providers.values.count { it == com.rustedwarfare.reforge.client.VisualAssetSource.ORIGINAL.resourcePackId }}",
+                )
+            }
+        } finally {
+            Files.walk(tempRoot).use { s ->
+                s.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+            }
+        }
+    }
+
+    @Test
+    fun androidManifestDeclaresOfficialAdaptiveAndRoundLauncherIconsWithoutSystemPlaceholder() {
+        val repo = locateRepoRoot()
+        val manifestPath = repo.resolve("Engine/android/src/main/AndroidManifest.xml")
+        val manifest = String(Files.readAllBytes(manifestPath), Charsets.UTF_8)
+        assertTrue(manifest.contains("""android:icon="@mipmap/ic_launcher""""), "Missing @mipmap/ic_launcher in AndroidManifest.xml")
+        assertTrue(manifest.contains("""android:roundIcon="@mipmap/ic_launcher_round""""), "Missing @mipmap/ic_launcher_round in AndroidManifest.xml")
+        assertFalse(manifest.contains("sym_def_app_icon"), "AndroidManifest.xml must not reference sym_def_app_icon")
+
+        val resDir = repo.resolve("Engine/android/src/main/res")
+        val requiredResources = listOf(
+            "drawable/ic_launcher_background.xml",
+            "drawable/ic_launcher_foreground.xml",
+            "drawable/ic_launcher_monochrome.xml",
+            "mipmap-anydpi-v26/ic_launcher.xml",
+            "mipmap-anydpi-v26/ic_launcher_round.xml",
+            "mipmap-mdpi/ic_launcher.png",
+            "mipmap-mdpi/ic_launcher_round.png",
+            "mipmap-hdpi/ic_launcher.png",
+            "mipmap-hdpi/ic_launcher_round.png",
+            "mipmap-xhdpi/ic_launcher.png",
+            "mipmap-xhdpi/ic_launcher_round.png",
+            "mipmap-xxhdpi/ic_launcher.png",
+            "mipmap-xxhdpi/ic_launcher_round.png",
+            "mipmap-xxxhdpi/ic_launcher.png",
+            "mipmap-xxxhdpi/ic_launcher_round.png",
+        )
+        for (rel in requiredResources) {
+            val f = resDir.resolve(rel)
+            assertTrue(Files.isRegularFile(f) && Files.size(f) > 0, "Missing Android official icon resource: $rel")
+        }
+    }
 }

@@ -103,6 +103,198 @@ v0.9.0 (2026-12-08 22:54)
   - 保留全部既有公开与包外窄接口、候选步回滚语义与确定性推进顺序
   技术: 补齐导航文件体量上限及 Locomotion/Pathfinding/UnitMovement 全族静态守卫，同步版本至 v0.9.0
   - 通过全量 :core:test、:client/:pc/:android 编译与 15 场景移动确定性基准零漂移校验
+v0.8.61 (2026-12-09 17:06)
+  修复: 修复 Windows 任务栏图标回退、未建好建筑提前开大视野及核弹飞行缺弹体问题
+  - PcWindowIcons 补齐 16..256 全 7 档 DPI 图标，在 ShowWindow 前同步 Win32 窗口类 GCL_HICON/GCL_HICONSM 并在首帧重播 WM_SETICON，修复 Windows 11 任务栏显示默认白窗图标问题
+  - MatchRuleEngine 在视野快径与全量投影路径统一限制未完工建筑视野上限为 15 格，避免瞭望塔等高视野建筑未建好即提前开全视野，完工瞬间自动刷新展开完整视野
+  - BattlefieldEffectsOverlayRenderer 在尾烟层之上以实心通道绘制多级核弹与反核弹实体弹体（地面阴影、起飞至巡航平滑旋转、警戒环、尾翼与动态尾焰），并将 projectile.height 纳入高空视口裁剪边距
+  技术: 新增核心未建好视野单测、客户端导弹几何与裁剪单测及 PC 真 OpenGL 3 态视觉用例，同步版本至 v0.8.61，通过全量 core/client/pc/android 单元测试与公开套件守卫
+
+====
+
+v0.8.60 (2026-12-09 06:46)
+  新增: 补齐根目录 Apache-2.0 LICENSE 与 NOTICE，并落地版本号单源防漂移守卫
+  - 在仓库根目录新增标准 Apache-2.0 正文 LICENSE 与配套 NOTICE（Copyright 2026 Fauston Morus 及独立净室非关联声明）
+  - 修改 Engine/build.gradle.kts 第 12 行单行正则直读 ReforgeVersion.DISPLAY_VERSION，消除构建版本滞留 0.1.0-SNAPSHOT 漂移
+  - 新增公开门面、版本同步与 GLES 2.0 着色器可移植性守卫单测并登记至公开测试套件
+  调整: 同步 README.md 至 v0.8.60（更新快捷键、Apache-2.0 与素材排除边界），并在 AGENTS.md 顶部补充公开克隆目录边界说明
+  技术: 新增 PC 真 OpenGL 大地图动态薄雾与工程特效性能门禁测试，通过公开 PR 全套件回归、15 场景确定性基准、Windows 便携 .exe 冒烟及 Android Debug APK 构建与 verify_apk 校验
+
+====
+
+v0.8.59 (2026-12-09 05:51)
+  新增: 落地语义射程视野圈、小地图战略投影与敌我三色、告警快跳及 Alt+右键 擦残迹接线
+  - 新增零 ID 硬编码的 TacticalRangeClassifier，为建造预放置与选中态绘制对地/空/海/侦察语义圈，并经线段裁剪向小地图同步投影长程战略建筑范围
+  - 新增小地图阵营本色/敌我三色持久化模式、右下角零穿透紧凑切换钮（跨暂停/菜单保序与取消清理）与桌面 Alt+F 快捷键
+  - 新增桌面 Backspace 告警倒序轮巡快跳（零冲突 SPACE 暂停）、同区 6 格 6 秒受击告警冷却合并，以及 Alt+右键 蓝图优先兼擦除陈旧己方已毁残迹消歧接线
+  调整: 将 RealBiomeMapPreviewSynthesizer 大厅与选图卡片金色资源井标记收敛至约 60% 并保留 1px 暗描边与小图可读保底
+  技术: 新增客户端无头与像素缓冲单测及 PC 真 OpenGL 5 态验证用例，同步版本至 v0.8.59，通过全量 client/pc/android 单元测试与公开套件守卫
+
+====
+
+v0.8.58 (2026-12-09 05:06)
+  新增: 落地 GLES 2.0 双档战争迷雾、三色复合纳米建造光束与冷灰迷雾建筑残影渲染
+  - 新增 FogEffectShader 与双档迷雾设置（动态薄雾默认开启 / 平滑羽化设置可选），单 Pass 线性羽化消除锯齿、可见区零遮挡、暂停静止且着色器异常静默降级
+  - 新增 EngineeringFxRenderer 替换旧版单像素施工线，区分建造青绿（含在建扫光线）、修理天蓝与回收铁锈橙三色复合光束、扫动焊点及固定上限零 GC 微火花池
+  - 在 SandboxGraphics 活体单位层之前绘制冷灰去饱和迷雾建筑残影，零阵营染色、零血条进度条、零投影且严格不可选中
+  技术: 新增客户端单测、Android GLES 2.0 着色器单测与 PC 真 OpenGL 5 态验证用例，同步版本至 v0.8.58，通过全量 client/pc/android 单元测试、Android Debug APK 构建与公开套件守卫
+
+====
+
+v0.8.57 (2026-12-09 04:25)
+  新增: 在核心观测与命令层落地迷雾建筑残影只读冻结快照与擦除己方已毁建筑残迹通道
+  - 新增 FogBuildingGhost 与不可变写时复制 FogBuildingGhostMemory，在基础迷雾与经典战争迷雾下仅冻结静态外观字段（零血量/进度泄漏、重获视野刷新、稳态零分配、全 AI 全图与终局视角零污染）
+  - 新增 EraseDestroyedRecordAction 与区域擦除通道，支持单条/批量清理己方陈旧已毁重建记录，严格属主隔离、候选步原子回滚且与瞬态战场残骸解耦
+  技术: 新增核心契约单测并登记至公开测试套件，同步版本至 v0.8.57，通过全量 core/client/pc 单元测试、公开套件注册守卫与 15 场景确定性基准回归
+
+====
+
+v0.8.56 (2026-12-09 03:42)
+  架构改进: 同包深模块拆薄客户端六个超长源码文件（零行为变更与零包迁移）
+  - BootstrapScreen、MatchOrderDispatcher、HudActionPanel、SettingsScreen、InGameHudOverlay 与 BattlefieldOverlayRenderer 全部拆薄至 443~956 行，并建立工程特效、射程圈与设置分区独立协作者边界
+  - 新增 BootstrapOutGameFactory、BootstrapEvidenceAndAutomation、MatchProductionAndConstructionDispatcher、HudActionFloatingCardsController、SettingsScreenWidgets、SettingsCategorySectionControls、InGameHudHitActors、BattlefieldEffectsOverlayRenderer 与 BattlefieldTacticalOverlayRenderer
+  技术: 扩展 ClientMonolithLineCountGuardTest 锁定全部 24 份客户端拆解文件 <= 1,000 行上限并同步版本至 v0.8.56，通过全量 client/pc/android 单元测试与公开套件注册守卫回归
+
+====
+
+v0.8.55 (2026-12-09 03:12)
+  架构改进: 同包深模块拆薄客户端战场输入与对局主屏双巨石（零行为变更与零包迁移）
+  - SandboxInput 拆出 SandboxInputTargetState、SandboxInputPointerRouter、SandboxInputReleaseHandler 与 SandboxInputKeyAndTouchPlacement，收敛至 870 行
+  - InGameMatchScreen 拆出 InGameMatchActorFactory、InGameMatchRenderPipeline 与 InGameMatchLifecycleController，收敛至 864 行，守住 HUD 脏检、触控所有权与资源释放顺序不变量
+  技术: 新增 ClientMonolithLineCountGuardTest 锁定 9 份客户端拆解文件 <= 1,000 行上限并同步版本至 v0.8.55，通过全量 client/pc/android 单元测试与公开套件注册守卫回归
+
+====
+
+v0.8.54 (2026-12-09 02:40)
+  架构改进: 同包深模块拆薄核心与测试三个超长源码文件（零行为变更与零包迁移）
+  - CommandDispatcher 拆出 PlayerBlueprintCommandHandler 与 MovementCommandHandoff，收敛至 771 行
+  - CombatSimulation 拆出 CombatProjectileSettlement，收敛至 824 行并守住 StepRuntimeAccess 窄接口与热路径零分配不变量
+  - TraceComparator 拆出 TraceStreamValidation 与 TraceSampleValidators，收敛至 481 行并保持外部签名与精确判定等价
+  技术: 新增 MonolithLineCountGuardTest 锁定拆解文件 <= 1,000 行上限并同步版本至 v0.8.54，通过全量核心单测、公开工具套件与 15 场景确定性回归
+
+====
+
+v0.8.53 (2026-12-09 01:22)
+  新增: 正式实装 Android 自适应/单色启动图标并强化 APK 图标与纯净性校验
+  - AndroidManifest.xml 切换为 @mipmap/ic_launcher 与 @mipmap/ic_launcher_round，彻底清退系统默认占位图标
+  - 升级 verify_apk.py 与 package_android_apk.py，强校验 15 份官方启动器图标入包、badging 生效及对受保护原版资源零哈希碰撞
+  调整: Android 手机默认 HUD 密度回归标准经典布局并在首次触控引导弹窗补齐紧凑布局提示
+  - UserSettings 手机形态默认采用标准 HUD 布局，保留画面设置中手动切换紧凑布局的能力
+  - 首次触控预设引导弹窗底部增补双语可选「紧凑」HUD 布局提示并调整弹窗高度防重叠
+  技术: 升级版本至 v0.8.53，通过双端一键打包器端到端实测（.exe PE 图标与真 GL 冒烟、.apk 校验）、跨端单测与公开 PR 批量门禁
+
+====
+
+v0.8.52 (2026-12-09 00:44)
+  新增: 接通 PC 窗口多尺寸官方图标与 Windows 绿色便携包双 .exe 专属 .ico 绑定
+  - WindowsLauncher 两条启动分支统一注入 16/32/64/128 多尺寸窗口图标组，替换默认图标
+  - package_portable_windows.py 经 ASCII 临时目录为主程序与控制台 .exe 分别绑定专属 .ico 并内建 PE 7 帧图标校验
+  体验优化: 换装设置页内置双包同源矢量徽标并补齐门面与展示板品牌徽标
+  - DualColumnPackManagerView 升级 reforge:base（三色左斜条）与 reforge:core（测绘蓝图网格底+纯琥珀金左条）超采样徽标
+  - 根 README 题头嵌入公开官方徽标，离线检阅展示板内联 SVG favicon Data URI
+  技术: 补齐窗口图标、PE 解析、双包像素、Showcase favicon 与三主题真 GL 截图测试，通过全量客户端/PC 与工具单测
+
+====
+
+v0.8.51 (2026-12-09 00:22)
+  新增: 落地确定性官方应用图标编译管线（Decompile/tools/build_app_icons.py）与三端 26 份公开图标资产
+  - 以单一解析几何真源生成客户端 SVG/PNG、Windows 7 帧主图标与带琥珀金 >_ 角标的控制台图标（含两档光学 LOD）
+  - 产出 Android 108dp 纯矢量 Adaptive/Monochrome 图标层（严格落入 66dp 安全圆）与 5 档 DPI 方形/圆形 Legacy 位图
+  - 配套单元测试 test_build_app_icons.py 覆盖逐字节确定性、--check 漂移检测、ICO 7 帧解析与安全区校验
+  技术: 通过 build_app_icons.py --check 零漂移校验与零警告图标单元测试
+
+====
+
+v0.8.50 (2026-12-08 23:44)
+  新增: 提供 Android APK 一键打包脚本（Decompile/tools/package_android_apk.py 与 一键打包安卓版.bat）
+  - 双击默认自动探测原版资源打包私用原版资源包版，传 --public 产出洁净自有公开分发版，支持 --install 一键推送安装
+  - 自动探测 Android SDK/aapt2 并推导单调递增 versionCode，先验包后发布且私用构建后自动恢复洁净公开构建与停止 Daemon
+  - 配套跨平台单元测试 test_package_android_apk.py 覆盖安全参数透传、纯净性校验与异常清理恢复
+  技术: 升级版本至 v0.8.50，通过打包脚本单测、双模式端到端实测与版本断言回归
+
+====
+
+v0.8.49 (2026-12-08 23:23)
+  调整: 将屏幕安全区避让改为画面设置可选项并默认关闭
+  - 新增设置项「屏幕安全区避让」（默认关），默认保持满屏贴边零留白且切换实时生效
+  - 手动开启时右侧避让扣除侧栏固有内边距并封顶 16 ref，消除大圆角手机右侧宽灰边
+  修复: 为公开 CI 机制测试分片拆分独立的 25 分钟命令超时（MECHANISM_COMMAND_TIMEOUT = 1500），解决 mechanisms-2 撞上 900 秒超时墙失败的问题
+  技术: 升级版本至 v0.8.49，补充安全区开关与边界单测，通过 CI 工具自测、客户端/Android 单测与 PC 测试编译
+
+====
+
+v0.8.48 (2026-12-08 22:47)
+  调整: 将安全区避让收口为纯局内水平圆角与左侧挖孔避让
+  - 横屏圆角不再增加上下额外留白，右侧栏顶置小地图紧贴物理顶边，右侧仍仅避让圆角
+  - 移除主菜单、大厅、选图、设置、沙盒与加载页等局外界面安全区偏移，仅保留局内 HUD 边缘控件避让
+  体验优化: 合入主线全套 CC0 1.0 战术音效与界面交互音效
+  - 同步 36 条开源战场/界面音频与双池隔离 UI 音频路由，修复切入加载时开局提示音被截断问题
+  - 为设置页触控/画面分段开关与首次触控预设引导补齐点击音效，兼容多指滑条与预览节流
+  技术: 同步主线并将版本递增至 v0.8.48，通过客户端、Android 单测与宿主校验、PC 音效测试及音频工具测试
+
+====
+
+v0.8.47-touch (2026-12-08 22:18)
+  新增: 落地物理圆角/挖孔安全区自动避让与三端设备形态默认矩阵
+  - 自动读取 Android DisplayCutout（API 28+）与四角 RoundedCorner 物理半径（API 31+）换算为逻辑安全边距，战场与背景保持边到边铺满
+  - 局内顶部系统条/菜单/通知/左下控件/编组/摇杆/悬浮卡及局外 6 页全面避让圆角与左侧挖孔；右侧栏底色贴物理右边缘，内容仅避让右侧圆角
+  - 引入 DeviceFormFactor（手机/平板/桌面）：平板（smallestScreenWidthDp >= 600）默认标准 PC 布局 + 1.10x 11 英寸基准缩放并保留触控辅助，折叠屏/密度切换不停服热切
+  调整: 统一三端默认小地图位置并废除旧版 Android 臃肿标准 UI
+  - 手机/平板/桌面默认小地图均回归侧栏顶部（侧栏左侧仍可在画面设置切换），并补齐目标模式卡对左置小地图的横向避让
+  - 标准 HUD 样式在 PC/平板/手机严格统一为 PC 标准尺寸（资金 38/单行队列 42/类型芯片 26/动作卡 52/共用键 28），触控端自动纵向扩展建造钮与队列槽隐形热区
+  技术: 升级版本至 v0.8.47-touch，补齐安全区、三端形态与平板缩放单测，通过 client/android 测试、宿主校验、公开 APK 校验及 Android 15 平板/手机热切验证
+
+====
+
+v0.8.46-touch (2026-12-08 21:27)
+  修复: 解决 Android 实机兼容与对局加载崩溃问题
+  - 修复 GdxPlaybackSoundFactory 传裸 FileHandle 导致 Android 加载至约 80% 抛出 ClassCastException 回退大厅的问题
+  - 新增 AndroidCompatIo 替换客户端与启动链路中的 Files.readString/writeString、readNBytes、Path.of 与 Stream.toList，消除 Android 8-15 ART NoSuchMethodError
+  - 配置 Android 刘海/挖孔屏边到边主题与窗口属性，消除横屏侧边黑区
+  新增: 在画面设置中新增正交的局内 HUD 样式（标准/紧凑）与小地图位置（侧栏顶部/侧栏左侧），并支持本地可选资源包与版本号 Gradle 属性（默认公开构建零改动）
+  体验优化: 缩短 Android 冷启动并重构移动端紧凑 HUD
+  - 为内置基础包安装引入 O(1) SHA-256 印章并将局外 .tmx 地图改为惰性解析，显著缩短冷启动等待
+  - 下调触控自动缩放托底至 5.8mm 并将手动缩放下限放宽至 65%（含 70% 档），紧凑右侧栏压扁资金/选中卡/单行队列/42 ref 动作卡并移除 - N + 上方冗长小字
+  - 收紧 3 列战术键紧凑测量使 6 键双端稳定呈 2x3，左下 [框选/队列/消息] 对齐竖排于编组槽上方，长按编组改于战场正中底部弹出「编组 #X」实时提示
+  技术: 升级版本至 v0.8.46-touch，补充 Android 音频句柄与紧凑 HUD 单测，通过 client/android 单元测试、宿主校验及公开 APK 校验
+
+====
+
+v0.8.45-touch (2026-12-08 04:47)
+  修复: 为 MatchMessageFeedOverlay 与 InGameHudCoordinator 补齐 maxTopY 动态限高避让（慢/快双路径先刷新 F3 调试层再取 leftColumnBottomY - 10f，displayedRows() 统一同步绘制行数、暗底框、坐标链热区与历史拖拽区），彻底消除 720p 下同时开启摇杆 + F3 [H] 热点剖析 + 展开消息历史时的 8px 顶缘轻触（桌面零回归）；将 UiP006001TouchOwnershipAndPresetTest 中 4 个带 @TempDir 参数的 @Test 方法改为零参 withTempDir 助手以完全兼容 development_tests.gradle 无参测试方法契约
+  技术: 冻结 UI-P006 固定候选至 v0.8.45-touch（沿用 -touch 并行后缀序列 v0.8.40-touch~v0.8.45-touch，全分支 Engine/core/** 与音效资产 0 改动）；新增 8 态真 GL 视觉终审门禁测试 UiP006006GlEightStateFinalVisualGateTest（@Tag("gl-visual")）；固定候选全矩阵全绿：:client:test/:pc:test（7m22s）、:android:testDebugUnitTest/:android:assembleDebug/:android:verifySandboxHostChecks、verify_apk.py（14/14 PASS，28,568,440 字节，SHA-256 6c7e4582...）、public_batch.py --kind pr（7/7 套件 passed，1243.3s）、test_public_check.py（31/31 OK）、双根 workspace_layout.py 全绿；GOV-09 8 态真 OpenGL 原版素材目视终审 8/8 PASS（含外接键鼠 100% 隐藏触控 UI），独立非作者代码与视觉终审 APPROVE（0 Blocking）
+
+====
+
+v0.8.44-touch (2026-12-08 03:41)
+  新增: 升级触控控制编组至 10 槽动态顺延（1/2/3 常驻全满后右侧自动顺延虚线空槽直达 0，超宽单指横滑与 ScissorStack 裁剪）、700ms 双击非空槽居中镜头并将 allowTouchHold 统一收口为 !mapInput.hasActiveTargetState（堵死 5 种蓝图态与沙盒点选误触）；落地小地图三态触控（常态轻点/拖移看图、目标态轻点抬手跨图下令含 TextField 守卫与拖图/滑出取消、常态静止长按 0.35s 蓄力环跨图发移动/纯工厂集结令并兼容队列）；补齐左下 36x36 消息历史钮（桌面 100% 隐藏）与消息历史/8 列结算表单指竖滑翻页（取消/隐藏/收起路径完整释放指针防死锁）、10 席观战条放大与横滑裁剪（spectatorPerspectiveGroup.hit 裁剪守卫防半截按钮越界偷吃点击）、开发模式触控顶部「指令台」钮与软键盘/沙盒点选解锁及 F3 [H] 28 ref 热点剖析热区；按规格 §12.1 升级全量 UiTokens 触控热区（系统条 36、建造钮 36x36、类型芯片 36 含长按描边、队列槽 40x40 堆叠布局、调试子层 28）并保障摇杆+编组+消息流+左侧滑条/胶囊零重叠（桌面 100% 零回归）
+  修复: 根治 Android BACK 键穿透强退对局 Bug：移除 BootstrapScreen 绕过路由器直调 leaveMatch() 的危险兜底，所有局内 BACK 统一经 InGameShortcutRouter 安全退栈（覆盖 SettlementOverlayPhase.BANNER 跳至结算表、commandConsoleOpen 仅关指令台、touchPreview 关预览卡与空态开暂停菜单）
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.44-touch（Engine/core 与音效资产零改动）；新增 UiP006005GroupsMinimapScrollBackAndTokensTest（4 项含 B-1/B-2 回归，登记入 platform-basics.json）及 @Tag("gl-visual") 真 GL 抓图测试 UiP006005GlOverlapSpectatorConsoleVisualCaptureTest，更新 UiHudDebugLayerAndConsoleTest 与 UiP006001TouchOwnershipAndPresetTest；通过全量无头 :client:test/:pc:test/:android:testDebugUnitTest、test_public_check.py（31/31）、workspace_layout.py、GOV-09 五态真 OpenGL 原版资源目视门禁（5/5 PASS）及独立非作者代码与视觉整审 R02 复核 APPROVE（0 Blocking / 0 Advisory）
+
+====
+
+v0.8.43-touch (2026-12-08 02:36)
+  新增: 升级原版「- xx +」触控动作预览卡：HudActionPanel/HudActionKeyRenderer/HudActionModels（supportsTouchStepper）在生产及可排队弹药/库存技能（含 queue=0 核弹/反导，严禁非叠加开关误显）展开卡底呈现 64x44 [−] xx [+]，支持多厂同步加减与两段长按自动连发（>0.35s@140ms / >1.20s@80ms，松手/移出/取消/资金不足即时停发），升级项展示执行/取消升级（多选部分升级并排两键），TapControlActor.cancelPress() 释放指针所有权防死锁并过滤触控禁用态键鼠提示；打通 MDT 蓝图全触控流：触控全局蓝图面板顶部共用命令行固定暴露「复制蓝图」「重建残迹」「撤蓝图」（桌面 exclusiveKeys 100% 零破坏），顶部目标卡内嵌 34 ref 交互栏提供「目标：高阶↔纯T1」切换与「重建视口全部」，区域复制/重建/撤蓝图右下仅显 [×] 取消键且触控重建带宽松命中并自动保态连点，全面清理全 14 种目标模式卡 ZH/EN 键鼠文案
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.43-touch（Engine/core 与音效资产零改动）；新增 UiP006004PreviewCardAndMdtBlueprintTouchTest（4 项含 R01 回归，登记入 platform-basics.json）及 @Tag("gl-visual") 真 GL 抓图测试 UiP006004GlPreviewCardAndMdtVisualCaptureTest；通过全量无头 :client:test/:pc:test/:android:testDebugUnitTest、test_public_check.py（31/31）、workspace_layout.py、GOV-09 四态真 OpenGL 原版资源目视门禁（4/4 PASS）及独立非作者代码与视觉整审 R02 复核 APPROVE（0 Blocking / 0 Advisory）
+
+====
+
+v0.8.42-touch (2026-12-08 01:48)
+  新增: 落地原版两段式触控放置状态机 TouchPlacementController 与右下角 56x56 操作栏 TouchPlacementActionBar：建造/全局蓝图/复合粘贴/范围与集结技能进入即在视口中心生成虚影不盲落，单指拖动带 +26 ref 上方偏置，支持 1.33s/24 ref 近点复点快捷确认及 [连排][清除][×][✓][+] 按模式精准显隐（+ 连续建造与 ✓ 收尾保建造队列与建造者选区，FORCE_DESKTOP 下 100% 隐藏）；实现足迹感知密排算法 sampleLinePlacement（复用核心预览校验，1x1 与 3x3 横/竖/斜零重叠、自动跳过红格）与双预设消歧（CLASSIC 双指直拉连线不误缩放，MODERN 保双指捏合缩放且双指看图不毁已锁定整排并清复点窗、右下「连排」单指划排锁定）；升级顶部目标卡实时展示「已排 N 座（合法 M）· 预计 $总价」、底栏自适应双行防叠字、去除触控放置键鼠文案并补齐 ✓/− 预加载与 HudSyncSlice 合法座数追踪
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.42-touch（Engine/core 与音效资产零改动）；新增 UiP006003TwoStageAndLinePlacementTest（4 项，登记入 platform-basics.json）及 @Tag("gl-visual") 真 GL 抓图测试 UiP006003GlTouchPlacementVisualCaptureTest；通过全量无头 :client:test/:pc:test/:android:testDebugUnitTest、test_public_check.py（31/31）、workspace_layout.py、GOV-09 三态真 OpenGL 原版资源目视门禁（3/3 PASS）及独立非作者代码与视觉整审 R02 复核 APPROVE（0 Blocking / 0 Advisory）
+
+====
+
+v0.8.41-touch (2026-12-08 00:49)
+  新增: 落地参数化双预设战场手势引擎 TouchBattlefieldGestureController 与左侧控件 TouchHudLeftControls：MODERN 支持双指中点锚定捏合缩放与平移（首指抬起即冻结防跳变，松手 180ms 抑制）、单指拖图/反转框选、0.25s 空地长按圆环起框及按需自动回弹「框选」胶囊；CLASSIC 支持双指对角框选与左侧 8 ref 视觉/44 ref 命中对数缩放滑条；浮现自动复位「队列」胶囊（左手按住并发追加路径/加减选或单击锁态换选复位）并动态右移左下消息流防重叠；以 smartTouchTap/touchLongPressInspect 彻底替换 SandboxSession.tap()，实现点敌集火/查敌、运输机登乘装载（防自登乘）、工兵催建续建修理并同步移动混选非工兵、双击同屏同类、纯工厂设集结及 0.40s 长按改选；补齐共用命令行一次性「编队」（cohortEscort=true 含小地图）、选中卡右上角 36x36「×」清选区与顶部「全军」「基地」按钮，桌面/外接键鼠 100% 隐藏全部触控专属控件
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.41-touch（Engine/core 与音效资产零改动）；新增 UiP006002GesturesSmartTapAndHudTest（9 项，登记入 SimulationTest/public/suites/platform-basics.json）并更新 TouchSessionTest/UiP006001TouchOwnershipAndPresetTest；通过全量无头 :client:test/:pc:test/:android:testDebugUnitTest、test_public_check.py（31/31）、workspace_layout.py 及独立非作者代码整审 R02 复核 APPROVE（0 Blocking / 0 Advisory）
+
+====
+
+v0.8.40-touch (2026-12-07 23:59)
+  新增: 引入多指触点所有权分配器 TouchPointerOwnership（双指战场池、第 3+ 指隔离、双指松手 180ms 单击抑制及取消/暂停/缩放/热切全量清零）；在 UserSettingsStore 与设置操作页正交落地 TouchControlPreset（现代触控/经典原版）、单指拖动模式与左侧缩放滑条持久化（新装摇杆默认关闭且兼容旧配置）；主菜单新增仅触控生效且未选择时触发一次的双卡预设引导弹窗（桌面与外接键鼠静默跳过）
+  修复: 废除 SandboxInput/HudActionPanel/HudControlGroupBar/InGameHudOverlay/小地图等 6 处触控单指 pointer!=0 硬锁（保留桌面主指针零破坏）并加固摇杆重入保护；清零 BootstrapScreen/MatchLaunchCoordinator/OutGameShellModule/MainMenuScreen 构造期静态 touchControls 残留，全面切至运行时动态 effectiveTouchControls 热同步
+  技术: ReforgeVersion.DISPLAY_VERSION 升至 v0.8.40-touch（Engine/core 与音效资产零改动）；新增 UiP006001TouchOwnershipAndPresetTest（11 项，登记入 platform-basics.json）；通过全量无头 :client:test/:pc:test/:android:testDebugUnitTest、test_public_check.py（31/31）、workspace_layout.py 及独立非作者代码整审复核 APPROVE（0 Blocking）
 
 ====
 

@@ -135,6 +135,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
     private val survivingPlayersScratch = HashSet<String>(16)
     private val newlyEliminatedScratch = ArrayList<Pair<MutablePlayerMatchStats, MatchEliminationReason>>(4)
     private val activeTeamsScratch = LinkedHashSet<String>(8)
+    private val fogGhostAdvanceScratch = FogGhostAdvanceScratch()
     internal var buildingSeatRebuildsCountForTest: Long = 0L
         private set
 
@@ -153,6 +154,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         buildingTerrainSyncedUnitCount = -1
         buildingTerrainSyncedRef = null
         unitVisionCache.clear()
+        fogGhostAdvanceScratch.reset()
         buildingSeatRebuildsCountForTest = 0L
     }
 
@@ -329,7 +331,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             var anyDiff = false
             for (unit in stepRuntime.currentStepState.units.values) {
                 if (!unit.alive || unit.carriedBy != null) continue
-                val radius = unit.definition.fogOfWarSightRange
+                val radius = effectiveFogSightRange(unit)
                 if (radius <= 0) continue
                 val xBits = unit.position.x.toRawBits()
                 val yBits = unit.position.y.toRawBits()
@@ -390,7 +392,15 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                         val id = input.players[pi].playerId
                         nextStores[id] = oldStores.getValue(id).forkUnchanged(stepRuntime.world).store
                     }
-                    return AutomaticKnowledgeCommit(nextStores, prevSnapshots, emptyMap(), prevVisionState)
+                    val nextGhosts = FogBuildingGhostMemory.advance(
+                        previous = state.fogBuildingGhosts,
+                        rules = rules,
+                        input = input,
+                        units = state.units,
+                        views = prevSnapshots,
+                        scratch = fogGhostAdvanceScratch,
+                    )
+                    return AutomaticKnowledgeCommit(nextStores, prevSnapshots, emptyMap(), prevVisionState, fogBuildingGhosts = nextGhosts)
                 } catch (failure: Exception) {
                     nextStores.values.forEach { it.close() }
                     throw failure
@@ -402,7 +412,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         val sourcesById = HashMap<String, QuantizedVisionSource>((expectedCount * 4) / 3 + 4)
         for (unit in stepRuntime.currentStepState.units.values) {
             if (!unit.alive || unit.carriedBy != null) continue
-            val radius = unit.definition.fogOfWarSightRange
+            val radius = effectiveFogSightRange(unit)
             if (radius <= 0) continue
             val xBits = unit.position.x.toRawBits()
             val yBits = unit.position.y.toRawBits()
@@ -479,7 +489,15 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                     val id = player.playerId
                     nextStores[id] = oldStores.getValue(id).forkUnchanged(stepRuntime.world).store
                 }
-                return AutomaticKnowledgeCommit(nextStores, prevSnapshots, emptyMap(), vision.state)
+                val nextGhosts = FogBuildingGhostMemory.advance(
+                    previous = state.fogBuildingGhosts,
+                    rules = rules,
+                    input = input,
+                    units = state.units,
+                    views = prevSnapshots,
+                    scratch = fogGhostAdvanceScratch,
+                )
+                return AutomaticKnowledgeCommit(nextStores, prevSnapshots, emptyMap(), vision.state, fogBuildingGhosts = nextGhosts)
             } catch (failure: Exception) {
                 nextStores.values.forEach { it.close() }
                 throw failure
@@ -571,7 +589,16 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                 }
             }
             val frozenChanged = changedKnowledgePlayers?.let { Collections.unmodifiableSet(it) } ?: emptySet()
-            return AutomaticKnowledgeCommit(nextStores, Collections.unmodifiableMap(resolvedViews), discoveries, vision.state, frozenChanged)
+            val frozenViews = Collections.unmodifiableMap(resolvedViews)
+            val nextGhosts = FogBuildingGhostMemory.advance(
+                previous = state.fogBuildingGhosts,
+                rules = rules,
+                input = input,
+                units = state.units,
+                views = frozenViews,
+                scratch = fogGhostAdvanceScratch,
+            )
+            return AutomaticKnowledgeCommit(nextStores, frozenViews, discoveries, vision.state, frozenChanged, nextGhosts)
         } catch (failure: Exception) {
             nextStores.values.forEach { it.close() }
             throw failure
@@ -583,6 +610,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         stepRuntime.currentStepState.knowledgeStores = next.stores
         stepRuntime.currentStepState.automaticVisionSnapshots = next.views
         stepRuntime.currentStepState.automaticVisionState = next.visionState
+        stepRuntime.currentStepState.fogBuildingGhosts = next.fogBuildingGhosts
         stepRuntime.currentStepState.pendingKnowledgeDiscoveries.clear()
         stepRuntime.currentStepState.pendingKnowledgeDiscoveries.putAll(next.discoveries)
     }
@@ -1296,6 +1324,22 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             val pB = input.players.firstOrNull { it.playerId == playerB } ?: return false
             val tA = pA.teamId?.takeIf { it.isNotBlank() && !it.equals("neutral", ignoreCase = true) } ?: return false
             return tA == pB.teamId
+        }
+
+        /**
+         * Matches original `outpost.ini` (`fogOfWarSightRangeWhileNotBuilt: 15`): incomplete buildings
+         * cannot grant high-range watchtower/radar vision before construction finishes.
+         */
+        internal const val UNDER_CONSTRUCTION_BUILDING_SIGHT_CAP: Int = 15
+
+        internal fun effectiveFogSightRange(unit: MutableUnit): Int {
+            val fullSight = unit.definition.fogOfWarSightRange
+            if (fullSight <= 0) return 0
+            return if (unit.definition.building != null && unit.constructionProgress < 1f) {
+                minOf(fullSight, UNDER_CONSTRUCTION_BUILDING_SIGHT_CAP)
+            } else {
+                fullSight
+            }
         }
 
         internal fun isStandardSurvivalDefinition(def: UnitDefinition): Boolean =

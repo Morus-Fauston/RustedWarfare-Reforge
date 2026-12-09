@@ -17,6 +17,7 @@ internal data class AutomaticKnowledgeCommit(
     val discoveries: Map<String, MutableMap<Pair<Int, Int>, Long>>,
     val visionState: AutomaticVisionState,
     val changedKnowledgePlayers: Set<String> = emptySet(),
+    val fogBuildingGhosts: FogBuildingGhostMemory = FogBuildingGhostMemory.EMPTY,
 )
 
 internal class BuildingCommit(
@@ -101,6 +102,7 @@ internal data class StepState(
     var hasVisibilityMetadataUnits: Boolean = false,
     var blueprintPool: ConstructionBlueprintPool = ConstructionBlueprintPool.EMPTY,
     var destroyedBuildingLog: DestroyedBuildingLog = DestroyedBuildingLog.EMPTY,
+    var fogBuildingGhosts: FogBuildingGhostMemory = FogBuildingGhostMemory.EMPTY,
     var lastScheduledBlueprintRevision: Long = -1L,
     var wreckDeathSteps: MutableMap<String, Long> = linkedMapOf(),
 ) {
@@ -279,6 +281,7 @@ internal data class StepState(
         routeContinuationDiagnostics = null
         blueprintPool = ConstructionBlueprintPool.EMPTY
         destroyedBuildingLog = DestroyedBuildingLog.EMPTY
+        fogBuildingGhosts = FogBuildingGhostMemory.EMPTY
         lastScheduledBlueprintRevision = -1L
         wreckDeathSteps.clear()
         spatialIndex.prepareForRecycle()
@@ -565,6 +568,7 @@ internal data class StepState(
         }
         blueprintPool.validate(input)
         destroyedBuildingLog.validate(input)
+        fogBuildingGhosts.validate(input)
         hasVisibilityMetadataUnits = anyVisMeta
     }
 
@@ -810,6 +814,7 @@ internal class CandidateStep(
             state.knowledgeStores = it.stores
             state.automaticVisionSnapshots = it.views
             state.automaticVisionState = it.visionState
+            state.fogBuildingGhosts = it.fogBuildingGhosts
             state.pendingKnowledgeDiscoveries.putAll(it.discoveries)
         }
         buildings?.let {

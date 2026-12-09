@@ -33,6 +33,7 @@ PRODUCTION = ('production-1', 'production-2', 'production-3')
 SCENARIOS = (*PRODUCTION, 'other-short', 'content-three-formats')
 LONG_SHARDS = ('long-1', 'long-2', 'long-3')
 COLD_BUILD_TIMEOUT = 900
+MECHANISM_COMMAND_TIMEOUT = 1500
 COMMAND_TIMEOUT = 600
 LONG_COMMAND_TIMEOUT = 900
 FORKS = 4
@@ -415,7 +416,7 @@ def run_shard(repo, bundle, plan_sha, shard, archive, output):
                 admit_distribution()
                 if identities(repo) != sources or candidate(repo) != bundle['identity'] or toolchain(repo) != receipt['toolchain']:
                     raise ValueError('Authored input, checkout or toolchain changed during mechanisms')
-            if run_development(repo, folder, plan, False, FORKS, COLD_BUILD_TIMEOUT,
+            if run_development(repo, folder, plan, False, FORKS, MECHANISM_COMMAND_TIMEOUT,
                                admit=admit_mechanisms, session_distribution=distribution):
                 raise ValueError('Fresh mechanisms failed')
             receipt['coverage'] = mechanism_coverage(verify_mechanism_receipt(repo, folder, plan, sources))

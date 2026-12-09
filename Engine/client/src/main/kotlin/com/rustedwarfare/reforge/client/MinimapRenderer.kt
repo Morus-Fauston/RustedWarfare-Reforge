@@ -28,6 +28,7 @@ internal class MinimapRenderer(
     private var minimapPixmap: Pixmap? = null
     private var minimapTexture: Texture? = null
     private var minimapSync: MinimapTextureSync? = null
+    private val strategicCircleScratch = FloatArray(72 * 4)
 
     private val resourcePoolFlags: BooleanArray = run {
         val count = resources.widthTiles * resources.heightTiles
@@ -44,18 +45,27 @@ internal class MinimapRenderer(
     val lastScanCellVisits: Int
         get() = minimapSync?.lastScanCellVisits ?: 0
 
-    fun updateAspect(screenWidth: Int, screenHeight: Int, stageWidth: Float, stageHeight: Float) {
+    fun updateAspect(
+        screenWidth: Int,
+        screenHeight: Int,
+        stageWidth: Float,
+        stageHeight: Float,
+        minimapDock: MinimapDockPosition = MinimapDockPosition.SIDEBAR_TOP,
+        safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
+    ) {
         if (screenWidth <= 0 || screenHeight <= 0 || stageWidth <= 0f || stageHeight <= 0f) return
         val pxPerUnitX = screenWidth.toDouble() / stageWidth.toDouble()
         val pxPerUnitY = screenHeight.toDouble() / stageHeight.toDouble()
-        val sideW = UiTokens.SIDEBAR_WIDTH.coerceAtMost((stageWidth - UiTokens.SCREEN_MARGIN * 2f).coerceAtLeast(160f))
+        val sideW = UiTokens.SIDEBAR_WIDTH.coerceAtMost(
+            (stageWidth - safeInsets.left.coerceAtLeast(0f) - safeInsets.right.coerceAtLeast(0f) - UiTokens.SCREEN_MARGIN * 2f).coerceAtLeast(160f),
+        )
         val wellH = HudSidebarProjection.minimapHeightRef(projection.worldWidth, projection.worldHeight, sideW)
-            .coerceAtMost((stageHeight * 0.45f).coerceAtLeast(80f))
+        val rect = HudOverlayLayoutEngine.computeMinimapRect(stageWidth, stageHeight, sideW, wellH, minimapDock, safeInsets)
         val wellBounds = MapArea(
-            left = (stageWidth - sideW).coerceAtLeast(0f).toDouble(),
-            bottom = (stageHeight - wellH).coerceAtLeast(0f).toDouble(),
-            width = sideW.toDouble(),
-            height = wellH.toDouble(),
+            left = rect.x.toDouble(),
+            bottom = rect.y.toDouble(),
+            width = rect.width.toDouble(),
+            height = rect.height.toDouble(),
         )
         minimapWellArea = wellBounds
         minimap.updateArea(Minimap.fitCentered(wellBounds, projection.worldWidth, projection.worldHeight, pxPerUnitX, pxPerUnitY))
@@ -97,7 +107,19 @@ internal class MinimapRenderer(
         return tex
     }
 
-    fun drawMinimap(shapes: ShapeRenderer, frame: SandboxFrame, batch: SpriteBatch? = null) {
+    fun drawMinimap(
+        shapes: ShapeRenderer,
+        frame: SandboxFrame,
+        batch: SpriteBatch? = null,
+        pulseWorld: com.rustedwarfare.reforge.core.sim.Position? = null,
+        pulseProgress: Float = -1f,
+        holdWorld: com.rustedwarfare.reforge.core.sim.Position? = null,
+        holdProgress: Float = -1f,
+        colorMode: MinimapColorMode = MinimapColorMode.FACTION,
+        viewerPlayerId: String? = null,
+        isAlliedProvider: (String) -> Boolean = { false },
+        strategicProjections: List<MinimapStrategicProjection> = emptyList(),
+    ) {
         val area = minimap.area
         val well = minimapWellArea
         if (batch != null) {
@@ -118,7 +140,13 @@ internal class MinimapRenderer(
             for (i in 0 until units.size) {
                 val unit = units[i]
                 if (!unit.alive || unit.attachment != null) continue
-                val rgb = resources.playerColorRgb(unit.ownerPlayerId)
+                val rgb = resolveUnitDotRgb(
+                    unitOwnerId = unit.ownerPlayerId,
+                    viewerPlayerId = viewerPlayerId,
+                    isAllied = isAlliedProvider(unit.ownerPlayerId),
+                    colorMode = colorMode,
+                    factionRgb = resources.playerColorRgb(unit.ownerPlayerId),
+                )
                 if (rgb != lastRgb) {
                     shapes.setColor(
                         ((rgb ushr 16) and 0xFF) / 255f,
@@ -162,7 +190,13 @@ internal class MinimapRenderer(
                 )
             }
             for (unit in view.units) {
-                val rgb = resources.playerColorRgb(unit.owner)
+                val rgb = resolveUnitDotRgb(
+                    unitOwnerId = unit.owner,
+                    viewerPlayerId = viewerPlayerId,
+                    isAllied = isAlliedProvider(unit.owner),
+                    colorMode = colorMode,
+                    factionRgb = resources.playerColorRgb(unit.owner),
+                )
                 shapes.setColor(
                     ((rgb ushr 16) and 0xFF) / 255f,
                     ((rgb ushr 8) and 0xFF) / 255f,
@@ -174,6 +208,45 @@ internal class MinimapRenderer(
         }
         shapes.end()
         shapes.begin(ShapeRenderer.ShapeType.Line)
+        // Clipped strategic facility range/sight projections inside minimap viewport
+        if (strategicProjections.isNotEmpty() && projection.worldWidth > 0.0 && area.width > 2.0 && area.height > 2.0) {
+            val scaleX = (area.width / projection.worldWidth).toFloat()
+            val minX = area.left.toFloat() + 1f
+            val minY = area.bottom.toFloat() + 1f
+            val maxX = (area.left + area.width).toFloat() - 1f
+            val maxY = (area.bottom + area.height).toFloat() - 1f
+            for (pi in 0 until strategicProjections.size) {
+                val proj = strategicProjections[pi]
+                val cx = minimap.x(proj.center.x)
+                val cy = minimap.y(proj.center.y)
+                val rPx = (proj.radiusWorld * scaleX).toFloat()
+                if (rPx <= 1.5f) continue
+                when (proj.kind) {
+                    SemanticRangeKind.GROUND_GENERAL -> shapes.setColor(0.95f, 0.84f, 0.56f, 0.85f)
+                    SemanticRangeKind.AIR_ONLY -> shapes.setColor(0.30f, 0.82f, 1.00f, 0.85f)
+                    SemanticRangeKind.SEA_ASW_ONLY -> shapes.setColor(0.28f, 0.54f, 0.98f, 0.85f)
+                    SemanticRangeKind.SIGHT_RECON -> shapes.setColor(0.84f, 0.89f, 0.94f, 0.70f)
+                    SemanticRangeKind.REPAIR_SUPPORT -> shapes.setColor(0.42f, 0.88f, 0.96f, 0.80f)
+                }
+                val segs = TacticalRangeClassifier.clippedCircleSegments(
+                    cx = cx,
+                    cy = cy,
+                    radiusPx = rPx,
+                    minX = minX,
+                    minY = minY,
+                    maxX = maxX,
+                    maxY = maxY,
+                    segments = 72,
+                    dashed = proj.dashed,
+                    outCoords = strategicCircleScratch,
+                )
+                var si = 0
+                while (si + 3 < segs.size) {
+                    shapes.line(segs[si], segs[si + 1], segs[si + 2], segs[si + 3])
+                    si += 4
+                }
+            }
+        }
         val bfRight = projection.mapArea.left + (projection.mapArea.width - projection.sidebarRightInset.coerceAtLeast(0.0)).coerceAtLeast(1.0)
         val topLeft = checkNotNull(projection.clippedWorld(projection.mapArea.left, projection.mapArea.bottom + projection.mapArea.height))
         val bottomRight = checkNotNull(projection.clippedWorld(bfRight, projection.mapArea.bottom))
@@ -183,6 +256,20 @@ internal class MinimapRenderer(
         val vy2 = minimap.y(topLeft.y).coerceIn(vy1 + 1f, (area.bottom + area.height).toFloat() - 1f)
         shapes.setColor(0.95f, 0.98f, 0.96f, 1f)
         shapes.rect(vx1, vy1, vx2 - vx1, vy2 - vy1)
+        if (holdWorld != null && holdProgress > 0f) {
+            val hx = minimap.x(holdWorld.x).coerceIn(area.left.toFloat() + 2f, (area.left + area.width).toFloat() - 2f)
+            val hy = minimap.y(holdWorld.y).coerceIn(area.bottom.toFloat() + 2f, (area.bottom + area.height).toFloat() - 2f)
+            val radius = 4f + 8f * holdProgress.coerceIn(0f, 1f)
+            shapes.setColor(0.90f, 0.67f, 0.18f, 1f)
+            shapes.circle(hx, hy, radius, 16)
+        }
+        if (pulseWorld != null && pulseProgress in 0f..1f) {
+            val px = minimap.x(pulseWorld.x).coerceIn(area.left.toFloat() + 2f, (area.left + area.width).toFloat() - 2f)
+            val py = minimap.y(pulseWorld.y).coerceIn(area.bottom.toFloat() + 2f, (area.bottom + area.height).toFloat() - 2f)
+            val radius = 3f + 16f * pulseProgress
+            shapes.setColor(0.86f, 0.35f, 0.13f, (1f - pulseProgress).coerceIn(0f, 1f))
+            shapes.circle(px, py, radius, 20)
+        }
         shapes.end()
     }
 
@@ -195,5 +282,26 @@ internal class MinimapRenderer(
         minimapTexture = null
         minimapSync = null
         return failure
+    }
+
+    companion object {
+        const val FRIEND_FOE_SELF_RGB: Int = 0x2EEA62
+        const val FRIEND_FOE_ALLY_RGB: Int = 0x3A9BFF
+        const val FRIEND_FOE_ENEMY_RGB: Int = 0xF23C3C
+        const val FRIEND_FOE_NEUTRAL_RGB: Int = 0xC8D0D8
+
+        fun resolveUnitDotRgb(
+            unitOwnerId: String,
+            viewerPlayerId: String?,
+            isAllied: Boolean,
+            colorMode: MinimapColorMode,
+            factionRgb: Int,
+        ): Int {
+            if (colorMode == MinimapColorMode.FACTION || viewerPlayerId == null) return factionRgb
+            if (MatchPlayerColors.isNeutralPlayer(unitOwnerId)) return FRIEND_FOE_NEUTRAL_RGB
+            if (unitOwnerId == viewerPlayerId) return FRIEND_FOE_SELF_RGB
+            if (isAllied) return FRIEND_FOE_ALLY_RGB
+            return FRIEND_FOE_ENEMY_RGB
+        }
     }
 }

@@ -173,7 +173,8 @@ internal class UnitSpecialVisualRenderer(private val projection: MapProjection) 
         for (i in 0 until projectiles.size) {
             val projectile = projectiles[i]
             if (projectile.beam != null) continue
-            if (viewportBounds != null && !viewportBounds.containsPoint(projectile.position.x, projectile.position.y, 128.0)) {
+            val cullPad = projectile.height.coerceAtLeast(0.0) + 128.0
+            if (viewportBounds != null && !viewportBounds.containsPoint(projectile.position.x, projectile.position.y, cullPad)) {
                 continue
             }
             val region = resolveProjectileRegion(projectile.appearance.imageKey) ?: continue

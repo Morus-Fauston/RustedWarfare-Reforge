@@ -288,6 +288,7 @@ class PlayerObservation internal constructor(
     private val authorizedTerrain: PlayerAuthorizedTerrainMask? = null,
     constructionBlueprints: List<ConstructionBlueprint> = emptyList(),
     destroyedBuildings: List<DestroyedBuildingRecord> = emptyList(),
+    fogBuildingGhosts: List<FogBuildingGhost> = emptyList(),
 ) {
     val weapons: List<VisibleUnitWeapon> = immutable(weapons)
     val upgradeQueues: List<UpgradeQueueObservation> = immutable(upgradeQueues)
@@ -303,6 +304,9 @@ class PlayerObservation internal constructor(
     val destroyedBuildings: List<DestroyedBuildingRecord> =
         if (destroyedBuildings.isEmpty()) DestroyedBuildingLog.EMPTY_UNMODIFIABLE_RECORDS
         else immutable(destroyedBuildings)
+    val fogBuildingGhosts: List<FogBuildingGhost> =
+        if (fogBuildingGhosts.isEmpty()) FogBuildingGhostMemory.EMPTY_UNMODIFIABLE_GHOSTS
+        else immutable(fogBuildingGhosts)
 
     val mapWidthTiles: Int get() = authorizedTerrain?.widthTiles ?: (knowledge?.width ?: 0)
     val mapHeightTiles: Int get() = authorizedTerrain?.heightTiles ?: (knowledge?.height ?: 0)

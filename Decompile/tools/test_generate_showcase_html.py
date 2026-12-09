@@ -250,6 +250,31 @@ class GenerateShowcaseHtmlTest(unittest.TestCase):
             p_bad.write_bytes(b"not-a-png")
             self.assertIsNone(gsh.read_png_dimensions(p_bad))
 
+    def test_generated_html_inlines_public_svg_favicon_data_uri(self) -> None:
+        import base64
+
+        svg_path = REPO_ROOT / gsh.OFFICIAL_APP_ICON_SVG_REL
+        self.assertTrue(svg_path.is_file(), f"Missing public SVG icon: {svg_path}")
+        expected_svg = svg_path.read_bytes()
+
+        with tempfile.TemporaryDirectory(prefix="reforge-showcase-favicon-") as tmp:
+            out_dir = Path(tmp) / "showcase"
+            receipt = gsh.generate_showcase(
+                repo=REPO_ROOT,
+                output_dir=out_dir,
+                original_assets=None,
+                public_only=True,
+            )
+            self.assertEqual(receipt["status"], "ok")
+            html = (out_dir / "index.html").read_text(encoding="utf-8")
+            m = re.search(
+                r'<link rel="icon" type="image/svg\+xml" href="data:image/svg\+xml;base64,([A-Za-z0-9+/=]+)">',
+                html,
+            )
+            self.assertIsNotNone(m, "Generated Showcase index.html must contain an inline SVG favicon Data URI")
+            decoded = base64.b64decode(m.group(1))
+            self.assertEqual(decoded, expected_svg)
+
 
 if __name__ == "__main__":
     unittest.main()

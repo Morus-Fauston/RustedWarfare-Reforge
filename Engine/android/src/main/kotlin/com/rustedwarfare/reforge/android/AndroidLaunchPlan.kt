@@ -15,6 +15,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.zip.ZipInputStream
 
 /**
  * Installs the staged public default base content pack (`DefaultBaseContentPack`: `reforge:core`)
@@ -24,6 +25,7 @@ import java.security.MessageDigest
 internal object AndroidDefaultBasePackAssets {
     private const val ASSET_ROOT = "default-base-pack"
     private const val MANIFEST_ASSET = "$ASSET_ROOT/asset-manifest.txt"
+    private const val STAMP_FILE = ".installed-manifest.sha256"
 
     fun install(assets: AssetManager, destinationRoot: File): Path =
         installFromStreams(
@@ -37,8 +39,18 @@ internal object AndroidDefaultBasePackAssets {
     ): Path {
         val normDest = destinationRoot.toAbsolutePath().normalize()
         Files.createDirectories(normDest)
+        val manifestBytes = openAsset(MANIFEST_ASSET).use { it.readBytes() }
+        val manifestSha = sha256Hex(manifestBytes)
+        val packDir = normDest.resolve(DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH).normalize()
+        val stampPath = normDest.resolve(STAMP_FILE)
+        if (Files.isRegularFile(stampPath) && Files.isRegularFile(packDir.resolve("pack.json"))) {
+            val savedStamp = runCatching { Files.readAllBytes(stampPath).toString(Charsets.UTF_8).trim() }.getOrNull()
+            if (savedStamp == manifestSha) {
+                return packDir
+            }
+        }
         purgeStaleTempFiles(normDest)
-        val manifestText = openAsset(MANIFEST_ASSET).use { it.readBytes().toString(Charsets.UTF_8) }
+        val manifestText = manifestBytes.toString(Charsets.UTF_8)
         val lines = manifestText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
         require(lines.isNotEmpty()) { "Empty $MANIFEST_ASSET" }
         for (line in lines) {
@@ -59,26 +71,102 @@ internal object AndroidDefaultBasePackAssets {
                 "Default base pack asset integrity mismatch: $relPath"
             }
             Files.createDirectories(target.parent)
-            val tmp = target.parent.resolve("${target.fileName}.tmp-${System.nanoTime()}")
-            Files.write(tmp, raw)
-            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+            if (Files.exists(target)) {
+                val tmp = target.parent.resolve("${target.fileName}.tmp-${System.nanoTime()}")
+                Files.write(tmp, raw)
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+            } else {
+                Files.write(target, raw)
+            }
         }
-        return normDest.resolve(DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH).normalize()
+        Files.write(stampPath, (manifestSha + "\n").toByteArray(Charsets.UTF_8))
+        return packDir
     }
 
     private fun purgeStaleTempFiles(root: Path) {
         if (!Files.isDirectory(root)) return
         runCatching {
             Files.walk(root).use { stream ->
-                stream.filter { p ->
+                val stale = stream.filter { p ->
                     Files.isRegularFile(p) && p.fileName?.toString()?.contains(".tmp-") == true
-                }.toList().forEach { Files.deleteIfExists(it) }
+                }.collect(java.util.stream.Collectors.toList())
+                stale.forEach { Files.deleteIfExists(it) }
             }
         }
     }
 
     private fun sha256Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+}
+
+/**
+ * Optional local-only bundled original visual & map pack installer.
+ * Default public APKs do not package `bundled-original-visuals.zip` and this returns `null` immediately.
+ * Uses a single sequential ZIP stream on first install and an O(1) SHA-256 stamp on subsequent starts.
+ */
+internal object AndroidBundledOriginalVisualsAssets {
+    private const val ZIP_ASSET = "bundled-original-visuals.zip"
+    private const val SHA_ASSET = "bundled-original-visuals.sha256"
+    private const val STAMP_FILE = ".installed-bundle.sha256"
+
+    fun installIfPresent(assets: AssetManager, destinationRoot: File): Path? =
+        installFromStreamsIfPresent(
+            destinationRoot = destinationRoot.toPath(),
+            openAsset = { assetPath ->
+                try {
+                    assets.open(assetPath)
+                } catch (_: java.io.FileNotFoundException) {
+                    null
+                }
+            },
+        )
+
+    internal fun installFromStreamsIfPresent(
+        destinationRoot: Path,
+        openAsset: (String) -> InputStream?,
+    ): Path? {
+        val shaStream = openAsset(SHA_ASSET) ?: return null
+        val expectedSha = shaStream.use { it.readBytes().toString(Charsets.UTF_8).trim() }
+        if (expectedSha.isEmpty()) return null
+        val normDest = destinationRoot.toAbsolutePath().normalize()
+        val stampPath = normDest.resolve(STAMP_FILE)
+        if (Files.isRegularFile(stampPath) && Files.isRegularFile(normDest.resolve("manifest.json"))) {
+            val savedStamp = runCatching { Files.readAllBytes(stampPath).toString(Charsets.UTF_8).trim() }.getOrNull()
+            if (savedStamp == expectedSha) {
+                return normDest
+            }
+        }
+        val zipStream = openAsset(ZIP_ASSET) ?: return null
+        Files.createDirectories(normDest)
+        val buffer = ByteArray(65_536)
+        ZipInputStream(zipStream.buffered(65_536)).use { zis ->
+            while (true) {
+                val entry = zis.nextEntry ?: break
+                if (entry.isDirectory) {
+                    zis.closeEntry()
+                    continue
+                }
+                val relPath = entry.name.replace('\\', '/')
+                require(!relPath.contains("..") && !relPath.startsWith("/")) { "Illegal bundled original path: $relPath" }
+                val target = normDest.resolve(relPath).normalize()
+                require(target.startsWith(normDest)) { "Escaped bundled original destination path: $target" }
+                Files.createDirectories(target.parent)
+                Files.newOutputStream(target).buffered(65_536).use { out ->
+                    while (true) {
+                        val read = zis.read(buffer)
+                        if (read <= 0) break
+                        out.write(buffer, 0, read)
+                    }
+                }
+                zis.closeEntry()
+            }
+        }
+        require(Files.isRegularFile(normDest.resolve("manifest.json"))) {
+            "Bundled original visuals archive missing manifest.json"
+        }
+        Files.write(stampPath, (expectedSha + "\n").toByteArray(Charsets.UTF_8))
+        return normDest
+    }
 }
 
 /**
@@ -171,6 +259,7 @@ internal object AndroidLaunchPlan {
         flushEachObservationExtra: Boolean = false,
         openSetupExtra: Boolean = false,
         useLegacySandboxRootExtra: Boolean = false,
+        bundledOriginalVisualsRoot: Path? = null,
     ): ResolvedAndroidLaunch {
         val normFiles = filesDir.toAbsolutePath().normalize()
         val normCache = cacheDir.toAbsolutePath().normalize()
@@ -191,6 +280,7 @@ internal object AndroidLaunchPlan {
         val visualSettings = AndroidVisualAssetSettings(
             userSettingsStore = userSettingsStore,
             cacheRoot = normCache.resolve("visual-assets"),
+            bundledOriginalVisualsRoot = bundledOriginalVisualsRoot,
         )
         val normBasePack = packagedBasePackRoot.toAbsolutePath().normalize()
         val normLegacy = legacySandboxRoot.toAbsolutePath().normalize()

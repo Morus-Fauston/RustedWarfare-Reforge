@@ -329,7 +329,7 @@ internal class PackSettingsController(
         val vs = visualState ?: return
         vs.cancelPreviewIfRunning()
         if (!vs.busy) {
-            runCatching { vs.importImagePack(Path.of(rawPath)) }
+            runCatching { vs.importImagePack(Paths.get(rawPath)) }
                 .onFailure { vs.reportImportError(it.message ?: it.toString()) }
         }
     }
@@ -339,8 +339,8 @@ internal class PackSettingsController(
         vs.cancelPreviewIfRunning()
         if (!vs.busy) {
             runCatching {
-                if (vs.supportsOriginalResourceExtraction) vs.extractOriginalResources(Path.of(rawPath))
-                else vs.extractOriginalImages(Path.of(rawPath))
+                if (vs.supportsOriginalResourceExtraction) vs.extractOriginalResources(Paths.get(rawPath))
+                else vs.extractOriginalImages(Paths.get(rawPath))
             }.onFailure { vs.reportImportError(it.message ?: it.toString()) }
         }
     }
@@ -348,7 +348,7 @@ internal class PackSettingsController(
     fun importContentPackPath(rawPath: String) {
         if (!packState.busy) {
             runCatching {
-                val p = Path.of(rawPath).toAbsolutePath().normalize()
+                val p = Paths.get(rawPath).toAbsolutePath().normalize()
                 pendingAutoEnableContentPackId = "*"
                 packState.edit(p)
                 packState.checkPackage()
@@ -538,7 +538,7 @@ internal class PackSettingsController(
             return
         }
         val resolvedRoot = packState.packages.firstOrNull { it.id == topId }?.root
-            ?: eff.knownContentPackPaths[topId]?.let { runCatching { Path.of(it) }.getOrNull() }?.takeIf { Files.exists(it) }
+            ?: eff.knownContentPackPaths[topId]?.let { runCatching { Paths.get(it) }.getOrNull() }?.takeIf { Files.exists(it) }
             ?: (if (topId == "phase-six-a.json") resolveSixAPackRoot() else null)
             ?: return
         val normRoot = resolvedRoot.toAbsolutePath().normalize()
@@ -583,13 +583,13 @@ internal class PackSettingsController(
 
         internal fun discoverLocalSteamRustedWarfareDir(): Path? {
             System.getProperty("reforge.original.dir")?.trim()?.takeIf { it.isNotEmpty() }?.let { prop ->
-                val p = runCatching { Path.of(prop).toAbsolutePath().normalize() }.getOrNull()
+                val p = runCatching { Paths.get(prop).toAbsolutePath().normalize() }.getOrNull()
                 if (p != null && Files.isDirectory(p.resolve("assets/maps/skirmish"))) return p
             }
             val candidateRoots = LinkedHashSet<Path>()
             for (envName in listOf("ProgramFiles(x86)", "ProgramFiles")) {
                 System.getenv(envName)?.let { base ->
-                    runCatching { Path.of(base, "Steam") }.getOrNull()?.let { candidateRoots.add(it) }
+                    runCatching { Paths.get(base, "Steam") }.getOrNull()?.let { candidateRoots.add(it) }
                 }
             }
             for (drive in java.io.File.listRoots().orEmpty()) {
@@ -604,10 +604,10 @@ internal class PackSettingsController(
                 libraryDirs.add(steamRoot)
                 val vdf = steamRoot.resolve("steamapps/libraryfolders.vdf")
                 if (Files.isRegularFile(vdf)) {
-                    val text = runCatching { Files.readString(vdf) }.getOrNull().orEmpty()
+                    val text = runCatching { readUtf8Text(vdf) }.getOrNull().orEmpty()
                     for (m in vdfPathRegex.findAll(text)) {
                         val rawLib = m.groupValues[1].replace("\\\\", "\\")
-                        runCatching { Path.of(rawLib).toAbsolutePath().normalize() }.getOrNull()?.let { libraryDirs.add(it) }
+                        runCatching { Paths.get(rawLib).toAbsolutePath().normalize() }.getOrNull()?.let { libraryDirs.add(it) }
                     }
                 }
             }

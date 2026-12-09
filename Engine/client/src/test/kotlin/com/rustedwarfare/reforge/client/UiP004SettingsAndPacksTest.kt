@@ -225,6 +225,8 @@ class UiP004SettingsAndPacksTest {
 
         // 4. Controls -> joystick, edge scroll, pan & zoom sensitivities
         screen.selectCategory(SettingsCategory.CONTROLS)
+        screen.touchJoystickSegmented.select(true)
+        assertTrue(UserSettingsStore(settingsFile).effective.touchCameraJoystick)
         screen.touchJoystickSegmented.select(false)
         screen.edgeScrollSegmented.select(false)
         screen.panSensitivitySlider.setValueAndNotify(1.50f)
@@ -452,7 +454,14 @@ class UiP004SettingsAndPacksTest {
             Paths.get("Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client"),
         ).first { Files.isDirectory(it) }
 
-        val targetFiles = listOf("SettingsScreen.kt", "DualColumnPackManagerView.kt", "UiScaleConfirmModal.kt", "ResourcePackOptionsModal.kt")
+        val targetFiles = listOf(
+            "SettingsScreen.kt",
+            "SettingsScreenWidgets.kt",
+            "SettingsCategorySectionControls.kt",
+            "DualColumnPackManagerView.kt",
+            "UiScaleConfirmModal.kt",
+            "ResourcePackOptionsModal.kt",
+        )
         val hexColorRegex = Regex("""Color\.valueOf\(|#[0-9A-Fa-f]{6,8}|0x[0-9A-Fa-f]{6,8}""")
         val colorCtorRegex = Regex("""\bColor\s*\(""")
         val defaultThemeRegex = Regex("""\bUiTheme\.DEFAULT\b""")
@@ -465,5 +474,50 @@ class UiP004SettingsAndPacksTest {
             assertFalse(defaultThemeRegex.containsMatchIn(content), "Forbidden UiTheme.DEFAULT reference in $name")
             assertFalse(awtRegex.containsMatchIn(content), "Forbidden java.awt/javax.swing import in $name")
         }
+    }
+
+    @Test
+    fun `OfficialPackBadgeRasterizer renders distinct S1 emblems for reforge base and reforge core`() {
+        val baseBuf = OfficialPackBadgeRasterizer.renderToRgbaBuffer(88, PackIconBadgeStyle.BASE_RESOURCE)
+        val coreBuf = OfficialPackBadgeRasterizer.renderToRgbaBuffer(88, PackIconBadgeStyle.BASE_CONTENT)
+        assertEquals(88 * 88, baseBuf.size)
+        assertEquals(88 * 88, coreBuf.size)
+
+        fun countMatching(buf: IntArray, predicate: (r: Int, g: Int, b: Int) -> Boolean): Int {
+            var hits = 0
+            for (rgba in buf) {
+                val r = (rgba ushr 24) and 0xFF
+                val g = (rgba ushr 16) and 0xFF
+                val b = (rgba ushr 8) and 0xFF
+                val a = rgba and 0xFF
+                assertEquals(255, a, "Official pack badges must remain fully opaque")
+                if (predicate(r, g, b)) hits++
+            }
+            return hits
+        }
+
+        // Both badges must carry bold construction bone-white oblique R pixels
+        val baseBone = countMatching(baseBuf) { r, g, b -> r > 220 && g > 215 && b > 200 }
+        val coreBone = countMatching(coreBuf) { r, g, b -> r > 220 && g > 215 && b > 200 }
+        assertTrue(baseBone > 1000, "reforge:base badge missing oblique bone R pixels: $baseBone")
+        assertEquals(baseBone, coreBone, "reforge:base and reforge:core must share identical S1 oblique R geometry")
+
+        // reforge:base has NASA-Punk tri-color stripe (vermilion top + amber mid + steel-blue bottom)
+        val baseRed = countMatching(baseBuf) { r, g, b -> r > 180 && g in 45..95 && b < 65 }
+        val baseAmber = countMatching(baseBuf) { r, g, b -> r > 190 && g in 140..190 && b < 75 }
+        val baseBlue = countMatching(baseBuf) { r, g, b -> r in 55..100 && g in 95..145 && b > 125 }
+        assertTrue(baseRed > 40, "reforge:base missing vermilion stripe segment: $baseRed")
+        assertTrue(baseAmber > 40, "reforge:base missing amber stripe segment: $baseAmber")
+        assertTrue(baseBlue > 40, "reforge:base missing steel-blue stripe segment: $baseBlue")
+
+        // reforge:core replaces tri-color stripe with pure engineering amber and adds blueprint survey grid
+        val coreRed = countMatching(coreBuf) { r, g, b -> r > 180 && g in 45..95 && b < 65 }
+        val coreAmber = countMatching(coreBuf) { r, g, b -> r > 190 && g in 140..190 && b < 75 }
+        val coreBlue = countMatching(coreBuf) { r, g, b -> r in 55..100 && g in 95..145 && b > 125 }
+        val coreGrid = countMatching(coreBuf) { r, g, b -> r in 34..50 && g in 48..66 && b in 64..82 }
+        assertEquals(0, coreRed, "reforge:core must not contain vermilion stripe pixels")
+        assertEquals(0, coreBlue, "reforge:core must not contain steel-blue stripe pixels")
+        assertTrue(coreAmber > baseAmber * 2, "reforge:core full-height amber stripe should have >2x amber pixels vs base ($coreAmber vs $baseAmber)")
+        assertTrue(coreGrid > 200, "reforge:core missing blueprint survey-grid chassis pixels: $coreGrid")
     }
 }
