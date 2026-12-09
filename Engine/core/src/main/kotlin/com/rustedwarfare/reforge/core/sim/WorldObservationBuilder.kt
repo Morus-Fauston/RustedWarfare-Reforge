@@ -368,6 +368,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             matchOutcome = matchOutcome,
             ownBlueprints = state.blueprintPool.forOwner(playerId),
             ownDestroyed = state.destroyedBuildingLog.forOwner(playerId),
+            rememberedBuildings = state.fogBuildingGhosts.forViewer(playerId),
         )
     }
 
@@ -466,8 +467,10 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         val actionRevision = context.playerActionRevisions[playerId] ?: 0L
         val blueprintPool = context.currentStepState.blueprintPool
         val destroyedLog = context.currentStepState.destroyedBuildingLog
+        val fogGhosts = context.currentStepState.fogBuildingGhosts
         val blueprintRevision = blueprintPool.revision
         val destroyedBuildingRevision = destroyedLog.revision
+        val fogBuildingGhostRevision = fogGhosts.revision
         val existingProjector = playerObservationProjectors[playerId]
         if (existingProjector != null) {
             existingProjector.cachedIfUnchanged(
@@ -481,6 +484,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 actionRevision = actionRevision,
                 blueprintRevision = blueprintRevision,
                 destroyedBuildingRevision = destroyedBuildingRevision,
+                fogBuildingGhostRevision = fogBuildingGhostRevision,
             )?.let { return it }
         }
         val projector = existingProjector ?: PlayerObservationProjector(world, input, playerId).also {
@@ -508,6 +512,8 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             ownBlueprints = blueprintPool.forOwner(playerId),
             destroyedBuildingRevision = destroyedBuildingRevision,
             ownDestroyedBuildings = destroyedLog.forOwner(playerId),
+            fogBuildingGhostRevision = fogBuildingGhostRevision,
+            rememberedBuildings = fogGhosts.forViewer(playerId),
         )
         return projector.observe(frame)
     }

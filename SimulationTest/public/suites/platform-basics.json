@@ -96,7 +96,12 @@
       "com.rustedwarfare.reforge.client.UiP006003TwoStageAndLinePlacementTest",
       "com.rustedwarfare.reforge.client.UiP006004PreviewCardAndMdtBlueprintTouchTest",
       "com.rustedwarfare.reforge.client.UiP006005GroupsMinimapScrollBackAndTokensTest",
-      "com.rustedwarfare.reforge.client.UiThemeAndOverlayTest"
+      "com.rustedwarfare.reforge.client.UiThemeAndOverlayTest",
+      "com.rustedwarfare.reforge.client.ClientMonolithLineCountGuardTest",
+      "com.rustedwarfare.reforge.client.UiP008005FogBeamAndGhostClientTest",
+      "com.rustedwarfare.reforge.client.UiP008006RangeMinimapAlertAndPreviewTest",
+      "com.rustedwarfare.reforge.client.UiP008007StorefrontAndVersionSyncGuardTest",
+      "com.rustedwarfare.reforge.client.UiP008008NuclearMissileVisualTest"
     ],
     "pc": [
       "com.rustedwarfare.reforge.pc.VisualAssetPreparationTest",

@@ -1,0 +1,19 @@
+RustedWarfare-Reforge
+Copyright 2026 Fauston Morus
+
+This project includes original RTS engine, client, and tooling software
+developed by Fauston Morus and licensed under the Apache License, Version 2.0
+(see the LICENSE file in the repository root).
+
+Independent Implementation & Non-Affiliation Notice:
+RustedWarfare-Reforge is an independent clean-room reimplementation. It is not
+affiliated with, endorsed by, or derived from Corroding Games or the original
+Rusted Warfare runtime. Optional user-supplied original game assets are not
+included in this repository and are excluded from this repository's license
+and distribution scope.
+
+Third-Party Components & Public-Domain Audio:
+Third-party open-source dependencies and bundled fonts retain their respective
+licenses as documented in the packaged third-party notice files. Built-in sound
+effects use verified CC0 1.0 Universal source samples and self-owned DSP
+synthesis as documented in Engine/client/src/main/resources/sounds/THIRD_PARTY_AUDIO.md.

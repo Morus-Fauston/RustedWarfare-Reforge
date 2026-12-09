@@ -149,113 +149,58 @@ internal class InGameHudOverlay(
         return actor === scrimActor && snap.simPaused && !snap.menuOpen
     }
 
-    private val btnMenu = HitActor(onClick = { callbacks.onToggleMenu() })
-    private val btnPause = HitActor(onClick = { callbacks.onTogglePause() })
-    private val btnRate1 = HitActor(onClick = { callbacks.onSelectRate(OfflineRate.NORMAL) })
-    private val btnRate2 = HitActor(onClick = { callbacks.onSelectRate(OfflineRate.DOUBLE) })
-    private val btnRate4 = HitActor(onClick = { callbacks.onSelectRate(OfflineRate.QUADRUPLE) })
-    private val btnRate8 = HitActor(onClick = { callbacks.onSelectRate(OfflineRate.OCTUPLE) })
-    private val btnDebug = HitActor(onClick = { callbacks.onToggleDebug() })
-    private val btnConsole = HitActor(onClick = { callbacks.onToggleConsole() })
-    private val btnIdleBuilders = HitActor(onClick = { callbacks.onSelectIdleBuilder() })
-    private val btnTouchAllCombat = HitActor(onClick = { callbacks.onSelectAllCombatUnits() })
-    private val btnTouchFocusBase = HitActor(onClick = { callbacks.onFocusBase() })
-    private val btnTouchClearSelection = HitActor(onClick = { callbacks.onClearSelection() })
-    private val btnGlobalBuild = HitActor(onClick = { callbacks.onToggleGlobalBuildPanel() })
+    private val btnMenu = HudHitActor(onClick = { callbacks.onToggleMenu() })
+    private val btnPause = HudHitActor(onClick = { callbacks.onTogglePause() })
+    private val btnRate1 = HudHitActor(onClick = { callbacks.onSelectRate(OfflineRate.NORMAL) })
+    private val btnRate2 = HudHitActor(onClick = { callbacks.onSelectRate(OfflineRate.DOUBLE) })
+    private val btnRate4 = HudHitActor(onClick = { callbacks.onSelectRate(OfflineRate.QUADRUPLE) })
+    private val btnRate8 = HudHitActor(onClick = { callbacks.onSelectRate(OfflineRate.OCTUPLE) })
+    private val btnDebug = HudHitActor(onClick = { callbacks.onToggleDebug() })
+    private val btnConsole = HudHitActor(onClick = { callbacks.onToggleConsole() })
+    private val btnIdleBuilders = HudHitActor(onClick = { callbacks.onSelectIdleBuilder() })
+    private val btnTouchAllCombat = HudHitActor(onClick = { callbacks.onSelectAllCombatUnits() })
+    private val btnTouchFocusBase = HudHitActor(onClick = { callbacks.onFocusBase() })
+    private val btnTouchClearSelection = HudHitActor(onClick = { callbacks.onClearSelection() })
+    private val btnGlobalBuild = HudHitActor(onClick = { callbacks.onToggleGlobalBuildPanel() })
 
-    private var spectatorScoreboardCollapsed: Boolean = false
-    private val spectatorPerspectiveBarRect = Rectangle()
-    private val spectatorScoreboardRect = Rectangle()
-    private var spectatorBarScrollX: Float = 0f
-    private var spectatorBarContentW: Float = 0f
-    private val spectatorBarMaxScrollX: Float
-        get() = (spectatorBarContentW - spectatorPerspectiveBarRect.width).coerceAtLeast(0f)
-
-    internal val spectatorBarScrollXForTest: Float get() = spectatorBarScrollX
-    internal val spectatorBarMaxScrollXForTest: Float get() = spectatorBarMaxScrollX
-    internal val spectatorPerspectiveBarRectForTest: Rectangle get() = Rectangle(spectatorPerspectiveBarRect)
-
-    private fun handleSpectatorSwipeDelta(deltaStageX: Float) {
-        val maxS = spectatorBarMaxScrollX
-        if (maxS <= 0.5f) return
-        spectatorBarScrollX = (spectatorBarScrollX - deltaStageX).coerceIn(0f, maxS)
-        positionSpectatorPerspectiveButtons()
-    }
-
-    private val spectatorPerspectiveGroup = object : Group() {
-        init {
-            isTransform = false
-            touchable = Touchable.childrenOnly
-        }
-        override fun hit(x: Float, y: Float, touchable: Boolean): Actor? {
-            if (touchable && this.touchable == Touchable.disabled) return null
-            if (!isVisible) return null
-            if (spectatorPerspectiveBarRect.width <= 0f || spectatorPerspectiveBarRect.height <= 0f) return null
-            if (!spectatorPerspectiveBarRect.contains(x, y)) return null
-            return super.hit(x, y, touchable)
-        }
-    }
-
-    private val btnSpectatorAll = HitActor(
-        onClick = { callbacks.onSelectSpectatorPerspective(null) },
-        onTouchHorizontalSwipe = { dx -> if (touchControlsProvider()) handleSpectatorSwipeDelta(dx) },
-        canTouchHorizontalSwipe = { touchControlsProvider() && spectatorBarMaxScrollX > 0.5f },
+    private val spectatorChrome = HudSpectatorChromeController(
+        callbacks = callbacks,
+        touchControlsProvider = touchControlsProvider,
+        snapshotProvider = { snapshot },
+        bodyFontProvider = ::bodyFont,
+        measureCellWidth = ::measureSystemCellWidth,
+        onRelayoutRequested = ::relayoutSpectatorChrome,
     )
-    private val btnSpectatorSeats = List(MatchSeatConfig.MAX_SEATS) { idx ->
-        HitActor(
-            onClick = {
-                snapshot?.spectatorSeats?.getOrNull(idx)?.let { seat ->
-                    callbacks.onSelectSpectatorPerspective(seat.playerId)
-                }
-            },
-            onTouchHorizontalSwipe = { dx -> if (touchControlsProvider()) handleSpectatorSwipeDelta(dx) },
-            canTouchHorizontalSwipe = { touchControlsProvider() && spectatorBarMaxScrollX > 0.5f },
-        )
-    }
-    private val btnScoreboardToggle = HitActor(onClick = {
-        spectatorScoreboardCollapsed = !spectatorScoreboardCollapsed
-        relayoutSpectatorChrome()
-    })
-    private val btnScoreboardRows = List(MatchSeatConfig.MAX_SEATS) { idx ->
-        HitActor(onClick = {
-            snapshot?.spectatorSeats?.getOrNull(idx)?.let { seat ->
-                callbacks.onSelectSpectatorPerspective(seat.playerId)
-            }
-        })
-    }
+
+    internal val spectatorBarScrollXForTest: Float get() = spectatorChrome.barScrollX
+    internal val spectatorBarMaxScrollXForTest: Float get() = spectatorChrome.barMaxScrollX
+    internal val spectatorPerspectiveBarRectForTest: Rectangle get() = Rectangle(spectatorChrome.perspectiveBarRect)
 
     internal val spectatorScoreboardBottomY: Float?
-        get() = if (spectatorScoreboardRect.height > 0f && snapshot?.isAllAiSpectator == true) {
-            spectatorScoreboardRect.y
-        } else {
-            null
-        }
+        get() = spectatorChrome.scoreboardBottomY(snapshot)
 
     internal var isSpectatorScoreboardCollapsed: Boolean
-        get() = spectatorScoreboardCollapsed
+        get() = spectatorChrome.scoreboardCollapsed
         set(value) {
-            if (spectatorScoreboardCollapsed != value) {
-                spectatorScoreboardCollapsed = value
-                relayoutSpectatorChrome()
-            }
+            spectatorChrome.setScoreboardCollapsed(value)
         }
 
-    private val btnMenuResume = HitActor(onClick = { callbacks.onMenuResume() })
-    private val btnMenuRestart = HitActor(onClick = { callbacks.onMenuRestart() })
-    private val btnMenuSurrender = HitActor(onClick = { callbacks.onMenuSurrender() })
-    private val btnMenuBack = HitActor(onClick = { callbacks.onMenuBackToStart() })
-    private val btnMenuSettings = HitActor(onClick = { callbacks.onMenuSettings() })
-    private val btnPauseResume = HitActor(onClick = { callbacks.onTogglePause() })
+    private val btnMenuResume = HudHitActor(onClick = { callbacks.onMenuResume() })
+    private val btnMenuRestart = HudHitActor(onClick = { callbacks.onMenuRestart() })
+    private val btnMenuSurrender = HudHitActor(onClick = { callbacks.onMenuSurrender() })
+    private val btnMenuBack = HudHitActor(onClick = { callbacks.onMenuBackToStart() })
+    private val btnMenuSettings = HudHitActor(onClick = { callbacks.onMenuSettings() })
+    private val btnPauseResume = HudHitActor(onClick = { callbacks.onTogglePause() })
 
     private var lastTypeChipClickTypeId: String? = null
     private var lastTypeChipClickMs: Long = -1L
 
     private val typeChipActors = List(HudSidebarProjection.MAX_TYPE_CHIPS) { idx ->
-        TypeChipActor(
+        HudTypeChipActor(
             touchControlsProvider = touchControlsProvider,
             modifierKeyPressed = modifierKeyPressed,
             onLeftClick = { ctrlDown, shiftDown ->
-                val chip = snapshot?.typeChips?.chips?.getOrNull(idx) ?: return@TypeChipActor
+                val chip = snapshot?.typeChips?.chips?.getOrNull(idx) ?: return@HudTypeChipActor
                 when {
                     ctrlDown -> {
                         lastTypeChipClickTypeId = null
@@ -285,7 +230,7 @@ internal class InGameHudOverlay(
                 }
             },
             onRightClickOrLongPress = {
-                val chip = snapshot?.typeChips?.chips?.getOrNull(idx) ?: return@TypeChipActor
+                val chip = snapshot?.typeChips?.chips?.getOrNull(idx) ?: return@HudTypeChipActor
                 lastTypeChipClickTypeId = null
                 lastTypeChipClickMs = -1L
                 callbacks.onRemoveSelectedType(chip.typeId)
@@ -293,10 +238,10 @@ internal class InGameHudOverlay(
         )
     }
     private val queueSlotActors = List(5) { idx ->
-        HitActor(
+        HudHitActor(
             onClick = {
-                val queue = snapshot?.queueSection ?: return@HitActor
-                val slot = queue.slots.getOrNull(idx) ?: return@HitActor
+                val queue = snapshot?.queueSection ?: return@HudHitActor
+                val slot = queue.slots.getOrNull(idx) ?: return@HudHitActor
                 if (slot.typeId != null) {
                     callbacks.onCancelQueueSlot(queue.kind, slot, idx)
                 }
@@ -347,11 +292,7 @@ internal class InGameHudOverlay(
         addActor(btnTouchFocusBase)
         addActor(btnTouchClearSelection)
         addActor(btnGlobalBuild)
-        spectatorPerspectiveGroup.addActor(btnSpectatorAll)
-        btnSpectatorSeats.forEach(spectatorPerspectiveGroup::addActor)
-        addActor(spectatorPerspectiveGroup)
-        addActor(btnScoreboardToggle)
-        btnScoreboardRows.forEach(::addActor)
+        spectatorChrome.attachTo(this)
         addActor(btnMenuResume)
         addActor(btnMenuRestart)
         addActor(btnMenuSurrender)
@@ -634,127 +575,11 @@ internal class InGameHudOverlay(
     }
 
     private fun relayoutSpectatorChrome() {
-        val snap = snapshot
-        if (snap == null || !snap.isAllAiSpectator || snap.menuOpen || snap.simPaused) {
-            spectatorPerspectiveBarRect.set(0f, 0f, 0f, 0f)
-            spectatorScoreboardRect.set(0f, 0f, 0f, 0f)
-            spectatorBarScrollX = 0f
-            spectatorBarContentW = 0f
-            btnSpectatorAll.disable()
-            btnSpectatorSeats.forEach { it.disable() }
-            btnScoreboardToggle.disable()
-            btnScoreboardRows.forEach { it.disable() }
-            return
-        }
-        val touchMode = touchControlsProvider()
-        val sysRect = layout.systemBarRect
-        val sysY = sysRect.y
-        val barH = sysRect.height
-        val maxRight = (layout.sidebarLeft - 8f).coerceAtLeast(sysRect.x + sysRect.width + 48f)
-        val startX = sysRect.x + sysRect.width + 8f
-        val availBarW = (maxRight - startX).coerceAtLeast(0f)
-        val allLabel = if (touchMode) {
-            UiStrings.get("spectator.allMap", snap.language)
-        } else {
-            "${UiStrings.get("spectator.allMap", snap.language)} (`)"
-        }
-        val wAll = measureSystemCellWidth(allLabel, bodyFont())
-        val seats = snap.spectatorSeats
-        if (touchMode && availBarW >= wAll) {
-            var totalW = wAll
-            for (i in seats.indices) {
-                val seat = seats[i]
-                totalW += if (seat.slotNumber >= 10) 42f else 38f
-            }
-            spectatorBarContentW = totalW
-            spectatorPerspectiveBarRect.set(startX, sysY, minOf(totalW, availBarW), barH)
-            spectatorBarScrollX = spectatorBarScrollX.coerceIn(0f, spectatorBarMaxScrollX)
-            positionSpectatorPerspectiveButtons()
-        } else if (!touchMode && startX + wAll <= maxRight) {
-            spectatorBarScrollX = 0f
-            var px = startX
-            btnSpectatorAll.setActiveBounds(px, sysY, wAll, barH)
-            px += wAll
-            for (i in btnSpectatorSeats.indices) {
-                val seat = seats.getOrNull(i)
-                if (seat != null) {
-                    val cellW = if (seat.slotNumber >= 10) 34f else 28f
-                    if (px + cellW <= maxRight) {
-                        btnSpectatorSeats[i].setActiveBounds(px, sysY, cellW, barH)
-                        px += cellW
-                    } else {
-                        btnSpectatorSeats[i].disable()
-                    }
-                } else {
-                    btnSpectatorSeats[i].disable()
-                }
-            }
-            spectatorBarContentW = px - startX
-            spectatorPerspectiveBarRect.set(startX, sysY, px - startX, barH)
-        } else {
-            spectatorPerspectiveBarRect.set(0f, 0f, 0f, 0f)
-            spectatorBarScrollX = 0f
-            spectatorBarContentW = 0f
-            btnSpectatorAll.disable()
-            btnSpectatorSeats.forEach { it.disable() }
-        }
-
-        // Collapsible economy & forces comparison panel below the top-left system bar
-        val panelX = sysRect.x
-        val panelW = 292f.coerceAtMost((layout.sidebarLeft - panelX - UiTokens.SCREEN_MARGIN).coerceAtLeast(220f))
-        val headerH = if (touchMode) UiTokens.SPECTATOR_HEADER_H_TOUCH else UiTokens.SPECTATOR_HEADER_H_PC
-        val rowH = if (touchMode) UiTokens.SPECTATOR_ROW_H_TOUCH else UiTokens.SPECTATOR_ROW_H_PC
-        val bodyRows = if (spectatorScoreboardCollapsed) 0 else seats.size.coerceAtMost(btnScoreboardRows.size)
-        val panelH = headerH + bodyRows * rowH + if (bodyRows > 0) 2f else 0f
-        val dbgBottom = if (debugActive) debugLeftColumnBottomY else null
-        val panelTop = if (dbgBottom != null) minOf(sysY - 6f, dbgBottom - 6f) else (sysY - 6f)
-        val panelY = (panelTop - panelH).coerceAtLeast(activeSafeInsets.bottom.coerceAtLeast(0f) + UiTokens.SCREEN_MARGIN)
-        spectatorScoreboardRect.set(panelX, panelY, panelW, panelH)
-        btnScoreboardToggle.setActiveBounds(panelX, panelY + panelH - headerH, panelW, headerH)
-        for (i in btnScoreboardRows.indices) {
-            if (!spectatorScoreboardCollapsed && i < bodyRows) {
-                val ry = panelY + panelH - headerH - (i + 1) * rowH
-                btnScoreboardRows[i].setActiveBounds(panelX, ry, panelW, rowH)
-            } else {
-                btnScoreboardRows[i].disable()
-            }
-        }
-    }
-
-    private fun positionSpectatorPerspectiveButtons() {
-        val snap = snapshot ?: return
-        if (!touchControlsProvider() || spectatorPerspectiveBarRect.width <= 0f) return
-        val startX = spectatorPerspectiveBarRect.x
-        val viewRight = spectatorPerspectiveBarRect.x + spectatorPerspectiveBarRect.width
-        val sysY = spectatorPerspectiveBarRect.y
-        val barH = spectatorPerspectiveBarRect.height
-        val allLabel = UiStrings.get("spectator.allMap", snap.language)
-        val wAll = measureSystemCellWidth(allLabel, bodyFont())
-        var px = startX - spectatorBarScrollX
-        btnSpectatorAll.setActiveBounds(px, sysY, wAll, barH)
-        if (px + wAll <= startX + 1f || px >= viewRight - 1f) {
-            btnSpectatorAll.touchable = Touchable.disabled
-        }
-        px += wAll
-        val seats = snap.spectatorSeats
-        for (i in btnSpectatorSeats.indices) {
-            val seat = seats.getOrNull(i)
-            if (seat != null) {
-                val cellW = if (seat.slotNumber >= 10) 42f else 38f
-                btnSpectatorSeats[i].setActiveBounds(px, sysY, cellW, barH)
-                if (px + cellW <= startX + 1f || px >= viewRight - 1f) {
-                    btnSpectatorSeats[i].touchable = Touchable.disabled
-                }
-                px += cellW
-            } else {
-                btnSpectatorSeats[i].disable()
-            }
-        }
+        spectatorChrome.relayout(snapshot, layout, debugActive, debugLeftColumnBottomY, activeSafeInsets)
     }
 
     internal fun setSpectatorBarScrollXForTest(offset: Float) {
-        spectatorBarScrollX = offset.coerceIn(0f, spectatorBarMaxScrollX)
-        positionSpectatorPerspectiveButtons()
+        spectatorChrome.setScrollXForTest(offset)
     }
 
     private fun setAllHitActorsDisabled() {
@@ -764,10 +589,7 @@ internal class InGameHudOverlay(
         btnRate1.disable(); btnRate2.disable(); btnRate4.disable(); btnRate8.disable(); btnDebug.disable(); btnConsole.disable()
         btnIdleBuilders.disable(); btnTouchAllCombat.disable(); btnTouchFocusBase.disable(); btnTouchClearSelection.disable()
         btnGlobalBuild.disable()
-        btnSpectatorAll.disable(); btnSpectatorSeats.forEach { it.disable() }
-        btnScoreboardToggle.disable(); btnScoreboardRows.forEach { it.disable() }
-        spectatorPerspectiveBarRect.set(0f, 0f, 0f, 0f)
-        spectatorScoreboardRect.set(0f, 0f, 0f, 0f)
+        spectatorChrome.disable()
         btnMenuResume.disable(); btnMenuRestart.disable(); btnMenuSurrender.disable(); btnMenuBack.disable(); btnMenuSettings.disable()
         btnPauseResume.disable()
         typeChipActors.forEach { it.disable() }
@@ -853,10 +675,7 @@ internal class InGameHudOverlay(
         ) {
             return true
         }
-        if (snap.isAllAiSpectator) {
-            if (spectatorPerspectiveBarRect.width > 0f && spectatorPerspectiveBarRect.contains(stageX, stageY)) return true
-            if (spectatorScoreboardRect.width > 0f && spectatorScoreboardRect.contains(stageX, stageY)) return true
-        }
+        if (snap.isAllAiSpectator && spectatorChrome.containsPoint(stageX, stageY)) return true
         return false
     }
 
@@ -917,18 +736,7 @@ internal class InGameHudOverlay(
                 list += DrawnAction("toggle-global-build", btnGlobalBuild, UiStrings.get("bp.globalBuildTitle", lang), enabled = true)
             }
             if (snap.isAllAiSpectator) {
-                if (btnSpectatorAll.isVisible && btnSpectatorAll.touchable == Touchable.enabled) {
-                    list += DrawnAction("spectator-view-all", btnSpectatorAll, UiStrings.get("spectator.allMap", lang), enabled = true)
-                }
-                snap.spectatorSeats.forEachIndexed { idx, seat ->
-                    val actor = btnSpectatorSeats.getOrNull(idx)
-                    if (actor != null && actor.isVisible && actor.touchable == Touchable.enabled) {
-                        list += DrawnAction("spectator-view-seat:${seat.playerId}", actor, "${seat.slotNumber}", enabled = true)
-                    }
-                }
-                if (btnScoreboardToggle.isVisible && btnScoreboardToggle.touchable == Touchable.enabled) {
-                    list += DrawnAction("spectator-scoreboard-toggle", btnScoreboardToggle, UiStrings.get("spectator.scoreboardTitle", lang), enabled = true)
-                }
+                spectatorChrome.appendDrawnActions(snap, list)
             }
             snap.typeChips?.chips?.forEachIndexed { idx, chip ->
                 val actor = typeChipActors.getOrNull(idx) ?: return@forEachIndexed
@@ -1026,29 +834,7 @@ internal class InGameHudOverlay(
                 )
             }
             if (snap.isAllAiSpectator) {
-                modalRenderer.drawSpectatorPerspectiveBar(
-                    batch = batch,
-                    white = white,
-                    barRect = spectatorPerspectiveBarRect,
-                    snap = snap,
-                    allActor = btnSpectatorAll,
-                    seatActors = btnSpectatorSeats,
-                    touchControls = touchControlsProvider(),
-                    alpha = parentAlpha,
-                    scrollOffsetX = spectatorBarScrollX,
-                    maxScrollX = spectatorBarMaxScrollX,
-                    stage = stage,
-                )
-                modalRenderer.drawSpectatorScoreboard(
-                    batch = batch,
-                    white = white,
-                    panelRect = spectatorScoreboardRect,
-                    snap = snap,
-                    collapsed = spectatorScoreboardCollapsed,
-                    headerActor = btnScoreboardToggle,
-                    rowActors = btnScoreboardRows,
-                    alpha = parentAlpha,
-                )
+                spectatorChrome.draw(modalRenderer, batch, white, snap, parentAlpha, stage)
             }
         }
 
@@ -1111,195 +897,6 @@ internal class InGameHudOverlay(
     internal fun touchFocusBaseActorForTest(): Actor = btnTouchFocusBase
 
     internal fun touchClearSelectionActorForTest(): Actor = btnTouchClearSelection
-
-    private class TypeChipActor(
-        private val touchControlsProvider: () -> Boolean,
-        private val modifierKeyPressed: (Int) -> Boolean,
-        private val onLeftClick: (ctrlDown: Boolean, shiftDown: Boolean) -> Unit,
-        private val onRightClickOrLongPress: () -> Unit,
-    ) : Actor() {
-        var hovered: Boolean = false
-            private set
-        val longPressProgress: Float
-            get() = if (pressedDown && pressedButton == Input.Buttons.LEFT && touchControlsProvider() && !longPressTriggered) {
-                (pressElapsedSec / LONG_PRESS_REMOVE_SEC).coerceIn(0f, 1f)
-            } else {
-                0f
-            }
-        private var pressedDown: Boolean = false
-        private var pressedButton: Int = -1
-        private var capturedPointer: Int = -1
-        private var pressElapsedSec: Float = 0f
-        private var longPressTriggered: Boolean = false
-        private var ctrlAtPress: Boolean = false
-        private var shiftAtPress: Boolean = false
-
-        init {
-            touchable = Touchable.disabled
-            addListener(object : InputListener() {
-                override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-                    if (capturedPointer != -1 || (button != Input.Buttons.LEFT && button != Input.Buttons.RIGHT)) return false
-                    capturedPointer = pointer
-                    pressedDown = true
-                    pressedButton = button
-                    pressElapsedSec = 0f
-                    longPressTriggered = false
-                    ctrlAtPress = modifierKeyPressed(Input.Keys.CONTROL_LEFT) || modifierKeyPressed(Input.Keys.CONTROL_RIGHT)
-                    shiftAtPress = modifierKeyPressed(Input.Keys.SHIFT_LEFT) || modifierKeyPressed(Input.Keys.SHIFT_RIGHT)
-                    return true
-                }
-
-                override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
-                    if (pointer == capturedPointer && (x < 0f || y < 0f || x > width || y > height)) {
-                        pressedDown = false
-                    }
-                }
-
-                override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
-                    if (pointer != capturedPointer) return
-                    val wasLongPressed = longPressTriggered
-                    val wasPressed = pressedDown && pressedButton == button
-                    val wasCtrl = ctrlAtPress
-                    val wasShift = shiftAtPress
-                    pressedDown = false
-                    pressedButton = -1
-                    capturedPointer = -1
-                    pressElapsedSec = 0f
-                    longPressTriggered = false
-                    ctrlAtPress = false
-                    shiftAtPress = false
-                    if (event.isTouchFocusCancel || !wasPressed || wasLongPressed) return
-                    if (x < 0f || y < 0f || x > width || y > height) return
-                    if (button == Input.Buttons.RIGHT) {
-                        onRightClickOrLongPress()
-                    } else if (button == Input.Buttons.LEFT) {
-                        val ctrlDown = wasCtrl || modifierKeyPressed(Input.Keys.CONTROL_LEFT) || modifierKeyPressed(Input.Keys.CONTROL_RIGHT)
-                        val shiftDown = wasShift || modifierKeyPressed(Input.Keys.SHIFT_LEFT) || modifierKeyPressed(Input.Keys.SHIFT_RIGHT)
-                        onLeftClick(ctrlDown, shiftDown)
-                    }
-                }
-
-                override fun enter(event: InputEvent, x: Float, y: Float, pointer: Int, fromActor: Actor?) {
-                    if (pointer == -1) hovered = true
-                }
-
-                override fun exit(event: InputEvent, x: Float, y: Float, pointer: Int, toActor: Actor?) {
-                    if (pointer == -1) hovered = false
-                }
-            })
-        }
-
-        override fun act(delta: Float) {
-            super.act(delta)
-            if (pressedDown && pressedButton == Input.Buttons.LEFT && touchControlsProvider() && !longPressTriggered) {
-                pressElapsedSec += delta.coerceAtLeast(0f)
-                if (pressElapsedSec >= LONG_PRESS_REMOVE_SEC) {
-                    longPressTriggered = true
-                    pressedDown = false
-                    onRightClickOrLongPress()
-                }
-            }
-        }
-
-        fun setActiveBounds(x: Float, y: Float, w: Float, h: Float) {
-            isVisible = true
-            setBounds(x, y, w, h)
-            touchable = Touchable.enabled
-        }
-
-        fun disable() {
-            hovered = false
-            pressedDown = false
-            pressedButton = -1
-            capturedPointer = -1
-            pressElapsedSec = 0f
-            longPressTriggered = false
-            ctrlAtPress = false
-            shiftAtPress = false
-            isVisible = false
-            touchable = Touchable.disabled
-            setBounds(0f, 0f, 0f, 0f)
-        }
-    }
-
-    private class HitActor(
-        private val onClick: () -> Unit,
-        private val acceptRightClick: Boolean = false,
-        private val onTouchHorizontalSwipe: ((Float) -> Unit)? = null,
-        private val canTouchHorizontalSwipe: () -> Boolean = { false },
-    ) : Actor() {
-        var hovered: Boolean = false
-            private set
-        private var capturedPointer: Int = -1
-        private var pressStageX: Float = 0f
-        private var lastDragStageX: Float = 0f
-        private var swiping: Boolean = false
-
-        init {
-            touchable = Touchable.disabled
-            addListener(object : InputListener() {
-                private fun acceptedButton(button: Int): Boolean =
-                    button == Input.Buttons.LEFT || (acceptRightClick && button == Input.Buttons.RIGHT)
-
-                override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-                    if (capturedPointer != -1 || !acceptedButton(button)) return false
-                    capturedPointer = pointer
-                    pressStageX = event.stageX
-                    lastDragStageX = event.stageX
-                    swiping = false
-                    return true
-                }
-
-                override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
-                    if (pointer != capturedPointer || onTouchHorizontalSwipe == null) return
-                    val totalDx = kotlin.math.abs(event.stageX - pressStageX)
-                    if (!swiping && canTouchHorizontalSwipe() && totalDx > 10f) {
-                        swiping = true
-                    }
-                    if (swiping) {
-                        val stepDx = event.stageX - lastDragStageX
-                        lastDragStageX = event.stageX
-                        onTouchHorizontalSwipe.invoke(stepDx)
-                    } else {
-                        lastDragStageX = event.stageX
-                    }
-                }
-
-                override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
-                    if (pointer != capturedPointer) return
-                    val wasSwiping = swiping
-                    capturedPointer = -1
-                    swiping = false
-                    if (!wasSwiping && !event.isTouchFocusCancel && acceptedButton(button) && x >= 0f && y >= 0f && x <= width && y <= height) {
-                        onClick()
-                    }
-                }
-
-                override fun enter(event: InputEvent, x: Float, y: Float, pointer: Int, fromActor: Actor?) {
-                    if (pointer == -1) hovered = true
-                }
-
-                override fun exit(event: InputEvent, x: Float, y: Float, pointer: Int, toActor: Actor?) {
-                    if (pointer == -1) hovered = false
-                }
-            })
-        }
-
-        fun setActiveBounds(x: Float, y: Float, w: Float, h: Float) {
-            isVisible = true
-            setBounds(x, y, w, h)
-            touchable = Touchable.enabled
-        }
-
-        fun disable() {
-            hovered = false
-            capturedPointer = -1
-            swiping = false
-            isVisible = false
-            touchable = Touchable.disabled
-            setBounds(0f, 0f, 0f, 0f)
-        }
-    }
 
     companion object {
         const val LONG_PRESS_REMOVE_SEC: Float = 0.45f

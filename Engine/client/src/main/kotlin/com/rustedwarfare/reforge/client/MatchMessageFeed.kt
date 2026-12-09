@@ -86,9 +86,10 @@ class MatchMessageStreamState(
     private val ownLauncherStockpiles = HashMap<String, Int>()
     private var initializedFromFirstFrame = false
 
-    private data class RegionalAlertStamp(val position: Position, val elapsedSec: Float, val isBuilding: Boolean)
-    private val recentDamageAlerts = ArrayList<RegionalAlertStamp>()
     private var totalElapsedSec: Float = 0f
+    private var lastAlertJumpAtSec: Float = -100f
+    private var lastAlertJumpIndex: Int = -1
+    private var lastAlertJumpRevision: Long = -1L
     var entriesRevision: Long = 0L
         private set
 
@@ -104,9 +105,11 @@ class MatchMessageStreamState(
         knownCompletedOwnBuildings.clear()
         seenNuclearProjectileTokens.clear()
         ownLauncherStockpiles.clear()
-        recentDamageAlerts.clear()
         initializedFromFirstFrame = false
         totalElapsedSec = 0f
+        lastAlertJumpAtSec = -100f
+        lastAlertJumpIndex = -1
+        lastAlertJumpRevision = -1L
         entriesRevision++
     }
 
@@ -131,9 +134,39 @@ class MatchMessageStreamState(
     fun update(deltaSeconds: Float) {
         val dt = deltaSeconds.takeIf { it.isFinite() && it > 0f } ?: return
         totalElapsedSec += dt
-        if (recentDamageAlerts.isNotEmpty()) {
-            recentDamageAlerts.removeAll { totalElapsedSec - it.elapsedSec > DAMAGE_ALERT_COOLDOWN_SEC }
+    }
+
+    /**
+     * Resolves the world jump target for desktop `Backspace` quick-jump (`D-127 §3.5`).
+     * Repeated presses within [ALERT_JUMP_CYCLE_WINDOW_SEC] cycle reverse-chronologically through
+     * recent alerts carrying world coordinates; new alerts or window expiry reset to the newest.
+     */
+    fun nextAlertJumpPosition(nowElapsedSec: Float = totalElapsedSec): Position? {
+        val candidates = ArrayList<Position>(ALERT_JUMP_MAX_CYCLE)
+        // Prefer alert entries with world coordinates; fall back to any coordinate-bearing system entry.
+        for (i in entries.indices.reversed()) {
+            val e = entries[i]
+            val pos = e.worldJump ?: continue
+            if (e.isAlert) {
+                candidates.add(pos)
+                if (candidates.size >= ALERT_JUMP_MAX_CYCLE) break
+            }
         }
+        if (candidates.isEmpty()) {
+            for (i in entries.indices.reversed()) {
+                val pos = entries[i].worldJump ?: continue
+                candidates.add(pos)
+                if (candidates.size >= ALERT_JUMP_MAX_CYCLE) break
+            }
+        }
+        if (candidates.isEmpty()) return null
+        val withinWindow = lastAlertJumpRevision == entriesRevision &&
+            (nowElapsedSec - lastAlertJumpAtSec) in 0f..ALERT_JUMP_CYCLE_WINDOW_SEC
+        val nextIdx = if (withinWindow) (lastAlertJumpIndex + 1) % candidates.size else 0
+        lastAlertJumpAtSec = nowElapsedSec
+        lastAlertJumpIndex = nextIdx
+        lastAlertJumpRevision = entriesRevision
+        return candidates[nextIdx]
     }
 
     fun visibleLayoutSignature(): Long {
@@ -195,7 +228,38 @@ class MatchMessageStreamState(
         unitTypeIdForMerge: String? = null,
         unitBaseTitle: String? = null,
         language: UiLanguage = UiStrings.currentLanguage,
+        mergeTileWidth: Int = 20,
     ): MatchFeedEntry {
+        // 6.0s same-zone (~6 tiles) under-attack alert cooldown coalescing (refreshes timestamp & count)
+        val isUnderAttack = category == MatchFeedCategory.ALERT_BASE_UNDER_ATTACK ||
+            category == MatchFeedCategory.ALERT_UNIT_UNDER_ATTACK
+        if (isUnderAttack && worldJump != null) {
+            val mergeRadiusWorld = DAMAGE_ALERT_RADIUS_TILES * mergeTileWidth.coerceAtLeast(1).toDouble()
+            val existingIdx = entries.indexOfLast { prev ->
+                val prevPos = prev.worldJump
+                prev.category == category &&
+                    prevPos != null &&
+                    prev.ageSecondsAt(totalElapsedSec) <= DAMAGE_ALERT_COOLDOWN_SEC &&
+                    hypot(prevPos.x - worldJump.x, prevPos.y - worldJump.y) <= mergeRadiusWorld
+            }
+            if (existingIdx >= 0) {
+                val prev = entries[existingIdx]
+                val nextCount = prev.mergeCount + 1
+                val baseBody = prev.bodyText.substringBefore(" ×")
+                val updated = prev.copy(
+                    stepIndex = stepIndex,
+                    bodyText = "$baseBody ×$nextCount",
+                    worldJump = worldJump,
+                    mergeCount = nextCount,
+                    createdAtSec = totalElapsedSec,
+                )
+                entries.removeAt(existingIdx)
+                entries.add(updated)
+                entriesRevision++
+                return updated
+            }
+        }
+
         // 3.0s same-type unit production coalescing (e.g. "轻型坦克 ×3 生产完成")
         if (category == MatchFeedCategory.MILESTONE_UNIT_PRODUCED && unitTypeIdForMerge != null && unitBaseTitle != null) {
             val existingIdx = entries.indexOfLast {
@@ -400,22 +464,19 @@ class MatchMessageStreamState(
                         // In-viewport mobile skirmish already visible to player -> avoid noisy alert spam
                         continue
                     }
-                    val recentlyAlertedNearby = recentDamageAlerts.any { stamp ->
-                        stamp.isBuilding == isBuilding &&
-                            hypot(stamp.position.x - victim.position.x, stamp.position.y - victim.position.y) <= DAMAGE_ALERT_RADIUS_WORLD
-                    }
-                    if (!recentlyAlertedNearby) {
-                        recentDamageAlerts.add(RegionalAlertStamp(victim.position, totalElapsedSec, isBuilding))
-                        val key = if (isBuilding) "feed.baseAttacked" else "feed.unitAttacked"
-                        pushEntry(
-                            stepIndex = obs.stepIndex,
-                            bodyText = UiStrings.get(key, language),
-                            category = if (isBuilding) MatchFeedCategory.ALERT_BASE_UNDER_ATTACK else MatchFeedCategory.ALERT_UNIT_UNDER_ATTACK,
-                            worldJump = victim.position,
-                            isAlert = true,
-                            senderLabel = sysTag,
-                            language = language,
-                        )
+                    val alertCategory = if (isBuilding) MatchFeedCategory.ALERT_BASE_UNDER_ATTACK else MatchFeedCategory.ALERT_UNIT_UNDER_ATTACK
+                    val key = if (isBuilding) "feed.baseAttacked" else "feed.unitAttacked"
+                    val pushed = pushEntry(
+                        stepIndex = obs.stepIndex,
+                        bodyText = UiStrings.get(key, language),
+                        category = alertCategory,
+                        worldJump = victim.position,
+                        isAlert = true,
+                        senderLabel = sysTag,
+                        language = language,
+                        mergeTileWidth = obs.tileWidth,
+                    )
+                    if (pushed.mergeCount == 1) {
                         audioRouter?.play(ClientUiSoundCue.ALERT_WARNING)
                     }
                 }
@@ -472,8 +533,11 @@ class MatchMessageStreamState(
         const val LIVE_FADE_SEC: Float = 1.5f
         const val LIVE_TOTAL_DURATION_SEC: Float = LIVE_HOLD_SEC + LIVE_FADE_SEC
         const val PRODUCTION_MERGE_WINDOW_SEC: Float = 3.0f
-        const val DAMAGE_ALERT_COOLDOWN_SEC: Float = 20.0f
-        const val DAMAGE_ALERT_RADIUS_WORLD: Double = 360.0
+        const val DAMAGE_ALERT_COOLDOWN_SEC: Float = 6.0f
+        const val DAMAGE_ALERT_RADIUS_TILES: Double = 6.0
+        const val DAMAGE_ALERT_RADIUS_WORLD: Double = DAMAGE_ALERT_RADIUS_TILES * 20.0
+        const val ALERT_JUMP_CYCLE_WINDOW_SEC: Float = 3.5f
+        const val ALERT_JUMP_MAX_CYCLE: Int = 6
 
         fun alphaForAge(ageSeconds: Float, historyOpen: Boolean): Float {
             if (historyOpen) return 1f

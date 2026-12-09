@@ -22,6 +22,7 @@ internal class TerrainCacheRenderer(
     private val atlases: BattlefieldAtlasStore,
 ) {
     private val fogMaskSync = TerrainFogMaskSync(resources.widthTiles, resources.heightTiles, TERRAIN_CACHE_CHUNK_TILES)
+    private val fogEffectShader = FogEffectShaderHolder()
     private var fogMaskPixmap: Pixmap? = null
     private var fogMaskTexture: Texture? = null
     private var terrainCacheBuilt: Boolean = false
@@ -40,7 +41,20 @@ internal class TerrainCacheRenderer(
     val fogMaskLastScanCellVisits: Int
         get() = fogMaskSync.lastScanCellVisits
 
-    fun drawTerrain(batch: SpriteBatch, frame: SandboxFrame) {
+    internal val activeFogMistTimeSec: Float
+        get() = fogEffectShader.controller.mistTimeSec
+
+    internal val isDynamicMistFallbackActive: Boolean
+        get() = fogEffectShader.controller.shaderFallbackActive
+
+    fun drawTerrain(
+        batch: SpriteBatch,
+        frame: SandboxFrame,
+        fogEffectMode: FogEffectMode = FogEffectMode.DYNAMIC_MIST,
+        paused: Boolean = false,
+        deltaSec: Float = 0f,
+    ) {
+        val mistTimeSec = fogEffectShader.controller.advance(deltaSec, paused, fogEffectMode)
         val bounds = TerrainTileColorSampler.visibleBounds(
             projection, resources.widthTiles, resources.heightTiles, resources.tileWidth, resources.tileHeight, padTiles = 1,
         )
@@ -48,6 +62,7 @@ internal class TerrainCacheRenderer(
         val hasVisualLayers = layers.isNotEmpty() && frame.cellCount == resources.widthTiles * resources.heightTiles
         if (hasVisualLayers && !frame.isExplicitSyntheticTerrain && Gdx.gl != null && tryDrawCachedStaticTerrain(
                 batch, frame, bounds.minCol, bounds.maxCol, bounds.minRow, bounds.maxRow, layers,
+                fogEffectMode, mistTimeSec,
             )
         ) {
             return
@@ -188,7 +203,7 @@ internal class TerrainCacheRenderer(
         val existing = fogMaskTexture
         if (existing == null) {
             return Texture(pixmap).also {
-                it.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest)
+                it.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear)
                 it.setWrap(Texture.TextureWrap.ClampToEdge, Texture.TextureWrap.ClampToEdge)
                 atlases.ownedTextures += it
                 fogMaskTexture = it
@@ -208,6 +223,8 @@ internal class TerrainCacheRenderer(
         minRow: Int,
         maxRow: Int,
         layers: List<MapVisualLayer>,
+        fogEffectMode: FogEffectMode,
+        mistTimeSec: Float,
     ): Boolean {
         if (!terrainCacheBuilt) {
             rebuildStaticTerrainSpriteCache(frame, layers)
@@ -258,13 +275,35 @@ internal class TerrainCacheRenderer(
             batch.begin()
             batch.color = Color.WHITE
             if (hasFog && fogMaskSync.viewportNeedsFogOverlay(cMinX, cMaxX, cMinY, cMaxY)) {
-                batch.draw(
-                    fogTex,
-                    projection.x(0.0),
-                    projection.y(projection.worldHeight),
-                    (projection.worldWidth * projection.scale).toFloat(),
-                    (projection.worldHeight * projection.scale).toFloat(),
-                )
+                val mistShader = fogEffectShader.resolveDynamicMistShader(fogEffectMode)
+                if (mistShader != null) {
+                    batch.shader = mistShader
+                    try {
+                        mistShader.setUniformf(FogEffectShader.UNIFORM_TIME, mistTimeSec)
+                        mistShader.setUniformf(
+                            FogEffectShader.UNIFORM_MAP_TILES,
+                            resources.widthTiles.toFloat().coerceAtLeast(1f),
+                            resources.heightTiles.toFloat().coerceAtLeast(1f),
+                        )
+                        batch.draw(
+                            fogTex,
+                            projection.x(0.0),
+                            projection.y(projection.worldHeight),
+                            (projection.worldWidth * projection.scale).toFloat(),
+                            (projection.worldHeight * projection.scale).toFloat(),
+                        )
+                    } finally {
+                        batch.shader = null
+                    }
+                } else {
+                    batch.draw(
+                        fogTex,
+                        projection.x(0.0),
+                        projection.y(projection.worldHeight),
+                        (projection.worldWidth * projection.scale).toFloat(),
+                        (projection.worldHeight * projection.scale).toFloat(),
+                    )
+                }
             }
         }
         batch.color = Color.WHITE
@@ -374,6 +413,9 @@ internal class TerrainCacheRenderer(
 
     fun dispose(): Exception? {
         var failure: Exception? = null
+        fogEffectShader.dispose()?.let { error ->
+            if (failure == null) failure = error else failure.addSuppressed(error)
+        }
         fogMaskPixmap?.let { pm ->
             try { pm.dispose() } catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
         }

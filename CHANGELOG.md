@@ -1,5 +1,170 @@
 # Changelog
 
+## v0.8.61 (2026-12-09 17:06)
+
+### 修复
+
+- **Windows 任务栏图标同步与全档 DPI 图标绑定**：
+  - 在 [WindowsLauncher.kt](Engine/pc/src/main/kotlin/com/rustedwarfare/reforge/pc/WindowsLauncher.kt) 将 `PcWindowIcons` 扩展为完整 7 档 DPI 图标（`16/24/32/48/64/128/256`），并通过 `Lwjgl3WindowAdapter.created` 在窗口显示前将 GLFW 创建的新图标句柄同步写入 Win32 窗口类 `GCL_HICON` / `GCL_HICONSM`、在首帧重播 `WM_SETICON`，修复 Windows 11 任务栏启动期间回退缓存通用白窗占位图标的问题。
+- **未建好建筑战争迷雾视野限缩**：
+  - 在 [MatchRuleEngine.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MatchRuleEngine.kt) 视野不变快径与全量投影路径统一通过 `effectiveFogSightRange` 校验建筑建造进度，未完工建筑（`constructionProgress < 1f`）视野上限限制为 `minOf(fullSight, 15)`，避免瞭望塔等高视野建筑在刚放置地基时即提前展开 `34`/`44` 格全视野，并在完工瞬间触发缓存刷新立即开雾。
+- **核弹与反核弹飞行实体弹体渲染及高空视口裁剪**：
+  - 在 [BattlefieldEffectsOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldEffectsOverlayRenderer.kt) 实心渲染通道（绘制于尾烟层之上）新增核弹与反核弹多级实体弹体渲染（地面投影阴影、垂直起飞至巡航平滑姿态旋转、双红警戒环/反核识别环、尾翼与动态喷口尾焰），替代旧版易被烟迹遮蔽的 1px 线框回退；
+  - 同步在 [BattlefieldEffectsOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldEffectsOverlayRenderer.kt) 与 [UnitSpecialVisualRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/UnitSpecialVisualRenderer.kt) 将 `projectile.height` 纳入视口裁剪边距，避免高空巡航弹体在地面投影移出底边时被提前裁掉。
+
+### 技术
+
+- 新增核心单测 [UiP008008UnderConstructionSightTest.kt](Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/UiP008008UnderConstructionSightTest.kt) 与客户端单测 [UiP008008NuclearMissileVisualTest.kt](Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/UiP008008NuclearMissileVisualTest.kt)（均已登记至公开测试套件），更新 [WindowsLaunchOptionsTest.kt](Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/WindowsLaunchOptionsTest.kt)，并新增 PC 真 OpenGL 3 态视觉验证用例 [UiP008008GlWatchtowerSightAndNukeBodyVisualTest.kt](Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/UiP008008GlWatchtowerSightAndNukeBodyVisualTest.kt)；
+- 同步 `ReforgeVersion.DISPLAY_VERSION`、`README.md` 及测试断言至 `v0.8.61`，通过全量 `:core:test`、`:client:test`、`:pc:test`、`:android:testDebugUnitTest`、公开套件守卫与真 OpenGL 视觉验证。
+
+---
+
+## v0.8.60 (2026-12-09 06:46)
+
+### 新增
+
+- **公开仓库 Apache-2.0 许可与版权归属声明**：
+  - 在仓库根目录新增标准 Apache License, Version 2.0 完整正文 [LICENSE](LICENSE)（第 1–9 条至 `END OF TERMS AND CONDITIONS`，无未填占位符）与配套第 4(d) 条 [NOTICE](NOTICE)（声明维护者个人版权归属 `Copyright 2026 Fauston Morus`、独立净室实现与非关联边界，以及用户自备原版资产排除声明）。
+- **版本号单源防漂移与门面守卫**：
+  - 修改 [Engine/build.gradle.kts](Engine/build.gradle.kts) 第 12 行在配置期单行正则直读 [ReforgeVersion.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/ReforgeVersion.kt) 的 `DISPLAY_VERSION`（去除前导 `v`），消除构建脚本长期滞留 `0.1.0-SNAPSHOT` 漂移；
+  - 新增客户端守卫单测 [UiP008007StorefrontAndVersionSyncGuardTest.kt](Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/UiP008007StorefrontAndVersionSyncGuardTest.kt)（已登记至公开测试套件），锁定根目录 `LICENSE` / `NOTICE`、`Engine/build.gradle.kts` 解析版本、`README.md` 题头版本与许可边界、`AGENTS.md` 公开可读说明及 GLES 2.0 迷雾着色器可移植性。
+
+### 调整
+
+- **公开文档与快捷键同步**：
+  - 更新 [README.md](README.md) 题头版本至 `v0.8.60`，同步 `Backspace` 告警快跳、`Alt+F` 小地图敌我三色切换与 `Alt+右键` 删蓝图优先兼擦残迹说明，并在目录导览与第 7 节补充 Apache-2.0、`LICENSE`/`NOTICE`、`THIRD_PARTY_AUDIO.md` 与用户自备原版素材排除边界；
+  - 在 [AGENTS.md](AGENTS.md) 顶部增补公开克隆读者说明，标注本地协作与证据目录由 `.gitignore` 排除且不含于公开克隆，同时完整保留既有工作流索引链接。
+
+### 技术
+
+- 新增 PC 真 OpenGL 大地图性能门禁测试 [UiP008007GlLargeMapMistAndFxPerfTest.kt](Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/UiP008007GlLargeMapMistAndFxPerfTest.kt)，实测默认动态薄雾 + 多工兵并发施工/修理/回收特效在大地图 `1x` / `4x` 帧耗表现无回退；
+- 将 `ReforgeVersion.DISPLAY_VERSION` 与版本断言同步至 `v0.8.60`，通过公开 PR 全套件回归、15 场景确定性基准与 `--dev-ab` 微基准、Windows 便携 `.exe` 公开打包与异地中文空格真 OpenGL 冒烟，以及 Android Debug APK 构建、宿主机沙盒校验与 `verify_apk.py` 打包合约校验。
+
+---
+
+## v0.8.59 (2026-12-09 05:51)
+
+### 新增
+
+- **建造预放置与选中态语义射程/视野圈及小地图战略投影**：
+  - 新增纯能力自省分类器 [TacticalRangeClassifier.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/TacticalRangeClassifier.kt)（零单位 ID 硬编码），接入 [BattlefieldTacticalOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldTacticalOverlayRenderer.kt) 与 [MinimapRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MinimapRenderer.kt)；
+  - 建造选址悬停与选中态统一按语义分色绘制：对地/通用主射程（浅琥珀金白细线 + 最小射程虚线）、纯对空（青蓝细线）、纯对海/反潜（海蓝/靛青细线）与侦察/雷达视野圈（极淡灰白虚线，仅作用于侦察/雷达建筑，普通作战单位不画视野圈且多选遵守上限裁剪）；
+  - 依据武器射程、核武/反导能力或高视野阈值自动识别长程战略设施，在选中或建造预放置悬停时同步经 Liang-Barsky 线段裁剪投影对应语义圆圈至小地图视口内，严防越界。
+- **小地图敌我三色切换、告警快跳与同区冷却合并**：
+  - 在 [UserSettingsStore.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/UserSettingsStore.kt)、[MinimapRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MinimapRenderer.kt)、[InGameMatchActorFactory.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchActorFactory.kt) 与 [InGameHudCoordinator.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameHudCoordinator.kt) 落地「阵营本色（默认）/ 敌我三色（己绿/友蓝/敌红/中立灰白）」切换与持久化，提供小地图右下角紧凑图标切换钮（与小地图多指触控隔离且跨暂停/菜单保序）及桌面快捷键 `Alt+F`；
+  - 在 [MatchMessageFeed.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MatchMessageFeed.kt) 与 [InGameShortcutRouter.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameShortcutRouter.kt) 新增桌面 `Backspace` 告警快跳（与 `SPACE` 暂停零冲突，支持短窗连按倒序轮巡最近带坐标告警）与同区 6 格 6 秒同类受击告警冷却合并。
+- **`Alt+右键` 擦除陈旧己方已毁建筑残迹消歧接线**：
+  - 在 [SandboxInputReleaseHandler.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxInputReleaseHandler.kt)、[MatchProductionAndConstructionDispatcher.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MatchProductionAndConstructionDispatcher.kt) 与 [SandboxSession.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxSession.kt) 接入 `EraseDestroyedRecordAction`；保留作战部队编队行进优先，擦除路径优先取消命中的待建蓝图，未命中蓝图或在 `R` 重建模式下擦除命中的陈旧己方已毁建筑残迹。
+
+### 调整
+
+- **大厅与选图地图预览资源井缩至约 60%**：
+  - 调整 [RealBiomeMapPreviewSynthesizer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/RealBiomeMapPreviewSynthesizer.kt) 金色资源井标记半宽至约 60%（保留 1px 暗描边与小卡片最小 `>= 3×3 px` 可读保底，仅 `markerHalf >= 2` 绘制高光），提升遭遇战大厅大图预览与选图网格卡片的地貌留白与辨识度。
+
+### 技术
+
+- 新增客户端无头单测 [UiP008006RangeMinimapAlertAndPreviewTest.kt](Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/UiP008006RangeMinimapAlertAndPreviewTest.kt)（含纯 CPU 像素缓冲断言、Z-order 与快捷键契约验证，已登记至公开套件）与 PC 真 OpenGL 5 态视觉验证用例 [UiP008006GlRangeMinimapAndPreviewVisualTest.kt](Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/UiP008006GlRangeMinimapAndPreviewVisualTest.kt)；
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步至 `v0.8.59`，通过全量 `:client:test`、`:pc:test`、`:android:testDebugUnitTest`、公开套件注册守卫与真 OpenGL 5 态验证。
+
+---
+
+## v0.8.58 (2026-12-09 05:06)
+
+### 新增
+
+- **GLES 2.0 单 Pass 双档战争迷雾特效与设置项**：
+  - 新增 [FogEffectShader.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/FogEffectShader.kt) 与 `FogEffectMode`（`DYNAMIC_MIST` 默认开启 / `SMOOTH` 平滑羽化设置可选），升级 [TerrainCacheRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/TerrainCacheRenderer.kt) 迷雾遮罩纹理为 `Linear` 双线性过滤与 `ClampToEdge` 环绕，消除方块状迷雾锯齿；
+  - 动态薄雾采用零 FBO 单 Pass GLES 2.0 / GLSL 100 着色器渲染双层缓动薄雾，严格保证可见区零遮挡、暂停时云雾静止，着色器不支持或编译失败时静默降级至平滑羽化模式且不每帧重试；
+  - 在 [UserSettingsStore.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/UserSettingsStore.kt)、[UiStrings.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/UiStrings.kt) 与 [SettingsCategorySectionControls.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SettingsCategorySectionControls.kt) 落地「迷雾效果：动态薄雾 / 平滑羽化」中英双语设置项及 JSON 持久化。
+- **三色复合纳米建造光束、扫动焊点与限流微火花**：
+  - 新增 [EngineeringFxRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/EngineeringFxRenderer.kt) 并接入 [SandboxGraphics.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxGraphics.kt) 与 [InGameMatchRenderPipeline.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchRenderPipeline.kt)，彻底移除 [BattlefieldOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldOverlayRenderer.kt) 与 [BattlefieldEffectsOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldEffectsOverlayRenderer.kt) 中旧版单像素裸线；
+  - 准确区分建造（青绿/翠绿 + 未建完建筑自下而上施工扫光线）、修理（天蓝/冰青）与回收/拆除（工业铁锈橙 `#DC5A22`）三态复合光束（外晕/中层/亮芯），叠加沿目标体表扫动的脉冲焊点与固定容量零 GC 限流微火花池（暂停严格冻结）。
+- **客户端已探索迷雾建筑残影冷灰禁选渲染**：
+  - 在 [SandboxGraphics.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxGraphics.kt) 活体单位层之前绘制 `observation.fogBuildingGhosts`，通过 `FOG_GHOST_FRAGMENT_SHADER` 剥离敌方阵营色为半透明冷灰单色轮廓，零血条、零进度条、零地面投影且严格隔离点选与框选。
+
+### 技术
+
+- 新增客户端单测 [UiP008005FogBeamAndGhostClientTest.kt](Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/UiP008005FogBeamAndGhostClientTest.kt)（登记至公开套件）、Android GLES 2.0 词法单测 [UiP008005FogAndGhostShaderGles2Test.kt](Engine/android/src/test/kotlin/com/rustedwarfare/reforge/android/UiP008005FogAndGhostShaderGles2Test.kt) 与 PC 真 OpenGL 5 态视觉验证用例 [UiP008005GlFogBeamsAndGhostVisualTest.kt](Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/UiP008005GlFogBeamsAndGhostVisualTest.kt)；
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步至 `v0.8.58`，通过全量 `:client:test`、`:pc:test`、`:android:testDebugUnitTest`、`:android:assembleDebug`、公开套件注册守卫与真 OpenGL 5 态验证。
+
+---
+
+## v0.8.57 (2026-12-09 04:25)
+
+### 新增
+
+- **核心层迷雾建筑残影只读冻结快照**：
+  - 新增 [FogBuildingGhostMemory.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/FogBuildingGhostMemory.kt) 及只读快照类型 `FogBuildingGhost`，并在 `PlayerObservation` 中暴露 `fogBuildingGhosts`，覆盖全部具备已探索灰雾记忆的迷雾规则（基础迷雾与经典战争迷雾），无迷雾及全黑重雾档位保持零残影；
+  - 快照严格仅冻结非己方静态建筑的标识、定义类型、归属玩家、世界坐标、朝向与规范化占地格，严禁暴露实时血量、护盾、建造/升级进度或实时行为状态；视野外建筑受损、被毁或被替换期间残影保持完全冻结，仅在对应占地格重获有效视野确认清空或更新时才同步清除/刷新；
+  - 复用 `MatchRuleEngine` 可复写零分配缓冲（`FogGhostAdvanceScratch`）并在帧末主动清空单元强引用，稳态下保持零堆分配；全 AI 全图观战与终局复盘视角保持零残影污染，切换至参战玩家视角时严格服从该玩家知识快照。
+- **核心层擦除陈旧己方已毁建筑残迹通道**：
+  - 新增玩家级指令 `EraseDestroyedRecordAction`（[Commands.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/Commands.kt)）与 `DestroyedBuildingLog.removeInArea` / `ownerOfRecordId`（[DestroyedBuildingLog.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/DestroyedBuildingLog.kt)），接入 `CommandDispatcher` / `PlayerBlueprintCommandHandler`；
+  - 支持按记录 ID 或世界矩形区域单条/批量精确擦除己方陈旧已毁重建记录，越权擦除他人记录统一拒绝且不泄露存在性，`destroyed-record-erased` 事件严格按属主过滤，候选步失败时原子回滚，且与瞬态战场残骸实体完全解耦。
+
+### 技术
+
+- 新增核心无头契约单测 [UiP008004FogGhostAndEraseDestroyedTest.kt](Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/UiP008004FogGhostAndEraseDestroyedTest.kt) 并登记至公开测试套件；
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步至 `v0.8.57`，通过全量 `:core:test`、`:client:test`、`:pc:test`（无头全集）、公开套件注册守卫与 15 场景确定性基准零漂移回归。
+
+---
+
+## v0.8.56 (2026-12-09 03:42)
+
+### 架构改进
+
+- **客户端六大准巨石同包深模块拆解（零行为变更与零包迁移）**：
+  - **应用启动壳**：将 [BootstrapScreen.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BootstrapScreen.kt) 由 1,870 行拆薄至 938 行，拆出 [BootstrapOutGameFactory.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BootstrapOutGameFactory.kt)（局外主菜单/大厅/设置/选图装配）与 [BootstrapEvidenceAndAutomation.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BootstrapEvidenceAndAutomation.kt)（图形表现创建/恢复/卸载、帧后证据与自动化状态快照）；
+  - **指令派发器**：将 [MatchOrderDispatcher.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MatchOrderDispatcher.kt) 由 1,431 行拆薄至 927 行，拆出 [MatchProductionAndConstructionDispatcher.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/MatchProductionAndConstructionDispatcher.kt)（生产/取消生产、升级/取消升级、建造/修理/回收与蓝图放置取消加急重建）；
+  - **右侧指令面板**：将 [HudActionPanel.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/HudActionPanel.kt) 由 1,423 行拆薄至 956 行，拆出 [HudActionFloatingCardsController.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/HudActionFloatingCardsController.kt)（悬停说明浮卡、触控长按连发预览、目标切换浮卡与指针所有权托管）；
+  - **设置页面**：将 [SettingsScreen.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SettingsScreen.kt) 由 1,429 行拆薄至 765 行，拆出 [SettingsScreenWidgets.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SettingsScreenWidgets.kt)（分类标签、`OutGameSlider` 与面板/关于文档渲染器）与 [SettingsCategorySectionControls.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SettingsCategorySectionControls.kt)（画面/音频/操作控件分区构建与布局，延续主题全量驱动零硬编码色彩约束）；
+  - **局内 HUD 叠层**：将 [InGameHudOverlay.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameHudOverlay.kt) 由 1,357 行拆薄至 954 行，拆出 [InGameHudHitActors.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameHudHitActors.kt)（单位类型徽章/命中热区 Actor 与全 AI 观战视角条/计分板控制器）；
+  - **战场覆盖层渲染器**：将 [BattlefieldOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldOverlayRenderer.kt) 由 1,345 行拆薄至 443 行，拆出 [BattlefieldEffectsOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldEffectsOverlayRenderer.kt)（施工光束、弹道/防御/纳米光束、火焰与指令波纹特效）与 [BattlefieldTacticalOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldTacticalOverlayRenderer.kt)（建造蓝图虚影、射程圈与战术线框）。
+
+### 技术
+
+- 扩展 [ClientMonolithLineCountGuardTest.kt](Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/ClientMonolithLineCountGuardTest.kt) 锁定客户端全部 24 份拆解源码物理行数均 `<= 1,000` 行，并加固稳定包路径守卫对 `package ` 声明行的匹配；
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步至 `v0.8.56`，通过全量 `:client:test`、`:pc:test`（无头全集）、`:android:testDebugUnitTest` 及公开套件注册守卫回归。
+
+---
+
+## v0.8.55 (2026-12-09 03:12)
+
+### 架构改进
+
+- **客户端战场输入状态机同包深模块拆解**：
+  - 将 [SandboxInput.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxInput.kt) 由 3,005 行拆薄至 870 行，保持既有公开/内部构造、属性、输入消费返回值与触控所有权契约零变化；
+  - 拆出 [SandboxInputTargetState.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxInputTargetState.kt)（目标选择状态机、按压记录数据结构与小地图三态转发桥）、[SandboxInputPointerRouter.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxInputPointerRouter.kt)（指针按下/拖拽/悬停、桌面点击选区、触控智能点按与滚轮缩放路由）、[SandboxInputReleaseHandler.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxInputReleaseHandler.kt)（`Alt+右键` 消歧、蓝图区域/印章、建造与战术目标释放提交）及 [SandboxInputKeyAndTouchPlacement.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxInputKeyAndTouchPlacement.kt)（热键、编队、吸管取样、视口重建与两段式触控放置确认）。
+- **对局主屏宿主同包深模块拆解**：
+  - 将 [InGameMatchScreen.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchScreen.kt) 由 2,273 行拆薄至 864 行，完整保留主/次构造器、`HudSyncSlice` 脏检门禁与释放顺序不变量；
+  - 拆出 [InGameMatchActorFactory.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchActorFactory.kt)（Scene2D HUD/小地图/相机摇杆/指令面板/控制台装配）、[InGameMatchRenderPipeline.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchRenderPipeline.kt)（战场与模态层渲染管线及自动化快照构建）及 [InGameMatchLifecycleController.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchLifecycleController.kt)（对局激活、字体预热、恢复重建、调试层/控制台控制与有序资源回收）。
+
+### 技术
+
+- 新增客户端行数防反弹与稳定包路径守卫单测 [ClientMonolithLineCountGuardTest.kt](Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/ClientMonolithLineCountGuardTest.kt) 并登记至公开测试套件，锁死上述 9 份客户端源码物理行数均 `<= 1,000` 行；
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步至 `v0.8.55`，通过全量 `:client:test`、`:pc:test`（非 GL 无头全集）、`:android:testDebugUnitTest` 及公开套件注册守卫回归。
+
+---
+
+## v0.8.54 (2026-12-09 02:40)
+
+### 架构改进
+
+- **核心命令分发器同包深模块拆解**：
+  - 将 [CommandDispatcher.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/CommandDispatcher.kt) 由 1,796 行拆薄至 771 行，保持既有公开/内部签名与事务隔离不变；
+  - 拆出 [PlayerBlueprintCommandHandler.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/PlayerBlueprintCommandHandler.kt)（玩家级全局待建蓝图放置、取消、加急与已毁建筑重建命令处理）与 [MovementCommandHandoff.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MovementCommandHandoff.kt)（战术/移动命令应用、点进激活、工厂集结交接与路径修补）。
+- **战斗弹体结算核心同包深模块拆解**：
+  - 将 [CombatSimulation.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/CombatSimulation.kt) 由 1,565 行拆薄至 824 行，拆出 [CombatProjectileSettlement.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/CombatProjectileSettlement.kt) 承接弹体推进、导弹重索敌、区域/溅射伤害、死亡结算与弹体观测投影；
+  - 完整保留 `StepRuntimeAccess` 窄依赖边界、零分配空间索引热路径、缓冲池复用于 `resetCaches()` 级联清理与候选步回滚确定性。
+- **测试轨迹比较器同包深模块拆解**：
+  - 将 [TraceComparator.kt](SimulationTest/src/main/kotlin/com/rustedwarfare/reforge/testing/TraceComparator.kt) 由 1,860 行拆薄至 481 行，拆出 [TraceStreamValidation.kt](SimulationTest/src/main/kotlin/com/rustedwarfare/reforge/testing/TraceStreamValidation.kt)（单趟流式头尾校验、主体记录与玩家观测核验）与 [TraceSampleValidators.kt](SimulationTest/src/main/kotlin/com/rustedwarfare/reforge/testing/TraceSampleValidators.kt)（各兵种/运载/建造/弹体/任务样本校验器），保持外部调用接口与精确判定结果零变化。
+
+### 技术
+
+- 新增静态行数防反弹与热路径守卫单测 [MonolithLineCountGuardTest.kt](Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/MonolithLineCountGuardTest.kt) 并登记至公开测试套件，锁死上述拆解目标及协作者物理行数均 `<= 1,000` 行；
+- 将 `ReforgeVersion.DISPLAY_VERSION` 及版本断言同步至 `v0.8.54`，通过全量核心单元测试、公开工具与轨迹校验测试套件、套件注册守卫及 15 场景确定性基准零漂移回归。
+
+---
+
 ## v0.8.53 (2026-12-09 01:22)
 
 ### 新增

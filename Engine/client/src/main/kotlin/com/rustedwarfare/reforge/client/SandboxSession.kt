@@ -464,6 +464,11 @@ class SandboxSession(
         areaMax: Position? = null,
         forceBaseTier: Boolean = false,
     ): ActionResult? = if (isAllAiSpectator) null else orderDispatcher.rebuildDestroyed(recordIds, areaMin, areaMax, forceBaseTier)
+    fun eraseDestroyedRecords(
+        recordIds: Set<String> = emptySet(),
+        areaMin: Position? = null,
+        areaMax: Position? = null,
+    ): ActionResult? = if (isAllAiSpectator) null else orderDispatcher.eraseDestroyedRecords(recordIds, areaMin, areaMax)
     fun deleteSelected(): ActionResult? = if (isAllAiSpectator) null else orderDispatcher.deleteSelected()
     fun isEmptyOrBuildersOnlySelection(): Boolean =
         isOpen && BlueprintPlanningModel.isEmptyOrBuildersOnly(selectedIds, frame.unitsById, localPlayerId, scenario.unitDefinitions)

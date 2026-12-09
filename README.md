@@ -4,7 +4,7 @@
 
 # RustedWarfare-Reforge
 
-> **Independent Kotlin RTS Engine & Client (`v0.8.18` · `1.0 RC` Candidate)**  
+> **Independent Kotlin RTS Engine & Client (`v0.8.61` · `1.0 RC` Candidate)**  
 > 独立 Kotlin 即时战略引擎与多端客户端——不依赖任何原版运行时，离线本地权威模拟，支持外部内容包与可选用户自备素材。
 
 ---
@@ -84,7 +84,8 @@ cd Engine
 | `H` | Center camera on primary base / Command Center |
 | `WASD` / Arrow Keys / Middle Drag / Wheel | Pan camera & damped `Zoom-to-Cursor` |
 | `Alt` (Hold) | Temporarily show all unit health bars (or set `Health Bars: Always` in Settings) |
-| `Space` / `T` or `Enter` / `ESC` | Pause / Open message feed history / Layered cancel or pause menu |
+| `Space` / `Backspace` / `T` or `Enter` / `ESC` | Pause / Alert quick-jump (reverse-chronological cycling, zero conflict with `Space` pause) / Open message feed history / Layered cancel or pause menu |
+| `Alt + F` (or minimap bottom-right toggle button) | Toggle minimap color mode between Faction colors (`阵营色`) and Friend/Foe 3-color (`敌我三色`, persisted) |
 
 ### Global Blueprints & MDT-Style Planning / 全局待建蓝图与规划工具
 
@@ -98,8 +99,8 @@ All building plans live in a player-wide blueprint pool with zero upfront cost u
 | `R` / `Shift + R` | Rebuild Destroyed (`快速重建`): highlight & restore up to 64 destroyed completed buildings / Force T1 base tier |
 | `Tab` (during placement / stamp / rebuild) | Toggle live preview between target high-tier building and T1 base tier |
 | `Right Click` on blueprint (with builders selected) | Expedite blueprint (`加急施工`) — normal right-click in planning mode exits cleanly without accidental deletion |
-| `Alt + Right Click` (click or drag) | Cancel single blueprint or batch-cancel blueprints in box |
-| `Delete` / `Backspace` | 3-state delete: cancel selected blueprint / cancel under-construction building (refund) / dispatch reclaimable builder to reclaim completed building |
+| `Alt + Right Click` (click or drag) | Cancel single/box blueprints first, or erase stale own destroyed building ruin markers (`R` mode or fallback when no blueprint is hit) |
+| `Delete` | 3-state delete: cancel selected blueprint / cancel under-construction building (refund) / dispatch reclaimable builder to reclaim completed building |
 
 ### Offline All-AI Spectator Controls / 离线全 AI 观战快捷键
 
@@ -173,13 +174,20 @@ $env:REFORGE_HOST_MEMORY_GIB = "16"
 | [`Engine/android/README.md`](Engine/android/README.md) | Android build, APK verification & host-side sandbox checks |
 | [`SimulationTest/README.md`](SimulationTest/README.md) | Automated simulation suites, scenario runner & stress tools |
 | [`CHANGELOG.md`](CHANGELOG.md) | Detailed release & milestone changelog |
+| [`LICENSE`](LICENSE) / [`NOTICE`](NOTICE) | Apache License 2.0 terms and copyright/attribution notice (`Copyright 2026 Fauston Morus`) |
 
 ---
 
-## 7. Known Limitations & Third-Party Notices / 已知限制与开源许可
+## 7. Known Limitations & License / 已知限制与开源许可
 
+- **License (`Apache-2.0`)**:
+  - All self-owned engine, client, and tooling source code in this repository is licensed under the **Apache License, Version 2.0** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE) (`Copyright 2026 Fauston Morus`).
 - **Known Limitations (`1.0 RC`)**:
   - Online multiplayer networking & Linux dedicated server (`Engine/server`) are scheduled post-`1.0 RC`; current release provides full offline skirmish, free sandbox, and offline all-AI spectator mode.
   - Android physical device testing with external USB/Bluetooth mouse & keyboard hot-plug is verified via JVM unit tests, host checks, and desktop Android-simulation GL captures; device-specific OEM quirks may still vary.
-- **Third-Party Open-Source Components**: Built with Kotlin & Kotlin Standard Library (Apache 2.0), libGDX & gdx-freetype (Apache 2.0), LWJGL 3 (BSD-3-Clause), `org.hjson:hjson` (MIT), `kotlinx-serialization-json` (Apache 2.0), and JUnit 5 (EPL 2.0). Full bundled notice files are packaged in the PC and Android distributions.
-- **Affiliation Notice**: This project is an independent clean-room reimplementation and is not affiliated with or endorsed by Corroding Games.
+- **Third-Party Open-Source Components & Built-In Audio**:
+  - Built with Kotlin & Kotlin Standard Library (Apache 2.0), libGDX & gdx-freetype (Apache 2.0), LWJGL 3 (BSD-3-Clause), `org.hjson:hjson` (MIT), `kotlinx-serialization-json` (Apache 2.0), JUnit 5 (EPL 2.0), and bundled fonts (Noto Sans SC / JetBrains Mono under SIL OFL 1.1). Full bundled notice files are packaged in the PC and Android distributions.
+  - Built-in public sound effects (`Engine/client/src/main/resources/sounds/*.wav`) are deterministically synthesized from verified `CC0 1.0 Universal` samples; full provenance is recorded in [`Engine/client/src/main/resources/sounds/THIRD_PARTY_AUDIO.md`](Engine/client/src/main/resources/sounds/THIRD_PARTY_AUDIO.md).
+- **User-Supplied Original Assets & Affiliation Notice**:
+  - Optional user-owned *Rusted Warfare* assets referenced locally via `--original-assets` or `Settings -> Resource Packs` are strictly excluded from this repository's Apache-2.0 license and distribution scope.
+  - This project is an independent clean-room reimplementation and is not affiliated with or endorsed by Corroding Games.

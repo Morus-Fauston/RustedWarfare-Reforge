@@ -454,7 +454,14 @@ class UiP004SettingsAndPacksTest {
             Paths.get("Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client"),
         ).first { Files.isDirectory(it) }
 
-        val targetFiles = listOf("SettingsScreen.kt", "DualColumnPackManagerView.kt", "UiScaleConfirmModal.kt", "ResourcePackOptionsModal.kt")
+        val targetFiles = listOf(
+            "SettingsScreen.kt",
+            "SettingsScreenWidgets.kt",
+            "SettingsCategorySectionControls.kt",
+            "DualColumnPackManagerView.kt",
+            "UiScaleConfirmModal.kt",
+            "ResourcePackOptionsModal.kt",
+        )
         val hexColorRegex = Regex("""Color\.valueOf\(|#[0-9A-Fa-f]{6,8}|0x[0-9A-Fa-f]{6,8}""")
         val colorCtorRegex = Regex("""\bColor\s*\(""")
         val defaultThemeRegex = Regex("""\bUiTheme\.DEFAULT\b""")

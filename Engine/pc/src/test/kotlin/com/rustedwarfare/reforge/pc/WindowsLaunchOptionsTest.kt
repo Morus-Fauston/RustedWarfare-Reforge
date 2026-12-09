@@ -181,7 +181,7 @@ class WindowsLaunchOptionsTest {
     }
 
     @Test fun official_window_icon_classpath_resources_exist_decode_to_rgba_and_bind_to_lwjgl3_config() {
-        val expectedSizes = listOf(16, 32, 64, 128)
+        val expectedSizes = listOf(16, 24, 32, 48, 64, 128, 256)
         assertEquals(expectedSizes.size, PcWindowIcons.CLASSPATH_ICON_PATHS.size)
         val loader = PcWindowIcons::class.java.classLoader
         PcWindowIcons.CLASSPATH_ICON_PATHS.zip(expectedSizes).forEach { (resPath, expectedPx) ->
@@ -201,10 +201,12 @@ class WindowsLaunchOptionsTest {
         val cfgClass = com.badlogic.gdx.backends.lwjgl3.Lwjgl3WindowConfiguration::class.java
         val typeField = cfgClass.getDeclaredField("windowIconFileType").apply { isAccessible = true }
         val pathsField = cfgClass.getDeclaredField("windowIconPaths").apply { isAccessible = true }
+        val listenerField = cfgClass.getDeclaredField("windowListener").apply { isAccessible = true }
         assertEquals(com.badlogic.gdx.Files.FileType.Classpath, typeField.get(config))
         @Suppress("UNCHECKED_CAST")
         val configuredPaths = (pathsField.get(config) as Array<String>).toList()
         assertEquals(PcWindowIcons.CLASSPATH_ICON_PATHS, configuredPaths)
+        assertTrue(listenerField.get(config) != null, "PcWindowIcons.applyTo must install Win32 class-icon sync listener")
     }
 }
 

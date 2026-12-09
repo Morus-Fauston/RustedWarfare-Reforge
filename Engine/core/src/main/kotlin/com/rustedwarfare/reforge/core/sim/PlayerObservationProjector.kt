@@ -26,6 +26,8 @@ internal class PlayerObservationFrame(
     val ownBlueprints: List<ConstructionBlueprint> = ConstructionBlueprintPool.EMPTY_UNMODIFIABLE_BLUEPRINTS,
     val destroyedBuildingRevision: Long = 0L,
     val ownDestroyedBuildings: List<DestroyedBuildingRecord> = DestroyedBuildingLog.EMPTY_UNMODIFIABLE_RECORDS,
+    val fogBuildingGhostRevision: Long = 0L,
+    val rememberedBuildings: List<FogBuildingGhost> = FogBuildingGhostMemory.EMPTY_UNMODIFIABLE_GHOSTS,
 ) {
     // Copy by reference identity: equal rejected results can belong to different actors.
     private val owners = IdentityHashMap<ActionResult, String>().also { it.putAll(resultOwners) }
@@ -85,6 +87,7 @@ internal class PlayerObservationProjector(
         val actionRevision: Long,
         val blueprintRevision: Long,
         val destroyedBuildingRevision: Long,
+        val fogBuildingGhostRevision: Long,
         val units: List<UnitObservation>,
         val events: List<Event>,
         val results: List<ActionResult>,
@@ -98,6 +101,7 @@ internal class PlayerObservationProjector(
         val matchOutcome: MatchOutcomeObservation?,
         val constructionBlueprints: List<ConstructionBlueprint>,
         val destroyedBuildings: List<DestroyedBuildingRecord>,
+        val fogBuildingGhosts: List<FogBuildingGhost>,
     )
 
     private data class CachedPlayerObservation(
@@ -119,6 +123,7 @@ internal class PlayerObservationProjector(
         actionRevision: Long,
         blueprintRevision: Long,
         destroyedBuildingRevision: Long,
+        fogBuildingGhostRevision: Long = 0L,
     ): PlayerObservation? {
         val cached = cachedObservation ?: return null
         val keyEpoch = cached.key.epoch
@@ -133,6 +138,7 @@ internal class PlayerObservationProjector(
             cached.key.actionRevision == actionRevision &&
             cached.key.blueprintRevision == blueprintRevision &&
             cached.key.destroyedBuildingRevision == destroyedBuildingRevision &&
+            cached.key.fogBuildingGhostRevision == fogBuildingGhostRevision &&
             cached.key.matchOutcome == observation.matchOutcome
         ) {
             cacheHits++
@@ -324,6 +330,25 @@ internal class PlayerObservationProjector(
      * `incomeStates`, unseen units, and redundant enemy `.copy(...)` allocations) while preserving
      * exact fog isolation, unit/event/result filtering, and incremental COW terrain masks.
      */
+    private fun filterHiddenFogGhosts(
+        vision: VisionSnapshot?,
+        rememberedBuildings: List<FogBuildingGhost>,
+        visibleIds: Set<String>,
+    ): List<FogBuildingGhost> {
+        if (vision == null || rememberedBuildings.isEmpty()) {
+            return FogBuildingGhostMemory.EMPTY_UNMODIFIABLE_GHOSTS
+        }
+        var hidden: ArrayList<FogBuildingGhost>? = null
+        for (i in 0 until rememberedBuildings.size) {
+            val ghost = rememberedBuildings[i]
+            if (ghost.buildingUnitId !in visibleIds && !isVisible(vision, ghost.position)) {
+                val list = hidden ?: ArrayList<FogBuildingGhost>(rememberedBuildings.size).also { hidden = it }
+                list.add(ghost)
+            }
+        }
+        return hidden?.let { Collections.unmodifiableList(it) } ?: FogBuildingGhostMemory.EMPTY_UNMODIFIABLE_GHOSTS
+    }
+
     internal fun observeDirectForAi(
         stepIndex: Long,
         simulationTime: Double,
@@ -346,6 +371,7 @@ internal class PlayerObservationProjector(
         matchOutcome: MatchOutcomeObservation?,
         ownBlueprints: List<ConstructionBlueprint>,
         ownDestroyed: List<DestroyedBuildingRecord>,
+        rememberedBuildings: List<FogBuildingGhost> = FogBuildingGhostMemory.EMPTY_UNMODIFIABLE_GHOSTS,
     ): PlayerObservation {
         fun filterEvents(events: List<Event>): List<Event> {
             if (events.isEmpty()) return emptyList()
@@ -360,6 +386,8 @@ internal class PlayerObservationProjector(
                     reclaimedOwners[event.unitId] == playerId
                 } else if (kind in BLUEPRINT_OWNER_ONLY_EVENT_KINDS) {
                     ConstructionBlueprintPool.ownerOfBlueprintId(event.unitId) == playerId
+                } else if (kind == DESTROYED_RECORD_ERASED_EVENT_KIND) {
+                    DestroyedBuildingLog.ownerOfRecordId(event.unitId) == playerId
                 } else {
                     val uid = event.unitId
                     uid != null && uid in visibleIds &&
@@ -433,6 +461,7 @@ internal class PlayerObservationProjector(
             authorizedTerrain = terrainMask,
             constructionBlueprints = ownBlueprints,
             destroyedBuildings = ownDestroyed,
+            fogBuildingGhosts = filterHiddenFogGhosts(vision, rememberedBuildings, visibleIds),
         )
     }
 
@@ -454,6 +483,7 @@ internal class PlayerObservationProjector(
             cached.key.actionRevision == frame.actionRevision &&
             cached.key.blueprintRevision == frame.blueprintRevision &&
             cached.key.destroyedBuildingRevision == frame.destroyedBuildingRevision &&
+            cached.key.fogBuildingGhostRevision == frame.fogBuildingGhostRevision &&
             cached.key.matchOutcome == observation.matchOutcome
         ) {
             cacheHits++
@@ -568,6 +598,8 @@ internal class PlayerObservationProjector(
                     frame.reclaimedOwner(event.unitId) == playerId
                 } else if (event.kind in BLUEPRINT_OWNER_ONLY_EVENT_KINDS) {
                     ConstructionBlueprintPool.ownerOfBlueprintId(event.unitId) == playerId
+                } else if (event.kind == DESTROYED_RECORD_ERASED_EVENT_KIND) {
+                    DestroyedBuildingLog.ownerOfRecordId(event.unitId) == playerId
                 } else {
                     event.unitId != null && event.unitId in ids &&
                         (!(event.kind.startsWith("production-") || event.kind.startsWith("upgrade-") || event.kind.startsWith("unit-action-") ||
@@ -673,13 +705,15 @@ internal class PlayerObservationProjector(
         val terrainMask = resolveAuthorizedTerrainMask(knowledge, frame.buildingRevision, frame.authorizedBuildings)
         val ownBlueprints = frame.ownBlueprints
         val ownDestroyed = frame.ownDestroyedBuildings
+        val hiddenFogGhosts = filterHiddenFogGhosts(vision, frame.rememberedBuildings, ids)
         val cachedKey = cached?.key
         val key = PlayerObservationKey(
             observation.stepIndex, observation.simulationTime, vision?.epoch, knowledge?.revision,
             frame.buildingRevision, frame.actionRevision, frame.blueprintRevision, frame.destroyedBuildingRevision,
+            frame.fogBuildingGhostRevision,
             visible, events, results, projection.projectiles, projection.events,
             balance, factoryQueues, playerUpgrades, credits, weapons, matchOutcome,
-            ownBlueprints, ownDestroyed,
+            ownBlueprints, ownDestroyed, hiddenFogGhosts,
         )
         // Cheap scalar revision short-circuit before deep list structural equality (`ENG-P024-003` Top 5)
         if (cached != null && cachedKey != null &&
@@ -691,6 +725,7 @@ internal class PlayerObservationProjector(
             cachedKey.actionRevision == key.actionRevision &&
             cachedKey.blueprintRevision == key.blueprintRevision &&
             cachedKey.destroyedBuildingRevision == key.destroyedBuildingRevision &&
+            cachedKey.fogBuildingGhostRevision == key.fogBuildingGhostRevision &&
             cachedKey.balance == key.balance &&
             cachedKey.credits == key.credits &&
             cachedKey.matchOutcome == key.matchOutcome &&
@@ -706,6 +741,7 @@ internal class PlayerObservationProjector(
             visible, events, results, projection.projectiles, projection.events, balance, factoryQueues, playerUpgrades, credits, weapons,
             matchOutcome = matchOutcome, authorizedTerrain = terrainMask,
             constructionBlueprints = ownBlueprints, destroyedBuildings = ownDestroyed,
+            fogBuildingGhosts = hiddenFogGhosts,
         )
         cachedObservation = CachedPlayerObservation(key, result, playerRevision, observation, frame.committed)
         return result
@@ -780,6 +816,7 @@ internal class PlayerObservationProjector(
             "blueprint-invalidated-fog",
             "blueprint-expedited",
         )
+        private const val DESTROYED_RECORD_ERASED_EVENT_KIND = "destroyed-record-erased"
         private val OWNER_ONLY_EVENT_KINDS = setOf(
             "construction-unavailable",
             "construction-insufficient-funds",
