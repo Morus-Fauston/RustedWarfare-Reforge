@@ -1570,7 +1570,9 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
             CustomUnitActions.movementLocked(unit, context.matchRules.unitActionHead(unit))
 
         override fun isUnitIdleForSoftRelaxation(unit: MutableUnit): Boolean =
-            unit.builderRuntime?.constructionWorking != true
+            unit.builderRuntime?.constructionWorking != true &&
+                !context.currentStepState.movePlanning.pending(unit.unitId) &&
+                unit.unitId !in context.currentStepState.pendingFlowStart
 
         override fun isNativeSeaDeparture(unit: MutableUnit): Boolean =
             FactoryExit.isNativeSeaDeparture(unit)

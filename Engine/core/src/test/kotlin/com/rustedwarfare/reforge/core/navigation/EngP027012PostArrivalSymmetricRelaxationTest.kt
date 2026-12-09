@@ -574,4 +574,66 @@ class EngP027012PostArrivalSymmetricRelaxationTest {
             ctx.close()
         }
     }
+
+    @Test
+    fun queued_pending_move_unit_is_not_nudged_by_soft_relaxation_before_route_publication() {
+        val defs = builtInDefs()
+        val tankDef = defs.getValue("c_tank")
+        val r = tankDef.movementCollision.boundingRadius
+        // Add a wall with a gap at col 16 so A* path searches consume the per-step MovePlanning budget
+        // and leave tail units queued in movePlanning at the end of step 0.
+        val blocked = (0 until 24).filter { it !in 10..14 }.map { 16 to it }.toSet()
+        val map = makeMap(32, 24, blocked)
+        // Use mass = null copy (like PathPerfBatch) so already-moving units cannot hard-push queued units,
+        // isolating PostArrivalSoftHullRelaxation's pending-move exclusion cleanly.
+        val noMassDef = UnitDefinition(
+            id = "c_tank_nomass",
+            className = tankDef.className,
+            radius = tankDef.radius,
+            displayRadius = tankDef.displayRadius,
+            totalFrames = tankDef.totalFrames,
+            imagePath = tankDef.imagePath,
+            imageScale = tankDef.imageScale,
+            movement = tankDef.movement,
+            retainedUnconsumed = tankDef.retainedUnconsumed,
+            fogOfWarSightRange = tankDef.fogOfWarSightRange,
+            mass = null,
+        )
+        val testDefs = defs + ("c_tank_nomass" to noMassDef)
+        val spawns = (0 until 12).map { i ->
+            UnitSpawn("q-$i", "p1", "c_tank_nomass", Position(60.0 + (i % 6) * (r * 1.6), 60.0 + (i / 6) * (r * 1.6)), 90.0)
+        }
+        val scene = ScenarioCatalog.baseScenario(
+            id = "eng-p027-012-pending-move-not-idle",
+            map = map,
+            definitions = testDefs,
+            units = spawns,
+            worldSeed = 20270127L,
+            players = listOf(Player("p1", PlayerControl.LOCAL)),
+        )
+        val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
+        try {
+            for (i in spawns.indices) {
+                assertIs<ActionResult.Accepted>(
+                    ctx.submit(MoveAction("mv-$i", "p1", "q-$i", Position(420.0 + (i % 6) * 24.0, 320.0 + (i / 6) * 24.0), ctx.world, 0L)),
+                )
+            }
+            val obs0 = ctx.advance(Step(0L, 1.0, "sim-tick"))
+            val pendingAfterStep0 = obs0.units.filter { it.moveTarget == null }
+            assertTrue(
+                pendingAfterStep0.isNotEmpty(),
+                "Expected at least one unit still pending route publication after step 0",
+            )
+            for (u in pendingAfterStep0) {
+                val spawnPos = spawns.single { it.unitId == u.unitId }.position
+                assertEquals(
+                    spawnPos,
+                    u.position,
+                    "Unit ${u.unitId} with queued MoveAction pending route publication must not be nudged off spawn by idle soft relaxation",
+                )
+            }
+        } finally {
+            ctx.close()
+        }
+    }
 }
