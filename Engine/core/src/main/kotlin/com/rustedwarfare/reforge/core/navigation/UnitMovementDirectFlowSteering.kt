@@ -257,6 +257,7 @@ internal fun UnitMovementOrchestrator.steerDirectOrFlowUnit(
             protectedClusterKey = unit.landingMember?.group,
         )
     } else null
+    if (locSolve != null && locSolve.lpSolved) host.recordLpSolve(locSolve.used3dFallback)
     val useFlowAimFallback = guidanceSample?.fromFlowField == true && unit.landingMember?.claimed == null
     val rawEffectiveAim = if (locSolve != null && locSolve.applied) {
         val probeOffset = ScreenPlane.displacement(locSolve.targetHeadingDeg, maxOf(32.0, sqrt(d2)))

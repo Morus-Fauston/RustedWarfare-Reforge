@@ -43,7 +43,7 @@ class EngP021006PhaseEightPt3RendezvousTest {
         assertEquals("reforge-core", DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH)
         assertEquals("reforge:core", UserSettings.DEFAULT_BASE_CONTENT_PACK_ID)
         assertEquals(listOf("reforge:core"), UserSettings().enabledContentPacks)
-        assertEquals("v0.9.5", ReforgeVersion.DISPLAY_VERSION)
+        assertEquals("v0.9.6", ReforgeVersion.DISPLAY_VERSION)
         assertEquals("核心基础内容包", LocalizedMetadata.contentPackName("reforge:core", DefaultBaseContentPack.DISPLAY_FALLBACK_NAME, null, UiLanguage.ZH))
         assertEquals("Reforge Core Content Pack", LocalizedMetadata.contentPackName("reforge:core", DefaultBaseContentPack.DISPLAY_FALLBACK_NAME, null, UiLanguage.EN))
 

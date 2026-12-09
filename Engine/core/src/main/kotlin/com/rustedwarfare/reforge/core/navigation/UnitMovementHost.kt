@@ -44,6 +44,7 @@ internal interface UnitMovementHost {
     val movementContract: MovementContract
     val trafficSeparationEnabled: Boolean
     val kinematicsConfig: KinematicsExperimentConfig get() = KinematicsExperimentConfig.DEFAULT
+    val localAvoidancePolicy: LocalAvoidancePolicy? get() = null
     val units: Map<String, MutableUnit>
     val spatialIndex: WorldSpatialIndex
     val landingOccupancy: LandingOccupancy
@@ -102,6 +103,7 @@ internal interface UnitMovementHost {
     fun limitAttachmentTranslation(unit: MutableUnit, map: MapDefinition, candidate: Position): Position
     fun synchronizeAttachmentChildren(unit: MutableUnit)
     fun recordSeparationIntervention()
+    fun recordLpSolve(used3dFallback: Boolean) {}
 
     fun consumePreSolvedAvoidance(
         unit: MutableUnit,

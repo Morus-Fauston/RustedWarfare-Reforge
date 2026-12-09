@@ -17,4 +17,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "rustedwarfare-reforge-engine"
-include(":core", ":client", ":pc", ":android")
+include(":core", ":client", ":pc", ":android", ":research")

@@ -73,6 +73,8 @@ internal data class StepState(
     var landingOccupancy: LandingOccupancy = LandingOccupancy(),
     var landingsShortOfBudget: Boolean = false,
     var separationInterventions: Long = 0,
+    var lp2dCount: Long = 0,
+    var lp3dFallbackCount: Long = 0,
     var landingSites: MutableMap<GroupMoveRequest, SharedLandingSites> = mutableMapOf(),
     var factoryStagingGroups: MutableMap<String, GroupMoveRequest> = HashMap(),
     var factoryRallyGroups: MutableMap<String, GroupMoveRequest> = HashMap(),

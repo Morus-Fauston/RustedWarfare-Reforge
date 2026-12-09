@@ -564,6 +564,7 @@ internal fun LocomotionModule.finalizeGroundLocomotion(
             used3dFallback = used3dFallback,
             headingErrorDeg = 0.0,
             nextAvoidHeadingDeg = unit.lastAvoidHeadingDeg,
+            lpSolved = true,
         )
     }
 
@@ -619,6 +620,63 @@ internal fun LocomotionModule.finalizeGroundLocomotion(
         used3dFallback = used3dFallback,
         headingErrorDeg = headingErrorAfterTurn,
         nextAvoidHeadingDeg = stabilizedHeading,
+        lpSolved = true,
+    )
+}
+
+internal fun LocomotionModule.solveResultFromPolicyVelocity(
+    unit: MutableUnit,
+    override: LocalAvoidanceOverride,
+    maximumSpeed: Double,
+): LocomotionModule.SolveResult {
+    var vx = if (override.vx.isFinite()) override.vx else 0.0
+    var vy = if (override.vy.isFinite()) override.vy else 0.0
+    var speed = hypot(vx, vy)
+    if (speed > maximumSpeed && speed > LocomotionModule.EPS) {
+        val scale = maximumSpeed / speed
+        vx *= scale
+        vy *= scale
+        speed = maximumSpeed
+    }
+    if (speed <= LocomotionModule.EPS) {
+        return LocomotionModule.SolveResult(
+            applied = true,
+            solvedVelocity = LocomotionModule.Vec2.ZERO,
+            targetHeadingDeg = unit.heading,
+            speedTarget = 0.0,
+            requestedFraction = 0.0,
+            neighborCount = 0,
+            wallConstraintCount = 0,
+            used3dFallback = override.used3dFallback,
+            headingErrorDeg = 0.0,
+            nextAvoidHeadingDeg = unit.lastAvoidHeadingDeg,
+            lpSolved = true,
+        )
+    }
+    val vFinal = LocomotionModule.Vec2(vx, vy)
+    val rawHeading = headingFromVector(vFinal)
+    val travelHeading = if (unit.reversing) ScreenPlane.normalize(unit.heading + 180.0) else unit.heading
+    val headingErr = ScreenPlane.difference(rawHeading, travelHeading)
+    val absErr = abs(headingErr)
+    val cosThrottle = when {
+        absErr <= 12.0 -> 1.0
+        absErr >= 95.0 -> 0.0
+        else -> max(0.0, cos(Math.toRadians((absErr - 12.0) * (90.0 / 83.0))))
+    }
+    val finalSpeed = min(maximumSpeed, speed) * cosThrottle
+    val fraction = if (maximumSpeed > LocomotionModule.EPS) finalSpeed / maximumSpeed else 0.0
+    return LocomotionModule.SolveResult(
+        applied = true,
+        solvedVelocity = vFinal,
+        targetHeadingDeg = rawHeading,
+        speedTarget = finalSpeed,
+        requestedFraction = fraction,
+        neighborCount = 0,
+        wallConstraintCount = 0,
+        used3dFallback = override.used3dFallback,
+        headingErrorDeg = headingErr,
+        nextAvoidHeadingDeg = rawHeading,
+        lpSolved = true,
     )
 }
 

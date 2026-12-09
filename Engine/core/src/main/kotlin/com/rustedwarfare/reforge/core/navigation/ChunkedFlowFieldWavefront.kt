@@ -105,7 +105,25 @@ internal fun ChunkedFlowFieldAdapter.cellSlowness(field: ChunkedField, idx: Int)
     if (field.key.smallYieldsWideCorridor && field.wideYieldMask[idx]) {
         f += ChunkedFlowFieldAdapter.WIDE_CORRIDOR_YIELD_SURCHARGE
     }
-    f += field.congestionPenalty[idx].toFloat()
+    val cong = field.congestionPenalty[idx].toFloat()
+    f += cong
+    val mod = flowCostModulator
+    if (mod != null) {
+        val col = idx % field.width
+        val row = idx / field.width
+        val extra = mod.additionalSlowness(
+            ownerPlayerId = field.key.ownerId,
+            movementType = field.key.movementType,
+            clearanceBand = field.key.clearanceBand,
+            col = col,
+            row = row,
+            baseSlowness = f,
+            congestionPenalty = cong,
+        )
+        if (extra.isFinite() && extra > 0f) {
+            f += min(extra, 1_000_000f)
+        }
+    }
     return f
 }
 

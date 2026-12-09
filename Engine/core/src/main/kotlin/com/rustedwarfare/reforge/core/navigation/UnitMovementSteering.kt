@@ -72,6 +72,7 @@ internal fun UnitMovementOrchestrator.steerNarrowMouthStaging(
         terminalDockingWeight = 0.35,
         ignoredContactUnitId = unit.attackCommand?.targetUnitId ?: unit.primaryCombatTargetId,
     )
+    if (stageSolve.lpSolved) host.recordLpSolve(stageSolve.used3dFallback)
     var avoidanceApplied = false
     val effectiveAim = if (stageSolve.applied) {
         avoidanceApplied = true
@@ -304,7 +305,7 @@ internal fun UnitMovementOrchestrator.steerManeuverRoute(
         terminalDockingWeight = maneuverDockingWeight,
         ignoredContactUnitId = ignoredTargetId,
         protectedClusterKey = unit.landingMember?.group,
-    ).takeIf { it.applied } else null
+    ).also { if (it.lpSolved) host.recordLpSolve(it.used3dFallback) }.takeIf { it.applied } else null
 
     var maneuverLeg: ManeuverLeg? = null
     var aimForSample: Position?

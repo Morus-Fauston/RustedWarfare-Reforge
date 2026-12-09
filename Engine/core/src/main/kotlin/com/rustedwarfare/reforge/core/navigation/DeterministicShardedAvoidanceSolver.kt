@@ -133,6 +133,7 @@ internal class DeterministicShardedAvoidanceSolver(
     ) {
         clearStepBuffer()
         if (closed || workerCount <= 0 || !host.trafficSeparationEnabled || delta <= 0.0) return
+        if (host.localAvoidancePolicy != null) return
         val cfg = host.kinematicsConfig
         if (!cfg.enableOrca && !cfg.enableSoftSeparation) return
 

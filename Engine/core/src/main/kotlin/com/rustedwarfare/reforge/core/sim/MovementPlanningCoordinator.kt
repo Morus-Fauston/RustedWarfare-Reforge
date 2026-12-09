@@ -1477,6 +1477,7 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
         override val movementContract: MovementContract get() = checkNotNull(context.currentScenario?.movementContract)
         override val trafficSeparationEnabled: Boolean get() = context.trafficSeparationEnabled
         override val kinematicsConfig: KinematicsExperimentConfig get() = context.kinematicsConfig
+        override val localAvoidancePolicy: LocalAvoidancePolicy? get() = context.localAvoidancePolicy
         override val units: Map<String, MutableUnit> get() = context.units
         override val spatialIndex: WorldSpatialIndex get() = context.spatialIndex
         override val landingOccupancy: LandingOccupancy get() = context.currentStepState.landingOccupancy
@@ -1598,6 +1599,10 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
 
         override fun recordSeparationIntervention() {
             context.currentStepState.separationInterventions++
+        }
+
+        override fun recordLpSolve(used3dFallback: Boolean) {
+            context.recordLpSolve(used3dFallback)
         }
 
         override fun consumePreSolvedAvoidance(

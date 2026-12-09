@@ -52,6 +52,9 @@ internal class ChunkedFlowFieldAdapter private constructor(
     internal var fullTerrainScanCountForTest: Long = 0L
         internal set
 
+    @Volatile
+    internal var flowCostModulator: FlowCostModulator? = null
+
     internal data class FieldKey(
         val ownerId: String,
         val movementType: MovementType,
@@ -67,12 +70,16 @@ internal class ChunkedFlowFieldAdapter private constructor(
     fun fork(): ChunkedFlowFieldAdapter {
         val next = LinkedHashMap<FieldKey, ChunkedField>(fields.size)
         for ((k, v) in fields) next[k] = v.copyForRollback()
-        return ChunkedFlowFieldAdapter(next, lastCongestionStep, undo = null, backedUpKeys = null)
+        return ChunkedFlowFieldAdapter(next, lastCongestionStep, undo = null, backedUpKeys = null).also {
+            it.flowCostModulator = this.flowCostModulator
+        }
     }
 
     /** Zero-allocation copy-on-write rollback fork for 60Hz [StepState.fork]. */
     fun fork(rollback: PathSearchRollback): ChunkedFlowFieldAdapter =
-        ChunkedFlowFieldAdapter(fields, lastCongestionStep, undo = rollback, backedUpKeys = HashSet(4), floatBufferPool = floatBufferPool)
+        ChunkedFlowFieldAdapter(fields, lastCongestionStep, undo = rollback, backedUpKeys = HashSet(4), floatBufferPool = floatBufferPool).also {
+            it.flowCostModulator = this.flowCostModulator
+        }
 
     internal fun acquireFloatBuffer(size: Int): FloatArray {
         val iter = floatBufferPool.iterator()

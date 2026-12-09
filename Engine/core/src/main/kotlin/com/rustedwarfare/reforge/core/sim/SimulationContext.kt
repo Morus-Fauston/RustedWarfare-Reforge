@@ -103,6 +103,12 @@ class SimulationContext internal constructor(
     internal var trafficSeparationEnabled = true
     var kinematicsConfig: KinematicsExperimentConfig = initialKinematicsConfig
         private set
+    internal var localAvoidancePolicy: LocalAvoidancePolicy? = null
+        private set
+    internal var flowCostModulator: FlowCostModulator? = null
+        private set
+    val totalLp2dCount: Long get() = steps.current.lp2dCount
+    val totalLp3dFallbackCount: Long get() = steps.current.lp3dFallbackCount
     private var shardedAvoidanceSolver: DeterministicShardedAvoidanceSolver? = null
     internal val shardedAvoidancePreparedCount: Long get() = shardedAvoidanceSolver?.totalPreparedCount ?: 0L
     internal val shardedAvoidanceHitCount: Long get() = shardedAvoidanceSolver?.totalHitCount ?: 0L
@@ -121,6 +127,38 @@ class SimulationContext internal constructor(
             shardedAvoidanceSolver = null
         }
     }
+
+    /**
+     * Installs or clears a Track A pluggable [LocalAvoidancePolicy] (`ADR-024 §2.4`).
+     * Passing `null` or [LocalAvoidancePolicy.DEFAULT] restores the built-in solver with zero overhead.
+     */
+    fun setLocalAvoidancePolicy(policy: LocalAvoidancePolicy?) {
+        localAvoidancePolicy = if (policy === LocalAvoidancePolicy.DEFAULT) null else policy
+    }
+
+    /**
+     * Installs or clears a Track A pluggable [FlowCostModulator] (`ADR-024 §2.4`).
+     * Passing `null` or [FlowCostModulator.NONE] restores unweighted Eikonal costs with zero overhead.
+     */
+    fun setFlowCostModulator(modulator: FlowCostModulator?) {
+        val effective = if (modulator === FlowCostModulator.NONE) null else modulator
+        flowCostModulator = effective
+        if (!closed) {
+            flowFields.flowCostModulator = effective
+        }
+    }
+
+    internal fun recordLpSolve(used3dFallback: Boolean) {
+        steps.current.lp2dCount++
+        if (used3dFallback) steps.current.lp3dFallbackCount++
+    }
+
+    /**
+     * Samples authoritative hard-terrain penetration, pairwise rigid-core overlap, strong-soft
+     * elastic compression, and cumulative 2D/3D LP counts for Track A 4D metrics (`ENG-P027-007`).
+     */
+    fun sampleKinematicsSafetyMetrics(): KinematicsSafetySnapshot =
+        KinematicsSafetySampler.sample(this)
 
     private fun activeShardedAvoidanceSolver(): DeterministicShardedAvoidanceSolver? {
         val threads = kinematicsConfig.avoidanceThreads
@@ -1509,6 +1547,8 @@ class SimulationContext internal constructor(
         passageAdmission = PassageAdmission(nextScenario.unitDefinitions.values)
         steps.reset()
         spatialIndex.forceStrictHardHull = kinematicsConfig.envelopeMode == EnvelopeMode.STRICT_HARD_HULL
+        spatialIndex.teamByPlayerId = nextScenario.players.associate { it.playerId to (it.teamId ?: it.playerId) }
+        flowFields.flowCostModulator = flowCostModulator
         matchRules.resetCaches()
         matchRules.initializeMatchRuntime(nextScenario)
         aiSession.onWorldInitializing(nextScenario)

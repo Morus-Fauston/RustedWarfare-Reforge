@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.9.6 (2026-12-09 09:31)
+
+### 功能与内容
+
+- **新建纯无头独立科研子模块 `:Engine:research`**：
+  - 在 `Engine/settings.gradle.kts` 注册 `:research` 子模块，仅依赖 `:core` 与轻量 JSON 基础库，保持零 OpenGL/libGDX/Android 依赖且不被 `:client`、`:pc` 或 `:android` 反向引用；同步接入全仓 `detekt` 静态门禁（`:research` 零基线豁免）。
+- **开放 Track A 运动学双插拔口与公开标准 2D/3D 半平面线性规划纯数学 API**：
+  - 在 `:core` 新增公开 `OrcaLine`、`OrcaLpSolution` 与 `OrcaLinearProgram`（提供 `List` 与原生数组双重载 `solveLinearProgram2` / `solveLinearProgram3` / `solve`，自动过滤退化/非有限约束、单位化方向向量并安全清洗非有限输入）；
+  - 新增 `ReadOnlyNavSoAView`（只读暴露 `teamId`、`contactLayer`、位姿、步初速度、期望速度、`maxSpeed`、刚核/软胶囊尺寸、`allConnectedInRadius` 岸礁净空标志、`Alt` 护航标志与迷雾可见性掩码）、`LocalAvoidancePolicy`、`FlowCostModulator`（含 `1_000_000f` 附加慢度上界钳制与 Eikonal 单调性保护）及 `KinematicsSafetySampler`；在 `SimulationContext` 挂载双插拔口并将 `DEFAULT`/`NONE` 单例归一为 `null` 以保持默认路径零开销、逐比特等价及多核分片完整可用；同步在 `StepState` 中以回滚安全方式记录累计 2D/3D LP 次数。
+- **落地 4 维运动学指标采集器、`ExperimentManifest` 与紧凑确定性微录像**：
+  - 新增 `KinematicsMetrics` 与 `KinematicsExperimentRunner`，支持多随机种子批量执行并同口径采集 ① 微秒耗时分位数（`Mean/Std/P50/P95/P99/CI95`）与 2D/3D LP 负载、② `T_50/T_90/T_100` 与定向三态门户穿越双航道流量比、③ 零地形穿透与零刚核违约硬断言及强软壳弹性压缩比 `Mean/P99/Max`（采用固定种子确定性蓄水池抽样）、④ `>=2s` 停滞率、线加速度 Jerk 与角速度翻转率；导出区域无关（`Locale.US` + RFC 4180 转义）的 `ExperimentManifest.json`、`summary.csv` 与 `metrics.jsonl`；
+  - 新增 `CompactMicroReplay`（GZIP + 规范 JSON 稀疏指令流编解码与无头确定性重放器，数 KB 体积实现 100% 逐比特 `SHA-256` 重放复验）。
+
+### 技术
+
+- **测试、依赖隔离核验与版本同步**：新增 `EngP027007ResearchPlatformAndTrackATest`（8 项测试，覆盖依赖隔离、2D/3D LP 及退化边界、双插拔口逐比特等价与自定义覆写、4 维指标与产物导出、跨门防污染状态机与德语 Locale 导出、严格外廓零虚假软压缩与紧凑微录像逐比特重放），并同步显示版本与版本断言至 `v0.9.6`；通过 5 模块 `detekt`（含 `:research` 零基线）、`:research:test`（8/8）、全量 `:core:test`（1,929/1,929）、`:client:test`（830/830）、`:pc:test`（262/262）及 Gradle 依赖图隔离核验。
+
+---
+
 ## v0.9.5 (2026-12-09 08:54)
 
 ### 架构改进

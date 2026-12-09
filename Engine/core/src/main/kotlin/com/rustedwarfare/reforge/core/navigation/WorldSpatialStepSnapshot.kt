@@ -123,6 +123,23 @@ internal fun WorldSpatialIndex.beginStepImpl(
                 dstSoa.velX[idx] = preVelX
                 dstSoa.velY[idx] = preVelY
                 dstSoa.velSpeed[idx] = preVelSpeed
+                val desTarget = u.pathPoints.firstOrNull() ?: u.moveTarget
+                if (desTarget != null && mv.moveSpeed > 0.0) {
+                    val tdx = desTarget.x - pos.x
+                    val tdy = desTarget.y - pos.y
+                    val tLen = kotlin.math.hypot(tdx, tdy)
+                    if (tLen > 1e-6) {
+                        val s = mv.moveSpeed / tLen
+                        dstSoa.desiredVelX[idx] = tdx * s
+                        dstSoa.desiredVelY[idx] = tdy * s
+                    } else {
+                        dstSoa.desiredVelX[idx] = 0.0
+                        dstSoa.desiredVelY[idx] = 0.0
+                    }
+                } else {
+                    dstSoa.desiredVelX[idx] = 0.0
+                    dstSoa.desiredVelY[idx] = 0.0
+                }
                 dstSoa.writeGeometry(idx, shape, u.heading)
                 dstSoa.hardRadius[idx] = hard
                 dstSoa.bufferRadius[idx] = buf
@@ -136,6 +153,8 @@ internal fun WorldSpatialIndex.beginStepImpl(
                 dstSoa.maxTurnSpeed[idx] = mv.maxTurnSpeed
                 dstSoa.layer[idx] = layerByte
                 val isCap = shape is MovementCollisionShape.Rectangle
+                val altEscort = u.nav.motionContract?.traversalMode == TraversalMode.COHORT_ESCORT ||
+                    u.landingMember?.group?.traversalMode == TraversalMode.COHORT_ESCORT
                 dstSoa.flags[idx] = NavStepSoA.packFlags(
                     moving = movingNow,
                     anchored = anchoredNow,
@@ -148,10 +167,12 @@ internal fun WorldSpatialIndex.beginStepImpl(
                     isCapsule = isCap,
                     strictExteriorWall = strictWall,
                     circleHardCore = isCap && u.definition.hardCoreCollision is MovementCollisionShape.Circle,
+                    altEscortActive = altEscort,
                 )
                 dstSoa.unitIds[idx] = u.unitId
                 dstSoa.updateKeys[idx] = u.updateKey
                 dstSoa.ownerPlayerIds[idx] = u.ownerPlayerId
+                dstSoa.teamIds[idx] = teamByPlayerId[u.ownerPlayerId] ?: u.ownerPlayerId
                 dstSoa.parkedClusterKeys[idx] = parkedGroup
                 dstSoa.activeClusterKeys[idx] = u.landingMember?.group
                 dstSoa.collisionShapes[idx] = shape
@@ -281,6 +302,8 @@ internal fun WorldSpatialIndex.refreshFrozenUnitsImpl(
         val strictWall = forceStrictHardHull || u.definition.strictExteriorWall
         dstSoa.hardCoreScale[slot] = if (strictWall) 1.0 else u.definition.effectiveHardCoreScale
         val isCap = shape is MovementCollisionShape.Rectangle
+        val altEscort = u.nav.motionContract?.traversalMode == TraversalMode.COHORT_ESCORT ||
+            u.landingMember?.group?.traversalMode == TraversalMode.COHORT_ESCORT
         dstSoa.flags[slot] = NavStepSoA.packFlags(
             moving = movingNow,
             anchored = anchoredNow,
@@ -293,7 +316,26 @@ internal fun WorldSpatialIndex.refreshFrozenUnitsImpl(
             isCapsule = isCap,
             strictExteriorWall = strictWall,
             circleHardCore = isCap && u.definition.hardCoreCollision is MovementCollisionShape.Circle,
+            altEscortActive = altEscort,
         )
+        dstSoa.teamIds[slot] = teamByPlayerId[u.ownerPlayerId] ?: u.ownerPlayerId
+        val desTarget = u.pathPoints.firstOrNull() ?: u.moveTarget
+        if (desTarget != null && mv.moveSpeed > 0.0) {
+            val tdx = desTarget.x - pos.x
+            val tdy = desTarget.y - pos.y
+            val tLen = kotlin.math.hypot(tdx, tdy)
+            if (tLen > 1e-6) {
+                val s = mv.moveSpeed / tLen
+                dstSoa.desiredVelX[slot] = tdx * s
+                dstSoa.desiredVelY[slot] = tdy * s
+            } else {
+                dstSoa.desiredVelX[slot] = 0.0
+                dstSoa.desiredVelY[slot] = 0.0
+            }
+        } else {
+            dstSoa.desiredVelX[slot] = 0.0
+            dstSoa.desiredVelY[slot] = 0.0
+        }
         dstSoa.parkedClusterKeys[slot] = if (u.landingMember?.parked == true) u.landingMember?.group else null
         dstSoa.activeClusterKeys[slot] = u.landingMember?.group
         dstSoa.collisionShapes[slot] = shape

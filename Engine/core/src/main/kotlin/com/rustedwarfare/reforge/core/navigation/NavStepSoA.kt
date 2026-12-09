@@ -32,6 +32,8 @@ internal class NavStepSoA(initialCapacity: Int = 64) {
     var velX: DoubleArray = DoubleArray(capacity)
     var velY: DoubleArray = DoubleArray(capacity)
     var velSpeed: DoubleArray = DoubleArray(capacity)
+    var desiredVelX: DoubleArray = DoubleArray(capacity)
+    var desiredVelY: DoubleArray = DoubleArray(capacity)
 
     // Unified degenerate-capsule geometry (Circle => halfSpine = 0.0, spineAx = 1.0, spineAy = 0.0, capRadius = radius)
     var spineAx: DoubleArray = DoubleArray(capacity)
@@ -59,6 +61,7 @@ internal class NavStepSoA(initialCapacity: Int = 64) {
     var unitIds: Array<String?> = arrayOfNulls(capacity)
     var updateKeys: Array<String?> = arrayOfNulls(capacity)
     var ownerPlayerIds: Array<String?> = arrayOfNulls(capacity)
+    var teamIds: Array<String?> = arrayOfNulls(capacity)
     var parkedClusterKeys: Array<Any?> = arrayOfNulls(capacity)
     var activeClusterKeys: Array<Any?> = arrayOfNulls(capacity)
     var collisionShapes: Array<MovementCollisionShape?> = arrayOfNulls(capacity)
@@ -78,6 +81,8 @@ internal class NavStepSoA(initialCapacity: Int = 64) {
         velX = velX.copyOf(next)
         velY = velY.copyOf(next)
         velSpeed = velSpeed.copyOf(next)
+        desiredVelX = desiredVelX.copyOf(next)
+        desiredVelY = desiredVelY.copyOf(next)
         spineAx = spineAx.copyOf(next)
         spineAy = spineAy.copyOf(next)
         halfSpine = halfSpine.copyOf(next)
@@ -97,6 +102,7 @@ internal class NavStepSoA(initialCapacity: Int = 64) {
         unitIds = unitIds.copyOf(next)
         updateKeys = updateKeys.copyOf(next)
         ownerPlayerIds = ownerPlayerIds.copyOf(next)
+        teamIds = teamIds.copyOf(next)
         parkedClusterKeys = parkedClusterKeys.copyOf(next)
         activeClusterKeys = activeClusterKeys.copyOf(next)
         collisionShapes = collisionShapes.copyOf(next)
@@ -108,6 +114,7 @@ internal class NavStepSoA(initialCapacity: Int = 64) {
             unitIds[i] = null
             updateKeys[i] = null
             ownerPlayerIds[i] = null
+            teamIds[i] = null
             parkedClusterKeys[i] = null
             activeClusterKeys[i] = null
             collisionShapes[i] = null
@@ -153,6 +160,7 @@ internal class NavStepSoA(initialCapacity: Int = 64) {
     fun isCapsule(slot: Int): Boolean = (flags[slot] and FLAG_IS_CAPSULE) != 0
     fun isStrictExteriorWall(slot: Int): Boolean = (flags[slot] and FLAG_STRICT_EXTERIOR_WALL) != 0
     fun isCircleHardCore(slot: Int): Boolean = (flags[slot] and FLAG_CIRCLE_HARD_CORE) != 0
+    fun isAltEscortActive(slot: Int): Boolean = (flags[slot] and FLAG_ALT_ESCORT) != 0
 
     fun coreHalfSpine(slot: Int, pairStrict: Boolean): Double =
         if (pairStrict) halfSpine[slot] else if (isCircleHardCore(slot)) 0.0 else halfSpine[slot] * hardCoreScale[slot]
@@ -252,7 +260,9 @@ internal class NavStepSoA(initialCapacity: Int = 64) {
         const val FLAG_IS_CAPSULE: Int = 1 shl 8
         const val FLAG_STRICT_EXTERIOR_WALL: Int = 1 shl 9
         const val FLAG_CIRCLE_HARD_CORE: Int = 1 shl 10
+        const val FLAG_ALT_ESCORT: Int = 1 shl 11
 
+        @Suppress("LongParameterList")
         fun packFlags(
             moving: Boolean,
             anchored: Boolean,
@@ -265,6 +275,7 @@ internal class NavStepSoA(initialCapacity: Int = 64) {
             isCapsule: Boolean,
             strictExteriorWall: Boolean = false,
             circleHardCore: Boolean = false,
+            altEscortActive: Boolean = false,
         ): Int {
             var bits = 0
             if (moving) bits = bits or FLAG_MOVING
@@ -278,6 +289,7 @@ internal class NavStepSoA(initialCapacity: Int = 64) {
             if (isCapsule) bits = bits or FLAG_IS_CAPSULE
             if (strictExteriorWall) bits = bits or FLAG_STRICT_EXTERIOR_WALL
             if (circleHardCore) bits = bits or FLAG_CIRCLE_HARD_CORE
+            if (altEscortActive) bits = bits or FLAG_ALT_ESCORT
             return bits
         }
     }

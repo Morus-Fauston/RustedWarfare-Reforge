@@ -1,3 +1,13 @@
+v0.9.6 (2026-12-09 09:31)
+  功能与内容: 新建纯无头科研子模块 :Engine:research，开放运动学双插拔评测口、四维指标采集与紧凑确定性微录像
+  - 注册独立无头子模块 :research（仅依赖 :core 与轻量 JSON 库，零 OpenGL/libGDX/Android 依赖且不被 client/pc/android 引用，接入 detekt 零基线豁免）
+  - 在 :core 开放公开 OrcaLinearProgram（2D/3D RVO2 半平面纯数学求解与退化输入清洗）、ReadOnlyNavSoAView 只读标量快照、LocalAvoidancePolicy、FlowCostModulator 与 KinematicsSafetySampler，默认挂载与直接运行 :core 逐比特等价且零开销
+  - 在 :research 实现多随机种子批量运行器 KinematicsExperimentRunner、4 维运动学指标采集器（耗时/LP、T_50/T_90/T_100 与三态门户双航道流量比、零穿透/零刚核违约硬断言与强软压缩比、停滞率与线加速度 Jerk/角速度翻转率）、ExperimentManifest.json、Locale.US 规范 summary.csv/metrics.jsonl 及数 KB 紧凑微录像重放器
+  技术: 新增科研平台与 Track A 契约单测并同步版本至 v0.9.6
+  - 通过 5 模块 detekt（含 :research 零基线）、:research:test（8 项）、全量 :core:test（1,929 项）、:client:test（830 项）、:pc:test（262 项）及 Gradle 依赖隔离校验
+
+====
+
 v0.9.5 (2026-12-09 08:54)
   架构改进: 落地步初只读 SoA 多核确定性分片避碰求解、开阔区自适应 ORCA 邻域缩放与公开正交实验开关
   - 新增 DeterministicShardedAvoidanceSolver，基于步初冻结只读 NavStepSoA 按 navSlot 升序分片并发求解并同步屏障后顺序消费；消费端按位校验位姿、高度、接触层、地形与移动配置指纹，步内变异平滑回退且关闭与切换线程数零残留线程

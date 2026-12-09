@@ -93,6 +93,7 @@ internal object LocomotionModule {
         val used3dFallback: Boolean,
         val headingErrorDeg: Double,
         val nextAvoidHeadingDeg: Double?,
+        val lpSolved: Boolean = false,
     )
 
     /** Dimensionless kinematic scale derived purely from unit geometry and movement profile. */
@@ -286,6 +287,45 @@ internal object LocomotionModule {
         val soa = host.spatialIndex.soaSnapshot()
         val ownSlot = host.spatialIndex.navSlotOf(unit.unitId)
         val queryRadius = scale.perceptionRadius + scale.hardRadius * 2.0
+
+        val customPolicy = host.localAvoidancePolicy
+        if (customPolicy != null && ownSlot >= 0) {
+            val soaView = NavStepSoAReadOnlyAdapter(host, soa, terrain)
+            val desiredSpeedNow = min(maximumSpeed, max(0.0, baseSpeedTarget))
+            val ownPosNow = soa.positions[ownSlot] ?: unit.position
+            val localClear = estimateLocalClearanceWorld(terrain, ownPosNow)
+            val req = LocalAvoidanceRequest(
+                navSlot = ownSlot,
+                unitId = unit.unitId,
+                ownerPlayerId = unit.ownerPlayerId,
+                teamId = soaView.teamId(ownSlot),
+                contactLayer = soaView.contactLayer(ownSlot),
+                posX = soa.posX[ownSlot],
+                posY = soa.posY[ownSlot],
+                headingDeg = soa.heading[ownSlot],
+                velX = soa.velX[ownSlot],
+                velY = soa.velY[ownSlot],
+                desiredTargetX = desiredTarget.x,
+                desiredTargetY = desiredTarget.y,
+                desiredVelX = desiredDir.x * desiredSpeedNow,
+                desiredVelY = desiredDir.y * desiredSpeedNow,
+                desiredSpeed = desiredSpeedNow,
+                maxSpeed = maximumSpeed,
+                delta = delta,
+                finalPoint = finalPoint,
+                terminalDockingWeight = terminalDockingWeight,
+                allConnectedInRadius = soaView.isAllConnectedInRadius(ownSlot, queryRadius),
+                altEscortActive = soa.isAltEscortActive(ownSlot),
+                localClearanceWorld = localClear,
+                queryRadius = queryRadius,
+                soa = soaView,
+                config = config,
+            )
+            val override = customPolicy.computeVelocity(req)
+            if (override != null) {
+                return solveResultFromPolicyVelocity(unit, override, maximumSpeed)
+            }
+        }
 
         // Bounded closing-time opposing-flow lookahead query (fog-of-war isolated, capped to avoid map-wide scans).
         val opposingLookahead = clamp(
