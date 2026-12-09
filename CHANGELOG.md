@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.9.7 (2026-12-09 12:41)
+
+### 功能与内容
+
+- **迷雾安全前向搜索克隆 `forkForForwardSearch`（不完全信息博弈防作弊隔离）**：
+  - 在 `:core` 新增 `FogSafeSearchFork.kt`（公开 `SearchForkDeterminizationUnit`、`SearchForkDeterminizationBuilder` 与 `SimulationContext.forkForForwardSearch(perspectivePlayerId, searchSeed, determinizationHook?)`）：基于视角玩家（及共享视野盟友）有效视野，物理抹除视野外全部敌方移动单位、未探明敌方建筑、未被反潜探测的水下潜航潜艇、隐藏敌方资金/生产队列/升级队列/待建蓝图/残骸日志/对局统计、隐藏弹道与敌方探索记忆；
+  - 对视野内可见敌军执行全子运行时白名单清洗（清除 `productionOrigin`、`scoutOrigin`、任务队列、集结点、核弹/反导库存与发射目标、自定义动作队列、挂件/闪烁指令、潜航与两栖意图、冷却/奇偶发/点防能量与工厂生产奇偶标量），并对所有保留单位清洗隐式主世界 PRNG 状态与替换 `combatContract.worldSeed` 为独立 `searchSeed`；
+  - 对所有保留单位、弹道（按非拦截弹优先于拦截弹的拓扑层级与脱敏键排序，防止反导拦截弹在跨字典序场景下误删）、授权蓝图池（同步重映射建造任务 `blueprintId`/`actionId`/`buildingNonce` 及 `originMoveId`）与建筑残骸日志按规范序从 `1` 重新连续编号，彻底消除跨玩家全局计数器侧漏；
+  - 在独立 `SimulationContext` 上从零重建 `WorldSpatialIndex`、`BuildingTerrain`、`MissileTargetIndex`、`ChunkedFlowFieldAdapter`、只读提取增量视野索引的 `PlayerTerrainKnowledge` 与归零导航重规划版本号，保留纯时间推进的 `actionClock`，并对 `determinizationHook` 注入的假设建筑/单位执行防重叠、地基/资源池、生命值范围与非模块化底盘强校验，确保主世界 100% 零污染。
+- **Track B 前向搜索评估器与多随机种子对称换边循环赛 / Elo 运行器**：
+  - 在 `:Engine:research` 新增 `ForwardSearchRolloutEvaluator`（支持多种子确定性采样、合法 `determinizationHook`、拒绝动作计数与克隆体自动 `close()` 释放）与 `TournamentRunner`（面向 `AiController` 的多随机种子对称换边 Round-Robin 循环赛运行器，计算零和标准 Elo 与 Wilson 95% 置信区间，支持区域无关 `Locale.US` 导出 `ExperimentManifest.json`、`standings.csv`、`matches.csv`、`tournament_summary.md` 与 `tournament_summary.json`）。
+
+### 技术
+
+- **反侧漏对抗单测与版本同步**：新增 `EngP027008FogSafeSearchForkTest`（9 项对抗测试，登记至 `SimulationTest/public/suites/content-movement-knowledge.json`，覆盖 6 维并发黑雾差异 120 步逐拍全状态 `SHA-256` 逐比特一致、无 hook 运行期消费差清洗、逆序蓝图/残骸序号与可见敌军私有内部态清洗、增量视野快路径回暗、行军重规划绕假设建筑、反导拦截弹跨字典序保留与 `actionClock` 冷却保真、非法注入快速失败及 150 步高频克隆主世界零污染）与 `EngP027008TrackBTournamentAndSearchTest`（2 项测试，验证 4 智体 24 局对称换边循环赛确定性、Elo 零和与 Wilson CI95 导出及前向搜索零污染）；同步显示版本与版本断言至 `v0.9.7`；通过 5 模块 `detekt`、`:research:test`（10/10）、全量 `:core:test`（1,938/1,938）、`:client:test`（830/830）、`:pc:test`（262/262）及 15 场景确定性基准二次复跑零漂移校验。
+
+---
+
 ## v0.9.6 (2026-12-09 09:31)
 
 ### 功能与内容

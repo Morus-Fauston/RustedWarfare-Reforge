@@ -633,6 +633,14 @@ internal class CandidateSteps {
         reusableTranslations = null
     }
 
+    /** Installs a freshly constructed fog-scrubbed [StepState] on an independent search clone. */
+    internal fun installState(state: StepState) {
+        current = state
+        recycledState = null
+        reusableTranslations?.clearForRecycle()
+        reusableTranslations = null
+    }
+
     fun advance(input: Scenario, step: Step, actions: List<Action>,
                 observe: (Long, Double, Long) -> Observation,
                 update: (CandidateStep) -> Unit): Observation =

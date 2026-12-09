@@ -273,6 +273,8 @@ class SimulationContext internal constructor(
     internal var hasAdvanced: Boolean
         get() = steps.current.hasAdvanced
         private set(value) { steps.current.hasAdvanced = value }
+    /** True once at least one simulation step has been committed on this open world. */
+    val hasAdvancedSteps: Boolean get() = steps.current.hasAdvanced
     internal var activeAdvancingStepIndex: Long? = null
     internal val currentRecordingStepIndex: Long
         get() = activeAdvancingStepIndex ?: stepIndex
@@ -1850,5 +1852,68 @@ class SimulationContext internal constructor(
 
     internal fun canDisplaceInContact(unit: MutableUnit): Boolean =
         !unit.holdPosition && canEjectFromFactory(unit)
+
+    /**
+     * Creates an independent, fog-safe headless forward-search clone rooted at [perspectivePlayerId]'s
+     * authorized information set (`ADR-024 §2.4` / `ENG-P027-008`).
+     *
+     * All enemy units outside effective vision, unrevealed submerged enemy submarines, unseen enemy
+     * buildings, hidden enemy credits/production queues/blueprints/wrecks/stats, visible-enemy
+     * private internals, and authoritative global counters & PRNG seed are physically scrubbed and
+     * replaced with a deterministic search state bound to [searchSeed]. Mutating or stepping the
+     * returned clone never affects this world.
+     *
+     * **Note on [MatchWinMode.STANDARD] / [MatchWinMode.ELIMINATION]**: if all hostile survival
+     * pivots/units are concealed in fog and no hypothesized enemy structures are supplied via
+     * [determinizationHook], stepping the scrubbed clone will immediately eliminate the hidden
+     * opponent on step 1. Imperfect-information search callers (e.g. IS-MCTS / RHEA) operating under
+     * non-sandbox win rules should sample hypothesized enemy bases in fog via [determinizationHook].
+     */
+    fun forkForForwardSearch(
+        perspectivePlayerId: String,
+        searchSeed: Int,
+        determinizationHook: ((SearchForkDeterminizationBuilder) -> Unit)? = null,
+    ): SimulationContext = FogSafeSearchFork.fork(
+        parent = this,
+        perspectivePlayerId = perspectivePlayerId,
+        searchSeed = searchSeed,
+        determinizationHook = determinizationHook,
+    )
+
+    internal fun installForkedSearchState(
+        forkedScenario: Scenario,
+        forkedWorldHandle: WorldHandle,
+        forkedState: StepState,
+        forkedKnowledgeRules: KnowledgeRules?,
+        inheritedTrafficSeparation: Boolean,
+        inheritedLocalAvoidancePolicy: LocalAvoidancePolicy?,
+        inheritedFlowCostModulator: FlowCostModulator?,
+    ) {
+        worldGeneration = 1L
+        activeWorld = forkedWorldHandle
+        scenario = forkedScenario
+        passageAdmission = PassageAdmission(forkedScenario.unitDefinitions.values)
+        trafficSeparationEnabled = inheritedTrafficSeparation
+        localAvoidancePolicy = inheritedLocalAvoidancePolicy
+        flowCostModulator = inheritedFlowCostModulator
+        forkedState.flowFields.flowCostModulator = inheritedFlowCostModulator
+        forkedState.spatialIndex.forceStrictHardHull = kinematicsConfig.envelopeMode == EnvelopeMode.STRICT_HARD_HULL
+        forkedState.spatialIndex.teamByPlayerId =
+            forkedScenario.players.associate { it.playerId to (it.teamId ?: it.playerId) }
+        steps.installState(forkedState)
+        knowledgeRules = forkedKnowledgeRules
+        matchRules.resetCaches()
+        combat.resetCaches()
+        observations.reset()
+        actionIds.clear()
+        clearStepBoardingIndex()
+        aiSession.onWorldInitializing(forkedScenario)
+        closed = false
+        if (forkedScenario.automaticVision != null && forkedState.knowledgeStores != null) {
+            matchRules.prepareAutomaticKnowledge()?.let { matchRules.commitAutomaticKnowledge(it) }
+        }
+        matchRules.prepareBuildings(automaticVisionSnapshots)?.let { matchRules.commitBuildings(it) }
+        aiSession.registerDefaultControllers(forkedWorldHandle, forkedScenario)
+    }
 
 }

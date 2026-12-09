@@ -169,6 +169,50 @@ internal class ConstructionBlueprintPool private constructor(
         return rebuildOwner(ownerPlayerId, emptyList(), existing).first
     }
 
+    /**
+     * Retains only blueprints owned by [authorizedOwners], renumbers every retained entry
+     * sequentially from `1L` so cross-player enemy blueprint counts can never leak via
+     * [ConstructionBlueprint.blueprintId] or [nextSequence], and returns the `oldId -> newId` map.
+     */
+    internal fun retainOwnersCanonical(
+        authorizedOwners: Set<String>,
+    ): Pair<ConstructionBlueprintPool, Map<String, String>> {
+        val nextByOwner = LinkedHashMap<String, List<ConstructionBlueprint>>()
+        val nextById = LinkedHashMap<String, ConstructionBlueprint>()
+        val idRemap = LinkedHashMap<String, String>()
+        var seq = 0L
+        for (owner in byOwner.keys.sorted()) {
+            if (owner !in authorizedOwners) continue
+            val list = byOwner[owner] ?: continue
+            if (list.isEmpty()) continue
+            val sorted = list.sortedWith(
+                compareBy<ConstructionBlueprint> { it.createdAtStep }
+                    .thenBy { it.position.x.toRawBits() }
+                    .thenBy { it.position.y.toRawBits() }
+                    .thenBy { it.desiredTypeId }
+                    .thenBy { it.blueprintId },
+            )
+            val renumbered = ArrayList<ConstructionBlueprint>(sorted.size)
+            for (i in 0 until sorted.size) {
+                val bp = sorted[i]
+                seq += 1L
+                val newId = formatBlueprintId(owner, seq)
+                val updated = bp.copy(blueprintId = newId)
+                renumbered.add(updated)
+                nextById[newId] = updated
+                idRemap[bp.blueprintId] = newId
+            }
+            nextByOwner[owner] = Collections.unmodifiableList(renumbered)
+        }
+        if (nextById.isEmpty()) return EMPTY to emptyMap()
+        return ConstructionBlueprintPool(
+            revision = 0L,
+            nextSequence = seq,
+            byOwner = Collections.unmodifiableMap(nextByOwner),
+            byId = Collections.unmodifiableMap(nextById),
+        ) to Collections.unmodifiableMap(idRemap)
+    }
+
     private fun rebuildOwner(
         ownerPlayerId: String,
         kept: List<ConstructionBlueprint>,

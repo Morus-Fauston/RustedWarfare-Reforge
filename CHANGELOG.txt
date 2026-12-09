@@ -1,3 +1,14 @@
+v0.9.7 (2026-12-09 12:41)
+  功能与内容: 落地迷雾安全前向搜索克隆 forkForForwardSearch（不完全信息防作弊隔离）与多随机种子对称换边循环赛/Elo 运行器
+  - 在 :core 新增 FogSafeSearchFork 与 SimulationContext.forkForForwardSearch，基于视角玩家及共享视野盟友有效视野物理抹除黑雾外敌方单位、未探测水下潜艇、未知建筑、隐藏敌方资金/队列/蓝图/残骸/统计与探索记忆，并对可见敌军全子运行时私有态执行白名单清洗
+  - 规范重编号保留实体、脱敏拓扑排序弹道（保留跨字典序反导拦截弹）、重映射授权蓝图与建造任务 nonce、替换独立 searchSeed 与清洗隐式 PRNG 状态、从零重建空间索引/建筑地形/流场/知识副本，并对 determinizationHook 注入执行建筑防重叠/血量/非模块化底盘强校验，确保主世界零污染
+  - 在 :Engine:research 新增 ForwardSearchRolloutEvaluator 与 TournamentRunner，支持多种子对称换边 Round-Robin 循环赛、零和 Elo、Wilson 95% 置信区间及 Locale.US 规范 ExperimentManifest/CSV/Markdown/JSON 报表导出
+  技术: 新增高强度黑雾反侧漏与循环赛单测并同步版本至 v0.9.7
+  - 新增 EngP027008FogSafeSearchForkTest（9 项对抗测试，覆盖黑雾 6 维差异 120 步逐比特一致、逆序蓝图与可见敌军私密态清洗、增量视野回暗、假设建筑重规划、反导拦截弹保留与 150 步主世界零污染）与 EngP027008TrackBTournamentAndSearchTest（2 项测试）
+  - 通过 5 模块 detekt、:research:test（10 项）、全量 :core:test（1,938 项）、:client:test（830 项）、:pc:test（262 项）及 15 场景确定性基准二次复跑零漂移校验
+
+====
+
 v0.9.6 (2026-12-09 09:31)
   功能与内容: 新建纯无头科研子模块 :Engine:research，开放运动学双插拔评测口、四维指标采集与紧凑确定性微录像
   - 注册独立无头子模块 :research（仅依赖 :core 与轻量 JSON 库，零 OpenGL/libGDX/Android 依赖且不被 client/pc/android 引用，接入 detekt 零基线豁免）

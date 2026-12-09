@@ -530,4 +530,82 @@ internal class ProductionLedger private constructor(
             inactive = Collections.unmodifiableSet(LinkedHashSet(refunded.inactive).also { it += factoryId }),
         )
     }
+
+    /**
+     * Produces a fog-scrubbed [ProductionLedger] for [forkForForwardSearch] (`ENG-P027-008`).
+     *
+     * - Players in [authorizedOwners] retain their exact balances, active/inactive factory specs
+     *   (for surviving units), queues, and reserved nonces.
+     * - Players outside [authorizedOwners] have their balances reset to [hypothesizedBalances] or
+     *   public [defaultBalances] (`0L` fallback), all production/upgrade/action queues & nonces
+     *   physically erased, and factory registrations rebuilt solely from surviving units.
+     */
+    internal fun scrubForPerspective(
+        authorizedOwners: Set<String>,
+        survivingUnits: Map<String, MutableUnit>,
+        defaultBalances: Map<String, Long>,
+        hypothesizedBalances: Map<String, Long>,
+        factorySpecBuilder: (MutableUnit) -> FactoryProductionSpec?,
+    ): ProductionLedger {
+        val nextIntBalances: Map<String, Long>? = integerBalances?.let { src ->
+            val out = LinkedHashMap<String, Long>(src.size * 2)
+            for ((pid, bal) in src) {
+                out[pid] = if (pid in authorizedOwners) {
+                    bal
+                } else {
+                    (hypothesizedBalances[pid] ?: defaultBalances[pid] ?: 0L).coerceAtLeast(0L)
+                }
+            }
+            Collections.unmodifiableMap(out)
+        }
+        val nextPreciseBalances: Map<String, Double>? = preciseBalances?.let { src ->
+            val out = LinkedHashMap<String, Double>(src.size * 2)
+            for ((pid, bal) in src) {
+                out[pid] = if (pid in authorizedOwners) {
+                    bal
+                } else {
+                    (hypothesizedBalances[pid] ?: defaultBalances[pid] ?: 0L).coerceAtLeast(0L).toDouble()
+                }
+            }
+            Collections.unmodifiableMap(out)
+        }
+        val nextFactories = LinkedHashMap<String, FactoryProductionSpec>()
+        val nextQueues = LinkedHashMap<String, List<PendingFactoryWork>>()
+        val nextInactive = LinkedHashSet<String>()
+        for ((uid, unit) in survivingUnits) {
+            if (unit.ownerPlayerId in authorizedOwners) {
+                val existingSpec = factories[uid]
+                if (existingSpec != null) {
+                    nextFactories[uid] = existingSpec
+                    if (uid in inactive) {
+                        nextInactive.add(uid)
+                    } else {
+                        val q = queues[uid]
+                        if (q != null && q.isNotEmpty()) {
+                            nextQueues[uid] = immutable(q)
+                        }
+                    }
+                } else if (unit.alive && BuildingWork.isReady(unit)) {
+                    factorySpecBuilder(unit)?.let { nextFactories[uid] = it }
+                }
+            } else if (unit.alive && BuildingWork.isReady(unit)) {
+                factorySpecBuilder(unit)?.let { nextFactories[uid] = it }
+            }
+        }
+        val nextNonces = LinkedHashMap<String, Set<String>>()
+        for ((pid, used) in nonces) {
+            if (pid in authorizedOwners && used.isNotEmpty()) {
+                nextNonces[pid] = Collections.unmodifiableSet(LinkedHashSet(used))
+            }
+        }
+        return ProductionLedger(
+            integerBalances = nextIntBalances,
+            factories = Collections.unmodifiableMap(nextFactories),
+            queues = Collections.unmodifiableMap(nextQueues),
+            nonces = Collections.unmodifiableMap(nextNonces),
+            inactive = Collections.unmodifiableSet(nextInactive),
+            preciseBalances = nextPreciseBalances,
+            incomeEnabled = incomeEnabled,
+        )
+    }
 }

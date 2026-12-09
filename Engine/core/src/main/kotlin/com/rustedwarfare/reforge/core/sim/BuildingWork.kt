@@ -111,6 +111,17 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
 
     fun advanceClock(delta: Double) = BuildingWork((clock.toFloat() + delta.toFloat() * 16.666666f).toInt(), nonces)
 
+    /** Retains only [authorizedOwners] building nonces with a deterministic clock for fog-safe forks. */
+    internal fun scrubForPerspective(authorizedOwners: Set<String>): BuildingWork {
+        val retained = LinkedHashMap<String, Set<String>>()
+        for ((owner, used) in nonces) {
+            if (owner in authorizedOwners && used.isNotEmpty()) {
+                retained[owner] = Collections.unmodifiableSet(LinkedHashSet(used))
+            }
+        }
+        return BuildingWork(clock = clock, nonces = Collections.unmodifiableMap(retained))
+    }
+
     /** Native post-parent update: selecting a task does not execute repair in this call. */
     fun advanceAutomatic(worker: MutableUnit, input: Scenario, delta: Double, candidates: () -> List<MutableUnit>) {
         if (!unitMaintenance(worker) || worker.definition.maintenance == MaintenanceProfile.SCOUT_BOT ||
