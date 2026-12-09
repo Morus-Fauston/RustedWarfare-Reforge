@@ -23,9 +23,13 @@ internal object SoftContactEnvelope {
     const val BREATHING_FRACTION: Double = 0.25
     const val NARROW_THROAT_FULL_RATIO: Double = 1.6
     const val NARROW_THROAT_ZERO_RATIO: Double = 1.25
-    const val WEAK_SOFT_STIFFNESS: Double = 0.42
-    const val STRONG_SOFT_STIFFNESS: Double = 1.05
-    const val STRONG_SOFT_DAMPING: Double = 0.45
+    const val WEAK_SOFT_STIFFNESS: Double = 0.18
+    const val STRONG_SOFT_LINEAR: Double = 1.45
+    const val STRONG_SOFT_QUAD: Double = 1.85
+    const val STRONG_SOFT_STIFFNESS: Double = STRONG_SOFT_LINEAR
+    const val STRONG_SOFT_DAMPING: Double = 0.60
+    /** Uniform continuous scalar damping opposing-normal pushback against already-stationary peers. */
+    const val ANCHORED_OPPOSING_ALONG_SCALE: Double = 0.40
 
     /**
      * Evaluates both strong-soft (`d < 0`) and weak-soft (`0 <= d < dBreath`) contributions from a
@@ -84,26 +88,24 @@ internal object SoftContactEnvelope {
                 (1.0 - selfCoreScale) * selfCapR + (1.0 - peerCoreScale) * peerCapR,
             )
             val alpha = (pen / shellDepth).coerceIn(0.0, 1.25)
-            // During final terminal docking onto a reserved non-overlapping landing site,
-            // smoothly attenuate shallow strong-soft grazing against stationary parked peers
-            // while preserving full rebound on deep compression (rigid core remains 100% protected by ORCA/UnitContact).
-            val dockScale = if (terminalDockingWeight > 0.05 && peerAnchored && alpha <= 0.65) {
-                (1.0 - 0.85 * terminalDockingWeight).coerceIn(0.10, 1.0)
-            } else 1.0
-            val springMag = STRONG_SOFT_STIFFNESS * alpha * (0.55 + 0.45 * ownWeight) * maximumSpeed * dockScale
+            // Tier 2 strong-soft (inside 100% yellow hull) NEVER attenuates during terminal docking
+            // per Spec §4.2: only Tier 3 (100%..125% weak-soft breathing zone) decays on narrow throats & settling.
+            val stiffFactor = STRONG_SOFT_LINEAR * alpha + STRONG_SOFT_QUAD * alpha * alpha
+            val springMag = stiffFactor * (0.55 + 0.45 * ownWeight) * maximumSpeed
             val vRelN = (ownVx - peerVx) * awayX + (ownVy - peerVy) * awayY
-            val dampRamp = min(1.0, alpha * 2.5)
-            val dampMag = if (vRelN < 0.0) min(maximumSpeed * 0.65, -STRONG_SOFT_DAMPING * vRelN) * dampRamp * dockScale else 0.0
+            val dampRamp = min(1.0, alpha * 2.0)
+            val dampMag = if (vRelN < 0.0) min(maximumSpeed * 0.75, -STRONG_SOFT_DAMPING * vRelN) * dampRamp else 0.0
             val pairMag = min(maximumSpeed, springMag + dampMag)
             val alongS = awayX * desiredDirX + awayY * desiredDirY
+            val effAlongS = if (peerAnchored && alongS < 0.0) alongS * ANCHORED_OPPOSING_ALONG_SCALE else alongS
             val rawLatS = awayX * rightVecX + awayY * rightVecY
             val effLatS = when {
                 rawLatS < 0.0 && leftWallClear < selfHalfWidth * 2.1 -> 0.0
                 rawLatS > 0.0 && rightWallClear < selfHalfWidth * 2.1 -> 0.0
                 else -> rawLatS
             }
-            scratch.strongSepX += (desiredDirX * alongS + rightVecX * effLatS) * pairMag
-            scratch.strongSepY += (desiredDirY * alongS + rightVecY * effLatS) * pairMag
+            scratch.strongSepX += (desiredDirX * effAlongS + rightVecX * effLatS) * pairMag
+            scratch.strongSepY += (desiredDirY * effAlongS + rightVecY * effLatS) * pairMag
             return
         }
 

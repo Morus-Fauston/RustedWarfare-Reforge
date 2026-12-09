@@ -9,7 +9,7 @@ authors:
 repository-code: "https://github.com/Morus-Fauston/RustedWarfare-Reforge"
 url: "https://github.com/Morus-Fauston/RustedWarfare-Reforge"
 license: "Apache-2.0"
-version: "0.9.9"
+version: "0.9.10"
 date-released: "2026-12-09"
 abstract: >-
   An independent clean-room Kotlin/JVM real-time strategy engine featuring deterministic

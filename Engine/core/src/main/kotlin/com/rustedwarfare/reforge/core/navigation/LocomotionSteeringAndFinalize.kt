@@ -419,13 +419,23 @@ internal fun LocomotionModule.finalizeGroundLocomotion(
     }
     val clampedStrongX: Double
     val clampedStrongY: Double
+    val clampedStrongLen: Double
     if (rawStrongLen > maximumSpeed && rawStrongLen > LocomotionModule.EPS) {
         val s = maximumSpeed / rawStrongLen
         clampedStrongX = strongSepX * s
         clampedStrongY = strongSepY * s
+        clampedStrongLen = maximumSpeed
     } else {
         clampedStrongX = strongSepX
         clampedStrongY = strongSepY
+        clampedStrongLen = rawStrongLen
+    }
+    // Fade out Tier 3 weak-soft breathing nudges whenever Tier 2 strong-soft hull compression is active,
+    // eliminating conflicting micro-accelerations (Mean Jerk) in dense crossings and bottlenecks.
+    if (clampedStrongLen > 0.05 * maximumSpeed && maximumSpeed > LocomotionModule.EPS) {
+        val weakCrowdScale = (1.0 - (clampedStrongLen - 0.05 * maximumSpeed) / (0.30 * maximumSpeed)).coerceIn(0.0, 1.0)
+        clampedSepX *= weakCrowdScale
+        clampedSepY *= weakCrowdScale
     }
     val clampedRight = min(rightShift, maximumSpeed * (0.65 + 0.55 * corridorOpenness))
     val maxOvertake = maximumSpeed * (0.55 + 0.35 * corridorOpenness)

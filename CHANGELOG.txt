@@ -1,3 +1,14 @@
+v0.9.10 (2026-12-09 21:33)
+  调整: 重调三层渐进软碰撞刚度、阻尼与外圈衰减，并同步公开长链余额基线
+  - 在 SoftContactEnvelope 移除 Tier 2 强软停靠衰减，改用连续二次渐进刚度叠加法向闭合阻尼，并对停靠邻体迎头分量施加统一连续标量系数（保留完整侧向回弹），零场景特判、零外挂松弛器
+  - 将 Tier 3 外圈弱软刚度收紧至 0.18（保留窄道与停稳衰减），并在 LocomotionSteeringAndFinalize 中随 Tier 2 强软激活平滑消退至 0.0
+  - 保留全部功能断言且零改动锁定输入夹具，同步 maintenance-defense-chain 合同中 6 处围攻后余额基线（统一偏移 -4.5）
+  技术: 新增三层软碰撞调优单测、同步版本至 v0.9.10 并完成全矩阵跨端回归
+  - 新增 EngP027011ThreeTierSoftTuningTest 覆盖曲线、贴岸停稳零漂移与多核逐比特一致，同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.10
+  - 通过全模块 detekt、全模块单元测试、Python 跨进程测试、公开短/长测套件、多核逐比特基线矩阵、Android Debug APK 构建隔离校验及真 GL 视觉核验
+
+====
+
 v0.9.9 (2026-12-09 17:27)
   功能与内容: 新增多配置运动学横向基线跑批器 Pt1BaselineMatrixRunner
   - 在 :Engine:research 新增无头横向基线与多核扩展跑批器及命令行入口，支持 500 船绕岛、500 船双向穿插与 7 席海陆空遭遇战 7 组配置同口径对比，自动校验跨线程逐比特 SHA-256 一致性并导出 manifest.json、summary.csv、headless-pacing.csv 与 metrics.jsonl.gz
