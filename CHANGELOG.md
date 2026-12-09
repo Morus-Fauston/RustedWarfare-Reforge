@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.9.13 (2026-12-10 03:38)
+
+### 调整
+
+- **核心单测类级快慢物理分层与重压长跑按需隔离**：
+  - 将 `:Engine:core` 测试集中兼具机制契约与长时大规模压力的 8 组测试按类级物理拆解：在原公开必跑测试类中完整保留反事实黑雾防侧漏、物理安全不变量、`1T/2T/4T/8T` 多核滚动 `SHA-256` 逐比特确定性及核心玩法规则的最小充分快契约，将数十万步完赛矩阵、16 局统计梯度、500 船千步重压、7 席跨海拉锯、双包全巡游帧投影与 `350×350` 墙钟比值基准独立拆为 `@Tag("heavy-bench")` 的 `*HeavyStressTest` 类；
+  - 在 `Engine/core/build.gradle.kts` 接入与受控公测零 Tag 过滤防篡改规则完全兼容的条件排除：仅在非 `development.selection` 受控运行且未显式传入 `-DincludeHeavyBench=true` 时默认跳过 `heavy-bench` 重压类，显著缩短本地默认全量 `:core:test` 与日常回归反馈周期；
+  - 将 `NautilusScoutBotTest` 容量上限测试的 1,300 个陆地占位单位由同坐标单点堆叠改为干地无重叠网格排布，在 100% 保留容量上限断言的同时消除常驻软松弛下的病态二次配对开销，并移除 2 处已被 `:Engine:research` 横向基准矩阵与多席千步确定性测试完全覆盖的纯打印微基准壳。
+
+### 技术
+
+- **公测游离单测守卫加固与版本同步**：升级 `SimulationTest/ci/test_public_check.py` 公开测试扫描器，支持同文件多顶层类识别、静态阻断缩进方法级 `@Tag` 混放并校验 `heavy-bench` 类与公开常规套件严格互斥；同步 `ReforgeVersion`、`ResearchStateHash`、`CITATION.cff`、`README.md` 及版本断言单测至 `v0.9.13`；通过全 5 模块 `detekt`、全量 `:Engine:core:test`、`-DincludeHeavyBench=true` 重压类显式执行校验、受控公开机制套件抽检及 `SimulationTest/ci` Python 单元测试。
+
+---
+
 ## v0.9.12 (2026-12-10 02:25)
 
 ### 新增

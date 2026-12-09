@@ -22,7 +22,13 @@ dependencies {
 }
 
 tasks.test {
-    useJUnitPlatform()
+    useJUnitPlatform {
+        val includeHeavy = providers.systemProperty("includeHeavyBench").orNull
+        val enableHeavy = includeHeavy != null && !includeHeavy.equals("false", ignoreCase = true)
+        if (System.getProperty("development.selection") == null && !enableHeavy) {
+            excludeTags("heavy-bench")
+        }
+    }
     maxHeapSize = "768m"
     jvmArgs(
         "-XX:MaxMetaspaceSize=160m",

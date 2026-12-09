@@ -975,34 +975,89 @@ class PublicSelectionTest(unittest.TestCase):
             'pc': REPO / 'Engine/pc/src/test/kotlin',
             'tools': REPO / 'SimulationTest/src/test/kotlin',
         }
+        top_test_cls_re = re.compile(
+            r'^((?:@[A-Za-z_][\w.]*(?:\([^\n]*\))?[ \t]*\r?\n)*)(?:internal\s+)?class\s+(\w+(?:Test|Retest))\b',
+            re.M,
+        )
+
+        def scan_kotlin_test_source(text, rel_path):
+            pkg_m = re.search(r'^package\s+([\w.]+)', text, re.M)
+            self.assertIsNotNone(pkg_m, f'Missing package declaration in {rel_path}')
+            indented_tags = re.findall(r'^[ \t]+@Tag\b[^\n]*', text, re.M)
+            self.assertEqual(
+                [],
+                indented_tags,
+                f'Method-level or indented @Tag is forbidden (class-level isolation required): {rel_path} -> {indented_tags}',
+            )
+            cls_matches = list(top_test_cls_re.finditer(text))
+            self.assertTrue(
+                len(cls_matches) >= 1,
+                f'Test source file declared zero top-level *Test/*Retest classes: {rel_path}',
+            )
+            rows = []
+            for m in cls_matches:
+                annot_block = m.group(1) or ''
+                fqcn = f'{pkg_m.group(1)}.{m.group(2)}'
+                is_gl = bool(re.search(r'^@Tag\("gl-visual"\)', annot_block, re.M))
+                is_heavy = bool(re.search(r'^@Tag\("heavy-bench"\)', annot_block, re.M))
+                rows.append((fqcn, is_gl, is_heavy))
+            return rows
+
+        # Self-check the scanner against helper-class shadowing and illegal indented method-level @Tag.
+        sample_rows = scan_kotlin_test_source(
+            'package demo.pkg\n\ninternal class HelperProxy\n\n@Tag("heavy-bench")\nclass RealHeavyStressTest {\n}\n',
+            'SampleHeavyStressTest.kt',
+        )
+        self.assertEqual([('demo.pkg.RealHeavyStressTest', False, True)], sample_rows)
+        with self.assertRaises(AssertionError):
+            scan_kotlin_test_source(
+                'package demo.pkg\nclass MixedTagTest {\n    @Tag("heavy-bench")\n    fun slow() {}\n}\n',
+                'MixedTagTest.kt',
+            )
+        with self.assertRaises(AssertionError):
+            scan_kotlin_test_source('package demo.pkg\ninternal class OnlyHelper\n', 'EmptyTest.kt')
+
         discovered = {}
         gl_tagged = set()
+        heavy_tagged = set()
         for mod, mroot in mod_roots.items():
             for path in sorted(mroot.rglob('*.kt')):
                 if not (path.name.endswith('Test.kt') or path.name.endswith('Retest.kt')):
                     continue
+                rel = path.relative_to(REPO).as_posix()
                 text = path.read_text(encoding='utf8')
-                pkg_m = re.search(r'^package\s+([\w.]+)', text, re.M)
-                cls_m = re.search(r'^(?:internal\s+)?class\s+(\w+)', text, re.M)
-                if not pkg_m or not cls_m:
-                    continue
-                fqcn = f'{pkg_m.group(1)}.{cls_m.group(1)}'
-                discovered[(mod, fqcn)] = path.relative_to(REPO).as_posix()
-                if '@Tag("gl-visual")' in text:
-                    gl_tagged.add((mod, fqcn))
+                for fqcn, is_gl, is_heavy in scan_kotlin_test_source(text, rel):
+                    discovered[(mod, fqcn)] = rel
+                    if is_gl:
+                        gl_tagged.add((mod, fqcn))
+                    if is_heavy:
+                        heavy_tagged.add((mod, fqcn))
+
+        expected_heavy = {
+            ('core', 'com.rustedwarfare.reforge.core.ai.EngP022005DifficultyMatrixHeavyStressTest'),
+            ('core', 'com.rustedwarfare.reforge.core.ai.EngP025009Maritime7pHeavyStressTest'),
+            ('core', 'com.rustedwarfare.reforge.core.navigation.EngP023005PlanningTerrainPerfHeavyStressTest'),
+            ('core', 'com.rustedwarfare.reforge.core.sim.EngP024005BlueprintHeavyStressTest'),
+            ('core', 'com.rustedwarfare.reforge.core.sim.EngP026003MassNavBenchmarkHeavyStressTest'),
+            ('core', 'com.rustedwarfare.reforge.core.sim.EngP027006MultiCoreSoaHeavyStressTest'),
+            ('core', 'com.rustedwarfare.reforge.core.sim.ExhibitionAndBayHeavyStressTest'),
+            ('core', 'com.rustedwarfare.reforge.core.sim.PathfindingCorridorHeavyStressTest'),
+        }
+        self.assertTrue(expected_heavy.issubset(heavy_tagged), f'Missing expected heavy-bench classes: {expected_heavy - heavy_tagged}')
 
         stale_public = sorted(registered_jvm - set(discovered))
         stale_specialist = sorted(specialist_jvm - set(discovered))
-        orphans = sorted(set(discovered) - registered_jvm - specialist_jvm - gl_tagged)
+        orphans = sorted(set(discovered) - registered_jvm - specialist_jvm - gl_tagged - heavy_tagged)
         self.assertEqual([], stale_public, f'Stale JVM classes in public suites: {stale_public}')
         self.assertEqual([], stale_specialist, f'Stale JVM classes in specialist-entries.json: {stale_specialist}')
         self.assertEqual([], sorted(registered_jvm & specialist_jvm), 'Overlap between public suites and specialist-entries.json')
         self.assertEqual([], sorted(registered_jvm & gl_tagged), 'GL-visual tagged classes must not be registered in public headless suites')
+        self.assertEqual([], sorted(registered_jvm & heavy_tagged), 'Heavy-bench tagged classes must not be registered in public headless PR suites')
         self.assertEqual(
             [],
             orphans,
             'Unregistered JVM test classes detected; register in SimulationTest/public/suites/*.json, '
-            f'specialist-entries.json, or tag @Tag("gl-visual"): {orphans}',
+            f'specialist-entries.json, or tag @Tag("gl-visual") / @Tag("heavy-bench"): {orphans}',
         )
 
         # Also guard SimulationTest/tools/test_*.py and SimulationTest/ci/test_*.py

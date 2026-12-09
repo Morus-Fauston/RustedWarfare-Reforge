@@ -6,16 +6,12 @@ import com.rustedwarfare.reforge.core.content.BlockingGrid
 import com.rustedwarfare.reforge.core.content.ContentLoader
 import com.rustedwarfare.reforge.core.content.ContentResult
 import com.rustedwarfare.reforge.core.content.MapDefinition
-import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.knowledge.KnowledgeRules
 import com.rustedwarfare.reforge.core.knowledge.PathInformationSource
 import com.rustedwarfare.reforge.core.knowledge.TerrainRetention
 import com.rustedwarfare.reforge.core.navigation.UnitContact
 import java.lang.reflect.Modifier
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.security.MessageDigest
-import kotlin.math.hypot
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -23,137 +19,41 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
+/**
+ * Fast mandatory PR contract suite for `ENG-P027-006`:
+ * - 500-ship `Bench-A` & `Bench-B` bit-exact `1T == 2T == 4T == 8T` rolling `SHA-256` determinism and zero leaked workers;
+ * - 1,000-step multi-seat fog combat skirmish `1T == 2T == 4T == 8T` bit-exact determinism;
+ * - Orthogonal `KinematicsExperimentConfig` differentiation, bidirectional open-water neighbor preservation, and `STRICT_HARD_HULL` zero hull overlap;
+ * - Runtime thread-count hot-switching & mid-step building terrain mutation determinism;
+ * - Public `KinematicsExperimentConfig` / `EnvelopeMode` contract whitelist guard.
+ *
+ * Full 1,000-step 500-ship stress runs live in [EngP027006MultiCoreSoaHeavyStressTest] (`@Tag("heavy-bench")`).
+ */
 class EngP027006MultiCoreSoaAndConfigTest {
-    private fun coreDefinitions(): Map<String, UnitDefinition> =
-        (ContentLoader.loadBuiltInCorePack() as ContentResult.Success).value.units
-
-    private fun feedWorldState(md: MessageDigest, ctx: SimulationContext) {
-        val buf = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
-        fun feedLong(v: Long) {
-            buf.clear()
-            buf.putLong(v)
-            md.update(buf.array(), 0, 8)
-        }
-        fun feedDouble(v: Double) = feedLong(v.toRawBits())
-        fun feedString(s: String?) {
-            if (s == null) {
-                feedLong(-1L)
-            } else {
-                val bytes = s.toByteArray(Charsets.UTF_8)
-                feedLong(bytes.size.toLong())
-                md.update(bytes)
-            }
-        }
-
-        feedLong(ctx.stepIndex)
-        feedDouble(ctx.simulationTime)
-        feedLong(ctx.trafficSeparationInterventions)
-        val ordered = ctx.orderedUnits()
-        feedLong(ordered.size.toLong())
-        for (u in ordered) {
-            feedString(u.unitId)
-            feedLong(if (u.alive) 1L else 0L)
-            feedDouble(u.position.x)
-            feedDouble(u.position.y)
-            feedDouble(u.heading)
-            feedDouble(u.speed)
-            feedDouble(u.angularVelocity)
-            feedDouble(u.height)
-            feedDouble(u.health ?: Double.NaN)
-            feedDouble(u.moveTarget?.x ?: Double.NaN)
-            feedDouble(u.moveTarget?.y ?: Double.NaN)
-            feedDouble(u.lastAvoidHeadingDeg ?: Double.NaN)
-            feedLong(u.hardContactLimitedTicks)
-        }
-    }
-
-    private fun worldStateSha256(ctx: SimulationContext): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        feedWorldState(md, ctx)
-        return md.digest().joinToString("") { "%02x".format(it) }
-    }
-
-    private fun digestHex(md: MessageDigest): String =
-        md.digest().joinToString("") { "%02x".format(it) }
-
-    private fun liveAvoidanceWorkerThreads(): List<String> =
-        Thread.getAllStackTraces().keys
-            .map { it.name }
-            .filter { it.startsWith("rw-avoid-worker-") }
-
-    private data class RunSummary(
-        val perTickChainHash: String,
-        val finalHash: String,
-        val elapsedMs: Double,
-        val prepared: Long,
-        val hits: Long,
-        val misses: Long,
-        val parallelBatches: Long,
-        val firstMiss: String?,
-        val movedCount: Int,
-        val aliveCount: Int,
-        val separationInterventions: Long,
-    )
-
-    private fun runMassBench(
-        sceneId: String,
-        steps: Int,
-        config: KinematicsExperimentConfig,
-    ): RunSummary {
-        val entry = checkNotNull(ScenarioCatalog.byId(sceneId))
-        val defs = coreDefinitions()
-        val scenario = entry.buildScenario(defs)
-        val initialPos = scenario.units.associate { it.unitId to it.position }
-        val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scenario, config)).context
-        try {
-            entry.issueOrders(ctx)
-            val chainMd = MessageDigest.getInstance("SHA-256")
-            val t0 = System.nanoTime()
-            for (s in 0L until steps.toLong()) {
-                entry.onStep(ctx, s)
-                ctx.advanceInternal(Step(s, 1.0, "sim-tick"), materializeObservation = false) {}
-                feedWorldState(chainMd, ctx)
-            }
-            val elapsedMs = (System.nanoTime() - t0) / 1_000_000.0
-            val perTickChainHash = digestHex(chainMd)
-            val finalHash = worldStateSha256(ctx)
-            val units = ctx.orderedUnits()
-            var moved = 0
-            var alive = 0
-            for (u in units) {
-                if (u.alive) alive++
-                val p0 = initialPos[u.unitId] ?: continue
-                if (hypot(u.position.x - p0.x, u.position.y - p0.y) >= 12.0) moved++
-            }
-            return RunSummary(
-                perTickChainHash = perTickChainHash,
-                finalHash = finalHash,
-                elapsedMs = elapsedMs,
-                prepared = ctx.shardedAvoidancePreparedCount,
-                hits = ctx.shardedAvoidanceHitCount,
-                misses = ctx.shardedAvoidanceMissCount,
-                parallelBatches = ctx.shardedAvoidanceParallelBatches,
-                firstMiss = ctx.shardedAvoidanceFirstMiss,
-                movedCount = moved,
-                aliveCount = alive,
-                separationInterventions = ctx.trafficSeparationInterventions,
-            )
-        } finally {
-            assertEquals(CloseResult.Closed, ctx.close())
-        }
-    }
 
     @Test
-    fun `500-ship Bench-A and Bench-B are bit-identical across 1 2 4 8 threads over 1000 steps with zero leaked workers`() {
+    fun `500-ship Bench-A and Bench-B are bit-identical across 1 2 4 8 threads with zero leaked workers`() {
+        val fastContractSteps = 160
         val threadCounts = listOf(1, 2, 4, 8)
         for (sceneId in listOf(MassNavBeachLandingBenchmark.SCENE_ID_BENCH_A, MassNavBeachLandingBenchmark.SCENE_ID_BENCH_B)) {
-            val base = runMassBench(sceneId, steps = 1_000, config = KinematicsExperimentConfig(avoidanceThreads = 1))
+            // Bench-B initializes two independent 250-ship cohorts (~77-tick fixed planning ramp-up before parallel threshold).
+            val minExpectedParallelBatches =
+                if (sceneId == MassNavBeachLandingBenchmark.SCENE_ID_BENCH_A) 140L else 70L
+            val base = EngP027006MultiCoreAuditSupport.runMassBench(
+                sceneId,
+                steps = fastContractSteps,
+                config = KinematicsExperimentConfig(avoidanceThreads = 1),
+            )
             assertEquals(500, base.aliveCount, "$sceneId must keep all 500 ships alive")
-            assertTrue(base.movedCount >= 400, "$sceneId must advance substantially (moved=${base.movedCount}/500)")
+            assertTrue(base.movedCount >= 140, "$sceneId must advance substantially (moved=${base.movedCount}/500)")
             assertEquals(0L, base.parallelBatches, "Single-thread baseline must not launch parallel batches")
 
             for (threads in threadCounts.drop(1)) {
-                val multi = runMassBench(sceneId, steps = 1_000, config = KinematicsExperimentConfig(avoidanceThreads = threads))
+                val multi = EngP027006MultiCoreAuditSupport.runMassBench(
+                    sceneId,
+                    steps = fastContractSteps,
+                    config = KinematicsExperimentConfig(avoidanceThreads = threads),
+                )
                 assertEquals(
                     base.perTickChainHash,
                     multi.perTickChainHash,
@@ -162,26 +62,22 @@ class EngP027006MultiCoreSoaAndConfigTest {
                 assertEquals(
                     base.finalHash,
                     multi.finalHash,
-                    "$sceneId step-1000 final SHA-256 diverged for avoidanceThreads=$threads",
+                    "$sceneId final SHA-256 diverged for avoidanceThreads=$threads",
                 )
                 assertTrue(
-                    multi.parallelBatches >= 900L,
-                    "$sceneId threads=$threads must actually execute parallel batches (got ${multi.parallelBatches})",
+                    multi.parallelBatches >= minExpectedParallelBatches,
+                    "$sceneId threads=$threads must actually execute parallel batches (got ${multi.parallelBatches}, min=$minExpectedParallelBatches)",
                 )
                 val hitRate = if (multi.prepared > 0L) multi.hits.toDouble() / multi.prepared.toDouble() else 0.0
                 assertTrue(
                     hitRate >= 0.90,
                     "$sceneId threads=$threads expected >=90% pre-solve hit rate (hits=${multi.hits}, prepared=${multi.prepared}, misses=${multi.misses}, firstMiss=${multi.firstMiss})",
                 )
-                println(
-                    "ENG-P027-006 DETERMINISM $sceneId threads=$threads: 1000-step ms=${"%.1f".format(multi.elapsedMs)} " +
-                        "(1T=${"%.1f".format(base.elapsedMs)}ms), hitRate=${"%.3f".format(hitRate)}, sha256=${multi.finalHash.take(16)}",
-                )
             }
         }
         assertTrue(
-            liveAvoidanceWorkerThreads().isEmpty(),
-            "Zero rw-avoid-worker-* threads may linger after SimulationContext.close(), found ${liveAvoidanceWorkerThreads()}",
+            EngP027006MultiCoreAuditSupport.liveAvoidanceWorkerThreads().isEmpty(),
+            "Zero rw-avoid-worker-* threads may linger after SimulationContext.close(), found ${EngP027006MultiCoreAuditSupport.liveAvoidanceWorkerThreads()}",
         )
     }
 
@@ -252,9 +148,9 @@ class EngP027006MultiCoreSoaAndConfigTest {
                 val chainMd = MessageDigest.getInstance("SHA-256")
                 for (s in 0L until 1_000L) {
                     ctx.advance(Step(s, 1.0, "sim-tick"))
-                    feedWorldState(chainMd, ctx)
+                    EngP027006MultiCoreAuditSupport.feedWorldState(chainMd, ctx)
                 }
-                return digestHex(chainMd) to worldStateSha256(ctx)
+                return EngP027006MultiCoreAuditSupport.digestHex(chainMd) to EngP027006MultiCoreAuditSupport.worldStateSha256(ctx)
             } finally {
                 assertEquals(CloseResult.Closed, ctx.close())
             }
@@ -266,7 +162,7 @@ class EngP027006MultiCoreSoaAndConfigTest {
             assertEquals(baseChain, chain, "Multi-seat fog skirmish per-tick SHA-256 chain diverged for threads=$threads")
             assertEquals(baseFinal, finalHash, "Multi-seat fog skirmish step-1000 SHA-256 diverged for threads=$threads")
         }
-        assertTrue(liveAvoidanceWorkerThreads().isEmpty(), "Zero lingering worker threads after skirmish close")
+        assertTrue(EngP027006MultiCoreAuditSupport.liveAvoidanceWorkerThreads().isEmpty(), "Zero lingering worker threads after skirmish close")
     }
 
     @Test
@@ -284,24 +180,16 @@ class EngP027006MultiCoreSoaAndConfigTest {
             "ORCA+Soft(adaptive=true,K=24,4T)" to KinematicsExperimentConfig.ORCA_PLUS_SOFT.copy(avoidanceThreads = 4),
         )
 
-        // Brief JIT warmup before measuring 500-ship single-step latency across orthogonal configurations.
-        runMassBench(MassNavBeachLandingBenchmark.SCENE_ID_BENCH_A, steps = 40, config = KinematicsExperimentConfig.ORCA_PLUS_SOFT)
-
-        val results = linkedMapOf<String, RunSummary>()
+        val results = linkedMapOf<String, EngP027006MultiCoreAuditSupport.RunSummary>()
         for ((label, cfg) in configs) {
-            val summary = runMassBench(
+            val summary = EngP027006MultiCoreAuditSupport.runMassBench(
                 MassNavBeachLandingBenchmark.SCENE_ID_BENCH_A,
-                steps = 120,
+                steps = 45,
                 config = cfg,
             )
             assertEquals(500, summary.aliveCount, "$label must keep all 500 units alive")
-            assertTrue(summary.movedCount >= 200, "$label must make real fleet progress (moved=${summary.movedCount}/500)")
+            assertTrue(summary.movedCount >= 90, "$label must make real fleet progress (moved=${summary.movedCount}/500)")
             results[label] = summary
-            println(
-                "ENG-P027-006 MATRIX $label: 120-step=${"%.1f".format(summary.elapsedMs)}ms " +
-                    "(${"%.2f".format(summary.elapsedMs / 120.0)}ms/step), moved=${summary.movedCount}, " +
-                    "interventions=${summary.separationInterventions}, sha=${summary.finalHash.take(12)}",
-            )
         }
 
         val full = results.getValue("ORCA+Soft(adaptive=true,K=24,1T)")
@@ -321,7 +209,7 @@ class EngP027006MultiCoreSoaAndConfigTest {
         assertNotEquals(full.finalHash, nonAdaptive.finalHash, "adaptiveOpenWaterNeighbors=true must actively scale unidirectional open-water K")
 
         // Open-water bidirectional flow-field crossing within opposing range must NOT falsely downscale K.
-        val defs = coreDefinitions()
+        val defs = EngP027006MultiCoreAuditSupport.coreDefinitions()
         val openWaterCrossMap = MapDefinition(
             40, 32, 20, 20,
             UnitExhibitionGallery.biomeTileSets(),
@@ -365,9 +253,9 @@ class EngP027006MultiCoreSoaAndConfigTest {
                 val chainMd = MessageDigest.getInstance("SHA-256")
                 for (s in 0L until 80L) {
                     c.advance(Step(s, 1.0, "sim-tick"))
-                    feedWorldState(chainMd, c)
+                    EngP027006MultiCoreAuditSupport.feedWorldState(chainMd, c)
                 }
-                return digestHex(chainMd)
+                return EngP027006MultiCoreAuditSupport.digestHex(chainMd)
             } finally {
                 assertEquals(CloseResult.Closed, c.close())
             }
@@ -446,12 +334,12 @@ class EngP027006MultiCoreSoaAndConfigTest {
                 assertEquals(CloseResult.Closed, strictCtx.close())
             }
         }
-        assertTrue(liveAvoidanceWorkerThreads().isEmpty())
+        assertTrue(EngP027006MultiCoreAuditSupport.liveAvoidanceWorkerThreads().isEmpty())
     }
 
     @Test
     fun `runtime thread switching and mid-step building terrain mutation preserve determinism with zero leaked workers`() {
-        val defs = coreDefinitions()
+        val defs = EngP027006MultiCoreAuditSupport.coreDefinitions()
         val openMap = MapDefinition(
             32, 24, 20, 20,
             UnitExhibitionGallery.biomeTileSets(),
@@ -498,13 +386,13 @@ class EngP027006MultiCoreSoaAndConfigTest {
                         ctx.configureKinematics(ctx.kinematicsConfig.copy(avoidanceThreads = t))
                     }
                     ctx.advance(Step(s, 1.0, "sim-tick"))
-                    feedWorldState(chainMd, ctx)
+                    EngP027006MultiCoreAuditSupport.feedWorldState(chainMd, ctx)
                 }
                 assertTrue(
                     ctx.orderedUnits().any { it.typeId == "c_turret_t1" && it.alive },
                     "Mid-step building construction must actually materialize c_turret_t1 to exercise terrain mutation",
                 )
-                return digestHex(chainMd) to worldStateSha256(ctx)
+                return EngP027006MultiCoreAuditSupport.digestHex(chainMd) to EngP027006MultiCoreAuditSupport.worldStateSha256(ctx)
             } finally {
                 assertEquals(CloseResult.Closed, ctx.close())
             }
@@ -518,7 +406,7 @@ class EngP027006MultiCoreSoaAndConfigTest {
         assertEquals(singleFinal, multiFinal)
         assertEquals(singleChain, switchedChain, "Runtime thread-count switching (1->4->2->1) must remain bit-identical")
         assertEquals(singleFinal, switchedFinal)
-        assertTrue(liveAvoidanceWorkerThreads().isEmpty(), "Zero lingering worker threads after runtime thread switches")
+        assertTrue(EngP027006MultiCoreAuditSupport.liveAvoidanceWorkerThreads().isEmpty(), "Zero lingering worker threads after runtime thread switches")
     }
 
     @Test

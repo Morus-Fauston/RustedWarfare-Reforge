@@ -1,3 +1,14 @@
+v0.9.13 (2026-12-10 03:38)
+  调整: 完成核心单测类级快慢物理分层、消除同点堆叠病态开销并清退重复微基准壳
+  - 将 8 组长步数大规模重压拆为独立 @Tag("heavy-bench") 的 *HeavyStressTest 类，在原公开测试类完整保留迷雾防侧漏、物理安全不变量、1/2/4/8T 滚动 SHA-256 确定性与玩法规则快契约
+  - 在 Engine/core/build.gradle.kts 接入兼容受控公测零 Tag 过滤规则的条件排除（默认跳过 heavy-bench，支持 -DincludeHeavyBench=true 显式运行）
+  - 将 NautilusScoutBotTest 1300 单位容量上限占位改为无重叠网格排布消除病态软松弛配对，并移除 2 处已被现有基准矩阵与多席确定性单测覆盖的纯打印测速壳
+  技术: 加固游离公开单测扫描守卫、同步版本至 v0.9.13 并完成门禁回归
+  - 升级 test_public_check.py 支持多顶层测试类扫描、禁止缩进方法级 @Tag 混放并校验 heavy-bench 互斥注册
+  - 同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.13，通过全 5 模块 detekt、全量 :core:test、显式 heavy-bench 校验、受控公开套件抽检及 Python 单测
+
+====
+
 v0.9.12 (2026-12-10 02:25)
   新增: 落地根 .gitattributes 跨平台换行符规范与 CITATION.cff 学术署名及版本单源守卫
   - 新增根 .gitattributes 统一文本源码 LF 行尾、保留批处理脚本 CRLF 并声明二进制资产，消除 Windows core.autocrlf=true 检出行尾漂移

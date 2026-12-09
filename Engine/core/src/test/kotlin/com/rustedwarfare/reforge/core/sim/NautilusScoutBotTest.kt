@@ -10,13 +10,29 @@ import kotlin.test.*
 
 class NautilusScoutBotTest {
     @Test fun scout_spawn_checks_the_fixed_original_default_capacity_at_each_hit() = WaterTestScene.withMap { map ->
+        val fillerTemplate = WaterTestScene.unit(MovementType.LAND)
+        val nonOverlappingFillerDef = com.rustedwarfare.reforge.core.content.UnitDefinition(
+            fillerTemplate.id,
+            fillerTemplate.className,
+            1.0,
+            1.0,
+            fillerTemplate.totalFrames,
+            fillerTemplate.imagePath,
+            fillerTemplate.imageScale,
+            fillerTemplate.movement,
+            fillerTemplate.retainedUnconsumed,
+            fillerTemplate.fogOfWarSightRange,
+        )
         for ((existingOthers, expectedScouts) in listOf(1299 to 1, 1300 to 0)) {
             val base = NautilusScene.scenario(map)
             val extra = (1..existingOthers).map { index ->
-                UnitSpawn("capacity-$index", "p1", "water-test", Position(200.0, 180.0), 90.0)
+                val gridIdx = index - 1
+                val col = gridIdx % 37
+                val row = gridIdx / 37
+                UnitSpawn("capacity-$index", "p1", "water-test", Position(15.0 + col * 10.0, 15.0 + row * 9.0), 90.0)
             }
             val scene = base.copy(units = base.units + extra,
-                unitDefinitions = base.unitDefinitions + ("water-test" to WaterTestScene.unit(MovementType.LAND)),
+                unitDefinitions = base.unitDefinitions + ("water-test" to nonOverlappingFillerDef),
                 combatContract = CombatContract(12345, -1, mapOf("mother" to 8L) +
                     extra.mapIndexed { i, unit -> unit.unitId to (9L + i) }, 9L + extra.size))
             val context = NautilusScene.open(scene)
