@@ -58,6 +58,7 @@ internal class BattlefieldEffectsOverlayRenderer(
     private val engineeringFx = EngineeringFxRenderer(resources, projection)
 
     private val frameFlameShotsScratch = ArrayList<VisibleProjectile>(16)
+    private val frameNuclearMissilesScratch = ArrayList<VisibleProjectile>(8)
     private var frameFlameShotsSampleId: String? = null
 
     fun clear() {
@@ -70,6 +71,7 @@ internal class BattlefieldEffectsOverlayRenderer(
         chargingBlinkIdsScratch.clear()
         blinkSample = null
         frameFlameShotsScratch.clear()
+        frameNuclearMissilesScratch.clear()
         frameFlameShotsSampleId = null
         engineeringFx.clear()
     }
@@ -146,22 +148,29 @@ internal class BattlefieldEffectsOverlayRenderer(
         }
         val obs = context.observation
         val flameShots: List<VisibleProjectile>
+        val nuclearMissiles: List<VisibleProjectile>
         if (frameFlameShotsSampleId == obs.sampleId) {
             flameShots = frameFlameShotsScratch
+            nuclearMissiles = frameNuclearMissilesScratch
         } else {
             val projectiles = obs.projectiles
             frameFlameShotsScratch.clear()
+            frameNuclearMissilesScratch.clear()
             for (i in 0 until projectiles.size) {
                 val shot = projectiles[i]
                 if (shot.appearance == ProjectileAppearance.MECH_FLAME) {
                     frameFlameShotsScratch.add(shot)
+                } else if (isInFlightNuclearOrInterceptorMissile(shot) && !specialVisuals.hasProjectileSprite(shot)) {
+                    frameNuclearMissilesScratch.add(shot)
                 }
             }
             frameFlameShotsSampleId = obs.sampleId
             flameShots = frameFlameShotsScratch
+            nuclearMissiles = frameNuclearMissilesScratch
         }
         val hasFlameShot = flameShots.isNotEmpty()
-        if (!hasFlameShot && flameParticles.isEmpty()) return
+        val hasNuclearMissile = nuclearMissiles.isNotEmpty()
+        if (!hasFlameShot && !hasNuclearMissile && flameParticles.isEmpty()) return
 
         val scale = projection.scale.toFloat()
         val gl = Gdx.gl
@@ -195,8 +204,123 @@ internal class BattlefieldEffectsOverlayRenderer(
                 }
                 shapes.circle(x, y, (3f + age * 6f) * scale, 12)
             }
+            if (hasNuclearMissile) {
+                drawNuclearMissiles(shapes, nuclearMissiles, context.viewportBounds, now)
+            }
         } finally {
             shapes.end()
+        }
+    }
+
+    private fun drawNuclearMissiles(
+        shapes: ShapeRenderer,
+        missiles: List<VisibleProjectile>,
+        viewport: ViewportWorldBounds,
+        nowNanos: Long,
+    ) {
+        val projScale = projection.scale.toFloat()
+        val pulse = 0.86f + 0.14f * sin((nowNanos / 35_000_000.0)).toFloat()
+        for (i in 0 until missiles.size) {
+            val missile = missiles[i]
+            val pad = projectileCullingPad(missile.areaRadius, missile.height)
+            if (!viewport.containsPoint(missile.position.x, missile.position.y, pad)) continue
+            val isNuke = missile.appearance == ProjectileAppearance.NUCLEAR
+            val x = projection.x(missile.position.x)
+            val groundY = projection.y(missile.position.y)
+            val y = groundY + missile.height.toFloat() * projScale
+            val s = maxOf(projScale, if (isNuke) 0.78f else 0.68f) * (if (isNuke) 1.0f else 0.66f)
+            val (fx, fy) = missileForwardVector(missile.heading, missile.height)
+            val rx = fy
+            val ry = -fx
+
+            fun px(along: Float, across: Float): Float = x + fx * along + rx * across
+            fun py(along: Float, across: Float): Float = y + fy * along + ry * across
+
+            fun drawQuad(a0: Float, a1: Float, halfW: Float) {
+                val x00 = px(a0, -halfW); val y00 = py(a0, -halfW)
+                val x01 = px(a0, halfW); val y01 = py(a0, halfW)
+                val x11 = px(a1, halfW); val y11 = py(a1, halfW)
+                val x10 = px(a1, -halfW); val y10 = py(a1, -halfW)
+                shapes.triangle(x00, y00, x01, y01, x11, y11)
+                shapes.triangle(x00, y00, x11, y11, x10, y10)
+            }
+
+            // 1. Ground shadow ellipse anchored at ground projection (gives clear altitude depth)
+            val shadowScale = (1f - (missile.height.toFloat() / 260f).coerceIn(0f, 0.35f)) * s
+            shapes.setColor(0.04f, 0.05f, 0.07f, 0.44f)
+            shapes.ellipse(x - 7.5f * shadowScale, groundY - 3.0f * shadowScale, 15f * shadowScale, 6f * shadowScale, 16)
+
+            // 2. Pulsing thruster exhaust flame behind tail nozzle
+            val flameLen = (15.5f * pulse + 3.5f) * s
+            if (isNuke) {
+                shapes.setColor(0.96f, 0.30f, 0.06f, 0.88f)
+            } else {
+                shapes.setColor(0.24f, 0.74f, 0.98f, 0.85f)
+            }
+            shapes.triangle(
+                px(-12.5f * s, -3.4f * s), py(-12.5f * s, -3.4f * s),
+                px(-12.5f * s, 3.4f * s), py(-12.5f * s, 3.4f * s),
+                px(-12.5f * s - flameLen, 0f), py(-12.5f * s - flameLen, 0f),
+            )
+            shapes.setColor(1f, 0.92f, 0.56f, 0.96f)
+            shapes.triangle(
+                px(-12.5f * s, -1.7f * s), py(-12.5f * s, -1.7f * s),
+                px(-12.5f * s, 1.7f * s), py(-12.5f * s, 1.7f * s),
+                px(-12.5f * s - flameLen * 0.58f, 0f), py(-12.5f * s - flameLen * 0.58f, 0f),
+            )
+
+            // 3. Swept tail fins
+            shapes.setColor(0.24f, 0.28f, 0.34f, 1f)
+            shapes.triangle(
+                px(-12.5f * s, 2.8f * s), py(-12.5f * s, 2.8f * s),
+                px(-13.8f * s, 7.6f * s), py(-13.8f * s, 7.6f * s),
+                px(-5.0f * s, 3.2f * s), py(-5.0f * s, 3.2f * s),
+            )
+            shapes.triangle(
+                px(-12.5f * s, -2.8f * s), py(-12.5f * s, -2.8f * s),
+                px(-13.8f * s, -7.6f * s), py(-13.8f * s, -7.6f * s),
+                px(-5.0f * s, -3.2f * s), py(-5.0f * s, -3.2f * s),
+            )
+
+            // 4. Crisp dark outline backing so silver missile pops over light terrain, fog, and smoke
+            shapes.setColor(0.11f, 0.13f, 0.17f, 0.96f)
+            drawQuad(-13.4f * s, -2.4f * s, 4.4f * s)
+            drawQuad(-2.8f * s, 11.4f * s, 3.7f * s)
+            shapes.triangle(
+                px(10.8f * s, -3.7f * s), py(10.8f * s, -3.7f * s),
+                px(10.8f * s, 3.7f * s), py(10.8f * s, 3.7f * s),
+                px(19.6f * s, 0f), py(19.6f * s, 0f),
+            )
+
+            // 5. Two-stage metallic fuselage
+            shapes.setColor(0.72f, 0.76f, 0.82f, 1f)
+            drawQuad(-12.5f * s, -2.8f * s, 3.5f * s)
+            shapes.setColor(0.89f, 0.92f, 0.96f, 1f)
+            drawQuad(-2.8f * s, 11.0f * s, 2.8f * s)
+
+            // 6. Hazard / identification bands
+            if (isNuke) {
+                shapes.setColor(0.84f, 0.18f, 0.16f, 1f)
+                drawQuad(-10.5f * s, -8.2f * s, 3.55f * s)
+                drawQuad(5.8f * s, 8.2f * s, 2.85f * s)
+            } else {
+                shapes.setColor(0.20f, 0.72f, 0.96f, 1f)
+                drawQuad(4.5f * s, 7.6f * s, 2.85f * s)
+            }
+
+            // 7. Pointed dark-steel warhead nosecone + specular ridge
+            shapes.setColor(0.21f, 0.24f, 0.30f, 1f)
+            shapes.triangle(
+                px(11.0f * s, -2.8f * s), py(11.0f * s, -2.8f * s),
+                px(11.0f * s, 2.8f * s), py(11.0f * s, 2.8f * s),
+                px(18.5f * s, 0f), py(18.5f * s, 0f),
+            )
+            shapes.setColor(0.62f, 0.68f, 0.76f, 0.90f)
+            shapes.triangle(
+                px(11.4f * s, -0.4f * s), py(11.4f * s, -0.4f * s),
+                px(11.4f * s, 1.4f * s), py(11.4f * s, 1.4f * s),
+                px(17.4f * s, 0f), py(17.4f * s, 0f),
+            )
         }
     }
 
@@ -282,6 +406,7 @@ internal class BattlefieldEffectsOverlayRenderer(
     ) {
         val projectiles = obs.projectiles
         frameFlameShotsScratch.clear()
+        frameNuclearMissilesScratch.clear()
         frameFlameShotsSampleId = obs.sampleId
         if (projectiles.isNotEmpty()) {
             shapes.color = Color.YELLOW
@@ -293,6 +418,10 @@ internal class BattlefieldEffectsOverlayRenderer(
                     continue
                 }
                 if (projectile.beam != null || specialVisuals.hasProjectileSprite(projectile)) continue
+                if (isInFlightNuclearOrInterceptorMissile(projectile)) {
+                    frameNuclearMissilesScratch.add(projectile)
+                    continue
+                }
                 val areaRadius = projectile.areaRadius
                 val lightning = projectile.lightning
                 if (lightning != null) {
@@ -305,17 +434,11 @@ internal class BattlefieldEffectsOverlayRenderer(
                         )
                     ) continue
                 } else {
-                    val pad = (areaRadius?.toDouble() ?: 0.0) + 128.0
+                    val pad = projectileCullingPad(areaRadius, projectile.height)
                     if (!viewport.containsPoint(projectile.position.x, projectile.position.y, pad)) continue
                 }
                 val x = projection.x(projectile.position.x)
                 val y = projection.y(projectile.position.y) + (projectile.height * projection.scale).toFloat()
-                if (appearance == ProjectileAppearance.NUCLEAR && areaRadius == null) {
-                    shapes.color = Color.DARK_GRAY
-                    shapes.ellipse(x - 5f, projection.y(projectile.position.y) - 2f, 10f, 4f, 16)
-                    shapes.color = Color.LIGHT_GRAY
-                    shapes.line(x, y - 4f, x, y + 5f)
-                }
                 shapes.setColor(appearance.red / 255f, appearance.green / 255f, appearance.blue / 255f, 1f)
                 if (lightning != null) {
                     shapes.line(
@@ -388,6 +511,27 @@ internal class BattlefieldEffectsOverlayRenderer(
     }
 
     companion object {
+        internal fun isInFlightNuclearOrInterceptorMissile(projectile: VisibleProjectile): Boolean =
+            projectile.areaRadius == null &&
+                projectile.beam == null &&
+                (projectile.appearance == ProjectileAppearance.NUCLEAR || projectile.appearance == ProjectileAppearance.INTERCEPTOR)
+
+        internal fun projectileCullingPad(areaRadius: Float?, height: Double): Double =
+            (areaRadius?.toDouble() ?: 0.0) + height.coerceAtLeast(0.0) + 128.0
+
+        /**
+         * Computes screen-space (`+x` right, `+y` up) forward unit vector for a ballistic nuclear/interceptor
+         * missile: blasts straight up `(0, +1)` during vertical silo climb (`height <= 58`), smoothly pitches
+         * onto its cruise heading across `58..84`, and tracks exact travel direction at cruising altitude.
+         */
+        internal fun missileForwardVector(headingDeg: Double, height: Double): Pair<Float, Float> {
+            val normHeading = ((headingDeg % 360.0) + 360.0) % 360.0
+            val signedDelta = if (normHeading > 180.0) normHeading - 360.0 else normHeading
+            val t = ((height - 58.0) / 26.0).coerceIn(0.0, 1.0)
+            val effectiveRad = Math.toRadians(signedDelta * t)
+            return sin(effectiveRad).toFloat() to cos(effectiveRad).toFloat()
+        }
+
         internal fun drawOrderRipples(
             shapes: ShapeRenderer,
             ripples: List<OrderRippleEffect>,

@@ -4,7 +4,7 @@
 
 # RustedWarfare-Reforge
 
-> **Independent Kotlin RTS Engine & Client (`v0.8.60` · `1.0 RC` Candidate)**  
+> **Independent Kotlin RTS Engine & Client (`v0.8.61` · `1.0 RC` Candidate)**  
 > 独立 Kotlin 即时战略引擎与多端客户端——不依赖任何原版运行时，离线本地权威模拟，支持外部内容包与可选用户自备素材。
 
 ---

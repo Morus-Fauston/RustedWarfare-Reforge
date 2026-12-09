@@ -331,7 +331,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             var anyDiff = false
             for (unit in stepRuntime.currentStepState.units.values) {
                 if (!unit.alive || unit.carriedBy != null) continue
-                val radius = unit.definition.fogOfWarSightRange
+                val radius = effectiveFogSightRange(unit)
                 if (radius <= 0) continue
                 val xBits = unit.position.x.toRawBits()
                 val yBits = unit.position.y.toRawBits()
@@ -412,7 +412,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         val sourcesById = HashMap<String, QuantizedVisionSource>((expectedCount * 4) / 3 + 4)
         for (unit in stepRuntime.currentStepState.units.values) {
             if (!unit.alive || unit.carriedBy != null) continue
-            val radius = unit.definition.fogOfWarSightRange
+            val radius = effectiveFogSightRange(unit)
             if (radius <= 0) continue
             val xBits = unit.position.x.toRawBits()
             val yBits = unit.position.y.toRawBits()
@@ -1324,6 +1324,22 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             val pB = input.players.firstOrNull { it.playerId == playerB } ?: return false
             val tA = pA.teamId?.takeIf { it.isNotBlank() && !it.equals("neutral", ignoreCase = true) } ?: return false
             return tA == pB.teamId
+        }
+
+        /**
+         * Matches original `outpost.ini` (`fogOfWarSightRangeWhileNotBuilt: 15`): incomplete buildings
+         * cannot grant high-range watchtower/radar vision before construction finishes.
+         */
+        internal const val UNDER_CONSTRUCTION_BUILDING_SIGHT_CAP: Int = 15
+
+        internal fun effectiveFogSightRange(unit: MutableUnit): Int {
+            val fullSight = unit.definition.fogOfWarSightRange
+            if (fullSight <= 0) return 0
+            return if (unit.definition.building != null && unit.constructionProgress < 1f) {
+                minOf(fullSight, UNDER_CONSTRUCTION_BUILDING_SIGHT_CAP)
+            } else {
+                fullSight
+            }
         }
 
         internal fun isStandardSurvivalDefinition(def: UnitDefinition): Boolean =

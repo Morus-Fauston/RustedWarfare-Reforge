@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.8.61 (2026-12-09 17:06)
+
+### 修复
+
+- **Windows 任务栏图标同步与全档 DPI 图标绑定**：
+  - 在 [WindowsLauncher.kt](Engine/pc/src/main/kotlin/com/rustedwarfare/reforge/pc/WindowsLauncher.kt) 将 `PcWindowIcons` 扩展为完整 7 档 DPI 图标（`16/24/32/48/64/128/256`），并通过 `Lwjgl3WindowAdapter.created` 在窗口显示前将 GLFW 创建的新图标句柄同步写入 Win32 窗口类 `GCL_HICON` / `GCL_HICONSM`、在首帧重播 `WM_SETICON`，修复 Windows 11 任务栏启动期间回退缓存通用白窗占位图标的问题。
+- **未建好建筑战争迷雾视野限缩**：
+  - 在 [MatchRuleEngine.kt](Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MatchRuleEngine.kt) 视野不变快径与全量投影路径统一通过 `effectiveFogSightRange` 校验建筑建造进度，未完工建筑（`constructionProgress < 1f`）视野上限限制为 `minOf(fullSight, 15)`，避免瞭望塔等高视野建筑在刚放置地基时即提前展开 `34`/`44` 格全视野，并在完工瞬间触发缓存刷新立即开雾。
+- **核弹与反核弹飞行实体弹体渲染及高空视口裁剪**：
+  - 在 [BattlefieldEffectsOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldEffectsOverlayRenderer.kt) 实心渲染通道（绘制于尾烟层之上）新增核弹与反核弹多级实体弹体渲染（地面投影阴影、垂直起飞至巡航平滑姿态旋转、双红警戒环/反核识别环、尾翼与动态喷口尾焰），替代旧版易被烟迹遮蔽的 1px 线框回退；
+  - 同步在 [BattlefieldEffectsOverlayRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BattlefieldEffectsOverlayRenderer.kt) 与 [UnitSpecialVisualRenderer.kt](Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/UnitSpecialVisualRenderer.kt) 将 `projectile.height` 纳入视口裁剪边距，避免高空巡航弹体在地面投影移出底边时被提前裁掉。
+
+### 技术
+
+- 新增核心单测 [UiP008008UnderConstructionSightTest.kt](Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/UiP008008UnderConstructionSightTest.kt) 与客户端单测 [UiP008008NuclearMissileVisualTest.kt](Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/UiP008008NuclearMissileVisualTest.kt)（均已登记至公开测试套件），更新 [WindowsLaunchOptionsTest.kt](Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/WindowsLaunchOptionsTest.kt)，并新增 PC 真 OpenGL 3 态视觉验证用例 [UiP008008GlWatchtowerSightAndNukeBodyVisualTest.kt](Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/UiP008008GlWatchtowerSightAndNukeBodyVisualTest.kt)；
+- 同步 `ReforgeVersion.DISPLAY_VERSION`、`README.md` 及测试断言至 `v0.8.61`，通过全量 `:core:test`、`:client:test`、`:pc:test`、`:android:testDebugUnitTest`、公开套件守卫与真 OpenGL 视觉验证。
+
+---
+
 ## v0.8.60 (2026-12-09 06:46)
 
 ### 新增

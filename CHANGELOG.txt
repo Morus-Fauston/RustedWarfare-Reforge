@@ -1,3 +1,12 @@
+v0.8.61 (2026-12-09 17:06)
+  修复: 修复 Windows 任务栏图标回退、未建好建筑提前开大视野及核弹飞行缺弹体问题
+  - PcWindowIcons 补齐 16..256 全 7 档 DPI 图标，在 ShowWindow 前同步 Win32 窗口类 GCL_HICON/GCL_HICONSM 并在首帧重播 WM_SETICON，修复 Windows 11 任务栏显示默认白窗图标问题
+  - MatchRuleEngine 在视野快径与全量投影路径统一限制未完工建筑视野上限为 15 格，避免瞭望塔等高视野建筑未建好即提前开全视野，完工瞬间自动刷新展开完整视野
+  - BattlefieldEffectsOverlayRenderer 在尾烟层之上以实心通道绘制多级核弹与反核弹实体弹体（地面阴影、起飞至巡航平滑旋转、警戒环、尾翼与动态尾焰），并将 projectile.height 纳入高空视口裁剪边距
+  技术: 新增核心未建好视野单测、客户端导弹几何与裁剪单测及 PC 真 OpenGL 3 态视觉用例，同步版本至 v0.8.61，通过全量 core/client/pc/android 单元测试与公开套件守卫
+
+====
+
 v0.8.60 (2026-12-09 06:46)
   新增: 补齐根目录 Apache-2.0 LICENSE 与 NOTICE，并落地版本号单源防漂移守卫
   - 在仓库根目录新增标准 Apache-2.0 正文 LICENSE 与配套 NOTICE（Copyright 2026 Fauston Morus 及独立净室非关联声明）

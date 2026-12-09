@@ -3,6 +3,10 @@ package com.rustedwarfare.reforge.pc
 import com.badlogic.gdx.Files as GdxFiles
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration
+import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Window
+import com.badlogic.gdx.backends.lwjgl3.Lwjgl3WindowAdapter
+import com.badlogic.gdx.utils.Os
+import com.badlogic.gdx.utils.SharedLibraryLoader
 import com.rustedwarfare.reforge.client.BootstrapScreen
 import com.rustedwarfare.reforge.client.ClientEvidence
 import com.rustedwarfare.reforge.client.DemoStartupScreen
@@ -10,6 +14,9 @@ import com.rustedwarfare.reforge.client.ReforgeVersion
 import com.rustedwarfare.reforge.client.UserSettingsCliOverrides
 import com.rustedwarfare.reforge.client.UserSettingsStore
 import com.rustedwarfare.reforge.client.record
+import org.lwjgl.glfw.GLFWNativeWin32
+import org.lwjgl.system.JNI
+import org.lwjgl.system.windows.User32
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -21,11 +28,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 internal object PcWindowIcons {
+    private const val WIN32_ICON_SMALL: Long = 0L
+    private const val WIN32_ICON_BIG: Long = 1L
+
     val CLASSPATH_ICON_PATHS: List<String> = listOf(
         "icons/app-icon-16.png",
+        "icons/app-icon-24.png",
         "icons/app-icon-32.png",
+        "icons/app-icon-48.png",
         "icons/app-icon-64.png",
         "icons/app-icon-128.png",
+        "icons/app-icon-256.png",
     )
 
     fun applyTo(config: Lwjgl3ApplicationConfiguration) {
@@ -33,6 +46,47 @@ internal object PcWindowIcons {
             GdxFiles.FileType.Classpath,
             *CLASSPATH_ICON_PATHS.toTypedArray(),
         )
+        config.setWindowListener(
+            object : Lwjgl3WindowAdapter() {
+                override fun created(window: Lwjgl3Window) {
+                    // Sync Win32 window-class HICON BEFORE ShowWindow so Windows 11 taskbar never
+                    // falls back to GLFW's default IDI_APPLICATION class icon while create() loads assets.
+                    syncWin32WindowClassIcons(window.windowHandle, rebroadcastWmSetIcon = false)
+                    window.postRunnable {
+                        syncWin32WindowClassIcons(window.windowHandle, rebroadcastWmSetIcon = true)
+                    }
+                }
+            },
+        )
+    }
+
+    internal fun syncWin32WindowClassIcons(glfwWindowHandle: Long, rebroadcastWmSetIcon: Boolean): Boolean {
+        if (SharedLibraryLoader.os != Os.Windows || glfwWindowHandle == 0L) return false
+        return runCatching {
+            val hwnd = GLFWNativeWin32.glfwGetWin32Window(glfwWindowHandle)
+            if (hwnd == 0L) return@runCatching false
+            val sendMsg = User32.Functions.SendMessage
+            val bigIcon = JNI.callPPPP(hwnd, User32.WM_GETICON, WIN32_ICON_BIG, 0L, sendMsg)
+            val smallIcon = JNI.callPPPP(hwnd, User32.WM_GETICON, WIN32_ICON_SMALL, 0L, sendMsg)
+            val effectiveBig = if (bigIcon != 0L) bigIcon else smallIcon
+            val effectiveSmall = if (smallIcon != 0L) smallIcon else bigIcon
+            if (effectiveBig == 0L && effectiveSmall == 0L) return@runCatching false
+            if (effectiveBig != 0L) {
+                User32.SetClassLongPtr(hwnd, User32.GCL_HICON, effectiveBig)
+            }
+            if (effectiveSmall != 0L) {
+                User32.SetClassLongPtr(hwnd, User32.GCL_HICONSM, effectiveSmall)
+            }
+            if (rebroadcastWmSetIcon) {
+                if (effectiveBig != 0L) {
+                    JNI.callPPPP(hwnd, User32.WM_SETICON, WIN32_ICON_BIG, effectiveBig, sendMsg)
+                }
+                if (effectiveSmall != 0L) {
+                    JNI.callPPPP(hwnd, User32.WM_SETICON, WIN32_ICON_SMALL, effectiveSmall, sendMsg)
+                }
+            }
+            true
+        }.getOrDefault(false)
     }
 }
 
