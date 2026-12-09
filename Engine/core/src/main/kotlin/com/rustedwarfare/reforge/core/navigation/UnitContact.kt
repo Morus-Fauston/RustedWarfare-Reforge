@@ -161,8 +161,30 @@ internal object UnitContact {
         if (from == requested || unit.factoryExitPhasing) return requested
         val layer = layer(unit) ?: return requested
         val radius = boundingRadius(shape)
+        val sLayer = SpatialLayer.fromContact(layer)
+        // Zero-allocation fast path for circular hard-core capsules (e.g. regular naval/land craft):
+        // pairHardCoreShape degrades to a Rectangle ONLY against a strictExteriorWall carrier or in
+        // STRICT_HARD_HULL mode; if no strict carrier lies in the local bounds, turning cannot hit any unit.
+        if (!spatialIndex.forceStrictHardHull && !unit.definition.strictExteriorWall &&
+            unit.definition.hardCoreCollision is MovementCollisionShape.Circle
+        ) {
+            var hasStrictPeer = false
+            spatialIndex.forEachInBoundsUnordered(
+                sLayer,
+                unit.position.x - radius, unit.position.x + radius,
+                unit.position.y - radius, unit.position.y + radius,
+            ) { other ->
+                if (other !== unit && !other.factoryExitPhasing && other.definition.strictExteriorWall && layer(other) == layer) {
+                    hasStrictPeer = true
+                    true
+                } else {
+                    false
+                }
+            }
+            if (!hasStrictPeer) return requested
+        }
         val candidates = spatialIndex.queryBounds(
-            SpatialLayer.fromContact(layer),
+            sLayer,
             unit.position.x - radius, unit.position.x + radius,
             unit.position.y - radius, unit.position.y + radius,
         )

@@ -204,7 +204,7 @@ If you use RustedWarfare-Reforge or `RWRE-Bench v1` in academic work, please cit
 @software{morus_rustedwarfare_reforge,
   author  = {Morus, Fauston and {Rust Tech}},
   title   = {RustedWarfare-Reforge: Headless Deterministic RTS Kinematics and Multi-Agent Research Platform},
-  version = {0.9.8},
+  version = {0.9.9},
   year    = {2026},
   license = {Apache-2.0},
   url     = {https://github.com/Morus-Fauston/RustedWarfare-Reforge}

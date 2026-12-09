@@ -119,17 +119,23 @@ internal fun UnitContact.collectPushRayHits(
     val minY = minOf(start.y, maxEnd.y) - searchReach
     val maxY = maxOf(start.y, maxEnd.y) + searchReach
     var hits: ArrayList<PushRayHit>? = null
+    val hasIgnored = ignoredIds.isNotEmpty()
+    val forceStrict = spatialIndex.forceStrictHardHull
     spatialIndex.forEachInBoundsUnordered(
         SpatialLayer.fromContact(layer),
         minX, maxX, minY, maxY,
         useBufferRadius = false,
     ) { other ->
         if (unit === other || other.factoryExitPhasing) return@forEachInBoundsUnordered false
-        if (ignoredIds.isNotEmpty() && other.unitId in ignoredIds) return@forEachInBoundsUnordered false
         if (other.definition.building != null || other.attachment != null) return@forEachInBoundsUnordered false
+        val ox = start.x - other.position.x
+        val oy = start.y - other.position.y
+        val maxPairReach = unit.definition.movementCollision.boundingRadius + other.definition.movementCollision.boundingRadius
+        if (abs(ox) > maxPairReach + sweepX || abs(oy) > maxPairReach + sweepY) return@forEachInBoundsUnordered false
+        if (hasIgnored && other.unitId in ignoredIds) return@forEachInBoundsUnordered false
         val limit = pairHardCoreSweepFraction(
-            unit, other, start.x - other.position.x, start.y - other.position.y,
-            driftX, driftY, driftLenSq, sweepX, sweepY, spatialIndex.forceStrictHardHull,
+            unit, other, ox, oy,
+            driftX, driftY, driftLenSq, sweepX, sweepY, forceStrict,
         )
         if (limit < 1.0) {
             val list = hits ?: ArrayList<PushRayHit>(4).also { hits = it }
@@ -334,17 +340,23 @@ internal fun UnitContact.anyTranslationContact(
     val maxY = maxOf(start.y, requested.y) + searchReach
     val driftLenSq = driftX * driftX + driftY * driftY
     var hit = false
+    val hasIgnored = ignoredIds.isNotEmpty()
+    val forceStrict = spatialIndex.forceStrictHardHull
     spatialIndex.forEachInBoundsUnordered(
         SpatialLayer.fromContact(layer),
         minX, maxX, minY, maxY,
         useBufferRadius = false,
     ) { other ->
         if (unit === other || other.factoryExitPhasing) return@forEachInBoundsUnordered false
-        if (ignoredIds.isNotEmpty() && other.unitId in ignoredIds) return@forEachInBoundsUnordered false
         if (other.definition.building != null || other.attachment != null) return@forEachInBoundsUnordered false
+        val ox = start.x - other.position.x
+        val oy = start.y - other.position.y
+        val maxPairReach = unit.definition.movementCollision.boundingRadius + other.definition.movementCollision.boundingRadius
+        if (abs(ox) > maxPairReach + sweepX || abs(oy) > maxPairReach + sweepY) return@forEachInBoundsUnordered false
+        if (hasIgnored && other.unitId in ignoredIds) return@forEachInBoundsUnordered false
         val limit = pairHardCoreSweepFraction(
-            unit, other, start.x - other.position.x, start.y - other.position.y,
-            driftX, driftY, driftLenSq, sweepX, sweepY, spatialIndex.forceStrictHardHull,
+            unit, other, ox, oy,
+            driftX, driftY, driftLenSq, sweepX, sweepY, forceStrict,
         )
         if (limit < 1.0) {
             hit = true

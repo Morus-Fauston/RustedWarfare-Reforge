@@ -1,3 +1,17 @@
+v0.9.9 (2026-12-09 17:27)
+  功能与内容: 新增多配置运动学横向基线跑批器 Pt1BaselineMatrixRunner
+  - 在 :Engine:research 新增无头横向基线与多核扩展跑批器及命令行入口，支持 500 船绕岛、500 船双向穿插与 7 席海陆空遭遇战 7 组配置同口径对比，自动校验跨线程逐比特 SHA-256 一致性并导出 manifest.json、summary.csv、headless-pacing.csv 与 metrics.jsonl.gz
+  修复: 补强贴岸 ULP 退回、非原地转向刚核防重叠与多核求解器线程退出同步
+  - 在 UnitMovementIntegration 补齐平移解析后的 1-ULP 合法位姿退回及非原地转向贴岸重算分支的单位接触裁剪与位姿转向检查，消除 500 船绕角极小穿透与舰艏刚核重叠
+  - 在 DeterministicShardedAvoidanceSolver.close() 使用 AtomicBoolean 原子关闭并显式 join 全部工作线程根除高负载退出竞态；在 UnitContact.turn 与 UnitContactSweepQueries 补充圆刚核零分配快径与 AABB 提前裁剪
+  调整: 同步公开自检长链 maintenance-defense-chain 的敌方防线坐标与 6 处围攻后余额基线
+  - 保留全部战斗、建造、维修、回收与退款功能断言且零改动锁定输入夹具，适配三层渐进软碰撞下的围攻与绕行时序
+  技术: 新增基线矩阵单测、同步版本至 v0.9.9 并完成全矩阵跨端回归
+  - 新增 EngP027010Pt1BaselineMatrixTest 并同步 ReforgeVersion、ResearchStateHash、CITATION.cff、README.md 至 v0.9.9
+  - 通过 5 模块 detekt、全模块单元测试、Python 工具与跨进程客户端单测、公开短/长测套件、Android Debug APK 构建与隔离校验及 Windows 便携构建异地真 GL 冒烟
+
+====
+
 v0.9.8 (2026-12-09 12:58)
   功能与内容: 落地 Track C 三级动作步进环境 ResearchEnvironment、Python JSONL/JPype 双模桥接、纯自有 RWRE-Bench v1 公开题库与学术引用门面
   - 在 :Engine:research 新增 ResearchEnvironment（严格分离迷雾受限 PlayerAuthorizedObservation 与离线 OmniscientEvalMetrics），支持原子指令、编队流场群令与全局待建蓝图三级动作空间，内置迷雾存在性旁路防护与非法指令拒绝统计，并提供面向 JPype 零拷贝映射的连续原生 FlatObservationBuffer

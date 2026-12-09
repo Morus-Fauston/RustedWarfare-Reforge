@@ -7,11 +7,13 @@ import com.rustedwarfare.reforge.core.sim.MutableUnit
 import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.ReferencePropulsion
 import com.rustedwarfare.reforge.core.sim.ScreenPlane
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.min
@@ -36,11 +38,13 @@ internal class DeterministicShardedAvoidanceSolver(
     val threadCount: Int = requestedThreads.coerceIn(1, MAX_SOLVER_THREADS)
     private val workerCount: Int = (threadCount - 1).coerceAtLeast(0)
     private val poolId: Int = NEXT_POOL_ID.getAndIncrement()
+    private val workerThreads: CopyOnWriteArrayList<Thread> = CopyOnWriteArrayList()
     private val executor: ExecutorService? = if (workerCount > 0) {
         val nextWorkerIdx = AtomicInteger(1)
         val factory = ThreadFactory { runnable ->
             Thread(runnable, "rw-avoid-worker-$poolId-${nextWorkerIdx.getAndIncrement()}").apply {
                 isDaemon = true
+                workerThreads.add(this)
             }
         }
         Executors.newFixedThreadPool(workerCount, factory)
@@ -48,8 +52,7 @@ internal class DeterministicShardedAvoidanceSolver(
         null
     }
 
-    @Volatile
-    private var closed: Boolean = false
+    private val closed: AtomicBoolean = AtomicBoolean(false)
 
     private class BatchEntry {
         var navSlot: Int = -1
@@ -132,7 +135,7 @@ internal class DeterministicShardedAvoidanceSolver(
         departureWaiting: Set<String>,
     ) {
         clearStepBuffer()
-        if (closed || workerCount <= 0 || !host.trafficSeparationEnabled || delta <= 0.0) return
+        if (closed.get() || workerCount <= 0 || !host.trafficSeparationEnabled || delta <= 0.0) return
         if (host.localAvoidancePolicy != null) return
         val cfg = host.kinematicsConfig
         if (!cfg.enableOrca && !cfg.enableSoftSeparation) return
@@ -325,15 +328,21 @@ internal class DeterministicShardedAvoidanceSolver(
     }
 
     override fun close() {
-        if (closed) return
-        closed = true
+        if (!closed.compareAndSet(false, true)) return
         clearStepBuffer()
         val pool = executor ?: return
         pool.shutdownNow()
         try {
-            pool.awaitTermination(2L, TimeUnit.SECONDS)
+            pool.awaitTermination(5L, TimeUnit.SECONDS)
+            for (worker in workerThreads) {
+                if (worker.isAlive) {
+                    worker.join(1_000L)
+                }
+            }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
+        } finally {
+            workerThreads.clear()
         }
     }
 

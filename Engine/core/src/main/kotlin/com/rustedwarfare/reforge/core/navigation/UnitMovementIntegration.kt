@@ -280,8 +280,15 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
             map.takeIf { host.buildingTerrain != null }, movement.type, unit.nativeTransportPlacement,
         )
     }
-    val legalTerrainEnd = if (hull != null && producerCells.isEmpty()) UnitContact.lastLegalPoint(unit.position, terrainResolved) {
-        UnitContact.poseFits(hull, it, unit.heading, checkNotNull(translationTerrain))
+    val legalTerrainEnd = if (hull != null && producerCells.isEmpty()) {
+        val tt = checkNotNull(translationTerrain)
+        if (terrainResolved == unit.position || UnitContact.poseFits(hull, terrainResolved, unit.heading, tt)) {
+            terrainResolved
+        } else {
+            UnitContact.lastLegalPoint(unit.position, terrainResolved) {
+                UnitContact.poseFits(hull, it, unit.heading, tt)
+            }
+        }
     } else terrainResolved
     val boundedPosition = host.limitAttachmentTranslation(unit, map, legalTerrainEnd)
     fun insideMap(position: Position): Boolean = when {
@@ -306,10 +313,27 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
         canPush?.clear()
     }
     var resolved = translation.position
+    // Guard IEEE-754 1-ULP interpolation roundoff when `translations.resolve` clips a coastal
+    // grazing step via `pointAt(unit.position, target, hardFraction)` without adjustments.
+    if (hull != null && producerCells.isEmpty() && translation.displaced.isEmpty() &&
+        resolved != unit.position && resolved != boundedPosition &&
+        !UnitContact.poseFits(hull, resolved, unit.heading, checkNotNull(translationTerrain))
+    ) {
+        resolved = UnitContact.lastLegalPoint(unit.position, resolved) {
+            UnitContact.poseFits(hull, it, unit.heading, checkNotNull(translationTerrain))
+        }
+    }
     val bodyTurnedTurret = true
     var nonInPlaceClipped = false
     var nonInPlaceUnitClipped = false
     if (translation.supported) {
+        if (heading.leverShifted && hull != null && producerCells.isEmpty() &&
+            !UnitContact.poseFits(hull, resolved, headingBefore, checkNotNull(translationTerrain))
+        ) {
+            resolved = positionBefore
+            unit.position = positionBefore
+            host.spatialIndex.relocate(unit)
+        }
         val revertDelta = ScreenPlane.difference(headingBefore, unit.heading)
         syncTurretAndMechAdjustment(unit, revertDelta, adjustMech = true, syncTurret = bodyTurnedTurret)
         unit.heading = headingBefore
@@ -341,8 +365,17 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
             val appliedTurnDeg = ScreenPlane.difference(unit.heading, headingBefore)
             if (abs(appliedTurnDeg) > maxTurnDeg + 1e-9) {
                 val clampedHeading = ScreenPlane.normalize(headingBefore + appliedTurnDeg.coerceIn(-maxTurnDeg, maxTurnDeg))
-                val unitTurnBlocked = hull != null &&
-                    UnitContact.turn(unit, hull, unit.heading, clampedHeading, host.spatialIndex) != clampedHeading
+                fun turnBlockedAt(pos: Position, fromH: Double, toH: Double): Boolean {
+                    if (hull == null) return false
+                    val savedPos = unit.position
+                    unit.position = pos
+                    return try {
+                        UnitContact.turn(unit, hull, fromH, toH, host.spatialIndex) != toH
+                    } finally {
+                        unit.position = savedPos
+                    }
+                }
+                val unitTurnBlocked = turnBlockedAt(resolved, unit.heading, clampedHeading)
                 val clampedFits = hull == null || (
                     !unitTurnBlocked &&
                         UnitContact.poseFits(hull, resolved, clampedHeading, checkNotNull(translationTerrain))
@@ -363,11 +396,26 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
                     } else {
                         RectangularTerrain(hull, clampedHeading).resolve(sweepTerrain, unit.position, reAim)
                     }
-                    val reLegal = if (producerCells.isEmpty()) {
+                    val reTerrainLegal = if (producerCells.isEmpty()) {
                         UnitContact.lastLegalPoint(unit.position, reSwept) {
                             UnitContact.poseFits(hull, it, clampedHeading, sweepTerrain)
                         }
                     } else reSwept
+                    val savedHdgForReSweep = unit.heading
+                    val reUnitHit = try {
+                        unit.heading = clampedHeading
+                        UnitContact.translationContact(unit, reTerrainLegal, host.spatialIndex)
+                    } finally {
+                        unit.heading = savedHdgForReSweep
+                    }
+                    val reLegal = if (reUnitHit != null) {
+                        val clippedRe = UnitContact.pointAt(unit.position, reTerrainLegal, reUnitHit.fraction)
+                        if (producerCells.isEmpty() && !UnitContact.poseFits(hull, clippedRe, clampedHeading, sweepTerrain)) {
+                            UnitContact.lastLegalPoint(unit.position, clippedRe) {
+                                UnitContact.poseFits(hull, it, clampedHeading, sweepTerrain)
+                            }
+                        } else clippedRe
+                    } else reTerrainLegal
                     val rmdx = reLegal.x - positionBefore.x
                     val rmdy = reLegal.y - positionBefore.y
                     val reMoved = sqrt(rmdx * rmdx + rmdy * rmdy)
@@ -375,7 +423,9 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
                     if (reMoved > 1e-6 && reUnitTurnOk) {
                         val reMaxTurn = if (maximumSpeed > 1e-9) movement.maxTurnSpeed * (reMoved / maximumSpeed) else 0.0
                         val reClamped = ScreenPlane.normalize(headingBefore + appliedTurnDeg.coerceIn(-reMaxTurn, reMaxTurn))
-                        if (UnitContact.poseFits(hull, reLegal, reClamped, sweepTerrain)) {
+                        if (UnitContact.poseFits(hull, reLegal, reClamped, sweepTerrain) &&
+                            !turnBlockedAt(reLegal, clampedHeading, reClamped)
+                        ) {
                             resolved = reLegal
                             val clampAdj = ScreenPlane.difference(reClamped, unit.heading)
                             syncTurretAndMechAdjustment(unit, clampAdj, adjustMech = true, syncTurret = bodyTurnedTurret)

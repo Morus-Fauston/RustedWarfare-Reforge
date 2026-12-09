@@ -1,5 +1,32 @@
 # Changelog
 
+## v0.9.9 (2026-12-09 17:27)
+
+### 功能与内容
+
+- **多配置运动学横向基线跑批器 `Pt1BaselineMatrixRunner`**：
+  - 在 `:Engine:research` 新增无头横向对比与多核扩展跑批器 `Pt1BaselineMatrixRunner` 及命令行入口 `Pt1BaselineMatrixRunnerKt`（支持 `--out`、`--repo-root`、`--git-sha`、`--external-root`、`--steps-ab`、`--steps-c`、`--max-threads`），在 500 混编绕岛、500 混编双向穿插与 7 席海陆空遭遇战三类基准负载上同口径对比 `ORCA+Soft`（自适应开阔邻域开/关 × 单核/多核分片）、`ORCA-Only`、`Soft-Only` 与 `Strict-Hard` 共 7 组配置，自动校验跨线程逐比特 `SHA-256` 一致性并导出 `manifest.json`、`summary.csv`、`headless-pacing.csv` 与 `metrics.jsonl.gz`。
+
+### 修复
+
+- **贴岸极小浮点舍入穿透与非原地转向舰体刚核重叠守卫**：
+  - 在 `UnitMovementIntegration` 补齐 `translations.resolve` 后的 `UnitContact.poseFits` 1-ULP 退回守卫与杠杆偏移支撑回退，消除高密海岸拐角极小浮点插值越界；
+  - 修正非原地转向（`!canTurnInPlace`）曲率钳制回退分支，在目标位姿评估转向阻塞并对贴岸滑行重算路径执行 `UnitContact.translationContact` 确定性裁剪，消除 500 船高密绕角时的舰艏刚核重叠。
+- **多核避碰求解器关闭竞态与接触快径优化**：
+  - 在 `DeterministicShardedAvoidanceSolver.close()` 中将关闭标记改为原子 `AtomicBoolean` 并显式 `join` 全部工作线程直至完全退出，消除高负载下 `awaitTermination` 返回与线程析构尾声之间的短暂残留竞态；
+  - 在 `UnitContact.turn` 为圆刚核无严格外墙邻近场景补充零分配快径，并在 `UnitContactSweepQueries` 将 AABB 最大配对触达距离裁剪提前至集合查找之前，减少热路径哈希开销且保持逐比特等价。
+
+### 调整
+
+- **维护防守长链自检场景同步**：
+  - 在保留全部战斗、建造、维修、回收与退款功能断言且不改动锁定输入夹具的前提下，同步 `SimulationTest/public/scenarios/maintenance-defense-chain.json` 的两处敌方坦克防线目标坐标及 `SimulationTest/public/contracts/maintenance-defense-chain.json` 中 6 处围攻后余额基线（适配三层渐进软碰撞下围攻阶段主基地多存固定步数的被动收入增量）。
+
+### 技术
+
+- **全矩阵跨端回归与版本同步**：新增 `EngP027010Pt1BaselineMatrixTest` 自动化校验多核确定性、安全零违约与 `manifest.json` 元数据一致性；同步 `ReforgeVersion`、`ResearchStateHash`、`CITATION.cff`、`README.md` 及测试版本断言至 `v0.9.9`；全量通过 5 模块 `detekt` 静态检查、`:core`/`:research`/`:client`/`:pc`/`:android` 单元测试、Python 工具与跨进程客户端单测、公开短测与长测套件、Android Debug APK 构建及脱敏/无科研类污染校验、Windows 便携构建异地真 GL 冒烟与真 GL 视觉核验。
+
+---
+
 ## v0.9.8 (2026-12-09 12:58)
 
 ### 功能与内容
