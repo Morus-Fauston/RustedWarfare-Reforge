@@ -279,5 +279,67 @@ sealed interface CloseResult {
     data object AlreadyClosed : CloseResult
 }
 
+/**
+ * Unit-to-unit contact envelope mode for deterministic kinematics benchmarks and baseline ablations.
+ */
+enum class EnvelopeMode {
+    /** Three-tier progressive envelope: shrunk rigid core + 100% strong-soft shell + 125% weak-soft breathing zone. */
+    THREE_TIER_PROGRESSIVE,
+    /** Full rigid-hull degradation: every unit behaves as strictExteriorWall (hardCoreScale = 1.0, zero soft compression). */
+    STRICT_HARD_HULL,
+}
+
+/**
+ * Public, orthogonal kinematics & local-avoidance configuration for deterministic benchmarks and research baselines.
+ */
+data class KinematicsExperimentConfig(
+    val enableOrca: Boolean = true,
+    val orcaMaxNeighbors: Int = 24,
+    val adaptiveOpenWaterNeighbors: Boolean = true,
+    val enableSoftSeparation: Boolean = true,
+    val envelopeMode: EnvelopeMode = EnvelopeMode.THREE_TIER_PROGRESSIVE,
+    val enableFlowGateCongestion: Boolean = true,
+    val avoidanceThreads: Int = 1,
+) {
+    init {
+        require(orcaMaxNeighbors in 1..24) { "orcaMaxNeighbors must be in 1..24, got $orcaMaxNeighbors" }
+        require(avoidanceThreads >= 1) { "avoidanceThreads must be >= 1, got $avoidanceThreads" }
+    }
+
+    companion object {
+        val DEFAULT: KinematicsExperimentConfig = KinematicsExperimentConfig()
+
+        val ORCA_PLUS_SOFT: KinematicsExperimentConfig = KinematicsExperimentConfig(
+            enableOrca = true,
+            enableSoftSeparation = true,
+            envelopeMode = EnvelopeMode.THREE_TIER_PROGRESSIVE,
+        )
+
+        val ORCA_ONLY: KinematicsExperimentConfig = KinematicsExperimentConfig(
+            enableOrca = true,
+            enableSoftSeparation = false,
+            envelopeMode = EnvelopeMode.THREE_TIER_PROGRESSIVE,
+        )
+
+        val SOFT_ONLY: KinematicsExperimentConfig = KinematicsExperimentConfig(
+            enableOrca = false,
+            enableSoftSeparation = true,
+            envelopeMode = EnvelopeMode.THREE_TIER_PROGRESSIVE,
+        )
+
+        val FLOW_ONLY: KinematicsExperimentConfig = KinematicsExperimentConfig(
+            enableOrca = false,
+            enableSoftSeparation = false,
+            envelopeMode = EnvelopeMode.THREE_TIER_PROGRESSIVE,
+        )
+
+        val STRICT_HARD_HULL: KinematicsExperimentConfig = KinematicsExperimentConfig(
+            enableOrca = true,
+            enableSoftSeparation = false,
+            envelopeMode = EnvelopeMode.STRICT_HARD_HULL,
+        )
+    }
+}
+
 internal fun <T> immutable(values: Collection<T>): List<T> =
     Collections.unmodifiableList(ArrayList(values))

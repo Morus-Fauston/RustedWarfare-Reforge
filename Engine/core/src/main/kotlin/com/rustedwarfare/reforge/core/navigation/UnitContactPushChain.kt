@@ -26,8 +26,9 @@ internal fun PushResolutionContext.transferRatio(pusher: MutableUnit, blocker: M
 internal fun PushResolutionContext.pairwiseNormalDrift(pusher: MutableUnit, pushed: MutableUnit, incomingDrift: Position): Position {
     val inLen = hypot(incomingDrift.x, incomingDrift.y)
     if (inLen <= 1e-12) return incomingDrift
-    val pusherShape = pusher.definition.pairHardCoreShape(pushed.definition)
-    val pushedShape = pushed.definition.pairHardCoreShape(pusher.definition)
+    val forceStrict = translations.spatialIndex.forceStrictHardHull
+    val pusherShape = pusher.definition.pairHardCoreShape(pushed.definition, forceStrict)
+    val pushedShape = pushed.definition.pairHardCoreShape(pusher.definition, forceStrict)
     val bothCircles = pusherShape is MovementCollisionShape.Circle &&
         pushedShape is MovementCollisionShape.Circle
     val nx: Double
@@ -240,9 +241,9 @@ internal fun PushResolutionContext.buildPushChain(usePairwiseNormal: Boolean): B
                     val other = h.blocker
                     val offsetX = start.x - other.position.x
                     val offsetY = start.y - other.position.y
-                    val ownShape = member.unit.definition.pairHardCoreShape(other.definition)
+                    val ownShape = member.unit.definition.pairHardCoreShape(other.definition, translations.spatialIndex.forceStrictHardHull)
                     val ownReach = UnitContact.boundingRadius(ownShape)
-                    val otherShape = other.definition.pairHardCoreShape(member.unit.definition)
+                    val otherShape = other.definition.pairHardCoreShape(member.unit.definition, translations.spatialIndex.forceStrictHardHull)
                     val otherReach = UnitContact.boundingRadius(otherShape)
                     val limit = if (ownShape is MovementCollisionShape.Circle && otherShape is MovementCollisionShape.Circle) {
                         if (offsetX * driftX + offsetY * driftY >= 0.0) 1.0

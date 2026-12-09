@@ -54,6 +54,7 @@ internal fun UnitContact.resolveRotationalSweepAndLeverEscapeImpl(
     }
     val layer = layer(unit) ?: return UnitContact.RotationalResolution(legalHeading, unit.position)
     val sLayer = SpatialLayer.fromContact(layer)
+    val forceStrict = spatialIndex.forceStrictHardHull
 
     fun anyUnitOverlapAt(center: Position, heading: Double, ignored: Set<String> = emptySet()): Boolean {
         val r = hull.boundingRadius + 48.0
@@ -66,8 +67,8 @@ internal fun UnitContact.resolveRotationalSweepAndLeverEscapeImpl(
             if (other === unit || !other.alive || other.factoryExitPhasing || other.unitId in ignored) return@forEachInBoundsUnordered false
             if (layer(other) != layer) return@forEachInBoundsUnordered false
             if (posesOverlap(
-                    unit.definition.pairHardCoreShape(other.definition), center, heading,
-                    other.definition.pairHardCoreShape(unit.definition), other.position, other.heading,
+                    unit.definition.pairHardCoreShape(other.definition, forceStrict), center, heading,
+                    other.definition.pairHardCoreShape(unit.definition, forceStrict), other.position, other.heading,
                 )
             ) {
                 hit = true
@@ -88,10 +89,10 @@ internal fun UnitContact.resolveRotationalSweepAndLeverEscapeImpl(
         if (from == requested) return true
         for (other in candidates) {
             if (other === unit || !other.alive || other.factoryExitPhasing || layer(other) != layer) continue
-            val pairOwn = unit.definition.pairHardCoreShape(other.definition) as? MovementCollisionShape.Rectangle ?: continue
+            val pairOwn = unit.definition.pairHardCoreShape(other.definition, forceStrict) as? MovementCollisionShape.Rectangle ?: continue
             val otherPos = shiftedPositions[other.unitId] ?: other.position
             val offset = subtract(otherPos, center)
-            val otherShape = other.definition.pairHardCoreShape(unit.definition)
+            val otherShape = other.definition.pairHardCoreShape(unit.definition, forceStrict)
             val reach = boundingRadius(pairOwn) + boundingRadius(otherShape)
             if (abs(offset.x) > reach || abs(offset.y) > reach) continue
             val limit = when (otherShape) {
@@ -119,8 +120,8 @@ internal fun UnitContact.resolveRotationalSweepAndLeverEscapeImpl(
         for (other in candidates) {
             if (other === mover || !other.alive || other.factoryExitPhasing || other.unitId in ignoredIds || layer(other) != layer) continue
             val offset = subtract(startPos, other.position)
-            val ownPairShape = mover.definition.pairHardCoreShape(other.definition)
-            val otherPairShape = other.definition.pairHardCoreShape(mover.definition)
+            val ownPairShape = mover.definition.pairHardCoreShape(other.definition, forceStrict)
+            val otherPairShape = other.definition.pairHardCoreShape(mover.definition, forceStrict)
             val reach = boundingRadius(ownPairShape) + boundingRadius(otherPairShape)
             if (abs(offset.x) > reach + sweepX || abs(offset.y) > reach + sweepY) continue
             val moving = UnitContact.Body(ownPairShape, moverHeading)
@@ -141,7 +142,7 @@ internal fun UnitContact.resolveRotationalSweepAndLeverEscapeImpl(
         // Screen all blockers intersected along the continuous rotation arc `legalHeading -> boundedHeading`
         val fullArcBlockers = candidates.filter { other ->
             other !== unit && other.alive && layer(other) == layer &&
-                turn(unit, hull, legalHeading, boundedHeading, listOf(other)) != boundedHeading
+                turn(unit, hull, legalHeading, boundedHeading, listOf(other), forceStrict) != boundedHeading
         }
         if (fullArcBlockers.isNotEmpty()) {
             val pushableArcBlockers = fullArcBlockers.filter {
@@ -163,7 +164,7 @@ internal fun UnitContact.resolveRotationalSweepAndLeverEscapeImpl(
 
                     // Every blocker swept during the sub-arc `legalHeading -> candHeading` must be pushable
                     val subArcBlockers = fullArcBlockers.filter { other ->
-                        turn(unit, hull, legalHeading, candHeading, listOf(other)) != candHeading
+                        turn(unit, hull, legalHeading, candHeading, listOf(other), forceStrict) != candHeading
                     }
                     if (subArcBlockers.any { translations.isSettled(it.unitId) || !canPush(unit, it) || !canPushMass(unit, it) }) {
                         continue
@@ -179,7 +180,7 @@ internal fun UnitContact.resolveRotationalSweepAndLeverEscapeImpl(
                     }
 
                     for (blocker in subArcBlockers) {
-                        val ownPair = unit.definition.pairHardCoreShape(blocker.definition)
+                        val ownPair = unit.definition.pairHardCoreShape(blocker.definition, forceStrict)
                         val oAx: Double; val oAy: Double; val oHs: Double; val oR: Double
                         when (ownPair) {
                             is MovementCollisionShape.Circle -> { oAx = 1.0; oAy = 0.0; oHs = 0.0; oR = ownPair.radius }
@@ -189,7 +190,7 @@ internal fun UnitContact.resolveRotationalSweepAndLeverEscapeImpl(
                                 oHs = ownPair.halfSegment; oR = ownPair.capRadius
                             }
                         }
-                        val bShape = blocker.definition.pairHardCoreShape(unit.definition)
+                        val bShape = blocker.definition.pairHardCoreShape(unit.definition, forceStrict)
                         val bAx: Double; val bAy: Double; val bHs: Double; val bR: Double
                         when (bShape) {
                             is MovementCollisionShape.Circle -> { bAx = 1.0; bAy = 0.0; bHs = 0.0; bR = bShape.radius }
@@ -252,8 +253,8 @@ internal fun UnitContact.resolveRotationalSweepAndLeverEscapeImpl(
                         for (nb in neighbors) {
                             if (nb === unit || nb === curUnit || !nb.alive || nb.factoryExitPhasing || layer(nb) != layer) continue
                             val nbPos = shiftedMap[nb.unitId]?.second ?: nb.position
-                            val curPairShape = curUnit.definition.pairHardCoreShape(nb.definition)
-                            val nbPairShape = nb.definition.pairHardCoreShape(curUnit.definition)
+                            val curPairShape = curUnit.definition.pairHardCoreShape(nb.definition, forceStrict)
+                            val nbPairShape = nb.definition.pairHardCoreShape(curUnit.definition, forceStrict)
                             val nbClr = poseClearance(curPairShape, curDest, curUnit.heading, nbPairShape, nbPos, nb.heading)
                             val sweptHit = nb.unitId !in shiftedMap &&
                                 UnitContact.Body(curPairShape, curUnit.heading).entry(
@@ -288,8 +289,8 @@ internal fun UnitContact.resolveRotationalSweepAndLeverEscapeImpl(
                         for (i in shiftedEntries.indices) {
                             val (uA, pA) = shiftedEntries[i]
                             if (posesOverlap(
-                                    unit.definition.pairHardCoreShape(uA.definition), unit.position, candHeading,
-                                    uA.definition.pairHardCoreShape(unit.definition), pA, uA.heading,
+                                    unit.definition.pairHardCoreShape(uA.definition, forceStrict), unit.position, candHeading,
+                                    uA.definition.pairHardCoreShape(unit.definition, forceStrict), pA, uA.heading,
                                 )
                             ) {
                                 pairwiseClear = false; break
@@ -297,8 +298,8 @@ internal fun UnitContact.resolveRotationalSweepAndLeverEscapeImpl(
                             for (j in i + 1 until shiftedEntries.size) {
                                 val (uB, pB) = shiftedEntries[j]
                                 if (posesOverlap(
-                                        uA.definition.pairHardCoreShape(uB.definition), pA, uA.heading,
-                                        uB.definition.pairHardCoreShape(uA.definition), pB, uB.heading,
+                                        uA.definition.pairHardCoreShape(uB.definition, forceStrict), pA, uA.heading,
+                                        uB.definition.pairHardCoreShape(uA.definition, forceStrict), pB, uB.heading,
                                     )
                                 ) {
                                     pairwiseClear = false; break
@@ -402,8 +403,8 @@ internal fun UnitContact.resolveRotationalSweepAndLeverEscapeImpl(
     for (other in leverCandidates) {
         if (other === unit || !other.alive || other.factoryExitPhasing || layer(other) != layer) continue
         if (isPushableBySelf(other)) continue
-        val ownPair = unit.definition.pairHardCoreShape(other.definition)
-        val otherPair = other.definition.pairHardCoreShape(unit.definition)
+        val ownPair = unit.definition.pairHardCoreShape(other.definition, forceStrict)
+        val otherPair = other.definition.pairHardCoreShape(unit.definition, forceStrict)
         if (posesOverlap(ownPair, unit.position, probeHeading, otherPair, other.position, other.heading)) {
             val n = CapsuleGeometry.contactNormalFirstToSecond(
                 otherPair, other.position, other.heading, ownPair, unit.position, probeHeading,
@@ -462,8 +463,8 @@ internal fun UnitContact.resolveRotationalSweepAndLeverEscapeImpl(
                 if (other === unit || !other.alive || other.factoryExitPhasing || layer(other) != layer) continue
                 val oShape = other.definition.movementCollision
                 val oBody = UnitContact.Body(oShape, other.heading)
-                val ownPairShape = unit.definition.pairHardCoreShape(other.definition)
-                val oPairShape = other.definition.pairHardCoreShape(unit.definition)
+                val ownPairShape = unit.definition.pairHardCoreShape(other.definition, forceStrict)
+                val oPairShape = other.definition.pairHardCoreShape(unit.definition, forceStrict)
                 val hitsShift = UnitContact.Body(ownPairShape, legalHeading).entry(
                     UnitContact.Body(oPairShape, other.heading), subtract(unit.position, other.position), shiftDrift, 1.0,
                 ) < 1.0
@@ -509,8 +510,8 @@ internal fun UnitContact.resolveRotationalSweepAndLeverEscapeImpl(
                 for (i in shiftedEntries.indices) {
                     val (uA, pA) = shiftedEntries[i]
                     val aShape = uA.definition.movementCollision
-                    val ownPairA = unit.definition.pairHardCoreShape(uA.definition)
-                    val aPairOwn = uA.definition.pairHardCoreShape(unit.definition)
+                    val ownPairA = unit.definition.pairHardCoreShape(uA.definition, forceStrict)
+                    val aPairOwn = uA.definition.pairHardCoreShape(unit.definition, forceStrict)
                     if (posesOverlap(ownPairA, candPos, candHeading, aPairOwn, pA, uA.heading) ||
                         posesOverlap(ownPairA, candPos, legalHeading, aPairOwn, pA, uA.heading)
                     ) {
@@ -519,8 +520,8 @@ internal fun UnitContact.resolveRotationalSweepAndLeverEscapeImpl(
                     for (j in i + 1 until shiftedEntries.size) {
                         val (uB, pB) = shiftedEntries[j]
                         if (posesOverlap(
-                                uA.definition.pairHardCoreShape(uB.definition), pA, uA.heading,
-                                uB.definition.pairHardCoreShape(uA.definition), pB, uB.heading,
+                                uA.definition.pairHardCoreShape(uB.definition, forceStrict), pA, uA.heading,
+                                uB.definition.pairHardCoreShape(uA.definition, forceStrict), pB, uB.heading,
                             )
                         ) {
                             pairwiseClear = false; break
@@ -540,8 +541,8 @@ internal fun UnitContact.resolveRotationalSweepAndLeverEscapeImpl(
                             nb !== unit && nb !== uA && nb.alive && !nb.factoryExitPhasing &&
                                 nb.unitId !in ignoredForPeers && layer(nb) == layer &&
                                 posesOverlap(
-                                    uA.definition.pairHardCoreShape(nb.definition), pA, uA.heading,
-                                    nb.definition.pairHardCoreShape(uA.definition), nb.position, nb.heading,
+                                    uA.definition.pairHardCoreShape(nb.definition, forceStrict), pA, uA.heading,
+                                    nb.definition.pairHardCoreShape(uA.definition, forceStrict), nb.position, nb.heading,
                                 )
                         }
                     ) {

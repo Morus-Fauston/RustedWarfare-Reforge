@@ -50,7 +50,7 @@ internal class PushResolutionContext(
     internal var cachedRootGrid: HullTerrainGrid? = null
 
     internal fun rootPairBodyFor(other: MutableUnit): UnitContact.Body =
-        if (unit.definition.strictExteriorWall || other.definition.strictExteriorWall) rootBody else rootCoreBody
+        if (translations.spatialIndex.forceStrictHardHull || unit.definition.strictExteriorWall || other.definition.strictExteriorWall) rootBody else rootCoreBody
 }
 
 internal fun UnitContact.Translations.resolveImpl(unit: MutableUnit, requested: Position, map: MapDefinition,
@@ -114,8 +114,8 @@ internal fun UnitContact.Translations.resolveImpl(unit: MutableUnit, requested: 
     }
     if (!freeBlockedTurn && contacts.size == 1) {
         val primaryBlocker = contacts[0].blocker
-        val ownPairShape = unit.definition.pairHardCoreShape(primaryBlocker.definition)
-        val blockerPairShape = primaryBlocker.definition.pairHardCoreShape(unit.definition)
+        val ownPairShape = unit.definition.pairHardCoreShape(primaryBlocker.definition, spatialIndex.forceStrictHardHull)
+        val blockerPairShape = primaryBlocker.definition.pairHardCoreShape(unit.definition, spatialIndex.forceStrictHardHull)
         val ownIsCapsule = ownPairShape is MovementCollisionShape.Rectangle
         val blockerIsCapsule = blockerPairShape is MovementCollisionShape.Rectangle
         if (ownIsCapsule || blockerIsCapsule) {

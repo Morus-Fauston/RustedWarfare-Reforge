@@ -1,3 +1,14 @@
+v0.9.5 (2026-12-09 08:54)
+  架构改进: 落地步初只读 SoA 多核确定性分片避碰求解、开阔区自适应 ORCA 邻域缩放与公开正交实验开关
+  - 新增 DeterministicShardedAvoidanceSolver，基于步初冻结只读 NavStepSoA 按 navSlot 升序分片并发求解并同步屏障后顺序消费；消费端按位校验位姿、高度、接触层、地形与移动配置指纹，步内变异平滑回退且关闭与切换线程数零残留线程
+  - 在 LocomotionModule 与 LocomotionNeighbors 落地开阔巡航区自适应 ORCA 邻域缩放快径，仅在远离岸墙、自由巡航且确认无对向流时将 Top-K 邻域降至 min(orcaMaxNeighbors, 8)，双向对冲与拥堵队列保持完整邻域阶数
+  - 在 SimulationContracts 新增公开正交 KinematicsExperimentConfig（7 项解耦开关与 6 组预设）与 EnvelopeMode（THREE_TIER_PROGRESSIVE/STRICT_HARD_HULL），全链路透传严格外廓、流场拥堵与空军软分离开关
+  技术: 新增多核确定性与正交基线矩阵单测并同步版本至 v0.9.5
+  - 新增 EngP027006MultiCoreSoaAndConfigTest（5 项测试，覆盖 500 船与三阵营迷雾混战 1/2/4/8 线程 1,000 步逐拍 SHA-256 一致、10 组基线对比、双向流场对冲守卫、胶囊严格外廓分离与运行期切线程/建建筑确定性）
+  - 通过四模块 detekt、全量 :core:test（1,929 项）、:client:test（830 项）、:pc:test（262 项）及 15 场景确定性基准二次复跑零漂移校验
+
+====
+
 v0.9.4 (2026-12-09 07:48)
   功能与内容: 恢复 8 个常规量产单位胶囊软壳、升级 15 个大型舰潜巨兽内缩胶囊刚核并落地 F3+B 三层线框分层可视化
   - 恢复 heavyTank、c_artillery、heavyArtillery、c_mammothTank、gunBoat、builderShip、missileShip 与 attackSubmarine 为内切圆刚核 + 100% 胶囊强软壳（保持原地转向与瞬时油门），并在玩家群移与工厂集结双入口 100% 准入分块共享流场

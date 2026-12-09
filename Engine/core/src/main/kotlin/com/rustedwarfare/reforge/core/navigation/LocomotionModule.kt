@@ -3,6 +3,8 @@ package com.rustedwarfare.reforge.core.navigation
 import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.ScreenPlane
 import com.rustedwarfare.reforge.core.sim.MutableUnit
+import com.rustedwarfare.reforge.core.sim.KinematicsExperimentConfig
+import com.rustedwarfare.reforge.core.sim.EnvelopeMode
 import com.rustedwarfare.reforge.core.sim.approach
 import com.rustedwarfare.reforge.core.sim.immutable
 
@@ -38,6 +40,8 @@ import kotlin.math.sqrt
 internal object LocomotionModule {
     internal const val EPS = 1e-7
     internal const val TOP_K_NEIGHBORS = 24
+    internal const val OPEN_WATER_ADAPTIVE_NEIGHBORS = 8
+    internal const val OPEN_WATER_MIN_RINGS = 4
     internal const val TOP_K_OPPOSING = 8
     internal const val MAX_WALL_TILES_RADIUS = 2
 
@@ -242,6 +246,10 @@ internal object LocomotionModule {
         if (maximumSpeed <= EPS || delta <= 0.0 || (unit.factoryExitPhasing && protectedClusterKey == null)) {
             return passthrough(unit, desiredTarget, baseSpeedTarget, maximumSpeed)
         }
+        val config = host.kinematicsConfig
+        if (!config.enableOrca && !config.enableSoftSeparation) {
+            return passthrough(unit, desiredTarget, baseSpeedTarget, maximumSpeed)
+        }
         val collision = unit.definition.movementCollision
         if (collision.boundingRadius <= 0.0) {
             return passthrough(unit, desiredTarget, baseSpeedTarget, maximumSpeed)
@@ -278,7 +286,6 @@ internal object LocomotionModule {
         val soa = host.spatialIndex.soaSnapshot()
         val ownSlot = host.spatialIndex.navSlotOf(unit.unitId)
         val queryRadius = scale.perceptionRadius + scale.hardRadius * 2.0
-        val neighborCount = queryVisibleNeighbors(host, unit, ownSlot, soa, terrain, spatialLayer, queryRadius, protectedClusterKey, scratch)
 
         // Bounded closing-time opposing-flow lookahead query (fog-of-war isolated, capped to avoid map-wide scans).
         val opposingLookahead = clamp(
@@ -286,9 +293,32 @@ internal object LocomotionModule {
             scale.perceptionRadius,
             max(185.0, scale.hardRadius * 24.0),
         )
-        val opposingCount = if (!unit.factoryExitPhasing && distToTarget > scale.hardRadius * 4.0 && dockingFade > 0.25) {
+        val opposingChecked = !unit.factoryExitPhasing && distToTarget > scale.hardRadius * 4.0 && dockingFade > 0.25
+        val opposingCount = if (opposingChecked) {
             queryOpposingLookahead(host, unit, ownSlot, soa, terrain, spatialLayer, opposingLookahead, maximumSpeed, desiredDir, scale.hardRadius, scratch)
         } else 0
+
+        val baseNeighborLimit = config.orcaMaxNeighbors.coerceIn(1, TOP_K_NEIGHBORS)
+        val noOpposingTraffic = if (opposingChecked) {
+            opposingCount == 0
+        } else {
+            !unit.factoryExitPhasing && !host.spatialIndex.mightHaveOpposingMover(spatialLayer, desiredDir.x, desiredDir.y, -0.25)
+        }
+        val effectiveNeighborLimit = if (config.adaptiveOpenWaterNeighbors &&
+            noOpposingTraffic &&
+            !finalPoint &&
+            terminalDockingWeight <= 0.05 &&
+            unit.hardContactLimitedTicks == 0L &&
+            abs(unit.speed) >= 0.55 * maximumSpeed &&
+            isOpenWaterAdaptiveCandidate(host, unit, ownSlot, soa, terrain, spatialLayer, queryRadius)
+        ) {
+            min(baseNeighborLimit, OPEN_WATER_ADAPTIVE_NEIGHBORS)
+        } else {
+            baseNeighborLimit
+        }
+        val neighborCount = queryVisibleNeighbors(
+            host, unit, ownSlot, soa, terrain, spatialLayer, queryRadius, protectedClusterKey, scratch, effectiveNeighborLimit,
+        )
 
         if (neighborCount == 0 && opposingCount == 0) {
             return passthrough(unit, desiredTarget, baseSpeedTarget, maximumSpeed)
@@ -399,6 +429,7 @@ internal object LocomotionModule {
             selfHalfWidth = selfHalfWidth,
             corridorOpenness = corridorOpenness,
             neighborCount = neighborCount,
+            config = config,
             scratch = scratch,
         )
 

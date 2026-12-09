@@ -126,7 +126,8 @@ internal fun WorldSpatialIndex.beginStepImpl(
                 dstSoa.writeGeometry(idx, shape, u.heading)
                 dstSoa.hardRadius[idx] = hard
                 dstSoa.bufferRadius[idx] = buf
-                dstSoa.hardCoreScale[idx] = u.definition.effectiveHardCoreScale
+                val strictWall = forceStrictHardHull || u.definition.strictExteriorWall
+                dstSoa.hardCoreScale[idx] = if (strictWall) 1.0 else u.definition.effectiveHardCoreScale
                 dstSoa.definitionRadius[idx] = u.definition.radius
                 dstSoa.height[idx] = u.height
                 dstSoa.flightTargetHeight[idx] = flightTargetH
@@ -134,7 +135,6 @@ internal fun WorldSpatialIndex.beginStepImpl(
                 dstSoa.moveSpeed[idx] = mv.moveSpeed
                 dstSoa.maxTurnSpeed[idx] = mv.maxTurnSpeed
                 dstSoa.layer[idx] = layerByte
-                val strictWall = u.definition.strictExteriorWall
                 val isCap = shape is MovementCollisionShape.Rectangle
                 dstSoa.flags[idx] = NavStepSoA.packFlags(
                     moving = movingNow,
@@ -278,8 +278,8 @@ internal fun WorldSpatialIndex.refreshFrozenUnitsImpl(
         dstSoa.writeGeometry(slot, shape, u.heading)
         dstSoa.hardRadius[slot] = hard
         dstSoa.bufferRadius[slot] = buf
-        dstSoa.hardCoreScale[slot] = u.definition.effectiveHardCoreScale
-        val strictWall = u.definition.strictExteriorWall
+        val strictWall = forceStrictHardHull || u.definition.strictExteriorWall
+        dstSoa.hardCoreScale[slot] = if (strictWall) 1.0 else u.definition.effectiveHardCoreScale
         val isCap = shape is MovementCollisionShape.Rectangle
         dstSoa.flags[slot] = NavStepSoA.packFlags(
             moving = movingNow,

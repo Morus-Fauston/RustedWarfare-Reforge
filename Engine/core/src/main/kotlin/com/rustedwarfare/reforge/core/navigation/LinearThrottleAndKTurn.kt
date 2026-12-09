@@ -221,8 +221,9 @@ internal object LinearThrottleAndKTurn {
         occ.spatialIndex.forEachInBoundsUnordered(layer, minX, maxX, minY, maxY) { other ->
             if (blocked) return@forEachInBoundsUnordered true
             if (!isBlockingRearUnit(occ.mover, other, occ.isKnown, occ.canDisplace)) return@forEachInBoundsUnordered false
-            val moverShape = if (useHardCore) moverDef.pairHardCoreShape(other.definition) else moverDef.movementCollision
-            val otherShape = if (useHardCore) other.definition.pairHardCoreShape(moverDef) else other.definition.movementCollision
+            val forceStrict = occ.spatialIndex.forceStrictHardHull
+            val moverShape = if (useHardCore) moverDef.pairHardCoreShape(other.definition, forceStrict) else moverDef.movementCollision
+            val otherShape = if (useHardCore) other.definition.pairHardCoreShape(moverDef, forceStrict) else other.definition.movementCollision
             val curClear = CapsuleGeometry.clearance(moverShape, from, fromHeading, otherShape, other.position, other.heading)
             val floorClear = minOf(0.0, curClear) - 1e-4
             for (s in 1..samples) {

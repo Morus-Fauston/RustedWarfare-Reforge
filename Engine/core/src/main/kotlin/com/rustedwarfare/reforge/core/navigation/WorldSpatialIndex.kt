@@ -80,6 +80,8 @@ internal class WorldSpatialIndex private constructor(
         maxBufferRadius = DoubleArray(LAYER_COUNT),
     )
 
+    internal var forceStrictHardHull: Boolean = false
+
     fun isEmpty(): Boolean = entries.isEmpty()
 
     fun frozenMaxBufferRadiusFor(layer: SpatialLayer): Double =
@@ -124,6 +126,7 @@ internal class WorldSpatialIndex private constructor(
     fun fork(forkedUnits: Map<String, MutableUnit>, recycleFrom: WorldSpatialIndex? = null): WorldSpatialIndex {
         if (recycleFrom != null && recycleFrom.cellSize == cellSize) {
             val out = recycleFrom
+            out.forceStrictHardHull = forceStrictHardHull
             out.invalidateFrozen()
             for (li in 0 until LAYER_COUNT) {
                 System.arraycopy(occBits[li], 0, out.occBits[li], 0, OCC_DIM)
@@ -237,7 +240,7 @@ internal class WorldSpatialIndex private constructor(
             entries = nextEntries,
             maxHardRadius = maxHardRadius.copyOf(),
             maxBufferRadius = maxBufferRadius.copyOf(),
-        )
+        ).also { it.forceStrictHardHull = forceStrictHardHull }
     }
 
     /** Rebuilds the live buckets from an authoritative unit collection. */

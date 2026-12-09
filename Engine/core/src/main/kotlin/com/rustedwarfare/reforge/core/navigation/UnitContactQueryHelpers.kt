@@ -51,7 +51,7 @@ internal fun UnitContact.translationContact(unit: MutableUnit, requested: Positi
                 val otherCenter = if (shiftedUnit === other) shifted.position else other.position
                 val limit = pairHardCoreSweepFraction(
                     unit, other, start.x - otherCenter.x, start.y - otherCenter.y,
-                    driftX, driftY, driftLenSq, sweepX, sweepY,
+                    driftX, driftY, driftLenSq, sweepX, sweepY, spatialIndex.forceStrictHardHull,
                 )
                 if (limit < 1.0) {
                     val current = bestSingle
@@ -73,7 +73,7 @@ internal fun UnitContact.translationContact(unit: MutableUnit, requested: Positi
         val otherCenter = shifted.position
         val limit = pairHardCoreSweepFraction(
             unit, shiftedUnit, start.x - otherCenter.x, start.y - otherCenter.y,
-            driftX, driftY, driftLenSq, sweepX, sweepY,
+            driftX, driftY, driftLenSq, sweepX, sweepY, spatialIndex.forceStrictHardHull,
         )
         if (limit < 1.0) {
             val current = bestSingle
@@ -127,7 +127,7 @@ internal fun UnitContact.translationContacts(unit: MutableUnit, requested: Posit
                 val otherCenter = if (shiftedUnit === other) shifted.position else other.position
                 val limit = pairHardCoreSweepFraction(
                     unit, other, start.x - otherCenter.x, start.y - otherCenter.y,
-                    driftX, driftY, driftLenSq, sweepX, sweepY,
+                    driftX, driftY, driftLenSq, sweepX, sweepY, spatialIndex.forceStrictHardHull,
                 )
                 if (limit < 1.0) {
                     val list = contacts ?: ArrayList<UnitContact.Contact>(4).also { contacts = it }
@@ -162,7 +162,7 @@ internal fun UnitContact.translationContacts(unit: MutableUnit, requested: Posit
         val otherCenter = shifted.position
         val limit = pairHardCoreSweepFraction(
             unit, shiftedUnit, start.x - otherCenter.x, start.y - otherCenter.y,
-            driftX, driftY, driftLenSq, sweepX, sweepY,
+            driftX, driftY, driftLenSq, sweepX, sweepY, spatialIndex.forceStrictHardHull,
         )
         if (limit < 1.0) {
             val list = contacts ?: ArrayList<UnitContact.Contact>(4).also { contacts = it }
@@ -396,11 +396,11 @@ internal fun UnitContact.canChangeHeightImpl(unit: MutableUnit, requested: Doubl
             pose.y - body.reach, pose.y + body.reach,
         ))
     }
-    return canChangeHeight(unit, requested, candidates, map, buildings)
+    return canChangeHeight(unit, requested, candidates, map, buildings, forceStrict = spatialIndex.forceStrictHardHull)
 }
 
 internal fun UnitContact.canChangeHeightImpl(unit: MutableUnit, requested: Double, units: Collection<MutableUnit>,
-                    map: MapDefinition, buildings: DynamicBuildingGrid?): Boolean {
+                    map: MapDefinition, buildings: DynamicBuildingGrid?, forceStrict: Boolean = false): Boolean {
     val current = layer(unit)
     val target = layer(unit, requested)
     if (current == target) return true
@@ -414,8 +414,8 @@ internal fun UnitContact.canChangeHeightImpl(unit: MutableUnit, requested: Doubl
         val otherLayer = layer(other) ?: continue
         if (otherLayer != target && !(crossesSurface && otherLayer == ContactLayer.SURFACE)) continue
         val offset = subtract(pose, other.position)
-        val ownPairBody = UnitContact.Body(unit.definition.pairHardCoreShape(other.definition), unit.heading)
-        val otherPairShape = other.definition.pairHardCoreShape(unit.definition)
+        val ownPairBody = UnitContact.Body(unit.definition.pairHardCoreShape(other.definition, forceStrict), unit.heading)
+        val otherPairShape = other.definition.pairHardCoreShape(unit.definition, forceStrict)
         val reach = ownPairBody.reach + boundingRadius(otherPairShape)
         if (abs(offset.x) > reach || abs(offset.y) > reach) continue
         if (ownPairBody.overlaps(UnitContact.Body(otherPairShape, other.heading), offset)) return false

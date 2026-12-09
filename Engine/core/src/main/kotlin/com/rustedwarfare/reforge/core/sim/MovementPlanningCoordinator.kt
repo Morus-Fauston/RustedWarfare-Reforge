@@ -3,6 +3,7 @@ package com.rustedwarfare.reforge.core.sim
 import com.rustedwarfare.reforge.core.content.FactoryExitProfile
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
+import com.rustedwarfare.reforge.core.content.MovementProfile
 import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.knowledge.KnowledgeException
 import com.rustedwarfare.reforge.core.knowledge.PathInformationSource
@@ -118,14 +119,15 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
                     if (other.unitId == observer.unitId || !UnitContact.shareLayer(observer, other) || !knowsRouteOccupant(observer, other)) continue
                     val peer = other.landingMember?.group === observer.landingMember?.group
                     val parkedPeer = isParkedPeer(observer, other)
-                    val copiedOther = if (!peer || parkedPeer || UnitContact.inContact(observer, other)) other.forkCopy() else null
+                    val forceStrict = context.spatialIndex.forceStrictHardHull
+                    val copiedOther = if (!peer || parkedPeer || UnitContact.inContact(observer, other, forceStrict)) other.forkCopy() else null
                     if (copiedOther != null && (!peer || parkedPeer)) {
                         segmentPeers += MovePlanningOccupant(
                             copiedOther, movePlanningPose(other),
                             idle = other.moveTarget == null, obstructsRoute = true,
                         )
                     }
-                    if (copiedOther != null && (parkedPeer || UnitContact.inContact(observer, other) ||
+                    if (copiedOther != null && (parkedPeer || UnitContact.inContact(observer, other, forceStrict) ||
                             (!peer && other.moveTarget == null))
                     ) {
                         out += MovePlanningOccupant(
@@ -410,6 +412,9 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
         )
         context.pendingEvents += Event("movement-started", unit.unitId)
     }
+
+    internal fun existingLandingSitesFor(group: GroupMoveRequest): SharedLandingSites? =
+        context.currentStepState.landingSites[group]
 
     internal fun landingSitesFor(group: GroupMoveRequest, map: MapDefinition): SharedLandingSites? {
         val pools = context.currentStepState.landingSites
@@ -1223,7 +1228,7 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
                         unit.position.y - scanR, unit.position.y + scanR,
                     ).filter {
                         it.unitId != unit.unitId && knowsRouteOccupant(unit, it) &&
-                            (it.moveTarget == null || UnitContact.inContact(unit, it))
+                            (it.moveTarget == null || UnitContact.inContact(unit, it, context.spatialIndex.forceStrictHardHull))
                     }
                 } else emptyList()
                 val occupancy = UnitContact.routeAround(unit, blockers)
@@ -1329,7 +1334,7 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
             SpatialLayer.fromContact(layer),
             unit.position.x - r, unit.position.x + r,
             unit.position.y - r, unit.position.y + r,
-        ).filter { it.unitId != unit.unitId && knowsRouteOccupant(unit, it) && UnitContact.inContact(unit, it) }
+        ).filter { it.unitId != unit.unitId && knowsRouteOccupant(unit, it) && UnitContact.inContact(unit, it, context.spatialIndex.forceStrictHardHull) }
     }
 
     private fun scheduleManeuverRepair(unit: MutableUnit, target: Position, reason: ManeuverRepair) {
@@ -1471,6 +1476,7 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
         override val simulationTime: Double get() = context.simulationTime
         override val movementContract: MovementContract get() = checkNotNull(context.currentScenario?.movementContract)
         override val trafficSeparationEnabled: Boolean get() = context.trafficSeparationEnabled
+        override val kinematicsConfig: KinematicsExperimentConfig get() = context.kinematicsConfig
         override val units: Map<String, MutableUnit> get() = context.units
         override val spatialIndex: WorldSpatialIndex get() = context.spatialIndex
         override val landingOccupancy: LandingOccupancy get() = context.currentStepState.landingOccupancy
@@ -1509,6 +1515,9 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
 
         override fun landingSitesFor(group: GroupMoveRequest, map: MapDefinition): SharedLandingSites? =
             this@MovementPlanningCoordinator.landingSitesFor(group, map)
+
+        override fun existingLandingSitesFor(group: GroupMoveRequest): SharedLandingSites? =
+            this@MovementPlanningCoordinator.existingLandingSitesFor(group)
 
         override fun preparesRouteSuccessor(unit: MutableUnit): Boolean =
             this@MovementPlanningCoordinator.preparesRouteSuccessor(unit)
@@ -1590,6 +1599,37 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
         override fun recordSeparationIntervention() {
             context.currentStepState.separationInterventions++
         }
+
+        override fun consumePreSolvedAvoidance(
+            unit: MutableUnit,
+            terrain: PlanningTerrain,
+            movement: MovementProfile,
+            desiredTarget: Position,
+            baseSpeedTarget: Double,
+            maximumSpeed: Double,
+            finalPoint: Boolean,
+            delta: Double,
+            terminalDockingWeight: Double,
+            ignoredContactUnitId: String?,
+            engagementArcCenter: Position?,
+            engagementArcRadius: Double,
+            protectedClusterKey: Any?,
+        ): LocomotionModule.SolveResult? = context.consumePreSolvedAvoidance(
+            host = this,
+            unit = unit,
+            terrain = terrain,
+            movement = movement,
+            desiredTarget = desiredTarget,
+            baseSpeedTarget = baseSpeedTarget,
+            maximumSpeed = maximumSpeed,
+            finalPoint = finalPoint,
+            delta = delta,
+            terminalDockingWeight = terminalDockingWeight,
+            ignoredContactUnitId = ignoredContactUnitId,
+            engagementArcCenter = engagementArcCenter,
+            engagementArcRadius = engagementArcRadius,
+            protectedClusterKey = protectedClusterKey,
+        )
     }
 
     internal fun updateUnit(

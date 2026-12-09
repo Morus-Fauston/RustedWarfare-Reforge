@@ -226,7 +226,21 @@ internal fun UnitMovementOrchestrator.steerDirectOrFlowUnit(
     }
     val combatArcRadius = if (visibleCombatTarget != null) host.combatWeaponRange(unit) ?: 0.0 else 0.0
     val locSolve = if (useLocomotion2d) {
-        LocomotionModule.solveGroundLocomotion(
+        host.consumePreSolvedAvoidance(
+            unit = unit,
+            terrain = terrainForAvoid,
+            movement = movement,
+            desiredTarget = avoidanceTarget,
+            baseSpeedTarget = effectiveBaseSpeed,
+            maximumSpeed = maximumSpeed,
+            finalPoint = applyFinalStopCurve,
+            delta = delta,
+            terminalDockingWeight = terminalDockingWeight,
+            ignoredContactUnitId = ignoredTargetId,
+            engagementArcCenter = visibleCombatTarget?.position,
+            engagementArcRadius = combatArcRadius,
+            protectedClusterKey = unit.landingMember?.group,
+        ) ?: LocomotionModule.solveGroundLocomotion(
             host = host,
             unit = unit,
             terrain = terrainForAvoid,

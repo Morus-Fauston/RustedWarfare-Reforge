@@ -238,7 +238,7 @@ internal fun PushResolutionContext.solveSubChain(
                     val rdy = rootEnd.y - unit.position.y
                     if (rdx * rdx + rdy * rdy >= 1e-12) {
                         val hit = UnitContact.translationContact(unit, rootEnd, translations.spatialIndex, ignoredIds = subConnected)
-                        if (hit != null && !UnitContact.isGrazingContact(unit, rootEnd, hit)) {
+                        if (hit != null && !UnitContact.isGrazingContact(unit, rootEnd, hit, translations.spatialIndex.forceStrictHardHull)) {
                             clippedShare = (hit.fraction * curTotal - rootBaseShare).coerceAtLeast(0.0)
                         }
                     }
@@ -295,7 +295,7 @@ internal fun PushResolutionContext.solveSubChain(
                         val mdy = mEnd.y - moved.position.y
                         if (mdx * mdx + mdy * mdy >= 1e-12) {
                             val hit = UnitContact.translationContact(moved, mEnd, translations.spatialIndex, ignoredIds = subConnected)
-                            if (hit != null && !UnitContact.isGrazingContact(moved, mEnd, hit)) {
+                            if (hit != null && !UnitContact.isGrazingContact(moved, mEnd, hit, translations.spatialIndex.forceStrictHardHull)) {
                                 clippedShare = mOff + mt * hit.fraction
                             }
                         }

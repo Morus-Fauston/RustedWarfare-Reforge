@@ -276,8 +276,8 @@ class UnitDefinition(
      * Effective rigid-core shape for a pairwise unit-vs-unit contact check:
      * when EITHER unit declares [strictExteriorWall], both degrade to `100%` [movementCollision].
      */
-    fun pairHardCoreShape(other: UnitDefinition): MovementCollisionShape =
-        if (strictExteriorWall || other.strictExteriorWall) movementCollision else hardCoreCollision
+    fun pairHardCoreShape(other: UnitDefinition, forceStrict: Boolean = false): MovementCollisionShape =
+        if (forceStrict || strictExteriorWall || other.strictExteriorWall) movementCollision else hardCoreCollision
     internal val locomotionStates: SubmersibleLocomotion?
         get() = amphibiousJet?.locomotion ?: submarine?.locomotion
     /** Pure data-driven submersible profile for both native markers and Phase VI-B custom submarines. */

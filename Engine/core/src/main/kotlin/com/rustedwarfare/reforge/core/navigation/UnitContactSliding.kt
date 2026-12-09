@@ -68,7 +68,7 @@ internal fun UnitContact.Translations.analyticSlidePoint(
             tMax = minOf(tMax, UnitContact.analyticTerrainFraction(unit, shape, body, wanted, map, terrain, grid, ground, unitsById))
             if (tMax > 0.0) {
                 val hit = UnitContact.translationContact(unit, wanted, spatialIndex, ignoredIds = ignoredIds)
-                if (hit != null && !UnitContact.isGrazingContact(unit, wanted, hit)) {
+                if (hit != null && !UnitContact.isGrazingContact(unit, wanted, hit, spatialIndex.forceStrictHardHull)) {
                     tMax = minOf(tMax, hit.fraction)
                 }
             }
@@ -120,8 +120,8 @@ internal fun UnitContact.Translations.capsuleGrazingTangentSlip(
     map: MapDefinition,
     ground: MapDefinition,
 ): UnitContact.Translation? {
-    val ownPairShape = unit.definition.pairHardCoreShape(other.definition)
-    val otherPairShape = other.definition.pairHardCoreShape(unit.definition)
+    val ownPairShape = unit.definition.pairHardCoreShape(other.definition, spatialIndex.forceStrictHardHull)
+    val otherPairShape = other.definition.pairHardCoreShape(unit.definition, spatialIndex.forceStrictHardHull)
     if (ownPairShape !is MovementCollisionShape.Rectangle && otherPairShape !is MovementCollisionShape.Rectangle) return null
     val remX = target.x - clipped.x
     val remY = target.y - clipped.y
@@ -170,8 +170,8 @@ internal fun UnitContact.Translations.parkedPeerTangentSlide(
     unitsById: Map<String, MutableUnit>, map: MapDefinition, ground: MapDefinition,
 ): UnitContact.Translation? {
     if (unit.moveTarget == null || other.moveTarget != null || movePending(other.unitId)) return null
-    val ownPairShape = unit.definition.pairHardCoreShape(other.definition)
-    val otherPairShape = other.definition.pairHardCoreShape(unit.definition)
+    val ownPairShape = unit.definition.pairHardCoreShape(other.definition, spatialIndex.forceStrictHardHull)
+    val otherPairShape = other.definition.pairHardCoreShape(unit.definition, spatialIndex.forceStrictHardHull)
     val bothCircles = ownPairShape is MovementCollisionShape.Circle &&
         otherPairShape is MovementCollisionShape.Circle
     val parkedPeer = unit.landingMember != null &&
@@ -252,7 +252,7 @@ internal fun UnitContact.Translations.slide(unit: MutableUnit, target: Position,
     candidates += SlideCandidate(UnitContact.offsetAlong(pushed.position, side, -stepMag), charge = chargeMass, lockstepAlongWall = false)
     candidates += SlideCandidate(UnitContact.offsetAlong(pushed.position, side, stepMag), charge = chargeMass, lockstepAlongWall = false)
     val mover = UnitContact.Body(unit.definition.movementCollision, unit.heading)
-    val moverPair = UnitContact.Body(unit.definition.pairHardCoreShape(pushed.definition), unit.heading)
+    val moverPair = UnitContact.Body(unit.definition.pairHardCoreShape(pushed.definition, spatialIndex.forceStrictHardHull), unit.heading)
     val pushedPair = member.pairBodyFor(unit)
     val unitMotion = UnitLocomotion.movement(unit).type
     val unitTerrain = if (unitMotion != MovementType.AIR) unitMotion
@@ -418,7 +418,10 @@ internal fun UnitContact.Translations.constrainedLink(
         startPositionOf(pushed),
         selfTravel,
         UnitContact.Body(pushed.definition.movementCollision, pushed.heading),
-        UnitContact.Body(pushed.definition.hardCoreCollision, pushed.heading),
+        UnitContact.Body(
+            if (spatialIndex.forceStrictHardHull) pushed.definition.movementCollision else pushed.definition.hardCoreCollision,
+            pushed.heading,
+        ),
         terrain,
         HullTerrainGrid.authoritative(map, terrain),
     )

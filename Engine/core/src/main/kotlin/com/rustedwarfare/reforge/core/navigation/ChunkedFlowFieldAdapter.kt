@@ -440,6 +440,7 @@ internal class ChunkedFlowFieldAdapter private constructor(
         stepIndex: Long,
         maxExpansions: Int,
         shadowMaxExpansions: Int = maxExpansions,
+        enableGateCongestion: Boolean = true,
     ): Int {
         if (fields.isEmpty() || maxExpansions <= 0) return 0
 
@@ -527,7 +528,7 @@ internal class ChunkedFlowFieldAdapter private constructor(
             }
         }
 
-        if (stepIndex - lastCongestionStep >= CONGESTION_REFRESH_INTERVAL) {
+        if (enableGateCongestion && stepIndex - lastCongestionStep >= CONGESTION_REFRESH_INTERVAL) {
             recordCongestionStepMutation()
             val deferredMore = if (anySubscribed) {
                 val budget = if (maxShadowRebuildsPerStep == Int.MAX_VALUE) {

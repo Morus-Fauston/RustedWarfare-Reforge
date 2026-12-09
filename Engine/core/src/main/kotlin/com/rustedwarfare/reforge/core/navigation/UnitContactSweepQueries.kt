@@ -38,9 +38,10 @@ internal fun UnitContact.pairHardCoreSweepFraction(
     driftLenSq: Double,
     sweepX: Double,
     sweepY: Double,
+    forceStrict: Boolean = false,
 ): Double {
-    val ownShape = unit.definition.pairHardCoreShape(other.definition)
-    val otherShape = other.definition.pairHardCoreShape(unit.definition)
+    val ownShape = unit.definition.pairHardCoreShape(other.definition, forceStrict)
+    val otherShape = other.definition.pairHardCoreShape(unit.definition, forceStrict)
     val ownReach = boundingRadius(ownShape)
     val otherReach = boundingRadius(otherShape)
     val reach = ownReach + otherReach
@@ -128,7 +129,7 @@ internal fun UnitContact.collectPushRayHits(
         if (other.definition.building != null || other.attachment != null) return@forEachInBoundsUnordered false
         val limit = pairHardCoreSweepFraction(
             unit, other, start.x - other.position.x, start.y - other.position.y,
-            driftX, driftY, driftLenSq, sweepX, sweepY,
+            driftX, driftY, driftLenSq, sweepX, sweepY, spatialIndex.forceStrictHardHull,
         )
         if (limit < 1.0) {
             val list = hits ?: ArrayList<PushRayHit>(4).also { hits = it }
@@ -178,7 +179,12 @@ internal fun UnitContact.analyticDiskTravelFraction(
  * True when a `fraction == 0.0` contact is a near-tangent graze against a touching neighbor,
  * where a shorter sub-ray or `clearAtDirect` can still legally separate along the tangent.
  */
-internal fun UnitContact.isGrazingContact(unit: MutableUnit, maxEnd: Position, hit: UnitContact.Contact): Boolean {
+internal fun UnitContact.isGrazingContact(
+    unit: MutableUnit,
+    maxEnd: Position,
+    hit: UnitContact.Contact,
+    forceStrict: Boolean = false,
+): Boolean {
     if (hit.fraction > 0.0) return false
     val start = unit.position
     val dx = maxEnd.x - start.x
@@ -186,8 +192,8 @@ internal fun UnitContact.isGrazingContact(unit: MutableUnit, maxEnd: Position, h
     val len = hypot(dx, dy)
     if (len <= 0.0) return false
     val other = hit.blocker
-    val ownShape = unit.definition.pairHardCoreShape(other.definition)
-    val otherShape = other.definition.pairHardCoreShape(unit.definition)
+    val ownShape = unit.definition.pairHardCoreShape(other.definition, forceStrict)
+    val otherShape = other.definition.pairHardCoreShape(unit.definition, forceStrict)
     if (ownShape is MovementCollisionShape.Circle && otherShape is MovementCollisionShape.Circle) {
         val ox = start.x - other.position.x
         val oy = start.y - other.position.y
@@ -338,7 +344,7 @@ internal fun UnitContact.anyTranslationContact(
         if (other.definition.building != null || other.attachment != null) return@forEachInBoundsUnordered false
         val limit = pairHardCoreSweepFraction(
             unit, other, start.x - other.position.x, start.y - other.position.y,
-            driftX, driftY, driftLenSq, sweepX, sweepY,
+            driftX, driftY, driftLenSq, sweepX, sweepY, spatialIndex.forceStrictHardHull,
         )
         if (limit < 1.0) {
             hit = true

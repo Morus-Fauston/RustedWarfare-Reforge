@@ -100,9 +100,10 @@ internal fun TerminalLanding.probeFlank(
         val otherR = max(1.0, other.definition.movementCollision.boundingRadius)
         val stationaryOrPinned = other.moveTarget == null || abs(other.speed) <= 0.08 * max(0.2, UnitLocomotion.movement(other).moveSpeed)
         if (!stationaryOrPinned) return@forEachInBoundsUnordered false
+        val forceStrict = host.spatialIndex.forceStrictHardHull
         val minGap = if (useHardCoreGap) {
-            unit.definition.pairHardCoreShape(other.definition).boundingRadius +
-                other.definition.pairHardCoreShape(unit.definition).boundingRadius + 0.75
+            unit.definition.pairHardCoreShape(other.definition, forceStrict).boundingRadius +
+                other.definition.pairHardCoreShape(unit.definition, forceStrict).boundingRadius + 0.75
         } else {
             hardR + otherR + 0.75
         }
@@ -294,8 +295,9 @@ internal fun TerminalLanding.canSettleAtPose(
         if (other === unit || !other.alive) continue
         if (!UnitContact.shareLayer(unit, other)) continue
         if (other.moveTarget == null) {
-            val ownCore = unit.definition.pairHardCoreShape(other.definition)
-            val otherCore = other.definition.pairHardCoreShape(unit.definition)
+            val forceStrict = host.spatialIndex.forceStrictHardHull
+            val ownCore = unit.definition.pairHardCoreShape(other.definition, forceStrict)
+            val otherCore = other.definition.pairHardCoreShape(unit.definition, forceStrict)
             val clearance = UnitContact.poseClearance(
                 ownCore, unit.position, unit.heading,
                 otherCore, other.position, other.heading,

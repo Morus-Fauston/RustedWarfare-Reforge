@@ -345,6 +345,7 @@ internal fun LocomotionModule.solveAirSoftSeparation(
     maximumSpeed: Double,
     delta: Double,
 ): LocomotionModule.Vec2? {
+    if (!host.kinematicsConfig.enableSoftSeparation) return null
     if (maximumSpeed <= LocomotionModule.EPS || delta <= 0.0) return null
     if (unit.carriedBy != null || unit.attachment != null || unit.birthRemaining > 0f) return null
     val flight = movement.flight

@@ -17,10 +17,12 @@ import com.rustedwarfare.reforge.core.sim.BodyMotion
 import com.rustedwarfare.reforge.core.sim.FlightMotion
 import com.rustedwarfare.reforge.core.sim.MechMotion
 import com.rustedwarfare.reforge.core.sim.PendingUnitAction
+import com.rustedwarfare.reforge.core.sim.KinematicsExperimentConfig
 
 import com.rustedwarfare.reforge.core.content.AttackMovementProfile
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
+import com.rustedwarfare.reforge.core.content.MovementProfile
 import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.UnitDefinition
 
@@ -41,6 +43,7 @@ internal interface UnitMovementHost {
     val simulationTime: Double
     val movementContract: MovementContract
     val trafficSeparationEnabled: Boolean
+    val kinematicsConfig: KinematicsExperimentConfig get() = KinematicsExperimentConfig.DEFAULT
     val units: Map<String, MutableUnit>
     val spatialIndex: WorldSpatialIndex
     val landingOccupancy: LandingOccupancy
@@ -65,6 +68,7 @@ internal interface UnitMovementHost {
     ): Boolean
     fun scheduleManeuverRepair(unit: MutableUnit, target: Position, reason: ManeuverRepair)
     fun landingSitesFor(group: GroupMoveRequest, map: MapDefinition): SharedLandingSites?
+    fun existingLandingSitesFor(group: GroupMoveRequest): SharedLandingSites? = null
     fun preparesRouteSuccessor(unit: MutableUnit): Boolean
     fun onMotionArrivalCompleted(unit: MutableUnit, completedMoveId: String?)
     fun requestRouteContinuation(
@@ -98,6 +102,22 @@ internal interface UnitMovementHost {
     fun limitAttachmentTranslation(unit: MutableUnit, map: MapDefinition, candidate: Position): Position
     fun synchronizeAttachmentChildren(unit: MutableUnit)
     fun recordSeparationIntervention()
+
+    fun consumePreSolvedAvoidance(
+        unit: MutableUnit,
+        terrain: PlanningTerrain,
+        movement: MovementProfile,
+        desiredTarget: Position,
+        baseSpeedTarget: Double,
+        maximumSpeed: Double,
+        finalPoint: Boolean,
+        delta: Double,
+        terminalDockingWeight: Double,
+        ignoredContactUnitId: String?,
+        engagementArcCenter: Position?,
+        engagementArcRadius: Double,
+        protectedClusterKey: Any?,
+    ): LocomotionModule.SolveResult? = null
 }
 
 /**

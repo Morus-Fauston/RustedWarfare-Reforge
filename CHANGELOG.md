@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.9.5 (2026-12-09 08:54)
+
+### 架构改进
+
+- **步初只读 SoA 多核确定性分片避碰求解器**：
+  - 新增 `DeterministicShardedAvoidanceSolver` 并接入 `SimulationContext`、`UnitMovementHost`、`UnitMovementDirectFlowSteering` 与 `MovementPlanningCoordinator`：默认 `avoidanceThreads = 1` 走零线程池单核基准路径；当配置 `avoidanceThreads > 1` 时创建有界守护线程池（上限 `MAX_SOLVER_THREADS = 32`，主线程承担首片、工作线程按 `navSlot` 升序并发求解只读 `NavStepSoA` 与线程私有 `LocomotionModule.Scratch`，同步屏障后按原单线程顺序严格消费）；
+  - 消费阶段对位姿、航向、速度、高度、接触层、地形实例、移动配置、路径目标与停靠权重执行全字段逐比特（`Double.toRawBits`）指纹核对，步内建建筑、切层或状态突变自动平滑回退主线程同步求解；预解阶段改用只读 `existingLandingSitesFor` 避免冷缓存提前物化，并在 `SimulationContext.close()` 与运行期 `configureKinematics` 切换线程数时彻底回收后台工作线程。
+- **开阔巡航区自适应 ORCA 邻域缩放快径**：
+  - 在 `LocomotionModule` 与 `LocomotionNeighbors` 新增 `isOpenWaterAdaptiveCandidate` 与对向交通守卫：当单位处于远离岸墙的开阔巡航区（净空环数达标、查询半径全连通、非终局停靠、无接触受限且巡航速度 `>= 0.55 * maxSpeed`）且确认无对向冲突（已执行对向探针结果为 `0`，或流场短前瞻下经 $O(1)$ `mightHaveOpposingMover` 证明同层无逆向移动者）时，将近邻 `Top-K` 上限自适应缩放至 `min(orcaMaxNeighbors, 8)`；双向对冲与窄域拥堵场景保持完整近邻阶数。
+- **公开正交运动学实验配置 `KinematicsExperimentConfig` 与全链路严格外廓模式**：
+  - 在 `SimulationContracts` 新增公开中性配置 `KinematicsExperimentConfig`（解耦 `enableOrca`、`orcaMaxNeighbors`、`adaptiveOpenWaterNeighbors`、`enableSoftSeparation`、`envelopeMode`、`enableFlowGateCongestion`、`avoidanceThreads` 7 项正交开关及 6 组经典基线预设）与 `EnvelopeMode`（`THREE_TIER_PROGRESSIVE` / `STRICT_HARD_HULL`）；
+  - 将 `forceStrictHardHull` 全链路透传至 `UnitDefinition.pairHardCoreShape`、`WorldSpatialIndex`、`WorldSpatialStepSnapshot`、`LocomotionNeighbors`、`UnitContact`（平移/旋转/切层/擦边/推挤链/滑动）、`MovementPlanningCoordinator`、`LinearThrottleAndKTurn` 与 `TerminalLandingProbes`，并同步接入空军软分离开关与流场窄门拥堵开关。
+
+### 技术
+
+- **测试与版本同步**：新增 `EngP027006MultiCoreSoaAndConfigTest`（5 项测试，登记至 `SimulationTest/public/suites/content-movement-knowledge.json`），覆盖 500 船 `Bench-A`/`Bench-B` 与三阵营迷雾混战 `1/2/4/8` 线程 1,000 步逐拍滚动 `SHA-256` 链逐比特一致与零线程泄漏、10 组正交配置矩阵耗时与行为对比、开阔海域双向流场对冲零误降阶、`heavyTank`/`gunBoat` 胶囊严格 `100%` 外廓旋转与对冲分离、运行期线程数切换及步内建建筑地形变更确定性，以及公开配置白名单契约；同步显示版本与版本断言至 `v0.9.5`；通过四模块 `detekt`、全量 `:core:test`（1,929 项）、`:client:test`（830 项）、`:pc:test`（262 项）及 15 场景移动确定性基准二次复跑零漂移校验。
+
+---
+
 ## v0.9.4 (2026-12-09 07:48)
 
 ### 功能与内容

@@ -133,12 +133,12 @@ internal object UnitContact {
         }
     }
 
-    fun inContact(unit: MutableUnit, other: MutableUnit): Boolean {
+    fun inContact(unit: MutableUnit, other: MutableUnit, forceStrict: Boolean = false): Boolean {
         if (unit.factoryExitPhasing || other.factoryExitPhasing) return false
         val layer = layer(unit) ?: return false
         if (layer(other) != layer) return false
-        val a = Body(unit.definition.pairHardCoreShape(other.definition), unit.heading)
-        val b = Body(other.definition.pairHardCoreShape(unit.definition), other.heading)
+        val a = Body(unit.definition.pairHardCoreShape(other.definition, forceStrict), unit.heading)
+        val b = Body(other.definition.pairHardCoreShape(unit.definition, forceStrict), other.heading)
         val roundoff = 4.0 * Math.ulp(maxOf(abs(unit.position.x), abs(unit.position.y),
             abs(other.position.x), abs(other.position.y), a.reach, b.reach))
         return a.clearance(b, subtract(unit.position, other.position)) <= roundoff
@@ -166,20 +166,20 @@ internal object UnitContact {
             unit.position.x - radius, unit.position.x + radius,
             unit.position.y - radius, unit.position.y + radius,
         )
-        return turn(unit, shape, from, requested, candidates)
+        return turn(unit, shape, from, requested, candidates, forceStrict = spatialIndex.forceStrictHardHull)
     }
 
     fun turn(unit: MutableUnit, shape: MovementCollisionShape.Rectangle, from: Double, requested: Double,
-             units: Collection<MutableUnit>): Double {
+             units: Collection<MutableUnit>, forceStrict: Boolean = false): Double {
         if (from == requested || unit.factoryExitPhasing) return requested
         val layer = layer(unit) ?: return requested
         var heading = requested
         for (other in units) {
             if (unit === other || other.factoryExitPhasing || layer(other) != layer) continue
-            val pairOwn = unit.definition.pairHardCoreShape(other.definition)
+            val pairOwn = unit.definition.pairHardCoreShape(other.definition, forceStrict)
             val ownRect = pairOwn as? MovementCollisionShape.Rectangle ?: continue
             val offset = subtract(other.position, unit.position)
-            val otherShape = other.definition.pairHardCoreShape(unit.definition)
+            val otherShape = other.definition.pairHardCoreShape(unit.definition, forceStrict)
             val reach = boundingRadius(ownRect) + boundingRadius(otherShape)
             if (abs(offset.x) > reach || abs(offset.y) > reach) continue
             val limit = when (otherShape) {
@@ -202,17 +202,19 @@ internal object UnitContact {
             unit.position.x - radius, unit.position.x + radius,
             unit.position.y - radius, unit.position.y + radius,
         )
-        return canAdvanceAgainstTurn(unit, shape, from, probe, candidates, known, movable)
+        return canAdvanceAgainstTurn(
+            unit, shape, from, probe, candidates, known, movable, forceStrict = spatialIndex.forceStrictHardHull,
+        )
     }
 
     fun canAdvanceAgainstTurn(unit: MutableUnit, shape: MovementCollisionShape.Rectangle, from: Double,
                               probe: Double, occupants: Collection<MutableUnit>, known: (MutableUnit) -> Boolean,
-                              movable: (MutableUnit) -> Boolean): Boolean {
+                              movable: (MutableUnit) -> Boolean, forceStrict: Boolean = false): Boolean {
         if (unit.factoryExitPhasing) return false
         var blockedByMovable = false
         for (other in occupants) {
             if (other === unit || other.factoryExitPhasing || !shareLayer(unit, other) || !known(other)) continue
-            if (turn(unit, shape, from, probe, listOf(other)) == probe) continue
+            if (turn(unit, shape, from, probe, listOf(other), forceStrict) == probe) continue
             if (!movable(other) || !canPushMass(unit, other)) return false
             blockedByMovable = true
         }
@@ -465,7 +467,8 @@ internal object UnitContact {
         units: Collection<MutableUnit>,
         map: MapDefinition,
         buildings: DynamicBuildingGrid?,
-    ): Boolean = canChangeHeightImpl(unit, requested, units, map, buildings)
+        forceStrict: Boolean = false,
+    ): Boolean = canChangeHeightImpl(unit, requested, units, map, buildings, forceStrict)
 
     fun boundingRadius(shape: MovementCollisionShape): Double = shape.boundingRadius
 
