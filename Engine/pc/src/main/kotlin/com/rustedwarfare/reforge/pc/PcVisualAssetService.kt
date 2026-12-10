@@ -13,10 +13,10 @@ import com.badlogic.gdx.utils.JsonValue
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
-import com.rustedwarfare.reforge.client.BundledVisualPipeline
-import com.rustedwarfare.reforge.client.PreparedVisualAssets
-import com.rustedwarfare.reforge.client.VisualAssetSelection
-import com.rustedwarfare.reforge.client.VisualAssetSource
+import com.rustedwarfare.reforge.client.assets.BundledVisualPipeline
+import com.rustedwarfare.reforge.client.assets.PreparedVisualAssets
+import com.rustedwarfare.reforge.client.assets.VisualAssetSelection
+import com.rustedwarfare.reforge.client.assets.VisualAssetSource
 import java.util.concurrent.ConcurrentHashMap
 
 /** Desktop-only preparation. Never imports original gameplay or touches the source directory. */
@@ -33,16 +33,19 @@ internal class PcVisualAssetService(private val cacheRoot: Path,
         val root = requireNotNull(selection.originalDirectory) { "SOURCE_ROOT_INVALID: original directory required" }
             .toAbsolutePath().normalize()
         val prepared = prepare(root, inputs)
-        val units = BundledVisualPipeline.buildUnitImagesFromBindings(
+        val terrain = profile.json.get("terrainOutputs").associate { it.name to prepared.outputs.getValue(it.name) }
+        val sharedEffects = com.rustedwarfare.reforge.client.render.SpecialVisualEffects.extractFromOutputs(prepared.outputs)
+        return BundledVisualPipeline.buildPreparedVisualsFromBindings(
+            selection = selection.copy(originalDirectory = root),
+            profileId = profile.id,
+            identity = profile.key + "/" + prepared.generation.fileName,
             unitBindingsNode = profile.json.get("unitBindings"),
             outputsById = prepared.outputs,
             framesByBodyId = { bodyId -> profile.recipes.getValue(bodyId).getInt("frames", 1) },
+            terrain = terrain,
+            validate = prepared::verify,
+            sharedEffects = sharedEffects,
         )
-        val terrain = profile.json.get("terrainOutputs").associate { it.name to prepared.outputs.getValue(it.name) }
-        val sharedEffects = com.rustedwarfare.reforge.client.SpecialVisualEffects.extractFromOutputs(prepared.outputs)
-        return PreparedVisualAssets(selection.copy(originalDirectory = root), profile.id,
-            profile.key + "/" + prepared.generation.fileName, units, terrain, prepared::verify,
-            sharedEffects = sharedEffects)
     }
 
     fun prepare(sourceRoot: Path): PcPreparedVisualAssets = prepare(sourceRoot, null)

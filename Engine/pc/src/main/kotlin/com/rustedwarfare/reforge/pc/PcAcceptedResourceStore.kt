@@ -15,6 +15,7 @@ import java.security.SecureRandom
 import java.util.UUID
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+import com.rustedwarfare.reforge.client.assets.*
 
 /** Supplied only after the platform's independent complete original audit, never parsed from a package. */
 internal class PcAcceptedOriginalQualification(
@@ -331,7 +332,7 @@ internal class PcAcceptedResourceStore(
         val baseThemeBytes = baseThemeFile?.let { read(it, UiThemeComposer.MAX_THEME_BYTES) }
         val baseThemePatch = baseThemeBytes?.let { UiThemePatch.read(it, baseThemeFile.toString(), requireFull = false) }
 
-        val restoredVariants = LinkedHashMap<PackVariantKey, PreparedPackVariantOverlay>()
+        val restoredVariants = LinkedHashMap<PackVariantKey, PackVariantKey.PreparedOverlay>()
         receipt.get("variants")?.asObject()?.forEach { vRow ->
             val vObj = vRow.asObject()
             val optId = vObj.getString("optionId")
@@ -346,7 +347,7 @@ internal class PcAcceptedResourceStore(
             val varThemePatch = varThemeBytes?.let { UiThemePatch.read(it, relTheme, requireFull = false) }
             val vImages = parseImagesNode(vObj.get("images"))
             val (vSounds, vEvents) = parseSoundsAndEvents(vObj.get("sounds"), vObj.get("events"), baseSoundRows)
-            restoredVariants[PackVariantKey(optId, choiceVal)] = PreparedPackVariantOverlay(
+            restoredVariants[PackVariantKey(optId, choiceVal)] = PackVariantKey.PreparedOverlay(
                 uiThemePatch = varThemePatch,
                 uiThemeRawBytes = varThemeBytes,
                 uiThemeSourceRelPath = relTheme,

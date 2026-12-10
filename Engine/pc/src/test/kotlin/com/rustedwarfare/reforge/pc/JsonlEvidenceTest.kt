@@ -15,14 +15,13 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.assertIs
 import com.rustedwarfare.reforge.core.sim.*
-import com.rustedwarfare.reforge.client.ControlledScenario
-import com.rustedwarfare.reforge.client.ClientEvidence
-import com.rustedwarfare.reforge.client.record
-import com.rustedwarfare.reforge.client.SandboxLoader
-import com.rustedwarfare.reforge.client.SandboxSession
-import com.rustedwarfare.reforge.client.SandboxInput
-import com.rustedwarfare.reforge.client.MapProjection
-import com.rustedwarfare.reforge.client.SelectionMode
+import com.rustedwarfare.reforge.client.session.ControlledScenario
+import com.rustedwarfare.reforge.client.diagnostics.ClientEvidence
+import com.rustedwarfare.reforge.client.session.SandboxLoader
+import com.rustedwarfare.reforge.client.session.SandboxSession
+import com.rustedwarfare.reforge.client.input.SandboxInput
+import com.rustedwarfare.reforge.client.render.MapProjection
+import com.rustedwarfare.reforge.client.session.SelectionMode
 import com.badlogic.gdx.Input
 
 class JsonlEvidenceTest {

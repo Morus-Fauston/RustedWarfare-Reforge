@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.navigation.*
 
 import com.rustedwarfare.reforge.core.content.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 class NautilusLandDeathTest {
     @Test fun stationary_land_death_keeps_cargo_until_the_update_after_height_crosses_ground() = checkDeath(false)

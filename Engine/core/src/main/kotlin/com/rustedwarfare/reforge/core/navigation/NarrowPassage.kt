@@ -2,9 +2,9 @@ package com.rustedwarfare.reforge.core.navigation
 
 import com.rustedwarfare.reforge.core.sim.Step
 
-import com.rustedwarfare.reforge.core.sim.ScreenPlane
-import com.rustedwarfare.reforge.core.sim.MutableUnit
-import com.rustedwarfare.reforge.core.sim.approach
+import com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
+import com.rustedwarfare.reforge.core.sim.tactics.approach
 
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import com.rustedwarfare.reforge.core.content.MovementType

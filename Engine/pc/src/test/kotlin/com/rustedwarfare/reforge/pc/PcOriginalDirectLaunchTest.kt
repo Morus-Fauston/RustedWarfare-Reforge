@@ -3,8 +3,8 @@ package com.rustedwarfare.reforge.pc
 import com.rustedwarfare.reforge.client.BootstrapScreen
 import com.rustedwarfare.reforge.client.UserSettings
 import com.rustedwarfare.reforge.client.UserSettingsStore
-import com.rustedwarfare.reforge.client.VisualAssetSettingsSession
-import com.rustedwarfare.reforge.client.VisualAssetSource
+import com.rustedwarfare.reforge.client.outgame.VisualAssetSettingsSession
+import com.rustedwarfare.reforge.client.assets.VisualAssetSource
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test

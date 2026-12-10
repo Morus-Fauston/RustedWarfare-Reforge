@@ -23,6 +23,14 @@ dependencies {
     testImplementation(kotlin("test"))
 }
 
+// White-box GL/desktop test suites live in :pc solely for LWJGL3 backend access; keep production
+// :pc/src/main strictly isolated from :client internals while allowing :pc/src/test white-box access.
+tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileTestKotlin") {
+    val clientMainClasses = project(":client").tasks.named("compileKotlin").map { it.outputs.files }
+    val clientJar = project(":client").tasks.named("jar").map { it.outputs.files }
+    friendPaths.from(clientMainClasses, clientJar)
+}
+
 application {
     mainClass.set("com.rustedwarfare.reforge.pc.WindowsLauncherKt")
     applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")

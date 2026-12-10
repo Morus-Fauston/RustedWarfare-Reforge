@@ -3,8 +3,8 @@ package com.rustedwarfare.reforge.core.navigation
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import com.rustedwarfare.reforge.core.content.MovementType
-import com.rustedwarfare.reforge.core.sim.MapBounds
-import com.rustedwarfare.reforge.core.sim.MutableUnit
+import com.rustedwarfare.reforge.core.sim.runtime.MapBounds
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 import com.rustedwarfare.reforge.core.sim.Position
 import kotlin.math.abs
 import kotlin.math.hypot

@@ -1,11 +1,10 @@
 package com.rustedwarfare.reforge.pc
 
-import com.rustedwarfare.reforge.client.ClientEvidence
-import com.rustedwarfare.reforge.client.LoadedSandbox
-import com.rustedwarfare.reforge.client.DiagnosticOutput
-import com.rustedwarfare.reforge.client.FixedDiagnosticRecord
-import com.rustedwarfare.reforge.client.JsonlDiagnosticSink
-import com.rustedwarfare.reforge.client.record
+import com.rustedwarfare.reforge.client.diagnostics.ClientEvidence
+import com.rustedwarfare.reforge.client.session.LoadedSandbox
+import com.rustedwarfare.reforge.client.diagnostics.DiagnosticWriter
+import com.rustedwarfare.reforge.client.diagnostics.FixedDiagnosticRecord
+import com.rustedwarfare.reforge.client.diagnostics.JsonlDiagnosticSink
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
 import java.nio.file.Files
 import java.nio.file.Path
@@ -210,7 +209,7 @@ class JsonlEvidence internal constructor(private val directory: Path, private va
 }
 
 /** The worker owns the output and immutable run identity, never its host or GL objects. */
-private fun diagnosticOutput(runId: String, writer: java.io.BufferedWriter): DiagnosticOutput =
+private fun diagnosticOutput(runId: String, writer: java.io.BufferedWriter): DiagnosticWriter.Output =
     JsonlDiagnosticSink.lineOutput(writer) { sequence, record ->
         mapOf(
             "format" to "p001.windows-diagnostic.v1",

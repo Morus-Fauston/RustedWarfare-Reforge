@@ -4,6 +4,8 @@ import com.rustedwarfare.reforge.core.sim.*
 import com.rustedwarfare.reforge.core.content.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.render.*
 
 class HoverProjectionTest {
     @Test fun all_normal_hover_content_formats_keep_the_qualified_native_part_layout() {

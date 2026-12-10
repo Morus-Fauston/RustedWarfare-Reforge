@@ -1,5 +1,7 @@
 package com.rustedwarfare.reforge.core.sim
 
+import com.rustedwarfare.reforge.core.sim.runtime.*
+
 /**
  * Deterministic battlefield wreck lifetime, client fade-out window, and global FIFO cap
  * (`ENG-P025-001` / `SPEC §2.1`).

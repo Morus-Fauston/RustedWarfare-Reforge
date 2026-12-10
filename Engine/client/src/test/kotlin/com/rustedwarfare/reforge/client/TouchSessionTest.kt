@@ -3,6 +3,7 @@ package com.rustedwarfare.reforge.client
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class TouchSessionTest {
     private val root = Path.of(checkNotNull(System.getProperty("p001.inputs.dir")))

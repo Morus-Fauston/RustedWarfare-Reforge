@@ -1,6 +1,6 @@
 package com.rustedwarfare.reforge.pc
 
-import com.rustedwarfare.reforge.client.ResourceId
+import com.rustedwarfare.reforge.client.assets.ResourceId
 import java.awt.image.BufferedImage
 import java.nio.file.Files
 import java.nio.file.Path

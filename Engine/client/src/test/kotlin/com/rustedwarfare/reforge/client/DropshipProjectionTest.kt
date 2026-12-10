@@ -2,6 +2,8 @@ package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.sim.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class DropshipProjectionTest {
     @Test fun an_enemy_transport_keeps_a_shadow_without_exposing_its_cargo() {

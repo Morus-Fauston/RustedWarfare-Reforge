@@ -4,6 +4,10 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class BuildingMaintenanceTest {
     @Test fun a_reclaim_card_held_before_patrol_cannot_replace_the_new_mode_on_release() {

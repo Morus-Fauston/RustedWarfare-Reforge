@@ -15,6 +15,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 /**
  * Black-box behavioral contract tests for the unified single terminal landing layer (ENG-P017-007).

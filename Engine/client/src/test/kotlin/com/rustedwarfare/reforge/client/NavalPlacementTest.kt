@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class NavalPlacementTest {
     @Test fun authorized_preview_and_real_builder_agree_on_water_dry_mixed_edge_and_enemy_occupied_sites() {

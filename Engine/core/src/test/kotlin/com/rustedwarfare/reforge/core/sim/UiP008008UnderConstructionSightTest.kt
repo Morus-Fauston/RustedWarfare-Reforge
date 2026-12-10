@@ -18,6 +18,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import com.rustedwarfare.reforge.core.sim.economy.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 /**
  * Core contract tests for `UI-P008-008`:

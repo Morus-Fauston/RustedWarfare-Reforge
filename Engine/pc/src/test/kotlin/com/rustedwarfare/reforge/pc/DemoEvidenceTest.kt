@@ -1,7 +1,6 @@
 package com.rustedwarfare.reforge.pc
 
 import com.badlogic.gdx.utils.JsonReader
-import com.rustedwarfare.reforge.client.record
 import java.nio.file.Files
 import kotlin.test.*
 

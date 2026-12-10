@@ -25,6 +25,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.hud.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 /**
  * Client headless regression gate for `ENG-TEST015-002`:

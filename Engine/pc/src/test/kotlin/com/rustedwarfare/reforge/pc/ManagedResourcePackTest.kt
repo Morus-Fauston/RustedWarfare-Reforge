@@ -3,6 +3,10 @@ package com.rustedwarfare.reforge.pc
 import com.rustedwarfare.reforge.client.*
 import java.nio.file.Files
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.render.*
 
 class ManagedResourcePackTest {
     @Test fun an_authentic_receipt_from_a_different_validation_rule_version_requires_reimport() {

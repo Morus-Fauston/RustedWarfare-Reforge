@@ -14,6 +14,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.session.*
 
 class UiP004SkirmishLobbyTest {
 
@@ -340,11 +344,11 @@ class UiP004SkirmishLobbyTest {
         assertNotNull(clientSrc, "Could not locate Engine/client Kotlin source directory")
 
         val filesToCheck = listOf(
-            "OutGameControls.kt",
-            "SkirmishLaunchConfig.kt",
-            "MatchSlotTableView.kt",
-            "MoreMatchSettingsModal.kt",
-            "SkirmishLobbyScreen.kt",
+            "outgame/OutGameControls.kt",
+            "outgame/SkirmishLaunchConfig.kt",
+            "outgame/MatchSlotTableView.kt",
+            "outgame/MoreMatchSettingsModal.kt",
+            "outgame/SkirmishLobbyScreen.kt",
         )
         val hexRegex = Regex("""#[0-9A-Fa-f]{6,8}""")
         val colorCtorRegex = Regex("""Color\s*\(\s*0x|Color\.valueOf""")

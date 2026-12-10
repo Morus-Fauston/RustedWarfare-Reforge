@@ -9,6 +9,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.sqrt
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 /**
  * External behavior contract tests for ENG-P020-002 (SPEC §4.2 / ADR-018):

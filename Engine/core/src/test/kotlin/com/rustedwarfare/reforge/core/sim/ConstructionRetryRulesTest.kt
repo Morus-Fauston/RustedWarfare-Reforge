@@ -3,6 +3,7 @@ package com.rustedwarfare.reforge.core.sim
 import com.rustedwarfare.reforge.core.navigation.*
 
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.economy.*
 
 /** Internal timing-rule evidence; these are not public delta-one clock trajectories. */
 class ConstructionRetryRulesTest {

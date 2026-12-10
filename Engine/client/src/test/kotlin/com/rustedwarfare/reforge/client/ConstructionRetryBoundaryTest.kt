@@ -6,6 +6,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ConstructionRetryBoundaryTest {
     @Test fun elapsed_one_thousand_does_not_pop_until_the_next_real_failed_payment_and_preserves_the_tail() {

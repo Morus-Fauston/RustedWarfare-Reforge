@@ -11,6 +11,7 @@ import java.nio.file.Paths
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.Tag
+import com.rustedwarfare.reforge.core.sim.benchmarks.*
 
 @Tag("heavy-bench")
 class PathfindingCorridorHeavyStressTest {

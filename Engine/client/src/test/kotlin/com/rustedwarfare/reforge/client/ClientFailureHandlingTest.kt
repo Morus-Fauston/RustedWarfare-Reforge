@@ -1,6 +1,7 @@
 package com.rustedwarfare.reforge.client
 
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
 
 class ClientFailureHandlingTest {
     @Test fun failed_diagnostic_and_cleanup_preserve_the_first_failure_and_attempt_the_entire_sequence() {

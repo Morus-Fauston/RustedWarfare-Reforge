@@ -6,6 +6,7 @@ import com.rustedwarfare.reforge.core.knowledge.KnowledgeRules
 import com.rustedwarfare.reforge.core.knowledge.PathInformationSource
 import com.rustedwarfare.reforge.core.knowledge.TerrainRetention
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 class OfflineSandboxHostTest {
     @Test fun local_camera_cues_are_ordered_once_and_never_grant_a_hidden_target() {

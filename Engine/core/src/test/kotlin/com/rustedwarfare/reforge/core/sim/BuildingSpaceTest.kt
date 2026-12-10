@@ -16,6 +16,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.test.assertSame
 import kotlin.test.assertFailsWith
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 class BuildingSpaceTest {
     private fun publicValues(view: PlayerObservation): List<Any?> = listOf(view.sampleId, view.worldId,

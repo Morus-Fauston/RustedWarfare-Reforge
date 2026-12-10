@@ -17,6 +17,10 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.core.sim.benchmarks.*
+import com.rustedwarfare.reforge.core.sim.economy.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 /**
  * Deterministic kinematics & performance contract suite for `ENG-P029-002`:

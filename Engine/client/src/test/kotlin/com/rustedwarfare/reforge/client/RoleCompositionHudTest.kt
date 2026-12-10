@@ -6,6 +6,7 @@ import com.rustedwarfare.reforge.core.content.LoadedContentPack
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class RoleCompositionHudTest {
     @Test fun selected_host_keeps_its_menu_and_disables_only_the_landed_blink_card() {

@@ -5,6 +5,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class DefenseSelectionInfoTest {
     @Test fun the_real_selection_view_keeps_hp_and_construction_separate_shows_only_owned_energy_and_preserves_worker_and_economic_information() {

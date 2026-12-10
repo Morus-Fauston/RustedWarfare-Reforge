@@ -2,6 +2,7 @@ package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.sim.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class NautilusMenuTest {
     @Test fun the_selected_mobile_producer_shows_its_effective_time_and_cargo_without_an_unload_action_or_selectable_carried_bodies() {

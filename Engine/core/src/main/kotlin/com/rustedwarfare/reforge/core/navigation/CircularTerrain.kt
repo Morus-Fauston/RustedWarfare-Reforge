@@ -1,7 +1,7 @@
 package com.rustedwarfare.reforge.core.navigation
 
 import com.rustedwarfare.reforge.core.sim.Position
-import com.rustedwarfare.reforge.core.sim.MapBounds
+import com.rustedwarfare.reforge.core.sim.runtime.MapBounds
 
 import kotlin.math.abs
 import kotlin.math.hypot

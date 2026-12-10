@@ -84,4 +84,58 @@ class ClientMonolithLineCountGuardTest {
             assertEquals("package com.rustedwarfare.reforge.client", packageLine, "$name must keep its package path")
         }
     }
+
+    @Test
+    fun `client and core sim subpackage consolidation and public exposure reduction exceed 80 percent`() {
+        val repoRoot = findRepoRoot()
+        val clientDir = repoRoot.resolve("Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client")
+        val simDir = repoRoot.resolve("Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim")
+
+        val expectedClientSubpackages = listOf(
+            "outgame", "session", "render", "overlay", "hud", "input", "assets", "audio", "diagnostics",
+        )
+        for (sub in expectedClientSubpackages) {
+            val dir = clientDir.resolve(sub)
+            assertTrue(Files.isDirectory(dir), "Expected client subpackage directory: client/$sub")
+            val count = Files.list(dir).use { s -> s.filter { it.fileName.toString().endsWith(".kt") }.count() }
+            assertTrue(count >= 4, "Expected cohesive files in client/$sub, found $count")
+        }
+
+        val expectedSimSubpackages = listOf("runtime", "combat", "economy", "tactics", "units", "benchmarks")
+        for (sub in expectedSimSubpackages) {
+            val dir = simDir.resolve(sub)
+            assertTrue(Files.isDirectory(dir), "Expected core.sim subpackage directory: core/sim/$sub")
+            val count = Files.list(dir).use { s -> s.filter { it.fileName.toString().endsWith(".kt") }.count() }
+            assertTrue(count >= 5, "Expected cohesive files in core/sim/$sub, found $count")
+        }
+
+        val topLevelDeclRe = Regex(
+            """^(?:(?:public|data|sealed|enum|value|abstract|open|inline|annotation|expect|actual|suspend|tailrec|operator|infix|external|const|lateinit)\s+)*""" +
+                """(?:(?:fun\s+)?interface\s+[A-Za-z0-9_`]+|(?:class|object|typealias)\s+[A-Za-z0-9_`]+|(?:fun|val|var)\s+(?:<[^>]+>\s+)?(?:[A-Za-z0-9_.*?,<> ]+\.)?[A-Za-z0-9_`]+)""",
+        )
+        var publicTopLevelDecls = 0
+        Files.walk(clientDir).use { stream ->
+            stream
+                .filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".kt") }
+                .forEach { file ->
+                    for (line in Files.readAllLines(file)) {
+                        if (line.isEmpty() || line[0].isWhitespace()) continue
+                        val s = line.trim()
+                        if (s.startsWith("private ") || s.startsWith("internal ") || s.startsWith("//") ||
+                            s.startsWith("/*") || s.startsWith("*") || s.startsWith("@") ||
+                            s.startsWith("package ") || s.startsWith("import ")
+                        ) continue
+                        if (topLevelDeclRe.containsMatchIn(s)) {
+                            publicTopLevelDecls++
+                        }
+                    }
+                }
+        }
+        val legacyBaselinePublicDecls = 313
+        val reductionPct = (legacyBaselinePublicDecls - publicTopLevelDecls) * 100.0 / legacyBaselinePublicDecls
+        assertTrue(
+            reductionPct > 80.0,
+            ":Engine:client top-level public declarations ($publicTopLevelDecls) must reduce baseline $legacyBaselinePublicDecls by > 80% (actual ${"%.1f".format(reductionPct)}%)",
+        )
+    }
 }

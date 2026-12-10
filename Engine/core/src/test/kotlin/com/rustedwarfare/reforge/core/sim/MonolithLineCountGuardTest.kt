@@ -5,6 +5,10 @@ import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.core.sim.combat.*
+import com.rustedwarfare.reforge.core.sim.economy.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 /**
  * Static physical line-count anti-regression guard for split core, client, and testing monolith
@@ -28,11 +32,11 @@ class MonolithLineCountGuardTest {
     fun split_monolith_families_stay_within_1000_physical_lines() {
         val repoRoot = resolveRepoRoot()
         val guardedRelativePaths = listOf(
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/CommandDispatcher.kt",
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/PlayerBlueprintCommandHandler.kt",
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MovementCommandHandoff.kt",
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/CombatSimulation.kt",
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/CombatProjectileSettlement.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/tactics/CommandDispatcher.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/economy/PlayerBlueprintCommandHandler.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/tactics/MovementCommandHandoff.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/combat/CombatSimulation.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/combat/CombatProjectileSettlement.kt",
             "SimulationTest/src/main/kotlin/com/rustedwarfare/reforge/testing/TraceComparator.kt",
             "SimulationTest/src/main/kotlin/com/rustedwarfare/reforge/testing/TraceStreamValidation.kt",
             "SimulationTest/src/main/kotlin/com/rustedwarfare/reforge/testing/TraceSampleValidators.kt",
@@ -107,7 +111,7 @@ class MonolithLineCountGuardTest {
     fun combat_projectile_settlement_preserves_narrow_runtime_access_and_hotpath_invariants() {
         val repoRoot = resolveRepoRoot()
         val file = repoRoot.resolve(
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/CombatProjectileSettlement.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/combat/CombatProjectileSettlement.kt",
         )
         val raw = Files.readString(file)
         val codeOnly = raw.replace(Regex("/\\*[\\s\\S]*?\\*/"), "").replace(Regex("//.*"), "")

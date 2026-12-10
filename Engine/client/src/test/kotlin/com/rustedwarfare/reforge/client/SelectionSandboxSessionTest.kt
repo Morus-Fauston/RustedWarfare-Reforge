@@ -5,6 +5,8 @@ import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.session.*
 
 class SelectionSandboxSessionTest {
     @Test fun one_ground_click_parks_two_selected_tanks_in_distinct_shared_slots() {

@@ -13,6 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 /**
  * Behavioral regression & anti-vortex contract tests for ENG-P017-009:

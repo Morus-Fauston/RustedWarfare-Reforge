@@ -5,6 +5,8 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ConstructedDefenseTransactionTest {
     @Test fun a_later_real_enemy_shot_overflow_rolls_back_a_constructed_shields_recharge_and_all_published_state_before_public_correction() {

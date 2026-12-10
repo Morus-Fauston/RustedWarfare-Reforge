@@ -11,6 +11,9 @@ import kotlin.test.assertTrue
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ContentPackCompositionSandboxTest {
     @Test

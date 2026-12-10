@@ -40,6 +40,12 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.w3c.dom.Element
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 /**
  * Automated Android `minSdk = 26` bytecode & source compatibility guard plus `InputControlMode.AUTO`

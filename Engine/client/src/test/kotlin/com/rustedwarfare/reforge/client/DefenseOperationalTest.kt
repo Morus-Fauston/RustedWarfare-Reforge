@@ -5,6 +5,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class DefenseOperationalTest {
     @Test fun a_really_constructed_turret_and_each_existing_upgrade_branch_fire_without_replacing_the_building_identity() {

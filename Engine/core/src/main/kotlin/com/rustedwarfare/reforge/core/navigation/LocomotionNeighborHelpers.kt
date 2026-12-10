@@ -1,7 +1,7 @@
 package com.rustedwarfare.reforge.core.navigation
 
 import com.rustedwarfare.reforge.core.sim.KinematicsExperimentConfig
-import com.rustedwarfare.reforge.core.sim.MutableUnit
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 import com.rustedwarfare.reforge.core.sim.Position
 import kotlin.math.abs
 import kotlin.math.cos

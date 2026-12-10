@@ -1,7 +1,7 @@
 package com.rustedwarfare.reforge.core.navigation
 
 import com.rustedwarfare.reforge.core.sim.Position
-import com.rustedwarfare.reforge.core.sim.MutableUnit
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 import com.rustedwarfare.reforge.core.sim.MoveArrival
 import com.rustedwarfare.reforge.core.sim.immutable
 

@@ -9,6 +9,12 @@ import com.rustedwarfare.reforge.core.knowledge.*
 import com.rustedwarfare.reforge.core.navigation.*
 import java.util.Collections
 import java.util.IdentityHashMap
+import com.rustedwarfare.reforge.core.sim.benchmarks.*
+import com.rustedwarfare.reforge.core.sim.combat.*
+import com.rustedwarfare.reforge.core.sim.economy.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
+import com.rustedwarfare.reforge.core.sim.units.*
 
 class SimulationContext internal constructor(
     internal val movePlanningBudgetPerStep: Int = MOVE_PLANNING_WORK_PER_STEP,

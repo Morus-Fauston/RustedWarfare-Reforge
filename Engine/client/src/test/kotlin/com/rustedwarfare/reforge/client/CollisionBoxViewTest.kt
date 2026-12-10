@@ -18,6 +18,9 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class CollisionBoxViewTest {
     @Test fun buffer_disappears_when_a_helicopter_leaves_its_contact_layer() {

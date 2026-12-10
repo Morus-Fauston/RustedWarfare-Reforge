@@ -3,6 +3,7 @@ package com.rustedwarfare.reforge.client
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.outgame.*
 
 class SubmarinePairedSceneTest {
     @Test fun three_format_paired_scenes_accept_only_the_same_strict_depth_boolean_as_the_formal_core_action() {

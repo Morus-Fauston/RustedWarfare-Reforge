@@ -5,6 +5,11 @@ import com.rustedwarfare.reforge.core.navigation.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.combat.*
+import com.rustedwarfare.reforge.core.sim.economy.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
+import com.rustedwarfare.reforge.core.sim.units.*
 
 class EngP019002OpenRulesAndSoundTest {
     private fun simSourceDir(): Path {
@@ -33,16 +38,16 @@ class EngP019002OpenRulesAndSoundTest {
             "OrdinaryUpgradeContent.baseTypeId", "OrdinaryUpgradeContent.constructionBaseTypeId",
         )
         val guardedFiles = listOf(
-            "MaintenanceRules.kt",
-            "UpgradeRules.kt",
-            "OrdinaryUpgrades.kt",
-            "BuildingWork.kt",
-            "Transport.kt",
-            "FactoryExit.kt",
-            "CombatTargetQuery.kt",
-            "CandidateStep.kt",
-            "ScenarioValidation.kt",
-            "CombatSimulation.kt",
+            "economy/MaintenanceRules.kt",
+            "economy/UpgradeRules.kt",
+            "economy/OrdinaryUpgrades.kt",
+            "economy/BuildingWork.kt",
+            "units/Transport.kt",
+            "tactics/FactoryExit.kt",
+            "combat/CombatTargetQuery.kt",
+            "runtime/CandidateStep.kt",
+            "runtime/ScenarioValidation.kt",
+            "combat/CombatSimulation.kt",
         )
         for (fileName in guardedFiles) {
             val source = Files.readString(simDir.resolve(fileName))

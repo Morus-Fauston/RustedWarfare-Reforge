@@ -131,7 +131,13 @@ class NavigationModuleArchitectureGuardTest {
     fun motion_controllers_contain_zero_runtime_unit_id_whitelists() {
         val coreRoot = resolveCoreModuleRoot()
         val simDir = coreRoot.resolve("src/main/kotlin/com/rustedwarfare/reforge/core/sim")
-        val pureMotionFiles = listOf("WaterBody.kt", "NautilusMotion.kt", "BodyMotion.kt", "HoverMotion.kt", "FlightMotion.kt")
+        val pureMotionFiles = listOf(
+            "runtime/WaterBody.kt",
+            "units/NautilusMotion.kt",
+            "units/BodyMotion.kt",
+            "units/HoverMotion.kt",
+            "units/FlightMotion.kt",
+        )
         val forbiddenUnitIdLiterals = listOf(
             "\"heavyBattleship\"",
             "\"nautilusSubmarineLand\"",
@@ -152,7 +158,7 @@ class NavigationModuleArchitectureGuardTest {
         }
         // Runtime paths of SubmarineMotion & AmphibiousJetMotion (outside native marker qualification supports(...))
         // must also remain 100% free of unit-ID literals.
-        for (name in listOf("SubmarineMotion.kt", "AmphibiousJetMotion.kt")) {
+        for (name in listOf("units/SubmarineMotion.kt", "units/AmphibiousJetMotion.kt")) {
             val file = simDir.resolve(name)
             assertTrue(Files.isRegularFile(file), "Expected $name in core/sim")
             val codeOnly = stripComments(Files.readString(file))

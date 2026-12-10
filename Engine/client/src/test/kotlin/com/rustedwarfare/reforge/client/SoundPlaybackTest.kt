@@ -6,6 +6,11 @@ import com.rustedwarfare.reforge.core.content.ContentResult
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class SoundPlaybackTest {
     @Test fun actual_portrait_map_viewports_enter_tick_and_play_without_clamping_the_world_half_width() {

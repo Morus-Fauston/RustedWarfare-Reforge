@@ -3,17 +3,17 @@ package com.rustedwarfare.reforge.android
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration
 import com.rustedwarfare.reforge.client.BootstrapScreen
 import com.rustedwarfare.reforge.client.BuiltInUiThemeId
-import com.rustedwarfare.reforge.client.ClientEvidence
-import com.rustedwarfare.reforge.client.DefaultBaseContentPack
-import com.rustedwarfare.reforge.client.OutGameRoute
-import com.rustedwarfare.reforge.client.PlaybackSound
-import com.rustedwarfare.reforge.client.PlaybackSoundFactory
-import com.rustedwarfare.reforge.client.ResourceId
-import com.rustedwarfare.reforge.client.SkirmishMapSelectionState
-import com.rustedwarfare.reforge.client.TilesetAtlasResolver
+import com.rustedwarfare.reforge.client.diagnostics.ClientEvidence
+import com.rustedwarfare.reforge.client.assets.DefaultBaseContentPack
+import com.rustedwarfare.reforge.client.outgame.OutGameRoute
+import com.rustedwarfare.reforge.client.audio.PlaybackSound
+import com.rustedwarfare.reforge.client.audio.PlaybackSoundFactory
+import com.rustedwarfare.reforge.client.assets.ResourceId
+import com.rustedwarfare.reforge.client.outgame.SkirmishMapSelectionState
+import com.rustedwarfare.reforge.client.assets.TilesetAtlasResolver
 import com.rustedwarfare.reforge.client.UserSettings
-import com.rustedwarfare.reforge.client.ControlledScenario
-import com.rustedwarfare.reforge.client.SandboxSession
+import com.rustedwarfare.reforge.client.session.ControlledScenario
+import com.rustedwarfare.reforge.client.session.SandboxSession
 import com.rustedwarfare.reforge.core.content.ContentLoader
 import com.rustedwarfare.reforge.core.content.ContentResult
 import java.io.ByteArrayInputStream
@@ -270,25 +270,25 @@ class AndroidLauncherProductionConfigTest {
             val store = com.rustedwarfare.reforge.client.UserSettingsStore(tempRoot.resolve("settings.json"))
             val defaultSettings = AndroidVisualAssetSettings(store, tempRoot.resolve("cache-default"), null)
             assertEquals(
-                listOf(com.rustedwarfare.reforge.client.VisualAssetSource.PLACEHOLDER.resourcePackId),
+                listOf(com.rustedwarfare.reforge.client.assets.VisualAssetSource.PLACEHOLDER.resourcePackId),
                 defaultSettings.availableResourcePacks.map { it.id.value },
             )
-            assertEquals(com.rustedwarfare.reforge.client.VisualAssetSource.PLACEHOLDER, defaultSettings.initialSelection.source)
+            assertEquals(com.rustedwarfare.reforge.client.assets.VisualAssetSource.PLACEHOLDER, defaultSettings.initialSelection.source)
 
             val envDir = System.getenv("TEST_PRIVATE_ORIGINAL_VISUALS_DIR")?.takeIf { it.isNotBlank() }?.let(Path::of)
             if (envDir != null && Files.isRegularFile(envDir.resolve("manifest.json"))) {
                 val origSettings = AndroidVisualAssetSettings(store, tempRoot.resolve("cache-orig"), envDir)
                 assertTrue(
-                    origSettings.availableResourcePacks.any { it.id.value == com.rustedwarfare.reforge.client.VisualAssetSource.ORIGINAL.resourcePackId },
+                    origSettings.availableResourcePacks.any { it.id.value == com.rustedwarfare.reforge.client.assets.VisualAssetSource.ORIGINAL.resourcePackId },
                 )
-                assertEquals(com.rustedwarfare.reforge.client.VisualAssetSource.ORIGINAL, origSettings.initialSelection.source)
+                assertEquals(com.rustedwarfare.reforge.client.assets.VisualAssetSource.ORIGINAL, origSettings.initialSelection.source)
                 val prepared = origSettings.prepare(origSettings.initialSelection)
                 assertTrue(prepared.profileId.startsWith("rw.pc."), "Expected PC mapped original profileId, got ${prepared.profileId}")
                 val resolved = prepared.resolvedImages
                 assertNotNull(resolved)
                 assertTrue(
-                    resolved!!.providers.values.count { it == com.rustedwarfare.reforge.client.VisualAssetSource.ORIGINAL.resourcePackId } >= 100,
-                    "Expected >=100 original resource providers, got ${resolved.providers.values.count { it == com.rustedwarfare.reforge.client.VisualAssetSource.ORIGINAL.resourcePackId }}",
+                    resolved!!.providers.values.count { it == com.rustedwarfare.reforge.client.assets.VisualAssetSource.ORIGINAL.resourcePackId } >= 100,
+                    "Expected >=100 original resource providers, got ${resolved.providers.values.count { it == com.rustedwarfare.reforge.client.assets.VisualAssetSource.ORIGINAL.resourcePackId }}",
                 )
             }
         } finally {

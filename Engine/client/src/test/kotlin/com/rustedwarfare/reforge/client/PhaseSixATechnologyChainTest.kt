@@ -4,6 +4,8 @@ import com.rustedwarfare.reforge.core.sim.ActionResult
 import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.UnitObservation
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.session.*
 
 class PhaseSixATechnologyChainTest {
     @Test fun the_default_technology_chain_uses_ordinary_construction_upgrades_and_production() {

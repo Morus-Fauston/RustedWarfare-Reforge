@@ -5,6 +5,9 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import java.nio.file.Files
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class HoverProductionSandboxTest {
     @Test fun choosing_another_unit_in_hover_content_preserves_that_start_choice() {

@@ -6,6 +6,8 @@ import com.rustedwarfare.reforge.core.content.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.economy.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 class BuildingWorkTest {
     @Test fun host_preserves_the_first_active_preparation_decay_before_the_complete_work_period() {

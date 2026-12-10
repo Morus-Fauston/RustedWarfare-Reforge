@@ -5,6 +5,7 @@ import com.rustedwarfare.reforge.core.navigation.*
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 /**
  * Contract test suite for ENG-P017-010 (Cohort Escort Coordinator & Explicit Alt Cohort Move):

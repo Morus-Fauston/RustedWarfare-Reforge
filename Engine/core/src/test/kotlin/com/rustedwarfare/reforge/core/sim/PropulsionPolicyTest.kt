@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.navigation.*
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 class PropulsionPolicyTest {
     @Test

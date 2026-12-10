@@ -3,6 +3,8 @@ package com.rustedwarfare.reforge.client
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.session.*
 
 class TestScenarioLaunchTest {
     private val fixtures: Path get() = Path.of(checkNotNull(System.getProperty("public.fixtures.dir")))

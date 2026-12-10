@@ -19,6 +19,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.outgame.*
 
 class UiP004PackOptionsAndRealMapsTest {
 

@@ -13,6 +13,11 @@ import com.rustedwarfare.reforge.core.navigation.UnitLocomotion
 import java.util.Collections
 import java.util.IdentityHashMap
 import kotlin.math.hypot
+import com.rustedwarfare.reforge.core.sim.combat.*
+import com.rustedwarfare.reforge.core.sim.economy.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
+import com.rustedwarfare.reforge.core.sim.units.*
 
 /**
  * Hypothesized unit or building specification that an imperfect-information search algorithm

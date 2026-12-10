@@ -1,7 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
 import java.nio.file.Files
-import com.rustedwarfare.reforge.client.SandboxSession
+import com.rustedwarfare.reforge.client.session.SandboxSession
 import com.rustedwarfare.reforge.core.sim.ActionResult
 import com.rustedwarfare.reforge.core.sim.Position
 import kotlin.test.Test
@@ -10,7 +10,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.assertFalse
-import com.rustedwarfare.reforge.client.VisualAssetSource
+import com.rustedwarfare.reforge.client.assets.VisualAssetSource
 import kotlin.test.assertIs
 
 class WindowsLaunchOptionsTest {
@@ -40,7 +40,7 @@ class WindowsLaunchOptionsTest {
         assertEquals("RustedWarfare-Reforge | Phase VI A sandbox", options.title)
         val seed = root.resolve("SimulationTest/public/scenarios/phase-six-a-json.json")
         assertEquals(seed, options.testScenarioSeed)
-        val menu = com.rustedwarfare.reforge.client.TestScenarioMenu()
+        val menu = com.rustedwarfare.reforge.client.outgame.TestScenarioMenu()
         menu.choose(seed)
         assertTrue(menu.canStart)
         val choice = requireNotNull(menu.choice)
@@ -77,7 +77,7 @@ class WindowsLaunchOptionsTest {
     @Test fun a_paired_default_can_reopen_with_a_fresh_wallet_and_keeps_its_files() {
         val repository = java.nio.file.Path.of(checkNotNull(System.getProperty("public.fixtures.dir"))).parent.parent.parent
         val options = WindowsLaunchOptions.parse(arrayOf("--development", "true"), repository)
-        val menu = com.rustedwarfare.reforge.client.TestScenarioMenu()
+        val menu = com.rustedwarfare.reforge.client.outgame.TestScenarioMenu()
         menu.choose(requireNotNull(options.testScenarioSeed))
         val choice = requireNotNull(menu.choice)
         SandboxSession(choice.scenario).use { session ->
@@ -155,11 +155,11 @@ class WindowsLaunchOptionsTest {
         val repository = Files.createTempDirectory("lang-theme-cli-")
         try {
             val parsed = WindowsLaunchOptions.parse(arrayOf("--lang", "en", "--theme", "bone"), repository)
-            assertEquals(com.rustedwarfare.reforge.client.UiLanguage.EN, parsed.cliLanguage)
+            assertEquals(com.rustedwarfare.reforge.client.assets.UiLanguage.EN, parsed.cliLanguage)
             assertEquals(com.rustedwarfare.reforge.client.BuiltInUiThemeId.BONE, parsed.cliThemeId)
 
             val white = WindowsLaunchOptions.parse(arrayOf("--lang", "zh", "--theme", "white"), repository)
-            assertEquals(com.rustedwarfare.reforge.client.UiLanguage.ZH, white.cliLanguage)
+            assertEquals(com.rustedwarfare.reforge.client.assets.UiLanguage.ZH, white.cliLanguage)
             assertEquals(com.rustedwarfare.reforge.client.BuiltInUiThemeId.WHITE, white.cliThemeId)
 
             for (bad in listOf(

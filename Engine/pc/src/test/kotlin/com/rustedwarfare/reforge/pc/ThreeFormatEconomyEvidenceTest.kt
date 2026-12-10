@@ -1,8 +1,8 @@
 package com.rustedwarfare.reforge.pc
 
 import com.badlogic.gdx.utils.JsonReader
-import com.rustedwarfare.reforge.client.LoadedSandbox
-import com.rustedwarfare.reforge.client.SandboxLoader
+import com.rustedwarfare.reforge.client.session.LoadedSandbox
+import com.rustedwarfare.reforge.client.session.SandboxLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest

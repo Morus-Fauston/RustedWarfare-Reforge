@@ -7,6 +7,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class OfflineCameraControllerTest {
     @Test fun the_selected_scene_activates_its_first_cue_at_the_authored_host_step() {

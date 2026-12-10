@@ -9,6 +9,9 @@ import com.badlogic.gdx.utils.JsonReader
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.outgame.*
 
 class PcOriginalImageExtractionTest {
     companion object {

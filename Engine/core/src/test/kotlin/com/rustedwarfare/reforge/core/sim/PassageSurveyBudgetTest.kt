@@ -8,6 +8,7 @@ import com.rustedwarfare.reforge.core.navigation.PathSearchReason
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 class PassageSurveyBudgetTest {
     @Test fun switching_knowledge_releases_the_terrain_of_an_unfinished_survey() {

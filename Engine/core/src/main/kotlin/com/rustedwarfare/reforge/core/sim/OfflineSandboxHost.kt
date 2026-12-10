@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.navigation.*
 
 import java.util.Collections
 import java.security.MessageDigest
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 data class SandboxCommandRequest(val sequence: Long, val world: WorldHandle, val generation: Long, val text: String,
     val batch: SandboxCommand.SpawnBatch? = null, val projectiles: SandboxCommand.ProjectileBatch? = null) {

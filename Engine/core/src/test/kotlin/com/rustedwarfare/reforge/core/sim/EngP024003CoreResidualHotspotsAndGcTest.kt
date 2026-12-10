@@ -28,6 +28,9 @@ import kotlin.test.assertNotSame
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import com.rustedwarfare.reforge.core.sim.combat.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 class EngP024003CoreResidualHotspotsAndGcTest {
 
@@ -168,7 +171,7 @@ class EngP024003CoreResidualHotspotsAndGcTest {
     @Test
     fun `Top 2 CombatSimulation and TacticalTaskDriver have zero queryAllLayersCenterBox calls and patrol query matches brute force`() {
         val simDir = locateCoreSimSourceDir()
-        for (fileName in listOf("CombatSimulation.kt", "TacticalTaskDriver.kt")) {
+        for (fileName in listOf("combat/CombatSimulation.kt", "tactics/TacticalTaskDriver.kt")) {
             val content = Files.readString(simDir.resolve(fileName))
             assertFalse(
                 content.contains("queryAllLayersCenterBox("),

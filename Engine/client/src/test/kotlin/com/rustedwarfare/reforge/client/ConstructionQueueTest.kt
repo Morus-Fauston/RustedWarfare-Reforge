@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ConstructionQueueTest {
     @Test fun a_full_queue_keeps_twenty_nine_active_items_and_reports_no_new_item_only_to_its_owner() {

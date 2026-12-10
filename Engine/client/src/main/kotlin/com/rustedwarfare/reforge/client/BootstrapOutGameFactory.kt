@@ -3,6 +3,8 @@ package com.rustedwarfare.reforge.client
 import com.badlogic.gdx.Gdx
 import java.nio.file.Files
 import java.nio.file.Paths
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.outgame.*
 
 /**
  * Out-of-game screen/panel construction, map picker opening, and lobby status/selection helpers

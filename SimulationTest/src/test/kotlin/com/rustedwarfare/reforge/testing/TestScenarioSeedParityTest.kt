@@ -1,6 +1,6 @@
 package com.rustedwarfare.reforge.testing
 
-import com.rustedwarfare.reforge.client.TestScenarioChoice
+import com.rustedwarfare.reforge.client.outgame.TestScenarioChoice
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*

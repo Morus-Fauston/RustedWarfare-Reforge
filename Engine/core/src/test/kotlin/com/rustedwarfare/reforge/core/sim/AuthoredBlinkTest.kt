@@ -8,6 +8,9 @@ import java.nio.file.Path
 import org.hjson.JsonValue
 import org.junit.jupiter.api.io.TempDir
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.economy.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 class AuthoredBlinkTest {
     @TempDir lateinit var temporary: Path

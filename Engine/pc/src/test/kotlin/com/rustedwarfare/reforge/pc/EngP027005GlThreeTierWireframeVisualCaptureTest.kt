@@ -9,8 +9,8 @@ import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.graphics.Pixmap
 import com.badlogic.gdx.graphics.PixmapIO
 import com.rustedwarfare.reforge.client.*
-import com.rustedwarfare.reforge.core.sim.PathfindingCorridor
-import com.rustedwarfare.reforge.core.sim.UnitExhibitionGallery
+import com.rustedwarfare.reforge.core.sim.benchmarks.PathfindingCorridor
+import com.rustedwarfare.reforge.core.sim.benchmarks.UnitExhibitionGallery
 import org.junit.jupiter.api.Tag
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -20,6 +20,10 @@ import java.util.zip.Deflater
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.session.*
 
 /**
  * Real-OpenGL visual gate for `ENG-P027-005` (`GOV-09 §2.3` mandatory independent visual review):

@@ -1,7 +1,7 @@
 package com.rustedwarfare.reforge.core.content
 
 import com.rustedwarfare.reforge.core.sim.Position
-import com.rustedwarfare.reforge.core.sim.ScreenPlane
+import com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane
 import java.nio.file.Path
 import java.util.Collections
 import kotlin.math.hypot

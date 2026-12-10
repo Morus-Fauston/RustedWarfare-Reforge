@@ -14,6 +14,7 @@ import kotlin.math.hypot
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.core.sim.benchmarks.*
 
 class ExhibitionAndBayStressContractTest {
     private fun loadPhaseSevenPack(): Map<String, UnitDefinition> {

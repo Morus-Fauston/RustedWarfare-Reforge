@@ -6,6 +6,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.hud.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class UiFoundationScaleTokensAndStringsTest {
     private fun assertColorRgba(expectedRgb: Int, expectedAlpha: Float, actual: Color, label: String) {

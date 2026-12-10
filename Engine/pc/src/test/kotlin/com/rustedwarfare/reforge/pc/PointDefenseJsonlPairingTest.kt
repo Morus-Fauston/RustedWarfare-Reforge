@@ -8,6 +8,8 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.session.*
 
 class PointDefenseJsonlPairingTest {
     @Test fun actual_jsonl_preserves_full_hidden_defense_pairing_in_both_knowledge_modes() {

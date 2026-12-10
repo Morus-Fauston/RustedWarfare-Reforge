@@ -238,7 +238,7 @@ class EngP025008NavigationHotspotEquivalenceTest {
             val dy = wp.y - prev.y
             val dist = kotlin.math.hypot(dx, dy)
             if (dist > 1e-6) {
-                val heading = com.rustedwarfare.reforge.core.sim.ScreenPlane.desired(prev, wp)
+                val heading = com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane.desired(prev, wp)
                 assertTrue(
                     RectangularTerrain(shape, heading).canReach(grid, prev, wp),
                     "Path leg $prev -> $wp at heading $heading must clear terrain",

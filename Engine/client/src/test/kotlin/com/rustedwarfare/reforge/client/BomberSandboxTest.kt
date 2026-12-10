@@ -7,6 +7,9 @@ import com.rustedwarfare.reforge.core.sim.ActionResult
 import com.rustedwarfare.reforge.core.sim.Position
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class BomberSandboxTest {
     @Test fun normal_construction_and_upgrade_expose_only_the_paid_t2_bomber() {

@@ -7,6 +7,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import org.junit.jupiter.api.io.TempDir
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 class AaBeamBehaviorAndCombatTest {
     // Merged from AaBeamAdmissionTest

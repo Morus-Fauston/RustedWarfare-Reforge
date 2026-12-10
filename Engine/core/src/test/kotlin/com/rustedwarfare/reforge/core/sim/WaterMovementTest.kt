@@ -11,6 +11,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.test.assertNull
 import kotlin.test.assertNotNull
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 class WaterMovementTest {
     @Test

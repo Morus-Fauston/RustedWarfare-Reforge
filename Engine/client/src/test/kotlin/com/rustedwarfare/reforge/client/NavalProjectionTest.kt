@@ -3,6 +3,8 @@ package com.rustedwarfare.reforge.client
 import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.sim.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class NavalProjectionTest {
     @Test fun real_session_death_and_the_first_sink_step_project_the_dead_water_body_at_two_scales() {

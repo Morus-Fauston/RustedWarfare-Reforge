@@ -2,14 +2,14 @@ package com.rustedwarfare.reforge.pc
 
 import com.rustedwarfare.reforge.client.BootstrapScreen
 import com.rustedwarfare.reforge.client.BuiltInUiThemeId
-import com.rustedwarfare.reforge.client.OutGameMapCatalog
-import com.rustedwarfare.reforge.client.ResourceId
-import com.rustedwarfare.reforge.client.ResourcePackSelection
-import com.rustedwarfare.reforge.client.SandboxLoader
-import com.rustedwarfare.reforge.client.SandboxSession
-import com.rustedwarfare.reforge.client.UiTheme
+import com.rustedwarfare.reforge.client.outgame.OutGameMapCatalog
+import com.rustedwarfare.reforge.client.assets.ResourceId
+import com.rustedwarfare.reforge.client.assets.ResourcePackSelection
+import com.rustedwarfare.reforge.client.session.SandboxLoader
+import com.rustedwarfare.reforge.client.session.SandboxSession
+import com.rustedwarfare.reforge.client.assets.UiTheme
 import com.rustedwarfare.reforge.client.UserSettingsStore
-import com.rustedwarfare.reforge.client.VisualAssetSettingsSession
+import com.rustedwarfare.reforge.client.outgame.VisualAssetSettingsSession
 import java.awt.image.BufferedImage
 import java.nio.file.Files
 import java.nio.file.Path

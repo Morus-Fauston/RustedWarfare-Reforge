@@ -6,6 +6,8 @@ import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class LoadingAndProjectionTest {
     @Test fun desktop_click_on_a_tile_boundary_round_trips_through_the_battlefield_viewport() {

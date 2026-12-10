@@ -5,6 +5,10 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
 import com.badlogic.gdx.Input
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 internal object RepairBaySandboxScene {
     fun load(format: String = "json"): LoadedSandbox {

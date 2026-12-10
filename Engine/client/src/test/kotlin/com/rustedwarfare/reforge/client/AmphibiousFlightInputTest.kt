@@ -3,6 +3,7 @@ package com.rustedwarfare.reforge.client
 import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.rustedwarfare.reforge.core.sim.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class AmphibiousFlightInputTest {
     @Test fun available_intent_requires_its_own_press_and_release_and_disabled_or_stale_presses_do_nothing() {

@@ -1,12 +1,14 @@
 package com.rustedwarfare.reforge.client
 
-import com.rustedwarfare.reforge.client.ControlledScenario
+import com.rustedwarfare.reforge.client.session.ControlledScenario
 import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.knowledge.*
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.session.*
 
 class MissileEvidencePairTest {
     @Test fun hidden_missile_retarget_geometry_never_changes_the_complete_local_player_evidence() {

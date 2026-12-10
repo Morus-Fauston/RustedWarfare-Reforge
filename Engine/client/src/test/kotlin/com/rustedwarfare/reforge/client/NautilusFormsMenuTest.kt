@@ -2,6 +2,7 @@ package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.sim.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class NautilusFormsMenuTest {
     @Test fun surface_and_dive_cards_describe_the_real_motion_lock_and_surface_exposes_ordinary_unload() {

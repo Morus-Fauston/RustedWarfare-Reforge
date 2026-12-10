@@ -2,6 +2,7 @@ package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.sim.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class AmphibiousFlightMenuTest {
     @Test fun menu_uses_current_water_eligibility_and_preserves_the_order_while_fly_or_dive_only_changes_intent() {

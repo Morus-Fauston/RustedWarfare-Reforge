@@ -21,6 +21,12 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.overlay.*
+import com.rustedwarfare.reforge.client.session.*
 
 /**
  * True-OpenGL 5-state visual verification capture for `UI-P008-006` (`v0.8.59`):

@@ -5,6 +5,7 @@ import com.rustedwarfare.reforge.core.navigation.*
 import com.rustedwarfare.reforge.core.content.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 class MechEngineerWorkTest {
     @Test fun automatic_range_release_preserves_the_queued_manual_successor() {

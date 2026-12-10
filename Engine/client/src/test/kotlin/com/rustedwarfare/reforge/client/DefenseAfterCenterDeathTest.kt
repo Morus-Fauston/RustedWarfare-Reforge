@@ -5,6 +5,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class DefenseAfterCenterDeathTest {
     @Test fun real_center_defense_and_death_leave_surviving_income_factory_and_builder_able_to_produce_and_construct_both_defenses() {

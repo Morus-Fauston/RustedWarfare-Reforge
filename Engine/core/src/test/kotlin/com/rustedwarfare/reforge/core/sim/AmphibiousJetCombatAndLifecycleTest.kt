@@ -4,6 +4,8 @@ import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.knowledge.*
 import com.rustedwarfare.reforge.core.navigation.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.combat.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 class AmphibiousJetCombatAndLifecycleTest {
     // Merged from AmphibiousJetDamageTest

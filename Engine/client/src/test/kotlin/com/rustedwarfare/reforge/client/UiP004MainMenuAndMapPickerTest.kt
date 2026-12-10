@@ -13,6 +13,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.outgame.*
 
 class UiP004MainMenuAndMapPickerTest {
 
@@ -280,13 +282,13 @@ class UiP004MainMenuAndMapPickerTest {
     @Test
     fun uiP004OutGameNewSourcesContainZeroHardcodedHexColorLiteralsAndZeroStaticDefaultCoupling() {
         val candidates = listOf(
-            "OutGameChrome.kt",
-            "RwreLogoDrawable.kt",
-            "DynamicMapBackdrop.kt",
-            "MainMenuScreen.kt",
-            "MapPickerScreen.kt",
-            "ResourcePackOptions.kt",
-            "ResourcePackOptionsModal.kt",
+            "outgame/OutGameChrome.kt",
+            "outgame/RwreLogoDrawable.kt",
+            "outgame/DynamicMapBackdrop.kt",
+            "outgame/MainMenuScreen.kt",
+            "outgame/MapPickerScreen.kt",
+            "assets/ResourcePackOptions.kt",
+            "outgame/ResourcePackOptionsModal.kt",
         )
         val srcDir = listOf(
             Paths.get("src/main/kotlin/com/rustedwarfare/reforge/client"),

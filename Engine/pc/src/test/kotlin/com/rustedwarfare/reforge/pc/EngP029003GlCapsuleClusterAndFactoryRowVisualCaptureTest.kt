@@ -23,7 +23,7 @@ import com.rustedwarfare.reforge.core.sim.MatchRulesContract
 import com.rustedwarfare.reforge.core.sim.MatchWinMode
 import com.rustedwarfare.reforge.core.sim.MoveAction
 import com.rustedwarfare.reforge.core.sim.MovementContract
-import com.rustedwarfare.reforge.core.sim.PathfindingCorridor
+import com.rustedwarfare.reforge.core.sim.benchmarks.PathfindingCorridor
 import com.rustedwarfare.reforge.core.sim.Player
 import com.rustedwarfare.reforge.core.sim.PlayerControl
 import com.rustedwarfare.reforge.core.sim.Position
@@ -49,6 +49,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.session.*
 
 /**
  * Real-OpenGL visual verification suite for `ENG-P029-003` (`GOV-09 §2.3` mandatory independent visual review).

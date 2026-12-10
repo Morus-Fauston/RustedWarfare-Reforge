@@ -1,3 +1,15 @@
+v0.9.23 (2026-12-10 21:00)
+  变更: 完成 core.sim 六子包与 :Engine:client 九子包纯结构归拢及 public 暴露面收敛（零业务逻辑变动）
+  - core.sim 保留 23 份根包对外契约门面（SimulationContext、Scenario、Commands、ObservationModel、FogSafeSearchFork、MassNavBeachLandingBenchmark、ScenarioCatalog 等），将 88 份内部生产文件归拢至 runtime、combat、economy、tactics、units、benchmarks 六个内聚子包，保持 :Engine:research 零契约破坏
+  - :Engine:client 保留 15 份根包窄宿主门面（含 ReforgeVersion、CollisionBoxView、BootstrapScreen、UserSettingsStore），将 174 份内部生产文件归拢至 outgame、session、render、overlay、hud、input、assets、audio、diagnostics 九个内聚子包
+  - 将 276 处客户端内部 Actor、渲染管线、Shader 与输入路由器收紧为 internal 并嵌套归拢附属值对象，使 :Engine:client 顶层 public 声明由 313 降至 59（削减 81.2%），生产宿主严格隔离于窄公开门面、仅在 :pc/:android 单元测试编译挂载 friendPaths
+  技术: 保持既有测试零 FQCN 破坏、新增子包与暴露面守卫并同步版本至 v0.9.23
+  - 全仓既有 *Test.kt 保持原 package 声明与全限定类名 0 变动，公开套件全量 FQCN 100% 可发现并补登 TacticalRangeAndGhostZeroAllocTest 至平台基础套件
+  - 新增 ClientMonolithLineCountGuardTest 子包拓扑与 > 80% public 削减守卫，同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.23
+  - 通过全 5 模块零警告 detekt、:core:test、:research:test、:client:test、:pc:test、:android:testDebugUnitTest（含 API 26 字节码守卫）、SimulationTest、88 项公开 CI Python 单测及 15 场景 dev-ab 零漂移回归
+
+====
+
 v0.9.22 (2026-12-10 18:00)
   变更: 完成客户端全量超长生产文件同包深模块拆解（零 UI 视觉与交互漂移）
   - 将 :Engine:client 全部超 950 行生产文件（UiStrings、SandboxSession、DualColumnPackManagerView、TestAndSandboxScreen、ActionPresentation、MainMenuScreen、DynamicMapBackdrop、OutGameControls、InGameHudCoordinator、MatchMessageFeed、TmxTilesetSupport、HudActionPanel、InGameHudOverlay、BootstrapScreen）同包拆解至 <= 950 物理行，保留 ReforgeVersion 与 CollisionBoxView 稳定包路径

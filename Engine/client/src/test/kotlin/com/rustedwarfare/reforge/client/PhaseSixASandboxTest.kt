@@ -6,6 +6,9 @@ import com.rustedwarfare.reforge.core.sim.UnitObservation
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.session.*
 
 class PhaseSixASandboxTest {
     @Test fun the_normal_menu_rejects_invalid_maintenance_price_tokens() {

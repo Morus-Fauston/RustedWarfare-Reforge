@@ -5,6 +5,8 @@ import com.rustedwarfare.reforge.core.navigation.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.combat.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 class EngP019003HotPathShieldEnergyBeamTest {
     private fun simSourceDir(): Path {
@@ -113,7 +115,7 @@ class EngP019003HotPathShieldEnergyBeamTest {
 
     @Test
     fun `hotpath static audit passes and 300 multi-weapon units with 200 projectiles preserve fork parity`() {
-        val combatSimSource = Files.readString(simSourceDir().resolve("CombatSimulation.kt"))
+        val combatSimSource = Files.readString(simSourceDir().resolve("combat/CombatSimulation.kt"))
         assertFalse(
             Regex("""projectiles\.filter\s*\{[^}]*\.beam""").containsMatchIn(combatSimSource),
             "CombatSimulation must not linearly scan projectiles for beams via projectiles.filter",

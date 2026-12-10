@@ -3,10 +3,10 @@ package com.rustedwarfare.reforge.core.navigation
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MovementProfile
 import com.rustedwarfare.reforge.core.content.MovementType
-import com.rustedwarfare.reforge.core.sim.MutableUnit
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 import com.rustedwarfare.reforge.core.sim.Position
-import com.rustedwarfare.reforge.core.sim.ReferencePropulsion
-import com.rustedwarfare.reforge.core.sim.ScreenPlane
+import com.rustedwarfare.reforge.core.sim.tactics.ReferencePropulsion
+import com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService

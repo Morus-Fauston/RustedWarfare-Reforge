@@ -5,6 +5,7 @@ import com.rustedwarfare.reforge.core.navigation.*
 import com.rustedwarfare.reforge.core.content.*
 import java.security.MessageDigest
 import kotlin.math.hypot
+import com.rustedwarfare.reforge.core.sim.benchmarks.*
 
 /**
  * Unified scenario & map catalog deep module (ADR-012 / ENG-P016-010).

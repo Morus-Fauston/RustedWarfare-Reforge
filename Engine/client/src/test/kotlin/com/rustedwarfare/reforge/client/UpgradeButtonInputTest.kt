@@ -7,6 +7,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class UpgradeButtonInputTest {
     @Test fun each_existing_branch_pays_only_on_release_and_its_separate_cancel_endpoint_refunds_once() {

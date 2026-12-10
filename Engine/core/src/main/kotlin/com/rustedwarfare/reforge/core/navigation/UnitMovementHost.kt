@@ -1,22 +1,22 @@
 package com.rustedwarfare.reforge.core.navigation
 
-import com.rustedwarfare.reforge.core.sim.StrictCapture
+import com.rustedwarfare.reforge.core.sim.tactics.StrictCapture
 
 import com.rustedwarfare.reforge.core.sim.Position
-import com.rustedwarfare.reforge.core.sim.ScreenPlane
-import com.rustedwarfare.reforge.core.sim.MapBounds
-import com.rustedwarfare.reforge.core.sim.MutableUnit
+import com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane
+import com.rustedwarfare.reforge.core.sim.runtime.MapBounds
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 import com.rustedwarfare.reforge.core.sim.MovementState
 import com.rustedwarfare.reforge.core.sim.MovementContract
 import com.rustedwarfare.reforge.core.sim.MoveArrival
 import com.rustedwarfare.reforge.core.sim.Event
 import com.rustedwarfare.reforge.core.sim.WorldHandle
-import com.rustedwarfare.reforge.core.sim.AcceleratedSteering
-import com.rustedwarfare.reforge.core.sim.ReferencePropulsion
-import com.rustedwarfare.reforge.core.sim.BodyMotion
-import com.rustedwarfare.reforge.core.sim.FlightMotion
-import com.rustedwarfare.reforge.core.sim.MechMotion
-import com.rustedwarfare.reforge.core.sim.PendingUnitAction
+import com.rustedwarfare.reforge.core.sim.tactics.AcceleratedSteering
+import com.rustedwarfare.reforge.core.sim.tactics.ReferencePropulsion
+import com.rustedwarfare.reforge.core.sim.units.BodyMotion
+import com.rustedwarfare.reforge.core.sim.units.FlightMotion
+import com.rustedwarfare.reforge.core.sim.units.MechMotion
+import com.rustedwarfare.reforge.core.sim.economy.PendingUnitAction
 import com.rustedwarfare.reforge.core.sim.KinematicsExperimentConfig
 
 import com.rustedwarfare.reforge.core.content.AttackMovementProfile

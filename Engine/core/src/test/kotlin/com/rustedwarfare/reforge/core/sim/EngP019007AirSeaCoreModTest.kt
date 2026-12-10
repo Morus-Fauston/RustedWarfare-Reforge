@@ -8,6 +8,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.core.sim.runtime.*
+import com.rustedwarfare.reforge.core.sim.units.*
 
 class EngP019007AirSeaCoreModTest {
     private data class ExpectedStats(

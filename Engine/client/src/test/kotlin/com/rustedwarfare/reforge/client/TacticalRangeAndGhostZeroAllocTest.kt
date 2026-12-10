@@ -8,6 +8,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.overlay.*
+import com.rustedwarfare.reforge.client.render.*
 
 class TacticalRangeAndGhostZeroAllocTest {
     @Test

@@ -8,6 +8,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.render.*
 
 /**
  * Public storefront & single-source version synchronization guard (`UI-P008-007` / `D-127 §3.7`):

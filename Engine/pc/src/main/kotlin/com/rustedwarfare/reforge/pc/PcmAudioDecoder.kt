@@ -1,6 +1,6 @@
 package com.rustedwarfare.reforge.pc
 
-import com.rustedwarfare.reforge.client.CanonicalPcm16Wav
+import com.rustedwarfare.reforge.client.audio.CanonicalPcm16Wav
 
 /** Canonical, immutable PCM data; the rendering backend receives only its fixed WAV output. */
 internal class PcmAudio(val channels: Int, val sampleRate: Int, pcm: ByteArray) {

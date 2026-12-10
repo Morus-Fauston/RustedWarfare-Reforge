@@ -5,6 +5,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.awt.geom.Rectangle2D
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.*
 
 class DemoSessionTest {
     private fun scenario(count: Int = 50, blocked: Set<Pair<Int, Int>> = emptySet()): Scenario {

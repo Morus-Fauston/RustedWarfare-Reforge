@@ -1,6 +1,6 @@
 package com.rustedwarfare.reforge.pc
 
-import com.rustedwarfare.reforge.client.PreparedImagePack
+import com.rustedwarfare.reforge.client.assets.PreparedImagePack
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -9,10 +9,10 @@ import com.badlogic.gdx.utils.JsonValue
 import com.badlogic.gdx.utils.JsonReader
 import com.badlogic.gdx.utils.JsonWriter.OutputType
 import com.rustedwarfare.reforge.core.content.PngImages
-import com.rustedwarfare.reforge.client.BuiltInResourcePacks
-import com.rustedwarfare.reforge.client.ResourceImagePreparation
-import com.rustedwarfare.reforge.client.VisualAssetSelection
-import com.rustedwarfare.reforge.client.VisualAssetSource
+import com.rustedwarfare.reforge.client.assets.BuiltInResourcePacks
+import com.rustedwarfare.reforge.client.assets.ResourceImagePreparation
+import com.rustedwarfare.reforge.client.assets.VisualAssetSelection
+import com.rustedwarfare.reforge.client.assets.VisualAssetSource
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.nio.channels.FileChannel
@@ -25,10 +25,10 @@ import javax.imageio.stream.MemoryCacheImageInputStream
 /** PC source admission, separate from the existing Android unpacked-image profile. */
 internal class PcOriginalImageExtractor(private val cacheRoot: Path, private val profile: PcOriginalImageProfile? = null,
     private val atomicMove: (Path, Path, Boolean) -> Unit = ::moveVisualAtomically) {
-    fun staticBaseContracts(pack: PreparedImagePack, builtin: com.rustedwarfare.reforge.client.ResourceImageLayer) =
+    fun staticBaseContracts(pack: PreparedImagePack, builtin: com.rustedwarfare.reforge.client.assets.ResourceImageLayer) =
         staticBaseContracts(pack, builtin, null)
 
-    fun staticBaseContracts(pack: PreparedImagePack, builtin: com.rustedwarfare.reforge.client.ResourceImageLayer,
+    fun staticBaseContracts(pack: PreparedImagePack, builtin: com.rustedwarfare.reforge.client.assets.ResourceImageLayer,
         inputs: PcFrozenResourceInputs?) =
         if (!pack.metadata.id.value.startsWith("reforge:pc-original-images-")) emptyMap()
         else PcOriginalImageContracts.verify(pack, profile ?: PcOriginalImageProfile.forPackage(pack), builtin, cacheRoot, atomicMove, inputs)
@@ -226,7 +226,7 @@ internal class PcOriginalImageExtractor(private val cacheRoot: Path, private val
         if (accepted.mappedImages != null) PcOriginalImageContracts.verify(
             hit,
             accepted,
-            com.rustedwarfare.reforge.client.ResourceImageLayer(BuiltInResourcePacks.forSource(VisualAssetSource.PLACEHOLDER), emptyMap()),
+            com.rustedwarfare.reforge.client.assets.ResourceImageLayer(BuiltInResourcePacks.forSource(VisualAssetSource.PLACEHOLDER), emptyMap()),
             cacheRoot,
             atomicMove,
         )

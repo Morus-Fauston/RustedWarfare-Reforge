@@ -2,9 +2,9 @@ package com.rustedwarfare.reforge.pc
 
 import com.badlogic.gdx.utils.JsonReader
 import com.badlogic.gdx.utils.JsonValue
-import com.rustedwarfare.reforge.client.PreparedVisualAssets
-import com.rustedwarfare.reforge.client.ResourceId
-import com.rustedwarfare.reforge.client.ResourceImagePreparation
+import com.rustedwarfare.reforge.client.assets.PreparedVisualAssets
+import com.rustedwarfare.reforge.client.assets.ResourceId
+import com.rustedwarfare.reforge.client.assets.ResourceImagePreparation
 import com.rustedwarfare.reforge.core.content.ContentSourceIdentity
 import java.nio.file.Files
 import java.nio.file.Path

@@ -117,7 +117,7 @@ class EngTest015003ArtilleryCapsuleTwitchRegressionTest {
         map: MapDefinition,
         defs: Map<String, UnitDefinition>,
         spawns: List<UnitSpawn>,
-        steeringFaultHook: ((com.rustedwarfare.reforge.core.sim.MutableUnit) -> Unit)? = null,
+        steeringFaultHook: ((com.rustedwarfare.reforge.core.sim.runtime.MutableUnit) -> Unit)? = null,
     ): SimulationContext {
         val usedTypes = spawns.mapTo(linkedSetOf()) { it.typeId }
         val scenario = Scenario(

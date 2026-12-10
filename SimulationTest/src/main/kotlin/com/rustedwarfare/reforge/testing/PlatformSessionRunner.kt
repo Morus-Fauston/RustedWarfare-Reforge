@@ -6,20 +6,18 @@ import java.io.PrintStream
 import java.nio.file.Path
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption.CREATE_NEW
-import com.rustedwarfare.reforge.client.ClientEvidence
-import com.rustedwarfare.reforge.client.ControlledScenario
-import com.rustedwarfare.reforge.client.SandboxSession
-import com.rustedwarfare.reforge.client.SandboxOptions
-import com.rustedwarfare.reforge.client.SandboxLoader
-import com.rustedwarfare.reforge.client.ContentPackChoice
-import com.rustedwarfare.reforge.client.LoadedSandbox
-import com.rustedwarfare.reforge.client.SandboxRenderResources
-import com.rustedwarfare.reforge.client.MapProjection
-import com.rustedwarfare.reforge.client.SoundPlayback
-import com.rustedwarfare.reforge.client.PlaybackSound
-import com.rustedwarfare.reforge.client.PlaybackSoundFactory
-import com.rustedwarfare.reforge.client.record
-import com.rustedwarfare.reforge.client.soundListener
+import com.rustedwarfare.reforge.client.diagnostics.ClientEvidence
+import com.rustedwarfare.reforge.client.session.ControlledScenario
+import com.rustedwarfare.reforge.client.session.SandboxSession
+import com.rustedwarfare.reforge.client.session.SandboxOptions
+import com.rustedwarfare.reforge.client.session.SandboxLoader
+import com.rustedwarfare.reforge.client.assets.ContentPackChoice
+import com.rustedwarfare.reforge.client.session.LoadedSandbox
+import com.rustedwarfare.reforge.client.render.SandboxRenderResources
+import com.rustedwarfare.reforge.client.render.MapProjection
+import com.rustedwarfare.reforge.client.audio.SoundPlayback
+import com.rustedwarfare.reforge.client.audio.PlaybackSound
+import com.rustedwarfare.reforge.client.audio.PlaybackSoundFactory
 import com.rustedwarfare.reforge.core.content.ContentLoader
 import com.rustedwarfare.reforge.core.content.ContentResult
 import com.rustedwarfare.reforge.core.sim.Scenario
@@ -73,7 +71,7 @@ object PlatformSessionRunner {
             SandboxSession(loaded.scenario, evidence, SandboxOptions(deploymentEnabled = deployment)).use { session ->
                 val projection = MapProjection(loaded.scenario.map.widthTiles.toDouble() * loaded.scenario.map.tileWidth,
                     loaded.scenario.map.heightTiles.toDouble() * loaded.scenario.map.tileHeight)
-                val listener = projection.soundListener()
+                val listener = SoundPlayback.listener(projection)
                 val player = loaded.visuals?.resolvedSounds?.let { sounds ->
                     evidence.record("sound-backend-ready") { mapOf("backend" to "device-free") }
                     SoundPlayback(session.consumeSounds(listener), sounds, PlaybackSoundFactory {
@@ -166,9 +164,9 @@ object PlatformSessionRunner {
                             val parsed = parseOpenUnitActionIntent(
                                 intent = intent,
                                 isTestScene = "testScene" in document,
-                                liveGroundTargeted = session.actionMenu.unitActions
-                                    .singleOrNull { it.name == (intent["actionName"] as? JsonPrimitive)?.content }
-                                    ?.groundTargeted,
+                                liveGroundTargeted = session.actionMenu.isGroundTargetedUnitAction(
+                                    (intent["actionName"] as? JsonPrimitive)?.content,
+                                ),
                             )
                             session.unitAction(parsed.actionName, parsed.cancelQueued, parsed.target)
                         }
@@ -287,7 +285,7 @@ object PlatformSessionRunner {
                 directory
             }
         } else null
-        val testScenario = if ("testScene" in document) com.rustedwarfare.reforge.client.TestScenarioChoice.open(seed, inputs) else null
+        val testScenario = if ("testScene" in document) com.rustedwarfare.reforge.client.outgame.TestScenarioChoice.open(seed, inputs) else null
         if (testScenario == null && "contentPack" !in document && imageDirectories == null) {
             val scenario = ControlledScenario.load(inputs)
             return LoadedSandbox(scenario, null, SandboxRenderResources.from(scenario))

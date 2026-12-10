@@ -2,6 +2,7 @@ package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.sim.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class DropshipUnloadMenuTest {
     @Test fun the_native_panel_names_the_transport_and_exposes_cargo_height_and_cancellable_unload() {

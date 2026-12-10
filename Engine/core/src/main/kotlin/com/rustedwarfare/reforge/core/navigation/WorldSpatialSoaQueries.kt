@@ -1,6 +1,6 @@
 package com.rustedwarfare.reforge.core.navigation
 
-import com.rustedwarfare.reforge.core.sim.MutableUnit
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 import kotlin.math.max
 import kotlin.math.min
 

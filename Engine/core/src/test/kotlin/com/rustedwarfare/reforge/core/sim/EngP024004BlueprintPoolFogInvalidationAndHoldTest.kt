@@ -22,6 +22,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 class EngP024004BlueprintPoolFogInvalidationAndHoldTest {
 

@@ -5,6 +5,7 @@ import java.io.IOException
 import java.util.concurrent.*
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
 
 class BoundedDiagnosticWriterTest {
     private class Gate(val ignoreInterrupts: Boolean = false) {

@@ -5,6 +5,10 @@ import com.rustedwarfare.reforge.core.content.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class EconomyConstructionTest {
     @Test fun the_death_runtime_fixture_uses_real_combat_and_stops_fabricator_income() {

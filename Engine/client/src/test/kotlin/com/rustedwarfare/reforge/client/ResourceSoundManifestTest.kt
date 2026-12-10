@@ -1,6 +1,7 @@
 package com.rustedwarfare.reforge.client
 
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
 
 class ResourceSoundManifestTest {
     private val valid = """{"formatVersion":1,

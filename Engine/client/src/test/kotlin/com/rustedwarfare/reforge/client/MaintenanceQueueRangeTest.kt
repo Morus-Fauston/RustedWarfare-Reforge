@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class MaintenanceQueueRangeTest {
     @Test fun a_real_repair_overflow_keeps_the_next_repair_working_through_ninety_while_a_cold_repair_approaches() {

@@ -18,6 +18,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 internal fun interceptorScenario(map: MapDefinition): Scenario {
     val base = NuclearScene.scenario(map)

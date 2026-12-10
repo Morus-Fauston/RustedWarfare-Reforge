@@ -10,9 +10,10 @@ import com.rustedwarfare.reforge.core.knowledge.VisibleTerrainCell
 import com.rustedwarfare.reforge.core.navigation.PathSearchReason
 import com.rustedwarfare.reforge.core.sim.*
 import kotlin.math.floor
+import com.rustedwarfare.reforge.client.*
 
 /** Trusted local demo host; the six-tile circle is not an original-game visibility claim. */
-class DemoSession(val scenario: Scenario) : AutoCloseable {
+internal class DemoSession(val scenario: Scenario) : AutoCloseable {
     private val context = when (val initialized = SimulationContext.initialize(scenario)) {
         is InitResult.Accepted -> initialized.context
         is InitResult.Rejected -> error("${initialized.error.code}: ${initialized.error.message}")

@@ -3,6 +3,7 @@ package com.rustedwarfare.reforge.core.sim
 import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.knowledge.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.benchmarks.*
 
 class EngP019009FullRosterAndAiAuditTest {
     private data class ExpectedExpSpec(

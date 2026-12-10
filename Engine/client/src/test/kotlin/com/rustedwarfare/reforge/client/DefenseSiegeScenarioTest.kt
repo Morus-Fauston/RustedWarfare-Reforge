@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class DefenseSiegeScenarioTest {
     @Test fun a_worker_from_the_finite_start_keeps_building_and_producing_after_the_center_is_destroyed() {

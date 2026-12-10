@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
 
 class ResourcePackMetadataTest {
     private val valid = """{"formatVersion":1,"requiresResourceFormat":1,"id":"reforge:base",

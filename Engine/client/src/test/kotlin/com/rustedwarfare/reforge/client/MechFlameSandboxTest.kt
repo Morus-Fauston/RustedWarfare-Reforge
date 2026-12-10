@@ -4,6 +4,8 @@ import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.session.*
 
 class MechFlameSandboxTest {
     @Test fun three_formats_produce_the_two_legged_flame_mech_from_the_normal_upgrade_menu() {

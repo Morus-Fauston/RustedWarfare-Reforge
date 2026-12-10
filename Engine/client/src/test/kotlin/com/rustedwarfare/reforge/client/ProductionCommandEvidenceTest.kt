@@ -5,6 +5,8 @@ import com.rustedwarfare.reforge.core.knowledge.*
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ProductionCommandEvidenceTest {
     @Test fun actual_hidden_501_birth_does_not_change_any_player_field_sink_or_actor_probe() {

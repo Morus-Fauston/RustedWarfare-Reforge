@@ -18,6 +18,11 @@ import org.hjson.JsonValue
 import org.hjson.Stringify
 import org.junit.jupiter.api.io.TempDir
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.hud.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ModularSpiderSandboxTest {
     @field:TempDir

@@ -5,6 +5,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class DefenseCompletionOrderingTest {
     @Test fun an_earlier_worker_enables_the_turrets_slot_on_completion_but_a_later_born_worker_does_not_replay_that_slot() {

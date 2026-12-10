@@ -4,6 +4,9 @@ import com.rustedwarfare.reforge.client.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.outgame.*
 
 class WeightedSoundPackCompositionTest {
     @Test fun append_chains_keep_duplicate_uri_weights_and_distinguish_event_layers_from_final_file_providers() {

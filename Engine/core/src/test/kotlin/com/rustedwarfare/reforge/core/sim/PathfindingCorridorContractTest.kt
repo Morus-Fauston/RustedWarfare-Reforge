@@ -13,6 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.core.sim.benchmarks.*
 
 /**
  * Fast mandatory PR contract suite for [PathfindingCorridor]:

@@ -13,7 +13,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import com.badlogic.gdx.utils.JsonValue
-import com.rustedwarfare.reforge.client.MapProjection
+import com.rustedwarfare.reforge.client.render.MapProjection
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File

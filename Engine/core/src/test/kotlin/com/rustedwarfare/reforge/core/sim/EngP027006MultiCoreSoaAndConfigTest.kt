@@ -18,6 +18,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.core.sim.benchmarks.*
 
 /**
  * Fast mandatory PR contract suite for `ENG-P027-006`:

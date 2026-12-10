@@ -5,6 +5,9 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.session.*
 
 class DefensePrivacyTest {
     @Test fun actual_hidden_shield_combat_leaves_all_session_frames_and_nested_client_evidence_equal_to_an_absent_world() {

@@ -1,7 +1,6 @@
 package com.rustedwarfare.reforge.testing
 
-import com.rustedwarfare.reforge.client.OfflineRate
-import com.rustedwarfare.reforge.client.OfflineStepClock
+import com.rustedwarfare.reforge.client.session.OfflineStepClock
 import com.rustedwarfare.reforge.core.sim.ActionResult
 import java.nio.file.Files
 import java.nio.file.Path
@@ -25,7 +24,7 @@ class OfflineSpeedReplayTest {
             assertEquals(0, input.steps.size % 4)
             val actions = input.actions.groupBy { it.integer("atStep") }
             var baseline: List<String>? = null
-            for (rate in OfflineRate.entries) {
+            for (rate in OfflineStepClock.Rate.entries) {
                 val clock = OfflineStepClock().apply { setRate(rate) }
                 val digests = mutableListOf<String>()
                 var frames = 0

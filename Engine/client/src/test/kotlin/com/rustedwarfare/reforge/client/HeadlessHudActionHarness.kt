@@ -35,6 +35,10 @@ import com.badlogic.gdx.scenes.scene2d.utils.Drawable
 import com.badlogic.gdx.graphics.glutils.ShaderProgram
 import com.badlogic.gdx.utils.Clipboard
 import com.badlogic.gdx.utils.viewport.Viewport
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.hud.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.session.*
 
 /**
  * Zero-GL headless harness driving the real [HudActionPanel] + [HudActionProjection] +

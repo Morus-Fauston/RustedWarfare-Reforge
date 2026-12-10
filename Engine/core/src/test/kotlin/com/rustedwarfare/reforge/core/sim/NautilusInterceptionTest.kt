@@ -3,6 +3,8 @@ package com.rustedwarfare.reforge.core.sim
 import com.rustedwarfare.reforge.core.navigation.*
 
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.combat.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 class NautilusInterceptionTest {
     @Test fun naval_targeting_checks_both_strict_ranges_altitude_ownership_and_existing_reservations() = WaterTestScene.withMap { map ->

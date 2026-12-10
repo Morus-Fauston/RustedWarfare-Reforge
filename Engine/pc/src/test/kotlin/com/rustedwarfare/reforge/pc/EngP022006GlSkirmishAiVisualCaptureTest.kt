@@ -20,6 +20,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.outgame.*
 
 /**
  * Real-OpenGL verification & `1920×1080` visual capture suite for `ENG-P022-006` (`v0.7.10`):
@@ -172,7 +176,7 @@ class EngP022006GlSkirmishAiVisualCaptureTest {
 
     @Test
     fun realGlSkirmishAiLobbyLandIslandAndSettlementVisualSuite() {
-        assertEquals("v0.9.22", ReforgeVersion.DISPLAY_VERSION)
+        assertEquals("v0.9.23", ReforgeVersion.DISPLAY_VERSION)
         val captureDir = (System.getProperty("eng.p022.006.capture.dir") ?: System.getenv("ENG_P022_006_CAPTURE_DIR"))
             ?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
         val winW = if (captureDir != null) 1920 else 1280

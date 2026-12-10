@@ -6,7 +6,7 @@ import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.SubmersibleMotionProfile
 import com.rustedwarfare.reforge.core.content.WaterLandSpeedProfile
-import com.rustedwarfare.reforge.core.sim.MutableUnit
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 
 /**
  * Narrow Interface #1 (SPEC §2.1 / ADR-016 / ENG-P017-006):

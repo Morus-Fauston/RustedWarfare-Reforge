@@ -10,6 +10,9 @@ import com.rustedwarfare.reforge.core.knowledge.TerrainRetention
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
+import com.rustedwarfare.reforge.client.render.*
 
 class NuclearPresentationTest {
     @Test fun intercepted_nuclear_round_has_a_distinct_airborne_effect_and_sound() {

@@ -17,6 +17,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ModSelectionButtonTest {
     @Test fun the_loaded_pack_displays_one_eligible_action_and_releases_it_to_the_same_single_unit() {

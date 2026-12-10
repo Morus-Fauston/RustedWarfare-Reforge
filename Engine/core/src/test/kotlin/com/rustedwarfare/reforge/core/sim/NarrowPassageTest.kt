@@ -14,6 +14,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 class NarrowPassageTest {
     private data class Order(val ship: String, val owner: String, val target: Position, val tick: Long = 0)

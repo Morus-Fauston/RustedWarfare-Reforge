@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class MaintenanceBoundaryTest {
     @Test fun maintenance_uses_a_strict_thirty_degree_facing_gate() {

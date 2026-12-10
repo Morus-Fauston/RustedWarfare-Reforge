@@ -8,6 +8,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 class TurretCombatTest {
     @Test fun building_attack_finds_a_continuous_stance_when_no_reachable_cell_center_is_in_range() =

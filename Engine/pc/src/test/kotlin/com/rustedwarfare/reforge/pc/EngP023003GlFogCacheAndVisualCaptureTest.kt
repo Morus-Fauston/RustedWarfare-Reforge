@@ -21,6 +21,12 @@ import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.Deflater
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.benchmarks.UnitExhibitionGallery
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.overlay.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 /**
  * Real-OpenGL verification & visual screenshot capture for `ENG-P023-003`:

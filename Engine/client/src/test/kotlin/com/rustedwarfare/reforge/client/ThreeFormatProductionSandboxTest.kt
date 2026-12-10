@@ -5,6 +5,8 @@ import com.rustedwarfare.reforge.core.sim.Position
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ThreeFormatProductionSandboxTest {
     @Test

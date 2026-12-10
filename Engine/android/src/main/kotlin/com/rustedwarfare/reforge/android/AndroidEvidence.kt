@@ -1,9 +1,8 @@
 package com.rustedwarfare.reforge.android
 
-import com.rustedwarfare.reforge.client.ClientEvidence
-import com.rustedwarfare.reforge.client.JsonlDiagnosticSink
-import com.rustedwarfare.reforge.client.SynchronousDiagnosticWriter
-import com.rustedwarfare.reforge.client.record
+import com.rustedwarfare.reforge.client.diagnostics.ClientEvidence
+import com.rustedwarfare.reforge.client.diagnostics.JsonlDiagnosticSink
+import com.rustedwarfare.reforge.client.diagnostics.DiagnosticWriter
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
 import java.io.File
 import java.util.UUID
@@ -28,7 +27,7 @@ class AndroidEvidence(
                 mapOf("kind" to record.kind, "sequence" to sequence, "timeMillis" to record.metadata["timeMillis"])
         }
         JsonlDiagnosticSink(
-            writer = SynchronousDiagnosticWriter(output),
+            writer = DiagnosticWriter.Synchronous(output),
             defaultCaptureFlush = { _, _ -> true },
             defaultObservationFlush = { _ -> flushEachObservation },
             observationMetadata = { mapOf("timeMillis" to System.currentTimeMillis()) },

@@ -5,6 +5,8 @@ import com.rustedwarfare.reforge.core.navigation.*
 import com.rustedwarfare.reforge.core.content.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.economy.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 class UnitRegistrationTest {
     @Test fun sandbox_factory_arrives_with_paid_production_and_building_cost_registered() {

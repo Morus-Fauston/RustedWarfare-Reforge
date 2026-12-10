@@ -6,6 +6,7 @@ import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.knowledge.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 class ModularSpiderChassisTest {
     @Test fun the_opening_spider_approaches_and_constructs_a_repair_bay() = withBattle { battle ->

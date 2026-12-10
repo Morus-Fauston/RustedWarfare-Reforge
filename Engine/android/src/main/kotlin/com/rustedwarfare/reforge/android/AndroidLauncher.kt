@@ -13,10 +13,9 @@ import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.backends.android.AndroidApplication
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration
 import com.rustedwarfare.reforge.client.BootstrapScreen
-import com.rustedwarfare.reforge.client.DefaultBaseContentPack
-import com.rustedwarfare.reforge.client.DeviceFormFactor
-import com.rustedwarfare.reforge.client.RawDisplayInsetsPx
-import com.rustedwarfare.reforge.client.record
+import com.rustedwarfare.reforge.client.assets.DefaultBaseContentPack
+import com.rustedwarfare.reforge.client.assets.DeviceFormFactor
+import com.rustedwarfare.reforge.client.assets.RawDisplayInsetsPx
 import java.io.File
 
 class AndroidLauncher : AndroidApplication() {

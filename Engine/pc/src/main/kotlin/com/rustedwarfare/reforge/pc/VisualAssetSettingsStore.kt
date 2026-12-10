@@ -1,9 +1,9 @@
 package com.rustedwarfare.reforge.pc
 
-import com.rustedwarfare.reforge.client.VisualAssetSelection
-import com.rustedwarfare.reforge.client.VisualAssetSource
-import com.rustedwarfare.reforge.client.ResourcePackSelectionCodec
-import com.rustedwarfare.reforge.client.ResourcePackSelection
+import com.rustedwarfare.reforge.client.assets.VisualAssetSelection
+import com.rustedwarfare.reforge.client.assets.VisualAssetSource
+import com.rustedwarfare.reforge.client.assets.ResourcePackSelectionCodec
+import com.rustedwarfare.reforge.client.assets.ResourcePackSelection
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Properties

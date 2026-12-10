@@ -4,7 +4,7 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import com.rustedwarfare.reforge.client.BootstrapScreen
-import com.rustedwarfare.reforge.client.DeviceFormFactor
+import com.rustedwarfare.reforge.client.assets.DeviceFormFactor
 import com.rustedwarfare.reforge.client.InputControlMode
 import com.rustedwarfare.reforge.client.UserSettingsStore
 import java.io.ByteArrayOutputStream

@@ -2,6 +2,8 @@ package com.rustedwarfare.reforge.core.sim
 
 import com.rustedwarfare.reforge.core.content.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.economy.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 class OrdinaryUpgradesTest {
     @Test fun single_ledger_upgrade_work_keeps_old_heads_and_removed_values_frozen() {

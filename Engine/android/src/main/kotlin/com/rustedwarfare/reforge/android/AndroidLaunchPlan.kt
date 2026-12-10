@@ -3,12 +3,12 @@ package com.rustedwarfare.reforge.android
 import android.content.res.AssetManager
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration
 import com.rustedwarfare.reforge.client.BootstrapScreen
-import com.rustedwarfare.reforge.client.ClientEvidence
-import com.rustedwarfare.reforge.client.DefaultBaseContentPack
-import com.rustedwarfare.reforge.client.PlaybackSoundFactory
-import com.rustedwarfare.reforge.client.GdxPlaybackSoundFactory
+import com.rustedwarfare.reforge.client.diagnostics.ClientEvidence
+import com.rustedwarfare.reforge.client.assets.DefaultBaseContentPack
+import com.rustedwarfare.reforge.client.audio.PlaybackSoundFactory
+import com.rustedwarfare.reforge.client.audio.GdxPlaybackSoundFactory
 import com.rustedwarfare.reforge.client.UserSettingsStore
-import com.rustedwarfare.reforge.client.VisualAssetSettings
+import com.rustedwarfare.reforge.client.assets.VisualAssetSettings
 import java.io.File
 import java.io.InputStream
 import java.nio.file.Files

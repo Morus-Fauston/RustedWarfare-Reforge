@@ -6,6 +6,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import org.junit.jupiter.api.io.TempDir
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.render.*
 
 class AfterburnTrailTest {
     @TempDir lateinit var temporary: Path

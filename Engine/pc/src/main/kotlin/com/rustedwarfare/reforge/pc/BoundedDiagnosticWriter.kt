@@ -1,8 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
-import com.rustedwarfare.reforge.client.DiagnosticOutput
-import com.rustedwarfare.reforge.client.DiagnosticWriter
-import com.rustedwarfare.reforge.client.FixedDiagnosticRecord
+import com.rustedwarfare.reforge.client.diagnostics.DiagnosticWriter
+import com.rustedwarfare.reforge.client.diagnostics.FixedDiagnosticRecord
 import java.io.IOException
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -14,7 +13,7 @@ internal class DiagnosticCloseTimeoutException : IOException("Diagnostic output 
 
 /** One worker owns the codec and output. Admission includes queued and in-flight work. */
 internal class BoundedDiagnosticWriter(
-    private val output: DiagnosticOutput,
+    private val output: DiagnosticWriter.Output,
     private val maxRecords: Int = 120,
     private val maxBytes: Long = 4L * 1024 * 1024,
     private val closeTimeoutMillis: Long = 5000,

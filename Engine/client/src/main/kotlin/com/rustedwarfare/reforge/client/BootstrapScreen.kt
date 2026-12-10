@@ -18,6 +18,12 @@ import com.rustedwarfare.reforge.core.sim.ScenarioCatalogEntry
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.hud.*
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.session.*
 
 /**
  * Thin application shell coordinating out-of-game screens ([AppShell], [OutGameShellModule]),
@@ -70,7 +76,7 @@ class BootstrapScreen(
     @Volatile
     private var rawDisplayInsetsPx: RawDisplayInsetsPx = RawDisplayInsetsPx.ZERO
 
-    var displaySafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
+    internal var displaySafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
         private set
 
     /**
@@ -222,8 +228,8 @@ class BootstrapScreen(
     internal var lastReportedPreparationStatus: String? = null
     internal val drawnActionLayout = DrawnActionLayout()
 
-    val skirmishLobbyState: SkirmishLobbyState = SkirmishLobbyState()
-    val freeSandboxLobbyState: SkirmishLobbyState = SkirmishLobbyState(freeSandboxMode = true)
+    internal val skirmishLobbyState: SkirmishLobbyState = SkirmishLobbyState()
+    internal val freeSandboxLobbyState: SkirmishLobbyState = SkirmishLobbyState(freeSandboxMode = true)
     internal val testScenes = TestScenarioMenu().apply {
         if (development && selectDefaultTestScenario) choose(requireNotNull(testScenarioSeed))
     }
@@ -269,12 +275,12 @@ class BootstrapScreen(
     val currentUiTheme: UiTheme get() = themeController.activeUiTheme
     val currentUserScaleMultiplier: Float get() = themeController.userScaleMultiplier
 
-    val mainMenuScreen: MainMenuScreen get() = outGameShell.mainMenuScreen
-    val mapPickerScreen: MapPickerScreen get() = outGameShell.mapPickerScreen
-    val skirmishLobbyScreen: SkirmishLobbyScreen get() = outGameShell.skirmishLobbyScreen
-    val testAndSandboxScreen: TestAndSandboxScreen get() = outGameShell.testAndSandboxScreen
-    val matchLoadingScreen: MatchLoadingScreen get() = outGameShell.matchLoadingScreen
-    val settingsScreen: SettingsScreen get() = outGameShell.settingsScreen
+    internal val mainMenuScreen: MainMenuScreen get() = outGameShell.mainMenuScreen
+    internal val mapPickerScreen: MapPickerScreen get() = outGameShell.mapPickerScreen
+    internal val skirmishLobbyScreen: SkirmishLobbyScreen get() = outGameShell.skirmishLobbyScreen
+    internal val testAndSandboxScreen: TestAndSandboxScreen get() = outGameShell.testAndSandboxScreen
+    internal val matchLoadingScreen: MatchLoadingScreen get() = outGameShell.matchLoadingScreen
+    internal val settingsScreen: SettingsScreen get() = outGameShell.settingsScreen
 
     internal var startupPage = if (openSetup) StartupPage.SETUP else StartupPage.HOME
     internal var settingsBack = startupPage
@@ -282,7 +288,7 @@ class BootstrapScreen(
     internal var syncingShellRoute = false
     internal val currentStartupPageNameForTest: String get() = startupPage.name
 
-    val appShell: AppShell = AppShell(
+    internal val appShell: AppShell = AppShell(
         initialRoute = if (openSetup) OutGameRoute.SKIRMISH_LOBBY else OutGameRoute.MAIN_MENU,
         onRouteChanged = { route -> syncStartupPageFromShell(route) },
         onCancelLoading = { if (launchCoordinator.loading) launchCoordinator.leaveMatch() },
@@ -394,7 +400,7 @@ class BootstrapScreen(
         packSettings.syncOutGameMapCatalogDirectories()
     }
 
-    val lastSkirmishLaunchConfig: SkirmishLaunchConfig?
+    internal val lastSkirmishLaunchConfig: SkirmishLaunchConfig?
         get() = launchCoordinator.lastSkirmishLaunchConfig
 
     val inputGeneration: Long get() = launch.generation
@@ -525,7 +531,7 @@ class BootstrapScreen(
     val currentVisualSelectionForTest: VisualAssetSelection?
         get() = visualState?.selection
 
-    val currentVisualRowsForTest: List<ResourcePackMenuRow>
+    internal val currentVisualRowsForTest: List<ResourcePackMenuRow>
         get() = visualState?.rows.orEmpty()
 
     fun pollVisualStateForTest(): Boolean = packSettings.pollVisualStateForTest()
@@ -585,7 +591,7 @@ class BootstrapScreen(
     internal fun showStartupPage(value: StartupPage) =
         BootstrapStartupRouter.showStartupPage(this, value)
 
-    fun openMapPicker(
+    internal fun openMapPicker(
         currentMapId: String?,
         filter: MapPickerFilter = MapPickerFilter.SKIRMISH,
         onMapSelected: (MapPickerEntry) -> Unit,
@@ -730,7 +736,7 @@ class BootstrapScreen(
         "outGameSyncs" to outGameShell.syncRecomputeCountForTest,
     )
 
-    fun pushMatchFeedEntry(
+    internal fun pushMatchFeedEntry(
         bodyText: String,
         category: MatchFeedCategory,
         worldJump: Position? = null,

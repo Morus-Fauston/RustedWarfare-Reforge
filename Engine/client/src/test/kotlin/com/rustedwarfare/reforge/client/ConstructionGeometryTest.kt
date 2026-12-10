@@ -6,6 +6,7 @@ import com.rustedwarfare.reforge.core.content.MapDefinition
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ConstructionGeometryTest {
     @Test fun all_five_buildings_preview_and_authoritative_birth_match_independent_placement_cells() {

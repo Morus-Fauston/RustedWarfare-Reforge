@@ -5,6 +5,11 @@ import com.badlogic.gdx.graphics.g2d.TextureRegion
 import com.badlogic.gdx.scenes.scene2d.Actor
 import com.rustedwarfare.reforge.client.BootstrapScreen.StartupPage
 import java.nio.file.Path
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.session.*
 
 /**
  * [ClientHostPort] adapter and startup/out-game route synchronization helper extracted from

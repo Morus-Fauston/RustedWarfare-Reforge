@@ -2,7 +2,7 @@ package com.rustedwarfare.reforge.pc
 
 import java.util.Collections
 import com.badlogic.gdx.utils.JsonReader
-import com.rustedwarfare.reforge.client.PreparedImagePack
+import com.rustedwarfare.reforge.client.assets.PreparedImagePack
 
 /** Trusted qualification data, shared by the producer and independent published-package checks. */
 internal data class PcOriginalSoundSource(val path: String, val bytes: Int, val sha256: String,

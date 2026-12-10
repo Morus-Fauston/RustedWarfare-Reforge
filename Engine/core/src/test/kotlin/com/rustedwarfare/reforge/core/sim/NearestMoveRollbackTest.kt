@@ -6,6 +6,7 @@ import com.rustedwarfare.reforge.core.content.BlockingGrid
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.navigation.PlanningTerrain
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 class NearestMoveRollbackTest {
     @Test fun failed_candidate_steps_restore_nearest_search_and_individual_group_rejection() {

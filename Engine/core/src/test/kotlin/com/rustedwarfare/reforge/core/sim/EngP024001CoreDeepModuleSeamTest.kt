@@ -9,6 +9,10 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.core.sim.combat.*
+import com.rustedwarfare.reforge.core.sim.economy.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 /**
  * Static seam and deep-module structural guard for `ENG-P024-001` (`ADR-020`).
@@ -36,17 +40,17 @@ class EngP024001CoreDeepModuleSeamTest {
         assertFalse(Files.exists(simDir.resolve("CommandExecution.kt")), "Legacy CommandExecution.kt must be physically split and removed")
 
         val expectedModules = listOf(
-            "StepRuntimeAccess.kt",
-            "AiSessionHost.kt",
-            "WorldObservationBuilder.kt",
-            "MovementPlanningCoordinator.kt",
-            "CommandDispatcher.kt",
-            "TacticalTaskDriver.kt",
-            "SandboxCommandExecutor.kt",
+            "runtime/StepRuntimeAccess.kt",
+            "runtime/AiSessionHost.kt",
+            "runtime/WorldObservationBuilder.kt",
+            "tactics/MovementPlanningCoordinator.kt",
+            "tactics/CommandDispatcher.kt",
+            "tactics/TacticalTaskDriver.kt",
+            "runtime/SandboxCommandExecutor.kt",
             "SimulationContracts.kt",
             "PlayerObservationModel.kt",
             "ObservationModel.kt",
-            "MutableRuntimeState.kt",
+            "runtime/MutableRuntimeState.kt",
         )
         for (name in expectedModules) {
             assertTrue(Files.isRegularFile(simDir.resolve(name)), "Expected deep module $name in core/sim")
@@ -57,7 +61,7 @@ class EngP024001CoreDeepModuleSeamTest {
     fun combat_and_match_rules_depend_only_on_step_runtime_access_seam() {
         val simDir = resolveSimDir()
         val forbidden = Regex("\\bSimulationContext\\b")
-        for (name in listOf("CombatSimulation.kt", "MatchRuleEngine.kt")) {
+        for (name in listOf("combat/CombatSimulation.kt", "economy/MatchRuleEngine.kt")) {
             val codeOnly = stripComments(Files.readString(simDir.resolve(name)))
             assertFalse(
                 forbidden.containsMatchIn(codeOnly),

@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.9.23 (2026-12-10 21:00)
+
+### 变更
+
+- **核心模拟与客户端全量生产源码纯结构内聚子包归拢（零业务逻辑变动）**：
+  - **`core.sim` 6 子包归拢（111 文件）**：在 `com.rustedwarfare.reforge.core.sim` 根包完整保留 23 份外部契约门面（`SimulationContext`、`SimulationContracts`/`Scenario`、`Commands`、`ObservationModel`、`PlayerObservationModel`、`FogSafeSearchFork`、`MassNavBeachLandingBenchmark`、`ScenarioCatalog`、`OfflineSandboxHost` 等，保持 `:Engine:research` 外部契约零破坏），将 88 份内部生产实现归拢至 `core.sim.runtime`（20）、`core.sim.combat`（19）、`core.sim.economy`（14）、`core.sim.tactics`（13）、`core.sim.units`（15）与 `core.sim.benchmarks`（7）六个内聚子包，维持 `StepRuntimeAccess` 窄接缝隔离；
+  - **`:Engine:client` 9 子包归拢（189 文件）**：在 `com.rustedwarfare.reforge.client` 根包完整保留 `BootstrapScreen`、`ReforgeVersion`、`CollisionBoxView`、`ClientHostPort`、`UserSettingsStore` 等 15 份跨端窄宿主门面，将 174 份内部生产实现归拢至 `client.outgame`（35）、`client.session`（21）、`client.render`（25）、`client.overlay`（8）、`client.hud`（32）、`client.input`（11）、`client.assets`（31）、`client.audio`（4）与 `client.diagnostics`（7）九个内聚子包；
+  - **`:Engine:client` `public` 暴露面收敛 `> 80%`**：将 276 处非跨端内部 Actor、渲染管线、Shader、输入路由器与状态机声明收紧为 `internal`，并将跨模块附属值对象内聚嵌套至各自宿主门面（配合 `internal typealias` 维持模块内零改写），使 `:Engine:client` 顶层 `public` 声明由 313 降至 59（削减 81.2%）；生产 `:pc/src/main` 与 `:android/src/main` 严格隔离于窄公开门面，仅在 `:pc`/`:android` 单元测试编译任务配置 `:client` `friendPaths` 支持白盒测试。
+
+### 技术
+
+- **既有测试零 FQCN 破坏、包暴露面守卫与版本同步**：
+  - 全仓 `Engine/*/src/test` 与 `SimulationTest/src/test` 下所有 `*Test.kt` 严格保持原 `package` 声明与全限定类名（FQCN）不动（0 处测试包变更），仅同步新子包 `import` 与静态路径守卫相对路径；补登 `TacticalRangeAndGhostZeroAllocTest` 至公开平台基础套件，确保公开测试套件全量 FQCN 100% 可发现；
+  - 在 `ClientMonolithLineCountGuardTest` 新增 `core.sim` 6 子包、`:client` 9 子包与 `:client` 顶层 `public` 声明削减 `> 80%` 架构守卫；同步 `ReforgeVersion`、`ResearchStateHash`、`CITATION.cff`、`README.md` 及版本断言单测至 `v0.9.23`；
+  - 通过全 5 模块零基线严格 `detekt`、`:core:test`、`:research:test`、`:client:test`、`:pc:test`、`:android:testDebugUnitTest`（含 API 26 字节码守卫）、`SimulationTest`、88 项公开 CI Python 单测（`-W error`）及 15 场景 `dev-ab` 位级零漂移回归。
+
+---
+
 ## v0.9.22 (2026-12-10 18:00)
 
 ### 变更

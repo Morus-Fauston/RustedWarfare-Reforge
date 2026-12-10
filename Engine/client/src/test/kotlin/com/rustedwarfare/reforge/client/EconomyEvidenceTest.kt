@@ -5,6 +5,8 @@ import com.rustedwarfare.reforge.core.content.IncomeProfile
 import com.rustedwarfare.reforge.core.content.UnitDefinition
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.session.*
 
 class EconomyEvidenceTest {
     @Test fun income_evidence_exposes_only_the_observers_precise_credits_and_preserves_legacy_fields() {

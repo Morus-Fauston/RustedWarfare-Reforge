@@ -14,6 +14,10 @@ import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener
 import com.badlogic.gdx.utils.viewport.FitViewport
 import com.rustedwarfare.reforge.client.demo.DemoScenario
 import java.nio.file.Paths
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.session.*
 
 /** The demo keeps its original 50-unit session behind the same pre-match visual settings. */
 class DemoStartupScreen(private val evidence: ClientEvidence, private val settings: VisualAssetSettings) : ApplicationAdapter() {

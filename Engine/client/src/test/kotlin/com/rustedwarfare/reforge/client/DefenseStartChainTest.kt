@@ -5,6 +5,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class DefenseStartChainTest {
     @Test fun the_single_center_with_1750_earns_income_and_produces_the_worker_that_really_builds_both_defenses() {

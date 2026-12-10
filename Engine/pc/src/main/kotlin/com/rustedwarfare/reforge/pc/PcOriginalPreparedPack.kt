@@ -9,6 +9,8 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.*
 import java.util.UUID
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.diagnostics.*
 
 /** Runtime PNG/PCM/JSON and the complete original qualification are separate sibling trees.
  * External descriptors confer no trust: the consumer re-audits the qualification tree. */

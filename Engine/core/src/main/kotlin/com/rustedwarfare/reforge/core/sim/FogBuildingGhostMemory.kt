@@ -8,6 +8,7 @@ import com.rustedwarfare.reforge.core.knowledge.VisionSnapshot
 import java.util.Arrays
 import java.util.Collections
 import kotlin.math.abs
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 /**
  * Read-only frozen snapshot of a non-own static building witnessed inside valid vision under

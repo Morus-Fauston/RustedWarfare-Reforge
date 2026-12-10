@@ -3,6 +3,7 @@ package com.rustedwarfare.reforge.core.sim
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.UnitDefinition
 import java.util.Collections
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 /**
  * Immutable record of an own completed building destroyed by hostile combat (`ENG-P024-004` / `ADR-020`).

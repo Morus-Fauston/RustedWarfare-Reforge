@@ -7,6 +7,10 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ConstructionSelectionFeedbackTest {
     @Test fun a_plain_build_deselects_workers_without_erasing_their_saved_control_groups() {

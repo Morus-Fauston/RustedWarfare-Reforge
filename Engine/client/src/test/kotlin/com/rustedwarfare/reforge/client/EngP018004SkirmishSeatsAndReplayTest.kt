@@ -9,6 +9,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.session.*
 
 class EngP018004SkirmishSeatsAndReplayTest {
 
@@ -32,8 +36,8 @@ class EngP018004SkirmishSeatsAndReplayTest {
     @Test
     fun `SandboxSession source file contains zero hardcoded p1 literals`() {
         val candidates = listOf(
-            Paths.get("src/main/kotlin/com/rustedwarfare/reforge/client/SandboxSession.kt"),
-            Paths.get("Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/SandboxSession.kt"),
+            Paths.get("src/main/kotlin/com/rustedwarfare/reforge/client/session/SandboxSession.kt"),
+            Paths.get("Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/session/SandboxSession.kt"),
         )
         val file = assertNotNull(candidates.firstOrNull { Files.isRegularFile(it) }, "Could not locate SandboxSession.kt")
         val content = Files.readString(file)

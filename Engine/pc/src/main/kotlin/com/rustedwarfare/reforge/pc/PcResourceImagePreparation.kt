@@ -1,8 +1,8 @@
 package com.rustedwarfare.reforge.pc
 
-import com.rustedwarfare.reforge.client.PreparedVisualAssets
-import com.rustedwarfare.reforge.client.ResourcePackSelection
-import com.rustedwarfare.reforge.client.ContentPackChoice
+import com.rustedwarfare.reforge.client.assets.PreparedVisualAssets
+import com.rustedwarfare.reforge.client.assets.ResourcePackSelection
+import com.rustedwarfare.reforge.client.assets.ContentPackChoice
 import java.nio.file.Path
 
 /** Worker adapter for local tools. Uses the application importer/resolver and never applies or saves. */
