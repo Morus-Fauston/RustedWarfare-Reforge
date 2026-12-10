@@ -10,6 +10,12 @@ import java.nio.file.Paths
  */
 internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
     fun buildOutGameScreensAndPanels(created: MutableList<() -> Unit>) {
+        buildPrimaryOutGameScreens(created)
+        buildSandboxLoadingAndSettingsScreens(created)
+        buildLegacyBridgePanels()
+    }
+
+    private fun buildPrimaryOutGameScreens(created: MutableList<() -> Unit>) {
         screen.outGameShell.createEarlyBridgeActors(
             skin = screen.skin,
             stage = screen.stage,
@@ -186,6 +192,9 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             screen.stage.addActor(it)
             created += { it.close() }
         }
+    }
+
+    private fun buildSandboxLoadingAndSettingsScreens(created: MutableList<() -> Unit>) {
         screen.outGameShell.testAndSandboxScreen = TestAndSandboxScreen(
             skin = screen.skin,
             freeSandboxState = screen.freeSandboxLobbyState,
@@ -342,6 +351,9 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             screen.stage.addActor(it)
             created += { it.close() }
         }
+    }
+
+    private fun buildLegacyBridgePanels() {
         screen.outGameShell.createLateBridgeActors(
             skin = screen.skin,
             stage = screen.stage,

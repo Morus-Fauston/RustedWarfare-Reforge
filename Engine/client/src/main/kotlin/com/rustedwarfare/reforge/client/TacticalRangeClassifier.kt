@@ -3,6 +3,8 @@ package com.rustedwarfare.reforge.client
 import com.rustedwarfare.reforge.core.content.NuclearSiloKind
 import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.sim.Position
+import java.util.Collections
+import java.util.IdentityHashMap
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
@@ -62,6 +64,16 @@ internal object TacticalRangeClassifier {
     /** World-unit sight radius threshold for projecting strategic recon/radar coverage onto the minimap. */
     const val STRATEGIC_SIGHT_RANGE_WORLD: Double = 420.0
 
+    private const val MAX_CACHED_DEFINITIONS = 512
+
+    private class CachedRingVariants(
+        var normal20: List<SemanticRangeRing>? = null,
+        var preview20: List<SemanticRangeRing>? = null,
+        var other: HashMap<Int, List<SemanticRangeRing>>? = null,
+    )
+
+    private val ringCache = IdentityHashMap<UnitDefinition, CachedRingVariants>(128)
+
     /**
      * Classifies semantic rings for a unit definition in selected or pre-placement hover state.
      *
@@ -74,8 +86,45 @@ internal object TacticalRangeClassifier {
         isPlacementPreview: Boolean = false,
         repairRangeWorld: Double? = null,
     ): List<SemanticRangeRing> {
+        val safeTileWInt = tileWidth.coerceAtLeast(1)
+        if (repairRangeWorld == null) {
+            synchronized(ringCache) {
+                val entry = ringCache[def]
+                if (entry != null) {
+                    val cached = if (safeTileWInt == 20) {
+                        if (isPlacementPreview) entry.preview20 else entry.normal20
+                    } else {
+                        entry.other?.get((safeTileWInt shl 1) or if (isPlacementPreview) 1 else 0)
+                    }
+                    if (cached != null) return cached
+                }
+            }
+            val computed = Collections.unmodifiableList(
+                computeClassifyRings(def, safeTileWInt, isPlacementPreview, repairRangeWorld = null),
+            )
+            synchronized(ringCache) {
+                if (ringCache.size >= MAX_CACHED_DEFINITIONS) ringCache.clear()
+                val entry = ringCache[def] ?: CachedRingVariants().also { ringCache[def] = it }
+                if (safeTileWInt == 20) {
+                    if (isPlacementPreview) entry.preview20 = computed else entry.normal20 = computed
+                } else {
+                    val map = entry.other ?: HashMap<Int, List<SemanticRangeRing>>(2).also { entry.other = it }
+                    map[(safeTileWInt shl 1) or if (isPlacementPreview) 1 else 0] = computed
+                }
+            }
+            return computed
+        }
+        return computeClassifyRings(def, safeTileWInt, isPlacementPreview, repairRangeWorld)
+    }
+
+    private fun computeClassifyRings(
+        def: UnitDefinition,
+        safeTileWInt: Int,
+        isPlacementPreview: Boolean,
+        repairRangeWorld: Double?,
+    ): List<SemanticRangeRing> {
         val rings = ArrayList<SemanticRangeRing>(3)
-        val safeTileW = tileWidth.coerceAtLeast(1).toDouble()
+        val safeTileW = safeTileWInt.toDouble()
         var primaryWeaponRange = 0.0
 
         // 1. Nuclear silo / strategic interceptor capabilities
@@ -100,8 +149,17 @@ internal object TacticalRangeClassifier {
         // 2. Combat weapon capabilities introspected from named weapons / combat profile
         val combat = def.combat
         if (combat != null && def.canAttackUnits) {
-            val named = combat.namedWeapons?.ordered?.filter { it.canShoot }
-            if (!named.isNullOrEmpty()) {
+            val allNamed = combat.namedWeapons?.ordered
+            var hasShootableNamed = false
+            if (allNamed != null) {
+                for (i in 0 until allNamed.size) {
+                    if (allNamed[i].canShoot) {
+                        hasShootableNamed = true
+                        break
+                    }
+                }
+            }
+            if (allNamed != null && hasShootableNamed) {
                 var groundMax = 0.0
                 var groundMin = Double.POSITIVE_INFINITY
                 var airOnlyMax = 0.0
@@ -112,7 +170,9 @@ internal object TacticalRangeClassifier {
                 var hasAnyAir = false
                 var hasAnySea = false
 
-                for (w in named) {
+                for (i in 0 until allNamed.size) {
+                    val w = allNamed[i]
+                    if (!w.canShoot) continue
                     val r = w.maximumRange ?: combat.attackRange
                     if (r <= 0.0) continue
                     val land = w.canAttackLandUnits
@@ -276,6 +336,46 @@ internal object TacticalRangeClassifier {
     }
 
     /**
+     * Zero-allocation variant of [clippedCircleSegments] writing clipped `(x0, y0, x1, y1)` quads
+     * directly into [outCoords] and returning the exact number of written floats (a multiple of 4).
+     * Never allocates or copies [outCoords], even when [dashed] is `true` or chords clip against
+     * `[minX, maxX] x [minY, maxY]`.
+     */
+    fun clippedCircleSegmentsInto(
+        cx: Float,
+        cy: Float,
+        radiusPx: Float,
+        minX: Float,
+        minY: Float,
+        maxX: Float,
+        maxY: Float,
+        outCoords: FloatArray,
+        segments: Int = 72,
+        dashed: Boolean = false,
+    ): Int {
+        if (radiusPx <= 1f || maxX <= minX || maxY <= minY) return 0
+        val n = segments.coerceIn(24, 144)
+        require(outCoords.size >= n * 4) {
+            "outCoords size ${outCoords.size} is smaller than required ${n * 4} for $n segments"
+        }
+        var count = 0
+        val step = (2.0 * Math.PI) / n
+        for (i in 0 until n) {
+            if (dashed && (i and 1) == 1) continue
+            val a0 = i * step
+            val a1 = (i + 1) * step
+            val x0 = cx + (cos(a0) * radiusPx).toFloat()
+            val y0 = cy + (sin(a0) * radiusPx).toFloat()
+            val x1 = cx + (cos(a1) * radiusPx).toFloat()
+            val y1 = cy + (sin(a1) * radiusPx).toFloat()
+            if (clipSegment(x0, y0, x1, y1, minX, minY, maxX, maxY, outCoords, count)) {
+                count += 4
+            }
+        }
+        return count
+    }
+
+    /**
      * Samples a circle in minimap coordinates and clips every chord segment strictly inside
      * `[minX, maxX] x [minY, maxY]` using Liang-Barsky clipping so strategic projections never
      * bleed outside the minimap frame.
@@ -295,19 +395,18 @@ internal object TacticalRangeClassifier {
         if (radiusPx <= 1f || maxX <= minX || maxY <= minY) return FloatArray(0)
         val n = segments.coerceIn(24, 144)
         val buf = if (outCoords != null && outCoords.size >= n * 4) outCoords else FloatArray(n * 4)
-        var count = 0
-        val step = (2.0 * Math.PI) / n
-        for (i in 0 until n) {
-            if (dashed && (i and 1) == 1) continue
-            val a0 = i * step
-            val a1 = (i + 1) * step
-            val x0 = cx + (cos(a0) * radiusPx).toFloat()
-            val y0 = cy + (sin(a0) * radiusPx).toFloat()
-            val x1 = cx + (cos(a1) * radiusPx).toFloat()
-            val y1 = cy + (sin(a1) * radiusPx).toFloat()
-            val clipped = clipSegment(x0, y0, x1, y1, minX, minY, maxX, maxY, buf, count)
-            if (clipped) count += 4
-        }
+        val count = clippedCircleSegmentsInto(
+            cx = cx,
+            cy = cy,
+            radiusPx = radiusPx,
+            minX = minX,
+            minY = minY,
+            maxX = maxX,
+            maxY = maxY,
+            outCoords = buf,
+            segments = n,
+            dashed = dashed,
+        )
         return if (count == buf.size) buf else buf.copyOf(count)
     }
 

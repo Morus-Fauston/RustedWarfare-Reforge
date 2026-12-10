@@ -73,6 +73,87 @@ fun contentPackVisuals(visuals: PreparedVisualAssets, choice: ContentPackChoice)
     return rebound.withResourceImages(ResourceImageComposer.compose(currentBase, prior.layers.dropLast(1))).withContentBinding(choice)
 }
 
+private data class ContentPackPresetFlags(
+    val nautilus: Boolean,
+    val repairBay: Boolean,
+    val bunker: Boolean,
+    val aaBeam: Boolean,
+    val bomber: Boolean,
+    val airTransport: Boolean,
+    val transport: Boolean,
+    val amphibious: Boolean,
+    val naval: Boolean,
+    val authorWater: Boolean,
+)
+
+private fun detectContentPackPresetFlags(choice: ContentPackChoice): ContentPackPresetFlags {
+    val units = choice.content.units
+    val nautilus = choice.unitId in setOf("commandCenter", "builder", "seaFactory", "seaFactoryT2", "experimentalLandFactory",
+        "nautilusSubmarine", "nautilusSubmarineSurface", "nautilusSubmarineLand", "hoverTank") &&
+        units["nautilusSubmarine"]?.transport == TransportProfile.NAUTILUS_SUBMERGED &&
+        units["commandCenter"]?.production?.unitTypeIds == listOf("builder") &&
+        units["builder"]?.builder?.buildingTypeIds?.let { it == listOf("seaFactory") ||
+            it == listOf("seaFactory", "experimentalLandFactory") } == true &&
+        units["seaFactory"]?.upgrades?.actions?.singleOrNull()?.targetTypeId == "seaFactoryT2" &&
+        units["seaFactoryT2"]?.production?.unitTypeIds?.contains("nautilusSubmarine") == true
+    val repairBay = choice.unitId in setOf("commandCenter", "builder", "landFactory", "c_tank", "repairbay") &&
+        units["repairbay"]?.maintenance == MaintenanceProfile.NATIVE_REPAIR_BAY &&
+        units["commandCenter"]?.production?.unitTypeIds == listOf("builder") &&
+        units["builder"]?.builder?.buildingTypeIds?.toSet() == setOf("landFactory", "repairbay") &&
+        units["landFactory"]?.production?.unitTypeIds?.contains("c_tank") == true
+    val bunker = choice.unitId in setOf("commandCenter", "builder", "mechFactory", "mechFactoryT2", "mechBunker", "mechBunkerDeployed") &&
+        units["mechBunker"]?.groundHeight != null &&
+        units["mechBunkerDeployed"]?.building != null &&
+        units["commandCenter"]?.production?.unitTypeIds == listOf("builder") &&
+        units["builder"]?.builder?.buildingTypeIds == listOf("mechFactory") &&
+        units["mechFactory"]?.production?.unitTypeIds?.contains("mechBunker") == true &&
+        units["mechFactoryT2"]?.production?.unitTypeIds?.contains("mechBunker") == true
+    val aaBeam = choice.unitId in setOf("commandCenter", "builder", "airFactory", "airFactoryT2", "helicopter", "amphibiousJet", "dropship", "aaBeamGunship") &&
+        units["aaBeamGunship"]?.energy != null &&
+        units["commandCenter"]?.production?.unitTypeIds == listOf("builder") &&
+        units["builder"]?.builder?.buildingTypeIds == listOf("airFactory") &&
+        units["airFactory"]?.upgrades?.actions?.singleOrNull()?.targetTypeId == "airFactoryT2" &&
+        units["airFactoryT2"]?.production?.unitTypeIds?.contains("aaBeamGunship") == true
+    val bomber = choice.unitId in setOf("commandCenter", "builder", "airFactory", "airFactoryT2", "helicopter", "bomber") &&
+        units["bomber"]?.combat?.namedWeapons != null &&
+        units["commandCenter"]?.production?.unitTypeIds == listOf("builder") &&
+        units["builder"]?.builder?.buildingTypeIds == listOf("airFactory") &&
+        units["airFactory"]?.upgrades?.actions?.singleOrNull()?.targetTypeId == "airFactoryT2" &&
+        units["airFactoryT2"]?.production?.unitTypeIds?.contains("bomber") == true
+    val airTransport = choice.unitId in setOf("commandCenter", "builder", "airFactory", "airFactoryT2", "helicopter", "amphibiousJet", "dropship") &&
+        units["dropship"]?.transport == TransportProfile.NATIVE_DROPSHIP &&
+        units["commandCenter"]?.production?.unitTypeIds == listOf("builder") &&
+        units["builder"]?.builder?.buildingTypeIds == listOf("airFactory") &&
+        units["airFactory"]?.upgrades?.actions?.singleOrNull()?.targetTypeId == "airFactoryT2" &&
+        units["airFactoryT2"]?.production?.unitTypeIds?.contains("dropship") == true &&
+        units["c_tank"]?.combat != null
+    val transport = choice.unitId in setOf("commandCenter", "builder", "seaFactory", "seaFactoryT2", "hovercraft") &&
+        units["hovercraft"]?.transport == TransportProfile.NATIVE_HOVERCRAFT &&
+        units["commandCenter"]?.production?.unitTypeIds == listOf("builder") &&
+        units["builder"]?.builder?.buildingTypeIds == listOf("seaFactory") &&
+        units["seaFactory"]?.production?.unitTypeIds?.contains("hovercraft") == true &&
+        units["seaFactoryT2"]?.production?.unitTypeIds?.contains("hovercraft") == true
+    val amphibious = choice.unitId in setOf("commandCenter", "builder", "airFactory", "airFactoryT2", "amphibiousJet", "helicopter") &&
+        units["amphibiousJet"]?.amphibiousJet != null &&
+        units["commandCenter"]?.production?.unitTypeIds == listOf("builder") &&
+        units["builder"]?.builder?.buildingTypeIds == listOf("airFactory") &&
+        units["airFactory"]?.upgrades?.actions?.singleOrNull()?.targetTypeId == "airFactoryT2" &&
+        units["airFactoryT2"]?.production?.unitTypeIds == listOf("helicopter", "amphibiousJet") &&
+        units["c_tank"]?.combat != null && units["helicopter"]?.rotor != null &&
+        units["navalUnderwaterTarget"]?.fixedUnderwaterTarget == FixedUnderwaterTargetProfile(-8.0)
+    val seaFactory = units["seaFactory"]
+    val upgradedSeaFactory = units["seaFactoryT2"]
+    val declaredSeaProducts = seaFactory?.production?.unitTypeIds.orEmpty() +
+        upgradedSeaFactory?.production?.unitTypeIds.orEmpty()
+    val naval = choice.unitId in setOf("builder", "seaFactory", "seaFactoryT2", "c_tank", "helicopter") + declaredSeaProducts &&
+        seaFactory?.production?.exitProfile == FactoryExitProfile.NATIVE_SEA &&
+        upgradedSeaFactory?.production?.exitProfile == FactoryExitProfile.NATIVE_SEA &&
+        seaFactory.upgrades?.actions?.singleOrNull()?.targetTypeId == upgradedSeaFactory.id &&
+        units["builder"]?.builder?.buildingTypeIds == listOf(seaFactory.id)
+    val authorWater = units.getValue(choice.unitId).authoredWaterCombat
+    return ContentPackPresetFlags(nautilus, repairBay, bunker, aaBeam, bomber, airTransport, transport, amphibious, naval, authorWater)
+}
+
 internal fun contentPackScenario(root: Path, choice: ContentPackChoice): Scenario {
     choice.content.openingPack?.let { pack ->
         val opening = checkNotNull(pack.opening)
@@ -84,69 +165,7 @@ internal fun contentPackScenario(root: Path, choice: ContentPackChoice): Scenari
             combatContract = CombatContract(12345, -1, objectIds, 8L + opening.units.size),
             economyContract = EconomyContract(mapOf("p1" to opening.credits, "p2" to opening.opponentCredits)))
     }
-    val nautilus = choice.unitId in setOf("commandCenter", "builder", "seaFactory", "seaFactoryT2", "experimentalLandFactory",
-        "nautilusSubmarine", "nautilusSubmarineSurface", "nautilusSubmarineLand", "hoverTank") &&
-        choice.content.units["nautilusSubmarine"]?.transport == TransportProfile.NAUTILUS_SUBMERGED &&
-        choice.content.units["commandCenter"]?.production?.unitTypeIds == listOf("builder") &&
-        choice.content.units["builder"]?.builder?.buildingTypeIds?.let { it == listOf("seaFactory") ||
-            it == listOf("seaFactory", "experimentalLandFactory") } == true &&
-        choice.content.units["seaFactory"]?.upgrades?.actions?.singleOrNull()?.targetTypeId == "seaFactoryT2" &&
-        choice.content.units["seaFactoryT2"]?.production?.unitTypeIds?.contains("nautilusSubmarine") == true
-    val repairBay = choice.unitId in setOf("commandCenter", "builder", "landFactory", "c_tank", "repairbay") &&
-        choice.content.units["repairbay"]?.maintenance == MaintenanceProfile.NATIVE_REPAIR_BAY &&
-        choice.content.units["commandCenter"]?.production?.unitTypeIds == listOf("builder") &&
-        choice.content.units["builder"]?.builder?.buildingTypeIds?.toSet() == setOf("landFactory", "repairbay") &&
-        choice.content.units["landFactory"]?.production?.unitTypeIds?.contains("c_tank") == true
-    val bunker = choice.unitId in setOf("commandCenter", "builder", "mechFactory", "mechFactoryT2", "mechBunker", "mechBunkerDeployed") &&
-        choice.content.units["mechBunker"]?.groundHeight != null &&
-        choice.content.units["mechBunkerDeployed"]?.building != null &&
-        choice.content.units["commandCenter"]?.production?.unitTypeIds == listOf("builder") &&
-        choice.content.units["builder"]?.builder?.buildingTypeIds == listOf("mechFactory") &&
-        choice.content.units["mechFactory"]?.production?.unitTypeIds?.contains("mechBunker") == true &&
-        choice.content.units["mechFactoryT2"]?.production?.unitTypeIds?.contains("mechBunker") == true
-    val aaBeam = choice.unitId in setOf("commandCenter", "builder", "airFactory", "airFactoryT2", "helicopter", "amphibiousJet", "dropship", "aaBeamGunship") &&
-        choice.content.units["aaBeamGunship"]?.energy != null &&
-        choice.content.units["commandCenter"]?.production?.unitTypeIds == listOf("builder") &&
-        choice.content.units["builder"]?.builder?.buildingTypeIds == listOf("airFactory") &&
-        choice.content.units["airFactory"]?.upgrades?.actions?.singleOrNull()?.targetTypeId == "airFactoryT2" &&
-        choice.content.units["airFactoryT2"]?.production?.unitTypeIds?.contains("aaBeamGunship") == true
-    val bomber = choice.unitId in setOf("commandCenter", "builder", "airFactory", "airFactoryT2", "helicopter", "bomber") &&
-        choice.content.units["bomber"]?.combat?.namedWeapons != null &&
-        choice.content.units["commandCenter"]?.production?.unitTypeIds == listOf("builder") &&
-        choice.content.units["builder"]?.builder?.buildingTypeIds == listOf("airFactory") &&
-        choice.content.units["airFactory"]?.upgrades?.actions?.singleOrNull()?.targetTypeId == "airFactoryT2" &&
-        choice.content.units["airFactoryT2"]?.production?.unitTypeIds?.contains("bomber") == true
-    val airTransport = choice.unitId in setOf("commandCenter", "builder", "airFactory", "airFactoryT2", "helicopter", "amphibiousJet", "dropship") &&
-        choice.content.units["dropship"]?.transport == TransportProfile.NATIVE_DROPSHIP &&
-        choice.content.units["commandCenter"]?.production?.unitTypeIds == listOf("builder") &&
-        choice.content.units["builder"]?.builder?.buildingTypeIds == listOf("airFactory") &&
-        choice.content.units["airFactory"]?.upgrades?.actions?.singleOrNull()?.targetTypeId == "airFactoryT2" &&
-        choice.content.units["airFactoryT2"]?.production?.unitTypeIds?.contains("dropship") == true &&
-        choice.content.units["c_tank"]?.combat != null
-    val transport = choice.unitId in setOf("commandCenter", "builder", "seaFactory", "seaFactoryT2", "hovercraft") &&
-        choice.content.units["hovercraft"]?.transport == TransportProfile.NATIVE_HOVERCRAFT &&
-        choice.content.units["commandCenter"]?.production?.unitTypeIds == listOf("builder") &&
-        choice.content.units["builder"]?.builder?.buildingTypeIds == listOf("seaFactory") &&
-        choice.content.units["seaFactory"]?.production?.unitTypeIds?.contains("hovercraft") == true &&
-        choice.content.units["seaFactoryT2"]?.production?.unitTypeIds?.contains("hovercraft") == true
-    val amphibious = choice.unitId in setOf("commandCenter", "builder", "airFactory", "airFactoryT2", "amphibiousJet", "helicopter") &&
-        choice.content.units["amphibiousJet"]?.amphibiousJet != null &&
-        choice.content.units["commandCenter"]?.production?.unitTypeIds == listOf("builder") &&
-        choice.content.units["builder"]?.builder?.buildingTypeIds == listOf("airFactory") &&
-        choice.content.units["airFactory"]?.upgrades?.actions?.singleOrNull()?.targetTypeId == "airFactoryT2" &&
-        choice.content.units["airFactoryT2"]?.production?.unitTypeIds == listOf("helicopter", "amphibiousJet") &&
-        choice.content.units["c_tank"]?.combat != null && choice.content.units["helicopter"]?.rotor != null &&
-        choice.content.units["navalUnderwaterTarget"]?.fixedUnderwaterTarget == FixedUnderwaterTargetProfile(-8.0)
-    val seaFactory = choice.content.units["seaFactory"]
-    val upgradedSeaFactory = choice.content.units["seaFactoryT2"]
-    val declaredSeaProducts = seaFactory?.production?.unitTypeIds.orEmpty() +
-        upgradedSeaFactory?.production?.unitTypeIds.orEmpty()
-    val naval = choice.unitId in setOf("builder", "seaFactory", "seaFactoryT2", "c_tank", "helicopter") + declaredSeaProducts &&
-        seaFactory?.production?.exitProfile == FactoryExitProfile.NATIVE_SEA &&
-        upgradedSeaFactory?.production?.exitProfile == FactoryExitProfile.NATIVE_SEA &&
-        seaFactory.upgrades?.actions?.singleOrNull()?.targetTypeId == upgradedSeaFactory.id &&
-        choice.content.units["builder"]?.builder?.buildingTypeIds == listOf(seaFactory.id)
-    val authorWater = choice.content.units.getValue(choice.unitId).authoredWaterCombat
+    val (nautilus, repairBay, bunker, aaBeam, bomber, airTransport, transport, amphibious, naval, authorWater) = detectContentPackPresetFlags(choice)
     val map = when (val result = ContentLoader.loadMap(root.resolve(if (nautilus || bomber || aaBeam || airTransport || transport || amphibious || naval || authorWater) "maps/naval-shore.tmx" else "maps/p001-controlled.tmx"))) {
         is ContentResult.Failure -> error(result.error.describe())
         is ContentResult.Success -> result.value

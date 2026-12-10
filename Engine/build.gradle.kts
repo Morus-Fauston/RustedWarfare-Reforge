@@ -114,19 +114,9 @@ subprojects {
         if (detektConfigFile.isFile) {
             config.setFrom(detektConfigFile)
         }
-        val moduleBaseline = detektConfigDir.resolve("baseline-${project.name}.xml")
-        if (project.name != "research" && moduleBaseline.isFile) {
-            baseline.set(moduleBaseline)
-        }
         source.setFrom(
             files("src/main/kotlin", "src/main/java").filter { it.isDirectory },
         )
-    }
-    if (project.name != "research") {
-        val moduleBaseline = detektConfigDir.resolve("baseline-${project.name}.xml")
-        tasks.withType<dev.detekt.gradle.DetektCreateBaselineTask>().configureEach {
-            baseline.set(moduleBaseline)
-        }
     }
 }
 

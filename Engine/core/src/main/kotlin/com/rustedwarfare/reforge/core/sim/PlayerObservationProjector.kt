@@ -490,6 +490,98 @@ internal class PlayerObservationProjector(
             return cached.observation
         }
         fullProjections++
+        val visible = projectVisibleUnits(observation, vision, frame)
+        val visibleById = HashMap<String, UnitObservation>((visible.size * 4) / 3 + 2).also { map ->
+            for (i in 0 until visible.size) {
+                val u = visible[i]
+                map[u.unitId] = u
+            }
+        }
+        val ids = visibleById.keys
+        val weapons = projectVisibleWeapons(observation, visibleById, ids)
+        // Keep the committed step's events when immediate actions replace the host observation.
+        // Hidden actions must neither erase these events nor advance the player's sample identity.
+        val committed = frame.committed?.takeIf { it !== observation }
+        val combinedEvents = when {
+            committed == null || committed.events.isEmpty() -> observation.events
+            observation.events.isEmpty() -> committed.events
+            else -> committed.events + observation.events
+        }
+        val events = projectVisibleEvents(combinedEvents, frame, ids, visibleById)
+        val combinedResults = when {
+            committed == null || committed.actionResults.isEmpty() -> observation.actionResults
+            observation.actionResults.isEmpty() -> committed.actionResults
+            else -> committed.actionResults + observation.actionResults
+        }
+        val results = if (combinedResults.isEmpty()) {
+            emptyList()
+        } else {
+            combinedResults.filter { frame.resultOwner(it) == playerId }.map {
+                if (it is ActionResult.Accepted) ActionResult.Accepted(it.actionId, projectVisibleEvents(it.events, frame, ids, visibleById), it.queuedForStep) else it
+            }
+        }
+        val rawProjectileEvents = when {
+            committed == null || committed.projectileEvents.isEmpty() -> observation.projectileEvents
+            observation.projectileEvents.isEmpty() -> committed.projectileEvents
+            else -> committed.projectileEvents + observation.projectileEvents
+        }
+        val projection = projectVisibleProjectiles(observation, vision, ids, rawProjectileEvents)
+        val balance = observation.economy?.balances?.get(playerId)
+        val credits = observation.economy?.preciseBalances?.get(playerId)
+        val includeAllSpectatorQueues = spectatorIncludeAllQueues && vision == null && knowledge == null
+        val factoryQueues = projectFactoryQueues(observation, visible, includeAllSpectatorQueues)
+        val playerUpgrades = projectUpgradeQueues(observation, visible, includeAllSpectatorQueues)
+        val matchOutcome = observation.matchOutcome
+        val terrainMask = resolveAuthorizedTerrainMask(knowledge, frame.buildingRevision, frame.authorizedBuildings)
+        val ownBlueprints = frame.ownBlueprints
+        val ownDestroyed = frame.ownDestroyedBuildings
+        val hiddenFogGhosts = filterHiddenFogGhosts(vision, frame.rememberedBuildings, ids)
+        val cachedKey = cached?.key
+        val key = PlayerObservationKey(
+            observation.stepIndex, observation.simulationTime, vision?.epoch, knowledge?.revision,
+            frame.buildingRevision, frame.actionRevision, frame.blueprintRevision, frame.destroyedBuildingRevision,
+            frame.fogBuildingGhostRevision,
+            visible, events, results, projection.projectiles, projection.events,
+            balance, factoryQueues, playerUpgrades, credits, weapons, matchOutcome,
+            ownBlueprints, ownDestroyed, hiddenFogGhosts,
+        )
+        // Cheap scalar revision short-circuit before deep list structural equality (`ENG-P024-003` Top 5)
+        if (cached != null && cachedKey != null &&
+            cachedKey.step == key.step &&
+            cachedKey.time == key.time &&
+            cachedKey.epoch == key.epoch &&
+            cachedKey.knowledgeRevision == key.knowledgeRevision &&
+            cachedKey.buildingRevision == key.buildingRevision &&
+            cachedKey.actionRevision == key.actionRevision &&
+            cachedKey.blueprintRevision == key.blueprintRevision &&
+            cachedKey.destroyedBuildingRevision == key.destroyedBuildingRevision &&
+            cachedKey.fogBuildingGhostRevision == key.fogBuildingGhostRevision &&
+            cachedKey.balance == key.balance &&
+            cachedKey.credits == key.credits &&
+            cachedKey.matchOutcome == key.matchOutcome &&
+            cachedKey == key
+        ) {
+            cachedObservation = cached.copy(source = observation, committed = frame.committed)
+            return cached.observation
+        }
+        val playerRevision = (cached?.revision ?: -1L) + 1L
+        val result = PlayerObservation(
+            "${worldId}:$playerId:${if (frame.hasAdvanced) "step${observation.stepIndex}" else "initial"}:${vision?.epoch ?: 0L}:$playerRevision",
+            worldId, scenarioId, playerId, observation.stepIndex, observation.simulationTime, vision, knowledge,
+            visible, events, results, projection.projectiles, projection.events, balance, factoryQueues, playerUpgrades, credits, weapons,
+            matchOutcome = matchOutcome, authorizedTerrain = terrainMask,
+            constructionBlueprints = ownBlueprints, destroyedBuildings = ownDestroyed,
+            fogBuildingGhosts = hiddenFogGhosts,
+        )
+        cachedObservation = CachedPlayerObservation(key, result, playerRevision, observation, frame.committed)
+        return result
+    }
+
+    private fun projectVisibleUnits(
+        observation: Observation,
+        vision: VisionSnapshot?,
+        frame: PlayerObservationFrame,
+    ): List<UnitObservation> {
         val visibleUnits = if (vision != null && vision.isEmpty()) {
             emptyList()
         } else {
@@ -565,81 +657,64 @@ internal class PlayerObservationProjector(
                         constructionTargetId = if (hideConstruct) null else it.constructionTargetId,
                     )
                 } else {
-                    // Unchanged own unit: reuse verbatim with zero `.copy(...)` or list wrapper allocation (`ENG-P024-003` Top 5)
                     it
                 }
                 visible.add(projected)
             }
         }
-        val visibleById = HashMap<String, UnitObservation>((visible.size * 4) / 3 + 2).also { map ->
-            for (i in 0 until visible.size) {
-                val u = visible[i]
-                map[u.unitId] = u
-            }
-        }
-        val ids = visibleById.keys
-        val weapons = observation.combat?.weapons.orEmpty().filter {
-            it.weaponName != null && visibleById[it.unitId]?.alive == true
-        }.map { state ->
-            val own = visibleById.getValue(state.unitId).ownerPlayerId == playerId
-            VisibleUnitWeapon(
-                state.unitId, checkNotNull(state.weaponName), checkNotNull(state.turretHeading),
-                checkNotNull(state.pivot), checkNotNull(state.muzzle), state.cooldown.takeIf { own },
-                state.warmup.takeIf { own }, state.targetUnitId?.takeIf { own && it in ids },
-            )
-        }.sortedBy { it.unitId }
+        return visible
+    }
 
-        fun visibleEvents(events: List<Event>): List<Event> {
-            if (events.isEmpty()) return emptyList()
-            val allowed = events.filter { event ->
-                if (event.kind in GLOBAL_MATCH_EVENT_KINDS) {
-                    true
-                } else if (event.kind == "building-reclaimed") {
-                    frame.reclaimedOwner(event.unitId) == playerId
-                } else if (event.kind in BLUEPRINT_OWNER_ONLY_EVENT_KINDS) {
-                    ConstructionBlueprintPool.ownerOfBlueprintId(event.unitId) == playerId
-                } else if (event.kind == DESTROYED_RECORD_ERASED_EVENT_KIND) {
-                    DestroyedBuildingLog.ownerOfRecordId(event.unitId) == playerId
-                } else {
-                    event.unitId != null && event.unitId in ids &&
-                        (!(event.kind.startsWith("production-") || event.kind.startsWith("upgrade-") || event.kind.startsWith("unit-action-") ||
-                            event.kind == "rally-set" || event.kind == "rally-cleared" ||
-                            event.kind in OWNER_ONLY_EVENT_KINDS) ||
-                            visibleById[event.unitId]?.ownerPlayerId == playerId)
-                }
-            }
-            if (allowed.isEmpty()) return emptyList()
-            // S1 command events retain submission order. Combat order is public-value canonical,
-            // never the hidden source/host projectile allocation order used by the simulator.
-            return allowed.filter { it.kind !in COMBAT_CANONICAL_EVENT_KINDS } + allowed.filter { it.kind in COMBAT_CANONICAL_EVENT_KINDS }
-                .sortedWith(compareBy<Event> { it.kind }.thenBy { it.unitId })
-        }
-        // Keep the committed step's events when immediate actions replace the host observation.
-        // Hidden actions must neither erase these events nor advance the player's sample identity.
-        val committed = frame.committed?.takeIf { it !== observation }
-        val combinedEvents = when {
-            committed == null || committed.events.isEmpty() -> observation.events
-            observation.events.isEmpty() -> committed.events
-            else -> committed.events + observation.events
-        }
-        val events = visibleEvents(combinedEvents)
-        val combinedResults = when {
-            committed == null || committed.actionResults.isEmpty() -> observation.actionResults
-            observation.actionResults.isEmpty() -> committed.actionResults
-            else -> committed.actionResults + observation.actionResults
-        }
-        val results = if (combinedResults.isEmpty()) {
-            emptyList()
-        } else {
-            combinedResults.filter { frame.resultOwner(it) == playerId }.map {
-                if (it is ActionResult.Accepted) ActionResult.Accepted(it.actionId, visibleEvents(it.events), it.queuedForStep) else it
+    private fun projectVisibleWeapons(
+        observation: Observation,
+        visibleById: Map<String, UnitObservation>,
+        ids: Set<String>,
+    ): List<VisibleUnitWeapon> = observation.combat?.weapons.orEmpty().filter {
+        it.weaponName != null && visibleById[it.unitId]?.alive == true
+    }.map { state ->
+        val own = visibleById.getValue(state.unitId).ownerPlayerId == playerId
+        VisibleUnitWeapon(
+            state.unitId, checkNotNull(state.weaponName), checkNotNull(state.turretHeading),
+            checkNotNull(state.pivot), checkNotNull(state.muzzle), state.cooldown.takeIf { own },
+            state.warmup.takeIf { own }, state.targetUnitId?.takeIf { own && it in ids },
+        )
+    }.sortedBy { it.unitId }
+
+    private fun projectVisibleEvents(
+        events: List<Event>,
+        frame: PlayerObservationFrame,
+        ids: Set<String>,
+        visibleById: Map<String, UnitObservation>,
+    ): List<Event> {
+        if (events.isEmpty()) return emptyList()
+        val allowed = events.filter { event ->
+            if (event.kind in GLOBAL_MATCH_EVENT_KINDS) {
+                true
+            } else if (event.kind == "building-reclaimed") {
+                frame.reclaimedOwner(event.unitId) == playerId
+            } else if (event.kind in BLUEPRINT_OWNER_ONLY_EVENT_KINDS) {
+                ConstructionBlueprintPool.ownerOfBlueprintId(event.unitId) == playerId
+            } else if (event.kind == DESTROYED_RECORD_ERASED_EVENT_KIND) {
+                DestroyedBuildingLog.ownerOfRecordId(event.unitId) == playerId
+            } else {
+                event.unitId != null && event.unitId in ids &&
+                    (!(event.kind.startsWith("production-") || event.kind.startsWith("upgrade-") || event.kind.startsWith("unit-action-") ||
+                        event.kind == "rally-set" || event.kind == "rally-cleared" ||
+                        event.kind in OWNER_ONLY_EVENT_KINDS) ||
+                        visibleById[event.unitId]?.ownerPlayerId == playerId)
             }
         }
-        val rawProjectileEvents = when {
-            committed == null || committed.projectileEvents.isEmpty() -> observation.projectileEvents
-            observation.projectileEvents.isEmpty() -> committed.projectileEvents
-            else -> committed.projectileEvents + observation.projectileEvents
-        }
+        if (allowed.isEmpty()) return emptyList()
+        return allowed.filter { it.kind !in COMBAT_CANONICAL_EVENT_KINDS } + allowed.filter { it.kind in COMBAT_CANONICAL_EVENT_KINDS }
+            .sortedWith(compareBy<Event> { it.kind }.thenBy { it.unitId })
+    }
+
+    private fun projectVisibleProjectiles(
+        observation: Observation,
+        vision: VisionSnapshot?,
+        ids: Set<String>,
+        rawProjectileEvents: List<ProjectileEventObservation>,
+    ): ProjectileProjectionResult {
         val projectedEvents = rawProjectileEvents.mapNotNull { event ->
             val value = event.projectile
             if ((!value.alwaysVisibleInFog && !isVisible(vision, value.position)) ||
@@ -659,7 +734,7 @@ internal class PlayerObservationProjector(
                 value.areaExpansion?.radius, value.sourceWeaponName?.takeIf { source != null }, value.appearance, value.lightning, beam,
             )
         }
-        val projection = projectileProjection.project(
+        return projectileProjection.project(
             observation.projectiles.filter {
                 (it.alwaysVisibleInFog || isVisible(vision, it.position)) &&
                     (it.lightning?.let { line -> isVisible(vision, line.end) } ?: true) &&
@@ -675,77 +750,40 @@ internal class PlayerObservationProjector(
                 rawProjectileEvents.forEach { retained += it.projectile.objectId }
             },
         )
-        val balance = observation.economy?.balances?.get(playerId)
-        val credits = observation.economy?.preciseBalances?.get(playerId)
-        val includeAllSpectatorQueues = spectatorIncludeAllQueues && vision == null && knowledge == null
-        val factoryQueues = if (commandControl || includeAllSpectatorQueues) {
-            visible.filter {
-                (includeAllSpectatorQueues || it.ownerPlayerId == playerId) && it.alive && it.typeId in factoryTypes
-            }.sortedBy { it.unitId }.map { factory ->
-                FactoryQueueObservation(
-                    factory.unitId,
-                    observation.economy?.queuedProduction?.get(factory.unitId).orEmpty()
-                        .map { ProductionQueueItem(it.typeId, it.progress) },
-                    factory.factoryRally,
+    }
+
+    private fun projectFactoryQueues(
+        observation: Observation,
+        visible: List<UnitObservation>,
+        includeAllSpectatorQueues: Boolean,
+    ): List<FactoryQueueObservation> = if (commandControl || includeAllSpectatorQueues) {
+        visible.filter {
+            (includeAllSpectatorQueues || it.ownerPlayerId == playerId) && it.alive && it.typeId in factoryTypes
+        }.sortedBy { it.unitId }.map { factory ->
+            FactoryQueueObservation(
+                factory.unitId,
+                observation.economy?.queuedProduction?.get(factory.unitId).orEmpty()
+                    .map { ProductionQueueItem(it.typeId, it.progress) },
+                factory.factoryRally,
+            )
+        }
+    } else emptyList()
+
+    private fun projectUpgradeQueues(
+        observation: Observation,
+        visible: List<UnitObservation>,
+        includeAllSpectatorQueues: Boolean,
+    ): List<UpgradeQueueObservation> = if (commandControl || includeAllSpectatorQueues) {
+        visible.filter { (includeAllSpectatorQueues || it.ownerPlayerId == playerId) && it.alive && it.typeId in upgradeTypes }
+            .sortedBy { it.unitId }.map { unit ->
+                UpgradeQueueObservation(
+                    unit.unitId,
+                    observation.upgrades?.queues?.get(unit.unitId).orEmpty().map {
+                        UpgradeQueueItem(it.actionKey, it.targetTypeId, it.progress)
+                    },
                 )
             }
-        } else emptyList()
-        val playerUpgrades = if (commandControl || includeAllSpectatorQueues) {
-            visible.filter { (includeAllSpectatorQueues || it.ownerPlayerId == playerId) && it.alive && it.typeId in upgradeTypes }
-                .sortedBy { it.unitId }.map { unit ->
-                    UpgradeQueueObservation(
-                        unit.unitId,
-                        observation.upgrades?.queues?.get(unit.unitId).orEmpty().map {
-                            UpgradeQueueItem(it.actionKey, it.targetTypeId, it.progress)
-                        },
-                    )
-                }
-        } else emptyList()
-        val matchOutcome = observation.matchOutcome
-        val terrainMask = resolveAuthorizedTerrainMask(knowledge, frame.buildingRevision, frame.authorizedBuildings)
-        val ownBlueprints = frame.ownBlueprints
-        val ownDestroyed = frame.ownDestroyedBuildings
-        val hiddenFogGhosts = filterHiddenFogGhosts(vision, frame.rememberedBuildings, ids)
-        val cachedKey = cached?.key
-        val key = PlayerObservationKey(
-            observation.stepIndex, observation.simulationTime, vision?.epoch, knowledge?.revision,
-            frame.buildingRevision, frame.actionRevision, frame.blueprintRevision, frame.destroyedBuildingRevision,
-            frame.fogBuildingGhostRevision,
-            visible, events, results, projection.projectiles, projection.events,
-            balance, factoryQueues, playerUpgrades, credits, weapons, matchOutcome,
-            ownBlueprints, ownDestroyed, hiddenFogGhosts,
-        )
-        // Cheap scalar revision short-circuit before deep list structural equality (`ENG-P024-003` Top 5)
-        if (cached != null && cachedKey != null &&
-            cachedKey.step == key.step &&
-            cachedKey.time == key.time &&
-            cachedKey.epoch == key.epoch &&
-            cachedKey.knowledgeRevision == key.knowledgeRevision &&
-            cachedKey.buildingRevision == key.buildingRevision &&
-            cachedKey.actionRevision == key.actionRevision &&
-            cachedKey.blueprintRevision == key.blueprintRevision &&
-            cachedKey.destroyedBuildingRevision == key.destroyedBuildingRevision &&
-            cachedKey.fogBuildingGhostRevision == key.fogBuildingGhostRevision &&
-            cachedKey.balance == key.balance &&
-            cachedKey.credits == key.credits &&
-            cachedKey.matchOutcome == key.matchOutcome &&
-            cachedKey == key
-        ) {
-            cachedObservation = cached.copy(source = observation, committed = frame.committed)
-            return cached.observation
-        }
-        val playerRevision = (cached?.revision ?: -1L) + 1L
-        val result = PlayerObservation(
-            "${worldId}:$playerId:${if (frame.hasAdvanced) "step${observation.stepIndex}" else "initial"}:${vision?.epoch ?: 0L}:$playerRevision",
-            worldId, scenarioId, playerId, observation.stepIndex, observation.simulationTime, vision, knowledge,
-            visible, events, results, projection.projectiles, projection.events, balance, factoryQueues, playerUpgrades, credits, weapons,
-            matchOutcome = matchOutcome, authorizedTerrain = terrainMask,
-            constructionBlueprints = ownBlueprints, destroyedBuildings = ownDestroyed,
-            fogBuildingGhosts = hiddenFogGhosts,
-        )
-        cachedObservation = CachedPlayerObservation(key, result, playerRevision, observation, frame.committed)
-        return result
-    }
+    } else emptyList()
 
     companion object {
         private val staticMaskCache = WeakHashMap<MapDefinition, IntArray>()

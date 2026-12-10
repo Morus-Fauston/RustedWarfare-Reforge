@@ -15,48 +15,6 @@ import com.badlogic.gdx.scenes.scene2d.Touchable
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane
 import com.badlogic.gdx.scenes.scene2d.ui.Skin
 
-enum class TouchActionTapOutcome {
-    PREVIEW,
-    EXECUTE,
-}
-
-class TouchActionPreviewState {
-    var previewUnitId: String? = null
-        private set
-    var previewActionId: String? = null
-        private set
-
-    val active: Boolean get() = previewActionId != null
-
-    fun isPreviewing(unitId: String?, actionId: String): Boolean =
-        unitId != null && previewUnitId == unitId && previewActionId == actionId
-
-    fun reconcile(currentPrimaryUnitId: String?, availableActionIds: Set<String>) {
-        if (previewUnitId == null || previewActionId == null) return
-        if (currentPrimaryUnitId == null || previewUnitId != currentPrimaryUnitId || previewActionId !in availableActionIds) {
-            clear()
-        }
-    }
-
-    fun onActionTap(primaryUnitId: String?, key: HudActionKeyModel): TouchActionTapOutcome {
-        if (key.isTargetAction) {
-            clear()
-            return TouchActionTapOutcome.EXECUTE
-        }
-        if (primaryUnitId != null && previewUnitId == primaryUnitId && previewActionId == key.id) {
-            return TouchActionTapOutcome.EXECUTE
-        }
-        previewUnitId = primaryUnitId
-        previewActionId = key.id
-        return TouchActionTapOutcome.PREVIEW
-    }
-
-    fun clear() {
-        previewUnitId = null
-        previewActionId = null
-    }
-}
-
 /**
  * Scene2D coordinator for the HUD action list, delegating pure grid/card geometry to [HudActionGridLayout],
  * GL keycap/tooltip drawing to [HudActionKeyRenderer], and floating touch/tooltip cards to
@@ -150,7 +108,7 @@ internal class HudActionPanel(
     private val flashTimers = LinkedHashMap<String, Float>()
     internal val touchPreview = TouchActionPreviewState()
     private var activePrimaryUnitId: String? = null
-    private var activeSelectionToken: Any? = null
+    internal var activeSelectionToken: Any? = null
     internal var activeLanguage: UiLanguage = UiLanguage.ZH
         private set
     private var compactLayout: Boolean = false
@@ -211,67 +169,12 @@ internal class HudActionPanel(
 
     private var ownerTextY: Float = 0f
 
-    private class CommonButtonActor(
-        val index: Int,
-        private val panel: HudActionPanel,
-        private val onClick: (String) -> Unit,
-    ) : Actor() {
-        var model: HudCommonCommandModel? = null
-        var hovered: Boolean = false
-            private set
-        private var pressActive = false
-        private var capturedPointer = -1
-        private var pressOwnerToken: Any? = null
-
-        fun cancelPress() {
-            pressActive = false
-            capturedPointer = -1
-            pressOwnerToken = null
-        }
-        fun clearHover() { hovered = false }
-
-        init {
-            addListener(object : InputListener() {
-                override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-                    if ((!panel.touchControls && pointer != 0) || capturedPointer != -1 || button != Input.Buttons.LEFT || model == null) return false
-                    panel.onSyncBeforeRelease()
-                    if (!panel.activeGuard() || model == null) return false
-                    capturedPointer = pointer
-                    pressActive = true
-                    pressOwnerToken = panel.activeSelectionToken
-                    return true
-                }
-
-                override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
-                    if (pointer != capturedPointer || button != Input.Buttons.LEFT) return
-                    val wasPressed = pressActive
-                    val ownerToken = pressOwnerToken
-                    cancelPress()
-                    if (!wasPressed || event.isTouchFocusCancel) return
-                    if (x !in 0f..width || y !in 0f..height) return
-                    panel.onSyncBeforeRelease()
-                    val m = model ?: return
-                    if (!panel.activeGuard() || panel.activeSelectionToken != ownerToken) return
-                    onClick(m.id)
-                }
-
-                override fun enter(event: InputEvent, x: Float, y: Float, pointer: Int, fromActor: Actor?) {
-                    if (pointer == -1) hovered = true
-                }
-
-                override fun exit(event: InputEvent, x: Float, y: Float, pointer: Int, toActor: Actor?) {
-                    if (pointer == -1) hovered = false
-                }
-            })
-        }
-    }
-
-    private val commonButtons = ArrayList<CommonButtonActor>(6)
+    private val commonButtons = ArrayList<HudCommonButtonActor>(6)
 
     private fun ensureCommonButtonPool(size: Int) {
         while (commonButtons.size < size) {
             val idx = commonButtons.size
-            val actor = CommonButtonActor(idx, this) { id ->
+            val actor = HudCommonButtonActor(idx, this) { id ->
                 touchPreview.clear()
                 onCommonCommand(id)
             }

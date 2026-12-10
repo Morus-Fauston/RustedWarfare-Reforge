@@ -269,7 +269,9 @@ internal object FogSafeSearchFork {
             }
         }
         val forkBuildingWork = parentState.buildingWork.scrubForPerspective(authorizedOwners)
-        val forkTempVision = parentState.temporaryVision.filter { it.owner in authorizedOwners }
+        val forkTempVision = parentState.temporaryVision.mapNotNull {
+            if (it.owner in authorizedOwners) it.copy() else null
+        }
         val forkMatchRuntime = parentState.matchRuntime?.let { SearchForkStateScrubber.scrubMatchRuntime(it, authorizedOwners) }
 
         val forkKnowledgeRules = parent.knowledgeRules

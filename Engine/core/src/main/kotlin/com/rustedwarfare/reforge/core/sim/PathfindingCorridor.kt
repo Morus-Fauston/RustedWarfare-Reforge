@@ -215,6 +215,18 @@ object PathfindingCorridor {
         )
     }
 
+    private data class CorridorRosterIds(
+        val hoverUnitId: String,
+        val battleshipId: String,
+        val lightBoatId: String,
+        val mechProductId: String,
+        val landFacId: String,
+        val mechFacId: String,
+        val seaFacId: String,
+        val useAuthoredSeaFac: Boolean,
+        val hasRealSub: Boolean,
+    )
+
     fun buildScenario(definitions: Map<String, UnitDefinition>): Scenario {
         val map = buildMap()
         val rawPack = ScenarioCatalog.authenticPackDefinitions(definitions)
@@ -222,538 +234,12 @@ object PathfindingCorridor {
         for ((k, v) in definitions) {
             tunedDefs[k] = UnitExhibitionGallery.withGallerySightRange(v, minSightTiles = 320)
         }
-
-        val baseTank = tunedDefs["c_tank"] ?: tunedDefs.values.first { it.building == null && it.movement.type == MovementType.LAND }
-
-        // Tune c_tank with crisp build rate & full-map showcase vision
-        tunedDefs["c_tank"] = UnitDefinition(
-            id = "c_tank",
-            className = baseTank.className,
-            radius = 6.0,
-            displayRadius = 6.0,
-            totalFrames = baseTank.totalFrames,
-            imagePath = baseTank.imagePath,
-            imageScale = baseTank.imageScale,
-            movement = baseTank.movement.copy(
-                type = MovementType.LAND,
-                moveSpeed = 1.10,
-                moveAccelerationSpeed = 0.08,
-                moveDecelerationSpeed = 0.12,
-                maxTurnSpeed = 4.5,
-                turnAcceleration = 0.35,
-            ),
-            retainedUnconsumed = emptySet(),
-            fogOfWarSightRange = 320,
-            combat = baseTank.combat,
-            durability = baseTank.durability ?: DurabilityProfile(210.0, null),
-            build = BuildProfile(200L, 0.0045f),
-            movementCollision = MovementCollisionShape.Circle(6.0),
-            mass = 3_000.0,
-        )
-
-        // Tune fast_scout & slow_heavy so they serve BOTH Station 3 (overtake) AND Station 5 (Alt vanguard escort)
-        // while staying 100% compatible with SandboxLoader.catalogVisualAliases!
-        tunedDefs["fast_scout"] = UnitDefinition(
-            id = "fast_scout",
-            className = baseTank.className,
-            radius = 6.0,
-            displayRadius = 6.0,
-            totalFrames = baseTank.totalFrames,
-            imagePath = baseTank.imagePath,
-            imageScale = baseTank.imageScale,
-            movement = baseTank.movement.copy(
-                type = MovementType.LAND,
-                moveSpeed = 1.65,
-                moveAccelerationSpeed = 0.10,
-                moveDecelerationSpeed = 0.16,
-                maxTurnSpeed = 7.5,
-                turnAcceleration = 1.0,
-            ),
-            retainedUnconsumed = emptySet(),
-            fogOfWarSightRange = 320,
-            combat = baseTank.combat?.copy(maxHp = 95.0, attackRange = 210.0),
-            durability = DurabilityProfile(95.0, null),
-            build = BuildProfile(180L, 0.015f),
-            movementCollision = MovementCollisionShape.Circle(6.0),
-            mass = 2_200.0,
-        )
-
-        tunedDefs["slow_heavy"] = UnitDefinition(
-            id = "slow_heavy",
-            className = baseTank.className,
-            radius = 14.0,
-            displayRadius = 14.0,
-            totalFrames = baseTank.totalFrames,
-            imagePath = baseTank.imagePath,
-            imageScale = baseTank.imageScale,
-            movement = baseTank.movement.copy(
-                type = MovementType.LAND,
-                moveSpeed = 0.60,
-                moveAccelerationSpeed = 0.06,
-                moveDecelerationSpeed = 0.10,
-                maxTurnSpeed = 2.4,
-                turnAcceleration = 0.25,
-            ),
-            retainedUnconsumed = emptySet(),
-            fogOfWarSightRange = 320,
-            combat = baseTank.combat?.copy(maxHp = 1800.0, attackRange = 110.0),
-            durability = DurabilityProfile(1800.0, null),
-            build = BuildProfile(800L, 0.012f),
-            movementCollision = MovementCollisionShape.Circle(14.0),
-            mass = 36_000.0,
-        )
-
-        val hoverUnitId = if ("hoverTank" in rawPack && "hoverTank" in tunedDefs) {
-            val ht = tunedDefs.getValue("hoverTank")
-            tunedDefs["hoverTank"] = UnitExhibitionGallery.withGallerySightRange(
-                UnitDefinition(
-                    id = ht.id,
-                    className = ht.className,
-                    radius = ht.radius,
-                    displayRadius = ht.displayRadius,
-                    totalFrames = ht.totalFrames,
-                    imagePath = ht.imagePath,
-                    imageScale = ht.imageScale,
-                    movement = ht.movement.copy(moveSpeed = 1.55),
-                    retainedUnconsumed = emptySet(),
-                    fogOfWarSightRange = 320,
-                    combat = ht.combat,
-                    durability = ht.durability,
-                    build = ht.build ?: BuildProfile(250L, 0.015f),
-                    shadowImagePath = ht.shadowImagePath,
-                    shield = ht.shield,
-                    shieldImagePath = ht.shieldImagePath,
-                    energy = ht.energy,
-                    techLevel = ht.techLevel,
-                    movementCollision = MovementCollisionShape.Circle(ht.radius),
-                    mass = 2_400.0,
-                ),
-                minSightTiles = 320,
-            )
-            "hoverTank"
-        } else {
-            "fast_scout"
-        }
-
-        // Slender 84x20 capital ship for Station 7 (heavyBattleship when in pack, else escort_battleship)
-        val battleshipId = if ("heavyBattleship" in rawPack && "heavyBattleship" in tunedDefs) {
-            val hb = tunedDefs.getValue("heavyBattleship")
-            tunedDefs["heavyBattleship"] = UnitDefinition(
-                id = hb.id,
-                className = hb.className,
-                radius = hb.radius,
-                displayRadius = hb.displayRadius,
-                totalFrames = hb.totalFrames,
-                imagePath = hb.imagePath,
-                imageScale = hb.imageScale,
-                movement = hb.movement.copy(
-                    type = MovementType.WATER,
-                    moveSpeed = 1.08,
-                    moveAccelerationSpeed = 0.04,
-                    moveDecelerationSpeed = 0.08,
-                    maxTurnSpeed = 1.48,
-                    turnAcceleration = 0.12,
-                    reverseSpeedPercentage = 0.55,
-                    canTurnInPlace = false,
-                    linearThrottle = true,
-                ),
-                retainedUnconsumed = emptySet(),
-                fogOfWarSightRange = 320,
-                combat = hb.combat,
-                durability = hb.durability,
-                build = BuildProfile(450L, 0.0042f),
-                directHitTargetKind = hb.directHitTargetKind,
-                authoredWaterCombat = hb.authoredWaterCombat,
-                shadowImagePath = hb.shadowImagePath,
-                shield = hb.shield,
-                shieldImagePath = hb.shieldImagePath,
-                transportSlots = hb.transportSlots,
-                selfRegenRate = hb.selfRegenRate,
-                techLevel = hb.techLevel,
-                movementCollision = MovementCollisionShape.Rectangle(length = 84.0, width = 20.0),
-                mass = 40_000.0,
-            )
-            "heavyBattleship"
-        } else {
-            val eb = tunedDefs["escort_battleship"] ?: baseTank
-            tunedDefs["escort_battleship"] = UnitDefinition(
-                id = "escort_battleship",
-                className = eb.className,
-                radius = 24.0,
-                displayRadius = 24.0,
-                totalFrames = eb.totalFrames,
-                imagePath = eb.imagePath,
-                imageScale = eb.imageScale,
-                movement = eb.movement.copy(
-                    type = MovementType.WATER,
-                    moveSpeed = 1.08,
-                    moveAccelerationSpeed = 0.04,
-                    moveDecelerationSpeed = 0.08,
-                    maxTurnSpeed = 1.48,
-                    turnAcceleration = 0.12,
-                    slidingMode = false,
-                    ignoringBody = false,
-                    reverseSpeedPercentage = 0.55,
-                    canTurnInPlace = false,
-                    linearThrottle = true,
-                ),
-                retainedUnconsumed = emptySet(),
-                fogOfWarSightRange = 320,
-                combat = eb.combat ?: baseTank.combat,
-                durability = DurabilityProfile(2200.0, null),
-                build = BuildProfile(450L, 0.0042f),
-                movementCollision = MovementCollisionShape.Rectangle(length = 84.0, width = 20.0),
-                mass = 40_000.0,
-            )
-            "escort_battleship"
-        }
-
-        // Light boat for Station 6 sea factory & Station 7 sweep/buoyant trials:
-        // Prefer authentic gunBoat (reforge:core) / gunboat (phase-seven-sandbox), else hovercraft, else escort_gunboat.
-        val gunboatKey = listOf("gunBoat", "gunboat").firstOrNull { it in rawPack && it in tunedDefs }
-        val lightBoatId = when {
-            gunboatKey != null -> {
-                val gb = tunedDefs.getValue(gunboatKey)
-                tunedDefs[gunboatKey] = UnitDefinition(
-                    id = gb.id,
-                    className = gb.className,
-                    radius = gb.radius,
-                    displayRadius = gb.displayRadius,
-                    totalFrames = gb.totalFrames,
-                    imagePath = gb.imagePath,
-                    imageScale = gb.imageScale,
-                    movement = gb.movement.copy(
-                        type = MovementType.WATER,
-                        moveSpeed = 1.45,
-                        moveAccelerationSpeed = 0.06,
-                        moveDecelerationSpeed = 0.16,
-                        maxTurnSpeed = 2.8,
-                        turnAcceleration = 0.35,
-                        reverseSpeedPercentage = 0.55,
-                        linearThrottle = true,
-                    ),
-                    retainedUnconsumed = emptySet(),
-                    fogOfWarSightRange = 320,
-                    combat = gb.combat,
-                    durability = gb.durability,
-                    build = BuildProfile(280L, 0.0042f),
-                    directHitTargetKind = gb.directHitTargetKind,
-                    authoredWaterCombat = gb.authoredWaterCombat,
-                    shadowImagePath = gb.shadowImagePath,
-                    techLevel = gb.techLevel,
-                    movementCollision = MovementCollisionShape.Rectangle(length = 28.0, width = 13.0),
-                    mass = 1_800.0,
-                )
-                gunboatKey
-            }
-            "hovercraft" in rawPack && "hovercraft" in tunedDefs -> {
-                val hc = tunedDefs.getValue("hovercraft")
-                tunedDefs["hovercraft"] = UnitDefinition(
-                    id = hc.id,
-                    className = hc.className,
-                    radius = hc.radius,
-                    displayRadius = hc.displayRadius,
-                    totalFrames = hc.totalFrames,
-                    imagePath = hc.imagePath,
-                    imageScale = hc.imageScale,
-                    movement = baseTank.movement.copy(
-                        type = MovementType.WATER,
-                        hover = null,
-                        moveSpeed = 1.45,
-                        moveAccelerationSpeed = 0.06,
-                        moveDecelerationSpeed = 0.16,
-                        maxTurnSpeed = 2.8,
-                        turnAcceleration = 0.35,
-                        slidingMode = false,
-                        ignoringBody = false,
-                        reverseSpeedPercentage = 0.55,
-                        linearThrottle = true,
-                    ),
-                    retainedUnconsumed = emptySet(),
-                    fogOfWarSightRange = 320,
-                    combat = baseTank.combat?.copy(
-                        maxHp = 320.0,
-                        turretImagePath = null,
-                        namedWeapons = null,
-                        deadImagePath = hc.durability?.deadImagePath,
-                    ),
-                    durability = DurabilityProfile(320.0, hc.durability?.deadImagePath),
-                    build = BuildProfile(280L, 0.0042f),
-                    shadowImagePath = hc.shadowImagePath,
-                    techLevel = hc.techLevel,
-                    movementCollision = MovementCollisionShape.Rectangle(length = 28.0, width = 13.0),
-                    mass = 1_800.0,
-                )
-                "hovercraft"
-            }
-            else -> {
-                val eg = tunedDefs["escort_gunboat"] ?: baseTank
-                tunedDefs["escort_gunboat"] = UnitDefinition(
-                    id = "escort_gunboat",
-                    className = eg.className,
-                    radius = 12.0,
-                    displayRadius = 12.0,
-                    totalFrames = eg.totalFrames,
-                    imagePath = eg.imagePath,
-                    imageScale = eg.imageScale,
-                    movement = eg.movement.copy(
-                        type = MovementType.WATER,
-                        moveSpeed = 1.45,
-                        moveAccelerationSpeed = 0.06,
-                        moveDecelerationSpeed = 0.16,
-                        maxTurnSpeed = 2.8,
-                        turnAcceleration = 0.35,
-                        slidingMode = false,
-                        ignoringBody = false,
-                        reverseSpeedPercentage = 0.55,
-                        linearThrottle = true,
-                    ),
-                    retainedUnconsumed = emptySet(),
-                    fogOfWarSightRange = 320,
-                    combat = eg.combat ?: baseTank.combat,
-                    durability = DurabilityProfile(320.0, null),
-                    build = BuildProfile(280L, 0.0042f),
-                    movementCollision = MovementCollisionShape.Rectangle(length = 28.0, width = 13.0),
-                    mass = 1_800.0,
-                )
-                "escort_gunboat"
-            }
-        }
-
-        // Mech product for Station 6 rally factory (authentic mechGun with brisk buildSpeed if in pack, else c_tank)
-        val mechProductId = if ("mechGun" in rawPack && "mechGun" in tunedDefs) {
-            val mg = tunedDefs.getValue("mechGun")
-            tunedDefs["mechGun"] = UnitExhibitionGallery.withGallerySightRange(
-                mg.let { src ->
-                    UnitDefinition(
-                        id = src.id,
-                        className = src.className,
-                        radius = src.radius,
-                        displayRadius = src.displayRadius,
-                        totalFrames = src.totalFrames,
-                        imagePath = src.imagePath,
-                        imageScale = src.imageScale,
-                        movement = src.movement.copy(moveSpeed = 1.15),
-                        retainedUnconsumed = src.retainedUnconsumed,
-                        fogOfWarSightRange = 320,
-                        combat = src.combat,
-                        durability = src.durability,
-                        build = BuildProfile(250L, 0.015f),
-                        mech = src.mech,
-                        shadowImagePath = src.shadowImagePath,
-                        techLevel = src.techLevel,
-                        mass = src.mass,
-                    )
-                },
-                minSightTiles = 320,
-            )
-            "mechGun"
-        } else {
-            "c_tank"
-        }
-
-        // Sea product for Station 6 coastal harbor factory (must satisfy AuthorFactoryRules.accepts(NATIVE_SEA): WATER && combat != null)
-        val seaProductId = when {
-            tunedDefs[lightBoatId]?.let { it.movement.type == MovementType.WATER && it.combat != null } == true -> lightBoatId
-            tunedDefs[battleshipId]?.combat != null -> battleshipId
-            else -> lightBoatId
-        }
-
-        // Station 6 Factories: Configure authentic landFactory / mechFactory / seaFactory IDs via AuthorFactoryRules
-        // so both SimulationContext validation (including rallyEnabled = true on mechFactory!) AND client visual slot binding succeed 100%.
-        val landFacId = if ("landFactory" in rawPack) "landFactory" else "corridor_land_factory"
-        val rawLandFac = rawPack["landFactory"]
-        tunedDefs[landFacId] = UnitDefinition(
-            id = landFacId,
-            className = "AuthoredBuilding",
-            radius = 30.0,
-            displayRadius = 30.0,
-            totalFrames = rawLandFac?.totalFrames ?: 1,
-            imagePath = rawLandFac?.imagePath ?: baseTank.imagePath,
-            imageScale = rawLandFac?.imageScale ?: 1.0,
-            movement = MovementProfile(MovementType.NONE, 0.0, 0.0, 0.0, 0.0, 0.0, false, false),
-            retainedUnconsumed = emptySet(),
-            fogOfWarSightRange = 320,
-            combat = null,
-            durability = DurabilityProfile(1200.0, rawLandFac?.durability?.deadImagePath),
-            building = BuildingProfile(
-                footprint = BuildingFootprint(-1, -1, 1, 1),
-                placementFootprint = BuildingFootprint(-1, -1, 1, 3),
-                foundationMovementType = MovementType.LAND,
-                backImagePath = rawLandFac?.building?.backImagePath,
-            ),
-            production = ProductionProfile(listOf("c_tank"), FactoryExitProfile.NATIVE_LAND, speedMultiplier = 1f, rallyEnabled = false),
-            construction = ConstructionProfile(700L, 0.002f),
-        )
-
-        val mechFacId = if ("mechFactory" in rawPack) "mechFactory" else "corridor_mech_factory"
-        val rawMechFac = rawPack["mechFactory"]
-        tunedDefs[mechFacId] = UnitDefinition(
-            id = mechFacId,
-            className = "AuthoredBuilding",
-            radius = 30.0,
-            displayRadius = 30.0,
-            totalFrames = rawMechFac?.totalFrames ?: 1,
-            imagePath = rawMechFac?.imagePath ?: baseTank.imagePath,
-            imageScale = rawMechFac?.imageScale ?: 1.0,
-            movement = MovementProfile(MovementType.NONE, 0.0, 0.0, 0.0, 0.0, 0.0, false, false),
-            retainedUnconsumed = emptySet(),
-            fogOfWarSightRange = 320,
-            combat = null,
-            durability = DurabilityProfile(1800.0, rawMechFac?.durability?.deadImagePath),
-            building = BuildingProfile(
-                footprint = BuildingFootprint(-1, -1, 1, 1),
-                placementFootprint = BuildingFootprint(-1, -1, 1, 3),
-                foundationMovementType = MovementType.LAND,
-                backImagePath = rawMechFac?.building?.backImagePath,
-            ),
-            production = ProductionProfile(listOf(mechProductId), FactoryExitProfile.CUSTOM_MECH, speedMultiplier = 1f, rallyEnabled = true),
-            construction = ConstructionProfile(1000L, 0.002f),
-        )
-
-        val seaFacId = if ("seaFactoryT2" in rawPack) "seaFactoryT2" else if ("seaFactory" in rawPack) "seaFactory" else "corridor_sea_factory"
-        val rawSeaFac = rawPack[seaFacId]
-        val useAuthoredSeaFac = tunedDefs[seaProductId]?.let { it.movement.type == MovementType.WATER && it.combat != null } == true
-        tunedDefs[seaFacId] = UnitDefinition(
-            id = seaFacId,
-            className = "AuthoredBuilding",
-            radius = 30.0,
-            displayRadius = 30.0,
-            totalFrames = rawSeaFac?.totalFrames ?: 1,
-            imagePath = rawSeaFac?.imagePath ?: baseTank.imagePath,
-            imageScale = rawSeaFac?.imageScale ?: 1.0,
-            movement = MovementProfile(MovementType.NONE, 0.0, 0.0, 0.0, 0.0, 0.0, false, false),
-            retainedUnconsumed = emptySet(),
-            fogOfWarSightRange = 320,
-            combat = null,
-            durability = DurabilityProfile(1400.0, rawSeaFac?.durability?.deadImagePath),
-            building = BuildingProfile(
-                footprint = BuildingFootprint(-1, -1, 1, 1),
-                placementFootprint = BuildingFootprint(-1, -1, 1, 3),
-                foundationMovementType = if (useAuthoredSeaFac) MovementType.WATER else MovementType.LAND,
-                backImagePath = rawSeaFac?.building?.backImagePath,
-            ),
-            production = if (useAuthoredSeaFac) {
-                ProductionProfile(listOf(seaProductId), FactoryExitProfile.NATIVE_SEA, speedMultiplier = 1f, rallyEnabled = false)
-            } else {
-                ProductionProfile(listOf("c_tank"), FactoryExitProfile.NATIVE_LAND, speedMultiplier = 1f, rallyEnabled = false)
-            },
-            construction = ConstructionProfile(1200L, 0.002f),
-        )
-
-        val hasRealSub = "attackSubmarine" in rawPack && "attackSubmarine" in tunedDefs
-
-        val units = buildList {
-            // 1. Station 1: 32 c_tanks in neat 4x8 Idle formation spanning across the 1-tile, 3-tile, and 5-tile gates
-            for (i in 0 until S1_CROWD_COUNT) {
-                val col = i / 8
-                val row = i % 8
-                val spawnY = if (row == 0 && col < 2) 128.0 else 158.0 + row * 26.0
-                add(
-                    UnitSpawn(
-                        unitId = String.format("s1-tank-%02d", i),
-                        ownerPlayerId = "p1",
-                        typeId = "c_tank",
-                        position = Position(450.0 - col * 28.0, spawnY),
-                        heading = 90.0,
-                        pacifistShowcase = true,
-                    )
-                )
-            }
-
-            // 2. Station 2: Opposed single-lane 1-tile bridge crossing & mouth yielding (exact narrow-bridge-yield geometry)
-            // s2-east-0 starts on the west bridge span (x=1985 inside x=1960..2060) while s2-west-0 approaches from x=2128 and yields outside the east mouth!
-            add(UnitSpawn("s2-east-0", "p1", "c_tank", Position(1985.0, 210.0), 90.0, pacifistShowcase = true))
-            add(UnitSpawn("s2-west-0", "p1", "c_tank", Position(2128.0, 210.0), 270.0, pacifistShowcase = true))
-
-            // 3. Station 3: 4 slow_heavy ahead + 8 fast_scout & 4 hoverTank behind in 12-tile corridor (y = 520..760)
-            for (i in 0 until 4) {
-                add(UnitSpawn("s3-heavy-$i", "p1", "slow_heavy", Position(310.0, 566.0 + i * 44.0), 90.0, pacifistShowcase = true))
-            }
-            for (i in 0 until 8) {
-                val c = i / 4
-                val r = i % 4
-                add(UnitSpawn("s3-scout-$i", "p1", "fast_scout", Position(165.0 - c * 28.0, 560.0 + r * 40.0), 90.0, pacifistShowcase = true))
-            }
-            for (i in 0 until 4) {
-                add(UnitSpawn("s3-hover-$i", "p1", hoverUnitId, Position(105.0, 566.0 + i * 44.0), 90.0, pacifistShowcase = true))
-            }
-
-            // 4. Station 4: 100 c_tanks in neat 25x4 corridor-aligned column facing the undersized 8x4 cul-de-sac pocket (mouth x=2120)
-            for (i in 0 until 100) {
-                val col = i / 4
-                val row = i % 4
-                add(
-                    UnitSpawn(
-                        unitId = String.format("s4-cds-%02d", i),
-                        ownerPlayerId = "p1",
-                        typeId = "c_tank",
-                        position = Position(2000.0 - col * 26.0, 606.0 + row * 22.0),
-                        heading = 90.0,
-                        pacifistShowcase = true,
-                    )
-                )
-            }
-
-            // 5. Station 5: 5 fast_scout ranged escorts intentionally 145px AHEAD of 5 slow_heavy vanguards (y = 950..1180)
-            for (i in 0 until 5) {
-                add(UnitSpawn("s5-light-$i", "p1", "fast_scout", Position(300.0, 998.0 + i * 34.0), 90.0, pacifistShowcase = true))
-            }
-            for (i in 0 until 5) {
-                add(UnitSpawn("s5-heavy-$i", "p1", "slow_heavy", Position(155.0, 976.0 + i * 46.0), 90.0, pacifistShowcase = true))
-            }
-
-            // 6. Station 6: Three full-height bays — Land Factory (south fan-out), Mech Factory (north exit + north rally merge), Sea Factory (harbor berths)
-            add(UnitSpawn("s6-land-factory", "p1", landFacId, Position(1480.0, 930.0), 180.0, pacifistShowcase = true))
-            // FactoryExitProfile.CUSTOM_MECH exits along factory.heading + 180.0 -> heading = 180.0 exits straight North (0.0) toward (1890, 935)!
-            add(UnitSpawn("s6-mech-factory", "p1", mechFacId, Position(1890.0, 1210.0), 180.0, pacifistShowcase = true))
-            if (mechProductId != "c_tank") {
-                add(UnitSpawn("s6-mech-guide", "p1", mechProductId, Position(2030.0, 900.0), 270.0, pacifistShowcase = true))
-            }
-            if (useAuthoredSeaFac) {
-                add(UnitSpawn("s6-sea-factory", "p1", seaFacId, Position(2330.0, 950.0), 180.0, pacifistShowcase = true))
-            } else {
-                add(UnitSpawn("s6-sea-factory", "p1", seaFacId, Position(1600.0, 930.0), 180.0, pacifistShowcase = true))
-            }
-
-            // 7. Station 7: Complex Bay & Slender Unit Trial Zone (cols 1..126, rows 66..96 -> y = 1320..1940)
-            // 7A: West cliff dock reactive K-Turn (bow 4px from west cliff x=100, facing 270° West)
-            add(UnitSpawn("s7-kturn-ship", "p1", battleshipId, Position(146.0, 1590.0), 270.0, pacifistShowcase = true))
-
-            // 7B: Heavy battleship rotational/hull sweep push of 2 adjacent light craft (light craft remain Idle!)
-            add(UnitSpawn("s7-sweep-ship", "p1", battleshipId, Position(640.0, 1455.0), 90.0, pacifistShowcase = true))
-            add(UnitSpawn("s7-light-0", "p1", lightBoatId, Position(676.0, 1471.0), 90.0, pacifistShowcase = true))
-            add(UnitSpawn("s7-light-1", "p1", lightBoatId, Position(604.0, 1439.0), 90.0, pacifistShowcase = true))
-
-            // 7C: Submarine submerged directly beneath 3 tightly packed surface craft (BuoyantDepenetration; west bow at x=597 stays directly clickable)
-            if (hasRealSub) {
-                add(
-                    UnitSpawn(
-                        unitId = "s7-sub",
-                        ownerPlayerId = "p1",
-                        typeId = "attackSubmarine",
-                        position = Position(610.0, 1790.0),
-                        heading = 90.0,
-                        initialSubmarineSurfaced = false,
-                        pacifistShowcase = true,
-                    )
-                )
-            }
-            add(UnitSpawn("s7-pack-0", "p1", lightBoatId, Position(624.0, 1774.0), 90.0, pacifistShowcase = true))
-            add(UnitSpawn("s7-pack-1", "p1", lightBoatId, Position(624.0, 1806.0), 90.0, pacifistShowcase = true))
-            add(UnitSpawn("s7-pack-2", "p1", lightBoatId, Position(662.0, 1790.0), 90.0, pacifistShowcase = true))
-
-            // 7D: 3 slender 84x20 capital ships in parallel lanes -> S-channel -> 180° U-bend -> North-aligned parallel berths
-            add(UnitSpawn("s7-fleet-0", "p1", battleshipId, Position(1460.0, 1595.0), 90.0, pacifistShowcase = true))
-            add(UnitSpawn("s7-fleet-1", "p1", battleshipId, Position(1460.0, 1635.0), 90.0, pacifistShowcase = true))
-            add(UnitSpawn("s7-fleet-2", "p1", battleshipId, Position(1460.0, 1675.0), 90.0, pacifistShowcase = true))
-        }
-
+        val roster = configureCorridorDefinitions(rawPack, tunedDefs)
+        val units = buildCorridorUnitSpawns(roster)
         val players = listOf(
             Player("p1", PlayerControl.LOCAL, "allies"),
             Player("p2", PlayerControl.LOCAL, "allies"),
         )
-
         val activeTypeIds = LinkedHashSet<String>()
         for (u in units) {
             activeTypeIds += u.typeId
@@ -764,7 +250,6 @@ object PathfindingCorridor {
                 tunedDefs[id]?.let { put(id, it) }
             }
         }
-
         return Scenario(
             scenarioId = SCENE_ID,
             map = map,
@@ -783,6 +268,315 @@ object PathfindingCorridor {
                 nextObjectId = 8L + units.size,
             ),
         )
+    }
+
+    private fun configureCorridorDefinitions(
+        rawPack: Map<String, UnitDefinition>,
+        tunedDefs: LinkedHashMap<String, UnitDefinition>,
+    ): CorridorRosterIds {
+        val baseTank = tunedDefs["c_tank"] ?: tunedDefs.values.first { it.building == null && it.movement.type == MovementType.LAND }
+        configureCorridorLandDefinitions(baseTank, tunedDefs)
+        val hoverUnitId = configureCorridorHoverDefinition(rawPack, tunedDefs)
+        val battleshipId = configureCorridorBattleshipDefinition(rawPack, tunedDefs, baseTank)
+        val lightBoatId = configureCorridorLightBoatDefinition(rawPack, tunedDefs, baseTank)
+        val mechProductId = configureCorridorMechDefinition(rawPack, tunedDefs)
+        val seaProductId = when {
+            tunedDefs[lightBoatId]?.let { it.movement.type == MovementType.WATER && it.combat != null } == true -> lightBoatId
+            tunedDefs[battleshipId]?.combat != null -> battleshipId
+            else -> lightBoatId
+        }
+        val landFacId = if ("landFactory" in rawPack) "landFactory" else "corridor_land_factory"
+        val rawLandFac = rawPack["landFactory"]
+        tunedDefs[landFacId] = buildCorridorFactoryDef(
+            id = landFacId, rawFac = rawLandFac, baseTank = baseTank, hp = 1200.0, price = 700L,
+            foundation = MovementType.LAND,
+            production = ProductionProfile(listOf("c_tank"), FactoryExitProfile.NATIVE_LAND, speedMultiplier = 1f, rallyEnabled = false),
+        )
+        val mechFacId = if ("mechFactory" in rawPack) "mechFactory" else "corridor_mech_factory"
+        val rawMechFac = rawPack["mechFactory"]
+        tunedDefs[mechFacId] = buildCorridorFactoryDef(
+            id = mechFacId, rawFac = rawMechFac, baseTank = baseTank, hp = 1800.0, price = 1000L,
+            foundation = MovementType.LAND,
+            production = ProductionProfile(listOf(mechProductId), FactoryExitProfile.CUSTOM_MECH, speedMultiplier = 1f, rallyEnabled = true),
+        )
+        val seaFacId = if ("seaFactoryT2" in rawPack) "seaFactoryT2" else if ("seaFactory" in rawPack) "seaFactory" else "corridor_sea_factory"
+        val rawSeaFac = rawPack[seaFacId]
+        val useAuthoredSeaFac = tunedDefs[seaProductId]?.let { it.movement.type == MovementType.WATER && it.combat != null } == true
+        tunedDefs[seaFacId] = buildCorridorFactoryDef(
+            id = seaFacId, rawFac = rawSeaFac, baseTank = baseTank, hp = 1400.0, price = 1200L,
+            foundation = if (useAuthoredSeaFac) MovementType.WATER else MovementType.LAND,
+            production = if (useAuthoredSeaFac) {
+                ProductionProfile(listOf(seaProductId), FactoryExitProfile.NATIVE_SEA, speedMultiplier = 1f, rallyEnabled = false)
+            } else {
+                ProductionProfile(listOf("c_tank"), FactoryExitProfile.NATIVE_LAND, speedMultiplier = 1f, rallyEnabled = false)
+            },
+        )
+        val hasRealSub = "attackSubmarine" in rawPack && "attackSubmarine" in tunedDefs
+        return CorridorRosterIds(hoverUnitId, battleshipId, lightBoatId, mechProductId, landFacId, mechFacId, seaFacId, useAuthoredSeaFac, hasRealSub)
+    }
+
+    private fun buildCorridorFactoryDef(
+        id: String,
+        rawFac: UnitDefinition?,
+        baseTank: UnitDefinition,
+        hp: Double,
+        price: Long,
+        foundation: MovementType,
+        production: ProductionProfile,
+    ): UnitDefinition = UnitDefinition(
+        id = id,
+        className = "AuthoredBuilding",
+        radius = 30.0,
+        displayRadius = 30.0,
+        totalFrames = rawFac?.totalFrames ?: 1,
+        imagePath = rawFac?.imagePath ?: baseTank.imagePath,
+        imageScale = rawFac?.imageScale ?: 1.0,
+        movement = MovementProfile(MovementType.NONE, 0.0, 0.0, 0.0, 0.0, 0.0, false, false),
+        retainedUnconsumed = emptySet(),
+        fogOfWarSightRange = 320,
+        combat = null,
+        durability = DurabilityProfile(hp, rawFac?.durability?.deadImagePath),
+        building = BuildingProfile(
+            footprint = BuildingFootprint(-1, -1, 1, 1),
+            placementFootprint = BuildingFootprint(-1, -1, 1, 3),
+            foundationMovementType = foundation,
+            backImagePath = rawFac?.building?.backImagePath,
+        ),
+        production = production,
+        construction = ConstructionProfile(price, 0.002f),
+    )
+
+    private fun configureCorridorLandDefinitions(
+        baseTank: UnitDefinition,
+        tunedDefs: LinkedHashMap<String, UnitDefinition>,
+    ) {
+        tunedDefs["c_tank"] = UnitDefinition(
+            id = "c_tank", className = baseTank.className, radius = 6.0, displayRadius = 6.0,
+            totalFrames = baseTank.totalFrames, imagePath = baseTank.imagePath, imageScale = baseTank.imageScale,
+            movement = baseTank.movement.copy(
+                type = MovementType.LAND, moveSpeed = 1.10, moveAccelerationSpeed = 0.08,
+                moveDecelerationSpeed = 0.12, maxTurnSpeed = 4.5, turnAcceleration = 0.35,
+            ),
+            retainedUnconsumed = emptySet(), fogOfWarSightRange = 320, combat = baseTank.combat,
+            durability = baseTank.durability ?: DurabilityProfile(210.0, null),
+            build = BuildProfile(200L, 0.0045f), movementCollision = MovementCollisionShape.Circle(6.0), mass = 3_000.0,
+        )
+        tunedDefs["fast_scout"] = UnitDefinition(
+            id = "fast_scout", className = baseTank.className, radius = 6.0, displayRadius = 6.0,
+            totalFrames = baseTank.totalFrames, imagePath = baseTank.imagePath, imageScale = baseTank.imageScale,
+            movement = baseTank.movement.copy(
+                type = MovementType.LAND, moveSpeed = 1.65, moveAccelerationSpeed = 0.10,
+                moveDecelerationSpeed = 0.16, maxTurnSpeed = 7.5, turnAcceleration = 1.0,
+            ),
+            retainedUnconsumed = emptySet(), fogOfWarSightRange = 320,
+            combat = baseTank.combat?.copy(maxHp = 95.0, attackRange = 210.0),
+            durability = DurabilityProfile(95.0, null), build = BuildProfile(180L, 0.015f),
+            movementCollision = MovementCollisionShape.Circle(6.0), mass = 2_200.0,
+        )
+        tunedDefs["slow_heavy"] = UnitDefinition(
+            id = "slow_heavy", className = baseTank.className, radius = 14.0, displayRadius = 14.0,
+            totalFrames = baseTank.totalFrames, imagePath = baseTank.imagePath, imageScale = baseTank.imageScale,
+            movement = baseTank.movement.copy(
+                type = MovementType.LAND, moveSpeed = 0.60, moveAccelerationSpeed = 0.06,
+                moveDecelerationSpeed = 0.10, maxTurnSpeed = 2.4, turnAcceleration = 0.25,
+            ),
+            retainedUnconsumed = emptySet(), fogOfWarSightRange = 320,
+            combat = baseTank.combat?.copy(maxHp = 1800.0, attackRange = 110.0),
+            durability = DurabilityProfile(1800.0, null), build = BuildProfile(800L, 0.012f),
+            movementCollision = MovementCollisionShape.Circle(14.0), mass = 36_000.0,
+        )
+    }
+
+    private fun configureCorridorHoverDefinition(
+        rawPack: Map<String, UnitDefinition>,
+        tunedDefs: LinkedHashMap<String, UnitDefinition>,
+    ): String {
+        if ("hoverTank" !in rawPack || "hoverTank" !in tunedDefs) return "fast_scout"
+        val ht = tunedDefs.getValue("hoverTank")
+        tunedDefs["hoverTank"] = UnitExhibitionGallery.withGallerySightRange(
+            UnitDefinition(
+                id = ht.id, className = ht.className, radius = ht.radius, displayRadius = ht.displayRadius,
+                totalFrames = ht.totalFrames, imagePath = ht.imagePath, imageScale = ht.imageScale,
+                movement = ht.movement.copy(moveSpeed = 1.55), retainedUnconsumed = emptySet(), fogOfWarSightRange = 320,
+                combat = ht.combat, durability = ht.durability, build = ht.build ?: BuildProfile(250L, 0.015f),
+                shadowImagePath = ht.shadowImagePath, shield = ht.shield, shieldImagePath = ht.shieldImagePath,
+                energy = ht.energy, techLevel = ht.techLevel,
+                movementCollision = MovementCollisionShape.Circle(ht.radius), mass = 2_400.0,
+            ),
+            minSightTiles = 320,
+        )
+        return "hoverTank"
+    }
+
+    private fun configureCorridorBattleshipDefinition(
+        rawPack: Map<String, UnitDefinition>,
+        tunedDefs: LinkedHashMap<String, UnitDefinition>,
+        baseTank: UnitDefinition,
+    ): String {
+        if ("heavyBattleship" in rawPack && "heavyBattleship" in tunedDefs) {
+            val hb = tunedDefs.getValue("heavyBattleship")
+            tunedDefs["heavyBattleship"] = UnitDefinition(
+                id = hb.id, className = hb.className, radius = hb.radius, displayRadius = hb.displayRadius,
+                totalFrames = hb.totalFrames, imagePath = hb.imagePath, imageScale = hb.imageScale,
+                movement = hb.movement.copy(
+                    type = MovementType.WATER, moveSpeed = 1.08, moveAccelerationSpeed = 0.04,
+                    moveDecelerationSpeed = 0.08, maxTurnSpeed = 1.48, turnAcceleration = 0.12,
+                    reverseSpeedPercentage = 0.55, canTurnInPlace = false, linearThrottle = true,
+                ),
+                retainedUnconsumed = emptySet(), fogOfWarSightRange = 320, combat = hb.combat,
+                durability = hb.durability, build = BuildProfile(450L, 0.0042f),
+                directHitTargetKind = hb.directHitTargetKind, authoredWaterCombat = hb.authoredWaterCombat,
+                shadowImagePath = hb.shadowImagePath, shield = hb.shield, shieldImagePath = hb.shieldImagePath,
+                transportSlots = hb.transportSlots, selfRegenRate = hb.selfRegenRate, techLevel = hb.techLevel,
+                movementCollision = MovementCollisionShape.Rectangle(length = 84.0, width = 20.0), mass = 40_000.0,
+            )
+            return "heavyBattleship"
+        }
+        val eb = tunedDefs["escort_battleship"] ?: baseTank
+        tunedDefs["escort_battleship"] = UnitDefinition(
+            id = "escort_battleship", className = eb.className, radius = 24.0, displayRadius = 24.0,
+            totalFrames = eb.totalFrames, imagePath = eb.imagePath, imageScale = eb.imageScale,
+            movement = eb.movement.copy(
+                type = MovementType.WATER, moveSpeed = 1.08, moveAccelerationSpeed = 0.04,
+                moveDecelerationSpeed = 0.08, maxTurnSpeed = 1.48, turnAcceleration = 0.12,
+                slidingMode = false, ignoringBody = false, reverseSpeedPercentage = 0.55,
+                canTurnInPlace = false, linearThrottle = true,
+            ),
+            retainedUnconsumed = emptySet(), fogOfWarSightRange = 320, combat = eb.combat ?: baseTank.combat,
+            durability = DurabilityProfile(2200.0, null), build = BuildProfile(450L, 0.0042f),
+            movementCollision = MovementCollisionShape.Rectangle(length = 84.0, width = 20.0), mass = 40_000.0,
+        )
+        return "escort_battleship"
+    }
+
+    private fun configureCorridorLightBoatDefinition(
+        rawPack: Map<String, UnitDefinition>,
+        tunedDefs: LinkedHashMap<String, UnitDefinition>,
+        baseTank: UnitDefinition,
+    ): String {
+        val gunboatKey = listOf("gunBoat", "gunboat").firstOrNull { it in rawPack && it in tunedDefs }
+        if (gunboatKey != null) {
+            val gb = tunedDefs.getValue(gunboatKey)
+            tunedDefs[gunboatKey] = UnitDefinition(
+                id = gb.id, className = gb.className, radius = gb.radius, displayRadius = gb.displayRadius,
+                totalFrames = gb.totalFrames, imagePath = gb.imagePath, imageScale = gb.imageScale,
+                movement = gb.movement.copy(
+                    type = MovementType.WATER, moveSpeed = 1.45, moveAccelerationSpeed = 0.06,
+                    moveDecelerationSpeed = 0.16, maxTurnSpeed = 2.8, turnAcceleration = 0.35,
+                    reverseSpeedPercentage = 0.55, linearThrottle = true,
+                ),
+                retainedUnconsumed = emptySet(), fogOfWarSightRange = 320, combat = gb.combat,
+                durability = gb.durability, build = BuildProfile(280L, 0.0042f),
+                directHitTargetKind = gb.directHitTargetKind, authoredWaterCombat = gb.authoredWaterCombat,
+                shadowImagePath = gb.shadowImagePath, techLevel = gb.techLevel,
+                movementCollision = MovementCollisionShape.Rectangle(length = 28.0, width = 13.0), mass = 1_800.0,
+            )
+            return gunboatKey
+        }
+        if ("hovercraft" in rawPack && "hovercraft" in tunedDefs) {
+            val hc = tunedDefs.getValue("hovercraft")
+            tunedDefs["hovercraft"] = UnitDefinition(
+                id = hc.id, className = hc.className, radius = hc.radius, displayRadius = hc.displayRadius,
+                totalFrames = hc.totalFrames, imagePath = hc.imagePath, imageScale = hc.imageScale,
+                movement = baseTank.movement.copy(
+                    type = MovementType.WATER, hover = null, moveSpeed = 1.45, moveAccelerationSpeed = 0.06,
+                    moveDecelerationSpeed = 0.16, maxTurnSpeed = 2.8, turnAcceleration = 0.35,
+                    slidingMode = false, ignoringBody = false, reverseSpeedPercentage = 0.55, linearThrottle = true,
+                ),
+                retainedUnconsumed = emptySet(), fogOfWarSightRange = 320,
+                combat = baseTank.combat?.copy(maxHp = 320.0, turretImagePath = null, namedWeapons = null, deadImagePath = hc.durability?.deadImagePath),
+                durability = DurabilityProfile(320.0, hc.durability?.deadImagePath),
+                build = BuildProfile(280L, 0.0042f), shadowImagePath = hc.shadowImagePath, techLevel = hc.techLevel,
+                movementCollision = MovementCollisionShape.Rectangle(length = 28.0, width = 13.0), mass = 1_800.0,
+            )
+            return "hovercraft"
+        }
+        val eg = tunedDefs["escort_gunboat"] ?: baseTank
+        tunedDefs["escort_gunboat"] = UnitDefinition(
+            id = "escort_gunboat", className = eg.className, radius = 12.0, displayRadius = 12.0,
+            totalFrames = eg.totalFrames, imagePath = eg.imagePath, imageScale = eg.imageScale,
+            movement = eg.movement.copy(
+                type = MovementType.WATER, moveSpeed = 1.45, moveAccelerationSpeed = 0.06,
+                moveDecelerationSpeed = 0.16, maxTurnSpeed = 2.8, turnAcceleration = 0.35,
+                slidingMode = false, ignoringBody = false, reverseSpeedPercentage = 0.55, linearThrottle = true,
+            ),
+            retainedUnconsumed = emptySet(), fogOfWarSightRange = 320, combat = eg.combat ?: baseTank.combat,
+            durability = DurabilityProfile(320.0, null), build = BuildProfile(280L, 0.0042f),
+            movementCollision = MovementCollisionShape.Rectangle(length = 28.0, width = 13.0), mass = 1_800.0,
+        )
+        return "escort_gunboat"
+    }
+
+    private fun configureCorridorMechDefinition(
+        rawPack: Map<String, UnitDefinition>,
+        tunedDefs: LinkedHashMap<String, UnitDefinition>,
+    ): String {
+        if ("mechGun" !in rawPack || "mechGun" !in tunedDefs) return "c_tank"
+        val src = tunedDefs.getValue("mechGun")
+        tunedDefs["mechGun"] = UnitExhibitionGallery.withGallerySightRange(
+            UnitDefinition(
+                id = src.id, className = src.className, radius = src.radius, displayRadius = src.displayRadius,
+                totalFrames = src.totalFrames, imagePath = src.imagePath, imageScale = src.imageScale,
+                movement = src.movement.copy(moveSpeed = 1.15), retainedUnconsumed = src.retainedUnconsumed,
+                fogOfWarSightRange = 320, combat = src.combat, durability = src.durability,
+                build = BuildProfile(250L, 0.015f), mech = src.mech, shadowImagePath = src.shadowImagePath,
+                techLevel = src.techLevel, mass = src.mass,
+            ),
+            minSightTiles = 320,
+        )
+        return "mechGun"
+    }
+
+    private fun buildCorridorUnitSpawns(roster: CorridorRosterIds): List<UnitSpawn> = buildList {
+        for (i in 0 until S1_CROWD_COUNT) {
+            val col = i / 8
+            val row = i % 8
+            val spawnY = if (row == 0 && col < 2) 128.0 else 158.0 + row * 26.0
+            add(UnitSpawn(String.format("s1-tank-%02d", i), "p1", "c_tank", Position(450.0 - col * 28.0, spawnY), 90.0, pacifistShowcase = true))
+        }
+        add(UnitSpawn("s2-east-0", "p1", "c_tank", Position(1985.0, 210.0), 90.0, pacifistShowcase = true))
+        add(UnitSpawn("s2-west-0", "p1", "c_tank", Position(2128.0, 210.0), 270.0, pacifistShowcase = true))
+        for (i in 0 until 4) {
+            add(UnitSpawn("s3-heavy-$i", "p1", "slow_heavy", Position(310.0, 566.0 + i * 44.0), 90.0, pacifistShowcase = true))
+        }
+        for (i in 0 until 8) {
+            add(UnitSpawn("s3-scout-$i", "p1", "fast_scout", Position(165.0 - (i / 4) * 28.0, 560.0 + (i % 4) * 40.0), 90.0, pacifistShowcase = true))
+        }
+        for (i in 0 until 4) {
+            add(UnitSpawn("s3-hover-$i", "p1", roster.hoverUnitId, Position(105.0, 566.0 + i * 44.0), 90.0, pacifistShowcase = true))
+        }
+        for (i in 0 until 100) {
+            add(UnitSpawn(String.format("s4-cds-%02d", i), "p1", "c_tank", Position(2000.0 - (i / 4) * 26.0, 606.0 + (i % 4) * 22.0), 90.0, pacifistShowcase = true))
+        }
+        for (i in 0 until 5) {
+            add(UnitSpawn("s5-light-$i", "p1", "fast_scout", Position(300.0, 998.0 + i * 34.0), 90.0, pacifistShowcase = true))
+        }
+        for (i in 0 until 5) {
+            add(UnitSpawn("s5-heavy-$i", "p1", "slow_heavy", Position(155.0, 976.0 + i * 46.0), 90.0, pacifistShowcase = true))
+        }
+        add(UnitSpawn("s6-land-factory", "p1", roster.landFacId, Position(1480.0, 930.0), 180.0, pacifistShowcase = true))
+        add(UnitSpawn("s6-mech-factory", "p1", roster.mechFacId, Position(1890.0, 1210.0), 180.0, pacifistShowcase = true))
+        if (roster.mechProductId != "c_tank") {
+            add(UnitSpawn("s6-mech-guide", "p1", roster.mechProductId, Position(2030.0, 900.0), 270.0, pacifistShowcase = true))
+        }
+        if (roster.useAuthoredSeaFac) {
+            add(UnitSpawn("s6-sea-factory", "p1", roster.seaFacId, Position(2330.0, 950.0), 180.0, pacifistShowcase = true))
+        } else {
+            add(UnitSpawn("s6-sea-factory", "p1", roster.seaFacId, Position(1600.0, 930.0), 180.0, pacifistShowcase = true))
+        }
+        add(UnitSpawn("s7-kturn-ship", "p1", roster.battleshipId, Position(146.0, 1590.0), 270.0, pacifistShowcase = true))
+        add(UnitSpawn("s7-sweep-ship", "p1", roster.battleshipId, Position(640.0, 1455.0), 90.0, pacifistShowcase = true))
+        add(UnitSpawn("s7-light-0", "p1", roster.lightBoatId, Position(676.0, 1471.0), 90.0, pacifistShowcase = true))
+        add(UnitSpawn("s7-light-1", "p1", roster.lightBoatId, Position(604.0, 1439.0), 90.0, pacifistShowcase = true))
+        if (roster.hasRealSub) {
+            add(UnitSpawn("s7-sub", "p1", "attackSubmarine", Position(610.0, 1790.0), 90.0, initialSubmarineSurfaced = false, pacifistShowcase = true))
+        }
+        add(UnitSpawn("s7-pack-0", "p1", roster.lightBoatId, Position(624.0, 1774.0), 90.0, pacifistShowcase = true))
+        add(UnitSpawn("s7-pack-1", "p1", roster.lightBoatId, Position(624.0, 1806.0), 90.0, pacifistShowcase = true))
+        add(UnitSpawn("s7-pack-2", "p1", roster.lightBoatId, Position(662.0, 1790.0), 90.0, pacifistShowcase = true))
+        add(UnitSpawn("s7-fleet-0", "p1", roster.battleshipId, Position(1460.0, 1595.0), 90.0, pacifistShowcase = true))
+        add(UnitSpawn("s7-fleet-1", "p1", roster.battleshipId, Position(1460.0, 1635.0), 90.0, pacifistShowcase = true))
+        add(UnitSpawn("s7-fleet-2", "p1", roster.battleshipId, Position(1460.0, 1675.0), 90.0, pacifistShowcase = true))
     }
 
     fun issueOrders(ctx: SimulationContext) {

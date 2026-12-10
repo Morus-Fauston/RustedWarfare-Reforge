@@ -260,12 +260,6 @@ class SandboxInput(
         modeRevision++
     }
 
-    internal fun isTouchPlacementState(st: TargetSelectionState): Boolean =
-        st is TargetSelectionState.Construction ||
-            st is TargetSelectionState.GlobalBlueprintPlacement ||
-            st is TargetSelectionState.BlueprintStampPaste ||
-            st is TargetSelectionState.GroundAction
-
     val isTouchPlacementMode: Boolean
         get() = isTouchControls && isTouchPlacementState(reconciledState())
 
@@ -519,10 +513,6 @@ class SandboxInput(
         return true
     }
 
-    internal fun sandboxTarget(owner: TargetSelectionState.SandboxPickMode, point: Position): String? =
-        if (owner.mode is SandboxPick.Spawn) null
-        else owner.session.sandboxPickTargetAt(point, requiresHealth = owner.mode is SandboxPick.Health)
-
     internal fun control() = pressed(Input.Keys.CONTROL_LEFT) || pressed(Input.Keys.CONTROL_RIGHT) ||
         Input.Keys.CONTROL_LEFT in heldModifiers || Input.Keys.CONTROL_RIGHT in heldModifiers
 
@@ -532,15 +522,6 @@ class SandboxInput(
 
     internal fun alt() = pressed(Input.Keys.ALT_LEFT) || pressed(Input.Keys.ALT_RIGHT) ||
         Input.Keys.ALT_LEFT in heldModifiers || Input.Keys.ALT_RIGHT in heldModifiers
-
-    internal fun mode() = if (shift()) SelectionMode.ADD else SelectionMode.REPLACE
-    internal fun canTargetAt(x: Int, y: Int) = insideViewport(x, y) && battlefieldAt(x, y)
-
-    internal fun maintenanceTargetAt(current: SandboxSession, repair: Boolean, world: Position): String? =
-        if (repair) current.repairTargetAt(world) else current.reclaimTargetAt(world)
-
-    internal fun submitMaintenance(current: SandboxSession, repair: Boolean, target: String, append: Boolean) =
-        if (repair) current.repair(target, append) else current.reclaim(target, append)
 
     /** True when the currently active target mode accepts a direct world coordinate tap on the minimap. */
     val hasMinimapTargetAction: Boolean get() = minimapBridge.hasMinimapTargetAction

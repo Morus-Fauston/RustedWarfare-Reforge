@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.9.22 (2026-12-10 18:00)
+
+### 变更
+
+- **客户端全量超长生产文件同包深模块物理拆解（零 UI 视觉与交互漂移）**：
+  - 将 `:Engine:client` 全部超 950 行生产文件拆解至 `<= 950` 物理行并保持同包不变：`UiStrings`（拆出 `UiStringTableZh` / `UiStringTableEn`）、`SandboxSession`（拆出 `SessionInspectionAndBlueprintFacade` 与蓝图/编组扩展函数）、`DualColumnPackManagerView`（拆出 `OfficialPackBadgeRasterizer` 与卡片图标纹理辅助）、`TestAndSandboxScreen`（拆出 `SandboxPresetCatalogAndPreviewActor`）、`ActionPresentation`（拆出 `ActionPresentationModels`）、`MainMenuScreen`（拆出 `DarkMenuExtrudeRenderer`）、`DynamicMapBackdrop`（拆出 `OutGameMapPreviewRenderer`）、`OutGameControls`（拆出 `UnifiedDropdown`）、`InGameHudCoordinator`（拆出 `HudZOrderSynchronizer`）、`MatchMessageFeed`（拆出 `MatchMessageFeedOverlay`）、`TmxTilesetSupport`（拆出 `TilesetAtlasResolver`）、`HudActionPanel`（拆出 `HudActionPanelStateAndButtons`）、`InGameHudOverlay`（拆出 `InGameHudOverlayModels`）及 `BootstrapScreen`（拆出 `BootstrapShellRouterAndHostPort`）；
+  - 完整保留 `ReforgeVersion` 与 `CollisionBoxView` 所在稳定包路径，确保外部版本单源解析与调试碰撞盒视图契约零变动。
+
+### 优化
+
+- **渲染与模拟稳态零分配微创削峰**：
+  - **战略圆环与小地图**：新增 `TacticalRangeClassifier.clippedCircleSegmentsInto` 零拷贝原位写入接口（返回有效浮点长度），并在 `MinimapRenderer` 复用预分配 `FloatArray` 刮擦缓冲；为 `TacticalRangeClassifier.classifyRings` 增加有界惰性缓存（上限 512，返回不可变列表，自定义 `repairRangeWorld` 走独立计算不污染缓存）；
+  - **迷雾残影与裁剪视口**：新增 `BuildingGhostProjection.projectLayersInto` 与无 `Pair` 尺寸查询回调 `GhostRegionSizeLookup`，在 `SandboxGraphics.drawFogBuildingGhosts` 复用预分配残影层列表与 2 元素整型尺寸缓冲；将 `InGameMatchRenderPipeline` 每帧 2 个临时 `Rectangle` 提升为成员复用；
+  - **核心模拟热路径**：将 `SlenderParallelBerthPlan.enRouteLaneAim` 探测系数提取为静态 `DoubleArray` 常量；为 `CandidateStep` 增加上限 64 的 `beamMapPool` 池化复用 `forkedBeams` 内层 `Map`（严格在步进安全回收后归还，异常回滚零污染）；优化 `CombatProjectileSettlement` `TemporaryVision` 在无过期条目时原地倒计时并配齐步进撤销日志与搜索分支深拷贝隔离。
+
+### 技术
+
+- **物理删除 `baseline-client.xml`、开启全仓 `detekt` 零警告强门禁与 6 源根递归行数守卫**：
+  - 物理删除 `Engine/config/detekt/baseline-client.xml` 并移除 `Engine/build.gradle.kts` 中的全部静态基线挂载（至此 `Engine/config/detekt/` 目录下仅保留 `detekt.yml`，全仓 0 基线豁免）；
+  - 在 `Engine/config/detekt/detekt.yml` 开启 `warningsAsErrors: true`，启用 `TooManyFunctions(75)`、`LongMethod(320)`、`CyclomaticComplexMethod(110)`（保持 `LongParameterList: active: false` 保护热路径零装箱原生数组算子），并顺手将触线的超长/高复杂度函数拆薄（拆出 `LocomotionNeighborHelpers`、`CandidateStepValidation`、`UnitExhibitionGalleryLayout` 等协作者）；
+  - 将 `MonolithLineCountGuardTest` 与 `ClientMonolithLineCountGuardTest` 升级为覆盖 `Engine` 全部 5 模块与 `SimulationTest` 共 6 个生产源码根目录的零白名单 `<= 950` 物理行自动递归守卫（实测全仓最长 944 行），并强制断言 `Engine/config/detekt/` 下零 `baseline-*.xml` 文件；
+  - 新增 `TacticalRangeAndGhostZeroAllocTest` 验证虚线/边界裁剪等价性、圆环分类缓存不污染及残影投影刮擦缓冲跨调用零泄漏；同步 `ReforgeVersion`、`ResearchStateHash`、`CITATION.cff`、`README.md` 及版本断言单测至 `v0.9.22`，通过全 5 模块零警告 `detekt`、`:core:test`、`:client:test`、`:pc:test`、`:android:testDebugUnitTest`（含 API 26 字节码守卫）及 15 场景 `dev-ab` 位级零漂移回归。
+
+---
+
 ## v0.9.21 (2026-12-10 13:08)
 
 ### 变更

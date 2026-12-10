@@ -14,85 +14,15 @@ import kotlin.math.hypot
 internal class SandboxInputPointerRouter(private val input: SandboxInput) {
     fun touchDown(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
         if (pointer < 0 || (!input.isTouchControls && pointer != 0) || !input.isInsideViewport(screenX, screenY)) return false
-        if (button == Input.Buttons.MIDDLE) {
-            if (!input.isCameraActive() || input.isEditing() || input.isTouchControls || input.ownerButton != null) return false
-            val current = input.currentSession() ?: return false
-            val map = input.currentProjection() ?: return false
-            val ui = input.toUiPoint(screenX, screenY) ?: return false
-            val world = map.toWorld(ui.x, ui.y)
-                ?: (if (map.overscrollFenceEnabled && map.groundPoint(ui.x, ui.y) != null) map.clippedWorld(ui.x, ui.y) else null)
-                ?: return false
-            input.pointerPosition = ui
-            input.clientEvidence.record("pointer") {
-                mapOf(
-                    "screenX" to screenX, "screenY" to screenY,
-                    "uiX" to ui.x, "uiY" to ui.y, "world" to world.fields(), "button" to button,
-                    "selectionRevision" to current.selectionRevision, "selectionAtPress" to current.selectedIds.sorted(),
-                    "append" to input.shift(),
-                    "mode" to "pan",
-                    "typeId" to input.constructionTypeId,
-                    "targetUnitId" to current.commandTargetAt(world),
-                )
-            }
-            val started = MapGesture(map).takeIf { it.begin(ui.x, ui.y, MapButton.PAN, input.mode(), current.selectedIds) } ?: return false
-            input.gesture = started
-            input.ownerButton = button
-            input.ownerPointer = pointer
-            input.notifyChanged()
-            return true
-        }
+        if (button == Input.Buttons.MIDDLE) return handleMiddlePanDown(screenX, screenY, pointer, button)
         if (!input.isActive()) return false
         if (input.isTouchControls && button == Input.Buttons.LEFT) {
-            when (input.touchOwnership.claimBattlefield(pointer, screenX, screenY)) {
-                BattlefieldClaimResult.REJECTED_OWNED_BY_OTHER,
-                BattlefieldClaimResult.IGNORED_EXTRA_FINGER -> return false
-                BattlefieldClaimResult.DUAL_ENTERED -> {
-                    val cur = input.currentSession()
-                    val mapNow = input.currentProjection()
-                    val curState = input.reconciledState()
-                    input.cancelGesture()
-                    if (cur != null && mapNow != null) {
-                        val isClassicLineState = input.touchSettings().touchControlPreset == TouchControlPreset.CLASSIC &&
-                            (curState is TargetSelectionState.Construction || curState is TargetSelectionState.GlobalBlueprintPlacement)
-                        if (isClassicLineState) {
-                            val pts = input.touchOwnership.activeBattlefieldPointers()
-                            if (pts.size >= 2) {
-                                val uiA = input.toUiPoint(pts[0].screenX, pts[0].screenY)
-                                val uiB = input.toUiPoint(pts[1].screenX, pts[1].screenY)
-                                if (uiA != null && uiB != null) {
-                                    input.touchPlacement.beginClassicDualLine(pts[0].pointerId, uiA, pts[1].pointerId, uiB, mapNow)
-                                }
-                            }
-                        } else if (curState === TargetSelectionState.Idle || input.touchSettings().touchControlPreset == TouchControlPreset.MODERN) {
-                            input.touchPlacement.onDualGestureTakeover()
-                            input.touchGestures.beginDual(mapNow, input::toUiPoint, cur.selectedIds.toSet())
-                        }
-                    }
-                    input.notifyChanged()
-                    return true
-                }
-                BattlefieldClaimResult.SINGLE -> Unit
-            }
+            val claimed = claimTouchBattlefieldPointer(screenX, screenY, pointer)
+            if (claimed != null) return claimed
         }
         val st = input.reconciledState()
         val isAltDown = input.alt()
-        if (button == Input.Buttons.RIGHT && !isAltDown && st !== TargetSelectionState.Idle) {
-            // Plain right-click exits ANY active target/placement/planning mode cleanly and closes the global build panel.
-            // Never deletes blueprints; already Shift-queued tasks remain intact on builders.
-            input.exitCurrentTargetState()
-            if (input.globalBuildPanelOpen) {
-                input.updateGlobalBuildPanelOpen(false)
-                input.bumpModeRevision()
-            }
-            input.notifyChanged()
-            return true
-        }
-        if (button == Input.Buttons.RIGHT && !isAltDown && input.globalBuildPanelOpen) {
-            input.updateGlobalBuildPanelOpen(false)
-            input.bumpModeRevision()
-            input.notifyChanged()
-            return true
-        }
+        if (button == Input.Buttons.RIGHT && !isAltDown && handlePlainRightCancel(st)) return true
         if (input.ownerButton != null) {
             if (input.isTouchControls && button == Input.Buttons.LEFT) input.touchOwnership.releaseBattlefield(pointer)
             return false
@@ -109,28 +39,9 @@ internal class SandboxInputPointerRouter(private val input: SandboxInput) {
             if (input.isTouchControls && button == Input.Buttons.LEFT) input.touchOwnership.releaseBattlefield(pointer)
             return false
         }
-
         if (input.isTouchControls && button == Input.Buttons.LEFT && input.isTouchPlacementState(st)) {
-            val allowUnclamped = st is TargetSelectionState.GroundAction && st.name == "blink"
-            val supportsLine = st is TargetSelectionState.Construction || st is TargetSelectionState.GlobalBlueprintPlacement
-            val ok = input.touchPlacement.onSingleDown(
-                pointerId = pointer,
-                ui = ui,
-                map = map,
-                supportsLine = supportsLine,
-                allowUnclampedGround = allowUnclamped,
-            )
-            if (!ok) {
-                input.touchOwnership.releaseBattlefield(pointer)
-                return false
-            }
-            input.ownerButton = button
-            input.ownerPointer = pointer
-            input.pointerPosition = ui
-            input.notifyChanged()
-            return true
+            return handleTouchPlacementDown(st, pointer, button, ui, map)
         }
-
         if (st is TargetSelectionState.GroundAction && st.name == "blink" && button == Input.Buttons.LEFT && map.groundPoint(ui.x, ui.y) != null) {
             input.pointerPosition = ui
             input.groundActionPress = st
@@ -139,67 +50,20 @@ internal class SandboxInputPointerRouter(private val input: SandboxInput) {
             input.notifyChanged()
             return true
         }
-
-        val world = map.toWorld(ui.x, ui.y)
+        val world = (map.toWorld(ui.x, ui.y)
             ?: if (map.overscrollFenceEnabled && (button == Input.Buttons.MIDDLE || (button == Input.Buttons.LEFT && st === TargetSelectionState.Idle)) && map.groundPoint(ui.x, ui.y) != null) {
                 map.clippedWorld(ui.x, ui.y)
-            } else {
-                null
-            }
+            } else null)
             ?: run {
                 if (input.isTouchControls && button == Input.Buttons.LEFT) input.touchOwnership.releaseBattlefield(pointer)
                 return false
             }
-
-        // Alt + Right-Click/Drag handles blueprint cancellation in ANY state on drag, single-click blueprint
-        // cancel in empty/placement/builders-only states, and preserves Alt+Right-Click cohort formation escort
-        // when combat units are selected in Idle state.
         if (button == Input.Buttons.RIGHT && isAltDown && !input.isTouchControls) {
-            val fallbackCmd = if (st === TargetSelectionState.Idle && current.selectedIds.isNotEmpty()) {
-                CommandPress(
-                    current, current.selectionRevision,
-                    current.selectedIds.toSet(), input.modeRevision, current.commandTargetAt(world), input.shift(), cohortEscort = true,
-                )
-            } else null
-            input.pointerPosition = ui
-            input.altRightPress = AltRightPress(
-                session = current,
-                stateAtPress = st,
-                uiStart = ui,
-                worldStart = world,
-                uiCurrent = ui,
-                worldCurrent = world,
-                dragged = false,
-                commandFallback = fallbackCmd,
-            )
-            input.ownerButton = button
-            input.ownerPointer = pointer
-            input.notifyChanged()
-            return true
+            return handleAltRightDown(current, st, pointer, button, ui, world)
         }
-
         if (st is TargetSelectionState.SandboxPickMode && button == Input.Buttons.LEFT) {
-            if (!input.canTargetAt(screenX, screenY)) {
-                if (input.isTouchControls) input.touchOwnership.releaseBattlefield(pointer)
-                return false
-            }
-            if (st.receipt?.status == SandboxCommandStatus.QUEUED) {
-                if (input.isTouchControls) input.touchOwnership.releaseBattlefield(pointer)
-                return true
-            }
-            val target = input.sandboxTarget(st, world)
-            input.sandboxPress = SandboxPress(st, target)
-            input.ownerButton = button
-            input.ownerPointer = pointer
-            input.pointerPosition = ui
-            input.gesture = MapGesture(map).also { check(it.begin(ui.x, ui.y, MapButton.SELECT, SelectionMode.REPLACE, emptySet())) }
-            input.clientEvidence.record("sandbox-pick-press") {
-                mapOf("operation" to st.mode.action, "point" to world.fields(), "targetUnitId" to target)
-            }
-            input.notifyChanged()
-            return true
+            return handleSandboxPickDown(st, screenX, screenY, pointer, button, ui, world, map)
         }
-
         val kind = when (button) {
             Input.Buttons.LEFT -> MapButton.SELECT
             Input.Buttons.RIGHT -> MapButton.COMMAND
@@ -207,7 +71,6 @@ internal class SandboxInputPointerRouter(private val input: SandboxInput) {
             else -> return false
         }
         input.pointerPosition = ui
-
         if (st is TargetSelectionState.GroundAction && button == Input.Buttons.LEFT) {
             input.groundActionPress = st
             input.ownerButton = button
@@ -215,8 +78,211 @@ internal class SandboxInputPointerRouter(private val input: SandboxInput) {
             input.notifyChanged()
             return true
         }
-
         val append = input.shift()
+        recordPointerDownEvidence(current, st, kind, screenX, screenY, ui, world, button, append)
+        if (button == Input.Buttons.LEFT && handleTargetedLeftPress(current, st, pointer, button, ui, world, map, append)) {
+            return true
+        }
+        if (input.isTouchControls) {
+            return handleTouchIdleDown(current, screenX, screenY, pointer, button, ui, world, map)
+        }
+        if (kind == MapButton.COMMAND) {
+            input.commandPress = CommandPress(
+                current, current.selectionRevision,
+                current.selectedIds.toSet(), input.modeRevision, current.commandTargetAt(world), append, cohortEscort = input.alt(),
+            )
+        }
+        val started = MapGesture(map).takeIf { it.begin(ui.x, ui.y, kind, input.mode(), current.selectedIds) } ?: return false
+        if (kind == MapButton.SELECT) {
+            input.selectShiftAtPress = input.shift()
+            input.selectControlAtPress = input.control()
+        }
+        input.gesture = started
+        input.ownerButton = button
+        input.ownerPointer = pointer
+        input.notifyChanged()
+        return true
+    }
+
+    private fun handleMiddlePanDown(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
+        if (!input.isCameraActive() || input.isEditing() || input.isTouchControls || input.ownerButton != null) return false
+        val current = input.currentSession() ?: return false
+        val map = input.currentProjection() ?: return false
+        val ui = input.toUiPoint(screenX, screenY) ?: return false
+        val world = map.toWorld(ui.x, ui.y)
+            ?: (if (map.overscrollFenceEnabled && map.groundPoint(ui.x, ui.y) != null) map.clippedWorld(ui.x, ui.y) else null)
+            ?: return false
+        input.pointerPosition = ui
+        input.clientEvidence.record("pointer") {
+            mapOf(
+                "screenX" to screenX, "screenY" to screenY,
+                "uiX" to ui.x, "uiY" to ui.y, "world" to world.fields(), "button" to button,
+                "selectionRevision" to current.selectionRevision, "selectionAtPress" to current.selectedIds.sorted(),
+                "append" to input.shift(),
+                "mode" to "pan",
+                "typeId" to input.constructionTypeId,
+                "targetUnitId" to current.commandTargetAt(world),
+            )
+        }
+        val started = MapGesture(map).takeIf { it.begin(ui.x, ui.y, MapButton.PAN, input.mode(), current.selectedIds) } ?: return false
+        input.gesture = started
+        input.ownerButton = button
+        input.ownerPointer = pointer
+        input.notifyChanged()
+        return true
+    }
+
+    private fun claimTouchBattlefieldPointer(screenX: Int, screenY: Int, pointer: Int): Boolean? =
+        when (input.touchOwnership.claimBattlefield(pointer, screenX, screenY)) {
+            BattlefieldClaimResult.REJECTED_OWNED_BY_OTHER,
+            BattlefieldClaimResult.IGNORED_EXTRA_FINGER -> false
+            BattlefieldClaimResult.DUAL_ENTERED -> {
+                val cur = input.currentSession()
+                val mapNow = input.currentProjection()
+                val curState = input.reconciledState()
+                input.cancelGesture()
+                if (cur != null && mapNow != null) {
+                    val isClassicLineState = input.touchSettings().touchControlPreset == TouchControlPreset.CLASSIC &&
+                        (curState is TargetSelectionState.Construction || curState is TargetSelectionState.GlobalBlueprintPlacement)
+                    if (isClassicLineState) {
+                        val pts = input.touchOwnership.activeBattlefieldPointers()
+                        if (pts.size >= 2) {
+                            val uiA = input.toUiPoint(pts[0].screenX, pts[0].screenY)
+                            val uiB = input.toUiPoint(pts[1].screenX, pts[1].screenY)
+                            if (uiA != null && uiB != null) {
+                                input.touchPlacement.beginClassicDualLine(pts[0].pointerId, uiA, pts[1].pointerId, uiB, mapNow)
+                            }
+                        }
+                    } else if (curState === TargetSelectionState.Idle || input.touchSettings().touchControlPreset == TouchControlPreset.MODERN) {
+                        input.touchPlacement.onDualGestureTakeover()
+                        input.touchGestures.beginDual(mapNow, input::toUiPoint, cur.selectedIds.toSet())
+                    }
+                }
+                input.notifyChanged()
+                true
+            }
+            BattlefieldClaimResult.SINGLE -> null
+        }
+
+    private fun handlePlainRightCancel(st: TargetSelectionState): Boolean {
+        if (st !== TargetSelectionState.Idle) {
+            input.exitCurrentTargetState()
+            if (input.globalBuildPanelOpen) {
+                input.updateGlobalBuildPanelOpen(false)
+                input.bumpModeRevision()
+            }
+            input.notifyChanged()
+            return true
+        }
+        if (input.globalBuildPanelOpen) {
+            input.updateGlobalBuildPanelOpen(false)
+            input.bumpModeRevision()
+            input.notifyChanged()
+            return true
+        }
+        return false
+    }
+
+    private fun handleTouchPlacementDown(
+        st: TargetSelectionState,
+        pointer: Int,
+        button: Int,
+        ui: Position,
+        map: MapProjection,
+    ): Boolean {
+        val allowUnclamped = st is TargetSelectionState.GroundAction && st.name == "blink"
+        val supportsLine = st is TargetSelectionState.Construction || st is TargetSelectionState.GlobalBlueprintPlacement
+        val ok = input.touchPlacement.onSingleDown(
+            pointerId = pointer,
+            ui = ui,
+            map = map,
+            supportsLine = supportsLine,
+            allowUnclampedGround = allowUnclamped,
+        )
+        if (!ok) {
+            input.touchOwnership.releaseBattlefield(pointer)
+            return false
+        }
+        input.ownerButton = button
+        input.ownerPointer = pointer
+        input.pointerPosition = ui
+        input.notifyChanged()
+        return true
+    }
+
+    private fun handleAltRightDown(
+        current: SandboxSession,
+        st: TargetSelectionState,
+        pointer: Int,
+        button: Int,
+        ui: Position,
+        world: Position,
+    ): Boolean {
+        val fallbackCmd = if (st === TargetSelectionState.Idle && current.selectedIds.isNotEmpty()) {
+            CommandPress(
+                current, current.selectionRevision,
+                current.selectedIds.toSet(), input.modeRevision, current.commandTargetAt(world), input.shift(), cohortEscort = true,
+            )
+        } else null
+        input.pointerPosition = ui
+        input.altRightPress = AltRightPress(
+            session = current,
+            stateAtPress = st,
+            uiStart = ui,
+            worldStart = world,
+            uiCurrent = ui,
+            worldCurrent = world,
+            dragged = false,
+            commandFallback = fallbackCmd,
+        )
+        input.ownerButton = button
+        input.ownerPointer = pointer
+        input.notifyChanged()
+        return true
+    }
+
+    private fun handleSandboxPickDown(
+        st: TargetSelectionState.SandboxPickMode,
+        screenX: Int,
+        screenY: Int,
+        pointer: Int,
+        button: Int,
+        ui: Position,
+        world: Position,
+        map: MapProjection,
+    ): Boolean {
+        if (!input.canTargetAt(screenX, screenY)) {
+            if (input.isTouchControls) input.touchOwnership.releaseBattlefield(pointer)
+            return false
+        }
+        if (st.receipt?.status == SandboxCommandStatus.QUEUED) {
+            if (input.isTouchControls) input.touchOwnership.releaseBattlefield(pointer)
+            return true
+        }
+        val target = input.sandboxTarget(st, world)
+        input.sandboxPress = SandboxPress(st, target)
+        input.ownerButton = button
+        input.ownerPointer = pointer
+        input.pointerPosition = ui
+        input.gesture = MapGesture(map).also { check(it.begin(ui.x, ui.y, MapButton.SELECT, SelectionMode.REPLACE, emptySet())) }
+        input.clientEvidence.record("sandbox-pick-press") {
+            mapOf("operation" to st.mode.action, "point" to world.fields(), "targetUnitId" to target)
+        }
+        input.notifyChanged()
+        return true
+    }
+
+    private fun recordPointerDownEvidence(
+        current: SandboxSession,
+        st: TargetSelectionState,
+        kind: MapButton,
+        screenX: Int,
+        screenY: Int,
+        ui: Position,
+        world: Position,
+        button: Int,
+        append: Boolean,
+    ) {
         input.clientEvidence.record("pointer") {
             mapOf(
                 "screenX" to screenX, "screenY" to screenY,
@@ -240,178 +306,86 @@ internal class SandboxInputPointerRouter(private val input: SandboxInput) {
                 "targetUnitId" to current.commandTargetAt(world),
             )
         }
+    }
 
+    private fun handleTargetedLeftPress(
+        current: SandboxSession,
+        st: TargetSelectionState,
+        pointer: Int,
+        button: Int,
+        ui: Position,
+        world: Position,
+        map: MapProjection,
+        append: Boolean,
+    ): Boolean {
         when (st) {
-            is TargetSelectionState.Maintenance -> if (button == Input.Buttons.LEFT) {
-                input.reclaimPress = ReclaimPress(st, input.maintenanceTargetAt(current, st.repair, world), append)
-                input.ownerButton = button
-                input.ownerPointer = pointer
-                input.notifyChanged()
-                return true
-            }
-            is TargetSelectionState.Construction -> if (button == Input.Buttons.LEFT) {
-                input.constructionPress = ConstructionPress(st, append)
-                input.ownerButton = button
-                input.ownerPointer = pointer
-                input.notifyChanged()
-                return true
-            }
-            is TargetSelectionState.AttackMove -> if (button == Input.Buttons.LEFT) {
-                input.tacticalPress = TacticalTargetPress(
-                    session = current,
-                    revision = current.selectionRevision,
-                    members = current.selectedIds.toSet(),
-                    modeRevision = input.modeRevision,
-                    append = append,
-                    cohortEscort = input.alt(),
-                    kind = TacticalPressKind.ATTACK_MOVE,
-                    wardIdAtPress = null,
-                )
+            is TargetSelectionState.Maintenance -> input.reclaimPress = ReclaimPress(st, input.maintenanceTargetAt(current, st.repair, world), append)
+            is TargetSelectionState.Construction -> input.constructionPress = ConstructionPress(st, append)
+            is TargetSelectionState.AttackMove -> {
+                input.tacticalPress = TacticalTargetPress(current, current.selectionRevision, current.selectedIds.toSet(), input.modeRevision, append, input.alt(), TacticalPressKind.ATTACK_MOVE, null)
                 input.gesture = MapGesture(map).also { check(it.begin(ui.x, ui.y, MapButton.SELECT, SelectionMode.REPLACE, emptySet())) }
-                input.ownerButton = button
-                input.ownerPointer = pointer
-                input.notifyChanged()
-                return true
             }
-            is TargetSelectionState.AttackTarget -> if (button == Input.Buttons.LEFT) {
-                input.tacticalPress = TacticalTargetPress(
-                    session = current,
-                    revision = current.selectionRevision,
-                    members = current.selectedIds.toSet(),
-                    modeRevision = input.modeRevision,
-                    append = append,
-                    cohortEscort = input.alt(),
-                    kind = TacticalPressKind.ATTACK_TARGET,
-                    wardIdAtPress = current.commandTargetAt(world),
-                )
+            is TargetSelectionState.AttackTarget -> {
+                input.tacticalPress = TacticalTargetPress(current, current.selectionRevision, current.selectedIds.toSet(), input.modeRevision, append, input.alt(), TacticalPressKind.ATTACK_TARGET, current.commandTargetAt(world))
                 input.gesture = MapGesture(map).also { check(it.begin(ui.x, ui.y, MapButton.SELECT, SelectionMode.REPLACE, emptySet())) }
-                input.ownerButton = button
-                input.ownerPointer = pointer
-                input.notifyChanged()
-                return true
             }
-            is TargetSelectionState.Guard -> if (button == Input.Buttons.LEFT) {
-                input.tacticalPress = TacticalTargetPress(
-                    session = current,
-                    revision = current.selectionRevision,
-                    members = current.selectedIds.toSet(),
-                    modeRevision = input.modeRevision,
-                    append = append,
-                    cohortEscort = input.alt(),
-                    kind = TacticalPressKind.GUARD,
-                    wardIdAtPress = current.friendlyGuardTargetAt(world),
-                )
+            is TargetSelectionState.Guard -> {
+                input.tacticalPress = TacticalTargetPress(current, current.selectionRevision, current.selectedIds.toSet(), input.modeRevision, append, input.alt(), TacticalPressKind.GUARD, current.friendlyGuardTargetAt(world))
                 input.gesture = MapGesture(map).also { check(it.begin(ui.x, ui.y, MapButton.SELECT, SelectionMode.REPLACE, emptySet())) }
-                input.ownerButton = button
-                input.ownerPointer = pointer
-                input.notifyChanged()
-                return true
             }
-            is TargetSelectionState.FormationMove -> if (button == Input.Buttons.LEFT) {
-                input.tacticalPress = TacticalTargetPress(
-                    session = current,
-                    revision = current.selectionRevision,
-                    members = current.selectedIds.toSet(),
-                    modeRevision = input.modeRevision,
-                    append = append,
-                    cohortEscort = true,
-                    kind = TacticalPressKind.FORMATION_MOVE,
-                    wardIdAtPress = null,
-                )
+            is TargetSelectionState.FormationMove -> {
+                input.tacticalPress = TacticalTargetPress(current, current.selectionRevision, current.selectedIds.toSet(), input.modeRevision, append, true, TacticalPressKind.FORMATION_MOVE, null)
                 input.gesture = MapGesture(map).also { check(it.begin(ui.x, ui.y, MapButton.SELECT, SelectionMode.REPLACE, emptySet())) }
-                input.ownerButton = button
-                input.ownerPointer = pointer
-                input.notifyChanged()
-                return true
             }
-            is TargetSelectionState.Patrol -> if (button == Input.Buttons.LEFT) {
-                input.patrolPress = PatrolPress(current.selectedIds.toSet(), st.pointCount > 0 || append, cohortEscort = input.alt())
-                input.ownerButton = button
-                input.ownerPointer = pointer
-                input.notifyChanged()
-                return true
-            }
-            is TargetSelectionState.GlobalBlueprintPlacement -> if (button == Input.Buttons.LEFT) {
-                input.globalBlueprintPress = GlobalBlueprintPress(st, append)
-                input.ownerButton = button
-                input.ownerPointer = pointer
-                input.notifyChanged()
-                return true
-            }
-            is TargetSelectionState.BlueprintStampPaste -> if (button == Input.Buttons.LEFT) {
-                input.stampPastePress = StampPastePress(st, append)
-                input.ownerButton = button
-                input.ownerPointer = pointer
-                input.notifyChanged()
-                return true
-            }
-            is TargetSelectionState.BlueprintCopyArea -> if (button == Input.Buttons.LEFT) {
-                input.blueprintAreaPress = BlueprintAreaPress(current, BlueprintDragBoxKind.COPY_AREA, ui, world, ui, world)
-                input.ownerButton = button
-                input.ownerPointer = pointer
-                input.notifyChanged()
-                return true
-            }
-            is TargetSelectionState.BlueprintRebuild -> if (button == Input.Buttons.LEFT) {
-                input.blueprintAreaPress = BlueprintAreaPress(current, BlueprintDragBoxKind.REBUILD_AREA, ui, world, ui, world)
-                input.ownerButton = button
-                input.ownerPointer = pointer
-                input.notifyChanged()
-                return true
-            }
-            is TargetSelectionState.BlueprintCancelArea -> if (button == Input.Buttons.LEFT) {
-                input.blueprintAreaPress = BlueprintAreaPress(current, BlueprintDragBoxKind.CANCEL_AREA, ui, world, ui, world)
-                input.ownerButton = button
-                input.ownerPointer = pointer
-                input.notifyChanged()
-                return true
-            }
-            else -> Unit
+            is TargetSelectionState.Patrol -> input.patrolPress = PatrolPress(current.selectedIds.toSet(), st.pointCount > 0 || append, cohortEscort = input.alt())
+            is TargetSelectionState.GlobalBlueprintPlacement -> input.globalBlueprintPress = GlobalBlueprintPress(st, append)
+            is TargetSelectionState.BlueprintStampPaste -> input.stampPastePress = StampPastePress(st, append)
+            is TargetSelectionState.BlueprintCopyArea -> input.blueprintAreaPress = BlueprintAreaPress(current, BlueprintDragBoxKind.COPY_AREA, ui, world, ui, world)
+            is TargetSelectionState.BlueprintRebuild -> input.blueprintAreaPress = BlueprintAreaPress(current, BlueprintDragBoxKind.REBUILD_AREA, ui, world, ui, world)
+            is TargetSelectionState.BlueprintCancelArea -> input.blueprintAreaPress = BlueprintAreaPress(current, BlueprintDragBoxKind.CANCEL_AREA, ui, world, ui, world)
+            else -> return false
         }
+        input.ownerButton = button
+        input.ownerPointer = pointer
+        input.notifyChanged()
+        return true
+    }
 
-        if (input.isTouchControls) {
-            if (button == Input.Buttons.LEFT) {
-                val minWorldRadius = TouchBattlefieldGestureController.TOUCH_TAP_SLOP_REF / map.scale.coerceAtLeast(1e-4)
-                val hitId = current.touchUnitAt(world, minWorldRadius)
-                val hitUnit = hitId?.let { current.unitById(it)?.takeIf { u -> u.alive } }
-                val hitBp = if (hitUnit == null) current.blueprintAt(world, minWorldRadius) else null
-                val startedOnEmptyGround = hitUnit == null && hitBp == null
-                val hasInspectableTarget = current.hasControllableSelection() &&
-                    (hitBp != null || (hitUnit != null && current.isTouchInspectableCommandTarget(hitUnit)))
-                input.touchGestures.beginSingleIdle(
-                    pointerId = pointer,
-                    screenX = screenX,
-                    screenY = screenY,
-                    ui = ui,
-                    world = world,
-                    startedOnEmptyGround = startedOnEmptyGround,
-                    hasInspectableTarget = hasInspectableTarget,
-                    selectionAtStart = current.selectedIds.toSet(),
-                )
-                input.ownerButton = button
-                input.ownerPointer = pointer
-                input.pointerPosition = ui
-                input.notifyChanged()
-                return true
-            }
-            current.command(world)
+    private fun handleTouchIdleDown(
+        current: SandboxSession,
+        screenX: Int,
+        screenY: Int,
+        pointer: Int,
+        button: Int,
+        ui: Position,
+        world: Position,
+        map: MapProjection,
+    ): Boolean {
+        if (button == Input.Buttons.LEFT) {
+            val minWorldRadius = TouchBattlefieldGestureController.TOUCH_TAP_SLOP_REF / map.scale.coerceAtLeast(1e-4)
+            val hitId = current.touchUnitAt(world, minWorldRadius)
+            val hitUnit = hitId?.let { current.unitById(it)?.takeIf { u -> u.alive } }
+            val hitBp = if (hitUnit == null) current.blueprintAt(world, minWorldRadius) else null
+            val startedOnEmptyGround = hitUnit == null && hitBp == null
+            val hasInspectableTarget = current.hasControllableSelection() &&
+                (hitBp != null || (hitUnit != null && current.isTouchInspectableCommandTarget(hitUnit)))
+            input.touchGestures.beginSingleIdle(
+                pointerId = pointer,
+                screenX = screenX,
+                screenY = screenY,
+                ui = ui,
+                world = world,
+                startedOnEmptyGround = startedOnEmptyGround,
+                hasInspectableTarget = hasInspectableTarget,
+                selectionAtStart = current.selectedIds.toSet(),
+            )
+            input.ownerButton = button
+            input.ownerPointer = pointer
+            input.pointerPosition = ui
             input.notifyChanged()
             return true
         }
-        if (kind == MapButton.COMMAND) {
-            input.commandPress = CommandPress(
-                current, current.selectionRevision,
-                current.selectedIds.toSet(), input.modeRevision, current.commandTargetAt(world), append, cohortEscort = input.alt(),
-            )
-        }
-        val started = MapGesture(map).takeIf { it.begin(ui.x, ui.y, kind, input.mode(), current.selectedIds) } ?: return false
-        if (kind == MapButton.SELECT) {
-            input.selectShiftAtPress = input.shift()
-            input.selectControlAtPress = input.control()
-        }
-        input.gesture = started
-        input.ownerButton = button
-        input.ownerPointer = pointer
+        current.command(world)
         input.notifyChanged()
         return true
     }

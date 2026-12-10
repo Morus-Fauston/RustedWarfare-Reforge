@@ -17,48 +17,57 @@ class ClientMonolithLineCountGuardTest {
     }
 
     @Test
-    fun `split client monoliths and collaborators stay at or below 1000 physical lines`() {
+    fun `split client monoliths and collaborators stay at or below 950 physical lines`() {
         val repoRoot = findRepoRoot()
-        val clientDir = repoRoot.resolve("Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client")
-        val maxPhysicalLines = 1_000
-        val guardedFiles = listOf(
-            "SandboxInput.kt",
-            "SandboxInputTargetState.kt",
-            "SandboxInputPointerRouter.kt",
-            "SandboxInputReleaseHandler.kt",
-            "SandboxInputKeyAndTouchPlacement.kt",
-            "InGameMatchScreen.kt",
-            "InGameMatchActorFactory.kt",
-            "InGameMatchRenderPipeline.kt",
-            "InGameMatchLifecycleController.kt",
-            "BootstrapScreen.kt",
-            "BootstrapOutGameFactory.kt",
-            "BootstrapEvidenceAndAutomation.kt",
-            "MatchOrderDispatcher.kt",
-            "MatchProductionAndConstructionDispatcher.kt",
-            "HudActionPanel.kt",
-            "HudActionFloatingCardsController.kt",
-            "SettingsScreen.kt",
-            "SettingsScreenWidgets.kt",
-            "SettingsCategorySectionControls.kt",
-            "InGameHudOverlay.kt",
-            "InGameHudHitActors.kt",
-            "BattlefieldOverlayRenderer.kt",
-            "BattlefieldEffectsOverlayRenderer.kt",
-            "BattlefieldTacticalOverlayRenderer.kt",
+        val maxPhysicalLines = 950
+        val sourceRoots = listOf(
+            "Engine/core/src/main/kotlin",
+            "Engine/client/src/main/kotlin",
+            "Engine/research/src/main/kotlin",
+            "Engine/pc/src/main/kotlin",
+            "Engine/android/src/main/kotlin",
+            "SimulationTest/src/main/kotlin",
         )
         val violations = mutableListOf<String>()
-        for (fileName in guardedFiles) {
-            val file = clientDir.resolve(fileName)
-            assertTrue(Files.isRegularFile(file), "Missing guarded client source file: $fileName")
-            val lineCount = Files.readAllLines(file).size
-            if (lineCount > maxPhysicalLines) {
-                violations += "$fileName: $lineCount lines (limit $maxPhysicalLines)"
+        var totalScanned = 0
+        for (rootRel in sourceRoots) {
+            val root = repoRoot.resolve(rootRel)
+            assertTrue(Files.isDirectory(root), "Missing production Kotlin source root: $rootRel")
+            Files.walk(root).use { stream ->
+                stream
+                    .filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".kt") }
+                    .forEach { file ->
+                        totalScanned++
+                        val lineCount = Files.readAllLines(file).size
+                        if (lineCount > maxPhysicalLines) {
+                            val relPath = repoRoot.relativize(file).toString().replace('\\', '/')
+                            violations += "$relPath: $lineCount lines (limit $maxPhysicalLines)"
+                        }
+                    }
             }
         }
+        assertTrue(totalScanned >= 100, "Expected >= 100 production Kotlin source files across repository, found $totalScanned")
         assertTrue(
             violations.isEmpty(),
-            "Client monolith line-count guard failed:\n${violations.joinToString("\n")}",
+            "Full-repository production Kotlin line-count guard failed (zero-whitelist <= $maxPhysicalLines lines):\n${violations.joinToString("\n")}",
+        )
+    }
+
+    @Test
+    fun `detekt config contains zero legacy baseline xml files`() {
+        val repoRoot = findRepoRoot()
+        val detektDir = repoRoot.resolve("Engine/config/detekt")
+        assertTrue(Files.isDirectory(detektDir), "Missing detekt config directory: Engine/config/detekt")
+        val baselines = Files.list(detektDir).use { stream ->
+            stream
+                .filter { Files.isRegularFile(it) && it.fileName.toString().startsWith("baseline-") && it.fileName.toString().endsWith(".xml") }
+                .map { it.fileName.toString() }
+                .sorted()
+                .toList()
+        }
+        assertTrue(
+            baselines.isEmpty(),
+            "Legacy detekt baseline XML files must remain deleted; found: ${baselines.joinToString(", ")}",
         )
     }
 

@@ -79,6 +79,18 @@ object BuildingGhostProjection {
         PlacementState.UNEXPLORED -> PREVIEW_UNEXPLORED_TINT
     }
 
+    /** Pair-free region size lookup callback for steady-state zero-allocation ghost projection. */
+    fun interface GhostRegionSizeLookup {
+        /** Writes `(width, height)` into `outSize[0]` and `outSize[1]` and returns `true`, or `false` if absent. */
+        fun lookup(slot: UnitImageSlot, weaponName: String?, outSize: IntArray): Boolean
+    }
+
+    private val SILO_ARM_SLOTS = arrayOf(UnitImageSlot.ARM1, UnitImageSlot.ARM2)
+    private val SILO_INTERCEPTOR_OFF_X = doubleArrayOf(1.0, -2.0)
+    private val SILO_INTERCEPTOR_OFF_Y = doubleArrayOf(12.0, 11.0)
+    private val SILO_LAUNCHER_OFF_X = doubleArrayOf(3.0, -5.0)
+    private val SILO_LAUNCHER_OFF_Y = doubleArrayOf(-1.0, 9.0)
+
     /**
      * Projects the ordered sprite layers of a building ghost at [worldPos] (default orientation 0°)
      * using exact `UnitAppearance.drawSize(...)` dimensions and mount/image offsets.
@@ -93,31 +105,52 @@ object BuildingGhostProjection {
         regionPixelSize: (slot: UnitImageSlot, weaponName: String?) -> Pair<Int, Int>?,
     ): List<ProjectedGhostLayer> {
         val layers = ArrayList<ProjectedGhostLayer>(5)
+        val sizeScratch = IntArray(2)
+        projectLayersInto(definition, worldPos, projection, layers, sizeScratch) { slot, weaponName, outSize ->
+            val pair = regionPixelSize(slot, weaponName) ?: return@projectLayersInto false
+            outSize[0] = pair.first
+            outSize[1] = pair.second
+            true
+        }
+        return layers
+    }
+
+    /**
+     * Zero-list-allocation variant of [projectLayers] writing layers directly into [out] and querying
+     * source pixel dimensions via [GhostRegionSizeLookup] without allocating `Pair<Int, Int>`.
+     */
+    fun projectLayersInto(
+        definition: UnitAppearance,
+        worldPos: Position,
+        projection: MapProjection,
+        out: MutableList<ProjectedGhostLayer>,
+        sizeScratch: IntArray,
+        regionPixelSize: GhostRegionSizeLookup,
+    ) {
+        out.clear()
         val scale = projection.scale
         val cx = projection.x(worldPos.x)
         val cy = projection.y(worldPos.y)
 
         // 1. BACK (factory base plate, extractor base, command center pad, etc.)
-        if (definition.backImagePath != null) {
-            regionPixelSize(UnitImageSlot.BACK, null)?.let { (pw, ph) ->
-                val size = definition.drawSize(UnitImageSlot.BACK, pw, ph)
-                layers.add(
-                    ProjectedGhostLayer(
-                        kind = GhostLayerKind.BACK,
-                        slot = UnitImageSlot.BACK,
-                        centerX = cx,
-                        centerY = cy,
-                        drawWidth = (size.width * scale).toFloat(),
-                        drawHeight = (size.height * scale).toFloat(),
-                    ),
-                )
-            }
+        if (definition.backImagePath != null && regionPixelSize.lookup(UnitImageSlot.BACK, null, sizeScratch)) {
+            val size = definition.drawSize(UnitImageSlot.BACK, sizeScratch[0], sizeScratch[1])
+            out.add(
+                ProjectedGhostLayer(
+                    kind = GhostLayerKind.BACK,
+                    slot = UnitImageSlot.BACK,
+                    centerX = cx,
+                    centerY = cy,
+                    drawWidth = (size.width * scale).toFloat(),
+                    drawHeight = (size.height * scale).toFloat(),
+                ),
+            )
         }
 
         // 2. BODY (frame 0)
-        regionPixelSize(UnitImageSlot.BODY, null)?.let { (pw, ph) ->
-            val size = definition.drawSize(UnitImageSlot.BODY, pw, ph)
-            layers.add(
+        if (regionPixelSize.lookup(UnitImageSlot.BODY, null, sizeScratch)) {
+            val size = definition.drawSize(UnitImageSlot.BODY, sizeScratch[0], sizeScratch[1])
+            out.add(
                 ProjectedGhostLayer(
                     kind = GhostLayerKind.BODY,
                     slot = UnitImageSlot.BODY,
@@ -131,23 +164,18 @@ object BuildingGhostProjection {
 
         // 3. ARM1 / ARM2 (closed nuclear silo doors or explicit arm attachments at heading = 0°)
         if (definition.nuclearSiloKind != null && definition.arm1ImagePath != null && definition.arm2ImagePath != null) {
-            val offsets = if (definition.nuclearSiloKind == NuclearSiloKind.INTERCEPTOR) {
-                listOf(Pair(1.0, 12.0), Pair(-2.0, 11.0))
-            } else {
-                listOf(Pair(3.0, -1.0), Pair(-5.0, 9.0))
-            }
-            val slots = listOf(UnitImageSlot.ARM1, UnitImageSlot.ARM2)
+            val offX = if (definition.nuclearSiloKind == NuclearSiloKind.INTERCEPTOR) SILO_INTERCEPTOR_OFF_X else SILO_LAUNCHER_OFF_X
+            val offY = if (definition.nuclearSiloKind == NuclearSiloKind.INTERCEPTOR) SILO_INTERCEPTOR_OFF_Y else SILO_LAUNCHER_OFF_Y
             for (i in 0 until 2) {
-                val slot = slots[i]
-                val off = offsets[i]
-                regionPixelSize(slot, null)?.let { (pw, ph) ->
-                    val size = definition.drawSize(slot, pw, ph)
-                    layers.add(
+                val slot = SILO_ARM_SLOTS[i]
+                if (regionPixelSize.lookup(slot, null, sizeScratch)) {
+                    val size = definition.drawSize(slot, sizeScratch[0], sizeScratch[1])
+                    out.add(
                         ProjectedGhostLayer(
                             kind = GhostLayerKind.ARM,
                             slot = slot,
-                            centerX = projection.x(worldPos.x + off.first),
-                            centerY = projection.y(worldPos.y - off.second),
+                            centerX = projection.x(worldPos.x + offX[i]),
+                            centerY = projection.y(worldPos.y - offY[i]),
                             drawWidth = (size.width * scale).toFloat(),
                             drawHeight = (size.height * scale).toFloat(),
                         ),
@@ -158,9 +186,9 @@ object BuildingGhostProjection {
             for (i in 0 until definition.arms.size) {
                 val arm = definition.arms[i]
                 if (arm.hidden) continue
-                regionPixelSize(arm.slot, null)?.let { (pw, ph) ->
-                    val size = definition.drawSize(arm.slot, pw, ph)
-                    layers.add(
+                if (regionPixelSize.lookup(arm.slot, null, sizeScratch)) {
+                    val size = definition.drawSize(arm.slot, sizeScratch[0], sizeScratch[1])
+                    out.add(
                         ProjectedGhostLayer(
                             kind = GhostLayerKind.ARM,
                             slot = arm.slot,
@@ -175,35 +203,31 @@ object BuildingGhostProjection {
             }
         } else if (definition.arm1ImagePath != null || definition.arm2ImagePath != null) {
             val lateral = definition.displayRadius * 0.48
-            if (definition.arm1ImagePath != null) {
-                regionPixelSize(UnitImageSlot.ARM1, null)?.let { (pw, ph) ->
-                    val size = definition.drawSize(UnitImageSlot.ARM1, pw, ph)
-                    layers.add(
-                        ProjectedGhostLayer(
-                            kind = GhostLayerKind.ARM,
-                            slot = UnitImageSlot.ARM1,
-                            centerX = projection.x(worldPos.x - lateral),
-                            centerY = cy,
-                            drawWidth = (size.width * scale).toFloat(),
-                            drawHeight = (size.height * scale).toFloat(),
-                        ),
-                    )
-                }
+            if (definition.arm1ImagePath != null && regionPixelSize.lookup(UnitImageSlot.ARM1, null, sizeScratch)) {
+                val size = definition.drawSize(UnitImageSlot.ARM1, sizeScratch[0], sizeScratch[1])
+                out.add(
+                    ProjectedGhostLayer(
+                        kind = GhostLayerKind.ARM,
+                        slot = UnitImageSlot.ARM1,
+                        centerX = projection.x(worldPos.x - lateral),
+                        centerY = cy,
+                        drawWidth = (size.width * scale).toFloat(),
+                        drawHeight = (size.height * scale).toFloat(),
+                    ),
+                )
             }
-            if (definition.arm2ImagePath != null) {
-                regionPixelSize(UnitImageSlot.ARM2, null)?.let { (pw, ph) ->
-                    val size = definition.drawSize(UnitImageSlot.ARM2, pw, ph)
-                    layers.add(
-                        ProjectedGhostLayer(
-                            kind = GhostLayerKind.ARM,
-                            slot = UnitImageSlot.ARM2,
-                            centerX = projection.x(worldPos.x + lateral),
-                            centerY = cy,
-                            drawWidth = (size.width * scale).toFloat(),
-                            drawHeight = (size.height * scale).toFloat(),
-                        ),
-                    )
-                }
+            if (definition.arm2ImagePath != null && regionPixelSize.lookup(UnitImageSlot.ARM2, null, sizeScratch)) {
+                val size = definition.drawSize(UnitImageSlot.ARM2, sizeScratch[0], sizeScratch[1])
+                out.add(
+                    ProjectedGhostLayer(
+                        kind = GhostLayerKind.ARM,
+                        slot = UnitImageSlot.ARM2,
+                        centerX = projection.x(worldPos.x + lateral),
+                        centerY = cy,
+                        drawWidth = (size.width * scale).toFloat(),
+                        drawHeight = (size.height * scale).toFloat(),
+                    ),
+                )
             }
         }
 
@@ -212,14 +236,14 @@ object BuildingGhostProjection {
             for ((weaponName, weapon) in definition.weaponImages) {
                 if (weapon.invisible) continue
                 val path = weapon.imagePath ?: continue
-                regionPixelSize(UnitImageSlot.TURRET, weaponName)?.let { (pw, ph) ->
+                if (regionPixelSize.lookup(UnitImageSlot.TURRET, weaponName, sizeScratch)) {
                     val logical = weapon.logicalSize
                         ?: definition.logicalImages?.turret?.takeIf { path == definition.turretImagePath }
-                    val dw = ((logical?.width ?: pw) * weapon.imageScale * scale).toFloat()
-                    val dh = ((logical?.height ?: ph) * weapon.imageScale * scale).toFloat()
+                    val dw = ((logical?.width ?: sizeScratch[0]) * weapon.imageScale * scale).toFloat()
+                    val dh = ((logical?.height ?: sizeScratch[1]) * weapon.imageScale * scale).toFloat()
                     val wx = worldPos.x + weapon.mountX + weapon.offsetX
                     val wy = worldPos.y - weapon.mountY - weapon.offsetY
-                    layers.add(
+                    out.add(
                         ProjectedGhostLayer(
                             kind = GhostLayerKind.TURRET,
                             slot = UnitImageSlot.TURRET,
@@ -232,42 +256,36 @@ object BuildingGhostProjection {
                     )
                 }
             }
-        } else if (definition.turretImagePath != null) {
-            regionPixelSize(UnitImageSlot.TURRET, null)?.let { (pw, ph) ->
-                val size = definition.drawSize(UnitImageSlot.TURRET, pw, ph)
-                val wx = worldPos.x + definition.turretMount.localX
-                val wy = worldPos.y - definition.turretMount.localY
-                layers.add(
-                    ProjectedGhostLayer(
-                        kind = GhostLayerKind.TURRET,
-                        slot = UnitImageSlot.TURRET,
-                        centerX = projection.x(wx),
-                        centerY = projection.y(wy),
-                        drawWidth = (size.width * scale).toFloat(),
-                        drawHeight = (size.height * scale).toFloat(),
-                    ),
-                )
-            }
+        } else if (definition.turretImagePath != null && regionPixelSize.lookup(UnitImageSlot.TURRET, null, sizeScratch)) {
+            val size = definition.drawSize(UnitImageSlot.TURRET, sizeScratch[0], sizeScratch[1])
+            val wx = worldPos.x + definition.turretMount.localX
+            val wy = worldPos.y - definition.turretMount.localY
+            out.add(
+                ProjectedGhostLayer(
+                    kind = GhostLayerKind.TURRET,
+                    slot = UnitImageSlot.TURRET,
+                    centerX = projection.x(wx),
+                    centerY = projection.y(wy),
+                    drawWidth = (size.width * scale).toFloat(),
+                    drawHeight = (size.height * scale).toFloat(),
+                ),
+            )
         }
 
         // 5. ROTOR (if any)
-        if (definition.rotorImagePath != null) {
-            regionPixelSize(UnitImageSlot.ROTOR, null)?.let { (pw, ph) ->
-                val size = definition.drawSize(UnitImageSlot.ROTOR, pw, ph)
-                layers.add(
-                    ProjectedGhostLayer(
-                        kind = GhostLayerKind.ROTOR,
-                        slot = UnitImageSlot.ROTOR,
-                        centerX = cx,
-                        centerY = cy,
-                        drawWidth = (size.width * scale).toFloat(),
-                        drawHeight = (size.height * scale).toFloat(),
-                    ),
-                )
-            }
+        if (definition.rotorImagePath != null && regionPixelSize.lookup(UnitImageSlot.ROTOR, null, sizeScratch)) {
+            val size = definition.drawSize(UnitImageSlot.ROTOR, sizeScratch[0], sizeScratch[1])
+            out.add(
+                ProjectedGhostLayer(
+                    kind = GhostLayerKind.ROTOR,
+                    slot = UnitImageSlot.ROTOR,
+                    centerX = cx,
+                    centerY = cy,
+                    drawWidth = (size.width * scale).toFloat(),
+                    drawHeight = (size.height * scale).toFloat(),
+                ),
+            )
         }
-
-        return layers
     }
 
     /**

@@ -139,12 +139,77 @@ internal class BlueprintWorkScheduler(private val context: SimulationContext) {
         unfinishedSites: List<MutableUnit>,
         stepIndex: Long,
     ) {
-        // 1. Count existing active/queued claims per blueprint & landed unfinished site, collect eligible idle builders,
-        //    and collect pure auto-reinforcement builders eligible for dynamic rebalancing (`ENG-TEST015-002`).
         val assignedBlueprintCounts = HashMap<String, Int>(blueprints.size * 2)
         val assignedSiteCounts = HashMap<String, Int>(unfinishedSites.size * 2)
         val idleBuilders = ArrayList<BuilderCandidate>()
         val autoAssignedBuilders = ArrayList<AutoAssignedBuilder>()
+        collectPlayerBuildersAndClaims(
+            state = state,
+            map = map,
+            playerId = playerId,
+            stepIndex = stepIndex,
+            assignedBlueprintCounts = assignedBlueprintCounts,
+            assignedSiteCounts = assignedSiteCounts,
+            idleBuilders = idleBuilders,
+            autoAssignedBuilders = autoAssignedBuilders,
+        )
+        if (idleBuilders.isEmpty() && autoAssignedBuilders.isEmpty()) return
+        idleBuilders.sortBy { it.unit.unitId }
+        autoAssignedBuilders.sortBy { it.candidate.unit.unitId }
+
+        val slots = buildPlayerWorkSlots(
+            map = map,
+            defs = defs,
+            blueprints = blueprints,
+            unfinishedSites = unfinishedSites,
+            assignedBlueprintCounts = assignedBlueprintCounts,
+            assignedSiteCounts = assignedSiteCounts,
+        )
+        if (slots.isEmpty()) return
+
+        val builderAssigned = BooleanArray(idleBuilders.size)
+        val optionsByBuilder = Array<MutableList<MatchOption>>(idleBuilders.size) { ArrayList(4) }
+        val usedNonces = state.buildingWork.nonces[playerId].orEmpty()
+        val batchNonces = HashSet<String>((idleBuilders.size + autoAssignedBuilders.size) * 2)
+
+        for (bi in 0 until idleBuilders.size) {
+            val cand = idleBuilders[bi]
+            val terrain = if (cand.movementType == MovementType.AIR || cand.movementType == MovementType.NONE) {
+                null
+            } else {
+                context.planningTerrainFor(cand.unit, map, cand.movementType)
+            }
+            for (si in 0 until slots.size) {
+                evaluateLegalOption(cand, bi, si, slots[si], terrain, defs, input, map)?.let { optionsByBuilder[bi].add(it) }
+            }
+        }
+
+        val dispatch: (MatchOption) -> Unit = { option ->
+            val cand = idleBuilders[option.builderIdx]
+            val slot = slots[option.slotIdx]
+            assignTaskToUnit(state, cand.unit, slot, option.buildTypeId, stepIndex, usedNonces, batchNonces)
+            builderAssigned[option.builderIdx] = true
+        }
+
+        dispatchHighTierDirectPhase(idleBuilders, slots, optionsByBuilder, builderAssigned, dispatch)
+        dispatchUnclaimedFanOutPhase(idleBuilders, slots, optionsByBuilder, builderAssigned, dispatch)
+        dispatchTargetDeficitPhase(idleBuilders, slots, optionsByBuilder, builderAssigned, dispatch)
+        dispatchSurplusLoadBalancePhase(idleBuilders, slots, optionsByBuilder, builderAssigned, dispatch)
+
+        if (autoAssignedBuilders.isEmpty() || slots.none { it.assignedCount < it.targetBuilders }) return
+        runAutoRebalancePhases(state, input, map, defs, slots, autoAssignedBuilders, stepIndex, usedNonces, batchNonces)
+    }
+
+    private fun collectPlayerBuildersAndClaims(
+        state: StepState,
+        map: MapDefinition,
+        playerId: String,
+        stepIndex: Long,
+        assignedBlueprintCounts: HashMap<String, Int>,
+        assignedSiteCounts: HashMap<String, Int>,
+        idleBuilders: ArrayList<BuilderCandidate>,
+        autoAssignedBuilders: ArrayList<AutoAssignedBuilder>,
+    ) {
         for (unit in state.units.values) {
             if (!unit.alive || unit.reclaimed || unit.ownerPlayerId != playerId ||
                 unit.carriedBy != null || unit.attachment != null
@@ -169,8 +234,6 @@ internal class BlueprintWorkScheduler(private val context: SimulationContext) {
                         }
                     }
                 }
-                // Strictly preserve manual commands, Shift multi-task queues, hold-position, and attack orders:
-                // only single-task auto-assigned builders (`bp-auto:` / `site-auto:`) outside cooldown may rebalance.
                 if (tasks.size == 1 &&
                     BuildingWork.isReady(unit) &&
                     !unit.holdPosition &&
@@ -186,19 +249,16 @@ internal class BlueprintWorkScheduler(private val context: SimulationContext) {
                             onlyTask.actionId.startsWith(AUTO_BLUEPRINT_ACTION_PREFIX) -> onlyTask.blueprintId
                         onlyTask.kind == UnitTaskKind.CONSTRUCT &&
                             onlyTask.targetUnitId != null &&
-                            (
-                                onlyTask.actionId.startsWith(AUTO_SITE_ASSIST_ACTION_PREFIX) ||
-                                    onlyTask.actionId.startsWith(AUTO_BLUEPRINT_ACTION_PREFIX)
-                                ) -> "site:${onlyTask.targetUnitId}"
+                            (onlyTask.actionId.startsWith(AUTO_SITE_ASSIST_ACTION_PREFIX) ||
+                                onlyTask.actionId.startsWith(AUTO_BLUEPRINT_ACTION_PREFIX)) -> "site:${onlyTask.targetUnitId}"
                         else -> null
                     }
                     if (builderProfile != null && sourceSiteKey != null) {
-                        val moveType = UnitLocomotion.movement(unit).type
                         autoAssignedBuilders.add(
                             AutoAssignedBuilder(
                                 candidate = BuilderCandidate(
                                     unit = unit,
-                                    movementType = moveType,
+                                    movementType = UnitLocomotion.movement(unit).type,
                                     col = MapBounds.cell(unit.position.x, map.tileWidth, map.widthTiles),
                                     row = MapBounds.cell(unit.position.y, map.tileHeight, map.heightTiles),
                                     baseWorkRange = builderProfile.range.toDouble() + builderProfile.buildingRangeBonus.toDouble(),
@@ -214,29 +274,32 @@ internal class BlueprintWorkScheduler(private val context: SimulationContext) {
             val builderProfile = unit.definition.builder ?: continue
             if (unit.moveTarget != null || unit.holdPosition || unit.attackCommand != null) continue
             if (stepIndex < unit.autoRecruitCooldownUntilStep) continue
-            val moveType = UnitLocomotion.movement(unit).type
             idleBuilders.add(
                 BuilderCandidate(
                     unit = unit,
-                    movementType = moveType,
+                    movementType = UnitLocomotion.movement(unit).type,
                     col = MapBounds.cell(unit.position.x, map.tileWidth, map.widthTiles),
                     row = MapBounds.cell(unit.position.y, map.tileHeight, map.heightTiles),
                     baseWorkRange = builderProfile.range.toDouble() + builderProfile.buildingRangeBonus.toDouble(),
                 ),
             )
         }
-        if (idleBuilders.isEmpty() && autoAssignedBuilders.isEmpty()) return
-        idleBuilders.sortBy { it.unit.unitId }
-        autoAssignedBuilders.sortBy { it.candidate.unit.unitId }
+    }
 
-        // 2. Build unified work slots (pending blueprints + landed unfinished buildings) sorted deterministically.
+    private fun buildPlayerWorkSlots(
+        map: MapDefinition,
+        defs: Map<String, UnitDefinition>,
+        blueprints: List<ConstructionBlueprint>,
+        unfinishedSites: List<MutableUnit>,
+        assignedBlueprintCounts: Map<String, Int>,
+        assignedSiteCounts: Map<String, Int>,
+    ): ArrayList<WorkSlot> {
         val slots = ArrayList<WorkSlot>(blueprints.size + unfinishedSites.size)
         for (bi in 0 until blueprints.size) {
             val bp = blueprints[bi]
             val desiredDef = defs[bp.desiredTypeId] ?: defs[bp.rootTypeId] ?: continue
             val baseSec = estimateBaseBuildSeconds(desiredDef)
             val targetBuilders = computeTargetBuilders(desiredDef)
-            val waterFoundation = isWaterFoundationBuilding(desiredDef)
             val recruitRadius = when (bp.recruitmentScope) {
                 BlueprintRecruitmentScope.DIRECT_BUILDER -> DIRECT_BUILDER_RECRUIT_RADIUS
                 BlueprintRecruitmentScope.GLOBAL_PLAN -> GLOBAL_PLAN_RECRUIT_RADIUS
@@ -254,7 +317,7 @@ internal class BlueprintWorkScheduler(private val context: SimulationContext) {
                     remainingSeconds = baseSec,
                     centerCol = MapBounds.cell(bp.position.x, map.tileWidth, map.widthTiles),
                     centerRow = MapBounds.cell(bp.position.y, map.tileHeight, map.heightTiles),
-                    isWaterFoundation = waterFoundation,
+                    isWaterFoundation = isWaterFoundationBuilding(desiredDef),
                     recruitRadiusSq = recruitRadius * recruitRadius,
                     assignedCount = assignedBlueprintCounts[bp.blueprintId] ?: 0,
                 ),
@@ -266,7 +329,6 @@ internal class BlueprintWorkScheduler(private val context: SimulationContext) {
             val baseSec = estimateBaseBuildSeconds(siteDef)
             val remainingFraction = (1.0 - site.constructionProgress.toDouble()).coerceIn(0.05, 1.0)
             val targetBuilders = computeTargetBuilders(siteDef)
-            val waterFoundation = isWaterFoundationBuilding(siteDef)
             slots.add(
                 WorkSlot(
                     blueprint = null,
@@ -280,127 +342,117 @@ internal class BlueprintWorkScheduler(private val context: SimulationContext) {
                     remainingSeconds = baseSec * remainingFraction,
                     centerCol = MapBounds.cell(site.position.x, map.tileWidth, map.widthTiles),
                     centerRow = MapBounds.cell(site.position.y, map.tileHeight, map.heightTiles),
-                    isWaterFoundation = waterFoundation,
+                    isWaterFoundation = isWaterFoundationBuilding(siteDef),
                     recruitRadiusSq = DIRECT_BUILDER_RECRUIT_RADIUS * DIRECT_BUILDER_RECRUIT_RADIUS,
                     assignedCount = assignedSiteCounts[site.unitId] ?: 0,
                 ),
             )
         }
-        if (slots.isEmpty()) return
         slots.sortWith(compareBy<WorkSlot> { it.sortOrder }.thenBy { it.siteKey })
+        return slots
+    }
 
-        fun evaluateLegalOption(
-            cand: BuilderCandidate,
-            builderIdx: Int,
-            slotIdx: Int,
-            slot: WorkSlot,
-            terrain: com.rustedwarfare.reforge.core.navigation.PlanningTerrain?,
-        ): MatchOption? {
-            val builderDef = cand.unit.definition
-            val bp = slot.blueprint
-            val site = slot.siteUnit
-            var bestTier = 0
-            var bestTypeId: String? = null
-            if (bp != null) {
-                val chain = bp.upgradeChainFromRoot
-                bestTier = -1
-                for (ci in chain.lastIndex downTo 0) {
-                    val tId = chain[ci]
-                    val tDef = defs[tId] ?: continue
-                    if (builderDef.canConstruct(tDef)) {
-                        bestTier = ci
-                        bestTypeId = tId
-                        break
-                    }
+    private fun evaluateLegalOption(
+        cand: BuilderCandidate,
+        builderIdx: Int,
+        slotIdx: Int,
+        slot: WorkSlot,
+        terrain: com.rustedwarfare.reforge.core.navigation.PlanningTerrain?,
+        defs: Map<String, UnitDefinition>,
+        input: Scenario,
+        map: MapDefinition,
+    ): MatchOption? {
+        val builderDef = cand.unit.definition
+        val bp = slot.blueprint
+        val site = slot.siteUnit
+        var bestTier = 0
+        var bestTypeId: String? = null
+        if (bp != null) {
+            val chain = bp.upgradeChainFromRoot
+            bestTier = -1
+            for (ci in chain.lastIndex downTo 0) {
+                val tId = chain[ci]
+                val tDef = defs[tId] ?: continue
+                if (builderDef.canConstruct(tDef)) {
+                    bestTier = ci
+                    bestTypeId = tId
+                    break
                 }
-                if (bestTier < 0 || bestTypeId == null) return null
-            } else if (site != null) {
-                if (!canAssistLandedSite(cand.unit, site, input)) return null
+            }
+            if (bestTier < 0 || bestTypeId == null) return null
+        } else if (site != null) {
+            if (!canAssistLandedSite(cand.unit, site, input)) return null
+        } else {
+            return null
+        }
+        val dx = cand.unit.position.x - slot.position.x
+        val dy = cand.unit.position.y - slot.position.y
+        val distSq = dx * dx + dy * dy
+        val effectiveRange = cand.baseWorkRange + if (slot.isWaterFoundation) 110.0 else 0.0
+        if (distSq > slot.recruitRadiusSq && distSq > effectiveRange * effectiveRange) return null
+        if (cand.movementType == MovementType.NONE) {
+            if (distSq > effectiveRange * effectiveRange) return null
+        } else if (terrain != null && distSq > effectiveRange * effectiveRange) {
+            val reachable = if (terrain.isBlocked(slot.centerCol, slot.centerRow)) {
+                isReachableWithinWorkRange(terrain, map, cand.col, cand.row, slot.position, effectiveRange)
             } else {
-                return null
+                terrain.isCellConnected(cand.col, cand.row, slot.centerCol, slot.centerRow)
             }
-
-            val dx = cand.unit.position.x - slot.position.x
-            val dy = cand.unit.position.y - slot.position.y
-            val distSq = dx * dx + dy * dy
-            val effectiveRange = cand.baseWorkRange + if (slot.isWaterFoundation) 110.0 else 0.0
-            if (distSq > slot.recruitRadiusSq && distSq > effectiveRange * effectiveRange) return null
-
-            if (cand.movementType == MovementType.NONE) {
-                if (distSq > effectiveRange * effectiveRange) return null
-            } else if (terrain != null && distSq > effectiveRange * effectiveRange) {
-                val reachable = if (terrain.isBlocked(slot.centerCol, slot.centerRow)) {
-                    isReachableWithinWorkRange(terrain, map, cand.col, cand.row, slot.position, effectiveRange)
-                } else {
-                    terrain.isCellConnected(cand.col, cand.row, slot.centerCol, slot.centerRow)
-                }
-                if (!reachable) return null
-            }
-            return MatchOption(builderIdx, slotIdx, bestTypeId, bestTier, distSq)
+            if (!reachable) return null
         }
+        return MatchOption(builderIdx, slotIdx, bestTypeId, bestTier, distSq)
+    }
 
-        // 3. Evaluate legal (builder, workSlot) options using fog-authorized planning terrain.
-        val builderAssigned = BooleanArray(idleBuilders.size)
-        val optionsByBuilder = Array<MutableList<MatchOption>>(idleBuilders.size) { ArrayList(4) }
-        val usedNonces = state.buildingWork.nonces[playerId].orEmpty()
-        val batchNonces = HashSet<String>((idleBuilders.size + autoAssignedBuilders.size) * 2)
-
-        for (bi in 0 until idleBuilders.size) {
-            val cand = idleBuilders[bi]
-            val terrain = if (cand.movementType == MovementType.AIR || cand.movementType == MovementType.NONE) {
-                null
-            } else {
-                context.planningTerrainFor(cand.unit, map, cand.movementType)
-            }
-            for (si in 0 until slots.size) {
-                evaluateLegalOption(cand, bi, si, slots[si], terrain)?.let { optionsByBuilder[bi].add(it) }
-            }
+    private fun assignTaskToUnit(
+        state: StepState,
+        unit: MutableUnit,
+        slot: WorkSlot,
+        buildTypeId: String?,
+        stepIndex: Long,
+        usedNonces: Set<String>,
+        batchNonces: HashSet<String>,
+    ) {
+        val bp = slot.blueprint
+        unit.resetTouchdownYieldWait()
+        if (bp != null) {
+            val resolvedTypeId = checkNotNull(buildTypeId)
+            val actionId = "$AUTO_BLUEPRINT_ACTION_PREFIX${bp.blueprintId}:${unit.unitId}:$stepIndex"
+            val nonce = deterministicNonce(bp.blueprintId, unit.unitId, actionId, usedNonces, batchNonces)
+            batchNonces.add(nonce)
+            unit.taskQueue = UnitTaskQueue().append(
+                UnitTask(
+                    kind = UnitTaskKind.BUILD,
+                    actionId = actionId,
+                    target = bp.position,
+                    atStep = stepIndex,
+                    buildingTypeId = resolvedTypeId,
+                    buildingNonce = nonce,
+                    blueprintId = bp.blueprintId,
+                ),
+            )
+        } else {
+            val site = checkNotNull(slot.siteUnit)
+            val actionId = "$AUTO_SITE_ASSIST_ACTION_PREFIX${site.unitId}:${unit.unitId}:$stepIndex"
+            unit.taskQueue = UnitTaskQueue().append(
+                UnitTask(
+                    kind = UnitTaskKind.CONSTRUCT,
+                    actionId = actionId,
+                    targetUnitId = site.unitId,
+                    atStep = stepIndex,
+                ),
+            )
         }
+        state.landingOccupancy.update(unit)
+        slot.assignedCount += 1
+    }
 
-        fun assignTaskToUnit(unit: MutableUnit, slot: WorkSlot, buildTypeId: String?) {
-            val bp = slot.blueprint
-            unit.resetTouchdownYieldWait()
-            if (bp != null) {
-                val resolvedTypeId = checkNotNull(buildTypeId)
-                val actionId = "$AUTO_BLUEPRINT_ACTION_PREFIX${bp.blueprintId}:${unit.unitId}:$stepIndex"
-                val nonce = deterministicNonce(bp.blueprintId, unit.unitId, actionId, usedNonces, batchNonces)
-                batchNonces.add(nonce)
-                unit.taskQueue = UnitTaskQueue().append(
-                    UnitTask(
-                        kind = UnitTaskKind.BUILD,
-                        actionId = actionId,
-                        target = bp.position,
-                        atStep = stepIndex,
-                        buildingTypeId = resolvedTypeId,
-                        buildingNonce = nonce,
-                        blueprintId = bp.blueprintId,
-                    ),
-                )
-            } else {
-                val site = checkNotNull(slot.siteUnit)
-                val actionId = "$AUTO_SITE_ASSIST_ACTION_PREFIX${site.unitId}:${unit.unitId}:$stepIndex"
-                unit.taskQueue = UnitTaskQueue().append(
-                    UnitTask(
-                        kind = UnitTaskKind.CONSTRUCT,
-                        actionId = actionId,
-                        targetUnitId = site.unitId,
-                        atStep = stepIndex,
-                    ),
-                )
-            }
-            state.landingOccupancy.update(unit)
-            slot.assignedCount += 1
-        }
-
-        fun dispatch(option: MatchOption) {
-            val cand = idleBuilders[option.builderIdx]
-            val slot = slots[option.slotIdx]
-            assignTaskToUnit(cand.unit, slot, option.buildTypeId)
-            builderAssigned[option.builderIdx] = true
-        }
-
-        // Phase 1: High-tier direct builders claim ONE nearest unclaimed high-tier blueprint first
-        // (within their own single-active capacity) so they never hoard dozens of T2 blueprints.
+    private fun dispatchHighTierDirectPhase(
+        idleBuilders: List<BuilderCandidate>,
+        slots: List<WorkSlot>,
+        optionsByBuilder: Array<MutableList<MatchOption>>,
+        builderAssigned: BooleanArray,
+        dispatch: (MatchOption) -> Unit,
+    ) {
         for (bi in 0 until idleBuilders.size) {
             if (builderAssigned[bi]) continue
             val opts = optionsByBuilder[bi]
@@ -409,8 +461,7 @@ internal class BlueprintWorkScheduler(private val context: SimulationContext) {
                 val opt = opts[oi]
                 if (opt.tierIndex <= 0) continue
                 val slot = slots[opt.slotIdx]
-                if (slot.blueprint == null) continue
-                if (slot.assignedCount >= slot.targetBuilders) continue
+                if (slot.blueprint == null || slot.assignedCount >= slot.targetBuilders) continue
                 val cur = bestHighTier
                 if (cur == null) {
                     bestHighTier = opt
@@ -427,13 +478,17 @@ internal class BlueprintWorkScheduler(private val context: SimulationContext) {
                     if (better) bestHighTier = opt
                 }
             }
-            if (bestHighTier != null) {
-                dispatch(bestHighTier)
-            }
+            if (bestHighTier != null) dispatch(bestHighTier)
         }
+    }
 
-        // Phase 2: Fan out remaining builders across all unclaimed sites (0 -> 1) by globally
-        // nearest legal pair, guaranteeing every reachable blueprint/unfinished building starts in parallel.
+    private fun dispatchUnclaimedFanOutPhase(
+        idleBuilders: List<BuilderCandidate>,
+        slots: List<WorkSlot>,
+        optionsByBuilder: Array<MutableList<MatchOption>>,
+        builderAssigned: BooleanArray,
+        dispatch: (MatchOption) -> Unit,
+    ) {
         while (true) {
             var bestPair: MatchOption? = null
             for (bi in 0 until idleBuilders.size) {
@@ -461,8 +516,15 @@ internal class BlueprintWorkScheduler(private val context: SimulationContext) {
             if (bestPair == null) break
             dispatch(bestPair)
         }
+    }
 
-        // Phase 3: Fill sites under their `targetBuilders` cap using distance / deficit ratio.
+    private fun dispatchTargetDeficitPhase(
+        idleBuilders: List<BuilderCandidate>,
+        slots: List<WorkSlot>,
+        optionsByBuilder: Array<MutableList<MatchOption>>,
+        builderAssigned: BooleanArray,
+        dispatch: (MatchOption) -> Unit,
+    ) {
         while (true) {
             var bestOption: MatchOption? = null
             var bestScore = Double.POSITIVE_INFINITY
@@ -491,10 +553,15 @@ internal class BlueprintWorkScheduler(private val context: SimulationContext) {
             if (bestOption == null) break
             dispatch(bestOption)
         }
+    }
 
-        // Phase 4: Load-balance remaining surplus idle builders across all unfinished sites within
-        // recruitment radius (light <= 3, medium <= 4, heavy <= targetBuilders + 3) ranked by
-        // remaining workload per worker weighted by travel distance (`ENG-P025-004` / `SPEC §2.4`).
+    private fun dispatchSurplusLoadBalancePhase(
+        idleBuilders: List<BuilderCandidate>,
+        slots: List<WorkSlot>,
+        optionsByBuilder: Array<MutableList<MatchOption>>,
+        builderAssigned: BooleanArray,
+        dispatch: (MatchOption) -> Unit,
+    ) {
         while (true) {
             var bestSurplus: MatchOption? = null
             var bestPriority = Double.NEGATIVE_INFINITY
@@ -509,9 +576,7 @@ internal class BlueprintWorkScheduler(private val context: SimulationContext) {
                     val dist = kotlin.math.sqrt(opt.distSq)
                     val priority = workloadPerWorker / (1.0 + dist / SURPLUS_DISTANCE_SCALE)
                     val cur = bestSurplus
-                    val better = if (cur == null) {
-                        true
-                    } else if (priority > bestPriority + 1e-6) {
+                    val better = if (cur == null || priority > bestPriority + 1e-6) {
                         true
                     } else if (kotlin.math.abs(priority - bestPriority) <= 1e-6) {
                         val curSlot = slots[cur.slotIdx]
@@ -521,9 +586,7 @@ internal class BlueprintWorkScheduler(private val context: SimulationContext) {
                             slot.siteKey != curSlot.siteKey -> slot.siteKey < curSlot.siteKey
                             else -> idleBuilders[opt.builderIdx].unit.unitId < idleBuilders[cur.builderIdx].unit.unitId
                         }
-                    } else {
-                        false
-                    }
+                    } else false
                     if (better) {
                         bestSurplus = opt
                         bestPriority = priority
@@ -533,20 +596,21 @@ internal class BlueprintWorkScheduler(private val context: SimulationContext) {
             if (bestSurplus == null) break
             dispatch(bestSurplus)
         }
+    }
 
-        // Phase 5: Dynamic auto-reinforcement rebalancing (`ENG-TEST015-002`).
-        // When new blueprints or unfinished sites are unclaimed (`assignedCount == 0`) or under their
-        // `targetBuilders`, peel surplus pure-auto-assigned builders (`bp-auto:` / `site-auto:` single-task only)
-        // from over-staffed older sites without ever draining a source below its floor or touching manual orders.
-        if (autoAssignedBuilders.isEmpty()) return
-        val hasAnyDeficit = slots.any { it.assignedCount < it.targetBuilders }
-        if (!hasAnyDeficit) return
-
+    private fun runAutoRebalancePhases(
+        state: StepState,
+        input: Scenario,
+        map: MapDefinition,
+        defs: Map<String, UnitDefinition>,
+        slots: List<WorkSlot>,
+        autoAssignedBuilders: List<AutoAssignedBuilder>,
+        stepIndex: Long,
+        usedNonces: Set<String>,
+        batchNonces: HashSet<String>,
+    ) {
         val slotByKey = HashMap<String, WorkSlot>(slots.size * 2)
-        for (si in 0 until slots.size) {
-            slotByKey[slots[si].siteKey] = slots[si]
-        }
-
+        for (si in 0 until slots.size) slotByKey[slots[si].siteKey] = slots[si]
         val rebalanced = BooleanArray(autoAssignedBuilders.size)
         val rebalanceTerrains = arrayOfNulls<com.rustedwarfare.reforge.core.navigation.PlanningTerrain>(autoAssignedBuilders.size)
         val terrainResolved = BooleanArray(autoAssignedBuilders.size)
@@ -562,14 +626,12 @@ internal class BlueprintWorkScheduler(private val context: SimulationContext) {
             }
             return rebalanceTerrains[ai]
         }
-
-        fun runRebalancePass(unclaimedOnly: Boolean) {
+        fun runPass(unclaimedOnly: Boolean) {
             while (true) {
                 var bestOption: MatchOption? = null
                 var bestSourceSlot: WorkSlot? = null
                 var bestEnRoute = false
                 var bestSurplus = -1
-
                 for (ai in 0 until autoAssignedBuilders.size) {
                     if (rebalanced[ai]) continue
                     val entry = autoAssignedBuilders[ai]
@@ -577,27 +639,19 @@ internal class BlueprintWorkScheduler(private val context: SimulationContext) {
                     val minSourceKeep = if (unclaimedOnly) 1 else sourceSlot.targetBuilders
                     val surplus = sourceSlot.assignedCount - minSourceKeep
                     if (surplus <= 0) continue
-
                     val cand = entry.candidate
                     val sdx = cand.unit.position.x - sourceSlot.position.x
                     val sdy = cand.unit.position.y - sourceSlot.position.y
                     val sourceWorkRange = cand.baseWorkRange + if (sourceSlot.isWaterFoundation) 110.0 else 0.0
                     val isEnRoute = (sdx * sdx + sdy * sdy) > sourceWorkRange * sourceWorkRange
                     val terrain = terrainForRebalance(ai)
-
                     for (si in 0 until slots.size) {
                         val targetSlot = slots[si]
                         if (targetSlot === sourceSlot) continue
-                        if (unclaimedOnly) {
-                            if (targetSlot.assignedCount > 0) continue
-                        } else {
-                            if (targetSlot.assignedCount >= targetSlot.targetBuilders) continue
-                        }
-                        val opt = evaluateLegalOption(cand, ai, si, targetSlot, terrain) ?: continue
+                        if (if (unclaimedOnly) targetSlot.assignedCount > 0 else targetSlot.assignedCount >= targetSlot.targetBuilders) continue
+                        val opt = evaluateLegalOption(cand, ai, si, targetSlot, terrain, defs, input, map) ?: continue
                         val cur = bestOption
-                        val better = if (cur == null) {
-                            true
-                        } else {
+                        val better = if (cur == null) true else {
                             val curTarget = slots[cur.slotIdx]
                             when {
                                 isEnRoute != bestEnRoute -> isEnRoute
@@ -609,19 +663,14 @@ internal class BlueprintWorkScheduler(private val context: SimulationContext) {
                             }
                         }
                         if (better) {
-                            bestOption = opt
-                            bestSourceSlot = sourceSlot
-                            bestEnRoute = isEnRoute
-                            bestSurplus = surplus
+                            bestOption = opt; bestSourceSlot = sourceSlot; bestEnRoute = isEnRoute; bestSurplus = surplus
                         }
                     }
                 }
-
                 val chosen = bestOption ?: break
                 val sourceSlot = checkNotNull(bestSourceSlot)
                 val targetSlot = slots[chosen.slotIdx]
                 val unit = autoAssignedBuilders[chosen.builderIdx].candidate.unit
-
                 sourceSlot.assignedCount = (sourceSlot.assignedCount - 1).coerceAtLeast(0)
                 state.movePlanning.cancel(unit.unitId)
                 state.pendingFlowStart.remove(unit.unitId)
@@ -629,15 +678,12 @@ internal class BlueprintWorkScheduler(private val context: SimulationContext) {
                 unit.constructionElapsed = 0f
                 unit.constructionWorking = false
                 unit.autoRebalanceCooldownUntilStep = stepIndex + AUTO_REBALANCE_COOLDOWN_STEPS
-                assignTaskToUnit(unit, targetSlot, chosen.buildTypeId)
+                assignTaskToUnit(state, unit, targetSlot, chosen.buildTypeId, stepIndex, usedNonces, batchNonces)
                 rebalanced[chosen.builderIdx] = true
             }
         }
-
-        // Pass 5a: Ensure every reachable unclaimed (0-builder) site receives a builder first (min source keep = 1).
-        runRebalancePass(unclaimedOnly = true)
-        // Pass 5b: Fill sites still below `targetBuilders` using surplus beyond another site's `targetBuilders`.
-        runRebalancePass(unclaimedOnly = false)
+        runPass(unclaimedOnly = true)
+        runPass(unclaimedOnly = false)
     }
 
     private fun canAssistLandedSite(

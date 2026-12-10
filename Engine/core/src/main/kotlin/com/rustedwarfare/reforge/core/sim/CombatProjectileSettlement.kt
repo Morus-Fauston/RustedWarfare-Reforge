@@ -32,15 +32,30 @@ internal class CombatProjectileSettlement(
     fun updateProjectiles(delta: Double, stepStartNextObjectId: Long) {
         val stepState = runtime.currentStepState
         val tempVision = stepState.temporaryVision
-        if (tempVision.isNotEmpty()) {
-            val updated = ArrayList<TemporaryVision>(tempVision.size)
+        if (tempVision.isNotEmpty() && delta != 0.0) {
             val dFloat = delta.toFloat()
+            var anyExpired = false
             for (i in 0 until tempVision.size) {
-                val tv = tempVision[i]
-                val rem = tv.remaining - dFloat
-                if (rem >= 0f) updated.add(tv.copy(remaining = rem))
+                if (tempVision[i].remaining - dFloat < 0f) {
+                    anyExpired = true
+                    break
+                }
             }
-            stepState.temporaryVision = if (updated.isEmpty()) emptyList() else updated
+            if (!anyExpired) {
+                for (i in 0 until tempVision.size) {
+                    val tv = tempVision[i]
+                    stepState.recordTemporaryVisionRollback(tv, tv.remaining)
+                    tv.remaining = tv.remaining - dFloat
+                }
+            } else {
+                val updated = ArrayList<TemporaryVision>(tempVision.size)
+                for (i in 0 until tempVision.size) {
+                    val tv = tempVision[i]
+                    val rem = tv.remaining - dFloat
+                    if (rem >= 0f) updated.add(tv.copy(remaining = rem))
+                }
+                stepState.temporaryVision = if (updated.isEmpty()) emptyList() else updated
+            }
         }
         val projectiles = runtime.currentStepState.projectiles
         if (projectiles.isEmpty()) return

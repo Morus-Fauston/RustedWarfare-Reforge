@@ -1,3 +1,17 @@
+v0.9.22 (2026-12-10 18:00)
+  变更: 完成客户端全量超长生产文件同包深模块拆解（零 UI 视觉与交互漂移）
+  - 将 :Engine:client 全部超 950 行生产文件（UiStrings、SandboxSession、DualColumnPackManagerView、TestAndSandboxScreen、ActionPresentation、MainMenuScreen、DynamicMapBackdrop、OutGameControls、InGameHudCoordinator、MatchMessageFeed、TmxTilesetSupport、HudActionPanel、InGameHudOverlay、BootstrapScreen）同包拆解至 <= 950 物理行，保留 ReforgeVersion 与 CollisionBoxView 稳定包路径
+  优化: 落地渲染与核心模拟稳态零分配微创削峰
+  - 新增 TacticalRangeClassifier.clippedCircleSegmentsInto 零拷贝写入接口与 classifyRings 有界惰性缓存，并在 MinimapRenderer 复用刮擦缓冲
+  - 新增 BuildingGhostProjection.projectLayersInto 与无 Pair 尺寸查询回调 GhostRegionSizeLookup，在 SandboxGraphics.drawFogBuildingGhosts 与 InGameMatchRenderPipeline 复用每帧刮擦对象
+  - 提取 SlenderParallelBerthPlan 静态探测常量数组，为 CandidateStep 增设安全回收池 beamMapPool，优化 CombatProjectileSettlement TemporaryVision 无过期原地倒计时并补齐回滚与搜索分支深拷贝隔离
+  技术: 物理删除 baseline-client.xml、开启全仓 detekt 零警告强门禁与 6 源根递归 <= 950 行守卫并同步版本至 v0.9.22
+  - 删除 Engine/config/detekt/baseline-client.xml 并移除全部 baseline 挂载，在 detekt.yml 开启 warningsAsErrors: true 与 TooManyFunctions(75)/LongMethod(320)/CyclomaticComplexMethod(110)（保持 LongParameterList 关闭），顺手拆薄触线超长/高复杂度函数（拆出 LocomotionNeighborHelpers、CandidateStepValidation、UnitExhibitionGalleryLayout）
+  - 升级全仓 6 个生产源码根目录零白名单 <= 950 行递归守卫与零 baseline-*.xml 断言（全仓最长 944 行），新增 TacticalRangeAndGhostZeroAllocTest 覆盖零分配与缓存隔离
+  - 同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.22，通过全 5 模块零警告 detekt、:core:test、:client:test、:pc:test、:android:testDebugUnitTest（含 API 26 字节码守卫）及 15 场景 dev-ab 零漂移回归
+
+====
+
 v0.9.21 (2026-12-10 13:08)
   变更: 完成核心内容、战略 AI、搜索导航与基准域剩余 11 个超长生产文件的同包深模块物理拆解与深嵌套扁平化（零行为漂移）
   - 内容域将 UnitDefinition（1,022 -> 727 行）拆出 WeaponAndProjectileProfiles，将 CoreUnitContentReader（1,643 -> 474 行）拆出 CoreUnitSectionReader、CoreUnitWeaponAndCombatReader 与 CoreUnitMotionAndBuildingReader，保持 112 单位加载指纹与报错继承链一致

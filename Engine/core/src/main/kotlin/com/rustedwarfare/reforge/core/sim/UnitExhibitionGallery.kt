@@ -68,9 +68,9 @@ object UnitExhibitionGallery {
         val columnCTargetIds: List<String>,
     )
 
-    private enum class TargetDomain { LAND, WATER_SURFACE, AIR, UNDERWATER }
+    internal enum class TargetDomain { LAND, WATER_SURFACE, AIR, UNDERWATER }
 
-    private data class ExhibitedRow(
+    internal data class ExhibitedRow(
         val zone: Zone,
         val typeKey: String,
         val definition: UnitDefinition,
@@ -343,472 +343,60 @@ object UnitExhibitionGallery {
             )
         }
 
-        // Dynamic target dummy selection strictly from real pack definitions (zero hardcoded IDs)
-        val landDummyDef = standalone
-            .filter {
-                it.building == null && it.attachmentLayout == null &&
-                    it.movement.type in setOf(MovementType.LAND, MovementType.HOVER) &&
-                    it.maximumHealth != null && it.fixedUnderwaterTarget == null &&
-                    !SubmarineMotion.isSubmersible(it) && it.amphibiousJet == null
-            }
-            .minByOrNull { kotlin.math.abs(it.radius - 12.0) }
-            ?: standalone.firstOrNull { it.maximumHealth != null }
-            ?: standalone.first()
-
-        val waterSurfaceDummyDef = standalone
-            .filter {
-                it.building == null && it.movement.type == MovementType.WATER &&
-                    it.maximumHealth != null && it.fixedUnderwaterTarget == null &&
-                    !SubmarineMotion.isSubmersible(it)
-            }
-            .minByOrNull { kotlin.math.abs(it.radius - 15.0) }
-            ?: standalone.firstOrNull {
-                it.building == null && it.movement.type == MovementType.HOVER && it.maximumHealth != null
-            }
-            ?: landDummyDef
-
-        val airDummyDef = standalone
-            .filter {
-                it.building == null && it.movement.type == MovementType.AIR &&
-                    it.maximumHealth != null && it.amphibiousJet == null &&
-                    it.attackMovement != AttackMovementProfile.BOMBER
-            }
-            .minByOrNull { kotlin.math.abs(it.radius - 12.0) }
-            ?: standalone.firstOrNull { it.movement.type == MovementType.AIR && it.maximumHealth != null }
-            ?: landDummyDef
-
-        val underwaterDummyDef = standalone
-            .firstOrNull { it.fixedUnderwaterTarget != null && it.maximumHealth != null }
-            ?: standalone.firstOrNull { SubmarineMotion.isSubmersible(it) && it.maximumHealth != null }
-            ?: waterSurfaceDummyDef
+        val dummies = GalleryCanvasBuilder.selectDummyRoster(standalone)
 
         // Layout: 2 side-by-side grand halls (West Hall: Zones 1, 2, 3; East Hall: Zones 4, 5, 6)
-        // Each hall is 64 tiles (1280px) wide so an entire hall's A/B/C triad fits comfortably inside 1920x1080!
         val hallWidthTiles = 66 // 1320px per hall
         val dividerTiles = 3
         val marginTiles = 3
         val totalWidthTiles = marginTiles * 2 + hallWidthTiles * 2 + dividerTiles // 141 tiles = 2820px
 
-        fun rowHeightTiles(row: ExhibitedRow): Int {
-            if (row.pedestalOnly) return 3 // compact 60px row for attachment pedestals
-            val def = row.definition
-            val boundR = max(def.radius, def.movementCollision.boundingRadius)
-            val footprintPx = def.building?.footprint?.let { (it.bottom - it.top + 3) * 20.0 } ?: 0.0
-            val turnRadiusPx = if (!def.movement.canTurnInPlace && def.movement.moveSpeed > 0.0 && def.movement.maxTurnSpeed > 0.0) {
-                def.movement.moveSpeed / (def.movement.maxTurnSpeed * PI / 180.0)
-            } else 0.0
-            val neededPx = maxOf(footprintPx, boundR * 2.8 + 56.0, turnRadiusPx * 2.2 + boundR * 2.0 + 44.0)
-            return ceil(neededPx / 20.0).toInt().coerceAtLeast(6)
-        }
-
         val westZones = listOf(Zone.BUILDINGS, Zone.LAND_VEHICLES, Zone.MECHS)
         val eastZones = listOf(Zone.AIR_FORCE, Zone.NAVAL_AND_SUBMERSIBLE, Zone.EXPERIMENTAL_AND_COMPOSITE)
+        val totalHeightTiles = max(
+            GalleryCanvasBuilder.hallHeightTiles(westZones, byZone, marginTiles),
+            GalleryCanvasBuilder.hallHeightTiles(eastZones, byZone, marginTiles),
+        ).coerceAtLeast(48)
 
-        fun hallHeightTiles(zones: List<Zone>): Int {
-            var tiles = marginTiles + 2
-            for (z in zones) {
-                val rows = byZone.getValue(z)
-                if (rows.isEmpty()) continue
-                val regularRows = rows.filter { !it.pedestalOnly }
-                val pedestals = rows.filter { it.pedestalOnly }
-                tiles += 2 // zone header margin
-                for (r in regularRows) tiles += rowHeightTiles(r)
-                if (pedestals.isNotEmpty()) {
-                    tiles += ceil(pedestals.size / 6.0).toInt() * 4 + 2
-                }
-                tiles += 2 // zone footer separator
-            }
-            return tiles + marginTiles
-        }
-
-        val totalHeightTiles = max(hallHeightTiles(westZones), hallHeightTiles(eastZones)).coerceAtLeast(48)
-        val cellCount = totalWidthTiles * totalHeightTiles
-        val groundGids = IntArray(cellCount) { 1 } // GID 1 = grass
-        val landBlocked = BooleanArray(cellCount)
-        val waterBlocked = BooleanArray(cellCount) { true }
-        val hoverBlocked = BooleanArray(cellCount)
-        val waterCells = BooleanArray(cellCount)
-        val resourcePools = BooleanArray(cellCount)
-
-        fun setTile(col: Int, row: Int, gid: Int, isWater: Boolean = false, isWall: Boolean = false, isPool: Boolean = false) {
-            if (col !in 0 until totalWidthTiles || row !in 0 until totalHeightTiles) return
-            val idx = row * totalWidthTiles + col
-            groundGids[idx] = gid
-            when {
-                isWall -> {
-                    landBlocked[idx] = true
-                    waterBlocked[idx] = true
-                    hoverBlocked[idx] = true
-                    waterCells[idx] = false
-                }
-                isWater -> {
-                    landBlocked[idx] = true
-                    waterBlocked[idx] = false
-                    hoverBlocked[idx] = false
-                    waterCells[idx] = true
-                }
-                else -> {
-                    landBlocked[idx] = false
-                    waterBlocked[idx] = true
-                    hoverBlocked[idx] = false
-                    waterCells[idx] = false
-                    if (isPool) resourcePools[idx] = true
-                }
-            }
-        }
-
-        // Outer stone border + central hall stone divider
         val centerDividerStartCol = marginTiles + hallWidthTiles
-        for (r in 0 until totalHeightTiles) {
-            for (c in 0 until totalWidthTiles) {
-                val border = c < marginTiles - 1 || c >= totalWidthTiles - (marginTiles - 1) ||
-                    r < marginTiles - 1 || r >= totalHeightTiles - (marginTiles - 1)
-                val midWall = c in centerDividerStartCol until (centerDividerStartCol + dividerTiles)
-                if (border || midWall) {
-                    setTile(c, r, gid = 5, isWall = true)
-                }
-            }
-        }
+        val canvas = GalleryCanvasBuilder(
+            totalWidthTiles = totalWidthTiles,
+            totalHeightTiles = totalHeightTiles,
+            hallWidthTiles = hallWidthTiles,
+            marginTiles = marginTiles,
+            packDefs = packDefs,
+            keyByDef = keyByDef,
+            dummies = dummies,
+            byZone = byZone,
+        )
+        canvas.paintBordersAndDivider(centerDividerStartCol, dividerTiles)
+        canvas.layoutHall(westZones, marginTiles)
+        canvas.layoutHall(eastZones, centerDividerStartCol + dividerTiles)
 
-        val spawns = mutableListOf<UnitSpawn>()
-        val zoneSummaries = mutableListOf<ZoneSummary>()
-        val colAIds = mutableListOf<String>()
-        val colBIds = mutableListOf<String>()
-        val colCAttackerIds = mutableListOf<String>()
-        val colCTargetIds = mutableListOf<String>()
-        var spawnSeq = 0
-        fun nextId(prefix: String): String {
-            spawnSeq += 1
-            return String.format("%s-%03d", prefix, spawnSeq)
-        }
-
-        fun paintRect(c0: Int, r0: Int, c1: Int, r1: Int, gid: Int, isWater: Boolean = false, isWall: Boolean = false) {
-            for (r in r0..r1) for (c in c0..c1) setTile(c, r, gid = gid, isWater = isWater, isWall = isWall)
-        }
-
-        fun layoutHall(zones: List<Zone>, hallStartCol: Int) {
-            var cursorRow = marginTiles + 1
-            val hallEndCol = hallStartCol + hallWidthTiles - 1
-            val hallBaseX = hallStartCol * 20.0
-
-            for (zone in zones) {
-                val rows = byZone.getValue(zone)
-                if (rows.isEmpty()) continue
-                val zoneStartRow = cursorRow
-                // Sand header strip separating zones visually
-                paintRect(hallStartCol, cursorRow, hallEndCol, cursorRow, gid = 2)
-                cursorRow += 2
-
-                val regularRows = rows.filter { !it.pedestalOnly }
-                val pedestalRows = rows.filter { it.pedestalOnly }
-
-                for (row in regularRows) {
-                    val def = row.definition
-                    val hTiles = rowHeightTiles(row)
-                    val rowStartTile = cursorRow
-                    val rowEndTile = cursorRow + hTiles - 1
-                    val centerY = ((rowStartTile + rowEndTile + 1) * 0.5) * 20.0
-
-                    val waterUnit = def.movement.type == MovementType.WATER ||
-                        def.foundationMovementType == MovementType.WATER ||
-                        def.production?.exitProfile == FactoryExitProfile.NATIVE_SEA ||
-                        def.fixedUnderwaterTarget != null ||
-                        SubmarineMotion.isSubmersible(def) ||
-                        def.transport == TransportProfile.NATIVE_HOVERCRAFT ||
-                        (def.transport == TransportProfile.NAUTILUS_SUBMERGED && def.movement.type != MovementType.OVER_CLIFF_WATER)
-                    val hasAmphibiousSubPose = def.amphibiousJet != null
-
-                    if (waterUnit) {
-                        paintRect(hallStartCol, rowStartTile, hallEndCol, rowEndTile, gid = 4, isWater = true)
-                    } else {
-                        paintRect(hallStartCol, rowStartTile, hallEndCol, rowEndTile, gid = 1, isWater = false)
-                        // Subtle sand lane markers between Col A / Col B / Col C
-                        paintRect(hallStartCol + 12, rowStartTile, hallStartCol + 12, rowEndTile, gid = 2)
-                        paintRect(hallStartCol + 34, rowStartTile, hallStartCol + 34, rowEndTile, gid = 2)
-                        if (hasAmphibiousSubPose) {
-                            // Dedicated deep-water pocket in Column A for amphibiousJet submerged pose
-                            paintRect(hallStartCol + 7, rowStartTile + 1, hallStartCol + 11, rowEndTile - 1, gid = 4, isWater = true)
-                        }
-                    }
-
-                    val rowTypeKey = row.typeKey
-                    val tag = if (row.suffix.isEmpty()) rowTypeKey else "${rowTypeKey}_${row.suffix}"
-
-                    // --- Column A: Static Exhibition ---
-                    if (def.building != null) {
-                        val rawPos = Position(hallBaseX + 140.0, centerY)
-                        val snapped = ConstructionPlacement.snap(rawPos, def.building.anchor)
-                        if (def.building.requiresResourcePool) {
-                            val poolCol = MapBounds.cell(snapped.x, 20, totalWidthTiles)
-                            val poolRow = MapBounds.cell(snapped.y, 20, totalHeightTiles)
-                            setTile(poolCol, poolRow, gid = 6, isWater = false, isPool = true)
-                        }
-                        val idA = nextId("gal-a-$tag")
-                        spawns += UnitSpawn(
-                            unitId = idA,
-                            ownerPlayerId = "p1",
-                            typeId = rowTypeKey,
-                            position = snapped,
-                            heading = 90.0,
-                            pacifistShowcase = true,
-                            exhibitionKeepAlive = true,
-                        )
-                        colAIds += idA
-                    } else if (SubmarineMotion.isSubmersible(def)) {
-                        val idSurf = nextId("gal-a-surf-$tag")
-                        spawns += UnitSpawn(
-                            unitId = idSurf,
-                            ownerPlayerId = "p1",
-                            typeId = rowTypeKey,
-                            position = Position(hallBaseX + 95.0, centerY),
-                            heading = 90.0,
-                            initialSubmarineSurfaced = true,
-                            pacifistShowcase = true,
-                            exhibitionHoldPosition = true,
-                            exhibitionKeepAlive = true,
-                        )
-                        colAIds += idSurf
-                        val idSub = nextId("gal-a-sub-$tag")
-                        spawns += UnitSpawn(
-                            unitId = idSub,
-                            ownerPlayerId = "p1",
-                            typeId = rowTypeKey,
-                            position = Position(hallBaseX + 185.0, centerY),
-                            heading = 90.0,
-                            initialSubmarineSurfaced = false,
-                            pacifistShowcase = true,
-                            exhibitionHoldPosition = true,
-                            exhibitionKeepAlive = true,
-                        )
-                        colAIds += idSub
-                    } else if (def.amphibiousJet != null) {
-                        val idAir = nextId("gal-a-air-$tag")
-                        spawns += UnitSpawn(
-                            unitId = idAir,
-                            ownerPlayerId = "p1",
-                            typeId = rowTypeKey,
-                            position = Position(hallBaseX + 90.0, centerY),
-                            heading = 90.0,
-                            initialSubmarineSurfaced = true,
-                            pacifistShowcase = true,
-                            exhibitionHoldPosition = true,
-                            exhibitionKeepAlive = true,
-                        )
-                        colAIds += idAir
-                        val idSub = nextId("gal-a-sub-$tag")
-                        spawns += UnitSpawn(
-                            unitId = idSub,
-                            ownerPlayerId = "p1",
-                            typeId = rowTypeKey,
-                            position = Position(hallBaseX + 185.0, centerY),
-                            heading = 90.0,
-                            initialSubmarineSurfaced = false,
-                            pacifistShowcase = true,
-                            exhibitionHoldPosition = true,
-                            exhibitionKeepAlive = true,
-                        )
-                        colAIds += idSub
-                    } else {
-                        val isSubmergedNautilus = NautilusRules.supports(def) && def.movement.type == MovementType.WATER &&
-                            def.transport == TransportProfile.NAUTILUS_SUBMERGED && def.customActions?.actions?.any {
-                                it.name.contains("surface", ignoreCase = true)
-                            } == true
-                        val idA = nextId("gal-a-$tag")
-                        spawns += UnitSpawn(
-                            unitId = idA,
-                            ownerPlayerId = "p1",
-                            typeId = rowTypeKey,
-                            position = Position(hallBaseX + 130.0, centerY),
-                            heading = 90.0,
-                            initialSubmarineSurfaced = if (isSubmergedNautilus) false else null,
-                            initialAttachmentOverrides = row.attachmentOverrides,
-                            pacifistShowcase = true,
-                            exhibitionHoldPosition = true,
-                            exhibitionKeepAlive = true,
-                        )
-                        colAIds += idA
-                    }
-
-                    // --- Column B: Continuous Back-and-Forth Patrol ---
-                    val isPatrollable = def.building == null &&
-                        def.movement.type != MovementType.NONE &&
-                        def.movement.moveSpeed > 0.0 &&
-                        def.fixedUnderwaterTarget == null
-                    if (isPatrollable) {
-                        val wpLeft = Position(hallBaseX + 330.0, centerY)
-                        val wpRight = Position(hallBaseX + 590.0, centerY)
-                        val idB = nextId("gal-b-$tag")
-                        spawns += UnitSpawn(
-                            unitId = idB,
-                            ownerPlayerId = "p1",
-                            typeId = rowTypeKey,
-                            position = wpLeft,
-                            heading = 90.0,
-                            initialPatrolWaypoints = listOf(wpRight, wpLeft),
-                            initialAttachmentOverrides = row.attachmentOverrides,
-                            pacifistShowcase = true,
-                            exhibitionKeepAlive = true,
-                        )
-                        colBIds += idB
-                    }
-
-                    // --- Column C: Immortal-Target Live Fire ---
-                    val effectiveCombatDef = if (row.attachmentOverrides.isNotEmpty()) {
-                        row.attachmentOverrides.values.mapNotNull { packDefs[it] }.firstOrNull { hasShootableWeapon(it) }
-                    } else {
-                        def.takeIf { hasShootableWeapon(it) }
-                    }
-                    if (effectiveCombatDef != null && landDummyDef.maximumHealth != null) {
-                        val domain = chooseTargetDomain(effectiveCombatDef, waterUnit)
-                        val dummyDef = when (domain) {
-                            TargetDomain.AIR -> airDummyDef
-                            TargetDomain.UNDERWATER -> underwaterDummyDef
-                            TargetDomain.WATER_SURFACE -> waterSurfaceDummyDef
-                            TargetDomain.LAND -> landDummyDef
-                        }
-                        val minR = effectiveMinRange(effectiveCombatDef, domain)
-                        val maxR = effectiveMaxRange(effectiveCombatDef, domain)
-                        val shooterX = hallBaseX + 780.0
-                        val lo = (minR + 48.0).coerceAtMost((maxR - 12.0).coerceAtLeast(24.0)).coerceAtLeast(24.0)
-                        val hi = maxOf(lo, minOf((maxR - 16.0).coerceAtLeast(lo), 380.0))
-                        val engageDist = ((minR + maxR) * 0.55).coerceIn(lo, hi)
-                        val targetX = (shooterX + engageDist).coerceAtMost(hallBaseX + hallWidthTiles * 20.0 - 70.0)
-                        val targetOffsetY = if (canRotateTurretFreely(effectiveCombatDef) && hTiles >= 6) -16.0 else 0.0
-                        val targetPos = Position(targetX, centerY + targetOffsetY)
-
-                        // Ensure target terrain matches dummy movement domain
-                        val tCol = MapBounds.cell(targetPos.x, 20, totalWidthTiles)
-                        val tRow = MapBounds.cell(targetPos.y, 20, totalHeightTiles)
-                        if (domain == TargetDomain.WATER_SURFACE || domain == TargetDomain.UNDERWATER) {
-                            paintRect((tCol - 2).coerceAtLeast(hallStartCol + 36), (tRow - 1).coerceAtLeast(rowStartTile),
-                                (tCol + 2).coerceAtMost(hallEndCol), (tRow + 1).coerceAtMost(rowEndTile), gid = 4, isWater = true)
-                        } else if (domain == TargetDomain.LAND && waterUnit) {
-                            paintRect((tCol - 2).coerceAtLeast(hallStartCol + 36), (tRow - 1).coerceAtLeast(rowStartTile),
-                                (tCol + 2).coerceAtMost(hallEndCol), (tRow + 1).coerceAtMost(rowEndTile), gid = 2, isWater = false)
-                        }
-
-                        val targetId = nextId("gal-target-$tag")
-                        val dummyTypeKey = keyByDef[dummyDef] ?: dummyDef.id
-                        spawns += UnitSpawn(
-                            unitId = targetId,
-                            ownerPlayerId = "p2",
-                            typeId = dummyTypeKey,
-                            position = targetPos,
-                            heading = 270.0,
-                            height = if (dummyDef.fixedUnderwaterTarget != null) dummyDef.fixedUnderwaterTarget.height else 0.0,
-                            initialSubmarineSurfaced = when {
-                                domain == TargetDomain.UNDERWATER && dummyDef.fixedUnderwaterTarget == null -> false
-                                domain == TargetDomain.WATER_SURFACE && SubmarineMotion.isSubmersible(dummyDef) -> true
-                                else -> null
-                            },
-                            immortalTarget = true,
-                            pacifistShowcase = true,
-                            exhibitionHoldPosition = true,
-                            exhibitionKeepAlive = true,
-                        )
-                        colCTargetIds += targetId
-
-                        val isBomber = def.attackMovement == AttackMovementProfile.BOMBER
-                        val shooterPos = if (def.building != null) {
-                            val snappedShooter = ConstructionPlacement.snap(Position(shooterX, centerY), def.building.anchor)
-                            if (def.building.requiresResourcePool) {
-                                val pc = MapBounds.cell(snappedShooter.x, 20, totalWidthTiles)
-                                val pr = MapBounds.cell(snappedShooter.y, 20, totalHeightTiles)
-                                setTile(pc, pr, gid = 6, isWater = false, isPool = true)
-                            }
-                            snappedShooter
-                        } else {
-                            Position(shooterX, centerY)
-                        }
-                        val shooterId = nextId("gal-c-$tag")
-                        spawns += UnitSpawn(
-                            unitId = shooterId,
-                            ownerPlayerId = "p1",
-                            typeId = rowTypeKey,
-                            position = shooterPos,
-                            heading = 90.0,
-                            initialAttackTargetId = targetId,
-                            initialAttachmentOverrides = row.attachmentOverrides,
-                            exhibitionHoldPosition = !isBomber && def.building == null,
-                            exhibitionKeepAlive = true,
-                        )
-                        colCAttackerIds += shooterId
-                    }
-
-                    cursorRow += hTiles
-                }
-
-                // Pedestal museum grid for attachment modules (ensures 100% pack typeId visual & loader coverage)
-                if (pedestalRows.isNotEmpty()) {
-                    val gridRows = ceil(pedestalRows.size / 6.0).toInt()
-                    val startR = cursorRow
-                    val endR = cursorRow + gridRows * 4 + 1
-                    paintRect(hallStartCol, startR, hallEndCol, endR, gid = 2, isWater = false)
-                    pedestalRows.forEachIndexed { idx, pRow ->
-                        val gx = idx % 6
-                        val gy = idx / 6
-                        val px = hallBaseX + 110.0 + gx * 120.0
-                        val py = (startR + 2 + gy * 4) * 20.0
-                        val pid = nextId("gal-ped-${pRow.typeKey}")
-                        spawns += UnitSpawn(
-                            unitId = pid,
-                            ownerPlayerId = "p1",
-                            typeId = pRow.typeKey,
-                            position = Position(px, py),
-                            heading = 90.0,
-                            exhibitionPedestal = true,
-                            pacifistShowcase = true,
-                            exhibitionHoldPosition = true,
-                            exhibitionKeepAlive = true,
-                        )
-                        colAIds += pid
-                    }
-                    cursorRow = endR + 1
-                }
-
-                // Zone footer stone trim
-                paintRect(hallStartCol, cursorRow, hallEndCol, cursorRow, gid = 2)
-                val zoneEndRow = cursorRow
-                cursorRow += 2
-
-                zoneSummaries += ZoneSummary(
-                    zone = zone,
-                    minX = hallBaseX,
-                    maxX = (hallEndCol + 1) * 20.0,
-                    minY = zoneStartRow * 20.0,
-                    maxY = (zoneEndRow + 1) * 20.0,
-                    unitTypeIds = rows.map { it.typeKey }.distinct(),
-                )
-            }
-        }
-
-        layoutHall(westZones, marginTiles)
-        layoutHall(eastZones, centerDividerStartCol + dividerTiles)
-
-        val hoverGrid = BlockingGrid(totalWidthTiles, totalHeightTiles, hoverBlocked)
+        val hoverGrid = BlockingGrid(totalWidthTiles, totalHeightTiles, canvas.hoverBlocked)
         val map = MapDefinition(
             widthTiles = totalWidthTiles,
             heightTiles = totalHeightTiles,
             tileWidth = 20,
             tileHeight = 20,
             tileSets = biomeTileSets(),
-            groundGids = groundGids,
-            blocking = BlockingGrid(totalWidthTiles, totalHeightTiles, landBlocked),
-            visualLayers = listOf(MapVisualLayer("Ground", MapVisualLayerKind.GROUND, groundGids)),
-            waterBlockingOverride = BlockingGrid(totalWidthTiles, totalHeightTiles, waterBlocked),
+            groundGids = canvas.groundGids,
+            blocking = BlockingGrid(totalWidthTiles, totalHeightTiles, canvas.landBlocked),
+            visualLayers = listOf(MapVisualLayer("Ground", MapVisualLayerKind.GROUND, canvas.groundGids)),
+            waterBlockingOverride = BlockingGrid(totalWidthTiles, totalHeightTiles, canvas.waterBlocked),
             hoverBlockingOverride = hoverGrid,
             overCliffBlockingOverride = hoverGrid,
             overCliffWaterBlockingOverride = hoverGrid,
-            resourcePoolsOverride = resourcePools,
-            waterCellsOverride = waterCells,
-            nativeLiquidCellsOverride = waterCells,
+            resourcePoolsOverride = canvas.resourcePools,
+            waterCellsOverride = canvas.waterCells,
+            nativeLiquidCellsOverride = canvas.waterCells,
         )
 
         val players = listOf(
             Player("p1", PlayerControl.LOCAL, "exhibition"),
             Player("p2", PlayerControl.NONE, "targets"),
         )
-
+        val spawns = canvas.spawns
         val scenario = Scenario(
             scenarioId = SCENE_ID,
             map = map,
@@ -831,12 +419,12 @@ object UnitExhibitionGallery {
         return BuiltGallery(
             map = map,
             scenario = scenario,
-            zones = zoneSummaries.sortedBy { it.zone.index },
+            zones = canvas.zoneSummaries.sortedBy { it.zone.index },
             exhibitedTypeIds = spawns.mapTo(linkedSetOf()) { it.typeId },
-            columnAUnitIds = colAIds,
-            columnBUnitIds = colBIds,
-            columnCAttackerIds = colCAttackerIds,
-            columnCTargetIds = colCTargetIds,
+            columnAUnitIds = canvas.colAIds,
+            columnBUnitIds = canvas.colBIds,
+            columnCAttackerIds = canvas.colCAttackerIds,
+            columnCTargetIds = canvas.colCTargetIds,
         )
     }
 
@@ -863,7 +451,7 @@ object UnitExhibitionGallery {
             domainFiltered.ifEmpty { namedShootable }
         }.orEmpty()
 
-    private fun effectiveMaxRange(def: UnitDefinition, domain: TargetDomain): Double {
+    internal fun effectiveMaxRange(def: UnitDefinition, domain: TargetDomain): Double {
         val combat = checkNotNull(def.combat)
         val matched = matchingWeapons(combat, domain)
         if (matched.isNotEmpty()) {
@@ -872,7 +460,7 @@ object UnitExhibitionGallery {
         return combat.attackRange
     }
 
-    private fun effectiveMinRange(def: UnitDefinition, domain: TargetDomain): Double {
+    internal fun effectiveMinRange(def: UnitDefinition, domain: TargetDomain): Double {
         val combat = checkNotNull(def.combat)
         val matched = matchingWeapons(combat, domain)
         if (matched.isNotEmpty()) {
@@ -881,7 +469,7 @@ object UnitExhibitionGallery {
         return 0.0
     }
 
-    private fun canRotateTurretFreely(def: UnitDefinition): Boolean {
+    internal fun canRotateTurretFreely(def: UnitDefinition): Boolean {
         val combat = def.combat ?: return false
         val namedShootable = combat.namedWeapons?.ordered?.filter { it.canShoot && it.interception == null }.orEmpty()
         if (namedShootable.isNotEmpty()) {
@@ -890,7 +478,7 @@ object UnitExhibitionGallery {
         return combat.turretTurnSpeed > 0.0
     }
 
-    private fun chooseTargetDomain(def: UnitDefinition, shooterOnWater: Boolean): TargetDomain {
+    internal fun chooseTargetDomain(def: UnitDefinition, shooterOnWater: Boolean): TargetDomain {
         if (def.maintenance == MaintenanceProfile.MECH_ENGINEER) return TargetDomain.AIR
         if (def.afterburn != null && def.combat?.projectile?.beam != null) return TargetDomain.AIR
         val combat = checkNotNull(def.combat)

@@ -104,6 +104,84 @@ internal object TmxReader {
             resolveReferencePath(referencingFile, source, normalizedRoots, packageMode, isImage = true, section = "image", field = "source")
         }
 
+        val tileSets = readAndValidateTileSets(
+            children, path, tileWidth, tileHeight, normalizedRoots, read, openImage, resolveTsx, resolveImage, diagnostics,
+        )
+        val rawLayers = readAndValidateRawLayers(children, path, width, height, cellCount, tileSets)
+        val grids = buildCellGrids(width, tileWidth, tileHeight, cellCount, tileSets, rawLayers, diagnostics)
+        val triggerInfo = parseObjectGroups(children.filter { it.tagName == "objectgroup" }, path, diagnostics)
+
+        val visualLayers = mutableListOf<MapVisualLayer>()
+        visualLayers.add(MapVisualLayer("Ground", MapVisualLayerKind.GROUND, rawLayers.ground))
+        rawLayers.groundDetails?.let { visualLayers.add(MapVisualLayer("GroundDetails", MapVisualLayerKind.GROUND_DETAILS, it)) }
+        rawLayers.groundDetails2?.let { visualLayers.add(MapVisualLayer("GroundDetails2", MapVisualLayerKind.GROUND_DETAILS_2, it)) }
+        grids.itemsVisualRaw?.let { visualLayers.add(MapVisualLayer("Items", MapVisualLayerKind.ITEMS, it)) }
+
+        val cleanGroundGids = IntArray(cellCount) { GroundRules.stripFlipFlags(rawLayers.ground[it]) }
+
+        return MapDefinition(
+            widthTiles = width,
+            heightTiles = height,
+            tileWidth = tileWidth,
+            tileHeight = tileHeight,
+            tileSets = tileSets,
+            groundGids = cleanGroundGids,
+            blocking = BlockingGrid(width, height, grids.landBlocked),
+            waterObstacles = emptySet(),
+            visualLayers = visualLayers,
+            waterBlockingOverride = BlockingGrid(width, height, grids.waterBlocked),
+            hoverBlockingOverride = BlockingGrid(width, height, grids.hoverBlocked),
+            overCliffBlockingOverride = BlockingGrid(width, height, grids.overCliffBlocked),
+            overCliffWaterBlockingOverride = BlockingGrid(width, height, grids.overCliffWaterBlocked),
+            resourcePoolsOverride = grids.resourcePools,
+            buildingBlockedOverride = grids.buildingBlocked,
+            waterCellsOverride = grids.waterCells,
+            nativeLiquidCellsOverride = grids.nativeLiquidCells,
+            cliffCellsOverride = grids.cliffCells,
+            startingUnits = grids.startingUnits,
+            triggerInfo = triggerInfo,
+            ignoredDiagnostics = diagnostics,
+            mapProperties = mapProperties,
+            backgroundColor = backgroundColor,
+        )
+    }
+
+    private class RawMapLayers(
+        val ground: IntArray,
+        val groundDetails: IntArray?,
+        val groundDetails2: IntArray?,
+        val items: IntArray?,
+        val pathingOverride: IntArray?,
+        val units: IntArray?,
+    )
+
+    private class CellGrids(
+        val landBlocked: BooleanArray,
+        val waterBlocked: BooleanArray,
+        val hoverBlocked: BooleanArray,
+        val overCliffBlocked: BooleanArray,
+        val overCliffWaterBlocked: BooleanArray,
+        val resourcePools: BooleanArray,
+        val buildingBlocked: BooleanArray,
+        val waterCells: BooleanArray,
+        val nativeLiquidCells: BooleanArray,
+        val cliffCells: BooleanArray,
+        val startingUnits: List<MapStartingUnit>,
+        val itemsVisualRaw: IntArray?,
+    )
+
+    private fun readAndValidateTileSets(
+        children: List<Element>,
+        path: Path,
+        tileWidth: Int,
+        tileHeight: Int,
+        normalizedRoots: List<Path>,
+        read: (Path) -> ByteArray,
+        openImage: (Path) -> InputStream,
+        resolveTsx: (Path, String) -> Path,
+        resolveImage: (Path, String) -> Path,
+        diagnostics: MutableList<String>,
+    ): List<TileSetDefinition> {
         val tileSets = children.filter { it.tagName == "tileset" }.map { element ->
             val first = integer(element, path, "firstgid", 1)
             if (element.hasAttribute("source")) {
@@ -143,7 +221,17 @@ internal object TmxReader {
                 }
             }
         }
+        return tileSets
+    }
 
+    private fun readAndValidateRawLayers(
+        children: List<Element>,
+        path: Path,
+        width: Int,
+        height: Int,
+        cellCount: Int,
+        tileSets: List<TileSetDefinition>,
+    ): RawMapLayers {
         var groundRaw: IntArray? = null
         var groundDetailsRaw: IntArray? = null
         var groundDetails2Raw: IntArray? = null
@@ -202,28 +290,43 @@ internal object TmxReader {
         }
 
         val rawGround = groundRaw ?: reject(ContentErrorCode.MISSING_REQUIRED_FIELD, path, "map", "Ground", reason = "Ground layer is absent")
+        validateLayerGids(rawGround, path, tileSets)
+        validateLayerGids(groundDetailsRaw, path, tileSets)
+        validateLayerGids(groundDetails2Raw, path, tileSets)
+        validateLayerGids(itemsRaw, path, tileSets)
+        validateLayerGids(pathingOverrideRaw, path, tileSets)
+        validateLayerGids(unitsRaw, path, tileSets)
+        return RawMapLayers(rawGround, groundDetailsRaw, groundDetails2Raw, itemsRaw, pathingOverrideRaw, unitsRaw)
+    }
 
-        fun validateLayerGids(layerGids: IntArray?) {
-            if (layerGids == null) return
-            for (index in layerGids.indices) {
-                val raw = layerGids[index]
-                val clean = GroundRules.stripFlipFlags(raw)
-                if (clean == 0 && raw != 0) {
-                    reject(ContentErrorCode.BAD_REFERENCE, path, "data", "gid", raw.toUInt().toString(),
-                        "Flip flags set on empty GID 0 at cell $index")
-                }
-                if (clean != 0 && !GroundRules.owns(tileSets, clean)) {
-                    reject(ContentErrorCode.BAD_REFERENCE, path, "data", "gid", clean.toString(), "No tileset owns GID at cell $index")
-                }
+    private fun validateLayerGids(layerGids: IntArray?, path: Path, tileSets: List<TileSetDefinition>) {
+        if (layerGids == null) return
+        for (index in layerGids.indices) {
+            val raw = layerGids[index]
+            val clean = GroundRules.stripFlipFlags(raw)
+            if (clean == 0 && raw != 0) {
+                reject(ContentErrorCode.BAD_REFERENCE, path, "data", "gid", raw.toUInt().toString(),
+                    "Flip flags set on empty GID 0 at cell $index")
+            }
+            if (clean != 0 && !GroundRules.owns(tileSets, clean)) {
+                reject(ContentErrorCode.BAD_REFERENCE, path, "data", "gid", clean.toString(), "No tileset owns GID at cell $index")
             }
         }
-        validateLayerGids(rawGround)
-        validateLayerGids(groundDetailsRaw)
-        validateLayerGids(groundDetails2Raw)
-        validateLayerGids(itemsRaw)
-        validateLayerGids(pathingOverrideRaw)
-        validateLayerGids(unitsRaw)
+    }
 
+    private fun buildCellGrids(
+        width: Int,
+        tileWidth: Int,
+        tileHeight: Int,
+        cellCount: Int,
+        tileSets: List<TileSetDefinition>,
+        rawLayers: RawMapLayers,
+        diagnostics: MutableList<String>,
+    ): CellGrids {
+        val rawGround = rawLayers.ground
+        val itemsRaw = rawLayers.items
+        val pathingOverrideRaw = rawLayers.pathingOverride
+        val unitsRaw = rawLayers.units
         val startingUnits = mutableListOf<MapStartingUnit>()
         val itemsVisualRaw = itemsRaw?.copyOf()
 
@@ -377,40 +480,10 @@ internal object TmxReader {
             cliffCells[index] = cellIsCliff
         }
 
-        val triggerInfo = parseObjectGroups(children.filter { it.tagName == "objectgroup" }, path, diagnostics)
-
-        val visualLayers = mutableListOf<MapVisualLayer>()
-        visualLayers.add(MapVisualLayer("Ground", MapVisualLayerKind.GROUND, rawGround))
-        groundDetailsRaw?.let { visualLayers.add(MapVisualLayer("GroundDetails", MapVisualLayerKind.GROUND_DETAILS, it)) }
-        groundDetails2Raw?.let { visualLayers.add(MapVisualLayer("GroundDetails2", MapVisualLayerKind.GROUND_DETAILS_2, it)) }
-        itemsVisualRaw?.let { visualLayers.add(MapVisualLayer("Items", MapVisualLayerKind.ITEMS, it)) }
-
-        val cleanGroundGids = IntArray(cellCount) { GroundRules.stripFlipFlags(rawGround[it]) }
-
-        return MapDefinition(
-            widthTiles = width,
-            heightTiles = height,
-            tileWidth = tileWidth,
-            tileHeight = tileHeight,
-            tileSets = tileSets,
-            groundGids = cleanGroundGids,
-            blocking = BlockingGrid(width, height, landBlocked),
-            waterObstacles = emptySet(),
-            visualLayers = visualLayers,
-            waterBlockingOverride = BlockingGrid(width, height, waterBlocked),
-            hoverBlockingOverride = BlockingGrid(width, height, hoverBlocked),
-            overCliffBlockingOverride = BlockingGrid(width, height, overCliffBlocked),
-            overCliffWaterBlockingOverride = BlockingGrid(width, height, overCliffWaterBlocked),
-            resourcePoolsOverride = resourcePools,
-            buildingBlockedOverride = buildingBlocked,
-            waterCellsOverride = waterCells,
-            nativeLiquidCellsOverride = nativeLiquidCells,
-            cliffCellsOverride = cliffCells,
-            startingUnits = startingUnits,
-            triggerInfo = triggerInfo,
-            ignoredDiagnostics = diagnostics,
-            mapProperties = mapProperties,
-            backgroundColor = backgroundColor,
+        return CellGrids(
+            landBlocked, waterBlocked, hoverBlocked, overCliffBlocked, overCliffWaterBlocked,
+            resourcePools, buildingBlocked, waterCells, nativeLiquidCells, cliffCells,
+            startingUnits, itemsVisualRaw,
         )
     }
 

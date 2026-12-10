@@ -208,100 +208,21 @@ internal fun PushResolutionContext.solveSubChain(
     if (strictlyMonotonic) {
         for (attempt in 0 until 3) {
             val prevShare = shareMax
-            val curTotal = rootBaseShare + shareMax
-            var clippedShare = -1.0
-            when (failKind) {
-                1 -> if (rootIsRay) {
-                    val rdx = rootMoveDrift.x * shareMax
-                    val rdy = rootMoveDrift.y * shareMax
-                    var t = UnitContact.analyticDiskTravelFraction(unit.position.x, unit.position.y, clipped.x, clipped.y, rdx, rdy, driftLen)
-                    if (ownLimit != null) {
-                        t = minOf(t, UnitContact.analyticDiskTravelFraction(origin.x, origin.y, clipped.x, clipped.y, rdx, rdy, ownLimit))
-                    }
-                    clippedShare = shareMax * t
-                }
-                2 -> if (rootIsRay && curTotal > 0.0) {
-                    val rootEnd = Position(moverEndX(shareMax), moverEndY(shareMax))
-                    val rdx = rootEnd.x - unit.position.x
-                    val rdy = rootEnd.y - unit.position.y
-                    if (rdx * rdx + rdy * rdy >= 1e-12) {
-                        val tTerr = UnitContact.analyticTerrainFraction(
-                            unit, unit.definition.movementCollision, rootBody, rootEnd,
-                            map, rootTerrain, rootTerrainGrid(), ground, unitsById,
-                        )
-                        clippedShare = (tTerr * curTotal - rootBaseShare).coerceAtLeast(0.0)
-                    }
-                }
-                3 -> if (rootIsRay && curTotal > 0.0) {
-                    val rootEnd = Position(moverEndX(shareMax), moverEndY(shareMax))
-                    val rdx = rootEnd.x - unit.position.x
-                    val rdy = rootEnd.y - unit.position.y
-                    if (rdx * rdx + rdy * rdy >= 1e-12) {
-                        val hit = UnitContact.translationContact(unit, rootEnd, translations.spatialIndex, ignoredIds = subConnected)
-                        if (hit != null && !UnitContact.isGrazingContact(unit, rootEnd, hit, translations.spatialIndex.forceStrictHardHull)) {
-                            clippedShare = (hit.fraction * curTotal - rootBaseShare).coerceAtLeast(0.0)
-                        }
-                    }
-                }
-                4 -> {
-                    val i = failIdx
-                    val member = subChain[i]
-                    val mOff = member.link.contactOffset
-                    val mt = member.link.travel(shareMax)
-                    if (mt > 0.0) {
-                        val moved = member.link.unit
-                        val mEnd = UnitContact.offsetAlong(moved.position, linkDrifts[i], mt)
-                        val moverTravelUpper = maxOf(
-                            hypot(origin.x - moverEndX(0.0), origin.y - moverEndY(0.0)),
-                            hypot(origin.x - moverEndX(shareMax), origin.y - moverEndY(shareMax)),
-                        )
-                        val tLim = UnitContact.analyticDiskTravelFraction(
-                            member.start.x, member.start.y,
-                            moved.position.x, moved.position.y,
-                            mEnd.x - moved.position.x, mEnd.y - moved.position.y,
-                            maxOf(member.maxTravel, moverTravelUpper),
-                        )
-                        clippedShare = mOff + mt * tLim
-                    }
-                }
-                5 -> {
-                    val i = failIdx
-                    val member = subChain[i]
-                    val mOff = member.link.contactOffset
-                    val mt = member.link.travel(shareMax)
-                    if (mt > 0.0) {
-                        val moved = member.link.unit
-                        val mEnd = UnitContact.offsetAlong(moved.position, linkDrifts[i], mt)
-                        val mdx = mEnd.x - moved.position.x
-                        val mdy = mEnd.y - moved.position.y
-                        if (mdx * mdx + mdy * mdy >= 1e-12) {
-                            val tTerr = UnitContact.analyticTerrainFraction(
-                                moved, moved.definition.movementCollision, member.body, mEnd,
-                                map, member.terrain, member.grid, ground, unitsById,
-                            )
-                            clippedShare = mOff + mt * tTerr
-                        }
-                    }
-                }
-                6 -> {
-                    val i = failIdx
-                    val member = subChain[i]
-                    val mOff = member.link.contactOffset
-                    val mt = member.link.travel(shareMax)
-                    if (mt > 0.0) {
-                        val moved = member.link.unit
-                        val mEnd = UnitContact.offsetAlong(moved.position, linkDrifts[i], mt)
-                        val mdx = mEnd.x - moved.position.x
-                        val mdy = mEnd.y - moved.position.y
-                        if (mdx * mdx + mdy * mdy >= 1e-12) {
-                            val hit = UnitContact.translationContact(moved, mEnd, translations.spatialIndex, ignoredIds = subConnected)
-                            if (hit != null && !UnitContact.isGrazingContact(moved, mEnd, hit, translations.spatialIndex.forceStrictHardHull)) {
-                                clippedShare = mOff + mt * hit.fraction
-                            }
-                        }
-                    }
-                }
-            }
+            val clippedShare = computeAnalyticClippedShare(
+                failKind = failKind,
+                failIdx = failIdx,
+                subChain = subChain,
+                subConnected = subConnected,
+                rootMoveDrift = rootMoveDrift,
+                linkDrifts = linkDrifts,
+                rootIsRay = rootIsRay,
+                rootBaseShare = rootBaseShare,
+                shareMax = shareMax,
+                moverEndAtZeroX = moverEndX(0.0),
+                moverEndAtZeroY = moverEndY(0.0),
+                moverEndAtMaxX = moverEndX(shareMax),
+                moverEndAtMaxY = moverEndY(shareMax),
+            )
             if (!clippedShare.isFinite() || clippedShare < 0.0 || clippedShare >= prevShare * (1.0 - 1e-12)) break
             shareMax = clippedShare
             if (shareMax <= 0.0) {
@@ -356,5 +277,113 @@ internal fun PushResolutionContext.solveSubChain(
         if (minRequiredShare > 0.0 && blocked < minRequiredShare) return 0.0 to emptyList()
     }
     return clear to buildAdjustments(clear)
+}
+
+private fun PushResolutionContext.computeAnalyticClippedShare(
+    failKind: Int,
+    failIdx: Int,
+    subChain: List<ConstrainedLink>,
+    subConnected: Set<String>,
+    rootMoveDrift: Position,
+    linkDrifts: List<Position>,
+    rootIsRay: Boolean,
+    rootBaseShare: Double,
+    shareMax: Double,
+    moverEndAtZeroX: Double,
+    moverEndAtZeroY: Double,
+    moverEndAtMaxX: Double,
+    moverEndAtMaxY: Double,
+): Double {
+    val curTotal = rootBaseShare + shareMax
+    return when (failKind) {
+        1 -> if (rootIsRay) {
+            val rdx = rootMoveDrift.x * shareMax
+            val rdy = rootMoveDrift.y * shareMax
+            var t = UnitContact.analyticDiskTravelFraction(unit.position.x, unit.position.y, clipped.x, clipped.y, rdx, rdy, driftLen)
+            if (ownLimit != null) {
+                t = minOf(t, UnitContact.analyticDiskTravelFraction(origin.x, origin.y, clipped.x, clipped.y, rdx, rdy, ownLimit))
+            }
+            shareMax * t
+        } else -1.0
+        2 -> if (rootIsRay && curTotal > 0.0) {
+            val rootEnd = Position(moverEndAtMaxX, moverEndAtMaxY)
+            val rdx = rootEnd.x - unit.position.x
+            val rdy = rootEnd.y - unit.position.y
+            if (rdx * rdx + rdy * rdy >= 1e-12) {
+                val tTerr = UnitContact.analyticTerrainFraction(
+                    unit, unit.definition.movementCollision, rootBody, rootEnd,
+                    map, rootTerrain, rootTerrainGrid(), ground, unitsById,
+                )
+                (tTerr * curTotal - rootBaseShare).coerceAtLeast(0.0)
+            } else -1.0
+        } else -1.0
+        3 -> if (rootIsRay && curTotal > 0.0) {
+            val rootEnd = Position(moverEndAtMaxX, moverEndAtMaxY)
+            val rdx = rootEnd.x - unit.position.x
+            val rdy = rootEnd.y - unit.position.y
+            if (rdx * rdx + rdy * rdy >= 1e-12) {
+                val hit = UnitContact.translationContact(unit, rootEnd, translations.spatialIndex, ignoredIds = subConnected)
+                if (hit != null && !UnitContact.isGrazingContact(unit, rootEnd, hit, translations.spatialIndex.forceStrictHardHull)) {
+                    (hit.fraction * curTotal - rootBaseShare).coerceAtLeast(0.0)
+                } else -1.0
+            } else -1.0
+        } else -1.0
+        4 -> {
+            val member = subChain[failIdx]
+            val mOff = member.link.contactOffset
+            val mt = member.link.travel(shareMax)
+            if (mt > 0.0) {
+                val moved = member.link.unit
+                val mEnd = UnitContact.offsetAlong(moved.position, linkDrifts[failIdx], mt)
+                val moverTravelUpper = maxOf(
+                    hypot(origin.x - moverEndAtZeroX, origin.y - moverEndAtZeroY),
+                    hypot(origin.x - moverEndAtMaxX, origin.y - moverEndAtMaxY),
+                )
+                val tLim = UnitContact.analyticDiskTravelFraction(
+                    member.start.x, member.start.y,
+                    moved.position.x, moved.position.y,
+                    mEnd.x - moved.position.x, mEnd.y - moved.position.y,
+                    maxOf(member.maxTravel, moverTravelUpper),
+                )
+                mOff + mt * tLim
+            } else -1.0
+        }
+        5 -> {
+            val member = subChain[failIdx]
+            val mOff = member.link.contactOffset
+            val mt = member.link.travel(shareMax)
+            if (mt > 0.0) {
+                val moved = member.link.unit
+                val mEnd = UnitContact.offsetAlong(moved.position, linkDrifts[failIdx], mt)
+                val mdx = mEnd.x - moved.position.x
+                val mdy = mEnd.y - moved.position.y
+                if (mdx * mdx + mdy * mdy >= 1e-12) {
+                    val tTerr = UnitContact.analyticTerrainFraction(
+                        moved, moved.definition.movementCollision, member.body, mEnd,
+                        map, member.terrain, member.grid, ground, unitsById,
+                    )
+                    mOff + mt * tTerr
+                } else -1.0
+            } else -1.0
+        }
+        6 -> {
+            val member = subChain[failIdx]
+            val mOff = member.link.contactOffset
+            val mt = member.link.travel(shareMax)
+            if (mt > 0.0) {
+                val moved = member.link.unit
+                val mEnd = UnitContact.offsetAlong(moved.position, linkDrifts[failIdx], mt)
+                val mdx = mEnd.x - moved.position.x
+                val mdy = mEnd.y - moved.position.y
+                if (mdx * mdx + mdy * mdy >= 1e-12) {
+                    val hit = UnitContact.translationContact(moved, mEnd, translations.spatialIndex, ignoredIds = subConnected)
+                    if (hit != null && !UnitContact.isGrazingContact(moved, mEnd, hit, translations.spatialIndex.forceStrictHardHull)) {
+                        mOff + mt * hit.fraction
+                    } else -1.0
+                } else -1.0
+            } else -1.0
+        }
+        else -> -1.0
+    }
 }
 

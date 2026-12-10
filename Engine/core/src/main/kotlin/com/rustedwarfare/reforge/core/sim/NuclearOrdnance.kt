@@ -14,7 +14,7 @@ internal data class OrdnanceState(val ammo: Int = 0, val queue: List<PendingOrdn
     val doors: Float = 0f, val doorTargetOpen: Boolean = false, val doorBlendBase: Float = 0f, val doorBlendWeight: Float = 0f,
     val interceptorFireAge: Float? = null)
 internal data class OrdnanceChange(val ledger: ProductionLedger, val error: SimulationError? = null)
-internal data class TemporaryVision(val owner: String, val position: Position, val remaining: Float = 360f)
+internal data class TemporaryVision(val owner: String, val position: Position, var remaining: Float = 360f)
 
 /** Paid stock and real queue order form one immutable value on the candidate unit. */
 internal object NuclearOrdnance {

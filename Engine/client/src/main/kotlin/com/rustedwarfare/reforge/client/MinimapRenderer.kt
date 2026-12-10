@@ -228,7 +228,7 @@ internal class MinimapRenderer(
                     SemanticRangeKind.SIGHT_RECON -> shapes.setColor(0.84f, 0.89f, 0.94f, 0.70f)
                     SemanticRangeKind.REPAIR_SUPPORT -> shapes.setColor(0.42f, 0.88f, 0.96f, 0.80f)
                 }
-                val segs = TacticalRangeClassifier.clippedCircleSegments(
+                val count = TacticalRangeClassifier.clippedCircleSegmentsInto(
                     cx = cx,
                     cy = cy,
                     radiusPx = rPx,
@@ -236,13 +236,18 @@ internal class MinimapRenderer(
                     minY = minY,
                     maxX = maxX,
                     maxY = maxY,
+                    outCoords = strategicCircleScratch,
                     segments = 72,
                     dashed = proj.dashed,
-                    outCoords = strategicCircleScratch,
                 )
                 var si = 0
-                while (si + 3 < segs.size) {
-                    shapes.line(segs[si], segs[si + 1], segs[si + 2], segs[si + 3])
+                while (si + 3 < count) {
+                    shapes.line(
+                        strategicCircleScratch[si],
+                        strategicCircleScratch[si + 1],
+                        strategicCircleScratch[si + 2],
+                        strategicCircleScratch[si + 3],
+                    )
                     si += 4
                 }
             }

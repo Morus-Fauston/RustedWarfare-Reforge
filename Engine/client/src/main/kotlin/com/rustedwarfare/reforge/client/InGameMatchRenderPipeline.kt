@@ -20,6 +20,9 @@ import com.rustedwarfare.reforge.core.sim.Position
  * extraction for [InGameMatchScreen].
  */
 internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) {
+    private val battlefieldClipScratch = Rectangle()
+    private val battlefieldAreaScratch = Rectangle()
+
     fun renderBattlefieldAndChrome(
         batch: SpriteBatch,
         shapes: ShapeRenderer,
@@ -32,19 +35,17 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
     ) {
         val current = screen.session ?: return
         val g = screen.graphics ?: return
-        val clip = Rectangle()
+        val clip = battlefieldClipScratch
         val area = g.projection.mapArea
         val stagePerWorldX = viewport.worldWidth / battlefieldWidth
         val stagePerWorldY = viewport.worldHeight / battlefieldHeight
-        screen.stage.calculateScissors(
-            Rectangle(
-                (area.left * stagePerWorldX).toFloat(),
-                (area.bottom * stagePerWorldY).toFloat(),
-                (area.width * stagePerWorldX).toFloat(),
-                (area.height * stagePerWorldY).toFloat(),
-            ),
-            clip,
+        battlefieldAreaScratch.set(
+            (area.left * stagePerWorldX).toFloat(),
+            (area.bottom * stagePerWorldY).toFloat(),
+            (area.width * stagePerWorldX).toFloat(),
+            (area.height * stagePerWorldY).toFloat(),
         )
+        screen.stage.calculateScissors(battlefieldAreaScratch, clip)
         batch.projectionMatrix = battlefieldCamera.combined
         shapes.projectionMatrix = battlefieldCamera.combined
         if (g.projection.hasPendingSmoothZoom) {

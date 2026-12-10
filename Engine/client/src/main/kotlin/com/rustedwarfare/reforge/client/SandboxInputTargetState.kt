@@ -177,6 +177,26 @@ internal data class StampPastePress(
     val append: Boolean,
 )
 
+internal fun SandboxInput.isTouchPlacementState(st: TargetSelectionState): Boolean =
+    st is TargetSelectionState.Construction ||
+        st is TargetSelectionState.GlobalBlueprintPlacement ||
+        st is TargetSelectionState.BlueprintStampPaste ||
+        st is TargetSelectionState.GroundAction
+
+internal fun SandboxInput.sandboxTarget(owner: TargetSelectionState.SandboxPickMode, point: Position): String? =
+    if (owner.mode is SandboxPick.Spawn) null
+    else owner.session.sandboxPickTargetAt(point, requiresHealth = owner.mode is SandboxPick.Health)
+
+internal fun SandboxInput.mode(): SelectionMode = if (shift()) SelectionMode.ADD else SelectionMode.REPLACE
+
+internal fun SandboxInput.canTargetAt(x: Int, y: Int): Boolean = isInsideViewport(x, y) && isBattlefieldAt(x, y)
+
+internal fun SandboxInput.maintenanceTargetAt(current: SandboxSession, repair: Boolean, world: Position): String? =
+    if (repair) current.repairTargetAt(world) else current.reclaimTargetAt(world)
+
+internal fun SandboxInput.submitMaintenance(current: SandboxSession, repair: Boolean, target: String, append: Boolean) =
+    if (repair) current.repair(target, append) else current.reclaim(target, append)
+
 /**
  * Minimap target-tap, touch long-press order, and desktop right-click order dispatcher
  * extracted from [SandboxInput].

@@ -474,102 +474,22 @@ internal class UnitSourceReader(
         catch (failure: IllegalArgumentException) {
             reject(ContentErrorCode.MALFORMED_SYNTAX, path, reason = failure.message ?: "Cannot retain numeric source tokens")
         }
+        if (schema.nativeFormats.isNotEmpty()) {
+            return readStructuredNative(path, root, numericLexemes)
+        }
         val result = linkedMapOf<String, MutableMap<String, String>>()
         val inlineProjectileOwners = mutableMapOf<String, String>()
         var parents = emptyList<String>()
-        fun fields(section: String, objectValue: JsonObject, named: Boolean = false,
-                   inlineWeapon: String? = null): MutableMap<String, String> {
-            val site = inlineWeapon ?: section
-            val prefix = if (inlineWeapon == null) "" else "projectile."
-            fun malformedField(key: String, reason: String): Nothing = malformed(site, prefix + key, reason)
-            if (allowedFields(section) == null)
-                reject(ContentErrorCode.UNSUPPORTED_FIELD, path, site, inlineWeapon?.let { "projectile" }, reason = "Unsupported unit section")
-            val values = linkedMapOf<String, String>()
-            val seen = mutableSetOf<String>()
-            for (member in objectValue) {
-                val key = member.name
-                if (!seen.add(key)) malformedField(key, "Duplicate field")
-                if (named && key == "name") continue
-                if (inlineWeapon != null && key in setOf("copyFromSections", "skipInheritance"))
-                    malformedField(key, "An inline projectile must be a complete replacement")
-                if (section.startsWith("ability_") && key in setOf("copyFromSections", "skipInheritance"))
-                    malformedField(key, "Abilities inherit by stable name")
-                if (key == "copyFromSections") {
-                    if (!member.value.isArray) malformed(section, key, "Expected section name array")
-                    values["@copyFromSection"] = member.value.asArray().map { value ->
-                        if (!value.isString || !validName(value.asString())) malformed(section, key, "Expected a full section name")
-                        value.asString()
-                    }.joinToString(",")
-                    continue
-                }
-                if (key == "skipInheritance") {
-                    if (!member.value.isBoolean) malformed(section, key, "Expected a boolean inheritance flag")
-                    values["@copyFrom_skipThisSection"] = member.value.toString()
-                    continue
-                }
-                if (section == "core" && schema.structuredAbilities && key in setOf("maxShield", "shieldRegen", "startShieldAtZero"))
-                    reject(ContentErrorCode.UNSUPPORTED_FIELD, path, site, key, reason = "Declare shield parameters in abilities")
-                if (key !in allowedFields(section).orEmpty() && !(section == "core" && key == "dont_load"))
-                    reject(ContentErrorCode.UNSUPPORTED_FIELD, path, site, prefix + key, reason = "Unsupported unit field")
-                val value = member.value
-                val correctType = when {
-                    key in schema.timeFields || (sectionKind(section) to key) in schema.timeFieldLocations ->
-                        value.isNumber || (value.isString && (value.asString().endsWith('s') || value.asString().contains("\${")))
-                    section.startsWith("ability_") -> when (key) {
-                        "type", "passengerMovement", "unloadTerrain", "weapon", "effect", "shoot_sound", "shoot_sound_event", "ordnanceRole" -> value.isString
-                        "startAtZero", "locked", "directional" -> value.isBoolean
-                        else -> value.isNumber
-                    }
-                    key == "canAttackLandUnits" && schema.landAttackCondition ->
-                        value.isBoolean || section == "attack" && value.isString &&
-                            value.asString() in setOf("notFlying", "if not self.flying")
-                    key in setOf("transportUnitsCanUnloadUnits", "isActive", "isLocked") ->
-                        value.isBoolean || value.isString
-                    key in numericFields -> value.isNumber || (value.isString && value.asString().contains("\${"))
-                    key in booleanFields -> value.isBoolean
-                    key in textFields -> value.isString
-                    else -> value.isString || value.isNumber || value.isBoolean
-                }
-                if (!correctType) malformedField(key, "Wrong scalar type for $key")
-                values[key] = when {
-                    value.isString -> value.asString()
-                    value.isNumber -> numericLexemes.getValue(value)
-                    value.isBoolean -> value.toString()
-                    else -> malformedField(key, "Expected a scalar field")
-                }
-            }
-            if (inlineWeapon != null) for (key in schema.requiredInlineProjectileFields) {
-                if (key !in values) reject(ContentErrorCode.MISSING_REQUIRED_FIELD, path, site, "projectile.$key",
-                    reason = "An inline projectile requires a complete declaration")
-            }
-            return values
-        }
-        if (schema.nativeFormats.isNotEmpty()) {
-            val flat = JsonObject()
-            val nativeSeen = mutableSetOf<String>()
-            for (member in root) {
-                val key = member.name
-                if (!nativeSeen.add(key)) malformed(field = key, reason = "Duplicate member")
-                if (key == "copyFrom") {
-                    if (!member.value.isArray) malformed(field = key, reason = "Expected a parent filename array")
-                    parents = member.value.asArray().map { value ->
-                        if (!value.isString || value.asString().isBlank()) malformed(field = key, reason = "Expected a parent filename")
-                        value.asString()
-                    }
-                } else {
-                    if (key !in fields.getValue("core") && key != "dont_load")
-                        reject(ContentErrorCode.UNSUPPORTED_FIELD, path, field = key, reason = "Unsupported native field")
-                    flat.add(key, member.value)
-                }
-            }
-            result["core"] = fields("core", flat)
-            return Input(result, parents, templateOnly(path, result), structured = true, flat = true,
-                declaredControls = nativeSeen.intersect(setOf("copyFrom", "dont_load")))
-        }
         val seen = mutableSetOf<String>()
         val removedWeapons = linkedSetOf<String>()
         val removedAbilities = linkedSetOf<String>()
         var movementTemplate: String? = null
+        val staticSections = fields.keys.filter {
+            !it.startsWith("turret_") && !it.startsWith("projectile_") && !it.startsWith("action_") &&
+                !(schema.dynamicActions && it == "hiddenAction_1") &&
+                !(schema.dynamicLegs && (it == "leg_1" || it == "arm_1")) &&
+                !(schema.dynamicAttachments && it == "attachment_1")
+        }.toSet()
         for (member in root) {
             val key = member.name
             if (!seen.add(key)) malformed(field = key, reason = "Duplicate member")
@@ -584,110 +504,26 @@ internal class UnitSourceReader(
                         reject(ContentErrorCode.UNSUPPORTED_FEATURE, path, field = key, reason = "Unknown unit type: $name")
                     movementTemplate = name
                 }
-                "copyFrom" -> {
-                    if (!member.value.isArray) malformed(field = key, reason = "Expected a parent filename array")
-                    parents = member.value.asArray().map { value ->
-                        if (!value.isString || value.asString().isBlank()) malformed(field = key, reason = "Expected a parent filename")
-                        value.asString()
-                    }
-                }
-                "removeWeapons" -> {
-                    if (!member.value.isArray) malformed(field = key, reason = "Expected an array of inherited weapon names")
-                    for (value in member.value.asArray()) {
-                        if (!value.isString || !validName(value.asString()) ||
-                            !removedWeapons.add("turret_" + value.asString()))
-                            malformed(field = key, reason = "Expected distinct stable weapon names")
-                    }
-                }
+                "copyFrom" -> parents = readParentArray(path, key, member.value)
+                "removeWeapons" -> readRemovalArray(path, key, member.value, "turret_", "weapon", removedWeapons)
                 "removeAbilities" -> {
                     if (!schema.structuredAbilities) reject(ContentErrorCode.UNSUPPORTED_FIELD, path, field = key, reason = "Unsupported unit member")
-                    if (!member.value.isArray) malformed(field = key, reason = "Expected an array of inherited ability names")
-                    for (value in member.value.asArray()) {
-                        if (!value.isString || !validName(value.asString()) ||
-                            !removedAbilities.add("ability_" + value.asString()))
-                            malformed(field = key, reason = "Expected distinct stable ability names")
-                    }
+                    readRemovalArray(path, key, member.value, "ability_", "ability", removedAbilities)
                 }
-                in fields.keys.filter {
-                    !it.startsWith("turret_") && !it.startsWith("projectile_") && !it.startsWith("action_") &&
-                        !(schema.dynamicActions && it == "hiddenAction_1") &&
-                        !(schema.dynamicLegs && (it == "leg_1" || it == "arm_1")) &&
-                        !(schema.dynamicAttachments && it == "attachment_1")
-                } -> {
+                in staticSections -> {
                     if (key in result)
                         reject(ContentErrorCode.IDENTITY_CONFLICT, path, key, "name", key.substringAfter('_'), "Duplicate name")
                     if (!member.value.isObject) malformed(key, reason = "Expected a field object")
-                    result[key] = fields(key, member.value.asObject())
+                    result[key] = readStructuredFields(path, key, member.value.asObject(), numericLexemes)
                 }
-                "weapons", "projectiles", "actions", "abilities", "legs", "arms", "attachments" -> {
-                    if ((key == "actions" && fields.keys.none { it.startsWith("action_") }) ||
-                        (key == "abilities" && !schema.structuredAbilities) ||
-                        ((key == "legs" || key == "arms") && !schema.dynamicLegs) ||
-                        (key == "attachments" && !schema.dynamicAttachments))
-                        reject(ContentErrorCode.UNSUPPORTED_FIELD, path, field = key, reason = "Unsupported unit member")
-                    if (!member.value.isArray) malformed(key, reason = "Expected a named array")
-                    for (entry in member.value.asArray()) {
-                        if (!entry.isObject) malformed(key, reason = "Expected a named object")
-                        val value = entry.asObject()
-                        val name = value.get("name")
-                        if (name == null || !name.isString || !validName(name.asString()))
-                            malformed(key, "name", "Expected a stable name")
-                        val prefix = when (key) {
-                            "weapons" -> "turret_"
-                            "projectiles" -> "projectile_"
-                            "abilities" -> "ability_"
-                            "legs" -> "leg_"
-                            "arms" -> "arm_"
-                            "attachments" -> "attachment_"
-                            else -> "action_"
-                        }
-                        val section = prefix + name.asString()
-                        if (section in result)
-                            reject(ContentErrorCode.IDENTITY_CONFLICT, path, section, "name", name.asString(), "Duplicate name")
-                        if (key == "projectiles" && name.asString().startsWith("__inline_"))
-                            malformed(key, "name", "Reserved projectile name")
-                        val projectile = value.get("projectile").takeIf { key == "weapons" }
-                        if (projectile?.isObject == true) {
-                            val values = fields("projectile_1", projectile.asObject(), inlineWeapon = section)
-                            val identity = values.entries.sortedBy { it.key }.joinToString("") { (key, value) ->
-                                "${key.length}:$key${value.length}:$value"
-                            }
-                            val sourceId = MessageDigest.getInstance("SHA-256")
-                                .digest(identity.toByteArray(Charsets.UTF_8))
-                                .joinToString("") { "%02x".format(it) }
-                            val inlineName = "__inline_${sourceId}_${name.asString()}"
-                            val inlineSection = "projectile_$inlineName"
-                            val weapon = JsonObject()
-                            for (field in value) if (field.name != "projectile") weapon.add(field.name, field.value)
-                            if (value.count { it.name == "projectile" } != 1)
-                                malformed(section, "projectile", "Duplicate field")
-                            result[section] = fields(section, weapon, true).also { it["projectile"] = inlineName }
-                            result[inlineSection] = values
-                            inlineProjectileOwners[inlineSection] = section
-                        } else {
-                            if (key == "weapons" && projectile?.isString == true && projectile.asString().startsWith("__inline_"))
-                                malformed(section, "projectile", "Reserved projectile reference")
-                            result[section] = fields(section, value, true)
-                        }
-                    }
-                }
-                "templates" -> {
-                    if (!member.value.isObject) malformed(key, reason = "Expected named template objects")
-                    for (entry in member.value.asObject()) {
-                        val section = entry.name
-                        if (!section.startsWith("template_") || !validName(section.removePrefix("template_")))
-                            malformed(section, reason = "Expected a full template_ section name")
-                        if (!entry.value.isObject) malformed(section, reason = "Expected a template field object")
-                        if (section in result)
-                            reject(ContentErrorCode.IDENTITY_CONFLICT, path, section, reason = "Duplicate template name")
-                        result[section] = fields(section, entry.value.asObject())
-                    }
-                }
+                "weapons", "projectiles", "actions", "abilities", "legs", "arms", "attachments" ->
+                    readStructuredNamedArray(path, key, member.value, numericLexemes, result, inlineProjectileOwners)
+                "templates" -> readStructuredTemplates(path, member.value, numericLexemes, result)
                 else -> if (isTopLevelDynamicObjectSection(key)) {
                     if (key in result)
                         reject(ContentErrorCode.IDENTITY_CONFLICT, path, key, "name", key.substringAfter('_'), "Duplicate name")
                     if (!member.value.isObject) malformed(key, reason = "Expected a field object")
-                    result[key] = fields(key, member.value.asObject())
+                    result[key] = readStructuredFields(path, key, member.value.asObject(), numericLexemes)
                 } else {
                     reject(ContentErrorCode.UNSUPPORTED_FIELD, path, field = key, reason = "Unsupported unit member")
                 }
@@ -702,5 +538,205 @@ internal class UnitSourceReader(
         return Input(result, parents, templateOnly(path, result), structured = true, declaredControls = controls,
             removedWeapons = removedWeapons, removedAbilities = removedAbilities,
             inlineProjectileOwners = inlineProjectileOwners, movementTemplate = movementTemplate)
+    }
+
+    private fun structuredMalformed(path: Path, section: String? = null, field: String? = null, reason: String): Nothing =
+        reject(ContentErrorCode.MALFORMED_SYNTAX, path, section.takeUnless { schema.nativeFormats.isNotEmpty() && it == "core" }, field, reason = reason)
+
+    private fun readParentArray(path: Path, key: String, value: JsonValue): List<String> {
+        if (!value.isArray) structuredMalformed(path, field = key, reason = "Expected a parent filename array")
+        return value.asArray().map { entry ->
+            if (!entry.isString || entry.asString().isBlank()) structuredMalformed(path, field = key, reason = "Expected a parent filename")
+            entry.asString()
+        }
+    }
+
+    private fun readRemovalArray(
+        path: Path,
+        key: String,
+        value: JsonValue,
+        prefix: String,
+        label: String,
+        target: MutableSet<String>,
+    ) {
+        if (!value.isArray) structuredMalformed(path, field = key, reason = "Expected an array of inherited $label names")
+        for (entry in value.asArray()) {
+            if (!entry.isString || !validName(entry.asString()) || !target.add(prefix + entry.asString()))
+                structuredMalformed(path, field = key, reason = "Expected distinct stable $label names")
+        }
+    }
+
+    private fun readStructuredNative(path: Path, root: JsonObject, numericLexemes: Map<JsonValue, String>): Input {
+        val result = linkedMapOf<String, MutableMap<String, String>>()
+        var parents = emptyList<String>()
+        val flat = JsonObject()
+        val nativeSeen = mutableSetOf<String>()
+        for (member in root) {
+            val key = member.name
+            if (!nativeSeen.add(key)) structuredMalformed(path, field = key, reason = "Duplicate member")
+            if (key == "copyFrom") {
+                parents = readParentArray(path, key, member.value)
+            } else {
+                if (key !in fields.getValue("core") && key != "dont_load")
+                    reject(ContentErrorCode.UNSUPPORTED_FIELD, path, field = key, reason = "Unsupported native field")
+                flat.add(key, member.value)
+            }
+        }
+        result["core"] = readStructuredFields(path, "core", flat, numericLexemes)
+        return Input(result, parents, templateOnly(path, result), structured = true, flat = true,
+            declaredControls = nativeSeen.intersect(setOf("copyFrom", "dont_load")))
+    }
+
+    private fun readStructuredFields(
+        path: Path,
+        section: String,
+        objectValue: JsonObject,
+        numericLexemes: Map<JsonValue, String>,
+        named: Boolean = false,
+        inlineWeapon: String? = null,
+    ): MutableMap<String, String> {
+        val site = inlineWeapon ?: section
+        val prefix = if (inlineWeapon == null) "" else "projectile."
+        fun malformedField(key: String, reason: String): Nothing = structuredMalformed(path, site, prefix + key, reason)
+        if (allowedFields(section) == null)
+            reject(ContentErrorCode.UNSUPPORTED_FIELD, path, site, inlineWeapon?.let { "projectile" }, reason = "Unsupported unit section")
+        val values = linkedMapOf<String, String>()
+        val seen = mutableSetOf<String>()
+        for (member in objectValue) {
+            val key = member.name
+            if (!seen.add(key)) malformedField(key, "Duplicate field")
+            if (named && key == "name") continue
+            if (inlineWeapon != null && key in setOf("copyFromSections", "skipInheritance"))
+                malformedField(key, "An inline projectile must be a complete replacement")
+            if (section.startsWith("ability_") && key in setOf("copyFromSections", "skipInheritance"))
+                malformedField(key, "Abilities inherit by stable name")
+            if (key == "copyFromSections") {
+                if (!member.value.isArray) structuredMalformed(path, section, key, "Expected section name array")
+                values["@copyFromSection"] = member.value.asArray().map { value ->
+                    if (!value.isString || !validName(value.asString())) structuredMalformed(path, section, key, "Expected a full section name")
+                    value.asString()
+                }.joinToString(",")
+                continue
+            }
+            if (key == "skipInheritance") {
+                if (!member.value.isBoolean) structuredMalformed(path, section, key, "Expected a boolean inheritance flag")
+                values["@copyFrom_skipThisSection"] = member.value.toString()
+                continue
+            }
+            if (section == "core" && schema.structuredAbilities && key in setOf("maxShield", "shieldRegen", "startShieldAtZero"))
+                reject(ContentErrorCode.UNSUPPORTED_FIELD, path, site, key, reason = "Declare shield parameters in abilities")
+            if (key !in allowedFields(section).orEmpty() && !(section == "core" && key == "dont_load"))
+                reject(ContentErrorCode.UNSUPPORTED_FIELD, path, site, prefix + key, reason = "Unsupported unit field")
+            val value = member.value
+            if (!isCorrectStructuredScalarType(section, key, value)) malformedField(key, "Wrong scalar type for $key")
+            values[key] = when {
+                value.isString -> value.asString()
+                value.isNumber -> numericLexemes.getValue(value)
+                value.isBoolean -> value.toString()
+                else -> malformedField(key, "Expected a scalar field")
+            }
+        }
+        if (inlineWeapon != null) for (key in schema.requiredInlineProjectileFields) {
+            if (key !in values) reject(ContentErrorCode.MISSING_REQUIRED_FIELD, path, site, "projectile.$key",
+                reason = "An inline projectile requires a complete declaration")
+        }
+        return values
+    }
+
+    private fun isCorrectStructuredScalarType(section: String, key: String, value: JsonValue): Boolean = when {
+        key in schema.timeFields || (sectionKind(section) to key) in schema.timeFieldLocations ->
+            value.isNumber || (value.isString && (value.asString().endsWith('s') || value.asString().contains("\${")))
+        section.startsWith("ability_") -> when (key) {
+            "type", "passengerMovement", "unloadTerrain", "weapon", "effect", "shoot_sound", "shoot_sound_event", "ordnanceRole" -> value.isString
+            "startAtZero", "locked", "directional" -> value.isBoolean
+            else -> value.isNumber
+        }
+        key == "canAttackLandUnits" && schema.landAttackCondition ->
+            value.isBoolean || section == "attack" && value.isString &&
+                value.asString() in setOf("notFlying", "if not self.flying")
+        key in setOf("transportUnitsCanUnloadUnits", "isActive", "isLocked") ->
+            value.isBoolean || value.isString
+        key in numericFields -> value.isNumber || (value.isString && value.asString().contains("\${"))
+        key in booleanFields -> value.isBoolean
+        key in textFields -> value.isString
+        else -> value.isString || value.isNumber || value.isBoolean
+    }
+
+    private fun readStructuredNamedArray(
+        path: Path,
+        key: String,
+        arrayValue: JsonValue,
+        numericLexemes: Map<JsonValue, String>,
+        result: MutableMap<String, MutableMap<String, String>>,
+        inlineProjectileOwners: MutableMap<String, String>,
+    ) {
+        if ((key == "actions" && fields.keys.none { it.startsWith("action_") }) ||
+            (key == "abilities" && !schema.structuredAbilities) ||
+            ((key == "legs" || key == "arms") && !schema.dynamicLegs) ||
+            (key == "attachments" && !schema.dynamicAttachments))
+            reject(ContentErrorCode.UNSUPPORTED_FIELD, path, field = key, reason = "Unsupported unit member")
+        if (!arrayValue.isArray) structuredMalformed(path, key, reason = "Expected a named array")
+        val prefix = when (key) {
+            "weapons" -> "turret_"
+            "projectiles" -> "projectile_"
+            "abilities" -> "ability_"
+            "legs" -> "leg_"
+            "arms" -> "arm_"
+            "attachments" -> "attachment_"
+            else -> "action_"
+        }
+        for (entry in arrayValue.asArray()) {
+            if (!entry.isObject) structuredMalformed(path, key, reason = "Expected a named object")
+            val value = entry.asObject()
+            val name = value.get("name")
+            if (name == null || !name.isString || !validName(name.asString()))
+                structuredMalformed(path, key, "name", "Expected a stable name")
+            val section = prefix + name.asString()
+            if (section in result)
+                reject(ContentErrorCode.IDENTITY_CONFLICT, path, section, "name", name.asString(), "Duplicate name")
+            if (key == "projectiles" && name.asString().startsWith("__inline_"))
+                structuredMalformed(path, key, "name", "Reserved projectile name")
+            val projectile = value.get("projectile").takeIf { key == "weapons" }
+            if (projectile?.isObject == true) {
+                val values = readStructuredFields(path, "projectile_1", projectile.asObject(), numericLexemes, inlineWeapon = section)
+                val identity = values.entries.sortedBy { it.key }.joinToString("") { (k, v) ->
+                    "${k.length}:$k${v.length}:$v"
+                }
+                val sourceId = MessageDigest.getInstance("SHA-256")
+                    .digest(identity.toByteArray(Charsets.UTF_8))
+                    .joinToString("") { "%02x".format(it) }
+                val inlineName = "__inline_${sourceId}_${name.asString()}"
+                val inlineSection = "projectile_$inlineName"
+                val weapon = JsonObject()
+                for (field in value) if (field.name != "projectile") weapon.add(field.name, field.value)
+                if (value.count { it.name == "projectile" } != 1)
+                    structuredMalformed(path, section, "projectile", "Duplicate field")
+                result[section] = readStructuredFields(path, section, weapon, numericLexemes, named = true).also { it["projectile"] = inlineName }
+                result[inlineSection] = values
+                inlineProjectileOwners[inlineSection] = section
+            } else {
+                if (key == "weapons" && projectile?.isString == true && projectile.asString().startsWith("__inline_"))
+                    structuredMalformed(path, section, "projectile", "Reserved projectile reference")
+                result[section] = readStructuredFields(path, section, value, numericLexemes, named = true)
+            }
+        }
+    }
+
+    private fun readStructuredTemplates(
+        path: Path,
+        templatesValue: JsonValue,
+        numericLexemes: Map<JsonValue, String>,
+        result: MutableMap<String, MutableMap<String, String>>,
+    ) {
+        if (!templatesValue.isObject) structuredMalformed(path, "templates", reason = "Expected named template objects")
+        for (entry in templatesValue.asObject()) {
+            val section = entry.name
+            if (!section.startsWith("template_") || !validName(section.removePrefix("template_")))
+                structuredMalformed(path, section, reason = "Expected a full template_ section name")
+            if (!entry.value.isObject) structuredMalformed(path, section, reason = "Expected a template field object")
+            if (section in result)
+                reject(ContentErrorCode.IDENTITY_CONFLICT, path, section, reason = "Duplicate template name")
+            result[section] = readStructuredFields(path, section, entry.value.asObject(), numericLexemes)
+        }
     }
 }

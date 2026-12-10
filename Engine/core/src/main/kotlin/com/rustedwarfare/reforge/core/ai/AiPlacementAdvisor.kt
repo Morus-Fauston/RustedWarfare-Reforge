@@ -2,6 +2,7 @@ package com.rustedwarfare.reforge.core.ai
 
 import com.rustedwarfare.reforge.core.content.FactoryExitProfile
 import com.rustedwarfare.reforge.core.content.MovementType
+import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.content.foundationMovementType
 import com.rustedwarfare.reforge.core.navigation.AuthorizedNavigationTerrain
 import com.rustedwarfare.reforge.core.sim.ConstructionPlacement
@@ -289,48 +290,11 @@ class AiPlacementAdvisor(
                         }
                     ) continue
 
-                    // Zero-allocation O(1) mathematically equivalent full-footprint pre-filter on snapped anchor
-                    // so shoreline-overlapping water cells or obstructed footprints never consume `maxPreviewEvaluations`.
-                    val sCol = if (bld.anchor == null) {
-                        AiDomainProfile.worldToCol(snapped.x, tw, w)
-                    } else {
-                        (((snapped.x.toFloat() - bld.anchor.offsetX) + 1f) * (1f / tw.toFloat())).toInt()
-                    }
-                    val sRow = if (bld.anchor == null) {
-                        AiDomainProfile.worldToRow(snapped.y, th, h)
-                    } else {
-                        (((snapped.y.toFloat() - bld.anchor.offsetY) + 1f) * (1f / th.toFloat())).toInt()
-                    }
-                    val fpLeft = sCol + bld.placementFootprint.left
-                    val fpRight = sCol + bld.placementFootprint.right
-                    val fpTop = sRow + bld.placementFootprint.top
-                    val fpBottom = sRow + bld.placementFootprint.bottom
-                    if (fpLeft < 0 || fpTop < 0 || fpRight >= w || fpBottom >= h || fpLeft > fpRight || fpTop > fpBottom) continue
-                    var footprintClear = true
-                    fpCheck@ for (fr in fpTop..fpBottom) {
-                        for (fc in fpLeft..fpRight) {
-                            if (!observation.isCellKnown(fc, fr)) {
-                                footprintClear = false
-                                break@fpCheck
-                            }
-                            val fKey = packCell(fc, fr)
-                            if (fKey in forbiddenExitCells || fKey in excludedCells) {
-                                footprintClear = false
-                                break@fpCheck
-                            }
-                            if (!bld.requiresResourcePool && observation.isKnownFoundationBlocked(fc, fr, foundationType)) {
-                                footprintClear = false
-                                break@fpCheck
-                            }
-                            if (isWaterBuilding && (waterTerrain.isUnknownCell(fc, fr) || waterTerrain.isBlocked(fc, fr))) {
-                                footprintClear = false
-                                break@fpCheck
-                            }
-                        }
-                    }
-                    if (!footprintClear) continue
-                    if (isWaterBuilding && pureLandBuilderShoreOrigin != null &&
-                        !AiPlacementTerrainPredicates.hasKnownPassableLandWithin(observation, sCol, sRow, shorePrefilterRadius)
+                    if (!isFootprintCellsClear(
+                            observation, bld, foundationType, isWaterBuilding, waterTerrain,
+                            snapped, w, h, tw, th, forbiddenExitCells, excludedCells,
+                            pureLandBuilderShoreOrigin, shorePrefilterRadius,
+                        )
                     ) continue
 
                     if (++previewEvaluations > maxPreviewEvaluations) {
@@ -344,70 +308,19 @@ class AiPlacementAdvisor(
                     ) ?: continue
                     if (preview.state != ConstructionPreviewState.CLEAR || preview.cells.isEmpty()) continue
 
-                    // Hard Constraint 1A: Never overlap own/allied factory 3-tile exit corridor/radius or cooldown-excluded cells
                     if (preview.cells.any { cell ->
                             val key = packCell(cell.first, cell.second)
                             key in forbiddenExitCells || key in excludedCells
                         }
                     ) continue
 
-                    // Hard Constraint 1B: Never build on or seal an AuthorizedNavigationTerrain gate throat
                     val activeTerrain = if (isWaterBuilding) waterTerrain else landTerrain
                     if (AiPlacementTerrainPredicates.touchesGateThroat(activeTerrain, observation, preview.cells)) continue
 
-                    // Hard Constraint 1C: New non-air factories must keep an open SOUTH exit corridor into their domain
-                    var southWaterOutletBonus = 0.0
-                    if (isFactory) {
-                        val exitMovement = AiPlacementTerrainPredicates.resolveFactoryExitMovement(def, roster)
-                        val isExperimental = def.production.exitProfile == FactoryExitProfile.NATIVE_EXPERIMENTAL
-                        if (exitMovement == MovementType.WATER) {
-                            // ENG-TEST015-004: Sea factories ALWAYS launch ships southward to y+135px (~7 tiles);
-                            // never allow blocking the south dock even when east/west water is open.
-                            val southMinOpen = AiPlacementTerrainPredicates.hasClearSouthFactoryOutlet(
-                                observation, preview.cells, MovementType.WATER, forbiddenExitCells,
-                                depthTiles = 5, allowFogBeyondDepth = 2,
-                            )
-                            if (!southMinOpen) continue
-                            val southDeepOpen = AiPlacementTerrainPredicates.hasClearSouthFactoryOutlet(
-                                observation, preview.cells, MovementType.WATER, forbiddenExitCells,
-                                depthTiles = config.seaAndExperimentalExitClearanceTiles, allowFogBeyondDepth = 0,
-                            )
-                            southWaterOutletBonus = if (southDeepOpen) 120.0 else 30.0
-                        } else if (exitMovement != MovementType.AIR) {
-                            val reqDepth = if (isExperimental) 6 else 5
-                            if (!AiPlacementTerrainPredicates.hasClearSouthFactoryOutlet(
-                                    observation, preview.cells, exitMovement, forbiddenExitCells,
-                                    depthTiles = reqDepth, poolHaloDepth = 3,
-                                )
-                            ) {
-                                continue
-                            }
-                        }
-                    }
-
-                    // Hard Constraint 2: Water-foundation buildings must belong to navigable main water (no dead puddles)
-                    var waterBonus = 0.0
-                    if (isWaterBuilding) {
-                        val seedCell = preview.cells.first()
-                        if (!observation.isCellKnown(seedCell.first, seedCell.second) ||
-                            waterTerrain.isUnknownCell(seedCell.first, seedCell.second) ||
-                            waterTerrain.isBlocked(seedCell.first, seedCell.second)
-                        ) continue
-                        val assessment = checkNotNull(waterPocketCache).assess(seedCell.first, seedCell.second)
-                        if (!assessment.isNavigableMainWater(config.minMainWaterCells)) continue
-                        // Prefer largest main water body AND shoreline proximity within builder nano-range (~4 tiles)
-                        val touchesKnownShore = AiPlacementTerrainPredicates.touchesKnownLandShoreline(
-                            observation = observation,
-                            landTerrain = landTerrain,
-                            footprintCells = preview.cells,
-                            requiredLandOrigin = pureLandBuilderShoreOrigin,
-                        )
-                        if (pureLandBuilderShoreOrigin != null && !touchesKnownShore) continue
-                        waterBonus += southWaterOutletBonus + assessment.boundedKnownWaterCells * 1.5 +
-                            (if (assessment.touchesUnexploredFog) 180.0 else 0.0) +
-                            (if (assessment.connectsToHostileSpawnWater) 240.0 else 0.0) +
-                            (if (touchesKnownShore) 140.0 else -80.0)
-                    }
+                    val waterBonus = evaluateFactoryAndWaterPlacementBonus(
+                        observation, roster, def, isFactory, isWaterBuilding, landTerrain, waterTerrain,
+                        preview.cells, forbiddenExitCells, waterPocketCache, pureLandBuilderShoreOrigin,
+                    ) ?: continue
 
                     val score = AiPlacementTerrainPredicates.scoreCandidate(
                         role = role,
@@ -445,6 +358,110 @@ class AiPlacementAdvisor(
             }
         }
         return best
+    }
+
+    private fun isFootprintCellsClear(
+        observation: PlayerObservation,
+        bld: com.rustedwarfare.reforge.core.content.BuildingProfile,
+        foundationType: MovementType,
+        isWaterBuilding: Boolean,
+        waterTerrain: AuthorizedNavigationTerrain,
+        snapped: Position,
+        w: Int,
+        h: Int,
+        tw: Int,
+        th: Int,
+        forbiddenExitCells: Set<Long>,
+        excludedCells: Set<Long>,
+        pureLandBuilderShoreOrigin: Pair<Int, Int>?,
+        shorePrefilterRadius: Int,
+    ): Boolean {
+        val sCol = if (bld.anchor == null) {
+            AiDomainProfile.worldToCol(snapped.x, tw, w)
+        } else {
+            (((snapped.x.toFloat() - bld.anchor.offsetX) + 1f) * (1f / tw.toFloat())).toInt()
+        }
+        val sRow = if (bld.anchor == null) {
+            AiDomainProfile.worldToRow(snapped.y, th, h)
+        } else {
+            (((snapped.y.toFloat() - bld.anchor.offsetY) + 1f) * (1f / th.toFloat())).toInt()
+        }
+        val fpLeft = sCol + bld.placementFootprint.left
+        val fpRight = sCol + bld.placementFootprint.right
+        val fpTop = sRow + bld.placementFootprint.top
+        val fpBottom = sRow + bld.placementFootprint.bottom
+        if (fpLeft < 0 || fpTop < 0 || fpRight >= w || fpBottom >= h || fpLeft > fpRight || fpTop > fpBottom) return false
+        for (fr in fpTop..fpBottom) {
+            for (fc in fpLeft..fpRight) {
+                if (!observation.isCellKnown(fc, fr)) return false
+                val fKey = packCell(fc, fr)
+                if (fKey in forbiddenExitCells || fKey in excludedCells) return false
+                if (!bld.requiresResourcePool && observation.isKnownFoundationBlocked(fc, fr, foundationType)) return false
+                if (isWaterBuilding && (waterTerrain.isUnknownCell(fc, fr) || waterTerrain.isBlocked(fc, fr))) return false
+            }
+        }
+        if (isWaterBuilding && pureLandBuilderShoreOrigin != null &&
+            !AiPlacementTerrainPredicates.hasKnownPassableLandWithin(observation, sCol, sRow, shorePrefilterRadius)
+        ) return false
+        return true
+    }
+
+    private fun evaluateFactoryAndWaterPlacementBonus(
+        observation: PlayerObservation,
+        roster: AiRosterIndex,
+        def: UnitDefinition,
+        isFactory: Boolean,
+        isWaterBuilding: Boolean,
+        landTerrain: AuthorizedNavigationTerrain,
+        waterTerrain: AuthorizedNavigationTerrain,
+        cells: List<Pair<Int, Int>>,
+        forbiddenExitCells: Set<Long>,
+        waterPocketCache: KnownWaterPocketCache?,
+        pureLandBuilderShoreOrigin: Pair<Int, Int>?,
+    ): Double? {
+        var southWaterOutletBonus = 0.0
+        if (isFactory) {
+            val exitMovement = AiPlacementTerrainPredicates.resolveFactoryExitMovement(def, roster)
+            val isExperimental = def.production?.exitProfile == FactoryExitProfile.NATIVE_EXPERIMENTAL
+            if (exitMovement == MovementType.WATER) {
+                val southMinOpen = AiPlacementTerrainPredicates.hasClearSouthFactoryOutlet(
+                    observation, cells, MovementType.WATER, forbiddenExitCells,
+                    depthTiles = 5, allowFogBeyondDepth = 2,
+                )
+                if (!southMinOpen) return null
+                val southDeepOpen = AiPlacementTerrainPredicates.hasClearSouthFactoryOutlet(
+                    observation, cells, MovementType.WATER, forbiddenExitCells,
+                    depthTiles = config.seaAndExperimentalExitClearanceTiles, allowFogBeyondDepth = 0,
+                )
+                southWaterOutletBonus = if (southDeepOpen) 120.0 else 30.0
+            } else if (exitMovement != MovementType.AIR) {
+                val reqDepth = if (isExperimental) 6 else 5
+                if (!AiPlacementTerrainPredicates.hasClearSouthFactoryOutlet(
+                        observation, cells, exitMovement, forbiddenExitCells,
+                        depthTiles = reqDepth, poolHaloDepth = 3,
+                    )
+                ) return null
+            }
+        }
+        if (!isWaterBuilding) return 0.0
+        val seedCell = cells.first()
+        if (!observation.isCellKnown(seedCell.first, seedCell.second) ||
+            waterTerrain.isUnknownCell(seedCell.first, seedCell.second) ||
+            waterTerrain.isBlocked(seedCell.first, seedCell.second)
+        ) return null
+        val assessment = checkNotNull(waterPocketCache).assess(seedCell.first, seedCell.second)
+        if (!assessment.isNavigableMainWater(config.minMainWaterCells)) return null
+        val touchesKnownShore = AiPlacementTerrainPredicates.touchesKnownLandShoreline(
+            observation = observation,
+            landTerrain = landTerrain,
+            footprintCells = cells,
+            requiredLandOrigin = pureLandBuilderShoreOrigin,
+        )
+        if (pureLandBuilderShoreOrigin != null && !touchesKnownShore) return null
+        return southWaterOutletBonus + assessment.boundedKnownWaterCells * 1.5 +
+            (if (assessment.touchesUnexploredFog) 180.0 else 0.0) +
+            (if (assessment.connectsToHostileSpawnWater) 240.0 else 0.0) +
+            (if (touchesKnownShore) 140.0 else -80.0)
     }
 
     /**

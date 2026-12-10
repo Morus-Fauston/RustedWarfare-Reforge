@@ -106,7 +106,53 @@ internal data class StepState(
     var lastScheduledBlueprintRevision: Long = -1L,
     var wreckDeathSteps: MutableMap<String, Long> = linkedMapOf(),
 ) {
-    fun fork(planningRollback: PathSearchRollback, recycleFrom: StepState? = null): StepState {
+    // Non-constructor scratch for bit-exact rollback of in-place TemporaryVision countdowns.
+    private var tvRollbackRefs: Array<TemporaryVision?> = emptyArray()
+    private var tvRollbackRemaining: FloatArray = FloatArray(0)
+    private var tvRollbackCount: Int = 0
+
+    internal fun recordTemporaryVisionRollback(tv: TemporaryVision, prevRemaining: Float) {
+        val idx = tvRollbackCount
+        if (idx >= tvRollbackRefs.size) {
+            val newCap = maxOf(4, tvRollbackRefs.size * 2)
+            tvRollbackRefs = tvRollbackRefs.copyOf(newCap)
+            tvRollbackRemaining = tvRollbackRemaining.copyOf(newCap)
+        }
+        tvRollbackRefs[idx] = tv
+        tvRollbackRemaining[idx] = prevRemaining
+        tvRollbackCount = idx + 1
+    }
+
+    internal fun restoreTemporaryVisionRollback() {
+        for (i in 0 until tvRollbackCount) {
+            tvRollbackRefs[i]?.remaining = tvRollbackRemaining[i]
+            tvRollbackRefs[i] = null
+        }
+        tvRollbackCount = 0
+    }
+
+    internal fun clearTemporaryVisionRollback() {
+        for (i in 0 until tvRollbackCount) {
+            tvRollbackRefs[i] = null
+        }
+        tvRollbackCount = 0
+    }
+
+    private fun adoptTemporaryVisionRollbackScratch(source: StepState?) {
+        if (source == null || source.tvRollbackRefs.isEmpty()) return
+        source.clearTemporaryVisionRollback()
+        tvRollbackRefs = source.tvRollbackRefs
+        tvRollbackRemaining = source.tvRollbackRemaining
+        tvRollbackCount = 0
+        source.tvRollbackRefs = emptyArray()
+        source.tvRollbackRemaining = FloatArray(0)
+    }
+
+    fun fork(
+        planningRollback: PathSearchRollback,
+        recycleFrom: StepState? = null,
+        beamMapPool: ArrayList<MutableMap<String, MutableProjectile>>? = null,
+    ): StepState {
         val nextEpoch = forkEpoch + 1L
         val forkedUnits = if (recycleFrom != null) {
             recycleFrom.units.also { it.clear() }
@@ -124,7 +170,8 @@ internal data class StepState(
             ArrayList<MutableProjectile>(projectiles.size)
         }
         val forkedBeams = if (recycleFrom != null) {
-            recycleFrom.activeBeamsBySource.also { it.clear() }
+            recycleFrom.drainActiveBeamMapsInto(beamMapPool)
+            recycleFrom.activeBeamsBySource
         } else {
             linkedMapOf<String, MutableMap<String, MutableProjectile>>()
         }
@@ -139,7 +186,16 @@ internal data class StepState(
             forkedProjectiles.add(cloned)
             if (cloned.beam && cloned.alive) {
                 val weaponKey = cloned.sourceWeaponName ?: ""
-                forkedBeams.getOrPut(cloned.sourceUnitId) { linkedMapOf() }[weaponKey] = cloned
+                val inner = forkedBeams[cloned.sourceUnitId] ?: run {
+                    val map = if (beamMapPool != null && beamMapPool.isNotEmpty()) {
+                        beamMapPool.removeAt(beamMapPool.size - 1)
+                    } else {
+                        linkedMapOf()
+                    }
+                    forkedBeams[cloned.sourceUnitId] = map
+                    map
+                }
+                inner[weaponKey] = cloned
             }
         }
         fun <T> reuseList(target: MutableList<T>?, source: List<T>): MutableList<T> {
@@ -216,7 +272,17 @@ internal data class StepState(
             // Motion samples are staged separately and appended only on successful publication.
             // Do not recopy the already committed, potentially long diagnostic history per step.
             // Vision source counts and knowledge blocks are immutable; sharing them is a fork.
-        )
+        ).also { it.adoptTemporaryVisionRollbackScratch(recycleFrom) }
+    }
+
+    private fun drainActiveBeamMapsInto(pool: ArrayList<MutableMap<String, MutableProjectile>>?) {
+        if (pool != null && activeBeamsBySource.isNotEmpty()) {
+            for (inner in activeBeamsBySource.values) {
+                inner.clear()
+                if (pool.size < MAX_POOLED_BEAM_MAPS) pool.add(inner)
+            }
+        }
+        activeBeamsBySource.clear()
     }
 
     /**
@@ -239,10 +305,11 @@ internal data class StepState(
      * next step's [fork] call (`ENG-P024-003` Top 3). Must ONLY be called after a step commits
      * and [canSafelyRecycle] returns `true`.
      */
-    fun prepareForRecycle() {
+    fun prepareForRecycle(beamMapPool: ArrayList<MutableMap<String, MutableProjectile>>? = null) {
         units.clear()
         projectiles.clear()
-        activeBeamsBySource.clear()
+        drainActiveBeamMapsInto(beamMapPool)
+        clearTemporaryVisionRollback()
         pendingEvents.clear()
         pendingProjectileEvents.clear()
         pendingSoundTriggers.clear()
@@ -287,292 +354,11 @@ internal data class StepState(
         spatialIndex.prepareForRecycle()
     }
 
-    fun validate(input: Scenario) {
-        val strict = strictCandidateValidation
-        if (temporaryVision.isNotEmpty()) {
-            val players = input.players
-            for (ti in 0 until temporaryVision.size) {
-                val tv = temporaryVision[ti]
-                var knownOwner = false
-                for (pi in 0 until players.size) {
-                    if (players[pi].playerId == tv.owner) {
-                        knownOwner = true
-                        break
-                    }
-                }
-                require(knownOwner && tv.position.x.isFinite() && tv.position.y.isFinite() &&
-                    tv.remaining.isFinite() && tv.remaining >= 0f)
-            }
-        }
-        Transport.validate(units)
-        val needsObjectIds = input.combatContract != null || projectiles.isNotEmpty()
-        val fastCap = if (needsObjectIds && nextObjectId in 1L..65536L) nextObjectId.toInt() else -1
-        val seenMark: IntArray?
-        val seenEpoch: Int
-        val objectIds: HashSet<Long>?
-        if (fastCap > 0) {
-            val scratch = objectIdValidateScratch.get()
-            seenMark = scratch.ensure(fastCap)
-            seenEpoch = scratch.nextEpoch()
-            objectIds = null
-        } else {
-            seenMark = null
-            seenEpoch = 0
-            objectIds = if (needsObjectIds) HashSet(((units.size + projectiles.size) * 4) / 3 + 2) else null
-        }
-        var previousKey: String? = null
-        var anyVisMeta = false
-        var lastDefTypeId: String? = null
-        var lastDefValue: com.rustedwarfare.reforge.core.content.UnitDefinition? = null
-        for (unit in units.values) {
-            if (!anyVisMeta && (unit.reclaimed || unit.nativeTransportPlacement)) anyVisMeta = true
-            UnitAttachments.validateCandidateUnit(this, unit)
-            val expectedDef = if (unit.typeId == lastDefTypeId) {
-                lastDefValue
-            } else {
-                input.unitDefinitions[unit.typeId].also {
-                    lastDefTypeId = unit.typeId
-                    lastDefValue = it
-                }
-            }
-            require(expectedDef === unit.definition) { "Unit definition must remain registered" }
-            require(unit.position.x.isFinite() && unit.position.y.isFinite() && unit.heading.isFinite() &&
-                unit.speed.isFinite() && unit.angularVelocity.isFinite() && unit.height.isFinite() &&
-                unit.health?.isFinite() != false) { "Unit candidate must remain finite" }
-            MechMotion.requireFiniteStateScalars(unit)
-            unit.definition.energy?.let { profile ->
-                require(unit.energy.isFinite() && unit.energy in 0f..profile.maximum) { "Weapon energy candidate must be bounded" }
-            }
-            require(unit.flightIdleTime in 0f..4f && unit.bomberApproach?.angle?.isFinite() != false) {
-                "Flight timers and approach must remain finite"
-            }
-            require(unit.sinkSpeed.isFinite() && unit.sinkSpeed >= 0f) { "Water-body sink state must remain finite" }
-            if (unit.submarineVerticalSpeed != 0f) {
-                val maxSubRate = SubmarineMotion.maxVerticalRate(unit.definition)
-                require(unit.submarineVerticalSpeed.isFinite() && unit.submarineVerticalSpeed in 0f..maxSubRate) {
-                    "Submarine vertical speed must remain finite and bounded"
-                }
-            }
-            val origin = unit.productionOrigin
-            val birthDefinition = origin?.let { input.unitDefinitions[it.factoryTypeId] }
-            val birthLimit = birthDefinition?.production?.exitProfile
-                .let { when (it) {
-                    com.rustedwarfare.reforge.core.content.FactoryExitProfile.CUSTOM_MECH,
-                    com.rustedwarfare.reforge.core.content.FactoryExitProfile.CUSTOM_NAUTILUS -> 45f
-                    com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_EXPERIMENTAL -> 120f
-                    com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_SEA -> 80f
-                    else -> 30f
-                } }
-            require(unit.birthRemaining.isFinite() && unit.birthRemaining in 0f..birthLimit) { "Invalid birth timer" }
-            unit.taskQueue.validateCandidate()
-            require(unit.repairScanElapsed.isFinite() && unit.repairScanElapsed >= 0f) { "Invalid repair scan timer" }
-            require(unit.nanoHeading?.isFinite() != false) { "Nano heading must stay finite" }
-            CustomUnitActions.validateCandidate(unit)
-            NuclearOrdnance.validate(unit)
-            unit.nav.requestAudit.validate()
-            require(previousKey?.let { it < unit.updateKey } != false) { "Unit update keys must remain strictly ordered" }
-            previousKey = unit.updateKey
-            if (input.combatContract != null) {
-                val id = checkNotNull(unit.objectId)
-                val unique = if (seenMark != null && id > 0L && id < fastCap.toLong()) {
-                    val idx = id.toInt()
-                    if (seenMark[idx] == seenEpoch) false else { seenMark[idx] = seenEpoch; true }
-                } else {
-                    checkNotNull(objectIds).add(id)
-                }
-                require(id > 0L && id < nextObjectId && unique) { "Invalid or duplicate unit object ID" }
-            }
-            origin?.let { birth ->
-                if (strict || unit.birthRemaining > 0f) {
-                    val producer = units[birth.producerId]
-                    val bornDefinition = input.unitDefinitions.getValue(birth.unitTypeId)
-                    val convertedProduct = CustomUnitActions.supports(bornDefinition) && CustomUnitActions.supports(unit.definition) &&
-                        bornDefinition.customActions?.actions?.any { it.targetTypeId == unit.typeId } == true
-                    val producerValid = producer == null || (
-                        producer.ownerPlayerId == unit.ownerPlayerId &&
-                            birthDefinition != null &&
-                            (producer.typeId == birthDefinition.id || birthDefinition.upgrades?.actions?.any {
-                                it.targetTypeId == producer.typeId
-                            } == true ||
-                                birthDefinition.customActions?.actions?.any {
-                                    it.targetTypeId == producer.typeId
-                                } == true ||
-                                producer.definition.customActions?.actions?.any {
-                                    it.targetTypeId == birthDefinition.id
-                                } == true ||
-                                com.rustedwarfare.reforge.core.content.NautilusRules.supports(birthDefinition) &&
-                                com.rustedwarfare.reforge.core.content.NautilusRules.supports(producer.definition))
-                        )
-                    val serial = parsePositiveLongAfterPrefix(unit.updateKey, "~produced/")
-                    require(
-                        producerValid &&
-                            birthDefinition?.production?.unitTypeIds?.contains(birth.unitTypeId) == true &&
-                            (unit.typeId == birth.unitTypeId || convertedProduct) &&
-                            hasValidProducedUnitId(unit.unitId, unit.ownerPlayerId) &&
-                            serial in 1L..lastBirthSerial,
-                    ) {
-                        "Invalid produced unit identity"
-                    }
-                } else {
-                    require(birthDefinition != null && birth.unitTypeId in input.unitDefinitions) {
-                        "Invalid produced unit identity"
-                    }
-                }
-            }
-            unit.scoutOrigin?.let { birth ->
-                if (strict) {
-                    val source = units[birth.sourceUnitId]
-                    require(
-                        com.rustedwarfare.reforge.core.content.ScoutBotRules.supportsPayload(unit.definition) &&
-                            (source == null || NautilusRules.supports(source.definition)) &&
-                            unit.productionOrigin == null &&
-                            birth.projectileId in 1L..<checkNotNull(unit.objectId) &&
-                            unit.unitId == "scout:${unit.ownerPlayerId}:${birth.projectileId}" &&
-                            unit.updateKey.startsWith("~produced/"),
-                    ) { "Invalid scout bot birth identity" }
-                } else {
-                    require(unit.productionOrigin == null && birth.projectileId >= 1L) {
-                        "Invalid scout bot birth identity"
-                    }
-                }
-            }
-            require(UnitAttachments.containsChild(units, unit, input.map)) {
-                "Unit movement hull must remain within the map"
-            }
-            unit.health?.let { require((it >= 0.0 || it == -1.0) && it <= checkNotNull(unit.definition.maximumHealth) &&
-                (!unit.deathPending || it == -1.0 && unit.carriedBy == null) &&
-                unit.alive == (it > 0.0 || unit.deathPending)) { "Invalid unit life state" } }
-            require(!unit.destroyedWithoutHealth || unit.health == null && unit.definition.maximumHealth == null &&
-                !unit.deathPending) { "Invalid destroyed unit without health" }
-            val namedSlots = unit.namedWeaponSlots
-            if (namedSlots != null) {
-                for (si in namedSlots.indices) {
-                    val state = namedSlots[si]
-                    require(
-                        state.turretHeading.isFinite() && state.angularVelocity.isFinite() &&
-                            state.cooldown.isFinite() && state.offset.x.isFinite() && state.offset.y.isFinite() &&
-                            state.idleBaseHeading.isFinite() && state.idleOffset.isFinite() && state.warmup.isFinite(),
-                    ) { "Weapon candidate must remain finite" }
-                    require(state.warmup >= 0.0) { "Warmup must remain nonnegative" }
-                    require(
-                        state.idleTimer.isFinite() && state.idleHold.isFinite() && state.idleHold >= 0f &&
-                            (state.idleDirection == -1 || state.idleDirection == 1),
-                    ) { "Invalid idle candidate" }
-                    require(
-                        state.patrolSearchTimer.isFinite() && state.patrolSearchTimer >= 0f &&
-                            state.patrolDispatchTimer.isFinite() && state.patrolDispatchTimer >= 0f,
-                    ) { "Invalid patrol combat timers" }
-                }
-            } else {
-                val state = unit.combat
-                if (state != null) {
-                    require(
-                        state.turretHeading.isFinite() && state.angularVelocity.isFinite() &&
-                            state.cooldown.isFinite() && state.offset.x.isFinite() && state.offset.y.isFinite() &&
-                            state.idleBaseHeading.isFinite() && state.idleOffset.isFinite() && state.warmup.isFinite(),
-                    ) { "Weapon candidate must remain finite" }
-                    require(state.warmup >= 0.0) { "Warmup must remain nonnegative" }
-                    require(
-                        state.idleTimer.isFinite() && state.idleHold.isFinite() && state.idleHold >= 0f &&
-                            (state.idleDirection == -1 || state.idleDirection == 1),
-                    ) { "Invalid idle candidate" }
-                    require(
-                        state.patrolSearchTimer.isFinite() && state.patrolSearchTimer >= 0f &&
-                            state.patrolDispatchTimer.isFinite() && state.patrolDispatchTimer >= 0f,
-                    ) { "Invalid patrol combat timers" }
-                }
-            }
-            if (unit.combat != null) require(OrdinaryWeapon.hasFiniteGeometry(unit)) { "Weapon geometry must remain finite" }
-            unit.pointDefense?.let { state ->
-                require(state.energy.isFinite() && state.energy in 0f..1f) { "Defense energy candidate must remain finite and bounded" }
-                val muzzle = PointDefense.muzzle(unit)
-                require(muzzle.x.isFinite() && muzzle.y.isFinite()) { "Defense muzzle must remain finite" }
-            }
-        }
-        var prevProjectileId = 0L
-        var actualInFlightNukes = 0
-        for (pi in 0 until projectiles.size) {
-            val projectile = projectiles[pi]
-            require(
-                projectile.position.x.isFinite() && projectile.position.y.isFinite() &&
-                    projectile.height.isFinite() && projectile.heading.isFinite() &&
-                    projectile.remainingLife.isFinite() && projectile.speed.isFinite() &&
-                    projectile.speed >= 0.0 &&
-                    projectile.age.isFinite() && projectile.age >= 0f && projectile.deflectionHealth.isFinite() &&
-                    projectile.verticalSpeed.isFinite() && projectile.groundDistanceSquared?.isFinite() != false &&
-                    projectile.ballisticRawAz.isFinite() && !(projectile.ballistic != null && projectile.missile != null) &&
-                    projectile.interception?.let { course ->
-                        course.targetId in 1L..<projectile.objectId && course.height.isFinite() &&
-                            course.position.x.isFinite() && course.position.y.isFinite() &&
-                            course.launchTarget.x.isFinite() && course.launchTarget.y.isFinite()
-                    } != false &&
-                    projectile.ground?.let { it.x.isFinite() && it.y.isFinite() && it.height.isFinite() } != false &&
-                    projectile.scoutPayload?.let {
-                        it.target.x.isFinite() && it.target.y.isFinite() &&
-                            it.stage.guided && projectile.ballistic != null && projectile.nonDeflectable &&
-                            projectile.remainingLife > 0.0 && projectile.remainingLife <= it.stage.life
-                    } != false &&
-                    (projectile.missile == null || projectile.speed.toFloat().let { it.isFinite() && it >= 0f } && projectile.missileRawAz.isFinite()),
-            ) {
-                "Projectile candidate must remain finite"
-            }
-            val pId = projectile.objectId
-            require(pId > prevProjectileId) { "Projectile object IDs must remain strictly ascending" }
-            prevProjectileId = pId
-            if (projectile.alive && projectile.nuclearTarget != null && ProjectileInterception.isInFlight(projectile)) {
-                actualInFlightNukes++
-            }
-            val pUnique = if (seenMark != null && pId > 0L && pId < fastCap.toLong()) {
-                val idx = pId.toInt()
-                if (seenMark[idx] == seenEpoch) false else { seenMark[idx] = seenEpoch; true }
-            } else {
-                checkNotNull(objectIds).add(pId)
-            }
-            require(pId > 0L && pId < nextObjectId && pUnique) {
-                "Invalid or duplicate projectile object ID"
-            }
-        }
-        require(actualInFlightNukes == inFlightNuclearCount) {
-            "In-flight nuclear count mismatch: tracked=$inFlightNuclearCount actual=$actualInFlightNukes"
-        }
-        productionLedger?.validateCandidate(strict = strict)
-        if (strict) {
-            productionLedger?.validateUpgrades(units)
-            missileTargets?.validate(units)
-        }
-        if (strict || strictSpatialIndexValidation) {
-            spatialIndex.validate(units)
-        }
-        // Ended/event-only objects also enter the public window; removing them from the active
-        // container must not let an invalid numeric candidate bypass the S4 publication gate.
-        for (ei in 0 until pendingProjectileEvents.size) {
-            val event = pendingProjectileEvents[ei]
-            val projectile = event.projectile
-            require(
-                projectile.position.x.isFinite() && projectile.position.y.isFinite() &&
-                    projectile.height.isFinite() && projectile.heading.isFinite() &&
-                    projectile.remainingLife.isFinite() && event.damage?.isFinite() != false &&
-                    projectile.age.isFinite() && projectile.age >= 0f && projectile.deflectionHealth.isFinite() &&
-                    projectile.ground?.let {
-                        it.targetPosition.x.isFinite() && it.targetPosition.y.isFinite() &&
-                            it.targetHeight.isFinite() && it.verticalSpeed.isFinite() && it.distanceSquared?.isFinite() != false
-                    } != false &&
-                    projectile.missile?.let { it.speed.isFinite() && it.speed >= 0f && it.rawAz.isFinite() } != false,
-            ) {
-                "Projectile event candidate must remain finite"
-            }
-        }
-        for (sound in pendingSoundTriggers) require(sound.position.x.isFinite() && sound.position.y.isFinite() &&
-            sound.volume.isFinite() && sound.volume > 0f && sound.volume <= 1f && sound.eventId.isNotBlank()) {
-            "Sound trigger candidate must remain finite and bounded"
-        }
-        blueprintPool.validate(input)
-        destroyedBuildingLog.validate(input)
-        fogBuildingGhosts.validate(input)
-        hasVisibilityMetadataUnits = anyVisMeta
-    }
+    fun validate(input: Scenario) = CandidateStepValidation.validate(this, input)
 
     companion object {
+        private const val MAX_POOLED_BEAM_MAPS = 64
+
         @Volatile
         internal var strictCandidateValidation: Boolean =
             java.lang.Boolean.getBoolean("reforge.validate.strict")
@@ -629,12 +415,14 @@ internal class CandidateSteps {
         private set
     private var recycledState: StepState? = null
     private var reusableTranslations: UnitContact.Translations? = null
+    private val beamMapPool = ArrayList<MutableMap<String, MutableProjectile>>(8)
 
     fun reset() {
         current = StepState()
         recycledState = null
         reusableTranslations?.clearForRecycle()
         reusableTranslations = null
+        beamMapPool.clear()
     }
 
     /** Installs a freshly constructed fog-scrubbed [StepState] on an independent search clone. */
@@ -643,6 +431,7 @@ internal class CandidateSteps {
         recycledState = null
         reusableTranslations?.clearForRecycle()
         reusableTranslations = null
+        beamMapPool.clear()
     }
 
     fun advance(input: Scenario, step: Step, actions: List<Action>,
@@ -661,7 +450,7 @@ internal class CandidateSteps {
         val recycle = recycledState
         recycledState = null
         val forkStart = if (profiler != null) System.nanoTime() else 0L
-        val forkedState = previous.state.fork(planningRollback, recycleFrom = recycle)
+        val forkedState = previous.state.fork(planningRollback, recycleFrom = recycle, beamMapPool = beamMapPool)
         if (profiler != null) profiler.addNanos(SimHotspotStage.SIM_FORK_COMMIT, System.nanoTime() - forkStart)
         val pooledTranslations = reusableTranslations
         reusableTranslations = null
@@ -671,10 +460,11 @@ internal class CandidateSteps {
             update(candidate)
             val observation = candidate.publish(input, actions, observe, materializeObservation, worldId, profiler)
             val commitStart = if (profiler != null) System.nanoTime() else 0L
+            candidate.state.clearTemporaryVisionRollback()
             candidate.releasePreviousKnowledge(previous.state)
             planningRollback.commit()
             if (previous.state.canSafelyRecycle()) {
-                previous.state.prepareForRecycle()
+                previous.state.prepareForRecycle(beamMapPool)
                 recycledState = previous.state
             }
             candidate.translations.clearForRecycle()
@@ -857,32 +647,8 @@ internal class CandidateStep(
         if (knowledge != null) previous.knowledgeStores?.values?.forEach { it.close() }
     }
 
-    fun abort() { knowledge?.stores?.values?.forEach { it.close() } }
-}
-
-private class ObjectIdValidateScratch {
-    private var marks: IntArray = IntArray(256)
-    private var epoch: Int = 0
-
-    fun ensure(size: Int): IntArray {
-        if (marks.size < size) {
-            var cap = marks.size
-            while (cap < size) cap = cap shl 1
-            marks = IntArray(cap)
-            epoch = 0
-        }
-        return marks
-    }
-
-    fun nextEpoch(): Int {
-        epoch++
-        if (epoch == Int.MAX_VALUE) {
-            marks.fill(0)
-            epoch = 1
-        }
-        return epoch
+    fun abort() {
+        state.restoreTemporaryVisionRollback()
+        knowledge?.stores?.values?.forEach { it.close() }
     }
 }
-
-private val objectIdValidateScratch: ThreadLocal<ObjectIdValidateScratch> =
-    ThreadLocal.withInitial { ObjectIdValidateScratch() }

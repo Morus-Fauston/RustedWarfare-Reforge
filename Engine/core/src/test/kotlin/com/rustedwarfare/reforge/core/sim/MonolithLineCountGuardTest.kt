@@ -53,7 +53,10 @@ class MonolithLineCountGuardTest {
         val repoRoot = resolveRepoRoot()
         val guardedRoots = listOf(
             "Engine/core/src/main/kotlin",
+            "Engine/client/src/main/kotlin",
             "Engine/research/src/main/kotlin",
+            "Engine/pc/src/main/kotlin",
+            "Engine/android/src/main/kotlin",
             "SimulationTest/src/main/kotlin",
         )
         val offenders = mutableListOf<String>()
@@ -85,8 +88,19 @@ class MonolithLineCountGuardTest {
     @Test
     fun baseline_core_xml_remains_physically_absent() {
         val repoRoot = resolveRepoRoot()
-        val baselineCore = repoRoot.resolve("Engine/config/detekt/baseline-core.xml")
-        assertFalse(Files.exists(baselineCore), "Engine/config/detekt/baseline-core.xml must stay physically deleted")
+        val detektDir = repoRoot.resolve("Engine/config/detekt")
+        assertTrue(Files.isDirectory(detektDir), "Missing Engine/config/detekt directory")
+        val baselines = Files.list(detektDir).use { stream ->
+            stream
+                .filter { Files.isRegularFile(it) && it.fileName.toString().startsWith("baseline-") && it.fileName.toString().endsWith(".xml") }
+                .map { it.fileName.toString() }
+                .sorted()
+                .toList()
+        }
+        assertTrue(
+            baselines.isEmpty(),
+            "All detekt baseline-*.xml files must stay physically deleted; found: ${baselines.joinToString(", ")}",
+        )
     }
 
     @Test

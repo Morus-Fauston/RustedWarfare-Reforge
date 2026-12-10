@@ -178,8 +178,9 @@ internal class SlenderParallelBerthPlan private constructor(
             return primary to slot.headingDeg
         }
         // Try nudging laterally inward or stepping back along approach vector if a shore/wall clips a berth
-        for (along in doubleArrayOf(slot.rankOffset, slot.rankOffset - slot.rankStep * 0.45, slot.rankOffset - slot.rankStep, slot.rankOffset + slot.rankStep * 0.45)) {
-            for (latScale in doubleArrayOf(1.0, 0.75, 0.5, 0.0, -0.5, -1.0)) {
+        for (factor in BERTH_RANK_FACTORS) {
+            val along = slot.rankOffset + slot.rankStep * factor
+            for (latScale in BERTH_LAT_SCALES) {
                 val cand = candidateAt(slot.lateralOffset * latScale, along)
                 if (UnitContact.poseFits(shape, cand, slot.headingDeg, hullGrid)) {
                     return cand to slot.headingDeg
@@ -192,6 +193,8 @@ internal class SlenderParallelBerthPlan private constructor(
     companion object {
         private const val SLENDER_ASPECT_THRESHOLD = 2.4
         private val EN_ROUTE_LANE_SCALES = doubleArrayOf(1.0, 0.65, 0.4)
+        private val BERTH_RANK_FACTORS = doubleArrayOf(0.0, -0.45, -1.0, 0.45)
+        private val BERTH_LAT_SCALES = doubleArrayOf(1.0, 0.75, 0.5, 0.0, -0.5, -1.0)
 
         internal fun isEligibleSlenderMember(unit: MutableUnit): Boolean {
             val s = unit.definition.movementCollision

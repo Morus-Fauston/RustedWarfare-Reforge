@@ -63,6 +63,15 @@ class SandboxGraphics private constructor(
     private val batchByOwnerScratch = LinkedHashMap<Int, ArrayList<UnitSceneProjector.ProjectedUnit>>(8)
     private val batchDeadScratch = ArrayList<UnitSceneProjector.ProjectedUnit>(16)
     private val batchOverlayScratch = ArrayList<UnitSceneProjector.ProjectedUnit>(4)
+    private val fogGhostLayersScratch = ArrayList<BuildingGhostProjection.ProjectedGhostLayer>(8)
+    private val fogGhostSizeScratch = IntArray(2)
+    private var fogGhostActiveTypeId: String = ""
+    private val fogGhostSizeLookup = BuildingGhostProjection.GhostRegionSizeLookup { slot, weaponName, outSize ->
+        val region = resolveGhostLayerRegion(fogGhostActiveTypeId, slot, weaponName) ?: return@GhostRegionSizeLookup false
+        outSize[0] = region.regionWidth
+        outSize[1] = region.regionHeight
+        true
+    }
 
     val unitAtlasPageCount: Int get() = atlases.unitAtlasPageCount
     val iconAtlasPageCount: Int get() = atlases.iconAtlasPageCount
@@ -207,11 +216,17 @@ class SandboxGraphics private constructor(
                 val def = resources.units[ghost.typeId] ?: continue
                 val pad = kotlin.math.max(96.0, def.displayRadius * 4.0)
                 if (!ctx.viewportBounds.containsPoint(ghost.position.x, ghost.position.y, pad)) continue
-                val layers = BuildingGhostProjection.projectLayers(def, ghost.position, projection) { slot, weaponName ->
-                    resolveGhostLayerRegion(ghost.typeId, slot, weaponName)?.let { it.regionWidth to it.regionHeight }
-                }
-                for (li in 0 until layers.size) {
-                    val layer = layers[li]
+                fogGhostActiveTypeId = ghost.typeId
+                BuildingGhostProjection.projectLayersInto(
+                    definition = def,
+                    worldPos = ghost.position,
+                    projection = projection,
+                    out = fogGhostLayersScratch,
+                    sizeScratch = fogGhostSizeScratch,
+                    regionPixelSize = fogGhostSizeLookup,
+                )
+                for (li in 0 until fogGhostLayersScratch.size) {
+                    val layer = fogGhostLayersScratch[li]
                     val region = resolveGhostLayerRegion(ghost.typeId, layer.slot, layer.weaponName) ?: continue
                     val w = layer.drawWidth
                     val h = layer.drawHeight
@@ -230,6 +245,8 @@ class SandboxGraphics private constructor(
                 }
             }
         } finally {
+            fogGhostLayersScratch.clear()
+            fogGhostActiveTypeId = ""
             if (shader != null && batch.shader === shader) {
                 batch.shader = null
             }
