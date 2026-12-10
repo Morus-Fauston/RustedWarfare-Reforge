@@ -493,7 +493,8 @@ def default_build_workers(explicit_workers=None, *, cloud=None, cpu_count=None, 
         memory_gib, cloud=is_cloud, intensity=intensity,
         avail_memory_gib=avail_memory_gib, on_battery=on_battery, power_saver=power_saver,
     )
-    return min(limits['maxBuildWorkers'], max(1, cores // 2))
+    cpu_cap = max(1, cores) if is_cloud else max(1, cores // 2)
+    return min(limits['maxBuildWorkers'], cpu_cap)
 
 
 def test_concurrency(tests, forks=None, workers=None, *, cloud=None, cpu_count=None, memory_gib=None,
