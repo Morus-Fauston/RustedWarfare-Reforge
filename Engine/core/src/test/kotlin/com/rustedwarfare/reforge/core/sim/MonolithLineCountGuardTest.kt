@@ -13,6 +13,7 @@ import kotlin.test.assertTrue
  */
 class MonolithLineCountGuardTest {
     private val maxPhysicalLines = 1000
+    private val maxSplitCoreSimLines = 950
 
     private fun resolveRepoRoot(): Path {
         return generateSequence(Path.of("").toAbsolutePath()) { it.parent }
@@ -43,6 +44,41 @@ class MonolithLineCountGuardTest {
             assertTrue(
                 lineCount <= maxPhysicalLines,
                 "$rel has $lineCount physical lines (limit <= $maxPhysicalLines)",
+            )
+        }
+    }
+
+    @Test
+    fun split_core_sim_runtime_modules_stay_within_950_physical_lines() {
+        val repoRoot = resolveRepoRoot()
+        val guardedCoreSimPaths = listOf(
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/SimulationContext.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/SimulationStepRunner.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/SimulationUnitStepAdvance.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/SimulationFogAndSandboxBridge.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MovementPlanningCoordinator.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/AuthorizedTerrainCacheCoordinator.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/TacticalRouteAndConnectionRepair.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/TacticalTaskDriver.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/GuardAndUnloadTaskDriver.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/TacticalEngagementReachability.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MatchRuleEngine.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/FogVisionAndBuildingKnowledgeCommitter.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MutableRuntimeState.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MutableUnitComponentsAndProjectiles.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/WorldObservationBuilder.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/AiSeatDirectObserver.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/BlueprintWorkScheduler.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/BlueprintTouchdownYielder.kt",
+            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/FogBuildingGhostMemory.kt",
+        )
+        for (rel in guardedCoreSimPaths) {
+            val file = repoRoot.resolve(rel)
+            assertTrue(Files.isRegularFile(file), "Expected split core.sim file to exist: $rel")
+            val lineCount = Files.readAllLines(file).size
+            assertTrue(
+                lineCount <= maxSplitCoreSimLines,
+                "$rel has $lineCount physical lines (limit <= $maxSplitCoreSimLines)",
             )
         }
     }

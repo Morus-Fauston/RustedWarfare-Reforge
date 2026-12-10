@@ -1,20 +1,10 @@
 package com.rustedwarfare.reforge.core.sim
 
 import com.rustedwarfare.reforge.core.content.FactoryExitProfile
-import com.rustedwarfare.reforge.core.content.MapDefinition
-import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.UnitDefinition
-import com.rustedwarfare.reforge.core.knowledge.AutomaticVision
-import com.rustedwarfare.reforge.core.knowledge.PlayerTerrainKnowledge
-import com.rustedwarfare.reforge.core.knowledge.QuantizedVisionSource
-import com.rustedwarfare.reforge.core.knowledge.VisionGeometry
 import com.rustedwarfare.reforge.core.knowledge.VisionSnapshot
-import com.rustedwarfare.reforge.core.knowledge.VisibleTerrainCell
 import com.rustedwarfare.reforge.core.navigation.PathSearchReason
 import com.rustedwarfare.reforge.core.navigation.TacticalRouteResolution
-import com.rustedwarfare.reforge.core.navigation.UnitLocomotion
-import com.rustedwarfare.reforge.core.navigation.movementBlocked
-import java.util.Collections
 
 internal class MutablePlayerMatchStats(
     val playerId: String,
@@ -106,532 +96,43 @@ internal class MatchRuntimeState(
  * Owned by the Phase VIII pt2 main track (`ENG-P018-003..004`).
  */
 internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
-    private var cachedBuildingTruthForMasks: BuildingTerrain? = null
-    private class CachedUnitVision(
-        val sourceKey: String,
-        var owner: String,
-        var xBits: Long,
-        var yBits: Long,
-        var radius: Int,
-        var geometry: VisionGeometry,
-        var quantized: QuantizedVisionSource?,
-    )
-
-    private var cachedBuildingKnowledgeMap: Map<String, BuildingKnowledge>? = null
-    private var cachedBuildingVisibilityMasks: LongArray? = null
-    private var cachedBuildingMaskWordsPerPlayer: Int = 0
-    private var cachedStaticGroundMap: MapDefinition? = null
-    private var cachedStaticGroundGids: IntArray? = null
-    private var cachedRouteTypesDefsRef: Map<String, UnitDefinition>? = null
-    private var cachedNonLandNonAirRouteTypes: List<MovementType>? = null
+    private val visionCommitter = FogVisionAndBuildingKnowledgeCommitter(stepRuntime)
     private var buildingTerrainSyncedStep: Long = Long.MIN_VALUE
     private var buildingTerrainSyncedState: StepState? = null
     private var buildingTerrainSyncedEvents: Int = -1
     private var buildingTerrainSyncedUnitCount: Int = -1
     private var buildingTerrainSyncedRef: BuildingTerrain? = null
-    private val unitVisionCache = HashMap<String, CachedUnitVision>()
-    private var buildingMaskScratch: LongArray = LongArray(0)
-    private var buildingChangedSeatsScratch: BooleanArray = BooleanArray(0)
     private val survivingPlayersScratch = HashSet<String>(16)
     private val newlyEliminatedScratch = ArrayList<Pair<MutablePlayerMatchStats, MatchEliminationReason>>(4)
     private val activeTeamsScratch = LinkedHashSet<String>(8)
-    private val fogGhostAdvanceScratch = FogGhostAdvanceScratch()
-    internal var buildingSeatRebuildsCountForTest: Long = 0L
-        private set
+    internal val buildingSeatRebuildsCountForTest: Long
+        get() = visionCommitter.buildingSeatRebuildsCountForTest
 
     fun resetCaches() {
-        cachedBuildingTruthForMasks = null
-        cachedBuildingKnowledgeMap = null
-        cachedBuildingVisibilityMasks = null
-        cachedBuildingMaskWordsPerPlayer = 0
-        cachedStaticGroundMap = null
-        cachedStaticGroundGids = null
-        cachedRouteTypesDefsRef = null
-        cachedNonLandNonAirRouteTypes = null
+        visionCommitter.resetCaches()
         buildingTerrainSyncedStep = Long.MIN_VALUE
         buildingTerrainSyncedState = null
         buildingTerrainSyncedEvents = -1
         buildingTerrainSyncedUnitCount = -1
         buildingTerrainSyncedRef = null
-        unitVisionCache.clear()
-        fogGhostAdvanceScratch.reset()
-        buildingSeatRebuildsCountForTest = 0L
     }
 
-    fun updateBuildingCachesAfterCommit(committed: BuildingCommit?) {
-        committed ?: return
-        if (committed.visibilityMasks != null) {
-            cachedBuildingTruthForMasks = committed.truth
-            cachedBuildingKnowledgeMap = committed.owners
-            cachedBuildingVisibilityMasks = committed.visibilityMasks
-            cachedBuildingMaskWordsPerPlayer = committed.maskWordsPerPlayer
-        } else if (committed.truth !== cachedBuildingTruthForMasks || committed.owners !== cachedBuildingKnowledgeMap) {
-            cachedBuildingTruthForMasks = null
-            cachedBuildingKnowledgeMap = null
-            cachedBuildingVisibilityMasks = null
-            cachedBuildingMaskWordsPerPlayer = 0
-        }
-    }
+    fun updateBuildingCachesAfterCommit(committed: BuildingCommit?) =
+        visionCommitter.updateBuildingCachesAfterCommit(committed)
 
-    fun prepareBuildings(views: Map<String, VisionSnapshot>?): BuildingCommit? {
-        val old = stepRuntime.currentStepState.buildingTerrain ?: return null
-        val input = checkNotNull(stepRuntime.currentScenario)
-        val truth = BuildingTerrain.fromLive(input.map, stepRuntime.currentStepState.units.values, old)
-        val liveEntries = truth.liveEntries
-        if (truth === old && liveEntries.isEmpty() && stepRuntime.currentStepState.buildingKnowledge.size == input.players.size) {
-            var allEmpty = true
-            for (player in input.players) {
-                val prev = stepRuntime.currentStepState.buildingKnowledge[player.playerId]
-                if (prev == null || prev.cells.isNotEmpty()) {
-                    allEmpty = false
-                    break
-                }
-            }
-            if (allEmpty) {
-                return BuildingCommit(truth, stepRuntime.currentStepState.buildingKnowledge, emptyMap())
-            }
-        }
-        val playerCount = input.players.size
-        val wordsPerPlayer = (liveEntries.size + 63) ushr 6
-        var selectiveReuse = false
-        if (truth === old && stepRuntime.currentStepState.buildingKnowledge.size == playerCount) {
-            if (views == null && cachedBuildingTruthForMasks === truth && cachedBuildingKnowledgeMap === stepRuntime.currentStepState.buildingKnowledge) {
-                return BuildingCommit(truth, stepRuntime.currentStepState.buildingKnowledge, emptyMap())
-            }
-            val prevMasks = cachedBuildingVisibilityMasks
-            if (wordsPerPlayer > 0 && cachedBuildingTruthForMasks === truth &&
-                cachedBuildingKnowledgeMap === stepRuntime.currentStepState.buildingKnowledge &&
-                cachedBuildingMaskWordsPerPlayer == wordsPerPlayer &&
-                prevMasks != null && prevMasks.size == playerCount * wordsPerPlayer
-            ) {
-                val totalWords = playerCount * wordsPerPlayer
-                if (buildingMaskScratch.size < totalWords) buildingMaskScratch = LongArray(totalWords)
-                if (buildingChangedSeatsScratch.size < playerCount) buildingChangedSeatsScratch = BooleanArray(playerCount)
-                var anyChanged = false
-                for (pi in 0 until playerCount) {
-                    val view = views?.getValue(input.players[pi].playerId)
-                    val baseWord = pi * wordsPerPlayer
-                    var seatChanged = false
-                    for (wordIdx in 0 until wordsPerPlayer) {
-                        val entryStart = wordIdx shl 6
-                        val entryEnd = minOf(liveEntries.size, entryStart + 64)
-                        var curWord = 0L
-                        for (i in entryStart until entryEnd) {
-                            val entry = liveEntries[i]
-                            if (view == null || view.contains(entry.anchorCol, entry.anchorRow)) {
-                                curWord = curWord or (1L shl (i - entryStart))
-                            }
-                        }
-                        buildingMaskScratch[baseWord + wordIdx] = curWord
-                        if (curWord != prevMasks[baseWord + wordIdx]) {
-                            seatChanged = true
-                        }
-                    }
-                    buildingChangedSeatsScratch[pi] = seatChanged
-                    if (seatChanged) anyChanged = true
-                }
-                if (!anyChanged) {
-                    return BuildingCommit(truth, stepRuntime.currentStepState.buildingKnowledge, emptyMap())
-                }
-                selectiveReuse = true
-            }
-        }
-        val owners = linkedMapOf<String, BuildingKnowledge>()
-        val discoveries = linkedMapOf<String, Map<Pair<Int, Int>, Long>>()
-        var changedPlayers: MutableSet<String>? = null
-        val nextMasks = if (wordsPerPlayer > 0) {
-            if (selectiveReuse) buildingMaskScratch.copyOf(playerCount * wordsPerPlayer)
-            else LongArray(playerCount * wordsPerPlayer)
-        } else null
-        for (pi in 0 until playerCount) {
-            val player = input.players[pi]
-            val previous = stepRuntime.currentStepState.buildingKnowledge[player.playerId]
-            if (selectiveReuse && !buildingChangedSeatsScratch[pi] && previous != null) {
-                owners[player.playerId] = previous
-                continue
-            }
-            buildingSeatRebuildsCountForTest++
-            val view = views?.getValue(player.playerId)
-            val authorized = LinkedHashSet<Pair<Int, Int>>(liveEntries.size * 9 + 4)
-            val baseWord = pi * wordsPerPlayer
-            if (selectiveReuse && nextMasks != null) {
-                for (wordIdx in 0 until wordsPerPlayer) {
-                    var bits = nextMasks[baseWord + wordIdx]
-                    val entryStart = wordIdx shl 6
-                    while (bits != 0L) {
-                        val tz = java.lang.Long.numberOfTrailingZeros(bits)
-                        authorized.addAll(liveEntries[entryStart + tz].footprint)
-                        bits = bits and (bits - 1L)
-                    }
-                }
-            } else {
-                for (i in liveEntries.indices) {
-                    val entry = liveEntries[i]
-                    if (view == null || view.contains(entry.anchorCol, entry.anchorRow)) {
-                        authorized.addAll(entry.footprint)
-                        if (nextMasks != null) {
-                            val wordIdx = baseWord + (i ushr 6)
-                            nextMasks[wordIdx] = nextMasks[wordIdx] or (1L shl (i and 63))
-                        }
-                    }
-                }
-            }
-            val next = BuildingKnowledge.projected(previous, authorized)
-            owners[player.playerId] = next
-            if (next !== previous) {
-                val changed = changedPlayers ?: LinkedHashSet<String>(4).also { changedPlayers = it }
-                changed.add(player.playerId)
-                val prevCells = previous?.cells ?: emptySet()
-                val added = next.cells - prevCells
-                if (added.isNotEmpty()) {
-                    discoveries[player.playerId] = Collections.unmodifiableMap(added.associateWith { next.revision })
-                }
-            }
-        }
-        val frozenOwners = Collections.unmodifiableMap(owners)
-        val frozenChanged = changedPlayers?.let { Collections.unmodifiableSet(it) } ?: emptySet()
-        return BuildingCommit(truth, frozenOwners, Collections.unmodifiableMap(discoveries), nextMasks, wordsPerPlayer, frozenChanged)
-    }
+    fun prepareBuildings(views: Map<String, VisionSnapshot>?): BuildingCommit? =
+        visionCommitter.prepareBuildings(views)
 
-    fun commitBuildings(next: BuildingCommit) {
-        stepRuntime.currentStepState.buildingTerrain = next.truth
-        stepRuntime.currentStepState.buildingKnowledge = next.owners
-        stepRuntime.currentStepState.pendingBuildingDiscoveries = next.discoveries
-        updateBuildingCachesAfterCommit(next)
-    }
+    fun commitBuildings(next: BuildingCommit) = visionCommitter.commitBuildings(next)
 
-    fun prepareAutomaticKnowledge(): AutomaticKnowledgeCommit? {
-        val input = checkNotNull(stepRuntime.currentScenario)
-        if (input.automaticVision == null) return null
-        val rules = checkNotNull(stepRuntime.knowledgeRules)
-        val oldStores = checkNotNull(stepRuntime.currentStepState.knowledgeStores)
-        val prevSnapshots = stepRuntime.currentStepState.automaticVisionSnapshots
-        val state = stepRuntime.currentStepState
-        val prevVisionState = state.automaticVisionState
-        val geometry = VisionGeometry(
-            worldId = stepRuntime.world.id,
-            width = input.map.widthTiles,
-            height = input.map.heightTiles,
-            tileWidth = input.map.tileWidth,
-            tileHeight = input.map.tileHeight,
-        )
-        if (unitVisionCache.size > stepRuntime.currentStepState.units.size * 2 + 64) {
-            unitVisionCache.keys.retainAll(stepRuntime.currentStepState.units.keys)
-        }
-        // Zero-allocation unchanged-vision fast path (`ENG-P026-005`): when no temporary vision is active
-        // and every live unit's quantized vision source matches `prevVisionState.sourcesById` verbatim,
-        // bypass ArrayList/HashMap allocations and `AutomaticVision.projectPreQuantized` completely.
-        val prevById = prevVisionState?.sourcesById
-        if (prevSnapshots != null && prevById != null && state.temporaryVision.isEmpty() &&
-            prevVisionState.geometry == geometry &&
-            prevVisionState.players == input.players &&
-            prevVisionState.sharing == rules.shareAlliedVision
-        ) {
-            var matchedOldCount = 0
-            var anyDiff = false
-            for (unit in stepRuntime.currentStepState.units.values) {
-                if (!unit.alive || unit.carriedBy != null) continue
-                val radius = effectiveFogSightRange(unit)
-                if (radius <= 0) continue
-                val xBits = unit.position.x.toRawBits()
-                val yBits = unit.position.y.toRawBits()
-                val cached = unitVisionCache[unit.unitId]
-                val entry: CachedUnitVision
-                val qs = if (cached != null &&
-                    cached.geometry == geometry &&
-                    cached.xBits == xBits &&
-                    cached.yBits == yBits &&
-                    cached.radius == radius &&
-                    cached.owner == unit.ownerPlayerId
-                ) {
-                    entry = cached
-                    cached.quantized
-                } else {
-                    val computed = QuantizedVisionSource.fromCoordinates(
-                        owner = unit.ownerPlayerId,
-                        worldX = unit.position.x,
-                        worldY = unit.position.y,
-                        radiusTiles = radius,
-                        geometry = geometry,
-                    )
-                    if (cached != null) {
-                        cached.owner = unit.ownerPlayerId
-                        cached.xBits = xBits
-                        cached.yBits = yBits
-                        cached.radius = radius
-                        cached.geometry = geometry
-                        cached.quantized = computed
-                        entry = cached
-                    } else {
-                        entry = CachedUnitVision(
-                            sourceKey = "u:${unit.unitId}",
-                            owner = unit.ownerPlayerId,
-                            xBits = xBits,
-                            yBits = yBits,
-                            radius = radius,
-                            geometry = geometry,
-                            quantized = computed,
-                        )
-                        unitVisionCache[unit.unitId] = entry
-                    }
-                    computed
-                }
-                if (qs != null) {
-                    val oldQs = prevById[entry.sourceKey]
-                    if (oldQs == null || (oldQs !== qs && oldQs != qs)) {
-                        anyDiff = true
-                        break
-                    }
-                    matchedOldCount++
-                }
-            }
-            if (!anyDiff && matchedOldCount == prevById.size) {
-                val nextStores = LinkedHashMap<String, PlayerTerrainKnowledge>(input.players.size * 2)
-                try {
-                    for (pi in 0 until input.players.size) {
-                        val id = input.players[pi].playerId
-                        nextStores[id] = oldStores.getValue(id).forkUnchanged(stepRuntime.world).store
-                    }
-                    val nextGhosts = FogBuildingGhostMemory.advance(
-                        previous = state.fogBuildingGhosts,
-                        rules = rules,
-                        input = input,
-                        units = state.units,
-                        views = prevSnapshots,
-                        scratch = fogGhostAdvanceScratch,
-                    )
-                    return AutomaticKnowledgeCommit(nextStores, prevSnapshots, emptyMap(), prevVisionState, fogBuildingGhosts = nextGhosts)
-                } catch (failure: Exception) {
-                    nextStores.values.forEach { it.close() }
-                    throw failure
-                }
-            }
-        }
-        val expectedCount = stepRuntime.currentStepState.units.size + state.temporaryVision.size
-        val quantized = ArrayList<QuantizedVisionSource>(expectedCount)
-        val sourcesById = HashMap<String, QuantizedVisionSource>((expectedCount * 4) / 3 + 4)
-        for (unit in stepRuntime.currentStepState.units.values) {
-            if (!unit.alive || unit.carriedBy != null) continue
-            val radius = effectiveFogSightRange(unit)
-            if (radius <= 0) continue
-            val xBits = unit.position.x.toRawBits()
-            val yBits = unit.position.y.toRawBits()
-            val cached = unitVisionCache[unit.unitId]
-            val entry: CachedUnitVision
-            val qs = if (cached != null &&
-                cached.geometry == geometry &&
-                cached.xBits == xBits &&
-                cached.yBits == yBits &&
-                cached.radius == radius &&
-                cached.owner == unit.ownerPlayerId
-            ) {
-                entry = cached
-                cached.quantized
-            } else {
-                val computed = QuantizedVisionSource.fromCoordinates(
-                    owner = unit.ownerPlayerId,
-                    worldX = unit.position.x,
-                    worldY = unit.position.y,
-                    radiusTiles = radius,
-                    geometry = geometry,
-                )
-                if (cached != null) {
-                    cached.owner = unit.ownerPlayerId
-                    cached.xBits = xBits
-                    cached.yBits = yBits
-                    cached.radius = radius
-                    cached.geometry = geometry
-                    cached.quantized = computed
-                    entry = cached
-                } else {
-                    entry = CachedUnitVision(
-                        sourceKey = "u:${unit.unitId}",
-                        owner = unit.ownerPlayerId,
-                        xBits = xBits,
-                        yBits = yBits,
-                        radius = radius,
-                        geometry = geometry,
-                        quantized = computed,
-                    )
-                    unitVisionCache[unit.unitId] = entry
-                }
-                computed
-            }
-            if (qs != null) {
-                quantized.add(qs)
-                sourcesById[entry.sourceKey] = qs
-            }
-        }
-        val tempVision = state.temporaryVision
-        for (ti in 0 until tempVision.size) {
-            val temp = tempVision[ti]
-            val qs = QuantizedVisionSource.fromCoordinates(temp.owner, temp.position.x, temp.position.y, 15, geometry)
-            if (qs != null) {
-                quantized.add(qs)
-                sourcesById["t:$ti"] = qs
-            }
-        }
-        val vision = AutomaticVision.projectPreQuantized(
-            previous = prevVisionState,
-            geometry = geometry,
-            epoch = 0L,
-            players = input.players,
-            quantized = quantized,
-            sharing = rules.shareAlliedVision,
-            sourcesById = sourcesById,
-        )
-        // Fast path: when quantized vision footprints are 100% identical to the committed step,
-        // neither VisionSnapshot.epoch nor PlayerTerrainKnowledge changes for any seat.
-        if (prevSnapshots != null && vision.state === prevVisionState) {
-            val nextStores = linkedMapOf<String, PlayerTerrainKnowledge>()
-            try {
-                for (player in input.players) {
-                    val id = player.playerId
-                    nextStores[id] = oldStores.getValue(id).forkUnchanged(stepRuntime.world).store
-                }
-                val nextGhosts = FogBuildingGhostMemory.advance(
-                    previous = state.fogBuildingGhosts,
-                    rules = rules,
-                    input = input,
-                    units = state.units,
-                    views = prevSnapshots,
-                    scratch = fogGhostAdvanceScratch,
-                )
-                return AutomaticKnowledgeCommit(nextStores, prevSnapshots, emptyMap(), vision.state, fogBuildingGhosts = nextGhosts)
-            } catch (failure: Exception) {
-                nextStores.values.forEach { it.close() }
-                throw failure
-            }
-        }
+    fun prepareAutomaticKnowledge(): AutomaticKnowledgeCommit? = visionCommitter.prepareAutomaticKnowledge()
 
-        val groundGids = if (cachedStaticGroundMap === input.map && cachedStaticGroundGids != null) {
-            checkNotNull(cachedStaticGroundGids)
-        } else {
-            input.map.groundGids.also {
-                cachedStaticGroundMap = input.map
-                cachedStaticGroundGids = it
-            }
-        }
-        val cachedGTypes = if (cachedRouteTypesDefsRef === input.unitDefinitions && cachedNonLandNonAirRouteTypes != null) {
-            checkNotNull(cachedNonLandNonAirRouteTypes)
-        } else {
-            input.unitDefinitions.values.flatMap(UnitLocomotion::routeTypes)
-                .filter { it != MovementType.LAND && it != MovementType.AIR }.distinct()
-                .also {
-                    cachedRouteTypesDefsRef = input.unitDefinitions
-                    cachedNonLandNonAirRouteTypes = it
-                }
-        }
-        val blocking = input.map.blocking
-        val resolvedViews = linkedMapOf<String, VisionSnapshot>()
-        val nextStores = linkedMapOf<String, PlayerTerrainKnowledge>()
-        val discoveries = linkedMapOf<String, MutableMap<Pair<Int, Int>, Long>>()
-        var changedKnowledgePlayers: MutableSet<String>? = null
-        try {
-            for (playerObj in input.players) {
-                val player = playerObj.playerId
-                val rawView = vision.views.getValue(player)
-                val basicArea = checkNotNull(rawView.basicAreaRef)
-                val effectiveArea = checkNotNull(rawView.effectiveAreaRef)
-                val prevView = prevSnapshots?.get(player)
-                val areaUnchanged = prevView != null &&
-                    prevView.basicAreaRef === basicArea &&
-                    prevView.effectiveAreaRef === effectiveArea
-                val view = if (areaUnchanged) {
-                    checkNotNull(prevView)
-                } else {
-                    val nextEpoch = if (prevView == null) 0L else Math.incrementExact(prevView.epoch)
-                    if (rawView.epoch == nextEpoch) rawView
-                    else VisionSnapshot.owned(stepRuntime.world.id, player, nextEpoch, basicArea, effectiveArea)
-                }
-                resolvedViews[player] = view
-                val old = oldStores.getValue(player)
-                val next = if (prevView != null && prevView.effectiveAreaRef === effectiveArea) {
-                    old.forkUnchanged(stepRuntime.world)
-                } else {
-                    old.projectedFromVisionArea(
-                        stepRuntime.world,
-                        effectiveArea,
-                        blocking,
-                        groundGids,
-                        input.map.staticLayerBlockMasks,
-                    )
-                }
-                nextStores[player] = next.store
-                if (next.changes.isNotEmpty()) {
-                    val changed = changedKnowledgePlayers ?: LinkedHashSet<String>(4).also { changedKnowledgePlayers = it }
-                    changed.add(player)
-                    val after = next.store.snapshot(stepRuntime.world)
-                    val gTypes = cachedGTypes
-                    for (change in next.changes) {
-                        if (change.after.visible && (
-                                (change.before.lastKnownBlocked != true && change.after.lastKnownBlocked == true) ||
-                                    gTypes.any { type ->
-                                        val beforeBlocked = if (com.rustedwarfare.reforge.core.knowledge.TerrainLayerBlockMask.hasMask(change.beforeLayerMask)) {
-                                            com.rustedwarfare.reforge.core.knowledge.TerrainLayerBlockMask.isBlocked(change.beforeLayerMask, type)
-                                        } else {
-                                            change.before.movementBlocked(type, input.map.tileSets)
-                                        }
-                                        val afterBlocked = if (com.rustedwarfare.reforge.core.knowledge.TerrainLayerBlockMask.hasMask(change.afterLayerMask)) {
-                                            com.rustedwarfare.reforge.core.knowledge.TerrainLayerBlockMask.isBlocked(change.afterLayerMask, type)
-                                        } else {
-                                            change.after.movementBlocked(type, input.map.tileSets)
-                                        }
-                                        !beforeBlocked && afterBlocked
-                                    }
-                                )
-                        ) {
-                            discoveries.getOrPut(player) { linkedMapOf() }[
-                                change.index % input.map.widthTiles to change.index / input.map.widthTiles,
-                            ] = after.revision
-                        }
-                    }
-                }
-            }
-            val frozenChanged = changedKnowledgePlayers?.let { Collections.unmodifiableSet(it) } ?: emptySet()
-            val frozenViews = Collections.unmodifiableMap(resolvedViews)
-            val nextGhosts = FogBuildingGhostMemory.advance(
-                previous = state.fogBuildingGhosts,
-                rules = rules,
-                input = input,
-                units = state.units,
-                views = frozenViews,
-                scratch = fogGhostAdvanceScratch,
-            )
-            return AutomaticKnowledgeCommit(nextStores, frozenViews, discoveries, vision.state, frozenChanged, nextGhosts)
-        } catch (failure: Exception) {
-            nextStores.values.forEach { it.close() }
-            throw failure
-        }
-    }
+    fun commitAutomaticKnowledge(next: AutomaticKnowledgeCommit) = visionCommitter.commitAutomaticKnowledge(next)
 
-    fun commitAutomaticKnowledge(next: AutomaticKnowledgeCommit) {
-        stepRuntime.currentStepState.knowledgeStores?.values?.forEach { it.close() }
-        stepRuntime.currentStepState.knowledgeStores = next.stores
-        stepRuntime.currentStepState.automaticVisionSnapshots = next.views
-        stepRuntime.currentStepState.automaticVisionState = next.visionState
-        stepRuntime.currentStepState.fogBuildingGhosts = next.fogBuildingGhosts
-        stepRuntime.currentStepState.pendingKnowledgeDiscoveries.clear()
-        stepRuntime.currentStepState.pendingKnowledgeDiscoveries.putAll(next.discoveries)
-    }
+    fun visionFor(playerId: String): VisionSnapshot? = visionCommitter.visionFor(playerId)
 
-    fun visionFor(playerId: String): VisionSnapshot? = stepRuntime.currentStepState.automaticVisionSnapshots?.getValue(playerId)
-
-    fun isVisibleTo(playerId: String, storedPosition: Position, nativeTransportPlacement: Boolean = false): Boolean {
-        val view = visionFor(playerId) ?: return true
-        val map = checkNotNull(stepRuntime.currentScenario).map
-        val position = Transport.queryPosition(storedPosition, nativeTransportPlacement, map)
-        if (!MapBounds.contains(
-                map.widthTiles.toDouble() * map.tileWidth,
-                map.heightTiles.toDouble() * map.tileHeight,
-                position,
-                0.0,
-            )
-        ) return false
-        val column = MapBounds.cell(position.x, map.tileWidth, map.widthTiles)
-        val row = MapBounds.cell(position.y, map.tileHeight, map.heightTiles)
-        return view.contains(column, row)
-    }
+    fun isVisibleTo(playerId: String, storedPosition: Position, nativeTransportPlacement: Boolean = false): Boolean =
+        visionCommitter.isVisibleTo(playerId, storedPosition, nativeTransportPlacement)
 
     private val buildingWorkAccess = object : BuildingWorkAccess {
         override fun path(worker: MutableUnit, target: Position, range: Double, task: UnitTask, step: Long): BuildingRouteResolution {
@@ -741,92 +242,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             stepRuntime.currentStepState.buildingTerrain = BuildingTerrain.fromLive(input.map, stepRuntime.currentStepState.units.values, checkNotNull(stepRuntime.currentStepState.buildingTerrain))
         }
         change.created?.let { created ->
-            if (created.definition.building != null) {
-                if (stepRuntime.currentStepState.buildingTerrain != null) {
-                    stepRuntime.currentStepState.buildingTerrain = BuildingTerrain.fromLive(input.map, stepRuntime.currentStepState.units.values, checkNotNull(stepRuntime.currentStepState.buildingTerrain))
-                }
-                val createdCells = ConstructionBlueprintPool.footprintCells(input.map, created.position, created.definition).toSet()
-                if (stepRuntime.currentStepState.destroyedBuildingLog.hasOwner(created.ownerPlayerId)) {
-                    stepRuntime.currentStepState.destroyedBuildingLog =
-                        stepRuntime.currentStepState.destroyedBuildingLog.removeOverlappingCells(
-                            created.ownerPlayerId,
-                            createdCells,
-                            input.map,
-                            input.unitDefinitions,
-                        )
-                }
-                if (stepRuntime.currentStepState.blueprintPool.hasOwner(created.ownerPlayerId)) {
-                    // Attach remaining ordered auto-upgrade chain if the touchdown form is a lower predecessor
-                    // than the blueprint's desired target form (`ENG-P024-005` / `ADR-020`).
-                    if (buildHeadBlueprintId != null) {
-                        val sourceBp = stepRuntime.currentStepState.blueprintPool.get(buildHeadBlueprintId)
-                        if (sourceBp != null && sourceBp.ownerPlayerId == created.ownerPlayerId) {
-                            val chain = sourceBp.upgradeChainFromRoot
-                            val landedIdx = chain.indexOf(created.typeId)
-                            if (landedIdx >= 0 && landedIdx < chain.lastIndex) {
-                                created.autoUpgradeChain = immutable(chain.subList(landedIdx + 1, chain.size))
-                            }
-                        }
-                    }
-                    val toRemove = LinkedHashSet<String>(2)
-                    if (buildHeadBlueprintId != null) toRemove.add(buildHeadBlueprintId)
-                    for (bp in stepRuntime.currentStepState.blueprintPool.forOwner(created.ownerPlayerId)) {
-                        if (bp.blueprintId in toRemove) continue
-                        val bpDef = input.unitDefinitions[bp.desiredTypeId] ?: input.unitDefinitions[bp.rootTypeId] ?: continue
-                        val bpRootDef = input.unitDefinitions[bp.rootTypeId]
-                        val bpCells = ConstructionBlueprintPool.blueprintFootprintCells(input.map, bp.position, bpDef, bpRootDef)
-                        if (bpCells.any { it in createdCells }) {
-                            toRemove.add(bp.blueprintId)
-                        }
-                    }
-                    if (toRemove.isNotEmpty()) {
-                        val (nextPool, _) = stepRuntime.currentStepState.blueprintPool.removeByIds(created.ownerPlayerId, toRemove)
-                        stepRuntime.currentStepState.blueprintPool = nextPool
-                        val state = stepRuntime.currentStepState
-                        for (other in state.units.values) {
-                            if (!other.alive || other.ownerPlayerId != created.ownerPlayerId || other.tasks.isEmpty()) continue
-                            val tasks = other.tasks
-                            if (tasks.none { it.blueprintId in toRemove }) continue
-                            val headBlueprintId = tasks[0].blueprintId
-                            val headRemovedWithoutConvert = headBlueprintId in toRemove &&
-                                !(headBlueprintId == buildHeadBlueprintId && other !== worker)
-                            var rebuilt = UnitTaskQueue()
-                            for (t in tasks) {
-                                if (t.blueprintId in toRemove) {
-                                    if (t.blueprintId == buildHeadBlueprintId && other !== worker) {
-                                        rebuilt = rebuilt.append(
-                                            UnitTask(
-                                                kind = UnitTaskKind.CONSTRUCT,
-                                                actionId = t.actionId,
-                                                targetUnitId = created.unitId,
-                                                atStep = t.atStep,
-                                            ),
-                                        )
-                                    }
-                                } else {
-                                    rebuilt = rebuilt.append(t)
-                                }
-                            }
-                            other.taskQueue = rebuilt
-                            if (headBlueprintId in toRemove) {
-                                other.resetTouchdownYieldWait()
-                            }
-                            if (headRemovedWithoutConvert) {
-                                state.movePlanning.cancel(other.unitId)
-                                state.pendingFlowStart.remove(other.unitId)
-                                other.cancelRoute(clearRequested = true)
-                                other.constructionElapsed = 0f
-                                other.constructionWorking = false
-                            }
-                        }
-                    }
-                }
-            }
-            if (BuildingWork.isReady(created)) {
-                if (created.definition.building != null) recordBuildingConstructed(created.ownerPlayerId)
-                else recordUnitProduced(created.ownerPlayerId)
-                advanceAutoUpgradeChain(created)
-            }
+            finalizeConstructedUnit(created, worker, buildHeadBlueprintId, input)
         }
         for (ev in change.events) {
             if (ev.kind == "construction-completed" && ev.unitId != null) {
@@ -839,6 +255,117 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             }
         }
         stepRuntime.currentStepState.pendingEvents += change.events
+    }
+
+    private fun finalizeConstructedUnit(
+        created: MutableUnit,
+        worker: MutableUnit,
+        buildHeadBlueprintId: String?,
+        input: Scenario,
+    ) {
+        if (created.definition.building != null) {
+            reconcileBlueprintsAfterBuildingTouchdown(created, worker, buildHeadBlueprintId, input)
+        }
+        if (BuildingWork.isReady(created)) {
+            if (created.definition.building != null) recordBuildingConstructed(created.ownerPlayerId)
+            else recordUnitProduced(created.ownerPlayerId)
+            advanceAutoUpgradeChain(created)
+        }
+    }
+
+    private fun reconcileBlueprintsAfterBuildingTouchdown(
+        created: MutableUnit,
+        worker: MutableUnit,
+        buildHeadBlueprintId: String?,
+        input: Scenario,
+    ) {
+        val state = stepRuntime.currentStepState
+        state.buildingTerrain?.let { prev ->
+            state.buildingTerrain = BuildingTerrain.fromLive(input.map, state.units.values, prev)
+        }
+        val createdCells = ConstructionBlueprintPool.footprintCells(input.map, created.position, created.definition).toSet()
+        if (state.destroyedBuildingLog.hasOwner(created.ownerPlayerId)) {
+            state.destroyedBuildingLog = state.destroyedBuildingLog.removeOverlappingCells(
+                created.ownerPlayerId,
+                createdCells,
+                input.map,
+                input.unitDefinitions,
+            )
+        }
+        if (!state.blueprintPool.hasOwner(created.ownerPlayerId)) return
+
+        if (buildHeadBlueprintId != null) {
+            val sourceBp = state.blueprintPool.get(buildHeadBlueprintId)
+            if (sourceBp != null && sourceBp.ownerPlayerId == created.ownerPlayerId) {
+                val chain = sourceBp.upgradeChainFromRoot
+                val landedIdx = chain.indexOf(created.typeId)
+                if (landedIdx >= 0 && landedIdx < chain.lastIndex) {
+                    created.autoUpgradeChain = immutable(chain.subList(landedIdx + 1, chain.size))
+                }
+            }
+        }
+        val toRemove = LinkedHashSet<String>(2)
+        if (buildHeadBlueprintId != null) toRemove.add(buildHeadBlueprintId)
+        for (bp in state.blueprintPool.forOwner(created.ownerPlayerId)) {
+            if (bp.blueprintId in toRemove) continue
+            val bpDef = input.unitDefinitions[bp.desiredTypeId] ?: input.unitDefinitions[bp.rootTypeId] ?: continue
+            val bpRootDef = input.unitDefinitions[bp.rootTypeId]
+            val bpCells = ConstructionBlueprintPool.blueprintFootprintCells(input.map, bp.position, bpDef, bpRootDef)
+            if (bpCells.any { it in createdCells }) {
+                toRemove.add(bp.blueprintId)
+            }
+        }
+        if (toRemove.isEmpty()) return
+
+        val (nextPool, _) = state.blueprintPool.removeByIds(created.ownerPlayerId, toRemove)
+        state.blueprintPool = nextPool
+        for (other in state.units.values) {
+            if (!other.alive || other.ownerPlayerId != created.ownerPlayerId || other.tasks.isEmpty()) continue
+            reconcileBuilderTasksForTouchdown(other, worker, created, buildHeadBlueprintId, toRemove, state)
+        }
+    }
+
+    private fun reconcileBuilderTasksForTouchdown(
+        other: MutableUnit,
+        worker: MutableUnit,
+        created: MutableUnit,
+        buildHeadBlueprintId: String?,
+        toRemove: Set<String>,
+        state: StepState,
+    ) {
+        val tasks = other.tasks
+        if (tasks.none { it.blueprintId in toRemove }) return
+        val headBlueprintId = tasks[0].blueprintId
+        val headRemovedWithoutConvert = headBlueprintId in toRemove &&
+            !(headBlueprintId == buildHeadBlueprintId && other !== worker)
+        var rebuilt = UnitTaskQueue()
+        for (t in tasks) {
+            if (t.blueprintId in toRemove) {
+                if (t.blueprintId == buildHeadBlueprintId && other !== worker) {
+                    rebuilt = rebuilt.append(
+                        UnitTask(
+                            kind = UnitTaskKind.CONSTRUCT,
+                            actionId = t.actionId,
+                            targetUnitId = created.unitId,
+                            atStep = t.atStep,
+                        ),
+                    )
+                }
+            } else {
+                rebuilt = rebuilt.append(t)
+            }
+        }
+        other.taskQueue = rebuilt
+        if (headBlueprintId in toRemove) {
+            other.resetTouchdownYieldWait()
+        }
+        if (headRemovedWithoutConvert) {
+            state.movePlanning.cancel(other.unitId)
+            state.pendingFlowStart.remove(other.unitId)
+            other.cancelRoute(clearRequested = true)
+            other.constructionElapsed = 0f
+            other.constructionWorking = false
+        }
     }
 
     /**

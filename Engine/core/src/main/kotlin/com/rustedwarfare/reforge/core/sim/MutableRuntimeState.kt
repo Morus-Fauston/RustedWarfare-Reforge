@@ -1,226 +1,7 @@
 package com.rustedwarfare.reforge.core.sim
 
-import com.rustedwarfare.reforge.core.content.CustomBallisticProfile
-import com.rustedwarfare.reforge.core.content.DeathExplosionProfile
-import com.rustedwarfare.reforge.core.content.GroundProjectileProfile
-import com.rustedwarfare.reforge.core.content.NativeMissileProfile
-import com.rustedwarfare.reforge.core.content.ScoutPayloadStage
 import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.navigation.*
-
-/** One immutable origin shared by candidate copies; never a player DTO. */
-internal data class ProducedOrigin(
-    val producerId: String,
-    val factoryTypeId: String,
-    val unitTypeId: String,
-    val exitProfile: com.rustedwarfare.reforge.core.content.FactoryExitProfile? = null,
-)
-internal data class ScoutOrigin(val sourceUnitId: String, val projectileId: Long)
-
-internal data class SubmersibleRuntime(
-    var surfaceIntent: Boolean = false,
-    var verticalSpeed: Float = 0f,
-    var surfacePresentation: Boolean = true,
-    var amphibiousState: AmphibiousJetState? = null,
-) {
-    internal var ownerEpoch: Long = 0L
-
-    companion object {
-        fun initial(definition: UnitDefinition, height: Double): SubmersibleRuntime? {
-            val sub = SubmarineMotion.isSubmersible(definition)
-            val amp = definition.amphibiousJet != null
-            if (!sub && !amp) return null
-            return SubmersibleRuntime(
-                surfacePresentation = !sub || height >= UnitLocomotion.SUBMERGED_DEPTH,
-                amphibiousState = if (amp) AmphibiousJetState() else null,
-            )
-        }
-    }
-}
-
-internal data class FlightRuntime(
-    var heightPhase: Double = 0.0,
-    var flightIdleTime: Float = 0f,
-    var bomberApproach: BomberApproach? = null,
-    var flightVelocity: Position = Position(0.0, 0.0),
-    var rotorPhase: Double = 0.0,
-    var rotorHeightOffset: Double = 0.0,
-    var flightLanded: Boolean = false,
-    var flightLandedInWater: Boolean = false,
-    var sinkSpeed: Float = 0f,
-    var waterSettled: Boolean = false,
-) {
-    internal var ownerEpoch: Long = 0L
-
-    companion object {
-        val ZERO_POS = Position(0.0, 0.0)
-
-        fun initial(definition: UnitDefinition): FlightRuntime? {
-            if (definition.movement.flight == null &&
-                definition.movement.hover == null &&
-                definition.rotor == null &&
-                definition.effectiveVerticalPose == null
-            ) return null
-            return FlightRuntime(
-                rotorHeightOffset = if (definition.rotor == null) 0.0 else 0.1,
-            )
-        }
-    }
-}
-
-internal data class BuilderRuntime(
-    var constructionProgress: Float = 1f,
-    var constructionElapsed: Float = 0f,
-    var constructionRetryTime: Int = -9999,
-    var constructionPreparation: Float = 0f,
-    var constructionWorking: Boolean = false,
-    var nanoHeading: Double? = null,
-    var previousWorkTargetActive: Boolean = false,
-    /** Native r.d is independent of the work preparation and Stop fields. */
-    var repairScanElapsed: Float = 0f,
-    var reclaimed: Boolean = false,
-    var incomeElapsed: Float = 0f,
-    var productionSide: Boolean = false,
-    var factoryRally: Position? = null,
-    var autoRecruitCooldownUntilStep: Long = -1L,
-    var autoRebalanceCooldownUntilStep: Long = -1L,
-    var touchdownYieldWaitStartStep: Long = -1L,
-    var touchdownYieldWaitBlueprintId: String? = null,
-    var autoUpgradeChain: List<String> = emptyList(),
-) {
-    internal var ownerEpoch: Long = 0L
-
-    companion object {
-        fun initial(definition: UnitDefinition, constructionProgress: Float = 1f): BuilderRuntime? {
-            if (constructionProgress == 1f &&
-                definition.builder == null &&
-                definition.maintenance == null &&
-                definition.income == null &&
-                definition.production == null
-            ) return null
-            return BuilderRuntime(constructionProgress = constructionProgress)
-        }
-    }
-}
-
-internal data class AttachmentRuntime(
-    var attachment: AttachmentBinding? = null,
-    var sandboxPreservesPositiveAttachmentHealth: Boolean = false,
-    var attachmentIds: Map<Int, String> = emptyMap(),
-    var attachmentOffsets: Map<Int, Position> = emptyMap(),
-    var openingFallSpeed: Float = 0f,
-    var selectedAttachmentSlot: Int? = null,
-    var attachmentMoveSpeed: Double? = null,
-    var attachmentOrder: AttachmentOrder? = null,
-    var attachmentCooldown: Float = 0f,
-    var attachmentAutomaticCooldown: Float = 0f,
-    var attachmentLaserExhausted: Boolean = false,
-    var attachmentInterceptor: AttachmentInterceptorState = AttachmentInterceptorState(),
-    var blinkRequest: Position? = null,
-    var blinkCooldownUntil: Double = 0.0,
-    var blinkUnlocked: Boolean = false,
-    var spiderBlink: SpiderBlink? = null,
-) {
-    internal var ownerEpoch: Long = 0L
-
-    companion object {
-        val DEFAULT_INTERCEPTOR = AttachmentInterceptorState()
-
-        fun initial(definition: UnitDefinition): AttachmentRuntime? {
-            if (definition.attachmentLayout == null &&
-                definition.attachmentModule == null &&
-                definition.blink == null
-            ) return null
-            return AttachmentRuntime()
-        }
-    }
-}
-
-internal data class SpecialSystemsRuntime(
-    var productionOrigin: ProducedOrigin? = null,
-    var scoutOrigin: ScoutOrigin? = null,
-    var carriedBy: String? = null,
-    var transportState: TransportState? = null,
-    var transportExit: TransportExitObservation? = null,
-    /** Native placement tests a terrain cell; retain its legal center until the body reenters the ordinary map inset. */
-    var nativeTransportPlacement: Boolean = false,
-    var customActionState: CustomActionState = DEFAULT_CUSTOM_ACTION,
-    var ordnance: OrdnanceState = DEFAULT_ORDNANCE,
-    var pointDefense: MutablePointDefense? = null,
-    var shield: Float = 0f,
-    var shieldDisplayDamage: Float = 0f,
-    var energy: Float = 0f,
-    var energyRecharging: Boolean = false,
-    var mechState: MechState? = null,
-    var destroyedWithoutHealth: Boolean = false,
-    var immortalTarget: Boolean = false,
-    var exhibitionPedestal: Boolean = false,
-    var pacifistShowcase: Boolean = false,
-    var exhibitionHoldPosition: Boolean = false,
-    var exhibitionKeepAlive: Boolean = false,
-) {
-    internal var ownerEpoch: Long = 0L
-
-    fun forkCopy(): SpecialSystemsRuntime = copy(pointDefense = pointDefense?.copy())
-
-    companion object {
-        val DEFAULT_CUSTOM_ACTION = CustomActionState()
-        val DEFAULT_ORDNANCE = OrdnanceState()
-
-        fun initial(
-            definition: UnitDefinition,
-            position: Position,
-            heading: Double,
-            productionOrigin: ProducedOrigin? = null,
-            scoutOrigin: ScoutOrigin? = null,
-            immortalTarget: Boolean = false,
-            exhibitionPedestal: Boolean = false,
-            pacifistShowcase: Boolean = false,
-            exhibitionHoldPosition: Boolean = false,
-            exhibitionKeepAlive: Boolean = false,
-        ): SpecialSystemsRuntime? {
-            val hasShield = definition.shield != null
-            val hasEnergy = definition.energy != null
-            val hasPd = definition.pointDefense != null
-            val hasMech = definition.mech != null
-            val hasTransport = definition.transport != null
-            val hasNuke = definition.nuclearSilo != null
-            val hasCustom = definition.customActions != null
-            val hasShowcaseFlags = immortalTarget || exhibitionPedestal || pacifistShowcase ||
-                exhibitionHoldPosition || exhibitionKeepAlive
-            if (productionOrigin == null &&
-                scoutOrigin == null &&
-                !hasShield &&
-                !hasEnergy &&
-                !hasPd &&
-                !hasMech &&
-                !hasTransport &&
-                !hasNuke &&
-                !hasCustom &&
-                !hasShowcaseFlags
-            ) return null
-            return SpecialSystemsRuntime(
-                productionOrigin = productionOrigin,
-                scoutOrigin = scoutOrigin,
-                transportState = if (hasTransport) TransportState() else null,
-                pointDefense = definition.pointDefense?.let { MutablePointDefense(it.initialEnergy) },
-                shield = definition.shield?.takeUnless { it.startAtZero }?.maximum ?: 0f,
-                energy = definition.energy?.maximum ?: 0f,
-                mechState = MechMotion.initial(definition, position, heading),
-                immortalTarget = immortalTarget,
-                exhibitionPedestal = exhibitionPedestal,
-                pacifistShowcase = pacifistShowcase,
-                exhibitionHoldPosition = exhibitionHoldPosition,
-                exhibitionKeepAlive = exhibitionKeepAlive,
-            )
-        }
-    }
-}
-
-/** Read-only view retained solely for frozen `core.navigation` (`UnitMovementOrchestrator`); `core.sim` uses `namedWeaponSlots` directly. */
-internal class NamedWeaponSlotView(private val slots: Array<MutableCombat>) {
-    val values: List<MutableCombat> get() = slots.asList()
-}
 
 internal data class MutableUnit(
     val unitId: String,
@@ -525,216 +306,131 @@ internal data class MutableUnit(
 
     var submarineSurfaceIntent: Boolean
         get() = submersibleRuntime?.surfaceIntent ?: false
-        set(value) {
-            if (submersibleRuntime == null && !value) return
-            ensureSubmersible().surfaceIntent = value
-        }
+        set(v) { if (submersibleRuntime == null && !v) return; ensureSubmersible().surfaceIntent = v }
 
     var submarineVerticalSpeed: Float
         get() = submersibleRuntime?.verticalSpeed ?: 0f
-        set(value) {
-            if (submersibleRuntime == null && value == 0f) return
-            ensureSubmersible().verticalSpeed = value
-        }
+        set(v) { if (submersibleRuntime == null && v == 0f) return; ensureSubmersible().verticalSpeed = v }
 
     var submarineSurfacePresentation: Boolean
-        get() = submersibleRuntime?.surfacePresentation
-            ?: (!SubmarineMotion.isSubmersible(definition) || height >= UnitLocomotion.SUBMERGED_DEPTH)
-        set(value) {
+        get() = submersibleRuntime?.surfacePresentation ?: (!SubmarineMotion.isSubmersible(definition) || height >= UnitLocomotion.SUBMERGED_DEPTH)
+        set(v) {
             val defaultVal = !SubmarineMotion.isSubmersible(definition) || height >= UnitLocomotion.SUBMERGED_DEPTH
-            if (submersibleRuntime == null && value == defaultVal) return
-            ensureSubmersible().surfacePresentation = value
+            if (submersibleRuntime == null && v == defaultVal) return
+            ensureSubmersible().surfacePresentation = v
         }
 
     var amphibiousState: AmphibiousJetState?
         get() = submersibleRuntime?.amphibiousState
-        set(value) {
-            if (submersibleRuntime == null && value == null) return
-            ensureSubmersible().amphibiousState = value
-        }
+        set(v) { if (submersibleRuntime == null && v == null) return; ensureSubmersible().amphibiousState = v }
 
     var heightPhase: Double
         get() = flightRuntime?.heightPhase ?: 0.0
-        set(value) {
-            if (flightRuntime == null && value == 0.0) return
-            ensureFlight().heightPhase = value
-        }
+        set(v) { if (flightRuntime == null && v == 0.0) return; ensureFlight().heightPhase = v }
 
     var flightIdleTime: Float
         get() = flightRuntime?.flightIdleTime ?: 0f
-        set(value) {
-            if (flightRuntime == null && value == 0f) return
-            ensureFlight().flightIdleTime = value
-        }
+        set(v) { if (flightRuntime == null && v == 0f) return; ensureFlight().flightIdleTime = v }
 
     var bomberApproach: BomberApproach?
         get() = flightRuntime?.bomberApproach
-        set(value) {
-            if (flightRuntime == null && value == null) return
-            ensureFlight().bomberApproach = value
-        }
+        set(v) { if (flightRuntime == null && v == null) return; ensureFlight().bomberApproach = v }
 
     var flightVelocity: Position
         get() = flightRuntime?.flightVelocity ?: FlightRuntime.ZERO_POS
-        set(value) {
-            if (flightRuntime == null && value == FlightRuntime.ZERO_POS) return
-            ensureFlight().flightVelocity = value
-        }
+        set(v) { if (flightRuntime == null && v == FlightRuntime.ZERO_POS) return; ensureFlight().flightVelocity = v }
 
     var rotorPhase: Double
         get() = flightRuntime?.rotorPhase ?: 0.0
-        set(value) {
-            if (flightRuntime == null && value == 0.0) return
-            ensureFlight().rotorPhase = value
-        }
+        set(v) { if (flightRuntime == null && v == 0.0) return; ensureFlight().rotorPhase = v }
 
     var rotorHeightOffset: Double
         get() = flightRuntime?.rotorHeightOffset ?: if (definition.rotor == null) 0.0 else 0.1
-        set(value) {
+        set(v) {
             val defaultVal = if (definition.rotor == null) 0.0 else 0.1
-            if (flightRuntime == null && value == defaultVal) return
-            ensureFlight().rotorHeightOffset = value
+            if (flightRuntime == null && v == defaultVal) return
+            ensureFlight().rotorHeightOffset = v
         }
 
     var flightLanded: Boolean
         get() = flightRuntime?.flightLanded ?: false
-        set(value) {
-            if (flightRuntime == null && !value) return
-            ensureFlight().flightLanded = value
-        }
+        set(v) { if (flightRuntime == null && !v) return; ensureFlight().flightLanded = v }
 
     var flightLandedInWater: Boolean
         get() = flightRuntime?.flightLandedInWater ?: false
-        set(value) {
-            if (flightRuntime == null && !value) return
-            ensureFlight().flightLandedInWater = value
-        }
+        set(v) { if (flightRuntime == null && !v) return; ensureFlight().flightLandedInWater = v }
 
     var sinkSpeed: Float
         get() = flightRuntime?.sinkSpeed ?: 0f
-        set(value) {
-            if (flightRuntime == null && value == 0f) return
-            ensureFlight().sinkSpeed = value
-        }
+        set(v) { if (flightRuntime == null && v == 0f) return; ensureFlight().sinkSpeed = v }
 
     var waterSettled: Boolean
         get() = flightRuntime?.waterSettled ?: false
-        set(value) {
-            if (flightRuntime == null && !value) return
-            ensureFlight().waterSettled = value
-        }
+        set(v) { if (flightRuntime == null && !v) return; ensureFlight().waterSettled = v }
 
     var constructionProgress: Float
         get() = builderRuntime?.constructionProgress ?: 1f
-        set(value) {
-            if (builderRuntime == null && value == 1f) return
-            ensureBuilder().constructionProgress = value
-        }
+        set(v) { if (builderRuntime == null && v == 1f) return; ensureBuilder().constructionProgress = v }
 
     var constructionElapsed: Float
         get() = builderRuntime?.constructionElapsed ?: 0f
-        set(value) {
-            if (builderRuntime == null && value == 0f) return
-            ensureBuilder().constructionElapsed = value
-        }
+        set(v) { if (builderRuntime == null && v == 0f) return; ensureBuilder().constructionElapsed = v }
 
     var constructionRetryTime: Int
         get() = builderRuntime?.constructionRetryTime ?: -9999
-        set(value) {
-            if (builderRuntime == null && value == -9999) return
-            ensureBuilder().constructionRetryTime = value
-        }
+        set(v) { if (builderRuntime == null && v == -9999) return; ensureBuilder().constructionRetryTime = v }
 
     var constructionPreparation: Float
         get() = builderRuntime?.constructionPreparation ?: 0f
-        set(value) {
-            if (builderRuntime == null && value == 0f) return
-            ensureBuilder().constructionPreparation = value
-        }
+        set(v) { if (builderRuntime == null && v == 0f) return; ensureBuilder().constructionPreparation = v }
 
     var constructionWorking: Boolean
         get() = builderRuntime?.constructionWorking ?: false
-        set(value) {
-            if (builderRuntime == null && !value) return
-            ensureBuilder().constructionWorking = value
-        }
+        set(v) { if (builderRuntime == null && !v) return; ensureBuilder().constructionWorking = v }
 
     var nanoHeading: Double?
         get() = builderRuntime?.nanoHeading
-        set(value) {
-            if (builderRuntime == null && value == null) return
-            ensureBuilder().nanoHeading = value
-        }
+        set(v) { if (builderRuntime == null && v == null) return; ensureBuilder().nanoHeading = v }
 
     var previousWorkTargetActive: Boolean
         get() = builderRuntime?.previousWorkTargetActive ?: false
-        set(value) {
-            if (builderRuntime == null && !value) return
-            ensureBuilder().previousWorkTargetActive = value
-        }
+        set(v) { if (builderRuntime == null && !v) return; ensureBuilder().previousWorkTargetActive = v }
 
     var repairScanElapsed: Float
         get() = builderRuntime?.repairScanElapsed ?: 0f
-        set(value) {
-            if (builderRuntime == null && value == 0f) return
-            ensureBuilder().repairScanElapsed = value
-        }
+        set(v) { if (builderRuntime == null && v == 0f) return; ensureBuilder().repairScanElapsed = v }
 
     var reclaimed: Boolean
         get() = builderRuntime?.reclaimed ?: false
-        set(value) {
-            if (builderRuntime == null && !value) return
-            ensureBuilder().reclaimed = value
-        }
+        set(v) { if (builderRuntime == null && !v) return; ensureBuilder().reclaimed = v }
 
     var incomeElapsed: Float
         get() = builderRuntime?.incomeElapsed ?: 0f
-        set(value) {
-            if (builderRuntime == null && value == 0f) return
-            ensureBuilder().incomeElapsed = value
-        }
+        set(v) { if (builderRuntime == null && v == 0f) return; ensureBuilder().incomeElapsed = v }
 
     var productionSide: Boolean
         get() = builderRuntime?.productionSide ?: false
-        set(value) {
-            if (builderRuntime == null && !value) return
-            ensureBuilder().productionSide = value
-        }
+        set(v) { if (builderRuntime == null && !v) return; ensureBuilder().productionSide = v }
 
     var factoryRally: Position?
         get() = builderRuntime?.factoryRally
-        set(value) {
-            if (builderRuntime == null && value == null) return
-            ensureBuilder().factoryRally = value
-        }
+        set(v) { if (builderRuntime == null && v == null) return; ensureBuilder().factoryRally = v }
 
     var autoRecruitCooldownUntilStep: Long
         get() = builderRuntime?.autoRecruitCooldownUntilStep ?: -1L
-        set(value) {
-            if (builderRuntime == null && value < 0L) return
-            ensureBuilder().autoRecruitCooldownUntilStep = value
-        }
+        set(v) { if (builderRuntime == null && v < 0L) return; ensureBuilder().autoRecruitCooldownUntilStep = v }
 
     var autoRebalanceCooldownUntilStep: Long
         get() = builderRuntime?.autoRebalanceCooldownUntilStep ?: -1L
-        set(value) {
-            if (builderRuntime == null && value < 0L) return
-            ensureBuilder().autoRebalanceCooldownUntilStep = value
-        }
+        set(v) { if (builderRuntime == null && v < 0L) return; ensureBuilder().autoRebalanceCooldownUntilStep = v }
 
     var touchdownYieldWaitStartStep: Long
         get() = builderRuntime?.touchdownYieldWaitStartStep ?: -1L
-        set(value) {
-            if (builderRuntime == null && value < 0L) return
-            ensureBuilder().touchdownYieldWaitStartStep = value
-        }
+        set(v) { if (builderRuntime == null && v < 0L) return; ensureBuilder().touchdownYieldWaitStartStep = v }
 
     var touchdownYieldWaitBlueprintId: String?
         get() = builderRuntime?.touchdownYieldWaitBlueprintId
-        set(value) {
-            if (builderRuntime == null && value == null) return
-            ensureBuilder().touchdownYieldWaitBlueprintId = value
-        }
+        set(v) { if (builderRuntime == null && v == null) return; ensureBuilder().touchdownYieldWaitBlueprintId = v }
 
     internal fun resetTouchdownYieldWait() {
         val cur = builderRuntime ?: return
@@ -747,170 +443,98 @@ internal data class MutableUnit(
 
     var autoUpgradeChain: List<String>
         get() = builderRuntime?.autoUpgradeChain ?: emptyList()
-        set(value) {
-            if (builderRuntime == null && value.isEmpty()) return
-            ensureBuilder().autoUpgradeChain = value
-        }
+        set(v) { if (builderRuntime == null && v.isEmpty()) return; ensureBuilder().autoUpgradeChain = v }
 
     var attachment: AttachmentBinding?
         get() = attachmentRuntime?.attachment
-        set(value) {
-            if (attachmentRuntime == null && value == null) return
-            ensureAttachment().attachment = value
-        }
+        set(v) { if (attachmentRuntime == null && v == null) return; ensureAttachment().attachment = v }
 
     var sandboxPreservesPositiveAttachmentHealth: Boolean
         get() = attachmentRuntime?.sandboxPreservesPositiveAttachmentHealth ?: false
-        set(value) {
-            if (attachmentRuntime == null && !value) return
-            ensureAttachment().sandboxPreservesPositiveAttachmentHealth = value
-        }
+        set(v) { if (attachmentRuntime == null && !v) return; ensureAttachment().sandboxPreservesPositiveAttachmentHealth = v }
 
     var attachmentIds: Map<Int, String>
         get() = attachmentRuntime?.attachmentIds ?: emptyMap()
-        set(value) {
-            if (attachmentRuntime == null && value.isEmpty()) return
-            ensureAttachment().attachmentIds = value
-        }
+        set(v) { if (attachmentRuntime == null && v.isEmpty()) return; ensureAttachment().attachmentIds = v }
 
     var attachmentOffsets: Map<Int, Position>
         get() = attachmentRuntime?.attachmentOffsets ?: emptyMap()
-        set(value) {
-            if (attachmentRuntime == null && value.isEmpty()) return
-            ensureAttachment().attachmentOffsets = value
-        }
+        set(v) { if (attachmentRuntime == null && v.isEmpty()) return; ensureAttachment().attachmentOffsets = v }
 
     var openingFallSpeed: Float
         get() = attachmentRuntime?.openingFallSpeed ?: 0f
-        set(value) {
-            if (attachmentRuntime == null && value == 0f) return
-            ensureAttachment().openingFallSpeed = value
-        }
+        set(v) { if (attachmentRuntime == null && v == 0f) return; ensureAttachment().openingFallSpeed = v }
 
     var selectedAttachmentSlot: Int?
         get() = attachmentRuntime?.selectedAttachmentSlot
-        set(value) {
-            if (attachmentRuntime == null && value == null) return
-            ensureAttachment().selectedAttachmentSlot = value
-        }
+        set(v) { if (attachmentRuntime == null && v == null) return; ensureAttachment().selectedAttachmentSlot = v }
 
     var attachmentMoveSpeed: Double?
         get() = attachmentRuntime?.attachmentMoveSpeed
-        set(value) {
-            if (attachmentRuntime == null && value == null) return
-            ensureAttachment().attachmentMoveSpeed = value
-        }
+        set(v) { if (attachmentRuntime == null && v == null) return; ensureAttachment().attachmentMoveSpeed = v }
 
     var attachmentOrder: AttachmentOrder?
         get() = attachmentRuntime?.attachmentOrder
-        set(value) {
-            if (attachmentRuntime == null && value == null) return
-            ensureAttachment().attachmentOrder = value
-        }
+        set(v) { if (attachmentRuntime == null && v == null) return; ensureAttachment().attachmentOrder = v }
 
     var attachmentCooldown: Float
         get() = attachmentRuntime?.attachmentCooldown ?: 0f
-        set(value) {
-            if (attachmentRuntime == null && value == 0f) return
-            ensureAttachment().attachmentCooldown = value
-        }
+        set(v) { if (attachmentRuntime == null && v == 0f) return; ensureAttachment().attachmentCooldown = v }
 
     var attachmentAutomaticCooldown: Float
         get() = attachmentRuntime?.attachmentAutomaticCooldown ?: 0f
-        set(value) {
-            if (attachmentRuntime == null && value == 0f) return
-            ensureAttachment().attachmentAutomaticCooldown = value
-        }
+        set(v) { if (attachmentRuntime == null && v == 0f) return; ensureAttachment().attachmentAutomaticCooldown = v }
 
     var attachmentLaserExhausted: Boolean
         get() = attachmentRuntime?.attachmentLaserExhausted ?: false
-        set(value) {
-            if (attachmentRuntime == null && !value) return
-            ensureAttachment().attachmentLaserExhausted = value
-        }
+        set(v) { if (attachmentRuntime == null && !v) return; ensureAttachment().attachmentLaserExhausted = v }
 
     var attachmentInterceptor: AttachmentInterceptorState
         get() = attachmentRuntime?.attachmentInterceptor ?: AttachmentRuntime.DEFAULT_INTERCEPTOR
-        set(value) {
-            if (attachmentRuntime == null && value == AttachmentRuntime.DEFAULT_INTERCEPTOR) return
-            ensureAttachment().attachmentInterceptor = value
-        }
+        set(v) { if (attachmentRuntime == null && v == AttachmentRuntime.DEFAULT_INTERCEPTOR) return; ensureAttachment().attachmentInterceptor = v }
 
     var blinkRequest: Position?
         get() = attachmentRuntime?.blinkRequest
-        set(value) {
-            if (attachmentRuntime == null && value == null) return
-            ensureAttachment().blinkRequest = value
-        }
+        set(v) { if (attachmentRuntime == null && v == null) return; ensureAttachment().blinkRequest = v }
 
     var blinkCooldownUntil: Double
         get() = attachmentRuntime?.blinkCooldownUntil ?: 0.0
-        set(value) {
-            if (attachmentRuntime == null && value == 0.0) return
-            ensureAttachment().blinkCooldownUntil = value
-        }
+        set(v) { if (attachmentRuntime == null && v == 0.0) return; ensureAttachment().blinkCooldownUntil = v }
 
     var blinkUnlocked: Boolean
         get() = attachmentRuntime?.blinkUnlocked ?: false
-        set(value) {
-            if (attachmentRuntime == null && !value) return
-            ensureAttachment().blinkUnlocked = value
-        }
+        set(v) { if (attachmentRuntime == null && !v) return; ensureAttachment().blinkUnlocked = v }
 
     var spiderBlink: SpiderBlink?
         get() = attachmentRuntime?.spiderBlink
-        set(value) {
-            if (attachmentRuntime == null && value == null) return
-            ensureAttachment().spiderBlink = value
-        }
+        set(v) { if (attachmentRuntime == null && v == null) return; ensureAttachment().spiderBlink = v }
 
-    val productionOrigin: ProducedOrigin?
-        get() = specialRuntime?.productionOrigin
-
-    val scoutOrigin: ScoutOrigin?
-        get() = specialRuntime?.scoutOrigin
+    val productionOrigin: ProducedOrigin? get() = specialRuntime?.productionOrigin
+    val scoutOrigin: ScoutOrigin? get() = specialRuntime?.scoutOrigin
 
     var carriedBy: String?
         get() = specialRuntime?.carriedBy
-        set(value) {
-            if (specialRuntime == null && value == null) return
-            ensureSpecial().carriedBy = value
-        }
+        set(v) { if (specialRuntime == null && v == null) return; ensureSpecial().carriedBy = v }
 
     var transportState: TransportState?
         get() = specialRuntime?.transportState
-        set(value) {
-            if (specialRuntime == null && value == null) return
-            ensureSpecial().transportState = value
-        }
+        set(v) { if (specialRuntime == null && v == null) return; ensureSpecial().transportState = v }
 
     var transportExit: TransportExitObservation?
         get() = specialRuntime?.transportExit
-        set(value) {
-            if (specialRuntime == null && value == null) return
-            ensureSpecial().transportExit = value
-        }
+        set(v) { if (specialRuntime == null && v == null) return; ensureSpecial().transportExit = v }
 
     var nativeTransportPlacement: Boolean
         get() = specialRuntime?.nativeTransportPlacement ?: false
-        set(value) {
-            if (specialRuntime == null && !value) return
-            ensureSpecial().nativeTransportPlacement = value
-        }
+        set(v) { if (specialRuntime == null && !v) return; ensureSpecial().nativeTransportPlacement = v }
 
     var customActionState: CustomActionState
         get() = specialRuntime?.customActionState ?: SpecialSystemsRuntime.DEFAULT_CUSTOM_ACTION
-        set(value) {
-            if (specialRuntime == null && value == SpecialSystemsRuntime.DEFAULT_CUSTOM_ACTION) return
-            ensureSpecial().customActionState = value
-        }
+        set(v) { if (specialRuntime == null && v == SpecialSystemsRuntime.DEFAULT_CUSTOM_ACTION) return; ensureSpecial().customActionState = v }
 
     var ordnance: OrdnanceState
         get() = specialRuntime?.ordnance ?: SpecialSystemsRuntime.DEFAULT_ORDNANCE
-        set(value) {
-            if (specialRuntime == null && value == SpecialSystemsRuntime.DEFAULT_ORDNANCE) return
-            ensureSpecial().ordnance = value
-        }
+        set(v) { if (specialRuntime == null && v == SpecialSystemsRuntime.DEFAULT_ORDNANCE) return; ensureSpecial().ordnance = v }
 
     var pointDefense: MutablePointDefense?
         get() = specialRuntime?.pointDefense
@@ -918,7 +542,6 @@ internal data class MutableUnit(
             val cur = specialRuntime
             if (cur == null && value == null) return
             if (cur != null && value != null && value === cur.pointDefense && cur.ownerEpoch != copyEpoch) {
-                // Keep the COW-cloned MutablePointDefense instead of overwriting with parent-epoch alias
                 ensureSpecial()
                 return
             }
@@ -927,45 +550,27 @@ internal data class MutableUnit(
 
     var shield: Float
         get() = specialRuntime?.shield ?: 0f
-        set(value) {
-            if (specialRuntime == null && value == 0f) return
-            ensureSpecial().shield = value
-        }
+        set(v) { if (specialRuntime == null && v == 0f) return; ensureSpecial().shield = v }
 
     var shieldDisplayDamage: Float
         get() = specialRuntime?.shieldDisplayDamage ?: 0f
-        set(value) {
-            if (specialRuntime == null && value == 0f) return
-            ensureSpecial().shieldDisplayDamage = value
-        }
+        set(v) { if (specialRuntime == null && v == 0f) return; ensureSpecial().shieldDisplayDamage = v }
 
     var energy: Float
         get() = specialRuntime?.energy ?: 0f
-        set(value) {
-            if (specialRuntime == null && value == 0f) return
-            ensureSpecial().energy = value
-        }
+        set(v) { if (specialRuntime == null && v == 0f) return; ensureSpecial().energy = v }
 
     var energyRecharging: Boolean
         get() = specialRuntime?.energyRecharging ?: false
-        set(value) {
-            if (specialRuntime == null && !value) return
-            ensureSpecial().energyRecharging = value
-        }
+        set(v) { if (specialRuntime == null && !v) return; ensureSpecial().energyRecharging = v }
 
     var mechState: MechState?
         get() = specialRuntime?.mechState
-        set(value) {
-            if (specialRuntime == null && value == null) return
-            ensureSpecial().mechState = value
-        }
+        set(v) { if (specialRuntime == null && v == null) return; ensureSpecial().mechState = v }
 
     var destroyedWithoutHealth: Boolean
         get() = specialRuntime?.destroyedWithoutHealth ?: false
-        set(value) {
-            if (specialRuntime == null && !value) return
-            ensureSpecial().destroyedWithoutHealth = value
-        }
+        set(v) { if (specialRuntime == null && !v) return; ensureSpecial().destroyedWithoutHealth = v }
     val immortalTarget: Boolean get() = specialRuntime?.immortalTarget ?: false
     val exhibitionPedestal: Boolean get() = specialRuntime?.exhibitionPedestal ?: false
     val pacifistShowcase: Boolean get() = specialRuntime?.pacifistShowcase ?: false
@@ -1138,63 +743,3 @@ internal data class MutableUnit(
         _lastAvoidHeadingDeg = null
     }
 }
-
-internal data class ManualAttackCommand(val targetUnitId: String, val actionId: String, val atStep: Long?)
-
-internal data class BomberApproach(val angle: Float, val breakingAway: Boolean)
-
-internal data class MutableCombat(var turretHeading: Double, var angularVelocity: Double = 0.0,
-    var cooldown: Double = 0.0, var targetId: String? = null, var offset: Position = Position(0.0, 0.0),
-    var randomCounter: Int = 0, var idleBaseHeading: Double = turretHeading,
-    var idleTimer: Float = 0f, var idleOffset: Double = 0.0, var idleDirection: Int = -1,
-    var idleReached: Boolean = false, var idleHold: Float = 0f, var oddShot: Boolean = false,
-    var patrolSearchTimer: Float = 0f, var patrolDispatchTimer: Float = 0f,
-    var warmup: Double = 0.0, var aimReady: Boolean = false)
-
-internal data class MutableProjectile(val objectId: Long, val sourceUnitId: String, var targetUnitId: String?,
-    var position: Position, var heading: Double, var remainingLife: Double, var offset: Position,
-    val scatter: Float, var speed: Double, val damage: Double, var height: Double = 0.0,
-    var age: Float = 0f, var deflectionHealth: Float = 1f, var intercepted: Boolean = false,
-    val instant: Boolean = false, val nonDeflectable: Boolean = false,
-    val ground: GroundShot? = null, var verticalSpeed: Float = 0f, var groundDistanceSquared: Float? = null,
-    val missile: NativeMissileProfile? = null, var missileReachedApex: Boolean = false, var missileRawAz: Float = 0f,
-    var expansion: AreaExpansion? = null, val sourceWeaponName: String? = null,
-    val nuclearTarget: Position? = null,
-    val acceleration: com.rustedwarfare.reforge.core.content.LinearProjectileAcceleration? = null,
-    val splash: com.rustedwarfare.reforge.core.content.OrdinarySplashProfile? = null,
-    val retargetOnDeath: Boolean = false,
-    val ballistic: CustomBallisticProfile? = null, var ballisticReachedApex: Boolean = false, var ballisticRawAz: Float = 0f,
-    val appearance: ProjectileAppearance = ProjectileAppearance.STANDARD,
-    val lightning: Boolean = false, var hitApplied: Boolean = false, val lightningSegment: LightningSegment? = null,
-    val damageModifiers: com.rustedwarfare.reforge.core.content.ProjectileDamageModifiers =
-        com.rustedwarfare.reforge.core.content.ProjectileDamageModifiers(),
-    val beam: Boolean = false, var beamSegment: BeamSegment? = null,
-    val alwaysVisibleInFog: Boolean = false, var revealFogPending: Boolean = nuclearTarget != null,
-    val nukeTagged: Boolean = false, var interception: InterceptionCourse? = null,
-    val scoutPayload: ScoutPayload? = null,
-    val sourceOwnerId: String? = null,
-    val attachmentRetargetMount: AttachmentRetargetMount? = null,
-    val steering: com.rustedwarfare.reforge.core.content.ProjectileSteering? = null,
-    val endOfLife: com.rustedwarfare.reforge.core.content.ProjectileProfile? = null,
-    val derivedOnExpiry: Boolean = false,
-    val hitSound: com.rustedwarfare.reforge.core.content.FireSoundProfile? = null,
-    val laserEffect: Boolean = false,
-    val instantReuseLast: Boolean = false,
-    var alive: Boolean = true,
-    var countedAsInFlightNuke: Boolean = false)
-
-internal data class AttachmentRetargetMount(val index: Int,
-    val weapon: com.rustedwarfare.reforge.core.content.NamedWeaponDefinition)
-
-internal data class ScoutPayload(
-    val target: Position,
-    val stage: ScoutPayloadStage,
-    val payloadUnitTypeId: String = com.rustedwarfare.reforge.core.content.ScoutBotRules.LAND,
-)
-
-internal data class AreaExpansion(val profile: DeathExplosionProfile, var remaining: Float,
-    var radius: Float = 0f, val hitUnitIds: MutableSet<String> = linkedSetOf())
-
-internal data class GroundShot(val x: Float, val y: Float, val height: Float, val profile: GroundProjectileProfile)
-
-internal data class MutablePointDefense(var energy: Float, var exhausted: Boolean = false)

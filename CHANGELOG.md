@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.9.20 (2026-12-10 12:30)
+
+### 变更
+
+- **核心模拟运行时 7 个超长主干大类深模块物理拆解（零行为漂移）**：
+  - 将 `SimulationContext`（2,029 行 → 819 行）拆出单拍推进管线 `SimulationStepRunner`（689 行）、单实体步进与位姿后处理 `SimulationUnitStepAdvance`（508 行，同步扁平化消除原 `advanceUnitPosesAndPostWork` 深嵌套）及迷雾知识/蓝图失效/搜索分支桥接 `SimulationFogAndSandboxBridge`（289 行），完整保留生命周期、命令、观测与科研钩子门面签名；
+  - 将 `MovementPlanningCoordinator`（1,709 行 → 887 行）拆出玩家授权地形缓存与预热协调器 `AuthorizedTerrainCacheCoordinator`（151 行）及分帧预算战术寻路/连通修复/滞停恢复器 `TacticalRouteAndConnectionRepair`（804 行）；
+  - 将 `TacticalTaskDriver`（1,400 行 → 800 行）拆出护卫/协修/运输卸载状态机 `GuardAndUnloadTaskDriver`（486 行）与连通分量/射程预判器 `TacticalEngagementReachability`（151 行）；
+  - 将 `MatchRuleEngine`（1,348 行 → 875 行）拆出自动视野增量与建筑知识提交器 `FogVisionAndBuildingKnowledgeCommitter`（485 行，依托 `StepRuntimeAccess` 窄接缝），并将 `updateConstruction` 的落成核销与工兵队列对账逻辑抽离扁平化消除深嵌套；
+  - 将 `MutableRuntimeState`（1,200 行 → 745 行）中的组件子运行时、弹体与点防数据模型拆出至 `MutableUnitComponentsAndProjectiles`（332 行），完整保持 `MutableUnit` 写时复制属性与 `forkCopy()` 语义不变；
+  - 将 `WorldObservationBuilder`（1,120 行 → 807 行）中的 AI 席位零拷贝直读观测管线拆出至 `AiSeatDirectObserver`（383 行）；
+  - 将 `BlueprintWorkScheduler`（1,009 行 → 810 行）中的蓝图落位友军避让逻辑拆出至 `BlueprintTouchdownYielder`（221 行），并同步将 `FogBuildingGhostMemory.advance` 按观察者对账拆解扁平化消除深嵌套。
+
+### 技术
+
+- **静态基线缩减、19 文件物理行数守卫与版本同步**：从 `Engine/config/detekt/baseline-core.xml` 精确移除 5 条 `LargeClass` 与 3 条 `NestedBlockDepth` 已核销豁免（零新增豁免）；在 `MonolithLineCountGuardTest` 新增全部 19 个核心模拟运行时文件的 `<= 950` 物理行守卫（实测全部 `<= 887` 行）；同步 `ReforgeVersion`、`ResearchStateHash`、`CITATION.cff`、`README.md` 及版本断言单测至 `v0.9.20`；通过全 5 模块 `detekt`、全量 `:core:test`、`:research:test`、API 26 字节码守卫及 15 场景 `dev-ab` 位级零漂移回归。
+
+---
+
 ## v0.9.19 (2026-12-10 12:02)
 
 ### 新增

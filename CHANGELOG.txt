@@ -1,3 +1,15 @@
+v0.9.20 (2026-12-10 12:30)
+  变更: 完成核心模拟运行时 7 个超长主干大类的同包深模块物理拆解与嵌套深度扁平化（零行为漂移）
+  - 将 SimulationContext（2,029 -> 819 行）拆出 SimulationStepRunner、SimulationUnitStepAdvance 与 SimulationFogAndSandboxBridge，同步消除单实体位姿后处理深嵌套并保持全部公开门面签名不变
+  - 将 MovementPlanningCoordinator（1,709 -> 887 行）拆出 AuthorizedTerrainCacheCoordinator 与 TacticalRouteAndConnectionRepair；将 TacticalTaskDriver（1,400 -> 800 行）拆出 GuardAndUnloadTaskDriver 与 TacticalEngagementReachability
+  - 将 MatchRuleEngine（1,348 -> 875 行）拆出依托 StepRuntimeAccess 的 FogVisionAndBuildingKnowledgeCommitter 并扁平化 updateConstruction 消除深嵌套
+  - 将 MutableRuntimeState（1,200 -> 745 行）拆出 MutableUnitComponentsAndProjectiles，WorldObservationBuilder（1,120 -> 807 行）拆出 AiSeatDirectObserver，BlueprintWorkScheduler（1,009 -> 810 行）拆出 BlueprintTouchdownYielder，并扁平化 FogBuildingGhostMemory.advance 消除深嵌套
+  技术: 缩减 core 静态基线、扩充物理行数守卫并同步版本至 v0.9.20
+  - 从 Engine/config/detekt/baseline-core.xml 移除 5 条 LargeClass 与 3 条 NestedBlockDepth 已核销豁免，在 MonolithLineCountGuardTest 注册全部 19 个核心模拟运行时文件的 <= 950 物理行守卫（实测 <= 887 行）
+  - 同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.20，通过 5 模块 detekt、全量 :core:test、:research:test、API 26 字节码守卫及 15 场景 dev-ab 零漂移回归
+
+====
+
 v0.9.19 (2026-12-10 12:02)
   新增: 落地局部避让微块动态分片批处理钩子与流场步进调制宿主
   - 在 LocalAvoidanceOverride 新增 lpSolved 字段并透传至 solveResultFromPolicyVelocity，消除非 LP 局部避让策略虚计 totalLp2dCount
