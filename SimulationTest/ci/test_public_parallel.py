@@ -292,7 +292,7 @@ OS: Linux
         from public_parallel import MECHANISMS, SCENARIOS, aggregate, new_plan, run_shard, write_json
 
         plan = new_plan(REPO, layer_kind='pr')
-        self.assertEqual(4, len(MECHANISMS))
+        self.assertEqual(6, len(MECHANISMS))
         self.assertEqual({*MECHANISMS, *SCENARIOS}, set(plan['shards']))
         self.assertEqual(set(MECHANISMS), set(plan['mechanismShards']))
 
@@ -453,16 +453,15 @@ OS: Linux
         shards, weights = allocate_mechanisms(synthetic, timings, return_weights=True)
         # Expected item weights: AlphaMovedTest=20 (short-name fallback), Research=15, rwre_client=12,
         # BrandNewUnknownTest=10 (core median), ExactKnownTest=10, test_new_unknown.py=9 (python median).
-        # Total = 76.0 across 4 shards.
+        # Total = 76.0 across 6 shards (1 item per shard in descending LPT order).
         self.assertAlmostEqual(76.0, sum(weights.values()), places=3)
         self.assertEqual(set(MECHANISMS), set(shards))
-        # AlphaMovedTest (20) -> mechanisms-1, Research (15) -> mechanisms-2, rwre_client (12) -> mechanisms-3,
-        # BrandNewUnknownTest (10, tie-break before ExactKnownTest) -> mechanisms-4 (now 20,15,12,10),
-        # ExactKnownTest (10) -> mechanisms-4 (now 20,15,12,20), test_new_unknown (9) -> mechanisms-3 (now 20,15,21,20)
         self.assertEqual(20.0, weights['mechanisms-1'])
         self.assertEqual(15.0, weights['mechanisms-2'])
-        self.assertEqual(21.0, weights['mechanisms-3'])
-        self.assertEqual(20.0, weights['mechanisms-4'])
+        self.assertEqual(12.0, weights['mechanisms-3'])
+        self.assertEqual(10.0, weights['mechanisms-4'])
+        self.assertEqual(10.0, weights['mechanisms-5'])
+        self.assertEqual(9.0, weights['mechanisms-6'])
 
         for bad_val in (0.0, -1.5, float('nan'), float('inf'), True):
             with self.assertRaises(ValueError):
@@ -558,6 +557,8 @@ OS: Linux
         pr_text = (REPO / '.github/workflows/public-pr.yml').read_text(encoding='utf8')
         self.assertIn('name: public-test-build-${{ github.run_attempt }}', pr_text)
         self.assertIn('SimulationTest/build/public-parallel/transfer/test-build.tar', pr_text)
+        self.assertIn('public-detekt:', pr_text)
+        self.assertIn('"detekt":"${{ needs.public-detekt.result }}"', pr_text)
 
 
 if __name__ == '__main__':

@@ -11,7 +11,8 @@
 ### 技术
 
 - **架构守卫加固、版本统一至 `v0.9.24` 与全矩阵跨端封板回归**：
-  - 在 `ClientMonolithLineCountGuardTest` 剥离前置 `@Annotation` 修饰符后再统计 `:Engine:client` 顶层 `public` 声明；同步 `ReforgeVersion`、`ResearchStateHash`、`CITATION.cff`、`README.md` 及全部客户端/PC 离屏真 GL 测试版本断言至 `v0.9.24`，并为迷雾与小地图离屏视觉用例支持自定义分辨率参数；
+  - 在 `ClientMonolithLineCountGuardTest` 剥离前置 `@Annotation` 修饰符后再统计 `:Engine:client` 顶层 `public` 声明；修复 `AndroidMinSdk26BytecodeApiGuardTest` 兼容 `SimulationTest/build` 组合构建产物目录；同步 `ReforgeVersion`、`ResearchStateHash`、`CITATION.cff`、`README.md` 及全部客户端/PC 离屏真 GL 测试版本断言至 `v0.9.24`，并为迷雾与小地图离屏视觉用例支持自定义分辨率参数；
+  - 将云端 PR 工作流 `public-detekt` 拆为独立并行作业并纳入 `public-coverage` 强门禁，依据云端实测耗时将 `public_mechanism_timings.json` 校准为 6 分片 LPT 均衡调度；
   - 完成 42 组双轨运动学基准矩阵重冻（42/42 零地形穿透与零刚核重叠、12/12 `1T==4T==8T` `SHA-256` 逐比特一致，500 船绕岛 `8T` 平均步耗由 `7.808 ms` 压降至 `3.367 ms` / `-56.9%`），并验证本地默认 `:Engine:core:test` 相对 `v0.9.11` 累计提速 `75.99%`；
   - 通过全 5 模块零警告 `detekt`、全 5 模块 JUnit 单测（含 Android API 26 字节码守卫）、109 项 Python 工具链单测（`-W error`）、15 场景 `dev-ab` 零漂移回归、本地完整 `public_batch`（`pr` + `long`）、`350×350` 有雾 AI `4×` 与 `Shore to Shore` `8×` 离屏真 GL 压测（0 慢帧、无长 GC 停顿）、`1920×1080` 真 GL 实拍核验、Android Debug APK 打包校验（无科研类与商业资产碰撞）及 Windows 原生便携 `.exe` 异地真 GL 冒烟。
 

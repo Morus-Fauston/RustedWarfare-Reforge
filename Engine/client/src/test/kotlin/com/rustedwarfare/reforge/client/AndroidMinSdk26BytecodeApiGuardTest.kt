@@ -570,8 +570,16 @@ class AndroidMinSdk26BytecodeApiGuardTest {
             }
         }
 
-        val coreDir = repoRoot.resolve("Engine/core/build/classes/kotlin/main")
-        val clientDir = repoRoot.resolve("Engine/client/build/classes/kotlin/main")
+        fun resolveCompiledClassesDir(moduleName: String): Path {
+            val candidates = listOf(
+                repoRoot.resolve("Engine/$moduleName/build/classes/kotlin/main"),
+                repoRoot.resolve("SimulationTest/build/$moduleName/classes/kotlin/main"),
+            )
+            return candidates.firstOrNull { Files.isDirectory(it) } ?: candidates.first()
+        }
+
+        val coreDir = resolveCompiledClassesDir("core")
+        val clientDir = resolveCompiledClassesDir("client")
         assertTrue(Files.isDirectory(coreDir), "Missing compiled :core classes directory: $coreDir")
         assertTrue(Files.isDirectory(clientDir), "Missing compiled :client classes directory: $clientDir")
 

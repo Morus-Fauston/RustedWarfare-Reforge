@@ -28,7 +28,7 @@ from public_distribution import digest, package_files, toolchain_identity
 from public_scenarios import run_scenarios
 
 
-MECHANISMS = ('mechanisms-1', 'mechanisms-2', 'mechanisms-3', 'mechanisms-4')
+MECHANISMS = ('mechanisms-1', 'mechanisms-2', 'mechanisms-3', 'mechanisms-4', 'mechanisms-5', 'mechanisms-6')
 KNOWN_MECHANISM_MODULES = ('core', 'client', 'pc', 'research', 'tools')
 PRECOMPILED_BUILD_SUBTREES = tuple(
     f'{prefix}{leaf}'
@@ -408,7 +408,7 @@ def new_plan(repo, layer_kind='pr', *, all_formats=False):
                 shards=shards, timing=timing['source'], **extra)
 
 
-def prepare(repo, output, layer_kind='pr', *, all_formats=False):
+def prepare(repo, output, layer_kind='pr', *, all_formats=False, run_detekt=True):
     output.mkdir(parents=True)
     transfer = output/'transfer'
     transfer.mkdir()
@@ -418,7 +418,7 @@ def prepare(repo, output, layer_kind='pr', *, all_formats=False):
     detekt_receipt = None
     with resources(['build:'+str(repo/'Engine'), 'build:'+str(repo/'SimulationTest')]):
         gradle = measure_gradle(repo, output)
-        if layer_kind == 'pr':
+        if layer_kind == 'pr' and run_detekt:
             detekt_receipt = run_engine_detekt(repo, output)
         built = build_shared_distribution(
             repo,
@@ -731,7 +731,9 @@ def aggregate(bundle, plan_sha, folder, pins, jobs, artifacts, admit_raw, *, rec
     attempt = bundle['identity']['attempt']
     expected = bundle['shards']
     effective_layer = layer_kind or bundle.get('layer', {}).get('kind', 'pr')
-    required_jobs = ('prepare', 'scenarios') if effective_layer == 'long' else ('prepare', 'mechanism', 'scenarios')
+    required_jobs = ('prepare', 'scenarios') if effective_layer == 'long' else (
+        ('prepare', 'detekt', 'mechanism', 'scenarios') if 'detekt' in jobs else ('prepare', 'mechanism', 'scenarios')
+    )
     inputs = {}
     for path in sorted(folder.glob('*/receipt.json')):
         try:
@@ -798,10 +800,15 @@ def main():
     parser.add_argument('--receipts', type=Path)
     parser.add_argument('--all-formats', action='store_true',
                         help='Expand all equivalentTo aliases and execute all three-format scenarios')
+    parser.add_argument('--skip-detekt', action='store_true',
+                        help='Skip running Engine detekt inside prepare when a dedicated parallel detekt job runs it')
     args = parser.parse_args()
     output = args.output.resolve()
     if args.action == 'prepare':
-        output_pin('plan_sha', prepare(REPO, output, layer_kind=args.layer, all_formats=args.all_formats))
+        output_pin(
+            'plan_sha',
+            prepare(REPO, output, layer_kind=args.layer, all_formats=args.all_formats, run_detekt=not args.skip_detekt),
+        )
         return 0
     if args.action == 'shard':
         try:
