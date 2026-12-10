@@ -1,3 +1,14 @@
+v0.9.15 (2026-12-10 08:23)
+  修复: 根治连排工厂胶囊跨厂幽灵态焊死、双厂门前交叉互锁与无干预饱和排产掉速
+  - 禁止胶囊载具在建筑中心逃逸时全局降级裸地面网格，并将出厂穿透与离心推挤升级为多建筑实际重叠格单调缩减模型（同步保障候选步回滚隔离及瞬移/变形即时清理）
+  - 补齐地面胶囊建筑逃逸正交轴投影滑动与贴墙纵向脱困，将中心已出母厂的门廊驻停单位纳入必弹出范围，收窄跨厂碰撞豁免以消除双厂门前交叉互锁
+  - 抽离零分配 FactoryCentrifugalEjector，修复超 6 层推挤波次截断短路并对重度封死门廊启用确定性周期退避，外围松动或下达新指令即刻唤醒
+  - 补齐跨厂扇形停泊识别、高油门停滞落位与无集结点出厂聚拢完成判据，并将 PostArrivalSoftHullRelaxation 升级为按槽位复用数组与静默帧精确跳帧
+  技术: 新增连排厂饱和与回滚契约单测并同步版本至 v0.9.15
+  - 新增 EngP029002FactoryRowSaturationAndEscapeTest 并登记入公开移动套件，同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.15，通过 5 模块 detekt、全量 :core:test 与 15 场景 dev-ab 回归
+
+====
+
 v0.9.14 (2026-12-10 04:40)
   调整: 接入云端受控 Gradle 缓存与预编译测试产物下发复用，并落地 :research/detekt 入网与两阶段 LPT 贪心均衡分片
   - 在 public-pr.yml 与 public-long.yml 配置只读恢复与仅限 main 分支写入的受控 Gradle 缓存，在 public-prepare 前置执行 5 模块 detekt 快检并将 Engine/config/detekt 纳入公开防篡改源码闭包

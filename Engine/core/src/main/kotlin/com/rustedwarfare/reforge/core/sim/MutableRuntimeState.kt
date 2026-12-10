@@ -319,12 +319,39 @@ internal data class MutableUnit(
     /**
      * One-way factory-exit phasing state (ADR-006 / ADR-022 / ENG-P026-001):
      * Set exclusively at birth inside a stationary production building footprint; permanently cleared
-     * once the unit's collision hull clears its producer footprint (or producer/unit dies or is carried).
+     * once the unit's collision hull clears all overlapped building cells (or unit dies/is carried).
      */
     var factoryExitPhasing: Boolean
         get() = (stateFlags and FLAG_FACTORY_EXIT_PHASING) != 0
         set(value) {
-            stateFlags = if (value) stateFlags or FLAG_FACTORY_EXIT_PHASING else stateFlags and FLAG_FACTORY_EXIT_PHASING.inv()
+            stateFlags = if (value) {
+                stateFlags or FLAG_FACTORY_EXIT_PHASING
+            } else {
+                stateFlags and (FLAG_FACTORY_EXIT_PHASING or FLAG_PHASING_CENTER_IN_BUILDING).inv()
+            }
+        }
+
+    /** True while [factoryExitPhasing] is active and [position] still lies inside a live building footprint. */
+    var phasingCenterInBuilding: Boolean
+        get() = (stateFlags and FLAG_PHASING_CENTER_IN_BUILDING) != 0
+        set(value) {
+            stateFlags = if (value) stateFlags or FLAG_PHASING_CENTER_IN_BUILDING else stateFlags and FLAG_PHASING_CENTER_IN_BUILDING.inv()
+        }
+
+    /** Consecutive ticks blocked by >6-layer doorway saturation in `FactoryExit` (0..15). */
+    var ejectSaturationStreak: Int
+        get() = (stateFlags ushr SHIFT_EJECT_SATURATION) and MASK_EJECT_SATURATION
+        set(value) {
+            val clamped = value.coerceIn(0, MASK_EJECT_SATURATION)
+            stateFlags = (stateFlags and (MASK_EJECT_SATURATION shl SHIFT_EJECT_SATURATION).inv()) or
+                (clamped shl SHIFT_EJECT_SATURATION)
+        }
+
+    /** True when the previous `PostArrivalSoftHullRelaxation` pass achieved zero net displacement. */
+    var softRelaxationClamped: Boolean
+        get() = (stateFlags and FLAG_SOFT_RELAXATION_CLAMPED) != 0
+        set(value) {
+            stateFlags = if (value) stateFlags or FLAG_SOFT_RELAXATION_CLAMPED else stateFlags and FLAG_SOFT_RELAXATION_CLAMPED.inv()
         }
 
     private fun ensureSubmersible(): SubmersibleRuntime {
@@ -490,6 +517,10 @@ internal data class MutableUnit(
         const val FLAG_HOLD_POSITION: Int = 1 shl 3
         const val FLAG_CENTRIFUGAL_EJECTING: Int = 1 shl 4
         const val FLAG_FACTORY_EXIT_PHASING: Int = 1 shl 5
+        const val FLAG_PHASING_CENTER_IN_BUILDING: Int = 1 shl 6
+        const val SHIFT_EJECT_SATURATION: Int = 7
+        const val MASK_EJECT_SATURATION: Int = 0xF
+        const val FLAG_SOFT_RELAXATION_CLAMPED: Int = 1 shl 11
     }
 
     var submarineSurfaceIntent: Boolean
@@ -1009,13 +1040,22 @@ internal data class MutableUnit(
     }
 
     inline fun updateNavigation(transform: (UnitNavigationState) -> UnitNavigationState) {
+        val prevMoveId = nav.originMoveId
         val next = transform(nav)
-        if (next !== nav) nav = next
+        if (next !== nav) {
+            nav = next
+            if (next.originMoveId != prevMoveId) {
+                ejectSaturationStreak = 0
+                softRelaxationClamped = false
+            }
+        }
     }
 
     /** End the command while preserving linear/angular speed for the existing coasting rule. */
     fun cancelRoute(clearRequested: Boolean = false) {
         nav = nav.cancelRoute()
+        ejectSaturationStreak = 0
+        softRelaxationClamped = false
         _localProgressTime = 0.0
         _lastAvoidHeadingDeg = null
         if (clearRequested) _movementRequested = false

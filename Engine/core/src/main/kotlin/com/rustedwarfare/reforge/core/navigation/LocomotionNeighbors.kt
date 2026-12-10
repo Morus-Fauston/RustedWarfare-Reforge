@@ -79,7 +79,10 @@ internal fun LocomotionModule.queryVisibleNeighbors(
     val allConnectedInRadius = !aBlocked && isSub1 && cf != null && aRings > 1 &&
         aRings > kotlin.math.ceil(maxCandDist / min(tw, th)).toInt() + 1
     val ownOwner = unit.ownerPlayerId
+    val ownTeam = if (ownSlot >= 0) soa.teamIds[ownSlot] else (unit.ownerTeamId ?: ownOwner)
     val ownPhasing = unit.factoryExitPhasing
+    val ownCenterInBuilding = ownPhasing && unit.phasingCenterInBuilding
+    val ownProducer = unit.productionOrigin?.producerId
     val checkFog = host.hasActiveFogVision
     return host.spatialIndex.queryFrozenSlotsTopKInto(
         observer = unit,
@@ -91,9 +94,19 @@ internal fun LocomotionModule.queryVisibleNeighbors(
         outDistSq = scratch.neighborsDistSq,
         observerSlot = ownSlot,
     ) { s, slot ->
-        if (s.hardRadius[slot] <= 0.0 || s.isFactoryExitPhasing(slot)) return@queryFrozenSlotsTopKInto false
-        if (ownPhasing && (protectedClusterKey == null || s.activeClusterKeys[slot] !== protectedClusterKey)) {
+        if (s.hardRadius[slot] <= 0.0 || ownCenterInBuilding || s.isPhasingCenterInBuilding(slot)) {
             return@queryFrozenSlotsTopKInto false
+        }
+        val otherPhasing = s.isFactoryExitPhasing(slot)
+        if (ownPhasing || otherPhasing) {
+            val otherProd = s.producerIds[slot]
+            val crossFactorySameSide = ownProducer != null && otherProd != null && ownProducer != otherProd &&
+                s.teamIds[slot] == ownTeam && !s.isAnchored(slot) && !unit.holdPosition
+            if (!crossFactorySameSide &&
+                (otherPhasing || protectedClusterKey == null || s.activeClusterKeys[slot] !== protectedClusterKey)
+            ) {
+                return@queryFrozenSlotsTopKInto false
+            }
         }
         if (checkFog && s.ownerPlayerIds[slot] != ownOwner &&
             !host.isVisibleTo(ownOwner, s.positions[slot]!!, s.isNativeTransportPlacement(slot))
@@ -158,8 +171,13 @@ internal fun LocomotionModule.queryOpposingLookahead(
         outDistSq = scratch.opposingDistSq,
         observerSlot = ownSlot,
     ) { s, slot ->
-        if (s.hardRadius[slot] <= 0.0 || s.isFactoryExitPhasing(slot) || !s.isMoving(slot) || s.speed[slot] <= 0.12 * maximumSpeed) {
+        if (s.hardRadius[slot] <= 0.0 || s.isPhasingCenterInBuilding(slot) || !s.isMoving(slot) || s.speed[slot] <= 0.12 * maximumSpeed) {
             return@queryFrozenSlotsTopKInto false
+        }
+        if (s.isFactoryExitPhasing(slot)) {
+            val ownProd = unit.productionOrigin?.producerId
+            val otherProd = s.producerIds[slot]
+            if (ownProd == null || otherProd == null || ownProd == otherProd) return@queryFrozenSlotsTopKInto false
         }
         val spd = s.velSpeed[slot]
         if (spd <= 1e-7 || (desiredDir.x * s.velX[slot] + desiredDir.y * s.velY[slot]) / spd >= -0.25) {

@@ -168,11 +168,13 @@ internal fun WorldSpatialIndex.beginStepImpl(
                     strictExteriorWall = strictWall,
                     circleHardCore = isCap && u.definition.hardCoreCollision is MovementCollisionShape.Circle,
                     altEscortActive = altEscort,
+                    phasingCenterInBuilding = u.factoryExitPhasing && u.phasingCenterInBuilding,
                 )
                 dstSoa.unitIds[idx] = u.unitId
                 dstSoa.updateKeys[idx] = u.updateKey
                 dstSoa.ownerPlayerIds[idx] = u.ownerPlayerId
                 dstSoa.teamIds[idx] = teamByPlayerId[u.ownerPlayerId] ?: u.ownerPlayerId
+                dstSoa.producerIds[idx] = u.productionOrigin?.producerId
                 dstSoa.parkedClusterKeys[idx] = parkedGroup
                 dstSoa.activeClusterKeys[idx] = u.landingMember?.group
                 dstSoa.collisionShapes[idx] = shape
@@ -317,8 +319,10 @@ internal fun WorldSpatialIndex.refreshFrozenUnitsImpl(
             strictExteriorWall = strictWall,
             circleHardCore = isCap && u.definition.hardCoreCollision is MovementCollisionShape.Circle,
             altEscortActive = altEscort,
+            phasingCenterInBuilding = u.factoryExitPhasing && u.phasingCenterInBuilding,
         )
         dstSoa.teamIds[slot] = teamByPlayerId[u.ownerPlayerId] ?: u.ownerPlayerId
+        dstSoa.producerIds[slot] = u.productionOrigin?.producerId
         val desTarget = u.pathPoints.firstOrNull() ?: u.moveTarget
         if (desTarget != null && mv.moveSpeed > 0.0) {
             val tdx = desTarget.x - pos.x

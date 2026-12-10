@@ -133,8 +133,46 @@ internal object UnitContact {
         }
     }
 
+    /** True while [unit] is phasing AND its center still lies inside a live building footprint. */
+    internal fun exemptsSingleUnitFactoryPhasing(unit: MutableUnit): Boolean =
+        unit.factoryExitPhasing && unit.phasingCenterInBuilding
+
+    /**
+     * Symmetric unit-vs-unit factory-exit phasing collision exemption (`ADR-006` / `ENG-P029-002` `Q1-C`):
+     * - Exempts pairs where either unit is phasing with its center still inside a live building footprint,
+     *   or both share the same parent factory, or involve a non-factory/enemy/hold/unpushable doorway blocker;
+     * - Restores normal rigid-core contact for cross-factory friendly units whose centers have both exited
+     *   into the doorway apron and whose rigid cores are not already overlapping (one-way separation ratchet).
+     */
+    internal fun exemptsPairForFactoryPhasing(
+        a: MutableUnit,
+        b: MutableUnit,
+        forceStrict: Boolean = false,
+        aPos: Position = a.position,
+        bPos: Position = b.position,
+    ): Boolean {
+        if (!a.factoryExitPhasing && !b.factoryExitPhasing) return false
+        if ((a.factoryExitPhasing && a.phasingCenterInBuilding) ||
+            (b.factoryExitPhasing && b.phasingCenterInBuilding)
+        ) return true
+        val prodA = a.productionOrigin?.producerId
+        val prodB = b.productionOrigin?.producerId
+        if (prodA == null || prodB == null || prodA == prodB) return true
+        val sameSide = a.ownerPlayerId == b.ownerPlayerId ||
+            (a.ownerTeamId != null && a.ownerTeamId == b.ownerTeamId)
+        if (!sameSide ||
+            a.holdPosition || b.holdPosition ||
+            a.exhibitionHoldPosition || b.exhibitionHoldPosition ||
+            a.immortalTarget || b.immortalTarget
+        ) return true
+        if (!canPushMass(a, b) || !canPushMass(b, a)) return true
+        val coreA = a.definition.pairHardCoreShape(b.definition, forceStrict)
+        val coreB = b.definition.pairHardCoreShape(a.definition, forceStrict)
+        return posesOverlap(coreA, aPos, a.heading, coreB, bPos, b.heading)
+    }
+
     fun inContact(unit: MutableUnit, other: MutableUnit, forceStrict: Boolean = false): Boolean {
-        if (unit.factoryExitPhasing || other.factoryExitPhasing) return false
+        if (exemptsPairForFactoryPhasing(unit, other, forceStrict)) return false
         val layer = layer(unit) ?: return false
         if (layer(other) != layer) return false
         val a = Body(unit.definition.pairHardCoreShape(other.definition, forceStrict), unit.heading)
@@ -146,7 +184,7 @@ internal object UnitContact {
 
     /** Full 100% physical-hull contact predicate used by transport boarding interactions. */
     fun inHullContact(unit: MutableUnit, other: MutableUnit): Boolean {
-        if (unit.factoryExitPhasing || other.factoryExitPhasing) return false
+        if (exemptsPairForFactoryPhasing(unit, other, forceStrict = true)) return false
         val layer = layer(unit) ?: return false
         if (layer(other) != layer) return false
         val a = Body(unit.definition.movementCollision, unit.heading)
@@ -158,7 +196,7 @@ internal object UnitContact {
 
     fun turn(unit: MutableUnit, shape: MovementCollisionShape.Rectangle, from: Double, requested: Double,
              spatialIndex: WorldSpatialIndex): Double {
-        if (from == requested || unit.factoryExitPhasing) return requested
+        if (from == requested || exemptsSingleUnitFactoryPhasing(unit)) return requested
         val layer = layer(unit) ?: return requested
         val radius = boundingRadius(shape)
         val sLayer = SpatialLayer.fromContact(layer)
@@ -174,7 +212,9 @@ internal object UnitContact {
                 unit.position.x - radius, unit.position.x + radius,
                 unit.position.y - radius, unit.position.y + radius,
             ) { other ->
-                if (other !== unit && !other.factoryExitPhasing && other.definition.strictExteriorWall && layer(other) == layer) {
+                if (other !== unit && !exemptsPairForFactoryPhasing(unit, other) &&
+                    other.definition.strictExteriorWall && layer(other) == layer
+                ) {
                     hasStrictPeer = true
                     true
                 } else {
@@ -193,11 +233,11 @@ internal object UnitContact {
 
     fun turn(unit: MutableUnit, shape: MovementCollisionShape.Rectangle, from: Double, requested: Double,
              units: Collection<MutableUnit>, forceStrict: Boolean = false): Double {
-        if (from == requested || unit.factoryExitPhasing) return requested
+        if (from == requested || exemptsSingleUnitFactoryPhasing(unit)) return requested
         val layer = layer(unit) ?: return requested
         var heading = requested
         for (other in units) {
-            if (unit === other || other.factoryExitPhasing || layer(other) != layer) continue
+            if (unit === other || exemptsPairForFactoryPhasing(unit, other, forceStrict) || layer(other) != layer) continue
             val pairOwn = unit.definition.pairHardCoreShape(other.definition, forceStrict)
             val ownRect = pairOwn as? MovementCollisionShape.Rectangle ?: continue
             val offset = subtract(other.position, unit.position)
@@ -232,10 +272,10 @@ internal object UnitContact {
     fun canAdvanceAgainstTurn(unit: MutableUnit, shape: MovementCollisionShape.Rectangle, from: Double,
                               probe: Double, occupants: Collection<MutableUnit>, known: (MutableUnit) -> Boolean,
                               movable: (MutableUnit) -> Boolean, forceStrict: Boolean = false): Boolean {
-        if (unit.factoryExitPhasing) return false
+        if (exemptsSingleUnitFactoryPhasing(unit)) return false
         var blockedByMovable = false
         for (other in occupants) {
-            if (other === unit || other.factoryExitPhasing || !shareLayer(unit, other) || !known(other)) continue
+            if (other === unit || exemptsPairForFactoryPhasing(unit, other, forceStrict) || !shareLayer(unit, other) || !known(other)) continue
             if (turn(unit, shape, from, probe, listOf(other), forceStrict) == probe) continue
             if (!movable(other) || !canPushMass(unit, other)) return false
             blockedByMovable = true

@@ -66,6 +66,9 @@ internal object UnitMovementOrchestrator {
             if (unit.nav.cohortEscortYielding) unit.mutateNavHot { it.cohortEscortYielding = false }
             return
         }
+        if (tryShortCircuitIdleGroundUnit(host, unit, map, movement, delta, executionStep, movePlanning, pendingFlowStart, motionSamples)) {
+            return
+        }
 
         val maximumSpeed = translations.maximumSpeed(unit, movement)
         val air = movement.type == MovementType.AIR
@@ -154,7 +157,93 @@ internal object UnitMovementOrchestrator {
             unit.movementState = MovementState.MOVING
             return true
         }
+        if (passageTarget != null && unit.factoryExitPhasing && host.isFactoryDeparture(unit) && unit.ejectSaturationStreak >= 3) {
+            val period = if (unit.ejectSaturationStreak >= 6) 16L else 8L
+            if ((executionStep % period) != 0L) {
+                unit.requestMovement(host.logicalRouteTarget(unit, passageTarget))
+                unit.speed = 0.0
+                unit.angularVelocity = 0.0
+                unit.flightVelocity = Position(0.0, 0.0)
+                unit.movementState = MovementState.MOVING
+                return true
+            }
+        }
         return false
+    }
+
+    @Suppress("LongParameterList")
+    private fun tryShortCircuitIdleGroundUnit(
+        host: UnitMovementHost,
+        unit: MutableUnit,
+        map: MapDefinition,
+        movement: com.rustedwarfare.reforge.core.content.MovementProfile,
+        delta: Double,
+        executionStep: Long,
+        movePlanning: MovePlanning,
+        pendingFlowStart: Set<String>,
+        motionSamples: MutableList<MotionStepSample>?,
+    ): Boolean {
+        if (motionSamples != null ||
+            unit.moveTarget != null ||
+            unit.speed != 0.0 ||
+            unit.angularVelocity != 0.0 ||
+            unit.flightVelocity.x != 0.0 ||
+            unit.flightVelocity.y != 0.0 ||
+            movement.type == MovementType.AIR ||
+            unit.birthRemaining > 0f ||
+            unit.factoryExitPhasing ||
+            unit.nativeTransportPlacement ||
+            unit.maneuverTurnWaypoint != null
+        ) {
+            return false
+        }
+        if (unit.optimisticSteerTarget != null &&
+            (movePlanning.pending(unit.unitId) || unit.unitId in pendingFlowStart)
+        ) {
+            return false
+        }
+        val pad = maxOf(unit.definition.movementCollision.boundingRadius, UnitLocomotion.boundaryRadius(unit))
+        if (!MapBounds.contains(
+                map.widthTiles.toDouble() * map.tileWidth,
+                map.heightTiles.toDouble() * map.tileHeight,
+                unit.position,
+                pad,
+            )
+        ) {
+            return false
+        }
+        if (unit.nav.cohortEscortYielding) unit.mutateNavHot { it.cohortEscortYielding = false }
+        if (unit.mechState?.hadMotionAim == true) unit.mechState = unit.mechState?.copy(hadMotionAim = false)
+        if (unit.transportState?.motionGate == true) host.recordMotionGate(unit, false)
+        if (delta > 0.0 && unit.terrainClearSteps < 3) {
+            val clearSteps = (unit.terrainClearSteps + 1).coerceAtMost(3)
+            val cleared = clearSteps >= 3
+            unit.mutateNavHot {
+                it.terrainClearSteps = clearSteps
+                if (cleared) {
+                    it.terrainCorrectionTime = 0.0
+                    it.terrainOnlyStall = false
+                    it.repairBackoffStep = 0L
+                    it.repairConsecutiveFailures = 0
+                }
+            }
+        }
+        LinearThrottleAndKTurn.recordPostStepProgress(
+            unit = unit,
+            movement = movement,
+            positionBefore = unit.position,
+            resolvedPosition = unit.position,
+            headingBefore = unit.heading,
+            resolvedHeading = unit.heading,
+            terrainCorrected = false,
+            unitContactLimited = false,
+            attemptedForwardMotion = false,
+            attemptedReverseMotion = false,
+            executionStep = executionStep,
+            staticOrHeavyRearBlocked = false,
+        )
+        unit.movementState = MovementState.IDLE
+        return true
     }
 
     /** Phase 2: Waypoint maintenance, arrival capture, and steering/propulsion target computation. */
@@ -335,10 +424,19 @@ internal object UnitMovementOrchestrator {
                     abs(unit.speed) <= maxOf(0.045, decelStep * 1.25) ||
                     passedClosestApproach
             } else true
-            val captured = !hasParallelBerth && linearBrakingGate && (air || unit.landingMember == null || unit.landingMember?.claimed != null ||
+            val saturatedFactoryGatherCaptured = !air &&
+                !unit.factoryExitPhasing &&
+                host.isFactoryDeparture(unit) &&
+                motionContract?.gatheringTarget != null &&
+                StrictCapture.inside(commandDistanceSquared, 36.0) &&
+                (unit.movementState == MovementState.BLOCKED ||
+                    unit.stalledRouteTicks >= 16L ||
+                    unit.hardContactLimitedTicks >= 16L)
+            val captured = !hasParallelBerth && (saturatedFactoryGatherCaptured || (linearBrakingGate && (air || unit.landingMember == null || unit.landingMember?.claimed != null ||
                 (unit.nearestMoveTarget != null && unit.definition.movementCollision is MovementCollisionShape.Circle)) &&
-                (StrictCapture.inside(commandDistanceSquared, completionRadius) || airRallyCaptured)
-            if (!approachingBuilding && !approachingRangeBand && !unit.routeTranslationClipped &&
+                (StrictCapture.inside(commandDistanceSquared, completionRadius) || airRallyCaptured)))
+            if (!approachingBuilding && !approachingRangeBand &&
+                (!unit.routeTranslationClipped || saturatedFactoryGatherCaptured) &&
                 (!followsManeuver || unit.pathPoints.size == 1) &&
                 captured
             ) {
@@ -535,21 +633,25 @@ internal object UnitMovementOrchestrator {
             CircularTerrain(it.radius, maxOf(it.radius, UnitLocomotion.boundaryRadius(unit)))
         }
         val rawCollisionMap = if (unit.birthRemaining > 0f) map else host.buildingTerrain?.collisionMap ?: map
-        val escapingBuildingCell = BuildingOverlapEscape.isCenterEscapingBuildingCell(
-            unit, map, host.buildingTerrain, movement.type,
-        )
-        val collisionMap = if (escapingBuildingCell) map else rawCollisionMap
-        val phasingProducerCellsForTurn = if (shape != null && unit.factoryExitPhasing && unit.birthRemaining == 0f && host.buildingTerrain != null) {
-            BuildingOverlapEscape.phasingProducerFootprintCells(
+        // Q1-A: Capsule hulls (hull != null) NEVER globally strip buildingTerrain to bare `map` (preventing
+        // sideways intrusion across zero-gap factory seams); circular hulls preserve C6 center-escape parity.
+        val escapingCircleBuildingCell = hull == null &&
+            BuildingOverlapEscape.isCenterEscapingBuildingCell(unit, map, host.buildingTerrain, movement.type)
+        val collisionMap = if (escapingCircleBuildingCell) map else rawCollisionMap
+        val turnEscapeCells = if (shape != null && unit.birthRemaining == 0f && host.buildingTerrain != null) {
+            BuildingOverlapEscape.overlappedBuildingCells(
                 map = map,
                 buildingTerrain = host.buildingTerrain,
+                spatialIndex = host.spatialIndex,
+                units = host.units,
                 unit = unit,
-                producer = unit.productionOrigin?.let { host.units[it.producerId] },
+                shapeOverride = shape,
+                headingOverride = headingBefore,
             )
         } else emptySet()
         val hullTerrain = shape?.let {
             val baseGrid = HullTerrainGrid.authoritative(collisionMap, movement.type)
-            BuildingOverlapEscape.leavingGrid(collisionMap, map, movement.type, phasingProducerCellsForTurn, baseGrid) ?: baseGrid
+            BuildingOverlapEscape.leavingGrid(collisionMap, map, movement.type, turnEscapeCells, baseGrid) ?: baseGrid
         }
         val requestedHeading = unit.heading
         val nearShoreLeg = maneuverLeg != null && unit.nearestMoveTarget != null && hull != null && movement.type == MovementType.WATER
@@ -617,9 +719,64 @@ internal object UnitMovementOrchestrator {
             (nearShoreLeg || (unit.terrainCorrectionTime > 0.0 && abs(steering.differenceForSample) > 25.0))
         var speedTarget = steering.speedTarget
         var requestedFraction = steering.requestedFraction
+        var wallPinnedTurnEscape = false
         if (forwardTurnEscape || sailClearOfBank) {
             speedTarget = maximumSpeed
             requestedFraction = if (maximumSpeed > 0.0) 1.0 else 0.0
+        } else if (
+            hull != null &&
+            hullTerrain != null &&
+            steering.target != null &&
+            maximumSpeed > 1e-6 &&
+            abs(speedTarget) <= 1e-4 &&
+            terrainHeading != requestedHeading &&
+            abs(ScreenPlane.difference(requestedHeading, headingBefore)) > 1e-3 &&
+            abs(ScreenPlane.difference(legalHeading, headingBefore)) < 0.25 &&
+            ScreenPlane.distanceSquared(unit.position, steering.target) > 4.0
+        ) {
+            // SPEC §4.1.4: When a stationary capsule's in-place turn (> 55°/95° heading error) is pinned by an
+            // adjacent wall/building, drive longitudinally along its current track heading (zero lateral slide)
+            // just until hull corner clearance unlocks rotation.
+            val probeDist = maxOf(maximumSpeed * delta * 2.0, 2.0)
+            val minClearSq = (probeDist * 0.25) * (probeDist * 0.25)
+            val probeRect = RectangularTerrain(hull, legalHeading)
+            val fwdDisp = ScreenPlane.displacement(legalHeading, probeDist)
+            val fwdPos = probeRect.resolve(
+                hullTerrain, unit.position, Position(unit.position.x + fwdDisp.x, unit.position.y + fwdDisp.y),
+            )
+            val fwdClear = ScreenPlane.distanceSquared(unit.position, fwdPos) >= minClearSq
+            val revPct = movement.reverseSpeedPercentage.coerceIn(0.0, 1.0)
+            val revPos = if (revPct > 0.0) {
+                probeRect.resolve(
+                    hullTerrain, unit.position, Position(unit.position.x - fwdDisp.x, unit.position.y - fwdDisp.y),
+                )
+            } else unit.position
+            val revClear = revPct > 0.0 && ScreenPlane.distanceSquared(unit.position, revPos) >= minClearSq
+            val escapeFrac = when {
+                fwdClear && revClear -> {
+                    val fwdTurn = abs(
+                        ScreenPlane.difference(
+                            RectangularTurn.resolve(hullTerrain, hull, fwdPos, legalHeading, requestedHeading),
+                            legalHeading,
+                        ),
+                    )
+                    val revTurn = abs(
+                        ScreenPlane.difference(
+                            RectangularTurn.resolve(hullTerrain, hull, revPos, legalHeading, requestedHeading),
+                            legalHeading,
+                        ),
+                    )
+                    if (revTurn > fwdTurn + 0.25) -revPct.coerceAtLeast(0.25) else 0.65
+                }
+                fwdClear -> 0.65
+                revClear -> -revPct.coerceAtLeast(0.25)
+                else -> 0.0
+            }
+            if (escapeFrac != 0.0) {
+                speedTarget = maximumSpeed * escapeFrac
+                requestedFraction = escapeFrac
+                wallPinnedTurnEscape = true
+            }
         }
         if (legalHeading != unit.heading) {
             val adjustment = ScreenPlane.difference(legalHeading, requestedHeading)
@@ -641,7 +798,7 @@ internal object UnitMovementOrchestrator {
             requestedFraction = requestedFraction,
             nearShoreLeg = nearShoreLeg,
             forwardTurnEscape = forwardTurnEscape,
-            sailClearOfBank = sailClearOfBank,
+            sailClearOfBank = sailClearOfBank || wallPinnedTurnEscape,
             shape = shape,
             hull = hull,
             circle = circle,

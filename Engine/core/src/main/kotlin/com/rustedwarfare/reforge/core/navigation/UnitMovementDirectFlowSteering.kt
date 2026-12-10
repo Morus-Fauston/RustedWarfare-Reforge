@@ -145,7 +145,7 @@ internal fun UnitMovementOrchestrator.steerDirectOrFlowUnit(
         if (terminalDecision?.inClusterZone == true && terminalDecision.flankAim == null) 0.72 else 0.0,
         if (terminalDecision?.flankAim == null) convergenceAdvice.dockingWeightFloor else 0.0,
     )
-    val departingProducer = (unit.factoryExitPhasing && unit.landingMember == null) || unit.productionOrigin?.let { origin ->
+    val departingProducer = (unit.factoryExitPhasing && unit.phasingCenterInBuilding) || unit.productionOrigin?.let { origin ->
         val producer = host.units[origin.producerId]
         val reach = unit.definition.movementCollision.boundingRadius + (producer?.definition?.radius ?: 0.0) + maxOf(map.tileWidth, map.tileHeight) * 2.0
         if (host.buildingTerrain == null || producer == null ||
@@ -177,8 +177,9 @@ internal fun UnitMovementOrchestrator.steerDirectOrFlowUnit(
             ).isNotEmpty()
         }
     } == true
-    val useLocomotion2d = host.trafficSeparationEnabled && !temporaryBirth && !departingProducer && !approachingBoarding &&
-        movement.type != MovementType.AIR && !preciseSlide && !closeExactSnap &&
+    val saturatedDepartureProbe = host.isFactoryDeparture(unit) && unit.ejectSaturationStreak >= 3
+    val useLocomotion2d = host.trafficSeparationEnabled && !temporaryBirth && !departingProducer && !saturatedDepartureProbe &&
+        !approachingBoarding && movement.type != MovementType.AIR && !preciseSlide && !closeExactSnap &&
         (motionContract?.enableLocalAvoidance != false)
     val enRouteParallelAim = if (terminalDecision?.flankAim == null && unit.landingMember != null &&
         unit.nearestMoveTarget == null && !approachingBuilding && !approachingRangeBand

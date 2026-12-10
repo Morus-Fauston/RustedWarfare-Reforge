@@ -244,7 +244,9 @@ internal object LocomotionModule {
         engagementArcRadius: Double = 0.0,
         protectedClusterKey: Any? = null,
     ): SolveResult {
-        if (maximumSpeed <= EPS || delta <= 0.0 || (unit.factoryExitPhasing && protectedClusterKey == null)) {
+        if (maximumSpeed <= EPS || delta <= 0.0 ||
+            (unit.factoryExitPhasing && unit.phasingCenterInBuilding && protectedClusterKey == null)
+        ) {
             return passthrough(unit, desiredTarget, baseSpeedTarget, maximumSpeed)
         }
         val config = host.kinematicsConfig

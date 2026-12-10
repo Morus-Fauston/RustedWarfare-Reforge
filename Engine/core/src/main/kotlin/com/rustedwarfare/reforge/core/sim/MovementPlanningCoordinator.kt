@@ -1015,6 +1015,7 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
             if (UnitLocomotion.movement(unit).type == MovementType.AIR) continue
             if (unit.birthRemaining > 0f) continue
             if (FactoryExit.isNativeSeaDeparture(unit)) continue
+            if (unit.ejectSaturationStreak >= 3 && FactoryExit.isFactoryDeparture(unit)) continue
             if (context.currentStepState.movePlanning.pending(unit.unitId)) continue
             val target = unit.moveTarget ?: continue
             val lmFlow = unit.landingMember
@@ -1143,6 +1144,7 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
             val target = unit.moveTarget ?: continue
             if (!unit.alive || unit.carriedBy != null || unit.unitId in passageWaiting || unit.unitId in seaDepartureWaiting) continue
             if (unit.cohortEscortYielding) continue
+            if (unit.ejectSaturationStreak >= 3 && FactoryExit.isFactoryDeparture(unit)) continue
             val stalled = unit.stalledRouteTicks
             val movingContact = unit.hardContactLimitedTicks
             val waitingForRoute = unit.landingMember?.claimed != null && unit.pathPoints.isEmpty()

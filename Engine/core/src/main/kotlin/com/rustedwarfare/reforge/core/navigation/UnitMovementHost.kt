@@ -97,6 +97,8 @@ internal interface UnitMovementHost {
     fun isMovementActionLocked(unit: MutableUnit): Boolean
     fun isUnitIdleForSoftRelaxation(unit: MutableUnit): Boolean = true
     fun isNativeSeaDeparture(unit: MutableUnit): Boolean
+    fun isFactoryDeparture(unit: MutableUnit): Boolean =
+        unit.productionOrigin != null && unit.originMoveId == "production-exit:${unit.unitId}"
     fun combatWeaponRange(unit: MutableUnit): Double?
     fun recordMotionGate(unit: MutableUnit, active: Boolean)
     fun isLoadingPairAtContact(pusher: MutableUnit, blocker: MutableUnit): Boolean

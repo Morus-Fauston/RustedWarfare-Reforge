@@ -694,6 +694,8 @@ class SimulationContext internal constructor(
     internal fun materializeRetainedSnapshotsBeforeInPlaceMutation() =
         observations.materializeRetainedSnapshotsBeforeInPlaceMutation()
 
+    internal var lastFactoryExitNanos: Long = 0L
+
     fun advance(step: Step): Observation = advanceInternal(step) {}
 
     internal fun advanceWithInjectedFailureForTest(step: Step): Observation =
@@ -1012,6 +1014,8 @@ class SimulationContext internal constructor(
                     orderedUnits().toList()
                 }
                 val activeSolver = activeShardedAvoidanceSolver()
+                val buildingChangedForPhasing = steps.current.buildingTerrain !== spatialIndex.lastPhasingRefreshBuildingGrid
+                spatialIndex.lastPhasingRefreshBuildingGrid = steps.current.buildingTerrain
                 try {
                     if (activeSolver != null) {
                         val preSolveT0 = if (loopTimers != null) System.nanoTime() else 0L
@@ -1038,6 +1042,7 @@ class SimulationContext internal constructor(
                             passageWaiting = passageWaiting,
                             seaDepartureWaiting = seaDepartureWaiting,
                             hasMultipleAliveOwners = hasMultipleAliveOwners,
+                            buildingChangedForPhasing = buildingChangedForPhasing,
                             loopTimers = loopTimers,
                         )
                     }
@@ -1048,6 +1053,7 @@ class SimulationContext internal constructor(
                         stepUnitIterationScratchInUse = false
                     }
                 }
+                val ejT0 = if (prof != null) System.nanoTime() else 0L
                 FactoryExit.applyCentrifugalFactoryEjection(
                     map = currentScenario.map,
                     buildingTerrain = steps.current.buildingTerrain,
@@ -1055,6 +1061,7 @@ class SimulationContext internal constructor(
                     orderedUnits = orderedUnits(),
                     units = units,
                     delta = step.delta,
+                    stepIndex = step.stepIndex,
                     canEjectInside = ::canEjectFromFactory,
                     canDisplace = ::canDisplaceInContact,
                 ) { relocated ->
@@ -1068,6 +1075,9 @@ class SimulationContext internal constructor(
                         }
                     }
                     candidate.state.landingOccupancy.update(relocated)
+                }
+                if (prof != null) {
+                    lastFactoryExitNanos = (System.nanoTime() - ejT0).coerceAtLeast(0L)
                 }
                 PostArrivalSoftHullRelaxation.relaxStep(
                     host = movementPlanning.movementHost,
@@ -1100,6 +1110,11 @@ class SimulationContext internal constructor(
                     if (parent.alive && !parent.reclaimed && parent.carriedBy == null && pending.queuedAt < step.stepIndex) {
                         val authMap = steps.current.buildingTerrain?.collisionMap ?: currentScenario.map
                         AttachmentBlink.advanceParent(steps.current, parent, pending, authMap)
+                        if (parent.factoryExitPhasing) {
+                            BuildingOverlapEscape.refreshFactoryExitPhasing(
+                                currentScenario.map, steps.current.buildingTerrain, units, parent, spatialIndex,
+                            )
+                        }
                     }
                 }
                 UnitAttachments.settleLifecycle(steps.current, currentScenario)
@@ -1154,6 +1169,7 @@ class SimulationContext internal constructor(
         passageWaiting: Set<String>,
         seaDepartureWaiting: Set<String>,
         hasMultipleAliveOwners: Boolean,
+        buildingChangedForPhasing: Boolean,
         loopTimers: LongArray?,
     ) {
         val attachment = unit.attachment
@@ -1208,8 +1224,17 @@ class SimulationContext internal constructor(
             unit.factoryExitPhasing = false
             return
         }
-        if (unit.factoryExitPhasing) {
-            BuildingOverlapEscape.refreshFactoryExitPhasing(currentScenario.map, steps.current.buildingTerrain, units, unit)
+        val mvTypeForPhasing = UnitLocomotion.movement(unit).type
+        if (unit.factoryExitPhasing && (buildingChangedForPhasing || unit.reclaimed ||
+                unit.definition.building != null ||
+                mvTypeForPhasing == MovementType.NONE || mvTypeForPhasing == MovementType.AIR ||
+                unit.spiderBlink != null ||
+                CustomUnitActions.movementLocked(unit, matchRules.unitActionHead(unit)) ||
+                (unit.producerId != null && units[unit.producerId]?.alive != true))
+        ) {
+            BuildingOverlapEscape.refreshFactoryExitPhasing(
+                currentScenario.map, steps.current.buildingTerrain, units, unit, spatialIndex,
+            )
         }
         val hBeforeFall = unit.height
         UnitAttachments.advanceOpeningFall(unit, step.delta.toFloat())
@@ -1234,6 +1259,7 @@ class SimulationContext internal constructor(
         if (unit.birthRemaining > 0f) {
             unit.birthRemaining = maxOf(0f, unit.birthRemaining - 1f)
             if (unit.birthRemaining == 0f) {
+                spatialIndex.lastRelaxDelta = Double.NaN
                 if (headKind == UnitTaskKind.PATROL || headKind == UnitTaskKind.GUARD || headKind == UnitTaskKind.UNLOAD ||
                     headKind == UnitTaskKind.BUILD || headKind == UnitTaskKind.CONSTRUCT || headKind == UnitTaskKind.RECLAIM
                 ) unit.cancelRoute()
@@ -1383,6 +1409,11 @@ class SimulationContext internal constructor(
                 if (actionCompleted) pendingEvents += Event("unit-action-completed", unit.unitId)
                 if (actionForm !== unit.definition) {
                     spatialIndex.relocate(unit)
+                    if (unit.factoryExitPhasing) {
+                        BuildingOverlapEscape.refreshFactoryExitPhasing(
+                            currentScenario.map, steps.current.buildingTerrain, units, unit, spatialIndex,
+                        )
+                    }
                     if (actionLayerBefore == ContactLayer.SUBMERGED && UnitContact.layer(unit) == ContactLayer.SURFACE) {
                         val posBeforeDepen = unit.position
                         if (!BuoyantDepenetration.depenetrateOnSurface(unit, units, spatialIndex, currentScenario.map, buildingTerrain)) {
@@ -1402,6 +1433,11 @@ class SimulationContext internal constructor(
         }
         val avoidPoseT0 = if (trackAvoid) System.nanoTime() else 0L
         if (unit.definition.blink != null && unit.blinkCooldownUntil > blinkCooldown) {
+            if (unit.factoryExitPhasing) {
+                BuildingOverlapEscape.refreshFactoryExitPhasing(
+                    currentScenario.map, steps.current.buildingTerrain, units, unit, spatialIndex,
+                )
+            }
             combat.expandStepOwnerBounds(unit.ownerPlayerId, unit.position)
             commands.resumeProductionRoute(unit, currentScenario.map, step.stepIndex)
         } else if (!fourLegged && !holdShowcasePose) {
@@ -1514,6 +1550,11 @@ class SimulationContext internal constructor(
                 ) {
                     if (beforeAutomatic !== unit.definition) {
                         spatialIndex.relocate(unit)
+                        if (unit.factoryExitPhasing) {
+                            BuildingOverlapEscape.refreshFactoryExitPhasing(
+                                currentScenario.map, steps.current.buildingTerrain, units, unit, spatialIndex,
+                            )
+                        }
                         productionLedger = CustomUnitActions.reconcilePostConversion(
                             unit, beforeAutomatic, currentScenario.unitDefinitions, autoQueueBefore, false, productionLedger)
                     }

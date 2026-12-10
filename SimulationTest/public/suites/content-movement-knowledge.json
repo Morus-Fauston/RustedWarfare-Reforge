@@ -99,6 +99,7 @@
       "com.rustedwarfare.reforge.core.sim.EngP027005CapsuleRegressionAndWireframeTest",
       "com.rustedwarfare.reforge.core.sim.EngP027006MultiCoreSoaAndConfigTest",
       "com.rustedwarfare.reforge.core.sim.EngP027008FogSafeSearchForkTest",
+      "com.rustedwarfare.reforge.core.sim.EngP029002FactoryRowSaturationAndEscapeTest",
       "com.rustedwarfare.reforge.core.sim.EngTest015002CollisionTerrainAndSchedulerTest",
       "com.rustedwarfare.reforge.core.sim.EngTest015004FactoryEjectionAndAiOutletTest",
       "com.rustedwarfare.reforge.core.sim.ExhibitionAndBayStressContractTest",

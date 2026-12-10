@@ -43,7 +43,8 @@ internal object TerminalLanding {
         group: GroupMoveRequest,
         hardR: Double,
     ): Boolean {
-        if (!host.spatialIndex.hasAnyParkedInGroup(group)) return false
+        val isFactoryFan = group.noParkingCorridor != null
+        if (!isFactoryFan && !host.spatialIndex.hasAnyParkedInGroup(group)) return false
         val layer = UnitContact.layer(unit) ?: return false
         val spatialLayer = SpatialLayer.fromContact(layer)
         val edgeQueryR = hardR + max(36.0, hardR * 1.25)
@@ -54,9 +55,10 @@ internal object TerminalLanding {
             unit.position.y - edgeQueryR, unit.position.y + edgeQueryR,
             useBufferRadius = false,
         ) { other ->
-            if (other !== unit && other.alive &&
-                other.landingMember?.group === group && other.landingMember?.parked == true
-            ) {
+            val isSettledPeer = (other.landingMember?.group === group && other.landingMember?.parked == true) ||
+                (isFactoryFan && other.ownerPlayerId == unit.ownerPlayerId && other.moveTarget == null &&
+                    (other.landingMember?.parked == true || other.productionOrigin != null))
+            if (other !== unit && other.alive && isSettledPeer) {
                 val otherR = max(1.0, other.definition.movementCollision.boundingRadius)
                 val reach = hardR + otherR + max(15.0, hardR * 1.20)
                 if (ScreenPlane.distanceSquared(unit.position, other.position) <= reach * reach) {
@@ -132,6 +134,7 @@ internal object TerminalLanding {
         val landingZoneR = if (member.group.dynamicCluster) max(baseZoneR, min(360.0, max(180.0, hardR * 22.0))) else baseZoneR
         val hullGrid = HullTerrainGrid.authorized(terrain)
 
+        val isFactoryFan = member.group.noParkingCorridor != null
         val hasTerrainLosToGoal = precomputedHasTerrainLos
             ?: hasPassableTerrainLos(terrain, hullGrid, terrainShape, unit.position, goal, unit.heading, terrainR)
 
@@ -148,7 +151,10 @@ internal object TerminalLanding {
             for (i in 0 until edgePeers.size) {
                 val other = edgePeers[i]
                 if (other === unit || !other.alive) continue
-                if (other.landingMember?.group !== member.group || other.landingMember?.parked != true) continue
+                val isSettledPeer = (other.landingMember?.group === member.group && other.landingMember?.parked == true) ||
+                    (isFactoryFan && other.ownerPlayerId == unit.ownerPlayerId && other.moveTarget == null &&
+                        (other.landingMember?.parked == true || other.productionOrigin != null))
+                if (!isSettledPeer) continue
                 val otherR = max(1.0, other.definition.movementCollision.boundingRadius)
                 val reach = hardR + otherR + max(15.0, hardR * 1.20)
                 if (ScreenPlane.distanceSquared(unit.position, other.position) <= reach * reach &&
@@ -161,7 +167,7 @@ internal object TerminalLanding {
         }
 
         val overflowCrossCorner = if (!hasTerrainLosToGoal) {
-            val withinOverflowHorizon = geoDistToGoal <= landingZoneR * 1.35 ||
+            val withinOverflowHorizon = isFactoryFan || geoDistToGoal <= landingZoneR * 1.35 ||
                 (topology != null && topology.hasPocket && topology.isReachable(unit.position))
             withinOverflowHorizon && touchesSettledPeerWithLos()
         } else false
@@ -182,7 +188,6 @@ internal object TerminalLanding {
             }
         }
 
-        val isFactoryFan = member.group.noParkingCorridor != null
         val inNoParkingCorridor = isCircle && member.group.noParkingCorridor?.contains(unit.position, hardR) == true
         // For no-rally factory fan units still clear of their own outer fan slot, do not hijack steering
         // while they are actively moving toward their assigned fan slot; only engage settling once inside
@@ -310,7 +315,9 @@ internal object TerminalLanding {
         for (i in 0 until neighbors.size) {
             val other = neighbors[i]
             if (other === unit || !other.alive) continue
-            val isSettledPeer = other.landingMember?.group === member.group && other.landingMember?.parked == true
+            val isSettledPeer = (other.landingMember?.group === member.group && other.landingMember?.parked == true) ||
+                (isFactoryFan && other.ownerPlayerId == unit.ownerPlayerId && other.moveTarget == null &&
+                    (other.landingMember?.parked == true || other.productionOrigin != null))
             val isStationary = other.moveTarget == null
             if (!isSettledPeer && !isStationary) continue
             if (!host.knowsRouteOccupant(unit, other)) continue
@@ -383,8 +390,10 @@ internal object TerminalLanding {
             }
         }
 
+        val stalledInExteriorFan = isFactoryFan && !inNoParkingCorridor &&
+            (abs(unit.speed) <= 0.20 * maxSpeed || member.lowProgressTicks >= HIGH_SPEED_STALL_TICKS)
         // Not blocked by any stationary core yet: keep driving straight toward goal!
-        if (!connectedToSettledCore && !frontBlockedByStationary) {
+        if (!connectedToSettledCore && !frontBlockedByStationary && !stalledInExteriorFan) {
             val nextBest = min(member.bestDistToGoal, progressMetric)
             val updated = if (member.flankSign != 0 || member.lowProgressTicks != 0L || member.bestDistToGoal != nextBest) {
                 member.copy(flankSign = 0, lowProgressTicks = 0L, bestDistToGoal = nextBest)
@@ -401,10 +410,13 @@ internal object TerminalLanding {
         if (!isCircle) {
             val updated = progressed.copy(flankSign = 0)
             val lowSpdRect = abs(unit.speed) <= 0.30 * maxSpeed
-            val throatFallback = !inNoParkingCorridor && inThroat && lowSpdRect && updated.lowProgressTicks >= THROAT_DEADLOCK_SETTLE_TICKS
+            val throatFallback = !inNoParkingCorridor && inThroat &&
+                (lowSpdRect || isFactoryFan) && updated.lowProgressTicks >= THROAT_DEADLOCK_SETTLE_TICKS
             val blockedOrStalled = (frontBlockedByStationary && (lowSpdRect || updated.lowProgressTicks >= SETTLE_STALL_TICKS)) ||
-                (lowSpdRect && updated.lowProgressTicks >= SETTLE_STALL_TICKS)
-            val canSettle = !inNoParkingCorridor && connectedToSettledCore && poseLegal && (!inThroat || throatFallback) && blockedOrStalled
+                (lowSpdRect && updated.lowProgressTicks >= SETTLE_STALL_TICKS) ||
+                updated.lowProgressTicks >= HIGH_SPEED_STALL_TICKS
+            val canSettle = !inNoParkingCorridor && (connectedToSettledCore || stalledInExteriorFan) &&
+                poseLegal && (!inThroat || throatFallback) && blockedOrStalled
             return Decision(flankAim = null, settleNow = canSettle, inClusterZone = true, updatedMember = updated)
         }
 
@@ -597,9 +609,13 @@ internal object TerminalLanding {
 
         val updated = progressed.copy(flankSign = chosenSign)
 
+        val lowSpeed = abs(unit.speed) <= max(0.22, 0.35 * maxSpeed)
+        val factoryCorridorDeadlocked = isFactoryFan && inNoParkingCorridor &&
+            ((lowSpeed || frontBlockedByStationary) && updated.lowProgressTicks >= THROAT_DEADLOCK_SETTLE_TICKS ||
+                updated.lowProgressTicks >= THROAT_DEADLOCK_SETTLE_TICKS * 2)
         // If an open flank exists AND unit has not stalled radially/geodesically for the settle window, slide into the wing!
         val flankWindow = if (inExteriorOverflow) OVERFLOW_STALL_TICKS else SETTLE_STALL_TICKS
-        if (chosenAim != null && (inThroat || updated.lowProgressTicks < flankWindow)) {
+        if (chosenAim != null && !factoryCorridorDeadlocked && (inThroat || updated.lowProgressTicks < flankWindow)) {
             return Decision(
                 flankAim = chosenAim,
                 settleNow = false,
@@ -609,8 +625,7 @@ internal object TerminalLanding {
         }
 
         // 5. Anti-throat-plugging contagious settling & Cul-de-sac Stage A Saturation Overflow Cascade:
-        val lowSpeed = abs(unit.speed) <= max(0.22, 0.35 * maxSpeed)
-        val throatSaturatedExit = inThroat && chosenAim == null &&
+        val throatSaturatedExit = inThroat && (chosenAim == null || factoryCorridorDeadlocked) &&
             (lowSpeed || frontBlockedByStationary || inNoParkingCorridor) &&
             updated.lowProgressTicks >= THROAT_DEADLOCK_SETTLE_TICKS
         val overflowCascadeReady = overflowCrossCorner && !inThroat && (
@@ -622,7 +637,7 @@ internal object TerminalLanding {
                 ((lowSpeed || frontBlockedByStationary) && updated.lowProgressTicks >= SETTLE_STALL_TICKS) ||
                 updated.lowProgressTicks >= HIGH_SPEED_STALL_TICKS
             )
-        val readyToSettle = connectedToSettledCore && poseLegal &&
+        val readyToSettle = (connectedToSettledCore || factoryCorridorDeadlocked) && poseLegal &&
             ((!inNoParkingCorridor && (openSettleReady || overflowCascadeReady)) || throatSaturatedExit)
         return Decision(
             flankAim = if (readyToSettle) null else chosenAim,

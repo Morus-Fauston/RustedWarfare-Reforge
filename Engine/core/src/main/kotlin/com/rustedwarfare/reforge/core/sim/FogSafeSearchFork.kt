@@ -631,6 +631,8 @@ internal object FogSafeSearchFork {
         unit.birthRemaining = 0f
         unit.factoryExitPhasing = false
         unit.centrifugalEjecting = false
+        unit.ejectSaturationStreak = 0
+        unit.softRelaxationClamped = false
         unit.holdPosition = false
 
         // Transport cargo & exit metadata (hide enemy passenger manifests)

@@ -234,26 +234,23 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
         return
     }
     val buildingTerrain = host.buildingTerrain
-    val producerCells = if (shape != null && unit.birthRemaining == 0f && buildingTerrain != null)
+    val authoritativeBaseGrid = shape?.let { HullTerrainGrid.authoritative(heading.collisionMap, movement.type) }
+    val directProducerCells = if (shape != null && unit.birthRemaining == 0f && buildingTerrain != null)
         BuildingOverlapEscape.departingOverlappedBuildingCells(
             map, buildingTerrain, host.spatialIndex, host.units, unit, candidate, shape,
         )
     else emptySet()
-    val translationTerrain = BuildingOverlapEscape.leavingGrid(
-        heading.collisionMap, map, movement.type, producerCells, hullTerrain,
+    val directTranslationTerrain = BuildingOverlapEscape.leavingGrid(
+        heading.collisionMap, map, movement.type, directProducerCells, authoritativeBaseGrid ?: hullTerrain,
     )
     val useFluidCapsuleSlide = UnitLocomotion.isFluidOrHoverMedium(unit, movement)
+    var producerCells = directProducerCells
+    var translationTerrain = directTranslationTerrain
     val terrainResolved = when {
-        rectangle != null -> if (useFluidCapsuleSlide) {
-            rectangle.resolveWithSlide(checkNotNull(translationTerrain), unit.position, candidate)
-        } else {
-            rectangle.resolve(checkNotNull(translationTerrain), unit.position, candidate)
-        }
-        circle != null -> if (buildingTerrain == null && producerCells.isEmpty()) {
-            circle.resolveWithSlide(checkNotNull(hullTerrain), unit.position, candidate)
-        } else {
-            BuildingOverlapEscape.resolveCircleTranslation(
-                circle = circle,
+        rectangle != null -> {
+            val rectRes = BuildingOverlapEscape.resolveRectangleTranslation(
+                rectangle = rectangle,
+                useFluidCapsuleSlide = useFluidCapsuleSlide,
                 collisionMap = heading.collisionMap,
                 hardGroundMap = map,
                 buildingTerrain = buildingTerrain,
@@ -261,11 +258,36 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
                 units = host.units,
                 unit = unit,
                 movementType = movement.type,
-                ordinaryGrid = checkNotNull(hullTerrain),
+                authoritativeGrid = checkNotNull(authoritativeBaseGrid),
+                directTranslationGrid = checkNotNull(directTranslationTerrain),
                 candidate = candidate,
-                shape = shape as MovementCollisionShape.Circle,
-                producerCells = producerCells,
+                shape = checkNotNull(hull),
+                directEscapedCells = directProducerCells,
             )
+            producerCells = rectRes.escapedCells
+            translationTerrain = rectRes.grid
+            rectRes.position
+        }
+        circle != null -> {
+            val baseCircleGrid = checkNotNull(authoritativeBaseGrid)
+            if (buildingTerrain == null && producerCells.isEmpty()) {
+                circle.resolveWithSlide(baseCircleGrid, unit.position, candidate)
+            } else {
+                BuildingOverlapEscape.resolveCircleTranslation(
+                    circle = circle,
+                    collisionMap = heading.collisionMap,
+                    hardGroundMap = map,
+                    buildingTerrain = buildingTerrain,
+                    spatialIndex = host.spatialIndex,
+                    units = host.units,
+                    unit = unit,
+                    movementType = movement.type,
+                    ordinaryGrid = baseCircleGrid,
+                    candidate = candidate,
+                    shape = shape as MovementCollisionShape.Circle,
+                    producerCells = producerCells,
+                )
+            }
         }
         air -> if (steering.airSeparationVel != null) {
             val br = UnitLocomotion.boundaryRadius(unit)
@@ -280,7 +302,11 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
             map.takeIf { host.buildingTerrain != null }, movement.type, unit.nativeTransportPlacement,
         )
     }
-    val legalTerrainEnd = if (hull != null && producerCells.isEmpty()) {
+    val startFitsTranslationGrid = hull != null && (
+        producerCells.isEmpty() ||
+            UnitContact.poseFits(hull, unit.position, unit.heading, checkNotNull(translationTerrain))
+        )
+    val legalTerrainEnd = if (hull != null && startFitsTranslationGrid) {
         val tt = checkNotNull(translationTerrain)
         if (terrainResolved == unit.position || UnitContact.poseFits(hull, terrainResolved, unit.heading, tt)) {
             terrainResolved
@@ -315,7 +341,7 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
     var resolved = translation.position
     // Guard IEEE-754 1-ULP interpolation roundoff when `translations.resolve` clips a coastal
     // grazing step via `pointAt(unit.position, target, hardFraction)` without adjustments.
-    if (hull != null && producerCells.isEmpty() && translation.displaced.isEmpty() &&
+    if (hull != null && startFitsTranslationGrid && translation.displaced.isEmpty() &&
         resolved != unit.position && resolved != boundedPosition &&
         !UnitContact.poseFits(hull, resolved, unit.heading, checkNotNull(translationTerrain))
     ) {
@@ -396,7 +422,9 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
                     } else {
                         RectangularTerrain(hull, clampedHeading).resolve(sweepTerrain, unit.position, reAim)
                     }
-                    val reTerrainLegal = if (producerCells.isEmpty()) {
+                    val clampedStartFits = producerCells.isEmpty() ||
+                        UnitContact.poseFits(hull, unit.position, clampedHeading, sweepTerrain)
+                    val reTerrainLegal = if (clampedStartFits) {
                         UnitContact.lastLegalPoint(unit.position, reSwept) {
                             UnitContact.poseFits(hull, it, clampedHeading, sweepTerrain)
                         }
@@ -410,7 +438,7 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
                     }
                     val reLegal = if (reUnitHit != null) {
                         val clippedRe = UnitContact.pointAt(unit.position, reTerrainLegal, reUnitHit.fraction)
-                        if (producerCells.isEmpty() && !UnitContact.poseFits(hull, clippedRe, clampedHeading, sweepTerrain)) {
+                        if (clampedStartFits && !UnitContact.poseFits(hull, clippedRe, clampedHeading, sweepTerrain)) {
                             UnitContact.lastLegalPoint(unit.position, clippedRe) {
                                 UnitContact.poseFits(hull, it, clampedHeading, sweepTerrain)
                             }
@@ -636,6 +664,13 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
         executionStep = executionStep,
         staticOrHeavyRearBlocked = staticOrHeavyRearBlocked,
     )
+    val movedSq = ScreenPlane.distanceSquared(resolved, positionBefore)
+    if (movedSq > 0.36 && unit.ejectSaturationStreak > 0) {
+        unit.ejectSaturationStreak = 0
+    }
+    if (resolved != positionBefore || unit.heading != headingBefore) {
+        unit.softRelaxationClamped = false
+    }
     unit.position = resolved
     host.spatialIndex.relocate(unit)
     if (unit.factoryExitPhasing) {
@@ -644,6 +679,7 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
             buildingTerrain = host.buildingTerrain,
             units = host.units,
             unit = unit,
+            spatialIndex = host.spatialIndex,
         )
         if (!stillPhasing) {
             val uLayer = UnitContact.layer(unit)

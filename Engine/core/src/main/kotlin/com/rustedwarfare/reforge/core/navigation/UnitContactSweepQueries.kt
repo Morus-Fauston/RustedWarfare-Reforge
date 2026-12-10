@@ -106,7 +106,7 @@ internal fun UnitContact.collectPushRayHits(
     ignoredIds: Set<String>,
 ): List<PushRayHit> {
     val start = unit.position
-    if (start == maxEnd || unit.factoryExitPhasing) return emptyList()
+    if (start == maxEnd || exemptsSingleUnitFactoryPhasing(unit)) return emptyList()
     val layer = layer(unit) ?: return emptyList()
     val searchReach = unit.definition.hardBoundingRadius
     val driftX = maxEnd.x - start.x
@@ -126,7 +126,7 @@ internal fun UnitContact.collectPushRayHits(
         minX, maxX, minY, maxY,
         useBufferRadius = false,
     ) { other ->
-        if (unit === other || other.factoryExitPhasing) return@forEachInBoundsUnordered false
+        if (unit === other || exemptsPairForFactoryPhasing(unit, other, forceStrict)) return@forEachInBoundsUnordered false
         if (other.definition.building != null || other.attachment != null) return@forEachInBoundsUnordered false
         val ox = start.x - other.position.x
         val oy = start.y - other.position.y
@@ -238,7 +238,14 @@ internal fun UnitContact.analyticTerrainFraction(
         if (producer?.alive == true &&
             producer.definition.building != null &&
             producer.definition.production != null &&
-            BuildingOverlapEscape.overlapsProducerFootprint(ground, null, unit, producer)
+            BuildingOverlapEscape.departingProducerFootprintCells(
+                map = ground,
+                unit = unit,
+                producer = producer,
+                next = target,
+                shape = shape,
+                requireExitOrderForSea = false,
+            ).isNotEmpty()
         ) {
             return 1.0
         }
@@ -296,7 +303,7 @@ internal fun UnitContact.singleUnitContactFraction(
     otherCenter: Position,
 ): Double {
     val start = unit.position
-    if (start == requested || unit.factoryExitPhasing || other.factoryExitPhasing) return 1.0
+    if (start == requested || exemptsPairForFactoryPhasing(unit, other, forceStrict = false, aPos = start, bPos = otherCenter)) return 1.0
     val ownLayer = layer(unit) ?: return 1.0
     if (layer(other) != ownLayer) return 1.0
     val offsetX = start.x - otherCenter.x
@@ -327,7 +334,7 @@ internal fun UnitContact.anyTranslationContact(
     ignoredIds: Set<String> = emptySet(),
 ): Boolean {
     val start = unit.position
-    if (start == requested || unit.factoryExitPhasing) return false
+    if (start == requested || exemptsSingleUnitFactoryPhasing(unit)) return false
     val layer = layer(unit) ?: return false
     val searchReach = unit.definition.hardBoundingRadius
     val driftX = requested.x - start.x
@@ -347,7 +354,7 @@ internal fun UnitContact.anyTranslationContact(
         minX, maxX, minY, maxY,
         useBufferRadius = false,
     ) { other ->
-        if (unit === other || other.factoryExitPhasing) return@forEachInBoundsUnordered false
+        if (unit === other || exemptsPairForFactoryPhasing(unit, other, forceStrict)) return@forEachInBoundsUnordered false
         if (other.definition.building != null || other.attachment != null) return@forEachInBoundsUnordered false
         val ox = start.x - other.position.x
         val oy = start.y - other.position.y

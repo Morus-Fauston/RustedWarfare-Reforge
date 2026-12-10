@@ -261,6 +261,8 @@ internal object UnitRegistration {
             BuildingOverlapEscape.overlapsProducerFootprint(map, state.buildingTerrain, born, factory)
         ) {
             born.factoryExitPhasing = true
+            born.phasingCenterInBuilding = true
+            BuildingOverlapEscape.refreshFactoryExitPhasing(map, state.buildingTerrain, state.units, born, state.spatialIndex)
         }
         if (!reachable) {
             state.pendingEvents += Event("movement-cancelled", publicId)

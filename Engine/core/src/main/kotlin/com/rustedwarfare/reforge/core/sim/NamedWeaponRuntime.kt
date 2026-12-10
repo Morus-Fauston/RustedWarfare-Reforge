@@ -109,11 +109,16 @@ internal object NamedWeaponRuntime {
         val actorId = checkNotNull(unit.objectId)
         val states = checkNotNull(unit.namedWeaponSlots)
         val mainNanoTurret = unit.definition.builder?.mainNanoTurret
+        val noTargetsAvailable = frame.primary == null && frame.candidates.isEmpty()
+        var anyTarget = false
+        var anyWarmup = false
+        var anySlave = false
         for (i in 0 until slotCount) {
             val slot = slots[i]
             val definition = slot.definition
             val state = states[i]
             state.aimReady = false
+            if (state.warmup > 0.0) anyWarmup = true
             val weapon = slot.profile
             if (definition.idleSweep != null && definition.resetTurret) {
                 val parentIdx = parentIndices[i]
@@ -126,15 +131,40 @@ internal object NamedWeaponRuntime {
                 idleSlot(unit, assembly, slot, state, frame.delta)
                 continue
             }
-            if (definition.slave) continue
-            val target = targetSlot(unit, i, definition, state, frame.primary, frame.candidates, frame.players, frame.map)
+            if (definition.slave) {
+                anySlave = true
+                continue
+            }
+            val target = if (noTargetsAvailable) null else {
+                targetSlot(unit, i, definition, state, frame.primary, frame.candidates, frame.players, frame.map)
+            }
             if (state.targetId != target?.unitId) {
                 state.targetId = target?.unitId
                 if (target != null && target === frame.manual) {
                     OrdinaryWeapon.refreshOffset(frame.worldSeed, frame.counter, actorId, unit, target, state)
                 }
             }
-            if (target == null) idleSlot(unit, assembly, slot, state, frame.delta)
+            if (target == null) idleSlot(unit, assembly, slot, state, frame.delta) else anyTarget = true
+        }
+        if (!anyTarget) {
+            if (anySlave) {
+                for (i in 0 until slotCount) {
+                    if (!slots[i].definition.slave) continue
+                    val state = states[i]
+                    state.targetId = null
+                    state.turretHeading = states[parentIndices[i]].turretHeading
+                    state.aimReady = false
+                }
+            }
+            if (anyWarmup) {
+                val currentStates = checkNotNull(unit.namedWeaponSlots)
+                for (i in 0 until slotCount) {
+                    val definition = slots[i].definition
+                    val state = currentStates[i]
+                    state.warmup = maxOf(0.0, state.warmup - definition.warmupCallDownRate * frame.delta)
+                }
+            }
+            return
         }
         val rotateWithBody = combatProfile.rotateWithBody
         val hasBeamOffsets = frame.beamOffsets.isNotEmpty()
