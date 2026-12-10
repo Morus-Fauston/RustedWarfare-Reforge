@@ -100,11 +100,8 @@ internal class SlenderParallelBerthPlan private constructor(
         val rightY = fwd.x
         val cx = liveUnits.sumOf { it.position.x } / liveUnits.size
         val cy = liveUnits.sumOf { it.position.y } / liveUnits.size
-        val maxPerRow = min(4, liveUnits.size)
-        val sorted = liveUnits.sortedWith(
-            compareBy<MutableUnit> { (it.position.x - cx) * rightX + (it.position.y - cy) * rightY }
-                .thenBy { it.unitId }
-        )
+        val maxPerRow = computeAdaptiveMaxPerRow(liveUnits.size, curSlot.lateralStep, curSlot.rankStep)
+        val sorted = orderUnitsTwoStageNonCrossing(liveUnits, cx, cy, fwd.x, fwd.y, rightX, rightY, maxPerRow)
         for (idx in sorted.indices) {
             val uid = sorted[idx].unitId
             val old = entries[uid] ?: continue
@@ -150,7 +147,7 @@ internal class SlenderParallelBerthPlan private constructor(
         val rightX = -dirY
         val rightY = dirX
         val terrainR = UnitLocomotion.terrainPassabilityRadius(unit, terrain.tileWidth, terrain.tileHeight)
-        for (scale in doubleArrayOf(1.0, 0.65, 0.4)) {
+        for (scale in EN_ROUTE_LANE_SCALES) {
             val cand = Position(
                 plannedAim.x + rightX * (slot.lateralOffset * scale),
                 plannedAim.y + rightY * (slot.lateralOffset * scale),
@@ -193,11 +190,60 @@ internal class SlenderParallelBerthPlan private constructor(
     }
 
     companion object {
+        private const val SLENDER_ASPECT_THRESHOLD = 2.4
+        private val EN_ROUTE_LANE_SCALES = doubleArrayOf(1.0, 0.65, 0.4)
+
+        internal fun isEligibleSlenderMember(unit: MutableUnit): Boolean {
+            val s = unit.definition.movementCollision
+            if (s !is MovementCollisionShape.Rectangle || s.halfSegment <= 1.0) return false
+            val hardCore = unit.definition.hardCoreCollision
+            return (hardCore is MovementCollisionShape.Rectangle && hardCore.halfSegment > 1.0) ||
+                s.length >= s.width * SLENDER_ASPECT_THRESHOLD
+        }
+
+        internal fun computeAdaptiveMaxPerRow(unitCount: Int, lateralStep: Double, rankStep: Double): Int {
+            if (unitCount <= 0) return 1
+            val safeLat = max(1.0, lateralStep)
+            val aspect = max(1.0, rankStep / safeLat)
+            val targetCols = max(4, ceil(sqrt(unitCount.toDouble() * aspect)).toInt())
+            return min(unitCount, targetCols)
+        }
+
+        internal fun orderUnitsTwoStageNonCrossing(
+            units: List<MutableUnit>,
+            cx: Double,
+            cy: Double,
+            fwdX: Double,
+            fwdY: Double,
+            rightX: Double,
+            rightY: Double,
+            maxPerRow: Int,
+        ): List<MutableUnit> {
+            if (units.size <= 1) return units
+            val byLongitudinal = units.sortedWith(
+                compareByDescending<MutableUnit> { (it.position.x - cx) * fwdX + (it.position.y - cy) * fwdY }
+                    .thenBy { (it.position.x - cx) * rightX + (it.position.y - cy) * rightY }
+                    .thenBy { it.unitId },
+            )
+            if (maxPerRow <= 1) return byLongitudinal
+            val lateralComparator = compareBy<MutableUnit> { (it.position.x - cx) * rightX + (it.position.y - cy) * rightY }
+                .thenBy { it.unitId }
+            if (byLongitudinal.size <= maxPerRow) {
+                return byLongitudinal.sortedWith(lateralComparator)
+            }
+            val ordered = ArrayList<MutableUnit>(byLongitudinal.size)
+            var rowStart = 0
+            while (rowStart < byLongitudinal.size) {
+                val rowEnd = min(byLongitudinal.size, rowStart + maxPerRow)
+                ordered.addAll(byLongitudinal.subList(rowStart, rowEnd).sortedWith(lateralComparator))
+                rowStart = rowEnd
+            }
+            return ordered
+        }
+
         fun build(click: Position, members: List<MutableUnit>): SlenderParallelBerthPlan? {
-            val byType = members.filter { u ->
-                val s = u.definition.movementCollision
-                s is MovementCollisionShape.Rectangle && s.halfSegment > 1.0
-            }.groupBy { UnitLocomotion.movement(it).type }
+            val byType = members.filter(::isEligibleSlenderMember)
+                .groupBy { UnitLocomotion.movement(it).type }
 
             val map = HashMap<String, BerthSlot>()
             val domainMap = HashMap<MovementType, List<String>>()
@@ -220,12 +266,8 @@ internal class SlenderParallelBerthPlan private constructor(
                 val maxLength = groupUnits.maxOf { it.definition.movementCollision.boundingRadius * 2.0 }
                 val lateralStep = maxWidth + max(10.0, maxWidth * 0.45)
                 val rankStep = maxLength + max(14.0, maxWidth * 0.6)
-                val maxPerRow = min(4, groupUnits.size)
-
-                val sorted = groupUnits.sortedWith(
-                    compareBy<MutableUnit> { (it.position.x - cx) * rightX + (it.position.y - cy) * rightY }
-                        .thenBy { it.unitId }
-                )
+                val maxPerRow = computeAdaptiveMaxPerRow(groupUnits.size, lateralStep, rankStep)
+                val sorted = orderUnitsTwoStageNonCrossing(groupUnits, cx, cy, fwd.x, fwd.y, rightX, rightY, maxPerRow)
                 domainMap[movType] = sorted.map { it.unitId }
                 for (idx in sorted.indices) {
                     val rankIdx = idx / maxPerRow

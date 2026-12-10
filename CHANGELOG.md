@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.9.16 (2026-12-10 09:36)
+
+### 修复
+
+- **常规圆核胶囊大编队群移半途早停冲散修复与真修长舰二维无交叉排位**：
+  - 将 `SlenderParallelBerthPlan.build` 准入条件收窄至「刚核本身为胶囊的重型主力舰（`hardCoreCollision is Rectangle && halfSegment > 1.0`）或长宽比 `length >= width * 2.4` 的显著修长载具」：使长宽比 `< 2.4` 的 7 类常规内切圆刚核量产载具（`c_artillery`、`heavyTank`、`heavyArtillery`、`c_mammothTank`、`gunBoat`、`builderShip`、`missileShip`）退出固定 4 列平行长带泊位，同时无特判保全胶囊刚核主力舰与 `length >= width * 2.4` 真修长船体（含 `attackSubmarine` `40×12` 及 `60×18`、`48×16` 修长测试艇）的并排停泊行为；
+  - 将 `SlenderParallelBerthPlan` 在初始建表（`build`）与终端到达偏转锁定（`lockTerminalApproachIfNeeded`）双点统一升级为自适应二维方阵宽度 `maxPerRow = min(size, max(4, ceil(sqrt(size * (rankStep / lateralStep))).toInt()))` 与两阶段先纵后横无交叉排序（先按推进轴纵向投影降序分配前后排，再在每排内部按横向投影升序分配左右泊位；单排 `size <= maxPerRow` 时与原横向排序完全等价），消除先头战舰被分入后排引发的半途急刹路障与纵向穿插追尾，并将途经平行车道缩放系数提取为静态数组以消除热路径分配；
+  - 在 `TerminalLanding` 对未绑定多成员平行泊位的内切圆刚核常规胶囊启用 `usesCircularClusterLanding` 并按内切圆刚核半径标定切向绕翼探测步长，恢复厂门禁停走廊保护、零种子汇聚盆地成核与 `probeFlank` 向心切向滑移聚拢（纯圆底盘单位保持既有分支与浮点参数逐比特不变），使大规模自行火炮与重坦群移围绕目标成核收敛为紧凑二维圆盘并在软壳松弛完成后锁定零漂移稳态。
+
+### 新增
+
+- **遭遇战 AI 大规模进攻编队海岸与宽正面多锚点疏导**：
+  - 新增同包无状态宽正面锚点规划器 `AiWideFrontAnchorPlanner` 并接入 `AiTacticalSquadCoordinator.dispatchSingleCohortAttackMove`：当非基地防卫进攻编队达到 `>= 48` 单位且编队质心距目标 `>= 360 px` 时，在玩家迷雾认知隔离的 `AuthorizedNavigationTerrain` 上沿垂直推进轴的横向切线探测 2~4 个与目标严格同连通分量（`minRings = 1`）且满足 `clearanceRings >= 2` 的翼侧锚点，按单位横向投影无交叉分桶下发协同 `submitGroupAttackMove`（窄峡无合法翼侧点时自动退化回单中心锚点）；
+  - 在 `SquadOrderRecord` 记录真实战略目标 `objectiveTarget`，对在途翼侧分流部队要求翼侧锚点与战略目标均无可见移动敌军及敌方建筑才判目标清空（杜绝友军前锋照亮侧翼空地引发跨冷却期重发震荡），并在外翼部队抵滩或编队抵近 `< 360 px` 后自动退化为单一中心锚点向目标收拢合围。
+
+### 技术
+
+- **圆核胶囊群移、AI 宽正面与离屏真 GL 碰撞线框契约单测及版本同步**：新增 `EngP029003CircleCoreCapsuleClusterAndWideFrontTest`（登记至 `SimulationTest/public/suites/content-movement-knowledge.json`，覆盖 40 辆 `c_artillery` 群移二维圆盘成核与 600 步零漂移、14 艘 `battleShip` 二维无交叉平行泊位与候选步航向锁定回滚、AI 60/120 单位隔海孤岛防越界/窄峡退化/跨冷却稳定行军及外翼抵滩向心合围）与离屏真 GL `F3+B` 视觉验证套件 `EngP029003GlCapsuleClusterAndFactoryRowVisualCaptureTest`；同步 `ReforgeVersion`、`ResearchStateHash`、`CITATION.cff`、`README.md` 及版本断言单测至 `v0.9.16`；通过全 5 模块 `detekt`、全量 `:Engine:core:test`、`quick_test.py --dev-ab` 15 场景回归与公开 CI 套件校验。
+
+---
+
 ## v0.9.15 (2026-12-10 08:23)
 
 ### 修复

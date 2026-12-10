@@ -124,6 +124,11 @@ internal object TerminalLanding {
         val layer = UnitContact.layer(unit) ?: return null
         val spatialLayer = SpatialLayer.fromContact(layer)
         val isCircle = unit.definition.movementCollision is MovementCollisionShape.Circle
+        val usesCircularClusterLanding = isCircle || (
+            unit.definition.hardCoreCollision is MovementCollisionShape.Circle &&
+                pool?.slenderBerthPlan?.hasMultiMemberBerth(unit.unitId) != true
+            )
+        val clusterCoreR = if (isCircle) hardR else max(1.0, unit.definition.hardCoreCollision.boundingRadius)
         val terrainShape = UnitLocomotion.terrainHull(unit, map)
         val terrainR = UnitLocomotion.terrainPassabilityRadius(unit, map.tileWidth, map.tileHeight)
         val boundR = max(terrainR, UnitLocomotion.boundaryRadius(unit))
@@ -188,11 +193,11 @@ internal object TerminalLanding {
             }
         }
 
-        val inNoParkingCorridor = isCircle && member.group.noParkingCorridor?.contains(unit.position, hardR) == true
+        val inNoParkingCorridor = usesCircularClusterLanding && member.group.noParkingCorridor?.contains(unit.position, hardR) == true
         // For no-rally factory fan units still clear of their own outer fan slot, do not hijack steering
         // while they are actively moving toward their assigned fan slot; only engage settling once inside
         // their own slot neighborhood or genuinely slowed/stalled outside the factory doorway.
-        if (isFactoryFan && isCircle && !inNoParkingCorridor &&
+        if (isFactoryFan && usesCircularClusterLanding && !inNoParkingCorridor &&
             distToGoal > max(28.0, hardR * 4.5) && abs(unit.speed) > max(0.25, 0.35 * maxSpeed)
         ) {
             val progressedFan = updateRadialProgressTicks(member, distToGoal, delta)
@@ -280,7 +285,7 @@ internal object TerminalLanding {
             if (!inThroatNow()) {
                 return Decision(flankAim = null, settleNow = true, inClusterZone = true, updatedMember = member)
             }
-            val probeStep = max(hardR * 1.4, 9.5)
+            val probeStep = if (isCircle) max(hardR * 1.4, 9.5) else max(clusterCoreR * 1.35, 9.5)
             val escapeCap = max(16.0, hardR * 2.8)
             val canEscapeLeft = probeFlank(
                 host, unit, terrain, hullGrid, mapW, mapH, boundR, terrainShape, terrainR, hardR,
@@ -307,7 +312,7 @@ internal object TerminalLanding {
         )
 
         var hasRealSettledCore = false
-        var connectedToSettledCore = hasTerrainLosToGoal && isCircle &&
+        var connectedToSettledCore = hasTerrainLosToGoal && usesCircularClusterLanding &&
             member.group.noParkingCorridor == null && distToGoal <= max(6.5, hardR * 1.15)
         var frontBlockedByStationary = false
         var anySettledNearby = false
@@ -364,7 +369,7 @@ internal object TerminalLanding {
         // ENG-P017-009: Zero-seed convergence nucleation inside the basin.
         // Never reset `lowProgressTicks` when nudged past 6.5px by moving teammates, and never launch
         // high-speed tangential `probeFlank` around an empty core (settledCount == 0).
-        val inZeroSeedBasin = !hasRealSettledCore && !isFactoryFan && isCircle && hasTerrainLosToGoal &&
+        val inZeroSeedBasin = !hasRealSettledCore && !isFactoryFan && usesCircularClusterLanding && hasTerrainLosToGoal &&
             convergence.inConvergenceBasin && !convergence.hasSettledSeed
         if (inZeroSeedBasin && !frontBlockedByStationary) {
             val holdR = max(hardR * 4.5, 52.0)
@@ -406,8 +411,8 @@ internal object TerminalLanding {
         val poseLegal = poseLegalNow()
         val inThroat = inThroatNow()
 
-        // 3. Rectangular hulls (2–7 naval fleets or mixed groups): settle cleanly adjacent to settled core at legal pose.
-        if (!isCircle) {
+        // 3. True capsule-core hulls without active parallel berths: settle cleanly adjacent to settled core at legal pose.
+        if (!usesCircularClusterLanding) {
             val updated = progressed.copy(flankSign = 0)
             val lowSpdRect = abs(unit.speed) <= 0.30 * maxSpeed
             val throatFallback = !inNoParkingCorridor && inThroat &&
@@ -428,13 +433,14 @@ internal object TerminalLanding {
             (topology != null && topology.hasPocket && !topology.isInteriorAt(unit.position) && connectedToSettledCore)
         val fanOutMode = isFactoryFan && inNoParkingCorridor
         if ((hasRealSettledCore || inThroat || fanOutMode) && (!touchingCoreSeed || inThroat || fanOutMode)) {
-            val probeStep = max(hardR * 1.4, 9.5)
+            val probeStep = if (isCircle) max(hardR * 1.4, 9.5) else max(clusterCoreR * 1.35, 9.5)
             val flankDistAllowance = when {
                 inNoParkingCorridor -> Double.POSITIVE_INFINITY
                 isFactoryFan -> max(20.0, hardR * 3.2)
                 inThroat -> max(16.0, hardR * 2.8)
                 inExteriorOverflow -> max(14.0, hardR * 2.0)
-                else -> -1.0
+                isCircle -> -1.0
+                else -> clusterCoreR * 0.15
             }
             val leftFlank = when {
                 inNoParkingCorridor -> probeFlank(

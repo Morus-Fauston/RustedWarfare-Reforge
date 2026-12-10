@@ -22,6 +22,7 @@ internal data class SquadOrderRecord(
     val target: Position,
     val issuedStep: Long,
     val isDefenseOrder: Boolean,
+    val objectiveTarget: Position = target,
 )
 
 internal data class ScoutOrderRecord(
@@ -649,13 +650,16 @@ class AiTacticalSquadCoordinator(
             val distToPrevTargetSq = aiDistSq(u.position, prev.target)
             val tilePx = max(observation.tileWidth, observation.tileHeight).toDouble()
             val maxCombatSightPx = max(165.0, tilePx * max(12, maxOwnCombatSightTiles).toDouble() * 0.72)
-            val targetSpotVisiblyCleared = !activelyFiring &&
-                !hostileGrid.hasAnyWithinRadius(prev.target.x, prev.target.y, 210.0) &&
-                ownCombatGrid.anyWithinRadius(prev.target.x, prev.target.y, maxCombatSightPx) { f ->
-                    val sightPx = (defs[f.typeId]?.fogOfWarSightRange ?: 12) * tilePx * 0.72
-                    val r = max(165.0, sightPx)
-                    aiDistSq(f.position, prev.target) <= r * r
-                }
+            val targetSpotVisiblyCleared = AiWideFrontAnchorPlanner.isOrderSpotVisiblyCleared(
+                prev = prev,
+                activelyFiring = activelyFiring,
+                defs = defs,
+                tilePx = tilePx,
+                maxCombatSightPx = maxCombatSightPx,
+                ownCombatGrid = ownCombatGrid,
+                hostileGrid = hostileGrid,
+                hostileBuildingGrid = hostileBuildingGrid,
+            )
             val clearedAssignedSpot = (distToPrevTargetSq <= 165.0 * 165.0 && !activelyFiring) || targetSpotVisiblyCleared
             val idleOutOfRange = u.tasks.isEmpty() && !activelyFiring
             val mapScale = max(100, max(observation.mapWidthTiles, observation.mapHeightTiles)).toLong()
@@ -902,32 +906,47 @@ class AiTacticalSquadCoordinator(
         } ?: cohortUnits.firstNotNullOfOrNull { u ->
             intelTracker.selectNextSweepSectorPosition(context, observation, u, nowStep)
         } ?: return false
-        val eligibleIds = cohortUnits
+        val eligibleUnits = cohortUnits
             .filter { u ->
                 if (reachability.resolveReachableCombatTarget(context, observation, u, resolvedTarget) == null) return@filter false
                 val prev = squadOrdersByUnitId[u.unitId]
+                val sameTargetOrObjective = prev != null && (
+                    hypot(prev.target.x - resolvedTarget.x, prev.target.y - resolvedTarget.y) <= 130.0 ||
+                        hypot(prev.objectiveTarget.x - resolvedTarget.x, prev.objectiveTarget.y - resolvedTarget.y) <= 130.0
+                    )
                 val alreadyExecutingSameOrder = prev != null &&
                     prev.isDefenseOrder == isDefenseOrder &&
-                    hypot(prev.target.x - resolvedTarget.x, prev.target.y - resolvedTarget.y) <= 130.0 &&
+                    sameTargetOrObjective &&
                     (nowStep - prev.issuedStep) < DEFENSE_REISSUE_COOLDOWN_STEPS &&
                     u.tasks.isNotEmpty()
                 !alreadyExecutingSameOrder
             }
-            .map { it.unitId }
-        if (eligibleIds.isEmpty()) return false
+        if (eligibleUnits.isEmpty()) return false
 
-        sink.submitGroupAttackMove(
-            unitIds = eligibleIds,
-            target = resolvedTarget,
-            cohortEscort = false,
-            append = false,
+        val dispatchBuckets = AiWideFrontAnchorPlanner.planDispatchBuckets(
+            context = context,
+            observation = observation,
+            eligibleUnits = eligibleUnits,
+            resolvedTarget = resolvedTarget,
+            isDefenseOrder = isDefenseOrder,
+            squadOrdersByUnitId = squadOrdersByUnitId,
         )
-        for (uid in eligibleIds) {
-            squadOrdersByUnitId[uid] = SquadOrderRecord(
-                target = resolvedTarget,
-                issuedStep = nowStep,
-                isDefenseOrder = isDefenseOrder,
+
+        for (bucket in dispatchBuckets) {
+            sink.submitGroupAttackMove(
+                unitIds = bucket.unitIds,
+                target = bucket.anchor,
+                cohortEscort = false,
+                append = false,
             )
+            for (uid in bucket.unitIds) {
+                squadOrdersByUnitId[uid] = SquadOrderRecord(
+                    target = bucket.anchor,
+                    issuedStep = nowStep,
+                    isDefenseOrder = isDefenseOrder,
+                    objectiveTarget = resolvedTarget,
+                )
+            }
         }
         return true
     }

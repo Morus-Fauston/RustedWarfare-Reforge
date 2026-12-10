@@ -172,7 +172,7 @@ class EngP022006GlSkirmishAiVisualCaptureTest {
 
     @Test
     fun realGlSkirmishAiLobbyLandIslandAndSettlementVisualSuite() {
-        assertEquals("v0.9.15", ReforgeVersion.DISPLAY_VERSION)
+        assertEquals("v0.9.16", ReforgeVersion.DISPLAY_VERSION)
         val captureDir = (System.getProperty("eng.p022.006.capture.dir") ?: System.getenv("ENG_P022_006_CAPTURE_DIR"))
             ?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
         val winW = if (captureDir != null) 1920 else 1280
