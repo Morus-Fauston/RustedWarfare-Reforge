@@ -1,17 +1,13 @@
 package com.rustedwarfare.reforge.core.ai
 
-import com.rustedwarfare.reforge.core.content.BuildingProfile
 import com.rustedwarfare.reforge.core.content.FactoryExitProfile
 import com.rustedwarfare.reforge.core.content.MovementType
-import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.content.foundationMovementType
 import com.rustedwarfare.reforge.core.navigation.AuthorizedNavigationTerrain
 import com.rustedwarfare.reforge.core.sim.ConstructionPlacement
 import com.rustedwarfare.reforge.core.sim.ConstructionPreviewState
-import com.rustedwarfare.reforge.core.sim.PlayerControl
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
 import com.rustedwarfare.reforge.core.sim.Position
-import com.rustedwarfare.reforge.core.sim.UnitTaskKind
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -104,7 +100,7 @@ class AiPlacementAdvisor(
             observation = observation,
             clearanceTiles = config.factoryExitClearanceTiles,
         ),
-        spacedBuildingHaloCells = collectExistingBuildingBufferCells(context, observation),
+        spacedBuildingHaloCells = AiPlacementTerrainPredicates.collectExistingBuildingBufferCells(context, observation),
     )
 
     fun selectBuildingPlacement(
@@ -113,7 +109,7 @@ class AiPlacementAdvisor(
         observation: PlayerObservation,
         buildingTypeId: String,
         baseAnchor: Position,
-        role: AiPlacementRole = inferPlacementRole(buildingTypeId, roster),
+        role: AiPlacementRole = AiPlacementTerrainPredicates.inferPlacementRole(buildingTypeId, roster),
         threatDirectionTarget: Position? = null,
         constructorUnitIds: Set<String> = emptySet(),
         excludedCells: Set<Long> = emptySet(),
@@ -136,7 +132,7 @@ class AiPlacementAdvisor(
         observation: PlayerObservation,
         buildingTypeId: String,
         baseAnchor: Position,
-        role: AiPlacementRole = inferPlacementRole(buildingTypeId, roster),
+        role: AiPlacementRole = AiPlacementTerrainPredicates.inferPlacementRole(buildingTypeId, roster),
         threatDirectionTarget: Position? = null,
         constructorUnitIds: Set<String> = emptySet(),
         excludedCells: Set<Long> = emptySet(),
@@ -205,10 +201,11 @@ class AiPlacementAdvisor(
             observation = observation,
             clearanceTiles = config.factoryExitClearanceTiles,
         )
-        val spacedBuildingHaloCells = passCache?.spacedBuildingHaloCells ?: collectExistingBuildingBufferCells(context, observation)
+        val spacedBuildingHaloCells = passCache?.spacedBuildingHaloCells
+            ?: AiPlacementTerrainPredicates.collectExistingBuildingBufferCells(context, observation)
 
-        val resolvedThreat = threatDirectionTarget ?: nearestHostileSpawn(context, observation, baseAnchor)
-        val (dirX, dirY) = unitDirectionOrZero(baseAnchor, resolvedThreat)
+        val resolvedThreat = threatDirectionTarget ?: AiPlacementTerrainPredicates.nearestHostileSpawn(context, observation, baseAnchor)
+        val (dirX, dirY) = AiPlacementTerrainPredicates.unitDirectionOrZero(baseAnchor, resolvedThreat)
 
         val anchorCol = AiDomainProfile.worldToCol(baseAnchor.x, tw, w)
         val anchorRow = AiDomainProfile.worldToRow(baseAnchor.y, th, h)
@@ -217,17 +214,23 @@ class AiPlacementAdvisor(
         val waterPocketCache = if (isWaterBuilding) {
             if (passCache != null) {
                 passCache.waterPocketCache ?: run {
-                    val hostileWaterCells = passCache.hostileWaterCells ?: resolveHostileWaterSeeds(context, observation, waterTerrain, tw, th, w, h).also {
-                        passCache.hostileWaterCells = it
-                    }
+                    val hostileWaterCells = passCache.hostileWaterCells
+                        ?: AiPlacementTerrainPredicates.resolveHostileWaterSeeds(context, observation, waterTerrain, tw, th, w, h).also {
+                            passCache.hostileWaterCells = it
+                        }
                     KnownWaterPocketCache(waterTerrain, hostileWaterCells).also { passCache.waterPocketCache = it }
                 }
             } else {
-                KnownWaterPocketCache(waterTerrain, resolveHostileWaterSeeds(context, observation, waterTerrain, tw, th, w, h))
+                KnownWaterPocketCache(
+                    waterTerrain,
+                    AiPlacementTerrainPredicates.resolveHostileWaterSeeds(context, observation, waterTerrain, tw, th, w, h),
+                )
             }
         } else null
         val pureLandBuilderShoreOrigin: Pair<Int, Int>? = if (isWaterBuilding) {
-            resolvePureLandConstructorOrigin(context, observation, landTerrain, constructorUnitIds, anchorCol, anchorRow)
+            AiPlacementTerrainPredicates.resolvePureLandConstructorOrigin(
+                context, observation, landTerrain, constructorUnitIds, anchorCol, anchorRow,
+            )
         } else null
 
         val maxRing = if (isWaterBuilding) {
@@ -327,7 +330,7 @@ class AiPlacementAdvisor(
                     }
                     if (!footprintClear) continue
                     if (isWaterBuilding && pureLandBuilderShoreOrigin != null &&
-                        !hasKnownPassableLandWithin(observation, sCol, sRow, shorePrefilterRadius)
+                        !AiPlacementTerrainPredicates.hasKnownPassableLandWithin(observation, sCol, sRow, shorePrefilterRadius)
                     ) continue
 
                     if (++previewEvaluations > maxPreviewEvaluations) {
@@ -350,29 +353,29 @@ class AiPlacementAdvisor(
 
                     // Hard Constraint 1B: Never build on or seal an AuthorizedNavigationTerrain gate throat
                     val activeTerrain = if (isWaterBuilding) waterTerrain else landTerrain
-                    if (touchesGateThroat(activeTerrain, observation, preview.cells)) continue
+                    if (AiPlacementTerrainPredicates.touchesGateThroat(activeTerrain, observation, preview.cells)) continue
 
                     // Hard Constraint 1C: New non-air factories must keep an open SOUTH exit corridor into their domain
                     var southWaterOutletBonus = 0.0
                     if (isFactory) {
-                        val exitMovement = resolveFactoryExitMovement(def, roster)
+                        val exitMovement = AiPlacementTerrainPredicates.resolveFactoryExitMovement(def, roster)
                         val isExperimental = def.production.exitProfile == FactoryExitProfile.NATIVE_EXPERIMENTAL
                         if (exitMovement == MovementType.WATER) {
                             // ENG-TEST015-004: Sea factories ALWAYS launch ships southward to y+135px (~7 tiles);
                             // never allow blocking the south dock even when east/west water is open.
-                            val southMinOpen = hasClearSouthFactoryOutlet(
+                            val southMinOpen = AiPlacementTerrainPredicates.hasClearSouthFactoryOutlet(
                                 observation, preview.cells, MovementType.WATER, forbiddenExitCells,
                                 depthTiles = 5, allowFogBeyondDepth = 2,
                             )
                             if (!southMinOpen) continue
-                            val southDeepOpen = hasClearSouthFactoryOutlet(
+                            val southDeepOpen = AiPlacementTerrainPredicates.hasClearSouthFactoryOutlet(
                                 observation, preview.cells, MovementType.WATER, forbiddenExitCells,
                                 depthTiles = config.seaAndExperimentalExitClearanceTiles, allowFogBeyondDepth = 0,
                             )
                             southWaterOutletBonus = if (southDeepOpen) 120.0 else 30.0
                         } else if (exitMovement != MovementType.AIR) {
                             val reqDepth = if (isExperimental) 6 else 5
-                            if (!hasClearSouthFactoryOutlet(
+                            if (!AiPlacementTerrainPredicates.hasClearSouthFactoryOutlet(
                                     observation, preview.cells, exitMovement, forbiddenExitCells,
                                     depthTiles = reqDepth, poolHaloDepth = 3,
                                 )
@@ -393,7 +396,7 @@ class AiPlacementAdvisor(
                         val assessment = checkNotNull(waterPocketCache).assess(seedCell.first, seedCell.second)
                         if (!assessment.isNavigableMainWater(config.minMainWaterCells)) continue
                         // Prefer largest main water body AND shoreline proximity within builder nano-range (~4 tiles)
-                        val touchesKnownShore = touchesKnownLandShoreline(
+                        val touchesKnownShore = AiPlacementTerrainPredicates.touchesKnownLandShoreline(
                             observation = observation,
                             landTerrain = landTerrain,
                             footprintCells = preview.cells,
@@ -406,7 +409,7 @@ class AiPlacementAdvisor(
                             (if (touchesKnownShore) 140.0 else -80.0)
                     }
 
-                    val score = scoreCandidate(
+                    val score = AiPlacementTerrainPredicates.scoreCandidate(
                         role = role,
                         candidatePos = preview.position,
                         footprintCells = preview.cells,
@@ -463,7 +466,7 @@ class AiPlacementAdvisor(
         val th = observation.tileHeight
         if (tw <= 0 || th <= 0) return emptyList()
 
-        val humanAllyAnchors = resolveHumanAllyAnchors(context, observation)
+        val humanAllyAnchors = AiPlacementTerrainPredicates.resolveHumanAllyAnchors(context, observation)
         val hostileAnchors = AiActiveHostileAnchors.activeHostileAnchors(context, observation)
         val visibleArmedHostiles = observation.units.filter { u ->
             u.alive && context.isHostile(u.ownerPlayerId) &&
@@ -546,14 +549,14 @@ class AiPlacementAdvisor(
         threatTarget: Position? = null,
     ): Position {
         val def = context.unitDefinitions[factoryTypeId]
-        val moveType = if (def != null) resolveFactoryExitMovement(def, roster) else MovementType.LAND
+        val moveType = if (def != null) AiPlacementTerrainPredicates.resolveFactoryExitMovement(def, roster) else MovementType.LAND
         val terrain = context.navigationTerrain(if (moveType == MovementType.NONE) MovementType.LAND else moveType)
         val w = observation.mapWidthTiles
         val h = observation.mapHeightTiles
         val tw = max(1, observation.tileWidth)
         val th = max(1, observation.tileHeight)
-        val target = threatTarget ?: nearestHostileSpawn(context, observation, factoryPosition)
-        val (rawDx, rawDy) = unitDirectionOrDefault(factoryPosition, target, defaultX = 0.0, defaultY = 1.0)
+        val target = threatTarget ?: AiPlacementTerrainPredicates.nearestHostileSpawn(context, observation, factoryPosition)
+        val (rawDx, rawDy) = AiPlacementTerrainPredicates.unitDirectionOrDefault(factoryPosition, target, defaultX = 0.0, defaultY = 1.0)
         // Ground/naval units spawn at `(factory.x, factory.y + 5.0)` and must separate SOUTH from the building footprint
         // (`BuildingOverlapEscape`). Keep non-air factory rallies in the southern half-plane so SE/E bases never rally north into their own factory!
         val (baseDx, baseDy) = if (moveType == MovementType.AIR || rawDy >= 0.35) {
@@ -627,461 +630,14 @@ class AiPlacementAdvisor(
         context: AiMatchContext,
         observation: PlayerObservation,
         clearanceTiles: Int = config.factoryExitClearanceTiles,
-    ): HashSet<Long> {
-        val protected = HashSet<Long>()
-        val defs = context.unitDefinitions
-        val w = observation.mapWidthTiles
-        val h = observation.mapHeightTiles
-        val tw = observation.tileWidth
-        val th = observation.tileHeight
-        if (w <= 0 || h <= 0 || tw <= 0 || th <= 0) return protected
-
-        fun clearanceFor(def: UnitDefinition): Int {
-            val exitProfile = def.production?.exitProfile
-            return if (exitProfile == FactoryExitProfile.NATIVE_SEA ||
-                exitProfile == FactoryExitProfile.NATIVE_EXPERIMENTAL ||
-                def.foundationMovementType == MovementType.WATER
-            ) {
-                max(clearanceTiles, config.seaAndExperimentalExitClearanceTiles)
-            } else {
-                clearanceTiles
-            }
-        }
-
-        fun markFactoryFootprintExit(pos: Position, headingDeg: Double, bld: BuildingProfile, effectiveClearance: Int) {
-            val placeFp = try {
-                ConstructionPlacement.footprint(w, h, tw, th, pos, bld.placementFootprint, bld.anchor, clipToMap = true).cells
-            } catch (_: IllegalArgumentException) {
-                emptyList()
-            }
-            if (placeFp.isEmpty()) return
-            val physFp = try {
-                ConstructionPlacement.footprint(w, h, tw, th, pos, bld.footprint, bld.anchor, clipToMap = true).cells
-            } catch (_: IllegalArgumentException) {
-                placeFp
-            }.ifEmpty { placeFp }
-            val minCol = placeFp.minOf { it.first }
-            val maxCol = placeFp.maxOf { it.first }
-            val physMaxRow = physFp.maxOf { it.second }
-            val placeMaxRow = placeFp.maxOf { it.second }
-            val exitEndRow = min(h - 1, max(placeMaxRow, physMaxRow + effectiveClearance))
-            val centerCol = (minCol + maxCol) / 2
-            val mouthRow = (physMaxRow + 1).coerceAtMost(h - 1)
-
-            // Stationary factories exit southward (+Y) immediately south of physical `footprint` (`physMaxRow + 1 .. exitEndRow`)
-            // plus a radial clearance halo around `(centerCol, mouthRow)`.
-            for (r in (physMaxRow + 1)..exitEndRow) {
-                for (c in max(0, minCol - 1)..min(w - 1, maxCol + 1)) {
-                    protected.add(packCell(c, r))
-                }
-            }
-            for (dr in -effectiveClearance..effectiveClearance) {
-                val r = mouthRow + dr
-                if (r !in 0 until h) continue
-                for (dc in -effectiveClearance..effectiveClearance) {
-                    val c = centerCol + dc
-                    if (c !in 0 until w) continue
-                    if (dc * dc + dr * dr <= effectiveClearance * effectiveClearance && r >= physMaxRow) {
-                        protected.add(packCell(c, r))
-                    }
-                }
-            }
-            // Also guard rotated mobile/custom factories if heading != 0
-            if (headingDeg != 0.0) {
-                val exitRad = Math.toRadians(headingDeg + 180.0)
-                val stepX = sin(exitRad)
-                val stepY = -cos(exitRad)
-                val baseC = AiDomainProfile.worldToCol(pos.x, tw, w)
-                val baseR = AiDomainProfile.worldToRow(pos.y, th, h)
-                for (step in 1..(effectiveClearance + 2)) {
-                    val ec = (baseC + (stepX * step).roundToInt())
-                    val er = (baseR + (stepY * step).roundToInt())
-                    for (oy in -1..1) for (ox in -1..1) {
-                        val c = ec + ox
-                        val r = er + oy
-                        if (c in 0 until w && r in 0 until h) protected.add(packCell(c, r))
-                    }
-                }
-            }
-        }
-
-        for (u in observation.units) {
-            if (!u.alive || !context.areAllies(u.ownerPlayerId)) continue
-            val uDef = defs[u.typeId] ?: continue
-            if (uDef.building != null && uDef.production != null) {
-                markFactoryFootprintExit(u.position, u.heading, uDef.building, clearanceFor(uDef))
-            }
-            if (u.ownerPlayerId == context.playerId) {
-                for (task in u.tasks) {
-                    if (task.kind != UnitTaskKind.BUILD) continue
-                    val qDef = task.buildingTypeId?.let(defs::get) ?: continue
-                    if (qDef.building != null && qDef.production != null) {
-                        val qPos = task.target ?: continue
-                        val snapped = ConstructionPlacement.snap(qPos, qDef.building.anchor)
-                        markFactoryFootprintExit(snapped, 0.0, qDef.building, clearanceFor(qDef))
-                    }
-                }
-            }
-        }
-        return protected
-    }
-
-    private fun collectExistingBuildingBufferCells(
-        context: AiMatchContext,
-        observation: PlayerObservation,
-    ): HashSet<Long> {
-        val halo = HashSet<Long>()
-        val defs = context.unitDefinitions
-        val w = observation.mapWidthTiles
-        val h = observation.mapHeightTiles
-        val tw = observation.tileWidth
-        val th = observation.tileHeight
-        for (u in observation.units) {
-            if (!u.alive || !context.areAllies(u.ownerPlayerId)) continue
-            val bld = defs[u.typeId]?.building ?: continue
-            val fp = try {
-                ConstructionPlacement.footprint(w, h, tw, th, u.position, bld.placementFootprint, bld.anchor, clipToMap = true).cells
-            } catch (_: IllegalArgumentException) {
-                emptyList()
-            }
-            for ((c, r) in fp) {
-                for (dy in -1..1) for (dx in -1..1) {
-                    val nc = c + dx
-                    val nr = r + dy
-                    if (nc in 0 until w && nr in 0 until h) halo.add(packCell(nc, nr))
-                }
-            }
-        }
-        return halo
-    }
-
-    private fun touchesGateThroat(
-        terrain: AuthorizedNavigationTerrain,
-        observation: PlayerObservation,
-        footprintCells: List<Pair<Int, Int>>,
-    ): Boolean {
-        val w = terrain.widthTiles
-        val h = terrain.heightTiles
-        for ((c, r) in footprintCells) {
-            if (c in 0 until w && r in 0 until h && observation.isCellKnown(c, r) && terrain.isGateThroat(c, r)) {
-                return true
-            }
-            // Also block sealing an adjacent 1-tile pinhole choke
-            for (d in 0 until 4) {
-                val nc = c + DX[d]
-                val nr = r + DY[d]
-                if (nc in 0 until w && nr in 0 until h && observation.isCellKnown(nc, nr) &&
-                    terrain.singleTilePinholeAxis(nc, nr) != 0
-                ) {
-                    return true
-                }
-            }
-        }
-        return false
-    }
-
-    private fun hasClearSouthFactoryOutlet(
-        observation: PlayerObservation,
-        footprintCells: List<Pair<Int, Int>>,
-        exitMovement: MovementType,
-        forbiddenExitCells: Set<Long>,
-        depthTiles: Int = 5,
-        allowFogBeyondDepth: Int = 0,
-        poolHaloDepth: Int = depthTiles,
-    ): Boolean {
-        val w = observation.mapWidthTiles
-        val h = observation.mapHeightTiles
-        val minCol = footprintCells.minOf { it.first }
-        val maxCol = footprintCells.maxOf { it.first }
-        val maxRow = footprintCells.maxOf { it.second }
-        if (maxRow + depthTiles >= h) return false
-        // Check full factory width (`minCol..maxCol`) across `depthTiles` rows south of the footprint.
-        // For sea factories this guarantees ships (length 68-140px) have a clear south launch lane while
-        // permitting unexplored fog beyond the immediate 2-tile verified dock mouth so corner islands stay playable.
-        if (exitMovement == MovementType.WATER) {
-            for (dr in 1..depthTiles) {
-                val r = maxRow + dr
-                val requireKnown = allowFogBeyondDepth <= 0 || dr <= allowFogBeyondDepth
-                for (c in minCol..maxCol) {
-                    if (packCell(c, r) in forbiddenExitCells) return false
-                    if (observation.hasKnownAuthorizedBuildingCell(c, r)) return false
-                    if (!observation.isCellKnown(c, r)) {
-                        if (requireKnown) return false
-                        continue
-                    }
-                    if (!observation.isKnownTerrainPassable(c, r, exitMovement)) return false
-                }
-            }
-            return true
-        }
-        val terrainDepth = minOf(depthTiles, poolHaloDepth)
-        for (dr in 1..depthTiles) {
-            val r = maxRow + dr
-            for (c in minCol..maxCol) {
-                if (packCell(c, r) in forbiddenExitCells) return false
-                if (observation.hasKnownAuthorizedBuildingCell(c, r)) return false
-                if (dr <= terrainDepth) {
-                    if (!observation.isCellKnown(c, r)) return false
-                    if (!observation.isKnownTerrainPassable(c, r, exitMovement)) return false
-                    // Guard 1-tile halo around known resource pools in O(1) (zero allocations) because extractors expand to 3x3
-                    for (pdy in -1..1) {
-                        for (pdx in -1..1) {
-                            if (observation.hasKnownResourcePool(c + pdx, r + pdy)) return false
-                        }
-                    }
-                } else if (observation.isCellKnown(c, r) && !observation.isKnownTerrainPassable(c, r, exitMovement)) {
-                    return false
-                }
-            }
-        }
-        return true
-    }
-
-    private fun hasKnownPassableLandWithin(
-        observation: PlayerObservation,
-        col: Int,
-        row: Int,
-        radius: Int,
-    ): Boolean {
-        val w = observation.mapWidthTiles
-        val h = observation.mapHeightTiles
-        val minR = max(0, row - radius)
-        val maxR = min(h - 1, row + radius)
-        val minC = max(0, col - radius)
-        val maxC = min(w - 1, col + radius)
-        for (r in minR..maxR) {
-            for (c in minC..maxC) {
-                if (observation.isCellKnown(c, r) && observation.isKnownTerrainPassable(c, r, MovementType.LAND)) {
-                    return true
-                }
-            }
-        }
-        return false
-    }
-
-    private fun touchesKnownLandShoreline(
-        observation: PlayerObservation,
-        landTerrain: AuthorizedNavigationTerrain,
-        footprintCells: List<Pair<Int, Int>>,
-        requiredLandOrigin: Pair<Int, Int>? = null,
-    ): Boolean {
-        if (footprintCells.isEmpty()) return false
-        val w = observation.mapWidthTiles
-        val h = observation.mapHeightTiles
-        var minC = Int.MAX_VALUE
-        var maxC = Int.MIN_VALUE
-        var minR = Int.MAX_VALUE
-        var maxR = Int.MIN_VALUE
-        for ((c, r) in footprintCells) {
-            if (c < minC) minC = c
-            if (c > maxC) maxC = c
-            if (r < minR) minR = r
-            if (r > maxR) maxR = r
-        }
-        val rStart = max(0, minR - 4)
-        val rEnd = min(h - 1, maxR + 4)
-        val cStart = max(0, minC - 4)
-        val cEnd = min(w - 1, maxC + 4)
-        for (nr in rStart..rEnd) {
-            for (nc in cStart..cEnd) {
-                if (observation.isCellKnown(nc, nr) &&
-                    observation.isKnownTerrainPassable(nc, nr, MovementType.LAND) &&
-                    (requiredLandOrigin == null ||
-                        landTerrain.isConnected(requiredLandOrigin.first, requiredLandOrigin.second, nc, nr, 1))
-                ) {
-                    return true
-                }
-            }
-        }
-        return false
-    }
-
-    private fun resolvePureLandConstructorOrigin(
-        context: AiMatchContext,
-        observation: PlayerObservation,
-        landTerrain: AuthorizedNavigationTerrain,
-        constructorUnitIds: Set<String>,
-        fallbackCol: Int,
-        fallbackRow: Int,
-    ): Pair<Int, Int>? {
-        val defs = context.unitDefinitions
-        val liveConstructors = observation.units.filter { u ->
-            u.alive && u.ownerPlayerId == context.playerId &&
-                (if (constructorUnitIds.isNotEmpty()) u.unitId in constructorUnitIds else defs[u.typeId]?.builder != null)
-        }
-        if (liveConstructors.isEmpty()) return null
-        val allPureLand = liveConstructors.all { u ->
-            val mt = defs[u.typeId]?.movement?.type ?: MovementType.LAND
-            mt == MovementType.LAND || mt == MovementType.OVER_CLIFF
-        }
-        if (!allPureLand) return null
-        val tw = max(1, observation.tileWidth)
-        val th = max(1, observation.tileHeight)
-        val w = observation.mapWidthTiles
-        val h = observation.mapHeightTiles
-        val first = liveConstructors.first()
-        val bc = AiDomainProfile.worldToCol(first.position.x, tw, w)
-        val br = AiDomainProfile.worldToRow(first.position.y, th, h)
-        return AiDomainProfile.nearestPassableTile(landTerrain, bc, br, maxRing = 4)
-            ?: AiDomainProfile.nearestPassableTile(landTerrain, fallbackCol, fallbackRow, maxRing = 4)
-    }
-
-    private fun scoreCandidate(
-        role: AiPlacementRole,
-        candidatePos: Position,
-        footprintCells: List<Pair<Int, Int>>,
-        baseAnchor: Position,
-        dirX: Double,
-        dirY: Double,
-        tileSize: Double,
-        spacedBuildingHaloCells: Set<Long>,
-        waterBonus: Double,
-    ): Double {
-        val vx = (candidatePos.x - baseAnchor.x) / max(1.0, tileSize)
-        val vy = (candidatePos.y - baseAnchor.y) / max(1.0, tileSize)
-        val distTiles = hypot(vx, vy)
-        val hasDir = dirX != 0.0 || dirY != 0.0
-        val forwardProjTiles = if (hasDir) (vx * dirX + vy * dirY) else 0.0
-        val alignment = if (hasDir && distTiles > 0.25) forwardProjTiles / distTiles else 0.0
-
-        val crowdingCount = footprintCells.count { packCell(it.first, it.second) in spacedBuildingHaloCells }
-        val crowdingPenalty = crowdingCount * 18.0
-
-        return when (role) {
-            AiPlacementRole.DEFENSE_OR_REPAIR -> {
-                // Strong forward perimeter preference facing enemy threat (`[4..10]` tiles ahead of baseAnchor)
-                val idealRingPenalty = abs(distTiles - 6.5) * 14.0
-                val forwardBonus = alignment * 160.0 + forwardProjTiles.coerceIn(-8.0, 10.0) * 18.0
-                forwardBonus - idealRingPenalty - crowdingPenalty + waterBonus
-            }
-            AiPlacementRole.ECONOMY_GENERATOR, AiPlacementRole.STRATEGIC_SILO -> {
-                // Slight rear/flank safety preference close to base (`[3..9]` tiles)
-                val idealRingPenalty = abs(distTiles - 5.5) * 14.0
-                val rearSafetyBonus = -alignment * 35.0
-                rearSafetyBonus - idealRingPenalty - crowdingPenalty + waterBonus
-            }
-            AiPlacementRole.FACTORY -> {
-                val idealRingPenalty = abs(distTiles - 6.0) * 12.0
-                val slightForwardBonus = alignment * 30.0
-                slightForwardBonus - idealRingPenalty - crowdingPenalty * 1.5 + waterBonus
-            }
-            AiPlacementRole.GENERAL_BUILDING -> {
-                -abs(distTiles - 5.5) * 12.0 - crowdingPenalty + waterBonus
-            }
-        }
-    }
-
-    private fun resolveHumanAllyAnchors(
-        context: AiMatchContext,
-        observation: PlayerObservation,
-    ): List<Position> {
-        val result = ArrayList<Position>()
-        val defs = context.unitDefinitions
-        for (seat in context.seats) {
-            if (seat.playerId == context.playerId || !context.areAllies(seat.playerId)) continue
-            val isHuman = seat.control == PlayerControl.LOCAL
-            if (!isHuman) continue
-            val staticSpawns = context.initialSpawnPointsByPlayer[seat.playerId].orEmpty()
-            if (staticSpawns.isNotEmpty()) {
-                result.addAll(staticSpawns)
-            } else {
-                val allyFactories = observation.units.filter { u ->
-                    u.alive && u.ownerPlayerId == seat.playerId && defs[u.typeId]?.let { it.building != null && it.production != null } == true
-                }
-                if (allyFactories.isNotEmpty()) {
-                    val cx = allyFactories.sumOf { it.position.x } / allyFactories.size
-                    val cy = allyFactories.sumOf { it.position.y } / allyFactories.size
-                    result += Position(cx, cy)
-                }
-            }
-        }
-        return result
-    }
-
-    private fun resolveHostileWaterSeeds(
-        context: AiMatchContext,
-        observation: PlayerObservation,
-        waterTerrain: AuthorizedNavigationTerrain,
-        tw: Int,
-        th: Int,
-        w: Int,
-        h: Int,
-    ): List<Pair<Int, Int>> {
-        val out = ArrayList<Pair<Int, Int>>()
-        val maxHostileRing = min(36, max(16, max(w, h) / 4))
-        for (pt in AiActiveHostileAnchors.activeHostileAnchors(context, observation)) {
-            val c = AiDomainProfile.worldToCol(pt.x, tw, w)
-            val r = AiDomainProfile.worldToRow(pt.y, th, h)
-            AiDomainProfile.nearestKnownPassableWaterTile(waterTerrain, c, r, maxRing = maxHostileRing)?.let(out::add)
-        }
-        return out
-    }
-
-    private fun resolveFactoryExitMovement(def: UnitDefinition, roster: AiRosterIndex): MovementType {
-        val entry = roster.factoryEntry(def.id)
-        if (entry != null) {
-            return when (entry.category) {
-                AiFactoryCategory.SEA -> MovementType.WATER
-                AiFactoryCategory.AIR -> MovementType.AIR
-                else -> if (def.foundationMovementType == MovementType.WATER) MovementType.WATER else MovementType.LAND
-            }
-        }
-        return if (def.foundationMovementType == MovementType.WATER) MovementType.WATER else MovementType.LAND
-    }
-
-    private fun inferPlacementRole(buildingTypeId: String, roster: AiRosterIndex): AiPlacementRole = when {
-        roster.factoryEntry(buildingTypeId) != null -> AiPlacementRole.FACTORY
-        roster.groundTurrets.any { it.unitId == buildingTypeId } ||
-            roster.antiAirTurrets.any { it.unitId == buildingTypeId } ||
-            roster.pointDefenseBuildings.any { it.unitId == buildingTypeId } ||
-            roster.repairBays.any { it.unitId == buildingTypeId } -> AiPlacementRole.DEFENSE_OR_REPAIR
-        roster.nukeLaunchers.any { it.unitId == buildingTypeId } ||
-            roster.antiNukeInterceptors.any { it.unitId == buildingTypeId } -> AiPlacementRole.STRATEGIC_SILO
-        roster.passiveGenerators.any { it.unitId == buildingTypeId } -> AiPlacementRole.ECONOMY_GENERATOR
-        else -> AiPlacementRole.GENERAL_BUILDING
-    }
-
-    private fun nearestHostileSpawn(
-        context: AiMatchContext,
-        observation: PlayerObservation,
-        reference: Position,
-    ): Position? {
-        var best: Position? = null
-        var bestDistSq = Double.POSITIVE_INFINITY
-        for (pt in AiActiveHostileAnchors.activeHostileAnchors(context, observation)) {
-            val dx = pt.x - reference.x
-            val dy = pt.y - reference.y
-            val d2 = dx * dx + dy * dy
-            if (d2 < bestDistSq) {
-                bestDistSq = d2
-                best = pt
-            }
-        }
-        return best
-    }
-
-    private fun unitDirectionOrZero(from: Position, to: Position?): Pair<Double, Double> {
-        if (to == null) return 0.0 to 0.0
-        val dx = to.x - from.x
-        val dy = to.y - from.y
-        val len = hypot(dx, dy)
-        return if (len > 1e-6) (dx / len) to (dy / len) else 0.0 to 0.0
-    }
-
-    private fun unitDirectionOrDefault(
-        from: Position,
-        to: Position?,
-        defaultX: Double,
-        defaultY: Double,
-    ): Pair<Double, Double> {
-        val (dx, dy) = unitDirectionOrZero(from, to)
-        return if (dx == 0.0 && dy == 0.0) defaultX to defaultY else dx to dy
-    }
+    ): HashSet<Long> = AiPlacementTerrainPredicates.collectProtectedFactoryExitCells(
+        context = context,
+        observation = observation,
+        config = config,
+        clearanceTiles = clearanceTiles,
+    )
 
     companion object {
-        private val DX = intArrayOf(1, -1, 0, 0)
-        private val DY = intArrayOf(0, 0, 1, -1)
-
         internal fun packCell(col: Int, row: Int): Long =
             (col.toLong() shl 32) xor (row.toLong() and 0xffffffffL)
     }

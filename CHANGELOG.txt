@@ -1,3 +1,15 @@
+v0.9.21 (2026-12-10 13:08)
+  变更: 完成核心内容、战略 AI、搜索导航与基准域剩余 11 个超长生产文件的同包深模块物理拆解与深嵌套扁平化（零行为漂移）
+  - 内容域将 UnitDefinition（1,022 -> 727 行）拆出 WeaponAndProjectileProfiles，将 CoreUnitContentReader（1,643 -> 474 行）拆出 CoreUnitSectionReader、CoreUnitWeaponAndCombatReader 与 CoreUnitMotionAndBuildingReader，保持 112 单位加载指纹与报错继承链一致
+  - 战略 AI 域将 AiEconomyExpansionPolicy（1,259 -> 731 行）拆出 AiEarlyResourceAndCrossWaterPolicy，AiPlacementAdvisor（1,088 -> 644 行）拆出 AiPlacementTerrainPredicates，AiTacticalSquadCoordinator（1,085 -> 808 行）拆出 AiDefenseAndScoutingDriver，并消除 AiStepUnitPartition 深嵌套与 AiDomainProfile 循环跳转
+  - 搜索导航与基准域将 FogSafeSearchFork（1,172 -> 589 行）拆出 SearchForkStateScrubber，PathfindingCorridor（1,089 -> 883 行）拆出 PathfindingCorridorAssertions，ScenarioCatalog（987 -> 795 行）拆出 ScenarioCatalogProceduralFixtures，TerrainClearanceField（965 -> 646 行）拆出 TerrainClearanceComponents，Pt1BaselineMatrixRunner（963 -> 556 行）拆出 Pt1BaselineMatrixReporting，PathPerfBatch（1,062 -> 831 行）拆出 PathPerfBatchReporting，并扁平化 ChunkedFlowFieldDirtyRebuild 与 UnitContactRotation
+  技术: 物理删除 baseline-core.xml、升级三目录递归 <= 950 行守卫、加固饱和基准测试计时稳定性并同步版本至 v0.9.21
+  - 清零剩余 8 条 :core 静态基线并物理删除 Engine/config/detekt/baseline-core.xml，将 MonolithLineCountGuardTest 升级为覆盖 core/research/SimulationTest 全部 423 个生产 .kt 文件的零豁免 <= 950 行递归守卫与基线缺失断言
+  - 将 EngP029002FactoryRowSaturationAndEscapeTest 改为 120 拍预热与高分辨率 best-window 加 FactoryExit < 0.45 ms/tick 分离判据，避免 Windows 线程 CPU 量化与并发抖动误报
+  - 同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.21，通过全 5 模块 detekt、:core:test、:research:test、SimulationTest PathPerf、API 26 字节码守卫及 15 场景 dev-ab 零漂移回归
+
+====
+
 v0.9.20 (2026-12-10 12:30)
   变更: 完成核心模拟运行时 7 个超长主干大类的同包深模块物理拆解与嵌套深度扁平化（零行为漂移）
   - 将 SimulationContext（2,029 -> 819 行）拆出 SimulationStepRunner、SimulationUnitStepAdvance 与 SimulationFogAndSandboxBridge，同步消除单实体位姿后处理深嵌套并保持全部公开门面签名不变

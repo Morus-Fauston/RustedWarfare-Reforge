@@ -29,6 +29,51 @@ internal fun ChunkedFlowFieldAdapter.markDirtyHaloArea(field: ChunkedField): Lon
     return (2L * h + 1L) * (2L * h + 1L)
 }
 
+private fun minAffectedCostAroundCell(
+    field: ChunkedField,
+    col: Int,
+    row: Int,
+    idx: Int,
+    w: Int,
+    h: Int,
+    currentMin: Float,
+): Float {
+    var best = currentMin
+    val ownC = field.cost[idx]
+    if (ownC < best) best = ownC
+    for (d in 0 until 4) {
+        val nc = col + ChunkedFlowFieldAdapter.ORTHO_DX[d]
+        val nr = row + ChunkedFlowFieldAdapter.ORTHO_DY[d]
+        if (nc in 0 until w && nr in 0 until h) {
+            val nC = field.cost[nr * w + nc]
+            if (nC < best) best = nC
+        }
+    }
+    return best
+}
+
+private fun markChunkNeighborhoodDirty(
+    field: ChunkedField,
+    dcArr: BooleanArray,
+    col: Int,
+    row: Int,
+): Boolean {
+    var any = false
+    val cx = col / ChunkedFlowFieldAdapter.CHUNK_SIZE
+    val cy = row / ChunkedFlowFieldAdapter.CHUNK_SIZE
+    for (dy in -1..1) {
+        val ny = cy + dy
+        if (ny !in 0 until field.chunksY) continue
+        for (dx in -1..1) {
+            val nx = cx + dx
+            if (nx !in 0 until field.chunksX) continue
+            dcArr[ny * field.chunksX + nx] = true
+            any = true
+        }
+    }
+    return any
+}
+
 internal fun ChunkedFlowFieldAdapter.markChangedTerrainDirtyImpl(
     field: ChunkedField,
     newTerrain: PlanningTerrain,
@@ -86,9 +131,31 @@ internal fun ChunkedFlowFieldAdapter.markChangedTerrainDirtyImpl(
     val checkWideYield = field.key.smallYieldsWideCorridor && oldWideYield !== newWideYield
     val deltaHalo = markDirtyHaloFor(field)
     val haloArea = markDirtyHaloArea(field)
+
+    fun processChangedCell(col: Int, row: Int, idx: Int, penCleared: Boolean) {
+        var touchesBuilt = field.cost[idx] < ChunkedFlowFieldAdapter.INF_COST_F ||
+            (field.shadowActive && field.shadowCost[idx] < ChunkedFlowFieldAdapter.INF_COST_F)
+        val ownC = field.cost[idx]
+        if (ownC < minAffectedCost) minAffectedCost = ownC
+        for (d in 0 until 4) {
+            val nc = col + ChunkedFlowFieldAdapter.ORTHO_DX[d]
+            val nr = row + ChunkedFlowFieldAdapter.ORTHO_DY[d]
+            if (nc !in 0 until w || nr !in 0 until h) continue
+            val nIdx = nr * w + nc
+            val nC = field.cost[nIdx]
+            if (nC < ChunkedFlowFieldAdapter.INF_COST_F || (field.shadowActive && field.shadowCost[nIdx] < ChunkedFlowFieldAdapter.INF_COST_F)) {
+                touchesBuilt = true
+            }
+            if (nC < minAffectedCost) minAffectedCost = nC
+        }
+        if (touchesBuilt) anyTouchedBuilt = true
+        if (!touchesBuilt && field.liveValid && !penCleared) return
+        if (penCleared) clearPenaltyCell(idx)
+        val dcArr = dirtyChunks ?: BooleanArray(field.chunksX * field.chunksY).also { dirtyChunks = it }
+        if (markChunkNeighborhoodDirty(field, dcArr, col, row)) anyDirty = true
+    }
+
     if (deltaCells != null && deltaCells.size.toLong() * haloArea < field.cellCount.toLong()) {
-        // Fast O(changedCells * halo) dirty scan: only inspect cells within clearance/wide-yield halo
-        // of the exact flipped cells plus any active congestion cells.
         for (dIdx in deltaCells) {
             val dc = dIdx % w
             val dr = dIdx / w
@@ -100,55 +167,12 @@ internal fun ChunkedFlowFieldAdapter.markChangedTerrainDirtyImpl(
                 val base = row * w
                 for (col in cLo..cHi) {
                     val idx = base + col
-                    val oldBlocked = oldTerrain.isBlocked(col, row)
-                    val newBlocked = newTerrain.isBlocked(col, row)
-                    val oldRings = oldCf.clearanceRingsAt(idx)
-                    val newRings = newCf.clearanceRingsAt(idx)
-                    val wideChanged = checkWideYield && oldWideYield[idx] != newWideYield[idx]
                     val penCleared = field.congestionPenalty[idx] > 0 && !newGateThroat[idx]
-                    if (oldBlocked != newBlocked ||
-                        (oldRings >= field.requiredRings) != (newRings >= field.requiredRings) ||
-                        wideChanged || penCleared
-                    ) {
-                        var touchesBuilt = field.cost[idx] < ChunkedFlowFieldAdapter.INF_COST_F ||
-                            (field.shadowActive && field.shadowCost[idx] < ChunkedFlowFieldAdapter.INF_COST_F)
-                        val ownC = field.cost[idx]
-                        if (ownC < minAffectedCost) minAffectedCost = ownC
-                        for (d in 0 until 4) {
-                            val nc = col + ChunkedFlowFieldAdapter.ORTHO_DX[d]
-                            val nr = row + ChunkedFlowFieldAdapter.ORTHO_DY[d]
-                            if (nc in 0 until w && nr in 0 until h) {
-                                val nIdx = nr * w + nc
-                                val nC = field.cost[nIdx]
-                                if (nC < ChunkedFlowFieldAdapter.INF_COST_F || (field.shadowActive && field.shadowCost[nIdx] < ChunkedFlowFieldAdapter.INF_COST_F)) {
-                                    touchesBuilt = true
-                                }
-                                if (nC < minAffectedCost) minAffectedCost = nC
-                            }
-                        }
-                        if (touchesBuilt) anyTouchedBuilt = true
-                        if (!touchesBuilt && field.liveValid && !penCleared) {
-                            // Flipped cell lies entirely outside both live and shadow cost basins (e.g.
-                            // newly revealed fog on a disconnected island) — zero field invalidation needed!
-                            continue
-                        }
-                        if (penCleared) {
-                            clearPenaltyCell(idx)
-                        }
-                        val dcArr = dirtyChunks ?: BooleanArray(field.chunksX * field.chunksY).also { dirtyChunks = it }
-                        val cx = col / ChunkedFlowFieldAdapter.CHUNK_SIZE
-                        val cy = row / ChunkedFlowFieldAdapter.CHUNK_SIZE
-                        for (dy in -1..1) {
-                            val ny = cy + dy
-                            if (ny !in 0 until field.chunksY) continue
-                            for (dx in -1..1) {
-                                val nx = cx + dx
-                                if (nx !in 0 until field.chunksX) continue
-                                dcArr[ny * field.chunksX + nx] = true
-                                anyDirty = true
-                            }
-                        }
-                    }
+                    val changed = oldTerrain.isBlocked(col, row) != newTerrain.isBlocked(col, row) ||
+                        (oldCf.clearanceRingsAt(idx) >= field.requiredRings) != (newCf.clearanceRingsAt(idx) >= field.requiredRings) ||
+                        (checkWideYield && oldWideYield[idx] != newWideYield[idx]) ||
+                        penCleared
+                    if (changed) processChangedCell(col, row, idx, penCleared)
                 }
             }
         }
@@ -160,29 +184,9 @@ internal fun ChunkedFlowFieldAdapter.markChangedTerrainDirtyImpl(
                     clearPenaltyCell(idx)
                     val col = idx % w
                     val row = idx / w
-                    val ownC = field.cost[idx]
-                    if (ownC < minAffectedCost) minAffectedCost = ownC
-                    for (d in 0 until 4) {
-                        val nc = col + ChunkedFlowFieldAdapter.ORTHO_DX[d]
-                        val nr = row + ChunkedFlowFieldAdapter.ORTHO_DY[d]
-                        if (nc in 0 until w && nr in 0 until h) {
-                            val nC = field.cost[nr * w + nc]
-                            if (nC < minAffectedCost) minAffectedCost = nC
-                        }
-                    }
+                    minAffectedCost = minAffectedCostAroundCell(field, col, row, idx, w, h, minAffectedCost)
                     val dcArr = dirtyChunks ?: BooleanArray(field.chunksX * field.chunksY).also { dirtyChunks = it }
-                    val cx = col / ChunkedFlowFieldAdapter.CHUNK_SIZE
-                    val cy = row / ChunkedFlowFieldAdapter.CHUNK_SIZE
-                    for (dy in -1..1) {
-                        val ny = cy + dy
-                        if (ny !in 0 until field.chunksY) continue
-                        for (dx in -1..1) {
-                            val nx = cx + dx
-                            if (nx !in 0 until field.chunksX) continue
-                            dcArr[ny * field.chunksX + nx] = true
-                            anyDirty = true
-                        }
-                    }
+                    if (markChunkNeighborhoodDirty(field, dcArr, col, row)) anyDirty = true
                 } else if (field.congestionPenalty[idx] > 0) {
                     field.activeCongestionCells[kept++] = idx
                 }
@@ -197,55 +201,17 @@ internal fun ChunkedFlowFieldAdapter.markChangedTerrainDirtyImpl(
             val base = row * w
             for (col in 0 until w) {
                 val idx = base + col
-                val oldBlocked = oldTerrain.isBlocked(col, row)
-                val newBlocked = newTerrain.isBlocked(col, row)
-                val oldRings = oldCf.clearanceRingsAt(idx)
-                val newRings = newCf.clearanceRingsAt(idx)
-                val wideChanged = checkWideYield && oldWideYield[idx] != newWideYield[idx]
                 val penCleared = field.congestionPenalty[idx] > 0 && !newGateThroat[idx]
                 if (penCleared) {
                     clearPenaltyCell(idx)
                 } else if (field.congestionPenalty[idx] > 0) {
                     anyCongActive = true
                 }
-                if (oldBlocked != newBlocked ||
-                    (oldRings >= field.requiredRings) != (newRings >= field.requiredRings) ||
-                    wideChanged || penCleared
-                ) {
-                    var touchesBuilt = field.cost[idx] < ChunkedFlowFieldAdapter.INF_COST_F ||
-                        (field.shadowActive && field.shadowCost[idx] < ChunkedFlowFieldAdapter.INF_COST_F)
-                    val ownC = field.cost[idx]
-                    if (ownC < minAffectedCost) minAffectedCost = ownC
-                    for (d in 0 until 4) {
-                        val nc = col + ChunkedFlowFieldAdapter.ORTHO_DX[d]
-                        val nr = row + ChunkedFlowFieldAdapter.ORTHO_DY[d]
-                        if (nc in 0 until w && nr in 0 until h) {
-                            val nIdx = nr * w + nc
-                            val nC = field.cost[nIdx]
-                            if (nC < ChunkedFlowFieldAdapter.INF_COST_F || (field.shadowActive && field.shadowCost[nIdx] < ChunkedFlowFieldAdapter.INF_COST_F)) {
-                                touchesBuilt = true
-                            }
-                            if (nC < minAffectedCost) minAffectedCost = nC
-                        }
-                    }
-                    if (touchesBuilt) anyTouchedBuilt = true
-                    if (!touchesBuilt && field.liveValid && !penCleared) {
-                        continue
-                    }
-                    val dcArr = dirtyChunks ?: BooleanArray(field.chunksX * field.chunksY).also { dirtyChunks = it }
-                    val cx = col / ChunkedFlowFieldAdapter.CHUNK_SIZE
-                    val cy = row / ChunkedFlowFieldAdapter.CHUNK_SIZE
-                    for (dy in -1..1) {
-                        val ny = cy + dy
-                        if (ny !in 0 until field.chunksY) continue
-                        for (dx in -1..1) {
-                            val nx = cx + dx
-                            if (nx !in 0 until field.chunksX) continue
-                            dcArr[ny * field.chunksX + nx] = true
-                            anyDirty = true
-                        }
-                    }
-                }
+                val changed = oldTerrain.isBlocked(col, row) != newTerrain.isBlocked(col, row) ||
+                    (oldCf.clearanceRingsAt(idx) >= field.requiredRings) != (newCf.clearanceRingsAt(idx) >= field.requiredRings) ||
+                    (checkWideYield && oldWideYield[idx] != newWideYield[idx]) ||
+                    penCleared
+                if (changed) processChangedCell(col, row, idx, penCleared)
             }
         }
     }

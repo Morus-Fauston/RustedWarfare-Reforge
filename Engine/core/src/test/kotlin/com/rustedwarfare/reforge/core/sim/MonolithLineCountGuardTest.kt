@@ -49,38 +49,44 @@ class MonolithLineCountGuardTest {
     }
 
     @Test
-    fun split_core_sim_runtime_modules_stay_within_950_physical_lines() {
+    fun all_core_research_and_simulation_test_production_sources_stay_within_950_physical_lines() {
         val repoRoot = resolveRepoRoot()
-        val guardedCoreSimPaths = listOf(
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/SimulationContext.kt",
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/SimulationStepRunner.kt",
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/SimulationUnitStepAdvance.kt",
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/SimulationFogAndSandboxBridge.kt",
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MovementPlanningCoordinator.kt",
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/AuthorizedTerrainCacheCoordinator.kt",
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/TacticalRouteAndConnectionRepair.kt",
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/TacticalTaskDriver.kt",
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/GuardAndUnloadTaskDriver.kt",
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/TacticalEngagementReachability.kt",
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MatchRuleEngine.kt",
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/FogVisionAndBuildingKnowledgeCommitter.kt",
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MutableRuntimeState.kt",
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/MutableUnitComponentsAndProjectiles.kt",
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/WorldObservationBuilder.kt",
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/AiSeatDirectObserver.kt",
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/BlueprintWorkScheduler.kt",
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/BlueprintTouchdownYielder.kt",
-            "Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/FogBuildingGhostMemory.kt",
+        val guardedRoots = listOf(
+            "Engine/core/src/main/kotlin",
+            "Engine/research/src/main/kotlin",
+            "SimulationTest/src/main/kotlin",
         )
-        for (rel in guardedCoreSimPaths) {
-            val file = repoRoot.resolve(rel)
-            assertTrue(Files.isRegularFile(file), "Expected split core.sim file to exist: $rel")
-            val lineCount = Files.readAllLines(file).size
-            assertTrue(
-                lineCount <= maxSplitCoreSimLines,
-                "$rel has $lineCount physical lines (limit <= $maxSplitCoreSimLines)",
-            )
+        val offenders = mutableListOf<String>()
+        var checkedFiles = 0
+        for (relRoot in guardedRoots) {
+            val rootDir = repoRoot.resolve(relRoot)
+            assertTrue(Files.isDirectory(rootDir), "Expected production source root to exist: $relRoot")
+            Files.walk(rootDir).use { stream ->
+                stream
+                    .filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".kt") }
+                    .sorted()
+                    .forEach { file ->
+                        checkedFiles++
+                        val lineCount = Files.readAllLines(file).size
+                        if (lineCount > maxSplitCoreSimLines) {
+                            val rel = repoRoot.relativize(file).toString().replace('\\', '/')
+                            offenders += "$rel ($lineCount > $maxSplitCoreSimLines)"
+                        }
+                    }
+            }
         }
+        assertTrue(checkedFiles >= 100, "Expected >= 100 production Kotlin files scanned, got $checkedFiles")
+        assertTrue(
+            offenders.isEmpty(),
+            "Production Kotlin files exceeding $maxSplitCoreSimLines physical lines:\n${offenders.joinToString("\n")}",
+        )
+    }
+
+    @Test
+    fun baseline_core_xml_remains_physically_absent() {
+        val repoRoot = resolveRepoRoot()
+        val baselineCore = repoRoot.resolve("Engine/config/detekt/baseline-core.xml")
+        assertFalse(Files.exists(baselineCore), "Engine/config/detekt/baseline-core.xml must stay physically deleted")
     }
 
     @Test

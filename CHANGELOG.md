@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.9.21 (2026-12-10 13:08)
+
+### 变更
+
+- **核心内容、战略 AI、搜索导航与基准域剩余 11 个超长生产文件同包深模块物理拆解（100% 零行为漂移）**：
+  - **内容与数据定义域**：将 `UnitDefinition`（1,022 行 → 727 行）拆出武器、弹体与 AI 提示数据结构 `WeaponAndProjectileProfiles`（299 行）；将 `CoreUnitContentReader`（1,643 行 → 474 行，原 1,365 行 `definition` 巨型方法同步分治）拆出通用节解析上下文 `CoreUnitSectionReader`（164 行）、武器/弹体/点防/能源读取器 `CoreUnitWeaponAndCombatReader`（508 行）及运动/建筑/生产/挂载/机甲/维护读取器 `CoreUnitMotionAndBuildingReader`（748 行），完整保持 `reforge:core` 112 单位加载指纹与报错继承链逐字节一致；
+  - **战略 AI 域**：将 `AiEconomyExpansionPolicy`（1,259 行 → 731 行）拆出 P1–P2 资源与跨海策略 `AiEarlyResourceAndCrossWaterPolicy`（529 行）；将 `AiPlacementAdvisor`（1,088 行 → 644 行）拆出工厂出口/岸线/喉道与评分谓词 `AiPlacementTerrainPredicates`（473 行）；将 `AiTacticalSquadCoordinator`（1,085 行 → 808 行）拆出防卫召回、迷雾侦察与友军接战检测驱动 `AiDefenseAndScoutingDriver`（308 行）；同步扁平化 `AiStepUnitPartition.populate` 消除深嵌套并抽离 `AiDomainProfile.isHostileGoalLandConnected` 消除循环内无条件跳转；
+  - **搜索、导航、场景与基准域**：将 `FogSafeSearchFork`（1,172 行 → 589 行）拆出黑雾实体/弹道/场景/知识库擦除器 `SearchForkStateScrubber`（575 行），完整维持黑雾零侧信道隔离；将 `PathfindingCorridor`（1,089 行 → 883 行）拆出 `PathfindingCorridorAssertions`（226 行）；将 `ScenarioCatalog`（987 行 → 795 行）拆出 `ScenarioCatalogProceduralFixtures`（252 行）；将 `TerrainClearanceField`（965 行 → 646 行）拆出内联零分配连通分量与雾边界查询 `TerrainClearanceComponents`（319 行）；将 `Pt1BaselineMatrixRunner`（963 行 → 556 行）拆出产物写出与 Bench-C 场景构建器 `Pt1BaselineMatrixReporting`（432 行）；将 `PathPerfBatch`（1,062 行 → 831 行）拆出 JSONL 序列化与统计汇总 `PathPerfBatchReporting`（274 行）；
+  - **导航深嵌套消除**：扁平化 `ChunkedFlowFieldDirtyRebuild.markChangedTerrainDirtyImpl` 与 `UnitContactRotation.resolveRotationalSweepAndLeverEscapeImpl`（严格保持 `eta * scale` 浮点求值分组逐比特等价与回滚幂等性）。
+
+### 技术
+
+- **物理删除 `baseline-core.xml`、三目录全量递归 `<= 950` 行守卫与版本同步**：
+  - 彻底清零剩余 8 条 `:core` 静态基线豁免并物理删除 `Engine/config/detekt/baseline-core.xml`，全 5 模块 `detekt` 在 `:core`/`:research` 零基线下 0 违规通过；
+  - 将 `MonolithLineCountGuardTest` 升级为对 `Engine/core/src/main/kotlin`、`Engine/research/src/main/kotlin` 与 `SimulationTest/src/main/kotlin` 全部 423 个生产 `.kt` 文件的自动递归 `<= 950` 物理行守卫（零白名单豁免），并新增 `baseline-core.xml` 物理缺失断言；
+  - 将 `EngP029002FactoryRowSaturationAndEscapeTest` 计时从受 Windows 15.625ms 量子化影响的 `currentThreadCpuTime` 改为 120 拍预热 + `System.nanoTime()` best-window 与 `FactoryExit < 0.45 ms/tick` 分离判据，消除多进程并发墙钟抖动同时完整保留真实性能退化拦截；
+  - 同步 `ReforgeVersion`、`ResearchStateHash`、`CITATION.cff`、`README.md` 及版本断言单测至 `v0.9.21`；通过全 5 模块 `detekt`、`:core:test`、`:research:test`、`SimulationTest` `*PathPerf*`、API 26 字节码守卫及 15 场景 `dev-ab` 位级零漂移回归。
+
+---
+
 ## v0.9.20 (2026-12-10 12:30)
 
 ### 变更

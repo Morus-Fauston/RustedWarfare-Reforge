@@ -493,38 +493,18 @@ data class AiDomainProfile(
                 var anyLandConnected = false
                 var anyCrossSea = false
                 for ((gc, gr) in hostileLandCells) {
-                    val goalIdx = gr * w + gc
-                    var anchorLandConnected = false
-                    for (ownIdx in ownLandCells.indices) {
-                        val (sc, sr) = ownLandCells[ownIdx]
-                        if (!landTerrain.isConnected(sc, sr, gc, gr, 1)) continue
-                        val reach = strictKnownReaches[ownIdx]
-                        if (reach.visited[goalIdx]) {
-                            anchorLandConnected = true
-                            break
-                        }
-                        if (!reach.touchesUnknown) {
-                            // Own known landmass is 100% enclosed without reaching `(gc, gr)` — provably disconnected
-                            // even when `(gc, gr)` itself was revealed by shared allied vision.
-                            continue
-                        }
-                        if (landTerrain.isClosedKnownIslandToFogTarget(sc, sr, gc, gr)) continue
-                        if (hasNavigableWater && isBlockedByKnownSeaBarrier(
-                                landTerrain = landTerrain,
-                                waterTerrain = waterTerrain,
-                                pocketCache = pocketCache,
-                                minMainWaterCells = minMainWaterCells,
-                                sc = sc,
-                                sr = sr,
-                                gc = gc,
-                                gr = gr,
-                            )
-                        ) {
-                            continue
-                        }
-                        anchorLandConnected = true
-                        break
-                    }
+                    val anchorLandConnected = isHostileGoalLandConnected(
+                        landTerrain = landTerrain,
+                        waterTerrain = waterTerrain,
+                        pocketCache = pocketCache,
+                        minMainWaterCells = minMainWaterCells,
+                        hasNavigableWater = hasNavigableWater,
+                        ownLandCells = ownLandCells,
+                        strictKnownReaches = strictKnownReaches,
+                        gc = gc,
+                        gr = gr,
+                        goalIdx = gr * w + gc,
+                    )
                     if (anchorLandConnected) {
                         anyLandConnected = true
                     } else {
@@ -680,6 +660,43 @@ data class AiDomainProfile(
                 }
             }
             return null
+        }
+
+        private fun isHostileGoalLandConnected(
+            landTerrain: AuthorizedNavigationTerrain,
+            waterTerrain: AuthorizedNavigationTerrain,
+            pocketCache: KnownWaterPocketCache,
+            minMainWaterCells: Int,
+            hasNavigableWater: Boolean,
+            ownLandCells: List<Pair<Int, Int>>,
+            strictKnownReaches: List<StrictKnownLandReach>,
+            gc: Int,
+            gr: Int,
+            goalIdx: Int,
+        ): Boolean {
+            for (ownIdx in ownLandCells.indices) {
+                val (sc, sr) = ownLandCells[ownIdx]
+                if (!landTerrain.isConnected(sc, sr, gc, gr, 1)) continue
+                val reach = strictKnownReaches[ownIdx]
+                if (reach.visited[goalIdx]) return true
+                if (!reach.touchesUnknown) continue
+                if (landTerrain.isClosedKnownIslandToFogTarget(sc, sr, gc, gr)) continue
+                if (hasNavigableWater && isBlockedByKnownSeaBarrier(
+                        landTerrain = landTerrain,
+                        waterTerrain = waterTerrain,
+                        pocketCache = pocketCache,
+                        minMainWaterCells = minMainWaterCells,
+                        sc = sc,
+                        sr = sr,
+                        gc = gc,
+                        gr = gr,
+                    )
+                ) {
+                    continue
+                }
+                return true
+            }
+            return false
         }
 
         private class StrictKnownLandReach(

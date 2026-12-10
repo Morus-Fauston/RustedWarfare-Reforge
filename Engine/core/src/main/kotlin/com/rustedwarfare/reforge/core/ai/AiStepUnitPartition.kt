@@ -1,6 +1,8 @@
 package com.rustedwarfare.reforge.core.ai
 
+import com.rustedwarfare.reforge.core.content.AiUnitIntrospection
 import com.rustedwarfare.reforge.core.content.MovementType
+import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.sim.PlayerControl
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
 import com.rustedwarfare.reforge.core.sim.Position
@@ -136,112 +138,136 @@ class AiStepUnitPartition internal constructor() {
         val defs = context.unitDefinitions
         val introspections = context.unitIntrospections
         val ownPlayerId = context.playerId
-        val extractorIds = roster.extractorTypeIds
-        val generatorIds = roster.passiveGeneratorTypeIds
-        val aaTurretIds = roster.antiAirTurretTypeIds
-        val groundTurretIds = roster.groundAndPdTurretTypeIds
-        val repairBayIds = roster.repairBayTypeIds
-        val nukeIds = roster.nukeLauncherTypeIds
-        val antiNukeIds = roster.antiNukeTypeIds
-        val commandBaseIds = roster.commandBaseTypeIds
-        val scoutIds = roster.scoutUnitTypeIds
-
         val units = observation.units
         for (i in 0 until units.size) {
             val u = units[i]
             if (!u.alive) continue
             val def = defs[u.typeId] ?: continue
             if (u.ownerPlayerId == ownPlayerId) {
-                ownAlive.add(u)
-                val combatEntry = roster.combatEntry(u.typeId)
-                if (combatEntry != null && isMainlineCombatEntry(roster, combatEntry)) {
-                    ownMainlineCombatCount++
-                }
-                if (u.carriedBy == null) {
-                    if (u.attachment == null) {
-                        ownAliveNonAttached.add(u)
-                        val sight = def.fogOfWarSightRange
-                        if (sight > maxOwnAliveSightTiles) maxOwnAliveSightTiles = sight
-                        if (u.attachmentOverview != null) {
-                            ownSlottedParents.add(u)
-                        }
-                    }
-                }
-                if (def.attachmentModule != null) continue
-                if (def.building != null) {
-                    val completed = u.constructionProgress >= 1f
-                    if (u.carriedBy == null) {
-                        ownBuildings.add(u)
-                        if (completed) {
-                            if (u.typeId in repairBayIds) ownCompletedRepairBays.add(u)
-                            if (u.typeId in nukeIds) ownCompletedNukeSilos.add(u)
-                            if (u.typeId in antiNukeIds) ownCompletedAntiNukes.add(u)
-                        }
-                    }
-                    if (!completed) {
-                        ownUnfinishedBuildings.add(u)
-                    }
-                    when {
-                        u.typeId in commandBaseIds -> {
-                            if (completed) ownCompletedCommandBases.add(u)
-                        }
-                        roster.factoryEntry(u.typeId) != null -> {
-                            ownAllFactories.add(u)
-                            if (completed) ownCompletedFactories.add(u)
-                        }
-                        u.typeId in extractorIds -> ownExtractors.add(u)
-                        u.typeId in generatorIds -> ownGenerators.add(u)
-                        u.typeId in aaTurretIds -> ownAaTurrets.add(u)
-                        u.typeId in groundTurretIds -> ownGroundTurrets.add(u)
-                        u.typeId in repairBayIds -> ownRepairBays.add(u)
-                        u.typeId in nukeIds -> ownNukeLaunchers.add(u)
-                        u.typeId in antiNukeIds -> ownAntiNukes.add(u)
-                    }
-                } else if (def.movement.type != MovementType.NONE) {
-                    if (isDedicatedEconomyBuilder(roster, def)) {
-                        if (u.carriedBy == null) {
-                            ownBuilders.add(u)
-                        }
-                    } else if (u.carriedBy == null) {
-                        if (combatEntry != null && combatEntry.hasAttachmentSlots) {
-                            val slots = u.attachmentOverview?.slots
-                            var hasArmedSlot = false
-                            if (slots != null) {
-                                for (s in 0 until slots.size) {
-                                    val slot = slots[s]
-                                    if (slot.progress >= 1f && introspections[slot.typeId]?.canAttackUnits == true) {
-                                        hasArmedSlot = true
-                                        break
-                                    }
-                                }
-                            }
-                            if (combatEntry.introspection.canAttackUnits || hasArmedSlot) {
-                                ownMobileCombat.add(u)
-                                val sight = def.fogOfWarSightRange
-                                if (sight > maxOwnCombatSightTiles) maxOwnCombatSightTiles = sight
-                            }
-                        } else if (combatEntry != null || u.typeId in scoutIds) {
-                            ownMobileCombat.add(u)
-                            val sight = def.fogOfWarSightRange
-                            if (sight > maxOwnCombatSightTiles) maxOwnCombatSightTiles = sight
-                        }
-                    }
-                }
+                classifyOwnUnit(u, def, roster, introspections)
             } else if (u.carriedBy == null && u.attachment == null) {
-                if (context.areAllies(u.ownerPlayerId)) {
-                    visibleAlliedUnits.add(u)
-                    if (u.ownerPlayerId in humanAllySeatIds && def.building == null && !isDedicatedEconomyBuilder(roster, def)) {
-                        val intro = introspections[u.typeId] ?: def.aiIntrospection()
-                        if (intro.canAttackUnits) {
-                            visibleHumanAllyCombat.add(u)
-                        }
-                    }
-                } else if (context.isHostile(u.ownerPlayerId)) {
-                    visibleHostiles.add(u)
-                    if (def.building != null) {
-                        visibleHostileBuildings.add(u)
-                    }
+                classifyOtherUnit(u, def, context, roster, introspections)
+            }
+        }
+    }
+
+    private fun classifyOwnUnit(
+        u: UnitObservation,
+        def: UnitDefinition,
+        roster: AiRosterIndex,
+        introspections: Map<String, AiUnitIntrospection>,
+    ) {
+        ownAlive.add(u)
+        val combatEntry = roster.combatEntry(u.typeId)
+        if (combatEntry != null && isMainlineCombatEntry(roster, combatEntry)) {
+            ownMainlineCombatCount++
+        }
+        if (u.carriedBy == null && u.attachment == null) {
+            ownAliveNonAttached.add(u)
+            val sight = def.fogOfWarSightRange
+            if (sight > maxOwnAliveSightTiles) maxOwnAliveSightTiles = sight
+            if (u.attachmentOverview != null) {
+                ownSlottedParents.add(u)
+            }
+        }
+        if (def.attachmentModule != null) return
+        if (def.building != null) {
+            classifyOwnBuilding(u, roster)
+        } else if (def.movement.type != MovementType.NONE) {
+            classifyOwnMobileUnit(u, def, roster, combatEntry, introspections)
+        }
+    }
+
+    private fun classifyOwnBuilding(u: UnitObservation, roster: AiRosterIndex) {
+        val completed = u.constructionProgress >= 1f
+        if (u.carriedBy == null) {
+            ownBuildings.add(u)
+            if (completed) {
+                if (u.typeId in roster.repairBayTypeIds) ownCompletedRepairBays.add(u)
+                if (u.typeId in roster.nukeLauncherTypeIds) ownCompletedNukeSilos.add(u)
+                if (u.typeId in roster.antiNukeTypeIds) ownCompletedAntiNukes.add(u)
+            }
+        }
+        if (!completed) {
+            ownUnfinishedBuildings.add(u)
+        }
+        when {
+            u.typeId in roster.commandBaseTypeIds -> {
+                if (completed) ownCompletedCommandBases.add(u)
+            }
+            roster.factoryEntry(u.typeId) != null -> {
+                ownAllFactories.add(u)
+                if (completed) ownCompletedFactories.add(u)
+            }
+            u.typeId in roster.extractorTypeIds -> ownExtractors.add(u)
+            u.typeId in roster.passiveGeneratorTypeIds -> ownGenerators.add(u)
+            u.typeId in roster.antiAirTurretTypeIds -> ownAaTurrets.add(u)
+            u.typeId in roster.groundAndPdTurretTypeIds -> ownGroundTurrets.add(u)
+            u.typeId in roster.repairBayTypeIds -> ownRepairBays.add(u)
+            u.typeId in roster.nukeLauncherTypeIds -> ownNukeLaunchers.add(u)
+            u.typeId in roster.antiNukeTypeIds -> ownAntiNukes.add(u)
+        }
+    }
+
+    private fun classifyOwnMobileUnit(
+        u: UnitObservation,
+        def: UnitDefinition,
+        roster: AiRosterIndex,
+        combatEntry: AiCombatUnitEntry?,
+        introspections: Map<String, AiUnitIntrospection>,
+    ) {
+        if (u.carriedBy != null) return
+        if (isDedicatedEconomyBuilder(roster, def)) {
+            ownBuilders.add(u)
+            return
+        }
+        if (combatEntry != null && combatEntry.hasAttachmentSlots) {
+            val hasArmedSlot = hasCompletedArmedAttachmentSlot(u, introspections)
+            if (combatEntry.introspection.canAttackUnits || hasArmedSlot) {
+                ownMobileCombat.add(u)
+                val sight = def.fogOfWarSightRange
+                if (sight > maxOwnCombatSightTiles) maxOwnCombatSightTiles = sight
+            }
+        } else if (combatEntry != null || u.typeId in roster.scoutUnitTypeIds) {
+            ownMobileCombat.add(u)
+            val sight = def.fogOfWarSightRange
+            if (sight > maxOwnCombatSightTiles) maxOwnCombatSightTiles = sight
+        }
+    }
+
+    private fun hasCompletedArmedAttachmentSlot(
+        u: UnitObservation,
+        introspections: Map<String, AiUnitIntrospection>,
+    ): Boolean {
+        val slots = u.attachmentOverview?.slots ?: return false
+        for (s in 0 until slots.size) {
+            val slot = slots[s]
+            if (slot.progress >= 1f && introspections[slot.typeId]?.canAttackUnits == true) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun classifyOtherUnit(
+        u: UnitObservation,
+        def: UnitDefinition,
+        context: AiMatchContext,
+        roster: AiRosterIndex,
+        introspections: Map<String, AiUnitIntrospection>,
+    ) {
+        if (context.areAllies(u.ownerPlayerId)) {
+            visibleAlliedUnits.add(u)
+            if (u.ownerPlayerId in humanAllySeatIds && def.building == null && !isDedicatedEconomyBuilder(roster, def)) {
+                val intro = introspections[u.typeId] ?: def.aiIntrospection()
+                if (intro.canAttackUnits) {
+                    visibleHumanAllyCombat.add(u)
                 }
+            }
+        } else if (context.isHostile(u.ownerPlayerId)) {
+            visibleHostiles.add(u)
+            if (def.building != null) {
+                visibleHostileBuildings.add(u)
             }
         }
     }

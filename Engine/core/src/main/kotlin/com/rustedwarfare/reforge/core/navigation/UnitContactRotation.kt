@@ -133,191 +133,29 @@ internal fun UnitContact.resolveRotationalSweepAndLeverEscapeImpl(
     // 1. Single-step mass-ratio rotational sweep push against movable same-layer units
     val remUnitTurn = ScreenPlane.difference(boundedHeading, legalHeading)
     if (canPush != null && abs(remUnitTurn) > 1e-5 && !translations.isSettled(unit.unitId)) {
-        val queryR = hull.boundingRadius + 48.0
-        val candidates = spatialIndex.queryBounds(
-            sLayer,
-            unit.position.x - queryR, unit.position.x + queryR,
-            unit.position.y - queryR, unit.position.y + queryR,
-        )
-        // Screen all blockers intersected along the continuous rotation arc `legalHeading -> boundedHeading`
-        val fullArcBlockers = candidates.filter { other ->
-            other !== unit && other.alive && layer(other) == layer &&
-                turn(unit, hull, legalHeading, boundedHeading, listOf(other), forceStrict) != boundedHeading
-        }
-        if (fullArcBlockers.isNotEmpty()) {
-            val pushableArcBlockers = fullArcBlockers.filter {
-                !translations.isSettled(it.unitId) && canPush(unit, it) && canPushMass(unit, it)
-            }
-            if (pushableArcBlockers.isNotEmpty()) {
-                val blockerMassSum = pushableArcBlockers.sumOf { positiveMass(it) ?: 1e9 }
-                val eta = (selfMass / (selfMass + blockerMassSum)).coerceIn(0.05, 0.98)
-                val rotSign = if (remUnitTurn >= 0.0) 1.0 else -1.0
-                val pairBuf = DoubleArray(4)
-                val selfStepCap = UnitLocomotion.effectiveMaximumSpeed(unit, UnitLocomotion.movement(unit)) * delta
-                for (scale in doubleArrayOf(1.0, 0.65, 0.35, 0.15)) {
-                    val frac = eta * scale
-                    val candHeading = limitAttachmentTurn(fromHeading, ScreenPlane.normalize(legalHeading + remUnitTurn * frac))
-                    if (candHeading == legalHeading) continue
-                    if (!poseFits(hull, unit.position, candHeading, hullTerrain) ||
-                        RectangularTurn.resolve(hullTerrain, hull, unit.position, legalHeading, candHeading) != candHeading
-                    ) continue
-
-                    // Every blocker swept during the sub-arc `legalHeading -> candHeading` must be pushable
-                    val subArcBlockers = fullArcBlockers.filter { other ->
-                        turn(unit, hull, legalHeading, candHeading, listOf(other), forceStrict) != candHeading
-                    }
-                    if (subArcBlockers.any { translations.isSettled(it.unitId) || !canPush(unit, it) || !canPushMass(unit, it) }) {
-                        continue
-                    }
-
-                    val shiftedMap = LinkedHashMap<String, Pair<MutableUnit, Position>>(4)
-                    val queue = ArrayDeque<Pair<MutableUnit, Int>>(4)
-                    var pushFeasible = true
-
-                    fun allowedStepFor(pushed: MutableUnit): Double {
-                        val pushedSelfStep = UnitLocomotion.effectiveMaximumSpeed(pushed, UnitLocomotion.movement(pushed)) * delta
-                        return maxOf(pushedSelfStep, minOf(selfStepCap, abs(unit.speed) * delta)).coerceAtLeast(1e-4)
-                    }
-
-                    for (blocker in subArcBlockers) {
-                        val ownPair = unit.definition.pairHardCoreShape(blocker.definition, forceStrict)
-                        val oAx: Double; val oAy: Double; val oHs: Double; val oR: Double
-                        when (ownPair) {
-                            is MovementCollisionShape.Circle -> { oAx = 1.0; oAy = 0.0; oHs = 0.0; oR = ownPair.radius }
-                            is MovementCollisionShape.Rectangle -> {
-                                oAx = CapsuleGeometry.spineAxisX(ownPair, candHeading)
-                                oAy = CapsuleGeometry.spineAxisY(ownPair, candHeading)
-                                oHs = ownPair.halfSegment; oR = ownPair.capRadius
-                            }
-                        }
-                        val bShape = blocker.definition.pairHardCoreShape(unit.definition, forceStrict)
-                        val bAx: Double; val bAy: Double; val bHs: Double; val bR: Double
-                        when (bShape) {
-                            is MovementCollisionShape.Circle -> { bAx = 1.0; bAy = 0.0; bHs = 0.0; bR = bShape.radius }
-                            is MovementCollisionShape.Rectangle -> {
-                                bAx = CapsuleGeometry.spineAxisX(bShape, blocker.heading)
-                                bAy = CapsuleGeometry.spineAxisY(bShape, blocker.heading)
-                                bHs = bShape.halfSegment; bR = bShape.capRadius
-                            }
-                        }
-                        val clr = CapsuleGeometry.closestSpinePairInto(
-                            unit.position.x, unit.position.y, oAx, oAy, oHs, oR,
-                            blocker.position.x, blocker.position.y, bAx, bAy, bHs, bR, pairBuf,
-                        )
-                        if (clr >= 0.0) continue
-                        val dx = pairBuf[2] - pairBuf[0]
-                        val dy = pairBuf[3] - pairBuf[1]
-                        val dLen = hypot(dx, dy)
-                        val nx: Double
-                        val ny: Double
-                        if (dLen > 1e-9) {
-                            nx = dx / dLen; ny = dy / dLen
-                        } else {
-                            val armX = pairBuf[0] - unit.position.x
-                            val armY = pairBuf[1] - unit.position.y
-                            val tX = -armY * rotSign
-                            val tY = armX * rotSign
-                            val tLen = hypot(tX, tY)
-                            if (tLen > 1e-9) { nx = tX / tLen; ny = tY / tLen } else { nx = -oAy * rotSign; ny = oAx * rotSign }
-                        }
-                        val pushDist = (-clr) + 1e-3
-                        if (pushDist > allowedStepFor(blocker) * 0.98) { pushFeasible = false; break }
-                        val dest = Position(blocker.position.x + nx * pushDist, blocker.position.y + ny * pushDist)
-                        shiftedMap[blocker.unitId] = blocker to dest
-                        queue.addLast(blocker to 1)
-                    }
-
-                    // Propagate single-step contact chain up to UnitContact.MAX_PUSH_DEPTH
-                    while (pushFeasible && queue.isNotEmpty()) {
-                        val (curUnit, depth) = queue.removeFirst()
-                        val curDest = shiftedMap.getValue(curUnit.unitId).second
-                        val curShape = curUnit.definition.movementCollision
-                        val curBody = UnitContact.Body(curShape, curUnit.heading)
-                        val curMotion = UnitLocomotion.movement(curUnit).type
-                        val curTerrain = if (curMotion != MovementType.AIR) curMotion else if (curUnit.flightLandedInWater) MovementType.WATER else MovementType.LAND
-                        val curGrid = HullTerrainGrid.authoritative(map, curTerrain)
-                        if (distance(curUnit.position, curDest) > allowedStepFor(curUnit) * 0.98 ||
-                            !translations.allowsAdjustedSlots(curUnit, map, curDest) ||
-                            !MapBounds.containsHull(map, curDest, curUnit.heading, curShape) ||
-                            !clearsTerrain(curUnit, curShape, curBody, curDest, map, curTerrain, curGrid, ground, unitsById)
-                        ) {
-                            pushFeasible = false
-                            break
-                        }
-                        val subR = curShape.boundingRadius + 40.0
-                        val neighbors = spatialIndex.queryBounds(
-                            sLayer,
-                            minOf(curUnit.position.x, curDest.x) - subR, maxOf(curUnit.position.x, curDest.x) + subR,
-                            minOf(curUnit.position.y, curDest.y) - subR, maxOf(curUnit.position.y, curDest.y) + subR,
-                        )
-                        for (nb in neighbors) {
-                            val nbPos = shiftedMap[nb.unitId]?.second ?: nb.position
-                            if (nb === unit || nb === curUnit || !nb.alive || exemptsPairForFactoryPhasing(curUnit, nb, forceStrict, curUnit.position, nbPos) || layer(nb) != layer) continue
-                            val curPairShape = curUnit.definition.pairHardCoreShape(nb.definition, forceStrict)
-                            val nbPairShape = nb.definition.pairHardCoreShape(curUnit.definition, forceStrict)
-                            val nbClr = poseClearance(curPairShape, curDest, curUnit.heading, nbPairShape, nbPos, nb.heading)
-                            val sweptHit = nb.unitId !in shiftedMap &&
-                                UnitContact.Body(curPairShape, curUnit.heading).entry(
-                                    UnitContact.Body(nbPairShape, nb.heading),
-                                    subtract(curUnit.position, nbPos),
-                                    subtract(curDest, curUnit.position),
-                                    1.0,
-                                ) < 1.0
-                            if (nbClr >= -1e-6 && !sweptHit) continue
-                            if (depth >= UnitContact.MAX_PUSH_DEPTH || translations.isSettled(nb.unitId) || !canPush(curUnit, nb) || !canPushMass(unit, nb)) {
-                                pushFeasible = false
-                                break
-                            }
-                            val nNorm = CapsuleGeometry.contactNormalFirstToSecond(
-                                curPairShape, curDest, curUnit.heading, nbPairShape, nbPos, nb.heading,
-                            )
-                            val extra = maxOf(0.0, -nbClr) + 1e-3
-                            val nextPos = Position(nbPos.x + nNorm.x * extra, nbPos.y + nNorm.y * extra)
-                            if (distance(nb.position, nextPos) > allowedStepFor(nb) * 0.98) {
-                                pushFeasible = false
-                                break
-                            }
-                            shiftedMap[nb.unitId] = nb to nextPos
-                            queue.addLast(nb to (depth + 1))
-                        }
-                    }
-
-                    if (pushFeasible && shiftedMap.isNotEmpty()) {
-                        val shiftedPositions = shiftedMap.mapValues { it.value.second }
-                        val shiftedEntries = shiftedMap.values.toList()
-                        var pairwiseClear = true
-                        for (i in shiftedEntries.indices) {
-                            val (uA, pA) = shiftedEntries[i]
-                            if (posesOverlap(
-                                    unit.definition.pairHardCoreShape(uA.definition, forceStrict), unit.position, candHeading,
-                                    uA.definition.pairHardCoreShape(unit.definition, forceStrict), pA, uA.heading,
-                                )
-                            ) {
-                                pairwiseClear = false; break
-                            }
-                            for (j in i + 1 until shiftedEntries.size) {
-                                val (uB, pB) = shiftedEntries[j]
-                                if (posesOverlap(
-                                        uA.definition.pairHardCoreShape(uB.definition, forceStrict), pA, uA.heading,
-                                        uB.definition.pairHardCoreShape(uA.definition, forceStrict), pB, uB.heading,
-                                    )
-                                ) {
-                                    pairwiseClear = false; break
-                                }
-                            }
-                            if (!pairwiseClear) break
-                        }
-                        if (pairwiseClear &&
-                            canRotateWithoutUnitContact(unit.position, legalHeading, candHeading, candidates, shiftedPositions) &&
-                            !anyUnitOverlapAt(unit.position, candHeading, shiftedMap.keys)
-                        ) {
-                            val adjustments = shiftedEntries.map { (u, pos) -> UnitContact.Adjustment(u, pos) }
-                            return UnitContact.RotationalResolution(candHeading, unit.position, adjustments, leverShifted = false)
-                        }
-                    }
-                }
-            }
-        }
+        tryRotationalSweepPush(
+            unit = unit,
+            hull = hull,
+            selfMass = selfMass,
+            layer = layer,
+            sLayer = sLayer,
+            forceStrict = forceStrict,
+            fromHeading = fromHeading,
+            boundedHeading = boundedHeading,
+            legalHeading = legalHeading,
+            remUnitTurn = remUnitTurn,
+            delta = delta,
+            map = map,
+            ground = ground,
+            hullTerrain = hullTerrain,
+            spatialIndex = spatialIndex,
+            unitsById = unitsById,
+            translations = translations,
+            canPush = canPush,
+            limitAttachmentTurn = limitAttachmentTurn,
+            anyUnitOverlapAt = ::anyUnitOverlapAt,
+            canRotateWithoutUnitContact = ::canRotateWithoutUnitContact,
+        )?.let { return it }
     }
 
     // 2. Fluid/Hover-ONLY Shore & Fixed-Building Fulcrum Lever Reaction Escape (Guardrail 1: NEVER on LAND)
@@ -454,112 +292,428 @@ internal fun UnitContact.resolveRotationalSweepAndLeverEscapeImpl(
         }
         // Pushable light-unit path: nudge movable same-layer blockers clear of the lever shift & turn arc
         if (canPush != null && !translations.isSettled(unit.unitId)) {
-            val shiftDx = candPos.x - unit.position.x
-            val shiftDy = candPos.y - unit.position.y
-            val shiftDrift = Position(shiftDx, shiftDy)
-            val leverShiftedMap = LinkedHashMap<String, Pair<MutableUnit, Position>>(4)
-            var leverPushOk = true
-            for (other in leverCandidates) {
-                if (other === unit || !other.alive || exemptsPairForFactoryPhasing(unit, other, forceStrict) || layer(other) != layer) continue
-                val oShape = other.definition.movementCollision
-                val oBody = UnitContact.Body(oShape, other.heading)
-                val ownPairShape = unit.definition.pairHardCoreShape(other.definition, forceStrict)
-                val oPairShape = other.definition.pairHardCoreShape(unit.definition, forceStrict)
-                val hitsShift = UnitContact.Body(ownPairShape, legalHeading).entry(
-                    UnitContact.Body(oPairShape, other.heading), subtract(unit.position, other.position), shiftDrift, 1.0,
-                ) < 1.0
-                val hitsTurn = !canRotateWithoutUnitContact(candPos, legalHeading, candHeading, listOf(other))
-                val hitsEnd = posesOverlap(ownPairShape, candPos, candHeading, oPairShape, other.position, other.heading)
-                if (!hitsShift && !hitsTurn && !hitsEnd) continue
-                if (!isPushableBySelf(other)) { leverPushOk = false; break }
-                val nVec = CapsuleGeometry.contactNormalFirstToSecond(ownPairShape, candPos, candHeading, oPairShape, other.position, other.heading)
-                val clrEnd = poseClearance(ownPairShape, candPos, candHeading, oPairShape, other.position, other.heading)
-                val clrPre = poseClearance(ownPairShape, candPos, legalHeading, oPairShape, other.position, other.heading)
-                val pushDist = maxOf(shift, maxOf(0.0, -clrEnd), maxOf(0.0, -clrPre)) + 1e-3
-                val otherStepCap = maxOf(
-                    UnitLocomotion.effectiveMaximumSpeed(other, UnitLocomotion.movement(other)) * delta,
-                    minOf(selfStepCapForLever, abs(unit.speed) * delta),
-                ).coerceAtLeast(1e-4)
-                if (pushDist > otherStepCap * 0.98) { leverPushOk = false; break }
-                val px = if (nVec.x * lx + nVec.y * ly >= 0.0) nVec.x else lx
-                val py = if (nVec.x * lx + nVec.y * ly >= 0.0) nVec.y else ly
-                val pLen = hypot(px, py)
-                val dirX = if (pLen > 1e-9) px / pLen else lx
-                val dirY = if (pLen > 1e-9) py / pLen else ly
-                val otherDest = Position(other.position.x + dirX * pushDist, other.position.y + dirY * pushDist)
-                val oMotion = UnitLocomotion.movement(other).type
-                val oTerrain = if (oMotion != MovementType.AIR) oMotion else if (other.flightLandedInWater) MovementType.WATER else MovementType.LAND
-                val oGrid = HullTerrainGrid.authoritative(map, oTerrain)
-                if (!translations.allowsAdjustedSlots(other, map, otherDest) ||
-                    !MapBounds.containsHull(map, otherDest, other.heading, oShape) ||
-                    !clearsTerrain(other, oShape, oBody, otherDest, map, oTerrain, oGrid, ground, unitsById)
-                ) {
-                    leverPushOk = false
-                    break
-                }
-                leverShiftedMap[other.unitId] = other to otherDest
-            }
-            if (leverPushOk && leverShiftedMap.isNotEmpty()) {
-                val shiftedPositions = leverShiftedMap.mapValues { it.value.second }
-                val shiftedEntries = leverShiftedMap.values.toList()
-                val ignoredForPeers = HashSet<String>(leverShiftedMap.size + 1).apply {
-                    add(unit.unitId)
-                    addAll(leverShiftedMap.keys)
-                }
-                var pairwiseClear = true
-                for (i in shiftedEntries.indices) {
-                    val (uA, pA) = shiftedEntries[i]
-                    val aShape = uA.definition.movementCollision
-                    val ownPairA = unit.definition.pairHardCoreShape(uA.definition, forceStrict)
-                    val aPairOwn = uA.definition.pairHardCoreShape(unit.definition, forceStrict)
-                    if (posesOverlap(ownPairA, candPos, candHeading, aPairOwn, pA, uA.heading) ||
-                        posesOverlap(ownPairA, candPos, legalHeading, aPairOwn, pA, uA.heading)
-                    ) {
-                        pairwiseClear = false; break
-                    }
-                    for (j in i + 1 until shiftedEntries.size) {
-                        val (uB, pB) = shiftedEntries[j]
-                        if (posesOverlap(
-                                uA.definition.pairHardCoreShape(uB.definition, forceStrict), pA, uA.heading,
-                                uB.definition.pairHardCoreShape(uA.definition, forceStrict), pB, uB.heading,
-                            )
-                        ) {
-                            pairwiseClear = false; break
-                        }
-                    }
-                    if (!pairwiseClear) break
-                    // Query around uA's own swept AABB (spatialIndex.queryBounds pads by maxHardRadius)
-                    // so no third unit of any size behind a pushed medium/large hull can be missed.
-                    val padA = aShape.boundingRadius + 2.0
-                    val peerNeighbors = spatialIndex.queryBounds(
-                        sLayer,
-                        minOf(uA.position.x, pA.x) - padA, maxOf(uA.position.x, pA.x) + padA,
-                        minOf(uA.position.y, pA.y) - padA, maxOf(uA.position.y, pA.y) + padA,
-                    )
-                    if (hasTranslationContactAtPose(uA, uA.heading, uA.position, pA, peerNeighbors, ignoredForPeers) ||
-                        peerNeighbors.any { nb ->
-                            nb !== unit && nb !== uA && nb.alive && !exemptsPairForFactoryPhasing(uA, nb, forceStrict, pA, nb.position) &&
-                                nb.unitId !in ignoredForPeers && layer(nb) == layer &&
-                                posesOverlap(
-                                    uA.definition.pairHardCoreShape(nb.definition, forceStrict), pA, uA.heading,
-                                    nb.definition.pairHardCoreShape(uA.definition, forceStrict), nb.position, nb.heading,
-                                )
-                        }
-                    ) {
-                        pairwiseClear = false; break
-                    }
-                }
-                if (pairwiseClear &&
-                    !hasTranslationContactAtPose(unit, legalHeading, unit.position, candPos, leverCandidates, leverShiftedMap.keys) &&
-                    canRotateWithoutUnitContact(candPos, legalHeading, candHeading, leverCandidates, shiftedPositions) &&
-                    !anyUnitOverlapAt(candPos, candHeading, leverShiftedMap.keys)
-                ) {
-                    val adjustments = shiftedEntries.map { (u, pos) -> UnitContact.Adjustment(u, pos) }
-                    return UnitContact.RotationalResolution(candHeading, candPos, adjustments, leverShifted = true)
-                }
-            }
+            tryLeverPushClearance(
+                unit = unit,
+                layer = layer,
+                sLayer = sLayer,
+                forceStrict = forceStrict,
+                legalHeading = legalHeading,
+                candHeading = candHeading,
+                candPos = candPos,
+                shift = shift,
+                lx = lx,
+                ly = ly,
+                selfStepCapForLever = selfStepCapForLever,
+                delta = delta,
+                map = map,
+                ground = ground,
+                spatialIndex = spatialIndex,
+                unitsById = unitsById,
+                translations = translations,
+                leverCandidates = leverCandidates,
+                isPushableBySelf = ::isPushableBySelf,
+                hasTranslationContactAtPose = ::hasTranslationContactAtPose,
+                canRotateWithoutUnitContact = ::canRotateWithoutUnitContact,
+                anyUnitOverlapAt = ::anyUnitOverlapAt,
+            )?.let { return it }
         }
     }
     return UnitContact.RotationalResolution(legalHeading, unit.position)
+}
+
+private fun UnitContact.tryRotationalSweepPush(
+    unit: MutableUnit,
+    hull: MovementCollisionShape.Rectangle,
+    selfMass: Double,
+    layer: ContactLayer,
+    sLayer: SpatialLayer,
+    forceStrict: Boolean,
+    fromHeading: Double,
+    boundedHeading: Double,
+    legalHeading: Double,
+    remUnitTurn: Double,
+    delta: Double,
+    map: MapDefinition,
+    ground: MapDefinition,
+    hullTerrain: HullTerrainGrid,
+    spatialIndex: WorldSpatialIndex,
+    unitsById: Map<String, MutableUnit>,
+    translations: UnitContact.Translations,
+    canPush: (MutableUnit, MutableUnit) -> Boolean,
+    limitAttachmentTurn: (Double, Double) -> Double,
+    anyUnitOverlapAt: (Position, Double, Set<String>) -> Boolean,
+    canRotateWithoutUnitContact: (Position, Double, Double, Collection<MutableUnit>, Map<String, Position>) -> Boolean,
+): UnitContact.RotationalResolution? {
+    val queryR = hull.boundingRadius + 48.0
+    val candidates = spatialIndex.queryBounds(
+        sLayer,
+        unit.position.x - queryR, unit.position.x + queryR,
+        unit.position.y - queryR, unit.position.y + queryR,
+    )
+    val fullArcBlockers = candidates.filter { other ->
+        other !== unit && other.alive && layer(other) == layer &&
+            turn(unit, hull, legalHeading, boundedHeading, listOf(other), forceStrict) != boundedHeading
+    }
+    if (fullArcBlockers.isEmpty()) return null
+    val pushableArcBlockers = fullArcBlockers.filter {
+        !translations.isSettled(it.unitId) && canPush(unit, it) && canPushMass(unit, it)
+    }
+    if (pushableArcBlockers.isEmpty()) return null
+
+    val blockerMassSum = pushableArcBlockers.sumOf { positiveMass(it) ?: 1e9 }
+    val eta = (selfMass / (selfMass + blockerMassSum)).coerceIn(0.05, 0.98)
+    val rotSign = if (remUnitTurn >= 0.0) 1.0 else -1.0
+    val pairBuf = DoubleArray(4)
+    val selfStepCap = UnitLocomotion.effectiveMaximumSpeed(unit, UnitLocomotion.movement(unit)) * delta
+
+    for (scale in doubleArrayOf(1.0, 0.65, 0.35, 0.15)) {
+        val frac = eta * scale
+        val candHeading = limitAttachmentTurn(fromHeading, ScreenPlane.normalize(legalHeading + remUnitTurn * frac))
+        if (candHeading == legalHeading) continue
+        if (!poseFits(hull, unit.position, candHeading, hullTerrain) ||
+            RectangularTurn.resolve(hullTerrain, hull, unit.position, legalHeading, candHeading) != candHeading
+        ) continue
+
+        val subArcBlockers = fullArcBlockers.filter { other ->
+            turn(unit, hull, legalHeading, candHeading, listOf(other), forceStrict) != candHeading
+        }
+        if (subArcBlockers.any { translations.isSettled(it.unitId) || !canPush(unit, it) || !canPushMass(unit, it) }) {
+            continue
+        }
+
+        val shiftedMap = LinkedHashMap<String, Pair<MutableUnit, Position>>(4)
+        val queue = ArrayDeque<Pair<MutableUnit, Int>>(4)
+        val seeded = seedRotationalPushBlockers(
+            unit = unit,
+            candHeading = candHeading,
+            rotSign = rotSign,
+            forceStrict = forceStrict,
+            selfStepCap = selfStepCap,
+            delta = delta,
+            subArcBlockers = subArcBlockers,
+            pairBuf = pairBuf,
+            shiftedMap = shiftedMap,
+            queue = queue,
+        )
+        if (!seeded) continue
+
+        val propagated = propagateRotationalPushChain(
+            unit = unit,
+            layer = layer,
+            sLayer = sLayer,
+            forceStrict = forceStrict,
+            selfStepCap = selfStepCap,
+            delta = delta,
+            map = map,
+            ground = ground,
+            spatialIndex = spatialIndex,
+            unitsById = unitsById,
+            translations = translations,
+            canPush = canPush,
+            shiftedMap = shiftedMap,
+            queue = queue,
+        )
+        if (!propagated || shiftedMap.isEmpty()) continue
+
+        val shiftedPositions = shiftedMap.mapValues { it.value.second }
+        val shiftedEntries = shiftedMap.values.toList()
+        if (isSweepShiftedSetPairwiseClear(unit, candHeading, forceStrict, shiftedEntries) &&
+            canRotateWithoutUnitContact(unit.position, legalHeading, candHeading, candidates, shiftedPositions) &&
+            !anyUnitOverlapAt(unit.position, candHeading, shiftedMap.keys)
+        ) {
+            val adjustments = shiftedEntries.map { (u, pos) -> UnitContact.Adjustment(u, pos) }
+            return UnitContact.RotationalResolution(candHeading, unit.position, adjustments, leverShifted = false)
+        }
+    }
+    return null
+}
+
+private fun UnitContact.seedRotationalPushBlockers(
+    unit: MutableUnit,
+    candHeading: Double,
+    rotSign: Double,
+    forceStrict: Boolean,
+    selfStepCap: Double,
+    delta: Double,
+    subArcBlockers: List<MutableUnit>,
+    pairBuf: DoubleArray,
+    shiftedMap: LinkedHashMap<String, Pair<MutableUnit, Position>>,
+    queue: ArrayDeque<Pair<MutableUnit, Int>>,
+): Boolean {
+    for (blocker in subArcBlockers) {
+        val ownPair = unit.definition.pairHardCoreShape(blocker.definition, forceStrict)
+        val oAx: Double; val oAy: Double; val oHs: Double; val oR: Double
+        when (ownPair) {
+            is MovementCollisionShape.Circle -> { oAx = 1.0; oAy = 0.0; oHs = 0.0; oR = ownPair.radius }
+            is MovementCollisionShape.Rectangle -> {
+                oAx = CapsuleGeometry.spineAxisX(ownPair, candHeading)
+                oAy = CapsuleGeometry.spineAxisY(ownPair, candHeading)
+                oHs = ownPair.halfSegment; oR = ownPair.capRadius
+            }
+        }
+        val bShape = blocker.definition.pairHardCoreShape(unit.definition, forceStrict)
+        val bAx: Double; val bAy: Double; val bHs: Double; val bR: Double
+        when (bShape) {
+            is MovementCollisionShape.Circle -> { bAx = 1.0; bAy = 0.0; bHs = 0.0; bR = bShape.radius }
+            is MovementCollisionShape.Rectangle -> {
+                bAx = CapsuleGeometry.spineAxisX(bShape, blocker.heading)
+                bAy = CapsuleGeometry.spineAxisY(bShape, blocker.heading)
+                bHs = bShape.halfSegment; bR = bShape.capRadius
+            }
+        }
+        val clr = CapsuleGeometry.closestSpinePairInto(
+            unit.position.x, unit.position.y, oAx, oAy, oHs, oR,
+            blocker.position.x, blocker.position.y, bAx, bAy, bHs, bR, pairBuf,
+        )
+        if (clr >= 0.0) continue
+        val dx = pairBuf[2] - pairBuf[0]
+        val dy = pairBuf[3] - pairBuf[1]
+        val dLen = hypot(dx, dy)
+        val nx: Double
+        val ny: Double
+        if (dLen > 1e-9) {
+            nx = dx / dLen; ny = dy / dLen
+        } else {
+            val armX = pairBuf[0] - unit.position.x
+            val armY = pairBuf[1] - unit.position.y
+            val tX = -armY * rotSign
+            val tY = armX * rotSign
+            val tLen = hypot(tX, tY)
+            if (tLen > 1e-9) { nx = tX / tLen; ny = tY / tLen } else { nx = -oAy * rotSign; ny = oAx * rotSign }
+        }
+        val pushDist = (-clr) + 1e-3
+        val allowed = maxOf(
+            UnitLocomotion.effectiveMaximumSpeed(blocker, UnitLocomotion.movement(blocker)) * delta,
+            minOf(selfStepCap, abs(unit.speed) * delta),
+        ).coerceAtLeast(1e-4)
+        if (pushDist > allowed * 0.98) return false
+        val dest = Position(blocker.position.x + nx * pushDist, blocker.position.y + ny * pushDist)
+        shiftedMap[blocker.unitId] = blocker to dest
+        queue.addLast(blocker to 1)
+    }
+    return true
+}
+
+private fun UnitContact.propagateRotationalPushChain(
+    unit: MutableUnit,
+    layer: ContactLayer,
+    sLayer: SpatialLayer,
+    forceStrict: Boolean,
+    selfStepCap: Double,
+    delta: Double,
+    map: MapDefinition,
+    ground: MapDefinition,
+    spatialIndex: WorldSpatialIndex,
+    unitsById: Map<String, MutableUnit>,
+    translations: UnitContact.Translations,
+    canPush: (MutableUnit, MutableUnit) -> Boolean,
+    shiftedMap: LinkedHashMap<String, Pair<MutableUnit, Position>>,
+    queue: ArrayDeque<Pair<MutableUnit, Int>>,
+): Boolean {
+    fun allowedStepFor(pushed: MutableUnit): Double {
+        val pushedSelfStep = UnitLocomotion.effectiveMaximumSpeed(pushed, UnitLocomotion.movement(pushed)) * delta
+        return maxOf(pushedSelfStep, minOf(selfStepCap, abs(unit.speed) * delta)).coerceAtLeast(1e-4)
+    }
+
+    while (queue.isNotEmpty()) {
+        val (curUnit, depth) = queue.removeFirst()
+        val curDest = shiftedMap.getValue(curUnit.unitId).second
+        val curShape = curUnit.definition.movementCollision
+        val curBody = UnitContact.Body(curShape, curUnit.heading)
+        val curMotion = UnitLocomotion.movement(curUnit).type
+        val curTerrain = if (curMotion != MovementType.AIR) curMotion else if (curUnit.flightLandedInWater) MovementType.WATER else MovementType.LAND
+        val curGrid = HullTerrainGrid.authoritative(map, curTerrain)
+        if (distance(curUnit.position, curDest) > allowedStepFor(curUnit) * 0.98 ||
+            !translations.allowsAdjustedSlots(curUnit, map, curDest) ||
+            !MapBounds.containsHull(map, curDest, curUnit.heading, curShape) ||
+            !clearsTerrain(curUnit, curShape, curBody, curDest, map, curTerrain, curGrid, ground, unitsById)
+        ) {
+            return false
+        }
+        val subR = curShape.boundingRadius + 40.0
+        val neighbors = spatialIndex.queryBounds(
+            sLayer,
+            minOf(curUnit.position.x, curDest.x) - subR, maxOf(curUnit.position.x, curDest.x) + subR,
+            minOf(curUnit.position.y, curDest.y) - subR, maxOf(curUnit.position.y, curDest.y) + subR,
+        )
+        for (nb in neighbors) {
+            val nbPos = shiftedMap[nb.unitId]?.second ?: nb.position
+            if (nb === unit || nb === curUnit || !nb.alive || exemptsPairForFactoryPhasing(curUnit, nb, forceStrict, curUnit.position, nbPos) || layer(nb) != layer) continue
+            val curPairShape = curUnit.definition.pairHardCoreShape(nb.definition, forceStrict)
+            val nbPairShape = nb.definition.pairHardCoreShape(curUnit.definition, forceStrict)
+            val nbClr = poseClearance(curPairShape, curDest, curUnit.heading, nbPairShape, nbPos, nb.heading)
+            val sweptHit = nb.unitId !in shiftedMap &&
+                UnitContact.Body(curPairShape, curUnit.heading).entry(
+                    UnitContact.Body(nbPairShape, nb.heading),
+                    subtract(curUnit.position, nbPos),
+                    subtract(curDest, curUnit.position),
+                    1.0,
+                ) < 1.0
+            if (nbClr >= -1e-6 && !sweptHit) continue
+            if (depth >= UnitContact.MAX_PUSH_DEPTH || translations.isSettled(nb.unitId) || !canPush(curUnit, nb) || !canPushMass(unit, nb)) {
+                return false
+            }
+            val nNorm = CapsuleGeometry.contactNormalFirstToSecond(
+                curPairShape, curDest, curUnit.heading, nbPairShape, nbPos, nb.heading,
+            )
+            val extra = maxOf(0.0, -nbClr) + 1e-3
+            val nextPos = Position(nbPos.x + nNorm.x * extra, nbPos.y + nNorm.y * extra)
+            if (distance(nb.position, nextPos) > allowedStepFor(nb) * 0.98) return false
+            shiftedMap[nb.unitId] = nb to nextPos
+            queue.addLast(nb to (depth + 1))
+        }
+    }
+    return true
+}
+
+private fun UnitContact.isSweepShiftedSetPairwiseClear(
+    unit: MutableUnit,
+    candHeading: Double,
+    forceStrict: Boolean,
+    shiftedEntries: List<Pair<MutableUnit, Position>>,
+): Boolean {
+    for (i in shiftedEntries.indices) {
+        val (uA, pA) = shiftedEntries[i]
+        if (posesOverlap(
+                unit.definition.pairHardCoreShape(uA.definition, forceStrict), unit.position, candHeading,
+                uA.definition.pairHardCoreShape(unit.definition, forceStrict), pA, uA.heading,
+            )
+        ) {
+            return false
+        }
+        for (j in i + 1 until shiftedEntries.size) {
+            val (uB, pB) = shiftedEntries[j]
+            if (posesOverlap(
+                    uA.definition.pairHardCoreShape(uB.definition, forceStrict), pA, uA.heading,
+                    uB.definition.pairHardCoreShape(uA.definition, forceStrict), pB, uB.heading,
+                )
+            ) {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+private fun UnitContact.tryLeverPushClearance(
+    unit: MutableUnit,
+    layer: ContactLayer,
+    sLayer: SpatialLayer,
+    forceStrict: Boolean,
+    legalHeading: Double,
+    candHeading: Double,
+    candPos: Position,
+    shift: Double,
+    lx: Double,
+    ly: Double,
+    selfStepCapForLever: Double,
+    delta: Double,
+    map: MapDefinition,
+    ground: MapDefinition,
+    spatialIndex: WorldSpatialIndex,
+    unitsById: Map<String, MutableUnit>,
+    translations: UnitContact.Translations,
+    leverCandidates: List<MutableUnit>,
+    isPushableBySelf: (MutableUnit) -> Boolean,
+    hasTranslationContactAtPose: (MutableUnit, Double, Position, Position, Collection<MutableUnit>, Set<String>) -> Boolean,
+    canRotateWithoutUnitContact: (Position, Double, Double, Collection<MutableUnit>, Map<String, Position>) -> Boolean,
+    anyUnitOverlapAt: (Position, Double, Set<String>) -> Boolean,
+): UnitContact.RotationalResolution? {
+    val shiftDrift = Position(candPos.x - unit.position.x, candPos.y - unit.position.y)
+    val leverShiftedMap = LinkedHashMap<String, Pair<MutableUnit, Position>>(4)
+    for (other in leverCandidates) {
+        if (other === unit || !other.alive || exemptsPairForFactoryPhasing(unit, other, forceStrict) || layer(other) != layer) continue
+        val oShape = other.definition.movementCollision
+        val oBody = UnitContact.Body(oShape, other.heading)
+        val ownPairShape = unit.definition.pairHardCoreShape(other.definition, forceStrict)
+        val oPairShape = other.definition.pairHardCoreShape(unit.definition, forceStrict)
+        val hitsShift = UnitContact.Body(ownPairShape, legalHeading).entry(
+            UnitContact.Body(oPairShape, other.heading), subtract(unit.position, other.position), shiftDrift, 1.0,
+        ) < 1.0
+        val hitsTurn = !canRotateWithoutUnitContact(candPos, legalHeading, candHeading, listOf(other), emptyMap())
+        val hitsEnd = posesOverlap(ownPairShape, candPos, candHeading, oPairShape, other.position, other.heading)
+        if (!hitsShift && !hitsTurn && !hitsEnd) continue
+        if (!isPushableBySelf(other)) return null
+        val nVec = CapsuleGeometry.contactNormalFirstToSecond(ownPairShape, candPos, candHeading, oPairShape, other.position, other.heading)
+        val clrEnd = poseClearance(ownPairShape, candPos, candHeading, oPairShape, other.position, other.heading)
+        val clrPre = poseClearance(ownPairShape, candPos, legalHeading, oPairShape, other.position, other.heading)
+        val pushDist = maxOf(shift, maxOf(0.0, -clrEnd), maxOf(0.0, -clrPre)) + 1e-3
+        val otherStepCap = maxOf(
+            UnitLocomotion.effectiveMaximumSpeed(other, UnitLocomotion.movement(other)) * delta,
+            minOf(selfStepCapForLever, abs(unit.speed) * delta),
+        ).coerceAtLeast(1e-4)
+        if (pushDist > otherStepCap * 0.98) return null
+        val px = if (nVec.x * lx + nVec.y * ly >= 0.0) nVec.x else lx
+        val py = if (nVec.x * lx + nVec.y * ly >= 0.0) nVec.y else ly
+        val pLen = hypot(px, py)
+        val dirX = if (pLen > 1e-9) px / pLen else lx
+        val dirY = if (pLen > 1e-9) py / pLen else ly
+        val otherDest = Position(other.position.x + dirX * pushDist, other.position.y + dirY * pushDist)
+        val oMotion = UnitLocomotion.movement(other).type
+        val oTerrain = if (oMotion != MovementType.AIR) oMotion else if (other.flightLandedInWater) MovementType.WATER else MovementType.LAND
+        val oGrid = HullTerrainGrid.authoritative(map, oTerrain)
+        if (!translations.allowsAdjustedSlots(other, map, otherDest) ||
+            !MapBounds.containsHull(map, otherDest, other.heading, oShape) ||
+            !clearsTerrain(other, oShape, oBody, otherDest, map, oTerrain, oGrid, ground, unitsById)
+        ) {
+            return null
+        }
+        leverShiftedMap[other.unitId] = other to otherDest
+    }
+    if (leverShiftedMap.isEmpty()) return null
+
+    val shiftedPositions = leverShiftedMap.mapValues { it.value.second }
+    val shiftedEntries = leverShiftedMap.values.toList()
+    val ignoredForPeers = HashSet<String>(leverShiftedMap.size + 1).apply {
+        add(unit.unitId)
+        addAll(leverShiftedMap.keys)
+    }
+    for (i in shiftedEntries.indices) {
+        val (uA, pA) = shiftedEntries[i]
+        val aShape = uA.definition.movementCollision
+        val ownPairA = unit.definition.pairHardCoreShape(uA.definition, forceStrict)
+        val aPairOwn = uA.definition.pairHardCoreShape(unit.definition, forceStrict)
+        if (posesOverlap(ownPairA, candPos, candHeading, aPairOwn, pA, uA.heading) ||
+            posesOverlap(ownPairA, candPos, legalHeading, aPairOwn, pA, uA.heading)
+        ) {
+            return null
+        }
+        for (j in i + 1 until shiftedEntries.size) {
+            val (uB, pB) = shiftedEntries[j]
+            if (posesOverlap(
+                    uA.definition.pairHardCoreShape(uB.definition, forceStrict), pA, uA.heading,
+                    uB.definition.pairHardCoreShape(uA.definition, forceStrict), pB, uB.heading,
+                )
+            ) {
+                return null
+            }
+        }
+        val padA = aShape.boundingRadius + 2.0
+        val peerNeighbors = spatialIndex.queryBounds(
+            sLayer,
+            minOf(uA.position.x, pA.x) - padA, maxOf(uA.position.x, pA.x) + padA,
+            minOf(uA.position.y, pA.y) - padA, maxOf(uA.position.y, pA.y) + padA,
+        )
+        if (hasTranslationContactAtPose(uA, uA.heading, uA.position, pA, peerNeighbors, ignoredForPeers) ||
+            peerNeighbors.any { nb ->
+                nb !== unit && nb !== uA && nb.alive && !exemptsPairForFactoryPhasing(uA, nb, forceStrict, pA, nb.position) &&
+                    nb.unitId !in ignoredForPeers && layer(nb) == layer &&
+                    posesOverlap(
+                        uA.definition.pairHardCoreShape(nb.definition, forceStrict), pA, uA.heading,
+                        nb.definition.pairHardCoreShape(uA.definition, forceStrict), nb.position, nb.heading,
+                    )
+            }
+        ) {
+            return null
+        }
+    }
+    if (!hasTranslationContactAtPose(unit, legalHeading, unit.position, candPos, leverCandidates, leverShiftedMap.keys) &&
+        canRotateWithoutUnitContact(candPos, legalHeading, candHeading, leverCandidates, shiftedPositions) &&
+        !anyUnitOverlapAt(candPos, candHeading, leverShiftedMap.keys)
+    ) {
+        val adjustments = shiftedEntries.map { (u, pos) -> UnitContact.Adjustment(u, pos) }
+        return UnitContact.RotationalResolution(candHeading, candPos, adjustments, leverShifted = true)
+    }
+    return null
 }
 
