@@ -10,6 +10,7 @@ import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
+import java.nio.file.Paths
 import java.util.Base64
 import java.util.zip.GZIPInputStream
 import java.util.zip.InflaterInputStream
@@ -600,7 +601,7 @@ internal object TmxReader {
         }
 
         val fileName = try {
-            Path.of(normalizedSource).fileName?.toString()
+            Paths.get(normalizedSource).fileName?.toString()
         } catch (_: InvalidPathException) {
             null
         }
@@ -630,7 +631,7 @@ internal object TmxReader {
 
     private fun safeResolveInside(root: Path, relative: String): Path? {
         return try {
-            val relPath = Path.of(relative)
+            val relPath = Paths.get(relative)
             if (relPath.isAbsolute) return null
             val resolved = root.resolve(relPath).toAbsolutePath().normalize()
             if (resolved.startsWith(root)) resolved else null

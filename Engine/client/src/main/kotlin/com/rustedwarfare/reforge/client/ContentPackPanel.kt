@@ -7,6 +7,7 @@ import com.badlogic.gdx.scenes.scene2d.Group
 import com.badlogic.gdx.scenes.scene2d.ui.*
 import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener
 import java.nio.file.Path
+import java.nio.file.Paths
 
 /** Menu-only, independent of the fixed sandbox folder and visual-source settings. */
 class ContentPackPanel(private val state: ContentPackSelectionSession, skin: Skin,
@@ -81,7 +82,7 @@ class ContentPackPanel(private val state: ContentPackSelectionSession, skin: Ski
     }
 
     private fun capture(): Boolean = try {
-        state.edit(directory.text.takeUnless(String::isBlank)?.let(Path::of))
+        state.edit(directory.text.takeUnless(String::isBlank)?.let { Paths.get(it) })
         true
     } catch (failure: Exception) { state.fail(failure.message ?: failure.toString()); false }
 

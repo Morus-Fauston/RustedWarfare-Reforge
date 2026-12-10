@@ -2,6 +2,7 @@ package com.rustedwarfare.reforge.core.sim
 
 import com.rustedwarfare.reforge.core.content.*
 import java.nio.file.Path
+import java.nio.file.Paths
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.max
@@ -84,7 +85,7 @@ object UnitExhibitionGallery {
             name = "grass",
             tileWidth = 20,
             tileHeight = 20,
-            imagePath = Path.of("bitmaps/longgrass.png"),
+            imagePath = Paths.get("bitmaps/longgrass.png"),
             blockedTileIds = emptySet(),
             tileCount = 1,
             columns = 1,
@@ -94,7 +95,7 @@ object UnitExhibitionGallery {
             name = "sand",
             tileWidth = 20,
             tileHeight = 20,
-            imagePath = Path.of("bitmaps/sand.png"),
+            imagePath = Paths.get("bitmaps/sand.png"),
             blockedTileIds = emptySet(),
             tileCount = 1,
             columns = 1,
@@ -104,7 +105,7 @@ object UnitExhibitionGallery {
             name = "shallowwater",
             tileWidth = 20,
             tileHeight = 20,
-            imagePath = Path.of("bitmaps/shallowwater.png"),
+            imagePath = Paths.get("bitmaps/shallowwater.png"),
             blockedTileIds = emptySet(),
             hoverBlockedTileIds = emptySet(),
             overCliffBlockedTileIds = emptySet(),
@@ -117,7 +118,7 @@ object UnitExhibitionGallery {
             name = "deepwater",
             tileWidth = 20,
             tileHeight = 20,
-            imagePath = Path.of("bitmaps/deepwater.png"),
+            imagePath = Paths.get("bitmaps/deepwater.png"),
             blockedTileIds = emptySet(),
             hoverBlockedTileIds = emptySet(),
             overCliffBlockedTileIds = emptySet(),
@@ -130,7 +131,7 @@ object UnitExhibitionGallery {
             name = "mountain",
             tileWidth = 20,
             tileHeight = 20,
-            imagePath = Path.of("bitmaps/stone.png"),
+            imagePath = Paths.get("bitmaps/stone.png"),
             blockedTileIds = setOf(0),
             hoverBlockedTileIds = setOf(0),
             overCliffBlockedTileIds = setOf(0),
@@ -142,7 +143,7 @@ object UnitExhibitionGallery {
             name = "dirt",
             tileWidth = 20,
             tileHeight = 20,
-            imagePath = Path.of("bitmaps/dirt.png"),
+            imagePath = Paths.get("bitmaps/dirt.png"),
             blockedTileIds = emptySet(),
             resourcePoolTileIds = setOf(0),
             tileCount = 1,
@@ -920,7 +921,7 @@ private object TestContentPlaceholders {
             radius = 11.0,
             displayRadius = 11.0,
             totalFrames = 1,
-            imagePath = Path.of("tank.png"),
+            imagePath = Paths.get("tank.png"),
             imageScale = 1.0,
             movement = MovementProfile(MovementType.LAND, 1.1, 0.07, 0.12, 4.1, 0.25, false, false),
             retainedUnconsumed = emptySet(),

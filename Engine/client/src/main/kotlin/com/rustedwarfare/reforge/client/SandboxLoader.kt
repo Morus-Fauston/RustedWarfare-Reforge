@@ -6,6 +6,7 @@ import com.rustedwarfare.reforge.core.sim.SimulationContext
 import com.rustedwarfare.reforge.core.content.ContentSourceIdentity
 import com.rustedwarfare.reforge.core.content.ContentResult
 import java.nio.file.Path
+import java.nio.file.Paths
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
@@ -105,16 +106,16 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
         }
         val candidates = listOf(
             root.resolve("../reforge-core"),
-            Path.of("test-scenarios/inputs/reforge-core"),
-            Path.of("Engine/core/src/main/resources/content/reforge-core"),
+            Paths.get("test-scenarios/inputs/reforge-core"),
+            Paths.get("Engine/core/src/main/resources/content/reforge-core"),
             root.resolve("../phase-seven-sandbox/json/package"),
-            Path.of("test-scenarios/inputs/phase-seven-sandbox/json/package"),
-            Path.of("SimulationTest/public/inputs/phase-seven-sandbox/json/package"),
+            Paths.get("test-scenarios/inputs/phase-seven-sandbox/json/package"),
+            Paths.get("SimulationTest/public/inputs/phase-seven-sandbox/json/package"),
             root.resolve("package"),
             root.resolve("json/package"),
             root.resolve("../phase-six-a-sandbox/json/package"),
-            Path.of("test-scenarios/inputs/phase-six-a-sandbox/json/package"),
-            Path.of("SimulationTest/public/inputs/phase-six-a-sandbox/json/package"),
+            Paths.get("test-scenarios/inputs/phase-six-a-sandbox/json/package"),
+            Paths.get("SimulationTest/public/inputs/phase-six-a-sandbox/json/package"),
         )
         for (candidate in candidates) {
             val normalized = candidate.toAbsolutePath().normalize()

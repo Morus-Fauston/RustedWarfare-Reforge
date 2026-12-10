@@ -59,6 +59,9 @@ internal object BuildingOverlapEscape {
         val pos = unit.position
         if (!touchesAnyBuildingTile(pos, reach, map, buildingTerrain)) return emptySet()
 
+        val tw = map.tileWidth.toDouble()
+        val th = map.tileHeight.toDouble()
+        val scale = maxOf(map.widthTiles * tw, map.heightTiles * th, reach)
         var excluded: HashSet<Pair<Int, Int>>? = null
         forEachNearbyLiveBuilding(pos, reach, map, buildingTerrain, spatialIndex, units) { buildingUnit ->
             val building = checkNotNull(buildingUnit.definition.building)
@@ -66,8 +69,15 @@ internal object BuildingOverlapEscape {
             if (fp.isNotEmpty() && shapeOverlapsFootprint(shape, pos, unit.heading, map, fp)) {
                 for (cell in fp) {
                     if (cell in ownerBuildings) {
-                        val set = excluded ?: HashSet<Pair<Int, Int>>().also { excluded = it }
-                        set.add(cell)
+                        val cellLeft = cell.first * tw
+                        val cellTop = cell.second * th
+                        if (CapsuleGeometry.overlapsAxisAlignedRect(
+                                shape, pos, unit.heading, cellLeft, cellLeft + tw, cellTop, cellTop + th, scale,
+                            )
+                        ) {
+                            val set = excluded ?: HashSet<Pair<Int, Int>>().also { excluded = it }
+                            set.add(cell)
+                        }
                     }
                 }
             }
@@ -274,7 +284,7 @@ internal object BuildingOverlapEscape {
         val scale = maxOf(map.widthTiles * tw, map.heightTiles * th, reach)
         var released: MutableSet<Pair<Int, Int>>? = if (producerCells.isEmpty()) null else LinkedHashSet(producerCells)
         fun inspectDepartingBuilding(other: MutableUnit) {
-            if (!other.alive || other.reclaimed || other.unitId == producer?.unitId) return
+            if (!other.alive || other.reclaimed || (other.unitId == producer?.unitId && producerCells.isNotEmpty())) return
             val building = other.definition.building ?: return
             val bounds = buildingFootprintBounds(map, other.position, building.footprint, building.anchor) ?: return
             val west = bounds.minC * tw
@@ -490,7 +500,8 @@ internal object BuildingOverlapEscape {
             (start.x < west && next.x <= start.x) ||
             (start.x > east && next.x >= start.x)
         val headingSouthOut = next.y > start.y && start.y >= producer.position.y - 10.0 && notDriftingInward
-        val separating = headingSouthOut ||
+        val separating = (unit.factoryExitPhasing && prod.exitProfile == FactoryExitProfile.NATIVE_SEA) ||
+            headingSouthOut ||
             CapsuleGeometry.separatesFromAxisAlignedRect(shape, start, unit.heading, next, west, east, north, south)
         if (!separating) return emptySet()
         if (!unit.factoryExitPhasing && centerInsideProducer) {

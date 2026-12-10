@@ -1,3 +1,17 @@
+v0.9.17 (2026-12-10 11:01)
+  修复: 清零 Android minSdk=26 标准库越界调用并落地离线 .class 常量池字节码强守卫
+  - 保持 :core 与 :client JvmTarget.JVM_17 不变，全量替换 28 处 Path.of/Path::of 为 Paths.get、2 处单参 InputStream.readNBytes 为共享 API 26 分块限长读取扩展 readUpToBytes、1 处 List.copyOf 为 Collections.unmodifiableList
+  - 冻结离线 Android API 26 平台符号基线并在 :client 与 :android 实装完整 JVM 17 常量池二进制守卫（扫描三模块全部主编译 .class 类声明、字段/方法签名、描述符与引导方法，仅放行精确 D8 脱糖引导与 AndroidLauncher 显式版本门控高 API 调用，内置合成越界字节码负向自检）
+  - 将 BuildingOverlapEscape 规划层重叠查询收窄为按格胶囊交叠并补齐原生海面工厂已重叠单格转向豁免，同时将连排工厂性能单测升级为线程 CPU 时间中位数去噪采样
+  新增: 落地 Android InputControlMode.AUTO 原生事件源动态热切换与切态残留清理闭环
+  - 新增零稳态分配的 AndroidAutoInputSourceTracker：AUTO 模式启动默认就绪为触控态，防止磁吸键盘与常驻 SOURCE_MOUSE|SOURCE_STYLUS 手写笔层在主菜单误锁桌面键鼠并阻塞首次触控引导卡
+  - 手指、触控笔、橡皮擦及纯触屏未知工具归触控态；仅真实外接鼠标事件或非虚拟物理字母键盘非系统键按下切换桌面键鼠态，排除音量/媒体/电源/BACK 键，外设拔除后自动回退触控态，FORCE_TOUCH/FORCE_DESKTOP 锁定不变
+  - 在外设热切与设置页首次手动切档统一清理 Scene2D 悬停态、快捷键光标缓存、局内目标模式、修饰键、触控预览与手势状态
+  技术: 新增字节码守卫与动态热切单测矩阵并同步版本至 v0.9.17
+  - 新增 AndroidMinSdk26BytecodeApiGuardTest（登记入公开基础套件）与 EngP029004AndroidAutoInputHotSwitchAndApi26Test，同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.17，通过 5 模块 detekt、全量 :core:test、:client:test、:android:testDebugUnitTest 与全部 CI Python 单测
+
+====
+
 v0.9.16 (2026-12-10 09:36)
   修复: 根治常规圆核胶囊大编队群移半途早停冲散并升级修长舰二维无交叉平行分排
   - 将 SlenderParallelBerthPlan 准入收窄至胶囊刚核主力舰或长宽比 >= 2.4 的修长载具，使 7 类长宽比 < 2.4 的常规圆核量产载具退出 4 列长带泊位（无特判保全主力舰及 attackSubmarine 等修长船体并排泊位）

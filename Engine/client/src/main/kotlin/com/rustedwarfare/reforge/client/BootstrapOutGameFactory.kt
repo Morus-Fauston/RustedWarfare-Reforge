@@ -246,6 +246,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             screen.stage.addActor(it)
             created += { it.close() }
         }
+        screen.lastObservedTouchControls = screen.effectiveTouchControls
         screen.outGameShell.settingsScreen = SettingsScreen(
             skin = screen.skin,
             appShell = screen.appShell,
@@ -280,6 +281,9 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             onCommitUiScale = { mult -> screen.setUserScaleMultiplier(mult, persist = false) },
             onRevertUiScale = { mult -> screen.setUserScaleMultiplier(mult, persist = false) },
             onAudioOrControlsChanged = { updated ->
+                val nowTouch = screen.effectiveTouchControls
+                val touchModeFlipped = screen.lastObservedTouchControls != null && screen.lastObservedTouchControls != nowTouch
+                screen.lastObservedTouchControls = nowTouch
                 if (screen.launch.canEdit) {
                     screen.launch.configure(
                         screen.launch.configuration.copy(
@@ -291,7 +295,11 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
                     )
                     if (screen.outGameShell.bridgeControlsInitialized) screen.outGameShell.cameraJoystickBox.isChecked = updated.touchCameraJoystick
                 }
-                screen.inGameScreen.clearTouchPreviewIfReady()
+                if (touchModeFlipped) {
+                    screen.cleanupInputStateOnControlModeSwitch()
+                } else {
+                    screen.inGameScreen.clearTouchPreviewIfReady()
+                }
                 if (screen.outGameShell.screensInitialized) {
                     screen.mainMenuScreen.syncModalInteractiveState()
                 }

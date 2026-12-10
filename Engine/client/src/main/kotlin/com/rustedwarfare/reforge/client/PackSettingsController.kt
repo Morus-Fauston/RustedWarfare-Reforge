@@ -463,7 +463,7 @@ internal class PackSettingsController(
         for (id in eff.enabledContentPacks) {
             if (id == baseId) continue
             val pkg = checkedById[id]
-            val root = pkg?.root ?: eff.knownContentPackPaths[id]?.let(Path::of) ?: (if (id == sixAId) sixARoot else null)
+            val root = pkg?.root ?: eff.knownContentPackPaths[id]?.let { Paths.get(it) } ?: (if (id == sixAId) sixARoot else null)
             result += DualColumnPackEntry(
                 id = id,
                 title = LocalizedMetadata.contentPackName(id, pkg?.name ?: id, root, lang),
@@ -480,7 +480,7 @@ internal class PackSettingsController(
         for (id in allKnownNonBase) {
             if (id !in enabledSet) {
                 val pkg = checkedById[id]
-                val root = pkg?.root ?: eff.knownContentPackPaths[id]?.let(Path::of) ?: (if (id == sixAId) sixARoot else null)
+                val root = pkg?.root ?: eff.knownContentPackPaths[id]?.let { Paths.get(it) } ?: (if (id == sixAId) sixARoot else null)
                 result += DualColumnPackEntry(
                     id = id,
                     title = LocalizedMetadata.contentPackName(id, pkg?.name ?: id, root, lang),

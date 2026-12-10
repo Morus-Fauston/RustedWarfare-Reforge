@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.9.17 (2026-12-10 11:01)
+
+### 修复
+
+- **Android `minSdk = 26` 标准库越界调用清零与离线 `.class` 常量池字节码强守卫**：
+  - 保持 `:Engine:core` 与 `:Engine:client` `JvmTarget.JVM_17` 字节码目标不变，全量清除三端共享模块中所有 Android API 27–34 标准库越界调用：将 28 处 `java.nio.file.Path.of` / `Path::of`（API 34）统一替换为 `Paths.get(...)`；将 `ContentPackReadSession` 与 `PngContent` 中 2 处单参数 `InputStream.readNBytes(int)`（API 33）替换为共享的 API 26 兼容分块限长读取扩展 `InputStream.readUpToBytes(maxBytes)`；将 `SkirmishLaunchConfig` 中 `java.util.List.copyOf(...)`（API 31）替换为 `Collections.unmodifiableList(seats.toList())`；
+  - 冻结公开离线 Android API 26 平台标准库符号基线索引（`android-api26-symbols.txt.gz`，4,145 个类），并在 `:Engine:client`（`AndroidMinSdk26BytecodeApiGuardTest`，已登记至公开基础套件）与 `:Engine:android`（`EngP029004AndroidAutoInputHotSwitchAndApi26Test`）实装完整 JVM 17 常量池二进制解析守卫：全量扫描 `:core`、`:client`、`:android` 主编译产物 `.class` 文件的类声明/字段/方法签名、描述符及引导方法引用，仅放行 D8 脱糖精确引导签名与 `AndroidLauncher` 显式受 `Build.VERSION.SDK_INT >= P/S` 保护的高 API 调用（字段/方法声明类型永不豁免），并内置合成越界 `.class` 负向自检用例确保在无 Android SDK 环境下亦可精准拦截回归；
+  - 同步收紧 `BuildingOverlapEscape` 规划层重叠格查询至按格胶囊-矩形精确交叠，并为原生海面工厂出厂穿透态补齐已重叠单格转向豁免，避免大型舰艇在多格船坞边缘转向卡滞；将连排工厂饱和性能断言单测升级为单线程预热配合线程 CPU 时间中位数采样，消除多进程并发墙钟抖动误报。
+
+### 新增
+
+- **Android `InputControlMode.AUTO` 原生事件源动态热切换与切态残留清理**：
+  - 在 `AndroidLaunchPlan` 与 `AndroidLauncher` 落地零稳态分配的原生事件源状态机 `AndroidAutoInputSourceTracker`：Android 端 `AUTO` 模式启动默认就绪为触控态，不再仅凭静态挂载的磁吸键盘或常驻上报 `SOURCE_MOUSE | SOURCE_STYLUS` 的手写笔层锁死桌面键鼠态，保障平板在首次进入主菜单时正常展示触控操作风格引导卡；
+  - 将 `TOOL_TYPE_FINGER`、`TOOL_TYPE_STYLUS`、`TOOL_TYPE_ERASER` 及纯 `SOURCE_TOUCHSCREEN` 未知工具类型事件稳定归入触控态，仅在收到真实外接鼠标事件（`TOOL_TYPE_MOUSE` 或非手写笔层的 `SOURCE_MOUSE` / `SOURCE_MOUSE_RELATIVE` 移动、点击、滚轮、按键）或非虚拟物理字母键盘（`KEYBOARD_TYPE_ALPHABETIC`）的非系统控制键（排除音量、媒体、电源及 `BACK` 键）按下时切换至桌面键鼠态，且物理拔除全部外接键鼠设备后自动回退触控态，同时保持 `FORCE_TOUCH` 与 `FORCE_DESKTOP` 强制锁档不变；
+  - 完善 `BootstrapScreen`、`BootstrapOutGameFactory`、`InGameMatchScreen`、`InGameShortcutRouter` 与 `HudActionPanel` 的控制模式切态清理闭环：无论由外设热切还是设置页首次手动切档触发，均即时重置 Scene2D 悬停态、快捷键光标缓存、局内目标指令/修饰键/触控预览与手势状态，杜绝悬挂指针或悬停残留。
+
+### 技术
+
+- **跨端字节码守卫、动态热切单测矩阵与版本同步**：新增 `AndroidMinSdk26BytecodeApiGuardTest` 与 `EngP029004AndroidAutoInputHotSwitchAndApi26Test` 覆盖常量对齐、全状态机热切/拔除/强制档锁、Scene2D 首次切档清悬停及 2,429 个编译后 `.class` 文件扫描；同步 `ReforgeVersion`、`ResearchStateHash`、`CITATION.cff`、`README.md` 及版本断言单测至 `v0.9.17`；通过全 5 模块 `detekt`、全量 `:core:test`、`:client:test`、`:android:testDebugUnitTest` 与 `SimulationTest/ci` 全部 Python 单测。
+
+---
+
 ## v0.9.16 (2026-12-10 09:36)
 
 ### 修复

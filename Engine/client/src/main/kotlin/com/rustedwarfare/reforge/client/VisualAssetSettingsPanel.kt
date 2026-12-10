@@ -11,7 +11,7 @@ import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener
 import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable
 import com.badlogic.gdx.utils.Align
 import com.badlogic.gdx.utils.Scaling
-import java.nio.file.Path
+import java.nio.file.Paths
 
 /** Shared pre-match controls. Sources are checked on the worker; GL sees frozen icon paths only. */
 class VisualAssetSettingsPanel(private val state: VisualAssetSettingsSession, private val skin: Skin,
@@ -74,13 +74,13 @@ class VisualAssetSettingsPanel(private val state: VisualAssetSettingsSession, pr
             it.setOnlyFontChars(false); it.setBounds(16f, 144f, if (canExtract) 320f else 460f, 32f); addActor(it)
         }
         importButton = button("Import pack", if (canExtract) 344f else 484f, 144f, if (canExtract) 120f else 160f) {
-            if (!state.busy) try { state.importImagePack(Path.of(importPath.text)) }
+            if (!state.busy) try { state.importImagePack(Paths.get(importPath.text)) }
             catch (failure: Exception) { state.reportImportError(failure.message ?: failure.toString()) }
         }
         extractButton = if (canExtract) button(if (state.supportsOriginalResourceExtraction) "Extract resources" else "Extract images", 472f, 144f, 172f) {
             if (!state.busy) try {
-                if (state.supportsOriginalResourceExtraction) state.extractOriginalResources(Path.of(importPath.text))
-                else state.extractOriginalImages(Path.of(importPath.text))
+                if (state.supportsOriginalResourceExtraction) state.extractOriginalResources(Paths.get(importPath.text))
+                else state.extractOriginalImages(Paths.get(importPath.text))
             }
             catch (failure: Exception) { state.reportImportError(failure.message ?: failure.toString()) }
         } else null
@@ -123,7 +123,7 @@ class VisualAssetSettingsPanel(private val state: VisualAssetSettingsSession, pr
         catch (failure: Exception) { state.fail(failure.message ?: failure.toString()) }
     }
     private fun capture(): Boolean = try {
-        val path = directory.text.takeUnless(String::isBlank)?.let(Path::of)
+        val path = directory.text.takeUnless(String::isBlank)?.let { Paths.get(it) }
         if (path != state.selection.originalDirectory) state.edit(state.selection.copy(originalDirectory = path))
         true
     } catch (failure: Exception) { state.fail(failure.message ?: failure.toString()); false }

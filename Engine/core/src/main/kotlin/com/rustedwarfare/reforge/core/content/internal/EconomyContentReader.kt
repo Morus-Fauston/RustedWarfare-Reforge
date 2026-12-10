@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.content.*
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.nio.file.Paths
 
 /** Fixed economic families; ordinary upgrades require explicit activation. */
 internal object EconomyContentReader {
@@ -256,7 +257,7 @@ internal object EconomyContentReader {
             reject(ContentErrorCode.BAD_REFERENCE, source, reason = "Expected ordinary economic content file")
     }
     private fun reference(source: Path, value: String): Path {
-        val relative = try { Path.of(value) } catch (_: java.nio.file.InvalidPathException) {
+        val relative = try { Paths.get(value) } catch (_: java.nio.file.InvalidPathException) {
             reject(ContentErrorCode.BAD_REFERENCE, source, reason = "Invalid economic reference")
         }
         if (relative.root != null || relative.any { it.toString() == ".." })

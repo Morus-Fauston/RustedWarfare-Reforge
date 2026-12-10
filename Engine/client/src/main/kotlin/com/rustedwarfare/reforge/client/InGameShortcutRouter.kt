@@ -89,6 +89,12 @@ internal class InGameShortcutRouter(
         lastMouseMovedScreenY = -1
     }
 
+    fun resetOnInputModeSwitch() {
+        resetKeyState()
+        resetPointerState()
+        lastCursorWorld = null
+    }
+
     fun resetForMatchClose() {
         resetKeyState()
         resetPointerState()

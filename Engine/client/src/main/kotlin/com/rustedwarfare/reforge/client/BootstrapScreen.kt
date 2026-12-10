@@ -126,14 +126,29 @@ class BootstrapScreen(
         return true
     }
 
-    /** Thread-safe hook invoked by Android host on external input device attach/detach. */
+    internal var lastObservedTouchControls: Boolean? = null
+
+    internal fun cleanupInputStateOnControlModeSwitch() {
+        inGameScreen.clearTouchPreviewIfReady()
+        cancelStageFocusAndDropdowns()
+        if (::stage.isInitialized) {
+            stage.mouseMoved(-9999, -9999)
+            stage.act(0f)
+        }
+    }
+
+    /** Thread-safe hook invoked by Android host on live input event-source transitions or device detach. */
     fun setExternalPointerOrKeyboardConnected(connected: Boolean) {
-        if (externalPointerOrKeyboardConnected == connected) return
+        if (externalPointerOrKeyboardConnected == connected) {
+            if (lastObservedTouchControls == null) lastObservedTouchControls = effectiveTouchControls
+            return
+        }
         val prevEffective = effectiveTouchControls
         externalPointerOrKeyboardConnected = connected
         val nextEffective = effectiveTouchControls
+        lastObservedTouchControls = nextEffective
         if (prevEffective != nextEffective) {
-            inGameScreen.clearTouchPreviewIfReady()
+            cleanupInputStateOnControlModeSwitch()
             if (launch.canEdit) {
                 launch.configure(
                     launch.configuration.copy(

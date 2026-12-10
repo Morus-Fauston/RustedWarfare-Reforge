@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.content.*
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.nio.file.Paths
 
 /** The three finite land turrets and their one local template. */
 internal object TurretContentReader {
@@ -272,7 +273,7 @@ internal object TurretContentReader {
     }
 
     private fun reference(source: Path, value: String, section: String, field: String): Path {
-        val name = try { Path.of(value) } catch (failure: java.nio.file.InvalidPathException) {
+        val name = try { Paths.get(value) } catch (failure: java.nio.file.InvalidPathException) {
             reject(ContentErrorCode.BAD_REFERENCE, source, section, field, value, "Invalid reference")
         }
         if (name.isAbsolute || name.any { it.toString() == ".." })

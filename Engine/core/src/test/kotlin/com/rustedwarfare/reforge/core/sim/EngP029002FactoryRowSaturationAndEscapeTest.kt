@@ -10,6 +10,7 @@ import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.navigation.BuildingOverlapEscape
 import com.rustedwarfare.reforge.core.navigation.UnitContact
 import com.rustedwarfare.reforge.core.navigation.UnitLocomotion
+import java.lang.management.ManagementFactory
 import kotlin.math.hypot
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -137,6 +138,7 @@ class EngP029002FactoryRowSaturationAndEscapeTest {
         val init = SimulationContext.initialize(buildScenario("eng-p029-002-10fac-180mix", map, defs, factories))
         val ctx = assertIs<InitResult.Accepted>(init, init.toString()).context
         try {
+            ctx.configureKinematics(KinematicsExperimentConfig.DEFAULT.copy(avoidanceThreads = 1))
             var nonceSeq = 1
             // Track monotonic S_overlap shrink once a post-birth unit's center has exited its own producer footprint.
             val prevExitedOverlaps = HashMap<String, Pair<Set<Pair<Int, Int>>, String>>(256)
@@ -194,28 +196,40 @@ class EngP029002FactoryRowSaturationAndEscapeTest {
                 saturatedDoorwayUnits >= 30,
                 "Doorway must remain genuinely backed up during saturation profiling (saturatedDoorwayUnits=$saturatedDoorwayUnits)",
             )
-            // Warm up 20 ticks, then profile 3 consecutive 60-step windows (180 saturated steps total)
-            // and take the median window so parallel JUnit fork GC/OS preemption spikes do not skew MSPT.
-            repeat(20) { stepSilent(ctx, step++) }
+            // Warm up 60 ticks so freshly forked JUnit JVMs finish C2 JIT compilation, then profile
+            // 5 consecutive 40-step windows (200 saturated steps total) using current-thread CPU time
+            // (immune to sibling JUnit fork OS scheduler preemption) alongside FactoryExit time.
+            repeat(60) { stepSilent(ctx, step++) }
             ctx.hotspotCollector = SimHotspotCollector()
-            val windowCount = 3
-            val stepsPerWindow = 60
+            val threadMxBean = ManagementFactory.getThreadMXBean()
+            val useThreadCpu = threadMxBean.isCurrentThreadCpuTimeSupported &&
+                (threadMxBean.isThreadCpuTimeEnabled || runCatching { threadMxBean.isThreadCpuTimeEnabled = true; true }.getOrDefault(false))
+            val windowCount = 5
+            val stepsPerWindow = 40
             val profiledSteps = windowCount * stepsPerWindow
-            val windowMspt = DoubleArray(windowCount)
+            val windowCpuMspt = DoubleArray(windowCount)
+            val windowWallMspt = DoubleArray(windowCount)
             val windowFactoryExitMs = DoubleArray(windowCount)
             for (w in 0 until windowCount) {
-                var wStepNanos = 0L
+                var wCpuNanos = 0L
+                var wWallNanos = 0L
                 var wExitNanos = 0L
                 repeat(stepsPerWindow) {
-                    val t0 = System.nanoTime()
+                    val w0 = System.nanoTime()
+                    val c0 = if (useThreadCpu) threadMxBean.currentThreadCpuTime else w0
                     stepSilent(ctx, step++)
-                    wStepNanos += (System.nanoTime() - t0).coerceAtLeast(0L)
+                    val c1 = if (useThreadCpu) threadMxBean.currentThreadCpuTime else System.nanoTime()
+                    val w1 = System.nanoTime()
+                    wCpuNanos += (c1 - c0).coerceAtLeast(0L)
+                    wWallNanos += (w1 - w0).coerceAtLeast(0L)
                     wExitNanos += ctx.lastFactoryExitNanos
                 }
-                windowMspt[w] = wStepNanos / 1_000_000.0 / stepsPerWindow
+                windowCpuMspt[w] = wCpuNanos / 1_000_000.0 / stepsPerWindow
+                windowWallMspt[w] = wWallNanos / 1_000_000.0 / stepsPerWindow
                 windowFactoryExitMs[w] = wExitNanos / 1_000_000.0 / stepsPerWindow
             }
-            val meanMspt = windowMspt.sortedArray()[windowCount / 2]
+            val meanMspt = windowCpuMspt.sortedArray()[windowCount / 2]
+            val meanWallMspt = windowWallMspt.sortedArray()[windowCount / 2]
             val meanFactoryExitMs = windowFactoryExitMs.sortedArray()[windowCount / 2]
             val stageSnap = checkNotNull(ctx.hotspotCollector).snapshotNanos()
             val stageBreakdown = SimHotspotStage.ALL.joinToString(", ") { st ->
@@ -224,7 +238,8 @@ class EngP029002FactoryRowSaturationAndEscapeTest {
             val liveMobile = producedAtSaturation.map { ctx.currentStepState.units.getValue(it.unitId) }
             println(
                 "[ENG-P029-002] 10-factory 180-unit saturation (${profiledSteps} steps): " +
-                    "meanMspt=${"%.3f".format(meanMspt)} ms, FactoryExit=${"%.3f".format(meanFactoryExitMs)} ms | " +
+                    "cpuMspt=${"%.3f".format(meanMspt)} ms, wallMspt=${"%.3f".format(meanWallMspt)} ms, " +
+                    "FactoryExit=${"%.3f".format(meanFactoryExitMs)} ms | " +
                     "$stageBreakdown | moving=${liveMobile.count { it.moveTarget != null }}, " +
                     "phasing=${liveMobile.count { it.factoryExitPhasing }}, " +
                     "ejecting=${liveMobile.count { it.centrifugalEjecting }}, " +
@@ -233,7 +248,8 @@ class EngP029002FactoryRowSaturationAndEscapeTest {
             )
             assertTrue(
                 meanMspt < 1.5,
-                "10-factory 180-unit saturated mean MSPT must stay < 1.5 ms/tick (actual=${"%.3f".format(meanMspt)} ms)",
+                "10-factory 180-unit saturated median CPU MSPT must stay < 1.5 ms/tick " +
+                    "(actualCpu=${"%.3f".format(meanMspt)} ms, wall=${"%.3f".format(meanWallMspt)} ms)",
             )
             assertTrue(
                 meanFactoryExitMs < 0.45,

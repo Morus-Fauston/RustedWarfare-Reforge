@@ -181,6 +181,7 @@ internal class InGameMatchScreen(
         resetMinimapTouchState()
         cancelMinimapColorTogglePress()
         clearCameraJoystick("touch-mode-change", host.activeGeneration)
+        shortcutRouter.resetOnInputModeSwitch()
         if (actorsInitialized) {
             hudActionPanel.cancelActivePresses(clearPreview = true)
             hudGroupBar.cancelHold()
@@ -188,7 +189,7 @@ internal class InGameMatchScreen(
             touchPlacementBar.cancelActivePresses()
             messageFeedOverlay.cancelActivePresses()
             settlementOverlay.cancelActivePresses()
-            mapInput.cancelTouchOwnership()
+            mapInput.cancel()
         }
     }
 

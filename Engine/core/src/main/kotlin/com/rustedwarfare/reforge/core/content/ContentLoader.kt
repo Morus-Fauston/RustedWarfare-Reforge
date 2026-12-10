@@ -8,6 +8,7 @@ import java.nio.file.FileSystemNotFoundException
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 
 /**
@@ -75,7 +76,7 @@ object ContentLoader {
         synchronized(builtInCoreCacheLock) {
             cachedBuiltInCorePack?.let { return ContentResult.Success(it) }
             val loaded = if (manifestUri.scheme.equals("file", ignoreCase = true)) {
-                loadContentPack(Path.of(manifestUri))
+                loadContentPack(Paths.get(manifestUri))
             } else {
                 loadFromJarResourceLocked(manifestUri)
             }
@@ -177,13 +178,13 @@ object ContentLoader {
                 return composed
             }
         }
-        return load(packs.firstOrNull()?.manifest ?: Path.of(".")) { errorPath ->
+        return load(packs.firstOrNull()?.manifest ?: Paths.get(".")) { errorPath ->
             ContentPackComposer.compose(packs, errorPath)
         }
     }
 
     fun loadContentPacks(paths: List<Path>): ContentResult<LoadedContentSet> =
-        load(paths.firstOrNull() ?: Path.of(".")) { errorPath ->
+        load(paths.firstOrNull() ?: Paths.get(".")) { errorPath ->
             val packs = paths.map { ContentPackReader.read(it.toAbsolutePath().normalize(), verifyFinalStability = false) }
             val combined = ContentPackComposer.compose(packs, errorPath)
             when (val stable = combined.verifyStable()) {

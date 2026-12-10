@@ -93,7 +93,7 @@ internal class ContentPackReadSession(val root: Path) : (Path) -> Unit {
             cached.decoded.requireColorSupport(allowIndexed, allowGrayAlpha, allowRgb)
             return cached
         }
-        val bytes = Files.newInputStream(normalized).use { it.readNBytes(16 * 1024 * 1024 + 1) }
+        val bytes = Files.newInputStream(normalized).use { it.readUpToBytes(16 * 1024 * 1024 + 1) }
         require(bytes.size <= 16 * 1024 * 1024) { "PNG read bound" }
         val identity = contentSourceIdentity(normalized, bytes)
         val decoded = readDecodedPngMetadata(bytes, allowIndexed = true, allowGrayAlpha = true, allowRgb = true)

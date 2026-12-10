@@ -228,6 +228,7 @@ internal class HudActionPanel(
             capturedPointer = -1
             pressOwnerToken = null
         }
+        fun clearHover() { hovered = false }
 
         init {
             addListener(object : InputListener() {
@@ -301,6 +302,7 @@ internal class HudActionPanel(
             pressOwnerToken = null
             pressModelId = null
         }
+        fun clearHover() { hovered = false }
 
         init {
             addListener(object : InputListener() {
@@ -425,6 +427,7 @@ internal class HudActionPanel(
             capturedPointer = -1
             pressOwnerToken = null
         }
+        fun clearHover() { hovered = false }
 
         init {
             addListener(object : InputListener() {
@@ -580,7 +583,14 @@ internal class HudActionPanel(
         for (btn in commonButtons) btn.cancelPress()
         for (slot in slotActors.values) slot.cancelPress()
         for (actor in keyActors.values) actor.cancelPress()
-        if (clearPreview) touchPreview.clear()
+        if (clearPreview) {
+            floatingCards.stopPreviewRepeat()
+            hoveredKeyId = null
+            for (btn in commonButtons) btn.clearHover()
+            for (slot in slotActors.values) slot.clearHover()
+            for (actor in keyActors.values) actor.clearHover()
+            touchPreview.clear()
+        }
         floatingCards.syncInteractiveBounds()
     }
 

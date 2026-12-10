@@ -474,7 +474,7 @@ class SkirmishLaunchConfig private constructor(
             moreRules = moreRules,
             fastBuild = fastBuild,
             isFreeSandbox = isFreeSandbox,
-            seats = java.util.List.copyOf(seats),
+            seats = java.util.Collections.unmodifiableList(seats.toList()),
             randomSeed = randomSeed,
             spectatorMode = spectatorMode,
         )

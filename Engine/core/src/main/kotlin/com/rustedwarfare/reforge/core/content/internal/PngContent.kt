@@ -3,6 +3,7 @@ package com.rustedwarfare.reforge.core.content.internal
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.CRC32
@@ -22,13 +23,30 @@ internal data class DecodedPngMetadata(val width: Int, val height: Int, val colo
     }
 }
 
+/**
+ * Android API 26 compatible bounded stream reader replacing Java 11 / API 33 `InputStream.readNBytes(int)`.
+ */
+internal fun InputStream.readUpToBytes(maxBytes: Int): ByteArray {
+    require(maxBytes >= 0) { "maxBytes must be non-negative: $maxBytes" }
+    val out = ByteArrayOutputStream(minOf(maxBytes, 8192))
+    val buf = ByteArray(minOf(maxOf(maxBytes, 1), 8192))
+    var remaining = maxBytes
+    while (remaining > 0) {
+        val read = read(buf, 0, minOf(buf.size, remaining))
+        if (read < 0) break
+        out.write(buf, 0, read)
+        remaining -= read
+    }
+    return out.toByteArray()
+}
+
 /** Native fixtures opt into their source encoding; turret inputs remain RGBA8. */
 internal fun readPngMetadata(path: Path, allowIndexed: Boolean = false, allowGrayAlpha: Boolean = false): PngMetadata {
     ContentPackReadSession.current()?.let { session ->
         return session.readPng(path, allowIndexed = allowIndexed, allowGrayAlpha = allowGrayAlpha).decoded.toMetadata()
     }
     require(Files.size(path) <= 16L * 1024 * 1024) { "PNG read bound" }
-    return readPngMetadata(Files.newInputStream(path).use { it.readNBytes(16 * 1024 * 1024 + 1) }, allowIndexed, allowGrayAlpha)
+    return readPngMetadata(Files.newInputStream(path).use { it.readUpToBytes(16 * 1024 * 1024 + 1) }, allowIndexed, allowGrayAlpha)
 }
 
 internal fun readPngMetadata(bytes: ByteArray, allowIndexed: Boolean = false, allowGrayAlpha: Boolean = false,
