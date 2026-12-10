@@ -116,6 +116,19 @@ class SimulationContext internal constructor(
     internal val shardedAvoidanceParallelBatches: Long get() = shardedAvoidanceSolver?.totalParallelBatches ?: 0L
     internal val shardedAvoidanceFirstMiss: String? get() = shardedAvoidanceSolver?.firstMissDiagnostic
 
+    /** Read-only sharded pre-solve and guidance reuse statistics for the current simulation context. */
+    fun shardedAvoidanceStats(): com.rustedwarfare.reforge.core.navigation.ShardedAvoidanceStats {
+        val solver = shardedAvoidanceSolver
+        return com.rustedwarfare.reforge.core.navigation.ShardedAvoidanceStats(
+            preparedCount = solver?.totalPreparedCount ?: 0L,
+            hitCount = solver?.totalHitCount ?: 0L,
+            missCount = solver?.totalMissCount ?: 0L,
+            guidanceHitCount = solver?.totalGuidanceHitCount ?: 0L,
+            parallelBatches = solver?.totalParallelBatches ?: 0L,
+            firstMissDiagnostic = solver?.firstMissDiagnostic,
+        )
+    }
+
     fun configureKinematics(config: KinematicsExperimentConfig) {
         val prevThreads = kinematicsConfig.avoidanceThreads
         kinematicsConfig = config
@@ -134,6 +147,10 @@ class SimulationContext internal constructor(
      */
     fun setLocalAvoidancePolicy(policy: LocalAvoidancePolicy?) {
         localAvoidancePolicy = if (policy === LocalAvoidancePolicy.DEFAULT) null else policy
+        if (localAvoidancePolicy == null && kinematicsConfig.avoidanceThreads <= 1) {
+            shardedAvoidanceSolver?.close()
+            shardedAvoidanceSolver = null
+        }
     }
 
     /**
@@ -161,15 +178,34 @@ class SimulationContext internal constructor(
         KinematicsSafetySampler.sample(this)
 
     private fun activeShardedAvoidanceSolver(): DeterministicShardedAvoidanceSolver? {
-        val threads = kinematicsConfig.avoidanceThreads
-        if (threads <= 1) return null
+        val threads = kinematicsConfig.avoidanceThreads.coerceAtLeast(1)
+        if (threads <= 1 && localAvoidancePolicy == null) return null
+        val targetThreads = threads.coerceAtMost(DeterministicShardedAvoidanceSolver.MAX_SOLVER_THREADS)
         val existing = shardedAvoidanceSolver
-        if (existing != null && existing.threadCount == threads.coerceAtMost(DeterministicShardedAvoidanceSolver.MAX_SOLVER_THREADS)) {
+        if (existing != null && existing.threadCount == targetThreads) {
             return existing
         }
         existing?.close()
-        return DeterministicShardedAvoidanceSolver(threads).also { shardedAvoidanceSolver = it }
+        return DeterministicShardedAvoidanceSolver(targetThreads).also { shardedAvoidanceSolver = it }
     }
+
+    internal fun consumePreSampledGuidance(
+        unit: MutableUnit,
+        terrain: PlanningTerrain,
+        routeWaypoint: Position,
+        pathSize: Int,
+        executionStep: Long,
+    ): NavigationGuidance.Sample? = shardedAvoidanceSolver?.consumeGuidance(
+        host = movementPlanning.movementHost,
+        unit = unit,
+        terrain = terrain,
+        routeWaypoint = routeWaypoint,
+        pathSize = pathSize,
+        executionStep = executionStep,
+    )
+
+    internal fun consumePreEvaluatedEscortPacing(unit: MutableUnit): CohortCoordinator.EscortPacingAdvice? =
+        shardedAvoidanceSolver?.consumeEscortPacing(movementPlanning.movementHost, unit)
 
     internal fun consumePreSolvedAvoidance(
         host: UnitMovementHost,
@@ -886,6 +922,7 @@ class SimulationContext internal constructor(
                         maxExpansions = p1Budget,
                         shadowMaxExpansions = shadowBudget,
                         enableGateCongestion = kinematicsConfig.enableFlowGateCongestion,
+                        movementHost = movementPlanning.movementHost,
                     )
                     val diagList = candidate.state.pathDiagnostics
                     if (diagList != null) {
@@ -1016,6 +1053,15 @@ class SimulationContext internal constructor(
                 val activeSolver = activeShardedAvoidanceSolver()
                 val buildingChangedForPhasing = steps.current.buildingTerrain !== spatialIndex.lastPhasingRefreshBuildingGrid
                 spatialIndex.lastPhasingRefreshBuildingGrid = steps.current.buildingTerrain
+                // Pre-warm shared landing pools uniformly across 1T/4T/8T before any unit moves
+                // so read-only preSolveStep sees identical pools without mutating StepState.
+                for (ui in 0 until stepUnitsSnapshot.size) {
+                    val u = stepUnitsSnapshot[ui]
+                    val lm = u.landingMember ?: continue
+                    if (u.alive && u.moveTarget != null && u.nearestMoveTarget == null) {
+                        movementPlanning.landingSitesFor(lm.group, currentScenario.map)
+                    }
+                }
                 try {
                     if (activeSolver != null) {
                         val preSolveT0 = if (loopTimers != null) System.nanoTime() else 0L

@@ -107,7 +107,13 @@ internal fun UnitMovementOrchestrator.steerDirectOrFlowUnit(
     val guidanceSample = if (temporaryBirth) {
         null
     } else {
-        host.navigationGuidance.sampleGuidance(
+        host.consumePreSampledGuidance(
+            unit = unit,
+            terrain = terrainForAvoid,
+            routeWaypoint = routeWaypoint,
+            pathSize = unit.pathPoints.size,
+            executionStep = executionStep,
+        ) ?: host.navigationGuidance.sampleGuidance(
             host, unit, terrainForAvoid, routeWaypoint, unit.pathPoints.size <= 1, executionStep,
         )
     }
@@ -205,15 +211,16 @@ internal fun UnitMovementOrchestrator.steerDirectOrFlowUnit(
     }
     var escortPacing = CohortCoordinator.EscortPacingAdvice.NONE
     if (motionContract?.traversalMode == TraversalMode.COHORT_ESCORT && !temporaryBirth && !departingProducer) {
-        escortPacing = CohortCoordinator.evaluateEscortPacing(
-            host = host,
-            unit = unit,
-            terrain = terrainForAvoid,
-            goal = target,
-            maxSpeed = maximumSpeed,
-            remainingDistance = guidanceSample?.remainingDistance ?: hypot(target.x - unit.position.x, target.y - unit.position.y),
-            isAir = false,
-        )
+        escortPacing = (if (host.localAvoidancePolicy != null) host.consumePreEvaluatedEscortPacing(unit) else null)
+            ?: CohortCoordinator.evaluateEscortPacing(
+                host = host,
+                unit = unit,
+                terrain = terrainForAvoid,
+                goal = target,
+                maxSpeed = maximumSpeed,
+                remainingDistance = guidanceSample?.remainingDistance ?: hypot(target.x - unit.position.x, target.y - unit.position.y),
+                isAir = false,
+            )
     }
     val effectiveBaseSpeed = minOf(
         maximumSpeed * distanceOnlyFraction * convergenceAdvice.speedScale,

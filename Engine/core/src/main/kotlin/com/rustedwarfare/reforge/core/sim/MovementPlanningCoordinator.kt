@@ -1620,6 +1620,23 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
             context.recordLpSolve(used3dFallback)
         }
 
+        override fun consumePreSampledGuidance(
+            unit: MutableUnit,
+            terrain: PlanningTerrain,
+            routeWaypoint: Position,
+            pathSize: Int,
+            executionStep: Long,
+        ): NavigationGuidance.Sample? = context.consumePreSampledGuidance(
+            unit = unit,
+            terrain = terrain,
+            routeWaypoint = routeWaypoint,
+            pathSize = pathSize,
+            executionStep = executionStep,
+        )
+
+        override fun consumePreEvaluatedEscortPacing(unit: MutableUnit): CohortCoordinator.EscortPacingAdvice? =
+            context.consumePreEvaluatedEscortPacing(unit)
+
         override fun consumePreSolvedAvoidance(
             unit: MutableUnit,
             terrain: PlanningTerrain,

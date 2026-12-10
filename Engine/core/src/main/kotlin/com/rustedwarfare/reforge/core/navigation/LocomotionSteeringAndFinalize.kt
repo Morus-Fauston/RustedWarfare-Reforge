@@ -678,7 +678,7 @@ internal fun LocomotionModule.solveResultFromPolicyVelocity(
             used3dFallback = override.used3dFallback,
             headingErrorDeg = 0.0,
             nextAvoidHeadingDeg = unit.lastAvoidHeadingDeg,
-            lpSolved = true,
+            lpSolved = override.lpSolved,
         )
     }
     val vFinal = LocomotionModule.Vec2(vx, vy)
@@ -704,7 +704,7 @@ internal fun LocomotionModule.solveResultFromPolicyVelocity(
         used3dFallback = override.used3dFallback,
         headingErrorDeg = headingErr,
         nextAvoidHeadingDeg = rawHeading,
-        lpSolved = true,
+        lpSolved = override.lpSolved,
     )
 }
 

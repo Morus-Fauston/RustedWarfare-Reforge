@@ -133,18 +133,41 @@ internal object UnitAttachments {
     fun limitTranslation(units: Map<String, MutableUnit>, parent: MutableUnit, map: MapDefinition, requested: Position): Position {
         if (containsAdjustedSlots(units, parent, map, requested)) return requested
         val start = parent.position
-        var low = 0.0
-        var high = 1.0
-        var legal = start
-        repeat(52) {
-            val middle = (low + high) / 2.0
-            val candidate = Position(start.x + (requested.x - start.x) * middle, start.y + (requested.y - start.y) * middle)
-            if (containsAdjustedSlots(units, parent, map, candidate)) {
-                low = middle
-                legal = candidate
-            } else high = middle
+        val dx = requested.x - start.x
+        val dy = requested.y - start.y
+        if (dx == 0.0 && dy == 0.0) return start
+        val width = map.widthTiles.toDouble() * map.tileWidth
+        val height = map.heightTiles.toDouble() * map.tileHeight
+        var tMax = 1.0
+        for ((number, offset) in parent.attachmentOffsets) {
+            val r = radius(units.getValue(childId(parent, number)))
+            val slotStart = position(start, parent.heading, offset)
+            if (!fits(map, slotStart, r)) return start
+            if (dx > 0.0) {
+                tMax = minOf(tMax, ((width - r) - slotStart.x) / dx)
+            } else if (dx < 0.0) {
+                tMax = minOf(tMax, (r - slotStart.x) / dx)
+            }
+            if (dy > 0.0) {
+                tMax = minOf(tMax, ((height - r) - slotStart.y) / dy)
+            } else if (dy < 0.0) {
+                tMax = minOf(tMax, (r - slotStart.y) / dy)
+            }
+            if (tMax <= 0.0) return start
         }
-        return legal
+        var t = tMax.coerceIn(0.0, 1.0)
+        var candidate = Position(start.x + dx * t, start.y + dy * t)
+        val stepBack = maxOf(
+            Math.ulp(t),
+            4.0 * Math.ulp(maxOf(width, height)) / maxOf(kotlin.math.abs(dx), kotlin.math.abs(dy)),
+        )
+        var guard = 0
+        while (!containsAdjustedSlots(units, parent, map, candidate) && t > 0.0 && guard < 8) {
+            t = maxOf(0.0, t - stepBack)
+            candidate = Position(start.x + dx * t, start.y + dy * t)
+            guard++
+        }
+        return if (containsAdjustedSlots(units, parent, map, candidate)) candidate else start
     }
 
     fun limitTurn(units: Map<String, MutableUnit>, parent: MutableUnit, map: MapDefinition, from: Double, requested: Double): Double {

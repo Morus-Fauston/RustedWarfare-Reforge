@@ -243,6 +243,7 @@ internal object LocomotionModule {
         engagementArcCenter: Position? = null,
         engagementArcRadius: Double = 0.0,
         protectedClusterKey: Any? = null,
+        skipCustomPolicy: Boolean = false,
     ): SolveResult {
         if (maximumSpeed <= EPS || delta <= 0.0 ||
             (unit.factoryExitPhasing && unit.phasingCenterInBuilding && protectedClusterKey == null)
@@ -291,7 +292,7 @@ internal object LocomotionModule {
         val queryRadius = scale.perceptionRadius + scale.hardRadius * 2.0
 
         val customPolicy = host.localAvoidancePolicy
-        if (customPolicy != null && ownSlot >= 0) {
+        if (!skipCustomPolicy && customPolicy != null && ownSlot >= 0) {
             val soaView = NavStepSoAReadOnlyAdapter(host, soa, terrain, primarySlot = ownSlot)
             val desiredSpeedNow = min(maximumSpeed, max(0.0, baseSpeedTarget))
             val localClear = soaView.localClearanceWorld(ownSlot)

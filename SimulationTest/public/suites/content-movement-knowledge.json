@@ -23,6 +23,7 @@
       "com.rustedwarfare.reforge.core.knowledge.VisionIncrementalTest",
       "com.rustedwarfare.reforge.core.navigation.NavigationModuleArchitectureGuardTest",
       "com.rustedwarfare.reforge.core.navigation.EngP029005NavSoAViewAndSubdividedClearanceTest",
+      "com.rustedwarfare.reforge.core.navigation.EngP029006NavShavingAndClearanceRingsTest",
       "com.rustedwarfare.reforge.core.navigation.PhaseSixBMovementContractTest",
       "com.rustedwarfare.reforge.core.navigation.AuthorizedNavigationTerrainTest",
       "com.rustedwarfare.reforge.core.navigation.CapturedKnowledgeReachabilityTest",

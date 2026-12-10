@@ -301,7 +301,7 @@ internal class ChunkedFlowFieldAdapter private constructor(
                 if (!oldField.completed && distTiles > 0.0 && distTiles <= TRUNK_REUSE_RADIUS_TILES) staleKeys += oldKey
                 if (reusableOld == null && distTiles > 0.0 && distTiles <= TRUNK_REUSE_RADIUS_TILES &&
                     oldField.terrain === terrain && oldField.liveValid && !oldField.goalWasNearestFallback &&
-                    !oldField.anyCongestionActive && !smallYieldsWide &&
+                    !oldField.anyCongestionActive && !oldField.anyModulatorTollActive && !smallYieldsWide &&
                     PlanningSegmentClearance.allows(terrain, oldField.goalWorld, goalWorld, 1.0)
                 ) {
                     reusableOld = oldField
@@ -448,6 +448,7 @@ internal class ChunkedFlowFieldAdapter private constructor(
         maxExpansions: Int,
         shadowMaxExpansions: Int = maxExpansions,
         enableGateCongestion: Boolean = true,
+        movementHost: UnitMovementHost? = null,
     ): Int {
         if (fields.isEmpty() || maxExpansions <= 0) return 0
 
@@ -552,6 +553,10 @@ internal class ChunkedFlowFieldAdapter private constructor(
             } else {
                 stepIndex
             }
+        }
+
+        if (flowCostModulator != null && movementHost != null) {
+            dispatchModulatorStepRefresh(stepIndex, spatialIndex, movementHost, fieldList)
         }
 
         var used = 0

@@ -124,6 +124,8 @@ internal class ChunkedField internal constructor(
     var shadowDirY: FloatArray,
     var shadowHeap: WavefrontHeap?,
     var activeSubscribers: Int,
+    var anyModulatorTollActive: Boolean = false,
+    var forceFullGradRecompute: Boolean = false,
 ) {
     val cellCount: Int = width * height
     val heapSize: Int get() = liveHeap.size
@@ -212,6 +214,8 @@ internal class ChunkedField internal constructor(
         shadowDirY = if (shadowActive && shadowDirY.isNotEmpty()) shadowDirY.copyOf() else ChunkedFlowFieldAdapter.EMPTY_FLOAT_ARRAY,
         shadowHeap = if (shadowActive) shadowHeap?.copy() else null,
         activeSubscribers = activeSubscribers,
+        anyModulatorTollActive = anyModulatorTollActive,
+        forceFullGradRecompute = forceFullGradRecompute,
     ).also { copy ->
         if (activeCongestionCount > 0) {
             copy.activeCongestionCells = activeCongestionCells.copyOf(activeCongestionCount)

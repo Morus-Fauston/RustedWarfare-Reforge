@@ -12,6 +12,8 @@ internal class HullTerrainGrid private constructor(
     val tileHeight: Int,
     private val blocked: BlockedRangeQuery?,
     private val cellBlocked: CellBlockedQuery?,
+    private val clearanceRings: IntArray? = null,
+    private val clearanceField: TerrainClearanceField? = null,
 ) {
     private fun interface BlockedRangeQuery {
         fun anyBlocked(left: Int, right: Int, top: Int, bottom: Int, predicate: IntCellPredicate): Boolean
@@ -34,6 +36,35 @@ internal class HullTerrainGrid private constructor(
                        predicate: IntCellPredicate): Boolean =
         blocked?.anyBlocked(cell(left, tileWidth, columns), cell(right, tileWidth, columns),
             cell(top, tileHeight, rows), cell(bottom, tileHeight, rows), predicate) == true
+
+    /**
+     * Exact O(1) offshore clearance shortcut: returns `true` iff every grid cell covered by the
+     * world-space box `[minX, maxX] × [minY, maxY]` lies strictly inside the Chebyshev obstacle
+     * clearance ring around `(centerX, centerY)`, mathematically guaranteeing zero blocked cells.
+     */
+    fun isBoxClearByRings(
+        centerX: Double,
+        centerY: Double,
+        minX: Double,
+        maxX: Double,
+        minY: Double,
+        maxY: Double,
+    ): Boolean {
+        val rings = clearanceRings
+        val cf = clearanceField
+        if (rings == null && cf == null) return false
+        val sc = cell(centerX, tileWidth, columns)
+        val sr = cell(centerY, tileHeight, rows)
+        val idx = sr * columns + sc
+        val r = if (rings != null) rings[idx] else cf!!.clearanceRingsAt(idx)
+        if (r <= 1) return false
+        val c0 = cell(minX, tileWidth, columns)
+        val c1 = cell(maxX, tileWidth, columns)
+        val r0 = cell(minY, tileHeight, rows)
+        val r1 = cell(maxY, tileHeight, rows)
+        val maxDelta = maxOf(maxOf(sc - c0, c1 - sc), maxOf(sr - r0, r1 - sr))
+        return r > maxDelta
+    }
 
     private fun cell(coordinate: Double, size: Int, count: Int): Int =
         floor(coordinate / size).toInt().coerceIn(0, count - 1)
@@ -69,6 +100,7 @@ internal class HullTerrainGrid private constructor(
                     map.widthTiles, map.heightTiles, map.tileWidth, map.tileHeight,
                     grid?.let { g -> BlockedRangeQuery { l, r, t, b, p -> g.anyBlockedPrim(l, r, t, b, p) } },
                     grid?.let { g -> CellBlockedQuery { c, r -> g.isBlocked(c, r) } },
+                    clearanceRings = grid?.chebyshevRings(),
                 ).also { grids[ord] = it }
             }
         }
@@ -95,6 +127,7 @@ internal class HullTerrainGrid private constructor(
                 terrain.widthTiles, terrain.heightTiles, terrain.tileWidth, terrain.tileHeight,
                 BlockedRangeQuery { l, r, t, b, p -> terrain.anyBlockedPrim(l, r, t, b, p) },
                 CellBlockedQuery { c, r -> terrain.isBlocked(c, r) },
+                clearanceField = if (terrain.isSubdivided) null else terrain.clearanceField(),
             )
     }
 }

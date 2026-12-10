@@ -109,6 +109,16 @@ internal interface UnitMovementHost {
     fun recordSeparationIntervention()
     fun recordLpSolve(used3dFallback: Boolean) {}
 
+    fun consumePreSampledGuidance(
+        unit: MutableUnit,
+        terrain: PlanningTerrain,
+        routeWaypoint: Position,
+        pathSize: Int,
+        executionStep: Long,
+    ): NavigationGuidance.Sample? = null
+
+    fun consumePreEvaluatedEscortPacing(unit: MutableUnit): CohortCoordinator.EscortPacingAdvice? = null
+
     fun consumePreSolvedAvoidance(
         unit: MutableUnit,
         terrain: PlanningTerrain,

@@ -103,19 +103,19 @@ internal object WaypointRouteAdapter : NavigationGuidance {
         }
         val movement = UnitLocomotion.movement(unit)
         val nonInPlaceTurn = !movement.canTurnInPlace
-        val hull = HullRoute.forUnit(
-            unit = unit,
-            maneuver = unit.followsManeuverRoute,
-            tileWidth = terrain.tileWidth,
-            tileHeight = terrain.tileHeight,
-        )
-        val routeR = host.routeRadius(unit)
-        val clearR = UnitLocomotion.terrainPassabilityRadius(unit, terrain.tileWidth, terrain.tileHeight)
-        val occupancy = host.routeOccupancy(unit)
 
         var chosenIndex = 0
         var chosenAim = points.firstOrNull() ?: fallbackAim
         if (points.size >= 2) {
+            val hull = HullRoute.forUnit(
+                unit = unit,
+                maneuver = unit.followsManeuverRoute,
+                tileWidth = terrain.tileWidth,
+                tileHeight = terrain.tileHeight,
+            )
+            val routeR = host.routeRadius(unit)
+            val clearR = UnitLocomotion.terrainPassabilityRadius(unit, terrain.tileWidth, terrain.tileHeight)
+            val occupancy = host.routeOccupancy(unit)
             if (nonInPlaceTurn) {
                 val rMin = UnitLocomotion.minimumTurnRadius(movement.moveSpeed, movement.maxTurnSpeed)
                 val paddedR = clearR + 1.4

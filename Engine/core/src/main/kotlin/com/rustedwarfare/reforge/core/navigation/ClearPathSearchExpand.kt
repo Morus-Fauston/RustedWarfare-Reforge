@@ -432,18 +432,35 @@ internal fun ClearPathSearch.canLeaveStart(): Boolean {
             is MovementCollisionShape.Circle -> CircularTerrain(shape.radius, circleBoundR).resolve(grid, start, aim)
             is MovementCollisionShape.Rectangle -> RectangularTerrain(shape, heading).resolve(grid, start, aim)
         }
+        val endDx = end.x - start.x
+        val endDy = end.y - start.y
+        val roundoffSq = roundoff * roundoff
+        if (endDx * endDx + endDy * endDy <= roundoffSq) continue
+        val checkCircleBound = shape is MovementCollisionShape.Circle
+        val endLegal = MapBounds.contains(grid.width, grid.height, end, if (checkCircleBound) circleBoundR else 0.0) &&
+            UnitContact.poseFits(shape, end, heading, grid) &&
+            occupancy?.allows(start, end, before, heading) != false
+        if (endLegal) return true
         var low = 0.0
         var high = 1.0
         repeat(48) {
             val mid = (low + high) / 2.0
-            val point = Position(start.x + (end.x - start.x) * mid, start.y + (end.y - start.y) * mid)
-            if (MapBounds.contains(grid.width, grid.height, point, if (shape is MovementCollisionShape.Circle) circleBoundR else 0.0) &&
+            val point = Position(start.x + endDx * mid, start.y + endDy * mid)
+            if (MapBounds.contains(grid.width, grid.height, point, if (checkCircleBound) circleBoundR else 0.0) &&
                 UnitContact.poseFits(shape, point, heading, grid) &&
-                occupancy?.allows(start, point, before, heading) != false) low = mid else high = mid
+                occupancy?.allows(start, point, before, heading) != false
+            ) {
+                low = mid
+                val mx = endDx * mid
+                val my = endDy * mid
+                if (mx * mx + my * my > roundoffSq) return true
+            } else {
+                high = mid
+            }
         }
-        val dx = (end.x - start.x) * low
-        val dy = (end.y - start.y) * low
-        if (dx * dx + dy * dy > roundoff * roundoff) return true
+        val dx = endDx * low
+        val dy = endDy * low
+        if (dx * dx + dy * dy > roundoffSq) return true
     }
     if (shape is MovementCollisionShape.Rectangle && (hull as? RectangularDeparture)?.canReverseDepartAt(start) == true) {
         val backDrift = ScreenPlane.displacement(ScreenPlane.normalize(before + 180.0), travel)

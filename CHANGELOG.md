@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.9.19 (2026-12-10 12:02)
+
+### 新增
+
+- **通用局部避让微块批处理钩子与流场步进调制宿主**：
+  - 在 `LocalAvoidanceOverride` 新增 `lpSolved: Boolean = true` 字段并在 `LocomotionSteeringAndFinalize.solveResultFromPolicyVelocity` 中按值透传，避免非 LP 局部避让策略虚计 `totalLp2dCount`；
+  - 在 `KinematicsResearchHooks` 公开中性确定性分片执行器 `DeterministicShardRunner` 与 `ShardedAvoidanceStats`，在 `LocalAvoidancePolicy` 新增默认批处理入口 `computeBatch(...): Boolean = false`，并在 `DeterministicShardedAvoidanceSolver`（配合独立拆出的 `ShardedAvoidanceBatchEntry`）底层统一升级为 `AtomicInteger.getAndAdd(8)` 动态微块领取；
+  - 保持默认内置求解路径跳过 `COHORT_ESCORT` 以确保零行为漂移，而在挂载自定义 `LocalAvoidancePolicy` 时将活跃 `COHORT_ESCORT` 统一纳入升序 `activeSlots` 并于步初预求值编队护航配速、在 `1T/4T/8T` 下一致经 `preSolveStep` 批管线执行（单单位 `computeVelocity` 退化分支保持主线程升序串行执行确保有状态策略无竞态），实证 `consume()` 零失配且 `1T == 4T == 8T` 逐比特一致；
+  - 新增公开只读宿主 `FlowFieldModulationHost`、`ActiveFlowFieldKey`、默认步进钩子 `FlowCostModulator.onStepRefresh(stepIndex, soa, host)` 及桥接模块 `ChunkedFlowFieldModulation`：在 `ChunkedFlowFieldAdapter.advanceP1Budget` 完成步初冻结 SoA 与流场地形同步后立即回调（不受 `enableFlowGateCongestion` 开关屏蔽），支持查询活跃流场、玩家只读授权地形、流向与格子势能，并通过 `notifyCostChanged` 触发带回滚记录的影子单调重烘或活态波前重算，同时完善 `ChunkedFlowFieldSampling.segmentClearAndTollFree`、`commitShadowSwap` 梯度全量重算守卫（覆盖高代价带注入与撤除）及快速重点击主干复用隔离，彻底封堵调制高代价带视线弦穿透与状态回滚残留。
+
+### 优化
+
+- **导航多核动态均衡与主线程串行削峰**：
+  - 将步初只读 `NavigationGuidance.sampleGuidance` 下沉至 `DeterministicShardedAvoidanceSolver` Stage 2A 微块并行预采样，并通过 `consumeGuidance` 在主线程逐单位积分阶段按位精确匹配 `O(1)` 复用（在 500 船绕岬 `Bench-A-Mirror` 1,200 拍中命中 568,187 次，避免每拍重复采样），同时将 `landingSitesFor` 预热统一前移至步初单实体推进前确保 `1T/4T/8T` 完全对称；
+  - 在 `BlockingGrid` 新增延迟发布的三遍精确 Chebyshev 净空环数组 `chebyshevRings()`（与 `TerrainClearanceField` 全四象限逐格等价）与 `HullTerrainGrid.isBoxClearByRings`，接入 `CircularTerrain` 与 `RectangularTerrain` 的 `resolve` / `canReach` 入口实现离岸 `O(1)` 净空短路；
+  - 为 `ClearPathSearchExpand` 出发检查补齐三层等价短路，并将 `UnitAttachments.limitTranslation` 由 52 次二分迭代升级为闭式边界线性裁剪加 IEEE-754 精度退步保护；
+  - 500 船绕岬受控微基准（1,200 拍）保持 `1T == 4T == 8T` `SHA-256` 逐比特一致，`8T` 平均步耗降至 `5.285 ms`（`p95 = 8.045 ms`，`p99 = 9.251 ms`），预解算失配率由 `5.35%` 降至 `3.66%`。
+
+### 技术
+
+- **跨模块批处理/流场调制契约单测、净空环等价验证与版本同步**：新增 `:Engine:core` `EngP029006NavShavingAndClearanceRingsTest`（登记入公开移动套件）与 `:Engine:research` `EngP029006BatchAvoidanceAndFlowModulationTest`（登记入公开工具套件），覆盖四象限净空环等价、微块并行预采样与确定性、非 LP `lpSolved` 计数、有状态 SAM 与多阶段 `computeBatch`（含 `COHORT_ESCORT` 混编）`1T == 4T == 8T` 一致性及流场步进调制/撤费梯度恢复/候选步回滚验证；同步 `ReforgeVersion`、`ResearchStateHash`、`CITATION.cff`、`README.md` 及版本断言单测至 `v0.9.19`；通过全 5 模块 `detekt`、全量 `:core:test`、`:research:test`、15 场景 `dev-ab` 零漂移回归、API 26 字节码守卫及全部公开 CI Python 单测。
+
+---
+
 ## v0.9.18 (2026-12-10 11:25)
 
 ### 新增

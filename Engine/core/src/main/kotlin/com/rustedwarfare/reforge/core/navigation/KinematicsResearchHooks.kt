@@ -128,7 +128,23 @@ data class LocalAvoidanceOverride(
     val vx: Double,
     val vy: Double,
     val used3dFallback: Boolean = false,
+    val lpSolved: Boolean = true,
 )
+
+/**
+ * Deterministic work-stealing shard executor passed into [LocalAvoidancePolicy.computeBatch].
+ *
+ * Partitions `[0, totalItems)` into contiguous micro-chunks dispatched across the engine's
+ * avoidance worker pool (or executed sequentially on the caller thread when single-threaded).
+ * Callbacks must write strictly to disjoint indices within `[startInclusive, endExclusive)` and
+ * read only step-start immutable snapshots so results remain bit-identical across thread counts.
+ */
+fun interface DeterministicShardRunner {
+    fun runShards(
+        totalItems: Int,
+        task: (startInclusive: Int, endExclusive: Int, workerIndex: Int) -> Unit,
+    )
+}
 
 /**
  * Track A pluggable local-avoidance policy interface (`ADR-024 §2.4` / `ENG-P027-007`).
@@ -139,9 +155,81 @@ data class LocalAvoidanceOverride(
 fun interface LocalAvoidancePolicy {
     fun computeVelocity(request: LocalAvoidanceRequest): LocalAvoidanceOverride?
 
+    /**
+     * Optional step-start batch avoidance hook executed once per step over eligible moving units
+     * in strictly ascending `navSlot` order before sequential unit integration.
+     *
+     * Returning `true` indicates that batch evaluation handled this step; any slot left `null` in
+     * `outOverrides[slot]` falls back to built-in avoidance without re-invoking [computeVelocity].
+     * Returning `false` (default) evaluates each active unit via [computeVelocity].
+     */
+    @Suppress("LongParameterList")
+    fun computeBatch(
+        stepIndex: Long,
+        delta: Double,
+        soa: ReadOnlyNavSoAView,
+        activeSlots: IntArray,
+        activeCount: Int,
+        requests: Array<LocalAvoidanceRequest?>,
+        outOverrides: Array<LocalAvoidanceOverride?>,
+        shards: DeterministicShardRunner,
+        config: KinematicsExperimentConfig,
+    ): Boolean = false
+
     companion object {
         val DEFAULT: LocalAvoidancePolicy = LocalAvoidancePolicy { null }
     }
+}
+
+/** Immutable descriptor of an active shared flow field exposed to [FlowCostModulator.onStepRefresh]. */
+data class ActiveFlowFieldKey(
+    val ownerPlayerId: String,
+    val movementType: MovementType,
+    val clearanceBand: Int,
+    val goalCol: Int,
+    val goalRow: Int,
+    val smallYieldsWideCorridor: Boolean,
+    val sourceComponentId: Int = 0,
+)
+
+/**
+ * Read-only modulation host passed into [FlowCostModulator.onStepRefresh] once per step after
+ * step-start SoA freezing and flow-field terrain synchronization, before Eikonal wavefront expansion.
+ */
+interface FlowFieldModulationHost {
+    /** Active shared flow fields currently managed by the engine (deterministic iteration order). */
+    fun activeFields(): List<ActiveFlowFieldKey>
+
+    /** Authorized read-only planning terrain backing [field], or `null` if not found. */
+    fun authorizedTerrain(field: ActiveFlowFieldKey): AuthorizedNavigationTerrain?
+
+    /**
+     * Samples the unit flow gradient `(dirX, dirY)` at world coordinates `(worldX, worldY)` into
+     * caller-owned `outDir2` (`length >= 2`). Returns `true` iff a valid non-zero vector was written.
+     */
+    fun sampleFlowDirection(
+        field: ActiveFlowFieldKey,
+        worldX: Double,
+        worldY: Double,
+        outDir2: DoubleArray,
+    ): Boolean
+
+    /**
+     * Samples the live Eikonal cost-to-go at grid cell `(col, row)` on [field]
+     * (returns `Float.POSITIVE_INFINITY` if unreached or out of bounds).
+     */
+    fun sampleCellCost(field: ActiveFlowFieldKey, col: Int, row: Int): Float
+
+    /**
+     * Notifies the engine that [FlowCostModulator.additionalSlowness] changed for [field] at cells
+     * with live cost `>= minChangedCost`, scheduling a rollback-safe monotonic shadow rebuild and
+     * toggling sight-chord toll-skipping protection on that field.
+     */
+    fun notifyCostChanged(
+        field: ActiveFlowFieldKey,
+        minChangedCost: Float = 0f,
+        modulatorTollActive: Boolean = true,
+    )
 }
 
 /**
@@ -149,6 +237,10 @@ fun interface LocalAvoidancePolicy {
  *
  * Returns a non-negative additive slowness penalty for cell `(col, row)` during Eikonal wavefront
  * expansion (negative or non-finite values are clamped to `0f` to preserve Fast Marching monotonicity).
+ *
+ * **Thread-safety contract**: `additionalSlowness` may be invoked concurrently from read-only worker
+ * threads during parallel step-start guidance pre-sampling as well as on the main thread during
+ * wavefront expansion; implementations must be stateless or thread-safe read-only after [onStepRefresh].
  */
 fun interface FlowCostModulator {
     @Suppress("LongParameterList")
@@ -162,11 +254,31 @@ fun interface FlowCostModulator {
         congestionPenalty: Float,
     ): Float
 
+    /**
+     * Optional step-start hook invoked after SoA freezing and flow-field terrain synchronization
+     * (regardless of `enableFlowGateCongestion`), immediately before wavefront expansion.
+     */
+    fun onStepRefresh(
+        stepIndex: Long,
+        soa: ReadOnlyNavSoAView,
+        host: FlowFieldModulationHost,
+    ) {}
+
     companion object {
         const val BASE_STEP_COST: Float = FLOW_FIELD_BASE_STEP_COST
         val NONE: FlowCostModulator = FlowCostModulator { _, _, _, _, _, _, _ -> 0f }
     }
 }
+
+/** Read-only step-batch pre-solve cache telemetry exposed for deterministic concurrency validation. */
+data class ShardedAvoidanceStats(
+    val preparedCount: Long,
+    val hitCount: Long,
+    val missCount: Long,
+    val guidanceHitCount: Long,
+    val parallelBatches: Long,
+    val firstMissDiagnostic: String?,
+)
 
 /**
  * Read-only safety and LP telemetry snapshot sampled from `:Engine:core` for Track A 4D metrics.

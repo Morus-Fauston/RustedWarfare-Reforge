@@ -656,7 +656,12 @@ internal fun ChunkedFlowFieldAdapter.commitShadowSwap(field: ChunkedField) {
     // Cells strictly upstream of `shadowMinCut - (2.5 * ChunkedFlowFieldAdapter.BASE_STEP_COST + ChunkedFlowFieldAdapter.MAX_CONGESTION_PENALTY + ChunkedFlowFieldAdapter.WIDE_CORRIDOR_YIELD_SURCHARGE)`
     // kept their exact copied `shadowDirX/Y` and cannot be adjacent to any cell whose cost changed during the rebuild.
     val gradGuardMargin = ChunkedFlowFieldAdapter.BASE_STEP_COST * 2.5f + ChunkedFlowFieldAdapter.MAX_CONGESTION_PENALTY.toFloat() + ChunkedFlowFieldAdapter.WIDE_CORRIDOR_YIELD_SURCHARGE
-    val minDirtyGradCost = if (field.shadowMinCut < ChunkedFlowFieldAdapter.INF_COST_F && field.shadowMinCut > gradGuardMargin) {
+    val minDirtyGradCost = if (flowCostModulator == null &&
+        !field.anyModulatorTollActive &&
+        !field.forceFullGradRecompute &&
+        field.shadowMinCut < ChunkedFlowFieldAdapter.INF_COST_F &&
+        field.shadowMinCut > gradGuardMargin
+    ) {
         field.shadowMinCut - gradGuardMargin
     } else {
         -1f
@@ -685,6 +690,7 @@ internal fun ChunkedFlowFieldAdapter.commitShadowSwap(field: ChunkedField) {
     field.liveValid = true
     field.shadowActive = false
     field.shadowMinCut = ChunkedFlowFieldAdapter.INF_COST_F
+    field.forceFullGradRecompute = false
     field.completed = true
     field.chunkDirty.fill(false)
     field.chunkBuilt.fill(true)

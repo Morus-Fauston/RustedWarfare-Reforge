@@ -1,3 +1,18 @@
+v0.9.19 (2026-12-10 12:02)
+  新增: 落地局部避让微块动态分片批处理钩子与流场步进调制宿主
+  - 在 LocalAvoidanceOverride 新增 lpSolved 字段并透传至 solveResultFromPolicyVelocity，消除非 LP 局部避让策略虚计 totalLp2dCount
+  - 公开 DeterministicShardRunner、ShardedAvoidanceStats 与 LocalAvoidancePolicy.computeBatch 默认批入口，并将 DeterministicShardedAvoidanceSolver 统一升级为 AtomicInteger.getAndAdd(8) 动态微块领取（默认内置路径继续跳过 COHORT_ESCORT 保持零漂移，自定义策略于 1T/4T/8T 统一经批管线预求值护航配速、单单位 computeVelocity 回退保持主线程升序串行执行）
+  - 新增公开只读宿主 FlowFieldModulationHost、FlowCostModulator.onStepRefresh 与 ChunkedFlowFieldModulation：在 advanceP1Budget 完成冻结 SoA 与流场地形同步后立即回调（不受 enableFlowGateCongestion 屏蔽），支持只读授权地形/流向/势能查询与带回滚保护的 notifyCostChanged 重烘，并补齐视线弦慢度守卫、增撤费梯度全量重算及快点复用隔离
+  优化: 推进导航多核动态均衡与主线程串行削峰
+  - 将步初只读 NavigationGuidance.sampleGuidance 下沉至 Stage 2A 微块并行预采样并经 consumeGuidance O(1) 复用，步初统一预热共享落位池保持 1T/4T/8T 严格对称
+  - 在 BlockingGrid 新增与 TerrainClearanceField 逐格等价的三遍 Chebyshev 净空环缓存，接入 CircularTerrain/RectangularTerrain 实现离岸 O(1) 短路；为 ClearPathSearchExpand 补齐三层等价短路并将 UnitAttachments.limitTranslation 升级为闭式边界线性裁剪
+  - 500 船绕岬受控微基准保持 1T==4T==8T 逐比特一致，8T 平均步耗降至 5.285 ms，预解算失配率由 5.35% 降至 3.66%
+  技术: 新增净空环与批处理/流场调制契约单测并同步版本至 v0.9.19
+  - 新增 EngP029006NavShavingAndClearanceRingsTest 与 EngP029006BatchAvoidanceAndFlowModulationTest（登记入公开移动与工具套件），同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.19
+  - 通过 5 模块 detekt、全量 :core:test、:research:test、15 场景 dev-ab 回归、API 26 字节码守卫及 67 项公开 CI Python 单测
+
+====
+
 v0.9.18 (2026-12-10 11:25)
   新增: 完备化通用运动学科研只读视图并公开无状态胶囊核与零堆分配 RVO2 LP 及几何原语
   - 在 NavStepSoA 新增 FLAG_CAN_TURN_IN_PLACE（1 shl 12），于 beginStepImpl 与 refreshFrozenUnitsImpl 双点同步写入 canTurnInPlace、moveSpeed 与 maxTurnSpeed

@@ -45,7 +45,8 @@
       "com.rustedwarfare.reforge.research.EngP027008TrackBTournamentAndSearchTest",
       "com.rustedwarfare.reforge.research.EngP027009TrackCEnvAndRwreBenchTest",
       "com.rustedwarfare.reforge.research.EngP027010Pt1BaselineMatrixTest",
-      "com.rustedwarfare.reforge.research.EngP029005TrackASdkFogIsolationAndPrimitivesTest"
+      "com.rustedwarfare.reforge.research.EngP029005TrackASdkFogIsolationAndPrimitivesTest",
+      "com.rustedwarfare.reforge.research.EngP029006BatchAvoidanceAndFlowModulationTest"
     ]
   },
   "pythonTests": [
