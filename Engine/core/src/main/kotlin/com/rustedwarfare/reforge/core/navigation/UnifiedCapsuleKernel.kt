@@ -13,7 +13,7 @@ import kotlin.math.sqrt
  * and capsule-capsule pairs all execute the exact same closed-form clamped segment-segment
  * kernel with zero shape-type polymorphism and zero `if (hs == 0)` dispatch branches.
  */
-internal object UnifiedCapsuleKernel {
+object UnifiedCapsuleKernel {
     private const val PARALLEL_DET_EPS = 1e-12
 
     /**
@@ -88,6 +88,7 @@ internal object UnifiedCapsuleKernel {
         r2: Double,
         out4: DoubleArray,
     ): Double {
+        require(out4.size >= 4) { "out4 must have length >= 4" }
         val offX = c1x - c2x
         val offY = c1y - c2y
         val b = ax1 * ax2 + ay1 * ay2

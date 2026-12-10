@@ -292,10 +292,9 @@ internal object LocomotionModule {
 
         val customPolicy = host.localAvoidancePolicy
         if (customPolicy != null && ownSlot >= 0) {
-            val soaView = NavStepSoAReadOnlyAdapter(host, soa, terrain)
+            val soaView = NavStepSoAReadOnlyAdapter(host, soa, terrain, primarySlot = ownSlot)
             val desiredSpeedNow = min(maximumSpeed, max(0.0, baseSpeedTarget))
-            val ownPosNow = soa.positions[ownSlot] ?: unit.position
-            val localClear = estimateLocalClearanceWorld(terrain, ownPosNow)
+            val localClear = soaView.localClearanceWorld(ownSlot)
             val req = LocalAvoidanceRequest(
                 navSlot = ownSlot,
                 unitId = unit.unitId,

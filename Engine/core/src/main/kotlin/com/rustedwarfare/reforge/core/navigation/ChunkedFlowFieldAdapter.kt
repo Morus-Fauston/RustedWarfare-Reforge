@@ -845,7 +845,7 @@ internal class ChunkedFlowFieldAdapter private constructor(
         internal const val HARD_MAX_CACHED_FIELDS: Int = 64
         internal const val INF_COST_F: Float = 1_000_000_000f
         internal const val INF_COST: Int = 1_000_000_000
-        internal const val BASE_STEP_COST: Float = 10.0f
+        internal const val BASE_STEP_COST: Float = FLOW_FIELD_BASE_STEP_COST
         internal const val WIDE_CORRIDOR_YIELD_SURCHARGE: Float = 10.0f
         internal const val MAX_CONGESTION_PENALTY: Int = 110
         internal const val HYSTERESIS_UP_STEP: Int = 20

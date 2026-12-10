@@ -1497,6 +1497,14 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
         override fun planningTerrainFor(unit: MutableUnit, map: MapDefinition): PlanningTerrain =
             this@MovementPlanningCoordinator.planningTerrainFor(unit, map)
 
+        override fun authorizedPlanningTerrainForUnit(unitId: String): PlanningTerrain? {
+            val unit = context.units[unitId] ?: return null
+            val map = context.currentScenario?.map ?: return null
+            return synchronized(this) {
+                this@MovementPlanningCoordinator.planningTerrainFor(unit, map)
+            }
+        }
+
         override fun routeRadius(unit: MutableUnit): Double =
             this@MovementPlanningCoordinator.routeRadius(unit)
 

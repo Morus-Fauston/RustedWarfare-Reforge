@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.9.18 (2026-12-10 11:25)
+
+### 新增
+
+- **通用运动学科研只读视图完备化与零堆分配几何原语公开**：
+  - 在 `NavStepSoA` 新增 `FLAG_CAN_TURN_IN_PLACE`（`1 shl 12`）与 `canTurnInPlace(slot)`，并在 `beginStepImpl` 与 `refreshFrozenUnitsImpl` 双点同步写入 `canTurnInPlace`、`moveSpeed` 与 `maxTurnSpeed`，杜绝同拍快启单位丢失非完整转向能力位；
+  - 在 `ReadOnlyNavSoAView` 公开 `maxTurnSpeed(slot)`、`canTurnInPlace(slot)`、`localClearanceWorld(slot)`、`isTerrainClearInRadius(slot, queryRadius)` 与 `authorizedTerrain(slot)`；在 `LocomotionClearanceAndAir` 新增原生标量零装箱实现 `estimateLocalClearanceWorldXY`，并在 `NavStepSoAReadOnlyAdapter` 采用 `AtomicLongArray` 与 `AtomicReferenceArray` 实现多线程并发安全、无 32 位撕裂的按槽位步内惰性缓存；
+  - 将无状态分支化胶囊几何核 `UnifiedCapsuleKernel` 开放为公开对象并补齐输出数组长度校验，在公开导航契约层导出与流场内核同源绑定的 `FLOW_FIELD_BASE_STEP_COST`（`10.0f`）；
+  - 在 `OrcaLinearProgram` 新增零堆分配原生数组公开入口 `solvePrimitiveInto(...)`（使用调用方预分配刮擦缓冲完成 2D RVO2 LP 与不可行 3D 回退，可行与不可行路径均保持零堆分配并与 `List<OrcaLine>` 接口数学等价），并新增公开无状态工具 `KinematicGeometryPrimitives` 提供双个体三层软分离求值、授权地形静态墙半平面原生数组提取与双刚核经典 RVO2 ORCA 半平面原生数组构造。
+
+### 修复
+
+- **封堵地形净空查询黑雾全局缓冲半径侧信道并修复细分地形退化**：
+  - 保留 `isAllConnectedInRadius` 既有内部语义，新建纯授权地形净空查询 `isTerrainClearInRadius(slot, queryRadius)`：严格仅访问该槽位自身所属玩家与移动域的授权 `PlanningTerrain`（零读取任何跨迷雾全局动态实体统计量），常规网格开阔区走 `O(1)` `clearanceRings` 快径，边界带与 `isSubdivided == true` 细分网格回退 `anyBlockedPrim` 执行四向对称精确闭圆-细分瓦片 AABB 距离判定，消除细分地形恒返 `false` 退化。
+
+### 技术
+
+- **迷雾防侧漏对抗单测、跨模块零分配契约验证与版本同步**：新增 `:Engine:core` `EngP029005NavSoAViewAndSubdividedClearanceTest`（登记入公开移动套件，覆盖细分网格四向精确切点、双点刷新标志保真、跨槽位与 4 线程并发一致及三组公开原语与引擎内部逐比特等价）与 `:Engine:research` `EngP029005TrackASdkFogIsolationAndPrimitivesTest`（登记入公开工具套件，覆盖黑雾藏巨舰 0..300 拍 A/B 逐比特等同反证及 10,000 次稳态迭代 0 字节分配验证）；同步 `ReforgeVersion`、`ResearchStateHash`、`CITATION.cff`、`README.md` 及版本断言单测至 `v0.9.18`；通过全 5 模块 `detekt`、全量 `:Engine:research:test`、15 场景 `dev-ab` 零漂移回归、API 26 字节码守卫及公开 CI 套件校验。
+
+---
+
 ## v0.9.17 (2026-12-10 11:01)
 
 ### 修复

@@ -164,6 +164,7 @@ internal class NavStepSoA(initialCapacity: Int = 64) {
     fun isStrictExteriorWall(slot: Int): Boolean = (flags[slot] and FLAG_STRICT_EXTERIOR_WALL) != 0
     fun isCircleHardCore(slot: Int): Boolean = (flags[slot] and FLAG_CIRCLE_HARD_CORE) != 0
     fun isAltEscortActive(slot: Int): Boolean = (flags[slot] and FLAG_ALT_ESCORT) != 0
+    fun canTurnInPlace(slot: Int): Boolean = (flags[slot] and FLAG_CAN_TURN_IN_PLACE) != 0
     fun isPhasingCenterInBuilding(slot: Int): Boolean = (flags[slot] and FLAG_PHASING_CENTER_IN_BUILDING) != 0
 
     fun coreHalfSpine(slot: Int, pairStrict: Boolean): Double =
@@ -265,6 +266,7 @@ internal class NavStepSoA(initialCapacity: Int = 64) {
         const val FLAG_STRICT_EXTERIOR_WALL: Int = 1 shl 9
         const val FLAG_CIRCLE_HARD_CORE: Int = 1 shl 10
         const val FLAG_ALT_ESCORT: Int = 1 shl 11
+        const val FLAG_CAN_TURN_IN_PLACE: Int = 1 shl 12
         const val FLAG_PHASING_CENTER_IN_BUILDING: Int = 1 shl 13
 
         @Suppress("LongParameterList")
@@ -281,6 +283,7 @@ internal class NavStepSoA(initialCapacity: Int = 64) {
             strictExteriorWall: Boolean = false,
             circleHardCore: Boolean = false,
             altEscortActive: Boolean = false,
+            canTurnInPlace: Boolean = true,
             phasingCenterInBuilding: Boolean = false,
         ): Int {
             var bits = 0
@@ -296,6 +299,7 @@ internal class NavStepSoA(initialCapacity: Int = 64) {
             if (strictExteriorWall) bits = bits or FLAG_STRICT_EXTERIOR_WALL
             if (circleHardCore) bits = bits or FLAG_CIRCLE_HARD_CORE
             if (altEscortActive) bits = bits or FLAG_ALT_ESCORT
+            if (canTurnInPlace) bits = bits or FLAG_CAN_TURN_IN_PLACE
             if (phasingCenterInBuilding) bits = bits or FLAG_PHASING_CENTER_IN_BUILDING
             return bits
         }

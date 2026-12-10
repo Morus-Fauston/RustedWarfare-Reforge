@@ -56,6 +56,7 @@ internal interface UnitMovementHost {
     fun unitActionHead(unit: MutableUnit): PendingUnitAction?
     fun logicalRouteTarget(unit: MutableUnit, fallback: Position): Position
     fun planningTerrainFor(unit: MutableUnit, map: MapDefinition): PlanningTerrain
+    fun authorizedPlanningTerrainForUnit(unitId: String): PlanningTerrain? = null
     fun routeRadius(unit: MutableUnit): Double
     fun routeOccupancy(unit: MutableUnit, includeMoving: Boolean = false): RouteOccupancy?
     fun continuationFits(

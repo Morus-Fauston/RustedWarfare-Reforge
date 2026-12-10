@@ -1,3 +1,16 @@
+v0.9.18 (2026-12-10 11:25)
+  新增: 完备化通用运动学科研只读视图并公开无状态胶囊核与零堆分配 RVO2 LP 及几何原语
+  - 在 NavStepSoA 新增 FLAG_CAN_TURN_IN_PLACE（1 shl 12），于 beginStepImpl 与 refreshFrozenUnitsImpl 双点同步写入 canTurnInPlace、moveSpeed 与 maxTurnSpeed
+  - 在 ReadOnlyNavSoAView 公开 maxTurnSpeed、canTurnInPlace、localClearanceWorld、isTerrainClearInRadius 与 authorizedTerrain，基于原生标量 estimateLocalClearanceWorldXY 与 AtomicLongArray/AtomicReferenceArray 实现零装箱并发安全步内惰性缓存
+  - 公开 UnifiedCapsuleKernel 与同源绑定的 FLOW_FIELD_BASE_STEP_COST（10.0f），新增零堆分配 OrcaLinearProgram.solvePrimitiveInto（2D/3D 均零分配且与 List 重载等价）及无状态 KinematicGeometryPrimitives（软分离、授权静态墙半平面、双刚核 ORCA 半平面）
+  修复: 封堵地形净空查询跨迷雾全局缓冲半径侧信道并修复细分地形退化
+  - 新增纯授权地形查询 isTerrainClearInRadius：零访问跨迷雾全局动态实体统计，开阔区 O(1) 走 clearanceRings 快径，边界带与 isSubdivided 细分网格经 anyBlockedPrim 执行四向对称精确闭圆-瓦片 AABB 判定
+  技术: 新增迷雾防侧漏对抗与零分配契约单测并同步版本至 v0.9.18
+  - 新增 EngP029005NavSoAViewAndSubdividedClearanceTest 与 EngP029005TrackASdkFogIsolationAndPrimitivesTest（分别登记入公开移动与工具套件），覆盖黑雾藏巨舰 0..300 拍 A/B 逐比特等同与 10,000 次迭代 0 字节分配验证
+  - 同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.18，通过 5 模块 detekt、全量 :research:test、15 场景 dev-ab 回归、API 26 字节码守卫及公开 CI 套件校验
+
+====
+
 v0.9.17 (2026-12-10 11:01)
   修复: 清零 Android minSdk=26 标准库越界调用并落地离线 .class 常量池字节码强守卫
   - 保持 :core 与 :client JvmTarget.JVM_17 不变，全量替换 28 处 Path.of/Path::of 为 Paths.get、2 处单参 InputStream.readNBytes 为共享 API 26 分块限长读取扩展 readUpToBytes、1 处 List.copyOf 为 Collections.unmodifiableList

@@ -168,6 +168,7 @@ internal fun WorldSpatialIndex.beginStepImpl(
                     strictExteriorWall = strictWall,
                     circleHardCore = isCap && u.definition.hardCoreCollision is MovementCollisionShape.Circle,
                     altEscortActive = altEscort,
+                    canTurnInPlace = mv.canTurnInPlace,
                     phasingCenterInBuilding = u.factoryExitPhasing && u.phasingCenterInBuilding,
                 )
                 dstSoa.unitIds[idx] = u.unitId
@@ -303,6 +304,8 @@ internal fun WorldSpatialIndex.refreshFrozenUnitsImpl(
         dstSoa.bufferRadius[slot] = buf
         val strictWall = forceStrictHardHull || u.definition.strictExteriorWall
         dstSoa.hardCoreScale[slot] = if (strictWall) 1.0 else u.definition.effectiveHardCoreScale
+        dstSoa.moveSpeed[slot] = mv.moveSpeed
+        dstSoa.maxTurnSpeed[slot] = mv.maxTurnSpeed
         val isCap = shape is MovementCollisionShape.Rectangle
         val altEscort = u.nav.motionContract?.traversalMode == TraversalMode.COHORT_ESCORT ||
             u.landingMember?.group?.traversalMode == TraversalMode.COHORT_ESCORT
@@ -319,6 +322,7 @@ internal fun WorldSpatialIndex.refreshFrozenUnitsImpl(
             strictExteriorWall = strictWall,
             circleHardCore = isCap && u.definition.hardCoreCollision is MovementCollisionShape.Circle,
             altEscortActive = altEscort,
+            canTurnInPlace = mv.canTurnInPlace,
             phasingCenterInBuilding = u.factoryExitPhasing && u.phasingCenterInBuilding,
         )
         dstSoa.teamIds[slot] = teamByPlayerId[u.ownerPlayerId] ?: u.ownerPlayerId
