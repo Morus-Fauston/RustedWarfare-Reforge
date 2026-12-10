@@ -262,19 +262,25 @@ internal fun PushResolutionContext.solveSubChain(
     }
     // Canonical `[0, maxShare]` dyadic refinement with O(1) skips outside `[knownClear, knownBlocked]`.
     var clear = 0.0
+    var clearVerified = true
     var blocked = maxShare
     repeat(48) {
         val fraction = (clear + blocked) * 0.5
         if (fraction < knownClear) {
             clear = fraction
+            clearVerified = false
         } else if (fraction > knownBlocked) {
             blocked = fraction
         } else if (clearAtDirect(fraction)) {
             clear = fraction
+            clearVerified = true
         } else {
             blocked = fraction
         }
         if (minRequiredShare > 0.0 && blocked < minRequiredShare) return 0.0 to emptyList()
+    }
+    if (clear > 0.0 && !clearVerified && !clearAtDirect(clear)) {
+        clear = if (knownClear > 0.0 && knownClear <= clear && clearAtDirect(knownClear)) knownClear else 0.0
     }
     return clear to buildAdjustments(clear)
 }

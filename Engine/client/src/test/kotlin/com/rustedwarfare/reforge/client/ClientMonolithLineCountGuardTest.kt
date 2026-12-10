@@ -122,10 +122,12 @@ class ClientMonolithLineCountGuardTest {
                         if (line.isEmpty() || line[0].isWhitespace()) continue
                         val s = line.trim()
                         if (s.startsWith("private ") || s.startsWith("internal ") || s.startsWith("//") ||
-                            s.startsWith("/*") || s.startsWith("*") || s.startsWith("@") ||
+                            s.startsWith("/*") || s.startsWith("*") ||
                             s.startsWith("package ") || s.startsWith("import ")
                         ) continue
-                        if (topLevelDeclRe.containsMatchIn(s)) {
+                        val normalized = s.replace(Regex("""^(?:@[A-Za-z0-9_.:]+(?:\([^)]*\))?\s+)+"""), "")
+                        if (normalized.isEmpty() || normalized.startsWith("private ") || normalized.startsWith("internal ")) continue
+                        if (topLevelDeclRe.containsMatchIn(normalized)) {
                             publicTopLevelDecls++
                         }
                     }

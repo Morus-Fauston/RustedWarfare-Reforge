@@ -94,20 +94,27 @@ internal fun UnitContact.Translations.analyticSlidePoint(
         }
     }
     var clear = 0.0
+    var clearVerified = true
     var blocked = 1.0
     repeat(48) {
         val frac = (clear + blocked) * 0.5
         if (frac < knownClear) {
             clear = frac
+            clearVerified = false
         } else if (frac > knownBlocked) {
             blocked = frac
         } else if (isLegal(UnitContact.pointAt(start, wanted, frac))) {
             clear = frac
+            clearVerified = true
         } else {
             blocked = frac
         }
     }
-    return UnitContact.pointAt(start, wanted, clear)
+    val res = UnitContact.pointAt(start, wanted, clear)
+    if (clear > 0.0 && !clearVerified && !isLegal(res)) {
+        return if (knownClear > 0.0) UnitContact.pointAt(start, wanted, knownClear) else start
+    }
+    return res
 }
 
 internal fun UnitContact.Translations.capsuleGrazingTangentSlip(
@@ -306,8 +313,15 @@ internal fun UnitContact.Translations.slide(unit: MutableUnit, target: Position,
                 UnitContact.translationContact(unit, available, spatialIndex, shifted = UnitContact.Adjustment(pushed, destination))?.fraction ?: 1.0
             }
             val limit = UnitContact.pointAt(unit.position, available, aheadFraction)
-            fun clear(end: Position) = UnitContact.clearRelative(moverPair, unit.position, end,
-                pushedPair, pushed.position, destination, requireClearEnd = true)
+            fun clear(end: Position): Boolean =
+                UnitContact.clearRelative(
+                    moverPair, unit.position, end,
+                    pushedPair, pushed.position, destination, requireClearEnd = true,
+                ) && (
+                    end == unit.position ||
+                        !UnitContact.overlapsTerrain(mover, end, unitGrid) ||
+                        UnitContact.clearsTerrain(unit, unit.definition.movementCollision, mover, end, map, unitTerrain, unitGrid, ground, unitsById)
+                    )
             if (clear(limit)) return limit
             if (!clear(unit.position)) return null
             // Closed-form analytic circle/capsule entry bracket [knownClear, knownBlocked] around tClosed,
@@ -351,6 +365,12 @@ internal fun UnitContact.Translations.slide(unit: MutableUnit, target: Position,
         }
         fun slideMarginAt(frac: Double): Double {
             val at = UnitContact.pointAt(pushed.position, actual, frac)
+            if (frac < 1.0 &&
+                UnitContact.overlapsTerrain(member.body, at, member.grid) &&
+                !UnitContact.clearsTerrain(pushed, shape, member.body, at, map, member.terrain, member.grid, ground, unitsById)
+            ) {
+                return Double.NaN
+            }
             val end = settleAt(at) ?: return Double.NaN
             val cap = maxOf(effectiveMaxTravel, UnitContact.distance(origin, end))
             val dist = UnitContact.distance(member.start, at)

@@ -68,11 +68,11 @@ class UiP008006GlRangeMinimapAndPreviewVisualTest {
 
     @Test
     fun realGlSemanticRangeMinimapThreeColorAndPreviewVisualCapture() {
-        assertEquals("v0.8.61", ReforgeVersion.DISPLAY_VERSION)
+        assertEquals("v0.9.24", ReforgeVersion.DISPLAY_VERSION)
         val captureDir = (System.getProperty("ui.p008.006.capture.dir") ?: System.getenv("UI_P008_006_CAPTURE_DIR"))
             ?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
-        val winW = 1280
-        val winH = 720
+        val winW = (System.getProperty("ui.p008.capture.width") ?: System.getenv("UI_P008_CAPTURE_WIDTH"))?.toIntOrNull() ?: 1280
+        val winH = (System.getProperty("ui.p008.capture.height") ?: System.getenv("UI_P008_CAPTURE_HEIGHT"))?.toIntOrNull() ?: 720
 
         ResourceImagePackApplicationFixture().use { fixture ->
             val steamRoot = Path.of("E:/SteamLibrary/steamapps/common/Rusted Warfare")

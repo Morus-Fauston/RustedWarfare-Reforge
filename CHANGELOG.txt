@@ -1,3 +1,14 @@
+v0.9.24 (2026-12-10 21:55)
+  修复: 收口海岸贴边切向滑移 1-ULP 地形复核与临时视野逆序回滚
+  - 在 UnitContactSliding（settleAt、slideMarginAt、analyticSlidePoint）与 UnitContactChainSolve 补齐贴岸插值终点及 knownClear 短路地形复核，实现 42 组双轨运动学基准 42/42 零地形穿透与零刚核重叠
+  - 将 CandidateStep.restoreTemporaryVisionRollback 改为逆序（LIFO）恢复，保障同条目多次回滚还原最早基线
+  技术: 同步版本至 v0.9.24、加固暴露面注解统计并完成全矩阵跨端回归与双端打包冒烟
+  - 加固 ClientMonolithLineCountGuardTest 注解剥离统计；同步 ReforgeVersion、ResearchStateHash、CITATION.cff、README.md 及离屏真 GL 用例版本断言至 v0.9.24
+  - 重冻 42 组双轨运动学基准（42/42 零违规、12/12 多线程 SHA-256 逐比特一致，500 船绕岛 8T 步耗降至 3.367 ms / -56.9%），本地默认 :core:test 相对 v0.9.11 提速 75.99%
+  - 通过全 5 模块零警告 detekt、全 5 模块 JUnit（含 API 26 字节码守卫）、109 项 Python 单测、15 场景 dev-ab、本地 public_batch（pr + long）、大地图 4x/8x 离屏真 GL 压测、Android APK 校验与 Windows 便携 .exe 真 GL 冒烟
+
+====
+
 v0.9.23 (2026-12-10 21:00)
   变更: 完成 core.sim 六子包与 :Engine:client 九子包纯结构归拢及 public 暴露面收敛（零业务逻辑变动）
   - core.sim 保留 23 份根包对外契约门面（SimulationContext、Scenario、Commands、ObservationModel、FogSafeSearchFork、MassNavBeachLandingBenchmark、ScenarioCatalog 等），将 88 份内部生产文件归拢至 runtime、combat、economy、tactics、units、benchmarks 六个内聚子包，保持 :Engine:research 零契约破坏

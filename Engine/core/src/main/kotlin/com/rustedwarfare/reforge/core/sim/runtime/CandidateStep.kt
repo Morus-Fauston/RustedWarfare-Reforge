@@ -128,7 +128,7 @@ internal data class StepState(
     }
 
     internal fun restoreTemporaryVisionRollback() {
-        for (i in 0 until tvRollbackCount) {
+        for (i in tvRollbackCount - 1 downTo 0) {
             tvRollbackRefs[i]?.remaining = tvRollbackRemaining[i]
             tvRollbackRefs[i] = null
         }
